@@ -44,7 +44,19 @@ pub(crate) fn unimplemented(package: &Package) -> Vec<Diagnostic> {
     }
     if !found.is_empty() {
         // Locate the uses on the normal form, as `check` does.
-        for (path, tree) in thing_files_owned(normalize_package(package)) {
+        let normal = normalize_package(package);
+        for (name, page) in normal.pages {
+            let path = format!("pages/{name}.dsn");
+            let file = File::Page(page);
+            let File::Page(page) = &file else { continue };
+            let text = format_file_spans(&file)
+                .map_or_else(TextMap::empty, |(text, spans)| TextMap::new(text, spans));
+            for tree in &page.trees {
+                things(&path, tree, &text, &mut out);
+            }
+        }
+        for (name, tree) in normal.templates {
+            let path = format!("templates/{name}.dsn");
             let file = File::Thing(tree);
             let File::Thing(tree) = &file else { continue };
             let text = format_file_spans(&file)
@@ -72,15 +84,7 @@ fn diagnostic(construct: &str) -> Diagnostic {
 }
 
 fn thing_files(package: &Package) -> impl Iterator<Item = (String, &ThingTree)> {
-    let screens = package.screens.iter().map(|(name, tree)| (format!("screens/{name}.dsn"), tree));
-    let templates = package.templates.iter().map(|(name, tree)| (format!("templates/{name}.dsn"), tree));
-    screens.chain(templates)
-}
-
-fn thing_files_owned(package: Package) -> impl Iterator<Item = (String, ThingTree)> {
-    let screens = package.screens.into_iter().map(|(name, tree)| (format!("screens/{name}.dsn"), tree));
-    let templates = package.templates.into_iter().map(|(name, tree)| (format!("templates/{name}.dsn"), tree));
-    screens.chain(templates)
+    package.source_trees()
 }
 
 /// The uses in every argument and property line of a file's things.

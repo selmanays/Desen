@@ -83,8 +83,10 @@ fn playground_parses_as_a_package() {
     assert!(diagnostics.is_empty(), "{diagnostics:#?}");
     let package = package.unwrap();
     assert_eq!(package.manifest.owner, "desen");
-    assert_eq!(package.screens.len(), 1);
+    assert_eq!(package.pages.len(), 1);
     assert_eq!(package.templates.len(), 8);
+    assert_eq!(package.screens().count(), 1);
+    assert_eq!(package.templates().count(), 8);
     let printed = desen_core::syntax::format_package(&package);
     assert_eq!(printed.len(), files.len());
     for ((path, text), (source_path, source)) in printed.iter().zip(&files) {
@@ -113,6 +115,7 @@ fn block_path(heading: &str, first_word: &str, first_line: &str) -> Option<Strin
         "type" | "data" | "action" => return Some(named.unwrap_or_else(|| "contract.dsn".to_string())),
         "variables" => "variables",
         "sample" => "samples",
+        "page" => "pages",
         "thing" => "templates",
         _ => return None,
     };

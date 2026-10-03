@@ -71,6 +71,7 @@ struct Frame {
 
 fn frame_of(w: &World, site: Site) -> Frame {
     match site {
+        Site::Definition(_) => Frame { copy: None, thing: None, layer: LayerKind::Own },
         Site::Thing(r, layer) => Frame { copy: w.thing(r).map(|t| t.copy), thing: Some(r), layer },
         Site::Copy(c, layer) => Frame { copy: Some(c), thing: None, layer },
     }

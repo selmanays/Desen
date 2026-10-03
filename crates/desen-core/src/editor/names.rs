@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use super::{PageKind, Target};
+use super::{CreateKind, Page, PageKind, Target};
 use crate::syntax::document::{Package, ThingId, ThingTree};
 use crate::value::Value;
 
@@ -18,31 +18,56 @@ pub(crate) fn thing_name(tree: &ThingTree, ignore: Option<ThingId>, prefix: &str
     numbered(prefix, 1, |name| taken.contains(name))
 }
 
-/// A page's name: `screen-<n>` or `template-<n>`, free among every page's
-/// file name, in any letter case.
-pub(crate) fn page_name(document: &Package, kind: PageKind, ignore: Option<&str>) -> String {
+/// An independent root's name, unique among roots of its page.
+pub(crate) fn root_name(document: &Package, page: &Page, ignore: Option<&str>, prefix: &str) -> String {
+    let taken: BTreeSet<&str> = document
+        .pages
+        .get(&page.name)
+        .into_iter()
+        .flat_map(|p| p.trees.iter())
+        .filter_map(ThingTree::root)
+        .map(|root| root.name.as_str())
+        .filter(|name| Some(*name) != ignore)
+        .collect();
+    numbered(prefix, 1, |name| taken.contains(name))
+}
+
+/// A page's name, unique without regard to letter case.
+pub(crate) fn page_name(document: &Package, ignore: Option<&str>) -> String {
     let taken: BTreeSet<String> = document
-        .screens
+        .pages
         .keys()
-        .chain(document.templates.keys())
         .filter(|name| Some(name.as_str()) != ignore)
         .map(|name| name.to_ascii_lowercase())
         .collect();
-    let prefix = match kind {
-        PageKind::Screen => "screen",
-        PageKind::Template => "template",
-    };
-    numbered(prefix, 1, |name| taken.contains(name))
+    numbered("page", 1, |name| taken.contains(name))
+}
+
+pub(crate) fn create_name(document: &Package, kind: CreateKind, ignore: Option<&str>) -> String {
+    match kind {
+        CreateKind::Page => page_name(document, ignore),
+        CreateKind::Template => numbered("template", 1, |name| {
+            document
+                .templates
+                .keys()
+                .any(|taken| Some(taken.as_str()) != ignore && taken.eq_ignore_ascii_case(name))
+                || document.screens().any(|(taken, _)| taken == name)
+        }),
+    }
 }
 
 /// The engine's name for a thing or a page (08 §8.7), its own name
 /// ignored (§8.7 item 2): `<T>-<n>` for an instance of T, `thing-<n>` for
-/// another thing, `screen-<n>` and `template-<n>` for a page. `None` when
+/// another thing, `page-<n>` for a page and `template-<n>` for a definition. `None` when
 /// the document has no such node.
 pub(crate) fn engine_name(document: &Package, target: &Target) -> Option<String> {
     match target {
         Target::Thing(thing_ref) => {
-            let tree = super::tree::tree(document, &thing_ref.page)?;
+            if thing_ref.page.kind == PageKind::Template && thing_ref.is_root() {
+                super::tree::thing(document, thing_ref)?;
+                return Some(create_name(document, CreateKind::Template, Some(thing_ref.name())));
+            }
+            let tree = super::tree::tree(document, thing_ref)?;
             let id = super::tree::find(tree, &thing_ref.path)?;
             let prefix = match tree.get(id).and_then(|t| t.property("structure.instance")).map(|m| &m.value) {
                 Some(Value::Symbol(template)) => template.to_string(),
@@ -52,9 +77,20 @@ pub(crate) fn engine_name(document: &Package, target: &Target) -> Option<String>
                 },
                 None => "thing".to_string(),
             };
-            Some(thing_name(tree, Some(id), &prefix))
+            Some(if thing_ref.is_root() {
+                root_name(document, &thing_ref.page, Some(thing_ref.name()), &prefix)
+            } else {
+                thing_name(tree, Some(id), &prefix)
+            })
         }
-        Target::Page(page) => Some(page_name(document, page.kind, Some(&page.name))),
+        Target::Page(page) => Some(create_name(
+            document,
+            match page.kind {
+                PageKind::Page => CreateKind::Page,
+                PageKind::Template => CreateKind::Template,
+            },
+            Some(&page.name),
+        )),
     }
 }
 
@@ -91,7 +127,7 @@ pub(crate) fn reaches(document: &Package, from: &str, to: &str) -> bool {
         if !seen.insert(name.clone()) {
             continue;
         }
-        let Some(tree) = document.templates.get(&name) else { continue };
+        let Some(tree) = document.template(&name) else { continue };
         for (id, _) in super::tree::preorder(tree) {
             let instance = tree.get(id).and_then(|t| t.property("structure.instance"));
             if let Some(Value::Symbol(target)) = instance.map(|m| &m.value) {
@@ -100,4 +136,29 @@ pub(crate) fn reaches(document: &Package, from: &str, to: &str) -> bool {
         }
     }
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn template_names_skip_screen_exports_and_require_a_real_rename_target() {
+        let files = [
+            ("package.dsn", "desen 1\n\npackage test/names\n  version: \"0.0.0\"\n  engine: \"1.0\"\n"),
+            ("pages/work.dsn", "page work\n\nthing template-1\n  structure.screen: true\n"),
+            ("templates/template-2.dsn", "thing template-2\n  structure.template: true\n"),
+        ]
+        .map(|(path, text)| (path.to_string(), text.as_bytes().to_vec()));
+        let (package, diagnostics) = crate::syntax::parse_package(&files);
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        assert!(package.is_some(), "canonical files must produce a package");
+        let Some(package) = package else { return };
+        assert_eq!(create_name(&package, CreateKind::Template, None), "template-3");
+        let missing = Target::Thing(super::super::ThingRef {
+            page: Page::template("template-2"),
+            path: vec!["missing".to_string()],
+        });
+        assert_eq!(engine_name(&package, &missing), None);
+    }
 }

@@ -91,8 +91,19 @@ impl Scope {
     }
 }
 
+fn target(document: &Value, root: &str) -> String {
+    let written = crate::eval::package_map::written_value(document).unwrap();
+    let folder = if written.package.templates.contains_key(root) { "templates" } else { "pages" };
+    format!("{folder}/{root}.dsn#{root}")
+}
+
 fn expand(document: &Value, root: &str, scope: &Scope) -> Value {
-    crate::runtime::expand(document, root, &scope.value()).unwrap_or_else(|e| panic!("{e:?}")).0
+    let target = target(document, root);
+    let values =
+        crate::runtime::expand(document, &target, &scope.value()).unwrap_or_else(|e| panic!("{e:?}")).0;
+    let roots = items(&values);
+    assert_eq!(roots.len(), 1, "fixture expects one canvas root");
+    roots[0].clone()
 }
 
 fn field(value: &Value, name: &str) -> Value {
@@ -161,11 +172,11 @@ fn every_diagnostic(root: &Value) -> Vec<String> {
     all(root).iter().flat_map(|n| diagnostics(n).into_iter().map(move |d| format!("{} {d}", id(n)))).collect()
 }
 
-const PLAYGROUND: &str = "screens/playground.dsn#playground";
+const PLAYGROUND: &str = "pages/playground.dsn#playground";
 
 /// The playground's root as a canvas draws its main example, `empty`: its
 /// identity carries the example's name (08 §6.2 item 2).
-const EMPTY: &str = "screens/playground.dsn#playground[empty]";
+const EMPTY: &str = "pages/playground.dsn#playground[empty]";
 
 fn text(value: &str) -> Value {
     Value::text(value)
@@ -216,17 +227,21 @@ fn the_playground_screen_expands() {
     assert_eq!(field(&select, "template"), text("tool-button"));
     assert_eq!(property(&select, "content.text.value"), Some(text("Select")));
     assert_eq!(property(&select, "accessibility.state.pressed"), Some(Value::Boolean(true)));
-    // A page row per screen and template of its own document, by name, the
-    // entry screen open.
+    // Authoring pages and reusable definitions have separate lists; the
+    // entry screen's page is open.
     let pages = copies(&root, &format!("{EMPTY}/sidebar/pages-panel/page["));
     let names: Vec<Value> = pages.iter().map(|n| node(&root, &format!("{}/.name", id(n)))).collect();
     let labels: Vec<Option<Value>> = names.iter().map(|n| property(n, "content.text.value")).collect();
-    assert_eq!(labels.len(), 9);
-    assert_eq!(labels[4], Some(text("screens/playground.dsn")));
-    assert_eq!(field(&pages[4], "source"), text(&format!("{PLAYGROUND}/sidebar/pages-panel/page")));
-    assert_eq!(field(&names[4], "source"), text("templates/page-item.dsn#page-item/name"));
-    assert_eq!(property(&names[4], "accessibility.state.current"), Some(Value::Boolean(true)));
-    assert_eq!(property(&names[0], "accessibility.state.current"), Some(Value::Boolean(false)));
+    assert_eq!(labels, [Some(text("pages/playground.dsn"))]);
+    assert_eq!(field(&pages[0], "source"), text(&format!("{PLAYGROUND}/sidebar/pages-panel/page")));
+    assert_eq!(field(&names[0], "source"), text("templates/page-item.dsn#page-item/name"));
+    assert_eq!(property(&names[0], "accessibility.state.current"), Some(Value::Boolean(true)));
+    let templates = copies(&root, &format!("{EMPTY}/sidebar/templates-panel/template["));
+    assert_eq!(templates.len(), 8);
+    for template in templates {
+        let name = node(&root, &format!("{}/.name", id(&template)));
+        assert_eq!(property(&name, "accessibility.state.current"), Some(Value::Boolean(false)));
+    }
     // Nothing is selected: the Properties panel is not mounted and has
     // neither properties nor children.
     let panel = node(&root, &format!("{EMPTY}/properties-panel"));
@@ -257,7 +272,7 @@ fn the_playground_screen_expands() {
 fn each_playground_template_expands_from_its_example() {
     let document = playground();
     for (template, step, child, path, value) in [
-        ("page-item", "[page]", Some("name"), "content.text.value", text("screens/home.dsn")),
+        ("page-item", "[page]", Some("name"), "content.text.value", text("pages/home.dsn")),
         ("layer-row", "[thing]", Some("name"), "content.text.value", text("sidebar")),
         ("property-row", "[written]", Some("name"), "content.text.value", text("appearance.fill.color")),
         ("properties-panel", "[selected]", Some("title"), "content.text.value", text("Properties")),
@@ -300,7 +315,7 @@ fn every_playground_page_draws_each_of_its_examples() {
         ("selection-mark", &["frame", "point"][..]),
         ("tool-button", &["inactive", "active", "disabled"][..]),
     ] {
-        let (examples, _) = crate::runtime::canvas::examples(&document, page).unwrap();
+        let (examples, _) = crate::runtime::canvas::examples(&document, &target(&document, page)).unwrap();
         let expected: Vec<Value> = if names.is_empty() {
             vec![Value::None]
         } else {
@@ -434,14 +449,16 @@ fn node_ids_are_the_runtime_identities() {
     let root = expand(&playground(), "playground", &opened());
     let mounted: Vec<String> =
         all(&root).iter().filter(|n| field(n, "mounted") == Value::Boolean(true)).map(id).collect();
-    let stepless: Vec<String> =
-        mounted.iter().map(|id| format!("{PLAYGROUND}{}", id.strip_prefix(EMPTY).unwrap())).collect();
+    let stepless: Vec<String> = mounted
+        .iter()
+        .map(|id| format!("screens/playground.dsn#playground{}", id.strip_prefix(EMPTY).unwrap()))
+        .collect();
     assert_eq!(stepless, running);
     // Each of the board's copies draws the root of one example and a thing
     // under it each other mounted node of that example as a canvas opens
     // it.
     for example in ["empty", "in-use"] {
-        let key = format!("[\"screens%2Fplayground.dsn%23playground%5B{example}%5D\"]");
+        let key = format!("[\"pages%2Fplayground.dsn%23playground%5B{example}%5D\"]");
         let board = format!("{EMPTY}/stage/workspace/board{key}/");
         let drawn = mounted.iter().filter(|id| id.starts_with(&board)).count();
         let page = expand(&playground(), "playground", &Scope { example: Some(example), ..scope() });
@@ -455,14 +472,14 @@ fn node_ids_are_the_runtime_identities() {
 #[test]
 fn expand_is_pure_and_caches_what_it_compiled() {
     let document = texts(&[("screens/home.dsn", "thing home\n  content.text.value: \"cached\"\n")]);
-    let first = crate::runtime::expand(&document, "home", &scope().value()).unwrap();
-    let second = crate::runtime::expand(&document, "home", &scope().value()).unwrap();
+    let first = crate::runtime::expand(&document, "pages/home.dsn#home", &scope().value()).unwrap();
+    let second = crate::runtime::expand(&document, "pages/home.dsn#home", &scope().value()).unwrap();
     assert_eq!(first.0, second.0);
     assert!(first.1 > 0);
     assert_eq!(second.1, 0);
 }
 
-const TASKS: &str = "screens/tasks-app.dsn#tasks-app";
+const TASKS: &str = "pages/tasks-app.dsn#tasks-app";
 
 fn mounted_state(root: &Value) -> Vec<(&'static str, bool)> {
     ["loading", "empty", "failed", "list"]
@@ -546,7 +563,7 @@ fn sources_take_their_samples() {
     let root = expand(&document, "home", &scope());
     assert_eq!(every_diagnostic(&root), Vec::<String>::new());
     let value = |root: &Value, name: &str, path: &str| {
-        property(&node(root, &format!("screens/home.dsn#home/{name}")), path)
+        property(&node(root, &format!("pages/home.dsn#home/{name}")), path)
     };
     assert_eq!(value(&root, "first", "content.text.value"), Some(text("inbox")));
     assert_eq!(value(&root, "status", "content.text.value"), Some(text("ready")));
@@ -555,7 +572,7 @@ fn sources_take_their_samples() {
     assert_eq!(value(&root, "page", "accessibility.label"), Some(text("1")));
     // The argument follows the local state it reads.
     let states = Scope {
-        states: vec![("screens/home.dsn#home@state.local:$folder".to_string(), text("sent"))],
+        states: vec![("pages/home.dsn#home@state.local:$folder".to_string(), text("sent"))],
         ..scope()
     };
     assert_eq!(value(&expand(&document, "home", &states), "first", "content.text.value"), Some(text("sent")));
@@ -679,10 +696,10 @@ fn an_examples_keys_reach_every_node_a_copy_or_nothing() {
          self.interaction.pointer.pressed ? \"pressed\" : \"up\"], \" \")\n    structure.each: [\"x\", \"y\"]\n",
     )]);
     let root = expand(&document, "list", &scope());
-    assert_eq!(id(&root), "screens/list.dsn#list[a]");
+    assert_eq!(id(&root), "pages/list.dsn#list[a]");
     assert_eq!(property(&root, "content.text.value"), Some(text("set")));
     let row = |key: &str| {
-        property(&node(&root, &format!("screens/list.dsn#list[a]/row[\"{key}\"]")), "content.text.value")
+        property(&node(&root, &format!("pages/list.dsn#list[a]/row[\"{key}\"]")), "content.text.value")
     };
     assert_eq!(row("x"), Some(text("hovered pressed")));
     assert_eq!(row("y"), Some(text("hovered up")));
@@ -692,7 +709,7 @@ fn an_examples_keys_reach_every_node_a_copy_or_nothing() {
 #[test]
 fn an_unknown_example_fails_with_r7005() {
     let named = Scope { example: Some("hovered"), ..scope() };
-    let failed = crate::runtime::expand(&tab(), "tab", &named.value()).map_err(|e| e.code);
+    let failed = crate::runtime::expand(&tab(), "templates/tab.dsn#tab", &named.value()).map_err(|e| e.code);
     assert_eq!(failed, Err("R7005"));
 }
 
@@ -711,7 +728,7 @@ fn a_record_example_adds_no_identity_step() {
     let root = expand(&document, "chip", &scope());
     assert_eq!(id(&root), "templates/chip.dsn#chip");
     assert_eq!(property(&root, "content.text.value"), Some(text("Record")));
-    assert_eq!(id(&expand(&document, "home", &scope())), "screens/home.dsn#home");
+    assert_eq!(id(&expand(&document, "home", &scope())), "pages/home.dsn#home");
 }
 
 /// 08 §11.1 item 1: a `structure.example` line with a check error is left
@@ -730,7 +747,8 @@ fn an_example_line_with_a_check_error_is_ignored_whole() {
     assert_eq!(property(&root, "content.text.value"), Some(text("Tab")));
     assert!(diagnostics(&root).iter().any(|d| d.starts_with("D3805")), "{:?}", diagnostics(&root));
     let named = Scope { example: Some("a"), ..scope() };
-    let failed = crate::runtime::expand(&document, "tab", &named.value()).map_err(|e| e.code);
+    let failed =
+        crate::runtime::expand(&document, "templates/tab.dsn#tab", &named.value()).map_err(|e| e.code);
     assert_eq!(failed, Err("R7005"));
 }
 
@@ -763,7 +781,7 @@ fn scope_states_give_locals_their_values() {
     ]);
     let root = expand(&playground(), "playground", &states);
     assert_eq!(every_diagnostic(&root), Vec::<String>::new());
-    let page = node(&root, &format!("{EMPTY}/sidebar/pages-panel/page[\"tool-button\"]/.name"));
+    let page = node(&root, &format!("{EMPTY}/sidebar/templates-panel/template[\"tool-button\"]/.name"));
     assert_eq!(property(&page, "accessibility.state.current"), Some(Value::Boolean(true)));
     let board = node(
         &root,
@@ -795,11 +813,11 @@ fn scope_states_give_locals_their_values() {
 #[test]
 fn canvases_nest_at_most_embed_depth_deep() {
     let home = "thing home\n  content.text.value: \"+{$inner}\"\n  accessibility.label: join($codes, \",\")\n  \
-         state.derived: {\n    $canvas = expand(parse-package(self.data.package.files).document, \"home\", \
+         state.derived: {\n    $canvas = expand(parse-package(self.data.package.files).document, \"pages/home.dsn#home\", \
          { environment: {}, modes: {}, arguments: {}, states: {}, data: {}, statuses: {}, \
          forced: { \"*\": { data.package.files: self.data.package.files } }, now: now(1s), seed: 0 }),\n    \
-         $inner = $canvas.properties[\"content.text.value\"] ?? \"\",\n    \
-         $codes = concat(map($canvas.diagnostics ?? [], $d -> $d.code), compact([$canvas.properties[\"accessibility.label\"]])),\n  }\n";
+         $inner = $canvas[0].properties[\"content.text.value\"] ?? \"\",\n    \
+         $codes = concat(map($canvas[0].diagnostics ?? [], $d -> $d.code), compact([$canvas[0].properties[\"accessibility.label\"]])),\n  }\n";
     let document = texts(&[("screens/home.dsn", home)]);
     let files = map(&[("package.dsn", text(MANIFEST)), ("screens/home.dsn", text(home))]);
     let forced = || Scope {
@@ -828,7 +846,7 @@ fn scope_forced_gives_readouts() {
          thing b\n    content.text.value: self.interaction.pointer.hovered ? \"hovered\" : \"rest\"\n",
     )]);
     let value = |root: &Value, name: &str, path: &str| {
-        property(&node(root, &format!("screens/home.dsn#home/{name}")), path)
+        property(&node(root, &format!("pages/home.dsn#home/{name}")), path)
     };
     let root = expand(&document, "home", &scope());
     assert_eq!(value(&root, "a", "content.text.value"), Some(text("rest")));
@@ -843,12 +861,12 @@ fn scope_forced_gives_readouts() {
             ("height", Value::Number(10.0)),
         ]),
     )]);
-    let forced = Scope { forced: vec![("screens/home.dsn#home/a".to_string(), hovered.clone())], ..scope() };
+    let forced = Scope { forced: vec![("pages/home.dsn#home/a".to_string(), hovered.clone())], ..scope() };
     let root = expand(&document, "home", &forced);
     assert_eq!(value(&root, "a", "content.text.value"), Some(text("hovered")));
     assert_eq!(value(&root, "b", "content.text.value"), Some(text("rest")));
     let everywhere = Scope {
-        forced: vec![("*".to_string(), hovered), ("screens/home.dsn#home/a".to_string(), bounds)],
+        forced: vec![("*".to_string(), hovered), ("pages/home.dsn#home/a".to_string(), bounds)],
         ..scope()
     };
     let root = expand(&document, "home", &everywhere);
@@ -882,7 +900,7 @@ fn scope_modes_choose_token_values() {
     let dark = Scope { modes: vec![("scheme", Value::symbol("dark"))], ..scope() };
     let root = expand(&document, "home", &dark);
     assert_eq!(property(&root, "appearance.fill.color"), Some(color(0x0C8CE9)));
-    let light = node(&root, "screens/home.dsn#home/light");
+    let light = node(&root, "pages/home.dsn#home/light");
     assert_eq!(property(&light, "appearance.fill.color"), Some(color(0x0D99FF)));
 }
 
@@ -900,7 +918,7 @@ fn scope_environment_and_now_reach_readouts_and_the_clock() {
     assert_eq!(every_diagnostic(&root), Vec::<String>::new());
     assert_eq!(property(&root, "content.text.value"), Some(text("1280x800")));
     assert_eq!(property(&root, "accessibility.label"), Some(text("light")));
-    let clock = node(&root, "screens/home.dsn#home/clock");
+    let clock = node(&root, "pages/home.dsn#home/clock");
     assert_eq!(property(&clock, "content.text.value"), Some(text("1970")));
     let environment = Scope {
         environment: vec![
@@ -913,7 +931,7 @@ fn scope_environment_and_now_reach_readouts_and_the_clock() {
     let root = expand(&document, "home", &environment);
     assert_eq!(property(&root, "content.text.value"), Some(text("390x844")));
     assert_eq!(property(&root, "accessibility.label"), Some(text("dark")));
-    let clock = node(&root, "screens/home.dsn#home/clock");
+    let clock = node(&root, "pages/home.dsn#home/clock");
     assert_eq!(property(&clock, "content.text.value"), Some(text("2026")));
 }
 
@@ -925,9 +943,9 @@ fn scope_environment_and_now_reach_readouts_and_the_clock() {
 fn expand_in_an_engine_takes_its_environment_where_the_scope_gives_none() {
     let call = |environment: &str| {
         format!(
-            "expand(parse-package(self.data.package.files).document, \"probe\", {{ environment: {environment}, \
+            "expand(parse-package(self.data.package.files).document, \"pages/probe.dsn#probe\", {{ environment: {environment}, \
              modes: {{}}, arguments: {{}}, states: {{}}, data: {{}}, statuses: {{}}, forced: {{}}, now: $opened, seed: 0 }})\
-             .properties[\"content.text.value\"]"
+             [0].properties[\"content.text.value\"]"
         )
     };
     let home = format!(
@@ -973,9 +991,9 @@ fn expand_in_an_engine_takes_its_environment_where_the_scope_gives_none() {
 fn drawing_in_an_engine(probe: &str, environment: &str, env: EnvironmentValues) -> Harness {
     let home = format!(
         "thing home\n  state.local: {{ $opened: time = now() }}\n  state.derived: {{\n    $drawn = \
-         expand(parse-package(self.data.package.files).document, \"probe\", {{ environment: {environment}, \
+         expand(parse-package(self.data.package.files).document, \"pages/probe.dsn#probe\", {{ environment: {environment}, \
          modes: {{}}, arguments: {{}}, states: {{}}, data: {{}}, statuses: {{}}, forced: {{}}, now: $opened, seed: 0 }})\
-         .properties[\"content.text.value\"],\n  }}\n"
+         [0].properties[\"content.text.value\"],\n  }}\n"
     );
     let sources = [("screens/home.dsn", home.as_str()), ("screens/probe.dsn", probe)];
     let package = crate::runtime::tests::package("home", &sources);
@@ -1070,17 +1088,17 @@ fn a_nested_canvas_reads_the_environment_field_by_field() {
     let expands = || crate::runtime::canvas::EXPANDS.with(std::cell::Cell::get);
     let middle = |environment: &str| {
         format!(
-            "thing middle\n  content.text.value: expand(parse-package(self.data.package.files).document, \"inner\", \
+            "thing middle\n  content.text.value: expand(parse-package(self.data.package.files).document, \"pages/inner.dsn#inner\", \
              {{ environment: {environment}, modes: {{}}, arguments: {{}}, states: {{}}, data: {{}}, statuses: {{}}, \
-             forced: {{}}, now: time(\"2026-01-01T00:00:00Z\"), seed: 0 }}).properties[\"content.text.value\"] ?? \"\"\n"
+             forced: {{}}, now: time(\"2026-01-01T00:00:00Z\"), seed: 0 }})[0].properties[\"content.text.value\"] ?? \"\"\n"
         )
     };
     let inner = "thing inner\n  content.text.value: \"{self.responsive.input.modality} \
                  {self.responsive.viewport.safe-area.top}\"\n";
     let home = "thing home\n  state.local: { $opened: time = now() }\n  state.derived: {\n    $drawn = \
-                expand(parse-package(self.data.package.files).document, \"middle\", { environment: {}, modes: {}, \
+                expand(parse-package(self.data.package.files).document, \"pages/middle.dsn#middle\", { environment: {}, modes: {}, \
                 arguments: {}, states: {}, data: {}, statuses: {}, forced: { \"*\": { data.package.files: \
-                self.data.package.files } }, now: $opened, seed: 0 }).properties[\"content.text.value\"],\n  }\n";
+                self.data.package.files } }, now: $opened, seed: 0 })[0].properties[\"content.text.value\"],\n  }\n";
     let launch = |middle: &str| {
         let sources =
             [("screens/home.dsn", home), ("screens/middle.dsn", middle), ("screens/inner.dsn", inner)];
@@ -1125,8 +1143,8 @@ fn a_nested_canvas_reads_the_environment_field_by_field() {
 #[test]
 fn a_nested_canvas_takes_the_outer_drawings_environment() {
     let home = "thing home\n  content.text.value: $inner\n  state.derived: {\n    $inner = expand(parse-package(\
-         self.data.package.files).document, \"probe\", { environment: {}, modes: {}, arguments: {}, states: {}, \
-         data: {}, statuses: {}, forced: {}, now: now(1s), seed: 0 }).properties[\"content.text.value\"] ?? \"\",\n  }\n";
+         self.data.package.files).document, \"pages/probe.dsn#probe\", { environment: {}, modes: {}, arguments: {}, states: {}, \
+         data: {}, statuses: {}, forced: {}, now: now(1s), seed: 0 })[0].properties[\"content.text.value\"] ?? \"\",\n  }\n";
     let probe = "thing probe\n  content.text.value: \"{self.responsive.viewport.width}x{self.responsive.viewport.height}\"\n";
     let document = texts(&[("screens/home.dsn", home), ("screens/probe.dsn", probe)]);
     let files = map(&[
@@ -1162,7 +1180,8 @@ fn scope_seed_starts_the_uid_sequence() {
     assert_eq!(uids(3.0), (Some(text(&first)), Some(text(&second))));
     assert_ne!(uids(4.0), uids(3.0));
     let error =
-        crate::runtime::expand(&document, "home", &Scope { seed: -1.0, ..scope() }.value()).unwrap_err();
+        crate::runtime::expand(&document, "pages/home.dsn#home", &Scope { seed: -1.0, ..scope() }.value())
+            .unwrap_err();
     assert_eq!(error.code, "R7005");
 }
 
@@ -1196,7 +1215,7 @@ fn properties_hold_only_what_the_canvas_draws() {
     assert_eq!(keys, ["content.text.value", "accessibility.relations.labelled-by"]);
     assert_eq!(
         property(&root, "accessibility.relations.labelled-by"),
-        Some(text("screens/home.dsn#home/caption"))
+        Some(text("pages/home.dsn#home/caption"))
     );
     assert!(diagnostics(&root).iter().any(|d| d.starts_with("R7015")), "{:?}", diagnostics(&root));
 }
@@ -1208,7 +1227,7 @@ fn a_failing_expression_leaves_the_schema_default() {
     let source = "thing home\n  state.local: { $zero = 0 }\n\n  thing text\n    content.text.value: \"a\"\n    \
                   content.text.size: 10 / $zero\n";
     let root = expand(&texts(&[("screens/home.dsn", source)]), "home", &scope());
-    let text_node = node(&root, "screens/home.dsn#home/text");
+    let text_node = node(&root, "pages/home.dsn#home/text");
     assert_eq!(property(&text_node, "content.text.size"), Some(Value::Number(14.0)));
     assert!(diagnostics(&text_node).iter().any(|d| d.starts_with("R7004")), "{:?}", diagnostics(&text_node));
     assert!(diagnostics(&root).is_empty());
@@ -1229,7 +1248,7 @@ fn faulty_documents_compile_as_11_1_says() {
     assert_eq!(property(&root, "content.text.value"), Some(text("5")));
     assert_eq!(property(&root, "content.text.size"), None);
     assert_eq!(property(&root, "accessibility.label"), None);
-    let missing = node(&root, "screens/home.dsn#home/missing");
+    let missing = node(&root, "pages/home.dsn#home/missing");
     assert_eq!(field(&missing, "mounted"), Value::Boolean(true));
     assert_eq!(field(&missing, "template"), text("nowhere"));
     assert_eq!(field(&missing, "properties"), Value::record(Record::new()));
@@ -1242,9 +1261,14 @@ fn faulty_documents_compile_as_11_1_says() {
 #[test]
 fn a_wrong_root_or_scope_fails_the_call() {
     let document = texts(&[("screens/home.dsn", "thing home\n")]);
-    assert_eq!(crate::runtime::expand(&document, "away", &scope().value()).unwrap_err().code, "R7005");
     assert_eq!(
-        crate::runtime::expand(&document, "home", &Value::record(Record::new())).unwrap_err().code,
+        crate::runtime::expand(&document, "pages/away.dsn#away", &scope().value()).unwrap_err().code,
+        "R7005"
+    );
+    assert_eq!(
+        crate::runtime::expand(&document, "pages/home.dsn#home", &Value::record(Record::new()))
+            .unwrap_err()
+            .code,
         "R7006"
     );
 }
@@ -1287,14 +1311,14 @@ fn instances_open_dependency_templates() {
     let folder = crate::syntax::read_folder(files, &[]);
     assert!(folder.diagnostics.is_empty(), "{:?}", folder.diagnostics);
     let root = expand(&package_value(&folder), "home", &scope());
-    let badge = node(&root, "screens/home.dsn#home/badge");
+    let badge = node(&root, "pages/home.dsn#home/badge");
     assert_eq!(field(&badge, "template"), text("ui::badge"));
     assert_eq!(property(&badge, "content.text.value"), Some(text("New loud")));
     assert_eq!(
         property(&badge, "appearance.fill.color"),
         Some(Value::Color(crate::value::Color { r: 255, g: 0, b: 0, a: 255 }))
     );
-    let mark = node(&root, "screens/home.dsn#home/badge/.mark");
+    let mark = node(&root, "pages/home.dsn#home/badge/.mark");
     // A vendored file's only identity is its path (08 §6.1).
     assert_eq!(field(&mark, "source"), text("packages/ui/templates/badge.dsn"));
     assert_eq!(field(&mark, "template"), text("icons::dot"));
@@ -1322,9 +1346,9 @@ fn a_missing_argument_takes_the_zero_value() {
         ),
     ]);
     let root = expand(&document, "home", &scope());
-    let count = node(&root, "screens/home.dsn#home/count");
+    let count = node(&root, "pages/home.dsn#home/count");
     assert_eq!(property(&count, "content.text.value"), Some(text("0")));
-    let photo = node(&root, "screens/home.dsn#home/photo");
+    let photo = node(&root, "pages/home.dsn#home/photo");
     assert_eq!(field(&photo, "properties"), Value::record(Record::new()));
     assert!(children(&photo).is_empty());
     assert_eq!(field(&photo, "template"), text("picture"));
@@ -1363,7 +1387,7 @@ fn handles_and_sources_are_values_of_their_fields() {
     ));
     let root = expand(&texts(&files), "home", &scope());
     assert_eq!(every_diagnostic(&root), Vec::<String>::new());
-    let count = node(&root, "screens/home.dsn#home/count");
+    let count = node(&root, "pages/home.dsn#home/count");
     assert_eq!(property(&count, "content.text.value"), Some(text("1 ready")));
 }
 
@@ -1406,7 +1430,7 @@ fn a_global_readout_is_forced_only_through_the_star() {
         let entries: Vec<(&str, Value)> = names.iter().map(|name| (name.as_str(), text(""))).collect();
         record(&[("data.package.files", record(&entries))])
     };
-    let inner = "screens/home.dsn#home/inner";
+    let inner = "pages/home.dsn#home/inner";
     let by_id = Scope { forced: vec![(inner.to_string(), files(2))], ..scope() };
     let root = expand(&document, "home", &by_id);
     assert_eq!(property(&node(&root, inner), "content.text.value"), Some(text("0")));
@@ -1424,7 +1448,7 @@ fn a_drawn_design_that_opens_its_own_files_opens_nothing() {
     let document = texts(&[(
         "screens/home.dsn",
         "thing home\n  content.text.value: \"{$count}\"\n  \
-         state.derived: { $count = count(entries(parse-package(self.data.package.files).document.screens)) }\n",
+         state.derived: { $count = count(entries(parse-package(self.data.package.files).document.pages)) }\n",
     )]);
     let root = expand(&document, "home", &scope());
     assert_eq!(every_diagnostic(&root), Vec::<String>::new());
@@ -1440,7 +1464,7 @@ fn a_document_not_in_normal_form_is_not_drawn_as_its_normal_form() {
     let Value::Record(original) = &normal else { panic!("a record") };
     let Ok(written) = crate::eval::package_map::written_value(&normal) else { panic!("a document") };
     let mut package = written.package;
-    let tree = package.screens.get_mut("home").unwrap();
+    let tree = package.pages.get_mut("home").unwrap().tree_mut("home").unwrap();
     let root = tree.root.0 as usize;
     tree.things[root].properties[0].1.value =
         Value::expr(crate::syntax::node::Node::List { items: vec![Value::symbol("a"), Value::symbol("b")] });

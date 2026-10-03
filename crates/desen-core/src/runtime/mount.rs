@@ -172,7 +172,7 @@ fn source_entries(cx: &mut Cx<'_>, g: &mut G, slot: SlotId, report: bool) -> Ent
 
 /// Where diagnostics about a slot point: its parent's identity continued by
 /// the slot's definition.
-fn slot_origin(cx: &Cx<'_>, slot: SlotId) -> Origin {
+pub(crate) fn slot_origin(cx: &Cx<'_>, slot: SlotId) -> Origin {
     match cx.w.slot(slot) {
         Some(s) => Origin {
             identity: Rc::from(slot_step(cx, s, s.def).as_str()),
@@ -216,7 +216,7 @@ fn add_copy(
     let declared = def.map_or(&[][..], |d| declared_params(&program, d, is_root));
     // On the canvas the root's parameters are cells its scope starts
     // (08 §9.1 item 1).
-    let canvas_root = is_root && cx.w.canvas.is_some();
+    let canvas_root = is_root && cx.w.canvas.is_some() && d.is_some_and(|d| d.instance.is_none());
     let mut params = Vec::with_capacity(declared.len());
     for (index, param) in declared.iter().enumerate() {
         let node = if canvas_root {
@@ -375,7 +375,8 @@ fn slot_step(cx: &Cx<'_>, slot: &Slot, def: DefId) -> String {
     match slot.lexical.and_then(|(p, l)| cx.w.thing(p).map(|t| (t.identity.clone(), l))) {
         Some((parent, LayerKind::Template)) => format!("{parent}/.{}", d.name),
         Some((parent, LayerKind::Own)) => format!("{parent}/{}", d.name),
-        None => program.identity(def),
+        None if cx.w.canvas.is_some() => program.identity(def),
+        None => program.runtime_identity(def),
     }
 }
 

@@ -1,11 +1,11 @@
-//! The human short run (docs/mvp1-human-run.md): the steps of the rebuild
+//! The human short run (docs/playground-v1-human-run.md): the steps of the rebuild
 //! script S that start a new project and build `tool-button` with its
 //! examples and the entry screen's toolbar with its buttons.
 //!
 //! The short run is cut from S, never written by hand. A step stays when
 //! the thing it acts on is in [`SCOPE`]: a scope thing, one inside it, or
 //! one on the way to it (created and named only, never selected for its
-//! lines). A Pages or + Screen/+ Template step stays when a step it opens
+//! lines). A Pages or + Page step stays when a step it opens
 //! the way for stays. The steps are then played from the editor at launch:
 //! a line the editor refuses there, because it reads the editor's own
 //! state that the short run does not build (such as `$tool`), is left out
@@ -18,7 +18,7 @@ use super::ui::{self, Outcome, Ui};
 
 /// What the short run builds: these things, with everything inside them.
 pub const SCOPE: [&str; 2] =
-    ["templates/tool-button.dsn#tool-button", "screens/playground.dsn#playground/stage/toolbar"];
+    ["templates/tool-button.dsn#tool-button", "pages/playground.dsn#playground/stage/toolbar"];
 
 /// Whether `thing` is a scope thing or inside one: its lines are built.
 pub fn builds(thing: &str) -> bool {
@@ -95,12 +95,25 @@ fn step_stays(script: &[Step], keep: &[bool], i: usize, subject: &str) -> bool {
     let next = keep.get(i + 1).copied().unwrap_or(false);
     match &step.act {
         Act::NewProject { .. } => true,
+        Act::PageName { text } => SCOPE.iter().any(|s| s.starts_with(&format!("pages/{text}.dsn#"))),
+        Act::Entry { text } => SCOPE
+            .iter()
+            .any(|s| s.split_once('#').is_some_and(|(_, p)| p == text || p.starts_with(&format!("{text}/")))),
+        Act::Place { .. } => builds(subject),
         Act::Name { .. } => in_scope(subject),
-        Act::Select { .. } | Act::Set { .. } | Act::Key { .. } => builds(subject),
-        // The thing Add makes, and the root SelectRoot selects, is named by
-        // the step after it; + Screen and + Template open a page whose root
+        Act::Set { key, .. } if key == "structure.screen" => in_scope(subject),
+        Act::Select { .. } => {
+            builds(subject)
+                || (next && matches!(script.get(i + 1).map(|s| &s.act), Some(Act::Name { .. })))
+                || (i + 1..script.len())
+                    .take_while(|&j| matches!(script[j].act, Act::Set { .. } | Act::Key { .. }))
+                    .any(|j| keep[j])
+        }
+        Act::Set { .. } | Act::Key { .. } => builds(subject),
+        // The thing Add or AddRoot makes is named by
+        // the step after it; + Page open a page whose root
         // that step selects.
-        Act::Add { .. } | Act::SelectRoot | Act::Create { .. } => next,
+        Act::Add { .. } | Act::AddRoot | Act::Create { .. } => next,
         // A page stays open until the next page act: it stays when a step
         // on it stays.
         Act::Open { .. } => (i + 1..script.len())
@@ -118,10 +131,17 @@ pub fn describe(act: &Act) -> String {
         Act::NewProject { identity } => {
             format!("Project: `Package` kutusuna `{identity}` yaz, New project'e bas.")
         }
-        Act::Create { kind } if kind == "screen" => "Pages: + Screen'e bas.".into(),
-        Act::Create { .. } => "Pages: + Template'e bas.".into(),
-        Act::Open { file } => format!("Pages: `{file}` satırına bas."),
-        Act::SelectRoot => "Layers: ilk satıra, page'in root'una bas.".into(),
+        Act::Create { kind } if kind == "template" => "Templates: + Template'e bas.".into(),
+        Act::Create { .. } => "Pages: + Page'e bas.".into(),
+        Act::PageName { text } => format!("Pages, Page name: `{text}` yaz, Enter."),
+        Act::AddRoot => "Layers: + Thing'e bas.".into(),
+        Act::Entry { text } => format!("Project, Entry: `{text}` yaz, Enter."),
+        Act::Place { x, y } => format!("Canvas X'e `{x}`, Canvas Y'ye `{y}` yaz; her birinde Enter."),
+        Act::Open { file } => format!(
+            "{}: `{file}` satırına bas.",
+            if file.starts_with("templates/") { "Templates" } else { "Pages" }
+        ),
+
         Act::Select { thing } => format!("Layers: `{}` satırına bas.", path(thing)),
         Act::Add { inside } => format!("Toolbar: Add'e bas. Layers: `{}` satırına bas.", path(inside)),
         Act::Name { text } => format!("Properties, Name: `{text}` yaz, Enter."),
@@ -130,7 +150,7 @@ pub fn describe(act: &Act) -> String {
     }
 }
 
-/// The checklist block of docs/mvp1-human-run.md.
+/// The checklist block of docs/playground-v1-human-run.md.
 pub fn checklist(run: &ShortRun) -> String {
     let mut out = String::new();
     for (i, step) in run.steps.iter().enumerate() {

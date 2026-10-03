@@ -188,6 +188,7 @@ pub fn parse_file(path: &str, text: &[u8]) -> (Option<File>, Vec<Diagnostic>) {
 fn declaration_name(file: &File) -> Option<String> {
     match file {
         File::Variables(c) => Some(c.name.clone()),
+        File::Page(page) => Some(page.name.clone()),
         File::Sample(s) => Some(s.name.clone()),
         File::Thing(tree) => tree.root().map(|t| t.name.clone()),
         _ => None,

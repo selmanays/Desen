@@ -4,6 +4,12 @@ Kurucunun sorgulamasıyla ortaya çıkan önemli konular. Her soru neyi açığa
 
 Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **uygulanıyor**, **kapandı**.
 
+## 2026-10-03 — Playground sürümleri ve boş çalışma alanı
+
+**İstek.** Playground sürüm 1 ve sürüm 2 aynı editörün ardışık sürümleridir. Yeni çalışma alanı, tasarımcı Thing ekleyene kadar boş olmalıdır.
+
+**Karşılığı.** `create(page)` yalnız Page belgesi oluşturur; `add` gerçek Thing ekler. Template’ler bağımsız kalır. Ayrımın nedeni [karar belgesinde](decisions/page-workspaces.md), uygulanan kapsam [sürüm 1](playground-v1.md) belgesindedir. İnsan denemesi yeni ve ayrı işaretlerle bekler.
+
 ## 2026-09-29 — Araç çubuğundaki Delete düğmesi nereden çıktı?
 
 **Soru.** Toolbar'a Add ve Select'in yanına bir Delete düğmesi geldi; neden?
@@ -73,7 +79,7 @@ Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **u
 - Kurucunun modeli: tasarımcı canvas'ta bir thing ekler ve ayarından onu kök ekran yapar. Bu dilin dosya modeline uyar: bir screen, kök thing'i ekran olan bir dosyadır ve onu editörün `create` komutu yazar (08 §8.3). "Bu thing'i ekran yap", düzenleme aşamasında bu komutun arayüzü olabilir.
 - Açık bir model sorusu: kurucu ekranın yanına deneme tasarımları koymak istiyor. Bugün bir screen dosyasında tek bir kök vardır (02); bir sayfanın birden çok üst düzey thing taşıyabilmesi dil ve belge modelinde bir karardır.
 
-**Durum.** Açık; çerçeve ve önizleme penceresi kaldırıldı, kök doğrudan çiziliyor. Ekran kurma akışı ve sayfada birden çok üst düzey thing düzenleme aşamasında ele alınacak.
+**Durum.** Çalışma alanı ayrımı 2026-10-03 isteğiyle uygulandı: Page boş veya çok köklüdür; screen rolü tasarımcının Thing’e verdiği `structure.screen` satırıdır. Yukarıdaki açıklamalar önceki modelin kaydıdır. Güncel kural: [Page ile Thing ayrımı](decisions/page-workspaces.md).
 
 ## 2026-09-28 — Desen tvOS'ta, watchOS'ta, hatta saatte çalışabilir mi?
 

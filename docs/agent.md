@@ -42,11 +42,11 @@ Oturum bir projeyi açarak ya da yeni bir proje başlatarak başlar. Bunlar da `
 7. **Geçerlilik kurgu gereğidir.** Seçeneklerin hepsi geçerli değerlerden oluşur ve her komuttan sonra checker çalışır. Agent geçersiz bir package üretemez, olmayan bir property uyduramaz.
 8. **Agent'a verilen bağlam:** kullanıcının isteği, o anki belge ve adımın bağlamı. Belge, `data.schema` ile birlikte agent'ın anlayacağı yapıda verilir.
 9. **Model bağımsızlığı.** Agent'ın arayüzü "typed soru, typed cevap" biçimindedir ve Jev'e özel değildir. Jev ilk sağlayıcıdır, text model ayrı bir sağlayıcıdır. Sağlayıcılar değişse de editor ve engine değişmez.
-10. **Aynı seçenek modeli tasarımcı arayüzünü de besler.** Playground’daki text input'ların yerini ileride tam da bu seçenekleri gösteren seçiciler alacak. Tasarımcı dostu arayüz ile agent aynı modeli kullanır.
+10. **Aynı seçenek modeli tasarımcı arayüzünü de besler.** Playground'un ilk sürümündeki text input'ların yerini ileride tam da bu seçenekleri gösteren seçiciler alacak. Tasarımcı dostu arayüz ile agent aynı modeli kullanır.
 
 ## Açık noktalar
 
 - **Büyük isteklerin planlanması.** "Login sayfası" gibi bir isteğin adımlara bölünmesi Jev'in ardışık seçimleriyle mi yapılacak, yoksa önce bir text model mi plan çıkaracak? Sample'lardaki anlatım şimdilik ilkini varsayar: her adımda bir sonraki işlemi Jev seçer.
 - **Token'ı olmayan değerler.** Package'ta token tanımlıysa boşluk, renk, radius, kenarlık ve font gibi değerler agent'a doğrudan token seçenekleri olarak sunulur ([tokens.md](tokens.md)); token sistemi geliştikçe bu açık nokta kendiliğinden küçülür. Hiç token tanımlı değilse bu tür değerler varsayılan seçeneklerle üretilebilir; ama bu varsayılanlar henüz kurgulanmadı, açık soru olarak kalıyor.
 - **Seçenek sayısı.** Jev'in tek bir soruda kaç seçeneği iyi değerlendirdiği ölçülmeli. Ontology ağacının kademe kademe seçilmesi bu yüzden önemli.
-- **Zamanlama.** Ürünün içindeki agent Playground’da yok; Playground sürüm 1'in kabulünde dışarıdan bir ajan editörü sadece arayüzüyle kullanır ([playground-v1.md](playground-v1.md), Başarı ölçütü). Ama `data.schema`'nın seçenek modeli ve editor komutları şimdiden bu hedefe göre tasarlanır.
+- **Zamanlama.** Ürünün içindeki agent Playground'un ilk sürümünde yok; Playground sürüm 1'in kabulünde dışarıdan bir ajan editörü sadece arayüzüyle kullanır ([playground-v1.md](playground-v1.md), Başarı ölçütü). Ama `data.schema`'nın seçenek modeli ve editor komutları şimdiden bu hedefe göre tasarlanır.

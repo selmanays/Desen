@@ -162,7 +162,7 @@ fn used_members(package: &Package) -> BTreeSet<Rc<str>> {
         }
         _ => {}
     };
-    for tree in package.screens.values() {
+    for (_, tree) in package.screens() {
         for thing in &tree.things {
             for member in thing.properties.iter().map(|(_, m)| m).chain(thing.arguments.values()) {
                 walk(&member.value, &mut note);

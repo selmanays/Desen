@@ -1,4 +1,4 @@
-//! The baseline of the MVP 2 Tasks trial (docs/mvp-2.md): `desen check` on
+//! The baseline of the Playground version 2 Tasks trial (docs/playground-v2.md): `desen check` on
 //! the answer key reports exactly the constructs this engine build lacks
 //! (R7403, 09 §7.3 item 5) and nothing else. As a stage completes one of
 //! them for the subset, its line leaves this list.
@@ -27,9 +27,9 @@ fn answer_key() -> std::path::PathBuf {
 #[test]
 fn the_answer_key_fails_only_on_the_constructs_this_build_lacks() {
     let expected = [
-        "screens/tasks-app.dsn:9:3: E R7403 The key `data.binding` is not implemented by this engine build.",
-        "screens/tasks-app.dsn:57:48: E R7403 The action `invoke` is not implemented by this engine build.",
-        "screens/tasks-app.dsn:95:34: E R7403 The action `reload` is not implemented by this engine build.",
+        "pages/tasks-app.dsn:11:3: E R7403 The key `data.binding` is not implemented by this engine build.",
+        "pages/tasks-app.dsn:60:48: E R7403 The action `invoke` is not implemented by this engine build.",
+        "pages/tasks-app.dsn:98:34: E R7403 The action `reload` is not implemented by this engine build.",
     ];
     let (code, printed) = check(&answer_key(), &[]);
     assert_eq!(printed.lines().collect::<Vec<_>>(), expected);
@@ -50,9 +50,9 @@ fn the_answer_key_baseline_names_each_use() {
     let found: Vec<(String, String, String)> =
         list.iter().map(|d| (text(d, "code"), text(d, "severity"), text(d, "identity"))).collect();
     let expected = [
-        ("R7403", "error", "screens/tasks-app.dsn#tasks-app@data.binding"),
-        ("R7403", "error", "screens/tasks-app.dsn#tasks-app/form/add@interaction.pointer.click"),
-        ("R7403", "error", "screens/tasks-app.dsn#tasks-app/failed/retry@interaction.pointer.click"),
+        ("R7403", "error", "pages/tasks-app.dsn#tasks-app@data.binding"),
+        ("R7403", "error", "pages/tasks-app.dsn#tasks-app/form/add@interaction.pointer.click"),
+        ("R7403", "error", "pages/tasks-app.dsn#tasks-app/failed/retry@interaction.pointer.click"),
     ];
     assert_eq!(found, expected.map(|(c, s, i)| (c.to_string(), s.to_string(), i.to_string())), "{printed}");
 }

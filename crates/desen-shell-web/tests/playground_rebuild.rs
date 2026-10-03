@@ -137,25 +137,14 @@ fn the_answer_key_is_canonical_checked_and_minimally_covered() {
     notes::strip_notes(&mut package);
     let editor = Editor::new(&package);
     let mut failures = Vec::new();
-    for (file, tree) in package
-        .screens
-        .iter()
-        .map(|(n, t)| (format!("screens/{n}.dsn"), t))
-        .chain(package.templates.iter().map(|(n, t)| (format!("templates/{n}.dsn"), t)))
-    {
+    for (file, tree) in package.source_trees() {
         for (id, _, thing) in ui::things(tree, &file) {
             let at = ThingRef::from_identity(&id).unwrap();
             for (key, member) in thing.properties.iter().filter(|(k, _)| covered.contains(&k.as_str())) {
                 let line = LineRef::new(&at, key);
                 let again = editor.apply(&Command::Set(line, member.value.clone())).unwrap();
-                let page = if file.starts_with("screens/") {
-                    &again.document().screens
-                } else {
-                    &again.document().templates
-                };
-                let tree = &page[&at.page.name];
                 let (_, _, rewritten) =
-                    ui::things(tree, &file).into_iter().find(|(i, _, _)| *i == id).unwrap();
+                    ui::page_things(again.document(), &file).into_iter().find(|(i, _, _)| *i == id).unwrap();
                 let keys = |t: &desen_core::syntax::document::Thing| -> Vec<String> {
                     t.properties.iter().map(|(k, m)| format!("{k}: {:?}", m.value)).collect()
                 };
@@ -201,8 +190,8 @@ fn the_coverage_guard_names_a_construct_with_no_step() {
     let files = package(&[
         ("package.dsn", PACKAGE),
         (
-            "screens/home.dsn",
-            "thing home\n  label: \"x\"\n  appearance.fill.color: var(color.primary)\n  content.text.value: 12\n  unknown.key: 1\n",
+            "pages/home.dsn",
+            "page home\n\nthing home\n  structure.screen: true\n  label: \"x\"\n  appearance.fill.color: var(color.primary)\n  content.text.value: 12\n  unknown.key: 1\n",
         ),
         ("variables/color.dsn", "variables color: color\n  primary: #0D99FF\n"),
         ("README.txt", "Not a package file."),
@@ -212,9 +201,9 @@ fn the_coverage_guard_names_a_construct_with_no_step() {
     let named = [
         "variables/color.dsn#color",
         "README.txt: ",
-        "screens/home.dsn#home@label: no argument row",
-        "screens/home.dsn#home@content.text.value: `check-value` refuses `12`",
-        "screens/home.dsn#home@unknown.key: no row",
+        "pages/home.dsn#home@label: no argument row",
+        "pages/home.dsn#home@content.text.value: `check-value` refuses `12`",
+        "pages/home.dsn#home@unknown.key: no row",
     ];
     assert_eq!(uncovered.len(), named.len(), "{uncovered:#?}");
     for (found, expected) in uncovered.iter().zip(named) {
@@ -223,7 +212,10 @@ fn the_coverage_guard_names_a_construct_with_no_step() {
     assert_eq!(script::generate(&key).err().unwrap(), uncovered);
     let without = package(&[
         ("package.dsn", PACKAGE),
-        ("screens/home.dsn", "thing home\n  appearance.fill.color: #0D99FF\n"),
+        (
+            "pages/home.dsn",
+            "page home\n\nthing home\n  structure.screen: true\n  appearance.fill.color: #0D99FF\n",
+        ),
     ]);
     assert!(script::generate(&AnswerKey::new(without)).is_ok());
 }
@@ -240,10 +232,23 @@ fn other_packages_are_rebuilt_too() {
         package(&[
             ("package.dsn", PACKAGE),
             (
-                "screens/home.dsn",
-                "thing home\n  layout.flow: vertical\n\n  thing thing-2\n\n  // a note\n  thing thing-1\n    content.text.value: \"x\"\n\n  thing card\n    box: rect(1, 2, 3, 4)\n    title: \"Hi\"\n    structure.instance: card\n",
+                "pages/work.dsn",
+                "page work\n  placements: { home: { x: -12, y: 25 }, sketch: { x: 220, y: 0 } }\n\nthing home\n  structure.screen: true\n\nthing sketch\n  content.text.value: \"Independent\"\n",
             ),
-            ("screens/screen-1.dsn", "thing screen-1\n"),
+            ("pages/empty.dsn", "page empty\n"),
+            ("templates/card.dsn", "thing card\n  structure.template: true\n"),
+        ]),
+        package(&[
+            ("package.dsn", "desen 1\n\npackage acme/probe\n  version: \"0.0.0\"\n  engine: \"1.0\"\n"),
+            ("pages/blank.dsn", "page blank\n"),
+        ]),
+        package(&[
+            ("package.dsn", PACKAGE),
+            (
+                "pages/home.dsn",
+                "page home\n\nthing home\n  structure.screen: true\n  layout.flow: vertical\n\n  thing thing-2\n\n  // a note\n  thing thing-1\n    content.text.value: \"x\"\n\n  thing card\n    box: rect(1, 2, 3, 4)\n    title: \"Hi\"\n    structure.instance: card\n",
+            ),
+            ("pages/screen-1.dsn", "page screen-1\n\nthing screen-1\n  structure.screen: true\n"),
             (
                 "templates/card.dsn",
                 "thing card\n  content.text.value: $title\n  structure.template: true\n  structure.parameters: { $box: desen::Rect, $title: text }\n  structure.example: [\n    { name: main, arguments: { box: rect(0, 0, 10, 10), title: \"A\" } },\n    { name: other, arguments: { box: rect(0, 0, 20, 20), title: \"B\" } },\n  ]\n",
@@ -252,7 +257,10 @@ fn other_packages_are_rebuilt_too() {
         ]),
         package(&[
             ("package.dsn", PACKAGE),
-            ("screens/home.dsn", "thing home\n\n  thing p\n    items: []\n    structure.instance: ping\n"),
+            (
+                "pages/home.dsn",
+                "page home\n\nthing home\n  structure.screen: true\n\n  thing p\n    items: []\n    structure.instance: ping\n",
+            ),
             (
                 "templates/ping.dsn",
                 "thing ping\n  structure.template: true\n  structure.parameters: { $items: list<number> }\n\n  thing child\n    items: $items\n    structure.each: $items as $i\n    structure.instance: pong\n",
@@ -476,11 +484,11 @@ fn check_short_run(document: &desen_core::value::Value, run: &short_run::ShortRu
     let (_, folder) =
         ui::parsed(files.iter().map(|(p, b)| (p.clone(), Content::from_bytes(p, b.clone()))).collect());
     let built = &folder.package;
-    let file = "screens/playground.dsn";
-    let (ours, theirs) = (ui::tree_of(built, file).unwrap(), ui::tree_of(key.package(), file).unwrap());
-    let ours = ui::things(ours, file);
+    let file = "pages/playground.dsn";
+    let ours = ui::page_things(built, file);
+    let theirs = ui::page_things(key.package(), file);
     let mut toolbar = 0;
-    for (id, _, thing) in ui::things(theirs, file).into_iter().filter(|(id, ..)| short_run::builds(id)) {
+    for (id, _, thing) in theirs.into_iter().filter(|(id, ..)| short_run::builds(id)) {
         toolbar += 1;
         let (_, _, rebuilt) = ours.iter().find(|(i, ..)| *i == id).unwrap_or_else(|| panic!("{id} is built"));
         let lines = |t: &desen_core::syntax::document::Thing, skip: bool| -> Vec<String> {
@@ -509,6 +517,26 @@ fn the_human_short_run_plays_through_the_ui() {
     }
     check_short_run(&driver.document(), short());
     println!("{} steps through the UI in {:.2} s", short().steps.len(), started.elapsed().as_secs_f64());
+}
+
+/// Returning to the root after building the first nested branch must
+/// reveal its Layers row inside the panel's actual scroll viewport.
+#[test]
+fn the_rebuild_adds_after_its_first_nested_branch() {
+    let mut driver = driver::Driver::launch(playground_scenario::archive());
+    let mut root_adds = 0;
+    for (i, step) in steps().iter().enumerate() {
+        if let Err(why) = driver.perform(step) {
+            panic!("step {}. {}\n  {why}", i + 1, step.act.describe());
+        }
+        if matches!(&step.act, script::Act::Add { inside } if inside == playground_scenario::SOURCE) {
+            root_adds += 1;
+            if root_adds == 2 {
+                return;
+            }
+        }
+    }
+    panic!("the script never returns to the root after its first branch");
 }
 
 /// One play of the script S through the running playground's UI.
@@ -665,22 +693,82 @@ fn assert_same_lines(a_name: &str, a: &[String], b_name: &str, b: &[String]) {
     assert_eq!(a.len(), b.len(), "{a_name} has {} tick outputs, {b_name} {}", a.len(), b.len());
 }
 
+/// Validate the post-build canvas checks directly on K, without first
+/// rebuilding all of K through the UI.
+#[test]
+fn the_page_review_selects_all_roots_and_clicks_drawn_nodes() {
+    let k = AnswerKey::new(answer_key());
+    let mut driver = driver::Driver::launch(playground_scenario::archive());
+    driver.pan_canvas(desen_frame::Point { x: 320.0, y: 160.0 });
+    let pages = driver.check_pages(k.package()).unwrap();
+    assert_eq!(pages.len(), k.package().pages.len() + k.package().templates.len());
+    for (file, clicked) in pages {
+        let things = ui::page_things(k.package(), &file);
+        assert!(clicked.iter().all(|id| things.iter().any(|(source, _, _)| source == id)));
+        driver.perform(&Step { act: script::Act::Open { file }, mistake: None }).unwrap();
+        for (identity, depth, _) in things {
+            if depth == 0 {
+                driver
+                    .perform(&Step { act: script::Act::Select { thing: identity }, mistake: None })
+                    .unwrap();
+            }
+        }
+    }
+}
+
+/// The visual review uses the same source, canvas and runtime identities
+/// on K as it does on the rebuilt editor.
+#[test]
+fn the_visual_review_frames_the_original() {
+    review_frames(playground_scenario::archive());
+}
+
 /// The frames of the §3.2 visual review, of the playground X launched on
 /// its own archive, in `target/engine-tests/`: `rebuild-launch.png`;
 /// `rebuild-page-<name>.png` for every page opened from Pages, each once
-/// Layers shows that page's root; `rebuild-selected-selection.png`, the
+/// Layers shows that page's independent roots; `rebuild-selected-selection.png`, the
 /// selection frame on the drawn toolbar's `select` tool, selected from
-/// Layers (the plan's `selected` example is gone, docs/mvp.md); and
+/// Layers (the plan's `selected` example is gone, docs/playground-v1.md); and
 /// `rebuild-entered-instance.png`, the frame on the `name` inside a Pages
 /// row of the drawn `in-use` editor, which the second click enters.
 fn review_frames(x: Vec<u8>) {
-    use desen_frame::{InputKind, Modifiers, Point, WheelInput, WheelSource, WheelUnit};
-    use playground_scenario::{EMPTY, H, ROOT, Session, W, node, thing};
+    use desen_frame::Point;
+    use playground_scenario::{EMPTY, H, ROOT, SOURCE, Session, W, node, thing};
     let save = |session: &Session, name: &str| png::write(name, W, H, &session.pixels);
     // The selection frame the overlay draws, where it is.
     let mark = |session: &Session| {
         let selection = format!("{ROOT}/stage/overlay/selection");
         session.find(|i| i == selection).and_then(|t| session.engine.bounds(t))
+    };
+    // Canvas positions are authored page data. Bring the specific copy
+    // into the current canvas viewport before taking its review frame.
+    let reveal = |session: &mut Session, root: &str, id: &str| {
+        for _ in 0..20 {
+            let canvas = session
+                .engine
+                .bounds(session.engine.find(&format!("{ROOT}/stage/workspace")).unwrap())
+                .unwrap();
+            let b = session.engine.bounds(session.drawn(root, id)).unwrap();
+            if b.x >= canvas.x + 12.0
+                && b.y >= canvas.y + 12.0
+                && b.x + b.width <= canvas.x + canvas.width - 12.0
+                && b.y + b.height <= canvas.y + canvas.height - 12.0
+            {
+                return;
+            }
+            let center = Point {
+                x: (canvas.x + canvas.width / 2.0) as f32,
+                y: (canvas.y + canvas.height / 2.0) as f32,
+            };
+            session.pan(
+                center,
+                Point {
+                    x: (b.x + b.width / 2.0) as f32 - center.x,
+                    y: (b.y + b.height / 2.0) as f32 - center.y,
+                },
+            );
+        }
+        panic!("the canvas did not pan `{id}` into view");
     };
     let mut session = Session::launch_archive(x, Vec::new(), false);
     session.settle();
@@ -690,7 +778,11 @@ fn review_frames(x: Vec<u8>) {
         let row = session.page_row(&name);
         session.select_row(row);
         session.settle();
-        session.layer_row(&format!("{file}#{name}"));
+        for (identity, depth, _) in ui::page_things(k.package(), &file) {
+            if depth == 0 {
+                session.layer_row(&identity);
+            }
+        }
         save(&session, &format!("rebuild-page-{name}"));
     }
     session.select_row(session.page_row("playground"));
@@ -698,6 +790,7 @@ fn review_frames(x: Vec<u8>) {
     let row = session.layer_row(&thing("stage/toolbar/select"));
     session.select_row(row);
     session.settle();
+    reveal(&mut session, EMPTY, &node("stage/toolbar/select"));
     let drawn = session.engine.bounds(session.drawn(EMPTY, &node("stage/toolbar/select")));
     assert_eq!(mark(&session), drawn, "the frame is on the drawn `select`");
     let b = drawn.unwrap();
@@ -706,31 +799,17 @@ fn review_frames(x: Vec<u8>) {
 
     // Clear the selection, then pan the `in-use` example left of where the
     // Properties panel opens.
-    let canvas = session.engine.bounds(session.engine.find(&thing("stage/workspace")).unwrap()).unwrap();
-    session.click((canvas.x + 20.0) as f32, (canvas.y + 20.0) as f32);
+    session.select_row(session.page_row("playground"));
     session.settle();
-    let in_use = format!("{ROOT}[in-use]");
+    let in_use = format!("{SOURCE}[in-use]");
     let page = format!("{in_use}/sidebar/pages-panel/page[\"home\"]");
     let name = format!("{page}/.name");
-    for _ in 0..20 {
-        let b = session.engine.bounds(session.drawn(&in_use, &name)).unwrap();
-        if b.x + b.width < f64::from(W) - 360.0 {
-            break;
-        }
-        session.input(InputKind::Wheel(WheelInput {
-            position: Point { x: 600.0, y: 400.0 },
-            delta: Point { x: 100.0, y: 0.0 },
-            unit: WheelUnit::Px,
-            modifiers: Modifiers::default(),
-            source: WheelSource::Mouse,
-            phase: None,
-            momentum: false,
-        }));
-        session.settle();
-    }
+    reveal(&mut session, &in_use, &name);
     session.click_drawn(&in_use, &name);
     session.settle();
     assert_eq!(mark(&session), session.engine.bounds(session.drawn(&in_use, &page)), "the instance's root");
+    // Selecting opens Properties and changes the available canvas width.
+    reveal(&mut session, &in_use, &name);
     session.click_drawn(&in_use, &name);
     session.settle();
     assert_eq!(

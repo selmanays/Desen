@@ -1093,6 +1093,7 @@ fn packages() {
         ("screens/home.dsn".to_string(), b"thing home\n".to_vec()),
         ("screens/bad.dsn".to_string(), b"thing bad\n  x: [\n".to_vec()),
         ("templates/Home.dsn".to_string(), b"thing Home\n".to_vec()),
+        ("templates/home.dsn".to_string(), b"thing home\n".to_vec()),
         ("templates/con.dsn".to_string(), b"thing con\n".to_vec()),
         (".DS_Store".to_string(), b"\x00\x01".to_vec()),
         ("assets/vectors/x.svg".to_string(), b"<svg/>".to_vec()),
@@ -1106,11 +1107,11 @@ fn packages() {
         [
             ("notes.txt", "D6001"),
             ("screens/bad.dsn", "D0007"),
-            ("templates/Home.dsn", "D6005"),
-            ("templates/con.dsn", "D6005")
+            ("templates/con.dsn", "D6005"),
+            ("templates/home.dsn", "D6005")
         ]
     );
-    assert_eq!(package.screens.keys().collect::<Vec<_>>(), ["home"]);
+    assert_eq!(package.screens().map(|(name, _)| name).collect::<Vec<_>>(), ["home"]);
     let (package, diagnostics) = parse_package(&[("screens/a.dsn".to_string(), b"thing a\n".to_vec())]);
     assert!(package.is_none());
     assert_eq!(diagnostics[0].code, "D6007");
@@ -1187,4 +1188,108 @@ fn a_folder_reads_assets_and_vendored_folders_by_path() {
     let (package, diagnostics) = parse_package(&bytes);
     assert_eq!(package.map(|p| p.manifest.name), Some("b".to_string()));
     assert_eq!(diagnostics, folder.diagnostics);
+}
+
+#[test]
+fn an_empty_page_is_a_canonical_document_without_a_thing() {
+    let (file, diagnostics) = parse_file("pages/sketch.dsn", b"page sketch\n");
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    assert_eq!(format_file(&file.unwrap()).as_deref(), Some("page sketch\n"));
+}
+
+#[test]
+fn a_page_preserves_independent_roots_and_canvas_placements() {
+    let source = "page sketch\n  placements: { home: { x: 40, y: -20 }, note: { x: 720, y: 40 } }\n\nthing home\n  structure.screen: true\n\nthing note\n  content.text.value: \"Study\"\n";
+    let (file, diagnostics) = parse_file("pages/sketch.dsn", source.as_bytes());
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    assert_eq!(format_file(&file.unwrap()).as_deref(), Some(source));
+}
+
+#[test]
+fn page_comments_and_placement_comments_round_trip() {
+    let source = "// Workspace file.\n\n// A study.\npage study // independent roots\n  // Authoring coordinates.\n  placements: { card: { x: -12.5, y: 0 } } // keep the offset\n  // Page metadata ends.\n\n// A plain thing.\nthing card // no runtime role\n  content.text.value: \"Card\"\n\nthing other\n  // Still an independent tree.\n\n// File tail.\n";
+    let (file, diagnostics) = parse_file("pages/study.dsn", source.as_bytes());
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    let file = file.unwrap();
+    let printed = format_file(&file).unwrap();
+    assert_eq!(printed, source);
+    let (again, diagnostics) = parse_file("pages/study.dsn", printed.as_bytes());
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    assert_eq!(again, Some(file));
+}
+
+#[test]
+fn page_placement_coordinates_are_finite_numeric_metadata() {
+    for value in
+        ["{ card: { x: 2 } }", "{ card: { x: 1, y: \"up\" } }", "{ card: { x: 1, y: 2, z: 3 } }", "$position"]
+    {
+        let source = format!("page study\n  placements: {value}\n\nthing card\n");
+        let (file, diagnostics) = parse_file("pages/study.dsn", source.as_bytes());
+        assert!(file.is_none());
+        assert_eq!(diagnostics[0].code, "D2406", "{value}: {diagnostics:?}");
+    }
+}
+
+#[test]
+fn template_files_stay_separate_from_page_workspaces() {
+    let template =
+        "// Reusable definition.\n\nthing card\n  structure.template: true\n\n// Template file tail.\n";
+    let files = [
+        ("package.dsn".to_string(), b"desen 1\n\npackage a/b\n".to_vec()),
+        ("pages/work.dsn".to_string(), b"page work\n".to_vec()),
+        ("templates/card.dsn".to_string(), template.as_bytes().to_vec()),
+    ];
+    let (package, diagnostics) = parse_package(&files);
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    let package = package.unwrap();
+    assert_eq!(package.pages.keys().map(String::as_str).collect::<Vec<_>>(), ["work"]);
+    let printed = desen_core::syntax::format_package(&package);
+    assert!(printed.iter().any(|(path, text)| path == "templates/card.dsn" && text == template));
+    assert!(!printed.iter().any(|(path, _)| path == "pages/card.dsn"));
+}
+
+#[test]
+fn page_and_template_file_names_have_separate_namespaces() {
+    let files = [
+        ("package.dsn".to_string(), b"desen 1\n\npackage a/b\n".to_vec()),
+        ("pages/card.dsn".to_string(), b"page card\n\nthing card\n".to_vec()),
+        ("templates/card.dsn".to_string(), b"thing card\n  structure.template: true\n".to_vec()),
+    ];
+    let (package, diagnostics) = parse_package(&files);
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    let package = package.unwrap();
+    assert_eq!(package.pages.len(), 1);
+    assert_eq!(package.templates.len(), 1);
+    assert_eq!(
+        package.source_trees().map(|(path, _)| path).collect::<Vec<_>>(),
+        ["pages/card.dsn", "templates/card.dsn"]
+    );
+}
+
+#[test]
+fn packages_keep_templates_separate_and_derive_screens_from_pages() {
+    let files = [
+        ("package.dsn".to_string(), b"desen 1\n\npackage a/b\n".to_vec()),
+        (
+            "pages/work.dsn".to_string(),
+            b"page work\n\nthing home\n  structure.screen: true\n\nthing study\n".to_vec(),
+        ),
+        ("templates/button.dsn".to_string(), b"thing button\n  structure.template: true\n".to_vec()),
+        ("pages/empty.dsn".to_string(), b"page empty\n".to_vec()),
+    ];
+    let (package, diagnostics) = parse_package(&files);
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    let package = package.unwrap();
+    assert!(package.pages["empty"].trees.is_empty());
+    assert_eq!(package.pages["work"].trees.len(), 2);
+    assert_eq!(package.screens().map(|(name, _)| name.as_str()).collect::<Vec<_>>(), ["home"]);
+    assert_eq!(package.templates().map(|(name, _)| name.as_str()).collect::<Vec<_>>(), ["button"]);
+    assert_eq!(package.trees().count(), 2);
+    assert_eq!(package.source_trees().count(), 3);
+    assert!(package.pages["work"].trees.iter().all(|tree| tree.root().unwrap().file.is_none()));
+    let printed = desen_core::syntax::format_package(&package);
+    assert_eq!(
+        printed.iter().map(|(path, _)| path.as_str()).collect::<Vec<_>>(),
+        ["package.dsn", "pages/empty.dsn", "pages/work.dsn", "templates/button.dsn"]
+    );
 }

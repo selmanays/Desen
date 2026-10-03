@@ -1,4 +1,4 @@
-//! The MVP playground's own expressions (docs/mvp.md), read from the
+//! The Playground version 1 editor's own expressions (docs/playground-v1.md), read from the
 //! package files and evaluated against a fake running package: the editor
 //! of its own package (08 §8.2, §9).
 
@@ -8,12 +8,13 @@ use crate::schema::{self, Class};
 use crate::syntax::document::{File, Thing, ThingTree};
 use crate::syntax::node::Node;
 
-const SCREEN: &str = include_str!("../../../../../playground.desen/screens/playground.dsn");
+const SCREEN: &str = include_str!("../../../../../playground.desen/pages/playground.dsn");
 const PROPERTY_ROW: &str = include_str!("../../../../../playground.desen/templates/property-row.dsn");
 const SELECTION_MARK: &str = include_str!("../../../../../playground.desen/templates/selection-mark.dsn");
 
 fn tree(path: &str, source: &str) -> ThingTree {
     match crate::syntax::parse_file(path, source.as_bytes()) {
+        (Some(File::Page(mut page)), _) if page.trees.len() == 1 => page.trees.remove(0),
         (Some(File::Thing(tree)), _) => tree,
         (_, diagnostics) => panic!("{path} does not parse: {diagnostics:?}"),
     }
@@ -158,7 +159,27 @@ fn derive(env: &mut FakeEnv, derived: &Value, last: &str) -> Locals {
 
 /// A package's files, as `data.package.files` gives them.
 fn files(entries: &[(&str, &str)]) -> Value {
-    record(&entries.iter().map(|(path, source)| (*path, text(source))).collect::<Vec<_>>())
+    record(
+        &entries
+            .iter()
+            .map(|(path, source)| {
+                let source = if let Some(name) =
+                    path.strip_prefix("pages/").and_then(|path| path.strip_suffix(".dsn"))
+                {
+                    if source.starts_with("thing ") {
+                        let (head, rest) = source.split_once('\n').unwrap_or((source, ""));
+                        let body = format!("{head}\n  structure.screen: true\n{rest}");
+                        format!("page {name}\n\n{body}")
+                    } else {
+                        source.to_string()
+                    }
+                } else {
+                    source.to_string()
+                };
+                (*path, text(&source))
+            })
+            .collect::<Vec<_>>(),
+    )
 }
 
 /// Opens the project in the fake package's files as the running editor does
@@ -172,12 +193,11 @@ fn open_project(env: &mut FakeEnv, playground: &Thing) {
 const MANIFEST: &str =
     "desen 1\n\npackage test/app\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: home\n";
 
-/// 08 §8.2 items 1–2, §6.1: every screen and template is a page, by name and
-/// named by its file; the entry screen opens at launch; every document thing
-/// has its document identity, the root first.
+/// Pages are named by their files; the entry screen opens its containing
+/// page at launch. Document things retain independent source identities.
 #[test]
 fn pages_open_the_entry_and_things_have_their_identities() {
-    let screen = tree("screens/playground.dsn", SCREEN);
+    let screen = tree("pages/playground.dsn", SCREEN);
     let playground = thing(&screen, "playground");
     let derived = property(playground, "state.derived");
     let mut env = screen_env();
@@ -185,8 +205,8 @@ fn pages_open_the_entry_and_things_have_their_identities() {
         "data.package.files".into(),
         files(&[
             ("package.dsn", MANIFEST),
-            ("screens/home.dsn", "thing home\n\n  thing list\n\n    thing row\n\n  thing footer\n"),
-            ("screens/about.dsn", "thing about\n"),
+            ("pages/home.dsn", "thing home\n\n  thing list\n\n    thing row\n\n  thing footer\n"),
+            ("pages/about.dsn", "thing about\n"),
             ("templates/card.dsn", "thing card\n  structure.template: true\n\n  thing title\n"),
         ]),
     );
@@ -197,27 +217,25 @@ fn pages_open_the_entry_and_things_have_their_identities() {
         items.iter().map(|i| get_field(i, field)).collect()
     };
     let pages = locals.get("pages").unwrap();
-    assert_eq!(
-        names(pages, "file"),
-        ["screens/about.dsn", "templates/card.dsn", "screens/home.dsn"].map(text)
-    );
+    assert_eq!(names(pages, "file"), ["pages/about.dsn", "pages/home.dsn"].map(text));
+    assert_eq!(names(locals.get("templates").unwrap(), "file"), [text("templates/card.dsn")]);
     assert_eq!(get_field(locals.get("open").unwrap(), "name"), text("home"));
     let things = locals.get("things").unwrap();
     assert_eq!(
         names(things, "id"),
         [
-            "screens/about.dsn#about",
+            "pages/about.dsn#about",
+            "pages/home.dsn#home",
+            "pages/home.dsn#home/list",
+            "pages/home.dsn#home/list/row",
+            "pages/home.dsn#home/footer",
             "templates/card.dsn#card",
             "templates/card.dsn#card/title",
-            "screens/home.dsn#home",
-            "screens/home.dsn#home/list",
-            "screens/home.dsn#home/list/row",
-            "screens/home.dsn#home/footer",
         ]
         .map(text)
     );
-    assert_eq!(names(things, "depth"), [0.0, 0.0, 1.0, 0.0, 1.0, 2.0, 1.0].map(num));
-    // A page the designer opened wins over the entry.
+    assert_eq!(names(things, "depth"), [0.0, 0.0, 1.0, 2.0, 1.0, 0.0, 1.0].map(num));
+    // An independently opened template definition wins over the entry page.
     env.vars.insert("page".into(), text("templates/card.dsn"));
     let locals = derive(&mut env, derived, "open");
     assert_eq!(get_field(locals.get("open").unwrap(), "name"), text("card"));
@@ -236,7 +254,7 @@ fn pages_open_the_entry_and_things_have_their_identities() {
 /// the size its root is drawn at, and a new box a new size.
 #[test]
 fn the_canvas_gives_its_content_box_as_the_viewport() {
-    let screen = tree("screens/playground.dsn", SCREEN);
+    let screen = tree("pages/playground.dsn", SCREEN);
     let playground = thing(&screen, "playground");
     let derived = property(playground, "state.derived");
     let mut env = screen_env().var("opened", Value::Time(0.0));
@@ -250,7 +268,7 @@ fn the_canvas_gives_its_content_box_as_the_viewport() {
     let home = "thing home\n  content.text.value: \"{self.responsive.viewport.width}x{self.responsive.viewport.height}\"\n";
     env.things[0]
         .capabilities
-        .insert("data.package.files".into(), files(&[("package.dsn", MANIFEST), ("screens/home.dsn", home)]));
+        .insert("data.package.files".into(), files(&[("package.dsn", MANIFEST), ("pages/home.dsn", home)]));
     open_project(&mut env, playground);
     let shown = |env: &mut FakeEnv| {
         let locals = derive(env, derived, "canvases");
@@ -268,7 +286,7 @@ fn the_canvas_gives_its_content_box_as_the_viewport() {
 /// the canvas's content box (schema/03 S3).
 #[test]
 fn the_board_leaves_the_roots_size_to_the_root() {
-    let screen = tree("screens/playground.dsn", SCREEN);
+    let screen = tree("pages/playground.dsn", SCREEN);
     let board = thing(&screen, "board");
     for path in ["geometry.size", "geometry.size.width", "geometry.size.height"] {
         assert!(board.property(path).is_none(), "the board writes {path}");
@@ -321,7 +339,7 @@ fn click_on(canvas: Value, ids: &[&str], selected: Option<&str>, hit: &[&str]) -
 /// As `click`, on a page drawn once for each example, each drawing's nodes
 /// among `ids`.
 fn click_on_examples(canvases: Vec<Value>, ids: &[&str], selected: Option<&str>, hit: &[&str]) -> Value {
-    let screen = tree("screens/playground.dsn", SCREEN);
+    let screen = tree("pages/playground.dsn", SCREEN);
     let playground = thing(&screen, "playground");
     let mut env = screen_env().var("canvases", list(canvases));
     if let Some(id) = selected {
@@ -460,7 +478,7 @@ fn a_canvas_click_skips_what_the_design_passes_through() {
 /// size.
 #[test]
 fn the_overlay_frames_the_selected_canvas_node() {
-    let screen = tree("screens/playground.dsn", SCREEN);
+    let screen = tree("pages/playground.dsn", SCREEN);
     let selection = thing(&screen, "selection");
     assert_eq!(property(selection, "structure.instance"), &parse("selection-mark"));
     let derived = property(thing(&screen, "overlay"), "state.derived");
@@ -505,7 +523,7 @@ fn the_overlay_frames_the_selected_canvas_node() {
 
 #[test]
 fn entries_keep_the_assignable_rows() {
-    let screen = tree("screens/playground.dsn", SCREEN);
+    let screen = tree("pages/playground.dsn", SCREEN);
     let derived = property(thing(&screen, "playground"), "state.derived");
     let mut env = screen_env();
     let field = |row: &Value, name: &str| match row {
@@ -564,10 +582,12 @@ fn entries_keep_the_assignable_rows() {
 fn the_property_row_checks_what_the_designer_commits() {
     let row = tree("templates/property-row.dsn", PROPERTY_ROW);
     let commit = property(thing(&row, "field"), "input.commit");
-    // A key row asks for a pending row and a name row renames; a line row's
-    // commit is the last branch.
-    let Some(Node::If { otherwise: Some(rest), .. }) = commit.as_node() else { panic!("not an if") };
-    let Some(Node::If { otherwise: Some(line), .. }) = rest.as_node() else { panic!("not an if") };
+    // The final branch commits an ordinary property line. Earlier branches
+    // handle names, pending keys, entry and authoring coordinates.
+    let mut line = commit;
+    while let Some(Node::If { otherwise: Some(next), .. }) = line.as_node() {
+        line = next;
+    }
     let Some(Node::If { test, then, .. }) = line.as_node() else { panic!("not an if") };
     let items = match then.as_node() {
         Some(Node::List { items }) => items.clone(),

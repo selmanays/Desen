@@ -45,4 +45,4 @@ Aynı property literal bir değeri de bir token'ı da kabul eder; hangisinin kul
 - Token tanımlama ve yönetme arayüzü.
 - Mode'ların yönetimi ve temalar.
 - Library'ler arası token paylaşımı ve override'lar.
-- Playground’da token yoktur; değerler literal olarak girilir ([playground-v1.md](playground-v1.md)).
+- Playground'un ilk sürümünde token yoktur; değerler literal olarak girilir ([playground-v1.md](playground-v1.md)).

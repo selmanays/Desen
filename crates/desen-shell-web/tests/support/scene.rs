@@ -1,5 +1,5 @@
 //! A fake scene with fixed leaf values, and the playground's panels built
-//! from it (screens/playground.dsn without the runtime).
+//! from it (pages/playground.dsn without the runtime).
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -199,7 +199,7 @@ fn title(label: &str) -> Leaves {
     )
 }
 
-/// The playground's panels as fixed values (screens/playground.dsn), with
+/// The playground's panels as fixed values (pages/playground.dsn), with
 /// `rows` property rows under the virtualizing Properties panel, as when a
 /// thing is selected.
 pub fn playground(rows: usize) -> Playground {

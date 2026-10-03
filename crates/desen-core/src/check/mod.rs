@@ -65,7 +65,7 @@ use crate::base::sha256::{Digest, Sha256};
 use crate::diag::{Diagnostic, Location, Severity, code_info};
 use crate::eval::Statics;
 use crate::syntax::SpanKind;
-use crate::syntax::document::{Field, Member, Package, Thing, TypeDecl};
+use crate::syntax::document::{CanvasPlacement, Field, Member, Package, Thing, TypeDecl};
 use crate::syntax::lines::Printed;
 use crate::syntax::node::{DeclEntry, EventDecl};
 use crate::types::Type;
@@ -163,6 +163,7 @@ pub(crate) enum At<'x> {
     Event(&'x EventDecl),
     TypeDecl(&'x TypeDecl),
     Field(&'x Field),
+    Placement(&'x CanvasPlacement),
     /// The current line.
     Line,
     /// A location found earlier.
@@ -388,6 +389,7 @@ impl<'a> Checker<'a> {
             At::Event(e) => self.text.find(SpanKind::Event, e),
             At::TypeDecl(d) => self.text.find(SpanKind::TypeDecl, d),
             At::Field(f) => self.text.find(SpanKind::Field, f),
+            At::Placement(p) => self.text.find(SpanKind::CanvasPlacement, p),
             At::Line => None,
             At::Here(location) => Some(location),
         };

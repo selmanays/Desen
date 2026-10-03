@@ -4,7 +4,12 @@ Playground'un geliştirilmesinde yapılanların kısa kaydı. En yeni kayıt en 
 
 ## 2026-10-03
 
-**21:58 — Playground sürüm adlandırması (yerel dal).** Aynı editörün ardışık sürümleri `playground-v1.md` ve `playground-v2.md` olarak tanımlandı; engine kapsamı ve insan kontrol listesi yeniden adlandırıldı. Tasks kanıt tasarımıdır; sürüm 2 aynı Playground’u geliştirir. Önceki insan listesinin adımları ve işaretleri korundu. Bağımsız inceleme: `version_docs`, sekiz hata türünde bloklayıcı yok; 38 yeni bağlantı ve diff biçimi doğrulandı. Bu aşama uygulama davranışını değiştirmez.
+**22:09 — Boş Page ve bağımsız Thing kökleri (yerel dal).** Çalışma alanının tek Thing ile eşitlenmesi kaldırıldı: `create(page)` yalnız Page oluşturur; tasarımcı Thing ekleyene kadar kanvas ve Layers boştur. Son Thing silinse de Page kalır. Birden çok kök, açık `structure.screen` rolü ve bağımsız template tanımları desteklenir. Kanvas konumu Page verisidir; genel `place` komutu ile yazılır. [Gerekçe](decisions/page-workspaces.md).
+- Doğrulama: yeni regresyon, ayrı kaynak ve derleme diziniyle `68881c0` üzerinde başarısız; güncel sürümde geçiyor. `sh scripts/check.sh` bütünüyle geçti; üç arayüzden yeniden kurma testi de geçti (347,43 s). Release ölçümleri: seçim değişimi 4,36 ms / 16 ms, property kaydı 39,41 ms / 50 ms, yeniden açma 19,32 ms / 100 ms.
+- Canlı web kontrolünde `+ Page` boş Layers ve boş kanvas oluşturdu; Add ile yalnız istenen Thing eklendi. Son WASM ve CLI ile yalnız 8000 portu çalışıyor. macOS release derlemesi tamamlandı ve yeni binary başlatıldı. Yeni altı insan kontrolü ayrıca onay bekler; otomatik sonuçlar insan kabulü sayılmadı.
+- Bağımsız inceleme: `version_docs`, sekiz hata türünde engelleyici bulgu yok. İsimsiz köklere yeni tıklanabilir başlık eklenmedi; template ayrımı ve mevcut bütçeler korundu. Bu aşama `codex/empty-screen-workspaces` dalındadır; main'e birleştirilmedi ve GitHub'a gönderilmedi.
+
+**21:52 — Playground sürüm adlandırması (yerel dal).** Aynı editörün ardışık sürümleri `playground-v1.md` ve `playground-v2.md` olarak tanımlandı; engine kapsamı ve insan kontrol listesi yeniden adlandırıldı. Tasks kanıt tasarımıdır; sürüm 2 aynı Playground’u geliştirir. Önceki insan listesinin adımları ve işaretleri korundu. Bağımsız inceleme: `version_docs`, sekiz hata türünde bloklayıcı yok; 38 yeni bağlantı ve diff biçimi doğrulandı. Bu aşama uygulama davranışını değiştirmez.
 
 ## 2026-09-29
 

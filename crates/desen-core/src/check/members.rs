@@ -664,11 +664,11 @@ impl Checker<'_> {
     fn static_leaf(&mut self, entry: &'static SchemaEntry, member: &Member, site: Option<Site>) {
         let value = &member.value;
         match entry.path {
-            "structure.template" => {
+            "structure.screen" | "structure.template" => {
                 if !matches!(value, Value::Boolean(_)) {
                     self.report(
                         "D2110",
-                        "`structure.template` is the literal `true` or `false`.",
+                        format!("`{}` is the literal `true` or `false`.", entry.path),
                         At::Value(value),
                     );
                 }
@@ -676,8 +676,7 @@ impl Checker<'_> {
             "structure.instance" => match value {
                 Value::Symbol(name) => {
                     if !self.loose && site.is_some() && self.model.and_then(|m| m.template(name)).is_none() {
-                        let unparsed =
-                            self.model.is_some_and(|m| m.unparsed_roots.iter().any(|r| r == &**name));
+                        let unparsed = self.model.is_some_and(|m| m.template_may_be_unparsed(name));
                         let screen = self.model.and_then(|m| m.screen(name)).is_some();
                         if screen {
                             self.report(

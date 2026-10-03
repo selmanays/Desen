@@ -2,9 +2,9 @@
 //!
 //! The search walks from the line's site to its file's root. At each
 //! ancestor A it tries A, then A's subtree breadth-first; the nearest match
-//! wins, first by ancestor distance, then by depth. Definitions are per file,
-//! so the search never enters another template (fill things written in the
-//! file are its children and are searched). Every `@name` written in the
+//! wins, first by ancestor distance, then by depth. Each page root has its
+//! own definition tree, so the search never enters another root or an
+//! instantiated template (written fill things are children and are searched). Every `@name` written in the
 //! package is resolved once when the program is built.
 
 use std::collections::{BTreeMap, VecDeque};

@@ -125,7 +125,7 @@ fn every_line_of_a_valid_package_passes_check_value() {
         // The playground and the trial check clean; a sample may not.
         assert!(index > 1 || clean, "{name}:\n{}", show(&diagnostics));
         let Some(package) = package.filter(|_| clean) else { continue };
-        for (file, tree) in package.screens.iter().chain(package.templates.iter()) {
+        for (file, tree) in package.source_trees() {
             for thing in &tree.things {
                 let members = thing.arguments.iter().map(|(k, m)| (k.as_str(), m));
                 for (key, member) in members.chain(thing.properties.iter().map(|(k, m)| (k.as_str(), m))) {
@@ -214,6 +214,7 @@ fn block_path(heading: &str, first_word: &str, first_line: &str) -> Option<Strin
         "variables" => "variables",
         "sample" => "samples",
         "thing" => "templates",
+        "page" => "pages",
         _ => return None,
     };
     if let Some(named) = named
@@ -232,7 +233,31 @@ fn complete(samples: &mut [Sample]) {
     let all: Vec<(String, Vec<u8>)> = samples
         .iter()
         .flat_map(|(_, files)| {
-            files.iter().filter(|(p, _)| p.starts_with("templates/") || p.starts_with("variables/")).cloned()
+            files
+                .iter()
+                .filter(|(p, _)| {
+                    p.starts_with("pages/") || p.starts_with("templates/") || p.starts_with("variables/")
+                })
+                .cloned()
+        })
+        .collect();
+    let templates: std::collections::BTreeMap<String, String> = all
+        .iter()
+        .filter(|(path, _)| path.starts_with("templates/"))
+        .flat_map(|(path, bytes)| {
+            let (file, _) = desen_core::syntax::parse_file(path, bytes);
+            let trees = match file {
+                Some(desen_core::syntax::document::File::Thing(tree)) => vec![tree],
+                _ => Vec::new(),
+            };
+            trees
+                .into_iter()
+                .filter_map(|tree| {
+                    let root = tree.root()?;
+                    (root.property("structure.template")?.value == desen_core::value::Value::Boolean(true))
+                        .then(|| (root.name.clone(), path.clone()))
+                })
+                .collect::<Vec<_>>()
         })
         .collect();
     for (page, files) in samples.iter_mut() {
@@ -246,8 +271,10 @@ fn complete(samples: &mut [Sample]) {
             for (_, text) in files.iter() {
                 let text = String::from_utf8_lossy(text);
                 for line in text.lines() {
-                    if let Some(name) = line.trim().strip_prefix("structure.instance: ") {
-                        want(format!("templates/{name}.dsn"), files);
+                    if let Some(name) = line.trim().strip_prefix("structure.instance: ")
+                        && let Some(path) = templates.get(name)
+                    {
+                        want(path.clone(), files);
                     }
                 }
                 for part in text.split("var(").skip(1) {

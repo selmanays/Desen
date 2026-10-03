@@ -7,8 +7,9 @@
 use std::rc::Rc;
 
 use super::document::{
-    Collection, Contract, Field, File, FileNote, LineNote, Manifest, Member, MemberDecl, ModeValue, Note,
-    Package, Param, Rename, Sample, Section, Thing, ThingTree, TypeDecl, TypeFile, Use, VarEntry,
+    CanvasPlacement, Collection, Contract, DesignPage, Field, File, FileNote, LineNote, Manifest, Member,
+    MemberDecl, ModeValue, Note, Package, Param, Rename, Sample, Section, Thing, ThingTree, TypeDecl,
+    TypeFile, Use, VarEntry,
 };
 use super::node::{BinaryOp, DeclEntry, EventDecl, MatchArm, MatchSubject, Node, UnaryOp, expr};
 use super::order::{sort_members, sort_properties};
@@ -669,6 +670,24 @@ pub fn normalize_manifest(manifest: &Manifest) -> Manifest {
     }
 }
 
+pub fn normalize_page(page: &DesignPage) -> DesignPage {
+    DesignPage {
+        name: page.name.clone(),
+        trees: page.trees.iter().map(normalize_tree).collect(),
+        placements: page
+            .placements
+            .iter()
+            .map(|(name, point)| {
+                let coordinate = |n: f64| if n == 0.0 { 0.0 } else { n };
+                (name.clone(), CanvasPlacement { x: coordinate(point.x), y: coordinate(point.y) })
+            })
+            .collect(),
+        note: norm_note(&page.note),
+        file: norm_file_note(&page.file),
+        placements_note: norm_line_note(&page.placements_note),
+    }
+}
+
 pub fn normalize_file(file: &File) -> File {
     match file {
         File::Package { language, manifest } => {
@@ -679,6 +698,7 @@ pub fn normalize_file(file: &File) -> File {
         File::Variables(collection) => File::Variables(normalize_collection(collection)),
         File::Sample(sample) => File::Sample(normalize_sample(sample)),
         File::Thing(tree) => File::Thing(normalize_tree(tree)),
+        File::Page(page) => File::Page(normalize_page(page)),
     }
 }
 
@@ -690,7 +710,7 @@ pub fn normalize_package(package: &Package) -> Package {
         contract: package.contract.as_ref().map(normalize_contract),
         types: package.types.as_ref().map(normalize_types),
         variables: package.variables.iter().map(|(k, c)| (k.clone(), normalize_collection(c))).collect(),
-        screens: package.screens.iter().map(|(k, t)| (k.clone(), normalize_tree(t))).collect(),
+        pages: package.pages.iter().map(|(k, p)| (k.clone(), normalize_page(p))).collect(),
         templates: package.templates.iter().map(|(k, t)| (k.clone(), normalize_tree(t))).collect(),
         samples: package.samples.iter().map(|(k, s)| (k.clone(), normalize_sample(s))).collect(),
     }

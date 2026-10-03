@@ -8,9 +8,9 @@ thing page-item
   structure.parameters: { $current: boolean = false, $label: text, $removable: boolean = false }
   // a page, the open one, and the open one asking once more before it is deleted
   structure.example: [
-    { name: page, arguments: { label: "screens/home.dsn" } },
-    { name: current, arguments: { current: true, label: "templates/card.dsn", removable: true } },
-    { name: deleting, arguments: { current: true, label: "templates/card.dsn", removable: true }, states: { "page-item/remove@state.local:$asking": true } },
+    { name: page, arguments: { label: "pages/home.dsn" } },
+    { name: current, arguments: { current: true, label: "pages/card.dsn", removable: true } },
+    { name: deleting, arguments: { current: true, label: "pages/card.dsn", removable: true }, states: { "page-item/remove@state.local:$asking": true } },
   ]
 
   thing name

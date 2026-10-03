@@ -1,4 +1,4 @@
-//! MVP 2 stage A2 (docs/mvp-2.md): the binding adapter against the Tasks
+//! Playground version 2 stage A2 (docs/playground-v2.md): the binding adapter against the Tasks
 //! trial's answer key and its two `bindings.json` files. Both files pass
 //! the deploy check, build the same requests, and turn their backends'
 //! different answers into the same values: only `bindings.json` changes
@@ -22,7 +22,7 @@ fn tasks_dir() -> PathBuf {
 fn answer_key() -> Package {
     let root = tasks_dir().join("tasks.desen");
     let mut files = Vec::new();
-    for path in ["package.dsn", "contract.dsn", "screens/tasks-app.dsn"] {
+    for path in ["package.dsn", "contract.dsn", "pages/tasks-app.dsn"] {
         files.push((path.to_string(), std::fs::read(root.join(path)).unwrap()));
     }
     let (package, diagnostics) = parse_package(&files);

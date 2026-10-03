@@ -1,6 +1,6 @@
 //! The document model (spec 08 §1): `desen::Package` and its nodes.
 //!
-//! Things live in a flat arena per file and refer to their children by
+//! Things live in a flat arena per independent tree and refer to their children by
 //! `ThingId` (docs/engineering.md, "Veri tasarımı"). Maps whose canonical
 //! order is not byte order are vectors kept in canonical order (08 §3).
 
@@ -76,7 +76,7 @@ pub struct Thing {
     /// Source order.
     pub children: Vec<ThingId>,
     pub note: Option<Note>,
-    /// Only on the root thing of a file.
+    /// File comments on a template definition or a legacy screen root.
     pub file: Option<FileNote>,
 }
 
@@ -97,7 +97,7 @@ impl Thing {
     }
 }
 
-/// The things of one screen or template file.
+/// One independent thing tree; a page owns zero or more of these arenas.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ThingTree {
     pub things: Vec<Thing>,
@@ -111,6 +111,45 @@ impl ThingTree {
 
     pub fn root(&self) -> Option<&Thing> {
         self.get(self.root)
+    }
+}
+
+/// An authored root's position on its page, independent of runtime geometry.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct CanvasPlacement {
+    pub x: f64,
+    pub y: f64,
+}
+
+/// A workspace document, never a thing or a runtime scope.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DesignPage {
+    pub name: String,
+    pub trees: Vec<ThingTree>,
+    pub placements: BTreeMap<String, CanvasPlacement>,
+    pub note: Option<Note>,
+    pub file: Option<FileNote>,
+    pub placements_note: Option<LineNote>,
+}
+
+impl DesignPage {
+    pub fn new(name: &str) -> Self {
+        Self {
+            name: name.to_string(),
+            trees: Vec::new(),
+            placements: BTreeMap::new(),
+            note: None,
+            file: None,
+            placements_note: None,
+        }
+    }
+
+    pub fn tree(&self, name: &str) -> Option<&ThingTree> {
+        self.trees.iter().find(|tree| tree.root().is_some_and(|root| root.name == name))
+    }
+
+    pub fn tree_mut(&mut self, name: &str) -> Option<&mut ThingTree> {
+        self.trees.iter_mut().find(|tree| tree.root().is_some_and(|root| root.name == name))
     }
 }
 
@@ -359,19 +398,62 @@ pub struct Package {
     pub contract: Option<Contract>,
     pub types: Option<TypeFile>,
     pub variables: BTreeMap<String, Collection>,
-    pub screens: BTreeMap<String, ThingTree>,
+    pub pages: BTreeMap<String, DesignPage>,
     pub templates: BTreeMap<String, ThingTree>,
     pub samples: BTreeMap<String, Sample>,
+}
+
+impl Package {
+    /// Independent trees in page-name and authored-root order.
+    pub fn trees(&self) -> impl Iterator<Item = (&String, &ThingTree)> {
+        self.pages.iter().flat_map(|(name, page)| page.trees.iter().map(move |tree| (name, tree)))
+    }
+
+    /// Every authored definition with its real source file, without a page wrapper.
+    pub fn source_trees(&self) -> impl Iterator<Item = (String, &ThingTree)> {
+        self.trees()
+            .map(|(page, tree)| (format!("pages/{page}.dsn"), tree))
+            .chain(self.templates.iter().map(|(name, tree)| (format!("templates/{name}.dsn"), tree)))
+    }
+
+    pub fn screens(&self) -> impl Iterator<Item = (&String, &ThingTree)> {
+        self.roots_with("structure.screen")
+    }
+
+    pub fn templates(&self) -> impl Iterator<Item = (&String, &ThingTree)> {
+        self.templates.iter()
+    }
+
+    fn roots_with<'a>(&'a self, property: &'a str) -> impl Iterator<Item = (&'a String, &'a ThingTree)> {
+        self.trees().filter_map(move |(_, tree)| {
+            let root = tree.root()?;
+            (root.property(property).is_some_and(|member| member.value == Value::Boolean(true)))
+                .then_some((&root.name, tree))
+        })
+    }
+
+    pub fn screen(&self, name: &str) -> Option<&ThingTree> {
+        self.screens().find(|(root, _)| root.as_str() == name).map(|(_, tree)| tree)
+    }
+
+    pub fn template(&self, name: &str) -> Option<&ThingTree> {
+        self.templates.get(name)
+    }
 }
 
 /// The document of one parsed `.dsn` file.
 #[derive(Debug, Clone, PartialEq)]
 pub enum File {
-    Package { language: u32, manifest: Manifest },
+    Package {
+        language: u32,
+        manifest: Manifest,
+    },
     Contract(Contract),
     Types(TypeFile),
     Variables(Collection),
     Sample(Sample),
+    Page(DesignPage),
+    /// A canonical template definition, or a legacy screen input.
     Thing(ThingTree),
 }
 
@@ -382,6 +464,7 @@ pub enum FileKind {
     Contract,
     Types,
     Variables,
+    Page,
     Screen,
     Template,
     Sample,
@@ -403,6 +486,7 @@ impl FileKind {
         }
         let kind = match folder {
             "variables" => FileKind::Variables,
+            "pages" => FileKind::Page,
             "screens" => FileKind::Screen,
             "templates" => FileKind::Template,
             "samples" => FileKind::Sample,

@@ -43,13 +43,17 @@ fn files_of(package: &Package) -> Option<Vec<(String, File)>> {
         }
         files.push((format!("variables/{name}.dsn"), File::Variables(collection.clone())));
     }
-    for (folder, map) in [("screens", &package.screens), ("templates", &package.templates)] {
-        for (name, tree) in map {
-            if tree.root().is_none_or(|t| t.name != *name) {
-                return None;
-            }
-            files.push((format!("{folder}/{name}.dsn"), File::Thing(tree.clone())));
+    for (name, page) in &package.pages {
+        if page.name != *name {
+            return None;
         }
+        files.push((format!("pages/{name}.dsn"), File::Page(page.clone())));
+    }
+    for (name, tree) in &package.templates {
+        if tree.root().is_none_or(|root| root.name != *name) {
+            return None;
+        }
+        files.push((format!("templates/{name}.dsn"), File::Thing(tree.clone())));
     }
     for (name, sample) in &package.samples {
         if sample.name != *name {
@@ -177,6 +181,20 @@ impl Walk<'_> {
                 self.options(&base, &sample.options);
             }
             File::Thing(tree) => self.thing(tree, tree.root, &mut Vec::new()),
+            File::Page(page) => {
+                let identity = format!("{path}#page:{}", page.name);
+                self.add(identity.clone(), self.map.line(SpanKind::Page, page));
+                self.add(format!("{identity}@placements"), self.map.line(SpanKind::Placements, page));
+                for (name, point) in &page.placements {
+                    self.add(
+                        format!("{identity}@placements:{name}"),
+                        self.map.line(SpanKind::CanvasPlacement, point),
+                    );
+                }
+                for tree in &page.trees {
+                    self.thing(tree, tree.root, &mut Vec::new());
+                }
+            }
         }
     }
 
@@ -260,6 +278,8 @@ mod tests {
 
     const HOME: &str = "// Home.
 
+page home
+
 thing home
   state.local: {
     $a = 1,
@@ -280,7 +300,7 @@ thing home
     /// line, an entry of a one-line one on its member's.
     #[test]
     fn identities_map_to_the_lines_their_nodes_start_on() {
-        let files: Vec<(String, Vec<u8>)> = [("package.dsn", MANIFEST), ("screens/home.dsn", HOME)]
+        let files: Vec<(String, Vec<u8>)> = [("package.dsn", MANIFEST), ("pages/home.dsn", HOME)]
             .iter()
             .map(|(path, text)| (path.to_string(), text.as_bytes().to_vec()))
             .collect();
@@ -288,24 +308,54 @@ thing home
         assert!(diagnostics.is_empty(), "{diagnostics:#?}");
         let printed = print_package(&package.unwrap()).unwrap();
         let texts: Vec<(&str, &str)> = printed.files.iter().map(|(p, t)| (p.as_str(), t.as_str())).collect();
-        assert_eq!(texts, [("package.dsn", MANIFEST), ("screens/home.dsn", HOME)], "both are canonical");
+        assert_eq!(texts, [("package.dsn", MANIFEST), ("pages/home.dsn", HOME)], "both are canonical");
         let lines: Vec<(&str, &str)> = printed.lines.iter().map(|(i, l)| (i.as_str(), l.as_str())).collect();
         assert_eq!(
             lines,
             [
                 ("package.dsn#manifest", "package.dsn:3"),
                 ("package.dsn#manifest/option:version", "package.dsn:4"),
-                ("screens/home.dsn#home", "screens/home.dsn:3"),
-                ("screens/home.dsn#home@state.local", "screens/home.dsn:4"),
-                ("screens/home.dsn#home@state.local:$a", "screens/home.dsn:5"),
-                ("screens/home.dsn#home@state.local:$b", "screens/home.dsn:6"),
-                ("screens/home.dsn#home@state.local:$c", "screens/home.dsn:7"),
-                ("screens/home.dsn#home@state.local:$d", "screens/home.dsn:8"),
-                ("screens/home.dsn#home@state.local:$e", "screens/home.dsn:9"),
-                ("screens/home.dsn#home/title", "screens/home.dsn:13"),
-                ("screens/home.dsn#home/title@content.text.value", "screens/home.dsn:14"),
-                ("screens/home.dsn#home/title@events.custom", "screens/home.dsn:15"),
-                ("screens/home.dsn#home/title@events.custom:press", "screens/home.dsn:15"),
+                ("pages/home.dsn#page:home", "pages/home.dsn:3"),
+                ("pages/home.dsn#home", "pages/home.dsn:5"),
+                ("pages/home.dsn#home@state.local", "pages/home.dsn:6"),
+                ("pages/home.dsn#home@state.local:$a", "pages/home.dsn:7"),
+                ("pages/home.dsn#home@state.local:$b", "pages/home.dsn:8"),
+                ("pages/home.dsn#home@state.local:$c", "pages/home.dsn:9"),
+                ("pages/home.dsn#home@state.local:$d", "pages/home.dsn:10"),
+                ("pages/home.dsn#home@state.local:$e", "pages/home.dsn:11"),
+                ("pages/home.dsn#home/title", "pages/home.dsn:15"),
+                ("pages/home.dsn#home/title@content.text.value", "pages/home.dsn:16"),
+                ("pages/home.dsn#home/title@events.custom", "pages/home.dsn:17"),
+                ("pages/home.dsn#home/title@events.custom:press", "pages/home.dsn:17"),
+            ]
+        );
+    }
+
+    #[test]
+    fn page_positions_have_their_own_source_lines() {
+        let source = "page work\n  // Authoring positions.\n  placements: { a: { x: 1, y: 2 }, b: { x: 3, y: 4 }, c: { x: 5, y: 6 }, d: { x: 7, y: 8 }, e: { x: 9, y: 10 } }\n\nthing a\n\nthing b\n\nthing c\n\nthing d\n\nthing e\n";
+        let files = vec![
+            ("package.dsn".to_string(), MANIFEST.as_bytes().to_vec()),
+            ("pages/work.dsn".to_string(), source.as_bytes().to_vec()),
+        ];
+        let (package, diagnostics) = crate::syntax::parse_package(&files);
+        assert!(diagnostics.is_empty(), "{diagnostics:#?}");
+        let printed = print_package(&package.unwrap()).unwrap();
+        let positions: Vec<_> = printed
+            .lines
+            .iter()
+            .filter(|(id, _)| id.contains("@placements"))
+            .map(|(id, line)| (id.as_str(), line.as_str()))
+            .collect();
+        assert_eq!(
+            positions,
+            [
+                ("pages/work.dsn#page:work@placements", "pages/work.dsn:3"),
+                ("pages/work.dsn#page:work@placements:a", "pages/work.dsn:4"),
+                ("pages/work.dsn#page:work@placements:b", "pages/work.dsn:5"),
+                ("pages/work.dsn#page:work@placements:c", "pages/work.dsn:6"),
+                ("pages/work.dsn#page:work@placements:d", "pages/work.dsn:7"),
+                ("pages/work.dsn#page:work@placements:e", "pages/work.dsn:8"),
             ]
         );
     }
@@ -316,12 +366,12 @@ thing home
     fn a_key_that_is_not_its_name_prints_nothing() {
         let files = vec![
             ("package.dsn".to_string(), MANIFEST.as_bytes().to_vec()),
-            ("screens/home.dsn".to_string(), HOME.as_bytes().to_vec()),
+            ("pages/home.dsn".to_string(), HOME.as_bytes().to_vec()),
         ];
         let (package, _) = crate::syntax::parse_package(&files);
         let mut package = package.unwrap();
-        let home = package.screens.remove("home").unwrap();
-        package.screens.insert("other".to_string(), home);
+        let home = package.pages.remove("home").unwrap();
+        package.pages.insert("other".to_string(), home);
         assert_eq!(print_package(&package), None);
         assert!(crate::syntax::format_package(&package).is_empty());
     }

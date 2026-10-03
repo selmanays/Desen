@@ -37,6 +37,8 @@ pub(crate) struct WatcherId(pub u32);
 pub(crate) enum Site {
     Thing(ThingRef, LayerKind),
     Copy(CopyId, LayerKind),
+    /// A top-level repeat source before any copy exists; package scope only.
+    Definition(DefId),
 }
 
 /// The cells and nodes of one layer's declarations, parallel to the
@@ -860,6 +862,7 @@ impl World {
     /// The def and layer a site's lines are written in.
     pub fn site_def(&self, site: Site) -> Option<DefId> {
         let (def, template, layer) = match site {
+            Site::Definition(def) => return Some(def),
             Site::Thing(r, layer) => {
                 let t = self.thing(r)?;
                 (t.def, t.template, layer)
@@ -879,7 +882,7 @@ impl World {
     pub fn site_thing(&self, site: Site) -> Option<ThingRef> {
         match site {
             Site::Thing(r, _) => Some(r),
-            Site::Copy(..) => None,
+            Site::Copy(..) | Site::Definition(..) => None,
         }
     }
 
@@ -887,6 +890,7 @@ impl World {
     /// mount).
     pub fn site_parent(&self, site: Site) -> Option<ThingRef> {
         match site {
+            Site::Definition(..) => None,
             Site::Thing(r, _) => self.thing(r)?.parent,
             Site::Copy(c, _) => self.slot(self.copy(c)?.slot)?.parent,
         }
@@ -902,9 +906,21 @@ impl World {
     /// not mounted, its definition.
     pub fn site_origin(&self, site: Site) -> Origin {
         let origin = match site {
+            Site::Definition(def) => Some(Origin {
+                identity: Rc::from(if self.canvas.is_some() {
+                    self.program.identity(def)
+                } else {
+                    self.program.runtime_identity(def)
+                }),
+                file: self.program.file_path(def),
+            }),
             Site::Thing(r, _) => self.thing_origin(r),
             Site::Copy(c, _) => self.copy(c).and_then(|copy| self.slot(copy.slot)).map(|slot| Origin {
-                identity: Rc::from(self.program.identity(slot.def).as_str()),
+                identity: Rc::from(if self.canvas.is_some() {
+                    self.program.identity(slot.def)
+                } else {
+                    self.program.runtime_identity(slot.def)
+                }),
                 file: self.program.file_path(slot.def),
             }),
         };

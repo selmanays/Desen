@@ -724,7 +724,7 @@ impl Runtime {
 }
 
 /// `expand(document, root, scope)` (05 §15.9, 08 §9.1): the root's
-/// `desen::CanvasNode` value and the bytes of canonical text compiled for it,
+/// list of `desen::CanvasNode` copies and the bytes of canonical text compiled for it,
 /// 0 when a cache had the document compiled. No engine calls it, so missing
 /// `scope.environment` fields take DEFAULT_ENVIRONMENT (07 §17).
 pub fn expand(document: &Value, root: &str, scope: &Value) -> EvalResult<(Value, u64)> {

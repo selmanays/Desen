@@ -23,7 +23,7 @@ fn field(value: &Value, name: &str) -> Value {
 fn document(line: Option<&str>) -> Value {
     let files = record(&[
         ("package.dsn", text(MANIFEST)),
-        ("screens/home.dsn", text("thing home\n")),
+        ("pages/home.dsn", text("page home\n\nthing home\n  structure.screen: true\n")),
         ("templates/tab.dsn", text(&tab(line))),
     ]);
     let mut env = FakeEnv::new();
@@ -35,7 +35,8 @@ fn document(line: Option<&str>) -> Value {
 fn examples(document: &Value, root: &str) -> EvalResult<Value> {
     let mut env = FakeEnv::new();
     env.vars.insert("document".to_string(), document.clone());
-    run_in(&mut env, &format!("examples($document, \"{root}\")"))
+    let folder = if root == "tab" { "templates" } else { "pages" };
+    run_in(&mut env, &format!("examples($document, \"{folder}/{root}.dsn#{root}\")"))
 }
 
 #[test]
@@ -65,13 +66,15 @@ fn examples_names_a_roots_examples() {
         "[{ name: a, arguments: { label: \"A\" }, states: { \"tab/nope@state.local:$x\": 1 } }]",
     ));
     assert_eq!(examples(&warned, "tab"), Ok(list(vec![sym("a")])));
-    // A root that is no screen or template.
+    // A source identity that names no root.
     assert_eq!(examples(&named, "nope").map_err(|e| e.code), Err("R7005"));
     // It costs the canonical bytes it compiles, as `expand` does (05 §14.8
     // item 1).
     let line = "[{ name: cost, arguments: { label: \"C\" } }]";
     let mut env = FakeEnv::new().var("document", document(Some(line)));
-    run_in(&mut env, "examples($document, \"tab\")").unwrap();
-    let bytes = (MANIFEST.len() + "thing home\n".len() + tab(Some(line)).len()) as u64;
+    run_in(&mut env, "examples($document, \"templates/tab.dsn#tab\")").unwrap();
+    let bytes = (MANIFEST.len()
+        + "page home\n\nthing home\n  structure.screen: true\n".len()
+        + tab(Some(line)).len()) as u64;
     assert!(env.steps >= bytes / 16 - 2, "{} steps for {bytes} bytes", env.steps);
 }

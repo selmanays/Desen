@@ -399,9 +399,9 @@ Seçimin diğer mode'unun leaf'inin etkisi yoktur; mode literal ise D2105'tir.
 
 ## 12. Static leaf'ler
 
-1. Language 1'in static leaf'leri tam olarak şunlardır: `structure.template`, `structure.instance`, `structure.slot.placeholder` (ve onu kapsayan `structure.slot` shorthand'i), `structure.slot.fill`, `structure.example` ve `navigation.route`.
+1. Language 1'in static leaf'leri tam olarak şunlardır: `structure.screen`, `structure.template`, `structure.instance`, `structure.slot.placeholder` (ve onu kapsayan `structure.slot` shorthand'i), `structure.slot.fill`, `structure.example` ve `navigation.route`.
 2. Static bir leaf'in değeri şudur:
-   - `structure.template`: `true` ya da `false`;
+   - `structure.screen` ve `structure.template`: `true` ya da `false`;
    - `structure.instance`: bir template referansı, `NAME` ya da `NAME::NAME`;
    - `structure.slot`, `structure.slot.placeholder`, `structure.slot.fill`: bir symbol literal'i;
    - `structure.example`: alanları sabit olan bir record literal'i ya da her biri böyle bir record literal'i olan örneklerin list literal'i ([03-things](../03-things.md) §6); sabitler: literal'ler, bare adlar, path değerleri, `var()` referansları, sabitlerden oluşan list ve record literal'leri ve sabit argument'lı saf function çağrıları (sabit çağrılar), örneğin `time("2026-01-01T00:00:00Z")`;
@@ -472,7 +472,7 @@ Leaf aralıkları satırlarındadır.
 
 ### 15.2 Notasyon
 
-`options` sütunu `;` ile ayrılmış biçimlerden oluşur. Yazılış sırası sunuluş sırasıdır. Bu tablo options notasyonunun tek tanımıdır; domain dosyaları onu tekrarlamaz, buraya bağlanır. Bir biçim bir seçenek türünü adlandırır; o site'ta geçersiz olan seçenekler zaten sunulmadığı için (§15.1 madde 3) satırlar notes'taki kodların getirdiği kısıtları biçime yazmaz: bir screen dosyası dışında `refs screens` boştur (D3006).
+`options` sütunu `;` ile ayrılmış biçimlerden oluşur. Yazılış sırası sunuluş sırasıdır. Bu tablo options notasyonunun tek tanımıdır; domain dosyaları onu tekrarlamaz, buraya bağlanır. Bir biçim bir seçenek türünü adlandırır; o site'ta geçersiz olan seçenekler zaten sunulmadığı için (§15.1 madde 3) satırlar notes'taki kodların getirdiği kısıtları biçime yazmaz: bir screen alt ağacı dışında `refs screens` boştur (D3006).
 
 | Biçim | Sunduğu seçenekler |
 |---|---|
@@ -517,7 +517,7 @@ Leaf aralıkları satırlarındadır.
 | `—` | Yok: satır değer tutmaz. |
 | `f: X`, `f, g: X` | Bir biçimi izleyen parça: biçimin kurduğu şeyin f adlı parçası (record alanı, map key'i, request parameter'ı, readout ya da function argument'ı, construct operand'ı, declaration entry alanı, key parçası) X'in seçeneklerini alır. Parçalar `;` ile ayrılır. Yazılmayan parça `typed`'dır. |
 | `X or Y` | Tek bir konumun birden çok biçimi, yazıldığı sırayla: `enum start, end or things`. `or` ayrılmış bir kelime olduğu için bir listenin üyesi olamaz; önündeki listeyi bitirir. |
-| `X (offered only on a templates/ root)` | X'in seçenekleri sadece bir `templates/` root'unda sunulur. |
+| `X (offered only on a pages/ root)` | X'in seçenekleri sadece bir `pages/` root'unda sunulur. |
 
 ### 15.3 Type'a göre facet
 

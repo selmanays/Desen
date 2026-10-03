@@ -13,7 +13,7 @@ use std::rc::Rc;
 use super::BindSource;
 use super::evaluate;
 use super::scope::{Cx, EVALUATION_STEPS, Scope};
-use super::world::{Budget, CopyId, G, LayerKind, LeafInfo, NodeKind, Origin, Site, SlotId, WatcherId};
+use super::world::{Budget, CopyId, G, LayerKind, LeafInfo, NodeKind, Site, SlotId, WatcherId};
 use crate::compile::{DefaultKey, Layer, PropLine, Source, VariableValue, spread_reaches};
 use crate::eval::{EvalError, EvalResult, Locals};
 use crate::leaf;
@@ -787,8 +787,10 @@ fn source(cx: &mut Cx<'_>, g: &mut G, slot: SlotId) -> EvalResult<Value> {
     let s = cx.w.slot(slot).ok_or_else(missing)?;
     let def = program.def(s.def).ok_or_else(missing)?;
     let repeat = def.repeat.as_ref().ok_or_else(missing)?;
-    let (parent, layer) = s.lexical.ok_or_else(missing)?;
-    let site = Site::Thing(parent, layer);
+    let site = match s.lexical {
+        Some((parent, layer)) => Site::Thing(parent, layer),
+        None => Site::Definition(s.def),
+    };
     let items: Vec<(Value, Value)> = match eval_at(cx, g, site, &repeat.source)? {
         Value::None => Vec::new(),
         Value::List(items) => {
@@ -826,10 +828,7 @@ fn source(cx: &mut Cx<'_>, g: &mut G, slot: SlotId) -> EvalResult<Value> {
                     None => {
                         // D3302's case reached at runtime: the copy is still
                         // keyed, by its whole item, but not silently.
-                        let origin = Origin {
-                            identity: Rc::from(program.identity(def.id).as_str()),
-                            file: program.file_path(def.id),
-                        };
+                        let origin = super::mount::slot_origin(cx, slot);
                         cx.w.report(
                             "D3302",
                             format!(

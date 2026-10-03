@@ -1,5 +1,5 @@
 //! The playground's editing state and its acts, held the way
-//! screens/playground.dsn holds them: the open project's document, the
+//! pages/playground.dsn holds them: the open project's document, the
 //! open page, the selection and the pending rows. Every act that changes
 //! the document is one 08 §8.3 command run through `run-command`, except
 //! New project (08 §8.11); a row's commit is read with `check-value`,
@@ -102,28 +102,45 @@ fn unreachable_document() -> ! {
     panic!("the editor's document fits `desen::Package`")
 }
 
-/// A page's root and file: `screens/<name>.dsn`, `templates/<name>.dsn`.
-pub fn tree_of<'p>(package: &'p Package, file: &str) -> Option<&'p ThingTree> {
-    let (folder, rest) = file.split_once('/')?;
-    let name = rest.strip_suffix(".dsn")?;
-    match folder {
-        "screens" => package.screens.get(name),
-        "templates" => package.templates.get(name),
-        _ => None,
+/// An independent root, by canonical identity; a page names its first root.
+pub fn tree_of<'p>(package: &'p Package, identity: &str) -> Option<&'p ThingTree> {
+    let (file, root) = identity
+        .split_once('#')
+        .map_or((identity, None), |(f, r)| (f, Some(r.split('/').next().unwrap_or(r))));
+    if let Some(name) = file.strip_prefix("templates/").and_then(|f| f.strip_suffix(".dsn")) {
+        return package.templates.get(name);
+    }
+    let name = file.strip_prefix("pages/")?.strip_suffix(".dsn")?;
+    let page = package.pages.get(name)?;
+    match root {
+        Some(name) => page.trees.iter().find(|tree| tree.root().is_some_and(|t| t.name == name)),
+        None => page.trees.first(),
     }
 }
 
-/// The pages by name, each by its file, screens before templates of the
-/// same name (`$pages`).
+/// Pages, then independent template workspaces, by name within each list.
 pub fn pages(package: &Package) -> Vec<(String, String)> {
-    let mut pages: Vec<(String, String)> = package
-        .screens
+    package
+        .pages
         .keys()
-        .map(|n| (n.clone(), format!("screens/{n}.dsn")))
+        .map(|n| (n.clone(), format!("pages/{n}.dsn")))
         .chain(package.templates.keys().map(|n| (n.clone(), format!("templates/{n}.dsn"))))
-        .collect();
-    pages.sort_by(|a, b| a.0.cmp(&b.0));
-    pages
+        .collect()
+}
+
+/// All authored roots and descendants of a page, in source order.
+pub fn page_things<'p>(package: &'p Package, file: &str) -> Vec<(String, usize, &'p Thing)> {
+    if file.starts_with("templates/") {
+        return tree_of(package, file).map(|tree| things(tree, file)).unwrap_or_default();
+    }
+    let Some(name) = file.strip_prefix("pages/").and_then(|f| f.strip_suffix(".dsn")) else {
+        return Vec::new();
+    };
+    package
+        .pages
+        .get(name)
+        .map(|p| p.trees.iter().flat_map(|tree| things(tree, file)).collect())
+        .unwrap_or_default()
 }
 
 /// The manifest's `entry`, as its text.
@@ -230,9 +247,15 @@ impl Ui {
             .iter()
             .find(|(_, file)| Some(file) == self.page.as_ref())
             .or_else(|| {
-                pages
-                    .iter()
-                    .find(|(name, file)| Some(name) == launch.as_ref() && file.starts_with("screens/"))
+                pages.iter().find(|(_, file)| {
+                    page_things(package, file).iter().any(|(_, depth, thing)| {
+                        *depth == 0
+                            && launch.as_deref() == Some(thing.name.as_str())
+                            && thing
+                                .property("structure.screen")
+                                .is_some_and(|m| m.value == Value::Boolean(true))
+                    })
+                })
             })
             .or_else(|| pages.first())
             .map(|(_, file)| file.clone())
@@ -241,20 +264,14 @@ impl Ui {
     /// The open page's Layers rows: its things' identities in pre-order.
     pub fn layers(&self, package: &Package) -> Vec<String> {
         let Some(open) = self.open(package) else { return Vec::new() };
-        tree_of(package, &open)
-            .map(|tree| things(tree, &open))
-            .unwrap_or_default()
-            .into_iter()
-            .map(|t| t.0)
-            .collect()
+        page_things(package, &open).into_iter().map(|t| t.0).collect()
     }
 
     /// The edited thing, its page's file and its depth (`$picked`).
     fn picked<'p>(&self, package: &'p Package) -> Option<(&'p Thing, String, usize)> {
         let source = self.selection.as_ref()?;
         let (file, _) = source.split_once('#')?;
-        let tree = tree_of(package, file)?;
-        things(tree, file)
+        page_things(package, file)
             .into_iter()
             .find(|(id, _, _)| id == source)
             .map(|(_, depth, t)| (t, file.to_string(), depth))
@@ -271,7 +288,7 @@ impl Ui {
         let keyed: Vec<&str> =
             edited.properties.iter().map(|(k, _)| k.as_str()).filter(|k| !fixed.contains(k)).collect();
         let named = match edited.property("structure.instance").map(|m| &m.value) {
-            Some(Value::Symbol(t)) => package.templates.get(&**t).and_then(ThingTree::root).map(parameters),
+            Some(Value::Symbol(t)) => package.template(t).and_then(ThingTree::root).map(parameters),
             _ => None,
         }
         .unwrap_or_default();
@@ -338,18 +355,16 @@ impl Ui {
         self.page = text_of(get(result, "page"));
     }
 
-    /// New project (08 §8.11 item 3): the smallest app with `identity`, its
-    /// package.dsn and an empty entry screen, `screen-1`. It replaces the
+    /// New project (08 §8.11 item 3): the blank draft with `identity`, its
+    /// package.dsn and an empty page, `page-1`. It replaces the
     /// document, opens the launch page and clears the selection; files
     /// that do not parse or check, or text read as another identity, start
     /// nothing.
     pub fn new_project(&mut self, identity: &str) -> Outcome {
-        let package = format!(
-            "desen 1\n\npackage {identity}\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: screen-1\n"
-        );
+        let package = format!("desen 1\n\npackage {identity}\n  version: \"0.0.0\"\n  engine: \"1.0\"\n");
         let files = vec![
             ("package.dsn".to_string(), Content::Text(Rc::from(package.as_str()))),
-            ("screens/screen-1.dsn".to_string(), Content::Text(Rc::from("thing screen-1\n"))),
+            ("pages/page-1.dsn".to_string(), Content::Text(Rc::from("page page-1\n"))),
         ];
         let (document, folder) = parsed(files);
         let checked = desen_core::check::check_package(&folder.package);
@@ -369,7 +384,78 @@ impl Ui {
         }
     }
 
-    /// The + Screen or + Template button: `create` with the engine's name;
+    pub fn page_name(&mut self, name: &str) -> Outcome {
+        let package = self.package();
+        let Some(file) = self.open(&package) else { return Outcome::Error("No page is open.".into()) };
+        let command = field(vec![
+            ("op", Value::symbol("rename")),
+            ("target", Value::text(&file)),
+            ("name", Value::text(name)),
+        ]);
+        let selected = self.selection.clone();
+        match self.run(&package, command, selected.as_deref()) {
+            Ok(result) => {
+                self.take(&result);
+                self.select_thing(text_of(get(&result, "selection")));
+                Outcome::Done
+            }
+            Err(why) => Outcome::Refused(why),
+        }
+    }
+
+    pub fn add_root(&mut self) -> Outcome {
+        let package = self.package();
+        let Some(file) = self.open(&package) else { return Outcome::Error("No page is open.".into()) };
+        let placement = field(vec![("at", Value::symbol("area")), ("target", Value::text(&file))]);
+        let command = field(vec![("op", Value::symbol("add")), ("placement", placement)]);
+        match self.run(&package, command, None) {
+            Ok(result) => {
+                self.take(&result);
+                self.select_thing(text_of(get(&result, "selection")));
+                Outcome::Done
+            }
+            Err(why) => Outcome::Refused(why),
+        }
+    }
+
+    pub fn entry(&mut self, name: &str) -> Outcome {
+        let package = self.package();
+        let target = if name.is_empty() { Value::None } else { Value::text(name) };
+        let command = field(vec![("op", Value::symbol("set-entry")), ("target", target)]);
+        let selected = self.selection.clone();
+        match self.run(&package, command, selected.as_deref()) {
+            Ok(result) => {
+                self.take(&result);
+                Outcome::Done
+            }
+            Err(why) => Outcome::Refused(why),
+        }
+    }
+
+    pub fn place(&mut self, x: &str, y: &str) -> Outcome {
+        let (Ok(x), Ok(y)) = (x.parse::<f64>(), y.parse::<f64>()) else {
+            return Outcome::Error("Canvas position is no number.".into());
+        };
+        let package = self.package();
+        let Some(selected) = self.selection.clone() else {
+            return Outcome::Error("Nothing is selected.".into());
+        };
+        let command = field(vec![
+            ("op", Value::symbol("place")),
+            ("target", Value::text(&selected)),
+            ("x", Value::Number(x)),
+            ("y", Value::Number(y)),
+        ]);
+        match self.run(&package, command, Some(&selected)) {
+            Ok(result) => {
+                self.take(&result);
+                Outcome::Done
+            }
+            Err(why) => Outcome::Refused(why),
+        }
+    }
+
+    /// The + Page button: `create` with the engine's name;
     /// the new page opens with nothing selected.
     pub fn create(&mut self, kind: &str) -> Outcome {
         let package = self.package();
@@ -411,18 +497,6 @@ impl Ui {
         Outcome::Done
     }
 
-    /// The first Layers row, the open page's root, with Select.
-    pub fn select_root(&mut self) -> Outcome {
-        let package = self.package();
-        match self.layers(&package).first() {
-            Some(root) => {
-                let root = root.clone();
-                self.select(&root)
-            }
-            None => Outcome::Error("Layers has no rows.".into()),
-        }
-    }
-
     /// Add, then a Layers row: `add` inside that row's thing; the new thing
     /// is selected.
     pub fn add(&mut self, inside: &str) -> Outcome {
@@ -441,18 +515,17 @@ impl Ui {
         }
     }
 
-    /// The Name row's commit: `rename` of the edited thing, or of its page
-    /// when it is a page's root; the selection follows the thing.
+    /// The Name row's commit: `rename` of the edited thing; the selection follows the thing.
     pub fn name(&mut self, text: &str) -> Outcome {
         let package = self.package();
-        let Some((edited, file, depth)) = self.picked(&package) else {
+        let Some((edited, _, _)) = self.picked(&package) else {
             return Outcome::Error("Nothing is selected.".into());
         };
         let source = text.trim();
         if source == edited.name || source.is_empty() {
             return Outcome::Unchanged;
         }
-        let subject = if depth == 0 { file } else { self.selection.clone().unwrap_or_default() };
+        let subject = self.selection.clone().unwrap_or_default();
         let command = field(vec![
             ("op", Value::symbol("rename")),
             ("target", Value::text(&subject)),

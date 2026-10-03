@@ -66,7 +66,7 @@ fn encodes_expr_nodes_as_op_maps() {
 fn every_playground_value_round_trips() {
     let package = playground_package();
     let mut count = 0;
-    for tree in package.screens.values().chain(package.templates.values()) {
+    for (_, tree) in package.source_trees() {
         for thing in &tree.things {
             let members = thing.properties.iter().map(|(_, m)| m).chain(thing.arguments.values());
             for member in members {

@@ -1,6 +1,6 @@
 # Desen Decisions
 
-Son güncelleme: 2026-09-27
+Son güncelleme: 2026-10-03
 
 ## Amaç
 
@@ -29,7 +29,7 @@ Adım adım akışlar: [flows.md](flows.md).
 7. **Core headless çalışır.** Tasarımı çalıştırır ve hesaplar ama çizmez. Renderer'lar core'a takılan ayrı parçalardır; core hiçbirini bilmez.
 8. **Rust, Desen'in backend'i içindir.** Arayüzü çalıştıran engine Rust ile yazılır. Editor'ün çıktısı ise Rust değil, dilden bağımsız bir design package'tır.
 9. **Editor Desen'le yapılır.** İlk engine'den sonra editor thing'lerle Desen'in içinde inşa edilir; kendi package'ını açar, düzenler, yayınlar. Çalışan kopyasını değiştirmez; bozuk bir sürümden öncekine dönülür.
-10. **Design package Desen diliyle yazılır.** `store.desen/` klasöründe `.dsn` dosyaları bulunur: `package.dsn`, `contract.dsn`, `types.dsn`, `variables/`, `screens/`, `templates/`, `samples/`, ayrıca `assets/`. Kurallar [language.md](language.md)'dedir.
+10. **Design package Desen diliyle yazılır.** `store.desen/` klasöründe `.dsn` dosyaları bulunur: `package.dsn`, `contract.dsn`, `types.dsn`, `variables/`, `pages/`, `templates/`, `samples/`, ayrıca `assets/`. Kurallar [language.md](language.md)'dedir.
 11. **Binding, data ve action'lardan oluşur; ilk bağlantı türü HTTP.** Contract "ne lazım" der, `bindings.json` "nereden gelir". Sol tarafı Desen yazar, sağ tarafı geliştirici doldurur. Tasarımcı status'leri tasarlar; engine status'ü HTTP cevabından çıkarır.
 12. **Uygulama kendine uyan en son tasarımı alır.** Her açılışta kendi binding'leri ve engine'iyle çalışan en son sürümü Desen'den ister; repodaki kopya ilk açılış ve offline durum içindir.
 13. **İlk renderer CPU'da çizer.** Core her thing'i beş draw part'a indirir: rect, text, image, path, layer. Saf Rust bir CPU renderer bunları çizer; her platformda ince bir shell onu ekrana bağlar. İlk shell web'dir; web'de çalıştığı onaylanınca macOS gelir ve testler tüm ortamlarda paralel çalışır. GPU renderer aynı part'larla eklenir ve ticari bir mobil yayından önce şarttır, çünkü telefonda sınırı piksel boyamak koyar. Web'de core ile renderer tarayıcının ana thread'ini bırakıp bir Worker'da çalışır.
@@ -40,3 +40,7 @@ Adım adım akışlar: [flows.md](flows.md).
 18. **Performans mimarinin garantisidir.** Engine sadece görüneni ve değişeni hesaplar: değerler okununca hesaplanır, görünmeyen içerik gerekince maddeleşir, layout, metin, çizim ve erişilebilirlik sadece değişen yerde yeniden yapılır. Tasarımcı hiçbir performans ayarı yapmaz ve bir tasarımı hız için farklı yazmak zorunda kalmaz. Bir bileşene ya da senaryoya özel hızlandırma eklenmez. Mimarisi: [performance.md](performance.md).
 19. **Görselleri core çözer, arayüzü bekletmeden.** Çözme güvenlik için core'daki Rust kodundadır ([language/09](language/09-engine-publish-security.md) §12.4). Arayüzün thread'ini bekletmez, görselin gösterildiği boyutta yapılır ve önbelleğe alınır.
 20. **Web'de uygulama bir web sayfası gibi bulunur ve doldurulur.** Her ekranın ilk hali sunucuda aynı core ile gerçek HTML olarak üretilir; arama motorları ve ajanlar kullanıcının gördüğünü görür. Tarayıcıda canvas görüntüyü çizer ve core'un semantics tree'si DOM'a yansıtılır; böylece ekran okuyucular, ajanlar, otomatik doldurma ve sayfada arama çalışır. Tarayıcı devralırken DOM'daki içerik azalmaz; sonuç sayfalarının kendi URL'i vardır. Ayrıntılar: [web.md](web.md).
+
+## Çalışma alanları
+
+[Page ile Thing ayrımı](decisions/page-workspaces.md): boş çalışma alanı Thing oluşturmaz; screen rolü tasarımcıya aittir.

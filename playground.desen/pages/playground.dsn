@@ -1,5 +1,8 @@
-// The playground: an editor of its own package. The Pages and Layers panels on the left, the infinite canvas with the
+// The playground: an editor of its own package. The Pages, Templates and Layers panels on the left, the infinite canvas with the
 // toolbar in the middle and the Properties panel on the right. Every part of it is a thing.
+
+page playground
+  placements: { playground: { x: 40, y: 40 } }
 
 thing playground
   geometry.size: fill
@@ -20,7 +23,7 @@ thing playground
       language: 0,
       manifest: { owner: "", name: "", options: {} },
       variables: {},
-      screens: {},
+      pages: {},
       templates: {},
       samples: {},
       images: [],
@@ -40,10 +43,10 @@ thing playground
   }
   // $area is the canvas's content box, where the open page's roots are drawn: a root that fills its window fills it
   // (08 §9.3 item 6), and the canvas's scope gives its size as the viewport, so a drawn screen reads the size it is
-  // drawn at. Every screen and every template is a page, named by its file and listed by name
-  // (08 §8.2 item 1, §8.5 open.page); at launch the entry screen is open, else the first page (08 §8.2 item 2). $things
+  // drawn at. A page holds independent roots with explicit canvas placements. At launch the entry screen's page
+  // opens, else the first page by name. No page is itself a thing, screen or runtime scope. $things
   // holds every document thing of every page with its document identity (08 §6.1), its page's file and its depth, 0 for
-  // the page's root. $canvases are the open page's trees as the canvas draws them, one for each of the root's examples
+  // an independent root. $canvases are the open page's trees as the canvas draws them, one for each of the root's examples
   // in their order, the main one first, with the page's own defaults and samples, the canvas's viewport and the
   // editor's clock (08 §9.1–§9.2, §9.5). $nodes holds every canvas node in pre-order, each example's root first and the
   // first example's first (08 §8.5 select.target); $origins gives each node's source by its id, $firsts each source's
@@ -60,11 +63,25 @@ thing playground
   // row's is its path and key form.
   state.derived: {
     $area = @workspace.geometry.space.content(local),
-    $pages = sort(concat(map(entries($document.screens), $e -> { name: $e.key, file: "screens/{$e.key}.dsn", root: $e.value }), map(entries($document.templates), $e -> { name: $e.key, file: "templates/{$e.key}.dsn", root: $e.value })), $p -> $p.name),
+    $pages: list<{ name: text, file: text, kind: page | template, roots: list<desen::Thing>, placements: map<desen::Point>? }> = sort(map(entries($document.pages), $e -> {
+      name: $e.key,
+      file: "pages/{$e.key}.dsn",
+      kind: page,
+      roots: $e.value.things,
+      placements: $e.value.placements,
+    }), $p -> $p.name),
+    $templates: list<{ name: text, file: text, kind: page | template, roots: list<desen::Thing>, placements: map<desen::Point>? }> = sort(map(entries($document.templates), $e -> {
+      name: $e.key,
+      file: "templates/{$e.key}.dsn",
+      kind: template,
+      roots: [$e.value],
+      placements: none,
+    }), $t -> $t.name),
+    $workspaces = concat($pages, $templates),
     $launch = get($document.manifest.options, ["entry", "value"]),
-    $open = first(concat(filter($pages, $p -> $p.file == $page), filter($pages, $p -> $launch != none and $p.name == "{$launch}" and starts-with($p.file, "screens/")), $pages)),
-    $things = flatten(map($pages, $p -> concat([{ id: "{$p.file}#{$p.name}", file: $p.file, depth: 0, node: $p.root }], map(tree-entries($p.root), $e -> { id: join(concat(["{$p.file}#{$p.name}"], map(range(1, $e.depth + 1), $m -> get($p.root, slice($e.path, 0, 2 * $m)).name ?? "")), "/"), file: $p.file, depth: $e.depth, node: $e.node })))),
-    $canvases = $open == none ? [] : map(examples($document, $open.name), $e -> expand($document, $open.name, {
+    $open = first(concat(filter($workspaces, $p -> $p.file == $page), filter($pages, $p -> some($p.roots, $r -> $r.name == "{$launch}" and $r.properties["structure.screen"].value == true)), $workspaces)),
+    $things = flatten(map($workspaces, $p -> flatten(map($p.roots, $r -> concat([{ id: "{$p.file}#{$r.name}", file: $p.file, depth: 0, node: $r }], map(tree-entries($r), $e -> { id: join(concat(["{$p.file}#{$r.name}"], map(range(1, $e.depth + 1), $m -> get($r, slice($e.path, 0, 2 * $m)).name ?? "")), "/"), file: $p.file, depth: $e.depth, node: $e.node })))))),
+    $drawings = $open == none ? [] : flatten(map($open.roots, $r -> flatten(map(examples($document, "{$open.file}#{$r.name}"), ($e, $i) -> map(expand($document, "{$open.file}#{$r.name}", {
       environment: { viewport: { width: $area.width, height: $area.height } },
       modes: {},
       arguments: {},
@@ -75,7 +92,15 @@ thing playground
       forced: {},
       now: $opened,
       seed: 0,
-    })),
+    }), ($n, $j) -> {
+      node: $n,
+      root: $r.name,
+      example: $e,
+      index: $i,
+      copy: $j,
+      position: $open.kind == template ? { x: 40, y: 40 } : $open.placements[$r.name] ?? { x: 0, y: 0 },
+    }))))),
+    $canvases = map($drawings, $d -> $d.node),
     $nodes = flatten(map($canvases, $c -> concat([$c], tree-flatten($c)))),
     $sources = to-map(filter($nodes, $n -> $n.mounted), $n -> $n.source, $n -> true),
     $origins = to-map($nodes, $n -> $n.id, $n -> $n.source),
@@ -93,13 +118,7 @@ thing playground
     $fixed = to-map(filter($slots, $s -> $s.kind == line), $s -> $s.id, $s -> true),
     $keyedWritten = filter($written, $k -> $fixed[$k] == none),
     $instance = get($edited, ["properties", "structure.instance", "value"]),
-    $parameters: list<any> = get($document.templates, [
-      "{$instance}",
-      "properties",
-      "structure.parameters",
-      "value",
-      "entries",
-    ]) ?? [],
+    $parameters: list<any> = get($document.templates["{$instance}"], ["properties", "structure.parameters", "value", "entries"]) ?? [],
     $named = map($parameters, $p -> $p.name),
     $rows = concat(map(concat($named, filter(keys($edited.arguments ?? {}), $a -> not $a in $named)), $a -> { id: $a, key: $a, form: "", kind: line }), flatten(map($slots, $s -> $s.kind == key ? concat(map(filter($keyedWritten, $k -> starts-with($k, "{$s.key}.") or starts-with($k, "{$s.key}(")), $k -> { id: $k, key: $k, form: "", kind: line }), map(filter($pending, $k -> starts-with($k, "{$s.key}.") or starts-with($k, "{$s.key}(")), $k -> { id: $k, key: $k, form: "", kind: line }), [$s]) : [$s]))),
   }
@@ -111,6 +130,7 @@ thing playground
   // Opening a project is an act of the running editor, not a property of its design: at launch the editor opens its
   // own package (08 §8.11 item 2). Nothing runs on a canvas (08 §9.1 item 3), so a drawn editor opens no project.
   lifecycle.mount: set $document = parse-package(self.data.package.files).document
+  structure.screen: true
   // The editor as the canvas draws it: empty, with no project and an empty canvas; and in use, with a small sample
   // project, not this package, in its state and nothing selected. An example's state is a presentation: it opens
   // nothing and runs nothing (03 §6 item 8).
@@ -118,7 +138,7 @@ thing playground
     { name: empty },
     {
       name: in-use,
-      states: { "playground@state.local:$document": get(parse-package({ package.dsn: "desen 1\n\npackage desen/sample\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: home\n", "screens/home.dsn": "thing home\n  geometry.size.width: 320\n  layout.distribution.gap: 12\n  layout.distribution.padding: 16\n  appearance.fill.color: #FFFFFF\n\n  thing title\n    content.text.value: \"Home\"\n    content.text.size: 20\n    content.text.weight: 600\n\n  thing featured\n    title: \"Featured\"\n    structure.instance: card\n\n  thing drafts\n    existence.mounted: false\n\n    thing draft\n      title: \"Draft\"\n      structure.instance: card\n", "templates/card.dsn": "thing card\n  layout.distribution.gap: 4\n  layout.distribution.padding: 12\n  appearance.fill.color: #F2F2F2\n  appearance.border.radius: 8\n  structure.template: true\n  structure.parameters: \{ $title: text \}\n\n  thing heading\n    content.text.value: $title\n    content.text.size: 14\n    content.text.weight: 600\n\n  thing body\n    content.text.value: \"A card of the sample.\"\n    content.text.size: 12\n    content.text.fill: #6B6B6B\n" }), ["document"]) },
+      states: { "playground@state.local:$document": get(parse-package({ package.dsn: "desen 1\n\npackage desen/sample\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: home\n", "pages/home.dsn": "page home\n\nthing home\n  structure.screen: true\n  geometry.size.width: 320\n  layout.distribution.gap: 12\n  layout.distribution.padding: 16\n  appearance.fill.color: #FFFFFF\n\n  thing title\n    content.text.value: \"Home\"\n    content.text.size: 20\n    content.text.weight: 600\n\n  thing featured\n    title: \"Featured\"\n    structure.instance: card\n\n  thing drafts\n    existence.mounted: false\n\n    thing draft\n      title: \"Draft\"\n      structure.instance: card\n", "templates/card.dsn": "thing card\n  layout.distribution.gap: 4\n  layout.distribution.padding: 12\n  appearance.fill.color: #F2F2F2\n  appearance.border.radius: 8\n  structure.template: true\n  structure.parameters: \{ $title: text \}\n\n  thing heading\n    content.text.value: $title\n    content.text.size: 14\n    content.text.weight: 600\n\n  thing body\n    content.text.value: \"A card of the sample.\"\n    content.text.size: 12\n    content.text.fill: #6B6B6B\n" }), ["document"]) },
     },
   ]
 
@@ -129,8 +149,8 @@ thing playground
     appearance.border.width.end: 1
     appearance.border.color: #E3E3E3
 
-    // New project starts the smallest app with the identity in Package (08 §8.11 item 3): its package.dsn and an empty
-    // entry screen, screen-1. Like opening a project it is an act of the running editor, not a command: it replaces the
+    // New project starts an editable draft with the identity in Package: its manifest and an empty page-1.
+    // It creates no thing or entry screen. Like opening a project it replaces the
     // document, opens the launch page, as no file of the old project is open in the new one, and clears the selection,
     // which drops the pending rows; the open project's edits are lost, as nothing is saved. An identity whose files do
     // not parse or check starts nothing, and the first error shows under Package; so does text that parses as another
@@ -158,7 +178,7 @@ thing playground
         thing new
           label: "New project"
           events.on.press: [
-            let $started = parse-package({ package.dsn: "desen 1\n\npackage {$identity}\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: screen-1\n", "screens/screen-1.dsn": "thing screen-1\n" }),
+            let $started = parse-package({ package.dsn: "desen 1\n\npackage {$identity}\n  version: \"0.0.0\"\n  engine: \"1.0\"\n", "pages/page-1.dsn": "page page-1\n" }),
             let $errors = filter(concat($started.diagnostics, check($started.document).diagnostics), $d -> $d.severity == error),
             let $read = "{$started.document.manifest.owner}/{$started.document.manifest.name}",
             if count($errors) == 0 and $read == $identity then [
@@ -183,6 +203,22 @@ thing playground
         input.type: line
         accessibility.label: "Package"
 
+      thing entry
+        key: "Entry"
+        kind: entry
+        refusal: $refusal.key == "Entry" ? $refusal.message : none
+        shown: $launch == none ? "" : "{$launch}"
+        subject: "package.dsn#manifest/option:entry"
+        existence.mounted: $open != none
+        events.on.run: [
+          let $done = run-command($document, event.command, $source, $open.file),
+          if $done.refusal != none then set $refusal = { key: "Entry", message: first($done.diagnostics).message ?? $done.refusal } else [
+            set $refusal = none,
+            set $document = $done.document,
+          ],
+        ]
+        structure.instance: property-row
+
       thing error
         existence.mounted: $projectError != none
         layout.distribution.padding.horizontal: 8
@@ -194,8 +230,7 @@ thing playground
       layout.distribution.gap: 2
       layout.distribution.padding: 8
 
-      // + Screen and + Template bear a new page with the engine's name and open it, which clears the selection (08
-      // §8.3 create, §8.7)
+      // + Page opens a new empty workspace. Reusable definitions belong to Templates.
       thing header
         layout.flow: horizontal
         layout.distribution.alignment: center
@@ -210,22 +245,10 @@ thing playground
           content.text.fill: #6B6B6B
           accessibility.role: heading
 
-        thing screen
-          label: "+ Screen"
+        thing create-page
+          label: "+ Page"
           events.on.press: [
-            let $created = run-command($document, { op: create, kind: screen }, none, $open.file),
-            if $created.refusal == none then [
-              set $document = $created.document,
-              set $page = $created.page,
-              set $selection = none,
-            ],
-          ]
-          structure.instance: tool-button
-
-        thing template
-          label: "+ Template"
-          events.on.press: [
-            let $created = run-command($document, { op: create, kind: template }, none, $open.file),
+            let $created = run-command($document, { op: create, kind: page }, none, $open.file),
             if $created.refusal == none then [
               set $document = $created.document,
               set $page = $created.page,
@@ -257,6 +280,79 @@ thing playground
         structure.instance: page-item
         structure.each: $pages as $item key $item.name
 
+      thing page-name
+        key: "Page name"
+        kind: name
+        refusal: $refusal.key == "Page name" ? $refusal.message : none
+        shown: $open.name ?? ""
+        subject: $open.file
+        existence.mounted: $open != none and $open.kind == page
+        events.on.run: [
+          let $done = run-command($document, event.command, $source, $open.file),
+          if $done.refusal != none then set $refusal = { key: "Page name", message: first($done.diagnostics).message ?? $done.refusal } else [
+            set $refusal = none,
+            set $document = $done.document,
+            set $page = $done.page,
+            set $selection = $done.selection == none ? none : { id: $done.selection, canvas: false },
+          ],
+        ]
+        structure.instance: property-row
+
+    thing templates-panel
+      geometry.size.max.height: 220
+      layout.distribution.gap: 2
+      layout.distribution.padding: 8
+      appearance.border.width.top: 1
+      appearance.border.color: #E3E3E3
+      scroll.scrollable: true
+      accessibility.role: group
+      accessibility.label: "Templates"
+
+      thing header
+        layout.flow: horizontal
+        layout.distribution.alignment: center
+
+        thing title
+          geometry.size.width: fill
+          layout.distribution.padding.horizontal: 8
+          layout.distribution.padding.vertical: 4
+          content.text.value: "Templates"
+          content.text.weight: 600
+          content.text.size: 11
+          content.text.fill: #6B6B6B
+          accessibility.role: heading
+
+        thing create-template
+          label: "+ Template"
+          events.on.press: [
+            let $created = run-command($document, { op: create, kind: template }, none, $open.file),
+            if $created.refusal == none then [
+              set $document = $created.document,
+              set $page = $created.page,
+              set $selection = none,
+            ],
+          ]
+          structure.instance: tool-button
+
+      thing template
+        current: $open != none and $definition.file == $open.file
+        label: $definition.file
+        removable: $open != none and $definition.file == $open.file
+        events.on.press: [
+          set $page = $definition.file,
+          set $selection = none,
+        ]
+        events.on.remove: [
+          let $deleted = run-command($document, { op: delete, target: $definition.file }, none, $open.file),
+          if $deleted.refusal == none then [
+            set $document = $deleted.document,
+            set $page = $deleted.page,
+            set $selection = none,
+          ],
+        ]
+        structure.instance: page-item
+        structure.each: $templates as $definition key $definition.name
+
     thing layers-panel
       geometry.size.height: fill
       layout.distribution.gap: 2
@@ -274,8 +370,23 @@ thing playground
         content.text.fill: #6B6B6B
         accessibility.role: heading
 
-      // the open page file's document tree, its root first, one row per thing by its name (08 §9.4 item 4); an
-      // instance's row shows its template beside it and a thing no example draws is dimmed (docs/mvp.md, Layers). Pressing a row selects its first canvas node, or
+      thing add-root
+        enabled: $open != none
+        label: "+ Thing"
+        events.on.press: [
+          let $added = run-command($document, { op: add, placement: { at: area, target: $open.file ?? "" } }, none, $open.file),
+          if $added.refusal == none then [
+            set $document = $added.document,
+            set $page = $added.page,
+            let $node = $firsts["{$added.selection}"],
+            set $selection = match { $node != none: { id: $node, canvas: true }, $added.selection != none: { id: $added.selection, canvas: false }, _: none },
+            set $tool = select,
+          ],
+        ]
+        structure.instance: tool-button
+
+      // Every independent tree on the open page, in source order, one row per thing. An
+      // instance's row shows its template beside it and a thing no example draws is dimmed (docs/playground-v1.md, Layers). Pressing a row selects its first canvas node, or
       // the document thing when it has none (08 §8.2 items 3 and 5). With Add, pressing a row bears a thing inside that
       // row's thing (08 §8.3 add), which reaches things the canvas does not draw; the new thing is selected the same
       // way, and Select comes back.
@@ -284,7 +395,7 @@ thing playground
         drawn: $sources[$layer.id] ?? false
         label: $layer.node.name
         selected: $layer.id == $source
-        template: $layer.node.properties["structure.instance"] == none ? none : format-value("structure.instance", $layer.node.properties["structure.instance"].value, true)
+        template: match { $layer.node.properties["structure.screen"].value == true: $layer.node.name == "{$launch}" ? "Screen · Entry" : "Screen", $layer.node.properties["structure.template"].value == true: "Template", $layer.node.properties["structure.instance"] != none: format-value("structure.instance", $layer.node.properties["structure.instance"].value, true), _: none }
         events.on.press: if $tool == add then [
           let $added = run-command($document, { op: add, placement: { at: inside, target: $layer.id } }, none, $open.file),
           if $added.refusal == none then [
@@ -307,15 +418,12 @@ thing playground
     appearance.clipping: true
 
     // the infinite canvas: wheel, shift+wheel and two-finger scroll pan it, ctrl+wheel and pinch zoom it; all of them
-    // are the scroller's own. It is the editor's own surface, never a thing of the design; the page's roots are drawn
-    // on it directly, 40 px in. Provisional (08 §9.5): the roots stand left to right in example order, 80 px apart,
-    // their tops aligned; until roots can be moved, this layout is the surface's own.
+    // are the scroller's own. The surface is part of this editor, never an invisible root in the edited document.
+    // Each independent root uses its authored page position; its examples stand left to right, 80 px apart.
+    // These presentation positions do not alter the root's runtime geometry.
     thing workspace
       geometry.size: fill
-      layout.flow: horizontal
-      layout.distribution.gap: 80
-      layout.distribution.padding: 40
-      layout.distribution.alignment: start
+      layout.flow: free
       appearance.fill.color: #EDEDED
       // every drawn node is passthrough, so the canvas finds the node under the pointer itself, topmost first (08 §9.4
       // item 1). A node whose own passthrough is true is never hit, as it passes input through in the running app; its
@@ -324,7 +432,7 @@ thing playground
       // it. $chain is the hit node and its ancestors in the example it is drawn in, the deepest first. Only an instance
       // root has its template's nodes under it, so a second click on any other node keeps it selected.
       // Add bears a thing without lines (08 §8.3 add): inside the hit node's thing when it is written in the open page's
-      // file, else at the page's root. The new thing is selected, as a thing is selected from Layers, and Select comes
+      // file, else as a new independent root at the pointer's workspace position. Selection follows it and Select comes
       // back.
       interaction.pointer.click: [
         let $point = event.position(viewport),
@@ -343,7 +451,8 @@ thing playground
           let $inside = $hit != none and starts-with($hit.source, "{$open.file}#"),
           let $added = run-command($document, { op: add, placement: $hit != none and $inside ? { at: inside, target: $hit.source } : { at: area, target: $open.file } }, none, $open.file),
           if $added.refusal == none then [
-            set $document = $added.document,
+            let $placed = not $inside and $open.kind == page ? run-command($added.document, { op: place, target: $added.selection, x: event.position(world).x, y: event.position(world).y }, $added.selection, $open.file) : $added,
+            set $document = $placed.document,
             set $page = $added.page,
             let $node = $firsts["{$added.selection}"],
             set $selection = match { $node != none: { id: $node, canvas: true }, $added.selection != none: { id: $added.selection, canvas: false }, _: none },
@@ -358,29 +467,29 @@ thing playground
       scroll.zoom.max: 8
       scroll.pan.bounds: unbounded
 
-      // the page's root, drawn on the canvas directly once for each example, a thing like any other (08 §9.3 item 6):
+      // Each independent root is drawn directly once per example:
       // its own size lines apply, so a fill root fills the canvas's content box on both axes, as the canvas scrolls on
       // both (schema/03 S3), and any other size stays the root's own. The root's children are drawn as they are.
       thing board
-        node: $root
+        node: $drawing.node
+        geometry.position: relative
+        geometry.position.x: $drawing.position.x + sum(filter($drawings, $d -> $d.root == $drawing.root and ($d.index < $drawing.index or $d.index == $drawing.index and $d.copy < $drawing.copy)), $d -> (@{$d.node.id}.geometry.space.bounds(local).width ?? 0) + 80)
+        geometry.position.y: $drawing.position.y
+        geometry.position.alignment: top-left
         structure.instance: node-view
-        structure.each: $canvases as $root
+        structure.each: $drawings as $drawing key $drawing.node.id
 
-    // the editor's own marks, above the canvas and never hit
+    // The editor's own marks, above the canvas and never hit.
     thing overlay
       geometry.size: fill
       layout.flow: free
       interaction.pointer.passthrough: true
-      // $box is the selected canvas node's box, in the example it is selected in. $examples are the open page's
-      // examples by name, in the order the canvas draws them (08 §9.5 item 1), and $titled the named ones whose root is
+      // $box is the selected canvas node's box, in the example it is selected in. $titled contains the named examples
+      // in the order the canvas draws them (08 §9.5 item 1), whose root is
       // mounted, each with its root's runtime identity and box. That box is in the viewport's space, which is there
       // before the overlay's first layout, when a page opens at launch. The checker does not narrow a filtered list's
       // elements, so $titled is typed list<any> to read a box the filter has kept.
-      state.derived: {
-        $box = $selection != none and $selection.canvas ? @{$selection.id}.geometry.space.bounds(self) : none,
-        $examples = $open == none ? [] : examples($document, $open.name),
-        $titled: list<any> = filter(map(range(count($canvases)), $i -> { name: get($examples, [$i]), root: get($canvases, [$i]).id, box: @{get($canvases, [$i]).id}.geometry.space.bounds(viewport) }), $t -> $t.name != none and $t.box != none),
-      }
+      state.derived: { $box = $selection != none and $selection.canvas ? @{$selection.id}.geometry.space.bounds(self) : none, $titled: list<any> = filter(map($drawings, $d -> { name: $d.example, root: $d.node.id, box: @{$d.node.id}.geometry.space.bounds(viewport) }), $t -> $t.name != none and $t.box != none) }
 
       // the frame around the selected canvas node; it is there only while one is selected
       thing selection
@@ -399,8 +508,7 @@ thing playground
         structure.each: $titled as $title key $title.root
 
     // Add bears a thing inside what is clicked on the canvas or pressed in Layers, Select selects what is clicked.
-    // Delete is no tool: it deletes the edited thing, and with it the selection (08 §8.3 delete, §8.2 item 5). A page's
-    // root is deleted with its page, in Pages.
+    // Delete removes the selected thing and its descendants. Deleting a top-level thing leaves its page intact.
     thing toolbar
       geometry.position.y: -16
       geometry.position.alignment: bottom
@@ -426,7 +534,7 @@ thing playground
         structure.instance: tool-button
 
       thing delete
-        enabled: $picked != none and $picked.depth > 0
+        enabled: $picked != none
         label: "Delete"
         events.on.press: [
           let $deleted = run-command($document, { op: delete, target: $source }, $source, $open.file),
@@ -445,15 +553,14 @@ thing playground
   // command the selected canvas node stays while it is drawn from the edited thing; otherwise that thing's first canvas
   // node, or the thing itself, is selected (08 §8.2 item 5). A key row asks for a pending row, which writes its member
   // once it commits a value.
-  // Renaming a page's root renames its page, whose file is the root's name (08 §8.10 item 5): the Name row's subject
-  // is then the page, by its file. After a rename the renamed thing is selected (08 §8.2 item 5): its canvas node in
-  // the selected node's example and scope, so a thing stays selected in the example and the instance it was selected
-  // in; else its first canvas node, or the thing itself. $example is the index of the drawing that holds the selected
-  // node.
+  // The Name row renames the selected thing independently of its page. Root canvas positions are separate fields;
+  // runtime geometry remains available through the ordinary property rows. Selection follows renames in its example.
   thing properties-panel
     name: $edited.name ?? ""
+    position: find($pages, $p -> $p.file == $picked.file).placements[$edited.name ?? ""] ?? { x: 0, y: 0 }
     refusal: $refusal
-    renamed: $picked.depth == 0 ? $picked.file : $source
+    renamed: $source
+    root: $picked.depth == 0 and starts-with($picked.file, "pages/")
     rows: $rows
     subject: $source
     taken: $taken

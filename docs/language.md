@@ -2,7 +2,7 @@
 
 Son güncelleme: 2026-09-26 · Durum: çekirdek kurallar onaylandı
 
-Design package'ın içeriği Desen diliyle yazılır. Bu doküman dilin onaylanmış çekirdek kurallarını anlatır; detaylı spec bu çekirdeğe göre yazılır ve onunla çelişemez. Tasarımcı bu dili görmez, editor'de görsel olarak çalışır; ilk Playground’da değerlerin Desen yazımıyla girilmesi geçicidir ([playground-v1.md](playground-v1.md)). Editor'ün diske yazdığı ve PR'larda görünen şey bu dosyadır.
+Design package'ın içeriği Desen diliyle yazılır. Bu doküman dilin onaylanmış çekirdek kurallarını anlatır; detaylı spec bu çekirdeğe göre yazılır ve onunla çelişemez. Tasarımcı bu dili görmez, editor'de görsel olarak çalışır; Playground’un ilk sürümünde değerlerin Desen yazımıyla girilmesi geçicidir ([playground-v1.md](playground-v1.md)). Editor'ün diske yazdığı ve PR'larda görünen şey bu dosyadır.
 
 ## Temel ilkeler
 
@@ -24,8 +24,7 @@ store.desen/
   contract.dsn       data and actions the design expects from the backend
   types.dsn          types used by the package
   variables/*.dsn    design variables and modes
-  screens/*.dsn      one screen per file
-  templates/*.dsn    one template per file
+  pages/*.dsn      one page with zero or more independent top-level things
   samples/*.dsn      sample content for contract members
   assets/            images, vectors, fonts
 ```
@@ -132,9 +131,11 @@ Action'lar:
 
 ## Template ve instance
 
-`templates/button.dsn`:
+`pages/button.dsn`:
 
 ```
+page button
+
 thing button
   appearance.fill.color: $variant == primary ? var(color.primary) : var(color.surface)
   interaction.pointer.click: emit press
@@ -161,7 +162,7 @@ thing save
 - Nokta içermeyen satırlar (`label`, `variant`) template'in parameter'larına giden argument'lardır.
 - Template dışarıdaki `$` değerlerini göremez. Dışarıdan değerler parameter ile, thing'ler `structure.slot` ile gelir.
 - Instance, template'in davranışına ekleme yapar ama onu değiştiremez. İkisi aynı event'e tepki veriyorsa önce template'inki, sonra instance'ınki çalışır.
-- Editor bir template'i page'inde `structure.example`'daki örnekleriyle gösterir. Tek bir örnek argument'lardan oluşan bir record'dur: `structure.example: { label: "Save", variant: primary }`. Adlı örneklerin listesi durumları yan yana gösterir: `structure.example: [{ name: inactive, arguments: { label: "Add" } }, { name: active, arguments: { active: true, label: "Select" } }]`.
+- Editor bir template'i kendi çalışma alanında `structure.example`'daki örnekleriyle gösterir. Tek bir örnek argument'lardan oluşan bir record'dur: `structure.example: { label: "Save", variant: primary }`. Adlı örneklerin listesi durumları yan yana gösterir: `structure.example: [{ name: inactive, arguments: { label: "Add" } }, { name: active, arguments: { active: true, label: "Select" } }]`.
 - Listeden çoğaltmak için `structure.each` kullanılır:
 
   ```

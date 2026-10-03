@@ -13,11 +13,13 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::document::{Asset, AssetFormat, Content, File, FileKind, Manifest, Package, ThingTree};
+use super::document::{
+    Asset, AssetFormat, Content, DesignPage, File, FileKind, Manifest, Member, Package, ThingTree,
+};
 use super::{lexer, not_regular_entry, parse_file};
 use crate::base::archive::is_valid_path;
 use crate::diag::{Diagnostic, Edit, EditOp, Fix, sort_and_dedup};
-use crate::value::FileRef;
+use crate::value::{FileRef, Value};
 
 /// The largest asset file (02 §2.6).
 const MAX_ASSET_BYTES: usize = 16 << 20;
@@ -67,8 +69,9 @@ enum Vendoring {
 /// The groups whose names are file or folder names (02 §2.5, §4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Group {
-    /// Screens and templates are one group.
+    /// Pages and imported legacy screens share the page file namespace.
     Page,
+    Template,
     Collection,
     Sample,
     Image,
@@ -248,7 +251,8 @@ fn read_dsn(
         && !matches!(kind, FileKind::Package | FileKind::Contract | FileKind::Types)
     {
         let group = match kind {
-            FileKind::Screen | FileKind::Template => Group::Page,
+            FileKind::Page | FileKind::Screen => Group::Page,
+            FileKind::Template => Group::Template,
             FileKind::Variables => Group::Collection,
             _ => Group::Sample,
         };
@@ -403,7 +407,7 @@ fn package_of(mut parsed: BTreeMap<String, File>) -> (Package, bool) {
         contract: None,
         types: None,
         variables: BTreeMap::new(),
-        screens: BTreeMap::new(),
+        pages: BTreeMap::new(),
         templates: BTreeMap::new(),
         samples: BTreeMap::new(),
     };
@@ -418,18 +422,32 @@ fn package_of(mut parsed: BTreeMap<String, File>) -> (Package, bool) {
             (_, File::Sample(sample)) => {
                 package.samples.insert(sample.name.clone(), sample);
             }
-            (Some(FileKind::Screen), File::Thing(tree)) => insert_tree(&mut package.screens, tree),
-            (_, File::Thing(tree)) => insert_tree(&mut package.templates, tree),
+            (_, File::Page(page)) => {
+                package.pages.insert(page.name.clone(), page);
+            }
+            (Some(FileKind::Template), File::Thing(tree)) => {
+                if let Some(root) = tree.root() {
+                    package.templates.insert(root.name.clone(), tree);
+                }
+            }
+            (_, File::Thing(tree)) => import_screen(&mut package.pages, tree),
             (_, File::Package { .. }) => {}
         }
     }
     (package, has_manifest)
 }
 
-fn insert_tree(map: &mut BTreeMap<String, ThingTree>, tree: ThingTree) {
-    if let Some(name) = tree.root().map(|t| t.name.clone()) {
-        map.insert(name, tree);
+/// One-way import of the former screen source files.
+fn import_screen(pages: &mut BTreeMap<String, DesignPage>, mut tree: ThingTree) {
+    let Some(root) = tree.things.get_mut(tree.root.0 as usize) else { return };
+    let mut page = DesignPage::new(&root.name);
+    page.file = root.file.take();
+    if root.property("structure.screen").is_none() {
+        root.properties.push(("structure.screen".to_string(), Member::new(Value::Boolean(true))));
+        super::order::sort_properties(&mut root.properties);
     }
+    page.trees.push(tree);
+    pages.insert(page.name.clone(), page);
 }
 
 /// `parse_package` for a package folder that also holds `not_regular`

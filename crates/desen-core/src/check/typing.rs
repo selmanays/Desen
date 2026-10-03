@@ -14,8 +14,8 @@
 //! Every walk of the checker records the facts, since its own constant
 //! calls read them; `type_package` walks a package the way `check` does, on
 //! the package as given (no normal form), and keeps them with the rest.
-//! Lines are recorded by file path and the index of the thing in its file's
-//! tree. Nodes are recorded by address: the package's nodes are shared
+//! Lines are recorded by their thing's source identity. Independent roots
+//! on one page may reuse arena indices. Nodes are recorded by address: the package's nodes are shared
 //! through `Rc` by every clone of it, so a program lowered from the same
 //! package finds a node again, and the table holds each node's value so
 //! the address stays that node's.
@@ -43,24 +43,23 @@ pub enum EachKey {
 /// The static facts `type_package` records.
 #[derive(Debug, Default)]
 pub struct Typing {
-    each: BTreeMap<(String, u32), EachKey>,
-    /// The conditions of `logic.when` keys: file path, thing index and the
-    /// key.
-    conditions: BTreeMap<(String, u32, String), Value>,
+    each: BTreeMap<String, EachKey>,
+    /// The conditions of `logic.when` keys: source identity and key.
+    conditions: BTreeMap<(String, String), Value>,
     statics: Statics,
 }
 
 impl Typing {
     /// The default key of the `structure.each` line of a thing, by its
-    /// file's path (`screens/s.dsn`) and its index in the file's tree.
-    pub fn each_key(&self, file: &str, thing: u32) -> Option<&EachKey> {
-        self.each.get(&(file.to_string(), thing))
+    /// canonical source identity.
+    pub fn each_key(&self, identity: &str) -> Option<&EachKey> {
+        self.each.get(identity)
     }
 
     /// The condition of the `logic.when` key `key` of a thing, as the
     /// checker parsed and typed it.
-    pub fn condition(&self, file: &str, thing: u32, key: &str) -> Option<&Value> {
-        self.conditions.get(&(file.to_string(), thing, key.to_string()))
+    pub fn condition(&self, identity: &str, key: &str) -> Option<&Value> {
+        self.conditions.get(&(identity.to_string(), key.to_string()))
     }
 
     /// The facts about the package's expression nodes.
@@ -70,11 +69,9 @@ impl Typing {
 }
 
 impl Checker<'_> {
-    /// The file path and thing index of a site.
-    fn site_path(&self, site: Site) -> Option<(String, u32)> {
-        let model = self.model?;
-        let tree = model.tree(site.tree)?;
-        Some((model.file(tree.file)?.path.clone(), site.thing))
+    /// The source identity of a site.
+    fn site_path(&self, site: Site) -> Option<String> {
+        Some(self.model?.thing(site.tree, site.thing)?.identity.clone())
     }
 
     /// Records the default key of the `structure.each` line of `site`.
@@ -140,9 +137,9 @@ impl Checker<'_> {
         if self.typing.is_none() {
             return;
         }
-        let Some((file, thing)) = self.site_path(site) else { return };
+        let Some(identity) = self.site_path(site) else { return };
         if let Some(typing) = &mut self.typing {
-            typing.conditions.insert((file, thing, key.to_string()), condition.clone());
+            typing.conditions.insert((identity, key.to_string()), condition.clone());
         }
     }
 

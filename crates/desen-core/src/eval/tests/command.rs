@@ -8,7 +8,7 @@ const MANIFEST: &str =
     "desen 1\n\npackage acme/test\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: home\n";
 
 /// `home` is free and holds a free `frame`, which holds a `label`.
-const HOME: &str = "thing home\n  layout.flow: free\n\n  thing frame\n    layout.flow: free\n\n    thing label\n      content.text.value: \"Hi\"\n";
+const HOME: &str = "page home\n\nthing home\n  layout.flow: free\n  structure.screen: true\n\n  thing frame\n    layout.flow: free\n\n    thing label\n      content.text.value: \"Hi\"\n";
 
 const CHIP: &str = "thing chip\n  structure.template: true\n";
 
@@ -32,7 +32,8 @@ fn field(value: &Value, name: &str) -> Value {
 fn document() -> Value {
     let files = record(&[
         ("package.dsn", text(MANIFEST)),
-        ("screens/home.dsn", text(HOME)),
+        ("pages/home.dsn", text(HOME)),
+        ("pages/chip.dsn", text("page chip\n\nthing chip\n")),
         ("templates/chip.dsn", text(CHIP)),
     ]);
     let parsed = eval(&[("files", files)], "parse-package($files)").unwrap();
@@ -94,40 +95,63 @@ fn assert_canonical(document: &Value) {
     assert_eq!(again.as_ref(), Ok(document), "the document is in normal form");
 }
 
-const HOME_ROOT: &str = "screens/home.dsn#home";
-const FRAME: &str = "screens/home.dsn#home/frame";
+const HOME_ROOT: &str = "pages/home.dsn#home";
+const FRAME: &str = "pages/home.dsn#home/frame";
 
-/// 08 §8.3 item 4: `area(page)` and `inside(T)` bear the thing as the last
-/// child, `before(S)` and `after(S)` right beside S; `add` names it by
+#[test]
+fn template_commands_keep_definitions_separate_and_rewrite_their_instances() {
+    let start = document();
+    let (d, _) = accepted(&start, "{ op: create, kind: template }", None);
+    assert_eq!(file(&d, "templates/template-1.dsn"), "thing template-1\n  structure.template: true\n");
+    assert_eq!(file(&d, "pages/chip.dsn"), "page chip\n\nthing chip\n");
+    let (d, _) = accepted(
+        &d,
+        &format!("{{ op: set, target: \"{FRAME}/label@structure.instance\", value: chip }}"),
+        None,
+    );
+    let (d, selection) = accepted(
+        &d,
+        "{ op: rename, target: \"templates/chip.dsn\", name: \"tag\" }",
+        Some("templates/chip.dsn#chip"),
+    );
+    assert_eq!(selection, text("templates/tag.dsn#tag"));
+    assert_eq!(file(&d, "templates/tag.dsn"), "thing tag\n  structure.template: true\n");
+    assert!(file(&d, "pages/home.dsn").contains("structure.instance: tag"));
+    assert_eq!(file(&d, "pages/chip.dsn"), "page chip\n\nthing chip\n");
+    assert_canonical(&d);
+}
+
+/// 08 §8.3 item 4: `area(page)` adds an independent root; `inside(T)` adds
+/// its last child; `before(S)` and `after(S)` put it beside S; `add` names it by
 /// 08 §8.7 and selects it (08 §8.2 item 5).
 #[test]
 fn add_bears_a_thing_at_each_placement_and_selects_it() {
     let start = document();
     let (d, selection) =
-        accepted(&start, "{ op: add, placement: { at: area, target: \"screens/home.dsn\" } }", None);
-    assert_eq!(selection, text("screens/home.dsn#home/thing-1"));
-    assert_eq!(file(&d, "screens/home.dsn"), format!("{HOME}\n  thing thing-1\n"));
+        accepted(&start, "{ op: add, placement: { at: area, target: \"pages/home.dsn\" } }", None);
+    assert_eq!(selection, text("pages/home.dsn#thing-1"));
+    assert_eq!(file(&d, "pages/home.dsn"), format!("{HOME}\nthing thing-1\n"));
     assert_canonical(&d);
 
     let (d, selection) =
         accepted(&d, &format!("{{ op: add, placement: {{ at: inside, target: \"{FRAME}\" }} }}"), None);
-    assert_eq!(selection, text("screens/home.dsn#home/frame/thing-2"));
+    assert_eq!(selection, text("pages/home.dsn#home/frame/thing-1"));
     let (d, selection) =
         accepted(&d, &format!("{{ op: add, placement: {{ at: before, target: \"{FRAME}/label\" }} }}"), None);
-    assert_eq!(selection, text("screens/home.dsn#home/frame/thing-3"));
+    assert_eq!(selection, text("pages/home.dsn#home/frame/thing-2"));
     let (d, selection) =
         accepted(&d, &format!("{{ op: add, placement: {{ at: after, target: \"{FRAME}\" }} }}"), None);
-    assert_eq!(selection, text("screens/home.dsn#home/thing-4"));
+    assert_eq!(selection, text("pages/home.dsn#home/thing-3"));
     assert_eq!(
-        file(&d, "screens/home.dsn"),
-        "thing home\n  layout.flow: free\n\n  thing frame\n    layout.flow: free\n\n    thing thing-3\n\n    \
-         thing label\n      content.text.value: \"Hi\"\n\n    thing thing-2\n\n  thing thing-4\n\n  thing thing-1\n"
+        file(&d, "pages/home.dsn"),
+        "page home\n\nthing home\n  layout.flow: free\n  structure.screen: true\n\n  thing frame\n    layout.flow: free\n\n    thing thing-2\n\n    \
+         thing label\n      content.text.value: \"Hi\"\n\n    thing thing-1\n\n  thing thing-3\n\nthing thing-1\n"
     );
     assert_canonical(&d);
-    // A template page takes things too, into its own file.
+    // A page can share a name with a template and hold independent ordinary things.
     let (d, selection) =
-        accepted(&d, "{ op: add, placement: { at: area, target: \"templates/chip.dsn\" } }", None);
-    assert_eq!(selection, text("templates/chip.dsn#chip/thing-1"));
+        accepted(&d, "{ op: add, placement: { at: area, target: \"pages/chip.dsn\" } }", None);
+    assert_eq!(selection, text("pages/chip.dsn#thing-1"));
     assert_canonical(&d);
 }
 
@@ -154,8 +178,8 @@ fn set_and_remove_write_lines_in_canonical_order() {
         None,
     );
     assert_eq!(
-        file(&d, "screens/home.dsn"),
-        "thing home\n  layout.flow: free\n\n  thing frame\n    geometry.position.x: 40\n    geometry.size.width: 120\n    \
+        file(&d, "pages/home.dsn"),
+        "page home\n\nthing home\n  layout.flow: free\n  structure.screen: true\n\n  thing frame\n    geometry.position.x: 40\n    geometry.size.width: 120\n    \
          layout.flow: free\n    appearance.fill.color: #FF0000\n\n    thing label\n      content.text.value: \"Hi\"\n"
     );
     assert_canonical(&d);
@@ -167,7 +191,7 @@ fn set_and_remove_write_lines_in_canonical_order() {
         ),
         None,
     );
-    assert!(file(&d, "screens/home.dsn").contains("      geometry.size.width: 10 + 20\n"));
+    assert!(file(&d, "pages/home.dsn").contains("      geometry.size.width: 10 + 20\n"));
     let (d, _) =
         accepted(&d, &format!("{{ op: remove, target: \"{FRAME}/label@geometry.size.width\" }}"), None);
     let (d, selection) = accepted(
@@ -176,7 +200,7 @@ fn set_and_remove_write_lines_in_canonical_order() {
         Some(FRAME),
     );
     assert_eq!(selection, text(FRAME));
-    assert!(!file(&d, "screens/home.dsn").contains("geometry.size.width"));
+    assert!(!file(&d, "pages/home.dsn").contains("geometry.size.width"));
     assert_canonical(&d);
     // Taking out the last lines leaves the document the text parsed to.
     let (d, _) =
@@ -207,20 +231,21 @@ fn a_refused_command_changes_nothing_and_says_why() {
         refused(&start, &format!("{{ op: remove, target: \"{FRAME}@geometry.size.width\" }}"), None);
     assert_eq!(
         (refusal.as_str(), codes.len()),
-        ("There is no line `screens/home.dsn#home/frame@geometry.size.width`.", 0)
+        ("There is no line `pages/home.dsn#home/frame@geometry.size.width`.", 0)
     );
     let (refusal, _) = refused(
         &start,
-        "{ op: add, placement: { at: inside, target: \"screens/home.dsn#home/nowhere\" } }",
+        "{ op: add, placement: { at: inside, target: \"pages/home.dsn#home/nowhere\" } }",
         None,
     );
     assert_eq!(refusal, "There is no such thing.");
-    let (refusal, _) = refused(
+    let (d, selection) = accepted(
         &start,
         &format!("{{ op: add, placement: {{ at: before, target: \"{HOME_ROOT}\" }} }}"),
         None,
     );
-    assert_eq!(refusal, "A root has no siblings.");
+    assert_eq!(selection, text("pages/home.dsn#thing-1"));
+    assert!(file(&d, "pages/home.dsn").starts_with("page home\n\nthing thing-1\n\nthing home\n"));
     // A line that only a template root carries (D3013).
     let (_, codes) = refused(
         &start,
@@ -270,34 +295,37 @@ fn what_this_build_does_not_implement_is_refused_not_ignored() {
 fn the_selection_the_command_leaves() {
     let start = document();
     let (d, selection) = accepted(&start, &format!("{{ op: select, target: \"{FRAME}/label\" }}"), None);
-    assert_eq!((&d, selection), (&start, text("screens/home.dsn#home/frame/label")));
+    assert_eq!((&d, selection), (&start, text("pages/home.dsn#home/frame/label")));
     let (d, selection) = accepted(&start, "{ op: select }", Some(FRAME));
     assert_eq!((&d, selection), (&start, Value::None));
-    let (d, selection) = accepted(&start, "{ op: open, target: \"templates/chip.dsn\" }", Some(FRAME));
+    let (d, selection) = accepted(&start, "{ op: open, target: \"pages/chip.dsn\" }", Some(FRAME));
     assert_eq!((&d, selection), (&start, Value::None));
     let (_, selection) = accepted(
         &start,
         &format!("{{ op: rename, target: \"{FRAME}\", name: \"card\" }}"),
         Some(&format!("{FRAME}/label")),
     );
-    assert_eq!(selection, text("screens/home.dsn#home/card/label"));
+    assert_eq!(selection, text("pages/home.dsn#home/card/label"));
     let (d, selection) =
         accepted(&start, &format!("{{ op: delete, target: \"{FRAME}\" }}"), Some(&format!("{FRAME}/label")));
     assert_eq!(selection, Value::None);
-    assert_eq!(file(&d, "screens/home.dsn"), "thing home\n  layout.flow: free\n");
+    assert_eq!(
+        file(&d, "pages/home.dsn"),
+        "page home\n\nthing home\n  layout.flow: free\n  structure.screen: true\n"
+    );
     // A selection of no thing of the document, a canvas node's runtime
     // identity among them, is none.
-    for selection in ["screens/home.dsn#home/frame/.label", "screens/home.dsn#home/nowhere"] {
+    for selection in ["pages/home.dsn#home/frame/.label", "pages/home.dsn#home/nowhere"] {
         let command = format!("{{ op: set, target: \"{FRAME}@geometry.size.width\", value: 1 }}");
         let (_, selection) = accepted(&start, &command, Some(selection));
         assert_eq!(selection, Value::None);
     }
-    let (refusal, _) = refused(&start, "{ op: open, target: \"screens/nowhere.dsn\" }", None);
-    assert_eq!(refusal, "There is no page `screens/nowhere.dsn`.");
+    let (refusal, _) = refused(&start, "{ op: open, target: \"pages/nowhere.dsn\" }", None);
+    assert_eq!(refusal, "There is no page `pages/nowhere.dsn`.");
     // `create` makes a page, which opens with nothing selected.
-    let (d, selection) = accepted(&start, "{ op: create, kind: screen, name: \"about\" }", Some(FRAME));
+    let (d, selection) = accepted(&start, "{ op: create, kind: page, name: \"about\" }", Some(FRAME));
     assert_eq!(selection, Value::None);
-    assert_eq!(file(&d, "screens/about.dsn"), "thing about\n");
+    assert_eq!(file(&d, "pages/about.dsn"), "page about\n");
 }
 
 /// Values that do not fit the function's types fail the call (R7006); the
@@ -368,33 +396,32 @@ fn page_after(document: &Value, command: &str, page: &str) -> (Value, Value) {
 /// 05 §15.9: `page` is the open page's file, `none` the launch page; the
 /// result's `page` is the page open after the command. `open` and `create`
 /// open their page, a `rename` of the open page gives its new file, a
-/// `delete` of it leaves none, and a `set` or a refusal keeps it.
+/// `delete` of it opens the launch page, and a `set` or a refusal keeps it.
 #[test]
 fn run_command_gives_the_page_open_after_the_command() {
     let start = document();
-    let chip = "\"templates/chip.dsn\"";
-    let (_, page) = page_after(&start, "{ op: open, target: \"templates/chip.dsn\" }", "none");
-    assert_eq!(page, text("templates/chip.dsn"));
+    let chip = "\"pages/chip.dsn\"";
+    let (_, page) = page_after(&start, "{ op: open, target: \"pages/chip.dsn\" }", "none");
+    assert_eq!(page, text("pages/chip.dsn"));
     let (_, page) = page_after(&start, &format!("{{ op: select, target: \"{FRAME}\" }}"), "none");
-    assert_eq!(page, text("screens/home.dsn"), "none is the launch page, the entry screen");
-    let (_, page) = page_after(&start, "{ op: select }", "\"screens/nowhere.dsn\"");
-    assert_eq!(page, text("screens/home.dsn"), "a page the document lacks is the launch page");
-    let (_, page) = page_after(&start, "{ op: create, kind: template }", chip);
-    assert_eq!(page, text("templates/template-1.dsn"));
-    let (_, page) = page_after(&start, "{ op: rename, target: \"templates/chip.dsn\", name: \"tag\" }", chip);
-    assert_eq!(page, text("templates/tag.dsn"));
-    let (_, page) =
-        page_after(&start, "{ op: rename, target: \"templates/chip.dsn\", name: \"tag\" }", "none");
-    assert_eq!(page, text("screens/home.dsn"), "renaming another page keeps the open one");
-    let (_, page) = page_after(&start, "{ op: delete, target: \"templates/chip.dsn\" }", chip);
-    assert_eq!(page, Value::None);
+    assert_eq!(page, text("pages/home.dsn"), "none is the launch page, the entry screen");
+    let (_, page) = page_after(&start, "{ op: select }", "\"pages/nowhere.dsn\"");
+    assert_eq!(page, text("pages/home.dsn"), "a page the document lacks is the launch page");
+    let (_, page) = page_after(&start, "{ op: create, kind: page }", chip);
+    assert_eq!(page, text("pages/page-1.dsn"));
+    let (_, page) = page_after(&start, "{ op: rename, target: \"pages/chip.dsn\", name: \"tag\" }", chip);
+    assert_eq!(page, text("pages/tag.dsn"));
+    let (_, page) = page_after(&start, "{ op: rename, target: \"pages/chip.dsn\", name: \"tag\" }", "none");
+    assert_eq!(page, text("pages/home.dsn"), "renaming another page keeps the open one");
+    let (_, page) = page_after(&start, "{ op: delete, target: \"pages/chip.dsn\" }", chip);
+    assert_eq!(page, text("pages/home.dsn"), "deleting the open page opens the launch page");
     let set = format!("{{ op: set, target: \"{FRAME}@geometry.size.width\", value: 1 }}");
     let (d, page) = page_after(&start, &set, chip);
     assert_ne!(d, start);
-    assert_eq!(page, text("templates/chip.dsn"));
+    assert_eq!(page, text("pages/chip.dsn"));
     let refused = format!("{{ op: set, target: \"{FRAME}@geometry.size.width\", value: \"wide\" }}");
     let (d, page) = page_after(&start, &refused, chip);
-    assert_eq!((d, page), (start.clone(), text("templates/chip.dsn")));
+    assert_eq!((d, page), (start.clone(), text("pages/chip.dsn")));
     let not_a_text =
         eval(&[("document", start)], "run-command($document, { op: select }, none, 1)").map_err(|e| e.code);
     assert_eq!(not_a_text, Err("R7006"));
@@ -405,29 +432,28 @@ fn run_command_gives_the_page_open_after_the_command() {
 #[test]
 fn create_and_rename_take_the_engines_name_without_one() {
     let start = document();
-    let (d, _) = accepted(&start, "{ op: create, kind: screen }", None);
-    assert_eq!(file(&d, "screens/screen-1.dsn"), "thing screen-1\n");
-    let (d, _) = accepted(&d, "{ op: create, kind: template }", None);
-    assert_eq!(file(&d, "templates/template-1.dsn"), "thing template-1\n  structure.template: true\n");
+    let (d, _) = accepted(&start, "{ op: create, kind: page }", None);
+    assert_eq!(file(&d, "pages/page-1.dsn"), "page page-1\n");
+    let (d, _) = accepted(&d, "{ op: create, kind: page }", None);
+    assert_eq!(file(&d, "pages/page-2.dsn"), "page page-2\n");
     let (d, selection) =
         accepted(&d, &format!("{{ op: rename, target: \"{FRAME}\" }}"), Some(&format!("{FRAME}/label")));
-    assert_eq!(selection, text("screens/home.dsn#home/thing-1/label"));
-    let (d, _) = accepted(&d, "{ op: rename, target: \"templates/chip.dsn\" }", None);
-    assert!(file(&d, "templates/template-2.dsn").starts_with("thing template-2\n"));
+    assert_eq!(selection, text("pages/home.dsn#home/thing-1/label"));
+    let (d, _) = accepted(&d, "{ op: rename, target: \"pages/chip.dsn\" }", None);
+    assert!(file(&d, "pages/page-3.dsn").starts_with("page page-3\n\nthing chip\n"));
     // An instance is named after its template.
     let (d, _) = accepted(
         &d,
-        "{ op: set, target: \"screens/home.dsn#home/thing-1/label@structure.instance\", value: template-1 }",
+        "{ op: set, target: \"pages/home.dsn#home/thing-1/label@structure.instance\", value: chip }",
         None,
     );
-    let (d, selection) =
-        accepted(&d, "{ op: rename, target: \"screens/home.dsn#home/thing-1/label\" }", None);
+    let (d, selection) = accepted(&d, "{ op: rename, target: \"pages/home.dsn#home/thing-1/label\" }", None);
     assert_eq!(selection, Value::None);
-    assert!(file(&d, "screens/home.dsn").contains("thing template-1-1\n"));
+    assert!(file(&d, "pages/home.dsn").contains("thing chip-1\n"));
     assert_canonical(&d);
     // A missing target has no engine's name: the rename is refused.
-    let (refusal, _) = refused(&start, "{ op: rename, target: \"screens/home.dsn#home/nowhere\" }", None);
-    assert_eq!(refusal, "There is no `screens/home.dsn#home/nowhere`.");
+    let (refusal, _) = refused(&start, "{ op: rename, target: \"pages/home.dsn#home/nowhere\" }", None);
+    assert_eq!(refusal, "There is no `pages/home.dsn#home/nowhere`.");
 }
 
 /// 05 §15.9: `escape-identity` writes one identity part with the escapes
@@ -456,6 +482,28 @@ fn escape_identity_writes_the_escapes_of_08_6_1() {
     .unwrap();
     assert_eq!(field(&written, "refusal"), Value::None, "{written:?}");
     let d = field(&written, "document");
-    assert!(file(&d, "screens/home.dsn").contains("    logic.when($a ? 1 : 2, changes): set $a = false\n"));
+    assert!(file(&d, "pages/home.dsn").contains("    logic.when($a ? 1 : 2, changes): set $a = false\n"));
+    assert_canonical(&d);
+}
+
+#[test]
+fn page_placement_and_entry_commands_are_available_through_the_language() {
+    let start = document();
+    let (d, _) = accepted(&start, "{ op: create, kind: page, name: \"work\" }", None);
+    assert_eq!(file(&d, "pages/work.dsn"), "page work\n");
+    let (d, selection) =
+        accepted(&d, "{ op: add, placement: { at: area, target: \"pages/work.dsn\" } }", None);
+    assert_eq!(selection, text("pages/work.dsn#thing-1"));
+    let (d, _) = accepted(&d, "{ op: place, target: \"pages/work.dsn#thing-1\", x: -40, y: 120 }", None);
+    assert_eq!(
+        file(&d, "pages/work.dsn"),
+        "page work\n  placements: { thing-1: { x: -40, y: 120 } }\n\nthing thing-1\n"
+    );
+    let (d, _) = accepted(&d, "{ op: set-entry }", None);
+    assert!(!file(&d, "package.dsn").contains("entry:"));
+    let (d, _) = accepted(&d, "{ op: set-entry, target: \"home\" }", None);
+    assert!(file(&d, "package.dsn").contains("entry: home"));
+    let (message, _) = refused(&d, "{ op: set-entry, target: \"thing-1\" }", None);
+    assert_eq!(message, "`thing-1` is not a screen.");
     assert_canonical(&d);
 }

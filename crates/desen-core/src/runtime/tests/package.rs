@@ -6,8 +6,11 @@ use crate::value::Record;
 const MANIFEST: &str = "desen 1\n\npackage test/app\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: app\n";
 
 /// Canonical, so its files come back from its own document unchanged.
-const APP: &str = "thing app
+const APP: &str = "page app
+
+thing app
   state.derived: { $files = self.data.package.files, $parsed = parse-package($files), $again = format-package($parsed.document).files }
+  structure.screen: true
 
   thing child
     state.derived: { $seen = self.data.package.files }
@@ -45,7 +48,7 @@ fn record_of(value: &Value) -> &Record {
 /// files come back from its document.
 #[test]
 fn a_running_package_reads_its_own_files() {
-    for (path, text) in [("package.dsn", MANIFEST), ("screens/app.dsn", APP)] {
+    for (path, text) in [("package.dsn", MANIFEST), ("pages/app.dsn", APP)] {
         let (file, _) = crate::syntax::parse_file(path, text.as_bytes());
         assert_eq!(crate::syntax::format_file(&file.unwrap()).as_deref(), Some(text), "{path} is canonical");
     }
@@ -53,7 +56,7 @@ fn a_running_package_reads_its_own_files() {
     let mut h = launch_files(&[
         ("assets/vectors/dot.svg", svg),
         ("package.dsn", MANIFEST.as_bytes()),
-        ("screens/app.dsn", APP.as_bytes()),
+        ("pages/app.dsn", APP.as_bytes()),
     ]);
     assert!(h.diagnostics().is_empty());
     let app = h.find("screens/app.dsn#app");
@@ -61,9 +64,9 @@ fn a_running_package_reads_its_own_files() {
     let files = h.state(app, "files");
     let read = record_of(&files);
     let paths: Vec<&str> = read.iter().map(|(path, _)| &**path).collect();
-    assert_eq!(paths, ["assets/vectors/dot.svg", "package.dsn", "screens/app.dsn"]);
+    assert_eq!(paths, ["assets/vectors/dot.svg", "package.dsn", "pages/app.dsn"]);
     assert_eq!(read.get("package.dsn"), Some(&Value::text(MANIFEST)));
-    assert_eq!(read.get("screens/app.dsn"), Some(&Value::text(APP)));
+    assert_eq!(read.get("pages/app.dsn"), Some(&Value::text(APP)));
     let Some(Value::File(dot)) = read.get("assets/vectors/dot.svg") else { panic!("{files:?}") };
     assert_eq!((dot.name(), dot.mime_type(), dot.bytes()), ("dot.svg", "image/svg+xml", svg));
     let seen = h.state(child, "seen");

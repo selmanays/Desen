@@ -1,4 +1,4 @@
-//! A scripted playground session (docs/mvp.md), shared by the playground
+//! A scripted playground session (docs/playground-v1.md), shared by the playground
 //! tests and the trial guard (scripts/trial-guard.sh).
 //!
 //! `browse` walks the editor of the playground's own package: it selects
@@ -27,10 +27,11 @@ use desen_render_cpu::Renderer;
 pub const W: u32 = 1280;
 pub const H: u32 = 800;
 pub const ROOT: &str = "screens/playground.dsn#playground";
+pub const SOURCE: &str = "pages/playground.dsn#playground";
 
 /// The playground's root as the canvas draws its main example, `empty`: the
 /// example's name is a step of its identity (08 §6.2 item 2).
-pub const EMPTY: &str = "screens/playground.dsn#playground[empty]";
+pub const EMPTY: &str = "pages/playground.dsn#playground[empty]";
 
 pub fn archive() -> Vec<u8> {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../playground.desen");
@@ -265,6 +266,21 @@ impl Session {
         self.tick()
     }
 
+    /// A fresh two-axis wheel sequence over the intended scroller.
+    pub fn pan(&mut self, position: Point, delta: Point) {
+        self.t += desen_core::interaction::constants::WHEEL_SEQUENCE_GAP_MS + 1.0;
+        self.input(InputKind::Wheel(WheelInput {
+            position,
+            delta,
+            unit: WheelUnit::Px,
+            modifiers: Modifiers::default(),
+            source: WheelSource::Mouse,
+            phase: None,
+            momentum: false,
+        }));
+        self.settle();
+    }
+
     pub fn key(&mut self, name: &str) {
         for kind in [KeyPhase::Down, KeyPhase::Up] {
             self.input(InputKind::Key(KeyInput {
@@ -342,16 +358,21 @@ impl Session {
 
     /// The rows of the Pages panel, in order.
     pub fn page_rows(&self) -> Vec<u64> {
-        self.find_all(|i| i.contains("/pages-panel/page[") && i.ends_with(']'))
+        self.find_all(|i| {
+            (i.contains("/pages-panel/page[") || i.contains("/templates-panel/template[")) && i.ends_with(']')
+        })
     }
 
     /// Selects a thing or page by clicking its row; a Layers row once the
     /// Layers panel is scrolled to show it.
     pub fn select_row(&mut self, row: u64) {
-        let panel = self.find(|i| i == format!("{ROOT}/sidebar/layers-panel")).expect("the Layers panel");
+        let is_template = self.engine.identity(row).is_some_and(|i| i.contains("/templates-panel/"));
+        let panel_name = if is_template { "templates-panel" } else { "layers-panel" };
+        let panel = self.find(|i| i == format!("{ROOT}/sidebar/{panel_name}")).expect("the sidebar panel");
         let panel = self.engine.bounds(panel).expect("laid out");
         let (top, bottom) = (panel.y, (panel.y + panel.height).min(f64::from(H)));
-        let in_layers = self.engine.identity(row).is_some_and(|i| i.contains("/layers-panel/"));
+        let in_layers =
+            is_template || self.engine.identity(row).is_some_and(|i| i.contains("/layers-panel/"));
         for i in 0..60 {
             let b = self.engine.bounds(row).expect("laid out");
             if !in_layers || b.y >= top && b.y + b.height <= bottom {
@@ -382,7 +403,10 @@ impl Session {
     /// The Pages row of a page, by its name.
     pub fn page_row(&self, name: &str) -> u64 {
         let row = format!("{ROOT}/sidebar/pages-panel/page{}", key(name));
-        self.engine.find(&row).unwrap_or_else(|| panic!("no Pages row for {name}"))
+        self.engine
+            .find(&row)
+            .or_else(|| self.engine.find(&format!("{ROOT}/sidebar/templates-panel/template{}", key(name))))
+            .unwrap_or_else(|| panic!("no workspace row for {name}"))
     }
 
     /// The thing drawn for the canvas node `id` of the open page, whose root
@@ -402,7 +426,7 @@ impl Session {
 
 /// The document identity of a thing of the playground's own page.
 pub fn thing(path: &str) -> String {
-    if path.is_empty() { ROOT.to_string() } else { format!("{ROOT}/{path}") }
+    if path.is_empty() { SOURCE.to_string() } else { format!("{SOURCE}/{path}") }
 }
 
 /// The canvas node of the playground's thing at `path` in the main example
@@ -436,7 +460,8 @@ pub fn browse(session: &mut Session) {
         session.tick();
     }
     session.at("click beside the page");
-    let canvas = session.engine.bounds(session.engine.find(&thing("stage/workspace")).unwrap()).unwrap();
+    let canvas =
+        session.engine.bounds(session.engine.find(&format!("{ROOT}/stage/workspace")).unwrap()).unwrap();
     session.click((canvas.x + 20.0) as f32, (canvas.y + 20.0) as f32);
     session.tick();
     session.at("pan to the drawn toolbar and click its Select tool twice");

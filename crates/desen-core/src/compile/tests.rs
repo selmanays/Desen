@@ -46,9 +46,9 @@ fn lowers_the_playground() {
     let program = Program::new(&playground_package()).unwrap();
     assert_eq!((&*program.owner, &*program.name), ("desen", "playground"));
     let entry = program.entry.unwrap();
-    assert_eq!(program.identity(entry), "screens/playground.dsn#playground");
+    assert_eq!(program.identity(entry), "pages/playground.dsn#playground");
 
-    let page = find(&program, "screens/playground.dsn#playground/sidebar/pages-panel/page");
+    let page = find(&program, "pages/playground.dsn#playground/sidebar/pages-panel/page");
     let def = program.def(page).unwrap();
     assert_eq!(program.identity(def.instance_of.unwrap()), "templates/page-item.dsn#page-item");
     let names: Vec<&str> = def.arguments.iter().map(|(n, _)| &**n).collect();
@@ -63,11 +63,10 @@ fn lowers_the_playground() {
     let event = program.event(event.unwrap()).unwrap();
     assert_eq!(program.identity(event.def), "templates/page-item.dsn#page-item");
 
-    // The board draws the canvas's root, keyed by its id: `desen::CanvasNode`
-    // is `key id`.
-    let board = find(&program, "screens/playground.dsn#playground/stage/workspace/board");
+    // The board draws each independent canvas root, explicitly keyed by its node id.
+    let board = find(&program, "pages/playground.dsn#playground/stage/workspace/board");
     let repeat = program.def(board).unwrap().repeat.as_ref().unwrap();
-    assert_eq!(repeat.default_key, DefaultKey::Field(Rc::from("id")));
+    assert!(repeat.key.is_some(), "drawings keep the identity of their canvas node");
 
     // The editor's state is ordinary local state, none of it persisted. At
     // the root it opens its own package when it mounts, and a new edited
@@ -94,7 +93,7 @@ fn covers_leaves_through_groups_aliases_and_composites() {
     let size = playground.layer.props.iter().find(|l| &*l.key == "geometry.size").unwrap();
     assert_eq!(size.whole, [leaf!("geometry.size.width"), leaf!("geometry.size.height")]);
     assert_eq!(size.coverage, 2);
-    let title = find(&program, "screens/playground.dsn#playground/sidebar/pages-panel/header/title");
+    let title = find(&program, "pages/playground.dsn#playground/sidebar/pages-panel/header/title");
     let padding = program
         .def(title)
         .unwrap()
@@ -191,7 +190,7 @@ fn leaf_sources_are_what_a_scan_of_both_layers_finds() {
 #[test]
 fn leaf_sources_rank_own_lines_own_spread_then_the_template() {
     let program = Program::new(&chip_package()).unwrap();
-    let tag = program.def(find(&program, "screens/s.dsn#s/tag")).unwrap();
+    let tag = program.def(find(&program, "pages/s.dsn#s/tag")).unwrap();
     let chip = program.template_of(tag.id).unwrap();
     let own = |key: &str| tag.layer.props.iter().position(|l| &*l.key == key).unwrap();
     let template = |key: &str| chip.layer.props.iter().position(|l| &*l.key == key).unwrap();
@@ -224,16 +223,17 @@ fn leaf_sources_rank_own_lines_own_spread_then_the_template() {
     let scroll = s.leaves.slot(leaf!("scroll.offset")).expect("a bind leaf always has a slot");
     assert!(s.leaves.sources(scroll).is_empty());
     assert!(s.leaves.slot(leaf!("appearance.fill.color")).is_none(), "no line or spread assigns it");
-    assert_eq!(s.leaves.len(), Leaf::all().filter(|l| l.is_bind()).count());
+    assert_eq!(s.leaves.len(), Leaf::all().filter(|l| l.is_bind()).count() + 1);
+    assert!(!s.leaves.of(leaf!("structure.screen")).is_empty(), "the marked screen reads its role");
 }
 
 #[test]
 fn resolves_names_statically() {
     let program = Program::new(&playground_package()).unwrap();
-    let overlay = find(&program, "screens/playground.dsn#playground/stage/overlay");
+    let overlay = find(&program, "pages/playground.dsn#playground/stage/overlay");
     let path = program.resolve_name(overlay, "workspace").unwrap();
     assert_eq!(path.up, 1);
-    assert_eq!(program.identity(path.target), "screens/playground.dsn#playground/stage/workspace");
+    assert_eq!(program.identity(path.target), "pages/playground.dsn#playground/stage/workspace");
     assert_eq!(path.down, vec![path.target]);
 
     let package = package_of(&[
@@ -244,9 +244,9 @@ fn resolves_names_statically() {
         ),
     ]);
     let program = Program::new(&package).unwrap();
-    let x = find(&program, "screens/s.dsn#s/a/x");
+    let x = find(&program, "pages/s.dsn#s/a/x");
     let y = program.resolve_name(x, "y").unwrap();
-    assert_eq!(program.identity(y.target), "screens/s.dsn#s/y", "the shallower match wins");
+    assert_eq!(program.identity(y.target), "pages/s.dsn#s/y", "the shallower match wins");
     assert_eq!(y.up, 2);
     assert_eq!(program.resolve_name(x, "s").unwrap().up, 2);
     assert_eq!(program.resolve_name(x, "missing"), None);
@@ -292,9 +292,9 @@ fn an_each_source_that_reads_its_own_alias_lowers() {
         ),
     ]);
     let program = Program::new(&package).unwrap();
-    let row = program.def(find(&program, "screens/s.dsn#s/row")).unwrap();
+    let row = program.def(find(&program, "pages/s.dsn#s/row")).unwrap();
     assert_eq!(row.repeat.as_ref().unwrap().default_key, DefaultKey::Dynamic);
-    let cell = program.def(find(&program, "screens/s.dsn#s/cell")).unwrap();
+    let cell = program.def(find(&program, "pages/s.dsn#s/cell")).unwrap();
     assert_eq!(cell.repeat.as_ref().unwrap().default_key, DefaultKey::Dynamic);
 }
 
@@ -306,10 +306,10 @@ type Refusal = (String, Option<(u32, u32)>, String, String);
 /// What `Program::new` refuses in a package of canonical files.
 fn refused(files: &[(&str, &str)]) -> Vec<Refusal> {
     let package = package_of(files);
-    for (path, text) in crate::syntax::format_package(&package) {
-        let written = files.iter().find(|(p, _)| *p == path).map(|(_, t)| *t);
-        assert_eq!(written, Some(text.as_str()), "{path} is canonical, so places are its lines");
-    }
+    let printed = crate::syntax::format_package(&package);
+    let sources: Vec<(&str, &str)> =
+        printed.iter().map(|(path, text)| (path.as_str(), text.as_str())).collect();
+    assert_eq!(crate::syntax::format_package(&package_of(&sources)), printed);
     match Program::new(&package) {
         Ok(_) => Vec::new(),
         Err(CompileError::Unimplemented(uses)) => uses
@@ -335,15 +335,15 @@ fn actions_this_build_does_not_run_stop_the_program() {
                   if $n > 1 then close else [\n      stop,\n      focus self,\n    ],\n  ]\n  \
                   state.local: { $n = 0, $t: handle<none>? }\n  \
                   lifecycle.mount: set $t = after 1s do set $n = 2\n";
-    let click = "screens/s.dsn#s@interaction.pointer.click";
-    let mount = "screens/s.dsn#s@lifecycle.mount";
+    let click = "pages/s.dsn#s@interaction.pointer.click";
+    let mount = "pages/s.dsn#s@lifecycle.mount";
     assert_eq!(
         refused(&[("package.dsn", APP), ("screens/s.dsn", screen)]),
         [
-            refusal("screens/s.dsn", Some((4, 5)), click, "The action `navigate`"),
-            refusal("screens/s.dsn", Some((5, 20)), click, "The action `close`"),
-            refusal("screens/s.dsn", Some((7, 7)), click, "The action `focus`"),
-            refusal("screens/s.dsn", Some((11, 29)), mount, "The action `after`"),
+            refusal("pages/s.dsn", Some((6, 5)), click, "The action `navigate`"),
+            refusal("pages/s.dsn", Some((7, 20)), click, "The action `close`"),
+            refusal("pages/s.dsn", Some((9, 7)), click, "The action `focus`"),
+            refusal("pages/s.dsn", Some((13, 29)), mount, "The action `after`"),
         ]
     );
 }
@@ -355,7 +355,7 @@ fn functions_keys_and_dependencies_this_build_lacks_stop_the_program() {
                   state.local: { $a = \"a\", $t: time = time(\"2026-01-01\") }\n  state.history: { $a }\n  \
                   logic.when(lower($a) == \"x\"): set $a = \"y\"\n\n  \
                   thing zoned\n    content.text.value: \"{time-parts($t).year} {parse($a, url)}\"\n";
-    let s = "screens/s.dsn#s";
+    let s = "pages/s.dsn#s";
     let text = format!("{s}@content.text.value");
     let history = format!("{s}@state.history");
     let when = format!("{s}@logic.when(lower($a) == \"x\")");
@@ -364,24 +364,24 @@ fn functions_keys_and_dependencies_this_build_lacks_stop_the_program() {
         refused(&[("package.dsn", &manifest), ("screens/s.dsn", screen)]),
         [
             refusal("package.dsn", None, "", "The manifest item `uses`"),
-            refusal("screens/s.dsn", Some((2, 25)), &text, "The function `upper`"),
-            refusal("screens/s.dsn", Some((4, 3)), &history, "The key `state.history`"),
-            refusal("screens/s.dsn", Some((5, 3)), &when, "The function `lower`"),
-            refusal("screens/s.dsn", Some((8, 27)), &zoned, "`time-parts` in the `local` zone"),
-            refusal("screens/s.dsn", Some((8, 49)), &zoned, "`parse` in the `url` format"),
+            refusal("pages/s.dsn", Some((4, 25)), &text, "The function `upper`"),
+            refusal("pages/s.dsn", Some((6, 3)), &history, "The key `state.history`"),
+            refusal("pages/s.dsn", Some((7, 3)), &when, "The function `lower`"),
+            refusal("pages/s.dsn", Some((11, 27)), &zoned, "`time-parts` in the `local` zone"),
+            refusal("pages/s.dsn", Some((11, 49)), &zoned, "`parse` in the `url` format"),
         ]
     );
     let screen = "thing s\n  data.binding: { $m = messages() }\n";
     assert_eq!(
         refused(&[("package.dsn", APP), ("screens/s.dsn", screen)]),
-        [refusal("screens/s.dsn", Some((2, 3)), &format!("{s}@data.binding"), "The key `data.binding`")]
+        [refusal("pages/s.dsn", Some((4, 3)), &format!("{s}@data.binding"), "The key `data.binding`")]
     );
     // A zone that is not written as `utc` may be `local` when it runs.
     let screen = "thing s\n  content.text.value: \"{time-parts($t, $z).year}\"\n  \
                   state.local: { $t: time = time(\"2026-01-01\"), $z: local | utc = utc }\n";
     assert_eq!(
         refused(&[("package.dsn", APP), ("screens/s.dsn", screen)]),
-        [refusal("screens/s.dsn", Some((2, 25)), &text, "`time-parts` in a zone not written as `utc`")]
+        [refusal("pages/s.dsn", Some((4, 25)), &text, "`time-parts` in a zone not written as `utc`")]
     );
 }
 

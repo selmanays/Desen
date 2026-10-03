@@ -107,9 +107,13 @@ const ENGINE_TYPE_TEXTS: &[(&str, &str)] = &[
     (
         "Package",
         "{ language: number, manifest: Manifest, contract: Contract?, types: TypeFile?, \
-         variables: map<Collection>, screens: map<Thing>, templates: map<Thing>, samples: map<Sample>, \
+         variables: map<Collection>, pages: map<Page>, templates: map<Thing>, samples: map<Sample>, \
          images: list<Asset>, vectors: list<Asset>, fonts: list<Asset>, dependencies: map<Vendored>, \
          embedded: map<Vendored> }",
+    ),
+    (
+        "Page",
+        "{ name: text, things: list<Thing>, placements: map<Point>, note: Note?, file: FileNote?, placements-note: LineNote? }",
     ),
     ("Asset", "{ name: text, variant: text?, format: png | jpeg | svg | ttf, data: file }"),
     (
@@ -150,10 +154,10 @@ const ENGINE_TYPE_TEXTS: &[(&str, &str)] = &[
     (
         "Command",
         "{ op: open | select | add | set | remove | duplicate | move | delete | create | add-asset | rename \
-         | fix | undo | redo, target: text?, placement: { at: area | inside | before | after, target: text }?, \
-         value: any, kind: (screen | template | type | contract-type | data-member | action-member \
+         | fix | undo | redo | place | set-entry, target: text?, placement: { at: area | inside | before | after, target: text }?, \
+         value: any, kind: (page | template | type | contract-type | data-member | action-member \
          | collection)?, name: text?, type: any, folder: (images | vectors | fonts)?, variant: text?, \
-         file: file?, diagnostic: Diagnostic?, index: number? }",
+         file: file?, diagnostic: Diagnostic?, index: number?, x: number?, y: number? }",
     ),
     // The canvas (08 §9.2); `CanvasNode` is keyed by `id` (`KEYED_ENGINE_TYPES`).
     (
@@ -257,6 +261,7 @@ mod tests {
             "Align",
             "Block",
             "Package",
+            "Page",
             "Thing",
             "CanvasNode",
             "Scope",
