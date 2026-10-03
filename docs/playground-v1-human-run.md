@@ -134,3 +134,10 @@ Bu adımlar önceki kabulün devamı sayılmaz; tasarımcı yeniden deneyerek i�
 - [ ] İfade, list/record ve davranış satırlarını mevcut input’ta düzenleyebilirsin; hiçbir property kaybolmaz.
 - [ ] `property-row` template çalışma alanını aç; `boolean` ve açık `options` örneklerinde seçicinin tasarımını gör.
 - [ ] Aynı seçimleri macOS shell’de dene.
+
+## Property geri bildirimi — ayrı kabul
+
+- [ ] Dropdown’dan değer seç; input’a yeniden tıklamadan seçilen metin hemen görünür. Temizleyince metin kaybolur.
+- [ ] Menüde seçili olmayan bir öğenin ve `Clear value` satırının üzerine gel; açık gri hover arka planını gör.
+- [ ] Templates → `property-row` çalışma alanında `options-hover`, `color` ve `color-empty` örneklerini gör; Layers’taki `field/swatch` Thing’inin özelliklerini incele. Boş renk alanında boya yoktur.
+- [ ] Aynı geri bildirimi macOS shell’de dene.

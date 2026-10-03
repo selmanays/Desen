@@ -2207,17 +2207,53 @@ fn property_choices_write_only_the_selected_value_and_preserve_free_input() {
             .clone();
         p.press(p.engine.find(&id).unwrap());
     };
+    // Inspect the painted text area without clicking or focusing it.
+    // Semantics alone can report the new value while old glyphs remain.
+    let field_ink = |p: &Direct, path: &str| {
+        let field = p.engine.find(&format!("{}/.field", properties_row(path))).unwrap();
+        let b = p.engine.bounds(field).unwrap();
+        ink(
+            &p.pixels,
+            (b.x + 6.0) as u32,
+            (b.y + 3.0) as u32,
+            (b.x + b.width - 31.0) as u32,
+            (b.y + b.height - 3.0) as u32,
+            0x80,
+        )
+    };
     open(&mut p, "existence.visible");
     assert_eq!(p.row_value("existence.visible").as_deref(), Some(""), "opening writes nothing");
     pick(&mut p, "existence.visible", "true");
     assert_eq!(p.row_value("existence.visible").as_deref(), Some("true"));
+    assert!(field_ink(&p, "existence.visible") > 20, "the chosen true is painted before a field click");
     open(&mut p, "existence.visible");
     pick(&mut p, "existence.visible", "false");
     assert_eq!(p.row_value("existence.visible").as_deref(), Some("false"));
+    assert!(field_ink(&p, "existence.visible") > 20, "the chosen false is painted before a field click");
     open(&mut p, "existence.visible");
+    let prefix = format!("{}/.options/", properties_row("existence.visible"));
+    let id = p
+        .tree()
+        .nodes
+        .values()
+        .find(|n| n.id.starts_with(&prefix) && n.role == "option" && n.name == "true")
+        .unwrap()
+        .id
+        .clone();
+    let option = p.engine.find(&id).unwrap();
+    let b = p.engine.bounds(option).unwrap();
+    let (x, y) = p.center(option);
+    p.pointer(PointerPhase::Move, x, y);
+    p.tick();
+    assert_eq!(
+        pixel(&p.pixels, (b.x + 2.0) as u32, (b.y + b.height / 2.0) as u32),
+        [0xF0, 0xF0, 0xF0, 255],
+        "a real pointer hover paints the option background"
+    );
     let clear = format!("{}/.options/clear", properties_row("existence.visible"));
     p.press(p.engine.find(&clear).unwrap());
     assert_eq!(p.row_value("existence.visible").as_deref(), Some(""));
+    assert_eq!(field_ink(&p, "existence.visible"), 0, "clearing also removes the painted value");
     p.enter("existence.visible", "1 < 2");
     assert_eq!(p.row_value("existence.visible").as_deref(), Some("1 < 2"));
     open(&mut p, "layout.flow");
@@ -2955,6 +2991,34 @@ fn property_row_page_shows_the_invalid_and_refused_examples() {
     assert_eq!(node("name", "name").name, "Name");
     assert_eq!(field("name").value.as_deref(), Some("title"));
     assert_eq!(node("key", "name").name, "events.on.<custom-event>");
+    assert_eq!(field("color").value.as_deref(), Some("#6B6B6B"));
+    assert_eq!(field("color-empty").value.as_deref(), Some(""));
+    // Bring the authored examples into view through the canvas scroller.
+    // Inspect real pixels, including the absence of an invented empty color.
+    for (name, expected) in [("color", [0x6B, 0x6B, 0x6B, 255]), ("color-empty", [255; 4])] {
+        let swatch = drawn_in(&p, "property-row", name, "field/swatch");
+        let b = p.engine.bounds(swatch).unwrap();
+        let workspace = p.engine.bounds(part(&p, "stage/workspace")).unwrap();
+        let x = (workspace.x + workspace.width / 2.0) as f32;
+        let y = (workspace.y + workspace.height / 2.0) as f32;
+        p.t += desen_core::interaction::constants::WHEEL_SEQUENCE_GAP_MS + 1.0;
+        p.input(InputKind::Wheel(desen_frame::WheelInput {
+            position: Point { x, y },
+            delta: Point { x: (b.x - f64::from(x)) as f32, y: 0.0 },
+            unit: desen_frame::WheelUnit::Px,
+            modifiers: Modifiers::default(),
+            source: desen_frame::WheelSource::Mouse,
+            phase: None,
+            momentum: false,
+        }));
+        p.settle();
+        let b = p.engine.bounds(swatch).unwrap();
+        assert_eq!(
+            pixel(&p.pixels, (b.x + b.width / 2.0) as u32, (b.y + b.height / 2.0) as u32),
+            expected,
+            "{name}: the canvas draws the authored swatch"
+        );
+    }
 }
 
 /// 08 §9.4 item 4: a Layers row of an instance shows its template's name

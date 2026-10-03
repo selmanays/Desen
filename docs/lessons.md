@@ -2,6 +2,10 @@
 
 Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğrusunu söyleyen kaynak. En yeni ders en üsttedir.
 
+## 2026-10-04 — Doğru değer, çizilen metni kanıtlamaz
+
+Seçim testi belgenin ve input’un değerini doğruluyordu; ilk karede metnin çizilmediğini yakalamadı. Regresyon artık ikinci bir tıklama yapmadan gerçek harfleri ve pikselleri kontrol ediyor. Koşullu bir kontrolün Layers’ta bulunması da görsel örnek yerine geçmez: renk önizlemesinin dolu ve boş durumları template’in kendi örneklerinde gösterilmelidir.
+
 ## 2026-10-04 — İşlev testi görsel uyumu kanıtlamaz
 
 Property seçicisini input üzerine ayrı beyaz bir düğme olarak koydum; kenarlığı örtüyor ve alanın yüksekliğine uymuyordu. İşlev ve yeniden kurma testleri geçtiği halde bu görüntüyü hazır saydım. Kontrol, input’un kendi çocuğu olarak onun kutusuna hizalanmalı; aynı tasarımın yazı, kenarlık ve boşlukları canlı görünümde ayrıca kontrol edilmelidir.

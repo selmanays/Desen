@@ -81,9 +81,11 @@ pub(super) struct Entry {
 }
 
 /// What a full read of a thing gave, kept to reuse while the scene says its
-/// leaves read the same (`Scene::unchanged`).
+/// leaves have kept the values read here (`Scene::unchanged_since`).
 #[derive(Debug, Clone)]
 struct Read {
+    /// The scene clock after this read, independent of later readers.
+    mark: Option<u64>,
     /// The direction it inherited then (its own `layout.direction` may be
     /// unset).
     inherited: Direction,
@@ -595,11 +597,17 @@ impl Pipeline {
             // A thing whose leaves read as before keeps its last read; the
             // focused input's text comes from the engine, not its leaves.
             let edited = editing.is_some_and(|e| e.thing == thing.id);
-            let kept = if !edited && scene.unchanged(thing.id) {
+            let kept = if !edited {
                 self.slots
                     .get(node as usize)
                     .and_then(|s| s.read.as_deref())
-                    .filter(|r| r.inherited == inherited)
+                    .filter(|r| {
+                        r.inherited == inherited
+                            && r.mark.map_or_else(
+                                || scene.unchanged(thing.id),
+                                |mark| scene.unchanged_since(thing.id, mark),
+                            )
+                    })
                     .cloned()
             } else {
                 None
@@ -682,12 +690,14 @@ impl Pipeline {
             } else {
                 None
             };
+            let mark = scene.mark();
             if let Some(slot) = self.slots.get_mut(node as usize) {
                 slot.text = shown.is_some();
                 // A thing with engine-held scroll state reads its scroll
                 // leaves every pass (the sync of `ScrollHold`).
                 slot.read = (!scroller && !edited).then(|| {
                     Box::new(Read {
+                        mark,
                         inherited,
                         visible: style.visible,
                         position: style.position,

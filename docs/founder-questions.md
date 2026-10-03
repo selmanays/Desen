@@ -4,6 +4,12 @@ Kurucunun sorgulamasıyla ortaya çıkan önemli konular. Her soru neyi açığa
 
 Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **uygulanıyor**, **kapandı**.
 
+## 2026-10-04 — Seçim neden görünmüyor; renk önizlemesi tasarımın içinde mi?
+
+**İstek.** Seçilen değer input’ta hemen görünsün; seçenekler hover rengi alsın. Renk önizlemesi editörün içinde kurulabilsin ve kendi tasarımında görülebilsin.
+
+**Karşılığı.** İlk karede eski metni tutan genel çizim önbelleği düzeltildi; odak değiştiren bir çözüm eklenmedi. Hover sıradan property ifadesidir. Önizleme zaten `property-row/field/swatch` Thing’idir, ancak tür bilgisi eksik örneklerde çizilmiyordu. `color`, `color-empty` ve `options-hover` örnekleri eklendi. Aynı tasarım mevcut property input’larından kurulabilir; ifadeleri seçerek kurma henüz yapılmış sayılmaz. İnsan kabulü ayrı listededir.
+
 ## 2026-10-03 — Property girişlerinin seçilebilir olması
 
 **İstek.** Bütün property’leri boolean, seçenek, sayı/birim, renk ve diğer girişler olarak parent/child sırasıyla belirle; uygun alanları editörün kendi `.dsn` tasarımında seçilebilir yap. Hiçbir property kaldırılmasın; uygun biçimi henüz olmayanlar mevcut input’ta kalsın.

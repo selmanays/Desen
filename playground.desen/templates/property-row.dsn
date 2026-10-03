@@ -72,6 +72,14 @@ thing property-row
       arguments: { choose: true, key: "layout.flow", shown: "horizontal", suggestions: ["horizontal", "vertical"] },
       states: { "property-row@state.local:$open": true },
     },
+    {
+      name: options-hover,
+      arguments: { choose: true, key: "layout.flow", shown: "horizontal", suggestions: ["horizontal", "vertical"] },
+      states: { "property-row@state.local:$open": true },
+      forced: { "property-row/options/option[\"vertical\"]": { interaction.pointer.hovered: true } },
+    },
+    { name: color, arguments: { hint: "Paint", key: "content.text.fill", shown: "#6B6B6B" } },
+    { name: color-empty, arguments: { hint: "color", key: "appearance.fill.color" } },
   ]
 
   thing name
@@ -232,7 +240,8 @@ thing property-row
     thing option
       layout.distribution.padding.horizontal: 6
       layout.distribution.padding.vertical: 4
-      appearance.fill.color: $value == $shown ? #DCEEFF : none
+      appearance.fill.color: $value == $shown ? #DCEEFF : self.interaction.pointer.hovered ? #F0F0F0 : none
+      appearance.border.radius: 2
       content.text.value: $value
       content.text.font: mono
       content.text.size: 12
@@ -258,6 +267,8 @@ thing property-row
     thing clear
       layout.distribution.padding.horizontal: 6
       layout.distribution.padding.vertical: 4
+      appearance.fill.color: self.interaction.pointer.hovered ? #F0F0F0 : none
+      appearance.border.radius: 2
       content.text.value: "Clear value"
       content.text.font: mono
       content.text.size: 12

@@ -1,6 +1,6 @@
 # Playground sürüm 1
 
-Son güncelleme: 2026-10-03
+Son güncelleme: 2026-10-04
 
 Playground sürüm 1, tamamen Desen diliyle yazılmış bir playground'dur: bir infinite canvas, bir toolbar, Project, Pages ve Layers panelleri ve bir Properties paneli. Amaç gerçek bir ürün tasarlamak değil, mimarinin uçtan uca çalıştığını görmek:
 - thing'lerin sadece property'lerle her şeye dönüşebildiğini,
@@ -112,6 +112,7 @@ UX'e odaklanılmaz; önce çalıştığı görülür, UX sonra iyileştirilir.
 **Properties panel (sağ)**
 - Giriş biçimleri [property-controls.md](property-controls.md)'de şemadan listelenir. Boolean ve sabit seçenekler satırdaki açılır seçiciden yazılır; sayı/birim ve renk alanları tür ipucu taşır, renk kodunun örneği gösterilir. Metin, ifade ve bileşik değer girişi korunur. Seçiciyi açmak hiçbir değer yazmaz; `Clear value` satırı kaldırır.
 - Seçici ve renk örneği input’un kendi çocuklarıdır; alanın kenarlığı içinde hizalanır. Okun ayrı boyalı kutusu yoktur. Açılan listenin yazısı input’la aynı font ve boyuttadır; boolean ve sonlu seçenek örneklerinde tekrar alt etiketi yoktur.
+- Seçim input’ta aynı karede görünür. Menü öğelerinin hover rengi sıradan `interaction.pointer.hovered` okumasından gelir. Renk önizlemesi `property-row/field/swatch` Thing’idir: boyası `appearance.fill.color` ile verilir; boş renk alanı boya üretmez. Tasarımcı mevcut input’larla bu Thing’i ve ifadelerini kurabilir. Template çalışma alanındaki `options-hover`, `color` ve `color-empty` örnekleri bu durumları gösterir.
 - Sadece bir şey seçiliyken görünür.
 - Panel `properties-panel` template'inin bir instance'ıdır. Başlık, Name satırı ve satırlar template'tedir. Satırları ve değerlerini playground hesaplar ve instance'a argument olarak verir. Bir satırın istediği komutu ya da bekleyen key'i template kendi event'iyle yukarı iletir (`rename`, `edit`, `pending`); playground'un instance'ı onları eskisi gibi işler ve komutları `run-command` ile çalıştırır.
 - İlk satır Name'dir. Commit edilen ad thing'e `rename` uygular; seçim onu izler. Üst düzey thing adı page adından bağımsızdır. Screen rename manifest entry ve screen başvurularını, template rename instance başvurularını günceller. Boş metin hiçbir şey çalıştırmaz; ret nedeni satırın altında görünür.
@@ -133,7 +134,7 @@ UX'e odaklanılmaz; önce çalıştığı görülür, UX sonra iyileştirilir.
 ## Başarı ölçütü
 
 Playground sürüm 1 iki koşulla başarılıdır:
-1. **Kendini kurar.** Boş bir yeni projeden başlayan bir ajan, sadece playground'un arayüzünü kullanarak playground'u kurar. Sonuç, yorumlar hariç, playground'un kendi package'ıyla byte byte aynıdır; kurulan editor aynı kurulumu yeniden yapar. Bir insan aynı adımları kontrol listesiyle izler. Değerler bu aşamada Desen metni olarak yazılır; sezgisel seçiciler sonra gelir.
+1. **Kendini kurar.** Boş bir yeni projeden başlayan bir ajan, sadece playground'un arayüzünü kullanarak playground'u kurar. Sonuç, yorumlar hariç, playground'un kendi package'ıyla byte byte aynıdır; kurulan editor aynı kurulumu yeniden yapar. Bir insan aynı adımları kontrol listesiyle izler. Yeniden kurma betiği değerleri Desen metni olarak yazar. Boolean ve sonlu değerler ayrıca dropdown’dan seçilebilir; bileşik ifadeleri seçerek kurmak sonraki sürümün işidir.
 2. **Okunur.** Editor'ün arayüzü editor'de açıldığında Figma canvas'ında çizilmiş bir tasarım kadar kolay okunur: durumları olan her template çalışma alanı onları adlarıyla yan yana gösterir, seçim çerçevesi dahil tekrar eden her parça bir template'tir ve Layers her instance'ın template'ini gösterir, hiçbir örneğin çizmediğini soluk gösterir.
 
 Durum:
@@ -155,7 +156,7 @@ Durum:
 - Başka projeleri açmak; kaydetme.
 - Undo ve redo; thing taşımak.
 - Sürükleyerek taşıma ve boyutlandırma, marquee, çoklu seçim.
-- Seçiciler (toggle, dropdown, renk seçici) ve klavye kısayolları.
+- Bileşik ifade kurucu, toggle, görsel renk seçici ve klavye kısayolları. Boolean ve sonlu değer dropdown’ları bu sürümde vardır; renk kodu input’u önizleme gösterir.
 - Publish ve backend.
 - Canvas'ta açılışta sığdırma.
 - Canvas'ta editor'ün kullanmadığı görsel satırların çizimi: bu satırlar okunur ama görsel etkisi yoktur ([engine-scope.md](engine-scope.md)).
@@ -186,7 +187,7 @@ Playground, [playground.desen/](../playground.desen/) klasöründe language 1 il
 - [templates/layer-row.dsn](../playground.desen/templates/layer-row.dsn): Layers ağacının bir satırı: thing'in adı, instance'sa template'inin soluk adı. `thing`, `selected`, `nested`, `instance` ve soluk `undrawn` örnekleri vardır.
 - [templates/selection-mark.dsn](../playground.desen/templates/selection-mark.dsn): canvas'taki seçim çerçevesi ve boyutu olmayan node'un küçük karesi; `frame` ve `point` örnekleri vardır.
 - [templates/example-name.dsn](../playground.desen/templates/example-name.dsn): canvas'ta adı olan bir örneğin root'unun üstündeki adı.
-- [templates/property-row.dsn](../playground.desen/templates/property-row.dsn): Properties panel'inin bir satırı: key metni, tek satırlık input ve hata metni. Commit edilen değeri kontrol eder ve yazacak `set` ya da `remove` komutunu ister. Name satırı da bu template'tir ve `rename` ister; key satırı da bu template'tir ve bir bekleyen satır ister. Mount olurken bir ret alan satır o reddi tutar; çizilen bir panel reddedilen satırını böyle gösterir. `written`, `empty`, `read-only`, `invalid` (`check-value`'nun mesajıyla), `refused` (`run-command`'ın nedeniyle), `name` ve `key` örnekleri vardır.
+- [templates/property-row.dsn](../playground.desen/templates/property-row.dsn): Properties panel'inin bir satırı: key metni, tek satırlık input ve hata metni. Commit edilen değeri kontrol eder ve yazacak `set` ya da `remove` komutunu ister. Name satırı da bu template'tir ve `rename` ister; key satırı da bu template'tir ve bir bekleyen satır ister. Mount olurken bir ret alan satır o reddi tutar; çizilen bir panel reddedilen satırını böyle gösterir. `written`, `empty`, `read-only`, `invalid` (`check-value`'nun mesajıyla), `refused` (`run-command`'ın nedeniyle), `name`, `key`, `boolean`, `options`, `options-hover`, `color` ve `color-empty` örnekleri vardır.
 - [templates/properties-panel.dsn](../playground.desen/templates/properties-panel.dsn): Properties panel'i: başlık, Name satırı ve satırlar, her biri bir `property-row`. Satırların istediği komutları `rename`, `edit` ve `pending` event'leriyle host'a iletir. Tek örneği `selected`'dır: örnek projenin `featured` kartı seçiliyken editor'ün gösterdiği satırlardan birkaçı, reddedilen bir satır dahil.
 
 ## Nasıl çalıştırılır

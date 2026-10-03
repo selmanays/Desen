@@ -5,6 +5,77 @@
 
 use super::*;
 
+/// A selected value changes the input through state and a watcher. The
+/// next frame must paint it even when focus belonged to the removed
+/// choice, without another press on the field.
+#[test]
+fn a_choice_that_unmounts_paints_its_external_input_value_in_the_same_frame() {
+    let source = "page app
+
+thing app
+  geometry.size: fill
+  layout.flow: vertical
+  state.local: { $open = false, $stored: text = \"\", $shown: text = \"\" }
+  logic.when($stored, changes): set $shown = $stored
+  structure.screen: true
+
+  thing field
+    geometry.size.width: 200
+    geometry.size.height: 28
+    content.text.font: mono
+    content.text.size: 12
+    content.text.fill: #112233
+    input.value: $shown
+    input.type: line
+    accessibility.label: \"Value\"
+
+    thing choose
+      geometry.position: absolute
+      geometry.position.alignment: end
+      geometry.size.width: 24
+      geometry.size.height: fill
+      interaction.pointer.click: set $open = not $open
+      interaction.focus.focusable: true
+      accessibility.label: \"Choose\"
+
+  thing option
+    existence.mounted: $open
+    geometry.size.width: 200
+    geometry.size.height: 28
+    interaction.pointer.click: [set $stored = \"true\", set $shown = $stored, set $open = false]
+    interaction.focus.focusable: true
+    accessibility.label: \"True\"
+";
+    let mut engine = package::loaded(&[
+        ("package.dsn", package::MANIFEST.as_bytes()),
+        ("pages/app.dsn", source.as_bytes()),
+    ]);
+    let root = "screens/app.dsn#app";
+    let field = engine.find(&format!("{root}/field")).unwrap();
+    let field_box = bounds(&engine, field);
+    click(&mut engine, 4.0, 1, (field_box.x + 5.0) as f32, (field_box.y + 5.0) as f32);
+    tick(&mut engine, 4.5);
+    let choose = engine.find(&format!("{root}/field/choose")).unwrap();
+    let choose_box = bounds(&engine, choose);
+    click(&mut engine, 5.0, 3, (choose_box.x + 5.0) as f32, (choose_box.y + 5.0) as f32);
+    tick(&mut engine, 5.5);
+    let option = engine.find(&format!("{root}/option")).unwrap();
+    let option_box = bounds(&engine, option);
+    click(&mut engine, 6.0, 5, (option_box.x + 5.0) as f32, (option_box.y + 5.0) as f32);
+    let out = tick(&mut engine, 6.5);
+    assert!(out.diagnostics.is_empty(), "{:?}", out.diagnostics);
+    assert_eq!(engine.state(root, "stored"), Some(text("true")));
+    assert_eq!(engine.state(root, "shown"), Some(text("true")));
+    let glyphs: usize = frame_parts(&out)
+        .iter()
+        .map(|part| match part {
+            PartKind::Text(text) => text.glyphs.len(),
+            _ => 0,
+        })
+        .sum();
+    assert_eq!(glyphs, 4, "the first frame paints all four letters of true");
+}
+
 /// The input scene with a focusable panel 2, launched and laid out, and
 /// input 5 focused by Tab: the panel is the first stop, the input the
 /// second.
