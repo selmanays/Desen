@@ -4,18 +4,18 @@ A handover for coding agents. Read it fully before you change anything.
 
 ## What Desen is
 
-Designers design in the Desen editor; a design is a package of `.dsn` files in the Desen language. A zero-dependency Rust engine runs it on every platform; developers only fill `bindings.json`. The MVP editor, the playground (`playground.desen/`), is itself a Desen design that runs on the engine and edits the open project through the editor's commands (`run-command`). A designer, or an agent, must be able to build the editor, or a better one, inside the editor.
+Designers design in the Desen editor; a design is a package of `.dsn` files in the Desen language. A zero-dependency Rust engine runs it on every platform; developers only fill `bindings.json`. The Playground editor, the playground (`playground.desen/`), is itself a Desen design that runs on the engine and edits the open project through the editor's commands (`run-command`). Playground versions 1 and 2 are successive versions of this same editor. A designer, or an agent, must be able to build the editor, or a better one, inside the editor.
 
 - `crates/`: `desen-core` (parse, check, compile, runtime, layout, paint, editor), `desen-render-cpu`, `desen-shell`, `desen-shell-web` (JS page in `crates/desen-shell-web/web/`), `desen-shell-macos`, `desen-cli`.
-- `docs/` (Turkish): the normative spec is `docs/language/01…10` and `docs/language/schema/`. `mvp.md` describes the playground, `mvp-subset.md` what this engine build implements (anything else is refused with R7403), `performance.md` the performance roadmap, `decisions.md` the decisions, `build-log.md` the log, `lessons.md` past mistakes, `founder-questions.md` the founder's questions, `mvp1-human-run.md` the founder's manual run.
+- `docs/` (Turkish): the normative spec is `docs/language/01…10` and `docs/language/schema/`. `playground-v1.md` describes the playground, `engine-scope.md` what this engine build implements (anything else is refused with R7403), `performance.md` the performance roadmap, `decisions.md` the decisions, `build-log.md` the log, `lessons.md` past mistakes, `founder-questions.md` the founder's questions, `playground-v1-human-run.md` the founder's manual run.
 
 ## State (2026-09-29)
 
-MVP 1 is built and merged on `main`. Its bar, set by the founder:
+Playground version 1 is built and merged on `main`. Its bar, set by the founder:
 - (a) Starting from a new empty project, only the playground's UI rebuilds the whole editor. Proven by `crates/desen-shell-web/tests/playground_rebuild*`: the playground rebuilds itself through its own UI (478 steps), byte for byte with `playground.desen/` apart from comments, and the rebuilt editor rebuilds itself again.
 - (b) The editor opened in itself reads like a design on a Figma canvas: every template page shows its named examples side by side with their names above them (`structure.example`, 03 §6), the selection frame and the Properties panel are templates, Layers names an instance's template and dims what no example draws.
 
-Waiting for the founder: the visual review of (b) and the short manual run in `docs/mvp1-human-run.md`. Not done yet: a live agent run (an agent building part of the editor in the web playground from screenshots only). After the founder approves, delete the `mvp1-plan` branch (the MVP 1 plan; a local copy is `.work/mvp1-self-build-plan.md`, not in git). MVP 2 is described in `docs/mvp-2.md`.
+Waiting for the founder: the visual review of (b) and the short manual run in `docs/playground-v1-human-run.md`. Not done yet: a live agent run (an agent building part of the editor in the web playground from screenshots only). After the founder approves, delete the `mvp1-plan` branch (the Playground version 1 plan; a local copy is `.work/mvp1-self-build-plan.md`, not in git). Playground version 2 is described in `docs/playground-v2.md`.
 
 Known limits, each with its reason in the docs: the `in-use` example has no selection until scrollers cull off-screen content (performance.md roadmap step 4); the toolbar's Delete button moves to the Delete/Backspace key in the intuitive-UI phase (needs keyboard shortcuts in this engine); a page has one root thing (several top-level things is an open question); no save, no opening other projects.
 

@@ -529,7 +529,7 @@ Core bir `load` mesajını şu sırayla işler:
 2. Archive'ı okur.
 3. Mini-reader `package.dsn`'in header'ını okur ([01](01-syntax.md)). Major'ü engine çalıştırmıyorsa yükleme başarısızdır (D6009).
 4. Manifest'i okur. Engine manifest'in `engine` değerini karşılamıyorsa (§8.3) yükleme başarısızdır.
-5. Compile cache'te hash ve engine version'ı için bir sonuç varsa onu kullanır. Yoksa package'ı parse eder ve kontrol eder; check error'ı olan bir package reddedilir. Sonra derler. Language 1'in bir kısmını gerçekleyen bir engine build'i (ilk engine gibi, [mvp-subset.md](../mvp-subset.md)) derlerken package'ın kendi kodunda gerçeklemediği her yapıyı konumuyla bildirir (R7403) ve package'ı `engine` sebebiyle reddeder.
+5. Compile cache'te hash ve engine version'ı için bir sonuç varsa onu kullanır. Yoksa package'ı parse eder ve kontrol eder; check error'ı olan bir package reddedilir. Sonra derler. Language 1'in bir kısmını gerçekleyen bir engine build'i (ilk engine gibi, [engine-scope.md](../engine-scope.md)) derlerken package'ın kendi kodunda gerçeklemediği her yapıyı konumuyla bildirir (R7403) ve package'ı `engine` sebebiyle reddeder.
 6. `bindings`'i binding adapter'a verir. Geçersiz bir `bindings.json` yüklemeyi durdurmaz; her contract üyesi runtime'da `unbound` ile başarısız olur (R7302).
 7. `load-result { ok: true }` üretir ve `launch`'ı bekler.
 

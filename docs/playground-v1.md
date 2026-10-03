@@ -1,8 +1,8 @@
-# MVP: Playground
+# Playground sürüm 1: Playground
 
 Son güncelleme: 2026-09-29
 
-İlk MVP, tamamen Desen diliyle yazılmış bir playground'dur: bir infinite canvas, bir toolbar, Project, Pages ve Layers panelleri ve bir Properties paneli. Amaç gerçek bir ürün tasarlamak değil, mimarinin uçtan uca çalıştığını görmek:
+İlk Playground sürümü, tamamen Desen diliyle yazılmış bir playground'dur: bir infinite canvas, bir toolbar, Project, Pages ve Layers panelleri ve bir Properties paneli. Amaç gerçek bir ürün tasarlamak değil, mimarinin uçtan uca çalıştığını görmek:
 - thing'lerin sadece property'lerle her şeye dönüşebildiğini,
 - engine'in bunu çalıştırdığını,
 - editor'ün kendisinin de Desen'le yazıldığını.
@@ -33,7 +33,7 @@ UX'e odaklanılmaz; önce çalıştığı görülür, UX sonra iyileştirilir.
 - Her şey Desen diliyle yazılır. Toolbar, paneller ve input'lar dahil tüm arayüz thing'lerden oluşur.
 - Uygulamanın tanımladığı hiçbir keyboard shortcut yoktur; her işlem pointer ile yapılır. Engine'in evrensel davranışları shortcut sayılmaz: metin seçmek, Tab ile focus değiştirmek, input içinde kopyalamak ve tümünü seçmek, platformun scroll ve zoom gesture'ları ([decisions.md](decisions.md) #15).
 - Modal, dialog, ayrı pencere, toggle ve dropdown yoktur.
-- Tasarımcının Desen dilini görmemesi ilkesi geçerlidir. MVP'de değerlerin Desen yazımıyla gösterilmesi geçicidir; tasarımcı dostu arayüz sonra gelecek.
+- Tasarımcının Desen dilini görmemesi ilkesi geçerlidir. Playground’da değerlerin Desen yazımıyla gösterilmesi geçicidir; tasarımcı dostu arayüz sonra gelecek.
 - Backend yoktur, contract boştur.
 - Editor hiçbir şey saklamaz. Belge (`$document`) sıradan bir `state.local`'dır ve `state.persistence`'ı yoktur; yeniden açılış package'ı dosyalarından yeniden açar. Bunun için ayrı bir kod yoktur. Kaydetme ve publish sonraki aşamalardır.
 - Çalışan editor yüklediği programı çalıştırır. Açık projeyi düzenlemek onun verisini değiştirir, kendisini değiştirmez ([decisions.md](decisions.md) #9); kendi package'ı açıkken de böyledir.
@@ -120,11 +120,11 @@ UX'e odaklanılmaz; önce çalıştığı görülür, UX sonra iyileştirilir.
 - Canvas'ın orta altında durur. İki tool içerir, **Add** ve **Select**, ve bir **Delete** butonu. Açılışta Select seçilidir. Üçü de `tool-button`'dır; Delete'in kapalılığı `enabled` argument'ıdır ve kapalı buton soluk yazılıdır.
 - Add, tıklanan thing'in ya da Layers'ta basılan satırın içine, yoksa page'in root'una bir thing ekler ve hiçbir satır yazmaz. Select tıklananı seçer.
 - Delete bir tool değildir: düzenlenen thing'i siler (`delete`) ve seçim kalkar. Hiçbir şey seçili değilken ya da seçim bir page'in root'uyken kapalıdır; root page'iyle birlikte Pages'ten silinir. `delete` hiçbir node yazmadığı için yeni bir hatayla reddedilmez ([language/08](language/08-document-editor.md) §8.4 madde 1); `create` engine'in adıyla hep geçerli bir page doğurur.
-- Delete butonu MVP 1'de kalır; sezgisel arayüz aşamasında silme Delete/Backspace tuşuna taşınır ([founder-questions.md](founder-questions.md)).
+- Delete butonu Playground sürüm 1'de kalır; sezgisel arayüz aşamasında silme Delete/Backspace tuşuna taşınır ([founder-questions.md](founder-questions.md)).
 
 ## Başarı ölçütü
 
-MVP 1 iki koşulla başarılıdır:
+Playground sürüm 1 iki koşulla başarılıdır:
 1. **Kendini kurar.** Boş bir yeni projeden başlayan bir ajan, sadece playground'un arayüzünü kullanarak playground'u kurar. Sonuç, yorumlar hariç, playground'un kendi package'ıyla byte byte aynıdır; kurulan editor aynı kurulumu yeniden yapar. Bir insan aynı adımları kontrol listesiyle izler. Değerler bu aşamada Desen metni olarak yazılır; sezgisel seçiciler sonra gelir.
 2. **Okunur.** Editor'ün arayüzü editor'de açıldığında Figma canvas'ında çizilmiş bir tasarım kadar kolay okunur: durumları olan her template page'i onları adlarıyla yan yana gösterir, seçim çerçevesi dahil tekrar eden her parça bir template'tir ve Layers her instance'ın template'ini gösterir, hiçbir örneğin çizmediğini soluk gösterir.
 
@@ -132,7 +132,7 @@ Durum:
 - (1)'in arayüzle kurulumu testle kanıtlandı. `the_playground_rebuilds_itself_through_its_own_ui` betiği çalışan playground'da sadece girdilerle oynatır; `the_rebuilt_playground_browses_like_the_original` kurulan editor'ün aynı gezindiğini, `the_rebuilt_playground_rebuilds_itself` kendini aynı karelerle yeniden kurduğunu gösterir.
 - Zamanlama kapıları `scripts/check.sh`'ta değildir. Hedefler: seçim değişimi ≤ 16 ms, commit ≤ 50 ms, playground'u yeniden açmak ≤ 100 ms. Linux container'da (release) seçim değişimi 8,7 ms, yeniden açmak 29 ms, commit 62 ms'dir; commit hedefin üstündedir.
 - Çizilen editor'ün seçili hali (Properties'i çizilmiş bir örnek) zamanlama yüzünden şimdilik yoktur; scroller'lar ekran dışını ayıklayınca ([performance.md](performance.md) yol haritası, adım 4) geri gelir. Bu, lead'in kararıdır ve kurucunun onayını bekler.
-- Canlı ajan koşusu, insan koşusu ve (2) kurucunun gözden geçirmesini bekler: [mvp1-human-run.md](mvp1-human-run.md).
+- Canlı ajan koşusu, insan koşusu ve (2) kurucunun gözden geçirmesini bekler: [playground-v1-human-run.md](playground-v1-human-run.md).
 
 ## Neyi kanıtlar
 
@@ -142,7 +142,7 @@ Durum:
 - Panelin `data.schema`'dan kendini kurduğunu, yani ontology büyüdükçe editor'ün kendiliğinden büyüdüğünü.
 - Editor'ün kendini, sadece kendi arayüzüyle, boş bir projeden yeniden kurabildiğini.
 
-## MVP dışı
+## Bu sürümün dışında
 
 - Başka projeleri açmak; kaydetme.
 - Undo ve redo; thing taşımak.
@@ -150,7 +150,7 @@ Durum:
 - Seçiciler (toggle, dropdown, renk seçici) ve klavye kısayolları.
 - Publish ve backend.
 - Canvas'ta açılışta sığdırma.
-- Canvas'ta editor'ün kullanmadığı görsel satırların çizimi: bu satırlar okunur ama görsel etkisi yoktur ([mvp-subset.md](mvp-subset.md)).
+- Canvas'ta editor'ün kullanmadığı görsel satırların çizimi: bu satırlar okunur ama görsel etkisi yoktur ([engine-scope.md](engine-scope.md)).
 - Tasarımı canlı çalıştırma (preview). Canvas ifadeleri değerlendirir ama hiçbir davranış çalıştırmaz.
 
 ## Ortam
@@ -164,11 +164,11 @@ Durum:
 - `uid()` her açılışta farklı bir başlangıç değeri almalı; yoksa yeni thing'ler kayıtlı thing'lerle aynı kimliği alabilir.
 - Sağ panelde yüzlerce satır var. Seçim değişince satırlar mount'lu kalır; seçim değişikliğinin süresi `playground_switch_times`, bir değeri commit etmenin süresi `playground_commit_times` ile ölçülür.
 - Tasarımın kendi belgesini okuması (`data.package.files`, `parse-package`), bir page'i hiç davranış çalıştırmadan açması (`expand`, `examples`), belgeyi editor komutlarıyla düzenlemesi (`run-command`, `escape-identity`) ve yeni bir projeyi kontrol etmesi (`check`).
-- Sıfır dependency ile text input (caret, selection, IME) yazmak MVP'nin en büyük mühendislik parçası.
+- Sıfır dependency ile text input (caret, selection, IME) yazmak Playground’un en büyük mühendislik parçası.
 
 ## Desen diliyle yazılmış hali
 
-Playground, [playground.desen/](../playground.desen/) klasöründe language 1 ile yazılmış gerçek bir package'tır ve engine'in ilk kabul testidir. Contract, `bindings.json`, variables ve asset yoktur. İlk engine'in bu package için gerçeklemesi gereken language 1 alt kümesi [mvp-subset.md](mvp-subset.md)'dedir.
+Playground, [playground.desen/](../playground.desen/) klasöründe language 1 ile yazılmış gerçek bir package'tır ve engine'in ilk kabul testidir. Contract, `bindings.json`, variables ve asset yoktur. İlk engine'in bu package için gerçeklemesi gereken language 1 alt kümesi [engine-scope.md](engine-scope.md)'dedir.
 
 - [package.dsn](../playground.desen/package.dsn): manifest; app'in `entry`'si `playground` screen'idir.
 - [screens/playground.dsn](../playground.desen/screens/playground.dsn): açılışta açtığı kendi belgesi, page'ler, canvas'ın ağacı, seçim ve isabet, komutlar; Pages ve Layers panelleri, canvas, overlay, toolbar ve Properties panel'inin instance'ı. `empty` ve örnek bir projeyle `in-use` örnekleri vardır.
@@ -197,5 +197,5 @@ Diğer komutlar:
 - `scripts/check.sh` yerel kapıdır: generator kontrolleri, fmt, clippy, bütün testler ve wasm build'i.
 - Playground'un ekransız senaryosu `cargo test -p desen-shell-web --test playground` ile çalışır. Açılış, yeni proje, page'ler, canvas'ın çizimi, örneklerin yan yana çizimi ve adları, her template'in örnekleri, Layers'ta template adları ve soluk satırlar, seçim, seçim çerçevesi, Add, page eklemek ve silmek, yeniden adlandırmak, Delete, Properties'ten yazmak ve silmek, argument satırları, key satırları ve bekleyen satırlar, reddedilen komutlar ve yeniden açılış burada test edilir.
 - Komut düzeyindeki yeniden kurma testi `cargo test -p desen-shell-web --test playground_rebuild` ile çalışır. Playground'un kendi package'ından, yeni bir projeden başlayıp onu UI'ın eylemleriyle (New project, + Screen, + Template, Pages, Layers, Add, Name, Properties satırları) yeniden kuran betiği üretir, betiği playground'un durumunda oynatır (belgeyi değiştiren her eylem `run-command`'dır, New project hariç) ve sonucu, yorumlar hariç, package'la byte byte karşılaştırır. Hiçbir eylemin kuramadığı bir node'u adıyla söyler. `DESEN_REBUILD_SCRIPT=<dosya>` betiği bir insanın izleyebileceği numaralı bir liste olarak yazar.
-- Aynı betiği çalışan playground'un arayüzünde oynatan test ve kurulan editor'ün testleri (gezinme ve kendini yeniden kurma) release'te çalışır: `cargo test --release -p desen-shell-web --test playground_rebuild -- --ignored`. Görsel kontrolün kareleri `target/engine-tests/rebuild-*.png`'ye yazılır. Kurucunun kısa koşusu ve görsel kontrol listesi [mvp1-human-run.md](mvp1-human-run.md)'dedir.
+- Aynı betiği çalışan playground'un arayüzünde oynatan test ve kurulan editor'ün testleri (gezinme ve kendini yeniden kurma) release'te çalışır: `cargo test --release -p desen-shell-web --test playground_rebuild -- --ignored`. Görsel kontrolün kareleri `target/engine-tests/rebuild-*.png`'ye yazılır. Kurucunun kısa koşusu ve görsel kontrol listesi [playground-v1-human-run.md](playground-v1-human-run.md)'dedir.
 - macOS'ta: `cargo run --release -p desen-shell-macos -- --package playground.desen`. Pencere açıldığı ekranın kullanılabilir alanıyla açılır; `--size` testler içindir. `--release` olmadan derlenen sürüm çok daha yavaş çalışır. Uygulamanın verisi `~/Library/Application Support/desen-dev/` altındadır; `--data` başka bir klasör seçer. Pencere testi `DESEN_WINDOW=1 cargo test -p desen-shell-macos --test smoke` pencereyi kendisi açıp kapatır ve uygulamayı öne getirmez. Bu test yazma, IME, pano ve kayıt denediği için kendi package'ını kullanır: playground'un görüntüleyiciden önceki düzenleyen hali (`crates/desen-shell-macos/tests/smoke.desen/`).

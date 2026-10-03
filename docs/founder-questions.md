@@ -9,10 +9,10 @@ Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **u
 **Soru.** Toolbar'a Add ve Select'in yanına bir Delete düğmesi geldi; neden?
 
 **Açığa çıkardığı.**
-- Düğme MVP 1 planının 3. aşamasındandı: editörü boş bir projeden sadece arayüzle kurmak için bir thing'i silebilmek gerekiyor (08 §8.3 `delete`). Yerleşimi kurucuya ayrıca gösterilmemişti.
+- Düğme Playground sürüm 1 planının 3. aşamasındandı: editörü boş bir projeden sadece arayüzle kurmak için bir thing'i silebilmek gerekiyor (08 §8.3 `delete`). Yerleşimi kurucuya ayrıca gösterilmemişti.
 - Figma'da seçili şey Delete ya da Backspace tuşuyla silinir. Bunun için motora, her tasarımın kullanabileceği genel klavye kısayolları gerekir; bu engine'de henüz yok.
 
-**Durum.** Karara bağlandı: MVP 1'de düğme kalır ([mvp.md](mvp.md), Toolbar). Sezgisel arayüz aşamasında silme Delete/Backspace tuşuna taşınır.
+**Durum.** Karara bağlandı: Playground sürüm 1'de düğme kalır ([playground-v1.md](playground-v1.md), Toolbar). Sezgisel arayüz aşamasında silme Delete/Backspace tuşuna taşınır.
 
 ## 2026-09-28 — Varsayılan bir ekran boyutu mimariye aykırı değil mi?
 
@@ -30,14 +30,14 @@ Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **u
 
 **Açığa çıkardığı.**
 - Kanıt, arayüzü `.dsn` kodu yazıp editörde göstermekle karşılanıyordu. Gerçek ölçüt, arayüzün editörün içinden kurulabilmesidir (#16).
-- Tasarımcı formül yazmaz; değerleri, state'i ve olayları seçerek kurar (MVP 2 B iddiası). Bunu sağlayacak değer kurucu B1b'dir.
+- Tasarımcı formül yazmaz; değerleri, state'i ve olayları seçerek kurar (Playground sürüm 2 B iddiası). Bunu sağlayacak değer kurucu B1b'dir.
 - Template'ler durumlarını ve çeşitlerini gösteremiyor: 03 §6 tek bir `structure.example` tanır ve o sadece parametre verir. İç state'ler (hata) ve etkileşim hâlleri (hover, odak) gösterilemez.
 - Öneri: template isimli örneklerden oluşan bir liste tanımlar; her örnek parametre değerleri, iç state değerleri ve etkileşim hâlleri verir; template sayfası hepsini isimleriyle yan yana çizer (Figma varyantları gibi). `expand`'in scope'u bunları zaten alır (arguments, states, forced).
 - Önerilen sıra: bellekte düzenleme (E1, sürüyor) → `create` (sayfa ve template) → template örnekleri → B1b. Kabul testi: bir ajan editörün kendi ekranını dosyalara dokunmadan, sadece komutlar ve seçeneklerle yeniden kurar.
 
-**Durum.** Uygulanıyor; kalanlar kurucuyla yapılacak: canlı ajan koşusu, insan kısa koşusu ve görsel gözden geçirme. Soru MVP 1'in iki başarı ölçütü oldu ([mvp.md](mvp.md), Başarı ölçütü).
-- (a) Kendini kurma, zamanlama kapıları dışında, testle kanıtlandı ([mvp.md](mvp.md), Başarı ölçütü): betik yeni bir projeden, çalışan playground'da sadece girdilerle, editor'ün kendi package'ını yorumlar hariç byte byte kuruyor; kurulan editor aynı gezinip kendini aynı karelerle yeniden kuruyor. Değerler Desen metni olarak yazılıyor; seçerek kurma (B1b) MVP 2'de.
-- (b) Template'ler isimli örneklerini yan yana gösteriyor, seçim çerçevesi bir template, Layers template'leri adlandırıyor ve çizilmeyeni soluk gösteriyor. Görsel liste [mvp1-human-run.md](mvp1-human-run.md)'dedir.
+**Durum.** Uygulanıyor; kalanlar kurucuyla yapılacak: canlı ajan koşusu, insan kısa koşusu ve görsel gözden geçirme. Soru Playground sürüm 1'in iki başarı ölçütü oldu ([playground-v1.md](playground-v1.md), Başarı ölçütü).
+- (a) Kendini kurma, zamanlama kapıları dışında, testle kanıtlandı ([playground-v1.md](playground-v1.md), Başarı ölçütü): betik yeni bir projeden, çalışan playground'da sadece girdilerle, editor'ün kendi package'ını yorumlar hariç byte byte kuruyor; kurulan editor aynı gezinip kendini aynı karelerle yeniden kuruyor. Değerler Desen metni olarak yazılıyor; seçerek kurma (B1b) Playground sürüm 2'de.
+- (b) Template'ler isimli örneklerini yan yana gösteriyor, seçim çerçevesi bir template, Layers template'leri adlandırıyor ve çizilmeyeni soluk gösteriyor. Görsel liste [playground-v1-human-run.md](playground-v1-human-run.md)'dedir.
 
 ## 2026-09-28 — Canvas'a eklenenlerin durağan olduğunu sistem nereden biliyor?
 
@@ -61,7 +61,7 @@ Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **u
 - Ajan editörü tipli komutlar ve sonlu seçeneklerle kullanır (#16); checker geçersiz tasarımı engeller, evrensel davranışlar hazır gelir (#15).
 - Core ekransız ve platformdan bağımsız olduğu için mimaride engel yoktur; bu yeni bir shell türüdür, core değişikliği değildir.
 
-**Durum.** Açık; MVP 2, mobil shell'ler ve GPU renderer'dan sonra.
+**Durum.** Açık; Playground sürüm 2, mobil shell'ler ve GPU renderer'dan sonra.
 
 ## 2026-09-28 — Ekranı taşıyan bir editör çerçevesi olabilir mi?
 

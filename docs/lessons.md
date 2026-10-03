@@ -42,21 +42,21 @@ Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğ
 
 **Ne oldu.** Kurucu, playground'da "+ Page"e basınca yeni bir thing eklenmiş gibi hissedildiğini fark etti: yeni page seçiliyor, Properties paneli açılıyor ve köşede yeni thing'lere çizilen küçük kare çıkıyordu. İlk açıklamamda bunların çoğunu "bilinçli" saydım ve sadece kareyi gizlemeyi önerdim. Kurucu öneriyi doğru bulmadı.
 
-**Neyi neden yanlış anladım.** Page'i bir thing sandım. Playground page'i belgenin en üstündeki bir thing olarak saklıyor; [mvp.md](mvp.md) de "Page'ler de thing'dir ve aynı kurala uyar" diyordu. Davranışı açıklarken sadece bu ikisine baktım. İkisi aynı kısa yolu tarif ettiği için birbirini doğruladı ve ben de davranışı tasarımın gereği sandım.
+**Neyi neden yanlış anladım.** Page'i bir thing sandım. Playground page'i belgenin en üstündeki bir thing olarak saklıyor; [playground-v1.md](playground-v1.md) de "Page'ler de thing'dir ve aynı kurala uyar" diyordu. Davranışı açıklarken sadece bu ikisine baktım. İkisi aynı kısa yolu tarif ettiği için birbirini doğruladı ve ben de davranışı tasarımın gereği sandım.
 
 **Doğrusunu söyleyen doküman vardı.** Editör spec'i ([language/08](language/08-document-editor.md) §8.2–§8.3) page'i bir thing olarak değil, projenin bir birimi olarak tanımlar:
 - her screen ve template kendi page'idir;
 - page'i `create` ekler ve `open` gibi açar; `open` seçimi kaldırır;
 - page `delete` ile silinir.
 
-Page'in bir root thing'i vardır, ama page o thing değildir. Bu komut seti normatiftir. mvp.md'nin kısa yolu onunla çelişiyordu ve çelişki hiçbir yerde işaretlenmemişti. 08'e ancak kurucu itiraz edince baktım.
+Page'in bir root thing'i vardır, ama page o thing değildir. Bu komut seti normatiftir. playground-v1.md'nin kısa yolu onunla çelişiyordu ve çelişki hiçbir yerde işaretlenmemişti. 08'e ancak kurucu itiraz edince baktım.
 
 **Aynı gün ikinci hata: sayfanın root satırı.** Düzeltirken 08'in "Layers page dosyasının belge ağacını gösterir" cümlesini mekanik uyguladım ve page'in root'unu Layers'ın en üstüne koydum. Kurucu her sayfanın içinde sayfa adında bir thing çıktığını ve onu seçince bütün ayarların boş göründüğünü fark etti. 08'de page bir screen dosyasıdır ve root'u tasarımcının tasarladığı ekrandır. Playground'da ise page'in root'u sonsuz canvas'ın kendisidir; tasarımcının koyduğu bir şey değildir. Spec'in bir cümlesini, anlattığı kavramın bu editörde karşılığı olup olmadığını sormadan uyguladım.
 
 **Ders.**
-- Bir davranışa "bilinçli" demeden önce normatif spec'e bakılır: editör için language/08, dil için language/, engine için language/09. Kod ile uygulama dokümanı (mvp.md gibi) birbirini doğruluyor diye doğru sayılmaz; ikisi aynı kısa yoldan türemiş olabilir.
+- Bir davranışa "bilinçli" demeden önce normatif spec'e bakılır: editör için language/08, dil için language/, engine için language/09. Kod ile uygulama dokümanı (playground-v1.md gibi) birbirini doğruluyor diye doğru sayılmaz; ikisi aynı kısa yoldan türemiş olabilir.
 - Spec'e bakmak yetmez: bir kuralın bu editördeki karşılığı sorulur. Tasarımcıya sadece tasarımcının tasarladığı şeyler gösterilir; editörün kendi altyapısı (canvas, sayfanın taşıyıcısı) gösterilmez.
 - Bir uygulama dokümanı spec'ten bilerek ayrılıyorsa, ayrıldığı yerde bunu ve nedenini yazar.
 - Bir şeyin bir thing'den oluşması, onun canvas'a eklenen bir thing gibi davranacağı anlamına gelmez.
 
-**Düzeltme.** "+ Page" artık 08'deki `create` gibi çalışıyor: page adıyla doğuyor, açılıyor ve hiçbir şey seçilmiyor. Page yaşam kuralına uymuyor ve açık bir komutla siliniyor. Page canvas'ın kendisi: seçilmiyor ve Layers'ta görünmüyor ([mvp.md](mvp.md), Pages panel).
+**Düzeltme.** "+ Page" artık 08'deki `create` gibi çalışıyor: page adıyla doğuyor, açılıyor ve hiçbir şey seçilmiyor. Page yaşam kuralına uymuyor ve açık bir komutla siliniyor. Page canvas'ın kendisi: seçilmiyor ve Layers'ta görünmüyor ([playground-v1.md](playground-v1.md), Pages panel).

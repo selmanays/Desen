@@ -1,19 +1,23 @@
 # Build log
 
-MVP'nin inşası sırasında yapılanların kısa kaydı. En yeni kayıt en üsttedir.
+Playground'un geliştirilmesinde yapılanların kısa kaydı. En yeni kayıt en üsttedir.
+
+## 2026-10-03
+
+**21:58 — Playground sürüm adlandırması (yerel dal).** Aynı editörün ardışık sürümleri `playground-v1.md` ve `playground-v2.md` olarak tanımlandı; engine kapsamı ve insan kontrol listesi yeniden adlandırıldı. Tasks kanıt tasarımıdır; sürüm 2 aynı Playground’u geliştirir. Önceki insan listesinin adımları ve işaretleri korundu. Bağımsız inceleme: `version_docs`, sekiz hata türünde bloklayıcı yok; 38 yeni bağlantı ve diff biçimi doğrulandı. Bu aşama uygulama davranışını değiştirmez.
 
 ## 2026-09-29
 
-**09:20 — MVP 1, aşama 12: playground'da layout bir sonraki kareye kalmıyor.**
+**09:20 — Playground sürüm 1, aşama 12: playground'da layout bir sonraki kareye kalmıyor.**
 - Kurucunun gördüğü tekrar eden R7205 başsız bir testte yeniden üretildi (`the_editors_layout_settles_in_every_frame`): geniş pencerede açılış, playground page'ini açmak, kesirli pencere boyutları (web shell'in mantıksal boyutu cihaz pikseli ÷ density), canvas'ın birçok noktasında ctrl+wheel zoom, wheel ve shift+wheel kaydırma, canvas'ta ve Layers'ta seçim, her page'i açmak; hiçbir karede R7205 yok. Temel commit'te zoom'lardan sonraki bir kaydırma (`pan (-90, 60)`) kırıyor ve kareler bitmiyor: her kare R7205 veriyor ve bir sonrakini istiyor.
 - Zincir: kaydırma root'ları taşıyor (pass 1) → overlay'in `$titled`'ı root'ların `bounds(viewport)`'unu okuyor, `name`'in `position.y`'si `$title.box.y − overlay.y − kendi bounds(viewport).height` (pass 2) → ad taşınınca kendi bounds'u değişiyor ve `y` yeniden hesaplanıyor (pass 3) → … Engine bounds'un boyunu dönüştürülmüş köşelerin farkından alıyordu (`(y + h) − y`); bu fark `y`'ye göre son bitte değişiyor. Ad her pass'te 1 ulp'lik iki değer arasında gidip geliyordu (−83.70600529986957 ↔ −83.70600529986959): 3 pass bitmiyor, her kare R7205.
 - Engine düzeltmesi: sadece ölçekleyen ve taşıyan bir matrix bir kutunun köşesini taşıyor, boyunu ölçekliyor; taşınan kutu boyunu birebir koruyor (`Matrix::apply_rect`; `geometry.space.bounds`, `.content` ve `.convert` onu kullanıyor). Döndüren ya da perspektifli bir matrix'te köşelerin sınır kutusu aynı. Schema/01 G13 zaten "o space'teki settled border box" diyor.
-- Tasarım düzeltmesi: ad artık kendi yüksekliğini okumuyor. Overlay'in sol altına hizalı (`geometry.position.alignment: bottom-left`, schema/01 G5) olduğu için alt kenarıyla yerleşiyor; `y` root'un üstü eksi overlay'in content box'ının altı. Görünüm aynı: ad root'un sol üst köşesinin hemen üstünde, 4 px alt padding'iyle. mvp.md bunu söylüyor.
+- Tasarım düzeltmesi: ad artık kendi yüksekliğini okumuyor. Overlay'in sol altına hizalı (`geometry.position.alignment: bottom-left`, schema/01 G5) olduğu için alt kenarıyla yerleşiyor; `y` root'un üstü eksi overlay'in content box'ının altı. Görünüm aynı: ad root'un sol üst köşesinin hemen üstünde, 4 px alt padding'iyle. playground-v1.md bunu söylüyor.
 - Sapma: incelemede önerilen `geometry.position.anchor.to: @{$title.root}` (schema/01 G6, G7) adı aritmetiksiz yerleştirirdi, ama bu engine anchor leaf'lerini layout'a okumuyor (ad overlay'in köşesinde kaldı); anchor'ı bağlamak bu aşamanın dışında, bu yüzden hizalama kullanıldı.
 - Testler: yeni playground testi, `a_thing_placed_by_its_own_height_settles` (engine) ve `a_translated_box_keeps_its_size` temel commit'te başarısız, dalda geçiyor; iki düzeltmeden her biri tek başına playground testini geçiriyor. Test sürücüsü her diagnostic kodunu tutuyor, piksellerini karenin boyutuna göre ayarlıyor, istenen pencerede açabiliyor ve Layers satırını pencerenin kendi yüksekliğinde arıyor. Test bir adım 200 karede oturmazsa da başarısız. Yeniden kurma testleri ve insan koşusu değişmedi.
 - Kapı: bu container'da `gen_normalization.py` (unicodedata 14), `gen_math_reference.py --check` (main'de de) ve root olarak macOS storage testi kırık; gerisi yeşil. Release medyanları (5 koşu), dal / temel: seçim değişimi 7,77 / 8,10 ms, commit 62,9 / 64,9 ms, yeniden açmak 29,4 / 30,5 ms. `playground_commit_times`'ın 50 ms kapısı bu container'da iki tarafta da aşılıyor.
 
-**08:05 — MVP 1, aşama 11: kapalı tool-button ve template olarak Properties paneli.**
+**08:05 — Playground sürüm 1, aşama 11: kapalı tool-button ve template olarak Properties paneli.**
 - `tool-button`'ın yeni `$enabled: boolean = true` parameter'ı var: root'un `existence.enabled`'ı ondan geliyor, kapalıyken yazı soluk. Page'i `inactive`, `active` ve "Delete" yazılı soluk `disabled` örneklerini gösteriyor. Toolbar'daki Delete koşulunu kendi `existence.enabled` satırı yerine `enabled` argument'ıyla veriyor. Dil değişmedi.
 - Yeni `templates/properties-panel.dsn`: başlık, Name satırı ve satırlar; tek örneği `selected`. Örnek, örnek projenin `featured` kartını editörün gösterdiği gibi gösteriyor: argument satırı, birkaç satır, bir key satırı ve reddedilmiş `structure.template` satırı. Bir test aynı kartı çalışan editörde seçip satırları, sırayı, metinleri ve reddin nedenini örnekle karşılaştırıyor.
 - Playground'daki panel artık bu template'in instance'ı. Satırları ve değerlerini playground hesaplıyor; satırların `run` ve `pend` event'lerini template `edit`, `pending` ve `rename` olarak yukarı iletiyor, instance onları eskisi gibi `run-command` ile işliyor. Görünüm, key'ler, kaydırma ve mount etme aynı; `in-use`'da seçim yok.
@@ -21,18 +25,18 @@ MVP'nin inşası sırasında yapılanların kısa kaydı. En yeni kayıt en üst
 - Testler yeni identity'lere geçti (`…/properties-panel/.row[…]`, `.name`, `.title`; panelin parçaları template page'inde). Page sayısı dokuz, playground page'inde 28 thing. Yeni testler: `disabled` soluk, çalışan Delete kapalıyken soluk ve açıkken koyu, `properties-panel` page'i örneğini satırlarıyla çiziyor. İnsan koşusu yeniden üretildi (56 adım); görsel kontrole iki page eklendi.
 - Kapı ve süreler: kapı yeşil; bu container'da `gen_normalization.py` (Python'un unicodedata'sı 14) ve `gen_math_reference.py` main'de de kırık, macOS storage testi root olarak kırık. Release medyanları (5 koşu), dal / main: seçim değişimi 7,65 / 7,54 ms, commit 66,1 / 66,5 ms, yeniden açmak 36,3 / 39,3 ms.
 
-**08:02 — MVP 1, aşama 10b: sabit nokta, görsel kareler, insan koşusu, dokümanların kapanışı.**
+**08:02 — Playground sürüm 1, aşama 10b: sabit nokta, görsel kareler, insan koşusu, dokümanların kapanışı.**
 - `the_rebuilt_playground_browses_like_the_original`: UI'la kurulan package X'te ve K'da `browse` senaryosu her tick çıktısında aynı (kare, piksel, semantics, request, girdi sonucu, schedule, diagnostic); sadece `load:` satırı farklı. X'te tek bir rengi değiştirmek testi ilk tick'te kırıyor.
 - `the_rebuilt_playground_rebuilds_itself`: X'te başlatılan playground'da betik X'i byte byte yeniden kuruyor (X2 = X). K'daki ve X'teki kurulum 13.760 tick çıktısında aynı: kare, CPU renderer'ın pikselleri, semantics, request, girdi sonucu, schedule ve diagnostic. Plan schedule'ı ve maliyet diagnostic'lerini dışarıda bırakmaya izin veriyordu; gerek kalmadı.
 - Sürücü her tick'i bir satırla izliyor ve her kareyi çiziyor; K'daki koşu 80 s'den yaklaşık 290 s'ye çıktı. Üç test K'daki koşuyu paylaşıyor; X'in kurulumu onun yanında başlıyor (X, K'nın yorumsuz hali; sonda K'daki koşunun tam onu bıraktığı kontrol ediliyor). check.sh üçünü release'te tek satırda çalıştırıyor: bu container'da 305 s.
 - Görsel kareler (`target/engine-tests/`): `rebuild-launch.png`, sekiz `rebuild-page-<ad>.png`, `rebuild-selected-selection.png` (Layers'tan seçilen çizili `select`'in çerçevesi) ve `rebuild-entered-instance.png` (`in-use`'daki Pages satırına ikinci tıklama içindeki `name`'e giriyor). Açılan page ve çerçevenin yeri kontrol ediliyor.
-- Yeni [mvp1-human-run.md](mvp1-human-run.md): kurucunun kısa koşusu ve görsel kontrol listesi. Kısa koşu (55 adım) tam betikten kesiliyor (`short_run.rs`): New project, `tool-button` ve toolbar'ın alt ağacı; editor'ün state'ini okuyan altı satır (`$tool`, `$picked`, …) yazılmıyor ve listede adlandırılıyor. Bir test onu ekransız editörde oynatıp sonucu K'yla karşılaştırıyor ve dokümandaki listenin güncel olduğunu kontrol ediyor (dev'de 10 s); öbürü çalışan playground'un arayüzünde oynatıyor (17 s).
-- Dokümanlar: mvp.md'ye Başarı ölçütü ve durumu; MVP dışı birleşen işe göre (page silmek MVP 1'de); Delete butonu sezgisel arayüzde Delete/Backspace'e taşınacak; `check-value` adın type'ını `run-command`'a bırakıyor; bu aşamada salt okunur satır yok. mvp-2.md MVP 1'i bekliyor. founder-questions: "Desen arayüzü…" sonucunu yazıyor, Delete sorusu karara bağlandı. language/README, agent.md ve mvp-subset.md'deki eski cümleler düzeldi.
+- Yeni [playground-v1-human-run.md](playground-v1-human-run.md): kurucunun kısa koşusu ve görsel kontrol listesi. Kısa koşu (55 adım) tam betikten kesiliyor (`short_run.rs`): New project, `tool-button` ve toolbar'ın alt ağacı; editor'ün state'ini okuyan altı satır (`$tool`, `$picked`, …) yazılmıyor ve listede adlandırılıyor. Bir test onu ekransız editörde oynatıp sonucu K'yla karşılaştırıyor ve dokümandaki listenin güncel olduğunu kontrol ediyor (dev'de 10 s); öbürü çalışan playground'un arayüzünde oynatıyor (17 s).
+- Dokümanlar: playground-v1.md'ye Başarı ölçütü ve durumu; sürümün dışında kalanlar birleşen işe göre (page silmek Playground sürüm 1'de); Delete butonu sezgisel arayüzde Delete/Backspace'e taşınacak; `check-value` adın type'ını `run-command`'a bırakıyor; bu aşamada salt okunur satır yok. playground-v2.md Playground sürüm 1'i bekliyor. founder-questions: "Desen arayüzü…" sonucunu yazıyor, Delete sorusu karara bağlandı. language/README, agent.md ve engine-scope.md'deki eski cümleler düzeldi.
 - Plandan sapmalar: insan koşusu :8004 değil, script'in varsayılanı :8000 (lead'in talimatı); liste `DESEN_REBUILD_SCRIPT`'in çıktısı değil, betikten üretilen Türkçe bir blok; `selected` örneği olmadığı için seçim karesi toolbar düğmesinde; fazladan `rebuild-entered-instance.png`. Canlı ajan koşusu lead'in.
 - Açık kalanlar: zamanlama kapıları check.sh'ta değil; bu container'da seçim değişimi 8,7, yeniden açmak 29, commit 62 ms (hedef 50). Çizilen editor'ün seçili hali kurucunun onayını bekliyor.
 - Kapı: bu container'da `gen_math_reference.py --check` main'de de kırık (girdileri platformun libm'ine bağlı), macOS storage testi root olarak kırık, unicode üreticileri Python 3.14 istiyor. Gerisi yeşil.
 
-**06:55 — MVP 1, aşama 10a: playground kendi UI'ıyla kendini yeniden kuruyor.**
+**06:55 — Playground sürüm 1, aşama 10a: playground kendi UI'ıyla kendini yeniden kuruyor.**
 - Yeni test `the_playground_rebuilds_itself_through_its_own_ui`: aşama 6'nın betiği (478 adım) çalışan playground'da bir insanın ya da agent'ın yapacağı gibi oynatılıyor. Sürücü (`playground_rebuild/driver.rs`) sadece 09 protokolünü konuşuyor: Load, Launch, Tick ve Input (pointer, wheel, SelectAll, metin, Enter) gönderiyor; sadece tick çıktısını okuyor: diff'lerden kurduğu semantics ağacı, focus, request'ler ve diagnostic'ler. Kontrolleri rol ve erişilebilir adla ya da semantics id'sinin sonuyla buluyor (`/layer[…]`, satırın key'i); Layers'ı ve Properties'i satır pencereye girene kadar wheel'le kaydırıyor; board'un altındakileri sadece canvas aşamasında görüyor.
 - Her adımdan sonra kişinin gördüğü kontrol ediliyor: alanın metni, hiçbir satırın altında hata olmaması, düzenlenen thing'in Layers satırının vurgusu, Add'den sonra yeni `thing-<n>`'nin seçili olması ve Select'in geri gelmesi. Üç hata adımı tam olarak `check-value`'nun hatasını ya da reddin nedenini gösteriyor ve Layers'ı değiştirmiyor. Bir page'den çıkarken Layers K'nın adlarının sırasını izliyor.
 - Betikten sonra her page açılıyor: Layers K'nın thing'leri (identity'leriyle), her thing Layers'tan yeniden seçilip Properties'te belgenin metnini gösteriyor; canvas'ta semantics ağacının gösterdiği root ve en çok üç node tıklanıyor, vurgu ve Properties kontrol ediliyor. Sonunda `$document` bir kez okunuyor: `format-package`'ı, notlar hariç, K'yla byte byte aynı (C1').
@@ -40,30 +44,30 @@ MVP'nin inşası sırasında yapılanların kısa kaydı. En yeni kayıt en üst
 - UI'da boşluk bulunmadı: betiğin her adımı UI'la yapılabiliyor. Canvas'ta tıklanabilen node'u semantics ağacı gösteren page'ler sınırlı: `example-name`, `node-view` ve `selection-mark`'ın çizdiği her şey girdiyi geçiriyor ya da ağaçta yok; playground'un, `page-item`'ın ve `property-row`'un root'unun rolü olmadığı için ağaçta düğümü yok ve canvas'ta tıklanmıyor.
 - Süre: dev'de bir dakikanın üstünde (ilk sürüm 75 s), bu yüzden check.sh onu release'te kendi satırında çalıştırıyor; bu container'da release'te 80 s (adımlar ve page kontrolleri), 7.971 input, 13.760 tick. Bir adımı atlamak, Package input'unun adını değiştirmek, Add'in Select'e dönmemesi, satır hatalarını gizlemek ve satırın belgeyi yazmaması testi adımı ya da farklı satırı adıyla kırıyor.
 
-**04:45 — MVP 1, aşama 8b: her template'in örnekleri; Layers template'leri adlandırıyor; çizilen editor kullanımda.**
+**04:45 — Playground sürüm 1, aşama 8b: her template'in örnekleri; Layers template'leri adlandırıyor; çizilen editor kullanımda.**
 - Template page'leri durumlarını yan yana gösteriyor: tool-button `inactive`, `active`; page-item `page`, `current`, silmeyi bir kez daha soran `deleting`; layer-row `thing`, `selected`, `nested`, `instance`, soluk `undrawn`; property-row `written`, `empty`, `read-only`, `invalid`, `refused`, `name`, `key`. `invalid` `check-value`'nun, `refused` `run-command`'ın gerçek mesajını tutuyor; bir core testi ikisini de editörün kendisinden alıp karşılaştırıyor.
 - Layers satırı yatay: thing'in adı ve instance'sa template'inin soluk adı (`format-value`). Hiçbir örneğin mount edilmiş node'unu çizmediği thing'in satırı soluk (`$sources`).
 - Playground root'unun örnekleri `empty` ve `in-use`. `in-use`'un state'i küçük bir örnek proje (`home` screen'i, `card` template'i) tutuyor: `get(parse-package({…}), ["document"])` sabit bir çağrı, çünkü member erişimi sabit değil (05 §5.9). Çizilen editor Pages, Layers, iç canvas'ında `home` ve Properties'i dolu gösteriyor. Seçili kart kapalı bir grubun içinde, belge thing'i olarak seçili: çizim yerleşim görmediği için canvas node'unun çerçevesi yerine konamaz.
-- `$nodes` üzerindeki doğrusal `find`/`some` taramaları map'lere döndü (`$origins`, `$firsts`); seçim değişiminde yaklaşık 3 ms kazandırdı. 08 §8.2 madde 5, §9.5 madde 4 ve mvp.md: Layers satırı thing'i çizen ilk örnekteki node'u seçer.
+- `$nodes` üzerindeki doğrusal `find`/`some` taramaları map'lere döndü (`$origins`, `$firsts`); seçim değişiminde yaklaşık 3 ms kazandırdı. 08 §8.2 madde 5, §9.5 madde 4 ve playground-v1.md: Layers satırı thing'i çizen ilk örnekteki node'u seçer.
 - Plandan sapmalar: `selected` örneği yok; üç örnekle seçim değişimi 37, commit 214 ms oldu ve `in-use` Properties panelini zaten gösteriyor. tool-button'un kapalı hali örnek olamıyor: `existence.enabled` bir leaf, örnek onu yazamıyor (açık soru). Örnek satırları formatter'ın tek satırında, uzun.
 - Zamanlama kapıları kırık (bu container, dal / temel): seçim değişimi 17,9–19,1 / 7,5–10,3 ms; commit 133–150 / 49–50 ms; playground'u yeniden açmak 148–150 / 15,5–16,2 ms. Nedeni iç canvas değil, `in-use`'un çizilen Properties paneli: yaklaşık 1.230 thing, her belge değişiminde baştan `expand` ediliyor ve engine mount edilmiş her thing için kare başına iş yapıyor (performance.md 3–5. adımlar yok). Seçim olmadan `in-use` 7,8 ve 58 ms.
 - Testler: on yeni test temel commit'te başarısız, dalda geçiyor; `add_inside_a_closed_thing_selects_the_new_document_thing` pin. Örnek adımı artık playground root'unun identity'sinde (`[empty]`), mevcut testler buna göre güncellendi.
 - Durma çözüldü (8b2, lead'in kararı): `in-use` örnek projesini tutuyor ama seçim yok; çizilen editor Pages, Layers ve `home`'u gösteriyor, Properties paneli çizilmiyor. Seçili editörü çizen örnek artık yok (`selected`'ın yerini tutan da buydu); scroller'lar ekran dışını ayıklayınca (performance.md 4. adım) geri gelecek. Beş test seçimsiz hale göre yeniden yazıldı; hepsi 8b commit'inde başarısız. Bu container'da medyanlar (8b2 / 8b / 8b öncesi): seçim değişimi 9,9–12,6 / 24–26 / 7,6–10,1 ms; commit 65–80 / 135–154 / 53–57 ms; playground'u yeniden açmak 34–37 / 164–230 / 19–22 ms. Commit bu container'da 8b öncesi gibi 50 ms'nin üstünde; 8b öncesine göre fark commit'te 12–23, yeniden açmada yaklaşık 15 ms.
 
-**04:03 — MVP 1, aşama 9: örneklerin adları canvas'ta.**
+**04:03 — Playground sürüm 1, aşama 9: örneklerin adları canvas'ta.**
 - Adı olan her örneğin adı, Figma'daki frame başlıkları gibi, root'unun sol üst köşesinin hemen üstünde görünüyor (08 §9.5 madde 3). Ad yeni `templates/example-name.dsn`'in bir instance'ı: overlay'deki `name`, adı olan her örnek için bir tane; 11 px, #6B6B6B, girdiyi altına geçiriyor, alt padding'i 4 px.
 - Yeri root'un çizildiği kutudan, overlay'in kutusundan ve adın kendi yüksekliğinden geometry readout'larıyla okunuyor; sabit bir konum yok. Kutular viewport space'inde okunuyor: overlay'i space olarak vermek, açılışta adı olan bir page açıldığında overlay'in ilk layout'undan önce R7011 veriyor (schema/00 §10 madde 8). Canvas kaydırılınca ve zoom yapılınca ad aynı karede root'u izliyor, kendi boyutu değişmiyor.
 - Ad açık page'in bir thing'i değil: o page'in Layers'ında ve Properties'inde yok, isabet almıyor; ona tıklamak altındaki node'u seçiyor, altında bir şey yoksa seçimi kaldırıyor. Record biçimindeki bir örneğin ve örneği olmayan bir root'un adı yok. Editor'ün kendi page'i açıkken `name` sıradan bir thing olarak Layers'ta görünüyor.
 - Plandan sapmalar: örnek adları `$canvases`'ı değiştirmeden overlay'de eşleniyor (`examples()` ikinci kez çağrılıyor, index'le eşleniyor), çünkü aşama 8b root'u aynı anda değiştiriyor. `$titled` `list<any>` tipli: checker filtrelenmiş bir list'in elemanlarını daraltmıyor. Plandaki `y - 18` yerine adın okunan yüksekliği ve template'in 4 px alt padding'i var.
 - Testler: iki yeni playground testi temel commit'te başarısız, dalda geçiyor. Yeni page ve overlay thing'i yüzünden page ve thing sayıları testlerde güncellendi; Layers paneli bir satır kısaldığı için `layer_row` odaklı bir alan varken beklemeden kaydırıyor ve seçim zamanlaması her satırı basmadan önce görünür yapıyor. Bu container'da seçim değişimi medyanı dalda 7,1–7,3, temelde 6,5–8,1 ms; commit dalda 51–53, temelde 47–50 ms (farkın bir kısmı yeni template dosyası).
 
-**03:20 — MVP 1, aşama 6: yeniden kurma betiği ve komut düzeyindeki kâhin (durdu, 6b'de çözüldü).**
+**03:20 — Playground sürüm 1, aşama 6: yeniden kurma betiği ve komut düzeyindeki kâhin (durdu, 6b'de çözüldü).**
 - Yeni test `playground_rebuild`: playground'un kendi package'ından (K), yeni bir projeden başlayıp onu UI'ın eylemleriyle yeniden kuran betiği üretiyor, playground'un durumunda `run-command` ile oynatıyor ve `format-package`'ı, yorumlar hariç, K'yla byte byte karşılaştırıyor. Betik K'yı ve playground'un durumunu birlikte yürüyor; UI'ın zaten gösterdiği bir satıra ya da ada eylem yazmıyor. Kapsama bekçisi hiçbir eylemin kuramadığı her node'u adıyla söylüyor; kendi testi variables, package dışı bir dosya, satırı olmayan bir argument ve key, `check-value`'nun reddettiği bir değerle. İki küçük package da (Rect parameter'ı ve list biçimli örnekler; birbirinin instance'ını kuran iki template) byte byte yeniden kuruluyor. `DESEN_REBUILD_SCRIPT` betiği numaralı bir liste olarak yazıyor.
-- Durdu: bekçi K'nın iki satırını UI'ın kuramadığını buldu. Properties satırı değeri önce `check-value` ile okuyor; o da adları `any` sayınca iki geçerli satırı reddediyor: `screens/playground.dsn#playground@state.derived` (`entries($a ?? {})`, D2601) ve `templates/property-row.dsn#property-row/field@input.commit` (`"{slice($a, 0, 1)}"`, D2504). Spec bu hataları üretiyor (05 §12, §14.2); 05 §15.9 sadece D2507'yi muaf tutuyor. Ayrıca normatif 08 §8.9 madde 3 satırın metni `parse-value` ile okuduğunu söylüyor, mvp.md ve playground `check-value` diyor. Çözüm (6b, lead'in kararı): `check-value` bir adın bilinmeyen type'ından doğan hiçbir diagnostic'i bildirmez. Checker'da çözülemeyen bir node'a bağlı sonuç da (member, dal, `??`, aritmetik, formunu ya da type variable'ını onun seçtiği çağrı) bilinmez ve her type'a uyar; adlardan bağımsız hatalar yine bildirilir. 05 §15.9, 10 §2.5 madde 4 ve 08 §8.9 madde 3 (satır `check-value` ile okur) bunu söylüyor.
+- Durdu: bekçi K'nın iki satırını UI'ın kuramadığını buldu. Properties satırı değeri önce `check-value` ile okuyor; o da adları `any` sayınca iki geçerli satırı reddediyor: `screens/playground.dsn#playground@state.derived` (`entries($a ?? {})`, D2601) ve `templates/property-row.dsn#property-row/field@input.commit` (`"{slice($a, 0, 1)}"`, D2504). Spec bu hataları üretiyor (05 §12, §14.2); 05 §15.9 sadece D2507'yi muaf tutuyor. Ayrıca normatif 08 §8.9 madde 3 satırın metni `parse-value` ile okuduğunu söylüyor, playground-v1.md ve playground `check-value` diyor. Çözüm (6b, lead'in kararı): `check-value` bir adın bilinmeyen type'ından doğan hiçbir diagnostic'i bildirmez. Checker'da çözülemeyen bir node'a bağlı sonuç da (member, dal, `??`, aritmetik, formunu ya da type variable'ını onun seçtiği çağrı) bilinmez ve her type'a uyar; adlardan bağımsız hatalar yine bildirilir. 05 §15.9, 10 §2.5 madde 4 ve 08 §8.9 madde 3 (satır `check-value` ile okur) bunu söylüyor.
 - Betik 429 adım, K byte byte yeniden kuruluyor, 29 not (107 yorum satırı) atılıyor. Bu container'da üretim yaklaşık 3,5 s, oynatma 3,3 s. Üç test 6b'den sonra yeşil; engine'e ek, minimal cover'ın sabit testinin dışa açılması ve 6b'nin checker değişikliği.
 - Plandan sapmalar: Pages ve Layers seçimi playground'daki gibi `$page` ve `$selection`'ı yazıyor, komut çalıştırmıyor; `delete` ve `add area` kullanılmıyor; editor'ün reddettiği bir satır bir sonrakinden sonra, satırı henüz olmayan bir satır sonraki turda deneniyor.
 
-**03:08 — MVP 1, aşama 8a: canvas her örneği çiziyor; seçim işareti bir template.**
+**03:08 — Playground sürüm 1, aşama 8a: canvas her örneği çiziyor; seçim işareti bir template.**
 - Canvas açık page'i `examples(document, page)`'in her elemanı için bir `expand` ile çiziyor; her çizimin scope'u aynı, sadece `example` değişiyor. Root'lar örnek sırasıyla soldan sağa, üstleri hizalı, aralarında 80 px, canvas'ın başından 40 px içeride diziliyor (workspace yatay flow, `alignment: start`; yerleşim geçici, 08 §9.5). Board'un boyut satırı yok, root'ların etrafında editöre ait kutu yok.
 - `fill` bir root: canvas iki eksende kaydırıldığı için her örnekte content box'ın hem genişliğini hem yüksekliğini alıyor (schema/03 S3); ikinci örnek pencerenin sağ kenarının ötesinde başlıyor ve kaydırınca görünüyor.
 - Tıklama node'u tıklanan örnekte seçiyor (`$drawing`: isabet eden node'u tutan çizim); çerçeve sadece onun etrafında. Layers ağacı bir kez gösteriyor ve ilk örnekteki node'u seçiyor. Name satırıyla yeniden adlandırma seçimi aynı örnekte tutuyor.
@@ -71,21 +75,21 @@ MVP'nin inşası sırasında yapılanların kısa kaydı. En yeni kayıt en üst
 - Plandan sapmalar: `$drawn` (örnek adı + ağaç) yazılmadı, okuyan yok; aşama 9 ekler. Board'da `key $root.id` yok, çünkü default key zaten o (D3304). Overlay thing'i plandaki gibi `visible` değil `mounted` ile gizleniyor.
 - Testler: yedi yeni test (altı playground, bir core playground) ve yeniden yazılan `the_overlay_frames_the_selected_canvas_node` temel commit'te başarısız, dalda geçiyor. Sayfa ve template sayıları (7 page, 6 template) ve `overlay/selection` adı testlerde güncellendi. Seçim değişimi medyanı dalda 5,9–6,4, temelde 6,0–6,6 ms; commit dalda 44–46, temelde 41–45 ms.
 
-**02:31 — MVP 1, aşama 5: yeni proje.**
+**02:31 — Playground sürüm 1, aşama 5: yeni proje.**
 - Sidebar'ın başında Project paneli var: `Package` input'u (başlangıçta `desen/project-1`) ve New project butonu. Buton kutudaki kimlikle en küçük app'i kuruyor: `package.dsn` ve boş `screens/screen-1.dsn`. Dosyaları `parse-package` ile okuyup `check` ile kontrol ediyor; hata yoksa belgeyi değiştiriyor, açılış page'ini açıyor, seçimi kaldırıyor. Hata varsa, ya da metin başka bir kimlik olarak okunuyorsa (arkasında yorum olan bir kimlik gibi), hiçbir şey değişmiyor ve neden input'un altında görünüyor. Kayıt yok; yenilemek editor'ün kendi package'ını açıyor.
-- Spec: yeni 08 §8.11 proje açmayı ve yeni projeyi komut değil, çalışan editor'ün eylemi olarak tanımlıyor. 08 §8.1 madde 1, §8.3, 05 §15.9 `run-command`, agent.md ve mvp.md bu istisnayı söylüyor.
+- Spec: yeni 08 §8.11 proje açmayı ve yeni projeyi komut değil, çalışan editor'ün eylemi olarak tanımlıyor. 08 §8.1 madde 1, §8.3, 05 §15.9 `run-command`, agent.md ve playground-v1.md bu istisnayı söylüyor.
 - Engine: `check` function'ı bu build'de yoktu (R7403). Artık var: checker'ın diagnostic'leri, required engine ve `bindings` verilirse deploy check. Maliyeti canonical byte'lar ÷ 16.
 - Plandan sapma: el `$pending = []` yazmıyor. Seçimi `none` yapmak `$source`'u değiştiriyor ve `logic.when($source, changes)` bekleyen satırları zaten düşürüyor.
 - Testler: yedi yeni test (üç playground, bir core playground, üç `check`) ve `the_drawn_editor_starts_no_project` (pin) temel commit'te başarısız, dalda geçiyor. Project paneli Layers'ı aşağı ittiği için test yardımcısı Layers satırını görünene kadar kaydırıyor ve önce bir wheel dizisi kadar bekliyor (schema/03 S8); `lowers_the_playground` ve `layers_show_the_open_page_tree_root_first` yeniden yazıldı. Bu container'da seçim değişimi medyanı dalda 5,4–5,5, temelde 5,2–5,3 ms; commit dalda 39–43, temelde 35–36 ms (daha büyük playground belgesi).
 
-**01:09 — MVP 1, aşama 4: argument, key ve bekleyen satırlar.**
+**01:09 — Playground sürüm 1, aşama 4: argument, key ve bekleyen satırlar.**
 - Properties artık schema/00 §17'nin bütün satırlarını gösteriyor. Name'den sonra instance'ın template'indeki her parameter için bir argument satırı var; parameter'ı olmayan yazılmış bir argument'ın da satırı var, silinebilsin diye. Keyed her path'in (`events.on`, `logic.when`, filter argument'ı olan event'ler) bir key satırı var: `events.on.<custom-event>` gibi etiketli, input'u sadece key kısmını alıyor.
 - Key satırı `parse-key` ile okuyor. Parse hatası, path'in key biçimi gibi başlamayan bir metin ve thing'de zaten bulunan bir key (D0106) satırın altında görünüyor; aksi halde canonical key'le boş bir bekleyen satır açılıyor. Bekleyen satır bir değer commit edince üyeyi `set` ediyor ve sıradan bir satır oluyor; seçim thing'den ayrılınca ya da thing yeniden adlandırılınca düşüyor. Satırlar key metinleriyle eşli, seçim değişince yerinde kalıyor.
-- Spec: schema/00 §17 madde 5 playground'un bütün satırları gösterdiğini, madde 3 keyed path'leri ve key kısmı kuralını söylüyor; 05 §15.9 `check-value`'nun tek segmentli bir key'i `any` type'lı bir argument olarak okuduğunu yazıyor. mvp.md ve mvp-subset.md güncel.
+- Spec: schema/00 §17 madde 5 playground'un bütün satırları gösterdiğini, madde 3 keyed path'leri ve key kısmı kuralını söylüyor; 05 §15.9 `check-value`'nun tek segmentli bir key'i `any` type'lı bir argument olarak okuduğunu yazıyor. playground-v1.md ve engine-scope.md güncel.
 - İlk sürüm seçim değişimini bu container'da yaklaşık 0,8 ms büyüttü: yazılmış her key keyed her path için ayrı ayrı süzülüyordu. Sabit satırların key'leri bir map'te; keyed üyeler seçim başına bir kez bulunuyor. Seçim değişimi medyanı dalda yaklaşık 5,9, temelde 5,5 ms (gürültü içinde); commit dalda 41, temelde 38 ms. Commit farkı satırlardan değil, her commit'te kontrol edilen ve çizilen daha büyük playground belgesinden.
 - Testler: yedi yeni playground testi temel commit'te başarısız, dalda geçiyor; `check_value_reads_an_argument_without_its_type` pin. Üç core testi (`lowers_the_playground`, `entries_keep_the_assignable_rows`, `the_property_row_checks_what_the_designer_commits`) aşamaya göre yeniden yazıldı.
 
-**00:20 — MVP 1, aşama V2: canvas'ın content box'ı.**
+**00:20 — Playground sürüm 1, aşama V2: canvas'ın content box'ı.**
 - Yeni readout `geometry.space.content(space)`: bir thing'in settled content box'ı, yani bounds'un padding'lerle içeri çekilmiş hali, istenen space'te; border onu değiştirmez, scroller'ınki kaymaz ([schema/01](language/schema/01-geometry-layout.md) G13, L1). Her thing için var.
 - Mount sırasında, ilk layout'undan önce okunan bir thing'in `bounds`'u ve `content`'i artık R7011 değil, schema/00 §10.7'deki sıfır boyutlu rect; `fixed` bir thing için viewport origin'inde. Değer aynı karenin layout pass'lerinde oturuyor.
 - Playground'da `$viewport` (1280×800) ve board'un iki boyut satırı kalktı. Editor canvas'ın content box'ını `@workspace.geometry.space.content(local)` ile okuyup `expand`'e viewport olarak veriyor. `fill` bir root canvas'ı sıradan scroller kuralıyla dolduruyor (1280×800 pencerede 960×720). Pencere değişince root ve çizim aynı karede izliyor.
@@ -95,19 +99,19 @@ MVP'nin inşası sırasında yapılanların kısa kaydı. En yeni kayıt en üst
 
 ## 2026-09-28
 
-**23:36 — MVP 1, aşama 3: page ve thing oluşturmak, yeniden adlandırmak, silmek.**
+**23:36 — Playground sürüm 1, aşama 3: page ve thing oluşturmak, yeniden adlandırmak, silmek.**
 - Pages başlığında + Screen ve + Template var: `create` engine'in adıyla bir page doğuruyor ve açıyor, seçim kalkıyor. Açık page'in satırındaki "×" eski playground'daki gibi bir kez daha soruyor ve page'i tek bir `delete` ile siliyor; sonra açılış page'i açılıyor. Son page silinmiyor. Kurucunun istediği bu özellik bir yeniden yazımda kaybolmuştu.
 - Properties'in başında Name satırı var: `rename`. Page'in root'unu yeniden adlandırmak page'i yeniden adlandırıyor; 08 §8.10 madde 5 bunu yazıyor. Toolbar'daki Delete düzenlenen thing'i siliyor, root'ta kapalı. `types.dsn` kalktı.
 - Spec: 08 §8.2 madde 2 ve 05 §15.9 aynı şeyi söylüyor: açık page silinince açılış page'i açılır ve seçim kalkar. Engine başka bir page'in seçili thing'ini tutuyordu; artık kaldırıyor. Başka bir page'in adına yeniden adlandırmak artık "harf büyüklüğü" hatası değil, "zaten var" diyor.
 - Testler: sekiz yeni playground testi ve iki genişleyen core testi temel commit'te başarısız, dalda geçiyor. Bu container'da seçim değişimi medyanı temelde 5,4, dalda 5,4–5,8 ms; commit temelde 34, dalda 38–41 ms. Engine aynı; fark playground'un büyüyen belgesinden.
 
-**23:20 — MVP 1, aşama V: uydurma ekran boyutu yok (engine kısmı; playground kısmı durdu).**
+**23:20 — Playground sürüm 1, aşama V: uydurma ekran boyutu yok (engine kısmı; playground kısmı durdu).**
 - `expand` bir engine'den çağrılınca `scope.environment`'ın eksik alanları o engine'in environment'ını alıyor (editor'de cihazınki) ve environment değişince çizim yeniden hesaplanıyor; engine yoksa DEFAULT_ENVIRONMENT. İç içe canvas dıştaki çizimin environment'ını alıyor. `expand` artık *env* ([08](language/08-document-editor.md) §9.1 madde 3 ve 7, [05](language/05-expressions-types-functions.md) §14.5, [07](language/07-runtime.md) §17).
-- Canvas'ta global readout'lar sadece `"*"` ile zorlanıyor; schema/00 §10 madde 5 ve 9, 08 §9.1 madde 3 aynı şeyi söylüyor. Aşama 0'ın incelemesindeki atıf ve mvp.md boşlukları kapandı.
+- Canvas'ta global readout'lar sadece `"*"` ile zorlanıyor; schema/00 §10 madde 5 ve 9, 08 §9.1 madde 3 aynı şeyi söylüyor. Aşama 0'ın incelemesindeki atıf ve playground-v1.md boşlukları kapandı.
 - Durdu: playground canvas'ın content box'ını sayı olarak okuyamıyor. `bounds` border box'ı veriyor; padding leaf'leri `length` okunuyor ve length'ten number'a dönüşüm yok; `responsive.container` sadece canvas'ın child'ı olan board üzerinden okunabiliyor, o da `$canvas`'tan doğuyor. Bu yüzden `$viewport` ve board'un iki satırı yerinde; bunun için dile genel bir content-box okuması (`geometry.space.content`) ekleniyor (aşama V2). Satırlar silinince `fill` bir root'un canvas'ın content box'ını zaten doldurduğu denendi (1280×800 pencerede 960×720).
 - Testler: yeni üç test temel commit'te başarısız, dalda geçiyor. Seçim değişimi medyanı bu container'da dalda 5,7–6,6 ms, temelde 5,8–5,9 ms.
 
-**22:50 — MVP 1, aşama 2: checker önbelleği ve commit süresi.**
+**22:50 — Playground sürüm 1, aşama 2: checker önbelleği ve commit süresi.**
 - Her `run-command` belgenin tamamını iki kez kontrol ediyordu, canvas yeni belgeyi bir kez daha. Checker artık son dört belgenin sonucunu thread başına tutuyor; bir commit yeni belgeyi bir kez kontrol ediyor. 08 §8.1 madde 3'ün dosya başına önbelleği sonra gelecek. Anahtar canonical metin ve yazıldığı haliyle belgenin kendisi: yalnız metin, normal formda olmayan belgeyi (D6202) normal formuyla karıştırırdı; yalnız belge, anahtarları başka sırada yazılmış bir record'u. Canvas'ın derleme önbelleği de artık böyle.
 - `run-command`'ın maliyeti önbellekten bağımsız, kontrol edilen canonical metnin byte'ları ([05](language/05-expressions-types-functions.md) §15.9, §14.8).
 - Yeni `playground_commit_times`: açık page'in root'una 20 yeni renk commit ediliyor, kapı medyan ≤ 50 ms. Mac'te commit medyanı yaklaşık 20 ms, seçim değişimi 2,9 ms. Bulut container'ında commit temel commit'te 48–65 ms, dalda 34–47 ms.
@@ -117,26 +121,26 @@ MVP'nin inşası sırasında yapılanların kısa kaydı. En yeni kayıt en üst
 - `--size` verilmezse pencere artık sabit 1280×800 değil, açıldığı ekranın kullanılabilir alanıyla (menü çubuğu ve Dock hariç) açılıyor; önceki bir çalıştırmadan kaydedilmiş pencere boyutu varsa o geliyor. Kurucunun kuralı: çalışan bir tasarım açıldığı ekrana göre davranır, uydurma bir ekran boyutu olmaz.
 - Duman testi sabit koordinatlarla çalıştığı için `--smoke` artık `--size` istiyor; test 1280×800'ü kendisi veriyor.
 
-**22:15 — MVP 1, aşama 7b: `expand` adlı örnekleri çiziyor.**
+**22:15 — Playground sürüm 1, aşama 7b: `expand` adlı örnekleri çiziyor.**
 - `scope.example` root'un bir örneğini adıyla seçiyor; `none` ana örnek, bilinmeyen bir ad R7005. Adlı bir örnek root'un adımına ekleniyor (`#tab[active]`), bu yüzden altındaki her node'un id'si onu taşıyor; `source` taşımıyor ([08](language/08-document-editor.md) §6.2 madde 2, §9.1 madde 1).
 - Örneğin argument'ları `scope.arguments`'ın, `states` ve `forced`'u scope'unkilerin altına giriyor; yollar tam runtime identity'ye çevriliyor. Check hatalı bir `structure.example` satırı bütünüyle yok sayılıyor. `none` olmayan `scope.example` için R7403 kalktı.
 - Editor'de yeni bir instance'ın argument'ları ana örnekten geliyor. Bir thing'in ya da page'in rename'i ve bir thing'in move'u (`-<n>` ekiyle) örnek yollarını yeniden yazıyor; copy key'leri korunuyor. State ve parameter rename'i bu engine'de olmadığı için onların yeniden yazımı da yok.
 - Playground değişmedi; örnekleri 8a'da çizecek. Testler: yeni on test temel commit'te başarısız (biri "pin"), dalda geçiyor. Seçim değişimi medyanı bu container'da temelde 5,2–5,3 ms, dalda 5,2–5,5 ms.
 
-**21:35 — MVP 1, aşama 7a: adlı örnekler (dil, checker, saklanan biçim).**
+**21:35 — Playground sürüm 1, aşama 7a: adlı örnekler (dil, checker, saklanan biçim).**
 - `structure.example` record biçimini koruyor ve adlı örneklerin list biçimini kazandı: her örnek bir `desen::Example` (`name`, `arguments`, `states`, `forced`). İlk örnek ana örnek; spec'te yeni bir instance'ın required argument'ları ondan gelir ([03](language/03-things.md) §6), engine'de 7b'de. `arguments`, `states` ve `forced` `none` olabilir. Mevcut dosyaların hiçbiri değişmedi; schema'daki satır type'ı değiştiği için schema digest'i değişti.
 - Checker list biçimini bir scope gibi kontrol ediyor: argument'lar parameter'lara, `states` page dosyasındaki `state.local` entry'lerine, `forced` readout'ların type'larına göre. Yeni kodlar: D3805 (aynı adlı iki örnek) ve D3806 uyarısı (page'in uygulayamadığı bir key); D3804 her örnek için ayrı; `none` bir değer sayılmıyor.
 - Yeni document function `examples(document, root)` örneklerin adlarını yazıldığı sırayla veriyor; record, örneksiz root ve check hatalı satır için `[none]` ([05](language/05-expressions-types-functions.md) §15.9). Örneklerin çizimi, identity adımı (`#tool-button[active]`) ve canvas'taki yerleşimi 08 §6.2, §9.1 ve §9.5'e yazıldı; `expand` onları 7b'de çizecek. O zamana kadar `none` olmayan bir `scope.example` R7403.
 - 08 §9.1'deki örnek scope'u yeni bir madde değil, madde 1'in paragrafı: böylece §9.1 madde 2–7'ye verilen onlarca referans aynı kaldı.
 
-**21:20 — MVP 1, aşama 1: E1'in komut yüzeyi düzeltildi.**
+**21:20 — Playground sürüm 1, aşama 1: E1'in komut yüzeyi düzeltildi.**
 - `run-command` artık açık page'in dosyasını alıyor (`page`) ve komuttan sonra açık olan page'i döndürüyor. `create` ve `rename` adsız verilirse engine'in adını alıyor ([05](language/05-expressions-types-functions.md) §15.9, [08](language/08-document-editor.md) §8.7 madde 2). Yeni `escape-identity` bir identity parçasını 08 §6.1 madde 3'ün kaçışıyla yazıyor.
 - `desen::Command` 08 §8.3'te "Komut değeri" olarak yazıldı; 08 §8.1 madde 5 yenilendi.
 - Add tek komut ve satır yazmıyor: tıklanan thing'in içine ya da page'in root'una bir thing ekliyor; konum satırları kalktı. Add seçiliyken Layers'ta bir satıra basmak o thing'in içine ekliyor; canvas'ta çizilmeyen thing'lere de böyle ulaşılıyor.
 - `$page` açık page'in dosyasını tutuyor ve her komut onu alıp güncelliyor. Properties satırları canonical key metnini (`$key`) alıyor ve hedefi `escape-identity` ile yazıyor.
 - Testler: yeni beş test temel commit'te başarısız, dalda geçiyor. Seçim değişimi medyanı Mac'te yaklaşık 2,9 ms.
 
-**20:20 — MVP 1, aşama 0: canvas paket dosyalarını okumuyor.**
+**20:20 — Playground sürüm 1, aşama 0: canvas paket dosyalarını okumuyor.**
 - Canvas'ta forced olmayan `data.package.files` artık boş (`{}`); çizilen bir tasarım, çalışan editor'ün dosyalarını okuyup kendini açamıyor. `data.schema.*` canvas'ı çizen engine'in schema'sı ([08](language/08-document-editor.md) §9.1 madde 3, [schema/00](language/schema/00-model.md) §10 madde 5).
 - Testler: 1342 test geçti; seçim değişimi medyanı yaklaşık 2,9 ms.
 
@@ -193,8 +197,8 @@ Kapı yeşil. Hataların dersi [lessons.md](lessons.md)'de.
 
 **22:39 — Gecenin dört dalı birleşti.**
 - **21:21, macOS shell (2. parti).** Klavye, IME, pano, imleç, menüler, platform ayarları ve değişikliklerinin izlenmesi eklendi. Bir karenin ekrana aktarılması release'te 2560×1600 px'te 16–28 ms'den yaklaşık 1 ms'ye indi; kayıtlar artık ana thread'i bekletmiyor.
-- **21:32, MVP 2 A2 ve A3.** Core'da saf bir binding adapter var: `bindings.json`'ı okuyor, D4501–D4513'ü dosyadaki yerleriyle bildiriyor, request kuruyor, cevabı tipli JSON'la çözüyor ve hataları eşliyor. Checker D4001–D4010'u bildiriyor; cevap anahtarı hâlâ tam üç R7403 veriyor.
-- **21:58, MVP 2 B1a.** Core'un `editor` modülü yapısal komutları ve seçenek setlerini taşıyor. Tasks ekranının yapısı seçerek kuruluyor (50 satır; 21 satır B1b'ye kaldı) ve 2.000 seçimlik rastgele yürüyüş hiç hata eklemiyor.
+- **21:32, Playground sürüm 2 A2 ve A3.** Core'da saf bir binding adapter var: `bindings.json`'ı okuyor, D4501–D4513'ü dosyadaki yerleriyle bildiriyor, request kuruyor, cevabı tipli JSON'la çözüyor ve hataları eşliyor. Checker D4001–D4010'u bildiriyor; cevap anahtarı hâlâ tam üç R7403 veriyor.
+- **21:58, Playground sürüm 2 B1a.** Core'un `editor` modülü yapısal komutları ve seçenek setlerini taşıyor. Tasks ekranının yapısı seçerek kuruluyor (50 satır; 21 satır B1b'ye kaldı) ve 2.000 seçimlik rastgele yürüyüş hiç hata eklemiyor.
 - **22:39, scroll'un eksikleri kapandı.** Gösterme, focus'u uygulayan layout'ta anchoring'den sonra hesaplanıyor; focus'un gittiği ayıklanmış bir öğe önce yerleşiyor (S7 madde 7, S13 madde 3, 06 §7.8). Tasarımın yazdığı zoom da görünümün merkezini koruyor; aynı anda yazılan offset olduğu gibi uygulanıyor (S6).
 
 **23:32 — Runtime eksikleri kapandı; yoldaki işler bitti.**
@@ -202,7 +206,7 @@ Kapı yeşil. Hataların dersi [lessons.md](lessons.md)'de.
 - Controlled'dan uncontrolled'a geçen bir bind leaf son değerini tutuyor (schema/00 §9.3 madde 5). Geri alınan bir handler bu değeri kirletemiyor (07 §4.3). Bıraktığı transaction'daki built-in yazma kalıcı (07 §4.1 madde 4).
 - Tek yönlü `edge` leaf'lerde (focus, `input.selection`) kullanıcının yaptığı değişiklik artık etkili (schema/00 §9.2 madde 3).
 - Her biri bağımsız incelemeden, mutasyon testlerinden ve deneme kapısından geçti; playground çıktıları birebir aynı.
-- Kalan küçük durumlar "Bilinen eksikler"de. Kurucunun isteğiyle burada durdum; MVP 2'nin A4 aşaması ve performans yol haritasının 2–6. adımları, kurucu "devam" deyince başlayacak.
+- Kalan küçük durumlar "Bilinen eksikler"de. Kurucunun isteğiyle burada durdum; Playground sürüm 2'nin A4 aşaması ve performans yol haritasının 2–6. adımları, kurucu "devam" deyince başlayacak.
 
 **20:23 — Metin girişinin üç eksiği kapandı.**
 - Her task'ın sonunda odaktaki input, task'ın değere ve satırlara yazdıklarıyla eşitleniyor; environment task'ı da dahil.
@@ -211,14 +215,14 @@ Kapı yeşil. Hataların dersi [lessons.md](lessons.md)'de.
 - Playground çıktıları değişmedi, deneme kapısı yeşil.
 - Kalan iki sınır durumu "Bilinen eksikler"de.
 
-**17:36 — MVP 2 A1, web HTTP taşıması birleşti.**
+**17:36 — Playground sürüm 2 A1, web HTTP taşıması birleşti.**
 - `http` request'i sınıra ve web wire'ına eklendi (etiket 15; eski fixture'lar baytı baytına aynı).
 - Web shell request'i fetch ile gönderiyor: head gelene kadar timeout, `http-cancel`, `credentials: omit`, önbellek yok, sıralı response parçaları, multipart ve WebSocket. Sadece https ve loopback http gidiyor.
 - `?bindings=` load mesajıyla iletiliyor; verilmezse yükleme yolu aynı.
 - Playground'un çıktıları değişmedi (deneme kapısı yeşil). Canlı denemede GET 200, POST 201, 409, timeout ve iptal doğru.
 - İnceleme testleri 19 kasıtlı bozmayla sınadı; 16'sını yakaladılar. Core yanıtları A4'e kadar okumuyor; macOS'un HTTP gönderimi A4'ten önce ayrı bir adım.
 
-**16:13 — macOS shell'in temeli ve MVP 2'nin S0 aşaması birleşti.** 1.091 test geçiyor, `scripts/check.sh` ve deneme kapısı yeşil.
+**16:13 — macOS shell'in temeli ve Playground sürüm 2'nin S0 aşaması birleşti.** 1.091 test geçiyor, `scripts/check.sh` ve deneme kapısı yeşil.
 - **macOS shell (1. parti).**
   - AppKit'e hiçbir kütüphane olmadan, doğrudan Objective-C runtime'ı üzerinden bağlanıyor. Bağımsız bir inceleme bütün `unsafe` blokları doğru buldu: çağrı imzaları, bellek, ana thread ve ömürler.
   - Pencere, Retina, ekranın yenilenme hızında tick, mouse, trackpad (kaydırma fazları ve momentum) ve pinch zoom çalışıyor. Tasarım diskte saklanıyor.
@@ -227,7 +231,7 @@ Kapı yeşil. Hataların dersi [lessons.md](lessons.md)'de.
   - İki shell'in ortak parçası `desen-shell` crate'ine ayrıldı.
   - Core'a trackpad pinch zoom'u eklendi. Enter native shell'de activation tuşu değil, Space öyle (06 §6.7).
   - Ölçüm: tam pencere bir kare release'te yaklaşık 21 ms. Bunun 7 ms'si yeni görüntünün ekrana aktarılması; ikinci partide yeniden kullanılan bir buffer'la düşecek.
-- **MVP 2, S0.**
+- **Playground sürüm 2, S0.**
   - Tasks'ın cevap anahtarı, iki `bindings.json`, yerel API, `scripts/trial.sh` ve deneme kapısı kuruldu. `desen check` cevap anahtarında tam olarak üç R7403 veriyor.
   - Deneme kapısını iki ajan bilerek bozmaya çalıştı: playground dosyası, kareler, kayıt baytları, kayıt anahtarı, schema satırları, devre dışı testler ve package kimliği. Kapı her birini yakaladı.
   - Son denemede, kapının kendi kopyasını "hep ok de" diye değiştiren bir commit kapıyı atlatabildi. Bu yüzden kapı artık main'in checkout'undan çalışıyor ve dalı yargılıyor.
@@ -251,7 +255,7 @@ Kapı yeşil. Hataların dersi [lessons.md](lessons.md)'de.
 - **Doğrulama:** Her dalda çıktıların birebir aynı kaldığı, kare, piksel ve semantics özetleriyle doğrulandı.
 - **Kalan:** 10.000 öğede kaydırma hâlâ O(N). Engine her karede bütün thing'leri yokluyor. Bunu yol haritasının 4–6. adımları çözer.
 
-**13:40 — MVP 2 onaylandı, S0 başladı** ([mvp-2.md](mvp-2.md)). Kurucu küçük uygulama denemesini onayladı. Uygulama içi tarayıcıdaki playground kaydı `.work/backup/`'a yedeklendi. S0; iskeleti, yerel API'yi, deneme scriptini ve playground'u koruyan kapıları kuruyor. Ardından ikinci bir ajan, playground'u bilerek bozarak kapıların bunu yakaladığını kanıtlayacak. A1, macOS shell'in temeli birleşince; A4, performans dalgasının son ajanı birleşince başlayacak.
+**13:40 — Playground sürüm 2 onaylandı, S0 başladı** ([playground-v2.md](playground-v2.md)). Kurucu küçük uygulama denemesini onayladı. Uygulama içi tarayıcıdaki playground kaydı `.work/backup/`'a yedeklendi. S0; iskeleti, yerel API'yi, deneme scriptini ve playground'u koruyan kapıları kuruyor. Ardından ikinci bir ajan, playground'u bilerek bozarak kapıların bunu yakaladığını kanıtlayacak. A1, macOS shell'in temeli birleşince; A4, performans dalgasının son ajanı birleşince başlayacak.
 
 **13:27 — macOS shell başladı.** Kurucu onayladı. İkinci bir shell, core'un web'e özgü varsayım taşımadığını sürekli kanıtlayacak. AppKit'e hiçbir kütüphane olmadan, doğrudan Objective-C runtime'ı üzerinden bağlanılıyor (decisions.md #6). İlk parti temeli kuruyor: pencere, piksellerin ekrana basılması, ekranın yenilenme hızında tick, package yükleme ve launch, mouse ve trackpad (web'in veremediği kaydırma fazları ve momentum dahil), boyut ve Retina ölçeği, diskte kalıcılık. İkinci parti klavyeyi, IME ile metin girişini, panoyu, imleci, menüleri ve platform ayarlarını ekleyecek.
 
@@ -291,10 +295,10 @@ Spec'e dört karar eklendi (Açık kararlar'da): THING_DEPTH ve R7214, R7403, ov
 
 **07:00 — 3. dalga başladı.** Yedi ajan ayrı worktree'lerde çalışıyor:
 - İncelemenin kalan 26 küçük bulgusu: runtime, load, eval ve types, check, syntax, renderer ve CLI.
-- MVP kapsamında olup eksik kalan iki engine parçası: semantics diff ve scroll anchoring (S13).
+- Playground'un ilk sürümü kapsamında olup eksik kalan iki engine parçası: semantics diff ve scroll anchoring (S13).
 - Engine'in gerçeklemediği bir yapıyı kullanan package artık runtime'da R7005'le değil, load'da R7401'le reddedilecek. R7005'in anlamı "domain dışı argüman"dır.
 
-**06:50 — mvp.md'nin kuralları tarayıcıda tek tek denendi.** Hepsi yazıldığı gibi çalışıyor:
+**06:50 — playground-v1.md'nin kuralları tarayıcıda tek tek denendi.** Hepsi yazıldığı gibi çalışıyor:
 - **Açılış temizliği:** Yeni doğmuş thing seçiliyken sayfa kapanınca bir sonraki açılışta o boş thing yok oluyor.
 - **Pages:** "+ Page" boş bir Page 2 doğurup açıyor. Page 1'e dönülünce boş Page 2 yok oluyor.
 - **Hatalı değer:** `existence.opacity: abc` input'un altında "Expected `number?`, found the symbol `abc`." hatasını ve kırmızı kenarlığı gösteriyor, değer atanmıyor. `0.5` yazılınca kare yarı saydam oluyor.
@@ -306,7 +310,7 @@ Spec'e dört karar eklendi (Açık kararlar'da): THING_DEPTH ve R7214, R7403, ov
 - **Canvas:** Wheel dikey, shift+wheel yatay kaydırıyor. ctrl+wheel imlecin altındaki noktayı sabit tutarak zoom yapıyor.
 - **Kalıcılık:** Sayfa yenilenince thing'ler geri geliyor.
 
-Bir kusur bulunup düzeltildi. Zoom'lu ya da kaydırılmış canvas'ta doğum noktası `182.2903527312764` gibi ham değerlerle yazılıyordu; artık tam piksele yuvarlanıyor (mvp.md'ye eklendi).
+Bir kusur bulunup düzeltildi. Zoom'lu ya da kaydırılmış canvas'ta doğum noktası `182.2903527312764` gibi ham değerlerle yazılıyordu; artık tam piksele yuvarlanıyor (playground-v1.md'ye eklendi).
 
 **06:00 — Playground tarayıcıda çalışıyor.** `scripts/playground.sh` ile açılıyor. Tarayıcıda denenip doğrulananlar:
 - **Açılış:** Pages ve Layers panelleri, canvas ve Add/Select toolbar'ı çiziliyor. Metinler Google Sans ile, input değerleri mono fontla çiziliyor.
@@ -394,15 +398,15 @@ Bu dalganın ortak arayüzleri önce yazıldı:
 
 **02:35 — M0 tamam.** Cargo workspace (Rust 1.90.0, 2024 edition), crate iskeleti, `desen-frame` sınır tipleri (09 §3–§6), spec'ten üretilen `data.schema` sırası ve diagnostic registry'si (10 §6). `scripts/check.sh` yerel kapıdır: generator kontrolleri, fmt, clippy, testler ve wasm build'i.
 
-**02:20 — Doküman düzeltmeleri başladı.** Sample ve playground incelemesinin bulduğu çelişkiler üç kümede düzeltiliyor (editor komutları, dil anlamı, MVP ve engine sınırı), ardından bütün dokümanlarda çelişki taraması yapılıyor.
+**02:20 — Doküman düzeltmeleri başladı.** Sample ve playground incelemesinin bulduğu çelişkiler üç kümede düzeltiliyor (editor komutları, dil anlamı, Playground ve engine sınırı), ardından bütün dokümanlarda çelişki taraması yapılıyor.
 
 ## Sıradaki işler
 
 Bir sonraki oturumda ilk bakılacaklar. Yapılanlar buradan silinir.
 - **React karşılaştırması.** Aynı playground React'le yazılır ve aynı ölçümlerle karşılaştırılır ([founder-questions.md](founder-questions.md), 2026-09-28).
 - **iOS planı.** Önce core'a dokunmatik girdi, sonra iOS shell'i. Rust'ın iOS target'larını indirmek onay ister.
-- **MVP 1'in kapanışı:** canlı ajan koşusu, kurucunun kısa koşusu ve görsel kontrolü ([mvp1-human-run.md](mvp1-human-run.md)).
-- **"Devam" denince, MVP 1 kapandıktan sonra:** MVP 2'de A4 ve sonrası ([mvp-2.md](mvp-2.md)), performans yol haritasının 0. ve 2–6. adımları ([performance.md](performance.md)).
+- **Playground sürüm 1'in kapanışı:** canlı ajan koşusu, kurucunun kısa koşusu ve görsel kontrolü ([playground-v1-human-run.md](playground-v1-human-run.md)).
+- **"Devam" denince, Playground sürüm 1 kapandıktan sonra:** Playground sürüm 2'de A4 ve sonrası ([playground-v2.md](playground-v2.md)), performans yol haritasının 0. ve 2–6. adımları ([performance.md](performance.md)).
 - **İndirme onayları:** font'lar ve Unicode `LineBreak.txt` (aşağıda, Açık kararlar).
 
 ## Bilinen eksikler
@@ -417,10 +421,10 @@ Spec'e göre engine'in henüz yapmadığı ya da geç yaptığı şeyler. Her bi
 ## Açık kararlar (sabah onayın gereken)
 
 - **THING_DEPTH (07 §8.7).** Layout 256'dan derin thing'leri spec'te karşılığı olmadan sessizce atlıyordu. Yerine bir sınır kondu: 256'dan derine düşecek bir thing mount edilmez ve R7214 verilir. RECURSION_DEPTH ve EMBED_DEPTH ile aynı kalıptır.
-- **R7403 (09 §7.3).** Language 1'in bir kısmını gerçekleyen bir engine build'i, gerçeklemediği bir yapıyı kullanan package'ı load'da reddeder ve her kullanımı konumuyla bildirir; `desen check` de aynı kullanımları gösterir. Liste mvp-subset.md'dedir. Bu yüzden `docs/samples` örnekleri ilk engine'de açılmaz.
+- **R7403 (09 §7.3).** Language 1'in bir kısmını gerçekleyen bir engine build'i, gerçeklemediği bir yapıyı kullanan package'ı load'da reddeder ve her kullanımı konumuyla bildirir; `desen check` de aynı kullanımları gösterir. Liste engine-scope.md'dedir. Bu yüzden `docs/samples` örnekleri ilk engine'de açılmaz.
 - **Overload seçimi (05 §14.2).** Seçim statiktir ve runtime checker'ın seçtiği overload'u çalıştırır. Bir overload argument'larını kendi çağrısıymış gibi kontrol eder. `inside`'ın Rect formu artık önce gelir; önceki sırada hiç seçilemiyordu, çünkü her Rect aynı zamanda bir Point'tir.
 - **Spec netleştirmeleri.** Engine yazılırken spec'in sustuğu yerler, uygulamanın okumasıyla dolduruldu: R7206'nın neyi geri aldığı (built-in yazımları dahil), listener'ların ne zaman bağlanıp ayrıldığı, cell sayımı, semantics diff'inin uygulanma sırası ve sadece focus değişince de gittiği, adlandırılmış type'lı union'lar, `0% + 5`. A1 ile A4 çelişiyordu: artık presentational bir node descendant'larının metniyle sadece role'ü içerikle adlandırılıyorsa adlanır (ARIA'daki gibi).
-- **Semantics'te iki boşluk (MVP dışı, sonra karar).** Bir node'un hangi assist action'larını listelediği ve custom action'ların etiketiyle nasıl taşınacağı tanımsız. `level`, `position`, `set-size`, `orientation`, `shortcut`, `language` ve `value.*` satırlarının SemanticsNode'da nerede taşınacağı da tanımsız. Önerim: action'lar capability'ye göre listelensin ve custom'lar için `{ name, label }` alanı eklensin; satırlar `states` içinde, satır adıyla taşınsın.
+- **Semantics'te iki boşluk (ilk sürümün dışında, sonra karar).** Bir node'un hangi assist action'larını listelediği ve custom action'ların etiketiyle nasıl taşınacağı tanımsız. `level`, `position`, `set-size`, `orientation`, `shortcut`, `language` ve `value.*` satırlarının SemanticsNode'da nerede taşınacağı da tanımsız. Önerim: action'lar capability'ye göre listelensin ve custom'lar için `{ name, label }` alanı eklensin; satırlar `states` içinde, satır adıyla taşınsın.
 - **`any ?? []` tuzağı (05 §12 madde 3).** `a ?? b`'de `a` `any` ise `a`'nın değeri `b`'nin tipine cast edilir. Beklenen tip yoksa `[]`'in tipi `list<never>`'dır, bu yüzden `let $x = $any ?? []` dolu her list'te R7006 verir. Spec şimdi bunu açıkça yazıyor. Önerim: bu konumda `never` elemanlı bir literal'in hedefi `list<any>` ve `map<any>` olsun.
 - **Referans biçimi.** `§` sadece başlık numarasıdır; bir madde `§8.7 madde 3`, İngilizce metinde `§8.7 item 3` diye anılır (language/README.md). Mevcut 33 referans bu biçime getirildi.
 
@@ -428,7 +432,7 @@ Spec'e göre engine'in henüz yapmadığı ya da geç yaptığı şeyler. Her bi
   - Tarayıcının menüsünü odaktaki metin alanında kendiliğinden açmasına izin vermek. Bu durumda tasarımın `prevent`'i web'de menüyü iptal edemez.
   - Kısıtı decisions.md #15'e not olarak eklemek.
 - **Shadow token'ı.** tokens.md artık shadow token'ını `list<Shadow>` type'lı bir leaf token'ı olarak tanımlıyor. `appearance.effect.shadow` birden çok gölge taşıyan bir leaf olduğu için bu seçildi. Tek bir `Shadow` token'ı da listenin elemanı olabiliyor. U7.2 "composite token bir group'a verilir" diyordu; shadow bu açıdan istisna oldu. Onayın gerekiyor.
-- **mvp.md örneği.** Properties panel örneğindeki `manipulation.draggable [true]` satırı `[move]` oldu. Bu satırın type'ı `move | copy | link` olduğu için `true` geçersizdi.
+- **playground-v1.md örneği.** Properties panel örneğindeki `manipulation.draggable [true]` satırı `[move]` oldu. Bu satırın type'ı `move | copy | link` olduğu için `true` geçersizdi.
 - **language.md'de iki netleştirme.** Anlam değişmedi, onaylanmış metin daha kesin hale geldi:
   - Satır kırma eşikleri açıkça yazıldı: 4'ten fazla eleman ya da 2 seviyeden derin iç içelik. U10'daki kuralın aynısı.
   - `none` bir satırı atanmamış bıraktığında önce daha zayıf kaynağın (template satırı ya da spread), o da yoksa schema default'unun geçerli olduğu yazıldı. 03 §11 ile uyum için.

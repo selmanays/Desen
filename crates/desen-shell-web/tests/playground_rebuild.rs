@@ -428,14 +428,14 @@ fn short() -> &'static short_run::ShortRun {
     SHORT.get_or_init(|| short_run::cut(steps(), answer_key()))
 }
 
-const HUMAN_RUN: &str = "docs/mvp1-human-run.md";
+const HUMAN_RUN: &str = "docs/playground-v1-human-run.md";
 const OPEN: &str = "<!-- short-run: generated, do not edit -->\n";
 const CLOSE: &str = "<!-- /short-run -->\n";
 
 /// The short run is cut from S and does what the checklist says, from the
 /// editor at launch: every step is done; `tool-button.dsn` is K's, notes
 /// aside; each thing of the toolbar has K's lines but the ones left out;
-/// and the checklist in docs/mvp1-human-run.md is this run's. Set
+/// and the checklist in docs/playground-v1-human-run.md is this run's. Set
 /// `DESEN_WRITE_HUMAN_RUN=1` to write the checklist there.
 #[test]
 fn the_human_short_run_is_cut_from_the_script() {

@@ -2,7 +2,7 @@
 
 Son güncelleme: 2026-09-26 · Durum: çekirdek kurallar onaylandı
 
-Design package'ın içeriği Desen diliyle yazılır. Bu doküman dilin onaylanmış çekirdek kurallarını anlatır; detaylı spec bu çekirdeğe göre yazılır ve onunla çelişemez. Tasarımcı bu dili görmez, editor'de görsel olarak çalışır; ilk MVP'de değerlerin Desen yazımıyla girilmesi geçicidir ([mvp.md](mvp.md)). Editor'ün diske yazdığı ve PR'larda görünen şey bu dosyadır.
+Design package'ın içeriği Desen diliyle yazılır. Bu doküman dilin onaylanmış çekirdek kurallarını anlatır; detaylı spec bu çekirdeğe göre yazılır ve onunla çelişemez. Tasarımcı bu dili görmez, editor'de görsel olarak çalışır; ilk Playground’da değerlerin Desen yazımıyla girilmesi geçicidir ([playground-v1.md](playground-v1.md)). Editor'ün diske yazdığı ve PR'larda görünen şey bu dosyadır.
 
 ## Temel ilkeler
 

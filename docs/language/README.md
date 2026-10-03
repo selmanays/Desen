@@ -2,7 +2,7 @@
 
 Son güncelleme: 2026-09-27 · Durum: detaylı spec
 
-Bu klasör Desen dilinin ilk major'ünü, yani language 1'i (`desen 1`) ayrıntılı olarak tanımlar: bir `.dsn` metninin nasıl okunduğunu, bir package'ın nasıl kontrol edildiğini, bir tasarımın engine'de nasıl çalıştığını, editor'ün belgeyi nasıl değiştirdiğini ve engine'in dış dünyayla sınırını. Dilin onaylanmış çekirdeği [language.md](../language.md)'dir ve temel kuralları özetler. Bu spec o çekirdeği ayrıntılandırır ve onunla çelişemez; bir çelişki bu spec'in hatasıdır ve çekirdeğe göre düzeltilir. Ürün kararları [decisions.md](../decisions.md)'de, capability'ler [thing-ontology.md](../thing-ontology.md)'de, agent modeli [agent.md](../agent.md)'de, token mimarisi [tokens.md](../tokens.md)'de, ilk MVP [mvp.md](../mvp.md)'dedir; spec bunlara da uyar. Tasarımcı bu dili görmez; dili core okur, editor yazar.
+Bu klasör Desen dilinin ilk major'ünü, yani language 1'i (`desen 1`) ayrıntılı olarak tanımlar: bir `.dsn` metninin nasıl okunduğunu, bir package'ın nasıl kontrol edildiğini, bir tasarımın engine'de nasıl çalıştığını, editor'ün belgeyi nasıl değiştirdiğini ve engine'in dış dünyayla sınırını. Dilin onaylanmış çekirdeği [language.md](../language.md)'dir ve temel kuralları özetler. Bu spec o çekirdeği ayrıntılandırır ve onunla çelişemez; bir çelişki bu spec'in hatasıdır ve çekirdeğe göre düzeltilir. Ürün kararları [decisions.md](../decisions.md)'de, capability'ler [thing-ontology.md](../thing-ontology.md)'de, agent modeli [agent.md](../agent.md)'de, token mimarisi [tokens.md](../tokens.md)'de, ilk Playground sürümü [playground-v1.md](../playground-v1.md)'dedir; spec bunlara da uyar. Tasarımcı bu dili görmez; dili core okur, editor yazar.
 
 ## Chapter'lar
 
@@ -39,7 +39,7 @@ Bu klasör Desen dilinin ilk major'ünü, yani language 1'i (`desen 1`) ayrınt�
    - `> Açık soru:` kullanıcının bilerek açık bıraktığı bir soruyu işaretler. Spec onu karara bağlamaz; yanındaki değerler, örneğin options'taki `steps …` listeleri, geçici yer tutuculardır ve normatif değildir.
    - `> Geçici:` Desen Editor tasarlanana kadar geçici olan bir editor UX kuralını işaretler ([08](08-document-editor.md) §8.1 madde 6).
 6. **Version.** Language 1'in her şeyi `since: "1.0"`'dır. Bir major içinde dil sadece büyür ([01](01-syntax.md) §9, [09](09-engine-publish-security.md) §8).
-7. **Playground.** MVP playground'a ait kurallar (açılış, komutlar, Properties satırları) dil kuralı değildir; [mvp.md](../mvp.md)'dedir.
+7. **Playground.** Playground'a ait kurallar (açılış, komutlar, Properties satırları) dil kuralı değildir; [playground-v1.md](../playground-v1.md)'dedir.
 
 ## Sözlük
 

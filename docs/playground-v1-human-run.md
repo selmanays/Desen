@@ -1,8 +1,8 @@
-# MVP 1: insan koşusu ve görsel kontrol
+# Playground sürüm 1: insan koşusu ve görsel kontrol
 
 Son güncelleme: 2026-09-29
 
-Kurucunun MVP 1'i elle denemesi için iki liste: kısa koşu ve görsel kontrol ([mvp.md](mvp.md), Başarı ölçütü).
+Kurucunun Playground sürüm 1'i elle denemesi için iki liste: kısa koşu ve görsel kontrol ([playground-v1.md](playground-v1.md), Başarı ölçütü).
 
 ## Başlarken
 
