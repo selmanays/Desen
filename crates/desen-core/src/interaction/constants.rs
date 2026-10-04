@@ -19,6 +19,10 @@ pub const WHEEL_SEQUENCE_GAP_MS: f64 = 150.0;
 pub const WHEEL_ZOOM_DIVISOR: f64 = 100.0;
 /// SCROLL_KEY_STEP: px per arrow key.
 pub const SCROLL_KEY_STEP_PX: f64 = 40.0;
+/// MOVE_KEY_STEP: the offset reported by an arrow key.
+pub const MOVE_KEY_STEP_PX: f64 = 1.0;
+/// MOVE_KEY_STEP_SHIFT: the offset reported by shift+arrow.
+pub const MOVE_KEY_STEP_SHIFT_PX: f64 = 10.0;
 /// SCROLL_PAGE: the fraction of the viewport length a page key scrolls.
 pub const SCROLL_PAGE_FRACTION: f64 = 0.9;
 /// SCROLLBAR: inset from the scroller's edges.

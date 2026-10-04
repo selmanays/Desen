@@ -225,6 +225,10 @@ pub trait Program: Scene {
 pub struct Inert<S>(pub S);
 
 impl<S: Scene> Scene for Inert<S> {
+    fn thing_id(&self, thing: crate::value::ThingRef) -> Option<ThingId> {
+        self.0.thing_id(thing)
+    }
+
     fn things(&mut self, out: &mut Vec<SceneThing>) {
         self.0.things(out);
     }

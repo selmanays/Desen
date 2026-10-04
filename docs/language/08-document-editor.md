@@ -1064,17 +1064,18 @@ thing node-view
 
 1. **İsabet.** Pointer girdisi canvas yüzeyine gelir; çizilen node'lar passthrough'tur (§9.3). Editor isabet eden node H'yi kendisi bulur. Dilde nokta isabeti readout'u yoktur; geometry readout'ları paint sırasını ve boyanmış geometriyi değil, settled kutuyu bildirir ([schema/00](schema/00-model.md) §10 madde 6). Bu yüzden H, Desen App'inda da, yaklaşıktır: editor mount edilmiş ve effectively görünür node'ları belge ağacının ters pre-order'ında gezer ve `geometry.space.bounds(viewport)`'u noktayı içeren ilk node'u alır. Tasarımın kendi `interaction.pointer.passthrough`'u true olan node'lar isabet almaz; çalışan uygulamada da girdiyi altlarına geçirirler. `geometry.position.z`, clip eden ancestor'lar, rotate ve skew (sadece bounding box) ve yuvarlatılmış köşeler hesaba girmez ([engine-scope.md](../engine-scope.md)).
 2. **Seviye ve kapsam.** Bir runtime identity'nin seviyesi içindeki `/.` sayısıdır; kapsamı, son `/.` adımından önceki kısmıdır. Seviye 0'daki node'lar page dosyasında yazılmış thing'lerdir ve kapsamları yoktur. Ancestor'lar runtime ağacındaki ancestor'lardır.
-3. **Seçim.** S seçili node olsun; S yoksa ya da bir belge thing'iyse (§8.2 madde 3) L = 0, aksi halde L S'nin seviyesidir.
+3. **Seçim.** Primary basıldığı anda isabet eden Thing seçilir; önceden seçmek gerekmez. S basılmadan önce seçili node olsun; S yoksa ya da bir belge thing'iyse (§8.2 madde 3) L = 0, aksi halde L S'nin seviyesidir.
    1. D, H'nin seviyesi L olan ve kapsamı S'ninkiyle aynı olan en derin ancestor-or-self'idir. Böyle bir node yoksa L = 0 olur ve D, H'nin seviyesi 0 olan en derin ancestor-or-self'idir.
-   2. D S'nin kendisiyse ve S bir instance root'uysa tıklama instance'ın içine girer: H'nin, id'si S'nin id'si ve `/.` ile başlayan ve seviyesi L + 1 olan en derin ancestor-or-self'i seçilir. Böyle bir node yoksa S seçili kalır.
+   2. Basışta D seçilir. D S'nin kendisiyse ve S bir instance root'uysa, sürükleme başlamadan tamamlanan tıklama instance'ın içine girer: H'nin, id'si S'nin id'si ve `/.` ile başlayan ve seviyesi L + 1 olan en derin ancestor-or-self'i seçilir. Böyle bir node yoksa S seçili kalır. Sürükleme instance'ın içine girmez.
    3. Aksi halde D seçilir.
 
    Bu yüzden seçim yokken bir instance'ın içine tıklamak instance root'unu seçer; seçili instance'a tekrar tıklamak onun içine girer; fill thing'ler page dosyasında yazıldıkları için doğrudan seçilir; girilen kapsamın dışına tıklamak seviye 0'a döner.
 4. Layers panel page dosyasının belge ağacını gösterir. Canvas node'u olmayan bir thing oradan belge thing'i olarak seçilir (§8.2 madde 3).
+5. **Taşıma.** App'in kendi canvas yüzeyi `manipulation.movable` olaylarını kullanır ([schema/03](schema/03-interaction-input.md) M1). Seçim sürükleme boyunca ve bırakıldığında kalır. Page kökü genel `place` komutuyla, iç Thing kendi konum satırlarıyla taşınır; tasarımın kendi handler'ları çalıştırılmaz. App genel belge komutlarıyla geçici sonucu çizer, bırakınca belgeye geçirir; iptalde başlangıç belgesi kalır. Template kökü yalnız çalışma alanının App state'indeki sunum konumunu değiştirir. Boş tuval sürüklemesi bir Thing oluşturmaz veya taşımaz.
 
 ### 9.5 Örneklerin çizimi
 
-Template çalışma alanı yalnız kendi bağımsız tanımını ve örneklerini gösterir. İlk örnek editörün seçtiği sunum konumundadır; diğerleri aynı örnek aralığıyla yan yana çizilir. Bu sunum template belgesine geometry veya placement eklemez.
+Template çalışma alanı yalnız kendi bağımsız tanımını ve örneklerini gösterir. İlk örnek editörün seçtiği sunum konumundadır; tasarımcı kökü sürükleyerek bu konumu değiştirebilir. Diğerleri aynı örnek aralığıyla yan yana çizilir. Sunum konumu App state'inde tutulur; template belgesine geometry veya placement eklemez.
 
 > Geçici: Örneklerin canvas'taki yerleşimi ve adlarının gösterilmesi Desen App arayüzü olgunlaşana kadar geçicidir (§8.1 madde 6). Her örneğin ayrı çizilmesi, identity'si ve scope'u (§6.2, §9.1) normatiftir.
 

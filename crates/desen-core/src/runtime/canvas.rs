@@ -42,6 +42,13 @@ struct Compiled {
     diagnostics: Rc<[Diagnostic]>,
 }
 
+struct Cached {
+    input: Value,
+    key: Digest,
+    document: Package,
+    compiled: Rc<Compiled>,
+}
+
 /// EMBED_DEPTH (07 §16, 08 §9.1 item 7): how many canvases may nest. An
 /// `expand` evaluated on a canvas opens one canvas more, as a sub-engine
 /// nests; past this the nested `expand` fails with R7213 and its canvas
@@ -49,7 +56,7 @@ struct Compiled {
 pub(crate) const EMBED_DEPTH: usize = 4;
 
 thread_local! {
-    static CACHE: RefCell<Vec<(Digest, Package, Rc<Compiled>)>> = const { RefCell::new(Vec::new()) };
+    static CACHE: RefCell<Vec<Cached>> = const { RefCell::new(Vec::new()) };
     /// How many `expand` calls are running on this thread, the outermost first.
     static DEPTH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
@@ -280,6 +287,22 @@ fn read_scope(scope: &Value) -> EvalResult<Value> {
 /// The compiled document, from the cache when the same document was
 /// compiled before; the bytes of its canonical files when it was not.
 fn compile(document: &Value) -> EvalResult<(Rc<Compiled>, u64)> {
+    // A record is immutable. Reusing that exact input needs neither a
+    // second conversion nor canonical printing just to find the cache.
+    if let Value::Record(input) = document
+        && let Some(found) = CACHE.with(|cache| {
+            let mut cache = cache.borrow_mut();
+            let at = cache
+                .iter()
+                .position(|entry| matches!(&entry.input, Value::Record(value) if Rc::ptr_eq(value, input)))?;
+            let entry = cache.remove(at);
+            let found = entry.compiled.clone();
+            cache.insert(0, entry);
+            Some(found)
+        })
+    {
+        return Ok((found, 0));
+    }
     let written = match written_value(document) {
         Ok(written) => written,
         Err(Unfit::Unprintable) => {
@@ -315,9 +338,10 @@ fn compile(document: &Value) -> EvalResult<(Rc<Compiled>, u64)> {
     let key = hash.finish();
     if let Some(found) = CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
-        let at = cache.iter().position(|(k, document, _)| *k == key && *document == written.package)?;
-        let entry = cache.remove(at);
-        let found = entry.2.clone();
+        let at = cache.iter().position(|entry| entry.key == key && entry.document == written.package)?;
+        let mut entry = cache.remove(at);
+        let found = entry.compiled.clone();
+        entry.input = document.clone();
         cache.insert(0, entry);
         Some(found)
     }) {
@@ -329,7 +353,15 @@ fn compile(document: &Value) -> EvalResult<(Rc<Compiled>, u64)> {
     let compiled = Rc::new(Compiled { program, diagnostics });
     CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
-        cache.insert(0, (key, written.package.clone(), compiled.clone()));
+        cache.insert(
+            0,
+            Cached {
+                input: document.clone(),
+                key,
+                document: written.package.clone(),
+                compiled: compiled.clone(),
+            },
+        );
         cache.truncate(CACHE_SIZE);
     });
     Ok((compiled, bytes))

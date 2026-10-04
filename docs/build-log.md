@@ -1,6 +1,14 @@
 # Build log
 
-Playground'un geliştirilmesinde yapılanların kısa kaydı. En yeni kayıt en üsttedir.
+Desen'in geliştirilmesinde yapılanların kısa kaydı. En yeni kayıt en üsttedir.
+
+## 2026-10-05
+
+**00:16 — Genel Thing hareketi ve App tuvalinde sürükleme (yerel dal).** `manipulation.movable` için pointer capture, eksen/sınır, hareket olayları, koordinat okumaları, klavye, iptal ve üst scroller kaydırma desteği tamamlandı. App kendi `.dsn` tasarımıyla basışta seçer, hareketi gösterir, bırakınca belge komutuyla yazar ve seçimi korur. Page kökü, child ve template sunumu kendi veri modellerinde taşınır; App backend'i eklenmedi.
+- S13 scroll anchoring, doğrudan hareket boyunca ve son yerleşimde hareketi geri almaz; normal belge değişikliklerinde sürer. Sabit ve absolute koordinat zincirleri test edildi. Aynı değişmez belgeyi yeniden derleme önbelleğinde ararken tekrar dönüştürme/yazdırma kaldırıldı; genel, sınırlı önbellek ve içerik doğrulaması korunur.
+- 19 yeni regresyon temel commit `a037602` üzerinde gerçek assertion'larla başarısız, dalda başarılı. Son tam kapı geçti; üç arayüzden yeniden kurma testi 274,85 s. Release: seçim medyanı 6,22 ms / 16 ms (5,64–44,87), property kaydı 45,85 ms / 50 ms (44,63–47,74), yeniden açma 19,89 ms / 100 ms. Bütçeler değişmedi.
+- Bağımsız hareket incelemesi engine/App değişikliklerini sekiz hata türüyle kontrol etti; son önbellek iyileştirmesini root ayrıca inceledi ve tam kapıyla doğruladı. Canlı web'de seçilmemiş Thing sürüklendi ve bırakınca seçili kaldı. Native pencere smoke testinin kapatma/Quit koşuları exit 0; canlı kontrol aracı Rust shell'i tanımadığı için macOS sürükleme görsel kabulü yapılmadı. Normal güncel web yalnız 8000'de ve macOS shell çalışır.
+- Yeni insan adımları kabul bekler; mevcut ayrı R7205 kaydı açık kalır. Aşama `codex/thing-movement` dalındadır; main ve GitHub değişmedi.
 
 ## 2026-10-04
 

@@ -2,6 +2,10 @@
 
 Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğrusunu söyleyen kaynak. En yeni ders en üsttedir.
 
+## 2026-10-04 — Geçici derlemeyi zamanında temizle
+
+Regresyonları eski sürümde doğrulayan ayrı derlemeyi testlerden sonra hemen temizlemedim; sonraki kontrol disk alanı yüzünden durdu. Derlemeden önce alanı ölçmek, işi biten geçici kopyayı kaldırmak ve gerektiğinde artımlı derleme önbelleğini kapatmak gerekir. Kaynak dosyaları ve test kapsamı değiştirilmez.
+
 ## 2026-10-04 — Test kaynağı ürün derlemesinden ayrı olmalı
 
 İlk kaynak taraması native smoke kodunun test amaçlı olmasını yeterli saydı; oysa normal macOS binary’sine de giriyordu. App yerleşimine bağlı beklentiler App test alanına taşındı ve açık geliştirme derlemesine ayrıldı. Kaynak sınırı yalnız klasör adıyla değil, normal derlemenin gerçek bağımlılık kaydıyla doğrulanmalıdır.

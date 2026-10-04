@@ -537,7 +537,10 @@ fn a_layer_row_selects_the_first_canvas_node_and_shows_its_lines() {
     assert_eq!(selection(&mut h), record(&[("id", text(&drawn)), ("canvas", Value::Boolean(true))]));
     assert_eq!(shown(&mut h, "scroll.zoom.max"), text("8"));
     let Value::Text(click) = shown(&mut h, "interaction.pointer.click") else { panic!() };
-    assert!(click.starts_with("[let $point = event.position(viewport), "), "{click}");
+    assert!(
+        click.starts_with("if $tool != select or $clickable then [set $moving = none, let $point = event.position(viewport), "),
+        "{click}"
+    );
     assert_eq!(h.diagnostics(), Vec::<String>::new());
     assert!(h.rt.storage_snapshot().is_empty());
 }

@@ -75,13 +75,14 @@ Editörün işlevleri ve tasarımcıya yönelik arayüzü birlikte geliştirilir
 - Template çalışma alanı bir page değildir. + Thing ve boş canvas'ta Add, tanımın root'una child ekler; ikinci root yaratmaz. Page name ve Canvas X/Y alanları burada gösterilmez.
 
 **Canvas**
-- Sonsuzdur ve açık page'in bağımsız üst düzey thing'lerini çizer. Her thing için canonical `pages/<page>.dsn#<thing>` identity'si `examples` ve `expand`'e verilir; `expand`'in döndürdüğü bütün root'ları `node-view` çizer. Boş page'de canvas ve Layers boştur. Template açıkken `templates/<name>.dsn#<name>` tanımı aynı yolla çizilir; ilk örnek editörün (40, 40) sunum konumunda, diğerleri yanındadır.
+- Sonsuzdur ve açık page'in bağımsız üst düzey thing'lerini çizer. Her thing için canonical `pages/<page>.dsn#<thing>` identity'si `examples` ve `expand`'e verilir; `expand`'in döndürdüğü bütün root'ları `node-view` çizer. Boş page'de canvas ve Layers boştur. Template açıkken `templates/<name>.dsn#<name>` tanımı aynı yolla çizilir; ilk örnek başlangıçta editörün (40, 40) sunum konumunda, diğerleri yanındadır. Kökü sürüklemek bu sunumu App state'inde taşır; template dosyasını değiştirmez.
 - Her üst düzey thing page'in `placements` map'indeki canvas konumunda görünür. Konumu ayrı `place` komutu yazar; `geometry.position` değişmez. Aynı thing'in örnekleri adlarıyla yan yana çizilir. Etraflarında editor'e ait kutu veya gizli taşıyıcı thing yoktur. Örneği olmayan thing bir kez, `structure.each` taşıyan sıradan thing ise kaynağı kadar çizilir.
 - Sonsuz canvas'ın kaydırılan eksenlerinde görünen content box boyut, `fill` veya `%` referansı oluşturmaz. Root kendi `px` veya `fit` boyutuyla, min/max ve aspect kurallarıyla çizilir; child'lar kendi parent'larının boyutunu kullanır. Screen root'unda `fill` checker tarafından reddedilir ve editörün seçeneklerinde sunulmaz ([language/08](../../docs/language/08-document-editor.md) §9.3 madde 6). Örnekler kendi genişlikleriyle yan yana dizilir.
 - Editor workspace'in `structure.children` listesindeki her çizilen root'un `geometry.space.bounds(local)` ölçüsünü okur ve `Scope.environments[rootId].viewport` ile o bağımsız alt ağaca verir. Tekrarlanan kökler de kendi ölçülerini taşır. Bu ölçü pencereye, görünen canvas alanına, pan veya zoom'a bağlı değildir; tasarımın boyutu değişince çizim genel layout döngüsünde yeni ölçüye yerleşir. Bu viewport bir kutu içindir, cihazın safe-area inset'lerini taşımaz.
 - Desen App'in `width` ve `height` parametreleri canvas'taki `empty` ve `in-use` örneklerinde kurucunun seçtiği 1440×900 ölçüsünü taşır. Çalışan editörde parametre verilmediğinde aynı boyut ifadeleri gerçek uygulama viewport'unu kullanır.
 - Canvas sadece çizimin okuduğu environment alanlarına bağlıdır: Properties'te yazmaya başlamak (klavyeye geçiş) canvas'ı yeniden açmaz.
 - Canvas düzenleme modunda çizer: thing'ler property'lerine göre görünür, ifadeleri değerlendirilir ama hiçbir davranışları çalışmaz. Tasarımın property'leri editor'ün kendi arayüzünü etkilemez.
+- **Taşıma.** Select aracında Thing'e basınca seçilir; önceden seçmek gerekmez. App'in tuval yüzeyindeki genel `manipulation.movable` property'leri hareketi bildirir. App page kökünü `place`, iç Thing'i konum satırlarıyla taşır. Sürükleme geçici belgeyi gösterir; bırakınca sonuç belge olur, seçim kalır. İptalde başlangıç belgesi korunur. Sürükleme seçili instance'ın içine girmez; hareket olmadan tamamlanan ikinci tıklama mevcut kapsam kuralını izler.
 - **Add.** Canvas'ta veya Layers'ta açık page'in bir thing'ine eklemek onun içine (`inside`), page alanına eklemek üst düzeye (`area`) satırsız bir thing doğurur. Yeni thing seçilir ve tool Select'e döner. `add` screen, boyut, geometry veya entry yazmaz. Canvas konumu gerekiyorsa genel `place` komutuyla ayrıca verilir.
 - Scope çizilen bağımsız thing'in kendi değerleridir: state'lerin default'ları, sample'lar, kendi çizilen ölçüsü viewport olarak, environment'ın geri kalanı için editor'ün çalıştığı cihazınki ([language/08](../../docs/language/08-document-editor.md) §9.1 madde 3), editor'ün açıldığı an ve seed 0. Başka bir değer uydurulmaz.
 - Her örnek için bir `expand` çağrılır: `examples(document, root)`'in her elemanı `scope.example` olur; viewport o örneğin kendi ölçüsüdür, scope'un diğer alanları aynıdır ([language/08](../../docs/language/08-document-editor.md) §9.5 madde 1). Adı olan bir örneğin root'unun identity'sine örneğin adı eklenir, örneğin `templates/selection-mark.dsn#selection-mark[frame]` ([language/08](../../docs/language/08-document-editor.md) §6.2 madde 2).
@@ -90,10 +91,10 @@ Editörün işlevleri ve tasarımcıya yönelik arayüzü birlikte geliştirilir
 
 **Seçim** ([language/08](../../docs/language/08-document-editor.md) §8.2 madde 3–5, §9.4)
 - En çok bir şey seçilir: açık page'in bir canvas node'u ya da canvas node'u olmayan bir belge thing'i.
-- Canvas'ta tıklanan nokta, üstten başlayarak kutusu noktayı içeren ilk görünür node'u bulur. Tasarımın kendi `interaction.pointer.passthrough`'u true olan node'lar atlanır, çünkü çalışan uygulamada da girdiyi altlarına geçirirler; child'ları yine seçilir. Bu yüzden çizilen editor'ün overlay'i altındaki canvas'ı örtmez. Kutu yaklaşıktır: z sırası, kırpma ve dönüş hesaba girmez.
-- Bir instance'a tıklamak onun root'unu seçer; seçili instance'a tekrar tıklamak içine bir kat girer. Girilen kapsamın dışına tıklamak en üst seviyeye döner. Fill thing'ler page dosyasında yazıldıkları için doğrudan seçilir.
+- Canvas'ta basılan nokta, üstten başlayarak kutusu noktayı içeren ilk görünür node'u bulur. Tasarımın kendi `interaction.pointer.passthrough`'u true olan node'lar atlanır, çünkü çalışan uygulamada da girdiyi altlarına geçirirler; child'ları yine seçilir. Bu yüzden çizilen editor'ün overlay'i altındaki canvas'ı örtmez. Kutu yaklaşıktır: z sırası, kırpma ve dönüş hesaba girmez.
+- Bir instance'a basmak onun root'unu seçer; seçili instance'a hareket olmadan tekrar tıklamak içine bir kat girer. Sürükleme instance'ın içine girmez. Girilen kapsamın dışına basmak en üst seviyeye döner. Fill thing'ler page dosyasında yazıldıkları için doğrudan seçilir.
 - Seçili bir canvas node'unun düzenlenen node'u onu tanımlayan belge thing'idir (`source`). Template içindeki bir node'un satırları template dosyasınındır.
-- Page'in root thing'i de seçilebilir bir thing'dir. Hiçbir node'a denk gelmeyen bir tıklama seçimi kaldırır; canvas'ın kendisi hiçbir zaman seçilmez.
+- Page'in root thing'i de seçilebilir bir thing'dir. Hiçbir node'a denk gelmeyen bir basış seçimi kaldırır; canvas'ın kendisi hiçbir zaman seçilmez.
 - Bir örneğin node'una tıklamak onu o örnekte seçer; çerçeve sadece o node'un etrafındadır. Bütün örnekler aynı belge thing'lerinden çizildiği için düzenlenen node hangi örnekte seçilirse seçilsin aynıdır ([language/08](../../docs/language/08-document-editor.md) §8.2 madde 4, §9.5 madde 4).
 
 **Seçim işareti**
@@ -159,8 +160,8 @@ Durum:
 ## Bu sürümün dışında
 
 - Başka projeleri açmak; kaydetme.
-- Undo ve redo; thing taşımak.
-- Sürükleyerek taşıma ve boyutlandırma, marquee, çoklu seçim.
+- Undo ve redo.
+- Sürükleyerek boyutlandırma, marquee, çoklu seçim.
 - Bileşik ifade kurucu, toggle, görsel renk seçici ve klavye kısayolları. Boolean ve sonlu değer dropdown’ları bu sürümde vardır; renk kodu input’u önizleme gösterir.
 - Publish ve backend.
 - Canvas'ta açılışta sığdırma.

@@ -93,6 +93,8 @@ pub struct Facts {
     pub selectable: bool,
     pub input: Option<InputFacts>,
     pub scroll: Option<ScrollFacts>,
+    /// The axes reported by `manipulation.movable` (M1).
+    pub movable: Option<ScrollAxis>,
     /// Effective `existence.visible` (E1): it and every ancestor resolve
     /// to visible.
     pub shown: bool,
@@ -206,6 +208,12 @@ pub fn read(
         selectable: boolean(&leaves.leaf(leaf!("content.text.selection.enabled")), false),
         input,
         scroll,
+        movable: match symbol(&leaves.leaf(leaf!("manipulation.movable.axis"))) {
+            Some("horizontal") => Some(ScrollAxis::Horizontal),
+            Some("vertical") => Some(ScrollAxis::Vertical),
+            Some("both") => Some(ScrollAxis::Both),
+            _ => None,
+        },
         shown: visible,
         active: enabled,
         editable_subtree: manipulation_editable,

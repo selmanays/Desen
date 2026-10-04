@@ -9,6 +9,8 @@ thing playground
   geometry.size.height: $height ?? self.responsive.viewport.height
   layout.flow: horizontal
   appearance.fill.color: #FFFFFF
+  // Escape abandons a prepared press before the move gesture begins. Active moves deliver their own cancelled end.
+  interaction.keyboard.key("Escape"): if $moving != none and not @workspace.manipulation.dragging then set $moving = none
   // $document is the open project's document (05 §15.9). It starts as its type's zero value (05 §2.3), an empty
   // package with no pages, and stays so until the editor opens a project or starts a new one (08 §8.11); otherwise the
   // editor changes it only by running its commands (run-command, 08 §8.1 item 1). $identity is the package identity a
@@ -40,6 +42,10 @@ thing playground
     $projectError: text?,
     $refusal: { key: text?, message: text }?,
     $selection: { id: text, canvas: boolean }?,
+    $pressed: { id: text, canvas: boolean }?,
+    $clickable: boolean = true,
+    $templatePositions: map<desen::Point> = {},
+    $moving: { source: text, parent: text?, kind: place | geometry | presentation, origin: any, position: desen::Point?, document: desen::Package }?,
     $tool: add | select = select,
   }
   // The canvas is an unbounded workspace: its visible box is a camera, not a sizing reference for drawings.
@@ -62,14 +68,15 @@ thing playground
   // then the slots, each key row after its path's written members and pending rows. A row's id is its key text; a key
   // row's is its path and key form.
   state.derived: {
-    $pages: list<{ name: text, file: text, kind: page | template, roots: list<desen::Thing>, placements: map<desen::Point>? }> = sort(map(entries($document.pages), $e -> {
+    $displayDocument = $moving.document ?? $document,
+    $pages: list<{ name: text, file: text, kind: page | template, roots: list<desen::Thing>, placements: map<desen::Point>? }> = sort(map(entries($displayDocument.pages), $e -> {
       name: $e.key,
       file: "pages/{$e.key}.dsn",
       kind: page,
       roots: $e.value.things,
       placements: $e.value.placements,
     }), $p -> $p.name),
-    $templates: list<{ name: text, file: text, kind: page | template, roots: list<desen::Thing>, placements: map<desen::Point>? }> = sort(map(entries($document.templates), $e -> {
+    $templates: list<{ name: text, file: text, kind: page | template, roots: list<desen::Thing>, placements: map<desen::Point>? }> = sort(map(entries($displayDocument.templates), $e -> {
       name: $e.key,
       file: "templates/{$e.key}.dsn",
       kind: template,
@@ -81,7 +88,7 @@ thing playground
     $open = first(concat(filter($workspaces, $p -> $p.file == $page), filter($pages, $p -> some($p.roots, $r -> $r.name == "{$launch}" and $r.properties["structure.screen"].value == true)), $workspaces)),
     $things = flatten(map($workspaces, $p -> flatten(map($p.roots, $r -> concat([{ id: "{$p.file}#{$r.name}", file: $p.file, depth: 0, node: $r }], map(tree-entries($r), $e -> { id: join(concat(["{$p.file}#{$r.name}"], map(range(1, $e.depth + 1), $m -> get($r, slice($e.path, 0, 2 * $m)).name ?? "")), "/"), file: $p.file, depth: $e.depth, node: $e.node })))))),
     $environments = to-map(filter(@workspace.structure.children, $n -> $n.identity.id != none), $n -> "{$n.identity.id}", $n -> { viewport: { width: $n.geometry.space.bounds(local).width, height: $n.geometry.space.bounds(local).height } }),
-    $drawings = $open == none ? [] : flatten(map($open.roots, $r -> flatten(map(examples($document, "{$open.file}#{$r.name}"), ($e, $i) -> map(expand($document, "{$open.file}#{$r.name}", {
+    $drawings = $open == none ? [] : flatten(map($open.roots, $r -> flatten(map(examples($document, "{$open.file}#{$r.name}"), ($e, $i) -> map(expand($displayDocument, "{$open.file}#{$r.name}", {
       environment: { viewport: { width: 0, height: 0 } },
       environments: $environments,
       modes: {},
@@ -99,7 +106,7 @@ thing playground
       example: $e,
       index: $i,
       copy: $j,
-      position: $open.kind == template ? { x: 40, y: 40 } : $open.placements[$r.name] ?? { x: 0, y: 0 },
+      position: $open.kind == template ? ($moving.kind == presentation and $moving.source == "{$open.file}#{$r.name}" ? $moving.position : none) ?? $templatePositions["{$open.file}#{$r.name}"] ?? { x: 40, y: 40 } : $open.placements[$r.name] ?? { x: 0, y: 0 },
     }))))),
     $canvases = map($drawings, $d -> $d.node),
     $nodes = flatten(map($canvases, $c -> concat([$c], tree-flatten($c)))),
@@ -212,6 +219,7 @@ thing playground
             let $read = "{$started.document.manifest.owner}/{$started.document.manifest.name}",
             if count($errors) == 0 and $read == $identity then [
               set $document = $started.document,
+              set $templatePositions = {},
               set $page = none,
               set $selection = none,
               set $projectError = none,
@@ -454,20 +462,15 @@ thing playground
       geometry.size: fill
       layout.flow: free
       appearance.fill.color: #EDEDED
-      // every drawn node is passthrough, so the canvas finds the node under the pointer itself, topmost first (08 §9.4
-      // item 1). A node whose own passthrough is true is never hit, as it passes input through in the running app; its
-      // children still are. A node is hit in the example it is drawn in (08 §9.5 item 4).
-      // Select selects by levels and scopes (08 §9.4): a click on an instance selects its root, a second click enters
-      // it. $chain is the hit node and its ancestors in the example it is drawn in, the deepest first. Only an instance
-      // root has its template's nodes under it, so a second click on any other node keeps it selected.
       // Add bears a thing without lines (08 §8.3 add): inside the hit node's thing when it is written in the open page's
       // file, else as a new independent root at the pointer's workspace position. Selection follows it and Select comes
       // back.
-      interaction.pointer.click: [
+      interaction.pointer.click: if $tool != select or $clickable then [
+        set $moving = none,
         let $point = event.position(viewport),
         let $hit = find(reverse($nodes), $n -> $n.mounted and $n.properties["interaction.pointer.passthrough"] != true and inside($point, @{$n.id}.geometry.space.bounds(viewport)) and @{$n.id}.existence.visible ?? false),
         if $tool == select then [
-          let $selected = $selection != none and $selection.canvas ? $selection.id : none,
+          let $selected = $pressed != none and $pressed.canvas ? $pressed.id : none,
           let $level = $levels["{$selected}"] ?? 0,
           let $scope = $scopes["{$selected}"] ?? "",
           let $drawing = find($canvases, $c -> $c.id == $hit.id or tree-path($c, $n -> $n.id == $hit.id) != none),
@@ -489,7 +492,65 @@ thing playground
           ],
         ],
       ]
+      // every drawn node is passthrough, so the canvas finds the node under the pointer itself, topmost first (08 §9.4
+      // item 1). A node whose own passthrough is true is never hit, as it passes input through in the running app; its
+      // children still are. A node is hit in the example it is drawn in (08 §9.5 item 4).
+      // Press selects by levels and scopes before the gesture claims movement. A pure second click enters an
+      // instance; a move keeps the node selected by the press. $pressed keeps that click's original selection.
+      // $moving holds the editable source, its starting position and a temporary document made by ordinary commands.
+      // Drawings show that document during the gesture; release commits it and cancellation drops it. Template roots
+      // move their workspace presentation through ordinary App state, keeping the independent definition untouched.
+      interaction.pointer.press: [
+        set $pressed = $selection,
+        set $clickable = true,
+        set $moving = none,
+        if $tool == select then [
+          let $point = event.position(viewport),
+          let $hit = find(reverse($nodes), $n -> $n.mounted and $n.properties["interaction.pointer.passthrough"] != true and inside($point, @{$n.id}.geometry.space.bounds(viewport)) and @{$n.id}.existence.visible ?? false),
+          let $selected = $selection != none and $selection.canvas ? $selection.id : none,
+          let $level = $levels["{$selected}"] ?? 0,
+          let $scope = $scopes["{$selected}"] ?? "",
+          let $drawing = find($canvases, $c -> $c.id == $hit.id or tree-path($c, $n -> $n.id == $hit.id) != none),
+          let $path = $drawing == none ? [] : tree-path($drawing, $n -> $n.id == $hit.id) ?? [],
+          let $chain = $drawing == none ? [] : reverse(map(range(0, count($path) / 2 + 1), $m -> get($drawing, slice($path, 0, 2 * $m)).id ?? "")),
+          let $next = first(compact([find($chain, $i -> $levels[$i] == $level and $scopes[$i] == $scope), find($chain, $i -> $levels[$i] == 0)])),
+          set $selection = $hit == none or $next == none ? none : { id: $next, canvas: true },
+          let $target = find($things, $t -> $t.id == $origins["{$next}"]),
+          let $root = $target.depth == 0,
+          if $next != none and $target != none and @{$next}.manipulation.editable == true then set $moving = {
+            source: $target.id,
+            parent: get($chain, [(find-index($chain, $i -> $i == $next) ?? 0) + 1]),
+            kind: $root ? $open.kind == page ? place : presentation : geometry,
+            origin: $root ? find($drawings, $d -> $d.node.id == $drawing.id).position : { x: @{$next}.geometry.position.x, y: @{$next}.geometry.position.y },
+            position: none,
+            document: $document,
+          },
+        ],
+      ]
+      interaction.pointer.release: [
+        set $clickable = not event.cancelled and not event.moved,
+        if not self.manipulation.dragging then set $moving = none,
+      ]
       interaction.cursor: $tool == add ? crosshair : default
+      manipulation.movable.axis: $moving == none ? none : both
+      manipulation.movable.move: [
+        if $moving != none then [
+          let $parent = @{$moving.parent ?? ""} ?? self,
+          let $content = $moving.kind == geometry and $parent.scroll.scrollable,
+          let $offset = $moving.kind == geometry ? event.offset($parent) : event.offset(world),
+          let $delta = $content ? { x: $offset.x / $parent.scroll.zoom.value, y: $offset.y / $parent.scroll.zoom.value } : $offset,
+          let $position = { x: $moving.origin.x + $delta.x, y: $moving.origin.y + $delta.y },
+          if $moving.kind == presentation then set $moving.position = $position else [
+            let $horizontal = run-command($document, $moving.kind == place ? { op: place, target: $moving.source, x: $position.x, y: $position.y } : { op: set, target: "{$moving.source}@geometry.position.x", value: $position.x }, $moving.source, $open.file),
+            let $done = $moving.kind == place or $horizontal.refusal != none ? $horizontal : run-command($horizontal.document, { op: set, target: "{$moving.source}@geometry.position.y", value: $position.y }, $moving.source, $open.file),
+            if $done.refusal == none then set $moving.document = $done.document,
+          ],
+        ],
+      ]
+      manipulation.movable.end: [
+        if $moving != none and not event.cancelled then [if $moving.kind == presentation then set $templatePositions = put($templatePositions, [$moving.source], $moving.position ?? $moving.origin) else set $document = $moving.document],
+        set $moving = none,
+      ]
       scroll.scrollable: true
       scroll.axis: both
       scroll.zoom.min: 0.1

@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 use crate::layout::{self, Layout, LayoutTree, NodeId, Point, Rect, SpaceError, SpaceRef};
 use crate::runtime::BindSource;
 use crate::schema::Leaf;
-use crate::value::Value;
+use crate::value::{ThingRef, Value};
 
 /// Names one mounting of a thing: the same while the thing stays mounted and
 /// never reused afterwards (the runtime's mount serial, 07 §8.3). Layer and
@@ -36,6 +36,11 @@ pub struct SceneThing {
 
 /// The running package, as the frame pipeline reads and writes it.
 pub trait Scene: AsScene {
+    /// The listed mounting named by a thing-valued leaf.
+    fn thing_id(&self, _thing: ThingRef) -> Option<ThingId> {
+        None
+    }
+
     /// Replaces `out` with the mounted things of the top layer in tree
     /// pre-order (07 §1): every parent before its children, siblings in
     /// child order. None is deeper than THING_DEPTH (07 §8.7); the pipeline
@@ -338,6 +343,24 @@ impl<'a> Geometry<'a> {
         self.layout
             .convert_point(self.tree, node, point, a, b)
             .map_err(|e| self.error(e, reader, &[from, to]))
+    }
+
+    /// A payload delta uses only the transform's linear part (06 §4.2).
+    /// Applying translations to two points first would lose precision.
+    pub fn convert_vector(
+        &self,
+        reader: ThingId,
+        point: Point,
+        from: Space,
+        to: Space,
+    ) -> Result<Point, GeometryError> {
+        let node = self.node(reader)?;
+        let (a, b) = (self.space(from)?, self.space(to)?);
+        let matrix =
+            self.layout.conversion(self.tree, node, a, b).map_err(|e| self.error(e, reader, &[from, to]))?;
+        let m = matrix.0;
+        let point = Point::new(m[0] * point.x + m[1] * point.y, m[3] * point.x + m[4] * point.y);
+        if point.x.is_finite() && point.y.is_finite() { Ok(point) } else { Err(GeometryError::Singular) }
     }
 
     /// `geometry.space.convert(rect, from, to)` read on `reader`.

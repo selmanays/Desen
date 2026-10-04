@@ -4,6 +4,15 @@ Son güncelleme: 2026-10-04
 
 Kurucunun Desen App sürüm 1'i elle denemesi için iki liste: kısa koşu ve görsel kontrol ([sürüm 1](version-1.md), Başarı ölçütü).
 
+## Thing taşıma — ayrı kabul
+
+- [ ] Page'de bir Thing'e basılı tut: hemen seçilsin. Önceden seçmeden sürükle, bırak; yeni konumda seçili kalsın.
+- [ ] Zoom ve pan yaptıktan sonra sürükle: Thing pointer hareketini doğru mesafeyle izlesin.
+- [ ] İç Thing'i taşı: parent veya page kökü taşınmasın. Seçili instance'ı sürüklemek onun içine girmesin.
+- [ ] Sürüklerken Escape'e bas: başlangıç konumu ve property ifadeleri korunsun.
+- [ ] Template kökünü sürükle: örnekleri birlikte yer değiştirsin, template'e konum satırı yazılmasın.
+- [ ] Boş tuvali sürükle ve Add aracını dene: Thing taşınmasın; Add önceki ekleme davranışını sürdürsün.
+
 ## Başlarken
 
 1. `sh app/scripts/web.sh` çalıştır ve http://127.0.0.1:8000/ adresini aç.

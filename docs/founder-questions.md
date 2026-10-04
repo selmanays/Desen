@@ -4,6 +4,12 @@ Kurucunun sorgulamasıyla ortaya çıkan önemli konular. Her soru neyi açığa
 
 Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **uygulanıyor**, **kapandı**.
 
+## 2026-10-04 — Thing sürükleme genel Desen özelliği olmalı
+
+**İstek.** Sağ paneldeki property'lerle sürükleme davranışı tasarlanabilsin. App'e özel backend yapılmasın; gereken eksik genel engine desteği tamamlansın. App'in sonsuz tuvalinde Thing'e basınca seçim başlasın, önceden seçmek gerekmesin ve bırakınca seçim kalsın.
+
+**Karşılığı.** Genel `manipulation.movable` olayları ve App'in kendi `.dsn` tasarımındaki belge komutları kullanılır. Engine Thing konumunu kendisi değiştirmez. Page kökü, iç Thing ve template sunumu kendi veri modellerinde taşınır; iptal başlangıç belgesini korur. [Sınır ve gerekçe](decisions/thing-movement.md). **Durum: kapandı (uygulama).** Tam kapı, yeniden kurma, hız bütçeleri ve native pencere smoke testi geçti; canlı web sürükleme doğrulandı. macOS canlı sürükleme ve yeni insan adımları kabul bekler. Otomatik test ve canlı kontrol insan kabulü sayılmaz.
+
 ## 2026-10-04 — Desen App ve genel sistemlerin kaynak ayrımı
 
 **İstek.** Playground/editör bundan sonra Desen App, kısaca app olarak anılsın. Tasarımcıya verilecek ürün ile mimarinin kanıt uygulaması aynıdır. Aynı kök içinde App’in kodları genel engine/geliştirici ve ticari sistemlerin kodlarıyla karışmasın; açılışta kendi taşınan paketini açmaya devam etsin.

@@ -156,6 +156,24 @@ impl Readouts<'_> {
 }
 
 impl Host for Readouts<'_> {
+    fn payload_vector(
+        &mut self,
+        thing: ThingRef,
+        vector: (f64, f64),
+        space: &Value,
+    ) -> Option<EvalResult<Value>> {
+        Some((|| {
+            let id =
+                self.names.ids.get(&thing).copied().ok_or_else(|| not_laid_out("A payload coordinate"))?;
+            let space = self.space(space)?;
+            let point = self
+                .geometry
+                .convert_vector(id, layout::Point::new(vector.0, vector.1), Space::Viewport, space)
+                .map_err(Readouts::error)?;
+            Ok(point_value(point.x, point.y))
+        })())
+    }
+
     fn readout_call(
         &mut self,
         thing: ThingRef,
@@ -336,6 +354,10 @@ fn outcome(outcome: runtime::DispatchOutcome) -> Outcome {
 }
 
 impl Scene for Running {
+    fn thing_id(&self, thing: ThingRef) -> Option<ThingId> {
+        self.id_of(thing)
+    }
+
     fn things(&mut self, out: &mut Vec<SceneThing>) {
         out.clear();
         let things = self.runtime.things();

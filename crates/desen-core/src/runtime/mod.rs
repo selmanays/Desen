@@ -108,6 +108,18 @@ use world::{Flags, G, Site, World};
 
 /// What the runtime needs from the engine stage while it evaluates.
 pub trait Host {
+    /// A positional payload vector in viewport px, transformed with the
+    /// linear part of the painted geometry (06 §4.2). Hosts without a
+    /// vector mapping use the point readout fallback.
+    fn payload_vector(
+        &mut self,
+        _thing: ThingRef,
+        _vector: (f64, f64),
+        _space: &Value,
+    ) -> Option<EvalResult<Value>> {
+        None
+    }
+
     /// A parameterized readout of a thing (`geometry.space.bounds`,
     /// `geometry.space.convert`, …) from the last layout. `None` when the
     /// engine has nothing to report: the readout then gives its schema

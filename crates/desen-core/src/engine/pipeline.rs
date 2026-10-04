@@ -332,6 +332,8 @@ pub struct Pipeline {
     /// The thing a focus move went to, which the next layout shows (06
     /// §7.8), and the time of that frame.
     reveal: Option<(ThingId, f64)>,
+    /// Scrollers whose camera a direct manipulation keeps for this phase.
+    anchoring_skips: BTreeSet<ThingId>,
     seen: Vec<Option<Seen>>,
     /// Applied layout input that no layout has computed yet.
     pending: bool,
@@ -376,6 +378,7 @@ impl Pipeline {
             refused: Vec::new(),
             sync: Vec::new(),
             reveal: None,
+            anchoring_skips: BTreeSet::new(),
             seen: Vec::new(),
             pending: false,
             version: None,
@@ -456,6 +459,28 @@ impl Pipeline {
         hold.effective = zoom.map(|zoom| (scrolled.offset, zoom));
         hold.fade.activity(t);
         self.invalidate();
+    }
+
+    /// Moving authored content keeps its surface and ancestor cameras;
+    /// the gesture's final commit and cancellation use the same rule.
+    pub(super) fn suppress_anchoring(&mut self, thing: ThingId) {
+        for &scroller in self.scroll.keys() {
+            let mut at = Some(scroller);
+            while let Some(current) = at {
+                if current == thing {
+                    self.anchoring_skips.insert(scroller);
+                    break;
+                }
+                at = self.parents.get(&current).copied();
+            }
+        }
+        let mut at = Some(thing);
+        while let Some(thing) = at {
+            if self.scroll.contains_key(&thing) {
+                self.anchoring_skips.insert(thing);
+            }
+            at = self.parents.get(&thing).copied();
+        }
     }
 
     /// Shows `thing`, which a focus move went to, in the first layout of
@@ -846,7 +871,9 @@ impl Pipeline {
             layout::Environment { viewport: view.viewport, density: view.density, direction: view.direction };
         // Anchoring never corrects a one-way offset (S13 item 3).
         for entry in &self.entries {
-            if entry.facts.scroll.is_some_and(|s| s.sources.offset_one_way()) {
+            if entry.facts.scroll.is_some_and(|s| s.sources.offset_one_way())
+                || self.anchoring_skips.contains(&entry.thing)
+            {
                 self.layout.skip_anchoring(entry.node);
             }
         }
@@ -1021,9 +1048,13 @@ impl Pipeline {
         let mut report = PhaseReport::default();
         let version = scene.as_scene().version();
         if version.is_some() && version == self.version && !self.pending {
+            self.anchoring_skips.clear();
             return report;
         }
         self.phase_body(scene, view, editing, layout_task, &mut report);
+        if !self.pending {
+            self.anchoring_skips.clear();
+        }
         self.version = scene.as_scene().version();
         report
     }

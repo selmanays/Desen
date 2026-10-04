@@ -481,8 +481,8 @@ Tüketilmemiş input'ların shell'e bildirilmesi [09-engine-publish-security](..
 **S13. Anchoring.**
 1. **Anchor'ın kaydı.** Bir scroller'ın içeriğinin her layout'undan sonra engine bir anchor kaydeder: tree pre-order'ında, dizilmiş olan, kutusu viewport'la kesişen ve dizilmiş içerik children'ından hiçbiri viewport'la kesişmeyen ilk thing. Engine onun world konumunu kaydeder.
 2. **Düzeltme.** Bir sonraki layout'ta anchor hâlâ o scroller'ın dizilmiş bir içerik thing'iyse, offset kaydırılan her eksende, clamp'ten önce, anchor'ın yer değiştirmesi kadar kayar.
-3. **Atlandığı durumlar:** offset tek yönlüdür; o layout bu scroller'a bir `scroll` action'ı uygular; anchor kaldırılmıştır.
-   - Bir reveal'ı uygulayan layout anchoring'i atlamaz: önce anchoring'i uygular, sonra reveal'ı kendi konumlarından hesaplar ([06-behavior](../06-behavior.md) §7.8). Reveal'ın verdiği offset o layout'ta bir daha düzeltilmez.
+3. **Atlandığı durumlar:** offset tek yönlüdür; o layout bu scroller'a bir `scroll` action'ı uygular; anchor kaldırılmıştır; doğrudan manipulation jesti scroller'ı kapsar ve sürmektedir ya da bu layout jestin son hareketini/iptalini uygular. Jest sahibinin kendisi ve alt ağacındaki scroller'lar ile ancestor scroller'ları kapsanır: anchoring tasarımcının doğrudan taşıdığı içeriğin hareketini camera offset'iyle geri almamalıdır. Jest bittikten sonraki olağan içerik değişimleri yine anchoring kullanır.
+   - Yukarıdaki istisnalar yoksa bir reveal'ı uygulayan layout anchoring'i atlamaz: önce anchoring'i uygular, sonra reveal'ı kendi konumlarından hesaplar ([06-behavior](../06-behavior.md) §7.8). Reveal'ın verdiği offset o layout'ta bir daha düzeltilmez.
    - Böylece reveal ile aynı task'ta üste içerik eklenirse görünüm yerinde kalır; odaklanan thing görünür kaldıysa reveal kaydırmaz.
 4. **Niteliği.** Düzeltme bir kullanıcı scroll'u değildir: hiçbir animasyonu kesmez ve iki yönlü bir offset'e geri yazılır (S4).
 5. Tahminler ölçüme dönüştüğünde (S7) ve `data.pagination`'ın `start` kenarına eski item'lar eklendiğinde içerik böylece yerinde kalır ([04-state-logic-data](04-state-logic-data.md)).

@@ -75,7 +75,21 @@ fn lowers_the_playground() {
     let locals: Vec<&str> = root.layer.locals.iter().map(|l| &*l.name).collect();
     assert_eq!(
         locals,
-        ["document", "identity", "opened", "page", "pending", "projectError", "refusal", "selection", "tool"]
+        [
+            "document",
+            "identity",
+            "opened",
+            "page",
+            "pending",
+            "projectError",
+            "refusal",
+            "selection",
+            "pressed",
+            "clickable",
+            "templatePositions",
+            "moving",
+            "tool",
+        ]
     );
     assert!(root.layer.locals.iter().all(|l| l.persist.is_none()));
     let handlers: Vec<&HandlerKind> = root.layer.handlers.iter().map(|h| &h.kind).collect();
@@ -83,7 +97,20 @@ fn lowers_the_playground() {
         test: crate::syntax::node::expr(Node::Var { name: Rc::from("source") }),
         changes: true,
     };
-    assert_eq!(handlers, [&source, &HandlerKind::Event { path: "lifecycle.mount", filters: Vec::new() }]);
+    assert_eq!(
+        handlers,
+        [
+            &HandlerKind::Event {
+                path: "interaction.keyboard.key",
+                filters: vec![
+                    (Rc::from("name"), Value::text("Escape")),
+                    (Rc::from("phase"), Value::symbol("press")),
+                ],
+            },
+            &source,
+            &HandlerKind::Event { path: "lifecycle.mount", filters: Vec::new() },
+        ]
+    );
 }
 
 #[test]

@@ -400,6 +400,13 @@ impl Env for Scope<'_, '_> {
                 &[point(x, y), Value::symbol("viewport"), space],
             ),
             PayloadCall::Delta { from, to } => {
+                let epoch = self.cx.w.layout_epoch;
+                self.read(epoch)?;
+                if let Some(result) =
+                    self.cx.host.payload_vector(thing, (to.0 - from.0, to.1 - from.1), &space)
+                {
+                    return result;
+                }
                 let a = self.readout_call(
                     &Value::Thing(thing),
                     "geometry.space.convert",

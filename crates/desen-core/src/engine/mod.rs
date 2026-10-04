@@ -347,6 +347,9 @@ impl Engine {
         if let Some(thing) = self.input.take_reveal() {
             self.pipeline.reveal(thing, t);
         }
+        if let Some(thing) = self.input.moving_thing() {
+            self.pipeline.suppress_anchoring(thing);
+        }
         // The scene changes only in tasks: a frame without one has no
         // layout work unless layout left some for it.
         let report = if self.dirty || self.pipeline.needs_layout() {
@@ -572,6 +575,9 @@ impl Engine {
         }
         for scrolled in task.scrolls {
             self.pipeline.scrolled(scrolled, t);
+        }
+        for thing in task.anchoring_skips {
+            self.pipeline.suppress_anchoring(thing);
         }
     }
 

@@ -138,7 +138,14 @@ fn empty() -> Value {
 }
 
 fn screen_env() -> FakeEnv {
-    let mut env = FakeEnv::new().var("page", Value::None).var("selection", Value::None);
+    let mut env = FakeEnv::new()
+        .var("page", Value::None)
+        .var("selection", Value::None)
+        .var("pressed", Value::None)
+        .var("clickable", Value::Boolean(true))
+        .var("templatePositions", empty())
+        .var("moving", Value::None)
+        .var("tool", sym("select"));
     env.things[0].capabilities.insert("data.schema.entries".into(), schema_entries());
     let mut workspace = FakeThing { name: "workspace".into(), parent: Some(0), ..FakeThing::default() };
     workspace.capabilities.insert("structure.children".into(), list(vec![]));
@@ -358,7 +365,9 @@ fn click_on_examples(canvases: Vec<Value>, ids: &[&str], selected: Option<&str>,
     let playground = thing(&screen, "playground");
     let mut env = screen_env().var("canvases", list(canvases));
     if let Some(id) = selected {
-        env.vars.insert("selection".into(), record(&[("id", text(id)), ("canvas", Value::Boolean(true))]));
+        let selection = record(&[("id", text(id)), ("canvas", Value::Boolean(true))]);
+        env.vars.insert("selection".into(), selection.clone());
+        env.vars.insert("pressed".into(), selection);
     }
     for &id in ids {
         let bounds =
@@ -373,12 +382,17 @@ fn click_on_examples(canvases: Vec<Value>, ids: &[&str], selected: Option<&str>,
         let value = eval(&mut env, &mut Locals::new(), &declaration(derived, name));
         env.vars.insert(name.into(), value);
     }
-    // The Select tool's click: the lets before the tools' `if`, then those
-    // of its Select branch.
+    // A pure click uses the selection saved at press, passes the click
+    // guard, then evaluates the lets of the Select branch.
     let action = property(thing(&screen, "workspace"), "interaction.pointer.click");
-    let items = match action.as_node() {
+    let Some(Node::If { test, then, otherwise: None }) = action.as_node() else {
+        panic!("not a guarded click: {action:?}")
+    };
+    assert_eq!(*test, parse("$tool != select or $clickable"));
+    assert!(truthy_test(test, &mut Locals::new(), &mut env).unwrap());
+    let items = match then.as_node() {
         Some(Node::List { items }) => items.clone(),
-        _ => match action {
+        _ => match then {
             Value::List(items) => items.to_vec(),
             other => panic!("not a list: {other:?}"),
         },

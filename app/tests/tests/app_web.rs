@@ -3742,3 +3742,342 @@ fn a_root_added_after_pan_and_zoom_stays_under_the_pointer() {
         assert_eq!(p.field_value(&format!("geometry.position.{axis}")).as_deref(), Some(""));
     }
 }
+
+const MOVE_SCENE: (&str, &str) = (
+    "pages/move-scene.dsn",
+    "page move-scene\n  placements: { scene: { x: 40, y: 40 } }\n\nthing scene\n  geometry.size.width: 500\n  geometry.size.height: 320\n  layout.flow: free\n  appearance.fill.color: #FFFFFF\n\n  thing plain\n    geometry.position.x: 25% - 100\n    geometry.position.y: 30\n    geometry.position.alignment: bottom-right\n    geometry.size.width: 60\n    geometry.size.height: 40\n    appearance.fill.color: #DDDDDD\n\n  thing scaled\n    geometry.position.x: 260\n    geometry.position.y: 140\n    geometry.size.width: 100\n    geometry.size.height: 80\n    geometry.transform.scale: 2\n    layout.flow: free\n    scroll.scrollable: true\n    scroll.axis: both\n    scroll.zoom.value: 2\n    scroll.zoom.min: 1\n    scroll.zoom.max: 4\n\n    thing child\n      geometry.position.x: 10\n      geometry.position.y: 10\n      geometry.size.width: 30\n      geometry.size.height: 20\n      appearance.fill.color: #FFD600\n",
+);
+const MOVE_ROOT: &str = "pages/move-scene.dsn#scene";
+
+/// Press selects immediately, and the first gesture moves a page root in
+/// canvas space while preserving its runtime geometry and selection.
+#[test]
+fn canvas_press_selects_and_drag_moves_an_unselected_root() {
+    let mut p = Direct::start_with(archive_with(&[MOVE_SCENE]));
+    p.press(p.page_row("move-scene"));
+    let root = p.drawn(MOVE_ROOT, MOVE_ROOT);
+    let before = p.engine.bounds(root).unwrap();
+    let (x, y) = ((before.x + 460.0) as f32, (before.y + 280.0) as f32);
+    p.pointer(PointerPhase::Down, x, y);
+    p.tick();
+    assert_eq!(p.mark(), Some(before), "the press selects before release or movement");
+    assert_eq!(p.highlighted(MOVE_ROOT).as_deref(), Some("true"));
+    p.pointer(PointerPhase::Move, x + 60.0, y + 40.0);
+    p.tick();
+    let moved = p.engine.bounds(root).unwrap();
+    assert!(
+        (moved.x - before.x - 60.0).abs() < 0.001,
+        "the root follows the held pointer: {before:?} -> {moved:?}"
+    );
+    assert!((moved.y - before.y - 40.0).abs() < 0.001);
+    assert_eq!(p.mark(), Some(moved));
+    p.pointer(PointerPhase::Up, x + 70.0, y + 45.0);
+    p.tick();
+    let released = p.engine.bounds(root).unwrap();
+    assert!((released.x - before.x - 70.0).abs() < 0.001, "release includes the last pointer position");
+    assert!((released.y - before.y - 45.0).abs() < 0.001);
+    assert_eq!(p.mark(), Some(released), "release keeps the selection");
+    assert_eq!(p.highlighted(MOVE_ROOT).as_deref(), Some("true"));
+    for (axis, value) in [("x", "110"), ("y", "85")] {
+        let field = format!("{ROOT}/properties-panel/.canvas-{axis}/.field");
+        assert_eq!(p.tree().node(&field).value.as_deref(), Some(value), "page placement {axis}");
+        p.row_field(&format!("geometry.position.{axis}"));
+        assert_eq!(p.field_value(&format!("geometry.position.{axis}")).as_deref(), Some(""));
+    }
+    p.click(900.0, 500.0);
+    p.wheel(700.0, 450.0, -30.0);
+    p.t += desen_core::interaction::constants::WHEEL_SEQUENCE_GAP_MS;
+    p.input(InputKind::Wheel(desen_frame::WheelInput {
+        position: Point { x: 600.0, y: 300.0 },
+        delta: Point { x: 0.0, y: 30.0 },
+        unit: desen_frame::WheelUnit::Px,
+        modifiers: Modifiers { ctrl: true, ..Modifiers::default() },
+        source: desen_frame::WheelSource::Mouse,
+        phase: None,
+        momentum: false,
+    }));
+    p.tick();
+    let before = p.engine.bounds(root).unwrap();
+    let zoom = before.width / 500.0;
+    let (x, y) = ((before.x + before.width * 0.9) as f32, (before.y + before.height * 0.8) as f32);
+    p.pointer(PointerPhase::Down, x, y);
+    p.pointer(PointerPhase::Move, x + 30.0, y + 20.0);
+    p.tick();
+    p.pointer(PointerPhase::Up, x + 30.0, y + 20.0);
+    p.tick();
+    let moved = p.engine.bounds(root).unwrap();
+    assert!((moved.x - before.x - 30.0).abs() < 0.002, "the panned, zoomed root follows the pointer");
+    assert!((moved.y - before.y - 20.0).abs() < 0.002);
+    assert_eq!(p.mark(), Some(moved));
+    for (axis, expected) in [("x", 110.0 + 30.0 / zoom), ("y", 85.0 + 20.0 / zoom)] {
+        let field = format!("{ROOT}/properties-panel/.canvas-{axis}/.field");
+        let shown: f64 = p.tree().node(&field).value.as_deref().unwrap().parse().unwrap();
+        assert!((shown - expected).abs() < 0.001, "world placement {axis}: {shown} != {expected}");
+    }
+}
+
+/// A nested hit moves that authored Thing, preserving percentage offsets
+/// and the containing root's placement. Further moves use the press origin.
+#[test]
+fn canvas_drag_moves_an_unselected_nested_thing_without_moving_its_root() {
+    let mut p = Direct::start_with(archive_with(&[MOVE_SCENE]));
+    p.press(p.page_row("move-scene"));
+    let id = format!("{MOVE_ROOT}/plain");
+    let child = p.drawn(MOVE_ROOT, &id);
+    let root = p.drawn(MOVE_ROOT, MOVE_ROOT);
+    let before = p.engine.bounds(child).unwrap();
+    let root_before = p.engine.bounds(root).unwrap();
+    let (x, y) = p.center(child);
+    p.pointer(PointerPhase::Down, x, y);
+    p.tick();
+    assert_eq!(p.mark(), Some(before));
+    p.pointer(PointerPhase::Move, x + 20.0, y + 15.0);
+    p.tick();
+    p.pointer(PointerPhase::Move, x + 50.0, y + 30.0);
+    p.tick();
+    let moved = p.engine.bounds(child).unwrap();
+    assert!((moved.x - before.x - 50.0).abs() < 0.001, "{before:?} -> {moved:?}");
+    assert!((moved.y - before.y - 30.0).abs() < 0.001);
+    assert_eq!(p.engine.bounds(root), Some(root_before));
+    p.pointer(PointerPhase::Up, x + 50.0, y + 30.0);
+    p.tick();
+    assert_eq!(p.mark(), p.engine.bounds(child));
+    assert_eq!(p.highlighted(&id).as_deref(), Some("true"));
+    p.row_field("geometry.position.x");
+    assert_eq!(p.field_value("geometry.position.x").as_deref(), Some("25% - 50"));
+    assert_eq!(p.field_value("geometry.position.y").as_deref(), Some("60"));
+    assert_eq!(p.field_value("geometry.position.alignment").as_deref(), Some("bottom-right"));
+    for mode in ["fixed", "sticky"] {
+        p.assign("geometry.position", mode);
+        let before = p.engine.bounds(child).unwrap();
+        let (x, y) = p.center(child);
+        p.pointer(PointerPhase::Down, x, y);
+        p.pointer(PointerPhase::Move, x + 20.0, y + 10.0);
+        p.tick();
+        p.pointer(PointerPhase::Up, x + 20.0, y + 10.0);
+        p.tick();
+        let moved = p.engine.bounds(child).unwrap();
+        assert!((moved.x - before.x - 20.0).abs() < 0.001, "{mode}: {before:?} -> {moved:?}");
+        assert!((moved.y - before.y - 10.0).abs() < 0.001, "{mode}");
+        assert_eq!(p.mark(), Some(moved));
+        p.row_field("geometry.position");
+        assert_eq!(p.field_value("geometry.position").as_deref(), Some(mode), "the authored mode stays");
+    }
+}
+
+/// A nested Thing's geometry offsets use its actual runtime parent's
+/// coordinates, including parent transforms, camera pan and camera zoom.
+#[test]
+fn canvas_drag_uses_nested_parent_space_after_pan_and_zoom() {
+    let mut p = Direct::start_with(archive_with(&[MOVE_SCENE]));
+    p.press(p.page_row("move-scene"));
+    p.wheel(700.0, 400.0, -30.0);
+    p.t += desen_core::interaction::constants::WHEEL_SEQUENCE_GAP_MS;
+    p.input(InputKind::Wheel(desen_frame::WheelInput {
+        position: Point { x: 600.0, y: 300.0 },
+        delta: Point { x: 0.0, y: 30.0 },
+        unit: desen_frame::WheelUnit::Px,
+        modifiers: Modifiers { ctrl: true, ..Modifiers::default() },
+        source: desen_frame::WheelSource::Mouse,
+        phase: None,
+        momentum: false,
+    }));
+    p.tick();
+    let id = format!("{MOVE_ROOT}/scaled/child");
+    let child = p.drawn(MOVE_ROOT, &id);
+    let root = p.drawn(MOVE_ROOT, MOVE_ROOT);
+    let before = p.engine.bounds(child).unwrap();
+    let root_before = p.engine.bounds(root).unwrap();
+    let (x, y) = p.center(child);
+    p.pointer(PointerPhase::Down, x, y);
+    p.tick();
+    assert_eq!(p.mark(), Some(before), "an unselected nested hit selects the child");
+    p.pointer(PointerPhase::Move, x + 40.0, y + 24.0);
+    p.tick();
+    let moved = p.engine.bounds(child).unwrap();
+    assert!((moved.x - before.x - 40.0).abs() < 0.002, "nested scroller: {before:?} -> {moved:?}");
+    assert!((moved.y - before.y - 24.0).abs() < 0.002);
+    assert_eq!(p.engine.bounds(root), Some(root_before));
+    p.pointer(PointerPhase::Up, x + 40.0, y + 24.0);
+    p.tick();
+    assert_eq!(p.mark(), p.engine.bounds(child));
+    p.row_field("geometry.position.x");
+    let zoom = before.width / 30.0;
+    let px: f64 = p.field_value("geometry.position.x").unwrap().parse().unwrap();
+    let py: f64 = p.field_value("geometry.position.y").unwrap().parse().unwrap();
+    assert!((px - 10.0 - 40.0 / zoom).abs() < 0.001);
+    assert!((py - 10.0 - 24.0 / zoom).abs() < 0.001);
+    p.select(&format!("{MOVE_ROOT}/scaled"));
+    p.assign("manipulation.editable", "false");
+    let locked = p.engine.bounds(child).unwrap();
+    let (x, y) = p.center(child);
+    p.pointer(PointerPhase::Down, x, y);
+    p.tick();
+    assert_eq!(p.mark(), Some(locked), "an ancestor's lock still allows selection");
+    p.pointer(PointerPhase::Move, x + 30.0, y + 20.0);
+    p.tick();
+    p.pointer(PointerPhase::Up, x + 30.0, y + 20.0);
+    p.tick();
+    assert_eq!(p.engine.bounds(child), Some(locked), "an ancestor's lock forbids movement");
+    assert_eq!(p.mark(), Some(locked));
+}
+
+/// Dragging an already selected instance keeps its root selected; a pure
+/// next click still enters it under the existing scope selection rule.
+#[test]
+fn canvas_drag_keeps_an_instance_selected_until_a_pure_click_enters_it() {
+    let mut p = Direct::start_with(archive_with(&[PROBE]));
+    p.press(p.page_row("probe"));
+    let id = format!("{PROBE_ROOT}/first");
+    let root = p.drawn(PROBE_ROOT, &id);
+    let child = p.drawn(PROBE_ROOT, &format!("{id}/.name"));
+    let (x, y) = p.center(child);
+    p.pointer(PointerPhase::Down, x, y);
+    p.tick();
+    assert_eq!(p.mark(), p.engine.bounds(root));
+    p.pointer(PointerPhase::Move, x + 35.0, y - 20.0);
+    p.tick();
+    p.pointer(PointerPhase::Up, x + 35.0, y - 20.0);
+    p.tick();
+    assert_eq!(p.mark(), p.engine.bounds(root), "release must not drill into the instance");
+    let before = p.engine.bounds(root).unwrap();
+    let (x, y) = p.center(child);
+    p.pointer(PointerPhase::Down, x, y);
+    p.tick();
+    assert_eq!(p.mark(), Some(before), "press on the selected instance keeps the root");
+    p.pointer(PointerPhase::Move, x + 20.0, y - 10.0);
+    p.tick();
+    p.pointer(PointerPhase::Up, x + 20.0, y - 10.0);
+    p.tick();
+    assert_eq!(p.mark(), p.engine.bounds(root));
+    p.press(child);
+    assert_eq!(p.mark(), p.engine.bounds(child), "a pure click still enters the selected instance");
+}
+
+/// Gesture cancellation restores the authored expression exactly and keeps
+/// selection. A cancelled press before SLOP leaves later edits live.
+#[test]
+fn cancelling_canvas_drag_restores_expressions_and_cancelling_press_keeps_edits_live() {
+    let mut p = Direct::start_with(archive_with(&[MOVE_SCENE]));
+    p.press(p.page_row("move-scene"));
+    let id = format!("{MOVE_ROOT}/plain");
+    let child = p.drawn(MOVE_ROOT, &id);
+    let before = p.engine.bounds(child).unwrap();
+    let before_world =
+        p.engine.pipeline().geometry().bounds(child, desen_core::engine::scene::Space::World).unwrap();
+    let (x, y) = p.center(child);
+    p.pointer(PointerPhase::Down, x, y);
+    p.pointer(PointerPhase::Move, x + 50.0, y + 30.0);
+    p.tick();
+    assert!((p.engine.bounds(child).unwrap().x - before.x - 50.0).abs() < 0.001);
+    p.key_with("Escape", Modifiers::default());
+    p.tick();
+    assert_eq!(p.engine.bounds(child), Some(before));
+    assert_eq!(p.mark(), Some(before), "cancellation keeps the press selection");
+    p.pointer(PointerPhase::Up, x + 50.0, y + 30.0);
+    p.tick();
+    p.row_field("geometry.position.x");
+    assert_eq!(p.field_value("geometry.position.x").as_deref(), Some("25% - 100"));
+    let (x, y) = p.center(child);
+    p.pointer(PointerPhase::Down, x, y);
+    p.pointer(PointerPhase::Move, x + 40.0, y + 20.0);
+    p.tick();
+    assert!((p.engine.bounds(child).unwrap().x - before.x - 40.0).abs() < 0.001);
+    p.pointer(PointerPhase::Cancel, x + 40.0, y + 20.0);
+    p.tick();
+    assert_eq!(p.engine.bounds(child), Some(before), "a shell cancellation drops the preview too");
+    assert_eq!(p.mark(), Some(before));
+    let (x, y) = p.center(child);
+    p.pointer(PointerPhase::Down, x, y);
+    p.pointer(PointerPhase::Cancel, x, y);
+    p.tick();
+    p.assign("geometry.position.x", "80");
+    let edited =
+        p.engine.pipeline().geometry().bounds(child, desen_core::engine::scene::Space::World).unwrap();
+    assert!(
+        (edited.x - before_world.x - 55.0).abs() < 0.001,
+        "an unclaimed cancelled press cannot freeze the drawing"
+    );
+    assert_eq!(p.field_value("geometry.position.x").as_deref(), Some("80"));
+}
+
+/// The template's root moves its App workspace presentation. Its examples
+/// stay together, and the independent definition gains no placement or
+/// runtime geometry lines.
+#[test]
+fn canvas_drag_moves_template_presentation_without_editing_the_template_root() {
+    let mut p = Direct::start_with(archive_with(&[CHIP]));
+    p.press(p.page_row("chip"));
+    let off = format!("{CHIP_ROOT}[off]");
+    let on = format!("{CHIP_ROOT}[on]");
+    let first = p.drawn(&off, &off);
+    let second = p.drawn(&on, &on);
+    let before = p.engine.bounds(first).unwrap();
+    let other_before = p.engine.bounds(second).unwrap();
+    let (x, y) = ((before.x + 3.0) as f32, (before.y + 3.0) as f32);
+    p.pointer(PointerPhase::Down, x, y);
+    p.tick();
+    assert_eq!(p.mark(), Some(before));
+    p.pointer(PointerPhase::Move, x + 80.0, y + 50.0);
+    p.tick();
+    p.pointer(PointerPhase::Up, x + 80.0, y + 50.0);
+    p.tick();
+    let moved = p.engine.bounds(first).unwrap();
+    let other_moved = p.engine.bounds(second).unwrap();
+    assert!((moved.x - before.x - 80.0).abs() < 0.001, "{before:?} -> {moved:?}");
+    assert!((moved.y - before.y - 50.0).abs() < 0.001);
+    assert!((other_moved.x - other_before.x - 80.0).abs() < 0.001);
+    assert!((other_moved.y - other_before.y - 50.0).abs() < 0.001);
+    assert_eq!(p.mark(), Some(moved));
+    for axis in ["x", "y"] {
+        p.row_field(&format!("geometry.position.{axis}"));
+        assert_eq!(p.field_value(&format!("geometry.position.{axis}")).as_deref(), Some(""));
+        assert!(p.engine.find(&format!("{ROOT}/properties-panel/.canvas-{axis}")).is_none());
+    }
+    p.press(p.page_row("playground"));
+    p.press(p.page_row("chip"));
+    assert_eq!(
+        p.engine.bounds(p.drawn(&off, &off)),
+        Some(moved),
+        "the App remembers the presentation position"
+    );
+    let label_id = format!("{off}/label");
+    let label = p.drawn(&off, &label_id);
+    let label_before = p.engine.bounds(label).unwrap();
+    let (x, y) = p.center(label);
+    p.pointer(PointerPhase::Down, x, y);
+    p.tick();
+    assert_eq!(p.mark(), Some(label_before));
+    p.pointer(PointerPhase::Move, x + 20.0, y + 10.0);
+    p.tick();
+    p.pointer(PointerPhase::Up, x + 20.0, y + 10.0);
+    p.tick();
+    let label_moved = p.engine.bounds(label).unwrap();
+    assert!((label_moved.x - label_before.x - 20.0).abs() < 0.001);
+    assert!((label_moved.y - label_before.y - 10.0).abs() < 0.001);
+    assert_eq!(p.highlighted(&format!("{CHIP_ROOT}/label")).as_deref(), Some("true"));
+    p.row_field("geometry.position.x");
+    assert_eq!(p.field_value("geometry.position.x").as_deref(), Some("20"));
+    assert_eq!(p.field_value("geometry.position.y").as_deref(), Some("10"));
+}
+
+/// A press or drag on empty canvas has no editable Thing to move. The
+/// camera stays still and no root's document placement changes.
+#[test]
+fn canvas_drag_on_empty_space_clears_selection_without_moving_anything() {
+    let mut p = Direct::start_with(archive_with(&[MOVE_SCENE]));
+    p.press(p.page_row("move-scene"));
+    p.select(MOVE_ROOT);
+    let root = p.drawn(MOVE_ROOT, MOVE_ROOT);
+    let before = p.engine.bounds(root).unwrap();
+    let (x, y) = p.on_canvas(20.0, 20.0);
+    p.pointer(PointerPhase::Down, x, y);
+    p.tick();
+    assert_eq!(p.mark(), None, "an empty press clears selection immediately");
+    p.pointer(PointerPhase::Move, x + 80.0, y + 50.0);
+    p.tick();
+    p.pointer(PointerPhase::Up, x + 80.0, y + 50.0);
+    p.tick();
+    assert_eq!(p.mark(), None);
+    assert_eq!(p.engine.bounds(root), Some(before));
+}
