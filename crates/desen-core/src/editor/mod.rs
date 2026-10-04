@@ -356,7 +356,7 @@ pub enum Pick {
     Level(Level),
     Line(LineRef),
     Value(Value),
-    /// A free input: literal text, a number, a color, a name (docs/playground-v2.md).
+    /// A free input: literal text, a number, a color or a name.
     Input(Input),
     Target(Target),
     Name(String),

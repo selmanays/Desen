@@ -1,10 +1,10 @@
 # Desen Decisions
 
-Son güncelleme: 2026-10-03
+Son güncelleme: 2026-10-04
 
 ## Amaç
 
-Desen geleneksel frontend'i ortadan kaldırır. Tasarımcı Desen Editor'de tasarlar ve tasarladığı şey, hiç backend yokken bile çalışan bir arayüzdür. Geliştirici arayüzü kodlamaz, sadece binding yapar. Tasarım koda, kod da tasarıma dönüştürülmez; tasarımın sahibi her zaman tasarımcıdır.
+Desen geleneksel frontend'i ortadan kaldırır. Tasarımcı Desen App'de tasarlar ve tasarladığı şey, hiç backend yokken bile çalışan bir arayüzdür. Geliştirici arayüzü kodlamaz, sadece binding yapar. Tasarım koda, kod da tasarıma dönüştürülmez; tasarımın sahibi her zaman tasarımcıdır.
 
 ## Nasıl çalışır
 
@@ -20,7 +20,7 @@ Adım adım akışlar: [flows.md](flows.md).
 
 ## Kararlar
 
-1. **Tek yapı taşı thing.** Görünümü, davranışı ve state'i taşıdığı property'lerle belirlenir. Children'ı olan thing'e things denir; bu ayrı bir tür değil, sadece bir ad. Bir senaryo kurulamıyorsa yeni tür ya da bir component'e özel capability eklenmez; ontology evrensel bir capability ile genişletilir. Ölçüt: bu ontology ile yapılan Desen Editor, tasarımcının yaratıcılığıyla kendisinden daha gelişmiş bir editor üretebilmeli.
+1. **Tek yapı taşı thing.** Görünümü, davranışı ve state'i taşıdığı property'lerle belirlenir. Children'ı olan thing'e things denir; bu ayrı bir tür değil, sadece bir ad. Bir senaryo kurulamıyorsa yeni tür ya da bir component'e özel capability eklenmez; ontology evrensel bir capability ile genişletilir. Ölçüt: bu ontology ile yapılan Desen App, tasarımcının yaratıcılığıyla kendisinden daha gelişmiş bir editor üretebilmeli.
 2. **Aynı kelime, farklı niyet.** [Ontology](thing-ontology.md)'de birden fazla alanda geçen kelimeler tekrar değil. Bir kavramın gerçek adı ontology'deki tam path'idir: `navigation.transition` ile `motion.transition` ayrı kavramlardır.
 3. **Tasarımcı geliştirici işi yapmaz.** Deneyimi tasarlar. Geliştirici binding'leri işin başında ya da ortasında sağlar, tasarımcı bunları editor'de tasarımına bağlar.
 4. **Editor çok basit kalır.** Tasarımcı ile geliştirici arasındaki sınırı temiz tutmak zor olsa da editor'ün basitliğinden ödün verilmez.
@@ -44,3 +44,5 @@ Adım adım akışlar: [flows.md](flows.md).
 ## Çalışma alanları
 
 [Page ile Thing ayrımı](decisions/page-workspaces.md): boş çalışma alanı Thing oluşturmaz; screen rolü tasarımcıya aittir.
+
+[Desen App kaynak sınırı](decisions/app-source-boundary.md): tasarımcı uygulaması `app/` alanında, genel motor ve geliştirici sistemleri ayrı kaynak alanlarında geliştirilir.

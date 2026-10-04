@@ -8,7 +8,7 @@ Aşağıdaki tree, bir thing'in sahip olabileceği capability'leri listeler. Baz
 
 Her capability'nin runtime değeri okunabilir: `self.interaction.pointer.hovered`, `@list.scroll.offset`.
 
-Ontology evrenseldir. Bir senaryo mevcut capability'lerle kurulamıyorsa yeni bir tür ya da bir component'e özel capability eklenmez; ontology evrensel bir capability ile genişletilir. Ölçüt: bu ontology ile yapılan Desen Editor, tasarımcının yaratıcılığıyla kendisinden daha gelişmiş bir editor üretebilmeli. Senaryolar: [samples](samples/README.md).
+Ontology evrenseldir. Bir senaryo mevcut capability'lerle kurulamıyorsa yeni bir tür ya da bir component'e özel capability eklenmez; ontology evrensel bir capability ile genişletilir. Ölçüt: bu ontology ile yapılan Desen App, tasarımcının yaratıcılığıyla kendisinden daha gelişmiş bir editor üretebilmeli. Senaryolar: [samples](samples/README.md).
 
 ```
 THING

@@ -1,7 +1,7 @@
 #!/bin/sh
-# Runs the Playground version 2 Tasks trial (docs/playground-v2.md):
+# Runs the Desen App version 2 Tasks trial (app/docs/version-2.md):
 #
-#   scripts/trial.sh app [--alt]   the answer key on http://127.0.0.1:8000/
+#   scripts/trial.sh tasks [--alt]   the answer key on http://127.0.0.1:8000/
 #   scripts/trial.sh api [flags]   the local API on http://127.0.0.1:8787/api
 #                                  (flags: --delay-ms N, --fail-list, --shape alt)
 #   scripts/trial.sh editor        the trial editor (reserved, stage H3)
@@ -20,11 +20,11 @@ set -eu
 cd "$(dirname "$0")/.."
 
 usage() {
-  echo "usage: scripts/trial.sh app [--alt] | api [--delay-ms N] [--fail-list] [--shape alt] | editor | designed" >&2
+  echo "usage: scripts/trial.sh tasks [--alt] | api [--delay-ms N] [--fail-list] [--shape alt] | editor | designed" >&2
   exit 2
 }
 
-# The same default UI port as scripts/playground.sh.
+# The same default UI port as app/scripts/web.sh.
 port_for() {
   port="${PORT:-8000}"
   case "$port" in
@@ -48,7 +48,7 @@ build_web() {
 command="$1"
 shift
 case "$command" in
-  app)
+  tasks)
     bindings=bindings.json
     case "${1:-}" in
       '') ;;

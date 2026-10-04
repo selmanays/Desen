@@ -43,7 +43,7 @@ fn texts(files: &[(&str, &str)]) -> Value {
 }
 
 fn playground() -> Value {
-    document("playground.desen")
+    document("app/app.desen")
 }
 
 fn tasks() -> Value {
@@ -481,7 +481,7 @@ fn the_properties_panel_example_shows_a_selected_things_rows() {
 /// each example.
 #[test]
 fn node_ids_are_the_runtime_identities() {
-    let dir = repo("playground.desen");
+    let dir = repo("app/app.desen");
     let files = archive_folder(&dir).unwrap().into_entries().into_iter().map(|e| (e.path, e.bytes)).collect();
     let mut rt = Runtime::new(&crate::compile::tests::playground_package()).unwrap();
     rt.set_package_files(files);

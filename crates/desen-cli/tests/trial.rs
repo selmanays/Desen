@@ -1,4 +1,4 @@
-//! The baseline of the Playground version 2 Tasks trial (docs/playground-v2.md): `desen check` on
+//! The baseline of the Playground version 2 Tasks trial (app/docs/version-2.md): `desen check` on
 //! the answer key reports exactly the constructs this engine build lacks
 //! (R7403, 09 §7.3 item 5) and nothing else. As a stage completes one of
 //! them for the subset, its line leaves this list.

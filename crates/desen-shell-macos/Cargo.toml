@@ -5,15 +5,15 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+[features]
+default = []
+app-tests = []
+
 [dependencies]
 desen-frame.workspace = true
 desen-core.workspace = true
 desen-render-cpu.workspace = true
 desen-shell.workspace = true
-
-[dev-dependencies]
-# Only for the pixel test: the macOS path must show what the web shell shows.
-desen-shell-web.workspace = true
 
 # AppKit needs the process's main thread: these tests bring their own main.
 [[test]]
@@ -23,6 +23,7 @@ harness = false
 [[test]]
 name = "smoke"
 harness = false
+required-features = ["app-tests"]
 
 [lints]
 workspace = true

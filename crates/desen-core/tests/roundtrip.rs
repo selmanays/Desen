@@ -48,7 +48,7 @@ fn first_difference(expected: &str, actual: &str) -> String {
 }
 
 fn playground_files() -> Vec<(String, String)> {
-    let root = repo().join("playground.desen");
+    let root = repo().join("app/app.desen");
     let mut files = Vec::new();
     let mut stack = vec![root.clone()];
     while let Some(dir) = stack.pop() {

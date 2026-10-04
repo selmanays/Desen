@@ -15,9 +15,9 @@ Bu liste sağdaki Properties panelinin giriş biçimlerini belirler. Hiçbir pro
 - **Ham input:** list, map, record, referans ve ifade gibi bu turda tek kontrolle tamamlanamayan biçimler mevcut input’ta kalır. Karma alanların bileşik dalları da korunur.
 - **Temizle:** property satırını kaldırır; tasarıma `none` yazmaz. Seçim açılması tasarıma bir değer atamaz.
 - Seçenekler Thing bağlamında checker'dan gelir. Screen root'unda `geometry.size`, `.width` ve `.height` için `fill` sunulmaz ve elle yazılırsa reddedilir; child ve template kullanımında korunur.
-- Bütün alanlarda mevcut ifade yazımı korunur. Bu belge ilişkili property’leri otomatik doldurmaz; geçerliliği gerçek checker belirler. Sınıflandırma, her alanın bugünkü engine’de uygulanmış olduğunu söylemez ([engine kapsamı](engine-scope.md)).
+- Bütün alanlarda mevcut ifade yazımı korunur. Bu belge ilişkili property’leri otomatik doldurmaz; geçerliliği gerçek checker belirler. Sınıflandırma, her alanın bugünkü engine’de uygulanmış olduğunu söylemez ([engine kapsamı](../../docs/engine-scope.md)).
 
-Kaynak: [şema modeli](language/schema/00-model.md) §3.1, §15.2–§15.3 ve [engine type’ları](language/05-expressions-types-functions.md) §4. Üretici `gen_schema.py` ile aynı satırları ve etiketleri okur. Group kısaltmaları ve composite satırlar da ayrı property olarak sayılır; alternatif başlıklar sayılmaz.
+Kaynak: [şema modeli](../../docs/language/schema/00-model.md) §3.1, §15.2–§15.3 ve [engine type’ları](../../docs/language/05-expressions-types-functions.md) §4. Üretici `gen_schema.py` ile aynı satırları ve etiketleri okur. Group kısaltmaları ve composite satırlar da ayrı property olarak sayılır; alternatif başlıklar sayılmaz.
 
 Template instance’larının parameter alanları tasarımın kendi tanımından gelir; sabit ontology path’i değildir. Aynı giriş ayrımı, her parameter’ın bildirilen type’ına göre uygulanır.
 
@@ -663,7 +663,7 @@ Bunlar basit değer property’lerinden ayrıdır. Olaylar action veya action li
 
 ## Property olmayan ontology satırları
 
-Bu satırlar kaldırılmadı; yukarıdaki değer girişlerine dahil değiller. Readout’lar ölçülen değerlerdir, function/request satırları çağrı hedefleridir; değer tutmayan group ve alternative satırları hiyerarşiyi gösterir. Bütün satırlar [şemanın domain dosyalarında](language/schema/00-model.md#1-dosyalar-ve-satır-biçimi) kalır.
+Bu satırlar kaldırılmadı; yukarıdaki değer girişlerine dahil değiller. Readout’lar ölçülen değerlerdir, function/request satırları çağrı hedefleridir; değer tutmayan group ve alternative satırları hiyerarşiyi gösterir. Bütün satırlar [şemanın domain dosyalarında](../../docs/language/schema/00-model.md#1-dosyalar-ve-satır-biçimi) kalır.
 
 | Şema class’ı | Satır sayısı |
 |---|---:|

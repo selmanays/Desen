@@ -1,4 +1,4 @@
-//! The Playground version 1 editor's own expressions (docs/playground-v1.md), read from the
+//! The Desen App's own expressions, read from the
 //! package files and evaluated against a fake running package: the editor
 //! of its own package (08 §8.2, §9).
 
@@ -8,9 +8,9 @@ use crate::schema::{self, Class};
 use crate::syntax::document::{File, Thing, ThingTree};
 use crate::syntax::node::Node;
 
-const SCREEN: &str = include_str!("../../../../../playground.desen/pages/playground.dsn");
-const PROPERTY_ROW: &str = include_str!("../../../../../playground.desen/templates/property-row.dsn");
-const SELECTION_MARK: &str = include_str!("../../../../../playground.desen/templates/selection-mark.dsn");
+const SCREEN: &str = include_str!("../../app.desen/pages/playground.dsn");
+const PROPERTY_ROW: &str = include_str!("../../app.desen/templates/property-row.dsn");
+const SELECTION_MARK: &str = include_str!("../../app.desen/templates/selection-mark.dsn");
 
 fn tree(path: &str, source: &str) -> ThingTree {
     match crate::syntax::parse_file(path, source.as_bytes()) {

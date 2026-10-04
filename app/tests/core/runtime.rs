@@ -1,4 +1,4 @@
-//! The playground package (docs/mvp.md) running headless: an editor of its
+//! The Desen App package running headless: an editor of its
 //! own package (08 §8.2, §9). Layout is left out, so what needs bounds, the
 //! canvas's hit testing and its Add tool, is in the web shell's tests.
 
@@ -21,7 +21,7 @@ const IN_USE: &str = "pages/playground.dsn#playground[in-use]";
 /// The playground launched as the engine launches it: its archive's
 /// entries are what `data.package.files` reads.
 fn launch() -> Harness {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../playground.desen");
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app/app.desen");
     let files = archive_folder(&dir).unwrap().into_entries().into_iter().map(|e| (e.path, e.bytes)).collect();
     let mut rt = Runtime::new(&playground_package()).unwrap();
     rt.set_package_files(files);
@@ -34,7 +34,7 @@ fn launch() -> Harness {
 /// the same way on `host`, which answers the geometry readouts: the editor
 /// opens it, extra pages included.
 fn launch_on(extra: &[(&str, &str)], mut host: Box<dyn Host>) -> Harness {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../playground.desen");
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app/app.desen");
     let mut files: Vec<(String, Vec<u8>)> =
         archive_folder(&dir).unwrap().into_entries().into_iter().map(|e| (e.path, e.bytes)).collect();
     files.extend(extra.iter().map(|(path, text)| (path.to_string(), text.as_bytes().to_vec())));

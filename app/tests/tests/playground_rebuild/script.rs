@@ -2,7 +2,7 @@
 //! project in the playground, and the coverage guard that names every node
 //! of K no act can build.
 //!
-//! Each act is one thing the playground's UI offers (docs/playground-v1.md): New
+//! Each act is one thing the playground's UI offers (app/docs/version-1.md): New
 //! project, + Page, + Thing, Page name, Entry, canvas placement fields,
 //! a Pages row, a Layers row with Select
 //! or with Add, the Name row, a line row (a fixed, argument or pending row)

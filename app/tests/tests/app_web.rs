@@ -1,4 +1,4 @@
-//! The MVP playground (docs/playground-v1.md) end to end and headless: its archive
+//! Desen App (app/docs/version-1.md) end to end and headless: its archive
 //! loads into the engine behind the web shell, launches, and scripted
 //! inputs drive it; every frame is rendered by the CPU renderer. The
 //! playground is an editor of its own package: it edits the open project
@@ -35,7 +35,7 @@ fn archive() -> Vec<u8> {
 /// extra pages too.
 fn archive_with(extra: &[(&str, &str)]) -> Vec<u8> {
     use desen_core::base::archive::{Archive, Entry};
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../playground.desen");
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../app.desen");
     let mut entries = desen_core::base::archive::archive_folder(&dir).unwrap().into_entries();
     entries.extend(
         extra.iter().map(|(path, text)| Entry { path: path.to_string(), bytes: text.as_bytes().to_vec() }),
@@ -2853,7 +2853,7 @@ fn the_drawn_editor_starts_no_project() {
 
 /// Frame times of the editor: launch, a quiet frame, selecting through
 /// Layers and on the canvas, opening a page and scrolling the panel. Run in
-/// release mode with `--release -p desen-shell-web --test playground
+/// release mode with `--release -p desen-app-tests --test app_web
 /// playground_times -- --ignored --nocapture`.
 /// The root of a template page's example, by the example's name (08 §6.2
 /// item 2).
@@ -3494,7 +3494,7 @@ fn playground_times() {
 /// Layers rows: each switch gives every Properties row its new text, with
 /// the panel's ~1,200 row things mounted and the canvas drawing the
 /// editor's own page. Run in release mode with `--release
-/// -p desen-shell-web --test playground playground_switch_times --
+/// -p desen-app-tests --test app_web playground_switch_times --
 /// --ignored --nocapture`.
 #[test]
 #[ignore]
@@ -3531,7 +3531,7 @@ fn playground_switch_times() {
 /// root of the open playground page runs `set` through `run-command`, and
 /// the frame draws the new document on the canvas and in the panel. The
 /// semantics tree is kept, to see that every commit is written. Run in
-/// release mode with `--release -p desen-shell-web --test playground
+/// release mode with `--release -p desen-app-tests --test app_web
 /// playground_commit_times -- --ignored --nocapture`.
 #[test]
 #[ignore]

@@ -1,6 +1,6 @@
 # Engineering
 
-Son güncelleme: 2026-09-27
+Son güncelleme: 2026-10-04
 
 Desen'in Rust kodunun nasıl yazılacağı. Bundan sonra yazılan her kod bu kurallara uyar.
 
@@ -9,7 +9,7 @@ Desen'in Rust kodunun nasıl yazılacağı. Bundan sonra yazılan her kod bu kur
 - Rust stable, 2024 edition. Sürüm workspace kurulurken `rust-toolchain.toml` ile sabitlenir ve bilinçli olarak yükseltilir.
 - `rustfmt` varsayılan ayarlarla çalışır.
 - `clippy` uyarıları hata sayılır.
-- Türkçe sadece `docs/` klasöründe kullanılır. Kod, identifier'lar, yorum satırları, test adları, hata mesajları, commit mesajları ve `docs/` dışındaki her dosya İngilizcedir. Yorumlar az olur ve "neden"i anlatır.
+- Türkçe sadece `docs/` klasörlerinde kullanılır; `app/docs/` buna dahildir. Kod, identifier'lar, yorum satırları, test adları, hata mesajları, commit mesajları ve bu klasörlerin dışındaki her dosya İngilizcedir. Yorumlar az olur ve "neden"i anlatır.
 
 ## Dependency kuralı
 
@@ -18,6 +18,8 @@ Desen'in Rust kodunun nasıl yazılacağı. Bundan sonra yazılan her kod bu kur
 - Platformla konuşmak için gereken bağlantıları kendimiz yazarız: web için WebAssembly import'ları ve küçük bir JavaScript katmanı, macOS için Objective-C runtime çağrıları.
 
 ## Workspace
+
+Desen App’in tasarımı, belgeleri, başlatıcıları ve kabul testleri `app/` alanındadır. `app/tests/` içindeki `desen-app-tests` yalnız geliştirme crate’idir; ürün crate’leri ona veya App paketine bağlı değildir. Genel belge düzenleme modeli core’un `editor` modülüdür. Kaynak sahipliği [karar belgesinde](decisions/app-source-boundary.md) tanımlanır.
 
 ```
 crates/
@@ -41,6 +43,8 @@ desen-cli ──▶ desen-core
 
 - `desen-render-cpu` sadece `desen-frame`'e bağlıdır, `desen-core`'u hiç görmez. "Renderer dili bilmez" kuralını böylece derleyici garanti eder.
 - `desen-frame` hiçbir crate'e bağlı değildir. İçinde sadece veri tipleri vardır.
+- App kabul testleri engine ve shell’leri kullanır; bağımlılık yönü App testlerinden genel sisteme doğrudur. Genel motor, herhangi bir tasarımı çalıştırdığı gibi App’i de çalıştırır.
+- macOS’un App arayüzüyle yapılan canlı smoke koşusu, açıkça verilen `app-tests` test feature’ıyla kurulur. Tasarım ve arayüz beklentileri `app/tests/` içindedir; shell test sürücüsü platform bağlamını sağlar. Normal ürün derlemesi bu test kodunu içermez.
 
 ## `unsafe`
 
@@ -70,7 +74,7 @@ desen-cli ──▶ desen-core
 ## Testler
 
 - **Unit test:** her modülün kendi testleri.
-- **Round-trip:** her `.dsn` dosyası okunup geri yazıldığında birebir aynı çıkar. Sample'lar ve playground bu testin içindedir.
+- **Round-trip:** her `.dsn` dosyası okunup geri yazıldığında birebir aynı çıkar. Sample'lar ve app bu testin içindedir.
 - **Rastgele girdi:** kendi yazdığımız küçük bir üreteç rastgele belgeler oluşturur, round-trip ve parser'ın panic olmadığı kontrol edilir.
 - **Headless senaryo:** ekran olmadan tıklama ve girdi verilir, sonuç kontrol edilir. Senaryo kaydedilmiş bir shell → core mesaj stream'idir; Rust testi onu yeniden oynatır ([09](language/09-engine-publish-security.md) §4.1). CLI'ın test komutu yoktur; package test dosyaları language 1'in dışındadır ([09](language/09-engine-publish-security.md) §11 madde 7).
 - **Piksel:** renderer çıktısı referans görüntüyle karşılaştırılır.
@@ -79,9 +83,9 @@ desen-cli ──▶ desen-core
 ## Performans
 
 - Değişen ve görünen şey kadar iş yapılır: sadece etkilenen property'ler yeniden hesaplanır, sadece değişen bölge yeniden çizilir, ekranda olmayan içerik maddeleşmez. Mimarisi ve yol haritası [performance.md](performance.md)'dedir.
-- Web'de playground için hedef, kare başına 16 ms'nin altında kalmaktır.
+- Web'de app için hedef, kare başına 16 ms'nin altında kalmaktır.
 - Ölçümü kendi yazdığımız küçük bir benchmark aracı yapar. Performans kararları tahminle değil, ölçerek verilir.
-- Ölçüm kapıları: 10.000 ve 100.000 öğelik listeler ve playground'un seçim karesi, native ve WebAssembly'de.
+- Ölçüm kapıları: 10.000 ve 100.000 öğelik listeler ve app'in seçim karesi, native ve WebAssembly'de.
 - Boyut kapısı: web'de engine kodu brotli ile sıkıştırılmış halde en çok 1,5 MB'tır; font'lar wasm'ın içinde değil, ayrı dosyalar olarak bir kez yüklenir ([web.md](web.md)). Bugün wasm 13,3 MB, sıkıştırılmış 4,1 MB; bunun 9,6 MB'ı font'tur.
 
 ## Çalışma şekli

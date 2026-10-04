@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The Tasks trial's local API (docs/playground-v2.md), standard library only.
+"""The Tasks trial's local API (app/docs/version-2.md), standard library only.
 
 It stands for the developer's backend: the design never sees it, and
 trials/tasks/bindings.json maps the contract onto it. It listens on

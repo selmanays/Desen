@@ -653,8 +653,8 @@ Mount edilmiş bir thing'in runtime identity'si belge identity'sini genişletir.
 2. İnsan tasarımcının arayüzü ve AI agent aynı komutları ve aynı option set'lerini kullanır. Agent'ın arayüzü "typed soru, typed cevap"tır ve modelden bağımsızdır; sağlayıcılar değişse de komutlar ve option set'ler değişmez ([agent.md](../agent.md)).
 3. Her komuttan sonra checker çalışır. Checker dosya başına, bir interface graph'ının arkasında önbellekler; bir tuş vuruşu hiçbir zaman yeniden parse'a yol açmaz.
 4. Editor vendor edilmiş içeriği salt okunur gösterir ve hiç değiştirmez.
-5. Playground bir `desen::Package`'ı bu bölümün komutlarıyla, `run-command` üzerinden düzenler ([05](05-expressions-types-functions.md) §15.9). Metin girişli satırlar, araçlar ve panellerin yerleşimi gibi arayüz kararları sadece playground'a aittir ve dil kuralı değildir ([playground-v1.md](../playground-v1.md)). Bu bölüm Desen Editor'ün modelidir.
-6. **Normatif ve geçici kurallar.** Komut seti (§8.3), option set'leri (§8.5, §8.6), geçerlilik (§8.4), history (§8.8) ve canvas yalıtımı (§9.1–§9.3) normatiftir. Desen Editor'ün UX davranışları Desen Editor tasarlanana kadar geçicidir (provisional): açılış page'i (§8.2), etiket slug'ları (§8.7 madde 3), canvas'ta isabet ve ikinci tıklamayla instance'ın içine girme (§9.4) ve benzerleri. Geçici kurallar `> Geçici` notuyla işaretlidir.
+5. Desen App bir `desen::Package`'ı bu bölümün komutlarıyla, `run-command` üzerinden düzenler ([05](05-expressions-types-functions.md) §15.9). Metin girişli satırlar, araçlar ve panellerin yerleşimi gibi arayüz kararları sadece app'e aittir ve dil kuralı değildir ([sürüm 1](../../app/docs/version-1.md)). Bu bölüm genel belge düzenleme modelini tanımlar.
+6. **Normatif ve geçici kurallar.** Komut seti (§8.3), option set'leri (§8.5, §8.6), geçerlilik (§8.4), history (§8.8) ve canvas yalıtımı (§9.1–§9.3) normatiftir. Desen App'in UX davranışları Desen App arayüzü olgunlaşana kadar geçicidir (provisional): açılış page'i (§8.2), etiket slug'ları (§8.7 madde 3), canvas'ta isabet ve ikinci tıklamayla instance'ın içine girme (§9.4) ve benzerleri. Geçici kurallar `> Geçici` notuyla işaretlidir.
 7. **Açık satırlar.** Editor tasarımcının açıkça yazdığı bir satırı hiçbir zaman kendiliğinden silmez; özellikle bir instance override'ını ([03](03-things.md) §11). Bu kural normatiftir; ayrıntısı §8.10 madde 3'tedir.
 
 ### 8.2 Page, template çalışma alanı ve seçim
@@ -662,7 +662,7 @@ Mount edilmiş bir thing'in runtime identity'si belge identity'sini genişletir.
 1. **Page.** Page, sıfır ya da daha çok bağımsız üst düzey thing taşıyan çalışma alanıdır. Screen veya template değildir; otomatik thing doğurmaz. Canvas her üst düzey thing'i ve onun örneklerini çizer (§9.5). Screen page'deki bir thing'in rolüdür. Template page'den bağımsız, `templates/` altında saklanan tekrar kullanım tanımıdır; kendi çalışma alanında açılır ([03](03-things.md)).
 2. Komutların `page` alanı açık çalışma alanını adlandırır: page veya bağımsız template dosyası. Template çalışma alanı bir `Page` belgesi değildir. Açılışta entry screen'in bulunduğu page açılır; entry yoksa ada göre ilk page, page yoksa ada göre ilk template; ikisi de yoksa hiçbiri. Bu açılış page'idir. Açık page silinirse açılış page'i açılır ve seçim `none` olur, başka bir page'in thing'i seçili olsa da. `run-command` girişte `page: none` değerini açılış page’i olarak yorumlar; sonuçta açık page’in gerçek dosya yolunu verir. Sonuç `page` yalnız hiç page veya template kalmadıysa `none`’dır ([05](05-expressions-types-functions.md) §15.9).
 
-   > Geçici: Madde 2, Desen Editor tasarlanana kadar geçici UX davranışlarıdır (§8.1 madde 6).
+   > Geçici: Madde 2, Desen App arayüzü olgunlaşana kadar geçici UX davranışlarıdır (§8.1 madde 6).
 3. **Seçim** en çok bir node'dur: açık page'in bir canvas node'u (runtime identity'siyle, §6.2), bir belge thing'i (belge identity'siyle, §6.1), bir declaration node'u (bir type, bir contract üyesi, bir collection, bir sample ya da manifest) veya `none`. Belge thing'i seçimi canvas node'u olmayan thing'ler içindir: kaynağı editor'de boş olan bir `structure.each`'in, mount edilmemiş bir ancestor'ın ya da çözülmeyen bir instance'ın altındakiler (§9.1).
 4. **Düzenlenen node ve dosya.** Seçili bir canvas node'unun düzenlenen node'u `source`'udur: onu tanımlayan belge thing'i. Seçili bir belge thing'inin düzenlenen node'u kendisidir. Düzenlenen dosya, düzenlenen node'un dosyasıdır; seçim yokken açık page'in dosyasıdır. Template içi bir node'u düzenlemek bağımsız template dosyasını değiştirir ve değişiklik o template'in bütün instance'larına yansır.
 
@@ -820,7 +820,7 @@ Her komut parametresinin değeri, engine'in o anki belgeden ve `data.schema`'dan
 6. **Token'lar ve ölçekler.** Engine'in ayrılmış ölçek adları kataloğu yoktur. Type'ı hole'a uyan her token bir seçenektir ([schema/00](schema/00-model.md) §15); bir number ya da length collection'ının entry'leri onun adımlarıdır. Satırların adlandırılmış ölçeklere bağlanması token sistemiyle birlikte sonra kararlaştırılır. Package'ta hiç token yokken sunulacak değerler açık bir sorudur ([schema/00](schema/00-model.md) §15).
 
    > Geçici: Satırın type'ı `number`, `length`, `duration`, `angle`, `color` ya da `desen::Flex` kabul ediyorsa, facet'in sabit ve token seçeneklerinden sonra her tür için bir serbest giriş sunulur (`<number>`, `<length>` …). Seçenek, o türden bir değerle satır hatasız ve şimdiki değerinden farklı tamamlanabildiğinde sunulur. Girilen metin madde 12'ye göre tamamlanır.
-7. Playground’un geçici insan arayüzü değeri text olarak girer (§8.9). Desen Editor'de aynı option model insan arayüzünün seçicilerini besler ([agent.md](../agent.md) madde 10).
+7. Desen App’in geçici insan arayüzü değeri text olarak girer (§8.9). Desen App'de aynı option model insan arayüzünün seçicilerini besler ([agent.md](../agent.md) madde 10).
 8. **`none`.** Beklenen type'ı optional olan ya da bir leaf'in atanmamış kalabildiği her hole'da `none` bir seçenektir ve "atanmamış" demektir ([schema/00](schema/00-model.md) §15.3): koşulun dalları, `match` kolları, optional record alanları ve function argument'ları. Örneğin `self.responsive.pointer == coarse ? 44 : none`'ın `else` dalı. `none`'ın hata olduğu yerde sunulmaz: bir satırın ya da argument'ın bütün değeri (D2112), bir entry'nin default'u ve yazılmış bir action operand'ı (D0120). Oralarda atanmamışlık yazmamaktır; bir satırın değerini temizlemek `remove`'dur (§8.10 madde 1).
 9. **Yeni adlar.** Değerin içinde yeni bir ad isteyen her parça (declaration entry'si, custom event ve payload alanı, `let`, action `each` alias'ı, `structure.each` alias'ı, yeni bir symbol, beklenen type'ı olmayan bir record literal'inin alanı) adını §8.7'den alır: engine'in ürettiği ad, model çağrısı olmadan. Agent anlamlı bir ad isterse text model'i çağırabilir. Text model'in asıl işi görünen metinlerdir: text değerleri için "text model ile üret" seçeneği ([schema/00](schema/00-model.md) §15.2).
 10. **Lambda parametreleri.** Editor lambda parametrelerini kendisi adlandırır; ad bir seçenek değildir. Tek parametreli bir lambda `$x<n> -> …`, iki parametreli bir lambda `($x<n>, $i<n>) -> …` yazılır. n, bu adların hiçbirinin lambda'nın yazıldığı yerde görünmediği ([05](05-expressions-types-functions.md) §6.1) en küçük tamsayıdır (n ≥ 1): `sum($items, $x1 -> $x1.price)`, iç içe bir lambda'da `$x2`. Adlar her zaman bir sayı eki taşıdığından örtük `$item` ve `$index` alias'larıyla hiçbir zaman aynı olmaz ve görünen hiçbir adı yeniden kullanmaz (D1001). §8.7'nin ürettiği adların önekleri farklı olduğu için sonradan eklenen bir declaration da onlarla çakışmaz.
@@ -870,7 +870,7 @@ Her komut parametresinin değeri, engine'in o anki belgeden ve `data.schema`'dan
 
    `Gönder butonu` `gonder-butonu` olur.
 
-   > Geçici: Etiket ve slug davranışı Desen Editor tasarlanana kadar geçicidir (§8.1 madde 6).
+   > Geçici: Etiket ve slug davranışı Desen App arayüzü olgunlaşana kadar geçicidir (§8.1 madde 6).
 
 ### 8.8 History
 
@@ -878,18 +878,18 @@ Her komut parametresinin değeri, engine'in o anki belgeden ve `data.schema`'dan
 2. Bir adım, komutun editor'e yazdırdığı her şeyi içerir: normal form fix-it'leri, bir rename'in yeniden yazdığı referanslar ve rename satırı, iskeletler, `set(structure.instance, T)`'nin argument'ları.
 3. `undo()` son adımı geri alır: belgeyi, seçimi ve açık page'i adımdan önceki hâline getirir. `redo()` geri alınan son adımı yeniden uygular. Yeni bir adım redo'ları siler.
 4. History editing oturumu boyunca bellekte yaşar ve package'a yazılmaz.
-5. Playground’da undo ve redo yoktur ([playground-v1.md](../playground-v1.md)).
+5. Desen App’te undo ve redo yoktur ([sürüm 1](../../app/docs/version-1.md)).
 
 ### 8.9 Properties panel
 
 1. Panel düzenlenen node'un satırlarını gösterir. Satırlar, key satırları ve bekleyen satırlar [schema/00](schema/00-model.md) §17'dedir. Declaration node'larının panelleri aynı biçimdedir: değer tutan her node için bir satır.
-2. **Seçiciler.** Tasarımcı Desen dilini görmez. Desen Editor'de bir satırın değeri §8.5–§8.6'nın option set'lerinden kurulan seçicilerle girilir ([agent.md](../agent.md) madde 10).
-3. **Property girişleri.** Playground'un giriş kontrolleri kendi `.dsn` tasarımındadır ([playground-v1.md](../playground-v1.md)). Boolean ve sonlu seçenekler `value-controls` metadata'sından açılır seçicide gösterilebilir; seçmek mevcut `set`, temizlemek `remove` komutudur. Canonical Desen metni gösteren text input, sayı/birim, renk, metin, ifade ve bileşik değerler için korunur. Satırın input'u değerin tek satırlık canonical metnini gösterir: `format-value(key, value, true)`. Atanmamış bir satırın input'u boştur. Satır, input'un `input.commit` event'iyle değer atar ([06](06-behavior.md) §9.3):
+2. **Seçiciler.** Tasarımcı Desen dilini görmez. Desen App'de bir satırın değeri §8.5–§8.6'nın option set'lerinden kurulan seçicilerle girilir ([agent.md](../agent.md) madde 10).
+3. **Property girişleri.** Desen App'in giriş kontrolleri kendi `.dsn` tasarımındadır ([sürüm 1](../../app/docs/version-1.md)). Boolean ve sonlu seçenekler `value-controls` metadata'sından açılır seçicide gösterilebilir; seçmek mevcut `set`, temizlemek `remove` komutudur. Canonical Desen metni gösteren text input, sayı/birim, renk, metin, ifade ve bileşik değerler için korunur. Satırın input'u değerin tek satırlık canonical metnini gösterir: `format-value(key, value, true)`. Atanmamış bir satırın input'u boştur. Satır, input'un `input.commit` event'iyle değer atar ([06](06-behavior.md) §9.3):
    - boş metin ya da `none`: `remove`;
    - aksi halde metin `check-value(key, text)` ile okunur ve kontrol edilir ([05](05-expressions-types-functions.md) §15.9); hata yoksa `set` edilir;
    - `check-value`'nun hataları ya da reddedilen komutun diagnostic'leri (§8.4 madde 1) satırın altında görünür ve hiçbir şey yazılmaz.
 
-   Playground bu satırları kendi accordion template’inde ana parentlerine göre gruplar; argument’lar ayrı gruptadır. Yeni seçimde yazılmış en az bir satırı olan grup açık, diğerleri kapalı başlar. Başlık sadece yerel açıklık state’ini değiştirir. Kapalı satırlar mevcut `existence.visible` kuralıyla state’lerini korur ([schema/01](schema/01-geometry-layout.md), E1); gruplama engine’e özel bir panel davranışı eklemez.
+   Desen App bu satırları kendi accordion template’inde ana parentlerine göre gruplar; argument’lar ayrı gruptadır. Yeni seçimde yazılmış en az bir satırı olan grup açık, diğerleri kapalı başlar. Başlık sadece yerel açıklık state’ini değiştirir. Kapalı satırlar mevcut `existence.visible` kuralıyla state’lerini korur ([schema/01](schema/01-geometry-layout.md), E1); gruplama engine’e özel bir panel davranışı eklemez.
 
    | Satır | Input |
    |---|---|
@@ -956,7 +956,7 @@ Her komut parametresinin değeri, engine'in o anki belgeden ve `data.schema`'dan
 4. Canvas hiçbir eylemi çalıştırmadığı için (§9.1 madde 3) çizilen bir editor proje açmaz ve yeni proje başlatmaz.
 5. Agent'ta açmak ve yeni proje oturumu başlatan seçimlerdir; `done` gibi agent protokolüne aittir ([agent.md](../agent.md)).
 
-> Geçici: Bu eylemlerin arayüzü ve yeni projenin ilk page'inin adı Desen Editor tasarlanana kadar geçicidir (§8.1 madde 6).
+> Geçici: Bu eylemlerin arayüzü ve yeni projenin ilk page'inin adı Desen App arayüzü olgunlaşana kadar geçicidir (§8.1 madde 6).
 
 ---
 
@@ -1060,9 +1060,9 @@ thing node-view
 
 ### 9.4 Canvas'ta seçim
 
-> Geçici: Bu bölüm, ikinci tıklamayla instance'ın içine girme ve layers panel dahil, Desen Editor tasarlanana kadar geçicidir (§8.1 madde 6).
+> Geçici: Bu bölüm, ikinci tıklamayla instance'ın içine girme ve layers panel dahil, Desen App arayüzü olgunlaşana kadar geçicidir (§8.1 madde 6).
 
-1. **İsabet.** Pointer girdisi canvas yüzeyine gelir; çizilen node'lar passthrough'tur (§9.3). Editor isabet eden node H'yi kendisi bulur. Dilde nokta isabeti readout'u yoktur; geometry readout'ları paint sırasını ve boyanmış geometriyi değil, settled kutuyu bildirir ([schema/00](schema/00-model.md) §10 madde 6). Bu yüzden H, Playground'unda da, yaklaşıktır: editor mount edilmiş ve effectively görünür node'ları belge ağacının ters pre-order'ında gezer ve `geometry.space.bounds(viewport)`'u noktayı içeren ilk node'u alır. Tasarımın kendi `interaction.pointer.passthrough`'u true olan node'lar isabet almaz; çalışan uygulamada da girdiyi altlarına geçirirler. `geometry.position.z`, clip eden ancestor'lar, rotate ve skew (sadece bounding box) ve yuvarlatılmış köşeler hesaba girmez ([engine-scope.md](../engine-scope.md)).
+1. **İsabet.** Pointer girdisi canvas yüzeyine gelir; çizilen node'lar passthrough'tur (§9.3). Editor isabet eden node H'yi kendisi bulur. Dilde nokta isabeti readout'u yoktur; geometry readout'ları paint sırasını ve boyanmış geometriyi değil, settled kutuyu bildirir ([schema/00](schema/00-model.md) §10 madde 6). Bu yüzden H, Desen App'inda da, yaklaşıktır: editor mount edilmiş ve effectively görünür node'ları belge ağacının ters pre-order'ında gezer ve `geometry.space.bounds(viewport)`'u noktayı içeren ilk node'u alır. Tasarımın kendi `interaction.pointer.passthrough`'u true olan node'lar isabet almaz; çalışan uygulamada da girdiyi altlarına geçirirler. `geometry.position.z`, clip eden ancestor'lar, rotate ve skew (sadece bounding box) ve yuvarlatılmış köşeler hesaba girmez ([engine-scope.md](../engine-scope.md)).
 2. **Seviye ve kapsam.** Bir runtime identity'nin seviyesi içindeki `/.` sayısıdır; kapsamı, son `/.` adımından önceki kısmıdır. Seviye 0'daki node'lar page dosyasında yazılmış thing'lerdir ve kapsamları yoktur. Ancestor'lar runtime ağacındaki ancestor'lardır.
 3. **Seçim.** S seçili node olsun; S yoksa ya da bir belge thing'iyse (§8.2 madde 3) L = 0, aksi halde L S'nin seviyesidir.
    1. D, H'nin seviyesi L olan ve kapsamı S'ninkiyle aynı olan en derin ancestor-or-self'idir. Böyle bir node yoksa L = 0 olur ve D, H'nin seviyesi 0 olan en derin ancestor-or-self'idir.
@@ -1076,7 +1076,7 @@ thing node-view
 
 Template çalışma alanı yalnız kendi bağımsız tanımını ve örneklerini gösterir. İlk örnek editörün seçtiği sunum konumundadır; diğerleri aynı örnek aralığıyla yan yana çizilir. Bu sunum template belgesine geometry veya placement eklemez.
 
-> Geçici: Örneklerin canvas'taki yerleşimi ve adlarının gösterilmesi Desen Editor tasarlanana kadar geçicidir (§8.1 madde 6). Her örneğin ayrı çizilmesi, identity'si ve scope'u (§6.2, §9.1) normatiftir.
+> Geçici: Örneklerin canvas'taki yerleşimi ve adlarının gösterilmesi Desen App arayüzü olgunlaşana kadar geçicidir (§8.1 madde 6). Her örneğin ayrı çizilmesi, identity'si ve scope'u (§6.2, §9.1) normatiftir.
 
 1. Canvas açık page'in her üst düzey thing'ini canonical identity'siyle `examples(document, root)` ve `expand(document, root, scope)` üzerinden çizer ([05](05-expressions-types-functions.md) §15.9). Her örnek adı `scope.example` olur; dönen listedeki bütün root'lar çizilir. Page boşsa çağrı ve çizim yoktur.
 2. Page'in her üst düzey thing'i `placements` içindeki canvas konumuna yerleşir. Aynı thing'in örnekleri o noktadan başlayarak örnek sırasıyla soldan sağa, üstleri hizalı ve aralarında sabit bir boşlukla dizilir. Her thing §9.3 madde 6'daki gibi doğrudan çizilir; çevresinde editöre ait bir kutu yoktur. Placement, thing'in geometry satırlarını ve çalışan ekranın konumunu değiştirmez. Boş page hiçbir thing çizmez.

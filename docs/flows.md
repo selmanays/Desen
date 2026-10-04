@@ -1,12 +1,12 @@
 # Desen Flows
 
-Son güncelleme: 2026-09-26
+Son güncelleme: 2026-10-04
 
 Desen'in uçtan uca nasıl çalıştığı. Örnek olarak "Store" adlı bir uygulama kullanılıyor. Kararlar: [decisions.md](decisions.md).
 
 ## Kimler var
 
-- **Tasarımcı:** Desen Editor'de tasarlar ve yayınlar.
+- **Tasarımcı:** Desen App'de tasarlar ve yayınlar.
 - **Desen:** Package'ları saklar, uyumluluğu kontrol eder, PR açar, app'lere tasarım verir.
 - **Geliştirici:** Reposunda sadece `bindings.json`'u düzenler.
 - **App:** Son kullanıcının cihazında çalışır. İçinde Desen engine'i (core ve renderer) ile platform shell'i vardır.

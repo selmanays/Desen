@@ -2,6 +2,12 @@
 
 Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğrusunu söyleyen kaynak. En yeni ders en üsttedir.
 
+## 2026-10-04 — Test kaynağı ürün derlemesinden ayrı olmalı
+
+İlk kaynak taraması native smoke kodunun test amaçlı olmasını yeterli saydı; oysa normal macOS binary’sine de giriyordu. App yerleşimine bağlı beklentiler App test alanına taşındı ve açık geliştirme derlemesine ayrıldı. Kaynak sınırı yalnız klasör adıyla değil, normal derlemenin gerçek bağımlılık kaydıyla doğrulanmalıdır.
+
+Test dosyasını taşıyınca eski adına bakan koruma filtresi bazı testleri listeden düşürdü. Bağımsız inceleme bunu yakaladı; yeni App kaynakları da filtreye alındı. Taşınan testlerin fonksiyon listeleri ve üretilen belge bağlantıları ayrıca kontrol edildi.
+
 ## 2026-10-04 — Geçen test yanlış kuralı da koruyabilir
 
 Editörün kendini kurma testi, görünür canvas kutusunu Screen boyutu sayan eski kuralı da yeniden üretiyordu. Test ve spec'in uyuşması, kuralın vizyonla uyuştuğunu kanıtlamaz. Sonsuz alanda kamera ile tasarım Thing'inin ölçüsü ayrıdır; kurucu Screen root'ta `fill` değerini de geçersiz kıldı. Eski kapsam cümleleri güncel özellikleri anlatmalı; tarihsel kararlar yeni kuralın yerini alamaz.
@@ -66,7 +72,7 @@ Property satırlarına koşulsuz seçim izleyicisi eklemek, Thing değişince y�
 
 **Ne oldu.** Kurucu, playground'da "+ Page"e basınca yeni bir thing eklenmiş gibi hissedildiğini fark etti: yeni page seçiliyor, Properties paneli açılıyor ve köşede yeni thing'lere çizilen küçük kare çıkıyordu. İlk açıklamamda bunların çoğunu "bilinçli" saydım ve sadece kareyi gizlemeyi önerdim. Kurucu öneriyi doğru bulmadı.
 
-**Neyi neden yanlış anladım.** Page'i bir thing sandım. Playground page'i belgenin en üstündeki bir thing olarak saklıyor; [playground-v1.md](playground-v1.md) de "Page'ler de thing'dir ve aynı kurala uyar" diyordu. Davranışı açıklarken sadece bu ikisine baktım. İkisi aynı kısa yolu tarif ettiği için birbirini doğruladı ve ben de davranışı tasarımın gereği sandım.
+**Neyi neden yanlış anladım.** Page'i bir thing sandım. Playground page'i belgenin en üstündeki bir thing olarak saklıyor; [playground-v1.md](../app/docs/version-1.md) de "Page'ler de thing'dir ve aynı kurala uyar" diyordu. Davranışı açıklarken sadece bu ikisine baktım. İkisi aynı kısa yolu tarif ettiği için birbirini doğruladı ve ben de davranışı tasarımın gereği sandım.
 
 **Doğrusunu söyleyen doküman vardı.** Editör spec'i ([language/08](language/08-document-editor.md) §8.2–§8.3) page'i bir thing olarak değil, projenin bir birimi olarak tanımlar:
 - her screen ve template kendi page'idir;
@@ -83,4 +89,4 @@ Page'in bir root thing'i vardır, ama page o thing değildir. Bu komut seti norm
 - Bir uygulama dokümanı spec'ten bilerek ayrılıyorsa, ayrıldığı yerde bunu ve nedenini yazar.
 - Bir şeyin bir thing'den oluşması, onun canvas'a eklenen bir thing gibi davranacağı anlamına gelmez.
 
-**Düzeltme.** "+ Page" artık 08'deki `create` gibi çalışıyor: page adıyla doğuyor, açılıyor ve hiçbir şey seçilmiyor. Page yaşam kuralına uymuyor ve açık bir komutla siliniyor. Page canvas'ın kendisi: seçilmiyor ve Layers'ta görünmüyor ([playground-v1.md](playground-v1.md), Pages panel).
+**Düzeltme.** "+ Page" artık 08'deki `create` gibi çalışıyor: page adıyla doğuyor, açılıyor ve hiçbir şey seçilmiyor. Page yaşam kuralına uymuyor ve açık bir komutla siliniyor. Page canvas'ın kendisi: seçilmiyor ve Layers'ta görünmüyor ([playground-v1.md](../app/docs/version-1.md), Pages panel).

@@ -1008,7 +1008,7 @@ Düzenleme oturumu, `input.commit`'in row'u ve payload'ı (`value`, `cause`, `ch
 6. **Pencere.** Pencerenin system focus'unu kaybetmesi thing focus'unu değiştirmez (§5.11); oturum sürer ve commit olmaz.
 7. **IME.** Composition sırasında Enter sadece composition'ı onaylar; commit olmaz. Composition sürerken oturum biterse preedit önce input pipeline'ından geçerek değere eklenir, sonra ayrılma commit'i gelir.
 8. **`multiline`.** Enter ve shift+Enter yeni satır ekler; ayrılma yine commit eder. Enter ile gönderen bir tasarım `interaction.keyboard.key("Enter")` değerinde `prevent` yazar (§10.3).
-9. Commit bir built-in'dir; playground ya da bir tasarım kısayol eklemez.
+9. Commit bir built-in'dir; app ya da bir tasarım kısayol eklemez.
 
 ### 9.4 Overlay'de Escape
 

@@ -1,5 +1,5 @@
 //! What scripts/trial-guard.sh compares between the merge base and HEAD
-//! (docs/mvp-2.md): a digest of every output of the playground scenario,
+//! (app/docs/version-2.md): a digest of every output of the playground scenario,
 //! and the `data.schema` entries with the Properties rows the playground
 //! builds from them. The guard builds this file in both trees; the two
 //! ignored tests write their text to `$DESEN_GUARD_OUT/digest.txt` and

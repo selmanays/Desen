@@ -51,12 +51,12 @@ received is a chunk, and a close with code 1000 is the end.
 
 Stored values (spec 09 §5.5) live in the origin's `localStorage`, each under `desen:` and
 its 32-byte address in lowercase hex, its bytes in standard base64; launch sends every
-such entry, sorted by address. The playground's saved design is found this way, so
-`tests/storage.test.mjs` pins the key and the encoding.
+such entry, sorted by address. `tests/storage.test.mjs` pins this general storage protocol's key and encoding.
+Desen App does not yet save its edited document.
 
 `desen_shell_web.wasm` runs `desen_core::engine::Engine` with the CPU renderer
-(`export_create!` in `crates/desen-shell-web/src/platform.rs`). `scripts/playground.sh`
-builds it and serves the playground package.
+(`export_create!` in `crates/desen-shell-web/src/platform.rs`). `app/scripts/web.sh`
+builds it and serves the separate Desen App package.
 
 ## C ABI
 

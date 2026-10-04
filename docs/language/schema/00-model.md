@@ -618,9 +618,9 @@ Handler entry'lerinin `key` sütunu path'ten sonraki biçimi verir; `key X` face
 
 ## 17. Panel satırları
 
-Bu bölüm panelin bütün satırlarını tanımlar. Playground, tek değer seçimlerini `value-controls` ile açılabilir bir listede sunar; serbest literal'ler, key'ler (`("Enter")` gibi) ve tek seçimle kurulamayan değerler metin girdisinde kalır. Bu metin girdileri henüz dili gösterir; ileride karmaşık değerler de §15'in kurucularıyla seçilerek kurulabilir ([agent.md](../../agent.md), madde 10).
+Bu bölüm panelin bütün satırlarını tanımlar. Desen App, tek değer seçimlerini `value-controls` ile açılabilir bir listede sunar; serbest literal'ler, key'ler (`("Enter")` gibi) ve tek seçimle kurulamayan değerler metin girdisinde kalır. Bu metin girdileri henüz dili gösterir; ileride karmaşık değerler de §15'in kurucularıyla seçilerek kurulabilir ([agent.md](../../agent.md), madde 10).
 
-Playground’un kendi tasarımı bu satırları ana parent accordion’larında sunar ([08](../08-document-editor.md) §8.9). Kapalı bir grup satırlarını kaldırmaz; açılınca aynı girişlere erişilir. Satırların kapsamı ve grup içi sırası aşağıdaki kurallardır.
+Desen App’in kendi tasarımı bu satırları ana parent accordion’larında sunar ([08](../08-document-editor.md) §8.9). Kapalı bir grup satırlarını kaldırmaz; açılınca aynı girişlere erişilir. Satırların kapsamı ve grup içi sırası aşağıdaki kurallardır.
 
 1. `data.schema`'dan kurulan bir panel, seçili thing'in her key'i için bir satır gösterir. Her satır bir etiket ve tek bir değer girdisidir.
 2. **Sabit satırlar.** Leaf'lerin, mode group'ların, alias'ların, shorthand'li ve composite group'ların, declaration key'lerinin, `structure.each`'in ve argümansız durabilen her handler'ın, yani `key`'i `none` olan ve `arguments`'ında `required` bir argument'ı olmayan handler'ın (`interaction.pointer.click`, `interaction.keyboard.key`, `lifecycle.mount`), birer sabit satırı vardır. Bir instance, template'inin her parameter'ı için bir argument satırı gösterir.
@@ -630,7 +630,7 @@ Playground’un kendi tasarımı bu satırları ana parent accordion’larında 
    3. Üye ancak bekleyen satırın değeri boş ya da `none` olmayan bir değer commit ettiğinde yazılır. Seçim thing'den ayrılınca bekleyen satır düşer.
    4. Keyed bir path'in var olan bir üyesi canonical key'iyle etiketli sıradan bir satırdır. Key'i düzenlenemez: argument'larını değiştirmek o satırı temizleyip yeni key'i key satırından eklemektir.
 4. **Değerler ve template katmanı.** Bir değerin commit'i ve instance satırında template katmanının gösterilmesi [08-document-editor](../08-document-editor.md) §8.9 madde 3–4'tedir. Bir instance satırı template'in değerine eşit olsa bile override olarak kalır; editor onu kendiliğinden silmez (§6.2).
-5. **Playground.** Playground'un paneli bu bölümün bütün satırlarını gösterir: sabit satırlar, argument satırları, key satırları ve bekleyen satırlar. Panelin başındaki ad satırı ve hangi satırların salt okunur olduğu [playground-v1.md](../../playground-v1.md)'nin kararıdır.
+5. **Desen App.** Desen App'in paneli bu bölümün bütün satırlarını gösterir: sabit satırlar, argument satırları, key satırları ve bekleyen satırlar. Panelin başındaki ad satırı ve hangi satırların salt okunur olduğu [sürüm 1](../../../app/docs/version-1.md)'nin kararıdır.
 
 ---
 

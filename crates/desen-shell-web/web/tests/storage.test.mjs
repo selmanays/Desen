@@ -148,7 +148,7 @@ test('a storage-delete removes only its key', () => {
 });
 
 test('a stored playground document of every kind is written and read back byte for byte', () => {
-  const fixture = new URL('../../tests/data/playground-every-kind.json', import.meta.url);
+  const fixture = new URL('../../tests/data/document-every-kind.json', import.meta.url);
   const blob = new Uint8Array(readFileSync(fileURLToPath(fixture)));
   // Over 32 KiB, the base64 is built in chunks.
   const large = Uint8Array.from({ length: 0x10000 + 5 }, (_, i) => (i * 7) & 0xff);

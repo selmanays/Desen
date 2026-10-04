@@ -1,4 +1,4 @@
-//! The human short run (docs/playground-v1-human-run.md): the steps of the rebuild
+//! The human short run (app/docs/human-run.md): the steps of the rebuild
 //! script S that start a new project and build `tool-button` with its
 //! examples and the entry screen's toolbar with its buttons.
 //!
@@ -150,7 +150,7 @@ pub fn describe(act: &Act) -> String {
     }
 }
 
-/// The checklist block of docs/playground-v1-human-run.md.
+/// The checklist block of app/docs/human-run.md.
 pub fn checklist(run: &ShortRun) -> String {
     let mut out = String::new();
     for (i, step) in run.steps.iter().enumerate() {

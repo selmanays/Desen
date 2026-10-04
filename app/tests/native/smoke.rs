@@ -7,7 +7,7 @@
 //! waiting [`DEADLINE_S`] after it started, reports on stderr and exits
 //! with 1. The last step closes the window (or quits), and `main` then
 //! checks that the view's state was freed. The checks expect the smoke
-//! package, `tests/smoke.desen`: an editor with a toolbar, a canvas, Pages
+//! package, `app/tests/fixtures/smoke.desen`: an editor with a toolbar, a canvas, Pages
 //! and Layers panels and a Properties panel of text inputs, which stores
 //! what it makes.
 //!

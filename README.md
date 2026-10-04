@@ -1,0 +1,14 @@
+# Desen
+
+Desen lets designers build working interfaces as `.dsn` design packages. **Desen App** is the editor and an ordinary design that proves this architecture by opening and editing its own package.
+
+| Source | Responsibility |
+| --- | --- |
+| [`app/`](app/README.md) | App design, launchers, product docs and acceptance tests |
+| `crates/` | Reusable language, engine, rendering, platform shells and CLI |
+| [`docs/`](docs/language/README.md) | Language spec and shared system architecture |
+| `tools/`, `scripts/`, `trials/` | Development tools, shared checks and integration trials |
+
+This remains one Git repository. The app uses the general engine model; normal product builds do not include the app's source or tests. Commercial services and licensing are separate decisions.
+
+Run from the repository root: `sh app/scripts/web.sh` (port 8000), or `sh app/scripts/macos.sh`. Shared gate: `sh scripts/check.sh`. Read [AGENTS.md](AGENTS.md) before changing the project.

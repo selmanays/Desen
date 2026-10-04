@@ -1,4 +1,4 @@
-//! Playground version 2 stage B1a (docs/playground-v2.md): the structure of the Tasks answer
+//! Playground version 2 stage B1a (app/docs/version-2.md): the structure of the Tasks answer
 //! key's screen is built with the editor's commands (spec 08 §8.3), every
 //! parameter taken from the option set the editor offers for it (§8.5).
 //! Free input is used only for names, literal text, numbers and colors,
@@ -24,7 +24,7 @@ fn answer_key() -> std::path::PathBuf {
 }
 
 /// The seed: the answer key's manifest and contract (the contract is
-/// given in Playground version 2, docs/playground-v2.md).
+/// given in Playground version 2, app/docs/version-2.md).
 fn seed() -> Package {
     let files: Vec<(String, Vec<u8>)> = ["package.dsn", "contract.dsn"]
         .iter()

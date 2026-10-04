@@ -1,5 +1,5 @@
 //! The drawing pipeline without a runtime: resolved leaves → layout →
-//! paint → the CPU renderer, on the playground's frame (docs/mvp.md).
+//! paint → the CPU renderer, on the playground's frame (app/docs/version-1.md).
 
 // Test helpers outside `#[test]` functions may unwrap.
 #![allow(clippy::unwrap_used, clippy::expect_used)]

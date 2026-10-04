@@ -21,11 +21,9 @@ usage: desen-shell-macos [--package <dir> | --archive <file>] [--data <dir>]
   --size WxH         the window's content size in points (default: the usable
                      area of the screen it opens on, or the size the package's
                      window had last time)
-  --smoke [quit]     check the window of the package given with --package
-                     (the checks expect crates/desen-shell-macos/tests/smoke.desen
-                     in a window given with --size 1280x800) and end by itself,
-                     without taking focus; `quit` ends through the app's Quit
-                     instead of closing the window
+  --smoke [quit]     development window checks (requires app-tests feature);
+                     end without taking focus; `quit` ends through the app's
+                     Quit instead of closing the window
   --seed <u64>       the launch seed of a smoke run (a normal run draws one)";
 
 /// The largest content side accepted, in points.
@@ -139,6 +137,9 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, ArgErr
                     Some(seed.ok_or_else(|| ArgError(format!("--seed takes a u64, not {text:?}")))?);
             }
             "--smoke" => {
+                if !cfg!(any(feature = "app-tests", test)) {
+                    return Err(ArgError("--smoke requires the app-tests feature".into()));
+                }
                 once(&options.smoke, flag)?;
                 let quit = args.peek().is_some_and(|next| next == "quit");
                 if quit {
@@ -193,8 +194,8 @@ mod tests {
     #[test]
     fn every_flag() {
         let options =
-            run(&["--package", "playground.desen", "--data", "/tmp/d", "--size", "900x560.5"]).unwrap();
-        assert_eq!(options.source, Some(SourceArg::Package("playground.desen".into())));
+            run(&["--package", "app/app.desen", "--data", "/tmp/d", "--size", "900x560.5"]).unwrap();
+        assert_eq!(options.source, Some(SourceArg::Package("app/app.desen".into())));
         assert_eq!(options.data, Some(PathBuf::from("/tmp/d")));
         assert_eq!(options.size, Some((900.0, 560.5)));
         assert_eq!(options.smoke, None);

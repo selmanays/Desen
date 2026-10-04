@@ -1,4 +1,4 @@
-//! Playground version 2 stage A2 (docs/playground-v2.md): the binding adapter against the Tasks
+//! Playground version 2 stage A2 (app/docs/version-2.md): the binding adapter against the Tasks
 //! trial's answer key and its two `bindings.json` files. Both files pass
 //! the deploy check, build the same requests, and turn their backends'
 //! different answers into the same values: only `bindings.json` changes

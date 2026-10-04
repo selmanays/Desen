@@ -1,4 +1,4 @@
-//! MVP 1 criterion (a) at the command level: a brand-new project rebuilt
+//! Desen App version 1 criterion (a) at the command level: a brand-new project rebuilt
 //! into the playground's own package K, one UI act at a time.
 //!
 //! The script is generated from K (`script`), replayed in the playground's
@@ -51,7 +51,7 @@ use ui::{Outcome, Ui};
 /// K: the playground package's files, as `archive_folder` reads them
 /// (hidden files skipped).
 fn answer_key() -> Vec<(String, Content)> {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../playground.desen");
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../app.desen");
     let archive = desen_core::base::archive::archive_folder(&dir).unwrap();
     archive
         .entries()
@@ -437,14 +437,14 @@ fn short() -> &'static short_run::ShortRun {
     SHORT.get_or_init(|| short_run::cut(steps(), answer_key()))
 }
 
-const HUMAN_RUN: &str = "docs/playground-v1-human-run.md";
+const HUMAN_RUN: &str = "app/docs/human-run.md";
 const OPEN: &str = "<!-- short-run: generated, do not edit -->\n";
 const CLOSE: &str = "<!-- /short-run -->\n";
 
 /// The short run is cut from S and does what the checklist says, from the
 /// editor at launch: every step is done; `tool-button.dsn` is K's, notes
 /// aside; each thing of the toolbar has K's lines but the ones left out;
-/// and the checklist in docs/playground-v1-human-run.md is this run's. Set
+/// and the checklist in app/docs/human-run.md is this run's. Set
 /// `DESEN_WRITE_HUMAN_RUN=1` to write the checklist there.
 #[test]
 fn the_human_short_run_is_cut_from_the_script() {
@@ -605,7 +605,7 @@ fn archive_of(files: &Files) -> Vec<u8> {
 /// Layers and a few drawn nodes on its canvas. The editor's `$document`,
 /// read once at the end, is K byte for byte, notes aside. It takes minutes,
 /// so scripts/check.sh runs it in release, with B1 and B2, which reuse its
-/// run: `cargo test --release -p desen-shell-web --test playground_rebuild
+/// run: `cargo test --release -p desen-app-tests --test app_rebuild
 /// -- --ignored`.
 #[test]
 #[ignore]
@@ -729,7 +729,7 @@ fn the_visual_review_frames_the_original() {
 /// `rebuild-page-<name>.png` for every page opened from Pages, each once
 /// Layers shows that page's independent roots; `rebuild-selected-selection.png`, the
 /// selection frame on the drawn toolbar's `select` tool, selected from
-/// Layers (the plan's `selected` example is gone, docs/playground-v1.md); and
+/// Layers (the plan's `selected` example is gone, app/docs/version-1.md); and
 /// `rebuild-entered-instance.png`, the frame on the `name` inside a Pages
 /// row of the drawn `in-use` editor, which the second click enters.
 fn review_frames(x: Vec<u8>) {

@@ -1,6 +1,6 @@
 # Sample: Canvas
 
-Figma'daki gibi sonsuz bir canvas. Trackpad, mouse wheel ve klavyeyle zoom ve pan yapılır. Toolbar'da iki tool var: **Select** ve **Add thing**. Son kullanıcı runtime'da canvas'a thing ekler; onları seçer, taşır, resize eder, siler ve undo yapar. Canvas, çizdiği thing'leri package formatındaki data'dan üretir; Desen Editor'ün canvas'ıyla aynı yapıdadır.
+Figma'daki gibi sonsuz bir canvas. Trackpad, mouse wheel ve klavyeyle zoom ve pan yapılır. Toolbar'da iki tool var: **Select** ve **Add thing**. Son kullanıcı runtime'da canvas'a thing ekler; onları seçer, taşır, resize eder, siler ve undo yapar. Canvas, çizdiği thing'leri package formatındaki data'dan üretir; Desen App'in canvas'ıyla aynı yapıdadır.
 
 Kod Desen language 1'dir ve canonical formatter'ın yazdığı biçimdedir ([language.md](../language.md), [language/](../language/01-syntax.md)). Package'ın dosyaları:
 
@@ -308,7 +308,7 @@ package acme/canvas
 ## Core ilkeleri
 
 1. **Coordinate spaces:** Her thing'in local space'inden screen'e kadar olan transform zincirini core tutar. `event.position(…)`, `event.delta(…)`, `geometry.space.convert` ve `geometry.space.bounds` bu zincirle hesaplanır; space argument'ı `world` ya da `viewport` gibi bir symbol veya bir thing (`@world`, `@overlay`) olabilir. `world` space'i en yakın zoom ve pan yapan scroller'ın content space'idir; `world` thing'i onun başında durur. İç içe node'larda delta, node'un parent space'ine çevrilir: `event.delta(@{$id}.parent ?? @world)`.
-2. **Data-driven rendering:** `structure.spread` ile her node'un property'leri data'dan gelir; key'ler ontology path'leri olduğu için package formatıyla aynıdır. İç içe node'lar `structure.recursion` ile çizilir. Bu canvas herhangi bir Desen tasarımını çizebilir; Desen Editor'ün canvas'ı da aynı recursive template'le çizer ([08](../language/08-document-editor.md) §9.3).
+2. **Data-driven rendering:** `structure.spread` ile her node'un property'leri data'dan gelir; key'ler ontology path'leri olduğu için package formatıyla aynıdır. İç içe node'lar `structure.recursion` ile çizilir. Bu canvas herhangi bir Desen tasarımını çizebilir; Desen App'in canvas'ı da aynı recursive template'le çizer ([08](../language/08-document-editor.md) §9.3).
 3. **Built-in zoom ve pan:** `workspace` bir scroller'dır. Pinch ve ctrl ya da cmd ile wheel zoom yapar, merkez pointer'dır (`scroll.zoom.origin`'in default'u). Wheel ve iki parmak pan yapar; space+drag ve orta tuş `scroll.pan.drag` ile açılır. Klavyeyle zoom viewport'un ortasını sabit tutar. `$zoom` `scroll.zoom.value`'ya iki yönlü bağlıdır; engine değeri `min..max`'a clamp eder ve geri yazar.
 4. **Pointer capture:** Press alan thing, pointer dışarı çıksa bile release'e kadar move ve release event'lerini alır ve onları ancestor'larına yükseltir. Handle resize'ı `self.interaction.pointer.captured` ile izler.
 5. **Drag threshold:** Pointer SLOP'tan (mouse'ta 3 screen px) az hareket ettiyse bu bir click'tir, drag başlamaz. Release'in `event.moved`'ı false'tur ve add tool 100 × 100'lük bir node ekler.

@@ -34,6 +34,6 @@ fn an_unimplemented_construct_fails_the_check() {
 
 #[test]
 fn the_playground_checks_clean() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../playground.desen");
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app/app.desen");
     assert_eq!(check(&dir), (Some(0), String::new()));
 }

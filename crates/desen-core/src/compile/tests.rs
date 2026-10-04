@@ -5,7 +5,7 @@ use crate::leaf;
 use crate::syntax::parse_package;
 
 pub(crate) fn playground_package() -> Package {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../playground.desen");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app/app.desen");
     let mut files = Vec::new();
     let mut stack = vec![root.clone()];
     while let Some(dir) = stack.pop() {

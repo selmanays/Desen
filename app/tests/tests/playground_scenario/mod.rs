@@ -1,4 +1,4 @@
-//! A scripted playground session (docs/playground-v1.md), shared by the playground
+//! A scripted playground session (app/docs/version-1.md), shared by the playground
 //! tests and the trial guard (scripts/trial-guard.sh).
 //!
 //! `browse` walks the editor of the playground's own package: it selects
@@ -34,7 +34,7 @@ pub const SOURCE: &str = "pages/playground.dsn#playground";
 pub const EMPTY: &str = "pages/playground.dsn#playground[empty]";
 
 pub fn archive() -> Vec<u8> {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../playground.desen");
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../app.desen");
     desen_core::base::archive::archive_folder(&dir).unwrap().to_bytes()
 }
 

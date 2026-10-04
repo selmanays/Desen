@@ -1,5 +1,5 @@
 #!/bin/sh
-# The backend-only trial guard (docs/playground-v2.md), run at merge time next to
+# The backend-only trial guard (app/docs/version-2.md), run at merge time next to
 # scripts/check.sh. It judges a candidate branch: it compares the branch's
 # tip (HEAD below) with its merge base with the target, and fails when the
 # playground changed. Run it from the target's checkout, never from the
@@ -11,26 +11,26 @@
 #   scripts/trial-guard.sh BRANCH           judge BRANCH against main
 #   scripts/trial-guard.sh BRANCH TARGET    ... against TARGET
 #
-# 1. Nothing changed in playground.desen/, scripts/playground.sh,
+# 1. Nothing changed in app/app.desen/, app/scripts/web.sh,
 #    docs/samples/ or the playground test files. A playground test file the
 #    merge base does not have yet is being introduced, not changed. The web
 #    shell's storage test passes, and a diff in crates/desen-shell-web/web/ is shown for review.
 # 2. No package under trials/ declares the id desen/playground. Every test
-#    that runs at the merge base and has "playground" in its test source's
-#    path or its name still runs at HEAD: shared files such as
+#    that runs at the merge base from app/tests/ or has "playground" in its
+#    source path or name still runs at HEAD: shared files such as
 #    crates/desen-core/src/runtime/persist/tests.rs hold playground tests
 #    too. Test names come from each test binary's `--list`, minus what
 #    `--list --ignored` shows.
 # 3. The playground scenario gives the same outputs: every load reply and
 #    tick output (frames and their pixels, requests with the storage-write
 #    bytes, input results, schedules, diagnostics, semantics), digested
-#    line by line by crates/desen-shell-web/tests/playground_digest.rs.
+#    line by line by app/tests/tests/app_digest.rs.
 # 4. The data.schema entries are the same, apart from added function or
 #    readout entries, and the playground builds the same Properties rows
 #    (path, class, type, order): the panel is built from them.
 # 5. The playground's selection-frame timing gate: in a release build of
-#    HEAD, playground_switch_times in crates/desen-shell-web/tests/
-#    playground.rs switches the selection 20 times, and the median frame
+#    HEAD, playground_switch_times in app/tests/tests/
+#    app_web.rs switches the selection 20 times, and the median frame
 #    is within SWITCH_BUDGET_MS, one 60 Hz frame. The test prints
 #    "selection switch: median <ms> ms ..."; its file is protected, so that
 #    line stays as it is.
@@ -55,20 +55,20 @@ export CARGO_INCREMENTAL=0
 cd "$(dirname "$0")/.."
 root=$(pwd)
 
-PROTECTED_DIRS="playground.desen scripts/playground.sh docs/samples"
-PROTECTED_TESTS="crates/desen-shell-web/tests/playground.rs
-crates/desen-core/src/runtime/tests/playground.rs
-crates/desen-core/src/eval/tests/playground.rs
+PROTECTED_DIRS="app docs/samples"
+PROTECTED_TESTS="app/tests/tests/app_web.rs
+app/tests/core/runtime.rs
+app/tests/core/eval.rs
 crates/desen-core/src/layout/tests/playground.rs
 crates/desen-shell-web/tests/support/scene.rs
-crates/desen-shell-macos/tests/playground.rs
-crates/desen-shell-web/tests/playground_digest.rs
-crates/desen-shell-web/tests/playground_scenario/mod.rs
-crates/desen-shell-web/tests/data/playground-every-kind.json
+app/tests/tests/app_macos.rs
+app/tests/tests/app_digest.rs
+app/tests/tests/playground_scenario/mod.rs
+crates/desen-shell-web/tests/data/document-every-kind.json
 crates/desen-shell-web/web/tests/storage.test.mjs"
 # What the guard builds in both trees: HEAD's copy is used in each.
-DRIVER="crates/desen-shell-web/tests/playground_digest.rs
-crates/desen-shell-web/tests/playground_scenario/mod.rs"
+DRIVER="app/tests/tests/app_digest.rs
+app/tests/tests/playground_scenario/mod.rs"
 # The protected tests the guard runs at HEAD.
 GUARD_TESTS="crates/desen-shell-web/web/tests/storage.test.mjs"
 # 5: an absolute budget, generous next to today's median of about 2.5 ms,
@@ -110,7 +110,7 @@ for path in $DRIVER $GUARD_TESTS; do
     echo "trial-guard: 1 check(s) failed"
     exit 1
   fi
-  echo "trial-guard: HEAD has no $path, which the guard runs: the branch predates the trial guard (docs/playground-v2.md, stage S0); merge main first" >&2
+  echo "trial-guard: HEAD has no $path, which the guard runs: the branch predates the trial guard (app/docs/version-2.md, stage S0); merge main first" >&2
   exit 2
 done
 
@@ -177,7 +177,7 @@ for path in $PROTECTED_TESTS; do
 done
 
 # The web shell's page code may change only by general, backward-compatible
-# additions (docs/playground-v2.md), which takes a reader: a diff is shown, not
+# additions (app/docs/version-2.md), which takes a reader: a diff is shown, not
 # failed. The storage key and encoding used by state.persistence values
 # are pinned by crates/desen-shell-web/web/tests/storage.test.mjs, run here.
 web_changed=$(git diff --name-status "$base" "$head" -- crates/desen-shell-web/web)
@@ -252,8 +252,8 @@ for line in sys.stdin:
 tab=$(printf '\t')
 
 # 2, the tests. Builds every test of the tree $1 into the target folder $2
-# and writes to $3 the active ones whose "<test source>::<test name>" has
-# "playground", sorted; the build's messages go to $3.log.
+# and writes to $3 every active App test and the legacy general regression
+# tests named "playground", sorted; the build's messages go to $3.log.
 list_playground_tests() {
   (
     cd "$1" &&
@@ -267,7 +267,7 @@ list_playground_tests() {
     "$binary" --list </dev/null >"$3.listed" 2>>"$3.log" || return 1
     sed -n 's/: test$//p' "$3.listed" | sort | comm -23 - "$3.ignored.names" | sed "s|^|$source::|" >>"$3.all"
   done <"$3.binaries"
-  grep playground "$3.all" | sort >"$3" || true
+  grep -E '(^app/tests/|playground)' "$3.all" | sort >"$3" || true
 }
 
 # 3 and 4. The scenario's outputs and the schema rows, in both trees.
@@ -278,7 +278,7 @@ run_driver() {
   (
     cd "$1" &&
       CARGO_TARGET_DIR="$3" DESEN_GUARD_OUT="$2" \
-        cargo test --quiet -p desen-shell-web --test playground_digest -- --ignored --test-threads 2
+        cargo test --quiet -p desen-app-tests --test app_digest -- --ignored --test-threads 2
   ) >"$2/log" 2>&1
 }
 
@@ -371,7 +371,7 @@ if [ "$base" != "$head" ]; then
   echo "trial-guard: timing the playground's selection switch at HEAD (release build)"
   if ! (
     cd "$work/head" &&
-      CARGO_TARGET_DIR="$work/target-head" cargo test --release --quiet -p desen-shell-web --test playground \
+      CARGO_TARGET_DIR="$work/target-head" cargo test --release --quiet -p desen-app-tests --test app_web \
         playground_switch_times -- --ignored --exact --nocapture --test-threads 1
   ) >"$work/switch.log" 2>&1; then
     tail -n 30 "$work/switch.log"

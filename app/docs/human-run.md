@@ -1,12 +1,12 @@
-# Playground sürüm 1: insan koşusu ve görsel kontrol
+# Desen App sürüm 1: insan koşusu ve görsel kontrol
 
-Son güncelleme: 2026-10-03
+Son güncelleme: 2026-10-04
 
-Kurucunun Playground sürüm 1'i elle denemesi için iki liste: kısa koşu ve görsel kontrol ([playground-v1.md](playground-v1.md), Başarı ölçütü).
+Kurucunun Desen App sürüm 1'i elle denemesi için iki liste: kısa koşu ve görsel kontrol ([sürüm 1](version-1.md), Başarı ölçütü).
 
 ## Başlarken
 
-1. `sh scripts/playground.sh` çalıştır ve http://127.0.0.1:8000/ adresini aç.
+1. `sh app/scripts/web.sh` çalıştır ve http://127.0.0.1:8000/ adresini aç.
 2. Kayıt yoktur: sayfayı yenilemek editor'ün kendi package'ını yeniden açar. Koşunun sonuna kadar yenileme.
 
 ## Kısa koşu
@@ -112,7 +112,7 @@ Açılışta ve page'leri açarak bak. Aynı kareler kendini kuran editörden `t
 
 ## Nasıl üretilir
 
-Kısa koşu elle yazılmaz: testlerin oynattığı tam kurulum betiğinden kesilir (`crates/desen-shell-web/tests/playground_rebuild/short_run.rs`). Kesilen adımlar ekransız editörde ve çalışan playground'un arayüzünde oynatılır; `tool-button.dsn` editor'ünkiyle, yorumlar hariç, byte byte aynı çıkar. Betik değişince test bu listeyi eskimiş bulur ve kırılır; `DESEN_WRITE_HUMAN_RUN=1 cargo test -p desen-shell-web --test playground_rebuild the_human_short_run` listeyi yeniden yazar. Tam kurulumun adımlarını `DESEN_REBUILD_SCRIPT=<dosya>` İngilizce yazar. Kareleri `cargo test --release -p desen-shell-web --test playground_rebuild -- --ignored` yazar.
+Kısa koşu elle yazılmaz: testlerin oynattığı tam kurulum betiğinden kesilir (`app/tests/tests/playground_rebuild/short_run.rs`). Kesilen adımlar ekransız editörde ve çalışan app'in arayüzünde oynatılır; `tool-button.dsn` editor'ünkiyle, yorumlar hariç, byte byte aynı çıkar. Betik değişince test bu listeyi eskimiş bulur ve kırılır; `DESEN_WRITE_HUMAN_RUN=1 cargo test -p desen-app-tests --test app_rebuild the_human_short_run` listeyi yeniden yazar. Tam kurulumun adımlarını `DESEN_REBUILD_SCRIPT=<dosya>` İngilizce yazar. Kareleri `cargo test --release -p desen-app-tests --test app_rebuild -- --ignored` yazar.
 
 ## Boş çalışma alanı düzeltmesi — ayrı kabul
 
@@ -154,7 +154,7 @@ Bu adımlar önceki kabulün devamı sayılmaz; tasarımcı yeniden deneyerek i�
 
 ## Tasarım ekranı ölçüsü — ayrı kabul
 
-- [ ] Playground tasarımını kendisinde aç: `empty` ve `in-use` örnekleri 1440×900 px'dir.
+- [ ] Desen App tasarımını kendisinde aç: `empty` ve `in-use` örnekleri 1440×900 px'dir.
 - [ ] Pencereyi küçültüp büyüt; örnek ölçüleri değişmez. Pan ve zoom da tasarım ölçüsünü değiştirmez.
 - [ ] Sabit ölçülü bir Screen'in width/height değerlerini değiştir; children'ın responsive viewport okumaları yeni kök ölçüsünü kullanır.
 - [ ] Screen root'ta `fill` seçeneği yoktur; elle yazılırsa checker reddeder. Child'da `fill` parent'ını doldurmaya devam eder.

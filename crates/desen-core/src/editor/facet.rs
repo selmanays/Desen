@@ -15,8 +15,7 @@ use crate::types::lower::{NameContext, lower, lower_param, lower_text};
 use crate::types::{Type, TypeEnv};
 use crate::value::Value;
 
-/// The kind of a free input (docs/playground-v2.md: free input is only for
-/// literal text, numbers, colors and names).
+/// The kind of a literal input offered by the general value builder.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum InputKind {
     /// Text, written or made by a text model (schema/00 §15.2 `text`).

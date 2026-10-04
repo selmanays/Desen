@@ -8,6 +8,7 @@ members = [
     "crates/desen-shell-web",
     "crates/desen-shell-macos",
     "crates/desen-cli",
+    "app/tests",
 ]
 
 [workspace.package]
@@ -22,6 +23,7 @@ desen-core = { path = "crates/desen-core" }
 desen-render-cpu = { path = "crates/desen-render-cpu" }
 desen-shell = { path = "crates/desen-shell" }
 desen-shell-web = { path = "crates/desen-shell-web" }
+desen-shell-macos = { path = "crates/desen-shell-macos" }
 
 [workspace.lints.rust]
 unused_must_use = "deny"

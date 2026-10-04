@@ -4,6 +4,12 @@ Kurucunun sorgulamasıyla ortaya çıkan önemli konular. Her soru neyi açığa
 
 Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **uygulanıyor**, **kapandı**.
 
+## 2026-10-04 — Desen App ve genel sistemlerin kaynak ayrımı
+
+**İstek.** Playground/editör bundan sonra Desen App, kısaca app olarak anılsın. Tasarımcıya verilecek ürün ile mimarinin kanıt uygulaması aynıdır. Aynı kök içinde App’in kodları genel engine/geliştirici ve ticari sistemlerin kodlarıyla karışmasın; açılışta kendi taşınan paketini açmaya devam etsin.
+
+**Karşılığı.** Paket, ürün belgeleri, başlatıcılar ve App testleri `app/` alanındadır; genel sistemler `crates/`, `docs/`, `tools/`, `scripts/` ve `trials/` altında kalır. Native App test beklentileri yalnız geliştirme test derlemesine girer. [Kaynak sınırı](decisions/app-source-boundary.md) aynı Git geçmişini ve mevcut paket kimliklerini korur; ayrı Git/lisans kararı verilmiş sayılmaz. Tam kapı, kendini kurma ve native pencere testleri geçti. Bu taşıma yeni görünüm/davranış veya insan kabulü eklemez.
+
 ## 2026-10-04 — Tasarım ekranı kendi ölçüsünü taşımalı
 
 **Karar.** Kurucu, sonsuz tuvaldeki ekranın cihaz veya görünür canvas boyutunu kullanmasını hata olarak tanımladı. Boyut Screen Thing'ine atanır; Screen root'ta `fill` engine tarafından reddedilir ve seçenek olarak sunulmaz. Playground tasarım örnekleri için 1440×900 px seçildi. Child Thing'lerin parent'larını doldurması korunur.
@@ -40,13 +46,13 @@ Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **u
 
 **İstek.** Bütün property’leri boolean, seçenek, sayı/birim, renk ve diğer girişler olarak parent/child sırasıyla belirle; uygun alanları editörün kendi `.dsn` tasarımında seçilebilir yap. Hiçbir property kaldırılmasın; uygun biçimi henüz olmayanlar mevcut input’ta kalsın.
 
-**Karşılığı.** [Katalog](property-controls.md) şemadan üretilir. `property-row` template’i boolean ve sonlu değerleri açılır listeden yazabilir; sayı/birim ve renk girişi ipucu taşır. İfade ve bileşik değer girişi korunur. `value-controls` yalnız giriş bilgisi okur; seçimi mevcut checker ve `run-command` yazar. İnsan denemesi ayrı listededir; otomatik test geçmesi kurucunun kabulü sayılmaz.
+**Karşılığı.** [Katalog](../app/docs/property-controls.md) şemadan üretilir. `property-row` template’i boolean ve sonlu değerleri açılır listeden yazabilir; sayı/birim ve renk girişi ipucu taşır. İfade ve bileşik değer girişi korunur. `value-controls` yalnız giriş bilgisi okur; seçimi mevcut checker ve `run-command` yazar. İnsan denemesi ayrı listededir; otomatik test geçmesi kurucunun kabulü sayılmaz.
 
 ## 2026-10-03 — Playground sürümleri ve boş çalışma alanı
 
 **İstek.** Playground sürüm 1 ve sürüm 2 aynı editörün ardışık sürümleridir. Yeni çalışma alanı, tasarımcı Thing ekleyene kadar boş olmalıdır.
 
-**Karşılığı.** `create(page)` yalnız Page belgesi oluşturur; `add` gerçek Thing ekler. Template’ler bağımsız kalır. Ayrımın nedeni [karar belgesinde](decisions/page-workspaces.md), uygulanan kapsam [sürüm 1](playground-v1.md) belgesindedir. İnsan denemesi yeni ve ayrı işaretlerle bekler.
+**Karşılığı.** `create(page)` yalnız Page belgesi oluşturur; `add` gerçek Thing ekler. Template’ler bağımsız kalır. Ayrımın nedeni [karar belgesinde](decisions/page-workspaces.md), uygulanan kapsam [sürüm 1](../app/docs/version-1.md) belgesindedir. İnsan denemesi yeni ve ayrı işaretlerle bekler.
 
 ## 2026-09-29 — Araç çubuğundaki Delete düğmesi nereden çıktı?
 
@@ -56,7 +62,7 @@ Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **u
 - Düğme Playground sürüm 1 planının 3. aşamasındandı: editörü boş bir projeden sadece arayüzle kurmak için bir thing'i silebilmek gerekiyor (08 §8.3 `delete`). Yerleşimi kurucuya ayrıca gösterilmemişti.
 - Figma'da seçili şey Delete ya da Backspace tuşuyla silinir. Bunun için motora, her tasarımın kullanabileceği genel klavye kısayolları gerekir; bu engine'de henüz yok.
 
-**Durum.** Karara bağlandı: Playground sürüm 1'de düğme kalır ([playground-v1.md](playground-v1.md), Toolbar). Sezgisel arayüz aşamasında silme Delete/Backspace tuşuna taşınır.
+**Durum.** Karara bağlandı: Playground sürüm 1'de düğme kalır ([playground-v1.md](../app/docs/version-1.md), Toolbar). Sezgisel arayüz aşamasında silme Delete/Backspace tuşuna taşınır.
 
 ## 2026-09-28 — Varsayılan bir ekran boyutu mimariye aykırı değil mi?
 
@@ -81,9 +87,9 @@ Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **u
 - Öneri: template isimli örneklerden oluşan bir liste tanımlar; her örnek parametre değerleri, iç state değerleri ve etkileşim hâlleri verir; template sayfası hepsini isimleriyle yan yana çizer (Figma varyantları gibi). `expand`'in scope'u bunları zaten alır (arguments, states, forced).
 - Önerilen sıra: bellekte düzenleme (E1, sürüyor) → `create` (sayfa ve template) → template örnekleri → B1b. Kabul testi: bir ajan editörün kendi ekranını dosyalara dokunmadan, sadece komutlar ve seçeneklerle yeniden kurar.
 
-**Durum.** Uygulanıyor; kalanlar kurucuyla yapılacak: canlı ajan koşusu, insan kısa koşusu ve görsel gözden geçirme. Soru Playground sürüm 1'in iki başarı ölçütü oldu ([playground-v1.md](playground-v1.md), Başarı ölçütü).
-- (a) Kendini kurma, zamanlama kapıları dışında, testle kanıtlandı ([playground-v1.md](playground-v1.md), Başarı ölçütü): betik yeni bir projeden, çalışan playground'da sadece girdilerle, editor'ün kendi package'ını yorumlar hariç byte byte kuruyor; kurulan editor aynı gezinip kendini aynı karelerle yeniden kuruyor. Değerler Desen metni olarak yazılıyor; seçerek kurma (B1b) Playground sürüm 2'de.
-- (b) Template'ler isimli örneklerini yan yana gösteriyor, seçim çerçevesi bir template, Layers template'leri adlandırıyor ve çizilmeyeni soluk gösteriyor. Görsel liste [playground-v1-human-run.md](playground-v1-human-run.md)'dedir.
+**Durum.** Uygulanıyor; kalanlar kurucuyla yapılacak: canlı ajan koşusu, insan kısa koşusu ve görsel gözden geçirme. Soru Playground sürüm 1'in iki başarı ölçütü oldu ([playground-v1.md](../app/docs/version-1.md), Başarı ölçütü).
+- (a) Kendini kurma, zamanlama kapıları dışında, testle kanıtlandı ([playground-v1.md](../app/docs/version-1.md), Başarı ölçütü): betik yeni bir projeden, çalışan playground'da sadece girdilerle, editor'ün kendi package'ını yorumlar hariç byte byte kuruyor; kurulan editor aynı gezinip kendini aynı karelerle yeniden kuruyor. Değerler Desen metni olarak yazılıyor; seçerek kurma (B1b) Playground sürüm 2'de.
+- (b) Template'ler isimli örneklerini yan yana gösteriyor, seçim çerçevesi bir template, Layers template'leri adlandırıyor ve çizilmeyeni soluk gösteriyor. Görsel liste [playground-v1-human-run.md](../app/docs/human-run.md)'dedir.
 
 ## 2026-09-28 — Canvas'a eklenenlerin durağan olduğunu sistem nereden biliyor?
 

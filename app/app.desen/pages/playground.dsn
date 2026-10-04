@@ -415,7 +415,7 @@ thing playground
         structure.instance: tool-button
 
       // Every independent tree on the open page, in source order, one row per thing. An
-      // instance's row shows its template beside it and a thing no example draws is dimmed (docs/playground-v1.md, Layers). Pressing a row selects its first canvas node, or
+      // instance's row shows its template beside it and a thing no example draws is dimmed (app/docs/version-1.md, Layers). Pressing a row selects its first canvas node, or
       // the document thing when it has none (08 §8.2 items 3 and 5). With Add, pressing a row bears a thing inside that
       // row's thing (08 §8.3 add), which reaches things the canvas does not draw; the new thing is selected the same
       // way, and Select comes back.

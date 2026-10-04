@@ -1,4 +1,4 @@
-//! The MVP playground behind the macOS shell's session, without AppKit:
+//! Desen App behind the macOS shell's session, without AppKit:
 //! it loads from its folder, launches with a macOS environment, draws its
 //! first frame, stores nothing, and a second session on that folder starts
 //! from the last archive that loaded.
@@ -28,7 +28,7 @@ const H: u32 = 800;
 const ROOT: &str = "screens/playground.dsn#playground";
 
 fn package() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../playground.desen")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../app.desen")
 }
 
 fn archive() -> Vec<u8> {

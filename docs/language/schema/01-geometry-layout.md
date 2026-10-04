@@ -41,7 +41,7 @@ Bu dosya ontology'nin 01 IDENTITY, 02 EXISTENCE, 03 GEOMETRY ve 04 LAYOUT alanla
 - `identity.role` serbest bir tasarım rolüdür. Editor onu layer ikonları ve gruplama için kullanır. Semantics tree, focus, cursor, hiçbir built-in davranış ve hiçbir kontrol onu okumaz; assistive technology'nin gördüğü sadece `accessibility.role`'dür.
 - `identity.tags` editor filtreleri içindir ve `hero in self.identity.tags` ile okunabilir. Başka etkisi yoktur.
 - `identity.metadata` araçlar için serbest data'dır. `label` anahtarı, değeri `text` olan editor katman etiketidir.
-- Editor'ün bu alanları nasıl gösterdiği (layer ikonları, gruplama, filtreler, katman etiketi) Desen Editor tasarlanana kadar geçici UX'tir ([08-document-editor](../08-document-editor.md)); runtime anlamları bu kurallardaki gibidir.
+- Editor'ün bu alanları nasıl gösterdiği (layer ikonları, gruplama, filtreler, katman etiketi) Desen App arayüzü olgunlaşana kadar geçici UX'tir ([08-document-editor](../08-document-editor.md)); runtime anlamları bu kurallardaki gibidir.
 
 ---
 

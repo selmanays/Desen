@@ -3,6 +3,18 @@
 version = 4
 
 [[package]]
+name = "desen-app-tests"
+version = "0.1.0"
+dependencies = [
+ "desen-core",
+ "desen-frame",
+ "desen-render-cpu",
+ "desen-shell",
+ "desen-shell-macos",
+ "desen-shell-web",
+]
+
+[[package]]
 name = "desen-cli"
 version = "0.1.0"
 dependencies = [
@@ -44,7 +56,6 @@ dependencies = [
  "desen-frame",
  "desen-render-cpu",
  "desen-shell",
- "desen-shell-web",
 ]
 
 [[package]]
