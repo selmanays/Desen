@@ -1,8 +1,18 @@
 # Desen App sürüm 1: insan koşusu ve görsel kontrol
 
-Son güncelleme: 2026-10-04
+Son güncelleme: 2026-10-05
 
 Kurucunun Desen App sürüm 1'i elle denemesi için iki liste: kısa koşu ve görsel kontrol ([sürüm 1](version-1.md), Başarı ölçütü).
+
+## Thing boyutlandırma — ayrı kabul
+
+- [ ] Seçili Thing'in dört köşesindeki kutucukları ve kenarları sürükle: boyut değişsin, bırakınca seçim kalsın.
+- [ ] Sağ panelde `manipulation.resizable.axis: both`, sonra `manipulation.resizable.lock-aspect-ratio: true` ata: yeniden boyutlandırırken başlangıç oranı korunsun. Kilidi false yap: serbest boyutlandırma dönsün.
+- [ ] Sol/üst kenardan boyutlandır: karşı kenar yerinde kalsın; sağ panel boyut ve ilgili konum değerini göstersin.
+- [ ] Pan ve zoom sonrası dene: ölçü cihaz/kamera boyutuna dönüşmesin.
+- [ ] İç Thing'leri olan bir parent'ı boyutlandır: fill, yüzde, akış ve hizalama kuralları izlensin; child satırları değişmesin.
+- [ ] Hareket sırasında Escape'e bas: başlangıç boyutu, konumu ve property ifadeleri korunsun.
+- [ ] `selection-mark` template'ini aç: köşe kutucukları ve resize davranışının gerçek property satırları görülsün.
 
 ## Thing taşıma — ayrı kabul
 

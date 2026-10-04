@@ -25,6 +25,7 @@ mod geometry;
 mod movable;
 mod movable_camera;
 mod package;
+mod resizable;
 mod semantics;
 
 type Rule = Box<dyn Fn(&Geometry<'_>) -> Value>;

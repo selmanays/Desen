@@ -199,6 +199,7 @@ THING
 │   ├── droppable
 │   ├── movable
 │   ├── resizable
+│   │   └── lock-aspect-ratio
 │   ├── rotatable
 │   ├── selectable
 │   ├── selection

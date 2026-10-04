@@ -83,6 +83,8 @@ Editörün işlevleri ve tasarımcıya yönelik arayüzü birlikte geliştirilir
 - Canvas sadece çizimin okuduğu environment alanlarına bağlıdır: Properties'te yazmaya başlamak (klavyeye geçiş) canvas'ı yeniden açmaz.
 - Canvas düzenleme modunda çizer: thing'ler property'lerine göre görünür, ifadeleri değerlendirilir ama hiçbir davranışları çalışmaz. Tasarımın property'leri editor'ün kendi arayüzünü etkilemez.
 - **Taşıma.** Select aracında Thing'e basınca seçilir; önceden seçmek gerekmez. App'in tuval yüzeyindeki genel `manipulation.movable` property'leri hareketi bildirir. App page kökünü `place`, iç Thing'i konum satırlarıyla taşır. Sürükleme geçici belgeyi gösterir; bırakınca sonuç belge olur, seçim kalır. İptalde başlangıç belgesi korunur. Sürükleme seçili instance'ın içine girmez; hareket olmadan tamamlanan ikinci tıklama mevcut kapsam kuralını izler.
+- **Boyutlandırma.** Seçim kenarlığının dört köşesinde App'in kendi template'inde çizilmiş küçük tutamaçlar vardır; kenarlar da boyutlandırılır. Genel `manipulation.resizable` olayları boyutları raporlar, App belge komutlarına bağlar. `manipulation.resizable.lock-aspect-ratio: true` gerçek başlangıç oranını korur; yok/false serbesttir. Bu configuration için `resizable.axis` önce atanır. Children olağan layout kurallarını izler; satırları topluca ölçeklenmez. Bırakınca seçim kalır, Escape başlangıç belgesini korur.
+
 - **Add.** Canvas'ta veya Layers'ta açık page'in bir thing'ine eklemek onun içine (`inside`), page alanına eklemek üst düzeye (`area`) satırsız bir thing doğurur. Yeni thing seçilir ve tool Select'e döner. `add` screen, boyut, geometry veya entry yazmaz. Canvas konumu gerekiyorsa genel `place` komutuyla ayrıca verilir.
 - Scope çizilen bağımsız thing'in kendi değerleridir: state'lerin default'ları, sample'lar, kendi çizilen ölçüsü viewport olarak, environment'ın geri kalanı için editor'ün çalıştığı cihazınki ([language/08](../../docs/language/08-document-editor.md) §9.1 madde 3), editor'ün açıldığı an ve seed 0. Başka bir değer uydurulmaz.
 - Her örnek için bir `expand` çağrılır: `examples(document, root)`'in her elemanı `scope.example` olur; viewport o örneğin kendi ölçüsüdür, scope'un diğer alanları aynıdır ([language/08](../../docs/language/08-document-editor.md) §9.5 madde 1). Adı olan bir örneğin root'unun identity'sine örneğin adı eklenir, örneğin `templates/selection-mark.dsn#selection-mark[frame]` ([language/08](../../docs/language/08-document-editor.md) §6.2 madde 2).
@@ -161,7 +163,7 @@ Durum:
 
 - Başka projeleri açmak; kaydetme.
 - Undo ve redo.
-- Sürükleyerek boyutlandırma, marquee, çoklu seçim.
+- Marquee, çoklu seçim.
 - Bileşik ifade kurucu, toggle, görsel renk seçici ve klavye kısayolları. Boolean ve sonlu değer dropdown’ları bu sürümde vardır; renk kodu input’u önizleme gösterir.
 - Publish ve backend.
 - Canvas'ta açılışta sığdırma.

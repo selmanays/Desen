@@ -461,25 +461,34 @@ impl Pipeline {
         self.invalidate();
     }
 
+    /// The latest effective camera, including built-ins queued before layout.
+    pub(super) fn effective_scroll(&self, thing: ThingId) -> Option<(layout::Point, f64)> {
+        self.scroll.get(&thing)?.effective
+    }
+
     /// Moving authored content keeps its surface and ancestor cameras;
     /// the gesture's final commit and cancellation use the same rule.
     pub(super) fn suppress_anchoring(&mut self, thing: ThingId) {
+        let mut surface = None;
+        let mut at = Some(thing);
+        while let Some(current) = at {
+            if self.scroll.contains_key(&current) {
+                self.anchoring_skips.insert(current);
+                if surface.is_none() {
+                    surface = Some(current);
+                }
+            }
+            at = self.parents.get(&current).copied();
+        }
         for &scroller in self.scroll.keys() {
             let mut at = Some(scroller);
             while let Some(current) = at {
-                if current == thing {
+                if current == thing || Some(current) == surface {
                     self.anchoring_skips.insert(scroller);
                     break;
                 }
                 at = self.parents.get(&current).copied();
             }
-        }
-        let mut at = Some(thing);
-        while let Some(thing) = at {
-            if self.scroll.contains_key(&thing) {
-                self.anchoring_skips.insert(thing);
-            }
-            at = self.parents.get(&thing).copied();
         }
     }
 

@@ -4,6 +4,12 @@ Kurucunun sorgulamasıyla ortaya çıkan önemli konular. Her soru neyi açığa
 
 Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **uygulanıyor**, **kapandı**.
 
+## 2026-10-05 — Genel boyutlandırma ve oran kilidi
+
+**İstek.** Yeniden boyutlandırma sağ panel property'leriyle kurulabilsin; oran kilitliyse orantılı, değilse serbest olsun. Children mevcut layout kurallarını izlesin. Seçim köşelerindeki küçük kutucuklar ve davranışları App'in kendi tasarımında tanımlansın; App backend'i veya ayrı auto-layout özelliği eklenmesin.
+
+**Karşılığı.** Mevcut `manipulation.resizable` engine desteği tamamlandı; yeni boolean `lock-aspect-ratio` ölçülen başlangıç oranını korur. `geometry.size.aspect-ratio`'nun numeric fit türetmesi korunur. App seçim template'i görünür tutamaçları çizer; boyut komutları children'ı yeniden yazmaz. [Teknik sınır](decisions/thing-resizing.md). **Durum: uygulandı; yeni insan adımları kabul bekliyor.** Otomatik doğrulama insan kabulü sayılmaz.
+
 ## 2026-10-04 — Thing sürükleme genel Desen özelliği olmalı
 
 **İstek.** Sağ paneldeki property'lerle sürükleme davranışı tasarlanabilsin. App'e özel backend yapılmasın; gereken eksik genel engine desteği tamamlansın. App'in sonsuz tuvalinde Thing'e basınca seçim başlasın, önceden seçmek gerekmesin ve bırakınca seçim kalsın.

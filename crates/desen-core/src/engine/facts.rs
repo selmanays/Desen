@@ -95,6 +95,8 @@ pub struct Facts {
     pub scroll: Option<ScrollFacts>,
     /// The axes reported by `manipulation.movable` (M1).
     pub movable: Option<ScrollAxis>,
+    /// The axes offered by edge and corner resize zones (M1).
+    pub resizable: Option<ScrollAxis>,
     /// Effective `existence.visible` (E1): it and every ancestor resolve
     /// to visible.
     pub shown: bool,
@@ -209,6 +211,12 @@ pub fn read(
         input,
         scroll,
         movable: match symbol(&leaves.leaf(leaf!("manipulation.movable.axis"))) {
+            Some("horizontal") => Some(ScrollAxis::Horizontal),
+            Some("vertical") => Some(ScrollAxis::Vertical),
+            Some("both") => Some(ScrollAxis::Both),
+            _ => None,
+        },
+        resizable: match symbol(&leaves.leaf(leaf!("manipulation.resizable.axis"))) {
             Some("horizontal") => Some(ScrollAxis::Horizontal),
             Some("vertical") => Some(ScrollAxis::Vertical),
             Some("both") => Some(ScrollAxis::Both),

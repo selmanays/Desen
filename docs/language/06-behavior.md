@@ -541,7 +541,7 @@ Layer stack, top layer, örtülmüş (covered) destination'lar, layer'ların pai
    - mount'lu, exit etmiyor, etkin olarak görünür, son üretilen frame'de boyanmış ve cull edilmemiş bir virtual item değil;
    - p, T'nin transform'larından sonraki border box'ının içinde; `appearance.border.radius`'un kestiği köşeler hariç;
    - p, kırpan her atanın (`appearance.clipping` ve scroller'lar) clip'inin içinde. `fixed` bir thing mantıksal atalarının clip'lerini yok sayar;
-   - T `interaction.pointer.passthrough` değil. Passthrough miras alınmaz; T'nin descendant'ları yine test edilir.
+   - T'nin olağan border box'ı için `interaction.pointer.passthrough` false. Passthrough miras alınmaz; T'nin descendant'ları ve açık resize/rotate zone'ları yine test edilir. Zone hit'i için border box içinde olma şartı yerine zone alanı kullanılır; diğer görünürlük ve clipping şartları korunur ([schema/03](schema/03-interaction-input.md) M1).
 4. Fill, opacity, content, `content.canvas` şekilleri ve vector'ler hiç rol oynamaz; kutu sayılır. `existence.opacity: 0` ve saydam fill'ler hit olur. Büyütülmüş bir touch alanı yoktur.
 5. İlk hit olan thing **hit target**'tır.
 6. **Hiçbir şey hit olmazsa:** bir overlay layer'ında o layer'ın root'u hit olur, alttaki layer'lar hiçbir şey almaz; destination layer'ında pointer input'u düşer ve hiçbir thing hovered olmaz.

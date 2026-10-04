@@ -22,6 +22,7 @@ pub mod input;
 pub mod load;
 pub mod pipeline;
 pub mod program;
+mod resizing;
 pub mod running;
 pub mod scene;
 pub mod semantics;
@@ -347,7 +348,7 @@ impl Engine {
         if let Some(thing) = self.input.take_reveal() {
             self.pipeline.reveal(thing, t);
         }
-        if let Some(thing) = self.input.moving_thing() {
+        if let Some(thing) = self.input.manipulating_thing() {
             self.pipeline.suppress_anchoring(thing);
         }
         // The scene changes only in tasks: a frame without one has no
@@ -604,6 +605,7 @@ impl Engine {
         let hit = hit_test(hits, point).and_then(|thing| hits.iter().position(|h| h.id == thing));
         let capture = self.input.capture_target().and_then(|c| hits.iter().position(|h| h.id == c));
         let gesture = self.input.claim().and_then(|kind| match kind {
+            ClaimKind::Resize => self.input.resize_cursor(&self.pipeline).map(cursor::GestureCursor::Fixed),
             ClaimKind::TextSelection => Some(cursor::GestureCursor::Fixed(Cursor::IBeam)),
             ClaimKind::ScrollPan => Some(cursor::GestureCursor::Fixed(Cursor::Grabbing)),
             _ => None,
@@ -611,7 +613,7 @@ impl Engine {
         let effective = cursor::effective(
             gesture,
             capture.map(|c| resolved_at(Some(c))),
-            None,
+            self.input.zone_cursor(&self.pipeline, self.environment.density),
             false,
             false,
             hit.map(|h| resolved_at(Some(h))),

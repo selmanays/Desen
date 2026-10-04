@@ -17,6 +17,7 @@
 //! says so. `create` and `rename` without a name take the engine's name
 //! (08 §8.7 item 2).
 
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use super::{
@@ -29,16 +30,38 @@ use crate::syntax::document::Package;
 use crate::types::{Type, TypeName};
 use crate::value::{Record, Value};
 
-/// `run-command`'s result and the bytes of canonical text it checked: the
-/// given document's, and the resulting one's when the command changed the
-/// document (05 §14.8 item 1).
-pub fn run_command(
-    document: &Value,
-    command: &Value,
-    selection: Option<&Value>,
-    page: Option<&Value>,
-) -> EvalResult<(Value, u64)> {
-    let unprintable = || EvalError::new("R7005", "The document has a node with no normal form (D6204).");
+/// Prepared immutable documents, most recently used first.
+const PREPARED_SIZE: usize = 4;
+
+thread_local! {
+    static PREPARED: RefCell<Vec<(Rc<Record>, Editor)>> = const { RefCell::new(Vec::new()) };
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(super) static PREPARATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn unprintable() -> EvalError {
+    EvalError::new("R7005", "The document has a node with no normal form (D6204).")
+}
+
+/// Only the exact immutable input can reuse its validation and normal form.
+fn prepared(document: &Value) -> EvalResult<Editor> {
+    if let Value::Record(input) = document
+        && let Some(editor) = PREPARED.with(|cache| {
+            let mut cache = cache.borrow_mut();
+            let at = cache.iter().position(|(record, _)| Rc::ptr_eq(record, input))?;
+            let entry = cache.remove(at);
+            let editor = entry.1.clone();
+            cache.insert(0, entry);
+            Some(editor)
+        })
+    {
+        return Ok(editor);
+    }
+    #[cfg(test)]
+    PREPARATIONS.with(|n| n.set(n.get() + 1));
     let written = match written_value(document) {
         Ok(written) => written,
         Err(Unfit::Unprintable) => return Err(unprintable()),
@@ -49,10 +72,39 @@ pub fn run_command(
             ));
         }
     };
+    let editor = Editor::new(&written.package);
+    editor.canonical_bytes().ok_or_else(unprintable)?;
+    remember(document, &editor);
+    Ok(editor)
+}
+
+/// A prepared document never carries a caller's page or selection.
+fn remember(document: &Value, editor: &Editor) {
+    let Value::Record(input) = document else { return };
+    let mut editor = editor.clone();
+    editor.page = super::initial_page(editor.document());
+    editor.selection = None;
+    PREPARED.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        cache.retain(|(record, _)| !Rc::ptr_eq(record, input));
+        cache.insert(0, (input.clone(), editor));
+        cache.truncate(PREPARED_SIZE);
+    });
+}
+
+/// `run-command`'s result and the bytes of canonical text it checked: the
+/// given document's, and the resulting one's when the command changed the
+/// document (05 §14.8 item 1).
+pub fn run_command(
+    document: &Value,
+    command: &Value,
+    selection: Option<&Value>,
+    page: Option<&Value>,
+) -> EvalResult<(Value, u64)> {
+    let editor = prepared(document)?;
     let Value::Record(original) = document else {
         return Err(EvalError::new("R7006", "The document does not fit `desen::Package`."));
     };
-    let editor = Editor::new(&written.package);
     let mut bytes = editor.canonical_bytes().ok_or_else(unprintable)?;
     let command = command_record(command)?;
     let selection = optional_text(selection, "selection")?;
@@ -67,7 +119,9 @@ pub fn run_command(
             } else {
                 // The editor writes only nodes with a normal form (08 §8.4).
                 bytes += next.canonical_bytes().unwrap_or(0);
-                with_package(original, next.document())
+                let document = with_package(original, next.document());
+                remember(&document, &next);
+                document
             };
             (document, next.page().cloned(), next.selection().cloned(), None)
         }

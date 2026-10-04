@@ -45,7 +45,7 @@ pub fn hit_test<Id: Copy>(nodes: &[HitNode<Id>], point: Point) -> Option<Id> {
 }
 
 /// Whether `point` survives the clips of the node's ancestors.
-fn inside_clips<Id>(nodes: &[HitNode<Id>], index: usize, point: Point) -> bool {
+pub(super) fn inside_clips<Id>(nodes: &[HitNode<Id>], index: usize, point: Point) -> bool {
     let Some(node) = nodes.get(index) else { return false };
     if node.fixed {
         return true;

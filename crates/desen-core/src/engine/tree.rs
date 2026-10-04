@@ -108,6 +108,7 @@ impl PointerTree for Tree<'_> {
         let selectable = facts.selectable && entry.text.is_some_and(|s| !s.kind.is_input());
         ClaimOffer {
             movable: facts.editable_subtree && facts.movable.is_some(),
+            resizable: facts.editable_subtree && facts.resizable.is_some(),
             draggable: false,
             reorder_child: false,
             text_selection: text_input || selectable,

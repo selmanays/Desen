@@ -254,6 +254,65 @@ fn records_project_onto_their_type() {
 }
 
 #[test]
+fn unchanged_nested_conversions_keep_identity_after_validating_every_element() {
+    let types = Types::new();
+    let expression = crate::syntax::parse_expr("1 + 2").unwrap();
+    let leaf = record(&[("x", Value::Angle(90.0)), ("tag", Value::None), ("formula", expression.clone())]);
+    let leaf_type = Type::record([
+        ("x".into(), Type::Angle),
+        ("tag".into(), Type::optional(Type::Text)),
+        ("formula".into(), Type::Expr),
+    ]);
+    let map = record(&[("first", leaf.clone())]);
+    let map_type = Type::Map(Box::new(leaf_type.clone()));
+    let list = Value::list(vec![map.clone()]);
+    let list_type = Type::List(Box::new(map_type.clone()));
+    let outer = record(&[("items", list.clone())]);
+    let outer_type = Type::record([("items".into(), list_type.clone())]);
+    for (input, ty) in [(&leaf, &leaf_type), (&map, &map_type), (&list, &list_type), (&outer, &outer_type)] {
+        let converted = convert(input.clone(), ty, &types).unwrap();
+        let identical = match (input, &converted) {
+            (Value::Record(a), Value::Record(b)) => Rc::ptr_eq(a, b),
+            (Value::List(a), Value::List(b)) => crate::value::List::ptr_eq(a, b),
+            _ => false,
+        };
+        assert!(identical, "a fully validated unchanged aggregate keeps its identity");
+    }
+
+    for changed in [
+        record(&[("tag", Value::None), ("x", Value::Angle(90.0)), ("formula", expression.clone())]),
+        record(&[
+            ("x", Value::Angle(90.0)),
+            ("tag", Value::None),
+            ("formula", expression.clone()),
+            ("extra", num(1.0)),
+        ]),
+        record(&[("x", Value::Angle(90.0)), ("formula", expression.clone())]),
+        record(&[("x", num(90.0)), ("tag", Value::None), ("formula", expression.clone())]),
+    ] {
+        let converted = convert(changed.clone(), &leaf_type, &types).unwrap();
+        let (Value::Record(before), Value::Record(after)) = (&changed, &converted) else { panic!("records") };
+        assert!(!Rc::ptr_eq(before, after), "projection or coercion produces its converted representation");
+        assert_eq!(after.iter().map(|(name, _)| name.as_ref()).collect::<Vec<_>>(), ["x", "tag", "formula"]);
+        assert_eq!(converted, leaf);
+        assert_eq!(after.get("x"), Some(&Value::Angle(90.0)));
+        let (Some(Value::Expr(before)), Some(Value::Expr(after))) =
+            (before.get("formula"), after.get("formula"))
+        else {
+            panic!("expression values")
+        };
+        assert!(crate::value::Expr::ptr_eq(before, after));
+    }
+    let changed_list = Value::list(vec![num(90.0)]);
+    let converted = convert(changed_list.clone(), &Type::List(Box::new(Type::Angle)), &types).unwrap();
+    assert_eq!(converted, Value::list(vec![Value::Angle(90.0)]));
+    let (Value::List(before), Value::List(after)) = (&changed_list, &converted) else { panic!("lists") };
+    assert!(!crate::value::List::ptr_eq(before, after));
+    let invalid_list = Value::list(vec![map.clone(), record(&[("second", num(1.0))])]);
+    assert_eq!(convert(invalid_list, &list_type, &types).unwrap_err().code, "R7006");
+}
+
+#[test]
 fn numbers_are_written_so_they_read_back() {
     let mut g = Gen(SplitMix64::new(5));
     for _ in 0..5000 {

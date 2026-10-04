@@ -145,7 +145,10 @@ fn screen_env() -> FakeEnv {
         .var("clickable", Value::Boolean(true))
         .var("templatePositions", empty())
         .var("moving", Value::None)
-        .var("tool", sym("select"));
+        .var("resizing", Value::None)
+        .var("completedResize", Value::None)
+        .var("tool", sym("select"))
+        .var("nodes", list(vec![]));
     env.things[0].capabilities.insert("data.schema.entries".into(), schema_entries());
     let mut workspace = FakeThing { name: "workspace".into(), parent: Some(0), ..FakeThing::default() };
     workspace.capabilities.insert("structure.children".into(), list(vec![]));
@@ -501,7 +504,7 @@ fn a_canvas_click_skips_what_the_design_passes_through() {
     assert_eq!(click_on(plain, &[R, B, O], None, &[R, B, O]), text(O));
 }
 
-/// The overlay gives the selected canvas node's box to its `selection`, an
+/// The workspace gives the selected canvas node's box to its `selection`, an
 /// instance of `selection-mark`, which frames it; a document thing has no
 /// box and no frame. The mark is a small square where the node has no
 /// size.
@@ -510,7 +513,7 @@ fn the_overlay_frames_the_selected_canvas_node() {
     let screen = tree("pages/playground.dsn", SCREEN);
     let selection = thing(&screen, "selection");
     assert_eq!(property(selection, "structure.instance"), &parse("selection-mark"));
-    let derived = property(thing(&screen, "overlay"), "state.derived");
+    let derived = property(thing(&screen, "workspace"), "state.derived");
     let boxed = |env: &mut FakeEnv| derive(env, derived, "box").get("box").cloned().unwrap_or(Value::None);
     let mut env = screen_env();
     env.add_thing(FakeThing {
@@ -520,7 +523,16 @@ fn the_overlay_frames_the_selected_canvas_node() {
     });
     assert_eq!(boxed(&mut env), Value::None);
     env.vars.insert("selection".into(), record(&[("id", text("a")), ("canvas", Value::Boolean(true))]));
-    assert_eq!(boxed(&mut env), rect(0.0, 0.0, 50.0, 50.0));
+    // FakeEnv translates each convert call by 1000; the box is in world space.
+    assert_eq!(boxed(&mut env), rect(1000.0, 1000.0, 50.0, 50.0));
+    env.self_index = 1;
+    env.things[1].content = Some(rect(1000.0, 1000.0, 200.0, 200.0));
+    let marked = derive(&mut env, derived, "markBox");
+    assert_eq!(
+        marked.get("markBox"),
+        Some(&rect(0.0, 0.0, 50.0, 50.0)),
+        "the mark uses the workspace content's coordinates"
+    );
     env.vars.insert("selection".into(), record(&[("id", text("a")), ("canvas", Value::Boolean(false))]));
     assert_eq!(boxed(&mut env), Value::None);
 
@@ -528,7 +540,7 @@ fn the_overlay_frames_the_selected_canvas_node() {
     let template = tree("templates/selection-mark.dsn", SELECTION_MARK);
     let mark = thing(&template, "selection-mark");
     let drawn = |b: Value| {
-        let mut env = screen_env().var("box", b);
+        let mut env = screen_env().var("box", b).var("pixelScale", Value::Number(1.0));
         let mut locals = derive(&mut env, property(mark, "state.derived"), "point");
         let at = |path: &str, env: &mut FakeEnv, locals: &mut Locals| match eval(
             env,

@@ -87,12 +87,18 @@ fn lowers_the_playground() {
             "pressed",
             "clickable",
             "templatePositions",
+            "resizing",
+            "completedResize",
             "moving",
             "tool",
         ]
     );
     assert!(root.layer.locals.iter().all(|l| l.persist.is_none()));
     let handlers: Vec<&HandlerKind> = root.layer.handlers.iter().map(|h| &h.kind).collect();
+    let completion = HandlerKind::When {
+        test: crate::syntax::parse_expr("$completedResize != none and ($document != $completedResize.document or $selection != $completedResize.selection or $page != $completedResize.page)").unwrap(),
+        changes: false,
+    };
     let source = HandlerKind::When {
         test: crate::syntax::node::expr(Node::Var { name: Rc::from("source") }),
         changes: true,
@@ -107,6 +113,7 @@ fn lowers_the_playground() {
                     (Rc::from("phase"), Value::symbol("press")),
                 ],
             },
+            &completion,
             &source,
             &HandlerKind::Event { path: "lifecycle.mount", filters: Vec::new() },
         ]

@@ -1,23 +1,40 @@
-// The frame the editor draws around the selected canvas node, and the small square it draws where the node has no
-// size (08 §9.4). An editor mark: it passes every input through.
+// The selected canvas node's outline and corner handles, drawn by the App itself. The body passes input through;
+// its authored resize zones stay interactive. Gesture handlers belong to the instance editing the open document.
 thing selection-mark
-  geometry.position.x: $point ? $box.x - 4 : $box.x
-  geometry.position.y: $point ? $box.y - 4 : $box.y
-  geometry.size.width: $point ? 8 : $box.width
-  geometry.size.height: $point ? 8 : $box.height
-  appearance.border.width: 1
+  geometry.position.x: $point ? $box.x - 4 * $pixelScale : $box.x
+  geometry.position.y: $point ? $box.y - 4 * $pixelScale : $box.y
+  geometry.size.width: $point ? 8 * $pixelScale : $box.width
+  geometry.size.height: $point ? 8 * $pixelScale : $box.height
+  layout.flow: free
+  appearance.border.width: $pixelScale
   appearance.border.color: #0D99FF
+  interaction.pointer.click: stop
+  interaction.pointer.press: stop
+  interaction.pointer.release: stop
   interaction.pointer.passthrough: true
+  manipulation.resizable.axis: $axis
+  manipulation.resizable.lock-aspect-ratio: $lock
   state.derived: { $point = $box.width == 0 and $box.height == 0 }
   structure.template: true
-  structure.parameters: { $box: desen::Rect }
+  structure.parameters: { $axis: (horizontal | vertical | both)?, $box: desen::Rect, $lock: boolean = false, $pixelScale: number = 1 }
   structure.example: [
     {
       name: frame,
-      arguments: { box: { x: 0, y: 0, width: 160, height: 96 } },
+      arguments: { axis: both, box: { x: 0, y: 0, width: 160, height: 96 } },
     },
     {
       name: point,
       arguments: { box: { x: 4, y: 4, width: 0, height: 0 } },
     },
   ]
+
+  thing corner
+    existence.mounted: $axis == both
+    geometry.position.x: $corner.x * ($point ? 8 * $pixelScale : $box.width) - 3 * $pixelScale
+    geometry.position.y: $corner.y * ($point ? 8 * $pixelScale : $box.height) - 3 * $pixelScale
+    geometry.size: 6 * $pixelScale
+    appearance.fill.color: #FFFFFF
+    appearance.border.width: $pixelScale
+    appearance.border.color: #0D99FF
+    interaction.pointer.passthrough: true
+    structure.each: [{ name: top-left, x: 0, y: 0 }, { name: top-right, x: 1, y: 0 }, { name: bottom-left, x: 0, y: 1 }, { name: bottom-right, x: 1, y: 1 }] as $corner key $corner.name

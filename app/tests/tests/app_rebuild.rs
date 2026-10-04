@@ -736,10 +736,23 @@ fn review_frames(x: Vec<u8>) {
     use desen_frame::Point;
     use playground_scenario::{EMPTY, H, ROOT, SOURCE, Session, W, node, thing};
     let save = |session: &Session, name: &str| png::write(name, W, H, &session.pixels);
-    // The selection frame the overlay draws, where it is.
+    // The selection frame the workspace draws, where it is.
     let mark = |session: &Session| {
-        let selection = format!("{ROOT}/stage/overlay/selection");
+        let selection = format!("{ROOT}/stage/workspace/selection");
         session.find(|i| i == selection).and_then(|t| session.engine.bounds(t))
+    };
+    let assert_frame = |actual: Option<desen_core::layout::Rect>,
+                        expected: Option<desen_core::layout::Rect>,
+                        message: &str| {
+        match (actual, expected) {
+            (Some(a), Some(b)) => assert!(
+                [a.x - b.x, a.y - b.y, a.width - b.width, a.height - b.height]
+                    .into_iter()
+                    .all(|difference| difference.abs() < 1e-9),
+                "{message}: {a:?} != {b:?}"
+            ),
+            pair => assert_eq!(pair.0, pair.1, "{message}"),
+        }
     };
     // Canvas positions are authored page data. Bring the specific copy
     // into the current canvas viewport before taking its review frame.
@@ -793,7 +806,7 @@ fn review_frames(x: Vec<u8>) {
     session.settle();
     reveal(&mut session, EMPTY, &node("stage/toolbar/select"));
     let drawn = session.engine.bounds(session.drawn(EMPTY, &node("stage/toolbar/select")));
-    assert_eq!(mark(&session), drawn, "the frame is on the drawn `select`");
+    assert_frame(mark(&session), drawn, "the frame is on the drawn `select`");
     let b = drawn.unwrap();
     assert!(b.x >= 0.0 && b.y >= 0.0 && b.x + b.width <= f64::from(W) && b.y + b.height <= f64::from(H));
     save(&session, "rebuild-selected-selection");
@@ -808,15 +821,15 @@ fn review_frames(x: Vec<u8>) {
     reveal(&mut session, &in_use, &name);
     session.click_drawn(&in_use, &name);
     session.settle();
-    assert_eq!(mark(&session), session.engine.bounds(session.drawn(&in_use, &page)), "the instance's root");
+    assert_frame(mark(&session), session.engine.bounds(session.drawn(&in_use, &page)), "the instance's root");
     // Selecting opens Properties and changes the available canvas width.
     reveal(&mut session, &in_use, &name);
     session.click_drawn(&in_use, &name);
     session.settle();
-    assert_eq!(
+    assert_frame(
         mark(&session),
         session.engine.bounds(session.drawn(&in_use, &name)),
-        "the second click entered it"
+        "the second click entered it",
     );
     save(&session, "rebuild-entered-instance");
 }

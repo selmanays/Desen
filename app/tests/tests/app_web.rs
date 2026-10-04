@@ -269,6 +269,25 @@ impl Tree {
     }
 }
 
+/// A screen-space mark follows a world-space drawing through the camera.
+/// The inverse/forward floating-point roundtrip may differ below one
+/// billionth of a logical pixel; every rendered outline check stays exact.
+fn assert_selection_box(
+    actual: Option<desen_core::layout::Rect>,
+    expected: Option<desen_core::layout::Rect>,
+) {
+    match (actual, expected) {
+        (Some(a), Some(b)) => assert!(
+            (a.x - b.x).abs() < 1e-9
+                && (a.y - b.y).abs() < 1e-9
+                && (a.width - b.width).abs() < 1e-9
+                && (a.height - b.height).abs() < 1e-9,
+            "selection outline {a:?} differs from selected Thing {b:?}"
+        ),
+        pair => assert_eq!(pair.0, pair.1),
+    }
+}
+
 fn state<'n>(node: &'n SemanticsNode, name: &str) -> Option<&'n str> {
     node.states.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str())
 }
@@ -705,7 +724,7 @@ impl Direct {
 
     /// The selection mark's box in the viewport, when it shows.
     fn mark(&self) -> Option<desen_core::layout::Rect> {
-        let mark = self.engine.find(&format!("{ROOT}/stage/overlay/selection"))?;
+        let mark = self.engine.find(&format!("{ROOT}/stage/workspace/selection"))?;
         let b = self.engine.bounds(mark).filter(|b| b.width > 2.0 && b.height > 2.0)?;
         self.outlined(b).then_some(b)
     }
@@ -899,7 +918,7 @@ fn clicks_on_the_canvas_select_by_levels_and_show_the_lines() {
     let drawn = p.drawn(EMPTY, &node_of(&title));
     p.press(drawn);
     p.save("playground-select-title");
-    assert_eq!(p.mark(), p.engine.bounds(drawn), "the overlay frames the drawn title");
+    assert_selection_box(p.mark(), p.engine.bounds(drawn));
     assert_eq!(p.highlighted(&title).as_deref(), Some("true"));
     assert_eq!(p.highlighted(&thing("sidebar")).as_deref(), Some("false"));
     assert_eq!(p.field_value("content.text.value").as_deref(), Some("\"Pages\""));
@@ -916,11 +935,11 @@ fn clicks_on_the_canvas_select_by_levels_and_show_the_lines() {
     let root = p.drawn(PROBE_ROOT, &first);
     let name = p.drawn(PROBE_ROOT, &format!("{first}/.name"));
     p.press(name);
-    assert_eq!(p.mark(), p.engine.bounds(root), "the instance's root");
+    assert_selection_box(p.mark(), p.engine.bounds(root));
     assert_eq!(p.highlighted(&first).as_deref(), Some("true"));
     assert_eq!(p.field_value("structure.instance").as_deref(), Some("page-item"));
     p.press(name);
-    assert_eq!(p.mark(), p.engine.bounds(name), "the second click entered it");
+    assert_selection_box(p.mark(), p.engine.bounds(name));
     // The edited node is the template's `name`, in another page's file.
     assert_eq!(p.field_value("content.text.value").as_deref(), Some("$label"));
     assert_eq!(p.field_value("interaction.pointer.click").as_deref(), Some("emit press"));
@@ -929,11 +948,11 @@ fn clicks_on_the_canvas_select_by_levels_and_show_the_lines() {
     // back at level 0 and selects that instance's root.
     let second = format!("{PROBE_ROOT}/second");
     p.press(p.drawn(PROBE_ROOT, &format!("{second}/.name")));
-    assert_eq!(p.mark(), p.engine.bounds(p.drawn(PROBE_ROOT, &second)));
+    assert_selection_box(p.mark(), p.engine.bounds(p.drawn(PROBE_ROOT, &second)));
     // A plain thing outside the instance: level 0 too.
     let size = p.drawn(PROBE_ROOT, &format!("{PROBE_ROOT}/size"));
     p.press(size);
-    assert_eq!(p.mark(), p.engine.bounds(size));
+    assert_selection_box(p.mark(), p.engine.bounds(size));
     assert!(p.field_value("content.text.value").is_some_and(|v| v.starts_with("\"{self.responsive")));
     assert!(p.stored.is_empty(), "selecting stores nothing");
 }
@@ -979,7 +998,7 @@ fn the_page_root_is_drawn_on_the_canvas_directly() {
     let (x, y) = p.on_canvas(40.0 + 160.0, 40.0 + 190.0);
     p.click(x, y);
     p.tick();
-    assert_eq!(p.mark(), p.engine.bounds(root), "the root is selected");
+    assert_selection_box(p.mark(), p.engine.bounds(root));
     assert_eq!(p.highlighted(PROBE_ROOT).as_deref(), Some("true"));
     assert_eq!(p.field_value("geometry.size.width").as_deref(), Some("320"));
     // Beside it the click hits no drawn node.
@@ -1074,7 +1093,7 @@ fn a_page_draws_each_example_side_by_side() {
     for (x, y) in [(f.x + 80.0, f.y + 48.0), (f.x + f.width + 40.0, f.y + 4.0)] {
         assert_eq!(pixel(&p.pixels, x as u32, y as u32), [0xED, 0xED, 0xED, 255], "the canvas at ({x}, {y})");
     }
-    assert_eq!(layer_names(&p), ["selection-mark"]);
+    assert_eq!(layer_names(&p), ["selection-mark", "corner"]);
     assert_eq!(p.mark(), None, "nothing is selected");
 }
 
@@ -1110,7 +1129,7 @@ fn a_click_selects_the_node_in_the_example_clicked() {
     );
     p.press(label_on);
     p.save("playground-chip-on-label");
-    assert_eq!(p.mark(), p.engine.bounds(label_on), "the frame is around the label of `on`");
+    assert_selection_box(p.mark(), p.engine.bounds(label_on));
     assert!(!p.outlined(p.engine.bounds(label_off).unwrap()), "and not around the label of `off`");
     assert_eq!(p.highlighted(&format!("{CHIP_ROOT}/label")).as_deref(), Some("true"));
     assert_eq!(p.field_value("content.text.value").as_deref(), Some("\"chip\""));
@@ -1119,7 +1138,7 @@ fn a_click_selects_the_node_in_the_example_clicked() {
     let b = p.engine.bounds(root_off).unwrap();
     p.click((b.x + 3.0) as f32, (b.y + 3.0) as f32);
     p.tick();
-    assert_eq!(p.mark(), p.engine.bounds(root_off), "the root of `off`");
+    assert_selection_box(p.mark(), p.engine.bounds(root_off));
     assert_eq!(p.highlighted(CHIP_ROOT).as_deref(), Some("true"));
     // Beside both roots: nothing.
     p.click((root_on.x + root_on.width + 40.0) as f32, (root_on.y + 3.0) as f32);
@@ -1141,10 +1160,10 @@ fn a_layers_row_selects_the_thing_in_the_first_example() {
     p.select(&format!("{CHIP_ROOT}/label"));
     let first = p.drawn(&off, &format!("{off}/label"));
     let second = p.drawn(&on, &format!("{on}/label"));
-    assert_eq!(p.mark(), p.engine.bounds(first), "the label of the first example");
+    assert_selection_box(p.mark(), p.engine.bounds(first));
     assert!(!p.outlined(p.engine.bounds(second).unwrap()), "and not the second's");
     p.select(CHIP_ROOT);
-    assert_eq!(p.mark(), p.engine.bounds(p.drawn(&off, &off)), "the root of the first example");
+    assert_selection_box(p.mark(), p.engine.bounds(p.drawn(&off, &off)));
 }
 
 /// 08 §8.2 item 5, §9.5 item 4: a command keeps the selection in the
@@ -1161,20 +1180,20 @@ fn a_command_keeps_the_selection_in_its_example() {
     p.press(label);
     p.assign("content.text.size", "20");
     let label = p.drawn(&on, &format!("{on}/label"));
-    assert_eq!(p.mark(), p.engine.bounds(label), "a row keeps the label of `on`");
+    assert_selection_box(p.mark(), p.engine.bounds(label));
     p.rename("caption");
     let caption = p.drawn(&on, &format!("{on}/caption"));
-    assert_eq!(p.mark(), p.engine.bounds(caption), "the renamed label, still in `on`");
+    assert_selection_box(p.mark(), p.engine.bounds(caption));
     assert_eq!(p.highlighted(&format!("{CHIP_ROOT}/caption")).as_deref(), Some("true"));
     // The root of `on`, renamed with its page.
     let root = p.drawn(&on, &on);
     let b = p.engine.bounds(root).unwrap();
     p.click((b.x + 3.0) as f32, (b.y + 3.0) as f32);
     p.tick();
-    assert_eq!(p.mark(), p.engine.bounds(root));
+    assert_selection_box(p.mark(), p.engine.bounds(root));
     p.rename("badge");
     let badge = "templates/badge.dsn#badge[on]";
-    assert_eq!(p.mark(), p.engine.bounds(p.drawn(badge, badge)), "the renamed root, still `on`");
+    assert_selection_box(p.mark(), p.engine.bounds(p.drawn(badge, badge)));
 }
 
 /// The example names the overlay shows, by the runtime identity of the
@@ -1345,7 +1364,7 @@ fn an_example_name_is_never_hit() {
     p.click((b.x + b.width / 2.0) as f32, (b.y + b.height / 2.0) as f32);
     p.tick();
     p.save("playground-click-on-a-name");
-    assert_eq!(p.mark(), p.engine.bounds(pole), "the pole under the name is selected");
+    assert_selection_box(p.mark(), p.engine.bounds(pole));
     assert_eq!(p.highlighted("templates/flag.dsn#flag/pole").as_deref(), Some("true"));
     // On the chip page nothing is drawn under the names: a click on one
     // clears the selection, as a click on the bare canvas does.
@@ -1353,7 +1372,7 @@ fn an_example_name_is_never_hit() {
     let on = format!("{CHIP_ROOT}[on]");
     let label = p.drawn(&on, &format!("{on}/label"));
     p.press(label);
-    assert_eq!(p.mark(), p.engine.bounds(label));
+    assert_selection_box(p.mark(), p.engine.bounds(label));
     let (_, b) = example_name(&p, &on);
     p.click((b.x + b.width / 2.0) as f32, (b.y + b.height / 2.0) as f32);
     p.tick();
@@ -1368,25 +1387,25 @@ fn an_example_name_is_never_hit() {
 #[test]
 fn the_selection_frame_is_an_instance_of_selection_mark() {
     let mut p = Direct::start();
-    let frame = format!("{ROOT}/stage/overlay/selection");
+    let frame = format!("{ROOT}/stage/workspace/selection");
     assert!(p.engine.find(&frame).is_none(), "no frame while nothing is selected");
     let title = thing("sidebar/pages-panel/header/title");
     let drawn = p.drawn(EMPTY, &node_of(&title));
     p.press(drawn);
     let b = p.engine.bounds(drawn).unwrap();
-    assert_eq!(p.mark(), Some(b));
-    assert_eq!(p.engine.bounds(p.engine.find(&frame).unwrap()), Some(b), "the frame is the node's box");
+    assert_selection_box(p.mark(), Some(b));
+    assert_selection_box(p.engine.bounds(p.engine.find(&frame).unwrap()), Some(b));
     // Another node: the frame follows it.
     let layers = p.drawn(EMPTY, &node("sidebar/layers-panel/title"));
     p.press(layers);
-    assert_eq!(p.mark(), p.engine.bounds(layers));
+    assert_selection_box(p.mark(), p.engine.bounds(layers));
     assert!(!p.outlined(b), "the old box is no longer framed");
-    // The document's `overlay/selection` is the template's instance, and
+    // The document's `workspace/selection` is the template's instance, and
     // its box is its argument.
-    p.select(&thing("stage/overlay/selection"));
+    p.select(&thing("stage/workspace/selection"));
     assert_eq!(p.field_value("structure.instance").as_deref(), Some("selection-mark"));
-    assert_eq!(p.row_value("box").as_deref(), Some("$box ?? rect(0, 0, 0, 0)"));
-    assert_eq!(p.highlighted(&thing("stage/overlay/selection")).as_deref(), Some("true"));
+    assert_eq!(p.row_value("box").as_deref(), Some("$markBox"));
+    assert_eq!(p.highlighted(&thing("stage/workspace/selection")).as_deref(), Some("true"));
     assert!(p.engine.find(&frame).is_none(), "the drawn editor's `selection` is not mounted: no frame");
     assert_eq!(p.mark(), None);
 }
@@ -1477,7 +1496,7 @@ fn a_click_passes_through_what_the_design_passes_through() {
     p.save("playground-select-drawn-canvas");
     assert_eq!(p.highlighted(&thing("stage/workspace")).as_deref(), Some("true"));
     assert_eq!(p.highlighted(&thing("stage/overlay")).as_deref(), Some("false"));
-    assert_eq!(p.mark(), Some(w));
+    assert_selection_box(p.mark(), Some(w));
     assert_eq!(p.field_value("scroll.pan.bounds").as_deref(), Some("unbounded"));
 }
 
@@ -1507,7 +1526,7 @@ fn layers_select_every_thing_of_the_page() {
     assert_eq!(p.highlighted(&workspace).as_deref(), Some("true"));
     assert_eq!(p.field_value("scroll.pan.bounds").as_deref(), Some("unbounded"));
     let drawn = p.drawn(EMPTY, &node_of(&workspace));
-    assert_eq!(p.mark(), p.engine.bounds(drawn), "the design's workspace is framed like any thing");
+    assert_selection_box(p.mark(), p.engine.bounds(drawn));
     // Only the editor in use draws the Pages rows: its first row is framed
     // there, past the window's right edge.
     let pages = thing("sidebar/pages-panel/page");
@@ -1515,7 +1534,7 @@ fn layers_select_every_thing_of_the_page() {
     p.press(row);
     assert_eq!(p.highlighted(&pages).as_deref(), Some("true"));
     let first = p.drawn(IN_USE, &format!("{IN_USE}/sidebar/pages-panel/page[\"home\"]"));
-    let frame = p.engine.find(&format!("{ROOT}/stage/overlay/selection")).expect("the frame");
+    let frame = p.engine.find(&format!("{ROOT}/stage/workspace/selection")).expect("the frame");
     assert_eq!(p.engine.bounds(frame), p.engine.bounds(first), "the frame is around it");
     // The row is below the window's edge until Layers scrolls to it. No
     // example selects a thing, so none draws the Properties panel.
@@ -1528,7 +1547,7 @@ fn layers_select_every_thing_of_the_page() {
     assert_eq!(p.highlighted(&panel).as_deref(), Some("true"));
     assert_eq!(p.field_value("structure.instance").as_deref(), Some("properties-panel"));
     assert!(
-        p.engine.find(&format!("{ROOT}/stage/overlay/selection")).is_none(),
+        p.engine.find(&format!("{ROOT}/stage/workspace/selection")).is_none(),
         "a document thing has no frame"
     );
     // A thing inside a closed panel has no canvas node.
@@ -1540,7 +1559,7 @@ fn layers_select_every_thing_of_the_page() {
     assert_eq!(p.highlighted(title).as_deref(), Some("true"));
     assert_eq!(p.field_value("content.text.value").as_deref(), Some("\"Hidden\""));
     assert!(
-        p.engine.find(&format!("{ROOT}/stage/overlay/selection")).is_none(),
+        p.engine.find(&format!("{ROOT}/stage/workspace/selection")).is_none(),
         "a document thing has no frame"
     );
 }
@@ -1561,7 +1580,7 @@ fn add_inside_a_closed_thing_selects_the_new_document_thing() {
     let born = "pages/closed.dsn#closed/panel/thing-1";
     assert_eq!(layer_names(&p), ["closed", "panel", "title", "thing-1"]);
     assert_eq!(p.highlighted(born).as_deref(), Some("true"));
-    assert!(p.engine.find(&format!("{ROOT}/stage/overlay/selection")).is_none(), "no frame");
+    assert!(p.engine.find(&format!("{ROOT}/stage/workspace/selection")).is_none(), "no frame");
     assert_eq!(p.tree().node(NAME_FIELD).value.as_deref(), Some("thing-1"));
     let select = p.tree().node(&format!("{ROOT}/stage/toolbar/select"));
     assert_eq!(state(select, "pressed"), Some("true"), "Select comes back");
@@ -1656,7 +1675,7 @@ fn add_bears_one_thing_without_lines_and_selects_it() {
     );
     let inside = ((root.x + 40.0) as u32, (root.y + 30.0) as u32);
     assert_eq!(pixel(&p.pixels, inside.0, inside.1), [0xFF, 0x00, 0x00, 255], "drawn in its fill");
-    assert_eq!(p.mark(), p.engine.bounds(drawn), "and framed");
+    assert_selection_box(p.mark(), p.engine.bounds(drawn));
 
     // Clearing the row runs remove: the line is gone and the root's white
     // shows through.
@@ -1689,7 +1708,7 @@ fn add_on_a_layers_row_bears_the_thing_inside_that_thing() {
     assert_eq!(p.highlighted(&born).as_deref(), Some("true"), "selected");
     assert_eq!(p.highlighted(&panel).as_deref(), Some("false"));
     assert!(
-        p.engine.find(&format!("{ROOT}/stage/overlay/selection")).is_none(),
+        p.engine.find(&format!("{ROOT}/stage/workspace/selection")).is_none(),
         "a document thing has no frame"
     );
     p.row_field("geometry.size.width");
@@ -1871,11 +1890,11 @@ fn the_name_row_renames_the_selected_thing_and_the_selection_follows() {
     // follows the renamed node.
     let title = thing("sidebar/pages-panel/header/title");
     p.press(p.drawn(EMPTY, &node_of(&title)));
-    assert_eq!(p.mark(), p.engine.bounds(p.drawn(EMPTY, &node_of(&title))));
+    assert_selection_box(p.mark(), p.engine.bounds(p.drawn(EMPTY, &node_of(&title))));
     p.rename("heading");
     p.save("playground-renamed");
     let heading = thing("sidebar/pages-panel/header/heading");
-    assert_eq!(p.mark(), p.engine.bounds(p.drawn(EMPTY, &node_of(&heading))), "the renamed node is framed");
+    assert_selection_box(p.mark(), p.engine.bounds(p.drawn(EMPTY, &node_of(&heading))));
     assert_eq!(p.highlighted(&heading).as_deref(), Some("true"));
 
     // The probe's second instance of page-item, entered: its `name` is the
@@ -1886,10 +1905,10 @@ fn the_name_row_renames_the_selected_thing_and_the_selection_follows() {
     let second = p.drawn(PROBE_ROOT, &format!("{PROBE_ROOT}/second/.name"));
     p.press(second);
     p.press(second);
-    assert_eq!(p.mark(), p.engine.bounds(second));
+    assert_selection_box(p.mark(), p.engine.bounds(second));
     p.rename("title");
     let second = p.drawn(PROBE_ROOT, &format!("{PROBE_ROOT}/second/.title"));
-    assert_eq!(p.mark(), p.engine.bounds(second), "the second instance's node stays selected");
+    assert_selection_box(p.mark(), p.engine.bounds(second));
     assert_eq!(p.tree().node(NAME_FIELD).value.as_deref(), Some("title"));
     assert!(p.stored.is_empty());
 }
@@ -1938,7 +1957,7 @@ fn page_and_template_names_follow_their_own_document_kinds() {
     assert_eq!(layer_names(&p), ["tool-key"]);
     assert_eq!(p.highlighted("templates/tool-key.dsn#tool-key").as_deref(), Some("true"));
     let root = "templates/tool-key.dsn#tool-key[inactive]";
-    assert_eq!(p.mark(), p.engine.bounds(p.drawn(root, root)));
+    assert_selection_box(p.mark(), p.engine.bounds(p.drawn(root, root)));
     assert!(p.engine.find(&format!("{ROOT}/sidebar/pages-panel/page-name")).is_none());
     assert!(!page_rows(&p).iter().any(|(file, _)| file == "templates/tool-button.dsn"));
     p.press(p.page_row("playground"));
@@ -3263,7 +3282,7 @@ fn layers_name_the_template_of_an_instance() {
     p.save("playground-layers-templates");
     for (path, instance) in [
         ("stage/toolbar/select", true),
-        ("stage/overlay/selection", true),
+        ("stage/workspace/selection", true),
         ("sidebar/layers-panel/layer", true),
         ("sidebar", false),
         ("stage/toolbar", false),
@@ -3389,7 +3408,7 @@ fn the_playground_page_draws_the_editor_in_use_with_a_sample_project() {
     let dimmed: Vec<bool> =
         things.iter().map(|t| MUTED.contains(&darkest(&p, at(&p, &format!("{}/.name", layer(t)))))).collect();
     assert_eq!(dimmed, [false, false, false, true, true], "what nothing draws is dimmed");
-    let frame = drawn_identity(IN_USE, &format!("{IN_USE}/stage/overlay/selection"));
+    let frame = drawn_identity(IN_USE, &format!("{IN_USE}/stage/workspace/selection"));
     assert!(p.engine.find(&frame).is_none(), "no frame");
     // Its canvas draws the sample's home screen: a canvas nested in the
     // drawn editor.
@@ -3760,7 +3779,7 @@ fn canvas_press_selects_and_drag_moves_an_unselected_root() {
     let (x, y) = ((before.x + 460.0) as f32, (before.y + 280.0) as f32);
     p.pointer(PointerPhase::Down, x, y);
     p.tick();
-    assert_eq!(p.mark(), Some(before), "the press selects before release or movement");
+    assert_selection_box(p.mark(), Some(before));
     assert_eq!(p.highlighted(MOVE_ROOT).as_deref(), Some("true"));
     p.pointer(PointerPhase::Move, x + 60.0, y + 40.0);
     p.tick();
@@ -3770,13 +3789,13 @@ fn canvas_press_selects_and_drag_moves_an_unselected_root() {
         "the root follows the held pointer: {before:?} -> {moved:?}"
     );
     assert!((moved.y - before.y - 40.0).abs() < 0.001);
-    assert_eq!(p.mark(), Some(moved));
+    assert_selection_box(p.mark(), Some(moved));
     p.pointer(PointerPhase::Up, x + 70.0, y + 45.0);
     p.tick();
     let released = p.engine.bounds(root).unwrap();
     assert!((released.x - before.x - 70.0).abs() < 0.001, "release includes the last pointer position");
     assert!((released.y - before.y - 45.0).abs() < 0.001);
-    assert_eq!(p.mark(), Some(released), "release keeps the selection");
+    assert_selection_box(p.mark(), Some(released));
     assert_eq!(p.highlighted(MOVE_ROOT).as_deref(), Some("true"));
     for (axis, value) in [("x", "110"), ("y", "85")] {
         let field = format!("{ROOT}/properties-panel/.canvas-{axis}/.field");
@@ -3808,7 +3827,7 @@ fn canvas_press_selects_and_drag_moves_an_unselected_root() {
     let moved = p.engine.bounds(root).unwrap();
     assert!((moved.x - before.x - 30.0).abs() < 0.002, "the panned, zoomed root follows the pointer");
     assert!((moved.y - before.y - 20.0).abs() < 0.002);
-    assert_eq!(p.mark(), Some(moved));
+    assert_selection_box(p.mark(), Some(moved));
     for (axis, expected) in [("x", 110.0 + 30.0 / zoom), ("y", 85.0 + 20.0 / zoom)] {
         let field = format!("{ROOT}/properties-panel/.canvas-{axis}/.field");
         let shown: f64 = p.tree().node(&field).value.as_deref().unwrap().parse().unwrap();
@@ -3830,7 +3849,7 @@ fn canvas_drag_moves_an_unselected_nested_thing_without_moving_its_root() {
     let (x, y) = p.center(child);
     p.pointer(PointerPhase::Down, x, y);
     p.tick();
-    assert_eq!(p.mark(), Some(before));
+    assert_selection_box(p.mark(), Some(before));
     p.pointer(PointerPhase::Move, x + 20.0, y + 15.0);
     p.tick();
     p.pointer(PointerPhase::Move, x + 50.0, y + 30.0);
@@ -3841,7 +3860,7 @@ fn canvas_drag_moves_an_unselected_nested_thing_without_moving_its_root() {
     assert_eq!(p.engine.bounds(root), Some(root_before));
     p.pointer(PointerPhase::Up, x + 50.0, y + 30.0);
     p.tick();
-    assert_eq!(p.mark(), p.engine.bounds(child));
+    assert_selection_box(p.mark(), p.engine.bounds(child));
     assert_eq!(p.highlighted(&id).as_deref(), Some("true"));
     p.row_field("geometry.position.x");
     assert_eq!(p.field_value("geometry.position.x").as_deref(), Some("25% - 50"));
@@ -3859,7 +3878,7 @@ fn canvas_drag_moves_an_unselected_nested_thing_without_moving_its_root() {
         let moved = p.engine.bounds(child).unwrap();
         assert!((moved.x - before.x - 20.0).abs() < 0.001, "{mode}: {before:?} -> {moved:?}");
         assert!((moved.y - before.y - 10.0).abs() < 0.001, "{mode}");
-        assert_eq!(p.mark(), Some(moved));
+        assert_selection_box(p.mark(), Some(moved));
         p.row_field("geometry.position");
         assert_eq!(p.field_value("geometry.position").as_deref(), Some(mode), "the authored mode stays");
     }
@@ -3891,7 +3910,7 @@ fn canvas_drag_uses_nested_parent_space_after_pan_and_zoom() {
     let (x, y) = p.center(child);
     p.pointer(PointerPhase::Down, x, y);
     p.tick();
-    assert_eq!(p.mark(), Some(before), "an unselected nested hit selects the child");
+    assert_selection_box(p.mark(), Some(before));
     p.pointer(PointerPhase::Move, x + 40.0, y + 24.0);
     p.tick();
     let moved = p.engine.bounds(child).unwrap();
@@ -3900,7 +3919,7 @@ fn canvas_drag_uses_nested_parent_space_after_pan_and_zoom() {
     assert_eq!(p.engine.bounds(root), Some(root_before));
     p.pointer(PointerPhase::Up, x + 40.0, y + 24.0);
     p.tick();
-    assert_eq!(p.mark(), p.engine.bounds(child));
+    assert_selection_box(p.mark(), p.engine.bounds(child));
     p.row_field("geometry.position.x");
     let zoom = before.width / 30.0;
     let px: f64 = p.field_value("geometry.position.x").unwrap().parse().unwrap();
@@ -3913,13 +3932,13 @@ fn canvas_drag_uses_nested_parent_space_after_pan_and_zoom() {
     let (x, y) = p.center(child);
     p.pointer(PointerPhase::Down, x, y);
     p.tick();
-    assert_eq!(p.mark(), Some(locked), "an ancestor's lock still allows selection");
+    assert_selection_box(p.mark(), Some(locked));
     p.pointer(PointerPhase::Move, x + 30.0, y + 20.0);
     p.tick();
     p.pointer(PointerPhase::Up, x + 30.0, y + 20.0);
     p.tick();
     assert_eq!(p.engine.bounds(child), Some(locked), "an ancestor's lock forbids movement");
-    assert_eq!(p.mark(), Some(locked));
+    assert_selection_box(p.mark(), Some(locked));
 }
 
 /// Dragging an already selected instance keeps its root selected; a pure
@@ -3934,24 +3953,24 @@ fn canvas_drag_keeps_an_instance_selected_until_a_pure_click_enters_it() {
     let (x, y) = p.center(child);
     p.pointer(PointerPhase::Down, x, y);
     p.tick();
-    assert_eq!(p.mark(), p.engine.bounds(root));
+    assert_selection_box(p.mark(), p.engine.bounds(root));
     p.pointer(PointerPhase::Move, x + 35.0, y - 20.0);
     p.tick();
     p.pointer(PointerPhase::Up, x + 35.0, y - 20.0);
     p.tick();
-    assert_eq!(p.mark(), p.engine.bounds(root), "release must not drill into the instance");
+    assert_selection_box(p.mark(), p.engine.bounds(root));
     let before = p.engine.bounds(root).unwrap();
     let (x, y) = p.center(child);
     p.pointer(PointerPhase::Down, x, y);
     p.tick();
-    assert_eq!(p.mark(), Some(before), "press on the selected instance keeps the root");
+    assert_selection_box(p.mark(), Some(before));
     p.pointer(PointerPhase::Move, x + 20.0, y - 10.0);
     p.tick();
     p.pointer(PointerPhase::Up, x + 20.0, y - 10.0);
     p.tick();
-    assert_eq!(p.mark(), p.engine.bounds(root));
+    assert_selection_box(p.mark(), p.engine.bounds(root));
     p.press(child);
-    assert_eq!(p.mark(), p.engine.bounds(child), "a pure click still enters the selected instance");
+    assert_selection_box(p.mark(), p.engine.bounds(child));
 }
 
 /// Gesture cancellation restores the authored expression exactly and keeps
@@ -3973,7 +3992,7 @@ fn cancelling_canvas_drag_restores_expressions_and_cancelling_press_keeps_edits_
     p.key_with("Escape", Modifiers::default());
     p.tick();
     assert_eq!(p.engine.bounds(child), Some(before));
-    assert_eq!(p.mark(), Some(before), "cancellation keeps the press selection");
+    assert_selection_box(p.mark(), Some(before));
     p.pointer(PointerPhase::Up, x + 50.0, y + 30.0);
     p.tick();
     p.row_field("geometry.position.x");
@@ -3986,7 +4005,7 @@ fn cancelling_canvas_drag_restores_expressions_and_cancelling_press_keeps_edits_
     p.pointer(PointerPhase::Cancel, x + 40.0, y + 20.0);
     p.tick();
     assert_eq!(p.engine.bounds(child), Some(before), "a shell cancellation drops the preview too");
-    assert_eq!(p.mark(), Some(before));
+    assert_selection_box(p.mark(), Some(before));
     let (x, y) = p.center(child);
     p.pointer(PointerPhase::Down, x, y);
     p.pointer(PointerPhase::Cancel, x, y);
@@ -4017,7 +4036,7 @@ fn canvas_drag_moves_template_presentation_without_editing_the_template_root() {
     let (x, y) = ((before.x + 3.0) as f32, (before.y + 3.0) as f32);
     p.pointer(PointerPhase::Down, x, y);
     p.tick();
-    assert_eq!(p.mark(), Some(before));
+    assert_selection_box(p.mark(), Some(before));
     p.pointer(PointerPhase::Move, x + 80.0, y + 50.0);
     p.tick();
     p.pointer(PointerPhase::Up, x + 80.0, y + 50.0);
@@ -4028,7 +4047,7 @@ fn canvas_drag_moves_template_presentation_without_editing_the_template_root() {
     assert!((moved.y - before.y - 50.0).abs() < 0.001);
     assert!((other_moved.x - other_before.x - 80.0).abs() < 0.001);
     assert!((other_moved.y - other_before.y - 50.0).abs() < 0.001);
-    assert_eq!(p.mark(), Some(moved));
+    assert_selection_box(p.mark(), Some(moved));
     for axis in ["x", "y"] {
         p.row_field(&format!("geometry.position.{axis}"));
         assert_eq!(p.field_value(&format!("geometry.position.{axis}")).as_deref(), Some(""));
@@ -4047,7 +4066,7 @@ fn canvas_drag_moves_template_presentation_without_editing_the_template_root() {
     let (x, y) = p.center(label);
     p.pointer(PointerPhase::Down, x, y);
     p.tick();
-    assert_eq!(p.mark(), Some(label_before));
+    assert_selection_box(p.mark(), Some(label_before));
     p.pointer(PointerPhase::Move, x + 20.0, y + 10.0);
     p.tick();
     p.pointer(PointerPhase::Up, x + 20.0, y + 10.0);
@@ -4080,4 +4099,428 @@ fn canvas_drag_on_empty_space_clears_selection_without_moving_anything() {
     p.tick();
     assert_eq!(p.mark(), None);
     assert_eq!(p.engine.bounds(root), Some(before));
+}
+
+const RESIZE_SCENE: (&str, &str) = (
+    "pages/resize-scene.dsn",
+    "page resize-scene\n  placements: { scene: { x: 40, y: 40 } }\n\nthing scene\n  geometry.size.width: 500\n  geometry.size.height: 340\n  layout.flow: free\n  appearance.fill.color: #FFFFFF\n\n  thing panel\n    geometry.position.x: 30\n    geometry.position.y: 30\n    geometry.size.width: 160\n    geometry.size.height: 100\n    layout.flow: vertical\n    layout.distribution.padding: 10\n    layout.distribution.gap: 5\n    layout.distribution.alignment: start\n    appearance.fill.color: #DDDDDD\n\n    thing fill\n      geometry.size.width: fill\n      geometry.size.height: 20\n      appearance.fill.color: #FFD600\n\n    thing fit\n      geometry.size: fit\n      layout.flow: free\n\n      thing fixed\n        geometry.size.width: 50\n        geometry.size.height: 30\n        appearance.fill.color: #0D99FF\n\n  thing row\n    geometry.position.x: 230\n    geometry.position.y: 200\n    geometry.size: fit\n    layout.flow: horizontal\n    layout.distribution.alignment: start\n    layout.distribution.gap: 10\n\n    thing first\n      geometry.size.width: 60\n      geometry.size.height: 40\n      appearance.fill.color: #DDDDDD\n\n    thing second\n      geometry.size.width: 40\n      geometry.size.height: 30\n      appearance.fill.color: #FFD600\n",
+);
+const RESIZE_ROOT: &str = "pages/resize-scene.dsn#scene";
+
+fn resize_corner(p: &mut Direct, thing: u64, left: bool, top: bool, dx: f32, dy: f32) {
+    let b = p.engine.bounds(thing).unwrap();
+    let x = (if left { b.x } else { b.x + b.width }) as f32;
+    let y = (if top { b.y } else { b.y + b.height }) as f32;
+    p.pointer(PointerPhase::Down, x, y);
+    p.pointer(PointerPhase::Move, x + dx, y + dy);
+    p.tick();
+    p.pointer(PointerPhase::Up, x + dx, y + dy);
+    p.tick();
+}
+
+/// The App's editable selection instance exposes four authored square
+/// Things and free corner resizing writes real size leaves, not a frame.
+#[test]
+fn canvas_resize_handles_are_authored_and_resize_a_page_root_from_either_corner() {
+    let mut p = Direct::start_with(archive_with(&[RESIZE_SCENE]));
+    p.press(p.page_row("resize-scene"));
+    p.select(RESIZE_ROOT);
+    let root = p.drawn(RESIZE_ROOT, RESIZE_ROOT);
+    let before = p.engine.bounds(root).unwrap();
+    for (corner, x, y) in [
+        ("top-left", before.x, before.y),
+        ("top-right", before.x + before.width, before.y),
+        ("bottom-left", before.x, before.y + before.height),
+        ("bottom-right", before.x + before.width, before.y + before.height),
+    ] {
+        let id = format!("{ROOT}/stage/workspace/selection/.corner[{corner}]");
+        let handle = p.engine.find(&id).unwrap_or_else(|| panic!("authored handle {id}"));
+        let b = p.engine.bounds(handle).unwrap();
+        assert_eq!((b.width, b.height), (6.0, 6.0));
+        assert!((b.x + 3.0 - x).abs() < 0.001 && (b.y + 3.0 - y).abs() < 0.001);
+        let [r, g, b, _] = pixel(&p.pixels, (x - 3.0) as u32, y as u32);
+        assert!(b > 0xC0 && r < 0xA0 && g < 0xD0, "the corner has its authored blue border");
+    }
+    resize_corner(&mut p, root, false, false, 40.0, 25.0);
+    let resized = p.engine.bounds(root).unwrap();
+    assert_eq!((resized.x, resized.y), (before.x, before.y));
+    assert_eq!((resized.width, resized.height), (540.0, 365.0));
+    assert_selection_box(p.mark(), Some(resized));
+    assert_eq!(p.highlighted(RESIZE_ROOT).as_deref(), Some("true"));
+    resize_corner(&mut p, root, true, true, 30.0, 20.0);
+    let resized_again = p.engine.bounds(root).unwrap();
+    assert_eq!((resized_again.x, resized_again.y), (before.x + 30.0, before.y + 20.0));
+    assert_eq!((resized_again.width, resized_again.height), (510.0, 345.0));
+    assert_eq!(
+        (resized_again.x + resized_again.width, resized_again.y + resized_again.height),
+        (resized.x + resized.width, resized.y + resized.height)
+    );
+    p.row_field("geometry.size.width");
+    assert_eq!(p.field_value("geometry.size.width").as_deref(), Some("510"));
+    assert_eq!(p.field_value("geometry.size.height").as_deref(), Some("345"));
+    for axis in ["x", "y"] {
+        p.row_field(&format!("geometry.position.{axis}"));
+        assert_eq!(p.field_value(&format!("geometry.position.{axis}")).as_deref(), Some(""));
+    }
+    let mut dense_environment = environment();
+    dense_environment.density = 2.0;
+    let mut dense = Direct::launch_in(archive_with(&[RESIZE_SCENE]), Vec::new(), dense_environment);
+    dense.press(dense.page_row("resize-scene"));
+    dense.select(RESIZE_ROOT);
+    let root = dense.drawn(RESIZE_ROOT, RESIZE_ROOT);
+    let before = dense.engine.bounds(root).unwrap();
+    let handle =
+        dense.engine.find(&format!("{ROOT}/stage/workspace/selection/.corner[bottom-right]")).unwrap();
+    let handle_bounds = dense.engine.bounds(handle).unwrap();
+    assert_eq!((handle_bounds.width, handle_bounds.height), (3.0, 3.0), "six physical pixels at density two");
+    let (x, y) = ((before.x + before.width + 1.4) as f32, (before.y + before.height + 1.4) as f32);
+    dense.pointer(PointerPhase::Down, x, y);
+    dense.pointer(PointerPhase::Move, x + 30.0, y + 20.0);
+    dense.tick();
+    dense.pointer(PointerPhase::Up, x + 30.0, y + 20.0);
+    dense.tick();
+    let after = dense.engine.bounds(root).unwrap();
+    assert!(
+        (after.width - before.width - 30.0).abs() < 0.001
+            && (after.height - before.height - 20.0).abs() < 0.001,
+        "the visible square remains inside the physical resize zone"
+    );
+}
+
+/// The ordinary Properties rows author the new lock. Its gesture keeps
+/// the measured ratio; removing the lock restores free dimensions.
+#[test]
+fn canvas_resize_aspect_lock_is_authored_through_properties_and_keeps_the_actual_ratio() {
+    let mut p = Direct::start_with(archive_with(&[RESIZE_SCENE]));
+    p.press(p.page_row("resize-scene"));
+    let source = format!("{RESIZE_ROOT}/panel");
+    p.select(&source);
+    p.assign("manipulation.resizable.axis", "both");
+    p.assign("manipulation.resizable.lock-aspect-ratio", "true");
+    assert_eq!(p.field_value("manipulation.resizable.lock-aspect-ratio").as_deref(), Some("true"));
+    let panel = p.drawn(RESIZE_ROOT, &source);
+    let before = p.engine.bounds(panel).unwrap();
+    resize_corner(&mut p, panel, false, false, 40.0, 10.0);
+    let locked = p.engine.bounds(panel).unwrap();
+    assert!(locked.width > before.width && locked.height > before.height);
+    assert!((locked.width / locked.height - before.width / before.height).abs() < 0.00001);
+    assert_eq!((locked.x, locked.y), (before.x, before.y));
+    let mark = p.mark().unwrap();
+    assert!(
+        (mark.x - locked.x).abs() < 0.000001
+            && (mark.y - locked.y).abs() < 0.000001
+            && (mark.width - locked.width).abs() < 0.000001
+            && (mark.height - locked.height).abs() < 0.000001
+    );
+    p.assign("manipulation.resizable.lock-aspect-ratio", "false");
+    resize_corner(&mut p, panel, false, false, 40.0, 10.0);
+    let free = p.engine.bounds(panel).unwrap();
+    assert!((free.width - locked.width - 40.0).abs() < 0.001);
+    assert!((free.height - locked.height - 10.0).abs() < 0.001);
+    assert!((free.width / free.height - locked.width / locked.height).abs() > 0.01);
+    assert_eq!(p.highlighted(&source).as_deref(), Some("true"));
+}
+
+/// Changing a containing Thing's size reuses its ordinary vertical flow,
+/// padding, fill and fit rules. Resizing a row child relays out siblings.
+#[test]
+fn canvas_resize_reuses_fill_fit_and_normal_flow_without_scaling_child_properties() {
+    let mut p = Direct::start_with(archive_with(&[RESIZE_SCENE]));
+    p.press(p.page_row("resize-scene"));
+    let source = format!("{RESIZE_ROOT}/panel");
+    p.select(&source);
+    let panel = p.drawn(RESIZE_ROOT, &source);
+    let fill_source = format!("{source}/fill");
+    let fit_source = format!("{source}/fit");
+    let fill = p.drawn(RESIZE_ROOT, &fill_source);
+    let fit = p.drawn(RESIZE_ROOT, &fit_source);
+    let fill_before = p.engine.bounds(fill).unwrap();
+    let fit_before = p.engine.bounds(fit).unwrap();
+    resize_corner(&mut p, panel, false, false, 60.0, 40.0);
+    let fill_after = p.engine.bounds(fill).unwrap();
+    let fit_after = p.engine.bounds(fit).unwrap();
+    assert_eq!(fill_after.width, fill_before.width + 60.0);
+    assert_eq!(
+        (fill_after.height, fill_after.x, fill_after.y),
+        (fill_before.height, fill_before.x, fill_before.y)
+    );
+    assert_eq!(fit_after, fit_before, "fit still hugs its fixed child");
+    p.select(&fill_source);
+    p.row_field("geometry.size.width");
+    assert_eq!(p.field_value("geometry.size.width").as_deref(), Some("fill"));
+    assert_eq!(p.field_value("geometry.size.height").as_deref(), Some("20"));
+    p.select(&fit_source);
+    p.row_field("geometry.size");
+    assert_eq!(p.field_value("geometry.size").as_deref(), Some("fit"));
+    assert_eq!(p.field_value("geometry.size.width").as_deref(), Some(""));
+    let first_source = format!("{RESIZE_ROOT}/row/first");
+    p.select(&first_source);
+    let first = p.drawn(RESIZE_ROOT, &first_source);
+    let row = p.drawn(RESIZE_ROOT, &format!("{RESIZE_ROOT}/row"));
+    let second = p.drawn(RESIZE_ROOT, &format!("{RESIZE_ROOT}/row/second"));
+    let before = p.engine.bounds(first).unwrap();
+    let row_before = p.engine.bounds(row).unwrap();
+    let second_before = p.engine.bounds(second).unwrap();
+    resize_corner(&mut p, first, false, false, 30.0, 20.0);
+    let after = p.engine.bounds(first).unwrap();
+    assert_eq!((after.x, after.y, after.width, after.height), (before.x, before.y, 90.0, 60.0));
+    assert_eq!(p.engine.bounds(second).unwrap().x, second_before.x + 30.0);
+    assert_eq!(p.engine.bounds(row).unwrap().width, row_before.width + 30.0);
+    assert_eq!(p.engine.bounds(row).unwrap().height, 60.0);
+    assert_selection_box(p.mark(), Some(after));
+}
+
+/// Camera zoom and transformed/scrolled parent spaces do not become the
+/// authored design size. Top-left handles keep the opposite corner still.
+#[test]
+fn canvas_resize_uses_true_local_dimensions_and_preserves_opposite_edges_after_zoom() {
+    let mut p = Direct::start_with(archive_with(&[MOVE_SCENE]));
+    p.press(p.page_row("move-scene"));
+    p.wheel(700.0, 400.0, -30.0);
+    p.t += desen_core::interaction::constants::WHEEL_SEQUENCE_GAP_MS;
+    p.input(InputKind::Wheel(desen_frame::WheelInput {
+        position: Point { x: 600.0, y: 300.0 },
+        delta: Point { x: 0.0, y: 30.0 },
+        unit: desen_frame::WheelUnit::Px,
+        modifiers: Modifiers { ctrl: true, ..Modifiers::default() },
+        source: desen_frame::WheelSource::Mouse,
+        phase: None,
+        momentum: false,
+    }));
+    p.tick();
+    let source = format!("{MOVE_ROOT}/scaled/child");
+    p.select(&source);
+    let child = p.drawn(MOVE_ROOT, &source);
+    let before = p.engine.bounds(child).unwrap();
+    resize_corner(&mut p, child, true, true, 20.0, 10.0);
+    let after = p.engine.bounds(child).unwrap();
+    assert!((after.x - before.x - 20.0).abs() < 0.001, "{before:?} -> {after:?}");
+    assert!((after.y - before.y - 10.0).abs() < 0.001);
+    assert!((after.x + after.width - before.x - before.width).abs() < 0.001);
+    assert!((after.y + after.height - before.y - before.height).abs() < 0.001);
+    p.row_field("geometry.size.width");
+    let width: f64 = p.field_value("geometry.size.width").unwrap().parse().unwrap();
+    let height: f64 = p.field_value("geometry.size.height").unwrap().parse().unwrap();
+    assert!((width - (30.0 - 20.0 * 30.0 / before.width)).abs() < 0.001);
+    assert!((height - (20.0 - 10.0 * 20.0 / before.height)).abs() < 0.001);
+    let aligned_source = format!("{MOVE_ROOT}/plain");
+    p.select(&aligned_source);
+    let aligned = p.drawn(MOVE_ROOT, &aligned_source);
+    let before = p.engine.bounds(aligned).unwrap();
+    resize_corner(&mut p, aligned, false, false, 20.0, 10.0);
+    let after = p.engine.bounds(aligned).unwrap();
+    assert!((after.x - before.x).abs() < 0.001 && (after.y - before.y).abs() < 0.001);
+    assert!((after.width - before.width - 20.0).abs() < 0.001);
+    assert!((after.height - before.height - 10.0).abs() < 0.001);
+    p.row_field("geometry.position.alignment");
+    assert_eq!(p.field_value("geometry.position.alignment").as_deref(), Some("bottom-right"));
+}
+
+/// Cancelling restores an exact authored fit value and selection; resizing
+/// a reusable root updates its definition and all examples, not a wrapper.
+#[test]
+fn canvas_resize_cancel_restores_source_and_template_resizing_edits_its_definition() {
+    let mut p = Direct::start_with(archive_with(&[RESIZE_SCENE, CHIP]));
+    p.press(p.page_row("resize-scene"));
+    let source = format!("{RESIZE_ROOT}/row");
+    p.select(&source);
+    let row = p.drawn(RESIZE_ROOT, &source);
+    let before = p.engine.bounds(row).unwrap();
+    let (x, y) = ((before.x + before.width) as f32, (before.y + before.height) as f32);
+    p.pointer(PointerPhase::Down, x, y);
+    p.pointer(PointerPhase::Move, x + 40.0, y + 30.0);
+    p.tick();
+    assert_eq!(p.engine.bounds(row).unwrap().width, before.width + 40.0);
+    p.key_with("Escape", Modifiers::default());
+    p.tick();
+    assert_eq!(p.engine.bounds(row), Some(before));
+    assert_selection_box(p.mark(), Some(before));
+    p.pointer(PointerPhase::Up, x + 40.0, y + 30.0);
+    p.tick();
+    p.row_field("geometry.size");
+    assert_eq!(p.field_value("geometry.size").as_deref(), Some("fit"));
+    assert_eq!(p.field_value("geometry.size.width").as_deref(), Some(""));
+    p.press(p.page_row("chip"));
+    p.select(CHIP_ROOT);
+    let off = format!("{CHIP_ROOT}[off]");
+    let on = format!("{CHIP_ROOT}[on]");
+    let first = p.drawn(&off, &off);
+    let second = p.drawn(&on, &on);
+    let before = p.engine.bounds(first).unwrap();
+    resize_corner(&mut p, first, true, true, -20.0, -10.0);
+    let after = p.engine.bounds(first).unwrap();
+    assert_eq!((after.width, after.height), (before.width + 20.0, before.height + 10.0));
+    assert_eq!((after.x, after.y), (before.x - 20.0, before.y - 10.0));
+    assert_eq!(
+        (p.engine.bounds(second).unwrap().width, p.engine.bounds(second).unwrap().height),
+        (after.width, after.height)
+    );
+    p.row_field("geometry.size.width");
+    assert_eq!(
+        p.field_value("geometry.size.width").as_deref(),
+        Some((before.width + 20.0).to_string().as_str())
+    );
+    p.row_field("geometry.position.x");
+    assert_eq!(p.field_value("geometry.position.x").as_deref(), Some(""));
+    let (x, y) = (after.x as f32, after.y as f32);
+    p.pointer(PointerPhase::Down, x, y);
+    p.pointer(PointerPhase::Move, x + 5.0, y + 5.0);
+    p.tick();
+    p.pointer(PointerPhase::Up, x - 10.0, y - 10.0);
+    p.tick();
+    let released = p.engine.bounds(first).unwrap();
+    assert_eq!((released.x, released.y), (after.x - 10.0, after.y - 10.0));
+    assert_eq!((released.width, released.height), (after.width + 10.0, after.height + 10.0));
+    assert_eq!(
+        (p.engine.bounds(second).unwrap().width, p.engine.bounds(second).unwrap().height),
+        (released.width, released.height)
+    );
+    assert_eq!(p.field_value("geometry.position.x").as_deref(), Some(""));
+    p.assign("geometry.size.width", "140");
+    assert_eq!(
+        p.engine.bounds(first).unwrap().width,
+        140.0,
+        "a cancelled preview cannot freeze subsequent edits"
+    );
+}
+
+const RESIZE_RULES: (&str, &str) = (
+    "pages/resize-rules.dsn",
+    "page resize-rules\n  placements: { rules: { x: 40, y: 40 } }\n\nthing rules\n  geometry.size.width: 500\n  geometry.size.height: 400\n  layout.flow: free\n  appearance.fill.color: #FFFFFF\n\n  thing text\n    geometry.position.x: 20\n    geometry.position.y: 20\n    geometry.size.width: 80\n    geometry.size.height: fit\n    content.text.value: \"The words wrap into the width this Thing is given.\"\n    content.text.size: 16\n    content.text.fill: #1E1E1E\n\n  thing ratio\n    geometry.position.x: 250\n    geometry.position.y: 20\n    geometry.size.width: 100\n    geometry.size.height: fit\n    geometry.size.aspect-ratio: 2\n    appearance.fill.color: #0D99FF\n",
+);
+const RESIZE_RULES_ROOT: &str = "pages/resize-rules.dsn#rules";
+
+/// A free edge changes its driven axis only. Wrapped text still derives
+/// its height, and an existing numeric layout ratio keeps its fit axis.
+#[test]
+fn canvas_resize_one_edge_preserves_untouched_fit_and_existing_layout_ratio() {
+    let mut p = Direct::start_with(archive_with(&[RESIZE_RULES]));
+    p.press(p.page_row("resize-rules"));
+    let source = format!("{RESIZE_RULES_ROOT}/text");
+    p.select(&source);
+    let text = p.drawn(RESIZE_RULES_ROOT, &source);
+    let before = p.engine.bounds(text).unwrap();
+    let (x, y) = ((before.x + before.width) as f32, (before.y + before.height / 2.0) as f32);
+    p.pointer(PointerPhase::Down, x, y);
+    p.pointer(PointerPhase::Move, x + 80.0, y);
+    p.tick();
+    p.pointer(PointerPhase::Up, x + 80.0, y);
+    p.tick();
+    let after = p.engine.bounds(text).unwrap();
+    assert_eq!(after.width, 160.0);
+    assert!(after.height < before.height, "wrapped text still determines its fit height");
+    p.row_field("geometry.size.height");
+    assert_eq!(p.field_value("geometry.size.height").as_deref(), Some("fit"));
+    let source = format!("{RESIZE_RULES_ROOT}/ratio");
+    p.select(&source);
+    let ratio = p.drawn(RESIZE_RULES_ROOT, &source);
+    let before = p.engine.bounds(ratio).unwrap();
+    let (x, y) = ((before.x + before.width) as f32, (before.y + before.height / 2.0) as f32);
+    p.pointer(PointerPhase::Down, x, y);
+    p.pointer(PointerPhase::Move, x + 40.0, y);
+    p.tick();
+    p.pointer(PointerPhase::Up, x + 40.0, y);
+    p.tick();
+    let after = p.engine.bounds(ratio).unwrap();
+    assert_eq!((after.width, after.height), (140.0, 70.0));
+    p.row_field("geometry.size.height");
+    assert_eq!(p.field_value("geometry.size.height").as_deref(), Some("fit"));
+    assert_eq!(p.field_value("geometry.size.aspect-ratio").as_deref(), Some("2"));
+    let (x, y) = ((after.x + after.width / 2.0) as f32, (after.y + after.height) as f32);
+    p.pointer(PointerPhase::Down, x, y);
+    p.pointer(PointerPhase::Move, x, y + 20.0);
+    p.tick();
+    p.pointer(PointerPhase::Up, x, y + 20.0);
+    p.tick();
+    let after = p.engine.bounds(ratio).unwrap();
+    assert_eq!((after.width, after.height), (180.0, 90.0));
+    p.row_field("geometry.size.height");
+    assert_eq!(p.field_value("geometry.size.height").as_deref(), Some("fit"));
+    assert_eq!(p.field_value("geometry.size.aspect-ratio").as_deref(), Some("2"));
+    assert_selection_box(p.mark(), Some(after));
+}
+
+const RESIZE_BOUNDS: (&str, &str) = (
+    "pages/resize-bounds.dsn",
+    "page resize-bounds\n  placements: { bounds: { x: 40, y: 40 } }\n\nthing bounds\n  geometry.size.width: 400\n  geometry.size.height: 280\n  layout.flow: free\n\n  thing bounded\n    geometry.position.x: 40\n    geometry.position.y: 40\n    geometry.size.width: 100\n    geometry.size.height: 60\n    geometry.size.min.width: 80\n    geometry.size.max.width: 120\n    appearance.fill.color: #0D99FF\n",
+);
+const RESIZE_BOUNDS_ROOT: &str = "pages/resize-bounds.dsn#bounds";
+
+/// Min/max resolve in normal layout. Opposite edges use the actual laid
+/// out size, including a final release position newer than the last move.
+#[test]
+fn canvas_resize_bound_clamps_keep_the_opposite_edge_and_latest_release_position() {
+    let mut p = Direct::start_with(archive_with(&[RESIZE_BOUNDS]));
+    p.press(p.page_row("resize-bounds"));
+    let source = format!("{RESIZE_BOUNDS_ROOT}/bounded");
+    p.select(&source);
+    let bounded = p.drawn(RESIZE_BOUNDS_ROOT, &source);
+    let before = p.engine.bounds(bounded).unwrap();
+    let (x, y) = (before.x as f32, (before.y + before.height / 2.0) as f32);
+    p.pointer(PointerPhase::Down, x, y);
+    p.pointer(PointerPhase::Move, x + 60.0, y);
+    p.tick();
+    let minimum = p.engine.bounds(bounded).unwrap();
+    assert_eq!((minimum.x, minimum.width), (before.x + 20.0, 80.0));
+    assert_eq!(minimum.x + minimum.width, before.x + before.width);
+    p.pointer(PointerPhase::Up, x + 60.0, y);
+    p.tick();
+    assert_eq!(p.engine.bounds(bounded), Some(minimum));
+    let (x, y) = (minimum.x as f32, (minimum.y + minimum.height / 2.0) as f32);
+    p.pointer(PointerPhase::Down, x, y);
+    p.pointer(PointerPhase::Move, x - 10.0, y);
+    p.tick();
+    p.pointer(PointerPhase::Up, x - 60.0, y);
+    p.tick();
+    let maximum = p.engine.bounds(bounded).unwrap();
+    assert_eq!((maximum.x, maximum.width), (before.x - 20.0, 120.0));
+    assert_eq!(maximum.x + maximum.width, before.x + before.width);
+    p.row_field("geometry.size.min.width");
+    assert_eq!(p.field_value("geometry.size.min.width").as_deref(), Some("80"));
+    assert_eq!(p.field_value("geometry.size.max.width").as_deref(), Some("120"));
+    assert_selection_box(p.mark(), Some(maximum));
+
+    // No further measurement is needed when release matches the last
+    // laid-out move. A subsequent ordinary property edit supersedes it.
+    let (x, y) = ((maximum.x + maximum.width) as f32, (maximum.y + maximum.height / 2.0) as f32);
+    p.pointer(PointerPhase::Down, x, y);
+    p.pointer(PointerPhase::Move, x - 20.0, y);
+    p.tick();
+    p.pointer(PointerPhase::Up, x - 20.0, y);
+    p.tick();
+    assert_eq!(p.engine.bounds(bounded).unwrap().width, 100.0);
+    let before_edit =
+        p.engine.pipeline().geometry().bounds(bounded, desen_core::engine::scene::Space::World).unwrap();
+    p.assign("geometry.position.x", "200");
+    p.assign("geometry.size.width", "90");
+    let edited = p.engine.bounds(bounded).unwrap();
+    let edited_world =
+        p.engine.pipeline().geometry().bounds(bounded, desen_core::engine::scene::Space::World).unwrap();
+    assert_eq!((edited_world.x, edited_world.width), (before_edit.x + 180.0, 90.0));
+    assert_eq!(p.engine.state(ROOT, "completedResize"), Some(desen_core::value::Value::None));
+    assert_selection_box(p.mark(), Some(edited));
+
+    // A complete input batch before layout also preserves the opposite
+    // edge using the size that min/max actually produced.
+    let (x, y) = (edited.x as f32, (edited.y + edited.height / 2.0) as f32);
+    p.pointer(PointerPhase::Down, x, y);
+    p.pointer(PointerPhase::Move, x - 50.0, y);
+    p.pointer(PointerPhase::Up, x - 60.0, y);
+    p.tick();
+    let batched = p.engine.bounds(bounded).unwrap();
+    assert_eq!((batched.x, batched.width), (edited.x - 30.0, 120.0));
+    assert_eq!(batched.x + batched.width, edited.x + edited.width);
+    assert_selection_box(p.mark(), Some(batched));
+
+    // Returning to the original endpoint restores the source position,
+    // even if the preceding preview already shifted its opposite edge.
+    let (x, y) = (batched.x as f32, (batched.y + batched.height / 2.0) as f32);
+    p.pointer(PointerPhase::Down, x, y);
+    p.pointer(PointerPhase::Move, x + 10.0, y);
+    p.tick();
+    assert_eq!(p.engine.bounds(bounded).unwrap().x, batched.x + 10.0);
+    p.pointer(PointerPhase::Up, x, y);
+    p.tick();
+    assert_eq!(p.engine.bounds(bounded), Some(batched));
+    assert_selection_box(p.mark(), Some(batched));
 }

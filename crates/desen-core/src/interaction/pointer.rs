@@ -49,6 +49,8 @@ impl PanDrag {
 pub struct ClaimOffer {
     /// `manipulation.movable.axis` is set.
     pub movable: bool,
+    /// `manipulation.resizable.axis` is set and the subtree is editable.
+    pub resizable: bool,
     /// `manipulation.draggable.effect` is set.
     pub draggable: bool,
     /// The thing is a child of a `manipulation.reorderable`.
@@ -482,6 +484,18 @@ impl<I: Copy + PartialEq> PointerMachine<I> {
         });
     }
 
+    /// Refreshes a press-time zone after an earlier task activated it, before
+    /// the first SLOP crossing (07 §4.1).
+    pub fn refresh_zone(&mut self, thing: I, zone: Zone) {
+        if let Some(sequence) = &mut self.sequence
+            && sequence.press_target == Some(thing)
+            && !sequence.moved
+            && sequence.zone.is_none()
+        {
+            sequence.zone = Some(zone);
+        }
+    }
+
     fn count_press(&mut self, input: &PointerInput, t: f64) -> u32 {
         let interval = effective_multi_click(self.multi_click);
         let count = match self.last_press {
@@ -740,7 +754,8 @@ fn decide_claim<T: PointerTree>(tree: &T, seq: &Sequence<T::Id>, space_held: boo
             if primary && !dropped {
                 if Some(id) == seq.press_target {
                     match seq.zone {
-                        Some(Zone::Resize) => return claim(ClaimKind::Resize),
+                        Some(Zone::Resize) if offer.resizable => return claim(ClaimKind::Resize),
+                        Some(Zone::Resize) => {}
                         Some(Zone::Rotate) => return claim(ClaimKind::Rotate),
                         None => {}
                     }
@@ -1077,6 +1092,7 @@ mod tests {
     fn claims_follow_the_per_thing_order() {
         let all = ClaimOffer {
             movable: true,
+            resizable: true,
             draggable: true,
             reorder_child: true,
             text_selection: true,
@@ -1098,7 +1114,7 @@ mod tests {
         h.dispatched(false);
         assert_eq!(h.mv(9.0, Some(2))[0], PointerStep::ClaimStart(Claim { kind: ClaimKind::Drag, thing: 2 }));
 
-        let mut h = Harness::new(Tree::new().claims(2, text));
+        let mut h = Harness::new(Tree::new().claims(2, ClaimOffer { resizable: true, ..text }));
         h.out.clear();
         let hit = PressHit { target: Some(2), zone: Some(Zone::Resize), scrollbar: false };
         let press = input(PointerPhase::Down, PointerButton::Primary, 0.0, 0.0);

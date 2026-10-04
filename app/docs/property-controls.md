@@ -25,14 +25,14 @@ Template instance’larının parameter alanları tasarımın kendi tanımından
 
 | Biçim | Satır sayısı |
 |---|---:|
-| Boolean | 54 |
+| Boolean | 55 |
 | Sonlu seçenek | 66 |
 | Sayı/birim | 105 |
 | Renk | 5 |
 | Metin | 18 |
 | Karma | 33 |
 | Ham input | 52 |
-| **Toplam değer property’si** | **333** |
+| **Toplam değer property’si** | **334** |
 
 ## Parent ve child sırasıyla bütün değer property’leri
 
@@ -270,6 +270,7 @@ Template instance’larının parameter alanları tasarımın kendi tanımından
 | `manipulation.movable.bounds` | `thing?` | Ham input | bağlama bağlı: `things` | `thing` |
 | `manipulation.resizable` | `(horizontal \| vertical \| both)?` | Sonlu seçenek | `horizontal`, `vertical`, `both` | — |
 | `manipulation.resizable.axis` | `(horizontal \| vertical \| both)?` | Sonlu seçenek | `horizontal`, `vertical`, `both` | — |
+| `manipulation.resizable.lock-aspect-ratio` | `boolean` | Boolean | `true`, `false` | — |
 | `manipulation.rotatable` | `boolean` | Boolean | `true`, `false` | — |
 | `manipulation.rotatable.enabled` | `boolean` | Boolean | `true`, `false` | — |
 | `manipulation.rotatable.step` | `angle?` | Sayı/birim | giriş: `angle`; uygun token; şemadaki adımlar | — |
@@ -675,4 +676,4 @@ Bu satırlar kaldırılmadı; yukarıdaki değer girişlerine dahil değiller. R
 | `request` | 11 |
 | `value` | 6 |
 
-Kapsam hesabı: **333** değer property’si + **67** davranış/bildirim satırı + **393** diğer satır = **793** ontology satırı.
+Kapsam hesabı: **334** değer property’si + **67** davranış/bildirim satırı + **393** diğer satır = **794** ontology satırı.

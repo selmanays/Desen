@@ -87,7 +87,7 @@ Desen App'in yazdığı ve okuduğu path'ler, domain'e göre:
 | APPEARANCE | `appearance.fill.color`, `appearance.border.width` (group, `top`, `start`, `end`), `.border.color`, `.border.radius`, `appearance.clipping` | — | [schema/02](language/schema/02-appearance-content.md) PA1, PA3, PA4, PA6, PA9, PA10 |
 | CONTENT | `content.text.value`, `.size`, `.weight` (400, 600), `.fill`, `.font` (`mono`), `.vertical-alignment` | — | TX1–TX5, TX8, TX9, TX11, TX14 |
 | INTERACTION | `interaction.pointer.click`, `.pointer.passthrough`, `interaction.cursor` (`pointer`, `crosshair`, `default`), `interaction.focus.focusable` | `event.position(space)` | [schema/03](language/schema/03-interaction-input.md) P1, P3–P5, P7 |
-| MANIPULATION | `manipulation.movable.axis`, `.move`, `.end` | `event.offset(space)`, `manipulation.dragging`, `manipulation.editable` | [schema/03](language/schema/03-interaction-input.md) C7, M1 |
+| MANIPULATION | `manipulation.movable.axis`, `.start`, `.move`, `.end`; `manipulation.resizable.axis`, `.lock-aspect-ratio`, `.start`, `.resize`, `.end` | `event.offset(space)`, `manipulation.dragging`, `manipulation.editable` | [schema/03](language/schema/03-interaction-input.md) C7, C8, M1 |
 | SCROLL | `scroll.scrollable`, `scroll.axis`, `scroll.zoom.min`, `.max`, `scroll.pan.bounds`, `scroll.virtualization` | — | S1–S9, S12, S13 |
 | INPUT | `input.value`, `input.type: line`, `input.readonly`, `input.commit` | `event.value` | I1–I7, I9, I10 |
 | STATE | `state.local`, `state.derived` | `$x` | [04](language/04-state-data-contract.md) §1–§2 |
@@ -134,7 +134,7 @@ Desen App'in yazdığı ve okuduğu path'ler, domain'e göre:
 
 **Message, frame ve task** ([07](language/07-runtime.md) §2–§4):
 - `load`, `launch`, `input`, `environment`, `tick`; frame adımları (§2.2). Motion adımında tasarım motion'ı yoktur, sadece engine animasyonları çalışır.
-- Task'lar: launch, input, environment, layout, follow-up (release'ten sonra click) ve core gesture timer task'ı (autoscroll'un sentetik `move`'u; §3.5, §2.2 adım 2.3). Engine'in kendi zamanlamaları: caret'in yanıp sönmesi (§2.3), metin sürükleyerek seçme ve taşıma sırasında autoscroll ([06](language/06-behavior.md) §5.6). Tasarımın timer action'ları (`after`, `every`, `debounce`, `throttle`) yoktur.
+- Task'lar: launch, input, environment, layout, follow-up (release'ten sonra click) ve core gesture timer task'ı (autoscroll'un sentetik `move`'u; §3.5, §2.2 adım 2.3). Engine'in kendi zamanlamaları: caret'in yanıp sönmesi (§2.3), metin sürükleyerek seçme, taşıma ve boyutlandırma sırasında autoscroll ([06](language/06-behavior.md) §5.6). Tasarımın timer action'ları (`after`, `every`, `debounce`, `throttle`) yoktur.
 - Transaction, savepoint, rollback (§4) ve follow-up bütçesi (§3.4).
 
 **Reaktivite** ([07](language/07-runtime.md) §5–§9):
@@ -150,9 +150,9 @@ Desen App'in yazdığı ve okuduğu path'ler, domain'e göre:
 - Hit-testing: ters paint sırası, clip, border radius köşeleri, passthrough (§4.12); hover ve cursor (§4.13, [schema/03](language/schema/03-interaction-input.md) P3–P5).
 - Tüketilen input raporu (§9.5).
 
-**Pointer** ([06](language/06-behavior.md) §5.1–§5.7): primary press, capture, release, click hedefi ve `count`; SLOP ve MULTI_CLICK ([07](language/07-runtime.md) §17). Genel `manipulation.movable` mouse/pen hareketini üstlenir; böyle bir sürükleme click üretmez. Hareket axis ve bounds ile sınırlanan delta/offset olarak bildirilir; engine konum property'lerini değiştirmez. App'in sıradan canvas Thing'i bu olayları belge komutlarına bağlar. Seçim basışta yapılır ve bırakıldığında kalır. Touch bu engine build'inin dışında kalır.
+**Pointer** ([06](language/06-behavior.md) §5.1–§5.7): primary press, capture, release, click hedefi ve `count`; SLOP ve MULTI_CLICK ([07](language/07-runtime.md) §17). Genel `manipulation.movable` ve `.resizable` mouse/pen jestlerini üstlenir; böyle bir sürükleme click üretmez. Hareket axis ve bounds ile sınırlanan delta/offset olarak bildirilir; engine konum property'lerini değiştirmez. App'in sıradan canvas Thing'i bu olayları belge komutlarına bağlar. Seçim basışta yapılır ve bırakıldığında kalır. Touch bu engine build'inin dışında kalır.
 
-**Genel taşıma** ([schema/03](language/schema/03-interaction-input.md) M1): `movable.axis`, `.bounds`, `.start`, `.move` ve `.end`; `position(space)`, `delta(space)` ve `offset(space)` payload'ları. Başlangıç kutusu jest boyunca korunur; tasarımın yazdığı yeni konum offset'e geri beslenmez. Odaktaki Thing ok tuşlarıyla, Shift ile 10 px adımla taşınabilir. Escape ve capture iptali `cancelled: true` ile biter; tasarım başlangıç değerlerini geri koyar. `manipulation.editable: false` kendi ve alt Thing'lerin hareketini engeller. Ancestor scroller'larda autoscroll aynı genel jest akışını kullanır. History, touch ve diğer manipulation jestleri henüz desteklenmez.
+**Genel taşıma** ([schema/03](language/schema/03-interaction-input.md) M1): `movable.axis`, `.bounds`, `.start`, `.move` ve `.end`; `position(space)`, `delta(space)` ve `offset(space)` payload'ları. Başlangıç kutusu jest boyunca korunur; tasarımın yazdığı yeni konum offset'e geri beslenmez. Odaktaki Thing ok tuşlarıyla, Shift ile 10 px adımla taşınabilir. Escape ve capture iptali `cancelled: true` ile biter; tasarım başlangıç değerlerini geri koyar. `manipulation.editable: false` kendi ve alt Thing'lerin hareketini engeller. Ancestor scroller'larda autoscroll aynı genel jest akışını kullanır. History, touch, rotate, drag-and-drop, reorder ve selection scope jestleri henüz desteklenmez.
 
 Taşıma sırasında ilgili scroller'lar ve son hareketi/iptali gösteren layout anchoring düzeltmesini atlar; kamera doğrudan hareketi geri almaz ([schema/03](language/schema/03-interaction-input.md) S13). Olağan içerik değişimlerinde anchoring korunur.
 
@@ -160,6 +160,8 @@ Taşıma sırasında ilgili scroller'lar ve son hareketi/iptali gösteren layout
 - Enter ve ayrılma commit'i, `cause` ve `changed`.
 - Focus'u input'tan alan bir press'te engine önce `input.commit`'i dispatch eder ve emit'lerini boşaltır, sonra press'i. Bu yüzden bir satırın komutu, press başka bir thing'i göstermeden önce çalışır.
 - Composition sırasında Enter commit etmez ([06](language/06-behavior.md) §6.8).
+
+**Genel boyutlandırma** ([schema/03](language/schema/03-interaction-input.md) C8, M1): `resizable.axis`, `.lock-aspect-ratio`, `.start`, `.resize` ve `.end`; gerçek kenar/köşe hit bölgeleri ve resize cursor'ları. Açık oran kilidi başlangıçta ölçülen oranı korur; sıfır boyuttan oran uydurulmaz. Engine boyut veya child satırı yazmaz. App'in kendi seçim template'i köşe kutucuklarını çizer, olayları genel boyut/konum komutlarına bağlar ve iptalde başlangıç belgesini korur. Child'lar mevcut flow, fill/fit, yüzde ve hizalama kurallarıyla yerleşir; ayrı bir auto-layout modu eklenmez.
 
 **Focus ve klavye** ([06](language/06-behavior.md) §6–§7):
 - Focusable olmak, pointer press'in focus'u, focus kaybı (§7.1–§7.5); `focus-visible` (§7.7); odaklananı gösterme (§7.8); Tab sırası (§7.9).
@@ -297,7 +299,7 @@ Kodların anlamı ve seviyesi [10](language/10-diagnostics.md) §6'dadır.
 - Dependency'ler, vendoring, library'ler, renames ([02](language/02-package.md) §5.4–§6); embedded package'lar ([07](language/07-runtime.md) §13).
 - Asset'ler ve çözülmeleri ([02](language/02-package.md) §7); image, vector, video, audio, canvas shape'leri, embedded content ([schema/02](language/schema/02-appearance-content.md)).
 - Navigation: route'lar, deep link'ler, birden çok destination, overlay layer'lar ([03](language/03-things.md) §12–§14, [07](language/07-runtime.md) §10).
-- Motion ([schema/05](language/schema/05-motion-responsive-system-structure.md) 18) ve manipulation'ın resize, rotate, drag and drop, reorder, selection scope'ları ([schema/03](language/schema/03-interaction-input.md) 08). `movable` genel hareket desteği yukarıda tanımlıdır.
+- Motion ([schema/05](language/schema/05-motion-responsive-system-structure.md) 18) ve manipulation'ın rotate, drag and drop, reorder, selection scope'ları ([schema/03](language/schema/03-interaction-input.md) 08). `movable` ve `resizable` genel desteği yukarıda tanımlıdır.
 - History, `undo` ve `redo` ([04](language/04-state-data-contract.md) §4); timer'lar, `invoke` ve handle'lar ([06](language/06-behavior.md) §2.6, §2.8, §3.6).
 - System request'leri, izinler, gesture-gated effect'ler ([schema/05](language/schema/05-motion-responsive-system-structure.md) 21, [09](language/09-engine-publish-security.md) §12).
 - Runtime'da: focus scope'ları, typeahead, `events.capture`, `events.listen`, slot'lar, `bind` parameter'ları, `.$x` ve copy key'leri.
@@ -306,4 +308,4 @@ Kodların anlamı ve seviyesi [10](language/10-diagnostics.md) §6'dadır.
 - Editor altyapısı: option set'leri, history, merge ve preview ([08](language/08-document-editor.md) §7–§10). Desen App kendi belgesini `parse-package` ile okur ve `run-command` ile düzenler; option set'lerini henüz kullanmaz ([sürüm 2](../app/docs/version-2.md)). Kaydetme ve publish yoktur.
 - Publish, semver, release, app açılışı ve CLI'ın `check` ve `fmt` dışındaki komutları ([09](language/09-engine-publish-security.md) §7.4, §8–§11).
 - GPU renderer ([decisions.md](decisions.md) #13).
-- Canvas'ta editor'ün kullanmadığı görsel satırların çizimi: gradient, gölge, effect, material, blur, blend, mask, opacity, transform, `wrap` ve `grid` flow'ları, `sticky`, anchor, min ve max, aspect ratio, text run'ları ve dekorasyonları, renkli glyph'ler.
+- Canvas'ta editor'ün kullanmadığı görsel satırların çizimi: gradient, gölge, effect, material, blur, blend, mask, opacity, transform, `wrap` ve `grid` flow'ları, `sticky`, anchor, min ve max, text run'ları ve dekorasyonları, renkli glyph'ler.

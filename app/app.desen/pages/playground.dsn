@@ -45,6 +45,8 @@ thing playground
     $pressed: { id: text, canvas: boolean }?,
     $clickable: boolean = true,
     $templatePositions: map<desen::Point> = {},
+    $resizing: { source: text, node: text, kind: place | geometry | presentation, origin: any, size: desen::Size, fitWidth: boolean, fitHeight: boolean, ratio: number?, zone: desen::ResizeZone, locked: boolean, alignment: desen::Point, document: desen::Package }?,
+    $completedResize: { source: text, node: text, kind: place | geometry | presentation, origin: any, size: desen::Size, zone: desen::ResizeZone, locked: boolean, alignment: desen::Point, lastBounds: desen::Rect?, page: text?, selection: { id: text, canvas: boolean }?, proposal: desen::Package, document: desen::Package }?,
     $moving: { source: text, parent: text?, kind: place | geometry | presentation, origin: any, position: desen::Point?, document: desen::Package }?,
     $tool: add | select = select,
   }
@@ -68,7 +70,14 @@ thing playground
   // then the slots, each key row after its path's written members and pending rows. A row's id is its key text; a key
   // row's is its path and key form.
   state.derived: {
-    $displayDocument = $moving.document ?? $document,
+    $resizeContext: { node: text, origin: any, size: desen::Size, zone: desen::ResizeZone, locked: boolean, alignment: desen::Point }? = $resizing != none ? $resizing : $completedResize,
+    $resizeBounds = $resizeContext != none ? @{$resizeContext.node}.geometry.space.bounds(local) : none,
+    $resizeGrowth = $resizeContext != none and $resizeBounds != none ? { x: $resizeBounds.width - $resizeContext.size.width, y: $resizeBounds.height - $resizeContext.size.height } : none,
+    $resizeShift = $resizeContext != none and $resizeGrowth != none ? { x: ($resizeContext.zone in [left, top-left, bottom-left] ? -$resizeGrowth.x : $resizeContext.locked and $resizeContext.zone in [top, bottom] ? -$resizeGrowth.x / 2 : 0) + ($resizeContext.locked or not $resizeContext.zone in [top, bottom] ? $resizeContext.alignment.x * $resizeGrowth.x : 0), y: ($resizeContext.zone in [top, top-left, top-right] ? -$resizeGrowth.y : $resizeContext.locked and $resizeContext.zone in [left, right] ? -$resizeGrowth.y / 2 : 0) + ($resizeContext.locked or not $resizeContext.zone in [left, right] ? $resizeContext.alignment.y * $resizeGrowth.y : 0) } : none,
+    $resizePosition = $resizeContext != none and $resizeShift != none ? { x: $resizeContext.origin.x + $resizeShift.x, y: $resizeContext.origin.y + $resizeShift.y } : none,
+    $resizedX = $resizing == none ? none : $resizePosition == none or $resizeShift == none or $resizeShift.x == 0 and ($resizeShift.y == 0 or $resizing.kind == geometry) or $resizing.kind == presentation ? { document: $resizing.document, refusal: none } : $resizing.kind == place ? run-command($resizing.document, { op: place, target: $resizing.source, x: $resizePosition.x, y: $resizePosition.y }, $resizing.source, $page) : run-command($resizing.document, { op: set, target: "{$resizing.source}@geometry.position.x", value: $resizePosition.x }, $resizing.source, $page),
+    $resized = $resizing != none and $resizedX != none and $resizePosition != none and $resizeShift != none and $resizedX.refusal == none and $resizing.kind == geometry and $resizeShift.y != 0 ? run-command($resizedX.document, { op: set, target: "{$resizing.source}@geometry.position.y", value: $resizePosition.y }, $resizing.source, $page) : $resizedX,
+    $displayDocument = $resized.document ?? $moving.document ?? $document,
     $pages: list<{ name: text, file: text, kind: page | template, roots: list<desen::Thing>, placements: map<desen::Point>? }> = sort(map(entries($displayDocument.pages), $e -> {
       name: $e.key,
       file: "pages/{$e.key}.dsn",
@@ -106,7 +115,7 @@ thing playground
       example: $e,
       index: $i,
       copy: $j,
-      position: $open.kind == template ? ($moving.kind == presentation and $moving.source == "{$open.file}#{$r.name}" ? $moving.position : none) ?? $templatePositions["{$open.file}#{$r.name}"] ?? { x: 40, y: 40 } : $open.placements[$r.name] ?? { x: 0, y: 0 },
+      position: $open.kind == template ? ($resizing.kind == presentation and $resizing.source == "{$open.file}#{$r.name}" ? $resizePosition : none) ?? ($moving.kind == presentation and $moving.source == "{$open.file}#{$r.name}" ? $moving.position : none) ?? $templatePositions["{$open.file}#{$r.name}"] ?? { x: 40, y: 40 } : $open.placements[$r.name] ?? { x: 0, y: 0 },
     }))))),
     $canvases = map($drawings, $d -> $d.node),
     $nodes = flatten(map($canvases, $c -> concat([$c], tree-flatten($c)))),
@@ -155,6 +164,8 @@ thing playground
       hint: "",
     }), flatten(map($slots, $s -> $s.kind == key ? concat(map(filter($keyedWritten, $k -> starts-with($k, "{$s.key}.") or starts-with($k, "{$s.key}(")), $k -> { id: $k, key: $k, form: "", kind: line }), map(filter($pending, $k -> starts-with($k, "{$s.key}.") or starts-with($k, "{$s.key}(")), $k -> { id: $k, key: $k, form: "", kind: line }), [$s]) : [$s]))),
   }
+  // A later edit or selection supersedes a completed gesture awaiting its final layout measurement.
+  logic.when($completedResize != none and ($document != $completedResize.document or $selection != $completedResize.selection or $page != $completedResize.page)): set $completedResize = none
   // a refusal belongs to the edited node it was made on, and pending rows to the thing they were asked for on
   logic.when($source, changes): [
     set $pending = [],
@@ -556,6 +567,16 @@ thing playground
       scroll.zoom.min: 0.1
       scroll.zoom.max: 8
       scroll.pan.bounds: unbounded
+      // The mark belongs to the same scroll tree as the drawings. Its actual world-space bounds follow camera
+      // changes; the general direct-manipulation rules handle anchoring and ancestor autoscroll.
+      state.derived: {
+        $localBox = $selection != none and $selection.canvas ? @{$selection.id}.geometry.space.bounds(local) : none,
+        $ratioLock = find($nodes, $n -> $n.id == $selection.id).properties["manipulation.resizable.lock-aspect-ratio"] == true,
+        $selectedBox: desen::Rect? = $selection != none and $selection.canvas ? @{$selection.id}.geometry.space.bounds(self) : none,
+        $box = $selectedBox != none ? rect(self.geometry.space.convert({ x: $selectedBox.x, y: $selectedBox.y }, local, world), self.geometry.space.convert({ x: $selectedBox.x + $selectedBox.width, y: $selectedBox.y + $selectedBox.height }, local, world)) : none,
+        $markBox = $box != none ? rect($box.x - self.geometry.space.content(local).x, $box.y - self.geometry.space.content(local).y, $box.width, $box.height) : rect(0, 0, 0, 0),
+        $pixelScale = 1 / (self.scroll.zoom.value * self.responsive.density),
+      }
 
       // Each independent root is drawn directly once per example, with its own authored dimensions.
       // The unbounded camera supplies no sizing reference; children use their own root's containing box.
@@ -568,23 +589,126 @@ thing playground
         structure.instance: node-view
         structure.each: $drawings as $drawing key $drawing.node.id
 
-    // The editor's own marks, above the canvas and never hit.
+      // the frame around the selected canvas node; it is there only while one is selected
+      thing selection
+        axis: $tool == select and $selection != none and @{$selection.id}.manipulation.editable == true and (not $ratioLock or $localBox != none and $localBox.width > 0 and $localBox.height > 0) ? both : none
+        box: $markBox
+        lock: $ratioLock and $localBox != none and $localBox.width > 0 and $localBox.height > 0
+        pixelScale: $pixelScale
+        existence.mounted: $box != none
+        manipulation.resizable.start: if $selection != none and $picked != none then [
+          set $moving = none,
+          set $completedResize = none,
+          let $node = @{$selection.id},
+          let $target = find($things, $t -> $t.id == $source),
+          let $drawing = find($canvases, $c -> $c.id == $selection.id or tree-path($c, $n -> $n.id == $selection.id) != none),
+          let $path = tree-path($drawing, $n -> $n.id == $selection.id) ?? [],
+          let $parent = count($path) > 0 ? @{get($drawing, slice($path, 0, -2)).id} : none,
+          let $root = $target.depth == 0,
+          let $fitWidth = $node.geometry.size.width == fit,
+          let $fitHeight = $node.geometry.size.height == fit,
+          let $ratio = $node.geometry.size.aspect-ratio,
+          let $align = $node.geometry.position.alignment,
+          let $flow = $parent.layout.flow,
+          let $freely = $node.geometry.position in [absolute, fixed] or $flow in [free, overlay, grid],
+          let $rtl = $node.layout.direction == rtl,
+          let $h = $align == none ? 0 : $align in [top-left, left, bottom-left] ? 0 : $align in [top-right, right, bottom-right] ? 1 : $align in [top-start, start, bottom-start] ? $rtl ? 1 : 0 : $align in [top-end, end, bottom-end] ? $rtl ? 0 : 1 : 0.5,
+          let $v = $align == none ? 0 : $align in [
+            top-start,
+            top,
+            top-end,
+            top-left,
+            top-right,
+          ] ? 0 : $align in [
+            bottom-start,
+            bottom,
+            bottom-end,
+            bottom-left,
+            bottom-right,
+          ] ? 1 : 0.5,
+          let $bounds = $node.geometry.space.bounds(local),
+          if $bounds != none then set $resizing = {
+            source: $picked.id,
+            node: $selection.id,
+            kind: $root ? $open.kind == page ? place : presentation : geometry,
+            origin: $root ? find($drawings, $d -> $d.node.id == $drawing.id).position : { x: $node.geometry.position.x, y: $node.geometry.position.y },
+            size: { width: $bounds.width, height: $bounds.height },
+            fitWidth: $fitWidth,
+            fitHeight: $fitHeight,
+            ratio: $ratio != none and $ratio > 0 and ($fitWidth or $fitHeight) ? $ratio : none,
+            zone: event.zone,
+            locked: find($nodes, $n -> $n.id == $selection.id).properties["manipulation.resizable.lock-aspect-ratio"] == true,
+            alignment: { x: $root ? 0 : $freely or $flow == vertical ? $h : 0, y: $root ? 0 : $freely or $flow in [horizontal, wrap] ? $v : 0 },
+            document: $document,
+          },
+        ]
+        manipulation.resizable.resize: if $resizing != none then [
+          let $offset = event.offset(@{$resizing.node} ?? self),
+          let $left = event.zone in [left, top-left, bottom-left],
+          let $top = event.zone in [top, top-left, top-right],
+          let $growth = { x: $left ? -$offset.x : $offset.x, y: $top ? -$offset.y : $offset.y },
+          let $locked = $resizing.locked,
+          let $horizontalZone = event.zone in [left, right],
+          let $verticalZone = event.zone in [top, bottom],
+          let $dependentWidth = $resizing.ratio != none and $resizing.fitWidth and not $resizing.fitHeight,
+          let $dependentHeight = $resizing.ratio != none and $resizing.fitHeight,
+          let $candidateWidth = max(0, $resizing.size.width + $growth.x),
+          let $candidateHeight = max(0, $resizing.size.height + $growth.y),
+          let $nextWidth = $resizing.ratio != none and $dependentHeight and $verticalZone ? $candidateHeight * $resizing.ratio : $candidateWidth,
+          let $nextHeight = $resizing.ratio != none and $dependentWidth and $horizontalZone ? $candidateWidth / $resizing.ratio : $candidateHeight,
+          let $writeWidth = not $dependentWidth and ($dependentHeight or not $verticalZone or $locked),
+          let $writeHeight = not $dependentHeight and ($dependentWidth or not $horizontalZone or $locked),
+          let $horizontal = $writeWidth ? run-command($document, { op: set, target: "{$resizing.source}@geometry.size.width", value: $nextWidth }, $resizing.source, $open.file) : { document: $document, refusal: none },
+          let $vertical = $horizontal.refusal == none and $writeHeight ? run-command($horizontal.document, { op: set, target: "{$resizing.source}@geometry.size.height", value: $nextHeight }, $resizing.source, $open.file) : $horizontal,
+          if $vertical.refusal == none then set $resizing.document = $vertical.document,
+        ]
+        manipulation.resizable.end: [
+          if $resizing != none and not event.cancelled then [
+            set $document = $displayDocument,
+            set $completedResize = {
+              source: $resizing.source,
+              node: $resizing.node,
+              kind: $resizing.kind,
+              origin: $resizing.origin,
+              size: $resizing.size,
+              zone: $resizing.zone,
+              locked: $resizing.locked,
+              alignment: $resizing.alignment,
+              lastBounds: $resizeBounds,
+              page: $page,
+              selection: $selection,
+              proposal: $resizing.document,
+              document: $document,
+            },
+            if $resizing.kind == presentation and $resizePosition != none then set $templatePositions = put($templatePositions, [$resizing.source], $resizePosition),
+          ],
+          set $resizing = none,
+        ]
+        // A release can include motion after the last layout. Its next real measurement settles the anchor.
+        logic.when($completedResize != none and $document == $completedResize.document and $selection == $completedResize.selection and $page == $completedResize.page and @{$completedResize.node}.geometry.space.bounds(local) != $completedResize.lastBounds): if $completedResize != none then [
+          if $resizeBounds != none and $resizeShift != none and $resizePosition != none then [
+            let $shift = $resizeShift,
+            let $position = $resizePosition,
+            if $completedResize.kind == presentation then set $templatePositions = put($templatePositions, [$completedResize.source], $position),
+            let $horizontal = $completedResize.kind == presentation or $shift.x == 0 and ($shift.y == 0 or $completedResize.kind == geometry) ? { document: $completedResize.proposal, refusal: none } : $completedResize.kind == place ? run-command($completedResize.proposal, { op: place, target: $completedResize.source, x: $position.x, y: $position.y }, $completedResize.source, $page) : run-command($completedResize.proposal, { op: set, target: "{$completedResize.source}@geometry.position.x", value: $position.x }, $completedResize.source, $page),
+            let $vertical = $horizontal.refusal == none and $completedResize.kind == geometry and $shift.y != 0 ? run-command($horizontal.document, { op: set, target: "{$completedResize.source}@geometry.position.y", value: $position.y }, $completedResize.source, $page) : $horizontal,
+            if $vertical.refusal == none then set $document = $vertical.document,
+          ],
+          set $completedResize = none,
+        ]
+        structure.instance: selection-mark
+
+    // The App's own marks: the outline body passes input through, and its resize zones claim their gestures.
     thing overlay
       geometry.size: fill
       layout.flow: free
       interaction.pointer.passthrough: true
-      // $box is the selected canvas node's box, in the example it is selected in. $titled contains the named examples
+      // $titled contains the named examples
       // in the order the canvas draws them (08 §9.5 item 1), whose root is
       // mounted, each with its root's runtime identity and box. That box is in the viewport's space, which is there
       // before the overlay's first layout, when a page opens at launch. The checker does not narrow a filtered list's
       // elements, so $titled is typed list<any> to read a box the filter has kept.
-      state.derived: { $box = $selection != none and $selection.canvas ? @{$selection.id}.geometry.space.bounds(self) : none, $titled: list<any> = filter(map($drawings, $d -> { name: $d.example, root: $d.node.id, box: @{$d.node.id}.geometry.space.bounds(viewport) }), $t -> $t.name != none and $t.box != none) }
-
-      // the frame around the selected canvas node; it is there only while one is selected
-      thing selection
-        box: $box ?? rect(0, 0, 0, 0)
-        existence.mounted: $box != none
-        structure.instance: selection-mark
+      state.derived: { $titled: list<any> = filter(map($drawings, $d -> { name: $d.example, root: $d.node.id, box: @{$d.node.id}.geometry.space.bounds(viewport) }), $t -> $t.name != none and $t.box != none) }
 
       // a named example's name, its bottom on its root's top-left corner, where the root is drawn now. Aligned to the
       // overlay's bottom left, the name is placed by its bottom edge (schema/01 G5), so it never reads its own height.

@@ -12,9 +12,9 @@ use std::collections::{BTreeMap, VecDeque};
 use std::rc::Rc;
 
 use desen_frame::{
-    ClipboardCommand, ClipboardInput, EditCommand, EditMenuKind, EnvironmentUpdate, EnvironmentValues,
-    GestureInput, GestureKind, GesturePhase, KeyInput, KeyPhase, Modality, Modifiers, Os, Point,
-    PointerButton, PointerInput, PointerPhase, PointerType, Request, TextEvent, TextInputPhase,
+    ClipboardCommand, ClipboardInput, Cursor, EditCommand, EditMenuKind, EnvironmentUpdate,
+    EnvironmentValues, GestureInput, GestureKind, GesturePhase, KeyInput, KeyPhase, Modality, Modifiers, Os,
+    Point, PointerButton, PointerInput, PointerPhase, PointerType, Request, TextEvent, TextInputPhase,
     TextInputSession, TextRange, WheelInput,
 };
 
@@ -27,7 +27,7 @@ use crate::interaction::keys::{
 };
 use crate::interaction::pointer::{
     CancelCause, ClaimKind, ClaimOffer, FollowUp, HoverTracker, PointerEvent, PointerEventKind,
-    PointerMachine, PointerStep, PointerTree, PressHit,
+    PointerMachine, PointerStep, PointerTree, PressHit, Zone,
 };
 use crate::interaction::scroll::{
     PinchOutcome, PinchRouter, ScrollAxis, ScrollTree, WheelOutcome, WheelRouter, scroll_key,
@@ -51,6 +51,7 @@ use super::facts;
 use super::hit::hit_test;
 use super::pipeline::{Pipeline, Scrolled, number, point_value, record};
 use super::program::{Event, Field, Outcome, Payload, PayloadCall, Program, QueuedEvent, TaskKind};
+use super::resizing::{self, ResizeZone};
 use super::scene::ThingId;
 use super::scene::{GeometryError, Space};
 use super::text::paragraph_kind;
@@ -96,19 +97,35 @@ struct Moving {
     axis: ScrollAxis,
     start: layout::Rect,
     bounds: Option<layout::Rect>,
-    raw: layout::Point,
+    motion: PointerMotion,
     offset: layout::Point,
     center: layout::Point,
-    scrolls: Vec<(ThingId, (layout::Point, f64))>,
-    last_pointer: Point,
     key: Option<String>,
 }
 
-/// Claim capabilities take the leaves left by earlier tasks, including a
-/// press that enabled a movable before its first SLOP crossing (07 §4.1).
+/// Motion accumulated against actual cameras, shared by move and resize.
+#[derive(Debug, Clone)]
+struct PointerMotion {
+    raw: layout::Point,
+    scrolls: Vec<(ThingId, (layout::Point, f64))>,
+    last_pointer: Point,
+}
+
+#[derive(Debug, Clone)]
+struct Resizing {
+    thing: ThingId,
+    zone: ResizeZone,
+    start: layout::Rect,
+    proportional: bool,
+    motion: PointerMotion,
+    offset: layout::Point,
+}
+
+/// Fresh capabilities include activation by the press before SLOP (07 §4.1).
 struct Claims<'a> {
     tree: Tree<'a>,
     movable: BTreeMap<ThingId, bool>,
+    resizable: BTreeMap<ThingId, bool>,
 }
 
 impl PointerTree for Claims<'_> {
@@ -128,6 +145,7 @@ impl PointerTree for Claims<'_> {
     fn claims(&self, id: ThingId) -> ClaimOffer {
         let mut offer = self.tree.claims(id);
         offer.movable = self.movable.get(&id).copied().unwrap_or(offer.movable);
+        offer.resizable = self.resizable.get(&id).copied().unwrap_or(offer.resizable);
         offer
     }
 }
@@ -190,6 +208,9 @@ pub(super) struct InputState {
     committed: Option<ThingId>,
     bar_drag: Option<BarDrag>,
     moving: Option<Moving>,
+    resizing: Option<Resizing>,
+    press_zone: Option<(ThingId, ResizeZone)>,
+    press_position: Option<Point>,
     /// Autoscroll's synthetic move runs on its newly laid-out geometry.
     scroll_move: bool,
     /// A focus move the next layout shows (06 §7.8).
@@ -227,6 +248,9 @@ impl InputState {
             committed: None,
             bar_drag: None,
             moving: None,
+            resizing: None,
+            press_zone: None,
+            press_position: None,
             scroll_move: false,
             reveal: None,
             pointer_input: None,
@@ -430,12 +454,85 @@ fn move_call(cx: &mut Cx<'_>, thing: ThingId, point: layout::Point) -> Option<Pa
     Some(PayloadCall::Delta { from: (0.0, 0.0), to: (p.x, p.y) })
 }
 
+fn camera_scrolls(cx: &Cx<'_>, thing: ThingId, include_self: bool) -> Vec<(ThingId, (layout::Point, f64))> {
+    let mut scrolls = Vec::new();
+    let mut camera = true;
+    for t in cx.tree().chain(thing) {
+        if camera
+            && (include_self || t != thing)
+            && let Some(s) = cx.tree().scroller(t)
+        {
+            scrolls.push((t, (s.offset, s.effective_zoom())));
+        }
+        let Some(entry) = cx.pipeline.entry_of(t) else { break };
+        if entry.position == layout::PositionMode::Fixed {
+            break;
+        }
+        camera = entry.position.in_flow();
+    }
+    scrolls.reverse();
+    scrolls
+}
+
+/// Adds pointer motion and real camera changes in the gesture's own basis.
+/// Geometry written by the design cannot feed back into the accumulated offset.
+fn advance_pointer(
+    cx: &mut Cx<'_>,
+    thing: ThingId,
+    motion: &mut PointerMotion,
+    position: Point,
+    delta: Point,
+    basis: Space,
+) -> bool {
+    let Some(d) =
+        vector(cx, thing, layout::Point::new(f64::from(delta.x), f64::from(delta.y)), Space::Viewport, basis)
+    else {
+        return false;
+    };
+    let mut raw = layout::Point::new(motion.raw.x + d.x, motion.raw.y + d.y);
+    let mut scrolls = motion.scrolls.clone();
+    let mut previous_point =
+        layout::Point::new(f64::from(motion.last_pointer.x), f64::from(motion.last_pointer.y));
+    // Correct cameras outside in; inner corrections see restored outer cameras.
+    for (scroller, previous) in &mut scrolls {
+        if let Some(now) = cx.tree().scroller(*scroller) {
+            let Some(local) = cx.tree().local_point(*scroller, previous_point) else {
+                geometry_error(cx, GeometryError::Singular);
+                return false;
+            };
+            let zoom_change = 1.0 / now.effective_zoom() - 1.0 / previous.1;
+            let d = layout::Point::new(
+                now.offset.x - previous.0.x + local.x * zoom_change,
+                now.offset.y - previous.0.y + local.y * zoom_change,
+            );
+            let Some(viewport) = vector(cx, *scroller, d, Space::World, Space::Viewport) else {
+                return false;
+            };
+            let Some(local) = vector(cx, thing, viewport, Space::Viewport, basis) else { return false };
+            raw.x += local.x;
+            raw.y += local.y;
+            previous_point.x -= viewport.x;
+            previous_point.y -= viewport.y;
+            *previous = (now.offset, now.effective_zoom());
+        }
+    }
+    motion.raw = raw;
+    motion.scrolls = scrolls;
+    motion.last_pointer = position;
+    true
+}
+
+fn resize_call(cx: &mut Cx<'_>, thing: ThingId, point: layout::Point) -> Option<PayloadCall> {
+    let p = vector(cx, thing, point, Space::Local, Space::Viewport)?;
+    Some(PayloadCall::Delta { from: (0.0, 0.0), to: (p.x, p.y) })
+}
+
 fn clamped_move(moving: &Moving) -> layout::Point {
     let clamp = |horizontal: bool| {
         let (allowed, amount, begin, length) = if horizontal {
-            (moving.axis.horizontal(), moving.raw.x, moving.start.x, moving.start.width)
+            (moving.axis.horizontal(), moving.motion.raw.x, moving.start.x, moving.start.width)
         } else {
-            (moving.axis.vertical(), moving.raw.y, moving.start.y, moving.start.height)
+            (moving.axis.vertical(), moving.motion.raw.y, moving.start.y, moving.start.height)
         };
         if !allowed {
             return 0.0;
@@ -500,7 +597,13 @@ impl InputState {
             (Some(a), Some(b)) => Point { x: b.x - a.x, y: b.y - a.y },
             _ => Point { x: 0.0, y: 0.0 },
         };
-        let hit = self.position.and_then(|p| hit_at(cx.pipeline, p));
+        let (hit, zone) = self.position.map_or((None, None), |p| {
+            resizing::hit(cx.pipeline, layout::Point::new(f64::from(p.x), f64::from(p.y)), cx.env.density)
+        });
+        if input.kind == PointerPhase::Down && self.pointer.capture_target().is_none() {
+            self.press_zone = hit.zip(zone);
+            self.press_position = Some(input.position);
+        }
         let bar = self.position.and_then(|p| scrollbar_at(cx, hit, p));
         cx.out.strip = Some(bar.map(|b| b.scroller));
         let activation = matches!(input.kind, PointerPhase::Down | PointerPhase::Up);
@@ -546,19 +649,37 @@ impl InputState {
         let chain: Vec<_> = origin.map(|t| cx.tree().chain(t).collect()).unwrap_or_default();
         let mut editable = true;
         let mut movable = BTreeMap::new();
+        let mut resizable = BTreeMap::new();
         for &thing in chain.iter().rev() {
             editable &= cx.leaf(thing, leaf!("manipulation.editable")) != Value::Boolean(false);
             movable.insert(
                 thing,
                 editable && axis(&cx.leaf(thing, leaf!("manipulation.movable.axis"))).is_some(),
             );
+            let resize_axis = axis(&cx.leaf(thing, leaf!("manipulation.resizable.axis")));
+            resizable.insert(thing, editable && resize_axis.is_some());
+            if self.press_zone.is_none()
+                && editable
+                && self.pointer.capture_target() == Some(thing)
+                && let (Some(position), Some(axis)) = (self.press_position, resize_axis)
+                && let Some(zone) = resizing::zone_for(
+                    cx.pipeline,
+                    thing,
+                    layout::Point::new(f64::from(position.x), f64::from(position.y)),
+                    cx.env.density,
+                    axis,
+                )
+            {
+                self.press_zone = Some((thing, zone));
+                self.pointer.refresh_zone(thing, Zone::Resize);
+            }
         }
         {
-            let tree = Claims { tree: cx.tree(), movable };
+            let tree = Claims { tree: cx.tree(), movable, resizable };
             let space = self.keys.is_held("Space");
             let press = match press_bar {
                 Some(b) => PressHit { target: Some(b.scroller), zone: None, scrollbar: true },
-                None => PressHit::thing(hit),
+                None => PressHit { target: hit, zone: zone.map(|_| Zone::Resize), scrollbar: false },
             };
             self.pointer.input(input, cx.t, press, &tree, space, &mut steps);
         }
@@ -596,9 +717,12 @@ impl InputState {
                     cx.out.consumed = true;
                     if claim.kind == ClaimKind::Move {
                         self.start_move(cx, claim.thing, None);
+                    } else if claim.kind == ClaimKind::Resize {
+                        self.start_resize(cx, claim.thing);
                     }
                 }
                 PointerStep::ClaimMove { claim, position, delta, total } => match claim.kind {
+                    ClaimKind::Resize => self.resize_pointer(cx, claim.thing, position, delta),
                     ClaimKind::Move => self.move_pointer(cx, claim.thing, position, delta),
                     ClaimKind::TextSelection => self.drag_select(cx, claim.thing, position),
                     ClaimKind::ScrollPan => self.pan(cx, claim.thing, delta),
@@ -609,6 +733,8 @@ impl InputState {
                     cx.out.consumed = true;
                     if claim.kind == ClaimKind::Move {
                         self.end_move(cx, cancelled);
+                    } else if claim.kind == ClaimKind::Resize {
+                        self.end_resize(cx, cancelled);
                     }
                     if claim.kind == ClaimKind::TextSelection
                         && let Some(model) = self.texts.get_mut(&claim.thing)
@@ -668,38 +794,20 @@ impl InputState {
             }
             _ => None,
         };
-        let mut scrolls = Vec::new();
-        let mut started = false;
-        let mut camera = true;
-        for t in cx.tree().chain(thing) {
-            let scroller = cx.tree().scroller(t);
-            if !started {
-                if scroller.is_none() {
-                    continue;
-                }
-                started = true;
-            }
-            if camera && let Some(s) = scroller {
-                scrolls.push((t, (s.offset, s.effective_zoom())));
-            }
-            let Some(entry) = cx.pipeline.entry_of(t) else { break };
-            if entry.position == layout::PositionMode::Fixed {
-                break;
-            }
-            camera = entry.position.in_flow();
-        }
-        scrolls.reverse();
+        let scrolls = camera_scrolls(cx, thing, true);
         self.moving = Some(Moving {
             thing,
             axis,
             start,
             bounds,
-            raw: layout::Point::ZERO,
+            motion: PointerMotion {
+                raw: layout::Point::ZERO,
+                scrolls,
+                last_pointer: self.press_position.or(self.pointer.position()).unwrap_or_default(),
+            },
             offset: layout::Point::ZERO,
             center,
-            scrolls,
             key,
-            last_pointer: self.pointer.position().unwrap_or_default(),
         });
         cx.out.anchoring_skips.push(thing);
         cx.readout(thing, "manipulation.dragging", Value::Boolean(true));
@@ -724,56 +832,9 @@ impl InputState {
 
     fn move_pointer(&mut self, cx: &mut Cx<'_>, thing: ThingId, position: Point, delta: Point) {
         let Some(mut moving) = self.moving.take().filter(|m| m.thing == thing) else { return };
-        // The first move reports all motion since press; later moves add
-        // only their step. Own translation cannot feed back into either.
-        let Some(d) = vector(
-            cx,
-            thing,
-            layout::Point::new(f64::from(delta.x), f64::from(delta.y)),
-            Space::Viewport,
-            Space::World,
-        ) else {
-            self.moving = Some(moving);
-            return;
-        };
-        let mut raw = layout::Point::new(moving.raw.x + d.x, moving.raw.y + d.y);
-        let mut scrolls = moving.scrolls.clone();
-        let mut previous_point =
-            layout::Point::new(f64::from(moving.last_pointer.x), f64::from(moving.last_pointer.y));
-        // Replace the cameras from outside in. Each inner correction sees
-        // the point with the outer cameras restored to their previous values.
-        for (scroller, previous) in &mut scrolls {
-            if let Some(now) = cx.tree().scroller(*scroller) {
-                let local = cx.tree().local_point(*scroller, previous_point);
-                let Some(local) = local else {
-                    geometry_error(cx, GeometryError::Singular);
-                    self.moving = Some(moving);
-                    return;
-                };
-                let zoom_change = 1.0 / now.effective_zoom() - 1.0 / previous.1;
-                let d = layout::Point::new(
-                    now.offset.x - previous.0.x + local.x * zoom_change,
-                    now.offset.y - previous.0.y + local.y * zoom_change,
-                );
-                let Some(viewport) = vector(cx, *scroller, d, Space::World, Space::Viewport) else {
-                    self.moving = Some(moving);
-                    return;
-                };
-                let Some(world) = vector(cx, thing, viewport, Space::Viewport, Space::World) else {
-                    self.moving = Some(moving);
-                    return;
-                };
-                raw.x += world.x;
-                raw.y += world.y;
-                previous_point.x -= viewport.x;
-                previous_point.y -= viewport.y;
-                *previous = (now.offset, now.effective_zoom());
-            }
+        if advance_pointer(cx, thing, &mut moving.motion, position, delta, Space::World) {
+            self.report_move(cx, &mut moving, point_call(position));
         }
-        moving.raw = raw;
-        moving.scrolls = scrolls;
-        moving.last_pointer = position;
-        self.report_move(cx, &mut moving, point_call(position));
         self.moving = Some(moving);
     }
 
@@ -810,15 +871,17 @@ impl InputState {
             && let Some(moving) = &self.moving
             && moving.key.is_none()
             && let Some(position) = self.pointer.position()
-            && (position != moving.last_pointer
-                || moving.scrolls.iter().any(|&(thing, (offset, zoom))| {
+            && (position != moving.motion.last_pointer
+                || moving.motion.scrolls.iter().any(|&(thing, (offset, zoom))| {
                     cx.tree()
                         .scroller(thing)
                         .is_some_and(|s| s.offset != offset || s.effective_zoom() != zoom)
                 }))
         {
-            let delta =
-                Point { x: position.x - moving.last_pointer.x, y: position.y - moving.last_pointer.y };
+            let delta = Point {
+                x: position.x - moving.motion.last_pointer.x,
+                y: position.y - moving.motion.last_pointer.y,
+            };
             self.move_pointer(cx, moving.thing, position, delta);
         }
         let Some(moving) = self.moving.take() else { return };
@@ -841,6 +904,118 @@ impl InputState {
             .call("offset", offset)
             .field("cancelled", Value::Boolean(cancelled));
         cx.dispatch(moving.thing, &Event::new("manipulation.movable.end"), &payload);
+    }
+
+    fn start_resize(&mut self, cx: &mut Cx<'_>, thing: ThingId) {
+        let Some((_, zone)) = self.press_zone.filter(|&(target, _)| target == thing) else { return };
+        if !self.editable(cx, thing) || axis(&cx.leaf(thing, leaf!("manipulation.resizable.axis"))).is_none()
+        {
+            return;
+        }
+        self.end_move(cx, true);
+        self.end_resize(cx, true);
+        let start = match cx.pipeline.geometry().bounds(thing, Space::Local) {
+            Ok(bounds) => bounds,
+            Err(error) => {
+                geometry_error(cx, error);
+                return;
+            }
+        };
+        let proportional =
+            cx.leaf(thing, leaf!("manipulation.resizable.lock-aspect-ratio")) == Value::Boolean(true);
+        if proportional && (start.width <= 0.0 || start.height <= 0.0) {
+            cx.out.diagnostics.push(Diagnostic::new(
+                "R7005",
+                "Proportional resizing needs a positive measured width and height.",
+            ));
+            return;
+        }
+        self.resizing = Some(Resizing {
+            thing,
+            zone,
+            start,
+            proportional,
+            motion: PointerMotion {
+                raw: layout::Point::ZERO,
+                scrolls: camera_scrolls(cx, thing, false),
+                last_pointer: self.press_position.or(self.pointer.position()).unwrap_or_default(),
+            },
+            offset: layout::Point::ZERO,
+        });
+        cx.out.anchoring_skips.push(thing);
+        cx.readout(thing, "manipulation.dragging", Value::Boolean(true));
+        let payload = Payload::default()
+            .field("zone", sym(zone.name()))
+            .call("position", point_call(self.pointer.position().unwrap_or_default()))
+            .field("modifiers", modifiers_value(self.current_modifiers(), cx.os()));
+        cx.dispatch(thing, &Event::new("manipulation.resizable.start"), &payload);
+    }
+
+    fn resize_pointer(&mut self, cx: &mut Cx<'_>, thing: ThingId, position: Point, delta: Point) {
+        let Some(mut resizing) = self.resizing.take().filter(|r| r.thing == thing) else { return };
+        if advance_pointer(cx, thing, &mut resizing.motion, position, delta, Space::Local) {
+            let offset = resizing.zone.offset(resizing.motion.raw, resizing.start, resizing.proportional);
+            let delta = layout::Point::new(offset.x - resizing.offset.x, offset.y - resizing.offset.y);
+            if let (Some(delta), Some(offset_call)) =
+                (resize_call(cx, thing, delta), resize_call(cx, thing, offset))
+            {
+                resizing.offset = offset;
+                cx.out.anchoring_skips.push(thing);
+                let payload = Payload::default()
+                    .field("zone", sym(resizing.zone.name()))
+                    .call("position", point_call(position))
+                    .call("delta", delta)
+                    .call("offset", offset_call)
+                    .field("modifiers", modifiers_value(self.current_modifiers(), cx.os()));
+                cx.dispatch(thing, &Event::new("manipulation.resizable.resize"), &payload);
+            }
+        }
+        self.resizing = Some(resizing);
+    }
+
+    fn end_resize(&mut self, cx: &mut Cx<'_>, cancelled: bool) {
+        if !cancelled
+            && let Some(resizing) = &self.resizing
+            && let Some(position) = self.pointer.position()
+            && (position != resizing.motion.last_pointer
+                || resizing.motion.scrolls.iter().any(|&(thing, (offset, zoom))| {
+                    cx.tree()
+                        .scroller(thing)
+                        .is_some_and(|s| s.offset != offset || s.effective_zoom() != zoom)
+                }))
+        {
+            let delta = Point {
+                x: position.x - resizing.motion.last_pointer.x,
+                y: position.y - resizing.motion.last_pointer.y,
+            };
+            self.resize_pointer(cx, resizing.thing, position, delta);
+        }
+        let Some(resizing) = self.resizing.take() else { return };
+        cx.readout(resizing.thing, "manipulation.dragging", Value::Boolean(false));
+        cx.out.anchoring_skips.push(resizing.thing);
+        if cx.pipeline.entry_of(resizing.thing).is_none() {
+            return;
+        }
+        let Some(offset) = resize_call(cx, resizing.thing, resizing.offset) else { return };
+        let payload = Payload::default()
+            .field("zone", sym(resizing.zone.name()))
+            .call("offset", offset)
+            .field("cancelled", Value::Boolean(cancelled));
+        cx.dispatch(resizing.thing, &Event::new("manipulation.resizable.end"), &payload);
+    }
+
+    pub(super) fn resize_cursor(&self, pipeline: &Pipeline) -> Option<Cursor> {
+        self.resizing.as_ref().and_then(|r| r.zone.cursor(pipeline, r.thing))
+    }
+
+    pub(super) fn zone_cursor(&self, pipeline: &Pipeline, density: f64) -> Option<Cursor> {
+        let position = self.position?;
+        let (thing, zone) = resizing::hit(
+            pipeline,
+            layout::Point::new(f64::from(position.x), f64::from(position.y)),
+            density,
+        );
+        zone?.cursor(pipeline, thing?)
     }
 
     /// The primary press built-ins (06 §7.4, schema/03 I3 Pointer): focus
@@ -1159,7 +1334,7 @@ impl InputState {
             "ArrowDown" if axis.vertical() => layout::Point::new(0.0, step),
             _ => return false,
         };
-        if self.moving.as_ref().is_some_and(|m| m.key.is_none()) {
+        if self.resizing.is_some() || self.moving.as_ref().is_some_and(|m| m.key.is_none()) {
             return false;
         }
         let continuing =
@@ -1169,8 +1344,8 @@ impl InputState {
             self.start_move(cx, thing, Some(input.key.clone()));
         }
         let Some(mut moving) = self.moving.take() else { return false };
-        moving.raw.x += delta.x;
-        moving.raw.y += delta.y;
+        moving.motion.raw.x += delta.x;
+        moving.motion.raw.y += delta.y;
         // Position is the starting centre plus the reported offset; report
         // first to apply axis and bounds, then form the position from it.
         let offset = clamped_move(&moving);
@@ -1753,11 +1928,20 @@ impl InputState {
     /// focused thing can no longer hold focus, hover, `pressed` and focus
     /// follow in a layout task. Returns whether one ran.
     pub fn after_paint(&mut self, cx: &mut Cx<'_>) -> bool {
-        let hit = self.position.and_then(|p| hit_at(cx.pipeline, p));
+        let hit = self.position.and_then(|p| {
+            resizing::hit(cx.pipeline, layout::Point::new(f64::from(p.x), f64::from(p.y)), cx.env.density).0
+        });
         let lost = self.focus.focused_thing().filter(|&f| !cx.tree().focusable(f));
         let capture_lost = self.pointer.capture_target().is_some_and(|t| !cx.tree().can_receive(t));
         let move_lost = self.moving.as_ref().is_some_and(|m| !cx.tree().can_receive(m.thing));
-        if hit == self.hit && lost.is_none() && !capture_lost && !move_lost && !self.scroll_move {
+        let resize_lost = self.resizing.as_ref().is_some_and(|r| !cx.tree().can_receive(r.thing));
+        if hit == self.hit
+            && lost.is_none()
+            && !capture_lost
+            && !move_lost
+            && !resize_lost
+            && !self.scroll_move
+        {
             return false;
         }
         cx.begin(TaskKind::Layout);
@@ -1768,6 +1952,9 @@ impl InputState {
         }
         if move_lost {
             self.end_move(cx, true);
+        }
+        if resize_lost {
+            self.end_resize(cx, true);
         }
         if std::mem::take(&mut self.scroll_move)
             && let Some(pointer) = self.pointer_input.clone()
@@ -1887,7 +2074,8 @@ impl InputState {
     /// dispatches a synthetic `move`. Returns whether it ran, so the frame
     /// asks for the next vsync.
     pub fn autoscroll(&mut self, cx: &mut Cx<'_>) -> bool {
-        if self.pointer.active_claim().is_some_and(|c| c.kind == ClaimKind::Move) {
+        if self.pointer.active_claim().is_some_and(|c| matches!(c.kind, ClaimKind::Move | ClaimKind::Resize))
+        {
             return self.move_autoscroll(cx);
         }
         let claim = self.pointer.active_claim().filter(|c| c.kind == ClaimKind::TextSelection);
@@ -1942,7 +2130,7 @@ impl InputState {
     }
 
     fn move_autoscroll(&mut self, cx: &mut Cx<'_>) -> bool {
-        let (Some(moving), Some(pointer)) = (&self.moving, self.position) else {
+        let (Some(thing), Some(pointer)) = (self.manipulating_thing(), self.position) else {
             self.autoscroll_at = None;
             return false;
         };
@@ -1958,8 +2146,12 @@ impl InputState {
             direction * AUTOSCROLL_SPEED * (AUTOSCROLL_ZONE - distance) / AUTOSCROLL_ZONE
         };
         let tree = cx.tree();
-        let candidate = tree.chain(moving.thing).skip(1).find_map(|thing| {
-            let scroller = tree.scroller(thing)?;
+        let candidate = tree.chain(thing).skip(1).find_map(|thing| {
+            let mut scroller = tree.scroller(thing)?;
+            if let Some((offset, zoom)) = cx.pipeline.effective_scroll(thing) {
+                scroller.offset = offset;
+                scroller.zoom = zoom;
+            }
             let b = scroller.viewport;
             let velocity = layout::Point::new(
                 if scroller.axis.horizontal() { speed(f64::from(pointer.x), b.x, b.right()) } else { 0.0 },
@@ -1994,9 +2186,9 @@ impl InputState {
         self.pointer.capture_target()
     }
 
-    /// The move whose camera remains stable while its design writes.
-    pub fn moving_thing(&self) -> Option<ThingId> {
-        self.moving.as_ref().map(|m| m.thing)
+    /// The direct manipulation whose camera remains stable while its design writes.
+    pub fn manipulating_thing(&self) -> Option<ThingId> {
+        self.moving.as_ref().map(|m| m.thing).or_else(|| self.resizing.as_ref().map(|r| r.thing))
     }
 
     /// The running claimed gesture's kind (P3 item 1).

@@ -2,6 +2,14 @@
 
 Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğrusunu söyleyen kaynak. En yeni ders en üsttedir.
 
+## 2026-10-05 — Önbelleğin gerçek çağrı yolunu ölç
+
+Komut hazırlama önbelleğinin birim testte çalışması, App'in kaydetme yolunda kullanılacağını göstermedi. Typed state dönüşümü aynı belgeyi yeniden oluşturduğu için kimlik değişiyor, süre hâlâ bütçeyi aşıyordu. Bütün alanlar doğrulandıktan sonra değişmeyen değer korununca gerçek release ölçümü 50,67 ms'den 45,89 ms'ye indi. Performans sonucunu çağrı yolunda ölç; bütçeyi veya doğrulamayı değiştirme.
+
+## 2026-10-05 — Son hareketin ölçüm sırası
+
+Resize end, son pointer hareketinin layout ölçüsünden önce çalışabilir. İlk konum hesabım eski boyutu kullandı; min/max ve başlangıca geri dönme testleri bunu yakaladı. Konum gerçek yerleşmiş boyuttan türetilmeli; son ölçüm mevcut layout checkpoint’inde, aynı belge/seçim kaydıyla tamamlanmalı. Boyut ve konum taslaklarını ayırmak başlangıca dönüşte eski ifadeleri korur.
+
 ## 2026-10-04 — Geçici derlemeyi zamanında temizle
 
 Regresyonları eski sürümde doğrulayan ayrı derlemeyi testlerden sonra hemen temizlemedim; sonraki kontrol disk alanı yüzünden durdu. Derlemeden önce alanı ölçmek, işi biten geçici kopyayı kaldırmak ve gerektiğinde artımlı derleme önbelleğini kapatmak gerekir. Kaynak dosyaları ve test kapsamı değiştirilmez.

@@ -1311,6 +1311,100 @@ fn a_document_is_checked_once_per_content() {
     assert_eq!(checks() - before, 4, "the canvas draws the last document as checked");
 }
 
+#[test]
+fn run_commands_prepare_exact_documents_once_and_keep_caller_state_and_costs() {
+    let files = vec![
+        ("package.dsn".to_string(), Content::Text(Rc::from(MANIFEST))),
+        (
+            "pages/home.dsn".to_string(),
+            Content::Text(Rc::from(page_source("home", "thing home\n  geometry.size.width: 7\n"))),
+        ),
+        ("pages/about.dsn".to_string(), Content::Text(Rc::from(page_source("about", "thing about\n")))),
+    ];
+    let folder = crate::syntax::folder::read_folder(files, &[]);
+    let document = crate::eval::package_map::package_value(&folder);
+    let preparations = || run::PREPARATIONS.with(std::cell::Cell::get);
+    let select_none =
+        Value::record([(Rc::from("op"), Value::Symbol(Rc::from("select")))].into_iter().collect());
+    let before = preparations();
+    let cold = run_command(&document, &select_none, None, None).unwrap();
+    let hot = run_command(&document, &select_none, None, None).unwrap();
+    assert_eq!(preparations() - before, 1, "the exact immutable input is prepared once");
+    assert_eq!(cold, hot, "reuse preserves the result and canonical byte charge");
+    let result = |value: &Value, field: &str| {
+        let Value::Record(record) = value else { panic!("a result record") };
+        record.get(field).cloned().unwrap()
+    };
+    let caller_page = Value::text("pages/about.dsn");
+    let caller_selection = Value::text("pages/home.dsn#home");
+    let inspect = Value::record(
+        [
+            (Rc::from("op"), Value::Symbol(Rc::from("set"))),
+            (Rc::from("target"), Value::text("pages/missing.dsn#missing@geometry.size.width")),
+            (Rc::from("value"), Value::Number(1.0)),
+        ]
+        .into_iter()
+        .collect(),
+    );
+    let (custom, _) = run_command(&document, &inspect, Some(&caller_selection), Some(&caller_page)).unwrap();
+    assert_eq!(result(&custom, "page"), caller_page);
+    assert_eq!(result(&custom, "selection"), caller_selection);
+    let (plain, _) = run_command(&document, &inspect, None, None).unwrap();
+    assert_eq!(result(&plain, "page"), Value::text("pages/home.dsn"));
+    assert_eq!(result(&plain, "selection"), Value::None);
+
+    let set = Value::record(
+        [
+            (Rc::from("op"), Value::Symbol(Rc::from("set"))),
+            (Rc::from("target"), Value::text("pages/home.dsn#home@geometry.size.width")),
+            (Rc::from("value"), Value::Number(11.0)),
+        ]
+        .into_iter()
+        .collect(),
+    );
+    let changed = run_command(&document, &set, Some(&caller_selection), Some(&caller_page)).unwrap();
+    let next = result(&changed.0, "document");
+    let resumed = run_command(&next, &inspect, None, None).unwrap();
+    assert_eq!(preparations() - before, 1, "a command result carries its prepared document");
+    assert_eq!(result(&resumed.0, "page"), Value::text("pages/home.dsn"));
+    assert_eq!(result(&resumed.0, "selection"), Value::None);
+    let repeated = run_command(&document, &set, Some(&caller_selection), Some(&caller_page)).unwrap();
+    assert_eq!(changed, repeated, "cached checks keep command costs and diagnostics");
+    let Value::Record(set_record) = &set else { panic!("a command record") };
+    let mut invalid_set = (**set_record).clone();
+    invalid_set.insert(Rc::from("value"), Value::text("wide"));
+    let invalid_set = Value::record(invalid_set);
+    let refused = run_command(&document, &invalid_set, None, None).unwrap();
+    assert_ne!(result(&refused.0, "refusal"), Value::None);
+    assert_ne!(result(&refused.0, "diagnostics"), Value::list(Vec::new()));
+    let again = run_command(&document, &invalid_set, None, None).unwrap();
+    assert_eq!(refused, again, "reuse preserves a refusal's diagnostics and canonical byte charge");
+
+    let Value::Record(record) = &document else { panic!("a document record") };
+    let fields: Vec<_> = record.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+    let reversed = Value::record(fields.into_iter().rev().collect());
+    assert_eq!(document, reversed, "record equality ignores authored field order");
+    let before = preparations();
+    let reordered = run_command(&reversed, &select_none, None, None).unwrap();
+    assert_eq!(preparations() - before, 1, "equal differently authored inputs are still validated");
+    assert_eq!(reordered, cold);
+    let again = run_command(&reversed, &select_none, None, None).unwrap();
+    assert_eq!(preparations() - before, 1);
+    assert_eq!(reordered, again);
+
+    for language in [Value::text("bad"), Value::Number(0.5)] {
+        let mut invalid = (**record).clone();
+        invalid.insert(Rc::from("language"), language.clone());
+        let invalid = Value::record(invalid);
+        let before = preparations();
+        for _ in 0..2 {
+            let error = run_command(&invalid, &select_none, None, None).unwrap_err();
+            assert_eq!(error.code, if matches!(language, Value::Text(_)) { "R7006" } else { "R7005" });
+        }
+        assert_eq!(preparations() - before, 2, "invalid inputs are validated on every call");
+    }
+}
+
 // ---- Independent authoring pages ---------------------------------------------------
 
 fn workspace_thing(page: &str, path: &str) -> ThingRef {
