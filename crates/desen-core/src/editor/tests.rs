@@ -266,7 +266,7 @@ fn values_come_from_the_facet_then_free_literals() {
         ["-1", "0", "1", "2", "10", "100", "<number>"]
     );
     // Literals of the line's type: a length, a color, a number, a duration.
-    assert_eq!(value_labels(&e, &home(), "geometry.size"), ["fill", "fit", "<length>"]);
+    assert_eq!(value_labels(&e, &home(), "geometry.size"), ["fit", "<length>"]);
     assert_eq!(value_labels(&e, &home(), "content.text.fill"), ["<color>"]);
     assert_eq!(value_labels(&e, &home(), "content.text.weight"), ["<number>"]);
     assert_eq!(value_labels(&e, &home(), "motion.transition.duration"), ["<duration>"]);
@@ -276,6 +276,49 @@ fn values_come_from_the_facet_then_free_literals() {
     let e = set(&e, &home(), "identity.role", "card");
     let e = select(&e, &at("home/a"));
     assert_eq!(value_labels(&e, &at("home/a"), "identity.role"), ["card", "symbol-1"]);
+}
+
+#[test]
+fn screen_root_size_controls_and_commands_keep_fill_on_children_and_templates() {
+    let e = editor(&[
+        ("pages/home.dsn", "thing home\n\n  thing child\n"),
+        ("templates/panel.dsn", "thing panel\n  structure.template: true\n  geometry.size: fill\n"),
+        ("variables/size.dsn", "variables size: fill | fit\n  flexible: fill\n"),
+    ]);
+    let files = format_package(e.document())
+        .into_iter()
+        .map(|(path, text)| (path, Content::Text(Rc::from(text))))
+        .collect();
+    let folder = crate::syntax::read_folder(files, &[]);
+    let document = crate::eval::package_map::package_value(&folder);
+    let template = ThingRef { page: Page::template("panel"), path: vec!["panel".into()] };
+    for key in ["geometry.size", "geometry.size.width", "geometry.size.height"] {
+        let line = LineRef::new(&home(), key);
+        let Value::Record(controls) = value_controls(&document, &line.identity()).unwrap() else {
+            panic!("control metadata")
+        };
+        assert_eq!(controls.get("choices"), Some(&Value::list(vec![Value::text("fit")])));
+        assert_eq!(controls.get("inputs"), Some(&Value::list(vec![Value::text("length")])));
+        assert_eq!(value_labels(&select(&e, &home()), &home(), key), ["fit", "<length>"]);
+        assert!(
+            e.apply(&Command::Set(line, Value::symbol("fill")))
+                .unwrap_err()
+                .diagnostics
+                .iter()
+                .any(|d| d.code == "D2406")
+        );
+        for thing in [&at("home/child"), &template] {
+            let Value::Record(controls) =
+                value_controls(&document, &LineRef::new(thing, key).identity()).unwrap()
+            else {
+                panic!("control metadata")
+            };
+            let Some(Value::List(choices)) = controls.get("choices") else { panic!("choices") };
+            assert!(choices.contains(&Value::text("fill")));
+            assert!(choices.contains(&Value::text("var(size.flexible)")));
+            assert!(set(&e, thing, key, "fill").errors().is_empty());
+        }
+    }
 }
 
 #[test]

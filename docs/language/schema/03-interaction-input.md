@@ -411,9 +411,9 @@ Readout reaktif bir kaynaktır: her pointer move'da ve `t + APPROACH_REST` anın
 - **World koordinatları.** World origin, offset 0 ve zoom 1'deyken scroller kutusunun sol üst köşesidir. Kutunun sol üstünden px ile verilen bir viewport noktası `p`, `offset + p ÷ zoom` world noktasını gösterir.
 
 **S3. İçerik boyutu ve extent.**
-- Kaydırılan bir eksende flow o eksende sınırsız alanla dizilir. İçerik children'ının o eksendeki `%` ve `fill` boyutları scroller'ın content box'ına göre çözülür. İçerik boyutu flow'un fit boyutu artı iki yandaki padding'dir ve scroller'ın kendi kutu boyutundan hiçbir zaman küçük değildir; böylece zoom'lanmış bir görünüm bütün kutu boyunca pan edilebilir.
+- Kaydırılan bir eksende flow o eksende sınırsız alanla dizilir. Sınırları sonlu bir scroller'da içerik children'ının o eksendeki `%` ve `fill` boyutları scroller'ın content box'ına göre çözülür. `scroll.pan.bounds: unbounded` ise o eksende available size ve boyut referansı belirsizdir; `%` ve `fill` içerikten ölçülür. Görünür kutu içerik Thing'lerine boyut, grow/stretch ya da dağıtım alanı vermez. İçerik boyutu flow'un fit boyutu artı iki yandaki padding'dir ve extent hesabında scroller'ın kendi kutu boyutundan küçük tutulmaz; böylece zoom'lanmış bir görünüm bütün kutu boyunca pan edilebilir.
 - Kaydırılmayan eksende içerik content box'ta her zamanki gibi dizilir.
-- İçerik görünen alandan küçükken `justification`, `alignment` ve `distribution` onu kaydırma yokmuş gibi yerleştirir.
+- İçerik görünen alandan küçükken `justification`, `alignment` ve `distribution` onu kaydırma yokmuş gibi yerleştirir; `unbounded` pan'in kaydırılan eksenleri görünür alana göre hizalanmaz.
 - Kaydırılan bir eksende boyutu `fit` olan scroller o eksende içerik boyutunu alır, sonra kendi min ve max'ı uygulanır. Böylece `max`'ı olan bir `fit` scroller max'a kadar büyür, ötesinde kaydırır. Eksen kullanılabilir alan, `max` veya aspect ratio ile sınırlanmıyorsa viewport boyutunu bulmak için içerik, iç içe virtual item'lar dahil, gerçek ölçülür; bu ölçümde S7'nin tahmini boyutları kullanılmaz.
 - `scroll.extent` her eksende max(0, içerik boyutu − viewport boyutu ÷ zoom)'dur ve her layout'ta yeniden hesaplanır.
 

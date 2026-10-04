@@ -28,7 +28,7 @@ use desen_shell_macos::text_input::{Range16, TextInputClient};
 /// A package with one line input at the top left of the window.
 const MANIFEST: &str =
     "desen 1\n\npackage test/field\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: home\n";
-const HOME: &str = "thing home\n  geometry.size: fill\n\n  thing field\n    geometry.size.width: 300\n    \
+const HOME: &str = "thing home\n  geometry.size.width: self.responsive.viewport.width\n  geometry.size.height: self.responsive.viewport.height\n\n  thing field\n    geometry.size.width: 300\n    \
                     layout.distribution.padding: 4\n    content.text.size: 14\n    input.type: line\n    \
                     input.value: $text\n    state.local: { $text: text = \"\" }\n";
 

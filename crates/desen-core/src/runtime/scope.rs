@@ -11,7 +11,9 @@
 use std::rc::Rc;
 
 use super::Host;
-use super::world::{Budget, CopyId, G, LayerKind, NodeKind, Payload, PayloadCall, Site, World};
+use super::world::{
+    Budget, CanvasEnvironment, CopyId, G, LayerKind, NodeKind, Payload, PayloadCall, Site, World,
+};
 use crate::compile::{DefId, Layer};
 use crate::eval::{Env, EvalError, EvalResult, NodeStatics};
 use crate::reactive::{NodeId, ReadError};
@@ -249,6 +251,61 @@ impl Scope<'_, '_> {
         }
     }
 
+    /// Resolves an independent root's context once, then shares it with
+    /// each copy below it, including copies whose arguments run before mount.
+    fn canvas_environment(&mut self, receiver: Option<ThingRef>) -> Option<Rc<CanvasEnvironment>> {
+        if self.cx.w.canvas.as_ref()?.environments.is_empty() {
+            return None;
+        }
+        let mut copy = match receiver {
+            Some(r) => self.cx.w.thing(r)?.copy,
+            None => frame_of(self.cx.w, self.site).copy?,
+        };
+        let mut copies = Vec::new();
+        let context = loop {
+            if let Some(context) = self.cx.w.canvas.as_ref()?.contexts.get(&copy) {
+                break context.clone();
+            }
+            copies.push(copy);
+            let current = self.cx.w.copy(copy)?;
+            let slot = self.cx.w.slot(current.slot)?;
+            if let Some(parent) = slot.parent {
+                copy = self.cx.w.thing(parent)?.copy;
+                continue;
+            }
+            let identity = super::mount::identity_of(self.cx, slot, &current.key, slot.def);
+            let environment = self.cx.w.canvas.as_ref()?.environments.get(&identity).cloned();
+            let update = super::globals::environment_update(&environment.unwrap_or(Value::None));
+            let mut values =
+                self.cx.w.environment_values.clone().unwrap_or_else(super::globals::default_environment);
+            super::apply_update(&mut values, &update);
+            let readouts = super::globals::environment_readouts(&values).into_iter().collect();
+            break Rc::new(CanvasEnvironment { values, update, readouts });
+        };
+        let canvas = self.cx.w.canvas.as_mut()?;
+        for copy in copies {
+            canvas.contexts.insert(copy, context.clone());
+        }
+        Some(context)
+    }
+
+    pub(crate) fn global_readout(
+        &mut self,
+        path: &'static str,
+        receiver: Option<ThingRef>,
+    ) -> EvalResult<Value> {
+        if (path.starts_with("responsive.") || path.starts_with("system.window."))
+            && let Some(context) = self.canvas_environment(receiver)
+            && let Some(value) = context.readouts.get(path)
+        {
+            if super::globals::from_engine(path, &context.update) {
+                super::props::global(self.cx, self.g, path)?;
+            }
+            return Ok(value.clone());
+        }
+        super::props::global(self.cx, self.g, path)
+    }
+
     /// A forced global readout on the canvas (08 §9.1 item 3), forced only
     /// through `"*"`: a global readout has one value for the whole drawing
     /// (schema/00 §10 item 9). `None` when it is not forced: it then reads
@@ -424,7 +481,7 @@ impl Env for Scope<'_, '_> {
                     if let Some(value) = self.canvas_readout(entry.path) {
                         value
                     } else if is_global(entry.path) {
-                        super::props::global(self.cx, self.g, entry.path)?
+                        self.global_readout(entry.path, Some(r))?
                     } else {
                         super::props::readout(self.cx, self.g, r, entry.path)?
                     }
@@ -517,10 +574,11 @@ impl Env for Scope<'_, '_> {
         // (08 §9.1 item 3). The call reads the readouts of the fields its
         // drawing read, each in its own cell, so it draws again when one of
         // them changes and never for a field the drawing does not read.
-        let (node, bytes, reads) =
-            super::canvas::expand(document, root, scope, self.cx.w.environment_values.as_ref())?;
+        let context = self.canvas_environment(None);
+        let environment = context.as_ref().map(|c| &c.values).or(self.cx.w.environment_values.as_ref());
+        let (node, bytes, reads) = super::canvas::expand(document, root, scope, environment)?;
         for path in reads {
-            super::props::global(self.cx, self.g, path)?;
+            self.global_readout(path, None)?;
         }
         Ok((node, bytes))
     }

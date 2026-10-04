@@ -1227,7 +1227,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: true,
         since: "1.0",
         order: 1,
-        meaning: "px, `%` of the containing box width (L15), `fill` (L3) or `fit` (L4). Reads the resolved value; the laid-out width is `bounds(local).width`.",
+        meaning: "px, `%` of the containing box width (L15), `fill` (L3) or `fit` (L4). Screen root: `length | fit`; `fill` is D2406. Reads the resolved value; the laid-out width is `bounds(local).width`.",
     },
     SchemaEntry {
         path: "geometry.size.height",

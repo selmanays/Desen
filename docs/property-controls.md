@@ -14,6 +14,7 @@ Bu liste sağdaki Properties panelinin giriş biçimlerini belirler. Hiçbir pro
 - **Karma:** sabit üyeler seçilebilir, literal kısmı uygun girişte yazılır. Örneğin genişlik `fill` / `fit` veya bir length; `focusable` `true` / `false` / `auto` olabilir.
 - **Ham input:** list, map, record, referans ve ifade gibi bu turda tek kontrolle tamamlanamayan biçimler mevcut input’ta kalır. Karma alanların bileşik dalları da korunur.
 - **Temizle:** property satırını kaldırır; tasarıma `none` yazmaz. Seçim açılması tasarıma bir değer atamaz.
+- Seçenekler Thing bağlamında checker'dan gelir. Screen root'unda `geometry.size`, `.width` ve `.height` için `fill` sunulmaz ve elle yazılırsa reddedilir; child ve template kullanımında korunur.
 - Bütün alanlarda mevcut ifade yazımı korunur. Bu belge ilişkili property’leri otomatik doldurmaz; geçerliliği gerçek checker belirler. Sınıflandırma, her alanın bugünkü engine’de uygulanmış olduğunu söylemez ([engine kapsamı](engine-scope.md)).
 
 Kaynak: [şema modeli](language/schema/00-model.md) §3.1, §15.2–§15.3 ve [engine type’ları](language/05-expressions-types-functions.md) §4. Üretici `gen_schema.py` ile aynı satırları ve etiketleri okur. Group kısaltmaları ve composite satırlar da ayrı property olarak sayılır; alternatif başlıklar sayılmaz.

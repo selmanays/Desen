@@ -29,7 +29,7 @@ const REPS: usize = 5;
 fn package(n: usize) -> Vec<u8> {
     let manifest = "desen 1\n\npackage bench/shop\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: shop\n";
     let types = "type Product key id\n  id: text\n  title: text\n  brand: text\n  price: number\n";
-    let card = "page product-card\n\nthing product-card\n  \
+    let card = "thing product-card\n  \
                 layout.distribution.gap: 4\n  layout.distribution.padding: 12\n  \
                 appearance.fill.color: #FFFFFF\n  appearance.border.width: 1\n  \
                 appearance.border.color: #E3E3E3\n  appearance.border.radius: 8\n  \
@@ -44,7 +44,7 @@ fn package(n: usize) -> Vec<u8> {
                 content.text.fill: #F27A1A\n";
     let last = n - 1;
     let screen = format!(
-        "page shop\n\nthing shop\n  structure.screen: true\n  geometry.size: fill\n  appearance.fill.color: #F5F5F5\n  state.local: {{\n    \
+        "page shop\n\nthing shop\n  structure.screen: true\n  geometry.size.width: self.responsive.viewport.width\n  geometry.size.height: self.responsive.viewport.height\n  appearance.fill.color: #F5F5F5\n  state.local: {{\n    \
          $gen: number = 0,\n    \
          $items: list<Product> = map(range({n}), $i -> {{ id: \"p{{$i}}\", title: \"Product {{$i}}\", \
          brand: \"Brand {{$i}}\", price: $i * 3 + 9 }}),\n  }}\n\n  \
@@ -75,7 +75,7 @@ fn package(n: usize) -> Vec<u8> {
     let files = [
         ("package.dsn", manifest.to_string()),
         ("types.dsn", types.to_string()),
-        ("pages/product-card.dsn", card.to_string()),
+        ("templates/product-card.dsn", card.to_string()),
         ("pages/shop.dsn", screen),
     ];
     let entries = files.into_iter().map(|(path, text)| Entry { path: path.into(), bytes: text.into_bytes() });

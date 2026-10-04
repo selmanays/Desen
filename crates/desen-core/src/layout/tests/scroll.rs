@@ -56,6 +56,93 @@ fn unbounded_pan_keeps_any_offset_on_scrolled_axes() {
 }
 
 #[test]
+fn unbounded_free_content_keeps_authored_sizes_across_viewports() {
+    let mut scene = Scene::new(800.0, 600.0);
+    let scroller = scene.root(Style {
+        flow: Flow::Free,
+        scroll: Some(Scroll { pan_bounds: PanBounds::Unbounded, ..scroll(ScrollAxis::Both) }),
+        ..sized(SizeValue::Fill, SizeValue::Fill)
+    });
+    let fixed = scene.add(scroller, sized(px(240.0), px(160.0)));
+    let inner = scene.add(fixed, sized(SizeValue::Fill, SizeValue::Fill));
+    let filled = scene.add(scroller, sized(SizeValue::Fill, SizeValue::Fill));
+    scene.add(filled, sized(px(70.0), px(30.0)));
+    let percent = scene.add(scroller, sized(pct(50.0), pct(50.0)));
+    scene.add(percent, sized(px(90.0), px(40.0)));
+    let clamped = scene.add(
+        scroller,
+        Style {
+            max_width: Some(Length::px(160.0)),
+            min_height: Some(Length::px(90.0)),
+            aspect_ratio: Some(2.0),
+            ..sized(SizeValue::Fill, SizeValue::Fit)
+        },
+    );
+    scene.add(clamped, sized(px(300.0), px(10.0)));
+    let natural = scene
+        .add(scroller, Style { content: Content::Natural { width: 640.0, height: 480.0 }, ..Style::DEFAULT });
+
+    for viewport in [Size::new(800.0, 600.0), Size::new(320.0, 240.0), Size::new(1200.0, 800.0)] {
+        scene.env.viewport = viewport;
+        assert!(!scene.run().unsettled);
+        for (id, size) in [
+            (fixed, Size::new(240.0, 160.0)),
+            (inner, Size::new(240.0, 160.0)),
+            (filled, Size::new(70.0, 30.0)),
+            (percent, Size::new(90.0, 40.0)),
+            (clamped, Size::new(160.0, 90.0)),
+            (natural, Size::new(640.0, 480.0)),
+        ] {
+            assert_eq!(scene.frame(id).size(), size, "node {id} at {viewport:?}");
+        }
+    }
+}
+
+#[test]
+fn unbounded_pan_leaves_unscrolled_axes_bounded() {
+    let mut scene = Scene::new(300.0, 200.0);
+    let scroller = scene.root(Style {
+        flow: Flow::Free,
+        scroll: Some(Scroll { pan_bounds: PanBounds::Unbounded, ..scroll(ScrollAxis::Vertical) }),
+        ..sized(SizeValue::Fill, SizeValue::Fill)
+    });
+    let child = scene.add(scroller, sized(SizeValue::Fill, SizeValue::Fill));
+    scene.add(child, sized(px(70.0), px(30.0)));
+    for viewport in [Size::new(300.0, 200.0), Size::new(600.0, 400.0)] {
+        scene.env.viewport = viewport;
+        assert!(!scene.run().unsettled);
+        assert_eq!(scene.frame(child).size(), Size::new(viewport.width, 30.0));
+    }
+}
+
+#[test]
+fn unbounded_linear_content_uses_its_own_extent_for_fill_and_stretch() {
+    let mut scene = Scene::new(300.0, 200.0);
+    let scroller = scene.root(Style {
+        flow: Flow::Horizontal,
+        gap: 10.0,
+        scroll: Some(Scroll { pan_bounds: PanBounds::Unbounded, ..scroll(ScrollAxis::Both) }),
+        ..sized(SizeValue::Fill, SizeValue::Fill)
+    });
+    let fitted = scene.add(scroller, Style::DEFAULT);
+    scene.add(fitted, sized(px(80.0), px(40.0)));
+    let filled = scene.add(
+        scroller,
+        Style {
+            grow: 1.0,
+            content: Content::Natural { width: 50.0, height: 20.0 },
+            ..sized(SizeValue::Fill, SizeValue::Fill)
+        },
+    );
+    for viewport in [Size::new(300.0, 200.0), Size::new(800.0, 600.0)] {
+        scene.env.viewport = viewport;
+        assert!(!scene.run().unsettled);
+        assert_rect(scene.frame(fitted), rect(0.0, 0.0, 80.0, 40.0));
+        assert_rect(scene.frame(filled), rect(90.0, 0.0, 50.0, 40.0));
+    }
+}
+
+#[test]
 fn zoom_is_clamped_and_shrinks_the_extent() {
     let mut scene = Scene::new(800.0, 600.0);
     let config = Scroll { zoom: 2.0, zoom_min: 0.5, zoom_max: 4.0, ..scroll(ScrollAxis::Vertical) };

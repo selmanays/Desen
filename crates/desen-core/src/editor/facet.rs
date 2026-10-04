@@ -387,6 +387,15 @@ fn parameter(document: &Package, thing: &Thing, name: &str) -> Option<DeclEntry>
     parameters(root).into_iter().find(|p| &*p.name == name)
 }
 
+fn property_type(document: &Package, line: &LineRef, ty: Option<&str>) -> Option<Type> {
+    let screen_root = line.thing.is_root()
+        && tree::tree(document, &line.thing).is_some_and(|tree| tree::role(tree, "screen"));
+    if screen_root && let Some(ty) = crate::check::screen_size_type(&line.key) {
+        return Some(ty);
+    }
+    ty.and_then(|ty| lower_text(ty, NameContext::Schema).ok())
+}
+
 /// The candidates of a line, in the order they are offered: the facet's
 /// forms in order, then a free input for each literal kind of the line's
 /// type, after the constants and tokens (08 §8.6 item 2).
@@ -412,14 +421,22 @@ pub(crate) fn document_candidates(document: &Package, line: &LineRef) -> Vec<Can
         return out.0;
     }
     let Some((entry, ty)) = property_entry(&line.key) else { return Vec::new() };
-    let ty = ty.and_then(|t| lower_text(t, NameContext::Schema).ok());
+    let ty = property_type(document, line, ty);
     let template_root = line.thing.is_root() && line.thing.page.kind == super::PageKind::Template;
     for (form, note) in forms(entry.options) {
         if note == Some(TEMPLATE_ROOT_ONLY) && !template_root {
             continue;
         }
         match form {
-            Form::Enum(members) => out.values(members.into_iter().map(Value::symbol)),
+            Form::Enum(members) => out.values(
+                members
+                    .into_iter()
+                    .filter(|member| {
+                        ty.as_ref()
+                            .is_none_or(|ty| crate::types::assignable(&Type::symbols([*member]), ty, &env))
+                    })
+                    .map(Value::symbol),
+            ),
             Form::EnumOf(name) => {
                 let mut found = Vec::new();
                 if let Ok(t) = lower_text(name, NameContext::Schema) {
@@ -479,9 +496,7 @@ pub(crate) fn controls(document: &Package, line: &LineRef) -> Vec<Candidate> {
             .and_then(|ty| lower_param(&ty, NameContext::Package).ok())
             .map(|param| param.ty)
     } else {
-        property_entry(&line.key)
-            .and_then(|(_, ty)| ty)
-            .and_then(|ty| lower_text(ty, NameContext::Schema).ok())
+        property_entry(&line.key).and_then(|(_, ty)| property_type(document, line, ty))
     };
     document_candidates(document, line)
         .into_iter()

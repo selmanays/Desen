@@ -13,7 +13,8 @@ fn a_choice_that_unmounts_paints_its_external_input_value_in_the_same_frame() {
     let source = "page app
 
 thing app
-  geometry.size: fill
+  geometry.size.width: self.responsive.viewport.width
+  geometry.size.height: self.responsive.viewport.height
   layout.flow: vertical
   state.local: { $open = false, $stored: text = \"\", $shown: text = \"\" }
   logic.when($stored, changes): set $shown = $stored

@@ -173,6 +173,7 @@ def render(entries, definitions):
         "- **Ham input:** list, map, record, referans ve ifade gibi bu turda tek kontrolle tamamlanamayan biçimler mevcut input’ta kalır. "
         "Karma alanların bileşik dalları da korunur.",
         "- **Temizle:** property satırını kaldırır; tasarıma `none` yazmaz. Seçim açılması tasarıma bir değer atamaz.",
+        "- Seçenekler Thing bağlamında checker'dan gelir. Screen root'unda `geometry.size`, `.width` ve `.height` için `fill` sunulmaz ve elle yazılırsa reddedilir; child ve template kullanımında korunur.",
         "- Bütün alanlarda mevcut ifade yazımı korunur. Bu belge ilişkili property’leri otomatik doldurmaz; "
         "geçerliliği gerçek checker belirler. Sınıflandırma, her alanın bugünkü engine’de uygulanmış olduğunu söylemez "
         "([engine kapsamı](engine-scope.md)).",

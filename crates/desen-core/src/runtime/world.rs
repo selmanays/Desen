@@ -595,6 +595,10 @@ pub(crate) struct World {
 /// runs no handler, trigger, timer, lifecycle event or motion.
 #[derive(Debug, Clone)]
 pub(crate) struct Canvas {
+    /// Partial environments by independent root runtime identity.
+    pub environments: Record,
+    /// Each evaluated copy inherits its independent root's environment.
+    pub contexts: BTreeMap<CopyId, Rc<CanvasEnvironment>>,
     /// Root parameters by name, without `$`.
     pub arguments: Record,
     /// `"<runtime identity>@state.local:$x"` → value.
@@ -613,6 +617,13 @@ pub(crate) struct Canvas {
     pub example: Option<crate::compile::Example>,
     /// A required root parameter found no value: the root has no children.
     pub missing: bool,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct CanvasEnvironment {
+    pub values: desen_frame::message::EnvironmentValues,
+    pub update: desen_frame::message::EnvironmentUpdate,
+    pub readouts: BTreeMap<&'static str, Value>,
 }
 
 impl Canvas {

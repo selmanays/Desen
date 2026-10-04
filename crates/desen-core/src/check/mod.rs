@@ -58,6 +58,7 @@ pub use env::{PackageTypes, engine_types};
 pub(crate) use members::{list_items, record_entries};
 pub(crate) use package::required_engine;
 pub use package::{check_files, check_folder, package_types, type_package};
+pub(crate) use types::screen_size_type;
 pub use typing::{EachKey, Typing};
 pub use value::{CheckedValue, check_value, diagnostic_json, diagnostics_value};
 

@@ -59,6 +59,7 @@ fn scope() -> Scope {
 #[derive(Default)]
 struct Scope {
     environment: Vec<(&'static str, Value)>,
+    environments: Vec<(String, Value)>,
     modes: Vec<(&'static str, Value)>,
     arguments: Vec<(&'static str, Value)>,
     example: Option<&'static str>,
@@ -76,7 +77,7 @@ fn map<K: AsRef<str>>(entries: &[(K, Value)]) -> Value {
 
 impl Scope {
     fn value(&self) -> Value {
-        record(&[
+        let value = record(&[
             ("environment", map(&self.environment)),
             ("modes", map(&self.modes)),
             ("arguments", map(&self.arguments)),
@@ -87,7 +88,15 @@ impl Scope {
             ("forced", map(&self.forced)),
             ("now", Value::Time(self.now)),
             ("seed", Value::Number(self.seed)),
-        ])
+        ]);
+        if self.environments.is_empty() {
+            value
+        } else {
+            let Value::Record(fields) = value else { unreachable!() };
+            let mut fields = (*fields).clone();
+            fields.insert(Rc::from("environments"), map(&self.environments));
+            Value::record(fields)
+        }
     }
 }
 
@@ -250,15 +259,14 @@ fn the_playground_screen_expands() {
     assert_eq!(field(&panel, "properties"), Value::record(Record::new()));
     // The board draws the open page, the playground again, from a nested
     // `expand` for each of its examples: each id is that canvas's root,
-    // whose own `fill` fills the drawn canvas's content box (08 §9.3 item
-    // 6, §9.5).
+    // with the width and height authored in the example's arguments.
     let boards = copies(&root, &format!("{EMPTY}/stage/workspace/board["));
     let ids: Vec<Option<Value>> = boards.iter().map(|b| property(b, "identity.id")).collect();
     assert_eq!(ids, [Some(text(EMPTY)), Some(text(&format!("{PLAYGROUND}[in-use]")))]);
     for board in &boards {
         assert_eq!(field(board, "template"), text("node-view"));
-        assert_eq!(property(board, "geometry.size.width"), Some(Value::symbol("fill")));
-        assert_eq!(property(board, "geometry.size.height"), Some(Value::symbol("fill")));
+        assert_eq!(property(board, "geometry.size.width"), Some(Value::Number(1440.0)));
+        assert_eq!(property(board, "geometry.size.height"), Some(Value::Number(900.0)));
     }
     // Groups open into their leaves.
     let sidebar = node(&root, &format!("{EMPTY}/sidebar/pages-panel"));
@@ -969,6 +977,91 @@ fn scope_environment_and_now_reach_readouts_and_the_clock() {
     assert_eq!(property(&root, "accessibility.label"), Some(text("dark")));
     let clock = node(&root, "pages/home.dsn#home/clock");
     assert_eq!(property(&clock, "content.text.value"), Some(text("2026")));
+}
+
+#[test]
+fn scope_environments_follow_each_root_copy_and_its_children_and_nested_drawings() {
+    let document = texts(&[
+        (
+            "pages/home.dsn",
+            "page home\n\nthing home\n  structure.each: [small, large, inherited] as $variant\n  \
+             content.text.value: \"{self.responsive.viewport.width}x{self.responsive.viewport.height} \
+             {self.responsive.density} {self.responsive.preference.color-scheme} \
+             {self.responsive.viewport.safe-area.top}\"\n\n  thing child\n    structure.instance: view\n\n  \
+             thing nested\n    state.derived: {\n      $inner = expand(parse-package({ \
+             package.dsn: \"desen 1\\n\\npackage test/inner\\n  version: \\\"0.0.0\\\"\\n  engine: \\\"1.0\\\"\\n  entry: probe\\n\", \
+             \"pages/probe.dsn\": \"page probe\\n\\nthing probe\\n  structure.screen: true\\n  content.text.value: \\\"\\{self.responsive.viewport.width\\}x\\{self.responsive.viewport.height\\} \
+             \\{self.responsive.density\\}\\\"\\n\", \
+             }).document, \"pages/probe.dsn#probe\", { environment: {}, modes: {}, arguments: {}, states: {}, \
+             data: {}, statuses: {}, forced: {}, now: time(\"2026-01-01T00:00:00Z\"), seed: 0 }),\n    }\n    \
+             content.text.value: $inner[0].properties[\"content.text.value\"]\n",
+        ),
+        (
+            "templates/view.dsn",
+            "thing view\n  structure.template: true\n  content.text.value: \
+             \"{self.responsive.viewport.width}x{self.responsive.viewport.height} {self.responsive.density}\"\n",
+        ),
+    ]);
+    let viewport = |width, height| {
+        record(&[("viewport", record(&[("width", Value::Number(width)), ("height", Value::Number(height))]))])
+    };
+    let mut large = match viewport(1440.0, 900.0) {
+        Value::Record(fields) => (*fields).clone(),
+        _ => unreachable!(),
+    };
+    large.insert(Rc::from("density"), Value::Number(3.0));
+    let mut scope = Scope {
+        environment: vec![
+            (
+                "viewport",
+                record(&[
+                    ("width", Value::Number(600.0)),
+                    ("height", Value::Number(400.0)),
+                    (
+                        "safe-area",
+                        record(&[
+                            ("top", Value::Number(5.0)),
+                            ("right", Value::Number(0.0)),
+                            ("bottom", Value::Number(0.0)),
+                            ("left", Value::Number(0.0)),
+                        ]),
+                    ),
+                ]),
+            ),
+            ("density", Value::Number(2.0)),
+            ("preference", record(&[("color-scheme", Value::symbol("dark"))])),
+        ],
+        environments: vec![
+            ("pages/home.dsn#home[small]".to_string(), viewport(390.0, 844.0)),
+            ("pages/home.dsn#home[large]".to_string(), Value::record(large)),
+        ],
+        ..scope()
+    };
+    let roots = items(&crate::runtime::expand(&document, "pages/home.dsn#home", &scope.value()).unwrap().0);
+    assert_eq!(roots.len(), 3);
+    for (root, (name, own, inherited)) in roots.iter().zip([
+        ("small", "390x844 2 dark 0", "390x844 2"),
+        ("large", "1440x900 3 dark 0", "1440x900 3"),
+        ("inherited", "600x400 2 dark 5", "600x400 2"),
+    ]) {
+        assert_eq!(id(root), format!("pages/home.dsn#home[{name}]"));
+        assert_eq!(every_diagnostic(root), Vec::<String>::new());
+        assert_eq!(property(root, "content.text.value"), Some(text(own)));
+        for child in children(root) {
+            assert_eq!(property(&child, "content.text.value"), Some(text(inherited)));
+        }
+    }
+    scope.environment.clear();
+    let environment = globals::default_environment();
+    let (_, _, reads) =
+        crate::runtime::canvas::expand(&document, "pages/home.dsn#home", &scope.value(), Some(&environment))
+            .unwrap();
+    assert!(reads.contains(&"responsive.viewport.width"), "the third root inherits the viewport");
+    scope.environments.push(("pages/home.dsn#home[inherited]".to_string(), viewport(600.0, 400.0)));
+    let (_, _, reads) =
+        crate::runtime::canvas::expand(&document, "pages/home.dsn#home", &scope.value(), Some(&environment))
+            .unwrap();
+    assert_eq!(reads, ["responsive.density", "responsive.preference.color-scheme"]);
 }
 
 /// 08 §9.1 item 3: in a running engine, missing `scope.environment` fields

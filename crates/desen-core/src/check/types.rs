@@ -9,6 +9,16 @@ use crate::syntax::node::Node;
 use crate::types::{Field, KindClass, Type, TypeEnv, TypeName, UnionError, assignable};
 use crate::value::Value;
 
+/// A screen root has no parent whose space `fill` could consume.
+pub(crate) fn screen_size_type(path: &str) -> Option<Type> {
+    match path {
+        "geometry.size" | "geometry.size.width" | "geometry.size.height" => {
+            Type::union([Type::Length, Type::symbols(["fit"])]).ok()
+        }
+        _ => None,
+    }
+}
+
 /// Where a written type stands, for the placement rules (05 §3.4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Place {

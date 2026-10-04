@@ -22,6 +22,7 @@ Known limits, each with its reason in the docs: the `in-use` example has no sele
 ## The founder's principles (non-negotiable)
 
 - A page is an empty or multi-root workspace; screen roles are authored on its roots; templates stay independent reusable definitions.
+- A Screen root has no parent to fill: its size cannot be `fill`. Infinite workspaces never use the device or camera size as the design size; each drawing uses its own authored size and reads its own settled bounds as its viewport.
 - Nothing on the canvas that the designer did not make: no editor-owned box, frame, layer or preview window around the designer's things.
 - No test of a thing's name or role and no special case for the canvas or any editor part, in the engine or in the playground. The editor is an ordinary design.
 - Opening a project is an act of the running editor, never a static value.

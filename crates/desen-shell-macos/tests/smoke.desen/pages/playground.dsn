@@ -3,7 +3,8 @@ page playground
 // The playground: an infinite canvas with the Add and Select tools, the Pages and Layers panels on the left
 // and the Properties panel on the right. Every part of it is a thing.
 thing playground
-  geometry.size: fill
+  geometry.size.width: self.responsive.viewport.width
+  geometry.size.height: self.responsive.viewport.height
   layout.flow: horizontal
   appearance.fill.color: #FFFFFF
   state.local: {

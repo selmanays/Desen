@@ -140,6 +140,9 @@ fn empty() -> Value {
 fn screen_env() -> FakeEnv {
     let mut env = FakeEnv::new().var("page", Value::None).var("selection", Value::None);
     env.things[0].capabilities.insert("data.schema.entries".into(), schema_entries());
+    let mut workspace = FakeThing { name: "workspace".into(), parent: Some(0), ..FakeThing::default() };
+    workspace.capabilities.insert("structure.children".into(), list(vec![]));
+    env.add_thing(workspace);
     env
 }
 
@@ -250,23 +253,27 @@ fn pages_open_the_entry_and_things_have_their_identities() {
     assert_eq!(locals.get("canvases"), Some(&list(vec![])));
 }
 
-/// 08 §9.2 Scope.environment, §9.3 item 6: the canvas gives its content box
-/// as the viewport, read from the workspace thing, so a drawn screen reads
-/// the size its root is drawn at, and a new box a new size.
+/// 08 §9.2 Scope.environment, §9.3 item 6: every drawing reads its own
+/// settled bounds as its viewport. The workspace's camera size does not
+/// change the drawn root's viewport.
 #[test]
-fn the_canvas_gives_its_content_box_as_the_viewport() {
+fn the_canvas_uses_each_roots_bounds_as_its_viewport() {
     let screen = tree("pages/playground.dsn", SCREEN);
     let playground = thing(&screen, "playground");
     let derived = property(playground, "state.derived");
     let mut env = screen_env().var("opened", Value::Time(0.0));
-    let workspace = FakeThing {
-        name: "workspace".into(),
-        parent: Some(0),
-        content: Some(rect(40.0, 40.0, 390.0, 844.0)),
+    env.things[1].content = Some(rect(40.0, 40.0, 390.0, 844.0));
+    let mut drawn = FakeThing {
+        id: Some("pages/home.dsn#home".into()),
+        name: "home".into(),
+        parent: Some(1),
+        bounds: Some(rect(40.0, 40.0, 1440.0, 900.0)),
         ..FakeThing::default()
     };
-    env.things.push(workspace);
-    let home = "thing home\n  content.text.value: \"{self.responsive.viewport.width}x{self.responsive.viewport.height}\"\n";
+    drawn.capabilities.insert("identity.id".into(), text("pages/home.dsn#home"));
+    let root = env.add_thing(drawn);
+    env.things[1].capabilities.insert("structure.children".into(), list(vec![root]));
+    let home = "thing home\n  geometry.size.width: 1440\n  geometry.size.height: 900\n  content.text.value: \"{self.responsive.viewport.width}x{self.responsive.viewport.height}\"\n";
     env.things[0]
         .capabilities
         .insert("data.package.files".into(), files(&[("package.dsn", MANIFEST), ("pages/home.dsn", home)]));
@@ -277,14 +284,21 @@ fn the_canvas_gives_its_content_box_as_the_viewport() {
         assert_eq!(canvases.len(), 1, "a root without examples is drawn once");
         get_field(&get_field(&canvases[0], "properties"), "content.text.value")
     };
-    assert_eq!(shown(&mut env), text("390x844"));
+    assert_eq!(shown(&mut env), text("1440x900"));
     env.things[1].content = Some(rect(40.0, 40.0, 960.0, 720.0));
-    assert_eq!(shown(&mut env), text("960x720"));
+    assert_eq!(shown(&mut env), text("1440x900"));
+    let resized = home.replace("1440", "1800").replace("900", "1200");
+    env.things[0].capabilities.insert(
+        "data.package.files".into(),
+        files(&[("package.dsn", MANIFEST), ("pages/home.dsn", &resized)]),
+    );
+    open_project(&mut env, playground);
+    env.things[2].bounds = Some(rect(40.0, 40.0, 1800.0, 1200.0));
+    assert_eq!(shown(&mut env), text("1800x1200"));
 }
 
 /// 08 §9.3 item 6: the board that draws the page's root writes no size of
-/// its own: the root's size lines apply as they are, so a `fill` root fills
-/// the canvas's content box (schema/03 S3).
+/// its own: the root's authored size lines apply as they are.
 #[test]
 fn the_board_leaves_the_roots_size_to_the_root() {
     let screen = tree("pages/playground.dsn", SCREEN);

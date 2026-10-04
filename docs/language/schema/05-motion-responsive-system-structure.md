@@ -157,6 +157,8 @@ thing toast
 
 Bu alan shell'in verdiği ortamın readout'larıdır ve herhangi bir thing üzerinden okunur: `self.responsive.viewport.width`. `responsive.container` dışındaki her readout `global`'dir. Readout default'ları varsayılan ortamdır (`DEFAULT_ENVIRONMENT`, [07-runtime](../07-runtime.md)).
 
+Tasarım çalışma alanında çizilen örnek ayrı bir değerlendirmedir: viewport'u kendi root Thing'inin yerleşmiş yerel ölçüsüdür; çalışan editörün penceresi veya görünür sonsuz tuval değildir ([08](../08-document-editor.md) §9.3). Çalışan uygulama gerçek shell ortamını okumaya devam eder.
+
 | path | class | type | default | options | notes |
 |---|---|---|---|---|---|
 | `responsive` | group | — | — | — | Domain: the environment the shell injects (`Environment`). No shorthand. Rule R1. |

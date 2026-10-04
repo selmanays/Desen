@@ -5,7 +5,8 @@ page playground
   placements: { playground: { x: 40, y: 40 } }
 
 thing playground
-  geometry.size: fill
+  geometry.size.width: $width ?? self.responsive.viewport.width
+  geometry.size.height: $height ?? self.responsive.viewport.height
   layout.flow: horizontal
   appearance.fill.color: #FFFFFF
   // $document is the open project's document (05 §15.9). It starts as its type's zero value (05 §2.3), an empty
@@ -41,13 +42,12 @@ thing playground
     $selection: { id: text, canvas: boolean }?,
     $tool: add | select = select,
   }
-  // $area is the canvas's content box, where the open page's roots are drawn: a root that fills its window fills it
-  // (08 §9.3 item 6), and the canvas's scope gives its size as the viewport, so a drawn screen reads the size it is
-  // drawn at. A page holds independent roots with explicit canvas placements. At launch the entry screen's page
-  // opens, else the first page by name. No page is itself a thing, screen or runtime scope. $things
+  // The canvas is an unbounded workspace: its visible box is a camera, not a sizing reference for drawings.
+  // Each root keeps its authored dimensions and reads its own settled local bounds as its viewport. At launch
+  // the entry screen's page opens, else the first page by name. No page is a thing, screen or runtime scope. $things
   // holds every document thing of every page with its document identity (08 §6.1), its page's file and its depth, 0 for
   // an independent root. $canvases are the open page's trees as the canvas draws them, one for each of the root's examples
-  // in their order, the main one first, with the page's own defaults and samples, the canvas's viewport and the
+  // in their order, the main one first, with the page's own defaults and samples, each root's viewport and the
   // editor's clock (08 §9.1–§9.2, §9.5). $nodes holds every canvas node in pre-order, each example's root first and the
   // first example's first (08 §8.5 select.target); $origins gives each node's source by its id, $firsts each source's
   // first node, and $sources are the document things some example draws a mounted node of. A runtime identity's level
@@ -62,7 +62,6 @@ thing playground
   // then the slots, each key row after its path's written members and pending rows. A row's id is its key text; a key
   // row's is its path and key form.
   state.derived: {
-    $area = @workspace.geometry.space.content(local),
     $pages: list<{ name: text, file: text, kind: page | template, roots: list<desen::Thing>, placements: map<desen::Point>? }> = sort(map(entries($document.pages), $e -> {
       name: $e.key,
       file: "pages/{$e.key}.dsn",
@@ -81,8 +80,10 @@ thing playground
     $launch = get($document.manifest.options, ["entry", "value"]),
     $open = first(concat(filter($workspaces, $p -> $p.file == $page), filter($pages, $p -> some($p.roots, $r -> $r.name == "{$launch}" and $r.properties["structure.screen"].value == true)), $workspaces)),
     $things = flatten(map($workspaces, $p -> flatten(map($p.roots, $r -> concat([{ id: "{$p.file}#{$r.name}", file: $p.file, depth: 0, node: $r }], map(tree-entries($r), $e -> { id: join(concat(["{$p.file}#{$r.name}"], map(range(1, $e.depth + 1), $m -> get($r, slice($e.path, 0, 2 * $m)).name ?? "")), "/"), file: $p.file, depth: $e.depth, node: $e.node })))))),
+    $environments = to-map(filter(@workspace.structure.children, $n -> $n.identity.id != none), $n -> "{$n.identity.id}", $n -> { viewport: { width: $n.geometry.space.bounds(local).width, height: $n.geometry.space.bounds(local).height } }),
     $drawings = $open == none ? [] : flatten(map($open.roots, $r -> flatten(map(examples($document, "{$open.file}#{$r.name}"), ($e, $i) -> map(expand($document, "{$open.file}#{$r.name}", {
-      environment: { viewport: { width: $area.width, height: $area.height } },
+      environment: { viewport: { width: 0, height: 0 } },
+      environments: $environments,
       modes: {},
       arguments: {},
       example: $e,
@@ -122,15 +123,14 @@ thing playground
         form: "",
         kind: line,
         choose: count($e.composite) == 0 and (some(split($e.options, ";"), $o -> starts-with(trim($o), "bool") or starts-with(trim($o), "enum") or starts-with(trim($o), "steps") or trim($o) in ["templates", "refs templates", "slots", "refs slots"]) or $tokensAvailable and some(split($e.options, ";"), $o -> starts-with(trim($o), "token"))),
-        hint: join(split($e.type ?? $e.shorthand ?? "", "?"), "") in [
+        hint: join(filter(map(split(join(split($e.type ?? $e.shorthand ?? "", "?"), ""), "|"), $t -> trim($t)), $t -> $t in [
           "number",
           "length",
           "duration",
           "angle",
           "color",
           "Paint",
-          "length | fill | fit",
-        ] ? join(split($e.type ?? $e.shorthand ?? "", "?"), "") : "",
+        ]), " | "),
       },
     ] : [], $e.class == handler and ($e.key != none or count($e.arguments) > 0) ? map([$e.key ?? join(["(", join(map($e.arguments, $a -> "<{$a.name}>"), ", "), ")"])], $f -> { id: "{$e.path}{$f}", key: "{$e.path}", form: $f, kind: key }) : []))),
     $fixed = to-map(filter($slots, $s -> $s.kind == line), $s -> $s.id, $s -> true),
@@ -157,13 +157,16 @@ thing playground
   // own package (08 §8.11 item 2). Nothing runs on a canvas (08 §9.1 item 3), so a drawn editor opens no project.
   lifecycle.mount: set $document = parse-package(self.data.package.files).document
   structure.screen: true
+  structure.parameters: { $width: number?, $height: number? }
   // The editor as the canvas draws it: empty, with no project and an empty canvas; and in use, with a small sample
-  // project, not this package, in its state and nothing selected. An example's state is a presentation: it opens
+  // project, not this package, in its state and nothing selected. The authored example dimensions are parameters
+  // of this Screen Thing; a running application reads its real viewport when they are absent. An example opens
   // nothing and runs nothing (03 §6 item 8).
   structure.example: [
-    { name: empty },
+    { name: empty, arguments: { width: 1440, height: 900 } },
     {
       name: in-use,
+      arguments: { width: 1440, height: 900 },
       states: { "playground@state.local:$document": get(parse-package({ package.dsn: "desen 1\n\npackage desen/sample\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: home\n", "pages/home.dsn": "page home\n\nthing home\n  structure.screen: true\n  geometry.size.width: 320\n  layout.distribution.gap: 12\n  layout.distribution.padding: 16\n  appearance.fill.color: #FFFFFF\n\n  thing title\n    content.text.value: \"Home\"\n    content.text.size: 20\n    content.text.weight: 600\n\n  thing featured\n    title: \"Featured\"\n    structure.instance: card\n\n  thing drafts\n    existence.mounted: false\n\n    thing draft\n      title: \"Draft\"\n      structure.instance: card\n", "templates/card.dsn": "thing card\n  layout.distribution.gap: 4\n  layout.distribution.padding: 12\n  appearance.fill.color: #F2F2F2\n  appearance.border.radius: 8\n  structure.template: true\n  structure.parameters: \{ $title: text \}\n\n  thing heading\n    content.text.value: $title\n    content.text.size: 14\n    content.text.weight: 600\n\n  thing body\n    content.text.value: \"A card of the sample.\"\n    content.text.size: 12\n    content.text.fill: #6B6B6B\n" }), ["document"]) },
     },
   ]
@@ -493,9 +496,8 @@ thing playground
       scroll.zoom.max: 8
       scroll.pan.bounds: unbounded
 
-      // Each independent root is drawn directly once per example:
-      // its own size lines apply, so a fill root fills the canvas's content box on both axes, as the canvas scrolls on
-      // both (schema/03 S3), and any other size stays the root's own. The root's children are drawn as they are.
+      // Each independent root is drawn directly once per example, with its own authored dimensions.
+      // The unbounded camera supplies no sizing reference; children use their own root's containing box.
       thing board
         node: $drawing.node
         geometry.position: relative

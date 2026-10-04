@@ -89,8 +89,8 @@ fn lowers_the_playground() {
 #[test]
 fn covers_leaves_through_groups_aliases_and_composites() {
     let program = Program::new(&playground_package()).unwrap();
-    let playground = program.def(program.entry.unwrap()).unwrap();
-    let size = playground.layer.props.iter().find(|l| &*l.key == "geometry.size").unwrap();
+    let stage = find(&program, "pages/playground.dsn#playground/stage");
+    let size = program.def(stage).unwrap().layer.props.iter().find(|l| &*l.key == "geometry.size").unwrap();
     assert_eq!(size.whole, [leaf!("geometry.size.width"), leaf!("geometry.size.height")]);
     assert_eq!(size.coverage, 2);
     let title = find(&program, "pages/playground.dsn#playground/sidebar/pages-panel/header/title");

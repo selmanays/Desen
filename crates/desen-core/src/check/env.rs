@@ -167,7 +167,7 @@ const ENGINE_TYPE_TEXTS: &[(&str, &str)] = &[
     ),
     (
         "Scope",
-        "{ environment: Environment, modes: map<symbol>, arguments: map<any>, example: symbol?, \
+        "{ environment: Environment, environments: map<Environment>?, modes: map<symbol>, arguments: map<any>, example: symbol?, \
          states: map<any>, data: map<any>, statuses: map<symbol>, forced: map<map<any>>, now: time, \
          seed: number }",
     ),

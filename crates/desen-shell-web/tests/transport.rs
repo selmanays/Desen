@@ -24,8 +24,8 @@ const HOME: &str = "page home
 
 thing home
   structure.screen: true
-  geometry.size.width: fill
-  geometry.size.height: fill
+  geometry.size.width: self.responsive.viewport.width
+  geometry.size.height: self.responsive.viewport.height
   layout.flow: vertical
   layout.distribution.padding: 16
   appearance.fill.color: #FFFFFF

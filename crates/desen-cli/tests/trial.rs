@@ -27,9 +27,9 @@ fn answer_key() -> std::path::PathBuf {
 #[test]
 fn the_answer_key_fails_only_on_the_constructs_this_build_lacks() {
     let expected = [
-        "pages/tasks-app.dsn:11:3: E R7403 The key `data.binding` is not implemented by this engine build.",
-        "pages/tasks-app.dsn:60:48: E R7403 The action `invoke` is not implemented by this engine build.",
-        "pages/tasks-app.dsn:98:34: E R7403 The action `reload` is not implemented by this engine build.",
+        "pages/tasks-app.dsn:12:3: E R7403 The key `data.binding` is not implemented by this engine build.",
+        "pages/tasks-app.dsn:61:48: E R7403 The action `invoke` is not implemented by this engine build.",
+        "pages/tasks-app.dsn:99:34: E R7403 The action `reload` is not implemented by this engine build.",
     ];
     let (code, printed) = check(&answer_key(), &[]);
     assert_eq!(printed.lines().collect::<Vec<_>>(), expected);

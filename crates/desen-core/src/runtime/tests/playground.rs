@@ -332,20 +332,18 @@ fn new_project_holds_only_the_manifest_and_an_empty_page() {
 /// viewport it reads.
 const FILLING: (&str, &str) = (
     "pages/probe.dsn",
-    "page probe\n\nthing probe\n  structure.screen: true\n  geometry.size: fill\n  \
+    "page probe\n\nthing probe\n  structure.screen: true\n  geometry.size.width: self.responsive.viewport.width\n  geometry.size.height: self.responsive.viewport.height\n  \
      content.text.value: \"{self.responsive.viewport.width}x{self.responsive.viewport.height}\"\n",
 );
 
-/// 08 §9.2, §9.3 item 6: the canvas gives its content box, as the layout
-/// reports it, to the drawn screen as its viewport, and a new box after a
-/// layout draws again at the new size. The board writes no size: the
-/// drawn root keeps its own `fill`, which fills the canvas's content box in
-/// layout, and a template's root its own size.
+/// 08 §9.2, §9.3 item 6: a drawn screen reads its settled local bounds
+/// as its viewport and follows new bounds after layout. The board reads
+/// the root's own numeric expressions, and a template root's own size.
 #[test]
-fn a_drawn_screen_reads_the_canvas_content_box() {
-    let content =
+fn a_drawn_screen_reads_its_own_settled_bounds() {
+    let laid_out =
         |width: f64, height: f64| -> Box<dyn Host> { Box::new(BoxHost { x: 40.0, y: 40.0, width, height }) };
-    let mut h = launch_on(&[FILLING], content(960.0, 720.0));
+    let mut h = launch_on(&[FILLING], laid_out(960.0, 720.0));
     let row = h.find(&format!("{}[\"probe\"]/.name", pages_prefix()));
     press(&mut h, row);
     let probe = "pages/probe.dsn#probe";
@@ -354,14 +352,14 @@ fn a_drawn_screen_reads_the_canvas_content_box() {
         let Value::Record(properties) = field(&node, "properties") else { panic!() };
         (properties.get("content.text.value").cloned(), properties.get("geometry.size.width").cloned())
     };
-    assert_eq!(shown(&mut h), (Some(text("960x720")), Some(Value::symbol("fill"))));
+    assert_eq!(shown(&mut h), (Some(text("960x720")), Some(Value::Number(960.0))));
     let board = drawn(&mut h, probe);
     let size = |h: &mut Harness, board: ThingRef| {
         (h.leaf(board, "geometry.size.width"), h.leaf(board, "geometry.size.height"))
     };
-    assert_eq!(size(&mut h, board), (Value::symbol("fill"), Value::symbol("fill")));
-    // The window grew: the layout reports a larger canvas.
-    h.host = content(1400.0, 900.0);
+    assert_eq!(size(&mut h, board), (Value::Number(960.0), Value::Number(720.0)));
+    // Layout reports the root's new bounds.
+    h.host = laid_out(1400.0, 900.0);
     h.rt.mark_layout_changed(&mut *h.host);
     assert_eq!(shown(&mut h).0, Some(text("1400x900")));
     // The tool button's own height stays, and its width fits its label.

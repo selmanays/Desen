@@ -2,6 +2,12 @@
 
 Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğrusunu söyleyen kaynak. En yeni ders en üsttedir.
 
+## 2026-10-04 — Geçen test yanlış kuralı da koruyabilir
+
+Editörün kendini kurma testi, görünür canvas kutusunu Screen boyutu sayan eski kuralı da yeniden üretiyordu. Test ve spec'in uyuşması, kuralın vizyonla uyuştuğunu kanıtlamaz. Sonsuz alanda kamera ile tasarım Thing'inin ölçüsü ayrıdır; kurucu Screen root'ta `fill` değerini de geçersiz kıldı. Eski kapsam cümleleri güncel özellikleri anlatmalı; tarihsel kararlar yeni kuralın yerini alamaz.
+
+Seçeneklerin tamamlanabilmesi hedefini bütün olası devamları hesaplama talebi gibi yorumlayan bendim. Bu yöntemi kurucuya atfetmek ve hedefi belirsiz diye anlatmak yanlıştı. Kanıt, aynı editörle tam tasarımın adım adım kurulmasıdır.
+
 ## 2026-10-04 — Ara template’in event’i ve state ömrü
 
 Accordion template’inin kendi `edit` event’ini aynı isimle yukarı iletmek event’i tekrar kendisine gönderdi; mevcut testler R7203 ile yakaladı. Ara template farklı event adlarıyla panelin mevcut komut yoluna bağlandı. Ayrıca kapatmak için unmount kullanmak satırın geçersiz taslağını kaybettirirdi; schema/01 E1’in mevcut visibility davranışı state’i koruyarak grubu kapatır.
@@ -25,6 +31,8 @@ Property satırlarına koşulsuz seçim izleyicisi eklemek, Thing değişince y�
 **Neden saptım.** Spec'te (07 §17) "canvas DEFAULT_ENVIRONMENT'ı kullanır" yazıyordu. Bir varsayılanı, bir tasarım kuralı gibi kabul ettim ve "bu değer gerçekte neyi temsil ediyor?" diye sormadım.
 
 **Doğrusunu söyleyen kural vardı.** 08 §10 madde 8: gömülü bir tasarım, onu gösteren thing'in içeriğini kendi ekranı sayar. Canvas da aynıdır: `fill` bir kök canvas alanını sıradan scroller kuralıyla doldurur, sabit boyutlu bir kök kendi boyutunda kalır, çizilen ekran da çizildiği boyutu okur. Pencere ise açıldığı ekranın kullanılabilir alanıyla açılır.
+
+**Güncel ayrım (4 Ekim).** Çalışan gömülü uygulama ile sonsuz alandaki tasarım örneği aynı ortam değildir. Tasarım örneği kendi root ölçüsünü viewport olarak kullanır; Screen root'ta `fill` geçersizdir ([08](language/08-document-editor.md) §9.3).
 
 **Ders.**
 - Spec'teki bir varsayılan, bir kararın gerekçesi değildir. Gerçek bir değerin yerine duruyorsa (ekran, pencere, veri), o gerçek değer aranır.

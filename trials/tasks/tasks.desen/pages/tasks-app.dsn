@@ -1,7 +1,8 @@
 page tasks-app
 
 thing tasks-app
-  geometry.size: fill
+  geometry.size.width: self.responsive.viewport.width
+  geometry.size.height: self.responsive.viewport.height
   layout.flow: vertical
   layout.distribution.gap: 16
   layout.distribution.padding: 24

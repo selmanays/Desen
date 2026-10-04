@@ -1524,7 +1524,7 @@ fn a_zoom_corrects_a_one_way_offset_from_the_offset_it_shows() {
 /// round; F4 only the zoom.
 fn canvas_app() -> (Engine, ThingId) {
     let engine = running_app(
-        "thing app\n  geometry.size: fill\n  \
+        "thing app\n  geometry.size.width: self.responsive.viewport.width\n  geometry.size.height: self.responsive.viewport.height\n  \
          state.local: { $offset: desen::Point = { x: 100, y: 100 }, $zoom = 1 }\n  \
          interaction.keyboard.key(\"F2\"): [\n    set $zoom = 2,\n    set $offset = { x: 300, y: 300 },\n  ]\n  \
          interaction.keyboard.key(\"F3\"): [\n    set $offset = { x: 100, y: 100 },\n    set $zoom = 1,\n  ]\n  \
@@ -2029,7 +2029,7 @@ fn a_running_package_reads_the_anchored_offset() {
     // grows the first row to 80 px.
     let manifest = "desen 1\n\npackage test/app\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: app\n";
     let mut app = String::from(
-        "thing app\n  geometry.size: fill\n  state.local: { $top = 50 }\n  \
+        "thing app\n  geometry.size.width: self.responsive.viewport.width\n  geometry.size.height: self.responsive.viewport.height\n  state.local: { $top = 50 }\n  \
          interaction.pointer.click: set $top = 80\n\n  thing list\n    geometry.size.width: 200\n    \
          geometry.size.height: 100\n    scroll.scrollable: true\n\n    thing first\n      \
          geometry.size.width: 100\n      geometry.size.height: $top\n",
@@ -2101,7 +2101,7 @@ fn codes(out: &TickOutput) -> Vec<&str> {
 #[test]
 fn an_enter_commit_is_queued_behind_the_keys_emits() {
     let mut engine = running_app(
-        "thing app\n  geometry.size: fill\n  events.custom: [note, ping]\n  \
+        "thing app\n  geometry.size.width: self.responsive.viewport.width\n  geometry.size.height: self.responsive.viewport.height\n  events.custom: [note, ping]\n  \
          events.on.note: add \"note\" to $log\n  events.on.ping: [\n    increment $n,\n    emit ping,\n  ]\n  \
          state.local: { $log: list<text> = [], $n = 0 }\n\n  thing field\n    geometry.size.width: 200\n    \
          input.type: line\n    interaction.keyboard.key(\"Enter\"): emit note\n    input.commit: [\n      \
@@ -2124,7 +2124,7 @@ fn an_enter_commit_is_queued_behind_the_keys_emits() {
 #[test]
 fn a_leave_commit_is_queued_behind_the_keys_emits() {
     let mut engine = running_app(
-        "thing app\n  geometry.size: fill\n  events.custom: [note]\n  events.on.note: add \"note\" to $log\n  \
+        "thing app\n  geometry.size.width: self.responsive.viewport.width\n  geometry.size.height: self.responsive.viewport.height\n  events.custom: [note]\n  events.on.note: add \"note\" to $log\n  \
          state.local: { $log: list<text> = [] }\n\n  thing field\n    geometry.size.width: 200\n    \
          input.type: line\n    interaction.keyboard.key(\"Tab\"): emit note\n    \
          input.commit: add \"commit {event.cause}\" to $log\n\n  thing other\n    \
@@ -2143,7 +2143,7 @@ fn a_leave_commit_is_queued_behind_the_keys_emits() {
 #[test]
 fn a_press_that_takes_focus_drains_the_commits_emits_first() {
     let mut engine = running_app(
-        "thing app\n  geometry.size: fill\n  events.custom: [note]\n  events.on.note: add \"note\" to $log\n  \
+        "thing app\n  geometry.size.width: self.responsive.viewport.width\n  geometry.size.height: self.responsive.viewport.height\n  events.custom: [note]\n  events.on.note: add \"note\" to $log\n  \
          state.local: { $log: list<text> = [] }\n\n  thing field\n    geometry.size.width: 200\n    \
          input.type: line\n    input.commit: [\n      add \"commit\" to $log,\n      emit note,\n    ]\n\n  \
          thing panel\n    geometry.size.width: 100\n    geometry.size.height: 40\n    \
@@ -2165,7 +2165,7 @@ fn a_press_that_takes_focus_drains_the_commits_emits_first() {
 #[test]
 fn a_clipboard_chord_is_queued_and_its_default_follows_its_dispatch() {
     let mut engine = running_app(
-        "thing app\n  geometry.size: fill\n  events.custom: [note]\n  events.on.note: add \"note\" to $log\n  \
+        "thing app\n  geometry.size.width: self.responsive.viewport.width\n  geometry.size.height: self.responsive.viewport.height\n  events.custom: [note]\n  events.on.note: add \"note\" to $log\n  \
          state.local: { $log: list<text> = [], $value = \"abc\", $locked = \"abc\" }\n\n  thing field\n    \
          geometry.size.width: 200\n    input.type: line\n    input.value: $value\n    \
          interaction.keyboard.key(\"v\"): emit note\n    \
@@ -2192,7 +2192,7 @@ fn a_clipboard_chord_is_queued_and_its_default_follows_its_dispatch() {
 #[test]
 fn an_input_released_by_its_line_keeps_its_last_value() {
     let mut engine = running_app(
-        "thing app\n  geometry.size: fill\n  state.local: { $held = true }\n\n  thing field\n    \
+        "thing app\n  geometry.size.width: self.responsive.viewport.width\n  geometry.size.height: self.responsive.viewport.height\n  state.local: { $held = true }\n\n  thing field\n    \
          geometry.size.width: 200\n    input.type: line\n    input.value: $held ? \"abc\" : none\n\n  \
          thing release\n    geometry.size.width: 100\n    geometry.size.height: 40\n    \
          interaction.pointer.click: set $held = false\n\n  thing shown\n    \
@@ -2219,7 +2219,7 @@ fn an_input_released_by_its_line_keeps_its_last_value() {
 #[test]
 fn focus_and_the_caret_move_one_way_edge_leaves() {
     let mut engine = running_app(
-        "thing app\n  geometry.size: fill\n  state.local: { $at = 1 }\n\n  thing field\n    \
+        "thing app\n  geometry.size.width: self.responsive.viewport.width\n  geometry.size.height: self.responsive.viewport.height\n  state.local: { $at = 1 }\n\n  thing field\n    \
          geometry.size.width: 200\n    input.type: line\n    input.value: \"abcd\"\n    \
          interaction.focus.focused: $at < 0\n    input.selection: { start: $at, end: $at }\n    \
          interaction.keyboard.key(\"Enter\"): set $at = 2\n\n  \
@@ -2249,7 +2249,7 @@ fn focus_and_the_caret_move_one_way_edge_leaves() {
 #[test]
 fn a_scroller_released_by_its_line_keeps_its_last_offset() {
     let mut app = String::from(
-        "thing app\n  geometry.size: fill\n  state.local: { $pinned = true }\n\n  thing release\n    \
+        "thing app\n  geometry.size.width: self.responsive.viewport.width\n  geometry.size.height: self.responsive.viewport.height\n  state.local: { $pinned = true }\n\n  thing release\n    \
          geometry.size.width: 100\n    geometry.size.height: 40\n    \
          interaction.pointer.click: set $pinned = false\n\n  thing list\n    geometry.size.width: 200\n    \
          geometry.size.height: 100\n    scroll.scrollable: true\n    \
@@ -2282,7 +2282,7 @@ fn a_scroller_released_by_its_line_keeps_its_last_offset() {
 #[test]
 fn a_zoom_released_by_its_line_keeps_its_last_value() {
     let mut engine = running_app(
-        "thing app\n  geometry.size: fill\n  state.local: { $pinned = true }\n\n  thing release\n    \
+        "thing app\n  geometry.size.width: self.responsive.viewport.width\n  geometry.size.height: self.responsive.viewport.height\n  state.local: { $pinned = true }\n\n  thing release\n    \
          geometry.size.width: 100\n    geometry.size.height: 40\n    \
          interaction.pointer.click: set $pinned = false\n\n  thing canvas\n    geometry.size.width: 200\n    \
          geometry.size.height: 100\n    scroll.scrollable: true\n    scroll.zoom.min: 1\n    \
@@ -2309,7 +2309,7 @@ fn a_zoom_released_by_its_line_keeps_its_last_value() {
 #[test]
 fn a_press_that_releases_focus_and_the_caret_keeps_its_own_moves() {
     let mut engine = running_app(
-        "thing app\n  geometry.size: fill\n  state.local: { $pin = true }\n\n  thing field\n    \
+        "thing app\n  geometry.size.width: self.responsive.viewport.width\n  geometry.size.height: self.responsive.viewport.height\n  state.local: { $pin = true }\n\n  thing field\n    \
          geometry.size.width: 200\n    input.type: line\n    input.value: \"abcd\"\n    \
          interaction.focus.focused: $pin ? false : none\n    \
          input.selection: $pin ? { start: 1, end: 1 } : none\n    \
@@ -2335,7 +2335,7 @@ fn a_press_that_releases_focus_and_the_caret_keeps_its_own_moves() {
 #[test]
 fn a_wheel_that_releases_the_offset_keeps_its_own_scroll() {
     let mut app = String::from(
-        "thing app\n  geometry.size: fill\n  state.local: { $pinned = true }\n\n  thing list\n    \
+        "thing app\n  geometry.size.width: self.responsive.viewport.width\n  geometry.size.height: self.responsive.viewport.height\n  state.local: { $pinned = true }\n\n  thing list\n    \
          geometry.size.width: 200\n    geometry.size.height: 100\n    scroll.scrollable: true\n    \
          scroll.offset: $pinned ? { x: 0, y: 100 } : none\n    \
          interaction.pointer.wheel: set $pinned = false\n",

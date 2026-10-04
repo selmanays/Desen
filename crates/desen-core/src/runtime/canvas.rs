@@ -119,6 +119,8 @@ pub(crate) fn expand(
         .unwrap_or_default();
     let map = |name: &str| as_record(&field(&scope, name)).cloned().unwrap_or_default();
     let canvas = Canvas {
+        environments: map("environments"),
+        contexts: BTreeMap::new(),
         arguments: map("arguments"),
         states: map("states"),
         data: map("data"),

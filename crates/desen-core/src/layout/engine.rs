@@ -174,8 +174,8 @@ pub(super) struct FlowBox {
     pub size: [Option<f64>; 2],
     pub avail: [Option<f64>; 2],
     pub reference: [Option<f64>; 2],
-    /// Scrolled axes of a scroller: `%` and `fill` resolve against the
-    /// scroller's content box there (S3).
+    /// Scrolled axes of a scroller: `%` and `fill` resolve against its
+    /// reference box there (S3), which is unbounded for unbounded pan.
     pub scrolled: [bool; 2],
     /// Where the content box starts in the space children are placed in.
     pub origin: Point,
@@ -184,6 +184,13 @@ pub(super) struct FlowBox {
 impl FlowBox {
     pub fn plain(size: [Option<f64>; 2]) -> Self {
         FlowBox { size, avail: size, reference: size, scrolled: [false; 2], origin: Point::ZERO }
+    }
+
+    pub fn scroller(size: [Option<f64>; 2], scroll: Scroll) -> Self {
+        let scrolled = [scroll.axis.scrolls(Axis::X), scroll.axis.scrolls(Axis::Y)];
+        let open = std::array::from_fn(|axis| if scrolled[axis] { None } else { size[axis] });
+        let reference = if scroll.pan_bounds == PanBounds::Unbounded { open } else { size };
+        FlowBox { size: open, avail: open, reference, scrolled, origin: Point::ZERO }
     }
 
     pub fn at(mut self, origin: Point) -> Self {
@@ -1063,20 +1070,13 @@ impl<'a> Solver<'a> {
         pads: Pads,
         scroll: Scroll,
     ) -> (FlowBox, Option<VirtCtx>, Point) {
-        let scrolled = [scroll.axis.scrolls(Axis::X), scroll.axis.scrolls(Axis::Y)];
         let inner = [Some(cb.width), Some(cb.height)];
-        let open = |axis: usize| if scrolled[axis] { None } else { inner[axis] };
-        let measure_box = FlowBox {
-            size: [open(0), open(1)],
-            avail: [open(0), open(1)],
-            reference: inner,
-            scrolled,
-            origin: Point::ZERO,
-        };
+        let measure_box = FlowBox::scroller(inner, scroll);
+        let scrolled = measure_box.scrolled;
         let extent =
             if self.info(id).flow_len > 0 { self.run_flow(id, &measure_box, false) } else { Size::ZERO };
-        let own_w = self.content_fit(id, Axis::X, Some(cb.height), open(0));
-        let own_h = self.content_fit(id, Axis::Y, Some(cb.width), open(0));
+        let own_w = self.content_fit(id, Axis::X, measure_box.reference[1], measure_box.avail[0]);
+        let own_h = self.content_fit(id, Axis::Y, measure_box.reference[0], measure_box.avail[0]);
         let content = |axis: Axis, own: f64, box_size: f64| {
             if scrolled[axis.index()] {
                 (own.max(extent.get(axis)) + pads.along(axis)).max(box_size)
@@ -1090,15 +1090,12 @@ impl<'a> Solver<'a> {
             Some(nonneg(content_size.width - pads.along(Axis::X))),
             Some(nonneg(content_size.height - pads.along(Axis::Y))),
         ];
+        let flow_size = std::array::from_fn(|axis| {
+            if scroll.pan_bounds == PanBounds::Unbounded && scrolled[axis] { None } else { flow_size[axis] }
+        });
         // World origin is the box's top-left at offset 0, so the content box
         // sits at the same place in world space as in local space (S2).
-        let fb = FlowBox {
-            size: flow_size,
-            avail: [open(0), open(1)],
-            reference: inner,
-            scrolled,
-            origin: cb.origin(),
-        };
+        let fb = FlowBox { size: flow_size, origin: cb.origin(), ..measure_box };
 
         let zoom = clamp_zoom(&scroll);
         let view = Size::new(size.width / zoom, size.height / zoom);

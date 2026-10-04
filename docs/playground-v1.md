@@ -2,14 +2,14 @@
 
 Son güncelleme: 2026-10-04
 
-Playground sürüm 1, tamamen Desen diliyle yazılmış bir playground'dur: bir infinite canvas, bir toolbar, Project, Pages ve Layers panelleri ve bir Properties paneli. Amaç gerçek bir ürün tasarlamak değil, mimarinin uçtan uca çalıştığını görmek:
+Playground sürüm 1, Desen editörünün ilk sürümüdür: bir infinite canvas, bir toolbar, Project, Pages ve Layers panelleri ve bir Properties paneli. Sürüm 2 aynı `playground.desen/` tasarımını geliştirir; editör adım adım ürünleşir. İlk sürüm mimarinin uçtan uca çalıştığını kanıtlar:
 - thing'lerin sadece property'lerle her şeye dönüşebildiğini,
 - engine'in bunu çalıştırdığını,
 - editor'ün kendisinin de Desen'le yazıldığını.
 
 Bu aşamada playground kendi package'ını açan ve onu düzenleyen bir editördür: açılışta kendi tasarımını gösterir; Pages page ekler ve siler, Add tool'u thing ekler, Delete thing siler, Name satırı yeniden adlandırır, Properties satırları argument'ları ve satırları, key'li olanlar dahil, yazar ve siler. Gösterilen her şey gerçektir: engine onu package'ın kendi dosyalarından çizer; elle yapılmış bir kopya, ekran görüntüsü ya da özel durum yoktur. Project paneli yeni bir proje başlatır. Bunun dışında her değişiklik bir editor komutudur ([language/08](language/08-document-editor.md) §8.3) ve dilin `run-command` function'ıyla çalışır. Kaydetme ve publish henüz yoktur: değişiklikler sadece çalışan editörün belleğindedir ve sayfa yenilenince kaybolur. Başka projeleri açmak sonra gelir.
 
-UX'e odaklanılmaz; önce çalıştığı görülür, UX sonra iyileştirilir.
+Editörün işlevleri ve tasarımcıya yönelik arayüzü birlikte geliştirilir. Sürüm 1'in aşağıdaki sınırları sonraki aşamalarda genişler.
 
 ## Ekran
 
@@ -32,10 +32,10 @@ UX'e odaklanılmaz; önce çalıştığı görülür, UX sonra iyileştirilir.
 **Genel**
 - Her şey Desen diliyle yazılır. Toolbar, paneller ve input'lar dahil tüm arayüz thing'lerden oluşur.
 - Uygulamanın tanımladığı hiçbir keyboard shortcut yoktur; her işlem pointer ile yapılır. Engine'in evrensel davranışları shortcut sayılmaz: metin seçmek, Tab ile focus değiştirmek, input içinde kopyalamak ve tümünü seçmek, platformun scroll ve zoom gesture'ları ([decisions.md](decisions.md) #15).
-- Modal, dialog, ayrı pencere, toggle ve dropdown yoktur.
+- Boolean ve sabit seçenekler `property-row`'un açılır seçicisinden yazılır. Alanın altındaki ipucu sayı/birim veya renk biçimini gösterir; izin verilen sabit üyeler menüden gelir. Modal, dialog, ayrı pencere ve toggle sonraki aşamalardadır.
 - Tasarımcının Desen dilini görmemesi ilkesi geçerlidir. Playground’da değerlerin Desen yazımıyla gösterilmesi geçicidir; tasarımcı dostu arayüz sonra gelecek.
 - Backend yoktur, contract boştur.
-- Editor hiçbir şey saklamaz. Belge (`$document`) sıradan bir `state.local`'dır ve `state.persistence`'ı yoktur; yeniden açılış package'ı dosyalarından yeniden açar. Bunun için ayrı bir kod yoktur. Kaydetme ve publish sonraki aşamalardır.
+- Düzenlenen belge (`$document`) sıradan bir `state.local`'dır ve `state.persistence`'ı yoktur; değişiklikler çalışan editörün belleğindedir. Yeniden açılış package'ı dosyalarından yeniden açar. Shell'in son başarılı arşiv önbelleği yüklenen kaynak package'ı tutar; tasarımcının editördeki değişikliklerini kaydetmez. Kaydetme ve publish sonraki aşamalardır.
 - Çalışan editor yüklediği programı çalıştırır. Açık projeyi düzenlemek onun verisini değiştirir, kendisini değiştirmez ([decisions.md](decisions.md) #9); kendi package'ı açıkken de böyledir.
 
 **Açılış**
@@ -75,13 +75,14 @@ UX'e odaklanılmaz; önce çalıştığı görülür, UX sonra iyileştirilir.
 **Canvas**
 - Sonsuzdur ve açık page'in bağımsız üst düzey thing'lerini çizer. Her thing için canonical `pages/<page>.dsn#<thing>` identity'si `examples` ve `expand`'e verilir; `expand`'in döndürdüğü bütün root'ları `node-view` çizer. Boş page'de canvas ve Layers boştur. Template açıkken `templates/<name>.dsn#<name>` tanımı aynı yolla çizilir; ilk örnek editörün (40, 40) sunum konumunda, diğerleri yanındadır.
 - Her üst düzey thing page'in `placements` map'indeki canvas konumunda görünür. Konumu ayrı `place` komutu yazar; `geometry.position` değişmez. Aynı thing'in örnekleri adlarıyla yan yana çizilir. Etraflarında editor'e ait kutu veya gizli taşıyıcı thing yoktur. Örneği olmayan thing bir kez, `structure.each` taşıyan sıradan thing ise kaynağı kadar çizilir.
-- Uydurma bir ekran boyutu yoktur. Root'un kendi boyut satırları uygulanır: `fill` bir root canvas'ın content box'ını sıradan scroller kuralıyla doldurur; kendi boyutu `fill` değilse olduğu gibi kalır; bir template'in root'u kendi boyutundadır ([language/08](language/08-document-editor.md) §9.3 madde 6). Board'un boyut satırı yoktur. Canvas iki eksende de kaydırıldığı için `fill` bir root her örnekte content box'ın hem genişliğini hem yüksekliğini alır; örnekleri yan yana dizildiğinden ikincisi pencerenin sağ kenarının ötesinde başlar ve canvas kaydırılınca görünür.
-- Editor canvas'ın content box'ını `@workspace.geometry.space.content(local)` ile okur ve boyutunu `expand`'e viewport olarak verir; böylece çizilen screen çizildiği boyutu okur. Pencere değişince kutu, root ve çizim aynı karede izler. Bu viewport bir kutu içindir, cihazın safe-area inset'lerini taşımaz.
+- Sonsuz canvas'ın kaydırılan eksenlerinde görünen content box boyut, `fill` veya `%` referansı oluşturmaz. Root kendi `px` veya `fit` boyutuyla, min/max ve aspect kurallarıyla çizilir; child'lar kendi parent'larının boyutunu kullanır. Screen root'unda `fill` checker tarafından reddedilir ve editörün seçeneklerinde sunulmaz ([language/08](language/08-document-editor.md) §9.3 madde 6). Örnekler kendi genişlikleriyle yan yana dizilir.
+- Editor workspace'in `structure.children` listesindeki her çizilen root'un `geometry.space.bounds(local)` ölçüsünü okur ve `Scope.environments[rootId].viewport` ile o bağımsız alt ağaca verir. Tekrarlanan kökler de kendi ölçülerini taşır. Bu ölçü pencereye, görünen canvas alanına, pan veya zoom'a bağlı değildir; tasarımın boyutu değişince çizim genel layout döngüsünde yeni ölçüye yerleşir. Bu viewport bir kutu içindir, cihazın safe-area inset'lerini taşımaz.
+- Playground'un `width` ve `height` parametreleri canvas'taki `empty` ve `in-use` örneklerinde kurucunun seçtiği 1440×900 ölçüsünü taşır. Çalışan editörde parametre verilmediğinde aynı boyut ifadeleri gerçek uygulama viewport'unu kullanır.
 - Canvas sadece çizimin okuduğu environment alanlarına bağlıdır: Properties'te yazmaya başlamak (klavyeye geçiş) canvas'ı yeniden açmaz.
 - Canvas düzenleme modunda çizer: thing'ler property'lerine göre görünür, ifadeleri değerlendirilir ama hiçbir davranışları çalışmaz. Tasarımın property'leri editor'ün kendi arayüzünü etkilemez.
 - **Add.** Canvas'ta veya Layers'ta açık page'in bir thing'ine eklemek onun içine (`inside`), page alanına eklemek üst düzeye (`area`) satırsız bir thing doğurur. Yeni thing seçilir ve tool Select'e döner. `add` screen, boyut, geometry veya entry yazmaz. Canvas konumu gerekiyorsa genel `place` komutuyla ayrıca verilir.
-- Scope çizilen bağımsız thing'in kendi değerleridir: state'lerin default'ları, sample'lar, canvas'ın content box'ı viewport olarak, environment'ın geri kalanı için editor'ün çalıştığı cihazınki ([language/08](language/08-document-editor.md) §9.1 madde 3), editor'ün açıldığı an ve seed 0. Başka bir değer uydurulmaz.
-- Her örnek için bir `expand` çağrılır: `examples(document, root)`'in her elemanı `scope.example` olur, scope'un geri kalanı bütün örneklerde aynıdır ([language/08](language/08-document-editor.md) §9.5 madde 1). Adı olan bir örneğin root'unun identity'sine örneğin adı eklenir, örneğin `templates/selection-mark.dsn#selection-mark[frame]` ([language/08](language/08-document-editor.md) §6.2 madde 2).
+- Scope çizilen bağımsız thing'in kendi değerleridir: state'lerin default'ları, sample'lar, kendi çizilen ölçüsü viewport olarak, environment'ın geri kalanı için editor'ün çalıştığı cihazınki ([language/08](language/08-document-editor.md) §9.1 madde 3), editor'ün açıldığı an ve seed 0. Başka bir değer uydurulmaz.
+- Her örnek için bir `expand` çağrılır: `examples(document, root)`'in her elemanı `scope.example` olur; viewport o örneğin kendi ölçüsüdür, scope'un diğer alanları aynıdır ([language/08](language/08-document-editor.md) §9.5 madde 1). Adı olan bir örneğin root'unun identity'sine örneğin adı eklenir, örneğin `templates/selection-mark.dsn#selection-mark[frame]` ([language/08](language/08-document-editor.md) §6.2 madde 2).
 - Trackpad'de pan iki parmakla, zoom pinch ile yapılır. Mouse'ta wheel dikey, shift+wheel yatay pan yapar; ctrl+wheel zoom yapar.
 - Canvas editor'ün kendi yüzeyidir, tasarımın bir parçası değildir. Ama açılan package editor'ün kendisi olduğunda, tasarımdaki canvas (`stage`, `workspace`, `board`) sıradan thing'lerdir: Layers'ta listelenir, seçilir ve Properties'te gerçek satırlarını gösterir.
 
@@ -172,7 +173,7 @@ Durum:
 
 - `data.schema` eksiksiz olmalı; panel ondan üretiliyor.
 - Desen'in function library'si şunları içermeli: bir değerin metnini parse etmek, bir değeri canonical metne çevirmek ve bir değeri bir property'nin type'ına göre kontrol etmek.
-- `uid()` her açılışta farklı bir başlangıç değeri almalı; yoksa yeni thing'ler kayıtlı thing'lerle aynı kimliği alabilir.
+- `uid()` her açılışta farklı bir başlangıç değeri almalı; yeni thing'ler açılan package'ın mevcut thing'leriyle aynı kimliği almamalıdır.
 - Sağ panelde yüzlerce satır var. Seçim değişince satırlar mount'lu kalır; seçim değişikliğinin süresi `playground_switch_times`, bir değeri commit etmenin süresi `playground_commit_times` ile ölçülür.
 - Tasarımın kendi belgesini okuması (`data.package.files`, `parse-package`), bir page'i hiç davranış çalıştırmadan açması (`expand`, `examples`), belgeyi editor komutlarıyla düzenlemesi (`run-command`, `escape-identity`) ve yeni bir projeyi kontrol etmesi (`check`).
 - Sıfır dependency ile text input (caret, selection, IME) yazmak Playground’un en büyük mühendislik parçası.
@@ -202,6 +203,8 @@ scripts/playground.sh
 ```
 
 Script web shell'i WebAssembly olarak build eder, `crates/desen-shell-web/web/`'e kopyalar ve `desen serve` ile [http://127.0.0.1:8000/](http://127.0.0.1:8000/) adresinde sunar. Tarayıcı package'ı `/app.dsnpkg`'den alır; bu archive `playground.desen/` klasöründen her istekte yeniden kurulur. Bir `.dsn` dosyası değişince sayfayı yenilemek yeter; canvas da değişen dosyayı çizer.
+
+Kurucu ve ajan kontrolleri aynı 8000 sunucusunda yapılır. Kaynak `.dsn` dosyaları ve Git geçmişi tasarımın disk üzerindeki kaynağıdır; editörün belleğindeki değişiklikler henüz bunlara yazılmaz.
 
 Diğer komutlar:
 - `cargo run -p desen-cli -- check playground.desen` package'ı kontrol eder.

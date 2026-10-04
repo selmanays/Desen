@@ -80,6 +80,44 @@ fn a_default_read_goes_stale_when_its_thing_unmounts() {
     assert!(diagnostics.iter().any(|d| d.starts_with("R7011")), "{diagnostics:?}");
 }
 
+#[test]
+fn screen_root_sizes_reject_any_and_dynamic_spread_fill_at_runtime() {
+    for source in ["  geometry.size: $size\n", "  structure.spread: $spread\n"] {
+        let body = format!(
+            "thing s\n  state.local: {{ $size: any = fill, $spread: map<any> = {{ geometry.size: fill }} }}\n  \
+             interaction.pointer.click: [set $size = 240, set $spread = {{ geometry.size: 240 }}]\n{source}\n  \
+             thing child\n    geometry.size: $size\n\n  \
+             thing panel\n    structure.instance: panel\n"
+        );
+        let package = package(
+            "s",
+            &[
+                ("screens/s.dsn", &body),
+                ("templates/panel.dsn", "thing panel\n  structure.template: true\n  geometry.size: fill\n"),
+            ],
+        );
+        let mut h = Harness::launch(&package);
+        let s = h.find("screens/s.dsn#s");
+        let child = h.find("screens/s.dsn#s/child");
+        let panel = h.find("screens/s.dsn#s/panel");
+        for key in ["geometry.size.width", "geometry.size.height"] {
+            assert_eq!(h.leaf(s, key), Value::symbol("fit"), "{source} {key}");
+            assert_eq!(h.leaf(child, key), Value::symbol("fill"));
+            assert_eq!(h.leaf(panel, key), Value::symbol("fill"));
+        }
+        let code = if source.contains("structure.spread") { "R7015" } else { "R7006" };
+        let diagnostics = h.diagnostics();
+        assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+        assert!(diagnostics.iter().all(|d| d.starts_with(code)), "{diagnostics:?}");
+        h.click(s);
+        for key in ["geometry.size.width", "geometry.size.height"] {
+            assert_eq!(h.leaf(s, key), Value::Number(240.0));
+            assert_eq!(h.leaf(child, key), Value::Number(240.0));
+        }
+        assert!(h.diagnostics().is_empty());
+    }
+}
+
 /// `leaves_current` and `leaves_unchanged_since` see a thing's first leaf
 /// read since it mounted, whether the leaf has a node or not; a later
 /// first read of a default changes nothing.

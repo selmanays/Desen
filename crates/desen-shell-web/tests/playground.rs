@@ -89,7 +89,7 @@ fn local_size_feedback_settles_under_fractional_zoom() {
         ),
         (
             "pages/home.dsn",
-            "page home\n\nthing view\n  structure.screen: true\n  geometry.size: fill\n  scroll.scrollable: true\n  scroll.axis: both\n  scroll.zoom.value: 0.1\n  scroll.zoom.min: 0.1\n  scroll.zoom.max: 8\n\n  thing box\n    geometry.size.width: self.geometry.space.bounds(local).width == 0 ? 320 : self.geometry.space.bounds(local).width\n    geometry.size.height: 58\n",
+            "page home\n\nthing view\n  structure.screen: true\n  geometry.size.width: self.responsive.viewport.width\n  geometry.size.height: self.responsive.viewport.height\n  scroll.scrollable: true\n  scroll.axis: both\n  scroll.zoom.value: 0.1\n  scroll.zoom.min: 0.1\n  scroll.zoom.max: 8\n\n  thing box\n    geometry.size.width: self.geometry.space.bounds(local).width == 0 ? 320 : self.geometry.space.bounds(local).width\n    geometry.size.height: 58\n",
         ),
     ];
     let archive = Archive::from_entries(
@@ -611,15 +611,21 @@ impl Direct {
     fn group_header(&mut self, name: &str) -> u64 {
         let identity = format!("{ROOT}/properties-panel/.group{}/.header", key(name));
         let header = self.engine.find(&identity).unwrap_or_else(|| panic!("the {name} accordion"));
+        let panel = self.engine.bounds(part(self, "properties-panel")).unwrap();
+        let window = self.engine.bounds(self.engine.find(ROOT).unwrap()).unwrap();
         for i in 0..60 {
             let b = self.engine.bounds(header).expect("the header is laid out");
-            if b.y >= 0.0 && b.y + b.height <= f64::from(H) {
+            if b.y >= 0.0 && b.y + b.height <= window.height {
                 return header;
             }
             if i == 0 {
                 self.t += desen_core::interaction::constants::WHEEL_SEQUENCE_GAP_MS + 1.0;
             }
-            self.scroll(1100.0, 400.0, (b.y - 300.0).clamp(-600.0, 600.0) as f32);
+            self.scroll(
+                (panel.x + panel.width / 2.0) as f32,
+                (window.height / 2.0) as f32,
+                (b.y - 300.0).clamp(-600.0, 600.0) as f32,
+            );
         }
         panic!("the {name} accordion header is not in view");
     }
@@ -631,9 +637,11 @@ impl Direct {
     /// wheel.
     fn field(&mut self, identity: &str) -> u64 {
         let mut field = self.engine.find(identity).unwrap_or_else(|| panic!("the field {identity}"));
+        let panel = self.engine.bounds(part(self, "properties-panel")).unwrap();
+        let window = self.engine.bounds(self.engine.find(ROOT).unwrap()).unwrap();
         for i in 0..60 {
             let b = self.engine.bounds(field).unwrap();
-            if b.height > 0.0 && b.y >= 0.0 && b.y + b.height <= f64::from(H) - 100.0 {
+            if b.height > 0.0 && b.y >= 0.0 && b.y + b.height <= window.height - 100.0 {
                 break;
             }
             if i == 0 {
@@ -642,7 +650,7 @@ impl Direct {
                 self.t += desen_core::interaction::constants::WHEEL_SEQUENCE_GAP_MS;
             }
             self.input(InputKind::Wheel(desen_frame::WheelInput {
-                position: Point { x: 1100.0, y: 400.0 },
+                position: Point { x: (panel.x + panel.width / 2.0) as f32, y: (window.height / 2.0) as f32 },
                 delta: Point { x: 0.0, y: (b.y - 300.0).clamp(-600.0, 600.0) as f32 },
                 unit: desen_frame::WheelUnit::Px,
                 modifiers: Modifiers::default(),
@@ -811,10 +819,10 @@ fn launch_opens_the_entry_page_and_draws_the_editors_own_design() {
     // its sidebar starts there.
     assert_eq!(pixel(&p.pixels, 300, 700), [0xF7, 0xF7, 0xF7, 255], "the drawn sidebar");
     assert_eq!(pixel(&p.pixels, 519, 700), [0xE3, 0xE3, 0xE3, 255], "its end border");
-    // Its toolbar sits at the bottom of the canvas's content box, past the
-    // window's own bottom until the canvas is panned up to it.
+    // Its toolbar sits at the bottom of the authored 900 px design,
+    // past the window's bottom until the canvas is panned up to it.
     let select = p.drawn(EMPTY, &node("stage/toolbar/select"));
-    p.wheel(700.0, 400.0, 100.0);
+    p.wheel(700.0, 400.0, 250.0);
     assert!(p.engine.bounds(select).unwrap().y + 32.0 < f64::from(H), "the canvas panned");
     assert!(glyphs(&p, select, "Select") > 20, "Select is drawn in its box");
     assert!(p.stored.is_empty(), "nothing is stored");
@@ -932,23 +940,18 @@ fn clicks_on_the_canvas_select_by_levels_and_show_the_lines() {
 
 /// 08 §9.3 item 6: the page's root is drawn on the canvas directly, 40 px
 /// into the canvas's space, with no editor thing around it; it is a thing
-/// like any other, which a click selects. A root that fills its window
-/// fills the canvas's content box, which the drawn screen reads as its
-/// viewport too; any other size stays the root's own, and a template's
-/// root keeps its size. A click beside the root hits no drawn node and
-/// clears the selection.
+/// like any other, which a click selects. Its authored size defines the
+/// drawn screen's viewport. A click beside the root clears the selection.
 #[test]
 fn the_page_root_is_drawn_on_the_canvas_directly() {
     let mut p = Direct::start_with(archive_with(&[PROBE]));
     let canvas = p.engine.bounds(p.engine.find(&format!("{ROOT}/stage/workspace")).unwrap()).unwrap();
     let in_canvas = |b: desen_core::layout::Rect| (b.x - canvas.x, b.y - canvas.y, b.width, b.height);
-    // The entry screen's root fills its window: the canvas's content box,
-    // inside its 40 px of padding.
-    let (width, height) = (canvas.width, canvas.height);
+    // The entry screen's example has its own authored dimensions.
     let board = format!("{ROOT}/stage/workspace/board{}", key(EMPTY));
     let root = p.drawn(EMPTY, EMPTY);
     assert_eq!(p.engine.identity(root).as_deref(), Some(board.as_str()));
-    assert_eq!(in_canvas(p.engine.bounds(root).unwrap()), (40.0, 40.0, width, height));
+    assert_eq!(in_canvas(p.engine.bounds(root).unwrap()), (40.0, 40.0, 1440.0, 900.0));
     // Nothing of the editor's lies between the canvas and the drawn root.
     let under: Vec<String> = p
         .engine
@@ -964,15 +967,14 @@ fn the_page_root_is_drawn_on_the_canvas_directly() {
     let (x, y) = p.on_canvas(20.0, 20.0);
     assert_eq!(pixel(&p.pixels, x as u32, y as u32), [0xED, 0xED, 0xED, 255], "the canvas around the root");
 
-    // The probe's root is a fixed 320 × 200 and stays so; its text reads the
-    // canvas's content box as its viewport.
+    // The probe reads its own 320 × 200 dimensions as its viewport.
     let row = p.page_row("probe");
     p.press(row);
     p.save("playground-probe-page");
     let root = p.drawn(PROBE_ROOT, PROBE_ROOT);
     assert_eq!(in_canvas(p.engine.bounds(root).unwrap()), (40.0, 40.0, 320.0, 200.0));
     let size = drawn_identity(PROBE_ROOT, &format!("{PROBE_ROOT}/size"));
-    assert_eq!(p.tree().node(&size).name, format!("{width}x{height}"));
+    assert_eq!(p.tree().node(&size).name, "320x200");
     // A click on the root, below its things, selects it.
     let (x, y) = p.on_canvas(40.0 + 160.0, 40.0 + 190.0);
     p.click(x, y);
@@ -996,41 +998,39 @@ fn the_page_root_is_drawn_on_the_canvas_directly() {
     assert!(b.2 > 40.0 && b.2 < 120.0, "as wide as its label: {b:?}");
 }
 
-/// A screen of a test package whose root fills its window and shows the
-/// viewport it reads.
-const FILLING: (&str, &str) = (
-    "pages/filling.dsn",
-    "page filling\n  placements: { filling: { x: 40, y: 40 } }\n\nthing filling\n  structure.screen: true\n  geometry.size: fill\n  appearance.fill.color: #FFFFFF\n\n  thing size\n    \
-     content.text.value: \"{self.responsive.viewport.width}x{self.responsive.viewport.height}\"\n",
-);
-
-/// 08 §9.3 item 6, schema/03 S3: no screen size is invented. A root that
-/// fills its window fills the canvas's content box and reads it as its
-/// viewport, and both follow the editor's window when it is resized.
+/// The drawing's dimensions and responsive readouts follow the authored
+/// Screen size, including a UI edit, while the camera follows the window.
 #[test]
-fn a_filling_root_fills_the_canvas_and_follows_the_window() {
-    let mut p = Direct::start_with(archive_with(&[FILLING]));
-    let row = p.page_row("filling");
+fn a_screen_uses_its_authored_size_and_environment_after_resize() {
+    let mut p = Direct::start_with(archive_with(&[PROBE]));
+    let row = p.page_row("probe");
     p.press(row);
-    let root = "pages/filling.dsn#filling";
     let drawn = |p: &Direct| {
         let workspace = p.engine.find(&format!("{ROOT}/stage/workspace")).unwrap();
         let canvas = p.engine.bounds(workspace).unwrap();
-        let b = p.engine.bounds(p.drawn(root, root)).unwrap();
-        let size = drawn_identity(root, &format!("{root}/size"));
-        let text = p.tree().node(&size).name.clone();
-        ((b.x - canvas.x, b.y - canvas.y, b.width, b.height), (canvas.width, canvas.height), text)
+        let b = p.engine.bounds(p.drawn(PROBE_ROOT, PROBE_ROOT)).unwrap();
+        let size = drawn_identity(PROBE_ROOT, &format!("{PROBE_ROOT}/size"));
+        ((b.width, b.height), (canvas.width, canvas.height), p.tree().node(&size).name.clone())
     };
-    let (b, (width, height), text) = drawn(&p);
-    assert_eq!(b, (40.0, 40.0, width, height));
-    assert_eq!(text, format!("{width}x{height}"));
-    // A smaller window: the canvas's content box shrinks and the drawing
-    // follows it in the same frame.
+    let (size, camera, text) = drawn(&p);
+    assert_eq!(size, (320.0, 200.0));
+    assert_eq!(text, "320x200");
     p.resize(1000, 700);
-    let (b, (smaller, lower), text) = drawn(&p);
-    assert!(smaller < width && lower < height, "the canvas shrank: {smaller}x{lower}");
-    assert_eq!(b, (40.0, 40.0, smaller, lower));
-    assert_eq!(text, format!("{smaller}x{lower}"));
+    let (size, smaller_camera, text) = drawn(&p);
+    assert!(smaller_camera.0 < camera.0 && smaller_camera.1 < camera.1);
+    assert_eq!(size, (320.0, 200.0));
+    assert_eq!(text, "320x200");
+    p.select(PROBE_ROOT);
+    let field = p.row_field("geometry.size.width");
+    let field_id = p.engine.identity(field).unwrap();
+    let row_id = field_id.strip_suffix("/.field").unwrap();
+    assert_eq!(p.tree().node(&format!("{row_id}/.hint")).name, "length");
+    p.assign("geometry.size.width", "480");
+    p.assign("geometry.size.height", "260");
+    let (size, _, text) = drawn(&p);
+    assert_eq!(size, (480.0, 260.0));
+    assert_eq!(text, "480x260");
+    assert_eq!(p.field_value("geometry.size.width").as_deref(), Some("480"));
 }
 
 /// The identities of the things the canvas holds directly: the boards that
@@ -1391,35 +1391,61 @@ fn the_selection_frame_is_an_instance_of_selection_mark() {
     assert_eq!(p.mark(), None);
 }
 
-/// A screen of a test package whose root fills its window, with two
-/// examples.
-const FILLING_TWICE: (&str, &str) = (
-    "pages/filling-twice.dsn",
-    "page filling-twice\n  placements: { filling-twice: { x: 40, y: 40 } }\n\nthing filling-twice\n  structure.screen: true\n  geometry.size: fill\n  appearance.fill.color: #FFFFFF\n  \
-     structure.example: [{ name: first }, { name: second }]\n\n  thing size\n    \
+/// One Screen's examples use their authored size arguments.
+const SIZED_TWICE: (&str, &str) = (
+    "pages/sized-twice.dsn",
+    "page sized-twice\n  placements: { sized-twice: { x: 40, y: 40 } }\n\nthing sized-twice\n  structure.screen: true\n  geometry.size.width: $width\n  geometry.size.height: $height\n  appearance.fill.color: #FFFFFF\n  \
+     structure.parameters: { $width: number, $height: number }\n  structure.example: [{ name: first, arguments: { width: 320, height: 200 } }, { name: second, arguments: { width: 480, height: 260 } }]\n\n  thing size\n    \
      content.text.value: \"{self.responsive.viewport.width}x{self.responsive.viewport.height}\"\n",
 );
 
-/// 08 §9.3 item 6, §9.5 item 2, schema/03 S3: the canvas scrolls on both
-/// axes, so a `fill` root takes the canvas's content box on both, in every
-/// example: the roots stand side by side, each as wide as the content box,
-/// and the second begins past the window's edge, where panning reaches it.
-/// Each reads the content box as its viewport.
+/// Ordinary repeated roots can have different authored dimensions too.
+const SIZED_COPIES: (&str, &str) = (
+    "pages/sized-copies.dsn",
+    "page sized-copies\n\nthing sized-copies\n  geometry.size.width: $item.width\n  geometry.size.height: $item.height\n  \
+     structure.each: [{ name: first, width: 320, height: 200 }, { name: second, width: 480, height: 260 }] as $item key $item.name\n\n  thing size\n    \
+     content.text.value: \"{self.responsive.viewport.width}x{self.responsive.viewport.height}\"\n",
+);
+
+/// Resize changes the camera; each example keeps its own dimensions and
+/// viewport, and their spacing follows the first example's width.
 #[test]
-fn a_filling_root_fills_the_canvas_in_each_example() {
-    let mut p = Direct::start_with(archive_with(&[FILLING_TWICE]));
-    let row = p.page_row("filling-twice");
+fn each_screen_example_keeps_its_authored_size_and_environment() {
+    let mut p = Direct::start_with(archive_with(&[SIZED_TWICE]));
+    let row = p.page_row("sized-twice");
     p.press(row);
-    let root = "pages/filling-twice.dsn#filling-twice";
-    let canvas = p.engine.bounds(p.engine.find(&format!("{ROOT}/stage/workspace")).unwrap()).unwrap();
-    let (width, height) = (canvas.width, canvas.height);
-    for (i, name) in ["first", "second"].iter().enumerate() {
-        let example = format!("{root}[{name}]");
-        let b = p.engine.bounds(p.drawn(&example, &example)).unwrap();
-        let x = 40.0 + i as f64 * (width + 80.0);
-        assert_eq!((b.x - canvas.x, b.y - canvas.y, b.width, b.height), (x, 40.0, width, height), "{name}");
-        let size = drawn_identity(&example, &format!("{example}/size"));
-        assert_eq!(p.tree().node(&size).name, format!("{width}x{height}"), "{name} reads the content box");
+    let root = "pages/sized-twice.dsn#sized-twice";
+    for resized in [false, true] {
+        if resized {
+            p.resize(1000, 700);
+        }
+        let canvas = p.engine.bounds(p.engine.find(&format!("{ROOT}/stage/workspace")).unwrap()).unwrap();
+        for (name, x, width, height) in [("first", 40.0, 320.0, 200.0), ("second", 440.0, 480.0, 260.0)] {
+            let example = format!("{root}[{name}]");
+            let b = p.engine.bounds(p.drawn(&example, &example)).unwrap();
+            assert_eq!(
+                (b.x - canvas.x, b.y - canvas.y, b.width, b.height),
+                (x, 40.0, width, height),
+                "{name}"
+            );
+            let size = drawn_identity(&example, &format!("{example}/size"));
+            assert_eq!(p.tree().node(&size).name, format!("{width}x{height}"), "{name}");
+        }
+    }
+    let mut copies = Direct::start_with(archive_with(&[SIZED_COPIES]));
+    let row = copies.page_row("sized-copies");
+    copies.press(row);
+    for resized in [false, true] {
+        if resized {
+            copies.resize(1000, 700);
+        }
+        for (name, width, height) in [("first", 320.0, 200.0), ("second", 480.0, 260.0)] {
+            let root = format!("pages/sized-copies.dsn#sized-copies[{name}]");
+            let b = copies.engine.bounds(copies.drawn(&root, &root)).unwrap();
+            assert_eq!((b.width, b.height), (width, height), "{name}");
+            let size = drawn_identity(&root, &format!("{root}/size"));
+            assert_eq!(copies.tree().node(&size).name, format!("{width}x{height}"), "{name}");
+        }
     }
 }
 
@@ -1432,6 +1458,7 @@ fn a_filling_root_fills_the_canvas_in_each_example() {
 #[test]
 fn a_click_passes_through_what_the_design_passes_through() {
     let mut p = Direct::start();
+    p.wheel(700.0, 400.0, 200.0);
     // The drawn toolbar's top padding, above the canvas's own bottom edge.
     let toolbar = p.drawn(EMPTY, &node("stage/toolbar"));
     let t = p.engine.bounds(toolbar).unwrap();
@@ -1442,9 +1469,10 @@ fn a_click_passes_through_what_the_design_passes_through() {
     assert_eq!(p.field_value("accessibility.role").as_deref(), Some("toolbar"));
     // The drawn stage's empty area: the overlay is over it, the workspace
     // under it.
+    p.wheel(700.0, 400.0, -200.0);
     let workspace = p.drawn(EMPTY, &node("stage/workspace"));
     let w = p.engine.bounds(workspace).unwrap();
-    p.click((w.x + 100.0) as f32, (w.y + 100.0) as f32);
+    p.click((w.x.max(240.0) + 100.0) as f32, (w.y.max(0.0) + 100.0) as f32);
     p.tick();
     p.save("playground-select-drawn-canvas");
     assert_eq!(p.highlighted(&thing("stage/workspace")).as_deref(), Some("true"));

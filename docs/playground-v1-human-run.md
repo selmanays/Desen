@@ -129,7 +129,7 @@ Bu adımlar önceki kabulün devamı sayılmaz; tasarımcı yeniden deneyerek i�
 
 - [ ] Boş Thing seç; `existence.visible` menüsünü aç. Değer alanı boş kalır; `true` / `false` seçenekleri görünür.
 - [ ] `true`, ardından `false` seç; yalnız seçtiğin property yazılır. `Clear value` ile temizle; alan yeniden boş olur.
-- [ ] `layout.flow` menüsünden bir yön seç; `geometry.size.width` için `fill` / `fit` seçebilir veya ölçü yazabilirsin.
+- [ ] `layout.flow` menüsünden bir yön seç; child Thing'in `geometry.size.width` alanında `fill` / `fit` seçebilir veya ölçü yazabilirsin. Screen root'ta `fill` seçeneği bulunmaz ve elle yazılırsa reddedilir.
 - [ ] Sayı/birim ipucunu ve renk kodu örneğini gör; geçersiz değer mevcut checker mesajıyla reddedilir.
 - [ ] İfade, list/record ve davranış satırlarını mevcut input’ta düzenleyebilirsin; hiçbir property kaybolmaz.
 - [ ] `property-row` template çalışma alanını aç; `boolean` ve açık `options` örneklerinde seçicinin tasarımını gör.
@@ -150,3 +150,12 @@ Bu adımlar önceki kabulün devamı sayılmaz; tasarımcı yeniden deneyerek i�
 - [ ] Grup içindeki dropdown, serbest input ve keyed satırları düzenle; mevcut komutlar çalışır.
 - [ ] Templates → `property-group` içinde `closed` ve `open` örneklerini, Layers’taki başlık ve satır Thing’lerini gör.
 - [ ] Aynı adımları macOS shell’de dene.
+
+
+## Tasarım ekranı ölçüsü — ayrı kabul
+
+- [ ] Playground tasarımını kendisinde aç: `empty` ve `in-use` örnekleri 1440×900 px'dir.
+- [ ] Pencereyi küçültüp büyüt; örnek ölçüleri değişmez. Pan ve zoom da tasarım ölçüsünü değiştirmez.
+- [ ] Sabit ölçülü bir Screen'in width/height değerlerini değiştir; children'ın responsive viewport okumaları yeni kök ölçüsünü kullanır.
+- [ ] Screen root'ta `fill` seçeneği yoktur; elle yazılırsa checker reddeder. Child'da `fill` parent'ını doldurmaya devam eder.
+- [ ] Aynı ölçü ve seçim kontrollerini macOS shell'de dene.

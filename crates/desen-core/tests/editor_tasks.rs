@@ -247,10 +247,10 @@ fn the_tasks_screen_structure_is_built_by_choosing() {
         session.largest
     );
     // The value builder's lines: the declarations and the response handler
-    // on the root, the expressions, the two click handlers and
-    // `structure.each`.
-    assert_eq!(left_out, 21, "lines left for the value builder");
-    assert_eq!(built.len(), 51);
+    // on the root, the expressions (including the two explicit viewport
+    // size reads), the two click handlers and `structure.each`.
+    assert_eq!(left_out, 23, "lines left for the value builder");
+    assert_eq!(built.len(), 50);
 }
 
 /// The things of a tree in document order, each with its path of names.

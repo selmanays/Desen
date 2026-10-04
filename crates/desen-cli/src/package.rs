@@ -271,7 +271,7 @@ mod tests {
         let options = Options { package: Some(dir.clone()), format: Format::Text };
         let (out, exit) = check(&options, &dir);
         assert_eq!(exit, Exit::Failed);
-        assert_eq!(out, "pages/home.dsn:4:24: E D2406 Expected `(length | fill | fit)?`, found `text`.\n");
+        assert_eq!(out, "pages/home.dsn:4:24: E D2406 Expected `(length | fit)?`, found `text`.\n");
         fs::write(
             dir.join("pages/home.dsn"),
             "page home\n\nthing home\n  structure.screen: true\n  geometry.size.width: 12\n",
@@ -315,7 +315,7 @@ mod tests {
         fs::write(dir.join("pages/home.dsn"), home.replace("12", "\"wide\"")).unwrap();
         let (out, exit) = check(&options, &dir);
         assert_eq!(exit, Exit::Failed);
-        let wide = "pages/home.dsn:4:24: E D2406 Expected `(length | fill | fit)?`, found `text`.\n";
+        let wide = "pages/home.dsn:4:24: E D2406 Expected `(length | fit)?`, found `text`.\n";
         assert_eq!(out, format!("{press}{wide}{upper}{navigate}"));
         let json = Options { format: Format::Json, ..options.clone() };
         let (out, _) = check(&json, &dir);

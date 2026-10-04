@@ -14,13 +14,13 @@ use super::BindSource;
 use super::evaluate;
 use super::scope::{Cx, EVALUATION_STEPS, Scope};
 use super::world::{Budget, CopyId, G, LayerKind, LeafInfo, NodeKind, Site, SlotId, WatcherId};
-use crate::compile::{DefaultKey, Layer, PropLine, Source, VariableValue, spread_reaches};
+use crate::compile::{DefaultKey, FileKind, Layer, PropLine, Source, VariableValue, spread_reaches};
 use crate::eval::{EvalError, EvalResult, Locals};
 use crate::leaf;
 use crate::reactive::{Compute, NodeId, ReadError};
 use crate::schema::{self, Class, Leaf};
 use crate::types::lower::{NameContext, lower_text};
-use crate::types::zero_value;
+use crate::types::{Type, zero_value};
 use crate::value::{Record, ThingRef, Value};
 
 impl Compute<Value, EvalError> for Cx<'_> {
@@ -147,6 +147,16 @@ pub(crate) fn leaf_info(cx: &mut Cx<'_>, leaf: Leaf) -> Rc<LeafInfo> {
     info
 }
 
+fn screen_leaf_type(cx: &Cx<'_>, thing: ThingRef, leaf: Leaf) -> Option<Type> {
+    let def = cx.w.program.def(cx.w.thing(thing)?.def)?;
+    let file = cx.w.program.files.get(def.file.0 as usize)?;
+    if file.kind == FileKind::Screen && file.root == def.id {
+        crate::check::screen_size_type(leaf.path())
+    } else {
+        None
+    }
+}
+
 /// A spread map normalized to one value per leaf (03 §9): group and alias
 /// keys expand to their leaves, a smaller coverage wins, equal coverages go
 /// to the later key (R7016), and entries that do not apply are skipped
@@ -192,7 +202,8 @@ fn spread(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, layer: LayerKind) -> Eval
         let coverage = targets.len() as u32;
         for leaf in targets {
             let info = leaf_info(cx, leaf);
-            let converted = match &info.ty {
+            let screen_type = screen_leaf_type(cx, thing, leaf);
+            let converted = match screen_type.as_ref().or(info.ty.as_ref()) {
                 Some(ty) => evaluate::convert(value.clone(), ty, &program.types),
                 None => Ok(value.clone()),
             };
@@ -336,7 +347,7 @@ pub(crate) fn assigned(
         };
         let value = match found {
             Ok(Value::None) => continue,
-            Ok(value) => finish(cx, &info, value),
+            Ok(value) => finish(cx, thing, leaf, &info, value),
             Err(error) => Err(error),
         };
         return Some(value.unwrap_or_else(|error| {
@@ -406,8 +417,9 @@ pub(crate) fn winning_line(
 }
 
 /// A source's value converted to the leaf's type and put in its range.
-fn finish(cx: &Cx<'_>, info: &LeafInfo, value: Value) -> EvalResult<Value> {
-    let converted = match &info.ty {
+fn finish(cx: &Cx<'_>, thing: ThingRef, leaf: Leaf, info: &LeafInfo, value: Value) -> EvalResult<Value> {
+    let screen_type = screen_leaf_type(cx, thing, leaf);
+    let converted = match screen_type.as_ref().or(info.ty.as_ref()) {
         Some(ty) => evaluate::convert(value, ty, &cx.w.program.types),
         None => Ok(value),
     };
@@ -654,7 +666,8 @@ fn compute_effective(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, leaf: Leaf) ->
                         } else {
                             "responsive.preference.locale"
                         };
-                        global(cx, g, path)?
+                        Scope { cx, g, site: Site::Thing(thing, LayerKind::Own), event: None }
+                            .global_readout(path, Some(thing))?
                     }
                 }
             }

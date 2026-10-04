@@ -114,6 +114,16 @@ fn record_keys(value: &Value) -> Vec<Rc<str>> {
 }
 
 impl Checker<'_> {
+    fn property_type(&self, entry: &SchemaEntry, site: Option<Site>) -> Option<Type> {
+        let screen_root = site
+            .and_then(|site| self.model?.tree(site.tree).map(|tree| (site, tree)))
+            .is_some_and(|(site, tree)| tree.kind == FileKind::Screen && site.thing == tree.root());
+        if screen_root && let Some(ty) = super::screen_size_type(entry.path) {
+            return Some(ty);
+        }
+        plain_type(entry)
+    }
+
     /// Checks one property line; returns its form when the key is valid.
     pub fn property(&mut self, key: &str, member: &Member, site: Option<Site>) -> Option<KeyForm> {
         let form = match classify(key) {
@@ -426,7 +436,7 @@ impl Checker<'_> {
             self.static_leaf(entry, member, site);
             return;
         }
-        let Some(ty) = plain_type(entry) else { return };
+        let Some(ty) = self.property_type(entry, site) else { return };
         if is_record_literal(value) && self.record_fields(&ty).is_none() && self.map_or_any(&ty) {
             // map-typed leaves take records: `identity.metadata`, spread.
         } else if is_record_literal(value) && self.record_fields(&ty).is_none() {
@@ -634,7 +644,7 @@ impl Checker<'_> {
                 self.report("D2106", format!("`{key}` cannot be a key of `structure.spread`."), At::Value(v));
                 continue;
             }
-            let Some(ty) = plain_type(entry) else { continue };
+            let Some(ty) = self.property_type(entry, cx.site) else { continue };
             let before = self.out.len();
             self.expr(v, Some(&Type::optional(ty)), cx);
             // A value that does not fit its key is D2106 in a spread map.

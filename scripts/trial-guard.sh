@@ -1,10 +1,12 @@
 #!/bin/sh
-# The MVP 2 trial guard (docs/mvp-2.md), run at merge time next to
+# The backend-only trial guard (docs/playground-v2.md), run at merge time next to
 # scripts/check.sh. It judges a candidate branch: it compares the branch's
 # tip (HEAD below) with its merge base with the target, and fails when the
 # playground changed. Run it from the target's checkout, never from the
 # candidate's: the copy of this script that runs is the judge, and a
 # candidate could weaken its own copy.
+# This guard pins the editor for backend-only trials. Stages that develop
+# Playground itself use scripts/check.sh; this comparison is not their gate.
 #
 #   scripts/trial-guard.sh BRANCH           judge BRANCH against main
 #   scripts/trial-guard.sh BRANCH TARGET    ... against TARGET
@@ -97,7 +99,7 @@ for f in scripts/trial-guard.sh scripts/check.sh; do
   fi
 done
 
-# The guard runs these files from HEAD. A branch made before MVP 2 stage S0
+# The guard runs these files from HEAD. A branch made before Playground version 2 stage S0
 # has none of them yet; one that deletes them fails the guard.
 for path in $DRIVER $GUARD_TESTS; do
   if git cat-file -e "$head:$path" 2>/dev/null; then
@@ -108,7 +110,7 @@ for path in $DRIVER $GUARD_TESTS; do
     echo "trial-guard: 1 check(s) failed"
     exit 1
   fi
-  echo "trial-guard: HEAD has no $path, which the guard runs: the branch predates the trial guard (docs/mvp-2.md, stage S0); merge main first" >&2
+  echo "trial-guard: HEAD has no $path, which the guard runs: the branch predates the trial guard (docs/playground-v2.md, stage S0); merge main first" >&2
   exit 2
 done
 
@@ -175,9 +177,9 @@ for path in $PROTECTED_TESTS; do
 done
 
 # The web shell's page code may change only by general, backward-compatible
-# additions (docs/mvp-2.md), which takes a reader: a diff is shown, not
-# failed. What must not change, the storage key and encoding the stored
-# design is found by, is pinned by crates/desen-shell-web/web/tests/storage.test.mjs, run here.
+# additions (docs/playground-v2.md), which takes a reader: a diff is shown, not
+# failed. The storage key and encoding used by state.persistence values
+# are pinned by crates/desen-shell-web/web/tests/storage.test.mjs, run here.
 web_changed=$(git diff --name-status "$base" "$head" -- crates/desen-shell-web/web)
 if [ -n "$web_changed" ]; then
   echo "review: crates/desen-shell-web/web/ differs from the merge base; only general, backward-compatible additions belong there:"
@@ -186,7 +188,7 @@ if [ -n "$web_changed" ]; then
 fi
 if ! node "$work/head/crates/desen-shell-web/web/tests/storage.test.mjs" >"$work/storage.log" 2>&1; then
   sed 's/^/  /' "$work/storage.log" | head -n 20
-  fail "crates/desen-shell-web/web/tests/storage.test.mjs failed: the web shell no longer stores or reads values as the stored design needs"
+  fail "crates/desen-shell-web/web/tests/storage.test.mjs failed: the web shell no longer stores or reads values as the state.persistence protocol needs"
 fi
 
 # 2. No trial package takes the playground's id. The id may be followed by

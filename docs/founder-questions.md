@@ -4,11 +4,25 @@ Kurucunun sorgulamasıyla ortaya çıkan önemli konular. Her soru neyi açığa
 
 Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **uygulanıyor**, **kapandı**.
 
+## 2026-10-04 — Tasarım ekranı kendi ölçüsünü taşımalı
+
+**Karar.** Kurucu, sonsuz tuvaldeki ekranın cihaz veya görünür canvas boyutunu kullanmasını hata olarak tanımladı. Boyut Screen Thing'ine atanır; Screen root'ta `fill` engine tarafından reddedilir ve seçenek olarak sunulmaz. Playground tasarım örnekleri için 1440×900 px seçildi. Child Thing'lerin parent'larını doldurması korunur.
+
+**Belge düzeltmeleri.** Playground ana ürünün gelişen sürümüdür; mevcut dropdown anlatılır. Henüz editörde kaydetme yoktur, kaynak arşiv önbelleği tasarım kaydı değildir. Bütün UI/ajan kontrolleri 8000'de yürür. Tam tasarımı aynı editör içinde adım adım kurma hedefi sürer; bütün olası devamları hesaplama talebi kurucuya ait değildir.
+
+**Doğrulama.** Pencere/camera değişimi ve root'un kendi ölçüsünü değiştirme regresyonları geçti; Screen checker, seçenek ve runtime kontrolleri aynı kuralı izliyor. Tam kapı ve üç arayüzden yeniden kurma testi geçti. Canlı web menüsünde `fill` sunulmuyor. Yeni insan adımları kabul bekler; ayrı R7205 kaydı açık kalır.
+
+## 2026-10-04 — Aynı ürünün gelişimi ve kendini kurma kanıtı
+
+**İstek.** Playground ana ürünün gelişen tasarımıdır. Bugünkü sınırlı imkânlar ve zor property girişi hata sayılmadan, vizyonla çatışan ve ajanları yanlış yönlendiren noktalar incelensin; güncel editörün kendi arayüzünden kurulabildiği doğrulansın.
+
+**Bulgu.** Güncel tasarımdan üretilen tam UI yeniden kurma testi tekrar geçti (233,65 s); dropdown, renk örneği ve accordion da kuruluyor. Davranışlar bugün ham Desen ifadeleriyle giriliyor; bu test yardımsız insan kullanımının kabulü değildir. İnceleme sırasında Screen çizimi gerçek canvas kutusunu viewport sayıyordu; pencere değişince örnek de boyut değiştiriyordu. Bu yanlış kural sonraki “Tasarım ekranı kendi ölçüsünü taşımalı” kararıyla düzeltildi. Sürüm 1'deki “gerçek bir ürün tasarlamak değil” cümlesi, eski dropdown kapsamı ve sürüm 2'de kayıt/port talimatları güncel ürün tanımıyla birlikte okununca yanıltıcı. İnceleme tek başına uygulamayı değiştirmedi; sonraki açık kurucu talimatıyla ekran bağımlılığı ve bu eski belge cümleleri düzeltildi.
+
 ## 2026-10-04 — Property-row tuvalinde zoom ve R7205
 
 **İstek.** Web’de `property-row` template’i açıkken zoom sırasında çıkan yerleşim uyarısının kaynağı düzeltilsin. macOS aynı engine uyarılarını log’da bildirir.
 
-**Bulgu.** Kendi yerel kutusu gereksiz viewport dönüşümünden geçirilince zoom 0,1 altında 320 px, 319,99999999999994 px okunuyordu. Bu ölçüyü yeniden kullanan sıradan bir `.dsn` tasarımı her karede R7205 üretiyordu. Engine kendi yerel bounds/content ölçüsünü tam döndürecek şekilde düzeltildi; eksik Thing ve tekil dönüşüm kontrolleri korundu. Uyarı ve üç pass sınırı değiştirilmedi. Canlı `property-row` olayının aynı nedenden kaynaklandığı henüz kesinleşmedi; sınırlı tekrarlar bu olayı üretmedi.
+**Bulgu.** Kendi yerel kutusu gereksiz viewport dönüşümünden geçirilince zoom 0,1 altında 320 px, 319,99999999999994 px okunuyordu. Bu ölçüyü yeniden kullanan sıradan bir `.dsn` tasarımı her karede R7205 üretiyordu. Engine kendi yerel bounds/content ölçüsünü tam döndürecek şekilde düzeltildi; eksik Thing ve tekil dönüşüm kontrolleri korundu. Uyarı ve üç pass sınırı değiştirilmedi. Canlı `property-row` olayının aynı nedenden kaynaklandığı henüz kesinleşmedi. Daha sonraki web kontrolünde Playground Screen seçiliyken Properties paneli kaydırıldığında dört R7205 uyarısı yeniden görüldü; mesaj sayısı durdu. Kaynağı henüz doğrulanmadı; bu uyarı kapandı sayılmadı.
 
 ## 2026-10-04 — Properties ana parentleri accordion olsun
 
@@ -53,6 +67,8 @@ Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **u
 - Doğru kural 08'de gömülü paketler için zaten vardı: bir tasarım, onu gösteren kutuyu kendi ekranı sayar.
 
 **Durum.** Kapandı. `fill` bir kök canvas'ın iç kutusunu sıradan scroller kuralıyla dolduruyor; çizilen ekran bu ölçüyü genel `geometry.space.content` okumasıyla alıyor; kutunun güvenli alanı yok. macOS penceresi açıldığı ekranın kullanılabilir alanıyla açılıyor. 1280×800 sadece ekranı olmayan koşularda (testler) kaldı.
+
+**Güncel kural.** Yukarıdaki canvas ölçüsüne bağlama yaklaşımı 4 Ekim kararıyla geçersizdir; tasarım ekranı kendi boyutunu taşır ([08](language/08-document-editor.md) §9.3).
 
 ## 2026-09-28 — Desen arayüzü Desen editöründe kurulabiliyor mu?
 

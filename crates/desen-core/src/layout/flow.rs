@@ -226,17 +226,7 @@ impl Solver<'_> {
     /// scroller's scrolled axes are unbounded (S3).
     fn flow_extent(&mut self, id: NodeId, size: [Option<f64>; 2]) -> Size {
         let fb = match self.style(id).scroll {
-            Some(scroll) => {
-                let scrolled = [scroll.axis.scrolls(Axis::X), scroll.axis.scrolls(Axis::Y)];
-                let open = |a: usize| if scrolled[a] { None } else { size[a] };
-                FlowBox {
-                    size: [open(0), open(1)],
-                    avail: [open(0), open(1)],
-                    reference: size,
-                    scrolled,
-                    origin: Default::default(),
-                }
-            }
+            Some(scroll) => FlowBox::scroller(size, scroll),
             None => FlowBox::plain(size),
         };
         self.run_flow(id, &fb, false)
@@ -329,7 +319,8 @@ impl Solver<'_> {
                     Some(v) => AxisIn::Exact(self.clamp(child, main, v, fb.reference)),
                     None => AxisIn::Fit(None),
                 },
-                // S3: on a scrolled axis `fill` is the scroller's content box.
+                // S3: on a scrolled axis `fill` uses its reference box;
+                // unbounded pan has no reference on that axis.
                 SizeValue::Fill if fb.scrolled[mi] => match fb.reference[mi] {
                     Some(t) => AxisIn::Exact(self.clamp(child, main, t, fb.reference)),
                     None => AxisIn::Fit(None),

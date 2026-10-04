@@ -174,8 +174,41 @@ fn line_values() {
         "  state.local: { $t = \"\" }\n  input.value: $t\n  input.type: line\n  accessibility.label: \"Name\"\n",
     );
     clean_home(
-        "  geometry.size: fill\n  layout.distribution.padding.horizontal: 8\n  appearance.border.radius: 4\n  content.text.font: mono\n  interaction.cursor: pointer\n",
+        "  geometry.size: fit\n  layout.distribution.padding.horizontal: 8\n  appearance.border.radius: 4\n  content.text.font: mono\n  interaction.cursor: pointer\n",
     );
+}
+
+#[test]
+fn screen_root_sizes_reject_fill_through_their_contextual_type() {
+    for key in ["geometry.size", "geometry.size.width", "geometry.size.height"] {
+        for source in ["fill", "true ? 200 : fill"] {
+            expect_home("D2406", &format!("  {key}: {source}\n"));
+        }
+        expect_home(
+            "D2406",
+            &format!("  structure.parameters: {{ $size: length | fill | fit = 200 }}\n  {key}: $size\n"),
+        );
+        expect_home(
+            "D2406",
+            &format!("  state.local: {{ $size: (length | fill | fit)? = 200 }}\n  {key}: $size\n"),
+        );
+        expect_home("D2106", &format!("  structure.spread: {{ {key}: fill }}\n"));
+        clean_home(&format!("  {key}: self.responsive.viewport.width\n"));
+        clean_home(&format!("  {key}: 50%\n"));
+        clean_home(&format!(
+            "  structure.parameters: {{ $size: length | fill | fit = fill }}\n  {key}: 200\n\n  thing child\n    {key}: $size\n"
+        ));
+        clean_home(&format!(
+            "  structure.parameters: {{ $size: length | fit = 200 }}\n  {key}: $size\n\n  thing child\n    {key}: fill\n"
+        ));
+    }
+    clean(&[
+        ("screens/home.dsn", "thing home\n\n  thing child\n    structure.instance: panel\n"),
+        (
+            "templates/panel.dsn",
+            "thing panel\n  structure.template: true\n  structure.parameters: { $size: length | fill | fit = fill }\n  geometry.size: $size\n",
+        ),
+    ]);
 }
 
 /// The ranges of engine record fields (schema/00 §13.2 item 4).
