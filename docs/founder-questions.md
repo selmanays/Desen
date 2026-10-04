@@ -4,6 +4,12 @@ Kurucunun sorgulamasıyla ortaya çıkan önemli konular. Her soru neyi açığa
 
 Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **uygulanıyor**, **kapandı**.
 
+## 2026-10-04 — Property-row tuvalinde zoom ve R7205
+
+**İstek.** Web’de `property-row` template’i açıkken zoom sırasında çıkan yerleşim uyarısının kaynağı düzeltilsin. macOS aynı engine uyarılarını log’da bildirir.
+
+**Bulgu.** Kendi yerel kutusu gereksiz viewport dönüşümünden geçirilince zoom 0,1 altında 320 px, 319,99999999999994 px okunuyordu. Bu ölçüyü yeniden kullanan sıradan bir `.dsn` tasarımı her karede R7205 üretiyordu. Engine kendi yerel bounds/content ölçüsünü tam döndürecek şekilde düzeltildi; eksik Thing ve tekil dönüşüm kontrolleri korundu. Uyarı ve üç pass sınırı değiştirilmedi. Canlı `property-row` olayının aynı nedenden kaynaklandığı henüz kesinleşmedi; sınırlı tekrarlar bu olayı üretmedi.
+
 ## 2026-10-04 — Properties ana parentleri accordion olsun
 
 **İstek.** Ana parentler kapalı gelsin; içindeki parametrelerden en az biri atanmışsa o parent açık gelsin. Tasarım ve davranış Desen template’iyle, backend geliştirmeden kurulsun.

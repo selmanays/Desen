@@ -76,6 +76,43 @@ fn environment() -> EnvironmentValues {
     env
 }
 
+/// A local box is unchanged by its ancestor's zoom. Reading that box back
+/// into a size must settle, rather than shrinking by a rounding error on
+/// every layout pass.
+#[test]
+fn local_size_feedback_settles_under_fractional_zoom() {
+    use desen_core::base::archive::{Archive, Entry};
+    let files = [
+        (
+            "package.dsn",
+            "desen 1\n\npackage desen/space-test\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: view\n",
+        ),
+        (
+            "pages/home.dsn",
+            "page home\n\nthing view\n  structure.screen: true\n  geometry.size: fill\n  scroll.scrollable: true\n  scroll.axis: both\n  scroll.zoom.value: 0.1\n  scroll.zoom.min: 0.1\n  scroll.zoom.max: 8\n\n  thing box\n    geometry.size.width: self.geometry.space.bounds(local).width == 0 ? 320 : self.geometry.space.bounds(local).width\n    geometry.size.height: 58\n",
+        ),
+    ];
+    let archive = Archive::from_entries(
+        files
+            .into_iter()
+            .map(|(path, text)| Entry { path: path.into(), bytes: text.as_bytes().to_vec() })
+            .collect(),
+    )
+    .unwrap()
+    .to_bytes();
+    let mut p = Direct::launch_in(archive, Vec::new(), environment());
+    let settled = (0..5).any(|_| {
+        let out = p.tick();
+        out.frame.is_none() && !out.schedule.vsync && out.schedule.due.is_none()
+    });
+    assert!(settled, "local size feedback must settle");
+    assert!(!p.reported.iter().any(|code| code == "R7205"), "{:?}", p.reported);
+    let things: Vec<_> = p.engine.pipeline().things().collect();
+    assert_eq!(things.len(), 2);
+    let bounds = p.engine.bounds(things[1]).unwrap();
+    assert_eq!(bounds.width, 32.0);
+}
+
 /// A playground driven through the web shell, with its clock.
 struct Session {
     shell: Shell,
