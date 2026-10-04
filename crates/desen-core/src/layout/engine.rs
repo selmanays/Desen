@@ -200,11 +200,12 @@ impl FlowBox {
 /// context the node itself reads (its content's available width, and the
 /// reference of a `%` min or max). Children never see the context, so
 /// dropping the rest keeps the number of distinct keys per node small.
+/// Whole-content measurement cannot reuse a size containing estimates.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub(super) struct CacheKey([u64; 6]);
 
 impl CacheKey {
-    pub fn new(w: AxisIn, h: AxisIn, ctx: &ChildCtx, style: &Style) -> Self {
+    pub fn new(w: AxisIn, h: AxisIn, ctx: &ChildCtx, style: &Style, whole: bool) -> Self {
         fn axis(v: AxisIn) -> (u64, u64) {
             match v {
                 AxisIn::Exact(x) => (0, x.to_bits()),
@@ -227,7 +228,7 @@ impl CacheKey {
         let (at, av) = opt(ctx.avail[0], reads_avail);
         let (xt, xv) = opt(ctx.reference[0], percent(style.min_width) || percent(style.max_width));
         let (yt, yv) = opt(ctx.reference[1], percent(style.min_height) || percent(style.max_height));
-        CacheKey([wt | ht << 2 | at << 4 | xt << 5 | yt << 6, wv, hv, av, xv, yv])
+        CacheKey([wt | ht << 2 | at << 4 | xt << 5 | yt << 6 | (whole as u64) << 7, wv, hv, av, xv, yv])
     }
 }
 
@@ -242,6 +243,8 @@ pub(super) struct Info {
     pub out_len: u32,
     /// The virtualizing scroller whose virtualization domain holds this node.
     pub virt: Option<NodeId>,
+    /// An unbounded fit scroller needs its whole content to size its viewport (S3).
+    pub measure_whole: bool,
     /// A virtual item measured for real in this layout (no size override).
     pub live: bool,
     pub counted: bool,
@@ -763,6 +766,11 @@ impl<'a> Solver<'a> {
         self.virtualize && self.info(id).virt.is_some() && self.style(id).each_group.is_some()
     }
 
+    pub fn measures_whole(&self, id: NodeId) -> bool {
+        let info = self.info(id);
+        info.measure_whole || info.virt.is_some_and(|scroller| self.info(scroller).measure_whole)
+    }
+
     /// Whether a flow measures `id` whole as soon as it starts (L5 step 1),
     /// whatever it reads of it: measuring a node that holds a virtual item
     /// can set a group's estimate (S7 step 2), which must not depend on what
@@ -780,6 +788,12 @@ impl<'a> Solver<'a> {
     /// same `each` (S7 step 2). `None` makes the item measure for real.
     pub fn virtual_override(&mut self, id: NodeId) -> Option<Size> {
         if !self.is_virtual_item(id) || self.info(id).live {
+            return None;
+        }
+        if self.measures_whole(id) {
+            if let Some(info) = self.info_mut(id) {
+                info.live = true;
+            }
             return None;
         }
         if let Some(measured) = self.nodes.get(id as usize).and_then(|n| n.measured) {

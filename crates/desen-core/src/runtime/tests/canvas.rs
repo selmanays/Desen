@@ -237,7 +237,7 @@ fn the_playground_screen_expands() {
     assert_eq!(field(&names[0], "source"), text("templates/page-item.dsn#page-item/name"));
     assert_eq!(property(&names[0], "accessibility.state.current"), Some(Value::Boolean(true)));
     let templates = copies(&root, &format!("{EMPTY}/sidebar/templates-panel/template["));
-    assert_eq!(templates.len(), 8);
+    assert_eq!(templates.len(), 9);
     for template in templates {
         let name = node(&root, &format!("{}/.name", id(&template)));
         assert_eq!(property(&name, "accessibility.state.current"), Some(Value::Boolean(false)));
@@ -311,6 +311,7 @@ fn every_playground_page_draws_each_of_its_examples() {
         ("page-item", &["page", "current", "deleting"][..]),
         ("playground", &["empty", "in-use"][..]),
         ("properties-panel", &["selected"][..]),
+        ("property-group", &["closed", "open"][..]),
         (
             "property-row",
             &[
@@ -417,23 +418,39 @@ fn the_properties_panel_example_shows_a_selected_things_rows() {
     assert_eq!(property(&root, "geometry.size.width"), Some(Value::Number(320.0)));
     let name = node(&root, &format!("{panel}/name/.field"));
     assert_eq!(property(&name, "input.value"), Some(text("featured")));
-    let rows = copies(&root, &format!("{panel}/row["));
+    let groups = copies(&root, &format!("{panel}/group["));
+    assert_eq!(
+        groups.iter().map(id).collect::<Vec<_>>(),
+        [
+            format!("{panel}/group[\"arguments\"]"),
+            format!("{panel}/group[\"geometry\"]"),
+            format!("{panel}/group[\"appearance\"]"),
+            format!("{panel}/group[\"events\"]"),
+            format!("{panel}/group[\"structure\"]"),
+        ]
+    );
+    let mut rows = Vec::new();
+    for group in &groups {
+        let expanded = id(group).ends_with("[\"arguments\"]") || id(group).ends_with("[\"structure\"]");
+        assert_eq!(
+            property(&node(&root, &format!("{}/.header", id(group))), "accessibility.state.expanded"),
+            Some(Value::Boolean(expanded))
+        );
+        rows.extend(
+            copies(&root, &format!("{}/.row[", id(group)))
+                .into_iter()
+                .filter(|r| property(r, "existence.visible") == Some(Value::Boolean(true))),
+        );
+    }
     let labels: Vec<Option<Value>> = rows
         .iter()
         .map(|r| property(&node(&root, &format!("{}/.name", id(r))), "content.text.value"))
         .collect();
-    let expected = [
-        "title",
-        "geometry.size.width",
-        "appearance.fill.color",
-        "events.on.<custom-event>",
-        "structure.template",
-        "structure.instance",
-    ];
+    let expected = ["title", "structure.template", "structure.instance"];
     assert_eq!(labels, expected.map(|l| Some(text(l))));
     let shown: Vec<Option<Value>> =
         rows.iter().map(|r| property(&node(&root, &format!("{}/.field", id(r))), "input.value")).collect();
-    let values = ["\"Featured\"", "", "", "", "true", "card"];
+    let values = ["\"Featured\"", "true", "card"];
     assert_eq!(shown, values.map(|v| Some(text(v))));
     let red = Value::Color(crate::value::Color { r: 0xF2, g: 0x48, b: 0x22, a: 255 });
     for row in &rows {
@@ -809,7 +826,10 @@ fn scope_states_give_locals_their_values() {
     let panel = node(&root, &format!("{EMPTY}/properties-panel"));
     assert_eq!(field(&panel, "mounted"), Value::Boolean(true));
     // One row per assignable entry of the engine's `data.schema`.
-    assert!(copies(&root, &format!("{EMPTY}/properties-panel/.row[")).len() > 100);
+    let groups = copies(&root, &format!("{EMPTY}/properties-panel/.group["));
+    assert!(groups.len() > 10);
+    let rows: Vec<_> = groups.iter().flat_map(|g| copies(&root, &format!("{}/.row[", id(g)))).collect();
+    assert!(rows.len() > 100);
     // A value that does not fit the local's type is reported and the
     // default is used.
     let mut wrong = opened();

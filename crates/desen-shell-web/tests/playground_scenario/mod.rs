@@ -19,8 +19,8 @@ use desen_core::base::sha256::{Sha256, to_hex};
 use desen_core::engine::{Engine, Reply};
 use desen_frame::{
     EnvironmentValues, Input, InputKind, KeyInput, KeyPhase, Launch, Load, Message, MessageBody, Modifiers,
-    Point, PointerButton, PointerInput, PointerPhase, PointerType, Request, RuntimeDiagnostic, TickOutput,
-    Viewport, WheelInput, WheelSource, WheelUnit,
+    Point, PointerButton, PointerInput, PointerPhase, PointerType, Request, RuntimeDiagnostic, SemanticsNode,
+    TickOutput, Viewport, WheelInput, WheelSource, WheelUnit,
 };
 use desen_render_cpu::Renderer;
 
@@ -118,6 +118,7 @@ pub struct Session {
     /// The step of the script the next ticks belong to, for the digest.
     step: String,
     ticks: usize,
+    nodes: BTreeMap<String, SemanticsNode>,
 }
 
 impl Session {
@@ -147,6 +148,7 @@ impl Session {
             digest: digest.then(Vec::new),
             step: "load".into(),
             ticks: 0,
+            nodes: BTreeMap::new(),
         };
         let load = Load { archive, hash: None, bindings: None };
         let reply = session.engine.send(Message { t: session.t, body: MessageBody::Load(load) });
@@ -189,6 +191,18 @@ impl Session {
         let errors: Vec<_> =
             out.diagnostics.iter().filter(|d| d.severity == desen_frame::Severity::Error).collect();
         assert!(errors.is_empty(), "runtime errors at {}: {errors:#?}", self.step);
+        if let Some(diff) = &out.semantics {
+            for node in diff.add.iter().chain(&diff.update) {
+                self.nodes.insert(node.id.clone(), node.clone());
+            }
+            let mut gone = diff.remove.clone();
+            while let Some(id) = gone.pop() {
+                self.nodes.remove(&id);
+                gone.extend(
+                    self.nodes.values().filter(|n| n.parent.as_deref() == Some(&id)).map(|n| n.id.clone()),
+                );
+            }
+        }
         let pixels = match &out.frame {
             Some(frame) => {
                 self.renderer.render(frame, &mut self.pixels).unwrap();
@@ -324,19 +338,23 @@ impl Session {
 
     /// The Properties rows' paths, in the panel's order.
     pub fn row_paths(&self) -> Vec<String> {
-        self.find_all(|i| i.contains("/properties-panel/.row[\"") && i.ends_with("\"]"))
-            .into_iter()
-            .filter_map(|t| {
-                let identity = self.engine.identity(t)?;
-                let start = identity.rfind(".row[\"")? + 6;
-                Some(identity[start..identity.len() - 2].to_string())
-            })
-            .collect()
+        self.find_all(|i| {
+            i.contains("/properties-panel/.group[") && i.contains("/.row[\"") && i.ends_with("\"]")
+        })
+        .into_iter()
+        .filter_map(|t| {
+            let identity = self.engine.identity(t)?;
+            let start = identity.rfind(".row[\"")? + 6;
+            Some(identity[start..identity.len() - 2].to_string())
+        })
+        .collect()
     }
 
     /// The field of the Properties row of `path`, scrolled into the window.
     pub fn row_field(&mut self, path: &str) -> u64 {
-        let suffix = format!("/properties-panel/.row[\"{path}\"]/.field");
+        let group = path.split_once('.').map_or("arguments", |(group, _)| group);
+        self.open_group(group);
+        let suffix = format!("/properties-panel/.group{}/.row{}/.field", key(group), key(path));
         let field_of = |s: &Session| s.find(|i| i.ends_with(&suffix));
         let mut field = field_of(self).unwrap_or_else(|| panic!("the {path} row"));
         for _ in 0..60 {
@@ -349,6 +367,50 @@ impl Session {
             field = field_of(self).expect("the row stays mounted");
         }
         field
+    }
+
+    /// Opens an accordion through its real accessible header.
+    pub fn open_group(&mut self, group: &str) {
+        let identity = format!("{ROOT}/properties-panel/.group{}/.header", key(group));
+        let header = self.engine.find(&identity).unwrap_or_else(|| panic!("the {group} accordion"));
+        for i in 0..60 {
+            let b = self.engine.bounds(header).expect("the header is laid out");
+            if b.y >= 0.0 && b.y + b.height <= f64::from(H) {
+                let expanded = self
+                    .nodes
+                    .get(&identity)
+                    .expect("the header's semantics")
+                    .states
+                    .iter()
+                    .find(|(name, _)| name == "expanded")
+                    .map(|(_, value)| value.as_str());
+                if expanded != Some("true") {
+                    let (x, y) = self.center(header);
+                    self.click(x, y);
+                    self.tick();
+                }
+                return;
+            }
+            if i == 0 {
+                self.t += desen_core::interaction::constants::WHEEL_SEQUENCE_GAP_MS + 1.0;
+            }
+            self.wheel(W as f32 - 100.0, H as f32 / 2.0, (b.y - 300.0).clamp(-600.0, 600.0) as f32);
+            self.tick();
+        }
+        panic!("the {group} accordion header is not in view");
+    }
+
+    pub fn open_all_groups(&mut self) {
+        let prefix = format!("{ROOT}/properties-panel/.group[\"");
+        let groups: Vec<_> = self
+            .find_all(|i| i.starts_with(&prefix) && i.ends_with("\"]/.header"))
+            .into_iter()
+            .filter_map(|t| self.engine.identity(t))
+            .map(|id| id[prefix.len()..id.len() - "\"]/.header".len()].to_string())
+            .collect();
+        for group in groups {
+            self.open_group(&group);
+        }
     }
 
     /// The rows of the Layers panel, in tree order.

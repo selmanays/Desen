@@ -523,14 +523,14 @@ impl Direct {
     /// The value the field of the `path` row shows, as the semantics tree
     /// reads it.
     fn field_value(&self, path: &str) -> Option<String> {
-        self.tree().node(&format!("{ROOT}/properties-panel/.row[\"{path}\"]/.field")).value.clone()
+        self.row_value(path)
     }
 
     /// The text under the `path` row, when it shows one: why its value was
     /// not written.
     fn row_error(&self, path: &str) -> Option<String> {
-        let error = format!("{ROOT}/properties-panel/.row[\"{path}\"]/.error");
-        self.engine.find(&error).map(|_| self.tree().node(&error).name.clone())
+        let error = format!("{}/.error", properties_row(path));
+        self.tree().nodes.get(&error).map(|n| n.name.clone())
     }
 
     fn key_with(&mut self, name: &str, modifiers: Modifiers) {
@@ -558,7 +558,33 @@ impl Direct {
     /// The field of the Properties row whose path is `path`, scrolled into
     /// the window.
     fn row_field(&mut self, path: &str) -> u64 {
-        self.field(&format!("{ROOT}/properties-panel/.row[\"{path}\"]/.field"))
+        self.open_group(property_group(path));
+        self.field(&format!("{}/.field", properties_row(path)))
+    }
+
+    /// Opens a Properties accordion through its real header, without
+    /// changing the document or the group's state directly.
+    fn open_group(&mut self, name: &str) {
+        let header = self.group_header(name);
+        if state(self.tree().node(&self.engine.identity(header).unwrap()), "expanded") != Some("true") {
+            self.press(header);
+        }
+    }
+
+    fn group_header(&mut self, name: &str) -> u64 {
+        let identity = format!("{ROOT}/properties-panel/.group{}/.header", key(name));
+        let header = self.engine.find(&identity).unwrap_or_else(|| panic!("the {name} accordion"));
+        for i in 0..60 {
+            let b = self.engine.bounds(header).expect("the header is laid out");
+            if b.y >= 0.0 && b.y + b.height <= f64::from(H) {
+                return header;
+            }
+            if i == 0 {
+                self.t += desen_core::interaction::constants::WHEEL_SEQUENCE_GAP_MS + 1.0;
+            }
+            self.scroll(1100.0, 400.0, (b.y - 300.0).clamp(-600.0, 600.0) as f32);
+        }
+        panic!("the {name} accordion header is not in view");
     }
 
     /// A Properties field by its identity, scrolled into the window. A
@@ -706,6 +732,7 @@ fn launch_opens_the_entry_page_and_draws_the_editors_own_design() {
         "page-item",
         "playground",
         "properties-panel",
+        "property-group",
         "property-row",
         "selection-mark",
         "tool-button",
@@ -725,6 +752,7 @@ fn launch_opens_the_entry_page_and_draws_the_editors_own_design() {
         ("templates/page-item.dsn", "false"),
         ("pages/playground.dsn", "true"),
         ("templates/properties-panel.dsn", "false"),
+        ("templates/property-group.dsn", "false"),
         ("templates/property-row.dsn", "false"),
         ("templates/selection-mark.dsn", "false"),
         ("templates/tool-button.dsn", "false"),
@@ -769,7 +797,7 @@ fn the_drawn_editor_opens_no_project() {
     // The running editor opened its package: its nine pages and the entry
     // page's 28 things are listed.
     assert_eq!(sidebar_rows(&p, "pages-panel/page"), 1);
-    assert_eq!(sidebar_rows(&p, "templates-panel/template"), 8);
+    assert_eq!(sidebar_rows(&p, "templates-panel/template"), 9);
     assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 35);
     assert_drawn_editor_opens_no_project(&p);
     // No tick reported a runtime error, R7213 among them (`Direct::tick`).
@@ -831,7 +859,7 @@ fn clicks_on_the_canvas_select_by_levels_and_show_the_lines() {
     assert_eq!(p.highlighted(&thing("sidebar")).as_deref(), Some("false"));
     assert_eq!(p.field_value("content.text.value").as_deref(), Some("\"Pages\""));
     assert_eq!(p.field_value("content.text.size").as_deref(), Some("11"));
-    let field = p.tree().node(&format!("{ROOT}/properties-panel/.row[\"content.text.value\"]/.field"));
+    let field = p.tree().node(&format!("{}/.field", properties_row("content.text.value")));
     assert_eq!(state(field, "readonly"), Some("false"));
 
     // The probe's `first` is an instance of page-item: the first click
@@ -1531,6 +1559,7 @@ fn add_bears_one_thing_without_lines_and_selects_it() {
     assert_eq!(p.highlighted(&born).as_deref(), Some("true"), "selected");
     for path in ["geometry.position.x", "geometry.position.y", "geometry.size.width", "appearance.fill.color"]
     {
+        p.row_field(path);
         assert_eq!(p.field_value(path).as_deref(), Some(""), "no {path} line");
     }
     let mark = p.mark().map(|b| (b.x, b.y, b.width, b.height));
@@ -1546,6 +1575,7 @@ fn add_bears_one_thing_without_lines_and_selects_it() {
     p.add_at((root.x + 120.0) as f32, (root.y + 460.0) as f32);
     assert_eq!(layer_names(&p), ["sketch", "frame", "thing-1", "thing-1"]);
     assert_eq!(p.highlighted("pages/sketch.dsn#thing-1").as_deref(), Some("true"));
+    p.row_field("geometry.position.x");
     assert_eq!(p.field_value("geometry.position.x").as_deref(), Some(""));
 
     let layer = p.layer_row(&born);
@@ -1597,6 +1627,7 @@ fn add_on_a_layers_row_bears_the_thing_inside_that_thing() {
         p.engine.find(&format!("{ROOT}/stage/overlay/selection")).is_none(),
         "a document thing has no frame"
     );
+    p.row_field("geometry.size.width");
     assert_eq!(p.field_value("geometry.size.width").as_deref(), Some(""), "a thing without lines");
     let select = p.tree().node(&format!("{ROOT}/stage/toolbar/select"));
     assert_eq!(state(select, "pressed"), Some("true"), "Select comes back");
@@ -1618,6 +1649,7 @@ fn add_on_a_template_node_bears_the_thing_at_the_page_root() {
     p.add_at((name.x + name.width / 2.0) as f32, (name.y + name.height / 2.0) as f32);
     assert_eq!(layer_names(&p), ["probe", "size", "first", "second", "thing-1"]);
     assert_eq!(p.highlighted("pages/probe.dsn#thing-1").as_deref(), Some("true"));
+    p.row_field("geometry.position.x");
     assert_eq!(p.field_value("geometry.position.x").as_deref(), Some(""));
 }
 
@@ -1645,6 +1677,7 @@ fn a_refused_command_shows_its_reason_under_the_row() {
     assert_eq!(p.row_error("structure.template"), None, "the reason belongs to the frame");
     let layer = p.layer_row(&frame_id);
     p.press(layer);
+    p.row_field("structure.template");
     assert_eq!(p.field_value("structure.template").as_deref(), Some(""));
     assert_eq!(p.row_error("structure.template"), None);
     // An accepted command is written.
@@ -1726,13 +1759,15 @@ fn plus_page_creates_an_empty_workspace_then_plain_independent_things() {
     p.select(&thing("sidebar"));
     p.press(part(&p, "sidebar/pages-panel/header/create-page"));
     assert_eq!(open_page(&p), "pages/page-1.dsn");
-    assert_eq!(page_rows(&p).len(), 10);
+    assert_eq!(page_rows(&p).len(), 11);
     assert!(layer_names(&p).is_empty());
     assert!(p.engine.find(&format!("{ROOT}/properties-panel")).is_none());
     assert_eq!(p.mark(), None);
     p.add_root("draft");
     assert_eq!(layer_names(&p), ["draft"]);
+    p.row_field("structure.screen");
     assert_eq!(p.field_value("structure.screen").as_deref(), Some(""));
+    p.row_field("structure.template");
     assert_eq!(p.field_value("structure.template").as_deref(), Some(""));
     p.add_root("second");
     assert_eq!(layer_names(&p), ["draft", "second"]);
@@ -1947,7 +1982,7 @@ fn deleting_a_page_asks_once_more_and_opens_another() {
     p.press(p.engine.find(&x).unwrap());
     p.press(p.engine.find(&x).unwrap());
     p.save("playground-page-deleted");
-    assert_eq!(page_rows(&p).len(), 8);
+    assert_eq!(page_rows(&p).len(), 9);
     assert!(!page_rows(&p).iter().any(|(file, _)| file == "templates/tool-button.dsn"));
     assert_eq!(open_page(&p), "pages/playground.dsn", "the launch page");
     assert!(p.engine.find(&format!("{ROOT}/properties-panel")).is_none(), "nothing is selected");
@@ -1958,6 +1993,7 @@ fn deleting_a_page_asks_once_more_and_opens_another() {
         "node-view",
         "page-item",
         "properties-panel",
+        "property-group",
         "property-row",
         "selection-mark",
     ] {
@@ -1987,6 +2023,7 @@ fn edits_live_in_the_running_editor_and_a_relaunch_shows_the_package_as_it_was()
     assert_eq!(p.highlighted(&born).as_deref(), Some("true"));
     assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 36);
     assert!(p.engine.find(&drawn_identity(&born, &born)).is_some(), "the canvas draws the edited page");
+    p.row_field("geometry.position.x");
     assert_eq!(p.field_value("geometry.position.x").as_deref(), Some(""), "its row places it, not the click");
     assert_drawn_editor_opens_no_project(&p);
     let row = p.page_row("sketch");
@@ -2043,7 +2080,7 @@ fn the_semantics_tree_names_the_toolbar_and_the_properties_panel() {
     p.press(row);
     let heading = p.tree().node(&format!("{ROOT}/properties-panel/.title"));
     assert_eq!((heading.role.as_str(), heading.name.as_str()), ("heading", "Properties"));
-    let field = p.tree().node(&format!("{ROOT}/properties-panel/.row[\"content.text.value\"]/.field"));
+    let field = p.tree().node(&format!("{}/.field", properties_row("content.text.value")));
     assert_eq!(
         (field.role.as_str(), field.name.as_str(), field.value.as_deref()),
         ("textbox", "content.text.value", Some("\"Pages\""))
@@ -2076,8 +2113,12 @@ fn clicks_through_the_web_shell_open_the_properties_panel() {
 
 /// A Properties row by its id: a row's key text, a key row's path and key
 /// form (schema/00 §17), escaped as a copy key (08 §6.2 item 1).
+fn property_group(id: &str) -> &str {
+    id.split_once('.').map_or("arguments", |(parent, _)| parent)
+}
+
 fn properties_row(id: &str) -> String {
-    format!("{ROOT}/properties-panel/.row{}", key(id))
+    format!("{ROOT}/properties-panel/.group{}/.row{}", key(property_group(id)), key(id))
 }
 
 impl Direct {
@@ -2085,19 +2126,18 @@ impl Direct {
     /// reads it; `None` when there is no such row.
     fn row_value(&self, id: &str) -> Option<String> {
         let field = format!("{}/.field", properties_row(id));
-        self.engine.find(&field)?;
-        self.tree().node(&field).value.clone()
+        self.tree().nodes.get(&field)?.value.clone()
     }
 
     /// The text under the row `id`, when it shows one.
     fn error_under(&self, id: &str) -> Option<String> {
         let error = format!("{}/.error", properties_row(id));
-        self.engine.find(&error).map(|_| self.tree().node(&error).name.clone())
+        self.tree().nodes.get(&error).map(|n| n.name.clone())
     }
 
     /// Replaces the text of the row `id` and commits it with Enter.
     fn enter(&mut self, id: &str, text: &str) {
-        let field = self.field(&format!("{}/.field", properties_row(id)));
+        let field = self.row_field(id);
         self.commit(field, text);
     }
 
@@ -2116,7 +2156,11 @@ fn row_ids(p: &Direct) -> Vec<String> {
         .pipeline()
         .things()
         .filter_map(|t| p.engine.identity(t).map(|i| i.to_string()))
-        .filter(|i| i.strip_prefix(&prefix).is_some_and(|rest| !rest.contains('/')))
+        .filter(|i| {
+            i.strip_prefix(&prefix).is_some_and(|rest| {
+                rest == ".name" || rest.rsplit('/').next().is_some_and(|part| part.starts_with(".row["))
+            })
+        })
         .filter_map(|row| p.tree().nodes.get(&format!("{row}/.name")).map(|n| n.name.clone()))
         .collect()
 }
@@ -2131,6 +2175,7 @@ fn an_instance_shows_an_argument_row_for_each_parameter() {
     p.select(&thing("stage/toolbar/select"));
     assert_eq!(p.row_value("active").as_deref(), Some("$tool == select"));
     assert_eq!(p.row_value("label").as_deref(), Some("\"Select\""));
+    p.open_group("identity");
     let ids = row_ids(&p);
     assert_eq!(&ids[..5], ["Name", "active", "enabled", "label", "identity.id"], "{ids:?}");
     assert_eq!(p.row_value("enabled").as_deref(), Some(""));
@@ -2140,9 +2185,10 @@ fn an_instance_shows_an_argument_row_for_each_parameter() {
     assert_eq!(p.row_value("enabled").as_deref(), Some("$picked != none"));
     assert_eq!(p.row_value("label").as_deref(), Some("\"Delete\""));
     // A Properties row exposes the reusable input and choice parameters.
-    let row = p.page_row("properties-panel");
+    let row = p.page_row("property-group");
     p.press(row);
-    p.select(&format!("{PANEL}/row"));
+    p.select("templates/property-group.dsn#property-group/row");
+    p.open_group("identity");
     let ids = row_ids(&p);
     assert_eq!(
         &ids[..15],
@@ -2179,6 +2225,7 @@ fn an_instance_shows_an_argument_row_for_each_parameter() {
     // A thing that is no instance has no argument rows.
     p.select(&thing("sidebar"));
     assert_eq!(p.row_value("label"), None);
+    p.open_group("identity");
     assert_eq!(row_ids(&p)[1], "identity.id");
 }
 
@@ -2281,6 +2328,89 @@ fn property_choices_write_only_the_selected_value_and_preserve_free_input() {
     assert!(p.stored.is_empty());
 }
 
+/// All primary parents are ordinary accordions. Presence of an authored
+/// line opens its parent even when the value is false or zero; toggling
+/// authors no line, and changing selection resets the view.
+#[test]
+fn property_accordions_open_only_for_authored_values_and_reset_on_selection() {
+    let none = [(
+        "pages/none.dsn",
+        "page none\n\nthing explicitly-empty\n  appearance.fill.color: self.interaction.pointer.hovered ? #AABBCC : none\n",
+    )];
+    let mut p = Direct::start_with(archive_with(&none));
+    let row = p.page_row("none");
+    p.press(row);
+    p.select("pages/none.dsn#explicitly-empty");
+    let header = format!("{ROOT}/properties-panel/.group{}/.header", key("appearance"));
+    assert_eq!(
+        state(p.tree().node(&header), "expanded"),
+        Some("true"),
+        "an authored expression opens its parent even when it currently yields none"
+    );
+    assert_eq!(
+        p.row_value("appearance.fill.color").as_deref(),
+        Some("self.interaction.pointer.hovered ? #AABBCC : none")
+    );
+    p.new_project("desen/accordions");
+    p.add_root("first");
+    let expanded = |p: &Direct, group: &str| {
+        let id = format!("{ROOT}/properties-panel/.group{}/.header", key(group));
+        state(p.tree().node(&id), "expanded").map(str::to_string)
+    };
+    let groups: Vec<_> = p
+        .tree()
+        .nodes
+        .values()
+        .filter(|n| {
+            n.id.starts_with(&format!("{ROOT}/properties-panel/.group[")) && n.id.ends_with("/.header")
+        })
+        .map(|n| n.name.clone())
+        .collect();
+    assert!(groups.len() > 10, "every ontology parent is offered");
+    for group in &groups {
+        assert_eq!(expanded(&p, group).as_deref(), Some("false"), "blank parent {group}");
+    }
+    assert_eq!(p.row_value("geometry.size.width"), None);
+    let before = p.engine.state(ROOT, "document").unwrap();
+    p.open_group("geometry");
+    assert_eq!(p.row_value("geometry.size.width").as_deref(), Some(""));
+    assert_eq!(p.engine.state(ROOT, "document"), Some(before.clone()), "opening authors nothing");
+    p.enter("geometry.size.width", "0");
+    p.enter("existence.visible", "false");
+    let written = p.engine.state(ROOT, "document").unwrap();
+    let header = p.group_header("geometry");
+    p.press(header);
+    assert_eq!(expanded(&p, "geometry").as_deref(), Some("false"));
+    assert_eq!(p.row_value("geometry.size.width"), None, "a closed parent removes its input from semantics");
+    assert_eq!(p.engine.state(ROOT, "document"), Some(written.clone()), "closing preserves the line");
+    p.open_group("geometry");
+    assert_eq!(p.row_value("geometry.size.width").as_deref(), Some("0"));
+    assert_eq!(p.engine.state(ROOT, "document"), Some(written.clone()), "reopening preserves the line");
+    p.enter("geometry.size.width", "true");
+    let error = p.error_under("geometry.size.width").expect("the invalid length is explained");
+    let header = p.group_header("geometry");
+    p.press(header);
+    assert_eq!(p.row_value("geometry.size.width"), None);
+    assert_eq!(p.error_under("geometry.size.width"), None, "a closed parent hides its error");
+    p.open_group("geometry");
+    assert_eq!(p.row_value("geometry.size.width").as_deref(), Some("true"), "the draft survives closing");
+    assert_eq!(p.error_under("geometry.size.width"), Some(error), "the draft's error survives closing");
+    assert_eq!(p.engine.state(ROOT, "document"), Some(written), "the invalid draft authors nothing");
+    p.enter("geometry.size.width", "0");
+    p.open_group("appearance");
+    p.add_root("second");
+    for group in &groups {
+        assert_eq!(expanded(&p, group).as_deref(), Some("false"), "new blank selection {group}");
+    }
+    p.select("pages/page-1.dsn#first");
+    assert_eq!(expanded(&p, "geometry").as_deref(), Some("true"), "authored zero opens its parent");
+    assert_eq!(expanded(&p, "existence").as_deref(), Some("true"), "authored false opens its parent");
+    assert_eq!(expanded(&p, "appearance").as_deref(), Some("false"), "a manual opening does not leak");
+    assert_eq!(p.row_value("geometry.size.width").as_deref(), Some("0"));
+    assert_eq!(p.row_value("existence.visible").as_deref(), Some("false"));
+    assert!(p.stored.is_empty());
+}
+
 /// 08 §8.9 item 3 for an argument: a committed argument is checked as an
 /// argument value (`check-value` with its one-segment name) and `set` on
 /// `S@label`; the canvas draws the instance with it. A value that does
@@ -2333,6 +2463,7 @@ fn a_key_row_opens_a_pending_row_whose_value_writes_the_member() {
     p.press(row);
     let name = format!("{PANEL}/name");
     p.select(&name);
+    p.open_group("events");
     assert_eq!(p.row_value(key_row).as_deref(), Some(""));
     assert_eq!(p.row_value("events.on.pend"), None);
     p.enter(key_row, " .pend ");
@@ -2423,6 +2554,7 @@ fn a_pending_row_is_dropped_when_the_selection_moves() {
     let sidebar = thing("sidebar");
     p.select(&sidebar);
     let key_row = "logic.when(<condition>[, changes])";
+    p.open_group("logic");
     let mounted = p.engine.find(&properties_row(key_row)).unwrap();
     p.enter(key_row, "($open == none)");
     assert_eq!(p.row_value("logic.when($open == none)").as_deref(), Some(""));
@@ -2430,12 +2562,19 @@ fn a_pending_row_is_dropped_when_the_selection_moves() {
     p.enter("layout.distribution.gap", "3");
     assert_eq!(p.row_value("layout.distribution.gap").as_deref(), Some("3"));
     assert_eq!(p.row_value("logic.when($open == none)").as_deref(), Some(""), "still pending");
+    assert_eq!(p.engine.find(&properties_row(key_row)), Some(mounted), "the open row stays mounted");
     p.select(&thing("stage"));
     assert_eq!(p.row_value("logic.when($open == none)"), None, "dropped");
-    assert_eq!(p.engine.find(&properties_row(key_row)), Some(mounted), "the key row stays mounted");
+    assert_eq!(p.row_value(key_row), None, "the unassigned group closes");
+    assert_eq!(p.engine.find(&properties_row(key_row)), Some(mounted), "the row keeps its runtime identity");
+    p.open_group("logic");
+    assert_eq!(p.row_value(key_row).as_deref(), Some(""), "the key row is available again");
     p.select(&sidebar);
     assert_eq!(p.row_value("logic.when($open == none)"), None, "not back");
+    p.open_group("logic");
+    assert_eq!(p.row_value(key_row).as_deref(), Some(""));
     assert_eq!(p.engine.find(&properties_row(key_row)), Some(mounted));
+    p.open_group("interaction");
     // An event with filter arguments has a key row, and its fixed row where
     // no filter is required.
     assert_eq!(p.row_value("interaction.keyboard.key").as_deref(), Some(""));
@@ -2548,6 +2687,7 @@ fn new_project_opens_a_blank_page_without_a_screen_or_entry() {
     p.add_root("sketch");
     assert_eq!(layer_names(&p), ["sketch"]);
     assert_eq!(p.row_value("events.on.press"), None);
+    p.row_field("structure.screen");
     assert_eq!(p.field_value("structure.screen").as_deref(), Some(""));
     assert!(p.stored.is_empty());
 }
@@ -2565,7 +2705,7 @@ fn a_malformed_package_name_starts_nothing_and_says_why() {
     p.new_project("Desen/Demo");
     p.save("playground-new-project-refused");
     assert_eq!(p.project_error().as_deref(), Some("The `package` line names the package as `owner/name`."));
-    assert_eq!(page_rows(&p).len(), 9, "the editor's own pages");
+    assert_eq!(page_rows(&p).len(), 10, "the editor's own pages");
     assert_eq!(open_page(&p), "pages/playground.dsn");
     assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 35);
     assert_eq!(p.highlighted(&title).as_deref(), Some("true"), "the selection stays");
@@ -2787,8 +2927,15 @@ fn properties_panel_page_draws_the_selected_example_with_its_rows() {
     let panel = drawn_in(&p, "properties-panel", "selected", "");
     let b = p.engine.bounds(panel).unwrap();
     assert_eq!(b.width, 320.0);
-    let last =
-        p.engine.bounds(drawn_in(&p, "properties-panel", "selected", "row[\"structure.instance\"]")).unwrap();
+    let last = p
+        .engine
+        .bounds(drawn_in(
+            &p,
+            "properties-panel",
+            "selected",
+            "group[\"structure\"]/.row[\"structure.instance\"]",
+        ))
+        .unwrap();
     assert!(
         (b.y + b.height - last.y - last.height - 8.0).abs() < 0.01,
         "the panel hugs its final row and padding"
@@ -2796,14 +2943,30 @@ fn properties_panel_page_draws_the_selected_example_with_its_rows() {
     assert_eq!(pixel(&p.pixels, (b.x + 4.0) as u32, (b.y + 4.0) as u32), [0xF7, 0xF7, 0xF7, 255]);
     let title = drawn_in(&p, "properties-panel", "selected", "title");
     assert!(glyphs(&p, title, "Properties") > 20, "its title");
+    for (group, expanded) in [
+        ("arguments", "true"),
+        ("geometry", "false"),
+        ("appearance", "false"),
+        ("events", "false"),
+        ("structure", "true"),
+    ] {
+        let header = drawn_in(&p, "properties-panel", "selected", &format!("group{}/.header", key(group)));
+        let identity = p.engine.identity(header).unwrap();
+        assert_eq!(state(p.tree().node(&identity), "expanded"), Some(expanded), "{group}");
+    }
+    let root = example("properties-panel", "selected");
+    for id in ["geometry.size.width", "appearance.fill.color", "events.on.<custom-event>"] {
+        let path = format!("{root}/group{}/.row{}/.field", key(property_group(id)), key(id));
+        assert!(
+            !p.tree().nodes.contains_key(&drawn_identity(&root, &path)),
+            "the closed field is absent from semantics: {id}"
+        );
+    }
     let rows: Vec<_> = [
         "name",
-        "row[\"title\"]",
-        "row[\"geometry.size.width\"]",
-        "row[\"appearance.fill.color\"]",
-        "row[\"events.on.<custom-event>\"]",
-        "row[\"structure.template\"]",
-        "row[\"structure.instance\"]",
+        "group[\"arguments\"]/.row[\"title\"]",
+        "group[\"structure\"]/.row[\"structure.template\"]",
+        "group[\"structure\"]/.row[\"structure.instance\"]",
     ]
     .iter()
     .map(|path| drawn_row(&p, path))
@@ -2817,21 +2980,20 @@ fn properties_panel_page_draws_the_selected_example_with_its_rows() {
         [
             row("Name", "featured", None),
             row("title", "\"Featured\"", None),
-            row("geometry.size.width", "", None),
-            row("appearance.fill.color", "", None),
-            row("events.on.<custom-event>", "", None),
             row("structure.template", "true", Some(refusal)),
             row("structure.instance", "card", None),
         ]
     );
-    for path in ["name", "row[\"title\"]", "row[\"structure.instance\"]"] {
+    for path in
+        ["name", "group[\"arguments\"]/.row[\"title\"]", "group[\"structure\"]/.row[\"structure.instance\"]"]
+    {
         assert_eq!(
             red(&p, drawn_in(&p, "properties-panel", "selected", &format!("{path}/.field"))),
             0,
             "{path}"
         );
     }
-    let refused = "row[\"structure.template\"]";
+    let refused = "group[\"structure\"]/.row[\"structure.template\"]";
     assert!(red(&p, drawn_in(&p, "properties-panel", "selected", &format!("{refused}/.field"))) > 20);
     assert!(red(&p, drawn_in(&p, "properties-panel", "selected", &format!("{refused}/.error"))) > 20);
 }
@@ -2850,8 +3012,9 @@ fn the_properties_panel_example_is_what_the_editor_shows() {
     p.enter("structure.template", "true");
     let ids = row_ids(&p);
     let mut real = Vec::new();
-    for id in ["title", "geometry.size.width", "appearance.fill.color", "events.on.<custom-event>"] {
-        real.push((id.to_string(), p.row_value(id), p.error_under(id)));
+    real.push(("title".to_string(), p.row_value("title"), p.error_under("title")));
+    for id in ["geometry.size.width", "appearance.fill.color", "events.on.<custom-event>"] {
+        assert_eq!(p.row_value(id), None, "the unassigned parent is initially closed: {id}");
     }
     for id in ["structure.template", "structure.instance"] {
         real.push((id.to_string(), p.row_value(id), p.error_under(id)));
@@ -2865,7 +3028,11 @@ fn the_properties_panel_example_is_what_the_editor_shows() {
     p.press(row);
     assert_eq!(drawn_row(&p, "name").1, name);
     for (id, value, error) in real {
-        assert_eq!(drawn_row(&p, &format!("row{}", key(&id))), (id.clone(), value, error), "{id}");
+        assert_eq!(
+            drawn_row(&p, &format!("group{}/.row{}", key(property_group(&id)), key(&id))),
+            (id.clone(), value, error),
+            "{id}"
+        );
     }
     assert!(p.stored.is_empty());
 }
@@ -3176,7 +3343,7 @@ fn the_playground_page_draws_the_editor_in_use_with_a_sample_project() {
     assert!(p.engine.find(&panel).is_none(), "no Properties");
     // The running editor still edits its own package.
     assert_eq!(sidebar_rows(&p, "pages-panel/page"), 1);
-    assert_eq!(sidebar_rows(&p, "templates-panel/template"), 8);
+    assert_eq!(sidebar_rows(&p, "templates-panel/template"), 9);
     assert_eq!(page_rows(&p).iter().filter(|(_, open)| *open).count(), 1);
     assert!(p.stored.is_empty());
 }
@@ -3242,7 +3409,12 @@ fn playground_times() {
     for _ in 0..10 {
         p.tick();
     }
-    let field = p.row_field("appearance.fill.color");
+    // This measurement omits the shell's semantics tree. The new thing's
+    // empty group is opened by a normal header click before its field.
+    let header = p.group_header("appearance");
+    click(&mut p, header);
+    time(&mut p, "open the appearance accordion");
+    let field = p.field(&format!("{}/.field", properties_row("appearance.fill.color")));
     click(&mut p, field);
     time(&mut p, "focus a Properties field");
     assert_eq!(p.engine.focused(), Some(field));
@@ -3501,6 +3673,7 @@ fn a_root_added_after_pan_and_zoom_stays_under_the_pointer() {
         let field = format!("{ROOT}/properties-panel/.canvas-{axis}/.field");
         let shown: f64 = p.tree().node(&field).value.as_deref().unwrap().parse().unwrap();
         assert!((shown - value).abs() < 0.0001);
+        p.row_field(&format!("geometry.position.{axis}"));
         assert_eq!(p.field_value(&format!("geometry.position.{axis}")).as_deref(), Some(""));
     }
 }

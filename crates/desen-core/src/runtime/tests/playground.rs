@@ -138,8 +138,18 @@ fn selection(h: &mut Harness) -> Value {
 
 /// The text the field of the Properties row for `path` shows.
 fn shown(h: &mut Harness, path: &str) -> Value {
-    let row = h.find(&format!("{ROOT}/properties-panel/.row[\"{path}\"]"));
+    let parent = path.split_once('.').map_or("arguments", |(parent, _)| parent);
+    let row = h.find(&format!("{ROOT}/properties-panel/.group{}/.row{}", key(parent), key(path)));
+    assert_eq!(h.leaf(row, "existence.visible"), Value::Boolean(true), "the {parent} accordion is open");
     h.state(row, "text")
+}
+
+fn open_group(h: &mut Harness, parent: &str) {
+    let header = h.find(&format!("{ROOT}/properties-panel/.group{}/.header", key(parent)));
+    if h.leaf(header, "accessibility.state.expanded") != Value::Boolean(true) {
+        let result = press(h, header);
+        assert!(result.effects.is_empty(), "opening an accordion writes nothing");
+    }
 }
 
 /// The canvas node with an id, from the editor's `$nodes`.
@@ -195,6 +205,7 @@ fn launch_opens_the_entry_page_and_lists_every_page() {
         "templates/node-view.dsn",
         "templates/page-item.dsn",
         "templates/properties-panel.dsn",
+        "templates/property-group.dsn",
         "templates/property-row.dsn",
         "templates/selection-mark.dsn",
         "templates/tool-button.dsn",
@@ -245,7 +256,7 @@ fn the_drawn_editor_opens_no_project() {
         "the running editor's project"
     );
     assert_eq!(copies(&h, &pages_prefix()).len(), 1);
-    assert_eq!(copies(&h, &templates_prefix()).len(), 8);
+    assert_eq!(copies(&h, &templates_prefix()).len(), 9);
     let nodes = drawn_nodes(&mut h);
     let ids: Vec<String> = nodes
         .iter()
@@ -502,8 +513,10 @@ fn a_layer_row_selects_the_first_canvas_node_and_shows_its_lines() {
     assert_eq!(h.leaf(row, "accessibility.state.selected"), Value::Boolean(true), "Layers highlights it");
     assert_eq!(shown(&mut h, "content.text.value"), text("\"Pages\""));
     assert_eq!(shown(&mut h, "content.text.weight"), text("600"));
+    open_group(&mut h, "appearance");
     assert_eq!(shown(&mut h, "appearance.fill.color"), text(""), "an unwritten line is empty");
-    let field = h.find(&format!("{ROOT}/properties-panel/.row[\"content.text.value\"]/.field"));
+    let field =
+        h.find(&format!("{ROOT}/properties-panel/.group[\"content\"]/.row[\"content.text.value\"]/.field"));
     assert_eq!(h.leaf(field, "input.readonly"), Value::Boolean(false));
     // The pages list: the drawn editor opens no project, so the thing that
     // defines every page row has no canvas node in the main example; its
@@ -516,6 +529,7 @@ fn a_layer_row_selects_the_first_canvas_node_and_shows_its_lines() {
     assert_eq!(selection(&mut h), record(&[("id", text(&first)), ("canvas", Value::Boolean(true))]));
     assert_eq!(shown(&mut h, "structure.each"), text("$pages as $item key $item.name"));
     assert_eq!(shown(&mut h, "structure.instance"), text("page-item"));
+    open_group(&mut h, "content");
     assert_eq!(shown(&mut h, "content.text.value"), text(""), "the thing's own line, not its template's");
     // The design's canvas is an ordinary thing with its real lines.
     let workspace = format!("{ROOT}/stage/workspace");

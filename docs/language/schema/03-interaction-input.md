@@ -414,7 +414,7 @@ Readout reaktif bir kaynaktır: her pointer move'da ve `t + APPROACH_REST` anın
 - Kaydırılan bir eksende flow o eksende sınırsız alanla dizilir. İçerik children'ının o eksendeki `%` ve `fill` boyutları scroller'ın content box'ına göre çözülür. İçerik boyutu flow'un fit boyutu artı iki yandaki padding'dir ve scroller'ın kendi kutu boyutundan hiçbir zaman küçük değildir; böylece zoom'lanmış bir görünüm bütün kutu boyunca pan edilebilir.
 - Kaydırılmayan eksende içerik content box'ta her zamanki gibi dizilir.
 - İçerik görünen alandan küçükken `justification`, `alignment` ve `distribution` onu kaydırma yokmuş gibi yerleştirir.
-- Kaydırılan bir eksende boyutu `fit` olan scroller o eksende içerik boyutunu alır, sonra kendi min ve max'ı uygulanır. Böylece `max`'ı olan bir `fit` scroller max'a kadar büyür, ötesinde kaydırır.
+- Kaydırılan bir eksende boyutu `fit` olan scroller o eksende içerik boyutunu alır, sonra kendi min ve max'ı uygulanır. Böylece `max`'ı olan bir `fit` scroller max'a kadar büyür, ötesinde kaydırır. Eksen kullanılabilir alan, `max` veya aspect ratio ile sınırlanmıyorsa viewport boyutunu bulmak için içerik, iç içe virtual item'lar dahil, gerçek ölçülür; bu ölçümde S7'nin tahmini boyutları kullanılmaz.
 - `scroll.extent` her eksende max(0, içerik boyutu − viewport boyutu ÷ zoom)'dur ve her layout'ta yeniden hesaplanır.
 
 **S4. Offset.**
@@ -434,7 +434,7 @@ Readout reaktif bir kaynaktır: her pointer move'da ve `t + APPROACH_REST` anın
 
 **S7. Virtualization.**
 1. **Virtual item'lar.** `scroll.virtualization: true` olan bir scroller S'nin virtual item'ı, `structure.each`'in ürettiği ve şu iki koşulu sağlayan her kopyadır: S'den ona sadece position'ı `relative` ya da `sticky` olan thing'ler üzerinden ulaşılır; yolda `absolute` ya da `fixed` bir thing, başka bir scroller ya da bir text input yoktur. Torunlar da sayılır.
-2. **Boyutlar.** Layout görmüş bir item'ın ölçülmüş boyutu tutulur ve her layout'unda güncellenir. Ölçülmemiş bir item, aynı parent altındaki aynı `each`'in diğer kopyalarının ölçülmüş boyutlarının ortalamasını tahmini boyut olarak alır. Hiçbir kopya ölçülmemişse item dizilir; ilk kopya bu yüzden hep ölçülür.
+2. **Boyutlar.** Layout görmüş bir item'ın ölçülmüş boyutu tutulur ve her layout'unda güncellenir. Ölçülmemiş bir item, aynı parent altındaki aynı `each`'in diğer kopyalarının ölçülmüş boyutlarının ortalamasını tahmini boyut olarak alır. Hiçbir kopya ölçülmemişse item dizilir; ilk kopya bu yüzden hep ölçülür. S3'teki sınırsız `fit` viewport ölçümü gerçek içerik boyutunu ister; viewport belirlendikten sonra S7'nin pencere ve culling kuralları uygulanır.
 3. **Pencere.** S'nin world space'teki viewport'u, kaydırılan her eksende iki yana VIRTUALIZATION_MARGIN kadar genişletilmiş hâlidir.
 4. **Culling.** S'nin içeriğinin her layout'unda virtual item'lar ölçülmüş ya da tahmini boyutlarıyla yerleştirilir. Kutusu pencereyle kesişmeyen item culled olur: kendisi ve subtree'si dizilmez, boyanmaz ve hit-test edilmez. Diğer item'lar dizilir ve ölçülür. Ölçüm item'ları pencereye sokar ya da çıkarırsa layout, frame başına pass sınırı içinde tekrarlanır ([07-runtime](../07-runtime.md) §7).
 5. **Culled item mounted kalır.** State'leri, data source'ları, timer'ları, handler'ları, `logic.when` trigger'ları ve property değerlendirmesi sürer. `@{}` aramaları, focus alabilirlik, Tab sırası, focus scope ve selection scope üyeliği ve typeahead çalışır. Tahmini bounds ile semantics tree'de kalır. `lifecycle.appear` almaz; görünmüş bir thing'in culled olması `lifecycle.disappear` dispatch eder.

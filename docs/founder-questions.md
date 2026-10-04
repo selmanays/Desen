@@ -4,6 +4,12 @@ Kurucunun sorgulamasıyla ortaya çıkan önemli konular. Her soru neyi açığa
 
 Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **uygulanıyor**, **kapandı**.
 
+## 2026-10-04 — Properties ana parentleri accordion olsun
+
+**İstek.** Ana parentler kapalı gelsin; içindeki parametrelerden en az biri atanmışsa o parent açık gelsin. Tasarım ve davranış Desen template’iyle, backend geliştirmeden kurulsun.
+
+**Karşılığı.** `property-group` template’i bütün satırları parentlerine göre toplar; ataması olan grubun başlangıç state’i açıktır. Elle açıp kapatma aynı Thing’te korunur; seçim değişince atamalar yeniden okunur. Kapalı satırlar mevcut visibility kuralıyla taslaklarını korur. `closed/open` örnekleri kendi çalışma alanındadır. İnsan kontrolü ayrı kabul bekler.
+
 ## 2026-10-04 — Seçim neden görünmüyor; renk önizlemesi tasarımın içinde mi?
 
 **İstek.** Seçilen değer input’ta hemen görünsün; seçenekler hover rengi alsın. Renk önizlemesi editörün içinde kurulabilsin ve kendi tasarımında görülebilsin.

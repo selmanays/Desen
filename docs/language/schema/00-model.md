@@ -620,6 +620,8 @@ Handler entry'lerinin `key` sütunu path'ten sonraki biçimi verir; `key X` face
 
 Bu bölüm panelin bütün satırlarını tanımlar. Playground, tek değer seçimlerini `value-controls` ile açılabilir bir listede sunar; serbest literal'ler, key'ler (`("Enter")` gibi) ve tek seçimle kurulamayan değerler metin girdisinde kalır. Bu metin girdileri henüz dili gösterir; ileride karmaşık değerler de §15'in kurucularıyla seçilerek kurulabilir ([agent.md](../../agent.md), madde 10).
 
+Playground’un kendi tasarımı bu satırları ana parent accordion’larında sunar ([08](../08-document-editor.md) §8.9). Kapalı bir grup satırlarını kaldırmaz; açılınca aynı girişlere erişilir. Satırların kapsamı ve grup içi sırası aşağıdaki kurallardır.
+
 1. `data.schema`'dan kurulan bir panel, seçili thing'in her key'i için bir satır gösterir. Her satır bir etiket ve tek bir değer girdisidir.
 2. **Sabit satırlar.** Leaf'lerin, mode group'ların, alias'ların, shorthand'li ve composite group'ların, declaration key'lerinin, `structure.each`'in ve argümansız durabilen her handler'ın, yani `key`'i `none` olan ve `arguments`'ında `required` bir argument'ı olmayan handler'ın (`interaction.pointer.click`, `interaction.keyboard.key`, `lifecycle.mount`), birer sabit satırı vardır. Bir instance, template'inin her parameter'ı için bir argument satırı gösterir.
 3. **Key satırları.** Keyed her path'in ayrıca bir sabit key satırı vardır. Keyed path'ler `key`'i `none` olmayan handler'lar ve filter argument'ı olan ontology event'leridir (§15.6); required filter argument'ı olmayan bir event'in sabit satırı da vardır. Etiketi path ve key biçimidir; girdisi sadece key kısmını alır: `("Enter")`, `.press`, `.list.interaction.pointer.press`, `($count > 9)`, `($generation)`.

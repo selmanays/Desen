@@ -889,6 +889,8 @@ Her komut parametresinin değeri, engine'in o anki belgeden ve `data.schema`'dan
    - aksi halde metin `check-value(key, text)` ile okunur ve kontrol edilir ([05](05-expressions-types-functions.md) §15.9); hata yoksa `set` edilir;
    - `check-value`'nun hataları ya da reddedilen komutun diagnostic'leri (§8.4 madde 1) satırın altında görünür ve hiçbir şey yazılmaz.
 
+   Playground bu satırları kendi accordion template’inde ana parentlerine göre gruplar; argument’lar ayrı gruptadır. Yeni seçimde yazılmış en az bir satırı olan grup açık, diğerleri kapalı başlar. Başlık sadece yerel açıklık state’ini değiştirir. Kapalı satırlar mevcut `existence.visible` kuralıyla state’lerini korur ([schema/01](schema/01-geometry-layout.md), E1); gruplama engine’e özel bir panel davranışı eklemez.
+
    | Satır | Input |
    |---|---|
    | `appearance.fill.color` | `#0D99FF` |

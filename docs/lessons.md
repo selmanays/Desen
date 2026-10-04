@@ -2,6 +2,10 @@
 
 Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğrusunu söyleyen kaynak. En yeni ders en üsttedir.
 
+## 2026-10-04 — Ara template’in event’i ve state ömrü
+
+Accordion template’inin kendi `edit` event’ini aynı isimle yukarı iletmek event’i tekrar kendisine gönderdi; mevcut testler R7203 ile yakaladı. Ara template farklı event adlarıyla panelin mevcut komut yoluna bağlandı. Ayrıca kapatmak için unmount kullanmak satırın geçersiz taslağını kaybettirirdi; schema/01 E1’in mevcut visibility davranışı state’i koruyarak grubu kapatır.
+
 ## 2026-10-04 — Doğru değer, çizilen metni kanıtlamaz
 
 Seçim testi belgenin ve input’un değerini doğruluyordu; ilk karede metnin çizilmediğini yakalamadı. Regresyon artık ikinci bir tıklama yapmadan gerçek harfleri ve pikselleri kontrol ediyor. Koşullu bir kontrolün Layers’ta bulunması da görsel örnek yerine geçmez: renk önizlemesinin dolu ve boş durumları template’in kendi örneklerinde gösterilmelidir.

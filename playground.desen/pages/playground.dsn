@@ -142,6 +142,7 @@ thing playground
       id: $a,
       key: $a,
       form: "",
+      group: "arguments",
       kind: line,
       choose: $a in $named,
       hint: "",

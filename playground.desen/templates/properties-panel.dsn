@@ -1,5 +1,5 @@
-// The Properties panel: the edited thing's Name row, then its rows (schema/00 §17), each keyed by its key text (08
-// §3.2), so a new selection keeps the rows; all of them are property-rows. What a row asks for is the host's work: the
+// The Properties panel: the edited thing's Name row, then its rows (schema/00 §17) grouped by their primary ontology
+// parent. Each group is an ordinary property-group instance. What a row asks for is the host's work: the
 // panel passes the Name row's command up as rename, another row's as edit with the row's id, and a key row's pending
 // key as pending.
 
@@ -12,6 +12,7 @@ thing properties-panel
   appearance.border.color: #E3E3E3
   scroll.scrollable: true
   scroll.virtualization: true
+  state.derived: { $groups = group-by($rows, $row -> $row.group ?? join(slice(split($row.key, "."), 0, 1), "")) }
   events.custom: [edit: { command: desen::Command, row: text }, pending: { key: text }, rename: { command: desen::Command }]
   structure.template: true
   // $name is the edited thing's name and $renamed what the Name row renames: the thing, or its page by its file. $rows
@@ -25,7 +26,7 @@ thing properties-panel
     $position: { x: number, y: number } = { x: 0, y: 0 },
     $refusal: { key: text?, message: text }?,
     $renamed: text?,
-    $rows: list<{ choose: boolean?, form: text, hint: text?, id: text, key: text, kind: key | line }> = [],
+    $rows: list<{ choose: boolean?, form: text, group: text?, hint: text?, id: text, key: text, kind: key | line }> = [],
     $subject: text?,
     $taken: list<text> = [],
     $texts: map<text> = {},
@@ -41,7 +42,13 @@ thing properties-panel
         refusal: { key: "structure.template", message: "Only the root of a `templates/` file is a template." },
         renamed: "pages/home.dsn#home/featured",
         rows: [
-          { form: "", id: "title", key: "title", kind: line },
+          {
+            form: "",
+            group: "arguments",
+            id: "title",
+            key: "title",
+            kind: line,
+          },
           { form: "", id: "geometry.size.width", key: "geometry.size.width", kind: line },
           { form: "", id: "appearance.fill.color", key: "appearance.fill.color", kind: line },
           { form: ".<custom-event>", id: "events.on.<custom-event>", key: "events.on", kind: key },
@@ -94,18 +101,15 @@ thing properties-panel
     events.on.run: emit edit { command: event.command, row: "Canvas Y" }
     structure.instance: property-row
 
-  thing row
-    choose: $row.choose ?? false
+  thing group
     document: $document
-    form: $row.form
-    hint: $row.hint ?? ""
-    key: $row.key
-    kind: $row.kind
-    refusal: $refusal != none and $refusal.key == $row.id ? $refusal.message : none
-    shown: $texts[$row.id] ?? ""
+    label: $group.key
+    refusal: $refusal
+    rows: $group.items
     subject: $subject
-    taken: $row.kind == key ? $taken : []
-    events.on.pend: emit pending { key: event.key }
-    events.on.run: emit edit { command: event.command, row: $row.id }
-    structure.instance: property-row
-    structure.each: $rows as $row key $row.id
+    taken: $taken
+    texts: $texts
+    events.on.edit-row: emit edit { command: event.command, row: event.row }
+    events.on.pending-row: emit pending { key: event.key }
+    structure.instance: property-group
+    structure.each: $groups as $group key $group.key

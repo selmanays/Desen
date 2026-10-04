@@ -110,6 +110,10 @@ fn row_order(slots: &[ui::Row], id: Option<&str>) -> f64 {
     }
 }
 
+fn row_group(id: &str) -> &str {
+    id.split_once('.').map_or("arguments", |(parent, _)| parent)
+}
+
 /// The playground's shell side: the protocol, the clock and the semantics
 /// tree as the diffs build it.
 pub struct Driver {
@@ -494,14 +498,14 @@ impl Driver {
     /// The field of a Properties row: the Name row's for `None`.
     fn field_suffix(row: Option<&str>) -> String {
         match row {
-            Some(id) => format!("/properties-panel/.row{}/.field", key(id)),
+            Some(id) => format!("/properties-panel/.group{}/.row{}/.field", key(row_group(id)), key(id)),
             None => "/properties-panel/.name/.field".into(),
         }
     }
 
     fn error_suffix(row: Option<&str>) -> String {
         match row {
-            Some(id) => format!("/properties-panel/.row{}/.error", key(id)),
+            Some(id) => format!("/properties-panel/.group{}/.row{}/.error", key(row_group(id)), key(id)),
             None => "/properties-panel/.name/.error".into(),
         }
     }
@@ -525,6 +529,9 @@ impl Driver {
     /// The field of a Properties row, with the panel wheeled toward it in
     /// the panel's order until it is in the window.
     fn reveal_field(&mut self, row: Option<&str>) -> Result<SemanticsNode, String> {
+        if let Some(row) = row {
+            self.open_group(row_group(row))?;
+        }
         let suffix = Self::field_suffix(row);
         let target = row_order(&self.slots, row);
         let label = row.unwrap_or("Name");
@@ -575,6 +582,64 @@ impl Driver {
             self.wheel(x, H as f32 / 2.0, dy.clamp(-600.0, 600.0));
         }
         Err(format!("Properties does not scroll to the row `{label}`"))
+    }
+
+    /// Opens the row's accordion by its visible header before searching
+    /// for the field. Read-only field checks never change this state.
+    fn open_group(&mut self, group: &str) -> Result<(), String> {
+        let suffix = format!("/properties-panel/.group{}/.header", key(group));
+        let target = self.slots.iter().position(|s| row_group(&s.id) == group).map_or(-1.0, |i| i as f64);
+        let mut last = None;
+        for i in 0..200 {
+            let headers: Vec<_> = self
+                .editor()
+                .filter(|n| n.id.contains("/properties-panel/.group[") && n.id.ends_with("/.header"))
+                .filter(|n| n.bounds.y >= 0.0 && n.bounds.y + n.bounds.height <= H as f32)
+                .cloned()
+                .collect();
+            let fields = self.fields_in_view();
+            let dy = match self.by_suffix(&suffix)? {
+                Some(header)
+                    if header.bounds.y >= 0.0 && header.bounds.y + header.bounds.height <= H as f32 =>
+                {
+                    return if state(&header, "expanded") == Some("true") {
+                        Ok(())
+                    } else {
+                        self.press(&header)
+                    };
+                }
+                Some(header) => center(&header).1 - H as f32 / 2.0,
+                None => {
+                    let above = headers
+                        .iter()
+                        .map(|h| {
+                            self.slots
+                                .iter()
+                                .position(|s| row_group(&s.id) == h.name)
+                                .map_or(-1.0, |i| i as f64)
+                        })
+                        .chain(fields.iter().map(|(id, _)| row_order(&self.slots, id.as_deref())))
+                        .all(|order| order < target);
+                    if above { H as f32 * 0.6 } else { -(H as f32) * 0.6 }
+                }
+            };
+            // An expanded group can fill several windows with fields and
+            // no header. Those visible fields still show wheel progress.
+            let positions: Vec<_> = headers
+                .iter()
+                .chain(fields.iter().map(|(_, field)| field))
+                .map(|n| (n.id.clone(), n.bounds.y.round() as i32))
+                .collect();
+            if last.as_ref() == Some(&positions) {
+                return Err(format!("Properties does not scroll to accordion `{group}`"));
+            }
+            last = Some(positions);
+            if i == 0 {
+                self.t += WHEEL_PAUSE_MS;
+            }
+            self.wheel(W as f32 - 100.0, H as f32 / 2.0, dy.clamp(-600.0, 600.0));
+        }
+        Err(format!("Properties does not show accordion `{group}`"))
     }
 
     /// Writes `text` into a field as a person does: presses it, selects all

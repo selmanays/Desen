@@ -337,6 +337,82 @@ fn a_measurement_that_differs_from_the_estimate_asks_for_another_pass() {
 }
 
 #[test]
+fn an_unbounded_fit_scroller_measures_nested_virtual_items_to_size_its_viewport() {
+    let mut scene = Scene::new(800.0, 600.0);
+    let scroller = scene.root(Style {
+        scroll: Some(Scroll { virtualization: true, ..Scroll::default() }),
+        gap: 4.0,
+        padding: Padding::all(8.0),
+        ..sized(px(320.0), SizeValue::Fit)
+    });
+    let mut groups = Vec::new();
+    for count in [1, 0, 0, 0, 2] {
+        let group = scene
+            .add(scroller, Style { width: SizeValue::Fill, each_group: Some(1), gap: 2.0, ..Style::DEFAULT });
+        groups.push(group);
+        let header = scene.add(
+            group,
+            Style {
+                width: SizeValue::Fill,
+                each_group: Some(2),
+                flow: Flow::Horizontal,
+                gap: 6.0,
+                padding: Padding::all(6.0),
+                ..Style::DEFAULT
+            },
+        );
+        scene.text(header, Style { each_group: Some(3), ..Style::DEFAULT }, "v");
+        scene.text(header, Style { each_group: Some(3), ..Style::DEFAULT }, "Heading");
+        for index in 0..count {
+            let row = scene.add(
+                group,
+                Style { each_group: Some(2), gap: 2.0, padding: Padding::all(4.0), ..Style::DEFAULT },
+            );
+            scene.text(row, Style { each_group: Some(4), ..Style::DEFAULT }, "Label");
+            scene.text(
+                row,
+                Style { each_group: Some(4), text_input: true, padding: Padding::all(4.0), ..Style::DEFAULT },
+                "Value",
+            );
+            if index == 1 {
+                scene.text(
+                    row,
+                    Style { each_group: Some(4), ..Style::DEFAULT },
+                    "This longer note wraps below the field's value.",
+                );
+            }
+        }
+    }
+    assert!(!scene.run().unsettled);
+    assert_rect(scene.frame(scroller), rect(0.0, 0.0, 320.0, 414.0));
+    assert_close(state(&scene, scroller).content_size.height, 414.0);
+    assert_eq!(state(&scene, scroller).extent, Point::ZERO);
+    for (group, (y, height)) in
+        groups.iter().zip([(8.0, 92.0), (104.0, 32.0), (140.0, 32.0), (176.0, 32.0), (212.0, 194.0)])
+    {
+        assert_rect(scene.frame(*group), rect(8.0, y, 304.0, height));
+        assert!(!scene.layout.node(*group).unwrap().culled);
+    }
+
+    // A max or aspect ratio bounds a fit viewport, so off-window copies
+    // still use estimates and stay culled.
+    for ratio in [false, true] {
+        let mut bounded = Scene::new(800.0, 600.0);
+        let (scroller, rows, _) = virtual_list(&mut bounded, 1000, 0.0);
+        let style = bounded.style(scroller);
+        style.height = SizeValue::Fit;
+        if ratio {
+            style.aspect_ratio = Some(1.5);
+        } else {
+            style.max_height = Some(Length::px(200.0));
+        }
+        assert!(!bounded.run().unsettled);
+        assert_close(bounded.frame(scroller).height, 200.0);
+        assert!(bounded.layout.node(rows[8]).unwrap().culled);
+    }
+}
+
+#[test]
 fn a_thing_to_lay_out_keeps_its_culled_item_for_one_layout() {
     let mut scene = Scene::new(800.0, 600.0);
     let (_, rows, inners) = virtual_list(&mut scene, 1000, 0.0);

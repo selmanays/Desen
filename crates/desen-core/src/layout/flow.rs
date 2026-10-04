@@ -74,11 +74,28 @@ impl Solver<'_> {
         if let (AxisIn::Exact(a), AxisIn::Exact(b)) = (w, h) {
             return Size::new(nonneg(a), nonneg(b));
         }
-        let key = CacheKey::new(w, h, &ctx, self.style(id));
+        let style = self.style(id);
+        let ratio = style.aspect_ratio.filter(|r| r.is_finite() && *r > 0.0);
+        if let Some(scroll) = style.scroll.filter(|s| s.virtualization) {
+            // S3: an unbounded fit viewport takes its whole content size.
+            // A cap, max or aspect ratio can bound it before virtualization.
+            let fitted = [
+                matches!(w, AxisIn::Fit(None)) && !(ratio.is_some() && matches!(h, AxisIn::Exact(_))),
+                matches!(h, AxisIn::Fit(None)) && ratio.is_none(),
+            ];
+            let whole = [Axis::X, Axis::Y].into_iter().any(|axis| {
+                fitted[axis.index()]
+                    && scroll.axis.scrolls(axis)
+                    && style.max(axis).and_then(|l| l.resolve(ctx.reference[axis.index()])).is_none()
+            });
+            if whole && let Some(info) = self.info_mut(id) {
+                info.measure_whole = true;
+            }
+        }
+        let key = CacheKey::new(w, h, &ctx, self.style(id), self.measures_whole(id));
         if let Some(size) = self.s.sizes.get(id, key) {
             return size;
         }
-        let ratio = self.style(id).aspect_ratio.filter(|r| r.is_finite() && *r > 0.0);
         let refs = ctx.reference;
         let (width, height) = match (w, h) {
             (AxisIn::Exact(a), AxisIn::Exact(b)) => (a, b),
@@ -120,7 +137,7 @@ impl Solver<'_> {
         match (w, h) {
             (AxisIn::Fit(cap), AxisIn::Fit(_)) if !self.measures_eagerly(id) => {
                 // Keyed with an open height, which the width never reads.
-                let key = CacheKey::new(w, AxisIn::Fit(None), &ctx, self.style(id));
+                let key = CacheKey::new(w, AxisIn::Fit(None), &ctx, self.style(id), self.measures_whole(id));
                 if let Some(width) = self.s.fit_widths.get(id, key) {
                     return width;
                 }

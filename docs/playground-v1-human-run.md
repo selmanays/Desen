@@ -141,3 +141,12 @@ Bu adımlar önceki kabulün devamı sayılmaz; tasarımcı yeniden deneyerek i�
 - [ ] Menüde seçili olmayan bir öğenin ve `Clear value` satırının üzerine gel; açık gri hover arka planını gör.
 - [ ] Templates → `property-row` çalışma alanında `options-hover`, `color` ve `color-empty` örneklerini gör; Layers’taki `field/swatch` Thing’inin özelliklerini incele. Boş renk alanında boya yoktur.
 - [ ] Aynı geri bildirimi macOS shell’de dene.
+
+## Property accordion’ları — ayrı kabul
+
+- [ ] Boş Thing seç: ana property parentlerinin tümü kapalıdır. Bir başlığı açıp kapat; atama oluşmaz.
+- [ ] Bir property’ye değer yaz; başka Thing seçip geri dön. Yalnız atama içeren parentler açık başlar; `false` ve `0` da atama sayılır.
+- [ ] Bir grubu elle kapatıp aç; yazılmış değer, geçersiz taslak ve hata metni korunur.
+- [ ] Grup içindeki dropdown, serbest input ve keyed satırları düzenle; mevcut komutlar çalışır.
+- [ ] Templates → `property-group` içinde `closed` ve `open` örneklerini, Layers’taki başlık ve satır Thing’lerini gör.
+- [ ] Aynı adımları macOS shell’de dene.
