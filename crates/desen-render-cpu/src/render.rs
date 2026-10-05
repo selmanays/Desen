@@ -4,6 +4,7 @@
 //! painted whole (09 §3.2 item 6) on any stack.
 
 use crate::blur::{self, BlurScratch};
+use crate::border::Pattern;
 use crate::composite::{Surface, apply_alpha_mask, composite_layer, fill_box, fill_mask, over};
 use crate::geom::{Mat3, PixelRect};
 use crate::glyph::{self, Entry, Glyph, GlyphCache, GlyphKey, Outline, Shape};
@@ -525,10 +526,6 @@ impl Renderer {
             if widths[i] == 0.0 {
                 continue;
             }
-            if side.style != BorderStyle::Solid {
-                self.skipped.insert(Skipped::BORDER_STYLE);
-                continue;
-            }
             shaders[i] = self.shader(&side.paint, m);
         }
         if shaders.iter().all(Option::is_none) {
@@ -553,7 +550,7 @@ impl Renderer {
         // One paint for every side with a width: a single band fill.
         let first = sides.iter().zip(&widths).find(|(_, w)| **w > 0.0).map(|(s, _)| (&s.paint, s.style));
         let uniform = sides.iter().zip(&widths).all(|(s, w)| *w == 0.0 || Some((&s.paint, s.style)) == first);
-        if uniform {
+        if uniform && first.is_some_and(|(_, style)| style == BorderStyle::Solid) {
             if let Some(shader) = shaders.iter().flatten().next().copied() {
                 self.fill_edges(FillRule::NonZero, &shader, dst, clip);
             }
@@ -585,7 +582,8 @@ impl Renderer {
             );
             wedges[i] = Some(mask);
         }
-        mix_sides(dst, &band, &wedges, &shaders, clip);
+        let patterns = std::array::from_fn(|i| Pattern::new(sides[i].style, i, rect, radii, widths, m));
+        mix_sides(dst, &band, &wedges, &shaders, &patterns, clip);
         self.masks.push(band);
         for mask in wedges.into_iter().flatten() {
             self.masks.push(mask);
@@ -890,6 +888,7 @@ fn mix_sides(
     band: &Mask,
     wedges: &[Option<Mask>; 4],
     shaders: &[Option<Shader<'_>>; 4],
+    patterns: &[Option<Pattern>; 4],
     clip: PixelRect,
 ) {
     let area = band.rect.intersect(&clip).intersect(&dst.rect);
@@ -901,13 +900,17 @@ fn mix_sides(
             }
             let mut sum = 0u32;
             let mut acc = [0u32; 4];
-            for (wedge, shader) in wedges.iter().zip(shaders) {
+            for ((wedge, shader), pattern) in wedges.iter().zip(shaders).zip(patterns) {
                 let Some(wedge) = wedge else { continue };
                 let w = u32::from(wedge.at(x, y));
+                if w == 0 {
+                    continue;
+                }
                 sum += w;
                 if let Some(shader) = shader {
+                    let coverage = pattern.as_ref().map_or(255, |p| p.coverage(x, y));
                     for (a, c) in acc.iter_mut().zip(shader.at(x, y)) {
-                        *a += w * u32::from(c);
+                        *a += w * ((u32::from(c) * u32::from(coverage) + 127) / 255);
                     }
                 }
             }

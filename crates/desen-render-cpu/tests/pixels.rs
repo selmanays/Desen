@@ -141,6 +141,115 @@ fn rounded_borders_follow_inner_radii() {
 }
 
 #[test]
+fn dashed_borders_follow_width_and_restart_on_each_side() {
+    let mut border = solid_border(2.0, BLACK);
+    border.style = BorderStyle::Dashed;
+    let f = frame(
+        40,
+        32,
+        vec![
+            background(40.0, 32.0),
+            rounded_part(2, Rect::new(4.0, 4.0, 32.0, 24.0), NO_RADII, None, Borders::uniform(border)),
+        ],
+    );
+    let (pixels, report) = render(&f);
+    assert!(report.skipped.is_empty());
+    // Every side has six painted pixels, then four empty pixels, starting
+    // again at its clockwise corner rather than continuing the perimeter.
+    for offset in 2..20 {
+        let expected = if offset % 10 < 6 { [0, 0, 0, 255] } else { [255; 4] };
+        assert_eq!(px(&pixels, 40, 4 + offset, 4), expected, "top {offset}");
+        assert_eq!(px(&pixels, 40, 35, 4 + offset), expected, "right {offset}");
+        assert_eq!(px(&pixels, 40, 35 - offset, 27), expected, "bottom {offset}");
+        assert_eq!(px(&pixels, 40, 4, 27 - offset), expected, "left {offset}");
+    }
+}
+
+#[test]
+fn dotted_borders_draw_round_dots_with_width_sized_gaps() {
+    let mut border = solid_border(6.0, BLACK);
+    border.style = BorderStyle::Dotted;
+    let mut borders = Borders::none();
+    borders.top = border;
+    let f = frame(
+        40,
+        20,
+        vec![
+            background(40.0, 20.0),
+            rounded_part(2, Rect::new(4.0, 4.0, 32.0, 12.0), NO_RADII, None, borders),
+        ],
+    );
+    let (pixels, report) = render(&f);
+    assert!(report.skipped.is_empty());
+    assert_eq!(px(&pixels, 40, 6, 6), [0, 0, 0, 255]);
+    assert_eq!(px(&pixels, 40, 18, 6), [0, 0, 0, 255]);
+    assert_eq!(px(&pixels, 40, 12, 6), [255; 4]);
+    assert!(px(&pixels, 40, 4, 4)[0] > 245, "dot corner should be almost uncovered");
+    let edge = px(&pixels, 40, 4, 6);
+    assert!(edge[0] > 0 && edge[0] < 255, "circular edge: {edge:?}");
+    // Width may exceed the box: the first dot then extends beyond its
+    // side and is clipped by the border band, without reversing the path.
+    let mut wide = solid_border(20.0, BLACK);
+    wide.style = BorderStyle::Dotted;
+    let part = rounded_part(3, Rect::new(4.0, 4.0, 8.0, 8.0), NO_RADII, None, Borders::uniform(wide));
+    let wide_frame = frame(20, 20, vec![background(20.0, 20.0), part.clone()]);
+    let (wide_pixels, report) = render(&wide_frame);
+    assert!(report.skipped.is_empty());
+    assert_eq!(px(&wide_pixels, 20, 8, 6), [0, 0, 0, 255]);
+    let mut layer = Layer::plain(4);
+    layer.transform = [0.0, -1.0, 16.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0];
+    layer.parts = vec![part];
+    let (rotated, _) = render(&frame(20, 20, vec![background(20.0, 20.0), layer_part(5, layer)]));
+    assert_eq!(wide_pixels, rotated, "oversized round dots changed under a quarter turn");
+}
+
+#[test]
+fn patterned_rounded_borders_transform_and_repaint_without_changing_the_band() {
+    let styles = [BorderStyle::Dashed, BorderStyle::Dotted, BorderStyle::Dashed, BorderStyle::Dotted];
+    let widths = [2.0, 4.0, 3.0, 6.0];
+    let make = |patterned: bool| {
+        let sides = std::array::from_fn::<_, 4, _>(|i| Border {
+            width: widths[i],
+            paint: Paint::Solid(BLACK),
+            style: if patterned { styles[i] } else { BorderStyle::Solid },
+        });
+        let mut layer = Layer::plain(3);
+        layer.transform = [0.0, -1.5, 56.0, 1.5, 0.0, 4.0, 0.0, 0.0, 1.0];
+        layer.parts = vec![rounded_part(
+            4,
+            Rect::new(0.0, 0.0, 28.0, 32.0),
+            [p(10.0, 7.0), p(5.0, 8.0), p(12.0, 10.0), p(7.0, 12.0)],
+            None,
+            Borders {
+                top: sides[0].clone(),
+                right: sides[1].clone(),
+                bottom: sides[2].clone(),
+                left: sides[3].clone(),
+            },
+        )];
+        frame(64, 52, vec![background(64.0, 52.0), layer_part(5, layer)])
+    };
+    let (solid, _) = render(&make(false));
+    let mut f = make(true);
+    let (patterned, report) = render(&f);
+    assert!(report.skipped.is_empty());
+    let mut paint = 0;
+    let mut gaps = 0;
+    for (s, p) in solid.chunks_exact(4).zip(patterned.chunks_exact(4)) {
+        assert!(p[0] >= s[0], "pattern painted outside the rounded border band");
+        paint += usize::from(p[0] < 255);
+        gaps += usize::from(s[0] < 255 && p[0] == 255);
+    }
+    assert!(paint > 100 && gaps > 100, "paint {paint}, gaps {gaps}");
+    let mut renderer = Renderer::new();
+    let mut pixels = vec![0; patterned.len()];
+    renderer.render(&f, &mut pixels).unwrap();
+    f.damage = vec![Rect::new(7.0, 7.0, 35.0, 24.0), Rect::new(18.0, 20.0, 39.0, 25.0)];
+    renderer.render(&f, &mut pixels).unwrap();
+    assert_eq!(pixels, patterned, "partial damage changed pattern phase or coverage");
+}
+
+#[test]
 fn layer_clips_pixel_aligned_and_smooth() {
     let mut sharp = Layer::plain(10);
     sharp.clip = Some(Clip { rect: Rect::new(4.0, 4.0, 12.0, 12.0), radii: NO_RADII });
@@ -509,12 +618,13 @@ fn unsupported_content_is_reported() {
         ],
     );
     let (pixels, report) = render(&f);
-    for flag in [Skipped::LAYER_BLUR, Skipped::IMAGE, Skipped::BORDER_STYLE, Skipped::MISSING_GLYPH] {
+    for flag in [Skipped::LAYER_BLUR, Skipped::IMAGE, Skipped::MISSING_GLYPH] {
         assert!(report.skipped.contains(flag), "{flag:?}");
     }
-    // The solid sides are still painted; the dashed top side is left out.
+    assert!(!report.skipped.contains(Skipped::BORDER_STYLE));
+    // Supported patterned sides still paint beside unsupported content.
     assert_eq!(px(&pixels, 8, 0, 4), [0, 0, 0, 255]);
-    assert_eq!(px(&pixels, 8, 4, 0), [0, 0, 0, 0]);
+    assert_eq!(px(&pixels, 8, 4, 0), [0, 0, 0, 255]);
 }
 
 fn shadowed(bounds: Rect, radius: f32, fill: Rgba8, shadow: Shadow) -> Part {

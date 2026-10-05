@@ -12,6 +12,7 @@
 
 mod blend;
 mod blur;
+mod border;
 mod composite;
 mod geom;
 mod glyph;
@@ -36,7 +37,7 @@ impl Skipped {
     /// Blurred shadows under a projective transform or with a device σ
     /// above 64 px.
     pub const SHADOW: Skipped = Skipped(1 << 1);
-    /// Dashed and dotted border sides.
+    /// Reserved border-style flag; all current border styles are supported.
     pub const BORDER_STYLE: Skipped = Skipped(1 << 2);
     /// Path and text strokes.
     pub const STROKE: Skipped = Skipped(1 << 3);

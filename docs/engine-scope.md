@@ -1,6 +1,6 @@
 # Engine’in uyguladığı kapsam
 
-Son güncelleme: 2026-10-04
+Son güncelleme: 2026-10-06
 
 İlk engine'in [Desen App](../app/app.desen/)'i çalıştırmak için gerçeklemesi gereken language 1 alt kümesi. Alt küme iki kaynaktan çıkar: package'ın gerçekten kullandıkları ve onların altında engine'in yapması gerekenler. Kurallar spec'tedir; bu doküman sadece hangilerinin ilk engine'e girdiğini söyler ve section'lara bağlanır. Engine 1.0 yine language 1'in tamamını gerçekler; bu alt küme ilk kabul testinin ([sürüm 1](../app/docs/version-1.md)) sınırıdır ve [engineering.md](engineering.md)'deki adımların sırasını izler.
 
@@ -263,12 +263,13 @@ Kodların anlamı ve seviyesi [10](language/10-diagnostics.md) §6'dadır.
 | | Gereken | Bu sürümün dışında |
 |---|---|---|
 | `layer` | affine `transform` (scroll ve zoom için öteleme ve uniform scale), `clip` (rect ve radii) | projective transform, `opacity` < 1, `blend`, `filters`, `blur`, `backdrop`, `mask` |
-| `rect` | bounds, radii, RGBA8 fill, dört kenar `solid` border | `dashed`, `dotted`, shadow'lar, gradient |
+| `rect` | bounds, radii, RGBA8 fill, dört kenar `solid`, `dashed`, `dotted` border | shadow'lar, gradient |
 | `text` | glyph run'ları, RGBA8 paint | `stroke` |
 | `path` | IME preedit'inin alt çizgisi (§3.3); glyph outline'larıyla aynı rasterizer | stroke'lu ve dash'li path'ler |
 | `image` | — | hepsi |
 
 - Resource'lar: `glyph` (outline command'ları). `color-layers` (emoji), `image` ve `media` Bu sürümün dışındadır.
+- Kesik ve noktalı border deseni [schema/02](language/schema/02-appearance-content.md) PA4’teki kalınlık oranlarını izler; her köşede yeniden başlar. Bu ortak renderer desteğidir; App işaretlerinin rengi ve kullanımı App tasarımındadır.
 - Kurallar: f32 çevirimi, row-major matris, premultiplied sRGB compositing, boya sırası, damage, resource yaşam döngüsü (§3.2), pixel snapping (§3.4). Hit-testing renderer'da değildir.
 
 **Shell → core** ([09](language/09-engine-publish-security.md) §4):
