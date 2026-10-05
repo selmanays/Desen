@@ -556,6 +556,17 @@ fn a_shorthand_groups_lines_are_a_minimal_cover() {
 }
 
 #[test]
+fn a_single_leaf_shorthand_can_be_updated_through_its_leaf_repeatedly() {
+    let e = editor(&[("pages/home.dsn", "thing home\n")]);
+    let e = set(&e, &home(), "geometry.transform.rotate.z", "90deg");
+    let e = set(&e, &home(), "geometry.transform.rotate.z", "180deg");
+    assert!(home_text(&e).contains("  geometry.transform.rotate: 180deg\n"));
+    let e = set(&e, &home(), "content.text.selection.enabled", "true");
+    let e = set(&e, &home(), "content.text.selection.enabled", "false");
+    assert!(home_text(&e).contains("  content.text.selection: false\n"));
+}
+
+#[test]
 fn a_cover_with_an_expression_is_left_alone() {
     let e = editor(&[("pages/home.dsn", "thing home\n  layout.distribution.padding.top: 1 + 1\n")]);
     let e = select(&e, &home());

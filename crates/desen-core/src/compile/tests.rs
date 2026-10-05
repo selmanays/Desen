@@ -87,6 +87,7 @@ fn lowers_the_playground() {
             "pressed",
             "clickable",
             "templatePositions",
+            "rotating",
             "resizing",
             "completedResize",
             "moving",

@@ -375,8 +375,13 @@ impl Edit {
     }
 
     fn set(&mut self, line: &LineRef, value: &Value) -> Result<(), Rejection> {
-        let key = canonical(line)?;
+        let mut key = canonical(line)?;
         let thing = self.thing_mut(&line.thing)?;
+        if !line.is_argument()
+            && let Some(existing) = super::cover::single_leaf_line(thing, &key)
+        {
+            key = existing.to_string();
+        }
         if line.is_argument() {
             match thing.arguments.get_mut(&key) {
                 Some(member) => member.value = value.clone(),

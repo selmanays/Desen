@@ -606,6 +606,7 @@ impl Engine {
         let capture = self.input.capture_target().and_then(|c| hits.iter().position(|h| h.id == c));
         let gesture = self.input.claim().and_then(|kind| match kind {
             ClaimKind::Resize => self.input.resize_cursor(&self.pipeline).map(cursor::GestureCursor::Fixed),
+            ClaimKind::Rotate => Some(cursor::GestureCursor::Fixed(Cursor::Rotate)),
             ClaimKind::TextSelection => Some(cursor::GestureCursor::Fixed(Cursor::IBeam)),
             ClaimKind::ScrollPan => Some(cursor::GestureCursor::Fixed(Cursor::Grabbing)),
             _ => None,

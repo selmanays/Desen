@@ -45,6 +45,7 @@ thing playground
     $pressed: { id: text, canvas: boolean }?,
     $clickable: boolean = true,
     $templatePositions: map<desen::Point> = {},
+    $rotating: { source: text, start: angle, document: desen::Package }?,
     $resizing: { source: text, node: text, kind: place | geometry | presentation, origin: any, size: desen::Size, fitWidth: boolean, fitHeight: boolean, ratio: number?, zone: desen::ResizeZone, locked: boolean, alignment: desen::Point, document: desen::Package }?,
     $completedResize: { source: text, node: text, kind: place | geometry | presentation, origin: any, size: desen::Size, zone: desen::ResizeZone, locked: boolean, alignment: desen::Point, lastBounds: desen::Rect?, page: text?, selection: { id: text, canvas: boolean }?, proposal: desen::Package, document: desen::Package }?,
     $moving: { source: text, parent: text?, kind: place | geometry | presentation, origin: any, position: desen::Point?, document: desen::Package }?,
@@ -77,7 +78,7 @@ thing playground
     $resizePosition = $resizeContext != none and $resizeShift != none ? { x: $resizeContext.origin.x + $resizeShift.x, y: $resizeContext.origin.y + $resizeShift.y } : none,
     $resizedX = $resizing == none ? none : $resizePosition == none or $resizeShift == none or $resizeShift.x == 0 and ($resizeShift.y == 0 or $resizing.kind == geometry) or $resizing.kind == presentation ? { document: $resizing.document, refusal: none } : $resizing.kind == place ? run-command($resizing.document, { op: place, target: $resizing.source, x: $resizePosition.x, y: $resizePosition.y }, $resizing.source, $page) : run-command($resizing.document, { op: set, target: "{$resizing.source}@geometry.position.x", value: $resizePosition.x }, $resizing.source, $page),
     $resized = $resizing != none and $resizedX != none and $resizePosition != none and $resizeShift != none and $resizedX.refusal == none and $resizing.kind == geometry and $resizeShift.y != 0 ? run-command($resizedX.document, { op: set, target: "{$resizing.source}@geometry.position.y", value: $resizePosition.y }, $resizing.source, $page) : $resizedX,
-    $displayDocument = $resized.document ?? $moving.document ?? $document,
+    $displayDocument = $rotating.document ?? $resized.document ?? $moving.document ?? $document,
     $pages: list<{ name: text, file: text, kind: page | template, roots: list<desen::Thing>, placements: map<desen::Point>? }> = sort(map(entries($displayDocument.pages), $e -> {
       name: $e.key,
       file: "pages/{$e.key}.dsn",
@@ -570,12 +571,23 @@ thing playground
       // The mark belongs to the same scroll tree as the drawings. Its actual world-space bounds follow camera
       // changes; the general direct-manipulation rules handle anchoring and ancestor autoscroll.
       state.derived: {
-        $localBox = $selection != none and $selection.canvas ? @{$selection.id}.geometry.space.bounds(local) : none,
-        $ratioLock = find($nodes, $n -> $n.id == $selection.id).properties["manipulation.resizable.lock-aspect-ratio"] == true,
+        $localBox: desen::Rect? = $selection != none and $selection.canvas ? @{$selection.id}.geometry.space.bounds(local) : none,
+        $ratioLock: boolean = find($nodes, $n -> $n.id == $selection.id).properties["manipulation.resizable.lock-aspect-ratio"] == true,
         $selectedBox: desen::Rect? = $selection != none and $selection.canvas ? @{$selection.id}.geometry.space.bounds(self) : none,
-        $box = $selectedBox != none ? rect(self.geometry.space.convert({ x: $selectedBox.x, y: $selectedBox.y }, local, world), self.geometry.space.convert({ x: $selectedBox.x + $selectedBox.width, y: $selectedBox.y + $selectedBox.height }, local, world)) : none,
-        $markBox = $box != none ? rect($box.x - self.geometry.space.content(local).x, $box.y - self.geometry.space.content(local).y, $box.width, $box.height) : rect(0, 0, 0, 0),
-        $pixelScale = 1 / (self.scroll.zoom.value * self.responsive.density),
+        $box: desen::Rect? = $selectedBox != none ? rect(self.geometry.space.convert({ x: $selectedBox.x, y: $selectedBox.y }, local, world), self.geometry.space.convert({ x: $selectedBox.x + $selectedBox.width, y: $selectedBox.y + $selectedBox.height }, local, world)) : none,
+        $markBox: desen::Rect = $box != none ? rect($box.x - self.geometry.space.content(local).x, $box.y - self.geometry.space.content(local).y, $box.width, $box.height) : rect(0, 0, 0, 0),
+        $localStart: desen::Point? = $localBox != none ? @{$selection.id}.geometry.space.convert({ x: 0, y: 0 }, local, viewport) : none,
+        $poseStart: desen::Point? = $localStart != none ? self.geometry.space.convert($localStart, viewport, world) : none,
+        $localX: desen::Point? = $localBox != none ? @{$selection.id}.geometry.space.convert({ x: 1, y: 0 }, local, viewport) : none,
+        $poseX: desen::Point? = $localX != none ? self.geometry.space.convert($localX, viewport, world) : none,
+        $localY: desen::Point? = $localBox != none ? @{$selection.id}.geometry.space.convert({ x: 0, y: 1 }, local, viewport) : none,
+        $poseY: desen::Point? = $localY != none ? self.geometry.space.convert($localY, viewport, world) : none,
+        $vx: desen::Point? = $poseX != none and $poseStart != none ? { x: $poseX.x - $poseStart.x, y: $poseX.y - $poseStart.y } : none,
+        $vy: desen::Point? = $poseY != none and $poseStart != none ? { x: $poseY.x - $poseStart.x, y: $poseY.y - $poseStart.y } : none,
+        $sx: number = $vx != none ? sqrt($vx.x * $vx.x + $vx.y * $vx.y) : 0,
+        $det: number = $vx != none and $vy != none ? $vx.x * $vy.y - $vx.y * $vy.x : 0,
+        $markPose: { box: desen::Rect, rotation: angle, scale: desen::Point, skew: angle }? = $localBox != none and $localBox.width > 0 and $localBox.height > 0 and $poseStart != none and $vx != none and $vy != none and $sx > 0 ? { box: rect($poseStart.x + ($vx.x * $localBox.width + $vy.x * $localBox.height - $localBox.width) / 2 - self.geometry.space.content(local).x, $poseStart.y + ($vx.y * $localBox.width + $vy.y * $localBox.height - $localBox.height) / 2 - self.geometry.space.content(local).y, $localBox.width, $localBox.height), rotation: atan2($vx.y, $vx.x), scale: { x: $sx, y: $det / $sx }, skew: atan2($vx.x * $vy.x + $vx.y * $vy.y, $det) } : none,
+        $pixelScale: number = 1 / (self.scroll.zoom.value * self.responsive.density),
       }
 
       // Each independent root is drawn directly once per example, with its own authored dimensions.
@@ -595,6 +607,7 @@ thing playground
         box: $markBox
         lock: $ratioLock and $localBox != none and $localBox.width > 0 and $localBox.height > 0
         pixelScale: $pixelScale
+        pose: $markPose
         existence.mounted: $box != none
         manipulation.resizable.start: if $selection != none and $picked != none then [
           set $moving = none,
@@ -683,6 +696,20 @@ thing playground
             if $resizing.kind == presentation and $resizePosition != none then set $templatePositions = put($templatePositions, [$resizing.source], $resizePosition),
           ],
           set $resizing = none,
+        ]
+        manipulation.rotatable.start: if $selection != none and $picked != none then [
+          set $moving = none,
+          set $resizing = none,
+          set $completedResize = none,
+          set $rotating = { source: $picked.id, start: @{$selection.id}.geometry.transform.rotate.z ?? 0deg, document: $document },
+        ]
+        manipulation.rotatable.rotate: if $rotating != none then [
+          let $result = run-command($document, { op: set, target: "{$rotating.source}@geometry.transform.rotate.z", value: $rotating.start + event.angle }, $rotating.source, $open.file),
+          if $result.refusal == none then set $rotating.document = $result.document,
+        ]
+        manipulation.rotatable.end: [
+          if $rotating != none and not event.cancelled then set $document = $rotating.document,
+          set $rotating = none,
         ]
         // A release can include motion after the last layout. Its next real measurement settles the anchor.
         logic.when($completedResize != none and $document == $completedResize.document and $selection == $completedResize.selection and $page == $completedResize.page and @{$completedResize.node}.geometry.space.bounds(local) != $completedResize.lastBounds): if $completedResize != none then [

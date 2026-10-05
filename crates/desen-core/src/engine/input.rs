@@ -19,7 +19,7 @@ use desen_frame::{
 };
 
 use crate::diag::Diagnostic;
-use crate::interaction::constants::{MOVE_KEY_STEP_PX, MOVE_KEY_STEP_SHIFT_PX};
+use crate::interaction::constants::{MOVE_KEY_STEP_PX, MOVE_KEY_STEP_SHIFT_PX, ROTATE_SHIFT_SNAP_DEG};
 use crate::interaction::focus::{Focus, FocusTarget, FocusTree, TaskModality, press_focus};
 use crate::interaction::is_apple;
 use crate::interaction::keys::{
@@ -51,7 +51,7 @@ use super::facts;
 use super::hit::hit_test;
 use super::pipeline::{Pipeline, Scrolled, number, point_value, record};
 use super::program::{Event, Field, Outcome, Payload, PayloadCall, Program, QueuedEvent, TaskKind};
-use super::resizing::{self, ResizeZone};
+use super::resizing::{self, HandleZone, ResizeZone};
 use super::scene::ThingId;
 use super::scene::{GeometryError, Space};
 use super::text::paragraph_kind;
@@ -109,6 +109,17 @@ struct PointerMotion {
     raw: layout::Point,
     scrolls: Vec<(ThingId, (layout::Point, f64))>,
     last_pointer: Point,
+}
+
+#[derive(Debug, Clone)]
+struct Rotating {
+    thing: ThingId,
+    pivot: layout::Point,
+    x: layout::Point,
+    y: layout::Point,
+    last: f64,
+    raw: f64,
+    angle: f64,
 }
 
 #[derive(Debug, Clone)]
@@ -209,7 +220,8 @@ pub(super) struct InputState {
     bar_drag: Option<BarDrag>,
     moving: Option<Moving>,
     resizing: Option<Resizing>,
-    press_zone: Option<(ThingId, ResizeZone)>,
+    rotating: Option<Rotating>,
+    press_zone: Option<(ThingId, HandleZone)>,
     press_position: Option<Point>,
     /// Autoscroll's synthetic move runs on its newly laid-out geometry.
     scroll_move: bool,
@@ -249,6 +261,7 @@ impl InputState {
             bar_drag: None,
             moving: None,
             resizing: None,
+            rotating: None,
             press_zone: None,
             press_position: None,
             scroll_move: false,
@@ -522,6 +535,15 @@ fn advance_pointer(
     true
 }
 
+fn rotation_position(rotating: &Rotating, point: Point) -> f64 {
+    let px = f64::from(point.x) - rotating.pivot.x;
+    let py = f64::from(point.y) - rotating.pivot.y;
+    let det = rotating.x.x * rotating.y.y - rotating.x.y * rotating.y.x;
+    let x = (px * rotating.y.y - py * rotating.y.x) / det;
+    let y = (py * rotating.x.x - px * rotating.x.y) / det;
+    y.atan2(x).to_degrees()
+}
+
 fn resize_call(cx: &mut Cx<'_>, thing: ThingId, point: layout::Point) -> Option<PayloadCall> {
     let p = vector(cx, thing, point, Space::Local, Space::Viewport)?;
     Some(PayloadCall::Delta { from: (0.0, 0.0), to: (p.x, p.y) })
@@ -670,7 +692,7 @@ impl InputState {
                     axis,
                 )
             {
-                self.press_zone = Some((thing, zone));
+                self.press_zone = Some((thing, HandleZone::Resize(zone)));
                 self.pointer.refresh_zone(thing, Zone::Resize);
             }
         }
@@ -679,7 +701,14 @@ impl InputState {
             let space = self.keys.is_held("Space");
             let press = match press_bar {
                 Some(b) => PressHit { target: Some(b.scroller), zone: None, scrollbar: true },
-                None => PressHit { target: hit, zone: zone.map(|_| Zone::Resize), scrollbar: false },
+                None => PressHit {
+                    target: hit,
+                    zone: zone.map(|z| match z {
+                        HandleZone::Resize(_) => Zone::Resize,
+                        HandleZone::Rotate => Zone::Rotate,
+                    }),
+                    scrollbar: false,
+                },
             };
             self.pointer.input(input, cx.t, press, &tree, space, &mut steps);
         }
@@ -719,10 +748,13 @@ impl InputState {
                         self.start_move(cx, claim.thing, None);
                     } else if claim.kind == ClaimKind::Resize {
                         self.start_resize(cx, claim.thing);
+                    } else if claim.kind == ClaimKind::Rotate {
+                        self.start_rotate(cx, claim.thing);
                     }
                 }
                 PointerStep::ClaimMove { claim, position, delta, total } => match claim.kind {
                     ClaimKind::Resize => self.resize_pointer(cx, claim.thing, position, delta),
+                    ClaimKind::Rotate => self.rotate_pointer(cx, position),
                     ClaimKind::Move => self.move_pointer(cx, claim.thing, position, delta),
                     ClaimKind::TextSelection => self.drag_select(cx, claim.thing, position),
                     ClaimKind::ScrollPan => self.pan(cx, claim.thing, delta),
@@ -735,6 +767,8 @@ impl InputState {
                         self.end_move(cx, cancelled);
                     } else if claim.kind == ClaimKind::Resize {
                         self.end_resize(cx, cancelled);
+                    } else if claim.kind == ClaimKind::Rotate {
+                        self.end_rotate(cx, cancelled);
                     }
                     if claim.kind == ClaimKind::TextSelection
                         && let Some(model) = self.texts.get_mut(&claim.thing)
@@ -907,7 +941,10 @@ impl InputState {
     }
 
     fn start_resize(&mut self, cx: &mut Cx<'_>, thing: ThingId) {
-        let Some((_, zone)) = self.press_zone.filter(|&(target, _)| target == thing) else { return };
+        let Some((_, HandleZone::Resize(zone))) = self.press_zone.filter(|&(target, _)| target == thing)
+        else {
+            return;
+        };
         if !self.editable(cx, thing) || axis(&cx.leaf(thing, leaf!("manipulation.resizable.axis"))).is_none()
         {
             return;
@@ -1002,6 +1039,90 @@ impl InputState {
             .call("offset", offset)
             .field("cancelled", Value::Boolean(cancelled));
         cx.dispatch(resizing.thing, &Event::new("manipulation.resizable.end"), &payload);
+    }
+
+    fn start_rotate(&mut self, cx: &mut Cx<'_>, thing: ThingId) {
+        if !self.editable(cx, thing)
+            || cx.leaf(thing, leaf!("manipulation.rotatable.enabled")) != Value::Boolean(true)
+        {
+            return;
+        }
+        let geometry = cx.pipeline.geometry();
+        let Ok(bounds) = geometry.bounds(thing, Space::Local) else { return };
+        let Some(entry) = cx.pipeline.entry_of(thing) else { return };
+        let Some(style) = cx.pipeline.tree.style(entry.node) else { return };
+        let transform = style.transform.unwrap_or_default();
+        let origin = layout::Point::new(
+            transform.origin[0].resolve_or_px(Some(bounds.width)),
+            transform.origin[1].resolve_or_px(Some(bounds.height)),
+        );
+        let Ok(pivot) = geometry.convert_point(thing, origin, Space::Local, Space::Viewport) else { return };
+        let Ok(x) =
+            geometry.convert_vector(thing, layout::Point::new(1.0, 0.0), Space::Local, Space::Viewport)
+        else {
+            return;
+        };
+        let Ok(y) =
+            geometry.convert_vector(thing, layout::Point::new(0.0, 1.0), Space::Local, Space::Viewport)
+        else {
+            return;
+        };
+        if (x.x * y.y - x.y * y.x).abs() <= f64::EPSILON {
+            return;
+        }
+        self.end_rotate(cx, true);
+        let mut rotating = Rotating { thing, pivot, x, y, last: 0.0, raw: 0.0, angle: 0.0 };
+        let position = self.press_position.or(self.position).unwrap_or_default();
+        rotating.last = rotation_position(&rotating, position);
+        self.rotating = Some(rotating);
+        cx.readout(thing, "manipulation.dragging", Value::Boolean(true));
+        let payload = Payload::default()
+            .call("position", point_call(position))
+            .field("modifiers", modifiers_value(self.current_modifiers(), cx.os()));
+        cx.dispatch(thing, &Event::new("manipulation.rotatable.start"), &payload);
+    }
+
+    fn rotate_pointer(&mut self, cx: &mut Cx<'_>, position: Point) {
+        let Some(mut rotating) = self.rotating.take() else { return };
+        let next = rotation_position(&rotating, position);
+        rotating.raw += (next - rotating.last + 180.0).rem_euclid(360.0) - 180.0;
+        rotating.last = next;
+        self.report_rotation(cx, &mut rotating);
+        self.rotating = Some(rotating);
+    }
+
+    fn report_rotation(&self, cx: &mut Cx<'_>, rotating: &mut Rotating) {
+        let step = match cx.leaf(rotating.thing, leaf!("manipulation.rotatable.step")) {
+            Value::Angle(step) if step > 0.0 => Some(step),
+            _ => None,
+        };
+        let step = if self.current_modifiers().shift {
+            if step.is_some() { None } else { Some(ROTATE_SHIFT_SNAP_DEG) }
+        } else {
+            step
+        };
+        let angle = step.map_or(rotating.raw, |step| (rotating.raw / step).round() * step);
+        let payload = Payload::default()
+            .field("angle", Value::Angle(angle))
+            .field("change", Value::Angle(angle - rotating.angle))
+            .field("modifiers", modifiers_value(self.current_modifiers(), cx.os()));
+        rotating.angle = angle;
+        cx.dispatch(rotating.thing, &Event::new("manipulation.rotatable.rotate"), &payload);
+    }
+
+    fn end_rotate(&mut self, cx: &mut Cx<'_>, cancelled: bool) {
+        if !cancelled && let Some(position) = self.pointer.position() {
+            self.rotate_pointer(cx, position);
+        }
+        let Some(rotating) = self.rotating.take() else { return };
+        cx.readout(rotating.thing, "manipulation.dragging", Value::Boolean(false));
+        if cx.pipeline.entry_of(rotating.thing).is_none() {
+            return;
+        }
+        let payload = Payload::default()
+            .field("angle", Value::Angle(rotating.angle))
+            .field("cancelled", Value::Boolean(cancelled));
+        cx.dispatch(rotating.thing, &Event::new("manipulation.rotatable.end"), &payload);
     }
 
     pub(super) fn resize_cursor(&self, pipeline: &Pipeline) -> Option<Cursor> {
@@ -1128,7 +1249,7 @@ impl InputState {
     /// dispatched to the deepest thing hit when the pinch began (its nearest
     /// enabled ancestor, 06 §4.11 item 5) and bubbles; then the zoom
     /// built-in runs unless it was prevented. A rotate has no built-in here:
-    /// nothing in the first engine is rotatable, so it is not consumed.
+    /// trackpad rotation is not yet connected to direct manipulation.
     pub fn gesture_input(&mut self, cx: &mut Cx<'_>, input: &GestureInput) {
         if input.kind != GestureKind::Pinch {
             return;
@@ -1934,11 +2055,13 @@ impl InputState {
         let lost = self.focus.focused_thing().filter(|&f| !cx.tree().focusable(f));
         let capture_lost = self.pointer.capture_target().is_some_and(|t| !cx.tree().can_receive(t));
         let move_lost = self.moving.as_ref().is_some_and(|m| !cx.tree().can_receive(m.thing));
+        let rotate_lost = self.rotating.as_ref().is_some_and(|r| !cx.tree().can_receive(r.thing));
         let resize_lost = self.resizing.as_ref().is_some_and(|r| !cx.tree().can_receive(r.thing));
         if hit == self.hit
             && lost.is_none()
             && !capture_lost
             && !move_lost
+            && !rotate_lost
             && !resize_lost
             && !self.scroll_move
         {
@@ -1952,6 +2075,9 @@ impl InputState {
         }
         if move_lost {
             self.end_move(cx, true);
+        }
+        if rotate_lost {
+            self.end_rotate(cx, true);
         }
         if resize_lost {
             self.end_resize(cx, true);

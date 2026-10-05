@@ -24,4 +24,6 @@ App büyüdükçe sıradan property kaydı 50 ms bütçesini aştı. Aktif ve ta
 
 Seçim tutamacı, düzenlenen Thing'in aynı scroll yüzeyindeki kardeşidir. Yalnız jest sahibinin alt ağacında anchoring'i durdurmak, iç scroller'ın boyut/konum değişimini geri almasına yol açıyordu. Genel S13 sınırı bu yüzden en yakın ancestor scroll yüzeyinin tüm alt ağacını kapsar. Jest ve son/iptal layout'u boyunca yalnız otomatik anchoring telafisi durur; açık scroll/zoom, autoscroll, clamp ve olağan yerleşim sürer. Bağımsız scroll yüzeyleri etkilenmez; jest sonrasında olağan içerik değişimleri yeniden anchoring kullanır. Bu teknik tercih, yeni bir kurucu ürün kararı veya App'e özel koşul değildir.
 
-Bu tur mevcut dikdörtgen geometri ve gerçek scroller zoom'u üzerinde doğrulanır. `geometry.transform` rotate/skew/scale leaf'lerinin Running aktarımı mevcut engine kapsamı dışında kalır; döndürülmüş tasarım desteği tamamlandı sayılmaz.
+İlk doğrulama dikdörtgen geometri ve scroller zoom’u ile yapıldı. Köşeden döndürme çalışması `rotate.z`, iki boyutlu scale/skew, translate ve origin aktarımını tamamlar; seçim template’i gerçek dönüşü izler. Üç boyutlu tilt/perspective ve touch rotasyonu bu çalışmanın kapsamı değildir.
+
+Döndürme sonrası hız doğrulaması henüz geçmedi: bu makinede aynı release engine ile eski App tasarımı yaklaşık 51 ms, yeni tasarım 52 ms değer kaydetme süresi verdi; bütçe 50 ms olarak korunur. İşlev testlerinin geçmesi bu hız kontrolünün yerine kabul edilmez.

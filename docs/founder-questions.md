@@ -4,6 +4,12 @@ Kurucunun sorgulamasıyla ortaya çıkan önemli konular. Her soru neyi açığa
 
 Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **uygulanıyor**, **kapandı**.
 
+## 2026-10-05 — Tutamacın dışından döndürme
+
+**İstek.** Köşe merkezinden biraz uzakta sürükleme döndürsün; davranış App seviyesinde tasarlanabilsin.
+
+**Karşılığı.** Mevcut `manipulation.rotatable` köşe jesti ve iki boyutlu transform aktarımı genel engine özelliği olarak tamamlanır. App template’i jesti etkinleştirir; App instance’ı bildirilen açıyı belge komutuna bağlar. Engine App’i tanımaz. Kurucu tutamaçların biraz küçültülmesini istedi. App tasarımında ölçü 10 fiziksel px olarak ayarlandı; kamera ve Thing ölçeği bu ölçüyü büyütmez. **Durum: uygulandı; insan kontrolü bekliyor.**
+
 ## 2026-10-05 — Tuvaldeki isim etiketinden seçim
 
 **İstek.** Thing üstündeki ada tıklamak ilgili kökü seçsin; isim yalnız kök seçiliyken seçim kenarlığıyla aynı renkte olsun. Davranış App seviyesinde tasarlansın.

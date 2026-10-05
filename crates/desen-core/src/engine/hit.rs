@@ -6,7 +6,15 @@
 //! point hits. The core does this itself: renderers never hit-test (09 §3.2
 //! item 4).
 
-use crate::layout::{Point, Rect};
+use crate::layout::{Matrix, Point, Rect};
+
+/// The exact painted shape in local space, including its ancestor transforms.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HitShape {
+    pub inverse: Matrix,
+    pub rect: Rect,
+    pub radii: [f64; 4],
+}
 
 /// One thing as painted. `parent` indexes an earlier entry.
 #[derive(Debug, Clone, PartialEq)]
@@ -15,6 +23,8 @@ pub struct HitNode<Id> {
     pub parent: Option<usize>,
     /// The painted border box in viewport px.
     pub rect: Rect,
+    /// Exact local shape; the viewport box is only its bounding rectangle.
+    pub shape: Option<HitShape>,
     /// Physical corner radii (top-left, top-right, bottom-right,
     /// bottom-left), already fitted to the box (PA1).
     pub radii: [f64; 4],
@@ -38,7 +48,7 @@ pub fn hit_test<Id: Copy>(nodes: &[HitNode<Id>], point: Point) -> Option<Id> {
     nodes.iter().enumerate().rev().find_map(|(index, node)| {
         let hits = node.hittable
             && !node.passthrough
-            && inside_rounded(node.rect, node.radii, point)
+            && inside_node(node, point)
             && inside_clips(nodes, index, point);
         hits.then_some(node.id)
     })
@@ -60,7 +70,9 @@ pub(super) fn inside_clips<Id>(nodes: &[HitNode<Id>], index: usize, point: Point
         }
         let Some(ancestor) = nodes.get(p) else { return false };
         if let Some((rect, radii)) = ancestor.clip
-            && !inside_rounded(rect, radii, point)
+            && !ancestor
+                .shape
+                .map_or_else(|| inside_rounded(rect, radii, point), |shape| inside_shape(shape, point))
         {
             return false;
         }
@@ -70,6 +82,15 @@ pub(super) fn inside_clips<Id>(nodes: &[HitNode<Id>], index: usize, point: Point
         parent = ancestor.parent;
     }
     true
+}
+
+pub(super) fn inside_node<Id>(node: &HitNode<Id>, point: Point) -> bool {
+    node.shape
+        .map_or_else(|| inside_rounded(node.rect, node.radii, point), |shape| inside_shape(shape, point))
+}
+
+fn inside_shape(shape: HitShape, point: Point) -> bool {
+    shape.inverse.apply(point).is_some_and(|p| inside_rounded(shape.rect, shape.radii, p))
 }
 
 /// Whether `point` lies in `rect` minus the corners its radii cut off.
@@ -112,6 +133,7 @@ mod tests {
             id,
             parent,
             rect: Rect { x, y, width: w, height: h },
+            shape: None,
             radii: [0.0; 4],
             hittable: true,
             passthrough: false,
@@ -163,6 +185,21 @@ mod tests {
         assert_eq!(hit_test(&nodes, p(70.0, 70.0)), None);
         nodes[1].fixed = true;
         assert_eq!(hit_test(&nodes, p(70.0, 70.0)), Some(2));
+    }
+
+    #[test]
+    fn rotated_shapes_and_ancestor_clips_use_local_geometry() {
+        let matrix = Matrix([1.0, -1.0, 50.0, 1.0, 1.0, 10.0, 0.0, 0.0, 1.0]);
+        let local = Rect::new(0.0, 0.0, 20.0, 20.0);
+        let bounds = matrix.apply_rect(&local).unwrap();
+        let mut nodes = vec![node(1, None, bounds.x, bounds.y, bounds.width, bounds.height)];
+        nodes[0].shape = Some(HitShape { inverse: matrix.inverse().unwrap(), rect: local, radii: [0.0; 4] });
+        assert_eq!(hit_test(&nodes, p(50.0, 30.0)), Some(1));
+        assert_eq!(hit_test(&nodes, p(31.0, 11.0)), None);
+        nodes[0].clip = Some((bounds, [0.0; 4]));
+        nodes.push(node(2, Some(0), 30.0, 10.0, 40.0, 40.0));
+        assert_eq!(hit_test(&nodes, p(31.0, 11.0)), None);
+        assert_eq!(hit_test(&nodes, p(50.0, 30.0)), Some(2));
     }
 
     #[test]

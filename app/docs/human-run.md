@@ -179,3 +179,8 @@ Bu adımlar önceki kabulün devamı sayılmaz; tasarımcı yeniden deneyerek i�
 - [ ] Sabit ölçülü bir Screen'in width/height değerlerini değiştir; children'ın responsive viewport okumaları yeni kök ölçüsünü kullanır.
 - [ ] Screen root'ta `fill` seçeneği yoktur; elle yazılırsa checker reddeder. Child'da `fill` parent'ını doldurmaya devam eder.
 - [ ] Aynı ölçü ve seçim kontrollerini macOS shell'de dene.
+
+## Köşeden döndürme
+
+- [ ] Seçili Thing’in köşesinin biraz dışına gel; döndürme imleci görünür. Sürükleyince Thing ve seçim çizgisi birlikte döner; bırakınca seçili kalır ve açı sağ panelde görünür.
+- [ ] İkinci dönüşü Escape ile iptal et; önceki açı korunur. Köşe merkezinde sürükleme hâlâ boyutlandırır.

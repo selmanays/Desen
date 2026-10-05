@@ -1,10 +1,14 @@
 // The selected canvas node's outline and corner handles, drawn by the App itself. The body passes input through;
 // its authored resize zones stay interactive. Gesture handlers belong to the instance editing the open document.
 thing selection-mark
-  geometry.position.x: $point ? $box.x - 4 * $pixelScale : $box.x
-  geometry.position.y: $point ? $box.y - 4 * $pixelScale : $box.y
-  geometry.size.width: $point ? 8 * $pixelScale : $box.width
-  geometry.size.height: $point ? 8 * $pixelScale : $box.height
+  geometry.position.x: $pose != none ? $pose.box.x : $point ? $box.x - 4 * $pixelScale : $box.x
+  geometry.position.y: $pose != none ? $pose.box.y : $point ? $box.y - 4 * $pixelScale : $box.y
+  geometry.size.width: $pose != none ? $pose.box.width : $point ? 8 * $pixelScale : $box.width
+  geometry.size.height: $pose != none ? $pose.box.height : $point ? 8 * $pixelScale : $box.height
+  geometry.transform.rotate.z: $pose != none ? $pose.rotation : 0deg
+  geometry.transform.scale.x: $pose != none ? $pose.scale.x : 1
+  geometry.transform.scale.y: $pose != none ? $pose.scale.y : 1
+  geometry.transform.skew.x: $pose != none ? $pose.skew : 0deg
   layout.flow: free
   interaction.pointer.click: stop
   interaction.pointer.press: stop
@@ -12,9 +16,16 @@ thing selection-mark
   interaction.pointer.passthrough: true
   manipulation.resizable.axis: $axis
   manipulation.resizable.lock-aspect-ratio: $lock
+  manipulation.rotatable.enabled: $axis != none
   state.derived: { $point = $box.width == 0 and $box.height == 0 }
   structure.template: true
-  structure.parameters: { $axis: (horizontal | vertical | both)?, $box: desen::Rect, $lock: boolean = false, $pixelScale: number = 1 }
+  structure.parameters: {
+    $axis: (horizontal | vertical | both)?,
+    $box: desen::Rect,
+    $lock: boolean = false,
+    $pixelScale: number = 1,
+    $pose: { box: desen::Rect, rotation: angle, scale: desen::Point, skew: angle }?,
+  }
   structure.example: [
     {
       name: frame,
@@ -36,10 +47,13 @@ thing selection-mark
   thing corner
     // The parent's resize zone receives hover; the pointer locates the individual square.
     existence.mounted: $axis == both
-    geometry.position.x: $corner.x * ($point ? 8 * $pixelScale : $box.width) - 6 * $pixelScale
-    geometry.position.y: $corner.y * ($point ? 8 * $pixelScale : $box.height) - 6 * $pixelScale
-    geometry.size: 12 * $pixelScale
-    appearance.fill.color: parent.interaction.pointer.hovered and inside(self.interaction.pointer.position(viewport), self.geometry.space.bounds(viewport)) ? #0D99FF : #FFFFFF
+    geometry.position.x: $corner.x * ($point ? 8 * $pixelScale : $pose != none ? $pose.box.width : $box.width) - 5 * $pixelScale
+    geometry.position.y: $corner.y * ($point ? 8 * $pixelScale : $pose != none ? $pose.box.height : $box.height) - 5 * $pixelScale
+    geometry.size: 10 * $pixelScale
+    geometry.transform.scale.x: $pose != none ? 1 / $pose.scale.x : 1
+    geometry.transform.scale.y: $pose != none ? 1 / $pose.scale.y : 1
+    geometry.transform.skew.x: $pose != none ? atan2(-sin($pose.skew) * $pose.scale.y, cos($pose.skew) * $pose.scale.x) : 0deg
+    appearance.fill.color: parent.interaction.pointer.hovered and inside(self.interaction.pointer.position(local), self.geometry.space.bounds(local)) ? #0D99FF : #FFFFFF
     appearance.border.width: $pixelScale
     appearance.border.color: #0D99FF
     interaction.pointer.passthrough: true

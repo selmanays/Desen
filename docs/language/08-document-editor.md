@@ -918,6 +918,8 @@ Her komut parametresinin değeri, engine'in o anki belgeden ve `data.schema`'dan
    3. aksi halde alias'lar `data.schema` sırasıyla alınır: leaf'lerinin hepsi atanmış, eşit ve önceki bir alias satırınca yazılmamış her alias için bir alias satırı yazılır;
    4. kalan her atanmış leaf için bir leaf satırı yazılır.
 
+   Tek leaf’i kapsayan shorthand grup ile leaf aynı düzenlenebilir değerdir; `set` mevcut satırı yorumuyla koruyarak günceller, ikinci bir satır eklemez.
+
    Kural sadece bu satırların hepsi sabitken, hiçbiri yorum taşımıyorken ve eşit coverage'lı iki satır aynı leaf'i atamıyorken (D2103) uygulanır. Aksi halde editor sadece değişen leaf'in satırını yazar; coverage onun kazanmasını sağlar ([schema/00](schema/00-model.md) §7.4). Composite satırlar ([schema/00](schema/00-model.md) §7.3) minimal cover'a girmez; editor bir composite satırını hiçbir zaman leaf satırlarına açmaz ve token referansı korunur.
 5. **Rename'ler referansları yeniden yazar:**
 
@@ -1074,6 +1076,8 @@ thing node-view
 5. **Taşıma.** App'in kendi canvas yüzeyi `manipulation.movable` olaylarını kullanır ([schema/03](schema/03-interaction-input.md) M1). Seçim sürükleme boyunca ve bırakıldığında kalır. Page kökü genel `place` komutuyla, iç Thing kendi konum satırlarıyla taşınır; tasarımın kendi handler'ları çalıştırılmaz. App genel belge komutlarıyla geçici sonucu çizer, bırakınca belgeye geçirir; iptalde başlangıç belgesi kalır. Template kökü yalnız çalışma alanının App state'indeki sunum konumunu değiştirir. Boş tuval sürüklemesi bir Thing oluşturmaz veya taşımaz.
 
 6. **Boyutlandırma.** Seçili Thing'in kenarları ve köşeleri App'in kendi seçim template'inde genel `manipulation.resizable` ile tanımlıdır. Küçük köşe tutamaçları bu template'in sıradan Thing'leridir; engine bunları çizmez. Gövde girdiyi altındaki tuvale geçirir. Oran kilidi seçili Thing'in `manipulation.resizable.lock-aspect-ratio` değerinden gelir; numeric `geometry.size.aspect-ratio` farklı bir layout kuralıdır. App boyutları genel `set` komutuyla yazar; sol/üst kenar hareketinde ilgili konum veya page placement'ı da değişir. Template kökünün boyutları tanıma yazılır, sunum konumu App state'inde kalır. Geçici belge, iptal ve seçim kuralları taşıma ile aynıdır. Children'ın boyut ve konum satırları değiştirilmez; mevcut yerleşim kuralları sonucu belirler.
+
+7. **Döndürme.** App seçim template’inin genel `manipulation.rotatable` köşe bölgeleri açıyı bildirir. App seçili kaynağın `geometry.transform.rotate.z` satırını `set` ile yazar; geçici belge, bırakma, iptal ve seçim kuralları boyutlandırmayla aynıdır. Seçim çizgisi ve tutamaçlar çizilen Thing’in gerçek iki boyutlu yönünü ve boyutunu izler.
 
 ### 9.5 Örneklerin çizimi
 

@@ -2,13 +2,28 @@
 
 use desen_frame::Cursor;
 
-use crate::interaction::constants::RESIZE_ZONE_SCREEN_PX;
+use crate::interaction::constants::{RESIZE_ZONE_SCREEN_PX, ROTATE_ZONE_SCREEN_PX};
 use crate::interaction::scroll::ScrollAxis;
 use crate::layout::{Point, Rect};
 
-use super::hit::{inside_clips, inside_rounded};
+use super::hit::{inside_clips, inside_node};
 use super::pipeline::Pipeline;
 use super::scene::{Space, ThingId};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum HandleZone {
+    Resize(ResizeZone),
+    Rotate,
+}
+
+impl HandleZone {
+    pub fn cursor(self, pipeline: &Pipeline, thing: ThingId) -> Option<Cursor> {
+        match self {
+            Self::Resize(zone) => zone.cursor(pipeline, thing),
+            Self::Rotate => Some(Cursor::Rotate),
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ResizeZone {
@@ -96,7 +111,7 @@ impl ResizeZone {
 
 /// The normal body hit and an authored resize zone, in the normative hit order.
 /// A thing's zones precede its own descendants; later siblings stay above it.
-pub(super) fn hit(pipeline: &Pipeline, point: Point, density: f64) -> (Option<ThingId>, Option<ResizeZone>) {
+pub(super) fn hit(pipeline: &Pipeline, point: Point, density: f64) -> (Option<ThingId>, Option<HandleZone>) {
     let nodes = &pipeline.hits;
     let mut visited = vec![false; nodes.len()];
     let mut ancestors = Vec::new();
@@ -120,10 +135,7 @@ pub(super) fn hit(pipeline: &Pipeline, point: Point, density: f64) -> (Option<Th
                 return (Some(candidate.id), Some(zone));
             }
         }
-        if node.hittable
-            && !node.passthrough
-            && inside_rounded(node.rect, node.radii, point)
-            && inside_clips(nodes, index, point)
+        if node.hittable && !node.passthrough && inside_node(node, point) && inside_clips(nodes, index, point)
         {
             return (Some(node.id), None);
         }
@@ -131,13 +143,43 @@ pub(super) fn hit(pipeline: &Pipeline, point: Point, density: f64) -> (Option<Th
     (None, None)
 }
 
-fn zone(pipeline: &Pipeline, thing: ThingId, point: Point, density: f64) -> Option<ResizeZone> {
+fn zone(pipeline: &Pipeline, thing: ThingId, point: Point, density: f64) -> Option<HandleZone> {
     let entry = pipeline.entry_of(thing)?;
     if !entry.facts.editable_subtree || !entry.facts.active {
         return None;
     }
-    let axis = entry.facts.resizable?;
-    zone_for(pipeline, thing, point, density, axis)
+    if let Some(axis) = entry.facts.resizable
+        && let Some(zone) = zone_for(pipeline, thing, point, density, axis)
+    {
+        return Some(HandleZone::Resize(zone));
+    }
+    if entry.facts.rotatable && rotate_zone(pipeline, thing, point, density) {
+        return Some(HandleZone::Rotate);
+    }
+    None
+}
+
+pub(super) fn rotate_zone(pipeline: &Pipeline, thing: ThingId, point: Point, density: f64) -> bool {
+    let geometry = pipeline.geometry();
+    let Ok(local) = geometry.convert_point(thing, point, Space::Viewport, Space::Local) else { return false };
+    let Ok(bounds) = geometry.bounds(thing, Space::Local) else { return false };
+    let Ok(x) = geometry.convert_vector(thing, Point::new(1.0, 0.0), Space::Local, Space::Viewport) else {
+        return false;
+    };
+    let Ok(y) = geometry.convert_vector(thing, Point::new(0.0, 1.0), Space::Local, Space::Viewport) else {
+        return false;
+    };
+    let determinant = (x.x * y.y - x.y * y.x).abs();
+    if determinant <= 0.0 || density <= 0.0 {
+        return false;
+    }
+    let dx = ROTATE_ZONE_SCREEN_PX / density * y.x.hypot(y.y) / determinant;
+    let dy = ROTATE_ZONE_SCREEN_PX / density * x.x.hypot(x.y) / determinant;
+    let outside_x = (local.x >= bounds.x - dx && local.x <= bounds.x)
+        || (local.x >= bounds.right() && local.x <= bounds.right() + dx);
+    let outside_y = (local.y >= bounds.y - dy && local.y <= bounds.y)
+        || (local.y >= bounds.bottom() && local.y <= bounds.bottom() + dy);
+    outside_x && outside_y
 }
 
 pub(super) fn zone_for(

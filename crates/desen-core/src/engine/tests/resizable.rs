@@ -462,3 +462,107 @@ thing app
         "ordinary geometry changes anchor after the gesture"
     );
 }
+
+#[test]
+fn rotation_zones_report_angles_without_writing_geometry_and_do_not_replace_resize() {
+    let (fake, live, reports) = fixture("both", false, 100.0, 80.0);
+    fake.borrow_mut().set(2, "manipulation.rotatable.enabled", Value::Boolean(true));
+    fake.borrow_mut().set(2, "interaction.pointer.passthrough", Value::Boolean(true));
+    for path in
+        ["manipulation.rotatable.start", "manipulation.rotatable.rotate", "manipulation.rotatable.end"]
+    {
+        let reports = reports.clone();
+        live.on(
+            2,
+            path,
+            Box::new(move |_, payload| {
+                reports.borrow_mut().push((path, payload.clone()));
+                false
+            }),
+        );
+    }
+    let mut engine = launched(live, 1.0);
+    engine.send(press(3.0, 1, PointerPhase::Move, 157.0, 137.0));
+    assert!(
+        tick(&mut engine, 4.0)
+            .requests
+            .iter()
+            .any(|r| matches!(r, Request::Cursor { kind: Cursor::Rotate, .. }))
+    );
+    engine.send(press(5.0, 2, PointerPhase::Down, 157.0, 137.0));
+    // A quarter turn about the actual center (100, 90).
+    engine.send(press(6.0, 3, PointerPhase::Move, 53.0, 147.0));
+    engine.send(press(7.0, 4, PointerPhase::Up, 53.0, 147.0));
+    tick(&mut engine, 8.0);
+    let reports = reports.borrow();
+    assert_eq!(reports.first().unwrap().0, "manipulation.rotatable.start");
+    let (path, payload) = reports.last().unwrap();
+    assert_eq!(*path, "manipulation.rotatable.end");
+    let Value::Angle(angle) = field(payload, "angle") else { panic!("an angle") };
+    assert!((angle - 90.0).abs() < 1e-8);
+    assert_eq!(field(payload, "cancelled"), Value::Boolean(false));
+    assert!(reports.iter().all(|(path, _)| !path.starts_with("manipulation.resizable")));
+    assert_eq!(fake.borrow().things[1].leaves.get("geometry.transform.rotate.z"), None);
+    drop(reports);
+    engine.send(press(9.0, 5, PointerPhase::Move, 150.0, 130.0));
+    assert!(
+        tick(&mut engine, 10.0)
+            .requests
+            .iter()
+            .any(|r| matches!(r, Request::Cursor { kind: Cursor::ResizeDiagonalDown, .. }))
+    );
+}
+
+#[test]
+fn rotation_respects_density_lock_clipping_pivot_snapping_and_escape() {
+    for density in [1.0, 2.0] {
+        for blocked in ["none", "lock", "clip"] {
+            let (fake, live, reports) = fixture("both", false, 100.0, 80.0);
+            fake.borrow_mut().set(2, "manipulation.rotatable.enabled", Value::Boolean(true));
+            fake.borrow_mut().set(2, "manipulation.rotatable.step", Value::Angle(45.0));
+            fake.borrow_mut().set(2, "geometry.transform.origin.x", n(0.0));
+            fake.borrow_mut().set(2, "geometry.transform.origin.y", n(0.0));
+            if blocked == "lock" {
+                fake.borrow_mut().set(1, "manipulation.editable", Value::Boolean(false));
+            } else if blocked == "clip" {
+                fake.borrow_mut().set(1, "geometry.size.width", n(150.0));
+                fake.borrow_mut().set(1, "appearance.clipping", Value::Boolean(true));
+            }
+            for path in [
+                "manipulation.rotatable.start",
+                "manipulation.rotatable.rotate",
+                "manipulation.rotatable.end",
+            ] {
+                let reports = reports.clone();
+                live.on(
+                    2,
+                    path,
+                    Box::new(move |_, payload| {
+                        reports.borrow_mut().push((path, payload.clone()));
+                        false
+                    }),
+                );
+            }
+            let mut engine = launched(live, density);
+            let start = (150.0 + 7.0 / density, 130.0 + 7.0 / density);
+            engine.send(press(3.0, 1, PointerPhase::Down, start.0 as f32, start.1 as f32));
+            // This pivot was explicitly authored at (50, 50), not at the box center.
+            let vector = (start.0 - 50.0, start.1 - 50.0);
+            let angle = 30.0_f64.to_radians();
+            let end = (
+                50.0 + vector.0 * angle.cos() - vector.1 * angle.sin(),
+                50.0 + vector.0 * angle.sin() + vector.1 * angle.cos(),
+            );
+            engine.send(press(4.0, 2, PointerPhase::Move, end.0 as f32, end.1 as f32));
+            tick(&mut engine, 5.0);
+            if blocked == "none" {
+                assert_eq!(field(&reports.borrow().last().unwrap().1, "angle"), Value::Angle(45.0));
+                engine.send(key(6.0, 3, "Escape", false));
+                tick(&mut engine, 7.0);
+                assert_eq!(field(&reports.borrow().last().unwrap().1, "cancelled"), Value::Boolean(true));
+            } else {
+                assert!(reports.borrow().is_empty(), "{blocked} suppresses rotation at density {density}");
+            }
+        }
+    }
+}

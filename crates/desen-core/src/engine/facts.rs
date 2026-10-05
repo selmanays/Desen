@@ -97,6 +97,8 @@ pub struct Facts {
     pub movable: Option<ScrollAxis>,
     /// The axes offered by edge and corner resize zones (M1).
     pub resizable: Option<ScrollAxis>,
+    /// Corner rotation zones explicitly enabled by the design.
+    pub rotatable: bool,
     /// Effective `existence.visible` (E1): it and every ancestor resolve
     /// to visible.
     pub shown: bool,
@@ -222,6 +224,7 @@ pub fn read(
             Some("both") => Some(ScrollAxis::Both),
             _ => None,
         },
+        rotatable: boolean(&leaves.leaf(leaf!("manipulation.rotatable.enabled")), false),
         shown: visible,
         active: enabled,
         editable_subtree: manipulation_editable,

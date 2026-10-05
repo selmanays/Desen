@@ -743,7 +743,7 @@ impl Direct {
             b > 0xC0 && r < 0xA0 && g < 0xD0
         };
         let (x, y) = (b.x.max(0.0) as u32, b.y.max(0.0) as u32);
-        let along = ((b.x + (b.width / 2.0).min(8.0)) as u32, (b.y + (b.height / 2.0).min(8.0)) as u32);
+        let along = ((b.x + (b.width / 2.0).min(20.0)) as u32, (b.y + (b.height / 2.0).min(20.0)) as u32);
         if along.0 + 1 >= W || along.1 + 1 >= H {
             return false;
         }
@@ -1197,7 +1197,8 @@ fn a_command_keeps_the_selection_in_its_example() {
     // The root of `on`, renamed with its page.
     let root = p.drawn(&on, &on);
     let b = p.engine.bounds(root).unwrap();
-    p.click((b.x + 3.0) as f32, (b.y + 3.0) as f32);
+    // Click the root body away from the selected child's new corner rotation zone.
+    p.click((b.x + 3.0) as f32, (b.y + b.height / 2.0) as f32);
     p.tick();
     assert_selection_box(p.mark(), p.engine.bounds(root));
     p.rename("badge");
@@ -3957,6 +3958,12 @@ fn canvas_drag_uses_nested_parent_space_after_pan_and_zoom() {
     p.pointer(PointerPhase::Down, x, y);
     p.tick();
     assert_selection_box(p.mark(), Some(before));
+    let handle = p.engine.find(&format!("{ROOT}/stage/workspace/selection/.corner[bottom-right]")).unwrap();
+    let handle = p.engine.bounds(handle).unwrap();
+    assert!(
+        (handle.width - 10.0).abs() < 0.001 && (handle.height - 10.0).abs() < 0.001,
+        "the handle keeps its screen size through ancestor scale and camera zoom: {handle:?}"
+    );
     p.pointer(PointerPhase::Move, x + 40.0, y + 24.0);
     p.tick();
     let moved = p.engine.bounds(child).unwrap();
@@ -4182,9 +4189,9 @@ fn canvas_resize_handles_are_authored_and_resize_a_page_root_from_either_corner(
         let id = format!("{ROOT}/stage/workspace/selection/.corner[{corner}]");
         let handle = p.engine.find(&id).unwrap_or_else(|| panic!("authored handle {id}"));
         let b = p.engine.bounds(handle).unwrap();
-        assert_eq!((b.width, b.height), (12.0, 12.0));
-        assert!((b.x + 6.0 - x).abs() < 0.001 && (b.y + 6.0 - y).abs() < 0.001);
-        let [r, g, b, _] = pixel(&p.pixels, (x - 6.0) as u32, y as u32);
+        assert_eq!((b.width, b.height), (10.0, 10.0));
+        assert!((b.x + 5.0 - x).abs() < 0.001 && (b.y + 5.0 - y).abs() < 0.001);
+        let [r, g, b, _] = pixel(&p.pixels, (x - 5.0) as u32, y as u32);
         assert!(b > 0xC0 && r < 0xA0 && g < 0xD0, "the corner has its authored blue border");
         // The outline must not paint through the handle's opaque white interior.
         let inward_x = if x == before.x { 2.0 } else { -2.0 };
@@ -4231,11 +4238,7 @@ fn canvas_resize_handles_are_authored_and_resize_a_page_root_from_either_corner(
     let handle =
         dense.engine.find(&format!("{ROOT}/stage/workspace/selection/.corner[bottom-right]")).unwrap();
     let handle_bounds = dense.engine.bounds(handle).unwrap();
-    assert_eq!(
-        (handle_bounds.width, handle_bounds.height),
-        (6.0, 6.0),
-        "twelve physical pixels at density two"
-    );
+    assert_eq!((handle_bounds.width, handle_bounds.height), (5.0, 5.0), "ten physical pixels at density two");
     assert!((handle_bounds.x + handle_bounds.width / 2.0 - before.x - before.width).abs() < 0.001);
     assert!((handle_bounds.y + handle_bounds.height / 2.0 - before.y - before.height).abs() < 0.001);
     let (x, y) = ((before.x + before.width + 1.4) as f32, (before.y + before.height + 1.4) as f32);
@@ -4588,4 +4591,101 @@ fn canvas_resize_bound_clamps_keep_the_opposite_edge_and_latest_release_position
     p.tick();
     assert_eq!(p.engine.bounds(bounded), Some(batched));
     assert_selection_box(p.mark(), Some(batched));
+}
+
+/// The App binds the general rotation report to the selected document Thing.
+#[test]
+fn canvas_corner_rotation_commits_cancels_and_keeps_handles_on_the_rotated_thing() {
+    let mut p = Direct::start_with(archive_with(&[RESIZE_SCENE]));
+    p.press(p.page_row("resize-scene"));
+    p.select(RESIZE_ROOT);
+    let root = p.drawn(RESIZE_ROOT, RESIZE_ROOT);
+    let before = p.engine.bounds(root).unwrap();
+    let center = (before.x + before.width / 2.0, before.y + before.height / 2.0);
+    let start = (before.x + before.width + 7.0, before.y + before.height + 7.0);
+    let end = (center.0 - (start.1 - center.1), center.1 + (start.0 - center.0));
+    p.pointer(PointerPhase::Move, start.0 as f32, start.1 as f32);
+    let hover = p.tick();
+    assert!(
+        hover
+            .requests
+            .iter()
+            .any(|r| matches!(r, desen_frame::Request::Cursor { kind: desen_frame::Cursor::Rotate, .. })),
+        "rotation zone: {:?}",
+        hover.requests
+    );
+    p.pointer(PointerPhase::Down, start.0 as f32, start.1 as f32);
+    p.pointer(PointerPhase::Move, end.0 as f32, end.1 as f32);
+    p.tick();
+    p.pointer(PointerPhase::Up, end.0 as f32, end.1 as f32);
+    p.tick();
+
+    p.row_field("geometry.transform.rotate");
+    assert_eq!(p.field_value("geometry.transform.rotate").as_deref(), Some("90deg"));
+    assert_eq!(p.highlighted(RESIZE_ROOT).as_deref(), Some("true"));
+    p.save("canvas-rotation");
+    let outline = p.engine.find(&format!("{ROOT}/stage/workspace/selection/.outline")).unwrap();
+    assert_selection_box(p.engine.bounds(outline), p.engine.bounds(root));
+    let root_corner = p
+        .engine
+        .pipeline()
+        .geometry()
+        .convert_point(
+            root,
+            desen_core::layout::Point::new(0.0, 0.0),
+            desen_core::engine::scene::Space::Local,
+            desen_core::engine::scene::Space::Viewport,
+        )
+        .unwrap();
+    let handle = p.engine.find(&format!("{ROOT}/stage/workspace/selection/.corner[top-left]")).unwrap();
+    let handle_box = p.engine.bounds(handle).unwrap();
+    assert!((handle_box.x + handle_box.width / 2.0 - root_corner.x).abs() < 0.001);
+    assert!((handle_box.y + handle_box.height / 2.0 - root_corner.y).abs() < 0.001);
+    // Another drag starts at the rotated corner and Escape discards its draft.
+    let now = p.engine.bounds(root).unwrap();
+    let pivot = (now.x + now.width / 2.0, now.y + now.height / 2.0);
+    let outside = p
+        .engine
+        .pipeline()
+        .geometry()
+        .convert_point(
+            root,
+            desen_core::layout::Point::new(before.width + 7.0, before.height + 7.0),
+            desen_core::engine::scene::Space::Local,
+            desen_core::engine::scene::Space::Viewport,
+        )
+        .unwrap();
+    let start = (outside.x, outside.y);
+    p.pointer(PointerPhase::Move, start.0 as f32, start.1 as f32);
+    let hover = p.tick();
+    assert!(
+        hover
+            .requests
+            .iter()
+            .any(|r| matches!(r, desen_frame::Request::Cursor { kind: desen_frame::Cursor::Rotate, .. })),
+        "second rotation zone: {:?}",
+        hover.requests
+    );
+    let end = (pivot.0 - (start.1 - pivot.1), pivot.1 + (start.0 - pivot.0));
+    p.pointer(PointerPhase::Down, start.0 as f32, start.1 as f32);
+    p.pointer(PointerPhase::Move, end.0 as f32, end.1 as f32);
+    p.tick();
+    let draft = p.engine.state(ROOT, "rotating").unwrap();
+    fn field<'a>(v: &'a desen_core::value::Value, key: &str) -> &'a desen_core::value::Value {
+        let desen_core::value::Value::Record(r) = v else { panic!("record") };
+        r.get(key).unwrap()
+    }
+    let page = field(field(field(&draft, "document"), "pages"), "resize-scene");
+    let desen_core::value::Value::List(things) = field(page, "things") else { panic!("things") };
+    let angle = field(field(field(&things[0], "properties"), "geometry.transform.rotate"), "value");
+    assert_eq!(*angle, desen_core::value::Value::Angle(180.0));
+    let draft_bounds = p.engine.bounds(root).unwrap();
+    assert!(
+        (draft_bounds.width - before.width).abs() < 0.001
+            && (draft_bounds.height - before.height).abs() < 0.001,
+        "the draft is painted at 180 degrees: {draft_bounds:?}"
+    );
+    p.key_with("Escape", Modifiers::default());
+    p.tick();
+    assert_eq!(p.field_value("geometry.transform.rotate").as_deref(), Some("90deg"));
 }
