@@ -4,9 +4,21 @@ Kurucunun sorgulamasıyla ortaya çıkan önemli konular. Her soru neyi açığa
 
 Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **uygulanıyor**, **kapandı**.
 
+## 2026-10-06 — Instance tutamaçları ve iç katmanlar
+
+**İstek.** Kurucu önceki instance tutamaçlarını kapatma isteğini değiştirdi: instance kökü boyutlandırılıp döndürülsün; yalnız instance içindeki kesikli işaretler tutamaçsız kalsın. Sık noktalı görünümün yerine daha boşluklu çizgi, iç Thing'ler için Layers'tan seçim istedi.
+
+**Karşılığı.** Instance ancestor'ı bulunmayan instance kökü mevcut seçim jestlerini kullanır; genel `set` komutları instance'ın boyut/açı override'larını yazar. İç Thing'ler, slot fill'ler ve iç içe instance'lar tutamaçsız ve sürüklenemez kalır. İç işaretler `dashed`, 1 px kalınlık, 3 px çizgi, 2 px boşluk ve 1 px köşe radius'u kullanır. Layers kaynak ağacına instance'ların bütün örnek ve kopyalardaki runtime içlerini ekler; özel satır tam kendi node'unu seçer, Properties `source`'u düzenler. Slot fill her runtime kopyasında bir kez gösterilir; kapalı üst dallar canvas seçimiyle açılır. Engine veya komut modeli değişmez.
+
+**Kontrol.** Tam kontrol seti ve üç arayüzden yeniden kurma koşusu geçti. Dört yeni Layers testi eski pakette başarısızdır. Web'de instance kökünün tutamaçları ve Layers'tan iç metin seçimi görüldü; gerçek macOS pencere testi geçti. Bağımsız inceleme tamamlandı. Seçim 19,79 ms, kayıt 56,07 ms: hız kapıları geçmedi; karşılaştırma [performans belgesinde](performance.md). Yeniden açma 9,58 ms ile geçti.
+
+**Durum: uygulandı; performans ve insan kontrolü açık.** İnsan adımları [koşu listesinde](../app/docs/human-run.md). Önceki `R7205` bulgusu bu turda kapandı sayılmaz.
+
 ## 2026-10-06 — Instance içi noktalı işaret
 
 **İstek ve karşılığı.** Kurucu iç işaretleri daha kısa, noktaya yakın ve köşelerde iri birleşimler olmadan istedi. App’in `selection-mark/instance-child` örneği ve hover/seçim instance’ları mevcut `dotted` stilini kullanır; kalınlık 1 ekran pikselidir. Yuvarlak noktalar ve küçük köşe uçları ortak PA4 çiziminden gelir. Hover ve seçim görünümü aynı kalır. Dört ilgili test ve 93 arayüz testi geçti; nokta kontrolü önceki paketle başarısızdır. Web’de görsel doğrulandı, macOS güncel tasarımla açıldı; bağımsız inceleme tamamlandı. Önceki hız ve R7205 bulguları açık kalır.
+
+**Sonraki istek.** Kurucu bu görünümü fazla sık buldu; yukarıdaki yeni karar daha boşluklu kesikli çizgi kullanır. Bu kayıt önceki uygulama ve kontrolleri anlatır.
 
 ## 2026-10-06 — Kök adıyla seçim ve instance jestleri
 
@@ -14,11 +26,15 @@ Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **u
 
 **Karşılığı.** App instance ve instance içi seçimlerde işaretin eksenini `none` yapar. Bağımsız kök gövdesi yeni kök seçimi ve hover üretmez; önceden seçili kök gövdesinden taşınabilir, seçili instance’a hareketsiz ikinci tıklama içine girebilir. Her bağımsız kökün adı vardır: örnek adı yoksa kaynak Thing’in adı gösterilir. Ad yalnız kendi hover’ında veya kök seçiliyken renklidir. Kesik çizginin ikinci tıklamada görünmemesi web’de eski renderer derlemesiyle tekrarlandı; yeni derlemede çizgi görünür. Tam kontrol seti, üç arayüzden yeniden kurma ve native pencere testi geçti. İnsan adımları işaretsizdir. Seçim hız bütçesi açık; ölçümler [performans belgesinde](performance.md).
 
+**Sonraki istek.** Yukarıdaki yeni karar instance kökünde tutamaçları ve jestleri geri açar; instance içindeki Thing'ler pasif kalır. Kök adıyla seçim kuralı sürer.
+
 **Açık bulgu.** `toolbar/select` kökünden `Add` instance’ına geçerken tek `R7205` çıkıyor; Properties yerleşimi sonraki karede tamamlanıyor. Aynı adımlar `b2984c3` paketinde de aynı uyarıyı verdi. Kök neden henüz doğrulanmadı; bu eski yerleşim sorunu bu seçim düzeltmesiyle kapandı sayılmaz.
 
 ## 2026-10-05 — Template ve instance işaretleri
 
 **İstek.** Template hover/seçim mor olsun; instance köşe tutamaçlarını göstermesin. Kurucu, instance’ın doğrudan altındaki bütün Thing’lerin iki durumda da aynı kesik mor çizgiyle, seçim kalınlığında görünmesini ve instance içindeki Thing’lerin sürüklenmemesini istedi.
+
+**Sonraki istek.** Instance köşelerini kapatma isteği 6 Ekim'deki yeni kararla değişti; iç Thing'lerin sürüklenmemesi sürer.
 
 **Karşılığı.** Mevcut `CanvasNode.template`, kaynak belge ve runtime ağaç bilgisi kullanılır. `selection-mark` renk, çizgi türü ve tutamaç görünümünü parametrelerle taşır; iç işaretler bu şablonun pasif instance’larıdır. Sürükleme yalnız gerçek instance ancestor’ı bulunmayan Thing’lerde hazırlanır; slot fill’ler de içeridedir. App backend’i eklenmez. CPU renderer’ın mevcut `dashed` ve `dotted` değerlerini atladığı testte bulundu; eksik çizim desteği PA4’teki ortak kurala göre tamamlandı. Doğrulama üstteki seçim kaydında; insan koşusu listede.
 

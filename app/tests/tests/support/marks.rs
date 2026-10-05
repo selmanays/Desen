@@ -72,10 +72,10 @@ fn solid_band(p: &Direct, thing: u64, width: u32, color: [u8; 4]) {
     assert_ne!(pixel(&p.pixels, x, y - width - 1), color, "the band ends: {b:?}");
 }
 
-fn dotted_band(p: &Direct, thing: u64) {
+fn dashed_band(p: &Direct, thing: u64) {
     let b = p.engine.bounds(thing).unwrap();
     let (left, right, y) = (b.x as u32 + 3, (b.x + b.width) as u32 - 3, b.y as u32);
-    // A round 1 px dot partially covers its pixel; detect its purple tint.
+    // Rounded dash ends partially cover pixels; detect their purple tint.
     let purple = |x, y| {
         let [r, g, b, _] = pixel(&p.pixels, x, y);
         r > g.saturating_add(12) && b > r.saturating_add(12)
@@ -84,12 +84,15 @@ fn dotted_band(p: &Direct, thing: u64) {
     if marked == 0 {
         p.save("instance-child-marks");
     }
-    assert!(marked > 5 && marked < (right - left) as usize - 5, "purple dots and gaps: {b:?}, {marked}");
     assert!(
-        (left..right - 1).all(|x| !(purple(x, y - 1) && purple(x + 1, y - 1))),
-        "one pixel dots stay separated: {b:?}"
+        marked > 5 && marked < (right - left) as usize - 5,
+        "short purple dashes and gaps: {b:?}, {marked}"
     );
-    assert!((left..right).all(|x| !purple(x, y - 2)), "the dotted outline is exactly one pixel thick: {b:?}");
+    assert!(
+        (left..right - 1).any(|x| purple(x, y - 1) && purple(x + 1, y - 1)),
+        "the short dashes extend beyond a dot: {b:?}"
+    );
+    assert!((left..right).all(|x| !purple(x, y - 2)), "the dashed outline is exactly one pixel thick: {b:?}");
 }
 
 fn caption_has_color(p: &Direct, root: &str, color: [u8; 4]) -> bool {
@@ -155,7 +158,7 @@ fn instance_roots_mark_all_immediate_children_and_forbid_descendant_drag() {
     p.tick();
     solid_band(&p, root, 2, PURPLE);
     for child in children {
-        dotted_band(&p, child);
+        dashed_band(&p, child);
     }
     let leaf = p.engine.bounds(badge_leaf).unwrap();
     assert_ne!(
@@ -167,15 +170,16 @@ fn instance_roots_mark_all_immediate_children_and_forbid_descendant_drag() {
     leave_drawing(&mut p);
     solid_band(&p, root, 1, PURPLE);
     for child in children {
-        dotted_band(&p, child);
+        dashed_band(&p, child);
     }
-    assert!(p.engine.find(&format!("{ROOT}/stage/workspace/selection/.corner[top-left]")).is_none());
-    assert_eq!(pixel(&p.pixels, b.x as u32 + 2, b.y as u32 + 2), [255; 4], "no visible corner square");
+    let handle = p.engine.find(&format!("{ROOT}/stage/workspace/selection/.corner[top-left]")).unwrap();
+    let h = p.engine.bounds(handle).unwrap();
+    assert_eq!(pixel(&p.pixels, h.x as u32 + 2, h.y as u32 + 2), [255; 4]);
 
     p.press(children[1]);
     leave_drawing(&mut p);
-    dotted_band(&p, children[1]);
-    dotted_band(&p, badge_leaf);
+    dashed_band(&p, children[1]);
+    dashed_band(&p, badge_leaf);
     let label = p.engine.bounds(children[0]).unwrap();
     assert_ne!(
         pixel(&p.pixels, (label.x + 10.0) as u32, label.y as u32 - 1),
@@ -197,6 +201,7 @@ fn instance_roots_mark_all_immediate_children_and_forbid_descendant_drag() {
     for (path, child) in
         [("/.label", children[0]), ("/.badge/.leaf", badge_leaf), ("/supplied/inner", slot_inner)]
     {
+        select_caption(&mut p, MARK_ROOT);
         let (x, y) = p.center(child);
         // Pure clicks enter nested instance scopes until the actual child is selected.
         for _ in 0..4 {
@@ -215,7 +220,7 @@ fn instance_roots_mark_all_immediate_children_and_forbid_descendant_drag() {
             selected.get("id"),
             Some(&desen_core::value::Value::Text(format!("{MARK_ROOT}{path}").into()))
         );
-        dotted_band(&p, child);
+        dashed_band(&p, child);
         let before = p.engine.bounds(child).unwrap();
         let document = p.engine.state(ROOT, "document").unwrap();
         p.click(x, y);
@@ -224,7 +229,11 @@ fn instance_roots_mark_all_immediate_children_and_forbid_descendant_drag() {
         assert_eq!(selected_id(&mut p).as_deref(), Some(format!("{MARK_ROOT}{path}").as_str()));
         assert_eq!(p.engine.bounds(child), Some(before), "re-click preserves even the small private body");
         assert_eq!(p.engine.state(ROOT, "document"), Some(document.clone()));
-        dotted_band(&p, child);
+        dashed_band(&p, child);
+        assert!(p.engine.find(&format!("{ROOT}/stage/workspace/selection/.corner[top-left]")).is_none());
+        let outside = (before.x + before.width + 11.0, before.y + before.height + 11.0);
+        p.pointer(PointerPhase::Move, outside.0 as f32, outside.1 as f32);
+        no_transform_cursor(&p.tick());
         p.pointer(PointerPhase::Down, x, y);
         p.tick();
         assert_eq!(
@@ -253,27 +262,40 @@ fn instance_roots_mark_all_immediate_children_and_forbid_descendant_drag() {
         (moved.x - before.x - 35.0).abs() < 0.001 && (moved.y - before.y - 20.0).abs() < 0.001,
         "the instance root remains movable"
     );
-    for offset in [2.0, 11.0] {
-        select_caption(&mut p, MARK_ROOT);
-        let document = p.engine.state(ROOT, "document").unwrap();
-        let x = (moved.x + moved.width + offset) as f32;
-        let y = (moved.y + moved.height + offset) as f32;
-        p.pointer(PointerPhase::Move, x, y);
-        no_transform_cursor(&p.tick());
-        p.pointer(PointerPhase::Down, x, y);
-        p.pointer(PointerPhase::Move, x + 30.0, y + 18.0);
-        no_transform_cursor(&p.tick());
-        assert_eq!(p.engine.state(ROOT, "resizing"), Some(desen_core::value::Value::None));
-        assert_eq!(p.engine.state(ROOT, "rotating"), Some(desen_core::value::Value::None));
-        p.pointer(PointerPhase::Up, x + 30.0, y + 18.0);
-        p.tick();
-        assert_eq!(p.engine.bounds(root), Some(moved));
-        assert_eq!(
-            p.engine.state(ROOT, "document"),
-            Some(document),
-            "instance edge gestures author no size or angle"
-        );
-    }
+    let document = p.engine.state(ROOT, "document").unwrap();
+    let desen_core::value::Value::Record(before_document) = &document else { panic!("package") };
+    let templates = before_document.get("templates").unwrap().clone();
+    resize_corner(&mut p, root, false, false, 30.0, 18.0);
+    let resized = p.engine.bounds(root).unwrap();
+    assert_eq!((resized.width, resized.height), (moved.width + 30.0, moved.height + 18.0));
+    assert_eq!(selected_id(&mut p).as_deref(), Some(MARK_ROOT));
+
+    let center = (resized.x + resized.width / 2.0, resized.y + resized.height / 2.0);
+    let start = (resized.x + resized.width + 11.0, resized.y + resized.height + 11.0);
+    let end = (center.0 - (start.1 - center.1), center.1 + (start.0 - center.0));
+    p.pointer(PointerPhase::Move, start.0 as f32, start.1 as f32);
+    assert!(
+        p.tick()
+            .requests
+            .iter()
+            .any(|r| matches!(r, desen_frame::Request::Cursor { kind: desen_frame::Cursor::Rotate, .. }))
+    );
+    p.pointer(PointerPhase::Down, start.0 as f32, start.1 as f32);
+    p.pointer(PointerPhase::Move, end.0 as f32, end.1 as f32);
+    p.tick();
+    p.pointer(PointerPhase::Up, end.0 as f32, end.1 as f32);
+    p.tick();
+    assert_eq!(selected_id(&mut p).as_deref(), Some(MARK_ROOT));
+    p.row_field("geometry.transform.rotate");
+    assert_eq!(p.field_value("geometry.transform.rotate").as_deref(), Some("90deg"));
+    let desen_core::value::Value::Record(after_document) = p.engine.state(ROOT, "document").unwrap() else {
+        panic!("package")
+    };
+    assert_eq!(
+        after_document.get("templates"),
+        Some(&templates),
+        "instance transforms leave definitions intact"
+    );
 }
 
 #[test]

@@ -24,6 +24,8 @@ mod playground_scenario;
 mod compare;
 #[path = "playground_rebuild/driver.rs"]
 mod driver;
+#[path = "playground_rebuild/layers.rs"]
+mod layers;
 #[path = "playground_rebuild/notes.rs"]
 mod notes;
 #[path = "playground_rebuild/oracle.rs"]
@@ -575,7 +577,7 @@ fn run_ui(archive: Vec<u8>) -> Result<UiRun, String> {
     }
     driver.check_layers_so_far(key.package())?;
     driver.at("pages");
-    let clicked = driver.check_pages(key.package())?;
+    let clicked = driver.check_pages(&key)?;
     let (trace, inputs, ticks) = (driver.trace().to_vec(), driver.inputs, driver.ticks);
     let files = oracle::format_package(&driver.document());
     Ok(UiRun { files, trace, clicked, inputs, ticks, took: started.elapsed() })
@@ -702,7 +704,7 @@ fn the_page_review_selects_all_roots_and_clicks_drawn_nodes() {
     let k = AnswerKey::new(answer_key());
     let mut driver = driver::Driver::launch(playground_scenario::archive());
     driver.pan_canvas(desen_frame::Point { x: 320.0, y: 160.0 });
-    let pages = driver.check_pages(k.package()).unwrap();
+    let pages = driver.check_pages(&k).unwrap();
     assert_eq!(pages.len(), k.package().pages.len() + k.package().templates.len());
     for (file, clicked) in pages {
         let things = ui::page_things(k.package(), &file);

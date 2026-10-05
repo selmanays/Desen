@@ -407,9 +407,10 @@ fn the_canvas_draws_again_for_the_modality_only_when_its_drawing_reads_it() {
     assert_eq!(expands(), before + 1);
 }
 
-/// 08 §9.4 item 4: Layers shows the open page file's document tree as it
-/// is, the root thing first, one row per thing by its name; the design's
-/// stage, workspace and board are things like any other.
+/// 08 §9.4 item 4: Layers keeps the authored tree root first and includes
+/// every instance's runtime descendants in tree order. The design's stage,
+/// workspace and board are things like any other; example copies each keep
+/// their own descendants.
 #[test]
 fn layers_show_the_open_page_tree_root_first() {
     let mut h = launch();
@@ -420,35 +421,107 @@ fn layers_show_the_open_page_tree_root_first() {
         "header",
         "title",
         "new",
+        "label",
+        "label",
         "package",
         "text",
         "entry",
+        "name",
+        "field",
+        "text",
+        "choose",
+        "swatch",
+        "options",
+        "hint",
+        "error",
         "error",
         "pages-panel",
         "header",
         "title",
         "create-page",
+        "label",
+        "label",
         "page",
+        "name",
+        "label",
+        "remove",
         "page-name",
+        "name",
+        "field",
+        "text",
+        "choose",
+        "swatch",
+        "options",
+        "hint",
+        "error",
         "templates-panel",
         "header",
         "title",
         "create-template",
+        "label",
+        "label",
         "template",
+        "name",
+        "label",
+        "remove",
         "layers-panel",
         "title",
         "add-root",
+        "label",
+        "label",
         "add-example",
         "layer",
+        "expand",
+        "label",
+        "name",
+        "template",
+        "expand",
+        "name",
+        "template",
+        "expand",
+        "label",
+        "name",
+        "template",
+        "expand",
+        "name",
+        "template",
+        "expand",
+        "name",
+        "template",
+        "expand",
+        "label",
+        "name",
+        "template",
+        "expand",
+        "name",
+        "template",
         "stage",
         "workspace",
         "board",
+        "child",
+        "child",
+        "child",
+        "child",
+        "child",
         "hover",
         "instance-child-mark",
         "selection",
         "overlay",
         "name",
+        "label",
         "toolbar",
+        "add",
+        "label",
+        "select",
+        "label",
+        "delete",
+        "label",
+        "add",
+        "label",
+        "select",
+        "label",
+        "delete",
+        "label",
         "properties-panel",
     ];
     assert_eq!(layer_labels(&mut h), names.map(text));
@@ -458,6 +531,12 @@ fn layers_show_the_open_page_tree_root_first() {
     };
     assert_eq!(depth(&mut h, ROOT), Value::Number(24.0));
     assert_eq!(depth(&mut h, &format!("{ROOT}/stage/workspace/board")), Value::Number(24.0 + 3.0 * 12.0));
+    for example in [EMPTY, IN_USE] {
+        let label = format!("{example}/sidebar/project-panel/header/new/.label");
+        assert_eq!(depth(&mut h, &label), Value::Number(24.0 + 5.0 * 12.0));
+        let nested_label = format!("{example}/stage/toolbar/.add/.label");
+        assert_eq!(depth(&mut h, &nested_label), Value::Number(24.0 + 4.0 * 12.0));
+    }
 }
 
 /// 08 §9.4 item 4: a Layers row shows an instance's template by its name,

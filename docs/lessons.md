@@ -2,9 +2,13 @@
 
 Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğrusunu söyleyen kaynak. En yeni ders en üsttedir.
 
+## 2026-10-06 — Mount, kaynak seçiminin sırasını değiştirmez
+
+Layers'ı genişletirken kaynak satırında önce mount edilmiş node'u aradım; bu, aynı Thing'in sonraki örneğini seçtirebilirdi. §8.2 madde 5 ilk mevcut CanvasNode'u ister; mount yalnız çizilip çizilmediğini belirler. İlk örnekte kapalı, sonraki örnekte açık instance vakası artık test edilir.
+
 ## 2026-10-06 — Gizlenen tutamaç jesti kapatmaz
 
-Instance seçiminde `handles: false` yalnız köşe kutularını gizliyordu; etkin eksen resize/rotate bölgelerini, imleçlerini ve jestlerini koruyordu. Görünümle etkileşimi birlikte sınamak gerekir. App instance ve instance içi seçimlerde `axis: none` yazar; genel engine davranışı değişmez.
+Instance seçiminde `handles: false` yalnız köşe kutularını gizliyordu; etkin eksen resize/rotate bölgelerini, imleçlerini ve jestlerini koruyordu. Görünümle etkileşimi birlikte sınamak gerekir. Kurucunun önceki isteğiyle App instance ve instance içi seçimlerde `axis: none` yazdı. Sonraki isteği instance kökünde tutamaçları geri açtı; `axis: none` yalnız instance içindeki Thing'lere uygulanır. Genel engine davranışı değişmez.
 
 ## 2026-10-05 — Tek seçim karesi sürekli girdi deneyimini kanıtlamaz
 

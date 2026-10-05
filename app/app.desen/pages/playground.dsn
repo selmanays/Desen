@@ -99,7 +99,7 @@ thing playground
     $launch = get($document.manifest.options, ["entry", "value"]),
     $open = first(concat(filter($workspaces, $p -> $p.file == $page), filter($pages, $p -> some($p.roots, $r -> $r.name == "{$launch}" and $r.properties["structure.screen"].value == true)), $workspaces)),
     $things = flatten(map($workspaces, $p -> flatten(map($p.roots, $r -> concat([{ id: "{$p.file}#{$r.name}", file: $p.file, depth: 0, node: $r }], map(tree-entries($r), $e -> { id: join(concat(["{$p.file}#{$r.name}"], map(range(1, $e.depth + 1), $m -> get($r, slice($e.path, 0, 2 * $m)).name ?? "")), "/"), file: $p.file, depth: $e.depth, node: $e.node })))))),
-    $environments = to-map(filter(@workspace.structure.children, $n -> $n.identity.id != none), $n -> "{$n.identity.id}", $n -> { viewport: { width: $n.geometry.space.bounds(local).width, height: $n.geometry.space.bounds(local).height } }),
+    $environments = to-map(filter(@workspace.existence.mounted == true ? @workspace.structure.children : [], $n -> $n.identity.id != none), $n -> "{$n.identity.id}", $n -> { viewport: { width: $n.geometry.space.bounds(local).width, height: $n.geometry.space.bounds(local).height } }),
     $drawings = $open == none ? [] : flatten(map($open.roots, $r -> flatten(map(examples($document, "{$open.file}#{$r.name}"), ($e, $i) -> map(expand($displayDocument, "{$open.file}#{$r.name}", {
       environment: { viewport: { width: 0, height: 0 } },
       environments: $environments,
@@ -146,12 +146,13 @@ thing playground
     $edited = $picked.node,
     $selectedRoot = find($things, $t -> $t.depth == 0 and ($source == $t.id or starts-with($source ?? "", "{$t.id}/"))),
     $selectedDrawing = $selection.canvas == true ? find($drawings, $d -> $d.node.id == $selection.id or tree-path($d.node, $n -> $n.id == $selection.id) != none) : none,
-    $exampleIndex: any = match { $selectedDrawing != none: $selectedDrawing.index, $exampleContext != none and $exampleContext.root == $selectedRoot.id: $exampleContext.index, _: none },
-    $exampleValue = $selectedRoot.node.properties["structure.example"].value,
-    $exampleParameters: list<any> = get($selectedRoot.node, ["properties", "structure.parameters", "value", "entries"]) ?? [],
+    $exampleOwner = $selectedDrawing == none ? $selectedRoot : find($things, $t -> $t.id == "{$open.file}#{$selectedDrawing.root}"),
+    $exampleIndex: any = match { $selectedDrawing != none: $selectedDrawing.index, $exampleContext != none and $exampleContext.root == $exampleOwner.id: $exampleContext.index, _: none },
+    $exampleValue = $exampleOwner.node.properties["structure.example"].value,
+    $exampleParameters: list<any> = get($exampleOwner.node, ["properties", "structure.parameters", "value", "entries"]) ?? [],
     $layerThings = filter($things, $t -> $open != none and $t.file == $open.file),
     $layerAncestors = to-map($layerThings, $t -> $t.id, $t -> map(range(2, count(split($t.id, "/"))), $n -> join(slice(split($t.id, "/"), 0, $n), "/"))),
-    $layerCandidates: list<any> = $open.kind != template ? map($layerThings, $t -> {
+    $layerSourceRows: list<{ id: text, source: text, node: any, label: text, depth: number, index: number?, branch: boolean, ancestors: list<text>, expanded: boolean? }> = $open.kind != template ? map($layerThings, $t -> {
       id: $t.id,
       source: $t.id,
       node: $t.node,
@@ -159,7 +160,7 @@ thing playground
       depth: $t.depth,
       index: none,
       branch: false,
-      ancestors: $layerAncestors[$t.id],
+      ancestors: $layerAncestors[$t.id] ?? [],
       expanded: count($t.node.children) > 0 ? $expandedLayers[$t.id] ?? true : none,
     }) : concat(map(filter($layerThings, $t -> $t.depth == 0), $t -> {
       id: $t.id,
@@ -194,10 +195,77 @@ thing playground
       ancestors: concat(["{$open.file}#{$open.name}", "{$open.file}#{$open.name}@example:{$i}"], map(slice($layerAncestors[$t.id] ?? [], 1), $a -> $i == 0 ? $a : "{$a}@example:{$i}")),
       expanded: count($t.node.children) > 0 ? $expandedLayers[$i == 0 ? $t.id : "{$t.id}@example:{$i}"] ?? true : none,
     }))))),
+    $layerSourceById: map<any> = to-map($layerSourceRows, $l -> $l.id),
+    $layerSourceIds: map<any> = to-map($layerSourceRows, $l -> "{$l.index ?? 0}:{$l.source}", $l -> $l.id),
+    $layerDefinitions = to-map($things, $t -> $t.id, $t -> $t.node),
+    $layerOwners = to-map($layerSourceRows, $l -> $l.id, $l -> find($l.ancestors, $a -> $layerSourceById[$a].node.properties["structure.instance"] != none)),
+    $layerNodeLists = to-map(group-by(flatten(map($drawings, $d -> map(concat([$d.node], tree-flatten($d.node)), $n -> { index: $d.index, node: $n }))), $e -> "{$e.index}:{$e.node.source}"), $g -> $g.key, $g -> map($g.items, $e -> $e.node)),
+    $layerPageNodeLists = to-map(group-by($nodes, $n -> $n.source), $g -> $g.key, $g -> $g.items),
+    $layerInstanceRoots = flatten(map(filter($layerSourceRows, $l -> not $l.branch and $layerOwners[$l.id] == none and $l.node.properties["structure.instance"] != none), $l -> map($open.kind == template ? $layerNodeLists["{$l.index ?? 0}:{$l.source}"] ?? [] : $layerPageNodeLists[$l.source] ?? [], $n -> { row: $l, node: $n }))),
+    $layerRuntimeEntries = flatten(map($layerInstanceRoots, $r -> map(tree-entries($r.node), $e -> {
+      owner: $r.row,
+      root: $r.node,
+      node: $e.node,
+      depth: $e.depth,
+      path: $e.path,
+    }))),
+    $layerRuntimeFirsts = to-map(reverse($layerRuntimeEntries), $e -> "{$e.owner.id}:{$e.node.source}", $e -> $e.node.id),
+    $layerRuntimeIds: map<any> = to-map($layerRuntimeEntries, $e -> $e.node.id, $e -> $layerOwners[$layerSourceIds["{$e.owner.index ?? 0}:{$e.node.source}"]] == $e.owner.id and $layerRuntimeFirsts["{$e.owner.id}:{$e.node.source}"] == $e.node.id ? $layerSourceIds["{$e.owner.index ?? 0}:{$e.node.source}"] : $e.node.id),
+    $layerRuntimeRows: map<any> = to-map($layerRuntimeEntries, $e -> $e.node.id, $e -> {
+      id: $layerRuntimeIds[$e.node.id],
+      source: $e.node.source,
+      canvas: $e.node.id,
+      runtime: true,
+      drawn: $e.node.mounted,
+      node: $layerDefinitions[$e.node.source],
+      label: $e.node.name,
+      template: $e.node.template,
+      depth: $e.owner.depth + $e.depth,
+      index: $e.owner.index,
+      branch: false,
+      ancestors: concat($e.owner.ancestors, [$e.owner.id], map(range(1, $e.depth), $m -> $layerRuntimeIds[get($e.root, slice($e.path, 0, 2 * $m)).id])),
+      expanded: count($e.node.children) > 0 or $layerOwners[$layerSourceIds["{$e.owner.index ?? 0}:{$e.node.source}"]] == $e.owner.id and count($layerDefinitions[$e.node.source].children ?? []) > 0 ? $expandedLayers[$layerRuntimeIds[$e.node.id]] ?? true : none,
+    }),
+    $layerMissingSources = filter($layerSourceRows, $l -> $layerOwners[$l.id] != none and $layerRuntimeFirsts["{$layerOwners[$l.id]}:{$l.source}"] == none),
+    $layerAttachmentSources: map<any> = to-map($layerMissingSources, $l -> $l.id, $l -> find(reverse($l.ancestors), $a -> $a == $layerOwners[$l.id] or $layerRuntimeFirsts["{$layerOwners[$l.id]}:{$layerSourceById[$a].source}"] != none)),
+    $layerAttachmentParents: map<any> = to-map($layerMissingSources, $l -> $l.id, $l -> $layerRuntimeRows[$layerRuntimeFirsts["{$layerOwners[$l.id]}:{$layerSourceById[$layerAttachmentSources[$l.id]].source}"] ?? ""] ?? $layerSourceById[$layerAttachmentSources[$l.id]]),
+    $layerAttachments: list<any> = map($layerMissingSources, $l -> {
+      id: $l.id,
+      source: $l.source,
+      node: $l.node,
+      label: $l.label,
+      index: $l.index,
+      branch: false,
+      expanded: $l.expanded,
+      parent: $layerAttachmentParents[$l.id].id,
+      canvas: none,
+      runtime: false,
+      drawn: false,
+      depth: ($layerAttachmentParents[$l.id].depth ?? 0) + $l.depth - ($layerSourceById[$layerAttachmentSources[$l.id] ?? ""].depth ?? 0),
+      ancestors: concat($layerAttachmentParents[$l.id].ancestors, [$layerAttachmentParents[$l.id].id], slice($l.ancestors, (index-of($l.ancestors, $layerAttachmentSources[$l.id]) ?? -1) + 1)),
+    }),
+    $layerRuntimeGroups = to-map(group-by($layerRuntimeEntries, $e -> $e.owner.id), $g -> $g.key, $g -> $g.items),
+    $layerAttachmentGroups = to-map(group-by($layerAttachments, $l -> $l.parent), $g -> $g.key, $g -> $g.items),
+    $layerCandidates: list<any> = flatten(map(filter($layerSourceRows, $l -> $layerOwners[$l.id] == none), $l -> concat([
+      {
+        id: $l.id,
+        source: $l.source,
+        node: $l.node,
+        label: $l.label,
+        depth: $l.depth,
+        index: $l.index,
+        branch: $l.branch,
+        ancestors: $l.ancestors,
+        canvas: first($open.kind == template ? $layerNodeLists["{$l.index ?? 0}:{$l.source}"] ?? [] : $layerPageNodeLists[$l.source] ?? []).id,
+        runtime: false,
+        drawn: $l.index == none ? $sources[$l.source] ?? false : some($layerNodeLists["{$l.index}:{$l.source}"] ?? [], $n -> $n.mounted),
+        expanded: $l.expanded != none or some($open.kind == template ? $layerNodeLists["{$l.index ?? 0}:{$l.source}"] ?? [] : $layerPageNodeLists[$l.source] ?? [], $n -> $n.template != none and count($n.children) > 0) ? $expandedLayers[$l.id] ?? $l.expanded ?? true : none,
+      },
+    ], $layerAttachmentGroups[$l.id] ?? [], flatten(map($layerRuntimeGroups[$l.id] ?? [], $e -> concat([$layerRuntimeRows[$e.node.id]], $layerAttachmentGroups[$layerRuntimeIds[$e.node.id]] ?? [])))))),
     $layerExpansion = to-map($layerCandidates, $l -> $l.id, $l -> $l.expanded != false),
-    $selectedLayer = find($layerCandidates, $l -> $l.source == $source and ($open.kind != template or $l.index == ($exampleIndex ?? 0))),
+    $selectedLayer = find($layerCandidates, $l -> $selection.canvas == true and $l.canvas == $selection.id and ($open.kind != template or $l.index == ($exampleIndex ?? 0))) ?? find($layerCandidates, $l -> not $l.runtime and $l.source == $source and ($open.kind != template or $l.index == ($exampleIndex ?? 0))),
     $selectedLayerAncestors: list<text> = $selectedLayer.ancestors ?? [],
-    $layerRows = filter($layerCandidates, $l -> not some($l.ancestors, $a -> $layerExpansion[$a] == false)),
+    $layerRows: list<any> = filter($layerCandidates, $l -> not some($l.ancestors, $a -> $layerExpansion[$a] == false)),
     $texts = to-map(concat(entries($edited.arguments ?? {}), entries($edited.properties ?? {})), $e -> $e.key, $e -> format-value($e.key, $e.value.value, true)),
     $written = keys($edited.properties ?? {}),
     $taken = concat($written, $pending),
@@ -546,15 +614,15 @@ thing playground
         ]
         structure.instance: tool-button
 
-      // All parent rows can fold their descendants. Template examples
-      // project the shared source tree inside their own branches.
+      // Source rows include each instance's runtime subtree. Caller fills
+      // stay inside their slots; template examples keep separate branches.
       thing layer
         depth: $layer.depth + 1
-        drawn: $layer.index == none ? $sources[$layer.source] ?? false : some($drawings, $d -> $d.index == $layer.index and some(concat([$d.node], tree-flatten($d.node)), $n -> $n.source == $layer.source and $n.mounted))
+        drawn: $layer.drawn
         expanded: $layer.expanded
         label: $layer.label
-        selected: $layer.source == $source and ($layer.index == none or $layer.index == $exampleIndex)
-        template: $layer.branch ? "Variant" : match { $layer.node.properties["structure.screen"].value == true: $layer.label == "{$launch}" ? "Screen · Entry" : "Screen", $layer.node.properties["structure.template"].value == true: "Template", $layer.node.properties["structure.instance"] != none: format-value("structure.instance", $layer.node.properties["structure.instance"].value, true), _: none }
+        selected: $layer.runtime ? $selection.canvas == true and $layer.canvas == $selection.id : $layer.source == $source and ($layer.index == none or $layer.index == $exampleIndex)
+        template: $layer.branch ? "Variant" : $layer.template ?? match { $layer.node.properties["structure.screen"].value == true: $layer.label == "{$launch}" ? "Screen · Entry" : "Screen", $layer.node.properties["structure.template"].value == true: "Template", $layer.node.properties["structure.instance"] != none: format-value("structure.instance", $layer.node.properties["structure.instance"].value, true), _: none }
         events.on.expand: set $expandedLayers = put($expandedLayers, [$layer.id], $layer.expanded != true)
         events.on.press: if $tool == add and not $layer.branch then [
           let $added = run-command($document, { op: add, placement: { at: inside, target: $layer.source } }, none, $open.file),
@@ -566,8 +634,7 @@ thing playground
             set $tool = select,
           ],
         ] else [
-          let $drawing = $layer.index == none ? none : find($drawings, $d -> $d.index == $layer.index),
-          let $node = $drawing == none ? $firsts[$layer.source] : find(concat([$drawing.node], tree-flatten($drawing.node)), $n -> $n.source == $layer.source and $n.mounted).id,
+          let $node = $layer.canvas,
           set $exampleContext = $layer.index == none ? none : { root: "{$open.file}#{$open.name}", index: $layer.index },
           set $selection = $node != none ? { id: $node, canvas: true } : { id: $layer.source, canvas: false },
         ]
@@ -714,7 +781,8 @@ thing playground
         box: $hoverMarkBox
         color: $markColors["{$hovered}"] ?? #0D99FF
         pixelScale: $pixelScale
-        strokeStyle: $instanceChildren["{$hovered}"] == true ? dotted : solid
+        strokeRadius: $instanceChildren["{$hovered}"] == true ? 1 : 0
+        strokeStyle: $instanceChildren["{$hovered}"] == true ? dashed : solid
         strokeWidth: $instanceChildren["{$hovered}"] == true ? 1 : 2
         target: $hovered
         existence.mounted: $hoverWorldBox != none
@@ -727,7 +795,8 @@ thing playground
         color: #9747FF
         handles: false
         pixelScale: $pixelScale
-        strokeStyle: dotted
+        strokeRadius: 1
+        strokeStyle: dashed
         target: $markedChild.node.id
         existence.mounted: $markedChild.node.mounted and $markedChild.box != none and @{$markedChild.node.id}.existence.visible == true
         geometry.position.z: 1
@@ -736,13 +805,14 @@ thing playground
 
       // the frame around the selected canvas node; it is there only while one is selected
       thing selection
-        axis: $tool == select and $selection != none and $instanceChildren[$selection.id] != true and find($nodes, $n -> $n.id == $selection.id).template == none and @{$selection.id}.manipulation.editable == true and (not $ratioLock or $localBox != none and $localBox.width > 0 and $localBox.height > 0) ? both : none
+        axis: $tool == select and $selection != none and $instanceChildren[$selection.id] != true and @{$selection.id}.manipulation.editable == true and (not $ratioLock or $localBox != none and $localBox.width > 0 and $localBox.height > 0) ? both : none
         box: $markBox
         color: $markColors["{$selection.id}"] ?? #0D99FF
-        handles: $instanceChildren["{$selection.id}"] != true and find($nodes, $n -> $n.id == $selection.id).template == none
+        handles: $instanceChildren["{$selection.id}"] != true
         lock: $ratioLock and $localBox != none and $localBox.width > 0 and $localBox.height > 0
         pixelScale: $pixelScale
-        strokeStyle: $instanceChildren["{$selection.id}"] == true ? dotted : solid
+        strokeRadius: $instanceChildren["{$selection.id}"] == true ? 1 : 0
+        strokeStyle: $instanceChildren["{$selection.id}"] == true ? dashed : solid
         target: $selection.id
         existence.mounted: $box != none
         // Keep selection gestures above the drawings; name text remains above this layer.
@@ -922,7 +992,7 @@ thing playground
     document: $document
     exampleIndex: $exampleIndex ?? 0
     exampleParameters: $exampleParameters
-    exampleRoot: $open.kind == template and $exampleIndex != none ? $selectedRoot.id : none
+    exampleRoot: $open.kind == template and $exampleIndex != none ? $exampleOwner.id : none
     exampleValue: $exampleValue
     name: $edited.name ?? ""
     position: find($pages, $p -> $p.file == $picked.file).placements[$edited.name ?? ""] ?? { x: 0, y: 0 }
@@ -949,13 +1019,16 @@ thing playground
     ]
     events.on.example-edit: [
       let $sourceBefore = $source ?? "",
-      let $rootBefore = $selectedRoot.id ?? "",
+      let $rootBefore = $exampleOwner.id ?? "",
+      let $suffix = $selectedDrawing == none ? none : slice($selection.id ?? "", count($selectedDrawing.node.id)),
+      let $copy = $selectedDrawing.copy ?? 0,
       let $done = run-command($document, event.command, $sourceBefore, $open.file),
       if $done.refusal != none then set $refusal = { key: event.row, message: first($done.diagnostics).message ?? $done.refusal } else [
         set $document = $done.document,
         set $exampleContext = { root: $rootBefore, index: event.index },
-        let $drawing = find($drawings, $d -> $d.index == event.index),
-        let $node = find(concat([$drawing.node], tree-flatten($drawing.node)), $n -> $n.source == $sourceBefore).id,
+        let $drawing = first(concat(filter($drawings, $d -> $d.index == event.index and $d.copy == $copy), filter($drawings, $d -> $d.index == event.index))),
+        let $there = $drawing == none ? [] : concat([$drawing.node], tree-flatten($drawing.node)),
+        let $node = first(compact([find($there, $n -> $suffix != none and $n.id == "{$drawing.node.id}{$suffix}").id, find($there, $n -> $n.source == $sourceBefore).id])),
         set $selection = $node == none ? { id: $sourceBefore, canvas: false } : { id: $node, canvas: true },
         set $refusal = none,
       ],

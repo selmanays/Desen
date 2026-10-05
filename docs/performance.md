@@ -8,6 +8,18 @@ Son güncelleme: 2026-10-06
 
 27 Eylül ölçümleri [build-log.md](build-log.md)'dedir (11:24): 10.000 öğede açılış 3,8 sn, kaydırma 371 ms, bellek 1,2 GB. Engine her mount edilmiş thing için iş yapıyordu; sanallaştırma yerleşimi ve çizimi atlıyor, öğeleri kurmayı atlamıyordu. Aşağıdaki yol haritası bu daha büyük işi kapsar.
 
+## 6 Ekim instance katmanları
+
+Tam kontrol seti, üç yeniden kurma koşusu ve gerçek macOS pencere testi geçti. Aynı release test binary'siyle mevcut App ve önceki `9fd4f36` paketi sırayla ölçüldü:
+
+| Ölçüm | Önceki paket | Mevcut App | Sınır |
+|---|---:|---:|---:|
+| Seçim ortancası | 19,67 ms | 19,79 ms | 16 ms |
+| Kayıt ortancası | 49,25 ms | 56,07 ms | 50 ms |
+| Yeniden açma | — | 9,58 ms | 100 ms |
+
+**Seçim ve kayıt kapıları geçmedi.** Yeni katmanların kayıt maliyeti bu karşılaştırmada yaklaşık 7 ms arttı. Başka bir tarayıcı testi işlemciyi yoğun kullanırken iki paket de çok daha yüksek süreler verdi; bu ölçümler kabul sonucu değildir. Ara metadata'yı küçültme denemesi hız kazandırmadı ve App'e alınmadı. Sınırlar değişmedi; genel performans işi açık kalır.
+
 ## 6 Ekim seçim işaretleri
 
 Tam kontrol ve üç yeniden kurma testi geçti. Ağır koşular bittikten sonra release ölçümü: commit **46,58 ms**, yeniden açma **8,23 ms**; bu iki kapı geçti. Seçim ortancası **16,10 ms**, yalnız seçim testinin tekrarlarında **16,51 / 16,38 ms**: **16 ms kapısı geçmedi**. Aynı test binary’siyle önceki `b2984c3` App paketi **15,81 ms** verdi. Bu aşama performans yönünden kapanmış sayılmaz; sınır veya işlevler değiştirilmedi.

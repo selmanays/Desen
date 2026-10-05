@@ -44,6 +44,7 @@ thing selection-mark
     $handles: boolean = true,
     $lock: boolean = false,
     $pixelScale: number = 1,
+    $strokeRadius: number = 0,
     $strokeStyle: solid | dashed | dotted = solid,
     $strokeWidth: number = 1,
     $target: text?,
@@ -68,11 +69,17 @@ thing selection-mark
     },
     {
       name: instance,
-      arguments: { box: { x: 0, y: 0, width: 160, height: 96 }, color: #9747FF, handles: false },
+      arguments: { axis: both, box: { x: 0, y: 0, width: 160, height: 96 }, color: #9747FF },
     },
     {
       name: instance-child,
-      arguments: { box: { x: 0, y: 0, width: 160, height: 96 }, color: #9747FF, handles: false, strokeStyle: dotted },
+      arguments: {
+        box: { x: 0, y: 0, width: 160, height: 96 },
+        color: #9747FF,
+        handles: false,
+        strokeStyle: dashed,
+        strokeRadius: 1,
+      },
     },
   ]
 
@@ -82,6 +89,7 @@ thing selection-mark
     appearance.border.color: $color
     appearance.border.style: $strokeStyle
     appearance.border.alignment: outside
+    appearance.border.radius: $strokeRadius * $pixelScale
     interaction.pointer.passthrough: true
 
   thing corner

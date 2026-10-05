@@ -152,6 +152,7 @@ fn screen_env() -> FakeEnv {
         .var("nodes", list(vec![]));
     env.things[0].capabilities.insert("data.schema.entries".into(), schema_entries());
     let mut workspace = FakeThing { name: "workspace".into(), parent: Some(0), ..FakeThing::default() };
+    workspace.capabilities.insert("existence.mounted".into(), Value::Boolean(true));
     workspace.capabilities.insert("structure.children".into(), list(vec![]));
     env.add_thing(workspace);
     env

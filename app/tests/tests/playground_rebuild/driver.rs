@@ -15,7 +15,7 @@
 //! After every act it checks what a person sees: the text in the field it
 //! wrote, no error under any row, the Layers row of the edited thing
 //! highlighted, the new `thing-<n>` selected after Add. After the script
-//! it opens every page, compares its Layers names with K's things, and
+//! it opens every page, compares Layers with K's source and expanded trees, and
 //! clicks a few drawn nodes on the canvas, checking the Layers highlight
 //! and the Properties values each shows (08 §9.4).
 
@@ -35,8 +35,9 @@ use desen_frame::{
 use desen_core::base::sha256::{Sha256, to_hex};
 use desen_render_cpu::Renderer;
 
+use super::layers;
 use super::playground_scenario::{H, ROOT, W, debug_hash, environment, key};
-use super::script::{Act, Mistake, Step};
+use super::script::{Act, AnswerKey, Mistake, Step};
 use super::ui;
 
 /// Where the canvas draws the open page: the nodes under it are the design,
@@ -449,13 +450,15 @@ impl Driver {
     /// The Layers rows, top to bottom, each with its thing's document
     /// identity.
     fn layer_rows(&self) -> Vec<(String, SemanticsNode)> {
+        self.all_layer_rows().into_iter().filter(|(id, _)| !id.contains("@example:")).collect()
+    }
+
+    /// Every visible Layers row, including variant branches and copies.
+    fn all_layer_rows(&self) -> Vec<(String, SemanticsNode)> {
         let mut rows: Vec<(String, SemanticsNode)> = self
             .editor()
             .filter(|n| n.id.rsplit('/').next().is_some_and(|s| s.starts_with("layer[")))
-            .filter_map(|n| {
-                let id = last_key(&n.id)?;
-                (!id.contains("@example:")).then(|| (id, n.clone()))
-            })
+            .filter_map(|n| Some((last_key(&n.id)?, n.clone())))
             .collect();
         rows.sort_by(|a, b| a.1.bounds.y.total_cmp(&b.1.bounds.y));
         rows
@@ -984,12 +987,18 @@ impl Driver {
 
     /// When the script leaves a page of K: its Layers names so far are K's
     /// names of the page in their order, some perhaps still to come (the
-    /// things are added in pre-order).
+    /// things are added in pre-order). Runtime copies are checked against
+    /// the completed package by `check_pages`.
     pub fn check_layers_so_far(&self, k: &Package) -> Result<(), String> {
         let Some(file) = self.current_page() else { return Ok(()) };
         let names: Vec<String> =
             ui::page_things(k, &file).into_iter().map(|(_, _, t)| t.name.clone()).collect();
-        let shown = self.layer_names();
+        let shown: Vec<String> = self
+            .layer_rows()
+            .into_iter()
+            .filter(|(id, _)| !id.contains("/.") && !id.contains('['))
+            .map(|(_, node)| node.name)
+            .collect();
         let mut left = names.iter();
         if shown.iter().all(|n| left.any(|k| k == n)) {
             Ok(())
@@ -998,36 +1007,76 @@ impl Driver {
         }
     }
 
-    /// The open page's Layers names, top to bottom.
-    fn layer_names(&self) -> Vec<String> {
-        self.layer_rows().into_iter().map(|(_, n)| n.name).collect()
-    }
-
-    /// Opens every page of K and checks its Layers names, then clicks a
+    /// Opens every page of K and checks all source and runtime Layers rows,
+    /// opening variant branches first, then clicks a
     /// few of the nodes the canvas draws of it: the root and texts first.
     /// Each click must select the node's thing, highlight its Layers row,
     /// and show the thing's name and K's text of its every argument and
     /// line. Returns the things clicked on each page.
-    pub fn check_pages(&mut self, k: &Package) -> Result<Vec<(String, Vec<String>)>, String> {
+    pub fn check_pages(&mut self, answer_key: &AnswerKey) -> Result<Vec<(String, Vec<String>)>, String> {
+        let k = answer_key.package();
         let mut clicked = Vec::new();
         for (_, file) in ui::pages(k) {
             self.open(&file).map_err(|why| format!("opening `{file}`: {why}"))?;
             let things = ui::page_things(k, &file);
-            let names: Vec<String> = things.iter().map(|(_, _, t)| t.name.clone()).collect();
-            let shown = self.layer_names();
-            if shown != names {
-                return Err(format!("`{file}`: Layers shows {shown:?}, K has {names:?}"));
+            let expected = layers::rows(answer_key, &file)?;
+            for row in &expected {
+                let shown = self.reveal_layer(&row.id)?;
+                if row.branch {
+                    self.press(&shown)?;
+                }
             }
-            let ids: Vec<&String> = things.iter().map(|(id, _, _)| id).collect();
-            let rows: Vec<String> = self.layer_rows().into_iter().map(|(id, _)| id).collect();
-            if rows.iter().ne(ids.iter().copied()) {
-                return Err(format!("`{file}`: Layers shows the things {rows:?}, K has {ids:?}"));
+            let shown: Vec<_> = self.all_layer_rows().into_iter().map(|(id, node)| (id, node.name)).collect();
+            let wanted: Vec<_> = expected.iter().map(|row| (row.id.clone(), row.name.clone())).collect();
+            if shown != wanted {
+                return Err(format!(
+                    "`{file}`: Layers shows {shown:?}, K's source and runtime trees have {wanted:?}"
+                ));
             }
             // Every thing, selected from Layers, shows what the document
             // holds: selecting rebuilds its rows from the document.
             for (identity, _, thing) in &things {
                 self.select(identity).map_err(|why| format!("selecting `{identity}`: {why}"))?;
                 self.check_properties(identity, thing)?;
+            }
+            // Runtime rows select their exact copy, while Properties edits
+            // the source definition. Variant branches select their root.
+            for row in expected.iter().filter(|row| row.runtime || row.branch) {
+                let shown = self.reveal_layer(&row.id)?;
+                self.press(&shown)?;
+                if row.runtime {
+                    let selected: Vec<_> = self
+                        .all_layer_rows()
+                        .into_iter()
+                        .filter(|(_, node)| state(node, "selected") == Some("true"))
+                        .map(|(id, _)| id)
+                        .collect();
+                    if selected != [row.id.clone()] {
+                        return Err(format!("selecting `{}` highlights {selected:?}", row.id));
+                    }
+                    let name = self.value(&Self::field_suffix(None));
+                    if name.as_deref() != Some(name_of(&row.source)) {
+                        return Err(format!("selecting `{}` shows the Name {name:?}", row.id));
+                    }
+                } else {
+                    self.check_selected(&row.source)?;
+                    let selected: Vec<_> = self
+                        .all_layer_rows()
+                        .into_iter()
+                        .filter(|(_, node)| state(node, "selected") == Some("true"))
+                        .map(|(id, _)| id)
+                        .collect();
+                    if selected != [row.source.clone(), row.id.clone()] {
+                        return Err(format!("variant {:?} highlights {selected:?}", row.index));
+                    }
+                }
+                let source_file = row.source.split_once('#').unwrap().0;
+                let source_things = ui::page_things(k, source_file);
+                let (_, _, source) = source_things
+                    .iter()
+                    .find(|(id, _, _)| *id == row.source)
+                    .ok_or_else(|| format!("runtime row `{}` has no source `{}` in K", row.id, row.source))?;
+                self.check_properties(&row.source, source)?;
             }
             self.open(&file)?;
             // A page change keeps the canvas view. Reveal its first root

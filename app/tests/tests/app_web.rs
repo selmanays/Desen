@@ -8,6 +8,8 @@
 // Test helpers outside `#[test]` functions may unwrap.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+#[path = "support/instance_layers.rs"]
+mod instance_layers;
 #[path = "support/marks.rs"]
 mod marks;
 mod playground_scenario;
@@ -901,10 +903,10 @@ fn the_drawn_editor_opens_no_project() {
     p.settle();
     p.save("playground-drawn-editor");
     // The running editor opened its package: its page, twelve templates and the entry
-    // page's 36 things are listed.
+    // page's source things and the instance descendants in its examples are listed.
     assert_eq!(sidebar_rows(&p, "pages-panel/page"), 1);
     assert_eq!(sidebar_rows(&p, "templates-panel/template"), 12);
-    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 36);
+    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 108);
     assert_drawn_editor_opens_no_project(&p);
     // No tick reported a runtime error, R7213 among them (`Direct::tick`).
     assert!(p.stored.is_empty());
@@ -2043,7 +2045,10 @@ fn add_on_a_template_node_bears_the_thing_at_the_page_root() {
     p.press(row);
     let name = p.engine.bounds(p.drawn(PROBE_ROOT, &format!("{PROBE_ROOT}/first/.name"))).unwrap();
     p.add_at((name.x + name.width / 2.0) as f32, (name.y + name.height / 2.0) as f32);
-    assert_eq!(layer_names(&p), ["probe", "size", "first", "second", "thing-1"]);
+    assert_eq!(
+        layer_names(&p),
+        ["probe", "size", "first", "name", "label", "remove", "second", "name", "label", "remove", "thing-1"]
+    );
     assert_eq!(p.highlighted("pages/probe.dsn#thing-1").as_deref(), Some("true"));
     p.row_field("geometry.position.x");
     assert_eq!(p.field_value("geometry.position.x").as_deref(), Some(""));
@@ -2430,7 +2435,7 @@ fn edits_live_in_the_running_editor_and_a_relaunch_shows_the_package_as_it_was()
     p.add_at(260.0, 20.0);
     let born = "pages/playground.dsn#thing-1".to_string();
     assert_eq!(p.highlighted(&born).as_deref(), Some("true"));
-    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 37);
+    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 109);
     assert!(p.engine.find(&drawn_identity(&born, &born)).is_some(), "the canvas draws the edited page");
     p.row_field("geometry.position.x");
     assert_eq!(p.field_value("geometry.position.x").as_deref(), Some(""), "its row places it, not the click");
@@ -2450,7 +2455,7 @@ fn edits_live_in_the_running_editor_and_a_relaunch_shows_the_package_as_it_was()
     let mut again = p.relaunch(archive_with(&[SKETCH]));
     again.settle();
     again.save("playground-relaunched");
-    assert_eq!(sidebar_rows(&again, "layers-panel/layer"), 36, "the editor's own page as it was");
+    assert_eq!(sidebar_rows(&again, "layers-panel/layer"), 108, "the editor's own page as it was");
     let row = again.page_row("sketch");
     again.press(row);
     assert_eq!(layer_names(&again), ["sketch", "frame"]);
@@ -3119,7 +3124,7 @@ fn a_malformed_package_name_starts_nothing_and_says_why() {
     assert_eq!(p.project_error().as_deref(), Some("The `package` line names the package as `owner/name`."));
     assert_eq!(page_rows(&p).len(), 13, "the editor's own pages");
     assert_eq!(open_page(&p), "pages/playground.dsn");
-    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 36);
+    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 108);
     assert_eq!(p.highlighted(&title).as_deref(), Some("true"), "the selection stays");
     assert_eq!(p.row_value("content.text.value").as_deref(), Some("\"Pages\""));
     // Text that parses as another identity, here with a comment after it,
@@ -3799,9 +3804,10 @@ fn the_playground_page_draws_the_editor_in_use_with_a_sample_project() {
     assert_eq!((template.name.as_str(), state(&template, "current")), ("templates/card.dsn", Some("false")));
     let home = "pages/home.dsn#home";
     let layer = |thing: &str| format!("sidebar/layers-panel/layer{}", key(&format!("{home}{thing}")));
-    let things = ["", "/title", "/featured", "/drafts", "/drafts/draft"];
+    let things =
+        ["", "/title", "/featured", "/featured/.heading", "/featured/.body", "/drafts", "/drafts/draft"];
     let labels: Vec<String> = things.iter().map(|t| named(&layer(t)).name).collect();
-    assert_eq!(labels, ["home", "title", "featured", "drafts", "draft"]);
+    assert_eq!(labels, ["home", "title", "featured", "heading", "body", "drafts", "draft"]);
     for t in ["/featured", "/drafts/draft"] {
         let template = darkest(&p, at(&p, &format!("{}/.template", layer(t))));
         assert!(MUTED.contains(&template), "{t}: its template, muted");
@@ -3811,7 +3817,7 @@ fn the_playground_page_draws_the_editor_in_use_with_a_sample_project() {
     assert_eq!(selected, vec![Some("false".to_string()); things.len()], "nothing is selected");
     let dimmed: Vec<bool> =
         things.iter().map(|t| MUTED.contains(&darkest(&p, at(&p, &format!("{}/.name", layer(t)))))).collect();
-    assert_eq!(dimmed, [false, false, false, true, true], "what nothing draws is dimmed");
+    assert_eq!(dimmed, [false, false, false, false, false, true, true], "what nothing draws is dimmed");
     let frame = drawn_identity(IN_USE, &format!("{IN_USE}/stage/workspace/selection"));
     assert!(p.engine.find(&frame).is_none(), "no frame");
     // Its canvas draws the sample's home screen: a canvas nested in the
