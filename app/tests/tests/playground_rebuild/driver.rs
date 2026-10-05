@@ -501,8 +501,8 @@ impl Driver {
     /// The field of a Properties row: the Name row's for `None`.
     fn field_suffix(row: Option<&str>) -> String {
         match row {
-            Some(id) => format!("/properties-panel/.group{}/.row{}/.field", key(row_group(id)), key(id)),
-            None => "/properties-panel/.name/.field".into(),
+            Some(id) => format!("/properties-panel/.group{}/.row{}/.field/text", key(row_group(id)), key(id)),
+            None => "/properties-panel/.name/.field/text".into(),
         }
     }
 
@@ -517,11 +517,11 @@ impl Driver {
     fn fields_in_view(&self) -> Vec<(Option<String>, SemanticsNode)> {
         self.editor()
             .filter(|n| {
-                n.role == "textbox" && n.id.contains("/properties-panel/") && n.id.ends_with("/.field")
+                n.role == "textbox" && n.id.contains("/properties-panel/") && n.id.ends_with("/.field/text")
             })
             .filter(|n| n.bounds.y >= 0.0 && n.bounds.y + n.bounds.height <= H as f32)
             .map(|n| {
-                let row = n.id.strip_suffix("/.field").unwrap_or(&n.id);
+                let row = n.id.strip_suffix("/.field/text").unwrap_or(&n.id);
                 let id =
                     row.rsplit('/').next().filter(|s| s.starts_with(".row[")).and_then(|_| last_key(row));
                 (id, n.clone())
@@ -1042,7 +1042,16 @@ impl Driver {
                 // Nothing selected: the canvas has the window's width, as
                 // when the targets were found.
                 self.open(&file)?;
-                let (x, y) = self.reveal_canvas(&target.node)?;
+                // A root may be completely covered by its text child. Its
+                // authored canvas label selects the root without entering it.
+                let identity = if !target.source.split_once('#').unwrap().1.contains('/') {
+                    let canvas = last_key(&target.node).unwrap();
+                    let label = format!("{ROOT}/stage/workspace/overlay/name{}", key(&canvas));
+                    if self.nodes.contains_key(&label) { label } else { target.node.clone() }
+                } else {
+                    target.node.clone()
+                };
+                let (x, y) = self.reveal_canvas(&identity)?;
                 self.click(x, y)?;
                 self.check_selected(&target.source)
                     .map_err(|why| format!("clicking `{}` of `{}`: {why}", target.node, target.source))?;

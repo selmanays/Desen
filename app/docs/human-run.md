@@ -4,10 +4,17 @@ Son güncelleme: 2026-10-05
 
 Kurucunun Desen App sürüm 1'i elle denemesi için iki liste: kısa koşu ve görsel kontrol ([sürüm 1](version-1.md), Başarı ölçütü).
 
+## Kontrol gövdesi, metin ve toolbar — 5 Ekim 2026
+
+- [ ] `tool-button` çeşitleri `Button` gösterir. Gövde ve `label` ayrı katmanlar olarak seçilip düzenlenebilir.
+- [ ] `toolbar` template’inde Add/Select/Delete instance’ları görünür; Screen’de tek `toolbar` instance’ı vardır.
+- [ ] Çalışan toolbar’da metne tıklamak da araç seçer. Canvas’taki toolbar örneğine tıklamak yalnız tasarımı seçer.
+- [ ] Properties input’unda yazma, Enter, dropdown seçimi, renk önizlemesi ve hata çerçevesi çalışır.
+
 ## Şablon çeşitleri — 5 Ekim 2026
 
-- [ ] `tool-button` altında `inactive`, `active`, `disabled` dalları görünür. İç katmanı olmayan bu dallarda açma/kapama oku görünmez.
-- [ ] `active` seçilince `Variant values` içinde `active: true`, `label: "Select"` görünür. Label’i değiştirince yalnız bu çizim değişir; toolbar değişmez.
+- [ ] `tool-button` altında `inactive`, `active`, `disabled` dalları görünür. Bu dalların `label` child katmanı açılıp kapanır.
+- [ ] `active` seçilince `Variant values` içinde `active: true`, `label: "Button"` görünür. Label’i değiştirince yalnız bu çizim değişir; toolbar değişmez.
 - [ ] Boş parametre template’in yazılmış default’una bırakır. Yanlış tür ve yinelenen çeşit adı reddedilir.
 - [ ] `+ Variant` seçili çeşidin değerlerini kopyalar; adını ve değerlerini düzenlemek mümkündür. Yeni bir kaynak Thing oluşmaz.
 - [ ] Canvas’tan başka bir çeşidin çocuğunu seçince sağ panel o çeşidin bağlamını korur. Ortak property değişikliği bütün çeşitlere yansır.
@@ -45,11 +52,11 @@ Kurucunun Desen App sürüm 1'i elle denemesi için iki liste: kısa koşu ve g�
 
 ## Kısa koşu
 
-Yeni bir projeden `tool-button` template'ini örnekleriyle ve `playground` screen'inin toolbar'ını düğmeleriyle kurar. Her adım bir tıklama ya da bir satıra yazıp Enter'dır. "Yaz" kutudaki metni tümüyle değiştirmek demektir; değerleri olduğu gibi yapıştır. Bir satır bir hata ya da ret gösterirse orada dur.
+Yeni bir projeden `tool-button` ve `toolbar` template’lerini ve Screen’deki toolbar instance’ını kurar. Her adım bir tıklama ya da bir satıra yazıp Enter’dır. "Yaz" kutudaki metni tümüyle değiştirmek demektir; değerleri olduğu gibi yapıştır. Bir satır bir hata ya da ret gösterirse orada dur.
 
 Sonunda:
-- `templates/tool-button.dsn` page'i editor'ün kendi `tool-button` çalışma alanıyle aynı görünür: `inactive`, mavi ve beyaz yazılı `active` ve soluk `disabled`.
-- `pages/playground.dsn`'in canvas'ında toolbar Add, Select ve Delete düğmeleriyle görünür. Select mavi değildir ve Delete soluk değildir, çünkü bunları söyleyen satırlar editor'ün kendi state'ini okur (listenin sonunda). Toolbar'ın yeri de farklı olabilir: kısa koşu `stage`'in satırlarını yazmaz.
+- `templates/tool-button.dsn` çalışma alanı App’in kendi şablonuyla aynı görünür: `Button` yazan `inactive`, mavi ve beyaz yazılı `active` ve soluk `disabled`.
+- `templates/toolbar.dsn` araç seçimini kendi içinde kurar. Screen’deki instance Add, Select ve Delete gösterir; bağlantı verilmediği için template’in yazılmış başlangıç değerleri geçerlidir: Select mavi, Delete soluktur. Toolbar’ın yeri farklı olabilir: kısa koşu `stage`’in satırlarını yazmaz.
 
 <!-- short-run: generated, do not edit -->
 
@@ -61,64 +68,86 @@ Sonunda:
 6. [ ] Properties, Name: `stage` yaz, Enter.
 7. [ ] Toolbar: Add'e bas. Layers: `playground/stage` satırına bas.
 8. [ ] Properties, Name: `toolbar` yaz, Enter.
-9. [ ] Toolbar: Add'e bas. Layers: `playground/stage/toolbar` satırına bas.
-10. [ ] Properties, Name: `add` yaz, Enter.
-11. [ ] Toolbar: Add'e bas. Layers: `playground/stage/toolbar` satırına bas.
-12. [ ] Properties, Name: `select` yaz, Enter.
-13. [ ] Toolbar: Add'e bas. Layers: `playground/stage/toolbar` satırına bas.
-14. [ ] Properties, Name: `delete` yaz, Enter.
-15. [ ] Layers: `playground` satırına bas.
-16. [ ] Properties, `structure.screen`: `true` yaz, Enter.
-17. [ ] Layers: `playground/stage/toolbar` satırına bas.
-18. [ ] Properties, `geometry.position.y`: `-16` yaz, Enter.
-19. [ ] Properties, `geometry.position.alignment`: `bottom` yaz, Enter.
-20. [ ] Properties, `layout.flow`: `horizontal` yaz, Enter.
-21. [ ] Properties, `layout.distribution.gap`: `4` yaz, Enter.
-22. [ ] Properties, `layout.distribution.padding`: `4` yaz, Enter.
-23. [ ] Properties, `appearance.fill.color`: `#FFFFFF` yaz, Enter.
-24. [ ] Properties, `appearance.border.width`: `1` yaz, Enter.
-25. [ ] Properties, `appearance.border.color`: `#D9D9D9` yaz, Enter.
-26. [ ] Properties, `appearance.border.radius`: `8` yaz, Enter.
-27. [ ] Properties, `accessibility.role`: `toolbar` yaz, Enter.
-28. [ ] Templates: + Template'e bas.
-29. [ ] Layers: `template-1` satırına bas.
-30. [ ] Properties, Name: `tool-button` yaz, Enter.
-31. [ ] Properties, `events.custom`: `[press]` yaz, Enter.
-32. [ ] Properties, `structure.parameters`: `{ $active: boolean = false, $enabled: boolean = true, $label: text }` yaz, Enter.
-33. [ ] Properties, `existence.enabled`: `$enabled` yaz, Enter.
-34. [ ] Properties, `appearance.fill.color`: `$active ? #0D99FF : none` yaz, Enter.
-35. [ ] Properties, `content.text.value`: `$label` yaz, Enter.
-36. [ ] Properties, `content.text.fill`: `match { $active: #FFFFFF, $enabled: #1E1E1E, _: #B3B3B3 }` yaz, Enter.
-37. [ ] Properties, `interaction.pointer.click`: `emit press` yaz, Enter.
-38. [ ] Properties, `accessibility.state.pressed`: `$active` yaz, Enter.
-39. [ ] Properties, `geometry.size.height`: `32` yaz, Enter.
-40. [ ] Properties, `layout.distribution.padding.horizontal`: `12` yaz, Enter.
-41. [ ] Properties, `appearance.border.radius`: `6` yaz, Enter.
-42. [ ] Properties, `content.text.size`: `13` yaz, Enter.
-43. [ ] Properties, `content.text.vertical-alignment`: `center` yaz, Enter.
-44. [ ] Properties, `interaction.focus.focusable`: `true` yaz, Enter.
-45. [ ] Properties, `interaction.cursor`: `pointer` yaz, Enter.
-46. [ ] Properties, `accessibility.role`: `button` yaz, Enter.
-47. [ ] Properties, `structure.example`: `[{ name: inactive, arguments: { label: "Add" } }, { name: active, arguments: { active: true, label: "Select" } }, { name: disabled, arguments: { enabled: false, label: "Delete" } }]` yaz, Enter.
-48. [ ] Pages: `pages/playground.dsn` satırına bas.
-49. [ ] Layers: `playground/stage/toolbar/add` satırına bas.
-50. [ ] Properties, `structure.instance`: `tool-button` yaz, Enter.
-51. [ ] Layers: `playground/stage/toolbar/select` satırına bas.
-52. [ ] Properties, `structure.instance`: `tool-button` yaz, Enter.
-53. [ ] Properties, `label`: `"Select"` yaz, Enter.
-54. [ ] Layers: `playground/stage/toolbar/delete` satırına bas.
-55. [ ] Properties, `structure.instance`: `tool-button` yaz, Enter.
-56. [ ] Properties, `label`: `"Delete"` yaz, Enter.
-57. [ ] Pages: `pages/playground.dsn` satırına bas.
-58. [ ] Project, Entry: `playground` yaz, Enter.
+9. [ ] Layers: `playground` satırına bas.
+10. [ ] Properties, `structure.screen`: `true` yaz, Enter.
+11. [ ] Layers: `playground/stage/toolbar` satırına bas.
+12. [ ] Properties, `geometry.position.y`: `-16` yaz, Enter.
+13. [ ] Properties, `geometry.position.alignment`: `bottom` yaz, Enter.
+14. [ ] Templates: + Template'e bas.
+15. [ ] Layers: `template-1` satırına bas.
+16. [ ] Properties, Name: `tool-button` yaz, Enter.
+17. [ ] Toolbar: Add'e bas. Layers: `tool-button` satırına bas.
+18. [ ] Properties, Name: `label` yaz, Enter.
+19. [ ] Layers: `tool-button` satırına bas.
+20. [ ] Properties, `events.custom`: `[press]` yaz, Enter.
+21. [ ] Properties, `structure.parameters`: `{ $active: boolean = false, $enabled: boolean = true, $label: text }` yaz, Enter.
+22. [ ] Properties, `existence.enabled`: `$enabled` yaz, Enter.
+23. [ ] Properties, `appearance.fill.color`: `$active ? #0D99FF : none` yaz, Enter.
+24. [ ] Properties, `interaction.pointer.click`: `emit press` yaz, Enter.
+25. [ ] Properties, `accessibility.label`: `$label` yaz, Enter.
+26. [ ] Properties, `accessibility.state.pressed`: `$active` yaz, Enter.
+27. [ ] Properties, `geometry.size.height`: `32` yaz, Enter.
+28. [ ] Properties, `layout.distribution.padding.horizontal`: `12` yaz, Enter.
+29. [ ] Properties, `layout.distribution.justification`: `center` yaz, Enter.
+30. [ ] Properties, `appearance.border.radius`: `6` yaz, Enter.
+31. [ ] Properties, `interaction.focus.focusable`: `true` yaz, Enter.
+32. [ ] Properties, `interaction.cursor`: `pointer` yaz, Enter.
+33. [ ] Properties, `accessibility.role`: `button` yaz, Enter.
+34. [ ] Properties, `structure.example`: `[{ name: inactive, arguments: { label: "Button" } }, { name: active, arguments: { active: true, label: "Button" } }, { name: disabled, arguments: { enabled: false, label: "Button" } }]` yaz, Enter.
+35. [ ] Layers: `tool-button/label` satırına bas.
+36. [ ] Properties, `content.text.value`: `$label` yaz, Enter.
+37. [ ] Properties, `content.text.fill`: `match { $active: #FFFFFF, $enabled: #1E1E1E, _: #B3B3B3 }` yaz, Enter.
+38. [ ] Properties, `content.text.size`: `13` yaz, Enter.
+39. [ ] Properties, `content.text.vertical-alignment`: `center` yaz, Enter.
+40. [ ] Templates: + Template'e bas.
+41. [ ] Layers: `template-1` satırına bas.
+42. [ ] Properties, Name: `toolbar` yaz, Enter.
+43. [ ] Toolbar: Add'e bas. Layers: `toolbar` satırına bas.
+44. [ ] Properties, Name: `add` yaz, Enter.
+45. [ ] Toolbar: Add'e bas. Layers: `toolbar` satırına bas.
+46. [ ] Properties, Name: `select` yaz, Enter.
+47. [ ] Toolbar: Add'e bas. Layers: `toolbar` satırına bas.
+48. [ ] Properties, Name: `delete` yaz, Enter.
+49. [ ] Layers: `toolbar` satırına bas.
+50. [ ] Properties, `events.custom`: `[delete]` yaz, Enter.
+51. [ ] Properties, `structure.parameters`: `{ $canDelete: boolean = false, $tool: bind add | select = select }` yaz, Enter.
+52. [ ] Properties, `layout.flow`: `horizontal` yaz, Enter.
+53. [ ] Properties, `layout.distribution.gap`: `4` yaz, Enter.
+54. [ ] Properties, `layout.distribution.padding`: `4` yaz, Enter.
+55. [ ] Properties, `appearance.fill.color`: `#FFFFFF` yaz, Enter.
+56. [ ] Properties, `appearance.border.width`: `1` yaz, Enter.
+57. [ ] Properties, `appearance.border.color`: `#D9D9D9` yaz, Enter.
+58. [ ] Properties, `appearance.border.radius`: `8` yaz, Enter.
+59. [ ] Properties, `accessibility.role`: `toolbar` yaz, Enter.
+60. [ ] Properties, `structure.example`: `[{ name: select, arguments: { tool: select } }, { name: add, arguments: { tool: add } }, { name: deletable, arguments: { canDelete: true, tool: select } }]` yaz, Enter.
+61. [ ] Layers: `toolbar/add` satırına bas.
+62. [ ] Properties, `structure.instance`: `tool-button` yaz, Enter.
+63. [ ] Properties, `active`: `$tool == add` yaz, Enter.
+64. [ ] Properties, `label`: `"Add"` yaz, Enter.
+65. [ ] Properties, `events.on.<custom-event>`: `.press` yaz, Enter.
+66. [ ] Properties, `events.on.press`: `set $tool = add` yaz, Enter.
+67. [ ] Layers: `toolbar/select` satırına bas.
+68. [ ] Properties, `structure.instance`: `tool-button` yaz, Enter.
+69. [ ] Properties, `active`: `$tool == select` yaz, Enter.
+70. [ ] Properties, `label`: `"Select"` yaz, Enter.
+71. [ ] Properties, `events.on.<custom-event>`: `.press` yaz, Enter.
+72. [ ] Properties, `events.on.press`: `set $tool = select` yaz, Enter.
+73. [ ] Layers: `toolbar/delete` satırına bas.
+74. [ ] Properties, `structure.instance`: `tool-button` yaz, Enter.
+75. [ ] Properties, `enabled`: `$canDelete` yaz, Enter.
+76. [ ] Properties, `label`: `"Delete"` yaz, Enter.
+77. [ ] Properties, `events.on.<custom-event>`: `.press` yaz, Enter.
+78. [ ] Properties, `events.on.press`: `emit delete` yaz, Enter.
+79. [ ] Pages: `pages/playground.dsn` satırına bas.
+80. [ ] Layers: `playground/stage/toolbar` satırına bas.
+81. [ ] Properties, `structure.instance`: `toolbar` yaz, Enter.
+82. [ ] Pages: `pages/playground.dsn` satırına bas.
+83. [ ] Project, Entry: `playground` yaz, Enter.
 
 Kısa koşunun yazmadığı satırlar (editor'ün kendi state'ini okurlar; tam kurulumda vardır):
-- `playground/stage/toolbar/add@active: $tool == add`
-- `playground/stage/toolbar/add@events.on.press: set $tool = add`
-- `playground/stage/toolbar/select@active: $tool == select`
-- `playground/stage/toolbar/select@events.on.press: set $tool = select`
-- `playground/stage/toolbar/delete@enabled: $picked != none`
-- `playground/stage/toolbar/delete@events.on.press: [let $deleted = run-command($document, { op: delete, target: $source }, $source, $open.file), if $deleted.refusal == none then [set $document = $deleted.document, set $page = $deleted.page, set $selection = none]]`
+- `playground/stage/toolbar@canDelete: $picked != none`
+- `playground/stage/toolbar@tool: $tool`
+- `playground/stage/toolbar@events.on.delete: [let $deleted = run-command($document, { op: delete, target: $source }, $source, $open.file), if $deleted.refusal == none then [set $document = $deleted.document, set $page = $deleted.page, set $selection = none]]`
 
 <!-- /short-run -->
 
@@ -129,15 +158,15 @@ Açılışta ve page'leri açarak bak. Aynı kareler kendini kuran editörden `t
 - [ ] Açılışta canvas `playground`'un iki örneğini soldan sağa çizer: `empty` ve `in-use`. Her örneğin adı root'unun hemen üstündedir. İkincisini görmek için canvas'ı sağa kaydır.
 - [ ] `empty`'de çizilen editor'ün Pages'i, Layers'ı ve canvas'ı boştur. `in-use` küçük bir örnek projeyi gösterir: Pages'te ve Layers'ta onu, canvas'ında `home`'u. Hiçbir şey seçili değildir ve Properties çizilmez.
 - [ ] Pages çalışma alanlarını, Templates bağımsız tanımları listeler; `templates/selection-mark.dsn` ve `templates/example-name.dsn` dahil.
-- [ ] `tool-button`: `inactive`, `active` ve `disabled`; `active` mavi, yazısı beyaz; `disabled`'ın "Delete"i soluk.
+- [ ] `tool-button`: üç çeşitte de `Button` yazısı vardır; `active` mavi ve beyaz yazılı, `disabled` soluktur. Gövdenin altında ayrı `label` katmanı bulunur.
 - [ ] Toolbar'daki Delete hiçbir şey seçili değilken soluktur ve basılmaz; silinmesine izin verilen bir thing seçilince koyulaşır.
 - [ ] `properties-panel`: tek örnek, `selected`: başlık, `featured` adıyla Name satırı, `title` argument satırı, birkaç satır, bir key satırı ve kırmızı kenarlı `structure.template` satırının altında reddin nedeni.
 - [ ] `property-row`: `written`, `empty`, `read-only`, `invalid` (kırmızı kenar ve `check-value`'nun mesajı), `refused` (kırmızı kenar ve reddin nedeni), `name` ve `key`; sonuncuları görmek için sağa kaydır.
 - [ ] `selection-mark`: `frame` (160×96 mavi çerçeve) ve `point` (8×8 kare).
 - [ ] `layer-row`: `thing`, vurgulu `selected`, içeride `nested`, template adı soluk `instance`, soluk `undrawn`. Satırlar kendi page'lerinde içerikleri kadar geniştir.
 - [ ] `page-item`: `page`, vurgulu ve kalın `current`, kırmızı "Delete" soran `deleting`.
-- [ ] Çizilen toolbar'daki Select'e tıklamak instance'ın root'unu seçer: Layers'ta `select tool-button` vurgulanır; Properties'te Name, `active`, `enabled` ve `label` argument satırları ve `structure.instance: tool-button` görünür.
-- [ ] `in-use`'da çizilen Pages'in `pages/home.dsn` satırına iki kez tıkla: ilki instance'ın root'unu, ikincisi içindeki `name`'i seçer. Çerçeve önce satırı, sonra adı sarar; Properties `templates/page-item.dsn`'in satırlarını gösterir.
+- [ ] Çizilen toolbar instance’ını seç, ardından içindeki Select instance’ına gir: Layers’ta `select tool-button` vurgulanır; Properties `templates/toolbar.dsn` kaynağındaki `active`, `label` ve `structure.instance: tool-button` satırlarını gösterir.
+- [ ] `in-use`’da çizilen Pages’in `pages/home.dsn` satırını seç, ardından içindeki `name` ve `label` katmanlarına gir. Çerçeve önce satırı, sonra adı ve metni sarar; Properties `templates/page-item.dsn` kaynağını gösterir.
 - [ ] Layers hiçbir örneğin çizmediğini soluk gösterir: `error`, overlay'deki `selection` ve `name`, `properties-panel`. `page`, `layer` ve `board` soluk değildir, çünkü `in-use` onları çizer.
 - [ ] Layers'ta `overlay/selection`'ı seçmek yanında `selection-mark`'ı gösterir; Properties'te `box` bir argument satırıdır.
 - [ ] Hiçbir root'un etrafında editor'e ait bir kutu, çerçeve ya da etiket yoktur. Tek işaretler seçim çerçevesi ve örnek adlarıdır.

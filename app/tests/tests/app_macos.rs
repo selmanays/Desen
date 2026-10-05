@@ -222,7 +222,9 @@ fn the_viewer_selects_stores_nothing_and_relaunches_from_the_data_folder() {
     mac.tick();
     assert!(mac.find(&format!("{ROOT}/properties-panel")).is_some(), "the Properties panel opened");
     let field = mac
-        .find(&format!("{ROOT}/properties-panel/.group[\"content\"]/.row[\"content.text.value\"]/.field"))
+        .find(&format!(
+            "{ROOT}/properties-panel/.group[\"content\"]/.row[\"content.text.value\"]/.field/text"
+        ))
         .unwrap();
     let b = mac.engine.borrow().bounds(field).unwrap();
     assert!(b.x > 960.0, "the panel is on the right: {b:?}");

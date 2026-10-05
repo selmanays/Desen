@@ -140,8 +140,12 @@ Editörün işlevleri ve tasarımcıya yönelik arayüzü birlikte geliştirilir
 - Bütün satırlar key metinleriyle eşlenir; seçim değişince aynı key'in satırı yerinde kalır.
 - Bu aşamada salt okunur satır yoktur; `property-row`'un `read-only` örneği o hali gösterir.
 
+**Kontrol yapısı**
+
+App tasarımında kontrolün gövdesi ile metni ayrı Thing’lerdir. Gövde dolgu, kenarlık ve etkileşimi; child metin ise yazı özelliklerini taşır. Metin girişinde çerçeve parent’tır; `input.value`, metin biçimi ve commit davranışı child `text` Thing’indedir. Salt metin başlıkları ve açıklamalar metin Thing’i olarak kalır. Bu bir App tasarım pratiğidir; dil başka geçerli Thing kompozisyonlarını yasaklamaz.
+
 **Toolbar**
-- Canvas'ın orta altında durur. İki tool içerir, **Add** ve **Select**, ve bir **Delete** butonu. Açılışta Select seçilidir. Üçü de `tool-button`'dır; Delete'in kapalılığı `enabled` argument'ıdır ve kapalı buton soluk yazılıdır.
+- Canvas’ın orta altında `toolbar` instance’ı durur. İçindeki Add/Select seçimi template’te kurulur; `$tool` hücresi `bind` ile Screen’e bağlanır. Açılışta Select seçilidir. Delete, host’a silme isteği gönderir; belge komutunu çalışan editör yürütür. Üç düğme de `tool-button` instance’ıdır.
 - Add, tıklanan thing'in içine veya page'in üst düzey listesine satırsız bir thing ekler. Select tıklananı seçer.
 - Delete seçili thing'i siler; üst düzey thing de silinebilir. Son thing'i silmek page'i silmez. Seçim yokken düğme kapalıdır. Page silmek Pages panelinin ayrı eylemidir.
 - Delete butonu Desen App sürüm 1'de kalır; sezgisel arayüz aşamasında silme Delete/Backspace tuşuna taşınır ([founder-questions.md](../../docs/founder-questions.md)).
@@ -154,7 +158,7 @@ Desen App sürüm 1 iki koşulla başarılıdır:
 
 Durum:
 - (1)'in arayüzle kurulumu testle kanıtlandı. `the_playground_rebuilds_itself_through_its_own_ui` betiği çalışan app'te sadece girdilerle oynatır; `the_rebuilt_playground_browses_like_the_original` kurulan editor'ün aynı gezindiğini, `the_rebuilt_playground_rebuilds_itself` kendini aynı karelerle yeniden kurduğunu gösterir.
-- Zamanlama kapıları `scripts/check.sh`'ta değildir. Hedefler: seçim değişimi ≤ 16 ms, commit ≤ 50 ms, app'i yeniden açmak ≤ 100 ms. 5 Ekim Mac release ölçümü: seçim 6,8 ms, commit 59,1 ms, ilk başlatma 101,1 ms; açık App içinde çalışma alanını yeniden açmak 10,3 ms. Aynı engine ile bu aşamanın önceki paketi: commit 51,3 ms, ilk başlatma 89,8 ms. Commit sınırı önceden de aşılmıştı; çeşit düzenleyicisi süreyi artırdı. Commit ve başlatma bütçeleri açık iş olarak kalır.
+- Zamanlama kapıları `scripts/check.sh`’ta değildir. Hedefler: seçim değişimi ≤ 16 ms, commit ≤ 50 ms, App’i yeniden açmak ≤ 100 ms. 5 Ekim Mac release ölçümü, kontrol gövdesi/metni ayrıldıktan sonra: seçim 20,9 ms, commit 66,8 ms, açık App’te çalışma alanını yeniden açmak 15,3 ms; ilk başlatma 120,6 ms. Bu aşamadan önce seçim 6,8 ms, commit 59,1 ms idi. Seçim ve commit bütçeleri aşılmıştır; performans işi açıktır. Sınırlar değiştirilmedi.
 - Çizilen editor'ün seçili hali (Properties'i çizilmiş bir örnek) zamanlama yüzünden şimdilik yoktur; scroller'lar ekran dışını ayıklayınca ([performance.md](../../docs/performance.md) yol haritası, adım 4) geri gelir. Bu, lead'in kararıdır ve kurucunun onayını bekler.
 - Canlı ajan koşusu, insan koşusu ve (2) kurucunun gözden geçirmesini bekler: [insan kontrolü](human-run.md).
 
@@ -197,7 +201,8 @@ Desen App, [app/app.desen/](../app.desen/) klasöründe language 1 ile yazılmı
 - [package.dsn](../app.desen/package.dsn): manifest; app'in `entry`'si `playground` screen'idir.
 - [pages/playground.dsn](../app.desen/pages/playground.dsn): açılışta açtığı kendi belgesi, page'ler, canvas'ın ağacı, seçim ve isabet, komutlar; Pages, Templates ve Layers panelleri, canvas, overlay, toolbar ve Properties panel'inin instance'ı. `empty` ve örnek bir projeyle `in-use` örnekleri vardır.
 - [templates/node-view.dsn](../app.desen/templates/node-view.dsn): bir canvas node'unu 08 §9.3'teki gibi düzenleme modunda çizer (`structure.spread` ve recursion); kendi çalışma alanı için bir example'ı vardır.
-- [templates/tool-button.dsn](../app.desen/templates/tool-button.dsn): toolbar'daki Add, Select ve Delete; Pages'teki + Page ve Templates'teki + Template. Kapalı olup olmadığı `enabled` parameter'ıdır. `inactive`, `active` ve soluk `disabled` örnekleri vardır.
+- [templates/tool-button.dsn](../app.desen/templates/tool-button.dsn): gövde ve child `label` Thing’inden oluşan buton. `inactive`, `active`, `disabled` örneklerinde metin `Button`’dır; instance `label` argument’ıyla kendi metnini verir. `enabled` kapalılığı, `active` seçimi belirler.
+- [templates/toolbar.dsn](../app.desen/templates/toolbar.dsn): Add/Select seçimi ve Delete isteği; `select`, `add`, `deletable` örnekleri. Screen bu template’i instance eder.
 - [templates/page-item.dsn](../app.desen/templates/page-item.dsn): Pages veya Templates listesinin bir satırı ve açık çalışma alanını silen "×". `page`, `current` ve silmeyi bir kez daha soran `deleting` örnekleri vardır.
 - [templates/example-editor.dsn](../app.desen/templates/example-editor.dsn): seçilen çeşidin değerleri için `property-row` instance’ları; mevcut `expr`, `get`, `set` komutu ile kaynak ifadeleri koruyarak bir örneği düzenler. Parametre ve hover örnekleri kendi çalışma alanında görünür.
 - [templates/layer-row.dsn](../app.desen/templates/layer-row.dsn): Layers ağacının bir satırı: thing'in adı, instance'sa template'inin soluk adı. `thing`, `selected`, `nested`, `instance`, soluk `undrawn` ve çeşit dalı için `collapsed`/`expanded` örnekleri vardır.

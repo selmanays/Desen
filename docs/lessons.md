@@ -2,6 +2,10 @@
 
 Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğrusunu söyleyen kaynak. En yeni ders en üsttedir.
 
+## 2026-10-05 — App kontrolünün gövdesi ve metni ayrı düzenlenebilmeli
+
+Gövde ve metni aynı Thing’de kurmak geçerli Desen sözdizimiydi, fakat kurucunun istediği App tasarım pratiğini karşılamıyordu. Kontrollere ayrı child metin ekle; örnek buton metnini genel tut, instance’ın argument kullanımını görünür kıl. Araç seçimi gibi tekrar kullanılabilir etkileşimi Screen’de bırakma; template’in kendi bağlanabilir state’i ve özel olaylarıyla kur.
+
 ## 2026-10-05 — İmleç isteği platformda görünür kalmalı
 
 Önceki native test motorun gönderdiği imleci ve oluşturulan nesneyi kontrol ediyordu. AppKit’in `ActiveAlways` ile `CursorUpdate` birleşiminde bildirimi kapattığını kaçırdı. Test artık gerçek view’ın tracking ayarını da denetler; cursor update’in saklanan imleci yeniden uygulaması sınanır.

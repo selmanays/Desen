@@ -17,8 +17,11 @@ use super::script::{Act, Step};
 use super::ui::{self, Outcome, Ui};
 
 /// What the short run builds: these things, with everything inside them.
-pub const SCOPE: [&str; 2] =
-    ["templates/tool-button.dsn#tool-button", "pages/playground.dsn#playground/stage/toolbar"];
+pub const SCOPE: [&str; 3] = [
+    "templates/tool-button.dsn#tool-button",
+    "templates/toolbar.dsn#toolbar",
+    "pages/playground.dsn#playground/stage/toolbar",
+];
 
 /// Whether `thing` is a scope thing or inside one: its lines are built.
 pub fn builds(thing: &str) -> bool {

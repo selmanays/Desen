@@ -454,7 +454,7 @@ fn the_human_short_run_is_cut_from_the_script() {
         let outcome = step.act.perform(&mut ui);
         assert_eq!(outcome, Outcome::Done, "step {}. {}", i + 1, step.act.describe());
     }
-    assert!((40..=80).contains(&run.steps.len()), "{} steps", run.steps.len());
+    assert_eq!(run.steps.len(), 83, "the two templates and their Screen instance");
     check_short_run(&ui.document, run);
     assert!(!run.left_out.is_empty());
     let block = short_run::checklist(run);
@@ -479,8 +479,9 @@ fn the_human_short_run_is_cut_from_the_script() {
 fn check_short_run(document: &desen_core::value::Value, run: &short_run::ShortRun) {
     let (expected, _) = oracle::expected(answer_key());
     let files = oracle::format_package(document);
-    let path = "templates/tool-button.dsn";
-    assert!(files[path] == expected[path], "{path} is K's");
+    for path in ["templates/tool-button.dsn", "templates/toolbar.dsn"] {
+        assert!(files[path] == expected[path], "{path} is K's");
+    }
     let key = AnswerKey::new(answer_key());
     let (_, folder) =
         ui::parsed(files.iter().map(|(p, b)| (p.clone(), Content::from_bytes(p, b.clone()))).collect());
@@ -501,7 +502,7 @@ fn check_short_run(document: &desen_core::value::Value, run: &short_run::ShortRu
         };
         assert_eq!(lines(rebuilt, false), lines(thing, true), "the lines of {id}");
     }
-    assert_eq!(toolbar, 4, "the toolbar and its three buttons");
+    assert_eq!(toolbar, 1, "the screen holds one toolbar instance");
 }
 
 /// The short run through the running playground's UI, as the founder does
@@ -734,7 +735,7 @@ fn the_visual_review_frames_the_original() {
 /// row of the drawn `in-use` editor, which the second click enters.
 fn review_frames(x: Vec<u8>) {
     use desen_frame::Point;
-    use playground_scenario::{EMPTY, H, ROOT, SOURCE, Session, W, node, thing};
+    use playground_scenario::{H, ROOT, SOURCE, Session, W};
     let save = |session: &Session, name: &str| png::write(name, W, H, &session.pixels);
     // The selection frame the workspace draws, where it is.
     let mark = |session: &Session| {
@@ -801,11 +802,13 @@ fn review_frames(x: Vec<u8>) {
     }
     session.select_row(session.page_row("playground"));
     session.settle();
-    let row = session.layer_row(&thing("stage/toolbar/select"));
+    session.select_row(session.page_row("toolbar"));
+    let row = session.layer_row("templates/toolbar.dsn#toolbar/select");
     session.select_row(row);
-    session.settle();
-    reveal(&mut session, EMPTY, &node("stage/toolbar/select"));
-    let drawn = session.engine.bounds(session.drawn(EMPTY, &node("stage/toolbar/select")));
+    let toolbar_root = "templates/toolbar.dsn#toolbar[select]";
+    let select = format!("{toolbar_root}/select");
+    reveal(&mut session, toolbar_root, &select);
+    let drawn = session.engine.bounds(session.drawn(toolbar_root, &select));
     assert_frame(mark(&session), drawn, "the frame is on the drawn `select`");
     let b = drawn.unwrap();
     assert!(b.x >= 0.0 && b.y >= 0.0 && b.x + b.width <= f64::from(W) && b.y + b.height <= f64::from(H));
@@ -817,7 +820,7 @@ fn review_frames(x: Vec<u8>) {
     session.settle();
     let in_use = format!("{SOURCE}[in-use]");
     let page = format!("{in_use}/sidebar/pages-panel/page[\"home\"]");
-    let name = format!("{page}/.name");
+    let name = format!("{page}/.name/label");
     reveal(&mut session, &in_use, &name);
     session.click_drawn(&in_use, &name);
     session.settle();

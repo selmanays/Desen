@@ -4,6 +4,14 @@ Kurucunun sorgulamasıyla ortaya çıkan önemli konular. Her soru neyi açığa
 
 Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **uygulanıyor**, **kapandı**.
 
+## 2026-10-05 — Kontrol gövdesini metinden ayır; toolbar’ı template yap
+
+**İstek.** Kurucu, App kontrollerinde gövde ile metnin ayrı Thing’ler olmasını, buton örneklerinin `Button` yazmasını ve araç seçme mantığının bağımsız `toolbar` template’ine taşınmasını istedi.
+
+**Karşılığı.** Buton, liste kontrolü, seçim oku ve input çerçevesi child metinden ayrıldı. Toolbar kendi Add/Select seçimini `bind` ile host’a iletir; Delete özel olaydır. Screen yalnız instance ve belge komutu bağlantısını taşır. Engine veya backend geliştirmesi gerekmedi. İnsan kontrolü ayrı listede bekliyor.
+
+**Kontrol.** Tam kontrol seti, arayüzden yeniden kurulum ve gerçek macOS pencere testi geçti. Son release ölçümünde seçim 20,9 ms ve commit 66,8 ms ile bütçeleri aştı; performans işi sürüm belgesinde açık tutuldu.
+
 ## 2026-10-05 — Bütün katmanları açma/kapama ve macOS imleci
 
 **İstek.** Açma/kapama bütün çocuklu katmanlarda çalışsın; yapraklarda görünmesin. Tutamaç hover’ı ve jestler çalışırken imlecin pırpırlayıp normale dönmesi düzelsin. Kurucu bunun macOS App’te olduğunu belirtti.

@@ -42,10 +42,7 @@ thing layer-row
     geometry.position.x: 4 + ($depth - 1) * 12
     geometry.position.y: 4
     geometry.size: 14
-    content.text.value: $expanded == true ? "v" : ">"
-    content.text.size: 12
-    content.text.alignment: center
-    content.text.fill: #6B6B6B
+    layout.distribution.justification: center
     interaction.pointer.click: [
       emit expand,
       stop,
@@ -54,6 +51,12 @@ thing layer-row
     accessibility.role: button
     accessibility.label: "Expand {$label}"
     accessibility.state.expanded: $expanded == true
+
+    thing label
+      content.text.value: $expanded == true ? "v" : ">"
+      content.text.size: 12
+      content.text.alignment: center
+      content.text.fill: #6B6B6B
 
   thing name
     content.text.value: $label

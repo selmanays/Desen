@@ -190,7 +190,7 @@ fn launch_opens_the_entry_page_and_lists_every_page() {
         .into_iter()
         .map(|r| h.find(&format!("{}/.name", h.rt.identity(r).unwrap())))
         .collect();
-    let labels: Vec<Value> = rows.iter().map(|&r| h.leaf(r, "content.text.value")).collect();
+    let labels: Vec<Value> = rows.iter().map(|&r| h.leaf(r, "accessibility.label")).collect();
     assert_eq!(labels, [text("pages/playground.dsn")]);
     let current: Vec<Value> = rows.iter().map(|&r| h.leaf(r, "accessibility.state.current")).collect();
     assert_eq!(current, [Value::Boolean(true)], "the entry screen's page is open");
@@ -198,7 +198,7 @@ fn launch_opens_the_entry_page_and_lists_every_page() {
         .into_iter()
         .map(|r| h.find(&format!("{}/.name", h.rt.identity(r).unwrap())))
         .collect();
-    let labels: Vec<Value> = templates.iter().map(|&r| h.leaf(r, "content.text.value")).collect();
+    let labels: Vec<Value> = templates.iter().map(|&r| h.leaf(r, "accessibility.label")).collect();
     let files = [
         "templates/example-editor.dsn",
         "templates/example-name.dsn",
@@ -211,6 +211,7 @@ fn launch_opens_the_entry_page_and_lists_every_page() {
         "templates/selection-handle.dsn",
         "templates/selection-mark.dsn",
         "templates/tool-button.dsn",
+        "templates/toolbar.dsn",
     ];
     assert_eq!(labels, files.map(text));
     assert!(templates.iter().all(|&r| h.leaf(r, "accessibility.state.current") == Value::Boolean(false)));
@@ -226,7 +227,7 @@ fn launch_opens_the_entry_page_and_lists_every_page() {
     for (id, label) in [
         ("sidebar/pages-panel/header/title", "Pages"),
         ("sidebar/layers-panel/title", "Layers"),
-        ("stage/toolbar/select", "Select"),
+        ("stage/toolbar/.select/.label", "Select"),
     ] {
         let id = format!("{EMPTY}/{id}");
         let node = canvas_node(&mut h, &id);
@@ -258,7 +259,7 @@ fn the_drawn_editor_opens_no_project() {
         "the running editor's project"
     );
     assert_eq!(copies(&h, &pages_prefix()).len(), 1);
-    assert_eq!(copies(&h, &templates_prefix()).len(), 11);
+    assert_eq!(copies(&h, &templates_prefix()).len(), 12);
     let nodes = drawn_nodes(&mut h);
     let ids: Vec<String> = nodes
         .iter()
@@ -420,6 +421,7 @@ fn layers_show_the_open_page_tree_root_first() {
         "title",
         "new",
         "package",
+        "text",
         "entry",
         "error",
         "pages-panel",
@@ -445,9 +447,6 @@ fn layers_show_the_open_page_tree_root_first() {
         "overlay",
         "name",
         "toolbar",
-        "add",
-        "select",
-        "delete",
         "properties-panel",
     ];
     assert_eq!(layer_labels(&mut h), names.map(text));
@@ -481,7 +480,7 @@ fn layers_name_templates_and_dim_what_no_example_draws() {
         ("stage/workspace/selection", Some("selection-mark")),
         ("properties-panel", Some("properties-panel")),
         ("sidebar", None),
-        ("stage/toolbar", None),
+        ("stage/toolbar", Some("toolbar")),
     ] {
         let shown = part(&mut h, path, "template").map(|t| h.leaf(t, "content.text.value"));
         assert_eq!(shown, template.map(text), "{path}");
@@ -489,7 +488,7 @@ fn layers_name_templates_and_dim_what_no_example_draws() {
     let color = |r: u8, g: u8, b: u8| Value::Color(crate::value::Color { r, g, b, a: 255 });
     for (path, fill) in [
         ("sidebar/project-panel/error", color(0x9A, 0x9A, 0x9A)),
-        ("sidebar/project-panel/package", color(0x1E, 0x1E, 0x1E)),
+        ("sidebar/project-panel/package/text", color(0x1E, 0x1E, 0x1E)),
         ("sidebar/pages-panel/page", color(0x1E, 0x1E, 0x1E)),
         ("properties-panel", color(0x9A, 0x9A, 0x9A)),
     ] {
@@ -516,8 +515,9 @@ fn a_layer_row_selects_the_first_canvas_node_and_shows_its_lines() {
     assert_eq!(shown(&mut h, "content.text.weight"), text("600"));
     open_group(&mut h, "appearance");
     assert_eq!(shown(&mut h, "appearance.fill.color"), text(""), "an unwritten line is empty");
-    let field =
-        h.find(&format!("{ROOT}/properties-panel/.group[\"content\"]/.row[\"content.text.value\"]/.field"));
+    let field = h.find(&format!(
+        "{ROOT}/properties-panel/.group[\"content\"]/.row[\"content.text.value\"]/.field/text"
+    ));
     assert_eq!(h.leaf(field, "input.readonly"), Value::Boolean(false));
     // The pages list: the drawn editor opens no project, so the thing that
     // defines every page row has no canvas node in the main example; its
@@ -591,9 +591,9 @@ fn opening_a_template_clears_the_selection_and_draws_its_examples() {
     for (template, step, child, path, value) in [
         ("layer-row", "[thing]", Some("name"), "content.text.value", text("sidebar")),
         ("node-view", "", None, "geometry.size.width", Value::Number(100.0)),
-        ("page-item", "[page]", Some("name"), "content.text.value", text("pages/home.dsn")),
+        ("page-item", "[page]", Some("name/label"), "content.text.value", text("pages/home.dsn")),
         ("property-row", "[written]", Some("name"), "content.text.value", text("appearance.fill.color")),
-        ("tool-button", "[inactive]", None, "content.text.value", text("Add")),
+        ("tool-button", "[inactive]", Some("label"), "content.text.value", text("Button")),
     ] {
         let row = h.find(&format!("{}[\"{template}\"]/.name", templates_prefix()));
         let result = press(&mut h, row);

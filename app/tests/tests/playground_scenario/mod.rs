@@ -354,7 +354,7 @@ impl Session {
     pub fn row_field(&mut self, path: &str) -> u64 {
         let group = path.split_once('.').map_or("arguments", |(group, _)| group);
         self.open_group(group);
-        let suffix = format!("/properties-panel/.group{}/.row{}/.field", key(group), key(path));
+        let suffix = format!("/properties-panel/.group{}/.row{}/.field/text", key(group), key(path));
         let field_of = |s: &Session| s.find(|i| i.ends_with(&suffix));
         let mut field = field_of(self).unwrap_or_else(|| panic!("the {path} row"));
         for _ in 0..60 {
@@ -539,8 +539,8 @@ pub fn browse(session: &mut Session) {
         momentum: false,
     }));
     session.settle();
-    session.click_drawn(EMPTY, &node("stage/toolbar/select"));
-    session.click_drawn(EMPTY, &node("stage/toolbar/select"));
+    session.click_drawn(EMPTY, &node("stage/toolbar/.select"));
+    session.click_drawn(EMPTY, &node("stage/toolbar/.select"));
     session.at("a document thing no example draws a node of");
     let row = session.layer_row(&thing("stage/workspace/overlay/name"));
     session.select_row(row);

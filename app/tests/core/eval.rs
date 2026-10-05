@@ -624,7 +624,7 @@ fn entries_keep_the_assignable_rows() {
 #[test]
 fn the_property_row_checks_what_the_designer_commits() {
     let row = tree("templates/property-row.dsn", PROPERTY_ROW);
-    let commit = property(thing(&row, "field"), "input.commit");
+    let commit = property(thing(&row, "text"), "input.commit");
     // The final branch commits an ordinary property line. Earlier branches
     // handle names, pending keys, entry and authoring coordinates.
     let mut line = commit;

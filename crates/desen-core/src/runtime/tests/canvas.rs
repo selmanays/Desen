@@ -218,8 +218,10 @@ fn the_playground_on_a_canvas_opens_no_project() {
     for rows in ["sidebar/pages-panel/page[", "sidebar/layers-panel/layer[", "stage/workspace/board["] {
         assert!(copies(&root, &format!("{EMPTY}/{rows}")).is_empty(), "no {rows}…]");
     }
-    let select = node(&root, &format!("{EMPTY}/stage/toolbar/select"));
-    assert_eq!(property(&select, "content.text.value"), Some(text("Select")));
+    assert_eq!(
+        property(&node(&root, &format!("{EMPTY}/stage/toolbar/.select/.label")), "content.text.value"),
+        Some(text("Select"))
+    );
 }
 
 /// 08 §8.2 item 1: the playground screen, opened with its own document in
@@ -232,21 +234,24 @@ fn the_playground_screen_expands() {
     assert_eq!(field(&root, "source"), text(PLAYGROUND));
     assert_eq!(field(&root, "template"), Value::None);
     // The toolbar's `tool-button` instance.
-    let select = node(&root, &format!("{EMPTY}/stage/toolbar/select"));
+    let select = node(&root, &format!("{EMPTY}/stage/toolbar/.select"));
     assert_eq!(field(&select, "template"), text("tool-button"));
-    assert_eq!(property(&select, "content.text.value"), Some(text("Select")));
+    assert_eq!(
+        property(&node(&root, &format!("{EMPTY}/stage/toolbar/.select/.label")), "content.text.value"),
+        Some(text("Select"))
+    );
     assert_eq!(property(&select, "accessibility.state.pressed"), Some(Value::Boolean(true)));
     // Authoring pages and reusable definitions have separate lists; the
     // entry screen's page is open.
     let pages = copies(&root, &format!("{EMPTY}/sidebar/pages-panel/page["));
     let names: Vec<Value> = pages.iter().map(|n| node(&root, &format!("{}/.name", id(n)))).collect();
-    let labels: Vec<Option<Value>> = names.iter().map(|n| property(n, "content.text.value")).collect();
+    let labels: Vec<Option<Value>> = names.iter().map(|n| property(n, "accessibility.label")).collect();
     assert_eq!(labels, [Some(text("pages/playground.dsn"))]);
     assert_eq!(field(&pages[0], "source"), text(&format!("{PLAYGROUND}/sidebar/pages-panel/page")));
     assert_eq!(field(&names[0], "source"), text("templates/page-item.dsn#page-item/name"));
     assert_eq!(property(&names[0], "accessibility.state.current"), Some(Value::Boolean(true)));
     let templates = copies(&root, &format!("{EMPTY}/sidebar/templates-panel/template["));
-    assert_eq!(templates.len(), 11);
+    assert_eq!(templates.len(), 12);
     for template in templates {
         let name = node(&root, &format!("{}/.name", id(&template)));
         assert_eq!(property(&name, "accessibility.state.current"), Some(Value::Boolean(false)));
@@ -280,11 +285,11 @@ fn the_playground_screen_expands() {
 fn each_playground_template_expands_from_its_example() {
     let document = playground();
     for (template, step, child, path, value) in [
-        ("page-item", "[page]", Some("name"), "content.text.value", text("pages/home.dsn")),
+        ("page-item", "[page]", Some("name/label"), "content.text.value", text("pages/home.dsn")),
         ("layer-row", "[thing]", Some("name"), "content.text.value", text("sidebar")),
         ("property-row", "[written]", Some("name"), "content.text.value", text("appearance.fill.color")),
         ("properties-panel", "[selected]", Some("title"), "content.text.value", text("Properties")),
-        ("tool-button", "[inactive]", None, "content.text.value", text("Add")),
+        ("tool-button", "[inactive]", Some("label"), "content.text.value", text("Button")),
         ("node-view", "", None, "identity.id", text("example")),
     ] {
         let root = expand(&document, template, &scope());
@@ -340,6 +345,7 @@ fn every_playground_page_draws_each_of_its_examples() {
         ),
         ("selection-mark", &["frame", "point"][..]),
         ("tool-button", &["inactive", "active", "disabled"][..]),
+        ("toolbar", &["select", "add", "deletable"][..]),
     ] {
         let (examples, _) = crate::runtime::canvas::examples(&document, &target(&document, page)).unwrap();
         let expected: Vec<Value> = if names.is_empty() {
@@ -380,7 +386,7 @@ fn the_property_row_examples_hold_the_editors_own_messages() {
         let root = expand(&document, "property-row", &Scope { example: Some(name), ..scope() });
         let at =
             |child: &str| node(&root, &format!("templates/property-row.dsn#property-row[{name}]/{child}"));
-        assert_eq!(property(&at("field"), "input.value"), Some(text(shown)), "{name}");
+        assert_eq!(property(&at("field/text"), "input.value"), Some(text(shown)), "{name}");
         assert_eq!(property(&at("field"), "appearance.border.color"), Some(red.clone()), "{name}");
         assert_eq!(field(&at("error"), "mounted"), Value::Boolean(true), "{name}");
         assert_eq!(property(&at("error"), "content.text.value"), Some(message), "{name}");
@@ -395,14 +401,15 @@ fn the_disabled_tool_button_example_is_muted() {
     let document = playground();
     let color = |r: u8, g: u8, b: u8| Value::Color(crate::value::Color { r, g, b, a: 255 });
     for (name, label, enabled, fill) in [
-        ("inactive", "Add", true, color(0x1E, 0x1E, 0x1E)),
-        ("active", "Select", true, color(0xFF, 0xFF, 0xFF)),
-        ("disabled", "Delete", false, color(0xB3, 0xB3, 0xB3)),
+        ("inactive", "Button", true, color(0x1E, 0x1E, 0x1E)),
+        ("active", "Button", true, color(0xFF, 0xFF, 0xFF)),
+        ("disabled", "Button", false, color(0xB3, 0xB3, 0xB3)),
     ] {
         let root = expand(&document, "tool-button", &Scope { example: Some(name), ..scope() });
-        assert_eq!(property(&root, "content.text.value"), Some(text(label)), "{name}");
+        let text_node = node(&root, &format!("{}/label", id(&root)));
+        assert_eq!(property(&text_node, "content.text.value"), Some(text(label)), "{name}");
         assert_eq!(property(&root, "existence.enabled"), Some(Value::Boolean(enabled)), "{name}");
-        assert_eq!(property(&root, "content.text.fill"), Some(fill), "{name}");
+        assert_eq!(property(&text_node, "content.text.fill"), Some(fill), "{name}");
     }
 }
 
@@ -425,7 +432,7 @@ fn the_properties_panel_example_shows_a_selected_things_rows() {
     assert_eq!(every_diagnostic(&root), Vec::<String>::new());
     let panel = "templates/properties-panel.dsn#properties-panel[selected]";
     assert_eq!(property(&root, "geometry.size.width"), Some(Value::Number(320.0)));
-    let name = node(&root, &format!("{panel}/name/.field"));
+    let name = node(&root, &format!("{panel}/name/.field/text"));
     assert_eq!(property(&name, "input.value"), Some(text("featured")));
     let groups = copies(&root, &format!("{panel}/group["));
     assert_eq!(
@@ -457,8 +464,10 @@ fn the_properties_panel_example_shows_a_selected_things_rows() {
         .collect();
     let expected = ["title", "structure.template", "structure.instance"];
     assert_eq!(labels, expected.map(|l| Some(text(l))));
-    let shown: Vec<Option<Value>> =
-        rows.iter().map(|r| property(&node(&root, &format!("{}/.field", id(r))), "input.value")).collect();
+    let shown: Vec<Option<Value>> = rows
+        .iter()
+        .map(|r| property(&node(&root, &format!("{}/.field/text", id(r))), "input.value"))
+        .collect();
     let values = ["\"Featured\"", "true", "card"];
     assert_eq!(shown, values.map(|v| Some(text(v))));
     let red = Value::Color(crate::value::Color { r: 0xF2, g: 0x48, b: 0x22, a: 255 });
@@ -634,7 +643,7 @@ fn sources_take_their_samples() {
 fn scope_arguments_come_before_the_example() {
     let arguments = Scope { arguments: vec![("label", text("Drafts"))], ..scope() };
     let root = expand(&playground(), "page-item", &arguments);
-    let name = node(&root, "templates/page-item.dsn#page-item[page]/name");
+    let name = node(&root, "templates/page-item.dsn#page-item[page]/name/label");
     assert_eq!(property(&name, "content.text.value"), Some(text("Drafts")));
 }
 
@@ -831,7 +840,7 @@ fn scope_states_give_locals_their_values() {
             "{EMPTY}/stage/workspace/board[\"templates%2Ftool-button.dsn%23tool-button%5Binactive%5D\"]"
         ),
     );
-    assert_eq!(property(&board, "content.text.value"), Some(text("Add")));
+    assert_eq!(property(&board, "accessibility.label"), Some(text("Button")));
     let panel = node(&root, &format!("{EMPTY}/properties-panel"));
     assert_eq!(field(&panel, "mounted"), Value::Boolean(true));
     // One row per assignable entry of the engine's `data.schema`.

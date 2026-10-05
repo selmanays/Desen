@@ -300,17 +300,20 @@ thing playground
           structure.instance: tool-button
 
       thing package
-        layout.distribution.padding.horizontal: 6
-        layout.distribution.padding.vertical: 4
         appearance.fill.color: #FFFFFF
         appearance.border.width: 1
         appearance.border.color: #D0D0D0
         appearance.border.radius: 4
-        content.text.size: 12
-        content.text.fill: #1E1E1E
-        input.value: $identity
-        input.type: line
-        accessibility.label: "Package"
+
+        thing text
+          geometry.size.width: fill
+          layout.distribution.padding.horizontal: 6
+          layout.distribution.padding.vertical: 4
+          content.text.size: 12
+          content.text.fill: #1E1E1E
+          input.value: $identity
+          input.type: line
+          accessibility.label: "Package"
 
       thing entry
         key: "Entry"
@@ -850,44 +853,21 @@ thing playground
           structure.instance: example-name
           structure.each: $titled as $title key $title.root
 
-    // Add bears a thing inside what is clicked on the canvas or pressed in Layers, Select selects what is clicked.
-    // Delete removes the selected thing and its descendants. Deleting a top-level thing leaves its page intact.
+    // The toolbar edits the shared tool cell and asks the editor to delete its selection.
     thing toolbar
+      canDelete: $picked != none
+      tool: $tool
       geometry.position.y: -16
       geometry.position.alignment: bottom
-      layout.flow: horizontal
-      layout.distribution.gap: 4
-      layout.distribution.padding: 4
-      appearance.fill.color: #FFFFFF
-      appearance.border.width: 1
-      appearance.border.color: #D9D9D9
-      appearance.border.radius: 8
-      accessibility.role: toolbar
-
-      thing add
-        active: $tool == add
-        label: "Add"
-        events.on.press: set $tool = add
-        structure.instance: tool-button
-
-      thing select
-        active: $tool == select
-        label: "Select"
-        events.on.press: set $tool = select
-        structure.instance: tool-button
-
-      thing delete
-        enabled: $picked != none
-        label: "Delete"
-        events.on.press: [
-          let $deleted = run-command($document, { op: delete, target: $source }, $source, $open.file),
-          if $deleted.refusal == none then [
-            set $document = $deleted.document,
-            set $page = $deleted.page,
-            set $selection = none,
-          ],
-        ]
-        structure.instance: tool-button
+      events.on.delete: [
+        let $deleted = run-command($document, { op: delete, target: $source }, $source, $open.file),
+        if $deleted.refusal == none then [
+          set $document = $deleted.document,
+          set $page = $deleted.page,
+          set $selection = none,
+        ],
+      ]
+      structure.instance: toolbar
 
   // The Properties panel, shown while something is selected: the edited node's Name row and its rows (schema/00 §17),
   // with the edited node's arguments and lines as canonical text. The rows' work is the editor's. A row asks for set or

@@ -328,7 +328,7 @@ fn node_of(identity: &str) -> String {
 const PANEL: &str = "templates/properties-panel.dsn#properties-panel";
 
 /// The field of the Properties panel's Name row.
-const NAME_FIELD: &str = "screens/playground.dsn#playground/properties-panel/.name/.field";
+const NAME_FIELD: &str = "screens/playground.dsn#playground/properties-panel/.name/.field/text";
 
 impl Direct {
     fn start() -> Direct {
@@ -510,6 +510,11 @@ impl Direct {
     /// Layers panel scrolled to show it, as a person scrolls to a row.
     fn layer_row(&mut self, identity: &str) -> u64 {
         let row = format!("{ROOT}/sidebar/layers-panel/layer{}", key(identity));
+        let file = identity.split_once('#').expect("a document Thing").0;
+        if self.engine.find(&row).is_none() {
+            let name = file.rsplit('/').next().unwrap().trim_end_matches(".dsn");
+            self.press(self.page_row(name));
+        }
         let row = self.engine.find(&row).unwrap_or_else(|| panic!("no Layers row for {identity}"));
         let panel = self.engine.bounds(part(self, "sidebar/layers-panel")).expect("laid out");
         // The editor's root fills the window.
@@ -607,7 +612,7 @@ impl Direct {
 
     /// The Add tool, then a click on the canvas at a viewport point.
     fn add_at(&mut self, x: f32, y: f32) {
-        let add = self.engine.find(&format!("{ROOT}/stage/toolbar/add")).expect("the Add tool");
+        let add = self.engine.find(&format!("{ROOT}/stage/toolbar/.add")).expect("the Add tool");
         self.press(add);
         self.click(x, y);
         self.tick();
@@ -617,7 +622,7 @@ impl Direct {
     /// the window.
     fn row_field(&mut self, path: &str) -> u64 {
         self.open_group(property_group(path));
-        self.field(&format!("{}/.field", properties_row(path)))
+        self.field(&format!("{}/.field/text", properties_row(path)))
     }
 
     /// Opens a Properties accordion through its real header, without
@@ -860,7 +865,7 @@ fn launch_opens_the_entry_page_and_draws_the_editors_own_design() {
     assert_eq!(pixel(&p.pixels, 519, 700), [0xE3, 0xE3, 0xE3, 255], "its end border");
     // Its toolbar sits at the bottom of the authored 900 px design,
     // past the window's bottom until the canvas is panned up to it.
-    let select = p.drawn(EMPTY, &node("stage/toolbar/select"));
+    let select = p.drawn(EMPTY, &node("stage/toolbar/.select"));
     p.wheel(700.0, 400.0, 250.0);
     assert!(p.engine.bounds(select).unwrap().y + 32.0 < f64::from(H), "the canvas panned");
     assert!(glyphs(&p, select, "Select") > 20, "Select is drawn in its box");
@@ -879,10 +884,10 @@ fn the_drawn_editor_opens_no_project() {
     p.settle();
     p.save("playground-drawn-editor");
     // The running editor opened its package: its page, eleven templates and the entry
-    // page's 36 things are listed.
+    // page's 34 things are listed.
     assert_eq!(sidebar_rows(&p, "pages-panel/page"), 1);
-    assert_eq!(sidebar_rows(&p, "templates-panel/template"), 11);
-    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 36);
+    assert_eq!(sidebar_rows(&p, "templates-panel/template"), 12);
+    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 34);
     assert_drawn_editor_opens_no_project(&p);
     // No tick reported a runtime error, R7213 among them (`Direct::tick`).
     assert!(p.stored.is_empty());
@@ -906,12 +911,13 @@ fn assert_drawn_editor_opens_no_project(p: &Direct) {
         let at = format!("{}/", drawn_identity(EMPTY, &node(id)));
         identities.iter().filter(|i| i.starts_with(&at)).cloned().collect::<Vec<String>>()
     };
-    let header = ["header", "header/title", "header/create-page"]
+    let header = ["header", "header/title", "header/create-page", "header/create-page/.label"]
         .map(|id| drawn_identity(EMPTY, &node(&format!("sidebar/pages-panel/{id}"))));
     assert_eq!(drawn_in("sidebar/pages-panel"), header, "the drawn pages-panel");
     let title = drawn_identity(EMPTY, &node("sidebar/layers-panel/title"));
     let add = drawn_identity(EMPTY, &node("sidebar/layers-panel/add-root"));
-    assert_eq!(drawn_in("sidebar/layers-panel"), [title, add], "the drawn layers-panel");
+    let label = drawn_identity(EMPTY, &node("sidebar/layers-panel/add-root/.label"));
+    assert_eq!(drawn_in("sidebar/layers-panel"), [title, add, label], "the drawn layers-panel");
     let overlay = drawn_identity(EMPTY, &node("stage/workspace/overlay"));
     assert_eq!(drawn_in("stage/workspace"), [overlay], "only the App's empty label overlay");
     assert_eq!(drawn_in("stage/workspace/overlay"), Vec::<String>::new(), "no labels or drawings");
@@ -945,7 +951,7 @@ fn clicks_on_the_canvas_select_by_levels_and_show_the_lines() {
     assert_eq!(p.highlighted(&thing("sidebar")).as_deref(), Some("false"));
     assert_eq!(p.field_value("content.text.value").as_deref(), Some("\"Pages\""));
     assert_eq!(p.field_value("content.text.size").as_deref(), Some("11"));
-    let field = p.tree().node(&format!("{}/.field", properties_row("content.text.value")));
+    let field = p.tree().node(&format!("{}/.field/text", properties_row("content.text.value")));
     assert_eq!(state(field, "readonly"), Some("false"));
 
     // The probe's `first` is an instance of page-item: the first click
@@ -955,7 +961,7 @@ fn clicks_on_the_canvas_select_by_levels_and_show_the_lines() {
     p.press(row);
     let first = format!("{PROBE_ROOT}/first");
     let root = p.drawn(PROBE_ROOT, &first);
-    let name = p.drawn(PROBE_ROOT, &format!("{first}/.name"));
+    let name = p.drawn(PROBE_ROOT, &format!("{first}/.name/label"));
     p.press(name);
     assert_selection_box(p.mark(), p.engine.bounds(root));
     assert_eq!(p.highlighted(&first).as_deref(), Some("true"));
@@ -964,12 +970,12 @@ fn clicks_on_the_canvas_select_by_levels_and_show_the_lines() {
     assert_selection_box(p.mark(), p.engine.bounds(name));
     // The edited node is the template's `name`, in another page's file.
     assert_eq!(p.field_value("content.text.value").as_deref(), Some("$label"));
-    assert_eq!(p.field_value("interaction.pointer.click").as_deref(), Some("emit press"));
+    assert_eq!(p.field_value("interaction.pointer.click").as_deref(), None, "clicks bubble to the body");
     assert_eq!(p.highlighted(&first).as_deref(), Some("false"));
     // Another instance's `name` is outside the entered scope: the click is
     // back at level 0 and selects that instance's root.
     let second = format!("{PROBE_ROOT}/second");
-    p.press(p.drawn(PROBE_ROOT, &format!("{second}/.name")));
+    p.press(p.drawn(PROBE_ROOT, &format!("{second}/.name/label")));
     assert_selection_box(p.mark(), p.engine.bounds(p.drawn(PROBE_ROOT, &second)));
     // A plain thing outside the instance: level 0 too.
     let size = p.drawn(PROBE_ROOT, &format!("{PROBE_ROOT}/size"));
@@ -1068,7 +1074,7 @@ fn a_screen_uses_its_authored_size_and_environment_after_resize() {
     p.select(PROBE_ROOT);
     let field = p.row_field("geometry.size.width");
     let field_id = p.engine.identity(field).unwrap();
-    let row_id = field_id.strip_suffix("/.field").unwrap();
+    let row_id = field_id.strip_suffix("/.field/text").unwrap();
     assert_eq!(p.tree().node(&format!("{row_id}/.hint")).name, "length");
     p.assign("geometry.size.width", "480");
     p.assign("geometry.size.height", "260");
@@ -1511,7 +1517,7 @@ fn an_example_name_selects_its_root() {
     }
     // Labels select their root even with Add active; they never add a Thing.
     let before = p.engine.state(ROOT, "document").unwrap();
-    p.press(p.engine.find(&format!("{ROOT}/stage/toolbar/add")).unwrap());
+    p.press(p.engine.find(&format!("{ROOT}/stage/toolbar/.add")).unwrap());
     let root = "pages/sized-twice.dsn#sized-twice[first]";
     let (_, b) = example_name(&p, root);
     p.click((b.x + b.width / 2.0) as f32, (b.y + b.height / 2.0) as f32);
@@ -1622,7 +1628,7 @@ fn a_canvas_click_selects_the_overlay_even_if_the_design_passes_through() {
     p.click((t.x + t.width / 2.0) as f32, (t.y + 2.0) as f32);
     p.tick();
     assert_eq!(p.highlighted(&thing("stage/toolbar")).as_deref(), Some("true"));
-    assert_eq!(p.field_value("accessibility.role").as_deref(), Some("toolbar"));
+    assert_eq!(p.field_value("structure.instance").as_deref(), Some("toolbar"));
     p.wheel(700.0, 400.0, -200.0);
     let overlay = p.drawn(EMPTY, &node("stage/workspace/overlay"));
     let b = p.engine.bounds(overlay).unwrap();
@@ -1707,7 +1713,7 @@ fn add_inside_a_closed_thing_selects_the_new_document_thing() {
     let mut p = Direct::start_with(archive_with(&[CLOSED]));
     let row = p.page_row("closed");
     p.press(row);
-    let add = p.engine.find(&format!("{ROOT}/stage/toolbar/add")).expect("the Add tool");
+    let add = p.engine.find(&format!("{ROOT}/stage/toolbar/.add")).expect("the Add tool");
     p.press(add);
     let panel = p.layer_row("pages/closed.dsn#closed/panel");
     p.press(panel);
@@ -1716,7 +1722,7 @@ fn add_inside_a_closed_thing_selects_the_new_document_thing() {
     assert_eq!(p.highlighted(born).as_deref(), Some("true"));
     assert!(p.engine.find(&format!("{ROOT}/stage/workspace/selection")).is_none(), "no frame");
     assert_eq!(p.tree().node(NAME_FIELD).value.as_deref(), Some("thing-1"));
-    let select = p.tree().node(&format!("{ROOT}/stage/toolbar/select"));
+    let select = p.tree().node(&format!("{ROOT}/stage/toolbar/.select"));
     assert_eq!(state(select, "pressed"), Some("true"), "Select comes back");
 }
 
@@ -1744,7 +1750,7 @@ fn opening_a_page_clears_the_selection_and_draws_its_example() {
         .into_iter()
         .map(|r| p.tree().node(&p.engine.identity(r).unwrap()).name.clone())
         .collect();
-    assert_eq!(names, ["tool-button"]);
+    assert_eq!(names, ["tool-button", "label"]);
     let row = p.page_row("playground");
     p.press(row);
     assert!(p.engine.find(&format!("{ROOT}/properties-panel")).is_none());
@@ -1786,7 +1792,7 @@ fn add_bears_one_thing_without_lines_and_selects_it() {
         Some((root.x - 4.0, root.y - 4.0, 8.0, 8.0)),
         "a thing without lines, at the root's origin"
     );
-    let select = p.tree().node(&format!("{ROOT}/stage/toolbar/select"));
+    let select = p.tree().node(&format!("{ROOT}/stage/toolbar/.select"));
     assert_eq!(state(select, "pressed"), Some("true"), "Select comes back");
 
     // Below the root, where no drawn node is: add an independent root.
@@ -1829,7 +1835,7 @@ fn add_bears_one_thing_without_lines_and_selects_it() {
 #[test]
 fn add_on_a_layers_row_bears_the_thing_inside_that_thing() {
     let mut p = Direct::start();
-    let add = p.engine.find(&format!("{ROOT}/stage/toolbar/add")).expect("the Add tool");
+    let add = p.engine.find(&format!("{ROOT}/stage/toolbar/.add")).expect("the Add tool");
     p.press(add);
     let panel = thing("properties-panel");
     let layer = p.layer_row(&panel);
@@ -1847,7 +1853,7 @@ fn add_on_a_layers_row_bears_the_thing_inside_that_thing() {
     );
     p.row_field("geometry.size.width");
     assert_eq!(p.field_value("geometry.size.width").as_deref(), Some(""), "a thing without lines");
-    let select = p.tree().node(&format!("{ROOT}/stage/toolbar/select"));
+    let select = p.tree().node(&format!("{ROOT}/stage/toolbar/.select"));
     assert_eq!(state(select, "pressed"), Some("true"), "Select comes back");
     // Select is back: a press on a row selects again.
     p.press(layer);
@@ -1916,16 +1922,18 @@ fn a_thing_inside_an_instance_is_edited_in_its_template() {
     let mut p = Direct::start_with(archive_with(&[PROBE]));
     let row = p.page_row("probe");
     p.press(row);
-    let name = p.drawn(PROBE_ROOT, &format!("{PROBE_ROOT}/first/.name"));
+    let name = p.drawn(PROBE_ROOT, &format!("{PROBE_ROOT}/first/.name/label"));
     p.press(name);
     p.press(name);
-    assert_eq!(p.field_value("content.text.value").as_deref(), Some("$label"), "the template's line");
+    assert_eq!(p.field_value("content.text.value").as_deref(), Some("$label"), "the template's text line");
     p.assign("appearance.fill.color", "#00FF00");
     p.save("playground-template-edited");
     assert_eq!(p.field_value("appearance.fill.color").as_deref(), Some("#00FF00"));
+    p.press(p.page_row("probe"));
     for instance in ["first", "second"] {
-        let b = p.engine.bounds(p.drawn(PROBE_ROOT, &format!("{PROBE_ROOT}/{instance}/.name"))).unwrap();
-        let at = ((b.x + 2.0) as u32, (b.y + b.height / 2.0) as u32);
+        let b =
+            p.engine.bounds(p.drawn(PROBE_ROOT, &format!("{PROBE_ROOT}/{instance}/.name/label"))).unwrap();
+        let at = ((b.x + b.width / 2.0) as u32, (b.y + b.height / 2.0) as u32);
         assert_eq!(pixel(&p.pixels, at.0, at.1), [0x00, 0xFF, 0x00, 255], "{instance}");
     }
     let own = p.engine.bounds(p.page_row("layer-row")).unwrap();
@@ -1965,6 +1973,12 @@ fn open_page(p: &Direct) -> String {
 }
 
 /// A thing of the running editor, by its path under the root.
+const TOOLBAR_EXAMPLE: &str = "templates/toolbar.dsn#toolbar[select]";
+
+fn toolbar_thing(name: &str) -> String {
+    format!("templates/toolbar.dsn#toolbar/{name}")
+}
+
 fn part(p: &Direct, path: &str) -> u64 {
     p.engine.find(&format!("{ROOT}/{path}")).unwrap_or_else(|| panic!("no {path}"))
 }
@@ -1977,7 +1991,7 @@ fn plus_page_creates_an_empty_workspace_then_plain_independent_things() {
     p.select(&thing("sidebar"));
     p.press(part(&p, "sidebar/pages-panel/header/create-page"));
     assert_eq!(open_page(&p), "pages/page-1.dsn");
-    assert_eq!(page_rows(&p).len(), 13);
+    assert_eq!(page_rows(&p).len(), 14);
     assert!(layer_names(&p).is_empty());
     assert!(p.engine.find(&format!("{ROOT}/properties-panel")).is_none());
     assert_eq!(p.mark(), None);
@@ -2005,23 +2019,24 @@ fn plus_page_creates_an_empty_workspace_then_plain_independent_things() {
 #[test]
 fn the_name_row_renames_the_selected_thing_and_the_selection_follows() {
     let mut p = Direct::start_with(archive_with(&[PROBE]));
-    let select = thing("stage/toolbar/select");
+    let select = toolbar_thing("select");
     let row = p.layer_row(&select);
     p.press(row);
     let name = p.tree().node(&format!("{ROOT}/properties-panel/.name/.name"));
     assert_eq!(name.name, "Name");
     assert_eq!(p.tree().node(NAME_FIELD).value.as_deref(), Some("select"));
     p.rename("pick");
-    let pick = thing("stage/toolbar/pick");
+    let pick = toolbar_thing("pick");
     assert_eq!(p.tree().node(NAME_FIELD).value.as_deref(), Some("pick"));
     assert_eq!(p.highlighted(&pick).as_deref(), Some("true"), "the Layers row pick is selected");
     let names = layer_names(&p);
     assert!(names.iter().any(|n| n == "pick") && !names.iter().any(|n| n == "select"), "{names:?}");
-    assert_eq!(p.engine.find(&drawn_identity(EMPTY, &node_of(&select))), None);
+    assert_eq!(p.engine.find(&drawn_identity(TOOLBAR_EXAMPLE, &format!("{TOOLBAR_EXAMPLE}/select"))), None);
     assert_eq!(p.field_value("structure.instance").as_deref(), Some("tool-button"));
 
     // A thing selected on the canvas, where its frame shows: the frame
     // follows the renamed node.
+    p.press(p.page_row("playground"));
     let title = thing("sidebar/pages-panel/header/title");
     p.press(p.drawn(EMPTY, &node_of(&title)));
     assert_selection_box(p.mark(), p.engine.bounds(p.drawn(EMPTY, &node_of(&title))));
@@ -2036,12 +2051,12 @@ fn the_name_row_renames_the_selected_thing_and_the_selection_follows() {
     // still the selected one, not the first's.
     let row = p.page_row("probe");
     p.press(row);
-    let second = p.drawn(PROBE_ROOT, &format!("{PROBE_ROOT}/second/.name"));
+    let second = p.drawn(PROBE_ROOT, &format!("{PROBE_ROOT}/second/.name/label"));
     p.press(second);
     p.press(second);
     assert_selection_box(p.mark(), p.engine.bounds(second));
     p.rename("title");
-    let second = p.drawn(PROBE_ROOT, &format!("{PROBE_ROOT}/second/.title"));
+    let second = p.drawn(PROBE_ROOT, &format!("{PROBE_ROOT}/second/.name/title"));
     assert_selection_box(p.mark(), p.engine.bounds(second));
     assert_eq!(p.tree().node(NAME_FIELD).value.as_deref(), Some("title"));
     assert!(p.stored.is_empty());
@@ -2053,7 +2068,7 @@ fn the_name_row_renames_the_selected_thing_and_the_selection_follows() {
 #[test]
 fn a_refused_rename_shows_its_reason_under_the_name_row() {
     let mut p = Direct::start();
-    let select = thing("stage/toolbar/select");
+    let select = toolbar_thing("select");
     let row = p.layer_row(&select);
     p.press(row);
     let error = format!("{ROOT}/properties-panel/.name/.error");
@@ -2073,7 +2088,7 @@ fn a_refused_rename_shows_its_reason_under_the_name_row() {
     assert_eq!(p.engine.find(&error), None);
     assert_eq!(p.highlighted(&select).as_deref(), Some("true"));
     // The reason belongs to the thing it was made on.
-    let row = p.layer_row(&thing("stage/toolbar/add"));
+    let row = p.layer_row(&toolbar_thing("add"));
     p.press(row);
     assert_eq!(p.engine.find(&error), None);
     assert_eq!(p.tree().node(NAME_FIELD).value.as_deref(), Some("add"));
@@ -2088,7 +2103,7 @@ fn page_and_template_names_follow_their_own_document_kinds() {
     p.select("templates/tool-button.dsn#tool-button");
     p.rename("tool-key");
     assert_eq!(open_page(&p), "templates/tool-key.dsn");
-    assert_eq!(layer_names(&p), ["tool-key"]);
+    assert_eq!(layer_names(&p), ["tool-key", "label"]);
     assert_eq!(p.highlighted("templates/tool-key.dsn#tool-key").as_deref(), Some("true"));
     let root = "templates/tool-key.dsn#tool-key[inactive]";
     assert_selection_box(p.mark(), p.engine.bounds(p.drawn(root, root)));
@@ -2096,9 +2111,10 @@ fn page_and_template_names_follow_their_own_document_kinds() {
     assert!(!page_rows(&p).iter().any(|(file, _)| file == "templates/tool-button.dsn"));
     p.press(p.page_row("playground"));
     for tool in ["add", "select", "delete"] {
-        p.select(&thing(&format!("stage/toolbar/{tool}")));
+        p.select(&toolbar_thing(tool));
         assert_eq!(p.field_value("structure.instance").as_deref(), Some("tool-key"));
     }
+    p.press(p.page_row("playground"));
     p.page_name("controls");
     assert_eq!(open_page(&p), "pages/controls.dsn");
     assert_eq!(layer_names(&p).first().map(String::as_str), Some("playground"));
@@ -2137,8 +2153,8 @@ fn delete_removes_the_selected_thing_and_clears_the_selection() {
     assert_eq!(pixel(&p.pixels, inside.0, inside.1), [0xDD, 0xDD, 0xDD, 255], "the frame");
     let row = p.layer_row(&format!("{SKETCH_ROOT}/frame"));
     p.press(row);
-    let delete = part(&p, "stage/toolbar/delete");
-    assert_eq!(state(p.tree().node(&format!("{ROOT}/stage/toolbar/delete")), "disabled"), Some("false"));
+    let delete = part(&p, "stage/toolbar/.delete");
+    assert_eq!(state(p.tree().node(&format!("{ROOT}/stage/toolbar/.delete")), "disabled"), Some("false"));
     p.press(delete);
     p.save("playground-deleted");
     assert_eq!(layer_names(&p), ["sketch"]);
@@ -2155,11 +2171,11 @@ fn delete_removes_the_selected_thing_and_clears_the_selection() {
 fn delete_is_disabled_without_selection_and_removes_a_plain_root() {
     let mut p = Direct::start();
     p.new_project("desen/demo");
-    let id = format!("{ROOT}/stage/toolbar/delete");
+    let id = format!("{ROOT}/stage/toolbar/.delete");
     assert_eq!(state(p.tree().node(&id), "disabled"), Some("true"));
     p.add_root("sketch");
     assert_eq!(state(p.tree().node(&id), "disabled"), Some("false"));
-    p.press(part(&p, "stage/toolbar/delete"));
+    p.press(part(&p, "stage/toolbar/.delete"));
     assert!(layer_names(&p).is_empty());
     assert_eq!(open_page(&p), "pages/page-1.dsn");
     assert_eq!(state(p.tree().node(&id), "disabled"), Some("true"));
@@ -2200,7 +2216,7 @@ fn deleting_a_page_asks_once_more_and_opens_another() {
     p.press(p.engine.find(&x).unwrap());
     p.press(p.engine.find(&x).unwrap());
     p.save("playground-page-deleted");
-    assert_eq!(page_rows(&p).len(), 11);
+    assert_eq!(page_rows(&p).len(), 12);
     assert!(!page_rows(&p).iter().any(|(file, _)| file == "templates/tool-button.dsn"));
     assert_eq!(open_page(&p), "pages/playground.dsn", "the launch page");
     assert!(p.engine.find(&format!("{ROOT}/properties-panel")).is_none(), "nothing is selected");
@@ -2216,6 +2232,7 @@ fn deleting_a_page_asks_once_more_and_opens_another() {
         "property-row",
         "selection-handle",
         "selection-mark",
+        "toolbar",
     ] {
         let row = p.page_row(name);
         p.press(row);
@@ -2241,7 +2258,7 @@ fn edits_live_in_the_running_editor_and_a_relaunch_shows_the_package_as_it_was()
     p.add_at(260.0, 20.0);
     let born = "pages/playground.dsn#thing-1".to_string();
     assert_eq!(p.highlighted(&born).as_deref(), Some("true"));
-    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 37);
+    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 35);
     assert!(p.engine.find(&drawn_identity(&born, &born)).is_some(), "the canvas draws the edited page");
     p.row_field("geometry.position.x");
     assert_eq!(p.field_value("geometry.position.x").as_deref(), Some(""), "its row places it, not the click");
@@ -2261,7 +2278,7 @@ fn edits_live_in_the_running_editor_and_a_relaunch_shows_the_package_as_it_was()
     let mut again = p.relaunch(archive_with(&[SKETCH]));
     again.settle();
     again.save("playground-relaunched");
-    assert_eq!(sidebar_rows(&again, "layers-panel/layer"), 36, "the editor's own page as it was");
+    assert_eq!(sidebar_rows(&again, "layers-panel/layer"), 34, "the editor's own page as it was");
     let row = again.page_row("sketch");
     again.press(row);
     assert_eq!(layer_names(&again), ["sketch", "frame"]);
@@ -2287,10 +2304,10 @@ fn the_semantics_tree_names_the_toolbar_and_the_properties_panel() {
     let tool =
         |name: &str, pressed: &str| ("button".to_string(), name.to_string(), Some(pressed.to_string()));
     assert_eq!(tools(&p), [tool("Add", "false"), tool("Select", "true"), tool("Delete", "false")]);
-    let add = p.engine.find(&format!("{ROOT}/stage/toolbar/add")).unwrap();
+    let add = p.engine.find(&format!("{ROOT}/stage/toolbar/.add")).unwrap();
     p.press(add);
     assert_eq!(tools(&p), [tool("Add", "true"), tool("Select", "false"), tool("Delete", "false")]);
-    let select = p.engine.find(&format!("{ROOT}/stage/toolbar/select")).unwrap();
+    let select = p.engine.find(&format!("{ROOT}/stage/toolbar/.select")).unwrap();
     p.press(select);
     assert_eq!(tools(&p), [tool("Add", "false"), tool("Select", "true"), tool("Delete", "false")]);
     let pages = p.tree().node(&format!("{ROOT}/sidebar/pages-panel/header/title"));
@@ -2301,7 +2318,7 @@ fn the_semantics_tree_names_the_toolbar_and_the_properties_panel() {
     p.press(row);
     let heading = p.tree().node(&format!("{ROOT}/properties-panel/.title"));
     assert_eq!((heading.role.as_str(), heading.name.as_str()), ("heading", "Properties"));
-    let field = p.tree().node(&format!("{}/.field", properties_row("content.text.value")));
+    let field = p.tree().node(&format!("{}/.field/text", properties_row("content.text.value")));
     assert_eq!(
         (field.role.as_str(), field.name.as_str(), field.value.as_deref()),
         ("textbox", "content.text.value", Some("\"Pages\""))
@@ -2346,7 +2363,7 @@ impl Direct {
     /// The value the field of the row `id` shows, as the semantics tree
     /// reads it; `None` when there is no such row.
     fn row_value(&self, id: &str) -> Option<String> {
-        let field = format!("{}/.field", properties_row(id));
+        let field = format!("{}/.field/text", properties_row(id));
         self.tree().nodes.get(&field)?.value.clone()
     }
 
@@ -2395,7 +2412,7 @@ fn row_ids(p: &Direct) -> Vec<String> {
 #[test]
 fn an_instance_shows_an_argument_row_for_each_parameter() {
     let mut p = Direct::start();
-    p.select(&thing("stage/toolbar/select"));
+    p.select(&toolbar_thing("select"));
     assert_eq!(p.row_value("active").as_deref(), Some("$tool == select"));
     assert_eq!(p.row_value("label").as_deref(), Some("\"Select\""));
     p.open_group("identity");
@@ -2403,9 +2420,9 @@ fn an_instance_shows_an_argument_row_for_each_parameter() {
     assert_eq!(&ids[..5], ["Name", "active", "enabled", "label", "identity.id"], "{ids:?}");
     assert_eq!(p.row_value("enabled").as_deref(), Some(""));
     // The delete button gives no `active`: its row is empty.
-    p.select(&thing("stage/toolbar/delete"));
+    p.select(&toolbar_thing("delete"));
     assert_eq!(p.row_value("active").as_deref(), Some(""));
-    assert_eq!(p.row_value("enabled").as_deref(), Some("$picked != none"));
+    assert_eq!(p.row_value("enabled").as_deref(), Some("$canDelete"));
     assert_eq!(p.row_value("label").as_deref(), Some("\"Delete\""));
     // A Properties row exposes the reusable input and choice parameters.
     let row = p.page_row("property-group");
@@ -2438,7 +2455,7 @@ fn an_instance_shows_an_argument_row_for_each_parameter() {
     // its row after the parameters', so it can be removed.
     let row = p.page_row("playground");
     p.press(row);
-    p.select(&thing("stage/toolbar/add"));
+    p.select(&toolbar_thing("add"));
     p.enter("structure.instance", "page-item");
     assert_eq!(p.error_under("structure.instance"), None);
     assert_eq!(&row_ids(&p)[..5], ["Name", "current", "label", "removable", "active"]);
@@ -2480,7 +2497,7 @@ fn property_choices_write_only_the_selected_value_and_preserve_free_input() {
     // Inspect the painted text area without clicking or focusing it.
     // Semantics alone can report the new value while old glyphs remain.
     let field_ink = |p: &Direct, path: &str| {
-        let field = p.engine.find(&format!("{}/.field", properties_row(path))).unwrap();
+        let field = p.engine.find(&format!("{}/.field/text", properties_row(path))).unwrap();
         let b = p.engine.bounds(field).unwrap();
         ink(
             &p.pixels,
@@ -2641,20 +2658,20 @@ fn property_accordions_open_only_for_authored_values_and_reset_on_selection() {
 #[test]
 fn an_argument_row_writes_the_argument_and_the_canvas_follows() {
     let mut p = Direct::start();
-    let select = thing("stage/toolbar/select");
+    let select = toolbar_thing("select");
     p.select(&select);
-    let before = p.engine.bounds(p.drawn(EMPTY, &node_of(&select))).unwrap();
+    let before = p.engine.bounds(p.drawn(TOOLBAR_EXAMPLE, &format!("{TOOLBAR_EXAMPLE}/select"))).unwrap();
     p.enter("label", "\"Select every thing\"");
     p.save("playground-argument-written");
     assert_eq!(p.row_value("label").as_deref(), Some("\"Select every thing\""));
     assert_eq!(p.error_under("label"), None);
-    let after = p.engine.bounds(p.drawn(EMPTY, &node_of(&select))).unwrap();
+    let after = p.engine.bounds(p.drawn(TOOLBAR_EXAMPLE, &format!("{TOOLBAR_EXAMPLE}/select"))).unwrap();
     assert!(
         after.width > before.width + 40.0,
         "the drawn button holds the longer label: {before:?} {after:?}"
     );
     // Written: it shows again after another selection.
-    p.select(&thing("stage/toolbar/add"));
+    p.select(&toolbar_thing("add"));
     assert_eq!(p.row_value("label").as_deref(), Some("\"Add\""));
     p.select(&select);
     assert_eq!(p.row_value("label").as_deref(), Some("\"Select every thing\""));
@@ -2665,7 +2682,7 @@ fn an_argument_row_writes_the_argument_and_the_canvas_follows() {
     // Clearing an argument removes it.
     p.enter("active", "");
     assert_eq!(p.row_value("active").as_deref(), Some(""));
-    p.select(&thing("stage/toolbar/add"));
+    p.select(&toolbar_thing("add"));
     p.select(&select);
     assert_eq!(p.row_value("active").as_deref(), Some(""), "the argument was removed");
     assert!(p.stored.is_empty());
@@ -2851,18 +2868,18 @@ fn written_keyed_members_show_as_rows() {
 }
 
 /// The Project panel's Package input and New project button.
-const PACKAGE_FIELD: &str = "screens/playground.dsn#playground/sidebar/project-panel/package";
+const PACKAGE_FIELD: &str = "screens/playground.dsn#playground/sidebar/project-panel/package/text";
 const NEW_PROJECT: &str = "screens/playground.dsn#playground/sidebar/project-panel/header/new";
 const PROJECT_ERROR: &str = "screens/playground.dsn#playground/sidebar/project-panel/error";
 
 impl Direct {
     fn page_name(&mut self, name: &str) {
-        let field = part(self, "sidebar/pages-panel/page-name/.field");
+        let field = part(self, "sidebar/pages-panel/page-name/.field/text");
         self.commit(field, name);
     }
 
     fn entry(&mut self, name: &str) {
-        let field = part(self, "sidebar/project-panel/entry/.field");
+        let field = part(self, "sidebar/project-panel/entry/.field/text");
         self.commit(field, name);
     }
 
@@ -2901,7 +2918,7 @@ fn new_project_opens_a_blank_page_without_a_screen_or_entry() {
     assert_eq!(p.mark(), None);
     assert_eq!(p.project_error(), None);
     assert_eq!(
-        p.tree().node(&format!("{ROOT}/sidebar/project-panel/entry/.field")).value.as_deref(),
+        p.tree().node(&format!("{ROOT}/sidebar/project-panel/entry/.field/text")).value.as_deref(),
         Some("")
     );
     assert!(!p.engine.pipeline().things().any(|t| {
@@ -2928,9 +2945,9 @@ fn a_malformed_package_name_starts_nothing_and_says_why() {
     p.new_project("Desen/Demo");
     p.save("playground-new-project-refused");
     assert_eq!(p.project_error().as_deref(), Some("The `package` line names the package as `owner/name`."));
-    assert_eq!(page_rows(&p).len(), 12, "the editor's own pages");
+    assert_eq!(page_rows(&p).len(), 13, "the editor's own pages");
     assert_eq!(open_page(&p), "pages/playground.dsn");
-    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 36);
+    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 34);
     assert_eq!(p.highlighted(&title).as_deref(), Some("true"), "the selection stays");
     assert_eq!(p.row_value("content.text.value").as_deref(), Some("\"Pages\""));
     // Text that parses as another identity, here with a comment after it,
@@ -2965,7 +2982,7 @@ fn a_new_project_is_built_with_the_editors_commands() {
     p.assign("structure.screen", "true");
     p.entry("home");
     let screen = "pages/work.dsn#home";
-    let add = part(&p, "stage/toolbar/add");
+    let add = part(&p, "stage/toolbar/.add");
     p.press(add);
     let row = p.layer_row(screen);
     p.press(row);
@@ -2977,7 +2994,7 @@ fn a_new_project_is_built_with_the_editors_commands() {
     p.rename("zeta");
     assert_eq!(open_page(&p), "pages/work.dsn");
     assert_eq!(
-        p.tree().node(&format!("{ROOT}/sidebar/project-panel/entry/.field")).value.as_deref(),
+        p.tree().node(&format!("{ROOT}/sidebar/project-panel/entry/.field/text")).value.as_deref(),
         Some("zeta")
     );
     p.press(part(&p, "sidebar/pages-panel/header/create-page"));
@@ -3001,10 +3018,10 @@ fn the_drawn_editor_starts_no_project() {
         p.engine.pipeline().things().filter_map(|t| p.engine.identity(t).map(|i| i.to_string())).collect();
     let at = format!("{}/", drawn_identity(EMPTY, &node("sidebar/project-panel")));
     let drawn: Vec<&String> = identities.iter().filter(|i| i.starts_with(&at)).collect();
-    let expected = ["header", "header/title", "header/new", "package"]
+    let expected = ["header", "header/title", "header/new", "header/new/.label", "package", "package/text"]
         .map(|id| drawn_identity(EMPTY, &node(&format!("sidebar/project-panel/{id}"))));
     assert_eq!(drawn, expected.iter().collect::<Vec<_>>());
-    let package = p.drawn(EMPTY, &node("sidebar/project-panel/package"));
+    let package = p.drawn(EMPTY, &node("sidebar/project-panel/package/text"));
     assert!(glyphs(&p, package, "desen/project-1") > 20, "the starting identity is drawn");
     assert_drawn_editor_opens_no_project(&p);
 }
@@ -3092,9 +3109,82 @@ fn tool_button_page_shows_inactive_active_and_disabled() {
         let node = tree.node(&p.engine.identity(id).unwrap());
         (node.name.clone(), state(node, "pressed").map(str::to_string))
     };
-    assert_eq!(label(inactive), ("Add".to_string(), Some("false".to_string())));
-    assert_eq!(label(active), ("Select".to_string(), Some("true".to_string())));
-    assert_eq!(label(disabled), ("Delete".to_string(), Some("false".to_string())));
+    assert_eq!(label(inactive), ("Button".to_string(), Some("false".to_string())));
+    assert_eq!(label(active), ("Button".to_string(), Some("true".to_string())));
+    assert_eq!(label(disabled), ("Button".to_string(), Some("false".to_string())));
+}
+
+/// The body owns the button interaction; its child owns text. A press
+/// on that child bubbles through the instances and edits the bound tool.
+#[test]
+fn button_text_is_a_child_and_toolbar_selection_is_shared_with_the_host() {
+    let mut p = Direct::start();
+    for (tool, selected) in [("add", "add"), ("select", "select")] {
+        let text = part(&p, &format!("stage/toolbar/.{tool}/.label"));
+        p.press(text);
+        assert_eq!(p.engine.state(ROOT, "tool"), Some(desen_core::value::Value::symbol(selected)));
+        for button in ["add", "select"] {
+            let id = format!("{ROOT}/stage/toolbar/.{button}");
+            assert_eq!(
+                state(p.tree().node(&id), "pressed"),
+                Some(if button == selected { "true" } else { "false" })
+            );
+        }
+    }
+    p.press(p.page_row("tool-button"));
+    for variant in ["inactive", "active", "disabled"] {
+        let text = drawn_in(&p, "tool-button", variant, "label");
+        let bounds = p.engine.bounds(text).unwrap();
+        assert!(bounds.width > 0.0 && bounds.height > 0.0);
+        let body = drawn_in(&p, "tool-button", variant, "");
+        assert_eq!(p.tree().node(&p.engine.identity(body).unwrap()).name, "Button");
+    }
+    p.select("templates/tool-button.dsn#tool-button/label");
+    assert_eq!(p.field_value("content.text.value").as_deref(), Some("$label"));
+    p.select("templates/tool-button.dsn#tool-button");
+    p.row_field("content.text.value");
+    assert_eq!(p.field_value("content.text.value").as_deref(), Some(""));
+    assert_eq!(p.field_value("interaction.pointer.click").as_deref(), Some("emit press"));
+}
+
+/// The Screen composes a reusable toolbar. Its examples are inert canvas
+/// drawings; editing their shared source is an ordinary Properties action.
+#[test]
+fn toolbar_is_an_independent_template_and_its_drawn_buttons_are_inert() {
+    let mut p = Direct::start();
+    p.select(&thing("stage/toolbar"));
+    assert_eq!(p.field_value("structure.instance").as_deref(), Some("toolbar"));
+    assert_eq!(p.row_value("tool").as_deref(), Some("$tool"));
+    p.press(p.page_row("toolbar"));
+    let add = drawn_in(&p, "toolbar", "select", "add/.label");
+    let before = p.engine.state(ROOT, "tool");
+    p.press(add);
+    assert_eq!(p.engine.state(ROOT, "tool"), before, "the drawing runs no toggle handler");
+    p.select("templates/toolbar.dsn#toolbar");
+    assert!(p.field_value("structure.parameters").unwrap().contains("bind"));
+    p.select("templates/toolbar.dsn#toolbar/add");
+    assert_eq!(p.field_value("events.on.press").as_deref(), Some("set $tool = add"));
+    p.enter("label", "\"Create\"");
+    assert_eq!(
+        p.tree().node(&p.engine.identity(drawn_in(&p, "toolbar", "select", "add")).unwrap()).name,
+        "Create"
+    );
+}
+
+/// The input owns its padding inside the painted body, so the padding
+/// remains a clickable part of the editor rather than a dead strip.
+#[test]
+fn an_input_inside_its_body_keeps_padding_clicks_editable() {
+    let mut p = Direct::start();
+    p.new_project("desen/input-body");
+    p.add_root("card");
+    let input = p.engine.find(NAME_FIELD).unwrap();
+    let body = p.engine.find(NAME_FIELD.trim_end_matches("/text")).unwrap();
+    let bounds = p.engine.bounds(body).unwrap();
+    p.click((bounds.x + 2.0) as f32, (bounds.y + bounds.height / 2.0) as f32);
+    p.tick();
+    assert_eq!(p.engine.focused(), Some(input));
+    assert_eq!(p.tree().node(NAME_FIELD).value.as_deref(), Some("card"));
 }
 
 /// A screen and a template of a test package: the sample project the
@@ -3130,7 +3220,7 @@ fn drawn_row(p: &Direct, path: &str) -> (String, Option<String>, Option<String>)
         .find(&at("error"))
         .filter(|&t| p.engine.bounds(t).is_some_and(|b| b.height > 0.0))
         .map(|t| tree.node(&p.engine.identity(t).unwrap()).name.clone());
-    let field = tree.node(&p.engine.identity(p.engine.find(&at("field")).unwrap()).unwrap());
+    let field = tree.node(&p.engine.identity(p.engine.find(&at("field/text")).unwrap()).unwrap());
     let name = tree.node(&p.engine.identity(p.engine.find(&at("name")).unwrap()).unwrap());
     (name.name.clone(), field.value.clone(), error)
 }
@@ -3179,7 +3269,7 @@ fn properties_panel_page_draws_the_selected_example_with_its_rows() {
     }
     let root = example("properties-panel", "selected");
     for id in ["geometry.size.width", "appearance.fill.color", "events.on.<custom-event>"] {
-        let path = format!("{root}/group{}/.row{}/.field", key(property_group(id)), key(id));
+        let path = format!("{root}/group{}/.row{}/.field/text", key(property_group(id)), key(id));
         assert!(
             !p.tree().nodes.contains_key(&drawn_identity(&root, &path)),
             "the closed field is absent from semantics: {id}"
@@ -3350,7 +3440,7 @@ fn property_row_page_shows_the_invalid_and_refused_examples() {
     let node = |name: &str, path: &str| {
         tree.node(&p.engine.identity(drawn_in(&p, "property-row", name, path)).unwrap())
     };
-    let field = |name: &str| node(name, "field");
+    let field = |name: &str| node(name, "field/text");
     assert_eq!(field("written").value.as_deref(), Some("#0D99FF"));
     assert_eq!(field("empty").value.as_deref(), Some(""));
     assert_eq!(state(field("read-only"), "readonly"), Some("true"));
@@ -3424,11 +3514,10 @@ fn layers_name_the_template_of_an_instance() {
     let mut p = Direct::start();
     p.save("playground-layers-templates");
     for (path, instance) in [
-        ("stage/toolbar/select", true),
         ("stage/workspace/selection", true),
         ("sidebar/layers-panel/layer", true),
         ("sidebar", false),
-        ("stage/toolbar", false),
+        ("stage/toolbar", true),
     ] {
         let row = p.layer_row(&thing(path));
         let identity = p.engine.identity(row).unwrap();
@@ -3460,7 +3549,7 @@ fn layers_dim_a_thing_with_no_drawn_node() {
     };
     for (path, dimmed) in [
         ("sidebar/project-panel/error", true),
-        ("sidebar/project-panel/package", false),
+        ("sidebar/project-panel/package/text", false),
         ("sidebar/pages-panel/page", false),
         ("properties-panel", true),
     ] {
@@ -3570,7 +3659,7 @@ fn the_playground_page_draws_the_editor_in_use_with_a_sample_project() {
     assert!(p.engine.find(&panel).is_none(), "no Properties");
     // The running editor still edits its own package.
     assert_eq!(sidebar_rows(&p, "pages-panel/page"), 1);
-    assert_eq!(sidebar_rows(&p, "templates-panel/template"), 11);
+    assert_eq!(sidebar_rows(&p, "templates-panel/template"), 12);
     assert_eq!(page_rows(&p).iter().filter(|(_, open)| *open).count(), 1);
     assert!(p.stored.is_empty());
 }
@@ -3623,7 +3712,7 @@ fn playground_times() {
     time(&mut p, "open the playground again");
     // Editing: Add beside the drawn root runs `add`, and a committed value
     // runs `set`; each new document is drawn again.
-    let add = p.engine.find(&format!("{ROOT}/stage/toolbar/add")).unwrap();
+    let add = p.engine.find(&format!("{ROOT}/stage/toolbar/.add")).unwrap();
     click(&mut p, add);
     time(&mut p, "choose the Add tool");
     p.pointer(PointerPhase::Move, 260.0, 20.0);
@@ -3641,7 +3730,7 @@ fn playground_times() {
     let header = p.group_header("appearance");
     click(&mut p, header);
     time(&mut p, "open the appearance accordion");
-    let field = p.field(&format!("{}/.field", properties_row("appearance.fill.color")));
+    let field = p.field(&format!("{}/.field/text", properties_row("appearance.fill.color")));
     click(&mut p, field);
     time(&mut p, "focus a Properties field");
     assert_eq!(p.engine.focused(), Some(field));
@@ -3857,7 +3946,7 @@ fn a_root_added_after_pan_and_zoom_stays_under_the_pointer() {
     p.assign("geometry.size.width", "20");
     p.assign("geometry.size.height", "20");
     for (axis, value) in [("x", "300"), ("y", "200")] {
-        let field = p.field(&format!("{ROOT}/properties-panel/.canvas-{axis}/.field"));
+        let field = p.field(&format!("{ROOT}/properties-panel/.canvas-{axis}/.field/text"));
         p.commit(field, value);
     }
     let anchor = "pages/page-1.dsn#anchor";
@@ -3897,7 +3986,7 @@ fn a_root_added_after_pan_and_zoom_stays_under_the_pointer() {
     assert!((mark.x + mark.width / 2.0 - 600.0).abs() < 0.01);
     assert!((mark.y + mark.height / 2.0 - 500.0).abs() < 0.01);
     for (axis, value) in [("x", expected.x), ("y", expected.y)] {
-        let field = format!("{ROOT}/properties-panel/.canvas-{axis}/.field");
+        let field = format!("{ROOT}/properties-panel/.canvas-{axis}/.field/text");
         let shown: f64 = p.tree().node(&field).value.as_deref().unwrap().parse().unwrap();
         assert!((shown - value).abs() < 0.0001);
         p.row_field(&format!("geometry.position.{axis}"));
@@ -3941,7 +4030,7 @@ fn canvas_press_selects_and_drag_moves_an_unselected_root() {
     assert_selection_box(p.mark(), Some(released));
     assert_eq!(p.highlighted(MOVE_ROOT).as_deref(), Some("true"));
     for (axis, value) in [("x", "110"), ("y", "85")] {
-        let field = format!("{ROOT}/properties-panel/.canvas-{axis}/.field");
+        let field = format!("{ROOT}/properties-panel/.canvas-{axis}/.field/text");
         assert_eq!(p.tree().node(&field).value.as_deref(), Some(value), "page placement {axis}");
         p.row_field(&format!("geometry.position.{axis}"));
         assert_eq!(p.field_value(&format!("geometry.position.{axis}")).as_deref(), Some(""));
@@ -3972,7 +4061,7 @@ fn canvas_press_selects_and_drag_moves_an_unselected_root() {
     assert!((moved.y - before.y - 20.0).abs() < 0.002);
     assert_selection_box(p.mark(), Some(moved));
     for (axis, expected) in [("x", 110.0 + 30.0 / zoom), ("y", 85.0 + 20.0 / zoom)] {
-        let field = format!("{ROOT}/properties-panel/.canvas-{axis}/.field");
+        let field = format!("{ROOT}/properties-panel/.canvas-{axis}/.field/text");
         let shown: f64 = p.tree().node(&field).value.as_deref().unwrap().parse().unwrap();
         assert!((shown - expected).abs() < 0.001, "world placement {axis}: {shown} != {expected}");
     }
@@ -4098,7 +4187,7 @@ fn canvas_drag_keeps_an_instance_selected_until_a_pure_click_enters_it() {
     p.press(p.page_row("probe"));
     let id = format!("{PROBE_ROOT}/first");
     let root = p.drawn(PROBE_ROOT, &id);
-    let child = p.drawn(PROBE_ROOT, &format!("{id}/.name"));
+    let child = p.drawn(PROBE_ROOT, &format!("{id}/.name/label"));
     let (x, y) = p.center(child);
     p.pointer(PointerPhase::Down, x, y);
     p.tick();
@@ -4896,7 +4985,7 @@ fn variant_row(p: &mut Direct, template: &str, index: usize) -> u64 {
 }
 
 fn variant_field_id(row: &str) -> String {
-    format!("{ROOT}/properties-panel/.example/.row{}/.field", key(row))
+    format!("{ROOT}/properties-panel/.example/.row{}/.field/text", key(row))
 }
 
 fn variant_value(p: &Direct, row: &str) -> Option<String> {
@@ -4915,7 +5004,7 @@ fn variant_values_edit_only_the_selected_example_and_keep_its_selection() {
     let active = variant_row(&mut p, "tool-button", 1);
     p.press(active);
     assert_eq!(variant_value(&p, "arguments.active").as_deref(), Some("true"));
-    assert_eq!(variant_value(&p, "arguments.label").as_deref(), Some("\"Select\""));
+    assert_eq!(variant_value(&p, "arguments.label").as_deref(), Some("\"Button\""));
     variant_assign(&mut p, "arguments.label", "\"Choose\"");
     assert_eq!(
         p.tree().node(&p.engine.identity(drawn_in(&p, "tool-button", "active", "")).unwrap()).name,
@@ -4923,17 +5012,19 @@ fn variant_values_edit_only_the_selected_example_and_keep_its_selection() {
     );
     assert_eq!(
         p.tree().node(&p.engine.identity(drawn_in(&p, "tool-button", "inactive", "")).unwrap()).name,
-        "Add"
+        "Button"
     );
     assert_eq!(
-        p.tree().node(&format!("{ROOT}/stage/toolbar/select")).name,
+        p.tree().node(&format!("{ROOT}/stage/toolbar/.select")).name,
         "Select",
         "an instance keeps its authored arguments"
     );
     let before = p.engine.state(ROOT, "document").unwrap();
     variant_assign(&mut p, "arguments.active", "42");
     assert_eq!(p.engine.state(ROOT, "document"), Some(before), "a wrong parameter type is refused");
-    assert!(p.tree().nodes.contains_key(&variant_field_id("arguments.active").replace("/.field", "/.error")));
+    assert!(
+        p.tree().nodes.contains_key(&variant_field_id("arguments.active").replace("/.field/text", "/.error"))
+    );
     let before = p.engine.state(ROOT, "document").unwrap();
     variant_assign(&mut p, "arguments.active", "true, false");
     assert_eq!(p.engine.state(ROOT, "document"), Some(before), "a value field accepts exactly one value");
@@ -5123,12 +5214,12 @@ fn all_parent_layers_can_fold_and_leaf_layers_have_no_toggle() {
     p.press(p.drawn(root, root));
     p.press(drawn);
     assert!(p.engine.find(&row(&child)).is_some());
-    p.press(p.page_row("tool-button"));
-    assert!(p.engine.find(&toggle("templates/tool-button.dsn#tool-button")).is_some());
-    for index in 0..3 {
+    p.press(p.page_row("selection-handle"));
+    assert!(p.engine.find(&toggle("templates/selection-handle.dsn#selection-handle")).is_some());
+    for index in 0..2 {
         assert!(
             p.engine
-                .find(&toggle(&format!("templates/tool-button.dsn#tool-button@example:{index}")))
+                .find(&toggle(&format!("templates/selection-handle.dsn#selection-handle@example:{index}")))
                 .is_none(),
             "an example without source children has no toggle"
         );
