@@ -540,7 +540,7 @@ pub fn browse(session: &mut Session) {
     session.click_drawn(EMPTY, &node("stage/toolbar/select"));
     session.click_drawn(EMPTY, &node("stage/toolbar/select"));
     session.at("a document thing no example draws a node of");
-    let row = session.layer_row(&thing("stage/overlay/name"));
+    let row = session.layer_row(&thing("stage/workspace/overlay/name"));
     session.select_row(row);
     session.at("open tool-button");
     let row = session.page_row("tool-button");

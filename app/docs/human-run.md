@@ -127,6 +127,7 @@ Açılışta ve page'leri açarak bak. Aynı kareler kendini kuran editörden `t
 - [ ] Layers'ta `overlay/selection`'ı seçmek yanında `selection-mark`'ı gösterir; Properties'te `box` bir argument satırıdır.
 - [ ] Hiçbir root'un etrafında editor'e ait bir kutu, çerçeve ya da etiket yoktur. Tek işaretler seçim çerçevesi ve örnek adlarıdır.
 - [ ] Pan ve zoom çalışır; zoom-out'la iki örnek birlikte görünür.
+- [ ] Bir örneğin üstündeki gri ada tıkla: yalnız o örneğin kökü seçilir; ikinci tıklama da kökte kalır. Yalnız seçili kökün adı seçim kenarlığıyla aynı mavi olur; önceki ad griye döner. Ad dışında boş tuval seçimi temizler ve bütün adlar gri olur.
 - [ ] Canvas'ta çizilen hiçbir şey çalışmaz: çizilen düğmelere basmak sadece seçer.
 
 ## Nasıl üretilir

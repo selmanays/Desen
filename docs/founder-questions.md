@@ -4,6 +4,12 @@ Kurucunun sorgulamasıyla ortaya çıkan önemli konular. Her soru neyi açığa
 
 Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **uygulanıyor**, **kapandı**.
 
+## 2026-10-05 — Tuvaldeki isim etiketinden seçim
+
+**İstek.** Thing üstündeki ada tıklamak ilgili kökü seçsin; isim yalnız kök seçiliyken seçim kenarlığıyla aynı renkte olsun. Davranış App seviyesinde tasarlansın.
+
+**Karşılığı.** `example-name` template’i sıradan click ile `press` üretir; App instance’ı etiketin bağlı olduğu örnek kökünü seçer. Seçili kökün adı mevcut seçim mavisini, diğer adlar mevcut griyi kullanır. Engine değişmez. **Durum: uygulandı; insan kontrolü bekliyor.**
+
 ## 2026-10-05 — Genel boyutlandırma ve oran kilidi
 
 **İstek.** Yeniden boyutlandırma sağ panel property'leriyle kurulabilsin; oran kilitliyse orantılı, değilse serbest olsun. Children mevcut layout kurallarını izlesin. Seçim köşelerindeki küçük kutucuklar ve davranışları App'in kendi tasarımında tanımlansın; App backend'i veya ayrı auto-layout özelliği eklenmesin.

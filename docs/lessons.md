@@ -2,6 +2,10 @@
 
 Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğrusunu söyleyen kaynak. En yeni ders en üsttedir.
 
+## 2026-10-05 — Tıklanabilir etikette kaydırma yolunu koru
+
+İsim etiketini tıklanabilir yapınca kaydırmanın scroller’a ulaşmasını önce kontrol etmedim; test hatasını örtü hesabına bağlayan ilk teşhisim yanlıştı. Etiket scroller’ın kardeşiyken wheel ona ulaşmıyordu. Çözüm App ağacında etiketi scroller’ın `absolute` child’ı yapmaktır ([schema/03 S2](language/schema/03-interaction-input.md)); test aracının tıklama ve kaydırma mantığı değiştirilmedi. Ayrıca seçim rengi isteğini her durumda mavi diye yorumladım; kurucu yalnız seçiliyken mavi olmasını netleştirdi. Bu koşul App’in boolean template parametresinde tutulur.
+
 ## 2026-10-05 — Önbelleğin gerçek çağrı yolunu ölç
 
 Komut hazırlama önbelleğinin birim testte çalışması, App'in kaydetme yolunda kullanılacağını göstermedi. Typed state dönüşümü aynı belgeyi yeniden oluşturduğu için kimlik değişiyor, süre hâlâ bütçeyi aşıyordu. Bütün alanlar doğrulandıktan sonra değişmeyen değer korununca gerçek release ölçümü 50,67 ms'den 45,89 ms'ye indi. Performans sonucunu çağrı yolunda ölç; bütçeyi veya doğrulamayı değiştirme.

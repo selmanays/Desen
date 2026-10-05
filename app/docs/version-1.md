@@ -104,7 +104,7 @@ Editörün işlevleri ve tasarımcıya yönelik arayüzü birlikte geliştirilir
 - Belge thing'inin çizimi olmadığı için çerçevesi yoktur.
 
 **Thing ve örnek adları**
-- Her üst düzey thing’in adı, adlandırılmış örnekte `thing · örnek` biçimiyle, Figma’daki frame başlıkları gibi, root'unun sol üst köşesinin hemen üstünde, soluk gri ve 11 px görünür ([language/08](../../docs/language/08-document-editor.md) §9.5 madde 3). Boyutu 0×0 olan root’ta başlık başlangıç noktasından aşağı doğru çizilir. Ad `example-name` template'inin bir instance'ıdır: overlay’deki `name`, çizilen her bağımsız root için bir tane. Template adın altında 4 px boşluk bırakır; yeri root'un çizildiği kutudan ve overlay'in content box'ından geometry readout'larıyla okunur; ad overlay'in sol altına hizalı olduğu için alt kenarıyla yerleşir, kendi yüksekliğini okumaz; canvas kaydırılınca ve zoom yapılınca root'u izler, kendi boyutu değişmez.
+- Adlandırılmış örneğin adı, root’un sol üst köşesinin hemen üstünde, kök seçiliyken seçim kenarlığıyla aynı mavi (`#0D99FF`), diğer durumlarda gri (`#6B6B6B`) ve 11 px görünür ([language/08](../../docs/language/08-document-editor.md) §9.5 madde 3). `example-name` template’i tıklanınca `press` olayı üretir; App’in instance’ı o örneğin kökünü seçer. Etiket katmanı scroller’ın `absolute` child’ıdır: yazı zoom’dan etkilenmez, üstündeki kaydırma ve zoom girdisi scroller’a ulaşır. Etiket açık belgenin Layers’ına eklenmez. Altındaki 4 px boşluk ve konumu geometry property’leriyle tanımlıdır; pan ve zoom sırasında kökü izler, yazı boyutu değişmez.
 - Record biçimindeki örnekte ve örneği olmayan root’ta başlık çizilmez; ad Layers’ta görünür.
 
 **Layers panel (sol, Pages'in altında)**

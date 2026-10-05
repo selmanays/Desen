@@ -892,7 +892,9 @@ fn assert_drawn_editor_opens_no_project(p: &Direct) {
     let title = drawn_identity(EMPTY, &node("sidebar/layers-panel/title"));
     let add = drawn_identity(EMPTY, &node("sidebar/layers-panel/add-root"));
     assert_eq!(drawn_in("sidebar/layers-panel"), [title, add], "the drawn layers-panel");
-    assert_eq!(drawn_in("stage/workspace"), Vec::<String>::new(), "the drawn canvas draws nothing");
+    let overlay = drawn_identity(EMPTY, &node("stage/workspace/overlay"));
+    assert_eq!(drawn_in("stage/workspace"), [overlay], "only the App's empty label overlay");
+    assert_eq!(drawn_in("stage/workspace/overlay"), Vec::<String>::new(), "no labels or drawings");
     // Its surface up to the window's edge, or to the Properties panel.
     let canvas = p.engine.bounds(p.drawn(EMPTY, &node("stage/workspace"))).unwrap();
     let panel = p.engine.find(&format!("{ROOT}/properties-panel"));
@@ -982,7 +984,11 @@ fn the_page_root_is_drawn_on_the_canvas_directly() {
         })
         .collect();
     let in_use = format!("{ROOT}/stage/workspace/board{}", key(IN_USE));
-    assert_eq!(under, [board, in_use], "a board for each example");
+    assert_eq!(
+        under,
+        [board, in_use, format!("{ROOT}/stage/workspace/overlay")],
+        "each board and the App's label overlay are direct canvas children"
+    );
     let (x, y) = p.on_canvas(20.0, 20.0);
     assert_eq!(pixel(&p.pixels, x as u32, y as u32), [0xED, 0xED, 0xED, 255], "the canvas around the root");
 
@@ -1055,7 +1061,7 @@ fn a_screen_uses_its_authored_size_and_environment_after_resize() {
 /// The identities of the things the canvas holds directly: the boards that
 /// draw the open page's roots, one for each example.
 fn boards(p: &Direct) -> Vec<String> {
-    let under = format!("{ROOT}/stage/workspace/");
+    let under = format!("{ROOT}/stage/workspace/board[");
     p.engine
         .pipeline()
         .things()
@@ -1199,7 +1205,7 @@ fn a_command_keeps_the_selection_in_its_example() {
 /// The example names the overlay shows, by the runtime identity of the
 /// root each titles, with their boxes in the viewport.
 fn example_names(p: &Direct) -> Vec<(String, desen_core::layout::Rect)> {
-    let prefix = format!("{ROOT}/stage/overlay/name");
+    let prefix = format!("{ROOT}/stage/workspace/overlay/name");
     let things: Vec<u64> = p.engine.pipeline().things().collect();
     let mut names = Vec::new();
     for t in things {
@@ -1213,9 +1219,20 @@ fn example_names(p: &Direct) -> Vec<(String, desen_core::layout::Rect)> {
 
 /// The overlay's name for the root `root`, and its box in the viewport.
 fn example_name(p: &Direct, root: &str) -> (String, desen_core::layout::Rect) {
-    let identity = format!("{ROOT}/stage/overlay/name{}", key(root));
+    let identity = format!("{ROOT}/stage/workspace/overlay/name{}", key(root));
     let name = p.engine.find(&identity).unwrap_or_else(|| panic!("no name above {root}"));
     (p.tree().node(&identity).name.clone(), p.engine.bounds(name).expect("laid out"))
+}
+
+/// The label's text pixels, excluding its bottom padding and the outline below.
+fn example_name_is_blue(p: &Direct, root: &str) -> bool {
+    let (_, b) = example_name(p, root);
+    (b.y as u32..(b.y + b.height - 4.0) as u32)
+        .flat_map(|y| (b.x as u32..(b.x + b.width) as u32).map(move |x| (x, y)))
+        .any(|(x, y)| {
+            let [r, g, b, _] = pixel(&p.pixels, x, y);
+            r < g && g < b && b > 0xC0
+        })
 }
 
 /// Whether a name's box sits just above the top-left corner of a root's
@@ -1236,7 +1253,7 @@ const PLAIN: (&str, &str) = (
 
 /// 08 §9.5 item 3: each named example's name shows
 /// just above its root's top-left corner, as a frame's title does, in the
-/// muted gray of the `example-name` template. It is the editor's mark in
+/// muted gray of the unselected `example-name` template. It is the editor's mark in
 /// the overlay, not a thing of the page: Layers lists the page's things
 /// alone and nothing is selected. It follows its root when the canvas pans
 /// and zooms, in the same frame, at its own size, and a rename of the
@@ -1250,7 +1267,7 @@ fn each_named_example_shows_its_name_above_its_root() {
     p.settle();
     p.save("playground-chip-names");
     let (off, on) = (format!("{CHIP_ROOT}[off]"), format!("{CHIP_ROOT}[on]"));
-    let name = |root: &str| format!("{ROOT}/stage/overlay/name{}", key(root));
+    let name = |root: &str| format!("{ROOT}/stage/workspace/overlay/name{}", key(root));
     let names: Vec<String> = example_names(&p).into_iter().map(|(n, _)| n).collect();
     assert_eq!(names, [name(&off), name(&on)]);
     for (root, text) in [(&off, "off"), (&on, "on")] {
@@ -1264,7 +1281,7 @@ fn each_named_example_shows_its_name_above_its_root() {
                 r < 0xB0 && r == g && g == b
             })
             .count();
-        assert!(gray > 5, "{text} is drawn in gray: {gray}");
+        assert!(gray > 5, "{text} is unselected and gray: {gray}");
     }
     assert_eq!(layer_names(&p), ["chip", "label"], "the names are not things of the page");
     assert!(p.engine.find(&format!("{ROOT}/properties-panel")).is_none(), "nothing is selected");
@@ -1292,7 +1309,8 @@ fn each_named_example_shows_its_name_above_its_root() {
         p.tick();
     };
     let before = p.engine.bounds(p.drawn(&on, &on)).unwrap();
-    wheel(&mut p, 700.0, 400.0, -60.0, false);
+    let label = example_name(&p, &on).1;
+    wheel(&mut p, (label.x + label.width / 2.0) as f32, (label.y + label.height / 2.0) as f32, -60.0, false);
     let panned = p.engine.bounds(p.drawn(&on, &on)).unwrap();
     assert_eq!(panned.y, before.y + 60.0, "the canvas panned down");
     follows(&p, [&off, &on], "in the pan's frame");
@@ -1300,7 +1318,8 @@ fn each_named_example_shows_its_name_above_its_root() {
     follows(&p, [&off, &on], "after the pan");
     // A pause, so the zoom begins a new wheel sequence (schema/03 S8).
     p.t += desen_core::interaction::constants::WHEEL_SEQUENCE_GAP_MS;
-    wheel(&mut p, 300.0, 100.0, -50.0, true);
+    let label = example_name(&p, &on).1;
+    wheel(&mut p, (label.x + label.width / 2.0) as f32, (label.y + label.height / 2.0) as f32, -50.0, true);
     let zoomed = p.engine.bounds(p.drawn(&on, &on)).unwrap();
     assert!(zoomed.width > panned.width * 1.2, "the canvas zoomed in: {panned:?} → {zoomed:?}");
     follows(&p, [&off, &on], "in the zoom's frame");
@@ -1329,7 +1348,7 @@ fn each_named_example_shows_its_name_above_its_root() {
     let names: Vec<String> = example_names(&p).into_iter().map(|(n, _)| n).collect();
     assert_eq!(names, [name(EMPTY), name(IN_USE)]);
     // Nor does the editor drawn on the canvas, which opens no project.
-    let drawn_overlay = format!("{}/", drawn_identity(EMPTY, &node("stage/overlay")));
+    let drawn_overlay = format!("{}/", drawn_identity(EMPTY, &node("stage/workspace/overlay")));
     let drawn_names = p
         .engine
         .pipeline()
@@ -1349,12 +1368,11 @@ const FLAG: (&str, &str) = (
      geometry.position.y: -30\n    appearance.fill.color: #FFD600\n",
 );
 
-/// 08 §9.5 item 3: an example's name is never hit. A click on it selects
-/// what is drawn under it, as if it were not there, or nothing where the
-/// canvas is bare.
+/// The App's name label selects its own example's root, even above a
+/// protruding child. Repeated activation keeps the root selected.
 #[test]
-fn an_example_name_is_never_hit() {
-    let mut p = Direct::start_with(archive_with(&[CHIP, FLAG]));
+fn an_example_name_selects_its_root() {
+    let mut p = Direct::start_with(archive_with(&[CHIP, FLAG, SIZED_TWICE]));
     p.press(p.page_row("flag"));
     let raised = "templates/flag.dsn#flag[raised]";
     let pole = p.drawn(raised, &format!("{raised}/pole"));
@@ -1363,21 +1381,45 @@ fn an_example_name_is_never_hit() {
     assert!(p.engine.bounds(pole).unwrap().y < b.y, "the pole is under the name");
     p.click((b.x + b.width / 2.0) as f32, (b.y + b.height / 2.0) as f32);
     p.tick();
-    p.save("playground-click-on-a-name");
-    assert_selection_box(p.mark(), p.engine.bounds(pole));
-    assert_eq!(p.highlighted("templates/flag.dsn#flag/pole").as_deref(), Some("true"));
-    // On the chip page nothing is drawn under the names: a click on one
-    // clears the selection, as a click on the bare canvas does.
-    p.press(p.page_row("chip"));
-    let on = format!("{CHIP_ROOT}[on]");
-    let label = p.drawn(&on, &format!("{on}/label"));
-    p.press(label);
-    assert_selection_box(p.mark(), p.engine.bounds(label));
-    let (_, b) = example_name(&p, &on);
+    assert_selection_box(p.mark(), p.engine.bounds(p.drawn(raised, raised)));
+    assert_eq!(p.highlighted("templates/flag.dsn#flag").as_deref(), Some("true"));
+    assert_eq!(p.highlighted("templates/flag.dsn#flag/pole").as_deref(), Some("false"));
+    // Both independent templates and Screens select the exact example
+    // named by the label, rather than the first drawing of the source.
+    for (page, source, names, examples) in [
+        ("chip", CHIP_ROOT, ["off", "on"], ["on", "off", "on"]),
+        (
+            "sized-twice",
+            "pages/sized-twice.dsn#sized-twice",
+            ["first", "second"],
+            ["second", "first", "second"],
+        ),
+    ] {
+        p.press(p.page_row(page));
+        for example in examples {
+            let root = format!("{source}[{example}]");
+            for _ in 0..2 {
+                let (_, b) = example_name(&p, &root);
+                p.click((b.x + b.width / 2.0) as f32, (b.y + b.height / 2.0) as f32);
+                p.tick();
+                assert_selection_box(p.mark(), p.engine.bounds(p.drawn(&root, &root)));
+                assert_eq!(p.highlighted(source).as_deref(), Some("true"));
+                assert_eq!(p.tree().node(NAME_FIELD).value.as_deref(), Some(page));
+                for name in names {
+                    assert_eq!(example_name_is_blue(&p, &format!("{source}[{name}]")), name == example);
+                }
+            }
+        }
+    }
+    // Labels select their root even with Add active; they never add a Thing.
+    let before = p.engine.state(ROOT, "document").unwrap();
+    p.press(p.engine.find(&format!("{ROOT}/stage/toolbar/add")).unwrap());
+    let root = "pages/sized-twice.dsn#sized-twice[first]";
+    let (_, b) = example_name(&p, root);
     p.click((b.x + b.width / 2.0) as f32, (b.y + b.height / 2.0) as f32);
-    p.tick();
-    assert_eq!(p.mark(), None);
-    assert!(p.engine.find(&format!("{ROOT}/properties-panel")).is_none(), "the selection is cleared");
+    assert_selection_box(p.mark(), p.engine.bounds(p.drawn(root, root)));
+    assert_eq!(p.engine.state(ROOT, "document").unwrap(), before);
+    p.save("playground-click-on-a-name");
 }
 
 /// 08 §9.4, criterion (d) of the MVP 1 plan: the selection frame is an
@@ -1495,7 +1537,7 @@ fn a_click_passes_through_what_the_design_passes_through() {
     p.tick();
     p.save("playground-select-drawn-canvas");
     assert_eq!(p.highlighted(&thing("stage/workspace")).as_deref(), Some("true"));
-    assert_eq!(p.highlighted(&thing("stage/overlay")).as_deref(), Some("false"));
+    assert_eq!(p.highlighted(&thing("stage/workspace/overlay")).as_deref(), Some("false"));
     assert_selection_box(p.mark(), Some(w));
     assert_eq!(p.field_value("scroll.pan.bounds").as_deref(), Some("unbounded"));
 }

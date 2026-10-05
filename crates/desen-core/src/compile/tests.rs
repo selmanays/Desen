@@ -264,11 +264,11 @@ fn leaf_sources_rank_own_lines_own_spread_then_the_template() {
 #[test]
 fn resolves_names_statically() {
     let program = Program::new(&playground_package()).unwrap();
-    let overlay = find(&program, "pages/playground.dsn#playground/stage/overlay");
+    let overlay = find(&program, "pages/playground.dsn#playground/stage/workspace/overlay");
     let path = program.resolve_name(overlay, "workspace").unwrap();
     assert_eq!(path.up, 1);
     assert_eq!(program.identity(path.target), "pages/playground.dsn#playground/stage/workspace");
-    assert_eq!(path.down, vec![path.target]);
+    assert!(path.down.is_empty(), "the workspace is the label overlay's parent");
 
     let package = package_of(&[
         ("package.dsn", "desen 1\n\npackage a/b\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: s\n"),

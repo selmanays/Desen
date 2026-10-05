@@ -1023,7 +1023,7 @@ impl Driver {
             self.open(&file)?;
             // A page change keeps the canvas view. Reveal its first root
             // before choosing the nearby text and other drawn targets.
-            let title = format!("{ROOT}/stage/overlay/name[");
+            let title = format!("{ROOT}/stage/workspace/overlay/name[");
             let first = self.editor().find(|n| n.id.starts_with(&title)).map(|n| n.id.clone());
             if let Some(first) = first {
                 self.reveal_canvas(&first)?;

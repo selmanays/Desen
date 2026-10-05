@@ -698,27 +698,31 @@ thing playground
         ]
         structure.instance: selection-mark
 
-    // The App's own marks: the outline body passes input through, and its resize zones claim their gestures.
-    thing overlay
-      geometry.size: fill
-      layout.flow: free
-      interaction.pointer.passthrough: true
-      // $titled contains the named examples
-      // in the order the canvas draws them (08 §9.5 item 1), whose root is
-      // mounted, each with its root's runtime identity and box. That box is in the viewport's space, which is there
-      // before the overlay's first layout, when a page opens at launch. The checker does not narrow a filtered list's
-      // elements, so $titled is typed list<any> to read a box the filter has kept.
-      state.derived: { $titled: list<any> = filter(map($drawings, $d -> { name: $d.example, root: $d.node.id, box: @{$d.node.id}.geometry.space.bounds(viewport) }), $t -> $t.name != none and $t.box != none) }
+      // Absolute children of a scroller keep their own pixel size. Labels select their roots;
+      // wheel input still bubbles through the workspace, and the rest of the overlay passes input through.
+      thing overlay
+        geometry.position: absolute
+        geometry.size: fill
+        layout.flow: free
+        interaction.pointer.passthrough: true
+        // $titled contains the named examples
+        // in the order the canvas draws them (08 §9.5 item 1), whose root is
+        // mounted, each with its root's runtime identity and box. That box is in the viewport's space, which is there
+        // before the overlay's first layout, when a page opens at launch. The checker does not narrow a filtered list's
+        // elements, so $titled is typed list<any> to read a box the filter has kept.
+        state.derived: { $titled: list<any> = filter(map($drawings, $d -> { name: $d.example, root: $d.node.id, box: @{$d.node.id}.geometry.space.bounds(viewport) }), $t -> $t.name != none and $t.box != none) }
 
-      // a named example's name, its bottom on its root's top-left corner, where the root is drawn now. Aligned to the
-      // overlay's bottom left, the name is placed by its bottom edge (schema/01 G5), so it never reads its own height.
-      thing name
-        label: "{$title.name}"
-        geometry.position.x: $title.box.x - parent.geometry.space.content(viewport).x
-        geometry.position.y: $title.box.y - parent.geometry.space.content(viewport).y - parent.geometry.space.content(viewport).height
-        geometry.position.alignment: bottom-left
-        structure.instance: example-name
-        structure.each: $titled as $title key $title.root
+        // a named example's name, its bottom on its root's top-left corner, where the root is drawn now. Aligned to the
+        // overlay's bottom left, the name is placed by its bottom edge (schema/01 G5), so it never reads its own height.
+        thing name
+          label: "{$title.name}"
+          selected: $selection != none and $selection.canvas and $selection.id == $title.root
+          geometry.position.x: $title.box.x - parent.geometry.space.content(viewport).x
+          geometry.position.y: $title.box.y - parent.geometry.space.content(viewport).y - parent.geometry.space.content(viewport).height
+          geometry.position.alignment: bottom-left
+          events.on.press: set $selection = { id: $title.root, canvas: true }
+          structure.instance: example-name
+          structure.each: $titled as $title key $title.root
 
     // Add bears a thing inside what is clicked on the canvas or pressed in Layers, Select selects what is clicked.
     // Delete removes the selected thing and its descendants. Deleting a top-level thing leaves its page intact.

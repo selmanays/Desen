@@ -1,11 +1,20 @@
 // The name the editor shows just above the top-left corner of a named example's root on the canvas, as a frame's
-// title (08 §9.5 item 3). An editor mark: it passes every input through.
+// title (08 §9.5 item 3). The instance selects that root when the label emits press.
 thing example-name
   layout.distribution.padding.bottom: 4
   content.text.value: $label
   content.text.size: 11
-  content.text.fill: #6B6B6B
-  interaction.pointer.passthrough: true
+  content.text.fill: $selected ? #0D99FF : #6B6B6B
+  interaction.pointer.click: [
+    emit press,
+    stop,
+  ]
+  interaction.pointer.press: stop
+  interaction.pointer.release: stop
+  interaction.focus.focusable: true
+  interaction.cursor: pointer
+  events.custom: [press]
+  accessibility.role: button
   structure.template: true
-  structure.parameters: { $label: text }
+  structure.parameters: { $label: text, $selected: boolean = false }
   structure.example: { label: "active" }
