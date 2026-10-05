@@ -94,6 +94,7 @@ fn main() {
         let frame = NSRect::new(0.0, 0.0, 320.0, 200.0);
         let view = DesenView::new(mt, frame, ViewState::new(session, Clock::new(), None)).unwrap();
         assert!(!view.layer().is_null(), "the view hosts a layer");
+        cursor_tracking(&view);
         let launched = view
             .with_state(|s| {
                 s.with_session(|session| {
@@ -310,3 +311,30 @@ fn edit_menu(mt: desen_shell_macos::platform::objc::MainThread) {
 
 #[cfg(not(target_os = "macos"))]
 fn main() {}
+
+/// AppKit suppresses cursor updates in an ActiveAlways tracking area.
+/// Hover and cursor tracking therefore have separate activation policies.
+#[cfg(target_os = "macos")]
+fn cursor_tracking(view: &desen_shell_macos::platform::view::DesenView) {
+    use desen_shell_macos::platform::ffi::Object;
+    use desen_shell_macos::platform::objc::{Message, Sel, send};
+    // SAFETY: NSView returns its live NSArray of NSTrackingArea objects;
+    // each area's options is an NSTrackingAreaOptions bit mask.
+    let options: Vec<usize> = unsafe {
+        send::<_, ()>(view.as_object(), Sel::register(c"updateTrackingAreas"), ());
+        let areas: *mut Object = send(view.as_object(), Sel::register(c"trackingAreas"), ());
+        let count: usize = send(areas, Sel::register(c"count"), ());
+        (0..count)
+            .map(|i| {
+                let area: *mut Object = send(areas, Sel::register(c"objectAtIndex:"), (i,));
+                send(area, Sel::register(c"options"), ())
+            })
+            .collect()
+    };
+    assert!(options.iter().any(|o| o & 0x03 == 0x03 && o & 0x80 != 0), "hover works in inactive windows");
+    assert!(
+        options.iter().any(|o| o & 0x04 != 0 && o & 0x20 != 0),
+        "cursor updates remain active in the key window: {options:?}"
+    );
+    assert!(options.iter().all(|o| o & 0x04 == 0 || o & 0x80 == 0), "AppKit must not suppress cursorUpdate");
+}

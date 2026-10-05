@@ -1203,6 +1203,31 @@ fn cursor(smoke: &Smoke) -> Result<Progress, String> {
             if shown.as_ptr() != ibeam.as_ptr() {
                 return Err("the view does not show AppKit's I-beam".into());
             }
+            // A platform cursor update must restore the cached cursor even
+            // when the core has not sent another request of the same kind.
+            let cls = ClassRef::get(c"NSCursor").map_err(|e| e.to_string())?;
+            // SAFETY: +currentCursor returns the current +0 NSCursor.
+            let before: Id_ = unsafe { send(cls.as_object(), sel!(c"currentCursor"), ()) };
+            // SAFETY: retain the live +0 cursor across the next cursor change.
+            let before = unsafe { Id::retain(before) };
+            let arrow = super::cursor::native_cursor(Native::Arrow).map_err(|e| e.to_string())?;
+            super::cursor::set(&arrow);
+            // SAFETY: our cursorUpdate: handler accepts a nullable NSEvent.
+            unsafe {
+                send::<_, ()>(
+                    smoke.view.as_object(),
+                    sel!(c"cursorUpdate:"),
+                    (std::ptr::null_mut::<super::ffi::Object>(),),
+                )
+            };
+            // SAFETY: as above.
+            let current: Id_ = unsafe { send(cls.as_object(), sel!(c"currentCursor"), ()) };
+            if let Some(before) = before {
+                super::cursor::set(&before);
+            }
+            if current != ibeam.as_ptr() {
+                return Err("cursorUpdate did not restore the cached I-beam".into());
+            }
             Ok(Progress::Done)
         }
     }

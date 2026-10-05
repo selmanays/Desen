@@ -50,12 +50,11 @@ object_type!(DesenView);
 
 const STATE_IVAR: &CStr = c"desenState";
 
-/// `NSTrackingMouseEnteredAndExited | NSTrackingMouseMoved |
-/// NSTrackingCursorUpdate | NSTrackingActiveAlways |
-/// NSTrackingInVisibleRect`: hover follows the pointer whether or not the
-/// app is active, as a browser's does, and the view sets the cursor when
-/// the pointer comes in.
-const TRACKING_OPTIONS: usize = 0x01 | 0x02 | 0x04 | 0x80 | 0x200;
+/// Mouse hover remains active in inactive windows. AppKit does not send
+/// cursorUpdate for ActiveAlways, so cursor tracking uses its own area
+/// active only in the key window. Both follow the view's visible rect.
+const HOVER_TRACKING_OPTIONS: usize = 0x01 | 0x02 | 0x80 | 0x200;
+const CURSOR_TRACKING_OPTIONS: usize = 0x04 | 0x20 | 0x200;
 
 /// A repeating timer whose fire date the view sets; the interval only
 /// matters if nothing resets it.
@@ -140,7 +139,7 @@ pub struct ViewState {
     pub(super) edit_menu: RefCell<EditMenu>,
     /// Whether this macOS has macOS 15's cursors.
     macos15: bool,
-    /// The view follows the user's pointer with a tracking area.
+    /// The view follows pointer hover and cursor updates with tracking areas.
     follows_pointer: bool,
     /// The view this state belongs to: it frees the state in `dealloc`,
     /// so the pointer is live whenever the state is. Set once, before the
@@ -153,7 +152,7 @@ pub struct ViewState {
     presenter: RefCell<Presenter>,
     link: RefCell<Option<Id<Object>>>,
     timer: RefCell<Option<Id<NSTimer>>>,
-    tracking: RefCell<Option<Id<Object>>>,
+    tracking: RefCell<Option<(Id<Object>, Id<Object>)>>,
     trace: Option<Rc<Trace>>,
 }
 
@@ -903,8 +902,8 @@ extern "C" fn cursor_update(this: Id_, _cmd: Sel, event: Id_) {
     })
 }
 
-/// Installs the view's one tracking area; with InVisibleRect it follows
-/// the view's visible rect by itself.
+/// Installs the view's hover and cursor tracking areas. InVisibleRect
+/// keeps both aligned with the view without replacing them on each resize.
 extern "C" fn update_tracking_areas(this: Id_, _cmd: Sel) {
     autoreleasepool(|| {
         let state = state_of(this);
@@ -917,19 +916,25 @@ extern "C" fn update_tracking_areas(this: Id_, _cmd: Sel) {
             // NSTrackingAreaOptions, id, NSDictionary nullable) and returns
             // +1; with InVisibleRect the rect is ignored and follows the
             // view. `-addTrackingArea:` takes it (retained by the view).
-            let area = unsafe {
-                let raw: Id_ = send(cls.as_object(), sel!(c"alloc"), ());
-                let area: Id_ = send(
-                    raw,
-                    sel!(c"initWithRect:options:owner:userInfo:"),
-                    (NSRect::default(), TRACKING_OPTIONS, this, nil()),
-                );
-                Id::from_owned(area)
+            let make = |options| {
+                // SAFETY: the initializer signature and ownership are as above.
+                unsafe {
+                    let raw: Id_ = send(cls.as_object(), sel!(c"alloc"), ());
+                    let area: Id_ = send(
+                        raw,
+                        sel!(c"initWithRect:options:owner:userInfo:"),
+                        (NSRect::default(), options, this, nil()),
+                    );
+                    Id::from_owned(area)
+                }
             };
-            if let Some(area) = area {
-                // SAFETY: as above.
-                unsafe { send::<_, ()>(this, sel!(c"addTrackingArea:"), (area.as_ptr(),)) };
-                *state.tracking.borrow_mut() = Some(area);
+            if let (Some(hover), Some(cursor)) = (make(HOVER_TRACKING_OPTIONS), make(CURSOR_TRACKING_OPTIONS))
+            {
+                for area in [&hover, &cursor] {
+                    // SAFETY: the view and both tracking areas are live.
+                    unsafe { send::<_, ()>(this, sel!(c"addTrackingArea:"), (area.as_ptr(),)) };
+                }
+                *state.tracking.borrow_mut() = Some((hover, cursor));
             }
         }
         if let Ok(superclass) = ClassRef::get(c"NSView") {
