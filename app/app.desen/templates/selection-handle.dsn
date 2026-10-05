@@ -1,7 +1,7 @@
 // Reusable corner square. Pointer input stays with the gesture surface;
 // the mounted handle reads hover and position itself. Examples can show either state explicitly.
 thing selection-handle
-  geometry.size: 10 * $pixelScale
+  geometry.size: 8 * $pixelScale
   appearance.fill.color: $hovered ?? (self.interaction.pointer.hovered or parent.interaction.pointer.hovered and inside(self.interaction.pointer.position(local), self.geometry.space.bounds(local))) ? #0D99FF : #FFFFFF
   appearance.border.width: $pixelScale
   appearance.border.color: #0D99FF

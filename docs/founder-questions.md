@@ -4,11 +4,17 @@ Kurucunun sorgulamasıyla ortaya çıkan önemli konular. Her soru neyi açığa
 
 Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **uygulanıyor**, **kapandı**.
 
+## 2026-10-05 — İsimlerin eski yeri ve görünür seçim ölçüleri
+
+**İstek.** İsim yazıları eski yerine dönsün; seçim çizgisi ve tutamaçlar küçük ve ince görünmesin.
+
+**Karşılığı.** Yazı root’un 4 px üstündedir. Etiketin boş dolgu alanı kaldırılır; metin App katmanında tutamaçların üstünde kalırken görünür köşe karesini örtmez. Kamera ölçeği ters çevrilir; ekran yoğunluğuna ikinci kez bölünmez. Tutamaç görünür 8 px, çizgi 1 px’tir; Retina’da da aynı görünür ölçü korunur. Algılama alanları App’in 16 / 16 / 6 görünür px tercihini fiziksel ölçüye çevirir. Engine ve dört instance kurulumu değişmez. **Durum: uygulandı; insan kontrolü bekliyor.**
+
 ## 2026-10-05 — Tutamaç hover’ı ve dört instance’ın kurulması
 
 **İstek.** Canlı tutamaç hover’ını düzelt; `structure.each` ile dört instance üretimini şimdilik koru ve gerekçesini açıkla.
 
-**Tanı ve çözüm.** İsim etiketi üst köşenin girdisini örtüyordu. App seçim katmanı üste alınır; etiket metni dış jest alanının üstünde tutulur. Ayrıca genel `pointer.position(local)` okuması pointer değişimini bağımlılık olarak izlemiyordu. Engine güncel koordinatı handler’dan önce yayımlar; yalnız bu okumaya bağımlı ifadeler yenilenir. Dört köşe ve iki ekran yoğunluğu gerçek pointer girdisiyle sınanır.
+**Tanı ve çözüm.** İsim etiketi üst köşenin girdisini örtüyordu. İlk düzeltmede App seçim katmanı üste alındı ve etiket uzaklaştırıldı; kurucu bunu istemedi. Güncel yerleşim üstteki kayıttadır. Ayrıca genel `pointer.position(local)` okuması pointer değişimini bağımlılık olarak izlemiyordu. Engine güncel koordinatı handler’dan önce yayımlar; yalnız bu okumaya bağımlı ifadeler yenilenir. Dört köşe ve iki ekran yoğunluğu gerçek pointer girdisiyle sınanır.
 
 **Doğrulama.** Tam kontrol seti, üç arayüzden yeniden kurma testi, dört köşede canlı web kontrolü ve iki native smoke koşusu geçti. Ayrı hız kontrolünde 50 ms bütçesi kararlı geçmedi: aynı koşullarda eski commit’in üç medyanı 51,64 / 58,79 / 52,17 ms; yeni sürümün 54,27 / 54,92 / 49,63 ms. Hız sorunu kapanmış sayılmadı.
 

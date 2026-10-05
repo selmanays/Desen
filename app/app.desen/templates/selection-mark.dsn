@@ -15,11 +15,11 @@ thing selection-mark
   interaction.pointer.release: stop
   interaction.pointer.passthrough: true
   manipulation.resizable.axis: $axis
-  manipulation.resizable.hit-size: $axis != none ? 16 : none
+  manipulation.resizable.hit-size: $axis != none ? 16 * self.responsive.density : none
   manipulation.resizable.lock-aspect-ratio: $lock
   manipulation.rotatable.enabled: $axis != none
-  manipulation.rotatable.hit-size: $axis != none ? 16 : none
-  manipulation.rotatable.hit-offset: $axis != none ? 6 : 0
+  manipulation.rotatable.hit-size: $axis != none ? 16 * self.responsive.density : none
+  manipulation.rotatable.hit-offset: $axis != none ? 6 * self.responsive.density : 0
   state.derived: { $point = $box.width == 0 and $box.height == 0 }
   structure.template: true
   structure.parameters: {
@@ -50,8 +50,8 @@ thing selection-mark
   thing corner
     pixelScale: $pixelScale
     existence.mounted: $axis == both
-    geometry.position.x: $corner.x * ($point ? 8 * $pixelScale : $pose != none ? $pose.box.width : $box.width) - 5 * $pixelScale
-    geometry.position.y: $corner.y * ($point ? 8 * $pixelScale : $pose != none ? $pose.box.height : $box.height) - 5 * $pixelScale
+    geometry.position.x: $corner.x * ($point ? 8 * $pixelScale : $pose != none ? $pose.box.width : $box.width) - 4 * $pixelScale
+    geometry.position.y: $corner.y * ($point ? 8 * $pixelScale : $pose != none ? $pose.box.height : $box.height) - 4 * $pixelScale
     geometry.transform.scale.x: $pose != none ? 1 / $pose.scale.x : 1
     geometry.transform.scale.y: $pose != none ? 1 / $pose.scale.y : 1
     geometry.transform.skew.x: $pose != none ? atan2(-sin($pose.skew) * $pose.scale.y, cos($pose.skew) * $pose.scale.x) : 0deg

@@ -587,7 +587,7 @@ thing playground
         $sx: number = $vx != none ? sqrt($vx.x * $vx.x + $vx.y * $vx.y) : 0,
         $det: number = $vx != none and $vy != none ? $vx.x * $vy.y - $vx.y * $vy.x : 0,
         $markPose: { box: desen::Rect, rotation: angle, scale: desen::Point, skew: angle }? = $localBox != none and $localBox.width > 0 and $localBox.height > 0 and $poseStart != none and $vx != none and $vy != none and $sx > 0 ? { box: rect($poseStart.x + ($vx.x * $localBox.width + $vy.x * $localBox.height - $localBox.width) / 2 - self.geometry.space.content(local).x, $poseStart.y + ($vx.y * $localBox.width + $vy.y * $localBox.height - $localBox.height) / 2 - self.geometry.space.content(local).y, $localBox.width, $localBox.height), rotation: atan2($vx.y, $vx.x), scale: { x: $sx, y: $det / $sx }, skew: atan2($vx.x * $vy.x + $vx.y * $vy.y, $det) } : none,
-        $pixelScale: number = 1 / (self.scroll.zoom.value * self.responsive.density),
+        $pixelScale: number = 1 / self.scroll.zoom.value,
       }
 
       // Each independent root is drawn directly once per example, with its own authored dimensions.
@@ -609,7 +609,7 @@ thing playground
         pixelScale: $pixelScale
         pose: $markPose
         existence.mounted: $box != none
-        // Keep the live handles and their gesture regions above the example-name labels.
+        // Keep selection gestures above the drawings; name text remains above this layer.
         geometry.position.z: 1
         manipulation.resizable.start: if $selection != none and $picked != none then [
           set $moving = none,
@@ -731,6 +731,7 @@ thing playground
       // wheel input still bubbles through the workspace, and the rest of the overlay passes input through.
       thing overlay
         geometry.position: absolute
+        geometry.position.z: 2
         geometry.size: fill
         layout.flow: free
         interaction.pointer.passthrough: true
@@ -741,13 +742,13 @@ thing playground
         // elements, so $titled is typed list<any> to read a box the filter has kept.
         state.derived: { $titled: list<any> = filter(map($drawings, $d -> { name: $d.example, root: $d.node.id, box: @{$d.node.id}.geometry.space.bounds(viewport) }), $t -> $t.name != none and $t.box != none) }
 
-        // a named example's name, its bottom on its root's top-left corner, where the root is drawn now. Aligned to the
+        // A name's text ends 4 px above its root, without an input-catching padding box. Aligned to the
         // overlay's bottom left, the name is placed by its bottom edge (schema/01 G5), so it never reads its own height.
         thing name
           label: "{$title.name}"
           selected: $selection != none and $selection.canvas and $selection.id == $title.root
           geometry.position.x: $title.box.x - parent.geometry.space.content(viewport).x
-          geometry.position.y: $title.box.y - parent.geometry.space.content(viewport).y - parent.geometry.space.content(viewport).height
+          geometry.position.y: $title.box.y - parent.geometry.space.content(viewport).y - parent.geometry.space.content(viewport).height - 4
           geometry.position.alignment: bottom-left
           events.on.press: set $selection = { id: $title.root, canvas: true }
           structure.instance: example-name

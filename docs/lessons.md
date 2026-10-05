@@ -2,6 +2,10 @@
 
 Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğrusunu söyleyen kaynak. En yeni ders en üsttedir.
 
+## 2026-10-05 — Hover düzeltirken etiketin yerini değiştirme
+
+Etiketin dolgu kutusu tutamacı örtüyordu. Tıklama alanını metne daraltmak yerine yazıyı 4 px’ten 24 px’e uzaklaştırdım; kurucu eski yerini istedi. Ayrıca görünür ölçüyü yoğunluğa bölmek Retina’da çizgiyi ve tutamacı inceltti. Kamera ölçeği ile fiziksel ekran yoğunluğu farklıdır; App’in görünür ölçüsü renderer’ın yoğunluk dönüşümünü ikinci kez uygulamamalıdır.
+
 ## 2026-10-05 — Hover’ı gerçek pointer hareketiyle bütün köşelerde denetle
 
 Önceki kontrol alt sağ köşeye giriş/çıkışı ve zorlanmış hover örneğini doğruladı. Üst köşedeki isim örtüşmesini ve aynı parent içinde hareket ederken konum okumasının eski kalmasını kaçırdı. Canlı hover, dört köşenin bütün bölgelerinde ve iki ekran yoğunluğunda sınanmalı; hover düzeltmesi isimden seçim davranışını da korumalıdır. Genel pointer okumasının bağımlılığını düzeltmek gerekir; App’e zorla yenileme eklemek sorunu örter.

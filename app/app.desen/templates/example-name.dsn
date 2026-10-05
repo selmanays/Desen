@@ -1,8 +1,6 @@
 // The name the editor shows just above the top-left corner of a named example's root on the canvas, as a frame's
 // title (08 §9.5 item 3). The instance selects that root when the label emits press.
 thing example-name
-  // Leave the text above the selection's outer rotation region.
-  layout.distribution.padding.bottom: 24
   content.text.value: $label
   content.text.size: 11
   content.text.fill: $selected ? #0D99FF : #6B6B6B

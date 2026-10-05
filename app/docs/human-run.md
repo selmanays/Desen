@@ -189,4 +189,4 @@ Bu adımlar önceki kabulün devamı sayılmaz; tasarımcı yeniden deneyerek i�
 
 - [ ] `selection-handle` template’ini aç: normal örneği beyaz, hover örneği mavi. `selection-mark/corner` bir `selection-handle` instance’ıdır. Tuvalde seçili Thing’in yalnız üstüne gelinen tutamacı mavi olur; boyutlandırma ve döndürme çalışır.
 
-- [ ] `selection-mark` çalışma alanında frame’in gövdesine ve çizgisine tıkla: çizilen Thing seçilir; tasarımın `passthrough` değeri seçimi engellemez. Seçili kenarlığın dört tutamacında merkezden kenarlara dolaş: hover dolgusu mavi kalır. Sol üstte isim etiketi resize/rotate alanını örtmez; tutamaçtan çıkınca dolgu beyaza döner.
+- [ ] `selection-mark` çalışma alanında frame’in gövdesine ve çizgisine tıkla: çizilen Thing seçilir; tasarımın `passthrough` değeri seçimi engellemez. Seçili kenarlığın dört tutamacında merkezden kenarlara dolaş: hover dolgusu mavi kalır. İsim yazısı eski 4 px aralığındadır ve kökü seçer; etiketin altındaki boşluk tutamaç hover’ını örtmez; tutamaçtan çıkınca dolgu beyaza döner.

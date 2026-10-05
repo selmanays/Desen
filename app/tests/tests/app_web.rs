@@ -1108,11 +1108,7 @@ fn selection_handle_hover_covers_the_whole_square_on_a_template_page() {
             let b = p.engine.bounds(handle).unwrap();
             let center = (b.x + b.width / 2.0, b.y + b.height / 2.0);
             for (dx, dy) in [(0.0, 0.0), (-3.0, -3.0), (3.0, -3.0), (-3.0, 3.0), (3.0, 3.0)] {
-                p.pointer(
-                    PointerPhase::Move,
-                    (center.0 + dx / density) as f32,
-                    (center.1 + dy / density) as f32,
-                );
+                p.pointer(PointerPhase::Move, (center.0 + dx) as f32, (center.1 + dy) as f32);
                 p.settle();
                 let x = (center.0 * density) as u32;
                 let y = (center.1 * density) as u32;
@@ -1126,7 +1122,7 @@ fn selection_handle_hover_covers_the_whole_square_on_a_template_page() {
                 );
             }
             // Moving off the square within the same gesture surface clears hover too.
-            p.pointer(PointerPhase::Move, (center.0 + 6.0 / density) as f32, center.1 as f32);
+            p.pointer(PointerPhase::Move, (center.0 + 6.0) as f32, center.1 as f32);
             p.settle();
             let width = (f64::from(W) * density) as u32;
             let at = (((center.1 * density) as u32 * width + (center.0 * density) as u32) * 4) as usize;
@@ -1282,7 +1278,7 @@ fn a_command_keeps_the_selection_in_its_example() {
     // The child's authored handle region covers this small root's padding.
     // Its example name selects the same root in the same example.
     let (_, b) = example_name(&p, &on);
-    p.click((b.x + b.width / 2.0) as f32, (b.y + (b.height - 24.0) / 2.0) as f32);
+    p.click((b.x + b.width / 2.0) as f32, (b.y + b.height / 2.0) as f32);
     p.tick();
     assert_selection_box(p.mark(), p.engine.bounds(root));
     p.rename("badge");
@@ -1312,10 +1308,10 @@ fn example_name(p: &Direct, root: &str) -> (String, desen_core::layout::Rect) {
     (p.tree().node(&identity).name.clone(), p.engine.bounds(name).expect("laid out"))
 }
 
-/// The label's text pixels, excluding its bottom padding and the outline below.
+/// The label's text pixels; its box contains no bottom padding.
 fn example_name_is_blue(p: &Direct, root: &str) -> bool {
     let (_, b) = example_name(p, root);
-    (b.y as u32..(b.y + b.height - 24.0) as u32)
+    (b.y as u32..(b.y + b.height) as u32)
         .flat_map(|y| (b.x as u32..(b.x + b.width) as u32).map(move |x| (x, y)))
         .any(|(x, y)| {
             let [r, g, b, _] = pixel(&p.pixels, x, y);
@@ -1324,10 +1320,9 @@ fn example_name_is_blue(p: &Direct, root: &str) -> bool {
 }
 
 /// Whether a name's box sits just above the top-left corner of a root's
-/// box: its left edge on the root's, its bottom on the root's top. The
-/// template's bottom padding keeps its text above the corner gesture regions.
+/// box: its left edge on the root's, with its text ending 4 px above it.
 fn above(name: desen_core::layout::Rect, root: desen_core::layout::Rect) -> bool {
-    (name.x - root.x).abs() < 0.01 && (name.y + name.height - root.y).abs() < 0.01 && name.height > 24.0
+    (name.x - root.x).abs() < 0.01 && (name.y + name.height + 4.0 - root.y).abs() < 0.01 && name.height > 0.0
 }
 
 /// A template of a test package whose one example is not named: the record
@@ -1447,13 +1442,13 @@ fn each_named_example_shows_its_name_above_its_root() {
     assert_eq!(drawn_names, 0, "the drawn overlay holds nothing");
 }
 
-/// A template of a test package whose `pole` stands 50 px above its
+/// A template of a test package whose `pole` stands 30 px above its
 /// root's top, where the name of its `raised` example shows.
 const FLAG: (&str, &str) = (
     "templates/flag.dsn",
     "thing flag\n  structure.template: true\n  structure.example: [{ name: raised }]\n\n  \
-     thing pole\n    geometry.size.width: 120\n    geometry.size.height: 60\n    \
-     geometry.position.y: -50\n    appearance.fill.color: #FFD600\n",
+     thing pole\n    geometry.size.width: 120\n    geometry.size.height: 40\n    \
+     geometry.position.y: -30\n    appearance.fill.color: #FFD600\n",
 );
 
 /// The App's name label selects its own example's root, even above a
@@ -1467,7 +1462,7 @@ fn an_example_name_selects_its_root() {
     let (shown, b) = example_name(&p, raised);
     assert_eq!(shown, "raised");
     assert!(p.engine.bounds(pole).unwrap().y < b.y, "the pole is under the name");
-    p.click((b.x + b.width / 2.0) as f32, (b.y + (b.height - 24.0) / 2.0) as f32);
+    p.click((b.x + b.width / 2.0) as f32, (b.y + b.height / 2.0) as f32);
     p.tick();
     assert_selection_box(p.mark(), p.engine.bounds(p.drawn(raised, raised)));
     assert_eq!(p.highlighted("templates/flag.dsn#flag").as_deref(), Some("true"));
@@ -1488,7 +1483,7 @@ fn an_example_name_selects_its_root() {
             let root = format!("{source}[{example}]");
             for _ in 0..2 {
                 let (_, b) = example_name(&p, &root);
-                p.click((b.x + b.width / 2.0) as f32, (b.y + (b.height - 24.0) / 2.0) as f32);
+                p.click((b.x + b.width / 2.0) as f32, (b.y + b.height / 2.0) as f32);
                 p.tick();
                 assert_selection_box(p.mark(), p.engine.bounds(p.drawn(&root, &root)));
                 assert_eq!(p.highlighted(source).as_deref(), Some("true"));
@@ -1504,7 +1499,7 @@ fn an_example_name_selects_its_root() {
     p.press(p.engine.find(&format!("{ROOT}/stage/toolbar/add")).unwrap());
     let root = "pages/sized-twice.dsn#sized-twice[first]";
     let (_, b) = example_name(&p, root);
-    p.click((b.x + b.width / 2.0) as f32, (b.y + (b.height - 24.0) / 2.0) as f32);
+    p.click((b.x + b.width / 2.0) as f32, (b.y + b.height / 2.0) as f32);
     assert_selection_box(p.mark(), p.engine.bounds(p.drawn(root, root)));
     assert_eq!(p.engine.state(ROOT, "document").unwrap(), before);
     p.save("playground-click-on-a-name");
@@ -4040,7 +4035,7 @@ fn canvas_drag_uses_nested_parent_space_after_pan_and_zoom() {
     let handle = p.engine.find(&format!("{ROOT}/stage/workspace/selection/.corner[bottom-right]")).unwrap();
     let handle = p.engine.bounds(handle).unwrap();
     assert!(
-        (handle.width - 10.0).abs() < 0.001 && (handle.height - 10.0).abs() < 0.001,
+        (handle.width - 8.0).abs() < 0.001 && (handle.height - 8.0).abs() < 0.001,
         "the handle keeps its screen size through ancestor scale and camera zoom: {handle:?}"
     );
     p.pointer(PointerPhase::Move, x + 40.0, y + 24.0);
@@ -4269,9 +4264,9 @@ fn canvas_resize_handles_are_authored_and_resize_a_page_root_from_either_corner(
         let id = format!("{ROOT}/stage/workspace/selection/.corner[{corner}]");
         let handle = p.engine.find(&id).unwrap_or_else(|| panic!("authored handle {id}"));
         let b = p.engine.bounds(handle).unwrap();
-        assert_eq!((b.width, b.height), (10.0, 10.0));
-        assert!((b.x + 5.0 - x).abs() < 0.001 && (b.y + 5.0 - y).abs() < 0.001);
-        let [r, g, b, _] = pixel(&p.pixels, (x - 5.0) as u32, y as u32);
+        assert_eq!((b.width, b.height), (8.0, 8.0));
+        assert!((b.x + 4.0 - x).abs() < 0.001 && (b.y + 4.0 - y).abs() < 0.001);
+        let [r, g, b, _] = pixel(&p.pixels, (x - 4.0) as u32, y as u32);
         assert!(b > 0xC0 && r < 0xA0 && g < 0xD0, "the corner has its authored blue border");
         // The outline must not paint through the handle's opaque white interior.
         let inward_x = if x == before.x { 2.0 } else { -2.0 };
@@ -4318,7 +4313,11 @@ fn canvas_resize_handles_are_authored_and_resize_a_page_root_from_either_corner(
     let handle =
         dense.engine.find(&format!("{ROOT}/stage/workspace/selection/.corner[bottom-right]")).unwrap();
     let handle_bounds = dense.engine.bounds(handle).unwrap();
-    assert_eq!((handle_bounds.width, handle_bounds.height), (5.0, 5.0), "ten physical pixels at density two");
+    assert_eq!(
+        (handle_bounds.width, handle_bounds.height),
+        (8.0, 8.0),
+        "the handle keeps eight viewport pixels at density two"
+    );
     assert!((handle_bounds.x + handle_bounds.width / 2.0 - before.x - before.width).abs() < 0.001);
     assert!((handle_bounds.y + handle_bounds.height / 2.0 - before.y - before.height).abs() < 0.001);
     let (x, y) = ((before.x + before.width + 1.4) as f32, (before.y + before.height + 1.4) as f32);
@@ -4781,10 +4780,7 @@ fn canvas_rotation_cursor_reaches_the_web_shell_as_visible_pixels() {
         p.select(RESIZE_ROOT);
         let root = p.drawn(RESIZE_ROOT, RESIZE_ROOT);
         let bounds = p.engine.bounds(root).unwrap();
-        let corner = (
-            (bounds.x + bounds.width + 11.0 / density) as f32,
-            (bounds.y + bounds.height + 11.0 / density) as f32,
-        );
+        let corner = ((bounds.x + bounds.width + 11.0) as f32, (bounds.y + bounds.height + 11.0) as f32);
         let shell = Shell::new(Box::new(p.engine), Box::new(Renderer::new()), Box::new(Renderer::new()));
         let mut session = Session { shell, t: p.t, next_id: p.next_id };
         session.pointer(PointerPhase::Move, corner.0, corner.1);
@@ -4828,7 +4824,7 @@ fn app_handle_regions_are_editable_and_have_a_continuous_resize_to_rotate_transi
         p.assign("manipulation.rotatable.hit-offset", "10");
         assert_eq!(p.field_value("manipulation.rotatable.hit-offset").as_deref(), Some("10"));
         // Editing the package's design does not replace the running App.
-        // Its live template still has its authored 16 / 16 / 6 regions.
+        // Its live template still has its authored 16 / 16 / 6 viewport-pixel regions.
         p.press(p.page_row("resize-scene"));
         p.select(RESIZE_ROOT);
         let root = p.drawn(RESIZE_ROOT, RESIZE_ROOT);
@@ -4845,8 +4841,8 @@ fn app_handle_regions_are_editable_and_have_a_continuous_resize_to_rotate_transi
                     let distance = f64::from(i) / 2.0;
                     p.pointer(
                         PointerPhase::Move,
-                        (cx + sx * dx * distance / density) as f32,
-                        (cy + sy * dy * distance / density) as f32,
+                        (cx + sx * dx * distance) as f32,
+                        (cy + sy * dy * distance) as f32,
                     );
                     for request in p.tick().requests {
                         if let desen_frame::Request::Cursor { kind, .. } = request {
@@ -4864,7 +4860,7 @@ fn app_handle_regions_are_editable_and_have_a_continuous_resize_to_rotate_transi
                                     | desen_frame::Cursor::Rotate
                             )
                         ),
-                        "no cursor gap at {distance} physical px, corner ({sx}, {sy}), direction ({dx}, {dy}), density {density}: {cursor:?}"
+                        "no cursor gap at {distance} viewport px, corner ({sx}, {sy}), direction ({dx}, {dy}), density {density}: {cursor:?}"
                     );
                 }
                 assert_eq!(cursor, Some(desen_frame::Cursor::Rotate));
