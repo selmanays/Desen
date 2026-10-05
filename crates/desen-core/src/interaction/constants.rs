@@ -6,10 +6,6 @@
 
 /// SLOP for mouse and pen, in screen (device) px.
 pub const SLOP_MOUSE_SCREEN_PX: f32 = 3.0;
-/// RESIZE_ZONE: the edge band and corner square width in physical screen px.
-pub const RESIZE_ZONE_SCREEN_PX: f64 = 8.0;
-/// ROTATE_ZONE: square outside each corner, in physical screen px.
-pub const ROTATE_ZONE_SCREEN_PX: f64 = 8.0;
 /// ROTATE_SHIFT_SNAP: angular step when Shift enables snapping.
 pub const ROTATE_SHIFT_SNAP_DEG: f64 = 15.0;
 /// MULTI_CLICK: the longest gap between a press and the previous one that

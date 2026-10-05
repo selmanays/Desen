@@ -15,8 +15,11 @@ thing selection-mark
   interaction.pointer.release: stop
   interaction.pointer.passthrough: true
   manipulation.resizable.axis: $axis
+  manipulation.resizable.hit-size: $axis != none ? 16 : none
   manipulation.resizable.lock-aspect-ratio: $lock
   manipulation.rotatable.enabled: $axis != none
+  manipulation.rotatable.hit-size: $axis != none ? 16 : none
+  manipulation.rotatable.hit-offset: $axis != none ? 6 : 0
   state.derived: { $point = $box.width == 0 and $box.height == 0 }
   structure.template: true
   structure.parameters: {

@@ -1196,9 +1196,10 @@ fn a_command_keeps_the_selection_in_its_example() {
     assert_eq!(p.highlighted(&format!("{CHIP_ROOT}/caption")).as_deref(), Some("true"));
     // The root of `on`, renamed with its page.
     let root = p.drawn(&on, &on);
-    let b = p.engine.bounds(root).unwrap();
-    // Click the root body away from the selected child's new corner rotation zone.
-    p.click((b.x + 3.0) as f32, (b.y + b.height / 2.0) as f32);
+    // The child's authored handle region covers this small root's padding.
+    // Its example name selects the same root in the same example.
+    let (_, b) = example_name(&p, &on);
+    p.click((b.x + b.width / 2.0) as f32, (b.y + (b.height - 4.0) / 2.0) as f32);
     p.tick();
     assert_selection_box(p.mark(), p.engine.bounds(root));
     p.rename("badge");
@@ -4142,7 +4143,8 @@ fn canvas_drag_on_empty_space_clears_selection_without_moving_anything() {
     p.select(MOVE_ROOT);
     let root = p.drawn(MOVE_ROOT, MOVE_ROOT);
     let before = p.engine.bounds(root).unwrap();
-    let (x, y) = p.on_canvas(20.0, 20.0);
+    // Stay beyond the selected root's authored outer rotation region.
+    let (x, y) = p.on_canvas(10.0, 80.0);
     p.pointer(PointerPhase::Down, x, y);
     p.tick();
     assert_eq!(p.mark(), None, "an empty press clears selection immediately");
@@ -4650,7 +4652,7 @@ fn canvas_corner_rotation_commits_cancels_and_keeps_handles_on_the_rotated_thing
         .geometry()
         .convert_point(
             root,
-            desen_core::layout::Point::new(before.width + 7.0, before.height + 7.0),
+            desen_core::layout::Point::new(before.width + 11.0, before.height + 11.0),
             desen_core::engine::scene::Space::Local,
             desen_core::engine::scene::Space::Viewport,
         )
@@ -4729,5 +4731,66 @@ fn canvas_rotation_cursor_reaches_the_web_shell_as_visible_pixels() {
         assert_eq!(image.hotspot, Point { x: (12.0 * density) as f32, y: (12.0 * density) as f32 });
         assert!(image.bitmap.pixels.chunks_exact(4).any(|p| p[3] > 0 && p[0] < 64), "visible ink");
         assert!(image.bitmap.pixels.chunks_exact(4).any(|p| p[3] > 0 && p[0] > 192), "white outline");
+    }
+}
+
+/// The App authors overlapping regions, with no dead strip on the way out.
+#[test]
+fn app_handle_regions_are_editable_and_have_a_continuous_resize_to_rotate_transition() {
+    for density in [1.0, 2.0] {
+        let mut env = environment();
+        env.density = density;
+        let mut p = Direct::launch_in(archive_with(&[RESIZE_SCENE]), Vec::new(), env);
+        p.press(p.page_row("selection-mark"));
+        p.select("templates/selection-mark.dsn#selection-mark");
+        p.assign("manipulation.resizable.hit-size", "24");
+        assert_eq!(p.field_value("manipulation.resizable.hit-size").as_deref(), Some("24"));
+        p.assign("manipulation.rotatable.hit-size", "20");
+        assert_eq!(p.field_value("manipulation.rotatable.hit-size").as_deref(), Some("20"));
+        p.assign("manipulation.rotatable.hit-offset", "10");
+        assert_eq!(p.field_value("manipulation.rotatable.hit-offset").as_deref(), Some("10"));
+        // Editing the package's design does not replace the running App.
+        // Its live template still has its authored 16 / 16 / 6 regions.
+        p.press(p.page_row("resize-scene"));
+        p.select(RESIZE_ROOT);
+        let root = p.drawn(RESIZE_ROOT, RESIZE_ROOT);
+        let bounds = p.engine.bounds(root).unwrap();
+        let mut cursor = None;
+        for (cx, cy, sx, sy) in [
+            (bounds.x, bounds.y, -1.0, -1.0),
+            (bounds.right(), bounds.y, 1.0, -1.0),
+            (bounds.x, bounds.bottom(), -1.0, 1.0),
+            (bounds.right(), bounds.bottom(), 1.0, 1.0),
+        ] {
+            for (dx, dy) in [(1.0, 1.0), (1.0, 0.05), (0.05, 1.0), (1.0, -0.25), (-0.25, 1.0)] {
+                for i in 8..40 {
+                    let distance = f64::from(i) / 2.0;
+                    p.pointer(
+                        PointerPhase::Move,
+                        (cx + sx * dx * distance / density) as f32,
+                        (cy + sy * dy * distance / density) as f32,
+                    );
+                    for request in p.tick().requests {
+                        if let desen_frame::Request::Cursor { kind, .. } = request {
+                            cursor = Some(kind);
+                        }
+                    }
+                    assert!(
+                        matches!(
+                            cursor,
+                            Some(
+                                desen_frame::Cursor::ResizeDiagonalDown
+                                    | desen_frame::Cursor::ResizeDiagonalUp
+                                    | desen_frame::Cursor::ResizeHorizontal
+                                    | desen_frame::Cursor::ResizeVertical
+                                    | desen_frame::Cursor::Rotate
+                            )
+                        ),
+                        "no cursor gap at {distance} physical px, corner ({sx}, {sy}), direction ({dx}, {dy}), density {density}: {cursor:?}"
+                    );
+                }
+                assert_eq!(cursor, Some(desen_frame::Cursor::Rotate));
+            }
+        }
     }
 }

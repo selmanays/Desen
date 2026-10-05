@@ -2,6 +2,14 @@
 
 Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğrusunu söyleyen kaynak. En yeni ders en üsttedir.
 
+## 2026-10-05 — Geçişi yalnız çapraz yönde sınama
+
+Resize’den rotate’e geçiş testinde yalnız çapraza yakın hareketi denedim. İki eksende birden dışarı çıkmayı bekleyen kare bölge, yatay ve dikey yaklaşımda boşluk bırakıyordu; kurucu canlı denemede yakaladı. Test artık bu yönleri ve bir ekseni Thing kenarının içinde kalan yaklaşımları da iki ekran yoğunluğunda denetler.
+
+## 2026-10-05 — Etkileşim alanını engine ölçüsüyle sabitleme
+
+Tutamaçları rahatlatmak için engine sabitlerini büyütmeyi önerdim. Kurucu iki davranışın algılama alanlarını tasarımcının yönetmesi gerektiğini düzeltti. Engine genel hit-test’i yürütür; alanın ölçüsü ve uzaklığı tasarım property’lerinde yazılır.
+
 ## 2026-10-05 — Cursor adını doğrulamak görünürlüğü doğrulamaz
 
 Döndürme testinde `rotate` isteği kontrol edildi; web’de yerleşik karşılığı olmayan imlecin görseli eksikti. Test artık gerçek web shell ve renderer üzerinden görünür bitmap’i de denetler. Canlı tarayıcı bağlantısı kurulamadığında bunu işlevin canlı doğrulaması gibi sunmamak gerekir.

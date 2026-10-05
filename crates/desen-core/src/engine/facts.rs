@@ -97,8 +97,12 @@ pub struct Facts {
     pub movable: Option<ScrollAxis>,
     /// The axes offered by edge and corner resize zones (M1).
     pub resizable: Option<ScrollAxis>,
+    /// Authored pointer hit widths, in physical screen px; none creates no zones.
+    pub resize_hit_size: Option<f64>,
     /// Corner rotation zones explicitly enabled by the design.
     pub rotatable: bool,
+    pub rotate_hit_size: Option<f64>,
+    pub rotate_hit_offset: f64,
     /// Effective `existence.visible` (E1): it and every ancestor resolve
     /// to visible.
     pub shown: bool,
@@ -225,6 +229,13 @@ pub fn read(
             _ => None,
         },
         rotatable: boolean(&leaves.leaf(leaf!("manipulation.rotatable.enabled")), false),
+        resize_hit_size: number(&leaves.leaf(leaf!("manipulation.resizable.hit-size")))
+            .filter(|n| n.is_finite() && *n > 0.0),
+        rotate_hit_size: number(&leaves.leaf(leaf!("manipulation.rotatable.hit-size")))
+            .filter(|n| n.is_finite() && *n > 0.0),
+        rotate_hit_offset: number(&leaves.leaf(leaf!("manipulation.rotatable.hit-offset")))
+            .filter(|n| n.is_finite() && *n >= 0.0)
+            .unwrap_or(0.0),
         shown: visible,
         active: enabled,
         editable_subtree: manipulation_editable,

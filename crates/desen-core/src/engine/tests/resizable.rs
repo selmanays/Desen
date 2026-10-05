@@ -25,6 +25,7 @@ fn fixture(axis: &str, locked: bool, width: f64, height: f64) -> (Rc<RefCell<Fak
             ("geometry.position.x", n(50.0)),
             ("geometry.position.y", n(50.0)),
             ("manipulation.resizable.axis", sym(axis)),
+            ("manipulation.resizable.hit-size", n(8.0)),
             ("manipulation.resizable.lock-aspect-ratio", Value::Boolean(locked)),
             ("interaction.focus.focusable", Value::Boolean(true)),
         ],
@@ -296,6 +297,7 @@ thing app
     state.local: { $armed = false, $w: number = 100, $h: number = 80, $sw: number = 0, $sh: number = 0, $offset: number = 0, $starts: number = 0, $ends: number = 0 }
     interaction.pointer.press: set $armed = true
     manipulation.resizable.axis: $armed ? both : none
+    manipulation.resizable.hit-size: $armed ? 8 : none
     manipulation.resizable.start: [set $sw = $w, set $sh = $h, set $starts = $starts + 1]
     manipulation.resizable.resize: [set $w = $sw + event.offset(local).x, set $h = $sh + event.offset(local).y, set $offset = event.offset(local).x]
     manipulation.resizable.end: [set $ends = $ends + 1, if event.cancelled then [set $w = $sw, set $h = $sh]]
@@ -428,6 +430,7 @@ thing app
     interaction.focus.focusable: true
     accessibility.label: "Resize"
     manipulation.resizable.axis: both
+    manipulation.resizable.hit-size: 8
     manipulation.resizable.start: set $start = $position
     manipulation.resizable.resize: set $position = { x: $start.x + event.offset(world).x / 2, y: $start.y + event.offset(world).y / 2 }
     manipulation.resizable.end: if event.cancelled then set $position = $start
@@ -467,6 +470,8 @@ thing app
 fn rotation_zones_report_angles_without_writing_geometry_and_do_not_replace_resize() {
     let (fake, live, reports) = fixture("both", false, 100.0, 80.0);
     fake.borrow_mut().set(2, "manipulation.rotatable.enabled", Value::Boolean(true));
+    fake.borrow_mut().set(2, "manipulation.rotatable.hit-size", n(8.0));
+    fake.borrow_mut().set(2, "manipulation.rotatable.hit-offset", n(4.0));
     fake.borrow_mut().set(2, "interaction.pointer.passthrough", Value::Boolean(true));
     for path in
         ["manipulation.rotatable.start", "manipulation.rotatable.rotate", "manipulation.rotatable.end"]
@@ -519,6 +524,8 @@ fn rotation_respects_density_lock_clipping_pivot_snapping_and_escape() {
         for blocked in ["none", "lock", "clip"] {
             let (fake, live, reports) = fixture("both", false, 100.0, 80.0);
             fake.borrow_mut().set(2, "manipulation.rotatable.enabled", Value::Boolean(true));
+            fake.borrow_mut().set(2, "manipulation.rotatable.hit-size", n(8.0));
+            fake.borrow_mut().set(2, "manipulation.rotatable.hit-offset", n(4.0));
             fake.borrow_mut().set(2, "manipulation.rotatable.step", Value::Angle(45.0));
             fake.borrow_mut().set(2, "geometry.transform.origin.x", n(0.0));
             fake.borrow_mut().set(2, "geometry.transform.origin.y", n(0.0));
@@ -564,5 +571,44 @@ fn rotation_respects_density_lock_clipping_pivot_snapping_and_escape() {
                 assert!(reports.borrow().is_empty(), "{blocked} suppresses rotation at density {density}");
             }
         }
+    }
+}
+
+#[test]
+fn manipulation_hit_regions_are_authored_independently_without_invented_sizes() {
+    for density in [1.0, 2.0] {
+        let (fake, live, _) = fixture("both", false, 100.0, 80.0);
+        fake.borrow_mut().set(2, "manipulation.resizable.hit-size", Value::None);
+        fake.borrow_mut().set(2, "manipulation.rotatable.enabled", Value::Boolean(true));
+        let mut engine = launched(live, density);
+        let mut t = 3.0;
+        let mut at = |engine: &mut Engine, distance: f64| {
+            t += 4.0;
+            tick(engine, t - 1.0);
+            engine.send(press(
+                t,
+                t as u64,
+                PointerPhase::Move,
+                (150.0 + distance / density) as f32,
+                (130.0 + distance / density) as f32,
+            ));
+            tick(engine, t + 1.0);
+            engine.cursor.unwrap()
+        };
+        assert_eq!(at(&mut engine, 7.0), Cursor::Default, "no authored size, no invented zone");
+        fake.borrow_mut().set(2, "manipulation.resizable.hit-size", n(24.0));
+        assert_eq!(at(&mut engine, 11.0), Cursor::ResizeDiagonalDown);
+        fake.borrow_mut().set(2, "manipulation.rotatable.hit-size", n(12.0));
+        fake.borrow_mut().set(2, "manipulation.rotatable.hit-offset", n(2.0));
+        assert_eq!(at(&mut engine, 11.0), Cursor::ResizeDiagonalDown, "resize wins an overlap");
+        assert_eq!(at(&mut engine, 13.0), Cursor::Rotate);
+        assert_eq!(at(&mut engine, 15.0), Cursor::Default, "rotation has its authored outer limit");
+        fake.borrow_mut().set(2, "manipulation.resizable.hit-size", n(4.0));
+        assert_eq!(at(&mut engine, 3.0), Cursor::Rotate, "resize does not move the rotation region");
+        fake.borrow_mut().set(2, "manipulation.rotatable.hit-offset", n(6.0));
+        assert_eq!(at(&mut engine, 3.0), Cursor::Default);
+        assert_eq!(at(&mut engine, 7.0), Cursor::Rotate);
+        fake.borrow_mut().set(2, "manipulation.rotatable.hit-size", n(0.0));
+        assert_eq!(at(&mut engine, 7.0), Cursor::Default, "zero closes the rotation region");
     }
 }

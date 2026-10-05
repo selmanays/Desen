@@ -184,3 +184,5 @@ Bu adımlar önceki kabulün devamı sayılmaz; tasarımcı yeniden deneyerek i�
 
 - [ ] Seçili Thing’in köşesinin biraz dışına gel; döndürme imleci görünür. Sürükleyince Thing ve seçim çizgisi birlikte döner; bırakınca seçili kalır ve açı sağ panelde görünür.
 - [ ] İkinci dönüşü Escape ile iptal et; önceki açı korunur. Köşe merkezinde sürükleme hâlâ boyutlandırır.
+
+- [ ] `selection-mark` template’inde resize/rotate `hit-size` ve rotate `hit-offset` satırlarını bul; ölçüler tasarımın içinde görünür ve Properties’ten değiştirilebilir. Köşe algılaması çizilen kareden geniştir; resize’den rotate’e yatay, dikey ve çapraz geçişte imleç normal oka dönmez.

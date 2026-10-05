@@ -27,12 +27,12 @@ Template instance’larının parameter alanları tasarımın kendi tanımından
 |---|---:|
 | Boolean | 55 |
 | Sonlu seçenek | 66 |
-| Sayı/birim | 105 |
+| Sayı/birim | 108 |
 | Renk | 5 |
 | Metin | 18 |
 | Karma | 33 |
 | Ham input | 52 |
-| **Toplam değer property’si** | **334** |
+| **Toplam değer property’si** | **337** |
 
 ## Parent ve child sırasıyla bütün değer property’leri
 
@@ -270,9 +270,12 @@ Template instance’larının parameter alanları tasarımın kendi tanımından
 | `manipulation.movable.bounds` | `thing?` | Ham input | bağlama bağlı: `things` | `thing` |
 | `manipulation.resizable` | `(horizontal \| vertical \| both)?` | Sonlu seçenek | `horizontal`, `vertical`, `both` | — |
 | `manipulation.resizable.axis` | `(horizontal \| vertical \| both)?` | Sonlu seçenek | `horizontal`, `vertical`, `both` | — |
+| `manipulation.resizable.hit-size` | `number?` | Sayı/birim | giriş: `number`; uygun token; şemadaki adımlar | — |
 | `manipulation.resizable.lock-aspect-ratio` | `boolean` | Boolean | `true`, `false` | — |
 | `manipulation.rotatable` | `boolean` | Boolean | `true`, `false` | — |
 | `manipulation.rotatable.enabled` | `boolean` | Boolean | `true`, `false` | — |
+| `manipulation.rotatable.hit-size` | `number?` | Sayı/birim | giriş: `number`; uygun token; şemadaki adımlar | — |
+| `manipulation.rotatable.hit-offset` | `number` | Sayı/birim | giriş: `number`; uygun token; şemadaki adımlar | — |
 | `manipulation.rotatable.step` | `angle?` | Sayı/birim | giriş: `angle`; uygun token; şemadaki adımlar | — |
 | `manipulation.selectable` | `boolean` | Boolean | `true`, `false` | — |
 | `manipulation.selection.mode` | `(single \| multiple)?` | Sonlu seçenek | `single`, `multiple` | — |
@@ -676,4 +679,4 @@ Bu satırlar kaldırılmadı; yukarıdaki değer girişlerine dahil değiller. R
 | `request` | 11 |
 | `value` | 6 |
 
-Kapsam hesabı: **334** değer property’si + **67** davranış/bildirim satırı + **393** diğer satır = **794** ontology satırı.
+Kapsam hesabı: **337** değer property’si + **67** davranış/bildirim satırı + **393** diğer satır = **797** ontology satırı.

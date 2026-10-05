@@ -2,7 +2,6 @@
 
 use desen_frame::Cursor;
 
-use crate::interaction::constants::{RESIZE_ZONE_SCREEN_PX, ROTATE_ZONE_SCREEN_PX};
 use crate::interaction::scroll::ScrollAxis;
 use crate::layout::{Point, Rect};
 
@@ -149,7 +148,8 @@ fn zone(pipeline: &Pipeline, thing: ThingId, point: Point, density: f64) -> Opti
         return None;
     }
     if let Some(axis) = entry.facts.resizable
-        && let Some(zone) = zone_for(pipeline, thing, point, density, axis)
+        && let Some(size) = entry.facts.resize_hit_size
+        && let Some(zone) = zone_for(pipeline, thing, point, density, axis, size)
     {
         return Some(HandleZone::Resize(zone));
     }
@@ -160,6 +160,9 @@ fn zone(pipeline: &Pipeline, thing: ThingId, point: Point, density: f64) -> Opti
 }
 
 pub(super) fn rotate_zone(pipeline: &Pipeline, thing: ThingId, point: Point, density: f64) -> bool {
+    let Some(entry) = pipeline.entry_of(thing) else { return false };
+    let Some(size) = entry.facts.rotate_hit_size else { return false };
+    let inset = entry.facts.rotate_hit_offset;
     let geometry = pipeline.geometry();
     let Ok(local) = geometry.convert_point(thing, point, Space::Viewport, Space::Local) else { return false };
     let Ok(bounds) = geometry.bounds(thing, Space::Local) else { return false };
@@ -173,22 +176,22 @@ pub(super) fn rotate_zone(pipeline: &Pipeline, thing: ThingId, point: Point, den
     if determinant <= 0.0 || density <= 0.0 {
         return false;
     }
-    // A resize corner already reserves its half-band outside the box.
-    // Keep the full rotation band outside it, rather than overlapping it.
-    let inset = if pipeline.entry_of(thing).and_then(|e| e.facts.resizable) == Some(ScrollAxis::Both) {
-        RESIZE_ZONE_SCREEN_PX / 2.0
-    } else {
-        0.0
-    };
-    let dx = (inset + ROTATE_ZONE_SCREEN_PX) / density * y.x.hypot(y.y) / determinant;
-    let dy = (inset + ROTATE_ZONE_SCREEN_PX) / density * x.x.hypot(x.y) / determinant;
+    let dx = (inset + size) / density * y.x.hypot(y.y) / determinant;
+    let dy = (inset + size) / density * x.x.hypot(x.y) / determinant;
     let inner_x = inset / density * y.x.hypot(y.y) / determinant;
     let inner_y = inset / density * x.x.hypot(x.y) / determinant;
-    let outside_x = (local.x >= bounds.x - dx && local.x <= bounds.x - inner_x)
-        || (local.x >= bounds.right() + inner_x && local.x <= bounds.right() + dx);
-    let outside_y = (local.y >= bounds.y - dy && local.y <= bounds.y - inner_y)
-        || (local.y >= bounds.bottom() + inner_y && local.y <= bounds.bottom() + dy);
-    outside_x && outside_y
+    // The outside part of a square ring surrounds each corner. Requiring
+    // both axes to clear the inner boundary leaves gaps on shallow paths.
+    if local.x > bounds.x && local.x < bounds.right() && local.y > bounds.y && local.y < bounds.bottom() {
+        return false;
+    }
+    [bounds.x, bounds.right()].into_iter().any(|cx| {
+        [bounds.y, bounds.bottom()].into_iter().any(|cy| {
+            let x = (local.x - cx).abs();
+            let y = (local.y - cy).abs();
+            x <= dx && y <= dy && (x >= inner_x || y >= inner_y)
+        })
+    })
 }
 
 pub(super) fn zone_for(
@@ -197,7 +200,11 @@ pub(super) fn zone_for(
     point: Point,
     density: f64,
     axis: ScrollAxis,
+    size: f64,
 ) -> Option<ResizeZone> {
+    if !size.is_finite() || size <= 0.0 {
+        return None;
+    }
     let geometry = pipeline.geometry();
     let local = geometry.convert_point(thing, point, Space::Viewport, Space::Local).ok()?;
     let bounds = geometry.bounds(thing, Space::Local).ok()?;
@@ -208,7 +215,7 @@ pub(super) fn zone_for(
         return None;
     }
     let density = if density.is_finite() && density > 0.0 { density } else { 1.0 };
-    let half = RESIZE_ZONE_SCREEN_PX / (2.0 * density);
+    let half = size / (2.0 * density);
     let dx = half * y.x.hypot(y.y) / determinant;
     let dy = half * x.x.hypot(x.y) / determinant;
     let left = (local.x - bounds.x).abs() <= dx;

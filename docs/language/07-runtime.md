@@ -780,8 +780,6 @@ Bu sınırlar engine sabitleridir (§17); language major 1 içinde değişmez. H
 | OVERSCROLL_BOUNCE | kenarın ötesinde hareket %50 uygulanır, viewport uzunluğunun en çok %25'ine kadar; release'ten sonra 300 ms'de `ease-out` ile geri döner |
 | AUTOSCROLL | viewport kenarının 32 screen px içinde ya da ötesinde, 1.2 px/ms × (32 − d) ÷ 32; d kenara uzaklıktır, 0..32'ye clamp edilir |
 | SCROLLBAR | inset 2 px; hit şeridi kalınlık + 4 px; en küçük thumb 20 px; son etkinlikten sonra 1000 ms görünür, sonra 200 ms'de solar |
-| RESIZE_ZONE | kenarlarda ortalanmış 8 screen px'lik bantlar; köşelerde ortalanmış 8 × 8 screen px'lik kareler |
-| ROTATE_ZONE | iç köşesi her köşeye değen, dışarıda çapraz duran 8 × 8 screen px'lik kareler |
 | ROTATE_SHIFT_SNAP | 15° |
 | MOVE_KEY_STEP | 1 px |
 | MOVE_KEY_STEP_SHIFT | 10 px |

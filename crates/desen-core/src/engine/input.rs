@@ -684,12 +684,14 @@ impl InputState {
                 && editable
                 && self.pointer.capture_target() == Some(thing)
                 && let (Some(position), Some(axis)) = (self.press_position, resize_axis)
+                && let Value::Number(size) = cx.leaf(thing, leaf!("manipulation.resizable.hit-size"))
                 && let Some(zone) = resizing::zone_for(
                     cx.pipeline,
                     thing,
                     layout::Point::new(f64::from(position.x), f64::from(position.y)),
                     cx.env.density,
                     axis,
+                    size,
                 )
             {
                 self.press_zone = Some((thing, HandleZone::Resize(zone)));
