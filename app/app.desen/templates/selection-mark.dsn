@@ -40,8 +40,11 @@ thing selection-mark
   structure.parameters: {
     $axis: (horizontal | vertical | both)?,
     $box: desen::Rect,
+    $color: color = #0D99FF,
+    $handles: boolean = true,
     $lock: boolean = false,
     $pixelScale: number = 1,
+    $strokeStyle: solid | dashed | dotted = solid,
     $strokeWidth: number = 1,
     $target: text?,
     $pose: { box: desen::Rect, rotation: angle, scale: desen::Point, skew: angle }?,
@@ -59,18 +62,32 @@ thing selection-mark
       name: point,
       arguments: { box: { x: 4, y: 4, width: 0, height: 0 } },
     },
+    {
+      name: template,
+      arguments: { axis: both, box: { x: 0, y: 0, width: 160, height: 96 }, color: #9747FF },
+    },
+    {
+      name: instance,
+      arguments: { box: { x: 0, y: 0, width: 160, height: 96 }, color: #9747FF, handles: false },
+    },
+    {
+      name: instance-child,
+      arguments: { box: { x: 0, y: 0, width: 160, height: 96 }, color: #9747FF, handles: false, strokeStyle: dashed },
+    },
   ]
 
   thing outline
     geometry.size: fill
     appearance.border.width: $strokeWidth * $pixelScale
-    appearance.border.color: #0D99FF
+    appearance.border.color: $color
+    appearance.border.style: $strokeStyle
     appearance.border.alignment: outside
     interaction.pointer.passthrough: true
 
   thing corner
+    color: $color
     pixelScale: $pixelScale
-    existence.mounted: $axis == both
+    existence.mounted: $handles and $axis == both
     geometry.position.x: $corner.x * ($point ? 8 * $pixelScale : $markPose != none ? $markPose.box.width : $box.width) - 4 * $pixelScale
     geometry.position.y: $corner.y * ($point ? 8 * $pixelScale : $markPose != none ? $markPose.box.height : $box.height) - 4 * $pixelScale
     geometry.transform.scale.x: $markPose != none ? 1 / $markPose.scale.x : 1

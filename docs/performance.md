@@ -1,12 +1,16 @@
 # Performans mimarisi
 
-Son güncelleme: 2026-10-05
+Son güncelleme: 2026-10-06
 
 İlke [decisions.md](decisions.md) #18'dedir: engine sadece görüneni ve değişeni hesaplar, tasarımcı hiçbir performans ayarı yapmaz. Bu doküman ilkenin nasıl gerçekleneceğini söyler. Kabul edilmiş bir tasarımdır; spec değişiklikleri engine'le birlikte, yol haritasının adımlarında girer. O zamana kadar geçerli kurallar spec'tekilerdir.
 
 ## Neden
 
 27 Eylül ölçümleri [build-log.md](build-log.md)'dedir (11:24): 10.000 öğede açılış 3,8 sn, kaydırma 371 ms, bellek 1,2 GB. Engine her mount edilmiş thing için iş yapıyordu; sanallaştırma yerleşimi ve çizimi atlıyor, öğeleri kurmayı atlamıyordu. Aşağıdaki yol haritası bu daha büyük işi kapsar.
+
+## 6 Ekim seçim işaretleri
+
+Tam kontrol ve üç yeniden kurma testi geçti. Ağır koşular bittikten sonra release ölçümü: commit **46,58 ms**, yeniden açma **8,23 ms**; bu iki kapı geçti. Seçim ortancası **16,10 ms**, yalnız seçim testinin tekrarlarında **16,51 / 16,38 ms**: **16 ms kapısı geçmedi**. Aynı test binary’siyle önceki `b2984c3` App paketi **15,81 ms** verdi. Bu aşama performans yönünden kapanmış sayılmaz; sınır veya işlevler değiştirilmedi.
 
 ## 5 Ekim bakımı
 

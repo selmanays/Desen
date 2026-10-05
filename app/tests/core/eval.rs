@@ -382,7 +382,7 @@ fn click_on_examples(canvases: Vec<Value>, ids: &[&str], selected: Option<&str>,
         env.add_thing(thing);
     }
     let derived = property(playground, "state.derived");
-    for name in ["nodes", "levels", "scopes"] {
+    for name in ["canvasRoots", "nodes", "levels", "scopes"] {
         let value = eval(&mut env, &mut Locals::new(), &declaration(derived, name));
         env.vars.insert(name.into(), value);
     }
@@ -445,8 +445,9 @@ fn a_canvas_click_selects_by_levels_and_scopes() {
     assert_eq!(click(Some(TEXT), &[R, B]), text(B));
     // A fill thing is written in the page file: level 0, selected directly.
     assert_eq!(click(None, &[R, A, BODY, FILL]), text(FILL));
-    // The page's root thing is a thing like any other.
-    assert_eq!(click(None, &[R]), text(R));
+    // The independent root is activated through its App caption.
+    assert_eq!(click(None, &[R]), Value::None);
+    assert_eq!(click(Some(R), &[R]), text(R), "an already selected root stays selected");
     // Nothing hit: nothing selected.
     assert_eq!(click(Some(A), &[]), Value::None);
 }
@@ -472,7 +473,7 @@ fn a_canvas_click_selects_in_the_example_it_hits() {
     let click = |selected: Option<&str>, hit: &[&str]| {
         click_on_examples(vec![canvas(), second()], &ids, selected, hit)
     };
-    assert_eq!(click(None, &[R2]), text(R2), "the second example's root");
+    assert_eq!(click(None, &[R2]), Value::None, "the second example's root needs its caption");
     assert_eq!(click(None, &[R2, A2, BODY2]), text(A2), "its instance root");
     assert_eq!(click(Some(A2), &[R2, A2, BODY2]), text(BODY2), "entered in that example");
     assert_eq!(click(Some(BODY2), &[R, A, BODY]), text(A), "back at level 0 in the first");
@@ -515,7 +516,7 @@ fn the_overlay_frames_the_selected_canvas_node() {
     assert_eq!(property(selection, "structure.instance"), &parse("selection-mark"));
     let derived = property(thing(&screen, "workspace"), "state.derived");
     let boxed = |env: &mut FakeEnv| derive(env, derived, "box").get("box").cloned().unwrap_or(Value::None);
-    let mut env = screen_env();
+    let mut env = screen_env().var("instanceMarks", list(vec![]));
     env.add_thing(FakeThing {
         id: Some("a".into()),
         bounds: Some(rect(0.0, 0.0, 50.0, 50.0)),

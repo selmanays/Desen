@@ -4,6 +4,20 @@ Kurucunun sorgulamasıyla ortaya çıkan önemli konular. Her soru neyi açığa
 
 Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **uygulanıyor**, **kapandı**.
 
+## 2026-10-06 — Kök adıyla seçim ve instance jestleri
+
+**İstek.** Kurucu, görünür tutamaçları olmayan instance’larda resize/rotate imleçlerinin ve jestlerinin hâlâ çalıştığını; ikinci tıklamada Properties açık kalırken seçim çizgisinin kaybolduğunu bildirdi. Bağımsız köklerin gövdeden yeni seçilmemesini veya hover işareti almamasını; yalnız ad hover’ının kök hover’ını ve ad rengini, ad tıklamasının kök seçimini üretmesini istedi.
+
+**Karşılığı.** App instance ve instance içi seçimlerde işaretin eksenini `none` yapar. Bağımsız kök gövdesi yeni kök seçimi ve hover üretmez; önceden seçili kök gövdesinden taşınabilir, seçili instance’a hareketsiz ikinci tıklama içine girebilir. Her bağımsız kökün adı vardır: örnek adı yoksa kaynak Thing’in adı gösterilir. Ad yalnız kendi hover’ında veya kök seçiliyken renklidir. Kesik çizginin ikinci tıklamada görünmemesi web’de eski renderer derlemesiyle tekrarlandı; yeni derlemede çizgi görünür. Tam kontrol seti, üç arayüzden yeniden kurma ve native pencere testi geçti. İnsan adımları işaretsizdir. Seçim hız bütçesi açık; ölçümler [performans belgesinde](performance.md).
+
+**Açık bulgu.** `toolbar/select` kökünden `Add` instance’ına geçerken tek `R7205` çıkıyor; Properties yerleşimi sonraki karede tamamlanıyor. Aynı adımlar `b2984c3` paketinde de aynı uyarıyı verdi. Kök neden henüz doğrulanmadı; bu eski yerleşim sorunu bu seçim düzeltmesiyle kapandı sayılmaz.
+
+## 2026-10-05 — Template ve instance işaretleri
+
+**İstek.** Template hover/seçim mor olsun; instance köşe tutamaçlarını göstermesin. Kurucu, instance’ın doğrudan altındaki bütün Thing’lerin iki durumda da aynı kesik mor çizgiyle, seçim kalınlığında görünmesini ve instance içindeki Thing’lerin sürüklenmemesini istedi.
+
+**Karşılığı.** Mevcut `CanvasNode.template`, kaynak belge ve runtime ağaç bilgisi kullanılır. `selection-mark` renk, çizgi türü ve tutamaç görünümünü parametrelerle taşır; iç işaretler bu şablonun pasif instance’larıdır. Sürükleme yalnız gerçek instance ancestor’ı bulunmayan Thing’lerde hazırlanır; slot fill’ler de içeridedir. App backend’i eklenmez. CPU renderer’ın mevcut `dashed` ve `dotted` değerlerini atladığı testte bulundu; eksik çizim desteği PA4’teki ortak kurala göre tamamlandı. Doğrulama üstteki seçim kaydında; insan koşusu listede.
+
 ## 2026-10-05 — Sürekli girdide genel mimari maliyeti
 
 **İstek.** Kurucu hızlı yön değişimi ve zoom'daki takılmayı bildirdi; web'in macOS'tan daha belirgin olduğunu söyledi. İncelemenin bütün Desen mimarisini kapsamasını istedi.

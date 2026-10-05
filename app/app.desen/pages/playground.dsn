@@ -121,8 +121,13 @@ thing playground
       position: $open.kind == template ? ($resizing.kind == presentation and $resizing.source == "{$open.file}#{$r.name}" ? $resizePosition : none) ?? ($moving.kind == presentation and $moving.source == "{$open.file}#{$r.name}" ? $moving.position : none) ?? $templatePositions["{$open.file}#{$r.name}"] ?? { x: 40, y: 40 } : $open.placements[$r.name] ?? { x: 0, y: 0 },
     }))))),
     $canvases = map($drawings, $d -> $d.node),
+    $canvasRoots = to-map($canvases, $n -> $n.id, $n -> true),
     $nodes = flatten(map($canvases, $c -> concat([$c], tree-flatten($c)))),
     $sources = to-map(filter($nodes, $n -> $n.mounted), $n -> $n.source, $n -> true),
+    $instanceChildren = to-map(flatten(map(filter($nodes, $n -> $n.template != none), $n -> tree-flatten($n))), $n -> $n.id, $n -> true),
+    $templateRoots = to-map(filter($things, $t -> $t.node.properties["structure.template"].value == true), $t -> $t.id, $t -> true),
+    $markColors = to-map($nodes, $n -> $n.id, $n -> $n.template != none or $instanceChildren[$n.id] == true or $templateRoots[$n.source] == true ? #9747FF : #0D99FF),
+    $instanceMarks = flatten(map(filter($nodes, $n -> $n.template != none and ($n.id == $hovered or $selection.canvas == true and $n.id == $selection.id)), $n -> $n.children)),
     $origins = to-map($nodes, $n -> $n.id, $n -> $n.source),
     $firsts = to-map(reverse($nodes), $n -> $n.source, $n -> $n.id),
     $levels = to-map($nodes, $n -> $n.id, $n -> count(split($n.id, "/.")) - 1),
@@ -133,8 +138,9 @@ thing playground
     $hoverDrawing = $hoverTitle != none ? $hoverTitle.node : find($canvases, $c -> $c.id == $hoverHit.id or tree-path($c, $n -> $n.id == $hoverHit.id) != none),
     $hoverPath = $hoverDrawing == none ? [] : tree-path($hoverDrawing, $n -> $n.id == $hoverHit.id) ?? [],
     $hoverChain = $hoverDrawing == none ? [] : reverse(map(range(0, count($hoverPath) / 2 + 1), $m -> get($hoverDrawing, slice($hoverPath, 0, 2 * $m)).id ?? "")),
+    $hoverCandidates = filter($hoverChain, $i -> $canvasRoots[$i] != true),
     $hoverSelected = $selection != none and $selection.canvas ? $selection.id : none,
-    $hovered = $hoverTitle != none ? $hoverTitle.node.id : $hoverHit == none ? none : first(compact([find($hoverChain, $i -> $i == $hoverSelected), find($hoverChain, $i -> $levels[$i] == ($levels["{$hoverSelected}"] ?? 0) and $scopes[$i] == ($scopes["{$hoverSelected}"] ?? "")), find($hoverChain, $i -> $levels[$i] == 0)])),
+    $hovered = $hoverTitle != none ? $hoverTitle.node.id : $hoverHit == none ? none : first(compact([find($hoverCandidates, $i -> $i == $hoverSelected), find($hoverCandidates, $i -> $levels[$i] == ($levels["{$hoverSelected}"] ?? 0) and $scopes[$i] == ($scopes["{$hoverSelected}"] ?? "")), find($hoverCandidates, $i -> $levels[$i] == 0)])),
     $source = $selection == none ? none : $selection.canvas ? $origins[$selection.id] : $selection.id,
     $picked = find($things, $t -> $t.id == $source),
     $edited = $picked.node,
@@ -597,7 +603,8 @@ thing playground
           let $chain = $drawing == none ? [] : reverse(map(range(0, count($path) / 2 + 1), $m -> get($drawing, slice($path, 0, 2 * $m)).id ?? "")),
           let $deepest = first(compact([find($chain, $i -> $levels[$i] == $level and $scopes[$i] == $scope), find($chain, $i -> $levels[$i] == 0)])),
           let $next = $deepest == $selected ? first(compact([find($chain, $i -> starts-with($i, "{$selected}/.") and $levels[$i] == $level + 1), $selected])) : $deepest,
-          set $selection = $hit == none or $next == none ? none : { id: $next, canvas: true },
+          let $selectable = $next != none and ($canvasRoots["{$next}"] != true or $next == $selected),
+          set $selection = $hit == none or $next == none or not $selectable ? none : { id: $next, canvas: true },
         ] else if $open != none then [
           let $inside = $hit != none and starts-with($hit.source, "{$open.file}#"),
           let $added = run-command($document, { op: add, placement: $hit != none and $inside ? { at: inside, target: $hit.source } : { at: area, target: $open.file } }, none, $open.file),
@@ -632,11 +639,12 @@ thing playground
           let $drawing = find($canvases, $c -> $c.id == $hit.id or tree-path($c, $n -> $n.id == $hit.id) != none),
           let $path = $drawing == none ? [] : tree-path($drawing, $n -> $n.id == $hit.id) ?? [],
           let $chain = $drawing == none ? [] : reverse(map(range(0, count($path) / 2 + 1), $m -> get($drawing, slice($path, 0, 2 * $m)).id ?? "")),
-          let $next = first(compact([find($chain, $i -> $levels[$i] == $level and $scopes[$i] == $scope), find($chain, $i -> $levels[$i] == 0)])),
+          let $candidate = first(compact([find($chain, $i -> $levels[$i] == $level and $scopes[$i] == $scope), find($chain, $i -> $levels[$i] == 0)])),
+          let $next = $canvasRoots["{$candidate}"] == true and $candidate != $selected ? none : $candidate,
           set $selection = $hit == none or $next == none ? none : { id: $next, canvas: true },
           let $target = find($things, $t -> $t.id == $origins["{$next}"]),
           let $root = $target.depth == 0,
-          if $next != none and $target != none and @{$next}.manipulation.editable == true then set $moving = {
+          if $next != none and $target != none and $instanceChildren[$next] != true and @{$next}.manipulation.editable == true then set $moving = {
             source: $target.id,
             parent: get($chain, [(find-index($chain, $i -> $i == $next) ?? 0) + 1]),
             kind: $root ? $open.kind == page ? place : presentation : geometry,
@@ -678,6 +686,7 @@ thing playground
       // The mark belongs to the same scroll tree as the drawings. Its actual world-space bounds follow camera
       // changes; the general direct-manipulation rules handle anchoring and ancestor autoscroll.
       state.derived: {
+        $instanceMarkBoxes = map(filter($instanceMarks, $n -> $n.mounted), $n -> { node: $n, box: @{$n.id}.geometry.space.bounds(world) }),
         $localBox: desen::Rect? = $selection != none and $selection.canvas ? @{$selection.id}.geometry.space.bounds(local) : none,
         $ratioLock: boolean = find($nodes, $n -> $n.id == $selection.id).properties["manipulation.resizable.lock-aspect-ratio"] == true,
         $selectedBox: desen::Rect? = $selection != none and $selection.canvas ? @{$selection.id}.geometry.space.bounds(self) : none,
@@ -703,19 +712,37 @@ thing playground
       // The hover outline uses the same template without gesture zones or corner handles.
       thing hover
         box: $hoverMarkBox
+        color: $markColors["{$hovered}"] ?? #0D99FF
         pixelScale: $pixelScale
-        strokeWidth: 2
+        strokeStyle: $instanceChildren["{$hovered}"] == true ? dashed : solid
+        strokeWidth: $instanceChildren["{$hovered}"] == true ? 1 : 2
         target: $hovered
         existence.mounted: $hoverWorldBox != none
         geometry.position.z: 1
         structure.instance: selection-mark
 
+      // Active instances expose their direct children as passive outlines; their descendants stay in their own scope.
+      thing instance-child-mark
+        box: $markedChild.box != none ? rect($markedChild.box.x - @workspace.geometry.space.content(local).x, $markedChild.box.y - @workspace.geometry.space.content(local).y, $markedChild.box.width, $markedChild.box.height) : rect(0, 0, 0, 0)
+        color: #9747FF
+        handles: false
+        pixelScale: $pixelScale
+        strokeStyle: dashed
+        target: $markedChild.node.id
+        existence.mounted: $markedChild.node.mounted and $markedChild.box != none and @{$markedChild.node.id}.existence.visible == true
+        geometry.position.z: 1
+        structure.instance: selection-mark
+        structure.each: $instanceMarkBoxes as $markedChild key $markedChild.node.id
+
       // the frame around the selected canvas node; it is there only while one is selected
       thing selection
-        axis: $tool == select and $selection != none and @{$selection.id}.manipulation.editable == true and (not $ratioLock or $localBox != none and $localBox.width > 0 and $localBox.height > 0) ? both : none
+        axis: $tool == select and $selection != none and $instanceChildren[$selection.id] != true and find($nodes, $n -> $n.id == $selection.id).template == none and @{$selection.id}.manipulation.editable == true and (not $ratioLock or $localBox != none and $localBox.width > 0 and $localBox.height > 0) ? both : none
         box: $markBox
+        color: $markColors["{$selection.id}"] ?? #0D99FF
+        handles: $instanceChildren["{$selection.id}"] != true and find($nodes, $n -> $n.id == $selection.id).template == none
         lock: $ratioLock and $localBox != none and $localBox.width > 0 and $localBox.height > 0
         pixelScale: $pixelScale
+        strokeStyle: $instanceChildren["{$selection.id}"] == true ? dashed : solid
         target: $selection.id
         existence.mounted: $box != none
         // Keep selection gestures above the drawings; name text remains above this layer.
@@ -844,17 +871,18 @@ thing playground
         geometry.size: fill
         layout.flow: free
         interaction.pointer.passthrough: true
-        // $titled contains the named examples
+        // $titled contains every root, named by its example or its authored Thing name,
         // in the order the canvas draws them (08 §9.5 item 1), whose root is
         // mounted, each with its root's runtime identity and box. That box is in the viewport's space, which is there
         // before the overlay's first layout, when a page opens at launch. The checker does not narrow a filtered list's
         // elements, so $titled is typed list<any> to read a box the filter has kept.
-        state.derived: { $titled: list<any> = filter(map($drawings, $d -> { name: $d.example, root: $d.node.id, box: @{$d.node.id}.geometry.space.bounds(viewport) }), $t -> $t.name != none and $t.box != none) }
+        state.derived: { $titled: list<any> = filter(map($drawings, $d -> { name: $d.example != none ? "{$d.example}" : $d.root, root: $d.node.id, box: @{$d.node.id}.geometry.space.bounds(viewport) }), $t -> $t.box != none) }
 
         // A name's text ends 4 px above its root, without an input-catching padding box. Aligned to the
         // overlay's bottom left, the name is placed by its bottom edge (schema/01 G5), so it never reads its own height.
         thing name
-          hovered: $hoverDrawing.id == $title.root
+          color: $markColors[$title.root] ?? #0D99FF
+          hovered: $hoverTitle.node.id == $title.root
           label: "{$title.name}"
           selected: $selection != none and $selection.canvas and $selection.id == $title.root
           identity.id: "caption:{$title.root}"

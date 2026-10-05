@@ -1,6 +1,6 @@
 # Desen App sürüm 1: insan koşusu ve görsel kontrol
 
-Son güncelleme: 2026-10-05
+Son güncelleme: 2026-10-06
 
 Kurucunun Desen App sürüm 1'i elle denemesi için iki liste: kısa koşu ve görsel kontrol ([sürüm 1](version-1.md), Başarı ölçütü).
 
@@ -14,8 +14,8 @@ Kurucunun Desen App sürüm 1'i elle denemesi için iki liste: kısa koşu ve g�
 
 ## Seçim ve hover kenarlığı — 5 Ekim 2026
 
-- [ ] Root adına gel: el imleci çıkmasın; isim mavi, Thing’in dış kenarlığı seçim çizgisinin iki katı kalınlıkta olsun.
-- [ ] Tuvalde Thing’in üzerine gel: hover çizilsin. Seçili Thing’in üzerinde seçim ve hover birlikte kalsın; ayrılınca yalnız seçim çizgisi kalsın.
+- [ ] Root adına gel: el imleci çıkmasın; isim sıradan Thing’de mavi, template/instance’ta mor; Thing’in dış kenarlığı seçim çizgisinin iki katı kalınlıkta olsun.
+- [ ] Tuvalde iç Thing’in üzerine gel: hover çizilsin. Bağımsız kökün gövdesi kök hover’ı üretmesin; yalnız adı üretsin. Seçim ve hover birlikte kalsın; ayrılınca yalnız seçim çizgisi kalsın.
 - [ ] Zoom, pan ve döndürmeden sonra iki işaret Thing’i takip etsin. Hover resize/rotate imlecini ve tutamaçları engellemesin.
 - [ ] `selection-mark` içindeki `hover` çeşidi 2 kalınlıkta ve tutamaçsız olsun; iki kenarlık da `outside` kullansın.
 
@@ -46,11 +46,11 @@ Kurucunun Desen App sürüm 1'i elle denemesi için iki liste: kısa koşu ve g�
 
 ## Thing taşıma — ayrı kabul
 
-- [ ] Page'de bir Thing'e basılı tut: hemen seçilsin. Önceden seçmeden sürükle, bırak; yeni konumda seçili kalsın.
+- [ ] Page'de iç Thing'e basılı tut: hemen seçilsin ve sürüklenebilsin. Bağımsız kökü önce adından seç, ardından gövdesinden sürükle; bırakınca yeni konumda seçili kalsın.
 - [ ] Zoom ve pan yaptıktan sonra sürükle: Thing pointer hareketini doğru mesafeyle izlesin.
-- [ ] İç Thing'i taşı: parent veya page kökü taşınmasın. Seçili instance'ı sürüklemek onun içine girmesin.
+- [ ] Instance altında olmayan iç Thing'i taşı: parent veya page kökü taşınmasın. Seçili instance'ı sürüklemek onun içine girmesin.
 - [ ] Sürüklerken Escape'e bas: başlangıç konumu ve property ifadeleri korunsun.
-- [ ] Template kökünü sürükle: örnekleri birlikte yer değiştirsin, template'e konum satırı yazılmasın.
+- [ ] Template kökünü adından seçip gövdesinden sürükle: örnekleri birlikte yer değiştirsin, template'e konum satırı yazılmasın.
 - [ ] Boş tuvali sürükle ve Add aracını dene: Thing taşınmasın; Add önceki ekleme davranışını sürdürsün.
 
 ## Başlarken
@@ -170,16 +170,16 @@ Açılışta ve page'leri açarak bak. Aynı kareler kendini kuran editörden `t
 - [ ] Toolbar'daki Delete hiçbir şey seçili değilken soluktur ve basılmaz; silinmesine izin verilen bir thing seçilince koyulaşır.
 - [ ] `properties-panel`: tek örnek, `selected`: başlık, `featured` adıyla Name satırı, `title` argument satırı, birkaç satır, bir key satırı ve kırmızı kenarlı `structure.template` satırının altında reddin nedeni.
 - [ ] `property-row`: `written`, `empty`, `read-only`, `invalid` (kırmızı kenar ve `check-value`'nun mesajı), `refused` (kırmızı kenar ve reddin nedeni), `name` ve `key`; sonuncuları görmek için sağa kaydır.
-- [ ] `selection-mark`: `frame` (160×96 seçim), `hover` (aynı boyutta, iki kat kalın, tutamaçsız) ve `point` (8×8 kare).
+- [ ] `selection-mark`: `frame` (160×96 seçim), `hover` (iki kat kalın, tutamaçsız), `point` (8×8 kare), mor `template`, tutamaçsız mor `instance` ve kesik mor `instance-child`.
 - [ ] `layer-row`: `thing`, vurgulu `selected`, içeride `nested`, template adı soluk `instance`, soluk `undrawn`. Satırlar kendi page'lerinde içerikleri kadar geniştir.
 - [ ] `page-item`: `page`, vurgulu ve kalın `current`, kırmızı "Delete" soran `deleting`.
-- [ ] Çizilen toolbar instance’ını seç, ardından içindeki Select instance’ına gir: Layers’ta `select tool-button` vurgulanır; Properties `templates/toolbar.dsn` kaynağındaki `active`, `label` ve `structure.instance: tool-button` satırlarını gösterir.
+- [ ] Çizilen toolbar instance’ını adından seç, ardından içindeki Select instance’ına gir: Layers’ta `select tool-button` vurgulanır; Properties `templates/toolbar.dsn` kaynağındaki `active`, `label` ve `structure.instance: tool-button` satırlarını gösterir.
 - [ ] `in-use`’da çizilen Pages’in `pages/home.dsn` satırını seç, ardından içindeki `name` ve `label` katmanlarına gir. Çerçeve önce satırı, sonra adı ve metni sarar; Properties `templates/page-item.dsn` kaynağını gösterir.
 - [ ] Layers hiçbir örneğin çizmediğini soluk gösterir: `error`, workspace’teki `selection` ve `hover`, overlay’deki `name`, `properties-panel`. `page`, `layer` ve `board` soluk değildir, çünkü `in-use` onları çizer.
 - [ ] Layers’ta `workspace/selection` veya `workspace/hover` seçilince yanında `selection-mark` görünür; Properties’te `box` bir argument satırıdır.
 - [ ] Root’ların çevresinde çalışma alanı kutusu çizilmez. App’in seçim ve hover kenarlıklarıyla örnek adları görünür.
 - [ ] Pan ve zoom çalışır; zoom-out'la iki örnek birlikte görünür.
-- [ ] Bir örneğin adına tıkla: yalnız o örneğin kökü seçilir; ikinci tıklama da kökte kalır. Seçilen ve hover edilen köklerin adları mavidir; diğer adlar gri kalır. Boş tuvale tıklayıp pointer’ı orada bırak: seçim ve hover kalkar, bütün adlar gri olur.
+- [ ] Bir örneğin adına tıkla: yalnız o örneğin kökü seçilir; adı tekrar tıklamak kökte kalır. Adsız örnek ve örneksiz kökte kaynak Thing’in adı görünür. Ad yalnız kendi hover’ında veya kök seçiliyken mavi/mor olsun; gövde ve child hover’ı adı renklendirmesin. Boş tuvale tıklayıp pointer’ı orada bırak: seçim ve hover kalkar, bütün adlar gri olur.
 - [ ] Canvas'ta çizilen hiçbir şey çalışmaz: çizilen düğmelere basmak sadece seçer.
 
 ## Nasıl üretilir
@@ -239,12 +239,19 @@ Bu adımlar önceki kabulün devamı sayılmaz; tasarımcı yeniden deneyerek i�
 
 - [ ] `selection-mark` template’inde resize/rotate `hit-size` ve rotate `hit-offset` satırlarını bul; ölçüler tasarımın içinde görünür ve Properties’ten değiştirilebilir. Köşe algılaması çizilen kareden geniştir; resize’den rotate’e yatay, dikey ve çapraz geçişte imleç normal oka dönmez.
 
-- [ ] `selection-handle` template’ini aç: normal örneği beyaz, hover örneği mavi. `selection-mark/corner` bir `selection-handle` instance’ıdır. Tuvalde seçili Thing’in yalnız üstüne gelinen tutamacı mavi olur; boyutlandırma ve döndürme çalışır.
+- [ ] `selection-handle` template’ini aç: normal örneği beyaz, hover örneği mavi. `selection-mark/corner` bir `selection-handle` instance’ıdır. Tuvalde seçili Thing’in yalnız üstüne gelinen tutamacı kenarlığıyla aynı renge döner; boyutlandırma ve döndürme çalışır.
 
-- [ ] `selection-mark` çalışma alanında frame’in gövdesine ve çizgisine tıkla: çizilen Thing seçilir; tasarımın `passthrough` değeri seçimi engellemez. Seçili kenarlığın dört tutamacında merkezden kenarlara dolaş: hover dolgusu mavi kalır. İsim yazısı eski 4 px aralığındadır ve kökü seçer; etiketin altındaki boşluk tutamaç hover’ını örtmez; tutamaçtan çıkınca dolgu beyaza döner.
+- [ ] `selection-mark` çalışma alanında frame’in gövdesine ve çizgisine tıkla: yeni kök seçimi olmasın. Adından seç, sonra gövdesine tekrar tıkla: seçim çizgisi kalsın. İç Thing’lerin seçiminde tasarımın `passthrough` değeri etkisiz olsun. Seçili kökün dört tutamacında merkezden kenarlara dolaş: hover dolgusu mor kalır. İsim yazısı eski 4 px aralığındadır; etiketin altındaki boşluk tutamaç hover’ını örtmez; tutamaçtan çıkınca dolgu beyaza döner.
 
 ## Sürekli girdi — ayrı kabul
 
 - [ ] Web'de Properties açıkken hızlı dairesel/zikzak pointer hareketi, pan ve zoom dene; görüntü son hareketi takip eder, diagnostic çıkmaz.
 - [ ] Hareketten sonra dropdown, metin düzenleme, sürükleme, resize ve rotate çalışır; tutamaç imleci doğru kalır.
 - [ ] Aynı akışı macOS App'te dene; iki ortamın akıcılığını karşılaştır.
+
+## Template ve instance işaretleri — ayrı kabul
+
+- [ ] Bağımsız template kökünün adına hover yap ve tıkla: işaret mor, sıradan kökte mavi olsun. Gövde kökü yeni seçmesin ve kök hover’ı üretmesin; ad yalnız kendi hover’ında veya kök seçiliyken renklensin.
+- [ ] Instance kökünü hover et ve seç (bağımsız kökte adını kullan): köşe kutuları ve resize/rotate imleçleri görünmesin; bu jestler çalışmasın. Doğrudan altındaki bütün Thing’ler 1 px kesik mor çizilsin. İki durumda da iç çizgi aynı olsun; daha derin çocuklar topluca işaretlenmesin.
+- [ ] Instance içine girip bir Thing’i seç/hover et: kesik mor çizgi değişmesin; tekrar tıklayınca kaybolmasın. Sürükleme, resize ve rotate iç Thing’i veya kaynak belgeyi değiştirmesin. Instance kökü taşınabilsin; template çalışma alanındaki child düzenlenebilsin.
+- [ ] `selection-mark` çeşitleri ve `color`, `strokeStyle`, `handles` parametreleri sağ panelden düzenlenebilsin. Pan, zoom ve dönüş sonrasında bütün çizgiler hedeflerini izlesin.

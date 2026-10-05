@@ -1,4 +1,4 @@
-// The name the editor shows just above the top-left corner of a named example's root on the canvas, as a frame's
+// The name the editor shows just above the top-left corner of an independent drawing's root on the canvas, as a frame's
 // title (08 §9.5 item 3). The instance selects that root when the label emits press.
 thing example-name
   interaction.pointer.click: [
@@ -12,7 +12,7 @@ thing example-name
   accessibility.role: button
   accessibility.label: $label
   structure.template: true
-  structure.parameters: { $hovered: boolean = false, $label: text, $selected: boolean = false }
+  structure.parameters: { $color: color = #0D99FF, $hovered: boolean = false, $label: text, $selected: boolean = false }
   structure.example: [
     { name: normal, arguments: { label: "active" } },
   ]
@@ -20,4 +20,4 @@ thing example-name
   thing label
     content.text.value: $label
     content.text.size: 11
-    content.text.fill: $selected or $hovered or parent.interaction.pointer.hovered ? #0D99FF : #6B6B6B
+    content.text.fill: $selected or $hovered or parent.interaction.pointer.hovered ? $color : #6B6B6B

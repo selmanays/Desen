@@ -2,6 +2,10 @@
 
 Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğrusunu söyleyen kaynak. En yeni ders en üsttedir.
 
+## 2026-10-06 — Gizlenen tutamaç jesti kapatmaz
+
+Instance seçiminde `handles: false` yalnız köşe kutularını gizliyordu; etkin eksen resize/rotate bölgelerini, imleçlerini ve jestlerini koruyordu. Görünümle etkileşimi birlikte sınamak gerekir. App instance ve instance içi seçimlerde `axis: none` yazar; genel engine davranışı değişmez.
+
 ## 2026-10-05 — Tek seçim karesi sürekli girdi deneyimini kanıtlamaz
 
 Native seçim süresi, web'de sürekli girdi ve yüksek ekran yoğunluğunun çizim maliyetini göstermiyordu. Gerçek WASM’i ve input→engine→çizici→sunum yolunu profille; #13’te yazılı Worker sınırının kodda bulunduğunu da doğrula. Ortanca, üst dilim ve tek kare sıçramalarını ayrı raporla.

@@ -8,6 +8,8 @@
 // Test helpers outside `#[test]` functions may unwrap.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+#[path = "support/marks.rs"]
+mod marks;
 mod playground_scenario;
 mod support;
 
@@ -576,6 +578,13 @@ impl Direct {
         self.tick();
     }
 
+    /// Activates an independent root through the App's caption, not its body.
+    fn select_root_caption(&mut self, root: &str) {
+        let (_, b) = example_name(self, root);
+        self.click((b.x + b.width / 2.0) as f32, (b.y + b.height / 2.0) as f32);
+        self.tick();
+    }
+
     /// What the canvas draws for the canvas node `id` of the page whose
     /// root is `root`.
     fn drawn(&self, root: &str, id: &str) -> u64 {
@@ -752,23 +761,31 @@ impl Direct {
         (self.outlined(b) || handles_drawn).then_some(b)
     }
 
-    /// Whether a 1 px blue border is drawn at the top and left edges of a
+    /// Whether a 1 px blue or purple outline is drawn at the top and left edges of a
     /// viewport box. They are looked at near the top-left corner, which
     /// stays in sight when the box reaches past the canvas; a box whose
     /// corner is past the window's right or bottom edge shows none.
     fn outlined(&self, b: desen_core::layout::Rect) -> bool {
+        let env = self.engine.environment();
+        let width = (env.viewport.width * env.density).round() as u32;
+        let height = (env.viewport.height * env.density).round() as u32;
         // An edge between pixels is spread over the two it touches.
         let blue = |x: u32, y: u32| {
-            let [r, g, b, _] = pixel(&self.pixels, x, y);
+            let at = ((y * width + x) * 4) as usize;
+            let [r, g, b, _] = self.pixels[at..at + 4].try_into().unwrap();
             b > 0xC0 && r < 0xA0 && g < 0xD0
         };
-        let (x, y) = (b.x.max(0.0) as u32, b.y.max(0.0) as u32);
-        let along = ((b.x + (b.width / 2.0).min(20.0)) as u32, (b.y + (b.height / 2.0).min(20.0)) as u32);
-        if along.0 + 1 >= W || along.1 + 1 >= H {
+        let px = |value: f64| (value.max(0.0) * env.density) as u32;
+        let (x, y) = (px(b.x), px(b.y));
+        let along = (px(b.x + (b.width / 2.0).min(20.0)), px(b.y + (b.height / 2.0).min(20.0)));
+        if along.0 + 1 >= width || along.1 + 1 >= height {
             return false;
         }
-        let top = blue(along.0, y.saturating_sub(1)) || blue(along.0, y);
-        let left = blue(x.saturating_sub(1), along.1) || blue(x, along.1);
+        // A dashed outline has gaps; inspect a short stretch of both edges.
+        let top = (1..=px(b.width.min(40.0)))
+            .any(|dx| x + dx < width && (blue(x + dx, y.saturating_sub(1)) || blue(x + dx, y)));
+        let left = (1..=px(b.height.min(40.0)))
+            .any(|dy| y + dy < height && (blue(x.saturating_sub(1), y + dy) || blue(x, y + dy)));
         top && left
     }
 
@@ -884,10 +901,10 @@ fn the_drawn_editor_opens_no_project() {
     p.settle();
     p.save("playground-drawn-editor");
     // The running editor opened its package: its page, twelve templates and the entry
-    // page's 35 things are listed.
+    // page's 36 things are listed.
     assert_eq!(sidebar_rows(&p, "pages-panel/page"), 1);
     assert_eq!(sidebar_rows(&p, "templates-panel/template"), 12);
-    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 35);
+    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 36);
     assert_drawn_editor_opens_no_project(&p);
     // No tick reported a runtime error, R7213 among them (`Direct::tick`).
     assert!(p.stored.is_empty());
@@ -987,7 +1004,7 @@ fn clicks_on_the_canvas_select_by_levels_and_show_the_lines() {
 
 /// 08 §9.3 item 6: the page's root is drawn on the canvas directly, 40 px
 /// into the canvas's space, with no editor thing around it; it is a thing
-/// like any other, which a click selects. Its authored size defines the
+/// whose caption selects it. Its authored size defines the
 /// drawn screen's viewport. A click beside the root clears the selection.
 #[test]
 fn the_page_root_is_drawn_on_the_canvas_directly() {
@@ -1026,10 +1043,12 @@ fn the_page_root_is_drawn_on_the_canvas_directly() {
     assert_eq!(in_canvas(p.engine.bounds(root).unwrap()), (40.0, 40.0, 320.0, 200.0));
     let size = drawn_identity(PROBE_ROOT, &format!("{PROBE_ROOT}/size"));
     assert_eq!(p.tree().node(&size).name, "320x200");
-    // A click on the root, below its things, selects it.
+    // Its empty body cannot select the independent root.
     let (x, y) = p.on_canvas(40.0 + 160.0, 40.0 + 190.0);
     p.click(x, y);
     p.tick();
+    assert_eq!(p.mark(), None);
+    p.select_root_caption(PROBE_ROOT);
     assert_selection_box(p.mark(), p.engine.bounds(root));
     assert_eq!(p.highlighted(PROBE_ROOT).as_deref(), Some("true"));
     assert_eq!(p.field_value("geometry.size.width").as_deref(), Some("320"));
@@ -1138,7 +1157,7 @@ fn selection_handle_hover_covers_the_whole_square_on_a_template_page() {
                 let at = ((y * width + x) * 4) as usize;
                 assert_eq!(
                     &p.pixels[at..at + 4],
-                    &[0x0D, 0x99, 0xFF, 0xFF],
+                    &[0x97, 0x47, 0xFF, 0xFF],
                     "{corner}, ({dx}, {dy}), density {density}"
                 );
             }
@@ -1194,7 +1213,17 @@ fn a_page_draws_each_example_side_by_side() {
         format!("{SELECTION_MARK}[point]"),
     );
     let board = |root: &str| format!("{ROOT}/stage/workspace/board{}", key(root));
-    assert_eq!(boards(&p), [board(&frame), board(&hover), board(&point)]);
+    assert_eq!(
+        boards(&p),
+        [
+            board(&frame),
+            board(&hover),
+            board(&point),
+            board(&format!("{SELECTION_MARK}[template]")),
+            board(&format!("{SELECTION_MARK}[instance]")),
+            board(&format!("{SELECTION_MARK}[instance-child]")),
+        ]
+    );
     let canvas = p.engine.bounds(p.engine.find(&format!("{ROOT}/stage/workspace")).unwrap()).unwrap();
     let in_canvas = |b: desen_core::layout::Rect| (b.x - canvas.x, b.y - canvas.y, b.width, b.height);
     let f = p.engine.bounds(p.drawn(&frame, &frame)).unwrap();
@@ -1248,11 +1277,9 @@ fn a_click_selects_the_node_in_the_example_clicked() {
     assert!(!p.outlined(p.engine.bounds(label_off).unwrap()), "and not around the label of `off`");
     assert_eq!(p.highlighted(&format!("{CHIP_ROOT}/label")).as_deref(), Some("true"));
     assert_eq!(p.field_value("content.text.value").as_deref(), Some("\"chip\""));
-    // The root of `off`, beside its label.
+    // The caption of `off` selects its root.
     let root_off = p.drawn(&off, &off);
-    let b = p.engine.bounds(root_off).unwrap();
-    p.click((b.x + 3.0) as f32, (b.y + 3.0) as f32);
-    p.tick();
+    p.select_root_caption(&off);
     assert_selection_box(p.mark(), p.engine.bounds(root_off));
     assert_eq!(p.highlighted(CHIP_ROOT).as_deref(), Some("true"));
     // Beside both roots: nothing.
@@ -1336,13 +1363,13 @@ fn example_name(p: &Direct, root: &str) -> (String, desen_core::layout::Rect) {
 }
 
 /// The label's text pixels; its box contains no bottom padding.
-fn example_name_is_blue(p: &Direct, root: &str) -> bool {
+fn example_name_is_highlighted(p: &Direct, root: &str) -> bool {
     let (_, b) = example_name(p, root);
     (b.y as u32..(b.y + b.height) as u32)
         .flat_map(|y| (b.x as u32..(b.x + b.width) as u32).map(move |x| (x, y)))
         .any(|(x, y)| {
             let [r, g, b, _] = pixel(&p.pixels, x, y);
-            r < g && g < b && b > 0xC0
+            b > 0xC0 && b > r.saturating_add(12) && b > g.saturating_add(12)
         })
 }
 
@@ -1359,7 +1386,7 @@ const HOVER_SCENE: (&str, &str) = (
      structure.example: [{ name: normal }]\n",
 );
 
-/// Names and drawings share the hover outline. Both marks paint outside,
+/// A root caption triggers its hover outline. Both marks paint outside,
 /// and a passive hover instance leaves selection gestures and cursors intact.
 #[test]
 fn canvas_hover_and_selection_share_an_outside_outline_without_a_hand_cursor() {
@@ -1382,17 +1409,17 @@ fn canvas_hover_and_selection_share_an_outside_outline_without_a_hand_cursor() {
         "name cursor: {:?}",
         out.requests
     );
-    assert!(example_name_is_blue(&p, root));
+    assert!(example_name_is_highlighted(&p, root));
     assert!(p.mark().is_none(), "hover does not select");
     let b = p.engine.bounds(drawn).unwrap();
     assert_selection_box(p.engine.bounds(p.engine.find(&outline).unwrap()), Some(b));
-    let blue = [0x0D, 0x99, 0xFF, 255];
+    let purple = [0x97, 0x47, 0xFF, 255];
     let band = |p: &Direct, b: desen_core::layout::Rect, width: u32| {
         let (x, y) = ((b.x + b.width / 2.0) as u32, b.y as u32);
         for offset in 1..=width {
-            assert_eq!(pixel(&p.pixels, x, y - offset), blue, "outside band {offset}");
+            assert_eq!(pixel(&p.pixels, x, y - offset), purple, "outside band {offset}");
         }
-        assert_ne!(pixel(&p.pixels, x, y - width - 1), blue, "the band ends");
+        assert_ne!(pixel(&p.pixels, x, y - width - 1), purple, "the band ends");
         assert_eq!(pixel(&p.pixels, x, y), [255; 4], "the Thing's interior is untouched");
     };
     band(&p, b, 2);
@@ -1403,13 +1430,18 @@ fn canvas_hover_and_selection_share_an_outside_outline_without_a_hand_cursor() {
     p.pointer(PointerPhase::Move, 700.0, 600.0);
     p.tick();
     assert!(p.engine.find(&outline).is_none());
-    assert!(example_name_is_blue(&p, root), "selection keeps the name blue");
+    assert!(example_name_is_highlighted(&p, root), "selection keeps the name highlighted");
     band(&p, p.engine.bounds(drawn).unwrap(), 1);
     let (x, y) = p.center(drawn);
     p.pointer(PointerPhase::Move, x, y);
     p.tick();
-    assert!(p.engine.find(&outline).is_some());
+    assert!(p.engine.find(&outline).is_none(), "the root body does not hover its caption");
     assert_selection_box(p.mark(), p.engine.bounds(drawn));
+    band(&p, p.engine.bounds(drawn).unwrap(), 1);
+    let (_, name) = example_name(&p, root);
+    p.pointer(PointerPhase::Move, (name.x + name.width / 2.0) as f32, (name.y + name.height / 2.0) as f32);
+    p.tick();
+    assert!(p.engine.find(&outline).is_some());
     band(&p, p.engine.bounds(drawn).unwrap(), 2);
     assert!(
         p.engine.find(&format!("{ROOT}/stage/workspace/hover/.corner[top-left]")).is_none(),
@@ -1427,8 +1459,16 @@ fn a_canvas_hover_outline_follows_rotation_scale_skew_and_camera_zoom() {
     p.press(p.page_row("hover-scene"));
     let root = "templates/hover-scene.dsn#hover-scene[normal]";
     let drawn = p.drawn(root, root);
-    let check = |p: &Direct| {
-        let outline = p.engine.find(&format!("{ROOT}/stage/workspace/hover/.outline")).unwrap();
+    // Rotation raises this root's enclosing bounds; pan its caption into view.
+    p.wheel(700.0, 450.0, -60.0);
+    let check = |p: &Direct, phase: &str| {
+        let outline = p.engine.find(&format!("{ROOT}/stage/workspace/hover/.outline")).unwrap_or_else(|| {
+            panic!(
+                "missing hover {phase}, caption {:?}, drawing {:?}",
+                example_name(p, root),
+                p.engine.bounds(drawn)
+            )
+        });
         for point in [desen_core::layout::Point::new(0.0, 0.0), desen_core::layout::Point::new(160.0, 96.0)] {
             let convert = |t| {
                 p.engine
@@ -1446,10 +1486,13 @@ fn a_canvas_hover_outline_follows_rotation_scale_skew_and_camera_zoom() {
             assert!((a.x - b.x).abs() < 1e-8 && (a.y - b.y).abs() < 1e-8, "{a:?} follows {b:?}");
         }
     };
-    let (x, y) = p.center(drawn);
+    let (_, name) = example_name(&p, root);
+    let (x, y) = ((name.x + name.width / 2.0) as f32, (name.y + name.height / 2.0) as f32);
     p.pointer(PointerPhase::Move, x, y);
     p.tick();
-    check(&p);
+    check(&p, "before zoom");
+    let before_zoom = p.engine.bounds(drawn).unwrap();
+    p.t += desen_core::interaction::constants::WHEEL_SEQUENCE_GAP_MS;
     p.input(InputKind::Wheel(desen_frame::WheelInput {
         position: Point { x, y },
         delta: Point { x: 0.0, y: -50.0 },
@@ -1460,7 +1503,11 @@ fn a_canvas_hover_outline_follows_rotation_scale_skew_and_camera_zoom() {
         momentum: false,
     }));
     p.tick();
-    check(&p);
+    assert!(p.engine.bounds(drawn).unwrap().width > before_zoom.width);
+    let (_, name) = example_name(&p, root);
+    p.pointer(PointerPhase::Move, (name.x + name.width / 2.0) as f32, (name.y + name.height / 2.0) as f32);
+    p.tick();
+    check(&p, "after zoom");
     p.pointer(PointerPhase::Move, 120.0, 400.0);
     p.tick();
     assert!(
@@ -1484,8 +1531,7 @@ const PLAIN: (&str, &str) = (
 /// the overlay, not a thing of the page: Layers lists the page's things
 /// alone and nothing is selected. It follows its root when the canvas pans
 /// and zooms, in the same frame, at its own size, and a rename of the
-/// page's root. An example without a name, the record form
-/// or a root with no examples, shows none.
+/// page's root. An example without a name uses the authored root name.
 #[test]
 fn each_named_example_shows_its_name_above_its_root() {
     let mut p = Direct::start_with(archive_with(&[CHIP, PLAIN]));
@@ -1554,20 +1600,20 @@ fn each_named_example_shows_its_name_above_its_root() {
     p.save("playground-chip-names-zoomed");
     follows(&p, [&off, &on], "after the zoom");
     // The template definition renamed: its examples' names title the renamed roots.
-    let b = p.engine.bounds(p.drawn(&on, &on)).unwrap();
-    p.click((b.x + 3.0) as f32, (b.y + 3.0) as f32);
-    p.tick();
+    p.select_root_caption(&on);
     p.rename("badge");
     let (off, on) =
         ("templates/badge.dsn#badge[off]".to_string(), "templates/badge.dsn#badge[on]".to_string());
     let names: Vec<String> = example_names(&p).into_iter().map(|(n, _)| n).collect();
     assert_eq!(names, [name(&off), name(&on)]);
     follows(&p, [&off, &on], "after the rename");
-    // A record-form example has no name: no name shows.
+    // A record-form example uses its authored root name as its caption.
     let row = p.page_row("plain");
     p.press(row);
     assert_eq!(boards(&p).len(), 1);
-    assert_eq!(example_names(&p), []);
+    let names = example_names(&p);
+    assert_eq!(names.len(), 1);
+    assert_eq!(p.tree().node(&names[0].0).name, "plain");
     // The launch page's root has two named examples, `empty` and
     // `in-use`: both are titled.
     let row = p.page_row("playground");
@@ -1633,7 +1679,10 @@ fn an_example_name_selects_its_root() {
                 assert_eq!(p.highlighted(source).as_deref(), Some("true"));
                 assert_eq!(p.tree().node(NAME_FIELD).value.as_deref(), Some(page));
                 for name in names {
-                    assert_eq!(example_name_is_blue(&p, &format!("{source}[{name}]")), name == example);
+                    assert_eq!(
+                        example_name_is_highlighted(&p, &format!("{source}[{name}]")),
+                        name == example
+                    );
                 }
             }
         }
@@ -2381,7 +2430,7 @@ fn edits_live_in_the_running_editor_and_a_relaunch_shows_the_package_as_it_was()
     p.add_at(260.0, 20.0);
     let born = "pages/playground.dsn#thing-1".to_string();
     assert_eq!(p.highlighted(&born).as_deref(), Some("true"));
-    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 36);
+    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 37);
     assert!(p.engine.find(&drawn_identity(&born, &born)).is_some(), "the canvas draws the edited page");
     p.row_field("geometry.position.x");
     assert_eq!(p.field_value("geometry.position.x").as_deref(), Some(""), "its row places it, not the click");
@@ -2401,7 +2450,7 @@ fn edits_live_in_the_running_editor_and_a_relaunch_shows_the_package_as_it_was()
     let mut again = p.relaunch(archive_with(&[SKETCH]));
     again.settle();
     again.save("playground-relaunched");
-    assert_eq!(sidebar_rows(&again, "layers-panel/layer"), 35, "the editor's own page as it was");
+    assert_eq!(sidebar_rows(&again, "layers-panel/layer"), 36, "the editor's own page as it was");
     let row = again.page_row("sketch");
     again.press(row);
     assert_eq!(layer_names(&again), ["sketch", "frame"]);
@@ -3070,7 +3119,7 @@ fn a_malformed_package_name_starts_nothing_and_says_why() {
     assert_eq!(p.project_error().as_deref(), Some("The `package` line names the package as `owner/name`."));
     assert_eq!(page_rows(&p).len(), 13, "the editor's own pages");
     assert_eq!(open_page(&p), "pages/playground.dsn");
-    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 35);
+    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 36);
     assert_eq!(p.highlighted(&title).as_deref(), Some("true"), "the selection stays");
     assert_eq!(p.row_value("content.text.value").as_deref(), Some("\"Pages\""));
     // Text that parses as another identity, here with a comment after it,
@@ -4222,12 +4271,13 @@ const MOVE_SCENE: (&str, &str) = (
 );
 const MOVE_ROOT: &str = "pages/move-scene.dsn#scene";
 
-/// Press selects immediately, and the first gesture moves a page root in
-/// canvas space while preserving its runtime geometry and selection.
+/// Caption activation selects a page root. A later body gesture moves it
+/// in canvas space while preserving its runtime geometry and selection.
 #[test]
-fn canvas_press_selects_and_drag_moves_an_unselected_root() {
+fn canvas_drag_moves_a_caption_selected_root() {
     let mut p = Direct::start_with(archive_with(&[MOVE_SCENE]));
     p.press(p.page_row("move-scene"));
+    p.select_root_caption(MOVE_ROOT);
     let root = p.drawn(MOVE_ROOT, MOVE_ROOT);
     let before = p.engine.bounds(root).unwrap();
     let (x, y) = ((before.x + 460.0) as f32, (before.y + 280.0) as f32);
@@ -4270,6 +4320,7 @@ fn canvas_press_selects_and_drag_moves_an_unselected_root() {
         momentum: false,
     }));
     p.tick();
+    p.select_root_caption(MOVE_ROOT);
     let before = p.engine.bounds(root).unwrap();
     let zoom = before.width / 500.0;
     let (x, y) = ((before.x + before.width * 0.9) as f32, (before.y + before.height * 0.8) as f32);
@@ -4485,15 +4536,18 @@ fn cancelling_canvas_drag_restores_expressions_and_cancelling_press_keeps_edits_
 /// runtime geometry lines.
 #[test]
 fn canvas_drag_moves_template_presentation_without_editing_the_template_root() {
-    let mut p = Direct::start_with(archive_with(&[CHIP]));
+    // Leave body space beyond the selected root's resize zones and its label.
+    let chip = CHIP.1.replace("layout.distribution.padding: 8", "layout.distribution.padding: 24");
+    let mut p = Direct::start_with(archive_with(&[(CHIP.0, &chip)]));
     p.press(p.page_row("chip"));
     let off = format!("{CHIP_ROOT}[off]");
     let on = format!("{CHIP_ROOT}[on]");
     let first = p.drawn(&off, &off);
     let second = p.drawn(&on, &on);
+    p.select_root_caption(&off);
     let before = p.engine.bounds(first).unwrap();
     let other_before = p.engine.bounds(second).unwrap();
-    let (x, y) = ((before.x + 3.0) as f32, (before.y + 3.0) as f32);
+    let (x, y) = ((before.x + 18.0) as f32, (before.y + 18.0) as f32);
     p.pointer(PointerPhase::Down, x, y);
     p.tick();
     assert_selection_box(p.mark(), Some(before));
@@ -4523,7 +4577,7 @@ fn canvas_drag_moves_template_presentation_without_editing_the_template_root() {
     let label_id = format!("{off}/label");
     let label = p.drawn(&off, &label_id);
     let label_before = p.engine.bounds(label).unwrap();
-    let (x, y) = p.center(label);
+    let (x, y) = ((label_before.x + 2.0).ceil() as f32, (label_before.y + 2.0).ceil() as f32);
     p.pointer(PointerPhase::Down, x, y);
     p.tick();
     assert_selection_box(p.mark(), Some(label_before));
@@ -5162,6 +5216,8 @@ fn app_handle_regions_are_editable_and_have_a_continuous_resize_to_rotate_transi
         p.select(RESIZE_ROOT);
         let root = p.drawn(RESIZE_ROOT, RESIZE_ROOT);
         let bounds = p.engine.bounds(root).unwrap();
+        let (_, caption) = example_name(&p, RESIZE_ROOT);
+        let mut caption_probed = false;
         let mut cursor = None;
         for (cx, cy, sx, sy) in [
             (bounds.x, bounds.y, -1.0, -1.0),
@@ -5172,15 +5228,21 @@ fn app_handle_regions_are_editable_and_have_a_continuous_resize_to_rotate_transi
             for (dx, dy) in [(1.0, 1.0), (1.0, 0.05), (0.05, 1.0), (1.0, -0.25), (-0.25, 1.0)] {
                 for i in 8..40 {
                     let distance = f64::from(i) / 2.0;
-                    p.pointer(
-                        PointerPhase::Move,
-                        (cx + sx * dx * distance) as f32,
-                        (cy + sy * dy * distance) as f32,
-                    );
+                    let (x, y) = (cx + sx * dx * distance, cy + sy * dy * distance);
+                    p.pointer(PointerPhase::Move, x as f32, y as f32);
                     for request in p.tick().requests {
                         if let desen_frame::Request::Cursor { kind, .. } = request {
                             cursor = Some(kind);
                         }
+                    }
+                    if x >= caption.x && x < caption.right() && y >= caption.y && y < caption.bottom() {
+                        caption_probed = true;
+                        assert_eq!(
+                            cursor,
+                            Some(desen_frame::Cursor::Default),
+                            "the authored caption owns its input above the gesture region"
+                        );
+                        continue;
                     }
                     assert!(
                         matches!(
@@ -5199,6 +5261,10 @@ fn app_handle_regions_are_editable_and_have_a_continuous_resize_to_rotate_transi
                 assert_eq!(cursor, Some(desen_frame::Cursor::Rotate));
             }
         }
+        assert!(caption_probed, "the sweep checks caption and handle ownership together");
+        p.select_root_caption(RESIZE_ROOT);
+        assert_selection_box(p.mark(), p.engine.bounds(root));
+        assert_eq!(p.highlighted(RESIZE_ROOT).as_deref(), Some("true"));
     }
 }
 
@@ -5342,7 +5408,7 @@ fn variant_layers_group_all_named_app_examples_under_their_template() {
         ("tool-button", vec!["inactive", "active", "disabled"]),
         ("page-item", vec!["page", "current", "deleting"]),
         ("selection-handle", vec!["normal", "hover"]),
-        ("selection-mark", vec!["frame", "hover", "point"]),
+        ("selection-mark", vec!["frame", "hover", "point", "template", "instance", "instance-child"]),
         ("property-group", vec!["closed", "open"]),
         ("properties-panel", vec!["selected"]),
         ("example-editor", vec!["parameters", "hover"]),
@@ -5404,7 +5470,7 @@ fn variant_branch_collapse_hides_only_its_layer_projection() {
 fn all_parent_layers_can_fold_and_leaf_layers_have_no_toggle() {
     let tree = (
         "pages/layer-tree.dsn",
-        "page layer-tree\n\nthing scene\n  geometry.size: 300\n  appearance.fill.color: #FFFFFF\n\n  thing group\n    geometry.size: 100\n\n    thing leaf\n      geometry.size: 20\n      appearance.fill.color: #FF0000\n\n  thing sibling\n    geometry.size: 20\n",
+        "page layer-tree\n  placements: { scene: { x: 40, y: 40 } }\n\nthing scene\n  geometry.size: 300\n  appearance.fill.color: #FFFFFF\n\n  thing group\n    geometry.size: 100\n\n    thing leaf\n      geometry.size: 20\n      appearance.fill.color: #FF0000\n\n  thing sibling\n    geometry.size: 20\n",
     );
     let mut p = Direct::start_with(archive_with(&[tree]));
     p.press(p.page_row("layer-tree"));
@@ -5433,9 +5499,25 @@ fn all_parent_layers_can_fold_and_leaf_layers_have_no_toggle() {
     assert!(p.engine.bounds(drawn).is_some(), "folding does not unmount the drawing");
     assert_eq!(p.engine.state(ROOT, "document"), Some(before));
     // Select another node before returning to the hidden child.
-    p.press(p.drawn(root, root));
+    p.select_root_caption(root);
+    assert_eq!(
+        p.engine.state(ROOT, "selection").unwrap(),
+        desen_core::value::Value::record(
+            vec![
+                ("id".into(), desen_core::value::Value::Text(root.into())),
+                ("canvas".into(), desen_core::value::Value::Boolean(true)),
+            ]
+            .into_iter()
+            .collect()
+        ),
+        "the caption selects the root before returning to the hidden child"
+    );
     p.press(drawn);
-    assert!(p.engine.find(&row(&child)).is_some());
+    assert!(
+        p.engine.find(&row(&child)).is_some(),
+        "selected after the body click: {:?}",
+        p.engine.state(ROOT, "selection")
+    );
     p.press(p.page_row("selection-handle"));
     assert!(p.engine.find(&toggle("templates/selection-handle.dsn#selection-handle")).is_some());
     for index in 0..2 {

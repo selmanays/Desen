@@ -444,6 +444,7 @@ fn layers_show_the_open_page_tree_root_first() {
         "workspace",
         "board",
         "hover",
+        "instance-child-mark",
         "selection",
         "overlay",
         "name",
