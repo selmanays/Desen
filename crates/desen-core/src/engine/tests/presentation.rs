@@ -1,0 +1,146 @@
+//! Retained layout inputs under repeated camera movement, against a scene
+//! that reads every input afresh.
+
+use super::*;
+use crate::engine::pipeline::{Scrolled, View};
+use crate::layout::{Direction, Point as LayoutPoint, Size as LayoutSize};
+
+struct Marked {
+    scene: Shared,
+    cache: bool,
+    clock: u64,
+    changed: BTreeMap<ThingId, u64>,
+}
+
+impl Marked {
+    fn new(cache: bool) -> Self {
+        let mut fake = Fake::default();
+        fake.add(
+            1,
+            None,
+            &[
+                ("geometry.size.width", n(240.0)),
+                ("geometry.size.height", n(160.0)),
+                ("scroll.scrollable", Value::Boolean(true)),
+                ("scroll.axis", sym("both")),
+                ("scroll.pan.bounds", sym("unbounded")),
+                ("scroll.zoom.min", n(0.25)),
+                ("scroll.zoom.max", n(8.0)),
+            ],
+        );
+        fake.add(
+            2,
+            Some(1),
+            &[
+                ("geometry.size.width", n(600.0)),
+                ("geometry.size.height", n(400.0)),
+                ("layout.flow", sym("grid")),
+                ("layout.flow.grid.columns", n(3.0)),
+                ("layout.flow.grid.rows", Value::list(vec![sym("fit"), sym("fit")])),
+            ],
+        );
+        fake.add(
+            3,
+            Some(2),
+            &[
+                ("geometry.size.width", n(100.0)),
+                ("geometry.size.height", n(40.0)),
+                ("content.text.value", text("Retained text")),
+            ],
+        );
+        Marked { scene: Shared(Rc::new(RefCell::new(fake))), cache, clock: 0, changed: BTreeMap::new() }
+    }
+
+    fn set(&mut self, thing: ThingId, path: &'static str, value: Value) {
+        self.scene.0.borrow_mut().set(thing, path, value);
+        self.clock += 1;
+        self.changed.insert(thing, self.clock);
+    }
+}
+
+impl Scene for Marked {
+    fn things(&mut self, out: &mut Vec<SceneThing>) {
+        self.scene.things(out);
+    }
+
+    fn leaf(&mut self, geometry: &Geometry<'_>, thing: ThingId, leaf: Leaf) -> Value {
+        self.scene.leaf(geometry, thing, leaf)
+    }
+
+    fn set_readout(&mut self, geometry: &Geometry<'_>, thing: ThingId, path: &str, value: Value) -> bool {
+        self.scene.set_readout(geometry, thing, path, value)
+    }
+
+    fn layout_changed(&mut self, geometry: &Geometry<'_>) -> bool {
+        self.scene.layout_changed(geometry)
+    }
+
+    fn mark(&self) -> Option<u64> {
+        self.cache.then_some(self.clock)
+    }
+
+    fn unchanged_since(&self, thing: ThingId, mark: u64) -> bool {
+        self.cache && self.changed.get(&thing).is_none_or(|&at| at <= mark)
+    }
+}
+
+fn phase(pipeline: &mut Pipeline, scene: &mut Marked, view: &View) {
+    let report = pipeline.layout_phase(scene, view, None, &mut |scene, pipeline| {
+        for (thing, leaf, value) in pipeline.sync_writes() {
+            scene.set(*thing, leaf.path(), value.clone());
+        }
+    });
+    assert!(!report.overflowed);
+}
+
+fn equal(cached: &mut Pipeline, fresh: &mut Pipeline, scenes: &mut [Marked; 2], view: &View, t: f64) {
+    let things: Vec<_> = cached.things().collect();
+    assert_eq!(things, fresh.things().collect::<Vec<_>>());
+    for thing in things {
+        let c = cached.node_of(thing).unwrap();
+        let f = fresh.node_of(thing).unwrap();
+        assert_eq!(cached.tree().style(c), fresh.tree().style(f));
+        assert_eq!(cached.layout().node(c), fresh.layout().node(f));
+        for space in [Space::Local, Space::World, Space::Viewport] {
+            assert_eq!(cached.geometry().bounds(thing, space), fresh.geometry().bounds(thing, space));
+        }
+        assert_eq!(cached.entry_of(thing).unwrap().facts, fresh.entry_of(thing).unwrap().facts);
+    }
+    assert_eq!(cached.draw(&mut scenes[0], view, t, None), fresh.draw(&mut scenes[1], view, t, None));
+    assert_eq!(scenes[0].scene.0.borrow().readouts, scenes[1].scene.0.borrow().readouts);
+}
+
+#[test]
+fn unchanged_layout_inputs_are_borrowed_through_pan_zoom_and_inherited_changes() {
+    let mut scenes = [Marked::new(true), Marked::new(false)];
+    let mut cached = Pipeline::new();
+    let mut fresh = Pipeline::new();
+    let view = View { viewport: LayoutSize::new(240.0, 160.0), density: 2.0, direction: Direction::Ltr };
+    phase(&mut cached, &mut scenes[0], &view);
+    phase(&mut fresh, &mut scenes[1], &view);
+    equal(&mut cached, &mut fresh, &mut scenes, &view, 0.0);
+    pipeline::take_read_copies();
+    for step in 1..=6 {
+        let zoom = 1.0 + f64::from(step) * 0.1;
+        let offset = LayoutPoint::new(f64::from(step) * 7.5, f64::from(step % 2) * 13.25);
+        for pipeline in [&mut cached, &mut fresh] {
+            pipeline.scrolled(Scrolled { thing: 1, offset, zoom: Some(zoom), offset_one_way: false }, 1.0);
+        }
+        phase(&mut cached, &mut scenes[0], &view);
+        phase(&mut fresh, &mut scenes[1], &view);
+        equal(&mut cached, &mut fresh, &mut scenes, &view, f64::from(step));
+        assert_eq!(pipeline::take_read_copies(), 0, "unchanged inputs were copied at step {step}");
+    }
+    for scene in &mut scenes {
+        scene.set(2, "layout.flow.grid.columns", n(2.0));
+        scene.set(3, "content.text.value", text("Changed text"));
+        scene.set(1, "layout.direction", sym("rtl"));
+        scene.set(1, "existence.enabled", Value::Boolean(false));
+    }
+    phase(&mut cached, &mut scenes[0], &view);
+    phase(&mut fresh, &mut scenes[1], &view);
+    equal(&mut cached, &mut fresh, &mut scenes, &view, 8.0);
+    assert_eq!(cached.entry_of(3).unwrap().direction, Direction::Rtl);
+    assert!(!cached.entry_of(3).unwrap().facts.active);
+    assert_eq!(pipeline::take_read_copies(), 0);
+}

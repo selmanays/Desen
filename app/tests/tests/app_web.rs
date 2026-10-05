@@ -3864,6 +3864,7 @@ fn playground_times() {
     p.key_with("Enter", Modifiers::default());
     time(&mut p, "commit it");
     time(&mut p, "next frame");
+    measure_sustained_input_frames();
 }
 
 /// Frame times of selection switches between two things through their
@@ -3945,6 +3946,72 @@ fn playground_commit_times() {
         times[times.len() - 1],
     );
     assert!(median <= 50.0, "a commit takes {median:.2} ms, over 50 ms");
+}
+
+/// Diagnostic breakdown; the timing gates above have their own assertions.
+#[allow(clippy::print_stdout)]
+fn measure_sustained_input_frames() {
+    use std::time::Instant;
+    for density in [1.0, 2.0] {
+        let mut env = environment();
+        env.density = density;
+        let mut p = Direct::launch_in(archive(), Vec::new(), env);
+        p.select(SOURCE);
+        p.settle();
+        for mode in ["move", "pan", "zoom"] {
+            let mut times = Vec::new();
+            for step in 0..96 {
+                let angle = step as f32 * 0.4;
+                let point = Point { x: 720.0 + angle.cos() * 120.0, y: 350.0 + angle.sin() * 120.0 };
+                if mode == "move" {
+                    p.pointer(PointerPhase::Move, point.x, point.y);
+                } else {
+                    p.input(InputKind::Wheel(desen_frame::WheelInput {
+                        position: point,
+                        delta: if mode == "pan" {
+                            Point { x: angle.cos() * 12.0, y: angle.sin() * 12.0 }
+                        } else {
+                            Point { x: 0.0, y: if step % 24 < 12 { 3.0 } else { -3.0 } }
+                        },
+                        unit: desen_frame::WheelUnit::Px,
+                        modifiers: Modifiers { ctrl: mode == "zoom", ..Modifiers::default() },
+                        source: desen_frame::WheelSource::Mouse,
+                        phase: None,
+                        momentum: false,
+                    }));
+                }
+                p.t += 16.0;
+                let start = Instant::now();
+                let desen_core::engine::Reply::Tick(out) =
+                    p.engine.send(Message { t: p.t, body: MessageBody::Tick })
+                else {
+                    panic!("a tick answers with a tick")
+                };
+                let core = start.elapsed().as_secs_f64() * 1000.0;
+                assert!(out.diagnostics.is_empty(), "{:?}", out.diagnostics);
+                if let Some(frame) = &out.frame {
+                    p.pixels.resize((frame.size.width * frame.size.height * 4) as usize, 0);
+                    p.renderer.render(frame, &mut p.pixels).unwrap();
+                }
+                let raster = start.elapsed().as_secs_f64() * 1000.0 - core;
+                if let (Some(tree), Some(diff)) = (&mut p.tree, &out.semantics) {
+                    tree.apply(diff);
+                }
+                times.push((start.elapsed().as_secs_f64() * 1000.0, core, raster));
+            }
+            times.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let mid = times[times.len() / 2];
+            let p95 = times[times.len() * 95 / 100];
+            println!(
+                "{mode} @{density}: median {:.2} ms (core {:.2}, raster {:.2}), p95 {:.2}, max {:.2}",
+                mid.0,
+                mid.1,
+                mid.2,
+                p95.0,
+                times.last().unwrap().0
+            );
+        }
+    }
 }
 
 /// Scrolling the template root's Properties panel must not create layout feedback.

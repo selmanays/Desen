@@ -1,8 +1,9 @@
 // The web shell's page side (spec 09 §4–§6): it turns browser events into
 // shell → core messages, ticks the engine on vsync and applies its outputs.
-// The engine itself runs in the WebAssembly module (crates/desen-shell-web).
+// The core and renderer run in a worker’s WebAssembly module.
 
-import { decodeOutput, encodeMessage } from './wire.js';
+import { WorkerEngine } from './worker-engine.js';
+export { Engine } from './engine.js';
 import { HttpTransport } from './http.js';
 import { altGraphOf, keyName, keyText, modifiersOf, physicalName } from './keys.js';
 
@@ -108,53 +109,6 @@ function permissionState(state) {
   return state === 'granted' ? 'granted' : state === 'denied' ? 'denied' : 'prompt';
 }
 
-/** The page's module: one engine instance and its C ABI. Exported for web/tests/fallback.test.mjs. */
-export class Engine {
-  constructor(instance) {
-    this.x = instance.exports;
-    this.handle = this.x.desen_create();
-  }
-
-  bytesAt(ptr, len) {
-    return new Uint8Array(this.x.memory.buffer, ptr >>> 0, len >>> 0);
-  }
-
-  write(bytes) {
-    const ptr = this.x.desen_alloc(bytes.length);
-    this.bytesAt(ptr, bytes.length).set(bytes);
-    return ptr;
-  }
-
-  output(len) {
-    return decodeOutput(this.bytesAt(this.x.desen_output_ptr(this.handle), len));
-  }
-
-  send(message) {
-    const bytes = encodeMessage(message);
-    return this.output(this.x.desen_send(this.handle, this.write(bytes), bytes.length));
-  }
-
-  /**
-   * `load` (spec 09 §4.2). Without bindings it goes through `desen_load`;
-   * with the app's `bindings.json` bytes it is the wire's load message.
-   */
-  load(t, archive, bindings = null) {
-    if (bindings !== null) return this.send({ t, type: 'load', archive, hash: null, bindings });
-    return this.output(this.x.desen_load(this.handle, t, this.write(archive), archive.length));
-  }
-
-  tick(t) {
-    return this.output(this.x.desen_tick(this.handle, t));
-  }
-
-  pixels(width, height) {
-    const len = this.x.desen_pixels_len(this.handle) >>> 0;
-    if (len !== width * height * 4) return null;
-    const ptr = this.x.desen_pixels_ptr(this.handle) >>> 0;
-    return new Uint8ClampedArray(this.x.memory.buffer, ptr, len);
-  }
-}
-
 /** The development diagnostics panel; hidden until something arrives. */
 class Panel {
   constructor(root) {
@@ -225,6 +179,7 @@ export class WebShell {
     this.nextInputId = 1;
     this.dirty = false;
     this.tickPending = false;
+    this.tickInFlight = false;
     this.dueTimer = 0;
     this.schedule = { due: null, vsync: false };
     this.zoomCandidates = new Map();
@@ -279,22 +234,29 @@ export class WebShell {
 
   deliver(message) {
     if (!this.launched) return;
-    const out = this.call(() => this.engine.send({ ...message, t: this.time() }));
-    if (!out) return;
-    this.handleOutput(out);
-    this.dirty = true;
-    this.requestTick();
+    this.call(() => this.engine.send({ ...message, t: this.time() }), (out) => {
+      if (!out) return;
+      this.handleOutput(out);
+      this.dirty = true;
+      this.requestTick();
+    });
   }
 
   // A trap in the module leaves the instance unusable: report it and stop.
-  call(body) {
-    try {
-      return body();
-    } catch (error) {
+  call(body, apply) {
+    const stopped = (error) => {
+      if (!this.launched) return;
       this.launched = false;
       clearTimeout(this.dueTimer);
+      this.engine.close?.();
       this.panel.note(`the engine stopped: ${error}`);
-      return null;
+    };
+    try {
+      const out = body();
+      if (out?.then) out.then((reply) => this.launched && apply(reply)).catch(stopped);
+      else apply(out);
+    } catch (error) {
+      stopped(error);
     }
   }
 
@@ -307,7 +269,7 @@ export class WebShell {
   // Ticks (spec 09 §4.8, §5.11).
 
   requestTick() {
-    if (this.tickPending) return;
+    if (this.tickPending || this.tickInFlight || !this.launched) return;
     this.tickPending = true;
     if (document.visibilityState === 'hidden') {
       setTimeout(() => this.runTick(), 0);
@@ -318,6 +280,7 @@ export class WebShell {
 
   runTick() {
     this.tickPending = false;
+    if (!this.launched || this.tickInFlight) return;
     const t = now();
     const due = this.schedule.due;
     if (!this.dirty && !this.schedule.vsync && !(due !== null && t >= due)) {
@@ -326,8 +289,11 @@ export class WebShell {
     }
     this.dirty = false;
     this.lastT = Math.max(this.lastT, t);
-    const out = this.launched ? this.call(() => this.engine.tick(this.lastT)) : null;
-    if (out) this.handleOutput(out);
+    this.tickInFlight = true;
+    this.call(() => this.engine.tick(this.lastT), (out) => {
+      this.tickInFlight = false;
+      if (out) this.handleOutput(out);
+    });
   }
 
   planTick() {
@@ -367,6 +333,12 @@ export class WebShell {
     if (this.canvas.width !== width || this.canvas.height !== height) {
       this.canvas.width = width;
       this.canvas.height = height;
+    }
+    if (frame.tiles) {
+      for (const r of frame.tiles) {
+        if (r.width && r.height) this.context.putImageData(new ImageData(r.pixels, r.width, r.height), r.x, r.y);
+      }
+      return;
     }
     const pixels = this.engine.pixels(width, height);
     if (!pixels) return;
@@ -1140,17 +1112,6 @@ async function fetchBytes(url) {
   return new Uint8Array(await response.arrayBuffer());
 }
 
-async function instantiate(url) {
-  const response = fetch(url);
-  try {
-    return (await WebAssembly.instantiateStreaming(response, {})).instance;
-  } catch {
-    // Servers that do not send application/wasm.
-    const bytes = await (await fetch(url)).arrayBuffer();
-    return (await WebAssembly.instantiate(bytes, {})).instance;
-  }
-}
-
 /**
  * Whether a failed load may run the last-good archive. A development page
  * turns it off with `?fallback=0` (or `start({ fallback: false })`), so a
@@ -1192,7 +1153,7 @@ export function bindingsAddress(options, params, page) {
 export async function loadPackage(shell, archive, { fallback = true, bindings = null } = {}) {
   const cache = 'caches' in window ? await caches.open(LAST_GOOD_CACHE).catch(() => null) : null;
   if (archive) {
-    const loaded = shell.engine.load(now(), archive, bindings);
+    const loaded = await shell.engine.load(now(), archive, bindings);
     shell.panel.add('load', loaded.diagnostics);
     if (loaded.ok) {
       await cache?.put('last-good', new Response(archive)).catch(() => {});
@@ -1206,7 +1167,7 @@ export async function loadPackage(shell, archive, { fallback = true, bindings = 
   }
   const previous = await cache?.match('last-good').catch(() => null);
   if (!previous) return false;
-  const retry = shell.engine.load(now(), new Uint8Array(await previous.arrayBuffer()), bindings);
+  const retry = await shell.engine.load(now(), new Uint8Array(await previous.arrayBuffer()), bindings);
   shell.panel.add('load', retry.diagnostics);
   if (retry.ok) shell.panel.note('running the last archive that loaded on this device');
   return retry.ok;
@@ -1227,31 +1188,36 @@ export async function start(options = {}) {
   const params = new URLSearchParams(location.search);
   const canvas = options.canvas ?? document.getElementById('desen-canvas');
   const panel = new Panel(options.panel ?? document.getElementById('desen-diagnostics'));
+  let enginePromise = null;
   try {
     const bindingsUrl = bindingsAddress(options, params, page);
     const wasmUrl = options.wasm ?? queryAddress(params, 'wasm', page) ?? 'desen_shell_web.wasm';
     const packageUrl = options.package ?? queryAddress(params, 'package', page) ?? 'app.dsnpkg';
-    const [instance, archive, bindings] = await Promise.all([
-      instantiate(wasmUrl),
+    enginePromise = WorkerEngine.create(new URL(wasmUrl, page).href);
+    const [engine, archive, bindings] = await Promise.all([
+      enginePromise,
       fetchBytes(packageUrl).catch((error) => {
         panel.note(String(error));
         return null;
       }),
       bindingsUrl === null ? null : fetchBytes(bindingsUrl),
     ]);
-    const shell = new WebShell({ engine: new Engine(instance), canvas, panel });
+    const shell = new WebShell({ engine, canvas, panel });
     shell.safeAreaProbe = document.getElementById('desen-safe-area');
     shell.createTextElements();
     await Promise.all([shell.readLayout(), shell.readPermissions()]);
     const fallback = fallbackEnabled(options, params);
-    if (!(await loadPackage(shell, archive, { fallback, bindings }))) return null;
+    if (!(await loadPackage(shell, archive, { fallback, bindings }))) {
+      engine.close();
+      return null;
+    }
     shell.listen();
     shell.launch();
     canvas.focus({ preventScroll: true });
     return shell;
   } catch (error) {
+    enginePromise?.then((engine) => engine.close(), () => {});
     panel.note(`the shell could not start: ${error}`);
     return null;
   }
 }
-

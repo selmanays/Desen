@@ -84,6 +84,8 @@ pub(super) struct Entry {
 /// leaves have kept the values read here (`Scene::unchanged_since`).
 #[derive(Debug, Clone)]
 struct Read {
+    #[cfg(test)]
+    _copies: ReadCopies,
     /// The scene clock after this read, independent of later readers.
     mark: Option<u64>,
     /// The direction it inherited then (its own `layout.direction` may be
@@ -98,6 +100,28 @@ struct Read {
     /// The facts before the ancestors were folded in.
     facts: Facts,
     style: Style,
+}
+
+#[cfg(test)]
+std::thread_local! {
+    static READ_COPIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+#[derive(Debug, Default)]
+struct ReadCopies;
+
+#[cfg(test)]
+impl Clone for ReadCopies {
+    fn clone(&self) -> Self {
+        READ_COPIES.with(|copies| copies.set(copies.get() + 1));
+        ReadCopies
+    }
+}
+
+#[cfg(test)]
+pub(super) fn take_read_copies() -> usize {
+    READ_COPIES.with(|copies| copies.replace(0))
 }
 
 /// The layout readouts last written for a thing (07 §7.2), so only changes
@@ -627,28 +651,24 @@ impl Pipeline {
                 slot.index = index;
             }
             let inherited = parent.and_then(|p| self.entries.get(p)).map_or(view.direction, |e| e.direction);
-            let parent_facts = parent.and_then(|p| self.entries.get(p)).map(|e| e.facts.clone());
+            let parent_facts = parent.and_then(|p| self.entries.get(p)).map(|e| &e.facts);
             // A thing whose leaves read as before keeps its last read; the
             // focused input's text comes from the engine, not its leaves.
             let edited = editing.is_some_and(|e| e.thing == thing.id);
             let kept = if !edited {
-                self.slots
-                    .get(node as usize)
-                    .and_then(|s| s.read.as_deref())
-                    .filter(|r| {
-                        r.inherited == inherited
-                            && r.mark.map_or_else(
-                                || scene.unchanged(thing.id),
-                                |mark| scene.unchanged_since(thing.id, mark),
-                            )
-                    })
-                    .cloned()
+                self.slots.get(node as usize).and_then(|s| s.read.as_deref()).filter(|r| {
+                    r.inherited == inherited
+                        && r.mark.map_or_else(
+                            || scene.unchanged(thing.id),
+                            |mark| scene.unchanged_since(thing.id, mark),
+                        )
+                })
             } else {
                 None
             };
             if let Some(read) = kept {
                 let mut facts = read.facts.clone();
-                facts.derive(parent_facts.as_ref());
+                facts.derive(parent_facts);
                 self.entries.push(Entry {
                     thing: thing.id,
                     parent,
@@ -714,7 +734,7 @@ impl Pipeline {
             };
             let resolved = facts::read(&mut leaves, kind, sources, style.visible);
             let mut facts = resolved.clone();
-            facts.derive(parent_facts.as_ref());
+            facts.derive(parent_facts);
             let shown = if shows_text && style.visible {
                 let text_style = text_style(&mut leaves, direction);
                 if let Some(measurer) = self.measurer.as_mut() {
@@ -731,6 +751,8 @@ impl Pipeline {
                 // leaves every pass (the sync of `ScrollHold`).
                 slot.read = (!scroller && !edited).then(|| {
                     Box::new(Read {
+                        #[cfg(test)]
+                        _copies: ReadCopies,
                         mark,
                         inherited,
                         visible: style.visible,

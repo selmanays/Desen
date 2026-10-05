@@ -2,6 +2,10 @@
 
 Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğrusunu söyleyen kaynak. En yeni ders en üsttedir.
 
+## 2026-10-05 — Tek seçim karesi sürekli girdi deneyimini kanıtlamaz
+
+Native seçim süresi, web'de sürekli girdi ve yüksek ekran yoğunluğunun çizim maliyetini göstermiyordu. Gerçek WASM’i ve input→engine→çizici→sunum yolunu profille; #13’te yazılı Worker sınırının kodda bulunduğunu da doğrula. Ortanca, üst dilim ve tek kare sıçramalarını ayrı raporla.
+
 ## 2026-10-05 — Süreyi yazdırmak hız kapısı değildir
 
 Seçim ve yeniden açma testleri süreyi yazdırıyor ama sınırı doğrulamıyordu. Testin yeşil olması bütçenin karşılandığını göstermiyordu. Ölçülen değeri sınırla karşılaştır; sistem yükünde çıkan yüksek sonucu da kaydet. Hücre sayacının ortak ifade alt ağaçlarını baştan sayması profilde görüldü; tam sayımla eşitliği koruyarak değişen alanları saymak gerekir.

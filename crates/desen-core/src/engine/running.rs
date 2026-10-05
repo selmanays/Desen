@@ -31,6 +31,8 @@ struct Names {
 pub struct Running {
     runtime: Runtime,
     names: Names,
+    #[cfg(test)]
+    pub(super) name_builds: usize,
     /// Each `structure.each`'s number, by its copies' parent and definition.
     groups: BTreeMap<(ThingRef, DefId), u32>,
     /// The number the next `each` gets; numbers are never reused.
@@ -45,6 +47,8 @@ impl Running {
         Ok(Running {
             runtime,
             names: Names::default(),
+            #[cfg(test)]
+            name_builds: 0,
             groups: BTreeMap::new(),
             next_group: 0,
             modality: None,
@@ -361,11 +365,19 @@ impl Scene for Running {
     fn things(&mut self, out: &mut Vec<SceneThing>) {
         out.clear();
         let things = self.runtime.things();
-        self.names.refs.clear();
-        self.names.ids.clear();
-        for info in &things {
-            self.names.refs.insert(info.mount_seq, info.thing);
-            self.names.ids.insert(info.thing, info.mount_seq);
+        let same_names = things.len() == self.names.refs.len()
+            && things.iter().all(|info| self.names.refs.get(&info.mount_seq) == Some(&info.thing));
+        if !same_names {
+            #[cfg(test)]
+            {
+                self.name_builds += 1;
+            }
+            self.names.refs.clear();
+            self.names.ids.clear();
+            for info in &things {
+                self.names.refs.insert(info.mount_seq, info.thing);
+                self.names.ids.insert(info.thing, info.mount_seq);
+            }
         }
         let mut used = BTreeMap::new();
         for info in things {

@@ -16,6 +16,26 @@ Son güncelleme: 2026-10-05
 
 Mac release, diğer ağır koşular bittikten sonra: seçim ortancası **14,70 ms** (sınır 16), commit ortancası **47,97 ms** (sınır 50), yeniden açma **10,31 ms** (sınır 100). Seçim ve yeniden açma testleri de artık sınır aşımında başarısızdır. Ara koşularda sistem yüküyle seçim 22,97 ms ve commit 51,74 ms görüldü; bunlar kabul sonucu sayılmadı. Bu bakım, aşağıdaki maddeleşme yol haritasını tamamlanmış saymaz.
 
+## Sürekli girdi — 5 Ekim
+
+Web profili engine ve CPU çiziminin tarayıcının ana iş parçacığını tuttuğunu gösterdi. [Karar #13](decisions.md) uygulanır: engine, WASM belleği ve çizici Worker'dadır. Ana tarafta input, platform istekleri ve sunum kalır. Tek sıralı mesaj akışı korunur; bitmemiş karenin arkasına yeni tick birikmez. Yalnız değişen piksel dikdörtgenleri aktarılır.
+
+Ortak katmanda değişmeyen yerleşim girdisi ve üst öğenin Facts'ı ödünç alınır; bütün Style yeniden kopyalanmaz. Aynı mount kimliklerinin haritaları korunur; sıra değişimi, kaldırma ve yeniden mount yeni listeye yansır. Çizici kaplamayı değiştiği kenarlarda hesaplar, sabit kaplamalı aralıkları toplu doldurur. Tam opak boya ve alpha dönüşümü blok kopyalar. Kesirli kenarlar, saydamlık, clip ve damage sonucu aynı kalır; tasarım property’si veya App ayrımı eklenmez.
+
+Ölçüm: `cargo test --release -p desen-app-tests --test app_web playground_times -- --ignored --nocapture` engine/çizici ayrımını; `node app/tests/tools/motion.mjs 100,540` gerçek release WASM’de 96 karelik yön değişimi ve zoom'u ölçer. İkincisi Worker aktarımı ve tarayıcı sunumunu içermez. Bu araçların süre yazdırması 16 ms hedefinin karşılandığı anlamına gelmez; aşağıdaki büyük liste yol haritası da açık kalır.
+
+
+Aynı 1280×800 tasarımda, seçili Thing ve açık Properties ile 96 hareket karesi; release WASM, yoğunluk 2:
+
+| İşlem | Önce ortanca / p95 | Sonra ortanca / p95 |
+|---|---|---|
+| Pan | 72,40 / 80,84 ms | 20,14 / 21,70 ms |
+| Zoom | 81,07 / 154,68 ms | 19,36 / 20,25 ms |
+
+Yoğunluk 1'de boş seçimle pan 21,63 → 6,46 ms, zoom 20,72 → 6,33 ms. Bunlar engine ve CPU çizimidir; Worker aktarımı ve tarayıcı sunumu ayrıca süre alır. **16 ms hareket hedefi yoğunluk 2'de karşılanmadı.** Genel sahne dolaşımı ve piksel sunumu hâlâ maliyetlidir; aşağıdaki yol haritası açık kalır. Son macOS tam ekran sunum ölçümü 21,11 ms, 64×64 hasarda 0,11 ms'dir.
+
+Tam kapı, üç arayüzden yeniden kurma ve gerçek macOS pencere koşusu geçti. Worker ve doğrudan WASM aynı sekiz karede bütün pikselleri ve çıktıları üretti. Release kapıları: seçim 14,79 ms, commit 45,04 ms, yeniden açma 8,75 ms. Bunların geçmesi sürekli hareket hedefini kabul edilmiş saymaz; insan kontrolü [listede](../app/docs/human-run.md) bekliyor.
+
 ## Model: mount ve maddeleşme
 
 - **Mount dilin kavramıdır ve anlamı değişmez** ([language/07](language/07-runtime.md) §8). Mount edilmiş bir thing'in state'i, watcher'ları, timer'ları, lifecycle'ı, aramaları, Tab sırası ve semantics tree'deki yeri vardır; ekranda olsun olmasın.

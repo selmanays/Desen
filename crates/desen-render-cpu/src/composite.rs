@@ -5,6 +5,11 @@ use crate::paint::{Px, Shader, div255};
 use crate::raster::{Mask, unit_to_u8};
 use desen_frame::Blend;
 
+#[cfg(test)]
+thread_local! {
+    static BLEND_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Premultiplied RGBA8 pixels covering `rect` in device space, row-major.
 pub(crate) struct Surface<'a> {
     pub(crate) data: &'a mut [u8],
@@ -49,6 +54,8 @@ impl Surface<'_> {
 /// Source-over of `src` scaled by coverage `cov` onto `dst`.
 #[inline]
 pub(crate) fn over(dst: &mut [u8], src: Px, cov: u8) {
+    #[cfg(test)]
+    BLEND_CALLS.with(|n| n.set(n.get() + 1));
     if cov == 0 || src[3] == 0 {
         return;
     }
@@ -155,8 +162,28 @@ fn paint_row(
     let row = dst.row_mut(y, x0, x1);
     match shader {
         Shader::Solid(px) => {
-            for (d, c) in row.chunks_exact_mut(4).zip(cov) {
-                over(d, *px, *c);
+            let cov = &cov[..cov.len().min(row.len() / 4)];
+            let mut at = 0;
+            while at < cov.len() {
+                let c = cov[at];
+                let end = at + constant_prefix(&cov[at..], c);
+                if c != 0 {
+                    let span = &mut row[at * 4..end * 4];
+                    if c == 255 && px[3] == 255 {
+                        span[..4].copy_from_slice(px);
+                        let mut filled = 4;
+                        while filled < span.len() {
+                            let count = filled.min(span.len() - filled);
+                            span.copy_within(..count, filled);
+                            filled += count;
+                        }
+                    } else {
+                        for d in span.chunks_exact_mut(4) {
+                            over(d, *px, c);
+                        }
+                    }
+                }
+                at = end;
             }
         }
         Shader::Gradient(_) => {
@@ -167,6 +194,20 @@ fn paint_row(
             }
         }
     }
+}
+
+/// Finds a coverage span a word at a time, then its exact last column.
+fn constant_prefix(cov: &[u8], value: u8) -> usize {
+    let word = u64::from(value) * 0x0101_0101_0101_0101;
+    let mut at = 0;
+    while let Some(bytes) = cov.get(at..at + 8) {
+        let Ok(bytes) = bytes.try_into() else { break };
+        if u64::from_le_bytes(bytes) != word {
+            break;
+        }
+        at += 8;
+    }
+    at + cov[at..].iter().position(|next| *next != value).unwrap_or(cov.len() - at)
 }
 
 /// Composites an isolated layer (`src`, covering `src_rect`) onto `dst`
@@ -232,6 +273,35 @@ pub(crate) fn apply_alpha_mask(surface: &mut Surface<'_>, mask: &Surface<'_>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn solid_spans_preserve_exact_pixels_without_repeated_opaque_blends() {
+        let mut coverage = vec![0; 2048];
+        coverage[1..4].fill(128);
+        coverage[4..2047].fill(255);
+        for source in [[60, 40, 20, 255], [60, 40, 20, 128]] {
+            let mut expected = [90, 60, 30, 120].repeat(2048);
+            let mut actual = expected.clone();
+            for (d, c) in expected.chunks_exact_mut(4).zip(&coverage) {
+                over(d, source, *c);
+            }
+            BLEND_CALLS.with(|n| n.set(0));
+            paint_row(
+                &mut Surface { data: &mut actual, rect: PixelRect::new(0, 0, 2048, 1) },
+                0,
+                0,
+                2048,
+                &coverage,
+                &Shader::Solid(source),
+                &mut Vec::new(),
+            );
+            let calls = BLEND_CALLS.with(std::cell::Cell::get);
+            assert_eq!(actual, expected);
+            if source[3] == 255 {
+                assert!(calls < 8, "opaque spans blended {calls} pixels");
+            }
+        }
+    }
 
     #[test]
     fn over_is_exact_for_opaque_and_transparent_sources() {

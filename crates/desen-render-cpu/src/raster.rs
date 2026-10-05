@@ -12,6 +12,11 @@
 use crate::geom::PixelRect;
 use desen_frame::FillRule;
 
+#[cfg(test)]
+thread_local! {
+    static COVERAGE_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// A directed line in device space. Rasterized edges lie inside the bounds
 /// the path was flattened against.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -63,6 +68,10 @@ impl Mask {
 pub(crate) struct Rasterizer {
     /// Always all zero between calls.
     acc: Vec<f32>,
+    /// Only edge contributions can change a row's running coverage.
+    touched: Vec<Vec<usize>>,
+    /// Each accumulator slot is recorded once and cleared with its value.
+    visited: Vec<bool>,
 }
 
 impl Rasterizer {
@@ -93,7 +102,14 @@ impl Rasterizer {
         if self.acc.len() < needed {
             self.acc.resize(needed, 0.0);
         }
+        if self.visited.len() < needed {
+            self.visited.resize(needed, false);
+        }
         let acc = &mut self.acc[..needed];
+        let visited = &mut self.visited[..needed];
+        if self.touched.len() < rows {
+            self.touched.resize_with(rows, Vec::new);
+        }
         let span_f = span as f32;
 
         for e in edges {
@@ -117,35 +133,52 @@ impl Rasterizer {
                 let xz = (xt + (yz - yt) * dxdy - origin_f).clamp(0.0, span_f);
                 let start = (row - out.y0) as usize * stride;
                 if let Some(line) = acc.get_mut(start..start + stride) {
-                    accumulate(line, xa, xz, dy * dir);
+                    accumulate(
+                        line,
+                        xa,
+                        xz,
+                        dy * dir,
+                        &mut self.touched[(row - out.y0) as usize],
+                        &mut visited[start..start + stride],
+                    );
                 }
             }
         }
 
         let out_width = out.width() as usize;
         let skip = (out.x0 - origin) as usize;
-        for (line, cov) in acc.chunks_exact_mut(stride).zip(mask.data.chunks_exact_mut(out_width)) {
+        for (((line, cov), touched), visited) in acc
+            .chunks_exact_mut(stride)
+            .zip(mask.data.chunks_exact_mut(out_width))
+            .zip(self.touched[..rows].iter_mut())
+            .zip(visited.chunks_exact_mut(stride))
+        {
+            touched.sort_unstable();
             let mut sum = 0.0f32;
-            let (before, rest) = line.split_at_mut(skip.min(stride));
-            for a in before {
-                sum += *a;
-                *a = 0.0;
+            let mut at = 0;
+            for &index in touched.iter() {
+                if index < skip {
+                    sum += line[index];
+                } else if index < skip + out_width {
+                    let column = index - skip;
+                    cov[at..column].fill(coverage(sum, rule));
+                    sum += line[index];
+                    cov[column] = coverage(sum, rule);
+                    at = column + 1;
+                }
+                line[index] = 0.0;
+                visited[index] = false;
             }
-            let (inside, after) = rest.split_at_mut(out_width.min(rest.len()));
-            for (a, c) in inside.iter_mut().zip(cov.iter_mut()) {
-                sum += *a;
-                *a = 0.0;
-                *c = coverage(sum, rule);
-            }
-            for a in after {
-                *a = 0.0;
-            }
+            cov[at..].fill(coverage(sum, rule));
+            touched.clear();
         }
     }
 }
 
 /// Converts an accumulated signed area to 8-bit coverage.
 pub(crate) fn coverage(sum: f32, rule: FillRule) -> u8 {
+    #[cfg(test)]
+    COVERAGE_CALLS.with(|n| n.set(n.get() + 1));
     let a = sum.abs();
     let a = match rule {
         FillRule::NonZero => a.min(1.0),
@@ -161,7 +194,7 @@ pub(crate) fn unit_to_u8(v: f32) -> u8 {
 
 /// Adds one row piece of an edge, from `x0` to `x1` (relative to the row's
 /// origin) spanning the signed height `d`.
-fn accumulate(line: &mut [f32], x0: f32, x1: f32, d: f32) {
+fn accumulate(line: &mut [f32], x0: f32, x1: f32, d: f32, touched: &mut Vec<usize>, visited: &mut [bool]) {
     let (x0, x1) = if x0 < x1 { (x0, x1) } else { (x1, x0) };
     let x0_floor = x0.floor();
     let x0i = x0_floor as usize;
@@ -169,8 +202,8 @@ fn accumulate(line: &mut [f32], x0: f32, x1: f32, d: f32) {
     let x1i = x1_ceil as usize;
     if x1i <= x0i + 1 {
         let xmf = 0.5 * (x0 + x1) - x0_floor;
-        add(line, x0i, d - d * xmf);
-        add(line, x0i + 1, d * xmf);
+        add(line, x0i, d - d * xmf, touched, visited);
+        add(line, x0i + 1, d * xmf, touched, visited);
         return;
     }
     let s = 1.0 / (x1 - x0);
@@ -178,24 +211,28 @@ fn accumulate(line: &mut [f32], x0: f32, x1: f32, d: f32) {
     let a0 = 0.5 * s * (1.0 - x0f) * (1.0 - x0f);
     let x1f = x1 - x1_ceil + 1.0;
     let am = 0.5 * s * x1f * x1f;
-    add(line, x0i, d * a0);
+    add(line, x0i, d * a0, touched, visited);
     if x1i == x0i + 2 {
-        add(line, x0i + 1, d * (1.0 - a0 - am));
+        add(line, x0i + 1, d * (1.0 - a0 - am), touched, visited);
     } else {
         let a1 = s * (1.5 - x0f);
-        add(line, x0i + 1, d * (a1 - a0));
+        add(line, x0i + 1, d * (a1 - a0), touched, visited);
         for xi in x0i + 2..x1i - 1 {
-            add(line, xi, d * s);
+            add(line, xi, d * s, touched, visited);
         }
         let a2 = a1 + (x1i - x0i - 3) as f32 * s;
-        add(line, x1i - 1, d * (1.0 - a2 - am));
+        add(line, x1i - 1, d * (1.0 - a2 - am), touched, visited);
     }
-    add(line, x1i, d * am);
+    add(line, x1i, d * am, touched, visited);
 }
 
-fn add(line: &mut [f32], index: usize, v: f32) {
+fn add(line: &mut [f32], index: usize, v: f32, touched: &mut Vec<usize>, visited: &mut [bool]) {
     if let Some(a) = line.get_mut(index) {
         *a += v;
+        if !visited[index] {
+            visited[index] = true;
+            touched.push(index);
+        }
     }
 }
 
@@ -231,6 +268,46 @@ mod tests {
         raster.fill(edges, edge_bounds(edges), rule, clip, &mut mask);
         assert!(raster.acc.iter().all(|a| *a == 0.0), "accumulator left dirty");
         mask
+    }
+
+    #[test]
+    fn constant_coverage_spans_do_not_repeat_pixel_conversion() {
+        let mut edges = polygon(&[(0.25, 0.25), (256.25, 0.25), (256.25, 256.25), (0.25, 256.25)]);
+        edges.extend(polygon(&[(1.25, 1.25), (1.25, 255.25), (255.25, 255.25), (255.25, 1.25)]));
+        COVERAGE_CALLS.with(|n| n.set(0));
+        let mask = fill(&edges, FillRule::NonZero, PixelRect::new(0, 0, 300, 300));
+        assert_eq!(mask.at(128, 128), 0);
+        assert_eq!(mask.at(0, 128), 191);
+        assert_eq!(mask.at(1, 128), 64);
+        let calls = COVERAGE_CALLS.with(std::cell::Cell::get);
+        assert!(calls < 3000, "constant spans converted {calls} pixels");
+
+        let contour = polygon(&[(0.3, 0.2), (32.7, 0.2), (32.7, 24.6), (0.3, 24.6)]);
+        let overlap: Vec<_> = (0..129).flat_map(|_| contour.iter().copied()).collect();
+        let extent = edge_bounds(&overlap);
+        let full = PixelRect::new(0, 0, 40, 30);
+        let mut raster = Rasterizer::default();
+        let mut reused = Mask::default();
+        raster.fill(&overlap, extent, FillRule::EvenOdd, full, &mut reused);
+        let capacity: usize = raster.touched.iter().map(Vec::capacity).sum();
+        let slots = (extent.width() as usize + 2) * extent.height() as usize;
+        assert!(capacity <= 2 * slots, "repeated contours kept {capacity} indices for {slots} slots");
+
+        let triangle = polygon(&[(2.5, 3.25), (18.75, 4.5), (5.25, 17.75)]);
+        for (edges, rule, clip) in [
+            (overlap.as_slice(), FillRule::NonZero, PixelRect::new(7, 6, 19, 14)),
+            (overlap.as_slice(), FillRule::EvenOdd, PixelRect::new(50, 50, 60, 60)),
+            (triangle.as_slice(), FillRule::NonZero, full),
+            (overlap.as_slice(), FillRule::EvenOdd, full),
+        ] {
+            let expected = fill(edges, rule, clip);
+            raster.fill(edges, edge_bounds(edges), rule, clip, &mut reused);
+            assert_eq!(reused.rect, expected.rect);
+            assert_eq!(reused.data, expected.data, "reused raster differs for {rule:?}, {clip:?}");
+            assert!(raster.acc.iter().all(|a| *a == 0.0));
+            assert!(raster.touched.iter().all(Vec::is_empty));
+            assert!(raster.visited.iter().all(|visited| !visited));
+        }
     }
 
     #[test]

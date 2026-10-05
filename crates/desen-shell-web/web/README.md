@@ -4,11 +4,13 @@ Plain ES modules, no build step and no external scripts:
 
 - `index.html`: the full-window canvas, the diagnostics panel and the start call.
 - `desen.js`: browser events → shell messages, the tick loop, requests, text input.
+- `engine.js`: the WebAssembly ABI; `worker.js` owns the core and renderer.
+- `worker-engine.js`: the page endpoint of the ordered worker message stream.
 - `http.js`: the `http` request (spec 09 §5.4) over fetch or a WebSocket, answered with
   `response` parts.
 - `keys.js`: key names (spec 06 §6.2) and US-QWERTY physical names.
 - `wire.js`: the wire format, mirroring `crates/desen-shell-web/src/wire`.
-- `tests/`: the wire, keys, fallback, storage and http suites; from the repo root,
+- `tests/`: the wire, keys, cursor, worker, fallback, storage and http suites; from the repo root,
   `node crates/desen-shell-web/web/tests/<suite>.test.mjs`.
 
 ## Running
@@ -25,7 +27,11 @@ cargo run -p desen-cli -- serve crates/desen-shell-web/web   # http://127.0.0.1:
 Anyone can write a page's query string by sending a link, so these three may only name the
 page's own origin: an address on another origin, or one without an origin (`data:`), stops
 the start with a note. Addresses the page's own code passes to `start()` are not checked.
-The module imports nothing and is instantiated with `WebAssembly.instantiateStreaming`.
+The module imports nothing and is instantiated with `WebAssembly.instantiateStreaming`
+inside a module Worker. Browser input and platform requests stay on the page. Only one
+tick can be in flight; later inputs retain their order and schedule the next tick.
+Changed pixel rectangles cross as transferable buffers. The page presents those tiles;
+the core's message semantics and output fields are unchanged.
 
 Without `?bindings=` the archive goes in through `desen_load`, which sends `load` with no
 bindings. With it, the shell reads the file and sends the wire's `load` message, archive
@@ -74,7 +80,7 @@ All integers are wasm `i32` (pointers, lengths, handles) or `f64` (times).
 | `desen_pixels_ptr(handle)`, `desen_pixels_len(handle)` | straight-alpha RGBA8 of the last frame |
 | `desen_wire_version() → 1` | |
 
-Pointers move when memory grows; the page re-reads them after every call.
+Pointers move when memory grows; the worker re-reads them after every call.
 
 ## Wire format, version 2
 

@@ -4,6 +4,12 @@ Kurucunun sorgulamasıyla ortaya çıkan önemli konular. Her soru neyi açığa
 
 Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **uygulanıyor**, **kapandı**.
 
+## 2026-10-05 — Sürekli girdide genel mimari maliyeti
+
+**İstek.** Kurucu hızlı yön değişimi ve zoom'daki takılmayı bildirdi; web'in macOS'tan daha belirgin olduğunu söyledi. İncelemenin bütün Desen mimarisini kapsamasını istedi.
+
+**Karşılığı.** Web engine/çizimi mevcut #13 kararına uygun Worker'a taşınır. Ortak engine'de gereksiz yerleşim girdisi kopyası; çizicide sabit kaplamayı ve opak rengi piksel piksel tekrar işleme giderilir. Mesaj sırası ve piksel sonucu korunur. App tasarımı değişmez. Tam kapı, üç yeniden kurma ve gerçek macOS pencere koşusu geçti; bağımsız inceleme yapıldı. Ağır web ölçümünde pan/zoom 72–81 ms’den 19–20 ms’ye indi. 16 ms hareket hedefi hâlâ açık; bu sonuç tam akıcılık kabulü sayılmaz. Ölçüm ve sınırları [performance.md](performance.md)’dedir. İnsan kontrolü listede bekliyor.
+
 ## 2026-10-05 — Kaydırma uyarısı ve genel hız bakımı
 
 **İstek.** Kurucu bakımın App’e özel yama olmadan yapılmasını istedi; `toolbar` kökü seçiliyken Properties kaydırmasında `R7205` gördü. macOS imlecinin son derlemeyle düzeldiğini ayrıca bildirdi.

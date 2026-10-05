@@ -1,0 +1,60 @@
+import { decodeOutput, encodeMessage } from './wire.js';
+
+/** One engine instance and its C ABI, owned by the worker. */
+export class Engine {
+  constructor(instance) {
+    this.x = instance.exports;
+    this.handle = this.x.desen_create();
+  }
+
+  bytesAt(ptr, len) {
+    return new Uint8Array(this.x.memory.buffer, ptr >>> 0, len >>> 0);
+  }
+
+  write(bytes) {
+    const ptr = this.x.desen_alloc(bytes.length);
+    this.bytesAt(ptr, bytes.length).set(bytes);
+    return ptr;
+  }
+
+  output(len) {
+    return decodeOutput(this.bytesAt(this.x.desen_output_ptr(this.handle), len));
+  }
+
+  send(message) {
+    const bytes = encodeMessage(message);
+    return this.output(this.x.desen_send(this.handle, this.write(bytes), bytes.length));
+  }
+
+  /**
+   * `load` (spec 09 §4.2). Without bindings it goes through `desen_load`;
+   * with the app's `bindings.json` bytes it is the wire's load message.
+   */
+  load(t, archive, bindings = null) {
+    if (bindings !== null) return this.send({ t, type: 'load', archive, hash: null, bindings });
+    return this.output(this.x.desen_load(this.handle, t, this.write(archive), archive.length));
+  }
+
+  tick(t) {
+    return this.output(this.x.desen_tick(this.handle, t));
+  }
+
+  pixels(width, height) {
+    const len = this.x.desen_pixels_len(this.handle) >>> 0;
+    if (len !== width * height * 4) return null;
+    const ptr = this.x.desen_pixels_ptr(this.handle) >>> 0;
+    return new Uint8ClampedArray(this.x.memory.buffer, ptr, len);
+  }
+}
+
+export async function instantiate(url) {
+  const response = fetch(url);
+  try {
+    return (await WebAssembly.instantiateStreaming(response, {})).instance;
+  } catch {
+    // Servers that do not send application/wasm.
+    const bytes = await (await fetch(url)).arrayBuffer();
+    return (await WebAssembly.instantiate(bytes, {})).instance;
+  }
+}
+
