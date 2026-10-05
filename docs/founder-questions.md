@@ -4,6 +4,12 @@ Kurucunun sorgulamasıyla ortaya çıkan önemli konular. Her soru neyi açığa
 
 Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **uygulanıyor**, **kapandı**.
 
+## 2026-10-05 — Tasarımın pointer davranışı App seçimini etkilememeli
+
+**Soru.** Tuval yalnız gösterim yapıyorsa tasarımın `passthrough` değeri neden frame’in seçilmesini engelliyor?
+
+**Tanı.** `node-view` girdiyi kapatıyor; tasarımın handler’ı çalışmıyor. Fakat App’in kendi click/press filtresi kaynak node’un `passthrough` değerini okuyup seçimden çıkarıyor. Çalışma davranışının anlamı böylece düzenleme seçimine taşınıyor. 08 §9.4 madde 1 bu filtreyi tarif ederken §9.3 madde 7 tasarımın App arayüzünü etkilemeyeceğini söylüyor; çelişki var. Önceki tanı mekanizmayı açıkladı ama bu ihlali belirtmedi. **Durum: açık; bu tur yalnız tanı.**
+
 ## 2026-10-05 — Tutamaç ayrı template; frame tıklamasının tanısı
 
 **İstek.** Tutamaç normal ve hover örnekleri olan bağımsız bir template olsun; seçim kenarlığı bunu instance olarak kullansın. Frame’in gövde/kenar tıklamasıyla seçilememesi yalnız tanılansın.

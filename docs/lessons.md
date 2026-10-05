@@ -2,6 +2,10 @@
 
 Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğrusunu söyleyen kaynak. En yeni ders en üsttedir.
 
+## 2026-10-05 — Seçim filtresini davranış yalıtımıyla birlikte değerlendir
+
+Frame’in seçilememesini `passthrough` filtresiyle açıkladım ama filtrenin düzenleme yalıtımıyla çeliştiğini belirtmedim. Handler’ların çalışmaması tek başına yeterli değildir: App kaynak davranış property’sini kendi seçim kuralına taşıdığında da tasarımın çalışma davranışı düzenlemeyi etkiler. 08 §9.3 madde 7 ile §9.4 madde 1 birlikte okunmalıdır.
+
 ## 2026-10-05 — Yeniden kullanılacak parçayı kendi template’inde göster
 
 Tutamaçları seçim template’inin inline Thing’leri olarak bıraktım; ayrı normal/hover örnekleri yoktu. Kurucu bunları bağımsız template ve instance olarak istedi. Çizim ve iki görünüm kendi template’inde, yerleşim ve kullanım bağlantısı parent instance’ında tutulur; engine çizim eklemez.
