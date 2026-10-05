@@ -2,6 +2,14 @@
 
 Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğrusunu söyleyen kaynak. En yeni ders en üsttedir.
 
+## 2026-10-05 — İmleç isteği platformda görünür kalmalı
+
+Önceki native test motorun gönderdiği imleci ve oluşturulan nesneyi kontrol ediyordu. AppKit’in `ActiveAlways` ile `CursorUpdate` birleşiminde bildirimi kapattığını kaçırdı. Test artık gerçek view’ın tracking ayarını da denetler; cursor update’in saklanan imleci yeniden uygulaması sınanır.
+
+## 2026-10-05 — Kontrol sürerken kaynak paketi değiştirme
+
+Son girinti düzeltmesini tam kontrol sürerken yaptım; yeniden kurma koşusu böylece güncel paketin kanıtı olmaktan çıktı. Kontrolün okuduğu kaynaklar koşu boyunca sabit kalmalı. Hız ölçümü de başka ağır testlerle aynı anda alınmamalı. Son paket için kontrolü yeniden başlattım.
+
 ## 2026-10-05 — Hover düzeltirken etiketin yerini değiştirme
 
 Etiketin dolgu kutusu tutamacı örtüyordu. Tıklama alanını metne daraltmak yerine yazıyı 4 px’ten 24 px’e uzaklaştırdım; kurucu eski yerini istedi. Ayrıca görünür ölçüyü yoğunluğa bölmek Retina’da çizgiyi ve tutamacı inceltti. Kamera ölçeği ile fiziksel ekran yoğunluğu farklıdır; App’in görünür ölçüsü renderer’ın yoğunluk dönüşümünü ikinci kez uygulamamalıdır.

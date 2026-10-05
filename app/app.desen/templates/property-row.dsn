@@ -34,7 +34,7 @@ thing property-row
     set $text = $shown,
     set $open = false,
   ]
-  events.custom: [pend: { key: text }, run: { command: desen::Command }]
+  events.custom: [pend: { key: text }, run: { command: desen::Command }, value: { value: any, empty: boolean }]
   structure.template: true
   // $refusal is why the host refused the row's last command; the text it was refused for stays in the input, and the
   // reason shows while it does. A row mounted with a refusal shows it under its shown text. For a name row, $key is the row's label. For a key row, $key is the path, $form the
@@ -45,7 +45,7 @@ thing property-row
     $form: text = "",
     $hint: text = "",
     $key: text,
-    $kind: key | line | name | entry | x | y = line,
+    $kind: key | line | name | entry | x | y | value = line,
     $position: { x: number, y: number } = { x: 0, y: 0 },
     $readonly: boolean = false,
     $refusal: text?,
@@ -159,6 +159,15 @@ thing property-row
         ],
         _: set $error = "Write a finite number.",
       },
+    ] else if not $readonly and $kind == value then [
+      let $source = trim(event.value),
+      let $checked = $source == "" ? none : check-value("value", join(["[", $source, "]"], "")),
+      let $values = match $checked.value { expr: get($checked.value, ["items"]), _: $checked.value },
+      let $errors = filter($checked.diagnostics ?? [], $d -> $d.severity == error),
+      let $single = $source == "" or count($errors) == 0 and count($values) == 1,
+      set $heldFor = $subject,
+      set $error = $single ? none : first($errors).message ?? "Write one value.",
+      if $single then emit value { value: $source == "" ? none : first($values), empty: $source == "" },
     ] else if not $readonly then [
       let $source = trim(event.value),
       let $checked = check-value($key, $source),

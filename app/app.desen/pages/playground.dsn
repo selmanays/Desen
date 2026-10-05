@@ -45,6 +45,8 @@ thing playground
     $pressed: { id: text, canvas: boolean }?,
     $clickable: boolean = true,
     $templatePositions: map<desen::Point> = {},
+    $expandedLayers: map<boolean> = {},
+    $exampleContext: { root: text, index: number }?,
     $rotating: { source: text, start: angle, document: desen::Package }?,
     $resizing: { source: text, node: text, kind: place | geometry | presentation, origin: any, size: desen::Size, fitWidth: boolean, fitHeight: boolean, ratio: number?, zone: desen::ResizeZone, locked: boolean, alignment: desen::Point, document: desen::Package }?,
     $completedResize: { source: text, node: text, kind: place | geometry | presentation, origin: any, size: desen::Size, zone: desen::ResizeZone, locked: boolean, alignment: desen::Point, lastBounds: desen::Rect?, page: text?, selection: { id: text, canvas: boolean }?, proposal: desen::Package, document: desen::Package }?,
@@ -128,6 +130,60 @@ thing playground
     $source = $selection == none ? none : $selection.canvas ? $origins[$selection.id] : $selection.id,
     $picked = find($things, $t -> $t.id == $source),
     $edited = $picked.node,
+    $selectedRoot = find($things, $t -> $t.depth == 0 and ($source == $t.id or starts-with($source ?? "", "{$t.id}/"))),
+    $selectedDrawing = $selection.canvas == true ? find($drawings, $d -> $d.node.id == $selection.id or tree-path($d.node, $n -> $n.id == $selection.id) != none) : none,
+    $exampleIndex: any = match { $selectedDrawing != none: $selectedDrawing.index, $exampleContext != none and $exampleContext.root == $selectedRoot.id: $exampleContext.index, _: none },
+    $exampleValue = $selectedRoot.node.properties["structure.example"].value,
+    $exampleParameters: list<any> = get($selectedRoot.node, ["properties", "structure.parameters", "value", "entries"]) ?? [],
+    $layerThings = filter($things, $t -> $open != none and $t.file == $open.file),
+    $layerAncestors = to-map($layerThings, $t -> $t.id, $t -> map(range(2, count(split($t.id, "/"))), $n -> join(slice(split($t.id, "/"), 0, $n), "/"))),
+    $layerCandidates: list<any> = $open.kind != template ? map($layerThings, $t -> {
+      id: $t.id,
+      source: $t.id,
+      node: $t.node,
+      label: $t.node.name,
+      depth: $t.depth,
+      index: none,
+      branch: false,
+      ancestors: $layerAncestors[$t.id],
+      expanded: count($t.node.children) > 0 ? $expandedLayers[$t.id] ?? true : none,
+    }) : concat(map(filter($layerThings, $t -> $t.depth == 0), $t -> {
+      id: $t.id,
+      source: $t.id,
+      node: $t.node,
+      label: $t.node.name,
+      depth: 0,
+      index: none,
+      branch: false,
+      ancestors: [],
+      expanded: $expandedLayers[$t.id] ?? true,
+    }), flatten(map(examples($document, "{$open.file}#{$open.name}"), ($e, $i) -> concat([
+      {
+        id: "{$open.file}#{$open.name}@example:{$i}",
+        source: "{$open.file}#{$open.name}",
+        node: first($open.roots),
+        label: $e == none ? "default" : "{$e}",
+        depth: 1,
+        index: $i,
+        branch: true,
+        ancestors: ["{$open.file}#{$open.name}"],
+        expanded: count(first($open.roots).children ?? []) > 0 ? $expandedLayers["{$open.file}#{$open.name}@example:{$i}"] ?? ($i == 0) : none,
+      },
+    ], map(filter($layerThings, $t -> $t.depth > 0), $t -> {
+      id: $i == 0 ? $t.id : "{$t.id}@example:{$i}",
+      source: $t.id,
+      node: $t.node,
+      label: $t.node.name,
+      depth: $t.depth + 1,
+      index: $i,
+      branch: false,
+      ancestors: concat(["{$open.file}#{$open.name}", "{$open.file}#{$open.name}@example:{$i}"], map(slice($layerAncestors[$t.id] ?? [], 1), $a -> $i == 0 ? $a : "{$a}@example:{$i}")),
+      expanded: count($t.node.children) > 0 ? $expandedLayers[$i == 0 ? $t.id : "{$t.id}@example:{$i}"] ?? true : none,
+    }))))),
+    $layerExpansion = to-map($layerCandidates, $l -> $l.id, $l -> $l.expanded != false),
+    $selectedLayer = find($layerCandidates, $l -> $l.source == $source and ($open.kind != template or $l.index == ($exampleIndex ?? 0))),
+    $selectedLayerAncestors: list<text> = $selectedLayer.ancestors ?? [],
+    $layerRows = filter($layerCandidates, $l -> not some($l.ancestors, $a -> $layerExpansion[$a] == false)),
     $texts = to-map(concat(entries($edited.arguments ?? {}), entries($edited.properties ?? {})), $e -> $e.key, $e -> format-value($e.key, $e.value.value, true)),
     $written = keys($edited.properties ?? {}),
     $taken = concat($written, $pending),
@@ -167,6 +223,10 @@ thing playground
   }
   // A later edit or selection supersedes a completed gesture awaiting its final layout measurement.
   logic.when($completedResize != none and ($document != $completedResize.document or $selection != $completedResize.selection or $page != $completedResize.page)): set $completedResize = none
+  // Selecting a canvas child reveals its source path in the Layers tree.
+  logic.when($selection.id, changes): if $selection != none then [
+    set $expandedLayers = to-map(concat(entries($expandedLayers), map($selectedLayerAncestors, $a -> { key: $a, value: true }), $selectedLayer.branch == true ? [{ key: "{$selectedLayer.id}", value: true }] : []), $e -> $e.key, $e -> $e.value),
+  ]
   // a refusal belongs to the edited node it was made on, and pending rows to the thing they were asked for on
   logic.when($source, changes): [
     set $pending = [],
@@ -434,19 +494,53 @@ thing playground
         ]
         structure.instance: tool-button
 
-      // Every independent tree on the open page, in source order, one row per thing. An
-      // instance's row shows its template beside it and a thing no example draws is dimmed (app/docs/version-1.md, Layers). Pressing a row selects its first canvas node, or
-      // the document thing when it has none (08 §8.2 items 3 and 5). With Add, pressing a row bears a thing inside that
-      // row's thing (08 §8.3 add), which reaches things the canvas does not draw; the new thing is selected the same
-      // way, and Select comes back.
+      thing add-example
+        label: "+ Variant"
+        existence.mounted: $open.kind == template
+        events.on.press: [
+          let $root = "{$open.file}#{$open.name}",
+          let $raw = first($open.roots ?? []).properties["structure.example"].value,
+          let $items = $raw == none ? [] : match $raw { expr: get($raw, ["op"]) == "list", _: false } ? get($raw, ["items"]) : match $raw {
+            list: $raw,
+            _: [
+              { name: default, arguments: $raw ?? {} },
+            ],
+          },
+          let $names = examples($document, $root),
+          let $n = first(filter(range(1, count($names) + 2), $n -> not some($names, $name -> "{$name}" == "example-{$n}"))),
+          let $name = check-value("value", "example-{$n}").value,
+          let $entry = get($items, [$exampleIndex ?? 0]),
+          let $fields = $entry == none ? [] : match $entry { expr: get($entry, ["op"]) == "record", _: false } ? get($entry, ["entries"]) : entries($entry),
+          let $copy = expr("record", {
+            entries: concat(filter($fields, $f -> $f.key != "name"), [{ key: "name", value: $name }]),
+          }),
+          let $done = run-command($document, {
+            op: set,
+            target: "{$root}@structure.example",
+            value: expr("list", { items: concat($items, [$copy]) }),
+          }, $root, $open.file),
+          if $done.refusal != none then set $refusal = { key: "name", message: first($done.diagnostics).message ?? $done.refusal } else [
+            set $document = $done.document,
+            set $exampleContext = { root: $root, index: count($items) },
+            let $drawing = find($drawings, $d -> $d.index == count($items)),
+            set $selection = $drawing == none ? { id: $root, canvas: false } : { id: $drawing.node.id, canvas: true },
+            set $refusal = none,
+          ],
+        ]
+        structure.instance: tool-button
+
+      // All parent rows can fold their descendants. Template examples
+      // project the shared source tree inside their own branches.
       thing layer
         depth: $layer.depth + 1
-        drawn: $sources[$layer.id] ?? false
-        label: $layer.node.name
-        selected: $layer.id == $source
-        template: match { $layer.node.properties["structure.screen"].value == true: $layer.node.name == "{$launch}" ? "Screen · Entry" : "Screen", $layer.node.properties["structure.template"].value == true: "Template", $layer.node.properties["structure.instance"] != none: format-value("structure.instance", $layer.node.properties["structure.instance"].value, true), _: none }
-        events.on.press: if $tool == add then [
-          let $added = run-command($document, { op: add, placement: { at: inside, target: $layer.id } }, none, $open.file),
+        drawn: $layer.index == none ? $sources[$layer.source] ?? false : some($drawings, $d -> $d.index == $layer.index and some(concat([$d.node], tree-flatten($d.node)), $n -> $n.source == $layer.source and $n.mounted))
+        expanded: $layer.expanded
+        label: $layer.label
+        selected: $layer.source == $source and ($layer.index == none or $layer.index == $exampleIndex)
+        template: $layer.branch ? "Variant" : match { $layer.node.properties["structure.screen"].value == true: $layer.label == "{$launch}" ? "Screen · Entry" : "Screen", $layer.node.properties["structure.template"].value == true: "Template", $layer.node.properties["structure.instance"] != none: format-value("structure.instance", $layer.node.properties["structure.instance"].value, true), _: none }
+        events.on.expand: set $expandedLayers = put($expandedLayers, [$layer.id], $layer.expanded != true)
+        events.on.press: if $tool == add and not $layer.branch then [
+          let $added = run-command($document, { op: add, placement: { at: inside, target: $layer.source } }, none, $open.file),
           if $added.refusal == none then [
             set $document = $added.document,
             set $page = $added.page,
@@ -455,11 +549,13 @@ thing playground
             set $tool = select,
           ],
         ] else [
-          let $node = $firsts[$layer.id],
-          set $selection = $node != none ? { id: $node, canvas: true } : { id: $layer.id, canvas: false },
+          let $drawing = $layer.index == none ? none : find($drawings, $d -> $d.index == $layer.index),
+          let $node = $drawing == none ? $firsts[$layer.source] : find(concat([$drawing.node], tree-flatten($drawing.node)), $n -> $n.source == $layer.source and $n.mounted).id,
+          set $exampleContext = $layer.index == none ? none : { root: "{$open.file}#{$open.name}", index: $layer.index },
+          set $selection = $node != none ? { id: $node, canvas: true } : { id: $layer.source, canvas: false },
         ]
         structure.instance: layer-row
-        structure.each: filter($things, $t -> $open != none and $t.file == $open.file) as $layer key $layer.id
+        structure.each: $layerRows as $layer key $layer.id
 
   thing stage
     geometry.size: fill
@@ -804,6 +900,10 @@ thing playground
   // runtime geometry remains available through the ordinary property rows. Selection follows renames in its example.
   thing properties-panel
     document: $document
+    exampleIndex: $exampleIndex ?? 0
+    exampleParameters: $exampleParameters
+    exampleRoot: $open.kind == template and $exampleIndex != none ? $selectedRoot.id : none
+    exampleValue: $exampleValue
     name: $edited.name ?? ""
     position: find($pages, $p -> $p.file == $picked.file).placements[$edited.name ?? ""] ?? { x: 0, y: 0 }
     refusal: $refusal
@@ -825,6 +925,19 @@ thing playground
         let $kept = $selection != none and $selection.canvas and $done.selection != none and $origins[$selection.id] == $done.selection,
         let $node = $firsts["{$done.selection}"],
         set $selection = match { $kept: $selection, $node != none: { id: $node, canvas: true }, $done.selection != none: { id: $done.selection, canvas: false }, _: none },
+      ],
+    ]
+    events.on.example-edit: [
+      let $sourceBefore = $source ?? "",
+      let $rootBefore = $selectedRoot.id ?? "",
+      let $done = run-command($document, event.command, $sourceBefore, $open.file),
+      if $done.refusal != none then set $refusal = { key: event.row, message: first($done.diagnostics).message ?? $done.refusal } else [
+        set $document = $done.document,
+        set $exampleContext = { root: $rootBefore, index: event.index },
+        let $drawing = find($drawings, $d -> $d.index == event.index),
+        let $node = find(concat([$drawing.node], tree-flatten($drawing.node)), $n -> $n.source == $sourceBefore).id,
+        set $selection = $node == none ? { id: $sourceBefore, canvas: false } : { id: $node, canvas: true },
+        set $refusal = none,
       ],
     ]
     events.on.pending: set $pending = concat($pending, [event.key])

@@ -6,14 +6,14 @@ thing layer-row
   layout.distribution.padding.vertical: 4
   layout.distribution.padding.end: 8
   // one step in for each level of the tree
-  layout.distribution.padding.start: 8 + ($depth - 1) * 12
+  layout.distribution.padding.start: 24 + ($depth - 1) * 12
   layout.distribution.alignment: center
   appearance.fill.color: $selected ? #DCEEFF : none
   appearance.border.radius: 4
   interaction.pointer.click: emit press
   interaction.focus.focusable: true
   interaction.cursor: pointer
-  events.custom: [press]
+  events.custom: [press, expand]
   accessibility.role: button
   accessibility.label: $label
   accessibility.state.selected: $selected
@@ -21,6 +21,7 @@ thing layer-row
   structure.parameters: {
     $depth: number = 1,
     $drawn: boolean = true,
+    $expanded: boolean?,
     $label: text,
     $selected: boolean = false,
     $template: text?,
@@ -31,7 +32,28 @@ thing layer-row
     { name: nested, arguments: { depth: 3, label: "title" } },
     { name: instance, arguments: { depth: 3, label: "select", template: "tool-button" } },
     { name: undrawn, arguments: { depth: 3, drawn: false, label: "error" } },
+    { name: collapsed, arguments: { depth: 2, label: "active", expanded: false } },
+    { name: expanded, arguments: { depth: 2, label: "active", expanded: true } },
   ]
+
+  thing expand
+    existence.mounted: $expanded != none
+    geometry.position: absolute
+    geometry.position.x: 4 + ($depth - 1) * 12
+    geometry.position.y: 4
+    geometry.size: 14
+    content.text.value: $expanded == true ? "v" : ">"
+    content.text.size: 12
+    content.text.alignment: center
+    content.text.fill: #6B6B6B
+    interaction.pointer.click: [
+      emit expand,
+      stop,
+    ]
+    interaction.cursor: pointer
+    accessibility.role: button
+    accessibility.label: "Expand {$label}"
+    accessibility.state.expanded: $expanded == true
 
   thing name
     content.text.value: $label

@@ -35,7 +35,9 @@ fn archive() -> Vec<u8> {
 /// extra pages too.
 fn archive_with(extra: &[(&str, &str)]) -> Vec<u8> {
     use desen_core::base::archive::{Archive, Entry};
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../app.desen");
+    let dir = std::env::var_os("DESEN_APP_TEST_SOURCE")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../app.desen"));
     let mut entries = desen_core::base::archive::archive_folder(&dir).unwrap().into_entries();
     entries.extend(
         extra.iter().map(|(path, text)| Entry { path: path.to_string(), bytes: text.as_bytes().to_vec() }),
@@ -497,9 +499,9 @@ impl Direct {
         things
             .into_iter()
             .filter(|&t| {
-                self.engine
-                    .identity(t)
-                    .is_some_and(|i| i.contains("/layers-panel/layer[") && i.ends_with(']'))
+                self.engine.identity(t).is_some_and(|i| {
+                    i.contains("/layers-panel/layer[") && i.ends_with(']') && !i.contains("%40example%3A")
+                })
             })
             .collect()
     }
@@ -718,8 +720,21 @@ impl Direct {
 
     /// Whether the Layers row of a document thing is highlighted.
     fn highlighted(&self, identity: &str) -> Option<String> {
-        let row = format!("{ROOT}/sidebar/layers-panel/layer{}", key(identity));
-        state(self.tree().node(&row), "selected").map(str::to_string)
+        let prefix =
+            format!("{ROOT}/sidebar/layers-panel/layer[\"{}", desen_core::syntax::identity::escape(identity));
+        let states: Vec<_> = self
+            .tree()
+            .nodes
+            .values()
+            .filter(|n| {
+                n.id.starts_with(&prefix)
+                    && (n.id[prefix.len()..].starts_with("\"]")
+                        || n.id[prefix.len()..].starts_with("%40example%3A"))
+                    && n.id.ends_with(']')
+            })
+            .filter_map(|n| state(n, "selected"))
+            .collect();
+        if states.contains(&"true") { Some("true".into()) } else { states.first().map(|s| (*s).into()) }
     }
 
     /// The selection mark's box in the viewport, when it shows.
@@ -863,11 +878,11 @@ fn the_drawn_editor_opens_no_project() {
     let mut p = Direct::start();
     p.settle();
     p.save("playground-drawn-editor");
-    // The running editor opened its package: its page, ten templates and the entry
-    // page's 35 things are listed.
+    // The running editor opened its package: its page, eleven templates and the entry
+    // page's 36 things are listed.
     assert_eq!(sidebar_rows(&p, "pages-panel/page"), 1);
-    assert_eq!(sidebar_rows(&p, "templates-panel/template"), 10);
-    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 35);
+    assert_eq!(sidebar_rows(&p, "templates-panel/template"), 11);
+    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 36);
     assert_drawn_editor_opens_no_project(&p);
     // No tick reported a runtime error, R7213 among them (`Direct::tick`).
     assert!(p.stored.is_empty());
@@ -1962,7 +1977,7 @@ fn plus_page_creates_an_empty_workspace_then_plain_independent_things() {
     p.select(&thing("sidebar"));
     p.press(part(&p, "sidebar/pages-panel/header/create-page"));
     assert_eq!(open_page(&p), "pages/page-1.dsn");
-    assert_eq!(page_rows(&p).len(), 12);
+    assert_eq!(page_rows(&p).len(), 13);
     assert!(layer_names(&p).is_empty());
     assert!(p.engine.find(&format!("{ROOT}/properties-panel")).is_none());
     assert_eq!(p.mark(), None);
@@ -2185,12 +2200,13 @@ fn deleting_a_page_asks_once_more_and_opens_another() {
     p.press(p.engine.find(&x).unwrap());
     p.press(p.engine.find(&x).unwrap());
     p.save("playground-page-deleted");
-    assert_eq!(page_rows(&p).len(), 10);
+    assert_eq!(page_rows(&p).len(), 11);
     assert!(!page_rows(&p).iter().any(|(file, _)| file == "templates/tool-button.dsn"));
     assert_eq!(open_page(&p), "pages/playground.dsn", "the launch page");
     assert!(p.engine.find(&format!("{ROOT}/properties-panel")).is_none(), "nothing is selected");
     // The last page has no "×".
     for name in [
+        "example-editor",
         "example-name",
         "layer-row",
         "node-view",
@@ -2225,7 +2241,7 @@ fn edits_live_in_the_running_editor_and_a_relaunch_shows_the_package_as_it_was()
     p.add_at(260.0, 20.0);
     let born = "pages/playground.dsn#thing-1".to_string();
     assert_eq!(p.highlighted(&born).as_deref(), Some("true"));
-    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 36);
+    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 37);
     assert!(p.engine.find(&drawn_identity(&born, &born)).is_some(), "the canvas draws the edited page");
     p.row_field("geometry.position.x");
     assert_eq!(p.field_value("geometry.position.x").as_deref(), Some(""), "its row places it, not the click");
@@ -2245,7 +2261,7 @@ fn edits_live_in_the_running_editor_and_a_relaunch_shows_the_package_as_it_was()
     let mut again = p.relaunch(archive_with(&[SKETCH]));
     again.settle();
     again.save("playground-relaunched");
-    assert_eq!(sidebar_rows(&again, "layers-panel/layer"), 35, "the editor's own page as it was");
+    assert_eq!(sidebar_rows(&again, "layers-panel/layer"), 36, "the editor's own page as it was");
     let row = again.page_row("sketch");
     again.press(row);
     assert_eq!(layer_names(&again), ["sketch", "frame"]);
@@ -2363,7 +2379,9 @@ fn row_ids(p: &Direct) -> Vec<String> {
         .filter_map(|t| p.engine.identity(t).map(|i| i.to_string()))
         .filter(|i| {
             i.strip_prefix(&prefix).is_some_and(|rest| {
-                rest == ".name" || rest.rsplit('/').next().is_some_and(|part| part.starts_with(".row["))
+                rest == ".name"
+                    || !rest.starts_with(".example/")
+                        && rest.rsplit('/').next().is_some_and(|part| part.starts_with(".row["))
             })
         })
         .filter_map(|row| p.tree().nodes.get(&format!("{row}/.name")).map(|n| n.name.clone()))
@@ -2910,9 +2928,9 @@ fn a_malformed_package_name_starts_nothing_and_says_why() {
     p.new_project("Desen/Demo");
     p.save("playground-new-project-refused");
     assert_eq!(p.project_error().as_deref(), Some("The `package` line names the package as `owner/name`."));
-    assert_eq!(page_rows(&p).len(), 11, "the editor's own pages");
+    assert_eq!(page_rows(&p).len(), 12, "the editor's own pages");
     assert_eq!(open_page(&p), "pages/playground.dsn");
-    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 35);
+    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 36);
     assert_eq!(p.highlighted(&title).as_deref(), Some("true"), "the selection stays");
     assert_eq!(p.row_value("content.text.value").as_deref(), Some("\"Pages\""));
     // Text that parses as another identity, here with a comment after it,
@@ -3296,7 +3314,11 @@ fn layer_row_page_shows_selected_nested_instance_and_undrawn() {
     assert_eq!(fill("thing"), [0xED, 0xED, 0xED, 255]);
     assert_eq!(fill("selected"), [0xDC, 0xEE, 0xFF, 255], "the selected row is highlighted");
     let indent = |row: &str| p.engine.bounds(name(row)).unwrap().x - root(row).x;
-    assert_eq!((indent("thing"), indent("nested")), (8.0, 8.0 + 2.0 * 12.0), "one step in per level");
+    assert_eq!(
+        (indent("thing"), indent("nested")),
+        (24.0, 24.0 + 2.0 * 12.0),
+        "a toggle gutter and one step in per level"
+    );
     // A button's texts are its name, not nodes of their own: the template's
     // name is seen in its pixels.
     let template = drawn_in(&p, "layer-row", "instance", "template");
@@ -3548,7 +3570,7 @@ fn the_playground_page_draws_the_editor_in_use_with_a_sample_project() {
     assert!(p.engine.find(&panel).is_none(), "no Properties");
     // The running editor still edits its own package.
     assert_eq!(sidebar_rows(&p, "pages-panel/page"), 1);
-    assert_eq!(sidebar_rows(&p, "templates-panel/template"), 10);
+    assert_eq!(sidebar_rows(&p, "templates-panel/template"), 11);
     assert_eq!(page_rows(&p).iter().filter(|(_, open)| *open).count(), 1);
     assert!(p.stored.is_empty());
 }
@@ -4867,4 +4889,259 @@ fn app_handle_regions_are_editable_and_have_a_continuous_resize_to_rotate_transi
             }
         }
     }
+}
+
+fn variant_row(p: &mut Direct, template: &str, index: usize) -> u64 {
+    p.layer_row(&format!("templates/{template}.dsn#{template}@example:{index}"))
+}
+
+fn variant_field_id(row: &str) -> String {
+    format!("{ROOT}/properties-panel/.example/.row{}/.field", key(row))
+}
+
+fn variant_value(p: &Direct, row: &str) -> Option<String> {
+    p.tree().nodes.get(&variant_field_id(row))?.value.clone()
+}
+
+fn variant_assign(p: &mut Direct, row: &str, value: &str) {
+    let field = p.field(&variant_field_id(row));
+    p.commit(field, value);
+}
+
+#[test]
+fn variant_values_edit_only_the_selected_example_and_keep_its_selection() {
+    let mut p = Direct::start();
+    p.press(p.page_row("tool-button"));
+    let active = variant_row(&mut p, "tool-button", 1);
+    p.press(active);
+    assert_eq!(variant_value(&p, "arguments.active").as_deref(), Some("true"));
+    assert_eq!(variant_value(&p, "arguments.label").as_deref(), Some("\"Select\""));
+    variant_assign(&mut p, "arguments.label", "\"Choose\"");
+    assert_eq!(
+        p.tree().node(&p.engine.identity(drawn_in(&p, "tool-button", "active", "")).unwrap()).name,
+        "Choose"
+    );
+    assert_eq!(
+        p.tree().node(&p.engine.identity(drawn_in(&p, "tool-button", "inactive", "")).unwrap()).name,
+        "Add"
+    );
+    assert_eq!(
+        p.tree().node(&format!("{ROOT}/stage/toolbar/select")).name,
+        "Select",
+        "an instance keeps its authored arguments"
+    );
+    let before = p.engine.state(ROOT, "document").unwrap();
+    variant_assign(&mut p, "arguments.active", "42");
+    assert_eq!(p.engine.state(ROOT, "document"), Some(before), "a wrong parameter type is refused");
+    assert!(p.tree().nodes.contains_key(&variant_field_id("arguments.active").replace("/.field", "/.error")));
+    let before = p.engine.state(ROOT, "document").unwrap();
+    variant_assign(&mut p, "arguments.active", "true, false");
+    assert_eq!(p.engine.state(ROOT, "document"), Some(before), "a value field accepts exactly one value");
+    variant_assign(&mut p, "arguments.active", "");
+    assert_eq!(
+        variant_value(&p, "arguments.active").as_deref(),
+        Some(""),
+        "clearing removes only the example argument"
+    );
+    variant_assign(&mut p, "name", "inactive");
+    assert!(
+        p.engine
+            .find(&drawn_identity(&example("tool-button", "active"), &example("tool-button", "active")))
+            .is_some(),
+        "a duplicate name is refused"
+    );
+    variant_assign(&mut p, "name", "chosen");
+    assert_eq!(variant_value(&p, "name").as_deref(), Some("chosen"));
+    assert!(
+        p.engine
+            .find(&drawn_identity(&example("tool-button", "chosen"), &example("tool-button", "chosen")))
+            .is_some()
+    );
+    assert_eq!(p.highlighted("templates/tool-button.dsn#tool-button").as_deref(), Some("true"));
+    p.save("app-variant-values");
+}
+
+const VARIANT_PROBE: (&str, &str) = (
+    "templates/badge.dsn",
+    r##"thing badge
+  geometry.size.width: $width
+  geometry.size.height: 40
+  appearance.fill.color: $color
+  structure.template: true
+  structure.parameters: { $width: number = 80, $color: color = #DDDDDD, $label: text = "Badge" }
+  structure.example: [
+    { name: calm },
+    { name: alert, arguments: { width: 120, color: #FF0000, label: trim(" Badge ") }, states: { "badge/caption@state.local:$counter": 7 }, forced: { "badge/caption": { interaction.pointer.hovered: true } } },
+  ]
+
+  thing caption
+    state.local: { $counter: number = 0 }
+    content.text.value: "{$label}: {$counter}"
+    content.text.size: 12
+    content.text.fill: self.interaction.pointer.hovered ? #FF0000 : #0000FF
+"##,
+);
+
+#[test]
+fn variant_creation_copies_arguments_states_and_forced_readouts_without_new_things() {
+    let mut p = Direct::start_with(archive_with(&[VARIANT_PROBE]));
+    p.press(p.page_row("badge"));
+    let row = variant_row(&mut p, "badge", 1);
+    p.press(row);
+    let source_names = layer_names(&p);
+    let add = p.engine.find(&format!("{ROOT}/sidebar/layers-panel/add-example")).unwrap();
+    p.press(add);
+    assert_eq!(variant_value(&p, "name").as_deref(), Some("example-1"));
+    assert_eq!(variant_value(&p, "arguments.width").as_deref(), Some("120"));
+    assert_eq!(variant_value(&p, "arguments.label").as_deref(), Some("trim(\" Badge \")"));
+    assert_eq!(variant_value(&p, "states.badge/caption@state.local:$counter").as_deref(), Some("7"));
+    assert_eq!(
+        variant_value(&p, "forced.badge/caption.interaction.pointer.hovered").as_deref(),
+        Some("true")
+    );
+    assert_eq!(layer_names(&p), source_names, "only the example list changes");
+    variant_assign(&mut p, "states.badge/caption@state.local:$counter", "8");
+    let caption = drawn_in(&p, "badge", "example-1", "caption");
+    assert_eq!(p.tree().node(&p.engine.identity(caption).unwrap()).name, "Badge: 8");
+    assert_eq!(
+        p.tree().node(&p.engine.identity(drawn_in(&p, "badge", "alert", "caption")).unwrap()).name,
+        "Badge: 7"
+    );
+    let before = p.engine.state(ROOT, "document").unwrap();
+    variant_assign(&mut p, "forced.badge/caption.interaction.pointer.hovered", "1");
+    assert_eq!(p.engine.state(ROOT, "document"), Some(before), "forced readout values use their real type");
+    variant_assign(&mut p, "forced.badge/caption.interaction.pointer.hovered", "false");
+    let child = "templates/badge.dsn#badge/caption@example:2";
+    let row = p.layer_row(child);
+    p.press(row);
+    assert_eq!(
+        variant_value(&p, "name").as_deref(),
+        Some("example-1"),
+        "child selection keeps its example context"
+    );
+    p.save("app-variant-copy");
+}
+
+#[test]
+fn variant_layers_group_all_named_app_examples_under_their_template() {
+    let mut p = Direct::start();
+    for (name, labels) in [
+        ("tool-button", vec!["inactive", "active", "disabled"]),
+        ("page-item", vec!["page", "current", "deleting"]),
+        ("selection-handle", vec!["normal", "hover"]),
+        ("selection-mark", vec!["frame", "point"]),
+        ("property-group", vec!["closed", "open"]),
+        ("properties-panel", vec!["selected"]),
+        ("example-editor", vec!["parameters", "hover"]),
+        ("layer-row", vec!["thing", "selected", "nested", "instance", "undrawn", "collapsed", "expanded"]),
+        (
+            "property-row",
+            vec![
+                "written",
+                "empty",
+                "read-only",
+                "invalid",
+                "refused",
+                "name",
+                "key",
+                "boolean",
+                "options",
+                "options-hover",
+                "color",
+                "color-empty",
+            ],
+        ),
+    ] {
+        p.press(p.page_row(name));
+        let common = p.layer_row(&format!("templates/{name}.dsn#{name}"));
+        let x = p.engine.bounds(common).unwrap().x;
+        for (i, label) in labels.iter().enumerate() {
+            let branch = variant_row(&mut p, name, i);
+            let id = p.engine.identity(branch).unwrap();
+            assert_eq!(p.tree().node(&id).name, *label);
+            assert!(p.engine.bounds(p.engine.find(&format!("{id}/.name")).unwrap()).unwrap().x > x + 12.0);
+            p.press(branch);
+            assert_eq!(variant_value(&p, "name").as_deref(), Some(*label));
+        }
+    }
+}
+
+#[test]
+fn variant_branch_collapse_hides_only_its_layer_projection() {
+    let mut p = Direct::start_with(archive_with(&[VARIANT_PROBE]));
+    p.press(p.page_row("badge"));
+    let branch = variant_row(&mut p, "badge", 0);
+    let id = p.engine.identity(branch).unwrap();
+    let child = "templates/badge.dsn#badge/caption";
+    let child_row = format!("{ROOT}/sidebar/layers-panel/layer{}", key(child));
+    assert!(p.engine.find(&child_row).is_some());
+    let child_name = p.engine.bounds(p.engine.find(&format!("{child_row}/.name")).unwrap()).unwrap();
+    let branch_name = p.engine.bounds(p.engine.find(&format!("{id}/.name")).unwrap()).unwrap();
+    assert!(child_name.x > branch_name.x, "a child label is indented inside its variant branch");
+    let before = p.engine.state(ROOT, "document").unwrap();
+    p.press(p.engine.find(&format!("{id}/.expand")).unwrap());
+    assert!(p.engine.find(&format!("{ROOT}/sidebar/layers-panel/layer{}", key(child))).is_none());
+    assert!(p.engine.bounds(drawn_in(&p, "badge", "calm", "")).is_some(), "the drawing stays");
+    assert_eq!(p.engine.state(ROOT, "document"), Some(before), "folding writes no document node");
+    p.press(p.engine.find(&format!("{id}/.expand")).unwrap());
+    assert!(p.engine.find(&format!("{ROOT}/sidebar/layers-panel/layer{}", key(child))).is_some());
+}
+
+#[test]
+fn all_parent_layers_can_fold_and_leaf_layers_have_no_toggle() {
+    let tree = (
+        "pages/layer-tree.dsn",
+        "page layer-tree\n\nthing scene\n  geometry.size: 300\n  appearance.fill.color: #FFFFFF\n\n  thing group\n    geometry.size: 100\n\n    thing leaf\n      geometry.size: 20\n      appearance.fill.color: #FF0000\n\n  thing sibling\n    geometry.size: 20\n",
+    );
+    let mut p = Direct::start_with(archive_with(&[tree]));
+    p.press(p.page_row("layer-tree"));
+    let root = "pages/layer-tree.dsn#scene";
+    let parent = format!("{root}/group");
+    let child = format!("{parent}/leaf");
+    let sibling = format!("{root}/sibling");
+    let toggle = |source: &str| format!("{ROOT}/sidebar/layers-panel/layer{}/.expand", key(source));
+    let row = |source: &str| format!("{ROOT}/sidebar/layers-panel/layer{}", key(source));
+    for source in [root, &parent] {
+        assert!(p.engine.find(&toggle(source)).is_some(), "parent {source} has a toggle");
+    }
+    for source in [&child, &sibling] {
+        assert!(p.engine.find(&toggle(source)).is_none(), "leaf {source} has no toggle");
+    }
+    let before = p.engine.state(ROOT, "document").unwrap();
+    p.press(p.engine.find(&toggle(&parent)).unwrap());
+    assert!(p.engine.find(&row(&child)).is_none());
+    assert!(p.engine.find(&row(&sibling)).is_some());
+    let drawn = p.drawn(root, &child);
+    p.press(drawn);
+    assert!(p.engine.find(&row(&child)).is_some(), "canvas selection reveals the ancestor path");
+    p.press(p.engine.find(&toggle(root)).unwrap());
+    assert!(p.engine.find(&row(&parent)).is_none());
+    assert!(p.engine.find(&row(&sibling)).is_none());
+    assert!(p.engine.bounds(drawn).is_some(), "folding does not unmount the drawing");
+    assert_eq!(p.engine.state(ROOT, "document"), Some(before));
+    // Select another node before returning to the hidden child.
+    p.press(p.drawn(root, root));
+    p.press(drawn);
+    assert!(p.engine.find(&row(&child)).is_some());
+    p.press(p.page_row("tool-button"));
+    assert!(p.engine.find(&toggle("templates/tool-button.dsn#tool-button")).is_some());
+    for index in 0..3 {
+        assert!(
+            p.engine
+                .find(&toggle(&format!("templates/tool-button.dsn#tool-button@example:{index}")))
+                .is_none(),
+            "an example without source children has no toggle"
+        );
+    }
+    p.press(p.page_row("property-row"));
+    let field = "templates/property-row.dsn#property-row/field";
+    assert!(p.engine.find(&toggle(field)).is_some(), "a nested template parent has a toggle");
+    let choose = format!("{field}/choose");
+    assert!(p.engine.find(&row(&choose)).is_some());
+    p.press(p.engine.find(&toggle(field)).unwrap());
+    assert!(p.engine.find(&row(&choose)).is_none());
+    assert!(p.engine.find(&row("templates/property-row.dsn#property-row/name")).is_some());
+    p.press(p.engine.find(&toggle(field)).unwrap());
+    assert!(p.engine.find(&row(&choose)).is_some());
+    p.save("app-all-layer-folding");
 }

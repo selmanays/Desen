@@ -4,6 +4,20 @@ Kurucunun sorgulamasıyla ortaya çıkan önemli konular. Her soru neyi açığa
 
 Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **uygulanıyor**, **kapandı**.
 
+## 2026-10-05 — Bütün katmanları açma/kapama ve macOS imleci
+
+**İstek.** Açma/kapama bütün çocuklu katmanlarda çalışsın; yapraklarda görünmesin. Tutamaç hover’ı ve jestler çalışırken imlecin pırpırlayıp normale dönmesi düzelsin. Kurucu bunun macOS App’te olduğunu belirtti.
+
+**Karşılığı.** App’in `layer-row` template’i bütün kaynak ağacında kullanılır; kapatma belgeyi veya canvas’ı değiştirmez, canvas seçimi üst dalları açar. Native shell, AppKit’in desteklemediği `ActiveAlways + CursorUpdate` birleşimini kullanıyordu. Hover sürekli izlenir; imleç için key window’da çalışan ayrı tracking alanı kurulur. Engine veya tutamaç tasarımına özel bir davranış eklenmez. **Doğrulama.** Yeni katman testi eski pakette başarısız, güncel pakette başarılıdır. AppKit tracking testi önce hatayı yakaladı; düzeltme sonrası ve gerçek pencere smoke koşusu geçti. Tam kontrol seti ve üç arayüzden yeniden kurma testi geçti. **Durum: uygulandı; insan kontrolü bekliyor.**
+
+## 2026-10-05 — Çeşitleri şablon altında seçmek ve düzenlemek
+
+**İstek.** Kurucu bütün çeşitli App şablonlarını hiyerarşik göstermeyi; çeşidi canvas veya Layers’tan seçince değerlerini sağ panelden düzenlemeyi ve yeni çeşit oluşturmayı istedi. Parametre ve ifadelerin input olarak kalmasını kabul etti; hover gibi durumlar da genel mekanizmayı kullanmalı.
+
+**Uygulama.** Mevcut `structure.example` argument/state/forced alanları ortak tanımdan ayrı düzenlenir. Her dal aynı kaynak ağacını gösterir. `+ Variant` seçili örneği kopyalar; genel `set` ve checker ile yazılır. Çeşit adı runtime davranışı seçmez; davranışın mevcut parametre/state/readout bağı korunur. **Doğrulama.** Beş yeni App testi eski pakette başarısızdır; güncel 83 App testi, tam kontrol seti ve üç yeniden kurma testi geçti. Canlı web’de hiyerarşi, çeşit seçimi ve inspector doğrulandı. **Durum: uygulandı; insan kontrolü bekliyor.**
+
+**Hız kontrolü.** Tek başına release ölçümünde commit 59,1 ms çıktı; önceki paket aynı engine ile 51,3 ms. İlk başlatma 101,1 ms; önceki paket 89,8 ms. 50/100 ms bütçeleri değiştirilmedi; bu aşama bu iki sınırı karşılamıyor.
+
 ## 2026-10-05 — İsimlerin eski yeri ve görünür seçim ölçüleri
 
 **İstek.** İsim yazıları eski yerine dönsün; seçim çizgisi ve tutamaçlar küçük ve ince görünmesin.

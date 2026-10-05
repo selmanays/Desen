@@ -13,7 +13,7 @@ thing properties-panel
   scroll.scrollable: true
   scroll.virtualization: true
   state.derived: { $groups = group-by($rows, $row -> $row.group ?? join(slice(split($row.key, "."), 0, 1), "")) }
-  events.custom: [edit: { command: desen::Command, row: text }, pending: { key: text }, rename: { command: desen::Command }]
+  events.custom: [edit: { command: desen::Command, row: text }, pending: { key: text }, rename: { command: desen::Command }, example-edit: { command: desen::Command, row: text, index: number }]
   structure.template: true
   // $name is the edited thing's name and $renamed what the Name row renames: the thing, or its page by its file. $rows
   // are the rows, each by its id: its key text, or a key row's path and key form. $subject is the edited thing, $texts
@@ -21,6 +21,10 @@ thing properties-panel
   // host refused a row's last command, with that row's id as its key; the Name row's key is none.
   structure.parameters: {
     $document: desen::Package?,
+    $exampleRoot: text?,
+    $exampleIndex: number = 0,
+    $exampleValue: any?,
+    $exampleParameters: list<any> = [],
     $name: text = "",
     $root: boolean = false,
     $position: { x: number, y: number } = { x: 0, y: 0 },
@@ -69,6 +73,23 @@ thing properties-panel
     content.text.size: 11
     content.text.fill: #6B6B6B
     accessibility.role: heading
+
+  thing example
+    exampleIndex: $exampleIndex
+    examples: $exampleValue
+    parameters: $exampleParameters
+    refusal: $refusal
+    root: $exampleRoot ?? ""
+    existence.mounted: $exampleRoot != none
+    events.on.edit: emit example-edit { command: event.command, row: event.row, index: event.index }
+    structure.instance: example-editor
+
+  thing shared
+    existence.mounted: $exampleRoot != none
+    content.text.value: "Shared template properties"
+    content.text.weight: 600
+    content.text.size: 11
+    content.text.fill: #6B6B6B
 
   thing name
     key: "Name"

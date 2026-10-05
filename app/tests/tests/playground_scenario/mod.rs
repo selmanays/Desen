@@ -415,7 +415,9 @@ impl Session {
 
     /// The rows of the Layers panel, in tree order.
     pub fn layer_rows(&self) -> Vec<u64> {
-        self.find_all(|i| i.contains("/layers-panel/layer[") && i.ends_with(']'))
+        self.find_all(|i| {
+            i.contains("/layers-panel/layer[") && i.ends_with(']') && !i.contains("%40example%3A")
+        })
     }
 
     /// The rows of the Pages panel, in order.

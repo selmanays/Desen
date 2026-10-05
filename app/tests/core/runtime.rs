@@ -200,6 +200,7 @@ fn launch_opens_the_entry_page_and_lists_every_page() {
         .collect();
     let labels: Vec<Value> = templates.iter().map(|&r| h.leaf(r, "content.text.value")).collect();
     let files = [
+        "templates/example-editor.dsn",
         "templates/example-name.dsn",
         "templates/layer-row.dsn",
         "templates/node-view.dsn",
@@ -257,7 +258,7 @@ fn the_drawn_editor_opens_no_project() {
         "the running editor's project"
     );
     assert_eq!(copies(&h, &pages_prefix()).len(), 1);
-    assert_eq!(copies(&h, &templates_prefix()).len(), 10);
+    assert_eq!(copies(&h, &templates_prefix()).len(), 11);
     let nodes = drawn_nodes(&mut h);
     let ids: Vec<String> = nodes
         .iter()
@@ -435,6 +436,7 @@ fn layers_show_the_open_page_tree_root_first() {
         "layers-panel",
         "title",
         "add-root",
+        "add-example",
         "layer",
         "stage",
         "workspace",
@@ -453,8 +455,8 @@ fn layers_show_the_open_page_tree_root_first() {
         let row = layer(h, id);
         h.leaf(row, "layout.distribution.padding.start")
     };
-    assert_eq!(depth(&mut h, ROOT), Value::Number(8.0));
-    assert_eq!(depth(&mut h, &format!("{ROOT}/stage/workspace/board")), Value::Number(8.0 + 3.0 * 12.0));
+    assert_eq!(depth(&mut h, ROOT), Value::Number(24.0));
+    assert_eq!(depth(&mut h, &format!("{ROOT}/stage/workspace/board")), Value::Number(24.0 + 3.0 * 12.0));
 }
 
 /// 08 §9.4 item 4: a Layers row shows an instance's template by its name,

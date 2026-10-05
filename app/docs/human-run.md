@@ -4,6 +4,21 @@ Son güncelleme: 2026-10-05
 
 Kurucunun Desen App sürüm 1'i elle denemesi için iki liste: kısa koşu ve görsel kontrol ([sürüm 1](version-1.md), Başarı ölçütü).
 
+## Şablon çeşitleri — 5 Ekim 2026
+
+- [ ] `tool-button` altında `inactive`, `active`, `disabled` dalları görünür. İç katmanı olmayan bu dallarda açma/kapama oku görünmez.
+- [ ] `active` seçilince `Variant values` içinde `active: true`, `label: "Select"` görünür. Label’i değiştirince yalnız bu çizim değişir; toolbar değişmez.
+- [ ] Boş parametre template’in yazılmış default’una bırakır. Yanlış tür ve yinelenen çeşit adı reddedilir.
+- [ ] `+ Variant` seçili çeşidin değerlerini kopyalar; adını ve değerlerini düzenlemek mümkündür. Yeni bir kaynak Thing oluşmaz.
+- [ ] Canvas’tan başka bir çeşidin çocuğunu seçince sağ panel o çeşidin bağlamını korur. Ortak property değişikliği bütün çeşitlere yansır.
+- [ ] `property-row` içindeki state ve hover örnekleri ile `selection-handle` çeşitleri de aynı düzenleme yolunu kullanır.
+
+## Katman ağacı ve macOS imleci — 5 Ekim 2026
+
+- [ ] Page veya template içindeki çocuklu katmanı kapat/aç: yalnız alt satırları kapanır; tuvaldeki Thing görünmeye devam eder. Çocuğu olmayan katmanda ok yoktur.
+- [ ] Kapalı katmanın içindeki Thing’i tuvalden seç: Layers’ta üst dallar açılır ve seçili Thing görünür.
+- [ ] macOS App’te dört köşede resize ve dış çevrede rotate imlecini dene; pointer durunca da doğru imleç kalsın. Hover rengi ve sürükleme çalışsın.
+
 ## Thing boyutlandırma — ayrı kabul
 
 - [ ] Seçili Thing'in dört köşesindeki kutucukları ve kenarları sürükle: boyut değişsin, bırakınca seçim kalsın.

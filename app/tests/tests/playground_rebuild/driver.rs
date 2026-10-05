@@ -452,7 +452,10 @@ impl Driver {
         let mut rows: Vec<(String, SemanticsNode)> = self
             .editor()
             .filter(|n| n.id.rsplit('/').next().is_some_and(|s| s.starts_with("layer[")))
-            .filter_map(|n| Some((last_key(&n.id)?, n.clone())))
+            .filter_map(|n| {
+                let id = last_key(&n.id)?;
+                (!id.contains("@example:")).then(|| (id, n.clone()))
+            })
             .collect();
         rows.sort_by(|a, b| a.1.bounds.y.total_cmp(&b.1.bounds.y));
         rows
@@ -677,11 +680,17 @@ impl Driver {
 
     /// The Layers rows highlighted.
     fn highlighted(&self) -> Vec<String> {
-        self.layer_rows()
-            .into_iter()
-            .filter(|(_, n)| state(n, "selected") == Some("true"))
-            .map(|(i, _)| i)
-            .collect()
+        let mut selected: Vec<String> = self
+            .editor()
+            .filter(|n| {
+                n.id.rsplit('/').next().is_some_and(|s| s.starts_with("layer["))
+                    && state(n, "selected") == Some("true")
+            })
+            .filter_map(|n| Some(last_key(&n.id)?.split("@example:").next()?.to_string()))
+            .collect();
+        selected.sort();
+        selected.dedup();
+        selected
     }
 
     /// What a person sees of a selected thing: its Layers row alone
@@ -1065,12 +1074,12 @@ impl Driver {
         Err(format!("the canvas did not pan `{identity}` to a clickable point"))
     }
 
-    /// Where a person clicks a drawn node: just inside its top-left corner,
+    /// Where a person clicks a drawn node: one pixel inside its top-left corner,
     /// when that point is in the window and under none of the editor's own
     /// controls.
     fn spot(&self, node: &SemanticsNode) -> Option<(f32, f32)> {
-        let x = node.bounds.x + (node.bounds.width / 2.0).min(4.0);
-        let y = node.bounds.y + (node.bounds.height / 2.0).min(4.0);
+        let x = node.bounds.x + (node.bounds.width / 2.0).min(1.0);
+        let y = node.bounds.y + (node.bounds.height / 2.0).min(1.0);
         let covered = self.editor().any(|n| {
             n.id != node.id
                 && x >= n.bounds.x
