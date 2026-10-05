@@ -1,6 +1,6 @@
 # Desen App sürüm 1
 
-Son güncelleme: 2026-10-04
+Son güncelleme: 2026-10-05
 
 Desen App sürüm 1, Desen editörünün ilk sürümüdür: bir infinite canvas, bir toolbar, Project, Pages ve Layers panelleri ve bir Properties paneli. Sürüm 2 aynı `app/app.desen/` tasarımını geliştirir; editör adım adım ürünleşir. İlk sürüm mimarinin uçtan uca çalıştığını kanıtlar:
 - thing'lerin sadece property'lerle her şeye dönüşebildiğini,
@@ -158,7 +158,7 @@ Desen App sürüm 1 iki koşulla başarılıdır:
 
 Durum:
 - (1)'in arayüzle kurulumu testle kanıtlandı. `the_playground_rebuilds_itself_through_its_own_ui` betiği çalışan app'te sadece girdilerle oynatır; `the_rebuilt_playground_browses_like_the_original` kurulan editor'ün aynı gezindiğini, `the_rebuilt_playground_rebuilds_itself` kendini aynı karelerle yeniden kurduğunu gösterir.
-- Zamanlama kapıları `scripts/check.sh`’ta değildir. Hedefler: seçim değişimi ≤ 16 ms, commit ≤ 50 ms, App’i yeniden açmak ≤ 100 ms. 5 Ekim Mac release ölçümü, hover kenarlığı eklendikten sonra: seçim 17,5 ms, commit 70,9 ms, açık App’te çalışma alanını yeniden açmak 11,3 ms; ilk başlatma 118,1 ms. Önceki aşamada seçim 20,9 ms, commit 66,8 ms idi. Seçim ve commit bütçeleri aşılmıştır; performans işi açıktır. Sınırlar değiştirilmedi.
+- Zamanlama kapıları `scripts/check.sh`’ta değildir. Hedefler: seçim değişiminin ortancası ≤ 16 ms, commit’in ortancası ≤ 50 ms, App’i yeniden açmak ≤ 100 ms. 5 Ekim motor bakımı sonrası, diğer ağır koşular bittikten sonra alınan Mac release ölçümü: seçim 14,7 ms, commit 48,0 ms, yeniden açma 10,3 ms; ilk başlatma 71,3 ms. Üç kapı geçti; seçim ve yeniden açma testleri de artık sınırı doğrular. Önceki aşamada seçim 17,5 ms, commit 70,9 ms idi. Sistem yükü yüksek ara koşularda sınır aşımı da görüldü; sonuçlar [performans belgesinde](../../docs/performance.md). Büyük listeler için performans yol haritası devam eder.
 - Çizilen editor'ün seçili hali (Properties'i çizilmiş bir örnek) zamanlama yüzünden şimdilik yoktur; scroller'lar ekran dışını ayıklayınca ([performance.md](../../docs/performance.md) yol haritası, adım 4) geri gelir. Bu, lead'in kararıdır ve kurucunun onayını bekler.
 - Canlı ajan koşusu, insan koşusu ve (2) kurucunun gözden geçirmesini bekler: [insan kontrolü](human-run.md).
 

@@ -10,6 +10,7 @@ Kurucunun Desen App sürüm 1'i elle denemesi için iki liste: kısa koşu ve g�
 - [ ] `toolbar` template’inde Add/Select/Delete instance’ları görünür; Screen’de tek `toolbar` instance’ı vardır.
 - [ ] Çalışan toolbar’da metne tıklamak da araç seçer. Canvas’taki toolbar örneğine tıklamak yalnız tasarımı seçer.
 - [ ] Properties input’unda yazma, Enter, dropdown seçimi, renk önizlemesi ve hata çerçevesi çalışır.
+- [ ] Web ve macOS’ta `toolbar` kökünü seç; Properties’i sonuna kadar aşağı ve tekrar yukarı kaydır. `R7205` çıkmasın; panel ve tuval yerleşimi korunmuş olsun.
 
 ## Seçim ve hover kenarlığı — 5 Ekim 2026
 

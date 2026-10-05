@@ -376,6 +376,8 @@ pub(super) struct Solver<'a> {
     pub env: Environment,
     pub pass: u64,
     pub virtualize: bool,
+    /// A real fit measurement must not contain estimates from its domain.
+    pub whole_domain: Option<NodeId>,
     pub unsettled: bool,
     /// Sorted scrollers whose offset is not corrected by anchoring.
     pub skip_anchoring: &'a [NodeId],
@@ -428,6 +430,7 @@ impl Layout {
             env: self.env,
             pass: self.pass,
             virtualize: true,
+            whole_domain: None,
             unsettled: false,
             skip_anchoring: &self.skip_anchoring,
             lay_out: &self.lay_out,
@@ -502,6 +505,7 @@ impl Layout {
             env: self.env,
             pass: self.pass,
             virtualize: false,
+            whole_domain: None,
             unsettled: false,
             skip_anchoring: &[],
             lay_out: &[],
@@ -775,7 +779,10 @@ impl<'a> Solver<'a> {
 
     pub fn measures_whole(&self, id: NodeId) -> bool {
         let info = self.info(id);
-        info.measure_whole || info.virt.is_some_and(|scroller| self.info(scroller).measure_whole)
+        info.measure_whole
+            || info.virt.is_some_and(|scroller| {
+                self.whole_domain == Some(scroller) || self.info(scroller).measure_whole
+            })
     }
 
     /// Whether a flow measures `id` whole as soon as it starts (L5 step 1),

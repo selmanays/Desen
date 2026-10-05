@@ -4,6 +4,14 @@ Kurucunun sorgulamasıyla ortaya çıkan önemli konular. Her soru neyi açığa
 
 Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **uygulanıyor**, **kapandı**.
 
+## 2026-10-05 — Kaydırma uyarısı ve genel hız bakımı
+
+**İstek.** Kurucu bakımın App’e özel yama olmadan yapılmasını istedi; `toolbar` kökü seçiliyken Properties kaydırmasında `R7205` gördü. macOS imlecinin son derlemeyle düzeldiğini ayrıca bildirdi.
+
+**Neden ve karşılığı.** İç içe sanal listelerde dış öğenin gerçek `fit` ölçümü, alt öğelerin tahminlerini içeriyordu; kaydırınca ölçüm tekrar değişiyordu. Gerçek ölçüm aynı alandaki içeriği ölçer, pencere dışındaki öğeleri dizmez veya çizmez. Ayrı scroller bağımsız kalır. Hız profilinde değişmeyen dil şeması tekrar çözülüyor ve paylaşılan tür dalları tekrar denetleniyordu. Şema türleri/imzaları paylaşılır; yerel state türünün aynı derinlikteki denetimi tekrar yapılmaz. Hücre sayacı da değişen ifade düğümünün ortak alt ağaçlarını baştan saymaz. Belge doğrulaması, hücre sınırı, üç geçiş sınırı ve hız bütçeleri korunur. Seçim ve yeniden açma testleri artık süreyi yalnız yazdırmaz, sınırı da doğrular. İmleç için mevcut AppKit tracking ve görünür imleci yeniden uygulama testleri korunur.
+
+**Kontrol.** Yeni regresyonlar eski davranışta başarısızdır. Tam kontrol, üç arayüzden yeniden kurma ve gerçek macOS pencere koşusu geçti. Üç boyutta 252 Properties kaydırması ve canlı web’de aşağı/yukarı kaydırma `R7205` üretmedi. Son release kapıları: seçim 14,7 ms, commit 48,0 ms, yeniden açma 10,3 ms. Web 8000 ve macOS son kaynakla açık. **Durum: uygulandı; insan koşusu listede bekliyor.**
+
 ## 2026-10-05 — Dış kenarlık ve aynı şablonda hover çeşidi
 
 **İstek.** Root ismi el imleci göstermesin; isim veya çizimde hover, seçimin iki katı kalınlıkta dış kenarlık ve mavi isim üretsin. Seçim ve hover birlikte kalsın. Kurucu hover’ın aynı `selection-mark` şablonunda tutamaçsız çeşit olmasını istedi.

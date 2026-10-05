@@ -424,6 +424,28 @@ fn a_measurement_that_differs_from_the_estimate_asks_for_another_pass() {
 }
 
 #[test]
+fn a_measured_virtual_container_uses_real_nested_fit_sizes() {
+    let mut scene = Scene::new(800.0, 600.0);
+    let scroller = scene.root(Style {
+        scroll: Some(Scroll { virtualization: true, ..Scroll::default() }),
+        ..sized(px(300.0), px(200.0))
+    });
+    let group = scene.add(scroller, Style { each_group: Some(1), ..Style::DEFAULT });
+    let mut rows = Vec::new();
+    let mut children = Vec::new();
+    for index in 0..40 {
+        let row = scene.add(group, Style { each_group: Some(2), ..Style::DEFAULT });
+        rows.push(row);
+        children.push(scene.add(row, sized(px(10.0), px(if index % 2 == 0 { 20.0 } else { 60.0 }))));
+    }
+    scene.run();
+    assert_eq!(scene.layout.node(group).unwrap().measured, Some(Size::new(300.0, 1600.0)));
+    assert_eq!(scene.frame(group).height, 1600.0);
+    assert!(scene.layout.node(*rows.last().unwrap()).unwrap().culled);
+    assert!(!scene.layout.laid_out_last(&scene.tree, *children.last().unwrap()));
+}
+
+#[test]
 fn an_unbounded_fit_scroller_measures_nested_virtual_items_to_size_its_viewport() {
     let mut scene = Scene::new(800.0, 600.0);
     let scroller = scene.root(Style {

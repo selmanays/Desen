@@ -1,12 +1,20 @@
 # Performans mimarisi
 
-Son güncelleme: 2026-09-27
+Son güncelleme: 2026-10-05
 
 İlke [decisions.md](decisions.md) #18'dedir: engine sadece görüneni ve değişeni hesaplar, tasarımcı hiçbir performans ayarı yapmaz. Bu doküman ilkenin nasıl gerçekleneceğini söyler. Kabul edilmiş bir tasarımdır; spec değişiklikleri engine'le birlikte, yol haritasının adımlarında girer. O zamana kadar geçerli kurallar spec'tekilerdir.
 
 ## Neden
 
-Ölçümler [build-log.md](build-log.md)'dedir (27 Eylül, 11:24). Bugünkü engine her mount edilmiş thing için iş yapar. Sanallaştırma sadece yerleşimi ve çizimi atlar, öğeleri kurmayı atlamaz. Bu yüzden 10.000 öğelik bir listede açılış 3,8 sn, bir kaydırma karesi 371 ms, bellek 1,2 GB'tır.
+27 Eylül ölçümleri [build-log.md](build-log.md)'dedir (11:24): 10.000 öğede açılış 3,8 sn, kaydırma 371 ms, bellek 1,2 GB. Engine her mount edilmiş thing için iş yapıyordu; sanallaştırma yerleşimi ve çizimi atlıyor, öğeleri kurmayı atlamıyordu. Aşağıdaki yol haritası bu daha büyük işi kapsar.
+
+## 5 Ekim bakımı
+
+- Değişmeyen şema türleri ve imzaları tekrar çözülmez. Paylaşılan yerel state türü, aynı derinlikte bir kez denetlenir; doğrulama kuralları korunur.
+- Canlı hücre sayacı değişen ifade düğümünün alanlarını karşılaştırır; ortak alt ağaçları baştan saymaz. Tam sayımla eşitlik ve `LIVE_CELLS` sınırı korunur.
+- İç içe sanal listede gerçek `fit` ölçümüne alt öğelerin tahminleri karışmaz. Pencere dışındaki öğeler ölçü için dizilmez veya çizilmez; ayrı scroller bağımsız kalır. Üç geçiş sınırı değişmez.
+
+Mac release, diğer ağır koşular bittikten sonra: seçim ortancası **14,70 ms** (sınır 16), commit ortancası **47,97 ms** (sınır 50), yeniden açma **10,31 ms** (sınır 100). Seçim ve yeniden açma testleri de artık sınır aşımında başarısızdır. Ara koşularda sistem yüküyle seçim 22,97 ms ve commit 51,74 ms görüldü; bunlar kabul sonucu sayılmadı. Bu bakım, aşağıdaki maddeleşme yol haritasını tamamlanmış saymaz.
 
 ## Model: mount ve maddeleşme
 

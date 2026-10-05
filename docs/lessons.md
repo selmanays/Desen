@@ -2,6 +2,14 @@
 
 Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğrusunu söyleyen kaynak. En yeni ders en üsttedir.
 
+## 2026-10-05 — Süreyi yazdırmak hız kapısı değildir
+
+Seçim ve yeniden açma testleri süreyi yazdırıyor ama sınırı doğrulamıyordu. Testin yeşil olması bütçenin karşılandığını göstermiyordu. Ölçülen değeri sınırla karşılaştır; sistem yükünde çıkan yüksek sonucu da kaydet. Hücre sayacının ortak ifade alt ağaçlarını baştan sayması profilde görüldü; tam sayımla eşitliği koruyarak değişen alanları saymak gerekir.
+
+## 2026-10-05 — Gerçek kapsayıcı ölçümüne tahmin karıştırma
+
+İç içe sanal listede dış öğenin `fit` ölçüsünü alt öğelerin ortalamasından hesaplayıp ölçülmüş diye saklamak, kaydırınca tekrar tekrar düzeltme gerektiriyordu. Düz liste ve zoom testleri bunu yakalamadı; Properties kaydırma akışı yakaladı. Gerçek ölçüm aynı sanallaştırma alanındaki içeriğe dayanmalı; bunun için pencere dışındaki öğeleri çizmek veya geçiş sınırını artırmak gerekmez.
+
 ## 2026-10-05 — Hover bağlantısı arayüzden de kurulabilmeli
 
 İlk hover bağlantısı `@name[key]` kullanıyordu. Tam tasarım geçerliydi, fakat arayüzden kurulurken `structure.each` henüz yazılmadığı için referans reddedildi. Etikete açık bir identity verip mevcut dinamik referansı kullandım; kontrolü gevşetmeden adım adım kurulum düzeldi. Canlı görünümün doğru olması, kendini yeniden kurma kanıtının yerini tutmaz.

@@ -157,6 +157,10 @@ impl Solver<'_> {
         if let Some(size) = self.virtual_override(id) {
             return size.get(axis);
         }
+        let previous_domain = self.whole_domain;
+        if self.is_virtual_item(id) && self.info(id).live {
+            self.whole_domain = self.info(id).virt;
+        }
         let pads = self.pads(id);
         let other_axis = axis.other();
         let inner_other = other.map(|o| nonneg(o - pads.along(other_axis)));
@@ -175,6 +179,7 @@ impl Solver<'_> {
                 extent = extent.min(avail);
             }
         }
+        self.whole_domain = previous_domain;
         content.max(extent) + pads.along(axis)
     }
 

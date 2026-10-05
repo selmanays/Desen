@@ -3947,6 +3947,35 @@ fn playground_commit_times() {
     assert!(median <= 50.0, "a commit takes {median:.2} ms, over 50 ms");
 }
 
+/// Scrolling the template root's Properties panel must not create layout feedback.
+#[test]
+fn scrolling_template_properties_settles_without_layout_diagnostics() {
+    for (width, height, density) in [(787.0, 837.0, 1.0), (1280.0, 800.0, 2.0), (1600.0, 900.0, 1.0)] {
+        let mut env = environment();
+        env.viewport.width = width;
+        env.viewport.height = height;
+        env.density = density;
+        let mut p = Direct::launch_in(archive(), Vec::new(), env);
+        p.press(p.page_row("toolbar"));
+        let row = p.layer_row("templates/toolbar.dsn#toolbar");
+        p.press(row);
+        p.settle();
+        p.reported.clear();
+        let (x, y) = p.center(part(&p, "properties-panel"));
+        p.pointer(PointerPhase::Move, x, y);
+        p.tick();
+        for (step, dy) in [87.5; 80].into_iter().chain([1600.0, -3200.0, 8000.0, -8000.0]).enumerate() {
+            p.scroll(x, y, dy);
+            assert!(
+                !p.reported.iter().any(|code| code == "R7205"),
+                "{width}x{height}, step {step}, delta {dy}: {:?}",
+                p.reported
+            );
+        }
+        assert!(!p.reported.iter().any(|code| code == "R7205"), "{width}x{height}: {:?}", p.reported);
+    }
+}
+
 /// 07 §7.1, §7.5: the editor's own layout settles within LAYOUT_PASSES in
 /// every frame of a person's session with the playground page: a launch in
 /// a wide window, window resizes (the web shell's logical sizes are device
