@@ -2075,6 +2075,31 @@ fn running_app(app: &str) -> Engine {
     engine
 }
 
+#[test]
+fn pointer_readout_calls_recompute_without_a_hover_or_layout_change() {
+    let mut engine = running_app(
+        "thing app\n  geometry.size.width: 400\n  geometry.size.height: 300\n  \
+         state.local: { $seen: desen::Point? }\n  \
+         state.derived: { $point = self.interaction.pointer.position(local), $delta = self.interaction.pointer.delta(local) }\n  \
+         interaction.pointer.move: set $seen = self.interaction.pointer.position(local)\n\n  \
+         thing position\n    content.text.value: $point == none ? \"outside\" : \"{$point.x}\"\n\n  \
+         thing delta\n    content.text.value: \"{$delta.x}\"\n",
+    );
+    for (id, x, movement) in [(1, 250.0, "0"), (2, 260.0, "10"), (3, 280.0, "20")] {
+        engine.send(pointer(id as f64 + 2.0, id, PointerPhase::Move, x, 200.0));
+        tick(&mut engine, id as f64 + 2.5);
+        assert_eq!(shown(&mut engine, "position"), Value::text(&format!("{x}")));
+        assert_eq!(shown(&mut engine, "delta"), Value::text(movement));
+        assert_eq!(
+            engine.state("screens/app.dsn#app", "seen"),
+            Some(pipeline::point_value(f64::from(x), 200.0))
+        );
+    }
+    engine.send(pointer(6.0, 4, PointerPhase::Leave, 280.0, 200.0));
+    tick(&mut engine, 6.5);
+    assert_eq!(shown(&mut engine, "position"), Value::text("outside"));
+}
+
 /// The text a thing of `screens/app.dsn` shows.
 fn shown(engine: &mut Engine, path: &str) -> Value {
     let thing = engine.find(&format!("screens/app.dsn#app/{path}")).unwrap();

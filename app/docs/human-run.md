@@ -188,3 +188,5 @@ Bu adımlar önceki kabulün devamı sayılmaz; tasarımcı yeniden deneyerek i�
 - [ ] `selection-mark` template’inde resize/rotate `hit-size` ve rotate `hit-offset` satırlarını bul; ölçüler tasarımın içinde görünür ve Properties’ten değiştirilebilir. Köşe algılaması çizilen kareden geniştir; resize’den rotate’e yatay, dikey ve çapraz geçişte imleç normal oka dönmez.
 
 - [ ] `selection-handle` template’ini aç: normal örneği beyaz, hover örneği mavi. `selection-mark/corner` bir `selection-handle` instance’ıdır. Tuvalde seçili Thing’in yalnız üstüne gelinen tutamacı mavi olur; boyutlandırma ve döndürme çalışır.
+
+- [ ] `selection-mark` çalışma alanında frame’in gövdesine ve çizgisine tıkla: çizilen Thing seçilir; tasarımın `passthrough` değeri seçimi engellemez. Seçili kenarlığın dört tutamacında merkezden kenarlara dolaş: hover dolgusu mavi kalır. Sol üstte isim etiketi resize/rotate alanını örtmez; tutamaçtan çıkınca dolgu beyaza döner.

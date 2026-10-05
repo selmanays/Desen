@@ -528,6 +528,15 @@ impl Env for Scope<'_, '_> {
         {
             return Ok(value);
         }
+        let epoch = match self.cx.w.readout_epochs.get(entry.path).copied() {
+            Some(epoch) => epoch,
+            None => {
+                let epoch = self.g.cell(Value::Number(0.0));
+                self.cx.w.readout_epochs.insert(entry.path, epoch);
+                epoch
+            }
+        };
+        self.read(epoch)?;
         let parents = super::Parents(self.cx.w);
         match self.cx.host.readout_call(r, path, args, &parents) {
             Some(result) => result,

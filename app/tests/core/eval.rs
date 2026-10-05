@@ -489,16 +489,15 @@ fn passing(node: Value) -> Value {
     Value::record(fields)
 }
 
-/// 08 §9.4 item 1: a node whose own passthrough is true takes no hit, as
-/// in the running app; its children still do. `o` covers `b` like the
-/// playground's overlay covers its canvas; `m` is a thing inside it.
+/// 08 §9.3 item 7, §9.4 item 1: the design's pointer passthrough does not
+/// affect document selection. `o` covers `b`; `m` is a thing inside it.
 #[test]
-fn a_canvas_click_skips_what_the_design_passes_through() {
+fn a_canvas_click_selects_what_the_design_passes_through() {
     let overlay = passing(canvas_node(O, None, vec![canvas_node(M, None, vec![])]));
     let canvas = canvas_node(R, None, vec![canvas_node(B, None, vec![]), overlay]);
     let click = |hit: &[&str]| click_on(canvas.clone(), &[R, B, O, M], None, hit);
-    assert_eq!(click(&[R, B, O]), text(B), "the click passes through `o` to `b`");
-    assert_eq!(click(&[R, O]), text(R));
+    assert_eq!(click(&[R, B, O]), text(O), "the design's passthrough is inert while editing");
+    assert_eq!(click(&[R, O]), text(O));
     assert_eq!(click(&[R, B, O, M]), text(M), "a child of `o` is hit");
     // A node that does not pass the pointer through is hit as before.
     let plain = canvas_node(R, None, vec![canvas_node(B, None, vec![]), canvas_node(O, None, vec![])]);

@@ -538,6 +538,8 @@ pub(crate) struct World {
     pub structure: NodeId,
     /// Bumped by the engine stage when laid-out geometry changes.
     pub layout_epoch: NodeId,
+    /// Change signals for parameterized readouts, allocated only when read.
+    pub readout_epochs: BTreeMap<&'static str, NodeId>,
     pub id_index: NodeId,
     /// Global readouts (environment, `system.window.*`), by path.
     pub globals: BTreeMap<&'static str, NodeId>,

@@ -61,6 +61,9 @@ pub trait Scene: AsScene {
     /// layout task must settle it (07 §7.3).
     fn layout_changed(&mut self, geometry: &Geometry<'_>) -> bool;
 
+    /// A parameterized readout's source changed independently of layout.
+    fn readout_changed(&mut self, _path: &str) {}
+
     /// A number that changes whenever a leaf may read differently; `None`
     /// when the scene cannot tell, so the pipeline reads it every frame.
     fn version(&self) -> Option<u64> {

@@ -94,14 +94,14 @@ Editörün işlevleri ve tasarımcıya yönelik arayüzü birlikte geliştirilir
 
 **Seçim** ([language/08](../../docs/language/08-document-editor.md) §8.2 madde 3–5, §9.4)
 - En çok bir şey seçilir: açık page'in bir canvas node'u ya da canvas node'u olmayan bir belge thing'i.
-- Canvas'ta basılan nokta, üstten başlayarak kutusu noktayı içeren ilk görünür node'u bulur. Tasarımın kendi `interaction.pointer.passthrough`'u true olan node'lar atlanır, çünkü çalışan uygulamada da girdiyi altlarına geçirirler; child'ları yine seçilir. Bu yüzden çizilen editor'ün overlay'i altındaki canvas'ı örtmez. Kutu yaklaşıktır: z sırası, kırpma ve dönüş hesaba girmez.
+- Canvas'ta basılan nokta, üstten başlayarak kutusu noktayı içeren ilk görünür node'u bulur. Tasarımın `interaction.pointer.passthrough` değeri seçimi etkilemez; çalışma davranışları düzenleme çiziminde etkisizdir. Kutu yaklaşıktır: z sırası, kırpma ve dönüş hesaba girmez.
 - Bir instance'a basmak onun root'unu seçer; seçili instance'a hareket olmadan tekrar tıklamak içine bir kat girer. Sürükleme instance'ın içine girmez. Girilen kapsamın dışına basmak en üst seviyeye döner. Fill thing'ler page dosyasında yazıldıkları için doğrudan seçilir.
 - Seçili bir canvas node'unun düzenlenen node'u onu tanımlayan belge thing'idir (`source`). Template içindeki bir node'un satırları template dosyasınındır.
 - Page'in root thing'i de seçilebilir bir thing'dir. Hiçbir node'a denk gelmeyen bir basış seçimi kaldırır; canvas'ın kendisi hiçbir zaman seçilmez.
 - Bir örneğin node'una tıklamak onu o örnekte seçer; çerçeve sadece o node'un etrafındadır. Bütün örnekler aynı belge thing'lerinden çizildiği için düzenlenen node hangi örnekte seçilirse seçilsin aynıdır ([language/08](../../docs/language/08-document-editor.md) §8.2 madde 4, §9.5 madde 4).
 
 **Seçim işareti**
-- Seçili canvas node'unun etrafında editor bir çerçeve çizer. Çerçeve `selection-mark` template'inin bir instance'ıdır: overlay'deki `selection`; sadece bir canvas node'u seçiliyken mount edilir ve girdiyi altına geçirir. Boyutu olmayan bir node'da bulunduğu noktada küçük bir kare çizilir. Template'in çalışma alanında `frame` ve `point` örnekleri görünür.
+- Seçili canvas node'unun etrafında editor bir çerçeve çizer. Çerçeve `selection-mark` template'inin bir instance'ıdır: workspace içindeki `selection`; sadece bir canvas node'u seçiliyken mount edilir ve girdiyi altına geçirir. Boyutu olmayan bir node'da bulunduğu noktada küçük bir kare çizilir. Template'in çalışma alanında `frame` ve `point` örnekleri görünür.
 - Belge thing'inin çizimi olmadığı için çerçevesi yoktur.
 
 **Thing ve örnek adları**

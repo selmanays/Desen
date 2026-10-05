@@ -1078,6 +1078,64 @@ fn boards(p: &Direct) -> Vec<String> {
 const SELECTION_MARK: &str = "templates/selection-mark.dsn#selection-mark";
 
 #[test]
+fn canvas_selection_ignores_the_designs_pointer_passthrough() {
+    let mut p = Direct::start();
+    p.press(p.page_row("selection-mark"));
+    let example = format!("{SELECTION_MARK}[frame]");
+    let root = p.drawn(&example, &example);
+    let b = p.engine.bounds(root).unwrap();
+    for (x, y) in [(b.x + b.width / 2.0, b.y + b.height / 2.0), (b.x + b.width / 2.0, b.y)] {
+        let empty = p.on_canvas(350.0, 250.0);
+        p.click(empty.0, empty.1);
+        assert_eq!(p.mark(), None);
+        p.click(x as f32, y as f32);
+        assert_selection_box(p.mark(), Some(b));
+        assert_eq!(p.highlighted(&format!("{SELECTION_MARK}/outline")).as_deref(), Some("true"));
+    }
+}
+
+#[test]
+fn selection_handle_hover_covers_the_whole_square_on_a_template_page() {
+    for density in [1.0, 2.0] {
+        let mut env = environment();
+        env.density = density;
+        let mut p = Direct::launch_in(archive(), Vec::new(), env);
+        p.press(p.page_row("selection-mark"));
+        p.select(SELECTION_MARK);
+        let mark = format!("{ROOT}/stage/workspace/selection");
+        for corner in ["top-left", "top-right", "bottom-left", "bottom-right"] {
+            let handle = p.engine.find(&format!("{mark}/.corner[{corner}]")).unwrap();
+            let b = p.engine.bounds(handle).unwrap();
+            let center = (b.x + b.width / 2.0, b.y + b.height / 2.0);
+            for (dx, dy) in [(0.0, 0.0), (-3.0, -3.0), (3.0, -3.0), (-3.0, 3.0), (3.0, 3.0)] {
+                p.pointer(
+                    PointerPhase::Move,
+                    (center.0 + dx / density) as f32,
+                    (center.1 + dy / density) as f32,
+                );
+                p.settle();
+                let x = (center.0 * density) as u32;
+                let y = (center.1 * density) as u32;
+                // The renderer produces physical pixels; the hover must persist over subsequent frames.
+                let width = (f64::from(W) * density) as u32;
+                let at = ((y * width + x) * 4) as usize;
+                assert_eq!(
+                    &p.pixels[at..at + 4],
+                    &[0x0D, 0x99, 0xFF, 0xFF],
+                    "{corner}, ({dx}, {dy}), density {density}"
+                );
+            }
+            // Moving off the square within the same gesture surface clears hover too.
+            p.pointer(PointerPhase::Move, (center.0 + 6.0 / density) as f32, center.1 as f32);
+            p.settle();
+            let width = (f64::from(W) * density) as u32;
+            let at = (((center.1 * density) as u32 * width + (center.0 * density) as u32) * 4) as usize;
+            assert_eq!(&p.pixels[at..at + 4], &[0xFF; 4], "{corner} clears hover, density {density}");
+        }
+    }
+}
+
+#[test]
 fn selection_handles_are_template_instances_with_normal_and_hover_examples() {
     let mut p = Direct::start();
     p.press(p.page_row("selection-mark"));
@@ -1224,7 +1282,7 @@ fn a_command_keeps_the_selection_in_its_example() {
     // The child's authored handle region covers this small root's padding.
     // Its example name selects the same root in the same example.
     let (_, b) = example_name(&p, &on);
-    p.click((b.x + b.width / 2.0) as f32, (b.y + (b.height - 4.0) / 2.0) as f32);
+    p.click((b.x + b.width / 2.0) as f32, (b.y + (b.height - 24.0) / 2.0) as f32);
     p.tick();
     assert_selection_box(p.mark(), p.engine.bounds(root));
     p.rename("badge");
@@ -1257,7 +1315,7 @@ fn example_name(p: &Direct, root: &str) -> (String, desen_core::layout::Rect) {
 /// The label's text pixels, excluding its bottom padding and the outline below.
 fn example_name_is_blue(p: &Direct, root: &str) -> bool {
     let (_, b) = example_name(p, root);
-    (b.y as u32..(b.y + b.height - 4.0) as u32)
+    (b.y as u32..(b.y + b.height - 24.0) as u32)
         .flat_map(|y| (b.x as u32..(b.x + b.width) as u32).map(move |x| (x, y)))
         .any(|(x, y)| {
             let [r, g, b, _] = pixel(&p.pixels, x, y);
@@ -1267,9 +1325,9 @@ fn example_name_is_blue(p: &Direct, root: &str) -> bool {
 
 /// Whether a name's box sits just above the top-left corner of a root's
 /// box: its left edge on the root's, its bottom on the root's top. The
-/// template's bottom padding keeps its text 4 px above.
+/// template's bottom padding keeps its text above the corner gesture regions.
 fn above(name: desen_core::layout::Rect, root: desen_core::layout::Rect) -> bool {
-    (name.x - root.x).abs() < 0.01 && (name.y + name.height - root.y).abs() < 0.01 && name.height > 4.0
+    (name.x - root.x).abs() < 0.01 && (name.y + name.height - root.y).abs() < 0.01 && name.height > 24.0
 }
 
 /// A template of a test package whose one example is not named: the record
@@ -1389,13 +1447,13 @@ fn each_named_example_shows_its_name_above_its_root() {
     assert_eq!(drawn_names, 0, "the drawn overlay holds nothing");
 }
 
-/// A template of a test package whose `pole` stands 30 px above its
+/// A template of a test package whose `pole` stands 50 px above its
 /// root's top, where the name of its `raised` example shows.
 const FLAG: (&str, &str) = (
     "templates/flag.dsn",
     "thing flag\n  structure.template: true\n  structure.example: [{ name: raised }]\n\n  \
-     thing pole\n    geometry.size.width: 120\n    geometry.size.height: 40\n    \
-     geometry.position.y: -30\n    appearance.fill.color: #FFD600\n",
+     thing pole\n    geometry.size.width: 120\n    geometry.size.height: 60\n    \
+     geometry.position.y: -50\n    appearance.fill.color: #FFD600\n",
 );
 
 /// The App's name label selects its own example's root, even above a
@@ -1409,7 +1467,7 @@ fn an_example_name_selects_its_root() {
     let (shown, b) = example_name(&p, raised);
     assert_eq!(shown, "raised");
     assert!(p.engine.bounds(pole).unwrap().y < b.y, "the pole is under the name");
-    p.click((b.x + b.width / 2.0) as f32, (b.y + b.height / 2.0) as f32);
+    p.click((b.x + b.width / 2.0) as f32, (b.y + (b.height - 24.0) / 2.0) as f32);
     p.tick();
     assert_selection_box(p.mark(), p.engine.bounds(p.drawn(raised, raised)));
     assert_eq!(p.highlighted("templates/flag.dsn#flag").as_deref(), Some("true"));
@@ -1430,7 +1488,7 @@ fn an_example_name_selects_its_root() {
             let root = format!("{source}[{example}]");
             for _ in 0..2 {
                 let (_, b) = example_name(&p, &root);
-                p.click((b.x + b.width / 2.0) as f32, (b.y + b.height / 2.0) as f32);
+                p.click((b.x + b.width / 2.0) as f32, (b.y + (b.height - 24.0) / 2.0) as f32);
                 p.tick();
                 assert_selection_box(p.mark(), p.engine.bounds(p.drawn(&root, &root)));
                 assert_eq!(p.highlighted(source).as_deref(), Some("true"));
@@ -1446,7 +1504,7 @@ fn an_example_name_selects_its_root() {
     p.press(p.engine.find(&format!("{ROOT}/stage/toolbar/add")).unwrap());
     let root = "pages/sized-twice.dsn#sized-twice[first]";
     let (_, b) = example_name(&p, root);
-    p.click((b.x + b.width / 2.0) as f32, (b.y + b.height / 2.0) as f32);
+    p.click((b.x + b.width / 2.0) as f32, (b.y + (b.height - 24.0) / 2.0) as f32);
     assert_selection_box(p.mark(), p.engine.bounds(p.drawn(root, root)));
     assert_eq!(p.engine.state(ROOT, "document").unwrap(), before);
     p.save("playground-click-on-a-name");
@@ -1540,14 +1598,11 @@ fn each_screen_example_keeps_its_authored_size_and_environment() {
     }
 }
 
-/// 08 §9.4 item 1: a node whose design passes the pointer through takes no
-/// hit, as in the running app; its children still do. The drawn editor's
-/// overlay covers its stage above its canvas and passes clicks through, so
-/// a click on the drawn stage's empty area selects the drawn workspace
-/// under it, and a click on the drawn toolbar above it still selects the
-/// toolbar.
+/// 08 §9.4 item 1: source pointer behavior is inert while editing. The drawn
+/// toolbar remains selectable; the overlay above the drawn workspace is
+/// selectable too, regardless of its authored passthrough value.
 #[test]
-fn a_click_passes_through_what_the_design_passes_through() {
+fn a_canvas_click_selects_the_overlay_even_if_the_design_passes_through() {
     let mut p = Direct::start();
     p.wheel(700.0, 400.0, 200.0);
     // The drawn toolbar's top padding, above the canvas's own bottom edge.
@@ -1558,18 +1613,15 @@ fn a_click_passes_through_what_the_design_passes_through() {
     p.tick();
     assert_eq!(p.highlighted(&thing("stage/toolbar")).as_deref(), Some("true"));
     assert_eq!(p.field_value("accessibility.role").as_deref(), Some("toolbar"));
-    // The drawn stage's empty area: the overlay is over it, the workspace
-    // under it.
     p.wheel(700.0, 400.0, -200.0);
-    let workspace = p.drawn(EMPTY, &node("stage/workspace"));
-    let w = p.engine.bounds(workspace).unwrap();
-    p.click((w.x.max(240.0) + 100.0) as f32, (w.y.max(0.0) + 100.0) as f32);
+    let overlay = p.drawn(EMPTY, &node("stage/workspace/overlay"));
+    let b = p.engine.bounds(overlay).unwrap();
+    p.click((b.x.max(240.0) + 100.0) as f32, (b.y.max(0.0) + 100.0) as f32);
     p.tick();
-    p.save("playground-select-drawn-canvas");
-    assert_eq!(p.highlighted(&thing("stage/workspace")).as_deref(), Some("true"));
-    assert_eq!(p.highlighted(&thing("stage/workspace/overlay")).as_deref(), Some("false"));
-    assert_selection_box(p.mark(), Some(w));
-    assert_eq!(p.field_value("scroll.pan.bounds").as_deref(), Some("unbounded"));
+    assert_eq!(p.highlighted(&thing("stage/workspace")).as_deref(), Some("false"));
+    assert_eq!(p.highlighted(&thing("stage/workspace/overlay")).as_deref(), Some("true"));
+    assert_selection_box(p.mark(), Some(b));
+    assert_eq!(p.field_value("interaction.pointer.passthrough").as_deref(), Some("true"));
 }
 
 /// 08 §8.2 items 3 and 5, §9.4 item 4: Layers lists the page file's tree as

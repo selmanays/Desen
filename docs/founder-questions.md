@@ -4,17 +4,27 @@ Kurucunun sorgulamasıyla ortaya çıkan önemli konular. Her soru neyi açığa
 
 Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **uygulanıyor**, **kapandı**.
 
+## 2026-10-05 — Tutamaç hover’ı ve dört instance’ın kurulması
+
+**İstek.** Canlı tutamaç hover’ını düzelt; `structure.each` ile dört instance üretimini şimdilik koru ve gerekçesini açıkla.
+
+**Tanı ve çözüm.** İsim etiketi üst köşenin girdisini örtüyordu. App seçim katmanı üste alınır; etiket metni dış jest alanının üstünde tutulur. Ayrıca genel `pointer.position(local)` okuması pointer değişimini bağımlılık olarak izlemiyordu. Engine güncel koordinatı handler’dan önce yayımlar; yalnız bu okumaya bağımlı ifadeler yenilenir. Dört köşe ve iki ekran yoğunluğu gerçek pointer girdisiyle sınanır.
+
+**Doğrulama.** Tam kontrol seti, üç arayüzden yeniden kurma testi, dört köşede canlı web kontrolü ve iki native smoke koşusu geçti. Ayrı hız kontrolünde 50 ms bütçesi kararlı geçmedi: aynı koşullarda eski commit’in üç medyanı 51,64 / 58,79 / 52,17 ms; yeni sürümün 54,27 / 54,92 / 49,63 ms. Hız sorunu kapanmış sayılmadı.
+
+**Şimdilik korunan tercih.** `structure.each` dört gerçek template instance’ı üretir; tek yerleşim ifadesi ve sabit köşe anahtarları için seçildi. Zorunlu bir App pratiği değildir. Dört sabit köşeyi ayrı instance olarak kurmak mevcut Layers arayüzünde daha kolay incelenebilir; görünüm paylaşımı zaten template tarafından sağlanır. Kurucu bu tur çoğaltmayı değiştirmemeyi istedi. **Durum: uygulandı; insan kontrolü bekliyor.**
+
 ## 2026-10-05 — Tasarımın pointer davranışı App seçimini etkilememeli
 
 **Soru.** Tuval yalnız gösterim yapıyorsa tasarımın `passthrough` değeri neden frame’in seçilmesini engelliyor?
 
-**Tanı.** `node-view` girdiyi kapatıyor; tasarımın handler’ı çalışmıyor. Fakat App’in kendi click/press filtresi kaynak node’un `passthrough` değerini okuyup seçimden çıkarıyor. Çalışma davranışının anlamı böylece düzenleme seçimine taşınıyor. 08 §9.4 madde 1 bu filtreyi tarif ederken §9.3 madde 7 tasarımın App arayüzünü etkilemeyeceğini söylüyor; çelişki var. Önceki tanı mekanizmayı açıkladı ama bu ihlali belirtmedi. **Durum: açık; bu tur yalnız tanı.**
+**Tanı.** `node-view` girdiyi kapatıyor; tasarımın handler’ı çalışmıyor. Fakat App’in kendi click/press filtresi kaynak node’un `passthrough` değerini okuyup seçimden çıkarıyor. Çalışma davranışının anlamı böylece düzenleme seçimine taşınıyor. 08 §9.4 madde 1 bu filtreyi tarif ederken §9.3 madde 7 tasarımın App arayüzünü etkilemeyeceğini söylüyor; çelişki var. Önceki tanı mekanizmayı açıkladı ama bu ihlali belirtmedi. **Çözüm.** Kurucunun devam talimatıyla App’in click/press filtresi kaynak `passthrough` değerini okumaktan çıkarıldı; §9.4 aynı yalıtım kuralına bağlandı. Çalışan tasarımın pointer davranışı korunur. **Durum: uygulandı; insan kontrolü bekliyor.**
 
 ## 2026-10-05 — Tutamaç ayrı template; frame tıklamasının tanısı
 
 **İstek.** Tutamaç normal ve hover örnekleri olan bağımsız bir template olsun; seçim kenarlığı bunu instance olarak kullansın. Frame’in gövde/kenar tıklamasıyla seçilememesi yalnız tanılansın.
 
-**Karşılığı.** `selection-handle` çizimi ve iki durumunu taşır; `selection-mark/corner` dört instance üretir. Hover ve pointer konumu tutamaç template’inin içinde okunur; örnekler `hovered` argument’ıyla normal/hover durumunu açıkça gösterir. Frame, çizgi ve tutamaçlar `passthrough: true` olduğu için App’in mevcut seçim filtresi bunları atlar; isim etiketi doğrudan kökü seçer. Dolgusuz olması neden değildir. Bu seçim davranışı kurucunun isteği gereği değiştirilmez; canlı web’de de doğrulandı. **Durum: uygulandı; insan kontrolü bekliyor.**
+**Karşılığı.** `selection-handle` çizimi ve iki durumunu taşır; `selection-mark/corner` dört instance üretir. Hover ve pointer konumu tutamaç template’inin içinde okunur; örnekler `hovered` argument’ıyla normal/hover durumunu açıkça gösterir. Frame, çizgi ve tutamaçlar `passthrough: true` olduğu için App’in mevcut seçim filtresi bunları atlar; isim etiketi doğrudan kökü seçer. Dolgusuz olması neden değildir. Bu turda yalnız tanı istendi; sonraki sızıntı düzeltme talimatıyla üstteki kayıtta giderildi. **Durum: uygulandı; insan kontrolü bekliyor.**
 
 ## 2026-10-05 — İki tutamaç davranışının alanlarını tasarımcı yönetir
 

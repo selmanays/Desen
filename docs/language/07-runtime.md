@@ -218,6 +218,8 @@ Kaynaklar versiyonlu cell'lerdir:
 - id index'i ve thing ağacının yapısı;
 - clock (§5.6).
 
+Parametreli readout çağrısı da okuduğu kaynağa bağlıdır. Örneğin `interaction.pointer.position(local)`, hem pointer konumu hem yerel koordinat dönüşümü değiştiğinde yeniden değerlendirilir. Konum, input task'ının handler ve maintenance adımlarından önce günceldir; hover hedefinin değişmesi gerekmez. Yalnız o kaynağı okuyan değerler kirletilir.
+
 ### 5.2 Türetilmiş node'lar
 
 - derived state'ler;

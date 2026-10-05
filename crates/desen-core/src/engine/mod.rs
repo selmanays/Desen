@@ -520,6 +520,8 @@ impl Engine {
             }
             MessageBody::Input(input) => {
                 self.dirty = true;
+                self.input.prepare_input(&input.kind);
+                self.sync_pointer_readouts();
                 let mut task = TaskOut::default();
                 {
                     let mut cx = Cx {
@@ -559,9 +561,7 @@ impl Engine {
 
     /// Takes a task's requests, diagnostics and scroll changes.
     fn finish_task(&mut self, task: TaskOut, t: f64, out: &mut TickOutput) {
-        let (pointer, delta) = self.input.pointer_state();
-        self.pipeline.live.pointer = pointer.map(|p| Point::new(f64::from(p.x), f64::from(p.y)));
-        self.pipeline.live.pointer_delta = Point::new(f64::from(delta.x), f64::from(delta.y));
+        self.sync_pointer_readouts();
         out.requests.extend(task.requests);
         self.diagnostics.extend(task.diagnostics);
         if let Some(strip) = task.strip {
@@ -579,6 +579,20 @@ impl Engine {
         }
         for thing in task.anchoring_skips {
             self.pipeline.suppress_anchoring(thing);
+        }
+    }
+
+    fn sync_pointer_readouts(&mut self) {
+        let (pointer, delta) = self.input.pointer_state();
+        let pointer = pointer.map(|p| Point::new(f64::from(p.x), f64::from(p.y)));
+        let delta = Point::new(f64::from(delta.x), f64::from(delta.y));
+        if self.pipeline.live.pointer != pointer {
+            self.pipeline.live.pointer = pointer;
+            self.program.readout_changed("interaction.pointer.position");
+        }
+        if self.pipeline.live.pointer_delta != delta {
+            self.pipeline.live.pointer_delta = delta;
+            self.program.readout_changed("interaction.pointer.delta");
         }
     }
 

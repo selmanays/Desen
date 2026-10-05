@@ -412,6 +412,10 @@ impl Scene for Running {
         self.runtime.mark_layout_changed(&mut host)
     }
 
+    fn readout_changed(&mut self, path: &str) {
+        self.runtime.mark_readout_changed(path);
+    }
+
     fn version(&self) -> Option<u64> {
         Some(self.runtime.changes())
     }

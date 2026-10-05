@@ -44,6 +44,8 @@
 //!   b)`) and payload positions go to `Host::readout_call`; after a layout
 //!   pass that changed geometry call `mark_layout_changed`, so every value
 //!   that read geometry recomputes (07 §7.2 item 4).
+//!   `mark_readout_changed` tracks a parameterized readout's live source
+//!   independently of layout (for example pointer coordinates, 07 §5.1).
 //! - **Pointer order.** For a press that takes focus from an input, the
 //!   engine dispatches `input.commit` and drains its emits in the same task
 //!   before the press (06 §9.3 item 4); every other commit is queued
@@ -244,6 +246,7 @@ impl Runtime {
             root_slot: None,
             structure,
             layout_epoch,
+            readout_epochs: BTreeMap::new(),
             id_index,
             globals: BTreeMap::new(),
             environment_reads: BTreeSet::new(),
@@ -589,6 +592,17 @@ impl Runtime {
         };
         transaction::write_kept(&mut self.w, &mut self.g, epoch, Value::Number(next));
         self.has_pending_work(host)
+    }
+
+    /// A parameterized readout's source changed. Only its existing readers
+    /// become stale; an unread path creates no cell or work.
+    pub fn mark_readout_changed(&mut self, path: &str) -> bool {
+        let Some(&epoch) = self.w.readout_epochs.get(path) else { return false };
+        let next = match self.g.read(epoch, &mut NoCompute) {
+            Ok(Value::Number(n)) => n + 1.0,
+            _ => 1.0,
+        };
+        transaction::write_kept(&mut self.w, &mut self.g, epoch, Value::Number(next))
     }
 
     /// Whether the next check point has work: a maintenance input changed

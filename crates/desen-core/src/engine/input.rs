@@ -13,9 +13,9 @@ use std::rc::Rc;
 
 use desen_frame::{
     ClipboardCommand, ClipboardInput, Cursor, EditCommand, EditMenuKind, EnvironmentUpdate,
-    EnvironmentValues, GestureInput, GestureKind, GesturePhase, KeyInput, KeyPhase, Modality, Modifiers, Os,
-    Point, PointerButton, PointerInput, PointerPhase, PointerType, Request, TextEvent, TextInputPhase,
-    TextInputSession, TextRange, WheelInput,
+    EnvironmentValues, GestureInput, GestureKind, GesturePhase, InputKind, KeyInput, KeyPhase, Modality,
+    Modifiers, Os, Point, PointerButton, PointerInput, PointerPhase, PointerType, Request, TextEvent,
+    TextInputPhase, TextInputSession, TextRange, WheelInput,
 };
 
 use crate::diag::Diagnostic;
@@ -603,22 +603,39 @@ fn pointer_event(e: &PointerEvent<ThingId>, os: Os) -> (Event, Payload) {
 impl InputState {
     // --- tasks ------------------------------------------------------------
 
+    /// Publish the input's coordinates before its handlers or maintenance read them.
+    pub fn prepare_input(&mut self, input: &InputKind) {
+        match input {
+            InputKind::Pointer(input) if input.pointer_type != PointerType::Touch => {
+                let previous = self.position;
+                self.pointer_input = Some(input.clone());
+                self.position = match input.kind {
+                    PointerPhase::Leave => None,
+                    _ => Some(input.position),
+                };
+                self.last_position = self.position.or(self.last_position);
+                self.delta = match (previous, self.position) {
+                    (Some(a), Some(b)) => Point { x: b.x - a.x, y: b.y - a.y },
+                    _ => Point { x: 0.0, y: 0.0 },
+                };
+            }
+            InputKind::Wheel(input) => {
+                self.position = Some(input.position);
+                self.last_position = self.position;
+            }
+            InputKind::Gesture(input) if input.kind == GestureKind::Pinch => {
+                self.position = Some(input.position);
+                self.last_position = self.position;
+            }
+            _ => {}
+        }
+    }
+
     /// A mouse or pen input (06 §5). Touch is not part of the first engine.
     pub fn pointer_input(&mut self, cx: &mut Cx<'_>, input: &PointerInput) {
         if input.pointer_type == PointerType::Touch {
             return;
         }
-        let previous = self.position;
-        self.pointer_input = Some(input.clone());
-        self.position = match input.kind {
-            PointerPhase::Leave => None,
-            _ => Some(input.position),
-        };
-        self.last_position = self.position.or(self.last_position);
-        self.delta = match (previous, self.position) {
-            (Some(a), Some(b)) => Point { x: b.x - a.x, y: b.y - a.y },
-            _ => Point { x: 0.0, y: 0.0 },
-        };
         let (hit, zone) = self.position.map_or((None, None), |p| {
             resizing::hit(cx.pipeline, layout::Point::new(f64::from(p.x), f64::from(p.y)), cx.env.density)
         });
@@ -1210,8 +1227,6 @@ impl InputState {
     /// hit thing (its nearest enabled ancestor, 06 §4.11 item 5), then the
     /// scroll or zoom built-in unless prevented.
     pub fn wheel_input(&mut self, cx: &mut Cx<'_>, input: &WheelInput) {
-        self.position = Some(input.position);
-        self.last_position = self.position;
         let hit = hit_at(cx.pipeline, input.position);
         cx.modality(Modality::Pointer);
         cx.begin(TaskKind::Input { activation: false });
@@ -1256,8 +1271,6 @@ impl InputState {
         if input.kind != GestureKind::Pinch {
             return;
         }
-        self.position = Some(input.position);
-        self.last_position = self.position;
         let hit = hit_at(cx.pipeline, input.position);
         cx.modality(Modality::Pointer);
         cx.begin(TaskKind::Input { activation: false });

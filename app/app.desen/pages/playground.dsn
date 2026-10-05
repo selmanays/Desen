@@ -480,7 +480,7 @@ thing playground
       interaction.pointer.click: if $tool != select or $clickable then [
         set $moving = none,
         let $point = event.position(viewport),
-        let $hit = find(reverse($nodes), $n -> $n.mounted and $n.properties["interaction.pointer.passthrough"] != true and inside($point, @{$n.id}.geometry.space.bounds(viewport)) and @{$n.id}.existence.visible ?? false),
+        let $hit = find(reverse($nodes), $n -> $n.mounted and inside($point, @{$n.id}.geometry.space.bounds(viewport)) and @{$n.id}.existence.visible ?? false),
         if $tool == select then [
           let $selected = $pressed != none and $pressed.canvas ? $pressed.id : none,
           let $level = $levels["{$selected}"] ?? 0,
@@ -505,8 +505,8 @@ thing playground
         ],
       ]
       // every drawn node is passthrough, so the canvas finds the node under the pointer itself, topmost first (08 §9.4
-      // item 1). A node whose own passthrough is true is never hit, as it passes input through in the running app; its
-      // children still are. A node is hit in the example it is drawn in (08 §9.5 item 4).
+      // item 1). The design's pointer behavior is inert here; it does not govern document selection.
+      // A node is hit in the example it is drawn in (08 §9.5 item 4).
       // Press selects by levels and scopes before the gesture claims movement. A pure second click enters an
       // instance; a move keeps the node selected by the press. $pressed keeps that click's original selection.
       // $moving holds the editable source, its starting position and a temporary document made by ordinary commands.
@@ -518,7 +518,7 @@ thing playground
         set $moving = none,
         if $tool == select then [
           let $point = event.position(viewport),
-          let $hit = find(reverse($nodes), $n -> $n.mounted and $n.properties["interaction.pointer.passthrough"] != true and inside($point, @{$n.id}.geometry.space.bounds(viewport)) and @{$n.id}.existence.visible ?? false),
+          let $hit = find(reverse($nodes), $n -> $n.mounted and inside($point, @{$n.id}.geometry.space.bounds(viewport)) and @{$n.id}.existence.visible ?? false),
           let $selected = $selection != none and $selection.canvas ? $selection.id : none,
           let $level = $levels["{$selected}"] ?? 0,
           let $scope = $scopes["{$selected}"] ?? "",
@@ -609,6 +609,8 @@ thing playground
         pixelScale: $pixelScale
         pose: $markPose
         existence.mounted: $box != none
+        // Keep the live handles and their gesture regions above the example-name labels.
+        geometry.position.z: 1
         manipulation.resizable.start: if $selection != none and $picked != none then [
           set $moving = none,
           set $completedResize = none,
