@@ -1643,3 +1643,14 @@ fn a_form_an_unresolved_argument_leaves_open_is_not_chosen() {
     assert_eq!(form("geometry.size.width"), None);
     assert!(form("geometry.size.height").is_some());
 }
+
+#[test]
+fn generic_collection_patterns_accept_bare_type_names() {
+    let checked = check_value(
+        "value",
+        "match $value { list: count($value), map: count(keys($value)), source: 0, handle: 0, _: 0 }",
+    );
+    assert!(!checked.has_errors(), "{}", show(&checked.diagnostics));
+    let declaration = check_value("state.local", "{ $items: list = [] }");
+    assert!(declaration.diagnostics.iter().any(|d| d.code == "D0116"));
+}

@@ -61,6 +61,15 @@ impl Checker<'_> {
             }
             Node::TBuiltin { name, args } => {
                 let generic = matches!(&**name, "list" | "map" | "source" | "handle" | "stream");
+                if place == Place::Pattern && args.is_empty() {
+                    match &**name {
+                        "list" => return Type::list(Type::Any),
+                        "map" => return Type::map(Type::Any),
+                        "source" => return Type::Source(Box::new(Type::Any)),
+                        "handle" => return Type::Handle(Box::new(Type::Any)),
+                        _ => {}
+                    }
+                }
                 if generic {
                     let [arg] = args.as_slice() else {
                         self.report(

@@ -100,7 +100,7 @@ Tip üretimleri [01-syntax](01-syntax.md) §6.11'dedir. Bu bölüm tiplerin anla
 
 1. **Donmuş küme.** Built-in tip adları major 1 boyunca donmuştur ([01-syntax](01-syntax.md) §4.3). Bir minor küçük harfli yeni bir tip adı eklemez. Yeni engine tipleri sadece `desen::Name` olarak gelir (§4).
 2. **Adlar.** Bir tip konumunda listedeki küçük harfli bir ad built-in'dir. Listede olmayan küçük harfli bir ad bir symbol member'dır. Büyük harfle başlayan bir ad bir TYPENAME'dir (§3.3). Bare büyük harfli bir ad hiçbir zaman bir engine tipini göstermez.
-3. **Type argument'ları.** `list`, `map`, `source`, `handle` ve `stream` tam olarak bir type argument'ı alır; diğer built-in'ler hiç almaz (D2402).
+3. **Type argument'ları.** Tip bildirimlerinde `list`, `map`, `source`, `handle` ve `stream` tam olarak bir type argument'ı alır; diğer built-in'ler hiç almaz (D2402). `match` içindeki yalın `list`, `map`, `source` ve `handle` testleri her eleman tipine uyar (§10).
 4. **`stream<T>`** sadece bir contract action'ının sonucu olarak ya da `handle<stream<T>>` içinde yazılır. **Tek başına `none`** sadece bir contract action'ının sonucu olarak ya da `handle<none>` içinde yazılır. Başka yerde ikisi de D2402'dir; `contract.dsn`'de ise D4004'tür ([04-state-data-contract](04-state-data-contract.md) §8.2 madde 4). `none` bir union'da `?`'ye katlanır (§3.2).
 
 ### 3.2 Union'lar ve optional'lar
