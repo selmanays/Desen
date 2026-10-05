@@ -586,7 +586,11 @@ impl Engine {
     /// what changed (viewport, density, direction).
     fn apply_environment(&mut self, update: &EnvironmentUpdate) -> bool {
         let before = view_of(&self.environment);
+        let density = self.environment.density;
         apply_update(&mut self.environment, update);
+        if density != self.environment.density {
+            self.cursor = None;
+        }
         view_of(&self.environment) != before
     }
 
@@ -623,7 +627,12 @@ impl Engine {
             return None;
         }
         self.cursor = Some(effective);
-        Some(Request::Cursor { kind: effective, image: None })
+        let image = if self.cursors.contains(&effective) {
+            None
+        } else {
+            cursor::image(effective, self.environment.density)
+        };
+        Some(Request::Cursor { kind: effective, image })
     }
 
     /// This frame's runtime diagnostics, at most DIAGNOSTICS_PER_FRAME with

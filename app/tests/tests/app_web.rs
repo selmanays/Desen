@@ -4602,7 +4602,7 @@ fn canvas_corner_rotation_commits_cancels_and_keeps_handles_on_the_rotated_thing
     let root = p.drawn(RESIZE_ROOT, RESIZE_ROOT);
     let before = p.engine.bounds(root).unwrap();
     let center = (before.x + before.width / 2.0, before.y + before.height / 2.0);
-    let start = (before.x + before.width + 7.0, before.y + before.height + 7.0);
+    let start = (before.x + before.width + 11.0, before.y + before.height + 11.0);
     let end = (center.0 - (start.1 - center.1), center.1 + (start.0 - center.0));
     p.pointer(PointerPhase::Move, start.0 as f32, start.1 as f32);
     let hover = p.tick();
@@ -4688,4 +4688,46 @@ fn canvas_corner_rotation_commits_cancels_and_keeps_handles_on_the_rotated_thing
     p.key_with("Escape", Modifiers::default());
     p.tick();
     assert_eq!(p.field_value("geometry.transform.rotate").as_deref(), Some("90deg"));
+}
+
+/// The browser needs cursor pixels, not just an unsupported symbol name.
+#[test]
+fn canvas_rotation_cursor_reaches_the_web_shell_as_visible_pixels() {
+    for density in [1.0, 2.0] {
+        let mut env = environment();
+        env.density = density;
+        let mut p = Direct::launch_in(archive_with(&[RESIZE_SCENE]), Vec::new(), env);
+        p.press(p.page_row("resize-scene"));
+        p.select(RESIZE_ROOT);
+        let root = p.drawn(RESIZE_ROOT, RESIZE_ROOT);
+        let bounds = p.engine.bounds(root).unwrap();
+        let corner = (
+            (bounds.x + bounds.width + 11.0 / density) as f32,
+            (bounds.y + bounds.height + 11.0 / density) as f32,
+        );
+        let shell = Shell::new(Box::new(p.engine), Box::new(Renderer::new()), Box::new(Renderer::new()));
+        let mut session = Session { shell, t: p.t, next_id: p.next_id };
+        session.pointer(PointerPhase::Move, corner.0, corner.1);
+        let report = session.tick();
+        let image = report
+            .requests
+            .iter()
+            .find_map(|r| match r {
+                desen_shell_web::wire::ShellRequest::Cursor { kind: desen_frame::Cursor::Rotate, image } => {
+                    image.as_ref()
+                }
+                _ => None,
+            })
+            .expect("a rotation cursor bitmap crosses the shell wire");
+        support::png::write(
+            &format!("rotation-cursor-{density}"),
+            image.bitmap.width,
+            image.bitmap.height,
+            &image.bitmap.pixels,
+        );
+        assert_eq!(image.bitmap.width, (24.0 * density) as u32);
+        assert_eq!(image.hotspot, Point { x: (12.0 * density) as f32, y: (12.0 * density) as f32 });
+        assert!(image.bitmap.pixels.chunks_exact(4).any(|p| p[3] > 0 && p[0] < 64), "visible ink");
+        assert!(image.bitmap.pixels.chunks_exact(4).any(|p| p[3] > 0 && p[0] > 192), "white outline");
+    }
 }

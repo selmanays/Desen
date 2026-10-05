@@ -532,21 +532,31 @@ export class WebShell {
   }
 
   setCursor(q) {
-    let css = CSS_CURSORS[q.kind] ?? 'auto';
+    let css = CSS_CURSORS[q.kind] ?? 'default';
     if (q.image) {
       const { width, height, hotspot, pixels } = q.image;
       const bitmap = document.createElement('canvas');
       bitmap.width = width;
       bitmap.height = height;
       bitmap.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(pixels), width, height), 0, 0);
-      const url = bitmap.toDataURL('image/png');
+      let url = bitmap.toDataURL('image/png');
       const scale = devicePixelRatio || 1;
       const x = Math.round(hotspot.x / scale);
       const y = Math.round(hotspot.y / scale);
-      const fallback = q.kind === 'custom' ? 'auto' : css;
+      const fallback = css;
+      // A rejected assignment keeps the previous cursor. Clear it so that
+      // unsupported image-set syntax really reaches the URL fallback.
+      this.canvas.style.cursor = '';
       this.canvas.style.cursor = `image-set(url("${url}") ${scale}x) ${x} ${y}, ${fallback}`;
       if (this.canvas.style.cursor) return;
-      css = `url("${url}") ${Math.round(hotspot.x)} ${Math.round(hotspot.y)}, ${fallback}`;
+      if (scale !== 1) {
+        const logical = document.createElement('canvas');
+        logical.width = Math.max(1, Math.round(width / scale));
+        logical.height = Math.max(1, Math.round(height / scale));
+        logical.getContext('2d').drawImage(bitmap, 0, 0, logical.width, logical.height);
+        url = logical.toDataURL('image/png');
+      }
+      css = `url("${url}") ${x} ${y}, ${fallback}`;
     }
     this.canvas.style.cursor = css;
   }

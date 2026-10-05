@@ -173,12 +173,21 @@ pub(super) fn rotate_zone(pipeline: &Pipeline, thing: ThingId, point: Point, den
     if determinant <= 0.0 || density <= 0.0 {
         return false;
     }
-    let dx = ROTATE_ZONE_SCREEN_PX / density * y.x.hypot(y.y) / determinant;
-    let dy = ROTATE_ZONE_SCREEN_PX / density * x.x.hypot(x.y) / determinant;
-    let outside_x = (local.x >= bounds.x - dx && local.x <= bounds.x)
-        || (local.x >= bounds.right() && local.x <= bounds.right() + dx);
-    let outside_y = (local.y >= bounds.y - dy && local.y <= bounds.y)
-        || (local.y >= bounds.bottom() && local.y <= bounds.bottom() + dy);
+    // A resize corner already reserves its half-band outside the box.
+    // Keep the full rotation band outside it, rather than overlapping it.
+    let inset = if pipeline.entry_of(thing).and_then(|e| e.facts.resizable) == Some(ScrollAxis::Both) {
+        RESIZE_ZONE_SCREEN_PX / 2.0
+    } else {
+        0.0
+    };
+    let dx = (inset + ROTATE_ZONE_SCREEN_PX) / density * y.x.hypot(y.y) / determinant;
+    let dy = (inset + ROTATE_ZONE_SCREEN_PX) / density * x.x.hypot(x.y) / determinant;
+    let inner_x = inset / density * y.x.hypot(y.y) / determinant;
+    let inner_y = inset / density * x.x.hypot(x.y) / determinant;
+    let outside_x = (local.x >= bounds.x - dx && local.x <= bounds.x - inner_x)
+        || (local.x >= bounds.right() + inner_x && local.x <= bounds.right() + dx);
+    let outside_y = (local.y >= bounds.y - dy && local.y <= bounds.y - inner_y)
+        || (local.y >= bounds.bottom() + inner_y && local.y <= bounds.bottom() + dy);
     outside_x && outside_y
 }
 

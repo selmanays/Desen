@@ -2,6 +2,10 @@
 
 Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğrusunu söyleyen kaynak. En yeni ders en üsttedir.
 
+## 2026-10-05 — Cursor adını doğrulamak görünürlüğü doğrulamaz
+
+Döndürme testinde `rotate` isteği kontrol edildi; web’de yerleşik karşılığı olmayan imlecin görseli eksikti. Test artık gerçek web shell ve renderer üzerinden görünür bitmap’i de denetler. Canlı tarayıcı bağlantısı kurulamadığında bunu işlevin canlı doğrulaması gibi sunmamak gerekir.
+
 ## 2026-10-05 — Tıklanabilir etikette kaydırma yolunu koru
 
 İsim etiketini tıklanabilir yapınca kaydırmanın scroller’a ulaşmasını önce kontrol etmedim; test hatasını örtü hesabına bağlayan ilk teşhisim yanlıştı. Etiket scroller’ın kardeşiyken wheel ona ulaşmıyordu. Çözüm App ağacında etiketi scroller’ın `absolute` child’ı yapmaktır ([schema/03 S2](language/schema/03-interaction-input.md)); test aracının tıklama ve kaydırma mantığı değiştirilmedi. Ayrıca seçim rengi isteğini her durumda mavi diye yorumladım; kurucu yalnız seçiliyken mavi olmasını netleştirdi. Bu koşul App’in boolean template parametresinde tutulur.

@@ -418,7 +418,7 @@ File = { ref: u64, name: text, type: text, size: u64, bytes: bytes? }
 cursor = { kind: Cursor, image: { frame: Frame, hotspot: { x: f32, y: f32 } }? }
 ```
 
-1. Core bir `cursor` request'ini sadece etkin cursor değiştiğinde ve frame başına en çok bir kez gönderir. Etkin cursor'un kuralları [schema/03](schema/03-interaction-input.md)'tedir.
+1. Core bir `cursor` request'ini etkin cursor ya da cursor image'ının density'si değiştiğinde ve frame başına en çok bir kez gönderir. Etkin cursor'un kuralları [schema/03](schema/03-interaction-input.md)'tedir.
 2. `kind` `custom` olduğunda, ya da shell'in `launch.cursors`'ta listelemediği bir symbol olduğunda, `image` bulunur. `frame`, cursor'u mevcut density'de çizen küçük bir Frame'dir: `custom.image` vector'ünden ya da engine'in o symbol için taşıdığı vector'den. Shell onu renderer'a rasterize ettirir ve `hotspot`'u screen px olarak kullanır. Listede olmayan bir symbol image'sız gelirse shell `default`'u gösterir. macOS shell'i AppKit'in karşılığı olan her symbol'ü ve `hidden`'ı listeler; `move`, `wait`, `progress`, `help` ve `rotate`'in karşılığı yoktur.
 3. Bir `custom` image önce kendi doğal boyutuna, sonra oranı korunarak 64 × 64 px'e sığacak şekilde küçültülür.
 4. Touch pointer'da shell cursor göstermez.
