@@ -11,6 +11,13 @@ Kurucunun Desen App sürüm 1'i elle denemesi için iki liste: kısa koşu ve g�
 - [ ] Çalışan toolbar’da metne tıklamak da araç seçer. Canvas’taki toolbar örneğine tıklamak yalnız tasarımı seçer.
 - [ ] Properties input’unda yazma, Enter, dropdown seçimi, renk önizlemesi ve hata çerçevesi çalışır.
 
+## Seçim ve hover kenarlığı — 5 Ekim 2026
+
+- [ ] Root adına gel: el imleci çıkmasın; isim mavi, Thing’in dış kenarlığı seçim çizgisinin iki katı kalınlıkta olsun.
+- [ ] Tuvalde Thing’in üzerine gel: hover çizilsin. Seçili Thing’in üzerinde seçim ve hover birlikte kalsın; ayrılınca yalnız seçim çizgisi kalsın.
+- [ ] Zoom, pan ve döndürmeden sonra iki işaret Thing’i takip etsin. Hover resize/rotate imlecini ve tutamaçları engellemesin.
+- [ ] `selection-mark` içindeki `hover` çeşidi 2 kalınlıkta ve tutamaçsız olsun; iki kenarlık da `outside` kullansın.
+
 ## Şablon çeşitleri — 5 Ekim 2026
 
 - [ ] `tool-button` altında `inactive`, `active`, `disabled` dalları görünür. Bu dalların `label` child katmanı açılıp kapanır.
@@ -162,16 +169,16 @@ Açılışta ve page'leri açarak bak. Aynı kareler kendini kuran editörden `t
 - [ ] Toolbar'daki Delete hiçbir şey seçili değilken soluktur ve basılmaz; silinmesine izin verilen bir thing seçilince koyulaşır.
 - [ ] `properties-panel`: tek örnek, `selected`: başlık, `featured` adıyla Name satırı, `title` argument satırı, birkaç satır, bir key satırı ve kırmızı kenarlı `structure.template` satırının altında reddin nedeni.
 - [ ] `property-row`: `written`, `empty`, `read-only`, `invalid` (kırmızı kenar ve `check-value`'nun mesajı), `refused` (kırmızı kenar ve reddin nedeni), `name` ve `key`; sonuncuları görmek için sağa kaydır.
-- [ ] `selection-mark`: `frame` (160×96 mavi çerçeve) ve `point` (8×8 kare).
+- [ ] `selection-mark`: `frame` (160×96 seçim), `hover` (aynı boyutta, iki kat kalın, tutamaçsız) ve `point` (8×8 kare).
 - [ ] `layer-row`: `thing`, vurgulu `selected`, içeride `nested`, template adı soluk `instance`, soluk `undrawn`. Satırlar kendi page'lerinde içerikleri kadar geniştir.
 - [ ] `page-item`: `page`, vurgulu ve kalın `current`, kırmızı "Delete" soran `deleting`.
 - [ ] Çizilen toolbar instance’ını seç, ardından içindeki Select instance’ına gir: Layers’ta `select tool-button` vurgulanır; Properties `templates/toolbar.dsn` kaynağındaki `active`, `label` ve `structure.instance: tool-button` satırlarını gösterir.
 - [ ] `in-use`’da çizilen Pages’in `pages/home.dsn` satırını seç, ardından içindeki `name` ve `label` katmanlarına gir. Çerçeve önce satırı, sonra adı ve metni sarar; Properties `templates/page-item.dsn` kaynağını gösterir.
-- [ ] Layers hiçbir örneğin çizmediğini soluk gösterir: `error`, overlay'deki `selection` ve `name`, `properties-panel`. `page`, `layer` ve `board` soluk değildir, çünkü `in-use` onları çizer.
-- [ ] Layers'ta `overlay/selection`'ı seçmek yanında `selection-mark`'ı gösterir; Properties'te `box` bir argument satırıdır.
-- [ ] Hiçbir root'un etrafında editor'e ait bir kutu, çerçeve ya da etiket yoktur. Tek işaretler seçim çerçevesi ve örnek adlarıdır.
+- [ ] Layers hiçbir örneğin çizmediğini soluk gösterir: `error`, workspace’teki `selection` ve `hover`, overlay’deki `name`, `properties-panel`. `page`, `layer` ve `board` soluk değildir, çünkü `in-use` onları çizer.
+- [ ] Layers’ta `workspace/selection` veya `workspace/hover` seçilince yanında `selection-mark` görünür; Properties’te `box` bir argument satırıdır.
+- [ ] Root’ların çevresinde çalışma alanı kutusu çizilmez. App’in seçim ve hover kenarlıklarıyla örnek adları görünür.
 - [ ] Pan ve zoom çalışır; zoom-out'la iki örnek birlikte görünür.
-- [ ] Bir örneğin üstündeki gri ada tıkla: yalnız o örneğin kökü seçilir; ikinci tıklama da kökte kalır. Yalnız seçili kökün adı seçim kenarlığıyla aynı mavi olur; önceki ad griye döner. Ad dışında boş tuval seçimi temizler ve bütün adlar gri olur.
+- [ ] Bir örneğin adına tıkla: yalnız o örneğin kökü seçilir; ikinci tıklama da kökte kalır. Seçilen ve hover edilen köklerin adları mavidir; diğer adlar gri kalır. Boş tuvale tıklayıp pointer’ı orada bırak: seçim ve hover kalkar, bütün adlar gri olur.
 - [ ] Canvas'ta çizilen hiçbir şey çalışmaz: çizilen düğmelere basmak sadece seçer.
 
 ## Nasıl üretilir

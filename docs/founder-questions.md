@@ -4,6 +4,12 @@ Kurucunun sorgulamasıyla ortaya çıkan önemli konular. Her soru neyi açığa
 
 Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **uygulanıyor**, **kapandı**.
 
+## 2026-10-05 — Dış kenarlık ve aynı şablonda hover çeşidi
+
+**İstek.** Root ismi el imleci göstermesin; isim veya çizimde hover, seçimin iki katı kalınlıkta dış kenarlık ve mavi isim üretsin. Seçim ve hover birlikte kalsın. Kurucu hover’ın aynı `selection-mark` şablonunda tutamaçsız çeşit olmasını istedi.
+
+**Karşılığı.** App tasarımında aynı şablon iki instance olarak kullanılır; hover çeşidi `strokeWidth: 2` taşır ve jest/tutamaç eksenini açmaz. İki çizgi `outside` kullanır, ortak geometri hesabı dönüşümleri takip eder. İsimdeki `pointer` satırı kaldırılır; görünüm mevcut hover okumalarından gelir. Engine veya backend geliştirmesi gerekmedi; insan kontrolü ayrı listede bekliyor.
+
 ## 2026-10-05 — Kontrol gövdesini metinden ayır; toolbar’ı template yap
 
 **İstek.** Kurucu, App kontrollerinde gövde ile metnin ayrı Thing’ler olmasını, buton örneklerinin `Button` yazmasını ve araç seçme mantığının bağımsız `toolbar` template’ine taşınmasını istedi.

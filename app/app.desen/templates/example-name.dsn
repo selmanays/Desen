@@ -8,12 +8,11 @@ thing example-name
   interaction.pointer.press: stop
   interaction.pointer.release: stop
   interaction.focus.focusable: true
-  interaction.cursor: pointer
   events.custom: [press]
   accessibility.role: button
   accessibility.label: $label
   structure.template: true
-  structure.parameters: { $label: text, $selected: boolean = false }
+  structure.parameters: { $hovered: boolean = false, $label: text, $selected: boolean = false }
   structure.example: [
     { name: normal, arguments: { label: "active" } },
   ]
@@ -21,4 +20,4 @@ thing example-name
   thing label
     content.text.value: $label
     content.text.size: 11
-    content.text.fill: $selected ? #0D99FF : #6B6B6B
+    content.text.fill: $selected or $hovered or parent.interaction.pointer.hovered ? #0D99FF : #6B6B6B

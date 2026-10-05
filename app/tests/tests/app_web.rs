@@ -767,8 +767,8 @@ impl Direct {
         if along.0 + 1 >= W || along.1 + 1 >= H {
             return false;
         }
-        let top = blue(along.0, y) || blue(along.0, y + 1);
-        let left = blue(x, along.1) || blue(x + 1, along.1);
+        let top = blue(along.0, y.saturating_sub(1)) || blue(along.0, y);
+        let left = blue(x.saturating_sub(1), along.1) || blue(x, along.1);
         top && left
     }
 
@@ -883,11 +883,11 @@ fn the_drawn_editor_opens_no_project() {
     let mut p = Direct::start();
     p.settle();
     p.save("playground-drawn-editor");
-    // The running editor opened its package: its page, eleven templates and the entry
-    // page's 34 things are listed.
+    // The running editor opened its package: its page, twelve templates and the entry
+    // page's 35 things are listed.
     assert_eq!(sidebar_rows(&p, "pages-panel/page"), 1);
     assert_eq!(sidebar_rows(&p, "templates-panel/template"), 12);
-    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 34);
+    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 35);
     assert_drawn_editor_opens_no_project(&p);
     // No tick reported a runtime error, R7213 among them (`Direct::tick`).
     assert!(p.stored.is_empty());
@@ -1188,16 +1188,22 @@ fn a_page_draws_each_example_side_by_side() {
     p.press(row);
     p.settle();
     p.save("playground-selection-mark-page");
-    let (frame, point) = (format!("{SELECTION_MARK}[frame]"), format!("{SELECTION_MARK}[point]"));
+    let (frame, hover, point) = (
+        format!("{SELECTION_MARK}[frame]"),
+        format!("{SELECTION_MARK}[hover]"),
+        format!("{SELECTION_MARK}[point]"),
+    );
     let board = |root: &str| format!("{ROOT}/stage/workspace/board{}", key(root));
-    assert_eq!(boards(&p), [board(&frame), board(&point)]);
+    assert_eq!(boards(&p), [board(&frame), board(&hover), board(&point)]);
     let canvas = p.engine.bounds(p.engine.find(&format!("{ROOT}/stage/workspace")).unwrap()).unwrap();
     let in_canvas = |b: desen_core::layout::Rect| (b.x - canvas.x, b.y - canvas.y, b.width, b.height);
     let f = p.engine.bounds(p.drawn(&frame, &frame)).unwrap();
+    let h = p.engine.bounds(p.drawn(&hover, &hover)).unwrap();
     let q = p.engine.bounds(p.drawn(&point, &point)).unwrap();
     assert_eq!(in_canvas(f), (40.0, 40.0, 160.0, 96.0));
-    assert_eq!(in_canvas(q), (40.0 + 160.0 + 80.0, 40.0, 8.0, 8.0));
-    assert!(p.outlined(f) && p.outlined(q), "both examples are drawn");
+    assert_eq!(in_canvas(h), (40.0 + 160.0 + 80.0, 40.0, 160.0, 96.0));
+    assert_eq!(in_canvas(q), (40.0 + 2.0 * (160.0 + 80.0), 40.0, 8.0, 8.0));
+    assert!(p.outlined(f) && p.outlined(h) && p.outlined(q), "all examples are drawn");
     // Between the roots and inside the frame, the plain canvas.
     for (x, y) in [(f.x + 80.0, f.y + 48.0), (f.x + f.width + 40.0, f.y + 4.0)] {
         assert_eq!(pixel(&p.pixels, x as u32, y as u32), [0xED, 0xED, 0xED, 255], "the canvas at ({x}, {y})");
@@ -1344,6 +1350,123 @@ fn example_name_is_blue(p: &Direct, root: &str) -> bool {
 /// box: its left edge on the root's, with its text ending 4 px above it.
 fn above(name: desen_core::layout::Rect, root: desen_core::layout::Rect) -> bool {
     (name.x - root.x).abs() < 0.01 && (name.y + name.height + 4.0 - root.y).abs() < 0.01 && name.height > 0.0
+}
+
+const HOVER_SCENE: (&str, &str) = (
+    "templates/hover-scene.dsn",
+    "thing hover-scene\n  geometry.size.width: 160\n  geometry.size.height: 96\n  \
+     appearance.fill.color: #FFFFFF\n  structure.template: true\n  \
+     structure.example: [{ name: normal }]\n",
+);
+
+/// Names and drawings share the hover outline. Both marks paint outside,
+/// and a passive hover instance leaves selection gestures and cursors intact.
+#[test]
+fn canvas_hover_and_selection_share_an_outside_outline_without_a_hand_cursor() {
+    let mut p = Direct::start_with(archive_with(&[HOVER_SCENE]));
+    p.press(p.page_row("hover-scene"));
+    let root = "templates/hover-scene.dsn#hover-scene[normal]";
+    let drawn = p.drawn(root, root);
+    let outline = format!("{ROOT}/stage/workspace/hover/.outline");
+    assert!(p.engine.find(&outline).is_none());
+    let (x, y) = p.center(part(&p, "stage/toolbar/.select"));
+    p.pointer(PointerPhase::Move, x, y);
+    p.tick();
+    let (_, name) = example_name(&p, root);
+    p.pointer(PointerPhase::Move, (name.x + name.width / 2.0) as f32, (name.y + name.height / 2.0) as f32);
+    let out = p.tick();
+    assert!(
+        out.requests
+            .iter()
+            .any(|r| matches!(r, desen_frame::Request::Cursor { kind: desen_frame::Cursor::Default, .. })),
+        "name cursor: {:?}",
+        out.requests
+    );
+    assert!(example_name_is_blue(&p, root));
+    assert!(p.mark().is_none(), "hover does not select");
+    let b = p.engine.bounds(drawn).unwrap();
+    assert_selection_box(p.engine.bounds(p.engine.find(&outline).unwrap()), Some(b));
+    let blue = [0x0D, 0x99, 0xFF, 255];
+    let band = |p: &Direct, b: desen_core::layout::Rect, width: u32| {
+        let (x, y) = ((b.x + b.width / 2.0) as u32, b.y as u32);
+        for offset in 1..=width {
+            assert_eq!(pixel(&p.pixels, x, y - offset), blue, "outside band {offset}");
+        }
+        assert_ne!(pixel(&p.pixels, x, y - width - 1), blue, "the band ends");
+        assert_eq!(pixel(&p.pixels, x, y), [255; 4], "the Thing's interior is untouched");
+    };
+    band(&p, b, 2);
+    p.click((name.x + name.width / 2.0) as f32, (name.y + name.height / 2.0) as f32);
+    p.tick();
+    assert_selection_box(p.mark(), p.engine.bounds(drawn));
+    assert!(p.engine.find(&outline).is_some(), "hover stays beside selection");
+    p.pointer(PointerPhase::Move, 700.0, 600.0);
+    p.tick();
+    assert!(p.engine.find(&outline).is_none());
+    assert!(example_name_is_blue(&p, root), "selection keeps the name blue");
+    band(&p, p.engine.bounds(drawn).unwrap(), 1);
+    let (x, y) = p.center(drawn);
+    p.pointer(PointerPhase::Move, x, y);
+    p.tick();
+    assert!(p.engine.find(&outline).is_some());
+    assert_selection_box(p.mark(), p.engine.bounds(drawn));
+    band(&p, p.engine.bounds(drawn).unwrap(), 2);
+    assert!(
+        p.engine.find(&format!("{ROOT}/stage/workspace/hover/.corner[top-left]")).is_none(),
+        "hover has no handles"
+    );
+    p.save("canvas-hover-and-selection");
+}
+
+/// A hover outline follows the actual transformed Thing, including after
+/// camera movement; an axis-aligned enclosing box would fail this check.
+#[test]
+fn a_canvas_hover_outline_follows_rotation_scale_skew_and_camera_zoom() {
+    let transformed = HOVER_SCENE.1.replace("  structure.template", "  geometry.transform.rotate: 30deg\n  geometry.transform.scale.x: 1.25\n  geometry.transform.scale.y: 0.8\n  geometry.transform.skew.x: 12deg\n  structure.template");
+    let mut p = Direct::start_with(archive_with(&[(HOVER_SCENE.0, &transformed)]));
+    p.press(p.page_row("hover-scene"));
+    let root = "templates/hover-scene.dsn#hover-scene[normal]";
+    let drawn = p.drawn(root, root);
+    let check = |p: &Direct| {
+        let outline = p.engine.find(&format!("{ROOT}/stage/workspace/hover/.outline")).unwrap();
+        for point in [desen_core::layout::Point::new(0.0, 0.0), desen_core::layout::Point::new(160.0, 96.0)] {
+            let convert = |t| {
+                p.engine
+                    .pipeline()
+                    .geometry()
+                    .convert_point(
+                        t,
+                        point,
+                        desen_core::engine::scene::Space::Local,
+                        desen_core::engine::scene::Space::Viewport,
+                    )
+                    .unwrap()
+            };
+            let (a, b) = (convert(outline), convert(drawn));
+            assert!((a.x - b.x).abs() < 1e-8 && (a.y - b.y).abs() < 1e-8, "{a:?} follows {b:?}");
+        }
+    };
+    let (x, y) = p.center(drawn);
+    p.pointer(PointerPhase::Move, x, y);
+    p.tick();
+    check(&p);
+    p.input(InputKind::Wheel(desen_frame::WheelInput {
+        position: Point { x, y },
+        delta: Point { x: 0.0, y: -50.0 },
+        unit: desen_frame::WheelUnit::Px,
+        modifiers: Modifiers { ctrl: true, ..Modifiers::default() },
+        source: desen_frame::WheelSource::Mouse,
+        phase: None,
+        momentum: false,
+    }));
+    p.tick();
+    check(&p);
+    p.pointer(PointerPhase::Move, 120.0, 400.0);
+    p.tick();
+    assert!(
+        p.engine.find(&format!("{ROOT}/stage/workspace/hover")).is_none(),
+        "leaving the canvas removes hover"
+    );
 }
 
 /// A template of a test package whose one example is not named: the record
@@ -2258,7 +2381,7 @@ fn edits_live_in_the_running_editor_and_a_relaunch_shows_the_package_as_it_was()
     p.add_at(260.0, 20.0);
     let born = "pages/playground.dsn#thing-1".to_string();
     assert_eq!(p.highlighted(&born).as_deref(), Some("true"));
-    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 35);
+    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 36);
     assert!(p.engine.find(&drawn_identity(&born, &born)).is_some(), "the canvas draws the edited page");
     p.row_field("geometry.position.x");
     assert_eq!(p.field_value("geometry.position.x").as_deref(), Some(""), "its row places it, not the click");
@@ -2278,7 +2401,7 @@ fn edits_live_in_the_running_editor_and_a_relaunch_shows_the_package_as_it_was()
     let mut again = p.relaunch(archive_with(&[SKETCH]));
     again.settle();
     again.save("playground-relaunched");
-    assert_eq!(sidebar_rows(&again, "layers-panel/layer"), 34, "the editor's own page as it was");
+    assert_eq!(sidebar_rows(&again, "layers-panel/layer"), 35, "the editor's own page as it was");
     let row = again.page_row("sketch");
     again.press(row);
     assert_eq!(layer_names(&again), ["sketch", "frame"]);
@@ -2947,7 +3070,7 @@ fn a_malformed_package_name_starts_nothing_and_says_why() {
     assert_eq!(p.project_error().as_deref(), Some("The `package` line names the package as `owner/name`."));
     assert_eq!(page_rows(&p).len(), 13, "the editor's own pages");
     assert_eq!(open_page(&p), "pages/playground.dsn");
-    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 34);
+    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 35);
     assert_eq!(p.highlighted(&title).as_deref(), Some("true"), "the selection stays");
     assert_eq!(p.row_value("content.text.value").as_deref(), Some("\"Pages\""));
     // Text that parses as another identity, here with a comment after it,
@@ -5120,7 +5243,7 @@ fn variant_layers_group_all_named_app_examples_under_their_template() {
         ("tool-button", vec!["inactive", "active", "disabled"]),
         ("page-item", vec!["page", "current", "deleting"]),
         ("selection-handle", vec!["normal", "hover"]),
-        ("selection-mark", vec!["frame", "point"]),
+        ("selection-mark", vec!["frame", "hover", "point"]),
         ("property-group", vec!["closed", "open"]),
         ("properties-panel", vec!["selected"]),
         ("example-editor", vec!["parameters", "hover"]),

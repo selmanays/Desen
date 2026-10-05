@@ -1,14 +1,14 @@
 // The selected canvas node's outline and corner handles, drawn by the App itself. The body passes input through;
 // its authored resize zones stay interactive. Gesture handlers belong to the instance editing the open document.
 thing selection-mark
-  geometry.position.x: $pose != none ? $pose.box.x : $point ? $box.x - 4 * $pixelScale : $box.x
-  geometry.position.y: $pose != none ? $pose.box.y : $point ? $box.y - 4 * $pixelScale : $box.y
-  geometry.size.width: $pose != none ? $pose.box.width : $point ? 8 * $pixelScale : $box.width
-  geometry.size.height: $pose != none ? $pose.box.height : $point ? 8 * $pixelScale : $box.height
-  geometry.transform.rotate.z: $pose != none ? $pose.rotation : 0deg
-  geometry.transform.scale.x: $pose != none ? $pose.scale.x : 1
-  geometry.transform.scale.y: $pose != none ? $pose.scale.y : 1
-  geometry.transform.skew.x: $pose != none ? $pose.skew : 0deg
+  geometry.position.x: $markPose != none ? $markPose.box.x : $point ? $box.x - 4 * $pixelScale : $box.x
+  geometry.position.y: $markPose != none ? $markPose.box.y : $point ? $box.y - 4 * $pixelScale : $box.y
+  geometry.size.width: $markPose != none ? $markPose.box.width : $point ? 8 * $pixelScale : $box.width
+  geometry.size.height: $markPose != none ? $markPose.box.height : $point ? 8 * $pixelScale : $box.height
+  geometry.transform.rotate.z: $markPose != none ? $markPose.rotation : 0deg
+  geometry.transform.scale.x: $markPose != none ? $markPose.scale.x : 1
+  geometry.transform.scale.y: $markPose != none ? $markPose.scale.y : 1
+  geometry.transform.skew.x: $markPose != none ? $markPose.skew : 0deg
   layout.flow: free
   interaction.pointer.click: stop
   interaction.pointer.press: stop
@@ -20,19 +20,40 @@ thing selection-mark
   manipulation.rotatable.enabled: $axis != none
   manipulation.rotatable.hit-size: $axis != none ? 16 * self.responsive.density : none
   manipulation.rotatable.hit-offset: $axis != none ? 6 * self.responsive.density : 0
-  state.derived: { $point = $box.width == 0 and $box.height == 0 }
+  state.derived: {
+    $point = $box.width == 0 and $box.height == 0,
+    $targetBox: desen::Rect? = $target != none ? @{$target}.geometry.space.bounds(local) : none,
+    $localStart: desen::Point? = $targetBox != none ? @{$target}.geometry.space.convert({ x: 0, y: 0 }, local, viewport) : none,
+    $poseStart: desen::Point? = $localStart != none ? parent.geometry.space.convert($localStart, viewport, world) : none,
+    $localX: desen::Point? = $targetBox != none ? @{$target}.geometry.space.convert({ x: 1, y: 0 }, local, viewport) : none,
+    $poseX: desen::Point? = $localX != none ? parent.geometry.space.convert($localX, viewport, world) : none,
+    $localY: desen::Point? = $targetBox != none ? @{$target}.geometry.space.convert({ x: 0, y: 1 }, local, viewport) : none,
+    $poseY: desen::Point? = $localY != none ? parent.geometry.space.convert($localY, viewport, world) : none,
+    $vx: desen::Point? = $poseX != none and $poseStart != none ? { x: $poseX.x - $poseStart.x, y: $poseX.y - $poseStart.y } : none,
+    $vy: desen::Point? = $poseY != none and $poseStart != none ? { x: $poseY.x - $poseStart.x, y: $poseY.y - $poseStart.y } : none,
+    $sx: number = $vx != none ? sqrt($vx.x * $vx.x + $vx.y * $vx.y) : 0,
+    $det: number = $vx != none and $vy != none ? $vx.x * $vy.y - $vx.y * $vy.x : 0,
+    $targetPose: { box: desen::Rect, rotation: angle, scale: desen::Point, skew: angle }? = $targetBox != none and $targetBox.width > 0 and $targetBox.height > 0 and $poseStart != none and $vx != none and $vy != none and $sx > 0 ? { box: rect($poseStart.x + ($vx.x * $targetBox.width + $vy.x * $targetBox.height - $targetBox.width) / 2 - parent.geometry.space.content(local).x, $poseStart.y + ($vx.y * $targetBox.width + $vy.y * $targetBox.height - $targetBox.height) / 2 - parent.geometry.space.content(local).y, $targetBox.width, $targetBox.height), rotation: atan2($vx.y, $vx.x), scale: { x: $sx, y: $det / $sx }, skew: atan2($vx.x * $vy.x + $vx.y * $vy.y, $det) } : none,
+    $markPose: { box: desen::Rect, rotation: angle, scale: desen::Point, skew: angle }? = $pose != none ? $pose : $targetPose,
+  }
   structure.template: true
   structure.parameters: {
     $axis: (horizontal | vertical | both)?,
     $box: desen::Rect,
     $lock: boolean = false,
     $pixelScale: number = 1,
+    $strokeWidth: number = 1,
+    $target: text?,
     $pose: { box: desen::Rect, rotation: angle, scale: desen::Point, skew: angle }?,
   }
   structure.example: [
     {
       name: frame,
       arguments: { axis: both, box: { x: 0, y: 0, width: 160, height: 96 } },
+    },
+    {
+      name: hover,
+      arguments: { box: { x: 0, y: 0, width: 160, height: 96 }, strokeWidth: 2 },
     },
     {
       name: point,
@@ -42,18 +63,18 @@ thing selection-mark
 
   thing outline
     geometry.size: fill
-    appearance.border.width: $pixelScale
+    appearance.border.width: $strokeWidth * $pixelScale
     appearance.border.color: #0D99FF
-    appearance.border.alignment: center
+    appearance.border.alignment: outside
     interaction.pointer.passthrough: true
 
   thing corner
     pixelScale: $pixelScale
     existence.mounted: $axis == both
-    geometry.position.x: $corner.x * ($point ? 8 * $pixelScale : $pose != none ? $pose.box.width : $box.width) - 4 * $pixelScale
-    geometry.position.y: $corner.y * ($point ? 8 * $pixelScale : $pose != none ? $pose.box.height : $box.height) - 4 * $pixelScale
-    geometry.transform.scale.x: $pose != none ? 1 / $pose.scale.x : 1
-    geometry.transform.scale.y: $pose != none ? 1 / $pose.scale.y : 1
-    geometry.transform.skew.x: $pose != none ? atan2(-sin($pose.skew) * $pose.scale.y, cos($pose.skew) * $pose.scale.x) : 0deg
+    geometry.position.x: $corner.x * ($point ? 8 * $pixelScale : $markPose != none ? $markPose.box.width : $box.width) - 4 * $pixelScale
+    geometry.position.y: $corner.y * ($point ? 8 * $pixelScale : $markPose != none ? $markPose.box.height : $box.height) - 4 * $pixelScale
+    geometry.transform.scale.x: $markPose != none ? 1 / $markPose.scale.x : 1
+    geometry.transform.scale.y: $markPose != none ? 1 / $markPose.scale.y : 1
+    geometry.transform.skew.x: $markPose != none ? atan2(-sin($markPose.skew) * $markPose.scale.y, cos($markPose.skew) * $markPose.scale.x) : 0deg
     structure.instance: selection-handle
     structure.each: [{ name: top-left, x: 0, y: 0 }, { name: top-right, x: 1, y: 0 }, { name: bottom-left, x: 0, y: 1 }, { name: bottom-right, x: 1, y: 1 }] as $corner key $corner.name

@@ -127,6 +127,14 @@ thing playground
     $firsts = to-map(reverse($nodes), $n -> $n.source, $n -> $n.id),
     $levels = to-map($nodes, $n -> $n.id, $n -> count(split($n.id, "/.")) - 1),
     $scopes = to-map($nodes, $n -> $n.id, $n -> join(slice(split($n.id, "/."), 0, -1), "/.")),
+    $hoverPointer = @workspace.interaction.pointer.position(viewport),
+    $hoverTitle = find($drawings, $d -> @{"caption:{$d.node.id}"}.interaction.pointer.hovered == true),
+    $hoverHit = $hoverPointer != none and @workspace.interaction.pointer.hovered ? find(reverse($nodes), $n -> $n.mounted and inside($hoverPointer, @{$n.id}.geometry.space.bounds(viewport)) and @{$n.id}.existence.visible ?? false) : none,
+    $hoverDrawing = $hoverTitle != none ? $hoverTitle.node : find($canvases, $c -> $c.id == $hoverHit.id or tree-path($c, $n -> $n.id == $hoverHit.id) != none),
+    $hoverPath = $hoverDrawing == none ? [] : tree-path($hoverDrawing, $n -> $n.id == $hoverHit.id) ?? [],
+    $hoverChain = $hoverDrawing == none ? [] : reverse(map(range(0, count($hoverPath) / 2 + 1), $m -> get($hoverDrawing, slice($hoverPath, 0, 2 * $m)).id ?? "")),
+    $hoverSelected = $selection != none and $selection.canvas ? $selection.id : none,
+    $hovered = $hoverTitle != none ? $hoverTitle.node.id : $hoverHit == none ? none : first(compact([find($hoverChain, $i -> $i == $hoverSelected), find($hoverChain, $i -> $levels[$i] == ($levels["{$hoverSelected}"] ?? 0) and $scopes[$i] == ($scopes["{$hoverSelected}"] ?? "")), find($hoverChain, $i -> $levels[$i] == 0)])),
     $source = $selection == none ? none : $selection.canvas ? $origins[$selection.id] : $selection.id,
     $picked = find($things, $t -> $t.id == $source),
     $edited = $picked.node,
@@ -675,17 +683,9 @@ thing playground
         $selectedBox: desen::Rect? = $selection != none and $selection.canvas ? @{$selection.id}.geometry.space.bounds(self) : none,
         $box: desen::Rect? = $selectedBox != none ? rect(self.geometry.space.convert({ x: $selectedBox.x, y: $selectedBox.y }, local, world), self.geometry.space.convert({ x: $selectedBox.x + $selectedBox.width, y: $selectedBox.y + $selectedBox.height }, local, world)) : none,
         $markBox: desen::Rect = $box != none ? rect($box.x - self.geometry.space.content(local).x, $box.y - self.geometry.space.content(local).y, $box.width, $box.height) : rect(0, 0, 0, 0),
-        $localStart: desen::Point? = $localBox != none ? @{$selection.id}.geometry.space.convert({ x: 0, y: 0 }, local, viewport) : none,
-        $poseStart: desen::Point? = $localStart != none ? self.geometry.space.convert($localStart, viewport, world) : none,
-        $localX: desen::Point? = $localBox != none ? @{$selection.id}.geometry.space.convert({ x: 1, y: 0 }, local, viewport) : none,
-        $poseX: desen::Point? = $localX != none ? self.geometry.space.convert($localX, viewport, world) : none,
-        $localY: desen::Point? = $localBox != none ? @{$selection.id}.geometry.space.convert({ x: 0, y: 1 }, local, viewport) : none,
-        $poseY: desen::Point? = $localY != none ? self.geometry.space.convert($localY, viewport, world) : none,
-        $vx: desen::Point? = $poseX != none and $poseStart != none ? { x: $poseX.x - $poseStart.x, y: $poseX.y - $poseStart.y } : none,
-        $vy: desen::Point? = $poseY != none and $poseStart != none ? { x: $poseY.x - $poseStart.x, y: $poseY.y - $poseStart.y } : none,
-        $sx: number = $vx != none ? sqrt($vx.x * $vx.x + $vx.y * $vx.y) : 0,
-        $det: number = $vx != none and $vy != none ? $vx.x * $vy.y - $vx.y * $vy.x : 0,
-        $markPose: { box: desen::Rect, rotation: angle, scale: desen::Point, skew: angle }? = $localBox != none and $localBox.width > 0 and $localBox.height > 0 and $poseStart != none and $vx != none and $vy != none and $sx > 0 ? { box: rect($poseStart.x + ($vx.x * $localBox.width + $vy.x * $localBox.height - $localBox.width) / 2 - self.geometry.space.content(local).x, $poseStart.y + ($vx.y * $localBox.width + $vy.y * $localBox.height - $localBox.height) / 2 - self.geometry.space.content(local).y, $localBox.width, $localBox.height), rotation: atan2($vx.y, $vx.x), scale: { x: $sx, y: $det / $sx }, skew: atan2($vx.x * $vy.x + $vx.y * $vy.y, $det) } : none,
+        $hoverBox: desen::Rect? = $hovered != none ? @{$hovered}.geometry.space.bounds(self) : none,
+        $hoverWorldBox: desen::Rect? = $hoverBox != none ? rect(self.geometry.space.convert({ x: $hoverBox.x, y: $hoverBox.y }, local, world), self.geometry.space.convert({ x: $hoverBox.x + $hoverBox.width, y: $hoverBox.y + $hoverBox.height }, local, world)) : none,
+        $hoverMarkBox: desen::Rect = $hoverWorldBox != none ? rect($hoverWorldBox.x - self.geometry.space.content(local).x, $hoverWorldBox.y - self.geometry.space.content(local).y, $hoverWorldBox.width, $hoverWorldBox.height) : rect(0, 0, 0, 0),
         $pixelScale: number = 1 / self.scroll.zoom.value,
       }
 
@@ -700,13 +700,23 @@ thing playground
         structure.instance: node-view
         structure.each: $drawings as $drawing key $drawing.node.id
 
+      // The hover outline uses the same template without gesture zones or corner handles.
+      thing hover
+        box: $hoverMarkBox
+        pixelScale: $pixelScale
+        strokeWidth: 2
+        target: $hovered
+        existence.mounted: $hoverWorldBox != none
+        geometry.position.z: 1
+        structure.instance: selection-mark
+
       // the frame around the selected canvas node; it is there only while one is selected
       thing selection
         axis: $tool == select and $selection != none and @{$selection.id}.manipulation.editable == true and (not $ratioLock or $localBox != none and $localBox.width > 0 and $localBox.height > 0) ? both : none
         box: $markBox
         lock: $ratioLock and $localBox != none and $localBox.width > 0 and $localBox.height > 0
         pixelScale: $pixelScale
-        pose: $markPose
+        target: $selection.id
         existence.mounted: $box != none
         // Keep selection gestures above the drawings; name text remains above this layer.
         geometry.position.z: 1
@@ -844,8 +854,10 @@ thing playground
         // A name's text ends 4 px above its root, without an input-catching padding box. Aligned to the
         // overlay's bottom left, the name is placed by its bottom edge (schema/01 G5), so it never reads its own height.
         thing name
+          hovered: $hoverDrawing.id == $title.root
           label: "{$title.name}"
           selected: $selection != none and $selection.canvas and $selection.id == $title.root
+          identity.id: "caption:{$title.root}"
           geometry.position.x: $title.box.x - parent.geometry.space.content(viewport).x
           geometry.position.y: $title.box.y - parent.geometry.space.content(viewport).y - parent.geometry.space.content(viewport).height - 4
           geometry.position.alignment: bottom-left

@@ -343,7 +343,7 @@ fn every_playground_page_draws_each_of_its_examples() {
                 "color-empty",
             ][..],
         ),
-        ("selection-mark", &["frame", "point"][..]),
+        ("selection-mark", &["frame", "hover", "point"][..]),
         ("tool-button", &["inactive", "active", "disabled"][..]),
         ("toolbar", &["select", "add", "deletable"][..]),
     ] {

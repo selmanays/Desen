@@ -2,6 +2,10 @@
 
 Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğrusunu söyleyen kaynak. En yeni ders en üsttedir.
 
+## 2026-10-05 — Hover bağlantısı arayüzden de kurulabilmeli
+
+İlk hover bağlantısı `@name[key]` kullanıyordu. Tam tasarım geçerliydi, fakat arayüzden kurulurken `structure.each` henüz yazılmadığı için referans reddedildi. Etikete açık bir identity verip mevcut dinamik referansı kullandım; kontrolü gevşetmeden adım adım kurulum düzeldi. Canlı görünümün doğru olması, kendini yeniden kurma kanıtının yerini tutmaz.
+
 ## 2026-10-05 — App kontrolünün gövdesi ve metni ayrı düzenlenebilmeli
 
 Gövde ve metni aynı Thing’de kurmak geçerli Desen sözdizimiydi, fakat kurucunun istediği App tasarım pratiğini karşılamıyordu. Kontrollere ayrı child metin ekle; örnek buton metnini genel tut, instance’ın argument kullanımını görünür kıl. Araç seçimi gibi tekrar kullanılabilir etkileşimi Screen’de bırakma; template’in kendi bağlanabilir state’i ve özel olaylarıyla kur.

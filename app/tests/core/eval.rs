@@ -540,9 +540,12 @@ fn the_overlay_frames_the_selected_canvas_node() {
     let template = tree("templates/selection-mark.dsn", SELECTION_MARK);
     let mark = thing(&template, "selection-mark");
     let drawn = |b: Value| {
-        let mut env =
-            screen_env().var("box", b).var("pose", Value::None).var("pixelScale", Value::Number(1.0));
-        let mut locals = derive(&mut env, property(mark, "state.derived"), "point");
+        let mut env = screen_env()
+            .var("box", b)
+            .var("pose", Value::None)
+            .var("target", Value::None)
+            .var("pixelScale", Value::Number(1.0));
+        let mut locals = derive(&mut env, property(mark, "state.derived"), "markPose");
         let at = |path: &str, env: &mut FakeEnv, locals: &mut Locals| match eval(
             env,
             locals,
