@@ -726,7 +726,10 @@ impl Direct {
     fn mark(&self) -> Option<desen_core::layout::Rect> {
         let mark = self.engine.find(&format!("{ROOT}/stage/workspace/selection"))?;
         let b = self.engine.bounds(mark).filter(|b| b.width > 2.0 && b.height > 2.0)?;
-        self.outlined(b).then_some(b)
+        // Handles can cover the outline of a very small selection.
+        let corner = self.engine.find(&format!("{ROOT}/stage/workspace/selection/.corner[top-left]"));
+        let handles_drawn = corner.and_then(|id| self.engine.bounds(id)).is_some_and(|b| self.outlined(b));
+        (self.outlined(b) || handles_drawn).then_some(b)
     }
 
     /// Whether a 1 px blue border is drawn at the top and left edges of a
@@ -1099,7 +1102,7 @@ fn a_page_draws_each_example_side_by_side() {
     for (x, y) in [(f.x + 80.0, f.y + 48.0), (f.x + f.width + 40.0, f.y + 4.0)] {
         assert_eq!(pixel(&p.pixels, x as u32, y as u32), [0xED, 0xED, 0xED, 255], "the canvas at ({x}, {y})");
     }
-    assert_eq!(layer_names(&p), ["selection-mark", "corner"]);
+    assert_eq!(layer_names(&p), ["selection-mark", "outline", "corner"]);
     assert_eq!(p.mark(), None, "nothing is selected");
 }
 
@@ -4179,10 +4182,15 @@ fn canvas_resize_handles_are_authored_and_resize_a_page_root_from_either_corner(
         let id = format!("{ROOT}/stage/workspace/selection/.corner[{corner}]");
         let handle = p.engine.find(&id).unwrap_or_else(|| panic!("authored handle {id}"));
         let b = p.engine.bounds(handle).unwrap();
-        assert_eq!((b.width, b.height), (10.0, 10.0));
-        assert!((b.x + 5.0 - x).abs() < 0.001 && (b.y + 5.0 - y).abs() < 0.001);
-        let [r, g, b, _] = pixel(&p.pixels, (x - 5.0) as u32, y as u32);
+        assert_eq!((b.width, b.height), (12.0, 12.0));
+        assert!((b.x + 6.0 - x).abs() < 0.001 && (b.y + 6.0 - y).abs() < 0.001);
+        let [r, g, b, _] = pixel(&p.pixels, (x - 6.0) as u32, y as u32);
         assert!(b > 0xC0 && r < 0xA0 && g < 0xD0, "the corner has its authored blue border");
+        // The outline must not paint through the handle's opaque white interior.
+        let inward_x = if x == before.x { 2.0 } else { -2.0 };
+        let inward_y = if y == before.y { 2.0 } else { -2.0 };
+        assert_eq!(pixel(&p.pixels, (x + inward_x) as u32, y as u32), [0xFF; 4]);
+        assert_eq!(pixel(&p.pixels, x as u32, (y + inward_y) as u32), [0xFF; 4]);
     }
     let (right, bottom) = (before.x + before.width, before.y + before.height);
     p.pointer(PointerPhase::Move, right as f32, bottom as f32);
@@ -4223,7 +4231,13 @@ fn canvas_resize_handles_are_authored_and_resize_a_page_root_from_either_corner(
     let handle =
         dense.engine.find(&format!("{ROOT}/stage/workspace/selection/.corner[bottom-right]")).unwrap();
     let handle_bounds = dense.engine.bounds(handle).unwrap();
-    assert_eq!((handle_bounds.width, handle_bounds.height), (5.0, 5.0), "ten physical pixels at density two");
+    assert_eq!(
+        (handle_bounds.width, handle_bounds.height),
+        (6.0, 6.0),
+        "twelve physical pixels at density two"
+    );
+    assert!((handle_bounds.x + handle_bounds.width / 2.0 - before.x - before.width).abs() < 0.001);
+    assert!((handle_bounds.y + handle_bounds.height / 2.0 - before.y - before.height).abs() < 0.001);
     let (x, y) = ((before.x + before.width + 1.4) as f32, (before.y + before.height + 1.4) as f32);
     dense.pointer(PointerPhase::Down, x, y);
     dense.pointer(PointerPhase::Move, x + 30.0, y + 20.0);

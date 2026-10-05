@@ -6,8 +6,6 @@ thing selection-mark
   geometry.size.width: $point ? 8 * $pixelScale : $box.width
   geometry.size.height: $point ? 8 * $pixelScale : $box.height
   layout.flow: free
-  appearance.border.width: $pixelScale
-  appearance.border.color: #0D99FF
   interaction.pointer.click: stop
   interaction.pointer.press: stop
   interaction.pointer.release: stop
@@ -28,12 +26,19 @@ thing selection-mark
     },
   ]
 
+  thing outline
+    geometry.size: fill
+    appearance.border.width: $pixelScale
+    appearance.border.color: #0D99FF
+    appearance.border.alignment: center
+    interaction.pointer.passthrough: true
+
   thing corner
     // The parent's resize zone receives hover; the pointer locates the individual square.
     existence.mounted: $axis == both
-    geometry.position.x: $corner.x * ($point ? 8 * $pixelScale : $box.width) - 5 * $pixelScale
-    geometry.position.y: $corner.y * ($point ? 8 * $pixelScale : $box.height) - 5 * $pixelScale
-    geometry.size: 10 * $pixelScale
+    geometry.position.x: $corner.x * ($point ? 8 * $pixelScale : $box.width) - 6 * $pixelScale
+    geometry.position.y: $corner.y * ($point ? 8 * $pixelScale : $box.height) - 6 * $pixelScale
+    geometry.size: 12 * $pixelScale
     appearance.fill.color: parent.interaction.pointer.hovered and inside(self.interaction.pointer.position(viewport), self.geometry.space.bounds(viewport)) ? #0D99FF : #FFFFFF
     appearance.border.width: $pixelScale
     appearance.border.color: #0D99FF
