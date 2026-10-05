@@ -3,6 +3,7 @@
 //! maps, handler values and D2108 formats. `check_value` uses the same
 //! checks with no site.
 
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use super::keys::{EventRef, KeyForm, classify, is_literal_constant};
@@ -1538,20 +1539,64 @@ fn bind_allowed(checker: &Checker<'_>, ty: &Type, depth: u32) -> bool {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    static LOCAL_TYPE_EXPANSIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// A `state.local` type holds no `source` and no non-optional `thing`
 /// anywhere (05 §3.4).
-fn local_type_ok(checker: &Checker<'_>, ty: &Type, top: bool, depth: u32) -> bool {
-    if depth > 32 {
-        return true;
+fn local_type_ok(checker: &Checker<'_>, ty: &Type, _top: bool, depth: u32) -> bool {
+    fn walk(
+        checker: &Checker<'_>,
+        ty: &Type,
+        depth: u32,
+        memo: &mut BTreeMap<(TypeName, u32), bool>,
+    ) -> bool {
+        if depth > 32 {
+            return true;
+        }
+        match ty {
+            Type::Source(_) | Type::Thing => false,
+            Type::Optional(inner) if **inner == Type::Thing => true,
+            Type::List(i) | Type::Map(i) | Type::Optional(i) => walk(checker, i, depth + 1, memo),
+            Type::Record(fields) => fields.iter().all(|f| walk(checker, &f.ty, depth + 1, memo)),
+            Type::Union(members) => members.iter().all(|m| walk(checker, m, depth + 1, memo)),
+            Type::Named(name) => {
+                // Keep the depth in the key: recursive types use the same
+                // depth bound, but shared branches need not repeat the walk.
+                let key = (name.clone(), depth);
+                if let Some(found) = memo.get(&key) {
+                    return *found;
+                }
+                #[cfg(test)]
+                LOCAL_TYPE_EXPANSIONS.with(|n| n.set(n.get() + 1));
+                let found = walk(checker, &checker.expand(ty), depth + 1, memo);
+                memo.insert(key, found);
+                found
+            }
+            _ => true,
+        }
     }
-    let _ = top;
-    match ty {
-        Type::Source(_) | Type::Thing => false,
-        Type::Optional(inner) if **inner == Type::Thing => true,
-        Type::List(i) | Type::Map(i) | Type::Optional(i) => local_type_ok(checker, i, false, depth + 1),
-        Type::Record(fields) => fields.iter().all(|f| local_type_ok(checker, &f.ty, false, depth + 1)),
-        Type::Union(members) => members.iter().all(|m| local_type_ok(checker, m, false, depth + 1)),
-        Type::Named(_) => local_type_ok(checker, &checker.expand(ty), false, depth + 1),
-        _ => true,
+    walk(checker, ty, depth, &mut BTreeMap::new())
+}
+
+#[cfg(test)]
+#[test]
+fn shared_local_types_are_checked_once_at_each_depth() {
+    let mut types = super::env::PackageTypes::new();
+    let mut ty = Type::Number;
+    for index in 0..9 {
+        let name = format!("Layer{index}");
+        types.insert_local(&name, None, Type::record([("a".into(), ty.clone()), ("b".into(), ty)]));
+        ty = Type::Named(TypeName::local(&name));
     }
+    let text = super::locate::TextMap::empty();
+    let checker = Checker::new(None, &types, &text);
+    LOCAL_TYPE_EXPANSIONS.with(|n| n.set(0));
+    assert!(local_type_ok(&checker, &ty, true, 0));
+    assert_eq!(LOCAL_TYPE_EXPANSIONS.with(std::cell::Cell::get), 9);
+    assert!(!local_type_ok(&checker, &Type::Source(Box::new(Type::Number)), true, 0));
+    assert!(!local_type_ok(&checker, &Type::Thing, true, 0));
+    assert!(local_type_ok(&checker, &Type::optional(Type::Thing), true, 0));
 }

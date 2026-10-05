@@ -252,6 +252,11 @@ fn state_cells(program: &Program, w: &World, t: &ThingRec, out: &mut Vec<(NodeId
 /// Texts at least this long are counted once per count.
 const SHARED_TEXT: usize = 256;
 
+#[cfg(test)]
+thread_local! {
+    static COUNT_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Counts cells (07 §16): a scalar is 1 cell, a text 1 plus its code
 /// points, a list, record or map 1 plus its elements' cells, and a map's
 /// keys count as texts. The declared type tells a map from a record; a
@@ -269,6 +274,8 @@ struct Counter<'a> {
 
 impl Counter<'_> {
     fn count(&mut self, value: &Value, ty: &Type) -> u64 {
+        #[cfg(test)]
+        COUNT_VISITS.with(|n| n.set(n.get() + 1));
         let any = Type::Any;
         let mut cells: u64 = 1;
         match value {
@@ -375,6 +382,22 @@ impl Counter<'_> {
                     self.removed = self.removed.saturating_add(cells);
                 }
             }
+            (Value::Expr(a), Value::Expr(b)) => {
+                // Nodes count as field records (08 §2.3–§2.6). Diff their
+                // fields too, so a changed node keeps its shared subtrees.
+                let a = crate::eval::node_map::node_fields(a);
+                let b = crate::eval::node_map::node_fields(b);
+                for (key, field) in b.iter() {
+                    match a.get(key) {
+                        Some(was) => self.change(was, field, &any),
+                        None => self.add(field, &any),
+                    }
+                }
+                for (_, was) in a.iter().filter(|(key, _)| b.get(key).is_none()) {
+                    let cells = self.count(was, &any);
+                    self.removed = self.removed.saturating_add(cells);
+                }
+            }
             _ => {
                 let cells = self.count(old, ty);
                 self.removed = self.removed.saturating_add(cells);
@@ -441,6 +464,25 @@ mod tests {
     use crate::runtime::NoCompute;
     use crate::runtime::tests::{Harness, package};
     use crate::runtime::world::Payload;
+    use std::cell::Cell;
+
+    #[test]
+    fn changed_nodes_keep_shared_subtrees_out_of_live_cell_recounts() {
+        use crate::syntax::node::{Node, expr};
+        let shared = expr(Node::List { items: vec![Value::Number(1.0); 200] });
+        let mut items = vec![shared; 256];
+        let old = expr(Node::List { items: items.clone() });
+        items[128] = expr(Node::List { items: vec![Value::Number(2.0)] });
+        let new = expr(Node::List { items });
+        let program = Program::new(&package("s", &[("screens/s.dsn", "thing s\n")])).unwrap();
+        let mut counter = Counter { types: &program.types, texts: BTreeMap::new(), added: 0, removed: 0 };
+        let before = counter.count(&old, &Type::Any);
+        COUNT_VISITS.with(|n| n.set(0));
+        let counted = counter.recount(before, &old, &new, &Type::Any);
+        let visits = COUNT_VISITS.with(Cell::get);
+        assert_eq!(counted, counter.count(&new, &Type::Any));
+        assert!(visits < 500, "a changed node recounted {visits} values");
+    }
 
     /// The tally holds exactly the state cells of the mounted things, each
     /// with the count a count from scratch gives its value.

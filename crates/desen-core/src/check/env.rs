@@ -178,8 +178,22 @@ const ENGINE_TYPE_TEXTS: &[(&str, &str)] = &[
 /// The engine types declared with a key (05 §3.3 item 4): name and key field.
 const KEYED_ENGINE_TYPES: &[(&str, &str)] = &[("CanvasNode", "id")];
 
+#[cfg(test)]
+thread_local! {
+    static ENGINE_TYPE_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Every engine type of language 1 that has a definition in the spec.
 pub fn engine_types() -> EngineTypes {
+    thread_local! {
+        static TYPES: EngineTypes = build_engine_types();
+    }
+    TYPES.with(Clone::clone)
+}
+
+fn build_engine_types() -> EngineTypes {
+    #[cfg(test)]
+    ENGINE_TYPE_BUILDS.with(|n| n.set(n.get() + 1));
     let mut types = EngineTypes::new();
     for (name, text) in ENGINE_TYPE_TEXTS {
         // The texts are fixed engine data; a failure is a bug the tests catch.
@@ -189,6 +203,21 @@ pub fn engine_types() -> EngineTypes {
         }
     }
     types
+}
+
+#[cfg(test)]
+#[test]
+fn repeated_engine_type_environments_share_fixed_schema_work() {
+    let mut first = engine_types();
+    let before = ENGINE_TYPE_BUILDS.with(std::cell::Cell::get);
+    for _ in 0..16 {
+        let next = engine_types();
+        assert!(next.get("Paint").is_some());
+    }
+    assert_eq!(ENGINE_TYPE_BUILDS.with(std::cell::Cell::get), before);
+    first.insert("Paint", Type::Text);
+    assert_eq!(first.get("Paint").map(|t| &t.definition), Some(&Type::Text));
+    assert_ne!(engine_types().get("Paint").map(|t| &t.definition), Some(&Type::Text));
 }
 
 /// A package's named types: the engine types and the package's own

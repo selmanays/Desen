@@ -8,10 +8,17 @@
 //! name is an engine type; the single letters of 05 §14.3 are type
 //! variables.
 
+use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use crate::types::lower::{NameContext, lower_text};
 use crate::types::{Type, TypeName};
+
+#[cfg(test)]
+thread_local! {
+    static TYPE_PARSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 
 /// The type variables of 05 §14.3 as they appear in signatures.
 pub(crate) const TYPE_VARS: [&str; 6] = ["T", "U", "K", "N", "M", "R"];
@@ -136,7 +143,32 @@ fn split_top<'t>(text: &'t str, sep: &str) -> Vec<&'t str> {
 
 /// Reads a plain type text in the schema's name context.
 pub(crate) fn plain_type(text: &str) -> Option<Type> {
-    lower_text(text.trim(), NameContext::Schema).ok()
+    thread_local! {
+        // These texts come from the fixed schema, never from a document's types.
+        static TYPES: RefCell<BTreeMap<String, Option<Type>>> = const { RefCell::new(BTreeMap::new()) };
+    }
+    let text = text.trim();
+    if let Some(found) = TYPES.with(|types| types.borrow().get(text).cloned()) {
+        return found;
+    }
+    #[cfg(test)]
+    TYPE_PARSES.with(|n| n.set(n.get() + 1));
+    let ty = lower_text(text, NameContext::Schema).ok();
+    TYPES.with(|types| types.borrow_mut().insert(text.to_string(), ty.clone()));
+    ty
+}
+
+#[cfg(test)]
+#[test]
+fn repeated_schema_types_do_not_repeat_parsing() {
+    let text = "{ x: length, y: length, color: Paint? }";
+    let first = plain_type(text);
+    assert!(first.is_some());
+    let before = TYPE_PARSES.with(std::cell::Cell::get);
+    for _ in 0..16 {
+        assert_eq!(plain_type(text), first);
+    }
+    assert_eq!(TYPE_PARSES.with(std::cell::Cell::get), before);
 }
 
 fn param_type(text: &str) -> Option<SigType> {
@@ -185,7 +217,15 @@ fn overload(text: &str) -> Option<Overload> {
 
 /// Parses a signature column: overloads joined by `;`.
 pub(crate) fn signatures(text: &str) -> Option<Vec<Overload>> {
-    split_top(text, ";").into_iter().map(overload).collect()
+    thread_local! {
+        static SIGNATURES: RefCell<BTreeMap<String, Option<Vec<Overload>>>> = const { RefCell::new(BTreeMap::new()) };
+    }
+    if let Some(found) = SIGNATURES.with(|signatures| signatures.borrow().get(text).cloned()) {
+        return found;
+    }
+    let parsed: Option<Vec<Overload>> = split_top(text, ";").into_iter().map(overload).collect();
+    SIGNATURES.with(|signatures| signatures.borrow_mut().insert(text.to_string(), parsed.clone()));
+    parsed
 }
 
 /// Whether a type column holds a signature rather than a type.

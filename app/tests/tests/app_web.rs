@@ -3800,6 +3800,7 @@ fn playground_times() {
         let ms = start.elapsed().as_secs_f64() * 1000.0;
         let things = p.engine.pipeline().things().count();
         println!("{label:<32} {ms:8.2} ms  {things} things  frame: {}", out.frame.is_some());
+        ms
     };
     time(&mut p, "quiet frame");
     let click = |p: &mut Direct, thing: u64| {
@@ -3832,7 +3833,8 @@ fn playground_times() {
     time(&mut p, "open a template page");
     let row = p.page_row("playground");
     click(&mut p, row);
-    time(&mut p, "open the playground again");
+    let reopened = time(&mut p, "open the playground again");
+    assert!(reopened <= 100.0, "reopening takes {reopened:.2} ms, over 100 ms");
     // Editing: Add beside the drawn root runs `add`, and a committed value
     // runs `set`; each new document is drawn again.
     let add = p.engine.find(&format!("{ROOT}/stage/toolbar/.add")).unwrap();
@@ -3893,12 +3895,13 @@ fn playground_switch_times() {
     }
     let things = p.engine.pipeline().things().count();
     times.sort_by(f64::total_cmp);
+    let median = times[times.len() / 2];
     println!(
-        "selection switch: median {:8.2} ms  min {:8.2} ms  max {:8.2} ms  {things} things",
-        times[times.len() / 2],
+        "selection switch: median {median:8.2} ms  min {:8.2} ms  max {:8.2} ms  {things} things",
         times[0],
         times[times.len() - 1],
     );
+    assert!(median <= 16.0, "selection switching takes {median:.2} ms, over 16 ms");
 }
 
 /// Frame times of committed values: each commit of a fill color on the
