@@ -29,11 +29,12 @@ thing selection-mark
   ]
 
   thing corner
+    // The parent's resize zone receives hover; the pointer locates the individual square.
     existence.mounted: $axis == both
-    geometry.position.x: $corner.x * ($point ? 8 * $pixelScale : $box.width) - 3 * $pixelScale
-    geometry.position.y: $corner.y * ($point ? 8 * $pixelScale : $box.height) - 3 * $pixelScale
-    geometry.size: 6 * $pixelScale
-    appearance.fill.color: #FFFFFF
+    geometry.position.x: $corner.x * ($point ? 8 * $pixelScale : $box.width) - 5 * $pixelScale
+    geometry.position.y: $corner.y * ($point ? 8 * $pixelScale : $box.height) - 5 * $pixelScale
+    geometry.size: 10 * $pixelScale
+    appearance.fill.color: parent.interaction.pointer.hovered and inside(self.interaction.pointer.position(viewport), self.geometry.space.bounds(viewport)) ? #0D99FF : #FFFFFF
     appearance.border.width: $pixelScale
     appearance.border.color: #0D99FF
     interaction.pointer.passthrough: true

@@ -2159,7 +2159,8 @@ fn edits_live_in_the_running_editor_and_a_relaunch_shows_the_package_as_it_was()
     p.assign("geometry.size.width", "50");
     p.assign("geometry.size.height", "50");
     p.assign("appearance.fill.color", "#FF0000");
-    let spot = ((root.x + 45.0) as u32, (root.y + 45.0) as u32);
+    // Sample the fill inside the Thing, clear of its selection handles.
+    let spot = ((root.x + 35.0) as u32, (root.y + 35.0) as u32);
     assert_eq!(pixel(&p.pixels, spot.0, spot.1), [0xFF, 0x00, 0x00, 255]);
     assert!(p.stored.is_empty(), "nothing is stored");
 
@@ -4178,11 +4179,19 @@ fn canvas_resize_handles_are_authored_and_resize_a_page_root_from_either_corner(
         let id = format!("{ROOT}/stage/workspace/selection/.corner[{corner}]");
         let handle = p.engine.find(&id).unwrap_or_else(|| panic!("authored handle {id}"));
         let b = p.engine.bounds(handle).unwrap();
-        assert_eq!((b.width, b.height), (6.0, 6.0));
-        assert!((b.x + 3.0 - x).abs() < 0.001 && (b.y + 3.0 - y).abs() < 0.001);
-        let [r, g, b, _] = pixel(&p.pixels, (x - 3.0) as u32, y as u32);
+        assert_eq!((b.width, b.height), (10.0, 10.0));
+        assert!((b.x + 5.0 - x).abs() < 0.001 && (b.y + 5.0 - y).abs() < 0.001);
+        let [r, g, b, _] = pixel(&p.pixels, (x - 5.0) as u32, y as u32);
         assert!(b > 0xC0 && r < 0xA0 && g < 0xD0, "the corner has its authored blue border");
     }
+    let (right, bottom) = (before.x + before.width, before.y + before.height);
+    p.pointer(PointerPhase::Move, right as f32, bottom as f32);
+    p.tick();
+    assert_eq!(pixel(&p.pixels, right as u32, bottom as u32), [0x0D, 0x99, 0xFF, 0xFF]);
+    assert_eq!(pixel(&p.pixels, before.x as u32, bottom as u32), [0xFF; 4]);
+    p.pointer(PointerPhase::Move, (right - 30.0) as f32, (bottom - 30.0) as f32);
+    p.tick();
+    assert_eq!(pixel(&p.pixels, right as u32, bottom as u32), [0xFF; 4]);
     resize_corner(&mut p, root, false, false, 40.0, 25.0);
     let resized = p.engine.bounds(root).unwrap();
     assert_eq!((resized.x, resized.y), (before.x, before.y));
@@ -4214,7 +4223,7 @@ fn canvas_resize_handles_are_authored_and_resize_a_page_root_from_either_corner(
     let handle =
         dense.engine.find(&format!("{ROOT}/stage/workspace/selection/.corner[bottom-right]")).unwrap();
     let handle_bounds = dense.engine.bounds(handle).unwrap();
-    assert_eq!((handle_bounds.width, handle_bounds.height), (3.0, 3.0), "six physical pixels at density two");
+    assert_eq!((handle_bounds.width, handle_bounds.height), (5.0, 5.0), "ten physical pixels at density two");
     let (x, y) = ((before.x + before.width + 1.4) as f32, (before.y + before.height + 1.4) as f32);
     dense.pointer(PointerPhase::Down, x, y);
     dense.pointer(PointerPhase::Move, x + 30.0, y + 20.0);
