@@ -4,6 +4,10 @@ Kurucunun sorgulamasıyla ortaya çıkan önemli konular. Her soru neyi açığa
 
 Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **uygulanıyor**, **kapandı**.
 
+## 2026-10-06 — Instance içi noktalı işaret
+
+**İstek ve karşılığı.** Kurucu iç işaretleri daha kısa, noktaya yakın ve köşelerde iri birleşimler olmadan istedi. App’in `selection-mark/instance-child` örneği ve hover/seçim instance’ları mevcut `dotted` stilini kullanır; kalınlık 1 ekran pikselidir. Yuvarlak noktalar ve küçük köşe uçları ortak PA4 çiziminden gelir. Hover ve seçim görünümü aynı kalır. Dört ilgili test ve 93 arayüz testi geçti; nokta kontrolü önceki paketle başarısızdır. Web’de görsel doğrulandı, macOS güncel tasarımla açıldı; bağımsız inceleme tamamlandı. Önceki hız ve R7205 bulguları açık kalır.
+
 ## 2026-10-06 — Kök adıyla seçim ve instance jestleri
 
 **İstek.** Kurucu, görünür tutamaçları olmayan instance’larda resize/rotate imleçlerinin ve jestlerinin hâlâ çalıştığını; ikinci tıklamada Properties açık kalırken seçim çizgisinin kaybolduğunu bildirdi. Bağımsız köklerin gövdeden yeni seçilmemesini veya hover işareti almamasını; yalnız ad hover’ının kök hover’ını ve ad rengini, ad tıklamasının kök seçimini üretmesini istedi.

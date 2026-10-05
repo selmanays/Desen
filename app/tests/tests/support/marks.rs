@@ -72,18 +72,24 @@ fn solid_band(p: &Direct, thing: u64, width: u32, color: [u8; 4]) {
     assert_ne!(pixel(&p.pixels, x, y - width - 1), color, "the band ends: {b:?}");
 }
 
-fn dashed_band(p: &Direct, thing: u64) {
+fn dotted_band(p: &Direct, thing: u64) {
     let b = p.engine.bounds(thing).unwrap();
     let (left, right, y) = (b.x as u32 + 3, (b.x + b.width) as u32 - 3, b.y as u32);
-    let marked = (left..right).filter(|&x| pixel(&p.pixels, x, y - 1) == PURPLE).count();
+    // A round 1 px dot partially covers its pixel; detect its purple tint.
+    let purple = |x, y| {
+        let [r, g, b, _] = pixel(&p.pixels, x, y);
+        r > g.saturating_add(12) && b > r.saturating_add(12)
+    };
+    let marked = (left..right).filter(|&x| purple(x, y - 1)).count();
     if marked == 0 {
         p.save("instance-child-marks");
     }
-    assert!(marked > 5 && marked < (right - left) as usize - 5, "purple dashes and gaps: {b:?}, {marked}");
+    assert!(marked > 5 && marked < (right - left) as usize - 5, "purple dots and gaps: {b:?}, {marked}");
     assert!(
-        (left..right).all(|x| pixel(&p.pixels, x, y - 2) != PURPLE),
-        "the dashed outline is exactly one pixel thick: {b:?}"
+        (left..right - 1).all(|x| !(purple(x, y - 1) && purple(x + 1, y - 1))),
+        "one pixel dots stay separated: {b:?}"
     );
+    assert!((left..right).all(|x| !purple(x, y - 2)), "the dotted outline is exactly one pixel thick: {b:?}");
 }
 
 fn caption_has_color(p: &Direct, root: &str, color: [u8; 4]) -> bool {
@@ -149,7 +155,7 @@ fn instance_roots_mark_all_immediate_children_and_forbid_descendant_drag() {
     p.tick();
     solid_band(&p, root, 2, PURPLE);
     for child in children {
-        dashed_band(&p, child);
+        dotted_band(&p, child);
     }
     let leaf = p.engine.bounds(badge_leaf).unwrap();
     assert_ne!(
@@ -161,15 +167,15 @@ fn instance_roots_mark_all_immediate_children_and_forbid_descendant_drag() {
     leave_drawing(&mut p);
     solid_band(&p, root, 1, PURPLE);
     for child in children {
-        dashed_band(&p, child);
+        dotted_band(&p, child);
     }
     assert!(p.engine.find(&format!("{ROOT}/stage/workspace/selection/.corner[top-left]")).is_none());
     assert_eq!(pixel(&p.pixels, b.x as u32 + 2, b.y as u32 + 2), [255; 4], "no visible corner square");
 
     p.press(children[1]);
     leave_drawing(&mut p);
-    dashed_band(&p, children[1]);
-    dashed_band(&p, badge_leaf);
+    dotted_band(&p, children[1]);
+    dotted_band(&p, badge_leaf);
     let label = p.engine.bounds(children[0]).unwrap();
     assert_ne!(
         pixel(&p.pixels, (label.x + 10.0) as u32, label.y as u32 - 1),
@@ -209,7 +215,7 @@ fn instance_roots_mark_all_immediate_children_and_forbid_descendant_drag() {
             selected.get("id"),
             Some(&desen_core::value::Value::Text(format!("{MARK_ROOT}{path}").into()))
         );
-        dashed_band(&p, child);
+        dotted_band(&p, child);
         let before = p.engine.bounds(child).unwrap();
         let document = p.engine.state(ROOT, "document").unwrap();
         p.click(x, y);
@@ -218,7 +224,7 @@ fn instance_roots_mark_all_immediate_children_and_forbid_descendant_drag() {
         assert_eq!(selected_id(&mut p).as_deref(), Some(format!("{MARK_ROOT}{path}").as_str()));
         assert_eq!(p.engine.bounds(child), Some(before), "re-click preserves even the small private body");
         assert_eq!(p.engine.state(ROOT, "document"), Some(document.clone()));
-        dashed_band(&p, child);
+        dotted_band(&p, child);
         p.pointer(PointerPhase::Down, x, y);
         p.tick();
         assert_eq!(

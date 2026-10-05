@@ -170,7 +170,7 @@ Açılışta ve page'leri açarak bak. Aynı kareler kendini kuran editörden `t
 - [ ] Toolbar'daki Delete hiçbir şey seçili değilken soluktur ve basılmaz; silinmesine izin verilen bir thing seçilince koyulaşır.
 - [ ] `properties-panel`: tek örnek, `selected`: başlık, `featured` adıyla Name satırı, `title` argument satırı, birkaç satır, bir key satırı ve kırmızı kenarlı `structure.template` satırının altında reddin nedeni.
 - [ ] `property-row`: `written`, `empty`, `read-only`, `invalid` (kırmızı kenar ve `check-value`'nun mesajı), `refused` (kırmızı kenar ve reddin nedeni), `name` ve `key`; sonuncuları görmek için sağa kaydır.
-- [ ] `selection-mark`: `frame` (160×96 seçim), `hover` (iki kat kalın, tutamaçsız), `point` (8×8 kare), mor `template`, tutamaçsız mor `instance` ve kesik mor `instance-child`.
+- [ ] `selection-mark`: `frame` (160×96 seçim), `hover` (iki kat kalın, tutamaçsız), `point` (8×8 kare), mor `template`, tutamaçsız mor `instance` ve noktalı mor `instance-child`.
 - [ ] `layer-row`: `thing`, vurgulu `selected`, içeride `nested`, template adı soluk `instance`, soluk `undrawn`. Satırlar kendi page'lerinde içerikleri kadar geniştir.
 - [ ] `page-item`: `page`, vurgulu ve kalın `current`, kırmızı "Delete" soran `deleting`.
 - [ ] Çizilen toolbar instance’ını adından seç, ardından içindeki Select instance’ına gir: Layers’ta `select tool-button` vurgulanır; Properties `templates/toolbar.dsn` kaynağındaki `active`, `label` ve `structure.instance: tool-button` satırlarını gösterir.
@@ -252,6 +252,6 @@ Bu adımlar önceki kabulün devamı sayılmaz; tasarımcı yeniden deneyerek i�
 ## Template ve instance işaretleri — ayrı kabul
 
 - [ ] Bağımsız template kökünün adına hover yap ve tıkla: işaret mor, sıradan kökte mavi olsun. Gövde kökü yeni seçmesin ve kök hover’ı üretmesin; ad yalnız kendi hover’ında veya kök seçiliyken renklensin.
-- [ ] Instance kökünü hover et ve seç (bağımsız kökte adını kullan): köşe kutuları ve resize/rotate imleçleri görünmesin; bu jestler çalışmasın. Doğrudan altındaki bütün Thing’ler 1 px kesik mor çizilsin. İki durumda da iç çizgi aynı olsun; daha derin çocuklar topluca işaretlenmesin.
-- [ ] Instance içine girip bir Thing’i seç/hover et: kesik mor çizgi değişmesin; tekrar tıklayınca kaybolmasın. Sürükleme, resize ve rotate iç Thing’i veya kaynak belgeyi değiştirmesin. Instance kökü taşınabilsin; template çalışma alanındaki child düzenlenebilsin.
+- [ ] Instance kökünü hover et ve seç (bağımsız kökte adını kullan): köşe kutuları ve resize/rotate imleçleri görünmesin; bu jestler çalışmasın. Doğrudan altındaki bütün Thing’ler 1 px noktalı mor çizilsin. İki durumda da iç çizgi aynı olsun; daha derin çocuklar topluca işaretlenmesin.
+- [ ] Instance içine girip bir Thing’i seç/hover et: noktalı mor çizgi değişmesin; tekrar tıklayınca kaybolmasın. Sürükleme, resize ve rotate iç Thing’i veya kaynak belgeyi değiştirmesin. Instance kökü taşınabilsin; template çalışma alanındaki child düzenlenebilsin.
 - [ ] `selection-mark` çeşitleri ve `color`, `strokeStyle`, `handles` parametreleri sağ panelden düzenlenebilsin. Pan, zoom ve dönüş sonrasında bütün çizgiler hedeflerini izlesin.

@@ -714,7 +714,7 @@ thing playground
         box: $hoverMarkBox
         color: $markColors["{$hovered}"] ?? #0D99FF
         pixelScale: $pixelScale
-        strokeStyle: $instanceChildren["{$hovered}"] == true ? dashed : solid
+        strokeStyle: $instanceChildren["{$hovered}"] == true ? dotted : solid
         strokeWidth: $instanceChildren["{$hovered}"] == true ? 1 : 2
         target: $hovered
         existence.mounted: $hoverWorldBox != none
@@ -727,7 +727,7 @@ thing playground
         color: #9747FF
         handles: false
         pixelScale: $pixelScale
-        strokeStyle: dashed
+        strokeStyle: dotted
         target: $markedChild.node.id
         existence.mounted: $markedChild.node.mounted and $markedChild.box != none and @{$markedChild.node.id}.existence.visible == true
         geometry.position.z: 1
@@ -742,7 +742,7 @@ thing playground
         handles: $instanceChildren["{$selection.id}"] != true and find($nodes, $n -> $n.id == $selection.id).template == none
         lock: $ratioLock and $localBox != none and $localBox.width > 0 and $localBox.height > 0
         pixelScale: $pixelScale
-        strokeStyle: $instanceChildren["{$selection.id}"] == true ? dashed : solid
+        strokeStyle: $instanceChildren["{$selection.id}"] == true ? dotted : solid
         target: $selection.id
         existence.mounted: $box != none
         // Keep selection gestures above the drawings; name text remains above this layer.

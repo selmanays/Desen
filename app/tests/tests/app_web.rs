@@ -773,7 +773,7 @@ impl Direct {
         let blue = |x: u32, y: u32| {
             let at = ((y * width + x) * 4) as usize;
             let [r, g, b, _] = self.pixels[at..at + 4].try_into().unwrap();
-            b > 0xC0 && r < 0xA0 && g < 0xD0
+            (b > 0xC0 && r < 0xA0 && g < 0xD0) || (r > g.saturating_add(12) && b > r.saturating_add(12))
         };
         let px = |value: f64| (value.max(0.0) * env.density) as u32;
         let (x, y) = (px(b.x), px(b.y));
@@ -781,7 +781,7 @@ impl Direct {
         if along.0 + 1 >= width || along.1 + 1 >= height {
             return false;
         }
-        // A dashed outline has gaps; inspect a short stretch of both edges.
+        // A patterned outline has gaps; inspect a short stretch of both edges.
         let top = (1..=px(b.width.min(40.0)))
             .any(|dx| x + dx < width && (blue(x + dx, y.saturating_sub(1)) || blue(x + dx, y)));
         let left = (1..=px(b.height.min(40.0)))
