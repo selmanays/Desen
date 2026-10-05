@@ -782,7 +782,7 @@ fn glyphs(p: &Direct, drawn: u64, text: &str) -> usize {
     }
 }
 
-/// 08 §8.2 items 1–2: at launch the entry screen is open, the nine pages are
+/// 08 §8.2 items 1–2: at launch the entry screen is open, the page and templates are
 /// listed by name with their files, and the canvas draws the editor's own
 /// design from `expand`: its titles, and its toolbar once the canvas is
 /// panned to it, show in the drawn things' own boxes. Nothing is selected
@@ -801,6 +801,7 @@ fn launch_opens_the_entry_page_and_draws_the_editors_own_design() {
         "properties-panel",
         "property-group",
         "property-row",
+        "selection-handle",
         "selection-mark",
         "tool-button",
     ];
@@ -821,6 +822,7 @@ fn launch_opens_the_entry_page_and_draws_the_editors_own_design() {
         ("templates/properties-panel.dsn", "false"),
         ("templates/property-group.dsn", "false"),
         ("templates/property-row.dsn", "false"),
+        ("templates/selection-handle.dsn", "false"),
         ("templates/selection-mark.dsn", "false"),
         ("templates/tool-button.dsn", "false"),
     ]
@@ -861,10 +863,10 @@ fn the_drawn_editor_opens_no_project() {
     let mut p = Direct::start();
     p.settle();
     p.save("playground-drawn-editor");
-    // The running editor opened its package: its nine pages and the entry
-    // page's 28 things are listed.
+    // The running editor opened its package: its page, ten templates and the entry
+    // page's 35 things are listed.
     assert_eq!(sidebar_rows(&p, "pages-panel/page"), 1);
-    assert_eq!(sidebar_rows(&p, "templates-panel/template"), 9);
+    assert_eq!(sidebar_rows(&p, "templates-panel/template"), 10);
     assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 35);
     assert_drawn_editor_opens_no_project(&p);
     // No tick reported a runtime error, R7213 among them (`Direct::tick`).
@@ -1074,6 +1076,29 @@ fn boards(p: &Direct) -> Vec<String> {
 }
 
 const SELECTION_MARK: &str = "templates/selection-mark.dsn#selection-mark";
+
+#[test]
+fn selection_handles_are_template_instances_with_normal_and_hover_examples() {
+    let mut p = Direct::start();
+    p.press(p.page_row("selection-mark"));
+    p.select(&format!("{SELECTION_MARK}/corner"));
+    assert_eq!(p.field_value("structure.instance").as_deref(), Some("selection-handle"));
+    p.press(p.page_row("selection-handle"));
+    let root = "templates/selection-handle.dsn#selection-handle";
+    for (name, expected) in [("normal", [0xFF; 4]), ("hover", [0x0D, 0x99, 0xFF, 0xFF])] {
+        let example = format!("{root}[{name}]");
+        let handle = p.drawn(&example, &example);
+        let (x, y) = p.center(handle);
+        assert_eq!(pixel(&p.pixels, x as u32, y as u32), expected, "{name} is authored in the template");
+    }
+    p.select(root);
+    p.assign("geometry.size", "12 * $pixelScale");
+    for name in ["normal", "hover"] {
+        let example = format!("{root}[{name}]");
+        let b = p.engine.bounds(p.drawn(&example, &example)).unwrap();
+        assert_eq!((b.width, b.height), (12.0, 12.0), "the designer edits both examples through Properties");
+    }
+}
 
 /// 08 §9.5 items 1–2, §6.2 item 2: a page draws its root once for each
 /// example, in example order, left to right, 80 px apart and their tops
@@ -1890,7 +1915,7 @@ fn plus_page_creates_an_empty_workspace_then_plain_independent_things() {
     p.select(&thing("sidebar"));
     p.press(part(&p, "sidebar/pages-panel/header/create-page"));
     assert_eq!(open_page(&p), "pages/page-1.dsn");
-    assert_eq!(page_rows(&p).len(), 11);
+    assert_eq!(page_rows(&p).len(), 12);
     assert!(layer_names(&p).is_empty());
     assert!(p.engine.find(&format!("{ROOT}/properties-panel")).is_none());
     assert_eq!(p.mark(), None);
@@ -2113,7 +2138,7 @@ fn deleting_a_page_asks_once_more_and_opens_another() {
     p.press(p.engine.find(&x).unwrap());
     p.press(p.engine.find(&x).unwrap());
     p.save("playground-page-deleted");
-    assert_eq!(page_rows(&p).len(), 9);
+    assert_eq!(page_rows(&p).len(), 10);
     assert!(!page_rows(&p).iter().any(|(file, _)| file == "templates/tool-button.dsn"));
     assert_eq!(open_page(&p), "pages/playground.dsn", "the launch page");
     assert!(p.engine.find(&format!("{ROOT}/properties-panel")).is_none(), "nothing is selected");
@@ -2126,6 +2151,7 @@ fn deleting_a_page_asks_once_more_and_opens_another() {
         "properties-panel",
         "property-group",
         "property-row",
+        "selection-handle",
         "selection-mark",
     ] {
         let row = p.page_row(name);
@@ -2837,7 +2863,7 @@ fn a_malformed_package_name_starts_nothing_and_says_why() {
     p.new_project("Desen/Demo");
     p.save("playground-new-project-refused");
     assert_eq!(p.project_error().as_deref(), Some("The `package` line names the package as `owner/name`."));
-    assert_eq!(page_rows(&p).len(), 10, "the editor's own pages");
+    assert_eq!(page_rows(&p).len(), 11, "the editor's own pages");
     assert_eq!(open_page(&p), "pages/playground.dsn");
     assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 35);
     assert_eq!(p.highlighted(&title).as_deref(), Some("true"), "the selection stays");
@@ -3475,7 +3501,7 @@ fn the_playground_page_draws_the_editor_in_use_with_a_sample_project() {
     assert!(p.engine.find(&panel).is_none(), "no Properties");
     // The running editor still edits its own package.
     assert_eq!(sidebar_rows(&p, "pages-panel/page"), 1);
-    assert_eq!(sidebar_rows(&p, "templates-panel/template"), 9);
+    assert_eq!(sidebar_rows(&p, "templates-panel/template"), 10);
     assert_eq!(page_rows(&p).iter().filter(|(_, open)| *open).count(), 1);
     assert!(p.stored.is_empty());
 }

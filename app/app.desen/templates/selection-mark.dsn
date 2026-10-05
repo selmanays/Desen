@@ -48,16 +48,12 @@ thing selection-mark
     interaction.pointer.passthrough: true
 
   thing corner
-    // The parent's resize zone receives hover; the pointer locates the individual square.
+    pixelScale: $pixelScale
     existence.mounted: $axis == both
     geometry.position.x: $corner.x * ($point ? 8 * $pixelScale : $pose != none ? $pose.box.width : $box.width) - 5 * $pixelScale
     geometry.position.y: $corner.y * ($point ? 8 * $pixelScale : $pose != none ? $pose.box.height : $box.height) - 5 * $pixelScale
-    geometry.size: 10 * $pixelScale
     geometry.transform.scale.x: $pose != none ? 1 / $pose.scale.x : 1
     geometry.transform.scale.y: $pose != none ? 1 / $pose.scale.y : 1
     geometry.transform.skew.x: $pose != none ? atan2(-sin($pose.skew) * $pose.scale.y, cos($pose.skew) * $pose.scale.x) : 0deg
-    appearance.fill.color: parent.interaction.pointer.hovered and inside(self.interaction.pointer.position(local), self.geometry.space.bounds(local)) ? #0D99FF : #FFFFFF
-    appearance.border.width: $pixelScale
-    appearance.border.color: #0D99FF
-    interaction.pointer.passthrough: true
+    structure.instance: selection-handle
     structure.each: [{ name: top-left, x: 0, y: 0 }, { name: top-right, x: 1, y: 0 }, { name: bottom-left, x: 0, y: 1 }, { name: bottom-right, x: 1, y: 1 }] as $corner key $corner.name

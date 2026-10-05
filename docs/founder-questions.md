@@ -4,6 +4,12 @@ Kurucunun sorgulamasıyla ortaya çıkan önemli konular. Her soru neyi açığa
 
 Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **uygulanıyor**, **kapandı**.
 
+## 2026-10-05 — Tutamaç ayrı template; frame tıklamasının tanısı
+
+**İstek.** Tutamaç normal ve hover örnekleri olan bağımsız bir template olsun; seçim kenarlığı bunu instance olarak kullansın. Frame’in gövde/kenar tıklamasıyla seçilememesi yalnız tanılansın.
+
+**Karşılığı.** `selection-handle` çizimi ve iki durumunu taşır; `selection-mark/corner` dört instance üretir. Hover ve pointer konumu tutamaç template’inin içinde okunur; örnekler `hovered` argument’ıyla normal/hover durumunu açıkça gösterir. Frame, çizgi ve tutamaçlar `passthrough: true` olduğu için App’in mevcut seçim filtresi bunları atlar; isim etiketi doğrudan kökü seçer. Dolgusuz olması neden değildir. Bu seçim davranışı kurucunun isteği gereği değiştirilmez; canlı web’de de doğrulandı. **Durum: uygulandı; insan kontrolü bekliyor.**
+
 ## 2026-10-05 — İki tutamaç davranışının alanlarını tasarımcı yönetir
 
 **Karar.** Kurucu, resize ve rotate algılama alanlarının engine sabiti olmasını reddetti; iki davranışın parametrelerle ayrı yönetilmesini istedi. `resizable.hit-size`, `rotatable.hit-size` ve `rotatable.hit-offset` tasarım değerleridir. Genişlik yoksa pointer alanı üretilmez; sıfır genişlik alanı kapatır. Ortak noktada resize önceliklidir. App seçim template’i 16 px resize, 16 px rotate ve 6 px uzaklık yazar; bu ölçüler App tasarım tercihi, engine varsayılanı değildir. Kurucu ilk denemede geçişte boşluk gördü; yalnız çapraz testin yetersiz olduğu doğrulandı. Rotate bölgesi köşenin dış çevresini kapsar; dört köşe, beş yaklaşım yönü ve iki ekran yoğunluğu test edilir. **Durum: uygulandı; insan kontrolü bekliyor.**

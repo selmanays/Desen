@@ -207,6 +207,7 @@ fn launch_opens_the_entry_page_and_lists_every_page() {
         "templates/properties-panel.dsn",
         "templates/property-group.dsn",
         "templates/property-row.dsn",
+        "templates/selection-handle.dsn",
         "templates/selection-mark.dsn",
         "templates/tool-button.dsn",
     ];
@@ -256,7 +257,7 @@ fn the_drawn_editor_opens_no_project() {
         "the running editor's project"
     );
     assert_eq!(copies(&h, &pages_prefix()).len(), 1);
-    assert_eq!(copies(&h, &templates_prefix()).len(), 9);
+    assert_eq!(copies(&h, &templates_prefix()).len(), 10);
     let nodes = drawn_nodes(&mut h);
     let ids: Vec<String> = nodes
         .iter()
