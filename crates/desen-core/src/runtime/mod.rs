@@ -676,6 +676,11 @@ impl Runtime {
         self.g.clock()
     }
 
+    /// Whether the mounted tree, including sibling order, kept its structure.
+    pub fn structure_unchanged_since(&self, mark: u64) -> bool {
+        self.g.unchanged_since(self.w.structure, mark)
+    }
+
     /// Whether every leaf of `thing` read so far has kept the value it had
     /// at `mark`, whoever read it since: none is stale and none changed
     /// after the mark. A thing none of whose leaves was read yet has not,

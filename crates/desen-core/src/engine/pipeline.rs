@@ -627,7 +627,8 @@ impl Pipeline {
     fn read(&mut self, scene: &mut dyn Scene, view: &View, editing: Option<&Editing>) -> bool {
         self.pass = self.pass.wrapping_add(1).max(1);
         scene.things(&mut self.list);
-        self.entries.clear();
+        let mut index = 0;
+        let mut structure_changed = false;
         let mut changed = false;
         let list = std::mem::take(&mut self.list);
         let refused_before = std::mem::take(&mut self.too_deep);
@@ -657,13 +658,11 @@ impl Pipeline {
             if let Some(parent) = thing.parent {
                 self.parents.insert(thing.id, parent);
             }
-            let index = self.entries.len();
             if let Some(slot) = self.slots.get_mut(node as usize) {
                 slot.pass = self.pass;
                 slot.index = index;
             }
             let inherited = parent.and_then(|p| self.entries.get(p)).map_or(view.direction, |e| e.direction);
-            let parent_facts = parent.and_then(|p| self.entries.get(p)).map(|e| &e.facts);
             // A thing whose leaves read as before keeps its last read; the
             // focused input's text comes from the engine, not its leaves.
             let edited = editing.is_some_and(|e| e.thing == thing.id);
@@ -679,9 +678,26 @@ impl Pipeline {
                 None
             };
             if let Some(read) = kept {
+                let inherited_facts = parent
+                    .and_then(|p| self.entries.get(p))
+                    .map(|e| (e.facts.shown, e.facts.active, e.facts.editable_subtree));
+                // Keep the same resolved entry; only ancestor-dependent
+                // facts need folding again when its own inputs are current.
+                if let Some(entry) = self.entries.get_mut(index).filter(|e| e.thing == thing.id) {
+                    structure_changed |= entry.parent != parent || !self.tree.contains(node);
+                    entry.parent = parent;
+                    entry.depth = depth;
+                    let (shown, active, editable) = inherited_facts.unwrap_or((true, true, true));
+                    entry.facts.shown = read.facts.shown && shown;
+                    entry.facts.active = read.facts.active && active;
+                    entry.facts.editable_subtree = read.facts.editable_subtree && editable;
+                    entry.style = (!self.tree.contains(node)).then(|| read.style.clone());
+                    index += 1;
+                    continue;
+                }
                 let mut facts = read.facts.clone();
-                facts.derive(parent_facts);
-                self.entries.push(Entry {
+                facts.derive(parent.and_then(|p| self.entries.get(p)).map(|e| &e.facts));
+                let entry = Entry {
                     thing: thing.id,
                     parent,
                     depth,
@@ -694,7 +710,14 @@ impl Pipeline {
                     text: read.text,
                     facts,
                     style: (!self.tree.contains(node)).then(|| read.style.clone()),
-                });
+                };
+                structure_changed = true;
+                if let Some(current) = self.entries.get_mut(index) {
+                    *current = entry;
+                } else {
+                    self.entries.push(entry);
+                }
+                index += 1;
                 continue;
             }
             let geometry = Geometry::new(&self.tree, &self.layout, &self.nodes, &self.parents, self.live);
@@ -752,7 +775,7 @@ impl Pipeline {
             };
             let resolved = facts::read(&mut leaves, kind, sources, style.visible);
             let mut facts = resolved.clone();
-            facts.derive(parent_facts);
+            facts.derive(parent.and_then(|p| self.entries.get(p)).map(|e| &e.facts));
             let shown = if shows_text && style.visible {
                 let text_style = text_style(&mut leaves, direction);
                 if let Some(measurer) = self.measurer.as_mut() {
@@ -795,7 +818,7 @@ impl Pipeline {
                     })
                 });
             }
-            self.entries.push(Entry {
+            let entry = Entry {
                 thing: thing.id,
                 parent,
                 depth,
@@ -808,11 +831,25 @@ impl Pipeline {
                 text: shown,
                 facts,
                 style: Some(style),
-            });
+            };
+            structure_changed |= self
+                .entries
+                .get(index)
+                .is_none_or(|old| old.thing != entry.thing || old.parent != entry.parent)
+                || !self.tree.contains(node);
+            if let Some(current) = self.entries.get_mut(index) {
+                *current = entry;
+            } else {
+                self.entries.push(entry);
+            }
+            index += 1;
         }
+        structure_changed |= self.entries.len() != index;
+        self.entries.truncate(index);
         self.list = list;
-        changed |= self.remove_stale();
-        changed |= self.apply();
+        let removed = self.remove_stale();
+        changed |= removed;
+        changed |= self.apply(structure_changed || removed);
         changed
     }
 
@@ -855,7 +892,7 @@ impl Pipeline {
 
     /// Inserts new things, updates changed styles and puts children in
     /// the listed order.
-    fn apply(&mut self) -> bool {
+    fn apply(&mut self, structure_changed: bool) -> bool {
         let mut changed = false;
         for index in 0..self.entries.len() {
             let parent_node = self
@@ -880,6 +917,9 @@ impl Pipeline {
                 }
                 changed = true;
             }
+        }
+        if !structure_changed {
+            return changed;
         }
         self.children.clear();
         self.kids.clear();

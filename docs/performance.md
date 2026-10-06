@@ -8,6 +8,26 @@ Son güncelleme: 2026-10-06
 
 27 Eylül ölçümleri [build-log.md](build-log.md)'dedir (11:24): 10.000 öğede açılış 3,8 sn, kaydırma 371 ms, bellek 1,2 GB. Engine her mount edilmiş thing için iş yapıyordu; sanallaştırma yerleşimi ve çizimi atlıyor, öğeleri kurmayı atlamıyordu. Aşağıdaki yol haritası bu daha büyük işi kapsar.
 
+## 6 Ekim değişmeyen ağaçların tekrar kullanımı
+
+- Ortak runtime'ın yapı kaydı aynı kaldığında engine monte Thing listesini yeniden kurmaz. Ağacı dolaşırken her parent için geçici child listesi de oluşturulmaz.
+- Yerleşim girdileri değişmediyse aynı kayıt korunur; üstten gelen görünürlük, etkinlik ve düzenlenebilirlik yeniden hesaplanır. Child indeksleri yalnız yapı değişince kurulur.
+- `each` sıralaması artık yapı kaydını günceller. Böylece `structure.children` okuyan türetilmiş değerler eski sırayı tutmaz; liste önbelleği de gerçek sırayı izler. Bu, 07 §5 ve §9'daki mevcut kuralların düzeltmesidir.
+
+App tasarımı, ürün davranışları ve hız bütçeleri değişmedi. Yapı tekrarını ve eski sıra okumasını yakalayan iki regresyon düzeltmeden önce başarısızdır; güncel kodda geçer. Tam kontrol seti (1124 core, 98 App arayüz testi ve üç release yeniden kurma koşusu), gerçek macOS pencere testi ve gerçek WASM piksel/çıktı eşitliği geçti. Güncel web'de toolbar kökü ve iç instance seçimi, Properties ve tuval kaydırması diagnostic üretmedi.
+
+Kurucu diğer bilgisayar işlerinin sürdüğünü bildirdi; başlangıçtaki yoğun yük ve profiler altındaki süreler kabul sayılmadı. Derlemeler bittikten ve makine yükü azaldıktan sonra `37d9b4b` temelinin saklanan release binary'si ile güncel binary aynı App paketiyle sırayla ölçüldü:
+
+| Ölçüm | Temel | Güncel | Sınır |
+|---|---:|---:|---:|
+| Seçim ortancası, üç koşu | 14,80–14,90 ms | 13,23–13,29 ms | 16 ms |
+| Kayıt ortancası, üç koşu | 40,83–40,99 ms | 40,35–40,72 ms | 50 ms |
+| Yeniden açma | — | 8,17 ms | 100 ms |
+| Kaydırma, yoğunluk 2 | 16,14 ms | 13,97 ms | hareket hedefi 16 ms |
+| Zoom, yoğunluk 2 | 16,18 ms | 14,14 ms | hareket hedefi 16 ms |
+
+Üç seçim/kayıt koşusu ve yeniden açma kapısı geçti. Hareket koşusunda kaydırma/zoom p95'i 14,65/15,02 ms'dir; zoom'un en pahalı karesi 16,05 ms'dir. Ortancaların geçmesi her karenin hedefi tuttuğu anlamına gelmez. İlk panel açılışı 47,31 ms, yeni Thing ekleme 92,48 ms ve seçim koşularındaki en pahalı kare 50,58 ms ile ilk kurulum ve pahalı geçişler açık kalır. Büyük liste yol haritası sürer; Worker aktarımı ve tarayıcı sunumu bu engine/çizici ölçümlerine dahil değildir.
+
 ## 6 Ekim ortak önbellek bakımı
 
 Seçim ve property kaydındaki maliyet için üç genel düzeltme yapıldı:

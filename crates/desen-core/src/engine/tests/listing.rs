@@ -57,6 +57,7 @@ fn unchanged_listings_keep_identity_maps_through_reorder_and_remount() {
         list(&mut running, &mut out);
         assert_eq!(out, initial);
         assert_eq!(running.name_builds, 1, "unchanged identity maps were rebuilt");
+        assert_eq!(running.listing_builds, 1);
     }
 
     fire(&mut running, root, "interaction.pointer.click");
@@ -64,17 +65,20 @@ fn unchanged_listings_keep_identity_maps_through_reorder_and_remount() {
     assert_eq!(out[1..4], [initial[3], initial[2], initial[1]]);
     assert_eq!(out[4..], initial[4..]);
     assert_eq!(running.name_builds, 1, "moving copies changed no identity mapping");
+    assert_eq!(running.listing_builds, 2);
 
     fire(&mut running, root, "interaction.pointer.context");
     list(&mut running, &mut out);
     assert_eq!(out[1..3], [initial[3], initial[2]]);
     assert_eq!(running.name_builds, 2);
+    assert_eq!(running.listing_builds, 3);
     assert_eq!(running.id_of(a), None);
     assert_eq!(running.ref_of(initial[1].id), None);
 
     fire(&mut running, root, "interaction.pointer.double-click");
     list(&mut running, &mut out);
     assert_eq!(running.name_builds, 3);
+    assert_eq!(running.listing_builds, 4);
     assert_ne!(out[1].id, initial[1].id, "a new mounting has a new serial");
     assert_ne!(running.ref_of(out[1].id), Some(a));
     assert_eq!(out[1].each, Some(rows));
@@ -85,4 +89,30 @@ fn unchanged_listings_keep_identity_maps_through_reorder_and_remount() {
     list(&mut running, &mut out);
     assert_eq!(out, remounted);
     assert_eq!(running.name_builds, 3);
+    assert_eq!(running.listing_builds, 4);
+}
+
+#[test]
+fn stable_structure_reuses_listing_after_unrelated_writes() {
+    let app = "thing app\n  state.local: { $count: number = 0 }\n  \
+        interaction.pointer.click: set $count = $count + 1\n\n  \
+        thing row\n    structure.each: [\"a\", \"b\", \"c\"]\n";
+    let package =
+        crate::compile::tests::package_of(&[("package.dsn", package::MANIFEST), ("screens/app.dsn", app)]);
+    let mut running = running::Running::new(&package).unwrap();
+    running.runtime_mut().launch(&mut NoHost, LaunchOptions::headless(7, 1.0));
+    let mut out = Vec::new();
+    list(&mut running, &mut out);
+    let initial = out.clone();
+    let root = running.ref_of(out[0].id).unwrap();
+    for count in 1..=4 {
+        fire(&mut running, root, "interaction.pointer.click");
+        assert_eq!(
+            running.runtime_mut().state(&mut NoHost, root, "count"),
+            Some(Value::Number(f64::from(count))),
+        );
+        list(&mut running, &mut out);
+        assert_eq!(out, initial);
+        assert_eq!(running.listing_builds, 1, "state-only writes rebuilt the mounted tree listing");
+    }
 }

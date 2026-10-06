@@ -31,8 +31,12 @@ struct Names {
 pub struct Running {
     runtime: Runtime,
     names: Names,
+    listed: Vec<SceneThing>,
+    listing_mark: Option<u64>,
     #[cfg(test)]
     pub(super) name_builds: usize,
+    #[cfg(test)]
+    pub(super) listing_builds: usize,
     /// Each `structure.each`'s number, by its copies' parent and definition.
     groups: BTreeMap<(ThingRef, DefId), u32>,
     /// The number the next `each` gets; numbers are never reused.
@@ -47,8 +51,12 @@ impl Running {
         Ok(Running {
             runtime,
             names: Names::default(),
+            listed: Vec::new(),
+            listing_mark: None,
             #[cfg(test)]
             name_builds: 0,
+            #[cfg(test)]
+            listing_builds: 0,
             groups: BTreeMap::new(),
             next_group: 0,
             modality: None,
@@ -364,6 +372,15 @@ impl Scene for Running {
 
     fn things(&mut self, out: &mut Vec<SceneThing>) {
         out.clear();
+        if self.listing_mark.is_some_and(|mark| self.runtime.structure_unchanged_since(mark)) {
+            out.extend_from_slice(&self.listed);
+            return;
+        }
+        #[cfg(test)]
+        {
+            self.listing_builds += 1;
+        }
+        self.listed.clear();
         let things = self.runtime.things();
         let same_names = things.len() == self.names.refs.len()
             && things.iter().all(|info| self.names.refs.get(&info.mount_seq) == Some(&info.thing));
@@ -399,9 +416,11 @@ impl Scene for Running {
                 }
                 _ => None,
             };
-            out.push(SceneThing { id: info.mount_seq, parent, each });
+            self.listed.push(SceneThing { id: info.mount_seq, parent, each });
         }
         self.groups = used;
+        self.listing_mark = Some(self.runtime.mark());
+        out.extend_from_slice(&self.listed);
     }
 
     fn leaf(&mut self, geometry: &Geometry<'_>, thing: ThingId, leaf: Leaf) -> Value {

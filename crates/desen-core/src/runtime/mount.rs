@@ -1145,8 +1145,12 @@ fn reconcile_children(cx: &mut Cx<'_>, g: &mut G, parent: ThingRef) {
                 }
             }
         }
-        if let Some(s) = cx.w.slot_mut(slot) {
-            s.copies = order;
+        let reordered = cx.w.slot(slot).is_some_and(|s| s.copies != order);
+        if reordered {
+            if let Some(s) = cx.w.slot_mut(slot) {
+                s.copies = order;
+            }
+            bump_structure(cx, g);
         }
     }
     // New things mount in child order.

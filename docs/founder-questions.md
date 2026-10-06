@@ -4,6 +4,14 @@ Kurucunun sorgulamasıyla ortaya çıkan önemli konular. Her soru neyi açığa
 
 Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **uygulanıyor**, **kapandı**.
 
+## 2026-10-06 — Performans iyileştirmelerinin kapsamı
+
+**İstek.** Kurucu App'in bir kanıt uygulaması olduğunu vurguladı; iyileştirmelerin genel Desen mimarisine yapılmasını ve Rust'ın gücünden yararlanılmasını istedi.
+
+**Karşılığı.** Profilde bulunan gereksiz ağaç dolaşımı, yerleşim girdisi kopyaları ve child indekslerinin yeniden kurulması ortak engine'de giderilir. Tekrar kullanım gerçek yapı ve property değişimlerine dayanır. App'e özel bir koşul, ayar veya bütçe değişikliği eklenmez.
+
+**Durum: bu ortak bakım uygulandı; ilk kurulum ve pahalı geçişler açık.** Tam kontrol, üç yeniden kurma, gerçek macOS pencere testi ve canlı web kontrolü geçti. Yoğun başlangıç yükündeki ölçümler kabul sayılmadı. Yük azaldığında ardışık üç karşılaştırmada seçim 13,23–13,29 ms, kayıt 40,35–40,72 ms ile mevcut kapılar geçti. Yoğunluk 2'de kaydırma/zoom ortancaları 13,97/14,14 ms oldu. İlk panel açılışı ve ekleme maliyetleri sürer; insan kabulü ayrı kalır. [Kontroller ve sınırlar](performance.md).
+
 ## 2026-10-06 — Seçim, property kaydı ve R7205 bakımı
 
 **İstek.** Kurucu açık hız bütçesi aşımlarının ve seçim geçişindeki `R7205`'in vizyona sadık, evrensel mimariyle çözülmesini istedi. Hedef büyük ekiplerin de kullanabileceği Desen'dir.

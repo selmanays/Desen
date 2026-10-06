@@ -518,6 +518,32 @@ fn a_long_list_reorders_by_key() {
 }
 
 #[test]
+fn derived_children_follow_kept_copies_order() {
+    let package = package(
+        "s",
+        &[(
+            "screens/s.dsn",
+            "thing s\n  state.local: { $items: list<text> = [\"a\", \"b\", \"c\"] }\n  \
+             state.derived: { $children = self.structure.children }\n  \
+             interaction.pointer.click: set $items = reverse($items)\n\n  \
+             thing row\n    structure.each: $items\n",
+        )],
+    );
+    let mut h = Harness::launch(&package);
+    let root = h.rt.root().unwrap();
+    let original = h.rt.children(root);
+    assert_eq!(h.state(root, "children"), Value::list(original.iter().copied().map(Value::Thing).collect()));
+    h.click(root);
+    assert_eq!(h.rt.children(root), original.iter().rev().copied().collect::<Vec<_>>());
+    assert_eq!(
+        h.state(root, "children"),
+        Value::list(original.into_iter().rev().map(Value::Thing).collect()),
+        "a derived structure read retained the old sibling order",
+    );
+    assert!(h.diagnostics().is_empty());
+}
+
+#[test]
 fn a_failing_default_without_a_zero_value_does_not_mount() {
     let package = package(
         "s",

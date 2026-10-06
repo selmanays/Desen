@@ -947,15 +947,13 @@ impl World {
         while let Some(r) = stack.pop() {
             let Some(t) = self.thing(r) else { continue };
             out.push(r);
-            let mut children = Vec::new();
-            for slot in &t.children {
-                for copy in self.slot(*slot).map(|s| s.copies.as_slice()).unwrap_or(&[]) {
+            for slot in t.children.iter().rev() {
+                for copy in self.slot(*slot).map(|s| s.copies.as_slice()).unwrap_or(&[]).iter().rev() {
                     if let Some(child) = self.copy(*copy).and_then(|c| c.thing) {
-                        children.push(child);
+                        stack.push(child);
                     }
                 }
             }
-            stack.extend(children.into_iter().rev());
         }
         out
     }
