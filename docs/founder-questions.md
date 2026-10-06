@@ -4,6 +4,14 @@ Kurucunun sorgulamasıyla ortaya çıkan önemli konular. Her soru neyi açığa
 
 Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **uygulanıyor**, **kapandı**.
 
+## 2026-10-06 — Dünden beri vizyon ve mimari sınırı
+
+**Soru.** Kurucu 5–6 Ekim değişikliklerinin vizyonu ve mimariyi bozup bozmadığını teyit istedi.
+
+**İnceleme.** `2fa36e1`–`466e9d6` değişikliklerinde App'e özel engine koşulu veya ürün koduna App paketi bağımlılığı saptanmadı. App görünüm ve akışı kendi `.dsn` tasarımında; engine hareket/boyut/açı olaylarını, genel yerleşimi ve çizimi sağlar. Resize/rotate isabet ölçüleri App'te yazılıdır. `AGENTS.md` ilkeleri ve ürün bağımlılıkları bu aralıkta değiştirilmemiştir. Bu kod incelemesi yeni bir tam test koşusu değildir; bütün olası tasarımlar için kusursuzluk garantisi vermez.
+
+**Açık işler.** Son kayıtlı seçim 19,79 ms ve kayıt 56,07 ms bütçeleri aşmaktadır; bu ölçümler `4844003` aşamasına aittir. Seçim geçişindeki `R7205` bulgusu ve insan kontrolleri açıktır. İncelenen değişikliklerde vizyon sapması bulunmaması bu işleri kapatmaz.
+
 ## 2026-10-06 — Hover çizgisi ve instance içinde çift tıklama
 
 **İstek.** Kurucu kesikli mor işareti yalnız hover için istedi. Instance içindeki Thing tek tıklamayla seçilmeyecek; parent seçiliyken child'a çift tıklamayla girilecek. Template ve instance içindeki seçili Thing düz mor olacak.
