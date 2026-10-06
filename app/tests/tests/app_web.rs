@@ -4082,6 +4082,26 @@ fn measure_sustained_input_frames() {
     }
 }
 
+/// Selecting a nested instance changes the property rows without carrying layout to another frame.
+#[test]
+fn selecting_an_instance_from_its_template_root_settles_without_layout_diagnostics() {
+    for (width, height, density) in [(787.0, 837.0, 1.0), (1280.0, 800.0, 2.0), (1600.0, 900.0, 1.0)] {
+        let mut env = environment();
+        env.viewport.width = width;
+        env.viewport.height = height;
+        env.density = density;
+        let mut p = Direct::launch_in(archive(), Vec::new(), env);
+        p.press(p.page_row("toolbar"));
+        p.select("templates/toolbar.dsn#toolbar");
+        p.settle();
+        p.reported.clear();
+        let root = "templates/toolbar.dsn#toolbar[select]";
+        p.press(p.drawn(root, &format!("{root}/add")));
+        assert_eq!(p.tree().node(NAME_FIELD).value.as_deref(), Some("add"));
+        assert!(p.reported.is_empty(), "{width}x{height}: {:?}", p.reported);
+    }
+}
+
 /// Scrolling the template root's Properties panel must not create layout feedback.
 #[test]
 fn scrolling_template_properties_settles_without_layout_diagnostics() {

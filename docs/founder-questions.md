@@ -4,13 +4,21 @@ Kurucunun sorgulamasıyla ortaya çıkan önemli konular. Her soru neyi açığa
 
 Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **uygulanıyor**, **kapandı**.
 
+## 2026-10-06 — Seçim, property kaydı ve R7205 bakımı
+
+**İstek.** Kurucu açık hız bütçesi aşımlarının ve seçim geçişindeki `R7205`'in vizyona sadık, evrensel mimariyle çözülmesini istedi. Hedef büyük ekiplerin de kullanabileceği Desen'dir.
+
+**Karşılığı.** Ortak engine'de eski sanal alt ağaç ölçümü geçersiz kılınır; yerleşim önbelleği kendi okuduğu property sonuçlarını izler; hatasız belgenin checker tür bilgisi aynı düğümlerin derlenmesinde tekrar kullanılır. App'e özel yol, tasarım değişikliği veya bütçe gevşetmesi yoktur. Ölçüm geçerliliği schema/03 S7'de netleştirilir.
+
+**Durum: bu bakımın otomatik ve canlı kontrolleri kapandı; insan kabulü ayrı.** Eski commit'te hatayı yakalayan iki regresyon testi güncel kodda geçer. Tam kontrol seti, üç arayüzden yeniden kurma ve gerçek macOS pencere testi geçti. Canlı web'de seçim geçişi ve Properties kaydırması diagnostic üretmedi. Üç release koşusunda seçim ortancaları 14,67–14,86 ms, kayıt 40,79–41,23 ms; yeniden açma 9,06 ms ile değişmeyen kapılar geçti. İlk panel açılışı, ekleme, pahalı tek kareler ve yoğunluk 2'de hareket hedefi açık kalır; büyük liste yol haritası da sürer. [Ölçümler ve sınırlar](performance.md).
+
 ## 2026-10-06 — Dünden beri vizyon ve mimari sınırı
 
 **Soru.** Kurucu 5–6 Ekim değişikliklerinin vizyonu ve mimariyi bozup bozmadığını teyit istedi.
 
 **İnceleme.** `2fa36e1`–`466e9d6` değişikliklerinde App'e özel engine koşulu veya ürün koduna App paketi bağımlılığı saptanmadı. App görünüm ve akışı kendi `.dsn` tasarımında; engine hareket/boyut/açı olaylarını, genel yerleşimi ve çizimi sağlar. Resize/rotate isabet ölçüleri App'te yazılıdır. `AGENTS.md` ilkeleri ve ürün bağımlılıkları bu aralıkta değiştirilmemiştir. Bu kod incelemesi yeni bir tam test koşusu değildir; bütün olası tasarımlar için kusursuzluk garantisi vermez.
 
-**Açık işler.** Son kayıtlı seçim 19,79 ms ve kayıt 56,07 ms bütçeleri aşmaktadır; bu ölçümler `4844003` aşamasına aittir. Seçim geçişindeki `R7205` bulgusu ve insan kontrolleri açıktır. İncelenen değişikliklerde vizyon sapması bulunmaması bu işleri kapatmaz.
+**O sıradaki açık işler.** Seçim 19,79 ms ve kayıt 56,07 ms bütçeleri aşmıştı; bu ölçümler `4844003` aşamasına aittir. Seçim geçişindeki `R7205` ve hız kapılarının sonraki bakımı üstte kaydedilmiştir. İnsan kontrolleri ve büyük ölçekli performans işleri açıktır; sınır incelemesi bunların kabulü değildir.
 
 ## 2026-10-06 — Hover çizgisi ve instance içinde çift tıklama
 

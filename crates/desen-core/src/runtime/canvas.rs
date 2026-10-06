@@ -347,9 +347,15 @@ fn compile(document: &Value) -> EvalResult<(Rc<Compiled>, u64)> {
     }) {
         return Ok((found, 0));
     }
-    let diagnostics = crate::check::checked_printed(&written.package, &printed);
-    let sanitized = crate::compile::faulty::sanitize(&written.package, &diagnostics);
-    let program = Rc::new(Program::for_canvas(&sanitized, &dependencies(document)));
+    let checked = crate::check::checked_typed(&written.package, &printed);
+    let diagnostics = checked.diagnostics.clone();
+    let dependencies = dependencies(document);
+    let program = Rc::new(if diagnostics.iter().all(|d| d.severity != crate::diag::Severity::Error) {
+        Program::for_checked_canvas(&checked, &dependencies)
+    } else {
+        let sanitized = crate::compile::faulty::sanitize(&written.package, &diagnostics);
+        Program::for_canvas(&sanitized, &dependencies)
+    });
     let compiled = Rc::new(Compiled { program, diagnostics });
     CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();

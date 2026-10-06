@@ -88,6 +88,8 @@ struct Read {
     _copies: ReadCopies,
     /// The scene clock after this read, independent of later readers.
     mark: Option<u64>,
+    /// Resolved leaves this input actually read, independent of paint and semantics.
+    leaves: Vec<Leaf>,
     /// The direction it inherited then (its own `layout.direction` may be
     /// unset).
     inherited: Direction,
@@ -288,10 +290,14 @@ pub(super) struct SceneLeaves<'s, 'g> {
     pub scene: &'s mut dyn Scene,
     pub geometry: &'g Geometry<'g>,
     pub thing: ThingId,
+    pub read: Option<&'s mut Vec<Leaf>>,
 }
 
 impl Leaves for SceneLeaves<'_, '_> {
     fn leaf(&mut self, leaf: Leaf) -> Value {
+        if let Some(read) = self.read.as_mut() {
+            read.push(leaf);
+        }
         self.scene.leaf(self.geometry, self.thing, leaf)
     }
 }
@@ -554,7 +560,8 @@ impl Pipeline {
             let Some(state) = self.layout.node(entry.node).and_then(|n| n.scroll) else { continue };
             let Some(hold) = self.scroll.get_mut(&entry.thing) else { continue };
             hold.effective = Some((state.offset, state.zoom));
-            let mut style = self.tree.style_mut(entry.node).and_then(|s| s.scroll.as_mut());
+            let before = self.tree.style(entry.node).and_then(|s| s.scroll);
+            let mut style = before;
             if !sources.offset_one_way() {
                 hold.offset = Some(state.offset);
                 if let Some(scroll) = style.as_mut() {
@@ -574,6 +581,11 @@ impl Pipeline {
                 if hold.seen_zoom.as_ref() != Some(&value) {
                     self.sync.push((entry.thing, leaf!("scroll.zoom.value"), value));
                 }
+            }
+            if style != before
+                && let Some(current) = self.tree.style_mut(entry.node)
+            {
+                current.scroll = style;
             }
         }
     }
@@ -660,7 +672,7 @@ impl Pipeline {
                     r.inherited == inherited
                         && r.mark.map_or_else(
                             || scene.unchanged(thing.id),
-                            |mark| scene.unchanged_since(thing.id, mark),
+                            |mark| scene.unchanged_leaves_since(thing.id, &r.leaves, mark),
                         )
                 })
             } else {
@@ -686,7 +698,13 @@ impl Pipeline {
                 continue;
             }
             let geometry = Geometry::new(&self.tree, &self.layout, &self.nodes, &self.parents, self.live);
-            let mut leaves = SceneLeaves { scene: &mut *scene, geometry: &geometry, thing: thing.id };
+            let mut read_leaves = Vec::new();
+            let mut leaves = SceneLeaves {
+                scene: &mut *scene,
+                geometry: &geometry,
+                thing: thing.id,
+                read: Some(&mut read_leaves),
+            };
             let scroller = matches!(leaves.leaf(leaf!("scroll.scrollable")), Value::Boolean(true));
             let sources = scroller.then(|| ScrollSources {
                 offset: leaves.bind_source(leaf!("scroll.offset")),
@@ -738,12 +756,22 @@ impl Pipeline {
             let shown = if shows_text && style.visible {
                 let text_style = text_style(&mut leaves, direction);
                 if let Some(measurer) = self.measurer.as_mut() {
-                    changed |= measurer.set(node, &text, &text_style, kind);
+                    let updated = measurer.set(node, &text, &text_style, kind);
+                    if updated {
+                        self.tree.invalidate_measurement(node);
+                    }
+                    changed |= updated;
                 }
                 Some(Shown { kind, placeholder })
             } else {
                 None
             };
+            // Unassigned non-bind leaves are immutable schema defaults.
+            if let Some(assigned) = scene.assigned(thing.id, "") {
+                read_leaves.retain(|leaf| leaf.is_bind() || assigned.contains(leaf));
+            }
+            read_leaves.sort_unstable();
+            read_leaves.dedup();
             let mark = scene.mark();
             if let Some(slot) = self.slots.get_mut(node as usize) {
                 slot.text = shown.is_some();
@@ -754,6 +782,7 @@ impl Pipeline {
                         #[cfg(test)]
                         _copies: ReadCopies,
                         mark,
+                        leaves: read_leaves,
                         inherited,
                         visible: style.visible,
                         position: style.position,
@@ -845,10 +874,10 @@ impl Pipeline {
                     (Some(_), None) => continue,
                 };
                 changed |= inserted.is_ok();
-            } else if let Some(current) = self.tree.style_mut(node)
-                && *current != style
-            {
-                *current = style;
+            } else if self.tree.style(node).is_some_and(|current| *current != style) {
+                if let Some(current) = self.tree.style_mut(node) {
+                    *current = style;
+                }
                 changed = true;
             }
         }

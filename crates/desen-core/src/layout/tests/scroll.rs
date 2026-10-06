@@ -960,3 +960,34 @@ fn intrinsic_size_is_the_unconstrained_natural_size() {
     let intrinsic = scene.layout.intrinsic_size(&scene.tree, card, &mut scene.text);
     assert_eq!(intrinsic, Size::new(92.0, 24.0));
 }
+
+#[test]
+fn changed_descendants_invalidate_virtual_item_measurements() {
+    let mut scene = Scene::new(300.0, 400.0);
+    let scroller = scene.root(Style {
+        scroll: Some(Scroll { virtualization: true, ..scroll(ScrollAxis::Vertical) }),
+        ..sized(px(300.0), px(400.0))
+    });
+    let mut bodies = Vec::new();
+    let mut groups = Vec::new();
+    for _ in 0..20 {
+        let group = scene.add(scroller, Style { each_group: Some(1), ..Style::DEFAULT });
+        scene.add(group, sized(px(100.0), px(20.0)));
+        bodies.push(scene.add(group, sized(px(100.0), px(180.0))));
+        groups.push(group);
+    }
+    for _ in 0..3 {
+        if !scene.run().unsettled {
+            break;
+        }
+    }
+    for body in bodies {
+        scene.style(body).visible = false;
+    }
+    assert!(!scene.run().unsettled);
+    assert_eq!(state(&scene, scroller).content_size.height, 400.0);
+    for (i, group) in groups.iter().enumerate() {
+        assert_eq!(scene.frame(*group).height, 20.0);
+        assert_eq!(scene.frame(*group).y, i as f64 * 20.0);
+    }
+}

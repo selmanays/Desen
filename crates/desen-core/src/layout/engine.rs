@@ -95,6 +95,8 @@ pub struct NodeLayout {
     /// A scroller's anchor from the latest layout of its content (S13).
     anchor: Option<Anchor>,
     generation: u32,
+    revision: u64,
+    remeasure: bool,
     pass: u64,
 }
 
@@ -115,6 +117,8 @@ impl NodeLayout {
             sticky_stuck: false,
             anchor: None,
             generation,
+            revision: 0,
+            remeasure: false,
             pass: 0,
         }
     }
@@ -418,6 +422,14 @@ impl Layout {
         self.env = env.sanitized();
         self.pass = self.pass.wrapping_add(1);
         self.sync_generations(tree);
+        for (index, node) in self.nodes.iter_mut().enumerate() {
+            let revision = tree.revision(index as NodeId);
+            node.remeasure = node.revision != 0 && node.revision != revision;
+            if node.remeasure {
+                node.measured = None;
+            }
+            node.revision = revision;
+        }
         self.skip_anchoring.sort_unstable();
         self.skip_anchoring.dedup();
         self.scratch.revealed.clear();
@@ -804,7 +816,7 @@ impl<'a> Solver<'a> {
         if !self.is_virtual_item(id) || self.info(id).live {
             return None;
         }
-        if self.measures_whole(id) {
+        if self.measures_whole(id) || self.nodes.get(id as usize).is_some_and(|n| n.remeasure) {
             if let Some(info) = self.info_mut(id) {
                 info.live = true;
             }

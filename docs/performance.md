@@ -8,6 +8,28 @@ Son güncelleme: 2026-10-06
 
 27 Eylül ölçümleri [build-log.md](build-log.md)'dedir (11:24): 10.000 öğede açılış 3,8 sn, kaydırma 371 ms, bellek 1,2 GB. Engine her mount edilmiş thing için iş yapıyordu; sanallaştırma yerleşimi ve çizimi atlıyor, öğeleri kurmayı atlamıyordu. Aşağıdaki yol haritası bu daha büyük işi kapsar.
 
+## 6 Ekim ortak önbellek bakımı
+
+Seçim ve property kaydındaki maliyet için üç genel düzeltme yapıldı:
+
+- Yerleşim girdisi, metin veya çocuk sırası değişen alt ağacın eski sanal ölçümü geçersizdir. Değişen öğe yeniden ölçülür; eski ölçüm grup ortalamasına girmez. Seçim geçişindeki `R7205` bu eksiklikten doğuyordu.
+- Yerleşim girdisi önbelleği yalnız gerçekten okuduğu property sonuçlarını izler. Boya veya semantics için yapılan bağımsız okumalar aynı Thing'in yerleşimini gereksiz yere yeniden okutmaz.
+- Hatasız belgenin tam checker kontrolünde bulunan statik tür bilgisi, aynı değişmez düğümleri derleyen Canvas tarafından kullanılır. Hatalı belgelerin ayıklama ve yeniden kontrol yolu korunur.
+
+App tasarımı, özellikler, üç yerleşim geçişi sınırı ve 16/50/100 ms bütçeleri değişmedi. İki yeni regresyon testi eski commit'te başarısızdır; güncel düzeltmeyle geçer. Tam kontrol setinin normal testleri ve üç release yeniden kurma koşusu kapanmadan önce geçti; kalan biçim/lint, web derlemesi ve JS kontrolleri bilgisayar açılınca tamamlandı. Gerçek macOS pencere testi ve canlı web'de toolbar kökünden iç instance'a geçiş ile Properties kaydırması geçti; diagnostic çıkmadı.
+
+`a68d167` temelinin saklanan release binary'si ve güncel binary, aynı App paketiyle sırayla üçer kez ölçüldü. Tablo, her koşudaki 20 işlemin ortancalarının aralığıdır:
+
+| Ölçüm | Temel | Güncel | Sınır |
+|---|---:|---:|---:|
+| Seçim ortancası | 15,15–15,22 ms | 14,67–14,86 ms | 16 ms |
+| Kayıt ortancası | 46,20–48,24 ms | 40,79–41,23 ms | 50 ms |
+| Yeniden açma | — | 9,06 ms | 100 ms |
+
+Üç seçim/kayıt koşusu ve yeniden açma kapısı geçti. Önceki 19,79/56,07 ms kayıtları bu oturumda temel binary'de tekrarlanmadı; iyileşme aynı oturumdaki karşılaştırmayla değerlendirilir. Bilgisayar kapanmadan önceki yoğun harici yük altında alınan süreler kabul sonucu sayılmadı.
+
+**Kalan sınırlar.** Bu kapılar ortancaları denetler. Güncel ölçümde ilk Properties açılışı 55,87 ms, yeni Thing ekleme 95,62 ms; seçim koşularındaki en pahalı kare 49,30 ms'dir. Yoğunluk 2'de sürekli pan/zoom ortancası 16,29/16,41 ms, p95 17,52/17,29 ms'dir; 16 ms hareket hedefi ve büyük liste yol haritası açık kalır. Ortanca kapılarının geçmesi bu tek seferlik maliyetleri kapatmaz. Worker aktarımı ve tarayıcı sunumu bu engine/çizici ölçümlerinin dışındadır.
+
 ## 6 Ekim instance katmanları
 
 Tam kontrol seti, üç yeniden kurma koşusu ve gerçek macOS pencere testi geçti. Aynı release test binary'siyle mevcut App ve önceki `9fd4f36` paketi sırayla ölçüldü:

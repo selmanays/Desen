@@ -40,6 +40,7 @@ struct NodeData {
     /// Changes whenever the slot is filled again, so layout state of a
     /// removed thing never leaks to a new one with the same id.
     generation: u32,
+    revision: u64,
 }
 
 /// A forest: screen and layer roots, each laid out in the viewport (L13).
@@ -51,6 +52,7 @@ pub struct LayoutTree {
     slots: Vec<Option<NodeData>>,
     roots: Vec<NodeId>,
     next_generation: u32,
+    revision: u64,
 }
 
 impl LayoutTree {
@@ -77,6 +79,7 @@ impl LayoutTree {
         if let Some(Some(data)) = self.slots.get_mut(parent as usize) {
             data.children.push(id);
         }
+        self.invalidate_measurement(parent);
         Ok(())
     }
 
@@ -105,8 +108,10 @@ impl LayoutTree {
                 style,
                 depth,
                 generation: self.next_generation,
+                revision: self.revision.wrapping_add(1),
             });
         }
+        self.invalidate_measurement(id);
         Ok(())
     }
 
@@ -120,6 +125,9 @@ impl LayoutTree {
                 }
             }
             None => self.roots.retain(|r| *r != id),
+        }
+        if let Some(parent) = parent {
+            self.invalidate_measurement(parent);
         }
         let mut stack = vec![id];
         while let Some(next) = stack.pop() {
@@ -146,6 +154,7 @@ impl LayoutTree {
             return Err(TreeError::NotAPermutation);
         }
         data.children = order.to_vec();
+        self.invalidate_measurement(parent);
         Ok(())
     }
 
@@ -158,6 +167,7 @@ impl LayoutTree {
     }
 
     pub fn style_mut(&mut self, id: NodeId) -> Option<&mut Style> {
+        self.invalidate_measurement(id);
         self.slots.get_mut(id as usize).and_then(|s| s.as_mut()).map(|n| &mut n.style)
     }
 
@@ -180,6 +190,21 @@ impl LayoutTree {
 
     pub(crate) fn generation(&self, id: NodeId) -> Option<u32> {
         self.node(id).map(|n| n.generation)
+    }
+
+    /// Content measurement changed independently of the node's style.
+    pub fn invalidate_measurement(&mut self, id: NodeId) {
+        self.revision = self.revision.wrapping_add(1).max(1);
+        let mut at = Some(id);
+        while let Some(node) = at {
+            let Some(Some(data)) = self.slots.get_mut(node as usize) else { break };
+            data.revision = self.revision;
+            at = data.parent;
+        }
+    }
+
+    pub(crate) fn revision(&self, id: NodeId) -> u64 {
+        self.node(id).map_or(0, |node| node.revision)
     }
 
     fn node(&self, id: NodeId) -> Option<&NodeData> {

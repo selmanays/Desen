@@ -248,7 +248,7 @@ fn own<'s, 'g, 'l>(
     thing: ThingId,
     lines: &'l Lines,
 ) -> Own<'s, 'g, 'l> {
-    let leaves = SceneLeaves { scene: program.as_scene(), geometry, thing };
+    let leaves = SceneLeaves { scene: program.as_scene(), geometry, thing, read: None };
     Own { leaves, assigned: lines.accessibility.as_deref() }
 }
 

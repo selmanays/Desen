@@ -687,6 +687,19 @@ impl Runtime {
             .is_some_and(|t| t.leaves.read() && t.leaves.values().all(|&id| self.g.unchanged_since(id, mark)))
     }
 
+    /// Whether one consumer's resolved leaves kept their results at `mark`.
+    pub fn read_leaves_unchanged_since(&self, thing: ThingRef, leaves: &[Leaf], mark: u64) -> bool {
+        let Some(t) = self.w.thing(thing) else { return false };
+        let Some(def) = self.w.program.def(t.def) else { return false };
+        if !t.leaves.presence().is_some_and(|id| self.g.unchanged_since(id, mark)) {
+            return false;
+        }
+        leaves.iter().all(|&leaf| match def.leaves.slot(leaf) {
+            Some(slot) => t.leaves.get(slot).is_some_and(|id| self.g.unchanged_since(id, mark)),
+            None => true,
+        })
+    }
+
     /// Runtime diagnostics since the last call, in the order they occurred.
     pub fn take_diagnostics(&mut self) -> Vec<Diagnostic> {
         std::mem::take(&mut self.w.diagnostics)

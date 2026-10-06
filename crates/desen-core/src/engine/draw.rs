@@ -204,7 +204,7 @@ impl Pipeline {
         let is_root = entry.parent.is_none();
 
         let geometry = Geometry::new(&self.tree, &self.layout, &self.nodes, &self.parents, self.live);
-        let mut leaves = SceneLeaves { scene: &mut *scene, geometry: &geometry, thing };
+        let mut leaves = SceneLeaves { scene: &mut *scene, geometry: &geometry, thing, read: None };
         let v = visuals(&mut leaves, rtl, frame.width, frame.height);
         let radii = fit_radii(frame.width, frame.height, v.radii);
         let mut node = Node::new(thing, Rect64::new(frame.x, frame.y, frame.width, frame.height));

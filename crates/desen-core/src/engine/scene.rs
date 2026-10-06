@@ -88,6 +88,12 @@ pub trait Scene: AsScene {
         false
     }
 
+    /// Whether the leaves read by one consumer kept their values since `mark`.
+    /// Other consumers' reads must not invalidate that consumer's retained input.
+    fn unchanged_leaves_since(&self, thing: ThingId, _leaves: &[Leaf], mark: u64) -> bool {
+        self.unchanged_since(thing, mark)
+    }
+
     /// The leaves whose path starts with `prefix` that some line of
     /// `thing` may set; each other such leaf that is not a bind leaf reads
     /// its schema default. `None` when the scene cannot tell.

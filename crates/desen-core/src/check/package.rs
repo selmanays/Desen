@@ -76,10 +76,15 @@ pub fn type_package(package: &Package) -> Typing {
 
 /// Checks a package whose files `unparsed` did not parse (10 §2.5 item 4).
 pub(crate) fn check_with(package: &Package, unparsed: &[String]) -> Vec<Diagnostic> {
+    check_typed(package, unparsed).0
+}
+
+/// The check and the exact normalized nodes whose static facts it recorded.
+pub(super) fn check_typed(package: &Package, unparsed: &[String]) -> (Vec<Diagnostic>, Package, Typing) {
     let normal = normalize_package(package);
     let marks = normal_form_marks(package, &normal);
     let order = manifest_order(package);
-    let docs = file_docs(normal);
+    let docs = file_docs(normal.clone());
     let mut out = Vec::new();
     let types = build_types(&docs, &mut out);
     let mut model = Model::new(&docs);
@@ -99,6 +104,7 @@ pub(crate) fn check_with(package: &Package, unparsed: &[String]) -> Vec<Diagnost
         .collect();
     let empty = TextMap::empty();
     let mut checker = Checker::new(Some(&model), &types, &empty);
+    checker.typing = Some(Typing::default());
     checker.types_file(&docs);
     checker.contract_file();
     checker.root_names();
@@ -113,7 +119,7 @@ pub(crate) fn check_with(package: &Package, unparsed: &[String]) -> Vec<Diagnost
     checker.unprintable(&docs);
     out.append(&mut checker.out);
     sort_and_dedup(&mut out);
-    out
+    (out, normal, checker.take_typing())
 }
 
 // ---- Normal form (08 §5) ------------------------------------------------------

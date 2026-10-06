@@ -41,7 +41,7 @@ pub enum EachKey {
 }
 
 /// The static facts `type_package` records.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct Typing {
     each: BTreeMap<String, EachKey>,
     /// The conditions of `logic.when` keys: source identity and key.

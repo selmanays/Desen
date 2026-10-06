@@ -49,7 +49,7 @@ pub struct CallStatics {
 
 /// Static facts by the address of their node. Each entry holds its node's
 /// value, so an address stays that node's for as long as the table lives.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct Statics {
     nodes: BTreeMap<usize, (Value, NodeStatics)>,
 }

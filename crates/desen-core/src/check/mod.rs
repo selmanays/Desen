@@ -87,7 +87,14 @@ const CACHE_SIZE: usize = 4;
 
 /// A checked document: the digest of its canonical files, the document and
 /// its diagnostics.
-type Entry = (Digest, Package, Rc<[Diagnostic]>);
+type Entry = (Digest, Package, Rc<Checked>);
+
+/// A complete check; typing belongs to these exact immutable nodes.
+pub(crate) struct Checked {
+    pub diagnostics: Rc<[Diagnostic]>,
+    pub normal: Package,
+    pub typing: Typing,
+}
 
 thread_local! {
     /// The last documents checked by `checked`. An entry is found by the
@@ -127,6 +134,10 @@ pub(crate) fn checked(package: &Package) -> (Rc<[Diagnostic]>, Option<u64>) {
 
 /// `checked` of a document whose canonical text is `printed`.
 pub(crate) fn checked_printed(package: &Package, printed: &Printed) -> Rc<[Diagnostic]> {
+    checked_typed(package, printed).diagnostics.clone()
+}
+
+pub(crate) fn checked_typed(package: &Package, printed: &Printed) -> Rc<Checked> {
     let mut hash = Sha256::new();
     for (path, text) in &printed.files {
         for part in [path.as_bytes(), &[0], text.as_bytes(), &[0]] {
@@ -145,13 +156,16 @@ pub(crate) fn checked_printed(package: &Package, printed: &Printed) -> Rc<[Diagn
     if let Some(found) = found {
         return found;
     }
-    let diagnostics: Rc<[Diagnostic]> = check_package(package).into();
+    #[cfg(test)]
+    CHECKS.with(|n| n.set(n.get() + 1));
+    let (diagnostics, normal, typing) = package::check_typed(package, &[]);
+    let checked = Rc::new(Checked { diagnostics: diagnostics.into(), normal, typing });
     CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
-        cache.insert(0, (digest, package.clone(), diagnostics.clone()));
+        cache.insert(0, (digest, package.clone(), checked.clone()));
         cache.truncate(CACHE_SIZE);
     });
-    diagnostics
+    checked
 }
 
 /// Where a diagnostic points.

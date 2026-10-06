@@ -444,6 +444,10 @@ impl Scene for Running {
         self.ref_of(thing).is_some_and(|r| self.runtime.leaves_unchanged_since(r, mark))
     }
 
+    fn unchanged_leaves_since(&self, thing: ThingId, leaves: &[Leaf], mark: u64) -> bool {
+        self.ref_of(thing).is_some_and(|r| self.runtime.read_leaves_unchanged_since(r, leaves, mark))
+    }
+
     fn assigned(&self, thing: ThingId, prefix: &str) -> Option<Vec<Leaf>> {
         self.runtime.assigned(self.ref_of(thing)?, prefix)
     }

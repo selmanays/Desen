@@ -406,6 +406,17 @@ impl Program {
         program
     }
 
+    /// Compiles the exact nodes of a successful check using its static facts.
+    pub(crate) fn for_checked_canvas(
+        checked: &crate::check::Checked,
+        dependencies: &[(String, Package)],
+    ) -> Program {
+        let mut program = Program::lower(&checked.normal, dependencies);
+        program.finish_typed(checked.typing.clone(), dependencies);
+        program.empty_broken_instances();
+        program
+    }
+
     /// The program of a package's files: definitions, names and types.
     fn lower(package: &Package, dependencies: &[(String, Package)]) -> Program {
         let mut types = ProgramTypes::new(package);
@@ -504,9 +515,12 @@ impl Program {
     /// Static name resolution and what depends on the checker's typing:
     /// the package's own, and each dependency's for its templates.
     fn finish(&mut self, package: &Package, dependencies: &[(String, Package)]) {
+        self.finish_typed(crate::check::type_package(package), dependencies);
+    }
+
+    fn finish_typed(&mut self, typing: crate::check::Typing, dependencies: &[(String, Package)]) {
         self.names = names::NameCache::build(self);
         self.resolve_events();
-        let typing = crate::check::type_package(package);
         self.resolve_default_keys(&typing, None);
         self.resolve_conditions(&typing, None);
         let mut statics = typing.into_statics();
