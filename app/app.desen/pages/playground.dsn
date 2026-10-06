@@ -124,10 +124,11 @@ thing playground
     $canvasRoots = to-map($canvases, $n -> $n.id, $n -> true),
     $nodes = flatten(map($canvases, $c -> concat([$c], tree-flatten($c)))),
     $sources = to-map(filter($nodes, $n -> $n.mounted), $n -> $n.source, $n -> true),
+    $instanceRoots = to-map(filter($nodes, $n -> $n.template != none), $n -> $n.id, $n -> true),
     $instanceChildren = to-map(flatten(map(filter($nodes, $n -> $n.template != none), $n -> tree-flatten($n))), $n -> $n.id, $n -> true),
     $templateRoots = to-map(filter($things, $t -> $t.node.properties["structure.template"].value == true), $t -> $t.id, $t -> true),
-    $markColors = to-map($nodes, $n -> $n.id, $n -> $n.template != none or $instanceChildren[$n.id] == true or $templateRoots[$n.source] == true ? #9747FF : #0D99FF),
-    $instanceMarks = flatten(map(filter($nodes, $n -> $n.template != none and ($n.id == $hovered or $selection.canvas == true and $n.id == $selection.id)), $n -> $n.children)),
+    $markColors = to-map($nodes, $n -> $n.id, $n -> $open.kind == template or $n.template != none or $instanceChildren[$n.id] == true or $templateRoots[$n.source] == true ? #9747FF : #0D99FF),
+    $instanceMarks = flatten(map(filter($nodes, $n -> $n.template != none and $n.id == $hovered and not ($selection.canvas == true and $n.id == $selection.id)), $n -> $n.children)),
     $origins = to-map($nodes, $n -> $n.id, $n -> $n.source),
     $firsts = to-map(reverse($nodes), $n -> $n.source, $n -> $n.id),
     $levels = to-map($nodes, $n -> $n.id, $n -> count(split($n.id, "/.")) - 1),
@@ -657,39 +658,39 @@ thing playground
       // Add bears a thing without lines (08 §8.3 add): inside the hit node's thing when it is written in the open page's
       // file, else as a new independent root at the pointer's workspace position. Selection follows it and Select comes
       // back.
-      interaction.pointer.click: if $tool != select or $clickable then [
+      interaction.pointer.click: if $tool == add and $open != none then [
         set $moving = none,
         let $point = event.position(viewport),
         let $hit = find(reverse($nodes), $n -> $n.mounted and inside($point, @{$n.id}.geometry.space.bounds(viewport)) and @{$n.id}.existence.visible ?? false),
-        if $tool == select then [
-          let $selected = $pressed != none and $pressed.canvas ? $pressed.id : none,
-          let $level = $levels["{$selected}"] ?? 0,
-          let $scope = $scopes["{$selected}"] ?? "",
-          let $drawing = find($canvases, $c -> $c.id == $hit.id or tree-path($c, $n -> $n.id == $hit.id) != none),
-          let $path = $drawing == none ? [] : tree-path($drawing, $n -> $n.id == $hit.id) ?? [],
-          let $chain = $drawing == none ? [] : reverse(map(range(0, count($path) / 2 + 1), $m -> get($drawing, slice($path, 0, 2 * $m)).id ?? "")),
-          let $deepest = first(compact([find($chain, $i -> $levels[$i] == $level and $scopes[$i] == $scope), find($chain, $i -> $levels[$i] == 0)])),
-          let $next = $deepest == $selected ? first(compact([find($chain, $i -> starts-with($i, "{$selected}/.") and $levels[$i] == $level + 1), $selected])) : $deepest,
-          let $selectable = $next != none and ($canvasRoots["{$next}"] != true or $next == $selected),
-          set $selection = $hit == none or $next == none or not $selectable ? none : { id: $next, canvas: true },
-        ] else if $open != none then [
-          let $inside = $hit != none and starts-with($hit.source, "{$open.file}#"),
-          let $added = run-command($document, { op: add, placement: $hit != none and $inside ? { at: inside, target: $hit.source } : { at: area, target: $open.file } }, none, $open.file),
-          if $added.refusal == none then [
-            let $placed = not $inside and $open.kind == page ? run-command($added.document, { op: place, target: $added.selection, x: event.position(world).x, y: event.position(world).y }, $added.selection, $open.file) : $added,
-            set $document = $placed.document,
-            set $page = $added.page,
-            let $node = $firsts["{$added.selection}"],
-            set $selection = match { $node != none: { id: $node, canvas: true }, $added.selection != none: { id: $added.selection, canvas: false }, _: none },
-            set $tool = select,
-          ],
+        let $inside = $hit != none and starts-with($hit.source, "{$open.file}#"),
+        let $added = run-command($document, { op: add, placement: $hit != none and $inside ? { at: inside, target: $hit.source } : { at: area, target: $open.file } }, none, $open.file),
+        if $added.refusal == none then [
+          let $placed = not $inside and $open.kind == page ? run-command($added.document, { op: place, target: $added.selection, x: event.position(world).x, y: event.position(world).y }, $added.selection, $open.file) : $added,
+          set $document = $placed.document,
+          set $page = $added.page,
+          let $node = $firsts["{$added.selection}"],
+          set $selection = match { $node != none: { id: $node, canvas: true }, $added.selection != none: { id: $added.selection, canvas: false }, _: none },
+          set $tool = select,
+        ],
+      ]
+      interaction.pointer.double-click: if $tool == select and $clickable then [
+        let $point = event.position(viewport),
+        let $hit = find(reverse($nodes), $n -> $n.mounted and inside($point, @{$n.id}.geometry.space.bounds(viewport)) and @{$n.id}.existence.visible ?? false),
+        let $selected = $pressed != none and $pressed.canvas ? $pressed.id : none,
+        let $drawing = find($canvases, $c -> $c.id == $hit.id or tree-path($c, $n -> $n.id == $hit.id) != none),
+        let $path = $drawing == none ? [] : tree-path($drawing, $n -> $n.id == $hit.id) ?? [],
+        let $chain = $drawing == none ? [] : reverse(map(range(0, count($path) / 2 + 1), $m -> get($drawing, slice($path, 0, 2 * $m)).id ?? "")),
+        let $selectedStep = find-index($chain, $i -> $i == $selected),
+        if $instanceChildren["{$hit.id}"] == true and $selectedStep != none and $selectedStep > 0 then [
+          set $moving = none,
+          set $selection = { id: get($chain, [$selectedStep - 1]), canvas: true },
         ],
       ]
       // every drawn node is passthrough, so the canvas finds the node under the pointer itself, topmost first (08 §9.4
       // item 1). The design's pointer behavior is inert here; it does not govern document selection.
       // A node is hit in the example it is drawn in (08 §9.5 item 4).
-      // Press selects by levels and scopes before the gesture claims movement. A pure second click enters an
-      // instance; a move keeps the node selected by the press. $pressed keeps that click's original selection.
+      // Press retains the selected ancestor inside an instance; double-click enters its immediate runtime child.
+      // A move keeps the press selection. $pressed preserves the selection preceding that press.
       // $moving holds the editable source, its starting position and a temporary document made by ordinary commands.
       // Drawings show that document during the gesture; release commits it and cancellation drops it. Template roots
       // move their workspace presentation through ordinary App state, keeping the independent definition untouched.
@@ -701,12 +702,13 @@ thing playground
           let $point = event.position(viewport),
           let $hit = find(reverse($nodes), $n -> $n.mounted and inside($point, @{$n.id}.geometry.space.bounds(viewport)) and @{$n.id}.existence.visible ?? false),
           let $selected = $selection != none and $selection.canvas ? $selection.id : none,
-          let $level = $levels["{$selected}"] ?? 0,
-          let $scope = $scopes["{$selected}"] ?? "",
           let $drawing = find($canvases, $c -> $c.id == $hit.id or tree-path($c, $n -> $n.id == $hit.id) != none),
           let $path = $drawing == none ? [] : tree-path($drawing, $n -> $n.id == $hit.id) ?? [],
           let $chain = $drawing == none ? [] : reverse(map(range(0, count($path) / 2 + 1), $m -> get($drawing, slice($path, 0, 2 * $m)).id ?? "")),
-          let $candidate = first(compact([find($chain, $i -> $levels[$i] == $level and $scopes[$i] == $scope), find($chain, $i -> $levels[$i] == 0)])),
+          let $owner = find(reverse($chain), $i -> $instanceRoots[$i] == true),
+          let $selectedIndex = find-index($chain, $i -> $i == $selected),
+          let $ownerIndex = find-index($chain, $i -> $i == $owner),
+          let $candidate = $owner == none ? $hit.id : $selectedIndex != none and $ownerIndex != none and $selectedIndex <= $ownerIndex ? $selected : $owner,
           let $next = $canvasRoots["{$candidate}"] == true and $candidate != $selected ? none : $candidate,
           set $selection = $hit == none or $next == none ? none : { id: $next, canvas: true },
           let $target = find($things, $t -> $t.id == $origins["{$next}"]),
@@ -785,11 +787,11 @@ thing playground
         strokeStyle: $instanceChildren["{$hovered}"] == true ? dashed : solid
         strokeWidth: $instanceChildren["{$hovered}"] == true ? 1 : 2
         target: $hovered
-        existence.mounted: $hoverWorldBox != none
+        existence.mounted: $hoverWorldBox != none and not ($instanceChildren["{$hovered}"] == true and $selection.canvas == true and $hovered == $selection.id)
         geometry.position.z: 1
         structure.instance: selection-mark
 
-      // Active instances expose their direct children as passive outlines; their descendants stay in their own scope.
+      // Hovered instances expose their direct children as passive outlines; their descendants stay in their own scope.
       thing instance-child-mark
         box: $markedChild.box != none ? rect($markedChild.box.x - @workspace.geometry.space.content(local).x, $markedChild.box.y - @workspace.geometry.space.content(local).y, $markedChild.box.width, $markedChild.box.height) : rect(0, 0, 0, 0)
         color: #9747FF
@@ -798,7 +800,7 @@ thing playground
         strokeRadius: 1
         strokeStyle: dashed
         target: $markedChild.node.id
-        existence.mounted: $markedChild.node.mounted and $markedChild.box != none and @{$markedChild.node.id}.existence.visible == true
+        existence.mounted: not ($selection.canvas == true and $selection.id == $markedChild.node.id) and $markedChild.node.mounted and $markedChild.box != none and @{$markedChild.node.id}.existence.visible == true
         geometry.position.z: 1
         structure.instance: selection-mark
         structure.each: $instanceMarkBoxes as $markedChild key $markedChild.node.id
@@ -811,8 +813,6 @@ thing playground
         handles: $instanceChildren["{$selection.id}"] != true
         lock: $ratioLock and $localBox != none and $localBox.width > 0 and $localBox.height > 0
         pixelScale: $pixelScale
-        strokeRadius: $instanceChildren["{$selection.id}"] == true ? 1 : 0
-        strokeStyle: $instanceChildren["{$selection.id}"] == true ? dashed : solid
         target: $selection.id
         existence.mounted: $box != none
         // Keep selection gestures above the drawings; name text remains above this layer.

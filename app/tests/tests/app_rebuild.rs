@@ -734,7 +734,7 @@ fn the_visual_review_frames_the_original() {
 /// selection frame on the drawn toolbar's `select` tool, selected from
 /// Layers (the plan's `selected` example is gone, app/docs/version-1.md); and
 /// `rebuild-entered-instance.png`, the frame on the `name` inside a Pages
-/// row of the drawn `in-use` editor, which the second click enters.
+/// row of the drawn `in-use` editor, entered one child per double-click.
 fn review_frames(x: Vec<u8>) {
     use desen_frame::Point;
     use playground_scenario::{H, ROOT, SOURCE, Session, W};
@@ -829,12 +829,14 @@ fn review_frames(x: Vec<u8>) {
     assert_frame(mark(&session), session.engine.bounds(session.drawn(&in_use, &page)), "the instance's root");
     // Selecting opens Properties and changes the available canvas width.
     reveal(&mut session, &in_use, &name);
-    session.click_drawn(&in_use, &name);
-    session.settle();
+    for _ in 0..2 {
+        session.double_click_drawn(&in_use, &name);
+        session.settle();
+    }
     assert_frame(
         mark(&session),
         session.engine.bounds(session.drawn(&in_use, &name)),
-        "the second click entered it",
+        "two double-clicks entered the name body and its label",
     );
     save(&session, "rebuild-entered-instance");
 }

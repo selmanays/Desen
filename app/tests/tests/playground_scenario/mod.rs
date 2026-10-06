@@ -480,6 +480,12 @@ impl Session {
         self.engine.find(&identity).unwrap_or_else(|| panic!("nothing drawn at {identity}"))
     }
 
+    pub fn double_click_drawn(&mut self, root: &str, id: &str) {
+        self.t += desen_core::interaction::constants::MULTI_CLICK_MS + 1.0;
+        self.click_drawn(root, id);
+        self.click_drawn(root, id);
+    }
+
     /// Clicks the center of what the canvas draws for a canvas node.
     pub fn click_drawn(&mut self, root: &str, id: &str) {
         let (x, y) = self.center(self.drawn(root, id));

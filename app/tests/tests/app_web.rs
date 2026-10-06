@@ -580,6 +580,12 @@ impl Direct {
         self.tick();
     }
 
+    fn double_press(&mut self, thing: u64) {
+        self.t += desen_core::interaction::constants::MULTI_CLICK_MS + 1.0;
+        self.press(thing);
+        self.press(thing);
+    }
+
     /// Activates an independent root through the App's caption, not its body.
     fn select_root_caption(&mut self, root: &str) {
         let (_, b) = example_name(self, root);
@@ -974,8 +980,7 @@ fn clicks_on_the_canvas_select_by_levels_and_show_the_lines() {
     assert_eq!(state(field, "readonly"), Some("false"));
 
     // The probe's `first` is an instance of page-item: the first click
-    // selects its root, whose lines are the `first` thing's; the second
-    // enters it.
+    // selects its root; double-clicks enter one runtime child at a time.
     let row = p.page_row("probe");
     p.press(row);
     let first = format!("{PROBE_ROOT}/first");
@@ -985,7 +990,12 @@ fn clicks_on_the_canvas_select_by_levels_and_show_the_lines() {
     assert_selection_box(p.mark(), p.engine.bounds(root));
     assert_eq!(p.highlighted(&first).as_deref(), Some("true"));
     assert_eq!(p.field_value("structure.instance").as_deref(), Some("page-item"));
+    p.t += desen_core::interaction::constants::MULTI_CLICK_MS + 1.0;
     p.press(name);
+    assert_selection_box(p.mark(), p.engine.bounds(root));
+    p.double_press(name);
+    assert_selection_box(p.mark(), p.engine.bounds(p.drawn(PROBE_ROOT, &format!("{first}/.name"))));
+    p.double_press(name);
     assert_selection_box(p.mark(), p.engine.bounds(name));
     // The edited node is the template's `name`, in another page's file.
     assert_eq!(p.field_value("content.text.value").as_deref(), Some("$label"));
@@ -1224,6 +1234,7 @@ fn a_page_draws_each_example_side_by_side() {
             board(&format!("{SELECTION_MARK}[template]")),
             board(&format!("{SELECTION_MARK}[instance]")),
             board(&format!("{SELECTION_MARK}[instance-child]")),
+            board(&format!("{SELECTION_MARK}[instance-child-hover]")),
         ]
     );
     let canvas = p.engine.bounds(p.engine.find(&format!("{ROOT}/stage/workspace")).unwrap()).unwrap();
@@ -2101,7 +2112,8 @@ fn a_thing_inside_an_instance_is_edited_in_its_template() {
     p.press(row);
     let name = p.drawn(PROBE_ROOT, &format!("{PROBE_ROOT}/first/.name/label"));
     p.press(name);
-    p.press(name);
+    p.double_press(name);
+    p.double_press(name);
     assert_eq!(p.field_value("content.text.value").as_deref(), Some("$label"), "the template's text line");
     p.assign("appearance.fill.color", "#00FF00");
     p.save("playground-template-edited");
@@ -2230,7 +2242,8 @@ fn the_name_row_renames_the_selected_thing_and_the_selection_follows() {
     p.press(row);
     let second = p.drawn(PROBE_ROOT, &format!("{PROBE_ROOT}/second/.name/label"));
     p.press(second);
-    p.press(second);
+    p.double_press(second);
+    p.double_press(second);
     assert_selection_box(p.mark(), p.engine.bounds(second));
     p.rename("title");
     let second = p.drawn(PROBE_ROOT, &format!("{PROBE_ROOT}/second/.name/title"));
@@ -4459,9 +4472,9 @@ fn canvas_drag_uses_nested_parent_space_after_pan_and_zoom() {
 }
 
 /// Dragging an already selected instance keeps its root selected; a pure
-/// next click still enters it under the existing scope selection rule.
+/// double-click enters its immediate runtime child.
 #[test]
-fn canvas_drag_keeps_an_instance_selected_until_a_pure_click_enters_it() {
+fn canvas_drag_keeps_an_instance_selected_until_a_double_click_enters_it() {
     let mut p = Direct::start_with(archive_with(&[PROBE]));
     p.press(p.page_row("probe"));
     let id = format!("{PROBE_ROOT}/first");
@@ -4486,7 +4499,9 @@ fn canvas_drag_keeps_an_instance_selected_until_a_pure_click_enters_it() {
     p.pointer(PointerPhase::Up, x + 20.0, y - 10.0);
     p.tick();
     assert_selection_box(p.mark(), p.engine.bounds(root));
-    p.press(child);
+    p.double_press(child);
+    assert_selection_box(p.mark(), p.engine.bounds(p.drawn(PROBE_ROOT, &format!("{id}/.name"))));
+    p.double_press(child);
     assert_selection_box(p.mark(), p.engine.bounds(child));
 }
 
@@ -5414,7 +5429,10 @@ fn variant_layers_group_all_named_app_examples_under_their_template() {
         ("tool-button", vec!["inactive", "active", "disabled"]),
         ("page-item", vec!["page", "current", "deleting"]),
         ("selection-handle", vec!["normal", "hover"]),
-        ("selection-mark", vec!["frame", "hover", "point", "template", "instance", "instance-child"]),
+        (
+            "selection-mark",
+            vec!["frame", "hover", "point", "template", "instance", "instance-child", "instance-child-hover"],
+        ),
         ("property-group", vec!["closed", "open"]),
         ("properties-panel", vec!["selected"]),
         ("example-editor", vec!["parameters", "hover"]),

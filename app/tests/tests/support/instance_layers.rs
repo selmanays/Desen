@@ -187,7 +187,7 @@ fn instance_layers_include_each_page_example_with_one_slot_fill_per_runtime_copy
         assert!(p.engine.find(&row(&leaf)).is_none());
         p.select(&parent);
         let drawn = p.drawn(&root, &leaf);
-        p.press(drawn);
+        p.double_press(drawn);
         assert_eq!(selected(&mut p).as_deref(), Some(leaf.as_str()));
         assert!(p.engine.find(&row(&leaf)).is_some(), "canvas selection reveals its exact example path");
     }

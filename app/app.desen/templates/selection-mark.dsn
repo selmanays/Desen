@@ -73,6 +73,10 @@ thing selection-mark
     },
     {
       name: instance-child,
+      arguments: { box: { x: 0, y: 0, width: 160, height: 96 }, color: #9747FF, handles: false },
+    },
+    {
+      name: instance-child-hover,
       arguments: {
         box: { x: 0, y: 0, width: 160, height: 96 },
         color: #9747FF,

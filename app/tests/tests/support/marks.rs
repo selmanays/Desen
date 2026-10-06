@@ -170,16 +170,29 @@ fn instance_roots_mark_all_immediate_children_and_forbid_descendant_drag() {
     leave_drawing(&mut p);
     solid_band(&p, root, 1, PURPLE);
     for child in children {
-        dashed_band(&p, child);
+        let b = p.engine.bounds(child).unwrap();
+        assert_ne!(
+            pixel(&p.pixels, (b.x + 10.0) as u32, b.y as u32 - 1),
+            PURPLE,
+            "selection does not expose passive child outlines"
+        );
     }
     let handle = p.engine.find(&format!("{ROOT}/stage/workspace/selection/.corner[top-left]")).unwrap();
     let h = p.engine.bounds(handle).unwrap();
     assert_eq!(pixel(&p.pixels, h.x as u32 + 2, h.y as u32 + 2), [255; 4]);
 
+    p.t += desen_core::interaction::constants::MULTI_CLICK_MS + 1.0;
     p.press(children[1]);
+    assert_eq!(selected_id(&mut p).as_deref(), Some(MARK_ROOT), "single click retains the parent");
+    p.double_press(children[1]);
     leave_drawing(&mut p);
-    dashed_band(&p, children[1]);
-    dashed_band(&p, badge_leaf);
+    solid_band(&p, children[1], 1, PURPLE);
+    let leaf = p.engine.bounds(badge_leaf).unwrap();
+    assert_ne!(
+        pixel(&p.pixels, (leaf.x + 10.0) as u32, leaf.y as u32 - 1),
+        PURPLE,
+        "selected nested instance does not expose its children"
+    );
     let label = p.engine.bounds(children[0]).unwrap();
     assert_ne!(
         pixel(&p.pixels, (label.x + 10.0) as u32, label.y as u32 - 1),
@@ -203,10 +216,18 @@ fn instance_roots_mark_all_immediate_children_and_forbid_descendant_drag() {
     {
         select_caption(&mut p, MARK_ROOT);
         let (x, y) = p.center(child);
-        // Pure clicks enter nested instance scopes until the actual child is selected.
-        for _ in 0..4 {
+        // Each double-click enters one actual runtime edge, including the slot and its caller-authored fill.
+        let steps = match path {
+            "/.label" => 1,
+            "/.badge/.leaf" => 2,
+            _ => 3,
+        };
+        for _ in 0..steps {
+            let parent = selected_id(&mut p);
+            p.t += desen_core::interaction::constants::MULTI_CLICK_MS + 1.0;
             p.click(x, y);
-            p.tick();
+            assert_eq!(selected_id(&mut p), parent, "a single click cannot enter a child");
+            p.double_press(child);
             let selected = p.engine.state(ROOT, "selection").unwrap();
             if matches!(&selected, desen_core::value::Value::Record(r) if r.get("id") == Some(&desen_core::value::Value::Text(format!("{MARK_ROOT}{path}").into())))
             {
@@ -220,16 +241,22 @@ fn instance_roots_mark_all_immediate_children_and_forbid_descendant_drag() {
             selected.get("id"),
             Some(&desen_core::value::Value::Text(format!("{MARK_ROOT}{path}").into()))
         );
-        dashed_band(&p, child);
+        assert!(
+            p.engine.find(&format!("{ROOT}/stage/workspace/hover")).is_none(),
+            "a selected descendant has no dashed hover overlay"
+        );
+        leave_drawing(&mut p);
+        solid_band(&p, child, 1, PURPLE);
         let before = p.engine.bounds(child).unwrap();
         let document = p.engine.state(ROOT, "document").unwrap();
+        p.t += desen_core::interaction::constants::MULTI_CLICK_MS + 1.0;
         p.click(x, y);
         p.tick();
         leave_drawing(&mut p);
         assert_eq!(selected_id(&mut p).as_deref(), Some(format!("{MARK_ROOT}{path}").as_str()));
         assert_eq!(p.engine.bounds(child), Some(before), "re-click preserves even the small private body");
         assert_eq!(p.engine.state(ROOT, "document"), Some(document.clone()));
-        dashed_band(&p, child);
+        solid_band(&p, child, 1, PURPLE);
         assert!(p.engine.find(&format!("{ROOT}/stage/workspace/selection/.corner[top-left]")).is_none());
         let outside = (before.x + before.width + 11.0, before.y + before.height + 11.0);
         p.pointer(PointerPhase::Move, outside.0 as f32, outside.1 as f32);
@@ -323,7 +350,7 @@ fn template_definition_children_remain_directly_movable() {
         "the template definition gains real geometry edits"
     );
     leave_drawing(&mut p);
-    solid_band(&p, child, 1, BLUE);
+    solid_band(&p, child, 1, PURPLE);
 }
 
 #[test]

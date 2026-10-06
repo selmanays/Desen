@@ -4,6 +4,16 @@ Kurucunun sorgulamasıyla ortaya çıkan önemli konular. Her soru neyi açığa
 
 Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **uygulanıyor**, **kapandı**.
 
+## 2026-10-06 — Hover çizgisi ve instance içinde çift tıklama
+
+**İstek.** Kurucu kesikli mor işareti yalnız hover için istedi. Instance içindeki Thing tek tıklamayla seçilmeyecek; parent seçiliyken child'a çift tıklamayla girilecek. Template ve instance içindeki seçili Thing düz mor olacak.
+
+**Karşılığı.** App mevcut `interaction.pointer.double-click` olayını kullanır; her çift tıklama gerçek runtime ağacında bir parent–child adımıdır. Slot fill aynı sınırı izler. Layers'tan doğrudan seçim korunur; iç Thing'in taşıma ve tutamaç kısıtları değişmez. Template tanımının normal çocukları doğrudan seçilebilir. Seçili iç Thing'in düz çizgisinin üzerine kesikli hover eklenmez; yalnız seçim pasif child çizgilerini açmaz. `selection-mark` örnekleri düz iç seçim ve kesikli iç hover'ı ayrı gösterir.
+
+**Kontrol.** 97 App arayüz testi, 12 kurulum/inceleme testi, 1121 core testi ve gerçek macOS pencere testi geçti. Çift tıklama regresyonu önceki pakette başarısızdır. Web’de tek tıklama parent’ta kaldı; çift tıklama iç metni düz mor ve tutamaçsız seçti.
+
+**Durum: uygulandı; insan kontrolü açık.** Önceki kayıttaki hover ve seçimde aynı kesikli çizgi kararı bu istekle değişmiştir. Uzun, ignored üç yeniden kurma koşusu bu turda tekrar çalıştırılmadı. Önceki performans ve R7205 bulguları açık kalır.
+
 ## 2026-10-06 — Instance tutamaçları ve iç katmanlar
 
 **İstek.** Kurucu önceki instance tutamaçlarını kapatma isteğini değiştirdi: instance kökü boyutlandırılıp döndürülsün; yalnız instance içindeki kesikli işaretler tutamaçsız kalsın. Sık noktalı görünümün yerine daha boşluklu çizgi, iç Thing'ler için Layers'tan seçim istedi.

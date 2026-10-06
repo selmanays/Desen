@@ -383,41 +383,32 @@ fn click_on_examples(canvases: Vec<Value>, ids: &[&str], selected: Option<&str>,
         env.add_thing(thing);
     }
     let derived = property(playground, "state.derived");
-    for name in ["canvasRoots", "nodes", "levels", "scopes"] {
+    for name in ["canvasRoots", "nodes", "instanceRoots", "instanceChildren"] {
         let value = eval(&mut env, &mut Locals::new(), &declaration(derived, name));
         env.vars.insert(name.into(), value);
     }
-    // A pure click uses the selection saved at press, passes the click
-    // guard, then evaluates the lets of the Select branch.
-    let action = property(thing(&screen, "workspace"), "interaction.pointer.click");
-    let Some(Node::If { test, then, otherwise: None }) = action.as_node() else {
-        panic!("not a guarded click: {action:?}")
-    };
-    assert_eq!(*test, parse("$tool != select or $clickable"));
-    assert!(truthy_test(test, &mut Locals::new(), &mut env).unwrap());
-    let items = match then.as_node() {
+    let action = property(thing(&screen, "workspace"), "interaction.pointer.press");
+    let items = match action.as_node() {
         Some(Node::List { items }) => items.clone(),
-        _ => match then {
+        _ => match action {
             Value::List(items) => items.to_vec(),
             other => panic!("not a list: {other:?}"),
         },
     };
-    let mut found = Vec::new();
-    for item in &items {
-        if matches!(item.as_node(), Some(Node::Let { .. })) {
-            lets(item, &mut found);
-        }
-    }
     let select = items
         .iter()
         .find_map(|item| match item.as_node() {
             Some(Node::If { test, then, .. }) if *test == parse("$tool == select") => Some(then.clone()),
             _ => None,
         })
-        .expect("the Select tool's branch");
+        .expect("the Select tool's press branch");
+    let mut found = Vec::new();
     lets(&select, &mut found);
     let mut locals = Locals::new();
     for (name, value) in found {
+        if name == "target" {
+            break;
+        }
         let result = eval(&mut env, &mut locals, &value);
         locals.bind(name.into(), result);
     }
@@ -429,23 +420,23 @@ fn click_on_examples(canvases: Vec<Value>, ids: &[&str], selected: Option<&str>,
 }
 
 /// 08 §9.4 items 2–3: a click selects the hit node's ancestor-or-self at the
-/// selection's level and scope, else at level 0; a click on the selected
-/// instance root enters it; fill things are selected directly.
+/// runtime instance boundary; a single click preserves the selected ancestor.
+/// Caller-authored fills follow the same runtime ancestry.
 #[test]
 fn a_canvas_click_selects_by_levels_and_scopes() {
     let inside_text = [R, A, BODY, TEXT];
     // Nothing selected: the instance root.
     assert_eq!(click(None, &inside_text), text(A));
-    // The selected instance root: the click enters it, one level.
-    assert_eq!(click(Some(A), &inside_text), text(BODY));
-    // Again, inside the inner instance.
-    assert_eq!(click(Some(BODY), &inside_text), text(TEXT));
+    // A single click retains the selected instance root.
+    assert_eq!(click(Some(A), &inside_text), text(A));
+    // The selected inner instance also remains selected.
+    assert_eq!(click(Some(BODY), &inside_text), text(BODY));
     // A node that is no instance stays selected.
     assert_eq!(click(Some(TEXT), &inside_text), text(TEXT));
-    // Outside the entered scope: back to level 0.
+    // Outside the selected instance: the ordinary sibling is selected.
     assert_eq!(click(Some(TEXT), &[R, B]), text(B));
-    // A fill thing is written in the page file: level 0, selected directly.
-    assert_eq!(click(None, &[R, A, BODY, FILL]), text(FILL));
+    // A fill is written in the page but belongs to the instance at runtime.
+    assert_eq!(click(None, &[R, A, BODY, FILL]), text(A));
     // The independent root is activated through its App caption.
     assert_eq!(click(None, &[R]), Value::None);
     assert_eq!(click(Some(R), &[R]), text(R), "an already selected root stays selected");
@@ -465,9 +456,9 @@ fn second() -> Value {
 }
 
 /// 08 §9.5 item 4: a click selects the node in the example it hits, by the
-/// same levels and scopes; an example step is no level (08 §6.2 item 2), so
-/// a click on the selected instance root of the second example enters it
-/// there, and a click back in the first example selects at level 0 there.
+/// runtime instance ancestry; an example step does not create a boundary.
+/// A single click retains its selected parent; switching examples selects
+/// the instance root in the newly hit example.
 #[test]
 fn a_canvas_click_selects_in_the_example_it_hits() {
     let ids = [R, A, BODY, TEXT, FILL, B, R2, A2, BODY2];
@@ -476,8 +467,8 @@ fn a_canvas_click_selects_in_the_example_it_hits() {
     };
     assert_eq!(click(None, &[R2]), Value::None, "the second example's root needs its caption");
     assert_eq!(click(None, &[R2, A2, BODY2]), text(A2), "its instance root");
-    assert_eq!(click(Some(A2), &[R2, A2, BODY2]), text(BODY2), "entered in that example");
-    assert_eq!(click(Some(BODY2), &[R, A, BODY]), text(A), "back at level 0 in the first");
+    assert_eq!(click(Some(A2), &[R2, A2, BODY2]), text(A2), "single click retains that example's parent");
+    assert_eq!(click(Some(BODY2), &[R, A, BODY]), text(A), "the instance root in the first example");
 }
 
 const O: &str = "s.dsn#r/o";
