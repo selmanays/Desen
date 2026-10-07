@@ -533,6 +533,192 @@ fn expand_is_pure_and_caches_what_it_compiled() {
     assert_eq!(second.1, 0);
 }
 
+#[test]
+fn copied_canvas_inputs_skip_printing() {
+    let source = "thing home\n  geometry.size.width: self.responsive.viewport.width\n  content.text.value: format-json([{ outer: { first: 1, second: 2 } }])\n";
+    let document = texts(&[("screens/home.dsn", source)]);
+    let copied = texts(&[("screens/home.dsn", source)]);
+    let root = "pages/home.dsn#home";
+    let environment = crate::runtime::globals::default_environment();
+    let draw = |document: &Value| {
+        crate::runtime::canvas::expand(document, root, &scope().value(), Some(&environment)).unwrap()
+    };
+    let before = crate::runtime::canvas::COMPILE_PRINTS.with(std::cell::Cell::get);
+    let first = draw(&document);
+    let printed = crate::runtime::canvas::COMPILE_PRINTS.with(std::cell::Cell::get);
+    assert_eq!(printed, before + 1);
+    let written = crate::eval::package_map::written_value(&document).unwrap();
+    let bytes: u64 = crate::syntax::lines::print_package(&written.package)
+        .unwrap()
+        .files
+        .iter()
+        .map(|(_, text)| text.len() as u64)
+        .sum();
+    assert_eq!(first.1, bytes);
+    let second = draw(&copied);
+    assert_eq!(first.0, second.0);
+    assert_eq!(first.2, second.2);
+    assert_eq!(second.2, ["responsive.viewport.width"]);
+    assert_eq!(second.1, 0);
+    assert_eq!(crate::runtime::canvas::COMPILE_PRINTS.with(std::cell::Cell::get), printed);
+    assert_eq!(crate::runtime::examples(&document, root).unwrap(), (Value::list(vec![Value::None]), 0));
+    assert_eq!(crate::runtime::canvas::COMPILE_PRINTS.with(std::cell::Cell::get), printed);
+
+    let mut resized = environment.clone();
+    resized.viewport.width += 10.0;
+    let resized = crate::runtime::canvas::expand(&copied, root, &scope().value(), Some(&resized)).unwrap();
+    assert_eq!(resized.1, 0);
+    assert_eq!(resized.2, second.2);
+    assert_eq!(
+        property(&items(&resized.0).remove(0), "geometry.size.width"),
+        Some(Value::Number(environment.viewport.width + 10.0))
+    );
+    assert_eq!(crate::runtime::canvas::COMPILE_PRINTS.with(std::cell::Cell::get), printed);
+
+    let Value::Record(record) = &document else { panic!("a record") };
+    let mut invalid = (**record).clone();
+    invalid.insert(Rc::from("language"), Value::Length { px: 1.0, pct: 0.0 });
+    let invalid = Value::record(invalid);
+    assert_eq!(invalid, document, "language equality permits zero-percent lengths");
+    assert_eq!(crate::runtime::expand(&invalid, root, &scope().value()).unwrap_err().code, "R7006");
+    assert_eq!(crate::runtime::canvas::COMPILE_PRINTS.with(std::cell::Cell::get), printed);
+
+    let reordered = texts(&[(
+        "screens/home.dsn",
+        "thing home\n  geometry.size.width: self.responsive.viewport.width\n  content.text.value: format-json([{ outer: { second: 2, first: 1 } }])\n",
+    )]);
+    assert_eq!(document, reordered, "language equality ignores plain record order");
+    let changed = draw(&reordered);
+    assert!(changed.1 > 0);
+    assert_eq!(crate::runtime::canvas::COMPILE_PRINTS.with(std::cell::Cell::get), printed + 1);
+    let first = items(&first.0).remove(0);
+    let changed = items(&changed.0).remove(0);
+    assert_eq!(
+        property(&first, "content.text.value"),
+        Some(text("[{\"outer\":{\"first\":1,\"second\":2}}]"))
+    );
+    assert_eq!(
+        property(&changed, "content.text.value"),
+        Some(text("[{\"outer\":{\"second\":2,\"first\":1}}]"))
+    );
+    assert_eq!(every_diagnostic(&first), Vec::<String>::new());
+    assert_eq!(every_diagnostic(&changed), Vec::<String>::new());
+
+    let edited = texts(&[(
+        "screens/home.dsn",
+        "thing home\n  geometry.size.width: self.responsive.viewport.width\n  content.text.value: format-json([{ outer: { first: 7, second: 2 } }])\n",
+    )]);
+    let changed = draw(&edited);
+    assert!(changed.1 > 0);
+    assert_eq!(crate::runtime::canvas::COMPILE_PRINTS.with(std::cell::Cell::get), printed + 2);
+    assert_eq!(
+        property(&items(&changed.0).remove(0), "content.text.value"),
+        Some(text("[{\"outer\":{\"first\":7,\"second\":2}}]"))
+    );
+
+    // Unknown fields are ignored by document conversion. Their depth must
+    // not introduce an unbounded equality walk in the new cache lookup.
+    let plain = texts(&[("screens/home.dsn", "thing home\n  content.text.value: \"bounded raw input\"\n")]);
+    let raw = || {
+        let mut extra = Value::None;
+        for _ in 0..=crate::eval::limits::VALUE_NESTING {
+            extra = Value::list(vec![extra]);
+        }
+        let Value::Record(record) = &plain else { panic!("a record") };
+        let mut record = (**record).clone();
+        record.insert(Rc::from("extra"), extra);
+        Value::record(record)
+    };
+    let deep = raw();
+    let copied = raw();
+    assert!(crate::syntax::normal::depth_exceeds(&deep, crate::eval::limits::VALUE_NESTING));
+    let before = crate::runtime::canvas::COMPILE_PRINTS.with(std::cell::Cell::get);
+    let first = draw(&deep);
+    let second = draw(&copied);
+    assert_eq!(first.0, second.0);
+    assert_eq!(first.2, second.2);
+    assert!(first.1 > 0);
+    assert_eq!(second.1, 0);
+    assert_eq!(crate::runtime::canvas::COMPILE_PRINTS.with(std::cell::Cell::get), before + 2);
+    assert_eq!(every_diagnostic(&items(&second.0).remove(0)), Vec::<String>::new());
+}
+
+#[test]
+fn canvas_cache_keeps_dependency_inputs() {
+    fn replace(input: &Value, name: &str, value: Value) -> Value {
+        let Value::Record(record) = input else { panic!("a record") };
+        let mut record = (**record).clone();
+        record.insert(Rc::from(name), value);
+        Value::record(record)
+    }
+    fn vendored_input(label: &str) -> Value {
+        let template =
+            format!("thing badge\n  structure.template: true\n  content.text.value: \"{label}\"\n");
+        let files = [
+            (
+                "package.dsn",
+                "desen 1\n\npackage test/app\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: home\n  uses\n    ui: \"acme/ui@1.0.0\"\n",
+            ),
+            (
+                "screens/home.dsn",
+                "thing home\n  content.text.value: \"dependency cache\"\n\n  thing badge\n    structure.instance: ui::badge\n",
+            ),
+            (
+                "packages/ui/package.dsn",
+                "desen 1\n\npackage acme/ui\n  version: \"1.0.0\"\n  engine: \"1.0\"\n",
+            ),
+            ("packages/ui/templates/badge.dsn", template.as_str()),
+        ]
+        .into_iter()
+        .map(|(path, text)| (path.to_string(), Content::Text(Rc::from(text))))
+        .collect();
+        let folder = crate::syntax::read_folder(files, &[]);
+        assert!(folder.diagnostics.is_empty(), "{:?}", folder.diagnostics);
+        let document = package_value(&folder);
+        let dependencies = field(&document, "dependencies");
+        let ui = field(&dependencies, "ui");
+        let files = replace(
+            &field(&ui, "files"),
+            "templates/badge.dsn",
+            Value::File(crate::value::FileRef::new("badge.dsn", "text/plain", template.into_bytes())),
+        );
+        replace(&document, "dependencies", replace(&dependencies, "ui", replace(&ui, "files", files)))
+    }
+    let document = vendored_input("before");
+    let copied = replace(&document, "language", field(&document, "language"));
+    let root = "pages/home.dsn#home";
+    let draw =
+        |document: &Value| crate::runtime::canvas::expand(document, root, &scope().value(), None).unwrap();
+    let before = crate::runtime::canvas::COMPILE_PRINTS.with(std::cell::Cell::get);
+    let first = draw(&document);
+    assert!(first.1 > 0);
+    let second = draw(&copied);
+    assert_eq!(first.0, second.0);
+    assert_eq!(first.2, second.2);
+    assert_eq!(second.1, 0);
+    assert_eq!(crate::runtime::canvas::COMPILE_PRINTS.with(std::cell::Cell::get), before + 1);
+
+    let changed = vendored_input("after");
+    let old_file =
+        field(&field(&field(&field(&document, "dependencies"), "ui"), "files"), "templates/badge.dsn");
+    let new_file =
+        field(&field(&field(&field(&changed, "dependencies"), "ui"), "files"), "templates/badge.dsn");
+    let (Value::File(a), Value::File(b)) = (old_file, new_file) else { panic!("vendor files") };
+    assert_eq!(a.name(), b.name());
+    assert_eq!(a.mime_type(), b.mime_type());
+    assert_ne!(a.bytes(), b.bytes());
+    let changed = draw(&changed);
+    assert_eq!(changed.1, first.1, "a dependency miss counts the same root's canonical bytes");
+    assert_eq!(crate::runtime::canvas::COMPILE_PRINTS.with(std::cell::Cell::get), before + 2);
+    let first = items(&first.0).remove(0);
+    let changed = items(&changed.0).remove(0);
+    let badge = "pages/home.dsn#home/badge";
+    assert_eq!(property(&node(&first, badge), "content.text.value"), Some(text("before")));
+    assert_eq!(property(&node(&changed, badge), "content.text.value"), Some(text("after")));
+    assert_eq!(every_diagnostic(&first), Vec::<String>::new());
+    assert_eq!(every_diagnostic(&changed), Vec::<String>::new());
+}
+
 const TASKS: &str = "pages/tasks-app.dsn#tasks-app";
 
 fn mounted_state(root: &Value) -> Vec<(&'static str, bool)> {

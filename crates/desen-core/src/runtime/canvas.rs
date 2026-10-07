@@ -29,7 +29,7 @@ use crate::eval::package_map::{Unfit, written_value};
 use crate::eval::{EvalError, EvalResult, Locals};
 use crate::syntax::document::Package;
 use crate::types::{Type, TypeName};
-use crate::value::{Record, ThingRef, Value};
+use crate::value::{Expr, List, Record, ThingRef, Value};
 use desen_frame::message::EnvironmentValues;
 
 /// How many compiled documents the cache keeps, the most recent first.
@@ -65,6 +65,7 @@ thread_local! {
 thread_local! {
     /// How many times `expand` opened a tree on this thread.
     pub(crate) static EXPANDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(crate) static COMPILE_PRINTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Counts one running `expand` for as long as it lives.
@@ -303,6 +304,22 @@ fn compile(document: &Value) -> EvalResult<(Rc<Compiled>, u64)> {
     {
         return Ok((found, 0));
     }
+    // Raw inputs may contain ignored fields beyond the value depth limit.
+    // Leave those to the existing conversion without recursively comparing them.
+    // Complete inputs also preserve dependency files and record order.
+    if !crate::syntax::normal::depth_exceeds(document, crate::eval::limits::VALUE_NESTING)
+        && let Some(found) = CACHE.with(|cache| {
+            let mut cache = cache.borrow_mut();
+            let at = cache.iter().position(|entry| same_input(&entry.input, document))?;
+            let mut entry = cache.remove(at);
+            let found = entry.compiled.clone();
+            entry.input = document.clone();
+            cache.insert(0, entry);
+            Some(found)
+        })
+    {
+        return Ok((found, 0));
+    }
     let written = match written_value(document) {
         Ok(written) => written,
         Err(Unfit::Unprintable) => {
@@ -315,6 +332,8 @@ fn compile(document: &Value) -> EvalResult<(Rc<Compiled>, u64)> {
             ));
         }
     };
+    #[cfg(test)]
+    COMPILE_PRINTS.with(|count| count.set(count.get() + 1));
     let printed = crate::syntax::lines::print_package(&written.package)
         .ok_or_else(|| EvalError::new("R7005", "The document has a node with no normal form (D6204)."))?;
     let mut hash = Sha256::new();
@@ -371,6 +390,46 @@ fn compile(document: &Value) -> EvalResult<(Rc<Compiled>, u64)> {
         cache.truncate(CACHE_SIZE);
     });
     Ok((compiled, bytes))
+}
+
+/// Language equality ignores map order; a compiled document also preserves
+/// that order in text, diagnostics and returned authored values.
+fn same_input(a: &Value, b: &Value) -> bool {
+    a == b && same_order(a, b)
+}
+
+/// Structural equality already matched every expression's non-value fields.
+/// Visit its children only to check the ordering equality does not preserve.
+fn same_order(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Record(a), Value::Record(b)) => {
+            Rc::ptr_eq(a, b)
+                || (a.len() == b.len()
+                    && a.iter().zip(b.iter()).all(|((ak, av), (bk, bv))| ak == bk && same_order(av, bv)))
+        }
+        (Value::List(a), Value::List(b)) => {
+            List::ptr_eq(a, b)
+                || (a.len() == b.len() && a.iter().zip(b.iter()).all(|(a, b)| same_order(a, b)))
+        }
+        (Value::Expr(a), Value::Expr(b)) => {
+            if Expr::ptr_eq(a, b) {
+                return true;
+            }
+            let mut children = Vec::new();
+            crate::syntax::normal::for_each_child(a, &mut |child| children.push(child.clone()));
+            let mut at = 0;
+            let mut same = true;
+            crate::syntax::normal::for_each_child(b, &mut |child| {
+                same &= children.get(at).is_some_and(|a| same_order(a, child));
+                at += 1;
+            });
+            same && at == children.len()
+        }
+        (Value::File(a), Value::File(b)) => {
+            a == b && a.name() == b.name() && a.mime_type() == b.mime_type() && a.bytes() == b.bytes()
+        }
+        _ => std::mem::discriminant(a) == std::mem::discriminant(b),
+    }
 }
 
 /// The documents of the document's dependencies and of theirs, by alias
