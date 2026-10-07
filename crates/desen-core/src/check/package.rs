@@ -16,7 +16,91 @@ use crate::syntax::document::{File, FileKind, Member, Package, ThingTree, TypeDe
 use crate::syntax::node::Node;
 use crate::syntax::normal::normalize_package;
 use crate::types::{Type, TypeEnv, TypeName};
-use crate::value::Value;
+use crate::value::{Record, Value};
+
+/// Every plain record in source order, including records nested in an
+/// expression. Package equality compares records as maps; their key order
+/// is also needed to reuse canonical text and diagnostic locations.
+pub(super) fn record_order(package: &Package) -> Vec<Rc<Record>> {
+    fn value(input: &Value, out: &mut Vec<Rc<Record>>) {
+        match input {
+            Value::Record(record) => {
+                out.push(record.clone());
+                for (_, child) in record.iter() {
+                    value(child, out);
+                }
+            }
+            Value::List(items) => {
+                for child in items.iter() {
+                    value(child, out);
+                }
+            }
+            Value::Expr(node) => crate::syntax::normal::for_each_child(node, &mut |child| value(child, out)),
+            _ => {}
+        }
+    }
+    fn members(members: &[(String, crate::syntax::document::Member)], out: &mut Vec<Rc<Record>>) {
+        for (_, member) in members {
+            value(&member.value, out);
+        }
+    }
+    fn types(types: &[TypeDecl], out: &mut Vec<Rc<Record>>) {
+        for declaration in types {
+            for field in &declaration.fields {
+                value(&field.ty, out);
+            }
+            if let Some(alias) = &declaration.alias {
+                value(alias, out);
+            }
+        }
+    }
+    fn tree(tree: &ThingTree, out: &mut Vec<Rc<Record>>) {
+        for thing in &tree.things {
+            for member in thing.arguments.values() {
+                value(&member.value, out);
+            }
+            members(&thing.properties, out);
+        }
+    }
+    let Package { language: _, manifest, contract, types: type_file, variables, pages, templates, samples } =
+        package;
+    let mut out = Vec::new();
+    members(&manifest.options, &mut out);
+    if let Some(contract) = contract {
+        types(&contract.types, &mut out);
+        for declaration in contract.data.iter().chain(&contract.actions) {
+            for parameter in &declaration.params {
+                value(&parameter.ty, &mut out);
+            }
+            value(&declaration.result, &mut out);
+            members(&declaration.options, &mut out);
+        }
+    }
+    if let Some(type_file) = type_file {
+        types(&type_file.types, &mut out);
+    }
+    for collection in variables.values() {
+        value(&collection.ty, &mut out);
+        for entry in &collection.entries {
+            value(&entry.value, &mut out);
+            for mode in entry.modes.iter().flatten() {
+                value(&mode.value, &mut out);
+            }
+        }
+    }
+    for page in pages.values() {
+        for definition in &page.trees {
+            tree(definition, &mut out);
+        }
+    }
+    for definition in templates.values() {
+        tree(definition, &mut out);
+    }
+    for sample in samples.values() {
+        members(&sample.options, &mut out);
+    }
+    out
+}
 
 /// Parses and checks a package's files: `parse-package` then `check`.
 pub fn check_files(files: &[(String, Vec<u8>)]) -> (Option<Package>, Vec<Diagnostic>) {

@@ -70,7 +70,7 @@ use crate::syntax::document::{CanvasPlacement, Field, Member, Package, Thing, Ty
 use crate::syntax::lines::Printed;
 use crate::syntax::node::{DeclEntry, EventDecl};
 use crate::types::Type;
-use crate::value::Value;
+use crate::value::{Record, Value};
 use locate::TextMap;
 use model::Model;
 use sig::PayloadField;
@@ -85,9 +85,15 @@ pub fn check_package(package: &Package) -> Vec<Diagnostic> {
 /// How many checked documents the cache keeps, the most recent first.
 const CACHE_SIZE: usize = 4;
 
-/// A checked document: the digest of its canonical files, the document and
-/// its diagnostics.
-type Entry = (Digest, Package, Rc<Checked>);
+/// A checked document, its canonical cost and the record orders that
+/// document equality does not compare.
+struct Entry {
+    digest: Digest,
+    document: Package,
+    records: Vec<Rc<Record>>,
+    checked: Rc<Checked>,
+    bytes: u64,
+}
 
 /// A complete check; typing belongs to these exact immutable nodes.
 pub(crate) struct Checked {
@@ -97,12 +103,10 @@ pub(crate) struct Checked {
 }
 
 thread_local! {
-    /// The last documents checked by `checked`. An entry is found by the
-    /// canonical text and by the document as written, since the check
-    /// reads both: two documents with the same canonical text can differ
-    /// where it compares them with their normal form (D6202), and two
-    /// equal documents can print differently (records compare in any
-    /// order but print in theirs).
+    /// The last documents checked by `checked`. The written document and
+    /// its record orders find an entry before printing; callers with
+    /// canonical text use its digest and the written document. D6202
+    /// reads the written form, and record order affects printed locations.
     static CACHE: RefCell<Vec<Entry>> = const { RefCell::new(Vec::new()) };
 }
 
@@ -110,6 +114,8 @@ thread_local! {
 thread_local! {
     /// How many times `check_package` ran on this thread.
     pub(crate) static CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How many cache lookups needed canonical printing.
+    pub(crate) static CACHE_PRINTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Empties this thread's cache of checked documents.
@@ -123,6 +129,30 @@ pub(crate) fn clear_cache() {
 /// canonical text. A document with a node that has no normal form has no
 /// canonical text to find it by: it is checked again and has no bytes.
 pub(crate) fn checked(package: &Package) -> (Rc<[Diagnostic]>, Option<u64>) {
+    let found = CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        let mut records = None;
+        let at = cache.iter().position(|entry| {
+            if &entry.document != package {
+                return false;
+            }
+            let records = records.get_or_insert_with(|| package::record_order(package));
+            records.len() == entry.records.len()
+                && records
+                    .iter()
+                    .zip(&entry.records)
+                    .all(|(a, b)| Rc::ptr_eq(a, b) || a.iter().map(|(k, _)| k).eq(b.iter().map(|(k, _)| k)))
+        })?;
+        let entry = cache.remove(at);
+        let found = (entry.checked.diagnostics.clone(), Some(entry.bytes));
+        cache.insert(0, entry);
+        Some(found)
+    });
+    if let Some(found) = found {
+        return found;
+    }
+    #[cfg(test)]
+    CACHE_PRINTS.with(|n| n.set(n.get() + 1));
     match crate::syntax::lines::print_package(package) {
         Some(printed) => {
             let bytes = printed.files.iter().map(|(_, text)| text.len() as u64).sum();
@@ -147,9 +177,9 @@ pub(crate) fn checked_typed(package: &Package, printed: &Printed) -> Rc<Checked>
     let digest = hash.finish();
     let found = CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
-        let at = cache.iter().position(|(d, document, _)| *d == digest && document == package)?;
+        let at = cache.iter().position(|entry| entry.digest == digest && &entry.document == package)?;
         let entry = cache.remove(at);
-        let found = entry.2.clone();
+        let found = entry.checked.clone();
         cache.insert(0, entry);
         Some(found)
     });
@@ -162,7 +192,16 @@ pub(crate) fn checked_typed(package: &Package, printed: &Printed) -> Rc<Checked>
     let checked = Rc::new(Checked { diagnostics: diagnostics.into(), normal, typing });
     CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
-        cache.insert(0, (digest, package.clone(), checked.clone()));
+        cache.insert(
+            0,
+            Entry {
+                digest,
+                document: package.clone(),
+                records: package::record_order(package),
+                checked: checked.clone(),
+                bytes: printed.files.iter().map(|(_, text)| text.len() as u64).sum(),
+            },
+        );
         cache.truncate(CACHE_SIZE);
     });
     checked

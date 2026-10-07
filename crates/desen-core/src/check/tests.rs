@@ -1574,6 +1574,20 @@ fn the_check_cache_tells_documents_apart() {
     let first = home("thing home\n  identity.tags: { b: 1, a: 2 }\n  content.text.value: nope(1)\n");
     let second = home("thing home\n  identity.tags: { a: 2, b: 1 }\n  content.text.value: nope(1)\n");
     assert_eq!(first, second, "records compare in any order");
+    let nested_first = home("thing home\n  content.text.value: format-json([{ b: 1, a: 2 }])\n");
+    let nested_second = home("thing home\n  content.text.value: format-json([{ a: 2, b: 1 }])\n");
+    assert_eq!(nested_first, nested_second);
+    assert_ne!(
+        crate::syntax::lines::print_package(&nested_first),
+        crate::syntax::lines::print_package(&nested_second),
+        "plain records keep their key order inside expressions and lists"
+    );
+    let noted = home("thing home // note\n  identity.tags: [a, b]\n");
+    let ordered = home("thing home\n  geometry.size.width: 40\n  geometry.size.height: 20\n");
+    let mut reordered = ordered.clone();
+    let tree = reordered.pages.get_mut("home").unwrap().tree_mut("home").unwrap();
+    let root = tree.root.0 as usize;
+    tree.things[root].properties.reverse();
     // What checking costs is the canonical text, also for a document that
     // is not in normal form (05 §14.8 item 1).
     let printed = crate::syntax::lines::print_package(&written).unwrap();
@@ -1582,10 +1596,27 @@ fn the_check_cache_tells_documents_apart() {
     assert_eq!(crate::editor::Editor::new(&written).canonical_bytes(), Some(bytes));
     for pair in [[&normal, &written], [&first, &second]] {
         assert_ne!(check_package(pair[0]), check_package(pair[1]));
+    }
+    for pair in [
+        [&normal, &written],
+        [&first, &second],
+        [&nested_first, &nested_second],
+        [&normal, &noted],
+        [&ordered, &reordered],
+    ] {
         crate::check::clear_cache();
+        let prints = super::CACHE_PRINTS.with(std::cell::Cell::get);
         for package in [pair[0], pair[1], pair[0]] {
-            assert_eq!(&*crate::check::checked(package).0, check_package(package).as_slice());
+            let checked = crate::check::checked(package);
+            let printed = crate::syntax::lines::print_package(package).unwrap();
+            assert_eq!(&*checked.0, check_package(package).as_slice());
+            assert_eq!(checked.1, Some(printed.files.iter().map(|(_, text)| text.len() as u64).sum()));
         }
+        assert_eq!(
+            super::CACHE_PRINTS.with(std::cell::Cell::get) - prints,
+            2,
+            "the repeated written document reuses the check and canonical byte count before printing"
+        );
     }
 }
 
