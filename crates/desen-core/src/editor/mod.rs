@@ -246,6 +246,8 @@ pub enum Command {
     Select(Option<ThingRef>),
     /// Makes a thing without lines, named by 08 §8.7, and selects it.
     Add(Placement),
+    /// Adds an independent root at its authored workspace coordinates in one edit.
+    AddPlaced(Placement, CanvasPlacement),
     /// Writes a line's value, making the line when it is missing.
     Set(LineRef, Value),
     /// Removes an existing line.

@@ -278,6 +278,14 @@ fn placement(command: &Record, op: &str) -> Result<Placement, Rejection> {
     }
 }
 
+fn coordinates(command: &Record, op: &str) -> Result<CanvasPlacement, Rejection> {
+    let number = |field: &str| match command.get(field) {
+        Some(Value::Number(value)) if value.is_finite() => Ok(*value),
+        _ => Err(needs(op, &format!("a finite `{field}` coordinate"))),
+    };
+    Ok(CanvasPlacement { x: number("x")?, y: number("y")? })
+}
+
 /// `create(kind, name, type)`: this build makes empty authoring pages. With
 /// no name the page takes the engine's (08 §8.7 item 2).
 fn create(command: &Record, document: &Package) -> Result<Command, Rejection> {
@@ -312,7 +320,14 @@ fn read(command: &Record, document: &Package) -> Result<Command, Rejection> {
                 .map(|thing| Command::Select(Some(thing)))
                 .ok_or_else(|| unsupported("select", &target)),
         },
-        "add" => Ok(Command::Add(placement(command, "add")?)),
+        "add" => {
+            let placement = placement(command, "add")?;
+            if ["x", "y"].iter().any(|field| command.get(field).is_some_and(|v| !v.is_none())) {
+                Ok(Command::AddPlaced(placement, coordinates(command, "add")?))
+            } else {
+                Ok(Command::Add(placement))
+            }
+        }
         "set" => {
             Ok(Command::Set(line(command, "set")?, command.get("value").cloned().unwrap_or(Value::None)))
         }
@@ -337,11 +352,7 @@ fn read(command: &Record, document: &Package) -> Result<Command, Rejection> {
         "place" => {
             let target = target(command, "place")?;
             let thing = ThingRef::from_identity(&target).ok_or_else(|| unsupported("place", &target))?;
-            let number = |field: &str| match command.get(field) {
-                Some(Value::Number(value)) if value.is_finite() => Ok(*value),
-                _ => Err(needs("place", &format!("a finite `{field}` coordinate"))),
-            };
-            Ok(Command::Place(thing, CanvasPlacement { x: number("x")?, y: number("y")? }))
+            Ok(Command::Place(thing, coordinates(command, "place")?))
         }
         // duplicate, add-asset, fix, undo and redo
         other => Err(not_implemented(&format!("The command `{other}`"))),

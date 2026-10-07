@@ -1647,3 +1647,58 @@ fn selection_and_open_share_the_unchanged_document() {
     assert_eq!(editor.document().pages["home"].trees.len(), 1);
     assert_eq!(edited.document().pages["home"].trees.len(), 2);
 }
+
+#[test]
+fn positioned_add_matches_add_then_place_and_rejects_invalid_coordinates() {
+    let files = vec![
+        (
+            "package.dsn".into(),
+            Content::Text(Rc::from(
+                "desen 1\n\npackage acme/test\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: home\n",
+            )),
+        ),
+        (
+            "pages/home.dsn".into(),
+            Content::Text(Rc::from(
+                "page home\n\nthing home\n  structure.screen: true\n  geometry.size.width: 320\n  geometry.size.height: 240\n",
+            )),
+        ),
+        ("pages/work.dsn".into(), Content::Text(Rc::from("page work\n"))),
+    ];
+    let folder = crate::syntax::folder::read_folder(files, &[]);
+    let document = crate::eval::package_map::package_value(&folder);
+    let field = |value: &Value, key: &str| {
+        let Value::Record(record) = value else { panic!("a result record") };
+        record.get(key).cloned().unwrap()
+    };
+    let parse = |text: &str| crate::syntax::parse_expr(text).unwrap();
+    let positioned =
+        parse("{ op: add, placement: { at: area, target: \"pages/work.dsn\" }, x: -12.5, y: 23 }");
+    let (single, single_cost) = crate::editor::run_command(&document, &positioned, None, None).unwrap();
+    assert_eq!(field(&single, "refusal"), Value::None);
+    let plain = parse("{ op: add, placement: { at: area, target: \"pages/work.dsn\" } }");
+    let (added, add_cost) = crate::editor::run_command(&document, &plain, None, None).unwrap();
+    let Value::Text(target) = field(&added, "selection") else { panic!("the new root") };
+    let place = parse(&format!("{{ op: place, target: \"{target}\", x: -12.5, y: 23 }}"));
+    let (sequential, place_cost) =
+        crate::editor::run_command(&field(&added, "document"), &place, None, None).unwrap();
+    assert_eq!(field(&sequential, "refusal"), Value::None);
+    assert_eq!(field(&single, "document"), field(&sequential, "document"));
+    assert_eq!(field(&single, "selection"), field(&added, "selection"));
+    assert!(single_cost < add_cost + place_cost, "one edit charges one resulting document");
+    for source in [
+        "{ op: add, placement: { at: area, target: \"pages/work.dsn\" }, x: 1 }",
+        "{ op: add, placement: { at: area, target: \"pages/work.dsn\" }, y: 1 }",
+        "{ op: add, placement: { at: inside, target: \"pages/home.dsn#home\" }, x: 1, y: 2 }",
+    ] {
+        let (refused, _) = crate::editor::run_command(&document, &parse(source), None, None).unwrap();
+        assert_ne!(field(&refused, "refusal"), Value::None, "{source}");
+        assert_eq!(field(&refused, "document"), document, "refusal creates no thing");
+    }
+    let Value::Record(command) = positioned else { panic!("a command record") };
+    let mut infinite = (*command).clone();
+    infinite.insert(Rc::from("x"), Value::Number(f64::INFINITY));
+    let (refused, _) = crate::editor::run_command(&document, &Value::record(infinite), None, None).unwrap();
+    assert_ne!(field(&refused, "refusal"), Value::None);
+    assert_eq!(field(&refused, "document"), document);
+}

@@ -663,10 +663,9 @@ thing playground
         let $point = event.position(viewport),
         let $hit = find(reverse($nodes), $n -> $n.mounted and inside($point, @{$n.id}.geometry.space.bounds(viewport)) and @{$n.id}.existence.visible ?? false),
         let $inside = $hit != none and starts-with($hit.source, "{$open.file}#"),
-        let $added = run-command($document, { op: add, placement: $hit != none and $inside ? { at: inside, target: $hit.source } : { at: area, target: $open.file } }, none, $open.file),
+        let $added = run-command($document, { op: add, placement: $hit != none and $inside ? { at: inside, target: $hit.source } : { at: area, target: $open.file }, x: not $inside and $open.kind == page ? event.position(world).x : none, y: not $inside and $open.kind == page ? event.position(world).y : none }, none, $open.file),
         if $added.refusal == none then [
-          let $placed = not $inside and $open.kind == page ? run-command($added.document, { op: place, target: $added.selection, x: event.position(world).x, y: event.position(world).y }, $added.selection, $open.file) : $added,
-          set $document = $placed.document,
+          set $document = $added.document,
           set $page = $added.page,
           let $node = $firsts["{$added.selection}"],
           set $selection = match { $node != none: { id: $node, canvas: true }, $added.selection != none: { id: $added.selection, canvas: false }, _: none },

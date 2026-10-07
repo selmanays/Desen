@@ -726,8 +726,8 @@ type Command
   file: file?
   diagnostic: desen::Diagnostic?
   index: number?
-  x: number? // place only
-  y: number? // place only
+  x: number? // place, or add of an independent page root
+  y: number? // place, or add of an independent page root
 ```
 
 Örnekler: `{ op: set, target: "pages/home.dsn#home/save@label", value: "Save" }`, `{ op: add, placement: { at: inside, target: "pages/home.dsn#home/list" } }`, `{ op: open, target: "pages/chip.dsn" }`.
@@ -736,6 +736,9 @@ type Command
 2. **Biçim değişimleri.** Bir collection entry'sine tek değer yazmak onu tek değer biçimine çevirir. Bir mode değeri yazmak onu mode başına biçime çevirir; diğer mode'lar önceki tek değeri alır. Bir type'a `alias` yazmak alanlarını, bir alan yazmak `alias`'ını siler.
 3. **Salt okunur hedefler.** `version`, `engine`, `renames` ve vendor edilmiş her node'u sadece araçlar yazar ([02](02-package.md) §5.3, §5.5, §6.2). Bunlardan birini ya da var olmayan bir hedefi adlandıran bir komut hiçbir option set'inde yoktur; verilirse reddedilir ve belge değişmez.
 4. **Placement'lar.** `inside(T)`: T'nin son child'ı. `before(S)`, `after(S)`: S'nin hemen önü ya da arkası. `area(page)`: page'in üst düzey thing listesinin sonu; template çalışma alanında `area` gerçek template root'unun son child'ıdır ve yeni root yaratmaz. Page parent değildir. Page'deki üst düzey thing'ler `before` ve `after` ile birbirlerinin yanına yerleştirilebilir. Template root'u tek tanımdır; taşınmaz, yanına root eklenmez. Template içine child eklemek veya taşımak `inside` ile yapılır. Thing başka bir page’e taşınabilir; page bir scope oluşturmaz. Bağımsız bir root başka page’e taşındığında rolü, alt ağacı ve yazılmış canvas placement’ı korunur. Bir child alt ağacı başka bağımsız ağaca taşınacaksa, kaynak root’un `structure.example` değeri bu alt ağacına state veya forced override ile başvuruyorsa taşıma açıkça reddedilir; örnek kendi kapsamının dışına başvuramaz. Aynı ağaç içindeki taşımada örnek yolları yeniden yazılır. Sıralı elemanlar (type alanları, parametreler, collection entry'leri) sadece kendi container'larının içinde `before` ve `after` ile taşınır.
+
+   `add` record'unda `x` ve `y` birlikte verilebilir: yeni bağımsız page root'u bu workspace koordinatlarında oluşturulur. İkisi de sonlu sayı olmalıdır; birinin eksik olması veya eklenen Thing'in bağımsız page root'u olmaması komutu reddeder ve hiçbir Thing eklenmez. Alanlar verilmezse mevcut `add` davranışı sürer. Sonuç ayrı `add` ve `place` işlemleriyle aynıdır; tek belge düzenlemesi ve tek sonuç kontrolü yapılır. Koordinatlar geometry satırlarına yazılmaz (§8.10).
+
 5. **İskeletler.** `create` şunları yazar:
 
    | kind | Yazılan |

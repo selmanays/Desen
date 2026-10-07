@@ -243,7 +243,11 @@ impl Edit {
     pub fn run(&mut self, command: &Command) -> Result<(), Rejection> {
         match command {
             Command::Open(_) | Command::Select(_) => Ok(()),
-            Command::Add(placement) => self.add(placement),
+            Command::Add(placement) => self.add(placement).map(|_| ()),
+            Command::AddPlaced(placement, position) => {
+                let created = self.add(placement)?;
+                self.place_root(&created, *position)
+            }
             Command::Set(line, value) => self.set(line, value),
             Command::Remove(line) => self.remove(line),
             Command::Move(thing, placement) => self.move_thing(thing, placement),
@@ -343,7 +347,7 @@ impl Edit {
         Ok(())
     }
 
-    fn add(&mut self, placement: &Placement) -> Result<(), Rejection> {
+    fn add(&mut self, placement: &Placement) -> Result<ThingRef, Rejection> {
         let (page, parent, index) = self.destination(placement)?;
         let name = if let Some(parent) = &parent {
             names::thing_name(
@@ -364,8 +368,8 @@ impl Edit {
             ThingTree { root: ThingId(0), things: vec![Thing::new(&name)] },
         )?;
         self.written.push(created.identity());
-        self.created = Some(created);
-        Ok(())
+        self.created = Some(created.clone());
+        Ok(created)
     }
 
     fn thing_mut(&mut self, thing: &ThingRef) -> Result<&mut Thing, Rejection> {
