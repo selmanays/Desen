@@ -515,6 +515,23 @@ impl Runtime {
         props::leaf(&mut cx, &mut self.g, thing, leaf).unwrap_or(Value::None)
     }
 
+    /// A scene snapshot tracks mounting through its tree listing, rather
+    /// than a reactive dependency on each immutable schema value. Assigned
+    /// and bind leaves keep their normal reactive resolution.
+    pub(crate) fn scene_leaf(&mut self, host: &mut dyn Host, thing: ThingRef, leaf: Leaf) -> Value {
+        let fixed = self
+            .w
+            .thing(thing)
+            .and_then(|t| self.w.program.def(t.def))
+            .is_some_and(|def| def.leaves.slot(leaf).is_none());
+        if fixed {
+            let mut cx = Self::cx(&mut self.w, host);
+            props::leaf_info(&mut cx, leaf).default.clone()
+        } else {
+            self.leaf(host, thing, leaf)
+        }
+    }
+
     /// A leaf's effective value (schema/00 §10.2); `none` for an unmounted
     /// thing.
     pub fn effective(&mut self, host: &mut dyn Host, thing: ThingRef, leaf: Leaf) -> Value {
@@ -696,7 +713,8 @@ impl Runtime {
     pub fn read_leaves_unchanged_since(&self, thing: ThingRef, leaves: &[Leaf], mark: u64) -> bool {
         let Some(t) = self.w.thing(thing) else { return false };
         let Some(def) = self.w.program.def(t.def) else { return false };
-        if !t.leaves.presence().is_some_and(|id| self.g.unchanged_since(id, mark)) {
+        let presence = t.leaves.presence().or_else(|| self.w.copy(t.copy).map(|copy| copy.mounted));
+        if !presence.is_some_and(|id| self.g.unchanged_since(id, mark)) {
             return false;
         }
         leaves.iter().all(|&leaf| match def.leaves.slot(leaf) {

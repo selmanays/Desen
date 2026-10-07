@@ -33,6 +33,8 @@ mod run;
 mod tree;
 mod validity;
 
+use std::rc::Rc;
+
 #[cfg(test)]
 mod tests;
 
@@ -387,7 +389,7 @@ impl Rejection {
 /// The editor's state: the document, the open page and the selection.
 #[derive(Debug, Clone)]
 pub struct Editor {
-    document: Package,
+    document: Rc<Package>,
     page: Option<Page>,
     selection: Option<ThingRef>,
     /// The document's errors, for telling new ones (08 §8.4 item 4).
@@ -433,7 +435,7 @@ impl Editor {
         let document = tree::compact_package(&normalize_package(document));
         let page = initial_page(&document);
         let errors = Errors::of(&document);
-        Editor { document, page, selection: None, errors }
+        Editor { document: Rc::new(document), page, selection: None, errors }
     }
 
     pub fn document(&self) -> &Package {
@@ -495,7 +497,7 @@ impl Editor {
                 diagnostics: local,
             });
         }
-        Ok(Editor { document, page: outcome.page, selection: outcome.selection, errors })
+        Ok(Editor { document: Rc::new(document), page: outcome.page, selection: outcome.selection, errors })
     }
 
     /// The options of one question (08 §8.5), in a fixed order.
@@ -548,7 +550,7 @@ impl Editor {
             }
             return unchanged();
         };
-        if *document == self.document {
+        if document == self.document.as_ref() {
             return unchanged();
         }
         let errors = Errors::of(document);

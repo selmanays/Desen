@@ -144,3 +144,58 @@ fn unchanged_layout_inputs_are_borrowed_through_pan_zoom_and_inherited_changes()
     assert!(!cached.entry_of(3).unwrap().facts.active);
     assert_eq!(pipeline::take_read_copies(), 0);
 }
+
+#[test]
+fn hidden_ancestors_defer_text_preparation_and_reveal_current_content() {
+    let mut scenes = [Marked::new(true), Marked::new(false)];
+    let reads: Vec<_> = (0..2).map(|_| Rc::new(std::cell::Cell::new(0))).collect();
+    for (scene, reads) in scenes.iter_mut().zip(&reads) {
+        let reads = reads.clone();
+        scene.scene.0.borrow_mut().rule(
+            3,
+            "content.text.size",
+            Box::new(move |_| {
+                reads.set(reads.get() + 1);
+                n(18.0)
+            }),
+        );
+        scene.set(2, "existence.visible", Value::Boolean(false));
+    }
+    let mut cached = Pipeline::new();
+    let mut fresh = Pipeline::new();
+    let view = View { viewport: LayoutSize::new(240.0, 160.0), density: 1.0, direction: Direction::Ltr };
+    phase(&mut cached, &mut scenes[0], &view);
+    phase(&mut fresh, &mut scenes[1], &view);
+    equal(&mut cached, &mut fresh, &mut scenes, &view, 0.0);
+    assert_eq!(cached.things().collect::<Vec<_>>(), [1, 2, 3], "hidden things stay listed");
+    assert!(reads.iter().all(|n| n.get() == 0), "hidden descendants prepare no text style");
+    for scene in &mut scenes {
+        scene.set(2, "existence.visible", Value::Boolean(true));
+    }
+    phase(&mut cached, &mut scenes[0], &view);
+    phase(&mut fresh, &mut scenes[1], &view);
+    equal(&mut cached, &mut fresh, &mut scenes, &view, 1.0);
+    assert!(reads.iter().all(|n| n.get() > 0));
+    let measured = scenes[0].scene.0.borrow().readout(3, "content.text.metrics");
+    for scene in &mut scenes {
+        scene.set(2, "existence.visible", Value::Boolean(false));
+    }
+    phase(&mut cached, &mut scenes[0], &view);
+    phase(&mut fresh, &mut scenes[1], &view);
+    let before: Vec<_> = reads.iter().map(|n| n.get()).collect();
+    for scene in &mut scenes {
+        scene.set(3, "content.text.value", text("Updated while hidden"));
+    }
+    phase(&mut cached, &mut scenes[0], &view);
+    phase(&mut fresh, &mut scenes[1], &view);
+    equal(&mut cached, &mut fresh, &mut scenes, &view, 2.0);
+    assert_eq!(reads.iter().map(|n| n.get()).collect::<Vec<_>>(), before);
+    assert_eq!(scenes[0].scene.0.borrow().readout(3, "content.text.metrics"), measured);
+    for scene in &mut scenes {
+        scene.set(2, "existence.visible", Value::Boolean(true));
+    }
+    phase(&mut cached, &mut scenes[0], &view);
+    phase(&mut fresh, &mut scenes[1], &view);
+    equal(&mut cached, &mut fresh, &mut scenes, &view, 3.0);
+    assert!(cached.entry_of(3).unwrap().text.is_some(), "reveal refreshes the retained input");
+}

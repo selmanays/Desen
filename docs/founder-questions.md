@@ -4,6 +4,14 @@ Kurucunun sorgulamasıyla ortaya çıkan önemli konular. Her soru neyi açığa
 
 Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **uygulanıyor**, **kapandı**.
 
+## 2026-10-07 — İlk panel, Thing ekleme ve Rust kullanımı
+
+**İstek.** Kurucu ilk panel açılışının 47 ms ve Thing eklemenin 92 ms kalmasını sorguladı; ortak mimaride çözüm ve Rust kullanımının denetlenmesini istedi.
+
+**Karşılığı.** Seçim/açma komutları değişmeyen belgeyi paylaşır. Runtime'lar sabit şema tiplerini ve aralıklarını paylaşır. Çizim girdisi, hiçbir satırın atayamadığı ve bind olmayan bir leaf'in sabit şema değerini reaktif hücre kurmadan alır; ifade okuyucularının unmount bağımlılığı ve atanmış/bind değerlerin çözümü korunur. Görünmez parent altındaki metnin görsel stili de görünür olana kadar ertelenir; mount davranışları ve son ölçümler korunur. App tasarımı ve bütçeleri değişmez.
+
+**Durum: ortak paylaşım ve görünmez metin hazırlığı uygulandı; soğuk işlemler açık.** Tam kapı ve gerçek macOS pencere testi geçti. Dalgalı yükte temel sürümün de aşan seçim/kayıt süreleri kabul sayılmadı. Thing eklemedeki iki belge düzenlemesi sonraki ortak aşamada ele alınır. [Sonuçlar ve sınırlar](performance.md).
+
 ## 2026-10-06 — Performans iyileştirmelerinin kapsamı
 
 **İstek.** Kurucu App'in bir kanıt uygulaması olduğunu vurguladı; iyileştirmelerin genel Desen mimarisine yapılmasını ve Rust'ın gücünden yararlanılmasını istedi.

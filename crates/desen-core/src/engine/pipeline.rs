@@ -93,6 +93,7 @@ struct Read {
     /// The direction it inherited then (its own `layout.direction` may be
     /// unset).
     inherited: Direction,
+    text_deferred: bool,
     visible: bool,
     position: PositionMode,
     direction: Direction,
@@ -663,12 +664,14 @@ impl Pipeline {
                 slot.index = index;
             }
             let inherited = parent.and_then(|p| self.entries.get(p)).map_or(view.direction, |e| e.direction);
+            let parent_shown = parent.and_then(|p| self.entries.get(p)).is_none_or(|e| e.facts.shown);
             // A thing whose leaves read as before keeps its last read; the
             // focused input's text comes from the engine, not its leaves.
             let edited = editing.is_some_and(|e| e.thing == thing.id);
             let kept = if !edited {
                 self.slots.get(node as usize).and_then(|s| s.read.as_deref()).filter(|r| {
                     r.inherited == inherited
+                        && (!r.text_deferred || !parent_shown)
                         && r.mark.map_or_else(
                             || scene.unchanged(thing.id),
                             |mark| scene.unchanged_leaves_since(thing.id, &r.leaves, mark),
@@ -776,7 +779,7 @@ impl Pipeline {
             let resolved = facts::read(&mut leaves, kind, sources, style.visible);
             let mut facts = resolved.clone();
             facts.derive(parent.and_then(|p| self.entries.get(p)).map(|e| &e.facts));
-            let shown = if shows_text && style.visible {
+            let shown = if shows_text && facts.shown {
                 let text_style = text_style(&mut leaves, direction);
                 if let Some(measurer) = self.measurer.as_mut() {
                     let updated = measurer.set(node, &text, &text_style, kind);
@@ -807,6 +810,7 @@ impl Pipeline {
                         mark,
                         leaves: read_leaves,
                         inherited,
+                        text_deferred: shows_text && style.visible && !parent_shown,
                         visible: style.visible,
                         position: style.position,
                         direction,

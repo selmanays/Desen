@@ -116,3 +116,27 @@ fn stable_structure_reuses_listing_after_unrelated_writes() {
         assert_eq!(running.listing_builds, 1, "state-only writes rebuilt the mounted tree listing");
     }
 }
+
+#[test]
+fn fixed_scene_reads_keep_the_reactive_graph_unchanged() {
+    let package = crate::compile::tests::package_of(&[
+        ("package.dsn", package::MANIFEST),
+        ("screens/app.dsn", "thing app\n"),
+    ]);
+    let mut running = running::Running::new(&package).unwrap();
+    running.runtime_mut().launch(&mut NoHost, LaunchOptions::headless(7, 1.0));
+    let mut things = Vec::new();
+    list(&mut running, &mut things);
+    let pipeline = Pipeline::new();
+    let geometry = pipeline.geometry();
+    let mark = running.runtime().mark();
+    for _ in 0..4 {
+        assert_eq!(
+            running.leaf(&geometry, things[0].id, Leaf::of("existence.opacity").unwrap()),
+            Value::Number(1.0),
+        );
+        assert_eq!(running.runtime().mark(), mark, "fixed scene input allocates no reactive cell");
+        assert!(running.unchanged_leaves_since(things[0].id, &[], mark));
+    }
+    assert_eq!(running.leaf(&geometry, u64::MAX, Leaf::of("existence.opacity").unwrap()), Value::Number(1.0),);
+}

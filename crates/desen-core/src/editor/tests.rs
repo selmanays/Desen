@@ -1630,3 +1630,20 @@ fn a_missing_template_root_cannot_delete_or_rename_its_definition() {
     assert!(e.apply(&Command::Rename(Target::Thing(missing), "tile".into())).is_err());
     assert!(e.document().templates.contains_key("card"));
 }
+
+#[test]
+fn selection_and_open_share_the_unchanged_document() {
+    let editor = Editor::new(&package(&[("pages/home.dsn", "thing home\n")]));
+    let selected = editor.apply(&Command::Select(None)).unwrap();
+    let opened = selected.apply(&Command::Open(Page::new("home"))).unwrap();
+    let copied = opened.clone();
+    for next in [&selected, &opened, &copied] {
+        assert!(std::ptr::eq(editor.document(), next.document()));
+        assert_eq!(editor.canonical_bytes(), next.canonical_bytes());
+        assert_eq!(editor.errors(), next.errors());
+    }
+    let edited = opened.apply(&Command::Add(Placement::Area(Page::new("home")))).unwrap();
+    assert!(!std::ptr::eq(editor.document(), edited.document()));
+    assert_eq!(editor.document().pages["home"].trees.len(), 1);
+    assert_eq!(edited.document().pages["home"].trees.len(), 2);
+}

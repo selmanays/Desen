@@ -429,7 +429,7 @@ impl Scene for Running {
             return crate::syntax::parse_expr(default).unwrap_or(Value::None);
         };
         let mut host = Readouts { geometry, names: &self.names };
-        self.runtime.leaf(&mut host, r, leaf)
+        self.runtime.scene_leaf(&mut host, r, leaf)
     }
 
     fn set_readout(&mut self, geometry: &Geometry<'_>, thing: ThingId, path: &str, value: Value) -> bool {

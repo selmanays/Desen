@@ -8,6 +8,7 @@
 //! (07 §15). Effective leaves then inherit along the logical parents
 //! (schema/00 §10.2).
 
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use super::BindSource;
@@ -130,16 +131,29 @@ fn line(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, layer: LayerKind, index: us
     eval_at(cx, g, site, &line.value)
 }
 
-/// The leaf info of a schema leaf or mode group, parsed once.
+thread_local! {
+    static LEAF_INFO: RefCell<Vec<Option<Rc<LeafInfo>>>> =
+        RefCell::new(vec![None; schema::entries().len()]);
+}
+
+/// Fixed schema metadata, parsed once per thread and shared by runtimes.
 pub(crate) fn leaf_info(cx: &mut Cx<'_>, leaf: Leaf) -> Rc<LeafInfo> {
     if let Some(Some(info)) = cx.w.leaf_info.get(leaf.index()) {
         return info.clone();
     }
-    let entry = leaf.entry();
-    let info = Rc::new(LeafInfo {
-        default: entry.map_or(Value::None, |e| crate::syntax::parse_expr(e.default).unwrap_or(Value::None)),
-        ty: entry.and_then(|e| e.ty).and_then(|t| lower_text(t, NameContext::Schema).ok()),
-        range: entry.and_then(|e| e.range).and_then(Range::parse),
+    let info = LEAF_INFO.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        cache[leaf.index()]
+            .get_or_insert_with(|| {
+                let entry = leaf.entry();
+                Rc::new(LeafInfo {
+                    default: entry
+                        .map_or(Value::None, |e| crate::syntax::parse_expr(e.default).unwrap_or(Value::None)),
+                    ty: entry.and_then(|e| e.ty).and_then(|t| lower_text(t, NameContext::Schema).ok()),
+                    range: entry.and_then(|e| e.range).and_then(Range::parse),
+                })
+            })
+            .clone()
     });
     if let Some(slot) = cx.w.leaf_info.get_mut(leaf.index()) {
         *slot = Some(info.clone());

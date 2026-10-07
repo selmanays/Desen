@@ -262,3 +262,29 @@ fn mounted_toggles_structure_and_resets_state() {
     assert_ne!(again, panel, "a new mount is a new thing");
     assert_eq!(h.state(again, "n"), Value::Number(0.0));
 }
+
+#[test]
+fn separate_runtimes_share_fixed_schema_metadata_without_sharing_state() {
+    let document = package(
+        "app",
+        &[(
+            "screens/app.dsn",
+            "thing app\n  state.local: { $count = 0 }\n  interaction.pointer.click: increment $count\n",
+        )],
+    );
+    let mut first = Harness::launch(&document);
+    let mut second = Harness::launch(&document);
+    let a = first.find("screens/app.dsn#app");
+    let b = second.find("screens/app.dsn#app");
+    let (Value::Record(before), Value::Record(other)) =
+        (first.leaf(a, "scroll.offset"), second.leaf(b, "scroll.offset"))
+    else {
+        panic!("schema points")
+    };
+    assert!(Rc::ptr_eq(&before, &other));
+    first.click(a);
+    assert_eq!(first.state(a, "count"), Value::Number(1.0));
+    assert_eq!(second.state(b, "count"), Value::Number(0.0));
+    assert!(first.diagnostics().is_empty());
+    assert!(second.diagnostics().is_empty());
+}

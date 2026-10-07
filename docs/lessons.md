@@ -2,6 +2,10 @@
 
 Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğrusunu söyleyen kaynak. En yeni ders en üsttedir.
 
+## 2026-10-07 — İfade normal biçimi ile tip bağlamı aynı şey değildir
+
+Performans için normalleştirilmiş ifade düğümlerini doğrudan paylaşmayı denedim. Tip bilgisi düğüm adresine bağlı olduğundan farklı kaynak bağlamlarında paylaşım güvenli kabul edilemez; bu denemeyi teslimden önce çıkardım. Değişmez veri paylaşımı, bağlama bağlı checker bilgilerini birbirine taşımamalı. Belge seçimi ve sabit şema paylaşımı bu denemeden bağımsızdır.
+
 ## 2026-10-06 — Mount, kaynak seçiminin sırasını değiştirmez
 
 Layers'ı genişletirken kaynak satırında önce mount edilmiş node'u aradım; bu, aynı Thing'in sonraki örneğini seçtirebilirdi. §8.2 madde 5 ilk mevcut CanvasNode'u ister; mount yalnız çizilip çizilmediğini belirler. İlk örnekte kapalı, sonraki örnekte açık instance vakası artık test edilir.
