@@ -107,6 +107,8 @@ struct Read {
 
 #[cfg(test)]
 std::thread_local! {
+    static TOPOLOGY_MAP_WORK: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static FORCE_TOPOLOGY_REBUILD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static READ_COPIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
@@ -125,6 +127,16 @@ impl Clone for ReadCopies {
 #[cfg(test)]
 pub(super) fn take_read_copies() -> usize {
     READ_COPIES.with(|copies| copies.replace(0))
+}
+
+#[cfg(test)]
+pub(super) fn take_topology_map_work() -> usize {
+    TOPOLOGY_MAP_WORK.with(|work| work.replace(0))
+}
+
+#[cfg(test)]
+pub(super) fn force_topology_rebuild(force: bool) {
+    FORCE_TOPOLOGY_REBUILD.with(|value| value.set(force));
 }
 
 /// The layout readouts last written for a thing (07 §7.2), so only changes
@@ -165,6 +177,14 @@ fn beyond(inner: Rect, outer: Rect) -> (bool, bool) {
         inner.x < outer.x - OVERFLOW_EPSILON || inner.right() > outer.right() + OVERFLOW_EPSILON,
         inner.y < outer.y - OVERFLOW_EPSILON || inner.bottom() > outer.bottom() + OVERFLOW_EPSILON,
     )
+}
+
+/// The accepted topology of one entry in an ordered scene listing.
+#[derive(Debug, Clone, Copy)]
+struct Listed {
+    parent: Option<usize>,
+    depth: usize,
+    node: NodeId,
 }
 
 /// A layout node's slot.
@@ -346,6 +366,10 @@ pub struct Pipeline {
     free: Vec<NodeId>,
     pass: u64,
     list: Vec<SceneThing>,
+    listed: Vec<SceneThing>,
+    /// Accepted node, parent index and depth while the full listing is identical.
+    /// Invalid listings and allocation failures leave this unset.
+    listing: Option<Vec<Listed>>,
     pub(super) entries: Vec<Entry>,
     children: Vec<(usize, NodeId)>,
     /// Entry indices grouped by parent in child order, and per entry the
@@ -400,6 +424,8 @@ impl Pipeline {
             free: Vec::new(),
             pass: 0,
             list: Vec::new(),
+            listed: Vec::new(),
+            listing: None,
             entries: Vec::new(),
             children: Vec::new(),
             kids: Vec::new(),
@@ -598,6 +624,8 @@ impl Pipeline {
     }
 
     fn position_of(&self, thing: ThingId) -> Option<usize> {
+        #[cfg(test)]
+        TOPOLOGY_MAP_WORK.with(|work| work.set(work.get() + 1));
         let node = *self.nodes.get(&thing)?;
         let slot = self.slots.get(node as usize)?;
         (slot.pass == self.pass && slot.thing == Some(thing)).then_some(slot.index)
@@ -605,6 +633,8 @@ impl Pipeline {
 
     /// The node of `thing`, allocated when it has none.
     fn node_for(&mut self, thing: ThingId) -> Option<NodeId> {
+        #[cfg(test)]
+        TOPOLOGY_MAP_WORK.with(|work| work.set(work.get() + 1));
         if let Some(&node) = self.nodes.get(&thing) {
             return Some(node);
         }
@@ -631,34 +661,57 @@ impl Pipeline {
         let mut index = 0;
         let mut structure_changed = false;
         let mut changed = false;
+        let reuse = self.listing.is_some() && self.list == self.listed;
+        #[cfg(test)]
+        let reuse = reuse && !FORCE_TOPOLOGY_REBUILD.with(std::cell::Cell::get);
+        let mut listing =
+            if reuse { self.listing.take().unwrap_or_default() } else { Vec::with_capacity(self.list.len()) };
+        let mut reusable = true;
         let list = std::mem::take(&mut self.list);
         let refused_before = std::mem::take(&mut self.too_deep);
-        for thing in &list {
-            let parent = match thing.parent {
-                None => None,
-                // A thing whose parent was not listed first is not shown.
-                Some(parent) => match self.position_of(parent) {
-                    Some(index) => Some(index),
-                    None => continue,
-                },
-            };
-            if self.position_of(thing.id).is_some() {
-                continue;
-            }
-            // A thing deeper than THING_DEPTH is left out; its children then
-            // find their parent unlisted (07 §8.7).
-            let depth = parent.and_then(|p| self.entries.get(p)).map_or(0, |p| p.depth + 1);
-            if depth > THING_DEPTH {
-                if !refused_before.contains(&thing.id) {
-                    self.refused.push(thing.id);
+        for (row, thing) in list.iter().enumerate() {
+            let Listed { parent, depth, node } = if reuse {
+                listing[row]
+            } else {
+                let parent = match thing.parent {
+                    None => None,
+                    // A thing whose parent was not listed first is not shown.
+                    Some(parent) => match self.position_of(parent) {
+                        Some(index) => Some(index),
+                        None => {
+                            reusable = false;
+                            continue;
+                        }
+                    },
+                };
+                if self.position_of(thing.id).is_some() {
+                    reusable = false;
+                    continue;
                 }
-                self.too_deep.insert(thing.id);
-                continue;
-            }
-            let Some(node) = self.node_for(thing.id) else { continue };
-            if let Some(parent) = thing.parent {
-                self.parents.insert(thing.id, parent);
-            }
+                // A thing deeper than THING_DEPTH is left out; its children then
+                // find their parent unlisted (07 §8.7).
+                let depth = parent.and_then(|p| self.entries.get(p)).map_or(0, |p| p.depth + 1);
+                if depth > THING_DEPTH {
+                    reusable = false;
+                    if !refused_before.contains(&thing.id) {
+                        self.refused.push(thing.id);
+                    }
+                    self.too_deep.insert(thing.id);
+                    continue;
+                }
+                let Some(node) = self.node_for(thing.id) else {
+                    reusable = false;
+                    continue;
+                };
+                if let Some(parent) = thing.parent {
+                    #[cfg(test)]
+                    TOPOLOGY_MAP_WORK.with(|work| work.set(work.get() + 1));
+                    self.parents.insert(thing.id, parent);
+                }
+                let accepted = Listed { parent, depth, node };
+                listing.push(accepted);
+                accepted
+            };
             if let Some(slot) = self.slots.get_mut(node as usize) {
                 slot.pass = self.pass;
                 slot.index = index;
@@ -864,7 +917,8 @@ impl Pipeline {
         }
         structure_changed |= self.entries.len() != index;
         self.entries.truncate(index);
-        self.list = list;
+        self.list = std::mem::replace(&mut self.listed, list);
+        self.listing = reusable.then_some(listing);
         let removed = self.remove_stale();
         changed |= removed;
         changed |= self.apply(structure_changed || removed);

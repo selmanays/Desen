@@ -371,3 +371,193 @@ fn hidden_text_values() {
     assert!(cached.entry_of(4).unwrap().text.is_none());
     assert!(!cached.entry_of(5).unwrap().text.unwrap().placeholder);
 }
+
+// The reference keeps the same leaf retention but rebuilds topology on every
+// layout pass, including passes triggered by readout and scroll synchronization.
+fn topology_phase(
+    pipeline: &mut Pipeline,
+    scene: &mut Marked,
+    view: &View,
+    editing: Option<&crate::engine::draw::Editing>,
+    rebuild: bool,
+) {
+    pipeline::force_topology_rebuild(rebuild);
+    let report = pipeline.layout_phase(scene, view, editing, &mut |scene, pipeline| {
+        for (thing, leaf, value) in pipeline.sync_writes() {
+            scene.set(*thing, leaf.path(), value.clone());
+        }
+    });
+    pipeline::force_topology_rebuild(false);
+    assert!(!report.overflowed);
+}
+
+#[test]
+fn identical_scene_lists_keep_topology_with_current_frame_facts_and_readouts() {
+    let mut scenes = [Marked::new(true), Marked::new(true)];
+    for scene in &mut scenes {
+        scene.set(3, "input.type", sym("line"));
+        scene.set(3, "input.value", text("authored"));
+        scene.scene.0.borrow_mut().add(
+            4,
+            Some(2),
+            &[
+                ("geometry.size.width", n(50.0)),
+                ("geometry.size.height", n(20.0)),
+                ("appearance.fill.color", hex(0xF24822)),
+            ],
+        );
+    }
+    let mut cached = Pipeline::new();
+    let mut rebuilt = Pipeline::new();
+    let view = View { viewport: LayoutSize::new(240.0, 160.0), density: 2.0, direction: Direction::Ltr };
+    topology_phase(&mut cached, &mut scenes[0], &view, None, false);
+    topology_phase(&mut rebuilt, &mut scenes[1], &view, None, true);
+    equal(&mut cached, &mut rebuilt, &mut scenes, &view, 0.0);
+    for step in 1..=3 {
+        for pipeline in [&mut cached, &mut rebuilt] {
+            pipeline.scrolled(
+                Scrolled {
+                    thing: 1,
+                    offset: LayoutPoint::new(f64::from(step) * 7.25, -3.5),
+                    zoom: Some(1.0 + f64::from(step) * 0.1),
+                    offset_one_way: false,
+                },
+                1.0,
+            );
+        }
+        pipeline::take_topology_map_work();
+        topology_phase(&mut cached, &mut scenes[0], &view, None, false);
+        assert_eq!(pipeline::take_topology_map_work(), 0, "stable ordered listing rebuilt its maps");
+        topology_phase(&mut rebuilt, &mut scenes[1], &view, None, true);
+        assert!(pipeline::take_topology_map_work() > 0, "reference did not rebuild its maps");
+        equal(&mut cached, &mut rebuilt, &mut scenes, &view, f64::from(step));
+        assert_eq!(cached.hits, rebuilt.hits);
+    }
+    for (step, changed_view) in [
+        View { viewport: LayoutSize::new(300.0, 180.0), ..view },
+        View { density: 1.0, ..view },
+        View { direction: Direction::Rtl, ..view },
+    ]
+    .iter()
+    .enumerate()
+    {
+        pipeline::take_topology_map_work();
+        topology_phase(&mut cached, &mut scenes[0], changed_view, None, false);
+        assert_eq!(pipeline::take_topology_map_work(), 0, "view changes rebuilt topology");
+        topology_phase(&mut rebuilt, &mut scenes[1], changed_view, None, true);
+        equal(&mut cached, &mut rebuilt, &mut scenes, changed_view, 3.25 + step as f64 * 0.25);
+        assert_eq!(cached.hits, rebuilt.hits);
+    }
+    for scene in &mut scenes {
+        scene.set(1, "layout.direction", sym("rtl"));
+        scene.set(1, "existence.enabled", Value::Boolean(false));
+        scene.set(2, "existence.visible", Value::Boolean(false));
+        scene.set(3, "input.value", text("changed while hidden"));
+    }
+    for reveal in [false, true] {
+        if reveal {
+            for scene in &mut scenes {
+                scene.set(2, "existence.visible", Value::Boolean(true));
+            }
+        }
+        pipeline::take_topology_map_work();
+        topology_phase(&mut cached, &mut scenes[0], &view, None, false);
+        assert_eq!(pipeline::take_topology_map_work(), 0);
+        topology_phase(&mut rebuilt, &mut scenes[1], &view, None, true);
+        equal(&mut cached, &mut rebuilt, &mut scenes, &view, 4.0);
+        assert_eq!(cached.hits, rebuilt.hits);
+    }
+    let editing = crate::engine::draw::Editing {
+        thing: 3,
+        display: "edited".into(),
+        selection: (0, 3),
+        caret: 3,
+        caret_lit: true,
+        preedit: Some((3, 6)),
+        scroll: crate::paint::Point64::default(),
+    };
+    pipeline::take_topology_map_work();
+    topology_phase(&mut cached, &mut scenes[0], &view, Some(&editing), false);
+    assert_eq!(pipeline::take_topology_map_work(), 0);
+    topology_phase(&mut rebuilt, &mut scenes[1], &view, Some(&editing), true);
+    equal(&mut cached, &mut rebuilt, &mut scenes, &view, 5.0);
+    assert_eq!(
+        cached.draw(&mut scenes[0], &view, 5.0, Some(&editing)),
+        rebuilt.draw(&mut scenes[1], &view, 5.0, Some(&editing))
+    );
+    assert_eq!(cached.hits, rebuilt.hits);
+
+    let suspended: Vec<_> =
+        scenes.iter().map(|scene| std::mem::take(&mut scene.scene.0.borrow_mut().things)).collect();
+    topology_phase(&mut cached, &mut scenes[0], &view, None, false);
+    topology_phase(&mut rebuilt, &mut scenes[1], &view, None, true);
+    equal(&mut cached, &mut rebuilt, &mut scenes, &view, 5.25);
+    assert_eq!(cached.things().count(), 0);
+    assert_eq!(cached.hits, rebuilt.hits);
+    for (scene, things) in scenes.iter_mut().zip(suspended) {
+        scene.scene.0.borrow_mut().things = things;
+    }
+    topology_phase(&mut cached, &mut scenes[0], &view, None, false);
+    topology_phase(&mut rebuilt, &mut scenes[1], &view, None, true);
+    equal(&mut cached, &mut rebuilt, &mut scenes, &view, 5.5);
+    assert_eq!(cached.things().count(), 4);
+    assert_eq!(cached.hits, rebuilt.hits);
+    pipeline::take_topology_map_work();
+    topology_phase(&mut cached, &mut scenes[0], &view, None, false);
+    assert_eq!(pipeline::take_topology_map_work(), 0, "restored listing did not become reusable");
+
+    // Every field and the complete ordering of SceneThing participates in
+    // validation. A rebuilt reference retains exactly the same leaf inputs.
+    for change in 0..7 {
+        for scene in &mut scenes {
+            let mut fake = scene.scene.0.borrow_mut();
+            match change {
+                0 => fake.each(4, 7),
+                1 => fake.things.swap(2, 3),
+                2 => fake.things.iter_mut().find(|t| t.id == 4).unwrap().parent = Some(1),
+                3 => fake.remove(3),
+                4 => fake.add(30, Some(2), &[("geometry.size.width", n(75.0))]),
+                5 => fake.add(9, Some(999), &[]),
+                6 => fake.add(4, Some(1), &[]),
+                _ => unreachable!(),
+            }
+            drop(fake);
+            scene.set(4, "geometry.size.width", n(60.0 + f64::from(change)));
+        }
+        pipeline::take_topology_map_work();
+        topology_phase(&mut cached, &mut scenes[0], &view, None, false);
+        assert!(pipeline::take_topology_map_work() > 0, "changed or invalid list reused topology");
+        topology_phase(&mut rebuilt, &mut scenes[1], &view, None, true);
+        equal(&mut cached, &mut rebuilt, &mut scenes, &view, 6.0 + f64::from(change));
+        assert_eq!(cached.hits, rebuilt.hits);
+        assert_eq!(cached.parents, rebuilt.parents);
+    }
+    // Invalid listings remain uncached even when repeated.
+    pipeline::take_topology_map_work();
+    topology_phase(&mut cached, &mut scenes[0], &view, None, false);
+    assert!(pipeline::take_topology_map_work() > 0);
+    for scene in &mut scenes {
+        let mut fake = scene.scene.0.borrow_mut();
+        fake.remove(9);
+        fake.remove(4);
+        fake.add(4, Some(1), &[]);
+        for depth in 1..=crate::runtime::THING_DEPTH + 2 {
+            let id = 1000 + depth as u64;
+            let parent = if depth == 1 { 1 } else { id - 1 };
+            fake.add(id, Some(parent), &[("geometry.size.width", n(1.0)), ("geometry.size.height", n(1.0))]);
+        }
+    }
+    topology_phase(&mut cached, &mut scenes[0], &view, None, false);
+    topology_phase(&mut rebuilt, &mut scenes[1], &view, None, true);
+    equal(&mut cached, &mut rebuilt, &mut scenes, &view, 14.0);
+    assert_eq!(cached.hits, rebuilt.hits);
+    assert_eq!(cached.take_refused(), [1000 + crate::runtime::THING_DEPTH as u64 + 1]);
+    assert_eq!(rebuilt.take_refused(), [1000 + crate::runtime::THING_DEPTH as u64 + 1]);
+    pipeline::take_topology_map_work();
+    topology_phase(&mut cached, &mut scenes[0], &view, None, false);
+    assert!(pipeline::take_topology_map_work() > 0, "depth refusals must leave the plan unset");
+    topology_phase(&mut rebuilt, &mut scenes[1], &view, None, true);
+    equal(&mut cached, &mut rebuilt, &mut scenes, &view, 15.0);
+    assert!(cached.take_refused().is_empty());
+    assert!(rebuilt.take_refused().is_empty());
+}
