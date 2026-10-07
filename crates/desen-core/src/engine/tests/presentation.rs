@@ -260,3 +260,114 @@ fn hidden_ancestors_defer_text_preparation_and_reveal_current_content() {
     equal(&mut cached, &mut fresh, &mut scenes, &view, 3.0);
     assert!(cached.entry_of(3).unwrap().text.is_some(), "reveal refreshes the retained input");
 }
+
+#[test]
+fn hidden_text_values() {
+    fn same(cached: &mut Pipeline, fresh: &mut Pipeline, scenes: &mut [Marked; 2], view: &View, t: f64) {
+        let things: Vec<_> = cached.things().collect();
+        assert_eq!(things, fresh.things().collect::<Vec<_>>());
+        for thing in things {
+            let c = cached.node_of(thing).unwrap();
+            let f = fresh.node_of(thing).unwrap();
+            assert_eq!(cached.tree().style(c), fresh.tree().style(f));
+            let c = cached.layout().node(c).unwrap();
+            let f = fresh.layout().node(f).unwrap();
+            // Measurement revisions count invalidations, not settled output.
+            assert_eq!(
+                (
+                    c.seen,
+                    c.frame,
+                    c.content_box,
+                    c.transform,
+                    &c.scroll,
+                    c.culled,
+                    c.measured,
+                    c.sticky_stuck,
+                ),
+                (
+                    f.seen,
+                    f.frame,
+                    f.content_box,
+                    f.transform,
+                    &f.scroll,
+                    f.culled,
+                    f.measured,
+                    f.sticky_stuck,
+                )
+            );
+            for space in [Space::Local, Space::World, Space::Viewport] {
+                assert_eq!(cached.geometry().bounds(thing, space), fresh.geometry().bounds(thing, space));
+            }
+            assert_eq!(cached.entry_of(thing).unwrap().facts, fresh.entry_of(thing).unwrap().facts);
+        }
+        assert_eq!(cached.draw(&mut scenes[0], view, t, None), fresh.draw(&mut scenes[1], view, t, None));
+        assert_eq!(scenes[0].scene.0.borrow().readouts, scenes[1].scene.0.borrow().readouts);
+    }
+
+    let mut scenes = [Marked::new(true), Marked::new(false)];
+    let reads: Vec<_> = (0..2).map(|_| Rc::new(std::cell::Cell::new(0))).collect();
+    let values = Rc::new(RefCell::new([text(""), text(""), text("Placeholder")]));
+    for (scene, reads) in scenes.iter_mut().zip(&reads) {
+        scene.scene.0.borrow_mut().add(4, Some(2), &[]);
+        scene.scene.0.borrow_mut().add(5, Some(2), &[("input.type", sym("line"))]);
+        for (thing, path, index) in
+            [(4, "content.text.value", 0), (5, "input.value", 1), (5, "input.placeholder", 2)]
+        {
+            let reads = reads.clone();
+            let values = values.clone();
+            scene.scene.0.borrow_mut().rule(
+                thing,
+                path,
+                Box::new(move |_| {
+                    reads.set(reads.get() + 1);
+                    values.borrow()[index].clone()
+                }),
+            );
+        }
+        scene.set(2, "existence.visible", Value::Boolean(false));
+    }
+    let mut cached = Pipeline::new();
+    let mut fresh = Pipeline::new();
+    let view = View { viewport: LayoutSize::new(240.0, 160.0), density: 1.0, direction: Direction::Ltr };
+    phase(&mut cached, &mut scenes[0], &view);
+    phase(&mut fresh, &mut scenes[1], &view);
+    same(&mut cached, &mut fresh, &mut scenes, &view, 0.0);
+    assert!(reads.iter().all(|reads| reads.get() == 0), "excluded text values are not read");
+    values.borrow_mut()[0] = text("New text");
+    values.borrow_mut()[2] = text("Current placeholder");
+    for scene in &mut scenes {
+        scene.set(2, "existence.visible", Value::Boolean(true));
+    }
+    phase(&mut cached, &mut scenes[0], &view);
+    phase(&mut fresh, &mut scenes[1], &view);
+    same(&mut cached, &mut fresh, &mut scenes, &view, 1.0);
+    assert!(cached.entry_of(4).unwrap().text.is_some(), "a newly shown thing acquires its text");
+    assert!(cached.entry_of(5).unwrap().text.unwrap().placeholder);
+    assert!(reads.iter().all(|reads| reads.get() > 0));
+
+    for scene in &mut scenes {
+        scene.set(2, "existence.visible", Value::Boolean(false));
+    }
+    phase(&mut cached, &mut scenes[0], &view);
+    phase(&mut fresh, &mut scenes[1], &view);
+    same(&mut cached, &mut fresh, &mut scenes, &view, 2.0);
+    let before: Vec<_> = reads.iter().map(|reads| reads.get()).collect();
+    values.borrow_mut()[0] = text("");
+    values.borrow_mut()[1] = text("Current input");
+    for scene in &mut scenes {
+        scene.set(4, "content.text.value", text(""));
+        scene.set(5, "input.value", text("Current input"));
+    }
+    phase(&mut cached, &mut scenes[0], &view);
+    phase(&mut fresh, &mut scenes[1], &view);
+    same(&mut cached, &mut fresh, &mut scenes, &view, 3.0);
+    assert_eq!(reads.iter().map(|reads| reads.get()).collect::<Vec<_>>(), before);
+    for scene in &mut scenes {
+        scene.set(2, "existence.visible", Value::Boolean(true));
+    }
+    phase(&mut cached, &mut scenes[0], &view);
+    phase(&mut fresh, &mut scenes[1], &view);
+    same(&mut cached, &mut fresh, &mut scenes, &view, 4.0);
+    assert!(cached.entry_of(4).unwrap().text.is_none());
+    assert!(!cached.entry_of(5).unwrap().text.unwrap().placeholder);
+}

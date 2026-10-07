@@ -747,22 +747,24 @@ impl Pipeline {
                 None => (ScrollState::default(), false),
             };
             let kind = paragraph_kind(&mut leaves);
-            let (text, placeholder) = if kind.is_input() {
-                // A focused input shows its editing text: the value with any
-                // preedit (I3).
-                let value = match editing.filter(|e| e.thing == thing.id) {
-                    Some(e) => Rc::from(e.display.as_str()),
-                    None => text_of(leaves.leaf(leaf!("input.value"))),
-                };
-                if value.is_empty() {
-                    (text_of(leaves.leaf(leaf!("input.placeholder"))), true)
+            let display = parent_shown.then(|| {
+                if kind.is_input() {
+                    // A focused input shows its editing text: the value with any
+                    // preedit (I3).
+                    let value = match editing.filter(|e| e.thing == thing.id) {
+                        Some(e) => Rc::from(e.display.as_str()),
+                        None => text_of(leaves.leaf(leaf!("input.value"))),
+                    };
+                    if value.is_empty() {
+                        (text_of(leaves.leaf(leaf!("input.placeholder"))), true)
+                    } else {
+                        (value, false)
+                    }
                 } else {
-                    (value, false)
+                    (text_of(leaves.leaf(leaf!("content.text.value"))), false)
                 }
-            } else {
-                (text_of(leaves.leaf(leaf!("content.text.value"))), false)
-            };
-            let shows_text = kind.is_input() || !text.is_empty();
+            });
+            let shows_text = display.as_ref().is_some_and(|(text, _)| kind.is_input() || !text.is_empty());
             // An invisible ancestor excludes this subtree from layout (E1).
             // Keep its last visual input; a reveal always reads it afresh.
             let mut style = if parent_shown {
@@ -791,7 +793,7 @@ impl Pipeline {
             let resolved = facts::read(&mut leaves, kind, sources, style.visible);
             let mut facts = resolved.clone();
             facts.derive(parent.and_then(|p| self.entries.get(p)).map(|e| &e.facts));
-            let shown = if shows_text && facts.shown {
+            let shown = if let Some((text, placeholder)) = display.filter(|_| shows_text && facts.shown) {
                 let text_style = text_style(&mut leaves, direction);
                 if let Some(measurer) = self.measurer.as_mut() {
                     let updated = measurer.set(node, &text, &text_style, kind);

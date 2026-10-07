@@ -616,6 +616,11 @@ impl Semantics {
         // may still have changed since this walk last read it.
         let mark = self.mark;
         for entry in entries {
+            // E1 excludes the entire invisible subtree from semantics.
+            // Its old nodes leave below; a reveal prepares current leaves.
+            if !entry.facts.shown {
+                continue;
+            }
             let slot = entry.node as usize;
             if self.kept.len() <= slot {
                 self.kept.resize_with(slot + 1, || None);

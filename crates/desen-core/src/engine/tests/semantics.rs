@@ -325,6 +325,140 @@ fn removed_and_hidden_things_send_their_topmost_node() {
 }
 
 #[test]
+fn hidden_semantics() {
+    fn same(engines: &mut [Engine; 2], t: f64) -> TickOutput {
+        let outputs: Vec<_> = engines
+            .iter_mut()
+            .map(|engine| {
+                engine.send(pointer(t, t as u64, PointerPhase::Move, 399.0, 299.0));
+                tick(engine, t + 0.5)
+            })
+            .collect();
+        assert_eq!(outputs[0], outputs[1]);
+        let things: Vec<_> = engines[0].pipeline.things().collect();
+        assert_eq!(things, engines[1].pipeline.things().collect::<Vec<_>>());
+        for thing in things {
+            assert_eq!(engines[0].bounds(thing), engines[1].bounds(thing));
+            assert_eq!(
+                engines[0].pipeline.entry_of(thing).unwrap().facts,
+                engines[1].pipeline.entry_of(thing).unwrap().facts,
+            );
+        }
+        outputs[0].clone()
+    }
+
+    let scenes = [toolbar_scene(), toolbar_scene()];
+    let programs = [Named::marked(&scenes[0]), Named::new(&scenes[1])];
+    let reads: Vec<_> = (0..2).map(|_| Rc::new(std::cell::Cell::new(0))).collect();
+    let value = Rc::new(RefCell::new(text("")));
+    for (program, reads) in programs.iter().zip(&reads) {
+        program.set(7, "existence.visible", no());
+        let reads = reads.clone();
+        let value = value.clone();
+        program.scene.0.borrow_mut().rule(
+            8,
+            "content.text.value",
+            Box::new(move |_| {
+                reads.set(reads.get() + 1);
+                value.borrow().clone()
+            }),
+        );
+    }
+    let mut engines = programs.clone().map(|program| Engine::with_program(Box::new(program)));
+    for engine in &mut engines {
+        engine.send(launch(1.0, 400.0, 300.0));
+    }
+    same(&mut engines, 2.0);
+    assert_eq!(programs[0].take_roles(), [1, 2, 3, 4, 5, 6]);
+    assert!(reads.iter().all(|reads| reads.get() == 0), "invisible text has no semantic reader");
+    *value.borrow_mut() = text("Awake");
+    for program in &programs {
+        program.set(8, "content.text.value", text("Awake"));
+    }
+    assert_eq!(same(&mut engines, 3.0).semantics, None);
+    assert!(reads.iter().all(|reads| reads.get() == 0));
+    for program in &programs {
+        program.set(7, "existence.visible", yes());
+    }
+    let diff = same(&mut engines, 4.0).semantics.unwrap();
+    assert_eq!(outline(&diff.add), [("#8", None, 2, "static-text", "Awake")]);
+    assert!(reads.iter().all(|reads| reads.get() > 0));
+
+    for program in &programs {
+        program.set(7, "existence.visible", no());
+    }
+    assert_eq!(same(&mut engines, 5.0).semantics.unwrap().remove, ["#8"]);
+    let before: Vec<_> = reads.iter().map(|reads| reads.get()).collect();
+    for (program, reads) in programs.iter().zip(&reads) {
+        let mut fake = program.scene.0.borrow_mut();
+        fake.remove(8);
+        fake.add(9, Some(7), &[]);
+        let reads = reads.clone();
+        fake.rule(
+            9,
+            "content.text.value",
+            Box::new(move |_| {
+                reads.set(reads.get() + 1);
+                text("Remounted")
+            }),
+        );
+    }
+    assert_eq!(same(&mut engines, 6.0).semantics, None);
+    assert_eq!(reads.iter().map(|reads| reads.get()).collect::<Vec<_>>(), before);
+    for program in &programs {
+        program.set(7, "existence.visible", yes());
+    }
+    let diff = same(&mut engines, 7.0).semantics.unwrap();
+    assert_eq!(outline(&diff.add), [("#9", None, 2, "static-text", "Remounted")]);
+    assert_eq!(scenes[0].borrow().readouts, scenes[1].borrow().readouts);
+}
+
+#[test]
+fn hidden_watchers() {
+    let source = "page app
+
+thing app
+  geometry.size.width: self.responsive.viewport.width
+  geometry.size.height: self.responsive.viewport.height
+  state.local: { $visible: boolean = false, $source: text = \"old\", $divisor: number = 0 }
+  interaction.pointer.click: [set $source = \"{$source}!\", set $divisor = 1]
+  interaction.keyboard.key(\"v\"): set $visible = not $visible
+  interaction.focus.focusable: true
+  accessibility.label: \"Workspace\"
+  structure.screen: true
+
+  thing panel
+    existence.visible: $visible
+    state.local: { $shown: text = $source, $seen: number = 0 }
+    logic.when($source, changes): [set $shown = $source, set $seen = $seen + 1]
+
+    thing label
+      content.text.value: $shown
+
+    thing quotient
+      content.text.value: \"{1 / $divisor}\"
+";
+    // An unused hidden property is lazy (07 §5.3–§5.4), while the
+    // mounted panel's watcher keeps following its source (E1).
+    let mut engine = package::loaded(&[
+        ("package.dsn", package::MANIFEST.as_bytes()),
+        ("pages/app.dsn", source.as_bytes()),
+    ]);
+    let panel = "screens/app.dsn#app/panel";
+    click(&mut engine, 4.0, 1, 350.0, 250.0);
+    let hidden = tick(&mut engine, 4.5);
+    assert!(hidden.diagnostics.is_empty(), "{:?}", hidden.diagnostics);
+    assert_eq!(engine.state(panel, "shown"), Some(text("old!")));
+    assert_eq!(engine.state(panel, "seen"), Some(n(1.0)));
+    engine.send(key(5.0, 3, "v", false));
+    let shown = tick(&mut engine, 5.5);
+    assert!(shown.diagnostics.is_empty(), "{:?}", shown.diagnostics);
+    let added = shown.semantics.unwrap().add;
+    assert!(added.iter().any(|node| node.name == "old!"));
+    assert!(added.iter().any(|node| node.name == "1"));
+}
+
+#[test]
 fn a_node_whose_parent_goes_is_moved_before_the_removal() {
     let fake = toolbar_scene();
     let (mut engine, _, _) = start(&fake, 1.0);
