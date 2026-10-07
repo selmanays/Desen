@@ -382,13 +382,15 @@ pub(crate) fn fixed_leaf(cx: &mut Cx<'_>, thing: ThingRef, leaf: Leaf) -> Option
         return None;
     }
     let (def, template) = cx.w.thing(thing).map(|t| (t.def, t.template))?;
-    if let Some(value) = cx.w.fixed_leaves.get(&(def, leaf)) {
+    let slot = cx.w.program.def(def)?.leaves.slot(leaf);
+    if let Some(Some(value)) = slot.and_then(|slot| cx.w.fixed_leaves.get(def.0 as usize)?.get(slot)) {
         return value.clone();
     }
     let program = cx.w.program.clone();
+    let sources = &program.def(def)?.leaves;
     let info = leaf_info(cx, leaf);
     let resolved = (|| {
-        for source in sources(&program, def, leaf) {
+        for source in slot.map_or(&[][..], |slot| sources.sources(slot)) {
             let Source::Line(layer, index) = *source else { return None };
             let line = program
                 .def(if layer == LayerKind::Own { def } else { template.unwrap_or(def) })?
@@ -405,7 +407,14 @@ pub(crate) fn fixed_leaf(cx: &mut Cx<'_>, thing: ThingRef, leaf: Leaf) -> Option
         }
         Some(info.default.clone())
     })();
-    cx.w.fixed_leaves.insert((def, leaf), resolved.clone());
+    if let Some(slot) = slot
+        && let Some(leaves) = cx.w.fixed_leaves.get_mut(def.0 as usize)
+    {
+        if leaves.is_empty() {
+            leaves.resize(sources.len(), None);
+        }
+        leaves[slot] = Some(resolved.clone());
+    }
     resolved
 }
 

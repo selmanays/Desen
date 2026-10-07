@@ -231,6 +231,7 @@ impl Runtime {
         let id_index = g.derived();
         let mut nodes = world::NodeKinds::default();
         nodes.insert(id_index, world::NodeKind::IdIndex);
+        let fixed_leaves = vec![Vec::new(); program.defs.len()];
         let w = World {
             program,
             things: Vec::new(),
@@ -273,7 +274,7 @@ impl Runtime {
             reported: BTreeSet::new(),
             budgets: Vec::new(),
             leaf_info: vec![None; crate::schema::entries().len()],
-            fixed_leaves: BTreeMap::new(),
+            fixed_leaves,
             launched: false,
             environment_values: None,
             canvas: None,
@@ -722,7 +723,12 @@ impl Runtime {
         }
         leaves.iter().all(|&leaf| match def.leaves.slot(leaf) {
             Some(slot) => {
-                self.w.fixed_leaves.get(&(t.def, leaf)).is_some_and(Option::is_some)
+                self.w
+                    .fixed_leaves
+                    .get(t.def.0 as usize)
+                    .and_then(|leaves| leaves.get(slot))
+                    .and_then(Option::as_ref)
+                    .is_some_and(Option::is_some)
                     || t.leaves.get(slot).is_some_and(|id| self.g.unchanged_since(id, mark))
             }
             None => true,

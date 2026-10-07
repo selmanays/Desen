@@ -245,4 +245,72 @@ fn scene_literal_sources_share_resolution_without_reactive_nodes() {
     assert_eq!(h.rt.scene_leaf(&mut *h.host, changing, color), Value::None);
     assert_eq!(h.rt.scene_leaf(&mut *h.host, first, color), crate::syntax::parse_expr("#00FF00").unwrap());
     assert!(h.diagnostics().is_empty());
+    assert_scene_cache_keeps_dynamic_failures_and_engine_written_binds_live();
+}
+
+fn assert_scene_cache_keeps_dynamic_failures_and_engine_written_binds_live() {
+    let package = package(
+        "s",
+        &[(
+            "screens/s.dsn",
+            "thing s\n  state.local: { $width: any = \"bad\", $color = #FF0000 }\n  \
+             interaction.pointer.click: [set $width = 12, set $color = #0000FF]\n\n  \
+             thing fixed\n    structure.each: [1, 2] as $item\n    \
+             identity.metadata: { stable: [1, 2] }\n    appearance.fill.color: #00FF00\n\n  \
+             thing changing\n    geometry.size.width: $width\n    appearance.fill.color: $color\n\n  \
+             thing spread\n    structure.spread: { existence.opacity: 0.75 }\n",
+        )],
+    );
+    let mut h = Harness::launch(&package);
+    let root = h.find("screens/s.dsn#s");
+    let first = h.find("screens/s.dsn#s/fixed[1]");
+    let second = h.find("screens/s.dsn#s/fixed[2]");
+    let changing = h.find("screens/s.dsn#s/changing");
+    let spread = h.find("screens/s.dsn#s/spread");
+    // Sparse source sets, composites, all bind leaves and a spread's full
+    // coverage must use the same slot and source order as the definition.
+    for def in &h.rt.w.program.defs {
+        for leaf in Leaf::all() {
+            let expected = def.leaves.leaves().iter().position(|&assigned| assigned == leaf);
+            assert_eq!(def.leaves.slot(leaf), expected, "{}: {}", def.name, leaf.path());
+        }
+    }
+    let metadata = leaf!("identity.metadata");
+    let color = leaf!("appearance.fill.color");
+    let before = h.rt.g.len();
+    for thing in [first, second] {
+        assert_eq!(
+            h.rt.scene_leaf(&mut *h.host, thing, metadata),
+            record(&[("stable", Value::list(vec![Value::Number(1.0), Value::Number(2.0)]))]),
+        );
+        assert_eq!(
+            h.rt.scene_leaf(&mut *h.host, thing, color),
+            crate::syntax::parse_expr("#00FF00").unwrap(),
+        );
+    }
+    assert_eq!(h.rt.g.len(), before, "fixed snapshots need no reactive nodes for either copy");
+    let fixed_mark = h.rt.mark();
+    assert_eq!(h.rt.scene_leaf(&mut *h.host, changing, color), h.state(root, "color"));
+    let width = leaf!("geometry.size.width");
+    assert_eq!(h.rt.scene_leaf(&mut *h.host, changing, width), default_of(width));
+    let diagnostics = h.diagnostics();
+    assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+    assert!(diagnostics[0].starts_with("R7006 "), "{diagnostics:?}");
+    assert_eq!(h.rt.scene_leaf(&mut *h.host, spread, leaf!("existence.opacity")), Value::Number(0.75),);
+    let marked = h.rt.mark();
+    h.click(root);
+    assert!(!h.rt.read_leaves_unchanged_since(changing, &[color, width], marked));
+    assert_eq!(h.rt.scene_leaf(&mut *h.host, changing, width), Value::Number(12.0));
+    assert_eq!(h.rt.scene_leaf(&mut *h.host, changing, color), h.state(root, "color"));
+    assert!(h.rt.read_leaves_unchanged_since(first, &[metadata, color], fixed_mark));
+
+    let input = leaf!("input.value");
+    let original = h.rt.scene_leaf(&mut *h.host, first, input);
+    assert_eq!(h.rt.scene_leaf(&mut *h.host, second, input), original);
+    let bind_mark = h.rt.mark();
+    assert_eq!(h.rt.builtin_write(&mut *h.host, first, input, Value::text("typed")), Ok(true),);
+    assert!(!h.rt.read_leaves_unchanged_since(first, &[input], bind_mark));
+    assert_eq!(h.rt.scene_leaf(&mut *h.host, first, input), Value::text("typed"));
+    assert_eq!(h.rt.scene_leaf(&mut *h.host, second, input), original);
+    assert!(h.diagnostics().is_empty());
 }

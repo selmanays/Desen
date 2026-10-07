@@ -583,8 +583,9 @@ pub(crate) struct World {
     /// Parsed schema defaults, types and ranges, by `Leaf::index`, each
     /// parsed on first use.
     pub leaf_info: Vec<Option<Rc<LeafInfo>>>,
-    /// Successful literal resolution, or a dynamic source, per immutable definition.
-    pub fixed_leaves: BTreeMap<(DefId, Leaf), Option<Value>>,
+    /// Literal resolutions by definition and source slot, allocated on
+    /// first use: unresolved, or a cached fixed value or dynamic source.
+    pub fixed_leaves: Vec<Vec<Option<Option<Value>>>>,
     pub launched: bool,
     /// The environment as the shell last described it.
     pub environment_values: Option<desen_frame::message::EnvironmentValues>,
