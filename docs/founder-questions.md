@@ -6,11 +6,11 @@ Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **u
 
 ## 2026-10-07 — İlk panel, Thing ekleme ve Rust kullanımı
 
-**İstek.** Kurucu ilk panel açılışının 47 ms ve Thing eklemenin 92 ms kalmasını sorguladı; ortak mimaride çözüm ve Rust kullanımının denetlenmesini istedi.
+**İstek.** Kurucu ilk panel açılışının 47 ms ve Thing eklemenin 92 ms kalmasını sorguladı; ortak mimaride çözüm ve Rust kullanımının denetlenmesini istedi. 8 Ekim’de açık işleri yama, hile veya kısayol kullanmadan tamamlamamızı istedi.
 
 **Karşılığı.** Değişmeyen belge ve sabit şema bilgileri paylaşılır; Scene gereksiz reaktif hücre kurmaz. Görünmez ancestor altındaki görsel yerleşim/metin hazırlığı ertelenir; mount davranışları ve son ölçümler korunur. Genel `add`, mevcut `x/y` alanlarıyla bağımsız page root'unu tek belge düzenlemesinde kurar; App iki komut yerine bunu kullanır. Görünüm ve eklenen sonuç değişmez.
 
-**Durum: uygulanıyor — ortak tekrarlar giderildi; ilk kurulum ve web hareket maliyeti açık.** Son native karşılaştırmada güncel kod yaklaşık 39–40 ms ilk panel / 58 ms ekleme verdi. Seçim, kayıt ve yeniden açma kapıları geçti. Release WASM'da yoğunluk 2 ile kaydırma/zoom ortancaları 22/19 ms; web hedefi kapanmadı. Değişmez girdiler paylaşılır; gizli görüntü/semantics okumaları ertelenir, state ve watcher çalışması korunur. Son kodda tam kapı ve üç release yeniden kurma geçti; önceki aşamanın gerçek macOS pencere testi de geçti. App'e özel engine koşulu, yeni bağımlılık veya gevşetilmiş bütçe yok. İlk kurulum ve büyük ölçek kabulü hâlâ açık. [Ölçümler ve Rust denetimi](performance.md).
+**Durum: uygulanıyor — ilk kurulum ve web hareket hedefi açık.** Son iki ters sıralı native kıyasta ilk panel yaklaşık 38 ms, ekleme 56–57 ms; seçim 11,6–11,7 ms, kayıt 33,8–34,4 ms ile mevcut kapılar geçti. Gerçek WASM’da yoğunluk 2 ve seçili Thing ile kaydırma 15,2–15,4 ms’ye indi, p95 16,8–16,9 ms olduğu için web hedefi kapanmadı. Tam kapı, üç release yeniden kurma, gerçek macOS pencere testi ve güncel canlı web kontrolü geçti. App’e özel engine koşulu, yeni bağımlılık veya gevşetilmiş bütçe yok. Büyük ölçek kabulü ayrı kalır. [Ölçümler ve Rust denetimi](performance.md).
 
 ## 2026-10-06 — Performans iyileştirmelerinin kapsamı
 

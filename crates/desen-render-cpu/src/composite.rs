@@ -8,6 +8,7 @@ use desen_frame::Blend;
 #[cfg(test)]
 thread_local! {
     static BLEND_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static COVERAGE_INSPECTIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Premultiplied RGBA8 pixels covering `rect` in device space, row-major.
@@ -41,6 +42,19 @@ impl Surface<'_> {
     pub(crate) fn pixel_mut(&mut self, x: i32, y: i32) -> Option<&mut [u8]> {
         let row = self.row_mut(y, x, x + 1);
         (row.len() == 4).then_some(row)
+    }
+
+    /// Copies a fully overwritten row span without re-evaluating its coverage.
+    fn copy_row_span(&mut self, from_y: i32, to_y: i32, x0: i32, x1: i32) -> bool {
+        let length = self.row(from_y, x0, x1).len();
+        if length == 0 || self.row(to_y, x0, x1).len() != length {
+            return false;
+        }
+        let r = self.rect;
+        let offset = |y: i32| ((y - r.y0) as usize * r.width() as usize + (x0 - r.x0) as usize) * 4;
+        let from = offset(from_y);
+        self.data.copy_within(from..from + length, offset(to_y));
+        true
     }
 
     pub(crate) fn clear(&mut self, rect: PixelRect) {
@@ -135,8 +149,34 @@ pub(crate) fn fill_box(
     coverage.resize(2 * width, 0);
     // Rows the box covers from top to bottom share one coverage row.
     let (full, partial) = coverage.split_at_mut(width);
+    // Only full coverage of an opaque solid paint overwrites the old pixels.
+    let opaque_span = if matches!(shader, Shader::Solid(px) if px[3] == 255) {
+        let mut is_full = |value: &u8| {
+            #[cfg(test)]
+            COVERAGE_INSPECTIONS.with(|n| n.set(n.get() + 1));
+            *value == 255
+        };
+        full.iter().position(&mut is_full).zip(full.iter().rposition(&mut is_full))
+    } else {
+        None
+    };
+    let mut first_full_row = None;
     for y in area.y0..area.y1 {
         let oy = overlap(y, y0, y1);
+        if oy == 1.0
+            && let Some((a, last)) = opaque_span
+            && let Some(from_y) = first_full_row
+            && dst.copy_row_span(from_y, y, area.x0 + a as i32, area.x0 + last as i32 + 1)
+        {
+            let b = last + 1;
+            if a > 0 {
+                paint_row(dst, y, area.x0, area.x0 + a as i32, &full[..a], shader, colors);
+            }
+            if b < width {
+                paint_row(dst, y, area.x0 + b as i32, area.x1, &full[b..], shader, colors);
+            }
+            continue;
+        }
         let cov: &[u8] = if oy == 1.0 {
             full
         } else {
@@ -146,6 +186,9 @@ pub(crate) fn fill_box(
             partial
         };
         paint_row(dst, y, area.x0, area.x1, cov, shader, colors);
+        if oy == 1.0 {
+            first_full_row = Some(y);
+        }
     }
 }
 
@@ -202,12 +245,21 @@ fn constant_prefix(cov: &[u8], value: u8) -> usize {
     let mut at = 0;
     while let Some(bytes) = cov.get(at..at + 8) {
         let Ok(bytes) = bytes.try_into() else { break };
+        #[cfg(test)]
+        COVERAGE_INSPECTIONS.with(|n| n.set(n.get() + 8));
         if u64::from_le_bytes(bytes) != word {
             break;
         }
         at += 8;
     }
-    at + cov[at..].iter().position(|next| *next != value).unwrap_or(cov.len() - at)
+    at + cov[at..]
+        .iter()
+        .position(|next| {
+            #[cfg(test)]
+            COVERAGE_INSPECTIONS.with(|n| n.set(n.get() + 1));
+            *next != value
+        })
+        .unwrap_or(cov.len() - at)
 }
 
 /// Composites an isolated layer (`src`, covering `src_rect`) onto `dst`
@@ -301,6 +353,76 @@ mod tests {
                 assert!(calls < 8, "opaque spans blended {calls} pixels");
             }
         }
+    }
+
+    #[test]
+    fn opaque_box_rows_keep_exact_pixels_without_repeated_coverage_scans() {
+        fn oracle(data: &mut [u8], bounds: PixelRect, clip: PixelRect, r: [f64; 4], color: Px) {
+            let area = PixelRect::outer(r[0], r[1], r[2], r[3]).intersect(&clip).intersect(&bounds);
+            for y in area.y0..area.y1 {
+                let oy = (r[3].min(f64::from(y) + 1.0) - r[1].max(f64::from(y))).clamp(0.0, 1.0);
+                for x in area.x0..area.x1 {
+                    let ox = (r[2].min(f64::from(x) + 1.0) - r[0].max(f64::from(x))).clamp(0.0, 1.0);
+                    let coverage = unit_to_u8((ox * oy) as f32);
+                    let at =
+                        ((y - bounds.y0) as usize * bounds.width() as usize + (x - bounds.x0) as usize) * 4;
+                    over(&mut data[at..at + 4], color, coverage);
+                }
+            }
+        }
+        fn draw(data: &mut [u8], bounds: PixelRect, clip: PixelRect, r: [f64; 4], color: Px) {
+            fill_box(
+                &mut Surface { data, rect: bounds },
+                r,
+                clip,
+                &Shader::Solid(color),
+                &mut Vec::new(),
+                &mut Vec::new(),
+                &mut Vec::new(),
+            );
+        }
+        let bounds = PixelRect::new(-3, -2, 61, 45);
+        let before: Vec<u8> = (0..bounds.area())
+            .flat_map(|i| {
+                let a = ((i * 17) % 256) as u8;
+                [a / 2, a / 3, a / 7, a]
+            })
+            .collect();
+        for r in [
+            [1.0, 2.0, 58.0, 42.0],
+            [1.5, 2.25, 58.75, 42.375],
+            [1.000001, 2.000001, 58.99999, 42.9999],
+            [-9.75, -7.4, 69.5, 52.125],
+            [2.25, 3.5, 2.75, 4.0],
+            [2.25, 3.5, 22.75, 4.0],
+        ] {
+            for clip in [
+                bounds,
+                PixelRect::new(-1, 0, 52, 30),
+                PixelRect::new(5, 4, 6, 36),
+                PixelRect::new(5, 4, 58, 5),
+                PixelRect::new(100, 100, 105, 105),
+            ] {
+                for color in [[61, 29, 13, 255], [61, 29, 13, 128]] {
+                    let mut expected = before.clone();
+                    oracle(&mut expected, bounds, clip, r, color);
+                    let mut actual = before.clone();
+                    draw(&mut actual, bounds, clip, r, color);
+                    assert_eq!(actual, expected, "box {r:?}, damage {clip:?}, color {color:?}");
+                }
+            }
+        }
+        let bounds = PixelRect::new(0, 0, 1026, 100);
+        let r = [0.25, 0.25, 1024.75, 98.75];
+        let color = [61, 29, 13, 255];
+        let mut expected = [90, 60, 30, 120].repeat(bounds.area());
+        oracle(&mut expected, bounds, bounds, r, color);
+        let mut actual = [90, 60, 30, 120].repeat(bounds.area());
+        COVERAGE_INSPECTIONS.with(|n| n.set(0));
+        draw(&mut actual, bounds, bounds, r, color);
+        let inspected = COVERAGE_INSPECTIONS.with(std::cell::Cell::get);
+        assert_eq!(actual, expected, "large fractional box remains pixel-exact");
+        assert!(inspected < 6 * bounds.width() as usize, "inspected {inspected} coverage bytes");
     }
 
     #[test]

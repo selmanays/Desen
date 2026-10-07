@@ -86,6 +86,29 @@ Mevcut üç hız kapısı geçti. Bu native koşularındaki kaydırma/zoom karel
 
 Aynı kodun release WASM modülünde 96 karelik ölçüm, yoğunluk 2 ve seçili Thing ile kaydırma ortancasını **22,28 ms** (p95 27,44), zoom'u **18,75 ms** (p95 25,00) verdi. Bu süre engine, CPU çizim, alpha dönüşümü ve wire okumasıdır; Worker aktarımı ve tarayıcı sunumu dahil değildir. Native kapıların geçmesi web hareket hedefini kapatmaz. Web'deki piksel işi ve değişmeyen property okumalarının denetimi ayrıca profilleniyor.
 
+### 8 Ekim: değişmeyen yapı ve opak çizim
+
+- Scene'in sıralı Thing listesi bütünüyle aynıysa kabul edilmiş node, parent ve derinlik bilgisi yeniden kullanılır. Eksik parent, yinelenen kimlik, derinlik reddi veya alan ayırmanın başarısız olduğu liste bu yola girmez. Property, ortam, yerleşim ve hit sonuçları olağan biçimde güncellenir.
+- CPU çizici, opak düz bir kutunun tam kaplı iç satırlarını aynı piksellerden kopyalar. Kesirli kenarlar, yarı saydam boya ve gradient eski hesapla çizilir; görüntü değişmez.
+- Ayrılmaya başlayan Thing, `destroy` çalışmadan önce yapı bağımlılığını geçersiz kılar. Türetilmiş `@thing` okuması artık eski referansı tutmaz (05 §6.3.6, 07 §5.1/5.3).
+
+`db8d349` binary'si ve birleşik kod aynı paketle sırayla iki kez ölçüldü; ikinci koşuda sıra ters, derleme durmuştu:
+
+| Native ölçüm | Önce | Sonra |
+|---|---:|---:|
+| İlk panel | 39,17–42,31 ms | 37,91–38,04 ms |
+| Thing ekleme | 58,69–60,38 ms | 55,58–57,18 ms |
+| Seçim ortancası | 12,27–12,40 ms | 11,62–11,68 ms |
+| Kayıt ortancası | 34,27–34,29 ms | 33,77–34,44 ms |
+| Kaydırma ortancası, yoğunluk 2 | 13,09–13,17 ms | 11,80–12,10 ms |
+| Zoom ortancası, yoğunluk 2 | 13,29–13,52 ms | 11,76–11,86 ms |
+
+Mevcut üç kapı geçti. Kaydırma p95'i 12,39–13,99 ms, en pahalı karesi 20,77 ms; bütün karelerin 16 ms altında olduğu söylenemez. İlk panel ve eklemenin ilk kurulum maliyeti sürüyor. Bunlar engine/CPU çizici süreleri; Worker aktarımı ve tarayıcı sunumu dahil değil.
+
+Ayrı ölçümlerde anlamlı kazanç vermeyen adla Thing bulma önbelleği, ek çizim sınırı takibi, SIMD derleme seçeneği ve kendi `visible: false` değerine göre görsel girdileri erteleme denemesi ürüne alınmadı. Alpha dönüşümü denemesi başka piksel dağılımlarını yavaşlattığı için çıkarıldı. Bütçeler, App paketi, dil davranışları ve bağımlılıklar korunur. Üç regresyon eski kaynakta gerçek assertion hatası verir; bağımsız inceleme tamamlandı. Tam kapı (1146 core, 98 App arayüz testi, üç release yeniden kurma ve gerçek WASM piksel/çıktı eşitliği) ile gerçek macOS pencere testi geçti. Güncel web’de toolbar seçimi, Properties kaydırması, pan ve zoom diagnostic üretmedi.
+
+Aynı modüllerin gerçek release WASM kıyasında yoğunluk 2 ve seçili Thing ile kaydırma ortancası 17,61–17,76 ms’den **15,18–15,39 ms**’ye, zoom 17,07–17,35 ms’den **15,01–16,02 ms**’ye indi. Kaydırma p95’i 16,84–16,90 ms; zoom p95’i 15,96–19,04 ms ve en pahalı karesi 79,71 ms. Bu uç değer çıkarılmadı; nedeni kanıtlanmadı. Derlemeler durmuştu. Worker aktarımı ve tarayıcı sunumu bu ölçüme dahil değildir. Web hareket hedefi, ilk panel ve ekleme işi hâlâ açık; native kapıların geçmesi bunları kapatmaz.
+
 ## 6 Ekim değişmeyen ağaçların tekrar kullanımı
 
 - Ortak runtime'ın yapı kaydı aynı kaldığında engine monte Thing listesini yeniden kurmaz. Ağacı dolaşırken her parent için geçici child listesi de oluşturulmaz.

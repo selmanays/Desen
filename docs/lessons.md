@@ -2,6 +2,10 @@
 
 Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğrusunu söyleyen kaynak. En yeni ders en üsttedir.
 
+## 2026-10-08 — Karşılaştırmanın temel kaynağı sabit olmalı
+
+Alpha dönüşümü denemesinin ilk geniş kıyasında iki yol da değiştirilmiş ürün dosyasını okuyordu; bu sonuç geçersizdi. Eski kaynağın sabit kopyasıyla kıyası tekrar yaptım; başka görüntülerdeki yavaşlamayı görünce denemeyi üründen çıkardım. Temel kaynak, binary ve derleme seçeneklerini ölçümden önce doğrula; eşit piksel çıktısı tek başına hız kazancı değildir.
+
 ## 2026-10-07 — İfade normal biçimi ile tip bağlamı aynı şey değildir
 
 Performans için normalleştirilmiş ifade düğümlerini doğrudan paylaşmayı denedim. Tip bilgisi düğüm adresine bağlı olduğundan farklı kaynak bağlamlarında paylaşım güvenli kabul edilemez; bu denemeyi teslimden önce çıkardım. Değişmez veri paylaşımı, bağlama bağlı checker bilgilerini birbirine taşımamalı. Belge seçimi ve sabit şema paylaşımı bu denemeden bağımsızdır.
