@@ -732,6 +732,8 @@ pub(crate) fn unmount(cx: &mut Cx<'_>, g: &mut G, r: ThingRef) {
     if let Some(t) = cx.w.thing_mut(r) {
         t.leaving = true;
     }
+    // Lookups stop returning the departing thing before its lifecycle runs.
+    bump_structure(cx, g);
     for slot in &children {
         let copies = cx.w.slot(*slot).map(|s| s.copies.clone()).unwrap_or_default();
         for copy in copies {
