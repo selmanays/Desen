@@ -1,6 +1,6 @@
 # Performans mimarisi
 
-Son güncelleme: 2026-10-07
+Son güncelleme: 2026-10-08
 
 İlke [decisions.md](decisions.md) #18'dedir: engine sadece görüneni ve değişeni hesaplar, tasarımcı hiçbir performans ayarı yapmaz. Bu doküman ilkenin nasıl gerçekleneceğini söyler. Kabul edilmiş bir tasarımdır; spec değişiklikleri engine'le birlikte, yol haritasının adımlarında girer. O zamana kadar geçerli kurallar spec'tekilerdir.
 
@@ -35,6 +35,56 @@ Yoğun yükteki erken koşularda temel sürümün de seçim/kayıt kapıları a�
 İki koşuda mevcut kapılar geçti. Bunlar release engine/CPU çizici süreleridir; Worker aktarımı ve tarayıcı sunumu dahil değildir. Önceki 47/92 ms ile farklı koşulların sayıları doğrudan karşılaştırılmaz. İlk işlemler hâlâ pahalıdır: binlerce nesnenin başlangıç kurulumu ve değişen belgenin tam checker/normal biçim işi sürer. Büyük liste ve maddeleşme yol haritası kapanmadı; Rust kullanımı tek başına ölçek garantisi değildir.
 
 Altı regresyonun önceki davranışta başarısızlığı doğrulandı. Son kodda tam kapı (1130 core, 98 App arayüzü, üç release yeniden kurma, gerçek WASM piksel/çıktı eşitliği) ve gerçek macOS pencere testi geçti. App görünümü, kaynak sınırları, yerleşim geçiş sınırı ve hız bütçeleri korunur.
+
+### Devamı: değişmez girdiler ve görünmeyen tüketiciler
+
+Ortak çekirdekte altı tekrar daha kaldırıldı:
+
+- Değişmez literal property sonuçları tanım başına paylaşılır; dinamik, bind ve hatalı kaynaklar olağan değerlendirmede kalır. Mount bağımlılığı korunur.
+- `mounted` satırı olmayan kopya, yeniden hesaplanan düğüm yerine kendi sabit hücresini tutar. Açık ve dinamik satırlar, yaşam döngüsü ve rollback aynı kalır.
+- Görünmeyen ancestor altındaki metnin içeriği ve semantics özellikleri tüketilmez; görünür olunca güncel değer okunur. State ve watcher çalışması sürer (schema/01 E1).
+- Aynı belgenin checker önbelleği canonical metni yeniden yazmadan bulunur. İç içe record sırası da karşılaştırılır; hata konumları ve düzeltmeleri korunur.
+- Değişmez şema/tanı katalogları ve şemadaki readout başlangıç değerleri thread başına paylaşılır. Her runtime'ın hücreleri, ortamı ve state'i bağımsızdır.
+- Metin aramasında grapheme indeksinin tamamı yalnız gerektiğinde kurulur. Eşleşmelerin Unicode sınırları ileri yürüyen cursor'larla izlenir. Bu, sınır taramasını doğrusallaştırır; bütün substring aramasına yeni bir karmaşıklık garantisi vermez.
+
+`c07abde` temeli ve güncel release binary, her ölçüm için ayrı süreçte sırayla iki kez çalıştırıldı; ikinci koşuda sıra ters çevrildi. Derlemeler bu sırada duruyordu:
+
+| Ölçüm | Temel | Güncel | Sınır |
+|---|---:|---:|---:|
+| İlk panel açılışı | 44,49–45,38 ms | 40,20–40,49 ms | İlk kurulum maliyeti açık |
+| Thing ekleme | 71,06–71,99 ms | 62,96–63,05 ms | Belge ve ilk kurulum maliyeti açık |
+| Seçim ortancası | 13,30–13,40 ms | 13,31–13,59 ms | 16 ms |
+| Kayıt ortancası | 40,12–40,34 ms | 39,89–39,99 ms | 50 ms |
+| Yeniden açma | 8,24–8,48 ms | 7,43–7,49 ms | 100 ms |
+| Kaydırma p95, yoğunluk 2 | 15,22–17,05 ms | 15,25–15,27 ms | Hareket hedefi 16 ms |
+| Zoom p95, yoğunluk 2 | 16,31–17,86 ms | 15,71–15,83 ms | Hareket hedefi 16 ms |
+
+Mevcut üç kapı geçti. Zoom'un en pahalı karesi 17,78 ms; her karenin hedefi tuttuğu söylenemez. İlk panel ve ekleme hâlâ pahalıdır. Bunlar engine/CPU çizici süreleridir; Worker aktarımı ve tarayıcı sunumu dahil değildir. Değişmeyen App paketiyle normalization'ın tek çağrısı yaklaşık 1 ms çıktı; yalnız bu maliyeti azaltmak için yeni dosya/ifade paylaşımı eklenmedi.
+
+Dokuz yeni regresyon ve genişletilen checker önbellek testi önceki davranışta başarısızdır. Güncel kodda tam kapı (1139 core, 98 App arayüz testi, üç release yeniden kurma ve gerçek WASM piksel/çıktı eşitliği) ile gerçek macOS pencere testi geçti. Bağımsız ajanlar değişiklikleri ve sekiz hata türünü denetledi. App tasarımı, dil kuralları, bağımlılıklar ve bütçeler değiştirilmedi. Bu bakım, büyük liste/maddeleşme yol haritasını tamamlamaz.
+
+### 8 Ekim: indeksler ve değişmeyen belge girdileri
+
+- Canvas derleme önbelleği aynı girdiyi canonical metin/hash üretmeden bulur. İfade içindeki record sırası, dış dosyalar ve girdinin gerçek türü karşılaştırılır. Ortam ve örnek scope'u her çağrıda günceldir; 256 düzey sınırı ve derleme byte hesabı korunur.
+- Hücre sayacı eşit, paylaşılmayan Expr alt ağacını geçici field/list değerlerine dönüştürmez. Eşitlik her Expr kökünde bir kez karşılaştırılır; farklı değerlerin tam hücre hesabı ve sınırı değişmez.
+- Derleyici property kaynaklarının yerlerini bit indeksleriyle hazırlar. Runtime bu yerleri ve sabit literal sonuçları doğrudan okur; kaynak önceliği, bind ve hata yolları korunur.
+- Bilinen değişmez değer derinliği tekrar yürünmez. Derinliği bilinmeyen record için eski sınırlı yürüyüş sürer.
+
+`5f91f99` ve bu değişikliklerin release binary'leri ayrı süreçlerde sırayla iki kez ölçüldü; ikinci koşuda sıra ters çevrildi, derleme çalışmıyordu:
+
+| Ölçüm | Önce | Sonra |
+|---|---:|---:|
+| İlk panel | 40,02–41,22 ms | 39,11–40,27 ms |
+| Thing ekleme | 63,73–64,61 ms | 57,97–58,36 ms |
+| Seçim ortancası | 13,34–13,77 ms | 12,71–12,82 ms |
+| Kayıt ortancası | 39,57–39,97 ms | 34,88–34,98 ms |
+| Yeniden açma | 7,52–8,24 ms | 7,43–7,69 ms |
+| Kaydırma p95, yoğunluk 2 | 15,46–15,51 ms | 14,26–14,39 ms |
+| Zoom p95, yoğunluk 2 | 15,10–15,70 ms | 14,27–14,47 ms |
+
+Mevcut üç hız kapısı geçti. Bu native koşularındaki kaydırma/zoom karelerinin tamamı 16 ms altında; en pahalıları 15,61/14,91 ms. İlk panel ve ekleme maliyeti hâlâ açık. Beş yeni regresyon eski davranışta gerçek assertion hatası verir. Tam kapı (1144 core, 98 App arayüzü, üç release yeniden kurma, gerçek WASM piksel/çıktı eşitliği) geçti; bağımsız inceleme tamamlandı. Bu aşamanın gerçek macOS pencere kontrolü bekliyor.
+
+Aynı kodun release WASM modülünde 96 karelik ölçüm, yoğunluk 2 ve seçili Thing ile kaydırma ortancasını **22,28 ms** (p95 27,44), zoom'u **18,75 ms** (p95 25,00) verdi. Bu süre engine, CPU çizim, alpha dönüşümü ve wire okumasıdır; Worker aktarımı ve tarayıcı sunumu dahil değildir. Native kapıların geçmesi web hareket hedefini kapatmaz. Web'deki piksel işi ve değişmeyen property okumalarının denetimi ayrıca profilleniyor.
 
 ## 6 Ekim değişmeyen ağaçların tekrar kullanımı
 

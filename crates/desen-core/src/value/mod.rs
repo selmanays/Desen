@@ -362,9 +362,20 @@ impl Value {
         Value::Expr(Expr(Rc::new(Nested { value: node, depth: deepest.saturating_add(1) })))
     }
 
+    /// The nesting depth when already known, without walking the value.
+    /// Replacing a record entry clears its cached depth.
+    pub(crate) fn cached_nesting(&self) -> Option<usize> {
+        match self {
+            Value::List(list) => Some(list.0.depth),
+            Value::Record(record) => record.depth.get(),
+            Value::Expr(expr) => Some(expr.0.depth),
+            _ => Some(0),
+        }
+    }
+
     /// How deep the value nests (07 §16 VALUE_NESTING): 0 for a scalar, 1 for
-    /// a flat list, record or `expr` node. Containers know their depth, so
-    /// this does not walk the value.
+    /// a flat list, record or `expr` node. Lists and nodes keep their depth;
+    /// a record counts it once until an entry is replaced.
     pub fn nesting(&self) -> usize {
         match self {
             Value::List(list) => list.0.depth,

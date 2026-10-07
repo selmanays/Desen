@@ -10,7 +10,7 @@ Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **u
 
 **Karşılığı.** Değişmeyen belge ve sabit şema bilgileri paylaşılır; Scene gereksiz reaktif hücre kurmaz. Görünmez ancestor altındaki görsel yerleşim/metin hazırlığı ertelenir; mount davranışları ve son ölçümler korunur. Genel `add`, mevcut `x/y` alanlarıyla bağımsız page root'unu tek belge düzenlemesinde kurar; App iki komut yerine bunu kullanır. Görünüm ve eklenen sonuç değişmez.
 
-**Durum: uygulanıyor — ortak tekrarlar giderildi; ilk kurulum maliyeti açık.** Aynı koşuldaki karşılaştırmada ilk panel 50–51 → 45 ms, ekleme 95–121 → 71–77 ms. Seçim/kayıt/yeniden açma kapıları iki release koşusunda geçti. Binlerce nesnenin başlangıç kurulumu ve tam belge denetimi hâlâ maliyetlidir; büyük ölçek kabulü yapılmadı. Yeni bağımlılık, App'e özel engine koşulu veya gevşetilmiş bütçe yok. Tam kapı, üç release yeniden kurma ve gerçek macOS pencere testi geçti. [Ölçümler ve Rust denetimi](performance.md).
+**Durum: uygulanıyor — ortak tekrarlar giderildi; ilk kurulum ve web hareket maliyeti açık.** Son native karşılaştırmada güncel kod yaklaşık 39–40 ms ilk panel / 58 ms ekleme verdi. Seçim, kayıt ve yeniden açma kapıları geçti. Release WASM'da yoğunluk 2 ile kaydırma/zoom ortancaları 22/19 ms; web hedefi kapanmadı. Değişmez girdiler paylaşılır; gizli görüntü/semantics okumaları ertelenir, state ve watcher çalışması korunur. Son kodda tam kapı ve üç release yeniden kurma geçti; önceki aşamanın gerçek macOS pencere testi de geçti. App'e özel engine koşulu, yeni bağımlılık veya gevşetilmiş bütçe yok. İlk kurulum ve büyük ölçek kabulü hâlâ açık. [Ölçümler ve Rust denetimi](performance.md).
 
 ## 2026-10-06 — Performans iyileştirmelerinin kapsamı
 
