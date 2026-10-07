@@ -3,7 +3,7 @@
 //! Every child definition of a mounted thing is a slot; a slot holds one
 //! copy, or one copy per `structure.each` item. A copy exists before its
 //! thing: it owns the item and index cells, the instance's parameter nodes
-//! and the eager `existence.mounted` node, which are evaluated before the
+//! and the `existence.mounted` input, which are evaluated before the
 //! thing exists (07 §8.2). Mounting a copy creates a new thing with a new
 //! identity; unmounting drops it and its state.
 
@@ -20,6 +20,7 @@ use super::world::{
     ThingRec, Watcher, WatcherId,
 };
 use crate::compile::{DefId, HandlerKind, ParamDecl, Program};
+use crate::reactive::NodeId;
 use crate::value::{DeepMap, ThingRef, Value};
 
 /// RECURSION_DEPTH (07 §16).
@@ -198,7 +199,7 @@ fn add_copy(
     let index = if has_index { index.map(|v| g.cell(v)) } else { None };
     // The node's kind names the copy, so it is registered once the copy
     // has its id.
-    let mounted = g.derived();
+    let (mounted, dynamic_mounted) = mounted_node(g, &program, def);
     let copy = cx.w.add_copy(Copy {
         slot,
         key,
@@ -210,8 +211,10 @@ fn add_copy(
         thing: None,
         dirty: false,
     });
-    cx.w.nodes.insert(mounted, NodeKind::Mounted { copy });
-    g.set_eager(mounted, true);
+    if dynamic_mounted {
+        cx.w.nodes.insert(mounted, NodeKind::Mounted { copy });
+        g.set_eager(mounted, true);
+    }
     let is_root = cx.w.slot(slot).is_some_and(|s| s.parent.is_none());
     let declared = def.map_or(&[][..], |d| declared_params(&program, d, is_root));
     // On the canvas the root's parameters are cells its scope starts
@@ -250,6 +253,19 @@ fn add_copy(
         }
     }
     copy
+}
+
+/// Without either layer's mounted line the copy's input stays true. Its
+/// cell still goes with the copy, but needs no computation or eager check.
+fn mounted_node(g: &mut G, program: &Program, def: Option<DefId>) -> (NodeId, bool) {
+    let fixed = def.and_then(|def| program.def(def)).is_some_and(|def| {
+        def.layer.mounted.is_none()
+            && def
+                .instance_of
+                .and_then(|template| program.def(template))
+                .is_none_or(|template| template.layer.mounted.is_none())
+    });
+    if fixed { (g.cell(Value::Boolean(true)), false) } else { (g.derived(), true) }
 }
 
 /// A root parameter's value on the canvas (08 §9.1 item 1): `scope.arguments`,
@@ -827,14 +843,15 @@ fn strip_slot(cx: &mut Cx<'_>, g: &mut G, slot: &Slot) {
     }
 }
 
-/// Removes a taken copy's derived nodes: its parameters but its own `bind`
-/// cells, and its `existence.mounted`.
+/// Removes a taken copy's parameters but its own `bind` cells, and its
+/// `existence.mounted` input.
 fn strip_copy(cx: &mut Cx<'_>, g: &mut G, copy: &Copy) {
-    for node in copy.params.iter().chain([&copy.mounted]) {
+    for node in &copy.params {
         if cx.w.nodes.remove(node).is_some() {
             g.remove(*node);
         }
     }
+    cx.remove_node(g, copy.mounted);
 }
 
 /// Frees a taken and stripped thing: its cells (a screen root's own
@@ -942,8 +959,13 @@ pub(crate) fn revive_copy(cx: &mut Cx<'_>, g: &mut G, id: CopyId, mut copy: Copy
             }
         }
     }
-    copy.mounted = cx.derived(g, NodeKind::Mounted { copy: id });
-    g.set_eager(copy.mounted, true);
+    let def = cx.w.slot(copy.slot).map(|slot| slot.def);
+    let (mounted, dynamic_mounted) = mounted_node(g, &program, def);
+    copy.mounted = mounted;
+    if dynamic_mounted {
+        cx.w.nodes.insert(mounted, NodeKind::Mounted { copy: id });
+        g.set_eager(mounted, true);
+    }
     cx.w.put_copy(id, copy);
 }
 

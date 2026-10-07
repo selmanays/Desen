@@ -250,8 +250,6 @@ impl Runtime {
             id_index,
             globals: BTreeMap::new(),
             environment_reads: BTreeSet::new(),
-            schema_entries: None,
-            schema_diagnostics: None,
             package_files: world::PackageFiles::None,
             store: BTreeMap::new(),
             stored_bytes: 0,
@@ -275,6 +273,7 @@ impl Runtime {
             reported: BTreeSet::new(),
             budgets: Vec::new(),
             leaf_info: vec![None; crate::schema::entries().len()],
+            fixed_leaves: BTreeMap::new(),
             launched: false,
             environment_values: None,
             canvas: None,
@@ -516,8 +515,8 @@ impl Runtime {
     }
 
     /// A scene snapshot tracks mounting through its tree listing, rather
-    /// than a reactive dependency on each immutable schema value. Assigned
-    /// and bind leaves keep their normal reactive resolution.
+    /// than a reactive dependency on immutable defaults and literal sources.
+    /// Dynamic, failing and bind leaves keep ordinary reactive resolution.
     pub(crate) fn scene_leaf(&mut self, host: &mut dyn Host, thing: ThingRef, leaf: Leaf) -> Value {
         let fixed = self
             .w
@@ -528,7 +527,11 @@ impl Runtime {
             let mut cx = Self::cx(&mut self.w, host);
             props::leaf_info(&mut cx, leaf).default.clone()
         } else {
-            self.leaf(host, thing, leaf)
+            let mut cx = Self::cx(&mut self.w, host);
+            match props::fixed_leaf(&mut cx, thing, leaf) {
+                Some(value) => value,
+                None => props::leaf(&mut cx, &mut self.g, thing, leaf).unwrap_or(Value::None),
+            }
         }
     }
 
@@ -718,7 +721,10 @@ impl Runtime {
             return false;
         }
         leaves.iter().all(|&leaf| match def.leaves.slot(leaf) {
-            Some(slot) => t.leaves.get(slot).is_some_and(|id| self.g.unchanged_since(id, mark)),
+            Some(slot) => {
+                self.w.fixed_leaves.get(&(t.def, leaf)).is_some_and(Option::is_some)
+                    || t.leaves.get(slot).is_some_and(|id| self.g.unchanged_since(id, mark))
+            }
             None => true,
         })
     }

@@ -375,6 +375,40 @@ pub(crate) fn assigned(
     None
 }
 
+/// A successful immutable literal resolution needs no per-copy reactive node.
+/// Dynamic precedence, binds, moved edges and failing values keep ordinary reads.
+pub(crate) fn fixed_leaf(cx: &mut Cx<'_>, thing: ThingRef, leaf: Leaf) -> Option<Value> {
+    if leaf.is_bind() {
+        return None;
+    }
+    let (def, template) = cx.w.thing(thing).map(|t| (t.def, t.template))?;
+    if let Some(value) = cx.w.fixed_leaves.get(&(def, leaf)) {
+        return value.clone();
+    }
+    let program = cx.w.program.clone();
+    let info = leaf_info(cx, leaf);
+    let resolved = (|| {
+        for source in sources(&program, def, leaf) {
+            let Source::Line(layer, index) = *source else { return None };
+            let line = program
+                .def(if layer == LayerKind::Own { def } else { template.unwrap_or(def) })?
+                .layer
+                .props
+                .get(index)?;
+            if !line.value.is_plain() {
+                return None;
+            }
+            let value = extract(line, &line.value, leaf);
+            if !value.is_none() {
+                return finish(cx, thing, leaf, &info, value).ok();
+            }
+        }
+        Some(info.default.clone())
+    })();
+    cx.w.fixed_leaves.insert((def, leaf), resolved.clone());
+    resolved
+}
+
 /// Where a bind leaf's value comes from now (schema/00 §9.2).
 pub(crate) fn source_kind(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, leaf: Leaf) -> BindSource {
     match winning_line(cx, g, thing, leaf) {
@@ -931,14 +965,8 @@ fn id_index(cx: &mut Cx<'_>, g: &mut G) -> EvalResult<Value> {
 /// A global readout (schema/00 §10.9).
 pub(crate) fn global(cx: &mut Cx<'_>, g: &mut G, path: &'static str) -> EvalResult<Value> {
     match path {
-        "data.schema.entries" => {
-            let entries = cx.w.schema_entries.get_or_insert_with(super::globals::schema_entries);
-            Ok(entries.clone())
-        }
-        "data.schema.diagnostics" => {
-            let codes = cx.w.schema_diagnostics.get_or_insert_with(super::globals::schema_diagnostics);
-            Ok(codes.clone())
-        }
+        "data.schema.entries" => Ok(super::globals::schema_entries()),
+        "data.schema.diagnostics" => Ok(super::globals::schema_diagnostics()),
         "data.package.files" => Ok(super::globals::package_files(&mut cx.w.package_files)),
         _ => match cx.w.globals.get(path).copied() {
             Some(cell) => {
@@ -947,8 +975,7 @@ pub(crate) fn global(cx: &mut Cx<'_>, g: &mut G, path: &'static str) -> EvalResu
                 }
                 cx.read(g, cell)
             }
-            None => Ok(schema::readout(path)
-                .map_or(Value::None, |e| crate::syntax::parse_expr(e.default).unwrap_or(Value::None))),
+            None => Ok(super::globals::readout_default(path)),
         },
     }
 }
@@ -973,10 +1000,7 @@ pub(crate) fn readout_cell(
     // On the canvas a readout is forced or its schema default (08 §9.1
     // item 3): the canvas has no engine to maintain it.
     let forced = cx.w.canvas.as_ref().and_then(|c| c.forced(&t.identity, path));
-    let default = forced.unwrap_or_else(|| {
-        schema::readout(path)
-            .map_or(Value::None, |e| crate::syntax::parse_expr(e.default).unwrap_or(Value::None))
-    });
+    let default = forced.unwrap_or_else(|| super::globals::readout_default(path));
     let id = g.cell(default);
     cx.w.thing_mut(thing)?.readouts.insert(path, id);
     Some(id)

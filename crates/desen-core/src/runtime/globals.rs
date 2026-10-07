@@ -4,6 +4,8 @@
 //! `system.clipboard.formats` from the shell's environment values
 //! (07 §11–§12, §17).
 
+use std::cell::{OnceCell, RefCell};
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use desen_frame::message::{
@@ -93,11 +95,19 @@ pub fn schema_entry(entry: &SchemaEntry) -> Value {
 
 /// `data.schema.entries`: every entry in ontology order.
 pub fn schema_entries() -> Value {
+    SCHEMA_ENTRIES.with(|entries| entries.get_or_init(build_schema_entries).clone())
+}
+
+fn build_schema_entries() -> Value {
     Value::list(schema::entries().iter().map(schema_entry).collect())
 }
 
 /// `data.schema.diagnostics`: the diagnostic registry (10 §6).
 pub fn schema_diagnostics() -> Value {
+    SCHEMA_DIAGNOSTICS.with(|codes| codes.get_or_init(build_schema_diagnostics).clone())
+}
+
+fn build_schema_diagnostics() -> Value {
     Value::list(
         diag::registry()
             .iter()
@@ -117,6 +127,20 @@ pub fn schema_diagnostics() -> Value {
             })
             .collect(),
     )
+}
+
+thread_local! {
+    static SCHEMA_ENTRIES: OnceCell<Value> = const { OnceCell::new() };
+    static SCHEMA_DIAGNOSTICS: OnceCell<Value> = const { OnceCell::new() };
+    static READOUT_DEFAULTS: RefCell<BTreeMap<&'static str, Value>> = const { RefCell::new(BTreeMap::new()) };
+}
+
+/// Fixed engine schema values, shared without sharing their reactive cells.
+pub(crate) fn readout_default(path: &str) -> Value {
+    let Some(entry) = schema::readout(path) else { return Value::None };
+    READOUT_DEFAULTS.with(|defaults| {
+        defaults.borrow_mut().entry(entry.path).or_insert_with(|| constant(entry.default)).clone()
+    })
 }
 
 /// `data.package.files` (schema/04): the running package's archive

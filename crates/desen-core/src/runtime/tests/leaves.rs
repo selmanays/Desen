@@ -185,3 +185,64 @@ fn node_kinds_follow_the_graphs_places() {
     assert_eq!(kinds.remove(&b), Some(NodeKind::Mounted { copy }));
     assert_eq!(kinds.get(&b), None);
 }
+
+#[test]
+fn scene_literal_sources_share_resolution_without_reactive_nodes() {
+    let package = package(
+        "s",
+        &[
+            (
+                "screens/s.dsn",
+                "thing s\n  state.local: { $color = #FF0000, $shown = true }\n  \
+                 interaction.pointer.click: [set $color = #0000FF, set $shown = false]\n\n  \
+                 thing first\n    structure.instance: tile\n    appearance.fill.color: none\n\n  \
+                 thing second\n    structure.instance: tile\n\n  \
+                 thing changing\n    existence.mounted: $shown\n    appearance.fill.color: $color\n",
+            ),
+            (
+                "templates/tile.dsn",
+                "thing tile\n  structure.template: true\n  appearance.fill.color: #00FF00\n  \
+                 layout.distribution.padding: 8\n  existence.opacity: 0.5\n",
+            ),
+        ],
+    );
+    let mut h = Harness::launch(&package);
+    let root = h.find("screens/s.dsn#s");
+    let first = h.find("screens/s.dsn#s/first");
+    let second = h.find("screens/s.dsn#s/second");
+    let changing = h.find("screens/s.dsn#s/changing");
+    let before = h.rt.g.len();
+    let paths = ["appearance.fill.color", "layout.distribution.padding.start", "existence.opacity"];
+    for thing in [first, second] {
+        for path in paths {
+            let leaf = Leaf::of(path).unwrap();
+            let scene = h.rt.scene_leaf(&mut *h.host, thing, leaf);
+            assert_eq!(
+                scene,
+                match path {
+                    "appearance.fill.color" => crate::syntax::parse_expr("#00FF00").unwrap(),
+                    "existence.opacity" => Value::Number(0.5),
+                    _ => Value::Number(8.0),
+                }
+            );
+        }
+    }
+    assert_eq!(h.rt.g.len(), before, "literal snapshots add no reactive nodes");
+    let mark = h.rt.mark();
+    let leaves = paths.map(|path| Leaf::of(path).unwrap());
+    assert!(h.rt.read_leaves_unchanged_since(first, &leaves, mark));
+    for thing in [first, second] {
+        for path in paths {
+            let scene = h.rt.scene_leaf(&mut *h.host, thing, Leaf::of(path).unwrap());
+            assert_eq!(scene, h.leaf(thing, path), "ordinary expression readers agree");
+        }
+    }
+    let color = Leaf::of("appearance.fill.color").unwrap();
+    assert_eq!(h.rt.scene_leaf(&mut *h.host, changing, color), h.state(root, "color"));
+    let marked = h.rt.mark();
+    h.click(root);
+    assert!(!h.rt.read_leaves_unchanged_since(changing, &[color], marked));
+    assert_eq!(h.rt.scene_leaf(&mut *h.host, changing, color), Value::None);
+    assert_eq!(h.rt.scene_leaf(&mut *h.host, first, color), crate::syntax::parse_expr("#00FF00").unwrap());
+    assert!(h.diagnostics().is_empty());
+}

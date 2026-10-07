@@ -263,6 +263,124 @@ fn mounted_toggles_structure_and_resets_state() {
     assert_eq!(h.state(again, "n"), Value::Number(0.0));
 }
 
+/// Copies without mounted lines keep a fixed input; explicit lines in
+/// either layer keep their normal reactive input and lifecycle behavior.
+#[test]
+fn default_mounted_inputs_do_not_schedule_computations() {
+    let document = package(
+        "s",
+        &[
+            ("templates/plain.dsn", "thing plain\n  structure.template: true\n"),
+            (
+                "templates/gated.dsn",
+                "thing gated\n  existence.mounted: $show\n  structure.parameters: { $show: boolean }\n  \
+                 structure.template: true\n",
+            ),
+            (
+                "screens/s.dsn",
+                "thing s\n  interaction.pointer.double-click: set $open = not $open\n  \
+                 state.local: { $open = true, $created = 0, $mounted = 0, $destroyed = 0, $watched = 0 }\n\n  \
+                 thing panel\n    existence.mounted: $open\n\n    thing child\n      \
+                 interaction.pointer.click: increment $n\n      lifecycle.create: increment $created\n      \
+                 lifecycle.mount: increment $mounted\n      lifecycle.destroy: increment $destroyed\n      \
+                 logic.when(true): increment $watched\n      state.local: { $n = 0 }\n\n    \
+                 thing literal\n      existence.mounted: true\n\n    thing absent\n      existence.mounted: false\n\n    \
+                 thing instance\n      structure.instance: plain\n\n  thing gated\n    show: $open\n    \
+                 structure.instance: gated\n",
+            ),
+        ],
+    );
+    let mut h = Harness::launch(&document);
+    let s = h.find("screens/s.dsn#s");
+    let child = h.find("screens/s.dsn#s/panel/child");
+    let instance = h.find("screens/s.dsn#s/panel/instance");
+    let input = |h: &Harness, thing| {
+        let copy = h.rt.w.thing(thing).unwrap().copy;
+        h.rt.w.copy(copy).unwrap().mounted
+    };
+    let fixed = [input(&h, child), input(&h, instance)];
+    for node in fixed {
+        assert!(h.rt.w.nodes.get(&node).is_none(), "an absent mounted line needs no computation");
+        assert_eq!(h.rt.g.read(node, &mut NoCompute), Ok(Value::Boolean(true)));
+    }
+    for identity in ["screens/s.dsn#s/panel", "screens/s.dsn#s/panel/literal", "screens/s.dsn#s/gated"] {
+        assert!(matches!(
+            h.rt.w.nodes.get(&input(&h, h.find(identity))),
+            Some(world::NodeKind::Mounted { .. })
+        ));
+    }
+    assert!(h.rt.find("screens/s.dsn#s/panel/absent").is_none());
+    for name in ["created", "mounted", "watched"] {
+        assert_eq!(h.state(s, name), Value::Number(1.0));
+    }
+    h.click(child);
+    assert_eq!(h.state(child, "n"), Value::Number(1.0));
+    h.fire(s, "interaction.pointer.double-click", Payload::none());
+    assert!(!h.rt.is_mounted(child));
+    assert!(fixed.into_iter().all(|node| !h.rt.g.contains(node)), "removed copies drop their fixed inputs");
+    assert!(h.rt.find("screens/s.dsn#s/gated").is_none());
+    assert_eq!(h.state(s, "destroyed"), Value::Number(1.0));
+    h.fire(s, "interaction.pointer.double-click", Payload::none());
+    let again = h.find("screens/s.dsn#s/panel/child");
+    assert_ne!(again, child);
+    assert_eq!(h.state(again, "n"), Value::Number(0.0));
+    for name in ["created", "mounted", "watched"] {
+        assert_eq!(h.state(s, name), Value::Number(2.0));
+    }
+    assert!(h.rt.w.nodes.get(&input(&h, again)).is_none());
+    assert!(h.rt.find("screens/s.dsn#s/gated").is_some());
+    assert!(h.diagnostics().is_empty());
+}
+
+/// A rolled back maintenance restores the removed fixed input together
+/// with its copy, state and watcher, and still drops the old graph node.
+#[test]
+fn default_mounted_inputs_are_recreated_after_a_maintenance_rollback() {
+    let grow = vec!["set $text = \"{$text}{$text}\""; 20].join(",\n    ");
+    let many = format!("[{}]", vec!["$text"; 100].join(", "));
+    let document = package(
+        "s",
+        &[(
+            "screens/s.dsn",
+            &format!(
+                "thing s\n  interaction.pointer.click: [{grow}]\n  \
+                 interaction.pointer.double-click: set $big = true\n  \
+                 interaction.pointer.context: set $big = false\n  \
+                 state.local: {{ $big = false, $text = \"x\" }}\n\n  \
+                 thing small\n    existence.mounted: not $big\n\n    thing child\n      \
+                 interaction.pointer.click: [increment $count, stop]\n      \
+                 logic.when($count, changes): increment $seen\n      state.local: {{ $count = 0, $seen = 0 }}\n\n  \
+                 thing large\n    existence.mounted: $big\n    state.local: {{ $values: list<text> = {many} }}\n"
+            ),
+        )],
+    );
+    let mut h = Harness::launch(&document);
+    let s = h.find("screens/s.dsn#s");
+    let child = h.find("screens/s.dsn#s/small/child");
+    let copy = h.rt.w.thing(child).unwrap().copy;
+    let before = h.rt.w.copy(copy).unwrap().mounted;
+    h.click(child);
+    h.click(s);
+    assert_eq!(h.state(child, "count"), Value::Number(1.0));
+    assert_eq!(h.state(child, "seen"), Value::Number(1.0));
+    assert!(h.diagnostics().is_empty());
+    h.fire(s, "interaction.pointer.double-click", Payload::none());
+    let diagnostics = h.diagnostics();
+    assert!(diagnostics.iter().any(|d| d.starts_with("R7206")), "{diagnostics:?}");
+    assert!(h.rt.is_mounted(child));
+    let restored = h.rt.w.copy(copy).unwrap().mounted;
+    assert!(!h.rt.g.contains(before));
+    assert!(h.rt.w.nodes.get(&restored).is_none(), "the restored input is fixed too");
+    assert_eq!(h.rt.g.read(restored, &mut NoCompute), Ok(Value::Boolean(true)));
+    assert_eq!(h.state(child, "count"), Value::Number(1.0));
+    h.fire(s, "interaction.pointer.context", Payload::none());
+    assert!(h.diagnostics().is_empty());
+    h.click(child);
+    assert_eq!(h.state(child, "count"), Value::Number(2.0));
+    assert_eq!(h.state(child, "seen"), Value::Number(2.0));
+    assert!(h.diagnostics().is_empty());
+}
+
 #[test]
 fn separate_runtimes_share_fixed_schema_metadata_without_sharing_state() {
     let document = package(
@@ -285,6 +403,84 @@ fn separate_runtimes_share_fixed_schema_metadata_without_sharing_state() {
     first.click(a);
     assert_eq!(first.state(a, "count"), Value::Number(1.0));
     assert_eq!(second.state(b, "count"), Value::Number(0.0));
+    assert!(first.diagnostics().is_empty());
+    assert!(second.diagnostics().is_empty());
+}
+
+#[test]
+fn immutable_schema_catalogues_are_shared_across_runtimes() {
+    let document = package(
+        "s",
+        &[(
+            "screens/s.dsn",
+            "thing s\n  state.local: { $count = 0 }\n  interaction.pointer.click: increment $count\n  \
+             state.derived: { $entries = self.data.schema.entries, $codes = self.data.schema.diagnostics, \
+             $size = self.geometry.size.intrinsic, $width = self.responsive.viewport.width }\n",
+        )],
+    );
+    let mut first = Harness::launch(&document);
+    let mut second = Harness::launch(&document);
+    let a = first.find("screens/s.dsn#s");
+    let b = second.find("screens/s.dsn#s");
+    let (Value::List(entries), Value::List(other_entries)) =
+        (first.state(a, "entries"), second.state(b, "entries"))
+    else {
+        panic!("schema entries")
+    };
+    assert!(crate::value::List::ptr_eq(&entries, &other_entries));
+    assert_eq!(
+        Value::List(entries),
+        Value::list(crate::schema::entries().iter().map(globals::schema_entry).collect())
+    );
+    let (Value::List(codes), Value::List(other_codes)) = (first.state(a, "codes"), second.state(b, "codes"))
+    else {
+        panic!("diagnostic registry")
+    };
+    assert!(crate::value::List::ptr_eq(&codes, &other_codes));
+    let expected_codes = crate::diag::registry()
+        .iter()
+        .map(|info| {
+            record(&[
+                ("code", Value::text(info.code)),
+                (
+                    "severity",
+                    Value::symbol(match info.severity {
+                        crate::diag::Severity::Error => "error",
+                        crate::diag::Severity::Warning => "warning",
+                    }),
+                ),
+                ("message", Value::text(info.meaning)),
+                ("since", Value::text("1.0")),
+            ])
+        })
+        .collect();
+    assert_eq!(Value::List(codes), Value::list(expected_codes));
+    let (Value::Record(size), Value::Record(other_size)) = (first.state(a, "size"), second.state(b, "size"))
+    else {
+        panic!("intrinsic size")
+    };
+    assert!(Rc::ptr_eq(&size, &other_size));
+    let default_size =
+        crate::syntax::parse_expr(crate::schema::readout("geometry.size.intrinsic").unwrap().default)
+            .unwrap();
+    assert_eq!(Value::Record(size), default_size);
+
+    first.click(a);
+    assert_eq!(first.state(a, "count"), Value::Number(1.0));
+    assert_eq!(second.state(b, "count"), Value::Number(0.0));
+    let measured = record(&[("width", Value::Number(9.0)), ("height", Value::Number(7.0))]);
+    first.rt.begin_task(&mut *first.host, TaskKind::Layout, 2_000.0);
+    assert!(first.rt.set_readout(&mut *first.host, a, "geometry.size.intrinsic", measured.clone()));
+    first.rt.end_task(&mut *first.host);
+    assert_eq!(first.state(a, "size"), measured);
+    assert_eq!(second.state(b, "size"), default_size);
+    let mut environment = globals::default_environment();
+    let original_width = environment.viewport.width;
+    environment.viewport.width += 100.0;
+    let update = EnvironmentUpdate { viewport: Some(environment.viewport), ..Default::default() };
+    first.rt.environment_task(&mut *first.host, 3_000.0, &update);
+    assert_eq!(first.state(a, "width"), Value::Number(original_width + 100.0));
+    assert_eq!(second.state(b, "width"), Value::Number(original_width));
     assert!(first.diagnostics().is_empty());
     assert!(second.diagnostics().is_empty());
 }

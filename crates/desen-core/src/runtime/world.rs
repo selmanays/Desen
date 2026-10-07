@@ -548,8 +548,6 @@ pub(crate) struct World {
     /// what `expand` depends on in the engine that called it (08 §9.1
     /// item 3).
     pub environment_reads: BTreeSet<&'static str>,
-    pub schema_entries: Option<Value>,
-    pub schema_diagnostics: Option<Value>,
     /// `data.package.files`: the archive's entries until first read, then
     /// their value.
     pub package_files: PackageFiles,
@@ -585,6 +583,8 @@ pub(crate) struct World {
     /// Parsed schema defaults, types and ranges, by `Leaf::index`, each
     /// parsed on first use.
     pub leaf_info: Vec<Option<Rc<LeafInfo>>>,
+    /// Successful literal resolution, or a dynamic source, per immutable definition.
+    pub fixed_leaves: BTreeMap<(DefId, Leaf), Option<Value>>,
     pub launched: bool,
     /// The environment as the shell last described it.
     pub environment_values: Option<desen_frame::message::EnvironmentValues>,
