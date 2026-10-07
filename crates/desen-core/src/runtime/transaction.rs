@@ -255,6 +255,8 @@ const SHARED_TEXT: usize = 256;
 #[cfg(test)]
 thread_local! {
     static COUNT_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static NODE_PROJECTIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static NODE_COMPARISONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Counts cells (07 §16): a scalar is 1 cell, a text 1 plus its code
@@ -307,6 +309,8 @@ impl Counter<'_> {
             // A document node counts as its field record (08 §2.3–§2.6).
             Value::Expr(_) => {
                 if let Some(node) = value.as_node() {
+                    #[cfg(test)]
+                    NODE_PROJECTIONS.with(|n| n.set(n.get() + 1));
                     for (_, field) in crate::eval::node_map::node_fields(node).iter() {
                         cells = cells.saturating_add(self.count(field, &any));
                         if cells > LIVE_CELLS {
@@ -336,6 +340,10 @@ impl Counter<'_> {
     /// type: whole parts where they differ in kind, else a list's items by
     /// position and a record's fields by key, skipping shared parts.
     fn change(&mut self, old: &Value, new: &Value, ty: &Type) {
+        self.change_inner(old, new, ty, false);
+    }
+
+    fn change_inner(&mut self, old: &Value, new: &Value, ty: &Type, nodes_compared: bool) {
         if self.added > LIVE_CELLS {
             return;
         }
@@ -353,7 +361,7 @@ impl Counter<'_> {
                 };
                 let common = a.len().min(b.len());
                 for (item, was) in b.iter().zip(a.iter()) {
-                    self.change(was, item, element);
+                    self.change_inner(was, item, element, nodes_compared);
                 }
                 for was in &a[common..] {
                     let cells = self.count(was, element);
@@ -368,7 +376,7 @@ impl Counter<'_> {
                 for (key, field) in b.iter() {
                     let field_ty = field_type(&shape, key);
                     match a.get(key) {
-                        Some(was) => self.change(was, field, field_ty),
+                        Some(was) => self.change_inner(was, field, field_ty, nodes_compared),
                         None => {
                             let key_cells = self.key_cells(&shape, key);
                             self.added = self.added.saturating_add(key_cells);
@@ -383,13 +391,25 @@ impl Counter<'_> {
                 }
             }
             (Value::Expr(a), Value::Expr(b)) => {
+                // Equal nodes have the same cell count without shared
+                // storage. Try whole-subtree equality once so an unequal
+                // result does not repeat that search at each depth.
+                if !nodes_compared {
+                    #[cfg(test)]
+                    NODE_COMPARISONS.with(|n| n.set(n.get() + 1));
+                    if a == b {
+                        return;
+                    }
+                }
                 // Nodes count as field records (08 §2.3–§2.6). Diff their
                 // fields too, so a changed node keeps its shared subtrees.
+                #[cfg(test)]
+                NODE_PROJECTIONS.with(|n| n.set(n.get() + 2));
                 let a = crate::eval::node_map::node_fields(a);
                 let b = crate::eval::node_map::node_fields(b);
                 for (key, field) in b.iter() {
                     match a.get(key) {
-                        Some(was) => self.change(was, field, &any),
+                        Some(was) => self.change_inner(was, field, &any, true),
                         None => self.add(field, &any),
                     }
                 }
@@ -482,6 +502,121 @@ mod tests {
         let visits = COUNT_VISITS.with(Cell::get);
         assert_eq!(counted, counter.count(&new, &Type::Any));
         assert!(visits < 500, "a changed node recounted {visits} values");
+    }
+
+    #[test]
+    fn equal_unshared_nodes_keep_their_live_cell_counts_without_projection() {
+        use crate::syntax::node::{Node, expr};
+        use crate::value::Record;
+
+        fn nested(reverse: bool) -> Value {
+            let number = if reverse { Value::Length { px: 2.0, pct: 0.0 } } else { Value::Number(2.0) };
+            let mut fields = vec![
+                (Rc::from("number"), number),
+                (Rc::from("text"), Value::text("İstanbul")),
+                (Rc::from("length"), Value::length(4.0, 25.0).unwrap()),
+            ];
+            if reverse {
+                fields.reverse();
+            }
+            let record = Value::record(fields.into_iter().collect::<Record>());
+            expr(Node::Call {
+                function: Rc::from("concat"),
+                args: vec![expr(Node::List {
+                    items: vec![
+                        expr(Node::Record { entries: vec![(Rc::from("value"), record)] }),
+                        Value::None,
+                        Value::Boolean(true),
+                    ],
+                })],
+            })
+        }
+
+        let program = Program::new(&package("s", &[("screens/s.dsn", "thing s\n")])).unwrap();
+        let mut counter = Counter { types: &program.types, texts: BTreeMap::new(), added: 0, removed: 0 };
+        let equal = [
+            (expr(Node::Var { name: Rc::from("x") }), expr(Node::Var { name: Rc::from("x") })),
+            (nested(false), nested(true)),
+        ];
+        for (old, new) in &equal {
+            let (Value::Expr(a), Value::Expr(b)) = (old, new) else { panic!() };
+            assert!(!Expr::ptr_eq(a, b));
+            assert_eq!(old, new);
+            let before = counter.count(old, &Type::Any);
+            let expected = counter.count(new, &Type::Any);
+            assert_eq!(before, expected);
+            NODE_PROJECTIONS.with(|n| n.set(0));
+            NODE_COMPARISONS.with(|n| n.set(0));
+            COUNT_VISITS.with(|n| n.set(0));
+            assert_eq!(counter.recount(before, old, new, &Type::Any), expected);
+            assert_eq!(NODE_PROJECTIONS.with(Cell::get), 0, "equal nodes need no field records");
+            assert_eq!(NODE_COMPARISONS.with(Cell::get), 1);
+            assert_eq!(COUNT_VISITS.with(Cell::get), 0, "equal nodes need no cell recount");
+        }
+
+        let changed = [
+            (expr(Node::Var { name: Rc::from("x") }), expr(Node::Var { name: Rc::from("longer") })),
+            (nested(false), expr(Node::List { items: vec![Value::text("different")] })),
+            (
+                expr(Node::Record {
+                    entries: vec![(Rc::from("a"), Value::Number(1.0)), (Rc::from("b"), Value::None)],
+                }),
+                expr(Node::Record {
+                    entries: vec![(Rc::from("b"), Value::None), (Rc::from("a"), Value::Number(1.0))],
+                }),
+            ),
+        ];
+        for (old, new) in &changed {
+            assert_ne!(old, new);
+            let before = counter.count(old, &Type::Any);
+            let expected = counter.count(new, &Type::Any);
+            assert_eq!(counter.recount(before, old, new, &Type::Any), expected);
+        }
+
+        // The structural comparison of an unequal node must not repeat
+        // through the lists and records between its descendant nodes.
+        let chain = |text: &str| {
+            (0..24).fold(Value::text(text), |child, _| {
+                expr(Node::Record { entries: vec![(Rc::from("child"), Value::list(vec![child]))] })
+            })
+        };
+        let old = chain("before");
+        let new = chain("after");
+        let before = counter.count(&old, &Type::Any);
+        let expected = counter.count(&new, &Type::Any);
+        NODE_COMPARISONS.with(|n| n.set(0));
+        assert_eq!(counter.recount(before, &old, &new, &Type::Any), expected);
+        assert_eq!(NODE_COMPARISONS.with(Cell::get), 1, "an unequal subtree is compared once");
+
+        // Independent nodes within an ordinary container each get their
+        // own comparison, rather than inheriting another node's result.
+        let old = Value::list(equal.iter().map(|(old, _)| old.clone()).collect::<Vec<_>>());
+        let new = Value::list(equal.iter().map(|(_, new)| new.clone()).collect::<Vec<_>>());
+        let before = counter.count(&old, &Type::Any);
+        let expected = counter.count(&new, &Type::Any);
+        NODE_COMPARISONS.with(|n| n.set(0));
+        NODE_PROJECTIONS.with(|n| n.set(0));
+        assert_eq!(counter.recount(before, &old, &new, &Type::Any), expected);
+        assert_eq!(NODE_COMPARISONS.with(Cell::get), equal.len());
+        assert_eq!(NODE_PROJECTIONS.with(Cell::get), 0);
+
+        // Shared text keeps the boundary fixture small. Its count still
+        // includes every occurrence, and one additional scalar exceeds it.
+        let text = Value::text(&"x".repeat(1 << 20));
+        let text_cells = counter.count(&text, &Type::Any);
+        let mut items = vec![text; (LIVE_CELLS / text_cells) as usize];
+        let base = expr(Node::List { items: items.clone() });
+        let remaining = LIVE_CELLS - counter.count(&base, &Type::Any);
+        items.push(Value::text(&"x".repeat((remaining - 1) as usize)));
+        let old = expr(Node::List { items: items.clone() });
+        let equal = expr(Node::List { items: items.clone() });
+        assert_eq!(counter.count(&old, &Type::Any), LIVE_CELLS);
+        assert_eq!(counter.recount(LIVE_CELLS, &old, &equal, &Type::Any), LIVE_CELLS);
+        items.push(Value::Boolean(false));
+        let over = expr(Node::List { items });
+        let expected = counter.count(&over, &Type::Any);
+        assert_eq!(expected, LIVE_CELLS + 1);
+        assert_eq!(counter.recount(LIVE_CELLS, &equal, &over, &Type::Any), expected);
     }
 
     /// The tally holds exactly the state cells of the mounted things, each
