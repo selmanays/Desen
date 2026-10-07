@@ -8,9 +8,9 @@ Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **u
 
 **İstek.** Kurucu ilk panel açılışının 47 ms ve Thing eklemenin 92 ms kalmasını sorguladı; ortak mimaride çözüm ve Rust kullanımının denetlenmesini istedi.
 
-**Karşılığı.** Seçim/açma komutları değişmeyen belgeyi paylaşır. Runtime'lar sabit şema tiplerini ve aralıklarını paylaşır. Çizim girdisi, hiçbir satırın atayamadığı ve bind olmayan bir leaf'in sabit şema değerini reaktif hücre kurmadan alır; ifade okuyucularının unmount bağımlılığı ve atanmış/bind değerlerin çözümü korunur. Görünmez parent altındaki metnin görsel stili de görünür olana kadar ertelenir; mount davranışları ve son ölçümler korunur. App tasarımı ve bütçeleri değişmez.
+**Karşılığı.** Değişmeyen belge ve sabit şema bilgileri paylaşılır; Scene gereksiz reaktif hücre kurmaz. Görünmez ancestor altındaki görsel yerleşim/metin hazırlığı ertelenir; mount davranışları ve son ölçümler korunur. Genel `add`, mevcut `x/y` alanlarıyla bağımsız page root'unu tek belge düzenlemesinde kurar; App iki komut yerine bunu kullanır. Görünüm ve eklenen sonuç değişmez.
 
-**Durum: ortak paylaşım ve görünmez metin hazırlığı uygulandı; soğuk işlemler açık.** Tam kapı ve gerçek macOS pencere testi geçti. Dalgalı yükte temel sürümün de aşan seçim/kayıt süreleri kabul sayılmadı. Thing eklemedeki iki belge düzenlemesi sonraki ortak aşamada ele alınır. [Sonuçlar ve sınırlar](performance.md).
+**Durum: uygulanıyor — ortak tekrarlar giderildi; ilk kurulum maliyeti açık.** Aynı koşuldaki karşılaştırmada ilk panel 50–51 → 45 ms, ekleme 95–121 → 71–77 ms. Seçim/kayıt/yeniden açma kapıları iki release koşusunda geçti. Binlerce nesnenin başlangıç kurulumu ve tam belge denetimi hâlâ maliyetlidir; büyük ölçek kabulü yapılmadı. Yeni bağımlılık, App'e özel engine koşulu veya gevşetilmiş bütçe yok. Tam kapı, üç release yeniden kurma ve gerçek macOS pencere testi geçti. [Ölçümler ve Rust denetimi](performance.md).
 
 ## 2026-10-06 — Performans iyileştirmelerinin kapsamı
 

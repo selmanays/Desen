@@ -93,7 +93,7 @@ struct Read {
     /// The direction it inherited then (its own `layout.direction` may be
     /// unset).
     inherited: Direction,
-    text_deferred: bool,
+    visual_deferred: bool,
     visible: bool,
     position: PositionMode,
     direction: Direction,
@@ -671,7 +671,7 @@ impl Pipeline {
             let kept = if !edited {
                 self.slots.get(node as usize).and_then(|s| s.read.as_deref()).filter(|r| {
                     r.inherited == inherited
-                        && (!r.text_deferred || !parent_shown)
+                        && (!r.visual_deferred || !parent_shown)
                         && r.mark.map_or_else(
                             || scene.unchanged(thing.id),
                             |mark| scene.unchanged_leaves_since(thing.id, &r.leaves, mark),
@@ -763,7 +763,19 @@ impl Pipeline {
                 (text_of(leaves.leaf(leaf!("content.text.value"))), false)
             };
             let shows_text = kind.is_input() || !text.is_empty();
-            let mut style = layout_style(&mut leaves, scroll_state, shows_text);
+            // An invisible ancestor excludes this subtree from layout (E1).
+            // Keep its last visual input; a reveal always reads it afresh.
+            let mut style = if parent_shown {
+                layout_style(&mut leaves, scroll_state, shows_text)
+            } else {
+                let mut style = self
+                    .slots
+                    .get(node as usize)
+                    .and_then(|s| s.read.as_deref())
+                    .map_or_else(Style::default, |r| r.style.clone());
+                style.visible = !matches!(leaves.leaf(leaf!("existence.visible")), Value::Boolean(false));
+                style
+            };
             style.each_group = thing.each;
             if let Some(scroll) = style.scroll.as_mut()
                 && let Some(hold) = self.scroll.get_mut(&thing.id)
@@ -810,7 +822,7 @@ impl Pipeline {
                         mark,
                         leaves: read_leaves,
                         inherited,
-                        text_deferred: shows_text && style.visible && !parent_shown,
+                        visual_deferred: !parent_shown,
                         visible: style.visible,
                         position: style.position,
                         direction,

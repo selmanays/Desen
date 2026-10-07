@@ -10,22 +10,31 @@ Son güncelleme: 2026-10-07
 
 ## 7 Ekim ilk işlemlerde ortak paylaşım
 
-İlk Properties açılışı ve Thing ekleme ayrı profillendi. İlki yeni nesnelerin kurulumu ve ilk yerleşim/çizimle; ikincisi ayrıca belge komutu, checker ve Canvas genişletmesiyle zaman harcıyor. İlk profil koşusunda panel yaklaşık 22 ms task, 27 ms kare işi yaptı. Profiler altındaki süre kabul ölçümü değildir.
+İlk Properties açılışı ve Thing ekleme ayrı profillendi. İlk panelde yeni nesnelerin kurulumu ve yerleşim/çizim; eklemede ayrıca belge komutu, checker ve yeni çizimin genişletilmesi maliyetliydi. Profiler altındaki süreler kabul ölçümü değildir.
 
-Dört ortak tekrar kaldırıldı:
+Beş ortak tekrar giderildi:
 
 - Seçim ve sayfa açma komutları değişmeyen `Package`'ı `Rc` ile paylaşır; gerçek değişiklik ayrı belge üretir.
 - Sabit şema tipi, aralık ve mevcut şema değeri thread başına bir kez hazırlanır. Runtime state'leri paylaşılmaz; ek bir varsayılan yazılmaz.
-- Scene, tanımın atayamadığı ve bind olmayan leaf'in değişmez şema değerini reaktif okumaya çevirmeden alır. İfade okuyucuları presence bağımlılığını korur; Scene önbelleği gerçek mount kaydını ve okuduğu atanmış leaf'leri izler.
-- Görünmez parent altındaki metnin görsel stili hazırlanmaz (schema/01 E1). Metin gerçekten görünür olduğunda ertelenmiş hazırlık yapılır. Hazırlanmış metin, gizlenme/açılma sırasında girdileri değişmediyse korunur. State, timer, trigger ve son yerleşim okumaları sürer.
+- Scene, tanımın atayamadığı ve bind olmayan leaf'in değişmez şema değerini reaktif okumaya çevirmeden alır. İfade okuyucuları presence bağımlılığını, Scene önbelleği gerçek mount kaydını ve okuduğu atanmış leaf'leri izler.
+- Görünmez ancestor altındaki yerleşim girdisi ve metnin görsel stili hazırlanmaz (schema/01 E1). Son ölçüm korunur; görünür olunca güncel kurallar okunur. Nesneler monte kalır; state, timer ve trigger çalışması sürer. Dahili yerleşim kaydı bir tasarım değeri üretmez.
+- Genel `add` komutu mevcut `x/y` alanlarıyla bağımsız page root'unu tek düzenlemede konumlandırır; normal biçim ve checker bir kez çalışır. App'in ekleme eylemi iki komut yerine bunu kullanır. Kabul edilen sonuç `add` ardından `place` ile aynıdır; eksik/geçersiz koordinat veya child hedefi hiçbir şey eklemeden reddedilir. Eski iki komut korunur; [08 §8.3](language/08-document-editor.md) güncellendi.
 
-Rust denetimi: web ve native ürünler zaten `opt-level=3`, LTO ve tek codegen birimiyle derlenir. Değerler `Rc`, reaktif düğümler kuşaklı arena kullanır. Sorun debug derleme değil, aynı veriye yapılan gereksiz kopya ve okumalardır. İfade düğümlerini bağlamdan bağımsız normal biçim önbelleğiyle paylaşma denemesi çıkarıldı; checker'ın adresle tuttuğu tip bilgisi aynı güvenceye sahip değildir. Belge düzenlemesinin tam checker/normal biçim işi ve çok sayıda nesnenin ilk kurulumu hâlâ ölçülmesi gereken maliyetlerdir; Rust kullanımı tek başına ölçek garantisi değildir.
+**Rust denetimi.** Web ve native ürünler zaten `opt-level=3`, LTO ve tek codegen birimiyle derlenir. Değerler `Rc`, reaktif düğümler kuşaklı arena kullanır. Bu yolların kaybı debug derleme değil, gereksiz kopya ve tekrar hesaptı. Yeni bağımlılık veya `unsafe` eklenmedi. İfade normal biçimlerini bağlamdan bağımsız paylaşma denemesi checker'ın adresle tuttuğu tip bilgisi nedeniyle çıkarıldı. Parametre dönüşümü önbelleği de App ölçümünde belirgin kazanç vermediği için çıkarıldı.
 
-Dört regresyonun önceki davranışta başarısızlığı doğrulandı. Son kodda tam kapı (1128 core, 98 App arayüzü, üç release yeniden kurma ve gerçek WASM çıktı/piksel eşitliği) ve gerçek macOS pencere testi geçti. Önceki native koşunun menü aktivasyonu hatası tekrar koşuda görülmedi; son kodun native koşusu doğrudan geçti.
+Yoğun yükteki erken koşularda temel sürümün de seçim/kayıt kapıları aşıldı; bunlar kabul sayılmadı. Derlemeler durduktan ve yük azaldıktan sonra `24e485a` temeli ve son kod kendi App paketleriyle sırayla iki kez ölçüldü (ikinci koşuda sıra ters):
 
-İki karşılaştırmada son kodun ilk paneli 55,75–58,08 ms, eklemesi 103,27–107,96 ms; aynı koşudaki temel 58,55–68,10 ms ve 117,05–125,99 ms oldu. Seçim/kayıt bütçeleri hem temelde hem güncel kodda aşıldı; önceki 47/92 ms koşusuyla doğrudan karşılaştırılamaz. Bu süreler kabul sonucu değildir. Soğuk işlemler kapanmadı. Eklemede App'in `add` ve `place` çağrıları iki tam belge düzenlemesi yapar; sonraki ortak aşama aynı işlemi tek düzenlemede kuracaktır.
+| Ölçüm | Temel | Güncel | Sınır |
+|---|---:|---:|---:|
+| İlk panel açılışı | 50,45–51,37 ms | 45,41–45,56 ms | İlk kurulum maliyeti açık |
+| Thing ekleme | 95,23–120,53 ms | 71,00–77,07 ms | İlk kurulum ve belge maliyeti açık |
+| Seçim ortancası | 13,54–14,00 ms | 13,67–13,78 ms | 16 ms |
+| Kayıt ortancası | 41,05–42,34 ms | 40,56–40,59 ms | 50 ms |
+| Yeniden açma | 8,36–9,14 ms | 8,11–8,35 ms | 100 ms |
 
-Bu aşamada App tasarımı, kaynak sınırları, yerleşim geçiş sınırı ve hız bütçeleri değişmedi.
+İki koşuda mevcut kapılar geçti. Bunlar release engine/CPU çizici süreleridir; Worker aktarımı ve tarayıcı sunumu dahil değildir. Önceki 47/92 ms ile farklı koşulların sayıları doğrudan karşılaştırılmaz. İlk işlemler hâlâ pahalıdır: binlerce nesnenin başlangıç kurulumu ve değişen belgenin tam checker/normal biçim işi sürer. Büyük liste ve maddeleşme yol haritası kapanmadı; Rust kullanımı tek başına ölçek garantisi değildir.
+
+Altı regresyonun önceki davranışta başarısızlığı doğrulandı. Son kodda tam kapı (1130 core, 98 App arayüzü, üç release yeniden kurma, gerçek WASM piksel/çıktı eşitliği) ve gerçek macOS pencere testi geçti. App görünümü, kaynak sınırları, yerleşim geçiş sınırı ve hız bütçeleri korunur.
 
 ## 6 Ekim değişmeyen ağaçların tekrar kullanımı
 
