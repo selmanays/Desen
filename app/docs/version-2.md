@@ -64,7 +64,7 @@ Sürüm 2, aynı Desen App'i ve testlerini geliştirir. Kurucu ve ajanlar arayü
   - app senaryosunun kareleri, request'leri, saklama request baytları, diagnostic'leri ve semantics çıktıları sürümün beklenen davranışıyla uyuşur;
   - paneli kuran atanabilen `data.schema` entry'lerinin uyumluluğu korunur.
 - Belge uyumluluğu: her tür değeri içeren package dosyaları hatasız okunur ve canonical metne aynı yazılır. Editörün kaydetme özelliği geldiğinde kayıt uyumluluğu ayrıca sınanır.
-- Desen App'in seçim karesi ölçüm kapısı geçer: release build'de 20 seçim değişiminin medyanı en çok 16 ms'dir (bugün yaklaşık 2,5 ms).
+- Desen App'in seçim karesi ölçüm kapısı geçer: release build'de 20 seçim değişiminin medyanı en çok 16 ms'dir ([güncel ölçümler](../../docs/performance.md)).
 
 ## Aşamalar
 

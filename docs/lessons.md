@@ -2,6 +2,20 @@
 
 Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğrusunu söyleyen kaynak. En yeni ders en üsttedir.
 
+## 2026-10-08 — Farklı işlemlerin bütçelerini karıştırma
+
+Deneme raporunda ilk panel için 16 ms, ilk Add için 50 ms hedefi yazıldı; mevcut kapılar bunları tanımlamıyor. Kaydı düzelttim. Seçim ve property kaydının ortanca bütçelerini ilk kurulumun bütçesi veya kurucunun kararı gibi sunma.
+
+## 2026-10-08 — Test düzeneğinin erişim yolunu önce doğrula
+
+Yeni performans testinde readout'u `Leaf::of` ile okumaya çalıştım; bu API readout sınıfını kabul etmez. Alan adını düzeltmek de erişim yolunu düzeltmedi ve gereksiz yeniden derleme doğurdu. Bu hataları regresyon kanıtı saymadım. Test çağrılarını kaynak ve mevcut geçen testlerle doğrula; eski sürüm test düzeneğinden değil, gerçek davranış veya iş miktarı assertion'ından dolayı başarısız olmalı.
+
+Node tanı izinde Performance API işaretlerinin dışa aktarıldığı varsayımı da tutmadı; bu izi kare gecikmesinin nedeni için kanıt saymadım. Saat eşleşmesini küçük, App içermeyen gerçek bir bellek büyüme iziyle ayrıca doğruladım. Gözlem aracının beklenen çıktısını pahalı senaryodan önce denetle.
+
+## 2026-10-08 — Ölçüm sayısını ham kayıttan aktar
+
+`a85f76e` commit notunda eski kaydırma p95 aralığının altını 16,11 ms yazdım; ham sonuç 15,90 ms idi. Belge ve sonraki commit notu düzeltildi. Sayıları doğrudan saklanan sonuçtan aktar; uç değerleri veya yoğun yükteki koşuları çıkarmadan raporla.
+
 ## 2026-10-08 — Karşılaştırmanın temel kaynağı sabit olmalı
 
 Alpha dönüşümü denemesinin ilk geniş kıyasında iki yol da değiştirilmiş ürün dosyasını okuyordu; bu sonuç geçersizdi. Eski kaynağın sabit kopyasıyla kıyası tekrar yaptım; başka görüntülerdeki yavaşlamayı görünce denemeyi üründen çıkardım. Temel kaynak, binary ve derleme seçeneklerini ölçümden önce doğrula; eşit piksel çıktısı tek başına hız kazancı değildir.
