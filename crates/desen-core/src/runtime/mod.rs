@@ -727,8 +727,9 @@ impl Runtime {
     pub fn read_leaves_unchanged_since(&self, thing: ThingRef, leaves: &[Leaf], mark: u64) -> bool {
         let Some(t) = self.w.thing(thing) else { return false };
         let Some(def) = self.w.program.def(t.def) else { return false };
-        let presence = t.leaves.presence().or_else(|| self.w.copy(t.copy).map(|copy| copy.mounted));
-        if !presence.is_some_and(|id| self.g.unchanged_since(id, mark)) {
+        let Some(copy) = self.w.copy(t.copy) else { return false };
+        let presence = t.leaves.presence().or(copy.mounted);
+        if presence.is_some_and(|id| !self.g.unchanged_since(id, mark)) {
             return false;
         }
         leaves.iter().all(|&leaf| match def.leaves.slot(leaf) {

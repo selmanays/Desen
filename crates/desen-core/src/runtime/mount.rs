@@ -199,7 +199,7 @@ fn add_copy(
     let index = if has_index { index.map(|v| g.cell(v)) } else { None };
     // The node's kind names the copy, so it is registered once the copy
     // has its id.
-    let (mounted, dynamic_mounted) = mounted_node(g, &program, def);
+    let mounted = mounted_node(g, &program, def);
     let copy = cx.w.add_copy(Copy {
         slot,
         key,
@@ -211,7 +211,7 @@ fn add_copy(
         thing: None,
         dirty: false,
     });
-    if dynamic_mounted {
+    if let Some(mounted) = mounted {
         cx.w.nodes.insert(mounted, NodeKind::Mounted { copy });
         g.set_eager(mounted, true);
     }
@@ -255,9 +255,9 @@ fn add_copy(
     copy
 }
 
-/// Without either layer's mounted line the copy's input stays true. Its
-/// cell still goes with the copy, but needs no computation or eager check.
-fn mounted_node(g: &mut G, program: &Program, def: Option<DefId>) -> (NodeId, bool) {
+/// Without either layer's mounted line the copy's input stays true and
+/// needs no graph node.
+fn mounted_node(g: &mut G, program: &Program, def: Option<DefId>) -> Option<NodeId> {
     let fixed = def.and_then(|def| program.def(def)).is_some_and(|def| {
         def.layer.mounted.is_none()
             && def
@@ -265,7 +265,7 @@ fn mounted_node(g: &mut G, program: &Program, def: Option<DefId>) -> (NodeId, bo
                 .and_then(|template| program.def(template))
                 .is_none_or(|template| template.layer.mounted.is_none())
     });
-    if fixed { (g.cell(Value::Boolean(true)), false) } else { (g.derived(), true) }
+    (!fixed).then(|| g.derived())
 }
 
 /// A root parameter's value on the canvas (08 §9.1 item 1): `scope.arguments`,
@@ -344,7 +344,7 @@ pub(crate) fn own_bind_cell(program: &Program, def: DefId, param: &ParamDecl) ->
 /// The copy's `existence.mounted`; `None` when it cannot be evaluated (the
 /// structure then stays as it is, 07 §8.2 item 5).
 fn copy_mounted(cx: &mut Cx<'_>, g: &mut G, copy: CopyId) -> Option<bool> {
-    let node = cx.w.copy(copy)?.mounted;
+    let Some(node) = cx.w.copy(copy)?.mounted else { return Some(true) };
     match cx.read(g, node) {
         Ok(Value::Boolean(b)) => Some(b),
         Ok(_) => Some(true),
@@ -868,7 +868,9 @@ fn strip_copy(cx: &mut Cx<'_>, g: &mut G, copy: &Copy) {
             g.remove(*node);
         }
     }
-    cx.remove_node(g, copy.mounted);
+    if let Some(node) = copy.mounted {
+        cx.remove_node(g, node);
+    }
 }
 
 /// Frees a taken and stripped thing: its cells (a screen root's own
@@ -977,9 +979,9 @@ pub(crate) fn revive_copy(cx: &mut Cx<'_>, g: &mut G, id: CopyId, mut copy: Copy
         }
     }
     let def = cx.w.slot(copy.slot).map(|slot| slot.def);
-    let (mounted, dynamic_mounted) = mounted_node(g, &program, def);
+    let mounted = mounted_node(g, &program, def);
     copy.mounted = mounted;
-    if dynamic_mounted {
+    if let Some(mounted) = mounted {
         cx.w.nodes.insert(mounted, NodeKind::Mounted { copy: id });
         g.set_eager(mounted, true);
     }
@@ -1125,7 +1127,7 @@ fn reconcile_children(cx: &mut Cx<'_>, g: &mut G, parent: ThingRef) {
             if let (Some(cell), Some(index)) = (index_cell, index) {
                 g.write(cell, index.clone());
             }
-            if g.is_stale(mounted)
+            if mounted.is_some_and(|node| g.is_stale(node))
                 && let Some(c) = cx.w.copy_mut(copy)
             {
                 c.dirty = true;

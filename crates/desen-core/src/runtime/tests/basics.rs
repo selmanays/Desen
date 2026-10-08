@@ -1,4 +1,5 @@
 use super::*;
+use crate::leaf;
 
 /// 07 §6.6: the counter example, exactly.
 #[test]
@@ -263,7 +264,7 @@ fn mounted_toggles_structure_and_resets_state() {
     assert_eq!(h.state(again, "n"), Value::Number(0.0));
 }
 
-/// Copies without mounted lines keep a fixed input; explicit lines in
+/// Copies without mounted lines need no input; explicit lines in
 /// either layer keep their normal reactive input and lifecycle behavior.
 #[test]
 fn default_mounted_inputs_do_not_schedule_computations() {
@@ -299,13 +300,11 @@ fn default_mounted_inputs_do_not_schedule_computations() {
         h.rt.w.copy(copy).unwrap().mounted
     };
     let fixed = [input(&h, child), input(&h, instance)];
-    for node in fixed {
-        assert!(h.rt.w.nodes.get(&node).is_none(), "an absent mounted line needs no computation");
-        assert_eq!(h.rt.g.read(node, &mut NoCompute), Ok(Value::Boolean(true)));
-    }
+    let copies = [h.rt.w.thing(child).unwrap().copy, h.rt.w.thing(instance).unwrap().copy];
+    assert!(fixed.into_iter().all(|node| node.is_none()), "an absent mounted line needs no graph node");
     for identity in ["screens/s.dsn#s/panel", "screens/s.dsn#s/panel/literal", "screens/s.dsn#s/gated"] {
         assert!(matches!(
-            h.rt.w.nodes.get(&input(&h, h.find(identity))),
+            h.rt.w.nodes.get(&input(&h, h.find(identity)).unwrap()),
             Some(world::NodeKind::Mounted { .. })
         ));
     }
@@ -317,7 +316,7 @@ fn default_mounted_inputs_do_not_schedule_computations() {
     assert_eq!(h.state(child, "n"), Value::Number(1.0));
     h.fire(s, "interaction.pointer.double-click", Payload::none());
     assert!(!h.rt.is_mounted(child));
-    assert!(fixed.into_iter().all(|node| !h.rt.g.contains(node)), "removed copies drop their fixed inputs");
+    assert!(copies.into_iter().all(|copy| h.rt.w.copy(copy).is_none()), "removed copies leave their slots");
     assert!(h.rt.find("screens/s.dsn#s/gated").is_none());
     assert_eq!(h.state(s, "destroyed"), Value::Number(1.0));
     h.fire(s, "interaction.pointer.double-click", Payload::none());
@@ -327,13 +326,13 @@ fn default_mounted_inputs_do_not_schedule_computations() {
     for name in ["created", "mounted", "watched"] {
         assert_eq!(h.state(s, name), Value::Number(2.0));
     }
-    assert!(h.rt.w.nodes.get(&input(&h, again)).is_none());
+    assert_eq!(input(&h, again), None);
     assert!(h.rt.find("screens/s.dsn#s/gated").is_some());
     assert!(h.diagnostics().is_empty());
 }
 
-/// A rolled back maintenance restores the removed fixed input together
-/// with its copy, state and watcher, and still drops the old graph node.
+/// A rolled back maintenance restores the copy, state and watcher without
+/// a fixed input node, and still drops the old leaf presence node.
 #[test]
 fn default_mounted_inputs_are_recreated_after_a_maintenance_rollback() {
     let grow = vec!["set $text = \"{$text}{$text}\""; 20].join(",\n    ");
@@ -358,7 +357,8 @@ fn default_mounted_inputs_are_recreated_after_a_maintenance_rollback() {
     let s = h.find("screens/s.dsn#s");
     let child = h.find("screens/s.dsn#s/small/child");
     let copy = h.rt.w.thing(child).unwrap().copy;
-    let before = h.rt.w.copy(copy).unwrap().mounted;
+    h.leaf(child, "content.text.value");
+    let before = h.rt.w.thing(child).unwrap().leaves.presence().unwrap();
     h.click(child);
     h.click(s);
     assert_eq!(h.state(child, "count"), Value::Number(1.0));
@@ -370,8 +370,7 @@ fn default_mounted_inputs_are_recreated_after_a_maintenance_rollback() {
     assert!(h.rt.is_mounted(child));
     let restored = h.rt.w.copy(copy).unwrap().mounted;
     assert!(!h.rt.g.contains(before));
-    assert!(h.rt.w.nodes.get(&restored).is_none(), "the restored input is fixed too");
-    assert_eq!(h.rt.g.read(restored, &mut NoCompute), Ok(Value::Boolean(true)));
+    assert_eq!(restored, None, "the restored copy needs no mounted node");
     assert_eq!(h.state(child, "count"), Value::Number(1.0));
     h.fire(s, "interaction.pointer.context", Payload::none());
     assert!(h.diagnostics().is_empty());
@@ -379,6 +378,175 @@ fn default_mounted_inputs_are_recreated_after_a_maintenance_rollback() {
     assert_eq!(h.state(child, "count"), Value::Number(2.0));
     assert_eq!(h.state(child, "seen"), Value::Number(2.0));
     assert!(h.diagnostics().is_empty());
+}
+
+#[test]
+fn unwritten_mounted_inputs_use_no_graph_slots() {
+    fn document(explicit: bool) -> Package {
+        let mounted = if explicit { "  existence.mounted: true\n" } else { "" };
+        let badge = if explicit { "    existence.mounted: true\n" } else { "" };
+        let template = format!(
+            "thing unit\n{mounted}  structure.template: true\n  \
+             structure.parameters: {{ $value: number, $log: bind list<text> }}\n  \
+             state.local: {{ $count = 0, $seen = 0, $token: text = uid() }}\n  \
+             logic.when($count, changes): increment $seen\n  \
+             lifecycle.create: add \"create {{$value}}\" to $log\n  \
+             lifecycle.mount: add \"mount {{$value}}\" to $log\n  \
+             lifecycle.destroy: add \"destroy {{$value}}\" to $log\n  \
+             interaction.pointer.click: [increment $count, stop]\n  \
+             content.text.value: \"{{$count}}\"\n  input.value: $token\n  input.type: line\n  \
+             accessibility.label: \"Unit\"\n\n  \
+             thing badge\n{badge}    geometry.size.width: 100\n"
+        );
+        let grow = vec!["set $text = \"{$text}{$text}\""; 20].join(",\n    ");
+        let many = format!("[{}]", vec!["$text"; 100].join(", "));
+        let screen = format!(
+            "thing s\n  state.local: {{ $items: list<number> = range(0, 8), $log: list<text> = [], \
+             $big = false, $broken = false, $divisor = 0, $text = \"x\" }}\n  \
+             interaction.pointer.click: [{grow}]\n  \
+             interaction.pointer.double-click: set $items = reverse($items)\n  \
+             interaction.pointer.context: set $items = slice($items, 0, count($items) - 1)\n  \
+             interaction.pointer.wheel: set $items = range(0, 8)\n  \
+             interaction.pointer.press: set $broken = true\n  \
+             interaction.pointer.release: [set $broken = false, set $big = false]\n  \
+             interaction.pointer.move: set $big = true\n\n  \
+             thing small\n    existence.mounted: not $big\n\n    \
+             thing row\n      value: $item\n      log: $log\n      structure.instance: unit\n      \
+             structure.each: $items\n\n  \
+             thing large\n    existence.mounted: $big\n    state.local: {{ $values: list<text> = {many} }}\n\n  \
+             thing gated\n    existence.mounted: $broken ? 1 / $divisor == 0 : true\n"
+        );
+        let document = package("s", &[("templates/unit.dsn", &template), ("screens/s.dsn", &screen)]);
+        assert!(crate::check::check_package(&document).iter().all(|d| !d.is_error()));
+        document
+    }
+
+    fn same(pair: &mut [Harness; 2], work: &mut Vec<(usize, usize)>) {
+        assert_eq!(pair[0].rt.things(), pair[1].rt.things());
+        let mut rows = 0;
+        for info in pair[0].rt.things() {
+            if info.parent.is_none() {
+                for name in ["log", "big"] {
+                    assert_eq!(pair[0].state(info.thing, name), pair[1].state(info.thing, name));
+                }
+            }
+            if info.template.is_some() {
+                rows += 1;
+                for name in ["count", "seen", "token"] {
+                    assert_eq!(pair[0].state(info.thing, name), pair[1].state(info.thing, name));
+                }
+                for path in ["content.text.value", "input.value"] {
+                    let leaf = Leaf::of(path).unwrap();
+                    assert_eq!(
+                        pair[0].rt.scene_leaf(&mut NoHost, info.thing, leaf),
+                        pair[1].rt.scene_leaf(&mut NoHost, info.thing, leaf),
+                    );
+                    for h in &*pair {
+                        assert!(h.rt.read_leaves_unchanged_since(info.thing, &[leaf], h.rt.mark()));
+                    }
+                }
+                for h in &mut *pair {
+                    assert_eq!(
+                        h.rt.bind_source(&mut NoHost, info.thing, leaf!("input.value")),
+                        BindSource::TwoWay
+                    );
+                }
+            } else if info.name.as_ref() == "badge" {
+                for h in &mut *pair {
+                    assert_eq!(
+                        h.rt.scene_leaf(&mut NoHost, info.thing, leaf!("geometry.size.width")),
+                        Value::Number(100.0),
+                    );
+                    assert!(h.rt.read_leaves_unchanged_since(
+                        info.thing,
+                        &[leaf!("geometry.size.width")],
+                        h.rt.mark(),
+                    ));
+                }
+            }
+        }
+        work.push((pair[1].rt.g.len() - pair[0].rt.g.len(), rows * 2));
+    }
+
+    let mut pair = [Harness::launch(&document(false)), Harness::launch(&document(true))];
+    assert_eq!(pair[0].launched.effects, pair[1].launched.effects);
+    assert_eq!(pair[0].launched.follow_ups, pair[1].launched.follow_ups);
+    let mut work = Vec::new();
+    same(&mut pair, &mut work);
+    let root = pair[0].find("screens/s.dsn#s");
+    let row = pair[0].find("screens/s.dsn#s/small/row[0]");
+    let token = pair[0].state(row, "token");
+    let marks = pair.each_ref().map(|h| h.rt.mark());
+    for (h, mark) in pair.iter_mut().zip(marks) {
+        h.click(row);
+        assert_eq!(h.state(row, "count"), Value::Number(1.0));
+        assert_eq!(h.state(row, "seen"), Value::Number(1.0));
+        assert!(!h.rt.read_leaves_unchanged_since(row, &[leaf!("content.text.value")], mark));
+    }
+    same(&mut pair, &mut work);
+    for h in &mut pair {
+        h.fire(root, "interaction.pointer.double-click", Payload::none());
+        let small = h.find("screens/s.dsn#s/small");
+        assert_eq!(h.rt.children(small).last(), Some(&row));
+        assert_eq!(h.state(row, "token"), token);
+        assert_eq!(h.state(row, "count"), Value::Number(1.0));
+    }
+    same(&mut pair, &mut work);
+    for h in &mut pair {
+        h.fire(root, "interaction.pointer.context", Payload::none());
+        assert!(!h.rt.is_mounted(row));
+        assert!(!h.rt.read_leaves_unchanged_since(row, &[], h.rt.mark()));
+        h.fire(root, "interaction.pointer.wheel", Payload::none());
+        let remounted = h.find("screens/s.dsn#s/small/row[0]");
+        assert_ne!(remounted, row);
+        assert_ne!(h.state(remounted, "token"), token);
+        assert_eq!(h.state(remounted, "count"), Value::Number(0.0));
+    }
+    same(&mut pair, &mut work);
+    let marks = pair.each_ref().map(|h| h.rt.mark());
+    for (h, mark) in pair.iter_mut().zip(marks) {
+        let gated = h.find("screens/s.dsn#s/gated");
+        h.fire(root, "interaction.pointer.press", Payload::none());
+        assert!(h.rt.is_mounted(gated), "a failed mounted expression retains the thing");
+        assert!(!h.rt.read_leaves_unchanged_since(gated, &[], mark));
+        h.fire(root, "interaction.pointer.release", Payload::none());
+    }
+    let errors = pair.each_mut().map(Harness::diagnostics);
+    assert_eq!(errors[0], errors[1]);
+    assert!(errors[0].iter().any(|d| d.starts_with("R7004")), "{errors:?}");
+    same(&mut pair, &mut work);
+    for h in &mut pair {
+        h.click(root);
+    }
+    let before = pair[0].rt.things();
+    let marks = pair.each_ref().map(|h| h.rt.mark());
+    for (h, mark) in pair.iter_mut().zip(marks) {
+        h.fire(root, "interaction.pointer.move", Payload::none());
+        assert_eq!(h.rt.things(), before, "rollback restores identities and mount order");
+        assert_eq!(h.state(root, "big"), Value::Boolean(true), "the initial transaction already committed");
+        let row = h.find("screens/s.dsn#s/small/row[0]");
+        assert!(!h.rt.read_leaves_unchanged_since(row, &[leaf!("content.text.value")], mark));
+    }
+    let errors = pair.each_mut().map(Harness::diagnostics);
+    assert_eq!(errors[0], errors[1]);
+    assert!(errors[0].iter().any(|d| d.starts_with("R7206")), "{errors:?}");
+    for h in &mut pair {
+        h.fire(root, "interaction.pointer.release", Payload::none());
+        assert_eq!(h.state(root, "big"), Value::Boolean(false));
+    }
+    same(&mut pair, &mut work);
+    for h in &mut pair {
+        let row = h.find("screens/s.dsn#s/small/row[0]");
+        h.click(row);
+        assert_eq!(h.state(row, "count"), Value::Number(1.0));
+        assert_eq!(h.state(row, "seen"), Value::Number(1.0));
+        assert!(h.diagnostics().is_empty());
+    }
+    same(&mut pair, &mut work);
+    assert!(
+        work.iter().all(|(saved, copies)| saved == copies),
+        "unwritten mounted inputs allocate no graph nodes: {work:?}",
+    );
 }
 
 #[test]

@@ -270,8 +270,8 @@ pub(crate) struct Copy {
     pub index: Option<NodeId>,
     /// Parameter values, parallel to the template's parameters.
     pub params: Vec<NodeId>,
-    /// The eager `existence.mounted` node.
-    pub mounted: NodeId,
+    /// The eager `existence.mounted` node; unwritten in both layers is true.
+    pub mounted: Option<NodeId>,
     /// The mounted value the structure reflects.
     pub applied: bool,
     pub thing: Option<ThingRef>,
