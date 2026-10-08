@@ -3,6 +3,7 @@
 //! geometry (schema/00 §10), and tasks, dispatch and bind writes passed
 //! through.
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
@@ -24,7 +25,10 @@ use crate::value::{ThingRef, Value};
 #[derive(Debug, Default)]
 struct Names {
     refs: BTreeMap<ThingId, ThingRef>,
+    last_ref: Cell<Option<(ThingId, Option<ThingRef>)>>,
     ids: BTreeMap<ThingRef, ThingId>,
+    #[cfg(test)]
+    ref_lookups: Cell<usize>,
 }
 
 /// A running package (07) as the engine's program.
@@ -78,7 +82,21 @@ impl Running {
 
     /// The thing reference of a listed thing.
     pub fn ref_of(&self, thing: ThingId) -> Option<ThingRef> {
-        self.names.refs.get(&thing).copied()
+        if let Some((id, reference)) = self.names.last_ref.get()
+            && id == thing
+        {
+            return reference;
+        }
+        #[cfg(test)]
+        self.names.ref_lookups.set(self.names.ref_lookups.get() + 1);
+        let reference = self.names.refs.get(&thing).copied();
+        self.names.last_ref.set(Some((thing, reference)));
+        reference
+    }
+
+    #[cfg(test)]
+    pub(super) fn take_ref_lookups(&self) -> usize {
+        self.names.ref_lookups.replace(0)
     }
 }
 
@@ -389,6 +407,7 @@ impl Scene for Running {
             {
                 self.name_builds += 1;
             }
+            self.names.last_ref.set(None);
             self.names.refs.clear();
             self.names.ids.clear();
             for info in &things {

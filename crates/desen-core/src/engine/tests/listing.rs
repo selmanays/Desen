@@ -140,3 +140,113 @@ fn fixed_scene_reads_keep_the_reactive_graph_unchanged() {
     }
     assert_eq!(running.leaf(&geometry, u64::MAX, Leaf::of("existence.opacity").unwrap()), Value::Number(1.0),);
 }
+
+#[test]
+fn consecutive_reference_queries_follow_reorder_and_remount() {
+    let source = r#"thing app
+  state.local: { $items: list<text> = ["a", "b", "c"], $width = 40 }
+  interaction.pointer.click: [set $items = reverse($items), increment $width]
+  interaction.pointer.context: set $items = filter($items, $item -> $item != "a")
+  interaction.pointer.double-click: set $items = ["a", "b", "c"]
+
+  thing row
+    geometry.size.width: $width
+    structure.each: $items
+"#;
+    let package =
+        crate::compile::tests::package_of(&[("package.dsn", package::MANIFEST), ("screens/app.dsn", source)]);
+    let mut running = running::Running::new(&package).unwrap();
+    running.runtime_mut().launch(&mut NoHost, LaunchOptions::headless(7, 1.0));
+    let mut out = Vec::new();
+    list(&mut running, &mut out);
+    let initial = out.clone();
+    let root = running.ref_of(initial[0].id).unwrap();
+    let a = running.ref_of(initial[1].id).unwrap();
+    let pipeline = Pipeline::new();
+    let geometry = pipeline.geometry();
+    let width = Leaf::of("geometry.size.width").unwrap();
+    let mut costs = Vec::new();
+    for (step, event) in [
+        None,
+        Some("interaction.pointer.click"),
+        Some("interaction.pointer.context"),
+        Some("interaction.pointer.double-click"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        // Leave the lookup on the removed serial, or the next serial while
+        // it is still missing: rebuilding must invalidate either result.
+        let primed = if step == 3 { initial[3].id + 1 } else { initial[1].id };
+        let before = running.ref_of(primed);
+        if let Some(event) = event {
+            fire(&mut running, root, event);
+            assert_eq!(running.ref_of(primed), before, "the listing remains the last snapshot");
+        }
+        running.things(&mut out);
+        let expected = running
+            .runtime()
+            .things()
+            .into_iter()
+            .find(|info| info.mount_seq == primed)
+            .map(|info| info.thing);
+        assert_eq!(running.ref_of(primed), expected, "relisting invalidates cached hits and misses");
+        list(&mut running, &mut out);
+        let infos = running.runtime().things();
+        assert_eq!(out.len(), infos.len());
+        for info in &infos {
+            // Alternating queries, misses and repeated hits all retain the
+            // exact mapping, including the reference's mount generation.
+            for _ in 0..3 {
+                assert_eq!(running.ref_of(info.mount_seq), Some(info.thing));
+                assert_eq!(running.ref_of(u64::MAX), None);
+                assert_eq!(running.ref_of(info.mount_seq), Some(info.thing));
+            }
+            assert_eq!(running.id_of(info.thing), Some(info.mount_seq));
+            if info.parent.is_some() {
+                let expected = running.runtime_mut().leaf(&mut NoHost, info.thing, width);
+                assert_eq!(running.leaf(&geometry, info.mount_seq, width), expected);
+                assert_eq!(expected, Value::Number(if step == 0 { 40.0 } else { 41.0 }));
+            }
+        }
+        match step {
+            0 => assert_eq!(out, initial),
+            1 => assert_eq!(out[1..], [initial[3], initial[2], initial[1]]),
+            2 => {
+                assert_eq!(out[1..], [initial[3], initial[2]]);
+                assert_eq!(running.ref_of(initial[1].id), None);
+                assert_eq!(running.id_of(a), None);
+            }
+            3 => {
+                assert_ne!(out[1].id, initial[1].id);
+                assert_ne!(running.ref_of(out[1].id), Some(a));
+                assert_eq!(out[2..], initial[2..]);
+                assert_eq!(running.ref_of(initial[1].id), None);
+                assert_eq!(running.id_of(a), None);
+            }
+            _ => unreachable!(),
+        }
+        assert_eq!(
+            running.runtime_mut().state(&mut NoHost, root, "items"),
+            Some(
+                crate::syntax::parse_expr(match step {
+                    0 | 3 => "[\"a\", \"b\", \"c\"]",
+                    1 => "[\"c\", \"b\", \"a\"]",
+                    _ => "[\"c\", \"b\"]",
+                })
+                .unwrap()
+            ),
+        );
+        assert!(running.runtime_mut().take_diagnostics().is_empty());
+
+        // Measure real map lookups only after the complete value/identity
+        // oracles: a sequence of reads of one listed thing needs one search.
+        assert_eq!(running.ref_of(u64::MAX), None);
+        running.take_ref_lookups();
+        for _ in 0..32 {
+            assert_eq!(running.ref_of(out[1].id), Some(infos[1].thing));
+        }
+        costs.push(running.take_ref_lookups());
+    }
+    assert_eq!(costs, vec![1; 4], "consecutive reads repeat the identity map search");
+}
