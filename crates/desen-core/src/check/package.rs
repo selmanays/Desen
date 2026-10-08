@@ -165,10 +165,28 @@ pub(crate) fn check_with(package: &Package, unparsed: &[String]) -> Vec<Diagnost
 
 /// The check and the exact normalized nodes whose static facts it recorded.
 pub(super) fn check_typed(package: &Package, unparsed: &[String]) -> (Vec<Diagnostic>, Package, Typing) {
+    check_prepared(package, unparsed, false).0
+}
+
+/// The check and the canonical digest and byte cost from its printed files.
+pub(super) fn check_canonical(
+    package: &Package,
+) -> ((Vec<Diagnostic>, Package, Typing), Option<(crate::base::sha256::Digest, u64)>) {
+    check_prepared(package, &[], true)
+}
+
+fn check_prepared(
+    package: &Package,
+    unparsed: &[String],
+    canonical: bool,
+) -> ((Vec<Diagnostic>, Package, Typing), Option<(crate::base::sha256::Digest, u64)>) {
+    let printable = canonical && crate::syntax::lines::printable_shape(package);
     let normal = normalize_package(package);
     let marks = normal_form_marks(package, &normal);
     let order = manifest_order(package);
     let docs = file_docs(normal.clone());
+    let canonical = (printable && docs.iter().all(|doc| !doc.text.text().is_empty()))
+        .then(|| super::canonical_key(docs.iter().map(|doc| (doc.path.as_str(), doc.text.text()))));
     let mut out = Vec::new();
     let types = build_types(&docs, &mut out);
     let mut model = Model::new(&docs);
@@ -203,7 +221,7 @@ pub(super) fn check_typed(package: &Package, unparsed: &[String]) -> (Vec<Diagno
     checker.unprintable(&docs);
     out.append(&mut checker.out);
     sort_and_dedup(&mut out);
-    (out, normal, checker.take_typing())
+    ((out, normal, checker.take_typing()), canonical)
 }
 
 // ---- Normal form (08 §5) ------------------------------------------------------

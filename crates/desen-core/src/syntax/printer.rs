@@ -1956,12 +1956,19 @@ pub fn format_file(file: &File) -> Option<String> {
     print_file(&file, Printer::new()).map(|(text, _)| text)
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static FILE_PRINTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// The text of a document already in normal form (`normalize_file`), with
 /// the byte range of every printed node. A span names its node by address
 /// (`span_addr`) in `file` itself, so the spans hold only while `file` is
 /// neither mutated nor cloned. For a normal-form file the text is its
 /// canonical text; the file is not normalized again.
 pub fn format_file_spans(file: &File) -> Option<(String, Vec<Span>)> {
+    #[cfg(test)]
+    FILE_PRINTS.with(|n| n.set(n.get() + 1));
     if values_too_deep(file) {
         return None;
     }

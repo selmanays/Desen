@@ -153,28 +153,20 @@ pub(crate) fn checked(package: &Package) -> (Rc<[Diagnostic]>, Option<u64>) {
     }
     #[cfg(test)]
     CACHE_PRINTS.with(|n| n.set(n.get() + 1));
-    match crate::syntax::lines::print_package(package) {
-        Some(printed) => {
-            let bytes = printed.files.iter().map(|(_, text)| text.len() as u64).sum();
-            (checked_printed(package, &printed), Some(bytes))
-        }
-        None => (check_package(package).into(), None),
-    }
-}
-
-/// `checked` of a document whose canonical text is `printed`.
-pub(crate) fn checked_printed(package: &Package, printed: &Printed) -> Rc<[Diagnostic]> {
-    checked_typed(package, printed).diagnostics.clone()
+    #[cfg(test)]
+    CHECKS.with(|n| n.set(n.get() + 1));
+    let ((diagnostics, normal, typing), canonical) = package::check_canonical(package);
+    let checked = Rc::new(Checked { diagnostics: diagnostics.into(), normal, typing });
+    let bytes = canonical.map(|(digest, bytes)| {
+        remember(package, digest, checked.clone(), bytes);
+        bytes
+    });
+    (checked.diagnostics.clone(), bytes)
 }
 
 pub(crate) fn checked_typed(package: &Package, printed: &Printed) -> Rc<Checked> {
-    let mut hash = Sha256::new();
-    for (path, text) in &printed.files {
-        for part in [path.as_bytes(), &[0], text.as_bytes(), &[0]] {
-            hash.update(part);
-        }
-    }
-    let digest = hash.finish();
+    let (digest, bytes) =
+        canonical_key(printed.files.iter().map(|(path, text)| (path.as_str(), text.as_str())));
     let found = CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
         let at = cache.iter().position(|entry| entry.digest == digest && &entry.document == package)?;
@@ -190,20 +182,7 @@ pub(crate) fn checked_typed(package: &Package, printed: &Printed) -> Rc<Checked>
     CHECKS.with(|n| n.set(n.get() + 1));
     let (diagnostics, normal, typing) = package::check_typed(package, &[]);
     let checked = Rc::new(Checked { diagnostics: diagnostics.into(), normal, typing });
-    CACHE.with(|cache| {
-        let mut cache = cache.borrow_mut();
-        cache.insert(
-            0,
-            Entry {
-                digest,
-                document: package.clone(),
-                records: package::record_order(package),
-                checked: checked.clone(),
-                bytes: printed.files.iter().map(|(_, text)| text.len() as u64).sum(),
-            },
-        );
-        cache.truncate(CACHE_SIZE);
-    });
+    remember(package, digest, checked.clone(), bytes);
     checked
 }
 
@@ -493,4 +472,33 @@ impl<'a> Checker<'a> {
         let unresolved = ty == Type::Any && self.unresolved != before;
         (ty, unresolved)
     }
+}
+
+fn canonical_key<'a>(files: impl Iterator<Item = (&'a str, &'a str)>) -> (Digest, u64) {
+    let mut hash = Sha256::new();
+    let mut bytes = 0;
+    for (path, text) in files {
+        for part in [path.as_bytes(), &[0], text.as_bytes(), &[0]] {
+            hash.update(part);
+        }
+        bytes += text.len() as u64;
+    }
+    (hash.finish(), bytes)
+}
+
+fn remember(package: &Package, digest: Digest, checked: Rc<Checked>, bytes: u64) {
+    CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        cache.insert(
+            0,
+            Entry {
+                digest,
+                document: package.clone(),
+                records: package::record_order(package),
+                checked,
+                bytes,
+            },
+        );
+        cache.truncate(CACHE_SIZE);
+    });
 }

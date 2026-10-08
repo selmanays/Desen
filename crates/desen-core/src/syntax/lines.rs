@@ -65,6 +65,11 @@ fn files_of(package: &Package) -> Option<Vec<(String, File)>> {
     Some(files)
 }
 
+/// Whether the raw document has valid file names and bounded values.
+pub(crate) fn printable_shape(package: &Package) -> bool {
+    files_of(package).is_some_and(|files| files.iter().all(|(_, file)| !values_too_deep(file)))
+}
+
 /// `format-package`'s `.dsn` part (08 §5.4): N(d) printed file by file and
 /// the line map; `None` when some node has no normal form (08 §5.2).
 pub fn print_package(package: &Package) -> Option<Printed> {

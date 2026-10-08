@@ -1685,3 +1685,105 @@ fn generic_collection_patterns_accept_bare_type_names() {
     let declaration = check_value("state.local", "{ $items: list = [] }");
     assert!(declaration.diagnostics.iter().any(|d| d.code == "D0116"));
 }
+
+/// A new check gets diagnostics, static facts and its canonical byte cost
+/// from one set of printed files. Unprintable raw inputs remain uncached.
+#[test]
+fn checked_misses_prepare_canonical_files_once() {
+    use crate::syntax::document::Member;
+    use crate::syntax::node::Node;
+    use crate::value::Value;
+    use std::rc::Rc;
+
+    let parsed = |source: &str| {
+        crate::syntax::parse_package(&[
+            ("package.dsn".to_string(), MANIFEST.as_bytes().to_vec()),
+            ("pages/home.dsn".to_string(), source.as_bytes().to_vec()),
+        ])
+        .0
+        .unwrap()
+    };
+    let clean = parsed("page home\n\nthing home\n  structure.screen: true\n  content.text.value: \"é\"\n");
+    let errors = parsed(
+        "page home\n\nthing home\n  structure.screen: true\n  content.text.value: nope(1)\n  identity.tags: { b: 1, a: 2 }\n",
+    );
+    let nested = parsed(
+        "page home // page\n\nthing home // source\n  structure.screen: true\n  content.text.value: format-json([{ b: 1, a: 2 }])\n",
+    );
+    let mut nonnormal = clean.clone();
+    nonnormal.pages.get_mut("home").unwrap().trees[0].things[0].properties.push((
+        "identity.tags".to_string(),
+        Member::new(Value::expr(Node::List { items: vec![Value::symbol("a"), Value::symbol("b")] })),
+    ));
+    let mut wrong_name = clean.clone();
+    wrong_name.pages.get_mut("home").unwrap().name = "other".to_string();
+    let mut unprintable = clean.clone();
+    unprintable.pages.get_mut("home").unwrap().trees[0].things[0]
+        .properties
+        .push(("geometry.position.z".to_string(), Member::new(Value::Number(f64::INFINITY))));
+    let mut deep = clean.clone();
+    let mut value = Value::None;
+    for _ in 0..257 {
+        value = Value::list(vec![value]);
+    }
+    deep.pages.get_mut("home").unwrap().trees[0].things[0]
+        .properties
+        .push(("identity.tags".to_string(), Member::new(value)));
+    let mut folded = clean.clone();
+    let mut value = Value::Number(1.0);
+    for _ in 0..129 {
+        value = Value::expr(Node::Unary { operator: crate::syntax::node::UnaryOp::Minus, operand: value });
+    }
+    folded.pages.get_mut("home").unwrap().trees[0].things[0]
+        .properties
+        .push(("geometry.position.x".to_string(), Member::new(value)));
+    let mut plain_reordered = nested.clone();
+    let target = &mut plain_reordered.pages.get_mut("home").unwrap().trees[0].things[0];
+    target.property("content.text.value").unwrap();
+    for (key, member) in &mut target.properties {
+        if key == "content.text.value" {
+            member.value = Value::expr(Node::Call {
+                function: Rc::from("format-json"),
+                args: vec![Value::list(vec![Value::record(
+                    [(Rc::from("a"), Value::Number(2.0)), (Rc::from("b"), Value::Number(1.0))]
+                        .into_iter()
+                        .collect(),
+                )])],
+            });
+        }
+    }
+    assert_eq!(nested, plain_reordered, "plain record equality omits key order");
+    let mut work = Vec::new();
+    for package in
+        [&clean, &errors, &nested, &nonnormal, &wrong_name, &unprintable, &deep, &folded, &plain_reordered]
+    {
+        super::clear_cache();
+        let before = crate::syntax::printer::FILE_PRINTS.with(std::cell::Cell::get);
+        let (diagnostics, bytes) = super::checked(package);
+        let prints = crate::syntax::printer::FILE_PRINTS.with(std::cell::Cell::get) - before;
+        assert_eq!(&*diagnostics, check_package(package).as_slice());
+        let printed = crate::syntax::lines::print_package(package);
+        assert_eq!(bytes, printed.as_ref().map(|p| p.files.iter().map(|(_, t)| t.len() as u64).sum()));
+        if let Some(printed) = &printed {
+            work.push((prints, printed.files.len()));
+            let checked = super::checked_typed(package, printed);
+            assert!(Rc::ptr_eq(&diagnostics, &checked.diagnostics));
+            assert_eq!(checked.normal, crate::syntax::normal::normalize_package(package));
+            let before = crate::syntax::printer::FILE_PRINTS.with(std::cell::Cell::get);
+            assert_eq!(&*super::checked(package).0, &*diagnostics);
+            assert_eq!(crate::syntax::printer::FILE_PRINTS.with(std::cell::Cell::get), before);
+        } else {
+            let before = super::CHECKS.with(std::cell::Cell::get);
+            assert_eq!(&*super::checked(package).0, &*diagnostics);
+            assert_eq!(
+                super::CHECKS.with(std::cell::Cell::get),
+                before + 1,
+                "unprintable raw documents are not cached"
+            );
+        }
+    }
+    assert!(
+        work.iter().all(|(prints, files)| prints == files),
+        "one canonical print per file on a miss: {work:?}"
+    );
+}
