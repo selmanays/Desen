@@ -8,7 +8,26 @@ Son güncelleme: 2026-10-08
 
 27 Eylül ölçümleri [build-log.md](build-log.md)'dedir (11:24): 10.000 öğede açılış 3,8 sn, kaydırma 371 ms, bellek 1,2 GB. Engine her mount edilmiş thing için iş yapıyordu; sanallaştırma yerleşimi ve çizimi atlıyor, öğeleri kurmayı atlamıyordu. Aşağıdaki yol haritası bu daha büyük işi kapsar.
 
-## 8 Ekim son bakım ve güncel durum
+## 8 Ekim — Açık ilk işlemlerin devamı
+
+`eaf23ea` temelinin ürün kodu `5b26ee7` ile aynıdır. `eaf23ea → 61cb1ca` kıyası, aynı App paketi ve ölçüm betikleriyle ayrı süreçlerde iki ters sırada yapıldı:
+
+| Ölçüm | Temel | Güncel |
+|---|---:|---:|
+| İlk Properties paneli, native | 37,28–37,55 ms | 36,67–38,00 ms |
+| İlk Thing ekleme, native | 52,09–52,40 ms | 46,00–46,65 ms |
+| Property kaydı ortancası, native | 29,74–29,82 ms | 24,33–24,54 ms |
+| Seçim ortancası, native | 11,63–11,72 ms | 11,30–11,72 ms |
+| Yeni WASM prosesindeki pahalı ilk pan karesi | 18,82–18,95 ms | 13,81–14,11 ms |
+| Aynı WASM koşusunun pan p95’i | 14,46–15,17 ms | 12,44–12,87 ms |
+
+**İlk panelde anlamlı kazanım kanıtlanmadı; bu iş açıktır.** Checker’ın hazırladığı canonical metin/hash başlangıcı, aynı girdiyi derleyen Canvas tarafından tekrar kullanılır. CPU çizici normal blend’de tam opak ve tam kaplı aralıkları kopyalar; bütünüyle saydam aralıklar piksel değiştirmez. Eksik `mounted` satırı için ayrı reaktif düğüm kurulmaz; açık satırlar eski çözüm yolundadır. Şema kataloğunun değişmez alanları paylaşılır, semantics yalnız tükettiği dinamik yaprakları izler ve NFC hızlı yolundaki geçici metin kopyası kaldırılır. Son üç işin azaltılan iş sayısı doğrulandı; ilk panelde süre kazandırdığı iddia edilmez.
+
+Tam kapı geçti: 1158 core, 98 App arayüz testi, üç release arayüzden yeniden kurma testi ve web kontrolleri. Gerçek macOS pencere testi geçti. Yeni regresyonların temel sürümde gerçek assertion hatası verdiği ve değişikliklerin sekiz hata türüyle bağımsız incelendiği doğrulandı. Ayrı WASM oracle’ı 431 işlemde tam wire çıktısını ve 234 karenin bütün RGBA piksellerini eşit buldu. Mevcut 16/50/100 ms kapıları değiştirilmedi ve geçti.
+
+WASM pan kıyasındaki en pahalı güncel kareler 14,49–14,60 ms’dir. Native hareket koşularından birinde zoom karesi 19,86 ms oldu; bütün örnekler tutulur. Bu süreler engine, CPU çizimi ve wire yoludur; Worker aktarımı, tarayıcı sunumu veya FPS ölçümü değildir. İlk panel, nadir pahalı karelerin genel nedeni ve büyük liste/maddeleşme yol haritası kapanmış sayılmaz. App tasarımı, dil davranışı, bağımlılıklar ve bütçeler değişmedi. Bu bölüm henüz birleştirilmemiş `61cb1ca` aşamasını anlatır; sonraki panel çalışması sürüyor. Alttaki bölümler geçmiş sonuçlardır.
+
+## 8 Ekim önceki bakım
 
 Ortak Rust yollarında canonical metnin tekrar üretilmesi, ifade scope'u için geçici alan ayırma, runtime okumasında tür/argüman kopyalama ve watcher anahtarında aynı kardeş listesini tekrar tarama kaldırıldı. Kardeş indeksleri yalnız ilgili watcher turuna aittir; eylemden sonraki tur yeniden kurar. Büyük argüman listeleri eski heap yolunda kalır. Bunlar bütün değerlendirme veya watcher işine yeni bir karmaşıklık garantisi vermez.
 
