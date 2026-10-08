@@ -157,7 +157,7 @@ Desen App sürüm 1 iki koşulla başarılıdır:
 
 Durum:
 - (1)'in arayüzle kurulumu testle kanıtlandı. `the_playground_rebuilds_itself_through_its_own_ui` betiği çalışan app'te sadece girdilerle oynatır; `the_rebuilt_playground_browses_like_the_original` kurulan editor'ün aynı gezindiğini, `the_rebuilt_playground_rebuilds_itself` kendini aynı karelerle yeniden kurduğunu gösterir.
-- Zamanlama kapıları `scripts/check.sh`’ta değildir. Hedefler: seçim ortancası ≤ 16 ms, commit ortancası ≤ 50 ms, App’i yeniden açmak ≤ 100 ms. 8 Ekim iki ters sıralı release ölçümünde üç kapı geçti: seçim 11,26–11,33 ms, commit 29,65–29,68 ms, yeniden açma 7,04–7,13 ms. İlk panel/ekleme maliyeti, pahalı ilk geçişler ve büyük liste yol haritası [ölçüm kaydında](../../docs/performance.md) ayrı izlenir; otomatik kapılar insan kabulü değildir.
+- Zamanlama kapıları `scripts/check.sh`’ta değildir. Hedefler: seçim ortancası ≤ 16 ms, commit ortancası ≤ 50 ms, App’i yeniden açmak ≤ 100 ms. 8 Ekim son iki ters sıralı release ölçümünde üç kapı geçti: seçim 10,68–11,01 ms, commit 23,87–23,98 ms, yeniden açma 6,77–7,56 ms. İlk panel/ekleme maliyeti, pahalı ilk geçişler ve büyük liste yol haritası [ölçüm kaydında](../../docs/performance.md) ayrı izlenir; otomatik kapılar insan kabulü değildir.
 - Çizilen editor'ün seçili hali (Properties'i çizilmiş bir örnek) zamanlama yüzünden şimdilik yoktur; scroller'lar ekran dışını ayıklayınca ([performance.md](../../docs/performance.md) yol haritası, adım 4) geri gelir. Bu, lead'in kararıdır ve kurucunun onayını bekler.
 - Canlı ajan koşusu, insan koşusu ve (2) kurucunun gözden geçirmesini bekler: [insan kontrolü](human-run.md).
 

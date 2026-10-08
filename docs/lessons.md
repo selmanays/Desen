@@ -10,6 +10,8 @@ Deneme raporunda ilk panel için 16 ms, ilk Add için 50 ms hedefi yazıldı; me
 
 Yeni performans testinde readout'u `Leaf::of` ile okumaya çalıştım; bu API readout sınıfını kabul etmez. Alan adını düzeltmek de erişim yolunu düzeltmedi ve gereksiz yeniden derleme doğurdu. Bu hataları regresyon kanıtı saymadım. Test çağrılarını kaynak ve mevcut geçen testlerle doğrula; eski sürüm test düzeneğinden değil, gerçek davranış veya iş miktarı assertion'ından dolayı başarısız olmalı.
 
+Parametre paylaşımı denemesinin ilk fixture'ı da checker kurallarına uymadı; bu başarısızlık kanıt sayılmadı. Pahalı test derlemesinden önce örnek paketi gerçek checker'dan geçir. Deneme anlamlı hız kazancı vermediği için ürün koduna alınmadı.
+
 Node tanı izinde Performance API işaretlerinin dışa aktarıldığı varsayımı da tutmadı; bu izi kare gecikmesinin nedeni için kanıt saymadım. Saat eşleşmesini küçük, App içermeyen gerçek bir bellek büyüme iziyle ayrıca doğruladım. Gözlem aracının beklenen çıktısını pahalı senaryodan önce denetle.
 
 ## 2026-10-08 — Ölçüm sayısını ham kayıttan aktar

@@ -10,22 +10,22 @@ Son güncelleme: 2026-10-08
 
 ## 8 Ekim — Açık ilk işlemlerin devamı
 
-`eaf23ea` temelinin ürün kodu `5b26ee7` ile aynıdır. `eaf23ea → 61cb1ca` kıyası, aynı App paketi ve ölçüm betikleriyle ayrı süreçlerde iki ters sırada yapıldı:
+`eaf23ea` temelinin ürün kodu `5b26ee7` ile aynıdır. `eaf23ea → f55880c` son kıyası, aynı App paketi ve ölçüm betikleriyle ayrı süreçlerde iki ters sırada yapıldı; derlemeler eşzamanlı çalışmadı. İlk süreçteki daha yüksek süreler dahil bütün örnekler tutuldu:
 
 | Ölçüm | Temel | Güncel |
 |---|---:|---:|
-| İlk Properties paneli, native | 37,28–37,55 ms | 36,67–38,00 ms |
-| İlk Thing ekleme, native | 52,09–52,40 ms | 46,00–46,65 ms |
-| Property kaydı ortancası, native | 29,74–29,82 ms | 24,33–24,54 ms |
-| Seçim ortancası, native | 11,63–11,72 ms | 11,30–11,72 ms |
-| Yeni WASM prosesindeki pahalı ilk pan karesi | 18,82–18,95 ms | 13,81–14,11 ms |
-| Aynı WASM koşusunun pan p95’i | 14,46–15,17 ms | 12,44–12,87 ms |
+| İlk Properties paneli, native | 41,20–49,35 ms | 33,35–36,16 ms |
+| İlk Thing ekleme, native | 52,91–55,04 ms | 43,22–47,20 ms |
+| Property kaydı ortancası, native | 29,56–29,84 ms | 23,87–23,98 ms |
+| Seçim ortancası, native | 11,50–11,78 ms | 10,68–11,01 ms |
+| Yeni WASM prosesindeki pahalı ilk pan karesi | 19,97–20,44 ms | 14,13–15,20 ms |
+| Aynı WASM koşusunun pan p95’i | 14,38–15,66 ms | 12,62–12,84 ms |
 
-**İlk panelde anlamlı kazanım kanıtlanmadı; bu iş açıktır.** Checker’ın hazırladığı canonical metin/hash başlangıcı, aynı girdiyi derleyen Canvas tarafından tekrar kullanılır. CPU çizici normal blend’de tam opak ve tam kaplı aralıkları kopyalar; bütünüyle saydam aralıklar piksel değiştirmez. Eksik `mounted` satırı için ayrı reaktif düğüm kurulmaz; açık satırlar eski çözüm yolundadır. Şema kataloğunun değişmez alanları paylaşılır, semantics yalnız tükettiği dinamik yaprakları izler ve NFC hızlı yolundaki geçici metin kopyası kaldırılır. Son üç işin azaltılan iş sayısı doğrulandı; ilk panelde süre kazandırdığı iddia edilmez.
+Checker’ın hazırladığı canonical metin/hash başlangıcı aynı girdiyi derleyen Canvas tarafından kullanılır. CPU çizici normal blend’de tam opak ve tam kaplı aralıkları kopyalar; bütünüyle saydam aralıklar piksel değiştirmez. Eksik `mounted` satırı ayrı reaktif düğüm kurmaz; açık satırlar eski yoldadır. Şema kataloğunun değişmez alanları paylaşılır, semantics tükettiği dinamik yaprakları izler ve NFC hızlı yolundaki geçici metin kopyası kaldırılır. Son referans araması, aynı mount kimliğinin ardışık okumalarında tekrar kullanılır; kimlik haritası değişince temizlenir. Bu son iş, dört ayrı kıyasta da ilk panel süresini azalttı. Parametre ve record indeksi paylaşımı denemeleri tutarlı kazanç vermediği için ürüne alınmadı.
 
-Tam kapı geçti: 1158 core, 98 App arayüz testi, üç release arayüzden yeniden kurma testi ve web kontrolleri. Gerçek macOS pencere testi geçti. Yeni regresyonların temel sürümde gerçek assertion hatası verdiği ve değişikliklerin sekiz hata türüyle bağımsız incelendiği doğrulandı. Ayrı WASM oracle’ı 431 işlemde tam wire çıktısını ve 234 karenin bütün RGBA piksellerini eşit buldu. Mevcut 16/50/100 ms kapıları değiştirilmedi ve geçti.
+Tam kapı geçti: 1159 core, 98 App arayüz testi, üç release arayüzden yeniden kurma testi ve web kontrolleri. Gerçek macOS pencere testi geçti. Yeni regresyonların temel sürümde gerçek assertion hatası verdiği ve değişikliklerin sekiz hata türüyle bağımsız incelendiği doğrulandı. Referans testinde cache temizliğini kaldıran deneme ayrıca eski referansı yakaladı. Ayrı WASM oracle’ı 431 işlemde tam wire çıktısını ve 234 karenin bütün RGBA piksellerini eşit buldu. Mevcut 16/50/100 ms kapıları değiştirilmedi ve geçti; yeniden açma 6,77–7,56 ms oldu.
 
-WASM pan kıyasındaki en pahalı güncel kareler 14,49–14,60 ms’dir. Native hareket koşularından birinde zoom karesi 19,86 ms oldu; bütün örnekler tutulur. Bu süreler engine, CPU çizimi ve wire yoludur; Worker aktarımı, tarayıcı sunumu veya FPS ölçümü değildir. İlk panel, nadir pahalı karelerin genel nedeni ve büyük liste/maddeleşme yol haritası kapanmış sayılmaz. App tasarımı, dil davranışı, bağımlılıklar ve bütçeler değişmedi. Bu bölüm henüz birleştirilmemiş `61cb1ca` aşamasını anlatır; sonraki panel çalışması sürüyor. Alttaki bölümler geçmiş sonuçlardır.
+WASM pan kıyasındaki bütün güncel kareler 16 ms altında; en pahalıları 14,23–15,20 ms. Ayrı native tanı aynı 576 hareket karesinin hem duvar hem gerçek test thread’i CPU süresini kaydetti: en pahalı kare 16,00 ms, CPU süresi 14,61 ms. Önceki 19,86 ms sıçrama tekrarlanmadı; nedeni kanıtlanmış sayılmaz. Native süreler engine ve CPU çizimini; WASM kıyası ayrıca wire yolunu kapsar. Worker aktarımı, tarayıcı sunumu veya FPS ölçülmedi. **İlk panelin kalan kurulum maliyeti ve büyük liste/maddeleşme yol haritası açıktır; ayrı ilk işlem eşiği yoktur.** App tasarımı, dil davranışı, bağımlılıklar ve bütçeler değişmedi. Bu bölüm yerel `f55880c` aşamasını anlatır; henüz birleştirilmedi veya push edilmedi. Alttaki bölümler geçmiş sonuçlardır.
 
 ## 8 Ekim önceki bakım
 
