@@ -4,6 +4,18 @@ Kurucunun sorgulamasıyla ortaya çıkan önemli konular. Her soru neyi açığa
 
 Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **uygulanıyor**, **kapandı**.
 
+## 2026-10-08 — Tasarımda klavye kısayolları
+
+**Soru ve kurucunun yaklaşımı.** Tasarımcı kendi ürününün kısayol kombinasyonlarını belirleyebilmeli. App'in geri al, ileri al ve sil kısayollarını sonsuz tuval Thing'inde tanımlamak, oradaki Thing ekleme davranışının mantıksal devamıdır.
+
+**İnceleme ve öneri.** Mevcut ortak `interaction.keyboard.shortcut` mekanizması kullanılabilir. Kapsam, kuralın yazıldığı Thing ve klavye odağıyla belirlenir; App tuvalinin odağı mevcut focus property'leriyle kurulur. Tuş kombinasyonu ve çağrılacak işlem App tasarımında; eşleştirme, yönlendirme ve genel history/undo yürütmesi engine'de olmalıdır. Mevcut `delete` belge komutu çalışır. `state.history` ve undo/redo dilde tanımlıdır, fakat genel runtime ve belge komutu desteği henüz uygulanmamıştır. Input'un metin undo'su ayrı ve çalışır durumdadır. Bu aşamada öneri sunuldu; kod değişikliği yapılmadı.
+
+## 2026-10-08 — Seçimlerle koşul ve işlem kurma
+
+**Kurucunun talimatı.** İfade gücünü kısıtlamadan seçimlerle davranış kurma konusunu sonraya bırak.
+
+**Durum: şimdilik bekliyor.** Hazır senaryolar yerine iç içe kurulabilen ifade/action parçaları yaklaşımı konuşuldu; tam kapsamlı kurucu henüz uygulanmış veya kanıtlanmış değildir. Bu talimat yeni geliştirme başlatmaz.
+
 ## 2026-10-08 — Performansta sonraya bırakılan iki konu
 
 **Kurucunun talimatı.** İlk Properties panelinin kalan kurulum maliyetini ve geçmişteki nadir hareket sıçramasının açıklanmamış nedenini kaydet; bunlara sonra bakılacak.
