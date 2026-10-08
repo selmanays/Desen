@@ -314,3 +314,52 @@ fn assert_scene_cache_keeps_dynamic_failures_and_engine_written_binds_live() {
     assert_eq!(h.rt.scene_leaf(&mut *h.host, second, input), original);
     assert!(h.diagnostics().is_empty());
 }
+
+/// Mount keeps only the slot fields it reads. A long keyed slot must not
+/// copy its growing sibling list for every new thing (07 §8.3).
+#[test]
+fn mounting_keyed_copies_keeps_scalar_slot_snapshot_work_bounded() {
+    let count = 32;
+    let document = package(
+        "s",
+        &[(
+            "screens/s.dsn",
+            &format!(
+                "thing s\n  state.local: {{ $log: list<text> = [] }}\n\n  \
+                 thing row\n    structure.each: range({count})\n    \
+                 state.local: {{ $a: text = uid(), $b: text = uid() }}\n    \
+                 lifecycle.create: add \"row-create {{$item}}\" to $log\n    \
+                 lifecycle.mount: add \"row-mount {{$item}}\" to $log\n\n    \
+                 thing child\n      state.local: {{ $c: text = uid() }}\n      \
+                 lifecycle.create: add \"child-create {{$item}}\" to $log\n      \
+                 lifecycle.mount: add \"child-mount {{$item}}\" to $log\n"
+            ),
+        )],
+    );
+    mount::take_slot_snapshot_copies();
+    let mut h = Harness::launch(&document);
+    let copied_ids = mount::take_slot_snapshot_copies();
+    let root = h.find("screens/s.dsn#s");
+    let mut rng = crate::base::rng::SplitMix64::new(7);
+    let mut expected = Vec::new();
+    for index in 0..count {
+        let row = h.find(&format!("screens/s.dsn#s/row[{index}]"));
+        let child = h.find(&format!("screens/s.dsn#s/row[{index}]/child"));
+        assert_eq!(h.state(row, "a"), Value::text(&rng.next_uid()));
+        assert_eq!(h.state(row, "b"), Value::text(&rng.next_uid()));
+        assert_eq!(h.state(child, "c"), Value::text(&rng.next_uid()));
+        expected.extend([
+            Value::text(&format!("row-create {index}")),
+            Value::text(&format!("child-create {index}")),
+            Value::text(&format!("child-mount {index}")),
+            Value::text(&format!("row-mount {index}")),
+        ]);
+    }
+    assert_eq!(h.state(root, "log"), Value::list(expected));
+    assert!(h.diagnostics().is_empty());
+    assert!(
+        copied_ids <= h.rt.things().len() * 2,
+        "slot snapshots copied {copied_ids} sibling IDs for {} mounted things",
+        h.rt.things().len(),
+    );
+}

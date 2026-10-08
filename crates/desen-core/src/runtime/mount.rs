@@ -433,18 +433,30 @@ fn refresh_identity(cx: &mut Cx<'_>, r: ThingRef) {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    static SLOT_SNAPSHOT_COPIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(super) fn take_slot_snapshot_copies() -> usize {
+    SLOT_SNAPSHOT_COPIES.with(|count| count.replace(0))
+}
+
 /// Mounts a copy's thing (07 §8.3). `None` when it cannot mount.
 pub(crate) fn mount(cx: &mut Cx<'_>, g: &mut G, copy: CopyId) -> Option<ThingRef> {
     let program = cx.w.program.clone();
     let c = cx.w.copy(copy)?.clone();
-    let slot = cx.w.slot(c.slot)?.clone();
-    let def = program.def(slot.def)?;
+    let (def, definition, parent, identity) = {
+        let slot = cx.w.slot(c.slot)?;
+        let def = program.def(slot.def)?;
+        (def, slot.def, slot.parent, identity_of(cx, slot, &c.key, slot.def))
+    };
     let template = def.instance_of;
-    let identity = identity_of(cx, &slot, &c.key, slot.def);
     // Each limit keeps the thing, and so its subtree, unmounted and reports
     // on its own (07 §8.6, §8.7).
-    let origin = || Origin { identity: identity.clone(), file: program.file_path(slot.def) };
-    let too_recursive = template.is_some_and(|t| recursion_depth(cx, slot.parent, t) + 1 > RECURSION_DEPTH);
+    let origin = || Origin { identity: identity.clone(), file: program.file_path(definition) };
+    let too_recursive = template.is_some_and(|t| recursion_depth(cx, parent, t) + 1 > RECURSION_DEPTH);
     if too_recursive {
         cx.w.report(
             "R7204",
@@ -452,7 +464,7 @@ pub(crate) fn mount(cx: &mut Cx<'_>, g: &mut G, copy: CopyId) -> Option<ThingRef
             Some(origin()),
         );
     }
-    let too_deep = thing_depth(cx, slot.parent) > THING_DEPTH;
+    let too_deep = thing_depth(cx, parent) > THING_DEPTH;
     if too_deep {
         cx.w.report(
             "R7214",
@@ -465,10 +477,10 @@ pub(crate) fn mount(cx: &mut Cx<'_>, g: &mut G, copy: CopyId) -> Option<ThingRef
     }
     cx.w.mount_seq += 1;
     let rec = ThingRec {
-        def: slot.def,
+        def: definition,
         template,
         copy,
-        parent: slot.parent,
+        parent,
         children: Vec::new(),
         lexical: Vec::new(),
         own: DeclNodes::default(),
@@ -489,7 +501,7 @@ pub(crate) fn mount(cx: &mut Cx<'_>, g: &mut G, copy: CopyId) -> Option<ThingRef
         listeners_detached: false,
     };
     let r = cx.w.add_thing(rec);
-    if slot.parent.is_none() {
+    if parent.is_none() {
         cx.w.root = Some(r);
         cx.w.root_slot = Some(c.slot);
     }
@@ -499,12 +511,15 @@ pub(crate) fn mount(cx: &mut Cx<'_>, g: &mut G, copy: CopyId) -> Option<ThingRef
     }
     bump_structure(cx, g);
 
-    let layers: Vec<(LayerKind, DefId)> =
-        template.map(|t| (LayerKind::Template, t)).into_iter().chain([(LayerKind::Own, slot.def)]).collect();
+    let layers: Vec<(LayerKind, DefId)> = template
+        .map(|t| (LayerKind::Template, t))
+        .into_iter()
+        .chain([(LayerKind::Own, definition)])
+        .collect();
     for (layer, layer_def) in &layers {
         let params = match layer {
             LayerKind::Template => c.params.clone(),
-            LayerKind::Own if template.is_none() && slot.parent.is_none() => c.params.clone(),
+            LayerKind::Own if template.is_none() && parent.is_none() => c.params.clone(),
             LayerKind::Own => Vec::new(),
         };
         let derived_count = program.def(*layer_def).map_or(0, |d| d.layer.derived.len());
@@ -550,7 +565,7 @@ pub(crate) fn mount(cx: &mut Cx<'_>, g: &mut G, copy: CopyId) -> Option<ThingRef
     }
     // A canvas root whose required parameter found no value has no
     // children (08 §9.1 item 1).
-    if canvas && slot.parent.is_none() && cx.w.canvas.as_ref().is_some_and(|c| c.missing) {
+    if canvas && parent.is_none() && cx.w.canvas.as_ref().is_some_and(|c| c.missing) {
         return Some(r);
     }
 
