@@ -34,7 +34,7 @@ export const CONTRAST = ['standard', 'more'];
 export const PERMISSION = ['granted', 'denied', 'prompt', 'unsupported'];
 export const CLIPBOARD_FORMAT = ['plain-text', 'files', 'payload'];
 export const NETWORK_FAILURE = ['network', 'timeout'];
-export const DATA_ERROR_KIND = ['denied', 'unsupported', 'network'];
+export const DATA_ERROR_KIND = ['denied', 'unsupported', 'network', 'conflict'];
 export const DELETE_DIRECTION = ['backward', 'forward'];
 export const DELETE_UNIT = ['grapheme', 'word', 'line'];
 export const ASSIST_ACTION = [
@@ -62,8 +62,9 @@ const OUTPUT = ['none', 'load', 'tick', 'rejected'];
 const REQUEST = [
   'storage-write', 'storage-delete', 'clipboard-write', 'clipboard-read', 'open-url', 'cursor',
   'edit-menu', 'edit-menu-close', 'text-input', 'window', 'request-cancel', 'file-open', 'file-save',
-  'http-cancel', 'image-fetch', 'http', 'directory-open',
+  'http-cancel', 'image-fetch', 'http', 'directory-open', 'store',
 ];
+const STORE_OPERATION = ['create', 'open', 'read', 'write', 'history', 'export'];
 const HTTP_BODY = ['bytes', 'multipart'];
 const PART_CONTENT = ['bytes', 'file'];
 
@@ -1013,6 +1014,17 @@ function readRequest(r) {
     case 'http-cancel':
     case 'directory-open':
       return { type, id: r.varint() };
+    case 'store':
+      return {
+        type,
+        id: r.varint(),
+        operation: r.code(STORE_OPERATION),
+        store: r.option(r.str),
+        prefix: r.option(r.str),
+        revision: r.option(r.str),
+        label: r.option(r.str),
+        files: r.list(() => ({ path: r.str(), bytes: r.bytesField() })),
+      };
     case 'open-url':
       return { type, url: r.str() };
     case 'cursor': {
@@ -1134,6 +1146,12 @@ function writeRequest(w, q) {
     case 'http-cancel':
     case 'directory-open':
       w.varint(q.id);
+      break;
+    case 'store':
+      w.varint(q.id);
+      w.code(STORE_OPERATION, q.operation);
+      for (const value of [q.store, q.prefix, q.revision, q.label]) w.option(value, (s) => w.str(s));
+      w.list(q.files, (file) => { w.str(file.path); w.bytes(file.bytes); });
       break;
     case 'open-url':
       w.str(q.url);

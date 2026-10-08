@@ -1000,7 +1000,7 @@ fn renaming_a_template_root_rewrites_the_first_step_of_example_paths() {
 #[test]
 fn create_makes_a_page_and_opens_it() {
     let e = editor(&[("pages/home.dsn", "thing home\n")]);
-    assert_eq!(labels(&e, &Query::CreateKind), ["page", "template"]);
+    assert_eq!(labels(&e, &Query::CreateKind), ["page", "template", "type"]);
     assert_eq!(labels(&e, &Query::CreateName(CreateKind::Page)), ["page-1", "<name>"]);
     let e = apply(&e, Command::Create(CreateKind::Page, "card".into()));
     assert_eq!(e.page(), Some(&Page::new("card")));
@@ -1701,4 +1701,291 @@ fn positioned_add_matches_add_then_place_and_rejects_invalid_coordinates() {
     let (refused, _) = crate::editor::run_command(&document, &Value::record(infinite), None, None).unwrap();
     assert_ne!(field(&refused, "refusal"), Value::None);
     assert_eq!(field(&refused, "document"), document);
+}
+
+#[test]
+fn declaration_commands_build_a_contract_through_run_command() {
+    let folder = crate::syntax::folder::read_folder(
+        vec![(
+            "package.dsn".into(),
+            Content::Text(Rc::from(
+                "desen 1\n\npackage acme/declarations\n  version: \"0.0.0\"\n  engine: \"1.0\"\n",
+            )),
+        )],
+        &[],
+    );
+    let mut document = crate::eval::package_map::package_value(&folder);
+    let field = |record: &Value, name: &str| {
+        let Value::Record(record) = record else { panic!("a command result") };
+        record.get(name).cloned().unwrap()
+    };
+    let commands = [
+        vec![
+            ("op", Value::symbol("create")),
+            ("kind", Value::symbol("contract-type")),
+            ("name", Value::text("Receipt")),
+        ],
+        vec![
+            ("op", Value::symbol("set")),
+            ("target", Value::text("contract.dsn#type:Receipt/field:identity")),
+            ("value", crate::syntax::parse_type("text").unwrap()),
+        ],
+        vec![
+            ("op", Value::symbol("create")),
+            ("kind", Value::symbol("action-member")),
+            ("name", Value::text("submit")),
+            ("type", crate::syntax::parse_type("Receipt").unwrap()),
+        ],
+        vec![
+            ("op", Value::symbol("set")),
+            ("target", Value::text("contract.dsn#action:submit/param:files")),
+            ("value", crate::syntax::parse_type("map<file>").unwrap()),
+        ],
+        vec![
+            ("op", Value::symbol("set")),
+            ("target", Value::text("contract.dsn#action:submit/option:errors")),
+            ("value", Value::list(vec![Value::symbol("invalid-input"), Value::symbol("server-rejected")])),
+        ],
+    ];
+    let commands = Value::list(
+        commands
+            .into_iter()
+            .map(|fields| {
+                Value::record(fields.into_iter().map(|(key, value)| (Rc::from(key), value)).collect())
+            })
+            .collect(),
+    );
+    let (result, _) = run_commands(&document, &commands, None, None).unwrap();
+    assert_eq!(field(&result, "refusal"), Value::None, "{result:?}");
+    document = field(&result, "document");
+    let written = crate::eval::package_map::written_value(&document).unwrap();
+    let canonical = format_package(&written.package)
+        .into_iter()
+        .map(|(path, source)| (path, source.into_bytes()))
+        .collect::<Vec<_>>();
+    let (package, diagnostics) = crate::syntax::parse_package(&canonical);
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    let package = package.unwrap();
+    let contract = package.contract.unwrap();
+    assert_eq!(contract.types[0].fields[0].name, "identity");
+    assert_eq!(contract.actions[0].params[0].name, "files");
+    assert_eq!(
+        crate::syntax::format_value("type", &contract.actions[0].params[0].ty, true).as_deref(),
+        Some("map<file>")
+    );
+    assert_eq!(package.samples["submit"].options.len(), 0);
+}
+
+#[test]
+fn declaration_edits_are_atomic_and_use_the_real_checker() {
+    let empty = empty_editor();
+    let e = apply(&empty, Command::Create(CreateKind::Type, "Receipt".into()));
+    let e = apply(
+        &e,
+        Command::SetDeclaration(
+            "types.dsn#type:Receipt/field:id".into(),
+            crate::syntax::parse_type("text").unwrap(),
+        ),
+    );
+    let e = apply(&e, Command::SetDeclaration("types.dsn#type:Receipt/key".into(), Value::text("id")));
+    let before = e.document().clone();
+    for command in [
+        Command::SetDeclaration("types.dsn#type:Receipt/field:broken".into(), Value::Number(3.0)),
+        Command::SetDeclaration("types.dsn#type:Receipt/key".into(), Value::text("missing")),
+        Command::SetDeclaration(
+            "types.dsn#type:Receipt/field:broken".into(),
+            crate::syntax::parse_type("Unknown").unwrap(),
+        ),
+        Command::CreateTyped(CreateKind::ActionMember, "submit".into(), Value::Number(4.0)),
+        Command::Create(CreateKind::ContractType, "receipt".into()),
+    ] {
+        assert!(e.apply(&command).is_err(), "{command:?}");
+        assert_eq!(e.document(), &before);
+    }
+    assert!(!e.document().samples.contains_key("submit"));
+    let e = apply(
+        &e,
+        Command::SetDeclaration(
+            "types.dsn#type:Receipt/alias".into(),
+            crate::syntax::parse_type("number").unwrap(),
+        ),
+    );
+    let ty = &e.document().types.as_ref().unwrap().types[0];
+    assert!(ty.fields.is_empty());
+    assert!(ty.key.is_none());
+    let e = apply(
+        &e,
+        Command::SetDeclaration(
+            "types.dsn#type:Receipt/field:value".into(),
+            crate::syntax::parse_type("text").unwrap(),
+        ),
+    );
+    assert!(e.document().types.as_ref().unwrap().types[0].alias.is_none());
+    let e = apply(&e, Command::RemoveDeclaration("types.dsn#type:Receipt/field:value".into()));
+    assert!(e.document().types.as_ref().unwrap().types[0].fields.is_empty());
+}
+
+#[test]
+fn declaration_rename_rewrites_types_invocations_bindings_and_samples() {
+    let e = editor(&[
+        (
+            "contract.dsn",
+            "type Receipt\n  id: text\n\ndata receipts(): list<Receipt>\n\naction submit(): Receipt\n",
+        ),
+        ("samples/receipts.dsn", "sample receipts\n"),
+        ("samples/submit.dsn", "sample submit\n"),
+        (
+            "pages/home.dsn",
+            "thing home\n  data.binding: { $receipts = receipts() }\n  state.local: { $submitting: handle<Receipt>? }\n  interaction.pointer.click: set $submitting = invoke submit()\n",
+        ),
+    ]);
+    let e = apply(&e, Command::RenameDeclaration("contract.dsn#type:Receipt".into(), "Result".into()));
+    let e = apply(&e, Command::RenameDeclaration("contract.dsn#action:submit".into(), "send".into()));
+    let e = apply(&e, Command::RenameDeclaration("contract.dsn#data:receipts".into(), "results".into()));
+    let text = format_package(e.document()).into_iter().map(|(_, text)| text).collect::<String>();
+    assert!(text.contains("handle<Result>"), "{text}");
+    assert!(text.contains("invoke send()"), "{text}");
+    assert!(text.contains("results()"), "{text}");
+    assert!(!text.contains("Receipt"), "{text}");
+    assert!(!e.document().samples.contains_key("submit"));
+    assert_eq!(e.document().samples["send"].name, "send");
+    assert!(e.errors().is_empty(), "{:?}", e.errors());
+    let e = apply(&e, Command::DeleteDeclaration("contract.dsn#action:send".into()));
+    assert!(!e.document().samples.contains_key("send"));
+}
+
+#[test]
+fn deleting_last_declarations_removes_their_files_and_member_samples() {
+    let e = apply(&empty_editor(), Command::Create(CreateKind::Type, "Metric".into()));
+    let e = apply(&e, Command::DeleteDeclaration("types.dsn#type:Metric".into()));
+    assert!(e.document().types.is_none());
+    let e = apply(
+        &e,
+        Command::CreateTyped(
+            CreateKind::DataMember,
+            "items".into(),
+            crate::syntax::parse_type("list<text>").unwrap(),
+        ),
+    );
+    assert!(e.document().samples.contains_key("items"));
+    let e = apply(&e, Command::DeleteDeclaration("contract.dsn#data:items".into()));
+    assert!(e.document().contract.is_none());
+    assert!(e.document().samples.is_empty());
+}
+
+#[test]
+fn atomic_command_batches_keep_checker_refusals_as_separate_drafts() {
+    let folder = crate::syntax::folder::read_folder(
+        vec![(
+            "package.dsn".into(),
+            Content::Text(Rc::from(
+                "desen 1\n\npackage acme/atomic\n  version: \"0.0.0\"\n  engine: \"1.0\"\n",
+            )),
+        )],
+        &[],
+    );
+    let document = crate::eval::package_map::package_value(&folder);
+    let field = |record: &Value, name: &str| {
+        let Value::Record(record) = record else { panic!("a command result") };
+        record.get(name).cloned().unwrap()
+    };
+    let make = |fields: Vec<(&str, Value)>| {
+        Value::record(fields.into_iter().map(|(key, value)| (Rc::from(key), value)).collect())
+    };
+    let create = make(vec![
+        ("op", Value::symbol("create")),
+        ("kind", Value::symbol("contract-type")),
+        ("name", Value::text("Receipt")),
+    ]);
+    let (refused, _) = run_commands(&document, &Value::list(vec![create.clone()]), None, None).unwrap();
+    assert_eq!(field(&refused, "document"), document);
+    assert!(!field(&refused, "refusal").is_none());
+    let candidate = crate::eval::package_map::written_value(&field(&refused, "draft")).unwrap();
+    assert_eq!(candidate.package.contract.unwrap().types[0].name, "Receipt");
+    let Value::List(diagnostics) = field(&refused, "diagnostics") else { panic!("diagnostics") };
+    assert_eq!(field(&diagnostics[0], "code"), Value::text("D4001"));
+
+    let member = make(vec![
+        ("op", Value::symbol("create")),
+        ("kind", Value::symbol("action-member")),
+        ("name", Value::text("send")),
+        ("type", crate::syntax::parse_type("Receipt").unwrap()),
+    ]);
+    let (accepted, _) =
+        run_commands(&document, &Value::list(vec![create.clone(), member]), None, None).unwrap();
+    assert_eq!(field(&accepted, "refusal"), Value::None);
+    assert_eq!(field(&accepted, "draft"), Value::None);
+    let written = crate::eval::package_map::written_value(&field(&accepted, "document")).unwrap();
+    assert!(Editor::new(&written.package).errors().is_empty());
+    assert!(written.package.samples.contains_key("send"));
+
+    let bad = make(vec![
+        ("op", Value::symbol("set")),
+        ("target", Value::text("contract.dsn#type:Missing/field:id")),
+        ("value", crate::syntax::parse_type("text").unwrap()),
+    ]);
+    let (refused, _) = run_commands(&document, &Value::list(vec![create, bad]), None, None).unwrap();
+    assert_eq!(field(&refused, "document"), document);
+    assert_eq!(field(&refused, "draft"), Value::None, "structural failures have no final candidate");
+    let (empty, _) = run_commands(&document, &Value::list(Vec::new()), None, None).unwrap();
+    assert_eq!(field(&empty, "document"), document);
+    assert_eq!(field(&empty, "refusal"), Value::None);
+}
+
+#[test]
+fn atomic_command_batches_follow_created_selection_through_later_rename() {
+    let folder = crate::syntax::folder::read_folder(
+        vec![(
+            "package.dsn".into(),
+            Content::Text(Rc::from(
+                "desen 1\n\npackage acme/atomic\n  version: \"0.0.0\"\n  engine: \"1.0\"\n",
+            )),
+        )],
+        &[],
+    );
+    let document = crate::eval::package_map::package_value(&folder);
+    let make = |fields: Vec<(&str, Value)>| {
+        Value::record(fields.into_iter().map(|(key, value)| (Rc::from(key), value)).collect())
+    };
+    let commands = Value::list(vec![
+        make(vec![
+            ("op", Value::symbol("create")),
+            ("kind", Value::symbol("page")),
+            ("name", Value::text("work")),
+        ]),
+        make(vec![
+            ("op", Value::symbol("add")),
+            (
+                "placement",
+                make(vec![("at", Value::symbol("area")), ("target", Value::text("pages/work.dsn"))]),
+            ),
+        ]),
+        make(vec![
+            ("op", Value::symbol("rename")),
+            ("target", Value::text("pages/work.dsn#thing-1")),
+            ("name", Value::text("shape")),
+        ]),
+    ]);
+    let (result, _) = run_commands(&document, &commands, None, None).unwrap();
+    let Value::Record(result) = result else { panic!("receipt") };
+    assert_eq!(result.get("refusal"), Some(&Value::None));
+    assert_eq!(result.get("selection"), Some(&Value::text("pages/work.dsn#shape")));
+    assert_eq!(result.get("page"), Some(&Value::text("pages/work.dsn")));
+}
+
+#[test]
+fn published_declaration_rename_needs_a_real_baseline_and_preserves_the_document() {
+    let e = editor(&[
+        ("package.dsn", "desen 1\n\npackage acme/published\n  version: \"1.0.0\"\n  engine: \"1.0\"\n"),
+        ("contract.dsn", "type Receipt\n  id: text\n\naction send(): Receipt\n"),
+        ("samples/send.dsn", "sample send\n"),
+    ]);
+    let before = e.document().clone();
+    for (target, name) in [("contract.dsn#type:Receipt", "Result"), ("contract.dsn#action:send", "submit")] {
+        let refused = e.apply(&Command::RenameDeclaration(target.into(), name.into())).unwrap_err();
+        assert!(refused.message.contains("last-published baseline"), "{refused:?}");
+        assert_eq!(e.document(), &before);
+    }
+    assert!(e.document().manifest.renames.is_none(), "no invented publication history");
+    assert!(e.document().samples.contains_key("send"));
 }

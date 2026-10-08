@@ -31,9 +31,10 @@ package archive ─verify hash→ files ─parse→ desen::Package ◀── the
 | `desen-shell-web` | web shell: WebAssembly ve küçük bir JavaScript katmanı | `desen-shell` |
 | `desen-shell-macos` | macOS shell | `desen-shell` |
 | `desen-cli` | `desen` komutları (§11) | `desen-core` |
+| `desen-store` | Genel sürümlü dosya deposu ve güvenli native dosya erişimi | `desen-core` |
 
 1. Renderer crate'leri sadece `desen-frame`'e bağlıdır. Renderer'ın dili görmediğini böylece derleyici garanti eder.
-2. `desen-frame`, `desen-core`, `desen-render-cpu`, `desen-shell` ve `desen-cli` `#![forbid(unsafe_code)]` taşır. `unsafe` sadece shell crate'lerinin `platform` modülünde bulunur.
+2. `desen-frame`, `desen-core`, `desen-render-cpu` ve `desen-shell` `#![forbid(unsafe_code)]` taşır. CLI dosya işlemleri ve kayıt modeli güvenli Rust'tır. `unsafe` yalnız platform köprülerinde bulunur: shell işletim sistemi/bellek sınırı, CLI WebAssembly byte aktarımı ve `desen-store` dosya descriptor erişimi. Her blok güvenlik gerekçesini taşır ([mühendislik kuralları](../engineering.md)).
 3. Bu bölümdeki Frame, mesaj ve request type'ları `desen-frame`'in Rust type'larıdır. Dilde görünmezler ve `desen::` namespace'inde değildirler. Aşağıdaki type gösterimleri Desen kodu değil, bu verinin şemasıdır. Alanlarda geçen `Blend`, `Filter`, `Cursor`, `Environment`, `PointerButton` ve `Permission` dilin `desen::` type'larıdır ve aynı üyeleri taşır ([05](05-expressions-types-functions.md)).
 
 ## 2. Sınır kuralı
@@ -271,13 +272,13 @@ response = { request: u64, part: head { status: u16, headers: list<{ name: text,
 ```text
 data = { request: u64, part: update { value: any }
                            | end { value: any }
-                           | error { kind: denied | unsupported | network, message: text }
+                           | error { kind: denied | unsupported | network | conflict, message: text }
                            | cancelled }
 ```
 
 1. `data`, HTTP dışı request'leri cevaplar ve onların durumunu günceller.
 2. Bir request için sıfır ya da daha çok `update`, ardından tam olarak bir `end`, `error` ya da `cancelled` gelir. Media ve embed request'leri `update` alır ve bitiş almaz; onları `media-close` ve `embed-hide` bitirir.
-3. **Hata türleri.** Kullanıcının reddettiği bir izin `denied`'dır. Platformun sağlamadığı bir request `unsupported`'tır; shell onu bu hatayla cevaplar. Bir indirme hatası `network`'tür. Kullanıcının kapattığı bir dialog `cancelled`'dır.
+3. **Hata türleri.** Kullanıcının reddettiği bir izin `denied`'dır. Platformun sağlamadığı bir request `unsupported`'tır; shell onu bu hatayla cevaplar. Bir indirme hatası `network`'tür. Sürümlü depoda beklenen son revision değişmişse `conflict`'tir. Kullanıcının kapattığı bir dialog `cancelled`'dır.
 4. Değerlerin biçimi request tablosundadır (§5.3). Handle'ların bu cevaplardan status alması [06](06-behavior.md)'dadır.
 
 ### 4.8 `tick`
@@ -332,6 +333,7 @@ Her request type'lı veridir. `id` taşıyan request'lerin cevabı o id ile geli
 | `clipboard-read` | `id` | `end { text: text?, files: list<File> }` |
 | `file-open` | `id`, `multiple`, `accept: list<text>` | `end list<File>`, ya da `cancelled` |
 | `directory-open` | `id` | seçilen klasöre göre `/` ayrımlı dosya yolundan `File`'a map: `end map<File>`, `error` ya da `cancelled` ([schema/05](schema/05-motion-responsive-system-structure.md)) |
+| `store` | `id`, `operation: create \| open \| read \| write \| history \| export`, `store: text?`, `prefix: text?`, `revision: text?`, `label: text?`, `files: list<{ path: text, bytes: bytes }>` | S7'deki makbuz, dosya map'i veya revision listesiyle `end`; hata veya `cancelled` ([schema/05](schema/05-motion-responsive-system-structure.md)) |
 | `file-save` | `id`, `name`, `content: bytes?`, `url: text?` | `update { progress }`, sonra `end none`, `error` ya da `cancelled` |
 | `open-url` | `url` | — |
 | `media-open`, `media-update`, `media-close` | `id`, `kind: video \| audio`, `source: text \| File`, `playing`, `time: f64?`, `loop`, `muted`, `volume`, `rate` | `update { status, time, duration, natural-size }` |
@@ -351,6 +353,7 @@ Her request type'lı veridir. `id` taşıyan request'lerin cevabı o id ile geli
 | `system.clipboard.read` | `clipboard-read` | yok |
 | `system.file.open` | `file-open` | yok |
 | `system.directory.open` | `directory-open` | yok |
+| `system.store.create`, `system.store.open`, `system.store.read`, `system.store.write`, `system.store.history`, `system.store.export` | `store` | tamamlanmış dayanıklı yazma geri alınmaz; core sonraki cevapları atar |
 | `system.file.save` | `file-save` | indirme durur |
 | `system.camera.capture` | `camera` | yok |
 | `system.microphone.record` | `microphone-start` | kayıt durur ve atılır |
@@ -722,7 +725,7 @@ Release, [decisions.md](../decisions.md)'deki temel kuralın app başına uygula
 2. Metni çalıştırmak. Metin `expr` verisine parse edilebilir. `expand` belge ifadelerini sadece kendisine verilen scope'a karşı değerlendirir ve hiçbir action çalıştırmaz ([08](08-document-editor.md)).
 3. Function tanımlamak ya da sınırsız döngü kurmak ([05](05-expressions-types-functions.md), [07](07-runtime.md)).
 4. Başka bir package'ın state'ini, host'unun state'ini, credential'ları ya da başka package'ların saklanan değerlerini okumak.
-5. Kullanıcının seçmediği, bırakmadığı ya da yapıştırmadığı bir dosyayı okumak.
+5. Kullanıcının seçmediği, bırakmadığı ya da yapıştırmadığı ve `system.store` ile erişim izni vermediği bir dosyayı okumak.
 6. Gesture chain dışında bir gesture-gated effect çalıştırmak (§12.3).
 7. Clipboard'u gesture chain dışında okumak. Private clipboard payload'unu başka bir package'tan okumak ([schema/03](schema/03-interaction-input.md)).
 8. Bir platform menüsü açmak. Platformun edit menüsünü sadece engine, text input'ların ve seçilebilir metnin yerleşik davranışı olarak ister; package onu sadece `prevent` ile iptal edebilir (§5.10 madde 4).
@@ -735,7 +738,7 @@ Gesture chain'in tanımı ve activation input'ları [06](06-behavior.md)'dadır.
 |---|---|
 | `copy` | hiçbir şey yazılmaz (R7102) |
 | `open url` | açılmaz (R7102) |
-| `system.clipboard.read`, `system.file.open`, `system.file.save`, `system.directory.open`, `system.share.open`, `system.camera.capture`, `system.microphone.record`, `system.window.set-fullscreen`, `system.permissions.request` | handle takip eden bir task'ta `denied` hatasıyla biter (R7102) |
+| `system.clipboard.read`, `system.file.open`, `system.file.save`, `system.directory.open`, `system.store.create`, `system.store.open`, `system.store.export`, `system.share.open`, `system.camera.capture`, `system.microphone.record`, `system.window.set-fullscreen`, `system.permissions.request` | handle takip eden bir task'ta `denied` hatasıyla biter (R7102) |
 | izni `prompt` iken `system.notifications.show` | handle `denied` ile biter (R7102) |
 | sesli media oynatma | status `blocked` olur (§5.7) |
 
@@ -791,7 +794,7 @@ thing autosave
 
 1. Dosya ve decoder sınırları [02](02-package.md)'de, runtime sınırları [07](07-runtime.md)'dedir. Aynı image sınırları kullanıcı dosyalarına ve indirilen image'lara da uygulanır.
 2. SVG'de DOCTYPE, entity'ler ve dış referanslar yasaktır ([02](02-package.md)).
-3. Core hiçbir girdi yüzünden panic olmaz. `desen-frame`, `desen-core`, `desen-render-cpu` ve `desen-cli`'da `unsafe` yoktur (§1.2).
+3. Core hiçbir girdi yüzünden panic olmaz. Dil, renderer ve CLI dosya işlemlerinde `unsafe` yoktur; platform köprüleri §1.2'de sınırlandırılır.
 4. Tek bir cevap ya da chunk'ın boyutu sınırlıdır; aşan cevap `network` hatasıdır (R7303).
 
 ### 12.8 Bütünlük

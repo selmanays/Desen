@@ -64,7 +64,7 @@
 //!   `storage-write` (09 §5.5); `store()` is the persistence store.
 //!
 //! Not in this runtime yet: the actions `focus`, `scroll`, `navigate`,
-//! `open`, `close`, `copy`, `reload`, contract and other system invokes
+//! `open`, `close`, `copy`, `reload` and the remaining system invokes
 //! and the timers;
 //! data sources; dependencies; overlay layers, navigation and
 //! deep links. `Runtime::new` refuses a package whose code uses one of
@@ -230,7 +230,15 @@ pub struct Runtime {
 impl Runtime {
     /// Lowers a package that passed `check` into a runtime ready to launch.
     pub fn new(package: &Package) -> Result<Runtime, CompileError> {
-        Ok(Runtime::with_program(Rc::new(Program::new(package)?)))
+        let mut runtime = Runtime::with_program(Rc::new(Program::new(package)?));
+        runtime.set_bindings(package, None);
+        Ok(runtime)
+    }
+
+    /// Installs only this running package's binding adapter. Canvas
+    /// runtimes never inherit the outer application's bindings.
+    pub fn set_bindings(&mut self, package: &Package, bindings: Option<&[u8]>) {
+        self.w.requests.adapter = Some(crate::binding::Adapter::new(package, bindings));
     }
 
     /// A runtime of a lowered program, not launched.
@@ -518,6 +526,19 @@ impl Runtime {
         self.begin_task(host, TaskKind::Data, time);
         let mut cx = Self::cx(&mut self.w, host);
         requests::data(&mut cx, &mut self.g, reply);
+        task::end(&mut cx, &mut self.g)
+    }
+
+    /// A unary HTTP response part (09 §4.6), delivered in its own task.
+    pub fn response_task(
+        &mut self,
+        host: &mut dyn Host,
+        time: f64,
+        response: &desen_frame::Response,
+    ) -> TaskResult {
+        self.begin_task(host, TaskKind::Data, time);
+        let mut cx = Self::cx(&mut self.w, host);
+        requests::response(&mut cx, &mut self.g, response);
         task::end(&mut cx, &mut self.g)
     }
 

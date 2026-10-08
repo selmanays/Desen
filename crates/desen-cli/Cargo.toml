@@ -5,6 +5,9 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+[lib]
+crate-type = ["rlib", "cdylib"]
+
 [[bin]]
 name = "desen"
 path = "src/main.rs"

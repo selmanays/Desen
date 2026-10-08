@@ -654,6 +654,11 @@ impl Program for Running {
         effects(self.runtime.data_task(&mut host, t, reply))
     }
 
+    fn response(&mut self, geometry: &Geometry<'_>, reply: &desen_frame::Response, t: f64) -> Effects {
+        let mut host = Readouts { geometry, names: &self.names };
+        effects(self.runtime.response_task(&mut host, t, reply))
+    }
+
     fn end_task(&mut self, geometry: &Geometry<'_>) -> Effects {
         let mut host = Readouts { geometry, names: &self.names };
         effects(self.runtime.end_task(&mut host))

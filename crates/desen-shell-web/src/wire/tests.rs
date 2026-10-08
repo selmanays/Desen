@@ -271,3 +271,42 @@ fn web_fixtures_match_the_rust_encoding() {
         _ => std::fs::write(&path, expected).unwrap(),
     }
 }
+
+#[test]
+fn store_requests_append_tag_and_preserve_snapshot_bytes() {
+    for operation in [
+        StoreOperation::Create,
+        StoreOperation::Open,
+        StoreOperation::Read,
+        StoreOperation::Write,
+        StoreOperation::History,
+        StoreOperation::Export,
+    ] {
+        let output = Output::Tick(TickReport {
+            requests: vec![ShellRequest::Store {
+                id: 300,
+                operation,
+                store: Some("capability".into()),
+                prefix: Some("document.desen".into()),
+                revision: Some("head".into()),
+                label: Some("Save point".into()),
+                files: vec![StoreFile { path: "assets/font.bin".into(), bytes: vec![0, 255, 1] }],
+            }],
+            ..TickReport::default()
+        });
+        let bytes = encode_output(&output);
+        assert_eq!(bytes[4], 17);
+        assert_eq!(decode_output(&bytes), Ok(output));
+        for end in 0..bytes.len() {
+            assert!(decode_output(&bytes[..end]).is_err());
+        }
+    }
+    let message = Message {
+        t: 1.0,
+        body: MessageBody::Data(DataReply {
+            request: 1,
+            part: DataPart::Error { kind: DataErrorKind::Conflict, message: "The head changed.".into() },
+        }),
+    };
+    assert_eq!(decode_message(&encode_message(&message)), Ok(message));
+}

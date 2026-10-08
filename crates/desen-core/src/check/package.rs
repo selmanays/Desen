@@ -131,7 +131,7 @@ pub(crate) fn check(package: &Package) -> Vec<Diagnostic> {
 /// The required engine of a `desen N` package (09 §8.4 item 1): `"N.m"`,
 /// m the highest `since` minor it uses. Every construct of this engine
 /// build is in minor 0, so it is `"N.0"`.
-pub(crate) fn required_engine(language: u32) -> String {
+pub fn required_engine(language: u32) -> String {
     format!("{language}.0")
 }
 

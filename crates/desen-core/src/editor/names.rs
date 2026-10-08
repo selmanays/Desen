@@ -46,6 +46,21 @@ pub(crate) fn page_name(document: &Package, ignore: Option<&str>) -> String {
 pub(crate) fn create_name(document: &Package, kind: CreateKind, ignore: Option<&str>) -> String {
     match kind {
         CreateKind::Page => page_name(document, ignore),
+        CreateKind::Type | CreateKind::ContractType => numbered("Type", 1, |name| {
+            document
+                .types
+                .iter()
+                .flat_map(|f| &f.types)
+                .chain(document.contract.iter().flat_map(|c| &c.types))
+                .any(|t| Some(t.name.as_str()) != ignore && t.name == name)
+        }),
+        CreateKind::ActionMember | CreateKind::DataMember => numbered("member", 1, |name| {
+            document
+                .contract
+                .iter()
+                .flat_map(|c| c.data.iter().chain(&c.actions))
+                .any(|m| Some(m.name.as_str()) != ignore && m.name == name)
+        }),
         CreateKind::Template => numbered("template", 1, |name| {
             document
                 .templates

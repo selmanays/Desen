@@ -10,7 +10,7 @@
 use desen_frame::{
     BodyPart, CredentialHeader, Cursor, EditCommand, EditMenuKind, HttpBody, HttpMethod, HttpRequest,
     HttpStream, InputResult, LoadFailure, LoadResult, PartContent, Rect, RuntimeDiagnostic, Schedule,
-    Severity, TextInputPhase, TextInputSession, TextInputType,
+    Severity, StoreFile, StoreOperation, TextInputPhase, TextInputSession, TextInputType,
 };
 pub use desen_shell::host::{Bitmap, CursorBitmap, FrameReport, ShellRequest, TickReport};
 pub use desen_shell::pixels::PixelRect;
@@ -28,6 +28,7 @@ impl_code!(TextInputPhase, "text input phase", [Open, Update, Close]);
 impl_code!(TextInputType, "text input type", [Line, Multiline]);
 impl_code!(HttpMethod, "http method", [Get, Post, Put, Patch, Delete]);
 impl_code!(HttpStream, "http stream", [Sse, Ndjson, WebSocket]);
+impl_code!(StoreOperation, "store operation", [Create, Open, Read, Write, History, Export]);
 
 /// Everything one call into the module can answer.
 #[derive(Debug, Clone, PartialEq)]
@@ -293,6 +294,18 @@ fn write_request(w: &mut Writer, request: &ShellRequest) {
             w.u8(16);
             w.varint(*id);
         }
+        ShellRequest::Store { id, operation, store, prefix, revision, label, files } => {
+            w.u8(17);
+            w.varint(*id);
+            w.code(*operation);
+            for value in [store, prefix, revision, label] {
+                w.option(value.as_deref(), Writer::str);
+            }
+            w.list(files, |w, file| {
+                w.str(&file.path);
+                w.bytes(&file.bytes);
+            });
+        }
     }
 }
 
@@ -421,6 +434,15 @@ fn read_request(r: &mut Reader<'_>) -> WireResult<ShellRequest> {
         14 => ShellRequest::ImageFetch { id: r.varint()?, url: r.string()? },
         15 => ShellRequest::Http(read_http(r)?),
         16 => ShellRequest::DirectoryOpen { id: r.varint()? },
+        17 => ShellRequest::Store {
+            id: r.varint()?,
+            operation: r.code()?,
+            store: r.option(Reader::string)?,
+            prefix: r.option(Reader::string)?,
+            revision: r.option(Reader::string)?,
+            label: r.option(Reader::string)?,
+            files: r.list(|r| Ok(StoreFile { path: r.string()?, bytes: r.bytes()? }))?,
+        },
         tag => return Err(WireError::Tag { what: "request", tag }),
     })
 }

@@ -40,6 +40,12 @@ impl Files {
         Files { next: 1, paths: BTreeMap::new() }
     }
 
+    /// Immutable bytes from an owned file-store capability. Their new
+    /// reference shares the registry with picker and clipboard files.
+    pub fn content(&mut self, file: &File) -> File {
+        self.insert(Path::new(&file.name), Some(file.mime_type.clone()), file.size, file.bytes.clone())
+    }
+
     /// The `File` of the regular file at `path`, whose MIME type the
     /// platform says is `mime`; a new reference each time.
     pub fn record(&mut self, path: &Path, mime: Option<String>) -> Result<File, Problem> {

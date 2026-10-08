@@ -67,7 +67,7 @@ impl_code!(Contrast, "contrast", [Standard, More]);
 impl_code!(Permission, "permission", [Granted, Denied, Prompt, Unsupported]);
 impl_code!(ClipboardFormat, "clipboard format", [PlainText, Files, Payload]);
 impl_code!(NetworkFailure, "network failure", [Network, Timeout]);
-impl_code!(DataErrorKind, "data error kind", [Denied, Unsupported, Network]);
+impl_code!(DataErrorKind, "data error kind", [Denied, Unsupported, Network, Conflict]);
 impl_code!(DeleteDirection, "delete direction", [Backward, Forward]);
 impl_code!(DeleteUnit, "delete unit", [Grapheme, Word, Line]);
 

@@ -343,6 +343,54 @@ impl Driver {
     /// Presses a control at its center.
     fn press(&mut self, node: &SemanticsNode) -> Result<(), String> {
         let mut node = node.clone();
+        if node.id.starts_with(&format!("{ROOT}/sidebar/project-panel/")) {
+            let mut last = None;
+            for i in 0..40 {
+                let panel = self.control("group", "Project")?.bounds;
+                let top = panel.y;
+                let bottom = panel.y + panel.height;
+                let (x, y) = center(&node);
+                if node.bounds.y >= top && node.bounds.y + node.bounds.height <= bottom {
+                    break;
+                }
+                if last == Some(y) {
+                    return Err(format!("Project does not scroll to `{}`", node.name));
+                }
+                last = Some(y);
+                if i == 0 {
+                    self.t += WHEEL_PAUSE_MS;
+                }
+                let middle = (top + bottom) / 2.0;
+                self.wheel(x.min(panel.x + panel.width / 2.0), middle, y - middle);
+                node = self.nodes.get(&node.id).cloned().ok_or("the project control disappeared")?;
+            }
+            let panel = self.control("group", "Project")?.bounds;
+            if node.bounds.y < panel.y || node.bounds.y + node.bounds.height > panel.y + panel.height {
+                return Err(format!("Project does not show `{}` within its viewport", node.name));
+            }
+        }
+        if node.id.starts_with(&format!("{ROOT}/sidebar/declarations/.body/")) {
+            let mut last = None;
+            for i in 0..40 {
+                let panel = self.control("group", "Declaration controls")?.bounds;
+                let top = panel.y;
+                let bottom = panel.y + panel.height;
+                let (x, y) = center(&node);
+                if node.bounds.y >= top && node.bounds.y + node.bounds.height <= bottom {
+                    break;
+                }
+                if last == Some(y) {
+                    return Err(format!("Declarations does not scroll to `{}`", node.name));
+                }
+                last = Some(y);
+                if i == 0 {
+                    self.t += WHEEL_PAUSE_MS;
+                }
+                let middle = (top + bottom) / 2.0;
+                self.wheel(x.min(panel.x + panel.width / 2.0), middle, y - middle);
+                node = self.nodes.get(&node.id).cloned().ok_or("the declaration control disappeared")?;
+            }
+        }
         if node.id.starts_with(&format!("{ROOT}/sidebar/templates-panel/")) {
             let mut last = None;
             for i in 0..30 {
@@ -750,8 +798,21 @@ impl Driver {
 
     /// Does one act of the script and checks what it shows.
     pub fn perform(&mut self, step: &Step) -> Result<(), String> {
+        if !matches!(
+            &step.act,
+            Act::CreateDeclaration { .. } | Act::SetDeclaration { .. } | Act::ApplyDeclarations
+        ) && let Ok(button) = self.control("button", "Declarations")
+            && state(&button, "expanded") == Some("true")
+        {
+            self.press(&button)?;
+        }
         let result = match &step.act {
             Act::NewProject { identity } => self.new_project(identity),
+            Act::CreateDeclaration { kind, name, result } => {
+                self.create_declaration(kind, name, result.as_deref())
+            }
+            Act::SetDeclaration { target, text } => self.set_declaration(target, text),
+            Act::ApplyDeclarations => self.apply_declarations(),
             Act::Create { kind } => self.create(kind),
             Act::PageName { text } => self.page_name(text),
             Act::AddRoot => self.add_root(),
@@ -800,6 +861,69 @@ impl Driver {
             return Err(format!("the new project shows the pages {pages:?} and the layers {layers:?}"));
         }
         self.check_opened("pages/page-1.dsn")
+    }
+
+    fn open_declarations(&mut self) -> Result<(), String> {
+        let button = self.control("button", "Declarations")?;
+        if state(&button, "expanded") != Some("true") {
+            self.press(&button)?;
+        }
+        Ok(())
+    }
+
+    fn create_declaration(&mut self, kind: &str, name: &str, result: Option<&str>) -> Result<(), String> {
+        self.open_declarations()?;
+        let label = match kind {
+            "contract-type" => "Contract type",
+            "type" => "Type",
+            "data-member" => "Data",
+            "action-member" => "Action",
+            _ => return Err(format!("unknown declaration kind `{kind}`")),
+        };
+        let choice = self.control("button", label)?;
+        self.press(&choice)?;
+        let field = self.control("textbox", "Declaration name")?;
+        self.write(&field, name)?;
+        if let Some(result) = result {
+            let field = self.control("textbox", "Declaration type")?;
+            self.write(&field, result)?;
+        }
+        let add = self.control("button", "Add declaration")?;
+        self.press(&add)?;
+        let target = match kind {
+            "contract-type" => format!("contract.dsn#type:{name}"),
+            "type" => format!("types.dsn#type:{name}"),
+            "data-member" => format!("contract.dsn#data:{name}"),
+            _ => format!("contract.dsn#action:{name}"),
+        };
+        self.control("button", &target)?;
+        Ok(())
+    }
+
+    fn set_declaration(&mut self, target: &str, text: &str) -> Result<(), String> {
+        self.open_declarations()?;
+        let (subject, member) = target.rsplit_once('/').ok_or("declaration value has no member")?;
+        let declaration = self.control("button", subject)?;
+        self.press(&declaration)?;
+        let field = self.control("textbox", "Declaration member")?;
+        self.write(&field, member)?;
+        let field = self.control("textbox", "Declaration value")?;
+        self.write(&field, text)?;
+        let apply = self.control("button", "Apply declaration value")?;
+        self.press(&apply)?;
+        self.control("button", target)?;
+        Ok(())
+    }
+
+    fn apply_declarations(&mut self) -> Result<(), String> {
+        self.open_declarations()?;
+        let apply = self.control("button", "Apply declarations")?;
+        self.press(&apply)?;
+        let discarded = self.control("button", "Discard declarations")?;
+        if state(&discarded, "disabled") == Some("true") {
+            return Ok(());
+        }
+        Err("the declaration draft was not committed".into())
     }
 
     fn create(&mut self, kind: &str) -> Result<(), String> {

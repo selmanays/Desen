@@ -270,13 +270,17 @@ fn what_this_build_does_not_implement_is_refused_not_ignored() {
         let (refusal, _) = refused(&start, &command, None);
         assert_eq!(refusal, format!("The command `{op}` is not implemented by this engine build."));
     }
-    let (refusal, _) = refused(&start, "{ op: create, kind: type, name: \"Size\" }", None);
-    assert_eq!(refusal, "`create` of a `type` is not implemented by this engine build.");
+    let (refusal, _) = refused(&start, "{ op: create, kind: collection, name: \"spacing\" }", None);
+    assert_eq!(refusal, "`create` of a `collection` is not implemented by this engine build.");
     let entry = format!("{HOME_ROOT}@state.local:$open");
     let (refusal, _) = refused(&start, &format!("{{ op: set, target: \"{entry}\", value: false }}"), None);
     assert_eq!(refusal, format!("`set` on `{entry}` is not implemented by this engine build."));
-    let (refusal, _) = refused(&start, "{ op: delete, target: \"types.dsn#type:Size\" }", None);
-    assert_eq!(refusal, "`delete` on `types.dsn#type:Size` is not implemented by this engine build.");
+    let (refusal, _) =
+        refused(&start, "{ op: delete, target: \"variables/spacing.dsn#variables/entry:small\" }", None);
+    assert_eq!(
+        refusal,
+        "`delete` on `variables/spacing.dsn#variables/entry:small` is not implemented by this engine build."
+    );
     let (refusal, _) = refused(
         &start,
         "{ op: set, target: \"package.dsn#manifest/option:version\", value: \"1.0.0\" }",

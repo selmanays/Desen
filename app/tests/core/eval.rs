@@ -148,6 +148,14 @@ fn screen_env() -> FakeEnv {
         .var("moving", Value::None)
         .var("resizing", Value::None)
         .var("completedResize", Value::None)
+        .var("picking", Value::None)
+        .var("writing", Value::None)
+        .var("reading", Value::None)
+        .var("publishReading", Value::None)
+        .var("publishing", Value::None)
+        .var("savedDocument", Value::None)
+        .var("store", Value::None)
+        .var("saveError", Value::None)
         .var("tool", sym("select"))
         .var("nodes", list(vec![]));
     env.things[0].capabilities.insert("data.schema.entries".into(), schema_entries());

@@ -1,8 +1,23 @@
 # Desen App sürüm 1: insan koşusu ve görsel kontrol
 
-Son güncelleme: 2026-10-08
+Son güncelleme: 2026-10-09
 
 Kurucunun Desen App sürüm 1'i elle denemesi için iki liste: kısa koşu ve görsel kontrol ([sürüm 1](version-1.md), Başarı ölçütü).
+
+## Kayıt ve yayınlama — 9 Ekim 2026
+
+Web ve registry için `sh app/scripts/web.sh`, native App için `sh app/scripts/macos.sh` kullanılır. macOS başlatıcısı registry'yi başlatmaz; yayın kontrolünde aynı 8000 sunucusu açık kalmalıdır. Yerel kayıt sunucusuz da çalışır. Bu yeni kontroller henüz insan kabulü sayılmaz.
+
+- [ ] Yeni projede Save project ile boş bir depo seç; gerçek kayıt konumunu ve Saved bilgisini gör. Web klasör seçme API'si yoksa tarayıcı konumu açık yazsın; API varken izin reddi sessizce tarayıcı kaydına geçmesin.
+- [ ] Bir Thing ekle/düzenle; önce Unsaved changes/Saving, sonra Saved gör. İlk yazma sürerken başka değişiklik yap; o da kaydedilsin.
+- [ ] History’den adlandırılmış nokta oluştur; uygulamayı yeniden açıp Open saved project ile kaynak `.desen` ve kardeş `history/` klasörünün bulunduğu depoyu aç. Aynı kayıtlar kalsın; oturum undo'su açılış belgesinin öncesine gitmesin.
+- [ ] Eski kaydı Restore ile aç; sonraki kayıt silinmesin, yeni revision oluşsun. Oturum içi geri al eski kayda dönüşü geri alabilsin.
+- [ ] Export al; ZIP içinde tek kaynak `.desen` ve kardeş history dosyalarını gör. ZIP'i çıkarıp Open saved project ile yeniden aç; geçmiş korunsun. İptal edilen seçici belgeyi bozmasın. Tarayıcı deposunda kayıt yaptıysan Export almayı da dene.
+- [ ] App’in kendi `app/app.desen` paketini Open project ile açıp yeni depoya kaydet; History ve Publish template’lerini tuvalde incele.
+- [ ] Eksik taslağı kaydet; Publish hata versin. Geçerli entry screen’i olan bir tasarımın kayıt revision’ını yayınla; sonuç kimlik ve sürümü göstersin.
+- [ ] Yayından sonra tasarımı değiştir; önceki yayın değişmesin. Yeniden yayınla; yeni sürüm oluşsun.
+- [ ] Web ve macOS’ta aynı kayıt/yayın akışlarını dene. Registry kapalıysa hata gör; kaydedilmiş tasarım ve son başarılı yayın bilgisi kaybolmasın.
+- [ ] Geliştirici ilk `desen pull owner/name` ile kimlik/sürüm/engine/hash doğrulamasından geçen package ve sağ tarafları boş binding iskeleti alsın; mevcut dosyalar tekrar çekişle ezilmesin. Bu kontrol ilk çekiş içindir; kayıtlı repository güncellemesi ve release henüz bu aşamada değildir.
 
 ## Geri alma ve klavye — 8 Ekim 2026
 
@@ -76,7 +91,7 @@ Kurucunun Desen App sürüm 1'i elle denemesi için iki liste: kısa koşu ve g�
 ## Başlarken
 
 1. `sh app/scripts/web.sh` çalıştır ve http://127.0.0.1:8000/ adresini aç.
-2. App boş açılır. Kendi tasarımını incelemek için Open project'e bas ve `app/app.desen` klasörünü seç. Kayıt yoktur; yenileme boş çalışma alanına döner.
+2. App boş açılır. Kendi tasarımını incelemek için Open project'e bas ve `app/app.desen` klasörünü seç. Save project ile kayıt konumunu seç; daha sonra Open saved project ile bu kalıcı geçmişi yeniden aç. Yenileme boş çalışma alanına döner.
 
 ## Kısa koşu
 

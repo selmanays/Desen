@@ -212,10 +212,17 @@ fn start(mt: MainThread, options: &Options) -> Result<(ExitCode, Option<Weak<Tra
             return Ok((ExitCode::FAILURE, None));
         }
     };
+    let bindings = match options.bindings.as_deref().map(std::fs::read).transpose() {
+        Ok(bindings) => bindings,
+        Err(error) => {
+            report(&format!("cannot read the supplied bindings: {error}"));
+            return Ok((ExitCode::FAILURE, None));
+        }
+    };
     let archives = Archives { given, bundled: bundle.resource("app", "dsnpkg").map(PathBuf::from) };
     let mut clock = Clock::new();
     let frame_name = data.frame_name();
-    let mut session = Session::open(clock.now(), archives, data);
+    let mut session = Session::open_with_bindings(clock.now(), archives, data, bindings);
     // A tick never waits for the disk; without a thread for it, stored
     // values are written as they come.
     if !session.write_in_background() {

@@ -16,7 +16,7 @@ use std::sync::OnceLock;
 
 use desen_frame::{
     Cursor, DataErrorKind, DataPart, DataReply, EnvironmentValues, InputKind, InputResult, Insets,
-    PastedContent, Point, ReplyValue, Viewport,
+    PastedContent, Point, ReplyValue, Response, Viewport,
 };
 use desen_shell::host::{CursorBitmap, ShellRequest};
 use desen_shell::pixels::PixelRect;
@@ -42,6 +42,7 @@ use crate::frame_bytes::FrameImage;
 use crate::keys::KeysDown;
 use crate::runtime::clock::Clock;
 use crate::runtime::environment::{PlatformSettings, Readings};
+use crate::runtime::file_store::{FileStoreWorker, Job as StoreJob};
 use crate::runtime::session::Session;
 use crate::runtime::ticks::Wake;
 use crate::runtime::{report, report_diagnostics};
@@ -68,6 +69,7 @@ pub(super) enum Pending {
     Readings(Readings),
     Settings(PlatformSettings),
     Data(DataReply),
+    Response(Response),
 }
 
 /// Which callback ran.
@@ -138,6 +140,8 @@ pub struct ViewState {
     files: RefCell<Files>,
     /// A modal panel may run callbacks that deliver another request.
     picking: Cell<bool>,
+    file_stores: RefCell<FileStoreWorker>,
+    http: RefCell<super::http::HttpClient>,
     cursor: RefCell<PointerCursor>,
     /// The text's edit menu.
     pub(super) edit_menu: RefCell<EditMenu>,
@@ -177,6 +181,8 @@ impl ViewState {
             pasteboard: None,
             files: RefCell::new(Files::new()),
             picking: Cell::new(false),
+            file_stores: RefCell::new(FileStoreWorker::new()),
+            http: RefCell::new(super::http::HttpClient::default()),
             cursor: RefCell::new(PointerCursor::default()),
             edit_menu: RefCell::new(EditMenu::default()),
             macos15: cursor::has_macos15_cursors(),
@@ -304,6 +310,7 @@ impl ViewState {
             }
             Pending::Settings(settings) => session.set_settings(now, *settings),
             Pending::Data(reply) => session.reply(now, reply.clone()),
+            Pending::Response(response) => session.response(now, response.clone()),
         }
     }
 
@@ -598,6 +605,11 @@ pub(super) fn after_messages(state: &ViewState) {
 /// Runs a tick now and shows its frame. The borrow of the session ends
 /// before anything reaches Quartz.
 fn tick_now(state: &ViewState) {
+    take_store_replies(state);
+    let responses = state.http.borrow_mut().take();
+    for response in responses {
+        state.deliver(Pending::Response(response));
+    }
     state.drain();
     let now = state.now();
     let Some((ticked, buffer, problems)) = state.with_session(|session| {
@@ -678,8 +690,77 @@ fn apply_requests(state: &ViewState, requests: Vec<ShellRequest>) {
                 open_files(state, id, false, multiple, &accept)
             }
             ShellRequest::DirectoryOpen { id } => open_files(state, id, true, false, &[]),
+            ShellRequest::Store { id, operation, store, prefix, revision, label, files } => {
+                file_store(
+                    state,
+                    StoreJob { id, operation, token: store, path: None, prefix, revision, label, files },
+                );
+            }
+            ShellRequest::Http(request) => state.http.borrow_mut().send(request),
+            ShellRequest::HttpCancel { id } => state.http.borrow_mut().cancel(id),
             _ => {}
         }
+    }
+}
+
+fn file_store(state: &ViewState, mut job: StoreJob) {
+    use desen_frame::StoreOperation;
+    if matches!(job.operation, StoreOperation::Create | StoreOperation::Open | StoreOperation::Export) {
+        if state.picking.replace(true) {
+            state.deliver(Pending::Data(DataReply {
+                request: job.id,
+                part: DataPart::Error {
+                    kind: DataErrorKind::Denied,
+                    message: "a location picker is already open".into(),
+                },
+            }));
+            return;
+        }
+        let selected = if job.operation == StoreOperation::Export {
+            picker::save("file-store.zip")
+        } else {
+            picker::open(true, false, &[]).map(|paths| paths.and_then(|paths| paths.into_iter().next()))
+        };
+        state.picking.set(false);
+        match selected {
+            Ok(Some(path)) => job.path = Some(path),
+            result => {
+                let part = match result {
+                    Ok(None) => DataPart::Cancelled,
+                    Err(error) => {
+                        DataPart::Error { kind: DataErrorKind::Unsupported, message: error.to_string() }
+                    }
+                    Ok(Some(_)) => unreachable!(),
+                };
+                state.deliver(Pending::Data(DataReply { request: job.id, part }));
+                return;
+            }
+        }
+    }
+    let id = job.id;
+    if let Err(message) = state.file_stores.borrow_mut().submit(job) {
+        state.deliver(Pending::Data(DataReply {
+            request: id,
+            part: DataPart::Error { kind: DataErrorKind::Unsupported, message },
+        }));
+    }
+}
+
+fn take_store_replies(state: &ViewState) {
+    let replies = state.file_stores.borrow_mut().take();
+    fn references(value: &mut ReplyValue, files: &mut Files) {
+        match value {
+            ReplyValue::File(file) => *file = files.content(file),
+            ReplyValue::Record(fields) => fields.iter_mut().for_each(|(_, value)| references(value, files)),
+            ReplyValue::List(items) => items.iter_mut().for_each(|value| references(value, files)),
+            _ => {}
+        }
+    }
+    for mut reply in replies {
+        if let DataPart::End { value } = &mut reply.part {
+            references(value, &mut state.files.borrow_mut());
+        }
+        state.deliver(Pending::Data(reply));
     }
 }
 
@@ -799,11 +880,19 @@ fn secure_input_follows(state: &ViewState) {
 /// Arms the display link or the timer for the next owed tick (07 §2.3).
 fn schedule(state: &ViewState) {
     let now = state.now();
-    let Some(wake) = state.with_session(|s| s.wake(now)) else {
+    let Some(mut wake) = state.with_session(|s| s.wake(now)) else {
         // Borrowed further up the stack: that caller schedules; closed:
         // nothing ticks any more.
         return;
     };
+    if state.file_stores.borrow().pending() || state.http.borrow().pending() {
+        let poll = now + 8.0;
+        wake = match wake {
+            Wake::Idle => Wake::At(poll),
+            Wake::At(due) => Wake::At(due.min(poll)),
+            other => other,
+        };
+    }
     let link = state.link.borrow().clone();
     let timer = state.timer.borrow().clone();
     if let Some(link) = link {
@@ -826,6 +915,7 @@ fn schedule(state: &ViewState) {
 /// from the timer for a message while the app is suspended (otherwise the
 /// timer only restarts the display link).
 fn tick_if_owed(state: &ViewState, vsync: bool) {
+    take_store_replies(state);
     let now = state.now();
     if state.with_session(|s| s.ticks(now, vsync)) == Some(true) {
         tick_now(state);

@@ -479,6 +479,7 @@ action upload(content: file): Attachment
 | `unknown` | `errors` map'inin adlandırmadığı bir error cevabı, ya da bir SSE `error` event'i |
 | `denied` | bir izin reddedildi, ya da gesture chain dışında gesture gerektiren bir request çalıştı ([06](06-behavior.md)) |
 | `unsupported` | platformda bu capability yok ([06](06-behavior.md)) |
+| `conflict` | sürümlü dosya deposunda yazmanın dayandığı son revision değişti ([schema/05](schema/05-motion-responsive-system-structure.md) S7) |
 | `cancelled` | ayrılmıştır ve hiçbir error'da üretilmez; iptal bir handle status'üdür |
 
 4. `code` bir HTTP error'unda cevabın status kodudur, diğer error'larda `none`'dır.

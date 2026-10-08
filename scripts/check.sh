@@ -21,6 +21,8 @@ cargo test --release --quiet -p desen-app-tests --test app_rebuild -- --ignored 
 cargo build -p desen-shell-web --target wasm32-unknown-unknown --release --quiet
 # The macOS shell builds elsewhere too: its AppKit bridge is gated to macOS.
 cargo check -p desen-shell-macos --target wasm32-unknown-unknown --quiet
+sh npm/desen/build.sh
+node --test npm/desen/tests/cli.test.mjs
 node crates/desen-shell-web/web/tests/wire.test.mjs
 node crates/desen-shell-web/web/tests/keys.test.mjs
 node crates/desen-shell-web/web/tests/cursor.test.mjs
@@ -28,6 +30,7 @@ node crates/desen-shell-web/web/tests/worker.test.mjs
 node crates/desen-shell-web/web/tests/scheduler.test.mjs
 node crates/desen-shell-web/web/tests/fallback.test.mjs
 node crates/desen-shell-web/web/tests/storage.test.mjs
+node crates/desen-shell-web/web/tests/store.test.mjs
 node crates/desen-shell-web/web/tests/http.test.mjs
 node crates/desen-shell-web/web/tests/picker.test.mjs
 echo "check: ok"

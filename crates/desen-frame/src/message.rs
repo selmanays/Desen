@@ -467,6 +467,7 @@ pub enum DataErrorKind {
     Denied,
     Unsupported,
     Network,
+    Conflict,
 }
 
 /// A value in a `data` reply. Shells describe results structurally; the

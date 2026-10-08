@@ -5,12 +5,16 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::Rc;
 
-use desen_frame::Request;
 use desen_frame::message::{DataErrorKind, DataPart, DataReply, ReplyValue};
+use desen_frame::{
+    CredentialHeader, Header, HttpBody, HttpMethod, HttpRequest, Request, Response, ResponsePart, StoreFile,
+    StoreOperation,
+};
 
 use super::dispatch;
 use super::scope::{Cx, Scope};
 use super::world::{Effect, G, LayerKind, Payload, Site, TaskKind, World};
+use crate::binding::{Adapter, Failure, MemberKind, Method, ResponseBody};
 use crate::compile::HandlerKind;
 use crate::eval::{Env, EvalError, EvalResult};
 use crate::reactive::NodeId;
@@ -28,6 +32,7 @@ struct Handle {
     sent: bool,
     references: u64,
     cells: u64,
+    http: Option<Http>,
 }
 
 #[derive(Debug)]
@@ -49,6 +54,13 @@ pub(crate) struct Requests {
     released: Rc<RefCell<BTreeSet<u64>>>,
     released_files: Rc<RefCell<BTreeSet<u64>>>,
     pub follow_ups: VecDeque<Delivery>,
+    pub adapter: Option<Adapter>,
+}
+
+#[derive(Debug)]
+struct Http {
+    member: Rc<str>,
+    body: ResponseBody,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -83,7 +95,10 @@ impl Requests {
 }
 
 pub(crate) fn supported(target: &NameOrHole) -> bool {
-    matches!(target, NameOrHole::Name(name) if matches!(&**name, "system.file.open" | "system.directory.open"))
+    matches!(target, NameOrHole::Name(name) if !name.starts_with("system.") || matches!(&**name,
+        "system.file.open" | "system.directory.open"
+        | "system.store.create" | "system.store.open" | "system.store.read"
+        | "system.store.write" | "system.store.history" | "system.store.export"))
 }
 
 fn record(fields: &[(&str, Value)]) -> Value {
@@ -106,7 +121,7 @@ fn failed(id: u64, kind: &str, message: &str) -> Value {
         id,
         "error",
         Value::None,
-        record(&[("kind", Value::symbol(kind)), ("message", Value::text(message))]),
+        record(&[("kind", Value::symbol(kind)), ("message", Value::text(message)), ("code", Value::None)]),
     )
 }
 
@@ -139,6 +154,104 @@ fn follow_up(w: &mut World, handle: HandleRef, fields: Option<Value>) {
     w.requests.follow_ups.push_back(Delivery { handle, fields, kind, time });
 }
 
+fn text_argument(args: &Record, name: &str, required: bool) -> EvalResult<Option<String>> {
+    match args.get(name) {
+        None | Some(Value::None) if !required => Ok(None),
+        Some(Value::Text(text)) => Ok(Some(text.to_string())),
+        _ => Err(EvalError::new("R7005", format!("`{name}` must be text."))),
+    }
+}
+
+fn safe_path(path: &str) -> bool {
+    !path.is_empty()
+        && !path.chars().any(|c| c.is_control() || matches!(c, '\\' | ':'))
+        && path.split('/').all(|part| !part.is_empty() && !part.starts_with('.'))
+}
+
+fn store_files(args: &Record) -> EvalResult<Vec<StoreFile>> {
+    let Some(Value::Record(files)) = args.get("files") else {
+        return Err(EvalError::new("R7005", "`files` must be a map of text or files."));
+    };
+    let mut size = 0usize;
+    let mut result = Vec::with_capacity(files.len());
+    for (path, value) in files.iter() {
+        if !safe_path(path) {
+            return Err(EvalError::new("R7005", "Store file paths must be safe, visible relative paths."));
+        }
+        let bytes = match value {
+            Value::Text(text) => text.as_bytes(),
+            Value::File(file) => file.bytes(),
+            _ => return Err(EvalError::new("R7005", "`files` must contain only text or files.")),
+        };
+        size = size.saturating_add(path.len()).saturating_add(bytes.len());
+        if size > RESPONSE_SIZE {
+            return Err(EvalError::new("R7303", "The store snapshot exceeds RESPONSE_SIZE."));
+        }
+        result.push(StoreFile { path: path.to_string(), bytes: bytes.to_vec() });
+    }
+    result.sort_unstable_by(|a, b| a.path.cmp(&b.path));
+    Ok(result)
+}
+
+fn store_request(target: &str, args: &Record) -> EvalResult<(Request, bool)> {
+    let operation = match target {
+        "system.store.create" => StoreOperation::Create,
+        "system.store.open" => StoreOperation::Open,
+        "system.store.read" => StoreOperation::Read,
+        "system.store.write" => StoreOperation::Write,
+        "system.store.history" => StoreOperation::History,
+        "system.store.export" => StoreOperation::Export,
+        _ => return Err(EvalError::not_implemented("The store request")),
+    };
+    let create = operation == StoreOperation::Create;
+    let write = operation == StoreOperation::Write;
+    let store = text_argument(args, "store", !create && operation != StoreOperation::Open)?;
+    let prefix = text_argument(args, "prefix", create)?;
+    if let Some(prefix) = &prefix
+        && (!safe_path(prefix) || prefix.contains('/'))
+    {
+        return Err(EvalError::new("R7005", "`prefix` must be one visible folder name."));
+    }
+    let revision = text_argument(args, "revision", write)?;
+    let label = text_argument(args, "label", false)?;
+    let files = if create || write { store_files(args)? } else { Vec::new() };
+    let gesture = matches!(operation, StoreOperation::Create | StoreOperation::Open | StoreOperation::Export);
+    Ok((Request::Store { id: 0, operation, store, prefix, revision, label, files }, gesture))
+}
+
+fn http_request(id: u64, request: crate::binding::HttpRequest) -> Request {
+    Request::Http(HttpRequest {
+        id,
+        method: match request.method {
+            Method::Get => HttpMethod::Get,
+            Method::Post => HttpMethod::Post,
+            Method::Put => HttpMethod::Put,
+            Method::Patch => HttpMethod::Patch,
+            Method::Delete => HttpMethod::Delete,
+        },
+        url: request.url,
+        headers: request.headers.into_iter().map(|(name, value)| Header { name, value }).collect(),
+        body: request.body.map(HttpBody::Bytes),
+        credentials: request
+            .credentials
+            .into_iter()
+            .map(|c| CredentialHeader { slot: c.slot, header: c.header, format: c.format })
+            .collect(),
+        cookies: request.cookies,
+        stream: None,
+        timeout: request.timeout,
+    })
+}
+
+fn failed_binding(cx: &mut Cx<'_>, id: u64, failure: Failure, site: Option<Site>) -> Value {
+    let value = fields(id, "error", Value::None, failure.error_value());
+    if let Some(diagnostic) = failure.diagnostic {
+        let origin = site.map(|site| cx.w.site_origin(site));
+        cx.w.report(diagnostic.code, diagnostic.message, origin);
+    }
+    value
+}
+
 /// The arguments have already been evaluated left to right by the action.
 pub(crate) fn invoke(
     cx: &mut Cx<'_>,
@@ -153,7 +266,30 @@ pub(crate) fn invoke(
     let NameOrHole::Name(target) = target else {
         return Err(EvalError::not_implemented("The action `invoke`"));
     };
-    let (result_type, request) = if &**target == "system.file.open" {
+    let mut failure = None;
+    let mut http = None;
+    let (result_type, request, gesture) = if !target.starts_with("system.") {
+        let adapter = cx.w.requests.adapter.as_ref();
+        let member = adapter.and_then(|a| a.contract().member(target));
+        let result_type = member.map_or(Type::Any, |member| member.result.clone());
+        let built = match (adapter, member) {
+            (Some(adapter), Some(member)) if member.kind == MemberKind::Action => {
+                adapter.request(target, args.entries())
+            }
+            _ => Err(Failure::engine("unbound", "R7302", format!("`{target}` has no action binding."))),
+        };
+        let request = match built {
+            Ok(request) => {
+                http = Some(Http { member: target.clone(), body: ResponseBody::new() });
+                Some(http_request(0, request))
+            }
+            Err(error) => {
+                failure = Some(error);
+                None
+            }
+        };
+        (result_type, request, false)
+    } else if &**target == "system.file.open" {
         let multiple = match args.get("multiple") {
             None => false,
             Some(Value::Boolean(value)) => *value,
@@ -170,18 +306,22 @@ pub(crate) fn invoke(
                 .collect::<EvalResult<Vec<_>>>()?,
             _ => return Err(EvalError::new("R7006", "`accept` must be a list.")),
         };
-        (Type::List(Box::new(Type::File)), Request::FileOpen { id: 0, multiple, accept })
+        (Type::List(Box::new(Type::File)), Some(Request::FileOpen { id: 0, multiple, accept }), true)
+    } else if &**target == "system.directory.open" {
+        (Type::Map(Box::new(Type::File)), Some(Request::DirectoryOpen { id: 0 }), true)
     } else {
-        (Type::Map(Box::new(Type::File)), Request::DirectoryOpen { id: 0 })
+        let (request, gesture) = store_request(target, &args)?;
+        (Type::Any, Some(request), gesture)
     };
     let open = cx.w.requests.active.len();
     cx.w.requests.next_id += 1;
     let id = cx.w.requests.next_id;
     let reference = HandleRef::new(id, result_type, cx.w.requests.released.clone());
     let cell = g.cell(fields(id, "pending", Value::None, Value::None));
-    cx.w.requests
-        .handles
-        .insert(id, Handle { reference: reference.clone(), cell, sent: false, references: 0, cells: 0 });
+    cx.w.requests.handles.insert(
+        id,
+        Handle { reference: reference.clone(), cell, sent: false, references: 0, cells: 0, http },
+    );
     cx.w.requests.active.insert(id);
     if open >= OPEN_HANDLES {
         cx.w.report(
@@ -190,7 +330,10 @@ pub(crate) fn invoke(
             Some(cx.w.site_origin(site)),
         );
         follow_up(cx.w, reference.clone(), Some(failed(id, "network", "The open handle limit was reached.")));
-    } else if !activation(cx.w) {
+    } else if let Some(failure) = failure {
+        let value = failed_binding(cx, id, failure, Some(site));
+        follow_up(cx.w, reference.clone(), Some(value));
+    } else if gesture && !activation(cx.w) {
         cx.w.report(
             "R7102",
             "The request requires a gesture chain.".to_string(),
@@ -202,9 +345,19 @@ pub(crate) fn invoke(
             Some(failed(id, "denied", "The request requires a gesture chain.")),
         );
     } else if let Some(task) = cx.w.task.as_mut() {
+        let request =
+            request.ok_or_else(|| EvalError::new("R7301", "The request has no prepared operation."))?;
         let request = match request {
             Request::FileOpen { multiple, accept, .. } => Request::FileOpen { id, multiple, accept },
-            _ => Request::DirectoryOpen { id },
+            Request::DirectoryOpen { .. } => Request::DirectoryOpen { id },
+            Request::Store { operation, store, prefix, revision, label, files, .. } => {
+                Request::Store { id, operation, store, prefix, revision, label, files }
+            }
+            Request::Http(mut request) => {
+                request.id = id;
+                Request::Http(request)
+            }
+            _ => return Err(EvalError::new("R7301", "The prepared request operation is not supported.")),
         };
         task.effects.push(Effect::Request(request));
     }
@@ -221,6 +374,7 @@ pub(crate) fn cancel(cx: &mut Cx<'_>, g: &mut G, value: Value) -> EvalResult<()>
         return Ok(());
     };
     let cell = handle.cell;
+    let http = handle.http.is_some();
     if terminal(&cx.read(g, cell)?) {
         return Ok(());
     }
@@ -228,7 +382,11 @@ pub(crate) fn cancel(cx: &mut Cx<'_>, g: &mut G, value: Value) -> EvalResult<()>
     cx.w.requests.active.remove(&reference.id());
     cx.w.requests.cancelled.push(reference.id());
     if let Some(task) = cx.w.task.as_mut() {
-        task.effects.push(Effect::Request(Request::RequestCancel { id: reference.id() }));
+        task.effects.push(Effect::Request(if http {
+            Request::HttpCancel { id: reference.id() }
+        } else {
+            Request::RequestCancel { id: reference.id() }
+        }));
     }
     follow_up(cx.w, reference, None);
     Ok(())
@@ -240,7 +398,9 @@ pub(crate) fn commit(cx: &mut Cx<'_>, g: &mut G, start: usize) {
     let Some(mut task) = cx.w.task.take() else { return };
     let mut committed = task.effects.drain(start..).collect::<Vec<_>>();
     committed.retain(|effect| match effect {
-        Effect::Request(Request::FileOpen { id, .. } | Request::DirectoryOpen { id }) => {
+        Effect::Request(
+            Request::FileOpen { id, .. } | Request::DirectoryOpen { id } | Request::Store { id, .. },
+        ) => {
             let Some(handle) = cx.w.requests.handles.get(id) else { return false };
             let cell = handle.cell;
             let send = !cx.read(g, cell).is_ok_and(|value| terminal(&value));
@@ -249,14 +409,27 @@ pub(crate) fn commit(cx: &mut Cx<'_>, g: &mut G, start: usize) {
             }
             send
         }
-        Effect::Request(Request::RequestCancel { id }) => {
+        Effect::Request(Request::Http(request)) => {
+            let Some(handle) = cx.w.requests.handles.get(&request.id) else { return false };
+            let cell = handle.cell;
+            let send = !cx.read(g, cell).is_ok_and(|value| terminal(&value));
+            if send && let Some(handle) = cx.w.requests.handles.get_mut(&request.id) {
+                handle.sent = true;
+            }
+            send
+        }
+        Effect::Request(Request::RequestCancel { id } | Request::HttpCancel { id }) => {
             cx.w.requests.handles.get(id).is_some_and(|h| h.sent)
         }
         _ => true,
     });
     task.effects.extend(committed);
     cx.w.task = Some(task);
-    cx.w.requests.cancelled.clear();
+    for id in cx.w.requests.cancelled.drain(..) {
+        if let Some(handle) = cx.w.requests.handles.get_mut(&id) {
+            handle.http = None;
+        }
+    }
 }
 
 fn reply_value(
@@ -338,11 +511,11 @@ fn reply_value(
 }
 
 /// Applies a terminal shell reply in the caller's data task. Late replies
-/// and updates are ignored; the two supported pickers have no updates.
+/// and updates are ignored; these system operations deliver once.
 pub(crate) fn data(cx: &mut Cx<'_>, g: &mut G, reply: &DataReply) {
     let Some(handle) = cx.w.requests.handles.get(&reply.request) else { return };
     let (reference, cell, sent) = (handle.reference.clone(), handle.cell, handle.sent);
-    if !sent || cx.read(g, cell).is_ok_and(|value| terminal(&value)) {
+    if handle.http.is_some() || !sent || cx.read(g, cell).is_ok_and(|value| terminal(&value)) {
         return;
     }
     let value = match &reply.part {
@@ -371,28 +544,89 @@ pub(crate) fn data(cx: &mut Cx<'_>, g: &mut G, reply: &DataReply) {
                 DataErrorKind::Denied => "denied",
                 DataErrorKind::Unsupported => "unsupported",
                 DataErrorKind::Network => "network",
+                DataErrorKind::Conflict => "conflict",
             },
             message,
         ),
         DataPart::Cancelled => fields(reply.request, "cancelled", Value::None, Value::None),
     };
+    terminal_delivery(cx, g, reply.request, cell, reference, value);
+}
+
+fn terminal_delivery(cx: &mut Cx<'_>, g: &mut G, id: u64, cell: NodeId, reference: HandleRef, value: Value) {
     let success =
         matches!(&value, Value::Record(fields) if fields.get("status") == Some(&Value::symbol("success")));
     if success {
         g.write(cell, value);
         if let Some(txn) = cx.w.txn.as_mut() {
-            txn.data = Some(reply.request);
+            txn.data = Some(id);
         }
-        if cx.w.requests.active.remove(&reply.request) {
-            cx.w.requests.cancelled.push(reply.request);
+        if cx.w.requests.active.remove(&id) {
+            cx.w.requests.cancelled.push(id);
         }
     } else {
         // Payload-free terminal facts survive a subscriber rollback.
         super::transaction::write_kept(cx.w, g, cell, value);
-        cx.w.requests.active.remove(&reply.request);
+        cx.w.requests.active.remove(&id);
     }
-    cx.w.requests.dirty_results.insert(reply.request);
+    cx.w.requests.dirty_results.insert(id);
     deliver(cx, g, &reference);
+}
+
+/// Applies one HTTP response part; ids are the shared request handle ids.
+pub(crate) fn response(cx: &mut Cx<'_>, g: &mut G, response: &Response) {
+    let id = response.request;
+    let Some(handle) = cx.w.requests.handles.get(&id) else { return };
+    let (reference, cell, sent) = (handle.reference.clone(), handle.cell, handle.sent);
+    if handle.http.is_none() || !sent || cx.read(g, cell).is_ok_and(|value| terminal(&value)) {
+        return;
+    }
+    let result = match &response.part {
+        ResponsePart::Head { status, .. } => {
+            if let Some(http) = cx.w.requests.handles.get_mut(&id).and_then(|handle| handle.http.as_mut()) {
+                http.body.head(*status);
+            }
+            return;
+        }
+        ResponsePart::Chunk { bytes } => {
+            if let Some(http) = cx.w.requests.handles.get_mut(&id).and_then(|handle| handle.http.as_mut()) {
+                http.body.chunk(bytes);
+            }
+            return;
+        }
+        ResponsePart::Progress { value } => {
+            if value.is_finite()
+                && (0.0..=1.0).contains(value)
+                && let Ok(Value::Record(fields)) = cx.read(g, cell)
+            {
+                let mut fields = (*fields).clone();
+                fields.insert("progress".into(), Value::Number(*value));
+                g.write(cell, Value::record(fields));
+            }
+            return;
+        }
+        ResponsePart::End => {
+            let Some(http) = cx.w.requests.handles.get_mut(&id).and_then(|handle| handle.http.take()) else {
+                return;
+            };
+            cx.w.requests
+                .adapter
+                .as_ref()
+                .ok_or_else(Failure::network)
+                .and_then(|adapter| adapter.finish(&http.member, &http.body))
+        }
+        ResponsePart::Error { .. } => {
+            if let Some(handle) = cx.w.requests.handles.get_mut(&id) {
+                handle.http.take();
+            }
+            Err(Failure::network())
+        }
+    };
+    let value = match result {
+        Ok(value) => fields(id, "success", value, Value::None),
+        Err(failure) => failed_binding(cx, id, failure, None),
+    };
+    terminal_delivery(cx, g, id, cell, reference, value);
 }
 
 fn deliver(cx: &mut Cx<'_>, g: &mut G, reference: &HandleRef) {
@@ -439,6 +673,9 @@ pub(crate) fn begin_delivery(cx: &mut Cx<'_>, g: &mut G, delivery: Delivery) {
         super::transaction::write_kept(cx.w, g, cell, fields);
         cx.w.requests.dirty_results.insert(delivery.handle.id());
         cx.w.requests.active.remove(&delivery.handle.id());
+        if let Some(handle) = cx.w.requests.handles.get_mut(&delivery.handle.id()) {
+            handle.http = None;
+        }
     }
     deliver(cx, g, &delivery.handle);
 }
@@ -524,6 +761,28 @@ pub(crate) fn collect(cx: &mut Cx<'_>, g: &mut G) {
 mod tests {
     use super::*;
     use crate::runtime::tests::{Harness, package};
+
+    #[test]
+    fn store_snapshot_rejects_unsafe_paths_and_size_before_sending() {
+        for path in
+            ["../escape", "/absolute", "a//b", "a/./b", ".hidden", "a/..", "C:drive", "a\\b", "nul\0file"]
+        {
+            let files = record(&[(path, Value::text("bytes"))]);
+            let Value::Record(args) = record(&[("files", files)]) else { panic!() };
+            assert!(store_files(&args).is_err(), "{path:?}");
+        }
+        let Value::Record(args) = record(&[(
+            "files",
+            record(&[("a", Value::File(FileRef::new("a", "", vec![0; RESPONSE_SIZE])))]),
+        )]) else {
+            panic!()
+        };
+        assert_eq!(store_files(&args).unwrap_err().code, "R7303");
+        let Value::Record(args) = record(&[("prefix", Value::text("a/b")), ("files", record(&[]))]) else {
+            panic!()
+        };
+        assert_eq!(store_request("system.store.create", &args).unwrap_err().code, "R7005");
+    }
 
     #[test]
     fn terminal_handles_are_reclaimed_when_forgotten_and_kept_when_observed() {

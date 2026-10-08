@@ -98,6 +98,7 @@ fn step_stays(script: &[Step], keep: &[bool], i: usize, subject: &str) -> bool {
     let next = keep.get(i + 1).copied().unwrap_or(false);
     match &step.act {
         Act::NewProject { .. } => true,
+        Act::CreateDeclaration { .. } | Act::SetDeclaration { .. } | Act::ApplyDeclarations => false,
         Act::PageName { text } => SCOPE.iter().any(|s| s.starts_with(&format!("pages/{text}.dsn#"))),
         Act::Entry { text } => SCOPE
             .iter()
@@ -134,6 +135,7 @@ pub fn describe(act: &Act) -> String {
         Act::NewProject { identity } => {
             format!("Project: `Package` kutusuna `{identity}` yaz, New project'e bas.")
         }
+        Act::CreateDeclaration { .. } | Act::SetDeclaration { .. } | Act::ApplyDeclarations => act.describe(),
         Act::Create { kind } if kind == "template" => "Templates: + Template'e bas.".into(),
         Act::Create { .. } => "Pages: + Page'e bas.".into(),
         Act::PageName { text } => format!("Pages, Page name: `{text}` yaz, Enter."),

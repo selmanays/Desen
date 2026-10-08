@@ -45,6 +45,12 @@ pub enum Act {
     Entry { text: String },
     /// Properties: the selected root's canvas coordinates.
     Place { x: String, y: String },
+    /// Declarations: choose a kind, name and (for a member) its result type.
+    CreateDeclaration { kind: String, name: String, result: Option<String> },
+    /// Declarations: select a declaration and write one named field or option.
+    SetDeclaration { target: String, text: String },
+    /// Declarations: check and commit the complete staged declaration draft.
+    ApplyDeclarations,
     /// Pages: + Page.
     Create { kind: String },
     /// Pages: a page's row.
@@ -84,6 +90,11 @@ impl Act {
     pub fn perform(&self, ui: &mut Ui) -> Outcome {
         match self {
             Act::NewProject { identity } => ui.new_project(identity),
+            Act::CreateDeclaration { kind, name, result } => {
+                ui.create_declaration(kind, name, result.as_deref())
+            }
+            Act::SetDeclaration { target, text } => ui.set_declaration(target, text),
+            Act::ApplyDeclarations => ui.apply_declarations(),
             Act::Create { kind } => ui.create(kind),
             Act::PageName { text } => ui.page_name(text),
             Act::AddRoot => ui.add_root(),
@@ -104,6 +115,16 @@ impl Act {
         match self {
             Act::NewProject { identity } => {
                 format!("Project: write `{identity}` in Package, then press New project.")
+            }
+            Act::CreateDeclaration { kind, name, result } => format!(
+                "Declarations: choose `{kind}`, name `{name}`, result `{}`; press Add declaration.",
+                result.as_deref().unwrap_or("")
+            ),
+            Act::SetDeclaration { target, text } => {
+                format!("Declarations: select `{target}`, write `{text}`; press Apply declaration value.")
+            }
+            Act::ApplyDeclarations => {
+                "Declarations: press Apply declarations to check and commit the staged draft.".into()
             }
             Act::Create { kind } if kind == "template" => "Templates: press + Template.".into(),
             Act::Create { .. } => "Pages: press + Page.".into(),
@@ -217,16 +238,40 @@ pub fn uncovered(key: &AnswerKey) -> Vec<String> {
     if k.manifest.renames.is_some() {
         out.push("package.dsn#manifest/renames".into());
     }
-    if let Some(contract) = &k.contract {
-        out.extend(contract.types.iter().map(|t| format!("contract.dsn#type:{}", t.name)));
-        out.extend(contract.data.iter().map(|m| format!("contract.dsn#data:{}", m.name)));
-        out.extend(contract.actions.iter().map(|m| format!("contract.dsn#action:{}", m.name)));
-    }
-    if let Some(types) = &k.types {
-        out.extend(types.types.iter().map(|t| format!("types.dsn#type:{}", t.name)));
+    // Declaration rows parse the exact grammar they write, rather than a
+    // property grammar. A member's empty sample is made by the real create
+    // command; samples with authored options still need their own controls.
+    for act in declarations(k) {
+        if let Act::SetDeclaration { target, text } = act {
+            let typed = declaration_type_target(&target);
+            let parsed = if typed {
+                desen_core::syntax::parse_type(&text)
+            } else {
+                desen_core::syntax::parse_value("value", &text)
+            };
+            if parsed.is_err() {
+                out.push(format!("{target}: no declaration value row"));
+            }
+        }
     }
     out.extend(k.variables.keys().map(|n| format!("variables/{n}.dsn#{n}")));
-    out.extend(k.samples.keys().map(|n| format!("samples/{n}.dsn#{n}")));
+    for (name, sample) in &k.samples {
+        let created =
+            k.contract.as_ref().is_some_and(|c| c.data.iter().chain(&c.actions).any(|m| m.name == *name));
+        if !created || !sample.options.is_empty() {
+            out.push(format!("samples/{name}.dsn#{name}"));
+        }
+    }
+    if let Some(contract) = &k.contract {
+        for member in contract.data.iter().chain(&contract.actions) {
+            if !k.samples.contains_key(&member.name) {
+                out.push(format!(
+                    "samples/{}.dsn: create writes an empty sample absent from the answer key",
+                    member.name
+                ));
+            }
+        }
+    }
     for asset in folder.images.iter().chain(&folder.vectors).chain(&folder.fonts) {
         let variant = asset.variant.as_ref().map_or(String::new(), |v| format!("@{v}"));
         out.push(format!("asset {}{variant}.{}", asset.name, asset.format.extension()));
@@ -267,6 +312,76 @@ pub fn uncovered(key: &AnswerKey) -> Vec<String> {
                 } else if let Err(why) = enterable(k, &member.value) {
                     out.push(format!("{at}: {why}"));
                 }
+            }
+        }
+    }
+    out
+}
+
+pub fn declaration_type_target(target: &str) -> bool {
+    target.rsplit_once('/').is_some_and(|(_, member)| {
+        member.starts_with("field:") || member.starts_with("param:") || matches!(member, "result" | "alias")
+    })
+}
+
+/// Every declaration is created through its visible form. Ordered fields
+/// and parameters are then appended through the selected declaration's row.
+fn declarations(k: &Package) -> Vec<Act> {
+    let mut out = Vec::new();
+    let types = k
+        .contract
+        .iter()
+        .flat_map(|c| c.types.iter().map(|t| ("contract-type", "contract.dsn", t)))
+        .chain(k.types.iter().flat_map(|c| c.types.iter().map(|t| ("type", "types.dsn", t))))
+        .collect::<Vec<_>>();
+    for (kind, _, decl) in &types {
+        out.push(Act::CreateDeclaration { kind: (*kind).into(), name: decl.name.clone(), result: None });
+    }
+    for (_, file, decl) in types {
+        let source = format!("{file}#type:{}", decl.name);
+        for field in &decl.fields {
+            out.push(Act::SetDeclaration {
+                target: format!("{source}/field:{}", field.name),
+                text: ui::shown("type", &field.ty),
+            });
+        }
+        if let Some(alias) = &decl.alias {
+            out.push(Act::SetDeclaration {
+                target: format!("{source}/alias"),
+                text: ui::shown("type", alias),
+            });
+        }
+        if let Some(key) = &decl.key {
+            out.push(Act::SetDeclaration {
+                target: format!("{source}/key"),
+                text: ui::shown("value", &Value::text(key)),
+            });
+        }
+    }
+    if let Some(contract) = &k.contract {
+        for (kind, label, member) in contract
+            .data
+            .iter()
+            .map(|m| ("data-member", "data", m))
+            .chain(contract.actions.iter().map(|m| ("action-member", "action", m)))
+        {
+            out.push(Act::CreateDeclaration {
+                kind: kind.into(),
+                name: member.name.clone(),
+                result: Some(ui::shown("type", &member.result)),
+            });
+            let source = format!("contract.dsn#{label}:{}", member.name);
+            for param in &member.params {
+                out.push(Act::SetDeclaration {
+                    target: format!("{source}/param:{}", param.name),
+                    text: ui::shown("type", &param.ty),
+                });
+            }
+            for (option, value) in &member.options {
+                out.push(Act::SetDeclaration {
+                    target: format!("{source}/option:{option}"),
+                    text: ui::shown("value", &value.value),
+                });
             }
         }
     }
@@ -448,6 +563,13 @@ pub fn generate(key: &AnswerKey) -> Result<Vec<Step>, Vec<String>> {
     let one = |r: Result<(), String>| r.map_err(|why| vec![why]);
     let mut g = Generator { ui: Ui::launch(key.files.clone()), steps: Vec::new() };
     one(g.act(Act::NewProject { identity: format!("{}/{}", k.manifest.owner, k.manifest.name) }))?;
+    let declaration_steps = declarations(k);
+    if !declaration_steps.is_empty() {
+        for act in declaration_steps {
+            one(g.act(act))?;
+        }
+        one(g.act(Act::ApplyDeclarations))?;
+    }
     let slots = ui::slots();
     let mut todo: Vec<(String, String, Vec<Line>)> = Vec::new();
     for (index, (name, page)) in k.pages.iter().enumerate() {

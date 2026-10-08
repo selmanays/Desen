@@ -169,12 +169,14 @@ Bu dosya ontology'nin 11 STATE, 12 LOGIC, 13 EVENTS, 14 ACTIONS, 15 DATA, 16 NET
 | `logic.functions.document.check` | function | → [L05] | — | call | Every publish check and the required engine. |
 | `logic.functions.document.expand` | function | → [L05] | — | call | `env`. The canvas trees of a top-level thing named by its canonical source identity; returns a list, including every repeated root. |
 | `logic.functions.document.examples` | function | → [L05] | — | call | The names of a root's examples. |
+| `logic.functions.document.run-commands` | function | → [L05] | — | call | Editor komutlarını atomik transaction olarak uygular; son checker reddinin adayını ayrı draft olarak döndürür. |
 | `logic.functions.document.run-command` | function | → [L05] | — | call | Runs one editor command on a document: the resulting document, open page and selection, or why the command was refused. |
 | `logic.functions.document.value-controls` | function | → [L05] | — | call | A thing line's single-value choice texts and literal input kinds from its schema facet or instance parameter type; does not write the document or search command completion. |
 | `logic.functions.document.escape-identity` | function | → [L05] | — | call | Escapes one part of a document identity. |
 | `logic.functions.document.parse-expr` | function | → [L05] | — | call | Parses a single expression. |
 | `logic.functions.document.format-expr` | function | → [L05] | — | call | Writes a single expression. |
 | `logic.functions.document.expr` | function | → [L05] | — | call | Builds a single expression node. |
+| `logic.functions.document.parse-type` | function | → [L05] | — | call | Bir declaration type node'unu okur. |
 | `logic.functions.document.parse-value` | function | → [L05] | — | call | Parses a single member value as a line with the given key would read it. |
 | `logic.functions.document.format-value` | function | → [L05] | — | call | Writes a single member value for a given key. |
 | `logic.functions.document.parse-key` | function | → [L05] | — | call | Parses a key into canonical key text. |

@@ -1,7 +1,8 @@
 //! The baseline of the Playground version 2 Tasks trial (app/docs/version-2.md): `desen check` on
 //! the answer key reports exactly the constructs this engine build lacks
 //! (R7403, 09 §7.3 item 5) and nothing else. As a stage completes one of
-//! them for the subset, its line leaves this list.
+//! them for the subset, its line leaves this list. Unary contract invocation
+//! is supported; data sources and reload remain outside the subset.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -28,7 +29,6 @@ fn answer_key() -> std::path::PathBuf {
 fn the_answer_key_fails_only_on_the_constructs_this_build_lacks() {
     let expected = [
         "pages/tasks-app.dsn:12:3: E R7403 The key `data.binding` is not implemented by this engine build.",
-        "pages/tasks-app.dsn:61:48: E R7403 The action `invoke` is not implemented by this engine build.",
         "pages/tasks-app.dsn:99:34: E R7403 The action `reload` is not implemented by this engine build.",
     ];
     let (code, printed) = check(&answer_key(), &[]);
@@ -36,7 +36,7 @@ fn the_answer_key_fails_only_on_the_constructs_this_build_lacks() {
     assert_eq!(code, Some(1));
 }
 
-/// The same three in the JSON format, with the runtime identity of each use.
+/// The same two in the JSON format, with the runtime identity of each use.
 #[test]
 fn the_answer_key_baseline_names_each_use() {
     let (code, printed) = check(&answer_key(), &["--format", "json"]);
@@ -51,7 +51,6 @@ fn the_answer_key_baseline_names_each_use() {
         list.iter().map(|d| (text(d, "code"), text(d, "severity"), text(d, "identity"))).collect();
     let expected = [
         ("R7403", "error", "pages/tasks-app.dsn#tasks-app@data.binding"),
-        ("R7403", "error", "pages/tasks-app.dsn#tasks-app/form/add@interaction.pointer.click"),
         ("R7403", "error", "pages/tasks-app.dsn#tasks-app/failed/retry@interaction.pointer.click"),
     ];
     assert_eq!(found, expected.map(|(c, s, i)| (c.to_string(), s.to_string(), i.to_string())), "{printed}");

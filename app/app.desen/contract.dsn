@@ -1,0 +1,9 @@
+type Publication
+  identity: text
+  version: text
+  engine: text
+  hash: text
+  files: map<file>
+
+action publish(files: map<file>): Publication
+  errors: [invalid-design, unauthorized]

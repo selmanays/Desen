@@ -98,6 +98,19 @@ pub fn load(
     data: &DataDir,
     problems: &mut Vec<Problem>,
 ) -> Option<Source> {
+    load_with_bindings(host, t, archives, data, problems, None)
+}
+
+/// Every fallback is executed with the same explicit developer bindings.
+/// Failing to read a supplied bindings file happens before the load policy.
+pub fn load_with_bindings(
+    host: &mut Host,
+    t: f64,
+    archives: Archives,
+    data: &DataDir,
+    problems: &mut Vec<Problem>,
+    bindings: Option<Vec<u8>>,
+) -> Option<Source> {
     let last_good = data.last_good();
     for (source, bytes) in candidates(archives, last_good.clone()) {
         let archive = match bytes.read() {
@@ -110,7 +123,11 @@ pub fn load(
         };
         let message = Message {
             t,
-            body: MessageBody::Load(Load { archive: archive.clone(), hash: None, bindings: None }),
+            body: MessageBody::Load(Load {
+                archive: archive.clone(),
+                hash: None,
+                bindings: bindings.clone(),
+            }),
         };
         match host.send(message) {
             HostOutput::Load(result) if result.ok => {
@@ -188,6 +205,34 @@ mod tests {
     fn picky_host() -> (Host, Rc<RefCell<Vec<Vec<u8>>>>) {
         let seen = Rc::new(RefCell::new(Vec::new()));
         (Host::new(Box::new(Picky(seen.clone())), Box::new(NoRaster), Box::new(NoRaster)), seen)
+    }
+
+    #[test]
+    fn explicit_bindings_follow_the_current_archive_and_each_fallback() {
+        struct Bound(Rc<RefCell<Vec<Option<Vec<u8>>>>>);
+        impl Core for Bound {
+            fn send(&mut self, message: Message) -> Reply {
+                let MessageBody::Load(load) = message.body else { return Reply::None };
+                self.0.borrow_mut().push(load.bindings);
+                Reply::Load(LoadResult {
+                    hash: [0; 32],
+                    ok: load.archive.starts_with(b"good"),
+                    reason: None,
+                    diagnostics: Vec::new(),
+                })
+            }
+        }
+        let (_temp, data, bundled) =
+            folder("bindings-fallback", Some(b"broken previous"), Some(b"good bundled"));
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let mut host = Host::new(Box::new(Bound(seen.clone())), Box::new(NoRaster), Box::new(NoRaster));
+        let archives = Archives { given: Some(b"broken given".to_vec()), bundled: Some(bundled) };
+        let bindings = Some(b"developer bindings".to_vec());
+        assert_eq!(
+            load_with_bindings(&mut host, 1.0, archives, &data, &mut Vec::new(), bindings.clone()),
+            Some(Source::Bundled)
+        );
+        assert_eq!(seen.borrow().as_slice(), [bindings.clone(), bindings.clone(), bindings]);
     }
 
     /// A data folder with `last_good` (when given) and a bundled copy

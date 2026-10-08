@@ -229,3 +229,11 @@ pub fn parse_expr(source: &str) -> Result<Value, Vec<Diagnostic>> {
         parser::SingleResult::Key(_) => Err(Vec::new()),
     }
 }
+
+/// Reads a declaration type using the same grammar as contract results and fields.
+pub fn parse_type(source: &str) -> Result<Value, Vec<Diagnostic>> {
+    match single(source, parser::Single::Type)? {
+        parser::SingleResult::Value(value) => Ok(value),
+        parser::SingleResult::Key(_) => Err(Vec::new()),
+    }
+}

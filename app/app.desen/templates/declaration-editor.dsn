@@ -1,0 +1,286 @@
+// Contract and type authoring uses ordinary document commands. Types are parsed
+// as types; options use the same value parser as other authored expressions.
+thing declaration-editor
+  geometry.size.width: fill
+  state.local: {
+    $open: boolean = false,
+    $kind: contract-type | type | data-member | action-member = contract-type,
+    $name: text = "",
+    $resultText: text = "",
+    $subject: text?,
+    $member: text = "",
+    $valueText: text = "",
+    $error: text?,
+    $commands: list<desen::Command> = [],
+    $draft: desen::Package?,
+    $diagnostics: list<desen::Diagnostic> = [],
+  }
+  state.derived: {
+    $view: desen::Package = $draft ?? $document,
+    $declarations = concat(map($view.contract.types ?? [], $decl -> { target: "contract.dsn#type:{$decl.name}", kind: type, item: $decl }), map($view.types.types ?? [], $decl -> { target: "types.dsn#type:{$decl.name}", kind: type, item: $decl }), map($view.contract.data ?? [], $decl -> { target: "contract.dsn#data:{$decl.name}", kind: member, item: $decl }), map($view.contract.actions ?? [], $decl -> { target: "contract.dsn#action:{$decl.name}", kind: member, item: $decl })),
+    $selected = first(filter($declarations, $decl -> $decl.target == $subject)),
+    $entries = $selected == none ? [] : $selected.kind == type ? concat(map($selected.item.fields ?? [], $field -> { member: "field:{$field.name}", text: format-value("type", $field.type, true) }), [{ member: "key", text: $selected.item.key == none ? "" : format-value("value", $selected.item.key, true) }], [{ member: "alias", text: $selected.item.alias == none ? "" : format-value("type", $selected.item.alias, true) }]) : concat(map($selected.item.params ?? [], $param -> { member: "param:{$param.name}", text: format-value("type", $param.type, true) }), [{ member: "result", text: format-value("type", $selected.item.result, true) }], map(keys($selected.item.options ?? {}), $key -> { member: "option:{$key}", text: format-value("value", $selected.item.options[$key].value, true) })),
+    $typeValue: boolean = starts-with($member, "field:") or starts-with($member, "param:") or $member in ["result", "alias"],
+  }
+  // A changed editing session abandons this uncommitted declaration draft.
+  logic.when($document, changes): if count($commands) > 0 then [
+    set $commands = [],
+    set $draft = none,
+    set $diagnostics = [],
+    set $subject = none,
+    set $error = none,
+  ]
+  events.custom: [change: { document: desen::Package }]
+  accessibility.role: group
+  accessibility.label: "Declarations editor"
+  structure.template: true
+  structure.parameters: { $document: desen::Package }
+
+  thing header
+    layout.distribution.padding.horizontal: 8
+    layout.distribution.padding.vertical: 6
+    interaction.pointer.click: set $open = not $open
+    interaction.focus.focusable: true
+    accessibility.role: button
+    accessibility.label: "Declarations"
+    accessibility.state.expanded: $open
+
+    thing label
+      content.text.value: $open ? "↑ Declarations" : "↓ Declarations"
+      content.text.weight: 600
+      content.text.size: 11
+      content.text.fill: #6B6B6B
+
+  thing body
+    existence.mounted: $open
+    geometry.size.max.height: 240
+    layout.distribution.gap: 4
+    layout.distribution.padding: 8
+    scroll.scrollable: true
+    accessibility.role: group
+    accessibility.label: "Declaration controls"
+
+    thing kind
+      active: $kind == $choice.kind
+      label: $choice.label
+      events.on.press: set $kind = $choice.kind
+      structure.instance: tool-button
+      structure.each: [{ kind: contract-type, label: "Contract type" }, { kind: type, label: "Type" }, { kind: data-member, label: "Data" }, { kind: action-member, label: "Action" }] as $choice key $choice.kind
+
+    thing declaration-name
+      appearance.fill.color: #FFFFFF
+      appearance.border.width: 1
+      appearance.border.color: #D0D0D0
+      appearance.border.radius: 4
+
+      thing text
+        layout.distribution.padding: 6
+        content.text.size: 12
+        content.text.fill: #1E1E1E
+        input.value: $name
+        input.type: line
+        accessibility.label: "Declaration name"
+
+    thing declaration-type
+      existence.mounted: $kind in [data-member, action-member]
+      appearance.fill.color: #FFFFFF
+      appearance.border.width: 1
+      appearance.border.color: #D0D0D0
+      appearance.border.radius: 4
+
+      thing text
+        layout.distribution.padding: 6
+        content.text.size: 12
+        content.text.fill: #1E1E1E
+        input.value: $resultText
+        input.type: line
+        accessibility.label: "Declaration type"
+
+    thing add
+      enabled: $document.language == 1 and trim($name) != ""
+      label: "Add declaration"
+      events.on.press: [
+        let $parsed = $kind in [data-member, action-member] ? parse-type($resultText) : none,
+        let $errors = filter($parsed.diagnostics ?? [], $diagnostic -> $diagnostic.severity == error),
+        if count($errors) > 0 then set $error = first($errors).message else [
+          let $createdName = trim($name),
+          let $next = concat($commands, [{ op: create, kind: $kind, name: $createdName, type: $parsed.value }]),
+          let $done = run-commands($document, $next, none, none),
+          set $error = $done.refusal == none or $done.draft != none ? none : first($done.diagnostics).message ?? $done.refusal,
+          if $done.refusal == none or $done.draft != none then [
+            set $commands = $next,
+            set $draft = $done.draft ?? $done.document,
+            set $diagnostics = $done.diagnostics,
+            set $subject = match { $kind == contract-type: "contract.dsn#type:{$createdName}", $kind == type: "types.dsn#type:{$createdName}", $kind == data-member: "contract.dsn#data:{$createdName}", _: "contract.dsn#action:{$createdName}" },
+            set $member = "",
+            set $valueText = "",
+          ],
+        ],
+      ]
+      structure.instance: tool-button
+
+    thing declaration
+      active: $subject == $item.target
+      label: $item.target
+      events.on.press: [
+        set $subject = $item.target,
+        set $name = $item.item.name,
+        set $member = "",
+        set $valueText = "",
+        set $error = none,
+      ]
+      structure.instance: tool-button
+      structure.each: $declarations as $item key $item.target
+
+    thing selected
+      existence.mounted: $selected != none
+      layout.distribution.gap: 4
+
+      thing entry
+        label: "{$subject}/{$entry.member}"
+        events.on.press: [
+          set $member = $entry.member,
+          set $valueText = $entry.text,
+          set $error = none,
+        ]
+        structure.instance: tool-button
+        structure.each: $entries as $entry key $entry.member
+
+      thing member-hint
+        content.text.value: $selected.kind == type ? "field:name, key, alias" : "param:name, result, option:errors"
+        content.text.size: 10
+        content.text.fill: #6B6B6B
+
+      thing member
+        appearance.fill.color: #FFFFFF
+        appearance.border.width: 1
+        appearance.border.color: #D0D0D0
+        appearance.border.radius: 4
+
+        thing text
+          layout.distribution.padding: 6
+          content.text.size: 12
+          content.text.fill: #1E1E1E
+          input.value: $member
+          input.type: line
+          accessibility.label: "Declaration member"
+
+      thing value
+        appearance.fill.color: #FFFFFF
+        appearance.border.width: 1
+        appearance.border.color: #D0D0D0
+        appearance.border.radius: 4
+
+        thing text
+          layout.distribution.padding: 6
+          content.text.size: 12
+          content.text.fill: #1E1E1E
+          input.value: $valueText
+          input.type: line
+          accessibility.label: "Declaration value"
+
+      thing apply
+        enabled: trim($member) != ""
+        label: "Apply declaration value"
+        events.on.press: [
+          let $parsed = $typeValue ? parse-type($valueText) : parse-value("value", $valueText),
+          let $errors = filter($parsed.diagnostics, $diagnostic -> $diagnostic.severity == error),
+          if count($errors) > 0 then set $error = first($errors).message else [
+            let $next = concat($commands, [{ op: set, target: "{$subject}/{$member}", value: $parsed.value }]),
+            let $done = run-commands($document, $next, none, none),
+            set $error = $done.refusal == none or $done.draft != none ? none : first($done.diagnostics).message ?? $done.refusal,
+            if $done.refusal == none or $done.draft != none then [
+              set $commands = $next,
+              set $draft = $done.draft ?? $done.document,
+              set $diagnostics = $done.diagnostics,
+            ],
+          ],
+        ]
+        structure.instance: tool-button
+
+      thing remove
+        enabled: trim($member) != ""
+        label: "Remove declaration value"
+        events.on.press: [
+          let $next = concat($commands, [{ op: remove, target: "{$subject}/{$member}" }]),
+          let $done = run-commands($document, $next, none, none),
+          set $error = $done.refusal == none or $done.draft != none ? none : first($done.diagnostics).message ?? $done.refusal,
+          if $done.refusal == none or $done.draft != none then [
+            set $commands = $next,
+            set $draft = $done.draft ?? $done.document,
+            set $diagnostics = $done.diagnostics,
+            set $member = "",
+            set $valueText = "",
+          ],
+        ]
+        structure.instance: tool-button
+
+      thing rename
+        label: "Rename declaration"
+        events.on.press: [
+          let $next = concat($commands, [{ op: rename, target: $subject, name: trim($name) }]),
+          let $done = run-commands($document, $next, none, none),
+          set $error = $done.refusal == none or $done.draft != none ? none : first($done.diagnostics).message ?? $done.refusal,
+          if $done.refusal == none or $done.draft != none then [
+            set $commands = $next,
+            set $draft = $done.draft ?? $done.document,
+            set $diagnostics = $done.diagnostics,
+            set $subject = none,
+          ],
+        ]
+        structure.instance: tool-button
+
+      thing delete
+        label: "Delete declaration"
+        events.on.press: [
+          let $next = concat($commands, [{ op: delete, target: $subject }]),
+          let $done = run-commands($document, $next, none, none),
+          set $error = $done.refusal == none or $done.draft != none ? none : first($done.diagnostics).message ?? $done.refusal,
+          if $done.refusal == none or $done.draft != none then [
+            set $commands = $next,
+            set $draft = $done.draft ?? $done.document,
+            set $diagnostics = $done.diagnostics,
+            set $subject = none,
+          ],
+        ]
+        structure.instance: tool-button
+
+    thing apply-draft
+      enabled: count($commands) > 0
+      label: "Apply declarations"
+      events.on.press: [
+        let $done = run-commands($document, $commands, none, none),
+        set $diagnostics = $done.diagnostics,
+        if $done.refusal == none then [
+          emit change { document: $done.document },
+          set $commands = [],
+          set $draft = none,
+          set $diagnostics = [],
+          set $error = none,
+        ],
+      ]
+      structure.instance: tool-button
+
+    thing discard-draft
+      enabled: count($commands) > 0
+      label: "Discard declarations"
+      events.on.press: [
+        set $commands = [],
+        set $draft = none,
+        set $diagnostics = [],
+        set $subject = none,
+        set $error = none,
+      ]
+      structure.instance: tool-button
+
+    thing diagnostic
+      content.text.value: "{$diagnostic.code}: {$diagnostic.message}"
+      content.text.size: 11
+      content.text.fill: #F24822
+      structure.each: $diagnostics as $diagnostic, $position key $position
+
+    thing error
+      existence.mounted: $error != none
+      content.text.value: $error ?? ""
+      content.text.size: 11
+      content.text.fill: #F24822

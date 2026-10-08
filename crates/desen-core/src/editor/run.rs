@@ -143,6 +143,93 @@ pub fn run_command(
     Ok((Value::record(fields.into_iter().map(|(k, v)| (Rc::from(k), v)).collect::<Record>()), bytes))
 }
 
+/// A command transaction uses ordinary edits in order and checks only its final
+/// candidate. A refused transaction returns the original document; a checker
+/// refusal also returns the candidate separately for an editor's draft controls.
+pub fn run_commands(
+    document: &Value,
+    commands: &Value,
+    selection: Option<&Value>,
+    page: Option<&Value>,
+) -> EvalResult<(Value, u64)> {
+    let editor = prepared(document)?;
+    let Value::Record(original) = document else {
+        return Err(EvalError::new("R7006", "The document does not fit `desen::Package`."));
+    };
+    let Value::List(commands) = commands else {
+        return Err(EvalError::new("R7006", "`run-commands` needs a list of commands."));
+    };
+    let records = commands.iter().map(command_record).collect::<EvalResult<Vec<_>>>()?;
+    let selection = optional_text(selection, "selection")?;
+    let page = optional_text(page, "page")?;
+    let editor = selected(opened(editor, page), selection);
+    let mut candidate = editor.clone();
+    let mut map = super::validity::IdentityMap::default();
+    let mut written = Vec::<String>::new();
+    let mut refusal = None;
+    for record in records {
+        let outcome = read(&record, candidate.document()).and_then(|command| candidate.run(&command));
+        let outcome = match outcome {
+            Ok(outcome) => outcome,
+            Err(error) => {
+                refusal = Some(error);
+                break;
+            }
+        };
+        written = written.into_iter().filter_map(|identity| outcome.map.map(&identity)).collect();
+        written.extend(outcome.written);
+        map.then(&outcome.map);
+        if let Some(document) = outcome.document {
+            candidate.document = Rc::new(document);
+        }
+        candidate.page = outcome.page;
+        candidate.selection = outcome.selection;
+    }
+    let mut bytes = editor.canonical_bytes().ok_or_else(unprintable)?;
+    let mut draft = Value::None;
+    if refusal.is_none() {
+        candidate.errors = super::validity::Errors::of(candidate.document());
+        bytes += candidate.canonical_bytes().unwrap_or(0);
+        let diagnostics = candidate
+            .errors
+            .new_since(&editor.errors, &map)
+            .into_iter()
+            .filter(|diagnostic| diagnostic.code != "D6203" && super::validity::wrote(&written, diagnostic))
+            .cloned()
+            .collect::<Vec<_>>();
+        if !diagnostics.is_empty() {
+            draft = with_package(original, candidate.document());
+            refusal =
+                Some(Rejection { message: "The command transaction would add errors.".into(), diagnostics });
+        }
+    }
+    let (next_document, next) = if refusal.is_none() {
+        if candidate.document() == editor.document() {
+            (document.clone(), &candidate)
+        } else {
+            let document = with_package(original, candidate.document());
+            remember(&document, &candidate);
+            (document, &candidate)
+        }
+    } else {
+        (document.clone(), &editor)
+    };
+    let (message, diagnostics) =
+        refusal.map_or((Value::None, Vec::new()), |error| (Value::text(&error.message), error.diagnostics));
+    let fields = [
+        ("document", next_document),
+        ("draft", draft),
+        ("page", next.page().map_or(Value::None, |page| Value::text(&page.file()))),
+        ("selection", next.selection().map_or(Value::None, |thing| Value::text(&thing.identity()))),
+        ("refusal", message),
+        ("diagnostics", Value::list(diagnostics.iter().map(diagnostic_value).collect())),
+    ];
+    Ok((
+        Value::record(fields.into_iter().map(|(key, value)| (Rc::from(key), value)).collect::<Record>()),
+        bytes,
+    ))
+}
+
 /// The command as a `desen::Command`: a record with every field the type
 /// declares, the ones left out `none` (05 §3.8 item 2).
 fn command_record(command: &Value) -> EvalResult<Rc<Record>> {
@@ -286,16 +373,27 @@ fn coordinates(command: &Record, op: &str) -> Result<CanvasPlacement, Rejection>
     Ok(CanvasPlacement { x: number("x")?, y: number("y")? })
 }
 
-/// `create(kind, name, type)`: this build makes empty authoring pages. With
-/// no name the page takes the engine's (08 §8.7 item 2).
+/// `create(kind, name, type)` makes an authoring source or declaration.
+/// Without a name it takes the engine's (08 §8.7 item 2).
 fn create(command: &Record, document: &Package) -> Result<Command, Rejection> {
     let kind = match symbol(command, "kind").as_deref() {
         Some("page") => CreateKind::Page,
         Some("template") => CreateKind::Template,
+        Some("type") => CreateKind::Type,
+        Some("contract-type") => CreateKind::ContractType,
+        Some("action-member") => CreateKind::ActionMember,
+        Some("data-member") => CreateKind::DataMember,
         Some(other) => return Err(not_implemented(&format!("`create` of a `{other}`"))),
         None => return Err(needs("create", "a kind")),
     };
     let name = text(command, "name").unwrap_or_else(|| names::create_name(document, kind, None));
+    if matches!(kind, CreateKind::ActionMember | CreateKind::DataMember) {
+        let ty = command
+            .get("type")
+            .filter(|ty| !ty.is_none())
+            .ok_or_else(|| needs("create", "a result type node"))?;
+        return Ok(Command::CreateTyped(kind, name, ty.clone()));
+    }
     if command.get("type").is_some_and(|ty| !ty.is_none()) {
         return Err(Rejection::new(format!("A `{}` is created without a type.", kind.label())));
     }
@@ -305,6 +403,24 @@ fn create(command: &Record, document: &Package) -> Result<Command, Rejection> {
 /// The editor command a `desen::Command` names (08 §8.3), on `document`.
 fn read(command: &Record, document: &Package) -> Result<Command, Rejection> {
     let op = symbol(command, "op").unwrap_or_else(|| Rc::from(""));
+    if matches!(&*op, "set" | "remove" | "delete" | "rename") {
+        let identity = target(command, &op)?;
+        if super::declaration::recognizes(&identity) {
+            return match &*op {
+                "set" => Ok(Command::SetDeclaration(
+                    identity,
+                    command.get("value").cloned().unwrap_or(Value::None),
+                )),
+                "remove" => Ok(Command::RemoveDeclaration(identity)),
+                "delete" => Ok(Command::DeleteDeclaration(identity)),
+                "rename" => Ok(Command::RenameDeclaration(
+                    identity,
+                    text(command, "name").ok_or_else(|| needs("rename", "a name"))?,
+                )),
+                _ => Err(not_implemented(&format!("The command `{op}`"))),
+            };
+        }
+    }
     match &*op {
         "open" => {
             let target = target(command, "open")?;

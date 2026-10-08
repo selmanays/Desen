@@ -4,6 +4,12 @@ Kurucunun sorgulamasıyla ortaya çıkan önemli konular. Her soru neyi açığa
 
 Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **uygulanıyor**, **kapandı**.
 
+## 2026-10-08 — Kaydetme geçmişi ve yayınlama planı
+
+**Kurucunun isteği.** Tasarım dosyası otomatik kaydedilsin; tasarımcı adlandırdığı kayıt noktaları oluşturabilsin. Yayınlanan tasarım gerçek ortamlarda kullanılacak paket olsun; geliştirici npm’deki `desen` ile reposuna çekip binding’lerini bağlayabilsin. Yeni arayüzler de App’in Desen tasarımında kurulsun. Önce mimari ve klasör önerisi sunulsun; uygulama için onay beklensin.
+
+**Durum: uygulama onaylandı.** Kurucu, sunulan kayıt ve yayınlama planına “onaylıyorum” dedi. `.desen/` tasarım kaynağının dışında `history/` ile kalıcı kayıt geçmişi; seçilmiş konuma otomatik kayıt; tarayıcı desteği olmadığında cihaz içi kalıcı depo ve açık dışa aktarma uygulanacak. Oturum içi `state.history`, kalıcı kayıt geçmişi ve yayın sürümleri ayrı kalacak. Önce kayıt ve geçmiş, sonra ayrı `services/registry/` servisi ile npm/CLI çekme akışı doğrulanacak. Bu onay uzak servis dağıtımı, npm yayını, Git birleştirme veya push onayı değildir.
+
 ## 2026-10-08 — Boş başlangıç, yeni proje ve gerçek proje açma
 
 **Kurucunun talimatı.** App kendi paketini otomatik açmasın; boş başlasın. Yeni proje ve mevcut projeyi açma mevcut arayüzün Desen tasarımında kurulsun. Open project ile App’in kendi paketi de açılabilsin. App’e backend veya ayrı ekran eklenmesin.

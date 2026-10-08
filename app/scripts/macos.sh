@@ -3,4 +3,5 @@
 set -eu
 cd "$(dirname "$0")/../.."
 cargo build --release -p desen-shell-macos
-exec target/release/desen-shell-macos --package app/app.desen
+python3 app/scripts/registry-bindings.py
+exec target/release/desen-shell-macos --package app/app.desen --bindings target/app-web/registry-bindings.json

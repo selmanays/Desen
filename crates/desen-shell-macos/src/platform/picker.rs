@@ -54,6 +54,28 @@ pub fn open(directory: bool, multiple: bool, accept: &[String]) -> Result<Option
     }
 }
 
+/// A user-chosen export path. The panel's overwrite confirmation is the
+/// grant to replace an existing file at that location.
+pub fn save(name: &str) -> Result<Option<PathBuf>, Error> {
+    let _main = MainThread::get()?;
+    let class = ClassRef::get(c"NSSavePanel")?;
+    // SAFETY: +savePanel returns a live +0 NSSavePanel, retained for the
+    // modal loop and its NSURL/NSString reads on the main thread.
+    unsafe {
+        let raw: *mut Object = send(class.as_object(), sel!(c"savePanel"), ());
+        let panel = Id::<Object>::retain(raw).ok_or(Error::Nil("+[NSSavePanel savePanel]"))?;
+        let name = NSString::new(name)?;
+        send::<_, ()>(panel.as_ptr(), sel!(c"setNameFieldStringValue:"), (name.as_object(),));
+        let response: isize = send(panel.as_ptr(), sel!(c"runModal"), ());
+        if response != 1 {
+            return Ok(None);
+        }
+        let url: *mut Object = send(panel.as_ptr(), sel!(c"URL"), ());
+        let path = NSString::retained(send(url, sel!(c"path"), ())).ok_or(Error::Nil("-[NSURL path]"))?;
+        Ok(Some(PathBuf::from(path.to_string_lossy())))
+    }
+}
+
 fn accepted_types(accept: &[String]) -> Result<Vec<Id<Object>>, Error> {
     let class = ClassRef::get(c"UTType")?;
     let mut types = Vec::new();

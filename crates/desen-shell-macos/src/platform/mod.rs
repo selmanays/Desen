@@ -25,6 +25,7 @@ pub mod edit;
 pub mod ffi;
 pub mod file_access;
 pub mod foundation;
+pub mod http;
 pub mod keyboard;
 pub mod menu;
 pub mod objc;

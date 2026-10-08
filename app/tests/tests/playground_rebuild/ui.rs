@@ -63,6 +63,9 @@ pub struct Ui {
     pub pending: Vec<String>,
     /// How many commands have run through `run-command`.
     pub commands: usize,
+    /// Declaration drafts remain separate until the explicit Apply button.
+    pub declaration_commands: Vec<Value>,
+    pub declaration_draft: Option<Value>,
 }
 
 fn field(fields: Vec<(&str, Value)>) -> Value {
@@ -226,7 +229,16 @@ impl Ui {
     pub fn launch(files: Vec<(String, Content)>) -> Ui {
         let (document, _) = parsed(files);
         let package = Rc::new(written(&document).package);
-        Ui { document, package, page: None, selection: None, pending: Vec::new(), commands: 0 }
+        Ui {
+            document,
+            package,
+            page: None,
+            selection: None,
+            pending: Vec::new(),
+            commands: 0,
+            declaration_commands: Vec::new(),
+            declaration_draft: None,
+        }
     }
 
     pub fn package(&self) -> Rc<Package> {
@@ -377,11 +389,100 @@ impl Ui {
             }
             None => {
                 self.hold(document);
+                self.declaration_commands.clear();
+                self.declaration_draft = None;
                 self.page = None;
                 self.select_thing(None);
                 Outcome::Done
             }
         }
+    }
+
+    /// Stage one declaration edit using the real atomic command function.
+    /// A final-checker refusal exposes its candidate to the draft controls;
+    /// a structural refusal keeps the prior draft unchanged.
+    fn stage_declaration(&mut self, command: Value) -> Outcome {
+        let mut next = self.declaration_commands.clone();
+        next.push(command);
+        self.commands += 1;
+        let result =
+            match desen_core::editor::run_commands(&self.document, &Value::list(next.clone()), None, None) {
+                Ok((result, _)) => result,
+                Err(error) => return Outcome::Error(error.message),
+            };
+        let draft = get(&result, "draft").filter(|value| **value != Value::None);
+        if let Some(refusal) = text_of(get(&result, "refusal"))
+            && draft.is_none()
+        {
+            return Outcome::Refused(refusal);
+        }
+        self.declaration_draft = draft.or_else(|| get(&result, "document")).cloned();
+        self.declaration_commands = next;
+        Outcome::Done
+    }
+
+    pub fn create_declaration(&mut self, kind: &str, name: &str, result: Option<&str>) -> Outcome {
+        let ty = match result {
+            Some(text) => match desen_core::syntax::parse_type(text) {
+                Ok(value) => value,
+                Err(errors) => {
+                    return Outcome::Error(
+                        errors.first().map_or("The type does not parse.".into(), |d| d.message.clone()),
+                    );
+                }
+            },
+            None => Value::None,
+        };
+        self.stage_declaration(field(vec![
+            ("op", Value::symbol("create")),
+            ("kind", Value::symbol(kind)),
+            ("name", Value::text(name)),
+            ("type", ty),
+        ]))
+    }
+
+    pub fn set_declaration(&mut self, target: &str, text: &str) -> Outcome {
+        let parsed = if super::script::declaration_type_target(target) {
+            desen_core::syntax::parse_type(text)
+        } else {
+            desen_core::syntax::parse_value("value", text)
+        };
+        let value = match parsed {
+            Ok(value) => value,
+            Err(errors) => {
+                return Outcome::Error(
+                    errors.first().map_or("The value does not parse.".into(), |d| d.message.clone()),
+                );
+            }
+        };
+        self.stage_declaration(field(vec![
+            ("op", Value::symbol("set")),
+            ("target", Value::text(target)),
+            ("value", value),
+        ]))
+    }
+
+    pub fn apply_declarations(&mut self) -> Outcome {
+        if self.declaration_commands.is_empty() {
+            return Outcome::Unchanged;
+        }
+        self.commands += 1;
+        let result = match desen_core::editor::run_commands(
+            &self.document,
+            &Value::list(self.declaration_commands.clone()),
+            None,
+            None,
+        ) {
+            Ok((result, _)) => result,
+            Err(error) => return Outcome::Error(error.message),
+        };
+        if let Some(refusal) = text_of(get(&result, "refusal")) {
+            return Outcome::Refused(refusal);
+        }
+        self.take(&result);
+        self.declaration_commands.clear();
+        self.declaration_draft = None;
+        Outcome::Done
     }
 
     pub fn page_name(&mut self, name: &str) -> Outcome {

@@ -299,6 +299,7 @@ impl Engine {
             reason: None,
             diagnostics: found.iter().map(load_diagnostic).collect(),
         };
+        running.runtime_mut().set_bindings(&document.package, load.bindings.as_deref());
         running.runtime_mut().set_package_files(std::mem::take(&mut document.files));
         self.program = Box::new(running);
         self.document = Some(document);
@@ -577,8 +578,17 @@ impl Engine {
                 self.pipeline.invalidate();
                 self.dirty = true;
             }
-            // This engine has no HTTP requests; stray responses are dropped.
-            MessageBody::Response(_) => {}
+            MessageBody::Response(response) => {
+                let effects = self.program.response(&self.pipeline.geometry(), &response, t);
+                let task = TaskOut {
+                    requests: effects.requests,
+                    diagnostics: self.program.take_diagnostics(),
+                    ..TaskOut::default()
+                };
+                self.finish_task(task, t, out);
+                self.pipeline.invalidate();
+                self.dirty = true;
+            }
             MessageBody::Load(_) | MessageBody::Tick => {}
         }
     }

@@ -239,11 +239,14 @@ fn opening_the_app_package_lists_its_entry_page_and_templates() {
         .collect();
     let labels: Vec<Value> = templates.iter().map(|&r| h.leaf(r, "accessibility.label")).collect();
     let files = [
+        "templates/declaration-editor.dsn",
         "templates/example-editor.dsn",
         "templates/example-name.dsn",
         "templates/layer-row.dsn",
         "templates/node-view.dsn",
         "templates/page-item.dsn",
+        "templates/project-history.dsn",
+        "templates/project-publish.dsn",
         "templates/properties-panel.dsn",
         "templates/property-group.dsn",
         "templates/property-row.dsn",
@@ -298,7 +301,7 @@ fn the_drawn_editor_opens_no_project() {
         "the running editor's project"
     );
     assert_eq!(copies(&h, &pages_prefix()).len(), 1);
-    assert_eq!(copies(&h, &templates_prefix()).len(), 12);
+    assert_eq!(copies(&h, &templates_prefix()).len(), 15);
     let nodes = drawn_nodes(&mut h);
     let ids: Vec<String> = nodes
         .iter()
@@ -465,6 +468,25 @@ fn layers_show_the_open_page_tree_root_first() {
         "open",
         "label",
         "label",
+        "open-saved",
+        "label",
+        "label",
+        "storage-actions",
+        "save",
+        "label",
+        "label",
+        "history",
+        "label",
+        "label",
+        "export",
+        "label",
+        "label",
+        "publish",
+        "label",
+        "label",
+        "save-status",
+        "save-location",
+        "save-error",
         "package",
         "text",
         "entry",
@@ -477,6 +499,10 @@ fn layers_show_the_open_page_tree_root_first() {
         "hint",
         "error",
         "error",
+        "declarations",
+        "header",
+        "label",
+        "body",
         "pages-panel",
         "header",
         "title",
@@ -565,6 +591,8 @@ fn layers_show_the_open_page_tree_root_first() {
         "delete",
         "label",
         "properties-panel",
+        "project-history",
+        "project-publish",
     ];
     assert_eq!(layer_labels(&mut h), names.map(text));
     let depth = |h: &mut Harness, id: &str| {

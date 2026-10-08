@@ -153,6 +153,11 @@ pub trait Program: Scene {
         Effects::default()
     }
 
+    /// An HTTP reply part, with typed action handle updates.
+    fn response(&mut self, _geometry: &Geometry<'_>, _reply: &desen_frame::Response, _t: f64) -> Effects {
+        Effects::default()
+    }
+
     /// The initial transaction of an environment task (07 §12 item 2) in
     /// the open `Environment` task: writes the fields an `environment`
     /// message changed and runs `lifecycle.suspend` when suspension

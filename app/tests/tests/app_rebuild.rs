@@ -285,6 +285,88 @@ fn other_packages_are_rebuilt_too() {
     }
 }
 
+/// Contract declaration controls reconstruct types, fields, member parameters,
+/// result types and options through real commands. The created samples are
+/// part of the answer key and the byte comparison, not ignored by the proof.
+#[test]
+fn declaration_controls_rebuild_contract_and_type_files() {
+    let files = package(&[
+        ("package.dsn", "desen 1\n\npackage acme/contracts\n  version: \"0.0.0\"\n  engine: \"1.0\"\n"),
+        ("pages/blank.dsn", "page blank\n"),
+        ("types.dsn", "type Config\n  enabled: boolean\n"),
+        (
+            "contract.dsn",
+            "type Receipt\n  id: text\n\ntype Results = list<Receipt>\n\ndata receipts(limit: number?): Results\n\naction submit(items: list<Receipt>): Receipt\n  errors: [invalid-design]\n",
+        ),
+        ("samples/receipts.dsn", "sample receipts\n"),
+        ("samples/submit.dsn", "sample submit\n"),
+    ]);
+    let steps = script::generate(&AnswerKey::new(files.clone())).unwrap();
+    assert!(
+        steps.iter().any(
+            |s| matches!(&s.act, script::Act::CreateDeclaration { kind, .. } if kind == "action-member")
+        )
+    );
+    assert!(steps.iter().any(
+        |s| matches!(&s.act, script::Act::SetDeclaration { target, .. } if target.ends_with("/param:items"))
+    ));
+    let replayed = oracle::replay(files.clone(), &steps);
+    assert!(replayed.failures.is_empty(), "{:#?}", replayed.failures);
+    assert_same(&replayed.files, &oracle::expected(files).0);
+}
+
+/// The visible declaration controls, including their staged Apply action,
+/// run through pointer and keyboard protocol events rather than test commands.
+#[test]
+fn declaration_controls_play_through_the_ui() {
+    use script::Act;
+    let acts = [
+        Act::NewProject { identity: "acme/contracts".into() },
+        Act::CreateDeclaration { kind: "contract-type".into(), name: "Receipt".into(), result: None },
+        Act::SetDeclaration { target: "contract.dsn#type:Receipt/field:id".into(), text: "text".into() },
+        Act::CreateDeclaration {
+            kind: "action-member".into(),
+            name: "submit".into(),
+            result: Some("Receipt".into()),
+        },
+        Act::SetDeclaration {
+            target: "contract.dsn#action:submit/param:payload".into(),
+            text: "text".into(),
+        },
+        Act::SetDeclaration {
+            target: "contract.dsn#action:submit/option:errors".into(),
+            text: "[invalid-design]".into(),
+        },
+        Act::ApplyDeclarations,
+    ];
+    let mut driver = driver::Driver::launch(playground_scenario::archive());
+    for act in acts {
+        let step = Step { act, mistake: None };
+        driver.perform(&step).unwrap_or_else(|why| panic!("{}: {why}", step.act.describe()));
+    }
+    let expected = package(&[
+        ("package.dsn", "desen 1\n\npackage acme/contracts\n  version: \"0.0.0\"\n  engine: \"1.0\"\n"),
+        ("pages/page-1.dsn", "page page-1\n"),
+        (
+            "contract.dsn",
+            "type Receipt\n  id: text\n\naction submit(payload: text): Receipt\n  errors: [invalid-design]\n",
+        ),
+        ("samples/submit.dsn", "sample submit\n"),
+    ]);
+    assert_same(&oracle::format_package(&driver.document()), &oracle::expected(expected).0);
+}
+
+#[test]
+fn authored_sample_options_remain_outside_declaration_controls() {
+    let files = package(&[
+        ("package.dsn", "desen 1\n\npackage acme/contracts\n  version: \"0.0.0\"\n  engine: \"1.0\"\n"),
+        ("pages/blank.dsn", "page blank\n"),
+        ("contract.dsn", "action submit(): text\n"),
+        ("samples/submit.dsn", "sample submit\n  result: \"ok\"\n"),
+    ]);
+    assert_eq!(script::uncovered(&AnswerKey::new(files)), ["samples/submit.dsn#submit"]);
+}
+
 /// C1': the script, replayed through `run-command` from a new project,
 /// writes K byte for byte, notes aside.
 #[test]

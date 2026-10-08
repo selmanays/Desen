@@ -10,7 +10,7 @@
 
 use desen_frame::{
     CursorImage, EditCommand, EditMenuKind, Frame, HttpRequest, InputResult, LoadResult, Message, Point,
-    Rect, Request, RuntimeDiagnostic, Schedule, Size, TextInputSession,
+    Rect, Request, RuntimeDiagnostic, Schedule, Size, StoreFile, StoreOperation, TextInputSession,
 };
 
 use crate::pixels::{PixelRect, buffer_len, pixel_rect};
@@ -66,23 +66,73 @@ pub struct CursorBitmap {
 /// cursor image rasterized. The variants keep `Request`'s order.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ShellRequest {
-    StorageWrite { key: [u8; 32], value: Vec<u8> },
-    StorageDelete { key: [u8; 32] },
-    ClipboardWrite { text: String },
-    ClipboardRead { id: u64 },
-    OpenUrl { url: String },
-    Cursor { kind: desen_frame::Cursor, image: Option<CursorBitmap> },
-    EditMenu { kind: EditMenuKind, position: Point, anchor: Rect, commands: Vec<EditCommand> },
+    StorageWrite {
+        key: [u8; 32],
+        value: Vec<u8>,
+    },
+    StorageDelete {
+        key: [u8; 32],
+    },
+    ClipboardWrite {
+        text: String,
+    },
+    ClipboardRead {
+        id: u64,
+    },
+    OpenUrl {
+        url: String,
+    },
+    Cursor {
+        kind: desen_frame::Cursor,
+        image: Option<CursorBitmap>,
+    },
+    EditMenu {
+        kind: EditMenuKind,
+        position: Point,
+        anchor: Rect,
+        commands: Vec<EditCommand>,
+    },
     EditMenuClose,
     TextInput(TextInputSession),
-    Window { id: u64, title: Option<String>, fullscreen: Option<bool> },
-    RequestCancel { id: u64 },
-    FileOpen { id: u64, multiple: bool, accept: Vec<String> },
-    FileSave { id: u64, name: String, content: Option<Vec<u8>>, url: Option<String> },
-    HttpCancel { id: u64 },
-    ImageFetch { id: u64, url: String },
+    Window {
+        id: u64,
+        title: Option<String>,
+        fullscreen: Option<bool>,
+    },
+    RequestCancel {
+        id: u64,
+    },
+    FileOpen {
+        id: u64,
+        multiple: bool,
+        accept: Vec<String>,
+    },
+    FileSave {
+        id: u64,
+        name: String,
+        content: Option<Vec<u8>>,
+        url: Option<String>,
+    },
+    HttpCancel {
+        id: u64,
+    },
+    ImageFetch {
+        id: u64,
+        url: String,
+    },
     Http(HttpRequest),
-    DirectoryOpen { id: u64 },
+    DirectoryOpen {
+        id: u64,
+    },
+    Store {
+        id: u64,
+        operation: StoreOperation,
+        store: Option<String>,
+        prefix: Option<String>,
+        revision: Option<String>,
+        label: Option<String>,
+        files: Vec<StoreFile>,
+    },
 }
 
 impl ShellRequest {
@@ -114,6 +164,9 @@ impl ShellRequest {
             Request::ImageFetch { id, url } => ShellRequest::ImageFetch { id, url },
             Request::Http(http) => ShellRequest::Http(http),
             Request::DirectoryOpen { id } => ShellRequest::DirectoryOpen { id },
+            Request::Store { id, operation, store, prefix, revision, label, files } => {
+                ShellRequest::Store { id, operation, store, prefix, revision, label, files }
+            }
         }
     }
 }

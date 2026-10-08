@@ -33,6 +33,14 @@ name = "desen-frame"
 version = "0.1.0"
 
 [[package]]
+name = "desen-registry"
+version = "0.1.0"
+dependencies = [
+ "desen-core",
+ "desen-store",
+]
+
+[[package]]
 name = "desen-render-cpu"
 version = "0.1.0"
 dependencies = [
@@ -56,6 +64,7 @@ dependencies = [
  "desen-frame",
  "desen-render-cpu",
  "desen-shell",
+ "desen-store",
 ]
 
 [[package]]
@@ -66,4 +75,11 @@ dependencies = [
  "desen-frame",
  "desen-render-cpu",
  "desen-shell",
+]
+
+[[package]]
+name = "desen-store"
+version = "0.1.0"
+dependencies = [
+ "desen-core",
 ]

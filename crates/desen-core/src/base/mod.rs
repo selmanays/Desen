@@ -6,6 +6,7 @@
 //! and number text are written here.
 
 pub mod archive;
+pub mod base64;
 pub mod json;
 pub mod math;
 pub mod number;

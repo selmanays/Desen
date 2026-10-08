@@ -8,11 +8,15 @@
 // Test helpers outside `#[test]` functions may unwrap.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+#[path = "app_web/file_store.rs"]
+mod file_store;
 #[path = "support/instance_layers.rs"]
 mod instance_layers;
 #[path = "support/marks.rs"]
 mod marks;
 mod playground_scenario;
+#[path = "app_web/publication.rs"]
+mod publication;
 mod support;
 
 use playground_scenario::{EMPTY, SOURCE, drawn_identity, key, node, thing};
@@ -390,8 +394,17 @@ impl Direct {
         storage: Vec<([u8; 32], Vec<u8>)>,
         environment: EnvironmentValues,
     ) -> Direct {
+        Direct::launch_blank_with_bindings(archive, storage, environment, None)
+    }
+
+    fn launch_blank_with_bindings(
+        archive: Vec<u8>,
+        storage: Vec<([u8; 32], Vec<u8>)>,
+        environment: EnvironmentValues,
+        bindings: Option<Vec<u8>>,
+    ) -> Direct {
         let mut engine = Engine::new();
-        let load = desen_frame::Load { archive, hash: None, bindings: None };
+        let load = desen_frame::Load { archive, hash: None, bindings };
         let reply = engine.send(Message { t: 1.0, body: MessageBody::Load(load) });
         assert!(matches!(reply, desen_core::engine::Reply::Load(ref r) if r.ok), "{reply:?}");
         let launch = Launch { seed: 0x5eed, environment, storage, deep_link: None, cursors: Vec::new() };
@@ -583,10 +596,13 @@ impl Direct {
     }
 
     /// Clicks the center of a thing, then a frame.
-    fn press(&mut self, thing: u64) {
-        let templates = format!("{ROOT}/sidebar/templates-panel");
-        if self.engine.identity(thing).is_some_and(|i| i.starts_with(&format!("{templates}/"))) {
-            let panel = self.engine.bounds(self.engine.find(&templates).unwrap()).unwrap();
+    fn reveal_sidebar_control(&mut self, thing: u64) {
+        for name in ["templates-panel", "project-panel", "layers-panel"] {
+            let identity = format!("{ROOT}/sidebar/{name}");
+            if !self.engine.identity(thing).is_some_and(|i| i.starts_with(&format!("{identity}/"))) {
+                continue;
+            }
+            let panel = self.engine.bounds(self.engine.find(&identity).unwrap()).unwrap();
             for i in 0..30 {
                 let b = self.engine.bounds(thing).unwrap();
                 if b.y >= panel.y + 2.0 && b.y + b.height <= panel.y + panel.height - 2.0 {
@@ -602,9 +618,13 @@ impl Direct {
             let b = self.engine.bounds(thing).unwrap();
             assert!(
                 b.y >= panel.y && b.y + b.height <= panel.y + panel.height,
-                "the template control is in view: {b:?}"
+                "the sidebar control is in view: {b:?}"
             );
         }
+    }
+
+    fn press(&mut self, thing: u64) {
+        self.reveal_sidebar_control(thing);
         let (x, y) = self.center(thing);
         self.click(x, y);
         self.tick();
@@ -754,6 +774,7 @@ impl Direct {
 
     /// Replaces the text of a field with `text` and commits it with Enter.
     fn commit(&mut self, field: u64, text: &str) {
+        self.reveal_sidebar_control(field);
         let (x, y) = self.center(field);
         self.click(x, y);
         assert_eq!(self.engine.focused(), Some(field), "the field has focus");
@@ -868,17 +889,22 @@ fn opening_the_app_package_draws_its_actual_design() {
     p.settle();
     p.save("playground-launch");
     let names = [
+        "declaration-editor",
+        "example-editor",
         "example-name",
         "layer-row",
         "node-view",
         "page-item",
         "playground",
+        "project-history",
+        "project-publish",
         "properties-panel",
         "property-group",
         "property-row",
         "selection-handle",
         "selection-mark",
         "tool-button",
+        "toolbar",
     ];
     let rows: Vec<(String, Option<String>)> = names
         .iter()
@@ -889,17 +915,22 @@ fn opening_the_app_package_draws_its_actual_design() {
         })
         .collect();
     let expected: Vec<(String, Option<String>)> = [
+        ("templates/declaration-editor.dsn", "false"),
+        ("templates/example-editor.dsn", "false"),
         ("templates/example-name.dsn", "false"),
         ("templates/layer-row.dsn", "false"),
         ("templates/node-view.dsn", "false"),
         ("templates/page-item.dsn", "false"),
         ("pages/playground.dsn", "true"),
+        ("templates/project-history.dsn", "false"),
+        ("templates/project-publish.dsn", "false"),
         ("templates/properties-panel.dsn", "false"),
         ("templates/property-group.dsn", "false"),
         ("templates/property-row.dsn", "false"),
         ("templates/selection-handle.dsn", "false"),
         ("templates/selection-mark.dsn", "false"),
         ("templates/tool-button.dsn", "false"),
+        ("templates/toolbar.dsn", "false"),
     ]
     .iter()
     .map(|(name, current)| (name.to_string(), Some(current.to_string())))
@@ -938,11 +969,11 @@ fn the_drawn_editor_opens_no_project() {
     let mut p = Direct::start();
     p.settle();
     p.save("playground-drawn-editor");
-    // The running editor opened its package: its page, twelve templates and the entry
+    // The running editor opened its package: its page, fifteen templates and the entry
     // page's source things and the instance descendants in its examples are listed.
     assert_eq!(sidebar_rows(&p, "pages-panel/page"), 1);
-    assert_eq!(sidebar_rows(&p, "templates-panel/template"), 12);
-    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 111);
+    assert_eq!(sidebar_rows(&p, "templates-panel/template"), 15);
+    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 136);
     assert_drawn_editor_opens_no_project(&p);
     // No tick reported a runtime error, R7213 among them (`Direct::tick`).
     assert!(p.stored.is_empty());
@@ -2059,7 +2090,11 @@ fn add_on_a_layers_row_bears_the_thing_inside_that_thing() {
     let born = thing("properties-panel/thing-1");
     let names = layer_names(&p);
     let at = names.iter().position(|n| n == "properties-panel").unwrap();
-    assert_eq!(&names[at..], ["properties-panel", "thing-1"], "the panel's last child");
+    assert_eq!(
+        &names[at..],
+        ["properties-panel", "thing-1", "project-history", "project-publish"],
+        "the panel's last child and the following dialog instances"
+    );
     assert_eq!(p.highlighted(&born).as_deref(), Some("true"), "selected");
     assert_eq!(p.highlighted(&panel).as_deref(), Some("false"));
     assert!(
@@ -2210,7 +2245,7 @@ fn plus_page_creates_an_empty_workspace_then_plain_independent_things() {
     p.select(&thing("sidebar"));
     p.press(part(&p, "sidebar/pages-panel/header/create-page"));
     assert_eq!(open_page(&p), "pages/page-1.dsn");
-    assert_eq!(page_rows(&p).len(), 14);
+    assert_eq!(page_rows(&p).len(), 17);
     assert!(layer_names(&p).is_empty());
     assert!(p.engine.find(&format!("{ROOT}/properties-panel")).is_none());
     assert_eq!(p.mark(), None);
@@ -2436,17 +2471,20 @@ fn deleting_a_page_asks_once_more_and_opens_another() {
     p.press(p.engine.find(&x).unwrap());
     p.press(p.engine.find(&x).unwrap());
     p.save("playground-page-deleted");
-    assert_eq!(page_rows(&p).len(), 12);
+    assert_eq!(page_rows(&p).len(), 15);
     assert!(!page_rows(&p).iter().any(|(file, _)| file == "templates/tool-button.dsn"));
     assert_eq!(open_page(&p), "pages/playground.dsn", "the launch page");
     assert!(p.engine.find(&format!("{ROOT}/properties-panel")).is_none(), "nothing is selected");
     // The last page has no "×".
     for name in [
+        "declaration-editor",
         "example-editor",
         "example-name",
         "layer-row",
         "node-view",
         "page-item",
+        "project-history",
+        "project-publish",
         "properties-panel",
         "property-group",
         "property-row",
@@ -2478,7 +2516,7 @@ fn edits_live_in_the_running_editor_and_a_relaunch_shows_the_package_as_it_was()
     p.add_at(260.0, 20.0);
     let born = "pages/playground.dsn#thing-1".to_string();
     assert_eq!(p.highlighted(&born).as_deref(), Some("true"));
-    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 112);
+    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 137);
     assert!(p.engine.find(&drawn_identity(&born, &born)).is_some(), "the canvas draws the edited page");
     p.row_field("geometry.position.x");
     assert_eq!(p.field_value("geometry.position.x").as_deref(), Some(""), "its row places it, not the click");
@@ -2498,7 +2536,7 @@ fn edits_live_in_the_running_editor_and_a_relaunch_shows_the_package_as_it_was()
     let mut again = p.relaunch(archive_with(&[SKETCH]));
     again.settle();
     again.save("playground-relaunched");
-    assert_eq!(sidebar_rows(&again, "layers-panel/layer"), 111, "the editor's own page as it was");
+    assert_eq!(sidebar_rows(&again, "layers-panel/layer"), 136, "the editor's own page as it was");
     let row = again.page_row("sketch");
     again.press(row);
     assert_eq!(layer_names(&again), ["sketch", "frame"]);
@@ -3260,9 +3298,9 @@ fn a_malformed_package_name_starts_nothing_and_says_why() {
     p.new_project("Desen/Demo");
     p.save("playground-new-project-refused");
     assert_eq!(p.project_error().as_deref(), Some("The `package` line names the package as `owner/name`."));
-    assert_eq!(page_rows(&p).len(), 13, "the editor's own pages");
+    assert_eq!(page_rows(&p).len(), 16, "the editor's own pages");
     assert_eq!(open_page(&p), "pages/playground.dsn");
-    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 111);
+    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 136);
     assert_eq!(p.highlighted(&title).as_deref(), Some("true"), "the selection stays");
     assert_eq!(p.row_value("content.text.value").as_deref(), Some("\"Pages\""));
     // Text that parses as another identity, here with a comment after it,
@@ -3323,8 +3361,8 @@ fn a_new_project_is_built_with_the_editors_commands() {
 
 /// 08 §8.11 item 4 (pin): nothing runs on the canvas, so the drawn editor
 /// starts no project: its Project panel draws the title, the New project
-/// button and the Package input with its starting identity, and no error,
-/// as no act of it ran; its Pages list is empty.
+/// button, project/storage controls and the Package input with its starting
+/// identity, and no error, as no act of it ran; its Pages list is empty.
 #[test]
 fn the_drawn_editor_starts_no_project() {
     let mut p = Direct::start();
@@ -3340,6 +3378,18 @@ fn the_drawn_editor_starts_no_project() {
         "header/new/.label",
         "open",
         "open/.label",
+        "open-saved",
+        "open-saved/.label",
+        "storage-actions",
+        "storage-actions/save",
+        "storage-actions/save/.label",
+        "storage-actions/history",
+        "storage-actions/history/.label",
+        "storage-actions/export",
+        "storage-actions/export/.label",
+        "publish",
+        "publish/.label",
+        "save-status",
         "package",
         "package/text",
     ]
@@ -3984,7 +4034,7 @@ fn the_playground_page_draws_the_editor_in_use_with_a_sample_project() {
     assert!(p.engine.find(&panel).is_none(), "no Properties");
     // The running editor still edits its own package.
     assert_eq!(sidebar_rows(&p, "pages-panel/page"), 1);
-    assert_eq!(sidebar_rows(&p, "templates-panel/template"), 12);
+    assert_eq!(sidebar_rows(&p, "templates-panel/template"), 15);
     assert_eq!(page_rows(&p).iter().filter(|(_, open)| *open).count(), 1);
     assert!(p.stored.is_empty());
 }

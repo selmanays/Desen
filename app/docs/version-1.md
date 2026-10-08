@@ -9,9 +9,9 @@ Desen App sürüm 1, Desen editörünün ilk sürümüdür: bir infinite canvas,
 
 Önceki ürün adı Playground idi. App’in kaynakları, ürün belgeleri, başlatıcıları ve kabul testleri aynı kökteki `app/` alanındadır; genel dil ve motor `crates/` altında kalır ([kaynak sınırı](../../docs/decisions/app-source-boundary.md)). Paket kimliği `desen/playground` ve `playground` screen adı bu taşıma sırasında değişmez.
 
-App boş çalışma alanıyla başlar. Project panelinden yeni proje oluşturulur veya mevcut package klasörü açılır; kendi `app/app.desen` paketi de aynı yoldan açılır ve düzenlenir. Pages, Layers, canvas, toolbar ve Properties sıradan Desen Thing'leridir. Gösterim gerçek belge kaynağından gelir. Düzenlemeler genel `run-command`, geri/ileri alma genel state history kullanır. Kaydetme ve publish henüz yoktur; düzenlemeler bellekte kalır ve yenileme boş çalışma alanına döner.
+App boş çalışma alanıyla başlar. Project panelinden yeni proje oluşturulur veya mevcut package klasörü açılır; kendi `app/app.desen` paketi de aynı yoldan açılır ve düzenlenir. Pages, Layers, canvas, toolbar ve Properties sıradan Desen Thing'leridir. Gösterim gerçek belge kaynağından gelir. Düzenlemeler genel `run-command` veya atomik `run-commands`, geri/ileri alma genel state history kullanır. Kayıt/geçmiş ve publish devam eden aynı ürünün [sürüm 2 aşamasındadır](version-2.md#kayıt-geçmiş-ve-yayınlama--9-ekim-2026). Açılış boş çalışma alanıdır; kullanıcı projesini açar.
 
-Editörün işlevleri ve tasarımcıya yönelik arayüzü birlikte geliştirilir. Sürüm 1'in aşağıdaki sınırları sonraki aşamalarda genişler.
+Editörün işlevleri ve tasarımcıya yönelik arayüzü birlikte geliştirilir. Sürüm 1'in aşağıdaki kapsam sınırları ilk tabanı anlatır; güncel kayıt, yayın ve contract düzenleme akışları [sürüm 2](version-2.md)'dedir. Aynı App geliştirilir.
 
 ## Ekran
 
@@ -36,8 +36,8 @@ Editörün işlevleri ve tasarımcıya yönelik arayüzü birlikte geliştirilir
 - Çalışma alanı focus alır ve `Design workspace` etiketi taşır. `mod+z` geri alır, `mod+shift+z` ileri alır; Delete ve Backspace seçili thing'i siler. Bunlar App'in sıradan handler satırlarıdır. Metin input'u düzenlenirken Delete/Backspace metni düzenler; input'un kendi undo'su ve platformun caret, seçim, clipboard ve Tab davranışları sürer.
 - Boolean ve sabit seçenekler `property-row`'un açılır seçicisinden yazılır. Alanın altındaki ipucu sayı/birim veya renk biçimini gösterir; izin verilen sabit üyeler menüden gelir. Modal, dialog, ayrı pencere ve toggle sonraki aşamalardadır.
 - Tasarımcının Desen dilini görmemesi ilkesi geçerlidir. Desen App’te değerlerin Desen yazımıyla gösterilmesi geçicidir; tasarımcı dostu arayüz sonra gelecek.
-- Backend yoktur, contract boştur.
-- Düzenlenen belge (`$document`) sıradan bir `state.local`'dır ve `state.persistence`'ı yoktur; değişiklikler çalışan editörün belleğindedir. Yeniden açılış boş çalışma alanıyla başlar. Shell'in son başarılı arşiv önbelleği yüklenen kaynak package'ı tutar; tasarımcının editördeki değişikliklerini kaydetmez. Kaydetme ve publish sonraki aşamalardır.
+- Sürüm 1 tabanında backend ve contract üyesi yoktu. Güncel App'in genel HTTP binding'i ayrı registry'ye yayın gönderir; kayıt ve geçmiş genel dosya deposunu kullanır.
+- Düzenlenen belge (`$document`) sıradan bir `state.local`'dır ve `state.persistence`'ı yoktur; çalışma belgesi bellekte düzenlenir. Sürüm 2'nin Save project akışı seçilen depoya yazar. Yeniden açılış boş çalışma alanıdır; kayıtlı proje ayrıca açılır. Shell'in son başarılı arşiv önbelleği çalışan programın yükleme yedeğidir, tasarımcının kayıt geçmişi değildir.
 - Çalışan editor yüklediği programı çalıştırır. Açık projeyi düzenlemek onun verisini değiştirir, kendisini değiştirmez ([decisions.md](../../docs/decisions.md) #9); kendi package'ı açıkken de böyledir.
 
 **Açılış**
@@ -48,7 +48,7 @@ Editörün işlevleri ve tasarımcıya yönelik arayüzü birlikte geliştirilir
 - Canvas'ta hiçbir şey çalışmaz ([language/08](../../docs/language/08-document-editor.md) §9.1 madde 3), bu yüzden canvas'ta çizilen editor proje açmaz: `empty` örneğinde Pages ve Layers panelleri de canvas'ı da boştur. `in-use` örneğinin state'i küçük bir örnek proje (bir `home` screen'i ve bir `card` template'i) tutar; çizilen editor Pages'te ve Layers'ta onu, canvas'ında `home`'u gösterir. Şimdilik hiçbir şey seçili değildir ve Properties paneli çizilmez, çünkü seçimle çizilen panel editörü zamanlama kapılarının ötesine yavaşlatıyordu; seçili hal, her scroller ekran dışını ayıklayınca ([performance.md](../../docs/performance.md) yol haritası, adım 4) geri gelir. Panelin tasarımı kendi template çalışma alanında, `properties-panel`'in `selected` örneğinde görünür. Bu bir sunumdur, bir eylem değildir: hiçbir şey çalışmaz ve hiçbir şey açılmaz ([language/03](../../docs/language/03-things.md) §6 madde 8). Örnek proje editor'ün kendi package'ı değildir, bu yüzden çizim kendini tekrar etmez. Çizilen tasarım hiçbir package dosyası okumadığı için proje açan statik bir değer de canvas'ta proje açmaz. İçinde proje açabilecek tek şey canlı çalışan bir önizlemedir ([language/08](../../docs/language/08-document-editor.md) §10); o bu aşamada yoktur.
 
 **Düzenleme** ([language/08](../../docs/language/08-document-editor.md) §8.1 madde 1, §8.3–§8.4)
-- Editor belgeyi, proje açmak ve yeni proje başlatmak dışında ([language/08](../../docs/language/08-document-editor.md) §8.11), sadece komutlarla değiştirir: `run-command(document, command, selection, page)` komutu uygular ve sonraki belgeyi, açık page'i, komutun bıraktığı seçimi ya da reddin nedenini döndürür ([language/05](../../docs/language/05-expressions-types-functions.md) §15.9). Belgeyi elle yazmak yoktur; geçerlilik, yer, canonical sıra ve normal form komutlarındır.
+- Editor belgeyi, proje açmak ve yeni proje başlatmak dışında ([language/08](../../docs/language/08-document-editor.md) §8.11), sadece komutlarla değiştirir: `run-command(document, command, selection, page)` tek komutu, `run-commands(document, commands, selection, page)` atomik komut grubunu uygular ve sonraki belgeyi, açık page'i, komutun bıraktığı seçimi ya da reddin nedenini döndürür ([language/05](../../docs/language/05-expressions-types-functions.md) §15.9). Belgeyi elle yazmak yoktur; geçerlilik, yer, canonical sıra ve normal form komutlarındır.
 - Reddedilen bir komut hiçbir şeyi değiştirmez.
 - Her komuttan sonra canvas, Layers ve Properties yeni belgeyi gösterir. Seçili canvas node'u hâlâ düzenlenen thing'den çiziliyorsa seçili kalır; yoksa o thing'in ilk canvas node'u, o da yoksa thing'in kendisi seçilir (§8.2 madde 5).
 - Arayüz genel `run-command` komutlarını kullanır: `add`, `set`, `remove`, `create`, `rename`, `delete`, `place` ve `set-entry`. Belge ve template sunum konumları genel `state.history` ile geri ve ileri alınır. İlk yükleme oturumun başlangıcıdır; geri alınmaz. Boyutlandırmanın son ölçüsü ve konumu genel `lifecycle.layout` olayında birlikte yazılır ve tek geri alma adımı olur. `run-command`'ın ayrı `undo`/`redo` komutları desteklenmez.
@@ -195,7 +195,7 @@ Durum:
 
 ## Desen diliyle yazılmış hali
 
-Desen App, [app/app.desen/](../app.desen/) klasöründe language 1 ile yazılmış gerçek bir package'tır ve engine'in ilk kabul testidir. Contract, `bindings.json`, variables ve asset yoktur. İlk engine'in bu package için gerçeklemesi gereken language 1 alt kümesi [engine-scope.md](../../docs/engine-scope.md)'dedir.
+Desen App, [app/app.desen/](../app.desen/) klasöründe language 1 ile yazılmış gerçek bir package'tır ve engine'in ilk kabul testidir. Sürüm 1 tabanında contract üyesi ve `bindings.json` yoktu; güncel App bunları kayıt/yayın akışında kullanır. İlk engine alt kümesi [engine-scope.md](../../docs/engine-scope.md)'dedir.
 
 - [package.dsn](../app.desen/package.dsn): manifest; app'in `entry`'si `playground` screen'idir.
 - [pages/playground.dsn](../app.desen/pages/playground.dsn): yeni/açılmış projenin belgesi, page'ler, canvas'ın ağacı, seçim ve isabet, komutlar; Pages, Templates ve Layers panelleri, canvas, overlay, toolbar ve Properties panel'inin instance'ı. `empty` ve örnek bir projeyle `in-use` örnekleri vardır.
@@ -213,7 +213,7 @@ Desen App, [app/app.desen/](../app.desen/) klasöründe language 1 ile yazılmı
 
 ## Nasıl çalıştırılır
 
-Gereken tek şey Rust toolchain'idir; sürümü `rust-toolchain.toml` sabitler ve `wasm32-unknown-unknown` hedefini de kurar. Başka hiçbir dependency yoktur.
+Başlatıcılar Rust toolchain'ini ve yerel binding dosyasını hazırlamak için Python 3'ü kullanır. Rust sürümünü ve `wasm32-unknown-unknown` hedefini `rust-toolchain.toml` belirler. Ürün crate'lerine dış dependency eklenmez.
 
 Komutlar depo kökünden çalıştırılır.
 
@@ -221,9 +221,9 @@ Komutlar depo kökünden çalıştırılır.
 app/scripts/web.sh
 ```
 
-Script genel web shell'i WebAssembly olarak build eder; shell sayfası ve WASM'i `target/app-web/` altında birleştirip `desen serve` ile [http://127.0.0.1:8000/](http://127.0.0.1:8000/) adresinde sunar. Tarayıcı çalışan App programını `/app.dsnpkg`'den alır; bu archive `app/app.desen/` klasöründen her istekte yeniden kurulur. Bir `.dsn` dosyası değişince yenileme çalışan App'i günceller ve boş çalışma alanıyla başlatır. Güncel tasarımı canvas'ta düzenlemek için Open project ile `app/app.desen` klasörünü yeniden seç.
+Script genel web shell'i WebAssembly olarak build eder; shell sayfası ve WASM'i `target/app-web/` altında birleştirip aynı registry sunucusuyla [http://127.0.0.1:8000/](http://127.0.0.1:8000/) adresinde sunar. Tarayıcı çalışan App programını `/app.dsnpkg`'den alır; bu archive `app/app.desen/` klasöründen her istekte yeniden kurulur. Bir `.dsn` dosyası değişince yenileme çalışan App'i günceller ve boş çalışma alanıyla başlatır. Güncel tasarımı canvas'ta düzenlemek için Open project ile `app/app.desen` klasörünü yeniden seç.
 
-Kurucu ve ajan kontrolleri aynı 8000 sunucusunda yapılır. Kaynak `.dsn` dosyaları ve Git geçmişi tasarımın disk üzerindeki kaynağıdır; editörün belleğindeki değişiklikler henüz bunlara yazılmaz.
+Kurucu ve ajan kontrolleri aynı 8000 sunucusunda yapılır. Open project kaynak package'ı içe alır; Save project seçilen boş depoda ayrı çalışma kaynağı ve geçmiş oluşturur. Açılan repository kendiliğinden üzerine yazılmaz.
 
 Diğer komutlar:
 - `cargo run -p desen-cli -- check app/app.desen` package'ı kontrol eder.

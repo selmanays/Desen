@@ -256,6 +256,12 @@ impl Edit {
             Command::Rename(Target::Thing(thing), name) => self.rename_thing(thing, name),
             Command::Rename(Target::Page(page), name) => self.rename_page(page, name),
             Command::Create(kind, name) => self.create(*kind, name),
+            Command::CreateTyped(kind, name, ty) => super::declaration::create(self, *kind, name, Some(ty)),
+            Command::SetDeclaration(target, value) => super::declaration::set(self, target, value),
+            Command::RemoveDeclaration(target) | Command::DeleteDeclaration(target) => {
+                super::declaration::remove(self, target)
+            }
+            Command::RenameDeclaration(target, name) => super::declaration::rename(self, target, name),
             Command::Place(thing, position) => self.place_root(thing, *position),
             Command::SetEntry(name) => self.set_entry(name.as_deref()),
         }
@@ -726,6 +732,9 @@ impl Edit {
     }
 
     fn create(&mut self, kind: CreateKind, name: &str) -> Result<(), Rejection> {
+        if !matches!(kind, CreateKind::Page | CreateKind::Template) {
+            return super::declaration::create(self, kind, name, None);
+        }
         if kind == CreateKind::Template {
             self.page_name(PageKind::Template, name, None)?;
             let mut root = Thing::new(name);

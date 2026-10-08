@@ -1152,6 +1152,11 @@ impl<'a> Parser<'a> {
         }
         let first = self.peek().clone();
         let result = match what {
+            Single::Type => {
+                let value = self.type_expr(false)?;
+                self.check_depth(&value, &first)?;
+                SingleResult::Value(value)
+            }
             Single::Expr => {
                 let value = self.expr()?;
                 self.check_depth(&value, &first)?;
@@ -1198,6 +1203,7 @@ impl<'a> Parser<'a> {
 
 pub(crate) enum Single<'k> {
     Expr,
+    Type,
     Value(&'k str),
     Key,
 }

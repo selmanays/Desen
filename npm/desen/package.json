@@ -1,0 +1,11 @@
+{
+  "name": "desen",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "The Desen engine and developer CLI",
+  "bin": { "desen": "bin/desen.mjs" },
+  "exports": { ".": "./web/desen.js", "./engine": "./web/engine.js" },
+  "files": ["bin/", "src/", "dist/", "web/"],
+  "engines": { "node": ">=22" },
+  "scripts": { "test": "node --test tests/cli.test.mjs" }
+}

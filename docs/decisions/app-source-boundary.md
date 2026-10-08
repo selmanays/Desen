@@ -14,4 +14,4 @@ Genel spec ve sistem belgeleri `docs/`, geliştirme ve deneme kaynakları `tools
 
 Bu aşama aynı kökte tek Git deposu içinde kaynak sahipliğini ayırır. Ayrı Git deposu, alt depo veya ticari lisans kararı alınmamıştır. Kapalı ticari servislerin kodu App tasarımının parçası olmayacaktır; uygulama ve dağıtım sınırları o servisler geliştirilirken ayrıca belirlenir.
 
-App hâlâ Desen’le tasarlanır ve kendi tasarımını düzenler. Tasarımcı aynı araçlarla daha gelişmiş bir ürün de oluşturabilmelidir. Port 8000, genel kontrol kapısı ve kaydetmenin henüz bulunmaması değişmez.
+App hâlâ Desen’le tasarlanır ve kendi tasarımını düzenler. Tasarımcı aynı araçlarla daha gelişmiş bir ürün de oluşturabilmelidir. Port 8000 ve genel kontrol kapısı korunur. Kayıt ve yayınlama arayüzleri App tasarımındadır; genel sürümlü dosya erişimi `crates/desen-store/`, ayrı registry `services/registry/`, geliştirici npm paketi `npm/desen/` altındadır. Registry App paketini içe almaz; yalnız gönderilen Desen paketini doğrular ve dağıtır.

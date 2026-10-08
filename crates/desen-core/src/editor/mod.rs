@@ -25,6 +25,7 @@
 
 mod controls;
 mod cover;
+mod declaration;
 mod facet;
 mod names;
 mod options;
@@ -47,7 +48,7 @@ use crate::value::Value;
 pub use controls::value_controls;
 pub use cover::constant as cover_constant;
 pub use facet::{Input, InputKind};
-pub use run::run_command;
+pub use run::{run_command, run_commands};
 
 use validity::{Errors, IdentityMap};
 
@@ -226,6 +227,10 @@ impl Target {
 pub enum CreateKind {
     Page,
     Template,
+    Type,
+    ContractType,
+    DataMember,
+    ActionMember,
 }
 
 impl CreateKind {
@@ -233,6 +238,10 @@ impl CreateKind {
         match self {
             CreateKind::Page => "page",
             CreateKind::Template => "template",
+            CreateKind::Type => "type",
+            CreateKind::ContractType => "contract-type",
+            CreateKind::DataMember => "data-member",
+            CreateKind::ActionMember => "action-member",
         }
     }
 }
@@ -261,6 +270,13 @@ pub enum Command {
     Rename(Target, String),
     /// Makes an empty authoring page and opens it.
     Create(CreateKind, String),
+    /// Makes a typed contract member, including its empty sample.
+    CreateTyped(CreateKind, String, Value),
+    /// Writes or removes a declaration value by its document identity.
+    SetDeclaration(String, Value),
+    RemoveDeclaration(String),
+    DeleteDeclaration(String),
+    RenameDeclaration(String, String),
     /// Changes only a top-level thing's position in its authoring workspace.
     Place(ThingRef, CanvasPlacement),
     /// Explicitly chooses or clears the application entry screen.

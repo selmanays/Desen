@@ -2,6 +2,18 @@
 
 Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğrusunu söyleyen kaynak. En yeni ders en üsttedir.
 
+## 2026-10-09 — İlk kayıt kesilince yeniden deneme mümkün olmalı
+
+İlk depo oluşturma kesilince geride kalan dosyalar boş klasör şartına takılıyor, yeniden kayıt denemesini engelliyordu. İlk yazımdan önce sahiplik kaydı oluşturuldu; tamamlanmamış kayıt yalnız sahip olduğu dosyaları temizleyip güncel snapshot ile yeniden denenebilir. Commit edilmiş geçmiş bu temizliğin dışında kalır.
+
+## 2026-10-09 — Çalışma kopyasının sahipliğini doğrula
+
+Depodaki güncel dosya kopyasını eşitlerken ilk sürüm dışarıdan eklenen dosyaları korumuyordu. Geçmişin sahip olmadığı dosya varsa eşitleme başlamadan işlem reddedilir; kullanıcının dosyası ve son commit edilmiş kopya korunur. Klasör seçimini, içindeki her dosyayı değiştirme yetkisi sayma.
+
+## 2026-10-09 — Kalıcı yazmadan önce tam cevap sınırını hesapla
+
+İlk kontrol yalnız dosya byte'larını sayıyordu. Kalıcı commit sonrasında makbuz alanlarıyla cevap sınırı aşılırsa başarı tasarıma teslim edilemiyordu. Şimdi `create` ve `write` tam okuma cevabının dosya ve makbuz maliyetini yazmadan önce kontrol eder. Kalıcı değişiklik yapıp sonra yalnız cevap boyutundan dolayı başarısızlık bildirme.
+
 ## 2026-10-08 — Shell testi çalışan App'i güncellemez
 
 Kısayol turunda native shell testini çalıştırdım ama App'in release dosyasını yeniden derlemedim; kullanıcı macOS'ta eski engine'i denedi. Ayrıca smoke testi Cmd girdisini gerçek key-window yolundan geçirmiyordu. Güncel release derlemesini açıp Cmd+Z, Cmd+Shift+Z, Backspace ve Delete'i etkin pencerede denedim. Test başarısını çalışan ürünün güncelliği veya sınanmayan platform yolu için kanıt sayma.

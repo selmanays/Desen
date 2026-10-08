@@ -5,6 +5,7 @@
 import { WorkerEngine } from './worker-engine.js';
 export { Engine } from './engine.js';
 import { HttpTransport } from './http.js';
+import { StoreAdapter, archiveOwner } from './store.js';
 import { altGraphOf, keyName, keyText, modifiersOf, physicalName } from './keys.js';
 
 // Spec 07 §16 RESPONSE_SIZE: larger files cross without their bytes.
@@ -204,6 +205,7 @@ export class WebShell {
     this.files = new Map();
     this.nextFileRef = 1n;
     this.picking = false;
+    this.stores = new StoreAdapter();
     this.fetches = new Map();
     this.http = new HttpTransport({
       ...network,
@@ -428,6 +430,9 @@ export class WebShell {
       case 'directory-open':
         this.openDirectory(q);
         break;
+      case 'store':
+        this.storeRequest(q);
+        break;
       case 'file-save':
         this.saveFile(q);
         break;
@@ -557,6 +562,33 @@ export class WebShell {
     } catch (error) {
       if (finish()) this.data(q.id, { type: 'error', kind: 'denied', message: String(error) });
     }
+  }
+
+  storeRequest(q) {
+    // Disk work is independent of the input stream. Waiting in postAsync
+    // would hold pointer/key messages behind each background autosave.
+    const generation = this.stores.generation;
+    this.stores.request(q).then((value) => {
+      if (generation !== this.stores.generation) return;
+      if (value === null) { this.data(q.id, { type: 'cancelled' }); return; }
+      const encode = (item) => {
+        if (item instanceof Map) return { record: Array.from(item, ([path, bytes]) => {
+          const reference = this.nextFileRef++;
+          const file = new File([bytes], path.split('/').at(-1));
+          this.files.set(reference, file);
+          return [path, { file: { reference, name: file.name, mimeType: 'application/octet-stream', size: BigInt(bytes.length), bytes } }];
+        }) };
+        if (Array.isArray(item)) return item.map(encode);
+        if (item && typeof item === 'object') return { record: Object.entries(item).map(([key, field]) => [key, encode(field)]) };
+        return item;
+      };
+      this.data(q.id, { type: 'end', value: encode(value) });
+    }, (error) => {
+      if (generation !== this.stores.generation) return;
+      const part = error.name === 'AbortError' ? { type: 'cancelled' }
+        : { type: 'error', kind: error.kind ?? (error.name === 'NotAllowedError' ? 'denied' : 'network'), message: String(error) };
+      this.data(q.id, part);
+    });
   }
 
   saveFile(q) {
@@ -1253,6 +1285,7 @@ export async function loadPackage(shell, archive, { fallback = true, bindings = 
     const loaded = await shell.engine.load(now(), archive, bindings);
     shell.panel.add('load', loaded.diagnostics);
     if (loaded.ok) {
+      shell.stores?.reset(archiveOwner(archive));
       await cache?.put('last-good', new Response(archive)).catch(() => {});
       return true;
     }
@@ -1264,9 +1297,13 @@ export async function loadPackage(shell, archive, { fallback = true, bindings = 
   }
   const previous = await cache?.match('last-good').catch(() => null);
   if (!previous) return false;
-  const retry = await shell.engine.load(now(), new Uint8Array(await previous.arrayBuffer()), bindings);
+  const previousArchive = new Uint8Array(await previous.arrayBuffer());
+  const retry = await shell.engine.load(now(), previousArchive, bindings);
   shell.panel.add('load', retry.diagnostics);
-  if (retry.ok) shell.panel.note('running the last archive that loaded on this device');
+  if (retry.ok) {
+    shell.stores?.reset(archiveOwner(previousArchive));
+    shell.panel.note('running the last archive that loaded on this device');
+  }
   return retry.ok;
 }
 

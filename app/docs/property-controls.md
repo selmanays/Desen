@@ -674,10 +674,10 @@ Bu satırlar kaldırılmadı; yukarıdaki değer girişlerine dahil değiller. R
 |---|---:|
 | `alternative` | 42 |
 | `construct` | 71 |
-| `function` | 101 |
-| `group` | 85 |
+| `function` | 103 |
+| `group` | 86 |
 | `readout` | 79 |
-| `request` | 12 |
+| `request` | 18 |
 | `value` | 6 |
 
-Kapsam hesabı: **337** değer property’si + **68** davranış/bildirim satırı + **396** diğer satır = **801** ontology satırı.
+Kapsam hesabı: **337** değer property’si + **68** davranış/bildirim satırı + **405** diğer satır = **810** ontology satırı.

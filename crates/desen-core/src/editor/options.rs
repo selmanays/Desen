@@ -387,9 +387,13 @@ fn rename_name(editor: &Editor, target: &Target, want: Want) -> Vec<Choice> {
 }
 
 fn create_kind(editor: &Editor, want: Want) -> Vec<Choice> {
-    keep([CreateKind::Page, CreateKind::Template], want, |&kind| {
-        (!create_name(editor, kind, Want::Any).is_empty()).then(|| choice(kind.label(), Pick::Kind(kind)))
-    })
+    keep(
+        [CreateKind::Page, CreateKind::Template, CreateKind::Type, CreateKind::ContractType],
+        want,
+        |&kind| {
+            (!create_name(editor, kind, Want::Any).is_empty()).then(|| choice(kind.label(), Pick::Kind(kind)))
+        },
+    )
 }
 
 /// `create.name`: the engine's name, then a free name.

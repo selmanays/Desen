@@ -118,8 +118,8 @@ pub(crate) struct Endpoint {
     /// Status to declared error kind.
     pub errors: Vec<(u16, Rc<str>)>,
     pub refreshes: Vec<Rc<str>>,
-    /// A key of the entry, or the `file` type, that this engine build does
-    /// not run (docs/mvp-subset.md): the member stays unbound.
+    /// A key of the entry that this engine build does not run: the member
+    /// stays unbound.
     pub unsupported: Option<&'static str>,
 }
 
@@ -1202,10 +1202,7 @@ impl<'a> EntryCheck<'a> {
         if self.get("clear").is_some() {
             return Some("clear");
         }
-        let env = self.contract.types();
-        let types = self.member.params.iter().map(|p| &p.ty).chain([&self.member.result]);
-        let mut seen = Vec::new();
-        types.into_iter().any(|ty| holds_file(ty, env, &mut seen)).then_some("file")
+        None
     }
 }
 
@@ -1262,24 +1259,4 @@ fn query_type(ty: &Type, env: &dyn TypeEnv) -> bool {
 /// A header takes a scalar (04 §12.1 item 7).
 fn header_type(ty: &Type, env: &dyn TypeEnv) -> bool {
     !structured(ty, env)
-}
-
-/// Whether `file` appears anywhere in a type, through names.
-fn holds_file(ty: &Type, env: &dyn TypeEnv, seen: &mut Vec<Type>) -> bool {
-    match ty {
-        Type::File => true,
-        Type::List(inner) | Type::Map(inner) | Type::Optional(inner) | Type::Stream(inner) => {
-            holds_file(inner, env, seen)
-        }
-        Type::Record(fields) => fields.iter().any(|f| holds_file(&f.ty, env, seen)),
-        Type::Union(members) => members.iter().any(|m| holds_file(m, env, seen)),
-        Type::Named(_) => {
-            if seen.contains(ty) {
-                return false;
-            }
-            seen.push(ty.clone());
-            holds_file(&expand(ty, env), env, seen)
-        }
-        _ => false,
-    }
 }

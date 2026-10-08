@@ -17,6 +17,7 @@ usage: desen-shell-macos [--package <dir> | --archive <file>] [--data <dir>]
 
   --package <dir>    run a package folder (archived on start)
   --archive <file>   run a package archive (.dsnpkg)
+  --bindings <file>  developer binding map for the running package
   --data <dir>       the data folder (default: ~/Library/Application Support/<app>)
   --size WxH         the window's content size in points (default: the usable
                      area of the screen it opens on, or the size the package's
@@ -69,6 +70,7 @@ pub enum SmokeEnd {
 pub struct Options {
     pub source: Option<SourceArg>,
     pub data: Option<PathBuf>,
+    pub bindings: Option<PathBuf>,
     /// The content size in points, when given.
     pub size: Option<(f64, f64)>,
     pub smoke: Option<SmokeEnd>,
@@ -120,6 +122,10 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, ArgErr
                 } else {
                     SourceArg::Archive(path)
                 });
+            }
+            "--bindings" => {
+                once(&options.bindings, flag)?;
+                options.bindings = Some(PathBuf::from(value(flag)?));
             }
             "--data" => {
                 once(&options.data, flag)?;
@@ -206,6 +212,16 @@ mod tests {
         let options = run(&["--smoke", "quit", "--seed", "7", "--size", "1280x800"]).unwrap();
         assert_eq!((options.smoke, options.seed), (Some(SmokeEnd::Quit), Some(7)));
         assert_eq!(options.source.map(|s| s.path().to_path_buf()), None);
+    }
+
+    #[test]
+    fn bindings_are_an_explicit_developer_file() {
+        assert_eq!(
+            run(&["--bindings", "desen/bindings.json"]).unwrap().bindings,
+            Some(PathBuf::from("desen/bindings.json"))
+        );
+        assert!(run(&["--bindings"]).is_err());
+        assert!(run(&["--bindings", "a", "--bindings", "b"]).is_err());
     }
 
     #[test]

@@ -12,14 +12,14 @@ use std::fs;
 use desen_core::engine::Engine;
 use desen_frame::{
     Cursor, DataReply, EnvironmentValues, Input, InputKind, InputResult, Launch, Message, MessageBody,
-    RuntimeDiagnostic, Schedule, Size,
+    Response, RuntimeDiagnostic, Schedule, Size,
 };
 use desen_render_cpu::Renderer;
 use desen_shell::host::{FrameReport, Host, HostOutput, ShellRequest};
 
 use super::Problem;
 use super::environment::{PlatformSettings, Readings, diff};
-use super::load::{Archives, Source, load};
+use super::load::{Archives, Source, load_with_bindings};
 use super::storage::{DataDir, DiskStorage, StorageWriter, StoreOp};
 use super::ticks::{TickPlanner, Wake};
 
@@ -68,10 +68,30 @@ impl Session {
         Session::with_host(host, t, archives, data)
     }
 
+    pub fn open_with_bindings(
+        t: f64,
+        archives: Archives,
+        data: DataDir,
+        bindings: Option<Vec<u8>>,
+    ) -> Session {
+        let host = Host::new(Box::new(Engine::new()), Box::new(Renderer::new()), Box::new(Renderer::new()));
+        Session::with_host_bindings(host, t, archives, data, bindings)
+    }
+
     /// Loads into `host`.
-    pub fn with_host(mut host: Host, t: f64, archives: Archives, data: DataDir) -> Session {
+    pub fn with_host(host: Host, t: f64, archives: Archives, data: DataDir) -> Session {
+        Session::with_host_bindings(host, t, archives, data, None)
+    }
+
+    fn with_host_bindings(
+        mut host: Host,
+        t: f64,
+        archives: Archives,
+        data: DataDir,
+        bindings: Option<Vec<u8>>,
+    ) -> Session {
         let mut problems = Vec::new();
-        let source = load(&mut host, t, archives, &data, &mut problems);
+        let source = load_with_bindings(&mut host, t, archives, &data, &mut problems, bindings);
         let storage = DiskStorage::new(data.storage());
         Session {
             host,
@@ -217,6 +237,13 @@ impl Session {
     pub fn reply(&mut self, t: f64, reply: DataReply) {
         if self.launched() {
             self.send(t, MessageBody::Data(reply));
+        }
+    }
+
+    /// Delivers a transport response through the same public engine message path.
+    pub fn response(&mut self, t: f64, response: Response) {
+        if self.launched() {
+            self.send(t, MessageBody::Response(response));
         }
     }
 
