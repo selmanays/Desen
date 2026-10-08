@@ -10,6 +10,7 @@ mod package;
 #[path = "../../../../../app/tests/core/runtime.rs"]
 mod playground;
 mod rules;
+mod scope_lookup;
 
 use super::*;
 use crate::compile::tests::package_of;

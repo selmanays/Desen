@@ -86,28 +86,82 @@ fn lexical_parent(w: &World, frame: &Frame) -> Option<Frame> {
     Some(Frame { copy: w.thing(parent).map(|t| t.copy), thing: Some(parent), layer })
 }
 
+#[cfg(test)]
+thread_local! {
+    static DECL_CLONES: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
+}
+
+#[cfg(test)]
+pub(crate) fn take_decl_clones() -> (usize, usize) {
+    DECL_CLONES.with(|count| count.replace((0, 0)))
+}
+
+fn clone_decl_type(ty: &crate::types::Type) -> crate::types::Type {
+    #[cfg(test)]
+    DECL_CLONES.with(|count| {
+        let (types, arguments) = count.get();
+        count.set((types + 1, arguments));
+    });
+    ty.clone()
+}
+
+fn clone_decl_argument(argument: &Value) -> Value {
+    #[cfg(test)]
+    DECL_CLONES.with(|count| {
+        let (types, arguments) = count.get();
+        count.set((types, arguments + 1));
+    });
+    argument.clone()
+}
+
 /// What a `$name` resolves to.
 #[derive(Debug, Clone)]
-pub(crate) enum VarRef {
+pub(crate) enum VarRef<T = crate::types::Type, V = Value> {
     /// A `structure.each` alias's item or index cell.
     Alias(NodeId),
     Param(NodeId),
     /// A `bind` parameter without an argument: the instance's own cell.
     BindCell {
         node: NodeId,
-        ty: crate::types::Type,
+        ty: T,
     },
     /// A `bind` parameter: reads and writes go to the argument's lvalue.
     BindArgument {
         node: NodeId,
         copy: CopyId,
-        argument: Value,
+        argument: V,
     },
     Local {
         node: NodeId,
-        ty: crate::types::Type,
+        ty: T,
     },
     Derived(NodeId),
+}
+
+impl<T, V> VarRef<T, V> {
+    fn node(self) -> NodeId {
+        match self {
+            VarRef::Alias(node) | VarRef::Param(node) | VarRef::Derived(node) => node,
+            VarRef::BindCell { node, .. }
+            | VarRef::BindArgument { node, .. }
+            | VarRef::Local { node, .. } => node,
+        }
+    }
+}
+
+impl VarRef<&crate::types::Type, &Value> {
+    fn into_owned(self) -> VarRef {
+        match self {
+            VarRef::Alias(node) => VarRef::Alias(node),
+            VarRef::Param(node) => VarRef::Param(node),
+            VarRef::Derived(node) => VarRef::Derived(node),
+            VarRef::BindCell { node, ty } => VarRef::BindCell { node, ty: clone_decl_type(ty) },
+            VarRef::BindArgument { node, copy, argument } => {
+                VarRef::BindArgument { node, copy, argument: clone_decl_argument(argument) }
+            }
+            VarRef::Local { node, ty } => VarRef::Local { node, ty: clone_decl_type(ty) },
+        }
+    }
 }
 
 pub(crate) struct Scope<'s, 'a> {
@@ -138,16 +192,15 @@ impl Scope<'_, '_> {
 
     /// The node holding `$name` as seen from the site.
     pub fn find_var(&self, name: &str) -> Option<NodeId> {
-        self.find_decl(name).map(|found| match found {
-            VarRef::Alias(node) | VarRef::Param(node) | VarRef::Derived(node) => node,
-            VarRef::BindCell { node, .. }
-            | VarRef::BindArgument { node, .. }
-            | VarRef::Local { node, .. } => node,
-        })
+        self.resolve(name).map(VarRef::node)
     }
 
     /// What `$name` names as seen from the site (05 §6.1 items 3–4).
     pub fn find_decl(&self, name: &str) -> Option<VarRef> {
+        self.resolve(name).map(VarRef::into_owned)
+    }
+
+    fn resolve(&self, name: &str) -> Option<VarRef<&crate::types::Type, &Value>> {
         let w = &*self.cx.w;
         // Aliases of the site thing and its lexical ancestors.
         let mut frame = Some(frame_of(w, self.site));
@@ -212,19 +265,14 @@ impl Scope<'_, '_> {
                 let instance = w.slot(copy.slot).and_then(|s| w.program.def(s.def));
                 let argument = instance.and_then(|d| d.arguments.iter().find(|(n, _)| *n == param.name));
                 return Some(match argument {
-                    Some((_, argument)) => {
-                        VarRef::BindArgument { node, copy: f.copy?, argument: argument.clone() }
-                    }
-                    None => VarRef::BindCell { node, ty: param.ty.clone() },
+                    Some((_, argument)) => VarRef::BindArgument { node, copy: f.copy?, argument },
+                    None => VarRef::BindCell { node, ty: &param.ty },
                 });
             }
             if let Some(nodes) = nodes {
                 if let Some(i) = layer.locals.iter().position(|l| &*l.name == name) {
                     let local = layer.locals.get(i)?;
-                    return nodes
-                        .locals
-                        .get(i)
-                        .map(|node| VarRef::Local { node: *node, ty: local.ty.clone() });
+                    return nodes.locals.get(i).map(|node| VarRef::Local { node: *node, ty: &local.ty });
                 }
                 if let Some(i) = layer.derived.iter().position(|d| &*d.name == name) {
                     return nodes.derived.get(i).copied().map(VarRef::Derived);
