@@ -265,6 +265,10 @@ impl<S: Scene> Scene for Inert<S> {
         self.0.assigned(thing, prefix)
     }
 
+    fn retain_read_leaves(&self, thing: ThingId, leaves: &mut Vec<Leaf>) {
+        self.0.retain_read_leaves(thing, leaves);
+    }
+
     fn bind_source(&mut self, geometry: &Geometry<'_>, thing: ThingId, leaf: Leaf) -> BindSource {
         self.0.bind_source(geometry, thing, leaf)
     }

@@ -87,6 +87,11 @@ mod transaction;
 mod watch;
 mod world;
 
+#[cfg(test)]
+thread_local! {
+    static FIXED_CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::Rc;
 
@@ -713,6 +718,11 @@ impl Runtime {
             .is_some_and(|t| t.leaves.read() && t.leaves.values().all(|&id| self.g.unchanged_since(id, mark)))
     }
 
+    #[cfg(test)]
+    pub(crate) fn take_fixed_checks() -> usize {
+        FIXED_CHECKS.with(|count| count.replace(0))
+    }
+
     /// Whether one consumer's resolved leaves kept their results at `mark`.
     pub fn read_leaves_unchanged_since(&self, thing: ThingRef, leaves: &[Leaf], mark: u64) -> bool {
         let Some(t) = self.w.thing(thing) else { return false };
@@ -723,16 +733,38 @@ impl Runtime {
         }
         leaves.iter().all(|&leaf| match def.leaves.slot(leaf) {
             Some(slot) => {
-                self.w
+                let fixed = self
+                    .w
                     .fixed_leaves
                     .get(t.def.0 as usize)
                     .and_then(|leaves| leaves.get(slot))
                     .and_then(Option::as_ref)
-                    .is_some_and(Option::is_some)
-                    || t.leaves.get(slot).is_some_and(|id| self.g.unchanged_since(id, mark))
+                    .is_some_and(Option::is_some);
+                #[cfg(test)]
+                if fixed {
+                    FIXED_CHECKS.with(|count| count.set(count.get() + 1));
+                }
+                fixed || t.leaves.get(slot).is_some_and(|id| self.g.unchanged_since(id, mark))
             }
             None => true,
         })
+    }
+
+    /// Keeps consumer dependencies except immutable defaults and successful
+    /// fixed scene resolutions. Binds and unproven resolutions stay reactive.
+    pub(crate) fn retain_read_leaves(&self, thing: ThingRef, leaves: &mut Vec<Leaf>) {
+        let Some(t) = self.w.thing(thing) else { return };
+        let Some(def) = self.w.program.def(t.def) else { return };
+        let fixed = self.w.fixed_leaves.get(t.def.0 as usize);
+        leaves.retain(|leaf| {
+            leaf.is_bind()
+                || def.leaves.slot(*leaf).is_some_and(|slot| {
+                    !fixed
+                        .and_then(|leaves| leaves.get(slot))
+                        .and_then(Option::as_ref)
+                        .is_some_and(Option::is_some)
+                })
+        });
     }
 
     /// Runtime diagnostics since the last call, in the order they occurred.

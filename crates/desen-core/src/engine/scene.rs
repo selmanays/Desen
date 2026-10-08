@@ -101,6 +101,14 @@ pub trait Scene: AsScene {
         None
     }
 
+    /// Keeps the leaves whose results this consumer must validate later.
+    /// Without stronger evidence, only unassigned non-bind defaults are fixed.
+    fn retain_read_leaves(&self, thing: ThingId, leaves: &mut Vec<Leaf>) {
+        if let Some(assigned) = self.assigned(thing, "") {
+            leaves.retain(|leaf| leaf.is_bind() || assigned.contains(leaf));
+        }
+    }
+
     /// Where a bind leaf of `thing` takes its value from (schema/00 §9.2).
     /// A scene without lines leaves every bind leaf uncontrolled.
     fn bind_source(&mut self, _geometry: &Geometry<'_>, _thing: ThingId, _leaf: Leaf) -> BindSource {

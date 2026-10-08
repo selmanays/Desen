@@ -859,10 +859,7 @@ impl Pipeline {
             } else {
                 None
             };
-            // Unassigned non-bind leaves are immutable schema defaults.
-            if let Some(assigned) = scene.assigned(thing.id, "") {
-                read_leaves.retain(|leaf| leaf.is_bind() || assigned.contains(leaf));
-            }
+            scene.retain_read_leaves(thing.id, &mut read_leaves);
             read_leaves.sort_unstable();
             read_leaves.dedup();
             let mark = scene.mark();

@@ -471,6 +471,12 @@ impl Scene for Running {
         self.runtime.assigned(self.ref_of(thing)?, prefix)
     }
 
+    fn retain_read_leaves(&self, thing: ThingId, leaves: &mut Vec<Leaf>) {
+        if let Some(thing) = self.ref_of(thing) {
+            self.runtime.retain_read_leaves(thing, leaves);
+        }
+    }
+
     fn bind_source(&mut self, geometry: &Geometry<'_>, thing: ThingId, leaf: Leaf) -> BindSource {
         let Some(r) = self.ref_of(thing) else { return BindSource::Uncontrolled };
         let mut host = Readouts { geometry, names: &self.names };
