@@ -15,7 +15,7 @@ use std::rc::Rc;
 
 use crate::syntax::node::Node;
 use crate::syntax::normal::for_each_child;
-use crate::unicode::normalize::nfc;
+use crate::unicode::normalize::nfc_borrowed;
 
 /// An sRGB color with four 8-bit channels, not premultiplied.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -336,7 +336,7 @@ impl Value {
 
     /// Text, normalized to NFC.
     pub fn text(text: &str) -> Value {
-        Value::Text(Rc::from(nfc(text).as_str()))
+        Value::Text(Rc::from(nfc_borrowed(text).as_ref()))
     }
 
     pub fn symbol(name: &str) -> Value {
@@ -606,6 +606,66 @@ mod tests {
     #[test]
     fn text_is_nfc() {
         assert_eq!(Value::text("e\u{301}"), Value::Text(Rc::from("\u{E9}")));
+    }
+
+    #[test]
+    fn nfc_text_avoids_temporary_copies() {
+        use crate::unicode::normalize::{NFC_FAST_COPY_BYTES, is_nfc, nfc};
+
+        fn check(input: &str, expected: &str) -> usize {
+            NFC_FAST_COPY_BYTES.with(|bytes| bytes.set(0));
+            let Value::Text(text) = Value::text(input) else { panic!("text value") };
+            let copied = NFC_FAST_COPY_BYTES.with(|bytes| bytes.replace(0));
+            assert_eq!(text.as_bytes(), expected.as_bytes(), "{input:?}");
+            let owned: String = nfc(input);
+            assert_eq!(owned.as_bytes(), expected.as_bytes(), "owned {input:?}");
+            assert!(is_nfc(&text), "NFC {input:?}");
+            copied
+        }
+
+        let mut copied = 0;
+        for (input, expected) in [
+            ("", ""),
+            ("a\0b\r\nc", "a\0b\r\nc"),
+            ("caf\u{E9}", "caf\u{E9}"),
+            ("e\u{301}", "\u{E9}"),
+            ("\u{212B}", "\u{C5}"),
+            ("s\u{307}\u{323}", "\u{1E69}"),
+            ("\u{AC01}", "\u{AC01}"),
+            ("\u{1100}\u{1161}\u{11A8}", "\u{AC01}"),
+            ("\u{958}", "\u{915}\u{93C}"),
+            ("\u{915}\u{93C}", "\u{915}\u{93C}"),
+            ("\u{300}a", "\u{300}a"),
+            ("\u{1F469}\u{200D}\u{1F4BB}", "\u{1F469}\u{200D}\u{1F4BB}"),
+            ("\u{10FFFF}", "\u{10FFFF}"),
+        ] {
+            copied += check(input, expected);
+        }
+        for cp in 0..0x300 {
+            let input = format!("left{}right", char::from_u32(cp).unwrap());
+            copied += check(&input, &input);
+        }
+        for entry in crate::schema::entries() {
+            for input in [entry.path, entry.default, entry.options, entry.since, entry.meaning] {
+                copied += check(input, &nfc(input));
+            }
+            for input in [entry.ty, entry.shorthand, entry.range, entry.key, entry.payload, entry.syntax]
+                .into_iter()
+                .flatten()
+            {
+                copied += check(input, &nfc(input));
+            }
+        }
+        let value = {
+            let input = String::from("borrowed input owns its stored text");
+            NFC_FAST_COPY_BYTES.with(|bytes| bytes.set(0));
+            let value = Value::text(&input);
+            copied += NFC_FAST_COPY_BYTES.with(|bytes| bytes.replace(0));
+            value
+        };
+        let Value::Text(text) = value else { panic!("owned text") };
+        assert_eq!(text.as_bytes(), b"borrowed input owns its stored text");
+        assert_eq!(copied, 0, "temporary NFC String copies in Value::text");
     }
 
     #[test]

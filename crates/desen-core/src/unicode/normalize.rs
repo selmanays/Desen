@@ -3,7 +3,14 @@
 //! Tables come from `tools/unicode/gen_normalization.py`; Hangul syllables are
 //! composed and decomposed algorithmically.
 
+use std::borrow::Cow;
+
 use super::normalize_tables::{COMBINING_CLASSES, COMPOSITIONS, DECOMPOSED, DECOMPOSITIONS};
+
+#[cfg(test)]
+std::thread_local! {
+    pub(crate) static NFC_FAST_COPY_BYTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 
 const S_BASE: u32 = 0xAC00;
 const L_BASE: u32 = 0x1100;
@@ -146,12 +153,24 @@ pub fn nfd(text: &str) -> String {
 
 /// NFC: the canonical composition of `text`.
 pub fn nfc(text: &str) -> String {
+    match nfc_borrowed(text) {
+        Cow::Borrowed(text) => {
+            #[cfg(test)]
+            NFC_FAST_COPY_BYTES.with(|bytes| bytes.set(bytes.get() + text.len()));
+            text.to_string()
+        }
+        Cow::Owned(text) => text,
+    }
+}
+
+/// Borrows text only when the existing fast check proves it is NFC.
+pub(crate) fn nfc_borrowed(text: &str) -> Cow<'_, str> {
     if is_nfc_fast(text) {
-        return text.to_string();
+        return Cow::Borrowed(text);
     }
     let mut chars = decompose(text);
     compose(&mut chars);
-    chars.into_iter().collect()
+    Cow::Owned(chars.into_iter().collect())
 }
 
 /// True when `text` is certainly NFC without normalizing it.
