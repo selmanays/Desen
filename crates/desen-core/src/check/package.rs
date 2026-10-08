@@ -169,7 +169,7 @@ pub(super) fn check_typed(package: &Package, unparsed: &[String]) -> (Vec<Diagno
 }
 
 type TypedCheck = (Vec<Diagnostic>, Package, Typing);
-type CanonicalCheck = (TypedCheck, Option<(crate::base::sha256::Digest, u64)>);
+type CanonicalCheck = (TypedCheck, Option<super::Canonical>);
 
 /// The check and the canonical digest and byte cost from its printed files.
 pub(super) fn check_canonical(package: &Package) -> CanonicalCheck {

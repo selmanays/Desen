@@ -307,7 +307,8 @@ fn compile(document: &Value) -> EvalResult<(Rc<Compiled>, u64)> {
     // Raw inputs may contain ignored fields beyond the value depth limit.
     // Leave those to the existing conversion without recursively comparing them.
     // Complete inputs also preserve dependency files and record order.
-    if !crate::syntax::normal::depth_exceeds(document, crate::eval::limits::VALUE_NESTING)
+    let bounded = !crate::syntax::normal::depth_exceeds(document, crate::eval::limits::VALUE_NESTING);
+    if bounded
         && let Some(found) = CACHE.with(|cache| {
             let mut cache = cache.borrow_mut();
             let at = cache.iter().position(|entry| same_input(&entry.input, document))?;
@@ -332,18 +333,32 @@ fn compile(document: &Value) -> EvalResult<(Rc<Compiled>, u64)> {
             ));
         }
     };
-    #[cfg(test)]
-    COMPILE_PRINTS.with(|count| count.set(count.get() + 1));
-    let printed = crate::syntax::lines::print_package(&written.package)
-        .ok_or_else(|| EvalError::new("R7005", "The document has a node with no normal form (D6204)."))?;
-    let mut hash = Sha256::new();
-    let mut bytes = 0u64;
-    for (path, text) in &printed.files {
-        for part in [path.as_bytes(), &[0], text.as_bytes(), &[0]] {
-            hash.update(part);
-        }
-        bytes += text.len() as u64;
+    // An editor check already prepared these exact canonical files. Its
+    // normalized nodes still own the static facts used to lower the program.
+    enum CheckedFiles {
+        Checked(Rc<crate::check::Checked>),
+        Printed(crate::syntax::lines::Printed),
     }
+    let prepared = if bounded { crate::check::prepared_check(&written.package) } else { None };
+    let (mut hash, bytes, files) = match prepared {
+        Some(prepared) => (prepared.prefix, prepared.bytes, CheckedFiles::Checked(prepared.checked)),
+        None => {
+            #[cfg(test)]
+            COMPILE_PRINTS.with(|count| count.set(count.get() + 1));
+            let printed = crate::syntax::lines::print_package(&written.package).ok_or_else(|| {
+                EvalError::new("R7005", "The document has a node with no normal form (D6204).")
+            })?;
+            let mut hash = Sha256::new();
+            let mut bytes = 0u64;
+            for (path, text) in &printed.files {
+                for part in [path.as_bytes(), &[0], text.as_bytes(), &[0]] {
+                    hash.update(part);
+                }
+                bytes += text.len() as u64;
+            }
+            (hash, bytes, CheckedFiles::Printed(printed))
+        }
+    };
     // Vendored files are part of what compiles (dependencies' templates).
     for (path, content) in written.files.iter().filter(|(path, _)| path.starts_with("packages/")) {
         let data: &[u8] = match content {
@@ -366,7 +381,10 @@ fn compile(document: &Value) -> EvalResult<(Rc<Compiled>, u64)> {
     }) {
         return Ok((found, 0));
     }
-    let checked = crate::check::checked_typed(&written.package, &printed);
+    let checked = match files {
+        CheckedFiles::Checked(checked) => checked,
+        CheckedFiles::Printed(printed) => crate::check::checked_typed(&written.package, &printed),
+    };
     let diagnostics = checked.diagnostics.clone();
     let dependencies = dependencies(document);
     let program = Rc::new(if diagnostics.iter().all(|d| d.severity != crate::diag::Severity::Error) {

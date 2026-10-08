@@ -644,6 +644,74 @@ fn copied_canvas_inputs_skip_printing() {
 }
 
 #[test]
+fn checked_canvas_inputs_reuse_canonical_files() {
+    let clean = texts(&[(
+        "screens/home.dsn",
+        "thing home // canonical prefix\n  state.local: { $n: any = 5 }\n  geometry.size.width: self.responsive.viewport.width\n  content.text.value: \"{($n ?? 7) + 1} {format-json([{ beta: 2, alpha: 1 }])}\"\n  identity.tags: [prefix-proof]\n",
+    )]);
+    let Value::Record(original) = &clean else { panic!("document") };
+    let mut package = crate::eval::package_map::written_value(&clean).unwrap().package;
+    let tree = package.pages.get_mut("home").unwrap().tree_mut("home").unwrap();
+    let root = tree.root.0 as usize;
+    for (key, member) in &mut tree.things[root].properties {
+        if key == "identity.tags" {
+            member.value =
+                Value::expr(crate::syntax::node::Node::List { items: vec![Value::symbol("prefix-proof")] });
+        }
+    }
+    let nonnormal = crate::eval::package_map::with_package(original, &package);
+    let faulty = texts(&[(
+        "screens/home.dsn",
+        "thing home // faulty canonical prefix\n  content.text.value: \"kept prefix\"\n  geometry.size.width: \"wide\"\n",
+    )]);
+    let reordered = texts(&[(
+        "screens/home.dsn",
+        "thing home // canonical prefix\n  state.local: { $n: any = 5 }\n  geometry.size.width: self.responsive.viewport.width\n  content.text.value: \"{($n ?? 7) + 1} {format-json([{ alpha: 1, beta: 2 }])}\"\n  identity.tags: [prefix-proof]\n",
+    )]);
+    assert_eq!(clean, reordered, "plain record equality omits source order");
+    let environment = globals::default_environment();
+    let draw = |document: &Value| {
+        crate::runtime::canvas::expand(document, "pages/home.dsn#home", &scope().value(), Some(&environment))
+            .unwrap()
+    };
+    let mut work = Vec::new();
+    for (case, document) in [clean, nonnormal, faulty, reordered].iter().enumerate() {
+        crate::check::clear_cache();
+        let reference = draw(document);
+        assert!(reference.1 > 0);
+        let written = crate::eval::package_map::written_value(document).unwrap();
+        let printed = crate::syntax::lines::print_package(&written.package).unwrap();
+        let bytes: u64 = printed.files.iter().map(|(_, text)| text.len() as u64).sum();
+        assert_eq!(reference.1, bytes);
+        // More than eight other documents remove the compiled reference.
+        for index in 0..9 {
+            let source = format!("thing home\n  content.text.value: \"prefix eviction {case}/{index}\"\n");
+            draw(&texts(&[("screens/home.dsn", &source)]));
+        }
+        crate::check::clear_cache();
+        let checked = crate::check::checked(&written.package);
+        assert_eq!(&*checked.0, crate::check::check_package(&written.package).as_slice());
+        assert_eq!(checked.1, Some(bytes));
+        let before = crate::runtime::canvas::COMPILE_PRINTS.with(std::cell::Cell::get);
+        let actual = draw(document);
+        assert_eq!(actual, reference, "same public values, diagnostics, byte cost and environment reads");
+
+        // A different raw record with the same written document reaches the
+        // digest lookup. The prefix from FileDocs must equal the original hash.
+        let Value::Record(record) = document else { panic!("document") };
+        let mut copied = (**record).clone();
+        copied.insert(Rc::from("ignored-prefix-proof"), Value::Boolean(true));
+        let repeated = draw(&Value::record(copied));
+        assert_eq!(repeated.0, actual.0);
+        assert_eq!(repeated.2, actual.2);
+        assert_eq!(repeated.1, 0, "the canonical prefix reaches the same compiled digest");
+        work.push(crate::runtime::canvas::COMPILE_PRINTS.with(std::cell::Cell::get) - before);
+    }
+    // All public output/hash/byte oracles run before the actual print bound.
+    assert_eq!(work, [0, 0, 0, 0], "an existing check already prepared canonical files");
+}
+
+#[test]
 fn canvas_cache_keeps_dependency_inputs() {
     fn replace(input: &Value, name: &str, value: Value) -> Value {
         let Value::Record(record) = input else { panic!("a record") };
@@ -698,6 +766,19 @@ fn canvas_cache_keeps_dependency_inputs() {
     assert_eq!(second.1, 0);
     assert_eq!(crate::runtime::canvas::COMPILE_PRINTS.with(std::cell::Cell::get), before + 1);
 
+    // Rebuild the check's canonical prefix from FileDocs rather than the
+    // canvas printer, then require an identical digest with vendored bytes.
+    crate::check::clear_cache();
+    let written = crate::eval::package_map::written_value(&document).unwrap();
+    let checked = crate::check::checked(&written.package);
+    assert_eq!(checked.1, Some(first.1));
+    assert_eq!(&*checked.0, crate::check::check_package(&written.package).as_slice());
+    let copied = replace(&copied, "ignored-prefix-proof", Value::Boolean(true));
+    let repeated = draw(&copied);
+    assert_eq!(repeated.0, first.0);
+    assert_eq!(repeated.2, first.2);
+    assert_eq!(repeated.1, 0, "same canonical prefix plus exact vendored bytes");
+
     let changed = vendored_input("after");
     let old_file =
         field(&field(&field(&field(&document, "dependencies"), "ui"), "files"), "templates/badge.dsn");
@@ -709,7 +790,6 @@ fn canvas_cache_keeps_dependency_inputs() {
     assert_ne!(a.bytes(), b.bytes());
     let changed = draw(&changed);
     assert_eq!(changed.1, first.1, "a dependency miss counts the same root's canonical bytes");
-    assert_eq!(crate::runtime::canvas::COMPILE_PRINTS.with(std::cell::Cell::get), before + 2);
     let first = items(&first.0).remove(0);
     let changed = items(&changed.0).remove(0);
     let badge = "pages/home.dsn#home/badge";
@@ -717,6 +797,7 @@ fn canvas_cache_keeps_dependency_inputs() {
     assert_eq!(property(&node(&changed, badge), "content.text.value"), Some(text("after")));
     assert_eq!(every_diagnostic(&first), Vec::<String>::new());
     assert_eq!(every_diagnostic(&changed), Vec::<String>::new());
+    assert_eq!(crate::runtime::canvas::COMPILE_PRINTS.with(std::cell::Cell::get), before + 1);
 }
 
 const TASKS: &str = "pages/tasks-app.dsn#tasks-app";

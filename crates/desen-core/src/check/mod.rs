@@ -88,10 +88,16 @@ const CACHE_SIZE: usize = 4;
 /// A checked document, its canonical cost and the record orders that
 /// document equality does not compare.
 struct Entry {
-    digest: Digest,
+    canonical: Canonical,
     document: Package,
     records: Vec<Rc<Record>>,
     checked: Rc<Checked>,
+}
+
+/// The canonical files' hash before final padding, and their byte cost.
+struct Canonical {
+    digest: Digest,
+    prefix: Sha256,
     bytes: u64,
 }
 
@@ -100,6 +106,13 @@ pub(crate) struct Checked {
     pub diagnostics: Rc<[Diagnostic]>,
     pub normal: Package,
     pub typing: Typing,
+}
+
+/// An existing check and its canonical prefix, ready to append vendored files.
+pub(crate) struct PreparedCheck {
+    pub checked: Rc<Checked>,
+    pub prefix: Sha256,
+    pub bytes: u64,
 }
 
 thread_local! {
@@ -129,7 +142,26 @@ pub(crate) fn clear_cache() {
 /// canonical text. A document with a node that has no normal form has no
 /// canonical text to find it by: it is checked again and has no bytes.
 pub(crate) fn checked(package: &Package) -> (Rc<[Diagnostic]>, Option<u64>) {
-    let found = CACHE.with(|cache| {
+    if let Some(found) = prepared_check(package) {
+        return (found.checked.diagnostics.clone(), Some(found.bytes));
+    }
+    #[cfg(test)]
+    CACHE_PRINTS.with(|n| n.set(n.get() + 1));
+    #[cfg(test)]
+    CHECKS.with(|n| n.set(n.get() + 1));
+    let ((diagnostics, normal, typing), canonical) = package::check_canonical(package);
+    let checked = Rc::new(Checked { diagnostics: diagnostics.into(), normal, typing });
+    let bytes = canonical.map(|canonical| {
+        let bytes = canonical.bytes;
+        remember(package, canonical, checked.clone());
+        bytes
+    });
+    (checked.diagnostics.clone(), bytes)
+}
+
+/// Reuses only a complete check of the same written document and record order.
+pub(crate) fn prepared_check(package: &Package) -> Option<PreparedCheck> {
+    CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
         let mut records = None;
         let at = cache.iter().position(|entry| {
@@ -144,32 +176,23 @@ pub(crate) fn checked(package: &Package) -> (Rc<[Diagnostic]>, Option<u64>) {
                     .all(|(a, b)| Rc::ptr_eq(a, b) || a.iter().map(|(k, _)| k).eq(b.iter().map(|(k, _)| k)))
         })?;
         let entry = cache.remove(at);
-        let found = (entry.checked.diagnostics.clone(), Some(entry.bytes));
+        let found = PreparedCheck {
+            checked: entry.checked.clone(),
+            prefix: entry.canonical.prefix.clone(),
+            bytes: entry.canonical.bytes,
+        };
         cache.insert(0, entry);
         Some(found)
-    });
-    if let Some(found) = found {
-        return found;
-    }
-    #[cfg(test)]
-    CACHE_PRINTS.with(|n| n.set(n.get() + 1));
-    #[cfg(test)]
-    CHECKS.with(|n| n.set(n.get() + 1));
-    let ((diagnostics, normal, typing), canonical) = package::check_canonical(package);
-    let checked = Rc::new(Checked { diagnostics: diagnostics.into(), normal, typing });
-    let bytes = canonical.map(|(digest, bytes)| {
-        remember(package, digest, checked.clone(), bytes);
-        bytes
-    });
-    (checked.diagnostics.clone(), bytes)
+    })
 }
 
 pub(crate) fn checked_typed(package: &Package, printed: &Printed) -> Rc<Checked> {
-    let (digest, bytes) =
-        canonical_key(printed.files.iter().map(|(path, text)| (path.as_str(), text.as_str())));
+    let canonical = canonical_key(printed.files.iter().map(|(path, text)| (path.as_str(), text.as_str())));
     let found = CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
-        let at = cache.iter().position(|entry| entry.digest == digest && &entry.document == package)?;
+        let at = cache
+            .iter()
+            .position(|entry| entry.canonical.digest == canonical.digest && &entry.document == package)?;
         let entry = cache.remove(at);
         let found = entry.checked.clone();
         cache.insert(0, entry);
@@ -182,7 +205,7 @@ pub(crate) fn checked_typed(package: &Package, printed: &Printed) -> Rc<Checked>
     CHECKS.with(|n| n.set(n.get() + 1));
     let (diagnostics, normal, typing) = package::check_typed(package, &[]);
     let checked = Rc::new(Checked { diagnostics: diagnostics.into(), normal, typing });
-    remember(package, digest, checked.clone(), bytes);
+    remember(package, canonical, checked.clone());
     checked
 }
 
@@ -474,7 +497,7 @@ impl<'a> Checker<'a> {
     }
 }
 
-fn canonical_key<'a>(files: impl Iterator<Item = (&'a str, &'a str)>) -> (Digest, u64) {
+fn canonical_key<'a>(files: impl Iterator<Item = (&'a str, &'a str)>) -> Canonical {
     let mut hash = Sha256::new();
     let mut bytes = 0;
     for (path, text) in files {
@@ -483,21 +506,15 @@ fn canonical_key<'a>(files: impl Iterator<Item = (&'a str, &'a str)>) -> (Digest
         }
         bytes += text.len() as u64;
     }
-    (hash.finish(), bytes)
+    Canonical { digest: hash.clone().finish(), prefix: hash, bytes }
 }
 
-fn remember(package: &Package, digest: Digest, checked: Rc<Checked>, bytes: u64) {
+fn remember(package: &Package, canonical: Canonical, checked: Rc<Checked>) {
     CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
         cache.insert(
             0,
-            Entry {
-                digest,
-                document: package.clone(),
-                records: package::record_order(package),
-                checked,
-                bytes,
-            },
+            Entry { canonical, document: package.clone(), records: package::record_order(package), checked },
         );
         cache.truncate(CACHE_SIZE);
     });
