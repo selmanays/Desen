@@ -247,13 +247,20 @@ fn own<'s, 'g, 'l>(
     geometry: &'g Geometry<'g>,
     thing: ThingId,
     lines: &'l Lines,
+    read: &'s mut Vec<Leaf>,
 ) -> Own<'s, 'g, 'l> {
-    let leaves = SceneLeaves { scene: program.as_scene(), geometry, thing, read: None };
+    let leaves = SceneLeaves { scene: program.as_scene(), geometry, thing, read: Some(read) };
     Own { leaves, assigned: lines.accessibility.as_deref() }
 }
 
-fn read(program: &mut dyn Program, geometry: &Geometry<'_>, thing: ThingId, lines: &Lines) -> Read {
-    let leaves = &mut own(program, geometry, thing, lines);
+fn read(
+    program: &mut dyn Program,
+    geometry: &Geometry<'_>,
+    thing: ThingId,
+    lines: &Lines,
+    read: &mut Vec<Leaf>,
+) -> Read {
+    let leaves = &mut own(program, geometry, thing, lines, read);
     Read {
         role: match leaves.leaf(leaf!("accessibility.role")) {
             Value::Symbol(role) => Some(role),
@@ -277,8 +284,9 @@ fn detail(
     thing: ThingId,
     lines: &Lines,
     input: bool,
+    read: &mut Vec<Leaf>,
 ) -> Detail {
-    let leaves = &mut own(program, geometry, thing, lines);
+    let leaves = &mut own(program, geometry, thing, lines, read);
     let (input_value, placeholder) = if input {
         (
             Some(text_of(leaves.leaf(leaf!("input.value")))),
@@ -469,6 +477,9 @@ struct Kept {
     noded: u64,
     lines: Lines,
     read: Read,
+    /// Only the leaves this consumer read, including its node details.
+    leaves: Vec<Leaf>,
+    input: bool,
     /// Its node as the shell has it.
     sent: Option<Sent>,
 }
@@ -628,8 +639,17 @@ impl Semantics {
             let Some(cell) = self.kept.get_mut(slot) else { continue };
             match cell {
                 Some(kept) if kept.thing == entry.thing => {
-                    if !same && !mark.is_some_and(|mark| program.unchanged_since(entry.thing, mark)) {
-                        kept.read = read(program, &geometry, entry.thing, &kept.lines);
+                    let input = entry.facts.input.is_some();
+                    if kept.input != input
+                        || (!same
+                            && !mark.is_some_and(|mark| {
+                                program.unchanged_leaves_since(entry.thing, &kept.leaves, mark)
+                            }))
+                    {
+                        kept.leaves.clear();
+                        kept.read = read(program, &geometry, entry.thing, &kept.lines, &mut kept.leaves);
+                        program.retain_read_leaves(entry.thing, &mut kept.leaves);
+                        kept.input = input;
                     }
                     kept.listed = walk;
                 }
@@ -637,9 +657,19 @@ impl Semantics {
                     // The slot's last thing left the layout tree.
                     gone.extend(cell.take().and_then(|kept| kept.sent));
                     let lines = lines(program, entry.thing);
-                    let read = read(program, &geometry, entry.thing, &lines);
-                    *cell =
-                        Some(Kept { thing: entry.thing, listed: walk, noded: 0, lines, read, sent: None });
+                    let mut leaves = Vec::new();
+                    let read = read(program, &geometry, entry.thing, &lines, &mut leaves);
+                    program.retain_read_leaves(entry.thing, &mut leaves);
+                    *cell = Some(Kept {
+                        thing: entry.thing,
+                        listed: walk,
+                        noded: 0,
+                        lines,
+                        read,
+                        leaves,
+                        input: entry.facts.input.is_some(),
+                        sent: None,
+                    });
                 }
             }
         }
@@ -726,7 +756,9 @@ impl Semantics {
                 kept.noded = walk;
                 if kept.read.detail.is_none() {
                     let input = entry.facts.input.is_some();
-                    let detail = detail(program, &geometry, entry.thing, &kept.lines, input);
+                    let detail =
+                        detail(program, &geometry, entry.thing, &kept.lines, input, &mut kept.leaves);
+                    program.retain_read_leaves(entry.thing, &mut kept.leaves);
                     kept.read.detail = Some(Box::new(detail));
                 }
             }

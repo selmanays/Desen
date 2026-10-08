@@ -261,6 +261,10 @@ impl<S: Scene> Scene for Inert<S> {
         self.0.unchanged_since(thing, mark)
     }
 
+    fn unchanged_leaves_since(&self, thing: ThingId, leaves: &[Leaf], mark: u64) -> bool {
+        self.0.unchanged_leaves_since(thing, leaves, mark)
+    }
+
     fn assigned(&self, thing: ThingId, prefix: &str) -> Option<Vec<Leaf>> {
         self.0.assigned(thing, prefix)
     }
