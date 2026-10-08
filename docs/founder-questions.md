@@ -4,6 +4,20 @@ Kurucunun sorgulamasıyla ortaya çıkan önemli konular. Her soru neyi açığa
 
 Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **uygulanıyor**, **kapandı**.
 
+## 2026-10-08 — Performansta sonraya bırakılan iki konu
+
+**Kurucunun talimatı.** İlk Properties panelinin kalan kurulum maliyetini ve geçmişteki nadir hareket sıçramasının açıklanmamış nedenini kaydet; bunlara sonra bakılacak.
+
+**Durum: şimdilik bekliyor.** Son ilk panel ölçümü 33,35–36,16 ms. Önceki 19,86 ms hareket sıçraması son tanıda tekrarlanmadı; nedeni kanıtlanmadı. Bu kayıt konuları çözülmüş veya kabul edilmiş saymaz. Ölçümler [performans kaydındadır](performance.md).
+
+## 2026-10-08 — Properties içindeki logic kuralları
+
+**Soru.** Kurucu App kökü seçiliyken `logic.when` başlıklarının ve değerlerinin neden kod biçiminde göründüğünü; gerekli olup olmadığını ve App'in kendi içinde tasarlanmasıyla uyumunu sordu.
+
+**Karşılığı.** Üç yazılı satır, seçilen Thing'in belge içindeki davranış tanımlarıdır. Başlık koşulu içeren tam anahtar, input ise action metnidir. Son boş satır, şemadan gelen yeni koşul ekleme alanıdır. Kurallar App'in yerel state'ini izler: eski boyutlandırma kaydını temizler, seçimle Layers dallarını açar ve düzenlenen Thing değişince geçici property satırlarını/hata mesajını temizler. Bunlar ortak `logic.when` ve state action'larıyla `.dsn` tasarımında kurulmuştur. Mevcut koşul, satır temizlenip yeni anahtar eklenerek değiştirilir; action kendi input'unda düzenlenir. Bugünkü App ifadeleri ve action'ları metinle kurdurur; tamamen kodsuz değildir. Açık belgenin değişmesi çalışan App'i anlık olarak yeniden programlamaz.
+
+**Belge bulgusu.** `08` §8.9 madde 2'nin “Tasarımcı Desen dilini görmez” ifadesi, hemen sonraki metin input'u kuralı ve sürüm 1'in mevcut davranışıyla hedef/mevcut durum ayrımını net kurmuyor. Bu soruda yeni arayüz geliştirmesi veya spec değişikliği yapılmadı.
+
 ## 2026-10-07 — İlk panel, Thing ekleme ve Rust kullanımı
 
 **İstek.** Kurucu ilk panel açılışının 47 ms ve Thing eklemenin 92 ms kalmasını sorguladı; ortak mimaride çözüm ve Rust kullanımının denetlenmesini istedi. 8 Ekim’de açık işleri yama, hile veya kısayol kullanmadan tamamlamamızı istedi.
