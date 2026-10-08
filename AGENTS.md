@@ -6,14 +6,14 @@ A handover for coding agents. Read it fully before you change anything.
 
 **Desen App** (or **app**) is the designer-facing editor, formerly Playground. Its successive versions develop the same product. It is an ordinary Desen design: a designer or an agent must be able to build it, or a better product, inside the app.
 
-- `app/app.desen/`: the app's `.dsn` package. At startup it opens this same package through its own `lifecycle.mount` action; it edits the document through general `run-command` commands.
+- `app/app.desen/`: the app's `.dsn` package. It starts empty; its designed New project and Open project actions start an editing session. It edits the document through general `run-command` commands.
 - `app/docs/`: app versions, property controls and the human run. `app/scripts/`: web and macOS launchers. `app/tests/`: the `desen-app-tests` crate and app acceptance tests.
 - `crates/`: reusable language, engine, renderer, shells and CLI. Their product builds must not embed or depend on the app package or its tests. Consumer integration tests are development-only. The engine's `editor` module is the general document editing model, not the app UI.
 - `docs/`: Turkish normative language spec (`language/01…10`, `language/schema/`), system architecture and shared decisions. `tools/`, `scripts/` and `trials/`: development, shared checks and integration trials.
 
 This is one Git repository with separate source ownership. Commercial service code, repository extraction and licensing are separate future decisions ([source boundary](docs/decisions/app-source-boundary.md)).
 
-The app currently opens its own design; it has no save or opening other projects yet. Edited documents remain in memory. Acceptance criteria and pending manual checks are in `app/docs/version-1.md` and `app/docs/human-run.md`; version 2 is in `app/docs/version-2.md`. Existing `playground` package identities and test function names are compatibility names, not a second product.
+The app opens a user-chosen project folder, including its own design package. It has no save yet. Edited documents remain in memory. Acceptance criteria and pending manual checks are in `app/docs/version-1.md` and `app/docs/human-run.md`; version 2 is in `app/docs/version-2.md`. Existing `playground` package identities and test function names are compatibility names, not a second product.
 
 ## The founder's principles (non-negotiable)
 

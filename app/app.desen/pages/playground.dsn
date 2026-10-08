@@ -1,4 +1,4 @@
-// The playground: an editor of its own package. The Pages, Templates and Layers panels on the left, the infinite canvas with the
+// The app: an editor of a chosen package. The Pages, Templates and Layers panels on the left, the infinite canvas with the
 // toolbar in the middle and the Properties panel on the right. Every part of it is a thing.
 
 page playground
@@ -40,6 +40,7 @@ thing playground
     $page: text?,
     $pending: list<text> = [],
     $projectError: text?,
+    $picking: handle<map<file>>?,
     $refusal: { key: text?, message: text }?,
     $selection: { id: text, canvas: boolean }?,
     $pressed: { id: text, canvas: boolean }?,
@@ -329,9 +330,32 @@ thing playground
     ],
   ]
   events.custom: [delete-selection]
-  // Opening a project is an act of the running editor, not a property of its design: at launch the editor opens its
-  // own package (08 §8.11 item 2). Nothing runs on a canvas (08 §9.1 item 3), so a drawn editor opens no project.
-  lifecycle.mount: set $document = parse-package(self.data.package.files).document
+  // The picker supplies only the chosen folder's files. Parsing and validation finish before the session changes.
+  network.response($picking): [
+    if event.status == success and event.result != none then [
+      let $read = parse-package(event.result),
+      let $errors = filter(concat($read.diagnostics, check($read.document).diagnostics), $d -> $d.severity == error),
+      if count($errors) == 0 then [
+        set $document = $read.document,
+        set $identity = "{$read.document.manifest.owner}/{$read.document.manifest.name}",
+        set $templatePositions = {},
+        set $expandedLayers = {},
+        set $exampleContext = none,
+        set $pending = [],
+        set $refusal = none,
+        set $page = none,
+        set $selection = none,
+        set $pressed = none,
+        set $moving = none,
+        set $resizing = none,
+        set $completedResize = none,
+        set $rotating = none,
+        set $projectError = none,
+        clear-history $document,
+      ] else set $projectError = first($errors).message,
+    ] else if event.status == error then set $projectError = event.error.message,
+    set $picking = none,
+  ]
   // The live and released proposals share the same measured preview; completion commits it once.
   lifecycle.layout: if $completedResize != none then [
     if $resizeBounds != none and $resized.refusal == none then [
@@ -389,6 +413,7 @@ thing playground
           accessibility.role: heading
 
         thing new
+          enabled: $picking == none
           label: "New project"
           events.on.press: [
             let $started = parse-package({ package.dsn: "desen 1\n\npackage {$identity}\n  version: \"0.0.0\"\n  engine: \"1.0\"\n", "pages/page-1.dsn": "page page-1\n" }),
@@ -397,12 +422,32 @@ thing playground
             if count($errors) == 0 and $read == $identity then [
               set $document = $started.document,
               set $templatePositions = {},
+              set $expandedLayers = {},
+              set $exampleContext = none,
+              set $pending = [],
+              set $refusal = none,
               set $page = none,
               set $selection = none,
+              set $pressed = none,
+              set $moving = none,
+              set $resizing = none,
+              set $completedResize = none,
+              set $rotating = none,
               set $projectError = none,
+              clear-history $document,
             ] else set $projectError = first($errors).message ?? "Write the package as `owner/name` and nothing else.",
           ]
           structure.instance: tool-button
+
+      thing open
+        enabled: $picking == none
+        label: "Open project"
+        geometry.size.width: fill
+        events.on.press: [
+          set $projectError = none,
+          set $picking = invoke system.directory.open(),
+        ]
+        structure.instance: tool-button
 
       thing package
         appearance.fill.color: #FFFFFF
@@ -463,6 +508,7 @@ thing playground
           accessibility.role: heading
 
         thing create-page
+          enabled: $document.language == 1
           label: "+ Page"
           events.on.press: [
             let $created = run-command($document, { op: create, kind: page }, none, $open.file),
@@ -540,6 +586,7 @@ thing playground
           accessibility.role: heading
 
         thing create-template
+          enabled: $document.language == 1
           label: "+ Template"
           events.on.press: [
             let $created = run-command($document, { op: create, kind: template }, none, $open.file),

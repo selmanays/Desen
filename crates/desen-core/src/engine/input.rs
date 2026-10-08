@@ -339,18 +339,14 @@ impl Cx<'_> {
 
     fn end(&mut self) {
         let effects = self.program.end_task(&self.pipeline.geometry());
-        for (key, value) in effects.storage {
-            self.out.requests.push(Request::StorageWrite { key, value });
-        }
+        self.out.requests.extend(effects.requests);
         let diagnostics = self.program.take_diagnostics();
         self.out.diagnostics.extend(diagnostics);
     }
 
     fn modality(&mut self, modality: Modality) {
         let effects = self.program.set_modality(&self.pipeline.geometry(), modality, self.t);
-        for (key, value) in effects.storage {
-            self.out.requests.push(Request::StorageWrite { key, value });
-        }
+        self.out.requests.extend(effects.requests);
     }
 
     fn os(&self) -> Os {

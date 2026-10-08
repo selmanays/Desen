@@ -211,10 +211,11 @@ impl Finder<'_> {
             | Node::Navigate { .. }
             | Node::Open { .. }
             | Node::Copy { .. }
-            | Node::Invoke { .. }
-            | Node::Cancel { .. }
             | Node::Reload { .. }
             | Node::Timer { .. } => Some(format!("The action `{}`", node.op())),
+            Node::Invoke { target, .. } if !crate::runtime::requests::supported(target) => {
+                Some("The action `invoke`".to_string())
+            }
             Node::Call { function, args } => unimplemented_call(function, args),
             _ => None,
         };

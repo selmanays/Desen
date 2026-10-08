@@ -455,9 +455,7 @@ impl Engine {
                         LayoutTask::Completed => program.layout_completed(&geometry),
                     }
                     let effects = program.end_task(&geometry);
-                    task.requests.extend(
-                        effects.storage.into_iter().map(|(key, value)| Request::StorageWrite { key, value }),
-                    );
+                    task.requests.extend(effects.requests);
                     task.diagnostics.extend(program.take_diagnostics());
                 };
             self.pipeline.layout_phase_with_completion(&mut *self.program, view, editing, &mut layout_task)
@@ -493,9 +491,7 @@ impl Engine {
                 self.input.environment(&self.environment);
                 self.phase = Phase::Launched;
                 let effects = self.program.launch(&self.pipeline.geometry(), &launch, t);
-                out.requests.extend(
-                    effects.storage.into_iter().map(|(key, value)| Request::StorageWrite { key, value }),
-                );
+                out.requests.extend(effects.requests);
                 self.diagnostics.extend(self.program.take_diagnostics());
                 self.pipeline.invalidate();
                 self.dirty = true;
@@ -570,9 +566,19 @@ impl Engine {
                 self.finish_task(task, t, out);
                 out.inputs.extend(queued.input_ids.iter().map(|&id| InputResult { id, consumed }));
             }
-            // No request of this engine is answered with a response or
-            // data yet; a stray answer is dropped (09 §4.6 item 2).
-            MessageBody::Response(_) | MessageBody::Data(_) => {}
+            MessageBody::Data(reply) => {
+                let effects = self.program.data(&self.pipeline.geometry(), &reply, t);
+                let task = TaskOut {
+                    requests: effects.requests,
+                    diagnostics: self.program.take_diagnostics(),
+                    ..TaskOut::default()
+                };
+                self.finish_task(task, t, out);
+                self.pipeline.invalidate();
+                self.dirty = true;
+            }
+            // This engine has no HTTP requests; stray responses are dropped.
+            MessageBody::Response(_) => {}
             MessageBody::Load(_) | MessageBody::Tick => {}
         }
     }

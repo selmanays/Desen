@@ -289,6 +289,10 @@ fn write_request(w: &mut Writer, request: &ShellRequest) {
             w.u8(15);
             write_http(w, http);
         }
+        ShellRequest::DirectoryOpen { id } => {
+            w.u8(16);
+            w.varint(*id);
+        }
     }
 }
 
@@ -416,6 +420,7 @@ fn read_request(r: &mut Reader<'_>) -> WireResult<ShellRequest> {
         13 => ShellRequest::HttpCancel { id: r.varint()? },
         14 => ShellRequest::ImageFetch { id: r.varint()?, url: r.string()? },
         15 => ShellRequest::Http(read_http(r)?),
+        16 => ShellRequest::DirectoryOpen { id: r.varint()? },
         tag => return Err(WireError::Tag { what: "request", tag }),
     })
 }

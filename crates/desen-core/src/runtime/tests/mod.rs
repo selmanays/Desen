@@ -10,6 +10,7 @@ mod ordering;
 mod package;
 #[path = "../../../../../app/tests/core/runtime.rs"]
 mod playground;
+mod requests;
 mod rules;
 mod scope_lookup;
 

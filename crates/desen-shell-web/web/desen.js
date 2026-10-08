@@ -44,6 +44,16 @@ const mq = (query) => window.matchMedia(query).matches;
 const hex = (bytes) => Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 const unhex = (s) => Uint8Array.from(s.match(/../g) ?? [], (h) => parseInt(h, 16));
 
+// Paths are ordered by code points, including supplementary characters.
+function comparePath(a, b) {
+  const left = Array.from(a, (character) => character.codePointAt(0));
+  const right = Array.from(b, (character) => character.codePointAt(0));
+  for (let i = 0; i < Math.min(left.length, right.length); i++) {
+    if (left[i] !== right[i]) return left[i] - right[i];
+  }
+  return left.length - right.length;
+}
+
 function toBase64(bytes) {
   let binary = '';
   for (let i = 0; i < bytes.length; i += 0x8000) {
@@ -193,6 +203,7 @@ export class WebShell {
     this.permissions = { camera: 'unsupported', microphone: 'unsupported', notifications: 'unsupported' };
     this.files = new Map();
     this.nextFileRef = 1n;
+    this.picking = false;
     this.fetches = new Map();
     this.http = new HttpTransport({
       ...network,
@@ -414,6 +425,9 @@ export class WebShell {
       case 'file-open':
         this.openFiles(q);
         break;
+      case 'directory-open':
+        this.openDirectory(q);
+        break;
       case 'file-save':
         this.saveFile(q);
         break;
@@ -474,22 +488,74 @@ export class WebShell {
   }
 
   openFiles(q) {
+    this.openPicker(q, false);
+  }
+
+  openDirectory(q) {
+    this.openPicker(q, true);
+  }
+
+  openPicker(q, directory) {
+    if (this.picking) {
+      this.data(q.id, { type: 'error', kind: 'denied', message: 'a file picker is already open' });
+      return;
+    }
     const picker = document.createElement('input');
     picker.type = 'file';
-    picker.multiple = q.multiple;
-    picker.accept = q.accept.join(',');
+    picker.multiple = directory || q.multiple;
+    if (directory) {
+      if (!('webkitdirectory' in picker)) {
+        this.data(q.id, { type: 'error', kind: 'unsupported', message: 'directory selection is unavailable' });
+        return;
+      }
+      picker.webkitdirectory = true;
+    } else {
+      picker.accept = q.accept.join(',');
+    }
+    this.picking = true;
+    let settled = false;
+    const finish = () => {
+      if (settled) return false;
+      settled = true;
+      this.picking = false;
+      return true;
+    };
     picker.addEventListener('change', () => {
+      if (!finish()) return;
       const files = Array.from(picker.files ?? []);
       this.postAsync(async () => {
-        const records = await Promise.all(files.map((f) => this.fileRecord(f)));
-        return { type: 'data', request: q.id, part: { type: 'end', value: records.map((file) => ({ file })) } };
+        try {
+          if (!directory && !files.length) return { type: 'data', request: q.id, part: { type: 'cancelled' } };
+          const paths = directory ? files.map((file) => {
+            const segments = file.webkitRelativePath.split('/');
+            if (segments.length < 2 || segments.some((part) => !part || part === '.' || part === '..')) {
+              throw new Error('the browser did not provide a relative file path');
+            }
+            return segments.slice(1).join('/').normalize('NFC');
+          }) : null;
+          if (directory && new Set(paths).size !== paths.length) throw new Error('a relative file path repeats');
+          if (directory && files.reduce((sum, file, index) => sum + file.size + new TextEncoder().encode(paths[index]).length, 0) > RESPONSE_SIZE) {
+            throw new Error(`the selected directory is larger than ${RESPONSE_SIZE} bytes`);
+          }
+          const entries = await Promise.all(files.map(async (file, index) => {
+            const record = await this.fileRecord(file);
+            if (directory && record.bytes === null) throw new Error(`cannot read ${paths[index]}`);
+            return directory ? [paths[index], { file: record }] : { file: record };
+          }));
+          if (directory) entries.sort((a, b) => comparePath(a[0], b[0]));
+          return { type: 'data', request: q.id, part: { type: 'end', value: directory ? { record: entries } : entries } };
+        } catch (error) {
+          return { type: 'data', request: q.id, part: { type: 'error', kind: 'network', message: String(error) } };
+        }
       });
     });
-    picker.addEventListener('cancel', () => this.data(q.id, { type: 'cancelled' }));
+    picker.addEventListener('cancel', () => {
+      if (finish()) this.data(q.id, { type: 'cancelled' });
+    });
     try {
       picker.click();
     } catch (error) {
-      this.data(q.id, { type: 'error', kind: 'denied', message: String(error) });
+      if (finish()) this.data(q.id, { type: 'error', kind: 'denied', message: String(error) });
     }
   }
 

@@ -35,6 +35,10 @@ Properties panel `data.schema`'nın atanabilen her entry'sini listeler ve her sa
 
 Runtime, layout, text, renderer ve shell ise alt kümedir: app'in kendi `.dsn` dosyalarının kullandıklarını ve canvas'ın çizdiklerini gerçekler. Canvas düzenleme modundadır: açık page’in üst düzey thing’lerini `expand` açar; tasarımın ifadeleri değerlendirilir ama handler'ları, trigger'ları ve lifecycle event'leri hiç çalışmaz ([08](language/08-document-editor.md) §9.1, §9.3). Canvas'ta çizilen package da bu alt kümeyle sınırlıdır.
 
+## Dosya seçimi ve oturum
+
+Genel `invoke` altyapısının dosya/klasör seçimi alt kümesi çalışır: `system.file.open` ve `system.directory.open`. Sonuç `network.response` üzerinden gelir; diğer system request'ler henüz R7403 verir. Klasör cevabı göreli yollu `map<file>`'dır; App `parse-package` ve checker kullanır. Açma/yeni proje akışları App tasarımındadır, engine App’i veya package adını tanımaz. `clear-history $s` genel stack’i temizler; App belge değiştirince bunu çağırır. Açılış boş, kayıt henüz yoktur.
+
 ## Dil yapıları
 
 **Dosya türleri** ([02](language/02-package.md) §3, [01](language/01-syntax.md) §6.2–§6.4):
@@ -50,7 +54,7 @@ Runtime, layout, text, renderer ve shell ise alt kümedir: app'in kendi `.dsn` d
 
 **Key biçimleri** ([01](language/01-syntax.md) §6.12, [06](language/06-behavior.md) §3):
 - Kullanılanlar: plain key (leaf, shorthand'li group, alias, mode group, declaration, `structure.each`); argümansız event key (`interaction.pointer.click`, `input.commit`, `lifecycle.mount`, `lifecycle.layout`); filtreli `interaction.keyboard.shortcut`; `events.on.<name>`; `logic.when(e, changes)`. Runtime filtreli `key` ve `shortcut` satırlarını capture ve listen dahil aynı dispatch'te seçer.
-- Runtime'a gerekmeyenler: rising-edge `logic.when(c)`, handle key'leri.
+- Runtime'a gerekmeyenler: rising-edge `logic.when(c)`. `network.response($h)` dosya ve klasör seçme handle'larının son cevabını teslim eder.
 
 **Değerler ve ifadeler:**
 - Literal'ler: number (`-16` dahil), px length olarak number, `#RRGGBB` color, text ve interpolation (text, number, path, symbol; [05](language/05-expressions-types-functions.md) §11), boolean, `none`, symbol, path değeri (`structure.each`), list, record, noktalı key'li record (`structure.example`) ([01](language/01-syntax.md) §5).
@@ -59,11 +63,11 @@ Runtime, layout, text, renderer ve shell ise alt kümedir: app'in kendi `.dsn` d
 - Runtime'a gerekmeyenler: `/`, `< <= >=`, tuple `match`, `var()`, `parent`, `.parent`, `.$x`, copy key'leri, `alias::`, hole, duration, angle, `%` length, `fr`.
 - `file` değerleri ([05](language/05-expressions-types-functions.md) §3.6): `name`, `type` ve `size` okunur. Bu engine image çözmez; PNG ya da JPEG imzalı bir dosyanın `image` alanını okumak runtime'da R7403'tür.
 
-**Type'lar** ([05](language/05-expressions-types-functions.md) §3–§5): `text`, `number`, `boolean`, `length`, `path`, `time`, `any`, `list<T>`, `map<T>`, `T?`, symbol union, inline record type; engine type'ları `desen::Point`, `desen::Rect`, `desen::SchemaEntry`, `desen::SchemaArgument`, `desen::Diagnostic`, `desen::Package`, `desen::Page`, `desen::Thing`, `desen::CanvasNode` (keyed, `key id`), `desen::Scope`, `desen::Example` ve `desen::Command` (§4; [08](language/08-document-editor.md) §1, §8.3, §9.2).
+**Type'lar** ([05](language/05-expressions-types-functions.md) §3–§5): `text`, `number`, `boolean`, `length`, `path`, `time`, `file`, `handle<T>`, `any`, `list<T>`, `map<T>`, `T?`, symbol union, inline record type; engine type'ları `desen::Point`, `desen::Rect`, `desen::SchemaEntry`, `desen::SchemaArgument`, `desen::Diagnostic`, `desen::Package`, `desen::Page`, `desen::Thing`, `desen::CanvasNode` (keyed, `key id`), `desen::Scope`, `desen::Example` ve `desen::Command` (§4; [08](language/08-document-editor.md) §1, §8.3, §9.2).
 
 **Action kelimeleri** ([06](language/06-behavior.md) §2):
-- Kullanılanlar: `set` (lvalue adımları `.f`, `[k]`, `[tree f: v]`; olmayan map key'ini yaratır), `let`, `add … to` (list), `remove … from` (map key'i), `emit N` ve `emit N { … }`, `if … then … else …`, action slot'unda guard `match`, action listeleri (boş `[]` kol değeri dahil), `undo`, `redo` ve `prevent`.
-- Runtime'a gerekmeyenler: `toggle`, `increment`, `show`, `hide`, `focus`, `scroll`, `navigate`, `open`, `copy`, `invoke`, `cancel`, `reload`, action `each`, `after`, `every`, `debounce`, `throttle`, `close`. `stop` genel dispatch'te çalışır.
+- Kullanılanlar: `set` (lvalue adımları `.f`, `[k]`, `[tree f: v]`; olmayan map key'ini yaratır), `let`, `add … to` (list), `remove … from` (map key'i), `emit N` ve `emit N { … }`, `if … then … else …`, action slot'unda guard `match`, action listeleri (boş `[]` kol değeri dahil), `undo`, `redo`, `clear-history` ve `prevent`; `invoke system.file.open(…)`, `invoke system.directory.open()` ve `cancel` (bu iki sistem isteğiyle sınırlı).
+- Runtime'a gerekmeyenler: `toggle`, `increment`, `show`, `hide`, `focus`, `scroll`, `navigate`, `open`, `copy`, `reload`, action `each`, `after`, `every`, `debounce`, `throttle`, `close`. `stop` genel dispatch'te çalışır.
 
 **Yapı** ([03](language/03-things.md)):
 - Template ve instance: `structure.template`, `structure.parameters`, argument'lar, `structure.example` (§2–§4, §6).
@@ -95,7 +99,7 @@ Desen App'in yazdığı ve okuduğu path'ler, domain'e göre:
 | EVENTS | `events.custom` (payload'lı), `events.on.<name>` | `event.value` | [06](language/06-behavior.md) §4.8 |
 | DATA | — | `data.schema.entries`, `data.package.files` (global) | [schema/04](language/schema/04-state-logic-data.md) DATA |
 | ACCESSIBILITY | `accessibility.role` (`heading`, `button`, `toolbar`), `.label`, `.state.selected`, `.state.current`, `.state.pressed` | — | [schema/05](language/schema/05-motion-responsive-system-structure.md) A1–A4 |
-| LIFECYCLE | `lifecycle.mount` (projeyi açar) | — | [07](language/07-runtime.md) §8.3 |
+| LIFECYCLE | `lifecycle.layout` (tamamlanan boyutlandırmayı yazar) | — | [07](language/07-runtime.md) §8.3 |
 | STRUCTURE | `structure.screen`, `.template`, `.instance`, `.parameters`, `.example`, `.each`, `.spread` | — | [03](language/03-things.md) |
 
 - **Convention'lar** ([schema/03](language/schema/03-interaction-input.md) Evrensel davranışlar): C1 (butonlar ve satırlar), C13 (clipboard), C14 (üç scroller), C15 (canvas zoom'u), C17 (satır input'u).
@@ -210,7 +214,8 @@ Taşıma sırasında ilgili scroller'lar ve son hareketi/iptali gösteren layout
 **Launch ve determinizm:**
 - `load`: archive, header, parse, check ve compile ([09](language/09-engine-publish-security.md) §7.1–§7.3); hash ve `bindings` yoktur.
 - Bu engine'in gerçeklemediği bir yapıyı kendi kodunda kullanan package load'da reddedilir: her kullanım konumuyla R7403'tür, `load-result`'ın sebebi `engine`'dir ([09](language/09-engine-publish-security.md) §7.3). `desen check` aynı kullanımları bildirir. Bu yapılar:
-  - `focus`, `scroll`, `navigate`, `open`, `close`, `copy`, `invoke`, `cancel`, `reload`, `after`, `every`, `debounce` ve `throttle` action'ları;
+  - `focus`, `scroll`, `navigate`, `open`, `close`, `copy`, `reload`, `after`, `every`, `debounce` ve `throttle` action'ları;
+  - Dosya/klasör seçimi dışındaki `invoke` action'ları;
   - `data.binding` key'i ve manifest'in `uses` item'ı;
   - `lower`, `upper`, `format-number`, `format-time`, `relative-day`, `format-relative` ve `highlight` function'ları; `markdown`, `numeric` ve `url` biçiminde `parse`; zone'u literal `utc` olmayan `time-parts` ve `make-time`.
 
@@ -282,15 +287,15 @@ Kodların anlamı ve seviyesi [10](language/10-diagnostics.md) §6'dadır.
 - `input`: mouse `pointer`'ı (`down`, `move`, `up`, `cancel`, `leave`), `wheel` (`phase` `none`), `key` (mod+v'de `clipboard` alanıyla), text olayları (§6.2), `clipboard`, `select-all`.
 - `environment`: `desen::Environment` alanları (`platform.shell: web`), platform ayarları (tarayıcının açmadıkları `none`'dır ve fallback sabitleri kullanılır; [07](language/07-runtime.md) §17), `suspended`.
 - `tick`: vsync'te ([07](language/07-runtime.md) §2.3).
-- Gerekmeyenler: `drop`, `assist`, `back`, `deep-link`, `data`. Web shell `response`'u gönderir; core onu Desen App sürüm 2'nin A4 aşamasına kadar okumaz. macOS shell trackpad pinch'ini `gesture` olarak gönderir.
+- `data`: dosya ve klasör seçiminin sonuçları genel request handle'larına ve `network.response` dinleyicilerine gider. `response` ile contract HTTP akışı henüz desteklenmez (sürüm 2 A4–A5). Gerekmeyenler: `drop`, `assist`, `back`, `deep-link`. macOS shell trackpad pinch'ini `gesture` olarak gönderir.
 
 **Core → shell** ([09](language/09-engine-publish-security.md) §5):
 - `frame`, `inputs` (consumed), `schedule`, `diagnostics`, `load-result`.
-- Request'ler: `storage-write`, `clipboard-write`, `cursor`, `text-input`, `edit-menu` ve `edit-menu-close`. Tarayıcı native edit menüsünü istek üzerine açamaz; web shell `edit-menu`'yü yok sayar (§5.10).
+- Request'ler: `storage-write`, `clipboard-write`, `cursor`, `text-input`, `edit-menu`, `edit-menu-close`, `file-open`, `directory-open` ve `request-cancel`. Tarayıcı native edit menüsünü istek üzerine açamaz; web shell `edit-menu`'yü yok sayar (§5.10).
 - Web shell ilettiği input'ların tarayıcı default'larını engeller; mod+v'nin keydown'ı hariç, çünkü paste içeriğini tarayıcının `paste` olayı getirir. Canvas ctrl+wheel'i tükettiği için sayfa zoom'u olmaz (§5.10).
 - `semantics`: core üretir; web shell'in onu tarayıcının accessibility ağacına bağlaması Bu sürümün dışındadır.
 - `http` ve `http-cancel`: web shell gönderir; core henüz üretmez (Desen App sürüm 2 A4–A5).
-- Gerekmeyen request'ler: `image-fetch`, `credential-*`, `clipboard-read`, `file-*`, `open-url`, `media-*`, `embed-*`, `window`, system request'leri, `request-cancel`, `storage-delete` (core language 1'de göndermez).
+- Gerekmeyen request'ler: `image-fetch`, `credential-*`, `clipboard-read`, `file-save`, `open-url`, `media-*`, `embed-*`, `window`, diğer system request'leri, `storage-delete` (core language 1'de göndermez).
 
 **macOS shell:**
 - Tuşlar ve IME `NSTextInputClient` ile gelir; pano `NSPasteboard`, cursor `NSCursor`, edit menüsü `NSMenu`'dür ([09](language/09-engine-publish-security.md) §4.4, §5.8, §5.10, §6).
@@ -305,8 +310,8 @@ Kodların anlamı ve seviyesi [10](language/10-diagnostics.md) §6'dadır.
 - Asset'ler ve çözülmeleri ([02](language/02-package.md) §7); image, vector, video, audio, canvas shape'leri, embedded content ([schema/02](language/schema/02-appearance-content.md)).
 - Navigation: route'lar, deep link'ler, birden çok destination, overlay layer'lar ([03](language/03-things.md) §12–§14, [07](language/07-runtime.md) §10).
 - Motion ([schema/05](language/schema/05-motion-responsive-system-structure.md) 18) ve manipulation'ın rotate, drag and drop, reorder, selection scope'ları ([schema/03](language/schema/03-interaction-input.md) 08). `movable` ve `resizable` genel desteği yukarıda tanımlıdır.
-- Timer'lar, `invoke` ve handle'lar ([06](language/06-behavior.md) §2.6, §2.8, §3.6).
-- System request'leri, izinler, gesture-gated effect'ler ([schema/05](language/schema/05-motion-responsive-system-structure.md) 21, [09](language/09-engine-publish-security.md) §12).
+- Timer'lar, contract `invoke` ve dosya/klasör seçimi dışındaki handle'lar ([06](language/06-behavior.md) §2.6, §2.8, §3.6).
+- Dosya/klasör seçimi dışındaki system request'leri ve izinler ([schema/05](language/schema/05-motion-responsive-system-structure.md) 21, [09](language/09-engine-publish-security.md) §12).
 - Runtime'da: focus scope'ları, typeahead, slot'lar, `.$x` ve copy key'leri.
 - Touch, çok temaslı gesture input'u ve assistive action'lar ([06](language/06-behavior.md) §5.8, §8); semantics diff'in platforma bağlanması. Core'un mouse/pen pointer akışı çalışır; shell'lerin kalem donanımıyla canlı entegrasyonu bu aşamada doğrulanmadı.
 - Locale'e bağlı formatlama, markdown ve `highlight` ([05](language/05-expressions-types-functions.md) §14.6, §15.3, §15.6, §16).

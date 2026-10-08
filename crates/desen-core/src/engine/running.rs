@@ -293,14 +293,17 @@ impl Host for Readouts<'_> {
 }
 
 fn effects(result: TaskResult) -> Effects {
-    let storage = result
+    let requests = result
         .effects
         .into_iter()
         .map(|effect| match effect {
-            Effect::StorageWrite { address, blob } => (address, blob),
+            Effect::StorageWrite { address, blob } => {
+                desen_frame::Request::StorageWrite { key: address, value: blob }
+            }
+            Effect::Request(request) => request,
         })
         .collect();
-    Effects { storage }
+    Effects { requests }
 }
 
 fn task_kind(kind: TaskKind) -> runtime::TaskKind {
@@ -644,6 +647,11 @@ impl Program for Running {
                 outcome: outcome(queued.outcome),
             });
         }
+    }
+
+    fn data(&mut self, geometry: &Geometry<'_>, reply: &desen_frame::message::DataReply, t: f64) -> Effects {
+        let mut host = Readouts { geometry, names: &self.names };
+        effects(self.runtime.data_task(&mut host, t, reply))
     }
 
     fn end_task(&mut self, geometry: &Geometry<'_>) -> Effects {

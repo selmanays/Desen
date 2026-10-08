@@ -608,3 +608,16 @@ pub(crate) fn undo_cell(w: &mut World, g: &mut G, cell: NodeId, redo: bool) -> b
     let Some(owner) = w.history.cells.get(&cell).copied() else { return false };
     undo(w, g, owner, redo)
 }
+
+/// Establishes the listed cells' current values as a new history baseline.
+pub(crate) fn clear_cell(w: &mut World, g: &mut G, cell: NodeId) -> bool {
+    let Some(owner) = w.history.cells.get(&cell).copied() else { return false };
+    change(w, g, owner, |s| {
+        s.undo.clear();
+        s.redo.clear();
+        s.open = None;
+        s.causes.clear();
+        s.replayed.clear();
+    });
+    true
+}

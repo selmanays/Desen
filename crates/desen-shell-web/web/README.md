@@ -161,7 +161,7 @@ option<string> autocomplete, flags byte: secure 1, readonly 2, editable 4, reset
 9 window (varint id, option<string> title, option<bool> fullscreen), 10 request-cancel
 (varint), 11 file-open (varint id, bool multiple, list<string>), 12 file-save (varint id,
 string name, option<bytes>, option<string> url), 13 http-cancel (varint),
-14 image-fetch (varint id, string url), 15 http (below).
+14 image-fetch (varint id, string url), 15 http (below), 16 directory-open (varint id).
 
 An http request (spec 09 §5.4): varint id, HttpMethod (get, post, put, patch, delete),
 string url, list<(string name, string value)> headers, option<body>, list<(string slot,

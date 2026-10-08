@@ -175,7 +175,9 @@ pub fn node_fields(node: &Node) -> Record {
         Node::Emit { event, payload } => {
             fields.extend([("event", name_or_hole(event)), ("payload", opt(payload))])
         }
-        Node::Undo { state } | Node::Redo { state } => fields.push(("state", name_or_hole(state))),
+        Node::Undo { state } | Node::Redo { state } | Node::ClearHistory { state } => {
+            fields.push(("state", name_or_hole(state)))
+        }
         Node::If { test, then, otherwise } => {
             fields.extend([("test", test.clone()), ("then", then.clone()), ("else", opt(otherwise))])
         }
@@ -455,6 +457,7 @@ pub fn node_from_fields(op: &str, fields: &Record) -> Result<Node, String> {
         "emit" => Node::Emit { event: r.name_or_hole("event")?, payload: r.opt("payload") },
         "undo" => Node::Undo { state: r.name_or_hole("state")? },
         "redo" => Node::Redo { state: r.name_or_hole("state")? },
+        "clear-history" => Node::ClearHistory { state: r.name_or_hole("state")? },
         "if" => Node::If { test: r.any("test")?, then: r.any("then")?, otherwise: r.opt("else") },
         "each" => Node::Each {
             source: r.any("source")?,

@@ -168,6 +168,7 @@ pub(crate) fn for_each_child(node: &Node, f: &mut dyn FnMut(&Value)) {
         | Node::Reload { .. }
         | Node::Undo { .. }
         | Node::Redo { .. }
+        | Node::ClearHistory { .. }
         | Node::TNamed { .. }
         | Node::TSymbol { .. } => {}
         Node::Thing { keys: items, .. }

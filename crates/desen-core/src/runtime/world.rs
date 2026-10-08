@@ -457,12 +457,15 @@ pub(crate) struct Mark {
     pub flags: Flags,
     pub renames: usize,
     pub history: super::history::Checkpoint,
+    pub requests: super::requests::Checkpoint,
 }
 
 /// An open transaction (07 §4): what rolling it back as a whole restores
 /// besides the cell writes its graph savepoint holds.
 #[derive(Debug, Default)]
 pub(crate) struct Txn {
+    /// The shell result being committed in a data transaction.
+    pub data: Option<u64>,
     pub effects: usize,
     pub emits: usize,
     pub renames: usize,
@@ -470,6 +473,7 @@ pub(crate) struct Txn {
     pub root: Option<ThingRef>,
     pub root_slot: Option<SlotId>,
     pub history: super::history::Checkpoint,
+    pub requests: super::requests::Checkpoint,
     /// Values the engine stage and the shell write (readouts, engine-held
     /// bind values, the layout epoch, the environment): they report facts,
     /// so a rollback writes them again.
@@ -525,6 +529,8 @@ pub(crate) enum Buried {
 pub(crate) struct Tally {
     /// Counted state cells: their cells and where their types are declared.
     pub cells: BTreeMap<NodeId, (u64, Declared)>,
+    /// Handle occurrences in the counted state cells that contain them.
+    pub handles: BTreeMap<NodeId, BTreeMap<u64, u64>>,
     pub total: u64,
     /// State cells written since they were last counted, with the value
     /// each held when it was counted.
@@ -574,6 +580,8 @@ pub(crate) enum Budget {
 pub enum Effect {
     /// `storage-write` (09 §5.5): a new blob for an address.
     StorageWrite { address: [u8; 32], blob: Vec<u8> },
+    /// A committed system request or cancellation (09 §5.3).
+    Request(desen_frame::Request),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -582,6 +590,7 @@ pub enum TaskKind {
     Input { activation: bool },
     FollowUp { activation: bool },
     Environment,
+    Data,
     Layout,
 }
 
@@ -663,6 +672,7 @@ pub(crate) struct World {
     pub txn: Option<Txn>,
     pub live: Tally,
     pub history: super::history::Histories,
+    pub requests: super::requests::Requests,
     pub diagnostics: Vec<Diagnostic>,
     pub reported: BTreeSet<(&'static str, Rc<str>)>,
     /// The step budgets of the evaluations in progress, innermost last.

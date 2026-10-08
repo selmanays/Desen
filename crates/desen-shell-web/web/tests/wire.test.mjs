@@ -21,6 +21,13 @@ const NO_MODS = mods(false, false, false, false);
 const P = { x: 10.5, y: 20.25 };
 const FILE = { reference: 9n, name: 'a.png', mimeType: 'image/png', size: 3n, bytes: Uint8Array.of(1, 2, 3) };
 
+const directoryOutput = {
+  type: 'tick', frame: null, requests: [{ type: 'directory-open', id: 300n }], inputs: [],
+  schedule: { due: null, vsync: false }, diagnostics: [],
+};
+strictEqual(encodeOutput(directoryOutput)[4], 16);
+deepStrictEqual(decodeOutput(encodeOutput(directoryOutput)), directoryOutput);
+
 const ENVIRONMENT = {
   viewport: { width: 1280, height: 800, safeArea: { top: 1, right: 2, bottom: 3, left: 4 } },
   density: 2,

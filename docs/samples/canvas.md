@@ -426,7 +426,7 @@ Bu tabloya özel:
 | 30 | Modifier? (Choice) | `none`, `mod`, `shift`, `alt`, `ctrl`, `cmd`, `mod+shift`, … | `none` | — |
 | 31 | Tuş? (Choice) | `a`–`z`, `0`–`9`, `=`, `-`, `Escape`, `Delete`, `Backspace`, … | `v` | — |
 | 32 | Değerin türü? (Choice, event'e uyanlar) | `action`, `action list` | `action` | — |
-| 33 | Hangi action? (Choice) | the 25 action words and `prevent`, `stop`, `close`: `set`, `let`, `toggle`, …, `emit`, `stop`, `if`, `each`, … | `set` | — |
+| 33 | Hangi action? (Choice) | 26 action kelimesi ve `prevent`, `stop`, `close`: `set`, `let`, `toggle`, …, `emit`, `stop`, `if`, `each`, … | `set` | — |
 | 34 | Hedef? (Choice) | 11 states | `$tool` | — |
 | 35 | Değerin türü? (Choice) | `constant`, `state or parameter`, `condition`, `match`, `operator`, `function` | `constant` | — |
 | 36 | Hangi değer? (Choice) | `generate with text model`, existing texts: `"select"`, `"document"`, `"Button"` | `"select"` | `set(interaction.keyboard.shortcut("v"), set $tool = "select")` |

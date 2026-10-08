@@ -673,11 +673,11 @@ Bu satırlar kaldırılmadı; yukarıdaki değer girişlerine dahil değiller. R
 | Şema class’ı | Satır sayısı |
 |---|---:|
 | `alternative` | 42 |
-| `construct` | 70 |
+| `construct` | 71 |
 | `function` | 101 |
-| `group` | 84 |
+| `group` | 85 |
 | `readout` | 79 |
-| `request` | 11 |
+| `request` | 12 |
 | `value` | 6 |
 
-Kapsam hesabı: **337** değer property’si + **68** davranış/bildirim satırı + **393** diğer satır = **798** ontology satırı.
+Kapsam hesabı: **337** değer property’si + **68** davranış/bildirim satırı + **396** diğer satır = **801** ontology satırı.

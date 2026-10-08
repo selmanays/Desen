@@ -35,7 +35,7 @@ fn archive() -> Vec<u8> {
 }
 
 /// The playground's archive with more files. The editor opens the package
-/// it runs as, so a test package that extends the playground shows its
+/// it runs as through the picker, so a fixture extending the playground shows its
 /// extra pages too.
 fn archive_with(extra: &[(&str, &str)]) -> Vec<u8> {
     use desen_core::base::archive::{Archive, Entry};
@@ -130,7 +130,8 @@ impl Session {
     fn start() -> Session {
         let engine = Engine::new();
         let mut shell = Shell::new(Box::new(engine), Box::new(Renderer::new()), Box::new(Renderer::new()));
-        let Output::Load(result) = decode_output(shell.load(1.0, archive())).unwrap() else {
+        let chosen = archive();
+        let Output::Load(result) = decode_output(shell.load(1.0, chosen.clone())).unwrap() else {
             panic!("a load result")
         };
         assert!(result.ok, "the playground loads: {:#?}", result.diagnostics);
@@ -145,6 +146,22 @@ impl Session {
         let mut session = Session { shell, t: 3.0, next_id: 1 };
         let report = session.tick();
         assert!(report.frame.is_some(), "the first frame");
+        let picked = session.click(120.0, 60.0);
+        let request = picked
+            .requests
+            .iter()
+            .find_map(|request| match request {
+                desen_shell::host::ShellRequest::DirectoryOpen { id } => Some(*id),
+                _ => None,
+            })
+            .expect("the Open project button requests a folder");
+        session.t += 1.0;
+        let reply = Message {
+            t: session.t,
+            body: MessageBody::Data(support::project::directory_reply(request, &chosen)),
+        };
+        session.shell.send_encoded(&encode_message(&reply));
+        session.tick();
         session
     }
 
@@ -356,6 +373,19 @@ impl Direct {
 
     /// A launch in a window of the environment's size.
     fn launch_in(
+        archive: Vec<u8>,
+        storage: Vec<([u8; 32], Vec<u8>)>,
+        environment: EnvironmentValues,
+    ) -> Direct {
+        let mut direct = Direct::launch_blank_in(archive.clone(), storage, environment);
+        // Editing fixtures explicitly choose their source through the public picker flow.
+        if direct.engine.find(OPEN_PROJECT).is_some() {
+            direct.open_project(&archive);
+        }
+        direct
+    }
+
+    fn launch_blank_in(
         archive: Vec<u8>,
         storage: Vec<([u8; 32], Vec<u8>)>,
         environment: EnvironmentValues,
@@ -827,13 +857,13 @@ fn glyphs(p: &Direct, drawn: u64, text: &str) -> usize {
     }
 }
 
-/// 08 §8.2 items 1–2: at launch the entry screen is open, the page and templates are
+/// 08 §8.2 items 1–2: after choosing the package its entry page is open, the page and templates are
 /// listed by name with their files, and the canvas draws the editor's own
 /// design from `expand`: its titles, and its toolbar once the canvas is
 /// panned to it, show in the drawn things' own boxes. Nothing is selected
 /// or stored.
 #[test]
-fn launch_opens_the_entry_page_and_draws_the_editors_own_design() {
+fn opening_the_app_package_draws_its_actual_design() {
     let mut p = Direct::start();
     p.settle();
     p.save("playground-launch");
@@ -898,7 +928,7 @@ fn launch_opens_the_entry_page_and_draws_the_editors_own_design() {
 }
 
 /// Opening a project is an act of the running editor (08 §8.11): the
-/// editor opens its own package at launch, but nothing runs on the canvas
+/// editor explicitly opens its own package, but nothing runs on the canvas
 /// (08 §9.1 item 3), so the editor drawn there opens none. Its Pages and
 /// Layers are empty and its canvas draws nothing, so no drawn thing comes
 /// from a canvas nested in it, and no R7213 (07 §16 EMBED_DEPTH) is
@@ -912,7 +942,7 @@ fn the_drawn_editor_opens_no_project() {
     // page's source things and the instance descendants in its examples are listed.
     assert_eq!(sidebar_rows(&p, "pages-panel/page"), 1);
     assert_eq!(sidebar_rows(&p, "templates-panel/template"), 12);
-    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 108);
+    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 111);
     assert_drawn_editor_opens_no_project(&p);
     // No tick reported a runtime error, R7213 among them (`Direct::tick`).
     assert!(p.stored.is_empty());
@@ -2448,7 +2478,7 @@ fn edits_live_in_the_running_editor_and_a_relaunch_shows_the_package_as_it_was()
     p.add_at(260.0, 20.0);
     let born = "pages/playground.dsn#thing-1".to_string();
     assert_eq!(p.highlighted(&born).as_deref(), Some("true"));
-    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 109);
+    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 112);
     assert!(p.engine.find(&drawn_identity(&born, &born)).is_some(), "the canvas draws the edited page");
     p.row_field("geometry.position.x");
     assert_eq!(p.field_value("geometry.position.x").as_deref(), Some(""), "its row places it, not the click");
@@ -2468,7 +2498,7 @@ fn edits_live_in_the_running_editor_and_a_relaunch_shows_the_package_as_it_was()
     let mut again = p.relaunch(archive_with(&[SKETCH]));
     again.settle();
     again.save("playground-relaunched");
-    assert_eq!(sidebar_rows(&again, "layers-panel/layer"), 108, "the editor's own page as it was");
+    assert_eq!(sidebar_rows(&again, "layers-panel/layer"), 111, "the editor's own page as it was");
     let row = again.page_row("sketch");
     again.press(row);
     assert_eq!(layer_names(&again), ["sketch", "frame"]);
@@ -3060,9 +3090,104 @@ fn written_keyed_members_show_as_rows() {
 /// The Project panel's Package input and New project button.
 const PACKAGE_FIELD: &str = "screens/playground.dsn#playground/sidebar/project-panel/package/text";
 const NEW_PROJECT: &str = "screens/playground.dsn#playground/sidebar/project-panel/header/new";
+const OPEN_PROJECT: &str = "screens/playground.dsn#playground/sidebar/project-panel/open";
 const PROJECT_ERROR: &str = "screens/playground.dsn#playground/sidebar/project-panel/error";
 
+#[test]
+fn app_launch_starts_with_an_empty_workspace() {
+    let p = Direct::launch_blank_in(archive(), Vec::new(), environment());
+    p.save("app-empty-start");
+    assert!(page_rows(&p).is_empty(), "launch must not open the App's package");
+    assert!(layer_names(&p).is_empty());
+    assert_eq!(p.mark(), None);
+    assert!(p.engine.find(&format!("{ROOT}/properties-panel")).is_none());
+}
+
+#[test]
+fn opening_a_chosen_project_preserves_the_session_on_cancel_or_error() {
+    use desen_core::base::archive::{Archive, Entry};
+    use desen_frame::{DataPart, DataReply};
+    let chosen = Archive::from_entries(vec![
+        Entry {
+            path: "package.dsn".into(),
+            bytes: b"desen 1\n\npackage test/chosen\n  version: \"0.0.0\"\n  engine: \"1.0\"\n".to_vec(),
+        },
+        Entry {
+            path: "pages/home.dsn".into(),
+            bytes: b"page home\n\nthing card\n  geometry.size: 80\n  appearance.fill.color: #123456\n"
+                .to_vec(),
+        },
+    ])
+    .unwrap()
+    .to_bytes();
+    let mut p = Direct::launch_blank_in(archive(), Vec::new(), environment());
+    p.open_project(&chosen);
+    assert_eq!(open_page(&p), "pages/home.dsn");
+    assert_eq!(layer_names(&p), ["card"]);
+    let root = "pages/home.dsn#card";
+    p.select(root);
+    let baseline = p.engine.state(ROOT, "document").unwrap();
+    p.enter("appearance.fill.color", "#654321");
+    let edited = p.engine.state(ROOT, "document").unwrap();
+    let selection = p.engine.state(ROOT, "selection").unwrap();
+    let request = p.pick_project();
+    p.project_reply(DataReply { request, part: DataPart::Cancelled });
+    assert_eq!(p.engine.state(ROOT, "document"), Some(edited.clone()));
+    assert_eq!(p.engine.state(ROOT, "selection"), Some(selection.clone()));
+    assert_eq!(open_page(&p), "pages/home.dsn");
+    let invalid = Archive::from_entries(vec![Entry {
+        path: "package.dsn".into(),
+        bytes: b"desen 1\n\npackage BROKEN\n".to_vec(),
+    }])
+    .unwrap()
+    .to_bytes();
+    let request = p.pick_project();
+    p.project_reply(support::project::directory_reply(request, &invalid));
+    assert!(p.project_error().is_some());
+    assert_eq!(p.engine.state(ROOT, "document"), Some(edited));
+    assert_eq!(p.engine.state(ROOT, "selection"), Some(selection));
+    p.key_with("z", Modifiers { ctrl: true, ..Modifiers::default() });
+    p.tick();
+    assert_eq!(p.engine.state(ROOT, "document"), Some(baseline));
+    p.open_project(&archive());
+    assert_eq!(open_page(&p), "pages/playground.dsn");
+    p.key_with("z", Modifiers { ctrl: true, ..Modifiers::default() });
+    p.tick();
+    assert_eq!(open_page(&p), "pages/playground.dsn", "undo cannot cross successful opening");
+    p.new_project("test/next");
+    let next = p.engine.state(ROOT, "document").unwrap();
+    p.key_with("z", Modifiers { ctrl: true, ..Modifiers::default() });
+    p.tick();
+    assert_eq!(p.engine.state(ROOT, "document"), Some(next), "undo cannot cross New project");
+}
+
 impl Direct {
+    fn pick_project(&mut self) -> u64 {
+        let button = self.engine.find(OPEN_PROJECT).expect("the Open project button");
+        let (x, y) = self.center(button);
+        let out = self.click(x, y);
+        out.requests
+            .iter()
+            .find_map(|request| match request {
+                desen_frame::Request::DirectoryOpen { id } => Some(*id),
+                _ => None,
+            })
+            .expect("Open project requests a folder")
+    }
+
+    fn project_reply(&mut self, reply: desen_frame::DataReply) {
+        self.t += 1.0;
+        self.engine.send(Message { t: self.t, body: MessageBody::Data(reply) });
+        self.tick();
+        self.settle();
+    }
+
+    fn open_project(&mut self, archive: &[u8]) {
+        let request = self.pick_project();
+        self.project_reply(support::project::directory_reply(request, archive));
+        assert_eq!(self.project_error(), None, "the chosen project opens");
+    }
+
     fn page_name(&mut self, name: &str) {
         let field = part(self, "sidebar/pages-panel/page-name/.field/text");
         self.commit(field, name);
@@ -3137,7 +3262,7 @@ fn a_malformed_package_name_starts_nothing_and_says_why() {
     assert_eq!(p.project_error().as_deref(), Some("The `package` line names the package as `owner/name`."));
     assert_eq!(page_rows(&p).len(), 13, "the editor's own pages");
     assert_eq!(open_page(&p), "pages/playground.dsn");
-    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 108);
+    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 111);
     assert_eq!(p.highlighted(&title).as_deref(), Some("true"), "the selection stays");
     assert_eq!(p.row_value("content.text.value").as_deref(), Some("\"Pages\""));
     // Text that parses as another identity, here with a comment after it,
@@ -3208,8 +3333,17 @@ fn the_drawn_editor_starts_no_project() {
         p.engine.pipeline().things().filter_map(|t| p.engine.identity(t).map(|i| i.to_string())).collect();
     let at = format!("{}/", drawn_identity(EMPTY, &node("sidebar/project-panel")));
     let drawn: Vec<&String> = identities.iter().filter(|i| i.starts_with(&at)).collect();
-    let expected = ["header", "header/title", "header/new", "header/new/.label", "package", "package/text"]
-        .map(|id| drawn_identity(EMPTY, &node(&format!("sidebar/project-panel/{id}"))));
+    let expected = [
+        "header",
+        "header/title",
+        "header/new",
+        "header/new/.label",
+        "open",
+        "open/.label",
+        "package",
+        "package/text",
+    ]
+    .map(|id| drawn_identity(EMPTY, &node(&format!("sidebar/project-panel/{id}"))));
     assert_eq!(drawn, expected.iter().collect::<Vec<_>>());
     let package = p.drawn(EMPTY, &node("sidebar/project-panel/package/text"));
     assert!(glyphs(&p, package, "desen/project-1") > 20, "the starting identity is drawn");

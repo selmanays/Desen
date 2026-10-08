@@ -331,6 +331,7 @@ Her request type'lı veridir. `id` taşıyan request'lerin cevabı o id ile geli
 | `clipboard-write` | `text` | — |
 | `clipboard-read` | `id` | `end { text: text?, files: list<File> }` |
 | `file-open` | `id`, `multiple`, `accept: list<text>` | `end list<File>`, ya da `cancelled` |
+| `directory-open` | `id` | seçilen klasöre göre `/` ayrımlı dosya yolundan `File`'a map: `end map<File>`, `error` ya da `cancelled` ([schema/05](schema/05-motion-responsive-system-structure.md)) |
 | `file-save` | `id`, `name`, `content: bytes?`, `url: text?` | `update { progress }`, sonra `end none`, `error` ya da `cancelled` |
 | `open-url` | `url` | — |
 | `media-open`, `media-update`, `media-close` | `id`, `kind: video \| audio`, `source: text \| File`, `playing`, `time: f64?`, `loop`, `muted`, `volume`, `rate` | `update { status, time, duration, natural-size }` |
@@ -349,6 +350,7 @@ Her request type'lı veridir. `id` taşıyan request'lerin cevabı o id ile geli
 |---|---|---|
 | `system.clipboard.read` | `clipboard-read` | yok |
 | `system.file.open` | `file-open` | yok |
+| `system.directory.open` | `directory-open` | yok |
 | `system.file.save` | `file-save` | indirme durur |
 | `system.camera.capture` | `camera` | yok |
 | `system.microphone.record` | `microphone-start` | kayıt durur ve atılır |
@@ -396,7 +398,7 @@ Part = { name: text, filename: text?, type: text, content: bytes | File }
 File = { ref: u64, name: text, type: text, size: u64, bytes: bytes? }
 ```
 
-1. Kullanıcının seçtiği, bıraktığı, yapıştırdığı, çektiği ya da kaydettiği her dosya sınırdan bir `File` olarak geçer. `ref` dosyayı shell'de tutan opak bir referanstır; `type` MIME type'ıdır.
+1. Kullanıcının seçtiği, bıraktığı, yapıştırdığı, çektiği ya da kaydettiği her dosya sınırdan bir `File` olarak geçer. Seçtiği klasör için platformun verdiği, o klasöre göreli dosyalar da seçilmiştir: native shell sembolik bağ izlemez, web shell tarayıcının izin verdiği dosya listesini okur. `ref` dosyayı shell'de tutan opak bir referanstır; `type` MIME type'ıdır.
 2. Boyutu RESPONSE_SIZE'ı ([07](07-runtime.md) §16) aşmayan dosyalarda shell `bytes`'ı da gönderir. Daha büyük dosyalarda `bytes` `none`'dır.
 3. Core `bytes`'ı PNG ya da JPEG imzası taşıyan dosyalarda çözer ve `file` değerinin `image` alanını doldurur ([05](05-expressions-types-functions.md)).
 4. **Kullanım.**
@@ -733,7 +735,7 @@ Gesture chain'in tanımı ve activation input'ları [06](06-behavior.md)'dadır.
 |---|---|
 | `copy` | hiçbir şey yazılmaz (R7102) |
 | `open url` | açılmaz (R7102) |
-| `system.clipboard.read`, `system.file.open`, `system.file.save`, `system.share.open`, `system.camera.capture`, `system.microphone.record`, `system.window.set-fullscreen`, `system.permissions.request` | handle takip eden bir task'ta `denied` hatasıyla biter (R7102) |
+| `system.clipboard.read`, `system.file.open`, `system.file.save`, `system.directory.open`, `system.share.open`, `system.camera.capture`, `system.microphone.record`, `system.window.set-fullscreen`, `system.permissions.request` | handle takip eden bir task'ta `denied` hatasıyla biter (R7102) |
 | izni `prompt` iken `system.notifications.show` | handle `denied` ile biter (R7102) |
 | sesli media oynatma | status `blocked` olur (§5.7) |
 

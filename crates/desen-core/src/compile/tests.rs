@@ -68,9 +68,9 @@ fn lowers_the_playground() {
     let repeat = program.def(board).unwrap().repeat.as_ref().unwrap();
     assert!(repeat.key.is_some(), "drawings keep the identity of their canvas node");
 
-    // The editor's state is ordinary local state, none of it persisted. At
-    // the root it opens its own package when it mounts, and a new edited
-    // node clears a refusal and the pending rows.
+    // The editor's state is ordinary local state, none of it persisted.
+    // Its picker opens a chosen package, and a new edited node clears a
+    // refusal and the pending rows.
     let root = program.def(entry).unwrap();
     let locals: Vec<&str> = root.layer.locals.iter().map(|l| &*l.name).collect();
     assert_eq!(
@@ -82,6 +82,7 @@ fn lowers_the_playground() {
             "page",
             "pending",
             "projectError",
+            "picking",
             "refusal",
             "selection",
             "pressed",
@@ -125,7 +126,7 @@ fn lowers_the_playground() {
             &example,
             &source,
             &HandlerKind::On { name: Rc::from("delete-selection"), event: Some(EventId(0)) },
-            &HandlerKind::Event { path: "lifecycle.mount", filters: Vec::new() },
+            &HandlerKind::Handle { path: "network.response", name: Rc::from("picking") },
             &HandlerKind::Event { path: "lifecycle.layout", filters: Vec::new() },
         ]
     );

@@ -4,6 +4,14 @@ Kurucunun sorgulamasıyla ortaya çıkan önemli konular. Her soru neyi açığa
 
 Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **uygulanıyor**, **kapandı**.
 
+## 2026-10-08 — Boş başlangıç, yeni proje ve gerçek proje açma
+
+**Kurucunun talimatı.** App kendi paketini otomatik açmasın; boş başlasın. Yeni proje ve mevcut projeyi açma mevcut arayüzün Desen tasarımında kurulsun. Open project ile App’in kendi paketi de açılabilsin. App’e backend veya ayrı ekran eklenmesin.
+
+**Karşılığı: kapandı.** Genel `system.directory.open()` seçilen klasörü göreli yollarla `map<file>` olarak verir. App dosyaları mevcut `parse-package` ve checker ile denetler. Başarılı yeni/açma genel `clear-history` ile oturum sınırı kurar; iptal/hata önceki belgeyi korur. Aşağıdaki önceki “Yeni proje: sonraya bırakıldı” kaydı bu açık talimatla sonlanmıştır.
+
+**Doğrulama.** Tam kapı, 105 App arayüz testi, üç arayüzden yeniden kurma ve macOS pencere testi geçti. Gerçek `app/app.desen` klasörü web ve macOS seçicilerinden açıldı; iki ortamda New project boş page verdi, macOS seçicisi iptal edilince mevcut belge korundu. Release kapıları geçti: seçim medyanı 12,72 ms, property kaydı 26,31 ms, açılış 64,63 ms. Bağımsız kaynak incelemesi tamamlandı. İnsan kontrolü ayrı listededir; henüz kabul sayılmadı. Birleştirme ve push yapılmadı.
+
 ## 2026-10-08 — Tasarımda klavye kısayolları
 
 **Soru ve kurucunun yaklaşımı.** Tasarımcı kendi ürününün kısayol kombinasyonlarını belirleyebilmeli. App'in geri al, ileri al ve sil kısayollarını sonsuz tuval Thing'inde tanımlamak, oradaki Thing ekleme davranışının mantıksal devamıdır.

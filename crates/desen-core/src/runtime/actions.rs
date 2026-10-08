@@ -41,11 +41,33 @@ impl Run<'_> {
     }
 
     fn eval(&self, cx: &mut Cx<'_>, g: &mut G, locals: &mut Locals, value: &Value) -> EvalResult<Value> {
+        if let Some(Node::Invoke { target, arguments }) = handle_maker(value) {
+            cx.w.step(1)?;
+            return self.invoke(cx, g, locals, target, arguments);
+        }
+        if let Some(node) = handle_maker(value) {
+            return Err(not_implemented(node.op()));
+        }
         if !matches!(value, Value::Expr(_)) {
             return Ok(value.clone());
         }
         let mut scope = self.scope(cx, g);
         evaluate::value(value, locals, &mut scope)
+    }
+
+    fn invoke(
+        &self,
+        cx: &mut Cx<'_>,
+        g: &mut G,
+        locals: &mut Locals,
+        target: &crate::syntax::node::NameOrHole,
+        arguments: &[(Rc<str>, Value)],
+    ) -> EvalResult<Value> {
+        let mut args = Record::new();
+        for (name, argument) in arguments.iter() {
+            args.insert(name.clone(), self.eval(cx, g, locals, argument)?);
+        }
+        super::requests::invoke(cx, g, self.site, target, args)
     }
 
     /// Runs an action slot's value.
@@ -167,17 +189,12 @@ impl Run<'_> {
         cx.w.step(1)?;
         cx.w.flags.acted = true;
         match node {
-            // `invoke` and timers on the right side make handles, which
-            // this build has not (06 §2.6, §2.8).
-            Node::Let { value, .. } | Node::Set { value, .. } if handle_maker(value).is_some() => {
-                Err(not_implemented(handle_maker(value).map_or(node.op(), Node::op)))
-            }
             Node::Let { name, value } => {
                 let value = self.eval(cx, g, locals, value)?;
                 locals.bind(name.clone(), value);
                 Ok(())
             }
-            Node::Undo { state } | Node::Redo { state } => {
+            Node::Undo { state } | Node::Redo { state } | Node::ClearHistory { state } => {
                 let crate::syntax::node::NameOrHole::Name(name) = state else {
                     return Err(EvalError::new("D6203", "An unfilled hole `?` has no value."));
                 };
@@ -185,7 +202,11 @@ impl Run<'_> {
                     self.scope(cx, g).find_var(name).filter(|cell| cx.w.history.contains(*cell)).ok_or_else(
                         || EvalError::new("D3112", format!("`${name}` is in no `state.history` value.")),
                     )?;
-                super::history::undo_cell(cx.w, g, cell, matches!(node, Node::Redo { .. }));
+                if matches!(node, Node::ClearHistory { .. }) {
+                    super::history::clear_cell(cx.w, g, cell);
+                } else {
+                    super::history::undo_cell(cx.w, g, cell, matches!(node, Node::Redo { .. }));
+                }
                 Ok(())
             }
             Node::Set { target, value } => {
@@ -243,8 +264,15 @@ impl Run<'_> {
                 self.visibility(cx, g, &target, show);
                 Ok(())
             }
-            // `focus`, `scroll`, `navigate`, `open`, `copy`, `invoke`,
-            // `cancel`, `reload` and the timers.
+            Node::Invoke { target, arguments } => {
+                self.invoke(cx, g, locals, target, arguments)?;
+                Ok(())
+            }
+            Node::Cancel { handle } => {
+                let value = self.eval(cx, g, locals, handle)?;
+                super::requests::cancel(cx, g, value)
+            }
+            // `focus`, `scroll`, `navigate`, `open`, `copy`, `reload` and the timers.
             other => Err(not_implemented(other.op())),
         }
     }

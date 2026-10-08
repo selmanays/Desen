@@ -570,6 +570,7 @@ impl Codec<'_> {
             Value::Thing(_) => return Err(unwritable("a thing")),
             // The contract writes no files yet (docs/mvp-subset.md).
             Value::File(_) => return Err(Unwritable::File),
+            Value::Handle(_) => return Err(unwritable("a handle")),
         })
     }
 }

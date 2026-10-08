@@ -198,11 +198,12 @@ fn files(entries: &[(&str, &str)]) -> Value {
     )
 }
 
-/// Opens the project in the fake package's files as the running editor does
-/// when it mounts: `$document` takes the value its `lifecycle.mount` sets.
-fn open_project(env: &mut FakeEnv, playground: &Thing) {
-    let mount = property(playground, "lifecycle.mount");
-    let document = eval(env, &mut Locals::new(), &set_value(mount, "document"));
+/// The chosen files parsed into a document for expression-only fixtures.
+/// Actual picker delivery is covered by runtime and shell integration tests.
+fn open_project(env: &mut FakeEnv, _playground: &Thing) {
+    let read = crate::syntax::parse_value("state.derived", "parse-package(self.data.package.files).document")
+        .expect("the package expression");
+    let document = eval(env, &mut Locals::new(), &read);
     env.vars.insert("document".into(), document);
 }
 

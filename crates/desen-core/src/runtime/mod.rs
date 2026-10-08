@@ -64,8 +64,8 @@
 //!   `storage-write` (09 §5.5); `store()` is the persistence store.
 //!
 //! Not in this runtime yet: the actions `focus`, `scroll`, `navigate`,
-//! `open`, `close`, `copy`, `invoke`, `cancel`, `reload`
-//! and the timers, so handles and the `network.*` keys that follow them;
+//! `open`, `close`, `copy`, `reload`, contract and other system invokes
+//! and the timers;
 //! data sources; dependencies; overlay layers, navigation and
 //! deep links. `Runtime::new` refuses a package whose code uses one of
 //! these constructs or a function the evaluator does not carry
@@ -82,6 +82,7 @@ mod history;
 mod mount;
 mod names;
 mod props;
+pub(crate) mod requests;
 mod scope;
 mod task;
 mod transaction;
@@ -280,6 +281,7 @@ impl Runtime {
             txn: None,
             live: world::Tally::default(),
             history: history::Histories::default(),
+            requests: requests::Requests::default(),
             diagnostics: Vec::new(),
             reported: BTreeSet::new(),
             budgets: Vec::new(),
@@ -503,6 +505,19 @@ impl Runtime {
     /// Ends the open task: settles it and returns its effects.
     pub fn end_task(&mut self, host: &mut dyn Host) -> TaskResult {
         let mut cx = Self::cx(&mut self.w, host);
+        task::end(&mut cx, &mut self.g)
+    }
+
+    /// A non-HTTP shell reply (09 §4.7), delivered in its own task.
+    pub fn data_task(
+        &mut self,
+        host: &mut dyn Host,
+        time: f64,
+        reply: &desen_frame::message::DataReply,
+    ) -> TaskResult {
+        self.begin_task(host, TaskKind::Data, time);
+        let mut cx = Self::cx(&mut self.w, host);
+        requests::data(&mut cx, &mut self.g, reply);
         task::end(&mut cx, &mut self.g)
     }
 

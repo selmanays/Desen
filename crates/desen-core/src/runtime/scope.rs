@@ -405,6 +405,10 @@ fn is_global(path: &str) -> bool {
 }
 
 impl Env for Scope<'_, '_> {
+    fn handle_field(&mut self, handle: &crate::value::HandleRef, field: &str) -> EvalResult<Value> {
+        super::requests::field(self.cx, self.g, handle, field)
+    }
+
     fn var(&mut self, name: &str) -> EvalResult<Value> {
         self.lookup(name)
     }

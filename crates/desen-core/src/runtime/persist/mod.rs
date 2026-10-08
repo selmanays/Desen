@@ -87,6 +87,7 @@ fn encode_value(value: &Value, depth: usize) -> Result<Json, Unstorable> {
         Value::Expr(node) => tagged("e", tagged("m", encode_entries(&node_fields(node), depth)?)),
         Value::Thing(_) => return Err(Unstorable { kind: "thing" }),
         Value::File(_) => return Err(Unstorable { kind: "file" }),
+        Value::Handle(_) => return Err(Unstorable { kind: "handle" }),
     })
 }
 

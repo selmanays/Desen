@@ -3,18 +3,19 @@
 //! A `Value` is immutable and shares its parts through `Rc`. The variants here
 //! are the plain document values (08 §2.2) and `Expr`, a document node
 //! (05 §3.6), and the runtime-only kinds this engine has: thing references,
-//! `time` and `file`. Later stages add the others (handles, sources,
+//! `time`, `file` and request handles. Later stages add the others (sources,
 //! functions) as further variants; code that must work on every value
 //! matches them with a final `_` arm.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::hash_map::Entry;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::hash::{BuildHasherDefault, DefaultHasher, Hash, Hasher};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 use crate::syntax::node::Node;
 use crate::syntax::normal::for_each_child;
+use crate::types::Type;
 use crate::unicode::normalize::nfc_borrowed;
 
 /// An sRGB color with four 8-bit channels, not premultiplied.
@@ -35,22 +36,108 @@ pub struct ThingRef {
     pub generation: u32,
 }
 
+/// An opaque request identity with a live state owned by its runtime.
+#[derive(Debug)]
+pub struct HandleRef(Rc<HandleData>);
+
+#[derive(Debug)]
+struct HandleData {
+    id: u64,
+    result: Type,
+    released: Rc<RefCell<BTreeSet<u64>>>,
+}
+
+impl HandleRef {
+    pub(crate) fn new(id: u64, result: Type, released: Rc<RefCell<BTreeSet<u64>>>) -> Self {
+        Self(Rc::new(HandleData { id, result, released }))
+    }
+
+    pub fn id(&self) -> u64 {
+        self.0.id
+    }
+    pub fn result_type(&self) -> &Type {
+        &self.0.result
+    }
+    pub(crate) fn unreferenced(&self) -> bool {
+        Rc::strong_count(&self.0) == 1
+    }
+}
+
+impl Clone for HandleRef {
+    fn clone(&self) -> Self {
+        Self(self.0.clone())
+    }
+}
+
+impl Drop for HandleRef {
+    fn drop(&mut self) {
+        if Rc::strong_count(&self.0) == 2 {
+            self.0.released.borrow_mut().insert(self.0.id);
+        }
+    }
+}
+
+impl PartialEq for HandleRef {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct WeakFileRef(Weak<FileData>);
+
+impl WeakFileRef {
+    pub fn upgrade(&self) -> Option<FileRef> {
+        self.0.upgrade().map(FileRef)
+    }
+}
+
 /// A `file` (05 §3.6 item 1): bytes with a name and a MIME type, shared
 /// through `Rc`. A file is a reference: two files are equal only when they
 /// are the same file, so a copy of its bytes is another file.
 #[derive(Clone)]
 pub struct FileRef(Rc<FileData>);
 
+#[derive(Debug)]
 struct FileData {
     name: Rc<str>,
     mime_type: Rc<str>,
     bytes: Vec<u8>,
+    released: Option<(u64, Rc<RefCell<BTreeSet<u64>>>)>,
+}
+
+impl Drop for FileData {
+    fn drop(&mut self) {
+        if let Some((id, released)) = &self.released {
+            released.borrow_mut().insert(*id);
+        }
+    }
 }
 
 impl FileRef {
     /// A new file; `mime_type` is `""` when the type is not known.
     pub fn new(name: &str, mime_type: &str, bytes: Vec<u8>) -> FileRef {
-        FileRef(Rc::new(FileData { name: Rc::from(name), mime_type: Rc::from(mime_type), bytes }))
+        FileRef(Rc::new(FileData {
+            name: Rc::from(nfc_borrowed(name).as_ref()),
+            mime_type: Rc::from(nfc_borrowed(mime_type).as_ref()),
+            bytes,
+            released: None,
+        }))
+    }
+
+    pub(crate) fn from_shell(
+        name: &str,
+        mime_type: &str,
+        bytes: Vec<u8>,
+        id: u64,
+        released: Rc<RefCell<BTreeSet<u64>>>,
+    ) -> FileRef {
+        FileRef(Rc::new(FileData {
+            name: Rc::from(nfc_borrowed(name).as_ref()),
+            mime_type: Rc::from(nfc_borrowed(mime_type).as_ref()),
+            bytes,
+            released: Some((id, released)),
+        }))
     }
 
     /// The file's name, like `logo@2x.png`.
@@ -65,6 +152,10 @@ impl FileRef {
 
     pub fn bytes(&self) -> &[u8] {
         &self.0.bytes
+    }
+
+    pub(crate) fn downgrade(&self) -> WeakFileRef {
+        WeakFileRef(Rc::downgrade(&self.0))
     }
 
     /// Whether both are the same file.
@@ -299,6 +390,8 @@ pub enum Value {
     /// A `file`, compared by identity (05 §3.6 item 1). Never a document
     /// value: it has no literal form.
     File(FileRef),
+    /// A live request, compared by identity (05 §3.5).
+    Handle(HandleRef),
 }
 
 fn no_negative_zero(x: f64) -> f64 {
@@ -495,6 +588,7 @@ impl Value {
             // Files compare by identity; like `expr` nodes they hash only as
             // their kind, so the hash stays deterministic.
             Value::File(_) => state.write_u8(15),
+            Value::Handle(_) => state.write_u8(16),
         }
     }
 }
@@ -585,6 +679,7 @@ impl PartialEq for Value {
             (Value::Thing(a), Value::Thing(b)) => a == b,
             (Value::Time(a), Value::Time(b)) => a == b,
             (Value::File(a), Value::File(b)) => a == b,
+            (Value::Handle(a), Value::Handle(b)) => a == b,
             _ => false,
         }
     }

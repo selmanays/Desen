@@ -8,14 +8,15 @@
 //! send; a message that finds the session borrowed is queued and delivered
 //! when it is free, never a panic.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::ffi::{CStr, c_void};
 use std::rc::Rc;
 use std::sync::OnceLock;
 
 use desen_frame::{
-    Cursor, EnvironmentValues, InputKind, InputResult, Insets, PastedContent, Point, Viewport,
+    Cursor, DataErrorKind, DataPart, DataReply, EnvironmentValues, InputKind, InputResult, Insets,
+    PastedContent, Point, ReplyValue, Viewport,
 };
 use desen_shell::host::{CursorBitmap, ShellRequest};
 use desen_shell::pixels::PixelRect;
@@ -30,13 +31,13 @@ use super::objc::{
 };
 use super::pasteboard::Pasteboard;
 use super::surface::{self, Presenter};
-use super::{cursor, edit, keyboard, quartz, settings, text};
+use super::{cursor, edit, keyboard, picker, quartz, settings, text};
 use crate::cursors::{self, Native, Shown};
 use crate::events::{
     ButtonHandler, MagnifyFields, MagnifyTracker, MouseFields, MouseKind, PointerTracker, ScrollFields,
     WheelTracker,
 };
-use crate::files::Files;
+use crate::files::{Directory, Files};
 use crate::frame_bytes::FrameImage;
 use crate::keys::KeysDown;
 use crate::runtime::clock::Clock;
@@ -66,6 +67,7 @@ pub(super) enum Pending {
     Input(InputKind),
     Readings(Readings),
     Settings(PlatformSettings),
+    Data(DataReply),
 }
 
 /// Which callback ran.
@@ -134,6 +136,8 @@ pub struct ViewState {
     pasteboard: Option<Pasteboard>,
     /// The files pasted so far, by reference.
     files: RefCell<Files>,
+    /// A modal panel may run callbacks that deliver another request.
+    picking: Cell<bool>,
     cursor: RefCell<PointerCursor>,
     /// The text's edit menu.
     pub(super) edit_menu: RefCell<EditMenu>,
@@ -172,6 +176,7 @@ impl ViewState {
             secure: RefCell::new(SecureInput::default()),
             pasteboard: None,
             files: RefCell::new(Files::new()),
+            picking: Cell::new(false),
             cursor: RefCell::new(PointerCursor::default()),
             edit_menu: RefCell::new(EditMenu::default()),
             macos15: cursor::has_macos15_cursors(),
@@ -298,6 +303,7 @@ impl ViewState {
                 session.set_readings(now, readings.clone());
             }
             Pending::Settings(settings) => session.set_settings(now, *settings),
+            Pending::Data(reply) => session.reply(now, reply.clone()),
         }
     }
 
@@ -668,9 +674,81 @@ fn apply_requests(state: &ViewState, requests: Vec<ShellRequest>) {
             // is for callouts.
             ShellRequest::EditMenu { position, commands, .. } => edit::request(state, position, commands),
             ShellRequest::EditMenuClose => edit::close(state),
+            ShellRequest::FileOpen { id, multiple, accept } => {
+                open_files(state, id, false, multiple, &accept)
+            }
+            ShellRequest::DirectoryOpen { id } => open_files(state, id, true, false, &[]),
             _ => {}
         }
     }
+}
+
+/// Opens one panel after the tick released the session. Its modal loop
+/// may reenter the view, so the busy flag never keeps a RefCell borrowed.
+fn open_files(state: &ViewState, id: u64, directory: bool, multiple: bool, accept: &[String]) {
+    let fail = |kind, message| DataPart::Error { kind, message };
+    if state.picking.replace(true) {
+        state.deliver(Pending::Data(DataReply {
+            request: id,
+            part: fail(DataErrorKind::Denied, "a file picker is already open".into()),
+        }));
+        return;
+    }
+    let selected = picker::open(directory, multiple, accept);
+    state.picking.set(false);
+    let part = match selected {
+        Ok(None) => DataPart::Cancelled,
+        Err(error) => fail(DataErrorKind::Unsupported, error.to_string()),
+        Ok(Some(paths)) if directory => {
+            let records = paths
+                .first()
+                .ok_or_else(|| crate::runtime::Problem("no directory was selected".into()))
+                .and_then(|root| Directory::open(root))
+                .and_then(|directory| {
+                    let paths = directory.paths()?;
+                    // MIME queries send Objective-C messages while the
+                    // file registry is free of borrows.
+                    let typed = paths
+                        .into_iter()
+                        .map(|(relative, path)| {
+                            let mime = super::pasteboard::mime_type(&path);
+                            (relative, path, mime)
+                        })
+                        .collect::<Vec<_>>();
+                    state.files.borrow_mut().directory_records(&directory, &typed)
+                });
+            match records {
+                Ok(records) => DataPart::End {
+                    value: ReplyValue::Record(
+                        records.into_iter().map(|(path, file)| (path, ReplyValue::File(file))).collect(),
+                    ),
+                },
+                Err(error) => fail(DataErrorKind::Network, error.0),
+            }
+        }
+        Ok(Some(paths)) => {
+            let typed = paths
+                .into_iter()
+                .map(|path| {
+                    let mime = super::pasteboard::mime_type(&path);
+                    (path, mime)
+                })
+                .collect::<Vec<_>>();
+            let records = {
+                let mut files = state.files.borrow_mut();
+                typed
+                    .into_iter()
+                    .map(|(path, mime)| files.record(&path, mime).map(ReplyValue::File))
+                    .collect::<Result<Vec<_>, _>>()
+            };
+            match records {
+                Ok(records) => DataPart::End { value: ReplyValue::List(records) },
+                Err(error) => fail(DataErrorKind::Network, error.0),
+            }
+        }
+    };
+    state.deliver(Pending::Data(DataReply { request: id, part }));
+    after_messages(state);
 }
 
 /// Shows the cursor the core asks for (09 §5.8): AppKit's own, the core's

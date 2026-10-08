@@ -271,11 +271,12 @@ type Note = { before: list<text>, after: text?, end: list<text> }
 | `reload` | `source` | `reload $s` |
 | `emit` | `event`, `payload: any?` | `emit n { … }` |
 | `undo`, `redo` | `state` | `undo $s` |
+| `clear-history` | `state` | `clear-history $s` |
 | `if` | `test`, `then`, `else: any?` | `if c then a else b` |
 | `each` | `source`, `item`, `index: text?`, `body` | `each s as $x, $i do a` |
 | `after`, `every`, `debounce`, `throttle` | `delay`, `body` | `after d do a` |
 
-1. **Adlar.** `let.name`, `each.item`, `each.index`, `reload.source`, `undo.state`, `redo.state`, `navigate.screen`, `emit.event` ve bir screen'i hedefleyen `open.target` adı `$`'sız text olarak tutar. `?` yazılmışsa `{ op: hole }` tutar. `navigate back`'te `screen` `none`'dır.
+1. **Adlar.** `let.name`, `each.item`, `each.index`, `reload.source`, `undo.state`, `redo.state`, `clear-history.state`, `navigate.screen`, `emit.event` ve bir screen'i hedefleyen `open.target` adı `$`'sız text olarak tutar. `?` yazılmışsa `{ op: hole }` tutar. `navigate back`'te `screen` `none`'dır.
 2. **İsteğe bağlı alanlar.** `?` ile işaretli bir alan, operand'ı yazılmadığında `none`'dır. Parse edilmiş değeri plain `none` olan yazılmış bir operand D0120'dir ([01](01-syntax.md) §7.16). Bu yüzden belge yazılmış bir `none` ile yazılmamış bir operand'ı ayırt etmek zorunda kalmaz.
 3. **Operand'sız action'lar** plain symbol'lerdir: `prevent`, `stop`, `close`.
 4. **Action listeleri** `list` node'udur. Bütün item'ları plain olan bir liste plain list olarak saklanır; bu yüzden bir action slot'undaki `[prevent, stop]` plain bir list'tir. Boş action listesi plain `[]`'dir.
@@ -955,7 +956,7 @@ Her komut parametresinin değeri, engine'in o anki belgeden ve `data.schema`'dan
 
 ### 8.11 Proje açmak ve yeni proje
 
-1. Editor bir anda tek bir package'ın belgesini tutar. Bir projeyi açmak ya da yeni bir proje başlatmak çalışan editor'ün bir eylemidir; §8.3'ün bir komutu ve bir history adımı değildir. Eylem tuttuğu belgeyi değiştirir, history'yi boşaltır (§8.8), seçimi `none` yapar ve page'i §8.2 madde 2'ye göre açar. Önceki belgenin kaydedilmemiş değişiklikleri kaybolur.
+1. Editor bir anda tek bir package'ın belgesini tutar. Bir projeyi açmak ya da yeni bir proje başlatmak çalışan editor'ün bir eylemidir; §8.3'ün bir komutu ve bir history adımı değildir. Eylem tuttuğu belgeyi değiştirir, history'yi boşaltır (§8.8), seçimi `none` yapar ve page'i §8.2 madde 2'ye göre açar. `state.history` kullanan tasarım, bu yazmaların ardından `clear-history $document` çalıştırır ([04](04-state-data-contract.md) §4.6); açılışın kendi input adımı da başlangıca katılır. Önceki belgenin kaydedilmemiş değişiklikleri kaybolur.
 2. **Açmak.** Belge `parse-package(files).document`'tır ([05](05-expressions-types-functions.md) §15.9): `files` çalışan package'ın kendi dosyaları (`self.data.package.files`) ya da kullanıcının editor'e verdiği bir package'ın dosyalarıdır.
 3. **Yeni proje.** Tasarımcının verdiği kimlikle ([02](02-package.md) §5.2) `package.dsn` (`version: "0.0.0"`, boş package'ın required engine'i) ve `pages/page-1.dsn` (`page page-1`) kurulur. Page boştur; entry, screen ve otomatik thing yoktur. Bu geçerli bir düzenleme taslağıdır. Çalıştırılacak şey, thing'e `structure.screen: true` yazıldıktan sonra ayrı `set-entry` komutuyla seçilir. Parse ya da check hatası veren bir kimlikle yeni proje başlatılmaz ve neden gösterilir.
 4. Canvas hiçbir eylemi çalıştırmadığı için (§9.1 madde 3) çizilen bir editor proje açmaz ve yeni proje başlatmaz.

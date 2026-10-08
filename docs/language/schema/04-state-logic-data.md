@@ -27,9 +27,10 @@ Bu dosya ontology'nin 11 STATE, 12 LOGIC, 13 EVENTS, 14 ACTIONS, 15 DATA, 16 NET
 | `state.default` | construct | — | — | — | syntax: `= e` in `state.local` entries → [L04] and in `structure.parameters` entries → [L03]; the `default` of every schema entry → [S00]. Initial and fallback values. |
 | `state.persistence` | declaration | `declarations` | — | entries name: refs states; key: name | syntax: `$n key "k"`. Keeps a local state of the same thing on the device. Only in screen subtrees (D3007); entry checks D3102, D3103. Addresses, encoding, reading, writing and quota → [L04]. |
 | `state.synchronization` | construct | — | — | — | syntax: every write whose lvalue starts at the `.value` of a `data.binding` source: `set`, `add`, `remove`, `toggle`, `increment` and key renames. Optimistic data → [L04]. |
-| `state.history` | declaration | `declarations` | — | entries name: refs states | syntax: `$n`. A single undo stack for the listed states of the same thing (D3101). Steps, merging, limits and lifetime → [L04]. The entry is also the parent of the four rows below. conventions C19: the undo keys (Rule B1). |
+| `state.history` | declaration | `declarations` | — | entries name: refs states | syntax: `$n`. A single undo stack for the listed states of the same thing (D3101). Steps, merging, limits and lifetime → [L04]. The entry is also the parent of the five rows below. conventions C19: the undo keys (Rule B1). |
 | `state.history.undo` | construct | — | — | operands state: refs states | syntax: the `undo $n` action; `op undo`. A state in no block: D3112 → [L04]. |
 | `state.history.redo` | construct | — | — | operands state: refs states | syntax: the `redo $n` action; `op redo` → [L04]. |
+| `state.history.clear` | construct | — | — | operands state: refs states | syntax: the `clear-history $n` action; `op clear-history`. Establishes the listed states' current values as an empty history baseline; savepoints restore it → [L04] §4.6. |
 | `state.history.can-undo` | readout | `boolean` | `false` | read | True while the thing's own `state.history` block has a step to undo; false on a thing without a block. Read through its owner: `@canvas.state.history.can-undo`. |
 | `state.history.can-redo` | readout | `boolean` | `false` | read | True while the thing's own `state.history` block has a step to redo. |
 | `state.variables` | construct | — | — | — | syntax: the collections of `variables/*.dsn` → [L02]; the `var(c.e)` expression → [L05]. Design variables (tokens); storage and resolution by mode → [L04]; model → [tokens.md][tokens]. They reach other rows as `token T` options. |
@@ -198,7 +199,7 @@ Bu dosya ontology'nin 11 STATE, 12 LOGIC, 13 EVENTS, 14 ACTIONS, 15 DATA, 16 NET
 
 ## 14 ACTIONS
 
-Action'lar handler, trigger ve handle satırlarının değeridir; action slot'ları ve sıra [06-behavior][L06]'da, savepoint'ler ve maliyetler [07-runtime][L07] §4'tedir. Bu kategori ontology'nin action kelimelerini tutar. Diğer action kelimelerinin kayıtları kendi alanlarındadır: `let` → `logic.derive`; `if` → `logic.if`; `each` → `logic.each`; `after`, `every`, `debounce`, `throttle` → `logic.*`; `emit`, `stop`, `prevent` → `events.emit`, `events.propagate`, `events.prevent`; `reload` → `data.async.reload`; `undo`, `redo` → `state.history.undo`, `state.history.redo`.
+Action'lar handler, trigger ve handle satırlarının değeridir; action slot'ları ve sıra [06-behavior][L06]'da, savepoint'ler ve maliyetler [07-runtime][L07] §4'tedir. Bu kategori ontology'nin action kelimelerini tutar. Diğer action kelimelerinin kayıtları kendi alanlarındadır: `let` → `logic.derive`; `if` → `logic.if`; `each` → `logic.each`; `after`, `every`, `debounce`, `throttle` → `logic.*`; `emit`, `stop`, `prevent` → `events.emit`, `events.propagate`, `events.prevent`; `reload` → `data.async.reload`; `undo`, `redo`, `clear-history` → `state.history.undo`, `state.history.redo`, `state.history.clear`.
 
 | path | class | type | default | options | notes |
 |---|---|---|---|---|---|

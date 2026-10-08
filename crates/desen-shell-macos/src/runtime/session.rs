@@ -11,7 +11,7 @@ use std::fs;
 
 use desen_core::engine::Engine;
 use desen_frame::{
-    Cursor, EnvironmentValues, Input, InputKind, InputResult, Launch, Message, MessageBody,
+    Cursor, DataReply, EnvironmentValues, Input, InputKind, InputResult, Launch, Message, MessageBody,
     RuntimeDiagnostic, Schedule, Size,
 };
 use desen_render_cpu::Renderer;
@@ -211,6 +211,13 @@ impl Session {
         self.next_input += 1;
         self.send(t, MessageBody::Input(Input { id, kind }));
         Some(id)
+    }
+
+    /// Delivers the terminal reply to a platform system request.
+    pub fn reply(&mut self, t: f64, reply: DataReply) {
+        if self.launched() {
+            self.send(t, MessageBody::Data(reply));
+        }
     }
 
     /// Sends `tick` (09 §4.8), writes the stored values it asks for in

@@ -22,6 +22,8 @@ use desen_shell_macos::runtime::environment::Readings;
 use desen_shell_macos::runtime::load::{Archives, Source};
 use desen_shell_macos::runtime::session::{Session, Ticked};
 use desen_shell_macos::runtime::storage::DataDir;
+#[path = "support/project.rs"]
+mod project;
 
 const W: u32 = 1280;
 const H: u32 = 800;
@@ -90,6 +92,26 @@ struct Mac {
 }
 
 impl Mac {
+    fn open_project(&mut self, archive: &[u8]) {
+        let open = self.find(&format!("{ROOT}/sidebar/project-panel/open")).expect("Open project");
+        let (x, y) = self.center(open);
+        self.pointer(PointerPhase::Move, x, y);
+        self.pointer(PointerPhase::Down, x, y);
+        self.pointer(PointerPhase::Up, x, y);
+        let out = self.tick();
+        let request = out
+            .requests
+            .iter()
+            .find_map(|request| match request {
+                desen_shell::host::ShellRequest::DirectoryOpen { id } => Some(*id),
+                _ => None,
+            })
+            .expect("the folder request");
+        self.t += 1.0;
+        self.session.reply(self.t, project::directory_reply(request, archive));
+        self.tick();
+    }
+
     /// Loads, launches and draws the first frame.
     fn open(data: &Path, archives: Archives) -> (Mac, Ticked) {
         let engine = Rc::new(RefCell::new(Engine::new()));
@@ -212,6 +234,7 @@ fn the_playground_loads_from_its_folder_launches_and_draws() {
 fn the_viewer_selects_stores_nothing_and_relaunches_from_the_data_folder() {
     let data = TempDir::new("relaunch");
     let (mut mac, _) = Mac::open(&data.0, Archives { given: Some(archive()), bundled: None });
+    mac.open_project(&archive());
     let title = "pages%2Fplayground.dsn%23playground%2Fsidebar%2Fpages-panel%2Fheader%2Ftitle";
     let row =
         mac.find(&format!("{ROOT}/sidebar/layers-panel/layer[\"{title}\"]")).expect("the title's Layers row");
@@ -241,7 +264,11 @@ fn the_viewer_selects_stores_nothing_and_relaunches_from_the_data_folder() {
     assert_eq!(again.session.source(), Some(Source::LastGood));
     assert!(first.frame.is_some());
     assert!(again.find(&format!("{ROOT}/properties-panel")).is_none(), "nothing is selected");
-    assert!(again.ink(16, 8, 80, 30, 0xB0) > 20, "the Pages title");
+    assert!(again.ink(16, 8, 80, 30, 0xB0) > 20, "the Project title");
+    assert!(
+        again.find(&format!("{ROOT}/sidebar/pages-panel/page[\"playground\"]")).is_none(),
+        "the project starts empty"
+    );
 }
 
 #[test]

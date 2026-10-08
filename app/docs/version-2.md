@@ -76,7 +76,7 @@ Sürüm 2, aynı Desen App'i ve testlerini geliştirir. Kurucu ve ajanlar arayü
 | A3 | Contract kontrolleri (D40xx). **Tamam.** | A ve B için gerekli | 1–2 |
 | A4a | Source'lar: response task'ı ve bir yükleme, ekransız | A: liste | 2–3 |
 | A4b | Argüman değişimi, bayat cevaplar, unmount, `reload` | A: liste tam | 2–3 |
-| A5 | `invoke`, handle'lar, `refreshes` | A: form | 2–3 |
+| A5 | Contract `invoke`, stream handle'ları, `refreshes`; sistem dosya/klasör seçimi sürüm 1'de | A: form | 2–3 |
 | A6 | Kabul testi, backend değişimi, canlı deneme | **A kanıtlandı** | 1–2 |
 | B1a | Komutlar ve yapısal seçenekler. **Tamam:** Tasks ekranının yapısı seçerek kuruluyor; kalan 23 ifade/bildirim satırı B1b'nin; çalışan ekranın iki viewport boyut okuması da bunların içindedir. | B: mekanizma | 3–4 |
 | B1b | Değer kurucu: ifadeler ve action'lar; sunulan her seçenekten adım adım geçerli değere ilerlemek, bitişte checker kontrolü | B: mekanizma | 5–7 |

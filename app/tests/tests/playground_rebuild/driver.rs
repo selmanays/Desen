@@ -36,6 +36,7 @@ use desen_core::base::sha256::{Sha256, to_hex};
 use desen_render_cpu::Renderer;
 
 use super::layers;
+use super::playground_scenario::project;
 use super::playground_scenario::{H, ROOT, W, debug_hash, environment, key};
 use super::script::{Act, AnswerKey, Mistake, Step};
 use super::ui;
@@ -131,6 +132,7 @@ pub struct Driver {
     pub inputs: usize,
     /// Runtime errors and storage requests: the editor stores nothing.
     pub faults: Vec<String>,
+    requests: Vec<Request>,
     trace: Option<Trace>,
 }
 
@@ -176,6 +178,7 @@ impl Driver {
             ticks: 0,
             inputs: 0,
             faults: Vec::new(),
+            requests: Vec::new(),
             trace: traced.then(|| Trace {
                 renderer: Renderer::new(),
                 pixels: vec![0; (W * H * 4) as usize],
@@ -183,7 +186,7 @@ impl Driver {
                 lines: Vec::new(),
             }),
         };
-        let load = Load { archive, hash: None, bindings: None };
+        let load = Load { archive: archive.clone(), hash: None, bindings: None };
         let reply = driver.engine.send(Message { t: driver.t, body: MessageBody::Load(load) });
         assert!(matches!(&reply, Reply::Load(r) if r.ok), "the playground loads: {reply:?}");
         let launch = Launch {
@@ -196,6 +199,23 @@ impl Driver {
         driver.t = 2.0;
         let reply = driver.engine.send(Message { t: driver.t, body: MessageBody::Launch(launch) });
         assert!(matches!(reply, Reply::None), "the playground launches: {reply:?}");
+        driver.settle();
+        let open = driver.control("button", "Open project").expect("the Open project button");
+        driver.press(&open).expect("press Open project");
+        let request = driver
+            .requests
+            .iter()
+            .find_map(|request| match request {
+                Request::DirectoryOpen { id } => Some(*id),
+                _ => None,
+            })
+            .expect("Open project requests a folder");
+        driver.requests.clear();
+        driver.t += 1.0;
+        driver.engine.send(Message {
+            t: driver.t,
+            body: MessageBody::Data(project::directory_reply(request, &archive)),
+        });
         driver.settle();
         driver
     }
@@ -269,6 +289,7 @@ impl Driver {
                 self.faults.push(format!("a storage request: {request:?}"));
             }
         }
+        self.requests.extend(out.requests);
         out.semantics.is_none() && !out.schedule.vsync
     }
 

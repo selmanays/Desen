@@ -183,6 +183,7 @@ pub enum Request {
     HttpCancel { id: u64 },
     ImageFetch { id: u64, url: String },
     Http(HttpRequest),
+    DirectoryOpen { id: u64 },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

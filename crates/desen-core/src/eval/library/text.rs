@@ -204,7 +204,12 @@ fn to_json(value: &Value, depth: usize) -> EvalResult<Json> {
         ),
         // The `any` row writes no references, `expr` values, `%` lengths
         // or `desen::Flex` values; a `file` is a reference (05 §2.1).
-        Value::Length { .. } | Value::Flex(_) | Value::Expr(_) | Value::Thing(_) | Value::File(_) => {
+        Value::Length { .. }
+        | Value::Flex(_)
+        | Value::Expr(_)
+        | Value::Thing(_)
+        | Value::File(_)
+        | Value::Handle(_) => {
             return Err(fail());
         }
     })

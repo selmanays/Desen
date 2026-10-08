@@ -137,7 +137,12 @@ impl Caster<'_> {
             // A source or handle value is the record of its fields (05 §3.5);
             // only the canvas makes them (08 §9.1 item 3).
             Type::Source(inner) => self.cast(value, &source_record(inner), depth + 1),
-            Type::Handle(inner) => self.cast(value, &handle_record(inner), depth + 1),
+            Type::Handle(inner) => match value {
+                Value::Handle(handle) => {
+                    keep(crate::types::equivalent(handle.result_type(), inner, self.types))
+                }
+                _ => self.cast(value, &handle_record(inner), depth + 1),
+            },
             // No runtime values of these kinds reach the evaluator.
             Type::Action | Type::Stream(_) => None,
             Type::List(element) => match value {

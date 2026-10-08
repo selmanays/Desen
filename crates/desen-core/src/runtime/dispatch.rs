@@ -191,6 +191,7 @@ impl Cx<'_> {
             flags: self.w.flags,
             renames: self.w.renames.len(),
             history: self.w.history.checkpoint(),
+            requests: self.w.requests.checkpoint(),
         });
     }
 
@@ -212,6 +213,7 @@ impl Cx<'_> {
             self.w.flags = Flags { acted: self.w.flags.acted, ..mark.flags };
             self.w.renames.truncate(mark.renames);
             super::history::rollback(self.w, mark.history);
+            self.w.requests.rollback(g, mark.requests);
         }
     }
 }

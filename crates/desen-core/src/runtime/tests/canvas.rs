@@ -488,18 +488,14 @@ fn the_properties_panel_example_shows_a_selected_things_rows() {
 
 /// 08 §6.2, §9.2: node ids are the runtime identities the engine gives the
 /// same things when it runs the package, the drawn root's example step
-/// aside. The running playground opens its own package when it mounts,
-/// which a canvas never does; given that document in its state, the canvas
+/// aside. The running app explicitly chooses its package through Open
+/// project, which a canvas never does; given that document in its state, the canvas
 /// mounts the same things, down to the editor its board draws once for
 /// each example.
 #[test]
 fn node_ids_are_the_runtime_identities() {
-    let dir = repo("app/app.desen");
-    let files = archive_folder(&dir).unwrap().into_entries().into_iter().map(|e| (e.path, e.bytes)).collect();
-    let mut rt = Runtime::new(&crate::compile::tests::playground_package()).unwrap();
-    rt.set_package_files(files);
-    rt.launch(&mut NoHost, LaunchOptions::headless(7, 1_000.0));
-    let running: Vec<String> = rt.things().iter().map(|t| t.identity.to_string()).collect();
+    let h = super::playground::launch();
+    let running: Vec<String> = h.rt.things().iter().map(|t| t.identity.to_string()).collect();
     let root = expand(&playground(), "playground", &opened());
     let mounted: Vec<String> =
         all(&root).iter().filter(|n| field(n, "mounted") == Value::Boolean(true)).map(id).collect();

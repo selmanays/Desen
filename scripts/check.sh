@@ -29,4 +29,5 @@ node crates/desen-shell-web/web/tests/scheduler.test.mjs
 node crates/desen-shell-web/web/tests/fallback.test.mjs
 node crates/desen-shell-web/web/tests/storage.test.mjs
 node crates/desen-shell-web/web/tests/http.test.mjs
+node crates/desen-shell-web/web/tests/picker.test.mjs
 echo "check: ok"

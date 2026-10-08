@@ -9,7 +9,7 @@ Desen App sürüm 1, Desen editörünün ilk sürümüdür: bir infinite canvas,
 
 Önceki ürün adı Playground idi. App’in kaynakları, ürün belgeleri, başlatıcıları ve kabul testleri aynı kökteki `app/` alanındadır; genel dil ve motor `crates/` altında kalır ([kaynak sınırı](../../docs/decisions/app-source-boundary.md)). Paket kimliği `desen/playground` ve `playground` screen adı bu taşıma sırasında değişmez.
 
-Bu aşamada app kendi package'ını açan ve onu düzenleyen bir editördür: açılışta kendi tasarımını gösterir; Pages page ekler ve siler, Add tool'u thing ekler, Delete thing siler, Name satırı yeniden adlandırır, Properties satırları argument'ları ve satırları, key'li olanlar dahil, yazar ve siler. Gösterilen her şey gerçektir: engine onu package'ın kendi dosyalarından çizer; elle yapılmış bir kopya, ekran görüntüsü ya da özel durum yoktur. Project paneli yeni bir proje başlatır. Belge düzenleme araçları editor komutlarını ([language/08](../../docs/language/08-document-editor.md) §8.3) dilin `run-command` function'ıyla çalıştırır; geri ve ileri alma state history kullanır. Kaydetme ve publish henüz yoktur: değişiklikler sadece çalışan editörün belleğindedir ve sayfa yenilenince kaybolur. Başka projeleri açmak sonra gelir.
+App boş çalışma alanıyla başlar. Project panelinden yeni proje oluşturulur veya mevcut package klasörü açılır; kendi `app/app.desen` paketi de aynı yoldan açılır ve düzenlenir. Pages, Layers, canvas, toolbar ve Properties sıradan Desen Thing'leridir. Gösterim gerçek belge kaynağından gelir. Düzenlemeler genel `run-command`, geri/ileri alma genel state history kullanır. Kaydetme ve publish henüz yoktur; düzenlemeler bellekte kalır ve yenileme boş çalışma alanına döner.
 
 Editörün işlevleri ve tasarımcıya yönelik arayüzü birlikte geliştirilir. Sürüm 1'in aşağıdaki sınırları sonraki aşamalarda genişler.
 
@@ -37,14 +37,14 @@ Editörün işlevleri ve tasarımcıya yönelik arayüzü birlikte geliştirilir
 - Boolean ve sabit seçenekler `property-row`'un açılır seçicisinden yazılır. Alanın altındaki ipucu sayı/birim veya renk biçimini gösterir; izin verilen sabit üyeler menüden gelir. Modal, dialog, ayrı pencere ve toggle sonraki aşamalardadır.
 - Tasarımcının Desen dilini görmemesi ilkesi geçerlidir. Desen App’te değerlerin Desen yazımıyla gösterilmesi geçicidir; tasarımcı dostu arayüz sonra gelecek.
 - Backend yoktur, contract boştur.
-- Düzenlenen belge (`$document`) sıradan bir `state.local`'dır ve `state.persistence`'ı yoktur; değişiklikler çalışan editörün belleğindedir. Yeniden açılış package'ı dosyalarından yeniden açar. Shell'in son başarılı arşiv önbelleği yüklenen kaynak package'ı tutar; tasarımcının editördeki değişikliklerini kaydetmez. Kaydetme ve publish sonraki aşamalardır.
+- Düzenlenen belge (`$document`) sıradan bir `state.local`'dır ve `state.persistence`'ı yoktur; değişiklikler çalışan editörün belleğindedir. Yeniden açılış boş çalışma alanıyla başlar. Shell'in son başarılı arşiv önbelleği yüklenen kaynak package'ı tutar; tasarımcının editördeki değişikliklerini kaydetmez. Kaydetme ve publish sonraki aşamalardır.
 - Çalışan editor yüklediği programı çalıştırır. Açık projeyi düzenlemek onun verisini değiştirir, kendisini değiştirmez ([decisions.md](../../docs/decisions.md) #9); kendi package'ı açıkken de böyledir.
 
 **Açılış**
-- Proje açmak çalışan editor'ün yaptığı bir iştir, tasarımın bir özelliği değildir. Bugün çalışan app açılışta kendi package'ını açar: `lifecycle.mount`'ta `$document`'a `parse-package(self.data.package.files).document`'ı yazar ([language/05](../../docs/language/05-expressions-types-functions.md) §15.9). O ana kadar `$document` boş bir package'tır. Başka projeler ileride bir Open Project özelliğiyle açılacak.
-- New project, kutudaki kimlikle boş bir taslak başlatır: `package.dsn` ve yalnızca `page page-1` taşıyan `pages/page-1.dsn`. Screen, entry ve otomatik root yoktur. Yenilemek editor'ün kendi package'ını yeniden açar.
-- Kurucu açılışta şunu görür: solda Project paneli, package'ın page'leri ve bağımsız template'leri ve açık page'in katmanları; ortada canvas'ta editor'ün kendi tasarımı, yani aynı sidebar, aynı paneller ve aynı toolbar, iki örneğiyle: `empty` ve yanında `in-use`; sağda henüz hiçbir şey, çünkü seçim yoktur.
-- Açılışta manifest'in `entry` screen'inin bulunduğu page açıktır; entry yoksa ada göre ilk page, page yoksa hiçbiri ([language/08](../../docs/language/08-document-editor.md) §8.2 madde 2).
+- App boş belge ve boş tuvalle başlar; kendi tasarımını otomatik açmaz. Project paneli, Pages, Templates, Layers ve toolbar mevcut arayüzde kalır. Seçim olmadığı için Properties görünmez.
+- **New project**, kutudaki kimlikle boş bir taslak başlatır: `package.dsn` ve yalnızca `page page-1` taşıyan `pages/page-1.dsn`. Screen, entry ve otomatik root yoktur.
+- **Open project**, sistemin klasör seçicisini açar. Seçilen package'ın dosyaları `parse-package` ve `check` ile doğrulanır. `app/app.desen` de aynı yoldan açılır; uygulama adı veya özel kaynak yolu engine'de aranmaz.
+- Başarılı açma/yeni proje belgeyi değiştirir, seçimi ve önceki oturumun history'sini temizler. İptal veya hata mevcut belgeyi korur; hata panelde gösterilir. Açılan manifest'in entry screen'inin page'i, entry yoksa ada göre ilk page açılır ([language/08](../../docs/language/08-document-editor.md) §8.2 ve §8.11).
 - Canvas'ta hiçbir şey çalışmaz ([language/08](../../docs/language/08-document-editor.md) §9.1 madde 3), bu yüzden canvas'ta çizilen editor proje açmaz: `empty` örneğinde Pages ve Layers panelleri de canvas'ı da boştur. `in-use` örneğinin state'i küçük bir örnek proje (bir `home` screen'i ve bir `card` template'i) tutar; çizilen editor Pages'te ve Layers'ta onu, canvas'ında `home`'u gösterir. Şimdilik hiçbir şey seçili değildir ve Properties paneli çizilmez, çünkü seçimle çizilen panel editörü zamanlama kapılarının ötesine yavaşlatıyordu; seçili hal, her scroller ekran dışını ayıklayınca ([performance.md](../../docs/performance.md) yol haritası, adım 4) geri gelir. Panelin tasarımı kendi template çalışma alanında, `properties-panel`'in `selected` örneğinde görünür. Bu bir sunumdur, bir eylem değildir: hiçbir şey çalışmaz ve hiçbir şey açılmaz ([language/03](../../docs/language/03-things.md) §6 madde 8). Örnek proje editor'ün kendi package'ı değildir, bu yüzden çizim kendini tekrar etmez. Çizilen tasarım hiçbir package dosyası okumadığı için proje açan statik bir değer de canvas'ta proje açmaz. İçinde proje açabilecek tek şey canlı çalışan bir önizlemedir ([language/08](../../docs/language/08-document-editor.md) §10); o bu aşamada yoktur.
 
 **Düzenleme** ([language/08](../../docs/language/08-document-editor.md) §8.1 madde 1, §8.3–§8.4)
@@ -54,9 +54,9 @@ Editörün işlevleri ve tasarımcıya yönelik arayüzü birlikte geliştirilir
 - Arayüz genel `run-command` komutlarını kullanır: `add`, `set`, `remove`, `create`, `rename`, `delete`, `place` ve `set-entry`. Belge ve template sunum konumları genel `state.history` ile geri ve ileri alınır. İlk yükleme oturumun başlangıcıdır; geri alınmaz. Boyutlandırmanın son ölçüsü ve konumu genel `lifecycle.layout` olayında birlikte yazılır ve tek geri alma adımı olur. `run-command`'ın ayrı `undo`/`redo` komutları desteklenmez.
 
 **Project panel (sol üst)**
-- Başlığın yanında **New project** butonu, altında `Package` adlı tek satırlık bir input vardır. Input'un başlangıç değeri `desen/project-1`'dir.
+- Başlığın yanında **New project**, altında **Open project** butonu ve `Package` adlı tek satırlık bir input vardır. Input'un başlangıç değeri `desen/project-1`'dir.
 - New project input'taki kimlikle ([language/02](../../docs/language/02-package.md) §5.2) `package.dsn` (`version: "0.0.0"`, `engine: "1.0"`) ve boş `pages/page-1.dsn` kurar. Dosyalar `parse-package` ve `check` ile kontrol edilir. Entry yoktur; bu geçerli bir düzenleme taslağıdır.
-- Hata yoksa `$document` yeni belge olur; boş `page-1` açılır ve seçim kalkar. Açık projenin değişiklikleri kaybolur. Bu bir komut değil, çalışan editor'ün bir eylemidir ([language/08](../../docs/language/08-document-editor.md) §8.11).
+- Hata yoksa `$document` yeni belge olur; boş `page-1` açılır, seçim kalkar ve önceki oturumun history’si temizlenir. Açık projenin değişiklikleri kaybolur. Bu bir komut değil, çalışan editor'ün bir eylemidir ([language/08](../../docs/language/08-document-editor.md) §8.11).
 - Parse ya da check hatası varsa hiçbir şey değişmez ve ilk hata input'un altında görünür; örneğin büyük harfli bir kimlikte D6103. Başka bir kimlik olarak okunan metin de, örneğin arkasında bir yorum olan, reddedilir.
 
 - Project panelindeki Entry alanı `set-entry` ile mevcut bir screen'i başlangıç seçer; boşaltmak entry'yi kaldırır. `structure.screen: true` yazmak bunu kendiliğinden yapmaz.
@@ -165,13 +165,13 @@ Durum:
 
 - Dil, checker, headless runtime, layout, text input, CPU renderer ve bir shell'in birlikte çalıştığını.
 - Bir thing'in sadece property'lerle her şeye dönüşebildiğini.
-- Editor'ün Desen'le yazılabileceğini: app kendi package'ını açar, kendi tasarımını gerçek kaynağından çizer ve onu dilin editor komutlarıyla düzenler. Bu ilk sürüm, tasarımcılara verilecek aynı ürünün başlangıcıdır.
+- Editor'ün Desen'le yazılabileceğini: tasarımcı app’in package’ını Open project ile açar, app kendi tasarımını gerçek kaynağından çizer ve onu dilin editor komutlarıyla düzenler. Bu ilk sürüm, tasarımcılara verilecek aynı ürünün başlangıcıdır.
 - Panelin `data.schema`'dan kendini kurduğunu, yani ontology büyüdükçe editor'ün kendiliğinden büyüdüğünü.
 - Editor'ün kendini, sadece kendi arayüzüyle, boş bir projeden yeniden kurabildiğini.
 
 ## Bu sürümün dışında
 
-- Başka projeleri açmak; kaydetme.
+- Kaydetme.
 - `run-command`'ın `undo` ve `redo` komutları; App'in geri alma işlemi genel state history kullanır.
 - Marquee, çoklu seçim.
 - Bileşik ifade kurucu, toggle, görsel renk seçici ve diğer uygulama kısayolları. Boolean ve sonlu değer dropdown’ları bu sürümde vardır; renk kodu input’u önizleme gösterir.
@@ -198,7 +198,7 @@ Durum:
 Desen App, [app/app.desen/](../app.desen/) klasöründe language 1 ile yazılmış gerçek bir package'tır ve engine'in ilk kabul testidir. Contract, `bindings.json`, variables ve asset yoktur. İlk engine'in bu package için gerçeklemesi gereken language 1 alt kümesi [engine-scope.md](../../docs/engine-scope.md)'dedir.
 
 - [package.dsn](../app.desen/package.dsn): manifest; app'in `entry`'si `playground` screen'idir.
-- [pages/playground.dsn](../app.desen/pages/playground.dsn): açılışta açtığı kendi belgesi, page'ler, canvas'ın ağacı, seçim ve isabet, komutlar; Pages, Templates ve Layers panelleri, canvas, overlay, toolbar ve Properties panel'inin instance'ı. `empty` ve örnek bir projeyle `in-use` örnekleri vardır.
+- [pages/playground.dsn](../app.desen/pages/playground.dsn): yeni/açılmış projenin belgesi, page'ler, canvas'ın ağacı, seçim ve isabet, komutlar; Pages, Templates ve Layers panelleri, canvas, overlay, toolbar ve Properties panel'inin instance'ı. `empty` ve örnek bir projeyle `in-use` örnekleri vardır.
 - [templates/node-view.dsn](../app.desen/templates/node-view.dsn): bir canvas node'unu 08 §9.3'teki gibi düzenleme modunda çizer (`structure.spread` ve recursion); kendi çalışma alanı için bir example'ı vardır.
 - [templates/tool-button.dsn](../app.desen/templates/tool-button.dsn): gövde ve child `label` Thing’inden oluşan buton. `inactive`, `active`, `disabled` örneklerinde metin `Button`’dır; instance `label` argument’ıyla kendi metnini verir. `enabled` kapalılığı, `active` seçimi belirler.
 - [templates/toolbar.dsn](../app.desen/templates/toolbar.dsn): Add/Select seçimi ve Delete isteği; `select`, `add`, `deletable` örnekleri. Screen bu template’i instance eder.
@@ -221,7 +221,7 @@ Komutlar depo kökünden çalıştırılır.
 app/scripts/web.sh
 ```
 
-Script genel web shell'i WebAssembly olarak build eder; shell sayfası ve WASM'i `target/app-web/` altında birleştirip `desen serve` ile [http://127.0.0.1:8000/](http://127.0.0.1:8000/) adresinde sunar. Tarayıcı package'ı `/app.dsnpkg`'den alır; bu archive `app/app.desen/` klasöründen her istekte yeniden kurulur. Bir `.dsn` dosyası değişince sayfayı yenilemek yeter; canvas da değişen dosyayı çizer.
+Script genel web shell'i WebAssembly olarak build eder; shell sayfası ve WASM'i `target/app-web/` altında birleştirip `desen serve` ile [http://127.0.0.1:8000/](http://127.0.0.1:8000/) adresinde sunar. Tarayıcı çalışan App programını `/app.dsnpkg`'den alır; bu archive `app/app.desen/` klasöründen her istekte yeniden kurulur. Bir `.dsn` dosyası değişince yenileme çalışan App'i günceller ve boş çalışma alanıyla başlatır. Güncel tasarımı canvas'ta düzenlemek için Open project ile `app/app.desen` klasörünü yeniden seç.
 
 Kurucu ve ajan kontrolleri aynı 8000 sunucusunda yapılır. Kaynak `.dsn` dosyaları ve Git geçmişi tasarımın disk üzerindeki kaynağıdır; editörün belleğindeki değişiklikler henüz bunlara yazılmaz.
 

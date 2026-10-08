@@ -352,6 +352,8 @@ fn all_action_forms_round_trip() {
         "emit ?",
         "undo $document",
         "redo ?",
+        "clear-history $document",
+        "clear-history ?",
         "if $a then emit x else emit y",
         "each event.files as $file, $i do emit pick { file: $file }",
         "after 1500ms do set $saving = false",
@@ -371,6 +373,8 @@ fn action_errors() {
     assert_eq!(value_code("emit a else emit b"), "D0104");
     assert_eq!(value_code("set f(x) = 1"), "D0102");
     assert_eq!(value_code("show $x"), "D0102");
+    assert_eq!(value_code("clear-history @x"), "D0102");
+    assert_eq!(value_code("clear-history $x.field"), "D0102");
     assert_eq!(value_code("invoke m"), "D0102");
     assert_eq!(value_code("navigate s { $a = 1 }"), "D0102");
 }

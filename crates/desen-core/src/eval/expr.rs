@@ -300,6 +300,10 @@ impl<'a> Eval<'a> {
                     current = value;
                     i += used.clamp(1, rest.len());
                 }
+                Value::Handle(handle) => {
+                    current = self.env.handle_field(handle, name)?;
+                    i += 1;
+                }
                 Value::File(file) => {
                     current = file_field(file, name)?;
                     i += 1;

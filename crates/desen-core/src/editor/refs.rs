@@ -54,6 +54,7 @@ fn map_children(node: &Node, g: &mut dyn FnMut(&Value) -> Value) -> Node {
         | Node::Reload { .. }
         | Node::Undo { .. }
         | Node::Redo { .. }
+        | Node::ClearHistory { .. }
         | Node::TNamed { .. }
         | Node::TSymbol { .. } => node.clone(),
         Node::Thing { name, keys } => Node::Thing { name: name.clone(), keys: map_all(keys, g) },

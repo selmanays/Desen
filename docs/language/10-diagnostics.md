@@ -417,7 +417,7 @@ Registry'nin "Aşama" sütunu her D kodunu hangi aşamanın verdiğini gösterir
 | D3104 | E | check | A `state.local` entry with no default and a non-optional type. |
 | D3105 | E | check | A `state.derived` entry without `=`. |
 | D3110 | E | check | A declaration entry that does not fit its key's entry form: a part the key does not allow, or a missing required part that has no code of its own. |
-| D3112 | E | check | An `undo` or `redo` target that is in no `state.history` value. |
+| D3112 | E | check | An `undo`, `redo` or `clear-history` target that is in no `state.history` value. |
 | D3113 | E | check | A `state.local` default that reads a later entry of the same value, directly or through a derived state. |
 | D3201 | E | check | `show` or `hide` of a thing whose visibility is computed, known statically. |
 | D3301 | E | check | A slot placeholder outside a template subtree, or a placeholder name used twice in one template. |

@@ -495,6 +495,27 @@ fn actions() {
     );
 }
 
+#[test]
+fn clear_history_requires_a_listed_local_in_the_visible_scope() {
+    clean_home(
+        "  state.local: { $document = 0 }\n  state.history: { $document }\n\n  thing child\n    interaction.pointer.click: clear-history $document\n",
+    );
+    expect_home(
+        "D3112",
+        "  state.local: { $document = 0 }\n  interaction.pointer.click: clear-history $document\n",
+    );
+    expect_home(
+        "D3112",
+        "  state.derived: { $document = 0 }\n  interaction.pointer.click: clear-history $document\n",
+    );
+    expect_home("D3112", "  interaction.pointer.click: [let $document = 0, clear-history $document]\n");
+    expect_home("D6203", "  interaction.pointer.click: clear-history ?\n");
+    expect_home(
+        "D2707",
+        "  state.local: { $document = 0 }\n  state.history: { $document }\n  content.text.value: clear-history $document\n",
+    );
+}
+
 // ---- Events ------------------------------------------------------------------------------
 
 #[test]

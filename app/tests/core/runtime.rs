@@ -20,14 +20,17 @@ const IN_USE: &str = "pages/playground.dsn#playground[in-use]";
 
 /// The playground launched as the engine launches it: its archive's
 /// entries are what `data.package.files` reads.
-fn launch() -> Harness {
+pub(super) fn launch() -> Harness {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app/app.desen");
-    let files = archive_folder(&dir).unwrap().into_entries().into_iter().map(|e| (e.path, e.bytes)).collect();
+    let files: Vec<_> =
+        archive_folder(&dir).unwrap().into_entries().into_iter().map(|e| (e.path, e.bytes)).collect();
     let mut rt = Runtime::new(&playground_package()).unwrap();
-    rt.set_package_files(files);
+    rt.set_package_files(files.clone());
     let mut host: Box<dyn Host> = Box::new(NoHost);
     let launched = rt.launch(&mut *host, LaunchOptions::headless(7, 1_000.0));
-    Harness { rt, host, time: 1_000.0, launched }
+    let mut h = Harness { rt, host, time: 1_000.0, launched };
+    open_project(&mut h, files);
+    h
 }
 
 /// A test package that extends the playground with more files, launched
@@ -41,9 +44,45 @@ fn launch_on(extra: &[(&str, &str)], mut host: Box<dyn Host>) -> Harness {
     let (package, diagnostics) = crate::syntax::parse_package(&files);
     assert!(diagnostics.is_empty(), "{diagnostics:#?}");
     let mut rt = Runtime::new(&package.unwrap()).unwrap();
-    rt.set_package_files(files);
+    rt.set_package_files(files.clone());
     let launched = rt.launch(&mut *host, LaunchOptions::headless(7, 1_000.0));
-    Harness { rt, host, time: 1_000.0, launched }
+    let mut h = Harness { rt, host, time: 1_000.0, launched };
+    open_project(&mut h, files);
+    h
+}
+
+fn open_project(h: &mut Harness, files: Vec<(String, Vec<u8>)>) {
+    use desen_frame::{DataPart, DataReply, File, ReplyValue, Request};
+    let open = h.find(&format!("{ROOT}/sidebar/project-panel/open"));
+    let result = press(h, open);
+    let request = result
+        .effects
+        .iter()
+        .find_map(|effect| match effect {
+            Effect::Request(Request::DirectoryOpen { id }) => Some(*id),
+            _ => None,
+        })
+        .expect("the folder request");
+    let value = ReplyValue::Record(
+        files
+            .into_iter()
+            .enumerate()
+            .map(|(index, (path, bytes))| {
+                let name = path.rsplit('/').next().expect("a file name").to_string();
+                let file = File {
+                    reference: index as u64 + 1,
+                    name,
+                    mime_type: String::new(),
+                    size: bytes.len() as u64,
+                    bytes: Some(bytes),
+                };
+                (path, ReplyValue::File(file))
+            })
+            .collect(),
+    );
+    h.time += 1.0;
+    h.rt.data_task(&mut *h.host, h.time, &DataReply { request, part: DataPart::End { value } });
+    assert!(h.diagnostics().is_empty(), "the chosen project opens");
 }
 
 /// The canvas nodes of the editor's `$canvas`, in pre-order.
@@ -175,12 +214,12 @@ fn drawn(h: &mut Harness, id: &str) -> ThingRef {
         .unwrap_or_else(|| panic!("nothing drawn for {id}"))
 }
 
-/// 08 §8.2 items 1–2: at launch the entry screen's page is open. Pages
+/// 08 §8.2 items 1–2: after opening the package its entry screen's page is open. Pages
 /// and independent templates are listed separately by their source files. The
 /// canvas draws the editor's own design from `expand`; nothing is selected
 /// and nothing is stored.
 #[test]
-fn launch_opens_the_entry_page_and_lists_every_page() {
+fn opening_the_app_package_lists_its_entry_page_and_templates() {
     let mut h = launch();
     let diagnostics = h.diagnostics();
     assert!(diagnostics.is_empty(), "{diagnostics:#?}");
@@ -240,7 +279,7 @@ fn launch_opens_the_entry_page_and_lists_every_page() {
 }
 
 /// Opening a project is an act of the running editor (08 §8.11): the
-/// editor opens its own package when it mounts, and nothing runs on the
+/// editor explicitly opens its own package, and nothing runs on the
 /// canvas (08 §9.1 item 3), so the editor drawn there opens none. In its
 /// main example, `empty`, its Pages and Layers list nothing and its board
 /// draws nothing. Its `in-use` example shows a sample project held in its
@@ -312,7 +351,7 @@ fn new_project_holds_only_the_manifest_and_an_empty_page() {
     let document = h.state(root, "document");
     let written = crate::eval::package_map::written_value(&document).unwrap_or_else(|_| panic!("a document"));
     let printed = crate::syntax::lines::print_package(&written.package).expect("a normal form");
-    let manifest = "desen 1\n\npackage desen/project-1\n  version: \"0.0.0\"\n  engine: \"1.0\"\n";
+    let manifest = "desen 1\n\npackage desen/playground\n  version: \"0.0.0\"\n  engine: \"1.0\"\n";
     assert_eq!(
         printed.files,
         [
@@ -421,6 +460,9 @@ fn layers_show_the_open_page_tree_root_first() {
         "header",
         "title",
         "new",
+        "label",
+        "label",
+        "open",
         "label",
         "label",
         "package",

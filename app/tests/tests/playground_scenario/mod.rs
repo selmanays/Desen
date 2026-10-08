@@ -23,6 +23,8 @@ use desen_frame::{
     TickOutput, Viewport, WheelInput, WheelSource, WheelUnit,
 };
 use desen_render_cpu::Renderer;
+#[path = "../support/project.rs"]
+pub(crate) mod project;
 
 pub const W: u32 = 1280;
 pub const H: u32 = 800;
@@ -150,7 +152,7 @@ impl Session {
             ticks: 0,
             nodes: BTreeMap::new(),
         };
-        let load = Load { archive, hash: None, bindings: None };
+        let load = Load { archive: archive.clone(), hash: None, bindings: None };
         let reply = session.engine.send(Message { t: session.t, body: MessageBody::Load(load) });
         let Reply::Load(result) = &reply else { panic!("a load answers with a load result: {reply:?}") };
         assert!(result.ok, "the playground loads: {:#?}", result.diagnostics);
@@ -170,6 +172,23 @@ impl Session {
         assert!(matches!(reply, Reply::None), "{reply:?}");
         session.t = 3.0;
         session.at("launch");
+        session.tick();
+        let open = session.engine.find(&format!("{ROOT}/sidebar/project-panel/open")).expect("Open project");
+        let (x, y) = session.center(open);
+        let out = session.click(x, y);
+        let request = out
+            .requests
+            .iter()
+            .find_map(|request| match request {
+                desen_frame::Request::DirectoryOpen { id } => Some(*id),
+                _ => None,
+            })
+            .expect("Open project requests a folder");
+        session.t += 1.0;
+        session.engine.send(Message {
+            t: session.t,
+            body: MessageBody::Data(project::directory_reply(request, &archive)),
+        });
         session.tick();
         session
     }

@@ -6,7 +6,7 @@ Kurucunun Desen App sürüm 1'i elle denemesi için iki liste: kısa koşu ve g�
 
 ## Geri alma ve klavye — 8 Ekim 2026
 
-- [ ] App açıldığında henüz düzenleme yapmadan geri al: açılan belge değişmesin. Bir property düzenle, geri ve ileri al: açılıştaki ve düzenlenmiş değerler geri gelsin.
+- [ ] Open project ile bir package aç, henüz düzenleme yapmadan geri al: açılan belge değişmesin. Bir property düzenle, geri ve ileri al: açılıştaki ve düzenlenmiş değerler geri gelsin.
 - [ ] Web ve macOS'ta bir thing ekle, tuvale tıklayarak klavye odağı ver: `mod+z` eklemeyi geri alsın, `mod+shift+z` geri getirsin. Mac'te `mod` Cmd, diğer platformlarda Ctrl'dür.
 - [ ] Seçili thing'i Delete ve Backspace ile ayrı ayrı sil; geri ve ileri al. Toolbar Delete aynı sonucu versin. Seçim yokken belge değişmesin.
 - [ ] Properties input'unda yazarken Delete/Backspace yalnız metni düzenlesin; seçili thing silinmesin. Enter'dan önce input undo'su çalışsın; commit sonrası çalışma alanında undo belge değerini geri alsın.
@@ -64,10 +64,19 @@ Kurucunun Desen App sürüm 1'i elle denemesi için iki liste: kısa koşu ve g�
 - [ ] Template kökünü adından seçip gövdesinden sürükle: örnekleri birlikte yer değiştirsin, template'e konum satırı yazılmasın.
 - [ ] Boş tuvali sürükle ve Add aracını dene: Thing taşınmasın; Add önceki ekleme davranışını sürdürsün.
 
+## Proje oturumu
+
+- [ ] Web ve macOS açılışında tuval, Pages, Templates ve Layers boştur; App'in tasarımı otomatik açılmaz.
+- [ ] New project: `desen/demo` ile bir boş page oluştur; hiçbir Screen/Thing/entry oluşmasın.
+- [ ] Open project: `app/app.desen` klasörünü seç; gerçek App tasarımı, bağımsız template’leri ve örnekleri açılsın.
+- [ ] Açma seçicisini iptal et: belge, page, seçim ve geri alma geçmişi korunsun.
+- [ ] Hatalı package klasörünü aç: hata panelde görünsün, mevcut belge korunsun.
+- [ ] Bir düzenleme yap, sonra başka proje aç veya New project'e bas: geri al önceki projeyi getirmesin; yeni düzenleme geri/ileri alınabilsin.
+
 ## Başlarken
 
 1. `sh app/scripts/web.sh` çalıştır ve http://127.0.0.1:8000/ adresini aç.
-2. Kayıt yoktur: sayfayı yenilemek editor'ün kendi package'ını yeniden açar. Koşunun sonuna kadar yenileme.
+2. App boş açılır. Kendi tasarımını incelemek için Open project'e bas ve `app/app.desen` klasörünü seç. Kayıt yoktur; yenileme boş çalışma alanına döner.
 
 ## Kısa koşu
 
@@ -172,9 +181,9 @@ Kısa koşunun yazmadığı satırlar (editor'ün kendi state'ini okurlar; tam k
 
 ## Görsel kontrol
 
-Açılışta ve page'leri açarak bak. Aynı kareler kendini kuran editörden `target/engine-tests/rebuild-*.png` olarak yazılır: açılış, her page, bir seçim çerçevesi ve içine girilmiş bir instance.
+Open project ile `app/app.desen` klasörünü seç; ardından page'leri açarak bak. Aynı kareler kendini kuran editörden `target/engine-tests/rebuild-*.png` olarak yazılır: package açıldıktan sonra, her page, bir seçim çerçevesi ve içine girilmiş bir instance.
 
-- [ ] Açılışta canvas `playground`'un iki örneğini soldan sağa çizer: `empty` ve `in-use`. Her örneğin adı root'unun hemen üstündedir. İkincisini görmek için canvas'ı sağa kaydır.
+- [ ] App paketi açılınca canvas `playground`'un iki örneğini soldan sağa çizer: `empty` ve `in-use`. Her örneğin adı root'unun hemen üstündedir. İkincisini görmek için canvas'ı sağa kaydır.
 - [ ] `empty`'de çizilen editor'ün Pages'i, Layers'ı ve canvas'ı boştur. `in-use` küçük bir örnek projeyi gösterir: Pages'te ve Layers'ta onu, canvas'ında `home`'u. Hiçbir şey seçili değildir ve Properties çizilmez.
 - [ ] Pages çalışma alanlarını, Templates bağımsız tanımları listeler; `templates/selection-mark.dsn` ve `templates/example-name.dsn` dahil.
 - [ ] `tool-button`: üç çeşitte de `Button` yazısı vardır; `active` mavi ve beyaz yazılı, `disabled` soluktur. Gövdenin altında ayrı `label` katmanı bulunur.

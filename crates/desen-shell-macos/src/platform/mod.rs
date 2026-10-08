@@ -23,11 +23,13 @@ pub mod appkit;
 pub mod cursor;
 pub mod edit;
 pub mod ffi;
+pub mod file_access;
 pub mod foundation;
 pub mod keyboard;
 pub mod menu;
 pub mod objc;
 pub mod pasteboard;
+pub mod picker;
 pub mod quartz;
 pub mod settings;
 #[cfg(feature = "app-tests")]

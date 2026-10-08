@@ -62,7 +62,7 @@ const OUTPUT = ['none', 'load', 'tick', 'rejected'];
 const REQUEST = [
   'storage-write', 'storage-delete', 'clipboard-write', 'clipboard-read', 'open-url', 'cursor',
   'edit-menu', 'edit-menu-close', 'text-input', 'window', 'request-cancel', 'file-open', 'file-save',
-  'http-cancel', 'image-fetch', 'http',
+  'http-cancel', 'image-fetch', 'http', 'directory-open',
 ];
 const HTTP_BODY = ['bytes', 'multipart'];
 const PART_CONTENT = ['bytes', 'file'];
@@ -1011,6 +1011,7 @@ function readRequest(r) {
     case 'clipboard-read':
     case 'request-cancel':
     case 'http-cancel':
+    case 'directory-open':
       return { type, id: r.varint() };
     case 'open-url':
       return { type, url: r.str() };
@@ -1131,6 +1132,7 @@ function writeRequest(w, q) {
     case 'clipboard-read':
     case 'request-cancel':
     case 'http-cancel':
+    case 'directory-open':
       w.varint(q.id);
       break;
     case 'open-url':

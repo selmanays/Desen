@@ -81,10 +81,12 @@ fn instance_layers_expand_runtime_children_and_select_their_exact_copy() {
     assert!(supplied_name.x > slot_name.x, "a caller fill appears inside its runtime slot");
     p.select(&supplied);
     assert_eq!(selected(&mut p).as_deref(), Some(supplied.as_str()));
+    p.layer_row(&content);
     p.press(p.engine.find(&format!("{}/.expand", row(&content))).unwrap());
     for child in [&supplied, &hidden, &inner] {
         assert!(p.engine.find(&row(child)).is_none(), "the slot folds descendant {child}");
     }
+    p.layer_row(&content);
     p.press(p.engine.find(&format!("{}/.expand", row(&content))).unwrap());
     assert!(p.engine.find(&row(&inner)).is_some(), "an undrawn source child is retained");
     p.select(&hidden);

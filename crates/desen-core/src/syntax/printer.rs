@@ -432,7 +432,7 @@ impl Printer {
             Value::Record(record) => self.record(record.entries(), ctx, container_breaks(value))?,
             Value::Expr(node) => self.node(value, node, min, ctx)?,
             // Runtime kinds have no literal form (08 §5.2 item 1).
-            Value::Thing(_) | Value::Time(_) | Value::File(_) => return Err(Unprintable),
+            Value::Thing(_) | Value::Time(_) | Value::File(_) | Value::Handle(_) => return Err(Unprintable),
         }
         Ok(())
     }
@@ -918,6 +918,10 @@ impl Printer {
             }
             Node::Redo { state } => {
                 self.push("redo ");
+                self.name_or_hole(state, true)?;
+            }
+            Node::ClearHistory { state } => {
+                self.push("clear-history ");
                 self.name_or_hole(state, true)?;
             }
             Node::If { test, then, otherwise } => {

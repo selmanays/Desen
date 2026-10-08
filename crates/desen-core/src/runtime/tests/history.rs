@@ -217,6 +217,122 @@ fn local_history_records_the_whole_task_and_replays_ordinary_writes() {
 }
 
 #[test]
+fn clear_history_replaces_a_document_baseline_including_the_open_input_step() {
+    let mut h = launch(&[(
+        "screens/s.dsn",
+        r#"thing s
+  state.local: {
+    $document: desen::Package = parse-package({
+      "package.dsn": "desen 1\n\npackage test/old\n  version: \"0.0.0\"\n  engine: \"1.0\"\n",
+      "pages/page-1.dsn": "page page-1\n",
+    }).document,
+    $next: desen::Package = parse-package({
+      "package.dsn": "desen 1\n\npackage test/new\n  version: \"0.0.0\"\n  engine: \"1.0\"\n",
+      "pages/page-1.dsn": "page page-1\n",
+    }).document,
+    $positions: map<number> = {},
+    $empty = false,
+  }
+  state.history: { $document, $positions }
+  state.derived: { $canUndo = self.state.history.can-undo, $canRedo = self.state.history.can-redo }
+  interaction.pointer.context: [set $document = $next, set $positions = {}, clear-history $document, set $empty = not self.state.history.can-undo and not self.state.history.can-redo]
+
+  thing other
+    state.local: { $count = 0 }
+    state.history: { $count }
+    interaction.pointer.click: increment $count
+"#,
+    )]);
+    let s = h.find("screens/s.dsn#s");
+    let other = h.find("screens/s.dsn#s/other");
+    h.click(other);
+    change(&mut h, s, None, "[set $document.manifest.version = \"0.0.1\", set $positions = { one: 10 }]");
+    change(&mut h, s, None, "set $document.manifest.version = \"0.0.2\"");
+    assert!(replay(&mut h, s, false));
+    assert_eq!(h.state(s, "canRedo"), Value::Boolean(true));
+    change(&mut h, s, Some(HistoryInput::PointerPress(9)), "set $document.manifest.version = \"0.0.3\"");
+    h.fire(s, "interaction.pointer.context", Payload::none());
+    let baseline = h.state(s, "next");
+    assert_eq!(h.state(s, "document"), baseline);
+    assert_eq!(h.state(s, "positions"), Value::record(crate::value::Record::new()));
+    assert_eq!(h.state(s, "empty"), Value::Boolean(true), "the action updates readouts immediately");
+    assert_eq!(h.state(s, "canUndo"), Value::Boolean(false));
+    assert_eq!(h.state(s, "canRedo"), Value::Boolean(false));
+    assert!(!replay(&mut h, s, false));
+    assert!(!replay(&mut h, s, true));
+    change(&mut h, s, None, "[set $document.manifest.version = \"0.0.1\", set $positions = { two: 20 }]");
+    assert!(replay(&mut h, s, false));
+    assert_eq!(h.state(s, "document"), baseline, "new edits undo only to the new document");
+    assert_eq!(h.state(s, "positions"), Value::record(crate::value::Record::new()));
+    assert!(!replay(&mut h, s, false));
+    assert!(replay(&mut h, other, false), "clearing one owner's stack keeps another owner's step");
+    assert_eq!(h.state(other, "count"), Value::Number(0.0));
+    assert!(h.diagnostics().is_empty());
+}
+
+#[test]
+fn clear_history_records_later_writes_and_forgets_replayed_layout_causes() {
+    let mut h = launch(&[(
+        "screens/s.dsn",
+        "thing s\n  state.local: { $x = 0 }\n  state.history: { $x }\n  interaction.pointer.click: clear-history $x\n\n  thing positioned\n    geometry.position.x: $x\n",
+    )]);
+    let s = h.find("screens/s.dsn#s");
+    let positioned = h.find("screens/s.dsn#s/positioned");
+    change(&mut h, s, None, "[set $x = 10, clear-history $x, set $x = 20]");
+    assert!(replay(&mut h, s, false));
+    assert_eq!(h.state(s, "x"), Value::Number(10.0));
+    assert!(!replay(&mut h, s, false));
+    h.click(s);
+    h.time += 16.0;
+    h.rt.begin_task(&mut *h.host, TaskKind::Layout, h.time);
+    h.rt.history_sync(true);
+    h.rt.builtin_write(
+        &mut *h.host,
+        positioned,
+        Leaf::of("geometry.position.x").unwrap(),
+        Value::Number(8.0),
+    )
+    .unwrap();
+    h.rt.history_sync(false);
+    h.rt.end_task(&mut *h.host);
+    assert!(replay(&mut h, s, false), "the cleared stack has no old replay suppression");
+    assert_eq!(h.state(s, "x"), Value::Number(10.0));
+    assert!(!replay(&mut h, s, false));
+    assert!(h.diagnostics().is_empty());
+}
+
+#[test]
+fn failed_clear_history_values_and_transactions_restore_old_steps_and_readouts() {
+    let grow = vec!["set $t = \"{$t}{$t}\""; 20].join(", ");
+    let many = vec!["$t"; 95].join(", ");
+    let source = format!(
+        "thing s\n  state.local: {{ $n = 0, $t = \"x\", $m: list<text> = [] }}\n  state.history: {{ $n, $m }}\n  state.derived: {{ $canUndo = self.state.history.can-undo, $canRedo = self.state.history.can-redo }}\n  interaction.pointer.click: increment $n\n  interaction.pointer.double-click: [clear-history $n, let $zero = $n - $n, set $n = 1 / $zero]\n  interaction.pointer.context: [clear-history $n, {grow}, set $m = [{many}]]\n"
+    );
+    let mut h = launch(&[("screens/s.dsn", &source)]);
+    let s = h.find("screens/s.dsn#s");
+    h.click(s);
+    h.click(s);
+    assert!(replay(&mut h, s, false));
+    for action in ["interaction.pointer.double-click", "interaction.pointer.context"] {
+        h.fire(s, action, Payload::none());
+        assert_eq!(h.state(s, "n"), Value::Number(1.0));
+        assert_eq!(h.state(s, "t"), Value::text("x"));
+        assert_eq!(h.state(s, "m"), Value::list(Vec::new()));
+        assert_eq!(h.state(s, "canUndo"), Value::Boolean(true));
+        assert_eq!(h.state(s, "canRedo"), Value::Boolean(true));
+        let expected = if action.ends_with("double-click") { "R7004" } else { "R7206" };
+        assert!(h.diagnostics().iter().any(|d| d.starts_with(expected)));
+    }
+    assert!(replay(&mut h, s, true));
+    assert_eq!(h.state(s, "n"), Value::Number(2.0));
+    assert!(replay(&mut h, s, false));
+    assert_eq!(h.state(s, "n"), Value::Number(1.0));
+    assert!(replay(&mut h, s, false));
+    assert_eq!(h.state(s, "n"), Value::Number(0.0));
+    assert!(!replay(&mut h, s, false));
+}
+
+#[test]
 fn failed_values_and_transactions_restore_history_and_availability() {
     let grow = vec!["set $t = \"{$t}{$t}\""; 20].join(", ");
     let many = vec!["$t"; 95].join(", ");

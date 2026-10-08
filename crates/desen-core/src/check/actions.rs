@@ -346,9 +346,11 @@ impl Checker<'_> {
                 }
             }
             Node::Emit { event, payload } => self.emit(at, event, payload.as_ref(), cx),
-            Node::Undo { state } | Node::Redo { state } => {
+            Node::Undo { state } | Node::Redo { state } | Node::ClearHistory { state } => {
                 if let NameOrHole::Name(name) = state {
-                    self.undo_target(at, name, cx);
+                    self.history_target(at, name, cx);
+                } else {
+                    self.report("D6203", "Fill the hole `?` with a history state.", At::Value(at));
                 }
             }
             Node::If { test, then, otherwise } => {
@@ -698,7 +700,7 @@ impl Checker<'_> {
         }
     }
 
-    fn undo_target(&mut self, at: &Value, name: &str, cx: &Cx) {
+    fn history_target(&mut self, at: &Value, name: &str, cx: &Cx) {
         if self.loose {
             return;
         }

@@ -498,7 +498,7 @@ fn every_node_survives_the_field_map() {
         ),
         (
             "events.on.press",
-            "[invoke m(a: 1), cancel $h, reload $s, emit e { a: 1 }, undo $u, redo $u, if $a then [] else [], each $l as $x, $i do [], after 1s do [], every 1s do [], debounce 1s do [], throttle 1s do []]",
+            "[invoke m(a: 1), cancel $h, reload $s, emit e { a: 1 }, undo $u, redo $u, clear-history $u, clear-history ?, if $a then [] else [], each $l as $x, $i do [], after 1s do [], every 1s do [], debounce 1s do [], throttle 1s do []]",
         ),
         ("state.local", "{ $a: list<text> = [], $b: { x: number }?,$c: ui::Size | none, $d: desen::Point }"),
         ("structure.parameters", "{ $a: bind boolean = false }"),

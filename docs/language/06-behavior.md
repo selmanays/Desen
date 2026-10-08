@@ -36,7 +36,7 @@ Bu bölüm bir thing'in davranışını tanımlar: action değerlerinin her biç
 3. Bir action slot'undaki başka her şey D2707'dir: `none`, başka bir symbol, bir action list'inin içindeki list ve action olmayan her ifade. `else none` D0120'dir; `else`'siz yazılır.
 4. Action slot'u dışındaki bir action D2707'dir. Tek istisna: `invoke`, `after` ve `every`, `set` ya da `let`'in sağ tarafının tamamı olabilir; orada handle üretirler (§2.6, §2.8). Sağ taraftaki başka bir action D2707'dir.
 5. `action` type'ı sadece handler key'lerinin `data.schema` value type'ında geçer: `action | list<action>`. Kaynakta yazılan `action` type'ı (declaration entry, parameter, contract üyesi, `types.dsn`) D2410'dur. Bu yüzden bir action değeri saklanmaz, geçirilmez, karşılaştırılmaz ve döndürülmez. Template callback parameter'ı almaz; host'a custom event ile bildirir (§4.8).
-6. Parser bir item konumunda action ile ifadeyi ilk iki birimden ayırır (R3 kuralı ve 25 action kelimesi, [01](01-syntax.md) §7.5).
+6. Parser bir item konumunda action ile ifadeyi ilk iki birimden ayırır (R3 kuralı ve 26 action kelimesi, [01](01-syntax.md) §7.5).
 
 ### 2.2 Bir action değerinin çalışması
 
@@ -67,6 +67,7 @@ Bu bölüm bir thing'in davranışını tanımlar: action değerlerinin her biç
 | Action | Etki | Ne zaman |
 |---|---|---|
 | `set`, `let`, `toggle`, `increment`, `add`, `remove`, `undo`, `redo` | write | Hemen; aynı transaction'daki sonraki okumalar görür. |
+| `clear-history` | history stack'ini boşaltır | Hemen; savepoint'iyle geri alınır. |
 | `show`, `hide` | visibility override write (§2.5) | Hemen. |
 | `emit` | event kuyruğu | Transaction'ın event kuyruğuna eklenir; §4.8'deki noktalarda dispatch edilir. |
 | `prevent`, `stop` | event flag'i | Hemen, dispatch edilen event'e (§4.6). |
@@ -100,11 +101,12 @@ Bir savepoint geri alındığında onun write'ları, visibility override'ları, 
 | `add e to lv [at i]` | `lv: list<T>` ve `e: T`; ya da `lv: text` ve `e: text` | Sona ekler. `at i` ile `i` konumuna ekler: list index'i ya da grapheme index'i, `0..count`. |
 | `remove e from lv` | `lv: list<T>` ve `e: T`; ya da `lv: map<T>` ve `e: text` (D2406) | List'ten `e`'ye derinlemesine eşit her elemanı, map'ten `e` key'li entry'yi çıkarır. Eşleşen eleman ya da key yoksa hiçbir şey yapmaz. |
 | `undo $s`, `redo $s` | `$s`, bir `state.history` entry'si | `$s`'yi listeleyen history stack'inde bir adım geri ya da ileri gider ([04](04-state-data-contract.md)). |
+| `clear-history $s` | `$s`, bir `state.history` entry'si | `$s`'yi listeleyen bütün stack'i boşaltır ve o anki değerleri yeni başlangıç yapar ([04](04-state-data-contract.md) §4.6). |
 
 - `toggle`'ın hedefi lvalue değilse D0112'dir; `toggle none in lv` D0120'dir.
 - `increment`'in desteklemediği type ve eksik zorunlu `by` D2501'dir. Sonlu olmayan sonuç R7004'tür.
 - `add … at i`'de `i` aralık dışındaysa R7002'dir. `remove`'un text hedefi ve `add`'in map hedefi D2406'dır.
-- `undo` ya da `redo`'nun hedefi hiçbir `state.history`'de değilse D3112'dir.
+- `undo`, `redo` ya da `clear-history`'nin hedefi hiçbir `state.history`'de değilse D3112'dir.
 
 ### 2.5 Ekran action'ları
 

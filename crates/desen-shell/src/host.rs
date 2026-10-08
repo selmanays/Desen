@@ -82,6 +82,7 @@ pub enum ShellRequest {
     HttpCancel { id: u64 },
     ImageFetch { id: u64, url: String },
     Http(HttpRequest),
+    DirectoryOpen { id: u64 },
 }
 
 impl ShellRequest {
@@ -112,6 +113,7 @@ impl ShellRequest {
             Request::HttpCancel { id } => ShellRequest::HttpCancel { id },
             Request::ImageFetch { id, url } => ShellRequest::ImageFetch { id, url },
             Request::Http(http) => ShellRequest::Http(http),
+            Request::DirectoryOpen { id } => ShellRequest::DirectoryOpen { id },
         }
     }
 }

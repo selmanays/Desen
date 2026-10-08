@@ -350,7 +350,7 @@ fn item(rng: &mut Rng, depth: usize) -> Value {
         return expression(rng, depth);
     }
     let d = depth + 1;
-    let node = match rng.below(24) {
+    let node = match rng.below(25) {
         0 => Node::Set { target: lvalue(rng, d), value: item(rng, d) },
         1 => Node::Let { name: var(rng), value: item(rng, d) },
         2 => Node::Toggle { target: lvalue(rng, d), item: rng.chance(50).then(|| some_expr(rng, d)) },
@@ -432,6 +432,10 @@ fn item(rng: &mut Rng, depth: usize) -> Value {
             delay: Value::Duration(500.0),
             body: item(rng, d),
         },
+        23 => {
+            let n = var(rng);
+            Node::ClearHistory { state: hole_or(rng, n) }
+        }
         _ => {
             let items: Vec<Value> = (0..rng.below(4)).map(|_| item(rng, d)).collect();
             return if items.iter().all(Value::is_plain) {

@@ -14,7 +14,7 @@ use std::rc::Rc;
 use super::statics::NodeStatics;
 use crate::syntax::node::Node;
 use crate::types::TypeEnv;
-use crate::value::Value;
+use crate::value::{HandleRef, Value};
 
 /// A runtime evaluation failure (07 §15). `code` is the registry code, for
 /// example `"R7004"`; `message` is one English sentence (10 §2.3).
@@ -151,6 +151,11 @@ pub trait Env {
 
     /// `t.parent` (05 §6.2 item 3): a thing or `none`.
     fn thing_parent(&mut self, thing: &Value) -> EvalResult<Value>;
+
+    /// Reads a live request field (05 §3.5).
+    fn handle_field(&mut self, _handle: &HandleRef, _field: &str) -> EvalResult<Value> {
+        Err(EvalError::new("R7006", "A live handle has no value in this environment."))
+    }
 
     /// Named types for casts and type tests.
     fn types(&self) -> &dyn TypeEnv;
