@@ -537,6 +537,19 @@ impl Env for Scope<'_, '_> {
                         value
                     } else if is_global(entry.path) {
                         self.global_readout(entry.path, Some(r))?
+                    } else if matches!(entry.path, "state.history.can-undo" | "state.history.can-redo") {
+                        match super::history::readout(self.cx.w, r, Some(self.site)) {
+                            Some(signal) => {
+                                let bits = match self.read(signal)? {
+                                    Value::Number(bits) => bits as u8,
+                                    _ => 0,
+                                };
+                                Value::Boolean(
+                                    bits & if entry.path.ends_with("can-redo") { 2 } else { 1 } != 0,
+                                )
+                            }
+                            None => Value::Boolean(false),
+                        }
                     } else {
                         super::props::readout(self.cx, self.g, r, entry.path)?
                     }

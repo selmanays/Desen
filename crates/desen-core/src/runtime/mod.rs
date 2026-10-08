@@ -64,9 +64,9 @@
 //!   `storage-write` (09 §5.5); `store()` is the persistence store.
 //!
 //! Not in this runtime yet: the actions `focus`, `scroll`, `navigate`,
-//! `open`, `close`, `copy`, `invoke`, `cancel`, `reload`, `undo`, `redo`
+//! `open`, `close`, `copy`, `invoke`, `cancel`, `reload`
 //! and the timers, so handles and the `network.*` keys that follow them;
-//! data sources; history; dependencies; overlay layers, navigation and
+//! data sources; dependencies; overlay layers, navigation and
 //! deep links. `Runtime::new` refuses a package whose code uses one of
 //! these constructs or a function the evaluator does not carry
 //! (`CompileError::Unimplemented`), so none of them runs.
@@ -78,6 +78,7 @@ mod actions;
 mod canvas;
 mod dispatch;
 mod evaluate;
+mod history;
 mod mount;
 mod names;
 mod props;
@@ -106,6 +107,7 @@ use crate::syntax::document::Package;
 use crate::value::{ThingRef, Value};
 
 pub use dispatch::{DispatchOutcome, Event, QueuedEvent};
+pub use history::HistoryInput;
 pub use mount::THING_DEPTH;
 pub use task::TaskResult;
 pub use world::{Effect, LayerKind, Payload, PayloadCall, TaskKind};
@@ -220,6 +222,8 @@ pub enum BindSource {
 pub struct Runtime {
     g: G,
     w: World,
+    /// Mounts present at the last settled layout broadcast.
+    layout_notified_mount_seq: u64,
 }
 
 impl Runtime {
@@ -275,6 +279,7 @@ impl Runtime {
             rename_seq: 0,
             txn: None,
             live: world::Tally::default(),
+            history: history::Histories::default(),
             diagnostics: Vec::new(),
             reported: BTreeSet::new(),
             budgets: Vec::new(),
@@ -284,7 +289,7 @@ impl Runtime {
             environment_values: None,
             canvas: None,
         };
-        Runtime { g, w }
+        Runtime { g, w, layout_notified_mount_seq: 0 }
     }
 
     /// Gives the running package the files of the archive it was loaded
@@ -348,6 +353,26 @@ impl Runtime {
         self.dispatch_with(host, target, event, payload, false)
     }
 
+    /// One keyboard dispatch selects both key and shortcut handlers (06 §6.3).
+    pub fn dispatch_keyboard(
+        &mut self,
+        host: &mut dyn Host,
+        target: ThingRef,
+        event: &Event,
+        payload: &Payload,
+        typing: bool,
+    ) -> DispatchOutcome {
+        if !self.w.is_mounted(target) {
+            return DispatchOutcome::default();
+        }
+        let mut cx = Self::cx(&mut self.w, host);
+        let keyboard = dispatch::Keyboard::new(&mut cx, &mut self.g, event, payload, typing);
+        let route = dispatch::Route { keyboard, ..dispatch::Route::default() };
+        let outcome = dispatch::dispatch(&mut cx, &mut self.g, target, event, payload, route);
+        self.w.builtin_depth = 0;
+        outcome
+    }
+
     /// `dispatch` for an `input.commit` whose session ended because the
     /// input became disabled: its keys still run (06 §4.11 item 7).
     pub fn dispatch_to_disabled(
@@ -372,7 +397,7 @@ impl Runtime {
             return DispatchOutcome::default();
         }
         let mut cx = Self::cx(&mut self.w, host);
-        let route = dispatch::Route { depth: 0, path: None, allow_disabled_target: allow_disabled };
+        let route = dispatch::Route { allow_disabled_target: allow_disabled, ..dispatch::Route::default() };
         let outcome = dispatch::dispatch(&mut cx, &mut self.g, target, event, payload, route);
         // Its built-ins come next; what they queue is at depth 1.
         self.w.builtin_depth = 0;
@@ -410,6 +435,64 @@ impl Runtime {
         self.w.builtin_depth = 0;
         let mut cx = Self::cx(&mut self.w, host);
         dispatch::drain_next(&mut cx, &mut self.g)
+    }
+
+    /// Input facts used by local history, before the input's writes.
+    pub fn history_input(&mut self, input: HistoryInput) {
+        history::input(&mut self.w, &mut self.g, input);
+    }
+
+    /// Marks only the layout task's initial two-way synchronization prefix.
+    pub fn history_sync(&mut self, active: bool) {
+        history::sync(&mut self.w, &mut self.g, active);
+    }
+
+    /// Ends the initial layout baseline before completion handlers run.
+    pub fn history_layout_complete(&mut self) {
+        history::layout_complete(&mut self.w);
+    }
+
+    /// The layout phase has converged. Drawn document worlds remain inert.
+    pub fn layout_completed(&mut self, host: &mut dyn Host) {
+        if self.w.canvas.is_some() {
+            return;
+        }
+        self.layout_notified_mount_seq = self.w.mount_seq;
+        let mut cx = Self::cx(&mut self.w, host);
+        dispatch::layout_completed(&mut cx, &mut self.g);
+    }
+
+    /// A live mount created after the last completion still needs its event.
+    pub fn layout_completion_pending(&self) -> bool {
+        if self.w.canvas.is_some() || self.w.mount_seq <= self.layout_notified_mount_seq {
+            return false;
+        }
+        self.w
+            .things
+            .iter()
+            .filter_map(|entry| entry.rec.as_ref())
+            .any(|thing| !thing.leaving && thing.mount_seq > self.layout_notified_mount_seq)
+    }
+
+    /// The closest history owner with an available step (schema/04 B1).
+    pub fn history_nearest(&self, target: ThingRef, redo: bool) -> Option<ThingRef> {
+        history::nearest(&self.w, target, redo)
+    }
+
+    /// A built-in history command in the open input task.
+    pub fn history_undo(&mut self, _host: &mut dyn Host, owner: ThingRef, redo: bool) -> bool {
+        let Some(owner) = history::available_owner(&self.w, owner, redo) else { return false };
+        history::undo(&mut self.w, &mut self.g, owner, redo)
+    }
+
+    /// Whether a bind leaf writes into a local state listed in history (I7).
+    pub fn history_bound(&mut self, host: &mut dyn Host, thing: ThingRef, leaf: Leaf) -> bool {
+        let mut cx = Self::cx(&mut self.w, host);
+        let Some((layer, line)) = props::winning_line(&mut cx, &mut self.g, thing, leaf) else {
+            return false;
+        };
+        actions::history_target(&mut cx, &mut self.g, Site::Thing(thing, layer), &line)
+            .is_some_and(|cell| cx.w.history.contains(cell))
     }
 
     /// The open task's sequence number, kind and time.
@@ -672,7 +755,11 @@ impl Runtime {
                 let site = Site::Thing(thing, layer);
                 let two_way = actions::is_lvalue(&scope::Scope { cx: &mut cx, g, site, event: None }, &line);
                 if two_way {
-                    actions::write_lvalue(&mut cx, g, site, &line, value)
+                    let prior = cx.w.history.via_input;
+                    cx.w.history.via_input = leaf == crate::leaf!("input.value");
+                    let result = actions::write_lvalue(&mut cx, g, site, &line, value);
+                    cx.w.history.via_input = prior;
+                    result
                 } else if leaf.is_edge() {
                     Ok(props::move_edge(&mut cx, g, thing, leaf, value))
                 } else {

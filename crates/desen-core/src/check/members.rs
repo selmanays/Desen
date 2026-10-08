@@ -1213,7 +1213,7 @@ impl Checker<'_> {
     }
 
     /// `state.persistence` and `state.history` entries name a `state.local`
-    /// of the same thing; persisted and history types are storable.
+    /// of the same thing; history additionally retains immutable files.
     fn names_local(&mut self, key: &str, name: &str, site: Option<Site>, at: At<'_>, code: &'static str) {
         let Some(site) = site.filter(|_| !self.loose) else { return };
         let Some(index) = self.decl_index(site, DeclKind::Local, name) else {
@@ -1225,7 +1225,12 @@ impl Checker<'_> {
             return;
         };
         let ty = self.decl_type(site, index);
-        if !super::types::storable(self, &ty, 0) {
+        let allowed = if key == "state.history" {
+            super::types::history_type(self, &ty, 0)
+        } else {
+            super::types::storable(self, &ty, 0)
+        };
+        if !allowed {
             self.report("D2410", format!("`${name}` is a `{ty}`, which cannot be stored."), at);
         }
     }

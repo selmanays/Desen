@@ -1138,8 +1138,15 @@ impl Driver {
     fn spot(&self, node: &SemanticsNode) -> Option<(f32, f32)> {
         let x = node.bounds.x + (node.bounds.width / 2.0).min(1.0);
         let y = node.bounds.y + (node.bounds.height / 2.0).min(1.0);
+        let mut ancestors = Vec::new();
+        let mut parent = node.parent.as_deref();
+        while let Some(id) = parent {
+            ancestors.push(id);
+            parent = self.nodes.get(id).and_then(|node| node.parent.as_deref());
+        }
         let covered = self.editor().any(|n| {
             n.id != node.id
+                && !ancestors.contains(&n.id.as_str())
                 && x >= n.bounds.x
                 && x < n.bounds.x + n.bounds.width
                 && y >= n.bounds.y

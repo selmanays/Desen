@@ -23,7 +23,8 @@ use crate::interaction::constants::{MOVE_KEY_STEP_PX, MOVE_KEY_STEP_SHIFT_PX, RO
 use crate::interaction::focus::{Focus, FocusTarget, FocusTree, TaskModality, press_focus};
 use crate::interaction::is_apple;
 use crate::interaction::keys::{
-    ActivationPress, KeyTracker, activation_press, clipboard_command, sets_keyboard_modality, tab_direction,
+    ActivationPress, KeyTracker, activation_press, clipboard_command, history_command,
+    sets_keyboard_modality, tab_direction,
 };
 use crate::interaction::pointer::{
     CancelCause, ClaimKind, ClaimOffer, FollowUp, HoverTracker, PointerEvent, PointerEventKind,
@@ -39,7 +40,7 @@ use crate::interaction::text_edit::{
 use crate::layout;
 use crate::leaf;
 use crate::paint::Point64;
-use crate::runtime::BindSource;
+use crate::runtime::{BindSource, HistoryInput};
 use crate::schema::Leaf;
 use crate::text::input::InputGeometry;
 use crate::text::paragraph::{Paragraph, TextBox};
@@ -298,6 +299,19 @@ impl Cx<'_> {
 
     fn dispatch(&mut self, target: ThingId, event: &Event, payload: &Payload) -> Outcome {
         let outcome = self.program.dispatch(&self.pipeline.geometry(), target, event, payload);
+        self.out.consumed |= outcome.consumed;
+        outcome
+    }
+
+    fn dispatch_keyboard(
+        &mut self,
+        target: ThingId,
+        event: &Event,
+        payload: &Payload,
+        typing: bool,
+    ) -> Outcome {
+        let outcome =
+            self.program.dispatch_keyboard(&self.pipeline.geometry(), target, event, payload, typing);
         self.out.consumed |= outcome.consumed;
         outcome
     }
@@ -648,6 +662,24 @@ impl InputState {
         let activation = matches!(input.kind, PointerPhase::Down | PointerPhase::Up);
         cx.modality(Modality::Pointer);
         cx.begin(TaskKind::Input { activation });
+        match input.kind {
+            PointerPhase::Down
+                if self.pointer.sequence_pointer().is_none() && (hit.is_some() || bar.is_some()) =>
+            {
+                cx.program.history_input(HistoryInput::PointerPress(input.pointer));
+            }
+            PointerPhase::Up
+                if self.pointer.sequence_pointer() == Some(input.pointer)
+                    && self.pointer.sequence_button()
+                        == Some(input.button.unwrap_or(PointerButton::Primary)) =>
+            {
+                cx.program.history_input(HistoryInput::PointerEnd(input.pointer));
+            }
+            PointerPhase::Cancel if self.pointer.sequence_pointer() == Some(input.pointer) => {
+                cx.program.history_input(HistoryInput::PointerEnd(input.pointer));
+            }
+            _ => {}
+        }
         self.focus.modality_changed(false);
         let primary_down = input.kind == PointerPhase::Down
             && input.button.unwrap_or(PointerButton::Primary) == PointerButton::Primary;
@@ -1171,7 +1203,7 @@ impl InputState {
         }) else {
             return;
         };
-        self.apply(cx, input, outcome);
+        self.apply(cx, input, outcome, false);
     }
 
     /// The text drag-selection moved: the selection extends to the text
@@ -1189,7 +1221,7 @@ impl InputState {
         if let Some(outcome) =
             self.with_layout(cx, input, |model, layout, t| model.pointer_drag(point, t, &UNICODE, layout))
         {
-            self.apply(cx, input, outcome);
+            self.apply(cx, input, outcome, false);
         }
     }
 
@@ -1316,11 +1348,46 @@ impl InputState {
         cx.begin(TaskKind::Input { activation });
         self.keys.set_modifiers(input.modifiers);
         let focused = self.focused(cx);
+        let text_input = focused.is_some_and(|f| self.is_text_input(cx, f));
+        let typing = self.editing_thing(cx).is_some();
+        let move_target = focused.filter(|&f| {
+            !text_input
+                && press
+                && matches!(input.key.as_str(), "ArrowLeft" | "ArrowRight" | "ArrowUp" | "ArrowDown")
+                && self.editable(cx, f)
+                && axis(&cx.leaf(f, leaf!("manipulation.movable.axis"))).is_some()
+        });
+        let moving_key = self.moving.as_ref().filter(|m| m.key.as_deref() == Some(&input.key));
+        if let Some(moving) = moving_key {
+            cx.program.history_input(HistoryInput::MoveKey {
+                thing: moving.thing,
+                key: Rc::from(input.key.as_str()),
+                repeat: input.repeat,
+                release: !press,
+            });
+        } else if let Some(thing) = move_target {
+            cx.program.history_input(HistoryInput::MoveKey {
+                thing,
+                key: Rc::from(input.key.as_str()),
+                repeat: input.repeat,
+                release: false,
+            });
+        } else if let Some(thing) = focused
+            && typing
+            && press
+            && (matches!(input.key.as_str(), "Backspace" | "Delete" | "Enter")
+                || input.text.as_ref().is_some_and(|t| !t.is_empty()))
+        {
+            cx.program.history_input(HistoryInput::Typing { thing });
+        } else {
+            cx.program.history_input(HistoryInput::Keyboard);
+        }
         // Escape during a claimed gesture ends the gesture and reaches no
         // key (06 §5.6 item 7).
         let mut steps = Vec::new();
         let keyboard_move = self.moving.as_ref().is_some_and(|m| m.key.is_some());
         if press && input.key == "Escape" && (self.pointer.escape(&mut steps) || keyboard_move) {
+            cx.program.history_input(HistoryInput::PointerCancelAll);
             self.keys.key_down(input, None);
             self.run_steps(cx, &mut steps, false);
             if keyboard_move {
@@ -1357,7 +1424,7 @@ impl InputState {
             .field("text", input.text.as_deref().map_or(Value::None, text))
             .field("modifiers", modifiers_value(input.modifiers, cx.os()))
             .field("repeat", Value::Boolean(input.repeat));
-        let outcome = cx.dispatch(target, &event, &payload);
+        let outcome = cx.dispatch_keyboard(target, &event, &payload, typing);
         if !press && self.moving.as_ref().is_some_and(|m| m.key.as_deref() == Some(&input.key)) {
             self.end_move(cx, false);
             cx.out.consumed = true;
@@ -1383,7 +1450,7 @@ impl InputState {
     }
 
     /// The built-in key chain (06 §6.6) steps of the first engine: 1 text
-    /// editing, 4 Tab, 5 movable, 8 activation, 10 clipboard chords,
+    /// editing, 2 history, 4 Tab, 5 movable, 8 activation, 10 clipboard chords,
     /// 12 scroll keys.
     fn key_chain(&mut self, cx: &mut Cx<'_>, input: &KeyInput, focused: Option<ThingId>, root: ThingId) {
         // 1. Text editing in the focused input, Enter's commit included. A
@@ -1394,10 +1461,20 @@ impl InputState {
                 self.with_layout(cx, thing, |model, layout, t| model.key(input, t, &UNICODE, layout))
         {
             let consumed = outcome.consumed;
-            self.apply(cx, thing, outcome);
+            let typing_edit = matches!(input.key.as_str(), "Backspace" | "Delete" | "Enter")
+                || input.text.as_ref().is_some_and(|t| !t.is_empty());
+            self.apply(cx, thing, outcome, typing_edit);
             if consumed {
                 return;
             }
+        }
+        // 2. A text input consumes its own undo first; otherwise the nearest
+        // ancestor with an actual history step receives the command (B1).
+        if let Some(command) = history_command(input, cx.os())
+            && cx.program.history_key(&cx.pipeline.geometry(), focused.unwrap_or(root), command)
+        {
+            cx.out.consumed = true;
+            return;
         }
         // 4. Tab and shift+Tab (06 §7.9).
         if let Some(direction) = tab_direction(input, cx.os()) {
@@ -1535,7 +1612,7 @@ impl InputState {
         if outcome.selection_changed {
             self.reveal_caret(cx, target);
         }
-        self.apply(cx, target, outcome);
+        self.apply(cx, target, outcome, false);
     }
 
     /// A clipboard command from the platform's Edit menu or the text's edit
@@ -1566,7 +1643,7 @@ impl InputState {
             if outcome.selection_changed {
                 self.reveal_caret(cx, thing);
             }
-            self.apply(cx, thing, outcome);
+            self.apply(cx, thing, outcome, false);
         }
         self.end_task(cx);
     }
@@ -1590,7 +1667,7 @@ impl InputState {
             let outcome =
                 self.with_layout(cx, thing, |model, layout, t| model.text_event(event, t, &UNICODE, layout));
             if let Some(outcome) = outcome {
-                self.apply(cx, thing, outcome);
+                self.apply(cx, thing, outcome, true);
             }
             if let Some((phase, ended)) = phase {
                 let shown = match (&ended, event) {
@@ -1794,7 +1871,7 @@ impl InputState {
         let model = self.texts.get_mut(&input)?;
         let mut outcome = model.focus_lost(cx.t, &UNICODE);
         let commit = outcome.commit.take();
-        self.apply(cx, input, outcome);
+        self.apply(cx, input, outcome, false);
         commit
     }
 
@@ -1834,6 +1911,7 @@ impl InputState {
             self.reveal = next;
         }
         if old != next {
+            cx.program.history_input(HistoryInput::Boundary);
             if let Some(old) = old
                 && let Some(commit) = self.leave_session(cx, old)
                 && self.committed != Some(old)
@@ -1867,7 +1945,7 @@ impl InputState {
         if !by_pointer {
             self.reveal_caret(cx, input);
         }
-        self.apply(cx, input, outcome);
+        self.apply(cx, input, outcome, false);
     }
 
     /// `focused`, `focus-within`, `focus-visible` and `content.text.editing`.
@@ -1955,11 +2033,17 @@ impl InputState {
 
     /// Applies an edit's outcome: the value and selection writes (bind
     /// leaves, I3), the readouts, a commit and a clipboard write.
-    fn apply(&mut self, cx: &mut Cx<'_>, input: ThingId, outcome: EditOutcome) {
+    fn apply(&mut self, cx: &mut Cx<'_>, input: ThingId, outcome: EditOutcome, typing: bool) {
         if outcome.consumed || outcome.value_changed || outcome.selection_changed {
             cx.out.consumed |= outcome.consumed;
         }
         let Some(model) = self.texts.get(&input) else { return };
+        if outcome.selection_changed && !outcome.value_changed {
+            cx.program.history_input(HistoryInput::Boundary);
+        }
+        if outcome.value_changed && typing {
+            cx.program.history_input(HistoryInput::Typing { thing: input });
+        }
         if outcome.value_changed {
             let value = text(model.value());
             cx.bind(input, leaf!("input.value"), value);
@@ -1990,6 +2074,7 @@ impl InputState {
             && cx.pipeline.entry_of(focused).is_none()
         {
             // An unmounted input dispatches nothing (I4).
+            cx.program.history_input(HistoryInput::Boundary);
             self.focus.forget(focused);
         }
         let focused = self.focused(cx).filter(|&f| self.is_text_input(cx, f));
@@ -2010,7 +2095,7 @@ impl InputState {
         if outcome.selection_changed {
             self.reveal_caret(cx, thing);
         }
-        self.apply(cx, thing, outcome);
+        self.apply(cx, thing, outcome, false);
         if let Some(commit) = commit {
             // The session stopped editing in this task: its commit runs
             // before the task ends (06 §9.3 items 3 and 5).
@@ -2038,7 +2123,7 @@ impl InputState {
             if model.value() != &*value {
                 let mut outcome = model.set_value_external(&value, false, cx.t, &UNICODE);
                 outcome.value_changed = false;
-                self.apply(cx, thing, outcome);
+                self.apply(cx, thing, outcome, false);
             }
         }
     }
@@ -2084,6 +2169,7 @@ impl InputState {
         }
         cx.begin(TaskKind::Layout);
         if capture_lost {
+            cx.program.history_input(HistoryInput::PointerCancelAll);
             let mut steps = Vec::new();
             self.pointer.cancel(CancelCause::CaptureLost, &cx.tree(), &mut steps);
             self.run_steps(cx, &mut steps, false);
@@ -2106,6 +2192,7 @@ impl InputState {
             self.run_steps(cx, &mut steps, false);
         }
         if let Some(lost) = lost {
+            cx.program.history_input(HistoryInput::Boundary);
             // 06 §7.5 item 3: the nearest focusable ancestor, or nothing. A
             // mounted input that stopped editing takes its composition into
             // the value, writes it and commits (I4, 06 §9.3 item 7); the
@@ -2143,6 +2230,7 @@ impl InputState {
     /// sequences end and Space activation disarms. Focus stays.
     pub fn window_blur(&mut self, cx: &mut Cx<'_>) {
         cx.begin(TaskKind::FollowUp { activation: false });
+        cx.program.history_input(HistoryInput::PointerCancelAll);
         let mut steps = Vec::new();
         {
             let tree = cx.tree();
@@ -2561,7 +2649,7 @@ fn config_of(cx: &mut Cx<'_>, thing: ThingId) -> Option<InputConfig> {
         secure: rows.secure,
         case: rows.case,
         max_length: rows.max_length,
-        own_undo: true,
+        own_undo: !cx.program.history_bound(&cx.pipeline.geometry(), thing, leaf!("input.value")),
         rtl: cx.pipeline.entry_of(thing).is_some_and(|e| e.direction == layout::Direction::Rtl),
         os: cx.env.os,
     })

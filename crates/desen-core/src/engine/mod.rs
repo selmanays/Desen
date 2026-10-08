@@ -46,7 +46,7 @@ use self::draw::{Editing, device_size};
 use self::hit::hit_test;
 use self::input::{Cx, InputState, TaskOut};
 use self::load::{LoadError, LoadedDocument, load_document};
-use self::pipeline::{PhaseReport, Pipeline, View};
+use self::pipeline::{LayoutTask, PhaseReport, Pipeline, View};
 use self::program::{Inert, Program};
 use self::scene::{Geometry, Scene, SceneThing, ThingId};
 use self::semantics::Semantics;
@@ -351,8 +351,9 @@ impl Engine {
         if let Some(thing) = self.input.manipulating_thing() {
             self.pipeline.suppress_anchoring(thing);
         }
-        // The scene changes only in tasks: a frame without one has no
-        // layout work unless layout left some for it.
+        // A completion handler's new mounts receive their first completion
+        // in another frame, after their own geometry has settled.
+        self.dirty |= self.program.layout_completion_pending();
         let report = if self.dirty || self.pipeline.needs_layout() {
             self.layout_phase(&view, editing.as_ref(), t, out)
         } else {
@@ -363,8 +364,9 @@ impl Engine {
                 "R7205",
                 "Layout input was still changing after 3 layout passes; the rest waits for the next frame.",
             ));
-            out.schedule.vsync = true;
         }
+        out.schedule.vsync |= self.pipeline.needs_layout();
+        out.schedule.vsync |= self.program.layout_completion_pending();
         self.input.forget_unmounted(&self.pipeline);
         let animating = scrollbars_due(&self.pipeline, t, &mut out.schedule);
         let caret_due = self.input.caret_due(t, blink);
@@ -435,20 +437,36 @@ impl Engine {
     ) -> PhaseReport {
         let mut task = TaskOut::default();
         let report = {
-            let mut layout_task = |program: &mut (dyn Program + 'static), pipeline: &Pipeline| {
-                let geometry = pipeline.geometry();
-                program.begin_task(&geometry, program::TaskKind::Layout, t);
-                for (thing, leaf, value) in pipeline.sync_writes() {
-                    program.write_bind(&geometry, *thing, *leaf, value.clone());
-                }
-                let effects = program.end_task(&geometry);
-                task.requests.extend(
-                    effects.storage.into_iter().map(|(key, value)| Request::StorageWrite { key, value }),
-                );
-                task.diagnostics.extend(program.take_diagnostics());
-            };
-            self.pipeline.layout_phase(&mut *self.program, view, editing, &mut layout_task)
+            let mut layout_task =
+                |program: &mut (dyn Program + 'static), pipeline: &Pipeline, kind: LayoutTask| {
+                    let geometry = pipeline.geometry();
+                    if kind == LayoutTask::Completed {
+                        program.history_layout_complete();
+                    }
+                    program.begin_task(&geometry, program::TaskKind::Layout, t);
+                    match kind {
+                        LayoutTask::Feedback => {
+                            program.history_sync(true);
+                            for (thing, leaf, value) in pipeline.sync_writes() {
+                                program.write_bind(&geometry, *thing, *leaf, value.clone());
+                            }
+                            program.history_sync(false);
+                        }
+                        LayoutTask::Completed => program.layout_completed(&geometry),
+                    }
+                    let effects = program.end_task(&geometry);
+                    task.requests.extend(
+                        effects.storage.into_iter().map(|(key, value)| Request::StorageWrite { key, value }),
+                    );
+                    task.diagnostics.extend(program.take_diagnostics());
+                };
+            self.pipeline.layout_phase_with_completion(&mut *self.program, view, editing, &mut layout_task)
         };
+        // A completion handler can mount a new history owner. Its initial
+        // geometry belongs to the baseline once the remaining passes settle.
+        if !self.pipeline.needs_layout() {
+            self.program.history_layout_complete();
+        }
         // The runtime mounts nothing deeper than THING_DEPTH; the pipeline
         // leaves out what another scene lists deeper (07 §8.7).
         for thing in self.pipeline.take_refused() {

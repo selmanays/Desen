@@ -152,10 +152,13 @@ Tip üretimleri [01-syntax](01-syntax.md) §6.11'dedir. Bu bölüm tiplerin anla
 
 **Storable tipler** şunlardır: data tipleri, `image`, `vector`, `font`, `expr`, `desen::Flex`, ve bunlardan kurulmuş list'ler, map'ler, record'lar ve union'lar.
 
+**History snapshot tipleri** storable tipler, `file` ve bunlardan kurulmuş list, map, record, optional ve union'lardır; adlandırılmış tipler tanımlarına göre değerlendirilir. History bellekte aynı değişmez dosya referansını tutar; persistence kodlaması gerektirmez. `thing`, `source`, `handle`, `stream` ve `action` bu kapsama girmez.
+
 | Yer | İzin verilen tipler | Aksi |
 |---|---|---|
 | contract tipleri, `data` sonuçları, `action` parametreleri ve sonuçları | data tipleri ve `file`. Bir `action` sonucu ayrıca `stream<T>` ya da `none` olabilir. Contract union kuralı ve `file`'ın yeri [04-state-data-contract](04-state-data-contract.md)'tedir. | D4004 |
-| `state.persistence` ve `state.history` hedefleri | storable tipler | D2410 |
+| `state.persistence` hedefleri | storable tipler | D2410 |
+| `state.history` hedefleri | history snapshot tipleri | D2410 |
 | `state.local` | her tip; ama içinde hiçbir yerde `source<…>` ya da optional olmayan `thing` bulunamaz | D2410 |
 | `structure.parameters` | her tip; `bind` kuralları [03-things](03-things.md) §4.3 | D2410 |
 | `state.derived`, `let`, lambda parametreleri | her tip | |
@@ -214,7 +217,7 @@ Alanların durum tablosu, gated argument'lar ve optimistic yazımlar [04-state-d
 
 ### 3.6 `file`, `thing`, `expr`, `any`, `action`
 
-1. **`file`.** Salt okunur dört alanı vardır: `name: text`, `type: text` (MIME type; bilinmiyorsa `""`), `size: number` (byte), `image: image?` (dosya PNG ya da JPEG ise çözülmüş image, değilse `none`). Bir `file` bir referanstır; iki file sadece aynı dosya olduklarında eşittir. Storable değildir. Contract'taki yeri [04-state-data-contract](04-state-data-contract.md)'tedir.
+1. **`file`.** Salt okunur dört alanı vardır: `name: text`, `type: text` (MIME type; bilinmiyorsa `""`), `size: number` (byte), `image: image?` (dosya PNG ya da JPEG ise çözülmüş image, değilse `none`). Bir `file` bir referanstır; iki file sadece aynı dosya olduklarında eşittir. Storable değildir; bellekteki history snapshot'ı aynı referansı tutabilir (§3.4). Contract'taki yeri [04-state-data-contract](04-state-data-contract.md)'tedir.
 2. **`thing`.** Runtime'daki bir thing'e referanstır. Kimlikle karşılaştırılır. Mount'tan çıkmış thing'lere referanslar §6.10'dadır.
 3. **`expr`.** Değerleri belge op tablosunun node'larıdır ([08-document-editor](08-document-editor.md)): ifade op'ları, action op'ları, declaration op'ları, `repeat`, tip op'ları ve `hole`. Plain değerler kendi tiplerinde durur. Bir `expr` veridir: hiçbir zaman çalışmaz; onu sadece document function'ları yorumlar (§15.9).
 4. **`any`.** §12.

@@ -101,7 +101,10 @@ fn lowers_the_playground() {
     let example =
         HandlerKind::When { test: crate::syntax::parse_expr("$selection.id").unwrap(), changes: true };
     let completion = HandlerKind::When {
-        test: crate::syntax::parse_expr("$completedResize != none and ($document != $completedResize.document or $selection != $completedResize.selection or $page != $completedResize.page)").unwrap(),
+        test: crate::syntax::parse_expr(
+            "$completedResize != none and $document != $completedResize.document",
+        )
+        .unwrap(),
         changes: false,
     };
     let source = HandlerKind::When {
@@ -121,7 +124,9 @@ fn lowers_the_playground() {
             &completion,
             &example,
             &source,
+            &HandlerKind::On { name: Rc::from("delete-selection"), event: Some(EventId(0)) },
             &HandlerKind::Event { path: "lifecycle.mount", filters: Vec::new() },
+            &HandlerKind::Event { path: "lifecycle.layout", filters: Vec::new() },
         ]
     );
 }
@@ -397,7 +402,6 @@ fn functions_keys_and_dependencies_this_build_lacks_stop_the_program() {
                   thing zoned\n    content.text.value: \"{time-parts($t).year} {parse($a, url)}\"\n";
     let s = "pages/s.dsn#s";
     let text = format!("{s}@content.text.value");
-    let history = format!("{s}@state.history");
     let when = format!("{s}@logic.when(lower($a) == \"x\")");
     let zoned = format!("{s}/zoned@content.text.value");
     assert_eq!(
@@ -405,7 +409,6 @@ fn functions_keys_and_dependencies_this_build_lacks_stop_the_program() {
         [
             refusal("package.dsn", None, "", "The manifest item `uses`"),
             refusal("pages/s.dsn", Some((4, 25)), &text, "The function `upper`"),
-            refusal("pages/s.dsn", Some((6, 3)), &history, "The key `state.history`"),
             refusal("pages/s.dsn", Some((7, 3)), &when, "The function `lower`"),
             refusal("pages/s.dsn", Some((11, 27)), &zoned, "`time-parts` in the `local` zone"),
             refusal("pages/s.dsn", Some((11, 49)), &zoned, "`parse` in the `url` format"),

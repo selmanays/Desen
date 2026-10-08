@@ -17,7 +17,8 @@ use desen_frame::{EnvironmentUpdate, Launch, Modality};
 
 use super::scene::{Geometry, Scene, SceneThing, ThingId};
 use crate::diag::Diagnostic;
-use crate::runtime::BindSource;
+use crate::interaction::keys::HistoryCommand;
+use crate::runtime::{BindSource, HistoryInput};
 use crate::schema::Leaf;
 use crate::value::Value;
 
@@ -160,6 +161,45 @@ pub trait Program: Scene {
         event: &Event,
         payload: &Payload,
     ) -> Outcome;
+
+    /// Key and shortcut handlers share one dispatch (06 §6.3 item 5).
+    fn dispatch_keyboard(
+        &mut self,
+        geometry: &Geometry<'_>,
+        target: ThingId,
+        event: &Event,
+        payload: &Payload,
+        _typing: bool,
+    ) -> Outcome {
+        self.dispatch(geometry, target, event, payload)
+    }
+
+    /// The real input boundary used by general state history (04 §4.3).
+    fn history_input(&mut self, _input: HistoryInput<ThingId>) {}
+
+    /// Marks only the layout sync prefix as writes caused by prior input.
+    fn history_sync(&mut self, _active: bool) {}
+
+    /// The initial layout has converged; subsequent writes are authored.
+    fn history_layout_complete(&mut self) {}
+
+    /// Runs `lifecycle.layout` after layout feedback has converged.
+    fn layout_completed(&mut self, _geometry: &Geometry<'_>) {}
+
+    /// A new live mount has not received its first layout completion.
+    fn layout_completion_pending(&self) -> bool {
+        false
+    }
+
+    /// Restores the nearest eligible history stack in the key chain.
+    fn history_key(&mut self, _geometry: &Geometry<'_>, _target: ThingId, _command: HistoryCommand) -> bool {
+        false
+    }
+
+    /// Whether a bind resolves to a local state tracked by history (I7).
+    fn history_bound(&mut self, _geometry: &Geometry<'_>, _thing: ThingId, _leaf: Leaf) -> bool {
+        false
+    }
 
     /// Queues an ontology event a built-in raises at a thing: `input.commit`
     /// (06 §9.3 items 2–3) or a clipboard command (§6.6 step 10). It joins

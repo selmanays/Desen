@@ -40,6 +40,7 @@ pub(crate) fn begin(cx: &mut Cx<'_>, g: &mut G, kind: TaskKind, time: f64) {
         effects: Vec::new(),
         steps: 0,
     });
+    super::history::begin(cx.w, g, kind);
     transaction::open(cx, g);
 }
 
@@ -128,6 +129,7 @@ pub(crate) fn maintenance(cx: &mut Cx<'_>, g: &mut G) {
 pub(crate) fn end(cx: &mut Cx<'_>, g: &mut G) -> TaskResult {
     transaction::close(cx, g);
     settle(cx, g);
+    super::history::end(cx.w, g);
     commit_persistence(cx, g);
     cx.w.renames.clear();
     match cx.w.task.take() {

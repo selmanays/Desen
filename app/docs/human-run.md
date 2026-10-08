@@ -1,8 +1,17 @@
 # Desen App sürüm 1: insan koşusu ve görsel kontrol
 
-Son güncelleme: 2026-10-06
+Son güncelleme: 2026-10-08
 
 Kurucunun Desen App sürüm 1'i elle denemesi için iki liste: kısa koşu ve görsel kontrol ([sürüm 1](version-1.md), Başarı ölçütü).
+
+## Geri alma ve klavye — 8 Ekim 2026
+
+- [ ] App açıldığında henüz düzenleme yapmadan geri al: açılan belge değişmesin. Bir property düzenle, geri ve ileri al: açılıştaki ve düzenlenmiş değerler geri gelsin.
+- [ ] Web ve macOS'ta bir thing ekle, tuvale tıklayarak klavye odağı ver: `mod+z` eklemeyi geri alsın, `mod+shift+z` geri getirsin. Mac'te `mod` Cmd, diğer platformlarda Ctrl'dür.
+- [ ] Seçili thing'i Delete ve Backspace ile ayrı ayrı sil; geri ve ileri al. Toolbar Delete aynı sonucu versin. Seçim yokken belge değişmesin.
+- [ ] Properties input'unda yazarken Delete/Backspace yalnız metni düzenlesin; seçili thing silinmesin. Enter'dan önce input undo'su çalışsın; commit sonrası çalışma alanında undo belge değerini geri alsın.
+- [ ] Thing taşıma, boyutlandırma ve template kökünün sunum konumunu değiştirdikten sonra geri ve ileri al: geometri ve çizim değişiklikleri izlensin. Pan ve zoom geri alma adımı olmasın; normal scroll anchoring kuralı korunur.
+- [ ] Geri aldıktan sonra yeni bir düzenleme yap: eski redo yolu kalmasın. Bu kontrollerde diagnostic çıkmasın.
 
 ## Kontrol gövdesi, metin ve toolbar — 5 Ekim 2026
 
@@ -157,7 +166,7 @@ Sonunda:
 Kısa koşunun yazmadığı satırlar (editor'ün kendi state'ini okurlar; tam kurulumda vardır):
 - `playground/stage/toolbar@canDelete: $picked != none`
 - `playground/stage/toolbar@tool: $tool`
-- `playground/stage/toolbar@events.on.delete: [let $deleted = run-command($document, { op: delete, target: $source }, $source, $open.file), if $deleted.refusal == none then [set $document = $deleted.document, set $page = $deleted.page, set $selection = none]]`
+- `playground/stage/toolbar@events.on.delete: emit delete-selection`
 
 <!-- /short-run -->
 

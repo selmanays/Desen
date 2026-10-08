@@ -28,6 +28,7 @@ pub(crate) fn open(cx: &mut Cx<'_>, g: &mut G) {
         mount_seq: cx.w.mount_seq,
         root: cx.w.root,
         root_slot: cx.w.root_slot,
+        history: cx.w.history.checkpoint(),
         ..Txn::default()
     });
 }
@@ -47,6 +48,7 @@ pub(crate) fn close(cx: &mut Cx<'_>, g: &mut G) {
         live.total = change.total;
         live.written.clear();
         commit(cx, g, txn);
+        super::history::commit(cx.w);
     } else {
         g.rollback_savepoint();
         rollback(cx, g, txn);
@@ -144,6 +146,7 @@ fn rollback(cx: &mut Cx<'_>, g: &mut G, txn: Txn) {
     }
     cx.w.emits.truncate(txn.emits);
     cx.w.renames.truncate(txn.renames);
+    super::history::rollback(cx.w, txn.history);
 }
 
 /// Writes a value the engine stage or the shell reports (a readout, an

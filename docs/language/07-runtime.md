@@ -70,7 +70,7 @@ Core sadece bir `tick` geldiğinde iş yapar. T zamanlı bir tick, sırasıyla �
 
    Asenkron host’ta devam eden tick sırasında gözlenen uygun talebin teslimi [09](09-engine-publish-security.md) §4.8’e göre yapılır.
 
-2. Core bir sonraki vsync'i şu durumlarda ister: çalışan bir motion ya da engine animasyonu var, ya da layout işi bir sonraki frame'e taştı (§7.5).
+2. Core bir sonraki vsync'i şu durumlarda ister: çalışan bir motion ya da engine animasyonu var, layout işi bir sonraki frame'e taştı (§7.5) ya da yeni mount'un ilk `lifecycle.layout` bildirimi bekliyor (§7.1).
 3. Core'un zamanlı görsel değişiklikleri (caret'in yanıp sönmesi, scrollbar'ın solması) birer due time olarak bildirilir; task oluşturmazlar.
 4. Vsync'i olmayan bir host, vsync yerine TEST_FRAME aralığını kullanır (§17).
 5. Uygulama suspend'deyken shell tick göndermeyebilir (§12).
@@ -353,6 +353,10 @@ Bir frame'in layout phase'i en çok LAYOUT_PASSES pass'tir (§17). Her pass sır
 2. **Layout task.** §7.3'teki koşullardan biri tutuyorsa bir layout task'ı çalışır.
 3. **Bitiş.** Kirli layout girdisi yoksa ve bekleyen `focus` ya da `scroll` effect'i yoksa phase biter; aksi halde sıradaki pass çalışır.
 
+Layout işi denetlendiğinde, bütün layout task'ları settle olduktan sonra kirli layout girdisi ve bekleyen effect kalmadığı ilk noktada `lifecycle.layout`, mount'lu ağaca tree pre-order'da bir layout task'ında dispatch edilir. İlk layout'ta da çalışır; geometri aynı kaldığında ya da clamp edildiğinde de tamamlanmayı bildirir. Bu frame'de tekrar dispatch edilmez. Handler'ın başlattığı yeni layout işi aynı LAYOUT_PASSES bütçesinin kalan pass'lerini kullanır; sığmayan iş §7.5'e göre devredilir. Bildirimden önce yakınsamadan bütçe biterse bildirim verilmez. Layout işi olmayan boş tick bildirim vermez. Canvas çizimleri lifecycle çalıştırmaz ([08](08-document-editor.md) §9.1).
+
+Bildirim handler'ının mount ettiği yeni thing'ler kendi ilk tamamlanma bildirimlerini, geometri yerleştikten sonra en erken sonraki frame'de alır. Core bunun için tick ister; dış input gerekmez. İlk layout'un history başlangıcı, o geometri yakınsadığında kapanır; bildirimi beklemek bu başlangıcı açık tutmaz.
+
 ### 7.2 Layout readout'ları
 
 1. Layout readout'ları (`data.schema`'da layout readout'u olarak işaretli olanlar, [schema/00](schema/00-model.md)) son layout pass'inin değerlerini tutar: bounds, extent'ler, clamp edilmiş scroll offset'leri, text metrikleri ve on-screen durumu.
@@ -388,7 +392,11 @@ Sonra her task gibi settle olur (§3.2). Layout task'ı gesture chain değildir.
 
 ### 7.5 Taşma
 
-Son pass'ten sonra kalan kirli layout işi, bekleyen `focus` ve `scroll` effect'leri ve sync farkları bir sonraki frame'in layout phase'ine kalır. Core bir tick ister ve R7205 verir.
+Son pass'ten sonra kalan kirli layout işi, bekleyen `focus` ve `scroll` effect'leri ve sync farkları bir sonraki frame'in layout phase'ine kalır. Core bir tick ister.
+
+Bildirimden önceki feedback LAYOUT_PASSES içinde yakınsamazsa R7205 verilir. `lifecycle.layout` handler'ının başlattığı yeni iş, bu frame'de tam LAYOUT_PASSES denemesi yapamadan bütçe biterse tanı verilmeden devredilir. Tam LAYOUT_PASSES denemesi yapılmışsa R7205 verilir. Devredilen iş sonraki frame'de kendi LAYOUT_PASSES bütçesinde yakınsamazsa R7205 verilir.
+
+Bu ayrımın nedeni, tamamlanma bildiriminden önceki girdilerin zaten yakınsamış olmasıdır. Handler'ın yeni girdileri frame başından beri denenmiş sayılmaz; frame'in toplam pass bütçesi değişmez.
 
 ## 8. Mount ve unmount
 

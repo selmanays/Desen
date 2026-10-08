@@ -327,6 +327,11 @@ impl<I: Copy + PartialEq> PointerMachine<I> {
         self.sequence.as_ref().filter(|s| !s.claim_ended).and_then(|s| s.claim)
     }
 
+    /// The pointer that owns the running sequence.
+    pub fn sequence_pointer(&self) -> Option<u64> {
+        self.sequence.as_ref().map(|s| s.pointer)
+    }
+
     /// The button that started the running sequence.
     pub fn sequence_button(&self) -> Option<PointerButton> {
         self.sequence.as_ref().map(|s| s.button)

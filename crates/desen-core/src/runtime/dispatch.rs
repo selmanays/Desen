@@ -3,13 +3,17 @@
 
 use std::rc::Rc;
 
+use desen_frame::{Direction, KeyInput, KeyPhase, Modifiers, Os};
+
 use super::actions::Run;
 use super::props;
 use super::scope::Cx;
 use super::world::{Budget, Emitted, Flags, G, LayerKind, Mark, Payload, Site, World};
 use crate::compile::{CaptureTarget, EventId, HandlerKind};
 use crate::eval::{EvalError, EvalResult, Locals};
+use crate::interaction::keys::{key_matches, parse_chord, parse_key_name, shortcut_matches};
 use crate::schema;
+use crate::text::segment::EngineUnicode;
 use crate::value::{ThingRef, Value};
 
 /// EMIT_DEPTH (07 §16).
@@ -63,24 +67,117 @@ fn filters_match(key: &[(Rc<str>, Value)], event: &[(Rc<str>, Value)]) -> bool {
     })
 }
 
-fn selects(target: &CaptureTarget, event: &Event) -> bool {
+fn selects(target: &CaptureTarget, event: &Event, keyboard: Option<(&Keyboard, Direction)>) -> bool {
     match (target, event) {
-        (CaptureTarget::Event { path, filters }, Event::Ontology { path: p, filters: f }) => {
-            path == p && filters_match(filters, f)
-        }
+        (CaptureTarget::Event { path, filters }, Event::Ontology { path: p, filters: f }) => keyboard
+            .map_or_else(
+                || path == p && filters_match(filters, f),
+                |(keys, direction)| keys.matches(path, filters, event, direction),
+            ),
         (CaptureTarget::Custom { event: Some(id), .. }, Event::Custom(e)) => id == e,
         _ => false,
     }
 }
 
 /// Whether a handler line runs for an event in the bubble phase.
-fn matches(kind: &HandlerKind, event: &Event) -> bool {
+fn matches(kind: &HandlerKind, event: &Event, keyboard: Option<(&Keyboard, Direction)>) -> bool {
     match (kind, event) {
-        (HandlerKind::Event { path, filters }, Event::Ontology { path: p, filters: f }) => {
-            path == p && filters_match(filters, f)
-        }
+        (HandlerKind::Event { path, filters }, Event::Ontology { path: p, filters: f }) => keyboard
+            .map_or_else(
+                || path == p && filters_match(filters, f),
+                |(keys, direction)| keys.matches(path, filters, event, direction),
+            ),
         (HandlerKind::On { event: Some(id), .. }, Event::Custom(e)) => id == e,
         _ => false,
+    }
+}
+
+/// Key and shortcut selectors share one dispatch and its propagation flags.
+#[derive(Debug, Clone)]
+pub(crate) struct Keyboard {
+    input: KeyInput,
+    os: Os,
+    typing: bool,
+}
+
+impl Keyboard {
+    pub fn new(cx: &mut Cx<'_>, g: &mut G, event: &Event, payload: &Payload, typing: bool) -> Option<Self> {
+        let Event::Ontology { path: "interaction.keyboard.key", filters } = event else { return None };
+        let Value::Record(fields) = &payload.fields else { return None };
+        let Value::Text(key) = fields.get("key")? else { return None };
+        let Value::Text(physical) = fields.get("physical")? else { return None };
+        let Value::Record(modifiers) = fields.get("modifiers")? else { return None };
+        let pressed = filters.iter().find(|(name, _)| &**name == "phase").map(|(_, v)| v);
+        let os = match props::global(cx, g, "responsive.platform.os").ok().as_ref() {
+            Some(Value::Symbol(name)) => match &**name {
+                "macos" => Os::Macos,
+                "windows" => Os::Windows,
+                "linux" => Os::Linux,
+                "ios" => Os::Ios,
+                "android" => Os::Android,
+                _ => Os::Other,
+            },
+            _ => Os::Other,
+        };
+        Some(Self {
+            input: KeyInput {
+                kind: if matches!(pressed, Some(Value::Symbol(name)) if &**name == "release") {
+                    KeyPhase::Up
+                } else {
+                    KeyPhase::Down
+                },
+                key: key.to_string(),
+                physical: physical.to_string(),
+                text: None,
+                repeat: fields.get("repeat") == Some(&Value::Boolean(true)),
+                modifiers: Modifiers {
+                    shift: modifiers.get("shift") == Some(&Value::Boolean(true)),
+                    alt: modifiers.get("alt") == Some(&Value::Boolean(true)),
+                    ctrl: modifiers.get("ctrl") == Some(&Value::Boolean(true)),
+                    cmd: modifiers.get("cmd") == Some(&Value::Boolean(true)),
+                },
+                clipboard: None,
+            },
+            os,
+            typing,
+        })
+    }
+
+    fn matches(&self, path: &str, filters: &[(Rc<str>, Value)], event: &Event, direction: Direction) -> bool {
+        let filter = |name: &str| filters.iter().find(|(n, _)| &**n == name).map(|(_, v)| v);
+        match path {
+            "interaction.keyboard.key" => {
+                let name = match filter("name") {
+                    Some(Value::Text(name)) => match parse_key_name(name, &EngineUnicode, &EngineUnicode) {
+                        Ok(name) => Some(name),
+                        Err(_) => return false,
+                    },
+                    Some(Value::None) | None => None,
+                    _ => return false,
+                };
+                let phase = if matches!(filter("phase"), Some(Value::Symbol(name)) if &**name == "release") {
+                    KeyPhase::Up
+                } else {
+                    KeyPhase::Down
+                };
+                key_matches(name.as_ref(), phase, &self.input, direction)
+            }
+            "interaction.keyboard.shortcut" => {
+                let Some(Value::Text(chord)) = filter("chord") else { return false };
+                parse_chord(chord, &EngineUnicode, &EngineUnicode)
+                    .is_ok_and(|chord| shortcut_matches(&chord, &self.input, self.os, direction, self.typing))
+            }
+            _ => {
+                matches!(event, Event::Ontology { path: p, filters: f } if path == *p && filters_match(filters, f))
+            }
+        }
+    }
+}
+
+fn keyboard_direction(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef) -> Direction {
+    match props::effective(cx, g, thing, crate::leaf!("layout.direction")) {
+        Ok(Value::Symbol(name)) if &*name == "rtl" => Direction::Rtl,
+        _ => Direction::Ltr,
     }
 }
 
@@ -93,6 +190,7 @@ impl Cx<'_> {
             emits: self.w.emits.len(),
             flags: self.w.flags,
             renames: self.w.renames.len(),
+            history: self.w.history.checkpoint(),
         });
     }
 
@@ -113,6 +211,7 @@ impl Cx<'_> {
             // consumed the input (06 §9.5).
             self.w.flags = Flags { acted: self.w.flags.acted, ..mark.flags };
             self.w.renames.truncate(mark.renames);
+            super::history::rollback(self.w, mark.history);
         }
     }
 }
@@ -171,6 +270,14 @@ pub(crate) fn lifecycle(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, path: &'sta
     }
 }
 
+/// Settled layout is delivered once to the mounted tree, then its emits.
+pub(crate) fn layout_completed(cx: &mut Cx<'_>, g: &mut G) {
+    for thing in cx.w.pre_order() {
+        lifecycle(cx, g, thing, "lifecycle.layout");
+    }
+    drain(cx, g);
+}
+
 /// `lifecycle.suspend(phase)` on every mounted thing in tree pre-order
 /// (07 §12 item 2), each thing's listeners after its own keys, then the
 /// emitted events.
@@ -181,7 +288,7 @@ pub(crate) fn suspend(cx: &mut Cx<'_>, g: &mut G, start: bool) {
     };
     let payload = Payload::none();
     for thing in cx.w.pre_order() {
-        for (layer, value) in handlers(cx, thing, &|kind| matches(kind, &event)) {
+        for (layer, value) in handlers(cx, thing, &|kind| matches(kind, &event, None)) {
             if cx.w.is_mounted(thing) {
                 run_value(cx, g, Site::Thing(thing, layer), &value, None);
             }
@@ -218,6 +325,7 @@ pub(crate) struct Route {
     pub path: Option<Vec<ThingRef>>,
     /// The target's keys run even when it is disabled (06 §4.11 item 7).
     pub allow_disabled_target: bool,
+    pub keyboard: Option<Keyboard>,
 }
 
 /// Dispatches an event at `target` (06 §4.4): the capture phase from the
@@ -231,7 +339,7 @@ pub(crate) fn dispatch(
     payload: &Payload,
     route: Route,
 ) -> DispatchOutcome {
-    let Route { depth, path, allow_disabled_target } = route;
+    let Route { depth, path, allow_disabled_target, keyboard } = route;
     let saved_flags = cx.w.flags;
     let saved_depth = cx.w.dispatch_depth;
     cx.w.flags = Flags::default();
@@ -256,8 +364,9 @@ pub(crate) fn dispatch(
             if !active(cx, g, r) {
                 continue;
             }
+            let keys = keyboard.as_ref().map(|k| (k, keyboard_direction(cx, g, r)));
             let values =
-                handlers(cx, r, &|kind| matches!(kind, HandlerKind::Capture(t) if selects(t, event)));
+                handlers(cx, r, &|kind| matches!(kind, HandlerKind::Capture(t) if selects(t, event, keys)));
             for (layer, value) in values {
                 run_value(cx, g, Site::Thing(r, layer), &value, Some(payload));
             }
@@ -271,11 +380,12 @@ pub(crate) fn dispatch(
             if !cx.w.is_mounted(r) || !active(cx, g, r) {
                 continue;
             }
-            let values = handlers(cx, r, &|kind| matches(kind, event));
+            let keys = keyboard.as_ref().map(|k| (k, keyboard_direction(cx, g, r)));
+            let values = handlers(cx, r, &|kind| matches(kind, event, keys));
             for (layer, value) in values {
                 run_value(cx, g, Site::Thing(r, layer), &value, Some(payload));
             }
-            listeners(cx, g, r, event, payload);
+            listeners_keyboard(cx, g, r, event, payload, keyboard.as_ref());
             if cx.w.flags.stop {
                 break;
             }
@@ -293,6 +403,17 @@ pub(crate) fn dispatch(
 /// item 3), so an ancestor in the removed subtree hears the
 /// `lifecycle.destroy` of its descendants.
 fn listeners(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, event: &Event, payload: &Payload) {
+    listeners_keyboard(cx, g, thing, event, payload, None);
+}
+
+fn listeners_keyboard(
+    cx: &mut Cx<'_>,
+    g: &mut G,
+    thing: ThingRef,
+    event: &Event,
+    payload: &Payload,
+    keyboard: Option<&Keyboard>,
+) {
     let program = cx.w.program.clone();
     if !program.listens {
         return;
@@ -300,17 +421,22 @@ fn listeners(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, event: &Event, payload
     let mut found: Vec<(ThingRef, LayerKind, Value)> = Vec::new();
     for listener in cx.w.pre_order() {
         let Some(t) = cx.w.thing(listener).filter(|t| !t.listeners_detached) else { continue };
-        for (layer, def) in [(LayerKind::Template, t.template), (LayerKind::Own, Some(t.def))] {
+        let layers = [(LayerKind::Template, t.template), (LayerKind::Own, Some(t.def))];
+        let mut direction = None;
+        for (layer, def) in layers {
             let Some(d) = def.and_then(|d| program.def(d)) else { continue };
             for line in &d.layer.handlers {
                 let HandlerKind::Listen { thing: name, target } = &line.kind else { continue };
-                if !selects(target, event) {
+                let site = Site::Thing(listener, layer);
+                if super::names::listened(cx.w, site, name) != Some(thing) {
                     continue;
                 }
-                let site = Site::Thing(listener, layer);
-                if super::names::listened(cx.w, site, name) == Some(thing) {
-                    found.push((listener, layer, line.value.clone()));
+                let keys = keyboard
+                    .map(|k| (k, *direction.get_or_insert_with(|| keyboard_direction(cx, g, listener))));
+                if !selects(target, event, keys) {
+                    continue;
                 }
+                found.push((listener, layer, line.value.clone()));
             }
         }
     }
@@ -420,7 +546,7 @@ pub(crate) fn drain_next(cx: &mut Cx<'_>, g: &mut G) -> Option<QueuedEvent> {
             // A built-in's target that unmounted gets nothing (§9.3 item 5).
             (Event::Ontology { .. }, false) => continue,
         };
-        let route = Route { depth, path, allow_disabled_target };
+        let route = Route { depth, path, allow_disabled_target, keyboard: None };
         let outcome = dispatch(cx, g, target, &event, &payload, route);
         if matches!(event, Event::Ontology { .. }) {
             cx.w.builtin_depth = depth;

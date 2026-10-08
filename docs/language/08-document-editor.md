@@ -881,7 +881,7 @@ Her komut parametresinin değeri, engine'in o anki belgeden ve `data.schema`'dan
 2. Bir adım, komutun editor'e yazdırdığı her şeyi içerir: normal form fix-it'leri, bir rename'in yeniden yazdığı referanslar ve rename satırı, iskeletler, `set(structure.instance, T)`'nin argument'ları.
 3. `undo()` son adımı geri alır: belgeyi, seçimi ve açık page'i adımdan önceki hâline getirir. `redo()` geri alınan son adımı yeniden uygular. Yeni bir adım redo'ları siler.
 4. History editing oturumu boyunca bellekte yaşar ve package'a yazılmaz.
-5. Desen App’te undo ve redo yoktur ([sürüm 1](../../app/docs/version-1.md)).
+5. Desen App belgeyi ortak `state.history` ve `undo $document` / `redo $document` action’larıyla geri alır ([sürüm 1](../../app/docs/version-1.md)). Buradaki `run-command` undo/redo komutlarının desteği ayrıdır; App’in mevcut history bloğu belgeyi ve template çizim konumlarını izler, seçimi ve açık page’i izlemez.
 
 ### 8.9 Properties panel
 

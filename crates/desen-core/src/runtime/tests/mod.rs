@@ -2,6 +2,7 @@
 
 mod basics;
 mod canvas;
+mod history;
 mod leaves;
 mod lists;
 mod lookup;

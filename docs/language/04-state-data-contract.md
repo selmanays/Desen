@@ -153,8 +153,8 @@ Blob boşluksuz UTF-8 JSON'dur: `{"desen":1,"v":E(v)}`. E(v) türe göre şöyle
 ### 4.1 Stack
 
 1. Her `state.history` değeri bir undo stack'i ve bir redo stack'i kurar. Değerin listelediği bütün state'ler aynı stack'i paylaşır. Ayrı stack'ler ayrı thing'ler gerektirir.
-2. Entry'ler aynı thing'in `state.local` entry'leridir (D3101). Type'ları storable'dır (D2410, [05](05-expressions-types-functions.md)).
-3. Stack thing mount'lu olduğu sürece yaşar. Unmount'ta kaybolur ve hiçbir zaman saklanmaz.
+2. Entry'ler aynı thing'in `state.local` entry'leridir (D3101). Type'ları history snapshot'ına uygundur: storable type'lar, `file` ve bunlardan oluşan bileşik type'lar (D2410, [05](05-expressions-types-functions.md) §3.4). `file` snapshot'ı aynı salt okunur dosya referansını tutar; byte'ları yeniden üretmez ve kodlamaz. Bu referanslar yalnız mount'lu history'nin bellekteki ömrü boyunca tutulur.
+3. Stack thing mount'lu olduğu sürece yaşar. Unmount'ta kaybolur ve hiçbir zaman saklanmaz. Mount task'ı ve henüz düzenlenmemiş stack'in ilk yerleşimi settle olana kadarki değişiklikler başlangıç değeridir; bu başlangıç undo step'i oluşturmaz ve ilk yerleşim `lifecycle.layout` tesliminden önce tamamlanır.
 4. `undo $x` ve `redo $x` ([06](06-behavior.md)), `$x`'in bildirildiği thing'in `state.history` değerinin stack'inde çalışır. `$x` bir `state.local` entry'si değilse ya da o thing'in history değerinde yoksa D3112'dir.
 
 ### 4.2 Step

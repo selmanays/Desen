@@ -2,6 +2,10 @@
 
 Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğrusunu söyleyen kaynak. En yeni ders en üsttedir.
 
+## 2026-10-08 — Shell testi çalışan App'i güncellemez
+
+Kısayol turunda native shell testini çalıştırdım ama App'in release dosyasını yeniden derlemedim; kullanıcı macOS'ta eski engine'i denedi. Ayrıca smoke testi Cmd girdisini gerçek key-window yolundan geçirmiyordu. Güncel release derlemesini açıp Cmd+Z, Cmd+Shift+Z, Backspace ve Delete'i etkin pencerede denedim. Test başarısını çalışan ürünün güncelliği veya sınanmayan platform yolu için kanıt sayma.
+
 ## 2026-10-08 — Farklı işlemlerin bütçelerini karıştırma
 
 Deneme raporunda ilk panel için 16 ms, ilk Add için 50 ms hedefi yazıldı; mevcut kapılar bunları tanımlamıyor. Kaydı düzelttim. Seçim ve property kaydının ortanca bütçelerini ilk kurulumun bütçesi veya kurucunun kararı gibi sunma.
@@ -11,6 +15,8 @@ Deneme raporunda ilk panel için 16 ms, ilk Add için 50 ms hedefi yazıldı; me
 Yeni performans testinde readout'u `Leaf::of` ile okumaya çalıştım; bu API readout sınıfını kabul etmez. Alan adını düzeltmek de erişim yolunu düzeltmedi ve gereksiz yeniden derleme doğurdu. Bu hataları regresyon kanıtı saymadım. Test çağrılarını kaynak ve mevcut geçen testlerle doğrula; eski sürüm test düzeneğinden değil, gerçek davranış veya iş miktarı assertion'ından dolayı başarısız olmalı.
 
 Parametre paylaşımı denemesinin ilk fixture'ı da checker kurallarına uymadı; bu başarısızlık kanıt sayılmadı. Pahalı test derlemesinden önce örnek paketi gerçek checker'dan geçir. Deneme anlamlı hız kazancı vermediği için ürün koduna alınmadı.
+
+History dosya testindeki ilk `as file` yazımı da parser hatası verdi; bu koşu eski sürümün davranışına karşı kanıt değildir. Geçerli `match` daraltmasıyla test yenilendi: eski checker `file?` history snapshot'ını D2410 ile reddederken güncel test aynı dosya referansının geri geldiğini doğrular. Eski sürümün hangi assertion ve hata türüyle başarısız olduğunu ham kayıttan kontrol et.
 
 Node tanı izinde Performance API işaretlerinin dışa aktarıldığı varsayımı da tutmadı; bu izi kare gecikmesinin nedeni için kanıt saymadım. Saat eşleşmesini küçük, App içermeyen gerçek bir bellek büyüme iziyle ayrıca doğruladım. Gözlem aracının beklenen çıktısını pahalı senaryodan önce denetle.
 

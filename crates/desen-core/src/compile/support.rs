@@ -8,9 +8,9 @@
 //!
 //! The constructs, from what the runtime and the evaluator carry:
 //! - the actions `focus`, `scroll`, `navigate`, `open`, `close`, `copy`,
-//!   `invoke`, `cancel`, `reload`, `undo`, `redo` and the timers
+//!   `invoke`, `cancel`, `reload` and the timers
 //!   (`runtime::actions` runs the others);
-//! - the keys `data.binding` (data sources) and `state.history` (history);
+//! - the key `data.binding` (data sources);
 //! - the manifest item `uses` (dependencies);
 //! - the calls `eval::unimplemented_call` names.
 //!
@@ -133,7 +133,7 @@ struct Finder<'t> {
 impl Finder<'_> {
     fn property(&mut self, key: &str, member: &Member) {
         match key {
-            "data.binding" | "state.history" => self.found.push((self.key, format!("The key `{key}`"))),
+            "data.binding" => self.found.push((self.key, format!("The key `{key}`"))),
             "structure.example" => {}
             _ => match handler_kind(key) {
                 Some(kind) => {
@@ -214,8 +214,6 @@ impl Finder<'_> {
             | Node::Invoke { .. }
             | Node::Cancel { .. }
             | Node::Reload { .. }
-            | Node::Undo { .. }
-            | Node::Redo { .. }
             | Node::Timer { .. } => Some(format!("The action `{}`", node.op())),
             Node::Call { function, args } => unimplemented_call(function, args),
             _ => None,

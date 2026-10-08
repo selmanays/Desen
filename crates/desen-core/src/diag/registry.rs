@@ -96,7 +96,7 @@ pub(super) static REGISTRY: &[CodeInfo] = &[
     CodeInfo { code: "D2407", severity: Severity::Error, stage: Stage::Check, meaning: "A record literal without a required field." },
     CodeInfo { code: "D2408", severity: Severity::Error, stage: Stage::Check, meaning: "A recursive type cycle that does not pass through `list`, `map` or `?`, or a type alias cycle." },
     CodeInfo { code: "D2409", severity: Severity::Error, stage: Stage::Check, meaning: "A `key` that names a missing, optional or non-scalar field." },
-    CodeInfo { code: "D2410", severity: Severity::Error, stage: Stage::Check, meaning: "A type in a place that does not allow it, including non-storable persisted or history types, forbidden `bind` types and the type `action` anywhere in source." },
+    CodeInfo { code: "D2410", severity: Severity::Error, stage: Stage::Check, meaning: "A type in a place that does not allow it, including non-storable persisted types, unsupported history snapshot types, forbidden `bind` types and the type `action` anywhere in source." },
     CodeInfo { code: "D2411", severity: Severity::Error, stage: Stage::Check, meaning: "A `state.local` entry without a type whose default is not a scalar literal." },
     CodeInfo { code: "D2412", severity: Severity::Error, stage: Stage::Check, meaning: "A PATH or TEXT key in a record-typed literal." },
     CodeInfo { code: "D2501", severity: Severity::Error, stage: Stage::Check, meaning: "An operator or `increment` applied to operand types it does not accept, or an `increment` of a time or duration without `by`." },

@@ -210,6 +210,8 @@ pub struct Layer {
     pub handlers: Vec<HandlerLine>,
     pub params: Vec<ParamDecl>,
     pub locals: Vec<LocalDecl>,
+    /// The local states sharing this layer's history stack (04 §4).
+    pub history: Option<Vec<Rc<str>>>,
     pub derived: Vec<DerivedDecl>,
     /// `data.binding` entries, in entry order.
     pub sources: Vec<SourceDecl>,
@@ -972,14 +974,15 @@ impl Builder {
                 }
                 return;
             }
-            // Data sources run only on the canvas; history is not
-            // implemented by this build. `support` keeps a package that
-            // declares either from running.
+            // Data sources run only on the canvas (`support`).
             "data.binding" => {
                 def.layer.sources = declaration_entries(value).iter().map(source_decl).collect();
                 return;
             }
-            "state.history" => return,
+            "state.history" => {
+                def.layer.history = Some(declaration_entries(value).iter().map(|e| e.name.clone()).collect());
+                return;
+            }
             _ => {}
         }
         if let Some(kind) = handler_kind(key) {

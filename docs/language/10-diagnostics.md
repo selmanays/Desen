@@ -375,7 +375,7 @@ Registry'nin "Aşama" sütunu her D kodunu hangi aşamanın verdiğini gösterir
 | D2407 | E | check | A record literal without a required field. |
 | D2408 | E | check | A recursive type cycle that does not pass through `list`, `map` or `?`, or a type alias cycle. |
 | D2409 | E | check | A `key` that names a missing, optional or non-scalar field. |
-| D2410 | E | check | A type in a place that does not allow it, including non-storable persisted or history types, forbidden `bind` types and the type `action` anywhere in source. |
+| D2410 | E | check | A type in a place that does not allow it, including non-storable persisted types, unsupported history snapshot types, forbidden `bind` types and the type `action` anywhere in source. |
 | D2411 | E | check | A `state.local` entry without a type whose default is not a scalar literal. |
 | D2412 | E | check | A PATH or TEXT key in a record-typed literal. |
 | D2501 | E | check | An operator or `increment` applied to operand types it does not accept, or an `increment` of a time or duration without `by`. |

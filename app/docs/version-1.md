@@ -1,6 +1,6 @@
 # Desen App sürüm 1
 
-Son güncelleme: 2026-10-06
+Son güncelleme: 2026-10-08
 
 Desen App sürüm 1, Desen editörünün ilk sürümüdür: bir infinite canvas, bir toolbar, Project, Pages ve Layers panelleri ve bir Properties paneli. Sürüm 2 aynı `app/app.desen/` tasarımını geliştirir; editör adım adım ürünleşir. İlk sürüm mimarinin uçtan uca çalıştığını kanıtlar:
 - thing'lerin sadece property'lerle her şeye dönüşebildiğini,
@@ -9,7 +9,7 @@ Desen App sürüm 1, Desen editörünün ilk sürümüdür: bir infinite canvas,
 
 Önceki ürün adı Playground idi. App’in kaynakları, ürün belgeleri, başlatıcıları ve kabul testleri aynı kökteki `app/` alanındadır; genel dil ve motor `crates/` altında kalır ([kaynak sınırı](../../docs/decisions/app-source-boundary.md)). Paket kimliği `desen/playground` ve `playground` screen adı bu taşıma sırasında değişmez.
 
-Bu aşamada app kendi package'ını açan ve onu düzenleyen bir editördür: açılışta kendi tasarımını gösterir; Pages page ekler ve siler, Add tool'u thing ekler, Delete thing siler, Name satırı yeniden adlandırır, Properties satırları argument'ları ve satırları, key'li olanlar dahil, yazar ve siler. Gösterilen her şey gerçektir: engine onu package'ın kendi dosyalarından çizer; elle yapılmış bir kopya, ekran görüntüsü ya da özel durum yoktur. Project paneli yeni bir proje başlatır. Bunun dışında her değişiklik bir editor komutudur ([language/08](../../docs/language/08-document-editor.md) §8.3) ve dilin `run-command` function'ıyla çalışır. Kaydetme ve publish henüz yoktur: değişiklikler sadece çalışan editörün belleğindedir ve sayfa yenilenince kaybolur. Başka projeleri açmak sonra gelir.
+Bu aşamada app kendi package'ını açan ve onu düzenleyen bir editördür: açılışta kendi tasarımını gösterir; Pages page ekler ve siler, Add tool'u thing ekler, Delete thing siler, Name satırı yeniden adlandırır, Properties satırları argument'ları ve satırları, key'li olanlar dahil, yazar ve siler. Gösterilen her şey gerçektir: engine onu package'ın kendi dosyalarından çizer; elle yapılmış bir kopya, ekran görüntüsü ya da özel durum yoktur. Project paneli yeni bir proje başlatır. Belge düzenleme araçları editor komutlarını ([language/08](../../docs/language/08-document-editor.md) §8.3) dilin `run-command` function'ıyla çalıştırır; geri ve ileri alma state history kullanır. Kaydetme ve publish henüz yoktur: değişiklikler sadece çalışan editörün belleğindedir ve sayfa yenilenince kaybolur. Başka projeleri açmak sonra gelir.
 
 Editörün işlevleri ve tasarımcıya yönelik arayüzü birlikte geliştirilir. Sürüm 1'in aşağıdaki sınırları sonraki aşamalarda genişler.
 
@@ -33,7 +33,7 @@ Editörün işlevleri ve tasarımcıya yönelik arayüzü birlikte geliştirilir
 
 **Genel**
 - Her şey Desen diliyle yazılır. Toolbar, paneller ve input'lar dahil tüm arayüz thing'lerden oluşur.
-- Uygulamanın tanımladığı hiçbir keyboard shortcut yoktur; her işlem pointer ile yapılır. Engine'in evrensel davranışları shortcut sayılmaz: metin seçmek, Tab ile focus değiştirmek, input içinde kopyalamak ve tümünü seçmek, platformun scroll ve zoom gesture'ları ([decisions.md](../../docs/decisions.md) #15).
+- Çalışma alanı focus alır ve `Design workspace` etiketi taşır. `mod+z` geri alır, `mod+shift+z` ileri alır; Delete ve Backspace seçili thing'i siler. Bunlar App'in sıradan handler satırlarıdır. Metin input'u düzenlenirken Delete/Backspace metni düzenler; input'un kendi undo'su ve platformun caret, seçim, clipboard ve Tab davranışları sürer.
 - Boolean ve sabit seçenekler `property-row`'un açılır seçicisinden yazılır. Alanın altındaki ipucu sayı/birim veya renk biçimini gösterir; izin verilen sabit üyeler menüden gelir. Modal, dialog, ayrı pencere ve toggle sonraki aşamalardadır.
 - Tasarımcının Desen dilini görmemesi ilkesi geçerlidir. Desen App’te değerlerin Desen yazımıyla gösterilmesi geçicidir; tasarımcı dostu arayüz sonra gelecek.
 - Backend yoktur, contract boştur.
@@ -51,7 +51,7 @@ Editörün işlevleri ve tasarımcıya yönelik arayüzü birlikte geliştirilir
 - Editor belgeyi, proje açmak ve yeni proje başlatmak dışında ([language/08](../../docs/language/08-document-editor.md) §8.11), sadece komutlarla değiştirir: `run-command(document, command, selection, page)` komutu uygular ve sonraki belgeyi, açık page'i, komutun bıraktığı seçimi ya da reddin nedenini döndürür ([language/05](../../docs/language/05-expressions-types-functions.md) §15.9). Belgeyi elle yazmak yoktur; geçerlilik, yer, canonical sıra ve normal form komutlarındır.
 - Reddedilen bir komut hiçbir şeyi değiştirmez.
 - Her komuttan sonra canvas, Layers ve Properties yeni belgeyi gösterir. Seçili canvas node'u hâlâ düzenlenen thing'den çiziliyorsa seçili kalır; yoksa o thing'in ilk canvas node'u, o da yoksa thing'in kendisi seçilir (§8.2 madde 5).
-- Arayüz genel `run-command` komutlarını kullanır: `add`, `set`, `remove`, `create`, `rename`, `delete`, `place` ve `set-entry`. Undo ve redo yoktur.
+- Arayüz genel `run-command` komutlarını kullanır: `add`, `set`, `remove`, `create`, `rename`, `delete`, `place` ve `set-entry`. Belge ve template sunum konumları genel `state.history` ile geri ve ileri alınır. İlk yükleme oturumun başlangıcıdır; geri alınmaz. Boyutlandırmanın son ölçüsü ve konumu genel `lifecycle.layout` olayında birlikte yazılır ve tek geri alma adımı olur. `run-command`'ın ayrı `undo`/`redo` komutları desteklenmez.
 
 **Project panel (sol üst)**
 - Başlığın yanında **New project** butonu, altında `Package` adlı tek satırlık bir input vardır. Input'un başlangıç değeri `desen/project-1`'dir.
@@ -67,7 +67,7 @@ Editörün işlevleri ve tasarımcıya yönelik arayüzü birlikte geliştirilir
 - Bir satıra tıklamak o page'i açar ve seçimi kaldırır (`open`, §8.3).
 - Page projenin bir birimidir, bir thing değildir: seçilmez ve canvas'ta bir thing olarak görünmez.
 - **+ Page** boş bir page doğurur ve açar (`create`, `kind: page`); seçim kalkar. Page adı ayrı düzenlenir. İçindeki bir thing'in Name satırı page'i yeniden adlandırmaz.
-- Açık page'in satırında bir "×" vardır. Geri alma olmadığı için ilk tıklama onu kırmızı bir "Delete"e çevirir ve bir kez daha sorar; ikinci tıklama page'i siler (`delete`, page'in dosyasıyla). Sonra `run-command`'ın bıraktığı page açılır: açık page silindiği için açılış page'i ([language/08](../../docs/language/08-document-editor.md) §8.2 madde 2). Seçim kalkar. Başka bir page açmak soruyu düşürür. Son page silinemez. Entry screen de silinebilir; o zaman `entry` hiçbir screen'i adlandırmaz, bu bir belge hatasıdır ve açılış page'i ada göre ilk page olur.
+- Açık page'in satırında bir "×" vardır. İlk tıklama onu kırmızı bir "Delete"e çevirir ve bir kez daha sorar; ikinci tıklama page'i siler (`delete`, page'in dosyasıyla). Sonra `run-command`'ın bıraktığı page açılır: açık page silindiği için açılış page'i ([language/08](../../docs/language/08-document-editor.md) §8.2 madde 2). Seçim kalkar. Başka bir page açmak soruyu düşürür. Son page silinemez. Entry screen de silinebilir; o zaman `entry` hiçbir screen'i adlandırmaz, bu bir belge hatasıdır ve açılış page'i ada göre ilk page olur.
 
 **Templates panel**
 - Package'ın `templates` map'i, `templates/<ad>.dsn` dosyaları olarak ayrı listelenir. Bir satır bağımsız template çalışma alanını açar ve seçimi kaldırır.
@@ -147,7 +147,7 @@ App tasarımında kontrolün gövdesi ile metni ayrı Thing’lerdir. Gövde dol
 - Canvas’ın orta altında `toolbar` instance’ı durur. İçindeki Add/Select seçimi template’te kurulur; `$tool` hücresi `bind` ile Screen’e bağlanır. Açılışta Select seçilidir. Delete, host’a silme isteği gönderir; belge komutunu çalışan editör yürütür. Üç düğme de `tool-button` instance’ıdır.
 - Add, tıklanan thing'in içine veya page'in üst düzey listesine satırsız bir thing ekler. Select tıklananı seçer.
 - Delete seçili thing'i siler; üst düzey thing de silinebilir. Son thing'i silmek page'i silmez. Seçim yokken düğme kapalıdır. Page silmek Pages panelinin ayrı eylemidir.
-- Delete butonu Desen App sürüm 1'de kalır; sezgisel arayüz aşamasında silme Delete/Backspace tuşuna taşınır ([founder-questions.md](../../docs/founder-questions.md)).
+- Delete butonu Desen App sürüm 1'de kalır. Çalışma alanındaki Delete/Backspace ile aynı `delete-selection` event'ini gönderir.
 
 ## Başarı ölçütü
 
@@ -172,9 +172,9 @@ Durum:
 ## Bu sürümün dışında
 
 - Başka projeleri açmak; kaydetme.
-- Undo ve redo.
+- `run-command`'ın `undo` ve `redo` komutları; App'in geri alma işlemi genel state history kullanır.
 - Marquee, çoklu seçim.
-- Bileşik ifade kurucu, toggle, görsel renk seçici ve klavye kısayolları. Boolean ve sonlu değer dropdown’ları bu sürümde vardır; renk kodu input’u önizleme gösterir.
+- Bileşik ifade kurucu, toggle, görsel renk seçici ve diğer uygulama kısayolları. Boolean ve sonlu değer dropdown’ları bu sürümde vardır; renk kodu input’u önizleme gösterir.
 - Publish ve backend.
 - Canvas'ta açılışta sığdırma.
 - Canvas'ta editor'ün kullanmadığı görsel satırların çizimi: bu satırlar okunur ama görsel etkisi yoktur ([engine-scope.md](../../docs/engine-scope.md)).

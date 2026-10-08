@@ -133,6 +133,7 @@ pub(crate) struct DeclNodes {
     pub derived: Vec<NodeId>,
     /// `data.binding` sources, on the canvas only.
     pub sources: Vec<NodeId>,
+    pub history: Option<Rc<super::history::Stack>>,
 }
 
 #[derive(Debug, Clone)]
@@ -449,12 +450,13 @@ pub(crate) struct Flags {
 }
 
 /// What a savepoint must undo besides cell writes (07 §4.3).
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub(crate) struct Mark {
     pub effects: usize,
     pub emits: usize,
     pub flags: Flags,
     pub renames: usize,
+    pub history: super::history::Checkpoint,
 }
 
 /// An open transaction (07 §4): what rolling it back as a whole restores
@@ -467,6 +469,7 @@ pub(crate) struct Txn {
     pub mount_seq: u64,
     pub root: Option<ThingRef>,
     pub root_slot: Option<SlotId>,
+    pub history: super::history::Checkpoint,
     /// Values the engine stage and the shell write (readouts, engine-held
     /// bind values, the layout epoch, the environment): they report facts,
     /// so a rollback writes them again.
@@ -659,6 +662,7 @@ pub(crate) struct World {
     /// The open transaction.
     pub txn: Option<Txn>,
     pub live: Tally,
+    pub history: super::history::Histories,
     pub diagnostics: Vec<Diagnostic>,
     pub reported: BTreeSet<(&'static str, Rc<str>)>,
     /// The step budgets of the evaluations in progress, innermost last.

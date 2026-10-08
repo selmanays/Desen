@@ -177,6 +177,17 @@ impl Run<'_> {
                 locals.bind(name.clone(), value);
                 Ok(())
             }
+            Node::Undo { state } | Node::Redo { state } => {
+                let crate::syntax::node::NameOrHole::Name(name) = state else {
+                    return Err(EvalError::new("D6203", "An unfilled hole `?` has no value."));
+                };
+                let cell =
+                    self.scope(cx, g).find_var(name).filter(|cell| cx.w.history.contains(*cell)).ok_or_else(
+                        || EvalError::new("D3112", format!("`${name}` is in no `state.history` value.")),
+                    )?;
+                super::history::undo_cell(cx.w, g, cell, matches!(node, Node::Redo { .. }));
+                Ok(())
+            }
             Node::Set { target, value } => {
                 let target = self.lvalue(cx, g, locals, target)?;
                 let value = self.eval(cx, g, locals, value)?;
@@ -233,7 +244,7 @@ impl Run<'_> {
                 Ok(())
             }
             // `focus`, `scroll`, `navigate`, `open`, `copy`, `invoke`,
-            // `cancel`, `reload`, `undo`, `redo` and the timers.
+            // `cancel`, `reload` and the timers.
             other => Err(not_implemented(other.op())),
         }
     }
@@ -373,6 +384,7 @@ impl Run<'_> {
         // The next commit counts the state cell again by what changed since
         // it was last counted (07 §16): the first write since then keeps the
         // value it replaced.
+        super::history::record(cx.w, g, target.cell, root.clone(), new.clone());
         cx.w.live.written.entry(target.cell).or_insert(root);
         g.write(target.cell, new);
         Ok(())
@@ -419,6 +431,13 @@ pub(crate) fn write_lvalue(
     })?;
     let after = cx.read(g, target.cell)?;
     Ok(before != after)
+}
+
+/// The final state cell behind a two-way lvalue, including bind parameters.
+pub(crate) fn history_target(cx: &mut Cx<'_>, g: &mut G, site: Site, value: &Value) -> Option<NodeId> {
+    let run = Run { site, event: None };
+    let mut locals = Locals::new();
+    run.lvalue(cx, g, &mut locals, value).ok().map(|target| target.cell)
 }
 
 /// Computes the value a write stores from the current value at the target

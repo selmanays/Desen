@@ -1,6 +1,6 @@
 # Engine’in uyguladığı kapsam
 
-Son güncelleme: 2026-10-06
+Son güncelleme: 2026-10-08
 
 İlk engine'in [Desen App](../app/app.desen/)'i çalıştırmak için gerçeklemesi gereken language 1 alt kümesi. Alt küme iki kaynaktan çıkar: package'ın gerçekten kullandıkları ve onların altında engine'in yapması gerekenler. Kurallar spec'tedir; bu doküman sadece hangilerinin ilk engine'e girdiğini söyler ve section'lara bağlanır. Engine 1.0 yine language 1'in tamamını gerçekler; bu alt küme ilk kabul testinin ([sürüm 1](../app/docs/version-1.md)) sınırıdır ve [engineering.md](engineering.md)'deki adımların sırasını izler.
 
@@ -49,12 +49,12 @@ Runtime, layout, text, renderer ve shell ise alt kümedir: app'in kendi `.dsn` d
 **Satırlar.** `thing` satırı ve child'lar, property satırları, sadece instance'larda argument satırları (D3009), yorumlar ve note'lara bağlanmaları ([01](language/01-syntax.md) §3, §6.7). Canonical sıra ve boş satırlar [08](language/08-document-editor.md) §3, §4.1'dedir.
 
 **Key biçimleri** ([01](language/01-syntax.md) §6.12, [06](language/06-behavior.md) §3):
-- Kullanılanlar: plain key (leaf, shorthand'li group, alias, mode group, declaration, `structure.each`); argümansız event key (`interaction.pointer.click`, `input.commit`, `lifecycle.mount`); `events.on.<name>`; `logic.when(e, changes)`.
-- Runtime'a gerekmeyenler: filtreli event key'leri, `events.capture.*`, `events.listen.*`, rising-edge `logic.when(c)`, handle key'leri.
+- Kullanılanlar: plain key (leaf, shorthand'li group, alias, mode group, declaration, `structure.each`); argümansız event key (`interaction.pointer.click`, `input.commit`, `lifecycle.mount`, `lifecycle.layout`); filtreli `interaction.keyboard.shortcut`; `events.on.<name>`; `logic.when(e, changes)`. Runtime filtreli `key` ve `shortcut` satırlarını capture ve listen dahil aynı dispatch'te seçer.
+- Runtime'a gerekmeyenler: rising-edge `logic.when(c)`, handle key'leri.
 
 **Değerler ve ifadeler:**
 - Literal'ler: number (`-16` dahil), px length olarak number, `#RRGGBB` color, text ve interpolation (text, number, path, symbol; [05](language/05-expressions-types-functions.md) §11), boolean, `none`, symbol, path değeri (`structure.each`), list, record, noktalı key'li record (`structure.example`) ([01](language/01-syntax.md) §5).
-- Declaration değerleri: `state.local`, `state.derived`, `state.persistence` (`key "…"`), default'lu `structure.parameters`, payload'lı `events.custom` ([04](language/04-state-data-contract.md) §1.2). `structure.each` repeat'i `as $a, $b` ve `key e` ile ([03](language/03-things.md) §8).
+- Declaration değerleri: `state.local`, `state.derived`, `state.persistence` (`key "…"`), `state.history`, default'lu `structure.parameters`, payload'lı `events.custom` ([04](language/04-state-data-contract.md) §1.2). `structure.each` repeat'i `as $a, $b` ve `key e` ile ([03](language/03-things.md) §8).
 - İfadeler: `$x`, `self`, `event`, `@name`, `@{e}`; member erişimi, capability okuması ve parametreli readout çağrısı ([05](language/05-expressions-types-functions.md) §6); `m[k]`, `xs[i]`, `x[tree f: v]` (§9); bir ve iki parametreli lambda'lar (§14.4); `+ - *`, `== != >`, `in`, `not in`, `and or not`, `??`, `? :` (§7); subject ve guard `match`, pattern olarak symbol, `a | b`, type test (`expr`) ve `_` (§10); narrowing (§8.5); `any` cast'leri (§12).
 - Runtime'a gerekmeyenler: `/`, `< <= >=`, tuple `match`, `var()`, `parent`, `.parent`, `.$x`, copy key'leri, `alias::`, hole, duration, angle, `%` length, `fr`.
 - `file` değerleri ([05](language/05-expressions-types-functions.md) §3.6): `name`, `type` ve `size` okunur. Bu engine image çözmez; PNG ya da JPEG imzalı bir dosyanın `image` alanını okumak runtime'da R7403'tür.
@@ -62,8 +62,8 @@ Runtime, layout, text, renderer ve shell ise alt kümedir: app'in kendi `.dsn` d
 **Type'lar** ([05](language/05-expressions-types-functions.md) §3–§5): `text`, `number`, `boolean`, `length`, `path`, `time`, `any`, `list<T>`, `map<T>`, `T?`, symbol union, inline record type; engine type'ları `desen::Point`, `desen::Rect`, `desen::SchemaEntry`, `desen::SchemaArgument`, `desen::Diagnostic`, `desen::Package`, `desen::Page`, `desen::Thing`, `desen::CanvasNode` (keyed, `key id`), `desen::Scope`, `desen::Example` ve `desen::Command` (§4; [08](language/08-document-editor.md) §1, §8.3, §9.2).
 
 **Action kelimeleri** ([06](language/06-behavior.md) §2):
-- Kullanılanlar: `set` (lvalue adımları `.f`, `[k]`, `[tree f: v]`; olmayan map key'ini yaratır), `let`, `add … to` (list), `remove … from` (map key'i), `emit N` ve `emit N { … }`, `if … then … else …`, action slot'unda guard `match`, action listeleri (boş `[]` kol değeri dahil).
-- Runtime'a gerekmeyenler: `toggle`, `increment`, `show`, `hide`, `focus`, `scroll`, `navigate`, `open`, `copy`, `invoke`, `cancel`, `reload`, `undo`, `redo`, action `each`, `after`, `every`, `debounce`, `throttle`, `prevent`, `stop`, `close`.
+- Kullanılanlar: `set` (lvalue adımları `.f`, `[k]`, `[tree f: v]`; olmayan map key'ini yaratır), `let`, `add … to` (list), `remove … from` (map key'i), `emit N` ve `emit N { … }`, `if … then … else …`, action slot'unda guard `match`, action listeleri (boş `[]` kol değeri dahil), `undo`, `redo` ve `prevent`.
+- Runtime'a gerekmeyenler: `toggle`, `increment`, `show`, `hide`, `focus`, `scroll`, `navigate`, `open`, `copy`, `invoke`, `cancel`, `reload`, action `each`, `after`, `every`, `debounce`, `throttle`, `close`. `stop` genel dispatch'te çalışır.
 
 **Yapı** ([03](language/03-things.md)):
 - Template ve instance: `structure.template`, `structure.parameters`, argument'lar, `structure.example` (§2–§4, §6).
@@ -90,7 +90,7 @@ Desen App'in yazdığı ve okuduğu path'ler, domain'e göre:
 | MANIPULATION | `manipulation.movable.axis`, `.start`, `.move`, `.end`; `manipulation.resizable.axis`, `.lock-aspect-ratio`, `.start`, `.resize`, `.end` | `event.offset(space)`, `manipulation.dragging`, `manipulation.editable` | [schema/03](language/schema/03-interaction-input.md) C7, C8, M1 |
 | SCROLL | `scroll.scrollable`, `scroll.axis`, `scroll.zoom.min`, `.max`, `scroll.pan.bounds`, `scroll.virtualization` | — | S1–S9, S12, S13 |
 | INPUT | `input.value`, `input.type: line`, `input.readonly`, `input.commit` | `event.value` | I1–I7, I9, I10 |
-| STATE | `state.local`, `state.derived` | `$x` | [04](language/04-state-data-contract.md) §1–§2 |
+| STATE | `state.local`, `state.derived`, `state.history` | `$x`, `state.history.can-undo`, `.can-redo` | [04](language/04-state-data-contract.md) §1–§2, §4 |
 | LOGIC | `logic.when(e, changes)` | `event.value`, `event.previous` | [07](language/07-runtime.md) §6 |
 | EVENTS | `events.custom` (payload'lı), `events.on.<name>` | `event.value` | [06](language/06-behavior.md) §4.8 |
 | DATA | — | `data.schema.entries`, `data.package.files` (global) | [schema/04](language/schema/04-state-logic-data.md) DATA |
@@ -152,7 +152,7 @@ Desen App'in yazdığı ve okuduğu path'ler, domain'e göre:
 
 **Pointer** ([06](language/06-behavior.md) §5.1–§5.7): primary press, capture, release, click hedefi ve `count`; SLOP ve MULTI_CLICK ([07](language/07-runtime.md) §17). Genel `manipulation.movable` ve `.resizable` mouse/pen jestlerini üstlenir; böyle bir sürükleme click üretmez. Hareket axis ve bounds ile sınırlanan delta/offset olarak bildirilir; engine konum property'lerini değiştirmez. App'in sıradan canvas Thing'i bu olayları belge komutlarına bağlar. Seçim basışta yapılır ve bırakıldığında kalır. Touch bu engine build'inin dışında kalır.
 
-**Genel taşıma** ([schema/03](language/schema/03-interaction-input.md) M1): `movable.axis`, `.bounds`, `.start`, `.move` ve `.end`; `position(space)`, `delta(space)` ve `offset(space)` payload'ları. Başlangıç kutusu jest boyunca korunur; tasarımın yazdığı yeni konum offset'e geri beslenmez. Odaktaki Thing ok tuşlarıyla, Shift ile 10 px adımla taşınabilir. Escape ve capture iptali `cancelled: true` ile biter; tasarım başlangıç değerlerini geri koyar. `manipulation.editable: false` kendi ve alt Thing'lerin hareketini engeller. Ancestor scroller'larda autoscroll aynı genel jest akışını kullanır. History, touch, rotate, drag-and-drop, reorder ve selection scope jestleri henüz desteklenmez.
+**Genel taşıma** ([schema/03](language/schema/03-interaction-input.md) M1): `movable.axis`, `.bounds`, `.start`, `.move` ve `.end`; `position(space)`, `delta(space)` ve `offset(space)` payload'ları. Başlangıç kutusu jest boyunca korunur; tasarımın yazdığı yeni konum offset'e geri beslenmez. Odaktaki Thing ok tuşlarıyla, Shift ile 10 px adımla taşınabilir. Escape ve capture iptali `cancelled: true` ile biter; tasarım başlangıç değerlerini geri koyar. `manipulation.editable: false` kendi ve alt Thing'lerin hareketini engeller. Ancestor scroller'larda autoscroll aynı genel jest akışını kullanır. History'de jest ve tek ok tuşunun repeat dizisi birleşir. Touch, rotate, drag-and-drop, reorder ve selection scope jestleri henüz desteklenmez.
 
 Taşıma sırasında ilgili scroller'lar ve son hareketi/iptali gösteren layout anchoring düzeltmesini atlar; kamera doğrudan hareketi geri almaz ([schema/03](language/schema/03-interaction-input.md) S13). Olağan içerik değişimlerinde anchoring korunur.
 
@@ -165,11 +165,11 @@ Taşıma sırasında ilgili scroller'lar ve son hareketi/iptali gösteren layout
 
 **Focus ve klavye** ([06](language/06-behavior.md) §6–§7):
 - Focusable olmak, pointer press'in focus'u, focus kaybı (§7.1–§7.5); `focus-visible` (§7.7); odaklananı gösterme (§7.8); Tab sırası (§7.9).
-- Key yönlendirme, key adları, auto-repeat (§6.1–§6.5). Built-in zincirinin kullanılan adımları (§6.6): 1 text düzenleme, 4 Tab, 8 activation, 10 clipboard, 12 scroll tuşları.
+- Key yönlendirme, key adları, auto-repeat ve aynı dispatch'te `key`/`shortcut` eşleşmesi (§6.1–§6.5). Built-in zincirinin kullanılan adımları (§6.6): 1 text düzenleme, 2 history, 4 Tab, 8 activation, 10 clipboard, 12 scroll tuşları. `prevent` built-in zincirini iptal eder; text düzenlenirken komut modifier'ı olmayan düzenleme shortcut'ları eşleşmez.
 - Activation tuşları web kuralıyla: Enter ve Space (§6.7).
 
 **Text input ve IME:**
-- C17, `secure-entry` hariç: yazma, platform ailesine göre caret ve seçim tuşları, pointer ile caret, çift ve üç tık seçimi, metin sürükleyerek seçme, input'un kendi undo'su ve kaydırması, readonly ([schema/03](language/schema/03-interaction-input.md) I1–I7, I9, I10).
+- C17, `secure-entry` hariç: yazma, platform ailesine göre caret ve seçim tuşları, pointer ile caret, çift ve üç tık seçimi, metin sürükleyerek seçme, input'un kendi undo'su ve kaydırması, readonly ([schema/03](language/schema/03-interaction-input.md) I1–I7, I9, I10). `input.value` bir history state'ine bağlanıyorsa bind parameter'ları son hücreye kadar izlenir; input'un ayrı undo'su kapanır (I7).
 - Text-input protokolü: session ve text olayları ([09](language/09-engine-publish-security.md) §6).
 - Clipboard ve tümünü seç: mod+c, mod+x, mod+v ve tarayıcının Edit menüsü ([schema/03](language/schema/03-interaction-input.md) M4, C13; [09](language/09-engine-publish-security.md) §4.4). Yapıştırılan metin mod+v'nin `key` input'unun `clipboard` alanıyla gelir; web shell onu tarayıcının `paste` olayından alır ([09](language/09-engine-publish-security.md) §4.4 madde 6).
 - Unicode 16.0.0 verisiyle NFC, grapheme ve kelime sınırları, sıfır dependency ([07](language/07-runtime.md) §14 madde 9–10).
@@ -203,11 +203,15 @@ Taşıma sırasında ilgili scroller'lar ve son hareketi/iptali gösteren layout
 - PERSISTENCE_QUOTA 1 MB; R7207, R7014, R7009.
 - "Sessizce başarısız olmamalı" ([sürüm 1](../app/docs/version-1.md) Engine önkoşulları): tasarımın okuyabildiği bir kayıt hatası yoktur, tek yol runtime diagnostic kanalıdır ([10](language/10-diagnostics.md) §5.2). Web shell bu yüzden development'ta `diagnostics` çıktısını gösterir.
 
+**History** ([04](language/04-state-data-contract.md) §4):
+- `state.history` her katmanda listelenen local state'ler için bir stack kurar. Mount ve ilk yerleşim başlangıç değerini kurar; undo adımı oluşturmaz. Task ve follow-up transaction yazımları birlikte kaydedilir; gesture, ok repeat'i ve ardışık text-input birleşmeleri genel kuralları izler. Savepoint ve transaction rollback'i history'yi de geri alır; en çok HISTORY_STEPS tutulur.
+- `undo` ve `redo` normal state yazımlarıdır; watcher, persistence ve bind güncellemeleri çalışır. Snapshot'lar değişmez değerleri ve `file` referanslarını bellekte tutar; persistence'ın type kuralları değişmez. App belge ve template sunum konumlarını bu genel history ile geri alır; `run-command`'ın ayrı `undo`/`redo` komutları desteklenmez.
+
 **Launch ve determinizm:**
 - `load`: archive, header, parse, check ve compile ([09](language/09-engine-publish-security.md) §7.1–§7.3); hash ve `bindings` yoktur.
 - Bu engine'in gerçeklemediği bir yapıyı kendi kodunda kullanan package load'da reddedilir: her kullanım konumuyla R7403'tür, `load-result`'ın sebebi `engine`'dir ([09](language/09-engine-publish-security.md) §7.3). `desen check` aynı kullanımları bildirir. Bu yapılar:
-  - `focus`, `scroll`, `navigate`, `open`, `close`, `copy`, `invoke`, `cancel`, `reload`, `undo`, `redo`, `after`, `every`, `debounce` ve `throttle` action'ları;
-  - `data.binding` ve `state.history` key'leri ve manifest'in `uses` item'ı;
+  - `focus`, `scroll`, `navigate`, `open`, `close`, `copy`, `invoke`, `cancel`, `reload`, `after`, `every`, `debounce` ve `throttle` action'ları;
+  - `data.binding` key'i ve manifest'in `uses` item'ı;
   - `lower`, `upper`, `format-number`, `format-time`, `relative-day`, `format-relative` ve `highlight` function'ları; `markdown`, `numeric` ve `url` biçiminde `parse`; zone'u literal `utc` olmayan `time-parts` ve `make-time`.
 
   [samples](samples/)'taki örnekler bu yapıları kullandığı için bu engine'de yüklenmez.
@@ -301,12 +305,12 @@ Kodların anlamı ve seviyesi [10](language/10-diagnostics.md) §6'dadır.
 - Asset'ler ve çözülmeleri ([02](language/02-package.md) §7); image, vector, video, audio, canvas shape'leri, embedded content ([schema/02](language/schema/02-appearance-content.md)).
 - Navigation: route'lar, deep link'ler, birden çok destination, overlay layer'lar ([03](language/03-things.md) §12–§14, [07](language/07-runtime.md) §10).
 - Motion ([schema/05](language/schema/05-motion-responsive-system-structure.md) 18) ve manipulation'ın rotate, drag and drop, reorder, selection scope'ları ([schema/03](language/schema/03-interaction-input.md) 08). `movable` ve `resizable` genel desteği yukarıda tanımlıdır.
-- History, `undo` ve `redo` ([04](language/04-state-data-contract.md) §4); timer'lar, `invoke` ve handle'lar ([06](language/06-behavior.md) §2.6, §2.8, §3.6).
+- Timer'lar, `invoke` ve handle'lar ([06](language/06-behavior.md) §2.6, §2.8, §3.6).
 - System request'leri, izinler, gesture-gated effect'ler ([schema/05](language/schema/05-motion-responsive-system-structure.md) 21, [09](language/09-engine-publish-security.md) §12).
-- Runtime'da: focus scope'ları, typeahead, `events.capture`, `events.listen`, slot'lar, `bind` parameter'ları, `.$x` ve copy key'leri.
+- Runtime'da: focus scope'ları, typeahead, slot'lar, `.$x` ve copy key'leri.
 - Touch, çok temaslı gesture input'u ve assistive action'lar ([06](language/06-behavior.md) §5.8, §8); semantics diff'in platforma bağlanması. Core'un mouse/pen pointer akışı çalışır; shell'lerin kalem donanımıyla canlı entegrasyonu bu aşamada doğrulanmadı.
 - Locale'e bağlı formatlama, markdown ve `highlight` ([05](language/05-expressions-types-functions.md) §14.6, §15.3, §15.6, §16).
-- Editor altyapısı: option set'leri, history, merge ve preview ([08](language/08-document-editor.md) §7–§10). Desen App kendi belgesini `parse-package` ile okur ve `run-command` ile düzenler; option set'lerini henüz kullanmaz ([sürüm 2](../app/docs/version-2.md)). Kaydetme ve publish yoktur.
+- Editor altyapısı: option set'leri, `run-command`'ın `undo`/`redo` komutları, merge ve preview ([08](language/08-document-editor.md) §7–§10). Desen App kendi belgesini `parse-package` ile okur ve `run-command` ile düzenler; belge değişikliklerini genel `state.history` ile geri alır. Option set'lerini henüz kullanmaz ([sürüm 2](../app/docs/version-2.md)). Kaydetme ve publish yoktur.
 - Publish, semver, release, app açılışı ve CLI'ın `check` ve `fmt` dışındaki komutları ([09](language/09-engine-publish-security.md) §7.4, §8–§11).
 - GPU renderer ([decisions.md](decisions.md) #13).
 - Canvas'ta editor'ün kullanmadığı görsel satırların çizimi: gradient, gölge, effect, material, blur, blend, mask, opacity, transform, `wrap` ve `grid` flow'ları, `sticky`, anchor, min ve max, text run'ları ve dekorasyonları, renkli glyph'ler.

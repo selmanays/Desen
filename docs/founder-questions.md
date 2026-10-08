@@ -8,7 +8,17 @@ Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **u
 
 **Soru ve kurucunun yaklaşımı.** Tasarımcı kendi ürününün kısayol kombinasyonlarını belirleyebilmeli. App'in geri al, ileri al ve sil kısayollarını sonsuz tuval Thing'inde tanımlamak, oradaki Thing ekleme davranışının mantıksal devamıdır.
 
-**İnceleme ve öneri.** Mevcut ortak `interaction.keyboard.shortcut` mekanizması kullanılabilir. Kapsam, kuralın yazıldığı Thing ve klavye odağıyla belirlenir; App tuvalinin odağı mevcut focus property'leriyle kurulur. Tuş kombinasyonu ve çağrılacak işlem App tasarımında; eşleştirme, yönlendirme ve genel history/undo yürütmesi engine'de olmalıdır. Mevcut `delete` belge komutu çalışır. `state.history` ve undo/redo dilde tanımlıdır, fakat genel runtime ve belge komutu desteği henüz uygulanmamıştır. Input'un metin undo'su ayrı ve çalışır durumdadır. Bu aşamada öneri sunuldu; kod değişikliği yapılmadı.
+**Uygulama.** Kurucu “tamam hadi yap bunu” diyerek uygulamaya geçilmesini istedi. Kapsam, kuralın yazıldığı Thing ve klavye odağıdır. Tuş kombinasyonları ve çağırdıkları işlemler App tasarımında; eşleştirme, yönlendirme ve genel `state.history` engine'dedir. Input'un kendi metin undo'su korunur. `run-command` undo/redo desteği ayrı ve henüz yoktur.
+
+**Son kontrol.** Tam kapı geçti: 1186 core, 103 App arayüz testi ve üç arayüzden yeniden kurma dahil. Güncel macOS pencere testi geçti. Son release koşusunda ortancalar seçim 12,28 ms, kayıt 29,42 ms, yeniden açma 7,01 ms ile mevcut kapıları geçti; bu bütün karelerin süre garantisi değildir. Güncel web ve macOS release pencerelerinde açılışın geri alınmaması, boyutlandırmanın tek geri ve ileri alınması denendi. İlk panel ve nadir sıçrama aşağıdaki bekleyen konulardır. İnsan kabulü ayrı; birleştirme ve push yapılmadı.
+
+## 2026-10-08 — History başlangıcı ve yeni proje sınırı
+
+**Kurucunun kararı: uygulandı; insan kontrolü açık.** Geri alma, belgenin açılmasıyla başlayan çalışma oturumunda yapılan düzenlemelere aittir; ilk yükleme geri alınmaz. Mount ve ilk yerleşim başlangıcı ortak history'de kurulmuştur.
+
+**Boyutlandırma: uygulandı; insan kontrolü açık.** Kurucunun kabul ettiği genel `lifecycle.layout` olayıyla son aday ölçülür; belge ve sunum konumu birlikte yazılır. Geç bırakma ve aynı frame'de sayfa/seçim değiştirme regresyonları geçer. İlk açılışta `$page` boşken de gerçek açık workspace korunur. Bütün Layout yazmaları aynı history adımına katılmaz.
+
+**Yeni proje: sonraya bırakıldı.** Kurucu mevcut Yeni proje butonunu teyit etti; bu alanın ileride geliştirileceğini, şimdi buraya özel bir davranış gerekmediğini söyledi. Bu tur Yeni proje veya `reset-history` geliştirmesi yapılmaz. Belge açma/değiştirme akışının oturum sınırı ileride genel açma mekanizmasıyla tamamlanır; mevcut §8.11 hedefi kabul edilmiş uygulama gibi sunulmaz.
 
 ## 2026-10-08 — Seçimlerle koşul ve işlem kurma
 

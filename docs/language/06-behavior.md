@@ -241,7 +241,7 @@ Bir `thingref` şunlardan biridir: `@name`, `@name[k…]`, `@{e}`, `self`, `pare
 2. Bir gesture chain dışında commit edilirlerse:
    - `copy` ve `open url` yapılmaz (R7102);
    - request'in handle'ı bir follow-up task'ta `denied` kind'ıyla başarısız olur (R7102).
-3. Gesture-gated bir action, hiçbir zaman gesture chain'de çalışmayan bir değerdeyse D3603'tür (uyarı). Bu değerler şunlardır: `after`, `every` ve `debounce`'un `do` item'ı; `network.stream` ve `network.response` key'lerinin değeri; `lifecycle.suspend`, `lifecycle.update`, `lifecycle.appear` ve `lifecycle.disappear` key'lerinin değeri.
+3. Gesture-gated bir action, hiçbir zaman gesture chain'de çalışmayan bir değerdeyse D3603'tür (uyarı). Bu değerler şunlardır: `after`, `every` ve `debounce`'un `do` item'ı; `network.stream` ve `network.response` key'lerinin değeri; `lifecycle.suspend`, `lifecycle.update`, `lifecycle.layout`, `lifecycle.appear` ve `lifecycle.disappear` key'lerinin değeri.
 
 ### 2.10 Hole'lar ve maliyet
 
@@ -509,6 +509,7 @@ Her ontology event'in bubble edip etmediği, `prevent`'in iptal ettiği built-in
 | `lifecycle.mount` | Mount'ta, bütün subtree yaratıldıktan sonra | child'lar parent'lardan önce |
 | `lifecycle.destroy` | Unmount'ta, timer'lar durduktan, source'lar iptal edildikten ve subscription'lar ayrıldıktan sonra ([07](07-runtime.md)) | child'lar parent'lardan önce |
 | `lifecycle.update` | Layout task'ında, thing'in border-box boyutunu ya da parent'ının space'indeki konumunu değiştiren bir pass'ten sonra. İlk layout'ta çalışmaz; frame başına en çok bir kez. | tree pre-order |
+| `lifecycle.layout` | Layout işi denetlendiğinde bütün pass'ler, sync ve layout feedback yakınsadıktan sonra, layout task'ında. İlk layout dahil; geometri değişmese de çalışır. Frame başına bir kez; taşma yakınsamayı erteler ([07](07-runtime.md) §7.1). | mount'lu ağaçta tree pre-order |
 | `lifecycle.disappear`, `lifecycle.appear` | Layout task'ında, ekranda olma durumunu değiştiren bir pass'ten sonra. Ekranda olmak: mount'lu, etkin olarak görünür, örtülmüş bir destination'da değil ve kırpılmış bounds'u pencereyle pozitif alanda kesişiyor. Ekrandayken unmount olan thing `destroy`'dan hemen önce `disappear` alır. Cull edilen bir virtual item `appear` almaz; göründükten sonra cull edilirse `disappear` alır. | önce bütün `disappear`'lar, sonra bütün `appear`'lar, her biri tree pre-order |
 | `lifecycle.suspend(phase)` | App arka plana geçtiğinde ya da döndüğünde, environment task'ında. Filtre `start \| end`, default `start`. | tree pre-order'da yayın |
 

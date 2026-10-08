@@ -15,8 +15,11 @@ use super::scene::{Geometry, GeometryError, Scene, SceneThing, Space, ThingId};
 use crate::compile::{CompileError, DefId};
 use crate::diag::Diagnostic;
 use crate::eval::{EvalError, EvalResult};
+use crate::interaction::keys::HistoryCommand;
 use crate::layout;
-use crate::runtime::{self, BindSource, Effect, Host, LaunchOptions, Parents, Runtime, TaskResult};
+use crate::runtime::{
+    self, BindSource, Effect, HistoryInput, Host, LaunchOptions, Parents, Runtime, TaskResult,
+};
 use crate::schema::Leaf;
 use crate::syntax::document::Package;
 use crate::value::{ThingRef, Value};
@@ -540,6 +543,70 @@ impl Program for Running {
         let payload = self.payload(payload);
         let mut host = Readouts { geometry, names: &self.names };
         outcome(self.runtime.dispatch(&mut host, r, &Running::event(event), &payload))
+    }
+
+    fn dispatch_keyboard(
+        &mut self,
+        geometry: &Geometry<'_>,
+        target: ThingId,
+        event: &Event,
+        payload: &Payload,
+        typing: bool,
+    ) -> Outcome {
+        let Some(r) = self.ref_of(target) else { return Outcome::default() };
+        let payload = self.payload(payload);
+        let mut host = Readouts { geometry, names: &self.names };
+        outcome(self.runtime.dispatch_keyboard(&mut host, r, &Running::event(event), &payload, typing))
+    }
+
+    fn history_input(&mut self, input: HistoryInput<ThingId>) {
+        let input = match input {
+            HistoryInput::PointerPress(pointer) => HistoryInput::PointerPress(pointer),
+            HistoryInput::PointerEnd(pointer) => HistoryInput::PointerEnd(pointer),
+            HistoryInput::PointerCancelAll => HistoryInput::PointerCancelAll,
+            HistoryInput::Keyboard => HistoryInput::Keyboard,
+            HistoryInput::MoveKey { thing, key, repeat, release } => {
+                let Some(thing) = self.ref_of(thing) else { return };
+                HistoryInput::MoveKey { thing, key, repeat, release }
+            }
+            HistoryInput::Typing { thing } => {
+                let Some(thing) = self.ref_of(thing) else { return };
+                HistoryInput::Typing { thing }
+            }
+            HistoryInput::Boundary => HistoryInput::Boundary,
+        };
+        self.runtime.history_input(input);
+    }
+
+    fn history_sync(&mut self, active: bool) {
+        self.runtime.history_sync(active);
+    }
+
+    fn history_layout_complete(&mut self) {
+        self.runtime.history_layout_complete();
+    }
+
+    fn layout_completed(&mut self, geometry: &Geometry<'_>) {
+        let mut host = Readouts { geometry, names: &self.names };
+        self.runtime.layout_completed(&mut host);
+    }
+
+    fn layout_completion_pending(&self) -> bool {
+        self.runtime.layout_completion_pending()
+    }
+
+    fn history_key(&mut self, geometry: &Geometry<'_>, target: ThingId, command: HistoryCommand) -> bool {
+        let Some(target) = self.ref_of(target) else { return false };
+        let redo = command == HistoryCommand::Redo;
+        let Some(owner) = self.runtime.history_nearest(target, redo) else { return false };
+        let mut host = Readouts { geometry, names: &self.names };
+        self.runtime.history_undo(&mut host, owner, redo)
+    }
+
+    fn history_bound(&mut self, geometry: &Geometry<'_>, thing: ThingId, leaf: Leaf) -> bool {
+        let Some(thing) = self.ref_of(thing) else { return false };
+        let mut host = Readouts { geometry, names: &self.names };
+        self.runtime.history_bound(&mut host, thing, leaf)
     }
 
     fn enqueue(

@@ -5584,3 +5584,220 @@ fn all_parent_layers_can_fold_and_leaf_layers_have_no_toggle() {
     assert!(p.engine.find(&row(&choose)).is_some());
     p.save("app-all-layer-folding");
 }
+
+/// The authored canvas shortcuts and toolbar share one deletion action.
+/// Undo restores the document, and a new edit clears the redo branch.
+#[test]
+fn canvas_shortcuts_share_delete_and_restore_document_edits() {
+    let mut p = Direct::start();
+    p.new_project("desen/shortcuts");
+    let command = Modifiers { ctrl: true, ..Modifiers::default() };
+    let redo = Modifiers { ctrl: true, shift: true, ..Modifiers::default() };
+    p.add_at(600.0, 400.0);
+    assert_eq!(p.engine.focused(), Some(part(&p, "stage/workspace")));
+    assert_eq!(layer_names(&p), ["thing-1"]);
+    p.key_with("Backspace", Modifiers::default());
+    p.tick();
+    assert!(layer_names(&p).is_empty());
+    p.key_with("z", command);
+    p.tick();
+    assert_eq!(layer_names(&p), ["thing-1"]);
+    p.key_with("z", redo);
+    p.tick();
+    assert!(layer_names(&p).is_empty());
+    p.key_with("z", command);
+    p.tick();
+    p.select_root_caption("pages/page-1.dsn#thing-1");
+    p.key_with("Delete", Modifiers::default());
+    p.tick();
+    assert!(layer_names(&p).is_empty());
+    p.key_with("z", command);
+    p.tick();
+    p.select_root_caption("pages/page-1.dsn#thing-1");
+    p.press(part(&p, "stage/toolbar/.delete"));
+    assert!(layer_names(&p).is_empty());
+    // The toolbar's keyboard focus follows the general history key chain.
+    p.key_with("z", command);
+    p.tick();
+    assert_eq!(layer_names(&p), ["thing-1"]);
+    p.add_at(700.0, 450.0);
+    assert_eq!(layer_names(&p), ["thing-1", "thing-2"]);
+    p.key_with("z", redo);
+    p.tick();
+    assert_eq!(layer_names(&p), ["thing-1", "thing-2"]);
+    p.key_with("z", command);
+    p.tick();
+    assert_eq!(layer_names(&p), ["thing-1"]);
+    assert!(
+        p.engine.find(&format!("{ROOT}/properties-panel")).is_none(),
+        "the inspector requires a selected thing still present in the document"
+    );
+    p.key_with("z", redo);
+    p.tick();
+    assert_eq!(layer_names(&p), ["thing-1", "thing-2"]);
+    assert!(p.engine.find(&format!("{ROOT}/properties-panel")).is_some());
+}
+
+/// Native text editing keeps its own undo and Delete. The App's chord
+/// uses the real platform modifier, and only the focused canvas deletes.
+#[test]
+fn canvas_shortcuts_preserve_text_editing_and_platform_modifiers() {
+    for apple in [false, true] {
+        let mut env = environment();
+        env.os = if apple { desen_frame::Os::Macos } else { desen_frame::Os::Linux };
+        let command = if apple {
+            Modifiers { cmd: true, ..Modifiers::default() }
+        } else {
+            Modifiers { ctrl: true, ..Modifiers::default() }
+        };
+        let wrong = if apple {
+            Modifiers { ctrl: true, ..Modifiers::default() }
+        } else {
+            Modifiers { cmd: true, ..Modifiers::default() }
+        };
+        let mut p = Direct::launch_in(archive(), Vec::new(), env);
+        p.press(part(&p, "sidebar/project-panel/header/new"));
+        p.add_at(600.0, 400.0);
+        p.key_with("z", wrong);
+        p.tick();
+        assert_eq!(layer_names(&p), ["thing-1"]);
+        let field = p.row_field("geometry.size.width");
+        p.press(field);
+        assert_eq!(p.engine.focused(), Some(field));
+        p.input(InputKind::Text(TextEvent::Insert { text: "120".into() }));
+        p.tick();
+        p.key_with("Backspace", Modifiers::default());
+        p.tick();
+        assert_eq!(p.field_value("geometry.size.width").as_deref(), Some("12"));
+        p.key_with("z", command);
+        p.tick();
+        assert_eq!(p.field_value("geometry.size.width").as_deref(), Some(""));
+        assert_eq!(layer_names(&p), ["thing-1"], "text undo does not undo the document");
+        p.key_with("a", command);
+        p.key_with("Delete", Modifiers::default());
+        p.tick();
+        assert_eq!(p.field_value("geometry.size.width").as_deref(), Some(""));
+        assert_eq!(layer_names(&p), ["thing-1"], "text Delete does not delete its Thing");
+        p.select_root_caption("pages/page-1.dsn#thing-1");
+        p.key_with("z", command);
+        p.tick();
+        assert!(layer_names(&p).is_empty(), "the same platform chord undoes the canvas edit");
+    }
+}
+
+/// The release and its settled anchor form one document edit, even if the
+/// release includes motion after the latest layout. Scroll anchoring may
+/// change viewport coordinates; authored bounds are measured in world space.
+#[test]
+fn canvas_history_undoes_one_resize_with_its_settled_anchor() {
+    use desen_core::engine::scene::Space;
+    for (late_release, default_page) in [(false, false), (true, false), (true, true)] {
+        let mut p =
+            if default_page { Direct::start() } else { Direct::start_with(archive_with(&[RESIZE_SCENE])) };
+        let canvas_root = if default_page { EMPTY } else { RESIZE_ROOT };
+        if !default_page {
+            p.press(p.page_row("resize-scene"));
+        }
+        p.select_root_caption(canvas_root);
+        if default_page {
+            assert_eq!(p.engine.state(ROOT, "page"), Some(desen_core::value::Value::None));
+        }
+        let root = p.drawn(canvas_root, canvas_root);
+        let before = p.engine.bounds(root).unwrap();
+        let before_world = p.engine.pipeline().geometry().bounds(root, Space::World).unwrap();
+        let before_document = p.engine.state(ROOT, "document").unwrap();
+        if late_release {
+            p.pointer(PointerPhase::Down, before.x as f32, before.y as f32);
+            p.pointer(PointerPhase::Move, before.x as f32 + 15.0, before.y as f32 + 10.0);
+            p.tick();
+            p.pointer(PointerPhase::Up, before.x as f32 + 30.0, before.y as f32 + 20.0);
+            p.tick();
+        } else {
+            resize_corner(&mut p, root, true, true, 30.0, 20.0);
+        }
+        p.tick();
+        let root = p.drawn(canvas_root, canvas_root);
+        let after = p.engine.pipeline().geometry().bounds(root, Space::World).unwrap();
+        assert_eq!((after.x, after.y), (before_world.x + 30.0, before_world.y + 20.0));
+        assert_eq!((after.width, after.height), (before_world.width - 30.0, before_world.height - 20.0));
+        if default_page {
+            assert_eq!(p.engine.state(ROOT, "page"), Some(desen_core::value::Value::None));
+        } else {
+            p.select(&format!("{RESIZE_ROOT}/panel"));
+        }
+        p.select_root_caption(canvas_root);
+        p.key_with("z", Modifiers { ctrl: true, ..Modifiers::default() });
+        p.tick();
+        p.tick();
+        assert!(
+            p.engine.state(ROOT, "document").as_ref() == Some(&before_document),
+            "undo restores the document before the gesture, late release: {late_release}, default page: {default_page}"
+        );
+        let root = p.drawn(canvas_root, canvas_root);
+        assert_eq!(p.engine.pipeline().geometry().bounds(root, Space::World).unwrap(), before_world);
+        p.key_with("z", Modifiers { ctrl: true, shift: true, ..Modifiers::default() });
+        p.tick();
+        p.tick();
+        let root = p.drawn(canvas_root, canvas_root);
+        assert_eq!(p.engine.pipeline().geometry().bounds(root, Space::World).unwrap(), after);
+        assert!(!p.reported.iter().any(|c| c == "R7205"), "{:?}", p.reported);
+    }
+}
+
+/// Opening the App's source establishes the editing session's baseline.
+/// Undo cannot unload it, but subsequent property edits remain undoable.
+#[test]
+fn canvas_history_starts_at_the_opened_document() {
+    let mut p = Direct::start();
+    let opened = p.engine.state(ROOT, "document").unwrap();
+    p.select_root_caption(EMPTY);
+    p.key_with("z", Modifiers { ctrl: true, ..Modifiers::default() });
+    p.tick();
+    assert!(p.engine.state(ROOT, "document").as_ref() == Some(&opened), "opening is the baseline");
+    p.enter("appearance.fill.color", "#123456");
+    let edited = p.engine.state(ROOT, "document").unwrap();
+    assert!(edited != opened, "the property edit changes the document");
+    p.select_root_caption(EMPTY);
+    p.key_with("z", Modifiers { ctrl: true, ..Modifiers::default() });
+    p.tick();
+    assert!(p.engine.state(ROOT, "document").as_ref() == Some(&opened), "undo returns to opening");
+    p.key_with("z", Modifiers { ctrl: true, shift: true, ..Modifiers::default() });
+    p.tick();
+    assert!(p.engine.state(ROOT, "document").as_ref() == Some(&edited), "redo restores the edit");
+}
+
+/// Releasing and navigating can be queued before one frame. A completed
+/// resize must survive either a selection change or a page switch.
+#[test]
+fn canvas_resize_release_survives_navigation_in_the_same_frame() {
+    use desen_core::engine::scene::Space;
+    for change_page in [false, true] {
+        let mut p = Direct::start_with(archive_with(&[RESIZE_SCENE]));
+        p.press(p.page_row("resize-scene"));
+        p.select_root_caption(RESIZE_ROOT);
+        let next =
+            if change_page { p.page_row("playground") } else { p.layer_row(&format!("{RESIZE_ROOT}/panel")) };
+        let destination = p.center(next);
+        let root = p.drawn(RESIZE_ROOT, RESIZE_ROOT);
+        let before = p.engine.bounds(root).unwrap();
+        let before_world = p.engine.pipeline().geometry().bounds(root, Space::World).unwrap();
+        let before_document = p.engine.state(ROOT, "document").unwrap();
+        p.pointer(PointerPhase::Down, before.x as f32, before.y as f32);
+        p.pointer(PointerPhase::Move, before.x as f32 + 15.0, before.y as f32 + 10.0);
+        p.tick();
+        p.pointer(PointerPhase::Up, before.x as f32 + 30.0, before.y as f32 + 20.0);
+        p.pointer(PointerPhase::Down, destination.0, destination.1);
+        p.pointer(PointerPhase::Up, destination.0, destination.1);
+        p.tick();
+        p.press(p.page_row("resize-scene"));
+        p.select_root_caption(RESIZE_ROOT);
+        let root = p.drawn(RESIZE_ROOT, RESIZE_ROOT);
+        let after = p.engine.pipeline().geometry().bounds(root, Space::World).unwrap();
+        assert_eq!((after.x, after.y), (before_world.x + 30.0, before_world.y + 20.0));
+        assert_eq!((after.width, after.height), (before_world.width - 30.0, before_world.height - 20.0));
+        p.key_with("z", Modifiers { ctrl: true, ..Modifiers::default() });
+        p.tick();
+        assert!(p.engine.state(ROOT, "document").as_ref() == Some(&before_document));
+        assert!(!p.reported.iter().any(|c| c == "R7205"), "{:?}", p.reported);
+    }
+}

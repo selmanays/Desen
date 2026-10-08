@@ -347,8 +347,15 @@ pub(super) struct Scrolled {
 pub struct PhaseReport {
     /// Passes that ran layout.
     pub passes: usize,
-    /// Layout input was still dirty after LAYOUT_PASSES (R7205).
+    /// Feedback was still dirty after a full LAYOUT_PASSES attempt (R7205).
     pub overflowed: bool,
+}
+
+/// The layout task's reason: feedback after a pass, or settled geometry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum LayoutTask {
+    Feedback,
+    Completed,
 }
 
 /// The layout and paint state of one engine instance.
@@ -1214,13 +1221,34 @@ impl Pipeline {
         editing: Option<&Editing>,
         layout_task: &mut dyn FnMut(&mut P, &Pipeline),
     ) -> PhaseReport {
+        self.layout_phase_with_completion(scene, view, editing, &mut |scene, pipeline, kind| {
+            if kind == LayoutTask::Feedback {
+                layout_task(scene, pipeline);
+            }
+        })
+    }
+
+    /// Reports settled geometry even when state changed without changing
+    /// layout input. Completion writes share the remaining pass budget.
+    pub(super) fn layout_phase_with_completion<P: Scene + ?Sized>(
+        &mut self,
+        scene: &mut P,
+        view: &View,
+        editing: Option<&Editing>,
+        layout_task: &mut dyn FnMut(&mut P, &Pipeline, LayoutTask),
+    ) -> PhaseReport {
         let mut report = PhaseReport::default();
         let version = scene.as_scene().version();
+        let mut completion_pass = None;
         if version.is_some() && version == self.version && !self.pending {
-            self.anchoring_skips.clear();
-            return report;
+            layout_task(scene, self, LayoutTask::Completed);
+            completion_pass = Some(0);
+            if scene.as_scene().version() == version {
+                self.anchoring_skips.clear();
+                return report;
+            }
         }
-        self.phase_body(scene, view, editing, layout_task, &mut report);
+        self.phase_body(scene, view, editing, layout_task, &mut report, completion_pass);
         if !self.pending {
             self.anchoring_skips.clear();
         }
@@ -1233,23 +1261,28 @@ impl Pipeline {
         scene: &mut P,
         view: &View,
         editing: Option<&Editing>,
-        layout_task: &mut dyn FnMut(&mut P, &Pipeline),
+        layout_task: &mut dyn FnMut(&mut P, &Pipeline, LayoutTask),
         report: &mut PhaseReport,
+        mut completion_pass: Option<usize>,
     ) {
         loop {
             let dirty = self.read(scene.as_scene(), view, editing) || self.pending;
-            if !dirty && report.passes > 0 {
-                break;
+            if !dirty {
+                if completion_pass.is_some() {
+                    break;
+                }
+                layout_task(scene, self, LayoutTask::Completed);
+                completion_pass = Some(report.passes);
+                continue;
             }
             if report.passes == LAYOUT_PASSES {
-                report.overflowed = dirty;
+                // Completion starts new feedback with the remaining passes.
+                // Only a full attempt can report failed convergence.
+                report.overflowed = completion_pass.is_none_or(|at| report.passes - at == LAYOUT_PASSES);
                 self.pending = dirty;
                 break;
             }
-            if !dirty {
-                break;
-            }
-            let (geometry_changed, unsettled, pending) = self.compute(scene.as_scene(), view);
+            let (_, unsettled, pending) = self.compute(scene.as_scene(), view);
             report.passes += 1;
             if unsettled {
                 self.pending = true;
@@ -1258,10 +1291,7 @@ impl Pipeline {
             // writes change is read by the next pass.
             let synced = !self.sync.is_empty();
             if pending || synced {
-                layout_task(scene, self);
-            }
-            if !geometry_changed && !unsettled && !synced {
-                break;
+                layout_task(scene, self, LayoutTask::Feedback);
             }
         }
     }

@@ -589,7 +589,7 @@ Aşağıdaki alanlar tamamen veya bir dalıyla list/record/map, referans ya da b
 
 Bunlar basit değer property’lerinden ayrıdır. Olaylar action veya action listesi, bildirimler ad/type/değer satırları, `structure.each` ise repeat yapısı kurar. Bu turda mevcut girişleri korunur; boolean/enum diye sınıflandırılmaz.
 
-### Olay/handler (59)
+### Olay/handler (60)
 
 - `content.text.link`.
 - `interaction.pointer.click`.
@@ -646,6 +646,7 @@ Bunlar basit değer property’lerinden ayrıdır. Olaylar action veya action li
 - `lifecycle.appear`.
 - `lifecycle.disappear`.
 - `lifecycle.update`.
+- `lifecycle.layout`.
 - `lifecycle.suspend`.
 - `lifecycle.destroy`.
 - `structure.package.invoked`.
@@ -679,4 +680,4 @@ Bu satırlar kaldırılmadı; yukarıdaki değer girişlerine dahil değiller. R
 | `request` | 11 |
 | `value` | 6 |
 
-Kapsam hesabı: **337** değer property’si + **67** davranış/bildirim satırı + **393** diğer satır = **797** ontology satırı.
+Kapsam hesabı: **337** değer property’si + **68** davranış/bildirim satırı + **393** diğer satır = **798** ontology satırı.

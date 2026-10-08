@@ -2,6 +2,7 @@
 //! with diagnostics (05 §3, D24xx), join (05 §5.6) and the structural
 //! queries expressions need.
 
+use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use super::{At, Checker};
@@ -506,20 +507,33 @@ pub(crate) fn is_numeric(ty: &Type) -> bool {
     matches!(ty, Type::Number | Type::Length | Type::Duration | Type::Angle)
 }
 
-/// Whether a type holds no `thing`, `source`, handle, file or `expr`
-/// anywhere (a data type, 05 §3.4), through names.
-pub(crate) fn storable(checker: &Checker<'_>, ty: &Type, depth: u32) -> bool {
-    if depth > 32 {
-        return true;
-    }
-    match ty {
-        Type::Thing | Type::File | Type::Source(_) | Type::Handle(_) | Type::Stream(_) | Type::Action => {
-            false
+/// Whether the type can be encoded for persistence (05 §3.4), through names.
+pub(crate) fn storable(checker: &Checker<'_>, ty: &Type, _depth: u32) -> bool {
+    retained_type(checker, ty, false)
+}
+
+/// History retains immutable file references; it does not serialize them.
+pub(crate) fn history_type(checker: &Checker<'_>, ty: &Type, _depth: u32) -> bool {
+    retained_type(checker, ty, true)
+}
+
+fn retained_type(checker: &Checker<'_>, ty: &Type, files: bool) -> bool {
+    let mut pending = vec![ty];
+    let mut named = BTreeSet::new();
+    while let Some(ty) = pending.pop() {
+        match ty {
+            Type::Thing | Type::Source(_) | Type::Handle(_) | Type::Stream(_) | Type::Action => return false,
+            Type::File if !files => return false,
+            Type::List(inner) | Type::Map(inner) | Type::Optional(inner) => pending.push(inner),
+            Type::Record(fields) => pending.extend(fields.iter().map(|field| &field.ty)),
+            Type::Union(members) => pending.extend(members.iter()),
+            Type::Named(name) if named.insert(name.clone()) => {
+                if let Some(def) = checker.types.named(name) {
+                    pending.push(&def.definition);
+                }
+            }
+            _ => {}
         }
-        Type::List(inner) | Type::Map(inner) | Type::Optional(inner) => storable(checker, inner, depth + 1),
-        Type::Record(fields) => fields.iter().all(|f| storable(checker, &f.ty, depth + 1)),
-        Type::Union(members) => members.iter().all(|m| storable(checker, m, depth + 1)),
-        Type::Named(_) => storable(checker, &checker.expand(ty), depth + 1),
-        _ => true,
     }
+    true
 }

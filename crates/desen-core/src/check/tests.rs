@@ -885,6 +885,59 @@ fn declarations() {
     );
 }
 
+#[test]
+fn history_retains_files_while_persistence_still_requires_storable_types() {
+    for ty in ["file", "list<file>", "map<file>", "{ data: file?, files: list<file> }", "file | text"] {
+        let body = format!("  state.local: {{ $value: {ty}? }}\n  state.history: {{ $value }}\n");
+        clean_home(&body);
+        let persisted =
+            format!("  state.local: {{ $value: {ty}? }}\n  state.persistence: {{ $value key \"value\" }}\n");
+        expect_home("D2410", &persisted);
+    }
+    clean(&[
+        ("types.dsn", "type Saved\n  data: file?\n  children: list<Saved>\n"),
+        (
+            "screens/home.dsn",
+            "thing home\n  state.local: { $saved: Saved?, $document: desen::Package? }\n  state.history: { $saved, $document }\n",
+        ),
+    ]);
+    for ty in ["thing", "handle<number>", "list<thing?>", "map<handle<number>>", "{ data: thing? }"] {
+        expect_home("D2410", &format!("  state.local: {{ $value: {ty}? }}\n  state.history: {{ $value }}\n"));
+    }
+}
+
+#[test]
+fn history_checks_deep_types_and_recursive_definitions() {
+    let prefix: String = (0..40).map(|i| format!("type Chain{i} = list<Chain{}>\n", i + 1)).collect();
+    for leaf in ["thing?", "handle<number>"] {
+        let types = format!("{prefix}type Chain40 = {leaf}\n");
+        expect(
+            "D2410",
+            &[
+                ("types.dsn", &types),
+                (
+                    "screens/home.dsn",
+                    "thing home\n  state.local: { $value: Chain0? }\n  state.history: { $value }\n",
+                ),
+            ],
+        );
+    }
+    let nested = format!("{}thing?{}", "list<".repeat(40), ">".repeat(40));
+    expect_home("D2410", &format!("  state.local: {{ $value: {nested}? }}\n  state.history: {{ $value }}\n"));
+    for leaf in ["number", "file"] {
+        let types = format!("{prefix}type Chain40\n  data: {leaf}?\n  children: list<Chain0>\n");
+        let history = "thing home\n  state.local: { $value: Chain0? }\n  state.history: { $value }\n";
+        clean(&[("types.dsn", &types), ("screens/home.dsn", history)]);
+        let persisted =
+            "thing home\n  state.local: { $value: Chain0? }\n  state.persistence: { $value key \"value\" }\n";
+        if leaf == "file" {
+            expect("D2410", &[("types.dsn", &types), ("screens/home.dsn", persisted)]);
+        } else {
+            clean(&[("types.dsn", &types), ("screens/home.dsn", persisted)]);
+        }
+    }
+}
+
 // ---- Manifest ------------------------------------------------------------------------------
 
 #[test]

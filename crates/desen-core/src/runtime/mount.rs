@@ -548,6 +548,7 @@ pub(crate) fn mount(cx: &mut Cx<'_>, g: &mut G, copy: CopyId) -> Option<ThingRef
             discard(cx, g, r);
             return None;
         }
+        super::history::install(cx.w, g, r, *layer);
     }
     super::props::hold_binds(cx, g, r);
     // The canvas runs no trigger and no lifecycle event (08 §9.1 item 3).
@@ -876,6 +877,13 @@ fn strip_copy(cx: &mut Cx<'_>, g: &mut G, copy: &Copy) {
 /// Frees a taken and stripped thing: its cells (a screen root's own
 /// parameters belong to its copy), its persisted entries and its place.
 pub(crate) fn finish_thing(cx: &mut Cx<'_>, g: &mut G, r: ThingRef, t: ThingRec) {
+    super::history::forget(cx.w, g, super::history::Owner(r, LayerKind::Own), t.own.history.as_ref());
+    super::history::forget(
+        cx.w,
+        g,
+        super::history::Owner(r, LayerKind::Template),
+        t.template_decls.history.as_ref(),
+    );
     let locals = t.own.locals.iter().chain(&t.template_decls.locals);
     let cells = t.readouts.values().chain(t.binds.values()).chain(t.moved.values()).chain(&t.visibility);
     for id in locals.chain(cells) {

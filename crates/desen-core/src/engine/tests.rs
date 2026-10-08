@@ -23,6 +23,8 @@ mod depth;
 mod editing;
 mod fixed_consumer;
 mod geometry;
+mod history;
+mod layout_completion;
 mod listing;
 mod movable;
 mod movable_camera;
