@@ -129,8 +129,11 @@ impl Renderer {
             }
             if let Some(opaque) = &mut targets.frame.opaque {
                 opaque.rect = *rect;
+                opaque.full = false;
             }
-            targets.frame.clear(*rect);
+            if !first_paint_covers(&frame.root, *rect) {
+                targets.frame.clear(*rect);
+            }
             self.paint_tree(&frame.root, *rect, &mut targets, &mut open);
             if targets.frame.opaque.as_ref().is_some_and(|opaque| opaque.full) {
                 self.opaque.push(*rect);
@@ -945,6 +948,53 @@ fn mix_sides(
             if let Some(px) = dst.pixel_mut(x, y) {
                 over(px, color, cov);
             }
+        }
+    }
+}
+
+/// The first paint must overwrite every damaged pixel before reading it.
+/// Only plain layers and exact axis-aligned solid boxes are considered.
+fn first_paint_covers(mut layer: &Layer, damage: PixelRect) -> bool {
+    let mut m = Mat3::IDENTITY;
+    loop {
+        if layer.opacity != 1.0
+            || layer.blend != Blend::Normal
+            || layer.blur != 0.0
+            || !layer.filters.is_empty()
+            || layer.backdrop.is_some()
+            || layer.clip.is_some()
+            || layer.mask.is_some()
+        {
+            return false;
+        }
+        m = m.mul(&Mat3::from_frame(&layer.transform));
+        if !m.is_finite() || !m.is_axis_aligned() {
+            return false;
+        }
+        match layer.parts.first().map(|part| &part.kind) {
+            Some(PartKind::Layer(child)) => layer = child,
+            Some(PartKind::Rect(rect)) => {
+                if !rect.shadows.is_empty()
+                    || rect.radii.iter().any(|p| p.x != 0.0 || p.y != 0.0)
+                    || !matches!(&rect.fill, Some(Paint::Solid(color)) if color.a == 255)
+                {
+                    return false;
+                }
+                let Some([x0, y0, x1, y1]) = finite_rect(&rect.bounds) else {
+                    return false;
+                };
+                if x0 >= x1 || y0 >= y1 {
+                    return false;
+                }
+                let [ax, ay] = m.map(x0, y0);
+                let [bx, by] = m.map(x1, y1);
+                return [ax, ay, bx, by].iter().all(|v| v.is_finite())
+                    && ax.min(bx) <= f64::from(damage.x0)
+                    && ay.min(by) <= f64::from(damage.y0)
+                    && ax.max(bx) >= f64::from(damage.x1)
+                    && ay.max(by) >= f64::from(damage.y1);
+            }
+            _ => return false,
         }
     }
 }

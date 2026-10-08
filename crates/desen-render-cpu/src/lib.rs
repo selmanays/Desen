@@ -13,6 +13,8 @@
 mod blend;
 mod blur;
 mod border;
+#[cfg(test)]
+mod clear_preflight_tests;
 mod composite;
 mod geom;
 mod glyph;

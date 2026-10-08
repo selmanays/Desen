@@ -7,8 +7,14 @@ use desen_frame::Blend;
 
 #[cfg(test)]
 thread_local! {
+    static CLEARED_BYTES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static BLEND_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static COVERAGE_INSPECTIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(crate) fn take_cleared_bytes() -> u64 {
+    CLEARED_BYTES.with(|bytes| bytes.replace(0))
 }
 
 /// Premultiplied RGBA8 pixels covering `rect` in device space, row-major.
@@ -68,9 +74,18 @@ impl Surface<'_> {
             opaque.full = false;
         }
         let rect = rect.intersect(&self.rect);
+        #[cfg(test)]
+        let mut cleared_bytes = 0;
         for y in rect.y0..rect.y1 {
-            self.row_mut(y, rect.x0, rect.x1).fill(0);
+            let row = self.row_mut(y, rect.x0, rect.x1);
+            #[cfg(test)]
+            {
+                cleared_bytes += row.len();
+            }
+            row.fill(0);
         }
+        #[cfg(test)]
+        CLEARED_BYTES.with(|bytes| bytes.set(bytes.get() + cleared_bytes as u64));
     }
 }
 
