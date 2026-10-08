@@ -168,18 +168,15 @@ pub(super) fn check_typed(package: &Package, unparsed: &[String]) -> (Vec<Diagno
     check_prepared(package, unparsed, false).0
 }
 
+type TypedCheck = (Vec<Diagnostic>, Package, Typing);
+type CanonicalCheck = (TypedCheck, Option<(crate::base::sha256::Digest, u64)>);
+
 /// The check and the canonical digest and byte cost from its printed files.
-pub(super) fn check_canonical(
-    package: &Package,
-) -> ((Vec<Diagnostic>, Package, Typing), Option<(crate::base::sha256::Digest, u64)>) {
+pub(super) fn check_canonical(package: &Package) -> CanonicalCheck {
     check_prepared(package, &[], true)
 }
 
-fn check_prepared(
-    package: &Package,
-    unparsed: &[String],
-    canonical: bool,
-) -> ((Vec<Diagnostic>, Package, Typing), Option<(crate::base::sha256::Digest, u64)>) {
+fn check_prepared(package: &Package, unparsed: &[String], canonical: bool) -> CanonicalCheck {
     let printable = canonical && crate::syntax::lines::printable_shape(package);
     let normal = normalize_package(package);
     let marks = normal_form_marks(package, &normal);

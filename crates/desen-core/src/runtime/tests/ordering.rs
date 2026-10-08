@@ -79,9 +79,9 @@ fn watcher_order_scans_once() {
 
     fire(&mut h, "interaction.pointer.press");
     let root = h.rt.root().unwrap();
-    for key in 0..n / 2 {
+    for (key, &previous) in original.iter().enumerate().take(n / 2) {
         let remounted = h.find(&format!("screens/s.dsn#s/row[{key}]"));
-        assert_ne!(remounted, original[key]);
+        assert_ne!(remounted, previous);
         assert_eq!(h.state(remounted, "rank"), Value::Number(-1.0), "fresh changes watcher baseline");
     }
     assert_eq!(h.state(root, "seq"), Value::Number(n as f64));
