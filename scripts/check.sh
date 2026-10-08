@@ -25,6 +25,7 @@ node crates/desen-shell-web/web/tests/wire.test.mjs
 node crates/desen-shell-web/web/tests/keys.test.mjs
 node crates/desen-shell-web/web/tests/cursor.test.mjs
 node crates/desen-shell-web/web/tests/worker.test.mjs
+node crates/desen-shell-web/web/tests/scheduler.test.mjs
 node crates/desen-shell-web/web/tests/fallback.test.mjs
 node crates/desen-shell-web/web/tests/storage.test.mjs
 node crates/desen-shell-web/web/tests/http.test.mjs

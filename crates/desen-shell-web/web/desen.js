@@ -178,6 +178,8 @@ export class WebShell {
     this.lastT = 0;
     this.nextInputId = 1;
     this.dirty = false;
+    this.dirtyRevision = 0;
+    this.tickReady = null;
     this.tickPending = false;
     this.tickInFlight = false;
     this.dueTimer = 0;
@@ -234,11 +236,14 @@ export class WebShell {
 
   deliver(message) {
     if (!this.launched) return;
-    this.call(() => this.engine.send({ ...message, t: this.time() }), (out) => {
-      if (!out) return;
-      this.handleOutput(out);
+    this.call(() => {
+      const out = this.engine.send({ ...message, t: this.time() });
+      if (!this.dirty) this.dirtyRevision++;
       this.dirty = true;
       this.requestTick();
+      return out;
+    }, (out) => {
+      if (out) this.handleOutput(out);
     });
   }
 
@@ -247,6 +252,7 @@ export class WebShell {
     const stopped = (error) => {
       if (!this.launched) return;
       this.launched = false;
+      this.tickReady = null;
       clearTimeout(this.dueTimer);
       this.engine.close?.();
       this.panel.note(`the engine stopped: ${error}`);
@@ -269,7 +275,8 @@ export class WebShell {
   // Ticks (spec 09 §4.8, §5.11).
 
   requestTick() {
-    if (this.tickPending || this.tickInFlight || !this.launched) return;
+    if (this.tickPending || !this.launched) return;
+    if (this.tickReady && (!this.dirty || this.tickReady.revision === this.dirtyRevision)) return;
     this.tickPending = true;
     if (document.visibilityState === 'hidden') {
       setTimeout(() => this.runTick(), 0);
@@ -278,13 +285,22 @@ export class WebShell {
     }
   }
 
-  runTick() {
-    this.tickPending = false;
-    if (!this.launched || this.tickInFlight) return;
+  runTick(observed = true) {
+    if (observed) this.tickPending = false;
+    if (!this.launched) return;
     const t = now();
     const due = this.schedule.due;
     if (!this.dirty && !this.schedule.vsync && !(due !== null && t >= due)) {
       this.planTick();
+      return;
+    }
+    if (this.tickInFlight) {
+      this.tickReady = {
+        revision: this.dirty ? this.dirtyRevision : null,
+        vsync: this.schedule.vsync,
+        due: due !== null && t >= due ? due : null,
+        t,
+      };
       return;
     }
     this.dirty = false;
@@ -293,12 +309,27 @@ export class WebShell {
     this.call(() => this.engine.tick(this.lastT), (out) => {
       this.tickInFlight = false;
       if (out) this.handleOutput(out);
+      else this.planTick();
     });
+    // Observe the next requested boundary while the worker is busy.
+    if (this.tickInFlight) this.planTick();
   }
 
   planTick() {
     clearTimeout(this.dueTimer);
     const hidden = document.visibilityState === 'hidden';
+    if (this.tickReady && !this.tickInFlight) {
+      const ready = this.tickReady;
+      this.tickReady = null;
+      const wanted = this.dirty && ready.revision === this.dirtyRevision
+        || !hidden && ready.vsync && this.schedule.vsync
+        || !hidden && ready.due !== null && this.schedule.due !== null
+          && this.schedule.due <= ready.t;
+      if (wanted) {
+        this.runTick(false);
+        return;
+      }
+    }
     if (this.dirty || (this.schedule.vsync && !hidden)) {
       this.requestTick();
     } else if (this.schedule.due !== null && !hidden) {

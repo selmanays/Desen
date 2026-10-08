@@ -287,6 +287,9 @@ data = { request: u64, part: update { value: any }
    - başka herhangi bir mesajdan sonraki ilk vsync'te;
    - core'un bildirdiği her due time'da ya da ondan sonraki ilk vsync'te (§5.11);
    - core istediği sürece her vsync'te.
+
+   Asenkron host’ta önceki tick bitmeden ikinci tick gönderilmez. Bu sırada gözlenen uygun vsync veya due time için tek bir talep tutulur; önceki çıktı uygulandığında talep hâlâ geçerliyse yeni tick hemen gönderilir. Sonradan gelen bir mesaj tek başına eski gözlemi kendi ilk vsync’i sayamaz; daha eski geçerli talebin başlattığı frame ise kuyruktaki mesajları [07](07-runtime.md) §2.2 sırasıyla içerir. Tick’in `t`’si gönderildiği andaki monoton shell zamanıdır. Ara tick’ler birikmez.
+
 3. App suspended iken shell tick göndermeyebilir. Devam edince ilk tick'te gecikmiş timer'lar [07](07-runtime.md)'deki gibi çalışır.
 
 ## 5. Core → shell çıktıları

@@ -67,6 +67,9 @@ Core sadece bir `tick` geldiğinde iş yapar. T zamanlı bir tick, sırasıyla �
    - başka herhangi bir message'tan sonraki ilk vsync'te;
    - core'un bildirdiği her due time'da ya da ondan sonraki ilk vsync'te;
    - core istediği sürece her vsync'te.
+
+   Asenkron host’ta devam eden tick sırasında gözlenen uygun talebin teslimi [09](09-engine-publish-security.md) §4.8’e göre yapılır.
+
 2. Core bir sonraki vsync'i şu durumlarda ister: çalışan bir motion ya da engine animasyonu var, ya da layout işi bir sonraki frame'e taştı (§7.5).
 3. Core'un zamanlı görsel değişiklikleri (caret'in yanıp sönmesi, scrollbar'ın solması) birer due time olarak bildirilir; task oluşturmazlar.
 4. Vsync'i olmayan bir host, vsync yerine TEST_FRAME aralığını kullanır (§17).

@@ -58,7 +58,8 @@ const tick = (requests = []) => ({
   strictEqual(ticks.length, 1);
   shell.post({ type: 'input', id: 3n, input: { type: 'select-all' } });
   await settle();
-  strictEqual(callbacks.length, 0, 'no queued frames behind an unfinished core frame');
+  strictEqual(callbacks.length, 1, 'one boundary observation while a core frame is unfinished');
+  strictEqual(ticks.length, 1, 'no queued core frames behind an unfinished core frame');
   ticks[0].resolve(tick([{ type: 'cursor', kind: 'pointer', image: null }]));
   await settle();
   strictEqual(canvas.style.cursor, 'pointer', 'asynchronous core requests reach the platform');
@@ -70,7 +71,7 @@ const tick = (requests = []) => ({
   strictEqual(callbacks.length, 1, 'animation schedules its next vsync after the reply');
   callbacks.shift()();
   strictEqual(ticks.length, 3);
-  strictEqual(callbacks.length, 0);
+  strictEqual(callbacks.length, 1, 'one boundary observation while animation runs');
   ticks[2].resolve({ ...tick(), schedule: { due: performance.timeOrigin + performance.now() - 1, vsync: false } });
   await settle();
   strictEqual(timers.size, 1, 'the core due time reaches the page scheduler');

@@ -18,6 +18,8 @@ globalThis.window = globalThis;
 globalThis.innerWidth = 1280;
 globalThis.innerHeight = 800;
 globalThis.devicePixelRatio = 1;
+globalThis.document = { visibilityState: 'visible' };
+globalThis.requestAnimationFrame = () => 0;
 
 const { WebShell } = await import('../desen.js');
 
