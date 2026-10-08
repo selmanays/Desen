@@ -30,6 +30,89 @@ pub(crate) struct CopyId(pub u32);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct WatcherId(pub u32);
 
+#[cfg(test)]
+thread_local! {
+    static ORDER_SCANS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(crate) fn take_order_scans() -> usize {
+    ORDER_SCANS.with(|count| count.replace(0))
+}
+
+fn order_scan() {
+    #[cfg(test)]
+    ORDER_SCANS.with(|count| count.set(count.get() + 1));
+}
+
+fn sibling_position<K: PartialEq>(siblings: &[K], item: &K) -> Option<usize> {
+    siblings.iter().position(|sibling| {
+        order_scan();
+        sibling == item
+    })
+}
+
+/// Positions needed by one round. The tree stays borrowed until its keys
+/// are complete; each sibling prefix is scanned at most once.
+pub(crate) struct OrderKeys<'w> {
+    world: &'w World,
+    slots: BTreeMap<ThingRef, Positions<SlotId>>,
+    copies: BTreeMap<SlotId, Positions<CopyId>>,
+}
+
+struct Positions<K> {
+    scanned: usize,
+    seen: BTreeMap<K, u32>,
+}
+
+impl<K: std::marker::Copy + Ord> Positions<K> {
+    fn new() -> Self {
+        Positions { scanned: 0, seen: BTreeMap::new() }
+    }
+
+    fn position(&mut self, siblings: &[K], item: K) -> Option<u32> {
+        if let Some(&position) = self.seen.get(&item) {
+            return Some(position);
+        }
+        for (position, &sibling) in siblings.iter().enumerate().skip(self.scanned) {
+            order_scan();
+            self.scanned = position + 1;
+            self.seen.entry(sibling).or_insert(position as u32);
+            if sibling == item {
+                return Some(position as u32);
+            }
+        }
+        None
+    }
+}
+
+impl<'w> OrderKeys<'w> {
+    pub fn new(world: &'w World) -> Self {
+        OrderKeys { world, slots: BTreeMap::new(), copies: BTreeMap::new() }
+    }
+
+    pub fn key(&mut self, r: ThingRef) -> Vec<u32> {
+        let mut key = Vec::new();
+        let mut at = Some(r);
+        while let Some(current) = at {
+            let Some(t) = self.world.thing(current) else { break };
+            let Some(copy) = self.world.copy(t.copy) else { break };
+            let Some(parent) = t.parent else { break };
+            let slot_pos = self.world.thing(parent).and_then(|p| {
+                self.slots.entry(parent).or_insert_with(Positions::new).position(&p.children, copy.slot)
+            });
+            let copy_pos = self.world.slot(copy.slot).and_then(|s| {
+                self.copies.entry(copy.slot).or_insert_with(Positions::new).position(&s.copies, t.copy)
+            });
+            key.push(copy_pos.unwrap_or(0));
+            key.push(slot_pos.unwrap_or(0));
+            at = Some(parent);
+        }
+        key.reverse();
+        key
+    }
+}
+
 /// Where a line is evaluated (03 §1.4): a mounted thing and one of its
 /// layers, or an `each` copy before its thing exists (arguments and
 /// `existence.mounted`, 07 §8.2).
@@ -979,8 +1062,8 @@ impl World {
             let Some(t) = self.thing(current) else { break };
             let Some(copy) = self.copy(t.copy) else { break };
             let Some(parent) = t.parent else { break };
-            let slot_pos = self.thing(parent).and_then(|p| p.children.iter().position(|s| *s == copy.slot));
-            let copy_pos = self.slot(copy.slot).and_then(|s| s.copies.iter().position(|c| *c == t.copy));
+            let slot_pos = self.thing(parent).and_then(|p| sibling_position(&p.children, &copy.slot));
+            let copy_pos = self.slot(copy.slot).and_then(|s| sibling_position(&s.copies, &t.copy));
             key.push(copy_pos.unwrap_or(0) as u32);
             key.push(slot_pos.unwrap_or(0) as u32);
             at = Some(parent);

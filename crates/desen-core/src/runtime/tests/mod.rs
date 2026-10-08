@@ -5,6 +5,7 @@ mod canvas;
 mod leaves;
 mod lists;
 mod lookup;
+mod ordering;
 mod package;
 #[path = "../../../../../app/tests/core/runtime.rs"]
 mod playground;
