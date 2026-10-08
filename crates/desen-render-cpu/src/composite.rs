@@ -10,6 +10,7 @@ thread_local! {
     static CLEARED_BYTES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static BLEND_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static COVERAGE_INSPECTIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static LAYER_SCALAR_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[cfg(test)]
@@ -311,6 +312,10 @@ pub(crate) fn composite_layer(
         let s_row = src.row(y, area.x0, area.x1);
         let cov = coverage.map(|m| m.row(y, area.x0, area.x1));
         let d_row = dst.row_mut(y, area.x0, area.x1);
+        if blend == Blend::Normal {
+            composite_normal_row(d_row, s_row, cov, opacity);
+            continue;
+        }
         for (i, (d, s)) in d_row.chunks_exact_mut(4).zip(s_row.chunks_exact(4)).enumerate() {
             let c = match cov {
                 Some(c) => match c.get(i) {
@@ -320,13 +325,91 @@ pub(crate) fn composite_layer(
                 None => opacity,
             };
             let s = [s[0], s[1], s[2], s[3]];
-            if blend == Blend::Normal {
-                over(d, s, c);
-            } else {
-                crate::blend::blend(d, s, c, blend);
-            }
+            #[cfg(test)]
+            LAYER_SCALAR_CALLS.with(|n| n.set(n.get() + 1));
+            crate::blend::blend(d, s, c, blend);
         }
     }
+}
+
+fn composite_normal_row(dst: &mut [u8], src: &[u8], coverage: Option<&[u8]>, opacity: u8) {
+    if opacity == 255 {
+        let pixels = (dst.len() / 4).min(src.len() / 4);
+        match coverage {
+            None => over_full_row(&mut dst[..pixels * 4], &src[..pixels * 4]),
+            Some(cov) => {
+                let cov = &cov[..cov.len().min(pixels)];
+                let mut at = 0;
+                while at < cov.len() {
+                    let c = cov[at];
+                    let end = at + constant_prefix(&cov[at..], c);
+                    if c == 255 {
+                        over_full_row(&mut dst[at * 4..end * 4], &src[at * 4..end * 4]);
+                    } else if c != 0 {
+                        for (d, s) in
+                            dst[at * 4..end * 4].chunks_exact_mut(4).zip(src[at * 4..end * 4].chunks_exact(4))
+                        {
+                            layer_over(d, [s[0], s[1], s[2], s[3]], c);
+                        }
+                    }
+                    at = end;
+                }
+            }
+        }
+        return;
+    }
+    for (i, (d, s)) in dst.chunks_exact_mut(4).zip(src.chunks_exact(4)).enumerate() {
+        let c = match coverage {
+            Some(cov) => cov.get(i).map_or(0, |c| div255(u32::from(*c) * u32::from(opacity)) as u8),
+            None => opacity,
+        };
+        layer_over(d, [s[0], s[1], s[2], s[3]], c);
+    }
+}
+
+/// Source-over with full coverage: opaque runs overwrite and transparent runs leave the destination.
+fn over_full_row(dst: &mut [u8], src: &[u8]) {
+    let mut at = 0;
+    while at < src.len() {
+        let alpha = src[at + 3];
+        if alpha == 0 || alpha == 255 {
+            let end = at + alpha_prefix(&src[at..], alpha);
+            if alpha == 255 {
+                dst[at..end].copy_from_slice(&src[at..end]);
+            }
+            at = end;
+        } else {
+            layer_over(&mut dst[at..at + 4], [src[at], src[at + 1], src[at + 2], alpha], 255);
+            at += 4;
+        }
+    }
+}
+
+fn alpha_prefix(src: &[u8], alpha: u8) -> usize {
+    const ALPHA: u64 = 0xff00_0000_ff00_0000;
+    let word = (u64::from(alpha) << 24) | (u64::from(alpha) << 56);
+    let mut at = 0;
+    while let Some(bytes) = src.get(at..at + 8) {
+        let Ok(bytes) = bytes.try_into() else { break };
+        if u64::from_le_bytes(bytes) & ALPHA != word {
+            break;
+        }
+        at += 8;
+    }
+    while let Some(pixel) = src.get(at..at + 4) {
+        if pixel[3] != alpha {
+            break;
+        }
+        at += 4;
+    }
+    at
+}
+
+#[inline]
+fn layer_over(dst: &mut [u8], src: Px, coverage: u8) {
+    #[cfg(test)]
+    LAYER_SCALAR_CALLS.with(|n| n.set(n.get() + 1));
+    over(dst, src, coverage);
 }
 
 /// Multiplies every pixel of `surface` by the alpha of the same pixel of
@@ -362,6 +445,131 @@ pub(crate) fn apply_alpha_mask(surface: &mut Surface<'_>, mask: &Surface<'_>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn layer_spans_keep_pixels() {
+        fn oracle(
+            dst: &mut Surface<'_>,
+            src: &Surface<'_>,
+            area: PixelRect,
+            coverage: Option<&Mask>,
+            opacity: u8,
+            blend: Blend,
+        ) -> usize {
+            let area = area.intersect(&dst.rect).intersect(&src.rect);
+            let mut calls = 0;
+            for y in area.y0..area.y1 {
+                let source = src.row(y, area.x0, area.x1);
+                let cov = coverage.map(|m| m.row(y, area.x0, area.x1));
+                let row = dst.row_mut(y, area.x0, area.x1);
+                for (i, (d, s)) in row.chunks_exact_mut(4).zip(source.chunks_exact(4)).enumerate() {
+                    let c = match cov {
+                        Some(c) => c.get(i).map_or(0, |c| div255(u32::from(*c) * u32::from(opacity)) as u8),
+                        None => opacity,
+                    };
+                    let s = [s[0], s[1], s[2], s[3]];
+                    if blend == Blend::Normal {
+                        over(d, s, c);
+                    } else {
+                        crate::blend::blend(d, s, c, blend);
+                    }
+                    calls += 1;
+                }
+            }
+            calls
+        }
+
+        let source_rect = PixelRect::new(-3, 2, 253, 8);
+        let destination_rect = PixelRect::new(-5, 1, 255, 9);
+        let mut source = Vec::new();
+        for i in 0..source_rect.area() {
+            let alpha = [0u8, 255, 128, 1][(i % 256) / 64];
+            let limit = usize::from(alpha) + 1;
+            source.extend([(i * 7 % limit) as u8, (i * 13 % limit) as u8, (i * 29 % limit) as u8, alpha]);
+        }
+        let mut initial = Vec::new();
+        for i in 0..destination_rect.area() {
+            let alpha = [0u8, 1, 93, 255, 127][i % 5];
+            let limit = usize::from(alpha) + 1;
+            initial.extend([(i * 11 % limit) as u8, (i * 17 % limit) as u8, (i * 31 % limit) as u8, alpha]);
+        }
+        let full = Mask { rect: source_rect, data: vec![255; source_rect.area()] };
+        let mixed =
+            Mask { rect: source_rect, data: (0..source_rect.area()).map(|i| (i % 256) as u8).collect() };
+        let short_rect = PixelRect::new(1, 3, 8, 5);
+        let short = Mask { rect: short_rect, data: vec![128; short_rect.area()] };
+        let clipped = PixelRect::new(13, 4, 180, 7);
+        let blends = [
+            Blend::Normal,
+            Blend::Multiply,
+            Blend::Screen,
+            Blend::Overlay,
+            Blend::Darken,
+            Blend::Lighten,
+            Blend::ColorDodge,
+            Blend::ColorBurn,
+            Blend::HardLight,
+            Blend::SoftLight,
+            Blend::Difference,
+            Blend::Exclusion,
+            Blend::Hue,
+            Blend::Saturation,
+            Blend::HueSaturation,
+            Blend::Luminosity,
+        ];
+        let mut work = Vec::new();
+        for blend in blends {
+            for opacity in [0, 1, 63, 127, 254, 255] {
+                for (mask_index, coverage) in
+                    [None, Some(&full), Some(&mixed), Some(&short)].into_iter().enumerate()
+                {
+                    for area in
+                        [destination_rect, clipped, PixelRect::EMPTY, PixelRect::new(800, 800, 900, 900)]
+                    {
+                        let mut actual = initial.clone();
+                        let mut expected = initial.clone();
+                        let src = Surface { data: &mut source, rect: source_rect, opaque: None };
+                        let original = oracle(
+                            &mut Surface { data: &mut expected, rect: destination_rect, opaque: None },
+                            &src,
+                            area,
+                            coverage,
+                            opacity,
+                            blend,
+                        );
+                        LAYER_SCALAR_CALLS.with(|n| n.set(0));
+                        composite_layer(
+                            &mut Surface { data: &mut actual, rect: destination_rect, opaque: None },
+                            &src,
+                            area,
+                            coverage,
+                            opacity,
+                            blend,
+                        );
+                        let calls = LAYER_SCALAR_CALLS.with(std::cell::Cell::get);
+                        assert_eq!(
+                            actual, expected,
+                            "{blend:?}, opacity {opacity}, mask {mask_index}, {area:?}"
+                        );
+                        assert!(actual.chunks_exact(4).all(|p| p[..3].iter().all(|c| *c <= p[3])));
+                        if blend == Blend::Normal
+                            && opacity == 255
+                            && mask_index < 2
+                            && !area.is_empty()
+                            && original > 0
+                        {
+                            work.push((calls, original));
+                        }
+                    }
+                }
+            }
+        }
+        // Exact output oracles for every blend/opacity/clip precede the actual work assertion.
+        assert!(!work.is_empty());
+        for (calls, original) in work {
+            assert!(calls < original, "layer spans made {calls} scalar calls for {original} source pixels");
+        }
+    }
 
     #[test]
     fn solid_spans_preserve_exact_pixels_without_repeated_opaque_blends() {
