@@ -378,3 +378,61 @@ fn the_deepest_parsed_expressions_fit_a_small_stack() {
         .unwrap();
     assert_eq!(handle.join().unwrap(), (true, true));
 }
+
+#[test]
+fn repeated_lambdas_reuse_local_storage_and_small_call_arguments() {
+    let mut env = FakeEnv::new();
+    let mut locals = Locals::new();
+    locals.bind("outer".into(), num(7.0));
+    let depth = locals.depth();
+    let source = crate::syntax::parse_expr("map(range(0, 512), $v -> abs($v - $outer))").unwrap();
+    crate::eval::env::LOCAL_STORAGE_GROWS.with(|n| n.set(0));
+    crate::eval::expr::CALL_ARGS_HEAP.with(|n| n.set(0));
+    let result = evaluate(&source, &mut locals, &mut env).unwrap();
+    let Value::List(items) = result else { panic!("a mapped list") };
+    assert_eq!(items.len(), 512);
+    for (i, value) in items.iter().enumerate() {
+        assert_eq!(*value, num((i as f64 - 7.0).abs()));
+    }
+    assert_eq!(locals.depth(), depth);
+    assert_eq!(locals.get("outer"), Some(&num(7.0)));
+    assert!(locals.get("v").is_none());
+    let storage = crate::eval::env::LOCAL_STORAGE_GROWS.with(std::cell::Cell::get);
+    let arguments = crate::eval::expr::CALL_ARGS_HEAP.with(std::cell::Cell::get);
+    assert!(storage <= 2 && arguments == 0, "lambda storage growths {storage}, argument heaps {arguments}");
+
+    let nested = crate::syntax::parse_expr("map([1, 2], $a -> map([3, 4], $b -> $a + $b + $outer))").unwrap();
+    assert_eq!(
+        evaluate(&nested, &mut locals, &mut env).unwrap(),
+        Value::list(vec![Value::list(vec![num(11.0), num(12.0)]), Value::list(vec![num(12.0), num(13.0)]),])
+    );
+    let failed = crate::syntax::parse_expr("map([1, 2], $a -> map([0], $b -> $a / $b))").unwrap();
+    assert!(evaluate(&failed, &mut locals, &mut env).is_err());
+    assert_eq!(locals.depth(), depth);
+    assert_eq!(locals.get("outer"), Some(&num(7.0)));
+    assert!(locals.get("a").is_none() && locals.get("b").is_none());
+    let large = crate::syntax::parse_expr("concat([1], [2], [3], [4], [5])").unwrap();
+    assert_eq!(
+        evaluate(&large, &mut locals, &mut env).unwrap(),
+        Value::list((1..=5).map(|n| num(f64::from(n))).collect())
+    );
+    assert_eq!(crate::eval::expr::CALL_ARGS_HEAP.with(std::cell::Cell::get), 1);
+    for source in ["abs(1 / 0, uid())", "concat(1 / 0, uid(), none, none, none)"] {
+        let before = env.steps;
+        let rng = env.rng;
+        let failed = crate::syntax::parse_expr(source).unwrap();
+        assert!(evaluate(&failed, &mut locals, &mut env).is_err());
+        assert_eq!(env.steps, before + 2);
+        assert_eq!(env.rng, rng);
+        assert_eq!(locals.depth(), depth);
+    }
+    locals.push_frame();
+    locals.bind("outer".into(), num(20.0));
+    assert_eq!(locals.get("outer"), Some(&num(20.0)));
+    let mut clone = locals.clone();
+    clone.pop_frame();
+    assert_eq!(clone.get("outer"), Some(&num(7.0)));
+    assert_eq!(locals.get("outer"), Some(&num(20.0)));
+    locals.truncate(0);
+    assert!(locals.get("outer").is_none());
+}

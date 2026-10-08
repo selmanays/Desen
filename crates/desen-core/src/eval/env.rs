@@ -41,46 +41,58 @@ impl EvalError {
 
 pub type EvalResult<T> = Result<T, EvalError>;
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static LOCAL_STORAGE_GROWS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Names bound inside a value: lambda parameters, `let`s and action `each`
 /// aliases (05 §6.1 items 1–2). Frames are pushed and popped by whoever
 /// evaluates the enclosing construct; lookup goes from the innermost frame
 /// outwards and falls back to `Env::var`.
 #[derive(Debug, Clone, Default)]
 pub struct Locals {
-    frames: Vec<Vec<(Rc<str>, Value)>>,
+    frames: Vec<usize>,
+    bindings: Vec<(Rc<str>, Value)>,
 }
 
 impl Locals {
     pub fn new() -> Self {
-        Locals { frames: Vec::new() }
+        Locals::default()
     }
 
     pub fn push_frame(&mut self) {
-        self.frames.push(Vec::new());
+        self.frames.push(self.bindings.len());
     }
 
     pub fn pop_frame(&mut self) {
-        self.frames.pop();
+        if let Some(start) = self.frames.pop() {
+            self.bindings.truncate(start);
+        }
     }
 
     /// Binds `name` in the innermost frame, opening one if none is open.
     pub fn bind(&mut self, name: Rc<str>, value: Value) {
         if self.frames.is_empty() {
-            self.frames.push(Vec::new());
+            self.push_frame();
         }
-        if let Some(frame) = self.frames.last_mut() {
-            match frame.iter_mut().find(|(n, _)| *n == name) {
-                Some(slot) => slot.1 = value,
-                None => frame.push((name, value)),
+        let Some(&start) = self.frames.last() else { return };
+        match self.bindings[start..].iter_mut().find(|(n, _)| *n == name) {
+            Some(slot) => slot.1 = value,
+            None => {
+                #[cfg(test)]
+                let before = self.bindings.capacity();
+                self.bindings.push((name, value));
+                #[cfg(test)]
+                if self.bindings.capacity() != before {
+                    LOCAL_STORAGE_GROWS.with(|n| n.set(n.get() + 1));
+                }
             }
         }
     }
 
     pub fn get(&self, name: &str) -> Option<&Value> {
-        self.frames
-            .iter()
-            .rev()
-            .find_map(|frame| frame.iter().rev().find(|(n, _)| &**n == name).map(|(_, v)| v))
+        self.bindings.iter().rev().find(|(n, _)| &**n == name).map(|(_, v)| v)
     }
 
     pub fn depth(&self) -> usize {
@@ -89,7 +101,10 @@ impl Locals {
 
     /// Drops frames above `depth`; used to unwind after a failure.
     pub fn truncate(&mut self, depth: usize) {
-        self.frames.truncate(depth);
+        if let Some(&start) = self.frames.get(depth) {
+            self.bindings.truncate(start);
+            self.frames.truncate(depth);
+        }
     }
 }
 

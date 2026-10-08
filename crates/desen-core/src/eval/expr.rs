@@ -18,6 +18,11 @@ use crate::syntax::node::{BinaryOp, MatchArm, MatchSubject, Node, UnaryOp};
 use crate::types::Type;
 use crate::value::{FileRef, Record, Value};
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static CALL_ARGS_HEAP: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 pub(crate) struct Eval<'a> {
     pub(crate) locals: &'a mut Locals,
     pub(crate) env: &'a mut dyn Env,
@@ -350,14 +355,26 @@ impl<'a> Eval<'a> {
     }
 
     fn call(&mut self, node: &Node, function: &str, args: &[Value]) -> EvalResult<Value> {
-        let mut evaluated = Vec::with_capacity(args.len());
-        for arg in args {
-            evaluated.push(match arg.as_node() {
+        if args.len() > 4 {
+            #[cfg(test)]
+            CALL_ARGS_HEAP.with(|n| n.set(n.get() + 1));
+            let mut evaluated = Vec::with_capacity(args.len());
+            for arg in args {
+                evaluated.push(match arg.as_node() {
+                    Some(Node::Lambda { params, body }) => Arg::Lambda { params, body },
+                    _ => Arg::Value(self.value(arg)?),
+                });
+            }
+            return library::call(self, node, function, &evaluated);
+        }
+        let mut evaluated = std::array::from_fn::<_, 4, _>(|_| Arg::Value(Value::None));
+        for (slot, arg) in evaluated.iter_mut().zip(args) {
+            *slot = match arg.as_node() {
                 Some(Node::Lambda { params, body }) => Arg::Lambda { params, body },
                 _ => Arg::Value(self.value(arg)?),
-            });
+            };
         }
-        library::call(self, node, function, &evaluated)
+        library::call(self, node, function, &evaluated[..args.len()])
     }
 
     /// Runs a lambda body with its parameters bound (05 §14.4).
