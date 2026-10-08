@@ -11,16 +11,23 @@
 use desen_frame::{Load, Message, MessageBody, Size};
 use desen_shell::host::{FrameReport, Host, HostOutput};
 
-use crate::pixels::{present_rect, unpremultiply};
+use crate::pixels::{PixelRect, present_rect, unpremultiply};
 use crate::wire::{Output, ShellRequest, decode_message, encode_output_into};
 
 pub use desen_shell::host::{Core, MAX_CURSOR_SIDE, Reply};
 pub use desen_shell::raster::Raster;
 
+#[cfg(test)]
+thread_local! {
+    static PRESENTED_BYTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 pub struct Shell {
     host: Host,
-    /// The last frame as straight-alpha RGBA8, what the page copies.
+    /// Straight-alpha fallback, updated while the frame is not proved opaque.
     present: Vec<u8>,
+    opaque: bool,
+    opaque_size: Size,
     output: Vec<u8>,
 }
 
@@ -28,7 +35,13 @@ impl Shell {
     /// `cursor_raster` renders the small cursor Frames (spec 09 §5.8), a
     /// stream separate from the window's.
     pub fn new(core: Box<dyn Core>, raster: Box<dyn Raster>, cursor_raster: Box<dyn Raster>) -> Shell {
-        Shell { host: Host::new(core, raster, cursor_raster), present: Vec::new(), output: Vec::new() }
+        Shell {
+            host: Host::new(core, raster, cursor_raster),
+            present: Vec::new(),
+            opaque: false,
+            opaque_size: Size::default(),
+            output: Vec::new(),
+        }
     }
 
     /// Sends one message and returns the encoded [`Output`].
@@ -73,7 +86,7 @@ impl Shell {
 
     /// The last rendered frame as straight-alpha RGBA8, `size()` large.
     pub fn pixels(&self) -> &[u8] {
-        &self.present
+        if self.opaque { self.host.pixels() } else { &self.present }
     }
 
     pub fn size(&self) -> Size {
@@ -89,11 +102,36 @@ impl Shell {
     /// damages the whole frame, so a reallocated buffer is filled at once.
     fn present(&mut self, frame: &FrameReport) {
         let pixels = self.host.pixels();
+        let size = self.host.size();
+        let full = PixelRect { x: 0, y: 0, width: size.width, height: size.height };
+        let was_opaque = self.opaque;
+        // Damage contains every changed pixel; the untouched pixels retain
+        // their previous proof. A full proof can establish it anew.
+        self.opaque = self.host.pixels_opaque(full)
+            || (was_opaque
+                && self.opaque_size == size
+                && frame.damage.iter().all(|rect| self.host.pixels_opaque(*rect)));
+        self.opaque_size = size;
+        if self.opaque {
+            return;
+        }
         if self.present.len() != pixels.len() {
             self.present = vec![0; pixels.len()];
         }
+        if was_opaque {
+            // The previous opaque frames bypassed this buffer, so its
+            // untouched pixels also need bringing up to date once.
+            present_rect(pixels, &mut self.present, frame.width, full, false);
+            #[cfg(test)]
+            PRESENTED_BYTES
+                .with(|count| count.set(count.get() + full.width as usize * full.height as usize * 4));
+            return;
+        }
         for rect in &frame.damage {
             present_rect(pixels, &mut self.present, frame.width, *rect, self.host.pixels_opaque(*rect));
+            #[cfg(test)]
+            PRESENTED_BYTES
+                .with(|count| count.set(count.get() + rect.width as usize * rect.height as usize * 4));
         }
     }
 }
@@ -308,4 +346,6 @@ mod tests {
             ]
         );
     }
+
+    include!("opaque_source_tests.rs");
 }
