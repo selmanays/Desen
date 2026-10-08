@@ -11,7 +11,7 @@
 use desen_frame::{Load, Message, MessageBody, Size};
 use desen_shell::host::{FrameReport, Host, HostOutput};
 
-use crate::pixels::{unpremultiply, unpremultiply_rect};
+use crate::pixels::{present_rect, unpremultiply};
 use crate::wire::{Output, ShellRequest, decode_message, encode_output_into};
 
 pub use desen_shell::host::{Core, MAX_CURSOR_SIDE, Reply};
@@ -93,7 +93,7 @@ impl Shell {
             self.present = vec![0; pixels.len()];
         }
         for rect in &frame.damage {
-            unpremultiply_rect(pixels, &mut self.present, frame.width, *rect);
+            present_rect(pixels, &mut self.present, frame.width, *rect, self.host.pixels_opaque(*rect));
         }
     }
 }

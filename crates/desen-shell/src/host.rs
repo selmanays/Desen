@@ -194,6 +194,11 @@ impl Host {
         &self.target.pixels
     }
 
+    /// Whether the current pixel region is known fully opaque.
+    pub fn pixels_opaque(&self, rect: PixelRect) -> bool {
+        self.raster.pixels_opaque(rect)
+    }
+
     pub fn size(&self) -> Size {
         self.target.size
     }

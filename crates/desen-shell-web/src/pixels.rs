@@ -5,5 +5,5 @@
 #![forbid(unsafe_code)]
 
 pub use desen_shell::pixels::{
-    MAX_BUFFER_BYTES, PixelRect, buffer_len, pixel_rect, unpremultiply, unpremultiply_rect,
+    MAX_BUFFER_BYTES, PixelRect, buffer_len, pixel_rect, present_rect, unpremultiply, unpremultiply_rect,
 };

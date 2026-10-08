@@ -15,6 +15,12 @@ thread_local! {
 pub(crate) struct Surface<'a> {
     pub(crate) data: &'a mut [u8],
     pub(crate) rect: PixelRect,
+    pub(crate) opaque: Option<&'a mut Opaque>,
+}
+
+pub(crate) struct Opaque {
+    pub(crate) rect: PixelRect,
+    pub(crate) full: bool,
 }
 
 impl Surface<'_> {
@@ -58,6 +64,9 @@ impl Surface<'_> {
     }
 
     pub(crate) fn clear(&mut self, rect: PixelRect) {
+        if let Some(opaque) = &mut self.opaque {
+            opaque.full = false;
+        }
         let rect = rect.intersect(&self.rect);
         for y in rect.y0..rect.y1 {
             self.row_mut(y, rect.x0, rect.x1).fill(0);
@@ -190,6 +199,16 @@ pub(crate) fn fill_box(
             first_full_row = Some(y);
         }
     }
+    if let Some(opaque) = &mut dst.opaque
+        && matches!(shader, Shader::Solid(px) if px[3] == 255)
+        && clip.contains_rect(&opaque.rect)
+        && x0 <= f64::from(opaque.rect.x0)
+        && y0 <= f64::from(opaque.rect.y0)
+        && x1 >= f64::from(opaque.rect.x1)
+        && y1 >= f64::from(opaque.rect.y1)
+    {
+        opaque.full = true;
+    }
 }
 
 /// Paints `shader` scaled by `cov` over row `y`, columns `x0..x1`.
@@ -298,6 +317,9 @@ pub(crate) fn composite_layer(
 /// Multiplies every pixel of `surface` by the alpha of the same pixel of
 /// `mask`; pixels the mask does not cover become transparent.
 pub(crate) fn apply_alpha_mask(surface: &mut Surface<'_>, mask: &Surface<'_>) {
+    if let Some(opaque) = &mut surface.opaque {
+        opaque.full = false;
+    }
     let r = surface.rect;
     for y in r.y0..r.y1 {
         let inside = r.intersect(&PixelRect::new(mask.rect.x0, y, mask.rect.x1, y + 1));
@@ -339,7 +361,7 @@ mod tests {
             }
             BLEND_CALLS.with(|n| n.set(0));
             paint_row(
-                &mut Surface { data: &mut actual, rect: PixelRect::new(0, 0, 2048, 1) },
+                &mut Surface { data: &mut actual, rect: PixelRect::new(0, 0, 2048, 1), opaque: None },
                 0,
                 0,
                 2048,
@@ -372,7 +394,7 @@ mod tests {
         }
         fn draw(data: &mut [u8], bounds: PixelRect, clip: PixelRect, r: [f64; 4], color: Px) {
             fill_box(
-                &mut Surface { data, rect: bounds },
+                &mut Surface { data, rect: bounds, opaque: None },
                 r,
                 clip,
                 &Shader::Solid(color),

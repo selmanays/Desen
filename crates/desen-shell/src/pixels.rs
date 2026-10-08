@@ -8,6 +8,7 @@ use desen_frame::{Rect, Size};
 
 #[cfg(test)]
 thread_local! {
+    pub(super) static ALPHA_INSPECTIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static UNPREMULTIPLY_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
@@ -80,12 +81,32 @@ pub fn unpremultiply_rect(source: &[u8], target: &mut [u8], width: u32, rect: Pi
         let (Some(from), Some(to)) = (source.get(start..end), target.get_mut(start..end)) else {
             continue;
         };
-        if from.chunks_exact(4).all(|pixel| pixel[3] == 255) {
+        if from.chunks_exact(4).all(|pixel| {
+            #[cfg(test)]
+            ALPHA_INSPECTIONS.with(|count| count.set(count.get() + 1));
+            pixel[3] == 255
+        }) {
             to.copy_from_slice(from);
             continue;
         }
         for (s, t) in from.chunks_exact(4).zip(to.chunks_exact_mut(4)) {
             t.copy_from_slice(&unpremultiply([s[0], s[1], s[2], s[3]]));
+        }
+    }
+}
+
+/// Presents a region, copying bytes when its alpha is known to be 255.
+pub fn present_rect(source: &[u8], target: &mut [u8], width: u32, rect: PixelRect, opaque: bool) {
+    if !opaque {
+        unpremultiply_rect(source, target, width, rect);
+        return;
+    }
+    let stride = width as usize * 4;
+    for row in rect.y..rect.y.saturating_add(rect.height) {
+        let start = row as usize * stride + rect.x as usize * 4;
+        let end = start + rect.width as usize * 4;
+        if let (Some(from), Some(to)) = (source.get(start..end), target.get_mut(start..end)) {
+            to.copy_from_slice(from);
         }
     }
 }
@@ -187,3 +208,7 @@ mod tests {
         assert_eq!(buffer_len(Size { width: 65536, height: 65536 }), None);
     }
 }
+
+#[cfg(test)]
+#[path = "opacity_tests.rs"]
+mod opacity_tests;

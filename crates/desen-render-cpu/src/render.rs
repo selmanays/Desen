@@ -5,7 +5,7 @@
 
 use crate::blur::{self, BlurScratch};
 use crate::border::Pattern;
-use crate::composite::{Surface, apply_alpha_mask, composite_layer, fill_box, fill_mask, over};
+use crate::composite::{Opaque, Surface, apply_alpha_mask, composite_layer, fill_box, fill_mask, over};
 use crate::geom::{Mat3, PixelRect};
 use crate::glyph::{self, Entry, Glyph, GlyphCache, GlyphKey, Outline, Shape};
 use crate::paint::{Px, Shader, premultiply};
@@ -38,6 +38,7 @@ pub struct Renderer {
     surfaces: Vec<Vec<u8>>,
     colors: Vec<Px>,
     damage: Vec<PixelRect>,
+    opaque: Vec<PixelRect>,
     columns: Vec<f64>,
     coverage: Vec<u8>,
     region: RegionScratch,
@@ -54,6 +55,12 @@ impl Renderer {
     /// caller's buffer lost its content.
     pub fn invalidate(&mut self) {
         self.last_size = None;
+        self.opaque.clear();
+    }
+
+    /// Whether one region repainted by the last render is known fully opaque.
+    pub fn pixels_opaque(&self, rect: PixelRect) -> bool {
+        !rect.is_empty() && self.opaque.iter().any(|opaque| opaque.contains_rect(&rect))
     }
 
     /// Glyph resources currently held.
@@ -65,6 +72,7 @@ impl Renderer {
     /// (premultiplied RGBA8, row-major, `frame.size`).
     pub fn render(&mut self, frame: &Frame, pixels: &mut [u8]) -> Result<RenderReport, RenderError> {
         self.skipped = Skipped::NONE;
+        self.opaque.clear();
         for resource in &frame.resources.add {
             self.add_resource(resource);
         }
@@ -108,15 +116,25 @@ impl Renderer {
             rects.push(full);
         }
         self.last_size = Some(frame.size);
-        let mut targets = Targets { frame: Surface { data: pixels, rect: full }, layers: Vec::new() };
+        let mut opaque = Opaque { rect: PixelRect::EMPTY, full: false };
+        let mut targets = Targets {
+            frame: Surface { data: pixels, rect: full, opaque: Some(&mut opaque) },
+            layers: Vec::new(),
+        };
         let mut open = Vec::new();
         let mut painted = PixelRect::EMPTY;
         for rect in &rects {
             if rect.is_empty() {
                 continue;
             }
+            if let Some(opaque) = &mut targets.frame.opaque {
+                opaque.rect = *rect;
+            }
             targets.frame.clear(*rect);
             self.paint_tree(&frame.root, *rect, &mut targets, &mut open);
+            if targets.frame.opaque.as_ref().is_some_and(|opaque| opaque.full) {
+                self.opaque.push(*rect);
+            }
             painted = painted.union(rect);
         }
         self.damage = rects;
@@ -245,13 +263,13 @@ impl Renderer {
             && let Some((mut mask_data, rect)) = targets.pop()
         {
             if let Some(mut surface) = targets.get(done.target) {
-                apply_alpha_mask(&mut surface, &Surface { data: &mut mask_data, rect });
+                apply_alpha_mask(&mut surface, &Surface { data: &mut mask_data, rect, opaque: None });
             }
             self.surfaces.push(mask_data);
         }
         if let Some((mut data, rect)) = targets.pop() {
             if let Some(mut dst) = targets.get(isolation.dst) {
-                let src = Surface { data: &mut data, rect };
+                let src = Surface { data: &mut data, rect, opaque: None };
                 composite_layer(
                     &mut dst,
                     &src,
@@ -718,10 +736,16 @@ struct Targets<'p> {
 impl Targets<'_> {
     fn get(&mut self, target: usize) -> Option<Surface<'_>> {
         match target.checked_sub(1) {
-            None => Some(Surface { data: &mut *self.frame.data, rect: self.frame.rect }),
-            Some(i) => {
-                self.layers.get_mut(i).map(|(data, rect)| Surface { data: data.as_mut_slice(), rect: *rect })
-            }
+            None => Some(Surface {
+                data: &mut *self.frame.data,
+                rect: self.frame.rect,
+                opaque: self.frame.opaque.as_deref_mut(),
+            }),
+            Some(i) => self.layers.get_mut(i).map(|(data, rect)| Surface {
+                data: data.as_mut_slice(),
+                rect: *rect,
+                opaque: None,
+            }),
         }
     }
 
