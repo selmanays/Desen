@@ -139,6 +139,7 @@ fn rollback(cx: &mut Cx<'_>, g: &mut G, txn: Txn) {
     for (id, old) in txn.slots {
         if let Some(slot) = cx.w.slots.get_mut(id.0 as usize).and_then(Option::as_mut) {
             slot.copies = old.copies;
+            slot.applied_source = old.applied_source;
             slot.dirty = old.dirty;
             slot.renames_seen = old.renames_seen;
         }

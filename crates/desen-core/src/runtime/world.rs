@@ -15,7 +15,7 @@ use crate::eval::EvalError;
 use crate::reactive::{Graph, NodeId};
 use crate::schema::Leaf;
 use crate::types::Type;
-use crate::value::{Record, ThingRef, Value};
+use crate::value::{List, Record, ThingRef, Value};
 
 pub use crate::compile::LayerKind;
 
@@ -254,6 +254,8 @@ pub(crate) struct Slot {
     pub lexical: Option<(ThingRef, LayerKind)>,
     /// The eager node computing `[key, item]` pairs of a `structure.each`.
     pub source: Option<NodeId>,
+    /// The successful source result last applied to these copies.
+    pub applied_source: Option<(NodeId, List)>,
     pub copies: Vec<CopyId>,
     /// The source changed since the last maintenance.
     pub dirty: bool,
@@ -499,6 +501,7 @@ pub(crate) struct Txn {
 #[derive(Debug)]
 pub(crate) struct SlotState {
     pub copies: Vec<CopyId>,
+    pub applied_source: Option<(NodeId, List)>,
     pub dirty: bool,
     pub renames_seen: u64,
 }
@@ -777,6 +780,7 @@ impl World {
         {
             txn.slots.entry(id).or_insert_with(|| SlotState {
                 copies: slot.copies.clone(),
+                applied_source: slot.applied_source.clone(),
                 dirty: slot.dirty,
                 renames_seen: slot.renames_seen,
             });

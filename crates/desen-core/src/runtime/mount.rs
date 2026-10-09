@@ -21,7 +21,7 @@ use super::world::{
 };
 use crate::compile::{DefId, HandlerKind, ParamDecl, Program};
 use crate::reactive::NodeId;
-use crate::value::{DeepMap, ThingRef, Value};
+use crate::value::{DeepMap, List, ThingRef, Value};
 
 /// RECURSION_DEPTH (07 §16).
 pub(crate) const RECURSION_DEPTH: usize = 64;
@@ -79,6 +79,7 @@ pub(crate) fn add_slot(
         parent,
         lexical,
         source: None,
+        applied_source: None,
         copies: Vec::new(),
         dirty: false,
         renames_seen,
@@ -105,8 +106,12 @@ pub(crate) fn add_slot(
         Some(name) if parent.is_none() && lexical.is_none() => Value::Symbol(name),
         _ => Value::None,
     };
-    let entries = if repeat { source_entries(cx, g, slot, true).items } else { vec![(key, None, None)] };
-    for (key, item, index) in entries {
+    let entries = if repeat {
+        source_entries(cx, g, slot, true)
+    } else {
+        Entries { items: vec![(key, None, None)], ..Entries::default() }
+    };
+    for (key, item, index) in entries.items {
         let copy = add_copy(cx, g, slot, key, item, index);
         if let Some(s) = cx.w.slot_mut(slot) {
             s.copies.push(copy);
@@ -115,11 +120,16 @@ pub(crate) fn add_slot(
             mount(cx, g, copy);
         }
     }
+    if let Some(s) = cx.w.slot_mut(slot) {
+        s.applied_source = entries.source;
+    }
     slot
 }
 
 /// A copy's `[key, item, index]` entry of its slot's source.
 type Entry = (Value, Option<Value>, Option<Value>);
+
+type ReconcilePlan = (SlotId, Vec<Entry>, Option<(NodeId, List)>);
 
 /// A slot's source entries in source order, each key once, and where each
 /// key is among them.
@@ -127,6 +137,7 @@ type Entry = (Value, Option<Value>, Option<Value>);
 struct Entries {
     items: Vec<Entry>,
     positions: DeepMap<usize>,
+    source: Option<(NodeId, List)>,
 }
 
 impl Entries {
@@ -134,6 +145,22 @@ impl Entries {
     fn find(&self, key: &Value) -> Option<&Entry> {
         self.positions.get(key).and_then(|at| self.items.get(*at))
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    static SOURCE_ENTRY_INDICES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static SOURCE_COPY_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(super) fn take_source_entry_indices() -> usize {
+    SOURCE_ENTRY_INDICES.with(|count| count.replace(0))
+}
+
+#[cfg(test)]
+pub(super) fn take_source_copy_reads() -> usize {
+    SOURCE_COPY_READS.with(|count| count.replace(0))
 }
 
 /// The entries of a slot's source, first key wins (R7003). A failed source
@@ -149,9 +176,12 @@ fn source_entries(cx: &mut Cx<'_>, g: &mut G, slot: SlotId, report: bool) -> Ent
             return Entries::default();
         }
     };
+    #[cfg(test)]
+    SOURCE_ENTRY_INDICES.with(|count| count.set(count.get() + 1));
     let mut out = Entries {
         items: Vec::with_capacity(triples.len()),
         positions: DeepMap::with_capacity(triples.len()),
+        source: Some((source, triples.clone())),
     };
     for triple in triples.iter() {
         let Value::List(parts) = triple else { continue };
@@ -966,6 +996,7 @@ pub(crate) fn revive_thing(cx: &mut Cx<'_>, g: &mut G, r: ThingRef, mut rec: Thi
 /// Puts back a slot a rolled back transaction took out, with a new source
 /// node; the next check point looks at it.
 pub(crate) fn revive_slot(cx: &mut Cx<'_>, g: &mut G, id: SlotId, mut slot: Slot) {
+    slot.applied_source = None;
     if slot.source.is_some() {
         let source = cx.derived(g, NodeKind::Source { slot: id });
         g.set_eager(source, true);
@@ -1020,6 +1051,12 @@ pub(crate) fn input_changed(cx: &mut Cx<'_>, g: &mut G, kind: NodeKind) -> bool 
             changed
         }
         NodeKind::Source { slot } => {
+            if let Some(changed) = source_difference(cx, g, slot) {
+                if changed {
+                    cx.w.set_slot_dirty(slot);
+                }
+                return changed;
+            }
             let entries = source_entries(cx, g, slot, false).items;
             let copies = cx.w.slot(slot).map(|s| s.copies.clone()).unwrap_or_default();
             let mut changed = entries.len() != copies.len();
@@ -1027,6 +1064,8 @@ pub(crate) fn input_changed(cx: &mut Cx<'_>, g: &mut G, kind: NodeKind) -> bool 
                 if changed {
                     break;
                 }
+                #[cfg(test)]
+                SOURCE_COPY_READS.with(|count| count.set(count.get() + 1));
                 let Some((same_key, item_cell, index_cell)) =
                     cx.w.copy(*copy).map(|c| (c.key == *key, c.item, c.index))
                 else {
@@ -1046,6 +1085,43 @@ pub(crate) fn input_changed(cx: &mut Cx<'_>, g: &mut G, kind: NodeKind) -> bool 
         }
         _ => false,
     }
+}
+
+/// The applied immutable source needs no copy scan. Other equal-length
+/// sources can be compared directly with their unique copies.
+/// Any duplicate would make the deduplicated source shorter, hence changed.
+/// Other lengths and malformed triples keep ordinary deduplication.
+fn source_difference(cx: &mut Cx<'_>, g: &mut G, slot: SlotId) -> Option<bool> {
+    let source = cx.w.slot(slot).and_then(|s| s.source)?;
+    let Ok(Value::List(triples)) = cx.read(g, source) else { return None };
+    if cx
+        .w
+        .slot(slot)
+        .and_then(|s| s.applied_source.as_ref())
+        .is_some_and(|(node, value)| *node == source && List::ptr_eq(value, &triples))
+    {
+        return Some(false);
+    }
+    let copies = cx.w.slot(slot).map(|s| s.copies.clone()).unwrap_or_default();
+    if triples.len() != copies.len() {
+        return None;
+    }
+    for (triple, copy) in triples.iter().zip(copies) {
+        let Value::List(parts) = triple else { return None };
+        let [key, item, index] = &parts[..] else { return None };
+        #[cfg(test)]
+        SOURCE_COPY_READS.with(|count| count.set(count.get() + 1));
+        let (same_key, item_cell, index_cell) = cx.w.copy(copy).map(|c| (c.key == *key, c.item, c.index))?;
+        let current_item = item_cell.and_then(|id| cx.read(g, id).ok());
+        let current_index = index_cell.and_then(|id| cx.read(g, id).ok());
+        if !same_key
+            || current_item.as_ref() != Some(item)
+            || current_index.as_ref().is_some_and(|current| current != index)
+        {
+            return Some(true);
+        }
+    }
+    Some(false)
 }
 
 /// A maintenance transaction's structural pass (07 §8.1 item 2.2): walks
@@ -1088,7 +1164,7 @@ fn renamed_keys(cx: &mut Cx<'_>, g: &mut G, slot: SlotId, copies: &[CopyId]) -> 
 /// new order, then new copies mount in child order.
 fn reconcile_children(cx: &mut Cx<'_>, g: &mut G, parent: ThingRef) {
     let Some(slots) = cx.w.thing(parent).map(|t| t.children.clone()) else { return };
-    let mut plans: Vec<(SlotId, Vec<Entry>)> = Vec::new();
+    let mut plans: Vec<ReconcilePlan> = Vec::new();
     // Copies whose key left their source.
     let mut gone: BTreeSet<CopyId> = BTreeSet::new();
     for slot in &slots {
@@ -1141,7 +1217,7 @@ fn reconcile_children(cx: &mut Cx<'_>, g: &mut G, parent: ThingRef) {
                 c.dirty = true;
             }
         }
-        plans.push((*slot, entries.items));
+        plans.push((*slot, entries.items, entries.source));
     }
     // Departing copies unmount in child order, whichever way they depart:
     // slot by slot and, inside a slot, copy by copy (07 §8.4).
@@ -1175,7 +1251,7 @@ fn reconcile_children(cx: &mut Cx<'_>, g: &mut G, parent: ThingRef) {
     }
     // Kept copies take the source order; new keys get new copies. Of kept
     // copies with the same key, the first in the old order takes it.
-    for (slot, entries) in plans {
+    for (slot, entries, source) in plans {
         let kept = cx.w.slot(slot).map(|s| s.copies.clone()).unwrap_or_default();
         let mut by_key = DeepMap::with_capacity(kept.len());
         for copy in kept {
@@ -1200,6 +1276,9 @@ fn reconcile_children(cx: &mut Cx<'_>, g: &mut G, parent: ThingRef) {
                 s.copies = order;
             }
             bump_structure(cx, g);
+        }
+        if let Some(s) = cx.w.slot_mut(slot) {
+            s.applied_source = source;
         }
     }
     // New things mount in child order.
