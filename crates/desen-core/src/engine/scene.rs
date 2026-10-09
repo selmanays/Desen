@@ -51,6 +51,12 @@ pub trait Scene: AsScene {
     /// sets it or when the thing is not mounted.
     fn leaf(&mut self, geometry: &Geometry<'_>, thing: ThingId, leaf: Leaf) -> Value;
 
+    /// The resolved value and whether retained input must track it.
+    /// A scene without an immutability proof tracks every read.
+    fn read_leaf(&mut self, geometry: &Geometry<'_>, thing: ThingId, leaf: Leaf) -> (Value, bool) {
+        (self.leaf(geometry, thing, leaf), true)
+    }
+
     /// Writes an engine-maintained readout of a thing (07 §7.2); returns
     /// whether its value changed.
     fn set_readout(&mut self, geometry: &Geometry<'_>, thing: ThingId, path: &str, value: Value) -> bool;

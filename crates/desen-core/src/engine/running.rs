@@ -457,6 +457,11 @@ impl Scene for Running {
         self.runtime.scene_leaf(&mut host, r, leaf)
     }
 
+    fn read_leaf(&mut self, geometry: &Geometry<'_>, thing: ThingId, leaf: Leaf) -> (Value, bool) {
+        let Some(r) = self.ref_of(thing) else { return (self.leaf(geometry, thing, leaf), true) };
+        let mut host = Readouts { geometry, names: &self.names };
+        self.runtime.scene_leaf_read(&mut host, r, leaf)
+    }
     fn set_readout(&mut self, geometry: &Geometry<'_>, thing: ThingId, path: &str, value: Value) -> bool {
         let Some(r) = self.ref_of(thing) else { return false };
         let mut host = Readouts { geometry, names: &self.names };

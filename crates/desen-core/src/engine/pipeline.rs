@@ -316,10 +316,11 @@ pub(super) struct SceneLeaves<'s, 'g> {
 
 impl Leaves for SceneLeaves<'_, '_> {
     fn leaf(&mut self, leaf: Leaf) -> Value {
-        if let Some(read) = self.read.as_mut() {
+        let (value, tracked) = self.scene.read_leaf(self.geometry, self.thing, leaf);
+        if tracked && let Some(read) = self.read.as_mut() {
             read.push(leaf);
         }
-        self.scene.leaf(self.geometry, self.thing, leaf)
+        value
     }
 }
 

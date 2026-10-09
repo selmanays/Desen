@@ -110,6 +110,42 @@ fn phase<P: Scene + ?Sized>(pipeline: &mut Pipeline, scene: &mut P, view: &View)
 }
 
 #[test]
+fn cold_scene_reads_classify_fixed_inputs_once() {
+    let source = r#"
+thing app
+  structure.screen: true
+  geometry.size.width: 200
+  geometry.size.height: 100
+  state.local: { $width: number = 40 }
+  interaction.pointer.click: set $width = 80
+
+  thing fixed
+    geometry.size.width: 20
+    geometry.size.height: 20
+    appearance.fill.color: #224466
+
+  thing dynamic
+    geometry.size.width: $width
+    geometry.size.height: 20
+"#;
+    let package =
+        crate::compile::tests::package_of(&[("package.dsn", package::MANIFEST), ("screens/app.dsn", source)]);
+    let mut scene = running::Running::new(&package).unwrap();
+    scene.runtime_mut().launch(&mut NoHost, LaunchOptions::headless(7, 1.0));
+    let mut pipeline = Pipeline::new();
+    let view = View { viewport: LayoutSize::new(200.0, 100.0), density: 1.0, direction: Direction::Ltr };
+    Runtime::take_discarded_reads();
+    phase(&mut pipeline, &mut scene, &view);
+    assert_eq!(Runtime::take_discarded_reads(), 0, "fixed reads were classified again after resolution");
+    let dynamic = id(&scene, "dynamic");
+    assert_eq!(pipeline.geometry().bounds(dynamic, Space::Local).unwrap().width, 40.0);
+    fire(&mut scene, "interaction.pointer.click", 3.0);
+    phase(&mut pipeline, &mut scene, &view);
+    assert_eq!(pipeline.geometry().bounds(dynamic, Space::Local).unwrap().width, 80.0);
+    assert!(scene.runtime_mut().take_diagnostics().is_empty());
+}
+
+#[test]
 fn fixed_reads_leave_consumer_guards() {
     let source = r#"thing app
   geometry.size.width: 240

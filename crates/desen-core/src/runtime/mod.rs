@@ -92,6 +92,7 @@ mod world;
 #[cfg(test)]
 thread_local! {
     static FIXED_CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static DISCARDED_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -643,6 +644,16 @@ impl Runtime {
     /// than a reactive dependency on immutable defaults and literal sources.
     /// Dynamic, failing and bind leaves keep ordinary reactive resolution.
     pub(crate) fn scene_leaf(&mut self, host: &mut dyn Host, thing: ThingRef, leaf: Leaf) -> Value {
+        self.scene_leaf_read(host, thing, leaf).0
+    }
+
+    /// Classifies the dependency at the same time as its value resolves.
+    pub(crate) fn scene_leaf_read(
+        &mut self,
+        host: &mut dyn Host,
+        thing: ThingRef,
+        leaf: Leaf,
+    ) -> (Value, bool) {
         let fixed = self
             .w
             .thing(thing)
@@ -650,12 +661,12 @@ impl Runtime {
             .is_some_and(|def| def.leaves.slot(leaf).is_none());
         if fixed {
             let mut cx = Self::cx(&mut self.w, host);
-            props::leaf_info(&mut cx, leaf).default.clone()
+            (props::leaf_info(&mut cx, leaf).default.clone(), leaf.is_bind())
         } else {
             let mut cx = Self::cx(&mut self.w, host);
             match props::fixed_leaf(&mut cx, thing, leaf) {
-                Some(value) => value,
-                None => props::leaf(&mut cx, &mut self.g, thing, leaf).unwrap_or(Value::None),
+                Some(value) => (value, false),
+                None => (props::leaf(&mut cx, &mut self.g, thing, leaf).unwrap_or(Value::None), true),
             }
         }
     }
@@ -881,14 +892,24 @@ impl Runtime {
         let Some(def) = self.w.program.def(t.def) else { return };
         let fixed = self.w.fixed_leaves.get(t.def.0 as usize);
         leaves.retain(|leaf| {
-            leaf.is_bind()
+            let tracked = leaf.is_bind()
                 || def.leaves.slot(*leaf).is_some_and(|slot| {
                     !fixed
                         .and_then(|leaves| leaves.get(slot))
                         .and_then(Option::as_ref)
                         .is_some_and(Option::is_some)
-                })
+                });
+            #[cfg(test)]
+            if !tracked {
+                DISCARDED_READS.with(|count| count.set(count.get() + 1));
+            }
+            tracked
         });
+    }
+
+    #[cfg(test)]
+    pub(crate) fn take_discarded_reads() -> usize {
+        DISCARDED_READS.with(|count| count.replace(0))
     }
 
     /// Runtime diagnostics since the last call, in the order they occurred.

@@ -1,5 +1,5 @@
 // Run: node app/tests/tools/motion.mjs [x,y]
-// x,y selects the Layers root in the 1280×800 fixture; the default is 100,540.
+// x,y selects the Layers root in the 1280×800 fixture; the default is 100,660.
 // Measures engine, CPU raster and alpha conversion in the release WASM module.
 // Browser presentation and worker transfer are outside this diagnostic benchmark.
 
@@ -11,12 +11,12 @@ import { fileURLToPath } from 'node:url';
 import { Engine } from '../../../crates/desen-shell-web/web/engine.js';
 import { decodeMessage } from '../../../crates/desen-shell-web/web/wire.js';
 
-const USAGE = 'Usage: node app/tests/tools/motion.mjs [x,y] (default: 100,540)';
+const USAGE = 'Usage: node app/tests/tools/motion.mjs [x,y] (default: 100,660)';
 if (process.argv[2] === '--help' || process.argv[2] === '-h') {
   console.log(USAGE);
   process.exit(0);
 }
-const coordinates = (process.argv[2] ?? '100,540').split(',');
+const coordinates = (process.argv[2] ?? '100,660').split(',');
 const selection = coordinates.map(Number);
 if (process.argv.length > 3 || coordinates.length !== 2 ||
     coordinates.some((value) => !value.trim()) || selection.some((value) => !Number.isFinite(value))) {
@@ -50,6 +50,26 @@ function archiveFolder(folder) {
     pieces.push(Buffer.from(`${file}\0`), length, bytes);
   }
   return Buffer.concat(pieces);
+}
+
+function projectFiles(folder) {
+  const files = [];
+  const walk = (directory) => {
+    for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+      if (entry.name.startsWith('.')) continue;
+      const full = path.join(directory, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (entry.isFile()) {
+        const bytes = fs.readFileSync(full);
+        files.push([path.relative(folder, full), { file: {
+          reference: BigInt(files.length + 1), name: entry.name, mimeType: '',
+          size: BigInt(bytes.length), bytes,
+        } }]);
+      }
+    }
+  };
+  walk(folder);
+  return { record: [['files', { record: files }]] };
 }
 
 function environment(density) {
@@ -105,6 +125,14 @@ async function measure(module, archive, density, selected) {
     });
     tick();
     for (let step = 0; step < 20; step++) tick();
+    // The running App starts empty. Open its source through the actual
+    // designed action, supplying the fixture folder as a picker reply.
+    for (const phase of ['move', 'down', 'up']) input(pointer(phase, { x: 70, y: 60 }));
+    const opening = tick().requests.find((request) => request.type === 'store' && request.operation === 'open');
+    if (!opening) throw new Error('The Open project action did not request a folder');
+    engine.send({ t: ++time, type: 'data', request: opening.id,
+      part: { type: 'end', value: projectFiles(path.join(ROOT, 'app/app.desen')) } });
+    for (let step = 0; step < 20; step++) tick();
     if (selected) {
       const position = { x: selection[0], y: selection[1] };
       for (const phase of ['move', 'down', 'up']) input(pointer(phase, position));
@@ -113,6 +141,9 @@ async function measure(module, archive, density, selected) {
     }
     const pixels = engine.pixels(WIDTH * density, HEIGHT * density);
     const probe = (400 * density * WIDTH * density + 1250 * density) * 4;
+    if (selected && !(pixels[probe] >= 245 && pixels[probe] === pixels[probe + 1] && pixels[probe] === pixels[probe + 2])) {
+      throw new Error('Selection did not open Properties; supply the current Layers row coordinates');
+    }
     console.log(JSON.stringify({
       density, selected, probe: Array.from(pixels.subarray(probe, probe + 4)), bufferMiB: pixels.length / 1048576,
     }));
@@ -127,7 +158,7 @@ async function measure(module, archive, density, selected) {
         const finished = performance.now();
         const damage = output.frame?.damage.reduce((sum, rect) => sum + rect.width * rect.height, 0) ?? 0;
         rows.push({
-          send: sent - start, tick: finished - sent,
+          start, finished, send: sent - start, tick: finished - sent,
           damage: damage / (WIDTH * HEIGHT * density * density), rects: output.frame?.damage.length ?? 0,
         });
       }
@@ -141,6 +172,7 @@ async function measure(module, archive, density, selected) {
         damageMean: (rows.reduce((sum, row) => sum + row.damage, 0) / FRAMES).toFixed(3),
         rectsMax: Math.max(...rows.map((row) => row.rects)),
       }));
+      if (process.env.DESEN_MOTION_TRACE) console.log(JSON.stringify({ density, selected, mode, frames: rows }));
     }
   } finally {
     engine.x.desen_destroy(engine.handle);
@@ -148,7 +180,8 @@ async function measure(module, archive, density, selected) {
 }
 
 const archive = archiveFolder(path.join(ROOT, 'app/app.desen'));
-const module = await WebAssembly.compile(fs.readFileSync(path.join(ROOT, 'target/wasm32-unknown-unknown/release/desen_shell_web.wasm')));
+const wasmPath = process.env.DESEN_MOTION_WASM ?? path.join(ROOT, 'target/wasm32-unknown-unknown/release/desen_shell_web.wasm');
+const module = await WebAssembly.compile(fs.readFileSync(wasmPath));
 console.log('WASM motion benchmark: 96 frames per mode; tick times are milliseconds.');
 for (const density of [1, 2]) {
   for (const selected of [false, true]) await measure(module, archive, density, selected);
