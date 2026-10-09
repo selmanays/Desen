@@ -243,6 +243,26 @@ impl State {
     }
 
     fn api(&self, request: &Request) -> Result<(u16, &'static str, Vec<u8>), (u16, String)> {
+        if request.target == "/v1/builds" {
+            if request.method != "POST" {
+                return Err((405, "registration uses POST".into()));
+            }
+            self.authorize(request)?;
+            let body = json::parse_bytes(&request.body).map_err(|error| (400, error.to_string()))?;
+            let (identity, engine, bindings) = build_fields(&body, "bindings")?;
+            let registration =
+                self.registry.register(identity, engine, bindings.as_bytes()).map_err(http_error)?;
+            return Ok((201, "application/json", registration.metadata().to_text().into_bytes()));
+        }
+        if request.target == "/v1/releases" {
+            if request.method != "POST" {
+                return Err((405, "release lookup uses POST".into()));
+            }
+            let body = json::parse_bytes(&request.body).map_err(|error| (400, error.to_string()))?;
+            let (identity, engine, bindings_hash) = build_fields(&body, "bindingsHash")?;
+            let publication = self.registry.released(identity, engine, bindings_hash).map_err(http_error)?;
+            return Ok((200, "application/json", distribution(&publication).to_text().into_bytes()));
+        }
         if request.target == "/v1/publications" {
             if request.method != "POST" {
                 return Err((405, "publication uses POST".into()));
@@ -295,6 +315,25 @@ impl State {
         Err((404, "unknown registry endpoint".into()))
     }
 
+    fn authorize(&self, request: &Request) -> Result<(), (u16, String)> {
+        let expected = format!("Bearer {}", self.token);
+        if !request
+            .headers
+            .get("authorization")
+            .is_some_and(|value| constant_equal(value.as_bytes(), expected.as_bytes()))
+        {
+            return Err((401, "registration authorization required".into()));
+        }
+        if request
+            .headers
+            .get("content-type")
+            .is_none_or(|value| value.split(';').next() != Some("application/json"))
+        {
+            return Err((415, "registration content type must be application/json".into()));
+        }
+        Ok(())
+    }
+
     fn static_file(&self, request: &Request) -> Result<(u16, &'static str, Vec<u8>), (u16, String)> {
         if request.method != "GET" && request.method != "HEAD" {
             return Err((405, "static files use GET".into()));
@@ -333,6 +372,17 @@ impl State {
             .map(|bytes| (200, content_type(&file), bytes))
             .map_err(|error| (500, error.to_string()))
     }
+}
+
+fn build_fields<'a>(body: &'a Json, third: &str) -> Result<(&'a str, &'a str, &'a str), (u16, String)> {
+    if !matches!(body, Json::Object(members) if members.len() == 3) || !super::release::unique_members(body) {
+        return Err((400, "app build needs exactly identity, engine and bindings metadata".into()));
+    }
+    let get = |key: &str| match body.get(key) {
+        Some(Json::String(value)) => Ok(value.as_str()),
+        _ => Err((400, format!("app build needs text {key}"))),
+    };
+    Ok((get("identity")?, get("engine")?, get(third)?))
 }
 
 fn publication_receipt(publication: &Publication) -> Result<Vec<u8>, Error> {

@@ -358,3 +358,90 @@ fn malformed_file_json_is_rejected_before_publication() {
     );
     assert!(desen_registry::http::decode_files(br#"{"files":{"a":{"name":"a","type":"text/plain","data":"YQ=="},"a":{"name":"a","type":"text/plain","data":"Yg=="}}}"#).is_err());
 }
+
+fn app_with_actions(second: bool) -> Files {
+    source(
+        true,
+        &[
+            (
+                "contract.dsn",
+                if second {
+                    "action submit(order: text): none\n\naction ship(): none\n"
+                } else {
+                    "action submit(order: text): none\n"
+                },
+            ),
+            (
+                "pages/home.dsn",
+                if second {
+                    "page home\n\nthing home\n  geometry.size: 100\n  interaction.pointer.click: [invoke submit(order: \"x\"), invoke ship()]\n  structure.screen: true\n"
+                } else {
+                    "page home\n\nthing home\n  geometry.size: 100\n  interaction.pointer.click: invoke submit(order: \"x\")\n  structure.screen: true\n"
+                },
+            ),
+        ],
+    )
+}
+
+#[test]
+fn registered_builds_keep_the_latest_compatible_release_across_restart() {
+    let temp = Temp::new();
+    let registry = Registry::open(&temp.0).unwrap();
+    let first = registry.publish(&app_with_actions(false)).unwrap();
+    let bindings = br#"{"desen":1,"package":"acme/product","api":"https://api.example","actions":{"submit":{"post":"/orders"}}}"#;
+    let registered = registry.register("acme/product", "1.0.0", bindings).unwrap();
+    assert_eq!(registry.register("acme/product", "1.0.0", bindings).unwrap(), registered);
+    let compatible = registry.publish(&app_with_actions(false)).unwrap();
+    assert_ne!(first.version, compatible.version);
+    let incompatible = registry.publish(&app_with_actions(true)).unwrap();
+    assert_ne!(compatible.version, incompatible.version);
+    assert_eq!(registry.released("acme/product", "1.0.0", &registered.bindings_hash).unwrap(), compatible);
+    drop(registry);
+    let registry = Registry::open(&temp.0).unwrap();
+    assert_eq!(registry.released("acme/product", "1.0.0", &registered.bindings_hash).unwrap(), compatible);
+    assert!(registry.released("acme/product", "1.0.0", &"0".repeat(64)).is_err());
+    let old_engine = registry.register("acme/product", "0.9.0", bindings).unwrap();
+    assert!(registry.released("acme/product", "0.9.0", &old_engine.bindings_hash).is_err());
+    assert!(
+        registry
+            .register("acme/product", "1.0.0", br#"{"package":"acme/product","package":"acme/product"}"#)
+            .is_err()
+    );
+    let complete = br#"{"desen":1,"package":"acme/product","api":"https://api.example","actions":{"submit":{"post":"/orders"},"ship":{"post":"/ship"}}}"#;
+    let registered = registry.register("acme/product", "1.0.0", complete).unwrap();
+    assert_eq!(registry.released("acme/product", "1.0.0", &registered.bindings_hash).unwrap(), incompatible);
+    registry.publish(&library(120)).unwrap();
+    assert_eq!(registry.released("acme/product", "1.0.0", &registered.bindings_hash).unwrap(), incompatible);
+}
+
+#[test]
+fn http_build_registration_requires_auth_and_release_lookup_uses_exact_bindings() {
+    let temp = Temp::new();
+    let token_file = temp.0.join("token.txt");
+    fs::write(&token_file, "0123456789abcdef0123456789abcdef").unwrap();
+    let options = Options { root: temp.0.join("data"), web: None, package: None, token_file, port: 0 };
+    Registry::open(&options.root).unwrap().publish(&app_with_actions(false)).unwrap();
+    let bindings = "{\"desen\":1,\"package\":\"acme/product\",\"api\":\"https://api.example\",\"actions\":{\"submit\":{\"post\":\"/orders\"}}}";
+    let body = Json::Object(vec![
+        ("identity".into(), Json::String("acme/product".into())),
+        ("engine".into(), Json::String("1.0.0".into())),
+        ("bindings".into(), Json::String(bindings.into())),
+    ])
+    .to_text();
+    assert_eq!(exchange(&options, "POST", "/v1/builds", false, body.as_bytes(), "").0, 401);
+    let (status, registered) = exchange(&options, "POST", "/v1/builds", true, body.as_bytes(), "");
+    assert_eq!(status, 201, "{}", String::from_utf8_lossy(&registered));
+    let registered = json::parse_bytes(&registered).unwrap();
+    assert!(registered.get("bindings").is_none());
+    let query = Json::Object(vec![
+        ("identity".into(), Json::String("acme/product".into())),
+        ("engine".into(), Json::String("1.0.0".into())),
+        ("bindingsHash".into(), registered.get("bindingsHash").unwrap().clone()),
+    ])
+    .to_text();
+    let (status, release) = exchange(&options, "POST", "/v1/releases", false, query.as_bytes(), "");
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&release));
+    assert_eq!(json::parse_bytes(&release).unwrap().get("version"), Some(&Json::String("1.0.0".into())));
+    let changed = query.replace("1.0.0", "1.0.1");
+    assert_eq!(exchange(&options, "POST", "/v1/releases", false, changed.as_bytes(), "").0, 404);
+}

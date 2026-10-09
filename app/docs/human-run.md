@@ -26,7 +26,8 @@ Web ve registry için `sh app/scripts/web.sh`, native App için `sh app/scripts/
 - [ ] Eksik taslağı kaydet; Publish hata versin. Geçerli entry screen’i olan bir tasarımın kayıt revision’ını yayınla; sonuç kimlik ve sürümü göstersin.
 - [ ] Yayından sonra tasarımı değiştir; önceki yayın değişmesin. Yeniden yayınla; yeni sürüm oluşsun.
 - [ ] Web ve macOS’ta aynı kayıt/yayın akışlarını dene. Registry kapalıysa hata gör; kaydedilmiş tasarım ve son başarılı yayın bilgisi kaybolmasın.
-- [ ] Geliştirici ilk `desen pull owner/name` ile kimlik/sürüm/engine/hash doğrulamasından geçen package ve sağ tarafları boş binding iskeleti alsın; mevcut dosyalar tekrar çekişle ezilmesin. Bu kontrol ilk çekiş içindir; kayıtlı repository güncellemesi ve release henüz bu aşamada değildir.
+- [ ] Geliştirici ilk `desen pull owner/name` ile kimlik/sürüm/engine/hash doğrulamasından geçen package ve sağ tarafları boş binding iskeleti alsın; mevcut dosyalar tekrar çekişle ezilmesin. Binding’leri doldurup `desen register` çalıştır; tasarımcı yeni uygun sürüm yayınladığında `desen pull` kaynak kopyasını yenilesin ve binding metnini korusun. Yeni binding isteyen bir yayında önceki uygun sürüm gelsin.
+- [ ] Registry’yi aynı 8000 portunda yeniden aç; kayıtlı build için uygun sürüm seçimi sürsün. Yerel `.dsn` değişikliği veya çekiş sırasında değişen binding varsa güncelleme durup dosyaları korusun.
 
 ## Geri alma ve klavye — 8 Ekim 2026
 

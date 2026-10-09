@@ -1,11 +1,10 @@
-import { readFile, readdir, lstat, mkdir, writeFile, link, unlink, rmdir, rm, open } from 'node:fs/promises';
+import { readFile, readdir, lstat, mkdir, writeFile, link, unlink, rmdir, rm, open, rename } from 'node:fs/promises';
 import { constants } from 'node:fs';
-import { dirname, basename, resolve, relative, join } from 'node:path';
+import { dirname, basename, resolve, relative, join, sep, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash, randomUUID } from 'node:crypto';
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
-const version = '1.0.0';
 const safePath = (path) => typeof path === 'string' && !path.includes('\\') && !path.includes(':')
   && !/[\u0000-\u001f\u007f]/u.test(path) && path.split('/').every((part) => part && !part.startsWith('.'));
 const b64 = (bytes) => Buffer.from(bytes).toString('base64');
@@ -129,20 +128,24 @@ export async function installPull(staging, bindingTemp, destination, bindingPath
   }
 }
 
-export async function pull(identity, { cwd = process.cwd(), registry = process.env.DESEN_REGISTRY, fetcher = fetch, runner = rust, bindings = 'desen/bindings.json' } = {}) {
-  if (!/^[A-Za-z0-9][A-Za-z0-9._-]*\/[A-Za-z0-9][A-Za-z0-9._-]*$/u.test(identity ?? '')) throw new Error('first pull needs owner/name');
+function registryUrl(registry) {
   if (!registry) throw new Error('set DESEN_REGISTRY to the publication service URL');
   const url = new URL(registry);
   if (url.protocol !== 'https:' && !(url.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname))) throw new Error('registry must use HTTPS or loopback HTTP');
   if (url.username || url.password || url.hash || url.search) throw new Error('invalid registry URL');
-  const name = identity.split('/')[1];
-  const destination = join(cwd, 'desen', `${name}.desen`), bindingPath = resolve(cwd, bindings);
-  if (await exists(destination) || await exists(bindingPath)) throw new Error('the existing package and bindings are preserved; registered compatible updates are not available yet');
-  const endpoint = new URL(`v1/packages/${identity}`, url.href.endsWith('/') ? url.href : `${url.href}/`);
-  const response = await fetcher(endpoint, { signal: AbortSignal.timeout(30000), redirect: 'error' });
-  if (!response.ok) throw new Error(`registry returned ${response.status}`);
+  if (!url.href.endsWith('/')) url.pathname += '/';
+  return url;
+}
+
+async function request(url, fetcher, options = {}) {
+  const response = await fetcher(url, { signal: AbortSignal.timeout(30000), redirect: 'error', ...options });
   const wire = await responseBytes(response);
-  const publication = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(wire));
+  const value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(wire));
+  if (!response.ok) throw new Error(value.error ?? `registry returned ${response.status}`);
+  return value;
+}
+
+async function verify(publication, identity, runner) {
   if (publication.identity !== identity || !/^[0-9a-f]{64}$/u.test(publication.hash) || typeof publication.archive?.data !== 'string') throw new Error('invalid publication metadata');
   const archive = Buffer.from(publication.archive.data, 'base64');
   if (b64(archive) !== publication.archive.data || createHash('sha256').update(archive).digest('hex') !== publication.hash) throw new Error('published archive hash mismatch');
@@ -150,27 +153,172 @@ export async function pull(identity, { cwd = process.cwd(), registry = process.e
   const prepared = await runner({ operation: 'bindings', files });
   if (prepared.exit !== 0 || prepared.identity !== identity) throw new Error(prepared.error ?? 'published package failed verification');
   if (prepared.version !== publication.version || prepared.engine !== publication.engine) throw new Error('publication metadata does not match its package');
+  return { files, prepared };
+}
+
+function bindingIdentity(text) {
+  const value = JSON.parse(text);
+  if (value.desen !== 1 || !/^[a-z0-9]+(?:-[a-z0-9]+)*\/[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(value.package ?? '')) throw new Error('invalid bindings package identity');
+  return value.package;
+}
+
+async function regularText(path) {
+  const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+  try {
+    const stat = await handle.stat();
+    if (!stat.isFile()) throw new Error('bindings must be an ordinary file');
+    if (stat.size > 16 * 1024 * 1024) throw new Error('bindings exceed the registry request budget');
+    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(await handle.readFile());
+  } finally { await handle.close(); }
+}
+
+export async function register({ cwd = process.cwd(), registry = process.env.DESEN_REGISTRY, token = process.env.DESEN_REGISTRY_TOKEN, fetcher = fetch, runner = rust, bindings = 'desen/bindings.json' } = {}) {
+  const url = registryUrl(registry);
+  if (!token || /[\u0000-\u0020\u007f]/u.test(token)) throw new Error('set DESEN_REGISTRY_TOKEN to register this app build');
+  const text = await regularText(resolve(cwd, bindings)), identity = bindingIdentity(text);
+  const engine = (await runner({ operation: 'version' })).version;
+  const body = JSON.stringify({ identity, engine, bindings: text });
+  const result = await request(new URL('v1/builds', url), fetcher, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body });
+  const hash = createHash('sha256').update(text).digest('hex');
+  if (result.identity !== identity || result.engine !== engine || result.bindingsHash !== hash) throw new Error('registration metadata does not match this app build');
+  return result;
+}
+
+function equalFiles(a, b) {
+  return Object.keys(a).length === Object.keys(b).length && Object.entries(a).every(([path, bytes]) => b[path] === bytes);
+}
+
+async function unchanged(dir, files) {
+  const stat = await lstat(dir);
+  if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error('existing package must be an ordinary directory');
+  const current = await filesOf(dir);
+  if (current.notRegular.length || !equalFiles(current.files, files)) throw new Error('local package changes are preserved; restore the published copy before pulling');
+  async function hidden(directory) {
+    for (const entry of await readdir(directory, { withFileTypes: true })) {
+      if (entry.name.startsWith('.')) throw new Error('local hidden package files are preserved; move them outside the package before pulling');
+      if (entry.isDirectory()) await hidden(join(directory, entry.name));
+    }
+  }
+  await hidden(dir);
+}
+
+async function stageFiles(staging, files) {
+  await mkdir(staging);
+  for (const [path, encoded] of Object.entries(files)) {
+    const target = join(staging, path);
+    await mkdir(dirname(target), { recursive: true });
+    await writeFile(target, Buffer.from(encoded, 'base64'), { flag: 'wx' });
+  }
+}
+
+// The old directory remains recoverable until every replacement file has
+// been claimed exclusively. Bindings are read again before committing.
+export async function updatePull(staging, destination, previous, bindingPath, bindingText) {
+  const backup = join(dirname(destination), `.${basename(destination)}-backup-${randomUUID()}`);
+  await unchanged(destination, previous);
+  if (await regularText(bindingPath) !== bindingText) throw new Error('bindings changed during pull; retry after registering them');
+  await rename(destination, backup);
+  const directories = [], installed = [];
+  try {
+    await unchanged(backup, previous);
+    if (await regularText(bindingPath) !== bindingText) throw new Error('bindings changed during pull; retry after registering them');
+    await mkdir(destination); directories.push(destination);
+    const staged = await filesOf(staging), made = new Set([destination]);
+    if (staged.notRegular.length) throw new Error('staged package contains a nonregular file');
+    for (const path of Object.keys(staged.files)) {
+      const parts = path.split('/');
+      for (let i = 1; i < parts.length; i++) {
+        const directory = join(destination, ...parts.slice(0, i));
+        if (!made.has(directory)) { await mkdir(directory); directories.push(directory); made.add(directory); }
+      }
+      const source = join(staging, path), target = join(destination, path);
+      const stat = await lstat(source); await link(source, target);
+      installed.push({ path: target, stat, bytes: Buffer.from(staged.files[path], 'base64') });
+    }
+    if (await regularText(bindingPath) !== bindingText) throw new Error('bindings changed during pull; retry after registering them');
+    await unchanged(backup, previous);
+    await unchanged(destination, staged.files);
+  } catch (error) {
+    for (const file of installed.reverse()) {
+      const stat = await lstat(file.path).catch(() => null);
+      if (stat?.dev === file.stat.dev && stat?.ino === file.stat.ino) {
+        const bytes = await readFile(file.path).catch(() => null);
+        if (bytes?.equals(file.bytes)) await unlink(file.path).catch(() => {});
+      }
+    }
+    for (const directory of directories.reverse()) await rmdir(directory).catch(() => {});
+    if (!(await exists(destination))) await rename(backup, destination);
+    else error.message += `; previous package retained at ${backup}`;
+    throw error;
+  }
+  await rm(backup, { recursive: true });
+}
+
+export async function pull(identity, { cwd = process.cwd(), registry = process.env.DESEN_REGISTRY, fetcher = fetch, runner = rust, bindings = 'desen/bindings.json' } = {}) {
+  const url = registryUrl(registry), bindingPath = resolve(cwd, bindings);
+  const hasBindings = await exists(bindingPath);
+  const bindingText = hasBindings ? await regularText(bindingPath) : undefined;
+  if (hasBindings) {
+    const registered = bindingIdentity(bindingText);
+    if (identity && identity !== registered) throw new Error('given package identity differs from existing bindings');
+    identity = registered;
+  }
+  if (!/^[a-z0-9]+(?:-[a-z0-9]+)*\/[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(identity ?? '')) throw new Error('first pull needs owner/name');
+  const name = identity.split('/')[1], destination = join(cwd, 'desen', `${name}.desen`);
+  const bindingRelative = relative(destination, bindingPath);
+  if (bindingRelative !== '..' && !bindingRelative.startsWith(`..${sep}`) && !isAbsolute(bindingRelative)) throw new Error('bindings must remain outside the published package');
+  const existing = await exists(destination);
+  if (existing !== hasBindings) throw new Error('existing package and bindings must both be present; their files are preserved');
+  let previous;
+  if (existing) {
+    const current = await filesOf(destination);
+    const prepared = await runner({ operation: 'bindings', ...current });
+    if (prepared.exit !== 0 || prepared.identity !== identity) throw new Error('local package changes are preserved; existing package failed verification');
+    const endpoint = new URL(`v1/packages/${identity}`, url); endpoint.searchParams.set('version', prepared.version);
+    const pinned = await request(endpoint, fetcher);
+    previous = (await verify(pinned, identity, runner)).files;
+    await unchanged(destination, previous);
+  }
+  const engine = (await runner({ operation: 'version' })).version;
+  const publication = existing
+    ? await request(new URL('v1/releases', url), fetcher, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ identity, engine, bindingsHash: createHash('sha256').update(bindingText).digest('hex') }) })
+    : await request(new URL(`v1/packages/${identity}`, url), fetcher);
+  const { files, prepared } = await verify(publication, identity, runner);
+  if (existing) {
+    const checked = await runner({ operation: 'check', files, bindings: bindingText });
+    if (checked.exit !== 0) throw new Error('released package failed the local deploy check; existing files are preserved');
+  }
+  if (existing && equalFiles(files, previous)) return { identity, version: publication.version, destination, bindings: bindingPath };
   const parent = dirname(destination);
+  if (await exists(parent) && !(await lstat(parent)).isDirectory()) throw new Error('desen directory must be an ordinary directory');
   await mkdir(parent, { recursive: true }); await mkdir(dirname(bindingPath), { recursive: true });
+  const lockPath = join(parent, `.${name}.pull-lock`);
+  const lock = await open(lockPath, 'wx');
   const staging = join(parent, `pending-${randomUUID()}`), bindingTemp = join(dirname(bindingPath), `pending-${randomUUID()}.json`);
   try {
-    await mkdir(staging);
-    for (const [path, encoded] of Object.entries(files)) { const target = join(staging, path); await mkdir(dirname(target), { recursive: true }); await writeFile(target, Buffer.from(encoded, 'base64'), { flag: 'wx' }); }
-    await writeFile(bindingTemp, `${JSON.stringify(prepared.bindings, null, 2)}\n`, { flag: 'wx' });
-    if (await exists(destination) || await exists(bindingPath)) throw new Error('pull destination was created by another operation');
-    await installPull(staging, bindingTemp, destination, bindingPath, Object.keys(files));
-  } finally { await rm(staging, { force: true, recursive: true }); await rm(bindingTemp, { force: true }); }
+    await stageFiles(staging, files);
+    if (existing) await updatePull(staging, destination, previous, bindingPath, bindingText);
+    else {
+      await writeFile(bindingTemp, `${JSON.stringify(prepared.bindings, null, 2)}\n`, { flag: 'wx' });
+      if (await exists(destination) || await exists(bindingPath)) throw new Error('pull destination was created by another operation');
+      await installPull(staging, bindingTemp, destination, bindingPath, Object.keys(files));
+    }
+  } finally {
+    await rm(staging, { force: true, recursive: true }); await rm(bindingTemp, { force: true });
+    await lock.close(); await unlink(lockPath);
+  }
   return { identity, version: publication.version, destination, bindings: bindingPath };
 }
 
 export async function main(args, { cwd = process.cwd(), out = console.log, err = console.error } = {}) {
-  if (args[0] === '--version') { out(`desen ${version}`); return 0; }
+  if (args[0] === '--version') { out(`desen ${(await rust({ operation: 'version' })).version}`); return 0; }
   const command = args.shift();
-  if (!command || ['help', '--help'].includes(command)) { out('usage: desen check|fmt [--package dir] | pull owner/name [--bindings file]'); return 0; }
-  if (command === 'pull') {
-    const identity = args.shift(); let bindings;
-    if (args[0] === '--bindings') { args.shift(); bindings = args.shift(); }
-    if (args.length) { err('desen pull: invalid arguments'); return 2; }
+  if (!command || ['help', '--help'].includes(command)) { out('usage: desen check|fmt [--package dir] | pull [owner/name] [--bindings file] | register [--bindings file]'); return 0; }
+  if (command === 'pull' || command === 'register') {
+    const identity = command === 'pull' && args[0] && !args[0].startsWith('-') ? args.shift() : undefined; let bindings;
+    if (args[0] === '--bindings') { args.shift(); bindings = args.shift(); if (!bindings) { err('desen: --bindings needs a file'); return 2; } }
+    if (args.length) { err(`desen ${command}: invalid arguments`); return 2; }
+    if (command === 'register') { const result = await register({ cwd, bindings }); out(`${result.identity} registered for engine ${result.engine}`); return 0; }
     const result = await pull(identity, { cwd, bindings }); out(`${result.identity}@${result.version} → ${relative(cwd, result.destination)}`); return 0;
   }
   if (!['check', 'fmt'].includes(command)) { err(`desen: command ${command} is not implemented`); return 2; }

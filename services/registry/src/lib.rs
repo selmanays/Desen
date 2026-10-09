@@ -25,6 +25,9 @@ use desen_store::{Files, Store};
 
 pub mod http;
 mod interface;
+mod release;
+
+pub use release::Registration;
 
 pub const MAX_PUBLICATION_BYTES: usize = 16 * 1024 * 1024;
 

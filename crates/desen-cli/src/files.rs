@@ -32,6 +32,13 @@ fn run(input: &[u8]) -> Result<Json, String> {
         Some(Json::String(s)) => s.as_str(),
         _ => return Err("missing CLI operation".into()),
     };
+    if operation == "version" {
+        let (major, minor, patch) = desen_core::engine::load::ENGINE_VERSION;
+        return Ok(Json::Object(vec![
+            ("exit".into(), Json::Number(0.0)),
+            ("version".into(), Json::String(format!("{major}.{minor}.{patch}"))),
+        ]));
+    }
     let Some(Json::Object(given)) = input.get("files") else {
         return Err("missing files".into());
     };
