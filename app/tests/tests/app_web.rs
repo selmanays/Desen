@@ -10,6 +10,8 @@
 
 #[path = "app_web/file_store.rs"]
 mod file_store;
+#[path = "app_web/inline_names.rs"]
+mod inline_names;
 #[path = "support/instance_layers.rs"]
 mod instance_layers;
 #[path = "support/marks.rs"]
@@ -2087,7 +2089,11 @@ fn add_on_a_layers_row_bears_the_thing_inside_that_thing() {
     p.press(add);
     let panel = thing("properties-panel");
     let layer = p.layer_row(&panel);
-    p.press(layer);
+    // The row's padding keeps the Add action; its name is a selection and rename control.
+    p.reveal_sidebar_control(layer);
+    let b = p.engine.bounds(layer).unwrap();
+    p.click((b.x + 2.0) as f32, (b.y + b.height / 2.0) as f32);
+    p.tick();
     p.save("playground-add-on-a-layers-row");
     let born = thing("properties-panel/thing-1");
     let names = layer_names(&p);

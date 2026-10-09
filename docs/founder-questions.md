@@ -4,6 +4,12 @@ Kurucunun sorgulamasıyla ortaya çıkan önemli konular. Her soru neyi açığa
 
 Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **uygulanıyor**, **kapandı**.
 
+## 2026-10-09 — Yerinde Thing adlandırma
+
+**Talimat.** Layers’taki Thing adları ve tuvaldeki kök adları çift tıklamayla düzenlenebilsin; akış App tasarımında kurulsun. Genel input ve belge komutları kullanılır. Görünen çeşit adı ortak Thing adına dönüştürülmez; kendi örnek entry’sini düzenler. İnsan kontrolü `app/docs/human-run.md` listesindedir.
+
+Canlı kontrol, mevcut `input.selection` bind’inin metin modeline uygulanmadığını gösterdi. Evrensel input bağlantısı spec’teki aralığı uygular; adlandırma davranışı App şablonlarında kalır.
+
 ## 2026-10-09 — Tek proje açma akışı
 
 **Karar: kapandı.** Kurucu iki açma seçeneğinin farkını ve gerekliliğini sordu; tek Open project akışında birleştirilmesini istedi. Seçilen klasörde geçmiş varsa yüklenir, yoksa yalnız tasarım açılır; geçmiş ilk kayıtta oluşur. Eski ayrı kontrol ve ona bağlı state/handler kaldırılır. Geçmiş bozuksa hata verilir; dosya erişimi seçilen klasörle sınırlıdır.

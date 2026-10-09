@@ -603,3 +603,43 @@ fn a_row_that_ends_a_composition_resets_the_shells_ime() {
         (TextInputPhase::Update, "abcxy", true, None, true)
     );
 }
+
+/// A selection authored after focus reaches the editing model, including when
+/// the same task switches a display-only input into an editable one.
+#[test]
+fn an_authored_selection_replaces_the_name_when_editing_starts() {
+    let mut engine = running_app(
+        "thing app\n  geometry.size: 200\n  state.local: { $editing = false, $value = \"thing-1\" }\n\n  thing field\n    geometry.size.width: 200\n    input.type: line\n    input.value: $value\n    input.editable: $editing\n    input.selection: $editing ? { start: 0, end: 7 } : none\n    interaction.focus.focusable: true\n    interaction.pointer.double-click: set $editing = true\n",
+    );
+    click(&mut engine, 3.0, 1, 5.0, 5.0);
+    click(&mut engine, 3.1, 3, 5.0, 5.0);
+    tick(&mut engine, 3.5);
+    engine.send(text_event(4.0, 5, TextEvent::Insert { text: "card".into() }));
+    tick(&mut engine, 4.5);
+    assert_eq!(engine.state("screens/app.dsn#app", "value"), Some(text("card")));
+    engine.send(key(5.0, 7, "ArrowLeft", true));
+    engine.send(key(6.0, 9, "ArrowLeft", true));
+    engine.send(key(7.0, 11, "ArrowRight", true));
+    engine.send(text_event(8.0, 13, TextEvent::Insert { text: "X".into() }));
+    tick(&mut engine, 8.5);
+    assert_eq!(engine.state("screens/app.dsn#app", "value"), Some(text("carX")));
+}
+
+/// Selection indices count graphemes; subsequent native caret moves keep their
+/// own selection rather than repeatedly applying the authored range.
+#[test]
+fn a_bound_selection_edits_graphemes_and_keeps_later_caret_moves() {
+    let mut engine = running_app(
+        "thing app\n  geometry.size: 200\n  state.local: { $value = \"a🙂éz\", $range: desen::TextRange = { start: 0, end: 0 } }\n\n  thing field\n    geometry.size.width: 200\n    input.type: line\n    input.value: $value\n    input.selection: $range\n    interaction.keyboard.key(\"F2\"): set $range = { start: 1, end: 3 }\n",
+    );
+    click(&mut engine, 3.0, 1, 5.0, 5.0);
+    engine.send(key(4.0, 3, "F2", false));
+    tick(&mut engine, 4.5);
+    engine.send(text_event(5.0, 5, TextEvent::Insert { text: "X".into() }));
+    tick(&mut engine, 5.5);
+    assert_eq!(engine.state("screens/app.dsn#app", "value"), Some(text("aXz")));
+    engine.send(key(6.0, 7, "ArrowLeft", false));
+    engine.send(text_event(7.0, 9, TextEvent::Insert { text: "Y".into() }));
+    tick(&mut engine, 7.5);
+    assert_eq!(engine.state("screens/app.dsn#app", "value"), Some(text("aYXz")));
+}

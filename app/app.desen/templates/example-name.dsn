@@ -8,7 +8,7 @@ thing example-name
   interaction.pointer.press: stop
   interaction.pointer.release: stop
   interaction.focus.focusable: true
-  events.custom: [press]
+  events.custom: [press, rename: { name: text }]
   accessibility.role: button
   accessibility.label: $label
   structure.template: true
@@ -18,6 +18,38 @@ thing example-name
   ]
 
   thing label
-    content.text.value: $label
+    geometry.size.min.width: $editing ? 40 : 0
+    appearance.fill.color: $editing ? #FFFFFF : none
     content.text.size: 11
     content.text.fill: $selected or $hovered or parent.interaction.pointer.hovered ? $color : #6B6B6B
+    interaction.pointer.double-click: [
+      if not $editing then [
+        set $text = $label,
+        set $editing = true,
+      ],
+      stop,
+    ]
+    interaction.keyboard.key("Escape"): if $editing then [
+      set $editing = false,
+      set $text = $label,
+      stop,
+      prevent,
+    ]
+    interaction.focus.focusable: true
+    input.value: $text
+    input.type: line
+    input.editable: $editing
+    input.selection: $editing ? { start: 0, end: count($label) } : none
+    input.commit: if $editing then [
+      let $name = trim(event.value),
+      set $editing = false,
+      set $text = $label,
+      if $name != "" and $name != $label then emit rename { name: $name },
+      stop,
+    ]
+    state.local: { $editing: boolean = false, $text: text = $label }
+    logic.when($label, changes): [
+      set $text = $label,
+      set $editing = false,
+    ]
+    accessibility.label: $label

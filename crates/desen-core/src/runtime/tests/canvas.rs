@@ -286,7 +286,7 @@ fn each_playground_template_expands_from_its_example() {
     let document = playground();
     for (template, step, child, path, value) in [
         ("page-item", "[page]", Some("name/label"), "content.text.value", text("pages/home.dsn")),
-        ("layer-row", "[thing]", Some("name"), "content.text.value", text("sidebar")),
+        ("layer-row", "[thing]", Some("name"), "input.value", text("sidebar")),
         ("property-row", "[written]", Some("name"), "content.text.value", text("appearance.fill.color")),
         ("properties-panel", "[selected]", Some("title"), "content.text.value", text("Properties")),
         ("tool-button", "[inactive]", Some("label"), "content.text.value", text("Button")),

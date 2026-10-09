@@ -1932,10 +1932,12 @@ impl InputState {
         let value = value_leaf(cx, input);
         // Its `input.type` went in this task: it is no text input (I1).
         let Some(config) = config_of(cx, input) else { return };
+        let selection = selection_of(cx, input);
         let model = self.texts.entry(input).or_insert_with(|| TextInput::new(&value, config));
-        let mut outcome = catch_up(model, &value, config, cx.t);
+        let mut outcome = catch_up(model, &value, config, selection, cx.t);
         let gained = model.focus_gained(cx.t, by_pointer);
         outcome.selection_changed |= gained.selection_changed;
+        outcome.selection_changed |= sync_selection(model, selection);
         // A focus move that shows the input shows its caret too (I9, 06
         // §7.8); a press puts the caret at the pointer instead.
         if !by_pointer {
@@ -2085,8 +2087,9 @@ impl InputState {
             self.write_focus(cx);
             return;
         };
+        let selection = selection_of(cx, thing);
         let Some(model) = self.texts.get_mut(&thing) else { return };
-        let mut outcome = catch_up(model, &value, config, cx.t);
+        let mut outcome = catch_up(model, &value, config, selection, cx.t);
         let commit = outcome.commit.take();
         if outcome.selection_changed {
             self.reveal_caret(cx, thing);
@@ -2115,10 +2118,12 @@ impl InputState {
                 Value::Text(v) => v,
                 _ => Rc::from(""),
             };
+            let selection = selection_of(cx, thing);
             let Some(model) = self.texts.get_mut(&thing) else { continue };
-            if model.value() != &*value {
-                let mut outcome = model.set_value_external(&value, false, cx.t, &UNICODE);
-                outcome.value_changed = false;
+            let mut outcome = model.set_value_external(&value, selection.is_some(), cx.t, &UNICODE);
+            outcome.selection_changed |= sync_selection(model, selection);
+            outcome.value_changed = false;
+            if outcome.selection_changed {
                 self.apply(cx, thing, outcome, false);
             }
         }
@@ -2616,11 +2621,44 @@ fn value_leaf(cx: &mut Cx<'_>, thing: ThingId) -> Rc<str> {
 /// the rows: a session they end takes its composition into the value and
 /// commits (06 §9.3 item 7). The outcome writes what the model changed;
 /// the leaf's own value is not written back.
-fn catch_up(model: &mut TextInput, value: &str, config: InputConfig, t: f64) -> EditOutcome {
-    let external = model.set_value_external(value, false, t, &UNICODE);
+fn catch_up(
+    model: &mut TextInput,
+    value: &str,
+    config: InputConfig,
+    selection: Option<TextRange>,
+    t: f64,
+) -> EditOutcome {
+    let external = model.set_value_external(value, selection.is_some(), t, &UNICODE);
+    let selected = sync_selection(model, selection);
     let mut outcome = model.set_config(config, t, &UNICODE);
-    outcome.selection_changed |= external.selection_changed;
+    outcome.selection_changed |= external.selection_changed || selected;
     outcome
+}
+
+/// Read the effective bind edge, including the user's held caret movements.
+fn selection_of(cx: &mut Cx<'_>, thing: ThingId) -> Option<TextRange> {
+    if cx.bind_source(thing, leaf!("input.selection")) == BindSource::Uncontrolled {
+        return None;
+    }
+    let Value::Record(fields) = cx.leaf(thing, leaf!("input.selection")) else { return None };
+    let (Some(Value::Number(start)), Some(Value::Number(end))) = (fields.get("start"), fields.get("end"))
+    else {
+        return None;
+    };
+    (start.is_finite() && end.is_finite())
+        .then_some(TextRange { start: start.max(0.0).floor() as u32, end: end.max(0.0).floor() as u32 })
+}
+
+fn sync_selection(model: &mut TextInput, selection: Option<TextRange>) -> bool {
+    let Some(range) = selection else { return false };
+    let count = u32::try_from(crate::unicode::grapheme_count(model.value())).unwrap_or(u32::MAX);
+    let range = TextRange {
+        start: range.start.min(range.end).min(count),
+        end: range.start.max(range.end).min(count),
+    };
+    // An equal ordered range can have a backwards anchor: keep its moving end.
+    range != model.selection_graphemes(&UNICODE)
+        && model.set_selection_graphemes(&UNICODE, range).selection_changed
 }
 
 /// The model configuration from the input's rows (schema/03 I1–I9) as

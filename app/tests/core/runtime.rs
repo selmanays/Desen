@@ -158,7 +158,7 @@ fn layer_labels(h: &mut Harness) -> Vec<Value> {
     rows.into_iter()
         .map(|r| {
             let name = h.find(&format!("{}/.name", h.rt.identity(r).unwrap()));
-            h.leaf(name, "content.text.value")
+            h.leaf(name, "input.value")
         })
         .collect()
 }
@@ -739,7 +739,7 @@ fn opening_a_template_clears_the_selection_and_draws_its_examples() {
     press(&mut h, row);
     assert!(h.rt.find(&format!("{ROOT}/properties-panel")).is_some());
     for (template, step, child, path, value) in [
-        ("layer-row", "[thing]", Some("name"), "content.text.value", text("sidebar")),
+        ("layer-row", "[thing]", Some("name"), "input.value", text("sidebar")),
         ("node-view", "", None, "geometry.size.width", Value::Number(100.0)),
         ("page-item", "[page]", Some("name/label"), "content.text.value", text("pages/home.dsn")),
         ("property-row", "[written]", Some("name"), "content.text.value", text("appearance.fill.color")),

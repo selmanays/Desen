@@ -1039,7 +1039,9 @@ impl Driver {
         if state(&self.control("button", "Add")?, "pressed") != Some("true") {
             return Err("Add is not pressed".into());
         }
-        self.press(&row)?;
+        // The name selects or edits the Thing. Add uses the row's left
+        // padding, clear of both its name and its expand control.
+        self.click(row.bounds.x + 2.0, row.bounds.y + row.bounds.height / 2.0)?;
         let added: Vec<String> =
             self.layer_rows().into_iter().map(|(i, _)| i).filter(|i| !before.contains(i)).collect();
         let [new] = added.as_slice() else { return Err(format!("Add inside `{inside}` adds {added:?}")) };
@@ -1226,7 +1228,10 @@ impl Driver {
             // A page change keeps the canvas view. Reveal its first root
             // before choosing the nearby text and other drawn targets.
             let title = format!("{ROOT}/stage/workspace/overlay/name[");
-            let first = self.editor().find(|n| n.id.starts_with(&title)).map(|n| n.id.clone());
+            let first = self
+                .editor()
+                .find(|n| n.id.starts_with(&title) && n.id.ends_with("/.label"))
+                .map(|n| n.id.clone());
             if let Some(first) = first {
                 self.reveal_canvas(&first)?;
             }
@@ -1240,7 +1245,14 @@ impl Driver {
                 let identity = if !target.source.split_once('#').unwrap().1.contains('/') {
                     let canvas = last_key(&target.node).unwrap();
                     let label = format!("{ROOT}/stage/workspace/overlay/name{}", key(&canvas));
-                    if self.nodes.contains_key(&label) { label } else { target.node.clone() }
+                    let field = format!("{label}/.label");
+                    if self.nodes.contains_key(&field) {
+                        field
+                    } else if self.nodes.contains_key(&label) {
+                        label
+                    } else {
+                        target.node.clone()
+                    }
                 } else {
                     target.node.clone()
                 };

@@ -13,7 +13,7 @@ thing layer-row
   interaction.pointer.click: emit press
   interaction.focus.focusable: true
   interaction.cursor: pointer
-  events.custom: [press, expand]
+  events.custom: [press, expand, name-press, rename: { name: text }]
   accessibility.role: button
   accessibility.label: $label
   accessibility.state.selected: $selected
@@ -59,9 +59,45 @@ thing layer-row
       content.text.fill: #6B6B6B
 
   thing name
-    content.text.value: $label
+    geometry.size.min.width: $editing ? 40 : 0
+    appearance.fill.color: $editing ? #FFFFFF : none
     content.text.size: 12
     content.text.fill: $drawn ? #1E1E1E : #9A9A9A
+    interaction.pointer.click: [
+      emit name-press,
+      stop,
+    ]
+    interaction.pointer.double-click: [
+      if not $editing then [
+        set $text = $label,
+        set $editing = true,
+      ],
+      stop,
+    ]
+    interaction.keyboard.key("Escape"): if $editing then [
+      set $editing = false,
+      set $text = $label,
+      stop,
+      prevent,
+    ]
+    interaction.focus.focusable: true
+    input.value: $text
+    input.type: line
+    input.editable: $editing
+    input.selection: $editing ? { start: 0, end: count($label) } : none
+    input.commit: if $editing then [
+      let $name = trim(event.value),
+      set $editing = false,
+      set $text = $label,
+      if $name != "" and $name != $label then emit rename { name: $name },
+      stop,
+    ]
+    state.local: { $editing: boolean = false, $text: text = $label }
+    logic.when($label, changes): [
+      set $text = $label,
+      set $editing = false,
+    ]
+    accessibility.label: $label
 
   thing template
     existence.mounted: $template != none

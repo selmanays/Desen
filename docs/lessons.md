@@ -2,6 +2,10 @@
 
 Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğrusunu söyleyen kaynak. En yeni ders en üsttedir.
 
+## 2026-10-09 — Test, tasarımın metin seçimini gizlememeli
+
+Yerinde adlandırma testinin Ctrl+A yardımcısı, çift tıklamada yazılmış `input.selection` aralığının düzenleme modeline ulaşmadığını gizledi. Canlı denemede yeni metin eski ada eklendi. Genel bind bağlantısı düzeltildi; test artık çift tıklama sonrası doğrudan yazar. Kullanıcının yapmayacağı bir yardımcı adımla eksik davranışı tamamlama.
+
 ## 2026-10-09 — Teknik açma yollarını ayrı ürün seçenekleri yapma
 
 Geçmişsiz kaynak ve sürümlü depo açmayı iki ayrı buton olarak sundum. Bunlar farklı proje türleri değil; tek açma akışı seçilen klasördeki geçmişi yüklemeli, yoksa yalnız dosyaları açmalı. Altyapı ayrımını tasarımcının seçim yapmak zorunda olduğu bir ayrım haline getirme.

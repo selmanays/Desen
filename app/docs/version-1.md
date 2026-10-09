@@ -105,6 +105,8 @@ Editörün işlevleri ve tasarımcıya yönelik arayüzü birlikte geliştirilir
 - Belge thing'inin çizimi olmadığı için çerçevesi yoktur.
 
 **Thing ve örnek adları**
+- Layers’taki Thing adına veya tuvaldeki kök adına çift tıklamak yerinde düzenlemeyi açar; adın tamamı seçilir. Enter veya başka yere tıklamak onaylar, Escape vazgeçirir. Boş ad değişiklik yapmaz; reddedilen ad Properties’teki ilgili Name veya Variant name satırında açıklanır. Ad düzenleme Add aracında Thing eklemez.
+- Ortak Thing adı genel `rename` komutuyla değişir; referanslar ve seçilen instance kopyası korunur. Görünen ad bir çeşit adıysa yalnız o `structure.example` entry’si değiştirilir; diğer ifadeler korunur.
 - Her bağımsız root’un sol üst köşesinin hemen üstünde bir ad vardır: adlandırılmış örnekte örnek adı, diğerlerinde kaynak Thing’in adı. Kök seçiliyken veya yalnız kendi adı hover olduğunda seçim kenarlığıyla aynı mavi veya mor; diğer durumlarda gri (`#6B6B6B`) ve 11 px görünür ([language/08](../../docs/language/08-document-editor.md) §9.5 madde 3). Gövde veya child hover'ı kök adını renklendirmez. `example-name` template’i tıklanınca `press` olayı üretir; App’in instance’ı o çizimin kökünü seçer. Etiket katmanı scroller’ın `absolute` child’ıdır: yazı zoom’dan etkilenmez, üstündeki kaydırma ve zoom girdisi scroller’a ulaşır. Etiket açık belgenin Layers’ına eklenmez. Altındaki 4 px boşluk ve konumu geometry property’leriyle tanımlıdır; pan ve zoom sırasında kökü izler, yazı boyutu değişmez.
 
 **Layers panel (sol, Pages'in altında)**
@@ -116,7 +118,7 @@ Editörün işlevleri ve tasarımcıya yönelik arayüzü birlikte geliştirilir
 - Template çalışma alanında ortak tanımın altında her çeşit (`structure.example`) ayrı bir daldır. Çocuklu ilk dal açık başlar; diğer çocuklu dallar kapalıdır. Dalın içindeki satırlar ortak kaynak ağacını ve instance içlerini o örneğin runtime kimlikleriyle gösterir; yeni Thing yaratılmaz. Canvas’tan seçim ilgili dalı açar, o çizimin seçimini ve parametre bağlamını korur.
 - `+ Variant`, seçili örneğin argument, state ve zorlanmış okumalarını kopyalar; `example-<n>` adı tek olacak şekilde seçilir. Ad ve değerler sağ panelden değiştirilir. Template’te örnek yoksa ilk düzenlenebilir örnek oluşturulur.
 - Kaynak seçiminde kaynak satırı, runtime seçiminde tam o node'un satırı vurgulanır.
-- Add seçiliyken bir satıra basmak o satırın thing'inin içine bir thing doğurur (`add`, `inside`). Canvas'ta çizilmeyen thing'lere, örneğin kapalı bir panelin içine, böyle eklenir. Yeni thing seçilir ve tool Select'e döner.
+- Add seçiliyken satırın ad dışındaki gövdesine basmak o satırın thing'inin içine bir thing doğurur (`add`, `inside`). Canvas'ta çizilmeyen thing'lere, örneğin kapalı bir panelin içine, böyle eklenir. Yeni thing seçilir ve tool Select'e döner.
 
 **Properties panel (sağ)**
 - Bir template çeşidi seçilince `Variant values` bölümü onun adını, root parametrelerinin atamalarını, yazılmış state ve zorlanmış okuma değerlerini gösterir. Çocuk seçimi aynı çeşit bağlamını korur. Bir değeri düzenlemek yalnız o örneğin `structure.example` girişini değiştirir; yanlış tür ve çakışan ad genel checker ile reddedilir. Boş argument, atamayı kaldırır; template’in açıkça yazdığı default varsa ipucunda görünür.

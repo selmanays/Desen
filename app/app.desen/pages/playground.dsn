@@ -359,7 +359,61 @@ thing playground
       set $selection = none,
     ],
   ]
-  events.custom: [delete-selection]
+  events.on.edit-example: [
+    let $sourceBefore = $source ?? "",
+    let $rootBefore = $exampleOwner.id ?? "",
+    let $suffix = $selectedDrawing == none ? none : slice($selection.id ?? "", count($selectedDrawing.node.id)),
+    let $copy = $selectedDrawing.copy ?? 0,
+    let $done = run-command($document, event.command, $sourceBefore, $open.file),
+    if $done.refusal != none then set $refusal = { key: event.row, message: first($done.diagnostics).message ?? $done.refusal } else [
+      set $document = $done.document,
+      set $exampleContext = { root: $rootBefore, index: event.index },
+      let $drawing = first(concat(filter($drawings, $d -> "{$open.file}#{$d.root}" == $rootBefore and $d.index == event.index and $d.copy == $copy), filter($drawings, $d -> "{$open.file}#{$d.root}" == $rootBefore and $d.index == event.index))),
+      let $there = $drawing == none ? [] : concat([$drawing.node], tree-flatten($drawing.node)),
+      let $node = first(compact([find($there, $n -> $suffix != none and $n.id == "{$drawing.node.id}{$suffix}").id, find($there, $n -> $n.source == $sourceBefore).id])),
+      set $selection = $node == none ? { id: $sourceBefore, canvas: false } : { id: $node, canvas: true },
+      set $refusal = none,
+    ],
+  ]
+  // Names at every entry point use the same document commands and selection reconciliation.
+  events.on.rename-label: if event.index == none then emit rename-thing { command: { op: rename, target: event.subject, name: event.name } } else [
+    let $raw = find($things, $t -> $t.id == event.subject).node.properties["structure.example"].value,
+    let $items = match $raw { expr: get($raw, ["op"]) == "list", _: false } ? get($raw, ["items"]) : match $raw {
+      list: $raw,
+      _: [
+        { name: default, arguments: $raw ?? {} },
+      ],
+    },
+    let $entry = get($items, [event.index]),
+    let $fields = match $entry { expr: get($entry, ["op"]) == "record", _: false } ? get($entry, ["entries"]) : entries($entry),
+    let $name = check-value("value", event.name),
+    let $errors = filter($name.diagnostics, $d -> $d.severity == error),
+    if count($errors) > 0 then set $refusal = { key: $open.kind == template ? "name" : none, message: first($errors).message ?? "The name is invalid." } else [
+      let $next = expr("record", {
+        entries: concat(map($fields, $f -> $f.key == "name" ? { key: "name", value: $name.value } : $f), some($fields, $f -> $f.key == "name") ? [] : [{ key: "name", value: $name.value }]),
+      }),
+      emit edit-example {
+        command: { op: set, target: "{event.subject}@structure.example", value: expr("list", { items: map($items, ($entryItem, $i) -> $i == event.index ? $next : $entryItem) }) },
+        row: $open.kind == template ? "name" : none,
+        index: event.index,
+      },
+    ],
+  ]
+  events.on.rename-thing: [
+    let $example = $selection != none and $selection.canvas ? find-index($canvases, $c -> $c.id == $selection.id or tree-path($c, $n -> $n.id == $selection.id) != none) : none,
+    let $done = run-command($document, event.command, $source, $open.file),
+    if $done.refusal != none then set $refusal = { key: none, message: first($done.diagnostics).message ?? $done.refusal } else [
+      set $refusal = none,
+      set $document = $done.document,
+      set $page = $done.page,
+      let $scope = $selection != none and $selection.canvas ? join(slice(split($selection.id, "/."), 0, -1), "/.") : none,
+      let $drawing = $example == none ? none : get($canvases, [$example]),
+      let $there = $drawing == none ? [] : concat([$drawing], tree-flatten($drawing)),
+      let $node = find($there, $n -> $n.source == $done.selection and $scopes[$n.id] == $scope).id ?? $firsts["{$done.selection}"],
+      set $selection = match { $node != none: { id: $node, canvas: true }, $done.selection != none: { id: $done.selection, canvas: false }, _: none },
+    ],
+  ]
+  events.custom: [delete-selection, rename-label: { subject: text, name: text, index: number? }, rename-thing: { command: desen::Command }, edit-example: { command: desen::Command, row: text?, index: number }]
   network.response($exporting): [
     if event.status == error then set $saveError = event.error.message,
     set $exporting = none,
@@ -859,6 +913,10 @@ thing playground
         selected: $layer.runtime ? $selection.canvas == true and $layer.canvas == $selection.id : $layer.source == $source and ($layer.index == none or $layer.index == $exampleIndex)
         template: $layer.branch ? "Variant" : $layer.template ?? match { $layer.node.properties["structure.screen"].value == true: $layer.label == "{$launch}" ? "Screen · Entry" : "Screen", $layer.node.properties["structure.template"].value == true: "Template", $layer.node.properties["structure.instance"] != none: format-value("structure.instance", $layer.node.properties["structure.instance"].value, true), _: none }
         events.on.expand: set $expandedLayers = put($expandedLayers, [$layer.id], $layer.expanded != true)
+        events.on.name-press: [
+          set $exampleContext = $layer.index == none ? none : { root: "{$open.file}#{$open.name}", index: $layer.index },
+          set $selection = $layer.canvas != none ? { id: $layer.canvas, canvas: true } : { id: $layer.source, canvas: false },
+        ]
         events.on.press: if $tool == add and not $layer.branch then [
           let $added = run-command($document, { op: add, placement: { at: inside, target: $layer.source } }, none, $open.file),
           if $added.refusal == none then [
@@ -873,6 +931,7 @@ thing playground
           set $exampleContext = $layer.index == none ? none : { root: "{$open.file}#{$open.name}", index: $layer.index },
           set $selection = $node != none ? { id: $node, canvas: true } : { id: $layer.source, canvas: false },
         ]
+        events.on.rename: emit rename-label { subject: $layer.source, name: event.name, index: $layer.branch ? $layer.index : none }
         structure.instance: layer-row
         structure.each: $layerRows as $layer key $layer.id
 
@@ -1189,7 +1248,15 @@ thing playground
         // mounted, each with its root's runtime identity and box. That box is in the viewport's space, which is there
         // before the overlay's first layout, when a page opens at launch. The checker does not narrow a filtered list's
         // elements, so $titled is typed list<any> to read a box the filter has kept.
-        state.derived: { $titled: list<any> = filter(map($drawings, $d -> { name: $d.example != none ? "{$d.example}" : $d.root, root: $d.node.id, box: @{$d.node.id}.geometry.space.bounds(viewport) }), $t -> $t.box != none) }
+        state.derived: {
+          $titled: list<any> = filter(map($drawings, $d -> {
+            name: $d.example != none ? "{$d.example}" : $d.root,
+            source: "{$open.file}#{$d.root}",
+            index: $d.example != none ? $d.index : none,
+            root: $d.node.id,
+            box: @{$d.node.id}.geometry.space.bounds(viewport),
+          }), $t -> $t.box != none),
+        }
 
         // A name's text ends 4 px above its root, without an input-catching padding box. Aligned to the
         // overlay's bottom left, the name is placed by its bottom edge (schema/01 G5), so it never reads its own height.
@@ -1203,6 +1270,7 @@ thing playground
           geometry.position.y: $title.box.y - parent.geometry.space.content(viewport).y - parent.geometry.space.content(viewport).height - 4
           geometry.position.alignment: bottom-left
           events.on.press: set $selection = { id: $title.root, canvas: true }
+          events.on.rename: emit rename-label { subject: $title.source, name: event.name, index: $title.index }
           structure.instance: example-name
           structure.each: $titled as $title key $title.root
 
@@ -1253,37 +1321,9 @@ thing playground
         set $selection = match { $kept: $selection, $node != none: { id: $node, canvas: true }, $done.selection != none: { id: $done.selection, canvas: false }, _: none },
       ],
     ]
-    events.on.example-edit: [
-      let $sourceBefore = $source ?? "",
-      let $rootBefore = $exampleOwner.id ?? "",
-      let $suffix = $selectedDrawing == none ? none : slice($selection.id ?? "", count($selectedDrawing.node.id)),
-      let $copy = $selectedDrawing.copy ?? 0,
-      let $done = run-command($document, event.command, $sourceBefore, $open.file),
-      if $done.refusal != none then set $refusal = { key: event.row, message: first($done.diagnostics).message ?? $done.refusal } else [
-        set $document = $done.document,
-        set $exampleContext = { root: $rootBefore, index: event.index },
-        let $drawing = first(concat(filter($drawings, $d -> $d.index == event.index and $d.copy == $copy), filter($drawings, $d -> $d.index == event.index))),
-        let $there = $drawing == none ? [] : concat([$drawing.node], tree-flatten($drawing.node)),
-        let $node = first(compact([find($there, $n -> $suffix != none and $n.id == "{$drawing.node.id}{$suffix}").id, find($there, $n -> $n.source == $sourceBefore).id])),
-        set $selection = $node == none ? { id: $sourceBefore, canvas: false } : { id: $node, canvas: true },
-        set $refusal = none,
-      ],
-    ]
+    events.on.example-edit: emit edit-example { command: event.command, row: event.row, index: event.index }
     events.on.pending: set $pending = concat($pending, [event.key])
-    events.on.rename: [
-      let $example = $selection != none and $selection.canvas ? find-index($canvases, $c -> $c.id == $selection.id or tree-path($c, $n -> $n.id == $selection.id) != none) : none,
-      let $done = run-command($document, event.command, $source, $open.file),
-      if $done.refusal != none then set $refusal = { key: none, message: first($done.diagnostics).message ?? $done.refusal } else [
-        set $refusal = none,
-        set $document = $done.document,
-        set $page = $done.page,
-        let $scope = $selection != none and $selection.canvas ? join(slice(split($selection.id, "/."), 0, -1), "/.") : none,
-        let $drawing = $example == none ? none : get($canvases, [$example]),
-        let $there = $drawing == none ? [] : concat([$drawing], tree-flatten($drawing)),
-        let $node = find($there, $n -> $n.source == $done.selection and $scopes[$n.id] == $scope).id ?? $firsts["{$done.selection}"],
-        set $selection = match { $node != none: { id: $node, canvas: true }, $done.selection != none: { id: $done.selection, canvas: false }, _: none },
-      ],
-    ]
+    events.on.rename: emit rename-thing { command: event.command }
     structure.instance: properties-panel
 
   thing project-history

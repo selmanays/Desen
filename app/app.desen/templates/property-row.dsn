@@ -28,6 +28,8 @@ thing property-row
     set $open = false,
   ]
   logic.when($open and $optionsFor != $subject, changes): if event.value then set $open = false
+  // A command can also be submitted by another name control of the same subject.
+  logic.when($refusal, changes): if $refusal != none then set $heldFor = $subject
   // the text follows the stored value: another subject's, or the one a command just wrote
   logic.when($shown, changes): [
     set $heldFor = none,

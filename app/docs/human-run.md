@@ -4,6 +4,13 @@ Son güncelleme: 2026-10-09
 
 Kurucunun Desen App sürüm 1'i elle denemesi için iki liste: kısa koşu ve görsel kontrol ([sürüm 1](version-1.md), Başarı ölçütü).
 
+## Yerinde ad düzenleme — 9 Ekim 2026
+
+- [ ] Web ve macOS’ta Layers’taki Thing adına çift tıkla, yeni adı yazıp Enter’a bas. Tuval ve Properties aynı adı göstersin; geri alma önceki adı getirsin.
+- [ ] Tuvalde kök adına çift tıkla. Başka Thing’e tıklama adı onaylasın; Escape değişiklik yapmasın.
+- [ ] Aynı parent içinde var olan veya geçersiz bir ad yaz: belge değişmesin, Name satırında ret nedeni görünsün.
+- [ ] Add aracı açıkken Layers adına çift tıklamak Thing eklemesin. Instance içindeki ad kaynak template’i güncellesin; seçilen kopya korunsun. Çeşit adını düzenlemek ortak template adını değiştirmesin.
+
 ## Kayıt ve yayınlama — 9 Ekim 2026
 
 Web ve registry için `sh app/scripts/web.sh`, native App için `sh app/scripts/macos.sh` kullanılır. macOS başlatıcısı registry'yi başlatmaz; yayın kontrolünde aynı 8000 sunucusu açık kalmalıdır. Yerel kayıt sunucusuz da çalışır. Bu yeni kontroller henüz insan kabulü sayılmaz.
