@@ -368,6 +368,20 @@ impl Store {
         }
     }
 
+    /// Absence of both history and its creation marker means an ordinary
+    /// directory. Existing incomplete, unreadable or corrupt history fails.
+    pub fn open_if_present(root: impl AsRef<Path>) -> Result<Option<Self>, Error> {
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        {
+            platform::open_if_present(root.as_ref())
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        {
+            let _ = root;
+            Err(Error::Unsupported)
+        }
+    }
+
     pub fn read(&self, revision: Option<&str>) -> Result<Files, Error> {
         #[cfg(any(target_os = "macos", target_os = "linux"))]
         {

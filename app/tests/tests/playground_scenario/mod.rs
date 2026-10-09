@@ -180,15 +180,16 @@ impl Session {
             .requests
             .iter()
             .find_map(|request| match request {
-                desen_frame::Request::DirectoryOpen { id } => Some(*id),
+                desen_frame::Request::Store { id, operation: desen_frame::StoreOperation::Open, .. } => {
+                    Some(*id)
+                }
                 _ => None,
             })
             .expect("Open project requests a folder");
         session.t += 1.0;
-        session.engine.send(Message {
-            t: session.t,
-            body: MessageBody::Data(project::directory_reply(request, &archive)),
-        });
+        session
+            .engine
+            .send(Message { t: session.t, body: MessageBody::Data(project::open_reply(request, &archive)) });
         session.tick();
         session
     }

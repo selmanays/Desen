@@ -15,7 +15,7 @@ proje-klasörü/
     objects/
 ```
 
-Web'de yazılabilir klasör seçme API'si varsa kullanıcı boş depo klasörünü seçer. İzin reddi veya iptal açık hata/iptal sonucu verir; sessizce başka yere kaydetmez. Bu API yoksa kayıt tarayıcının IndexedDB deposuna yapılır ve App gerçek konumu gösterir. Tarayıcı verisi silinirse bu kayıt da silinebilir; Export kaynak ve geçmişi birlikte taşınabilir ZIP olarak verir. Open project sıradan `.desen` klasörünü içe alır; Open saved project kaynak ve kardeş `history/` klasörünün olduğu depoyu yeniden açar. Hata/iptal mevcut belgeyi ve son başarılı kaydı korur.
+Web'de yazılabilir klasör seçme API'si varsa kullanıcı boş depo klasörünü seçer. İzin reddi veya iptal açık hata/iptal sonucu verir; sessizce başka yere kaydetmez. Bu API yoksa kayıt tarayıcının IndexedDB deposuna yapılır ve App gerçek konumu gösterir. Tarayıcı verisi silinirse bu kayıt da silinebilir; Export kaynak ve geçmişi birlikte taşınabilir ZIP olarak verir. Tek Open project, sıradan `.desen` klasörünü veya kaynak ve kardeş `history/` klasörünün olduğu proje klasörünü açar. Seçilen klasörde geçmiş varsa yüklenir; yoksa ilk kayda kadar yalnız tasarım açılır. Seçilen klasörün dışındaki dosyalar okunmaz. Klasör seçme API'si olmayan web sürümünde aynı açma akışı tarayıcı kayıtlarını veya klasör içe aktarmayı sunar. İçe alınan gerçek geçmiş doğrulanıp tarayıcı deposuna taşınır; App bu konumu gösterir, kaynak cihaz klasörüne yazmaz. Hata/iptal mevcut belgeyi ve son başarılı kaydı korur.
 
 Native dosya deposu disk kilidiyle, web cihaz klasörü aynı origin içindeki tarayıcı kilidiyle yazılır. Web ve native'in aynı cihaz klasörüne eşzamanlı yazması ortak kilitle korunmaz; bu aşama böyle bir ortak düzenleme garantisi vermez. IndexedDB işlemleri kendi deposunda atomiktir.
 
@@ -30,6 +30,8 @@ Birbirine bağlı contract tanımları Declarations bölümünde taslak olarak h
 **Ajan doğrulaması — 9 Ekim.** `scripts/check.sh`, üç tam arayüzden yeniden kurma testi ve native macOS smoke geçti. Release medyanları: seçim 13,11 ms (≤16), property kaydı 34,69 ms (≤50), App ekranını yeniden açma 7,97 ms (≤100). İlk panel 35,33 ms ve Thing ekleme 54,75 ms ölçüldü; kurucunun sonraya bıraktığı performans konusu açık kalır. İnsan kabul kutuları ajan testiyle işaretlenmez.
 
 Canlı macOS App'te kendi paketini açma, ayrı test klasörüne ilk kayıt, adlandırılmış kayıt noktası, yeni Page'in otomatik kaydı, eski noktaya dönüp yeni revision oluşturma, yeniden açma ve beş revision içeren ZIP dışa aktarma denendi. App üzerinden yerel registry'ye `desen/playground@1.0.0` yayımlandı; npm istemcisiyle çekilen kaynak checker'dan geçti, `publish` için bağlantısı boş binding dosyası oluştu. Gerçek tarayıcı IndexedDB'sinde kayıt, çakışma, geçmiş, ZIP ve yeniden açma geçti. Web cihaz klasörü seçicisinin canlı kontrolü ayrı tutulur; IndexedDB testi bu pencerenin insan kabulü değildir.
+
+**Tek açma akışı — 9 Ekim.** Eski ayrı buton, state ve yanıt işleyicisi kaldırıldı. Tam kapı, 114 App arayüz testi, üç tam yeniden kurma ve macOS pencere testi geçti. Gerçek tarayıcı deposuna beş revision içeren klasör aktarıldı; yeniden açmada geçmiş ve dosyalar korundu, geçici test kaydı temizlendi. Canlı macOS App'te aynı butonla geçmişli depo ve mevcut App kaynak klasörü açıldı; kaynak açılışında eski kayıt yetkisi temizlendi. Release medyanları seçim 12,15 ms, property kaydı 32,25 ms ve App ekranını yeniden açma 7,58 ms ile bütçelerin içinde kaldı. Web'de cihaz klasörü seçicisinin insan kabulü bu backend kontrolünden ayrı kalır.
 
 ## Property girişleri: ilk uygulanan aşama
 

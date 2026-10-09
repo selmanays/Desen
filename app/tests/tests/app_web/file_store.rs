@@ -129,6 +129,37 @@ pub(super) fn add(p: &mut Direct) -> Request {
 }
 
 #[test]
+fn one_open_action_reads_plain_folders_without_inventing_saved_history() {
+    let mut p = Direct::launch_blank_in(archive(), Vec::new(), environment());
+    let opening = request(&click(&mut p, "sidebar/project-panel/open"), StoreOperation::Open);
+    let DataPart::End { value: plain_files } = support::project::directory_reply(0, &project()).part else {
+        panic!("plain folder files")
+    };
+    end(&mut p, &opening, ReplyValue::Record(vec![("files".into(), plain_files)]));
+    assert_eq!(open_page(&p), "pages/home.dsn");
+    assert_eq!(layer_names(&p), ["card"]);
+    assert_eq!(p.engine.state(ROOT, "store"), Some(Value::None));
+    assert_eq!(p.engine.state(ROOT, "savedDocument"), Some(Value::None));
+    assert_eq!(status(&p), "Not saved yet");
+    save(&mut p);
+    let opening = request(&click(&mut p, "sidebar/project-panel/open"), StoreOperation::Open);
+    end(&mut p, &opening, read_result(SECOND, &project()));
+    assert_eq!(store_revision(&mut p), SECOND);
+    assert_eq!(status(&p), "Saved");
+    let opening = request(&click(&mut p, "sidebar/project-panel/open"), StoreOperation::Open);
+    let DataPart::End { value: plain_files } = support::project::directory_reply(0, &project()).part else {
+        panic!("plain folder files")
+    };
+    end(&mut p, &opening, ReplyValue::Record(vec![("files".into(), plain_files)]));
+    assert_eq!(p.engine.state(ROOT, "store"), Some(Value::None));
+    assert_eq!(status(&p), "Not saved yet");
+    let editing = click(&mut p, "sidebar/layers-panel/add-root");
+    assert!(!editing.requests.iter().any(|request| matches!(request, Request::Store { .. })));
+    p.t += 550.0;
+    assert!(!p.tick().requests.iter().any(|request| matches!(request, Request::Store { .. })));
+}
+
+#[test]
 fn saving_a_project_sends_canonical_files_and_waits_for_the_durable_receipt() {
     let mut p = start();
     assert_eq!(status(&p), "Not saved yet");
@@ -306,7 +337,7 @@ fn opening_a_saved_project_sets_a_fresh_session_baseline_without_losing_durable_
     save(&mut p);
     let writing = add(&mut p);
     end(&mut p, &writing, receipt(SECOND));
-    let opening = request(&click(&mut p, "sidebar/project-panel/open-saved"), StoreOperation::Open);
+    let opening = request(&click(&mut p, "sidebar/project-panel/open"), StoreOperation::Open);
     end(&mut p, &opening, read_result(FIRST, &project()));
     let opened = p.engine.state(ROOT, "document").unwrap();
     assert_eq!(store_revision(&mut p), FIRST);

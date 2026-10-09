@@ -169,25 +169,51 @@ fn read(store: &Store, token: &str, revision: Option<&str>) -> Result<ReplyValue
         ReplyValue::Record(fields) => fields,
         _ => unreachable!(),
     };
-    result.push((
-        "files".into(),
-        ReplyValue::Record(
-            files
-                .into_iter()
-                .map(|(path, bytes)| {
-                    let file = desen_frame::File {
-                        reference: 0,
-                        name: path.rsplit('/').next().unwrap_or(&path).into(),
-                        mime_type: "application/octet-stream".into(),
-                        size: bytes.len() as u64,
-                        bytes: Some(bytes),
-                    };
-                    (path, ReplyValue::File(file))
-                })
-                .collect(),
-        ),
-    ));
+    result.push(("files".into(), file_values(files)));
     Ok(ReplyValue::Record(result))
+}
+
+fn file_values(files: Files) -> ReplyValue {
+    ReplyValue::Record(
+        files
+            .into_iter()
+            .map(|(path, bytes)| {
+                let file = desen_frame::File {
+                    reference: 0,
+                    name: path.rsplit('/').next().unwrap_or(&path).into(),
+                    mime_type: "application/octet-stream".into(),
+                    size: bytes.len() as u64,
+                    bytes: Some(bytes),
+                };
+                (path, ReplyValue::File(file))
+            })
+            .collect(),
+    )
+}
+
+#[cfg(target_os = "macos")]
+fn ordinary_directory(path: &std::path::Path) -> Result<ReplyValue, Failure> {
+    let directory = crate::files::Directory::open(path)?;
+    let mut files = Files::new();
+    let mut size = "files".len();
+    for (key, path) in directory.paths()? {
+        size = size.saturating_add(key.len());
+        let limit = (crate::files::RESPONSE_SIZE as usize)
+            .checked_sub(size)
+            .ok_or("the files exceed the response limit")?;
+        let bytes = directory.read(&path, limit as u64)?;
+        size += bytes.len();
+        files.insert(key, bytes);
+    }
+    Ok(record(vec![("files", file_values(files))]))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn ordinary_directory(_path: &std::path::Path) -> Result<ReplyValue, Failure> {
+    Err(Failure {
+        kind: DataErrorKind::Unsupported,
+        message: "secure directory reading is unavailable on this platform".into(),
+    })
 }
 
 fn validate_reply_files(files: &Files) -> Result<(), Failure> {
@@ -243,7 +269,10 @@ fn run(job: &Job, stores: &mut BTreeMap<String, Store>, next: &mut u64) -> Resul
             )?;
             Store::create(path, job.prefix.as_deref().ok_or("no folder prefix")?, &files, now())
         } else {
-            Store::open(path)
+            match Store::open_if_present(path)? {
+                Some(store) => Ok(store),
+                None => return ordinary_directory(path),
+            }
         }?;
         *next += 1;
         let value = read(&store, &token, None)?;
@@ -387,6 +416,99 @@ mod tests {
     fn field<'a>(value: &'a ReplyValue, key: &str) -> &'a ReplyValue {
         let ReplyValue::Record(fields) = value else { panic!("record receipt") };
         &fields.iter().find(|(name, _)| name == key).unwrap().1
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn one_open_reads_ordinary_files_and_saved_history_without_downgrading_invalid_history() {
+        use std::fs;
+        use std::os::unix::fs::symlink;
+
+        use crate::runtime::storage::tests::TempDir;
+
+        let plain = TempDir::new("store-open-ordinary");
+        fs::create_dir(plain.0.join("nested")).unwrap();
+        fs::write(plain.0.join("source.txt"), b"authored").unwrap();
+        fs::write(plain.0.join("nested/asset.bin"), [0, 255, 0]).unwrap();
+        let open = |path: PathBuf| Job {
+            id: 1,
+            operation: StoreOperation::Open,
+            token: None,
+            path: Some(path),
+            prefix: None,
+            revision: None,
+            label: None,
+            files: Vec::new(),
+        };
+        let mut stores = BTreeMap::new();
+        let mut next = 1;
+        let result = run(&open(plain.0.clone()), &mut stores, &mut next)
+            .unwrap_or_else(|error| panic!("{}", error.message));
+        let ReplyValue::Record(fields) = &result else { panic!("ordinary directory reply") };
+        assert_eq!(fields.iter().map(|(key, _)| key.as_str()).collect::<Vec<_>>(), ["files"]);
+        let ReplyValue::Record(files) = field(&result, "files") else { panic!("ordinary files") };
+        assert_eq!(
+            files.iter().map(|(key, _)| key.as_str()).collect::<Vec<_>>(),
+            ["nested/asset.bin", "source.txt"]
+        );
+        let ReplyValue::File(binary) = &files[0].1 else { panic!("binary file") };
+        assert_eq!(binary.bytes.as_deref(), Some([0, 255, 0].as_slice()));
+        assert_eq!(fs::read(plain.0.join("source.txt")).unwrap(), b"authored");
+        assert_eq!(fs::read(plain.0.join("nested/asset.bin")).unwrap(), [0, 255, 0]);
+        assert_eq!(fs::read_dir(&plain.0).unwrap().count(), 2, "opening writes no marker or store");
+        assert!(stores.is_empty(), "an ordinary directory grants no writable store capability");
+        assert_eq!(next, 1);
+
+        let saved = TempDir::new("store-open-versioned");
+        let snapshot = Files::from([("source.txt".into(), b"committed".to_vec())]);
+        let original = Store::create_named(&saved.0, "source", &snapshot, "Saved point", 123).unwrap();
+        let revision = original.receipt().id.clone();
+        drop(original);
+        let result = run(&open(saved.0.clone()), &mut stores, &mut next)
+            .unwrap_or_else(|error| panic!("{}", error.message));
+        assert_eq!(field(&result, "revision"), &ReplyValue::Text(revision));
+        assert_eq!(field(&result, "label"), &ReplyValue::Text("Saved point".into()));
+        assert_eq!(field(&result, "time"), &ReplyValue::Number(123.0));
+        assert_eq!(stores.len(), 1);
+        assert_eq!(next, 2);
+
+        let source_only = run(&open(saved.0.join("source")), &mut stores, &mut next)
+            .unwrap_or_else(|error| panic!("{}", error.message));
+        let ReplyValue::Record(fields) = source_only else { panic!("selected source reply") };
+        assert_eq!(fields.iter().map(|(key, _)| key.as_str()).collect::<Vec<_>>(), ["files"]);
+        assert_eq!(stores.len(), 1, "a sibling history is outside the selected directory");
+        assert_eq!(next, 2);
+
+        let corrupt = TempDir::new("store-open-corrupt");
+        fs::create_dir(corrupt.0.join("history")).unwrap();
+        fs::write(corrupt.0.join("history/index.json"), b"not JSON").unwrap();
+        let incomplete = TempDir::new("store-open-incomplete");
+        fs::create_dir(incomplete.0.join("history")).unwrap();
+        let creating = TempDir::new("store-open-creating");
+        fs::write(creating.0.join("pending-create.json"), b"uncommitted").unwrap();
+        let linked_history = TempDir::new("store-open-linked-history");
+        symlink(saved.0.join("history"), linked_history.0.join("history")).unwrap();
+        let linked_index = TempDir::new("store-open-linked-index");
+        fs::create_dir(linked_index.0.join("history")).unwrap();
+        symlink(saved.0.join("history/index.json"), linked_index.0.join("history/index.json")).unwrap();
+        for folder in [&corrupt.0, &incomplete.0, &creating.0, &linked_history.0, &linked_index.0] {
+            assert!(run(&open(folder.clone()), &mut stores, &mut next).is_err());
+            assert_eq!(stores.len(), 1, "a failed open cannot grant a store capability");
+            assert_eq!(next, 2);
+        }
+        assert_eq!(fs::read(corrupt.0.join("history/index.json")).unwrap(), b"not JSON");
+        assert_eq!(fs::read(creating.0.join("pending-create.json")).unwrap(), b"uncommitted");
+        assert_eq!(fs::read_dir(incomplete.0.join("history")).unwrap().count(), 0);
+
+        let oversized = TempDir::new("store-open-reply-limit");
+        fs::File::create(oversized.0.join("a")).unwrap().set_len(crate::files::RESPONSE_SIZE - 1).unwrap();
+        assert!(
+            run(&open(oversized.0.clone()), &mut stores, &mut next).is_err(),
+            "the files key also consumes reply bytes"
+        );
+        assert_eq!(fs::read_dir(&oversized.0).unwrap().count(), 1);
+        assert_eq!(stores.len(), 1);
+        assert_eq!(next, 2);
     }
 
     #[test]

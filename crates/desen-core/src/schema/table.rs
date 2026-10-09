@@ -25503,7 +25503,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 2,
-        meaning: "Kullanıcının seçtiği mevcut depoyu açar; son revision'ın dosyalarıyla okuma sonucu verir (S7).",
+        meaning: "Kullanıcının seçtiği dosya klasörünü açar; kalıcı geçmiş varsa son revision ve capability ile, yoksa yalnız dosyalarla okuma sonucu verir (S7).",
     },
     SchemaEntry {
         path: "system.store.read",

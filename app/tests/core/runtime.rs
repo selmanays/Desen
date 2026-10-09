@@ -52,14 +52,14 @@ fn launch_on(extra: &[(&str, &str)], mut host: Box<dyn Host>) -> Harness {
 }
 
 fn open_project(h: &mut Harness, files: Vec<(String, Vec<u8>)>) {
-    use desen_frame::{DataPart, DataReply, File, ReplyValue, Request};
+    use desen_frame::{DataPart, DataReply, File, ReplyValue, Request, StoreOperation};
     let open = h.find(&format!("{ROOT}/sidebar/project-panel/open"));
     let result = press(h, open);
     let request = result
         .effects
         .iter()
         .find_map(|effect| match effect {
-            Effect::Request(Request::DirectoryOpen { id }) => Some(*id),
+            Effect::Request(Request::Store { id, operation: StoreOperation::Open, .. }) => Some(*id),
             _ => None,
         })
         .expect("the folder request");
@@ -80,6 +80,7 @@ fn open_project(h: &mut Harness, files: Vec<(String, Vec<u8>)>) {
             })
             .collect(),
     );
+    let value = ReplyValue::Record(vec![("files".into(), value)]);
     h.time += 1.0;
     h.rt.data_task(&mut *h.host, h.time, &DataReply { request, part: DataPart::End { value } });
     assert!(h.diagnostics().is_empty(), "the chosen project opens");
@@ -466,9 +467,6 @@ fn layers_show_the_open_page_tree_root_first() {
         "label",
         "label",
         "open",
-        "label",
-        "label",
-        "open-saved",
         "label",
         "label",
         "storage-actions",

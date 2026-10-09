@@ -206,16 +206,15 @@ impl Driver {
             .requests
             .iter()
             .find_map(|request| match request {
-                Request::DirectoryOpen { id } => Some(*id),
+                Request::Store { id, operation: desen_frame::StoreOperation::Open, .. } => Some(*id),
                 _ => None,
             })
             .expect("Open project requests a folder");
         driver.requests.clear();
         driver.t += 1.0;
-        driver.engine.send(Message {
-            t: driver.t,
-            body: MessageBody::Data(project::directory_reply(request, &archive)),
-        });
+        driver
+            .engine
+            .send(Message { t: driver.t, body: MessageBody::Data(project::open_reply(request, &archive)) });
         driver.settle();
         driver
     }

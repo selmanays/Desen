@@ -2,6 +2,10 @@
 
 Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğrusunu söyleyen kaynak. En yeni ders en üsttedir.
 
+## 2026-10-09 — Teknik açma yollarını ayrı ürün seçenekleri yapma
+
+Geçmişsiz kaynak ve sürümlü depo açmayı iki ayrı buton olarak sundum. Bunlar farklı proje türleri değil; tek açma akışı seçilen klasördeki geçmişi yüklemeli, yoksa yalnız dosyaları açmalı. Altyapı ayrımını tasarımcının seçim yapmak zorunda olduğu bir ayrım haline getirme.
+
 ## 2026-10-09 — İlk kayıt kesilince yeniden deneme mümkün olmalı
 
 İlk depo oluşturma kesilince geride kalan dosyalar boş klasör şartına takılıyor, yeniden kayıt denemesini engelliyordu. İlk yazımdan önce sahiplik kaydı oluşturuldu; tamamlanmamış kayıt yalnız sahip olduğu dosyaları temizleyip güncel snapshot ile yeniden denenebilir. Commit edilmiş geçmiş bu temizliğin dışında kalır.

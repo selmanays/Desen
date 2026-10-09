@@ -425,6 +425,35 @@ pub(super) fn open(root: &Path) -> Result<Store, Error> {
     let _lock = directory.lock()?;
     let history = directory.child("history", false)?;
     let index = read_index(&history)?;
+    open_committed(root, directory, history, index)
+}
+
+pub(super) fn open_if_present(root: &Path) -> Result<Option<Store>, Error> {
+    let directory = Directory::open(root)?;
+    let _lock = directory.lock()?;
+    let history = match directory.child("history", false) {
+        Ok(history) => history,
+        Err(Error::Io(error)) if error.kind() == io::ErrorKind::NotFound => {
+            if directory.maybe_read(CREATE_CLAIM, MAX_METADATA_BYTES)?.is_some() {
+                return Err(Error::Corrupt("a file store has no committed history index".into()));
+            }
+            return Ok(None);
+        }
+        Err(error) => return Err(error),
+    };
+    let bytes = history
+        .maybe_read("index.json", MAX_METADATA_BYTES)?
+        .ok_or_else(|| Error::Corrupt("a file store has no committed history index".into()))?;
+    let index = Index::from_json(&bytes)?;
+    open_committed(root, directory, history, index).map(Some)
+}
+
+fn open_committed(
+    root: &Path,
+    directory: Directory,
+    history: Directory,
+    index: Index,
+) -> Result<Store, Error> {
     let head = read_revision(&history, &index.head, &index.prefix)?;
     recover(&directory, &history, &head)?;
     if let Some(bytes) = directory.maybe_read(CREATE_CLAIM, MAX_METADATA_BYTES)? {

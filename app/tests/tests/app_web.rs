@@ -155,15 +155,17 @@ impl Session {
             .requests
             .iter()
             .find_map(|request| match request {
-                desen_shell::host::ShellRequest::DirectoryOpen { id } => Some(*id),
+                desen_shell::host::ShellRequest::Store {
+                    id,
+                    operation: desen_frame::StoreOperation::Open,
+                    ..
+                } => Some(*id),
                 _ => None,
             })
             .expect("the Open project button requests a folder");
         session.t += 1.0;
-        let reply = Message {
-            t: session.t,
-            body: MessageBody::Data(support::project::directory_reply(request, &chosen)),
-        };
+        let reply =
+            Message { t: session.t, body: MessageBody::Data(support::project::open_reply(request, &chosen)) };
         session.shell.send_encoded(&encode_message(&reply));
         session.tick();
         session
@@ -973,7 +975,7 @@ fn the_drawn_editor_opens_no_project() {
     // page's source things and the instance descendants in its examples are listed.
     assert_eq!(sidebar_rows(&p, "pages-panel/page"), 1);
     assert_eq!(sidebar_rows(&p, "templates-panel/template"), 15);
-    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 136);
+    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 133);
     assert_drawn_editor_opens_no_project(&p);
     // No tick reported a runtime error, R7213 among them (`Direct::tick`).
     assert!(p.stored.is_empty());
@@ -2516,7 +2518,7 @@ fn edits_live_in_the_running_editor_and_a_relaunch_shows_the_package_as_it_was()
     p.add_at(260.0, 20.0);
     let born = "pages/playground.dsn#thing-1".to_string();
     assert_eq!(p.highlighted(&born).as_deref(), Some("true"));
-    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 137);
+    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 134);
     assert!(p.engine.find(&drawn_identity(&born, &born)).is_some(), "the canvas draws the edited page");
     p.row_field("geometry.position.x");
     assert_eq!(p.field_value("geometry.position.x").as_deref(), Some(""), "its row places it, not the click");
@@ -2536,7 +2538,7 @@ fn edits_live_in_the_running_editor_and_a_relaunch_shows_the_package_as_it_was()
     let mut again = p.relaunch(archive_with(&[SKETCH]));
     again.settle();
     again.save("playground-relaunched");
-    assert_eq!(sidebar_rows(&again, "layers-panel/layer"), 136, "the editor's own page as it was");
+    assert_eq!(sidebar_rows(&again, "layers-panel/layer"), 133, "the editor's own page as it was");
     let row = again.page_row("sketch");
     again.press(row);
     assert_eq!(layer_names(&again), ["sketch", "frame"]);
@@ -3180,7 +3182,7 @@ fn opening_a_chosen_project_preserves_the_session_on_cancel_or_error() {
     .unwrap()
     .to_bytes();
     let request = p.pick_project();
-    p.project_reply(support::project::directory_reply(request, &invalid));
+    p.project_reply(support::project::open_reply(request, &invalid));
     assert!(p.project_error().is_some());
     assert_eq!(p.engine.state(ROOT, "document"), Some(edited));
     assert_eq!(p.engine.state(ROOT, "selection"), Some(selection));
@@ -3207,7 +3209,9 @@ impl Direct {
         out.requests
             .iter()
             .find_map(|request| match request {
-                desen_frame::Request::DirectoryOpen { id } => Some(*id),
+                desen_frame::Request::Store { id, operation: desen_frame::StoreOperation::Open, .. } => {
+                    Some(*id)
+                }
                 _ => None,
             })
             .expect("Open project requests a folder")
@@ -3222,7 +3226,7 @@ impl Direct {
 
     fn open_project(&mut self, archive: &[u8]) {
         let request = self.pick_project();
-        self.project_reply(support::project::directory_reply(request, archive));
+        self.project_reply(support::project::open_reply(request, archive));
         assert_eq!(self.project_error(), None, "the chosen project opens");
     }
 
@@ -3300,7 +3304,7 @@ fn a_malformed_package_name_starts_nothing_and_says_why() {
     assert_eq!(p.project_error().as_deref(), Some("The `package` line names the package as `owner/name`."));
     assert_eq!(page_rows(&p).len(), 16, "the editor's own pages");
     assert_eq!(open_page(&p), "pages/playground.dsn");
-    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 136);
+    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 133);
     assert_eq!(p.highlighted(&title).as_deref(), Some("true"), "the selection stays");
     assert_eq!(p.row_value("content.text.value").as_deref(), Some("\"Pages\""));
     // Text that parses as another identity, here with a comment after it,
@@ -3378,8 +3382,6 @@ fn the_drawn_editor_starts_no_project() {
         "header/new/.label",
         "open",
         "open/.label",
-        "open-saved",
-        "open-saved/.label",
         "storage-actions",
         "storage-actions/save",
         "storage-actions/save/.label",

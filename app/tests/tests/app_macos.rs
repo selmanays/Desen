@@ -103,12 +103,16 @@ impl Mac {
             .requests
             .iter()
             .find_map(|request| match request {
-                desen_shell::host::ShellRequest::DirectoryOpen { id } => Some(*id),
+                desen_shell::host::ShellRequest::Store {
+                    id,
+                    operation: desen_frame::StoreOperation::Open,
+                    ..
+                } => Some(*id),
                 _ => None,
             })
             .expect("the folder request");
         self.t += 1.0;
-        self.session.reply(self.t, project::directory_reply(request, archive));
+        self.session.reply(self.t, project::open_reply(request, archive));
         self.tick();
     }
 

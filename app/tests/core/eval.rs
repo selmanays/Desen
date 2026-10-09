@@ -148,7 +148,6 @@ fn screen_env() -> FakeEnv {
         .var("moving", Value::None)
         .var("resizing", Value::None)
         .var("completedResize", Value::None)
-        .var("picking", Value::None)
         .var("writing", Value::None)
         .var("reading", Value::None)
         .var("publishReading", Value::None)

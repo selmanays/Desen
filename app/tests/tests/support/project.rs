@@ -6,6 +6,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 static NEXT_FILE: AtomicU64 = AtomicU64::new(1);
 
+pub fn open_reply(request: u64, archive: &[u8]) -> DataReply {
+    let DataPart::End { value: files } = directory_reply(request, archive).part else {
+        panic!("the fixture files");
+    };
+    DataReply { request, part: DataPart::End { value: ReplyValue::Record(vec![("files".into(), files)]) } }
+}
+
 pub fn directory_reply(request: u64, archive: &[u8]) -> DataReply {
     let files = Archive::read(archive).expect("the fixture archive").into_entries();
     DataReply {

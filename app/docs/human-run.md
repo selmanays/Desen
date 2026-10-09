@@ -10,9 +10,9 @@ Web ve registry için `sh app/scripts/web.sh`, native App için `sh app/scripts/
 
 - [ ] Yeni projede Save project ile boş bir depo seç; gerçek kayıt konumunu ve Saved bilgisini gör. Web klasör seçme API'si yoksa tarayıcı konumu açık yazsın; API varken izin reddi sessizce tarayıcı kaydına geçmesin.
 - [ ] Bir Thing ekle/düzenle; önce Unsaved changes/Saving, sonra Saved gör. İlk yazma sürerken başka değişiklik yap; o da kaydedilsin.
-- [ ] History’den adlandırılmış nokta oluştur; uygulamayı yeniden açıp Open saved project ile kaynak `.desen` ve kardeş `history/` klasörünün bulunduğu depoyu aç. Aynı kayıtlar kalsın; oturum undo'su açılış belgesinin öncesine gitmesin.
+- [ ] History’den adlandırılmış nokta oluştur; uygulamayı yeniden açıp Open project ile kaynak `.desen` ve kardeş `history/` klasörünün bulunduğu depoyu aç. Aynı kayıtlar kalsın; oturum undo'su açılış belgesinin öncesine gitmesin.
 - [ ] Eski kaydı Restore ile aç; sonraki kayıt silinmesin, yeni revision oluşsun. Oturum içi geri al eski kayda dönüşü geri alabilsin.
-- [ ] Export al; ZIP içinde tek kaynak `.desen` ve kardeş history dosyalarını gör. ZIP'i çıkarıp Open saved project ile yeniden aç; geçmiş korunsun. İptal edilen seçici belgeyi bozmasın. Tarayıcı deposunda kayıt yaptıysan Export almayı da dene.
+- [ ] Export al; ZIP içinde tek kaynak `.desen` ve kardeş history dosyalarını gör. ZIP'i çıkarıp Open project ile yeniden aç; geçmiş korunsun. İptal edilen seçici belgeyi bozmasın. Tarayıcı deposunda kayıt yaptıysan Export almayı da dene.
 - [ ] App’in kendi `app/app.desen` paketini Open project ile açıp yeni depoya kaydet; History ve Publish template’lerini tuvalde incele.
 - [ ] Eksik taslağı kaydet; Publish hata versin. Geçerli entry screen’i olan bir tasarımın kayıt revision’ını yayınla; sonuç kimlik ve sürümü göstersin.
 - [ ] Yayından sonra tasarımı değiştir; önceki yayın değişmesin. Yeniden yayınla; yeni sürüm oluşsun.
@@ -91,7 +91,7 @@ Web ve registry için `sh app/scripts/web.sh`, native App için `sh app/scripts/
 ## Başlarken
 
 1. `sh app/scripts/web.sh` çalıştır ve http://127.0.0.1:8000/ adresini aç.
-2. App boş açılır. Kendi tasarımını incelemek için Open project'e bas ve `app/app.desen` klasörünü seç. Save project ile kayıt konumunu seç; daha sonra Open saved project ile bu kalıcı geçmişi yeniden aç. Yenileme boş çalışma alanına döner.
+2. App boş açılır. Kendi tasarımını incelemek için Open project'e bas ve `app/app.desen` klasörünü seç. Save project ile kayıt konumunu seç; daha sonra Open project ile bu kalıcı geçmişi yeniden aç. Yenileme boş çalışma alanına döner.
 
 ## Kısa koşu
 

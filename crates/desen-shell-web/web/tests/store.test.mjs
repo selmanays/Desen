@@ -132,6 +132,14 @@ class MemoryCatalog {
   constructor() { this.entries = []; this.backends = new Map(); }
   async add(entry) { this.entries.push(entry); }
   async list(owner) { return this.entries.filter((entry) => entry.owner === owner); }
+  async importSnapshot(entry, files, signal) {
+    if (signal.aborted) throw new Error('import aborted');
+    strictEqual(this.backends.has(entry.id), false);
+    const backend = new MemoryBackend();
+    for (const [path, bytes] of files) await backend.write(path, bytes);
+    this.backends.set(entry.id, backend);
+    this.entries.push(entry);
+  }
   backend(id) { if (!this.backends.has(id)) this.backends.set(id, new MemoryBackend()); return this.backends.get(id); }
 }
 const catalog = new MemoryCatalog();
@@ -166,6 +174,236 @@ await rejects(cancelled.request({ operation: 'open' }), (error) => error.name ==
 let permissions = 'denied';
 const directory = new DirectoryBackend({ queryPermission: async () => permissions }, 'test');
 await rejects(directory.read('package.dsn'), (error) => error.kind === 'denied');
+
+// File-system handles grant only the selected root, with real relative reads.
+class TestDirectory {
+  constructor(files, path = '', state = null, empty = []) {
+    this.path = path; this.name = path.split('/').at(-1) || 'chosen'; this.kind = 'directory';
+    this.state = state ?? { files: new Map(files), directories: new Set(['', ...empty]), writes: [], permissions: [] };
+    for (const name of this.state.files.keys()) {
+      const parts = name.split('/');
+      for (let i = 1; i < parts.length; i++) this.state.directories.add(parts.slice(0, i).join('/'));
+    }
+  }
+  async queryPermission({ mode }) { this.state.permissions.push(mode); return mode === 'readwrite' && this.state.readOnly ? 'denied' : 'granted'; }
+  async requestPermission(options) { return this.queryPermission(options); }
+  async getDirectoryHandle(name, { create = false } = {}) {
+    const path = this.path ? `${this.path}/${name}` : name;
+    if (!this.state.directories.has(path)) {
+      if (!create) throw new DOMException('missing directory', 'NotFoundError');
+      this.state.directories.add(path); this.state.writes.push(path);
+    }
+    return new TestDirectory(null, path, this.state);
+  }
+  async getFileHandle(name, { create = false } = {}) {
+    const path = this.path ? `${this.path}/${name}` : name, state = this.state;
+    if (!state.files.has(path)) {
+      if (!create) throw new DOMException('missing file', 'NotFoundError');
+      state.files.set(path, new Uint8Array()); state.writes.push(path);
+    }
+    return { name, kind: 'file',
+      getFile: async () => ({ size: state.files.get(path).length, arrayBuffer: async () => state.files.get(path).slice().buffer }),
+      createWritable: async () => ({
+        write: async (bytes) => { state.files.set(path, bytes.slice()); state.writes.push(path); },
+        close: async () => {}, abort: async () => {},
+      }),
+    };
+  }
+  async *entries() {
+    const prefix = this.path ? this.path + '/' : '';
+    const entries = new Set();
+    for (const path of [...this.state.directories, ...this.state.files.keys()]) {
+      if (path.startsWith(prefix) && path !== this.path && !path.slice(prefix.length).includes('/')) entries.add(path.slice(prefix.length));
+    }
+    for (const name of entries) {
+      const path = prefix + name;
+      yield [name, this.state.directories.has(path) ? await this.getDirectoryHandle(name) : await this.getFileHandle(name)];
+    }
+  }
+  async removeEntry(name) { this.state.files.delete(this.path ? `${this.path}/${name}` : name); }
+}
+Object.defineProperty(globalThis, 'navigator', { value: { locks: { request: async (_key, action) => action() } }, configurable: true });
+const ordinaryRoot = new TestDirectory(input({ 'package.dsn': 'ordinary', 'pages/page.dsn': 'page page' }).map(({ path, bytes }) => [path, bytes]));
+ordinaryRoot.state.readOnly = true;
+const ordinaryCatalog = new MemoryCatalog();
+const ordinaryAdapter = new StoreAdapter({ ...options, catalog: ordinaryCatalog, picker: async ({ mode }) => { strictEqual(mode, 'read'); return ordinaryRoot; } });
+const ordinary = await ordinaryAdapter.request({ operation: 'open' });
+deepStrictEqual(Object.keys(ordinary), ['files'], 'ordinary folders have no invented saved receipt');
+strictEqual(text.decode(ordinary.files.get('package.dsn')), 'ordinary');
+strictEqual(ordinaryRoot.state.writes.length, 0, 'import never writes in the selected folder');
+strictEqual(ordinaryRoot.state.permissions.every((mode) => mode === 'read'), true, 'ordinary imports need only read permission');
+strictEqual(ordinaryAdapter.stores.size, 0, 'an import grants no persistent write capability');
+strictEqual(ordinaryCatalog.entries.length, 0, 'imports are not recorded as saved browser stores');
+
+const savedRoot = new TestDirectory(retryStore.backend.files);
+const savedAdapter = new StoreAdapter({ ...options, catalog: new MemoryCatalog(), picker: async () => savedRoot });
+const savedOpen = await savedAdapter.request({ operation: 'open' });
+strictEqual(savedOpen.revision, retried.revision, 'the same request still opens a durable store');
+strictEqual(text.decode(savedOpen.files.get('new')), 'new');
+strictEqual(savedAdapter.stores.size, 1);
+const corruptRoot = new TestDirectory([['history/index.json', utf8.encode('broken')], ['package.dsn', utf8.encode('must not import')]]);
+const corruptAdapter = new StoreAdapter({ ...options, picker: async () => corruptRoot });
+await rejects(corruptAdapter.request({ operation: 'open' }), /JSON|invalid/i);
+strictEqual(corruptRoot.state.writes.length, 0, 'corrupt history never falls back to import');
+const incompleteRoot = new TestDirectory([['package.dsn', utf8.encode('must not import')]], '', null, ['history']);
+await rejects(new StoreAdapter({ ...options, picker: async () => incompleteRoot }).request({ operation: 'open' }), /history|revision/i);
+strictEqual(incompleteRoot.state.writes.length, 0);
+const unfinishedRoot = new TestDirectory([['pending-create.json', utf8.encode('unfinished claim')], ['package.dsn', utf8.encode('must not import')]]);
+await rejects(new StoreAdapter({ ...options, picker: async () => unfinishedRoot }).request({ operation: 'open' }), /history|revision/i);
+strictEqual(unfinishedRoot.state.writes.length, 0);
+const oversizedFolder = new TestDirectory([['a', boundaryBytes]]);
+await rejects(new StoreAdapter({ ...options, picker: async () => oversizedFolder }).request({ operation: 'open' }), /full folder read reply/);
+strictEqual(oversizedFolder.state.writes.length, 0);
+const changedOwnerRoot = new TestDirectory([['package.dsn', utf8.encode('old owner')]]);
+const changedOwner = new StoreAdapter({ ...options, picker: async () => changedOwnerRoot });
+const previousHandle = changedOwnerRoot.getFileHandle.bind(changedOwnerRoot);
+changedOwnerRoot.getFileHandle = async (...args) => {
+  const handle = await previousHandle(...args);
+  const oldGet = handle.getFile;
+  handle.getFile = async () => { changedOwner.reset('other/package'); return oldGet(); };
+  return handle;
+};
+await rejects(changedOwner.request({ operation: 'open' }), (error) => error.kind === 'denied');
+strictEqual(changedOwner.stores.size, 0, 'an in-flight import cannot survive a package change');
+
+const importFiles = new Map([['package.dsn', utf8.encode('browser import')], ['assets/raw.bin', new Uint8Array([0, 255])]]);
+const fallbackImport = new StoreAdapter({ ...options, catalog: new MemoryCatalog(), choose: async (entries) => { strictEqual(entries.length, 0); return { files: importFiles }; } });
+const imported = await fallbackImport.request({ operation: 'open' });
+deepStrictEqual(Object.keys(imported), ['files']);
+deepStrictEqual(imported.files.get('assets/raw.bin'), new Uint8Array([0, 255]));
+strictEqual(fallbackImport.stores.size, 0, 'the browser chooser can import without making a saved store');
+await rejects(new StoreAdapter({ ...options, choose: async () => ({ files: new Map([['../outside', utf8.encode('bad')]]) }) }).request({ operation: 'open' }), /relative path/);
+
+// Exercise the actual browser fallback chooser and directory-input branch.
+let folderSelection, dialogSelection, folderPrompts = 0, dialogs = 0;
+class PickerElement {
+  constructor(tag) { this.tag = tag; this.children = []; this.listeners = new Map(); this.returnValue = ''; if (tag === 'input') this.webkitdirectory = false; }
+  append(...children) { this.children.push(...children); }
+  addEventListener(type, action) { this.listeners.set(type, action); }
+  remove() {}
+  close(value = '') { this.returnValue = value; this.listeners.get('close')?.(); }
+  showModal() { dialogs++; dialogSelection(this); }
+  click() {
+    if (this.tag === 'input') {
+      folderPrompts++;
+      if (folderSelection === null) this.listeners.get('cancel')?.();
+      else { this.files = folderSelection; this.listeners.get('change')?.(); }
+    } else this.listeners.get('click')?.();
+  }
+}
+globalThis.document = { createElement: (tag) => new PickerElement(tag), body: { append() {} } };
+const selectedFile = (path, bytes) => ({ webkitRelativePath: path, size: bytes.length, arrayBuffer: async () => bytes.slice().buffer });
+folderSelection = [selectedFile('chosen/package.dsn', utf8.encode('actual picker')), selectedFile('chosen/assets/raw.bin', new Uint8Array([0, 255]))];
+const emptyBrowserCatalog = new MemoryCatalog();
+const actualFolderAdapter = new StoreAdapter({ ...options, catalog: emptyBrowserCatalog });
+const actualFolder = await actualFolderAdapter.request({ operation: 'open' });
+strictEqual(text.decode(actualFolder.files.get('package.dsn')), 'actual picker');
+deepStrictEqual(actualFolder.files.get('assets/raw.bin'), new Uint8Array([0, 255]));
+strictEqual(dialogs, 0, 'an empty browser catalog opens the directory picker directly');
+strictEqual(actualFolderAdapter.stores.size, 0);
+strictEqual(emptyBrowserCatalog.entries.length, 0);
+const orphanPath = 'history/revisions/r0000000000000009.json';
+folderSelection = [...exported].map(([path, bytes]) => selectedFile('chosen/' + path, bytes));
+folderSelection.push(selectedFile('chosen/' + orphanPath, utf8.encode('uncommitted bytes')));
+const importedCatalog = new MemoryCatalog();
+const importedStoreAdapter = new StoreAdapter({ ...options, catalog: importedCatalog });
+const importedStore = await importedStoreAdapter.request({ operation: 'open' });
+strictEqual(importedStore.revision, restored.revision, 'a read-only folder picker preserves the committed revision');
+match(importedStore.location, /^Browser storage:/, 'the new write capability belongs to the browser, not the selected device folder');
+strictEqual(text.decode(importedStore.files.get('package.dsn')), 'first');
+strictEqual(await importedCatalog.backend(importedCatalog.entries[0].id).read(orphanPath), null, 'uncommitted files are not imported');
+deepStrictEqual((await importedStoreAdapter.request({ operation: 'history', store: importedStore.store })).map((entry) => entry.revision),
+  [restored.revision, second.revision, point.revision, first.revision]);
+strictEqual(text.decode((await importedStoreAdapter.request({ operation: 'read', store: importedStore.store, revision: second.revision })).files.get('package.dsn')), 'second');
+const importedWrite = await importedStoreAdapter.request({ operation: 'write', store: importedStore.store, revision: restored.revision, files: input({ 'package.dsn': 'browser edit' }) });
+strictEqual(importedWrite.revision, 'r0000000000000005');
+strictEqual(text.decode(exported.get('store.desen/package.dsn')), 'first', 'import leaves the selected device bytes unchanged');
+const reopenImported = await new StoreAdapter({ ...options, catalog: importedCatalog, choose: async (entries) => entries[0] }).request({ operation: 'open' });
+strictEqual(reopenImported.revision, importedWrite.revision, 'the imported store persists for another editing session');
+strictEqual(text.decode(reopenImported.files.get('package.dsn')), 'browser edit');
+const corruptHistory = new Map(exported);
+corruptHistory.set('history/objects/' + historicalHash, utf8.encode('corrupt old revision'));
+folderSelection = [...corruptHistory].map(([path, bytes]) => selectedFile('chosen/' + path, bytes));
+const rejectedCatalog = new MemoryCatalog();
+const rejectedAdapter = new StoreAdapter({ ...options, catalog: rejectedCatalog });
+await rejects(rejectedAdapter.request({ operation: 'open' }), /historical.*corrupt/);
+strictEqual(rejectedCatalog.entries.length, 0, 'corrupt history creates no catalog entry');
+strictEqual(rejectedCatalog.backends.size, 0, 'historical object validation precedes all durable writes');
+strictEqual(rejectedAdapter.stores.size, 0);
+strictEqual((await importedStoreAdapter.request({ operation: 'read', store: importedStore.store })).revision, importedWrite.revision, 'another saved capability remains valid after a rejected import');
+folderSelection = [selectedFile('chosen/history/objects/' + digest, utf8.encode('first'))];
+await rejects(rejectedAdapter.request({ operation: 'open' }), /incomplete revision history/);
+folderSelection = [selectedFile('chosen/pending-create.json', utf8.encode('unfinished'))];
+await rejects(rejectedAdapter.request({ operation: 'open' }), /incomplete revision history/);
+folderSelection = [{ webkitRelativePath: 'chosen/history/index.json', size: 64 * 1024 * 1024 + 1, arrayBuffer: async () => { throw new Error('oversized store bytes must not be read'); } }];
+await rejects(rejectedAdapter.request({ operation: 'open' }), /store file exceeds/);
+folderSelection = Array.from({ length: 5 }, (_, index) => ({ webkitRelativePath: `chosen/history/objects/${index}`, size: 64 * 1024 * 1024, arrayBuffer: async () => { throw new Error('oversized archive must not be read'); } }));
+await rejects(rejectedAdapter.request({ operation: 'open' }), /store folder exceeds/);
+folderSelection = new Array(1000001);
+await rejects(rejectedAdapter.request({ operation: 'open' }), /too many files/);
+strictEqual(rejectedCatalog.backends.size, 0);
+folderSelection = [...exported].map(([path, bytes]) => selectedFile('chosen/' + path, bytes));
+const deniedCatalog = new MemoryCatalog();
+deniedCatalog.importSnapshot = async () => { throw new Error('browser storage full'); };
+const deniedAdapter = new StoreAdapter({ ...options, catalog: deniedCatalog });
+await rejects(deniedAdapter.request({ operation: 'open' }), /storage full/);
+strictEqual(deniedAdapter.stores.size, 0, 'a failed durable import grants no capability');
+const resetCatalog = new MemoryCatalog();
+const resetAdapter = new StoreAdapter({ ...options, catalog: resetCatalog });
+resetCatalog.importSnapshot = async (_entry, _files, signal) => {
+  resetAdapter.reset('other/product');
+  strictEqual(signal.aborted, true, 'a package reset cancels the pending import transaction');
+  throw new Error('import aborted');
+};
+await rejects(resetAdapter.request({ operation: 'open' }), (error) => error.kind === 'denied');
+strictEqual(resetCatalog.entries.length, 0);
+strictEqual(resetAdapter.stores.size, 0);
+const largeBytes = new Uint8Array(9 * 1024 * 1024);
+largeBytes[largeBytes.length - 1] = 255;
+const largeBackend = new MemoryBackend();
+const largeStore = new VersionedStore(largeBackend, { token: 'source', location: 'device' });
+await largeStore.create('large.desen', [{ path: 'assets/raw.bin', bytes: largeBytes }]);
+folderSelection = [...largeBackend.files].map(([path, bytes]) => selectedFile('chosen/' + path, bytes));
+strictEqual(folderSelection.reduce((sum, file) => sum + file.size, 0) > 16 * 1024 * 1024, true);
+const largeAdapter = new StoreAdapter({ ...options, catalog: new MemoryCatalog() });
+const largeImported = await largeAdapter.request({ operation: 'open' });
+strictEqual(largeImported.files.get('assets/raw.bin').length, largeBytes.length, 'source plus history may exceed the reply budget while the actual read fits');
+strictEqual(largeImported.files.get('assets/raw.bin').at(-1), 255, 'the persisted object retains real binary bytes');
+const boundaryHash = await hashBytes(boundaryBytes);
+const oversizedReceipt = new Map([
+  ['history/index.json', utf8.encode(JSON.stringify({ version: 1, prefix: 'large.desen', head: first.revision, sequence: 1 }))],
+  ['history/revisions/' + first.revision + '.json', utf8.encode(JSON.stringify({ id: first.revision, parent: null, time_ms: 1, label: null, prefix: 'large.desen', files: { a: boundaryHash } }))],
+  ['history/objects/' + boundaryHash, boundaryBytes], ['large.desen/a', boundaryBytes],
+]);
+folderSelection = [...oversizedReceipt].map(([path, bytes]) => selectedFile('chosen/' + path, bytes));
+await rejects(rejectedAdapter.request({ operation: 'open' }), /full store read reply/);
+strictEqual(rejectedCatalog.backends.size, 0, 'the exact receipt budget is enforced before the persistent import');
+folderSelection = [selectedFile('chosen/history/index.json', utf8.encode('broken history')), selectedFile('chosen/package.dsn', utf8.encode('must not import'))];
+await rejects(actualFolderAdapter.request({ operation: 'open' }));
+strictEqual(actualFolderAdapter.stores.size, 0);
+folderSelection = [{ webkitRelativePath: 'chosen/package.dsn', size: 16 * 1024 * 1024, arrayBuffer: async () => { throw new Error('oversized bytes must not be read'); } }];
+await rejects(actualFolderAdapter.request({ operation: 'open' }), /full folder read reply/);
+folderSelection = [];
+strictEqual((await actualFolderAdapter.request({ operation: 'open' })).files.size, 0, 'empty folder imports retain the ordinary empty map');
+folderSelection = null;
+strictEqual(await actualFolderAdapter.request({ operation: 'open' }), null, 'folder-picker cancellation preserves the session');
+dialogSelection = (dialog) => {
+  const form = dialog.children[0];
+  const select = form.children.find((child) => child.tag === 'select');
+  select.value = select.children[0].value;
+  dialog.close();
+};
+const actualSaved = new StoreAdapter({ ...options }).request({ operation: 'open' });
+strictEqual(text.decode((await actualSaved).files.get('package.dsn')), 'new', 'the same browser chooser opens its stored revisions');
+folderSelection = [selectedFile('chosen/package.dsn', utf8.encode('chosen instead of saved'))];
+dialogSelection = (dialog) => dialog.children[0].children.find((child) => child.textContent === 'Open folder').click();
+const chooseFolder = await new StoreAdapter({ ...options }).request({ operation: 'open' });
+deepStrictEqual(Object.keys(chooseFolder), ['files']);
+strictEqual(text.decode(chooseFolder.files.get('package.dsn')), 'chosen instead of saved');
+const unavailableCatalog = { list: async () => { throw new Error('IndexedDB unavailable'); } };
+const withoutDatabase = await new StoreAdapter({ ...options, catalog: unavailableCatalog }).request({ operation: 'open' });
+strictEqual(text.decode(withoutDatabase.files.get('package.dsn')), 'chosen instead of saved', 'a read-only folder import does not need persistent browser storage');
+strictEqual(folderPrompts >= 7, true);
 
 const header = utf8.encode('DSNPKG1\n');
 const manifest = utf8.encode('desen 1\n\npackage org/product\n  version: "0.0.0"\n');

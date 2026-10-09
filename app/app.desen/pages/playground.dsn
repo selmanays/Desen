@@ -40,7 +40,6 @@ thing playground
     $page: text?,
     $pending: list<text> = [],
     $projectError: text?,
-    $picking: handle<map<file>>?,
     $store: { id: text, location: text, prefix: text, revision: text }?,
     $savedDocument: desen::Package?,
     $writingDocument: desen::Package?,
@@ -92,7 +91,7 @@ thing playground
   // then the slots, each key row after its path's written members and pending rows. A row's id is its key text; a key
   // row's is its path and key form.
   state.derived: {
-    $projectBusy: boolean = $picking != none or $writing != none or $reading != none or $publishReading != none or $publishing != none,
+    $projectBusy: boolean = $writing != none or $reading != none or $publishReading != none or $publishing != none,
     $dirty: boolean = $document.language == 1 and $document != $savedDocument,
     $saveClock = $store != none and $dirty and $saveError == none and $writing == none ? now(500ms) : none,
     $saveStatus: text = $writing != none ? "Saving…" : $saveError != none ? "Save failed" : $store == none ? "Not saved yet" : $dirty ? "Unsaved changes" : "Saved",
@@ -370,39 +369,6 @@ thing playground
     if event.status == error then set $saveError = event.error.message,
     set $listing = none,
   ]
-  // The picker supplies only the chosen folder's files. Parsing and validation finish before the session changes.
-  network.response($picking): [
-    if event.status == success and event.result != none then [
-      let $read = parse-package(event.result),
-      let $errors = filter(concat($read.diagnostics, check($read.document).diagnostics), $d -> $d.severity == error),
-      if count($errors) == 0 then [
-        set $document = $read.document,
-        set $store = none,
-        set $savedDocument = none,
-        set $historyRows = [],
-        set $published = none,
-        set $publishOpen = false,
-        set $historyOpen = false,
-        set $saveError = none,
-        set $identity = "{$read.document.manifest.owner}/{$read.document.manifest.name}",
-        set $templatePositions = {},
-        set $expandedLayers = {},
-        set $exampleContext = none,
-        set $pending = [],
-        set $refusal = none,
-        set $page = none,
-        set $selection = none,
-        set $pressed = none,
-        set $moving = none,
-        set $resizing = none,
-        set $completedResize = none,
-        set $rotating = none,
-        set $projectError = none,
-        clear-history $document,
-      ] else set $projectError = first($errors).message,
-    ] else if event.status == error then set $projectError = event.error.message,
-    set $picking = none,
-  ]
   network.response($publishReading): [
     if event.status == success and event.result != none then [
       set $publicationSource = parse-package(event.result.files).document,
@@ -429,12 +395,17 @@ thing playground
   network.response($reading): [
     if event.status == success and event.result != none then [
       let $read = parse-package(event.result.files),
-      if $read.document.language == 1 and count($read.unparsed) == 0 then [
+      let $errors = filter(concat($read.diagnostics, check($read.document).diagnostics), $d -> $d.severity == error),
+      if $read.document.language == 1 and count($read.unparsed) == 0 and ($restoring or event.result.store != none or count($errors) == 0) then [
         set $document = $read.document,
         set $identity = "{$read.document.manifest.owner}/{$read.document.manifest.name}",
         if not $restoring then [
-          set $store = { id: event.result.store, location: event.result.location, prefix: event.result.prefix, revision: event.result.revision },
-          set $savedDocument = $read.document,
+          set $store = event.result.store != none ? { id: event.result.store, location: event.result.location, prefix: event.result.prefix, revision: event.result.revision } : none,
+          set $savedDocument = event.result.store != none ? $read.document : none,
+          set $historyRows = [],
+          set $published = none,
+          set $publishOpen = false,
+          set $historyOpen = false,
           clear-history $document,
         ],
         set $templatePositions = {},
@@ -450,9 +421,10 @@ thing playground
         set $completedResize = none,
         set $rotating = none,
         set $saveError = none,
+        set $projectError = none,
         if ($historyOpen or $publishOpen) and $store != none then set $listing = invoke system.store.history(store: $store.id),
-      ] else set $saveError = "The saved files cannot be opened as a Desen draft.",
-    ] else if event.status == error then set $saveError = event.error.message,
+      ] else if $restoring then set $saveError = "The saved files cannot be opened as a Desen draft." else set $projectError = first($errors).message ?? "The selected files cannot be opened as a Desen draft.",
+    ] else if event.status == error then if $restoring then set $saveError = event.error.message else set $projectError = event.error.message,
     set $reading = none,
     set $restoring = false,
   ]
@@ -566,15 +538,6 @@ thing playground
         geometry.size.width: fill
         events.on.press: [
           set $projectError = none,
-          set $picking = invoke system.directory.open(),
-        ]
-        structure.instance: tool-button
-
-      thing open-saved
-        enabled: not $projectBusy
-        label: "Open saved project"
-        geometry.size.width: fill
-        events.on.press: [
           set $saveError = none,
           set $restoring = false,
           set $reading = invoke system.store.open(),

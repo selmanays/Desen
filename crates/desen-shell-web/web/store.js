@@ -3,6 +3,8 @@
 const utf8 = new TextEncoder();
 const text = new TextDecoder('utf-8', { fatal: true });
 const LIMIT = 16 * 1024 * 1024;
+const STORAGE_LIMIT = 256 * 1024 * 1024;
+const FILE_LIMIT = 64 * 1024 * 1024;
 const HASH = /^[0-9a-f]{64}$/;
 const REVISION = /^r[0-9]{16}$/;
 const uuid = () => globalThis.crypto.randomUUID();
@@ -28,7 +30,7 @@ function prefixOf(prefix) {
   if (prefix.includes('/') || prefix === 'history') fail('invalid store folder');
   return prefix;
 }
-function checkedFiles(files) {
+function checkedFiles(files, limit = LIMIT) {
   const result = new Map();
   let size = 0;
   for (const { path, bytes } of files) {
@@ -36,7 +38,7 @@ function checkedFiles(files) {
     if (result.has(path)) fail('a relative path repeats');
     if (!(bytes instanceof Uint8Array)) fail('file bytes are missing');
     size += utf8.encode(path).length + bytes.byteLength;
-    if (size > LIMIT) fail('the files exceed the response limit');
+    if (size > limit) fail('the files exceed the response limit');
     result.set(path, bytes.slice());
   }
   const paths = [...result.keys()].sort();
@@ -47,6 +49,85 @@ function checkedFiles(files) {
     }
   }
   return new Map(paths.map((path) => [path, result.get(path)]));
+}
+function importedFiles(files) {
+  const checked = checkedFiles([...files].map(([path, bytes]) => ({ path, bytes })));
+  let size = utf8.encode('files').length;
+  for (const [path, bytes] of checked) size += utf8.encode(path).length + bytes.byteLength;
+  if (size > LIMIT) fail('the full folder read reply exceeds the response limit');
+  return { files: checked };
+}
+async function readFiles(entries, snapshot = false) {
+  let size = snapshot ? 0 : utf8.encode('files').length;
+  const limit = snapshot ? STORAGE_LIMIT : LIMIT;
+  const paths = new Set();
+  for (const entry of entries) {
+    entry.path = safePath(entry.path.normalize('NFC'));
+    if (paths.has(entry.path)) fail('a relative path repeats');
+    paths.add(entry.path);
+    if (!Number.isSafeInteger(entry.file.size) || entry.file.size < 0) fail('invalid file size');
+    if (snapshot && entry.file.size > FILE_LIMIT) fail('a store file exceeds the storage limit');
+    size += utf8.encode(entry.path).length + entry.file.size;
+    if (size > limit) fail(snapshot ? 'the store folder exceeds the storage limit' : 'the full folder read reply exceeds the response limit');
+  }
+  const files = [];
+  let actualSize = snapshot ? 0 : utf8.encode('files').length;
+  for (const { path, file } of entries) {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    if (snapshot && bytes.byteLength > FILE_LIMIT) fail('a store file exceeds the storage limit');
+    actualSize += utf8.encode(path).length + bytes.byteLength;
+    if (actualSize > limit) fail(snapshot ? 'the store folder exceeds the storage limit' : 'the full folder read reply exceeds the response limit');
+    files.push({ path, bytes });
+  }
+  const checked = checkedFiles(files, limit);
+  return snapshot ? { snapshot: checked } : importedFiles(checked);
+}
+async function importDirectory(root) {
+  const files = [];
+  let count = 0;
+  const visit = async (directory, prefix, depth) => {
+    if (depth > 256) fail('folder nesting is too deep');
+    for await (const [name, handle] of directory.entries()) {
+      if (++count > 1000000) fail('the folder has too many entries');
+      const path = safePath((prefix + name).normalize('NFC'));
+      if (handle.kind === 'directory') await visit(handle, path + '/', depth + 1);
+      else files.push({ path, file: await handle.getFile() });
+    }
+  };
+  await visit(root, '', 0);
+  return readFiles(files);
+}
+async function pickedDirectory(files) {
+  if (files.length > 1000000) fail('the folder has too many files');
+  const entries = [];
+  let root = null;
+  let snapshot = false;
+  for (const file of files) {
+    const parts = file.webkitRelativePath.split('/');
+    if (parts.length < 2 || parts.some((part) => !part || part === '.' || part === '..')
+        || (root !== null && root !== parts[0])) fail('the browser did not provide one relative folder');
+    root = parts[0];
+    const path = safePath(parts.slice(1).join('/').normalize('NFC'));
+    if (path === 'history' || path.startsWith('history/') || path === 'pending-create.json') {
+      snapshot = true;
+    }
+    entries.push({ path, file });
+  }
+  return readFiles(entries, snapshot);
+}
+function pickDirectory() {
+  return new Promise((resolve, reject) => {
+    const input = document.createElement('input');
+    input.type = 'file'; input.multiple = true;
+    if (!('webkitdirectory' in input)) { reject(new StoreError('unsupported', 'directory selection is unavailable')); return; }
+    input.webkitdirectory = true;
+    input.addEventListener('cancel', () => resolve(null), { once: true });
+    input.addEventListener('change', () => {
+      const files = Array.from(input.files ?? []);
+      pickedDirectory(files).then(resolve, reject);
+    }, { once: true });
+    try { input.click(); } catch (error) { reject(error); }
+  });
 }
 export async function hashBytes(bytes) {
   const digest = await globalThis.crypto.subtle.digest('SHA-256', bytes);
@@ -277,27 +358,42 @@ export class VersionedStore {
   }
   async exportSnapshot() {
     return this.exclusive(async () => {
-      const index = await this.index();
-      if (!index) fail('store has no saved revision');
-      const head = await this.revision(index.head);
-      const files = new Map();
-      const current = await this.recover(head);
-      for (const [path, bytes] of current) files.set(`${this.prefix}/${path}`, bytes);
-      files.set('history/index.json', await this.backend.read('history/index.json'));
-      for (const { revision: id } of await this.history()) {
-        const revision = await this.revision(id);
-        files.set(`history/revisions/${id}.json`, await this.backend.read(`history/revisions/${id}.json`));
-        for (const hash of Object.values(revision.files)) {
-          const path = `history/objects/${hash}`;
-          if (files.has(path)) continue;
-          const bytes = await this.backend.read(path);
-          if (!bytes || await hashBytes(bytes) !== hash) fail('historical revision object is missing or corrupt');
-          files.set(path, bytes);
-        }
-      }
-      return { bytes: zip([...files].map(([path, bytes]) => ({ path, bytes }))), receipt: receipt(this, head) };
+      const snapshot = await this.committedSnapshot();
+      return { bytes: zip([...snapshot.files].map(([path, bytes]) => ({ path, bytes }))), receipt: snapshot.receipt };
     });
   }
+  async committedSnapshot() {
+    const index = await this.index();
+    if (!index) fail('store has no saved revision');
+    const head = await this.revision(index.head);
+    const files = new Map();
+    const current = await this.recover(head);
+    for (const [path, bytes] of current) files.set(`${this.prefix}/${path}`, bytes);
+    files.set('history/index.json', await this.backend.read('history/index.json'));
+    for (const { revision: id } of await this.history()) {
+      const revision = await this.revision(id);
+      files.set(`history/revisions/${id}.json`, await this.backend.read(`history/revisions/${id}.json`));
+      for (const hash of Object.values(revision.files)) {
+        const path = `history/objects/${hash}`;
+        if (files.has(path)) continue;
+        const bytes = await this.backend.read(path);
+        if (!bytes || await hashBytes(bytes) !== hash) fail('historical revision object is missing or corrupt');
+        files.set(path, bytes);
+      }
+    }
+    return { files, receipt: receipt(this, head) };
+  }
+}
+
+// Picker bytes are staged separately so recovery and validation cannot write
+// to the selected device folder or expose an uncommitted browser capability.
+class ImportSnapshot {
+  constructor(files) { this.files = new Map(files); }
+  async read(path) { return this.files.get(path)?.slice() ?? null; }
+  async write(path, bytes) { this.files.set(path, bytes.slice()); }
+  async remove(path) { this.files.delete(path); }
+  async list(prefix) { return [...this.files.keys()].filter((path) => path.startsWith(prefix)).sort(); }
+  exclusive(action) { return action(); }
 }
 
 function idbRequest(request) {
@@ -338,6 +434,27 @@ export class BrowserCatalog {
     const db = await this.database();
     const tx = db.transaction('catalog');
     return (await idbRequest(tx.objectStore('catalog').getAll())).filter((entry) => entry.owner === owner);
+  }
+  async importSnapshot(entry, files, signal) {
+    const db = await this.database();
+    if (signal.aborted) fail('the running package changed', 'denied');
+    const tx = db.transaction(['catalog', 'files'], 'readwrite', { durability: 'strict' });
+    const done = idbDone(tx);
+    const abort = () => { try { tx.abort(); } catch {} };
+    signal.addEventListener('abort', abort, { once: true });
+    try {
+      const catalog = tx.objectStore('catalog');
+      const objects = tx.objectStore('files');
+      if (await idbRequest(catalog.get(entry.id))
+          || (await idbRequest(objects.getAllKeys(IDBKeyRange.bound([entry.id, ''], [entry.id, '\uffff'])))).length) fail('the imported store identity already exists', 'conflict');
+      for (const [path, bytes] of files) objects.put({ store: entry.id, path, bytes });
+      catalog.put(entry);
+      await done;
+    } catch (error) {
+      try { tx.abort(); } catch {}
+      await done.catch(() => {});
+      throw error;
+    } finally { signal.removeEventListener('abort', abort); }
   }
   backend(id) { return new IndexedBackend(this, id); }
 }
@@ -394,7 +511,7 @@ class IndexedBackend {
   }
 }
 export class DirectoryBackend {
-  constructor(root, id) { this.root = root; this.id = id; }
+  constructor(root, id, mode = 'readwrite') { this.root = root; this.id = id; this.mode = mode; }
   async directory(path, create = false) {
     let directory = this.root;
     for (const part of path.split('/').filter(Boolean)) {
@@ -404,7 +521,7 @@ export class DirectoryBackend {
     return directory;
   }
   async permission() {
-    if (await this.root.queryPermission({ mode: 'readwrite' }) !== 'granted') fail('store write permission was lost', 'denied');
+    if (await this.root.queryPermission({ mode: this.mode }) !== 'granted') fail('store permission was lost', 'denied');
   }
   async read(path) {
     await this.permission();
@@ -474,13 +591,14 @@ export class DirectoryBackend {
 }
 
 // A native browser chooser for browser-owned stores, like the file picker.
-async function chooseStored(entries) {
-  if (!entries.length) fail('no saved stores exist in this browser');
-  return new Promise((resolve) => {
+async function chooseStored(entries, listingError = null) {
+  if (!entries.length && !listingError) return pickDirectory();
+  return new Promise((resolve, reject) => {
     const dialog = document.createElement('dialog');
     const form = document.createElement('form');
     form.method = 'dialog';
     const select = document.createElement('select');
+    select.disabled = entries.length === 0;
     for (const entry of entries) {
       const option = document.createElement('option');
       option.value = entry.id;
@@ -489,15 +607,27 @@ async function chooseStored(entries) {
     }
     const open = document.createElement('button');
     open.textContent = 'Open';
+    open.disabled = entries.length === 0;
+    const folder = document.createElement('button');
+    folder.type = 'button'; folder.textContent = 'Open folder';
+    folder.addEventListener('click', () => {
+      dialog.close('folder');
+      pickDirectory().then(resolve, reject);
+    });
     const cancel = document.createElement('button');
     cancel.textContent = 'Cancel';
     cancel.value = 'cancel';
-    form.append(select, open, cancel);
+    if (listingError) {
+      const message = document.createElement('p');
+      message.textContent = `Saved browser stores are unavailable: ${listingError.message}`;
+      form.append(message);
+    }
+    form.append(select, open, folder, cancel);
     dialog.append(form);
     dialog.addEventListener('close', () => {
       const entry = dialog.returnValue === 'cancel' ? null : entries.find((item) => item.id === select.value);
       dialog.remove();
-      resolve(entry ?? null);
+      if (dialog.returnValue !== 'folder') resolve(entry ?? null);
     }, { once: true });
     dialog.addEventListener('cancel', () => { dialog.returnValue = 'cancel'; });
     document.body.append(dialog);
@@ -515,15 +645,46 @@ export class StoreAdapter {
     this.clock = clock;
     this.makeId = makeId;
     this.stores = new Map();
+    this.imports = new Set();
     this.picking = false;
     this.generation = 0;
   }
-  reset(owner) { this.owner = owner; this.generation++; this.stores.clear(); }
+  reset(owner) {
+    this.owner = owner; this.generation++; this.stores.clear();
+    for (const controller of this.imports) controller.abort();
+    this.imports.clear();
+  }
   async register(entry, backend) {
     const token = this.makeId();
     const store = new VersionedStore(backend, { token, location: entry.location, prefix: entry.prefix, clock: this.clock });
     this.stores.set(token, store);
     return store;
+  }
+  async importSnapshot(id, owner, files, generation) {
+    const stagedBackend = new ImportSnapshot(files);
+    const indexBytes = await stagedBackend.read('history/index.json');
+    if (!indexBytes) fail('the selected folder has incomplete revision history');
+    const index = parseIndex(indexBytes);
+    const token = this.makeId();
+    const entry = { id, owner, name: index.prefix, prefix: index.prefix,
+      location: `Browser storage: ${globalThis.location?.origin ?? 'this origin'} / ${index.prefix}` };
+    const staged = new VersionedStore(stagedBackend, { token, location: entry.location, prefix: entry.prefix, clock: this.clock });
+    const result = await staged.open();
+    const snapshot = await staged.exclusive(() => staged.committedSnapshot());
+    if (generation !== this.generation) fail('the running package changed', 'denied');
+    const controller = new AbortController();
+    this.imports.add(controller);
+    try {
+      await this.catalog.importSnapshot(entry, snapshot.files, controller.signal);
+    } catch (error) {
+      if (generation !== this.generation) fail('the running package changed', 'denied');
+      throw error;
+    } finally {
+      this.imports.delete(controller);
+    }
+    if (generation !== this.generation) fail('the running package changed', 'denied');
+    this.stores.set(token, new VersionedStore(this.catalog.backend(id), { token, location: entry.location, prefix: entry.prefix, clock: this.clock }));
+    return result;
   }
   async request(q) {
     if (!this.owner) fail('a package must be loaded before opening a store', 'denied');
@@ -540,15 +701,36 @@ export class StoreAdapter {
           let entry;
           let backend;
           if (this.picker) {
-            const handle = await this.picker({ mode: 'readwrite' });
-            if (await handle.queryPermission({ mode: 'readwrite' }) !== 'granted'
-                && await handle.requestPermission({ mode: 'readwrite' }) !== 'granted') fail('store permission was denied', 'denied');
+            const mode = q.operation === 'open' ? 'read' : 'readwrite';
+            const handle = await this.picker({ mode });
+            if (await handle.queryPermission({ mode }) !== 'granted'
+                && await handle.requestPermission({ mode }) !== 'granted') fail('store permission was denied', 'denied');
             entry = { id, owner, name: handle.name, handle, prefix: q.operation === 'create' ? prefixOf(q.prefix) : null,
               location: `Device folder: ${handle.name}` };
-            backend = new DirectoryBackend(handle, handle.name);
+            backend = new DirectoryBackend(handle, handle.name, mode);
+            if (q.operation === 'open') {
+              const index = await backend.read('history/index.json');
+              if (index === null) {
+                for await (const [name] of handle.entries()) {
+                  if (name === 'history' || name === 'pending-create.json') fail('the selected folder has incomplete revision history');
+                }
+                const result = await importDirectory(handle);
+                if (generation !== this.generation) fail('the running package changed', 'denied');
+                return result;
+              }
+              parseIndex(index);
+              if (await handle.queryPermission({ mode: 'readwrite' }) !== 'granted'
+                  && await handle.requestPermission({ mode: 'readwrite' }) !== 'granted') fail('store write permission was denied', 'denied');
+              backend.mode = 'readwrite';
+            }
           } else if (q.operation === 'open') {
-            entry = await this.choose(await this.catalog.list(owner));
+            let entries = [], listingError = null;
+            try { entries = await this.catalog.list(owner); } catch (error) { listingError = error; }
+            entry = await this.choose(entries, listingError);
             if (!entry) return null;
+            if (generation !== this.generation) fail('the running package changed', 'denied');
+            if (entry.files instanceof Map) return importedFiles(entry.files);
+            if (entry.snapshot instanceof Map) return await this.importSnapshot(id, owner, entry.snapshot, generation);
             backend = entry.handle ? new DirectoryBackend(entry.handle, entry.name) : this.catalog.backend(entry.id);
             if (entry.handle && await entry.handle.requestPermission({ mode: 'readwrite' }) !== 'granted') fail('store permission was denied', 'denied');
           } else {
