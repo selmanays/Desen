@@ -2,6 +2,10 @@
 
 Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğrusunu söyleyen kaynak. En yeni ders en üsttedir.
 
+## 2026-10-10 — Hareket ölçümü gerçek düzenleme oturumunu açmalı
+
+App boş başlamaya geçince eski WASM hareket betiği kaynak projeyi açmadan ölçüyordu. İlk panelin bulunduğunu da doğrulamıyordu. Betik artık gerçek Open project eylemiyle paketi açar ve seçili koşulda Properties panelini doğrular. Başlangıç akışı değişince performans fixture'ını da kontrol et; eski betiğin çalışması doğru senaryoyu ölçtüğünü kanıtlamaz.
+
 ## 2026-10-09 — Şemada bulunmak çalışan davranışın kanıtı değildir
 
 Yeni proje penceresine focus-scope ve autofocus satırları yazdım; gerçek engine bağlantıları henüz uygulanmamıştı. Ayrıca entry türünü okumadan Thing referansı kullandım. Satırlar kaldırıldı; App mevcut enabled, state history ve klavye handler'larıyla pencere etkileşimini tanımlar. Property türünü checker ile, işlevini gerçek girdiyle doğrula.

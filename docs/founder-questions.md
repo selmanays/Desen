@@ -4,6 +4,12 @@ Kurucunun sorgulamasıyla ortaya çıkan önemli konular. Her soru neyi açığa
 
 Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **uygulanıyor**, **kapandı**.
 
+## 2026-10-10 — Ortak bakım ve GitHub main'e birleştirme
+
+**Talimat.** Kurucu performans, genel odak yönetimi ve dağıtımın sonraki aşamasını tamamlayıp güncel kodu GitHub main'e birleştirmemizi istedi. Bu mesaj Git push ve birleştirme onayıdır. App'in tasarımı ortak engine yeteneklerini kullanmaya devam eder.
+
+**Kapsam.** İlk paneldeki tekrar işler, gerçek hareket ölçümü, genel focus action/scope desteği ve kayıtlı geliştirici build'ine güvenli paket güncelleme. Public registry için host/alan adı ve npm için geçerli erişim henüz sağlanmadı; dağıtım paketi hazırlamak bunları yayımlamış olmak değildir.
+
 ## 2026-10-09 — Yeni proje kimliğini pencerede sorma
 
 **Talimat.** Paket kimliği ana panelde sürekli açık bir input olmasın; New project penceresinde sorulsun. Akış App'in kendi `project-new` template'inde kurulur. Create project yeni oturumu başlatır; Cancel ve Escape mevcut oturumu korur. Entry input'u şimdilik kalır; gelecekteki düzenlemesi ertelendi.
@@ -66,7 +72,7 @@ Canlı kontrol, mevcut `input.selection` bind’inin metin modeline uygulanmadı
 
 **Kurucunun talimatı.** İlk Properties panelinin kalan kurulum maliyetini ve geçmişteki nadir hareket sıçramasının açıklanmamış nedenini kaydet; bunlara sonra bakılacak.
 
-**Durum: şimdilik bekliyor.** Son ilk panel ölçümü 33,35–36,16 ms. Önceki 19,86 ms hareket sıçraması son tanıda tekrarlanmadı; nedeni kanıtlanmadı. Bu kayıt konuları çözülmüş veya kabul edilmiş saymaz. Ölçümler [performans kaydındadır](performance.md).
+**Durum: 10 Ekim bakımı yapıldı; kalan maliyet ve sıçrama nedeni açık.** Değişmeyen kaynak, bağımlılık ve odak verilerindeki tekrarlar kaldırıldı. Son ilk panel ölçümü 36,98 ms; mevcut üç hız kapısı geçti. İlk kurulum maliyeti sürüyor; nadir hareket sıçramasının nedeni kanıtlanmadı. Bu kayıt konuları çözülmüş veya kabul edilmiş saymaz. Ölçümler [performans kaydındadır](performance.md).
 
 ## 2026-10-08 — Properties içindeki logic kuralları
 

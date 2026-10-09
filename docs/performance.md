@@ -1,12 +1,34 @@
 # Performans mimarisi
 
-Son güncelleme: 2026-10-08
+Son güncelleme: 2026-10-10
 
 İlke [decisions.md](decisions.md) #18'dedir: engine sadece görüneni ve değişeni hesaplar, tasarımcı hiçbir performans ayarı yapmaz. Bu doküman ilkenin nasıl gerçekleneceğini söyler. Kabul edilmiş bir tasarımdır; spec değişiklikleri engine'le birlikte, yol haritasının adımlarında girer. O zamana kadar geçerli kurallar spec'tekilerdir.
 
 ## Neden
 
 27 Eylül ölçümleri [build-log.md](build-log.md)'dedir (11:24): 10.000 öğede açılış 3,8 sn, kaydırma 371 ms, bellek 1,2 GB. Engine her mount edilmiş thing için iş yapıyordu; sanallaştırma yerleşimi ve çizimi atlıyor, öğeleri kurmayı atlamıyordu. Aşağıdaki yol haritası bu daha büyük işi kapsar.
+
+## 10 Ekim — Değişmeyen girdilerin tekrar işlenmesi
+
+Ortak runtime, aynı kaynak kuşağındaki değişmez Source listesinin indeksini ve kopya taramasını yeniden yapmaz. Gerçek liste değişikliği, yeniden mount ve rollback olağan denetimi korur. Scene okuyucusu değeri çözümlerken bağımlılık gerekip gerekmediğini de belirler; değişmez girdiler için geçici kayıt ekleyip silme kalkar. Dinamik ve hatalı okumalar izlenir. Yeni genel odak desteği, etkin odak verileri veya ağaç değişmedikçe aynı haritaları yeniden kurmaz; kayıp, geri dönüş, istek ve IME işlemleri sürer. Üç iş sayımı regresyonu kendi temel sürümlerinde gerçek assertion hatası verdi.
+
+Hareket ölçüm aracı, boş başlayan App'te gerçek Open project eylemiyle kaynak paketini açar ve seçili koşulda Properties'i doğrular. Tarayıcı sunumu ayrı araçla Worker dönüşü, input onayı ve piksel aktarımı olarak ölçülür; bu sayılar fiziksel ekran FPS garantisi değildir. Bütün örnekler ve sıçramalar tutulur. Önceki tarihli sonuçlar kendi sürümlerine aittir.
+
+Son release koşusu, derlemeler ve diğer ölçümler durduktan sonra:
+
+| Ölçüm | Güncel | Mevcut sınır |
+|---|---:|---:|
+| Seçim ortancası | 13,47 ms | 16 ms |
+| Property kaydı ortancası | 36,64 ms | 50 ms |
+| Yeniden açma | 8,83 ms | 100 ms |
+| İlk Properties paneli | 36,98 ms | Ayrı ilk işlem eşiği yok |
+| İlk Thing ekleme | 58,56 ms | Ayrı ilk işlem eşiği yok |
+| Native pan / zoom, yoğunluk 2, ortanca | 12,84 / 12,19 ms | Hareket hedefi 16 ms |
+| WASM pan / zoom, yoğunluk 2, ortanca | 15,42 / 15,08 ms | Hareket hedefi 16 ms |
+
+Native pan/zoom p95’i 14,72/14,36 ms; WASM p95’i 19,21/17,18 ms. Aynı App paketiyle sırayla ölçülen `bd69eb5` temelinin WASM ortancası 14,34/14,88 ms, p95’i 16,72/16,87 ms idi; temel genel odak desteğini içermiyordu. Yeni yeteneklerle bütün hareket karelerinin hızlandığı söylenemez. Tarayıcıdaki ayrı 96 girdili koşuda Worker dönüşü ortancası temel/güncel 18,1/19,2 ms, input onayı 34,1/35,9 ms, piksel aktarımı 0,4/0,3 ms çıktı. Bunlar aktarımın tek başına gecikmeyi açıklamadığını gösterir.
+
+**Mevcut üç hız kapısı geçti; bütçeler değişmedi. İlk panelin gerçek kurulum maliyeti, büyük liste/maddeleşme yol haritası ve nadir sıçramanın nedeni açıktır.** İlk temel WASM koşusunda 122,55 ms sıçrama vardı; sonraki izde tekrarlanmadı ve nedeni kanıtlanmadı. Son koşularda da 16 ms üstü örnekler vardır; performans bütünüyle kapanmış sayılmaz. Ham ölçümler `target/oct10-performance/` altında tutulur.
 
 ## 8 Ekim — Açık ilk işlemlerin devamı
 
@@ -247,7 +269,7 @@ Web profili engine ve CPU çiziminin tarayıcının ana iş parçacığını tut
 
 Ortak katmanda değişmeyen yerleşim girdisi ve üst öğenin Facts'ı ödünç alınır; bütün Style yeniden kopyalanmaz. Aynı mount kimliklerinin haritaları korunur; sıra değişimi, kaldırma ve yeniden mount yeni listeye yansır. Çizici kaplamayı değiştiği kenarlarda hesaplar, sabit kaplamalı aralıkları toplu doldurur. Tam opak boya ve alpha dönüşümü blok kopyalar. Kesirli kenarlar, saydamlık, clip ve damage sonucu aynı kalır; tasarım property’si veya App ayrımı eklenmez.
 
-Ölçüm: `cargo test --release -p desen-app-tests --test app_web playground_times -- --ignored --nocapture` engine/çizici ayrımını; `node app/tests/tools/motion.mjs 100,540` gerçek release WASM’de 96 karelik yön değişimi ve zoom'u ölçer. İkincisi Worker aktarımı ve tarayıcı sunumunu içermez. Bu araçların süre yazdırması 16 ms hedefinin karşılandığı anlamına gelmez; aşağıdaki büyük liste yol haritası da açık kalır.
+Ölçüm: `cargo test --release -p desen-app-tests --test app_web playground_times -- --ignored --nocapture` engine/çizici ayrımını; `node app/tests/tools/motion.mjs` gerçek release WASM’de 96 karelik yön değişimi ve zoom'u ölçer. İkincisi Worker aktarımı ve tarayıcı sunumunu içermez. Bu araçların süre yazdırması 16 ms hedefinin karşılandığı anlamına gelmez; aşağıdaki büyük liste yol haritası da açık kalır.
 
 
 Aynı 1280×800 tasarımda, seçili Thing ve açık Properties ile 96 hareket karesi; release WASM, yoğunluk 2:

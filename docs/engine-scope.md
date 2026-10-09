@@ -1,6 +1,6 @@
 # Engine’in uyguladığı kapsam
 
-Son güncelleme: 2026-10-09
+Son güncelleme: 2026-10-10
 
 İlk engine'in [Desen App](../app/app.desen/)'i çalıştırmak için gerçeklemesi gereken language 1 alt kümesi. Alt küme iki kaynaktan çıkar: package'ın gerçekten kullandıkları ve onların altında engine'in yapması gerekenler. Kurallar spec'tedir; bu doküman sadece hangilerinin ilk engine'e girdiğini söyler ve section'lara bağlanır. Engine 1.0 yine language 1'in tamamını gerçekler; bu alt küme ilk kabul testinin ([sürüm 1](../app/docs/version-1.md)) sınırıdır ve [engineering.md](engineering.md)'deki adımların sırasını izler.
 
@@ -34,7 +34,7 @@ Properties panel `data.schema`'nın atanabilen her entry'sini listeler ve her sa
   Tek komut sonuç belgesinin tamamını kontrol eder. `run-commands` birbirine bağlı declaration'ları bir listede kurar ve sonunda gerçek checker'dan geçirir. Son kontrol reddederse `document` değişmez; ayrı `draft` yalnız tasarımın düzeltme için gösterebileceği adaydır. Parse veya yapısal hata aday üretmez. Önceki kontrol önbellekten gelebilir (aşağıda).
 - **Checker önbelleği.** Checker son kontrol ettiği birkaç belgenin sonucunu tutar; bir komutun sonuç belgesi sonraki komutta ve canvas'ta yeniden kontrol edilmez. Bir belge hem canonical metniyle hem yazıldığı haliyle bulunur: checker ikisini de okur (D6202 belgeyi normal formuyla karşılaştırır, konumlar canonical metindendir). Normal formu olmayan bir node taşıyan belgenin canonical metni yoktur ve önbelleğe girmez. Canvas'ın derlenen belgeleri de böyle bulunur. Dosya başına, interface graph'ının arkasındaki önbellek ([08](language/08-document-editor.md) §8.1 madde 3) sonra gelir. `run-command`'ın maliyeti önbellekten bağımsızdır ([05](language/05-expressions-types-functions.md) §15.9).
 - **İç içe canvas'lar.** Canvas'ta değerlendirilen bir `expand` bir canvas daha açar. En çok EMBED_DEPTH (4) canvas iç içe açılır; daha derin bir `expand` R7213 ile başarısız olur ve o canvas hiçbir şey göstermez ([08](language/08-document-editor.md) §9.1 madde 7, [07](language/07-runtime.md) §16). Desen App bu sınıra hiç varmaz: canvas'ta çizilen editor proje açmaz; `empty` örneğinde kendi canvas'ı boştur, `in-use` örneği ise state'indeki küçük örnek projenin screen'ini bir iç canvas'ta çizer (derinlik 2).
-- **CLI ve npm.** `desen check` ve `desen fmt` ([09](language/09-engine-publish-security.md) §11); App paketi `desen check` ile geçer. npm `desen pull owner/name` ilk geliştirici kurulumunu yapar: immutable archive'ın hash, package kimliği, version ve engine bilgisini doğrular, paketi ve açık alanlı binding taslağını yazar. Checker ve formatter aynı Rust kodunun WebAssembly derlemesidir. Kayıtlı geliştirici repository'sini güncelleme henüz desteklenmez.
+- **CLI ve npm.** `desen check` ve `desen fmt` ([09](language/09-engine-publish-security.md) §11); App paketi `desen check` ile geçer. npm `desen pull owner/name` ilk geliştirici kurulumunda arşivin hash, paket kimliği, sürüm ve engine bilgisini doğrular, paketi ve bağlantıları boş binding taslağını yazar. `desen register` gerçek binding metni ve engine sürümünü registry'ye kaydeder. Sonraki `desen pull` bu build için uygun en yeni yayını alır; binding metnini korur ve yerel kaynak değişikliği varsa güncellemeyi reddeder. Checker ve formatter aynı Rust kodunun WebAssembly derlemesidir. Public servis dağıtımı ve npm yüklemesi ayrıca yapılmalıdır.
 
 Runtime, layout, text, renderer ve shell ise alt kümedir: app'in kendi `.dsn` dosyalarının kullandıklarını ve canvas'ın çizdiklerini gerçekler. Canvas düzenleme modundadır: açık page’in üst düzey thing’lerini `expand` açar; tasarımın ifadeleri değerlendirilir ama handler'ları, trigger'ları ve lifecycle event'leri hiç çalışmaz ([08](language/08-document-editor.md) §9.1, §9.3). Canvas'ta çizilen package da bu alt kümeyle sınırlıdır.
 
@@ -74,7 +74,8 @@ Yayınlama App'in genel contract action'ıdır. Genel binding adapter gerçek HT
 
 **Action kelimeleri** ([06](language/06-behavior.md) §2):
 - Kullanılanlar: `set` (lvalue adımları `.f`, `[k]`, `[tree f: v]`; olmayan map key'ini yaratır), `let`, `add … to` (list), `remove … from` (map key'i), `emit N` ve `emit N { … }`, `if … then … else …`, action slot'unda guard `match`, action listeleri (boş `[]` kol değeri dahil), `undo`, `redo`, `clear-history` ve `prevent`; `invoke` (dosya/klasör seçimi, sürümlü depo ve stream olmayan contract action'ları) ve `cancel`.
-- Runtime'a gerekmeyenler: `toggle`, `increment`, `show`, `hide`, `focus`, `scroll`, `navigate`, `open`, `copy`, `reload`, action `each`, `after`, `every`, `debounce`, `throttle`, `close`. `stop` genel dispatch'te çalışır.
+- `focus` ve literal `focus none` genel odak isteklerini üretir; istekler ilk layout pass'inden sonra uygulanır.
+- Runtime'a gerekmeyenler: `toggle`, `increment`, `show`, `hide`, `scroll`, `navigate`, `open`, `copy`, `reload`, action `each`, `after`, `every`, `debounce`, `throttle`, `close`. `stop` genel dispatch'te çalışır.
 
 **Yapı** ([03](language/03-things.md)):
 - Template ve instance: `structure.template`, `structure.parameters`, argument'lar, `structure.example` (§2–§4, §6).
@@ -110,7 +111,7 @@ Desen App'in yazdığı ve okuduğu path'ler, domain'e göre:
 | STRUCTURE | `structure.screen`, `.template`, `.instance`, `.parameters`, `.example`, `.each`, `.spread` | — | [03](language/03-things.md) |
 
 - **Convention'lar** ([schema/03](language/schema/03-interaction-input.md) Evrensel davranışlar): C1 (butonlar ve satırlar), C13 (clipboard), C14 (üç scroller), C15 (canvas zoom'u), C17 (satır input'u).
-- **Bind leaf'ler** ([schema/00](language/schema/00-model.md) §9): `input.value` two-way (`$text`, `$identity`); `input.selection`, `scroll.offset`, `scroll.zoom.value` ve `interaction.focus.focused` uncontrolled.
+- **Bind leaf'ler** ([schema/00](language/schema/00-model.md) §9): `input.value` two-way (`$text`, `$identity`); `input.selection`, `scroll.offset` ve `scroll.zoom.value` uncontrolled. `interaction.focus.focused` uncontrolled, tek ve iki yönlü source'ları izler.
 
 ### `data.schema`'nın tamamı okunabilir olmalı
 
@@ -175,8 +176,10 @@ Taşıma sırasında ilgili scroller'lar ve son hareketi/iptali gösteren layout
 **Genel boyutlandırma** ([schema/03](language/schema/03-interaction-input.md) C8, M1): `resizable.axis`, `.lock-aspect-ratio`, `.start`, `.resize` ve `.end`; gerçek kenar/köşe hit bölgeleri ve resize cursor'ları. Açık oran kilidi başlangıçta ölçülen oranı korur; sıfır boyuttan oran uydurulmaz. Engine boyut veya child satırı yazmaz. App'in kendi seçim template'i köşe kutucuklarını çizer, olayları genel boyut/konum komutlarına bağlar ve iptalde başlangıç belgesini korur. Child'lar mevcut flow, fill/fit, yüzde ve hizalama kurallarıyla yerleşir; ayrı bir auto-layout modu eklenmez.
 
 **Focus ve klavye** ([06](language/06-behavior.md) §6–§7):
-- Focusable olmak, pointer press'in focus'u, focus kaybı (§7.1–§7.5); `focus-visible` (§7.7); odaklananı gösterme (§7.8); Tab sırası (§7.9).
-- Key yönlendirme, key adları, auto-repeat ve aynı dispatch'te `key`/`shortcut` eşleşmesi (§6.1–§6.5). Built-in zincirinin kullanılan adımları (§6.6): 1 text düzenleme, 2 history, 4 Tab, 8 activation, 10 clipboard, 12 scroll tuşları. `prevent` built-in zincirini iptal eder; text düzenlenirken komut modifier'ı olmayan düzenleme shortcut'ları eşleşmez.
+- Focusable olmak ve pointer press'in focus'u (§7.1, §7.4); scope kapanınca `previous`, Thing veya `skip` ile restore ve en yakın focusable ataya fallback (§7.5); `focus-visible` (§7.7); odaklananı gösterme (§7.8); Tab sırası (§7.9).
+- Mount ve görünürlük değişiminde `autofocus`, bağlı `focused` değişimleri ve `focus` action'ları ilk layout pass'inden sonra spec sırasıyla çalışır (§7.2). Action operand'ının yolu ve key'leri çalışma anında sabitlenir; gerçek hedef reconciliation'dan sonra bulunur. Başarısız arama odağı korur; savepoint geri alınırsa isteği de düşer.
+- Focus scope'ları: trap, yatay/dikey oklar, dört ok, grid, wrap, Home/End ve first/last/last-focused entry (§7.10). `selected`, seçim scope'ları henüz uygulanmadığı için ilk üyeye düşer. Typeahead erişilebilir adı (A4), yoksa okuma sırasındaki görünür alt ağaç metnini Unicode 16 NFC ve simple case fold ile arar; tampon 500 ms sonra veya odak kapsamdan çıkınca temizlenir (§7.11). İç içe kapsamlar ve template sınırları mount'lu ağacı izler.
+- Key yönlendirme, key adları, auto-repeat ve aynı dispatch'te `key`/`shortcut` eşleşmesi (§6.1–§6.5). Built-in zincirinin kullanılan adımları (§6.6): 1 text düzenleme, 2 history, 4 Tab, 7 scope navigation ve typeahead, 8 activation, 10 clipboard, 12 scroll tuşları. `prevent` built-in zincirini iptal eder; text düzenlenirken komut modifier'ı olmayan düzenleme shortcut'ları eşleşmez.
 - Activation tuşları web kuralıyla: Enter ve Space (§6.7).
 
 **Text input ve IME:**
@@ -221,7 +224,7 @@ Taşıma sırasında ilgili scroller'lar ve son hareketi/iptali gösteren layout
 **Launch ve determinizm:**
 - `load`: archive, header, parse, check ve compile ([09](language/09-engine-publish-security.md) §7.1–§7.3); hash doğrulaması henüz yoktur; `bindings` çalışan package'ın adapter'ına yüklenir.
 - Bu engine'in gerçeklemediği bir yapıyı kendi kodunda kullanan package load'da reddedilir: her kullanım konumuyla R7403'tür, `load-result`'ın sebebi `engine`'dir ([09](language/09-engine-publish-security.md) §7.3). `desen check` aynı kullanımları bildirir. Bu yapılar:
-  - `focus`, `scroll`, `navigate`, `open`, `close`, `copy`, `reload`, `after`, `every`, `debounce` ve `throttle` action'ları;
+  - `scroll`, `navigate`, `open`, `close`, `copy`, `reload`, `after`, `every`, `debounce` ve `throttle` action'ları;
   - Dosya/klasör seçimi ve sürümlü depo dışındaki system `invoke` action'ları; sonucu stream olan contract `invoke` çağrıları;
   - `data.binding` key'i ve manifest'in `uses` item'ı;
   - `lower`, `upper`, `format-number`, `format-time`, `relative-day`, `format-relative` ve `highlight` function'ları; `markdown`, `numeric` ve `url` biçiminde `parse`; zone'u literal `utc` olmayan `time-parts` ve `make-time`.
@@ -319,7 +322,7 @@ Kodların anlamı ve seviyesi [10](language/10-diagnostics.md) §6'dadır.
 - Motion ([schema/05](language/schema/05-motion-responsive-system-structure.md) 18) ve manipulation'ın rotate, drag and drop, reorder, selection scope'ları ([schema/03](language/schema/03-interaction-input.md) 08). `movable` ve `resizable` genel desteği yukarıda tanımlıdır.
 - Timer'lar ve yukarıda desteklendiği belirtilmeyen sistem handle'ları ([06](language/06-behavior.md) §2.6, §2.8, §3.6).
 - Dosya/klasör seçimi ve sürümlü depo dışındaki system request'leri ve izinler ([schema/05](language/schema/05-motion-responsive-system-structure.md) 21, [09](language/09-engine-publish-security.md) §12).
-- Runtime'da: focus scope'ları, typeahead, slot'lar, `.$x` ve copy key'leri.
+- Runtime'da: slot'lar, `.$x` ve copy key'leri.
 - Touch, çok temaslı gesture input'u ve assistive action'lar ([06](language/06-behavior.md) §5.8, §8); semantics diff'in platforma bağlanması. Core'un mouse/pen pointer akışı çalışır; shell'lerin kalem donanımıyla canlı entegrasyonu bu aşamada doğrulanmadı.
 - Locale'e bağlı formatlama, markdown ve `highlight` ([05](language/05-expressions-types-functions.md) §14.6, §15.3, §15.6, §16).
 - Editor altyapısı: option set'leri, `run-command`'ın `undo`/`redo` komutları, merge ve preview ([08](language/08-document-editor.md) §7–§10). Desen App kullanıcı tarafından seçilen projeyi `parse-package` ile okur, `run-command` ve `run-commands` ile düzenler; belge değişikliklerini genel `state.history` ile geri alır. Option set'lerini henüz kullanmaz ([sürüm 2](../app/docs/version-2.md)). App kayıt/geçmiş akışlarını genel `system.store` ile, yayınlamayı contract action ile kurar. HTTP unary action ve file JSON aktarımı uygulanır; stream ve source yükleme kapsamı aşağıdaki sınırlara tabidir.
