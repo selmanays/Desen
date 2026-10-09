@@ -19,8 +19,12 @@ use desen_frame::{
 };
 
 use crate::diag::Diagnostic;
-use crate::interaction::constants::{MOVE_KEY_STEP_PX, MOVE_KEY_STEP_SHIFT_PX, ROTATE_SHIFT_SNAP_DEG};
-use crate::interaction::focus::{Focus, FocusTarget, FocusTree, TaskModality, press_focus};
+use crate::interaction::constants::{
+    MOVE_KEY_STEP_PX, MOVE_KEY_STEP_SHIFT_PX, ROTATE_SHIFT_SNAP_DEG, TYPEAHEAD_RESET_MS,
+};
+use crate::interaction::focus::{
+    ClosedScope, Focus, FocusScope, FocusTarget, FocusTree, TaskModality, contains, nav_key, press_focus,
+};
 use crate::interaction::is_apple;
 use crate::interaction::keys::{
     ActivationPress, KeyTracker, activation_press, clipboard_command, history_command,
@@ -165,6 +169,7 @@ impl PointerTree for Claims<'_> {
 /// What a task hands back to the engine besides the program's own work.
 #[derive(Debug, Default)]
 pub(super) struct TaskOut {
+    pub focus: Vec<crate::runtime::FocusRequest>,
     pub requests: Vec<Request>,
     /// New engine-held scroll offsets and zooms (S4, S6).
     pub scrolls: Vec<Scrolled>,
@@ -196,6 +201,12 @@ pub(super) struct InputState {
     hover: HoverTracker<ThingId>,
     keys: KeyTracker<ThingId>,
     pub focus: Focus<ThingId>,
+    focus_chain: Vec<(ThingId, Option<FocusScope<ThingId>>)>,
+    focus_shown: BTreeMap<ThingId, bool>,
+    focus_values: BTreeMap<ThingId, bool>,
+    pub(super) focus_requests: Vec<crate::runtime::FocusRequest>,
+    typeahead: BTreeMap<ThingId, (String, f64)>,
+    focus_modality: TaskModality,
     wheel: WheelRouter<ThingId>,
     pinch: PinchRouter<ThingId>,
     /// The editing models of text inputs that have had focus, while they
@@ -248,6 +259,12 @@ impl InputState {
             hover: HoverTracker::new(),
             keys: KeyTracker::new(),
             focus: Focus::new(),
+            focus_chain: Vec::new(),
+            focus_shown: BTreeMap::new(),
+            focus_values: BTreeMap::new(),
+            focus_requests: Vec::new(),
+            typeahead: BTreeMap::new(),
+            focus_modality: task_modality(env.modality),
             wheel: WheelRouter::new(),
             pinch: PinchRouter::new(),
             texts: BTreeMap::new(),
@@ -280,6 +297,10 @@ impl InputState {
     pub fn environment(&mut self, env: &EnvironmentValues) {
         self.pointer.set_density(env.density);
         self.pointer.set_multi_click(env.multi_click);
+    }
+
+    pub(super) fn launch_modality(&mut self, modality: Modality) {
+        self.focus_modality = task_modality(modality);
     }
 }
 
@@ -340,6 +361,7 @@ impl Cx<'_> {
     fn end(&mut self) {
         let effects = self.program.end_task(&self.pipeline.geometry());
         self.out.requests.extend(effects.requests);
+        self.out.focus.extend(effects.focus);
         let diagnostics = self.program.take_diagnostics();
         self.out.diagnostics.extend(diagnostics);
     }
@@ -347,6 +369,7 @@ impl Cx<'_> {
     fn modality(&mut self, modality: Modality) {
         let effects = self.program.set_modality(&self.pipeline.geometry(), modality, self.t);
         self.out.requests.extend(effects.requests);
+        self.out.focus.extend(effects.focus);
     }
 
     fn os(&self) -> Os {
@@ -390,6 +413,89 @@ fn sym(name: &str) -> Value {
 
 fn text(value: &str) -> Value {
     Value::Text(Rc::from(value))
+}
+
+fn fold_text(text: &str) -> String {
+    crate::unicode::nfc(text)
+        .chars()
+        .map(crate::unicode::simple_case_fold)
+        .collect::<String>()
+        .trim_start()
+        .to_string()
+}
+
+fn task_modality(modality: Modality) -> TaskModality {
+    match modality {
+        Modality::Keyboard => TaskModality::Keyboard,
+        Modality::Touch => TaskModality::Touch,
+        Modality::Pointer => TaskModality::Pointer,
+    }
+}
+
+/// The accessible name available in this engine (A4); unnamed members
+/// use shown subtree text in reading order (06 §7.11 item 4).
+fn focus_name(cx: &mut Cx<'_>, thing: ThingId) -> String {
+    let text = |value| match value {
+        Value::Text(text) => Some(text),
+        _ => None,
+    };
+    let label = text(cx.leaf(thing, leaf!("accessibility.label")));
+    let authored_role = match cx.leaf(thing, leaf!("accessibility.role")) {
+        Value::Symbol(role) => Some(role),
+        _ => None,
+    };
+    let input = cx.pipeline.entry_of(thing).and_then(|entry| entry.facts.input.as_ref());
+    let input_role = input.map(super::semantics::input_role);
+    let own = text(
+        cx.leaf(thing, if input_role.is_some() { leaf!("input.value") } else { leaf!("content.text.value") }),
+    );
+    let placeholder =
+        if input_role.is_some() { text(cx.leaf(thing, leaf!("input.placeholder"))) } else { None };
+    let role = authored_role.as_deref().or(input_role).unwrap_or_else(|| {
+        if own.as_deref().is_some_and(|text| !text.is_empty()) {
+            super::semantics::STATIC_TEXT
+        } else {
+            "group"
+        }
+    });
+    let mut out = String::new();
+    let mut stack = vec![thing];
+    while let Some(id) = stack.pop() {
+        if !cx.tree().shown(id)
+            || cx.leaf(id, leaf!("accessibility.semantics.hidden")) == Value::Boolean(true)
+        {
+            continue;
+        }
+        if let Value::Text(text) = cx.leaf(id, leaf!("content.text.value"))
+            && !text.trim().is_empty()
+        {
+            if !out.is_empty() {
+                out.push(' ');
+            }
+            out.push_str(&text);
+        }
+        let tree = cx.tree();
+        let children: Vec<_> = (0..tree.child_count(id)).filter_map(|index| tree.child(id, index)).collect();
+        let mut ordered: Vec<_> = children
+            .into_iter()
+            .enumerate()
+            .map(|(index, id)| {
+                let order = match cx.leaf(id, leaf!("accessibility.reading-order")) {
+                    Value::Number(order) => order,
+                    _ => 0.0,
+                };
+                (order, index, id)
+            })
+            .collect();
+        ordered.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        stack.extend(ordered.into_iter().rev().map(|(_, _, id)| id));
+    }
+    match super::semantics::name_source(role, label.as_ref(), own.as_ref(), &out, placeholder.as_ref()) {
+        super::semantics::NameSource::Label(label) => label.to_string(),
+        super::semantics::NameSource::Content | super::semantics::NameSource::None => out,
+        super::semantics::NameSource::Own(own) => own.to_string(),
+        super::semantics::NameSource::Placeholder(placeholder) => placeholder.to_string(),
+    }
 }
 
 fn button_name(button: PointerButton) -> &'static str {
@@ -615,6 +721,15 @@ impl InputState {
 
     /// Publish the input's coordinates before its handlers or maintenance read them.
     pub fn prepare_input(&mut self, input: &InputKind) {
+        self.focus_modality = match input {
+            InputKind::Key(input) if sets_keyboard_modality(input) => TaskModality::Keyboard,
+            InputKind::Text(_) => TaskModality::Keyboard,
+            InputKind::Pointer(pointer) if pointer.pointer_type == PointerType::Touch => TaskModality::Touch,
+            InputKind::Pointer(_) | InputKind::Wheel(_) | InputKind::Gesture(_) | InputKind::Clipboard(_) => {
+                TaskModality::Pointer
+            }
+            _ => self.focus_modality,
+        };
         match input {
             InputKind::Pointer(input) if input.pointer_type != PointerType::Touch => {
                 let previous = self.position;
@@ -1490,6 +1605,20 @@ impl InputState {
         {
             return;
         }
+        // 7. Scope arrows, Home and End precede activation and scrolling.
+        if let Some(key) = nav_key(input)
+            && let Some(outcome) = self.focus.navigate(&cx.tree(), key)
+        {
+            if let Some(target) = outcome.target {
+                self.set_focus(cx, Some(target), TaskModality::Keyboard, false);
+            }
+            cx.out.consumed = true;
+            return;
+        }
+        if self.typeahead_key(cx, input) {
+            cx.out.consumed = true;
+            return;
+        }
         // 8. Activation keys (06 §6.7): Enter activates only in the web
         // shell's rule, Space in every shell's (item 7).
         if let Some(f) = focused {
@@ -1683,6 +1812,9 @@ impl InputState {
     /// message changed and runs `lifecycle.suspend`, then the task ends
     /// like any other, the focused input catching up with what it wrote.
     pub fn environment_task(&mut self, cx: &mut Cx<'_>, update: &EnvironmentUpdate) {
+        if let Some(modality) = update.modality {
+            self.focus_modality = task_modality(modality);
+        }
         cx.begin(TaskKind::Environment);
         cx.program.environment(&cx.pipeline.geometry(), update);
         self.end_task(cx);
@@ -1901,6 +2033,10 @@ impl InputState {
         {
             let tree = cx.tree();
             self.focus.set(&tree, next.map(FocusTarget::Thing), modality);
+            self.typeahead.retain(|&scope, _| next.is_some_and(|next| contains(&tree, scope, next)));
+            if let Some(next) = next {
+                self.focus_chain = tree.chain(next).map(|id| (id, tree.scope(id))).collect();
+            }
         }
         // Every focus move but a press's own shows the thing (06 §7.8).
         if !by_pointer && next.is_some() {
@@ -1913,7 +2049,7 @@ impl InputState {
                 && self.committed != Some(old)
                 && cx.pipeline.entry_of(old).is_some()
             {
-                queue_commit(cx, old, &commit, false);
+                queue_commit(cx, old, &commit, !cx.tree().focusable(old));
             }
             if let Some(next) = next
                 && self.is_text_input(cx, next)
@@ -1922,6 +2058,141 @@ impl InputState {
             }
         }
         self.write_focus(cx);
+    }
+
+    fn typeahead_key(&mut self, cx: &mut Cx<'_>, input: &KeyInput) -> bool {
+        let Some(text) = input.text.as_deref().filter(|text| crate::unicode::grapheme_count(text) == 1)
+        else {
+            return false;
+        };
+        if input.modifiers.alt || input.modifiers.ctrl || input.modifiers.cmd {
+            return false;
+        }
+        let Some(focused) = self.focus.focused_thing() else { return false };
+        let mut at = Some(focused);
+        while let Some(id) = at {
+            let tree = cx.tree();
+            if let Some(scope) = tree.scope(id) {
+                let mut members = Vec::new();
+                Focus::members(&tree, id, &mut members);
+                let position = members.iter().position(|&member| contains(&tree, member, focused));
+                if scope.typeahead && (id == focused || position.is_some()) {
+                    let (buffer, last) = self.typeahead.entry(id).or_default();
+                    if cx.t - *last >= TYPEAHEAD_RESET_MS {
+                        buffer.clear();
+                    }
+                    if text == " " && buffer.is_empty() {
+                        return false;
+                    }
+                    buffer.push_str(text);
+                    *last = cx.t;
+                    let query = fold_text(buffer);
+                    let mut graphemes = crate::unicode::graphemes(&query).map(|(_, text)| text);
+                    let first = graphemes.next().unwrap_or("");
+                    let repeated = !first.is_empty() && graphemes.all(|g| g == first);
+                    let prefix = if repeated { first } else { &query };
+                    let start = position.map_or(0, |position| if repeated { position + 1 } else { position });
+                    let mut target = None;
+                    for offset in 0..members.len() {
+                        let member = members[(start + offset) % members.len()];
+                        if fold_text(&focus_name(cx, member)).starts_with(prefix) {
+                            target = Some(member);
+                            break;
+                        }
+                    }
+                    if let Some(target) = target {
+                        self.set_focus(cx, Some(target), TaskModality::Keyboard, false);
+                    }
+                    return true;
+                }
+                if scope.trap {
+                    return false;
+                }
+            }
+            at = FocusTree::parent(&tree, id);
+        }
+        false
+    }
+
+    /// Deferred requests run once after the task's first layout pass
+    /// (06 §7.2), after the layout sync writes (07 §7.3).
+    pub(super) fn layout_focus(&mut self, cx: &mut Cx<'_>) {
+        let modality = self.focus_modality;
+        let closed = self.focus_chain.iter().rev().find_map(|&(id, scope)| {
+            let scope = scope?;
+            let restore =
+                cx.pipeline.entry_of(id).and_then(|entry| entry.facts.focus_scope).unwrap_or(scope).restore;
+            (!cx.tree().shown(id)).then_some(ClosedScope { scope: id, restore })
+        });
+        let lost = self.focus.focused_thing().is_some_and(|id| !cx.tree().focusable(id));
+        if lost || closed.is_some() {
+            let parent = self
+                .focus_chain
+                .iter()
+                .skip(1)
+                .find_map(|&(id, _)| cx.pipeline.entry_of(id).is_some().then_some(id));
+            let next = self.focus.resolve_loss(&cx.tree(), closed, parent);
+            self.set_focus(cx, next, modality, false);
+        }
+        let mut shown = BTreeMap::new();
+        let mut autofocus = Vec::new();
+        let mut values = BTreeMap::new();
+        let mut changed = Vec::new();
+        for entry in &cx.pipeline.entries {
+            let id = entry.thing;
+            shown.insert(id, entry.facts.shown);
+            if entry.facts.shown && entry.facts.autofocus && self.focus_shown.get(&id) != Some(&true) {
+                autofocus.push(id);
+            }
+            if let Some(value) = entry.facts.focused {
+                values.insert(id, value);
+                if self.focus_values.get(&id).copied().unwrap_or(false) != value {
+                    changed.push((id, value));
+                }
+            }
+        }
+        self.focus_shown = shown;
+        self.focus_values = values;
+        for id in autofocus {
+            let tree = cx.tree();
+            let target = match tree.scope(id).filter(|scope| scope.trap) {
+                Some(scope) => self.focus.entry_member(&tree, id, &scope),
+                None => self.focus.resolve_request(&tree, id),
+            };
+            if let Some(target) = target {
+                self.set_focus(cx, Some(target), modality, false);
+            }
+        }
+        for (id, value) in changed {
+            if value {
+                if let Some(target) = self.focus.resolve_request(&cx.tree(), id) {
+                    self.set_focus(cx, Some(target), modality, false);
+                }
+            } else if self.focus.focused_thing() == Some(id) {
+                self.set_focus(cx, None, modality, false);
+            }
+        }
+        for request in std::mem::take(&mut self.focus_requests) {
+            if request.clears() {
+                self.set_focus(cx, None, modality, false);
+            } else {
+                let target = cx
+                    .program
+                    .resolve_focus(&cx.pipeline.geometry(), &request)
+                    .and_then(|id| self.focus.resolve_request(&cx.tree(), id));
+                if let Some(target) = target {
+                    self.set_focus(cx, Some(target), modality, false);
+                } else {
+                    cx.program.focus_failed(&request);
+                }
+            }
+        }
+        if let Some(id) = self.focus.last_holder().filter(|&id| cx.pipeline.entry_of(id).is_some()) {
+            self.focus_chain = cx.tree().chain(id).map(|id| (id, cx.tree().scope(id))).collect();
+        } else {
+            self.focus_chain.clear();
+        }
+        self.drain(cx);
     }
 
     /// A text input took focus and opens its editing model. The value and

@@ -12,7 +12,7 @@ Sources:
 - macOS ICU (/usr/lib/libicucore.dylib, Unicode 17.0) through ctypes:
   Grapheme_Cluster_Break, Word_Break, Line_Break and Indic_Conjunct_Break,
   taken only where the 16.0 value is known to be the same (see value_16
-  below); and the simple case mappings (see write_case_mappings).
+  below); and the simple case mappings and default simple folding.
 - Node (ICU 77.1, Unicode 16.0) regular expressions through node_props.mjs:
   Extended_Pictographic, Ideographic and the Script values used here.
 
@@ -274,6 +274,26 @@ def write_case_mappings(path, icu, gc16):
     write(path, lines)
 
 
+def write_case_folding(path, icu, gc16):
+    lib = ctypes.CDLL("/usr/lib/libicucore.dylib")
+    fold = lib.u_foldCase
+    fold.restype = ctypes.c_int32
+    fold.argtypes = [ctypes.c_int32, ctypes.c_uint32]
+    lines = header(
+        "CaseFolding.txt (default simple folding only)",
+        f"macOS ICU (Unicode {icu.version}) u_foldCase, restricted to Unicode 16.0.0 code points",
+        icu.version,
+        ["# C rows contain the default simple mapping; full and Turkic mappings are omitted."],
+    )
+    for cp in range(MAX + 1):
+        if gc16[cp] in ("Cn", "Cs", "Co"):
+            continue
+        mapped = fold(cp, 0)
+        if mapped != cp and gc16[mapped] != "Cn":
+            lines.append(f"{cp:04X}; C; {mapped:04X};")
+    write(path, lines)
+
+
 def main():
     if unicodedata.unidata_version != "16.0.0":
         sys.exit(f"Python's unicodedata is {unicodedata.unidata_version}, expected 16.0.0")
@@ -345,6 +365,7 @@ def main():
         node_src, icu.version,
         [(name, node[f"Script={name}"]) for name in ["Hiragana"] + INCB_SCRIPTS + TEXT_SCRIPTS])
     write_case_mappings(os.path.join(DATA, "UnicodeData.txt"), icu, gc16)
+    write_case_folding(os.path.join(DATA, "CaseFolding.txt"), icu, gc16)
 
 
 if __name__ == "__main__":

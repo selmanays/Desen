@@ -398,7 +398,8 @@ impl Engine {
         if paint {
             self.drawn = Some((self.program.version(), editing));
         }
-        self.dirty = false;
+        self.dirty = !self.input.focus_requests.is_empty();
+        out.schedule.vsync |= self.dirty;
         // Hover follows content that moved under a pointer at rest
         // (07 §7.3), on the geometry just painted.
         let mut task = TaskOut::default();
@@ -438,26 +439,36 @@ impl Engine {
     ) -> PhaseReport {
         let mut task = TaskOut::default();
         let report = {
+            let mut focus_applied = false;
             let mut layout_task =
-                |program: &mut (dyn Program + 'static), pipeline: &Pipeline, kind: LayoutTask| {
+                |program: &mut (dyn Program + 'static), pipeline: &mut Pipeline, kind: LayoutTask| {
                     let geometry = pipeline.geometry();
                     if kind == LayoutTask::Completed {
                         program.history_layout_complete();
                     }
                     program.begin_task(&geometry, program::TaskKind::Layout, t);
-                    match kind {
-                        LayoutTask::Feedback => {
-                            program.history_sync(true);
-                            for (thing, leaf, value) in pipeline.sync_writes() {
-                                program.write_bind(&geometry, *thing, *leaf, value.clone());
-                            }
-                            program.history_sync(false);
+                    if kind == LayoutTask::Feedback {
+                        program.history_sync(true);
+                        for (thing, leaf, value) in pipeline.sync_writes() {
+                            program.write_bind(&geometry, *thing, *leaf, value.clone());
                         }
-                        LayoutTask::Completed => program.layout_completed(&geometry),
+                        program.history_sync(false);
+                    }
+                    if !focus_applied {
+                        let mut cx = Cx { program, pipeline, env: &self.environment, t, out: &mut task };
+                        self.input.layout_focus(&mut cx);
+                        focus_applied = true;
+                    }
+                    if kind == LayoutTask::Completed {
+                        program.layout_completed(&geometry);
                     }
                     let effects = program.end_task(&geometry);
                     task.requests.extend(effects.requests);
+                    task.focus.extend(effects.focus);
                     task.diagnostics.extend(program.take_diagnostics());
+                    if let Some(thing) = self.input.take_reveal() {
+                        pipeline.reveal(thing, t);
+                    }
                 };
             self.pipeline.layout_phase_with_completion(&mut *self.program, view, editing, &mut layout_task)
         };
@@ -490,9 +501,11 @@ impl Engine {
                 self.environment = launch.environment.clone();
                 self.cursors = launch.cursors.clone();
                 self.input.environment(&self.environment);
+                self.input.launch_modality(self.environment.modality);
                 self.phase = Phase::Launched;
                 let effects = self.program.launch(&self.pipeline.geometry(), &launch, t);
                 out.requests.extend(effects.requests);
+                self.input.focus_requests.extend(effects.focus);
                 self.diagnostics.extend(self.program.take_diagnostics());
                 self.pipeline.invalidate();
                 self.dirty = true;
@@ -571,6 +584,7 @@ impl Engine {
                 let effects = self.program.data(&self.pipeline.geometry(), &reply, t);
                 let task = TaskOut {
                     requests: effects.requests,
+                    focus: effects.focus,
                     diagnostics: self.program.take_diagnostics(),
                     ..TaskOut::default()
                 };
@@ -582,6 +596,7 @@ impl Engine {
                 let effects = self.program.response(&self.pipeline.geometry(), &response, t);
                 let task = TaskOut {
                     requests: effects.requests,
+                    focus: effects.focus,
                     diagnostics: self.program.take_diagnostics(),
                     ..TaskOut::default()
                 };
@@ -595,6 +610,7 @@ impl Engine {
 
     /// Takes a task's requests, diagnostics and scroll changes.
     fn finish_task(&mut self, task: TaskOut, t: f64, out: &mut TickOutput) {
+        self.input.focus_requests.extend(task.focus);
         self.sync_pointer_readouts();
         out.requests.extend(task.requests);
         self.diagnostics.extend(task.diagnostics);

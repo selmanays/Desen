@@ -24,7 +24,7 @@ mod script_tables;
 mod tables;
 mod word;
 
-pub use case::{simple_lowercase, simple_uppercase};
+pub use case::{simple_case_fold, simple_lowercase, simple_uppercase};
 pub use grapheme::{
     Graphemes, grapheme_boundaries, grapheme_count, graphemes, is_grapheme_boundary, next_grapheme_boundary,
     prev_grapheme_boundary,

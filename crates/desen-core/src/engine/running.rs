@@ -293,17 +293,17 @@ impl Host for Readouts<'_> {
 }
 
 fn effects(result: TaskResult) -> Effects {
-    let requests = result
-        .effects
-        .into_iter()
-        .map(|effect| match effect {
+    let mut out = Effects::default();
+    for effect in result.effects {
+        match effect {
+            Effect::Focus(target) => out.focus.push(target),
             Effect::StorageWrite { address, blob } => {
-                desen_frame::Request::StorageWrite { key: address, value: blob }
+                out.requests.push(desen_frame::Request::StorageWrite { key: address, value: blob });
             }
-            Effect::Request(request) => request,
-        })
-        .collect();
-    Effects { requests }
+            Effect::Request(request) => out.requests.push(request),
+        }
+    }
+    out
 }
 
 fn task_kind(kind: TaskKind) -> runtime::TaskKind {
@@ -462,6 +462,7 @@ impl Scene for Running {
         let mut host = Readouts { geometry, names: &self.names };
         self.runtime.scene_leaf_read(&mut host, r, leaf)
     }
+
     fn set_readout(&mut self, geometry: &Geometry<'_>, thing: ThingId, path: &str, value: Value) -> bool {
         let Some(r) = self.ref_of(thing) else { return false };
         let mut host = Readouts { geometry, names: &self.names };
@@ -515,6 +516,15 @@ impl Scene for Running {
 }
 
 impl Program for Running {
+    fn focus_failed(&mut self, request: &runtime::FocusRequest) {
+        self.runtime.focus_failed(request);
+    }
+
+    fn resolve_focus(&mut self, geometry: &Geometry<'_>, request: &runtime::FocusRequest) -> Option<ThingId> {
+        let mut host = Readouts { geometry, names: &self.names };
+        let target = self.runtime.resolve_focus(&mut host, request)?;
+        self.id_of(target)
+    }
     fn launch(&mut self, geometry: &Geometry<'_>, launch: &Launch, t: f64) -> Effects {
         self.modality = Some(launch.environment.modality);
         let options = LaunchOptions {

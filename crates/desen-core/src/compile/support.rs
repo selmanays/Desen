@@ -7,7 +7,7 @@
 //! this.
 //!
 //! The constructs, from what the runtime and the evaluator carry:
-//! - the actions `focus`, `scroll`, `navigate`, `open`, `close`, `copy`,
+//! - the actions `scroll`, `navigate`, `open`, `close`, `copy`,
 //!   unimplemented system `invoke` requests, `reload` and the timers
 //!   (`runtime::actions` runs the others);
 //! - the key `data.binding` (data sources);
@@ -251,8 +251,7 @@ impl Finder<'_> {
 
     fn node(&mut self, value: &Value, node: &Node, on_key: bool) {
         let construct = match node {
-            Node::Focus { .. }
-            | Node::Scroll { .. }
+            Node::Scroll { .. }
             | Node::Navigate { .. }
             | Node::Open { .. }
             | Node::Copy { .. }

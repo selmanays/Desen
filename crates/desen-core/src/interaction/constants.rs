@@ -13,6 +13,8 @@ pub const ROTATE_SHIFT_SNAP_DEG: f64 = 15.0;
 pub const MULTI_CLICK_MS: f64 = 500.0;
 /// CARET_BLINK: one on or off phase; fallback of `caret-blink`.
 pub const CARET_BLINK_MS: f64 = 500.0;
+/// TYPEAHEAD_RESET: idle time after which a scope's search buffer clears.
+pub const TYPEAHEAD_RESET_MS: f64 = 500.0;
 /// WHEEL_LINE: px per wheel line; fallback of `scroll-line`.
 pub const WHEEL_LINE_PX: f64 = 40.0;
 /// WHEEL_SEQUENCE_GAP: a longer gap between wheel inputs starts a new sequence.

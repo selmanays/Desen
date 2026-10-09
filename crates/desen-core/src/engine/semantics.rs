@@ -30,7 +30,7 @@ use crate::leaf;
 use crate::schema::Leaf;
 use crate::value::Value;
 
-use super::facts::Facts;
+use super::facts::{Facts, InputFacts};
 use super::pipeline::{Entry, Pipeline, SceneLeaves};
 use super::program::Program;
 use super::scene::{Geometry, Space, ThingId};
@@ -59,6 +59,43 @@ const CONTENT_NAMED: &[&str] = &[
     "heading",
     "tooltip",
 ];
+
+pub(super) enum NameSource<'a> {
+    Label(&'a Rc<str>),
+    Content,
+    Own(&'a Rc<str>),
+    Placeholder(&'a Rc<str>),
+    None,
+}
+
+/// The supported A4 sources, shared with focus-scope typeahead.
+pub(super) fn name_source<'a>(
+    role: &str,
+    label: Option<&'a Rc<str>>,
+    own: Option<&'a Rc<str>>,
+    content: &str,
+    placeholder: Option<&'a Rc<str>>,
+) -> NameSource<'a> {
+    if let Some(label) = label.filter(|label| gives(label)) {
+        NameSource::Label(label)
+    } else if CONTENT_NAMED.contains(&role) && gives(content) {
+        NameSource::Content
+    } else if let Some(own) = own.filter(|own| role == STATIC_TEXT && gives(own)) {
+        NameSource::Own(own)
+    } else if let Some(placeholder) = placeholder.filter(|placeholder| gives(placeholder)) {
+        NameSource::Placeholder(placeholder)
+    } else {
+        NameSource::None
+    }
+}
+
+pub(super) fn input_role(input: &InputFacts) -> &'static str {
+    match (input.editable, &*input.keyboard_type) {
+        (false, _) => STATIC_TEXT,
+        (true, "search") => "searchbox",
+        (true, _) => "textbox",
+    }
+}
 
 /// Roles whose nodes hold no descendant nodes but focusable ones (A1).
 const PRESENTATIONAL: &[&str] = &[
@@ -345,11 +382,7 @@ fn role<'r>(read: &'r Read, facts: &Facts) -> Option<Role<'r>> {
         return Some(Role::Written(role));
     }
     if let Some(input) = &facts.input {
-        return Some(Role::Derived(match (input.editable, &*input.keyboard_type) {
-            (false, _) => STATIC_TEXT,
-            (true, "search") => "searchbox",
-            (true, _) => "textbox",
-        }));
+        return Some(Role::Derived(input_role(input)));
     }
     if !read.text.is_empty() {
         return Some(Role::Derived(STATIC_TEXT));
@@ -798,15 +831,21 @@ impl Semantics {
                 );
                 gives(&self.name)
             };
-            let name = match (&read.label, own, &detail.placeholder) {
-                (Some(label), _, _) if gives(label) => Shared::Leaf(label.clone()),
-                _ if content => match kept.sent.as_ref().map(|sent| &sent.name) {
+            let name = match name_source(
+                role.as_str(),
+                read.label.as_ref(),
+                own,
+                if content { &self.name } else { "" },
+                detail.placeholder.as_ref(),
+            ) {
+                NameSource::Label(label) => Shared::Leaf(label.clone()),
+                NameSource::Content => match kept.sent.as_ref().map(|sent| &sent.name) {
                     Some(name) if name.as_str() == self.name => name.clone(),
                     _ => Shared::Leaf(Rc::from(self.name.as_str())),
                 },
-                (_, Some(own), _) if role.as_str() == STATIC_TEXT && gives(own) => Shared::Leaf(own.clone()),
-                (_, _, Some(placeholder)) if gives(placeholder) => Shared::Leaf(placeholder.clone()),
-                _ => Shared::Fixed(""),
+                NameSource::Own(own) => Shared::Leaf(own.clone()),
+                NameSource::Placeholder(placeholder) => Shared::Leaf(placeholder.clone()),
+                NameSource::None => Shared::Fixed(""),
             };
             let protected = input.is_some_and(|input| input.secure);
             let value = match (protected, &detail.value) {

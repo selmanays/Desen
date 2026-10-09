@@ -41,6 +41,7 @@ The test data lives in `crates/desen-core/src/unicode/testdata/`.
 | `PropList.txt` | Ideographic (only) | Node 24 `\p{Ideographic}`. Exact. |
 | `Scripts.txt` | Script: Hiragana, Bengali, Devanagari, Gujarati, Malayalam, Oriya, Telugu; and Latin, Greek, Cyrillic, Common, Inherited for text itemization (only) | Node 24 `\p{Script=…}`. Exact. |
 | `UnicodeData.txt` | Simple_Uppercase_Mapping and Simple_Lowercase_Mapping (fields 12 and 13 only) | macOS ICU `u_toupper` and `u_tolower` via ctypes, for code points assigned in 16.0 and mapping to code points assigned in 16.0 (17.0 added U+A7D2, the capital of U+A7D3). Checked against Python 3.14 `str.upper`/`str.lower` (UCD 16.0.0) wherever those return one character: the simple and full mappings differ only in SpecialCasing.txt, whose unconditional entries map to several characters. `case.rs` tests them again against Rust's `char` case data (Unicode 16.0.0 in the pinned toolchain). |
+| `CaseFolding.txt` | Default simple case folding (C and S mappings) | macOS ICU `u_foldCase` with default options via ctypes, restricted to code points and destinations assigned in 16.0. Full and Turkic mappings are omitted. |
 
 How the ICU 17 values are restricted to 16.0 (`value_16` in `extract_ucd.py`):
 

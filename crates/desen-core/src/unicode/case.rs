@@ -2,7 +2,7 @@
 //! one character to one character, independent of locale and context, as
 //! `input.formatting.case` requires (schema/03 I5).
 
-use super::case_tables::{LOWER, UPPER};
+use super::case_tables::{FOLD, LOWER, UPPER};
 
 fn lookup(table: &[(u32, u32)], c: char) -> char {
     let cp = u32::from(c);
@@ -20,6 +20,11 @@ pub fn simple_lowercase(c: char) -> char {
 /// Simple_Uppercase_Mapping: `c` itself when it has none.
 pub fn simple_uppercase(c: char) -> char {
     lookup(&UPPER, c)
+}
+
+/// Default simple case folding (Unicode 16.0.0 CaseFolding.txt, C and S).
+pub fn simple_case_fold(c: char) -> char {
+    lookup(&FOLD, c)
 }
 
 #[cfg(test)]

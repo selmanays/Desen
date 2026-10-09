@@ -22,6 +22,7 @@ use crate::value::{Color, Value};
 mod depth;
 mod editing;
 mod fixed_consumer;
+mod focus;
 mod geometry;
 mod history;
 mod layout_completion;

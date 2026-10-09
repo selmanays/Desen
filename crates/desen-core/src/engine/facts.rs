@@ -4,6 +4,7 @@
 
 use std::rc::Rc;
 
+use crate::interaction::focus::{Entry, FocusScope, Navigation, Restore};
 use crate::interaction::pointer::PanDrag;
 use crate::interaction::scroll::ScrollAxis;
 use crate::interaction::text_edit::{Case, InputKind};
@@ -12,6 +13,7 @@ use crate::runtime::BindSource;
 use crate::text::paragraph::ParagraphKind;
 use crate::value::Value;
 
+use super::scene::ThingId;
 use super::style::Leaves;
 
 /// A text input's rows (schema/03 I1–I9).
@@ -89,6 +91,9 @@ pub struct Facts {
     pub focusable: Option<bool>,
     /// `interaction.focus.focus-order`.
     pub focus_order: f64,
+    pub autofocus: bool,
+    pub focused: Option<bool>,
+    pub focus_scope: Option<FocusScope<ThingId>>,
     /// `content.text.selection.enabled`.
     pub selectable: bool,
     pub input: Option<InputFacts>,
@@ -213,6 +218,16 @@ pub fn read(
         enabled,
         focusable,
         focus_order: number(&leaves.leaf(leaf!("interaction.focus.focus-order"))).unwrap_or(0.0),
+        autofocus: boolean(&leaves.leaf(leaf!("interaction.focus.autofocus")), false),
+        focused: {
+            let value = leaves.leaf(leaf!("interaction.focus.focused"));
+            match (leaves.bind_source(leaf!("interaction.focus.focused")), value) {
+                (BindSource::Uncontrolled, _) => None,
+                (_, Value::Boolean(value)) => Some(value),
+                _ => None,
+            }
+        },
+        focus_scope: focus_scope(leaves),
         selectable: boolean(&leaves.leaf(leaf!("content.text.selection.enabled")), false),
         input,
         scroll,
@@ -240,6 +255,39 @@ pub fn read(
         active: enabled,
         editable_subtree: manipulation_editable,
     }
+}
+
+fn focus_scope(leaves: &mut dyn Leaves) -> Option<FocusScope<ThingId>> {
+    let trap = boolean(&leaves.leaf(leaf!("interaction.focus.focus-scope.trap")), false);
+    let navigation = match symbol(&leaves.leaf(leaf!("interaction.focus.focus-scope.navigation"))) {
+        Some("horizontal-arrows") => Some(Navigation::HorizontalArrows),
+        Some("vertical-arrows") => Some(Navigation::VerticalArrows),
+        Some("arrows") => Some(Navigation::Arrows),
+        Some("grid") => Some(Navigation::Grid),
+        _ => None,
+    };
+    let typeahead = boolean(&leaves.leaf(leaf!("interaction.focus.focus-scope.typeahead")), false);
+    let entry = match symbol(&leaves.leaf(leaf!("interaction.focus.focus-scope.entry"))) {
+        Some("last") => Entry::Last,
+        Some("selected") => Entry::Selected,
+        Some("last-focused") => Entry::LastFocused,
+        _ => Entry::First,
+    };
+    let restore = match leaves.leaf(leaf!("interaction.focus.focus-scope.restore")) {
+        Value::Symbol(name) if &*name == "skip" => Restore::Skip,
+        Value::Thing(thing) => leaves.thing_id(thing).map_or(Restore::Skip, Restore::Thing),
+        _ => Restore::Previous,
+    };
+    (trap || navigation.is_some() || typeahead || entry != Entry::First || restore != Restore::Previous).then(
+        || FocusScope {
+            trap,
+            navigation,
+            wrap: boolean(&leaves.leaf(leaf!("interaction.focus.focus-scope.wrap")), false),
+            typeahead,
+            entry,
+            restore,
+        },
+    )
 }
 
 impl Facts {

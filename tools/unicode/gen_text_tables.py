@@ -2,10 +2,10 @@
 """Generate the case and script tables of crates/desen-core/src/unicode/.
 
 Reads tools/unicode/data/UnicodeData.txt (fields 0, 12 and 13: the simple
-uppercase and lowercase mappings) and tools/unicode/data/Scripts.txt (the
-Script values Latin, Greek, Cyrillic, Common and Inherited) and writes
-case_tables.rs and script_tables.rs. Official UCD 16.0.0 files can replace
-both inputs; see README.md.
+uppercase and lowercase mappings), CaseFolding.txt (default simple folding)
+and Scripts.txt (the Script values Latin, Greek, Cyrillic, Common and
+Inherited), then writes case_tables.rs and script_tables.rs. Official UCD
+16.0.0 files can replace these inputs; see README.md.
 Usage: tools/unicode/gen_text_tables.py [--check]
 """
 import os
@@ -62,11 +62,20 @@ def pairs_table(name, doc, pairs):
 
 def render_case():
     upper, lower = case_pairs()
-    lines = HEADER.format(source="UnicodeData.txt").splitlines()
+    lines = HEADER.format(source="UnicodeData.txt and CaseFolding.txt").splitlines()
     lines.append("")
     lines += pairs_table("UPPER", "Simple_Uppercase_Mapping where it is not the code point itself.", upper)
     lines.append("")
     lines += pairs_table("LOWER", "Simple_Lowercase_Mapping where it is not the code point itself.", lower)
+    fold = []
+    for line in read_lines("CaseFolding.txt"):
+        if not line:
+            continue
+        fields = [field.strip() for field in line.split(";")]
+        if fields[1] in ("C", "S"):
+            fold.append((int(fields[0], 16), int(fields[2], 16)))
+    lines.append("")
+    lines += pairs_table("FOLD", "Default simple case folding (CaseFolding.txt, C and S).", sorted(fold))
     return "\n".join(lines) + "\n"
 
 

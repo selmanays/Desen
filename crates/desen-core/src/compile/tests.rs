@@ -428,7 +428,6 @@ fn actions_this_build_does_not_run_stop_the_program() {
         [
             refusal("pages/s.dsn", Some((6, 5)), click, "The action `navigate`"),
             refusal("pages/s.dsn", Some((7, 20)), click, "The action `close`"),
-            refusal("pages/s.dsn", Some((9, 7)), click, "The action `focus`"),
             refusal("pages/s.dsn", Some((13, 29)), mount, "The action `after`"),
         ]
     );

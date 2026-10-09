@@ -272,7 +272,40 @@ impl Run<'_> {
                 let value = self.eval(cx, g, locals, handle)?;
                 super::requests::cancel(cx, g, value)
             }
-            // `focus`, `scroll`, `navigate`, `open`, `copy`, `reload` and the timers.
+            Node::Focus { thing } => {
+                use super::world::{FocusOperand, FocusRequest};
+                let target = match thing.as_node() {
+                    Some(Node::Thing { name, keys }) => {
+                        let keys: EvalResult<Vec<Value>> =
+                            keys.iter().map(|key| self.eval(cx, g, locals, key)).collect();
+                        super::names::freeze(cx.w, self.site, name, &keys?)
+                            .map_or(FocusOperand::Missing, FocusOperand::Named)
+                    }
+                    Some(Node::ThingId { id }) => match self.eval(cx, g, locals, id)? {
+                        Value::Text(id) => {
+                            let mut ancestors = Vec::new();
+                            let mut at = cx.w.site_thing(self.site);
+                            while let Some(thing) = at {
+                                ancestors.push(thing);
+                                at = cx.w.thing(thing).and_then(|thing| thing.parent);
+                            }
+                            FocusOperand::Identity { id, ancestors }
+                        }
+                        _ => FocusOperand::Missing,
+                    },
+                    _ if thing.is_none() => FocusOperand::Clear,
+                    _ => match self.eval(cx, g, locals, thing)? {
+                        Value::Thing(thing) => FocusOperand::Thing(thing),
+                        _ => FocusOperand::Missing,
+                    },
+                };
+                let request = FocusRequest { target, origin: cx.w.site_origin(self.site) };
+                if let Some(task) = cx.w.task.as_mut() {
+                    task.effects.push(super::world::Effect::Focus(request));
+                }
+                Ok(())
+            }
+            // `scroll`, `navigate`, `open`, `copy`, `reload` and the timers.
             other => Err(not_implemented(other.op())),
         }
     }

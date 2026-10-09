@@ -146,9 +146,8 @@ impl FocusTree for Tree<'_> {
         self.entry(id).map_or(0.0, |e| e.facts.focus_order)
     }
 
-    /// Focus scopes are not part of the first engine (docs/mvp-subset.md).
-    fn scope(&self, _id: ThingId) -> Option<FocusScope<ThingId>> {
-        None
+    fn scope(&self, id: ThingId) -> Option<FocusScope<ThingId>> {
+        self.entry(id).filter(|e| e.facts.shown).and_then(|e| e.facts.focus_scope)
     }
 
     fn link_stops(&self, _id: ThingId) -> u32 {

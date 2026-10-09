@@ -63,7 +63,7 @@
 //!   with runtime identities, 10 §5); task results carry effects such as
 //!   `storage-write` (09 §5.5); `store()` is the persistence store.
 //!
-//! Not in this runtime yet: the actions `focus`, `scroll`, `navigate`,
+//! Not in this runtime yet: the actions `scroll`, `navigate`,
 //! `open`, `close`, `copy`, `reload` and the remaining system invokes
 //! and the timers;
 //! data sources; dependencies; overlay layers, navigation and
@@ -112,7 +112,7 @@ pub use dispatch::{DispatchOutcome, Event, QueuedEvent};
 pub use history::HistoryInput;
 pub use mount::THING_DEPTH;
 pub use task::TaskResult;
-pub use world::{Effect, LayerKind, Payload, PayloadCall, TaskKind};
+pub use world::{Effect, FocusRequest, LayerKind, Payload, PayloadCall, TaskKind};
 
 use scope::Cx;
 use world::{Flags, G, Site, World};
@@ -676,6 +676,33 @@ impl Runtime {
     pub fn effective(&mut self, host: &mut dyn Host, thing: ThingRef, leaf: Leaf) -> Value {
         let mut cx = Self::cx(&mut self.w, host);
         props::effective(&mut cx, &mut self.g, thing, leaf).unwrap_or(Value::None)
+    }
+
+    /// Reports a failed deferred request in its layout task (10 §5).
+    pub fn focus_failed(&mut self, request: &FocusRequest) {
+        self.w.report("R7104", "`focus` has no focusable target.".to_string(), Some(request.origin.clone()));
+    }
+
+    /// Resolves a frozen focus operand after reconciliation (06 §2.5).
+    pub fn resolve_focus(&mut self, host: &mut dyn Host, request: &FocusRequest) -> Option<ThingRef> {
+        use world::FocusOperand;
+        match &request.target {
+            FocusOperand::Thing(thing) => self.w.is_mounted(*thing).then_some(*thing),
+            FocusOperand::Named(target) => {
+                names::resolve_frozen(&self.w, target).filter(|thing| self.w.is_mounted(*thing))
+            }
+            FocusOperand::Identity { id, ancestors } => {
+                let mut cx = Self::cx(&mut self.w, host);
+                let index = cx.read(&mut self.g, cx.w.id_index).ok()?;
+                let reference = ancestors.iter().copied().find(|thing| cx.w.is_mounted(*thing));
+                let (target, tie) = names::thing_by_id(cx.w, &index, id, reference);
+                if tie {
+                    cx.w.report("R7001", "The focus identity lookup found two things at the same distance; the first in tree order was used.".to_string(), Some(request.origin.clone()));
+                }
+                target
+            }
+            FocusOperand::Clear | FocusOperand::Missing => None,
+        }
     }
 
     /// A leaf's resolved value when it is a number (a px length included).

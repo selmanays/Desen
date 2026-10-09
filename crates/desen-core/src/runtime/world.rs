@@ -581,10 +581,34 @@ pub(crate) enum Budget {
 /// An effect for the shell or the engine stage, in commit order.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Effect {
+    /// A committed focus request, applied after the first layout pass.
+    Focus(FocusRequest),
     /// `storage-write` (09 §5.5): a new blob for an address.
     StorageWrite { address: [u8; 32], blob: Vec<u8> },
     /// A committed system request or cancellation (09 §5.3).
     Request(desen_frame::Request),
+}
+
+/// A committed focus operand, with its arguments evaluated by its action.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FocusRequest {
+    pub(crate) target: FocusOperand,
+    pub(crate) origin: Origin,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum FocusOperand {
+    Clear,
+    Thing(ThingRef),
+    Named(super::names::FrozenName),
+    Identity { id: Rc<str>, ancestors: Vec<ThingRef> },
+    Missing,
+}
+
+impl FocusRequest {
+    pub fn clears(&self) -> bool {
+        matches!(self.target, FocusOperand::Clear)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

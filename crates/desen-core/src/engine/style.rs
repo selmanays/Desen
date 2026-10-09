@@ -20,6 +20,14 @@ use crate::value::Value;
 /// Reads a thing's resolved leaves.
 pub trait Leaves {
     fn leaf(&mut self, leaf: Leaf) -> Value;
+
+    fn bind_source(&mut self, _leaf: Leaf) -> crate::runtime::BindSource {
+        crate::runtime::BindSource::Uncontrolled
+    }
+
+    fn thing_id(&self, _thing: crate::value::ThingRef) -> Option<super::scene::ThingId> {
+        None
+    }
 }
 
 impl<F: FnMut(Leaf) -> Value> Leaves for F {

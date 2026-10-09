@@ -322,9 +322,11 @@ impl Leaves for SceneLeaves<'_, '_> {
         }
         value
     }
-}
 
-impl SceneLeaves<'_, '_> {
+    fn thing_id(&self, thing: crate::value::ThingRef) -> Option<ThingId> {
+        self.scene.thing_id(thing)
+    }
+
     /// Where one of the thing's bind leaves takes its value from.
     fn bind_source(&mut self, leaf: Leaf) -> BindSource {
         self.scene.bind_source(self.geometry, self.thing, leaf)
@@ -1236,7 +1238,7 @@ impl Pipeline {
         scene: &mut P,
         view: &View,
         editing: Option<&Editing>,
-        layout_task: &mut dyn FnMut(&mut P, &Pipeline, LayoutTask),
+        layout_task: &mut dyn FnMut(&mut P, &mut Pipeline, LayoutTask),
     ) -> PhaseReport {
         let mut report = PhaseReport::default();
         let version = scene.as_scene().version();
@@ -1244,7 +1246,7 @@ impl Pipeline {
         if version.is_some() && version == self.version && !self.pending {
             layout_task(scene, self, LayoutTask::Completed);
             completion_pass = Some(0);
-            if scene.as_scene().version() == version {
+            if scene.as_scene().version() == version && !self.pending {
                 self.anchoring_skips.clear();
                 return report;
             }
@@ -1262,7 +1264,7 @@ impl Pipeline {
         scene: &mut P,
         view: &View,
         editing: Option<&Editing>,
-        layout_task: &mut dyn FnMut(&mut P, &Pipeline, LayoutTask),
+        layout_task: &mut dyn FnMut(&mut P, &mut Pipeline, LayoutTask),
         report: &mut PhaseReport,
         mut completion_pass: Option<usize>,
     ) {
