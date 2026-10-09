@@ -70,6 +70,38 @@ fn type_key(engine: &mut Engine, t: f64, id: u64, text: &str) -> TickOutput {
 }
 
 #[test]
+fn unchanged_focus_facts_need_no_second_tree_observation() {
+    let fake = scoped();
+    {
+        let mut fake = fake.borrow_mut();
+        fake.set(2, "interaction.focus.autofocus", Value::Boolean(true));
+        fake.set(3, "interaction.focus.autofocus", Value::Boolean(true));
+        fake.set(3, "interaction.focus.focus-scope.trap", Value::Boolean(true));
+        fake.set(3, "existence.visible", Value::Boolean(false));
+    }
+    input::take_focus_observation_work();
+    let (mut engine, _) = started(&fake, 300.0, 300.0);
+    assert_eq!(engine.focused(), Some(2));
+    assert_eq!(input::take_focus_observation_work(), 6);
+    for (index, color) in [0x224466, 0x335577, 0x446688].into_iter().enumerate() {
+        fake.borrow_mut().set(1, "appearance.fill.color", hex(color));
+        engine.dirty = true;
+        tick(&mut engine, 3.0 + index as f64);
+    }
+    assert_eq!(input::take_focus_observation_work(), 0, "unrelated scene reads do not rebuild focus maps");
+    fake.borrow_mut().set(3, "existence.visible", Value::Boolean(true));
+    engine.dirty = true;
+    tick(&mut engine, 6.0);
+    assert_eq!(engine.focused(), Some(4), "showing the scope still applies autofocus");
+    assert_eq!(input::take_focus_observation_work(), 6);
+    fake.borrow_mut().set(3, "existence.visible", Value::Boolean(false));
+    engine.dirty = true;
+    tick(&mut engine, 7.0);
+    assert_eq!(engine.focused(), Some(2), "closure still restores the previous holder");
+    assert_eq!(input::take_focus_observation_work(), 6);
+}
+
+#[test]
 fn typeahead_cycles_resets_and_normalizes_unicode_names() {
     let fake = scoped();
     {

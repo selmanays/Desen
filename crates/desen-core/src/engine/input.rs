@@ -195,6 +195,16 @@ struct Written {
     editing: Option<ThingId>,
 }
 
+#[cfg(test)]
+thread_local! {
+    static FOCUS_OBSERVATION_WORK: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(super) fn take_focus_observation_work() -> usize {
+    FOCUS_OBSERVATION_WORK.with(|work| work.replace(0))
+}
+
 /// The engine's interaction state.
 pub(super) struct InputState {
     pointer: PointerMachine<ThingId>,
@@ -204,6 +214,7 @@ pub(super) struct InputState {
     focus_chain: Vec<(ThingId, Option<FocusScope<ThingId>>)>,
     focus_shown: BTreeMap<ThingId, bool>,
     focus_values: BTreeMap<ThingId, bool>,
+    focus_observed: Option<u64>,
     pub(super) focus_requests: Vec<crate::runtime::FocusRequest>,
     typeahead: BTreeMap<ThingId, (String, f64)>,
     focus_modality: TaskModality,
@@ -262,6 +273,7 @@ impl InputState {
             focus_chain: Vec::new(),
             focus_shown: BTreeMap::new(),
             focus_values: BTreeMap::new(),
+            focus_observed: None,
             focus_requests: Vec::new(),
             typeahead: BTreeMap::new(),
             focus_modality: task_modality(env.modality),
@@ -2134,42 +2146,48 @@ impl InputState {
             let next = self.focus.resolve_loss(&cx.tree(), closed, parent);
             self.set_focus(cx, next, modality, false);
         }
-        let mut shown = BTreeMap::new();
-        let mut autofocus = Vec::new();
-        let mut values = BTreeMap::new();
-        let mut changed = Vec::new();
-        for entry in &cx.pipeline.entries {
-            let id = entry.thing;
-            shown.insert(id, entry.facts.shown);
-            if entry.facts.shown && entry.facts.autofocus && self.focus_shown.get(&id) != Some(&true) {
-                autofocus.push(id);
-            }
-            if let Some(value) = entry.facts.focused {
-                values.insert(id, value);
-                if self.focus_values.get(&id).copied().unwrap_or(false) != value {
-                    changed.push((id, value));
+        let revision = cx.pipeline.focus_revision();
+        if self.focus_observed != Some(revision) {
+            let mut shown = BTreeMap::new();
+            let mut autofocus = Vec::new();
+            let mut values = BTreeMap::new();
+            let mut changed = Vec::new();
+            for entry in &cx.pipeline.entries {
+                #[cfg(test)]
+                FOCUS_OBSERVATION_WORK.with(|work| work.set(work.get() + 1));
+                let id = entry.thing;
+                shown.insert(id, entry.facts.shown);
+                if entry.facts.shown && entry.facts.autofocus && self.focus_shown.get(&id) != Some(&true) {
+                    autofocus.push(id);
+                }
+                if let Some(value) = entry.facts.focused {
+                    values.insert(id, value);
+                    if self.focus_values.get(&id).copied().unwrap_or(false) != value {
+                        changed.push((id, value));
+                    }
                 }
             }
-        }
-        self.focus_shown = shown;
-        self.focus_values = values;
-        for id in autofocus {
-            let tree = cx.tree();
-            let target = match tree.scope(id).filter(|scope| scope.trap) {
-                Some(scope) => self.focus.entry_member(&tree, id, &scope),
-                None => self.focus.resolve_request(&tree, id),
-            };
-            if let Some(target) = target {
-                self.set_focus(cx, Some(target), modality, false);
-            }
-        }
-        for (id, value) in changed {
-            if value {
-                if let Some(target) = self.focus.resolve_request(&cx.tree(), id) {
+            self.focus_shown = shown;
+            self.focus_values = values;
+            self.focus_observed = Some(revision);
+            for id in autofocus {
+                let tree = cx.tree();
+                let target = match tree.scope(id).filter(|scope| scope.trap) {
+                    Some(scope) => self.focus.entry_member(&tree, id, &scope),
+                    None => self.focus.resolve_request(&tree, id),
+                };
+                if let Some(target) = target {
                     self.set_focus(cx, Some(target), modality, false);
                 }
-            } else if self.focus.focused_thing() == Some(id) {
-                self.set_focus(cx, None, modality, false);
+            }
+            for (id, value) in changed {
+                if value {
+                    if let Some(target) = self.focus.resolve_request(&cx.tree(), id) {
+                        self.set_focus(cx, Some(target), modality, false);
+                    }
+                } else if self.focus.focused_thing() == Some(id) {
+                    self.set_focus(cx, None, modality, false);
+                }
             }
         }
         for request in std::mem::take(&mut self.focus_requests) {

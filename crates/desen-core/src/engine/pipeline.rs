@@ -404,6 +404,8 @@ pub struct Pipeline {
     pending: bool,
     /// The scene's version after the last layout phase.
     version: Option<u64>,
+    /// Changes to the tree or effective facts focus observation needs.
+    focus_revision: u64,
     pub(super) paint: PaintTree,
     pub(super) builder: FrameBuilder,
     /// The painted things in paint order, as hit-testing sees them.
@@ -449,6 +451,7 @@ impl Pipeline {
             seen: Vec::new(),
             pending: false,
             version: None,
+            focus_revision: 0,
             paint: PaintTree::new(),
             builder: FrameBuilder::new(),
             hits: Vec::new(),
@@ -478,6 +481,10 @@ impl Pipeline {
     /// The things of the last pass in tree pre-order.
     pub fn things(&self) -> impl Iterator<Item = ThingId> + '_ {
         self.entries.iter().map(|e| e.thing)
+    }
+
+    pub(super) fn focus_revision(&self) -> u64 {
+        self.focus_revision
     }
 
     /// The next layout must run even if no input changed: the viewport,
@@ -671,6 +678,7 @@ impl Pipeline {
         let mut index = 0;
         let mut structure_changed = false;
         let mut changed = false;
+        let mut focus_changed = false;
         let reuse = self.listing.is_some() && self.list == self.listed;
         #[cfg(test)]
         let reuse = reuse && !FORCE_TOPOLOGY_REBUILD.with(std::cell::Cell::get);
@@ -754,9 +762,13 @@ impl Pipeline {
                     entry.parent = parent;
                     entry.depth = depth;
                     let (shown, active, editable) = inherited_facts.unwrap_or((true, true, true));
+                    let old_shown = entry.facts.shown;
+                    let old_focusable = entry.facts.can_focus();
                     entry.facts.shown = read.facts.shown && shown;
                     entry.facts.active = read.facts.active && active;
                     entry.facts.editable_subtree = read.facts.editable_subtree && editable;
+                    focus_changed |=
+                        old_shown != entry.facts.shown || old_focusable != entry.facts.can_focus();
                     entry.style = (!self.tree.contains(node)).then(|| read.style.clone());
                     index += 1;
                     continue;
@@ -915,6 +927,13 @@ impl Pipeline {
                 .get(index)
                 .is_none_or(|old| old.thing != entry.thing || old.parent != entry.parent)
                 || !self.tree.contains(node);
+            focus_changed |= self.entries.get(index).is_none_or(|old| {
+                old.facts.shown != entry.facts.shown
+                    || old.facts.can_focus() != entry.facts.can_focus()
+                    || old.facts.autofocus != entry.facts.autofocus
+                    || old.facts.focused != entry.facts.focused
+                    || old.facts.focus_scope != entry.facts.focus_scope
+            });
             if let Some(current) = self.entries.get_mut(index) {
                 *current = entry;
             } else {
@@ -927,6 +946,9 @@ impl Pipeline {
         self.list = std::mem::replace(&mut self.listed, list);
         self.listing = reusable.then_some(listing);
         let removed = self.remove_stale();
+        if focus_changed || structure_changed || removed {
+            self.focus_revision = self.focus_revision.wrapping_add(1);
+        }
         changed |= removed;
         changed |= self.apply(structure_changed || removed);
         changed
