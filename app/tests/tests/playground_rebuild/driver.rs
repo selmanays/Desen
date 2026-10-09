@@ -76,6 +76,20 @@ pub fn unkey(inner: &str) -> Option<String> {
     Some(out)
 }
 
+/// The actual workspace file, independent of its short display name.
+fn workspace_file(node: &SemanticsNode) -> Option<String> {
+    let row = node.id.strip_suffix("/.body/name")?;
+    let name = last_key(row)?;
+    let folder = if row.contains("/pages-panel/page[") {
+        "pages"
+    } else if row.contains("/templates-panel/template[") {
+        "templates"
+    } else {
+        return None;
+    };
+    Some(format!("{folder}/{name}.dsn"))
+}
+
 /// The key text of the last copy key of a semantics id, when it ends with
 /// one.
 fn last_key(id: &str) -> Option<String> {
@@ -496,14 +510,13 @@ impl Driver {
         }
     }
 
-    /// The Pages rows, top to bottom: each a button named by its page's
-    /// file.
+    /// The workspace rows, top to bottom, each named by its short name.
     fn page_rows(&self) -> Vec<SemanticsNode> {
         let mut rows: Vec<SemanticsNode> = self
             .editor()
             .filter(|n| {
                 n.role == "button"
-                    && n.id.strip_suffix("/.name").is_some_and(|row| {
+                    && n.id.strip_suffix("/.body/name").is_some_and(|row| {
                         row.rsplit('/')
                             .next()
                             .is_some_and(|s| s.starts_with("page[") || s.starts_with("template["))
@@ -780,7 +793,10 @@ impl Driver {
 
     /// The open page's file, as its Pages row shows it.
     fn current_page(&self) -> Option<String> {
-        self.page_rows().into_iter().find(|n| state(n, "current") == Some("true")).map(|n| n.name)
+        self.page_rows()
+            .into_iter()
+            .find(|n| state(n, "current") == Some("true"))
+            .and_then(|n| workspace_file(&n))
     }
 
     /// Nothing selected, and `file` is the open page.
@@ -856,7 +872,7 @@ impl Driver {
         self.edited = None;
         let pages: Vec<String> = self.page_rows().into_iter().map(|n| n.name).collect();
         let layers: Vec<String> = self.layer_rows().into_iter().map(|(_, n)| n.name).collect();
-        if pages != ["pages/page-1.dsn"] || !layers.is_empty() {
+        if pages != ["page-1"] || !layers.is_empty() {
             return Err(format!("the new project shows the pages {pages:?} and the layers {layers:?}"));
         }
         self.check_opened("pages/page-1.dsn")
@@ -929,13 +945,17 @@ impl Driver {
         if kind != "page" && kind != "template" {
             return Err(format!("unknown page kind `{kind}`"));
         }
-        let before: Vec<String> = self.page_rows().into_iter().map(|n| n.name).collect();
+        let before: Vec<String> = self.page_rows().iter().map(|n| workspace_file(n).unwrap()).collect();
         let label = if kind == "template" { "+ Template" } else { "+ Page" };
         let button = self.control("button", label)?;
         self.press(&button)?;
         self.edited = None;
-        let added: Vec<String> =
-            self.page_rows().into_iter().map(|n| n.name).filter(|n| !before.contains(n)).collect();
+        let added: Vec<String> = self
+            .page_rows()
+            .iter()
+            .map(|n| workspace_file(n).unwrap())
+            .filter(|n| !before.contains(n))
+            .collect();
         let [file] = added.as_slice() else { return Err(format!("{label} adds the workspaces {added:?}")) };
         if kind == "page" && !self.layer_rows().is_empty() {
             return Err(format!("the new page `{file}` is not empty"));
@@ -954,25 +974,33 @@ impl Driver {
     }
 
     fn page_name(&mut self, name: &str) -> Result<(), String> {
-        let selected = self.edited.clone();
-        let before = self.current_page();
-        let field = self.control("textbox", "Page name")?;
+        let row = self
+            .page_rows()
+            .into_iter()
+            .find(|n| state(n, "current") == Some("true"))
+            .ok_or("there is no current page row")?;
+        let field_id = format!("{}/label", row.id);
+        let field = self.nodes.get(&field_id).cloned().ok_or("the page name is absent")?;
+        self.press(&field)?;
+        self.t += desen_core::interaction::constants::MULTI_CLICK_MS + 1.0;
+        let field = self.nodes.get(&field_id).cloned().ok_or("the page name disappeared")?;
+        let (x, y) = center(&field);
+        for _ in 0..2 {
+            self.pointer(PointerPhase::Down, x, y);
+            self.pointer(PointerPhase::Up, x, y);
+            self.settle();
+        }
+        let field = self.nodes.get(&field_id).cloned().ok_or("the page name disappeared")?;
+        if field.role != "textbox" || self.focus.as_deref() != Some(field_id.as_str()) {
+            return Err("double-clicking the page name does not start editing".into());
+        }
         self.write(&field, name)?;
         let file = format!("pages/{name}.dsn");
         if self.current_page().as_deref() != Some(file.as_str()) {
             return Err(format!("page rename did not open `{file}`"));
         }
-        if let Some(selected) = selected {
-            let after = match selected.split_once('#') {
-                Some((old, path)) if Some(old) == before.as_deref() => format!("{file}#{path}"),
-                _ => selected,
-            };
-            self.edited = Some(after.clone());
-            self.check_selected(&after)
-        } else {
-            self.edited = None;
-            self.check_opened(&file)
-        }
+        self.edited = None;
+        self.check_opened(&file)
     }
 
     fn add_root(&mut self) -> Result<(), String> {
@@ -1017,7 +1045,7 @@ impl Driver {
         let row = self
             .page_rows()
             .into_iter()
-            .find(|n| n.name == file)
+            .find(|n| workspace_file(n).as_deref() == Some(file))
             .ok_or_else(|| format!("Pages has no row `{file}`"))?;
         self.press(&row)?;
         self.edited = None;

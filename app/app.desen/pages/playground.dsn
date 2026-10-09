@@ -413,7 +413,22 @@ thing playground
       set $selection = match { $node != none: { id: $node, canvas: true }, $done.selection != none: { id: $done.selection, canvas: false }, _: none },
     ],
   ]
-  events.custom: [delete-selection, rename-label: { subject: text, name: text, index: number? }, rename-thing: { command: desen::Command }, edit-example: { command: desen::Command, row: text?, index: number }]
+  events.on.rename-workspace: [
+    let $done = run-command($document, { op: rename, target: event.file, name: event.name }, $source, $open.file),
+    if $done.refusal != none then set $refusal = { key: event.file, message: first($done.diagnostics).message ?? $done.refusal } else [
+      set $refusal = none,
+      set $document = $done.document,
+      set $page = $done.page,
+      set $selection = $done.selection == none ? none : { id: $done.selection, canvas: false },
+    ],
+  ]
+  events.custom: [
+    delete-selection,
+    rename-label: { subject: text, name: text, index: number? },
+    rename-thing: { command: desen::Command },
+    edit-example: { command: desen::Command, row: text?, index: number },
+    rename-workspace: { file: text, name: text },
+  ]
   network.response($exporting): [
     if event.status == error then set $saveError = event.error.message,
     set $exporting = none,
@@ -739,13 +754,14 @@ thing playground
           ]
           structure.instance: tool-button
 
-      // a page shows its file; pressing it opens it, which clears the selection (08 §8.3 open). The open page's row
+      // A page shows its name; pressing it opens its file and clears selection (08 §8.3 open). The open page's row
       // deletes it, unless it is the last one; the page open after the command opens, the launch page when it was the
       // deleted one, and nothing is selected (05 §15.9 run-command, 08 §8.2 item 2). A delete writes no node, so no new
       // error refuses it (08 §8.4 item 1); only a page that is not there is refused, and it has no row.
       thing page
         current: $open != none and $item.file == $open.file
-        label: $item.file
+        label: $item.name
+        refusal: $refusal.key == $item.file ? $refusal.message : none
         removable: $open != none and $item.file == $open.file and count($pages) > 1
         events.on.press: [
           set $page = $item.file,
@@ -759,26 +775,9 @@ thing playground
             set $selection = none,
           ],
         ]
+        events.on.rename: emit rename-workspace { file: $item.file, name: event.name }
         structure.instance: page-item
         structure.each: $pages as $item key $item.name
-
-      thing page-name
-        key: "Page name"
-        kind: name
-        refusal: $refusal.key == "Page name" ? $refusal.message : none
-        shown: $open.name ?? ""
-        subject: $open.file
-        existence.mounted: $open != none and $open.kind == page
-        events.on.run: [
-          let $done = run-command($document, event.command, $source, $open.file),
-          if $done.refusal != none then set $refusal = { key: "Page name", message: first($done.diagnostics).message ?? $done.refusal } else [
-            set $refusal = none,
-            set $document = $done.document,
-            set $page = $done.page,
-            set $selection = $done.selection == none ? none : { id: $done.selection, canvas: false },
-          ],
-        ]
-        structure.instance: property-row
 
     thing templates-panel
       geometry.size.max.height: 220
@@ -819,7 +818,8 @@ thing playground
 
       thing template
         current: $open != none and $definition.file == $open.file
-        label: $definition.file
+        label: $definition.name
+        refusal: $refusal.key == $definition.file ? $refusal.message : none
         removable: $open != none and $definition.file == $open.file
         events.on.press: [
           set $page = $definition.file,
@@ -833,6 +833,7 @@ thing playground
             set $selection = none,
           ],
         ]
+        events.on.rename: emit rename-workspace { file: $definition.file, name: event.name }
         structure.instance: page-item
         structure.each: $templates as $definition key $definition.name
 

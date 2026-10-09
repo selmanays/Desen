@@ -3,7 +3,7 @@
 //! of K no act can build.
 //!
 //! Each act is one thing the playground's UI offers (app/docs/version-1.md): New
-//! project, + Page, + Thing, Page name, Entry, canvas placement fields,
+//! project, + Page, + Thing, inline page names, Entry, canvas placement fields,
 //! a Pages row, a Layers row with Select
 //! or with Add, the Name row, a line row (a fixed, argument or pending row)
 //! and a key row. The generator walks K and the playground's state
@@ -128,13 +128,19 @@ impl Act {
             }
             Act::Create { kind } if kind == "template" => "Templates: press + Template.".into(),
             Act::Create { .. } => "Pages: press + Page.".into(),
-            Act::PageName { text } => format!("Pages, Page name: write `{text}`, Enter."),
+            Act::PageName { text } => {
+                format!("Pages: double-click the open page name, write `{text}`, Enter.")
+            }
             Act::AddRoot => "Layers: press + Thing.".into(),
             Act::Entry { text } => format!("Project, Entry: write `{text}`, Enter."),
             Act::Place { x, y } => {
                 format!("Properties: write `{x}` in Canvas X and `{y}` in Canvas Y, Enter in each.")
             }
-            Act::Open { file } => format!("Pages: press `{file}`."),
+            Act::Open { file } => format!(
+                "{}: press `{}`.",
+                if file.starts_with("templates/") { "Templates" } else { "Pages" },
+                file.rsplit('/').next().unwrap().strip_suffix(".dsn").unwrap()
+            ),
 
             Act::Select { thing } => format!("Layers: press `{}`.", path(thing)),
             Act::Add { inside } => format!("Toolbar: press Add. Layers: press `{}`.", path(inside)),

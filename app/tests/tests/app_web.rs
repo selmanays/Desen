@@ -19,6 +19,8 @@ mod marks;
 mod playground_scenario;
 #[path = "app_web/publication.rs"]
 mod publication;
+#[path = "app_web/sidebar_names.rs"]
+mod sidebar_names;
 mod support;
 
 use playground_scenario::{EMPTY, SOURCE, drawn_identity, key, node, thing};
@@ -914,27 +916,27 @@ fn opening_the_app_package_draws_its_actual_design() {
         .iter()
         .map(|name| {
             let row = p.engine.identity(p.page_row(name)).unwrap();
-            let n = p.tree().node(&format!("{row}/.name"));
+            let n = p.tree().node(&format!("{row}/.body/name"));
             (n.name.clone(), state(n, "current").map(str::to_string))
         })
         .collect();
     let expected: Vec<(String, Option<String>)> = [
-        ("templates/declaration-editor.dsn", "false"),
-        ("templates/example-editor.dsn", "false"),
-        ("templates/example-name.dsn", "false"),
-        ("templates/layer-row.dsn", "false"),
-        ("templates/node-view.dsn", "false"),
-        ("templates/page-item.dsn", "false"),
-        ("pages/playground.dsn", "true"),
-        ("templates/project-history.dsn", "false"),
-        ("templates/project-publish.dsn", "false"),
-        ("templates/properties-panel.dsn", "false"),
-        ("templates/property-group.dsn", "false"),
-        ("templates/property-row.dsn", "false"),
-        ("templates/selection-handle.dsn", "false"),
-        ("templates/selection-mark.dsn", "false"),
-        ("templates/tool-button.dsn", "false"),
-        ("templates/toolbar.dsn", "false"),
+        ("declaration-editor", "false"),
+        ("example-editor", "false"),
+        ("example-name", "false"),
+        ("layer-row", "false"),
+        ("node-view", "false"),
+        ("page-item", "false"),
+        ("playground", "true"),
+        ("project-history", "false"),
+        ("project-publish", "false"),
+        ("properties-panel", "false"),
+        ("property-group", "false"),
+        ("property-row", "false"),
+        ("selection-handle", "false"),
+        ("selection-mark", "false"),
+        ("tool-button", "false"),
+        ("toolbar", "false"),
     ]
     .iter()
     .map(|(name, current)| (name.to_string(), Some(current.to_string())))
@@ -977,7 +979,7 @@ fn the_drawn_editor_opens_no_project() {
     // page's source things and the instance descendants in its examples are listed.
     assert_eq!(sidebar_rows(&p, "pages-panel/page"), 1);
     assert_eq!(sidebar_rows(&p, "templates-panel/template"), 15);
-    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 133);
+    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 128);
     assert_drawn_editor_opens_no_project(&p);
     // No tick reported a runtime error, R7213 among them (`Direct::tick`).
     assert!(p.stored.is_empty());
@@ -1050,7 +1052,7 @@ fn clicks_on_the_canvas_select_by_levels_and_show_the_lines() {
     p.press(row);
     let first = format!("{PROBE_ROOT}/first");
     let root = p.drawn(PROBE_ROOT, &first);
-    let name = p.drawn(PROBE_ROOT, &format!("{first}/.name/label"));
+    let name = p.drawn(PROBE_ROOT, &format!("{first}/.body/name/label"));
     p.press(name);
     assert_selection_box(p.mark(), p.engine.bounds(root));
     assert_eq!(p.highlighted(&first).as_deref(), Some("true"));
@@ -1059,17 +1061,23 @@ fn clicks_on_the_canvas_select_by_levels_and_show_the_lines() {
     p.press(name);
     assert_selection_box(p.mark(), p.engine.bounds(root));
     p.double_press(name);
-    assert_selection_box(p.mark(), p.engine.bounds(p.drawn(PROBE_ROOT, &format!("{first}/.name"))));
+    assert_selection_box(p.mark(), p.engine.bounds(p.drawn(PROBE_ROOT, &format!("{first}/.body"))));
+    p.double_press(name);
+    assert_selection_box(p.mark(), p.engine.bounds(p.drawn(PROBE_ROOT, &format!("{first}/.body/name"))));
     p.double_press(name);
     assert_selection_box(p.mark(), p.engine.bounds(name));
     // The edited node is the template's `name`, in another page's file.
-    assert_eq!(p.field_value("content.text.value").as_deref(), Some("$label"));
-    assert_eq!(p.field_value("interaction.pointer.click").as_deref(), None, "clicks bubble to the body");
+    assert_eq!(p.field_value("input.value").as_deref(), Some("$text"));
+    assert_eq!(
+        p.field_value("interaction.pointer.click").as_deref(),
+        Some("if $editing then stop"),
+        "editing captures its own clicks"
+    );
     assert_eq!(p.highlighted(&first).as_deref(), Some("false"));
     // Another instance's `name` is outside the entered scope: the click is
     // back at level 0 and selects that instance's root.
     let second = format!("{PROBE_ROOT}/second");
-    p.press(p.drawn(PROBE_ROOT, &format!("{second}/.name/label")));
+    p.press(p.drawn(PROBE_ROOT, &format!("{second}/.body/name/label")));
     assert_selection_box(p.mark(), p.engine.bounds(p.drawn(PROBE_ROOT, &second)));
     // A plain thing outside the instance: level 0 too.
     let size = p.drawn(PROBE_ROOT, &format!("{PROBE_ROOT}/size"));
@@ -2127,11 +2135,14 @@ fn add_on_a_template_node_bears_the_thing_at_the_page_root() {
     let mut p = Direct::start_with(archive_with(&[PROBE]));
     let row = p.page_row("probe");
     p.press(row);
-    let name = p.engine.bounds(p.drawn(PROBE_ROOT, &format!("{PROBE_ROOT}/first/.name"))).unwrap();
+    let name = p.engine.bounds(p.drawn(PROBE_ROOT, &format!("{PROBE_ROOT}/first/.body/name"))).unwrap();
     p.add_at((name.x + name.width / 2.0) as f32, (name.y + name.height / 2.0) as f32);
     assert_eq!(
         layer_names(&p),
-        ["probe", "size", "first", "name", "label", "remove", "second", "name", "label", "remove", "thing-1"]
+        [
+            "probe", "size", "first", "body", "name", "label", "remove", "error", "second", "body", "name",
+            "label", "remove", "error", "thing-1"
+        ]
     );
     assert_eq!(p.highlighted("pages/probe.dsn#thing-1").as_deref(), Some("true"));
     p.row_field("geometry.position.x");
@@ -2183,18 +2194,21 @@ fn a_thing_inside_an_instance_is_edited_in_its_template() {
     let mut p = Direct::start_with(archive_with(&[PROBE]));
     let row = p.page_row("probe");
     p.press(row);
-    let name = p.drawn(PROBE_ROOT, &format!("{PROBE_ROOT}/first/.name/label"));
+    let name = p.drawn(PROBE_ROOT, &format!("{PROBE_ROOT}/first/.body/name/label"));
     p.press(name);
     p.double_press(name);
     p.double_press(name);
-    assert_eq!(p.field_value("content.text.value").as_deref(), Some("$label"), "the template's text line");
+    p.double_press(name);
+    assert_eq!(p.field_value("input.value").as_deref(), Some("$text"), "the template's text line");
     p.assign("appearance.fill.color", "#00FF00");
     p.save("playground-template-edited");
     assert_eq!(p.field_value("appearance.fill.color").as_deref(), Some("#00FF00"));
     p.press(p.page_row("probe"));
     for instance in ["first", "second"] {
-        let b =
-            p.engine.bounds(p.drawn(PROBE_ROOT, &format!("{PROBE_ROOT}/{instance}/.name/label"))).unwrap();
+        let b = p
+            .engine
+            .bounds(p.drawn(PROBE_ROOT, &format!("{PROBE_ROOT}/{instance}/.body/name/label")))
+            .unwrap();
         let at = ((b.x + b.width / 2.0) as u32, (b.y + b.height / 2.0) as u32);
         assert_eq!(pixel(&p.pixels, at.0, at.1), [0x00, 0xFF, 0x00, 255], "{instance}");
     }
@@ -2220,8 +2234,15 @@ fn page_rows(p: &Direct) -> Vec<(String, bool)> {
         .collect();
     rows.iter()
         .map(|row| {
-            let name = p.tree().node(&format!("{row}/.name"));
-            (name.name.clone(), state(name, "current") == Some("true"))
+            let name = p.tree().node(&format!("{row}/.body/name"));
+            let (folder, stem) = if let Some(stem) = row.strip_prefix(&prefix) {
+                ("pages", stem)
+            } else {
+                ("templates", row.strip_prefix(&templates).unwrap())
+            };
+            let stem = stem.strip_prefix('"').unwrap().strip_suffix("\"]").unwrap();
+            let stem = desen_core::syntax::identity::unescape(stem).unwrap();
+            (format!("{folder}/{stem}.dsn"), state(name, "current") == Some("true"))
         })
         .collect()
 }
@@ -2313,13 +2334,14 @@ fn the_name_row_renames_the_selected_thing_and_the_selection_follows() {
     // still the selected one, not the first's.
     let row = p.page_row("probe");
     p.press(row);
-    let second = p.drawn(PROBE_ROOT, &format!("{PROBE_ROOT}/second/.name/label"));
+    let second = p.drawn(PROBE_ROOT, &format!("{PROBE_ROOT}/second/.body/name/label"));
     p.press(second);
+    p.double_press(second);
     p.double_press(second);
     p.double_press(second);
     assert_selection_box(p.mark(), p.engine.bounds(second));
     p.rename("title");
-    let second = p.drawn(PROBE_ROOT, &format!("{PROBE_ROOT}/second/.name/title"));
+    let second = p.drawn(PROBE_ROOT, &format!("{PROBE_ROOT}/second/.body/name/title"));
     assert_selection_box(p.mark(), p.engine.bounds(second));
     assert_eq!(p.tree().node(NAME_FIELD).value.as_deref(), Some("title"));
     assert!(p.stored.is_empty());
@@ -2398,7 +2420,7 @@ fn renaming_the_entry_screen_rewrites_the_entry() {
     assert_eq!(p.highlighted("pages/playground.dsn#workbench").as_deref(), Some("true"));
     let row = p.page_row("tool-button");
     p.press(row);
-    let remove = format!("{}/.remove", p.engine.identity(p.page_row("tool-button")).unwrap());
+    let remove = format!("{}/.body/remove", p.engine.identity(p.page_row("tool-button")).unwrap());
     p.press(p.engine.find(&remove).unwrap());
     p.press(p.engine.find(&remove).unwrap());
     assert_eq!(open_page(&p), "pages/playground.dsn", "the entry names the renamed screen");
@@ -2453,7 +2475,8 @@ fn delete_is_disabled_without_selection_and_removes_a_plain_root() {
 #[test]
 fn deleting_a_page_asks_once_more_and_opens_another() {
     let mut p = Direct::start();
-    let remove = |p: &Direct, name: &str| format!("{}/.remove", p.engine.identity(p.page_row(name)).unwrap());
+    let remove =
+        |p: &Direct, name: &str| format!("{}/.body/remove", p.engine.identity(p.page_row(name)).unwrap());
     // Only the open page's row can delete it.
     assert!(p.engine.find(&remove(&p, "playground")).is_none(), "the last ordinary page remains");
     assert_eq!(p.engine.find(&remove(&p, "tool-button")), None);
@@ -2461,17 +2484,17 @@ fn deleting_a_page_asks_once_more_and_opens_another() {
     p.press(row);
     assert_eq!(p.engine.find(&remove(&p, "playground")), None);
     let x = remove(&p, "tool-button");
-    assert_eq!(p.tree().node(&x).name, "Delete templates/tool-button.dsn");
+    assert_eq!(p.tree().node(&x).name, "Delete tool-button");
     p.press(p.engine.find(&x).unwrap());
     p.save("playground-page-delete-asks");
-    assert_eq!(p.tree().node(&x).name, "Confirm deleting templates/tool-button.dsn");
+    assert_eq!(p.tree().node(&x).name, "Confirm deleting tool-button");
     assert_eq!(open_page(&p), "templates/tool-button.dsn", "nothing is deleted yet");
     // Another page drops the question.
     let row = p.page_row("layer-row");
     p.press(row);
     let row = p.page_row("tool-button");
     p.press(row);
-    assert_eq!(p.tree().node(&x).name, "Delete templates/tool-button.dsn");
+    assert_eq!(p.tree().node(&x).name, "Delete tool-button");
     // Select a thing of the page, then delete it with two presses.
     let row = p.layer_row("templates/tool-button.dsn#tool-button");
     p.press(row);
@@ -2524,7 +2547,7 @@ fn edits_live_in_the_running_editor_and_a_relaunch_shows_the_package_as_it_was()
     p.add_at(260.0, 20.0);
     let born = "pages/playground.dsn#thing-1".to_string();
     assert_eq!(p.highlighted(&born).as_deref(), Some("true"));
-    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 134);
+    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 129);
     assert!(p.engine.find(&drawn_identity(&born, &born)).is_some(), "the canvas draws the edited page");
     p.row_field("geometry.position.x");
     assert_eq!(p.field_value("geometry.position.x").as_deref(), Some(""), "its row places it, not the click");
@@ -2544,7 +2567,7 @@ fn edits_live_in_the_running_editor_and_a_relaunch_shows_the_package_as_it_was()
     let mut again = p.relaunch(archive_with(&[SKETCH]));
     again.settle();
     again.save("playground-relaunched");
-    assert_eq!(sidebar_rows(&again, "layers-panel/layer"), 133, "the editor's own page as it was");
+    assert_eq!(sidebar_rows(&again, "layers-panel/layer"), 128, "the editor's own page as it was");
     let row = again.page_row("sketch");
     again.press(row);
     assert_eq!(layer_names(&again), ["sketch", "frame"]);
@@ -2724,7 +2747,7 @@ fn an_instance_shows_an_argument_row_for_each_parameter() {
     p.select(&toolbar_thing("add"));
     p.enter("structure.instance", "page-item");
     assert_eq!(p.error_under("structure.instance"), None);
-    assert_eq!(&row_ids(&p)[..5], ["Name", "current", "label", "removable", "active"]);
+    assert_eq!(&row_ids(&p)[..6], ["Name", "current", "label", "refusal", "removable", "active"]);
     assert_eq!(p.row_value("active").as_deref(), Some("$tool == add"));
     p.enter("active", "");
     assert_eq!(p.row_value("active"), None, "removed, and no parameter keeps a row");
@@ -3125,7 +3148,7 @@ fn written_keyed_members_show_as_rows() {
     assert!(p.row_value("events.on.remove").is_some_and(|v| v.starts_with("[let $deleted = run-command(")));
     let ids = row_ids(&p);
     let at = ids.iter().position(|i| i == "events.on.press").unwrap();
-    assert_eq!(ids[at + 1..at + 3], ["events.on.remove", "events.on.<custom-event>"]);
+    assert_eq!(ids[at + 1..at + 4], ["events.on.remove", "events.on.rename", "events.on.<custom-event>"]);
     p.select(SOURCE);
     assert_eq!(
         p.row_value("logic.when($source, changes)").as_deref(),
@@ -3237,8 +3260,16 @@ impl Direct {
     }
 
     fn page_name(&mut self, name: &str) {
-        let field = part(self, "sidebar/pages-panel/page-name/.field/text");
-        self.commit(field, name);
+        let file = open_page(self);
+        let stem = file.strip_prefix("pages/").unwrap().strip_suffix(".dsn").unwrap();
+        let row = self.page_row(stem);
+        let field =
+            self.engine.find(&format!("{}/.body/name/label", self.engine.identity(row).unwrap())).unwrap();
+        self.double_press(field);
+        self.input(InputKind::Text(TextEvent::Insert { text: name.into() }));
+        self.key_with("Enter", Modifiers::default());
+        self.tick();
+        self.tick();
     }
 
     fn entry(&mut self, name: &str) {
@@ -3310,7 +3341,7 @@ fn a_malformed_package_name_starts_nothing_and_says_why() {
     assert_eq!(p.project_error().as_deref(), Some("The `package` line names the package as `owner/name`."));
     assert_eq!(page_rows(&p).len(), 16, "the editor's own pages");
     assert_eq!(open_page(&p), "pages/playground.dsn");
-    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 133);
+    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 128);
     assert_eq!(p.highlighted(&title).as_deref(), Some("true"), "the selection stays");
     assert_eq!(p.row_value("content.text.value").as_deref(), Some("\"Pages\""));
     // Text that parses as another identity, here with a comment after it,
@@ -3362,7 +3393,7 @@ fn a_new_project_is_built_with_the_editors_commands() {
     );
     p.press(part(&p, "sidebar/pages-panel/header/create-page"));
     let row = p.page_row("page-1");
-    let remove = p.engine.find(&format!("{}/.remove", p.engine.identity(row).unwrap())).unwrap();
+    let remove = p.engine.find(&format!("{}/.body/remove", p.engine.identity(row).unwrap())).unwrap();
     p.press(remove);
     p.press(remove);
     assert_eq!(open_page(&p), "pages/work.dsn", "entry finds its containing page");
@@ -3751,21 +3782,21 @@ fn page_item_page_shows_the_open_page_and_its_delete_question() {
     let node = |name: &str, path: &str| {
         tree.node(&p.engine.identity(drawn_in(&p, "page-item", name, path)).unwrap())
     };
-    assert_eq!(state(node("page", "name"), "current"), Some("false"));
-    assert_eq!(state(node("current", "name"), "current"), Some("true"));
+    assert_eq!(state(node("page", "body/name"), "current"), Some("false"));
+    assert_eq!(state(node("current", "body/name"), "current"), Some("true"));
     assert!(
         p.engine
             .find(&drawn_identity(
                 &example("page-item", "page"),
-                &format!("{}/remove", example("page-item", "page"))
+                &format!("{}/body/remove", example("page-item", "page"))
             ))
             .is_none_or(|t| p.engine.bounds(t).is_none_or(|b| b.width == 0.0)),
         "only the open page's row deletes"
     );
-    assert_eq!(node("current", "remove").name, "Delete pages/card.dsn");
-    assert_eq!(node("deleting", "remove").name, "Confirm deleting pages/card.dsn");
-    assert_eq!(red(&p, drawn_in(&p, "page-item", "current", "remove")), 0);
-    assert!(red(&p, drawn_in(&p, "page-item", "deleting", "remove")) > 20, "a red \"Delete\"");
+    assert_eq!(node("current", "body/remove").name, "Delete card");
+    assert_eq!(node("deleting", "body/remove").name, "Confirm deleting card");
+    assert_eq!(red(&p, drawn_in(&p, "page-item", "current", "body/remove")), 0);
+    assert!(red(&p, drawn_in(&p, "page-item", "deleting", "body/remove")) > 20, "a red \"Delete\"");
 }
 
 /// 03 §6, 08 §9.4 item 4: the layer-row page shows a `thing`, the
@@ -3999,14 +4030,14 @@ fn the_playground_page_draws_the_editor_in_use_with_a_sample_project() {
     let pages: Vec<(String, Option<String>)> = ["home"]
         .iter()
         .map(|page| {
-            let n = named(&format!("sidebar/pages-panel/page{}/.name", key(page)));
+            let n = named(&format!("sidebar/pages-panel/page{}/.body/name", key(page)));
             (n.name.clone(), state(&n, "current").map(str::to_string))
         })
         .collect();
     let page = |file: &str, current: &str| (file.to_string(), Some(current.to_string()));
-    assert_eq!(pages, [page("pages/home.dsn", "true")]);
-    let template = named(&format!("sidebar/templates-panel/template{}/.name", key("card")));
-    assert_eq!((template.name.as_str(), state(&template, "current")), ("templates/card.dsn", Some("false")));
+    assert_eq!(pages, [page("home", "true")]);
+    let template = named(&format!("sidebar/templates-panel/template{}/.body/name", key("card")));
+    assert_eq!((template.name.as_str(), state(&template, "current")), ("card", Some("false")));
     let home = "pages/home.dsn#home";
     let layer = |thing: &str| format!("sidebar/layers-panel/layer{}", key(&format!("{home}{thing}")));
     let things =
@@ -4691,7 +4722,7 @@ fn canvas_drag_keeps_an_instance_selected_until_a_double_click_enters_it() {
     p.press(p.page_row("probe"));
     let id = format!("{PROBE_ROOT}/first");
     let root = p.drawn(PROBE_ROOT, &id);
-    let child = p.drawn(PROBE_ROOT, &format!("{id}/.name/label"));
+    let child = p.drawn(PROBE_ROOT, &format!("{id}/.body/name/label"));
     let (x, y) = p.center(child);
     p.pointer(PointerPhase::Down, x, y);
     p.tick();
@@ -4712,7 +4743,9 @@ fn canvas_drag_keeps_an_instance_selected_until_a_double_click_enters_it() {
     p.tick();
     assert_selection_box(p.mark(), p.engine.bounds(root));
     p.double_press(child);
-    assert_selection_box(p.mark(), p.engine.bounds(p.drawn(PROBE_ROOT, &format!("{id}/.name"))));
+    assert_selection_box(p.mark(), p.engine.bounds(p.drawn(PROBE_ROOT, &format!("{id}/.body"))));
+    p.double_press(child);
+    assert_selection_box(p.mark(), p.engine.bounds(p.drawn(PROBE_ROOT, &format!("{id}/.body/name"))));
     p.double_press(child);
     assert_selection_box(p.mark(), p.engine.bounds(child));
 }

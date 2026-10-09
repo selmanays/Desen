@@ -4,6 +4,12 @@ Kurucunun sorgulamasıyla ortaya çıkan önemli konular. Her soru neyi açığa
 
 Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **uygulanıyor**, **kapandı**.
 
+## 2026-10-09 — Page ve template adlarını listede düzenleme
+
+**Talimat.** Pages ve Templates kısa adlarıyla gösterilsin; çift tıklamayla yerinde düzenlensin, ayrı Page name alanı kalksın. Ortak `page-item` tasarımı genel input ve `rename` komutunu kullanır. Gerçek dosya yolları ve template referansları korunur.
+
+**Açıklama.** Project’teki Package input’u New project için hazırlanan kimliktir; açık package’ı yeniden adlandırmaz. Entry çalışan tasarımın başlangıç Screen’idir; editörde açık page’den bağımsızdır.
+
 ## 2026-10-09 — Yerinde Thing adlandırma
 
 **Talimat.** Layers’taki Thing adları ve tuvaldeki kök adları çift tıklamayla düzenlenebilsin; akış App tasarımında kurulsun. Genel input ve belge komutları kullanılır. Görünen çeşit adı ortak Thing adına dönüştürülmez; kendi örnek entry’sini düzenler. İnsan kontrolü `app/docs/human-run.md` listesindedir.

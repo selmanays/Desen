@@ -216,7 +216,7 @@ fn drawn(h: &mut Harness, id: &str) -> ThingRef {
 }
 
 /// 08 §8.2 items 1–2: after opening the package its entry screen's page is open. Pages
-/// and independent templates are listed separately by their source files. The
+/// and independent templates are listed separately by their workspace names. The
 /// canvas draws the editor's own design from `expand`; nothing is selected
 /// and nothing is stored.
 #[test]
@@ -228,35 +228,35 @@ fn opening_the_app_package_lists_its_entry_page_and_templates() {
     assert!(h.rt.storage_snapshot().is_empty());
     let rows: Vec<ThingRef> = copies(&h, &pages_prefix())
         .into_iter()
-        .map(|r| h.find(&format!("{}/.name", h.rt.identity(r).unwrap())))
+        .map(|r| h.find(&format!("{}/.body/name", h.rt.identity(r).unwrap())))
         .collect();
     let labels: Vec<Value> = rows.iter().map(|&r| h.leaf(r, "accessibility.label")).collect();
-    assert_eq!(labels, [text("pages/playground.dsn")]);
+    assert_eq!(labels, [text("playground")]);
     let current: Vec<Value> = rows.iter().map(|&r| h.leaf(r, "accessibility.state.current")).collect();
     assert_eq!(current, [Value::Boolean(true)], "the entry screen's page is open");
     let templates: Vec<ThingRef> = copies(&h, &templates_prefix())
         .into_iter()
-        .map(|r| h.find(&format!("{}/.name", h.rt.identity(r).unwrap())))
+        .map(|r| h.find(&format!("{}/.body/name", h.rt.identity(r).unwrap())))
         .collect();
     let labels: Vec<Value> = templates.iter().map(|&r| h.leaf(r, "accessibility.label")).collect();
-    let files = [
-        "templates/declaration-editor.dsn",
-        "templates/example-editor.dsn",
-        "templates/example-name.dsn",
-        "templates/layer-row.dsn",
-        "templates/node-view.dsn",
-        "templates/page-item.dsn",
-        "templates/project-history.dsn",
-        "templates/project-publish.dsn",
-        "templates/properties-panel.dsn",
-        "templates/property-group.dsn",
-        "templates/property-row.dsn",
-        "templates/selection-handle.dsn",
-        "templates/selection-mark.dsn",
-        "templates/tool-button.dsn",
-        "templates/toolbar.dsn",
+    let names = [
+        "declaration-editor",
+        "example-editor",
+        "example-name",
+        "layer-row",
+        "node-view",
+        "page-item",
+        "project-history",
+        "project-publish",
+        "properties-panel",
+        "property-group",
+        "property-row",
+        "selection-handle",
+        "selection-mark",
+        "tool-button",
+        "toolbar",
     ];
-    assert_eq!(labels, files.map(text));
+    assert_eq!(labels, names.map(text));
     assert!(templates.iter().all(|&r| h.leaf(r, "accessibility.state.current") == Value::Boolean(false)));
     assert_eq!(selection(&mut h), Value::None);
     assert!(h.rt.find(&format!("{ROOT}/properties-panel")).is_none(), "nothing is selected at launch");
@@ -390,7 +390,7 @@ fn a_drawn_screen_reads_its_own_settled_bounds() {
     let laid_out =
         |width: f64, height: f64| -> Box<dyn Host> { Box::new(BoxHost { x: 40.0, y: 40.0, width, height }) };
     let mut h = launch_on(&[FILLING], laid_out(960.0, 720.0));
-    let row = h.find(&format!("{}[\"probe\"]/.name", pages_prefix()));
+    let row = h.find(&format!("{}[\"probe\"]/.body/name", pages_prefix()));
     press(&mut h, row);
     let probe = "pages/probe.dsn#probe";
     let shown = |h: &mut Harness| {
@@ -409,7 +409,7 @@ fn a_drawn_screen_reads_its_own_settled_bounds() {
     h.rt.mark_layout_changed(&mut *h.host);
     assert_eq!(shown(&mut h).0, Some(text("1400x900")));
     // The tool button's own height stays, and its width fits its label.
-    let row = h.find(&format!("{}[\"tool-button\"]/.name", templates_prefix()));
+    let row = h.find(&format!("{}[\"tool-button\"]/.body/name", templates_prefix()));
     press(&mut h, row);
     let board = drawn(&mut h, "templates/tool-button.dsn#tool-button[inactive]");
     assert_eq!(size(&mut h, board), (Value::symbol("fit"), Value::Number(32.0)));
@@ -439,7 +439,7 @@ fn the_canvas_draws_again_for_the_modality_only_when_its_drawing_reads_it() {
     modality(&mut h, desen_frame::message::Modality::Keyboard);
     assert_eq!(h.state(root, "canvases"), canvas);
     assert_eq!(expands(), before, "the editor's page reads no modality");
-    let row = h.find(&format!("{}[\"probe\"]/.name", pages_prefix()));
+    let row = h.find(&format!("{}[\"probe\"]/.body/name", pages_prefix()));
     press(&mut h, row);
     let probe = "pages/probe.dsn#probe";
     let shown = |h: &mut Harness| field(&field(&canvas_node(h, probe), "properties"), "content.text.value");
@@ -508,17 +508,10 @@ fn layers_show_the_open_page_tree_root_first() {
         "label",
         "label",
         "page",
+        "body",
         "name",
         "label",
         "remove",
-        "page-name",
-        "name",
-        "field",
-        "text",
-        "choose",
-        "swatch",
-        "options",
-        "hint",
         "error",
         "templates-panel",
         "header",
@@ -527,9 +520,11 @@ fn layers_show_the_open_page_tree_root_first() {
         "label",
         "label",
         "template",
+        "body",
         "name",
         "label",
         "remove",
+        "error",
         "layers-panel",
         "title",
         "add-root",
@@ -711,7 +706,7 @@ const CLOSED: (&str, &str) = (
 #[test]
 fn a_thing_without_a_canvas_node_is_selected_as_a_document_thing() {
     let mut h = launch_on(&[CLOSED], Box::new(NoHost));
-    let row = h.find(&format!("{}[\"closed\"]/.name", pages_prefix()));
+    let row = h.find(&format!("{}[\"closed\"]/.body/name", pages_prefix()));
     press(&mut h, row);
     let title = "pages/closed.dsn#closed/panel/title";
     let row = layer(&h, title);
@@ -741,16 +736,16 @@ fn opening_a_template_clears_the_selection_and_draws_its_examples() {
     for (template, step, child, path, value) in [
         ("layer-row", "[thing]", Some("name"), "input.value", text("sidebar")),
         ("node-view", "", None, "geometry.size.width", Value::Number(100.0)),
-        ("page-item", "[page]", Some("name/label"), "content.text.value", text("pages/home.dsn")),
+        ("page-item", "[page]", Some("body/name/label"), "input.value", text("home")),
         ("property-row", "[written]", Some("name"), "content.text.value", text("appearance.fill.color")),
         ("tool-button", "[inactive]", Some("label"), "content.text.value", text("Button")),
     ] {
-        let row = h.find(&format!("{}[\"{template}\"]/.name", templates_prefix()));
+        let row = h.find(&format!("{}[\"{template}\"]/.body/name", templates_prefix()));
         let result = press(&mut h, row);
         assert!(result.effects.is_empty(), "opening writes nothing");
         assert_eq!(selection(&mut h), Value::None, "{template}");
         assert!(h.rt.find(&format!("{ROOT}/properties-panel")).is_none());
-        let row = h.find(&format!("{}[\"{template}\"]/.name", templates_prefix()));
+        let row = h.find(&format!("{}[\"{template}\"]/.body/name", templates_prefix()));
         assert_eq!(h.leaf(row, "accessibility.state.current"), Value::Boolean(true));
         let identity = format!("templates/{template}.dsn#{template}{step}");
         let root = canvas_node(&mut h, &identity);
@@ -767,7 +762,7 @@ fn opening_a_template_clears_the_selection_and_draws_its_examples() {
     }
     // The example has no children, so node-view's `child` has no canvas
     // node and is selected as a document thing.
-    let row = h.find(&format!("{}[\"node-view\"]/.name", templates_prefix()));
+    let row = h.find(&format!("{}[\"node-view\"]/.body/name", templates_prefix()));
     press(&mut h, row);
     let child = "templates/node-view.dsn#node-view/child";
     let row = layer(&h, child);

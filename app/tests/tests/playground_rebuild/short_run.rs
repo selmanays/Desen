@@ -138,13 +138,14 @@ pub fn describe(act: &Act) -> String {
         Act::CreateDeclaration { .. } | Act::SetDeclaration { .. } | Act::ApplyDeclarations => act.describe(),
         Act::Create { kind } if kind == "template" => "Templates: + Template'e bas.".into(),
         Act::Create { .. } => "Pages: + Page'e bas.".into(),
-        Act::PageName { text } => format!("Pages, Page name: `{text}` yaz, Enter."),
+        Act::PageName { text } => format!("Pages: açık sayfanın adına çift tıkla, `{text}` yaz, Enter."),
         Act::AddRoot => "Layers: + Thing'e bas.".into(),
         Act::Entry { text } => format!("Project, Entry: `{text}` yaz, Enter."),
         Act::Place { x, y } => format!("Canvas X'e `{x}`, Canvas Y'ye `{y}` yaz; her birinde Enter."),
         Act::Open { file } => format!(
-            "{}: `{file}` satırına bas.",
-            if file.starts_with("templates/") { "Templates" } else { "Pages" }
+            "{}: `{}` satırına bas.",
+            if file.starts_with("templates/") { "Templates" } else { "Pages" },
+            file.rsplit('/').next().unwrap().strip_suffix(".dsn").unwrap()
         ),
 
         Act::Select { thing } => format!("Layers: `{}` satırına bas.", path(thing)),

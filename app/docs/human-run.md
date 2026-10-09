@@ -6,6 +6,8 @@ Kurucunun Desen App sürüm 1'i elle denemesi için iki liste: kısa koşu ve g�
 
 ## Yerinde ad düzenleme — 9 Ekim 2026
 
+- [ ] Pages ve Templates listeleri yalnız kısa adları göstersin. Adlarına çift tıkla; Enter veya başka yere tıklama onaylasın, Escape vazgeçirsin. Ayrı Page name alanı bulunmasın.
+- [ ] Page adını değiştirince içindeki Thing ve Entry adı korunsun. Template adını değiştirince instance’lar yeni tanımı kullansın. Geçersiz/çakışan ad belgeyi değiştirmesin; neden satırın altında görünsün.
 - [ ] Web ve macOS’ta Layers’taki Thing adına çift tıkla, yeni adı yazıp Enter’a bas. Tuval ve Properties aynı adı göstersin; geri alma önceki adı getirsin.
 - [ ] Tuvalde kök adına çift tıkla. Başka Thing’e tıklama adı onaylasın; Escape değişiklik yapmasın.
 - [ ] Aynı parent içinde var olan veya geçersiz bir ad yaz: belge değişmesin, Name satırında ret nedeni görünsün.
@@ -111,7 +113,7 @@ Sonunda:
 <!-- short-run: generated, do not edit -->
 
 1. [ ] Project: `Package` kutusuna `desen/playground` yaz, New project'e bas.
-2. [ ] Pages, Page name: `playground` yaz, Enter.
+2. [ ] Pages: açık sayfanın adına çift tıkla, `playground` yaz, Enter.
 3. [ ] Layers: + Thing'e bas.
 4. [ ] Properties, Name: `playground` yaz, Enter.
 5. [ ] Toolbar: Add'e bas. Layers: `playground` satırına bas.
@@ -188,10 +190,10 @@ Sonunda:
 76. [ ] Properties, `label`: `"Delete"` yaz, Enter.
 77. [ ] Properties, `events.on.<custom-event>`: `.press` yaz, Enter.
 78. [ ] Properties, `events.on.press`: `emit delete` yaz, Enter.
-79. [ ] Pages: `pages/playground.dsn` satırına bas.
+79. [ ] Pages: `playground` satırına bas.
 80. [ ] Layers: `playground/stage/toolbar` satırına bas.
 81. [ ] Properties, `structure.instance`: `toolbar` yaz, Enter.
-82. [ ] Pages: `pages/playground.dsn` satırına bas.
+82. [ ] Pages: `playground` satırına bas.
 83. [ ] Project, Entry: `playground` yaz, Enter.
 
 Kısa koşunun yazmadığı satırlar (editor'ün kendi state'ini okurlar; tam kurulumda vardır):
@@ -207,7 +209,7 @@ Open project ile `app/app.desen` klasörünü seç; ardından page'leri açarak 
 
 - [ ] App paketi açılınca canvas `playground`'un iki örneğini soldan sağa çizer: `empty` ve `in-use`. Her örneğin adı root'unun hemen üstündedir. İkincisini görmek için canvas'ı sağa kaydır.
 - [ ] `empty`'de çizilen editor'ün Pages'i, Layers'ı ve canvas'ı boştur. `in-use` küçük bir örnek projeyi gösterir: Pages'te ve Layers'ta onu, canvas'ında `home`'u. Hiçbir şey seçili değildir ve Properties çizilmez.
-- [ ] Pages çalışma alanlarını, Templates bağımsız tanımları listeler; `templates/selection-mark.dsn` ve `templates/example-name.dsn` dahil.
+- [ ] Pages çalışma alanlarını, Templates bağımsız tanımları kısa adlarıyla listeler; `selection-mark` ve `example-name` dahil.
 - [ ] `tool-button`: üç çeşitte de `Button` yazısı vardır; `active` mavi ve beyaz yazılı, `disabled` soluktur. Gövdenin altında ayrı `label` katmanı bulunur.
 - [ ] Toolbar'daki Delete hiçbir şey seçili değilken soluktur ve basılmaz; silinmesine izin verilen bir thing seçilince koyulaşır.
 - [ ] `properties-panel`: tek örnek, `selected`: başlık, `featured` adıyla Name satırı, `title` argument satırı, birkaç satır, bir key satırı ve kırmızı kenarlı `structure.template` satırının altında reddin nedeni.
@@ -216,7 +218,7 @@ Open project ile `app/app.desen` klasörünü seç; ardından page'leri açarak 
 - [ ] `layer-row`: `thing`, vurgulu `selected`, içeride `nested`, template adı soluk `instance`, soluk `undrawn`. Satırlar kendi page'lerinde içerikleri kadar geniştir.
 - [ ] `page-item`: `page`, vurgulu ve kalın `current`, kırmızı "Delete" soran `deleting`.
 - [ ] Çizilen toolbar instance’ını adından seç, ardından içindeki Select instance’ına gir: Layers’ta `select tool-button` vurgulanır; Properties `templates/toolbar.dsn` kaynağındaki `active`, `label` ve `structure.instance: tool-button` satırlarını gösterir.
-- [ ] `in-use`’da çizilen Pages’in `pages/home.dsn` satırını seç, ardından içindeki `name` ve `label` katmanlarına gir. Çerçeve önce satırı, sonra adı ve metni sarar; Properties `templates/page-item.dsn` kaynağını gösterir.
+- [ ] `in-use`’da çizilen Pages’in `home` satırını seç, ardından içindeki `body`, `name` ve `label` katmanlarına gir. Çerçeve satırı, gövdeyi, adı ve metni sarar; Properties `templates/page-item.dsn` kaynağını gösterir.
 - [ ] Layers hiçbir örneğin çizmediğini soluk gösterir: `error`, workspace’teki `selection` ve `hover`, overlay’deki `name`, `properties-panel`. `page`, `layer` ve `board` soluk değildir, çünkü `in-use` onları çizer.
 - [ ] Layers’ta `workspace/selection` veya `workspace/hover` seçilince yanında `selection-mark` görünür; Properties’te `box` bir argument satırıdır.
 - [ ] Root’ların çevresinde çalışma alanı kutusu çizilmez. App’in seçim ve hover kenarlıklarıyla örnek adları görünür.

@@ -38,8 +38,11 @@ fn selected(p: &mut Direct) -> Option<String> {
     Some(id.to_string())
 }
 
-fn probe_names<'a>(root: &'a str, child: &'a str) -> [&'a str; 10] {
-    [root, child, "first", "name", "label", "remove", "second", "name", "label", "remove"]
+fn probe_names<'a>(root: &'a str, child: &'a str) -> [&'a str; 14] {
+    [
+        root, child, "first", "body", "name", "label", "remove", "error", "second", "body", "name", "label",
+        "remove", "error",
+    ]
 }
 
 fn double_click_keeps_draft(p: &mut Direct, field: u64, draft: &str) {
@@ -159,13 +162,13 @@ fn variant_captions_and_layers_names_edit_the_example_not_the_shared_template() 
 fn an_instance_child_layer_name_renames_its_source_and_keeps_the_selected_copy() {
     let mut p = Direct::start_with(archive_with(&[PROBE]));
     p.press(p.page_row("probe"));
-    let child = format!("{PROBE_ROOT}/second/.name/label");
+    let child = format!("{PROBE_ROOT}/second/.body/name/label");
     let field = layer_field(&mut p, &child);
     begin(&mut p, field);
     replace(&mut p, "caption");
     enter(&mut p);
-    let second = format!("{PROBE_ROOT}/second/.name/caption");
-    let first = format!("{PROBE_ROOT}/first/.name/caption");
+    let second = format!("{PROBE_ROOT}/second/.body/name/caption");
+    let first = format!("{PROBE_ROOT}/first/.body/name/caption");
     assert_eq!(selected(&mut p).as_deref(), Some(second.as_str()));
     assert_eq!(p.tree().node(NAME_FIELD).value.as_deref(), Some("caption"));
     assert_selection_box(p.mark(), p.engine.bounds(p.drawn(PROBE_ROOT, &second)));

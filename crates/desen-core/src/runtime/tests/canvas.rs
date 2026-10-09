@@ -244,16 +244,16 @@ fn the_playground_screen_expands() {
     // Authoring pages and reusable definitions have separate lists; the
     // entry screen's page is open.
     let pages = copies(&root, &format!("{EMPTY}/sidebar/pages-panel/page["));
-    let names: Vec<Value> = pages.iter().map(|n| node(&root, &format!("{}/.name", id(n)))).collect();
+    let names: Vec<Value> = pages.iter().map(|n| node(&root, &format!("{}/.body/name", id(n)))).collect();
     let labels: Vec<Option<Value>> = names.iter().map(|n| property(n, "accessibility.label")).collect();
-    assert_eq!(labels, [Some(text("pages/playground.dsn"))]);
+    assert_eq!(labels, [Some(text("playground"))]);
     assert_eq!(field(&pages[0], "source"), text(&format!("{PLAYGROUND}/sidebar/pages-panel/page")));
-    assert_eq!(field(&names[0], "source"), text("templates/page-item.dsn#page-item/name"));
+    assert_eq!(field(&names[0], "source"), text("templates/page-item.dsn#page-item/body/name"));
     assert_eq!(property(&names[0], "accessibility.state.current"), Some(Value::Boolean(true)));
     let templates = copies(&root, &format!("{EMPTY}/sidebar/templates-panel/template["));
     assert_eq!(templates.len(), 15);
     for template in templates {
-        let name = node(&root, &format!("{}/.name", id(&template)));
+        let name = node(&root, &format!("{}/.body/name", id(&template)));
         assert_eq!(property(&name, "accessibility.state.current"), Some(Value::Boolean(false)));
     }
     // Nothing is selected: the Properties panel is not mounted and has
@@ -285,7 +285,7 @@ fn the_playground_screen_expands() {
 fn each_playground_template_expands_from_its_example() {
     let document = playground();
     for (template, step, child, path, value) in [
-        ("page-item", "[page]", Some("name/label"), "content.text.value", text("pages/home.dsn")),
+        ("page-item", "[page]", Some("body/name/label"), "input.value", text("home")),
         ("layer-row", "[thing]", Some("name"), "input.value", text("sidebar")),
         ("property-row", "[written]", Some("name"), "content.text.value", text("appearance.fill.color")),
         ("properties-panel", "[selected]", Some("title"), "content.text.value", text("Properties")),
@@ -909,8 +909,8 @@ fn sources_take_their_samples() {
 fn scope_arguments_come_before_the_example() {
     let arguments = Scope { arguments: vec![("label", text("Drafts"))], ..scope() };
     let root = expand(&playground(), "page-item", &arguments);
-    let name = node(&root, "templates/page-item.dsn#page-item[page]/name/label");
-    assert_eq!(property(&name, "content.text.value"), Some(text("Drafts")));
+    let name = node(&root, "templates/page-item.dsn#page-item[page]/body/name/label");
+    assert_eq!(property(&name, "input.value"), Some(text("Drafts")));
 }
 
 /// A tab template with two named examples: `inactive`, the main one, and
@@ -1098,7 +1098,7 @@ fn scope_states_give_locals_their_values() {
     ]);
     let root = expand(&playground(), "playground", &states);
     assert_eq!(every_diagnostic(&root), Vec::<String>::new());
-    let page = node(&root, &format!("{EMPTY}/sidebar/templates-panel/template[\"tool-button\"]/.name"));
+    let page = node(&root, &format!("{EMPTY}/sidebar/templates-panel/template[\"tool-button\"]/.body/name"));
     assert_eq!(property(&page, "accessibility.state.current"), Some(Value::Boolean(true)));
     let board = node(
         &root,
@@ -1120,7 +1120,7 @@ fn scope_states_give_locals_their_values() {
     wrong.states.push((format!("{EMPTY}@state.local:$page"), Value::Number(3.0)));
     let root = expand(&playground(), "playground", &wrong);
     assert!(diagnostics(&root).iter().any(|d| d.starts_with("R7006")), "{:?}", diagnostics(&root));
-    let page = node(&root, &format!("{EMPTY}/sidebar/pages-panel/page[\"playground\"]/.name"));
+    let page = node(&root, &format!("{EMPTY}/sidebar/pages-panel/page[\"playground\"]/.body/name"));
     assert_eq!(property(&page, "accessibility.state.current"), Some(Value::Boolean(true)));
 }
 

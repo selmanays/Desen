@@ -904,21 +904,21 @@ fn review_frames(x: Vec<u8>) {
     session.settle();
     let in_use = format!("{SOURCE}[in-use]");
     let page = format!("{in_use}/sidebar/pages-panel/page[\"home\"]");
-    let name = format!("{page}/.name/label");
+    let name = format!("{page}/.body/name/label");
     reveal(&mut session, &in_use, &name);
     session.click_drawn(&in_use, &name);
     session.settle();
     assert_frame(mark(&session), session.engine.bounds(session.drawn(&in_use, &page)), "the instance's root");
     // Selecting opens Properties and changes the available canvas width.
     reveal(&mut session, &in_use, &name);
-    for _ in 0..2 {
+    for _ in 0..3 {
         session.double_click_drawn(&in_use, &name);
         session.settle();
     }
     assert_frame(
         mark(&session),
         session.engine.bounds(session.drawn(&in_use, &name)),
-        "two double-clicks entered the name body and its label",
+        "three double-clicks entered the row body, name and label",
     );
     save(&session, "rebuild-entered-instance");
 }
