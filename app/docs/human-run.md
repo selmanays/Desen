@@ -91,11 +91,13 @@ Web ve registry için `sh app/scripts/web.sh`, native App için `sh app/scripts/
 ## Proje oturumu
 
 - [ ] Web ve macOS açılışında tuval, Pages, Templates ve Layers boştur; App'in tasarımı otomatik açılmaz.
-- [ ] New project: `desen/demo` ile bir boş page oluştur; hiçbir Screen/Thing/entry oluşmasın.
+- [ ] New project pencere açsın; ana panelde paket kimliği input'u olmasın. Pencerede `desen/demo` yazıp Create project veya Enter ile boş page oluştur; hiçbir Screen/Thing/entry oluşmasın.
+- [ ] Pencerede kimliği değiştirip Cancel veya Escape ile kapat: belge ve geri alma geçmişi korunsun. Hatalı kimlikte pencere açık kalsın ve hata alanın altında görünsün.
+- [ ] Pencere açıkken Tab yalnız pencerenin kontrollerini dolaşsın; geri alma kimlik taslağını değiştirsin, arkadaki belgeyi değiştirmesin.
 - [ ] Open project: `app/app.desen` klasörünü seç; gerçek App tasarımı, bağımsız template’leri ve örnekleri açılsın.
 - [ ] Açma seçicisini iptal et: belge, page, seçim ve geri alma geçmişi korunsun.
 - [ ] Hatalı package klasörünü aç: hata panelde görünsün, mevcut belge korunsun.
-- [ ] Bir düzenleme yap, sonra başka proje aç veya New project'e bas: geri al önceki projeyi getirmesin; yeni düzenleme geri/ileri alınabilsin.
+- [ ] Bir düzenleme yap, sonra başka proje aç veya New project ve Create project ile yeni oturum başlat: geri al önceki projeyi getirmesin; yeni düzenleme geri/ileri alınabilsin.
 
 ## Başlarken
 
@@ -112,7 +114,7 @@ Sonunda:
 
 <!-- short-run: generated, do not edit -->
 
-1. [ ] Project: `Package` kutusuna `desen/playground` yaz, New project'e bas.
+1. [ ] Project: New project'e bas; pencerede `Package (owner/name)` alanına `desen/playground` yaz, Create project'e bas.
 2. [ ] Pages: açık sayfanın adına çift tıkla, `playground` yaz, Enter.
 3. [ ] Layers: + Thing'e bas.
 4. [ ] Properties, Name: `playground` yaz, Enter.

@@ -133,7 +133,9 @@ pub fn describe(act: &Act) -> String {
     let path = |identity: &str| identity.split_once('#').map_or(identity, |(_, p)| p).to_string();
     match act {
         Act::NewProject { identity } => {
-            format!("Project: `Package` kutusuna `{identity}` yaz, New project'e bas.")
+            format!(
+                "Project: New project'e bas; pencerede `Package (owner/name)` alanına `{identity}` yaz, Create project'e bas."
+            )
         }
         Act::CreateDeclaration { .. } | Act::SetDeclaration { .. } | Act::ApplyDeclarations => act.describe(),
         Act::Create { kind } if kind == "template" => "Templates: + Template'e bas.".into(),

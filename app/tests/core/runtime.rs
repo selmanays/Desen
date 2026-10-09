@@ -7,6 +7,7 @@ use std::path::Path;
 use super::*;
 use crate::base::archive::archive_folder;
 use crate::compile::tests::playground_package;
+use crate::leaf;
 
 const ROOT: &str = "screens/playground.dsn#playground";
 const SOURCE: &str = "pages/playground.dsn#playground";
@@ -247,6 +248,7 @@ fn opening_the_app_package_lists_its_entry_page_and_templates() {
         "node-view",
         "page-item",
         "project-history",
+        "project-new",
         "project-publish",
         "properties-panel",
         "property-group",
@@ -302,7 +304,7 @@ fn the_drawn_editor_opens_no_project() {
         "the running editor's project"
     );
     assert_eq!(copies(&h, &pages_prefix()).len(), 1);
-    assert_eq!(copies(&h, &templates_prefix()).len(), 15);
+    assert_eq!(copies(&h, &templates_prefix()).len(), 16);
     let nodes = drawn_nodes(&mut h);
     let ids: Vec<String> = nodes
         .iter()
@@ -343,15 +345,27 @@ fn the_drawn_editor_opens_no_project() {
 }
 
 /// 08 §8.11 item 3: New project replaces the document with the smallest
-/// draft under the identity in Package: its manifest and empty `pages/page-1.dsn`,
+/// draft under the identity chosen in its dialog: its manifest and empty `pages/page-1.dsn`,
 /// with no thing and no entry screen. The first page is
 /// open, nothing is selected, and no reason is shown.
 #[test]
 fn new_project_holds_only_the_manifest_and_an_empty_page() {
     let mut h = launch();
+    let root = h.find(ROOT);
+    let before = h.state(root, "document");
     let new = h.find(&format!("{ROOT}/sidebar/project-panel/header/new"));
     press(&mut h, new);
-    let root = h.find(ROOT);
+    assert_eq!(h.state(root, "document"), before, "opening the dialog keeps the current project");
+    let package = h.find(&format!("{ROOT}/new-project/.package/text"));
+    press(&mut h, package);
+    assert_eq!(h.leaf(package, "accessibility.label"), text("Package (owner/name)"));
+    assert_eq!(h.rt.builtin_write(&mut *h.host, package, leaf!("input.value"), text("")), Ok(true));
+    assert_eq!(
+        h.rt.builtin_write(&mut *h.host, package, leaf!("input.value"), text("desen/playground")),
+        Ok(true)
+    );
+    let create = h.find(&format!("{ROOT}/new-project/.actions/create"));
+    press(&mut h, create);
     let document = h.state(root, "document");
     let written = crate::eval::package_map::written_value(&document).unwrap_or_else(|_| panic!("a document"));
     let printed = crate::syntax::lines::print_package(&written.package).expect("a normal form");
@@ -485,8 +499,6 @@ fn layers_show_the_open_page_tree_root_first() {
         "save-status",
         "save-location",
         "save-error",
-        "package",
-        "text",
         "entry",
         "name",
         "field",
@@ -584,6 +596,8 @@ fn layers_show_the_open_page_tree_root_first() {
         "delete",
         "label",
         "properties-panel",
+        "new-project-backdrop",
+        "new-project",
         "project-history",
         "project-publish",
     ];
@@ -624,6 +638,7 @@ fn layers_name_templates_and_dim_what_no_example_draws() {
         ("stage/workspace/hover", Some("selection-mark")),
         ("stage/workspace/selection", Some("selection-mark")),
         ("properties-panel", Some("properties-panel")),
+        ("new-project", Some("project-new")),
         ("sidebar", None),
         ("stage/toolbar", Some("toolbar")),
     ] {
@@ -633,7 +648,7 @@ fn layers_name_templates_and_dim_what_no_example_draws() {
     let color = |r: u8, g: u8, b: u8| Value::Color(crate::value::Color { r, g, b, a: 255 });
     for (path, fill) in [
         ("sidebar/project-panel/error", color(0x9A, 0x9A, 0x9A)),
-        ("sidebar/project-panel/package/text", color(0x1E, 0x1E, 0x1E)),
+        ("new-project", color(0x9A, 0x9A, 0x9A)),
         ("sidebar/pages-panel/page", color(0x1E, 0x1E, 0x1E)),
         ("properties-panel", color(0x9A, 0x9A, 0x9A)),
     ] {

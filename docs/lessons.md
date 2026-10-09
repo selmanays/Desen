@@ -2,6 +2,12 @@
 
 Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğrusunu söyleyen kaynak. En yeni ders en üsttedir.
 
+## 2026-10-09 — Şemada bulunmak çalışan davranışın kanıtı değildir
+
+Yeni proje penceresine focus-scope ve autofocus satırları yazdım; gerçek engine bağlantıları henüz uygulanmamıştı. Ayrıca entry türünü okumadan Thing referansı kullandım. Satırlar kaldırıldı; App mevcut enabled, state history ve klavye handler'larıyla pencere etkileşimini tanımlar. Property türünü checker ile, işlevini gerçek girdiyle doğrula.
+
+Yeni template'in test beklentilerini tararken Core'un ayrı biçim testindeki eski template sayısını atladım; sonradan eklediğim klavye handler'larının tam listesi de eski kaldı. Tam kapıyı tekrarlatmadan önce bütün tüketici testlerini ve son kaynak değişikliklerini birlikte kontrol et.
+
 ## 2026-10-09 — Test, tasarımın metin seçimini gizlememeli
 
 Yerinde adlandırma testinin Ctrl+A yardımcısı, çift tıklamada yazılmış `input.selection` aralığının düzenleme modeline ulaşmadığını gizledi. Canlı denemede yeni metin eski ada eklendi. Genel bind bağlantısı düzeltildi; test artık çift tıklama sonrası doğrudan yazar. Kullanıcının yapmayacağı bir yardımcı adımla eksik davranışı tamamlama.

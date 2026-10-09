@@ -16,6 +16,8 @@ mod inline_names;
 mod instance_layers;
 #[path = "support/marks.rs"]
 mod marks;
+#[path = "app_web/new_project.rs"]
+mod new_project;
 mod playground_scenario;
 #[path = "app_web/publication.rs"]
 mod publication;
@@ -903,6 +905,7 @@ fn opening_the_app_package_draws_its_actual_design() {
         "page-item",
         "playground",
         "project-history",
+        "project-new",
         "project-publish",
         "properties-panel",
         "property-group",
@@ -929,6 +932,7 @@ fn opening_the_app_package_draws_its_actual_design() {
         ("page-item", "false"),
         ("playground", "true"),
         ("project-history", "false"),
+        ("project-new", "false"),
         ("project-publish", "false"),
         ("properties-panel", "false"),
         ("property-group", "false"),
@@ -975,10 +979,10 @@ fn the_drawn_editor_opens_no_project() {
     let mut p = Direct::start();
     p.settle();
     p.save("playground-drawn-editor");
-    // The running editor opened its package: its page, fifteen templates and the entry
+    // The running editor opened its package: its page, sixteen templates and the entry
     // page's source things and the instance descendants in its examples are listed.
     assert_eq!(sidebar_rows(&p, "pages-panel/page"), 1);
-    assert_eq!(sidebar_rows(&p, "templates-panel/template"), 15);
+    assert_eq!(sidebar_rows(&p, "templates-panel/template"), 16);
     assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 128);
     assert_drawn_editor_opens_no_project(&p);
     // No tick reported a runtime error, R7213 among them (`Direct::tick`).
@@ -2108,7 +2112,14 @@ fn add_on_a_layers_row_bears_the_thing_inside_that_thing() {
     let at = names.iter().position(|n| n == "properties-panel").unwrap();
     assert_eq!(
         &names[at..],
-        ["properties-panel", "thing-1", "project-history", "project-publish"],
+        [
+            "properties-panel",
+            "thing-1",
+            "new-project-backdrop",
+            "new-project",
+            "project-history",
+            "project-publish"
+        ],
         "the panel's last child and the following dialog instances"
     );
     assert_eq!(p.highlighted(&born).as_deref(), Some("true"), "selected");
@@ -2274,7 +2285,7 @@ fn plus_page_creates_an_empty_workspace_then_plain_independent_things() {
     p.select(&thing("sidebar"));
     p.press(part(&p, "sidebar/pages-panel/header/create-page"));
     assert_eq!(open_page(&p), "pages/page-1.dsn");
-    assert_eq!(page_rows(&p).len(), 17);
+    assert_eq!(page_rows(&p).len(), 18);
     assert!(layer_names(&p).is_empty());
     assert!(p.engine.find(&format!("{ROOT}/properties-panel")).is_none());
     assert_eq!(p.mark(), None);
@@ -2502,7 +2513,7 @@ fn deleting_a_page_asks_once_more_and_opens_another() {
     p.press(p.engine.find(&x).unwrap());
     p.press(p.engine.find(&x).unwrap());
     p.save("playground-page-deleted");
-    assert_eq!(page_rows(&p).len(), 15);
+    assert_eq!(page_rows(&p).len(), 16);
     assert!(!page_rows(&p).iter().any(|(file, _)| file == "templates/tool-button.dsn"));
     assert_eq!(open_page(&p), "pages/playground.dsn", "the launch page");
     assert!(p.engine.find(&format!("{ROOT}/properties-panel")).is_none(), "nothing is selected");
@@ -2515,6 +2526,7 @@ fn deleting_a_page_asks_once_more_and_opens_another() {
         "node-view",
         "page-item",
         "project-history",
+        "project-new",
         "project-publish",
         "properties-panel",
         "property-group",
@@ -3156,8 +3168,8 @@ fn written_keyed_members_show_as_rows() {
     );
 }
 
-/// The Project panel's Package input and New project button.
-const PACKAGE_FIELD: &str = "screens/playground.dsn#playground/sidebar/project-panel/package/text";
+/// The designed New project dialog input and the sidebar entry point.
+const PACKAGE_FIELD: &str = "screens/playground.dsn#playground/new-project/.package/text";
 const NEW_PROJECT: &str = "screens/playground.dsn#playground/sidebar/project-panel/header/new";
 const OPEN_PROJECT: &str = "screens/playground.dsn#playground/sidebar/project-panel/open";
 const PROJECT_ERROR: &str = "screens/playground.dsn#playground/sidebar/project-panel/error";
@@ -3282,17 +3294,27 @@ impl Direct {
         self.rename(name);
     }
 
-    /// Types `identity` into Package and presses New project (08 §8.11).
+    /// Opens New project, enters its Package identity, then presses Create project (08 §8.11).
     fn new_project(&mut self, identity: &str) {
-        let field = self.engine.find(PACKAGE_FIELD).expect("the Package input");
-        self.commit(field, identity);
-        let new = self.engine.find(NEW_PROJECT).expect("the New project button");
-        self.press(new);
+        if self.engine.find(&format!("{ROOT}/new-project")).is_none() {
+            let new = self.engine.find(NEW_PROJECT).expect("the New project button");
+            self.press(new);
+        }
+        let field = self.engine.find(PACKAGE_FIELD).expect("the dialog's Package input");
+        self.press(field);
+        self.input(InputKind::SelectAll);
+        self.input(InputKind::Text(TextEvent::Insert { text: identity.into() }));
+        self.tick();
+        self.press(part(self, "new-project/.actions/create"));
     }
 
     /// The text under Package: why the last project was not started.
     fn project_error(&self) -> Option<String> {
-        self.engine.find(PROJECT_ERROR).map(|_| self.tree().node(PROJECT_ERROR).name.clone())
+        let modal = format!("{ROOT}/new-project/.error");
+        self.engine
+            .find(&modal)
+            .map(|_| self.tree().node(&modal).name.clone())
+            .or_else(|| self.engine.find(PROJECT_ERROR).map(|_| self.tree().node(PROJECT_ERROR).name.clone()))
     }
 }
 
@@ -3339,7 +3361,7 @@ fn a_malformed_package_name_starts_nothing_and_says_why() {
     p.new_project("Desen/Demo");
     p.save("playground-new-project-refused");
     assert_eq!(p.project_error().as_deref(), Some("The `package` line names the package as `owner/name`."));
-    assert_eq!(page_rows(&p).len(), 16, "the editor's own pages");
+    assert_eq!(page_rows(&p).len(), 17, "the editor's own pages");
     assert_eq!(open_page(&p), "pages/playground.dsn");
     assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 128);
     assert_eq!(p.highlighted(&title).as_deref(), Some("true"), "the selection stays");
@@ -3402,8 +3424,8 @@ fn a_new_project_is_built_with_the_editors_commands() {
 
 /// 08 §8.11 item 4 (pin): nothing runs on the canvas, so the drawn editor
 /// starts no project: its Project panel draws the title, the New project
-/// button, project/storage controls and the Package input with its starting
-/// identity, and no error, as no act of it ran; its Pages list is empty.
+/// button and project/storage controls, with its creation dialog closed
+/// and no error, as no act of it ran; its Pages list is empty.
 #[test]
 fn the_drawn_editor_starts_no_project() {
     let mut p = Direct::start();
@@ -3429,13 +3451,17 @@ fn the_drawn_editor_starts_no_project() {
         "publish",
         "publish/.label",
         "save-status",
-        "package",
-        "package/text",
     ]
     .map(|id| drawn_identity(EMPTY, &node(&format!("sidebar/project-panel/{id}"))));
     assert_eq!(drawn, expected.iter().collect::<Vec<_>>());
-    let package = p.drawn(EMPTY, &node("sidebar/project-panel/package/text"));
-    assert!(glyphs(&p, package, "desen/project-1") > 20, "the starting identity is drawn");
+    assert!(
+        p.engine.find(&drawn_identity(EMPTY, &node("sidebar/project-panel/package"))).is_none(),
+        "Package belongs to the closed creation dialog"
+    );
+    assert!(
+        p.engine.find(&drawn_identity(EMPTY, &node("new-project"))).is_none(),
+        "the drawn editor does not open its dialog"
+    );
     assert_drawn_editor_opens_no_project(&p);
 }
 
@@ -3962,7 +3988,7 @@ fn layers_dim_a_thing_with_no_drawn_node() {
     };
     for (path, dimmed) in [
         ("sidebar/project-panel/error", true),
-        ("sidebar/project-panel/package/text", false),
+        ("sidebar/project-panel/entry", false),
         ("sidebar/pages-panel/page", false),
         ("properties-panel", true),
     ] {
@@ -4073,7 +4099,7 @@ fn the_playground_page_draws_the_editor_in_use_with_a_sample_project() {
     assert!(p.engine.find(&panel).is_none(), "no Properties");
     // The running editor still edits its own package.
     assert_eq!(sidebar_rows(&p, "pages-panel/page"), 1);
-    assert_eq!(sidebar_rows(&p, "templates-panel/template"), 15);
+    assert_eq!(sidebar_rows(&p, "templates-panel/template"), 16);
     assert_eq!(page_rows(&p).iter().filter(|(_, open)| *open).count(), 1);
     assert!(p.stored.is_empty());
 }
@@ -5881,7 +5907,7 @@ fn canvas_shortcuts_preserve_text_editing_and_platform_modifiers() {
             Modifiers { cmd: true, ..Modifiers::default() }
         };
         let mut p = Direct::launch_in(archive(), Vec::new(), env);
-        p.press(part(&p, "sidebar/project-panel/header/new"));
+        p.new_project("desen/shortcuts");
         p.add_at(600.0, 400.0);
         p.key_with("z", wrong);
         p.tick();

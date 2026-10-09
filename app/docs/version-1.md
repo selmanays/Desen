@@ -1,6 +1,6 @@
 # Desen App sürüm 1
 
-Son güncelleme: 2026-10-08
+Son güncelleme: 2026-10-09
 
 Desen App sürüm 1, Desen editörünün ilk sürümüdür: bir infinite canvas, bir toolbar, Project, Pages ve Layers panelleri ve bir Properties paneli. Sürüm 2 aynı `app/app.desen/` tasarımını geliştirir; editör adım adım ürünleşir. İlk sürüm mimarinin uçtan uca çalıştığını kanıtlar:
 - thing'lerin sadece property'lerle her şeye dönüşebildiğini,
@@ -34,7 +34,7 @@ Editörün işlevleri ve tasarımcıya yönelik arayüzü birlikte geliştirilir
 **Genel**
 - Her şey Desen diliyle yazılır. Toolbar, paneller ve input'lar dahil tüm arayüz thing'lerden oluşur.
 - Çalışma alanı focus alır ve `Design workspace` etiketi taşır. `mod+z` geri alır, `mod+shift+z` ileri alır; Delete ve Backspace seçili thing'i siler. Bunlar App'in sıradan handler satırlarıdır. Metin input'u düzenlenirken Delete/Backspace metni düzenler; input'un kendi undo'su ve platformun caret, seçim, clipboard ve Tab davranışları sürer.
-- Boolean ve sabit seçenekler `property-row`'un açılır seçicisinden yazılır. Alanın altındaki ipucu sayı/birim veya renk biçimini gösterir; izin verilen sabit üyeler menüden gelir. Modal, dialog, ayrı pencere ve toggle sonraki aşamalardadır.
+- Boolean ve sabit seçenekler `property-row`'un açılır seçicisinden yazılır. Alanın altındaki ipucu sayı/birim veya renk biçimini gösterir; izin verilen sabit üyeler menüden gelir. Yeni proje, kayıt geçmişi ve yayınlama pencereleri App'in kendi template'leridir.
 - Tasarımcının Desen dilini görmemesi ilkesi geçerlidir. Desen App’te değerlerin Desen yazımıyla gösterilmesi geçicidir; tasarımcı dostu arayüz sonra gelecek.
 - Sürüm 1 tabanında backend ve contract üyesi yoktu. Güncel App'in genel HTTP binding'i ayrı registry'ye yayın gönderir; kayıt ve geçmiş genel dosya deposunu kullanır.
 - Düzenlenen belge (`$document`) sıradan bir `state.local`'dır ve `state.persistence`'ı yoktur; çalışma belgesi bellekte düzenlenir. Sürüm 2'nin Save project akışı seçilen depoya yazar. Yeniden açılış boş çalışma alanıdır; kayıtlı proje ayrıca açılır. Shell'in son başarılı arşiv önbelleği çalışan programın yükleme yedeğidir, tasarımcının kayıt geçmişi değildir.
@@ -42,7 +42,7 @@ Editörün işlevleri ve tasarımcıya yönelik arayüzü birlikte geliştirilir
 
 **Açılış**
 - App boş belge ve boş tuvalle başlar; kendi tasarımını otomatik açmaz. Project paneli, Pages, Templates, Layers ve toolbar mevcut arayüzde kalır. Seçim olmadığı için Properties görünmez.
-- **New project**, kutudaki kimlikle boş bir taslak başlatır: `package.dsn` ve yalnızca `page page-1` taşıyan `pages/page-1.dsn`. Screen, entry ve otomatik root yoktur.
+- **New project**, paket kimliğini soran bir pencere açar. **Create project** veya kimlik alanında Enter, `package.dsn` ve yalnızca `page page-1` taşıyan `pages/page-1.dsn` ile boş bir taslak başlatır. Screen, entry ve otomatik root yoktur.
 - **Open project**, tek açma akışıdır. Seçilen klasörde kalıcı geçmiş varsa tasarım ve geçmiş birlikte yüklenir; yoksa yalnız package dosyaları açılır. Dosyalar `parse-package` ile okunur; geçmişsiz kaynak `check` ile de doğrulanır. `app/app.desen` de aynı yoldan açılır; uygulama adı veya özel kaynak yolu engine'de aranmaz.
 - Başarılı açma/yeni proje belgeyi değiştirir, seçimi ve önceki oturumun history'sini temizler. İptal veya hata mevcut belgeyi korur; hata panelde gösterilir. Açılan manifest'in entry screen'inin page'i, entry yoksa ada göre ilk page açılır ([language/08](../../docs/language/08-document-editor.md) §8.2 ve §8.11).
 - Canvas'ta hiçbir şey çalışmaz ([language/08](../../docs/language/08-document-editor.md) §9.1 madde 3), bu yüzden canvas'ta çizilen editor proje açmaz: `empty` örneğinde Pages ve Layers panelleri de canvas'ı da boştur. `in-use` örneğinin state'i küçük bir örnek proje (bir `home` screen'i ve bir `card` template'i) tutar; çizilen editor Pages'te ve Layers'ta onu, canvas'ında `home`'u gösterir. Şimdilik hiçbir şey seçili değildir ve Properties paneli çizilmez, çünkü seçimle çizilen panel editörü zamanlama kapılarının ötesine yavaşlatıyordu; seçili hal, her scroller ekran dışını ayıklayınca ([performance.md](../../docs/performance.md) yol haritası, adım 4) geri gelir. Panelin tasarımı kendi template çalışma alanında, `properties-panel`'in `selected` örneğinde görünür. Bu bir sunumdur, bir eylem değildir: hiçbir şey çalışmaz ve hiçbir şey açılmaz ([language/03](../../docs/language/03-things.md) §6 madde 8). Örnek proje editor'ün kendi package'ı değildir, bu yüzden çizim kendini tekrar etmez. Çizilen tasarım hiçbir package dosyası okumadığı için proje açan statik bir değer de canvas'ta proje açmaz. İçinde proje açabilecek tek şey canlı çalışan bir önizlemedir ([language/08](../../docs/language/08-document-editor.md) §10); o bu aşamada yoktur.
@@ -54,9 +54,10 @@ Editörün işlevleri ve tasarımcıya yönelik arayüzü birlikte geliştirilir
 - Arayüz genel `run-command` komutlarını kullanır: `add`, `set`, `remove`, `create`, `rename`, `delete`, `place` ve `set-entry`. Belge ve template sunum konumları genel `state.history` ile geri ve ileri alınır. İlk yükleme oturumun başlangıcıdır; geri alınmaz. Boyutlandırmanın son ölçüsü ve konumu genel `lifecycle.layout` olayında birlikte yazılır ve tek geri alma adımı olur. `run-command`'ın ayrı `undo`/`redo` komutları desteklenmez.
 
 **Project panel (sol üst)**
-- Başlığın yanında **New project**, altında **Open project** butonu ve `Package` adlı tek satırlık bir input vardır. Input'un başlangıç değeri `desen/project-1`'dir.
-- Package input’u yeni proje için hazırlanan `owner/name` kimliğidir. Bir proje açıldığında onun kimliği buraya taşınır; input’u değiştirmek açık package’ı yeniden adlandırmaz. New project yeni belgeyi bu değerle kurar.
-- New project input'taki kimlikle ([language/02](../../docs/language/02-package.md) §5.2) `package.dsn` (`version: "0.0.0"`, `engine: "1.0"`) ve boş `pages/page-1.dsn` kurar. Dosyalar `parse-package` ve `check` ile kontrol edilir. Entry yoktur; bu geçerli bir düzenleme taslağıdır.
+- Başlığın yanında **New project**, altında **Open project** ve kayıt kontrolleri vardır. Ana panelde paket kimliği input'u bulunmaz; Entry alanı yerinde kalır.
+- New project, `project-new` template'inin penceresini açar. İçindeki **Package (owner/name)** alanı yeni projenin taslağıdır; açık projeyi yeniden adlandırmaz. Başlangıçta `desen/project-1`, proje açıldıktan sonra onun kimliğiyle başlar. **Cancel** veya Escape taslağı atar; mevcut belge ve geri alma geçmişi korunur.
+- Pencere açıkken arkadaki kontroller `existence.enabled` ile etkileşime kapanır. Pencerenin kendi `$draft` geçmişi geri/ileri alınabilir; arkadaki belgenin geçmişi değişmez. Bunlar App'in sıradan state ve klavye handler satırlarıdır.
+- Create project alanın kimliğiyle ([language/02](../../docs/language/02-package.md) §5.2) `package.dsn` (`version: "0.0.0"`, `engine: "1.0"`) ve boş `pages/page-1.dsn` kurar. Dosyalar `parse-package` ve `check` ile kontrol edilir. Entry yoktur; bu geçerli bir düzenleme taslağıdır.
 - Hata yoksa `$document` yeni belge olur; boş `page-1` açılır, seçim kalkar ve önceki oturumun history’si temizlenir. Açık projenin değişiklikleri kaybolur. Bu bir komut değil, çalışan editor'ün bir eylemidir ([language/08](../../docs/language/08-document-editor.md) §8.11).
 - Parse ya da check hatası varsa hiçbir şey değişmez ve ilk hata input'un altında görünür; örneğin büyük harfli bir kimlikte D6103. Başka bir kimlik olarak okunan metin de, örneğin arkasında bir yorum olan, reddedilir.
 
@@ -205,6 +206,7 @@ Desen App, [app/app.desen/](../app.desen/) klasöründe language 1 ile yazılmı
 - [templates/node-view.dsn](../app.desen/templates/node-view.dsn): bir canvas node'unu 08 §9.3'teki gibi düzenleme modunda çizer (`structure.spread` ve recursion); kendi çalışma alanı için bir example'ı vardır.
 - [templates/tool-button.dsn](../app.desen/templates/tool-button.dsn): gövde ve child `label` Thing’inden oluşan buton. `inactive`, `active`, `disabled` örneklerinde metin `Button`’dır; instance `label` argument’ıyla kendi metnini verir. `enabled` kapalılığı, `active` seçimi belirler.
 - [templates/toolbar.dsn](../app.desen/templates/toolbar.dsn): Add/Select seçimi ve Delete isteği; `select`, `add`, `deletable` örnekleri. Screen bu template’i instance eder.
+- [templates/project-new.dsn](../app.desen/templates/project-new.dsn): yeni proje kimliği, Create project ve Cancel; `ready` ve `invalid` örnekleri. Yerel taslağı tutar, oluşturma veya kapatma isteğini host'a iletir.
 - [templates/page-item.dsn](../app.desen/templates/page-item.dsn): Pages veya Templates listesinin kısa adı, çift tıklamayla ad input’u, ret açıklaması ve açık çalışma alanını silen "×". `page`, `current` ve silmeyi bir kez daha soran `deleting` örnekleri vardır.
 - [templates/example-editor.dsn](../app.desen/templates/example-editor.dsn): seçilen çeşidin değerleri için `property-row` instance’ları; mevcut `expr`, `get`, `set` komutu ile kaynak ifadeleri koruyarak bir örneği düzenler. Parametre ve hover örnekleri kendi çalışma alanında görünür.
 - [templates/layer-row.dsn](../app.desen/templates/layer-row.dsn): Layers ağacının bir satırı: thing'in adı, instance'sa template'inin soluk adı. `thing`, `selected`, `nested`, `instance`, soluk `undrawn` ve çeşit dalı için `collapsed`/`expanded` örnekleri vardır.

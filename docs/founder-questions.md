@@ -4,11 +4,17 @@ Kurucunun sorgulamasıyla ortaya çıkan önemli konular. Her soru neyi açığa
 
 Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **uygulanıyor**, **kapandı**.
 
+## 2026-10-09 — Yeni proje kimliğini pencerede sorma
+
+**Talimat.** Paket kimliği ana panelde sürekli açık bir input olmasın; New project penceresinde sorulsun. Akış App'in kendi `project-new` template'inde kurulur. Create project yeni oturumu başlatır; Cancel ve Escape mevcut oturumu korur. Entry input'u şimdilik kalır; gelecekteki düzenlemesi ertelendi.
+
+**Durum: kapandı.** Tam kapı, 125 App testi, üç arayüzden yeniden kurma ve macOS pencere testi geçti. Yeni iki test eski pakette başarısız, güncel pakette başarılı. Web ve macOS canlı denemeleri tamamlandı; kurucunun insan kontrolü ayrı listededir.
+
 ## 2026-10-09 — Page ve template adlarını listede düzenleme
 
 **Talimat.** Pages ve Templates kısa adlarıyla gösterilsin; çift tıklamayla yerinde düzenlensin, ayrı Page name alanı kalksın. Ortak `page-item` tasarımı genel input ve `rename` komutunu kullanır. Gerçek dosya yolları ve template referansları korunur.
 
-**Açıklama.** Project’teki Package input’u New project için hazırlanan kimliktir; açık package’ı yeniden adlandırmaz. Entry çalışan tasarımın başlangıç Screen’idir; editörde açık page’den bağımsızdır.
+**Açıklama.** O sıradaki Package input’u New project için hazırlanan kimlikti; açık package’ı yeniden adlandırmıyordu. Entry çalışan tasarımın başlangıç Screen’idir; editörde açık page’den bağımsızdır.
 
 ## 2026-10-09 — Yerinde Thing adlandırma
 

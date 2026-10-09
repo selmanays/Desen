@@ -861,14 +861,22 @@ impl Driver {
     }
 
     fn new_project(&mut self, identity: &str) -> Result<(), String> {
-        let package = self.control("textbox", "Package")?;
-        self.write(&package, identity)?;
-        let shown = self.control("textbox", "Package")?.value.unwrap_or_default();
+        let new = self.control("button", "New project")?;
+        self.press(&new)?;
+        let package = self.control("textbox", "Package (owner/name)")?;
+        self.press(&package)?;
+        if self.focus.as_deref() != Some(package.id.as_str()) {
+            return Err("the creation dialog's Package input is not focused".into());
+        }
+        self.input(InputKind::SelectAll);
+        self.input(InputKind::Text(TextEvent::Insert { text: identity.into() }));
+        self.settle();
+        let shown = self.control("textbox", "Package (owner/name)")?.value.unwrap_or_default();
         if shown != identity {
             return Err(format!("Package shows `{shown}`"));
         }
-        let new = self.control("button", "New project")?;
-        self.press(&new)?;
+        let create = self.control("button", "Create project")?;
+        self.press(&create)?;
         self.edited = None;
         let pages: Vec<String> = self.page_rows().into_iter().map(|n| n.name).collect();
         let layers: Vec<String> = self.layer_rows().into_iter().map(|(_, n)| n.name).collect();

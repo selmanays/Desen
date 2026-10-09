@@ -78,6 +78,7 @@ fn lowers_the_playground() {
         [
             "document",
             "identity",
+            "newProjectOpen",
             "opened",
             "page",
             "pending",
@@ -138,6 +139,18 @@ fn lowers_the_playground() {
                     (Rc::from("name"), Value::text("Escape")),
                     (Rc::from("phase"), Value::symbol("press")),
                 ],
+            },
+            &HandlerKind::Event {
+                path: "interaction.keyboard.shortcut",
+                filters: vec![(Rc::from("chord"), Value::text("mod+shift+z"))],
+            },
+            &HandlerKind::Event {
+                path: "interaction.keyboard.shortcut",
+                filters: vec![(Rc::from("chord"), Value::text("mod+y"))],
+            },
+            &HandlerKind::Event {
+                path: "interaction.keyboard.shortcut",
+                filters: vec![(Rc::from("chord"), Value::text("mod+z"))],
             },
             &completion,
             &HandlerKind::When { test: crate::syntax::parse_expr("$saveClock").unwrap(), changes: true },

@@ -35,7 +35,7 @@ use super::ui::{self, Outcome, Ui};
 /// One UI act.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Act {
-    /// Project: the identity in Package, then New project.
+    /// Project: New project, its Package identity, then Create.
     NewProject { identity: String },
     /// Pages: the page name field.
     PageName { text: String },
@@ -114,7 +114,9 @@ impl Act {
         let path = |identity: &str| identity.split_once('#').map_or(identity, |(_, p)| p).to_string();
         match self {
             Act::NewProject { identity } => {
-                format!("Project: write `{identity}` in Package, then press New project.")
+                format!(
+                    "Project: press New project, write `{identity}` in Package (owner/name), then press Create project."
+                )
             }
             Act::CreateDeclaration { kind, name, result } => format!(
                 "Declarations: choose `{kind}`, name `{name}`, result `{}`; press Add declaration.",

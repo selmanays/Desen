@@ -251,7 +251,7 @@ fn the_playground_screen_expands() {
     assert_eq!(field(&names[0], "source"), text("templates/page-item.dsn#page-item/body/name"));
     assert_eq!(property(&names[0], "accessibility.state.current"), Some(Value::Boolean(true)));
     let templates = copies(&root, &format!("{EMPTY}/sidebar/templates-panel/template["));
-    assert_eq!(templates.len(), 15);
+    assert_eq!(templates.len(), 16);
     for template in templates {
         let name = node(&root, &format!("{}/.body/name", id(&template)));
         assert_eq!(property(&name, "accessibility.state.current"), Some(Value::Boolean(false)));
