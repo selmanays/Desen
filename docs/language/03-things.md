@@ -8,14 +8,14 @@ Bu bölüm bir tasarımın yapısını anlatır: thing'ler ve rolleri, template'
 
 1. Thing, Desen'in tek node'udur. Bir adı, argument'ları, property'leri, child'ları ve notu vardır. Belgedeki biçimi [08](08-document-editor.md)'dedir.
 2. Bir thing'in gövdesinde sadece üç tür satır olur: argument satırı, property satırı ve child `thing` satırı ([01](01-syntax.md)).
-3. Bir thing'in türü ayrıca saklanmaz. Property'lerinden ve dosyasının klasöründen çıkar (§1.3).
+3. Bir thing'in türü ayrıca saklanmaz. Property'lerinden çıkar (§1.3). Page, thing'lerin çalışma alanıdır; onların türünü veya kapsamını belirlemez.
 4. Gövdesi boş bir thing geçerlidir: `thing spacer`.
 
 ### 1.2 Ad
 
 1. `thing NAME` satırındaki ad, thing'in `identity.name`'idir. Statiktir; `@name` onunla çözülür ([05](05-expressions-types-functions.md)) ve thing'in identity'sinin parçasıdır ([08](08-document-editor.md)).
 2. Bir thing'in child'larının adları birbirinden farklıdır. Aynı adı taşıyan iki kardeş D1008'dir. Bir instance'ın fill thing'leri de onun child'larıdır, bu kurala girerler.
-3. Bir dosyanın root thing'inin adı dosyanın adıdır (D6004, [02](02-package.md)).
+3. Bir page'in üst düzey thing'lerinin adları o page içinde tektir ve page adından bağımsızdır. Screen ve template adları ayrıca package genelinde ortak namespace'te tektir ([02](02-package.md)).
 4. Ad bir tanımlayıcıdır. İnsanın okuyacağı etiket `identity.metadata`'nın `label` anahtarıdır ([schema/01](schema/01-geometry-layout.md) I3).
 
 ### 1.3 Roller
@@ -24,21 +24,21 @@ Bir thing'in rolü property'lerinden ve yerinden çıkar:
 
 | Rol | Nasıl olur | Nerede olabilir |
 |---|---|---|
-| screen | bir `screens/` dosyasının root thing'i | sadece orada (§12) |
-| template | `structure.template: true` | sadece bir `templates/` dosyasının root'u (D3013) |
-| instance | `structure.instance: T` | dosya root'u olmayan her thing (D3014) |
-| placeholder | `structure.slot: N` | bir template dosyasında, instance root olmayan bir thing (§7.2) |
+| screen | `structure.screen: true` | page'in üst düzey thing'i (§12) |
+| template | `structure.template: true` | `templates/<name>.dsn` dosyasının root'u (D3013) |
+| instance | `structure.instance: T` | screen ya da template olarak işaretlenmemiş her thing; sıradan üst düzey thing dahil (D3014) |
+| placeholder | `structure.slot: N` | bir template tanımında, instance root olmayan bir thing (§7.2) |
 | fill thing | bir instance'ın gövdesine doğrudan yazılmış child | instance'ların child'ları (§7.3) |
 | sıradan thing | yukarıdakilerin hiçbiri | her yer |
 
-Roller birbirini dışlamaz. Bir fill thing aynı zamanda instance olabilir; bir placeholder aynı zamanda fill thing olabilir (§7.6).
+Screen ve template birbirini dışlar; child thing bu iki rolü taşıyamaz. Page içindeki thing template tanımı olamaz; template dosyasının root'u bu rolü taşır (D3013). İşaretlemek geometry, yerleşim veya entry yazmaz. Diğer roller birbirini dışlamaz. Bir fill thing aynı zamanda instance olabilir; bir placeholder aynı zamanda fill thing olabilir (§7.6).
 
 ### 1.4 Site
 
 1. Her satırın bir **site**'ı vardır: satırın yazıldığı dosya ve o dosyada satırı gövdesinde tutan thing.
 2. Bundan şunlar çıkar:
    - bir instance'ın argument ve property satırlarının site'ı, instance'ın yazıldığı dosyada (host dosya) instance'ın kendisidir;
-   - template root'un satırlarının site'ı template dosyasındaki root'tur;
+   - template root'un satırlarının site'ı template tanımındaki root'tur;
    - child thing'ler ve fill thing'ler, runtime'da nereye mount edilirlerse edilsinler, yazıldıkları dosyada kalır.
 3. `$x`, `@name` ve custom event adları satırın site'ından çözülür ([05](05-expressions-types-functions.md), [06](06-behavior.md)).
 4. `self` satırın runtime thing'idir. Bir instance'ın satırları ve template root'un satırları için bu, instance root'tur. `parent` runtime ağacındaki mantıksal parent'tır; bir fill thing'in `parent`'ı placeholder'dır (§7.5).
@@ -48,9 +48,9 @@ Roller birbirini dışlamaz. Bir fill thing aynı zamanda instance olabilir; bir
 ### 2.1 Tanım
 
 1. Template, `structure.template: true` taşıyan thing'dir. `structure.template` bir `boolean` leaf'tir, default'u `false`'tur.
-2. `structure.template: true` sadece bir `templates/` dosyasının root thing'inde olur; her `templates/` root'u da onu taşır. İki yöndeki ihlal de D3013'tür.
+2. Template bağımsız bir thing veya thing bileşimidir. `templates/<name>.dsn` tam bir root taşır; root'un adı dosya adıdır ve `structure.template: true` zorunludur (D3013). Tanım page'e ait değildir; page veya başka bir template onu `structure.instance` ile tekrar kullanır. Aynı thing `structure.screen: true` taşımaz.
 3. `structure.template` static bir leaf'tir: değeri `true` ya da `false` literal'idir. Başka bir değer ve `structure.spread` girişi D2110'dur ([schema/00](schema/00-model.md)).
-4. Template tanımlandığı yerde mount edilmez ve çizilmez; sadece instance'ları aracılığıyla var olur. Editor onu page'inde örnekleriyle çizer (§6). Bu çizimin kendi page'inde gösterilmesi Desen Editor tasarlanana kadar geçici bir UX davranışıdır ([08](08-document-editor.md) §8.2).
+4. Template tanımlandığı yerde mount edilmez ve çizilmez; sadece instance'ları aracılığıyla var olur. Editor onu ayrı template çalışma alanında örnekleriyle çizer (§6). Bu çalışma alanı belgeye bir page veya root eklemez ([08](08-document-editor.md) §8.2).
 5. Template root `structure.instance` taşımaz (D3014): template'ler template'ten türemez. Template'in gövdesindeki thing'ler instance olabilir.
 6. Template root `structure.each` taşımaz (D3302). Çoğaltma instance'ın satırıdır (§8.4).
 7. Template root `existence.mounted` taşıyabilir. Bu satır her instance için, o instance'ın argument'ları bağlandıktan sonra, template scope'unda değerlendirilir ([07](07-runtime.md)).
@@ -69,12 +69,12 @@ Template'in iç thing'leri, onların state'i ve property'leri interface'e girmez
 
 ### 2.3 Kapalılık
 
-Bir template dosyası sadece şunlara referans verebilir:
+Bir template tanımı sadece şunlara referans verebilir:
 
-| Referans | Template dosyasında |
+| Referans | Template alt ağacında |
 |---|---|
-| root'un parameter'ları ve dosyadaki thing'lerin declaration'ları | evet |
-| dosyada declare edilmiş custom event'ler ve yerleştirdiği template'lerin interface event'leri | evet |
+| root'un parameter'ları ve onun alt ağacındaki thing'lerin declaration'ları | evet |
+| kendi alt ağacında declare edilmiş custom event'ler ve yerleştirdiği template'lerin interface event'leri | evet |
 | bu package'ın variable'ları (`var()`); bir library template'i library'nin kendi collection'larını okur ([04](04-state-data-contract.md) §7.1) | evet |
 | `types.dsn` ve `contract.dsn` type'ları, direct dependency'lerin type'ları | evet |
 | bu package'ın ve direct dependency'lerin asset'leri | evet |
@@ -86,7 +86,7 @@ Bir template dosyası sadece şunlara referans verebilir:
 | bir screen: `navigate NAME`, `open NAME` | hayır: D3006 |
 | bir contract üyesi: `invoke member(…)`, `data.binding` | hayır: D3006 |
 | `state.persistence` | hayır: D3007 |
-| dosyanın dışındaki `$` değerleri ve thing'ler | hayır: görünmezler ([05](05-expressions-types-functions.md)) |
+| bağımsız tanım alt ağacının dışındaki `$` değerleri ve thing'ler | hayır: görünmezler ([05](05-expressions-types-functions.md)) |
 
 Sonuçlar:
 - Dışarıdaki değerler bir template'e sadece parameter ile, thing'ler sadece slot ile girer.
@@ -120,7 +120,7 @@ thing button
 1. Instance, `structure.instance` taşıyan thing'dir. Değeri static bir template referansıdır: bu package'ın template'i için `NAME` (`structure.instance: button`), bir direct dependency'ninki için `ALIAS::NAME` (`structure.instance: ui::button`).
 2. Referans check zamanında çözülür. Bir ifade, koşullu değer ya da `structure.spread` girişi D2110'dur.
 3. Referans `structure.template: true` taşıyan bir thing'i adlandırır; screen'i ya da başka bir şeyi adlandıran referans D3014'tür. Direct dependency olmayan alias D1106'dır.
-4. Bir screen ya da template dosyasının root'u instance olamaz (D3014).
+4. Screen ya da template olarak işaretlenmiş bir thing instance olamaz (D3014); sıradan bir üst düzey thing instance olabilir.
 5. Aynı template'in instance'ları birbirinden bağımsızdır. Her biri kendi parameter değerlerini, kendi state cell'lerini ve iç thing'lerinin kendi kopyalarını taşır.
 6. Editor'de `structure.instance`'ın seçenekleri bu package'ın ve direct dependency'lerin template'leridir; argument satırlarının seçenekleri template'in parameter'larıdır ([08](08-document-editor.md) §8.5). Required parameter'lı bir template de seçenektir: `set(structure.instance, T)` required argument'ları birlikte yazar (§4.2).
 
@@ -140,7 +140,7 @@ thing button
 | leaf, mode group, alias ve shorthand'li group satırları | evet; template root'unkileri leaf leaf override eder (§11) | |
 | handler, trigger ve handle key'leri | evet; template'inkilere eklenir (§5) | |
 | `state.local`, `state.derived`, `state.history` | evet; host tarafında ad tanımlar (§3.4) | |
-| `data.binding`, `state.persistence` | sadece screen dosyasında | D3006, D3007 |
+| `data.binding`, `state.persistence` | sadece screen tanımının alt ağacında | D3006, D3007 |
 | `structure.parameters`, `events.custom` | hayır | D3008 |
 | `structure.each`, `structure.spread` | evet (§8, §9) | |
 | `structure.slot.fill` | instance bir fill thing olduğunda (§7.3) | D3003 |
@@ -151,7 +151,7 @@ thing button
 
 ### 3.4 Instance üzerindeki declaration'lar
 
-1. Bir instance'ın `state.local`, `state.derived` ve `state.history` satırları (screen dosyasında `data.binding` ve `state.persistence` de) host tarafında ad tanımlar. Bu adları instance'ın kendi satırları ve fill thing'leri görür ([05](05-expressions-types-functions.md)); template'in içi görmez. Argument satırları onları okuyamaz, çünkü argument'lar instance var olmadan değerlendirilir (D3004, §4.2).
+1. Bir instance'ın `state.local`, `state.derived` ve `state.history` satırları (screen alt ağacında `data.binding` ve `state.persistence` de) host tarafında ad tanımlar. Bu adları instance'ın kendi satırları ve fill thing'leri görür ([05](05-expressions-types-functions.md)); template'in içi görmez. Argument satırları onları okuyamaz, çünkü argument'lar instance var olmadan değerlendirilir (D3004, §4.2).
 2. Bu declaration'lar template root'un declaration'larıyla birleşmez, onları override etmez ve gölgelemez: iki scope hiç karşılaşmaz. Aynı adın iki layer'da da declare edilmesi D1001 değildir.
 3. Instance'ta `structure.parameters` ve `events.custom` D3008'dir.
 
@@ -164,7 +164,7 @@ thing button
 
 ### 3.6 Örnek
 
-Bir screen dosyasında, §2.4'teki `button`'ın bir instance'ı:
+Bir screen’in içinde, §2.4'teki `button`'ın bir instance'ı:
 
 ```
 thing save
@@ -179,7 +179,7 @@ thing save
 ### 4.1 Parameter'lar
 
 1. Parameter'lar root'un `structure.parameters` declaration'ıyla tanımlanır. Entry biçimi `$name: T [= c]`'dir ([04](04-state-data-contract.md)).
-2. `structure.parameters` sadece bir template ya da screen dosyasının root'unda olur. Instance'ta D3008, başka her thing'de D3015'tir.
+2. `structure.parameters` sadece `structure.template` ya da `structure.screen` ile işaretlenmiş thing'de olur. Instance'ta D3008, başka her thing'de D3015'tir.
 3. Her parameter'ın type'ı yazılır (D3010).
 4. Default bir sabittir ([05](05-expressions-types-functions.md) §5.9; D3010).
 5. Üç tür parameter vardır:
@@ -252,11 +252,14 @@ thing switch
   structure.example: { label: "Wi-Fi" }
 ```
 
-`screens/settings.dsn`:
+`pages/settings.dsn`:
 
 ```
+page settings
+
 thing settings
   state.local: { $wifi = true }
+  structure.screen: true
 
   thing wifi
     checked: $wifi
@@ -277,11 +280,14 @@ thing settings
 7. Editor, instance'ın bu key'e ait satırında template layer'ının handler'ının da çalıştığını gösterir ([08](08-document-editor.md)).
 8. Declaration key'leri birleşmez (§3.4). Leaf'ler §11'e göre override edilir.
 
-`screens/editor.dsn`:
+`pages/editor.dsn`:
 
 ```
+page editor
+
 thing editor
   state.local: { $dirty = true }
+  structure.screen: true
 
   thing save
     label: "Save"
@@ -294,7 +300,7 @@ Bir tıklamada önce template'in `interaction.pointer.click: emit press` satır�
 
 ## 6. `structure.example`
 
-1. Bir template ya da screen root'u `structure.example` taşıyabilir. Değeri root'un **örnekleri**dir: editor'ün root'un page'inde yan yana çizdiği adlı durumlar. İki biçimi vardır:
+1. Bir template ya da screen root'u `structure.example` taşıyabilir. Değeri root'un **örnekleri**dir: editor'ün tanımın çalışma alanında yan yana çizdiği adlı durumlar. İki biçimi vardır:
    - **Record biçimi.** Root'un parameter'ları için sabit argument değerlerinden oluşan bir record: `structure.example: { label: "Save", variant: primary }`. Adı olmayan tek bir örnektir.
    - **List biçimi.** Her biri bir `desen::Example` record'u olan örneklerin listesi ([08](08-document-editor.md) §9.2), yazıldığı sırayla:
 
@@ -311,7 +317,7 @@ Bir tıklamada önce template'in `interaction.pointer.click: emit press` satır�
      ```
 
    Listenin ilk örneği root'un **ana örneği**dir; record biçimi tek bir ana örnektir. Boş bir list, örneği olmayan bir root gibidir.
-2. `structure.example` sadece bir template ya da screen dosyasının root'unda olur (D3801).
+2. `structure.example` sadece `structure.template` ya da `structure.screen` ile işaretlenmiş thing'de olur (D3801).
 3. **Argument'lar.** Record biçiminin ve bir örneğin `arguments`'ının alanları parameter adlarıdır, `$` olmadan. Beklenen type, her parameter için bir alanı olan ve her alanı yazılmayabilen record type'ıdır; bir alanın type'ı parameter'ın `bind`'sız type'ıdır. Parameter olmayan alan D2401, uymayan değer D2406'dır.
 4. **Sabitler.** Bütün değerler sabittir ([05](05-expressions-types-functions.md) §5.9). Sabit argument'lı saf bir function çağrısı da sabittir; literal'i olmayan bir değer böyle yazılır: `time("2026-01-01T00:00:00Z")`. `structure.example` static bir leaf'tir: sabitlerden oluşmayan bir değer ya da `structure.spread` girişi D2110'dur.
 5. **Bir örneğin alanları.** `name` dışındakiler yazılmayabilir.
@@ -323,11 +329,11 @@ Bir tıklamada önce template'in `interaction.pointer.click: emit press` satır�
    | `states` | `"<yol>@state.local:$x"` → değer | `state.local` entry'lerinin başlangıç değerleri |
    | `forced` | `"<yol>"` ya da `"*"` → readout path'i → değer | readout'lar: hover, press, focus, seçim, layout ([08](08-document-editor.md) §9.1 madde 3) |
 
-6. **Yol.** Bir `states` ya da `forced` key'inin yolu, page dosyasında yazılmış bir thing'in identity'sinin `#`'ten sonraki kısmıdır ([08](08-document-editor.md) §6.1): root'un adı (`tool-button`), child'lar için `/` ile devamı (`"property-row/field"`), `structure.each` altındaki bir copy için adımına eklenen copy key'i (`"list/row[\"a\"]"`, [08](08-document-editor.md) §6.2). Örnek sadece page dosyasının thing'lerini adlandırır; yerleştirdiği template'lerin içi kapalıdır (§3.5). `forced`'daki `"*"` çizilen her node'dur.
+6. **Yol.** Bir `states` ya da `forced` key'inin yolu, örneğin ait olduğu bağımsız üst düzey thing’in alt ağacındaki bir thing’in identity’sinin `#`'ten sonraki kısmıdır ([08](08-document-editor.md) §6.1): root'un adı (`tool-button`), child'lar için `/` ile devamı (`"property-row/field"`), `structure.each` altındaki bir copy için adımına eklenen copy key'i (`"list/row[\"a\"]"`, [08](08-document-editor.md) §6.2). Örnek sadece kendi tanım alt ağacındaki thing’leri adlandırır; aynı page’deki diğer root’lara erişmez; yerleştirdiği template'lerin içi kapalıdır (§3.5). `forced`'daki `"*"` çizilen her node'dur.
 7. **Kontroller.**
    - Bir root'un iki örneği aynı adı taşımaz (D3805). Bir örneğin bilinmeyen bir alanı D2401, `name`'i olmayan bir örnek D2406'dır.
    - `states`'teki bir değerin beklenen type'ı entry'nin type'ı, `forced`'dakinin readout'un type'ıdır; uymayan değer D2406'dır. `forced`'da readout olmayan bir path D2104, bilinmeyen bir path D2102'dir.
-   - Page dosyasında yazılmış bir thing'i ya da o thing'de yazılmış bir `state.local` entry'sini adlandırmayan bir key D3806 uyarısıdır ve çizimde etkisizdir. Bir adım copy key'ini tam olarak thing'i `structure.each` taşıdığında taşır; taşımayan ya da gereksiz taşıyan bir yol da D3806'dır. Copy key'lerinin değeri data'ya bağlı olduğundan kontrol edilmez.
+   - Örneğin ait olduğu tanım alt ağacındaki bir thing’i ya da o thing’de yazılmış bir `state.local` entry’sini adlandırmayan bir key D3806 uyarısıdır ve çizimde etkisizdir. Bir adım copy key'ini tam olarak thing'i `structure.each` taşıdığında taşır; taşımayan ya da gereksiz taşıyan bir yol da D3806'dır. Copy key'lerinin değeri data'ya bağlı olduğundan kontrol edilmez.
 8. **Anlamı sadece editor'dedir:** page'in canvas'ı ([08](08-document-editor.md) §8.2, §9) ve yeni bir instance'ın required argument'larına başlangıç değeri (§4.2 madde 9). Runtime'da ve instance'larda hiçbir etkisi yoktur; yazılmış bir argument satırı `structure.example` sonra değişse de değişmez. Argument satırları sadece instance'larda yazılır. Bir örneğin state'i bir sunumdur, bir eylem değildir: hiçbir şey çalıştırmaz ve hiçbir şey açmaz.
 9. **Parameter değerleri.** Bir örneğin çiziminde her parameter değerini bu sırayla alır:
    1. örneğin `arguments`'ındaki, record biçiminde record'daki, `none` olmayan alanı;
@@ -351,8 +357,8 @@ Bir tıklamada önce template'in `interaction.pointer.click: emit press` satır�
 
 ### 7.2 Placeholder'lar
 
-1. Placeholder, bir template dosyasında `structure.slot: NAME` taşıyan thing'dir. Template root da placeholder olabilir.
-2. Template dosyası dışındaki bir placeholder D3301'dir.
+1. Placeholder, bir template tanımında `structure.slot: NAME` taşıyan thing'dir. Template root da placeholder olabilir.
+2. Template alt ağacı dışındaki bir placeholder D3301’dir.
 3. Bir template'te her placeholder adı bir kez geçer (D3301).
 4. Bir instance root placeholder olamaz (D3307).
 5. Placeholder'ın kendisi ya da template içindeki bir ancestor'ı `structure.each` taşıyamaz (D3308).
@@ -385,9 +391,11 @@ Bir tıklamada önce template'in `interaction.pointer.click: emit press` satır�
 
 Bir thing iki leaf'i birlikte taşıyabilir: içteki bir instance'ın slot'unu doldurur ve dıştaki template'in placeholder'ıdır. İçteki fill statik olarak dolu olduğundan içteki fallback hiç görünmez; dıştaki instance fill vermediğinde dıştaki placeholder'ın kendi fallback'i görünür.
 
-`templates/card.dsn`:
+`pages/card.dsn`:
 
 ```
+page card
+
 thing card
   structure.template: true
 
@@ -398,9 +406,11 @@ thing card
     structure.slot: default
 ```
 
-`templates/settings-card.dsn`, kendi `actions` slot'unu `card`'ın `header` slot'una iletir:
+`pages/settings-card.dsn`, kendi `actions` slot'unu `card`'ın `header` slot'una iletir:
 
 ```
+page settings-card
+
 thing settings-card
   structure.template: true
 
@@ -412,10 +422,13 @@ thing settings-card
       structure.slot.fill: header
 ```
 
-`screens/prefs.dsn`:
+`pages/prefs.dsn`:
 
 ```
+page prefs
+
 thing prefs
+  structure.screen: true
   thing panel
     structure.instance: settings-card
 
@@ -462,7 +475,7 @@ thing prefs
 
 ### 8.4 Yer
 
-1. Bir screen ya da template dosyasının root'u `structure.each` taşımaz (D3302).
+1. Screen ya da template olarak işaretlenmiş bir thing `structure.each` taşımaz (D3302). Sıradan bir üst düzey thing taşıyabilir.
 2. Bir instance `structure.each` taşıyabilir: her eleman için bir instance oluşur.
 3. Bir placeholder `structure.each` altında olamaz (D3308).
 
@@ -474,13 +487,16 @@ thing prefs
 
 ### 8.6 Örnek
 
-`screens/drafts.dsn`; `drafts()` bir contract data üyesi, `Draft` ise `key id` ile declare edilmiş bir contract type'ıdır:
+`pages/drafts.dsn`; `drafts()` bir contract data üyesi, `Draft` ise `key id` ile declare edilmiş bir contract type'ıdır:
 
 ```
+page drafts
+
 thing drafts
   layout.flow: vertical
   data.binding: { $drafts = drafts() }
   navigation.route: "/drafts"
+  structure.screen: true
 
   thing row
     label: $draft.title
@@ -520,7 +536,7 @@ thing tool
 ## 10. Recursion
 
 1. Bir template'in gövdesinde, doğrudan ya da başka template'ler üzerinden, kendisinin bir instance'ının bulunması `structure.recursion`'dır.
-2. Bir instance **guard'lı**dır: kendisi ya da template dosyasındaki bir ancestor'ı `structure.each` ya da literal olmayan bir `existence.mounted` taşıyorsa.
+2. Bir instance **guard'lı**dır: kendisi ya da template tanımındaki bir ancestor'ı `structure.each` ya da literal olmayan bir `existence.mounted` taşıyorsa.
 3. Template instance graph'ında her template'ten, gövdesindeki instance'ların template'lerine bir kenar gider. Bu graph'taki her döngü en az bir guard'lı instance'tan geçer; geçmeyen döngü D3303'tür.
 4. Derinliği data belirler. Engine'in recursion sınırı aşılınca instance mount edilmez ve R7204 verilir ([07](07-runtime.md)).
 5. Recursive bir template'in alt seviyeleri instance satırlarıyla değiştirilemez (§3.5). Onları parameter'lar ya da `var()` değiştirir.
@@ -528,6 +544,8 @@ thing tool
 `templates/node-view.dsn`; `Node`, `types.dsn`'de `key id` ile declare edilmiş ve `id: text`, `properties: map<any>`, `children: list<Node>` alanları olan bir type'tır:
 
 ```
+page node-view
+
 thing node-view
   identity.id: $node.id
   geometry.position: $node.properties["geometry.position"] == fixed ? absolute : none
@@ -591,9 +609,11 @@ thing toolbar
 
 ### 11.5 Örnek
 
-`templates/chip.dsn`:
+`pages/chip.dsn`:
 
 ```
+page chip
+
 thing chip
   layout.distribution.padding: 8
   layout.distribution.padding.top: 4
@@ -615,7 +635,7 @@ thing tag
 
 ## 12. Screen'ler
 
-1. Screen, bir `screens/` dosyasının root thing'idir. `navigate` ile navigation stack'ine bir destination olarak, `open` ile bir overlay layer'ı olarak mount edilir. Stack'te ya da layer'ında kaldığı sürece mount'lu kalır ([07](07-runtime.md)).
+1. Screen, bir page'in `structure.screen: true` taşıyan üst düzey thing'idir. Property static bir boolean'dır, default'u false'tur. Screen'in adı page'in adından bağımsızdır. `navigate` ile navigation stack'ine bir destination olarak, `open` ile bir overlay layer'ı olarak mount edilir. Stack'te ya da layer'ında kaldığı sürece mount'lu kalır ([07](07-runtime.md)).
 2. Screen instance edilemez (D3014). Sadece screen'ler navigation destination'ı olur; template'ler olmaz.
 3. Screen parameter'ları `structure.parameters` ile tanımlanır ve şunlardan dolar:
    - `navigate NAME { … }` ve `open NAME { … }` record'u ([06](06-behavior.md));
@@ -623,7 +643,7 @@ thing tag
    - editor'ün çiziminde örneklerin argument'ları (§6).
 4. `navigate` ve `open` record'u screen'in argument'larıdır ve argument gibi check edilir: eksik required parameter D3001, parameter olmayan alan D3009, uymayan değer D2406'dır. Record'da `none` olan alan parameter'ı atanmamış bırakır (§4.2 madde 7).
 5. Screen parameter'ı `bind` olamaz (D3011).
-6. Şunlar sadece screen dosyalarında olur: `data.binding`, bir contract üyesine `invoke`, `navigate NAME`, `open NAME` (D3006) ve `state.persistence` (D3007).
+6. Şunlar sadece screen tanımının alt ağacında olur: `data.binding`, bir contract üyesine `invoke`, `navigate NAME`, `open NAME` (D3006) ve `state.persistence` (D3007).
 7. Screen root:
    - `structure.instance` taşımaz (D3014);
    - `structure.each` taşımaz (D3302);
@@ -648,11 +668,14 @@ thing tag
 6. Package'ta iki özdeş pattern ya da birden fazla `"*"` D3403'tür.
 7. Route'lar arasındaki eşleşme sırası ve çalışırken gelen link'ler `navigation.deep-link` row'undadır ([schema/04](schema/04-state-logic-data.md)); stack'e etkisi [07](07-runtime.md)'dedir.
 
-`screens/draft.dsn`:
+`pages/draft.dsn`:
 
 ```
+page draft
+
 thing draft
   navigation.route: "/drafts/:id"
+  structure.screen: true
   structure.parameters: { $id: text }
   structure.example: { id: "d-1" }
 

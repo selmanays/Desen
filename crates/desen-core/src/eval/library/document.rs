@@ -239,6 +239,10 @@ pub(super) fn call(ev: &mut Eval<'_>, a: &Args<'_, '_>) -> EvalResult<Value> {
             a.arity(1, 1)?;
             Ok(parsed(syntax::parse_expr(a.text(0)?)))
         }
+        "parse-type" => {
+            a.arity(1, 1)?;
+            Ok(parsed(syntax::parse_type(a.text(0)?)))
+        }
         "parse-value" => {
             a.arity(2, 2)?;
             Ok(parsed(syntax::parse_value(a.text(0)?, a.text(1)?)))
@@ -320,6 +324,18 @@ pub(super) fn call(ev: &mut Eval<'_>, a: &Args<'_, '_>) -> EvalResult<Value> {
             ev.env.step(bytes.div_ceil(16))?;
             limits::check_nesting(&result)?;
             Ok(result)
+        }
+        "run-commands" => {
+            a.arity(2, 4)?;
+            let (result, bytes) =
+                crate::editor::run_commands(a.value(0)?, a.value(1)?, a.optional(2)?, a.optional(3)?)?;
+            ev.env.step(bytes.div_ceil(16))?;
+            limits::check_nesting(&result)?;
+            Ok(result)
+        }
+        "value-controls" => {
+            a.arity(2, 2)?;
+            crate::editor::value_controls(a.value(0)?, a.text(1)?)
         }
         "escape-identity" => {
             a.arity(1, 1)?;

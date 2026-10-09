@@ -417,14 +417,19 @@ mod tests {
     fn serves_a_fresh_package_archive() {
         let root = site();
         let package = root.parent().unwrap().join("pkg");
-        std::fs::create_dir_all(package.join("screens")).unwrap();
+        std::fs::create_dir_all(package.join("pages")).unwrap();
         std::fs::write(package.join("package.dsn"), "desen 1\n").unwrap();
-        std::fs::write(package.join("screens/home.dsn"), "thing home\n").unwrap();
+        std::fs::write(package.join("pages/home.dsn"), "page home\n\nthing home\n  structure.screen: true\n")
+            .unwrap();
         let response = respond("GET /app.dsnpkg HTTP/1.1\r\n\r\n", &root, Some(&package));
         assert_eq!(response.status, 200);
         let Body::Bytes(first) = response.body else { panic!("expected bytes") };
         assert!(first.starts_with(b"DSNPKG1\n"));
-        std::fs::write(package.join("screens/home.dsn"), "thing home\n  layout.flow: vertical\n").unwrap();
+        std::fs::write(
+            package.join("pages/home.dsn"),
+            "page home\n\nthing home\n  structure.screen: true\n  layout.flow: vertical\n",
+        )
+        .unwrap();
         let Body::Bytes(second) = respond("GET /app.dsnpkg HTTP/1.1\r\n\r\n", &root, Some(&package)).body
         else {
             panic!("expected bytes")
@@ -447,8 +452,8 @@ mod tests {
         assert!(args(&["--verbose"]).is_err());
         assert!(args(&["a", "b"]).is_err());
         assert_eq!(
-            args(&["--package", "playground.desen", "web"]),
-            Ok(Options { port: DEFAULT_PORT, root: "web".into(), package: Some("playground.desen".into()) })
+            args(&["--package", "app/app.desen", "web"]),
+            Ok(Options { port: DEFAULT_PORT, root: "web".into(), package: Some("app/app.desen".into()) })
         );
         assert!(args(&["--package"]).is_err());
     }

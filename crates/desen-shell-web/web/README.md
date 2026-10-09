@@ -4,11 +4,13 @@ Plain ES modules, no build step and no external scripts:
 
 - `index.html`: the full-window canvas, the diagnostics panel and the start call.
 - `desen.js`: browser events → shell messages, the tick loop, requests, text input.
+- `engine.js`: the WebAssembly ABI; `worker.js` owns the core and renderer.
+- `worker-engine.js`: the page endpoint of the ordered worker message stream.
 - `http.js`: the `http` request (spec 09 §5.4) over fetch or a WebSocket, answered with
   `response` parts.
 - `keys.js`: key names (spec 06 §6.2) and US-QWERTY physical names.
 - `wire.js`: the wire format, mirroring `crates/desen-shell-web/src/wire`.
-- `tests/`: the wire, keys, fallback, storage and http suites; from the repo root,
+- `tests/`: the wire, keys, cursor, worker, fallback, storage and http suites; from the repo root,
   `node crates/desen-shell-web/web/tests/<suite>.test.mjs`.
 
 ## Running
@@ -25,7 +27,11 @@ cargo run -p desen-cli -- serve crates/desen-shell-web/web   # http://127.0.0.1:
 Anyone can write a page's query string by sending a link, so these three may only name the
 page's own origin: an address on another origin, or one without an origin (`data:`), stops
 the start with a note. Addresses the page's own code passes to `start()` are not checked.
-The module imports nothing and is instantiated with `WebAssembly.instantiateStreaming`.
+The module imports nothing and is instantiated with `WebAssembly.instantiateStreaming`
+inside a module Worker. Browser input and platform requests stay on the page. Only one
+tick can be in flight; later inputs retain their order and schedule the next tick.
+Changed pixel rectangles cross as transferable buffers. The page presents those tiles;
+the core's message semantics and output fields are unchanged.
 
 Without `?bindings=` the archive goes in through `desen_load`, which sends `load` with no
 bindings. With it, the shell reads the file and sends the wire's `load` message, archive
@@ -51,12 +57,12 @@ received is a chunk, and a close with code 1000 is the end.
 
 Stored values (spec 09 §5.5) live in the origin's `localStorage`, each under `desen:` and
 its 32-byte address in lowercase hex, its bytes in standard base64; launch sends every
-such entry, sorted by address. The playground's saved design is found this way, so
-`tests/storage.test.mjs` pins the key and the encoding.
+such entry, sorted by address. `tests/storage.test.mjs` pins this general storage protocol's key and encoding.
+Desen App does not yet save its edited document.
 
 `desen_shell_web.wasm` runs `desen_core::engine::Engine` with the CPU renderer
-(`export_create!` in `crates/desen-shell-web/src/platform.rs`). `scripts/playground.sh`
-builds it and serves the playground package.
+(`export_create!` in `crates/desen-shell-web/src/platform.rs`). `app/scripts/web.sh`
+builds it and serves the separate Desen App package.
 
 ## C ABI
 
@@ -74,7 +80,7 @@ All integers are wasm `i32` (pointers, lengths, handles) or `f64` (times).
 | `desen_pixels_ptr(handle)`, `desen_pixels_len(handle)` | straight-alpha RGBA8 of the last frame |
 | `desen_wire_version() → 1` | |
 
-Pointers move when memory grows; the page re-reads them after every call.
+Pointers move when memory grows; the worker re-reads them after every call.
 
 ## Wire format, version 2
 
@@ -155,7 +161,7 @@ option<string> autocomplete, flags byte: secure 1, readonly 2, editable 4, reset
 9 window (varint id, option<string> title, option<bool> fullscreen), 10 request-cancel
 (varint), 11 file-open (varint id, bool multiple, list<string>), 12 file-save (varint id,
 string name, option<bytes>, option<string> url), 13 http-cancel (varint),
-14 image-fetch (varint id, string url), 15 http (below).
+14 image-fetch (varint id, string url), 15 http (below), 16 directory-open (varint id).
 
 An http request (spec 09 §5.4): varint id, HttpMethod (get, post, put, patch, delete),
 string url, list<(string name, string value)> headers, option<body>, list<(string slot,

@@ -17,10 +17,12 @@
 //! says so. `create` and `rename` without a name take the engine's name
 //! (08 §8.7 item 2).
 
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use super::{
-    Command, CreateKind, Editor, LineRef, Page, PageKind, Placement, Rejection, Target, ThingRef, names,
+    CanvasPlacement, Command, CreateKind, Editor, LineRef, Page, Placement, Rejection, Target, ThingRef,
+    names,
 };
 use crate::eval::package_map::{Unfit, with_package, written_value};
 use crate::eval::{EvalError, EvalResult, diagnostic_value};
@@ -28,16 +30,38 @@ use crate::syntax::document::Package;
 use crate::types::{Type, TypeName};
 use crate::value::{Record, Value};
 
-/// `run-command`'s result and the bytes of canonical text it checked: the
-/// given document's, and the resulting one's when the command changed the
-/// document (05 §14.8 item 1).
-pub fn run_command(
-    document: &Value,
-    command: &Value,
-    selection: Option<&Value>,
-    page: Option<&Value>,
-) -> EvalResult<(Value, u64)> {
-    let unprintable = || EvalError::new("R7005", "The document has a node with no normal form (D6204).");
+/// Prepared immutable documents, most recently used first.
+const PREPARED_SIZE: usize = 4;
+
+thread_local! {
+    static PREPARED: RefCell<Vec<(Rc<Record>, Editor)>> = const { RefCell::new(Vec::new()) };
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(super) static PREPARATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn unprintable() -> EvalError {
+    EvalError::new("R7005", "The document has a node with no normal form (D6204).")
+}
+
+/// Only the exact immutable input can reuse its validation and normal form.
+fn prepared(document: &Value) -> EvalResult<Editor> {
+    if let Value::Record(input) = document
+        && let Some(editor) = PREPARED.with(|cache| {
+            let mut cache = cache.borrow_mut();
+            let at = cache.iter().position(|(record, _)| Rc::ptr_eq(record, input))?;
+            let entry = cache.remove(at);
+            let editor = entry.1.clone();
+            cache.insert(0, entry);
+            Some(editor)
+        })
+    {
+        return Ok(editor);
+    }
+    #[cfg(test)]
+    PREPARATIONS.with(|n| n.set(n.get() + 1));
     let written = match written_value(document) {
         Ok(written) => written,
         Err(Unfit::Unprintable) => return Err(unprintable()),
@@ -48,10 +72,39 @@ pub fn run_command(
             ));
         }
     };
+    let editor = Editor::new(&written.package);
+    editor.canonical_bytes().ok_or_else(unprintable)?;
+    remember(document, &editor);
+    Ok(editor)
+}
+
+/// A prepared document never carries a caller's page or selection.
+fn remember(document: &Value, editor: &Editor) {
+    let Value::Record(input) = document else { return };
+    let mut editor = editor.clone();
+    editor.page = super::initial_page(editor.document());
+    editor.selection = None;
+    PREPARED.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        cache.retain(|(record, _)| !Rc::ptr_eq(record, input));
+        cache.insert(0, (input.clone(), editor));
+        cache.truncate(PREPARED_SIZE);
+    });
+}
+
+/// `run-command`'s result and the bytes of canonical text it checked: the
+/// given document's, and the resulting one's when the command changed the
+/// document (05 §14.8 item 1).
+pub fn run_command(
+    document: &Value,
+    command: &Value,
+    selection: Option<&Value>,
+    page: Option<&Value>,
+) -> EvalResult<(Value, u64)> {
+    let editor = prepared(document)?;
     let Value::Record(original) = document else {
         return Err(EvalError::new("R7006", "The document does not fit `desen::Package`."));
     };
-    let editor = Editor::new(&written.package);
     let mut bytes = editor.canonical_bytes().ok_or_else(unprintable)?;
     let command = command_record(command)?;
     let selection = optional_text(selection, "selection")?;
@@ -66,7 +119,9 @@ pub fn run_command(
             } else {
                 // The editor writes only nodes with a normal form (08 §8.4).
                 bytes += next.canonical_bytes().unwrap_or(0);
-                with_package(original, next.document())
+                let document = with_package(original, next.document());
+                remember(&document, &next);
+                document
             };
             (document, next.page().cloned(), next.selection().cloned(), None)
         }
@@ -86,6 +141,93 @@ pub fn run_command(
         ("diagnostics", Value::list(diagnostics.iter().map(diagnostic_value).collect())),
     ];
     Ok((Value::record(fields.into_iter().map(|(k, v)| (Rc::from(k), v)).collect::<Record>()), bytes))
+}
+
+/// A command transaction uses ordinary edits in order and checks only its final
+/// candidate. A refused transaction returns the original document; a checker
+/// refusal also returns the candidate separately for an editor's draft controls.
+pub fn run_commands(
+    document: &Value,
+    commands: &Value,
+    selection: Option<&Value>,
+    page: Option<&Value>,
+) -> EvalResult<(Value, u64)> {
+    let editor = prepared(document)?;
+    let Value::Record(original) = document else {
+        return Err(EvalError::new("R7006", "The document does not fit `desen::Package`."));
+    };
+    let Value::List(commands) = commands else {
+        return Err(EvalError::new("R7006", "`run-commands` needs a list of commands."));
+    };
+    let records = commands.iter().map(command_record).collect::<EvalResult<Vec<_>>>()?;
+    let selection = optional_text(selection, "selection")?;
+    let page = optional_text(page, "page")?;
+    let editor = selected(opened(editor, page), selection);
+    let mut candidate = editor.clone();
+    let mut map = super::validity::IdentityMap::default();
+    let mut written = Vec::<String>::new();
+    let mut refusal = None;
+    for record in records {
+        let outcome = read(&record, candidate.document()).and_then(|command| candidate.run(&command));
+        let outcome = match outcome {
+            Ok(outcome) => outcome,
+            Err(error) => {
+                refusal = Some(error);
+                break;
+            }
+        };
+        written = written.into_iter().filter_map(|identity| outcome.map.map(&identity)).collect();
+        written.extend(outcome.written);
+        map.then(&outcome.map);
+        if let Some(document) = outcome.document {
+            candidate.document = Rc::new(document);
+        }
+        candidate.page = outcome.page;
+        candidate.selection = outcome.selection;
+    }
+    let mut bytes = editor.canonical_bytes().ok_or_else(unprintable)?;
+    let mut draft = Value::None;
+    if refusal.is_none() {
+        candidate.errors = super::validity::Errors::of(candidate.document());
+        bytes += candidate.canonical_bytes().unwrap_or(0);
+        let diagnostics = candidate
+            .errors
+            .new_since(&editor.errors, &map)
+            .into_iter()
+            .filter(|diagnostic| diagnostic.code != "D6203" && super::validity::wrote(&written, diagnostic))
+            .cloned()
+            .collect::<Vec<_>>();
+        if !diagnostics.is_empty() {
+            draft = with_package(original, candidate.document());
+            refusal =
+                Some(Rejection { message: "The command transaction would add errors.".into(), diagnostics });
+        }
+    }
+    let (next_document, next) = if refusal.is_none() {
+        if candidate.document() == editor.document() {
+            (document.clone(), &candidate)
+        } else {
+            let document = with_package(original, candidate.document());
+            remember(&document, &candidate);
+            (document, &candidate)
+        }
+    } else {
+        (document.clone(), &editor)
+    };
+    let (message, diagnostics) =
+        refusal.map_or((Value::None, Vec::new()), |error| (Value::text(&error.message), error.diagnostics));
+    let fields = [
+        ("document", next_document),
+        ("draft", draft),
+        ("page", next.page().map_or(Value::None, |page| Value::text(&page.file()))),
+        ("selection", next.selection().map_or(Value::None, |thing| Value::text(&thing.identity()))),
+        ("refusal", message),
+        ("diagnostics", Value::list(diagnostics.iter().map(diagnostic_value).collect())),
+    ];
+    Ok((
+        Value::record(fields.into_iter().map(|(key, value)| (Rc::from(key), value)).collect::<Record>()),
+        bytes,
+    ))
 }
 
 /// The command as a `desen::Command`: a record with every field the type
@@ -213,7 +355,7 @@ fn placement(command: &Record, op: &str) -> Result<Placement, Rejection> {
     match &*at {
         "area" => Page::from_file(&target).map(Placement::Area).ok_or_else(|| {
             Rejection::new(format!(
-                "`{target}` is not a page; `area` names a screen or a template by its file."
+                "`{target}` is not a page; `area` names an authoring workspace by its file."
             ))
         }),
         "inside" => Ok(Placement::Inside(thing()?)),
@@ -223,20 +365,35 @@ fn placement(command: &Record, op: &str) -> Result<Placement, Rejection> {
     }
 }
 
-/// `create(kind, name, type)`: this build makes screens and templates. With
-/// no name the page takes the engine's (08 §8.7 item 2).
+fn coordinates(command: &Record, op: &str) -> Result<CanvasPlacement, Rejection> {
+    let number = |field: &str| match command.get(field) {
+        Some(Value::Number(value)) if value.is_finite() => Ok(*value),
+        _ => Err(needs(op, &format!("a finite `{field}` coordinate"))),
+    };
+    Ok(CanvasPlacement { x: number("x")?, y: number("y")? })
+}
+
+/// `create(kind, name, type)` makes an authoring source or declaration.
+/// Without a name it takes the engine's (08 §8.7 item 2).
 fn create(command: &Record, document: &Package) -> Result<Command, Rejection> {
     let kind = match symbol(command, "kind").as_deref() {
-        Some("screen") => CreateKind::Screen,
+        Some("page") => CreateKind::Page,
         Some("template") => CreateKind::Template,
+        Some("type") => CreateKind::Type,
+        Some("contract-type") => CreateKind::ContractType,
+        Some("action-member") => CreateKind::ActionMember,
+        Some("data-member") => CreateKind::DataMember,
         Some(other) => return Err(not_implemented(&format!("`create` of a `{other}`"))),
         None => return Err(needs("create", "a kind")),
     };
-    let page_kind = match kind {
-        CreateKind::Screen => PageKind::Screen,
-        CreateKind::Template => PageKind::Template,
-    };
-    let name = text(command, "name").unwrap_or_else(|| names::page_name(document, page_kind, None));
+    let name = text(command, "name").unwrap_or_else(|| names::create_name(document, kind, None));
+    if matches!(kind, CreateKind::ActionMember | CreateKind::DataMember) {
+        let ty = command
+            .get("type")
+            .filter(|ty| !ty.is_none())
+            .ok_or_else(|| needs("create", "a result type node"))?;
+        return Ok(Command::CreateTyped(kind, name, ty.clone()));
+    }
     if command.get("type").is_some_and(|ty| !ty.is_none()) {
         return Err(Rejection::new(format!("A `{}` is created without a type.", kind.label())));
     }
@@ -246,12 +403,30 @@ fn create(command: &Record, document: &Package) -> Result<Command, Rejection> {
 /// The editor command a `desen::Command` names (08 §8.3), on `document`.
 fn read(command: &Record, document: &Package) -> Result<Command, Rejection> {
     let op = symbol(command, "op").unwrap_or_else(|| Rc::from(""));
+    if matches!(&*op, "set" | "remove" | "delete" | "rename") {
+        let identity = target(command, &op)?;
+        if super::declaration::recognizes(&identity) {
+            return match &*op {
+                "set" => Ok(Command::SetDeclaration(
+                    identity,
+                    command.get("value").cloned().unwrap_or(Value::None),
+                )),
+                "remove" => Ok(Command::RemoveDeclaration(identity)),
+                "delete" => Ok(Command::DeleteDeclaration(identity)),
+                "rename" => Ok(Command::RenameDeclaration(
+                    identity,
+                    text(command, "name").ok_or_else(|| needs("rename", "a name"))?,
+                )),
+                _ => Err(not_implemented(&format!("The command `{op}`"))),
+            };
+        }
+    }
     match &*op {
         "open" => {
             let target = target(command, "open")?;
             Page::from_file(&target).map(Command::Open).ok_or_else(|| {
                 Rejection::new(format!(
-                    "`{target}` is not a page; `open` names a screen or a template by its file."
+                    "`{target}` is not a page; `open` names an authoring workspace by its file."
                 ))
             })
         }
@@ -261,7 +436,14 @@ fn read(command: &Record, document: &Package) -> Result<Command, Rejection> {
                 .map(|thing| Command::Select(Some(thing)))
                 .ok_or_else(|| unsupported("select", &target)),
         },
-        "add" => Ok(Command::Add(placement(command, "add")?)),
+        "add" => {
+            let placement = placement(command, "add")?;
+            if ["x", "y"].iter().any(|field| command.get(field).is_some_and(|v| !v.is_none())) {
+                Ok(Command::AddPlaced(placement, coordinates(command, "add")?))
+            } else {
+                Ok(Command::Add(placement))
+            }
+        }
         "set" => {
             Ok(Command::Set(line(command, "set")?, command.get("value").cloned().unwrap_or(Value::None)))
         }
@@ -282,6 +464,12 @@ fn read(command: &Record, document: &Package) -> Result<Command, Rejection> {
             Ok(Command::Rename(target, name))
         }
         "create" => create(command, document),
+        "set-entry" => Ok(Command::SetEntry(text(command, "target"))),
+        "place" => {
+            let target = target(command, "place")?;
+            let thing = ThingRef::from_identity(&target).ok_or_else(|| unsupported("place", &target))?;
+            Ok(Command::Place(thing, coordinates(command, "place")?))
+        }
         // duplicate, add-asset, fix, undo and redo
         other => Err(not_implemented(&format!("The command `{other}`"))),
     }

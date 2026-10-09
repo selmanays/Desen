@@ -36,6 +36,7 @@ fn block_path(heading: &str, first_line: &str) -> Option<String> {
         "variables" => "variables",
         "sample" => "samples",
         "thing" => "templates",
+        "page" => "pages",
         _ => return None,
     };
     let name = first_line.split_whitespace().nth(1)?.trim_end_matches(':');

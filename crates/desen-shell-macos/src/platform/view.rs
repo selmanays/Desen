@@ -8,14 +8,15 @@
 //! send; a message that finds the session borrowed is queued and delivered
 //! when it is free, never a panic.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::ffi::{CStr, c_void};
 use std::rc::Rc;
 use std::sync::OnceLock;
 
 use desen_frame::{
-    Cursor, EnvironmentValues, InputKind, InputResult, Insets, PastedContent, Point, Viewport,
+    Cursor, DataErrorKind, DataPart, DataReply, EnvironmentValues, InputKind, InputResult, Insets,
+    PastedContent, Point, ReplyValue, Response, Viewport,
 };
 use desen_shell::host::{CursorBitmap, ShellRequest};
 use desen_shell::pixels::PixelRect;
@@ -30,17 +31,18 @@ use super::objc::{
 };
 use super::pasteboard::Pasteboard;
 use super::surface::{self, Presenter};
-use super::{cursor, edit, keyboard, quartz, settings, text};
+use super::{cursor, edit, keyboard, picker, quartz, settings, text};
 use crate::cursors::{self, Native, Shown};
 use crate::events::{
     ButtonHandler, MagnifyFields, MagnifyTracker, MouseFields, MouseKind, PointerTracker, ScrollFields,
     WheelTracker,
 };
-use crate::files::Files;
+use crate::files::{Directory, Files};
 use crate::frame_bytes::FrameImage;
 use crate::keys::KeysDown;
 use crate::runtime::clock::Clock;
 use crate::runtime::environment::{PlatformSettings, Readings};
+use crate::runtime::file_store::{FileStoreWorker, Job as StoreJob};
 use crate::runtime::session::Session;
 use crate::runtime::ticks::Wake;
 use crate::runtime::{report, report_diagnostics};
@@ -50,12 +52,11 @@ object_type!(DesenView);
 
 const STATE_IVAR: &CStr = c"desenState";
 
-/// `NSTrackingMouseEnteredAndExited | NSTrackingMouseMoved |
-/// NSTrackingCursorUpdate | NSTrackingActiveAlways |
-/// NSTrackingInVisibleRect`: hover follows the pointer whether or not the
-/// app is active, as a browser's does, and the view sets the cursor when
-/// the pointer comes in.
-const TRACKING_OPTIONS: usize = 0x01 | 0x02 | 0x04 | 0x80 | 0x200;
+/// Mouse hover remains active in inactive windows. AppKit does not send
+/// cursorUpdate for ActiveAlways, so cursor tracking uses its own area
+/// active only in the key window. Both follow the view's visible rect.
+const HOVER_TRACKING_OPTIONS: usize = 0x01 | 0x02 | 0x80 | 0x200;
+const CURSOR_TRACKING_OPTIONS: usize = 0x04 | 0x20 | 0x200;
 
 /// A repeating timer whose fire date the view sets; the interval only
 /// matters if nothing resets it.
@@ -67,6 +68,8 @@ pub(super) enum Pending {
     Input(InputKind),
     Readings(Readings),
     Settings(PlatformSettings),
+    Data(DataReply),
+    Response(Response),
 }
 
 /// Which callback ran.
@@ -135,12 +138,16 @@ pub struct ViewState {
     pasteboard: Option<Pasteboard>,
     /// The files pasted so far, by reference.
     files: RefCell<Files>,
+    /// A modal panel may run callbacks that deliver another request.
+    picking: Cell<bool>,
+    file_stores: RefCell<FileStoreWorker>,
+    http: RefCell<super::http::HttpClient>,
     cursor: RefCell<PointerCursor>,
     /// The text's edit menu.
     pub(super) edit_menu: RefCell<EditMenu>,
     /// Whether this macOS has macOS 15's cursors.
     macos15: bool,
-    /// The view follows the user's pointer with a tracking area.
+    /// The view follows pointer hover and cursor updates with tracking areas.
     follows_pointer: bool,
     /// The view this state belongs to: it frees the state in `dealloc`,
     /// so the pointer is live whenever the state is. Set once, before the
@@ -153,7 +160,7 @@ pub struct ViewState {
     presenter: RefCell<Presenter>,
     link: RefCell<Option<Id<Object>>>,
     timer: RefCell<Option<Id<NSTimer>>>,
-    tracking: RefCell<Option<Id<Object>>>,
+    tracking: RefCell<Option<(Id<Object>, Id<Object>)>>,
     trace: Option<Rc<Trace>>,
 }
 
@@ -173,6 +180,9 @@ impl ViewState {
             secure: RefCell::new(SecureInput::default()),
             pasteboard: None,
             files: RefCell::new(Files::new()),
+            picking: Cell::new(false),
+            file_stores: RefCell::new(FileStoreWorker::new()),
+            http: RefCell::new(super::http::HttpClient::default()),
             cursor: RefCell::new(PointerCursor::default()),
             edit_menu: RefCell::new(EditMenu::default()),
             macos15: cursor::has_macos15_cursors(),
@@ -299,6 +309,8 @@ impl ViewState {
                 session.set_readings(now, readings.clone());
             }
             Pending::Settings(settings) => session.set_settings(now, *settings),
+            Pending::Data(reply) => session.reply(now, reply.clone()),
+            Pending::Response(response) => session.response(now, response.clone()),
         }
     }
 
@@ -593,6 +605,11 @@ pub(super) fn after_messages(state: &ViewState) {
 /// Runs a tick now and shows its frame. The borrow of the session ends
 /// before anything reaches Quartz.
 fn tick_now(state: &ViewState) {
+    take_store_replies(state);
+    let responses = state.http.borrow_mut().take();
+    for response in responses {
+        state.deliver(Pending::Response(response));
+    }
     state.drain();
     let now = state.now();
     let Some((ticked, buffer, problems)) = state.with_session(|session| {
@@ -669,9 +686,150 @@ fn apply_requests(state: &ViewState, requests: Vec<ShellRequest>) {
             // is for callouts.
             ShellRequest::EditMenu { position, commands, .. } => edit::request(state, position, commands),
             ShellRequest::EditMenuClose => edit::close(state),
+            ShellRequest::FileOpen { id, multiple, accept } => {
+                open_files(state, id, false, multiple, &accept)
+            }
+            ShellRequest::DirectoryOpen { id } => open_files(state, id, true, false, &[]),
+            ShellRequest::Store { id, operation, store, prefix, revision, label, files } => {
+                file_store(
+                    state,
+                    StoreJob { id, operation, token: store, path: None, prefix, revision, label, files },
+                );
+            }
+            ShellRequest::Http(request) => state.http.borrow_mut().send(request),
+            ShellRequest::HttpCancel { id } => state.http.borrow_mut().cancel(id),
             _ => {}
         }
     }
+}
+
+fn file_store(state: &ViewState, mut job: StoreJob) {
+    use desen_frame::StoreOperation;
+    if matches!(job.operation, StoreOperation::Create | StoreOperation::Open | StoreOperation::Export) {
+        if state.picking.replace(true) {
+            state.deliver(Pending::Data(DataReply {
+                request: job.id,
+                part: DataPart::Error {
+                    kind: DataErrorKind::Denied,
+                    message: "a location picker is already open".into(),
+                },
+            }));
+            return;
+        }
+        let selected = if job.operation == StoreOperation::Export {
+            picker::save("file-store.zip")
+        } else {
+            picker::open(true, false, &[]).map(|paths| paths.and_then(|paths| paths.into_iter().next()))
+        };
+        state.picking.set(false);
+        match selected {
+            Ok(Some(path)) => job.path = Some(path),
+            result => {
+                let part = match result {
+                    Ok(None) => DataPart::Cancelled,
+                    Err(error) => {
+                        DataPart::Error { kind: DataErrorKind::Unsupported, message: error.to_string() }
+                    }
+                    Ok(Some(_)) => unreachable!(),
+                };
+                state.deliver(Pending::Data(DataReply { request: job.id, part }));
+                return;
+            }
+        }
+    }
+    let id = job.id;
+    if let Err(message) = state.file_stores.borrow_mut().submit(job) {
+        state.deliver(Pending::Data(DataReply {
+            request: id,
+            part: DataPart::Error { kind: DataErrorKind::Unsupported, message },
+        }));
+    }
+}
+
+fn take_store_replies(state: &ViewState) {
+    let replies = state.file_stores.borrow_mut().take();
+    fn references(value: &mut ReplyValue, files: &mut Files) {
+        match value {
+            ReplyValue::File(file) => *file = files.content(file),
+            ReplyValue::Record(fields) => fields.iter_mut().for_each(|(_, value)| references(value, files)),
+            ReplyValue::List(items) => items.iter_mut().for_each(|value| references(value, files)),
+            _ => {}
+        }
+    }
+    for mut reply in replies {
+        if let DataPart::End { value } = &mut reply.part {
+            references(value, &mut state.files.borrow_mut());
+        }
+        state.deliver(Pending::Data(reply));
+    }
+}
+
+/// Opens one panel after the tick released the session. Its modal loop
+/// may reenter the view, so the busy flag never keeps a RefCell borrowed.
+fn open_files(state: &ViewState, id: u64, directory: bool, multiple: bool, accept: &[String]) {
+    let fail = |kind, message| DataPart::Error { kind, message };
+    if state.picking.replace(true) {
+        state.deliver(Pending::Data(DataReply {
+            request: id,
+            part: fail(DataErrorKind::Denied, "a file picker is already open".into()),
+        }));
+        return;
+    }
+    let selected = picker::open(directory, multiple, accept);
+    state.picking.set(false);
+    let part = match selected {
+        Ok(None) => DataPart::Cancelled,
+        Err(error) => fail(DataErrorKind::Unsupported, error.to_string()),
+        Ok(Some(paths)) if directory => {
+            let records = paths
+                .first()
+                .ok_or_else(|| crate::runtime::Problem("no directory was selected".into()))
+                .and_then(|root| Directory::open(root))
+                .and_then(|directory| {
+                    let paths = directory.paths()?;
+                    // MIME queries send Objective-C messages while the
+                    // file registry is free of borrows.
+                    let typed = paths
+                        .into_iter()
+                        .map(|(relative, path)| {
+                            let mime = super::pasteboard::mime_type(&path);
+                            (relative, path, mime)
+                        })
+                        .collect::<Vec<_>>();
+                    state.files.borrow_mut().directory_records(&directory, &typed)
+                });
+            match records {
+                Ok(records) => DataPart::End {
+                    value: ReplyValue::Record(
+                        records.into_iter().map(|(path, file)| (path, ReplyValue::File(file))).collect(),
+                    ),
+                },
+                Err(error) => fail(DataErrorKind::Network, error.0),
+            }
+        }
+        Ok(Some(paths)) => {
+            let typed = paths
+                .into_iter()
+                .map(|path| {
+                    let mime = super::pasteboard::mime_type(&path);
+                    (path, mime)
+                })
+                .collect::<Vec<_>>();
+            let records = {
+                let mut files = state.files.borrow_mut();
+                typed
+                    .into_iter()
+                    .map(|(path, mime)| files.record(&path, mime).map(ReplyValue::File))
+                    .collect::<Result<Vec<_>, _>>()
+            };
+            match records {
+                Ok(records) => DataPart::End { value: ReplyValue::List(records) },
+                Err(error) => fail(DataErrorKind::Network, error.0),
+            }
+        }
+    };
+    state.deliver(Pending::Data(DataReply { request: id, part }));
+    after_messages(state);
 }
 
 /// Shows the cursor the core asks for (09 §5.8): AppKit's own, the core's
@@ -722,11 +880,19 @@ fn secure_input_follows(state: &ViewState) {
 /// Arms the display link or the timer for the next owed tick (07 §2.3).
 fn schedule(state: &ViewState) {
     let now = state.now();
-    let Some(wake) = state.with_session(|s| s.wake(now)) else {
+    let Some(mut wake) = state.with_session(|s| s.wake(now)) else {
         // Borrowed further up the stack: that caller schedules; closed:
         // nothing ticks any more.
         return;
     };
+    if state.file_stores.borrow().pending() || state.http.borrow().pending() {
+        let poll = now + 8.0;
+        wake = match wake {
+            Wake::Idle => Wake::At(poll),
+            Wake::At(due) => Wake::At(due.min(poll)),
+            other => other,
+        };
+    }
     let link = state.link.borrow().clone();
     let timer = state.timer.borrow().clone();
     if let Some(link) = link {
@@ -749,6 +915,7 @@ fn schedule(state: &ViewState) {
 /// from the timer for a message while the app is suspended (otherwise the
 /// timer only restarts the display link).
 fn tick_if_owed(state: &ViewState, vsync: bool) {
+    take_store_replies(state);
     let now = state.now();
     if state.with_session(|s| s.ticks(now, vsync)) == Some(true) {
         tick_now(state);
@@ -903,8 +1070,8 @@ extern "C" fn cursor_update(this: Id_, _cmd: Sel, event: Id_) {
     })
 }
 
-/// Installs the view's one tracking area; with InVisibleRect it follows
-/// the view's visible rect by itself.
+/// Installs the view's hover and cursor tracking areas. InVisibleRect
+/// keeps both aligned with the view without replacing them on each resize.
 extern "C" fn update_tracking_areas(this: Id_, _cmd: Sel) {
     autoreleasepool(|| {
         let state = state_of(this);
@@ -917,19 +1084,25 @@ extern "C" fn update_tracking_areas(this: Id_, _cmd: Sel) {
             // NSTrackingAreaOptions, id, NSDictionary nullable) and returns
             // +1; with InVisibleRect the rect is ignored and follows the
             // view. `-addTrackingArea:` takes it (retained by the view).
-            let area = unsafe {
-                let raw: Id_ = send(cls.as_object(), sel!(c"alloc"), ());
-                let area: Id_ = send(
-                    raw,
-                    sel!(c"initWithRect:options:owner:userInfo:"),
-                    (NSRect::default(), TRACKING_OPTIONS, this, nil()),
-                );
-                Id::from_owned(area)
+            let make = |options| {
+                // SAFETY: the initializer signature and ownership are as above.
+                unsafe {
+                    let raw: Id_ = send(cls.as_object(), sel!(c"alloc"), ());
+                    let area: Id_ = send(
+                        raw,
+                        sel!(c"initWithRect:options:owner:userInfo:"),
+                        (NSRect::default(), options, this, nil()),
+                    );
+                    Id::from_owned(area)
+                }
             };
-            if let Some(area) = area {
-                // SAFETY: as above.
-                unsafe { send::<_, ()>(this, sel!(c"addTrackingArea:"), (area.as_ptr(),)) };
-                *state.tracking.borrow_mut() = Some(area);
+            if let (Some(hover), Some(cursor)) = (make(HOVER_TRACKING_OPTIONS), make(CURSOR_TRACKING_OPTIONS))
+            {
+                for area in [&hover, &cursor] {
+                    // SAFETY: the view and both tracking areas are live.
+                    unsafe { send::<_, ()>(this, sel!(c"addTrackingArea:"), (area.as_ptr(),)) };
+                }
+                *state.tracking.borrow_mut() = Some((hover, cursor));
             }
         }
         if let Ok(superclass) = ClassRef::get(c"NSView") {

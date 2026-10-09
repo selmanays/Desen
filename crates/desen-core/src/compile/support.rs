@@ -7,10 +7,10 @@
 //! this.
 //!
 //! The constructs, from what the runtime and the evaluator carry:
-//! - the actions `focus`, `scroll`, `navigate`, `open`, `close`, `copy`,
-//!   `invoke`, `cancel`, `reload`, `undo`, `redo` and the timers
+//! - the actions `scroll`, `navigate`, `open`, `close`, `copy`,
+//!   unimplemented system `invoke` requests, `reload` and the timers
 //!   (`runtime::actions` runs the others);
-//! - the keys `data.binding` (data sources) and `state.history` (history);
+//! - the key `data.binding` (data sources);
 //! - the manifest item `uses` (dependencies);
 //! - the calls `eval::unimplemented_call` names.
 //!
@@ -18,6 +18,9 @@
 //! normal form (10 §2.2 item 3); a use in a key's own arguments (a
 //! `logic.when` test) is placed on the key. `structure.example` is left
 //! out: this engine never evaluates it.
+
+use std::collections::BTreeSet;
+use std::rc::Rc;
 
 use super::{CaptureTarget, HandlerKind, handler_kind};
 use crate::check::locate::{TextMap, member_identity, thing_identity};
@@ -27,6 +30,8 @@ use crate::syntax::document::{File, Member, Package, ThingTree};
 use crate::syntax::node::{MatchSubject, Node};
 use crate::syntax::normal::{for_each_child, normalize_package};
 use crate::syntax::{SpanKind, format_file_spans};
+use crate::types::Type;
+use crate::types::lower::{NameContext, lower};
 use crate::value::Value;
 
 /// Every use in `package` of a construct this engine build does not
@@ -38,18 +43,31 @@ pub(crate) fn unimplemented(package: &Package) -> Vec<Diagnostic> {
         out.push(diagnostic("The manifest item `uses`").in_file("package.dsn"));
     }
     let empty = TextMap::empty();
+    let streams = stream_actions(package);
     let mut found = Vec::new();
     for (path, tree) in thing_files(package) {
-        things(&path, tree, &empty, &mut found);
+        things(&path, tree, &empty, &streams, &mut found);
     }
     if !found.is_empty() {
         // Locate the uses on the normal form, as `check` does.
-        for (path, tree) in thing_files_owned(normalize_package(package)) {
+        let normal = normalize_package(package);
+        for (name, page) in normal.pages {
+            let path = format!("pages/{name}.dsn");
+            let file = File::Page(page);
+            let File::Page(page) = &file else { continue };
+            let text = format_file_spans(&file)
+                .map_or_else(TextMap::empty, |(text, spans)| TextMap::new(text, spans));
+            for tree in &page.trees {
+                things(&path, tree, &text, &streams, &mut out);
+            }
+        }
+        for (name, tree) in normal.templates {
+            let path = format!("templates/{name}.dsn");
             let file = File::Thing(tree);
             let File::Thing(tree) = &file else { continue };
             let text = format_file_spans(&file)
                 .map_or_else(TextMap::empty, |(text, spans)| TextMap::new(text, spans));
-            things(&path, tree, &text, &mut out);
+            things(&path, tree, &text, &streams, &mut out);
         }
     }
     sort_and_dedup(&mut out);
@@ -72,19 +90,48 @@ fn diagnostic(construct: &str) -> Diagnostic {
 }
 
 fn thing_files(package: &Package) -> impl Iterator<Item = (String, &ThingTree)> {
-    let screens = package.screens.iter().map(|(name, tree)| (format!("screens/{name}.dsn"), tree));
-    let templates = package.templates.iter().map(|(name, tree)| (format!("templates/{name}.dsn"), tree));
-    screens.chain(templates)
+    package.source_trees()
 }
 
-fn thing_files_owned(package: Package) -> impl Iterator<Item = (String, ThingTree)> {
-    let screens = package.screens.into_iter().map(|(name, tree)| (format!("screens/{name}.dsn"), tree));
-    let templates = package.templates.into_iter().map(|(name, tree)| (format!("templates/{name}.dsn"), tree));
-    screens.chain(templates)
+/// Resolve written aliases too: `desen check` reports unsupported uses even
+/// when the declaration also has a type error (09 §11).
+fn stream_actions(package: &Package) -> BTreeSet<Rc<str>> {
+    let mut streams = BTreeSet::new();
+    let Some(contract) = &package.contract else { return streams };
+    for member in &contract.actions {
+        let mut result = lower(&member.result, NameContext::Package).ok();
+        let mut seen = BTreeSet::new();
+        loop {
+            match result {
+                Some(Type::Stream(_)) => {
+                    streams.insert(Rc::from(member.name.as_str()));
+                    break;
+                }
+                Some(Type::Named(name)) if name.package.is_none() && seen.insert(name.name.clone()) => {
+                    result = package
+                        .types
+                        .iter()
+                        .flat_map(|file| &file.types)
+                        .chain(&contract.types)
+                        .find(|declaration| declaration.name == *name.name)
+                        .and_then(|declaration| declaration.alias.as_ref())
+                        .and_then(|alias| lower(alias, NameContext::Package).ok());
+                }
+                _ => break,
+            }
+        }
+    }
+    streams
 }
 
 /// The uses in every argument and property line of a file's things.
-fn things(file: &str, tree: &ThingTree, text: &TextMap, out: &mut Vec<Diagnostic>) {
+fn things(
+    file: &str,
+    tree: &ThingTree,
+    text: &TextMap,
+    streams: &BTreeSet<Rc<str>>,
+    out: &mut Vec<Diagnostic>,
+) {
     // Pre-order with an explicit stack, as the program's lowering walks.
     let mut stack = vec![(tree.root, Vec::new())];
     while let Some((id, parent_path)) = stack.pop() {
@@ -94,7 +141,8 @@ fn things(file: &str, tree: &ThingTree, text: &TextMap, out: &mut Vec<Diagnostic
         let members = thing.arguments.iter().map(|(name, member)| (name.as_str(), member, false));
         let lines = thing.properties.iter().map(|(key, member)| (key.as_str(), member, true));
         for (key, member, property) in members.chain(lines) {
-            let mut finder = Finder { text, key: text.find(SpanKind::Key, member), found: Vec::new() };
+            let mut finder =
+                Finder { text, streams, key: text.find(SpanKind::Key, member), found: Vec::new() };
             if property {
                 finder.property(key, member);
             } else {
@@ -121,6 +169,7 @@ fn things(file: &str, tree: &ThingTree, text: &TextMap, out: &mut Vec<Diagnostic
 /// The uses in one member line.
 struct Finder<'t> {
     text: &'t TextMap,
+    streams: &'t BTreeSet<Rc<str>>,
     /// Where the line's key is: the place of a use that has none of its own.
     key: Option<Location>,
     found: Vec<(Option<Location>, String)>,
@@ -129,7 +178,7 @@ struct Finder<'t> {
 impl Finder<'_> {
     fn property(&mut self, key: &str, member: &Member) {
         match key {
-            "data.binding" | "state.history" => self.found.push((self.key, format!("The key `{key}`"))),
+            "data.binding" => self.found.push((self.key, format!("The key `{key}`"))),
             "structure.example" => {}
             _ => match handler_kind(key) {
                 Some(kind) => {
@@ -202,17 +251,20 @@ impl Finder<'_> {
 
     fn node(&mut self, value: &Value, node: &Node, on_key: bool) {
         let construct = match node {
-            Node::Focus { .. }
-            | Node::Scroll { .. }
+            Node::Scroll { .. }
             | Node::Navigate { .. }
             | Node::Open { .. }
             | Node::Copy { .. }
-            | Node::Invoke { .. }
-            | Node::Cancel { .. }
             | Node::Reload { .. }
-            | Node::Undo { .. }
-            | Node::Redo { .. }
             | Node::Timer { .. } => Some(format!("The action `{}`", node.op())),
+            Node::Invoke { target: crate::syntax::node::NameOrHole::Name(name), .. }
+                if self.streams.contains(name) =>
+            {
+                Some("The action `invoke` with a stream result".to_string())
+            }
+            Node::Invoke { target, .. } if !crate::runtime::requests::supported(target) => {
+                Some("The action `invoke`".to_string())
+            }
             Node::Call { function, args } => unimplemented_call(function, args),
             _ => None,
         };

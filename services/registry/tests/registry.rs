@@ -1,0 +1,447 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::{Read, Write};
+use std::net::TcpStream;
+use std::path::PathBuf;
+use std::sync::{
+    Arc,
+    atomic::{AtomicU64, Ordering},
+};
+
+use desen_core::base::{
+    base64,
+    json::{self, Json},
+    sha256,
+};
+use desen_registry::{
+    Registry, archive_files,
+    http::{Options, Server},
+};
+use desen_store::Files;
+
+struct Temp(PathBuf);
+impl Temp {
+    fn new() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        let path = std::env::temp_dir().join(format!(
+            "desen-registry-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir(&path).unwrap();
+        Self(path)
+    }
+}
+impl Drop for Temp {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn source(app: bool, extra: &[(&str, &str)]) -> Files {
+    let manifest = format!(
+        "desen 1\n\npackage acme/product\n  version: \"0.0.0\"\n  engine: \"1.0\"\n{}",
+        if app { "  entry: home\n" } else { "" }
+    );
+    let mut files: BTreeMap<String, Vec<u8>> =
+        BTreeMap::from([("package.dsn".into(), manifest.into_bytes())]);
+    if app {
+        files.insert(
+            "pages/home.dsn".into(),
+            b"page home\n\nthing home\n  geometry.size: 100\n  structure.screen: true\n".to_vec(),
+        );
+    }
+    for (path, text) in extra {
+        files.insert((*path).into(), text.as_bytes().to_vec());
+    }
+    let pairs = files.iter().map(|(path, bytes)| (path.clone(), bytes.clone())).collect::<Vec<_>>();
+    let (package, diagnostics) = desen_core::syntax::parse_package(&pairs);
+    assert!(
+        !diagnostics.iter().any(|diagnostic| diagnostic.severity == desen_core::diag::Severity::Error),
+        "{diagnostics:#?}"
+    );
+    for (path, text) in desen_core::syntax::format_package(&package.unwrap()) {
+        files.insert(path, text.into_bytes());
+    }
+    files
+}
+
+fn library(size: u32) -> Files {
+    source(
+        false,
+        &[(
+            "templates/card.dsn",
+            &format!("thing card\n  geometry.size: {size}\n  structure.template: true\n"),
+        )],
+    )
+}
+
+#[test]
+fn publication_is_canonical_source_and_versions_are_immutable() {
+    let temp = Temp::new();
+    let registry = Registry::open(&temp.0).unwrap();
+    let source = library(100);
+    let first = registry.publish(&source).unwrap();
+    assert_eq!(first.version, "1.0.0");
+    assert_eq!(first.engine, "1.0");
+    assert_eq!(first.hash, sha256::to_hex(&sha256::sha256(&first.archive)));
+    let files = archive_files(&first.archive).unwrap();
+    assert!(std::str::from_utf8(&files["package.dsn"]).unwrap().contains("version: \"1.0.0\""));
+    assert!(
+        std::str::from_utf8(&source["package.dsn"]).unwrap().contains("version: \"0.0.0\""),
+        "caller working-copy mutation belongs to its designed workflow"
+    );
+    let second = registry.publish(&library(120)).unwrap();
+    assert_eq!(second.version, "1.0.1");
+    assert_eq!(registry.get("acme/product", Some("1.0.0")).unwrap(), first);
+    assert_eq!(registry.get("acme/product", None).unwrap(), second);
+    assert!(registry.get("acme/missing", None).is_err());
+}
+
+#[test]
+fn rejected_delivery_boundaries_cannot_commit_first_or_later_publications() {
+    let temp = Temp::new();
+    let registry = Registry::open(&temp.0).unwrap();
+    let reject = |_: &desen_registry::Publication| {
+        Err(desen_registry::Error::Invalid("receipt exceeds delivery boundary".into()))
+    };
+    assert!(registry.publish_if(&library(100), reject).is_err());
+    assert!(registry.get("acme/product", None).is_err());
+    let first = registry.publish(&library(100)).unwrap();
+    assert!(registry.publish_if(&library(120), reject).is_err());
+    assert_eq!(registry.get("acme/product", None).unwrap(), first);
+    assert_eq!(registry.publish(&library(120)).unwrap().version, "1.0.1");
+}
+
+#[test]
+fn template_additions_are_minor_and_removals_are_major() {
+    let temp = Temp::new();
+    let registry = Registry::open(&temp.0).unwrap();
+    registry.publish(&library(100)).unwrap();
+    let extra = source(
+        false,
+        &[
+            ("templates/card.dsn", "thing card\n  structure.template: true\n"),
+            ("templates/tag.dsn", "thing tag\n  structure.template: true\n"),
+        ],
+    );
+    assert_eq!(registry.publish(&extra).unwrap().version, "1.1.0");
+    assert_eq!(registry.publish(&library(100)).unwrap().version, "2.0.0");
+}
+
+#[test]
+fn template_parameter_widening_is_minor_and_bind_or_required_changes_are_major() {
+    let temp = Temp::new();
+    let registry = Registry::open(&temp.0).unwrap();
+    let parameter = |ty: &str| {
+        source(
+            false,
+            &[(
+                "templates/card.dsn",
+                &format!(
+                    "thing card\n  structure.template: true\n  structure.parameters: {{ $kind: {ty} }}\n"
+                ),
+            )],
+        )
+    };
+    registry.publish(&parameter("small?")).unwrap();
+    assert_eq!(registry.publish(&parameter("(small | large)?")).unwrap().version, "1.1.0");
+    assert_eq!(registry.publish(&parameter("small")).unwrap().version, "2.0.0");
+    assert_eq!(registry.publish(&parameter("bind small")).unwrap().version, "3.0.0");
+}
+
+#[test]
+fn contract_request_and_response_variance_follow_their_opposite_directions() {
+    let temp = Temp::new();
+    let registry = Registry::open(&temp.0).unwrap();
+    let contract = |request: &str, response: &str| {
+        source(true, &[("contract.dsn", &format!("data read(kind: {request}): {response}\n"))])
+    };
+    registry.publish(&contract("small | large", "small")).unwrap();
+    assert_eq!(registry.publish(&contract("small", "small | large")).unwrap().version, "1.1.0");
+    assert_eq!(registry.publish(&contract("small | large", "small | large")).unwrap().version, "2.0.0");
+    assert_eq!(registry.publish(&contract("small | large", "small")).unwrap().version, "3.0.0");
+}
+
+#[test]
+fn named_recursive_contract_types_are_compared_in_their_own_package_environments() {
+    let temp = Temp::new();
+    let registry = Registry::open(&temp.0).unwrap();
+    let contract = |field: &str| {
+        source(true, &[("contract.dsn", &format!("type Result\n  value: {field}\n\ndata read(): Result\n"))])
+    };
+    registry.publish(&contract("small")).unwrap();
+    assert_eq!(registry.publish(&contract("small | large")).unwrap().version, "1.1.0");
+    assert_eq!(registry.publish(&contract("small")).unwrap().version, "2.0.0");
+}
+
+#[test]
+fn public_type_optional_fields_are_minor_and_required_fields_are_major() {
+    let temp = Temp::new();
+    let registry = Registry::open(&temp.0).unwrap();
+    let typed = |extra: &str| source(false, &[("types.dsn", &format!("type Item\n  label: text\n{extra}"))]);
+    registry.publish(&typed("")).unwrap();
+    assert_eq!(registry.publish(&typed("  note: text?\n")).unwrap().version, "1.1.0");
+    assert_eq!(registry.publish(&typed("  note: text\n")).unwrap().version, "2.0.0");
+}
+
+#[test]
+fn publication_rejects_invalid_noncanonical_and_entryless_app_drafts() {
+    let temp = Temp::new();
+    let registry = Registry::open(&temp.0).unwrap();
+    let mut invalid = library(100);
+    invalid.insert(
+        "templates/card.dsn".into(),
+        b"thing card\n  structure.template: true\n  layout.flow: invalid\n".to_vec(),
+    );
+    assert!(registry.publish(&invalid).is_err());
+    let mut spacing = library(100);
+    spacing.get_mut("package.dsn").unwrap().extend_from_slice(b"\n");
+    assert!(registry.publish(&spacing).unwrap_err().to_string().contains("D6201"));
+    let entryless =
+        source(false, &[("pages/home.dsn", "page home\n\nthing home\n  structure.screen: true\n")]);
+    assert!(registry.publish(&entryless).unwrap_err().to_string().contains("D6112"));
+    assert_eq!(fs::read_dir(&temp.0).unwrap().count(), 0, "failed validation cannot create a publication");
+}
+
+#[test]
+fn pins_are_vendored_from_verified_immutable_publications() {
+    let temp = Temp::new();
+    let registry = Registry::open(&temp.0).unwrap();
+    let child = registry.publish(&library(100)).unwrap();
+    let mut host = source(false, &[]);
+    host.insert("package.dsn".into(), b"desen 1\n\npackage acme/host\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  uses\n    product: \"acme/product@1.0.0\"\n".to_vec());
+    let host_publication = registry.publish(&host).unwrap();
+    let host_files = archive_files(&host_publication.archive).unwrap();
+    for (path, bytes) in archive_files(&child.archive).unwrap() {
+        assert_eq!(host_files[&format!("packages/product/{path}")], bytes);
+    }
+    let mut tampered = host_files;
+    tampered.insert(
+        "packages/product/templates/card.dsn".into(),
+        b"thing card\n  structure.template: true\n".to_vec(),
+    );
+    assert!(registry.publish(&tampered).unwrap_err().to_string().contains("D6111"));
+    let missing = String::from_utf8(host["package.dsn"].clone()).unwrap().replace("1.0.0", "9.0.0");
+    host.insert("package.dsn".into(), missing.into_bytes());
+    assert!(registry.publish(&host).unwrap_err().to_string().contains("D6111"));
+}
+
+#[test]
+fn concurrent_publications_receive_distinct_versions_and_hashes() {
+    let temp = Temp::new();
+    let registry = Arc::new(Registry::open(&temp.0).unwrap());
+    let tasks = (0..4)
+        .map(|_| {
+            let registry = registry.clone();
+            std::thread::spawn(move || registry.publish(&library(100)).unwrap())
+        })
+        .collect::<Vec<_>>();
+    let publications = tasks.into_iter().map(|task| task.join().unwrap()).collect::<Vec<_>>();
+    let mut versions =
+        publications.iter().map(|publication| publication.version.as_str()).collect::<Vec<_>>();
+    versions.sort();
+    assert_eq!(versions, ["1.0.0", "1.0.1", "1.0.2", "1.0.3"]);
+    for publication in publications {
+        assert_eq!(registry.get("acme/product", Some(&publication.version)).unwrap(), publication);
+    }
+}
+
+#[test]
+fn failed_storage_commit_does_not_replace_the_last_published_version() {
+    let temp = Temp::new();
+    let registry = Registry::open(&temp.0).unwrap();
+    let first = registry.publish(&library(100)).unwrap();
+    let location = fs::read_dir(&temp.0).unwrap().next().unwrap().unwrap().path();
+    let index = fs::read(location.join("history/index.json")).unwrap();
+    fs::write(location.join("history/pending.json"), b"broken journal").unwrap();
+    assert!(registry.publish(&library(120)).is_err());
+    assert_eq!(fs::read(location.join("history/index.json")).unwrap(), index);
+    fs::remove_file(location.join("history/pending.json")).unwrap();
+    assert_eq!(registry.get("acme/product", None).unwrap(), first);
+}
+
+#[test]
+fn corrupted_publications_fail_integrity_checks() {
+    let temp = Temp::new();
+    let registry = Registry::open(&temp.0).unwrap();
+    let publication = registry.publish(&library(100)).unwrap();
+    let location = fs::read_dir(&temp.0).unwrap().next().unwrap().unwrap().path();
+    fs::write(location.join("history/objects").join(publication.hash), b"corrupt").unwrap();
+    assert!(registry.get("acme/product", None).is_err());
+}
+
+fn encoded(source: &Files) -> Vec<u8> {
+    Json::Object(vec![(
+        "files".into(),
+        Json::Object(
+            source
+                .iter()
+                .map(|(path, bytes)| {
+                    (
+                        path.clone(),
+                        Json::Object(vec![
+                            ("name".into(), Json::String(path.rsplit('/').next().unwrap().into())),
+                            ("type".into(), Json::String("text/plain".into())),
+                            ("data".into(), Json::String(base64::encode(bytes))),
+                        ]),
+                    )
+                })
+                .collect(),
+        ),
+    )])
+    .to_text()
+    .into_bytes()
+}
+
+fn exchange(
+    options: &Options,
+    method: &str,
+    target: &str,
+    authenticated: bool,
+    body: &[u8],
+    extra: &str,
+) -> (u16, Vec<u8>) {
+    let server = Server::bind(options).unwrap();
+    let address = server.local_addr().unwrap();
+    let worker = std::thread::spawn(move || server.serve_one().unwrap());
+    let mut client = TcpStream::connect(address).unwrap();
+    let auth = if authenticated { "Authorization: Bearer 0123456789abcdef0123456789abcdef\r\n" } else { "" };
+    write!(client, "{method} {target} HTTP/1.1\r\nHost: {address}\r\n{auth}{extra}Content-Type: application/json\r\nContent-Length: {}\r\n\r\n", body.len()).unwrap();
+    client.write_all(body).unwrap();
+    let mut response = Vec::new();
+    client.read_to_end(&mut response).unwrap();
+    worker.join().unwrap();
+    let split = response.windows(4).position(|part| part == b"\r\n\r\n").unwrap();
+    let header = std::str::from_utf8(&response[..split]).unwrap();
+    let status = header.split(' ').nth(1).unwrap().parse().unwrap();
+    (status, response[split + 4..].to_vec())
+}
+
+#[test]
+fn real_http_publication_authorizes_and_distribution_returns_a_verified_archive() {
+    let temp = Temp::new();
+    let token_file = temp.0.join("token.txt");
+    fs::write(&token_file, "0123456789abcdef0123456789abcdef").unwrap();
+    let options = Options { root: temp.0.join("data"), web: None, package: None, token_file, port: 0 };
+    let body = encoded(&library(100));
+    assert_eq!(exchange(&options, "POST", "/v1/publications", false, &body, "").0, 401);
+    assert_eq!(
+        exchange(&options, "POST", "/v1/publications", true, &body, "Origin: https://foreign.example\r\n").0,
+        403
+    );
+    let (status, receipt) = exchange(&options, "POST", "/v1/publications", true, &body, "");
+    assert_eq!(status, 201, "{}", String::from_utf8_lossy(&receipt));
+    let receipt = json::parse_bytes(&receipt).unwrap();
+    assert_eq!(receipt.get("version"), Some(&Json::String("1.0.0".into())));
+    let (status, payload) = exchange(&options, "GET", "/v1/packages/acme/product", false, &[], "");
+    assert_eq!(status, 200);
+    let payload = json::parse_bytes(&payload).unwrap();
+    let Json::String(data) = payload.get("archive").unwrap().get("data").unwrap() else {
+        panic!("missing archive data");
+    };
+    let archive = base64::decode(data).unwrap();
+    assert_eq!(payload.get("hash"), Some(&Json::String(sha256::to_hex(&sha256::sha256(&archive)))));
+    assert!(archive_files(&archive).unwrap().contains_key("templates/card.dsn"));
+    assert_eq!(exchange(&options, "GET", "/v1/packages/acme/missing", false, &[], "").0, 404);
+}
+
+#[test]
+fn malformed_file_json_is_rejected_before_publication() {
+    assert!(
+        desen_registry::http::decode_files(
+            br#"{"files":{"a":{"name":"a","type":"text/plain","data":"YQ"}}}"#
+        )
+        .is_err()
+    );
+    assert!(desen_registry::http::decode_files(br#"{"files":{"a":{"name":"a","type":"text/plain","data":"YQ=="},"a":{"name":"a","type":"text/plain","data":"Yg=="}}}"#).is_err());
+}
+
+fn app_with_actions(second: bool) -> Files {
+    source(
+        true,
+        &[
+            (
+                "contract.dsn",
+                if second {
+                    "action submit(order: text): none\n\naction ship(): none\n"
+                } else {
+                    "action submit(order: text): none\n"
+                },
+            ),
+            (
+                "pages/home.dsn",
+                if second {
+                    "page home\n\nthing home\n  geometry.size: 100\n  interaction.pointer.click: [invoke submit(order: \"x\"), invoke ship()]\n  structure.screen: true\n"
+                } else {
+                    "page home\n\nthing home\n  geometry.size: 100\n  interaction.pointer.click: invoke submit(order: \"x\")\n  structure.screen: true\n"
+                },
+            ),
+        ],
+    )
+}
+
+#[test]
+fn registered_builds_keep_the_latest_compatible_release_across_restart() {
+    let temp = Temp::new();
+    let registry = Registry::open(&temp.0).unwrap();
+    let first = registry.publish(&app_with_actions(false)).unwrap();
+    let bindings = br#"{"desen":1,"package":"acme/product","api":"https://api.example","actions":{"submit":{"post":"/orders"}}}"#;
+    let registered = registry.register("acme/product", "1.0.0", bindings).unwrap();
+    assert_eq!(registry.register("acme/product", "1.0.0", bindings).unwrap(), registered);
+    let compatible = registry.publish(&app_with_actions(false)).unwrap();
+    assert_ne!(first.version, compatible.version);
+    let incompatible = registry.publish(&app_with_actions(true)).unwrap();
+    assert_ne!(compatible.version, incompatible.version);
+    assert_eq!(registry.released("acme/product", "1.0.0", &registered.bindings_hash).unwrap(), compatible);
+    drop(registry);
+    let registry = Registry::open(&temp.0).unwrap();
+    assert_eq!(registry.released("acme/product", "1.0.0", &registered.bindings_hash).unwrap(), compatible);
+    assert!(registry.released("acme/product", "1.0.0", &"0".repeat(64)).is_err());
+    let old_engine = registry.register("acme/product", "0.9.0", bindings).unwrap();
+    assert!(registry.released("acme/product", "0.9.0", &old_engine.bindings_hash).is_err());
+    assert!(
+        registry
+            .register("acme/product", "1.0.0", br#"{"package":"acme/product","package":"acme/product"}"#)
+            .is_err()
+    );
+    let complete = br#"{"desen":1,"package":"acme/product","api":"https://api.example","actions":{"submit":{"post":"/orders"},"ship":{"post":"/ship"}}}"#;
+    let registered = registry.register("acme/product", "1.0.0", complete).unwrap();
+    assert_eq!(registry.released("acme/product", "1.0.0", &registered.bindings_hash).unwrap(), incompatible);
+    registry.publish(&library(120)).unwrap();
+    assert_eq!(registry.released("acme/product", "1.0.0", &registered.bindings_hash).unwrap(), incompatible);
+}
+
+#[test]
+fn http_build_registration_requires_auth_and_release_lookup_uses_exact_bindings() {
+    let temp = Temp::new();
+    let token_file = temp.0.join("token.txt");
+    fs::write(&token_file, "0123456789abcdef0123456789abcdef").unwrap();
+    let options = Options { root: temp.0.join("data"), web: None, package: None, token_file, port: 0 };
+    Registry::open(&options.root).unwrap().publish(&app_with_actions(false)).unwrap();
+    let bindings = "{\"desen\":1,\"package\":\"acme/product\",\"api\":\"https://api.example\",\"actions\":{\"submit\":{\"post\":\"/orders\"}}}";
+    let body = Json::Object(vec![
+        ("identity".into(), Json::String("acme/product".into())),
+        ("engine".into(), Json::String("1.0.0".into())),
+        ("bindings".into(), Json::String(bindings.into())),
+    ])
+    .to_text();
+    assert_eq!(exchange(&options, "POST", "/v1/builds", false, body.as_bytes(), "").0, 401);
+    let (status, registered) = exchange(&options, "POST", "/v1/builds", true, body.as_bytes(), "");
+    assert_eq!(status, 201, "{}", String::from_utf8_lossy(&registered));
+    let registered = json::parse_bytes(&registered).unwrap();
+    assert!(registered.get("bindings").is_none());
+    let query = Json::Object(vec![
+        ("identity".into(), Json::String("acme/product".into())),
+        ("engine".into(), Json::String("1.0.0".into())),
+        ("bindingsHash".into(), registered.get("bindingsHash").unwrap().clone()),
+    ])
+    .to_text();
+    let (status, release) = exchange(&options, "POST", "/v1/releases", false, query.as_bytes(), "");
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&release));
+    assert_eq!(json::parse_bytes(&release).unwrap().get("version"), Some(&Json::String("1.0.0".into())));
+    let changed = query.replace("1.0.0", "1.0.1");
+    assert_eq!(exchange(&options, "POST", "/v1/releases", false, changed.as_bytes(), "").0, 404);
+}

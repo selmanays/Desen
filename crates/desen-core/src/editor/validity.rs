@@ -75,6 +75,14 @@ impl IdentityMap {
         self.moves.push((from, to));
     }
 
+    /// Composes successive edits, retaining the original identities of errors.
+    pub fn then(&mut self, next: &IdentityMap) {
+        for (_, to) in &mut self.moves {
+            *to = to.as_ref().and_then(|identity| next.map(identity));
+        }
+        self.moves.extend(next.moves.iter().cloned());
+    }
+
     /// Where `identity` is after the command; `None` when it was deleted.
     pub fn map(&self, identity: &str) -> Option<String> {
         let found =

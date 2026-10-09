@@ -254,6 +254,65 @@ fn records_project_onto_their_type() {
 }
 
 #[test]
+fn unchanged_nested_conversions_keep_identity_after_validating_every_element() {
+    let types = Types::new();
+    let expression = crate::syntax::parse_expr("1 + 2").unwrap();
+    let leaf = record(&[("x", Value::Angle(90.0)), ("tag", Value::None), ("formula", expression.clone())]);
+    let leaf_type = Type::record([
+        ("x".into(), Type::Angle),
+        ("tag".into(), Type::optional(Type::Text)),
+        ("formula".into(), Type::Expr),
+    ]);
+    let map = record(&[("first", leaf.clone())]);
+    let map_type = Type::Map(Box::new(leaf_type.clone()));
+    let list = Value::list(vec![map.clone()]);
+    let list_type = Type::List(Box::new(map_type.clone()));
+    let outer = record(&[("items", list.clone())]);
+    let outer_type = Type::record([("items".into(), list_type.clone())]);
+    for (input, ty) in [(&leaf, &leaf_type), (&map, &map_type), (&list, &list_type), (&outer, &outer_type)] {
+        let converted = convert(input.clone(), ty, &types).unwrap();
+        let identical = match (input, &converted) {
+            (Value::Record(a), Value::Record(b)) => Rc::ptr_eq(a, b),
+            (Value::List(a), Value::List(b)) => crate::value::List::ptr_eq(a, b),
+            _ => false,
+        };
+        assert!(identical, "a fully validated unchanged aggregate keeps its identity");
+    }
+
+    for changed in [
+        record(&[("tag", Value::None), ("x", Value::Angle(90.0)), ("formula", expression.clone())]),
+        record(&[
+            ("x", Value::Angle(90.0)),
+            ("tag", Value::None),
+            ("formula", expression.clone()),
+            ("extra", num(1.0)),
+        ]),
+        record(&[("x", Value::Angle(90.0)), ("formula", expression.clone())]),
+        record(&[("x", num(90.0)), ("tag", Value::None), ("formula", expression.clone())]),
+    ] {
+        let converted = convert(changed.clone(), &leaf_type, &types).unwrap();
+        let (Value::Record(before), Value::Record(after)) = (&changed, &converted) else { panic!("records") };
+        assert!(!Rc::ptr_eq(before, after), "projection or coercion produces its converted representation");
+        assert_eq!(after.iter().map(|(name, _)| name.as_ref()).collect::<Vec<_>>(), ["x", "tag", "formula"]);
+        assert_eq!(converted, leaf);
+        assert_eq!(after.get("x"), Some(&Value::Angle(90.0)));
+        let (Some(Value::Expr(before)), Some(Value::Expr(after))) =
+            (before.get("formula"), after.get("formula"))
+        else {
+            panic!("expression values")
+        };
+        assert!(crate::value::Expr::ptr_eq(before, after));
+    }
+    let changed_list = Value::list(vec![num(90.0)]);
+    let converted = convert(changed_list.clone(), &Type::List(Box::new(Type::Angle)), &types).unwrap();
+    assert_eq!(converted, Value::list(vec![Value::Angle(90.0)]));
+    let (Value::List(before), Value::List(after)) = (&changed_list, &converted) else { panic!("lists") };
+    assert!(!crate::value::List::ptr_eq(before, after));
+    let invalid_list = Value::list(vec![map.clone(), record(&[("second", num(1.0))])]);
+    assert_eq!(convert(invalid_list, &list_type, &types).unwrap_err().code, "R7006");
+}
+
+#[test]
 fn numbers_are_written_so_they_read_back() {
     let mut g = Gen(SplitMix64::new(5));
     for _ in 0..5000 {
@@ -318,4 +377,62 @@ fn the_deepest_parsed_expressions_fit_a_small_stack() {
         .spawn(move || (run(&sums).ok() == Some(num(61.0)), run(&lambdas).ok() == Some(num(1.0))))
         .unwrap();
     assert_eq!(handle.join().unwrap(), (true, true));
+}
+
+#[test]
+fn repeated_lambdas_reuse_local_storage_and_small_call_arguments() {
+    let mut env = FakeEnv::new();
+    let mut locals = Locals::new();
+    locals.bind("outer".into(), num(7.0));
+    let depth = locals.depth();
+    let source = crate::syntax::parse_expr("map(range(0, 512), $v -> abs($v - $outer))").unwrap();
+    crate::eval::env::LOCAL_STORAGE_GROWS.with(|n| n.set(0));
+    crate::eval::expr::CALL_ARGS_HEAP.with(|n| n.set(0));
+    let result = evaluate(&source, &mut locals, &mut env).unwrap();
+    let Value::List(items) = result else { panic!("a mapped list") };
+    assert_eq!(items.len(), 512);
+    for (i, value) in items.iter().enumerate() {
+        assert_eq!(*value, num((i as f64 - 7.0).abs()));
+    }
+    assert_eq!(locals.depth(), depth);
+    assert_eq!(locals.get("outer"), Some(&num(7.0)));
+    assert!(locals.get("v").is_none());
+    let storage = crate::eval::env::LOCAL_STORAGE_GROWS.with(std::cell::Cell::get);
+    let arguments = crate::eval::expr::CALL_ARGS_HEAP.with(std::cell::Cell::get);
+    assert!(storage <= 2 && arguments == 0, "lambda storage growths {storage}, argument heaps {arguments}");
+
+    let nested = crate::syntax::parse_expr("map([1, 2], $a -> map([3, 4], $b -> $a + $b + $outer))").unwrap();
+    assert_eq!(
+        evaluate(&nested, &mut locals, &mut env).unwrap(),
+        Value::list(vec![Value::list(vec![num(11.0), num(12.0)]), Value::list(vec![num(12.0), num(13.0)]),])
+    );
+    let failed = crate::syntax::parse_expr("map([1, 2], $a -> map([0], $b -> $a / $b))").unwrap();
+    assert!(evaluate(&failed, &mut locals, &mut env).is_err());
+    assert_eq!(locals.depth(), depth);
+    assert_eq!(locals.get("outer"), Some(&num(7.0)));
+    assert!(locals.get("a").is_none() && locals.get("b").is_none());
+    let large = crate::syntax::parse_expr("concat([1], [2], [3], [4], [5])").unwrap();
+    assert_eq!(
+        evaluate(&large, &mut locals, &mut env).unwrap(),
+        Value::list((1..=5).map(|n| num(f64::from(n))).collect())
+    );
+    assert_eq!(crate::eval::expr::CALL_ARGS_HEAP.with(std::cell::Cell::get), 1);
+    for source in ["abs(1 / 0, uid())", "concat(1 / 0, uid(), none, none, none)"] {
+        let before = env.steps;
+        let rng = env.rng;
+        let failed = crate::syntax::parse_expr(source).unwrap();
+        assert!(evaluate(&failed, &mut locals, &mut env).is_err());
+        assert_eq!(env.steps, before + 2);
+        assert_eq!(env.rng, rng);
+        assert_eq!(locals.depth(), depth);
+    }
+    locals.push_frame();
+    locals.bind("outer".into(), num(20.0));
+    assert_eq!(locals.get("outer"), Some(&num(20.0)));
+    let mut clone = locals.clone();
+    clone.pop_frame();
+    assert_eq!(clone.get("outer"), Some(&num(7.0)));
+    assert_eq!(locals.get("outer"), Some(&num(20.0)));
+    locals.truncate(0);
+    assert!(locals.get("outer").is_none());
 }

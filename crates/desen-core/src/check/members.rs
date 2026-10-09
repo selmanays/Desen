@@ -3,6 +3,7 @@
 //! maps, handler values and D2108 formats. `check_value` uses the same
 //! checks with no site.
 
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use super::keys::{EventRef, KeyForm, classify, is_literal_constant};
@@ -114,6 +115,16 @@ fn record_keys(value: &Value) -> Vec<Rc<str>> {
 }
 
 impl Checker<'_> {
+    fn property_type(&self, entry: &SchemaEntry, site: Option<Site>) -> Option<Type> {
+        let screen_root = site
+            .and_then(|site| self.model?.tree(site.tree).map(|tree| (site, tree)))
+            .is_some_and(|(site, tree)| tree.kind == FileKind::Screen && site.thing == tree.root());
+        if screen_root && let Some(ty) = super::screen_size_type(entry.path) {
+            return Some(ty);
+        }
+        plain_type(entry)
+    }
+
     /// Checks one property line; returns its form when the key is valid.
     pub fn property(&mut self, key: &str, member: &Member, site: Option<Site>) -> Option<KeyForm> {
         let form = match classify(key) {
@@ -426,7 +437,7 @@ impl Checker<'_> {
             self.static_leaf(entry, member, site);
             return;
         }
-        let Some(ty) = plain_type(entry) else { return };
+        let Some(ty) = self.property_type(entry, site) else { return };
         if is_record_literal(value) && self.record_fields(&ty).is_none() && self.map_or_any(&ty) {
             // map-typed leaves take records: `identity.metadata`, spread.
         } else if is_record_literal(value) && self.record_fields(&ty).is_none() {
@@ -634,7 +645,7 @@ impl Checker<'_> {
                 self.report("D2106", format!("`{key}` cannot be a key of `structure.spread`."), At::Value(v));
                 continue;
             }
-            let Some(ty) = plain_type(entry) else { continue };
+            let Some(ty) = self.property_type(entry, cx.site) else { continue };
             let before = self.out.len();
             self.expr(v, Some(&Type::optional(ty)), cx);
             // A value that does not fit its key is D2106 in a spread map.
@@ -664,11 +675,11 @@ impl Checker<'_> {
     fn static_leaf(&mut self, entry: &'static SchemaEntry, member: &Member, site: Option<Site>) {
         let value = &member.value;
         match entry.path {
-            "structure.template" => {
+            "structure.screen" | "structure.template" => {
                 if !matches!(value, Value::Boolean(_)) {
                     self.report(
                         "D2110",
-                        "`structure.template` is the literal `true` or `false`.",
+                        format!("`{}` is the literal `true` or `false`.", entry.path),
                         At::Value(value),
                     );
                 }
@@ -676,8 +687,7 @@ impl Checker<'_> {
             "structure.instance" => match value {
                 Value::Symbol(name) => {
                     if !self.loose && site.is_some() && self.model.and_then(|m| m.template(name)).is_none() {
-                        let unparsed =
-                            self.model.is_some_and(|m| m.unparsed_roots.iter().any(|r| r == &**name));
+                        let unparsed = self.model.is_some_and(|m| m.template_may_be_unparsed(name));
                         let screen = self.model.and_then(|m| m.screen(name)).is_some();
                         if screen {
                             self.report(
@@ -1203,7 +1213,7 @@ impl Checker<'_> {
     }
 
     /// `state.persistence` and `state.history` entries name a `state.local`
-    /// of the same thing; persisted and history types are storable.
+    /// of the same thing; history additionally retains immutable files.
     fn names_local(&mut self, key: &str, name: &str, site: Option<Site>, at: At<'_>, code: &'static str) {
         let Some(site) = site.filter(|_| !self.loose) else { return };
         let Some(index) = self.decl_index(site, DeclKind::Local, name) else {
@@ -1215,7 +1225,12 @@ impl Checker<'_> {
             return;
         };
         let ty = self.decl_type(site, index);
-        if !super::types::storable(self, &ty, 0) {
+        let allowed = if key == "state.history" {
+            super::types::history_type(self, &ty, 0)
+        } else {
+            super::types::storable(self, &ty, 0)
+        };
+        if !allowed {
             self.report("D2410", format!("`${name}` is a `{ty}`, which cannot be stored."), at);
         }
     }
@@ -1529,20 +1544,64 @@ fn bind_allowed(checker: &Checker<'_>, ty: &Type, depth: u32) -> bool {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    static LOCAL_TYPE_EXPANSIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// A `state.local` type holds no `source` and no non-optional `thing`
 /// anywhere (05 §3.4).
-fn local_type_ok(checker: &Checker<'_>, ty: &Type, top: bool, depth: u32) -> bool {
-    if depth > 32 {
-        return true;
+fn local_type_ok(checker: &Checker<'_>, ty: &Type, _top: bool, depth: u32) -> bool {
+    fn walk(
+        checker: &Checker<'_>,
+        ty: &Type,
+        depth: u32,
+        memo: &mut BTreeMap<(TypeName, u32), bool>,
+    ) -> bool {
+        if depth > 32 {
+            return true;
+        }
+        match ty {
+            Type::Source(_) | Type::Thing => false,
+            Type::Optional(inner) if **inner == Type::Thing => true,
+            Type::List(i) | Type::Map(i) | Type::Optional(i) => walk(checker, i, depth + 1, memo),
+            Type::Record(fields) => fields.iter().all(|f| walk(checker, &f.ty, depth + 1, memo)),
+            Type::Union(members) => members.iter().all(|m| walk(checker, m, depth + 1, memo)),
+            Type::Named(name) => {
+                // Keep the depth in the key: recursive types use the same
+                // depth bound, but shared branches need not repeat the walk.
+                let key = (name.clone(), depth);
+                if let Some(found) = memo.get(&key) {
+                    return *found;
+                }
+                #[cfg(test)]
+                LOCAL_TYPE_EXPANSIONS.with(|n| n.set(n.get() + 1));
+                let found = walk(checker, &checker.expand(ty), depth + 1, memo);
+                memo.insert(key, found);
+                found
+            }
+            _ => true,
+        }
     }
-    let _ = top;
-    match ty {
-        Type::Source(_) | Type::Thing => false,
-        Type::Optional(inner) if **inner == Type::Thing => true,
-        Type::List(i) | Type::Map(i) | Type::Optional(i) => local_type_ok(checker, i, false, depth + 1),
-        Type::Record(fields) => fields.iter().all(|f| local_type_ok(checker, &f.ty, false, depth + 1)),
-        Type::Union(members) => members.iter().all(|m| local_type_ok(checker, m, false, depth + 1)),
-        Type::Named(_) => local_type_ok(checker, &checker.expand(ty), false, depth + 1),
-        _ => true,
+    walk(checker, ty, depth, &mut BTreeMap::new())
+}
+
+#[cfg(test)]
+#[test]
+fn shared_local_types_are_checked_once_at_each_depth() {
+    let mut types = super::env::PackageTypes::new();
+    let mut ty = Type::Number;
+    for index in 0..9 {
+        let name = format!("Layer{index}");
+        types.insert_local(&name, None, Type::record([("a".into(), ty.clone()), ("b".into(), ty)]));
+        ty = Type::Named(TypeName::local(&name));
     }
+    let text = super::locate::TextMap::empty();
+    let checker = Checker::new(None, &types, &text);
+    LOCAL_TYPE_EXPANSIONS.with(|n| n.set(0));
+    assert!(local_type_ok(&checker, &ty, true, 0));
+    assert_eq!(LOCAL_TYPE_EXPANSIONS.with(std::cell::Cell::get), 9);
+    assert!(!local_type_ok(&checker, &Type::Source(Box::new(Type::Number)), true, 0));
+    assert!(!local_type_ok(&checker, &Type::Thing, true, 0));
+    assert!(local_type_ok(&checker, &Type::optional(Type::Thing), true, 0));
 }

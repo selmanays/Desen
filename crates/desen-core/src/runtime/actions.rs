@@ -41,11 +41,33 @@ impl Run<'_> {
     }
 
     fn eval(&self, cx: &mut Cx<'_>, g: &mut G, locals: &mut Locals, value: &Value) -> EvalResult<Value> {
+        if let Some(Node::Invoke { target, arguments }) = handle_maker(value) {
+            cx.w.step(1)?;
+            return self.invoke(cx, g, locals, target, arguments);
+        }
+        if let Some(node) = handle_maker(value) {
+            return Err(not_implemented(node.op()));
+        }
         if !matches!(value, Value::Expr(_)) {
             return Ok(value.clone());
         }
         let mut scope = self.scope(cx, g);
         evaluate::value(value, locals, &mut scope)
+    }
+
+    fn invoke(
+        &self,
+        cx: &mut Cx<'_>,
+        g: &mut G,
+        locals: &mut Locals,
+        target: &crate::syntax::node::NameOrHole,
+        arguments: &[(Rc<str>, Value)],
+    ) -> EvalResult<Value> {
+        let mut args = Record::new();
+        for (name, argument) in arguments.iter() {
+            args.insert(name.clone(), self.eval(cx, g, locals, argument)?);
+        }
+        super::requests::invoke(cx, g, self.site, target, args)
     }
 
     /// Runs an action slot's value.
@@ -167,14 +189,24 @@ impl Run<'_> {
         cx.w.step(1)?;
         cx.w.flags.acted = true;
         match node {
-            // `invoke` and timers on the right side make handles, which
-            // this build has not (06 §2.6, §2.8).
-            Node::Let { value, .. } | Node::Set { value, .. } if handle_maker(value).is_some() => {
-                Err(not_implemented(handle_maker(value).map_or(node.op(), Node::op)))
-            }
             Node::Let { name, value } => {
                 let value = self.eval(cx, g, locals, value)?;
                 locals.bind(name.clone(), value);
+                Ok(())
+            }
+            Node::Undo { state } | Node::Redo { state } | Node::ClearHistory { state } => {
+                let crate::syntax::node::NameOrHole::Name(name) = state else {
+                    return Err(EvalError::new("D6203", "An unfilled hole `?` has no value."));
+                };
+                let cell =
+                    self.scope(cx, g).find_var(name).filter(|cell| cx.w.history.contains(*cell)).ok_or_else(
+                        || EvalError::new("D3112", format!("`${name}` is in no `state.history` value.")),
+                    )?;
+                if matches!(node, Node::ClearHistory { .. }) {
+                    super::history::clear_cell(cx.w, g, cell);
+                } else {
+                    super::history::undo_cell(cx.w, g, cell, matches!(node, Node::Redo { .. }));
+                }
                 Ok(())
             }
             Node::Set { target, value } => {
@@ -232,8 +264,48 @@ impl Run<'_> {
                 self.visibility(cx, g, &target, show);
                 Ok(())
             }
-            // `focus`, `scroll`, `navigate`, `open`, `copy`, `invoke`,
-            // `cancel`, `reload`, `undo`, `redo` and the timers.
+            Node::Invoke { target, arguments } => {
+                self.invoke(cx, g, locals, target, arguments)?;
+                Ok(())
+            }
+            Node::Cancel { handle } => {
+                let value = self.eval(cx, g, locals, handle)?;
+                super::requests::cancel(cx, g, value)
+            }
+            Node::Focus { thing } => {
+                use super::world::{FocusOperand, FocusRequest};
+                let target = match thing.as_node() {
+                    Some(Node::Thing { name, keys }) => {
+                        let keys: EvalResult<Vec<Value>> =
+                            keys.iter().map(|key| self.eval(cx, g, locals, key)).collect();
+                        super::names::freeze(cx.w, self.site, name, &keys?)
+                            .map_or(FocusOperand::Missing, FocusOperand::Named)
+                    }
+                    Some(Node::ThingId { id }) => match self.eval(cx, g, locals, id)? {
+                        Value::Text(id) => {
+                            let mut ancestors = Vec::new();
+                            let mut at = cx.w.site_thing(self.site);
+                            while let Some(thing) = at {
+                                ancestors.push(thing);
+                                at = cx.w.thing(thing).and_then(|thing| thing.parent);
+                            }
+                            FocusOperand::Identity { id, ancestors }
+                        }
+                        _ => FocusOperand::Missing,
+                    },
+                    _ if thing.is_none() => FocusOperand::Clear,
+                    _ => match self.eval(cx, g, locals, thing)? {
+                        Value::Thing(thing) => FocusOperand::Thing(thing),
+                        _ => FocusOperand::Missing,
+                    },
+                };
+                let request = FocusRequest { target, origin: cx.w.site_origin(self.site) };
+                if let Some(task) = cx.w.task.as_mut() {
+                    task.effects.push(super::world::Effect::Focus(request));
+                }
+                Ok(())
+            }
+            // `scroll`, `navigate`, `open`, `copy`, `reload` and the timers.
             other => Err(not_implemented(other.op())),
         }
     }
@@ -373,6 +445,7 @@ impl Run<'_> {
         // The next commit counts the state cell again by what changed since
         // it was last counted (07 §16): the first write since then keeps the
         // value it replaced.
+        super::history::record(cx.w, g, target.cell, root.clone(), new.clone());
         cx.w.live.written.entry(target.cell).or_insert(root);
         g.write(target.cell, new);
         Ok(())
@@ -419,6 +492,13 @@ pub(crate) fn write_lvalue(
     })?;
     let after = cx.read(g, target.cell)?;
     Ok(before != after)
+}
+
+/// The final state cell behind a two-way lvalue, including bind parameters.
+pub(crate) fn history_target(cx: &mut Cx<'_>, g: &mut G, site: Site, value: &Value) -> Option<NodeId> {
+    let run = Run { site, event: None };
+    let mut locals = Locals::new();
+    run.lvalue(cx, g, &mut locals, value).ok().map(|target| target.cell)
 }
 
 /// Computes the value a write stores from the current value at the target

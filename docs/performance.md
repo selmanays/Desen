@@ -1,12 +1,287 @@
 # Performans mimarisi
 
-Son güncelleme: 2026-09-27
+Son güncelleme: 2026-10-10
 
 İlke [decisions.md](decisions.md) #18'dedir: engine sadece görüneni ve değişeni hesaplar, tasarımcı hiçbir performans ayarı yapmaz. Bu doküman ilkenin nasıl gerçekleneceğini söyler. Kabul edilmiş bir tasarımdır; spec değişiklikleri engine'le birlikte, yol haritasının adımlarında girer. O zamana kadar geçerli kurallar spec'tekilerdir.
 
 ## Neden
 
-Ölçümler [build-log.md](build-log.md)'dedir (27 Eylül, 11:24). Bugünkü engine her mount edilmiş thing için iş yapar. Sanallaştırma sadece yerleşimi ve çizimi atlar, öğeleri kurmayı atlamaz. Bu yüzden 10.000 öğelik bir listede açılış 3,8 sn, bir kaydırma karesi 371 ms, bellek 1,2 GB'tır.
+27 Eylül ölçümleri [build-log.md](build-log.md)'dedir (11:24): 10.000 öğede açılış 3,8 sn, kaydırma 371 ms, bellek 1,2 GB. Engine her mount edilmiş thing için iş yapıyordu; sanallaştırma yerleşimi ve çizimi atlıyor, öğeleri kurmayı atlamıyordu. Aşağıdaki yol haritası bu daha büyük işi kapsar.
+
+## 10 Ekim — Değişmeyen girdilerin tekrar işlenmesi
+
+Ortak runtime, aynı kaynak kuşağındaki değişmez Source listesinin indeksini ve kopya taramasını yeniden yapmaz. Gerçek liste değişikliği, yeniden mount ve rollback olağan denetimi korur. Scene okuyucusu değeri çözümlerken bağımlılık gerekip gerekmediğini de belirler; değişmez girdiler için geçici kayıt ekleyip silme kalkar. Dinamik ve hatalı okumalar izlenir. Yeni genel odak desteği, etkin odak verileri veya ağaç değişmedikçe aynı haritaları yeniden kurmaz; kayıp, geri dönüş, istek ve IME işlemleri sürer. Üç iş sayımı regresyonu kendi temel sürümlerinde gerçek assertion hatası verdi.
+
+Hareket ölçüm aracı, boş başlayan App'te gerçek Open project eylemiyle kaynak paketini açar ve seçili koşulda Properties'i doğrular. Tarayıcı sunumu ayrı araçla Worker dönüşü, input onayı ve piksel aktarımı olarak ölçülür; bu sayılar fiziksel ekran FPS garantisi değildir. Bütün örnekler ve sıçramalar tutulur. Önceki tarihli sonuçlar kendi sürümlerine aittir.
+
+Son release koşusu, derlemeler ve diğer ölçümler durduktan sonra:
+
+| Ölçüm | Güncel | Mevcut sınır |
+|---|---:|---:|
+| Seçim ortancası | 13,47 ms | 16 ms |
+| Property kaydı ortancası | 36,64 ms | 50 ms |
+| Yeniden açma | 8,83 ms | 100 ms |
+| İlk Properties paneli | 36,98 ms | Ayrı ilk işlem eşiği yok |
+| İlk Thing ekleme | 58,56 ms | Ayrı ilk işlem eşiği yok |
+| Native pan / zoom, yoğunluk 2, ortanca | 12,84 / 12,19 ms | Hareket hedefi 16 ms |
+| WASM pan / zoom, yoğunluk 2, ortanca | 15,42 / 15,08 ms | Hareket hedefi 16 ms |
+
+Native pan/zoom p95’i 14,72/14,36 ms; WASM p95’i 19,21/17,18 ms. Aynı App paketiyle sırayla ölçülen `bd69eb5` temelinin WASM ortancası 14,34/14,88 ms, p95’i 16,72/16,87 ms idi; temel genel odak desteğini içermiyordu. Yeni yeteneklerle bütün hareket karelerinin hızlandığı söylenemez. Tarayıcıdaki ayrı 96 girdili koşuda Worker dönüşü ortancası temel/güncel 18,1/19,2 ms, input onayı 34,1/35,9 ms, piksel aktarımı 0,4/0,3 ms çıktı. Bunlar aktarımın tek başına gecikmeyi açıklamadığını gösterir.
+
+**Mevcut üç hız kapısı geçti; bütçeler değişmedi. İlk panelin gerçek kurulum maliyeti, büyük liste/maddeleşme yol haritası ve nadir sıçramanın nedeni açıktır.** İlk temel WASM koşusunda 122,55 ms sıçrama vardı; sonraki izde tekrarlanmadı ve nedeni kanıtlanmadı. Son koşularda da 16 ms üstü örnekler vardır; performans bütünüyle kapanmış sayılmaz. Ham ölçümler `target/oct10-performance/` altında tutulur.
+
+## 8 Ekim — Açık ilk işlemlerin devamı
+
+`eaf23ea` temelinin ürün kodu `5b26ee7` ile aynıdır. `eaf23ea → f55880c` son kıyası, aynı App paketi ve ölçüm betikleriyle ayrı süreçlerde iki ters sırada yapıldı; derlemeler eşzamanlı çalışmadı. İlk süreçteki daha yüksek süreler dahil bütün örnekler tutuldu:
+
+| Ölçüm | Temel | Güncel |
+|---|---:|---:|
+| İlk Properties paneli, native | 41,20–49,35 ms | 33,35–36,16 ms |
+| İlk Thing ekleme, native | 52,91–55,04 ms | 43,22–47,20 ms |
+| Property kaydı ortancası, native | 29,56–29,84 ms | 23,87–23,98 ms |
+| Seçim ortancası, native | 11,50–11,78 ms | 10,68–11,01 ms |
+| Yeni WASM prosesindeki pahalı ilk pan karesi | 19,97–20,44 ms | 14,13–15,20 ms |
+| Aynı WASM koşusunun pan p95’i | 14,38–15,66 ms | 12,62–12,84 ms |
+
+Checker’ın hazırladığı canonical metin/hash başlangıcı aynı girdiyi derleyen Canvas tarafından kullanılır. CPU çizici normal blend’de tam opak ve tam kaplı aralıkları kopyalar; bütünüyle saydam aralıklar piksel değiştirmez. Eksik `mounted` satırı ayrı reaktif düğüm kurmaz; açık satırlar eski yoldadır. Şema kataloğunun değişmez alanları paylaşılır, semantics tükettiği dinamik yaprakları izler ve NFC hızlı yolundaki geçici metin kopyası kaldırılır. Son referans araması, aynı mount kimliğinin ardışık okumalarında tekrar kullanılır; kimlik haritası değişince temizlenir. Bu son iş, dört ayrı kıyasta da ilk panel süresini azalttı. Parametre ve record indeksi paylaşımı denemeleri tutarlı kazanç vermediği için ürüne alınmadı.
+
+Tam kapı geçti: 1159 core, 98 App arayüz testi, üç release arayüzden yeniden kurma testi ve web kontrolleri. Gerçek macOS pencere testi geçti. Yeni regresyonların temel sürümde gerçek assertion hatası verdiği ve değişikliklerin sekiz hata türüyle bağımsız incelendiği doğrulandı. Referans testinde cache temizliğini kaldıran deneme ayrıca eski referansı yakaladı. Ayrı WASM oracle’ı 431 işlemde tam wire çıktısını ve 234 karenin bütün RGBA piksellerini eşit buldu. Mevcut 16/50/100 ms kapıları değiştirilmedi ve geçti; yeniden açma 6,77–7,56 ms oldu.
+
+WASM pan kıyasındaki bütün güncel kareler 16 ms altında; en pahalıları 14,23–15,20 ms. Ayrı native tanı aynı 576 hareket karesinin hem duvar hem gerçek test thread’i CPU süresini kaydetti: en pahalı kare 16,00 ms, CPU süresi 14,61 ms. Önceki 19,86 ms sıçrama tekrarlanmadı; nedeni kanıtlanmış sayılmaz. Native süreler engine ve CPU çizimini; WASM kıyası ayrıca wire yolunu kapsar. Worker aktarımı, tarayıcı sunumu veya FPS ölçülmedi. **İlk panelin kalan kurulum maliyeti ve büyük liste/maddeleşme yol haritası açıktır; ayrı ilk işlem eşiği yoktur.** App tasarımı, dil davranışı, bağımlılıklar ve bütçeler değişmedi. Bu bölüm yerel `f55880c` aşamasını anlatır; henüz birleştirilmedi veya push edilmedi. Alttaki bölümler geçmiş sonuçlardır.
+
+## 8 Ekim önceki bakım
+
+Ortak Rust yollarında canonical metnin tekrar üretilmesi, ifade scope'u için geçici alan ayırma, runtime okumasında tür/argüman kopyalama ve watcher anahtarında aynı kardeş listesini tekrar tarama kaldırıldı. Kardeş indeksleri yalnız ilgili watcher turuna aittir; eylemden sonraki tur yeniden kurar. Büyük argüman listeleri eski heap yolunda kalır. Bunlar bütün değerlendirme veya watcher işine yeni bir karmaşıklık garantisi vermez.
+
+Son üç değişiklik:
+
+- CPU çizici, ilk boyanın alanı bütünüyle örten sade opak kutu olduğu kanıtlanırsa, hemen üstüne yazılacak pikselleri önce sıfırlamaz. Belirsiz clip, mask, etki, köşe ve saydamlık eski yolu kullanır; çizim ve diagnostic üretimi sürer.
+- Scene tüketicisi, başarıyla çözülmüş değişmez property için tekrar değişiklik kontrolü tutmaz. Dinamik ifadeler, bind, çözülemeyen/hatalı değerler ve nesnenin mount kuşağı izlenmeye devam eder.
+- Web shell, bütün kare için gerçek opaklık kanıtı varsa host piksellerini doğrudan sunar. Alpha dönüşümü ve ikinci tam buffer kopyası kalkar. Önceki kanıt yalnız aynı boyutta korunur. Opaklık kanıtı kaybolursa olağan dönüşümün bütün buffer'ı bir kez güncellenir; eski pikseller taşınmaz.
+
+`7e6c721 → 5b26ee7` kıyası yalnız bu son üç değişikliği ölçer. Aynı App paketi ve değişmeyen ölçüm betikleri iki ters sırada çalıştırıldı; derleme eşzamanlı çalışmadı:
+
+| Ölçüm | Önce | Sonra | Mevcut sınır |
+|---|---:|---:|---:|
+| İlk panel, native | 37,14–39,14 ms | 36,48–36,59 ms | Ayrı ilk işlem eşiği yok |
+| İlk Thing ekleme, native | 51,05–51,19 ms | 50,15–50,35 ms | Ayrı ilk işlem eşiği yok |
+| Seçim ortancası, native | 11,48–11,53 ms | 11,26–11,33 ms | 16 ms |
+| Property kaydı ortancası, native | 29,66–29,94 ms | 29,65–29,68 ms | 50 ms |
+| Yeniden açma, native | 7,08–7,17 ms | 7,04–7,13 ms | 100 ms |
+| Web kaydırma p95, yoğunluk 2 ve seçili Thing | 15,47–16,23 ms | 13,86–14,28 ms | Hareket hedefi 16 ms |
+| Web zoom p95, yoğunluk 2 ve seçili Thing | 14,61–14,74 ms | 13,53–13,71 ms | Hareket hedefi 16 ms |
+
+İki tam web koşusunda 2304 ölçülen hareket karesinin tamamı 16 ms altında; en pahalı kare 14,83 ms. Bu engine, CPU çizim, alpha dönüşümü ve wire okuma süresidir; Worker aktarımı, tarayıcı sunumu veya FPS ölçümü değildir. Ayrı, yeni prosesle başlayan tanıda ilk pan geçişinin en pahalı karesi 18,34–20,18 ms oldu. O karede WASM belleği büyümedi; Node prosesinin CPU ölçümü V8'in bütün thread'lerini kapsadığı için nedeni buradan çıkarılamaz. Eski 75–80 ms hareket karesi tekrarlanmadı; sebebi çözülmüş sayılmaz. Bütün örnekler tutulur.
+
+Saat eşlemesi ayrıca küçük, App içermeyen gerçek bir bellek büyüme iziyle doğrulandı. Tek ek derleme izinde 19,26 ms süren ilk pan karesinin ana thread derlemesi yalnız 0,063 ms, bellek büyümesi sıfırdı; doğrudan derleme/büyüme gecikmeyi açıklamadı. Arka plandaki derleme örtüşmesi tek başına nedensellik değildir. Bu izler kabul ölçümünün yerine geçirilmedi.
+
+İlk panel ve ekleme gerçek kurulum/yerleşim maliyeti taşır; ilk paneli seçimin ortanca sınırıyla, ilk eklemeyi property kaydının sınırıyla ölçmek yeni kural olurdu. Bu bakım onları azaltır, büyük liste/maddeleşme yol haritasını kapatmaz. Release derleme `opt-level=3`, LTO ve tek codegen birimi kullanır; sorun Rust'ın seçilmemesi değil, gereksiz tekrar ve kopyalardı. Ürün bağımlılığı, `unsafe`, App'e özel koşul, tasarım değişikliği veya gevşetilmiş bütçe eklenmedi.
+
+`5b26ee7` tam kapıdan geçti: 1152 core, 98 App arayüzü, üç release yeniden kurma ve gerçek WASM piksel/çıktı eşitliği. Gerçek macOS pencere testi ve mevcut üç hız kapısı geçti. Yeni regresyonların baseline'da gerçek assertion hatası doğrulandı; birleşik değişiklikler bağımsız ajan tarafından sekiz hata türüne göre incelendi. Web 8000 ve macOS aynı güncel kaynakla yeniden açıldı; canlı Properties kaydırması diagnostic üretmedi. İnsan kabulü ayrı kalır. Alttaki tarihli ölçümler geçmiş aşamaların sonuçlarıdır.
+
+## 7 Ekim ilk işlemlerde ortak paylaşım
+
+İlk Properties açılışı ve Thing ekleme ayrı profillendi. İlk panelde yeni nesnelerin kurulumu ve yerleşim/çizim; eklemede ayrıca belge komutu, checker ve yeni çizimin genişletilmesi maliyetliydi. Profiler altındaki süreler kabul ölçümü değildir.
+
+Beş ortak tekrar giderildi:
+
+- Seçim ve sayfa açma komutları değişmeyen `Package`'ı `Rc` ile paylaşır; gerçek değişiklik ayrı belge üretir.
+- Sabit şema tipi, aralık ve mevcut şema değeri thread başına bir kez hazırlanır. Runtime state'leri paylaşılmaz; ek bir varsayılan yazılmaz.
+- Scene, tanımın atayamadığı ve bind olmayan leaf'in değişmez şema değerini reaktif okumaya çevirmeden alır. İfade okuyucuları presence bağımlılığını, Scene önbelleği gerçek mount kaydını ve okuduğu atanmış leaf'leri izler.
+- Görünmez ancestor altındaki yerleşim girdisi ve metnin görsel stili hazırlanmaz (schema/01 E1). Son ölçüm korunur; görünür olunca güncel kurallar okunur. Nesneler monte kalır; state, timer ve trigger çalışması sürer. Dahili yerleşim kaydı bir tasarım değeri üretmez.
+- Genel `add` komutu mevcut `x/y` alanlarıyla bağımsız page root'unu tek düzenlemede konumlandırır; normal biçim ve checker bir kez çalışır. App'in ekleme eylemi iki komut yerine bunu kullanır. Kabul edilen sonuç `add` ardından `place` ile aynıdır; eksik/geçersiz koordinat veya child hedefi hiçbir şey eklemeden reddedilir. Eski iki komut korunur; [08 §8.3](language/08-document-editor.md) güncellendi.
+
+**Rust denetimi.** Web ve native ürünler zaten `opt-level=3`, LTO ve tek codegen birimiyle derlenir. Değerler `Rc`, reaktif düğümler kuşaklı arena kullanır. Bu yolların kaybı debug derleme değil, gereksiz kopya ve tekrar hesaptı. Yeni bağımlılık veya `unsafe` eklenmedi. İfade normal biçimlerini bağlamdan bağımsız paylaşma denemesi checker'ın adresle tuttuğu tip bilgisi nedeniyle çıkarıldı. Parametre dönüşümü önbelleği de App ölçümünde belirgin kazanç vermediği için çıkarıldı.
+
+Yoğun yükteki erken koşularda temel sürümün de seçim/kayıt kapıları aşıldı; bunlar kabul sayılmadı. Derlemeler durduktan ve yük azaldıktan sonra `24e485a` temeli ve son kod kendi App paketleriyle sırayla iki kez ölçüldü (ikinci koşuda sıra ters):
+
+| Ölçüm | Temel | Güncel | Sınır |
+|---|---:|---:|---:|
+| İlk panel açılışı | 50,45–51,37 ms | 45,41–45,56 ms | İlk kurulum maliyeti açık |
+| Thing ekleme | 95,23–120,53 ms | 71,00–77,07 ms | İlk kurulum ve belge maliyeti açık |
+| Seçim ortancası | 13,54–14,00 ms | 13,67–13,78 ms | 16 ms |
+| Kayıt ortancası | 41,05–42,34 ms | 40,56–40,59 ms | 50 ms |
+| Yeniden açma | 8,36–9,14 ms | 8,11–8,35 ms | 100 ms |
+
+İki koşuda mevcut kapılar geçti. Bunlar release engine/CPU çizici süreleridir; Worker aktarımı ve tarayıcı sunumu dahil değildir. Önceki 47/92 ms ile farklı koşulların sayıları doğrudan karşılaştırılmaz. İlk işlemler hâlâ pahalıdır: binlerce nesnenin başlangıç kurulumu ve değişen belgenin tam checker/normal biçim işi sürer. Büyük liste ve maddeleşme yol haritası kapanmadı; Rust kullanımı tek başına ölçek garantisi değildir.
+
+Altı regresyonun önceki davranışta başarısızlığı doğrulandı. Son kodda tam kapı (1130 core, 98 App arayüzü, üç release yeniden kurma, gerçek WASM piksel/çıktı eşitliği) ve gerçek macOS pencere testi geçti. App görünümü, kaynak sınırları, yerleşim geçiş sınırı ve hız bütçeleri korunur.
+
+### Devamı: değişmez girdiler ve görünmeyen tüketiciler
+
+Ortak çekirdekte altı tekrar daha kaldırıldı:
+
+- Değişmez literal property sonuçları tanım başına paylaşılır; dinamik, bind ve hatalı kaynaklar olağan değerlendirmede kalır. Mount bağımlılığı korunur.
+- `mounted` satırı olmayan kopya, yeniden hesaplanan düğüm yerine kendi sabit hücresini tutar. Açık ve dinamik satırlar, yaşam döngüsü ve rollback aynı kalır.
+- Görünmeyen ancestor altındaki metnin içeriği ve semantics özellikleri tüketilmez; görünür olunca güncel değer okunur. State ve watcher çalışması sürer (schema/01 E1).
+- Aynı belgenin checker önbelleği canonical metni yeniden yazmadan bulunur. İç içe record sırası da karşılaştırılır; hata konumları ve düzeltmeleri korunur.
+- Değişmez şema/tanı katalogları ve şemadaki readout başlangıç değerleri thread başına paylaşılır. Her runtime'ın hücreleri, ortamı ve state'i bağımsızdır.
+- Metin aramasında grapheme indeksinin tamamı yalnız gerektiğinde kurulur. Eşleşmelerin Unicode sınırları ileri yürüyen cursor'larla izlenir. Bu, sınır taramasını doğrusallaştırır; bütün substring aramasına yeni bir karmaşıklık garantisi vermez.
+
+`c07abde` temeli ve güncel release binary, her ölçüm için ayrı süreçte sırayla iki kez çalıştırıldı; ikinci koşuda sıra ters çevrildi. Derlemeler bu sırada duruyordu:
+
+| Ölçüm | Temel | Güncel | Sınır |
+|---|---:|---:|---:|
+| İlk panel açılışı | 44,49–45,38 ms | 40,20–40,49 ms | İlk kurulum maliyeti açık |
+| Thing ekleme | 71,06–71,99 ms | 62,96–63,05 ms | Belge ve ilk kurulum maliyeti açık |
+| Seçim ortancası | 13,30–13,40 ms | 13,31–13,59 ms | 16 ms |
+| Kayıt ortancası | 40,12–40,34 ms | 39,89–39,99 ms | 50 ms |
+| Yeniden açma | 8,24–8,48 ms | 7,43–7,49 ms | 100 ms |
+| Kaydırma p95, yoğunluk 2 | 15,22–17,05 ms | 15,25–15,27 ms | Hareket hedefi 16 ms |
+| Zoom p95, yoğunluk 2 | 16,31–17,86 ms | 15,71–15,83 ms | Hareket hedefi 16 ms |
+
+Mevcut üç kapı geçti. Zoom'un en pahalı karesi 17,78 ms; her karenin hedefi tuttuğu söylenemez. İlk panel ve ekleme hâlâ pahalıdır. Bunlar engine/CPU çizici süreleridir; Worker aktarımı ve tarayıcı sunumu dahil değildir. Değişmeyen App paketiyle normalization'ın tek çağrısı yaklaşık 1 ms çıktı; yalnız bu maliyeti azaltmak için yeni dosya/ifade paylaşımı eklenmedi.
+
+Dokuz yeni regresyon ve genişletilen checker önbellek testi önceki davranışta başarısızdır. Güncel kodda tam kapı (1139 core, 98 App arayüz testi, üç release yeniden kurma ve gerçek WASM piksel/çıktı eşitliği) ile gerçek macOS pencere testi geçti. Bağımsız ajanlar değişiklikleri ve sekiz hata türünü denetledi. App tasarımı, dil kuralları, bağımlılıklar ve bütçeler değiştirilmedi. Bu bakım, büyük liste/maddeleşme yol haritasını tamamlamaz.
+
+### 8 Ekim: indeksler ve değişmeyen belge girdileri
+
+- Canvas derleme önbelleği aynı girdiyi canonical metin/hash üretmeden bulur. İfade içindeki record sırası, dış dosyalar ve girdinin gerçek türü karşılaştırılır. Ortam ve örnek scope'u her çağrıda günceldir; 256 düzey sınırı ve derleme byte hesabı korunur.
+- Hücre sayacı eşit, paylaşılmayan Expr alt ağacını geçici field/list değerlerine dönüştürmez. Eşitlik her Expr kökünde bir kez karşılaştırılır; farklı değerlerin tam hücre hesabı ve sınırı değişmez.
+- Derleyici property kaynaklarının yerlerini bit indeksleriyle hazırlar. Runtime bu yerleri ve sabit literal sonuçları doğrudan okur; kaynak önceliği, bind ve hata yolları korunur.
+- Bilinen değişmez değer derinliği tekrar yürünmez. Derinliği bilinmeyen record için eski sınırlı yürüyüş sürer.
+
+`5f91f99` ve bu değişikliklerin release binary'leri ayrı süreçlerde sırayla iki kez ölçüldü; ikinci koşuda sıra ters çevrildi, derleme çalışmıyordu:
+
+| Ölçüm | Önce | Sonra |
+|---|---:|---:|
+| İlk panel | 40,02–41,22 ms | 39,11–40,27 ms |
+| Thing ekleme | 63,73–64,61 ms | 57,97–58,36 ms |
+| Seçim ortancası | 13,34–13,77 ms | 12,71–12,82 ms |
+| Kayıt ortancası | 39,57–39,97 ms | 34,88–34,98 ms |
+| Yeniden açma | 7,52–8,24 ms | 7,43–7,69 ms |
+| Kaydırma p95, yoğunluk 2 | 15,46–15,51 ms | 14,26–14,39 ms |
+| Zoom p95, yoğunluk 2 | 15,10–15,70 ms | 14,27–14,47 ms |
+
+Mevcut üç hız kapısı geçti. Bu native koşularındaki kaydırma/zoom karelerinin tamamı 16 ms altında; en pahalıları 15,61/14,91 ms. İlk panel ve ekleme maliyeti hâlâ açık. Beş yeni regresyon eski davranışta gerçek assertion hatası verir. Tam kapı (1144 core, 98 App arayüzü, üç release yeniden kurma, gerçek WASM piksel/çıktı eşitliği) geçti; bağımsız inceleme tamamlandı. Bu aşamanın gerçek macOS pencere kontrolü bekliyor.
+
+Aynı kodun release WASM modülünde 96 karelik ölçüm, yoğunluk 2 ve seçili Thing ile kaydırma ortancasını **22,28 ms** (p95 27,44), zoom'u **18,75 ms** (p95 25,00) verdi. Bu süre engine, CPU çizim, alpha dönüşümü ve wire okumasıdır; Worker aktarımı ve tarayıcı sunumu dahil değildir. Native kapıların geçmesi web hareket hedefini kapatmaz. Web'deki piksel işi ve değişmeyen property okumalarının denetimi ayrıca profilleniyor.
+
+### 8 Ekim: değişmeyen yapı ve opak çizim
+
+- Scene'in sıralı Thing listesi bütünüyle aynıysa kabul edilmiş node, parent ve derinlik bilgisi yeniden kullanılır. Eksik parent, yinelenen kimlik, derinlik reddi veya alan ayırmanın başarısız olduğu liste bu yola girmez. Property, ortam, yerleşim ve hit sonuçları olağan biçimde güncellenir.
+- CPU çizici, opak düz bir kutunun tam kaplı iç satırlarını aynı piksellerden kopyalar. Kesirli kenarlar, yarı saydam boya ve gradient eski hesapla çizilir; görüntü değişmez.
+- Ayrılmaya başlayan Thing, `destroy` çalışmadan önce yapı bağımlılığını geçersiz kılar. Türetilmiş `@thing` okuması artık eski referansı tutmaz (05 §6.3.6, 07 §5.1/5.3).
+
+`db8d349` binary'si ve birleşik kod aynı paketle sırayla iki kez ölçüldü; ikinci koşuda sıra ters, derleme durmuştu:
+
+| Native ölçüm | Önce | Sonra |
+|---|---:|---:|
+| İlk panel | 39,17–42,31 ms | 37,91–38,04 ms |
+| Thing ekleme | 58,69–60,38 ms | 55,58–57,18 ms |
+| Seçim ortancası | 12,27–12,40 ms | 11,62–11,68 ms |
+| Kayıt ortancası | 34,27–34,29 ms | 33,77–34,44 ms |
+| Kaydırma ortancası, yoğunluk 2 | 13,09–13,17 ms | 11,80–12,10 ms |
+| Zoom ortancası, yoğunluk 2 | 13,29–13,52 ms | 11,76–11,86 ms |
+
+Mevcut üç kapı geçti. Kaydırma p95'i 12,39–13,99 ms, en pahalı karesi 20,77 ms; bütün karelerin 16 ms altında olduğu söylenemez. İlk panel ve eklemenin ilk kurulum maliyeti sürüyor. Bunlar engine/CPU çizici süreleri; Worker aktarımı ve tarayıcı sunumu dahil değil.
+
+Ayrı ölçümlerde anlamlı kazanç vermeyen adla Thing bulma önbelleği, ek çizim sınırı takibi, SIMD derleme seçeneği ve kendi `visible: false` değerine göre görsel girdileri erteleme denemesi ürüne alınmadı. Alpha dönüşümü denemesi başka piksel dağılımlarını yavaşlattığı için çıkarıldı. Bütçeler, App paketi, dil davranışları ve bağımlılıklar korunur. Üç regresyon eski kaynakta gerçek assertion hatası verir; bağımsız inceleme tamamlandı. Tam kapı (1146 core, 98 App arayüz testi, üç release yeniden kurma ve gerçek WASM piksel/çıktı eşitliği) ile gerçek macOS pencere testi geçti. Güncel web’de toolbar seçimi, Properties kaydırması, pan ve zoom diagnostic üretmedi.
+
+Aynı modüllerin gerçek release WASM kıyasında yoğunluk 2 ve seçili Thing ile kaydırma ortancası 17,61–17,76 ms’den **15,18–15,39 ms**’ye, zoom 17,07–17,35 ms’den **15,01–16,02 ms**’ye indi. Kaydırma p95’i 16,84–16,90 ms; zoom p95’i 15,96–19,04 ms ve en pahalı karesi 79,71 ms. Bu uç değer çıkarılmadı; nedeni kanıtlanmadı. Derlemeler durmuştu. Worker aktarımı ve tarayıcı sunumu bu ölçüme dahil değildir. Web hareket hedefi, ilk panel ve ekleme işi hâlâ açık; native kapıların geçmesi bunları kapatmaz.
+
+### 8 Ekim: opaklık kanıtı ve asenkron kare talebi
+
+Çizici, gerçekten yeniden boyadığı opak bölgeyi genel host’a bildirir. Web bu bölgeyi alpha taraması yapmadan kopyalar; kanıtlanmayan, maskeli veya saydam alan eski dönüşümü kullanır. Boşluk içeren dikdörtgen birleşimi opaklık kanıtı sayılmaz. Piksel oracle’ı bütün blend türlerini, clip, mask, resize ve hata durumlarını karşılaştırır.
+
+Worker meşgulken gözlenen uygun kare talebi artık tek kayıt olarak korunur. Önceki çıktı uygulanınca hâlâ gereken talep güncel zamanla gönderilir; tick’ler birikmez. Sonradan tek başına gelen input eski bir vsync’i kullanamaz. Genel host kuralı 07 §2.3 ve 09 §4.8’de birlikte açıklanır. Bu zamanlama düzeltmesinin tarayıcı FPS kazancı henüz ölçülmedi.
+
+Önceki birleşik sürüm ile güncel gerçek Cargo release WASM, iki ters sırada aynı paketle ölçüldü; derleme çalışmıyordu:
+
+| Yoğunluk 2, seçili Thing | Önce ortanca / p95 | Sonra ortanca / p95 |
+|---|---|---|
+| Kaydırma | 15,06–15,08 / 15,90–16,58 ms | 14,34–14,56 / 15,11–15,47 ms |
+| Zoom | 14,23–14,86 / 15,27–16,24 ms | 13,75–14,02 / 14,68–15,10 ms |
+
+Güncel en pahalı kaydırma karesi 15,95 ms, zoom karesi 16,01 ms’dir. Önceki 79,71 ms uç değeri bu iki koşuda tekrarlanmadı; nedeni çözülmüş sayılmaz. Ölçüm engine, CPU çizim, alpha dönüşümü ve wire okumasıdır; Worker aktarımı ve tarayıcı sunumunu içermez. Harici ANE işi koşu sınırlarında çoğunlukla %97–100 CPU kullanıyordu; örnek çıkarılmadı.
+
+Native kapılar geçti: seçim 11,58–11,64 ms, kayıt 33,89–33,98 ms, yeniden açma 7,22–7,26 ms. İlk panel 37,73–38,47 ms, Thing ekleme 55,73–56,19 ms kaldı. Bu iki ilk işlem için gerçek fresh-process faz ölçümü sürüyor; sıcak belge önbelleğiyle tekrarlanan eski profil onların checker maliyetini kanıtlamaz. Büyük liste/maddeleşme yolu ayrı kalır. Ürün bağımlılığı, App tasarımı ve bütçeler değişmedi.
+
+## 6 Ekim değişmeyen ağaçların tekrar kullanımı
+
+- Ortak runtime'ın yapı kaydı aynı kaldığında engine monte Thing listesini yeniden kurmaz. Ağacı dolaşırken her parent için geçici child listesi de oluşturulmaz.
+- Yerleşim girdileri değişmediyse aynı kayıt korunur; üstten gelen görünürlük, etkinlik ve düzenlenebilirlik yeniden hesaplanır. Child indeksleri yalnız yapı değişince kurulur.
+- `each` sıralaması artık yapı kaydını günceller. Böylece `structure.children` okuyan türetilmiş değerler eski sırayı tutmaz; liste önbelleği de gerçek sırayı izler. Bu, 07 §5 ve §9'daki mevcut kuralların düzeltmesidir.
+
+App tasarımı, ürün davranışları ve hız bütçeleri değişmedi. Yapı tekrarını ve eski sıra okumasını yakalayan iki regresyon düzeltmeden önce başarısızdır; güncel kodda geçer. Tam kontrol seti (1124 core, 98 App arayüz testi ve üç release yeniden kurma koşusu), gerçek macOS pencere testi ve gerçek WASM piksel/çıktı eşitliği geçti. Güncel web'de toolbar kökü ve iç instance seçimi, Properties ve tuval kaydırması diagnostic üretmedi.
+
+Kurucu diğer bilgisayar işlerinin sürdüğünü bildirdi; başlangıçtaki yoğun yük ve profiler altındaki süreler kabul sayılmadı. Derlemeler bittikten ve makine yükü azaldıktan sonra `37d9b4b` temelinin saklanan release binary'si ile güncel binary aynı App paketiyle sırayla ölçüldü:
+
+| Ölçüm | Temel | Güncel | Sınır |
+|---|---:|---:|---:|
+| Seçim ortancası, üç koşu | 14,80–14,90 ms | 13,23–13,29 ms | 16 ms |
+| Kayıt ortancası, üç koşu | 40,83–40,99 ms | 40,35–40,72 ms | 50 ms |
+| Yeniden açma | — | 8,17 ms | 100 ms |
+| Kaydırma, yoğunluk 2 | 16,14 ms | 13,97 ms | hareket hedefi 16 ms |
+| Zoom, yoğunluk 2 | 16,18 ms | 14,14 ms | hareket hedefi 16 ms |
+
+Üç seçim/kayıt koşusu ve yeniden açma kapısı geçti. Hareket koşusunda kaydırma/zoom p95'i 14,65/15,02 ms'dir; zoom'un en pahalı karesi 16,05 ms'dir. Ortancaların geçmesi her karenin hedefi tuttuğu anlamına gelmez. İlk panel açılışı 47,31 ms, yeni Thing ekleme 92,48 ms ve seçim koşularındaki en pahalı kare 50,58 ms ile ilk kurulum ve pahalı geçişler açık kalır. Büyük liste yol haritası sürer; Worker aktarımı ve tarayıcı sunumu bu engine/çizici ölçümlerine dahil değildir.
+
+## 6 Ekim ortak önbellek bakımı
+
+Seçim ve property kaydındaki maliyet için üç genel düzeltme yapıldı:
+
+- Yerleşim girdisi, metin veya çocuk sırası değişen alt ağacın eski sanal ölçümü geçersizdir. Değişen öğe yeniden ölçülür; eski ölçüm grup ortalamasına girmez. Seçim geçişindeki `R7205` bu eksiklikten doğuyordu.
+- Yerleşim girdisi önbelleği yalnız gerçekten okuduğu property sonuçlarını izler. Boya veya semantics için yapılan bağımsız okumalar aynı Thing'in yerleşimini gereksiz yere yeniden okutmaz.
+- Hatasız belgenin tam checker kontrolünde bulunan statik tür bilgisi, aynı değişmez düğümleri derleyen Canvas tarafından kullanılır. Hatalı belgelerin ayıklama ve yeniden kontrol yolu korunur.
+
+App tasarımı, özellikler, üç yerleşim geçişi sınırı ve 16/50/100 ms bütçeleri değişmedi. İki yeni regresyon testi eski commit'te başarısızdır; güncel düzeltmeyle geçer. Tam kontrol setinin normal testleri ve üç release yeniden kurma koşusu kapanmadan önce geçti; kalan biçim/lint, web derlemesi ve JS kontrolleri bilgisayar açılınca tamamlandı. Gerçek macOS pencere testi ve canlı web'de toolbar kökünden iç instance'a geçiş ile Properties kaydırması geçti; diagnostic çıkmadı.
+
+`a68d167` temelinin saklanan release binary'si ve güncel binary, aynı App paketiyle sırayla üçer kez ölçüldü. Tablo, her koşudaki 20 işlemin ortancalarının aralığıdır:
+
+| Ölçüm | Temel | Güncel | Sınır |
+|---|---:|---:|---:|
+| Seçim ortancası | 15,15–15,22 ms | 14,67–14,86 ms | 16 ms |
+| Kayıt ortancası | 46,20–48,24 ms | 40,79–41,23 ms | 50 ms |
+| Yeniden açma | — | 9,06 ms | 100 ms |
+
+Üç seçim/kayıt koşusu ve yeniden açma kapısı geçti. Önceki 19,79/56,07 ms kayıtları bu oturumda temel binary'de tekrarlanmadı; iyileşme aynı oturumdaki karşılaştırmayla değerlendirilir. Bilgisayar kapanmadan önceki yoğun harici yük altında alınan süreler kabul sonucu sayılmadı.
+
+**Kalan sınırlar.** Bu kapılar ortancaları denetler. Güncel ölçümde ilk Properties açılışı 55,87 ms, yeni Thing ekleme 95,62 ms; seçim koşularındaki en pahalı kare 49,30 ms'dir. Yoğunluk 2'de sürekli pan/zoom ortancası 16,29/16,41 ms, p95 17,52/17,29 ms'dir; 16 ms hareket hedefi ve büyük liste yol haritası açık kalır. Ortanca kapılarının geçmesi bu tek seferlik maliyetleri kapatmaz. Worker aktarımı ve tarayıcı sunumu bu engine/çizici ölçümlerinin dışındadır.
+
+## 6 Ekim instance katmanları
+
+Tam kontrol seti, üç yeniden kurma koşusu ve gerçek macOS pencere testi geçti. Aynı release test binary'siyle mevcut App ve önceki `9fd4f36` paketi sırayla ölçüldü:
+
+| Ölçüm | Önceki paket | Mevcut App | Sınır |
+|---|---:|---:|---:|
+| Seçim ortancası | 19,67 ms | 19,79 ms | 16 ms |
+| Kayıt ortancası | 49,25 ms | 56,07 ms | 50 ms |
+| Yeniden açma | — | 9,58 ms | 100 ms |
+
+**Seçim ve kayıt kapıları geçmedi.** Yeni katmanların kayıt maliyeti bu karşılaştırmada yaklaşık 7 ms arttı. Başka bir tarayıcı testi işlemciyi yoğun kullanırken iki paket de çok daha yüksek süreler verdi; bu ölçümler kabul sonucu değildir. Ara metadata'yı küçültme denemesi hız kazandırmadı ve App'e alınmadı. Sınırlar değişmedi; genel performans işi açık kalır.
+
+## 6 Ekim seçim işaretleri
+
+Tam kontrol ve üç yeniden kurma testi geçti. Ağır koşular bittikten sonra release ölçümü: commit **46,58 ms**, yeniden açma **8,23 ms**; bu iki kapı geçti. Seçim ortancası **16,10 ms**, yalnız seçim testinin tekrarlarında **16,51 / 16,38 ms**: **16 ms kapısı geçmedi**. Aynı test binary’siyle önceki `b2984c3` App paketi **15,81 ms** verdi. Bu aşama performans yönünden kapanmış sayılmaz; sınır veya işlevler değiştirilmedi.
+
+## 5 Ekim bakımı
+
+- Değişmeyen şema türleri ve imzaları tekrar çözülmez. Paylaşılan yerel state türü, aynı derinlikte bir kez denetlenir; doğrulama kuralları korunur.
+- Canlı hücre sayacı değişen ifade düğümünün alanlarını karşılaştırır; ortak alt ağaçları baştan saymaz. Tam sayımla eşitlik ve `LIVE_CELLS` sınırı korunur.
+- İç içe sanal listede gerçek `fit` ölçümüne alt öğelerin tahminleri karışmaz. Pencere dışındaki öğeler ölçü için dizilmez veya çizilmez; ayrı scroller bağımsız kalır. Üç geçiş sınırı değişmez.
+
+Mac release, diğer ağır koşular bittikten sonra: seçim ortancası **14,70 ms** (sınır 16), commit ortancası **47,97 ms** (sınır 50), yeniden açma **10,31 ms** (sınır 100). Seçim ve yeniden açma testleri de artık sınır aşımında başarısızdır. Ara koşularda sistem yüküyle seçim 22,97 ms ve commit 51,74 ms görüldü; bunlar kabul sonucu sayılmadı. Bu bakım, aşağıdaki maddeleşme yol haritasını tamamlanmış saymaz.
+
+## Sürekli girdi — 5 Ekim
+
+Web profili engine ve CPU çiziminin tarayıcının ana iş parçacığını tuttuğunu gösterdi. [Karar #13](decisions.md) uygulanır: engine, WASM belleği ve çizici Worker'dadır. Ana tarafta input, platform istekleri ve sunum kalır. Tek sıralı mesaj akışı korunur; bitmemiş karenin arkasına yeni tick birikmez. Yalnız değişen piksel dikdörtgenleri aktarılır.
+
+Ortak katmanda değişmeyen yerleşim girdisi ve üst öğenin Facts'ı ödünç alınır; bütün Style yeniden kopyalanmaz. Aynı mount kimliklerinin haritaları korunur; sıra değişimi, kaldırma ve yeniden mount yeni listeye yansır. Çizici kaplamayı değiştiği kenarlarda hesaplar, sabit kaplamalı aralıkları toplu doldurur. Tam opak boya ve alpha dönüşümü blok kopyalar. Kesirli kenarlar, saydamlık, clip ve damage sonucu aynı kalır; tasarım property’si veya App ayrımı eklenmez.
+
+Ölçüm: `cargo test --release -p desen-app-tests --test app_web playground_times -- --ignored --nocapture` engine/çizici ayrımını; `node app/tests/tools/motion.mjs` gerçek release WASM’de 96 karelik yön değişimi ve zoom'u ölçer. İkincisi Worker aktarımı ve tarayıcı sunumunu içermez. Bu araçların süre yazdırması 16 ms hedefinin karşılandığı anlamına gelmez; aşağıdaki büyük liste yol haritası da açık kalır.
+
+
+Aynı 1280×800 tasarımda, seçili Thing ve açık Properties ile 96 hareket karesi; release WASM, yoğunluk 2:
+
+| İşlem | Önce ortanca / p95 | Sonra ortanca / p95 |
+|---|---|---|
+| Pan | 72,40 / 80,84 ms | 20,14 / 21,70 ms |
+| Zoom | 81,07 / 154,68 ms | 19,36 / 20,25 ms |
+
+Yoğunluk 1'de boş seçimle pan 21,63 → 6,46 ms, zoom 20,72 → 6,33 ms. Bunlar engine ve CPU çizimidir; Worker aktarımı ve tarayıcı sunumu ayrıca süre alır. **16 ms hareket hedefi yoğunluk 2'de karşılanmadı.** Genel sahne dolaşımı ve piksel sunumu hâlâ maliyetlidir; aşağıdaki yol haritası açık kalır. Son macOS tam ekran sunum ölçümü 21,11 ms, 64×64 hasarda 0,11 ms'dir.
+
+Tam kapı, üç arayüzden yeniden kurma ve gerçek macOS pencere koşusu geçti. Worker ve doğrudan WASM aynı sekiz karede bütün pikselleri ve çıktıları üretti. Release kapıları: seçim 14,79 ms, commit 45,04 ms, yeniden açma 8,75 ms. Bunların geçmesi sürekli hareket hedefini kabul edilmiş saymaz; insan kontrolü [listede](../app/docs/human-run.md) bekliyor.
 
 ## Model: mount ve maddeleşme
 

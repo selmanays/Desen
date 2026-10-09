@@ -4,7 +4,8 @@
 //! painted whole (09 §3.2 item 6) on any stack.
 
 use crate::blur::{self, BlurScratch};
-use crate::composite::{Surface, apply_alpha_mask, composite_layer, fill_box, fill_mask, over};
+use crate::border::Pattern;
+use crate::composite::{Opaque, Surface, apply_alpha_mask, composite_layer, fill_box, fill_mask, over};
 use crate::geom::{Mat3, PixelRect};
 use crate::glyph::{self, Entry, Glyph, GlyphCache, GlyphKey, Outline, Shape};
 use crate::paint::{Px, Shader, premultiply};
@@ -37,6 +38,7 @@ pub struct Renderer {
     surfaces: Vec<Vec<u8>>,
     colors: Vec<Px>,
     damage: Vec<PixelRect>,
+    opaque: Vec<PixelRect>,
     columns: Vec<f64>,
     coverage: Vec<u8>,
     region: RegionScratch,
@@ -53,6 +55,12 @@ impl Renderer {
     /// caller's buffer lost its content.
     pub fn invalidate(&mut self) {
         self.last_size = None;
+        self.opaque.clear();
+    }
+
+    /// Whether one region repainted by the last render is known fully opaque.
+    pub fn pixels_opaque(&self, rect: PixelRect) -> bool {
+        !rect.is_empty() && self.opaque.iter().any(|opaque| opaque.contains_rect(&rect))
     }
 
     /// Glyph resources currently held.
@@ -64,6 +72,7 @@ impl Renderer {
     /// (premultiplied RGBA8, row-major, `frame.size`).
     pub fn render(&mut self, frame: &Frame, pixels: &mut [u8]) -> Result<RenderReport, RenderError> {
         self.skipped = Skipped::NONE;
+        self.opaque.clear();
         for resource in &frame.resources.add {
             self.add_resource(resource);
         }
@@ -107,15 +116,28 @@ impl Renderer {
             rects.push(full);
         }
         self.last_size = Some(frame.size);
-        let mut targets = Targets { frame: Surface { data: pixels, rect: full }, layers: Vec::new() };
+        let mut opaque = Opaque { rect: PixelRect::EMPTY, full: false };
+        let mut targets = Targets {
+            frame: Surface { data: pixels, rect: full, opaque: Some(&mut opaque) },
+            layers: Vec::new(),
+        };
         let mut open = Vec::new();
         let mut painted = PixelRect::EMPTY;
         for rect in &rects {
             if rect.is_empty() {
                 continue;
             }
-            targets.frame.clear(*rect);
+            if let Some(opaque) = &mut targets.frame.opaque {
+                opaque.rect = *rect;
+                opaque.full = false;
+            }
+            if !first_paint_covers(&frame.root, *rect) {
+                targets.frame.clear(*rect);
+            }
             self.paint_tree(&frame.root, *rect, &mut targets, &mut open);
+            if targets.frame.opaque.as_ref().is_some_and(|opaque| opaque.full) {
+                self.opaque.push(*rect);
+            }
             painted = painted.union(rect);
         }
         self.damage = rects;
@@ -244,13 +266,13 @@ impl Renderer {
             && let Some((mut mask_data, rect)) = targets.pop()
         {
             if let Some(mut surface) = targets.get(done.target) {
-                apply_alpha_mask(&mut surface, &Surface { data: &mut mask_data, rect });
+                apply_alpha_mask(&mut surface, &Surface { data: &mut mask_data, rect, opaque: None });
             }
             self.surfaces.push(mask_data);
         }
         if let Some((mut data, rect)) = targets.pop() {
             if let Some(mut dst) = targets.get(isolation.dst) {
-                let src = Surface { data: &mut data, rect };
+                let src = Surface { data: &mut data, rect, opaque: None };
                 composite_layer(
                     &mut dst,
                     &src,
@@ -525,10 +547,6 @@ impl Renderer {
             if widths[i] == 0.0 {
                 continue;
             }
-            if side.style != BorderStyle::Solid {
-                self.skipped.insert(Skipped::BORDER_STYLE);
-                continue;
-            }
             shaders[i] = self.shader(&side.paint, m);
         }
         if shaders.iter().all(Option::is_none) {
@@ -553,7 +571,7 @@ impl Renderer {
         // One paint for every side with a width: a single band fill.
         let first = sides.iter().zip(&widths).find(|(_, w)| **w > 0.0).map(|(s, _)| (&s.paint, s.style));
         let uniform = sides.iter().zip(&widths).all(|(s, w)| *w == 0.0 || Some((&s.paint, s.style)) == first);
-        if uniform {
+        if uniform && first.is_some_and(|(_, style)| style == BorderStyle::Solid) {
             if let Some(shader) = shaders.iter().flatten().next().copied() {
                 self.fill_edges(FillRule::NonZero, &shader, dst, clip);
             }
@@ -585,7 +603,8 @@ impl Renderer {
             );
             wedges[i] = Some(mask);
         }
-        mix_sides(dst, &band, &wedges, &shaders, clip);
+        let patterns = std::array::from_fn(|i| Pattern::new(sides[i].style, i, rect, radii, widths, m));
+        mix_sides(dst, &band, &wedges, &shaders, &patterns, clip);
         self.masks.push(band);
         for mask in wedges.into_iter().flatten() {
             self.masks.push(mask);
@@ -720,10 +739,16 @@ struct Targets<'p> {
 impl Targets<'_> {
     fn get(&mut self, target: usize) -> Option<Surface<'_>> {
         match target.checked_sub(1) {
-            None => Some(Surface { data: &mut *self.frame.data, rect: self.frame.rect }),
-            Some(i) => {
-                self.layers.get_mut(i).map(|(data, rect)| Surface { data: data.as_mut_slice(), rect: *rect })
-            }
+            None => Some(Surface {
+                data: &mut *self.frame.data,
+                rect: self.frame.rect,
+                opaque: self.frame.opaque.as_deref_mut(),
+            }),
+            Some(i) => self.layers.get_mut(i).map(|(data, rect)| Surface {
+                data: data.as_mut_slice(),
+                rect: *rect,
+                opaque: None,
+            }),
         }
     }
 
@@ -890,6 +915,7 @@ fn mix_sides(
     band: &Mask,
     wedges: &[Option<Mask>; 4],
     shaders: &[Option<Shader<'_>>; 4],
+    patterns: &[Option<Pattern>; 4],
     clip: PixelRect,
 ) {
     let area = band.rect.intersect(&clip).intersect(&dst.rect);
@@ -901,13 +927,17 @@ fn mix_sides(
             }
             let mut sum = 0u32;
             let mut acc = [0u32; 4];
-            for (wedge, shader) in wedges.iter().zip(shaders) {
+            for ((wedge, shader), pattern) in wedges.iter().zip(shaders).zip(patterns) {
                 let Some(wedge) = wedge else { continue };
                 let w = u32::from(wedge.at(x, y));
+                if w == 0 {
+                    continue;
+                }
                 sum += w;
                 if let Some(shader) = shader {
+                    let coverage = pattern.as_ref().map_or(255, |p| p.coverage(x, y));
                     for (a, c) in acc.iter_mut().zip(shader.at(x, y)) {
-                        *a += w * u32::from(c);
+                        *a += w * ((u32::from(c) * u32::from(coverage) + 127) / 255);
                     }
                 }
             }
@@ -918,6 +948,53 @@ fn mix_sides(
             if let Some(px) = dst.pixel_mut(x, y) {
                 over(px, color, cov);
             }
+        }
+    }
+}
+
+/// The first paint must overwrite every damaged pixel before reading it.
+/// Only plain layers and exact axis-aligned solid boxes are considered.
+fn first_paint_covers(mut layer: &Layer, damage: PixelRect) -> bool {
+    let mut m = Mat3::IDENTITY;
+    loop {
+        if layer.opacity != 1.0
+            || layer.blend != Blend::Normal
+            || layer.blur != 0.0
+            || !layer.filters.is_empty()
+            || layer.backdrop.is_some()
+            || layer.clip.is_some()
+            || layer.mask.is_some()
+        {
+            return false;
+        }
+        m = m.mul(&Mat3::from_frame(&layer.transform));
+        if !m.is_finite() || !m.is_axis_aligned() {
+            return false;
+        }
+        match layer.parts.first().map(|part| &part.kind) {
+            Some(PartKind::Layer(child)) => layer = child,
+            Some(PartKind::Rect(rect)) => {
+                if !rect.shadows.is_empty()
+                    || rect.radii.iter().any(|p| p.x != 0.0 || p.y != 0.0)
+                    || !matches!(&rect.fill, Some(Paint::Solid(color)) if color.a == 255)
+                {
+                    return false;
+                }
+                let Some([x0, y0, x1, y1]) = finite_rect(&rect.bounds) else {
+                    return false;
+                };
+                if x0 >= x1 || y0 >= y1 {
+                    return false;
+                }
+                let [ax, ay] = m.map(x0, y0);
+                let [bx, by] = m.map(x1, y1);
+                return [ax, ay, bx, by].iter().all(|v| v.is_finite())
+                    && ax.min(bx) <= f64::from(damage.x0)
+                    && ay.min(by) <= f64::from(damage.y0)
+                    && ax.max(bx) >= f64::from(damage.x1)
+                    && ay.max(by) >= f64::from(damage.y1);
+            }
+            _ => return false,
         }
     }
 }

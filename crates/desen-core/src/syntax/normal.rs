@@ -7,8 +7,9 @@
 use std::rc::Rc;
 
 use super::document::{
-    Collection, Contract, Field, File, FileNote, LineNote, Manifest, Member, MemberDecl, ModeValue, Note,
-    Package, Param, Rename, Sample, Section, Thing, ThingTree, TypeDecl, TypeFile, Use, VarEntry,
+    CanvasPlacement, Collection, Contract, DesignPage, Field, File, FileNote, LineNote, Manifest, Member,
+    MemberDecl, ModeValue, Note, Package, Param, Rename, Sample, Section, Thing, ThingTree, TypeDecl,
+    TypeFile, Use, VarEntry,
 };
 use super::node::{BinaryOp, DeclEntry, EventDecl, MatchArm, MatchSubject, Node, UnaryOp, expr};
 use super::order::{sort_members, sort_properties};
@@ -167,6 +168,7 @@ pub(crate) fn for_each_child(node: &Node, f: &mut dyn FnMut(&Value)) {
         | Node::Reload { .. }
         | Node::Undo { .. }
         | Node::Redo { .. }
+        | Node::ClearHistory { .. }
         | Node::TNamed { .. }
         | Node::TSymbol { .. } => {}
         Node::Thing { keys: items, .. }
@@ -285,9 +287,19 @@ pub(crate) fn for_each_child(node: &Node, f: &mut dyn FnMut(&Value)) {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    static DEPTH_WALKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// True when `value` nests deeper than `budget` levels; each list, record
-/// and node is one level. The walk never goes deeper than `budget`.
+/// and node is one level. An unknown depth uses a walk bounded by `budget`.
 pub(crate) fn depth_exceeds(value: &Value, budget: usize) -> bool {
+    if let Some(depth) = value.cached_nesting() {
+        return depth > budget;
+    }
+    #[cfg(test)]
+    DEPTH_WALKS.with(|walks| walks.set(walks.get() + 1));
     let children_exceed = |budget: usize| -> bool {
         let Some(below) = budget.checked_sub(1) else {
             return true;
@@ -669,6 +681,24 @@ pub fn normalize_manifest(manifest: &Manifest) -> Manifest {
     }
 }
 
+pub fn normalize_page(page: &DesignPage) -> DesignPage {
+    DesignPage {
+        name: page.name.clone(),
+        trees: page.trees.iter().map(normalize_tree).collect(),
+        placements: page
+            .placements
+            .iter()
+            .map(|(name, point)| {
+                let coordinate = |n: f64| if n == 0.0 { 0.0 } else { n };
+                (name.clone(), CanvasPlacement { x: coordinate(point.x), y: coordinate(point.y) })
+            })
+            .collect(),
+        note: norm_note(&page.note),
+        file: norm_file_note(&page.file),
+        placements_note: norm_line_note(&page.placements_note),
+    }
+}
+
 pub fn normalize_file(file: &File) -> File {
     match file {
         File::Package { language, manifest } => {
@@ -679,6 +709,7 @@ pub fn normalize_file(file: &File) -> File {
         File::Variables(collection) => File::Variables(normalize_collection(collection)),
         File::Sample(sample) => File::Sample(normalize_sample(sample)),
         File::Thing(tree) => File::Thing(normalize_tree(tree)),
+        File::Page(page) => File::Page(normalize_page(page)),
     }
 }
 
@@ -690,8 +721,71 @@ pub fn normalize_package(package: &Package) -> Package {
         contract: package.contract.as_ref().map(normalize_contract),
         types: package.types.as_ref().map(normalize_types),
         variables: package.variables.iter().map(|(k, c)| (k.clone(), normalize_collection(c))).collect(),
-        screens: package.screens.iter().map(|(k, t)| (k.clone(), normalize_tree(t))).collect(),
+        pages: package.pages.iter().map(|(k, p)| (k.clone(), normalize_page(p))).collect(),
         templates: package.templates.iter().map(|(k, t)| (k.clone(), normalize_tree(t))).collect(),
         samples: package.samples.iter().map(|(k, s)| (k.clone(), normalize_sample(s))).collect(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cached_depth_skips_walks() {
+        let flat_record = Value::record([(Rc::from("value"), Value::None)].into_iter().collect());
+        let nested = Value::expr(Node::Call {
+            function: Rc::from("example"),
+            args: vec![Value::list(vec![flat_record.clone()])],
+        });
+        for (value, depth) in [
+            (Value::None, 0),
+            (Value::list(Vec::new()), 1),
+            (flat_record, 1),
+            (Value::expr(Node::SelfRef), 1),
+            (nested.clone(), 3),
+        ] {
+            assert_eq!(value.nesting(), depth);
+            DEPTH_WALKS.set(0);
+            for budget in 0..=4 {
+                assert_eq!(depth_exceeds(&value, budget), depth > budget);
+            }
+            assert_eq!(DEPTH_WALKS.get(), 0, "known depth does not visit children");
+        }
+
+        let mut replaced = Record::new();
+        replaced.insert(Rc::from("value"), Value::None);
+        replaced.insert(Rc::from("value"), nested);
+        let replaced = Value::record(replaced);
+        assert_eq!(replaced.cached_nesting(), None);
+        for budget in 0..=5 {
+            DEPTH_WALKS.set(0);
+            assert_eq!(depth_exceeds(&replaced, budget), 4 > budget);
+            assert_eq!(DEPTH_WALKS.get(), 1, "only the unknown record is walked");
+            assert_eq!(replaced.cached_nesting(), None, "the bounded check does not count the depth");
+        }
+        assert_eq!(replaced.nesting(), 4);
+        DEPTH_WALKS.set(0);
+        assert!(!depth_exceeds(&replaced, 4));
+        assert_eq!(DEPTH_WALKS.get(), 0);
+
+        let limit = crate::eval::limits::VALUE_NESTING;
+        let depth = limit + 1;
+        let (mut known, mut unknown) = (Value::None, Value::None);
+        for _ in 0..depth {
+            known = Value::list(vec![known]);
+            let mut record = Record::new();
+            record.insert(Rc::from("value"), Value::None);
+            record.insert(Rc::from("value"), unknown);
+            unknown = Value::record(record);
+        }
+        for budget in [0, 1, limit - 1, limit, depth, depth + 1] {
+            DEPTH_WALKS.set(0);
+            assert_eq!(depth_exceeds(&known, budget), depth > budget);
+            assert_eq!(DEPTH_WALKS.get(), 0);
+            assert_eq!(depth_exceeds(&unknown, budget), depth > budget);
+            assert_eq!(DEPTH_WALKS.get(), depth.min(budget + 1), "unknown depth stops at the budget");
+            assert_eq!(unknown.cached_nesting(), None);
+        }
     }
 }

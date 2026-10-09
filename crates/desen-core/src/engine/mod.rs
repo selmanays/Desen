@@ -22,6 +22,7 @@ pub mod input;
 pub mod load;
 pub mod pipeline;
 pub mod program;
+mod resizing;
 pub mod running;
 pub mod scene;
 pub mod semantics;
@@ -45,7 +46,7 @@ use self::draw::{Editing, device_size};
 use self::hit::hit_test;
 use self::input::{Cx, InputState, TaskOut};
 use self::load::{LoadError, LoadedDocument, load_document};
-use self::pipeline::{PhaseReport, Pipeline, View};
+use self::pipeline::{LayoutTask, PhaseReport, Pipeline, View};
 use self::program::{Inert, Program};
 use self::scene::{Geometry, Scene, SceneThing, ThingId};
 use self::semantics::Semantics;
@@ -298,6 +299,7 @@ impl Engine {
             reason: None,
             diagnostics: found.iter().map(load_diagnostic).collect(),
         };
+        running.runtime_mut().set_bindings(&document.package, load.bindings.as_deref());
         running.runtime_mut().set_package_files(std::mem::take(&mut document.files));
         self.program = Box::new(running);
         self.document = Some(document);
@@ -347,8 +349,12 @@ impl Engine {
         if let Some(thing) = self.input.take_reveal() {
             self.pipeline.reveal(thing, t);
         }
-        // The scene changes only in tasks: a frame without one has no
-        // layout work unless layout left some for it.
+        if let Some(thing) = self.input.manipulating_thing() {
+            self.pipeline.suppress_anchoring(thing);
+        }
+        // A completion handler's new mounts receive their first completion
+        // in another frame, after their own geometry has settled.
+        self.dirty |= self.program.layout_completion_pending();
         let report = if self.dirty || self.pipeline.needs_layout() {
             self.layout_phase(&view, editing.as_ref(), t, out)
         } else {
@@ -359,8 +365,9 @@ impl Engine {
                 "R7205",
                 "Layout input was still changing after 3 layout passes; the rest waits for the next frame.",
             ));
-            out.schedule.vsync = true;
         }
+        out.schedule.vsync |= self.pipeline.needs_layout();
+        out.schedule.vsync |= self.program.layout_completion_pending();
         self.input.forget_unmounted(&self.pipeline);
         let animating = scrollbars_due(&self.pipeline, t, &mut out.schedule);
         let caret_due = self.input.caret_due(t, blink);
@@ -391,7 +398,8 @@ impl Engine {
         if paint {
             self.drawn = Some((self.program.version(), editing));
         }
-        self.dirty = false;
+        self.dirty = !self.input.focus_requests.is_empty();
+        out.schedule.vsync |= self.dirty;
         // Hover follows content that moved under a pointer at rest
         // (07 §7.3), on the geometry just painted.
         let mut task = TaskOut::default();
@@ -431,20 +439,44 @@ impl Engine {
     ) -> PhaseReport {
         let mut task = TaskOut::default();
         let report = {
-            let mut layout_task = |program: &mut (dyn Program + 'static), pipeline: &Pipeline| {
-                let geometry = pipeline.geometry();
-                program.begin_task(&geometry, program::TaskKind::Layout, t);
-                for (thing, leaf, value) in pipeline.sync_writes() {
-                    program.write_bind(&geometry, *thing, *leaf, value.clone());
-                }
-                let effects = program.end_task(&geometry);
-                task.requests.extend(
-                    effects.storage.into_iter().map(|(key, value)| Request::StorageWrite { key, value }),
-                );
-                task.diagnostics.extend(program.take_diagnostics());
-            };
-            self.pipeline.layout_phase(&mut *self.program, view, editing, &mut layout_task)
+            let mut focus_applied = false;
+            let mut layout_task =
+                |program: &mut (dyn Program + 'static), pipeline: &mut Pipeline, kind: LayoutTask| {
+                    let geometry = pipeline.geometry();
+                    if kind == LayoutTask::Completed {
+                        program.history_layout_complete();
+                    }
+                    program.begin_task(&geometry, program::TaskKind::Layout, t);
+                    if kind == LayoutTask::Feedback {
+                        program.history_sync(true);
+                        for (thing, leaf, value) in pipeline.sync_writes() {
+                            program.write_bind(&geometry, *thing, *leaf, value.clone());
+                        }
+                        program.history_sync(false);
+                    }
+                    if !focus_applied {
+                        let mut cx = Cx { program, pipeline, env: &self.environment, t, out: &mut task };
+                        self.input.layout_focus(&mut cx);
+                        focus_applied = true;
+                    }
+                    if kind == LayoutTask::Completed {
+                        program.layout_completed(&geometry);
+                    }
+                    let effects = program.end_task(&geometry);
+                    task.requests.extend(effects.requests);
+                    task.focus.extend(effects.focus);
+                    task.diagnostics.extend(program.take_diagnostics());
+                    if let Some(thing) = self.input.take_reveal() {
+                        pipeline.reveal(thing, t);
+                    }
+                };
+            self.pipeline.layout_phase_with_completion(&mut *self.program, view, editing, &mut layout_task)
         };
+        // A completion handler can mount a new history owner. Its initial
+        // geometry belongs to the baseline once the remaining passes settle.
+        if !self.pipeline.needs_layout() {
+            self.program.history_layout_complete();
+        }
         // The runtime mounts nothing deeper than THING_DEPTH; the pipeline
         // leaves out what another scene lists deeper (07 §8.7).
         for thing in self.pipeline.take_refused() {
@@ -469,11 +501,11 @@ impl Engine {
                 self.environment = launch.environment.clone();
                 self.cursors = launch.cursors.clone();
                 self.input.environment(&self.environment);
+                self.input.launch_modality(self.environment.modality);
                 self.phase = Phase::Launched;
                 let effects = self.program.launch(&self.pipeline.geometry(), &launch, t);
-                out.requests.extend(
-                    effects.storage.into_iter().map(|(key, value)| Request::StorageWrite { key, value }),
-                );
+                out.requests.extend(effects.requests);
+                self.input.focus_requests.extend(effects.focus);
                 self.diagnostics.extend(self.program.take_diagnostics());
                 self.pipeline.invalidate();
                 self.dirty = true;
@@ -516,6 +548,8 @@ impl Engine {
             }
             MessageBody::Input(input) => {
                 self.dirty = true;
+                self.input.prepare_input(&input.kind);
+                self.sync_pointer_readouts();
                 let mut task = TaskOut::default();
                 {
                     let mut cx = Cx {
@@ -546,18 +580,38 @@ impl Engine {
                 self.finish_task(task, t, out);
                 out.inputs.extend(queued.input_ids.iter().map(|&id| InputResult { id, consumed }));
             }
-            // No request of this engine is answered with a response or
-            // data yet; a stray answer is dropped (09 §4.6 item 2).
-            MessageBody::Response(_) | MessageBody::Data(_) => {}
+            MessageBody::Data(reply) => {
+                let effects = self.program.data(&self.pipeline.geometry(), &reply, t);
+                let task = TaskOut {
+                    requests: effects.requests,
+                    focus: effects.focus,
+                    diagnostics: self.program.take_diagnostics(),
+                    ..TaskOut::default()
+                };
+                self.finish_task(task, t, out);
+                self.pipeline.invalidate();
+                self.dirty = true;
+            }
+            MessageBody::Response(response) => {
+                let effects = self.program.response(&self.pipeline.geometry(), &response, t);
+                let task = TaskOut {
+                    requests: effects.requests,
+                    focus: effects.focus,
+                    diagnostics: self.program.take_diagnostics(),
+                    ..TaskOut::default()
+                };
+                self.finish_task(task, t, out);
+                self.pipeline.invalidate();
+                self.dirty = true;
+            }
             MessageBody::Load(_) | MessageBody::Tick => {}
         }
     }
 
     /// Takes a task's requests, diagnostics and scroll changes.
     fn finish_task(&mut self, task: TaskOut, t: f64, out: &mut TickOutput) {
-        let (pointer, delta) = self.input.pointer_state();
-        self.pipeline.live.pointer = pointer.map(|p| Point::new(f64::from(p.x), f64::from(p.y)));
-        self.pipeline.live.pointer_delta = Point::new(f64::from(delta.x), f64::from(delta.y));
+        self.input.focus_requests.extend(task.focus);
+        self.sync_pointer_readouts();
         out.requests.extend(task.requests);
         self.diagnostics.extend(task.diagnostics);
         if let Some(strip) = task.strip {
@@ -573,13 +627,34 @@ impl Engine {
         for scrolled in task.scrolls {
             self.pipeline.scrolled(scrolled, t);
         }
+        for thing in task.anchoring_skips {
+            self.pipeline.suppress_anchoring(thing);
+        }
+    }
+
+    fn sync_pointer_readouts(&mut self) {
+        let (pointer, delta) = self.input.pointer_state();
+        let pointer = pointer.map(|p| Point::new(f64::from(p.x), f64::from(p.y)));
+        let delta = Point::new(f64::from(delta.x), f64::from(delta.y));
+        if self.pipeline.live.pointer != pointer {
+            self.pipeline.live.pointer = pointer;
+            self.program.readout_changed("interaction.pointer.position");
+        }
+        if self.pipeline.live.pointer_delta != delta {
+            self.pipeline.live.pointer_delta = delta;
+            self.program.readout_changed("interaction.pointer.delta");
+        }
     }
 
     /// Applies an `environment` message; returns whether layout depends on
     /// what changed (viewport, density, direction).
     fn apply_environment(&mut self, update: &EnvironmentUpdate) -> bool {
         let before = view_of(&self.environment);
+        let density = self.environment.density;
         apply_update(&mut self.environment, update);
+        if density != self.environment.density {
+            self.cursor = None;
+        }
         view_of(&self.environment) != before
     }
 
@@ -598,6 +673,8 @@ impl Engine {
         let hit = hit_test(hits, point).and_then(|thing| hits.iter().position(|h| h.id == thing));
         let capture = self.input.capture_target().and_then(|c| hits.iter().position(|h| h.id == c));
         let gesture = self.input.claim().and_then(|kind| match kind {
+            ClaimKind::Resize => self.input.resize_cursor(&self.pipeline).map(cursor::GestureCursor::Fixed),
+            ClaimKind::Rotate => Some(cursor::GestureCursor::Fixed(Cursor::Rotate)),
             ClaimKind::TextSelection => Some(cursor::GestureCursor::Fixed(Cursor::IBeam)),
             ClaimKind::ScrollPan => Some(cursor::GestureCursor::Fixed(Cursor::Grabbing)),
             _ => None,
@@ -605,7 +682,7 @@ impl Engine {
         let effective = cursor::effective(
             gesture,
             capture.map(|c| resolved_at(Some(c))),
-            None,
+            self.input.zone_cursor(&self.pipeline, self.environment.density),
             false,
             false,
             hit.map(|h| resolved_at(Some(h))),
@@ -614,7 +691,12 @@ impl Engine {
             return None;
         }
         self.cursor = Some(effective);
-        Some(Request::Cursor { kind: effective, image: None })
+        let image = if self.cursors.contains(&effective) {
+            None
+        } else {
+            cursor::image(effective, self.environment.density)
+        };
+        Some(Request::Cursor { kind: effective, image })
     }
 
     /// This frame's runtime diagnostics, at most DIAGNOSTICS_PER_FRAME with

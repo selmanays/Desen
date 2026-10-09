@@ -1,4 +1,4 @@
-//! The MVP 2 trial files under `trials/` (docs/mvp-2.md): every `.dsn` is
+//! The Playground version 2 trial files under `trials/` (app/docs/version-2.md): every `.dsn` is
 //! canonical (08 §5.3), every package parses and none takes the
 //! playground's id, and the Tasks trial's bindings files follow 04 §11.
 

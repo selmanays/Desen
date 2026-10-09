@@ -136,6 +136,7 @@ impl Checker<'_> {
             Value::Thing(_) => (Type::Thing, false),
             Value::Time(_) => (Type::Time, false),
             Value::File(_) => (Type::File, false),
+            Value::Handle(handle) => (Type::Handle(Box::new(handle.result_type().clone())), false),
             Value::Expr(node) => self.node(value, node, expected, cx),
         }
     }

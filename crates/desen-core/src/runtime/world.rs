@@ -15,7 +15,7 @@ use crate::eval::EvalError;
 use crate::reactive::{Graph, NodeId};
 use crate::schema::Leaf;
 use crate::types::Type;
-use crate::value::{Record, ThingRef, Value};
+use crate::value::{List, Record, ThingRef, Value};
 
 pub use crate::compile::LayerKind;
 
@@ -30,6 +30,89 @@ pub(crate) struct CopyId(pub u32);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct WatcherId(pub u32);
 
+#[cfg(test)]
+thread_local! {
+    static ORDER_SCANS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(crate) fn take_order_scans() -> usize {
+    ORDER_SCANS.with(|count| count.replace(0))
+}
+
+fn order_scan() {
+    #[cfg(test)]
+    ORDER_SCANS.with(|count| count.set(count.get() + 1));
+}
+
+fn sibling_position<K: PartialEq>(siblings: &[K], item: &K) -> Option<usize> {
+    siblings.iter().position(|sibling| {
+        order_scan();
+        sibling == item
+    })
+}
+
+/// Positions needed by one round. The tree stays borrowed until its keys
+/// are complete; each sibling prefix is scanned at most once.
+pub(crate) struct OrderKeys<'w> {
+    world: &'w World,
+    slots: BTreeMap<ThingRef, Positions<SlotId>>,
+    copies: BTreeMap<SlotId, Positions<CopyId>>,
+}
+
+struct Positions<K> {
+    scanned: usize,
+    seen: BTreeMap<K, u32>,
+}
+
+impl<K: std::marker::Copy + Ord> Positions<K> {
+    fn new() -> Self {
+        Positions { scanned: 0, seen: BTreeMap::new() }
+    }
+
+    fn position(&mut self, siblings: &[K], item: K) -> Option<u32> {
+        if let Some(&position) = self.seen.get(&item) {
+            return Some(position);
+        }
+        for (position, &sibling) in siblings.iter().enumerate().skip(self.scanned) {
+            order_scan();
+            self.scanned = position + 1;
+            self.seen.entry(sibling).or_insert(position as u32);
+            if sibling == item {
+                return Some(position as u32);
+            }
+        }
+        None
+    }
+}
+
+impl<'w> OrderKeys<'w> {
+    pub fn new(world: &'w World) -> Self {
+        OrderKeys { world, slots: BTreeMap::new(), copies: BTreeMap::new() }
+    }
+
+    pub fn key(&mut self, r: ThingRef) -> Vec<u32> {
+        let mut key = Vec::new();
+        let mut at = Some(r);
+        while let Some(current) = at {
+            let Some(t) = self.world.thing(current) else { break };
+            let Some(copy) = self.world.copy(t.copy) else { break };
+            let Some(parent) = t.parent else { break };
+            let slot_pos = self.world.thing(parent).and_then(|p| {
+                self.slots.entry(parent).or_insert_with(Positions::new).position(&p.children, copy.slot)
+            });
+            let copy_pos = self.world.slot(copy.slot).and_then(|s| {
+                self.copies.entry(copy.slot).or_insert_with(Positions::new).position(&s.copies, t.copy)
+            });
+            key.push(copy_pos.unwrap_or(0));
+            key.push(slot_pos.unwrap_or(0));
+            at = Some(parent);
+        }
+        key.reverse();
+        key
+    }
+}
+
 /// Where a line is evaluated (03 §1.4): a mounted thing and one of its
 /// layers, or an `each` copy before its thing exists (arguments and
 /// `existence.mounted`, 07 §8.2).
@@ -37,6 +120,8 @@ pub(crate) struct WatcherId(pub u32);
 pub(crate) enum Site {
     Thing(ThingRef, LayerKind),
     Copy(CopyId, LayerKind),
+    /// A top-level repeat source before any copy exists; package scope only.
+    Definition(DefId),
 }
 
 /// The cells and nodes of one layer's declarations, parallel to the
@@ -48,6 +133,7 @@ pub(crate) struct DeclNodes {
     pub derived: Vec<NodeId>,
     /// `data.binding` sources, on the canvas only.
     pub sources: Vec<NodeId>,
+    pub history: Option<Rc<super::history::Stack>>,
 }
 
 #[derive(Debug, Clone)]
@@ -168,6 +254,8 @@ pub(crate) struct Slot {
     pub lexical: Option<(ThingRef, LayerKind)>,
     /// The eager node computing `[key, item]` pairs of a `structure.each`.
     pub source: Option<NodeId>,
+    /// The successful source result last applied to these copies.
+    pub applied_source: Option<(NodeId, List)>,
     pub copies: Vec<CopyId>,
     /// The source changed since the last maintenance.
     pub dirty: bool,
@@ -185,8 +273,8 @@ pub(crate) struct Copy {
     pub index: Option<NodeId>,
     /// Parameter values, parallel to the template's parameters.
     pub params: Vec<NodeId>,
-    /// The eager `existence.mounted` node.
-    pub mounted: NodeId,
+    /// The eager `existence.mounted` node; unwritten in both layers is true.
+    pub mounted: Option<NodeId>,
     /// The mounted value the structure reflects.
     pub applied: bool,
     pub thing: Option<ThingRef>,
@@ -364,24 +452,30 @@ pub(crate) struct Flags {
 }
 
 /// What a savepoint must undo besides cell writes (07 §4.3).
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub(crate) struct Mark {
     pub effects: usize,
     pub emits: usize,
     pub flags: Flags,
     pub renames: usize,
+    pub history: super::history::Checkpoint,
+    pub requests: super::requests::Checkpoint,
 }
 
 /// An open transaction (07 §4): what rolling it back as a whole restores
 /// besides the cell writes its graph savepoint holds.
 #[derive(Debug, Default)]
 pub(crate) struct Txn {
+    /// The shell result being committed in a data transaction.
+    pub data: Option<u64>,
     pub effects: usize,
     pub emits: usize,
     pub renames: usize,
     pub mount_seq: u64,
     pub root: Option<ThingRef>,
     pub root_slot: Option<SlotId>,
+    pub history: super::history::Checkpoint,
+    pub requests: super::requests::Checkpoint,
     /// Values the engine stage and the shell write (readouts, engine-held
     /// bind values, the layout epoch, the environment): they report facts,
     /// so a rollback writes them again.
@@ -407,6 +501,7 @@ pub(crate) struct Txn {
 #[derive(Debug)]
 pub(crate) struct SlotState {
     pub copies: Vec<CopyId>,
+    pub applied_source: Option<(NodeId, List)>,
     pub dirty: bool,
     pub renames_seen: u64,
 }
@@ -437,6 +532,8 @@ pub(crate) enum Buried {
 pub(crate) struct Tally {
     /// Counted state cells: their cells and where their types are declared.
     pub cells: BTreeMap<NodeId, (u64, Declared)>,
+    /// Handle occurrences in the counted state cells that contain them.
+    pub handles: BTreeMap<NodeId, BTreeMap<u64, u64>>,
     pub total: u64,
     /// State cells written since they were last counted, with the value
     /// each held when it was counted.
@@ -484,8 +581,34 @@ pub(crate) enum Budget {
 /// An effect for the shell or the engine stage, in commit order.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Effect {
+    /// A committed focus request, applied after the first layout pass.
+    Focus(FocusRequest),
     /// `storage-write` (09 §5.5): a new blob for an address.
     StorageWrite { address: [u8; 32], blob: Vec<u8> },
+    /// A committed system request or cancellation (09 §5.3).
+    Request(desen_frame::Request),
+}
+
+/// A committed focus operand, with its arguments evaluated by its action.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FocusRequest {
+    pub(crate) target: FocusOperand,
+    pub(crate) origin: Origin,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum FocusOperand {
+    Clear,
+    Thing(ThingRef),
+    Named(super::names::FrozenName),
+    Identity { id: Rc<str>, ancestors: Vec<ThingRef> },
+    Missing,
+}
+
+impl FocusRequest {
+    pub fn clears(&self) -> bool {
+        matches!(self.target, FocusOperand::Clear)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -494,6 +617,7 @@ pub enum TaskKind {
     Input { activation: bool },
     FollowUp { activation: bool },
     Environment,
+    Data,
     Layout,
 }
 
@@ -536,6 +660,8 @@ pub(crate) struct World {
     pub structure: NodeId,
     /// Bumped by the engine stage when laid-out geometry changes.
     pub layout_epoch: NodeId,
+    /// Change signals for parameterized readouts, allocated only when read.
+    pub readout_epochs: BTreeMap<&'static str, NodeId>,
     pub id_index: NodeId,
     /// Global readouts (environment, `system.window.*`), by path.
     pub globals: BTreeMap<&'static str, NodeId>,
@@ -544,8 +670,6 @@ pub(crate) struct World {
     /// what `expand` depends on in the engine that called it (08 §9.1
     /// item 3).
     pub environment_reads: BTreeSet<&'static str>,
-    pub schema_entries: Option<Value>,
-    pub schema_diagnostics: Option<Value>,
     /// `data.package.files`: the archive's entries until first read, then
     /// their value.
     pub package_files: PackageFiles,
@@ -574,6 +698,8 @@ pub(crate) struct World {
     /// The open transaction.
     pub txn: Option<Txn>,
     pub live: Tally,
+    pub history: super::history::Histories,
+    pub requests: super::requests::Requests,
     pub diagnostics: Vec<Diagnostic>,
     pub reported: BTreeSet<(&'static str, Rc<str>)>,
     /// The step budgets of the evaluations in progress, innermost last.
@@ -581,6 +707,9 @@ pub(crate) struct World {
     /// Parsed schema defaults, types and ranges, by `Leaf::index`, each
     /// parsed on first use.
     pub leaf_info: Vec<Option<Rc<LeafInfo>>>,
+    /// Literal resolutions by definition and source slot, allocated on
+    /// first use: unresolved, or a cached fixed value or dynamic source.
+    pub fixed_leaves: Vec<Vec<Option<Option<Value>>>>,
     pub launched: bool,
     /// The environment as the shell last described it.
     pub environment_values: Option<desen_frame::message::EnvironmentValues>,
@@ -593,6 +722,10 @@ pub(crate) struct World {
 /// runs no handler, trigger, timer, lifecycle event or motion.
 #[derive(Debug, Clone)]
 pub(crate) struct Canvas {
+    /// Partial environments by independent root runtime identity.
+    pub environments: Record,
+    /// Each evaluated copy inherits its independent root's environment.
+    pub contexts: BTreeMap<CopyId, Rc<CanvasEnvironment>>,
     /// Root parameters by name, without `$`.
     pub arguments: Record,
     /// `"<runtime identity>@state.local:$x"` → value.
@@ -611,6 +744,13 @@ pub(crate) struct Canvas {
     pub example: Option<crate::compile::Example>,
     /// A required root parameter found no value: the root has no children.
     pub missing: bool,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct CanvasEnvironment {
+    pub values: desen_frame::message::EnvironmentValues,
+    pub update: desen_frame::message::EnvironmentUpdate,
+    pub readouts: BTreeMap<&'static str, Value>,
 }
 
 impl Canvas {
@@ -664,6 +804,7 @@ impl World {
         {
             txn.slots.entry(id).or_insert_with(|| SlotState {
                 copies: slot.copies.clone(),
+                applied_source: slot.applied_source.clone(),
                 dirty: slot.dirty,
                 renames_seen: slot.renames_seen,
             });
@@ -860,6 +1001,7 @@ impl World {
     /// The def and layer a site's lines are written in.
     pub fn site_def(&self, site: Site) -> Option<DefId> {
         let (def, template, layer) = match site {
+            Site::Definition(def) => return Some(def),
             Site::Thing(r, layer) => {
                 let t = self.thing(r)?;
                 (t.def, t.template, layer)
@@ -879,7 +1021,7 @@ impl World {
     pub fn site_thing(&self, site: Site) -> Option<ThingRef> {
         match site {
             Site::Thing(r, _) => Some(r),
-            Site::Copy(..) => None,
+            Site::Copy(..) | Site::Definition(..) => None,
         }
     }
 
@@ -887,6 +1029,7 @@ impl World {
     /// mount).
     pub fn site_parent(&self, site: Site) -> Option<ThingRef> {
         match site {
+            Site::Definition(..) => None,
             Site::Thing(r, _) => self.thing(r)?.parent,
             Site::Copy(c, _) => self.slot(self.copy(c)?.slot)?.parent,
         }
@@ -902,9 +1045,21 @@ impl World {
     /// not mounted, its definition.
     pub fn site_origin(&self, site: Site) -> Origin {
         let origin = match site {
+            Site::Definition(def) => Some(Origin {
+                identity: Rc::from(if self.canvas.is_some() {
+                    self.program.identity(def)
+                } else {
+                    self.program.runtime_identity(def)
+                }),
+                file: self.program.file_path(def),
+            }),
             Site::Thing(r, _) => self.thing_origin(r),
             Site::Copy(c, _) => self.copy(c).and_then(|copy| self.slot(copy.slot)).map(|slot| Origin {
-                identity: Rc::from(self.program.identity(slot.def).as_str()),
+                identity: Rc::from(if self.canvas.is_some() {
+                    self.program.identity(slot.def)
+                } else {
+                    self.program.runtime_identity(slot.def)
+                }),
                 file: self.program.file_path(slot.def),
             }),
         };
@@ -918,15 +1073,13 @@ impl World {
         while let Some(r) = stack.pop() {
             let Some(t) = self.thing(r) else { continue };
             out.push(r);
-            let mut children = Vec::new();
-            for slot in &t.children {
-                for copy in self.slot(*slot).map(|s| s.copies.as_slice()).unwrap_or(&[]) {
+            for slot in t.children.iter().rev() {
+                for copy in self.slot(*slot).map(|s| s.copies.as_slice()).unwrap_or(&[]).iter().rev() {
                     if let Some(child) = self.copy(*copy).and_then(|c| c.thing) {
-                        children.push(child);
+                        stack.push(child);
                     }
                 }
             }
-            stack.extend(children.into_iter().rev());
         }
         out
     }
@@ -951,8 +1104,8 @@ impl World {
             let Some(t) = self.thing(current) else { break };
             let Some(copy) = self.copy(t.copy) else { break };
             let Some(parent) = t.parent else { break };
-            let slot_pos = self.thing(parent).and_then(|p| p.children.iter().position(|s| *s == copy.slot));
-            let copy_pos = self.slot(copy.slot).and_then(|s| s.copies.iter().position(|c| *c == t.copy));
+            let slot_pos = self.thing(parent).and_then(|p| sibling_position(&p.children, &copy.slot));
+            let copy_pos = self.slot(copy.slot).and_then(|s| sibling_position(&s.copies, &t.copy));
             key.push(copy_pos.unwrap_or(0) as u32);
             key.push(slot_pos.unwrap_or(0) as u32);
             at = Some(parent);

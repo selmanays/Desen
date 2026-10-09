@@ -108,10 +108,10 @@ fn let_scopes_and_unread_lets() {
         "thing home\n  interaction.pointer.click: [\n    let $a = 1,\n    focus self,\n  ]\n",
     )]);
     let d = unread.iter().find(|d| d.code == "D2105").unwrap();
-    assert_eq!(d.location.map(|l| (l.line, l.column)), Some((3, 5)));
+    assert_eq!(d.location.map(|l| (l.line, l.column)), Some((5, 5)));
     let events = run(&[("screens/home.dsn", "thing home\n  events.custom: [else]\n")]);
     let d = events.iter().find(|d| d.code == "D1005").unwrap();
-    assert_eq!(d.identity.as_deref(), Some("screens/home.dsn#home@events.custom:else"));
+    assert_eq!(d.identity.as_deref(), Some("pages/home.dsn#home@events.custom:else"));
     clean_home(
         "  state.local: { $n = 0 }\n  interaction.pointer.click: [\n    let $a = 1,\n    set $n = $a,\n  ]\n",
     );
@@ -174,8 +174,41 @@ fn line_values() {
         "  state.local: { $t = \"\" }\n  input.value: $t\n  input.type: line\n  accessibility.label: \"Name\"\n",
     );
     clean_home(
-        "  geometry.size: fill\n  layout.distribution.padding.horizontal: 8\n  appearance.border.radius: 4\n  content.text.font: mono\n  interaction.cursor: pointer\n",
+        "  geometry.size: fit\n  layout.distribution.padding.horizontal: 8\n  appearance.border.radius: 4\n  content.text.font: mono\n  interaction.cursor: pointer\n",
     );
+}
+
+#[test]
+fn screen_root_sizes_reject_fill_through_their_contextual_type() {
+    for key in ["geometry.size", "geometry.size.width", "geometry.size.height"] {
+        for source in ["fill", "true ? 200 : fill"] {
+            expect_home("D2406", &format!("  {key}: {source}\n"));
+        }
+        expect_home(
+            "D2406",
+            &format!("  structure.parameters: {{ $size: length | fill | fit = 200 }}\n  {key}: $size\n"),
+        );
+        expect_home(
+            "D2406",
+            &format!("  state.local: {{ $size: (length | fill | fit)? = 200 }}\n  {key}: $size\n"),
+        );
+        expect_home("D2106", &format!("  structure.spread: {{ {key}: fill }}\n"));
+        clean_home(&format!("  {key}: self.responsive.viewport.width\n"));
+        clean_home(&format!("  {key}: 50%\n"));
+        clean_home(&format!(
+            "  structure.parameters: {{ $size: length | fill | fit = fill }}\n  {key}: 200\n\n  thing child\n    {key}: $size\n"
+        ));
+        clean_home(&format!(
+            "  structure.parameters: {{ $size: length | fit = 200 }}\n  {key}: $size\n\n  thing child\n    {key}: fill\n"
+        ));
+    }
+    clean(&[
+        ("screens/home.dsn", "thing home\n\n  thing child\n    structure.instance: panel\n"),
+        (
+            "templates/panel.dsn",
+            "thing panel\n  structure.template: true\n  structure.parameters: { $size: length | fill | fit = fill }\n  geometry.size: $size\n",
+        ),
+    ]);
 }
 
 /// The ranges of engine record fields (schema/00 §13.2 item 4).
@@ -462,6 +495,27 @@ fn actions() {
     );
 }
 
+#[test]
+fn clear_history_requires_a_listed_local_in_the_visible_scope() {
+    clean_home(
+        "  state.local: { $document = 0 }\n  state.history: { $document }\n\n  thing child\n    interaction.pointer.click: clear-history $document\n",
+    );
+    expect_home(
+        "D3112",
+        "  state.local: { $document = 0 }\n  interaction.pointer.click: clear-history $document\n",
+    );
+    expect_home(
+        "D3112",
+        "  state.derived: { $document = 0 }\n  interaction.pointer.click: clear-history $document\n",
+    );
+    expect_home("D3112", "  interaction.pointer.click: [let $document = 0, clear-history $document]\n");
+    expect_home("D6203", "  interaction.pointer.click: clear-history ?\n");
+    expect_home(
+        "D2707",
+        "  state.local: { $document = 0 }\n  state.history: { $document }\n  content.text.value: clear-history $document\n",
+    );
+}
+
 // ---- Events ------------------------------------------------------------------------------
 
 #[test]
@@ -533,7 +587,10 @@ fn templates_and_instances() {
         "D3013",
         &[
             ("screens/home.dsn", "thing home\n"),
-            ("templates/card.dsn", "thing card\n  content.text.value: \"a\"\n"),
+            (
+                "pages/card.dsn",
+                "page card\n\nthing card\n  structure.screen: true\n  structure.template: true\n",
+            ),
         ],
     );
     expect(
@@ -849,6 +906,59 @@ fn declarations() {
     );
 }
 
+#[test]
+fn history_retains_files_while_persistence_still_requires_storable_types() {
+    for ty in ["file", "list<file>", "map<file>", "{ data: file?, files: list<file> }", "file | text"] {
+        let body = format!("  state.local: {{ $value: {ty}? }}\n  state.history: {{ $value }}\n");
+        clean_home(&body);
+        let persisted =
+            format!("  state.local: {{ $value: {ty}? }}\n  state.persistence: {{ $value key \"value\" }}\n");
+        expect_home("D2410", &persisted);
+    }
+    clean(&[
+        ("types.dsn", "type Saved\n  data: file?\n  children: list<Saved>\n"),
+        (
+            "screens/home.dsn",
+            "thing home\n  state.local: { $saved: Saved?, $document: desen::Package? }\n  state.history: { $saved, $document }\n",
+        ),
+    ]);
+    for ty in ["thing", "handle<number>", "list<thing?>", "map<handle<number>>", "{ data: thing? }"] {
+        expect_home("D2410", &format!("  state.local: {{ $value: {ty}? }}\n  state.history: {{ $value }}\n"));
+    }
+}
+
+#[test]
+fn history_checks_deep_types_and_recursive_definitions() {
+    let prefix: String = (0..40).map(|i| format!("type Chain{i} = list<Chain{}>\n", i + 1)).collect();
+    for leaf in ["thing?", "handle<number>"] {
+        let types = format!("{prefix}type Chain40 = {leaf}\n");
+        expect(
+            "D2410",
+            &[
+                ("types.dsn", &types),
+                (
+                    "screens/home.dsn",
+                    "thing home\n  state.local: { $value: Chain0? }\n  state.history: { $value }\n",
+                ),
+            ],
+        );
+    }
+    let nested = format!("{}thing?{}", "list<".repeat(40), ">".repeat(40));
+    expect_home("D2410", &format!("  state.local: {{ $value: {nested}? }}\n  state.history: {{ $value }}\n"));
+    for leaf in ["number", "file"] {
+        let types = format!("{prefix}type Chain40\n  data: {leaf}?\n  children: list<Chain0>\n");
+        let history = "thing home\n  state.local: { $value: Chain0? }\n  state.history: { $value }\n";
+        clean(&[("types.dsn", &types), ("screens/home.dsn", history)]);
+        let persisted =
+            "thing home\n  state.local: { $value: Chain0? }\n  state.persistence: { $value key \"value\" }\n";
+        if leaf == "file" {
+            expect("D2410", &[("types.dsn", &types), ("screens/home.dsn", persisted)]);
+        } else {
+            clean(&[("types.dsn", &types), ("screens/home.dsn", persisted)]);
+        }
+    }
+}
+
 // ---- Manifest ------------------------------------------------------------------------------
 
 #[test]
@@ -909,7 +1019,7 @@ fn holes_and_normal_form() {
         ("screens/home.dsn".to_string(), b"thing home\n  identity.tags: [a, b]\n".to_vec()),
     ]);
     let mut package = package.unwrap();
-    let tree = package.screens.get_mut("home").unwrap();
+    let tree = package.pages.get_mut("home").unwrap().tree_mut("home").unwrap();
     let root = tree.root.0 as usize;
     let member = &mut tree.things[root].properties[0].1;
     member.value = crate::value::Value::expr(crate::syntax::node::Node::List {
@@ -919,7 +1029,7 @@ fn holes_and_normal_form() {
     let d =
         diagnostics.iter().find(|d| d.code == "D6202").unwrap_or_else(|| panic!("{}", show(&diagnostics)));
     assert_eq!(d.severity, Severity::Warning);
-    assert_eq!(d.identity.as_deref(), Some("screens/home.dsn#home@identity.tags"));
+    assert_eq!(d.identity.as_deref(), Some("pages/home.dsn#home@identity.tags"));
     assert_eq!(d.fixes.len(), 1);
 }
 
@@ -934,17 +1044,26 @@ fn a_rule_about_a_line_names_the_line() {
             "thing home\n  existence.mounted: true\n  structure.each: [a]\n\n  thing c\n    \
              structure.example: { x: 1 }\n    structure.template: true\n",
         ),
-        ("templates/card.dsn", "thing card\n  content.text.value: \"a\"\n"),
+        ("pages/card.dsn", "page card\n\nthing card\n  structure.screen: true\n  structure.template: true\n"),
     ]);
     let named = |code: &str, message: &str| {
-        let d = diagnostics.iter().find(|d| d.code == code && d.message.starts_with(message));
+        let d = diagnostics.iter().find(|d| {
+            d.code == code
+                && d.message.starts_with(message)
+                && (code != "D3013"
+                    || message == "A screen"
+                    || d.identity.as_deref().is_some_and(|id| id.contains("#home/")))
+        });
         d.unwrap_or_else(|| panic!("{code}: {}", show(&diagnostics))).identity.clone().unwrap_or_default()
     };
-    assert_eq!(named("D3012", "A screen root"), "screens/home.dsn#home@existence.mounted");
-    assert_eq!(named("D3302", "The root"), "screens/home.dsn#home@structure.each");
-    assert_eq!(named("D3801", "Only the root"), "screens/home.dsn#home/c@structure.example");
-    assert_eq!(named("D3013", "Only the root"), "screens/home.dsn#home/c@structure.template");
-    assert_eq!(named("D3013", "The root"), "templates/card.dsn#card");
+    assert_eq!(named("D3012", "A screen root"), "pages/home.dsn#home@existence.mounted");
+    assert_eq!(named("D3302", "A screen or template"), "pages/home.dsn#home@structure.each");
+    assert_eq!(named("D3801", "Only the root"), "pages/home.dsn#home/c@structure.example");
+    assert_eq!(
+        named("D3013", "Only the root of a `templates/` file"),
+        "pages/home.dsn#home/c@structure.template"
+    );
+    assert_eq!(named("D3013", "A screen"), "pages/card.dsn#card@structure.screen");
 }
 
 #[test]
@@ -952,13 +1071,13 @@ fn locations_are_on_canonical_text() {
     let diagnostics = run(&[("screens/home.dsn", "thing home\n  geometry.size.width: \"wide\"\n")]);
     let d = diagnostics.iter().find(|d| d.code == "D2406").unwrap();
     let l = d.location.unwrap();
-    assert_eq!((l.line, l.column, l.end_line, l.end_column), (2, 24, 2, 30));
-    assert_eq!(d.identity.as_deref(), Some("screens/home.dsn#home@geometry.size.width"));
+    assert_eq!((l.line, l.column, l.end_line, l.end_column), (4, 24, 4, 30));
+    assert_eq!(d.identity.as_deref(), Some("pages/home.dsn#home@geometry.size.width"));
     let entry = run(&[("screens/home.dsn", "thing home\n  state.local: { $a: text }\n")]);
     let d = entry.iter().find(|d| d.code == "D3104").unwrap();
-    assert_eq!(d.identity.as_deref(), Some("screens/home.dsn#home@state.local:$a"));
+    assert_eq!(d.identity.as_deref(), Some("pages/home.dsn#home@state.local:$a"));
     let l = d.location.unwrap();
-    assert_eq!((l.line, l.column, l.end_column), (2, 18, 26));
+    assert_eq!((l.line, l.column, l.end_column), (4, 18, 26));
 }
 
 // ---- check-value --------------------------------------------------------------------------------
@@ -1370,17 +1489,17 @@ fn contract_call_diagnostics_name_the_call() {
             (
                 "D4010",
                 "`createTask` needs the argument `title`.",
-                "screens/home.dsn#home@interaction.pointer.click".to_string()
+                "pages/home.dsn#home@interaction.pointer.click".to_string()
             ),
             (
                 "D4010",
                 "`createTask` has no parameter `titel`.",
-                "screens/home.dsn#home@interaction.pointer.click".to_string()
+                "pages/home.dsn#home@interaction.pointer.click".to_string()
             ),
             (
                 "D4009",
                 "`createTask` is an `action` member; `data.binding` binds a `data` member.",
-                "screens/home.dsn#home@data.binding:$tasks".to_string()
+                "pages/home.dsn#home@data.binding:$tasks".to_string()
             ),
         ],
         "{}",
@@ -1521,7 +1640,7 @@ fn the_check_cache_tells_documents_apart() {
     };
     let normal = home("thing home\n  identity.tags: [a, b]\n");
     let mut written = normal.clone();
-    let tree = written.screens.get_mut("home").unwrap();
+    let tree = written.pages.get_mut("home").unwrap().tree_mut("home").unwrap();
     let root = tree.root.0 as usize;
     tree.things[root].properties[0].1.value = crate::value::Value::expr(crate::syntax::node::Node::List {
         items: vec![crate::value::Value::symbol("a"), crate::value::Value::symbol("b")],
@@ -1529,6 +1648,20 @@ fn the_check_cache_tells_documents_apart() {
     let first = home("thing home\n  identity.tags: { b: 1, a: 2 }\n  content.text.value: nope(1)\n");
     let second = home("thing home\n  identity.tags: { a: 2, b: 1 }\n  content.text.value: nope(1)\n");
     assert_eq!(first, second, "records compare in any order");
+    let nested_first = home("thing home\n  content.text.value: format-json([{ b: 1, a: 2 }])\n");
+    let nested_second = home("thing home\n  content.text.value: format-json([{ a: 2, b: 1 }])\n");
+    assert_eq!(nested_first, nested_second);
+    assert_ne!(
+        crate::syntax::lines::print_package(&nested_first),
+        crate::syntax::lines::print_package(&nested_second),
+        "plain records keep their key order inside expressions and lists"
+    );
+    let noted = home("thing home // note\n  identity.tags: [a, b]\n");
+    let ordered = home("thing home\n  geometry.size.width: 40\n  geometry.size.height: 20\n");
+    let mut reordered = ordered.clone();
+    let tree = reordered.pages.get_mut("home").unwrap().tree_mut("home").unwrap();
+    let root = tree.root.0 as usize;
+    tree.things[root].properties.reverse();
     // What checking costs is the canonical text, also for a document that
     // is not in normal form (05 §14.8 item 1).
     let printed = crate::syntax::lines::print_package(&written).unwrap();
@@ -1537,10 +1670,27 @@ fn the_check_cache_tells_documents_apart() {
     assert_eq!(crate::editor::Editor::new(&written).canonical_bytes(), Some(bytes));
     for pair in [[&normal, &written], [&first, &second]] {
         assert_ne!(check_package(pair[0]), check_package(pair[1]));
+    }
+    for pair in [
+        [&normal, &written],
+        [&first, &second],
+        [&nested_first, &nested_second],
+        [&normal, &noted],
+        [&ordered, &reordered],
+    ] {
         crate::check::clear_cache();
+        let prints = super::CACHE_PRINTS.with(std::cell::Cell::get);
         for package in [pair[0], pair[1], pair[0]] {
-            assert_eq!(&*crate::check::checked(package).0, check_package(package).as_slice());
+            let checked = crate::check::checked(package);
+            let printed = crate::syntax::lines::print_package(package).unwrap();
+            assert_eq!(&*checked.0, check_package(package).as_slice());
+            assert_eq!(checked.1, Some(printed.files.iter().map(|(_, text)| text.len() as u64).sum()));
         }
+        assert_eq!(
+            super::CACHE_PRINTS.with(std::cell::Cell::get) - prints,
+            2,
+            "the repeated written document reuses the check and canonical byte count before printing"
+        );
     }
 }
 
@@ -1590,11 +1740,124 @@ fn a_form_an_unresolved_argument_leaves_open_is_not_chosen() {
     assert!(diagnostics.iter().any(|d| d.code == "D1006"), "{}", show(&diagnostics));
     let package = package.unwrap();
     let statics = super::type_package(&package).into_statics();
-    let root = package.screens["home"].root().unwrap();
+    let root = package.screen("home").unwrap().root().unwrap();
     let form = |key: &str| {
         let value = &root.property(key).unwrap().value;
         statics.get(value.as_node().unwrap()).and_then(|s| s.call.as_ref()).map(|c| c.form)
     };
     assert_eq!(form("geometry.size.width"), None);
     assert!(form("geometry.size.height").is_some());
+}
+
+#[test]
+fn generic_collection_patterns_accept_bare_type_names() {
+    let checked = check_value(
+        "value",
+        "match $value { list: count($value), map: count(keys($value)), source: 0, handle: 0, _: 0 }",
+    );
+    assert!(!checked.has_errors(), "{}", show(&checked.diagnostics));
+    let declaration = check_value("state.local", "{ $items: list = [] }");
+    assert!(declaration.diagnostics.iter().any(|d| d.code == "D0116"));
+}
+
+/// A new check gets diagnostics, static facts and its canonical byte cost
+/// from one set of printed files. Unprintable raw inputs remain uncached.
+#[test]
+fn checked_misses_prepare_canonical_files_once() {
+    use crate::syntax::document::Member;
+    use crate::syntax::node::Node;
+    use crate::value::Value;
+    use std::rc::Rc;
+
+    let parsed = |source: &str| {
+        crate::syntax::parse_package(&[
+            ("package.dsn".to_string(), MANIFEST.as_bytes().to_vec()),
+            ("pages/home.dsn".to_string(), source.as_bytes().to_vec()),
+        ])
+        .0
+        .unwrap()
+    };
+    let clean = parsed("page home\n\nthing home\n  structure.screen: true\n  content.text.value: \"é\"\n");
+    let errors = parsed(
+        "page home\n\nthing home\n  structure.screen: true\n  content.text.value: nope(1)\n  identity.tags: { b: 1, a: 2 }\n",
+    );
+    let nested = parsed(
+        "page home // page\n\nthing home // source\n  structure.screen: true\n  content.text.value: format-json([{ b: 1, a: 2 }])\n",
+    );
+    let mut nonnormal = clean.clone();
+    nonnormal.pages.get_mut("home").unwrap().trees[0].things[0].properties.push((
+        "identity.tags".to_string(),
+        Member::new(Value::expr(Node::List { items: vec![Value::symbol("a"), Value::symbol("b")] })),
+    ));
+    let mut wrong_name = clean.clone();
+    wrong_name.pages.get_mut("home").unwrap().name = "other".to_string();
+    let mut unprintable = clean.clone();
+    unprintable.pages.get_mut("home").unwrap().trees[0].things[0]
+        .properties
+        .push(("geometry.position.z".to_string(), Member::new(Value::Number(f64::INFINITY))));
+    let mut deep = clean.clone();
+    let mut value = Value::None;
+    for _ in 0..257 {
+        value = Value::list(vec![value]);
+    }
+    deep.pages.get_mut("home").unwrap().trees[0].things[0]
+        .properties
+        .push(("identity.tags".to_string(), Member::new(value)));
+    let mut folded = clean.clone();
+    let mut value = Value::Number(1.0);
+    for _ in 0..129 {
+        value = Value::expr(Node::Unary { operator: crate::syntax::node::UnaryOp::Minus, operand: value });
+    }
+    folded.pages.get_mut("home").unwrap().trees[0].things[0]
+        .properties
+        .push(("geometry.position.x".to_string(), Member::new(value)));
+    let mut plain_reordered = nested.clone();
+    let target = &mut plain_reordered.pages.get_mut("home").unwrap().trees[0].things[0];
+    target.property("content.text.value").unwrap();
+    for (key, member) in &mut target.properties {
+        if key == "content.text.value" {
+            member.value = Value::expr(Node::Call {
+                function: Rc::from("format-json"),
+                args: vec![Value::list(vec![Value::record(
+                    [(Rc::from("a"), Value::Number(2.0)), (Rc::from("b"), Value::Number(1.0))]
+                        .into_iter()
+                        .collect(),
+                )])],
+            });
+        }
+    }
+    assert_eq!(nested, plain_reordered, "plain record equality omits key order");
+    let mut work = Vec::new();
+    for package in
+        [&clean, &errors, &nested, &nonnormal, &wrong_name, &unprintable, &deep, &folded, &plain_reordered]
+    {
+        super::clear_cache();
+        let before = crate::syntax::printer::FILE_PRINTS.with(std::cell::Cell::get);
+        let (diagnostics, bytes) = super::checked(package);
+        let prints = crate::syntax::printer::FILE_PRINTS.with(std::cell::Cell::get) - before;
+        assert_eq!(&*diagnostics, check_package(package).as_slice());
+        let printed = crate::syntax::lines::print_package(package);
+        assert_eq!(bytes, printed.as_ref().map(|p| p.files.iter().map(|(_, t)| t.len() as u64).sum()));
+        if let Some(printed) = &printed {
+            work.push((prints, printed.files.len()));
+            let checked = super::checked_typed(package, printed);
+            assert!(Rc::ptr_eq(&diagnostics, &checked.diagnostics));
+            assert_eq!(checked.normal, crate::syntax::normal::normalize_package(package));
+            let before = crate::syntax::printer::FILE_PRINTS.with(std::cell::Cell::get);
+            assert_eq!(&*super::checked(package).0, &*diagnostics);
+            assert_eq!(crate::syntax::printer::FILE_PRINTS.with(std::cell::Cell::get), before);
+        } else {
+            let before = super::CHECKS.with(std::cell::Cell::get);
+            assert_eq!(&*super::checked(package).0, &*diagnostics);
+            assert_eq!(
+                super::CHECKS.with(std::cell::Cell::get),
+                before + 1,
+                "unprintable raw documents are not cached"
+            );
+        }
+    }
+    assert!(
+        work.iter().all(|(prints, files)| prints == files),
+        "one canonical print per file on a miss: {work:?}"
+    );
 }

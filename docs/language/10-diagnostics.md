@@ -57,24 +57,24 @@ Bu bölüm engine'in bir package, tek bir değer ya da çalışan bir tasarım h
 | `fixes` | fix-it'ler, tercih sırasıyla; yoksa `[]` (§3) |
 | `task`, `time` | runtime diagnostic'lerinde task'ın sıra numarası ve saati (§5.1); diğerlerinde `none` |
 
-**Örnek.** `screens/profile.dsn`'in 4. satırı `  geometry.size.width: $w-1` ise parser şu diagnostic'i verir:
+**Örnek.** `pages/profile.dsn`'in 4. satırı `  geometry.size.width: $w-1` ise parser şu diagnostic'i verir:
 
 | Alan | Değer |
 |---|---|
 | `code` | `"D0003"` |
 | `severity` | `error` |
 | `message` | ``"Write the minus sign with a space on both sides: `$w - 1`."`` |
-| `file` | `"screens/profile.dsn"` |
+| `file` | `"pages/profile.dsn"` |
 | `line`, `column`, `end-line`, `end-column` | `4`, `26`, `4`, `27` |
 | `identity` | `none` |
 | `related` | `[]` |
-| `fixes` | ``[{ label: "Write `$w - 1`", edits: [{ op: replace-text, target: "screens/profile.dsn", value: " - ", line: 4, column: 26, end-line: 4, end-column: 27 }] }]`` |
+| `fixes` | ``[{ label: "Write `$w - 1`", edits: [{ op: replace-text, target: "pages/profile.dsn", value: " - ", line: 4, column: 26, end-line: 4, end-column: 27 }] }]`` |
 | `task`, `time` | `none`, `none` |
 
 ### 2.2 Yer
 
 1. **`file`.**
-   - Package köküne göre, `/` ayraçlı bir yoldur: `screens/chat-app.dsn`, `assets/images/logo@2x.png`, `package.dsn`.
+   - Package köküne göre, `/` ayraçlı bir yoldur: `pages/chat-app.dsn`, `assets/images/logo@2x.png`, `package.dsn`.
    - Deploy check kodlarında (D45xx) `"bindings.json"`'dır. Yer, `check`'e verilen `bindings` metnindedir.
    - `parse-expr`, `parse-value`, `parse-key` ve `check-value`'da `""`'dir. Yer, function'a verilen `source` metnindedir ([05](05-expressions-types-functions.md)).
    - Eksik bir dosyayı bildiren diagnostic o dosyanın yolunu taşır ve yer alanları `none`'dır: D6007'de `"package.dsn"`.
@@ -89,7 +89,7 @@ Bu bölüm engine'in bir package, tek bir değer ya da çalışan bir tasarım h
    - Bir parse diagnostic'inin yeri okunan metindedir ve hatalı token'ı gösterir.
    - Bir check diagnostic'inin yeri belgenin canonical metnindedir ([08](08-document-editor.md)) ve kuralın adlandırdığı en küçük node'u gösterir: bir ifade, bir key, bir entry, bir satır ya da bir `thing NAME` satırı. Editor'ün yazdığı ve publish edilmiş her dosya canonical'dır, bu yüzden bu yer diskteki metindir. Canonical olmayan bir dosyada yer onun canonical biçimindedir; node'u `identity` kesin olarak gösterir.
 4. **`identity`.**
-   - Check diagnostic'lerinde kuralın adlandırdığı node'un belge identity'sidir ([08](08-document-editor.md)): `screens/chat-app.dsn#chat-app/composer/send@label`.
+   - Check diagnostic'lerinde kuralın adlandırdığı node'un belge identity'sidir ([08](08-document-editor.md)): `pages/chat-app.dsn#chat-app/composer/send@label`.
    - Parse diagnostic'lerinde `none`'dır, çünkü parse edilemeyen dosya belge üretmez.
    - Runtime diagnostic'lerinde runtime identity'sidir (§5.1).
    - Deploy check diagnostic'lerinde `none`'dır. Eksik bir entry'de (D4503) contract üyesinin identity'sidir.
@@ -183,14 +183,15 @@ Registry'nin "Aşama" sütunu her D kodunu hangi aşamanın verdiğini gösterir
 
 | Aşama | Üreten | Kodlar |
 |---|---|---|
-| `parse` | `parse-package`; tek değer için `parse-expr`, `parse-value` ve `parse-key` ([05](05-expressions-types-functions.md)) | D0 aralığı; D6001–D6009; D6102'nin bilinmeyen ve tekrar eden item'ları; D6103; D6301–D6306 |
-| `check` | `check`; tek değer için `check-value` ([05](05-expressions-types-functions.md)) | `parse`, `deploy` ve `publish` satırlarında olmayan bütün D kodları, D6204 dahil; D0118, D6102 ve D6108'in madde 1'deki durumları |
+| `parse` | `parse-package`; tek değer için `parse-expr`, `parse-value` ve `parse-key` ([05](05-expressions-types-functions.md)) | D0 aralığı; page placement biçimi için D2406; D6001–D6009; D6102'nin bilinmeyen ve tekrar eden item'ları; D6103; D6301–D6306 |
+| `check` | `check`; tek değer için `check-value` ([05](05-expressions-types-functions.md)) | `parse`, `deploy` ve `publish` satırlarında olmayan bütün D kodları, D6204 dahil; D0118, D2406, D6102 ve D6108’in madde 1’deki durumları |
 | `deploy` | `bindings` verilmiş `check` ([04](04-state-data-contract.md)) | D4501–D4513 |
 | `publish` | publish ([09](09-engine-publish-security.md)) | D6111, D6201; vendor ederken D6108 |
 | `runtime` | çalışan engine; `expand` | R kodları |
 
 1. **İki aşamalı kodlar.**
    - D0118'i parser bir `structure.parameters` entry'si dışındaki type'larda verir. Bir `structure.parameters` dışı declaration entry'sindeki `bind`'ı checker verir ([01](01-syntax.md)).
+   - D2406’yı parser page placement noktalarının biçimi ve sonlu sayısal koordinatları için; checker diğer type uyumsuzlukları için verir ([02](02-package.md) §3.1).
    - D6102'yi parser bilinmeyen ve tekrar eden item'lar için, checker eksik ve sırası bozuk item'lar için verir.
    - D6108'i checker vendor edilmiş package'lar için, publish yeni vendor ettiği package'lar için verir ([09](09-engine-publish-security.md)).
 2. **`parse-package`** bir dosyanın yolundan ve byte'larından bilinebilen her şeyi bildirir: dosya düzeni, adlar, boyutlar, header ve asset'lerin çözülmesi. Asset'ler okunurken doğrulanır. Parse diagnostic'lerinin hepsi error'dur ve her biri dosyası için fatal'dır ([01](01-syntax.md)).
@@ -323,7 +324,7 @@ Registry'nin "Aşama" sütunu her D kodunu hangi aşamanın verdiğini gösterir
 | D1004 | E | check | A bare name with more than one candidate: a symbol member and an asset, or assets of different kinds. `structure.instance` and a manifest `entry` have one candidate kind only, a template or a screen. |
 | D1005 | E | check | A reserved or conflicting name: `_` as a name, symbol member, record field or value outside patterns and the last guard arm; a reserved word, a built-in type name, `bind` or an uppercase-initial word as a symbol member, mode name, screen, template, asset or font family name; a declared `$item` or `$index`, except `$item` as the element alias and `$index` as the index alias in the `as` of a `structure.each`; a screen or template named `back`, `url` or `else`; a custom event named `else`. |
 | D1006 | E | check | A `$x` that resolves to no declaration. |
-| D1007 | E | check | An `@name` that resolves to no thing. |
+| D1007 | E | check | An `@name` that resolves to no thing, or a page placement key that names no top-level thing of that page. |
 | D1008 | E | check | Two sibling things with the same name. |
 | D1101 | E | check | A `.$name` read whose receiver is not an `@name` or `@name[k…]` resolved statically in the same file. |
 | D1102 | E | check | A `.$name` read of a declaration not written on that thing in that file. |
@@ -370,11 +371,11 @@ Registry'nin "Aşama" sütunu her D kodunu hangi aşamanın verdiğini gösterir
 | D2403 | E | check | No common type for branches, arms or list items. |
 | D2404 | E | check | Union members that are not kind-disjoint, are duplicated, or include `any`. |
 | D2405 | E | check | An unknown type name, or a `desen::` name outside a type. |
-| D2406 | E | check | A value not assignable to the expected type, including an unknown symbol member, a token of the wrong type, a declaration value on a key that is not a declaration key, any other value on a declaration key, and an `fr` value outside a Track. |
+| D2406 | E | parse, check | A value not assignable to the expected type, including an unknown symbol member, a token of the wrong type, a declaration value on a key that is not a declaration key, any other value on a declaration key, and an `fr` value outside a Track; a page placement point with missing, non-number or non-finite coordinates. |
 | D2407 | E | check | A record literal without a required field. |
 | D2408 | E | check | A recursive type cycle that does not pass through `list`, `map` or `?`, or a type alias cycle. |
 | D2409 | E | check | A `key` that names a missing, optional or non-scalar field. |
-| D2410 | E | check | A type in a place that does not allow it, including non-storable persisted or history types, forbidden `bind` types and the type `action` anywhere in source. |
+| D2410 | E | check | A type in a place that does not allow it, including non-storable persisted types, unsupported history snapshot types, forbidden `bind` types and the type `action` anywhere in source. |
 | D2411 | E | check | A `state.local` entry without a type whose default is not a scalar literal. |
 | D2412 | E | check | A PATH or TEXT key in a record-typed literal. |
 | D2501 | E | check | An operator or `increment` applied to operand types it does not accept, or an `increment` of a time or duration without `by`. |
@@ -407,20 +408,20 @@ Registry'nin "Aşama" sütunu her D kodunu hangi aşamanın verdiğini gösterir
 | D3010 | E | check | A parameter without a type, with a default that is not a constant, or with an optional type and a default. |
 | D3011 | E | check | `bind` on a screen parameter. |
 | D3012 | E | check | `existence.mounted` on a screen root. |
-| D3013 | E | check | `structure.template: true` on a thing that is not the root of a `templates/` file, or a `templates/` root without it. |
-| D3014 | E | check | `structure.instance` that names no template, or that sits on the root of a screen or template file. |
-| D3015 | E | check | `structure.parameters` on a thing that is neither the root of a template or screen file nor an instance. |
+| D3013 | E | check | `structure.screen: true` outside a page root; `structure.template: true` outside a template file root, a template root without that flag, or both roles on one thing. |
+| D3014 | E | check | `structure.instance` that names no template, or that sits on a thing marked as a screen or template. |
+| D3015 | E | check | `structure.parameters` on a thing that is neither a marked template or screen nor an instance. |
 | D3101 | E | check | A `state.history` entry that is not a `state.local` of the same thing. |
 | D3102 | E | check | A `state.persistence` entry that is not a `state.local` of the same thing. |
 | D3103 | E | check | A persistence key that is missing, malformed or used twice in the package. |
 | D3104 | E | check | A `state.local` entry with no default and a non-optional type. |
 | D3105 | E | check | A `state.derived` entry without `=`. |
 | D3110 | E | check | A declaration entry that does not fit its key's entry form: a part the key does not allow, or a missing required part that has no code of its own. |
-| D3112 | E | check | An `undo` or `redo` target that is in no `state.history` value. |
+| D3112 | E | check | An `undo`, `redo` or `clear-history` target that is in no `state.history` value. |
 | D3113 | E | check | A `state.local` default that reads a later entry of the same value, directly or through a derived state. |
 | D3201 | E | check | `show` or `hide` of a thing whose visibility is computed, known statically. |
-| D3301 | E | check | A slot placeholder outside a template file, or a placeholder name used twice in one template. |
-| D3302 | E | check | `structure.each` without a `key` while its elements have no default key, or `structure.each` on the root of a screen or template file. |
+| D3301 | E | check | A slot placeholder outside a template subtree, or a placeholder name used twice in one template. |
+| D3302 | E | check | `structure.each` without a `key` while its elements have no default key, or `structure.each` on a thing marked as a screen or template. |
 | D3303 | E | check | A cycle of templates placing each other that passes through no guarded instance. |
 | D3304 | W | check | An explicit `structure.each` key equal to the default key. |
 | D3306 | W | check | An empty declaration value, event list or action list that has no effect; an empty list as a match arm value is allowed. |
@@ -485,7 +486,7 @@ Registry'nin "Aşama" sütunu her D kodunu hangi aşamanın verdiğini gösterir
 | D6003 | E | parse | A package font folder named `sans`, `mono` or `emoji`. |
 | D6004 | E | parse | A declared name that differs from its file stem. |
 | D6005 | E | parse | A name that collides under case folding, is a reserved device name, or is longer than 64 characters. |
-| D6006 | E | parse | An empty or comment-only `.dsn` file. |
+| D6006 | E | parse | An empty or comment-only `.dsn` file; `page NAME` with no things is not empty. |
 | D6007 | E | parse | `package.dsn` is missing. |
 | D6008 | E | parse | A file or package size limit is exceeded. |
 | D6009 | E | parse | A language major that this engine does not run. |
@@ -499,7 +500,7 @@ Registry'nin "Aşama" sütunu her D kodunu hangi aşamanın verdiğini gösterir
 | D6108 | E | check, publish | A dependency that is not a library, is more than one major old, or nests deeper than 8. |
 | D6110 | E | check | An invalid rename. |
 | D6111 | E | publish | Vendored content that differs from the registry, or a pin without its folder. |
-| D6112 | E | check | A library with screens, contract members, `contract.dsn` or samples. |
+| D6112 | E | check | A published or imported library with screens, contract members, `contract.dsn` or samples. An entry-less editable draft is allowed. |
 | D6201 | E | publish | Text that is not canonical. |
 | D6202 | W | check | A document node that is not in normal form. |
 | D6203 | E | check | An unfilled hole `?`. |

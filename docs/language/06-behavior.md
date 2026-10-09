@@ -36,7 +36,7 @@ Bu bölüm bir thing'in davranışını tanımlar: action değerlerinin her biç
 3. Bir action slot'undaki başka her şey D2707'dir: `none`, başka bir symbol, bir action list'inin içindeki list ve action olmayan her ifade. `else none` D0120'dir; `else`'siz yazılır.
 4. Action slot'u dışındaki bir action D2707'dir. Tek istisna: `invoke`, `after` ve `every`, `set` ya da `let`'in sağ tarafının tamamı olabilir; orada handle üretirler (§2.6, §2.8). Sağ taraftaki başka bir action D2707'dir.
 5. `action` type'ı sadece handler key'lerinin `data.schema` value type'ında geçer: `action | list<action>`. Kaynakta yazılan `action` type'ı (declaration entry, parameter, contract üyesi, `types.dsn`) D2410'dur. Bu yüzden bir action değeri saklanmaz, geçirilmez, karşılaştırılmaz ve döndürülmez. Template callback parameter'ı almaz; host'a custom event ile bildirir (§4.8).
-6. Parser bir item konumunda action ile ifadeyi ilk iki birimden ayırır (R3 kuralı ve 25 action kelimesi, [01](01-syntax.md) §7.5).
+6. Parser bir item konumunda action ile ifadeyi ilk iki birimden ayırır (R3 kuralı ve 26 action kelimesi, [01](01-syntax.md) §7.5).
 
 ### 2.2 Bir action değerinin çalışması
 
@@ -67,6 +67,7 @@ Bu bölüm bir thing'in davranışını tanımlar: action değerlerinin her biç
 | Action | Etki | Ne zaman |
 |---|---|---|
 | `set`, `let`, `toggle`, `increment`, `add`, `remove`, `undo`, `redo` | write | Hemen; aynı transaction'daki sonraki okumalar görür. |
+| `clear-history` | history stack'ini boşaltır | Hemen; savepoint'iyle geri alınır. |
 | `show`, `hide` | visibility override write (§2.5) | Hemen. |
 | `emit` | event kuyruğu | Transaction'ın event kuyruğuna eklenir; §4.8'deki noktalarda dispatch edilir. |
 | `prevent`, `stop` | event flag'i | Hemen, dispatch edilen event'e (§4.6). |
@@ -100,11 +101,12 @@ Bir savepoint geri alındığında onun write'ları, visibility override'ları, 
 | `add e to lv [at i]` | `lv: list<T>` ve `e: T`; ya da `lv: text` ve `e: text` | Sona ekler. `at i` ile `i` konumuna ekler: list index'i ya da grapheme index'i, `0..count`. |
 | `remove e from lv` | `lv: list<T>` ve `e: T`; ya da `lv: map<T>` ve `e: text` (D2406) | List'ten `e`'ye derinlemesine eşit her elemanı, map'ten `e` key'li entry'yi çıkarır. Eşleşen eleman ya da key yoksa hiçbir şey yapmaz. |
 | `undo $s`, `redo $s` | `$s`, bir `state.history` entry'si | `$s`'yi listeleyen history stack'inde bir adım geri ya da ileri gider ([04](04-state-data-contract.md)). |
+| `clear-history $s` | `$s`, bir `state.history` entry'si | `$s`'yi listeleyen bütün stack'i boşaltır ve o anki değerleri yeni başlangıç yapar ([04](04-state-data-contract.md) §4.6). |
 
 - `toggle`'ın hedefi lvalue değilse D0112'dir; `toggle none in lv` D0120'dir.
 - `increment`'in desteklemediği type ve eksik zorunlu `by` D2501'dir. Sonlu olmayan sonuç R7004'tür.
 - `add … at i`'de `i` aralık dışındaysa R7002'dir. `remove`'un text hedefi ve `add`'in map hedefi D2406'dır.
-- `undo` ya da `redo`'nun hedefi hiçbir `state.history`'de değilse D3112'dir.
+- `undo`, `redo` ya da `clear-history`'nin hedefi hiçbir `state.history`'de değilse D3112'dir.
 
 ### 2.5 Ekran action'ları
 
@@ -144,7 +146,7 @@ Bir `thingref` şunlardan biridir: `@name`, `@name[k…]`, `@{e}`, `self`, `pare
 1. Destination stack'ini commit'te değiştirir. Her `navigate` önce açık overlay layer'larının hepsini kapatır.
 2. `navigate NAME r` bu package'ın bir screen'ini push eder; `replace` ile top destination'ın yerine koyar. `navigate back` top destination'ı pop eder; tek destination kaldıysa hiçbir şey yapmaz.
 3. `r` screen'in argument'larıdır ve argument gibi check edilir ([03](03-things.md)).
-4. `NAME` bu package'ın bir screen'ini adlandırır (D2406). Screen adlandırmak sadece screen dosyalarında olur (D3006). `back` ya da `url` adlı screen D1005'tir.
+4. `NAME` bu package'ın bir screen'ini adlandırır (D2406). Screen adlandırmak sadece screen tanımının alt ağacında olur (D3006). `back` ya da `url` adlı screen D1005'tir.
 5. Stack'in mount ve unmount sırası, transition ve limit [07](07-runtime.md)'dedir; focus §7.6'dadır.
 
 **`open NAME [r]`, `open url e`**
@@ -166,7 +168,7 @@ Bir `thingref` şunlardan biridir: `@name`, `@name[k…]`, `@{e}`, `self`, `pare
 
 **`invoke`**
 1. İki biçimi vardır:
-   - `invoke member(name: e, …)`: bir contract action'ı. Sadece screen dosyalarında yazılır (D3006);
+   - `invoke member(name: e, …)`: bir contract action'ı. Sadece screen alt ağaçlarında yazılır (D3006);
    - `invoke system.<group>.<request>(name: e, …)`: bir system request'i. Her yerde yazılır. Katalog `data.schema`'nın `request` sınıfıdır ([schema/05](schema/05-motion-responsive-system-structure.md)); bilinmeyen path D2102'dir.
 2. Argument'lar adlıdır. Bir contract action'ının argument'ları [04](04-state-data-contract.md) §8.5'e göre eşleşir (D4009, D4010; tekrar eden ad D0106). Bir system request'inde eksik required argument D3001, parameter olmayan ad D3009, uymayan değer D2406'dır. Encode edilemeyen bir argument request göndermez; handle `shape` kind'ıyla `error` olur ([04](04-state-data-contract.md)).
 3. Handle hemen, `pending` status'üyle vardır. Request commit'te gider. Savepoint geri alınırsa effect düşer ve handle atılır.
@@ -241,7 +243,7 @@ Bir `thingref` şunlardan biridir: `@name`, `@name[k…]`, `@{e}`, `self`, `pare
 2. Bir gesture chain dışında commit edilirlerse:
    - `copy` ve `open url` yapılmaz (R7102);
    - request'in handle'ı bir follow-up task'ta `denied` kind'ıyla başarısız olur (R7102).
-3. Gesture-gated bir action, hiçbir zaman gesture chain'de çalışmayan bir değerdeyse D3603'tür (uyarı). Bu değerler şunlardır: `after`, `every` ve `debounce`'un `do` item'ı; `network.stream` ve `network.response` key'lerinin değeri; `lifecycle.suspend`, `lifecycle.update`, `lifecycle.appear` ve `lifecycle.disappear` key'lerinin değeri.
+3. Gesture-gated bir action, hiçbir zaman gesture chain'de çalışmayan bir değerdeyse D3603'tür (uyarı). Bu değerler şunlardır: `after`, `every` ve `debounce`'un `do` item'ı; `network.stream` ve `network.response` key'lerinin değeri; `lifecycle.suspend`, `lifecycle.update`, `lifecycle.layout`, `lifecycle.appear` ve `lifecycle.disappear` key'lerinin değeri.
 
 ### 2.10 Hole'lar ve maliyet
 
@@ -509,6 +511,7 @@ Her ontology event'in bubble edip etmediği, `prevent`'in iptal ettiği built-in
 | `lifecycle.mount` | Mount'ta, bütün subtree yaratıldıktan sonra | child'lar parent'lardan önce |
 | `lifecycle.destroy` | Unmount'ta, timer'lar durduktan, source'lar iptal edildikten ve subscription'lar ayrıldıktan sonra ([07](07-runtime.md)) | child'lar parent'lardan önce |
 | `lifecycle.update` | Layout task'ında, thing'in border-box boyutunu ya da parent'ının space'indeki konumunu değiştiren bir pass'ten sonra. İlk layout'ta çalışmaz; frame başına en çok bir kez. | tree pre-order |
+| `lifecycle.layout` | Layout işi denetlendiğinde bütün pass'ler, sync ve layout feedback yakınsadıktan sonra, layout task'ında. İlk layout dahil; geometri değişmese de çalışır. Frame başına bir kez; taşma yakınsamayı erteler ([07](07-runtime.md) §7.1). | mount'lu ağaçta tree pre-order |
 | `lifecycle.disappear`, `lifecycle.appear` | Layout task'ında, ekranda olma durumunu değiştiren bir pass'ten sonra. Ekranda olmak: mount'lu, etkin olarak görünür, örtülmüş bir destination'da değil ve kırpılmış bounds'u pencereyle pozitif alanda kesişiyor. Ekrandayken unmount olan thing `destroy`'dan hemen önce `disappear` alır. Cull edilen bir virtual item `appear` almaz; göründükten sonra cull edilirse `disappear` alır. | önce bütün `disappear`'lar, sonra bütün `appear`'lar, her biri tree pre-order |
 | `lifecycle.suspend(phase)` | App arka plana geçtiğinde ya da döndüğünde, environment task'ında. Filtre `start \| end`, default `start`. | tree pre-order'da yayın |
 
@@ -541,7 +544,7 @@ Layer stack, top layer, örtülmüş (covered) destination'lar, layer'ların pai
    - mount'lu, exit etmiyor, etkin olarak görünür, son üretilen frame'de boyanmış ve cull edilmemiş bir virtual item değil;
    - p, T'nin transform'larından sonraki border box'ının içinde; `appearance.border.radius`'un kestiği köşeler hariç;
    - p, kırpan her atanın (`appearance.clipping` ve scroller'lar) clip'inin içinde. `fixed` bir thing mantıksal atalarının clip'lerini yok sayar;
-   - T `interaction.pointer.passthrough` değil. Passthrough miras alınmaz; T'nin descendant'ları yine test edilir.
+   - T'nin olağan border box'ı için `interaction.pointer.passthrough` false. Passthrough miras alınmaz; T'nin descendant'ları ve açık resize/rotate zone'ları yine test edilir. Zone hit'i için border box içinde olma şartı yerine zone alanı kullanılır; diğer görünürlük ve clipping şartları korunur ([schema/03](schema/03-interaction-input.md) M1).
 4. Fill, opacity, content, `content.canvas` şekilleri ve vector'ler hiç rol oynamaz; kutu sayılır. `existence.opacity: 0` ve saydam fill'ler hit olur. Büyütülmüş bir touch alanı yoktur.
 5. İlk hit olan thing **hit target**'tır.
 6. **Hiçbir şey hit olmazsa:** bir overlay layer'ında o layer'ın root'u hit olur, alttaki layer'lar hiçbir şey almaz; destination layer'ında pointer input'u düşer ve hiçbir thing hovered olmaz.
@@ -1008,7 +1011,7 @@ Düzenleme oturumu, `input.commit`'in row'u ve payload'ı (`value`, `cause`, `ch
 6. **Pencere.** Pencerenin system focus'unu kaybetmesi thing focus'unu değiştirmez (§5.11); oturum sürer ve commit olmaz.
 7. **IME.** Composition sırasında Enter sadece composition'ı onaylar; commit olmaz. Composition sürerken oturum biterse preedit önce input pipeline'ından geçerek değere eklenir, sonra ayrılma commit'i gelir.
 8. **`multiline`.** Enter ve shift+Enter yeni satır ekler; ayrılma yine commit eder. Enter ile gönderen bir tasarım `interaction.keyboard.key("Enter")` değerinde `prevent` yazar (§10.3).
-9. Commit bir built-in'dir; playground ya da bir tasarım kısayol eklemez.
+9. Commit bir built-in'dir; app ya da bir tasarım kısayol eklemez.
 
 ### 9.4 Overlay'de Escape
 
@@ -1043,12 +1046,15 @@ thing button
     content.text.value: $label
 ```
 
-`screens/drafts.dsn`
+`pages/drafts.dsn`
 
 ```
+page drafts
+
 thing drafts
   // an app shortcut; activation keys never need a handler
   interaction.keyboard.shortcut("mod+s"): invoke saveDraft()
+  structure.screen: true
 
   thing save
     label: "Save"
@@ -1134,15 +1140,18 @@ Bekleyen timer her yeni hover'da iptal edilir ve yenisi kurulur (§2.8).
 action saveDraft(): Draft
 ```
 
-`screens/editor.dsn`
+`pages/editor.dsn`
 
 ```
+page editor
+
 thing editor
   state.local: { $error: text?, $saving: handle<Draft>? }
   network.response($saving): [
     if event.status == error then set $error = event.error.message,
     set $saving = none,
   ]
+  structure.screen: true
 
   thing save
     content.text.value: "Save"

@@ -5,9 +5,9 @@
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
+use super::Page;
 use super::tree::{parents, preorder};
 use super::validity::IdentityMap;
-use super::{Page, PageKind};
 use crate::check::locate::member_identity;
 use crate::syntax::document::{Member, Package, ThingId, ThingTree};
 use crate::syntax::node::{MatchArm, MatchSubject, NameOrHole, Node, expr};
@@ -54,6 +54,7 @@ fn map_children(node: &Node, g: &mut dyn FnMut(&Value) -> Value) -> Node {
         | Node::Reload { .. }
         | Node::Undo { .. }
         | Node::Redo { .. }
+        | Node::ClearHistory { .. }
         | Node::TNamed { .. }
         | Node::TSymbol { .. } => node.clone(),
         Node::Thing { name, keys } => Node::Thing { name: name.clone(), keys: map_all(keys, g) },
@@ -304,6 +305,26 @@ pub(crate) fn rename_thing(
     changed
 }
 
+/// Whether an example of this independent tree presents the moved subtree.
+/// Example state and forced properties belong to this tree's scope.
+pub(crate) fn has_example_for(tree: &ThingTree, path: &[String]) -> bool {
+    let Some(member) = tree.root().and_then(|root| root.property("structure.example")) else { return false };
+    crate::check::list_items(&member.value).unwrap_or_default().iter().any(|example| {
+        crate::check::record_entries(example).unwrap_or_default().iter().any(|(field, value)| {
+            matches!(&**field, "states" | "forced")
+                && crate::check::record_entries(value).unwrap_or_default().iter().any(|(key, _)| {
+                    let target = key.split('@').next().unwrap_or(key);
+                    let steps: Vec<&str> = target.split('/').collect();
+                    steps.len() >= path.len()
+                        && steps
+                            .iter()
+                            .zip(path)
+                            .all(|(step, name)| step.split('[').next() == Some(name.as_str()))
+                })
+        })
+    })
+}
+
 /// Rewrites the keys of the page root's examples whose path names the thing
 /// at `old` or one under it, so that they name it at `new`: a rename, a
 /// move or a `-<n>` suffix changed its path (08 §8.10 item 5, 03 §6 item
@@ -387,24 +408,24 @@ fn map_fields(value: &Value, mut f: impl FnMut(&Rc<str>, &Value) -> (Rc<str>, Va
     }
 }
 
-/// Every line of every page, with its identity, for rewrites across files.
+/// Every line of every editable source, with its identity, for rewrites across files.
 fn each_line(document: &mut Package, f: &mut dyn FnMut(&str, &mut Value) -> bool) -> Vec<String> {
     let mut changed = Vec::new();
-    for (kind, trees) in
-        [(PageKind::Screen, &mut document.screens), (PageKind::Template, &mut document.templates)]
-    {
-        for (name, tree) in trees.iter_mut() {
-            let page = Page { kind, name: name.clone() };
-            let order = preorder(tree);
-            for (id, path) in order {
-                let identity = format!("{}#{}", page.file(), path.join("/"));
-                let Some(thing) = tree.things.get_mut(id.0 as usize) else { continue };
-                for (key, member) in
-                    thing.arguments.iter_mut().chain(thing.properties.iter_mut().map(|(k, m)| (&*k, m)))
-                {
-                    if f(key, &mut member.value) {
-                        changed.push(member_identity(&identity, key));
-                    }
+    let sources = document
+        .pages
+        .iter_mut()
+        .flat_map(|(name, page)| page.trees.iter_mut().map(move |tree| (Page::new(name), tree)))
+        .chain(document.templates.iter_mut().map(|(name, tree)| (Page::template(name), tree)));
+    for (page, tree) in sources {
+        let order = preorder(tree);
+        for (id, path) in order {
+            let identity = format!("{}#{}", page.file(), path.join("/"));
+            let Some(thing) = tree.things.get_mut(id.0 as usize) else { continue };
+            for (key, member) in
+                thing.arguments.iter_mut().chain(thing.properties.iter_mut().map(|(k, m)| (&*k, m)))
+            {
+                if f(key, &mut member.value) {
+                    changed.push(member_identity(&identity, key));
                 }
             }
         }
@@ -463,43 +484,41 @@ pub(crate) fn rename_template(document: &mut Package, old: &str, new: &str) -> V
 /// the thing it is written on, the identity of the thing it names).
 fn pairs(document: &Package) -> BTreeSet<(String, String)> {
     let mut out = BTreeSet::new();
-    for (kind, trees) in [(PageKind::Screen, &document.screens), (PageKind::Template, &document.templates)] {
-        for (name, tree) in trees {
-            let page = Page { kind, name: name.clone() };
-            let template = kind == PageKind::Template;
-            let up = parents(tree);
-            let order = preorder(tree);
-            let identities: Vec<(ThingId, String)> =
-                order.iter().map(|(id, path)| (*id, format!("{}#{}", page.file(), path.join("/")))).collect();
-            let identity_of = |id: ThingId| identities.iter().find(|(i, _)| *i == id).map(|(_, s)| s.clone());
-            for (site, site_identity) in &identities {
-                let Some(thing) = tree.get(*site) else { continue };
-                let mut names: Vec<Rc<str>> = Vec::new();
-                let mut values: Vec<&Value> = thing.arguments.values().map(|m| &m.value).collect();
-                let mut keyed: Vec<Value> = Vec::new();
-                for (key, member) in &thing.properties {
-                    values.push(&member.value);
-                    if let Some((_, args)) = key_arguments(key) {
-                        keyed.extend(args);
-                    }
-                    if let Some(segment) = listened(key) {
-                        names.push(Rc::from(segment));
-                    }
+    for (file, tree) in document.source_trees() {
+        let Some(page) = Page::from_file(&file) else { continue };
+        let template = super::tree::role(tree, "template");
+        let up = parents(tree);
+        let order = preorder(tree);
+        let identities: Vec<(ThingId, String)> =
+            order.iter().map(|(id, path)| (*id, format!("{}#{}", page.file(), path.join("/")))).collect();
+        let identity_of = |id: ThingId| identities.iter().find(|(i, _)| *i == id).map(|(_, s)| s.clone());
+        for (site, site_identity) in &identities {
+            let Some(thing) = tree.get(*site) else { continue };
+            let mut names: Vec<Rc<str>> = Vec::new();
+            let mut values: Vec<&Value> = thing.arguments.values().map(|m| &m.value).collect();
+            let mut keyed: Vec<Value> = Vec::new();
+            for (key, member) in &thing.properties {
+                values.push(&member.value);
+                if let Some((_, args)) = key_arguments(key) {
+                    keyed.extend(args);
                 }
-                let mut collect = |node: &Node| {
-                    if let Node::Thing { name, .. } = node {
-                        names.push(name.clone());
-                    }
-                };
-                for value in values.into_iter().chain(keyed.iter()) {
-                    visit(value, &mut collect);
+                if let Some(segment) = listened(key) {
+                    names.push(Rc::from(segment));
                 }
-                for name in names {
-                    if let Found::One(target) = resolve(tree, &up, template, *site, &name)
-                        && let Some(target) = identity_of(target)
-                    {
-                        out.insert((site_identity.clone(), target));
-                    }
+            }
+            let mut collect = |node: &Node| {
+                if let Node::Thing { name, .. } = node {
+                    names.push(name.clone());
+                }
+            };
+            for value in values.into_iter().chain(keyed.iter()) {
+                visit(value, &mut collect);
+            }
+            for name in names {
+                if let Found::One(target) = resolve(tree, &up, template, *site, &name)
+                    && let Some(target) = identity_of(target)
+                {
+                    out.insert((site_identity.clone(), target));
                 }
             }
         }

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The Tasks trial's local API (docs/mvp-2.md), standard library only.
+"""The Tasks trial's local API (app/docs/version-2.md), standard library only.
 
 It stands for the developer's backend: the design never sees it, and
 trials/tasks/bindings.json maps the contract onto it. It listens on
@@ -21,12 +21,10 @@ Flags:
     --shape alt    the swap test's backend (bindings-alt.json): a root-level
                    list and task, and 400 for a duplicate
 
-CORS allows exactly http://127.0.0.1:8001 (the app) and
-http://127.0.0.1:8003 (the designer's app), never with credentials;
-OPTIONS answers 204. No other page may use the API, so a live run's list
-holds only what the trial added:
+CORS allows http://127.0.0.1:8000, where the UI is checked, without
+credentials; OPTIONS answers 204:
     421  a Host other than the API's own 127.0.0.1:8787 (a DNS-rebound name)
-    403  an Origin other than those two; a request without one (curl, the
+    403  an Origin other than that UI; a request without one (curl, the
          self-test) is answered
     415  a POST whose Content-Type is not application/json, as a form or a
          plain-text request would send it without a preflight
@@ -49,7 +47,7 @@ from urllib.parse import urlsplit
 HOST = "127.0.0.1"
 PORT = 8787
 PATH = "/api/tasks"
-ALLOWED_ORIGINS = ("http://127.0.0.1:8001", "http://127.0.0.1:8003")
+ALLOWED_ORIGINS = ("http://127.0.0.1:8000",)
 MAX_TITLE = 120
 MAX_BODY = 64 * 1024
 

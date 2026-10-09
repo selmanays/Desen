@@ -49,9 +49,13 @@ impl Layout {
         let to_viewport = self.local_to_viewport(tree, id)?;
         let into = self.space_to_viewport(tree, id, space)?.inverse().ok_or(SpaceError::Singular)?;
         let size = self.frame_of(tree, id).size();
-        into.then_apply(&to_viewport)
-            .apply_rect(&Rect::from_origin_size(Point::ZERO, size))
-            .ok_or(SpaceError::Singular)
+        let bounds = Rect::from_origin_size(Point::ZERO, size);
+        // The validated own-local mapping is identity; a viewport round
+        // trip would make the box depend on ancestor zoom rounding.
+        if space == SpaceRef::Space(Space::Local) || space == SpaceRef::Thing(id) {
+            return Ok(bounds);
+        }
+        into.then_apply(&to_viewport).apply_rect(&bounds).ok_or(SpaceError::Singular)
     }
 
     /// `geometry.space.content(space)` read on `id`: its settled content box
@@ -59,7 +63,11 @@ impl Layout {
     pub fn content(&self, tree: &LayoutTree, id: NodeId, space: SpaceRef) -> Result<Rect, SpaceError> {
         let to_viewport = self.local_to_viewport(tree, id)?;
         let into = self.space_to_viewport(tree, id, space)?.inverse().ok_or(SpaceError::Singular)?;
-        into.then_apply(&to_viewport).apply_rect(&self.content_of(tree, id)).ok_or(SpaceError::Singular)
+        let content = self.content_of(tree, id);
+        if space == SpaceRef::Space(Space::Local) || space == SpaceRef::Thing(id) {
+            return Ok(content);
+        }
+        into.then_apply(&to_viewport).apply_rect(&content).ok_or(SpaceError::Singular)
     }
 
     /// `geometry.space.convert(value, from, to)` read on `reader`, for a

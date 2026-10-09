@@ -30,7 +30,7 @@ use crate::leaf;
 use crate::schema::Leaf;
 use crate::value::Value;
 
-use super::facts::Facts;
+use super::facts::{Facts, InputFacts};
 use super::pipeline::{Entry, Pipeline, SceneLeaves};
 use super::program::Program;
 use super::scene::{Geometry, Space, ThingId};
@@ -59,6 +59,43 @@ const CONTENT_NAMED: &[&str] = &[
     "heading",
     "tooltip",
 ];
+
+pub(super) enum NameSource<'a> {
+    Label(&'a Rc<str>),
+    Content,
+    Own(&'a Rc<str>),
+    Placeholder(&'a Rc<str>),
+    None,
+}
+
+/// The supported A4 sources, shared with focus-scope typeahead.
+pub(super) fn name_source<'a>(
+    role: &str,
+    label: Option<&'a Rc<str>>,
+    own: Option<&'a Rc<str>>,
+    content: &str,
+    placeholder: Option<&'a Rc<str>>,
+) -> NameSource<'a> {
+    if let Some(label) = label.filter(|label| gives(label)) {
+        NameSource::Label(label)
+    } else if CONTENT_NAMED.contains(&role) && gives(content) {
+        NameSource::Content
+    } else if let Some(own) = own.filter(|own| role == STATIC_TEXT && gives(own)) {
+        NameSource::Own(own)
+    } else if let Some(placeholder) = placeholder.filter(|placeholder| gives(placeholder)) {
+        NameSource::Placeholder(placeholder)
+    } else {
+        NameSource::None
+    }
+}
+
+pub(super) fn input_role(input: &InputFacts) -> &'static str {
+    match (input.editable, &*input.keyboard_type) {
+        (false, _) => STATIC_TEXT,
+        (true, "search") => "searchbox",
+        (true, _) => "textbox",
+    }
+}
 
 /// Roles whose nodes hold no descendant nodes but focusable ones (A1).
 const PRESENTATIONAL: &[&str] = &[
@@ -247,13 +284,20 @@ fn own<'s, 'g, 'l>(
     geometry: &'g Geometry<'g>,
     thing: ThingId,
     lines: &'l Lines,
+    read: &'s mut Vec<Leaf>,
 ) -> Own<'s, 'g, 'l> {
-    let leaves = SceneLeaves { scene: program.as_scene(), geometry, thing };
+    let leaves = SceneLeaves { scene: program.as_scene(), geometry, thing, read: Some(read) };
     Own { leaves, assigned: lines.accessibility.as_deref() }
 }
 
-fn read(program: &mut dyn Program, geometry: &Geometry<'_>, thing: ThingId, lines: &Lines) -> Read {
-    let leaves = &mut own(program, geometry, thing, lines);
+fn read(
+    program: &mut dyn Program,
+    geometry: &Geometry<'_>,
+    thing: ThingId,
+    lines: &Lines,
+    read: &mut Vec<Leaf>,
+) -> Read {
+    let leaves = &mut own(program, geometry, thing, lines, read);
     Read {
         role: match leaves.leaf(leaf!("accessibility.role")) {
             Value::Symbol(role) => Some(role),
@@ -277,8 +321,9 @@ fn detail(
     thing: ThingId,
     lines: &Lines,
     input: bool,
+    read: &mut Vec<Leaf>,
 ) -> Detail {
-    let leaves = &mut own(program, geometry, thing, lines);
+    let leaves = &mut own(program, geometry, thing, lines, read);
     let (input_value, placeholder) = if input {
         (
             Some(text_of(leaves.leaf(leaf!("input.value")))),
@@ -337,11 +382,7 @@ fn role<'r>(read: &'r Read, facts: &Facts) -> Option<Role<'r>> {
         return Some(Role::Written(role));
     }
     if let Some(input) = &facts.input {
-        return Some(Role::Derived(match (input.editable, &*input.keyboard_type) {
-            (false, _) => STATIC_TEXT,
-            (true, "search") => "searchbox",
-            (true, _) => "textbox",
-        }));
+        return Some(Role::Derived(input_role(input)));
     }
     if !read.text.is_empty() {
         return Some(Role::Derived(STATIC_TEXT));
@@ -469,6 +510,9 @@ struct Kept {
     noded: u64,
     lines: Lines,
     read: Read,
+    /// Only the leaves this consumer read, including its node details.
+    leaves: Vec<Leaf>,
+    input: bool,
     /// Its node as the shell has it.
     sent: Option<Sent>,
 }
@@ -616,6 +660,11 @@ impl Semantics {
         // may still have changed since this walk last read it.
         let mark = self.mark;
         for entry in entries {
+            // E1 excludes the entire invisible subtree from semantics.
+            // Its old nodes leave below; a reveal prepares current leaves.
+            if !entry.facts.shown {
+                continue;
+            }
             let slot = entry.node as usize;
             if self.kept.len() <= slot {
                 self.kept.resize_with(slot + 1, || None);
@@ -623,8 +672,17 @@ impl Semantics {
             let Some(cell) = self.kept.get_mut(slot) else { continue };
             match cell {
                 Some(kept) if kept.thing == entry.thing => {
-                    if !same && !mark.is_some_and(|mark| program.unchanged_since(entry.thing, mark)) {
-                        kept.read = read(program, &geometry, entry.thing, &kept.lines);
+                    let input = entry.facts.input.is_some();
+                    if kept.input != input
+                        || (!same
+                            && !mark.is_some_and(|mark| {
+                                program.unchanged_leaves_since(entry.thing, &kept.leaves, mark)
+                            }))
+                    {
+                        kept.leaves.clear();
+                        kept.read = read(program, &geometry, entry.thing, &kept.lines, &mut kept.leaves);
+                        program.retain_read_leaves(entry.thing, &mut kept.leaves);
+                        kept.input = input;
                     }
                     kept.listed = walk;
                 }
@@ -632,9 +690,19 @@ impl Semantics {
                     // The slot's last thing left the layout tree.
                     gone.extend(cell.take().and_then(|kept| kept.sent));
                     let lines = lines(program, entry.thing);
-                    let read = read(program, &geometry, entry.thing, &lines);
-                    *cell =
-                        Some(Kept { thing: entry.thing, listed: walk, noded: 0, lines, read, sent: None });
+                    let mut leaves = Vec::new();
+                    let read = read(program, &geometry, entry.thing, &lines, &mut leaves);
+                    program.retain_read_leaves(entry.thing, &mut leaves);
+                    *cell = Some(Kept {
+                        thing: entry.thing,
+                        listed: walk,
+                        noded: 0,
+                        lines,
+                        read,
+                        leaves,
+                        input: entry.facts.input.is_some(),
+                        sent: None,
+                    });
                 }
             }
         }
@@ -721,7 +789,9 @@ impl Semantics {
                 kept.noded = walk;
                 if kept.read.detail.is_none() {
                     let input = entry.facts.input.is_some();
-                    let detail = detail(program, &geometry, entry.thing, &kept.lines, input);
+                    let detail =
+                        detail(program, &geometry, entry.thing, &kept.lines, input, &mut kept.leaves);
+                    program.retain_read_leaves(entry.thing, &mut kept.leaves);
                     kept.read.detail = Some(Box::new(detail));
                 }
             }
@@ -761,15 +831,21 @@ impl Semantics {
                 );
                 gives(&self.name)
             };
-            let name = match (&read.label, own, &detail.placeholder) {
-                (Some(label), _, _) if gives(label) => Shared::Leaf(label.clone()),
-                _ if content => match kept.sent.as_ref().map(|sent| &sent.name) {
+            let name = match name_source(
+                role.as_str(),
+                read.label.as_ref(),
+                own,
+                if content { &self.name } else { "" },
+                detail.placeholder.as_ref(),
+            ) {
+                NameSource::Label(label) => Shared::Leaf(label.clone()),
+                NameSource::Content => match kept.sent.as_ref().map(|sent| &sent.name) {
                     Some(name) if name.as_str() == self.name => name.clone(),
                     _ => Shared::Leaf(Rc::from(self.name.as_str())),
                 },
-                (_, Some(own), _) if role.as_str() == STATIC_TEXT && gives(own) => Shared::Leaf(own.clone()),
-                (_, _, Some(placeholder)) if gives(placeholder) => Shared::Leaf(placeholder.clone()),
-                _ => Shared::Fixed(""),
+                NameSource::Own(own) => Shared::Leaf(own.clone()),
+                NameSource::Placeholder(placeholder) => Shared::Leaf(placeholder.clone()),
+                NameSource::None => Shared::Fixed(""),
             };
             let protected = input.is_some_and(|input| input.secure);
             let value = match (protected, &detail.value) {

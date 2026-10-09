@@ -3,6 +3,7 @@
 //! geometry (schema/00 §10), and tasks, dispatch and bind writes passed
 //! through.
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
@@ -14,8 +15,11 @@ use super::scene::{Geometry, GeometryError, Scene, SceneThing, Space, ThingId};
 use crate::compile::{CompileError, DefId};
 use crate::diag::Diagnostic;
 use crate::eval::{EvalError, EvalResult};
+use crate::interaction::keys::HistoryCommand;
 use crate::layout;
-use crate::runtime::{self, BindSource, Effect, Host, LaunchOptions, Parents, Runtime, TaskResult};
+use crate::runtime::{
+    self, BindSource, Effect, HistoryInput, Host, LaunchOptions, Parents, Runtime, TaskResult,
+};
 use crate::schema::Leaf;
 use crate::syntax::document::Package;
 use crate::value::{ThingRef, Value};
@@ -24,13 +28,22 @@ use crate::value::{ThingRef, Value};
 #[derive(Debug, Default)]
 struct Names {
     refs: BTreeMap<ThingId, ThingRef>,
+    last_ref: Cell<Option<(ThingId, Option<ThingRef>)>>,
     ids: BTreeMap<ThingRef, ThingId>,
+    #[cfg(test)]
+    ref_lookups: Cell<usize>,
 }
 
 /// A running package (07) as the engine's program.
 pub struct Running {
     runtime: Runtime,
     names: Names,
+    listed: Vec<SceneThing>,
+    listing_mark: Option<u64>,
+    #[cfg(test)]
+    pub(super) name_builds: usize,
+    #[cfg(test)]
+    pub(super) listing_builds: usize,
     /// Each `structure.each`'s number, by its copies' parent and definition.
     groups: BTreeMap<(ThingRef, DefId), u32>,
     /// The number the next `each` gets; numbers are never reused.
@@ -45,6 +58,12 @@ impl Running {
         Ok(Running {
             runtime,
             names: Names::default(),
+            listed: Vec::new(),
+            listing_mark: None,
+            #[cfg(test)]
+            name_builds: 0,
+            #[cfg(test)]
+            listing_builds: 0,
             groups: BTreeMap::new(),
             next_group: 0,
             modality: None,
@@ -66,7 +85,21 @@ impl Running {
 
     /// The thing reference of a listed thing.
     pub fn ref_of(&self, thing: ThingId) -> Option<ThingRef> {
-        self.names.refs.get(&thing).copied()
+        if let Some((id, reference)) = self.names.last_ref.get()
+            && id == thing
+        {
+            return reference;
+        }
+        #[cfg(test)]
+        self.names.ref_lookups.set(self.names.ref_lookups.get() + 1);
+        let reference = self.names.refs.get(&thing).copied();
+        self.names.last_ref.set(Some((thing, reference)));
+        reference
+    }
+
+    #[cfg(test)]
+    pub(super) fn take_ref_lookups(&self) -> usize {
+        self.names.ref_lookups.replace(0)
     }
 }
 
@@ -156,6 +189,24 @@ impl Readouts<'_> {
 }
 
 impl Host for Readouts<'_> {
+    fn payload_vector(
+        &mut self,
+        thing: ThingRef,
+        vector: (f64, f64),
+        space: &Value,
+    ) -> Option<EvalResult<Value>> {
+        Some((|| {
+            let id =
+                self.names.ids.get(&thing).copied().ok_or_else(|| not_laid_out("A payload coordinate"))?;
+            let space = self.space(space)?;
+            let point = self
+                .geometry
+                .convert_vector(id, layout::Point::new(vector.0, vector.1), Space::Viewport, space)
+                .map_err(Readouts::error)?;
+            Ok(point_value(point.x, point.y))
+        })())
+    }
+
     fn readout_call(
         &mut self,
         thing: ThingRef,
@@ -242,14 +293,17 @@ impl Host for Readouts<'_> {
 }
 
 fn effects(result: TaskResult) -> Effects {
-    let storage = result
-        .effects
-        .into_iter()
-        .map(|effect| match effect {
-            Effect::StorageWrite { address, blob } => (address, blob),
-        })
-        .collect();
-    Effects { storage }
+    let mut out = Effects::default();
+    for effect in result.effects {
+        match effect {
+            Effect::Focus(target) => out.focus.push(target),
+            Effect::StorageWrite { address, blob } => {
+                out.requests.push(desen_frame::Request::StorageWrite { key: address, value: blob });
+            }
+            Effect::Request(request) => out.requests.push(request),
+        }
+    }
+    out
 }
 
 fn task_kind(kind: TaskKind) -> runtime::TaskKind {
@@ -336,14 +390,36 @@ fn outcome(outcome: runtime::DispatchOutcome) -> Outcome {
 }
 
 impl Scene for Running {
+    fn thing_id(&self, thing: ThingRef) -> Option<ThingId> {
+        self.id_of(thing)
+    }
+
     fn things(&mut self, out: &mut Vec<SceneThing>) {
         out.clear();
+        if self.listing_mark.is_some_and(|mark| self.runtime.structure_unchanged_since(mark)) {
+            out.extend_from_slice(&self.listed);
+            return;
+        }
+        #[cfg(test)]
+        {
+            self.listing_builds += 1;
+        }
+        self.listed.clear();
         let things = self.runtime.things();
-        self.names.refs.clear();
-        self.names.ids.clear();
-        for info in &things {
-            self.names.refs.insert(info.mount_seq, info.thing);
-            self.names.ids.insert(info.thing, info.mount_seq);
+        let same_names = things.len() == self.names.refs.len()
+            && things.iter().all(|info| self.names.refs.get(&info.mount_seq) == Some(&info.thing));
+        if !same_names {
+            #[cfg(test)]
+            {
+                self.name_builds += 1;
+            }
+            self.names.last_ref.set(None);
+            self.names.refs.clear();
+            self.names.ids.clear();
+            for info in &things {
+                self.names.refs.insert(info.mount_seq, info.thing);
+                self.names.ids.insert(info.thing, info.mount_seq);
+            }
         }
         let mut used = BTreeMap::new();
         for info in things {
@@ -365,9 +441,11 @@ impl Scene for Running {
                 }
                 _ => None,
             };
-            out.push(SceneThing { id: info.mount_seq, parent, each });
+            self.listed.push(SceneThing { id: info.mount_seq, parent, each });
         }
         self.groups = used;
+        self.listing_mark = Some(self.runtime.mark());
+        out.extend_from_slice(&self.listed);
     }
 
     fn leaf(&mut self, geometry: &Geometry<'_>, thing: ThingId, leaf: Leaf) -> Value {
@@ -376,7 +454,13 @@ impl Scene for Running {
             return crate::syntax::parse_expr(default).unwrap_or(Value::None);
         };
         let mut host = Readouts { geometry, names: &self.names };
-        self.runtime.leaf(&mut host, r, leaf)
+        self.runtime.scene_leaf(&mut host, r, leaf)
+    }
+
+    fn read_leaf(&mut self, geometry: &Geometry<'_>, thing: ThingId, leaf: Leaf) -> (Value, bool) {
+        let Some(r) = self.ref_of(thing) else { return (self.leaf(geometry, thing, leaf), true) };
+        let mut host = Readouts { geometry, names: &self.names };
+        self.runtime.scene_leaf_read(&mut host, r, leaf)
     }
 
     fn set_readout(&mut self, geometry: &Geometry<'_>, thing: ThingId, path: &str, value: Value) -> bool {
@@ -388,6 +472,10 @@ impl Scene for Running {
     fn layout_changed(&mut self, geometry: &Geometry<'_>) -> bool {
         let mut host = Readouts { geometry, names: &self.names };
         self.runtime.mark_layout_changed(&mut host)
+    }
+
+    fn readout_changed(&mut self, path: &str) {
+        self.runtime.mark_readout_changed(path);
     }
 
     fn version(&self) -> Option<u64> {
@@ -406,8 +494,18 @@ impl Scene for Running {
         self.ref_of(thing).is_some_and(|r| self.runtime.leaves_unchanged_since(r, mark))
     }
 
+    fn unchanged_leaves_since(&self, thing: ThingId, leaves: &[Leaf], mark: u64) -> bool {
+        self.ref_of(thing).is_some_and(|r| self.runtime.read_leaves_unchanged_since(r, leaves, mark))
+    }
+
     fn assigned(&self, thing: ThingId, prefix: &str) -> Option<Vec<Leaf>> {
         self.runtime.assigned(self.ref_of(thing)?, prefix)
+    }
+
+    fn retain_read_leaves(&self, thing: ThingId, leaves: &mut Vec<Leaf>) {
+        if let Some(thing) = self.ref_of(thing) {
+            self.runtime.retain_read_leaves(thing, leaves);
+        }
     }
 
     fn bind_source(&mut self, geometry: &Geometry<'_>, thing: ThingId, leaf: Leaf) -> BindSource {
@@ -418,6 +516,15 @@ impl Scene for Running {
 }
 
 impl Program for Running {
+    fn focus_failed(&mut self, request: &runtime::FocusRequest) {
+        self.runtime.focus_failed(request);
+    }
+
+    fn resolve_focus(&mut self, geometry: &Geometry<'_>, request: &runtime::FocusRequest) -> Option<ThingId> {
+        let mut host = Readouts { geometry, names: &self.names };
+        let target = self.runtime.resolve_focus(&mut host, request)?;
+        self.id_of(target)
+    }
     fn launch(&mut self, geometry: &Geometry<'_>, launch: &Launch, t: f64) -> Effects {
         self.modality = Some(launch.environment.modality);
         let options = LaunchOptions {
@@ -456,6 +563,70 @@ impl Program for Running {
         outcome(self.runtime.dispatch(&mut host, r, &Running::event(event), &payload))
     }
 
+    fn dispatch_keyboard(
+        &mut self,
+        geometry: &Geometry<'_>,
+        target: ThingId,
+        event: &Event,
+        payload: &Payload,
+        typing: bool,
+    ) -> Outcome {
+        let Some(r) = self.ref_of(target) else { return Outcome::default() };
+        let payload = self.payload(payload);
+        let mut host = Readouts { geometry, names: &self.names };
+        outcome(self.runtime.dispatch_keyboard(&mut host, r, &Running::event(event), &payload, typing))
+    }
+
+    fn history_input(&mut self, input: HistoryInput<ThingId>) {
+        let input = match input {
+            HistoryInput::PointerPress(pointer) => HistoryInput::PointerPress(pointer),
+            HistoryInput::PointerEnd(pointer) => HistoryInput::PointerEnd(pointer),
+            HistoryInput::PointerCancelAll => HistoryInput::PointerCancelAll,
+            HistoryInput::Keyboard => HistoryInput::Keyboard,
+            HistoryInput::MoveKey { thing, key, repeat, release } => {
+                let Some(thing) = self.ref_of(thing) else { return };
+                HistoryInput::MoveKey { thing, key, repeat, release }
+            }
+            HistoryInput::Typing { thing } => {
+                let Some(thing) = self.ref_of(thing) else { return };
+                HistoryInput::Typing { thing }
+            }
+            HistoryInput::Boundary => HistoryInput::Boundary,
+        };
+        self.runtime.history_input(input);
+    }
+
+    fn history_sync(&mut self, active: bool) {
+        self.runtime.history_sync(active);
+    }
+
+    fn history_layout_complete(&mut self) {
+        self.runtime.history_layout_complete();
+    }
+
+    fn layout_completed(&mut self, geometry: &Geometry<'_>) {
+        let mut host = Readouts { geometry, names: &self.names };
+        self.runtime.layout_completed(&mut host);
+    }
+
+    fn layout_completion_pending(&self) -> bool {
+        self.runtime.layout_completion_pending()
+    }
+
+    fn history_key(&mut self, geometry: &Geometry<'_>, target: ThingId, command: HistoryCommand) -> bool {
+        let Some(target) = self.ref_of(target) else { return false };
+        let redo = command == HistoryCommand::Redo;
+        let Some(owner) = self.runtime.history_nearest(target, redo) else { return false };
+        let mut host = Readouts { geometry, names: &self.names };
+        self.runtime.history_undo(&mut host, owner, redo)
+    }
+
+    fn history_bound(&mut self, geometry: &Geometry<'_>, thing: ThingId, leaf: Leaf) -> bool {
+        let Some(thing) = self.ref_of(thing) else { return false };
+        let mut host = Readouts { geometry, names: &self.names };
+        self.runtime.history_bound(&mut host, thing, leaf)
+    }
+
     fn enqueue(
         &mut self,
         _geometry: &Geometry<'_>,
@@ -491,6 +662,16 @@ impl Program for Running {
                 outcome: outcome(queued.outcome),
             });
         }
+    }
+
+    fn data(&mut self, geometry: &Geometry<'_>, reply: &desen_frame::message::DataReply, t: f64) -> Effects {
+        let mut host = Readouts { geometry, names: &self.names };
+        effects(self.runtime.data_task(&mut host, t, reply))
+    }
+
+    fn response(&mut self, geometry: &Geometry<'_>, reply: &desen_frame::Response, t: f64) -> Effects {
+        let mut host = Readouts { geometry, names: &self.names };
+        effects(self.runtime.response_task(&mut host, t, reply))
     }
 
     fn end_task(&mut self, geometry: &Geometry<'_>) -> Effects {

@@ -1,0 +1,623 @@
+//! Local-state history (04 §4): snapshots share immutable values, while
+//! stack changes follow the same savepoints as ordinary state writes.
+
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::rc::Rc;
+
+use super::world::{G, LayerKind, TaskKind, World};
+use crate::interaction::constants::{HISTORY_STEPS, TYPING_MERGE_MS};
+use crate::reactive::NodeId;
+use crate::value::{ThingRef, Value};
+
+/// Input facts supplied by the engine; gesture boundaries close after
+/// the ending task's handlers and follow-up transactions have settled.
+#[derive(Debug, Clone)]
+pub enum HistoryInput<I = ThingRef> {
+    PointerPress(u64),
+    PointerEnd(u64),
+    PointerCancelAll,
+    Keyboard,
+    MoveKey {
+        thing: I,
+        key: Rc<str>,
+        repeat: bool,
+        release: bool,
+    },
+    Typing {
+        thing: I,
+    },
+    /// Focus or an independent caret movement: ends typing only.
+    Boundary,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct Owner(pub ThingRef, pub LayerKind);
+
+#[derive(Debug, Clone)]
+struct Step {
+    id: u64,
+    group: u64,
+    values: BTreeMap<NodeId, (Value, Value)>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct Stack {
+    cells: Vec<NodeId>,
+    signal: NodeId,
+    mounting: bool,
+    pending_layout: bool,
+    undo: VecDeque<Rc<Step>>,
+    redo: Vec<Rc<Step>>,
+    open: Option<(u64, Rc<Step>)>,
+    /// The last authored step that changed each cell, for layout sync.
+    causes: BTreeMap<NodeId, u64>,
+    replayed: BTreeSet<NodeId>,
+}
+
+impl Stack {
+    fn changed(&self) -> bool {
+        self.open.as_ref().is_some_and(|(_, step)| !step.values.is_empty())
+    }
+
+    fn available(&self, redo: bool) -> bool {
+        if redo { !self.changed() && !self.redo.is_empty() } else { self.changed() || !self.undo.is_empty() }
+    }
+
+    fn bits(&self) -> f64 {
+        f64::from(u8::from(self.available(false)) + 2 * u8::from(self.available(true)))
+    }
+
+    fn close(&mut self) {
+        let Some((_, step)) = self.open.take() else { return };
+        if step.values.is_empty() {
+            return;
+        }
+        self.redo.clear();
+        self.undo.push_back(step);
+        if self.undo.len() > HISTORY_STEPS {
+            self.undo.pop_front();
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum Mode {
+    #[default]
+    Task,
+    Pointer,
+    Typing,
+    Move,
+}
+
+#[derive(Debug, Clone, Default)]
+struct Context {
+    serial: u64,
+    group: u64,
+    task_group: u64,
+    mode: Mode,
+    pointer: Option<(u64, u64)>,
+    typing: Option<(ThingRef, u64, f64)>,
+    typing_target: Option<ThingRef>,
+    typing_accepted: bool,
+    task_changed: bool,
+    moving: Option<(ThingRef, Rc<str>, u64)>,
+    ending: bool,
+    initial_layout: bool,
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct Histories {
+    cells: BTreeMap<NodeId, Owner>,
+    owners: BTreeSet<Owner>,
+    journal: Vec<(Owner, Rc<Stack>)>,
+    context: Context,
+    /// Only accepted built-in writes through input.value may merge typing.
+    pub via_input: bool,
+    /// Layout's sync prefix appends to the step that produced that cell.
+    pub syncing: bool,
+}
+
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Checkpoint {
+    at: usize,
+    context: Context,
+}
+
+impl Histories {
+    fn next(&mut self) -> u64 {
+        self.context.serial += 1;
+        self.context.serial
+    }
+
+    pub fn checkpoint(&self) -> Checkpoint {
+        Checkpoint { at: self.journal.len(), context: self.context.clone() }
+    }
+
+    pub fn contains(&self, cell: NodeId) -> bool {
+        self.cells.contains_key(&cell)
+    }
+}
+
+fn stack(w: &World, owner: Owner) -> Option<&Rc<Stack>> {
+    let t = w.thing(owner.0)?;
+    match owner.1 {
+        LayerKind::Own => t.own.history.as_ref(),
+        LayerKind::Template => t.template_decls.history.as_ref(),
+    }
+}
+
+fn stack_mut(w: &mut World, owner: Owner) -> Option<&mut Option<Rc<Stack>>> {
+    let t = w.thing_mut(owner.0)?;
+    Some(match owner.1 {
+        LayerKind::Own => &mut t.own.history,
+        LayerKind::Template => &mut t.template_decls.history,
+    })
+}
+
+fn change(w: &mut World, g: &mut G, owner: Owner, f: impl FnOnce(&mut Stack)) {
+    let Some(before) = stack(w, owner).cloned() else { return };
+    if w.txn.is_some() || !w.marks.is_empty() {
+        w.history.journal.push((owner, before));
+    }
+    let Some(Some(entry)) = stack_mut(w, owner) else { return };
+    let entry = Rc::make_mut(entry);
+    f(entry);
+    g.write(entry.signal, Value::Number(entry.bits()));
+}
+
+pub(crate) fn rollback(w: &mut World, checkpoint: Checkpoint) {
+    while w.history.journal.len() > checkpoint.at {
+        let Some((owner, old)) = w.history.journal.pop() else { break };
+        if let Some(entry) = stack_mut(w, owner) {
+            *entry = Some(old);
+        }
+    }
+    w.history.context = checkpoint.context;
+}
+
+pub(crate) fn commit(w: &mut World) {
+    w.history.journal.clear();
+}
+
+pub(crate) fn install(w: &mut World, g: &mut G, thing: ThingRef, layer: LayerKind) {
+    if w.canvas.is_some() {
+        return;
+    }
+    let Some(t) = w.thing(thing) else { return };
+    let (def, nodes) = match layer {
+        LayerKind::Own => (Some(t.def), &t.own),
+        LayerKind::Template => (t.template, &t.template_decls),
+    };
+    let Some(d) = def.and_then(|d| w.program.def(d)) else { return };
+    let Some(names) = &d.layer.history else { return };
+    let cells: Vec<_> = names
+        .iter()
+        .filter_map(|name| {
+            let i = d.layer.locals.iter().position(|local| &local.name == name)?;
+            nodes.locals.get(i).copied()
+        })
+        .collect();
+    let owner = Owner(thing, layer);
+    w.history.cells.extend(cells.iter().map(|cell| (*cell, owner)));
+    w.history.owners.insert(owner);
+    let history = Stack {
+        cells,
+        signal: g.cell(Value::Number(0.0)),
+        mounting: true,
+        pending_layout: true,
+        undo: VecDeque::new(),
+        redo: Vec::new(),
+        open: None,
+        causes: BTreeMap::new(),
+        replayed: BTreeSet::new(),
+    };
+    if let Some(entry) = stack_mut(w, owner) {
+        *entry = Some(Rc::new(history));
+    }
+}
+
+pub(crate) fn forget(w: &mut World, g: &mut G, owner: Owner, entry: Option<&Rc<Stack>>) {
+    w.history.owners.remove(&owner);
+    if let Some(entry) = entry {
+        for cell in &entry.cells {
+            w.history.cells.remove(cell);
+        }
+        g.remove(entry.signal);
+    }
+}
+
+fn owners(w: &World) -> Vec<Owner> {
+    w.history.owners.iter().copied().collect()
+}
+
+fn close_all(w: &mut World, g: &mut G) {
+    for owner in owners(w) {
+        if stack(w, owner).is_some_and(|s| s.open.is_some()) {
+            change(w, g, owner, Stack::close);
+        }
+    }
+}
+
+fn close_group(w: &mut World, g: &mut G, group: u64) {
+    for owner in owners(w) {
+        if stack(w, owner).is_some_and(|s| s.open.as_ref().is_some_and(|(id, _)| *id == group)) {
+            change(w, g, owner, Stack::close);
+        }
+    }
+}
+
+pub(crate) fn begin(w: &mut World, g: &mut G, _kind: TaskKind) {
+    if let Some((_, group, time)) = w.history.context.typing
+        && w.now() - time >= TYPING_MERGE_MS
+    {
+        close_group(w, g, group);
+        w.history.context.typing = None;
+    }
+    let task_group = w.history.next();
+    let (mode, group) = match w.history.context.pointer {
+        Some((_, group)) => (Mode::Pointer, group),
+        None => (Mode::Task, task_group),
+    };
+    w.history.context.task_group = task_group;
+    w.history.context.mode = mode;
+    w.history.context.group = group;
+    w.history.context.ending = false;
+    w.history.context.typing_target = None;
+    w.history.context.typing_accepted = false;
+    w.history.context.task_changed = false;
+    w.history.context.initial_layout = false;
+}
+
+/// The first layout's sync and settle complete the mounted stack's baseline.
+/// Later layout tasks use the usual authored causes and ordinary writes.
+pub(crate) fn sync(w: &mut World, _g: &mut G, active: bool) {
+    w.history.syncing = active;
+    if active {
+        w.history.context.initial_layout = true;
+        if let Some(txn) = w.txn.as_mut() {
+            txn.history.context.initial_layout = true;
+        }
+    }
+}
+
+/// A converged layout consumes initialization even when it wrote no bind.
+/// It completes before the authored lifecycle.layout handlers run.
+pub(crate) fn layout_complete(w: &mut World) {
+    for owner in owners(w) {
+        if stack(w, owner).is_some_and(|s| s.pending_layout)
+            && let Some(Some(entry)) = stack_mut(w, owner)
+        {
+            Rc::make_mut(entry).pending_layout = false;
+        }
+    }
+}
+
+pub(crate) fn input(w: &mut World, g: &mut G, input: HistoryInput) {
+    match input {
+        HistoryInput::PointerPress(id) => {
+            close_all(w, g);
+            let group = w.history.next();
+            w.history.context.pointer = Some((id, group));
+            w.history.context.group = group;
+            w.history.context.mode = Mode::Pointer;
+            w.history.context.typing = None;
+            w.history.context.moving = None;
+        }
+        HistoryInput::PointerEnd(id) => {
+            if let Some((pointer, group)) = w.history.context.pointer
+                && pointer == id
+            {
+                w.history.context.group = group;
+                w.history.context.mode = Mode::Pointer;
+                w.history.context.ending = true;
+            }
+        }
+        HistoryInput::PointerCancelAll => {
+            if let Some((_, group)) = w.history.context.pointer {
+                w.history.context.group = group;
+                w.history.context.mode = Mode::Pointer;
+                w.history.context.ending = true;
+            }
+        }
+        HistoryInput::Keyboard => {
+            if let Some((_, group)) = w.history.context.pointer {
+                close_group(w, g, group);
+            }
+            if let Some((_, _, group)) = w.history.context.moving.clone() {
+                close_group(w, g, group);
+            }
+            let group = w.history.next();
+            if let Some((id, _)) = w.history.context.pointer {
+                w.history.context.pointer = Some((id, w.history.next()));
+            }
+            w.history.context.group = group;
+            w.history.context.task_group = group;
+            w.history.context.mode = Mode::Task;
+            w.history.context.moving = None;
+        }
+        HistoryInput::Typing { thing } => {
+            if w.history.context.mode == Mode::Pointer {
+                close_group(w, g, w.history.context.group);
+                if let Some((id, _)) = w.history.context.pointer {
+                    w.history.context.pointer = Some((id, w.history.next()));
+                }
+            }
+            let group = match w.history.context.typing {
+                _ if w.history.context.mode == Mode::Typing
+                    && w.history.context.typing_target == Some(thing) =>
+                {
+                    w.history.context.group
+                }
+                Some((previous, group, time)) if previous == thing && w.now() - time < TYPING_MERGE_MS => {
+                    group
+                }
+                _ => {
+                    if let Some((_, group, _)) = w.history.context.typing {
+                        close_group(w, g, group);
+                    }
+                    w.history.next()
+                }
+            };
+            w.history.context.mode = Mode::Typing;
+            w.history.context.group = group;
+            w.history.context.typing_target = Some(thing);
+        }
+        HistoryInput::MoveKey { thing, key, repeat, release } => {
+            if let Some((id, group)) = w.history.context.pointer {
+                close_group(w, g, group);
+                w.history.context.pointer = Some((id, w.history.next()));
+            }
+            let group = match &w.history.context.moving {
+                Some((previous, prior_key, group))
+                    if *previous == thing && *prior_key == key && (repeat || release) =>
+                {
+                    *group
+                }
+                _ => {
+                    close_all(w, g);
+                    w.history.next()
+                }
+            };
+            w.history.context.mode = Mode::Move;
+            w.history.context.group = group;
+            w.history.context.moving = Some((thing, key, group));
+            w.history.context.typing = None;
+            w.history.context.ending = release;
+        }
+        HistoryInput::Boundary => {
+            if let Some((_, group, _)) = w.history.context.typing.take() {
+                close_group(w, g, group);
+            }
+            w.history.context.typing_target = None;
+        }
+    }
+    // An input boundary is an engine fact even if its authored writes roll back.
+    let context = w.history.context.clone();
+    if let Some(txn) = w.txn.as_mut() {
+        let mut boundary = context;
+        boundary.typing_accepted = txn.history.context.typing_accepted;
+        boundary.task_changed = txn.history.context.task_changed;
+        txn.history.context = boundary;
+    }
+}
+
+pub(crate) fn end(w: &mut World, g: &mut G) {
+    if !w.history.context.typing_accepted
+        && w.history.context.task_changed
+        && let Some((_, group, _)) = w.history.context.typing.take()
+    {
+        close_group(w, g, group);
+    }
+    let c = w.history.context.clone();
+    for owner in owners(w) {
+        if stack(w, owner).is_some_and(|s| s.mounting) {
+            change(w, g, owner, |s| s.mounting = false);
+        }
+        let open = stack(w, owner).and_then(|s| s.open.as_ref()).map(|(group, _)| *group);
+        let keep = !c.ending
+            && (c.pointer.is_some_and(|(_, group)| Some(group) == open)
+                || c.typing.is_some_and(|(_, group, _)| Some(group) == open)
+                || c.moving.as_ref().is_some_and(|(_, _, group)| Some(*group) == open));
+        if open.is_some() && !keep {
+            change(w, g, owner, Stack::close);
+        }
+    }
+    if w.history.context.ending {
+        match w.history.context.mode {
+            Mode::Pointer => w.history.context.pointer = None,
+            Mode::Move => w.history.context.moving = None,
+            _ => {}
+        }
+    }
+}
+
+fn update(step: &mut Step, cell: NodeId, before: Value, after: Value) {
+    let first = step.values.get(&cell).map_or(before, |(value, _)| value.clone());
+    if first == after {
+        step.values.remove(&cell);
+    } else {
+        step.values.insert(cell, (first, after));
+    }
+}
+
+/// Handler writes before a built-in accepts its text edit still belong
+/// to that same task. Rejoin them when its typing classification is known.
+fn accept_typing(w: &mut World, g: &mut G) {
+    let (task_group, group) = (w.history.context.task_group, w.history.context.group);
+    for owner in owners(w) {
+        if stack(w, owner).is_none_or(|s| s.open.as_ref().is_none_or(|(id, _)| *id != task_group)) {
+            continue;
+        }
+        change(w, g, owner, |s| {
+            let Some((_, pending)) = s.open.take() else { return };
+            let mut step = if s.undo.back().is_some_and(|step| step.group == group)
+                && let Some(step) = s.undo.pop_back()
+            {
+                step
+            } else {
+                Rc::new(Step { id: pending.id, group, values: BTreeMap::new() })
+            };
+            for (cell, (before, after)) in &pending.values {
+                update(Rc::make_mut(&mut step), *cell, before.clone(), after.clone());
+                s.causes.insert(*cell, step.id);
+            }
+            s.open = Some((group, step));
+        });
+    }
+    w.history.context.typing_accepted = true;
+}
+
+pub(crate) fn record(w: &mut World, g: &mut G, cell: NodeId, before: Value, after: Value) {
+    let Some(owner) = w.history.cells.get(&cell).copied() else { return };
+    if before == after {
+        return;
+    }
+    if stack(w, owner).is_some_and(|s| s.mounting || s.pending_layout && w.history.context.initial_layout) {
+        return;
+    }
+    if w.history.syncing {
+        if stack(w, owner).is_some_and(|s| s.replayed.contains(&cell)) {
+            return;
+        }
+        let cause = stack(w, owner).and_then(|s| s.causes.get(&cell)).copied();
+        if let Some(cause) = cause {
+            let exists = stack(w, owner).is_some_and(|s| {
+                s.open.as_ref().is_some_and(|(_, step)| step.id == cause)
+                    || s.undo.iter().any(|step| step.id == cause)
+            });
+            if exists {
+                change(w, g, owner, |s| {
+                    let step = s
+                        .open
+                        .as_mut()
+                        .map(|(_, step)| step)
+                        .filter(|step| step.id == cause)
+                        .or_else(|| s.undo.iter_mut().find(|step| step.id == cause));
+                    if let Some(step) = step {
+                        update(Rc::make_mut(step), cell, before, after);
+                    }
+                    s.undo.retain(|step| !step.values.is_empty());
+                });
+                return;
+            }
+        }
+    }
+    let candidate = w.history.context.mode == Mode::Typing;
+    if candidate && w.history.via_input && !w.history.context.typing_accepted {
+        accept_typing(w, g);
+    }
+    let typing = candidate && w.history.context.typing_accepted;
+    let group = if candidate && !typing { w.history.context.task_group } else { w.history.context.group };
+    w.history.context.task_changed = true;
+    let id = w.history.next();
+    change(w, g, owner, |s| {
+        s.pending_layout = false;
+        if s.open.as_ref().is_some_and(|(held, _)| *held != group) {
+            s.close();
+        }
+        let (_, step) =
+            s.open.get_or_insert_with(|| (group, Rc::new(Step { id, group, values: BTreeMap::new() })));
+        update(Rc::make_mut(step), cell, before, after);
+        s.causes.insert(cell, step.id);
+        s.replayed.remove(&cell);
+    });
+    if typing
+        && w.history.via_input
+        && let Some(thing) = w.history.context.typing_target
+    {
+        w.history.context.typing = Some((thing, group, w.now()));
+    }
+}
+
+/// The readout layer: a template file sees its template stack; other
+/// callers see the own stack when present, otherwise the template stack.
+pub(crate) fn owner(w: &World, thing: ThingRef, site: Option<super::world::Site>) -> Option<Owner> {
+    let t = w.thing(thing)?;
+    let template_file = t.template.and_then(|d| w.program.def(d)).map(|d| d.file);
+    let site_file = site.and_then(|s| w.site_def(s)).and_then(|d| w.program.def(d)).map(|d| d.file);
+    let layer = if template_file.is_some() && template_file == site_file {
+        LayerKind::Template
+    } else if t.own.history.is_some() {
+        LayerKind::Own
+    } else {
+        LayerKind::Template
+    };
+    stack(w, Owner(thing, layer)).map(|_| Owner(thing, layer))
+}
+
+pub(crate) fn readout(w: &World, thing: ThingRef, site: Option<super::world::Site>) -> Option<NodeId> {
+    stack(w, owner(w, thing, site)?).map(|s| s.signal)
+}
+
+/// The built-in considers eligible blocks before applying own-layer priority.
+pub(crate) fn available_owner(w: &World, thing: ThingRef, redo: bool) -> Option<Owner> {
+    [LayerKind::Own, LayerKind::Template]
+        .into_iter()
+        .map(|layer| Owner(thing, layer))
+        .find(|owner| stack(w, *owner).is_some_and(|s| s.available(redo)))
+}
+
+pub(crate) fn nearest(w: &World, mut thing: ThingRef, redo: bool) -> Option<ThingRef> {
+    loop {
+        let t = w.thing(thing)?;
+        if !t.leaving && available_owner(w, thing, redo).is_some() {
+            return Some(thing);
+        }
+        thing = t.parent?;
+    }
+}
+
+pub(crate) fn undo(w: &mut World, g: &mut G, owner: Owner, redo: bool) -> bool {
+    close_all(w, g);
+    let group = w.history.next();
+    if let Some((id, _)) = w.history.context.pointer {
+        w.history.context.pointer = Some((id, group));
+    }
+    w.history.context.group = group;
+    w.history.context.task_group = group;
+    w.history.context.mode = Mode::Task;
+    w.history.context.typing_accepted = false;
+    w.history.context.typing = None;
+    w.history.context.moving = None;
+    let step = stack(w, owner).and_then(|s| if redo { s.redo.last() } else { s.undo.back() }).cloned();
+    let Some(step) = step else { return false };
+    change(w, g, owner, |s| {
+        if redo {
+            s.redo.pop();
+            s.undo.push_back(step.clone());
+        } else {
+            s.undo.pop_back();
+            s.redo.push(step.clone());
+        }
+        for cell in step.values.keys() {
+            // A normalization caused by replay is not a new authored step.
+            s.causes.remove(cell);
+            s.replayed.insert(*cell);
+        }
+    });
+    for (cell, (before, after)) in &step.values {
+        if let Ok(value) = g.read(*cell, &mut super::NoCompute) {
+            w.live.written.entry(*cell).or_insert(value);
+        }
+        g.write(*cell, if redo { after.clone() } else { before.clone() });
+    }
+    true
+}
+
+pub(crate) fn undo_cell(w: &mut World, g: &mut G, cell: NodeId, redo: bool) -> bool {
+    let Some(owner) = w.history.cells.get(&cell).copied() else { return false };
+    undo(w, g, owner, redo)
+}
+
+/// Establishes the listed cells' current values as a new history baseline.
+pub(crate) fn clear_cell(w: &mut World, g: &mut G, cell: NodeId) -> bool {
+    let Some(owner) = w.history.cells.get(&cell).copied() else { return false };
+    change(w, g, owner, |s| {
+        s.undo.clear();
+        s.redo.clear();
+        s.open = None;
+        s.causes.clear();
+        s.replayed.clear();
+    });
+    true
+}

@@ -319,6 +319,7 @@ fn static_leaf_and_construct_rows() {
     let compare = get("logic.compare");
     assert_eq!((compare.syntax, compare.meaning), (Some("op binary"), "Comparison and membership → [L05]."));
     assert_eq!(get("state.history.undo").syntax, Some("the `undo $n` action; `op undo`"));
+    assert_eq!(get("state.history.clear").syntax, Some("the `clear-history $n` action; `op clear-history`"));
     assert_eq!(get("data.pagination").activators, ["data.pagination.source"]);
     assert_eq!(get("state.mode").runtime, Runtime::Effective);
     // schema/04 "Okuma": no leaf of domains 11–17 is animatable.
@@ -345,13 +346,18 @@ fn request_row() {
 
 #[test]
 fn structure_rows() {
+    let screen = get("structure.screen");
+    assert_eq!(
+        (screen.is_static, screen.runtime, screen.ty, screen.default),
+        (true, Runtime::Resolved, Some("boolean"), "false")
+    );
     let example = get("structure.example");
     assert_eq!(
         (example.is_static, example.runtime, example.ty),
         (true, Runtime::No, Some("map<any> | list<desen::Example>"))
     );
     let each = get("structure.each");
-    assert_eq!((each.class, each.ty, each.order), (Class::Construct, Some("repeat"), 7));
+    assert_eq!((each.class, each.ty, each.order), (Class::Construct, Some("repeat"), 8));
     let children = get("structure.children");
     assert_eq!((children.ty, children.runtime), (Some("list<thing>"), Runtime::Resolved));
     let slot = get("structure.slot");

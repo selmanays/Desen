@@ -70,13 +70,14 @@ pub enum LayerKind {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FileKind {
+    Ordinary,
     Screen,
     Template,
 }
 
 #[derive(Debug, Clone)]
 pub struct FileDef {
-    /// Package-relative path: `screens/playground.dsn`.
+    /// The canonical source page; independent definitions share this path.
     pub path: Rc<str>,
     pub kind: FileKind,
     pub root: DefId,
@@ -131,9 +132,7 @@ pub enum HandlerKind {
     /// `logic.when(c)` and `logic.when(e, changes)`.
     When { test: Value, changes: bool },
     /// `network.stream($h)` and `network.response($h)` (06 §3.6). They
-    /// never fire in this build: what makes a handle (`invoke` and the
-    /// timers) is not implemented (`support`), so `$h` holds none.
-    Handle { path: &'static str },
+    Handle { path: &'static str, name: Rc<str> },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -209,6 +208,8 @@ pub struct Layer {
     pub handlers: Vec<HandlerLine>,
     pub params: Vec<ParamDecl>,
     pub locals: Vec<LocalDecl>,
+    /// The local states sharing this layer's history stack (04 §4).
+    pub history: Option<Vec<Rc<str>>>,
     pub derived: Vec<DerivedDecl>,
     /// `data.binding` entries, in entry order.
     pub sources: Vec<SourceDecl>,
@@ -346,6 +347,8 @@ pub struct Program {
     pub events: Vec<EventDecl>,
     pub types: ProgramTypes,
     pub entry: Option<DefId>,
+    /// Every independent page root, by its canonical source identity.
+    pub roots: BTreeMap<Rc<str>, DefId>,
     pub screens: BTreeMap<Rc<str>, DefId>,
     pub templates: BTreeMap<Rc<str>, DefId>,
     pub variables: BTreeMap<Rc<str>, VariableCollection>,
@@ -360,8 +363,6 @@ pub struct Program {
     names: names::NameCache,
     /// The checker's facts about the package's expression nodes.
     statics: Statics,
-    /// Each def's index in its file's tree, until `finish` uses them.
-    things: Vec<u32>,
 }
 
 /// Why a package cannot run at all.
@@ -405,25 +406,38 @@ impl Program {
         program
     }
 
+    /// Compiles the exact nodes of a successful check using its static facts.
+    pub(crate) fn for_checked_canvas(
+        checked: &crate::check::Checked,
+        dependencies: &[(String, Package)],
+    ) -> Program {
+        let mut program = Program::lower(&checked.normal, dependencies);
+        program.finish_typed(checked.typing.clone(), dependencies);
+        program.empty_broken_instances();
+        program
+    }
+
     /// The program of a package's files: definitions, names and types.
     fn lower(package: &Package, dependencies: &[(String, Package)]) -> Program {
         let mut types = ProgramTypes::new(package);
-        let mut builder = Builder {
-            files: Vec::new(),
-            defs: Vec::new(),
-            things: Vec::new(),
-            events: Vec::new(),
-            package: None,
-        };
+        let mut builder = Builder { files: Vec::new(), defs: Vec::new(), events: Vec::new(), package: None };
         let mut screens = BTreeMap::new();
         let mut templates = BTreeMap::new();
-        for (name, tree) in &package.screens {
-            let root = builder.file(&format!("screens/{name}.dsn"), FileKind::Screen, tree);
-            screens.insert(Rc::from(name.as_str()), root);
-        }
-        for (name, tree) in &package.templates {
-            let root = builder.file(&format!("templates/{name}.dsn"), FileKind::Template, tree);
-            templates.insert(Rc::from(name.as_str()), root);
+        let mut roots = BTreeMap::new();
+        for (path, tree) in package.source_trees() {
+            let Some(thing) = tree.root() else { continue };
+            let kind = if path.starts_with("templates/") { FileKind::Template } else { root_kind(tree) };
+            let root = builder.file(&path, kind, tree);
+            roots.insert(Rc::from(format!("{path}#{}", thing.name)), root);
+            match kind {
+                FileKind::Screen => {
+                    screens.insert(Rc::from(thing.name.as_str()), root);
+                }
+                FileKind::Template => {
+                    templates.insert(Rc::from(thing.name.as_str()), root);
+                }
+                FileKind::Ordinary => {}
+            }
         }
         // A dependency's templates are `alias::name` (02 §6.3); their names
         // and types are the dependency's own.
@@ -432,8 +446,10 @@ impl Program {
             let alias: Rc<str> = Rc::from(alias.as_str());
             builder.package = Some(alias.clone());
             let first = builder.defs.len();
-            for (name, tree) in &dependency.templates {
-                let path = format!("{}templates/{name}.dsn", folder(&alias));
+            for (template, tree) in dependency.templates() {
+                let Some(thing) = tree.root() else { continue };
+                let name = &thing.name;
+                let path = format!("{}templates/{template}.dsn", folder(&alias));
                 let root = builder.file(&path, FileKind::Template, tree);
                 templates.insert(Rc::from(format!("{alias}::{name}").as_str()), root);
             }
@@ -443,7 +459,7 @@ impl Program {
             types.add_dependency(&alias, dependency);
             vendored_variables.insert(alias, variables(dependency));
         }
-        let Builder { files, mut defs, things, events, .. } = builder;
+        let Builder { files, mut defs, events, .. } = builder;
         for def in &mut defs {
             let package = files.get(def.file.0 as usize).and_then(|f| f.package.clone());
             def.instance_of = def.instance.as_ref().and_then(|name| {
@@ -483,6 +499,7 @@ impl Program {
             events,
             types,
             entry,
+            roots,
             screens,
             templates,
             variables: variables(package),
@@ -492,24 +509,25 @@ impl Program {
             listens,
             names: names::NameCache::default(),
             statics: Statics::default(),
-            things,
         }
     }
 
     /// Static name resolution and what depends on the checker's typing:
     /// the package's own, and each dependency's for its templates.
     fn finish(&mut self, package: &Package, dependencies: &[(String, Package)]) {
+        self.finish_typed(crate::check::type_package(package), dependencies);
+    }
+
+    fn finish_typed(&mut self, typing: crate::check::Typing, dependencies: &[(String, Package)]) {
         self.names = names::NameCache::build(self);
         self.resolve_events();
-        let things = std::mem::take(&mut self.things);
-        let typing = crate::check::type_package(package);
-        self.resolve_default_keys(&typing, &things, None);
-        self.resolve_conditions(&typing, &things, None);
+        self.resolve_default_keys(&typing, None);
+        self.resolve_conditions(&typing, None);
         let mut statics = typing.into_statics();
         for (alias, dependency) in dependencies {
             let typing = crate::check::type_package(dependency);
-            self.resolve_default_keys(&typing, &things, Some(alias));
-            self.resolve_conditions(&typing, &things, Some(alias));
+            self.resolve_default_keys(&typing, Some(alias));
+            self.resolve_conditions(&typing, Some(alias));
             statics.extend(typing.into_statics());
         }
         self.statics = statics;
@@ -549,15 +567,16 @@ impl Program {
 
     /// The path the checker's typing of a def's own package knows its file
     /// by: a dependency's files are inside its folder.
-    fn typing_path(&self, def: &Def, package: Option<&str>) -> Option<String> {
+    fn typing_identity(&self, def: &Def, package: Option<&str>) -> Option<String> {
         let file = self.file(def.file)?;
         if file.package.as_deref() != package {
             return None;
         }
-        Some(match package {
+        let path = match package {
             Some(scope) => file.path.strip_prefix(&folder(scope))?.to_string(),
             None => file.path.to_string(),
-        })
+        };
+        Some(format!("{path}#{}", def.path))
     }
 
     /// 08 §11.1 items 5 and 7: an instance whose template is not found, or
@@ -616,13 +635,27 @@ impl Program {
         self.def(id).and_then(|d| self.file(d.file)).map(|f| f.path.clone()).unwrap_or_else(|| Rc::from(""))
     }
 
-    /// The document identity of a def: `screens/drafts.dsn#drafts/save`
+    /// The document identity of a def: `pages/drafts.dsn#drafts/save`
     /// (08 §6.1).
     pub fn identity(&self, id: DefId) -> String {
         match self.def(id) {
             Some(def) => format!("{}#{}", self.file_path(id), def.path),
             None => String::new(),
         }
+    }
+
+    /// Execution identities follow definitions, not their authoring page.
+    /// Moving a screen between pages leaves its mounted state addressable.
+    pub fn runtime_identity(&self, id: DefId) -> String {
+        let Some(def) = self.def(id) else { return String::new() };
+        let Some(file) = self.file(def.file) else { return String::new() };
+        let Some(root) = self.def(file.root) else { return String::new() };
+        let category = match file.kind {
+            FileKind::Screen => "screens",
+            FileKind::Template => "templates",
+            FileKind::Ordinary => return self.identity(id),
+        };
+        format!("{category}/{}.dsn#{}", root.name, def.path)
     }
 
     /// Resolves `@name` from a line whose site is `site` (05 §6.3).
@@ -721,13 +754,13 @@ impl Program {
     /// The checker's parse of each `logic.when` key's condition, in place
     /// of the program's own: the checker's facts are about its nodes.
     /// `things` holds each def's index in its file's tree.
-    fn resolve_conditions(&mut self, typing: &Typing, things: &[u32], package: Option<&str>) {
+    fn resolve_conditions(&mut self, typing: &Typing, package: Option<&str>) {
         let mut conditions = Vec::new();
-        for (def, thing) in self.defs.iter().zip(things) {
-            let Some(file) = self.typing_path(def, package) else { continue };
+        for def in &self.defs {
+            let Some(identity) = self.typing_identity(def, package) else { continue };
             for (i, line) in def.layer.handlers.iter().enumerate() {
                 if let HandlerKind::When { .. } = &line.kind
-                    && let Some(condition) = typing.condition(&file, *thing, &line.key)
+                    && let Some(condition) = typing.condition(&identity, &line.key)
                 {
                     conditions.push((def.id, i, condition.clone()));
                 }
@@ -744,12 +777,12 @@ impl Program {
     /// The default key of every `structure.each` from the checker's element
     /// type of its source (03 §8.3 item 1, 05 §3.3 item 4). `things` holds
     /// each def's index in its file's tree.
-    fn resolve_default_keys(&mut self, typing: &Typing, things: &[u32], package: Option<&str>) {
+    fn resolve_default_keys(&mut self, typing: &Typing, package: Option<&str>) {
         let mut keys = Vec::new();
-        for (def, thing) in self.defs.iter().zip(things) {
-            let Some(file) = self.typing_path(def, package) else { continue };
+        for def in &self.defs {
+            let Some(identity) = self.typing_identity(def, package) else { continue };
             if def.repeat.is_some() {
-                let key = match typing.each_key(&file, *thing) {
+                let key = match typing.each_key(&identity) {
                     Some(EachKey::Field(field)) => DefaultKey::Field(field.clone()),
                     Some(EachKey::Item) => DefaultKey::Item,
                     Some(EachKey::None) | None => DefaultKey::Dynamic,
@@ -765,11 +798,19 @@ impl Program {
     }
 }
 
+fn root_kind(tree: &ThingTree) -> FileKind {
+    let marked = |key| {
+        tree.root()
+            .and_then(|root| root.property(key))
+            .is_some_and(|member| matches!(member.value, Value::Boolean(true)))
+    };
+    if marked("structure.screen") { FileKind::Screen } else { FileKind::Ordinary }
+}
+
 struct Builder {
     files: Vec<FileDef>,
     defs: Vec<Def>,
     /// Each def's index in its file's tree.
-    things: Vec<u32>,
     events: Vec<EventDecl>,
     /// The dependency whose files are being lowered.
     package: Option<Rc<str>>,
@@ -825,7 +866,6 @@ impl Builder {
                 parent.children.push(def_id);
             }
             self.defs.push(def);
-            self.things.push(id.0);
             for child in thing.children.iter().rev() {
                 stack.push((*child, Some(def_id), path.clone()));
             }
@@ -932,14 +972,15 @@ impl Builder {
                 }
                 return;
             }
-            // Data sources run only on the canvas; history is not
-            // implemented by this build. `support` keeps a package that
-            // declares either from running.
+            // Data sources run only on the canvas (`support`).
             "data.binding" => {
                 def.layer.sources = declaration_entries(value).iter().map(source_decl).collect();
                 return;
             }
-            "state.history" => return,
+            "state.history" => {
+                def.layer.history = Some(declaration_entries(value).iter().map(|e| e.name.clone()).collect());
+                return;
+            }
             _ => {}
         }
         if let Some(kind) = handler_kind(key) {
@@ -1125,7 +1166,11 @@ fn handler_kind(key: &str) -> Option<HandlerKind> {
             let test = args.into_iter().next()?;
             Some(HandlerKind::When { test, changes })
         }
-        "network.stream" | "network.response" => Some(HandlerKind::Handle { path: entry.path }),
+        "network.stream" | "network.response" => {
+            let inner = rest.strip_prefix('(')?.strip_suffix(')')?;
+            let name = inner.trim().strip_prefix('$')?;
+            Some(HandlerKind::Handle { path: entry.path, name: Rc::from(name) })
+        }
         _ if entry.is_event() => Some(HandlerKind::Event { path: entry.path, filters: filters(entry, rest) }),
         _ => None,
     }

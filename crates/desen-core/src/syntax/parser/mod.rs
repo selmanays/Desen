@@ -8,9 +8,9 @@ use std::rc::Rc;
 
 use super::BoxedDiagnostic;
 use super::document::{
-    Axis, Collection, Contract, Field, File, FileKind, FileNote, LineNote, Manifest, Member, MemberDecl,
-    ModeValue, Note, Param, Rename, Sample, Section, Thing, ThingId, ThingTree, TypeDecl, TypeFile, Use,
-    VarEntry,
+    Axis, CanvasPlacement, Collection, Contract, DesignPage, Field, File, FileKind, FileNote, LineNote,
+    Manifest, Member, MemberDecl, ModeValue, Note, Param, Rename, Sample, Section, Thing, ThingId, ThingTree,
+    TypeDecl, TypeFile, Use, VarEntry,
 };
 use super::lexer::{self, Lexed, MAX_NESTING, Mode, Pos, Punct, Tok, Token};
 use super::notes::Notes;
@@ -57,7 +57,8 @@ pub(crate) fn file_note(head: Vec<String>, tail: Vec<String>) -> Option<FileNote
     (!note.is_empty()).then_some(note)
 }
 
-const DECLARATION_HEADS: [&str; 7] = ["thing", "type", "data", "action", "variables", "sample", "package"];
+const DECLARATION_HEADS: [&str; 8] =
+    ["thing", "page", "type", "data", "action", "variables", "sample", "package"];
 
 impl<'a> Parser<'a> {
     pub(crate) fn new(lexed: Lexed, file: &'a str, has_head: bool) -> Self {
@@ -334,6 +335,7 @@ impl<'a> Parser<'a> {
             FileKind::Contract | FileKind::Types => self.declarations_file(kind),
             FileKind::Variables => self.variables_file(),
             FileKind::Sample => self.sample_file(),
+            FileKind::Page => self.page_file(),
             FileKind::Screen | FileKind::Template => self.thing_file(kind),
         }
     }
@@ -343,6 +345,69 @@ impl<'a> Parser<'a> {
             Tok::Eof => Ok(()),
             _ => Err(self.misplaced_declaration(kind)),
         }
+    }
+
+    fn page_file(&mut self) -> PResult<File> {
+        if self.start_file(FileKind::Page)?.is_none() {
+            return Err(self.empty_file());
+        }
+        if !(self.at_word("page") && matches!(self.peek_n(1).tok, Tok::Name(_))) {
+            return Err(self.misplaced_declaration(FileKind::Page));
+        }
+        let head_notes = self.notes.head();
+        let before = self.notes.take_before();
+        let head = self.bump();
+        let (name, _) = self.expect_name("a page name")?;
+        let after = self.end_line(Some(head.start.col - 1))?;
+        let mut options = Vec::new();
+        self.body(|p| p.option(&mut options, "page"))?;
+        let end = self.notes.close();
+        let mut page = DesignPage::new(&name);
+        page.note = note(before, after, end);
+        for (key, member, at) in options {
+            if key != "placements" {
+                return Err(self.error("D0105", "A page only has a `placements` option.", at));
+            }
+            let Value::Record(entries) = member.value else {
+                return Err(self.error("D2406", "Page placements must be a record of numeric points.", at));
+            };
+            for (name, value) in entries.iter() {
+                let Value::Record(point) = value else {
+                    return Err(self.error(
+                        "D2406",
+                        "A page placement must be `{ x: number, y: number }`.",
+                        at,
+                    ));
+                };
+                let (Some(Value::Number(x)), Some(Value::Number(y))) = (point.get("x"), point.get("y"))
+                else {
+                    return Err(self.error(
+                        "D2406",
+                        "A page placement must be `{ x: number, y: number }`.",
+                        at,
+                    ));
+                };
+                if point.len() != 2 || !x.is_finite() || !y.is_finite() {
+                    return Err(self.error(
+                        "D2406",
+                        "A page placement has exactly two finite numeric coordinates.",
+                        at,
+                    ));
+                }
+                page.placements.insert(name.to_string(), CanvasPlacement { x: *x, y: *y });
+            }
+            page.placements_note = member.note;
+        }
+        while !matches!(self.peek().tok, Tok::Eof) {
+            if !(self.at_word("thing") && matches!(self.peek_n(1).tok, Tok::Name(_))) {
+                return Err(self.misplaced_declaration(FileKind::Page));
+            }
+            let mut things = Vec::new();
+            let root = self.thing(&mut things)?;
+            page.trees.push(ThingTree { things, root });
+        }
+        page.file = file_note(head_notes, self.notes.tail());
+        Ok(File::Page(page))
     }
 
     fn thing_file(&mut self, kind: FileKind) -> PResult<File> {
@@ -1087,6 +1152,11 @@ impl<'a> Parser<'a> {
         }
         let first = self.peek().clone();
         let result = match what {
+            Single::Type => {
+                let value = self.type_expr(false)?;
+                self.check_depth(&value, &first)?;
+                SingleResult::Value(value)
+            }
             Single::Expr => {
                 let value = self.expr()?;
                 self.check_depth(&value, &first)?;
@@ -1133,6 +1203,7 @@ impl<'a> Parser<'a> {
 
 pub(crate) enum Single<'k> {
     Expr,
+    Type,
     Value(&'k str),
     Key,
 }
@@ -1153,6 +1224,7 @@ fn kind_description(kind: FileKind) -> &'static str {
         FileKind::Contract => "`contract.dsn`",
         FileKind::Types => "`types.dsn`",
         FileKind::Variables => "a variables file",
+        FileKind::Page => "a page file",
         FileKind::Screen => "a screen file",
         FileKind::Template => "a template file",
         FileKind::Sample => "a sample file",

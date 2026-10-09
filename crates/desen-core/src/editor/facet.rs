@@ -15,8 +15,7 @@ use crate::types::lower::{NameContext, lower, lower_param, lower_text};
 use crate::types::{Type, TypeEnv};
 use crate::value::Value;
 
-/// The kind of a free input (docs/mvp-2.md: free input is only for
-/// literal text, numbers, colors and names).
+/// The kind of a literal input offered by the general value builder.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum InputKind {
     /// Text, written or made by a text model (schema/00 §15.2 `text`).
@@ -264,7 +263,7 @@ fn text_tokens(document: &Package) -> Vec<Value> {
 /// things in pre-order, arguments then properties.
 fn lines(document: &Package) -> Vec<(&str, &Value)> {
     let mut out = Vec::new();
-    for tree in document.screens.values().chain(document.templates.values()) {
+    for (_, tree) in document.source_trees() {
         for (id, _) in tree::preorder(tree) {
             let Some(thing) = tree.get(id) else { continue };
             out.extend(thing.arguments.iter().map(|(k, m)| (k.as_str(), &m.value)));
@@ -345,7 +344,7 @@ fn used_symbols(document: &Package, path: &str) -> Vec<Value> {
 fn slots(document: &Package, line: &LineRef) -> Vec<Value> {
     let parent = line.thing.parent().and_then(|p| tree::thing(document, &p).cloned());
     let template = match parent.as_ref().and_then(|p| p.property("structure.instance")).map(|m| &m.value) {
-        Some(Value::Symbol(name)) => document.templates.get(&**name),
+        Some(Value::Symbol(name)) => document.template(name),
         _ => None,
     };
     let mut out = Vec::new();
@@ -383,15 +382,27 @@ fn parameter(document: &Package, thing: &Thing, name: &str) -> Option<DeclEntry>
     let Some(Value::Symbol(template)) = thing.property("structure.instance").map(|m| &m.value) else {
         return None;
     };
-    let root = document.templates.get(&**template)?.root()?;
+    let root = document.template(template)?.root()?;
     parameters(root).into_iter().find(|p| &*p.name == name)
+}
+
+fn property_type(document: &Package, line: &LineRef, ty: Option<&str>) -> Option<Type> {
+    let screen_root = line.thing.is_root()
+        && tree::tree(document, &line.thing).is_some_and(|tree| tree::role(tree, "screen"));
+    if screen_root && let Some(ty) = crate::check::screen_size_type(&line.key) {
+        return Some(ty);
+    }
+    ty.and_then(|ty| lower_text(ty, NameContext::Schema).ok())
 }
 
 /// The candidates of a line, in the order they are offered: the facet's
 /// forms in order, then a free input for each literal kind of the line's
 /// type, after the constants and tokens (08 §8.6 item 2).
 pub(crate) fn candidates(editor: &Editor, line: &LineRef) -> Vec<Candidate> {
-    let document = editor.document();
+    document_candidates(editor.document(), line)
+}
+
+pub(crate) fn document_candidates(document: &Package, line: &LineRef) -> Vec<Candidate> {
     let Some(thing) = tree::thing(document, &line.thing) else { return Vec::new() };
     let env = PackageTypes::new();
     let mut out = Candidates::default();
@@ -409,14 +420,22 @@ pub(crate) fn candidates(editor: &Editor, line: &LineRef) -> Vec<Candidate> {
         return out.0;
     }
     let Some((entry, ty)) = property_entry(&line.key) else { return Vec::new() };
-    let ty = ty.and_then(|t| lower_text(t, NameContext::Schema).ok());
+    let ty = property_type(document, line, ty);
     let template_root = line.thing.is_root() && line.thing.page.kind == super::PageKind::Template;
     for (form, note) in forms(entry.options) {
         if note == Some(TEMPLATE_ROOT_ONLY) && !template_root {
             continue;
         }
         match form {
-            Form::Enum(members) => out.values(members.into_iter().map(Value::symbol)),
+            Form::Enum(members) => out.values(
+                members
+                    .into_iter()
+                    .filter(|member| {
+                        ty.as_ref()
+                            .is_none_or(|ty| crate::types::assignable(&Type::symbols([*member]), ty, &env))
+                    })
+                    .map(Value::symbol),
+            ),
             Form::EnumOf(name) => {
                 let mut found = Vec::new();
                 if let Ok(t) = lower_text(name, NameContext::Schema) {
@@ -450,7 +469,7 @@ pub(crate) fn candidates(editor: &Editor, line: &LineRef) -> Vec<Candidate> {
                 out.values(text_tokens(document));
             }
             Form::Symbols(path) => out.values(used_symbols(document, path)),
-            Form::Templates => out.values(document.templates.keys().map(|name| Value::symbol(name))),
+            Form::Templates => out.values(document.templates().map(|(name, _)| Value::symbol(name))),
             Form::Slots => out.values(slots(document, line)),
             Form::Other => {}
         }
@@ -463,6 +482,56 @@ pub(crate) fn candidates(editor: &Editor, line: &LineRef) -> Vec<Candidate> {
         out.input(Input { kind, key: line.key.clone(), range: entry.range });
     }
     out.0
+}
+
+/// Input metadata is a local type query, not a globally valid command
+/// option. Tokens must still have the line's declared type.
+pub(crate) fn controls(document: &Package, line: &LineRef) -> Vec<Candidate> {
+    let types = crate::check::package_types(document);
+    let ty = if line.is_argument() {
+        tree::thing(document, &line.thing)
+            .and_then(|thing| parameter(document, thing, &line.key))
+            .and_then(|param| param.ty)
+            .and_then(|ty| lower_param(&ty, NameContext::Package).ok())
+            .map(|param| param.ty)
+    } else {
+        property_entry(&line.key).and_then(|(_, ty)| property_type(document, line, ty))
+    };
+    document_candidates(document, line)
+        .into_iter()
+        .filter(|candidate| match candidate {
+            Candidate::Value(value) => {
+                let (token, signed) = match value.as_node() {
+                    Some(Node::Variable { .. }) => (value, false),
+                    Some(Node::Unary { operator: UnaryOp::Minus, operand }) => (operand, true),
+                    _ => return true,
+                };
+                let Some(Node::Variable { collection, .. }) = token.as_node() else { return true };
+                let Some(source) = document
+                    .variables
+                    .get(&**collection)
+                    .and_then(|c| lower(&c.ty, NameContext::Package).ok())
+                else {
+                    return false;
+                };
+                let mut kinds = Vec::new();
+                literal_kinds(&source, &types, &mut kinds, 0);
+                let numeric = !signed
+                    || kinds.iter().any(|kind| {
+                        matches!(
+                            kind,
+                            InputKind::Number
+                                | InputKind::Length
+                                | InputKind::Duration
+                                | InputKind::Angle
+                                | InputKind::Fraction
+                        )
+                    });
+                numeric && ty.as_ref().is_some_and(|target| crate::types::assignable(&source, target, &types))
+            }
+            Candidate::Input(_) => true,
+        })
+        .collect()
 }
 
 /// Candidates in order, each once.

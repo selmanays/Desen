@@ -6,11 +6,15 @@
 
 /// SLOP for mouse and pen, in screen (device) px.
 pub const SLOP_MOUSE_SCREEN_PX: f32 = 3.0;
+/// ROTATE_SHIFT_SNAP: angular step when Shift enables snapping.
+pub const ROTATE_SHIFT_SNAP_DEG: f64 = 15.0;
 /// MULTI_CLICK: the longest gap between a press and the previous one that
 /// still counts toward the click count; fallback of `multi-click`.
 pub const MULTI_CLICK_MS: f64 = 500.0;
 /// CARET_BLINK: one on or off phase; fallback of `caret-blink`.
 pub const CARET_BLINK_MS: f64 = 500.0;
+/// TYPEAHEAD_RESET: idle time after which a scope's search buffer clears.
+pub const TYPEAHEAD_RESET_MS: f64 = 500.0;
 /// WHEEL_LINE: px per wheel line; fallback of `scroll-line`.
 pub const WHEEL_LINE_PX: f64 = 40.0;
 /// WHEEL_SEQUENCE_GAP: a longer gap between wheel inputs starts a new sequence.
@@ -19,6 +23,10 @@ pub const WHEEL_SEQUENCE_GAP_MS: f64 = 150.0;
 pub const WHEEL_ZOOM_DIVISOR: f64 = 100.0;
 /// SCROLL_KEY_STEP: px per arrow key.
 pub const SCROLL_KEY_STEP_PX: f64 = 40.0;
+/// MOVE_KEY_STEP: the offset reported by an arrow key.
+pub const MOVE_KEY_STEP_PX: f64 = 1.0;
+/// MOVE_KEY_STEP_SHIFT: the offset reported by shift+arrow.
+pub const MOVE_KEY_STEP_SHIFT_PX: f64 = 10.0;
 /// SCROLL_PAGE: the fraction of the viewport length a page key scrolls.
 pub const SCROLL_PAGE_FRACTION: f64 = 0.9;
 /// SCROLLBAR: inset from the scroller's edges.

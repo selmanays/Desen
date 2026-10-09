@@ -27,14 +27,16 @@ Bu bölüm bir thing'in bildirdiği değerleri ve package'ın backend ile sözle
 | `structure.parameters` | `$n: T [= c]` | gerekli (D3010); `bind` sadece burada | isteğe bağlı; bir sabit ([05](05-expressions-types-functions.md) §5.9); optional bir type ile yazılmaz (D3010) | yok | instance'ta yok (D3008); anlamı [03](03-things.md) |
 | `state.local` | `$n [: T] [= e]` | default skaler bir literal değilse gerekli (D2411) | isteğe bağlı; yoksa type optional'dır (D3104) | yok | §2.1 |
 | `state.derived` | `$n [: T] = e` | isteğe bağlı | gerekli (D3105) | yok | §2.2 |
-| `state.persistence` | `$n key "k"` | yok | yok | gerekli (D3103) | aynı thing'in bir `state.local` entry'sini adlandırır (D3102); sadece screen dosyalarında (D3007); §3 |
+| `state.persistence` | `$n key "k"` | yok | yok | gerekli (D3103) | aynı thing'in bir `state.local` entry'sini adlandırır (D3102); sadece screen tanımının alt ağacında (D3007); §3 |
 | `state.history` | `$n` | yok | yok | yok | aynı thing'in bir `state.local` entry'sini adlandırır (D3101); §4 |
-| `data.binding` | `$n = member(args)` | yok (D0102) | gerekli: bir contract `data` üyesinin named argument'lı çağrısı (D0102, D4009, D4010) | yok (D0102) | sadece screen dosyalarında (D3006); §5 |
+| `data.binding` | `$n = member(args)` | yok (D0102) | gerekli: bir contract `data` üyesinin named argument'lı çağrısı (D0102, D4009, D4010) | yok (D0102) | sadece screen tanımının alt ağacında (D3006); §5 |
 | `events.custom` | `n` ya da `n: R`, `[ … ]` içinde | isteğe bağlı payload type'ı; bir record type (D3601) | yok | yok | instance'ta yok (D3008); anlamı [06](06-behavior.md) |
 
-`screens/inbox.dsn`:
+`pages/inbox.dsn`:
 
 ```
+page inbox
+
 thing inbox
   layout.flow: vertical
   state.local: { $folder: text? = "inbox", $filter: all | unread = all, $selection: list<text> = [] }
@@ -42,6 +44,7 @@ thing inbox
   state.persistence: { $filter key "inbox.filter" }
   state.history: { $selection }
   data.binding: { $threads = threads(folder: $folder) }
+  structure.screen: true
 ```
 
 - `$folder` optional bir type'la bir default taşır. `threads`'in `folder` parameter'ı `text` olduğu için bu argument kapılıdır (§5.1): `$folder` `none` iken source `empty` kalır ve request gönderilmez.
@@ -90,7 +93,7 @@ thing inbox
 
 1. Entry `$n key "k"`'dir. `$n` aynı thing'in bir `state.local` entry'sidir (D3102).
 2. Key zorunludur. `[A-Za-z0-9._-]` karakterlerinden 1–64 tanedir ve package içinde tektir (D3103).
-3. `state.persistence` sadece screen dosyalarında yazılır: screen'in thing'lerinde ve orada yazılmış instance'larda (D3007). Template'ler saklamaz; host değeri kendisi saklar ve template'e `bind` ile geçirir ([03](03-things.md)).
+3. `state.persistence` sadece screen tanımının alt ağacında yazılır: screen'in thing'lerinde ve orada yazılmış instance'larda (D3007). Template'ler saklamaz; host değeri kendisi saklar ve template'e `bind` ile geçirir ([03](03-things.md)).
 4. Saklanan state'in type'ı storable'dır (D2410, [05](05-expressions-types-functions.md)).
 
 ### 3.2 Adres
@@ -150,9 +153,9 @@ Blob boşluksuz UTF-8 JSON'dur: `{"desen":1,"v":E(v)}`. E(v) türe göre şöyle
 ### 4.1 Stack
 
 1. Her `state.history` değeri bir undo stack'i ve bir redo stack'i kurar. Değerin listelediği bütün state'ler aynı stack'i paylaşır. Ayrı stack'ler ayrı thing'ler gerektirir.
-2. Entry'ler aynı thing'in `state.local` entry'leridir (D3101). Type'ları storable'dır (D2410, [05](05-expressions-types-functions.md)).
-3. Stack thing mount'lu olduğu sürece yaşar. Unmount'ta kaybolur ve hiçbir zaman saklanmaz.
-4. `undo $x` ve `redo $x` ([06](06-behavior.md)), `$x`'in bildirildiği thing'in `state.history` değerinin stack'inde çalışır. `$x` bir `state.local` entry'si değilse ya da o thing'in history değerinde yoksa D3112'dir.
+2. Entry'ler aynı thing'in `state.local` entry'leridir (D3101). Type'ları history snapshot'ına uygundur: storable type'lar, `file` ve bunlardan oluşan bileşik type'lar (D2410, [05](05-expressions-types-functions.md) §3.4). `file` snapshot'ı aynı salt okunur dosya referansını tutar; byte'ları yeniden üretmez ve kodlamaz. Bu referanslar yalnız mount'lu history'nin bellekteki ömrü boyunca tutulur.
+3. Stack thing mount'lu olduğu sürece yaşar. Unmount'ta kaybolur ve hiçbir zaman saklanmaz. Mount task'ı ve henüz düzenlenmemiş stack'in ilk yerleşimi settle olana kadarki değişiklikler başlangıç değeridir; bu başlangıç undo step'i oluşturmaz ve ilk yerleşim `lifecycle.layout` tesliminden önce tamamlanır.
+4. `undo $x`, `redo $x` ve `clear-history $x` ([06](06-behavior.md)), `$x`'in bildirildiği thing'in `state.history` değerinin stack'inde çalışır. `$x` bir `state.local` entry'si değilse ya da o thing'in history değerinde yoksa D3112'dir.
 
 ### 4.2 Step
 
@@ -186,6 +189,12 @@ Blob boşluksuz UTF-8 JSON'dur: `{"desen":1,"v":E(v)}`. E(v) türe göre şöyle
 1. `state.history.can-undo` ve `.can-redo` stack'in sahibi thing'de okunur ([schema/04](schema/04-state-logic-data.md)): `@canvas.state.history.can-undo`. History değeri olmayan bir thing'de ikisi de `false`'tur.
 2. Bir thing'in iki katmanı da `state.history` taşıyorsa iki ayrı stack vardır. Template'in dosyasındaki bir ifadenin okuması template katmanının stack'ini raporlar. Başka her okuma instance katmanının stack'ini, o yoksa template katmanınınkini raporlar.
 
+### 4.6 `clear-history`
+
+1. `clear-history $x`, `$x`'i listeleyen stack'in undo, redo ve açık step'ini boşaltır; layout sync için tutulan eski step bağlarını kaldırır. Aynı stack'in bütün state'lerinin o anki değerleri yeni başlangıçtır. Değerleri değiştirmez ve kendisi bir step değildir.
+2. Etki hemen görünür: `can-undo` ve `can-redo` `false` olur. Aynı task'ta sonraki yazmalar bu başlangıçtan yeni bir step açar. Diğer history stack'lerine dokunmaz.
+3. Eylem savepoint'e aittir. Savepoint ya da transaction geri alınırsa önceki stack ve readout'ları geri gelir.
+
 ## 5. Data source'lar
 
 ### 5.1 `data.binding` entry'leri
@@ -200,7 +209,7 @@ Blob boşluksuz UTF-8 JSON'dur: `{"desen":1,"v":E(v)}`. E(v) türe göre şöyle
 4. Her entry kendi source'udur. Aynı üye ve aynı argument'larla yazılmış iki entry iki source ve iki request'tir. Adapter cevapları paylaşmaz ve cache'lemez.
 5. `$n`'in type'ı `source<R>`'dir; R üyenin result type'ıdır. Kaydın alanları [05](05-expressions-types-functions.md)'te, değerleri §5.2'dedir.
 6. Bir source `state.local`'de tutulamaz ve `bind` ile geçirilemez. Bir template'e `source<T>` type'lı, salt okunur bir parameter ile geçer ([03](03-things.md)).
-7. `data.binding` sadece screen dosyalarında yazılır (D3006). Hole'lu bir entry'nin runtime'ı [08](08-document-editor.md)'dedir.
+7. `data.binding` sadece screen tanımının alt ağacında yazılır (D3006). Hole'lu bir entry'nin runtime'ı [08](08-document-editor.md)'dedir.
 
 ### 5.2 Durum tablosu
 
@@ -289,12 +298,15 @@ Sadece `$s.value` altındaki lvalue'lar yazılabilir; bu yazmalar optimistic syn
     - base status `ready` iken overlay görünen değeri boş yaparsa `empty`'dir.
 11. **Ömür.** Overlay'ler source'ları unmount olunca atılır.
 
-`screens/inbox.dsn`, arşivleme:
+`pages/inbox.dsn`, arşivleme:
 
 ```
+page inbox
+
 thing inbox
   layout.flow: vertical
   data.binding: { $threads = threads(folder: "inbox") }
+  structure.screen: true
 
   thing row
     layout.flow: horizontal
@@ -362,12 +374,15 @@ Token, Desen'de bir design variable'dır. Collection'lar, entry'ler, değerleri,
 
 ### 7.4 Örnek
 
-Collection'lar [02](02-package.md)'nin `color` ve `strings` örnekleridir. `screens/chat.dsn`:
+Collection'lar [02](02-package.md)'nin `color` ve `strings` örnekleridir. `pages/chat.dsn`:
 
 ```
+page chat
+
 thing chat
   state.local: { $language: en | tr = en }
   state.mode: { locale: $language, scheme: self.responsive.preference.color-scheme }
+  structure.screen: true
 
   thing send
     content.text.value: var(strings.send)
@@ -464,6 +479,7 @@ action upload(content: file): Attachment
 | `unknown` | `errors` map'inin adlandırmadığı bir error cevabı, ya da bir SSE `error` event'i |
 | `denied` | bir izin reddedildi, ya da gesture chain dışında gesture gerektiren bir request çalıştı ([06](06-behavior.md)) |
 | `unsupported` | platformda bu capability yok ([06](06-behavior.md)) |
+| `conflict` | sürümlü dosya deposunda yazmanın dayandığı son revision değişti ([schema/05](schema/05-motion-responsive-system-structure.md) S7) |
 | `cancelled` | ayrılmıştır ve hiçbir error'da üretilmez; iptal bir handle status'üdür |
 
 4. `code` bir HTTP error'unda cevabın status kodudur, diğer error'larda `none`'dır.
@@ -475,9 +491,9 @@ action upload(content: file): Attachment
 ### 8.5 Kullanım
 
 1. Contract üyeleri sadece iki yerde çağrılır: bir `data.binding` entry'sinin sağ tarafında `data` üyeleri (§5.1), `invoke`'ta action'lar ([06](06-behavior.md)). Argument'lar her zaman named'dir; başka her yerde `NAME(` bir function'dır ([01](01-syntax.md)).
-2. İkisi de sadece screen dosyalarında yazılır (D3006). Template'ler contract'a dokunmaz; host'a custom event ile bildirir ([03](03-things.md)).
+2. İkisi de sadece screen tanımının alt ağacında yazılır (D3006). Template'ler contract'a dokunmaz; host'a custom event ile bildirir ([03](03-things.md)).
 3. `invoke` bir `data` üyesini ya da bilinmeyen bir adı çağıramaz (D4009). Argument'ları §5.1 madde 2'deki gibi eşleşir (D4010). `invoke` kapılı argument kabul etmez.
-4. Bir üye, bir screen dosyası onu bir `data.binding` entry'sinde ya da bir `invoke`'ta adlandırdığında **kullanılır**.
+4. Bir üye, bir screen alt ağacı onu bir `data.binding` entry'sinde ya da bir `invoke`'ta adlandırdığında **kullanılır**.
 
 ## 9. Sample'lar
 

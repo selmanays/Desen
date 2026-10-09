@@ -22,11 +22,30 @@ pub(crate) fn listened(w: &World, site: Site, name: &str) -> Option<ThingRef> {
 }
 
 fn named(w: &World, site: Site, name: &str, keys: &[Value]) -> Option<ThingRef> {
+    let (anchor, path) = named_anchor(w, site, name)?;
+    follow(w, anchor, &path.down, keys)
+}
+
+/// A static reference's lexical anchor, definition path and evaluated keys.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct FrozenName {
+    anchor: ThingRef,
+    down: Vec<crate::compile::DefId>,
+    keys: Vec<Value>,
+}
+
+pub(crate) fn freeze(w: &World, site: Site, name: &str, keys: &[Value]) -> Option<FrozenName> {
+    let (anchor, path) = named_anchor(w, site, name)?;
+    Some(FrozenName { anchor, down: path.down, keys: keys.to_vec() })
+}
+
+fn named_anchor(w: &World, site: Site, name: &str) -> Option<(ThingRef, crate::compile::NamePath)> {
     let site_def = w.site_def(site)?;
     let path = w.program.resolve_name(site_def, name)?;
     // The frame the walk starts from: the site's thing, or for a copy the
     // lexical parent it would mount under (one level already climbed).
     let (mut at, mut layer, mut up) = match site {
+        Site::Definition(_) => return None,
         Site::Thing(r, layer) => (r, layer, path.up),
         Site::Copy(c, _) => {
             if path.up == 0 {
@@ -46,8 +65,16 @@ fn named(w: &World, site: Site, name: &str, keys: &[Value]) -> Option<ThingRef> 
         layer = parent_layer;
         up -= 1;
     }
+    Some((at, path))
+}
+
+pub(crate) fn resolve_frozen(w: &World, target: &FrozenName) -> Option<ThingRef> {
+    follow(w, target.anchor, &target.down, &target.keys)
+}
+
+fn follow(w: &World, mut at: ThingRef, down: &[crate::compile::DefId], keys: &[Value]) -> Option<ThingRef> {
     let mut keys = keys.iter();
-    for def in &path.down {
+    for def in down {
         let t = w.thing(at)?;
         let slot_id = t.lexical.iter().copied().find(|s| w.slot(*s).is_some_and(|slot| slot.def == *def))?;
         let slot = w.slot(slot_id)?;

@@ -1,9 +1,11 @@
 // The web shell's page side (spec 09 §4–§6): it turns browser events into
 // shell → core messages, ticks the engine on vsync and applies its outputs.
-// The engine itself runs in the WebAssembly module (crates/desen-shell-web).
+// The core and renderer run in a worker’s WebAssembly module.
 
-import { decodeOutput, encodeMessage } from './wire.js';
+import { WorkerEngine } from './worker-engine.js';
+export { Engine } from './engine.js';
 import { HttpTransport } from './http.js';
+import { StoreAdapter, archiveOwner } from './store.js';
 import { altGraphOf, keyName, keyText, modifiersOf, physicalName } from './keys.js';
 
 // Spec 07 §16 RESPONSE_SIZE: larger files cross without their bytes.
@@ -42,6 +44,16 @@ const now = () => performance.timeOrigin + performance.now();
 const mq = (query) => window.matchMedia(query).matches;
 const hex = (bytes) => Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 const unhex = (s) => Uint8Array.from(s.match(/../g) ?? [], (h) => parseInt(h, 16));
+
+// Paths are ordered by code points, including supplementary characters.
+function comparePath(a, b) {
+  const left = Array.from(a, (character) => character.codePointAt(0));
+  const right = Array.from(b, (character) => character.codePointAt(0));
+  for (let i = 0; i < Math.min(left.length, right.length); i++) {
+    if (left[i] !== right[i]) return left[i] - right[i];
+  }
+  return left.length - right.length;
+}
 
 function toBase64(bytes) {
   let binary = '';
@@ -106,53 +118,6 @@ function directionOf(locale) {
 
 function permissionState(state) {
   return state === 'granted' ? 'granted' : state === 'denied' ? 'denied' : 'prompt';
-}
-
-/** The page's module: one engine instance and its C ABI. Exported for web/tests/fallback.test.mjs. */
-export class Engine {
-  constructor(instance) {
-    this.x = instance.exports;
-    this.handle = this.x.desen_create();
-  }
-
-  bytesAt(ptr, len) {
-    return new Uint8Array(this.x.memory.buffer, ptr >>> 0, len >>> 0);
-  }
-
-  write(bytes) {
-    const ptr = this.x.desen_alloc(bytes.length);
-    this.bytesAt(ptr, bytes.length).set(bytes);
-    return ptr;
-  }
-
-  output(len) {
-    return decodeOutput(this.bytesAt(this.x.desen_output_ptr(this.handle), len));
-  }
-
-  send(message) {
-    const bytes = encodeMessage(message);
-    return this.output(this.x.desen_send(this.handle, this.write(bytes), bytes.length));
-  }
-
-  /**
-   * `load` (spec 09 §4.2). Without bindings it goes through `desen_load`;
-   * with the app's `bindings.json` bytes it is the wire's load message.
-   */
-  load(t, archive, bindings = null) {
-    if (bindings !== null) return this.send({ t, type: 'load', archive, hash: null, bindings });
-    return this.output(this.x.desen_load(this.handle, t, this.write(archive), archive.length));
-  }
-
-  tick(t) {
-    return this.output(this.x.desen_tick(this.handle, t));
-  }
-
-  pixels(width, height) {
-    const len = this.x.desen_pixels_len(this.handle) >>> 0;
-    if (len !== width * height * 4) return null;
-    const ptr = this.x.desen_pixels_ptr(this.handle) >>> 0;
-    return new Uint8ClampedArray(this.x.memory.buffer, ptr, len);
-  }
 }
 
 /** The development diagnostics panel; hidden until something arrives. */
@@ -224,7 +189,10 @@ export class WebShell {
     this.lastT = 0;
     this.nextInputId = 1;
     this.dirty = false;
+    this.dirtyRevision = 0;
+    this.tickReady = null;
     this.tickPending = false;
+    this.tickInFlight = false;
     this.dueTimer = 0;
     this.schedule = { due: null, vsync: false };
     this.zoomCandidates = new Map();
@@ -236,6 +204,8 @@ export class WebShell {
     this.permissions = { camera: 'unsupported', microphone: 'unsupported', notifications: 'unsupported' };
     this.files = new Map();
     this.nextFileRef = 1n;
+    this.picking = false;
+    this.stores = new StoreAdapter();
     this.fetches = new Map();
     this.http = new HttpTransport({
       ...network,
@@ -279,22 +249,33 @@ export class WebShell {
 
   deliver(message) {
     if (!this.launched) return;
-    const out = this.call(() => this.engine.send({ ...message, t: this.time() }));
-    if (!out) return;
-    this.handleOutput(out);
-    this.dirty = true;
-    this.requestTick();
+    this.call(() => {
+      const out = this.engine.send({ ...message, t: this.time() });
+      if (!this.dirty) this.dirtyRevision++;
+      this.dirty = true;
+      this.requestTick();
+      return out;
+    }, (out) => {
+      if (out) this.handleOutput(out);
+    });
   }
 
   // A trap in the module leaves the instance unusable: report it and stop.
-  call(body) {
-    try {
-      return body();
-    } catch (error) {
+  call(body, apply) {
+    const stopped = (error) => {
+      if (!this.launched) return;
       this.launched = false;
+      this.tickReady = null;
       clearTimeout(this.dueTimer);
+      this.engine.close?.();
       this.panel.note(`the engine stopped: ${error}`);
-      return null;
+    };
+    try {
+      const out = body();
+      if (out?.then) out.then((reply) => this.launched && apply(reply)).catch(stopped);
+      else apply(out);
+    } catch (error) {
+      stopped(error);
     }
   }
 
@@ -307,7 +288,8 @@ export class WebShell {
   // Ticks (spec 09 §4.8, §5.11).
 
   requestTick() {
-    if (this.tickPending) return;
+    if (this.tickPending || !this.launched) return;
+    if (this.tickReady && (!this.dirty || this.tickReady.revision === this.dirtyRevision)) return;
     this.tickPending = true;
     if (document.visibilityState === 'hidden') {
       setTimeout(() => this.runTick(), 0);
@@ -316,23 +298,51 @@ export class WebShell {
     }
   }
 
-  runTick() {
-    this.tickPending = false;
+  runTick(observed = true) {
+    if (observed) this.tickPending = false;
+    if (!this.launched) return;
     const t = now();
     const due = this.schedule.due;
     if (!this.dirty && !this.schedule.vsync && !(due !== null && t >= due)) {
       this.planTick();
       return;
     }
+    if (this.tickInFlight) {
+      this.tickReady = {
+        revision: this.dirty ? this.dirtyRevision : null,
+        vsync: this.schedule.vsync,
+        due: due !== null && t >= due ? due : null,
+        t,
+      };
+      return;
+    }
     this.dirty = false;
     this.lastT = Math.max(this.lastT, t);
-    const out = this.launched ? this.call(() => this.engine.tick(this.lastT)) : null;
-    if (out) this.handleOutput(out);
+    this.tickInFlight = true;
+    this.call(() => this.engine.tick(this.lastT), (out) => {
+      this.tickInFlight = false;
+      if (out) this.handleOutput(out);
+      else this.planTick();
+    });
+    // Observe the next requested boundary while the worker is busy.
+    if (this.tickInFlight) this.planTick();
   }
 
   planTick() {
     clearTimeout(this.dueTimer);
     const hidden = document.visibilityState === 'hidden';
+    if (this.tickReady && !this.tickInFlight) {
+      const ready = this.tickReady;
+      this.tickReady = null;
+      const wanted = this.dirty && ready.revision === this.dirtyRevision
+        || !hidden && ready.vsync && this.schedule.vsync
+        || !hidden && ready.due !== null && this.schedule.due !== null
+          && this.schedule.due <= ready.t;
+      if (wanted) {
+        this.runTick(false);
+        return;
+      }
+    }
     if (this.dirty || (this.schedule.vsync && !hidden)) {
       this.requestTick();
     } else if (this.schedule.due !== null && !hidden) {
@@ -367,6 +377,12 @@ export class WebShell {
     if (this.canvas.width !== width || this.canvas.height !== height) {
       this.canvas.width = width;
       this.canvas.height = height;
+    }
+    if (frame.tiles) {
+      for (const r of frame.tiles) {
+        if (r.width && r.height) this.context.putImageData(new ImageData(r.pixels, r.width, r.height), r.x, r.y);
+      }
+      return;
     }
     const pixels = this.engine.pixels(width, height);
     if (!pixels) return;
@@ -410,6 +426,12 @@ export class WebShell {
         break;
       case 'file-open':
         this.openFiles(q);
+        break;
+      case 'directory-open':
+        this.openDirectory(q);
+        break;
+      case 'store':
+        this.storeRequest(q);
         break;
       case 'file-save':
         this.saveFile(q);
@@ -471,23 +493,102 @@ export class WebShell {
   }
 
   openFiles(q) {
+    this.openPicker(q, false);
+  }
+
+  openDirectory(q) {
+    this.openPicker(q, true);
+  }
+
+  openPicker(q, directory) {
+    if (this.picking) {
+      this.data(q.id, { type: 'error', kind: 'denied', message: 'a file picker is already open' });
+      return;
+    }
     const picker = document.createElement('input');
     picker.type = 'file';
-    picker.multiple = q.multiple;
-    picker.accept = q.accept.join(',');
+    picker.multiple = directory || q.multiple;
+    if (directory) {
+      if (!('webkitdirectory' in picker)) {
+        this.data(q.id, { type: 'error', kind: 'unsupported', message: 'directory selection is unavailable' });
+        return;
+      }
+      picker.webkitdirectory = true;
+    } else {
+      picker.accept = q.accept.join(',');
+    }
+    this.picking = true;
+    let settled = false;
+    const finish = () => {
+      if (settled) return false;
+      settled = true;
+      this.picking = false;
+      return true;
+    };
     picker.addEventListener('change', () => {
+      if (!finish()) return;
       const files = Array.from(picker.files ?? []);
       this.postAsync(async () => {
-        const records = await Promise.all(files.map((f) => this.fileRecord(f)));
-        return { type: 'data', request: q.id, part: { type: 'end', value: records.map((file) => ({ file })) } };
+        try {
+          if (!directory && !files.length) return { type: 'data', request: q.id, part: { type: 'cancelled' } };
+          const paths = directory ? files.map((file) => {
+            const segments = file.webkitRelativePath.split('/');
+            if (segments.length < 2 || segments.some((part) => !part || part === '.' || part === '..')) {
+              throw new Error('the browser did not provide a relative file path');
+            }
+            return segments.slice(1).join('/').normalize('NFC');
+          }) : null;
+          if (directory && new Set(paths).size !== paths.length) throw new Error('a relative file path repeats');
+          if (directory && files.reduce((sum, file, index) => sum + file.size + new TextEncoder().encode(paths[index]).length, 0) > RESPONSE_SIZE) {
+            throw new Error(`the selected directory is larger than ${RESPONSE_SIZE} bytes`);
+          }
+          const entries = await Promise.all(files.map(async (file, index) => {
+            const record = await this.fileRecord(file);
+            if (directory && record.bytes === null) throw new Error(`cannot read ${paths[index]}`);
+            return directory ? [paths[index], { file: record }] : { file: record };
+          }));
+          if (directory) entries.sort((a, b) => comparePath(a[0], b[0]));
+          return { type: 'data', request: q.id, part: { type: 'end', value: directory ? { record: entries } : entries } };
+        } catch (error) {
+          return { type: 'data', request: q.id, part: { type: 'error', kind: 'network', message: String(error) } };
+        }
       });
     });
-    picker.addEventListener('cancel', () => this.data(q.id, { type: 'cancelled' }));
+    picker.addEventListener('cancel', () => {
+      if (finish()) this.data(q.id, { type: 'cancelled' });
+    });
     try {
       picker.click();
     } catch (error) {
-      this.data(q.id, { type: 'error', kind: 'denied', message: String(error) });
+      if (finish()) this.data(q.id, { type: 'error', kind: 'denied', message: String(error) });
     }
+  }
+
+  storeRequest(q) {
+    // Disk work is independent of the input stream. Waiting in postAsync
+    // would hold pointer/key messages behind each background autosave.
+    const generation = this.stores.generation;
+    this.stores.request(q).then((value) => {
+      if (generation !== this.stores.generation) return;
+      if (value === null) { this.data(q.id, { type: 'cancelled' }); return; }
+      const encode = (item) => {
+        if (item instanceof Map) return { record: Array.from(item, ([path, bytes]) => {
+          const reference = this.nextFileRef++;
+          const file = new File([bytes], path.split('/').at(-1));
+          this.files.set(reference, file);
+          return [path, { file: { reference, name: file.name, mimeType: 'application/octet-stream', size: BigInt(bytes.length), bytes } }];
+        }) };
+        if (Array.isArray(item)) return item.map(encode);
+        if (item && typeof item === 'object') return { record: Object.entries(item).map(([key, field]) => [key, encode(field)]) };
+        return item;
+      };
+      this.data(q.id, { type: 'end', value: encode(value) });
+    }, (error) => {
+      if (generation !== this.stores.generation) return;
+      const part = error.name === 'AbortError' ? { type: 'cancelled' }
+        : { type: 'error', kind: error.kind ?? (error.name === 'NotAllowedError' ? 'denied' : 'network'), message: String(error) };
+      this.data(q.id, part);
+    });
   }
 
   saveFile(q) {
@@ -532,21 +633,31 @@ export class WebShell {
   }
 
   setCursor(q) {
-    let css = CSS_CURSORS[q.kind] ?? 'auto';
+    let css = CSS_CURSORS[q.kind] ?? 'default';
     if (q.image) {
       const { width, height, hotspot, pixels } = q.image;
       const bitmap = document.createElement('canvas');
       bitmap.width = width;
       bitmap.height = height;
       bitmap.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(pixels), width, height), 0, 0);
-      const url = bitmap.toDataURL('image/png');
+      let url = bitmap.toDataURL('image/png');
       const scale = devicePixelRatio || 1;
       const x = Math.round(hotspot.x / scale);
       const y = Math.round(hotspot.y / scale);
-      const fallback = q.kind === 'custom' ? 'auto' : css;
+      const fallback = css;
+      // A rejected assignment keeps the previous cursor. Clear it so that
+      // unsupported image-set syntax really reaches the URL fallback.
+      this.canvas.style.cursor = '';
       this.canvas.style.cursor = `image-set(url("${url}") ${scale}x) ${x} ${y}, ${fallback}`;
       if (this.canvas.style.cursor) return;
-      css = `url("${url}") ${Math.round(hotspot.x)} ${Math.round(hotspot.y)}, ${fallback}`;
+      if (scale !== 1) {
+        const logical = document.createElement('canvas');
+        logical.width = Math.max(1, Math.round(width / scale));
+        logical.height = Math.max(1, Math.round(height / scale));
+        logical.getContext('2d').drawImage(bitmap, 0, 0, logical.width, logical.height);
+        url = logical.toDataURL('image/png');
+      }
+      css = `url("${url}") ${x} ${y}, ${fallback}`;
     }
     this.canvas.style.cursor = css;
   }
@@ -1130,17 +1241,6 @@ async function fetchBytes(url) {
   return new Uint8Array(await response.arrayBuffer());
 }
 
-async function instantiate(url) {
-  const response = fetch(url);
-  try {
-    return (await WebAssembly.instantiateStreaming(response, {})).instance;
-  } catch {
-    // Servers that do not send application/wasm.
-    const bytes = await (await fetch(url)).arrayBuffer();
-    return (await WebAssembly.instantiate(bytes, {})).instance;
-  }
-}
-
 /**
  * Whether a failed load may run the last-good archive. A development page
  * turns it off with `?fallback=0` (or `start({ fallback: false })`), so a
@@ -1182,9 +1282,10 @@ export function bindingsAddress(options, params, page) {
 export async function loadPackage(shell, archive, { fallback = true, bindings = null } = {}) {
   const cache = 'caches' in window ? await caches.open(LAST_GOOD_CACHE).catch(() => null) : null;
   if (archive) {
-    const loaded = shell.engine.load(now(), archive, bindings);
+    const loaded = await shell.engine.load(now(), archive, bindings);
     shell.panel.add('load', loaded.diagnostics);
     if (loaded.ok) {
+      shell.stores?.reset(archiveOwner(archive));
       await cache?.put('last-good', new Response(archive)).catch(() => {});
       return true;
     }
@@ -1196,9 +1297,13 @@ export async function loadPackage(shell, archive, { fallback = true, bindings = 
   }
   const previous = await cache?.match('last-good').catch(() => null);
   if (!previous) return false;
-  const retry = shell.engine.load(now(), new Uint8Array(await previous.arrayBuffer()), bindings);
+  const previousArchive = new Uint8Array(await previous.arrayBuffer());
+  const retry = await shell.engine.load(now(), previousArchive, bindings);
   shell.panel.add('load', retry.diagnostics);
-  if (retry.ok) shell.panel.note('running the last archive that loaded on this device');
+  if (retry.ok) {
+    shell.stores?.reset(archiveOwner(previousArchive));
+    shell.panel.note('running the last archive that loaded on this device');
+  }
   return retry.ok;
 }
 
@@ -1217,31 +1322,36 @@ export async function start(options = {}) {
   const params = new URLSearchParams(location.search);
   const canvas = options.canvas ?? document.getElementById('desen-canvas');
   const panel = new Panel(options.panel ?? document.getElementById('desen-diagnostics'));
+  let enginePromise = null;
   try {
     const bindingsUrl = bindingsAddress(options, params, page);
     const wasmUrl = options.wasm ?? queryAddress(params, 'wasm', page) ?? 'desen_shell_web.wasm';
     const packageUrl = options.package ?? queryAddress(params, 'package', page) ?? 'app.dsnpkg';
-    const [instance, archive, bindings] = await Promise.all([
-      instantiate(wasmUrl),
+    enginePromise = WorkerEngine.create(new URL(wasmUrl, page).href);
+    const [engine, archive, bindings] = await Promise.all([
+      enginePromise,
       fetchBytes(packageUrl).catch((error) => {
         panel.note(String(error));
         return null;
       }),
       bindingsUrl === null ? null : fetchBytes(bindingsUrl),
     ]);
-    const shell = new WebShell({ engine: new Engine(instance), canvas, panel });
+    const shell = new WebShell({ engine, canvas, panel });
     shell.safeAreaProbe = document.getElementById('desen-safe-area');
     shell.createTextElements();
     await Promise.all([shell.readLayout(), shell.readPermissions()]);
     const fallback = fallbackEnabled(options, params);
-    if (!(await loadPackage(shell, archive, { fallback, bindings }))) return null;
+    if (!(await loadPackage(shell, archive, { fallback, bindings }))) {
+      engine.close();
+      return null;
+    }
     shell.listen();
     shell.launch();
     canvas.focus({ preventScroll: true });
     return shell;
   } catch (error) {
+    enginePromise?.then((engine) => engine.close(), () => {});
     panel.note(`the shell could not start: ${error}`);
     return null;
   }
 }
-

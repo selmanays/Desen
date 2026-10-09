@@ -1,4 +1,4 @@
-//! MVP 2 stage B1a (docs/mvp-2.md): the structure of the Tasks answer
+//! Playground version 2 stage B1a (app/docs/version-2.md): the structure of the Tasks answer
 //! key's screen is built with the editor's commands (spec 08 §8.3), every
 //! parameter taken from the option set the editor offers for it (§8.5).
 //! Free input is used only for names, literal text, numbers and colors,
@@ -15,7 +15,7 @@ use desen_core::editor::{
     Choice, Command, CreateKind, Editor, InputKind, Level, Page, Pick, Placement, Query, ThingRef,
 };
 use desen_core::schema::{self, Class};
-use desen_core::syntax::document::{File, Package, ThingTree};
+use desen_core::syntax::document::{DesignPage, File, Package, ThingTree};
 use desen_core::syntax::{format_file, format_package, format_value, parse_file, parse_package};
 use desen_core::value::Value;
 
@@ -24,7 +24,7 @@ fn answer_key() -> std::path::PathBuf {
 }
 
 /// The seed: the answer key's manifest and contract (the contract is
-/// given in MVP 2, docs/mvp-2.md).
+/// given in Playground version 2, app/docs/version-2.md).
 fn seed() -> Package {
     let files: Vec<(String, Vec<u8>)> = ["package.dsn", "contract.dsn"]
         .iter()
@@ -32,14 +32,17 @@ fn seed() -> Package {
         .collect();
     let (package, diagnostics) = parse_package(&files);
     assert!(diagnostics.is_empty(), "{diagnostics:#?}");
-    package.unwrap()
+    let mut package = package.unwrap();
+    // The entry is chosen through the editor after its screen exists.
+    package.manifest.options.retain(|(key, _)| key != "entry");
+    package
 }
 
 fn screen() -> ThingTree {
-    let path = "screens/tasks-app.dsn";
+    let path = "pages/tasks-app.dsn";
     let (file, diagnostics) = parse_file(path, &std::fs::read(answer_key().join(path)).unwrap());
     match file {
-        Some(File::Thing(tree)) => tree,
+        Some(File::Page(mut page)) if page.trees.len() == 1 => page.trees.remove(0),
         _ => panic!("{diagnostics:#?}"),
     }
 }
@@ -99,8 +102,21 @@ impl Session {
 
     fn create_screen(&mut self, name: &str) {
         self.command("create");
-        assert_eq!(self.choose(&Query::CreateKind, "screen"), Pick::Kind(CreateKind::Screen));
-        self.input(&Query::CreateName(CreateKind::Screen), &InputKind::Name.label(), name);
+        assert_eq!(self.choose(&Query::CreateKind, "page"), Pick::Kind(CreateKind::Page));
+        self.input(&Query::CreateName(CreateKind::Page), &InputKind::Name.label(), name);
+        assert!(self.editor.document().pages[name].trees.is_empty());
+        self.command("add");
+        let label = Placement::Area(Page::new(name)).label();
+        let Pick::Placement(placement) = self.choose(&Query::AddPlacement, &label) else { panic!() };
+        self.run(Command::Add(placement));
+        let added = self.editor.selection().unwrap().clone();
+        self.command("rename");
+        let Pick::Target(target) = self.choose(&Query::RenameTarget, &added.identity()) else { panic!() };
+        self.input(&Query::RenameName(target), &InputKind::Name.label(), name);
+        self.set("structure.screen", &Value::Boolean(true));
+        self.command("set-entry");
+        let Pick::Entry(target) = self.choose(&Query::SetEntryTarget, name) else { panic!() };
+        self.run(Command::SetEntry(target));
     }
 
     fn select(&mut self, thing: &ThingRef) {
@@ -177,7 +193,7 @@ fn the_tasks_screen_structure_is_built_by_choosing() {
     let mut session = Session { editor: Editor::new(&seed()), steps: 0, largest: 0 };
     let root_name = key.root().unwrap().name.clone();
     session.create_screen(&root_name);
-    let page = Page::screen(&root_name);
+    let page = Page::new(&root_name);
     assert_eq!(session.editor.page(), Some(&page));
     let mut left_out = 0;
     let mut built = Vec::new();
@@ -194,7 +210,10 @@ fn the_tasks_screen_structure_is_built_by_choosing() {
         }
         for (k, member) in &thing.properties {
             if structural(k, &member.value) {
-                session.set(k, &member.value);
+                // The explicit screen role was already chosen at creation.
+                if !(index == 0 && k == "structure.screen") {
+                    session.set(k, &member.value);
+                }
                 built.push(k.clone());
             } else {
                 left_out += 1;
@@ -208,10 +227,17 @@ fn the_tasks_screen_structure_is_built_by_choosing() {
     }
     let files = format_package(session.editor.document());
     let text = |path: &str| files.iter().find(|(p, _)| p == path).map(|(_, t)| t.clone());
-    assert_eq!(text("screens/tasks-app.dsn"), format_file(&File::Thing(expected)));
+    let mut expected_page = DesignPage::new(&root_name);
+    expected_page.trees.push(expected);
+    assert_eq!(text("pages/tasks-app.dsn"), format_file(&File::Page(expected_page)));
     let seed_files = format_package(&seed());
     for (path, seeded) in seed_files {
-        assert_eq!(text(&path), Some(seeded), "{path} changed");
+        if path == "package.dsn" {
+            let original = std::fs::read_to_string(answer_key().join(&path)).unwrap();
+            assert_eq!(text(&path), Some(original), "explicit entry matches the answer key");
+        } else {
+            assert_eq!(text(&path), Some(seeded), "{path} changed");
+        }
     }
     assert!(session.editor.errors().is_empty(), "{:#?}", session.editor.errors());
     println!(
@@ -221,9 +247,9 @@ fn the_tasks_screen_structure_is_built_by_choosing() {
         session.largest
     );
     // The value builder's lines: the declarations and the response handler
-    // on the root, the expressions, the two click handlers and
-    // `structure.each`.
-    assert_eq!(left_out, 21, "lines left for the value builder");
+    // on the root, the expressions (including the two explicit viewport
+    // size reads), the two click handlers and `structure.each`.
+    assert_eq!(left_out, 23, "lines left for the value builder");
     assert_eq!(built.len(), 50);
 }
 

@@ -11,7 +11,9 @@
 use std::rc::Rc;
 
 use super::Host;
-use super::world::{Budget, CopyId, G, LayerKind, NodeKind, Payload, PayloadCall, Site, World};
+use super::world::{
+    Budget, CanvasEnvironment, CopyId, G, LayerKind, NodeKind, Payload, PayloadCall, Site, World,
+};
 use crate::compile::{DefId, Layer};
 use crate::eval::{Env, EvalError, EvalResult, NodeStatics};
 use crate::reactive::{NodeId, ReadError};
@@ -71,6 +73,7 @@ struct Frame {
 
 fn frame_of(w: &World, site: Site) -> Frame {
     match site {
+        Site::Definition(_) => Frame { copy: None, thing: None, layer: LayerKind::Own },
         Site::Thing(r, layer) => Frame { copy: w.thing(r).map(|t| t.copy), thing: Some(r), layer },
         Site::Copy(c, layer) => Frame { copy: Some(c), thing: None, layer },
     }
@@ -83,28 +86,82 @@ fn lexical_parent(w: &World, frame: &Frame) -> Option<Frame> {
     Some(Frame { copy: w.thing(parent).map(|t| t.copy), thing: Some(parent), layer })
 }
 
+#[cfg(test)]
+thread_local! {
+    static DECL_CLONES: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
+}
+
+#[cfg(test)]
+pub(crate) fn take_decl_clones() -> (usize, usize) {
+    DECL_CLONES.with(|count| count.replace((0, 0)))
+}
+
+fn clone_decl_type(ty: &crate::types::Type) -> crate::types::Type {
+    #[cfg(test)]
+    DECL_CLONES.with(|count| {
+        let (types, arguments) = count.get();
+        count.set((types + 1, arguments));
+    });
+    ty.clone()
+}
+
+fn clone_decl_argument(argument: &Value) -> Value {
+    #[cfg(test)]
+    DECL_CLONES.with(|count| {
+        let (types, arguments) = count.get();
+        count.set((types, arguments + 1));
+    });
+    argument.clone()
+}
+
 /// What a `$name` resolves to.
 #[derive(Debug, Clone)]
-pub(crate) enum VarRef {
+pub(crate) enum VarRef<T = crate::types::Type, V = Value> {
     /// A `structure.each` alias's item or index cell.
     Alias(NodeId),
     Param(NodeId),
     /// A `bind` parameter without an argument: the instance's own cell.
     BindCell {
         node: NodeId,
-        ty: crate::types::Type,
+        ty: T,
     },
     /// A `bind` parameter: reads and writes go to the argument's lvalue.
     BindArgument {
         node: NodeId,
         copy: CopyId,
-        argument: Value,
+        argument: V,
     },
     Local {
         node: NodeId,
-        ty: crate::types::Type,
+        ty: T,
     },
     Derived(NodeId),
+}
+
+impl<T, V> VarRef<T, V> {
+    fn node(self) -> NodeId {
+        match self {
+            VarRef::Alias(node) | VarRef::Param(node) | VarRef::Derived(node) => node,
+            VarRef::BindCell { node, .. }
+            | VarRef::BindArgument { node, .. }
+            | VarRef::Local { node, .. } => node,
+        }
+    }
+}
+
+impl VarRef<&crate::types::Type, &Value> {
+    fn into_owned(self) -> VarRef {
+        match self {
+            VarRef::Alias(node) => VarRef::Alias(node),
+            VarRef::Param(node) => VarRef::Param(node),
+            VarRef::Derived(node) => VarRef::Derived(node),
+            VarRef::BindCell { node, ty } => VarRef::BindCell { node, ty: clone_decl_type(ty) },
+            VarRef::BindArgument { node, copy, argument } => {
+                VarRef::BindArgument { node, copy, argument: clone_decl_argument(argument) }
+            }
+            VarRef::Local { node, ty } => VarRef::Local { node, ty: clone_decl_type(ty) },
+        }
+    }
 }
 
 pub(crate) struct Scope<'s, 'a> {
@@ -135,16 +192,15 @@ impl Scope<'_, '_> {
 
     /// The node holding `$name` as seen from the site.
     pub fn find_var(&self, name: &str) -> Option<NodeId> {
-        self.find_decl(name).map(|found| match found {
-            VarRef::Alias(node) | VarRef::Param(node) | VarRef::Derived(node) => node,
-            VarRef::BindCell { node, .. }
-            | VarRef::BindArgument { node, .. }
-            | VarRef::Local { node, .. } => node,
-        })
+        self.resolve(name).map(VarRef::node)
     }
 
     /// What `$name` names as seen from the site (05 §6.1 items 3–4).
     pub fn find_decl(&self, name: &str) -> Option<VarRef> {
+        self.resolve(name).map(VarRef::into_owned)
+    }
+
+    fn resolve(&self, name: &str) -> Option<VarRef<&crate::types::Type, &Value>> {
         let w = &*self.cx.w;
         // Aliases of the site thing and its lexical ancestors.
         let mut frame = Some(frame_of(w, self.site));
@@ -209,19 +265,14 @@ impl Scope<'_, '_> {
                 let instance = w.slot(copy.slot).and_then(|s| w.program.def(s.def));
                 let argument = instance.and_then(|d| d.arguments.iter().find(|(n, _)| *n == param.name));
                 return Some(match argument {
-                    Some((_, argument)) => {
-                        VarRef::BindArgument { node, copy: f.copy?, argument: argument.clone() }
-                    }
-                    None => VarRef::BindCell { node, ty: param.ty.clone() },
+                    Some((_, argument)) => VarRef::BindArgument { node, copy: f.copy?, argument },
+                    None => VarRef::BindCell { node, ty: &param.ty },
                 });
             }
             if let Some(nodes) = nodes {
                 if let Some(i) = layer.locals.iter().position(|l| &*l.name == name) {
                     let local = layer.locals.get(i)?;
-                    return nodes
-                        .locals
-                        .get(i)
-                        .map(|node| VarRef::Local { node: *node, ty: local.ty.clone() });
+                    return nodes.locals.get(i).map(|node| VarRef::Local { node: *node, ty: &local.ty });
                 }
                 if let Some(i) = layer.derived.iter().position(|d| &*d.name == name) {
                     return nodes.derived.get(i).copied().map(VarRef::Derived);
@@ -246,6 +297,61 @@ impl Scope<'_, '_> {
             Value::Thing(_) => Err(detached()),
             _ => Err(EvalError::new("R7011", "A capability read needs a thing.")),
         }
+    }
+
+    /// Resolves an independent root's context once, then shares it with
+    /// each copy below it, including copies whose arguments run before mount.
+    fn canvas_environment(&mut self, receiver: Option<ThingRef>) -> Option<Rc<CanvasEnvironment>> {
+        if self.cx.w.canvas.as_ref()?.environments.is_empty() {
+            return None;
+        }
+        let mut copy = match receiver {
+            Some(r) => self.cx.w.thing(r)?.copy,
+            None => frame_of(self.cx.w, self.site).copy?,
+        };
+        let mut copies = Vec::new();
+        let context = loop {
+            if let Some(context) = self.cx.w.canvas.as_ref()?.contexts.get(&copy) {
+                break context.clone();
+            }
+            copies.push(copy);
+            let current = self.cx.w.copy(copy)?;
+            let slot = self.cx.w.slot(current.slot)?;
+            if let Some(parent) = slot.parent {
+                copy = self.cx.w.thing(parent)?.copy;
+                continue;
+            }
+            let identity = super::mount::identity_of(self.cx, slot, &current.key, slot.def);
+            let environment = self.cx.w.canvas.as_ref()?.environments.get(&identity).cloned();
+            let update = super::globals::environment_update(&environment.unwrap_or(Value::None));
+            let mut values =
+                self.cx.w.environment_values.clone().unwrap_or_else(super::globals::default_environment);
+            super::apply_update(&mut values, &update);
+            let readouts = super::globals::environment_readouts(&values).into_iter().collect();
+            break Rc::new(CanvasEnvironment { values, update, readouts });
+        };
+        let canvas = self.cx.w.canvas.as_mut()?;
+        for copy in copies {
+            canvas.contexts.insert(copy, context.clone());
+        }
+        Some(context)
+    }
+
+    pub(crate) fn global_readout(
+        &mut self,
+        path: &'static str,
+        receiver: Option<ThingRef>,
+    ) -> EvalResult<Value> {
+        if (path.starts_with("responsive.") || path.starts_with("system.window."))
+            && let Some(context) = self.canvas_environment(receiver)
+            && let Some(value) = context.readouts.get(path)
+        {
+            if super::globals::from_engine(path, &context.update) {
+                super::props::global(self.cx, self.g, path)?;
+            }
+            return Ok(value.clone());
+        }
+        super::props::global(self.cx, self.g, path)
     }
 
     /// A forced global readout on the canvas (08 §9.1 item 3), forced only
@@ -299,6 +405,10 @@ fn is_global(path: &str) -> bool {
 }
 
 impl Env for Scope<'_, '_> {
+    fn handle_field(&mut self, handle: &crate::value::HandleRef, field: &str) -> EvalResult<Value> {
+        super::requests::field(self.cx, self.g, handle, field)
+    }
+
     fn var(&mut self, name: &str) -> EvalResult<Value> {
         self.lookup(name)
     }
@@ -342,6 +452,13 @@ impl Env for Scope<'_, '_> {
                 &[point(x, y), Value::symbol("viewport"), space],
             ),
             PayloadCall::Delta { from, to } => {
+                let epoch = self.cx.w.layout_epoch;
+                self.read(epoch)?;
+                if let Some(result) =
+                    self.cx.host.payload_vector(thing, (to.0 - from.0, to.1 - from.1), &space)
+                {
+                    return result;
+                }
                 let a = self.readout_call(
                     &Value::Thing(thing),
                     "geometry.space.convert",
@@ -423,7 +540,20 @@ impl Env for Scope<'_, '_> {
                     if let Some(value) = self.canvas_readout(entry.path) {
                         value
                     } else if is_global(entry.path) {
-                        super::props::global(self.cx, self.g, entry.path)?
+                        self.global_readout(entry.path, Some(r))?
+                    } else if matches!(entry.path, "state.history.can-undo" | "state.history.can-redo") {
+                        match super::history::readout(self.cx.w, r, Some(self.site)) {
+                            Some(signal) => {
+                                let bits = match self.read(signal)? {
+                                    Value::Number(bits) => bits as u8,
+                                    _ => 0,
+                                };
+                                Value::Boolean(
+                                    bits & if entry.path.ends_with("can-redo") { 2 } else { 1 } != 0,
+                                )
+                            }
+                            None => Value::Boolean(false),
+                        }
                     } else {
                         super::props::readout(self.cx, self.g, r, entry.path)?
                     }
@@ -463,6 +593,15 @@ impl Env for Scope<'_, '_> {
         {
             return Ok(value);
         }
+        let epoch = match self.cx.w.readout_epochs.get(entry.path).copied() {
+            Some(epoch) => epoch,
+            None => {
+                let epoch = self.g.cell(Value::Number(0.0));
+                self.cx.w.readout_epochs.insert(entry.path, epoch);
+                epoch
+            }
+        };
+        self.read(epoch)?;
         let parents = super::Parents(self.cx.w);
         match self.cx.host.readout_call(r, path, args, &parents) {
             Some(result) => result,
@@ -516,10 +655,11 @@ impl Env for Scope<'_, '_> {
         // (08 §9.1 item 3). The call reads the readouts of the fields its
         // drawing read, each in its own cell, so it draws again when one of
         // them changes and never for a field the drawing does not read.
-        let (node, bytes, reads) =
-            super::canvas::expand(document, root, scope, self.cx.w.environment_values.as_ref())?;
+        let context = self.canvas_environment(None);
+        let environment = context.as_ref().map(|c| &c.values).or(self.cx.w.environment_values.as_ref());
+        let (node, bytes, reads) = super::canvas::expand(document, root, scope, environment)?;
         for path in reads {
-            super::props::global(self.cx, self.g, path)?;
+            self.global_readout(path, None)?;
         }
         Ok((node, bytes))
     }

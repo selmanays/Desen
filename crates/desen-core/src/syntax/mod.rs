@@ -188,6 +188,7 @@ pub fn parse_file(path: &str, text: &[u8]) -> (Option<File>, Vec<Diagnostic>) {
 fn declaration_name(file: &File) -> Option<String> {
     match file {
         File::Variables(c) => Some(c.name.clone()),
+        File::Page(page) => Some(page.name.clone()),
         File::Sample(s) => Some(s.name.clone()),
         File::Thing(tree) => tree.root().map(|t| t.name.clone()),
         _ => None,
@@ -224,6 +225,14 @@ pub fn parse_key(source: &str) -> Result<String, Vec<Diagnostic>> {
 /// `parse-expr(source)` (01 §7.17 item 3).
 pub fn parse_expr(source: &str) -> Result<Value, Vec<Diagnostic>> {
     match single(source, parser::Single::Expr)? {
+        parser::SingleResult::Value(value) => Ok(value),
+        parser::SingleResult::Key(_) => Err(Vec::new()),
+    }
+}
+
+/// Reads a declaration type using the same grammar as contract results and fields.
+pub fn parse_type(source: &str) -> Result<Value, Vec<Diagnostic>> {
+    match single(source, parser::Single::Type)? {
         parser::SingleResult::Value(value) => Ok(value),
         parser::SingleResult::Key(_) => Err(Vec::new()),
     }

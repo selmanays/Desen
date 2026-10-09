@@ -67,7 +67,10 @@ Core sadece bir `tick` geldiğinde iş yapar. T zamanlı bir tick, sırasıyla �
    - başka herhangi bir message'tan sonraki ilk vsync'te;
    - core'un bildirdiği her due time'da ya da ondan sonraki ilk vsync'te;
    - core istediği sürece her vsync'te.
-2. Core bir sonraki vsync'i şu durumlarda ister: çalışan bir motion ya da engine animasyonu var, ya da layout işi bir sonraki frame'e taştı (§7.5).
+
+   Asenkron host’ta devam eden tick sırasında gözlenen uygun talebin teslimi [09](09-engine-publish-security.md) §4.8’e göre yapılır.
+
+2. Core bir sonraki vsync'i şu durumlarda ister: çalışan bir motion ya da engine animasyonu var, layout işi bir sonraki frame'e taştı (§7.5) ya da yeni mount'un ilk `lifecycle.layout` bildirimi bekliyor (§7.1).
 3. Core'un zamanlı görsel değişiklikleri (caret'in yanıp sönmesi, scrollbar'ın solması) birer due time olarak bildirilir; task oluşturmazlar.
 4. Vsync'i olmayan bir host, vsync yerine TEST_FRAME aralığını kullanır (§17).
 5. Uygulama suspend'deyken shell tick göndermeyebilir (§12).
@@ -218,6 +221,8 @@ Kaynaklar versiyonlu cell'lerdir:
 - id index'i ve thing ağacının yapısı;
 - clock (§5.6).
 
+Parametreli readout çağrısı da okuduğu kaynağa bağlıdır. Örneğin `interaction.pointer.position(local)`, hem pointer konumu hem yerel koordinat dönüşümü değiştiğinde yeniden değerlendirilir. Konum, input task'ının handler ve maintenance adımlarından önce günceldir; hover hedefinin değişmesi gerekmez. Yalnız o kaynağı okuyan değerler kirletilir.
+
 ### 5.2 Türetilmiş node'lar
 
 - derived state'ler;
@@ -317,15 +322,18 @@ Kurallar:
 
 ### 6.6 Örnek
 
-`screens/counter.dsn`:
+`pages/counter.dsn`:
 
 ```
+page counter
+
 thing counter
   content.text.value: "Count {$count}"
   interaction.pointer.click: increment $count
   state.local: { $count = 0, $peak = 0 }
   logic.when($count, changes): if event.value > $peak then set $peak = event.value
   logic.when($count > 9): set $count = 0
+  structure.screen: true
 ```
 
 `$count` 9 iken bir tıklama:
@@ -344,6 +352,10 @@ Bir frame'in layout phase'i en çok LAYOUT_PASSES pass'tir (§17). Her pass sır
 1. **Layout.** Layout girdisi kirli olan her thing yerleştirilir ([schema/01](schema/01-geometry-layout.md)) ve layout readout'ları güncellenir.
 2. **Layout task.** §7.3'teki koşullardan biri tutuyorsa bir layout task'ı çalışır.
 3. **Bitiş.** Kirli layout girdisi yoksa ve bekleyen `focus` ya da `scroll` effect'i yoksa phase biter; aksi halde sıradaki pass çalışır.
+
+Layout işi denetlendiğinde, bütün layout task'ları settle olduktan sonra kirli layout girdisi ve bekleyen effect kalmadığı ilk noktada `lifecycle.layout`, mount'lu ağaca tree pre-order'da bir layout task'ında dispatch edilir. İlk layout'ta da çalışır; geometri aynı kaldığında ya da clamp edildiğinde de tamamlanmayı bildirir. Bu frame'de tekrar dispatch edilmez. Handler'ın başlattığı yeni layout işi aynı LAYOUT_PASSES bütçesinin kalan pass'lerini kullanır; sığmayan iş §7.5'e göre devredilir. Bildirimden önce yakınsamadan bütçe biterse bildirim verilmez. Layout işi olmayan boş tick bildirim vermez. Canvas çizimleri lifecycle çalıştırmaz ([08](08-document-editor.md) §9.1).
+
+Bildirim handler'ının mount ettiği yeni thing'ler kendi ilk tamamlanma bildirimlerini, geometri yerleştikten sonra en erken sonraki frame'de alır. Core bunun için tick ister; dış input gerekmez. İlk layout'un history başlangıcı, o geometri yakınsadığında kapanır; bildirimi beklemek bu başlangıcı açık tutmaz.
 
 ### 7.2 Layout readout'ları
 
@@ -380,7 +392,11 @@ Sonra her task gibi settle olur (§3.2). Layout task'ı gesture chain değildir.
 
 ### 7.5 Taşma
 
-Son pass'ten sonra kalan kirli layout işi, bekleyen `focus` ve `scroll` effect'leri ve sync farkları bir sonraki frame'in layout phase'ine kalır. Core bir tick ister ve R7205 verir.
+Son pass'ten sonra kalan kirli layout işi, bekleyen `focus` ve `scroll` effect'leri ve sync farkları bir sonraki frame'in layout phase'ine kalır. Core bir tick ister.
+
+Bildirimden önceki feedback LAYOUT_PASSES içinde yakınsamazsa R7205 verilir. `lifecycle.layout` handler'ının başlattığı yeni iş, bu frame'de tam LAYOUT_PASSES denemesi yapamadan bütçe biterse tanı verilmeden devredilir. Tam LAYOUT_PASSES denemesi yapılmışsa R7205 verilir. Devredilen iş sonraki frame'de kendi LAYOUT_PASSES bütçesinde yakınsamazsa R7205 verilir.
+
+Bu ayrımın nedeni, tamamlanma bildiriminden önceki girdilerin zaten yakınsamış olmasıdır. Handler'ın yeni girdileri frame başından beri denenmiş sayılmaz; frame'in toplam pass bütçesi değişmez.
 
 ## 8. Mount ve unmount
 
@@ -482,12 +498,15 @@ Bir screen ya da layer root'u 0 derinliğindedir, her child parent'ından bir de
 6. Source değerlendirilemezse copy'ler olduğu gibi kalır (§8.2).
 7. Kalan bir copy'nin item'ı değişince onu okuyan node'lar yeniden hesaplanır. Lifecycle event'i oluşmaz.
 
-`screens/todos.dsn`; `Todo`, `types.dsn`'de `key id` ile declare edilmiş ve `id: text`, `title: text` alanları olan bir type'tır:
+`pages/todos.dsn`; `Todo`, `types.dsn`'de `key id` ile declare edilmiş ve `id: text`, `title: text` alanları olan bir type'tır:
 
 ```
+page todos
+
 thing todos
   layout.flow: vertical
   state.local: { $items: list<Todo> = [] }
+  structure.screen: true
 
   thing row
     content.text.value: $todo.title
@@ -549,12 +568,15 @@ thing todos
 
 ### 10.6 Örnek
 
-`screens/drafts.dsn`:
+`pages/drafts.dsn`:
 
 ```
+page drafts
+
 thing drafts
   layout.flow: vertical
   navigation.route: "/drafts"
+  structure.screen: true
 
   thing clear
     label: "Delete all"
@@ -562,15 +584,18 @@ thing drafts
     structure.instance: button
 ```
 
-`screens/confirm-clear.dsn`; `deleteDrafts` contract'ta bir `action` üyesidir:
+`pages/confirm-clear.dsn`; `deleteDrafts` contract'ta bir `action` üyesidir:
 
 ```
+page confirm-clear
+
 thing confirm-clear
   layout.flow: vertical
   layout.distribution.gap: 12
   layout.distribution.padding: 24
   appearance.fill.color: #FFFFFF
   accessibility.role: dialog
+  structure.screen: true
 
   thing message
     content.text.value: "Delete every draft?"
@@ -768,8 +793,6 @@ Bu sınırlar engine sabitleridir (§17); language major 1 içinde değişmez. H
 | OVERSCROLL_BOUNCE | kenarın ötesinde hareket %50 uygulanır, viewport uzunluğunun en çok %25'ine kadar; release'ten sonra 300 ms'de `ease-out` ile geri döner |
 | AUTOSCROLL | viewport kenarının 32 screen px içinde ya da ötesinde, 1.2 px/ms × (32 − d) ÷ 32; d kenara uzaklıktır, 0..32'ye clamp edilir |
 | SCROLLBAR | inset 2 px; hit şeridi kalınlık + 4 px; en küçük thumb 20 px; son etkinlikten sonra 1000 ms görünür, sonra 200 ms'de solar |
-| RESIZE_ZONE | kenarlarda ortalanmış 8 screen px'lik bantlar; köşelerde ortalanmış 8 × 8 screen px'lik kareler |
-| ROTATE_ZONE | iç köşesi her köşeye değen, dışarıda çapraz duran 8 × 8 screen px'lik kareler |
 | ROTATE_SHIFT_SNAP | 15° |
 | MOVE_KEY_STEP | 1 px |
 | MOVE_KEY_STEP_SHIFT | 10 px |

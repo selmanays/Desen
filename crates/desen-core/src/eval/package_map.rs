@@ -18,9 +18,9 @@ use std::rc::Rc;
 
 use crate::base::archive::is_valid_path;
 use crate::syntax::document::{
-    Asset, AssetFormat, Axis, Collection, Content, Contract, Field, FileNote, LineNote, Manifest, Member,
-    MemberDecl, ModeValue, Note, Package, Param, Rename, Sample, Section, Thing, ThingId, ThingTree,
-    TypeDecl, TypeFile, Use, VarEntry,
+    Asset, AssetFormat, Axis, CanvasPlacement, Collection, Content, Contract, DesignPage, Field, FileNote,
+    LineNote, Manifest, Member, MemberDecl, ModeValue, Note, Package, Param, Rename, Sample, Section, Thing,
+    ThingId, ThingTree, TypeDecl, TypeFile, Use, VarEntry,
 };
 use crate::syntax::folder::{Folder, Vendored};
 use crate::syntax::lexer::{is_name, is_pin};
@@ -104,7 +104,7 @@ fn document_fields(
         ("contract", p.contract.as_ref().map_or(Value::None, contract)),
         ("types", p.types.as_ref().map_or(Value::None, type_file)),
         ("variables", map(p.variables.iter(), collection)),
-        ("screens", map(p.screens.iter(), tree)),
+        ("pages", map(p.pages.iter(), page)),
         ("templates", map(p.templates.iter(), tree)),
         ("samples", map(p.samples.iter(), sample)),
         ("images", images),
@@ -241,6 +241,22 @@ fn member(member: &Member) -> Value {
 
 fn members(members: &[(String, Member)]) -> Value {
     map(members.iter().map(|(k, m)| (k, m)), member)
+}
+
+fn page(page: &DesignPage) -> Value {
+    record(vec![
+        ("name", text(&page.name)),
+        ("things", list(&page.trees, tree)),
+        (
+            "placements",
+            map(page.placements.iter(), |point| {
+                record(vec![("x", Value::Number(point.x)), ("y", Value::Number(point.y))])
+            }),
+        ),
+        ("note", note(&page.note)),
+        ("file", file_note(&page.file)),
+        ("placements-note", line_note(&page.placements_note)),
+    ])
 }
 
 fn tree(tree: &ThingTree) -> Value {
@@ -449,7 +465,7 @@ pub fn written_value(document: &Value) -> Read<Written> {
         contract: optional(r, "contract").map(|v| read_contract(v, at.field("contract"))).transpose()?,
         types: optional(r, "types").map(|v| read_type_file(v, at.field("types"))).transpose()?,
         variables: map_field(r, "variables", at, read_collection)?.into_iter().collect(),
-        screens: map_field(r, "screens", at, read_tree)?.into_iter().collect(),
+        pages: map_field(r, "pages", at, read_page)?.into_iter().collect(),
         templates: map_field(r, "templates", at, read_tree)?.into_iter().collect(),
         samples: map_field(r, "samples", at, read_sample)?.into_iter().collect(),
     };
@@ -677,6 +693,38 @@ fn read_sample(value: &Value, at: At<'_>) -> Read<Sample> {
 fn read_member(value: &Value, at: At<'_>) -> Read<Member> {
     let r = fields(value, at)?;
     Ok(Member { value: any(r, "value"), note: read_line_note(r, at)? })
+}
+
+fn read_page(value: &Value, at: At<'_>) -> Read<DesignPage> {
+    let r = fields(value, at)?;
+    let placements = map_field(r, "placements", at, |value, at| {
+        let r = fields(value, at)?;
+        let number = |key: &str| -> Read<f64> {
+            match required(r, key, at)? {
+                Value::Number(n) if n.is_finite() => Ok(*n),
+                Value::Number(_) => Err(Unfit::Unprintable),
+                _ => Err(at.field(key).unfit("a number")),
+            }
+        };
+        Ok(CanvasPlacement { x: number("x")?, y: number("y")? })
+    })?
+    .into_iter()
+    .collect();
+    let placements_note = optional(r, "placements-note")
+        .map(|value| {
+            let at = at.field("placements-note");
+            let n = fields(value, at)?;
+            Ok(LineNote { before: texts_field(n, "before", at)?, after: opt_text_field(n, "after", at)? })
+        })
+        .transpose()?;
+    Ok(DesignPage {
+        name: text_field(r, "name", at)?,
+        trees: list_field(r, "things", at, read_tree)?,
+        placements,
+        note: read_note(r, at)?,
+        file: read_file_note(r, at)?,
+        placements_note,
+    })
 }
 
 /// A root thing and its subtree into a file's arena, in pre-order as the

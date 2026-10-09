@@ -4,6 +4,8 @@
 //! `system.clipboard.formats` from the shell's environment values
 //! (07 §11–§12, §17).
 
+use std::cell::{OnceCell, RefCell};
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use desen_frame::message::{
@@ -18,16 +20,37 @@ use crate::schema::{self, SchemaEntry};
 use crate::syntax::document::Content;
 use crate::value::{Record, Value};
 
+#[cfg(test)]
+thread_local! {
+    static CATALOG_WORK: std::cell::Cell<(usize, usize, usize)> = const { std::cell::Cell::new((0, 0, 0)) };
+}
+
+fn record_key(text: &str) -> Rc<str> {
+    #[cfg(test)]
+    CATALOG_WORK.with(|count| {
+        let (parses, keys, lists) = count.get();
+        count.set((parses, keys + 1, lists));
+    });
+    Rc::from(text)
+}
+
+fn catalogue_list(items: Vec<Value>) -> Value {
+    #[cfg(test)]
+    if items.is_empty() {
+        CATALOG_WORK.with(|count| {
+            let (parses, keys, lists) = count.get();
+            count.set((parses, keys, lists + 1));
+        });
+    }
+    Value::list(items)
+}
+
 fn record(fields: Vec<(&str, Value)>) -> Value {
-    Value::record(fields.into_iter().map(|(k, v)| (Rc::from(k), v)).collect::<Record>())
+    Value::record(fields.into_iter().map(|(k, v)| (record_key(k), v)).collect::<Record>())
 }
 
 fn opt_text(text: Option<&str>) -> Value {
     text.map_or(Value::None, Value::text)
-}
-
-fn texts(items: &[&str]) -> Value {
-    Value::list(items.iter().map(|t| Value::text(t)).collect())
 }
 
 /// A schema path as a value: a `path`, or a bare name for a one-segment
@@ -38,49 +61,114 @@ pub fn path_value(path: &str) -> Value {
 
 /// A schema default or argument default written as source text.
 fn constant(text: &str) -> Value {
+    #[cfg(test)]
+    CATALOG_WORK.with(|count| {
+        let (parses, keys, lists) = count.get();
+        count.set((parses + 1, keys, lists));
+    });
     crate::syntax::parse_expr(text).unwrap_or(Value::None)
+}
+
+/// Values repeated within one finite schema catalogue construction.
+#[derive(Default)]
+struct CatalogValues {
+    keys: BTreeMap<&'static str, Rc<str>>,
+    constants: BTreeMap<&'static str, Value>,
+    symbols: BTreeMap<&'static str, Value>,
+    empty: Option<Value>,
+}
+
+struct SchemaValues<'a>(Option<&'a mut CatalogValues>);
+
+impl SchemaValues<'_> {
+    fn record(&mut self, fields: Vec<(&'static str, Value)>) -> Value {
+        let Some(catalogue) = self.0.as_mut() else { return record(fields) };
+        Value::record(
+            fields
+                .into_iter()
+                .map(|(key, value)| {
+                    let key = catalogue.keys.entry(key).or_insert_with(|| record_key(key)).clone();
+                    (key, value)
+                })
+                .collect(),
+        )
+    }
+
+    fn constant(&mut self, text: &'static str) -> Value {
+        match self.0.as_mut() {
+            Some(catalogue) => catalogue.constants.entry(text).or_insert_with(|| constant(text)).clone(),
+            None => constant(text),
+        }
+    }
+
+    fn symbol(&mut self, text: &'static str) -> Value {
+        match self.0.as_mut() {
+            Some(catalogue) => catalogue.symbols.entry(text).or_insert_with(|| Value::symbol(text)).clone(),
+            None => Value::symbol(text),
+        }
+    }
+
+    fn list(&mut self, items: Vec<Value>) -> Value {
+        if items.is_empty()
+            && let Some(catalogue) = self.0.as_mut()
+        {
+            catalogue.empty.get_or_insert_with(|| catalogue_list(Vec::new())).clone()
+        } else {
+            catalogue_list(items)
+        }
+    }
+
+    fn texts(&mut self, items: &[&str]) -> Value {
+        self.list(items.iter().map(|text| Value::text(text)).collect())
+    }
 }
 
 /// One `desen::SchemaEntry` record (schema/00 §2), fields in the type's order.
 pub fn schema_entry(entry: &SchemaEntry) -> Value {
+    schema_entry_with(entry, &mut SchemaValues(None))
+}
+
+fn schema_entry_with(entry: &SchemaEntry, values: &mut SchemaValues<'_>) -> Value {
     let arguments = entry
         .arguments
         .iter()
         .map(|a| {
-            record(vec![
+            let fields = vec![
                 ("name", Value::text(a.name)),
                 ("type", Value::text(a.ty)),
-                ("default", if a.required { Value::None } else { constant(a.default) }),
+                ("default", if a.required { Value::None } else { values.constant(a.default) }),
                 ("required", Value::Boolean(a.required)),
-            ])
+            ];
+            values.record(fields)
         })
         .collect();
-    record(vec![
+    let alternatives = entry.alternatives.iter().map(|symbol| values.symbol(symbol)).collect();
+    let fields = vec![
         ("path", path_value(entry.path)),
-        ("class", Value::symbol(entry.class.as_str())),
+        ("class", values.symbol(entry.class.as_str())),
         ("type", opt_text(entry.ty)),
-        ("default", constant(entry.default)),
+        ("default", values.constant(entry.default)),
         ("static", Value::Boolean(entry.is_static)),
-        ("bind", Value::symbol(entry.bind.as_str())),
+        ("bind", values.symbol(entry.bind.as_str())),
         ("shorthand", opt_text(entry.shorthand)),
-        ("covers", Value::list(entry.covers.iter().map(|p| path_value(p)).collect())),
-        ("composite", texts(entry.composite)),
-        ("activators", Value::list(entry.activators.iter().map(|p| path_value(p)).collect())),
-        ("alternatives", Value::list(entry.alternatives.iter().map(|s| Value::symbol(s)).collect())),
-        ("runtime", Value::symbol(entry.runtime.as_str())),
+        ("covers", values.list(entry.covers.iter().map(|p| path_value(p)).collect())),
+        ("composite", values.texts(entry.composite)),
+        ("activators", values.list(entry.activators.iter().map(|p| path_value(p)).collect())),
+        ("alternatives", values.list(alternatives)),
+        ("runtime", values.symbol(entry.runtime.as_str())),
         ("animatable", Value::Boolean(entry.animatable)),
         ("frame", Value::Boolean(entry.frame)),
         ("layout", Value::Boolean(entry.layout)),
         ("range", opt_text(entry.range)),
         ("key", opt_text(entry.key)),
-        ("arguments", Value::list(arguments)),
+        ("arguments", values.list(arguments)),
         ("payload", opt_text(entry.payload)),
         ("bubbles", Value::Boolean(entry.bubbles)),
-        ("builtins", texts(entry.builtins)),
-        ("activation", Value::symbol(entry.activation.as_str())),
-        ("conventions", texts(entry.conventions)),
+        ("builtins", values.texts(entry.builtins)),
+        ("activation", values.symbol(entry.activation.as_str())),
+        ("conventions", values.texts(entry.conventions)),
         ("gesture", Value::Boolean(entry.gesture)),
-        ("permission", entry.permission.map_or(Value::None, Value::symbol)),
+        ("permission", entry.permission.map_or(Value::None, |symbol| values.symbol(symbol))),
         ("env", Value::Boolean(entry.env)),
         ("syntax", opt_text(entry.syntax)),
         ("options", Value::text(entry.options)),
@@ -88,16 +176,27 @@ pub fn schema_entry(entry: &SchemaEntry) -> Value {
         ("since", Value::text(entry.since)),
         ("order", Value::Number(f64::from(entry.order))),
         ("meaning", Value::text(entry.meaning)),
-    ])
+    ];
+    values.record(fields)
 }
 
 /// `data.schema.entries`: every entry in ontology order.
 pub fn schema_entries() -> Value {
-    Value::list(schema::entries().iter().map(schema_entry).collect())
+    SCHEMA_ENTRIES.with(|entries| entries.get_or_init(build_schema_entries).clone())
+}
+
+fn build_schema_entries() -> Value {
+    let mut catalogue = CatalogValues::default();
+    let mut values = SchemaValues(Some(&mut catalogue));
+    Value::list(schema::entries().iter().map(|entry| schema_entry_with(entry, &mut values)).collect())
 }
 
 /// `data.schema.diagnostics`: the diagnostic registry (10 §6).
 pub fn schema_diagnostics() -> Value {
+    SCHEMA_DIAGNOSTICS.with(|codes| codes.get_or_init(build_schema_diagnostics).clone())
+}
+
+fn build_schema_diagnostics() -> Value {
     Value::list(
         diag::registry()
             .iter()
@@ -117,6 +216,20 @@ pub fn schema_diagnostics() -> Value {
             })
             .collect(),
     )
+}
+
+thread_local! {
+    static SCHEMA_ENTRIES: OnceCell<Value> = const { OnceCell::new() };
+    static SCHEMA_DIAGNOSTICS: OnceCell<Value> = const { OnceCell::new() };
+    static READOUT_DEFAULTS: RefCell<BTreeMap<&'static str, Value>> = const { RefCell::new(BTreeMap::new()) };
+}
+
+/// Fixed engine schema values, shared without sharing their reactive cells.
+pub(crate) fn readout_default(path: &str) -> Value {
+    let Some(entry) = schema::readout(path) else { return Value::None };
+    READOUT_DEFAULTS.with(|defaults| {
+        defaults.borrow_mut().entry(entry.path).or_insert_with(|| constant(entry.default)).clone()
+    })
 }
 
 /// `data.package.files` (schema/04): the running package's archive
@@ -463,6 +576,148 @@ pub fn from_engine(path: &str, update: &EnvironmentUpdate) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn original_record(fields: Vec<(&str, Value)>) -> Value {
+        Value::record(fields.into_iter().map(|(key, value)| (Rc::from(key), value)).collect())
+    }
+
+    fn original_texts(items: &[&str]) -> Value {
+        Value::list(items.iter().map(|text| Value::text(text)).collect())
+    }
+
+    fn original_schema_entry(entry: &SchemaEntry) -> Value {
+        let arguments = entry
+            .arguments
+            .iter()
+            .map(|a| {
+                original_record(vec![
+                    ("name", Value::text(a.name)),
+                    ("type", Value::text(a.ty)),
+                    (
+                        "default",
+                        if a.required {
+                            Value::None
+                        } else {
+                            crate::syntax::parse_expr(a.default).unwrap_or(Value::None)
+                        },
+                    ),
+                    ("required", Value::Boolean(a.required)),
+                ])
+            })
+            .collect();
+        original_record(vec![
+            ("path", path_value(entry.path)),
+            ("class", Value::symbol(entry.class.as_str())),
+            ("type", opt_text(entry.ty)),
+            ("default", crate::syntax::parse_expr(entry.default).unwrap_or(Value::None)),
+            ("static", Value::Boolean(entry.is_static)),
+            ("bind", Value::symbol(entry.bind.as_str())),
+            ("shorthand", opt_text(entry.shorthand)),
+            ("covers", Value::list(entry.covers.iter().map(|p| path_value(p)).collect())),
+            ("composite", original_texts(entry.composite)),
+            ("activators", Value::list(entry.activators.iter().map(|p| path_value(p)).collect())),
+            ("alternatives", Value::list(entry.alternatives.iter().map(|s| Value::symbol(s)).collect())),
+            ("runtime", Value::symbol(entry.runtime.as_str())),
+            ("animatable", Value::Boolean(entry.animatable)),
+            ("frame", Value::Boolean(entry.frame)),
+            ("layout", Value::Boolean(entry.layout)),
+            ("range", opt_text(entry.range)),
+            ("key", opt_text(entry.key)),
+            ("arguments", Value::list(arguments)),
+            ("payload", opt_text(entry.payload)),
+            ("bubbles", Value::Boolean(entry.bubbles)),
+            ("builtins", original_texts(entry.builtins)),
+            ("activation", Value::symbol(entry.activation.as_str())),
+            ("conventions", original_texts(entry.conventions)),
+            ("gesture", Value::Boolean(entry.gesture)),
+            ("permission", entry.permission.map_or(Value::None, Value::symbol)),
+            ("env", Value::Boolean(entry.env)),
+            ("syntax", opt_text(entry.syntax)),
+            ("options", Value::text(entry.options)),
+            ("tokens", Value::Boolean(entry.tokens)),
+            ("since", Value::text(entry.since)),
+            ("order", Value::Number(f64::from(entry.order))),
+            ("meaning", Value::text(entry.meaning)),
+        ])
+    }
+
+    #[test]
+    fn schema_catalogue_shares_finite_construction_values() {
+        const FIELDS: [&str; 32] = [
+            "path",
+            "class",
+            "type",
+            "default",
+            "static",
+            "bind",
+            "shorthand",
+            "covers",
+            "composite",
+            "activators",
+            "alternatives",
+            "runtime",
+            "animatable",
+            "frame",
+            "layout",
+            "range",
+            "key",
+            "arguments",
+            "payload",
+            "bubbles",
+            "builtins",
+            "activation",
+            "conventions",
+            "gesture",
+            "permission",
+            "env",
+            "syntax",
+            "options",
+            "tokens",
+            "since",
+            "order",
+            "meaning",
+        ];
+        let mut defaults = std::collections::BTreeSet::new();
+        for entry in schema::entries() {
+            defaults.insert(entry.default);
+            defaults.extend(entry.arguments.iter().filter(|a| !a.required).map(|a| a.default));
+        }
+        CATALOG_WORK.with(|count| count.set((0, 0, 0)));
+        // This is a fresh construction even when another test initialized
+        // the thread's public catalogue already.
+        let Value::List(actual) = build_schema_entries() else { panic!("schema list") };
+        let work = CATALOG_WORK.with(|count| count.replace((0, 0, 0)));
+        assert_eq!(actual.len(), schema::entries().len());
+        let mut keys = std::collections::BTreeSet::new();
+        for (entry, actual) in schema::entries().iter().zip(actual.iter()) {
+            let reference = original_schema_entry(entry);
+            assert_eq!(*actual, reference, "{}", entry.path);
+            assert_eq!(schema_entry(entry), reference, "public entry {}", entry.path);
+            let Value::Record(record) = actual else { panic!("schema entry") };
+            assert_eq!(record.iter().map(|(key, _)| &**key).collect::<Vec<_>>(), FIELDS);
+            keys.extend(FIELDS);
+            for ((_, actual), (_, expected)) in record.iter().zip(match &reference {
+                Value::Record(record) => record.iter(),
+                _ => panic!("reference record"),
+            }) {
+                assert_eq!(std::mem::discriminant(actual), std::mem::discriminant(expected));
+            }
+            let Some(Value::List(arguments)) = record.get("arguments") else { panic!("arguments") };
+            assert_eq!(arguments.len(), entry.arguments.len());
+            for (argument, source) in arguments.iter().zip(entry.arguments) {
+                let Value::Record(argument) = argument else { panic!("argument") };
+                let fields = ["name", "type", "default", "required"];
+                assert_eq!(argument.iter().map(|(key, _)| &**key).collect::<Vec<_>>(), fields);
+                keys.extend(fields);
+                assert_eq!(argument.get("required"), Some(&Value::Boolean(source.required)));
+            }
+        }
+        // No value/order oracle depends on these bounds. The counters
+        // record real parser calls, key Rc creation and empty-list creation.
+        assert_eq!(work.0, defaults.len(), "schema default parser calls: {work:?}");
+        assert_eq!(work.1, keys.len(), "schema field key allocations: {work:?}");
+        assert_eq!(work.2, 1, "schema empty metadata list allocations: {work:?}");
+    }
 
     #[test]
     fn schema_entries_carry_every_field() {

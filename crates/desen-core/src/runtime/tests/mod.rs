@@ -2,11 +2,17 @@
 
 mod basics;
 mod canvas;
+mod history;
 mod leaves;
 mod lists;
+mod lookup;
+mod ordering;
 mod package;
+#[path = "../../../../../app/tests/core/runtime.rs"]
 mod playground;
+mod requests;
 mod rules;
+mod scope_lookup;
 
 use super::*;
 use crate::compile::tests::package_of;

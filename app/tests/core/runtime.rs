@@ -1,0 +1,788 @@
+//! The Desen App package running headless: an editor of its
+//! own package (08 §8.2, §9). Layout is left out, so what needs bounds, the
+//! canvas's hit testing and its Add tool, is in the web shell's tests.
+
+use std::path::Path;
+
+use super::*;
+use crate::base::archive::archive_folder;
+use crate::compile::tests::playground_package;
+use crate::leaf;
+
+const ROOT: &str = "screens/playground.dsn#playground";
+const SOURCE: &str = "pages/playground.dsn#playground";
+
+/// The playground's root as the canvas draws its main example, `empty`
+/// (08 §6.2 item 2).
+const EMPTY: &str = "pages/playground.dsn#playground[empty]";
+
+/// The same root in its `in-use` example, which holds a sample project.
+const IN_USE: &str = "pages/playground.dsn#playground[in-use]";
+
+/// The playground launched as the engine launches it: its archive's
+/// entries are what `data.package.files` reads.
+pub(super) fn launch() -> Harness {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app/app.desen");
+    let files: Vec<_> =
+        archive_folder(&dir).unwrap().into_entries().into_iter().map(|e| (e.path, e.bytes)).collect();
+    let mut rt = Runtime::new(&playground_package()).unwrap();
+    rt.set_package_files(files.clone());
+    let mut host: Box<dyn Host> = Box::new(NoHost);
+    let launched = rt.launch(&mut *host, LaunchOptions::headless(7, 1_000.0));
+    let mut h = Harness { rt, host, time: 1_000.0, launched };
+    open_project(&mut h, files);
+    h
+}
+
+/// A test package that extends the playground with more files, launched
+/// the same way on `host`, which answers the geometry readouts: the editor
+/// opens it, extra pages included.
+fn launch_on(extra: &[(&str, &str)], mut host: Box<dyn Host>) -> Harness {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app/app.desen");
+    let mut files: Vec<(String, Vec<u8>)> =
+        archive_folder(&dir).unwrap().into_entries().into_iter().map(|e| (e.path, e.bytes)).collect();
+    files.extend(extra.iter().map(|(path, text)| (path.to_string(), text.as_bytes().to_vec())));
+    let (package, diagnostics) = crate::syntax::parse_package(&files);
+    assert!(diagnostics.is_empty(), "{diagnostics:#?}");
+    let mut rt = Runtime::new(&package.unwrap()).unwrap();
+    rt.set_package_files(files.clone());
+    let launched = rt.launch(&mut *host, LaunchOptions::headless(7, 1_000.0));
+    let mut h = Harness { rt, host, time: 1_000.0, launched };
+    open_project(&mut h, files);
+    h
+}
+
+fn open_project(h: &mut Harness, files: Vec<(String, Vec<u8>)>) {
+    use desen_frame::{DataPart, DataReply, File, ReplyValue, Request, StoreOperation};
+    let open = h.find(&format!("{ROOT}/sidebar/project-panel/open"));
+    let result = press(h, open);
+    let request = result
+        .effects
+        .iter()
+        .find_map(|effect| match effect {
+            Effect::Request(Request::Store { id, operation: StoreOperation::Open, .. }) => Some(*id),
+            _ => None,
+        })
+        .expect("the folder request");
+    let value = ReplyValue::Record(
+        files
+            .into_iter()
+            .enumerate()
+            .map(|(index, (path, bytes))| {
+                let name = path.rsplit('/').next().expect("a file name").to_string();
+                let file = File {
+                    reference: index as u64 + 1,
+                    name,
+                    mime_type: String::new(),
+                    size: bytes.len() as u64,
+                    bytes: Some(bytes),
+                };
+                (path, ReplyValue::File(file))
+            })
+            .collect(),
+    );
+    let value = ReplyValue::Record(vec![("files".into(), value)]);
+    h.time += 1.0;
+    h.rt.data_task(&mut *h.host, h.time, &DataReply { request, part: DataPart::End { value } });
+    assert!(h.diagnostics().is_empty(), "the chosen project opens");
+}
+
+/// The canvas nodes of the editor's `$canvas`, in pre-order.
+fn drawn_nodes(h: &mut Harness) -> Vec<Value> {
+    let root = h.find(ROOT);
+    let Value::List(nodes) = h.state(root, "nodes") else { panic!("no canvas nodes") };
+    nodes.to_vec()
+}
+
+fn field(value: &Value, name: &str) -> Value {
+    match value {
+        Value::Record(r) => r.get(name).cloned().unwrap_or(Value::None),
+        _ => Value::None,
+    }
+}
+
+fn text(value: &str) -> Value {
+    Value::text(value)
+}
+
+/// A copy key's text in a runtime identity (08 §6.1 item 3, §6.2 item 1).
+fn key(identity: &str) -> String {
+    let mut out = String::new();
+    for c in identity.chars() {
+        match c {
+            '%' => out.push_str("%25"),
+            '/' => out.push_str("%2F"),
+            '#' => out.push_str("%23"),
+            '@' => out.push_str("%40"),
+            ':' => out.push_str("%3A"),
+            '[' => out.push_str("%5B"),
+            ']' => out.push_str("%5D"),
+            c => out.push(c),
+        }
+    }
+    format!("[\"{out}\"]")
+}
+
+/// The mounted things under `prefix` whose identity continues with a copy
+/// key and nothing more, in tree order.
+fn copies(h: &Harness, prefix: &str) -> Vec<ThingRef> {
+    h.rt.things()
+        .into_iter()
+        .filter(|t| {
+            t.identity.strip_prefix(prefix).is_some_and(|rest| rest.starts_with('[') && !rest.contains("]/"))
+        })
+        .map(|t| t.thing)
+        .collect()
+}
+
+fn pages_prefix() -> String {
+    format!("{ROOT}/sidebar/pages-panel/page")
+}
+
+fn templates_prefix() -> String {
+    format!("{ROOT}/sidebar/templates-panel/template")
+}
+
+fn layers_prefix() -> String {
+    format!("{ROOT}/sidebar/layers-panel/layer")
+}
+
+/// The Layers row of a document thing.
+fn layer(h: &Harness, identity: &str) -> ThingRef {
+    let source = identity.strip_prefix(ROOT).map(|path| format!("{SOURCE}{path}"));
+    h.find(&format!("{}{}", layers_prefix(), key(source.as_deref().unwrap_or(identity))))
+}
+
+/// The labels of the Layers rows, in order: each row's name.
+fn layer_labels(h: &mut Harness) -> Vec<Value> {
+    let rows = copies(h, &layers_prefix());
+    rows.into_iter()
+        .map(|r| {
+            let name = h.find(&format!("{}/.name", h.rt.identity(r).unwrap()));
+            h.leaf(name, "input.value")
+        })
+        .collect()
+}
+
+/// Presses a row: its click emits `press` (layer-row, page-item).
+fn press(h: &mut Harness, row: ThingRef) -> TaskResult {
+    let (_, result) = h.click(row);
+    let diagnostics = h.diagnostics();
+    assert!(diagnostics.is_empty(), "{diagnostics:#?}");
+    result
+}
+
+fn selection(h: &mut Harness) -> Value {
+    let root = h.find(ROOT);
+    h.state(root, "selection")
+}
+
+/// The text the field of the Properties row for `path` shows.
+fn shown(h: &mut Harness, path: &str) -> Value {
+    let parent = path.split_once('.').map_or("arguments", |(parent, _)| parent);
+    let row = h.find(&format!("{ROOT}/properties-panel/.group{}/.row{}", key(parent), key(path)));
+    assert_eq!(h.leaf(row, "existence.visible"), Value::Boolean(true), "the {parent} accordion is open");
+    h.state(row, "text")
+}
+
+fn open_group(h: &mut Harness, parent: &str) {
+    let header = h.find(&format!("{ROOT}/properties-panel/.group{}/.header", key(parent)));
+    if h.leaf(header, "accessibility.state.expanded") != Value::Boolean(true) {
+        let result = press(h, header);
+        assert!(result.effects.is_empty(), "opening an accordion writes nothing");
+    }
+}
+
+/// The canvas node with an id, from the editor's `$nodes`.
+fn canvas_node(h: &mut Harness, id: &str) -> Value {
+    let root = h.find(ROOT);
+    let Value::List(nodes) = h.state(root, "nodes") else { panic!("no canvas nodes") };
+    nodes
+        .iter()
+        .find(|n| field(n, "id") == text(id))
+        .cloned()
+        .unwrap_or_else(|| panic!("no canvas node {id}"))
+}
+
+/// The drawn thing whose `identity.id` is a canvas node's id (08 §9.3
+/// item 2).
+fn drawn(h: &mut Harness, id: &str) -> ThingRef {
+    let under = format!("{ROOT}/stage/workspace/board");
+    let things: Vec<ThingRef> =
+        h.rt.things().into_iter().filter(|t| t.identity.starts_with(&under)).map(|t| t.thing).collect();
+    things
+        .into_iter()
+        .find(|&t| h.leaf(t, "identity.id") == text(id))
+        .unwrap_or_else(|| panic!("nothing drawn for {id}"))
+}
+
+/// 08 §8.2 items 1–2: after opening the package its entry screen's page is open. Pages
+/// and independent templates are listed separately by their workspace names. The
+/// canvas draws the editor's own design from `expand`; nothing is selected
+/// and nothing is stored.
+#[test]
+fn opening_the_app_package_lists_its_entry_page_and_templates() {
+    let mut h = launch();
+    let diagnostics = h.diagnostics();
+    assert!(diagnostics.is_empty(), "{diagnostics:#?}");
+    assert!(h.launched.effects.is_empty(), "the launch writes nothing");
+    assert!(h.rt.storage_snapshot().is_empty());
+    let rows: Vec<ThingRef> = copies(&h, &pages_prefix())
+        .into_iter()
+        .map(|r| h.find(&format!("{}/.body/name", h.rt.identity(r).unwrap())))
+        .collect();
+    let labels: Vec<Value> = rows.iter().map(|&r| h.leaf(r, "accessibility.label")).collect();
+    assert_eq!(labels, [text("playground")]);
+    let current: Vec<Value> = rows.iter().map(|&r| h.leaf(r, "accessibility.state.current")).collect();
+    assert_eq!(current, [Value::Boolean(true)], "the entry screen's page is open");
+    let templates: Vec<ThingRef> = copies(&h, &templates_prefix())
+        .into_iter()
+        .map(|r| h.find(&format!("{}/.body/name", h.rt.identity(r).unwrap())))
+        .collect();
+    let labels: Vec<Value> = templates.iter().map(|&r| h.leaf(r, "accessibility.label")).collect();
+    let names = [
+        "declaration-editor",
+        "example-editor",
+        "example-name",
+        "layer-row",
+        "node-view",
+        "page-item",
+        "project-history",
+        "project-new",
+        "project-publish",
+        "properties-panel",
+        "property-group",
+        "property-row",
+        "selection-handle",
+        "selection-mark",
+        "tool-button",
+        "toolbar",
+    ];
+    assert_eq!(labels, names.map(text));
+    assert!(templates.iter().all(|&r| h.leaf(r, "accessibility.state.current") == Value::Boolean(false)));
+    assert_eq!(selection(&mut h), Value::None);
+    assert!(h.rt.find(&format!("{ROOT}/properties-panel")).is_none(), "nothing is selected at launch");
+    // The canvas's root is the page file's root thing, drawn on the board
+    // in its main example.
+    let root = canvas_node(&mut h, EMPTY);
+    assert_eq!((field(&root, "source"), field(&root, "template")), (text(SOURCE), Value::None));
+    let board = h.find(&format!("{ROOT}/stage/workspace/board{}", key(EMPTY)));
+    assert_eq!(h.leaf(board, "identity.id"), text(EMPTY));
+    // The inner editor's panel titles and its toolbar, from the design.
+    for (id, label) in [
+        ("sidebar/pages-panel/header/title", "Pages"),
+        ("sidebar/layers-panel/title", "Layers"),
+        ("stage/toolbar/.select/.label", "Select"),
+    ] {
+        let id = format!("{EMPTY}/{id}");
+        let node = canvas_node(&mut h, &id);
+        let Value::Record(properties) = field(&node, "properties") else { panic!() };
+        assert_eq!(properties.get("content.text.value"), Some(&text(label)), "{id}");
+        let thing = drawn(&mut h, &id);
+        assert_eq!(h.leaf(thing, "content.text.value"), text(label), "{id} is drawn");
+        assert_eq!(h.leaf(thing, "existence.enabled"), Value::Boolean(false), "{id} is inert");
+    }
+}
+
+/// Opening a project is an act of the running editor (08 §8.11): the
+/// editor explicitly opens its own package, and nothing runs on the
+/// canvas (08 §9.1 item 3), so the editor drawn there opens none. In its
+/// main example, `empty`, its Pages and Layers list nothing and its board
+/// draws nothing. Its `in-use` example shows a sample project held in its
+/// state, a presentation that opens nothing (03 §6 item 8): its Pages list
+/// the sample's one page and one independent template, and its board draws the
+/// sample's screen. No node reports a diagnostic, R7213 (07 §16
+/// EMBED_DEPTH) among them.
+#[test]
+fn the_drawn_editor_opens_no_project() {
+    let mut h = launch();
+    let root = h.find(ROOT);
+    let document = h.state(root, "document");
+    assert_eq!(
+        field(&field(&document, "manifest"), "name"),
+        text("playground"),
+        "the running editor's project"
+    );
+    assert_eq!(copies(&h, &pages_prefix()).len(), 1);
+    assert_eq!(copies(&h, &templates_prefix()).len(), 16);
+    let nodes = drawn_nodes(&mut h);
+    let ids: Vec<String> = nodes
+        .iter()
+        .map(|n| match field(n, "id") {
+            Value::Text(id) => id.to_string(),
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    let under = |root: &str, path: &str| -> Vec<String> {
+        let prefix = format!("{root}/{path}[");
+        ids.iter()
+            .filter_map(|id| id.strip_prefix(&prefix))
+            .filter(|k| !k.contains('/'))
+            .map(String::from)
+            .collect()
+    };
+    for (path, what) in [
+        ("sidebar/pages-panel/page", "the drawn editor lists no page"),
+        ("sidebar/templates-panel/template", "the drawn editor lists no template"),
+        ("sidebar/layers-panel/layer", "the drawn editor lists no layer"),
+        ("stage/workspace/board", "the drawn editor's board draws nothing"),
+    ] {
+        assert_eq!(under(EMPTY, path), Vec::<String>::new(), "{what}");
+    }
+    assert_eq!(under(IN_USE, "sidebar/pages-panel/page"), ["\"home\"]"]);
+    assert_eq!(under(IN_USE, "sidebar/templates-panel/template"), ["\"card\"]"]);
+    let board = under(IN_USE, "stage/workspace/board");
+    assert_eq!(board, ["\"pages%2Fhome.dsn%23home\"]"], "the sample's screen");
+    let reported: Vec<Value> = nodes
+        .iter()
+        .flat_map(|n| match field(n, "diagnostics") {
+            Value::List(items) => items.to_vec(),
+            _ => Vec::new(),
+        })
+        .collect();
+    assert_eq!(reported, Vec::<Value>::new(), "no node reports a diagnostic, R7213 among them");
+    assert_eq!(h.diagnostics(), Vec::<String>::new());
+}
+
+/// 08 §8.11 item 3: New project replaces the document with the smallest
+/// draft under the identity chosen in its dialog: its manifest and empty `pages/page-1.dsn`,
+/// with no thing and no entry screen. The first page is
+/// open, nothing is selected, and no reason is shown.
+#[test]
+fn new_project_holds_only_the_manifest_and_an_empty_page() {
+    let mut h = launch();
+    let root = h.find(ROOT);
+    let before = h.state(root, "document");
+    let new = h.find(&format!("{ROOT}/sidebar/project-panel/header/new"));
+    press(&mut h, new);
+    assert_eq!(h.state(root, "document"), before, "opening the dialog keeps the current project");
+    let package = h.find(&format!("{ROOT}/new-project/.package/text"));
+    press(&mut h, package);
+    assert_eq!(h.leaf(package, "accessibility.label"), text("Package (owner/name)"));
+    assert_eq!(h.rt.builtin_write(&mut *h.host, package, leaf!("input.value"), text("")), Ok(true));
+    assert_eq!(
+        h.rt.builtin_write(&mut *h.host, package, leaf!("input.value"), text("desen/playground")),
+        Ok(true)
+    );
+    let create = h.find(&format!("{ROOT}/new-project/.actions/create"));
+    press(&mut h, create);
+    let document = h.state(root, "document");
+    let written = crate::eval::package_map::written_value(&document).unwrap_or_else(|_| panic!("a document"));
+    let printed = crate::syntax::lines::print_package(&written.package).expect("a normal form");
+    let manifest = "desen 1\n\npackage desen/playground\n  version: \"0.0.0\"\n  engine: \"1.0\"\n";
+    assert_eq!(
+        printed.files,
+        [
+            ("package.dsn".to_string(), manifest.to_string()),
+            ("pages/page-1.dsn".to_string(), "page page-1\n".to_string()),
+        ]
+    );
+    assert!(written.files.is_empty(), "no asset or vendored file");
+    assert_eq!(crate::check::check_package(&written.package), Vec::new(), "it checks clean");
+    assert_eq!(h.state(root, "page"), Value::None);
+    assert_eq!(selection(&mut h), Value::None);
+    assert_eq!(h.state(root, "projectError"), Value::None);
+    assert_eq!(copies(&h, &pages_prefix()).len(), 1);
+    assert!(layer_labels(&mut h).is_empty());
+    assert!(drawn_nodes(&mut h).is_empty());
+    assert!(written.package.manifest.options.iter().all(|(key, _)| key != "entry"));
+}
+
+/// A screen of a test package whose root fills its window and shows the
+/// viewport it reads.
+const FILLING: (&str, &str) = (
+    "pages/probe.dsn",
+    "page probe\n\nthing probe\n  structure.screen: true\n  geometry.size.width: self.responsive.viewport.width\n  geometry.size.height: self.responsive.viewport.height\n  \
+     content.text.value: \"{self.responsive.viewport.width}x{self.responsive.viewport.height}\"\n",
+);
+
+/// 08 §9.2, §9.3 item 6: a drawn screen reads its settled local bounds
+/// as its viewport and follows new bounds after layout. The board reads
+/// the root's own numeric expressions, and a template root's own size.
+#[test]
+fn a_drawn_screen_reads_its_own_settled_bounds() {
+    let laid_out =
+        |width: f64, height: f64| -> Box<dyn Host> { Box::new(BoxHost { x: 40.0, y: 40.0, width, height }) };
+    let mut h = launch_on(&[FILLING], laid_out(960.0, 720.0));
+    let row = h.find(&format!("{}[\"probe\"]/.body/name", pages_prefix()));
+    press(&mut h, row);
+    let probe = "pages/probe.dsn#probe";
+    let shown = |h: &mut Harness| {
+        let node = canvas_node(h, probe);
+        let Value::Record(properties) = field(&node, "properties") else { panic!() };
+        (properties.get("content.text.value").cloned(), properties.get("geometry.size.width").cloned())
+    };
+    assert_eq!(shown(&mut h), (Some(text("960x720")), Some(Value::Number(960.0))));
+    let board = drawn(&mut h, probe);
+    let size = |h: &mut Harness, board: ThingRef| {
+        (h.leaf(board, "geometry.size.width"), h.leaf(board, "geometry.size.height"))
+    };
+    assert_eq!(size(&mut h, board), (Value::Number(960.0), Value::Number(720.0)));
+    // Layout reports the root's new bounds.
+    h.host = laid_out(1400.0, 900.0);
+    h.rt.mark_layout_changed(&mut *h.host);
+    assert_eq!(shown(&mut h).0, Some(text("1400x900")));
+    // The tool button's own height stays, and its width fits its label.
+    let row = h.find(&format!("{}[\"tool-button\"]/.body/name", templates_prefix()));
+    press(&mut h, row);
+    let board = drawn(&mut h, "templates/tool-button.dsn#tool-button[inactive]");
+    assert_eq!(size(&mut h, board), (Value::symbol("fit"), Value::Number(32.0)));
+}
+
+/// 08 §9.1 item 3: the canvas depends only on the environment fields its
+/// drawing reads. The editor's own page reads none, so a switch of the
+/// input modality, as when the designer starts typing in a Properties row,
+/// does not draw it again; a drawn screen that reads the modality follows
+/// it.
+#[test]
+fn the_canvas_draws_again_for_the_modality_only_when_its_drawing_reads_it() {
+    let expands = || crate::runtime::canvas::EXPANDS.with(std::cell::Cell::get);
+    let modality = |h: &mut Harness, modality: desen_frame::message::Modality| {
+        h.time += 16.0;
+        let update = EnvironmentUpdate { modality: Some(modality), ..Default::default() };
+        h.rt.environment_task(&mut *h.host, h.time, &update);
+    };
+    let reading = (
+        "pages/probe.dsn",
+        "page probe\n\nthing probe\n  structure.screen: true\n  content.text.value: \"{self.responsive.input.modality}\"\n",
+    );
+    let mut h = launch_on(&[reading], Box::new(NoHost));
+    let root = h.find(ROOT);
+    let canvas = h.state(root, "canvases");
+    let before = expands();
+    modality(&mut h, desen_frame::message::Modality::Keyboard);
+    assert_eq!(h.state(root, "canvases"), canvas);
+    assert_eq!(expands(), before, "the editor's page reads no modality");
+    let row = h.find(&format!("{}[\"probe\"]/.body/name", pages_prefix()));
+    press(&mut h, row);
+    let probe = "pages/probe.dsn#probe";
+    let shown = |h: &mut Harness| field(&field(&canvas_node(h, probe), "properties"), "content.text.value");
+    assert_eq!(shown(&mut h), text("keyboard"));
+    let before = expands();
+    modality(&mut h, desen_frame::message::Modality::Pointer);
+    assert_eq!(shown(&mut h), text("pointer"));
+    assert_eq!(expands(), before + 1);
+}
+
+/// 08 §9.4 item 4: Layers keeps the authored tree root first and includes
+/// every instance's runtime descendants in tree order. The design's stage,
+/// workspace and board are things like any other; example copies each keep
+/// their own descendants.
+#[test]
+fn layers_show_the_open_page_tree_root_first() {
+    let mut h = launch();
+    let names = [
+        "playground",
+        "sidebar",
+        "project-panel",
+        "header",
+        "title",
+        "new",
+        "label",
+        "label",
+        "open",
+        "label",
+        "label",
+        "storage-actions",
+        "save",
+        "label",
+        "label",
+        "history",
+        "label",
+        "label",
+        "export",
+        "label",
+        "label",
+        "publish",
+        "label",
+        "label",
+        "save-status",
+        "save-location",
+        "save-error",
+        "entry",
+        "name",
+        "field",
+        "text",
+        "choose",
+        "swatch",
+        "options",
+        "hint",
+        "error",
+        "error",
+        "declarations",
+        "header",
+        "label",
+        "body",
+        "pages-panel",
+        "header",
+        "title",
+        "create-page",
+        "label",
+        "label",
+        "page",
+        "body",
+        "name",
+        "label",
+        "remove",
+        "error",
+        "templates-panel",
+        "header",
+        "title",
+        "create-template",
+        "label",
+        "label",
+        "template",
+        "body",
+        "name",
+        "label",
+        "remove",
+        "error",
+        "layers-panel",
+        "title",
+        "add-root",
+        "label",
+        "label",
+        "add-example",
+        "layer",
+        "expand",
+        "label",
+        "name",
+        "template",
+        "expand",
+        "name",
+        "template",
+        "expand",
+        "label",
+        "name",
+        "template",
+        "expand",
+        "name",
+        "template",
+        "expand",
+        "name",
+        "template",
+        "expand",
+        "label",
+        "name",
+        "template",
+        "expand",
+        "name",
+        "template",
+        "stage",
+        "workspace",
+        "board",
+        "child",
+        "child",
+        "child",
+        "child",
+        "child",
+        "hover",
+        "instance-child-mark",
+        "selection",
+        "overlay",
+        "name",
+        "label",
+        "toolbar",
+        "add",
+        "label",
+        "select",
+        "label",
+        "delete",
+        "label",
+        "add",
+        "label",
+        "select",
+        "label",
+        "delete",
+        "label",
+        "properties-panel",
+        "new-project-backdrop",
+        "new-project",
+        "project-history",
+        "project-publish",
+    ];
+    assert_eq!(layer_labels(&mut h), names.map(text));
+    let depth = |h: &mut Harness, id: &str| {
+        let row = layer(h, id);
+        h.leaf(row, "layout.distribution.padding.start")
+    };
+    assert_eq!(depth(&mut h, ROOT), Value::Number(24.0));
+    assert_eq!(depth(&mut h, &format!("{ROOT}/stage/workspace/board")), Value::Number(24.0 + 3.0 * 12.0));
+    for example in [EMPTY, IN_USE] {
+        let label = format!("{example}/sidebar/project-panel/header/new/.label");
+        assert_eq!(depth(&mut h, &label), Value::Number(24.0 + 5.0 * 12.0));
+        let nested_label = format!("{example}/stage/toolbar/.add/.label");
+        assert_eq!(depth(&mut h, &nested_label), Value::Number(24.0 + 4.0 * 12.0));
+    }
+}
+
+/// 08 §9.4 item 4: a Layers row shows an instance's template by its name,
+/// as `format-value` writes it, beside the thing's name; a thing that is
+/// no instance shows none. A row whose thing no example of the page draws
+/// a mounted node of is dimmed: Project's error line and the Properties
+/// panel are mounted in none, as no example selects a thing, while the
+/// Pages rows are drawn by `in-use` alone.
+#[test]
+fn layers_name_templates_and_dim_what_no_example_draws() {
+    let mut h = launch();
+    let part = |h: &mut Harness, path: &str, part: &str| {
+        let row = layer(h, &format!("{ROOT}/{path}"));
+        let identity = h.rt.identity(row).unwrap();
+        h.rt.find(&format!("{identity}/.{part}"))
+    };
+    for (path, template) in [
+        ("sidebar/project-panel/header/new", Some("tool-button")),
+        ("sidebar/pages-panel/page", Some("page-item")),
+        ("sidebar/layers-panel/layer", Some("layer-row")),
+        ("stage/workspace/board", Some("node-view")),
+        ("stage/workspace/hover", Some("selection-mark")),
+        ("stage/workspace/selection", Some("selection-mark")),
+        ("properties-panel", Some("properties-panel")),
+        ("new-project", Some("project-new")),
+        ("sidebar", None),
+        ("stage/toolbar", Some("toolbar")),
+    ] {
+        let shown = part(&mut h, path, "template").map(|t| h.leaf(t, "content.text.value"));
+        assert_eq!(shown, template.map(text), "{path}");
+    }
+    let color = |r: u8, g: u8, b: u8| Value::Color(crate::value::Color { r, g, b, a: 255 });
+    for (path, fill) in [
+        ("sidebar/project-panel/error", color(0x9A, 0x9A, 0x9A)),
+        ("new-project", color(0x9A, 0x9A, 0x9A)),
+        ("sidebar/pages-panel/page", color(0x1E, 0x1E, 0x1E)),
+        ("properties-panel", color(0x9A, 0x9A, 0x9A)),
+    ] {
+        let name = part(&mut h, path, "name").unwrap();
+        assert_eq!(h.leaf(name, "content.text.fill"), fill, "{path}");
+    }
+}
+
+/// 08 §8.2 items 4–5, §8.9: a Layers row selects the thing's first canvas
+/// node; Properties shows the lines of its source as canonical text,
+/// expressions included, and every row is writable.
+#[test]
+fn a_layer_row_selects_the_first_canvas_node_and_shows_its_lines() {
+    let mut h = launch();
+    let title = format!("{ROOT}/sidebar/pages-panel/header/title");
+    let row = layer(&h, &title);
+    let result = press(&mut h, row);
+    assert!(result.effects.is_empty(), "selecting writes nothing");
+    let drawn = format!("{EMPTY}/sidebar/pages-panel/header/title");
+    assert_eq!(selection(&mut h), record(&[("id", text(&drawn)), ("canvas", Value::Boolean(true))]));
+    let row = layer(&h, &title);
+    assert_eq!(h.leaf(row, "accessibility.state.selected"), Value::Boolean(true), "Layers highlights it");
+    assert_eq!(shown(&mut h, "content.text.value"), text("\"Pages\""));
+    assert_eq!(shown(&mut h, "content.text.weight"), text("600"));
+    open_group(&mut h, "appearance");
+    assert_eq!(shown(&mut h, "appearance.fill.color"), text(""), "an unwritten line is empty");
+    let field = h.find(&format!(
+        "{ROOT}/properties-panel/.group[\"content\"]/.row[\"content.text.value\"]/.field/text"
+    ));
+    assert_eq!(h.leaf(field, "input.readonly"), Value::Boolean(false));
+    // The pages list: the drawn editor opens no project, so the thing that
+    // defines every page row has no canvas node in the main example; its
+    // first is the first page row of the sample project `in-use` shows
+    // (08 §8.2 item 5). Properties shows the thing's own lines.
+    let page = format!("{ROOT}/sidebar/pages-panel/page");
+    let row = layer(&h, &page);
+    press(&mut h, row);
+    let first = format!("{IN_USE}/sidebar/pages-panel/page[\"home\"]");
+    assert_eq!(selection(&mut h), record(&[("id", text(&first)), ("canvas", Value::Boolean(true))]));
+    assert_eq!(shown(&mut h, "structure.each"), text("$pages as $item key $item.name"));
+    assert_eq!(shown(&mut h, "structure.instance"), text("page-item"));
+    open_group(&mut h, "content");
+    assert_eq!(shown(&mut h, "content.text.value"), text(""), "the thing's own line, not its template's");
+    // The design's canvas is an ordinary thing with its real lines.
+    let workspace = format!("{ROOT}/stage/workspace");
+    let row = layer(&h, &workspace);
+    press(&mut h, row);
+    let drawn = format!("{EMPTY}/stage/workspace");
+    assert_eq!(selection(&mut h), record(&[("id", text(&drawn)), ("canvas", Value::Boolean(true))]));
+    assert_eq!(shown(&mut h, "scroll.zoom.max"), text("8"));
+    let Value::Text(click) = shown(&mut h, "interaction.pointer.click") else { panic!() };
+    assert!(
+        click.starts_with("if $tool == add and $open != none then [set $moving = none, let $point = event.position(viewport), "),
+        "{click}"
+    );
+    assert_eq!(h.diagnostics(), Vec::<String>::new());
+    assert!(h.rt.storage_snapshot().is_empty());
+}
+
+/// A screen of a test package with a closed panel: its title has no canvas
+/// node.
+const CLOSED: (&str, &str) = (
+    "pages/closed.dsn",
+    "page closed\n\nthing closed\n  structure.screen: true\n\n  thing panel\n    existence.mounted: false\n\n    thing title\n      \
+     content.text.value: \"Hidden\"\n",
+);
+
+/// 08 §8.2 item 3: a thing with no canvas node, here under a closed panel,
+/// is selected as a document thing.
+#[test]
+fn a_thing_without_a_canvas_node_is_selected_as_a_document_thing() {
+    let mut h = launch_on(&[CLOSED], Box::new(NoHost));
+    let row = h.find(&format!("{}[\"closed\"]/.body/name", pages_prefix()));
+    press(&mut h, row);
+    let title = "pages/closed.dsn#closed/panel/title";
+    let row = layer(&h, title);
+    press(&mut h, row);
+    assert_eq!(selection(&mut h), record(&[("id", text(title)), ("canvas", Value::Boolean(false))]));
+    assert_eq!(shown(&mut h, "content.text.value"), text("\"Hidden\""));
+    let row = layer(&h, title);
+    assert_eq!(h.leaf(row, "accessibility.state.selected"), Value::Boolean(true));
+    // The panel itself has a canvas node that is not mounted.
+    let panel = canvas_node(&mut h, "pages/closed.dsn#closed/panel");
+    assert_eq!(field(&panel, "mounted"), Value::Boolean(false));
+    let row = layer(&h, "pages/closed.dsn#closed/panel");
+    press(&mut h, row);
+    assert_eq!(field(&selection(&mut h), "canvas"), Value::Boolean(true));
+    assert_eq!(shown(&mut h, "existence.mounted"), text("false"));
+}
+
+/// 08 §8.3 open, §8.2 item 1: a template row opens the definition and
+/// clears the selection; its workspace draws it alone from its examples,
+/// the main one first.
+#[test]
+fn opening_a_template_clears_the_selection_and_draws_its_examples() {
+    let mut h = launch();
+    let row = layer(&h, &format!("{ROOT}/sidebar"));
+    press(&mut h, row);
+    assert!(h.rt.find(&format!("{ROOT}/properties-panel")).is_some());
+    for (template, step, child, path, value) in [
+        ("layer-row", "[thing]", Some("name"), "input.value", text("sidebar")),
+        ("node-view", "", None, "geometry.size.width", Value::Number(100.0)),
+        ("page-item", "[page]", Some("body/name/label"), "input.value", text("home")),
+        ("property-row", "[written]", Some("name"), "content.text.value", text("appearance.fill.color")),
+        ("tool-button", "[inactive]", Some("label"), "content.text.value", text("Button")),
+    ] {
+        let row = h.find(&format!("{}[\"{template}\"]/.body/name", templates_prefix()));
+        let result = press(&mut h, row);
+        assert!(result.effects.is_empty(), "opening writes nothing");
+        assert_eq!(selection(&mut h), Value::None, "{template}");
+        assert!(h.rt.find(&format!("{ROOT}/properties-panel")).is_none());
+        let row = h.find(&format!("{}[\"{template}\"]/.body/name", templates_prefix()));
+        assert_eq!(h.leaf(row, "accessibility.state.current"), Value::Boolean(true));
+        let identity = format!("templates/{template}.dsn#{template}{step}");
+        let root = canvas_node(&mut h, &identity);
+        assert_eq!(field(&root, "mounted"), Value::Boolean(true), "{template}");
+        assert_eq!(field(&root, "diagnostics"), Value::list(Vec::new()), "{template}");
+        let at = match child {
+            Some(child) => canvas_node(&mut h, &format!("{identity}/{child}")),
+            None => root,
+        };
+        let Value::Record(properties) = field(&at, "properties") else { panic!() };
+        assert_eq!(properties.get(path), Some(&value), "{template}");
+        let labels = layer_labels(&mut h);
+        assert_eq!(labels.first(), Some(&text(template)), "the template's root is listed first");
+    }
+    // The example has no children, so node-view's `child` has no canvas
+    // node and is selected as a document thing.
+    let row = h.find(&format!("{}[\"node-view\"]/.body/name", templates_prefix()));
+    press(&mut h, row);
+    let child = "templates/node-view.dsn#node-view/child";
+    let row = layer(&h, child);
+    press(&mut h, row);
+    assert_eq!(selection(&mut h), record(&[("id", text(child)), ("canvas", Value::Boolean(false))]));
+    assert_eq!(shown(&mut h, "structure.each"), text("$node.children as $child"));
+    assert!(h.rt.storage_snapshot().is_empty(), "nothing in the editor writes storage");
+}

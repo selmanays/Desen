@@ -2,10 +2,12 @@
 //! fake environment.
 
 mod command;
+mod controls;
 mod examples;
 mod expressions;
 mod library;
 mod package;
+#[path = "../../../../../app/tests/core/eval.rs"]
 mod playground;
 mod properties;
 mod select;

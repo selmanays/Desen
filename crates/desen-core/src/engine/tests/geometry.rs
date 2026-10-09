@@ -9,7 +9,8 @@ use super::*;
 /// `heights` have one copy per value their `each` reads, so their sources
 /// read the geometry while the things mount, before their first layout.
 const APP: &str = "thing app
-  geometry.size: fill
+  geometry.size.width: self.responsive.viewport.width
+  geometry.size.height: self.responsive.viewport.height
   layout.flow: vertical
   layout.distribution.padding: 10
   state.derived: { $local = @framed.geometry.space.content(local), $viewport = @framed.geometry.space.content(viewport), $world = @list.geometry.space.content(world), $bounds = @framed.geometry.space.bounds(local) }

@@ -10,12 +10,13 @@
 
 use super::expand;
 use super::tree::{JsonKind, JsonNode};
+use crate::base::base64;
 use crate::base::json::Json;
 use crate::eval::limits::{COLLECTION_ENTRIES, TEXT_CODE_POINTS, VALUE_NESTING};
 use crate::eval::{color_text, hex_color, is_symbol, iso_text, parse_iso};
 use crate::types::{Field, Type, TypeEnv, equivalent};
 use crate::unicode::nfc;
-use crate::value::{Record, Value};
+use crate::value::{FileRef, Record, Value};
 
 /// How many steps a value may take through names, optionals and unions
 /// without going into an item: a type like `type A = A?` would never end.
@@ -114,7 +115,7 @@ impl Mismatch {
 pub(crate) enum Unwritable {
     /// The value does not match its type (`shape`, R7301).
     Shape(Mismatch),
-    /// A `file`'s bytes, which the core does not hold (`network`, R7303).
+    /// A file without a declared `file` contract type (`network`, R7303).
     File,
 }
 
@@ -319,6 +320,28 @@ impl Codec<'_> {
                 }
                 Value::record(out)
             }
+            Type::File => {
+                let members = json.members().ok_or_else(expected)?;
+                let field = |name: &str| -> Result<&str, Mismatch> {
+                    let mut found = members.iter().filter(|member| member.name == name);
+                    let value = found.next().and_then(|member| member.value.as_str());
+                    if found.next().is_some() {
+                        return Err(Mismatch::new("a unique file field").inside(name));
+                    }
+                    value.ok_or_else(|| Mismatch::new("a text file field").inside(name))
+                };
+                let name = checked_text(field("name")?)?;
+                let mime_type = checked_text(field("type")?)?;
+                let data = field("data")?;
+                let max = super::response::RESPONSE_SIZE;
+                if data.len() > max.div_ceil(3) * 4 {
+                    return Err(Mismatch::new("a file no larger than 16 MiB"));
+                }
+                let bytes = base64::decode(data)
+                    .filter(|bytes| bytes.len() <= max)
+                    .ok_or_else(|| Mismatch::new("padded RFC 4648 base64 file data").inside("data"))?;
+                Value::File(FileRef::new(name, mime_type, bytes))
+            }
             Type::Record(fields) => self.read_record(text, json, fields, scope, at)?,
             Type::Named(_) => {
                 let inner_scope = Self::named_scope(ty, scope);
@@ -437,7 +460,16 @@ impl Codec<'_> {
     fn write(&self, value: &Value, ty: &Type, scope: Option<&str>, at: Depth) -> Result<Json, Unwritable> {
         let expected = || Unwritable::Shape(Mismatch::new(format!("a `{ty}`")));
         Ok(match (ty, value) {
-            (Type::File, _) => return Err(Unwritable::File),
+            (Type::File, Value::File(file)) => {
+                if file.bytes().len() > super::response::RESPONSE_SIZE {
+                    return Err(expected());
+                }
+                Json::Object(vec![
+                    ("name".into(), Json::String(file.name().into())),
+                    ("type".into(), Json::String(file.mime_type().into())),
+                    ("data".into(), Json::String(base64::encode(file.bytes()))),
+                ])
+            }
             (Type::Any, _) => self.write_any(value, at)?,
             (Type::Optional(_) | Type::None, Value::None) => Json::Null,
             (Type::Optional(inner), _) => self.write(value, inner, scope, at.hop()?)?,
@@ -570,6 +602,7 @@ impl Codec<'_> {
             Value::Thing(_) => return Err(unwritable("a thing")),
             // The contract writes no files yet (docs/mvp-subset.md).
             Value::File(_) => return Err(Unwritable::File),
+            Value::Handle(_) => return Err(unwritable("a handle")),
         })
     }
 }

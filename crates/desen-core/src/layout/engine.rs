@@ -95,6 +95,8 @@ pub struct NodeLayout {
     /// A scroller's anchor from the latest layout of its content (S13).
     anchor: Option<Anchor>,
     generation: u32,
+    revision: u64,
+    remeasure: bool,
     pass: u64,
 }
 
@@ -115,6 +117,8 @@ impl NodeLayout {
             sticky_stuck: false,
             anchor: None,
             generation,
+            revision: 0,
+            remeasure: false,
             pass: 0,
         }
     }
@@ -174,8 +178,8 @@ pub(super) struct FlowBox {
     pub size: [Option<f64>; 2],
     pub avail: [Option<f64>; 2],
     pub reference: [Option<f64>; 2],
-    /// Scrolled axes of a scroller: `%` and `fill` resolve against the
-    /// scroller's content box there (S3).
+    /// Scrolled axes of a scroller: `%` and `fill` resolve against its
+    /// reference box there (S3), which is unbounded for unbounded pan.
     pub scrolled: [bool; 2],
     /// Where the content box starts in the space children are placed in.
     pub origin: Point,
@@ -184,6 +188,13 @@ pub(super) struct FlowBox {
 impl FlowBox {
     pub fn plain(size: [Option<f64>; 2]) -> Self {
         FlowBox { size, avail: size, reference: size, scrolled: [false; 2], origin: Point::ZERO }
+    }
+
+    pub fn scroller(size: [Option<f64>; 2], scroll: Scroll) -> Self {
+        let scrolled = [scroll.axis.scrolls(Axis::X), scroll.axis.scrolls(Axis::Y)];
+        let open = std::array::from_fn(|axis| if scrolled[axis] { None } else { size[axis] });
+        let reference = if scroll.pan_bounds == PanBounds::Unbounded { open } else { size };
+        FlowBox { size: open, avail: open, reference, scrolled, origin: Point::ZERO }
     }
 
     pub fn at(mut self, origin: Point) -> Self {
@@ -200,11 +211,12 @@ impl FlowBox {
 /// context the node itself reads (its content's available width, and the
 /// reference of a `%` min or max). Children never see the context, so
 /// dropping the rest keeps the number of distinct keys per node small.
+/// Whole-content measurement cannot reuse a size containing estimates.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub(super) struct CacheKey([u64; 6]);
 
 impl CacheKey {
-    pub fn new(w: AxisIn, h: AxisIn, ctx: &ChildCtx, style: &Style) -> Self {
+    pub fn new(w: AxisIn, h: AxisIn, ctx: &ChildCtx, style: &Style, whole: bool) -> Self {
         fn axis(v: AxisIn) -> (u64, u64) {
             match v {
                 AxisIn::Exact(x) => (0, x.to_bits()),
@@ -227,7 +239,7 @@ impl CacheKey {
         let (at, av) = opt(ctx.avail[0], reads_avail);
         let (xt, xv) = opt(ctx.reference[0], percent(style.min_width) || percent(style.max_width));
         let (yt, yv) = opt(ctx.reference[1], percent(style.min_height) || percent(style.max_height));
-        CacheKey([wt | ht << 2 | at << 4 | xt << 5 | yt << 6, wv, hv, av, xv, yv])
+        CacheKey([wt | ht << 2 | at << 4 | xt << 5 | yt << 6 | (whole as u64) << 7, wv, hv, av, xv, yv])
     }
 }
 
@@ -242,6 +254,8 @@ pub(super) struct Info {
     pub out_len: u32,
     /// The virtualizing scroller whose virtualization domain holds this node.
     pub virt: Option<NodeId>,
+    /// An unbounded fit scroller needs its whole content to size its viewport (S3).
+    pub measure_whole: bool,
     /// A virtual item measured for real in this layout (no size override).
     pub live: bool,
     pub counted: bool,
@@ -366,6 +380,8 @@ pub(super) struct Solver<'a> {
     pub env: Environment,
     pub pass: u64,
     pub virtualize: bool,
+    /// A real fit measurement must not contain estimates from its domain.
+    pub whole_domain: Option<NodeId>,
     pub unsettled: bool,
     /// Sorted scrollers whose offset is not corrected by anchoring.
     pub skip_anchoring: &'a [NodeId],
@@ -406,6 +422,14 @@ impl Layout {
         self.env = env.sanitized();
         self.pass = self.pass.wrapping_add(1);
         self.sync_generations(tree);
+        for (index, node) in self.nodes.iter_mut().enumerate() {
+            let revision = tree.revision(index as NodeId);
+            node.remeasure = node.revision != 0 && node.revision != revision;
+            if node.remeasure {
+                node.measured = None;
+            }
+            node.revision = revision;
+        }
         self.skip_anchoring.sort_unstable();
         self.skip_anchoring.dedup();
         self.scratch.revealed.clear();
@@ -418,6 +442,7 @@ impl Layout {
             env: self.env,
             pass: self.pass,
             virtualize: true,
+            whole_domain: None,
             unsettled: false,
             skip_anchoring: &self.skip_anchoring,
             lay_out: &self.lay_out,
@@ -492,6 +517,7 @@ impl Layout {
             env: self.env,
             pass: self.pass,
             virtualize: false,
+            whole_domain: None,
             unsettled: false,
             skip_anchoring: &[],
             lay_out: &[],
@@ -763,6 +789,14 @@ impl<'a> Solver<'a> {
         self.virtualize && self.info(id).virt.is_some() && self.style(id).each_group.is_some()
     }
 
+    pub fn measures_whole(&self, id: NodeId) -> bool {
+        let info = self.info(id);
+        info.measure_whole
+            || info.virt.is_some_and(|scroller| {
+                self.whole_domain == Some(scroller) || self.info(scroller).measure_whole
+            })
+    }
+
     /// Whether a flow measures `id` whole as soon as it starts (L5 step 1),
     /// whatever it reads of it: measuring a node that holds a virtual item
     /// can set a group's estimate (S7 step 2), which must not depend on what
@@ -780,6 +814,12 @@ impl<'a> Solver<'a> {
     /// same `each` (S7 step 2). `None` makes the item measure for real.
     pub fn virtual_override(&mut self, id: NodeId) -> Option<Size> {
         if !self.is_virtual_item(id) || self.info(id).live {
+            return None;
+        }
+        if self.measures_whole(id) || self.nodes.get(id as usize).is_some_and(|n| n.remeasure) {
+            if let Some(info) = self.info_mut(id) {
+                info.live = true;
+            }
             return None;
         }
         if let Some(measured) = self.nodes.get(id as usize).and_then(|n| n.measured) {
@@ -1049,20 +1089,13 @@ impl<'a> Solver<'a> {
         pads: Pads,
         scroll: Scroll,
     ) -> (FlowBox, Option<VirtCtx>, Point) {
-        let scrolled = [scroll.axis.scrolls(Axis::X), scroll.axis.scrolls(Axis::Y)];
         let inner = [Some(cb.width), Some(cb.height)];
-        let open = |axis: usize| if scrolled[axis] { None } else { inner[axis] };
-        let measure_box = FlowBox {
-            size: [open(0), open(1)],
-            avail: [open(0), open(1)],
-            reference: inner,
-            scrolled,
-            origin: Point::ZERO,
-        };
+        let measure_box = FlowBox::scroller(inner, scroll);
+        let scrolled = measure_box.scrolled;
         let extent =
             if self.info(id).flow_len > 0 { self.run_flow(id, &measure_box, false) } else { Size::ZERO };
-        let own_w = self.content_fit(id, Axis::X, Some(cb.height), open(0));
-        let own_h = self.content_fit(id, Axis::Y, Some(cb.width), open(0));
+        let own_w = self.content_fit(id, Axis::X, measure_box.reference[1], measure_box.avail[0]);
+        let own_h = self.content_fit(id, Axis::Y, measure_box.reference[0], measure_box.avail[0]);
         let content = |axis: Axis, own: f64, box_size: f64| {
             if scrolled[axis.index()] {
                 (own.max(extent.get(axis)) + pads.along(axis)).max(box_size)
@@ -1076,15 +1109,12 @@ impl<'a> Solver<'a> {
             Some(nonneg(content_size.width - pads.along(Axis::X))),
             Some(nonneg(content_size.height - pads.along(Axis::Y))),
         ];
+        let flow_size = std::array::from_fn(|axis| {
+            if scroll.pan_bounds == PanBounds::Unbounded && scrolled[axis] { None } else { flow_size[axis] }
+        });
         // World origin is the box's top-left at offset 0, so the content box
         // sits at the same place in world space as in local space (S2).
-        let fb = FlowBox {
-            size: flow_size,
-            avail: [open(0), open(1)],
-            reference: inner,
-            scrolled,
-            origin: cb.origin(),
-        };
+        let fb = FlowBox { size: flow_size, origin: cb.origin(), ..measure_box };
 
         let zoom = clamp_zoom(&scroll);
         let view = Size::new(size.width / zoom, size.height / zoom);

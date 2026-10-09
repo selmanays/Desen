@@ -19,8 +19,8 @@ use crate::types::{Type, TypeName};
 use crate::value::Value;
 
 /// The error kinds that are never declared (04 §8.4 item 3).
-const BUILT_IN_KINDS: [&str; 7] =
-    ["network", "shape", "unbound", "unknown", "denied", "unsupported", "cancelled"];
+const BUILT_IN_KINDS: [&str; 8] =
+    ["network", "shape", "unbound", "unknown", "denied", "unsupported", "cancelled", "conflict"];
 
 /// A member of the contract, found by a call.
 pub(crate) struct Called {

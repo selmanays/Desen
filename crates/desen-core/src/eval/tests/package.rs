@@ -121,6 +121,7 @@ fn starts_there(identity: &str, line: &str) -> bool {
     let steps: Vec<&str> = node.split('/').collect();
     let option = |step: &str| step.strip_prefix("option:").map(|name| t.starts_with(&format!("{name}: ")));
     match steps.as_slice() {
+        [name] if name.starts_with("page:") => t.starts_with(&format!("page {}", &name[5..])),
         ["manifest"] => t.starts_with("package "),
         ["manifest", "uses"] => t == "uses" || t.starts_with("uses //"),
         ["manifest", "renames"] => t == "renames" || t.starts_with("renames //"),
@@ -196,7 +197,7 @@ fn check_lines(files: &Value, lines: &Value) {
 /// come back byte for byte, and the line map points at each node.
 #[test]
 fn own_packages_come_back_byte_for_byte() {
-    for folder in ["playground.desen", "trials/tasks/tasks.desen"] {
+    for folder in ["app/app.desen", "trials/tasks/tasks.desen"] {
         let files = folder_files(folder);
         let parsed = parse_package(&files);
         assert_eq!(field(&parsed, "diagnostics"), list(vec![]), "{folder}");
@@ -234,6 +235,8 @@ const SAMPLE: &str = "sample drafts\n  value: [{ id: \"d1\", title: \"First\" }]
 const DRAFTS: &str = "// The drafts screen.
 // Autosaves while typing.
 
+page drafts
+
 thing drafts
   layout.flow: vertical
   layout.distribution.gap: 8
@@ -241,6 +244,7 @@ thing drafts
   state.local: { $id = \"d1\", $title = \"\" } // the open draft
   // autosave half a second after the last keystroke
   logic.when($title, changes): debounce 500ms do invoke saveDraft(id: $id, title: $title)
+  structure.screen: true
 
   thing title
     input.value: $title
@@ -268,7 +272,7 @@ fn drafts_files() -> Value {
         ("contract.dsn", CONTRACT),
         ("package.dsn", MANIFEST),
         ("samples/drafts.dsn", SAMPLE),
-        ("screens/drafts.dsn", DRAFTS),
+        ("pages/drafts.dsn", DRAFTS),
         ("templates/button.dsn", BUTTON),
         ("types.dsn", TYPES),
         ("variables/color.dsn", COLOR),
@@ -524,13 +528,28 @@ fn drafts_document() -> Value {
         ],
         vec![],
     );
+    let drafts_file = field(&drafts, "file");
+    let drafts = with(drafts, "file", none());
+    let properties = field(&drafts, "properties");
+    let properties = with(properties, "structure.screen", member(Value::Boolean(true), none()));
+    let drafts = with(drafts, "properties", properties);
+    let page = |name: &str, root: Value, file: Value| {
+        record(&[
+            ("name", text(name)),
+            ("things", list(vec![root])),
+            ("placements", record(&[])),
+            ("note", none()),
+            ("file", file),
+            ("placements-note", none()),
+        ])
+    };
     record(&[
         ("language", num(1.0)),
         ("manifest", manifest),
         ("contract", contract),
         ("types", types),
         ("variables", record(&[("color", collection)])),
-        ("screens", record(&[("drafts", drafts)])),
+        ("pages", record(&[("drafts", page("drafts", drafts, drafts_file))])),
         ("templates", record(&[("button", button)])),
         ("samples", record(&[("drafts", sample)])),
         ("images", list(vec![])),
@@ -552,10 +571,10 @@ fn a_document_value_has_the_fields_of_the_document_model() {
     assert_same(&document, &drafts_document());
     // The rows of 08 §4.7, read through the value.
     let rows = [
-        ("screens.drafts.file.head", texts(&["The drafts screen.", "Autosaves while typing."])),
-        ("screens.drafts.children[1].arguments.label.value", text("Save")),
-        ("screens.drafts.children[1].properties[\"structure.instance\"].value", sym("button")),
-        ("screens.drafts.children[1].note.end", texts(&["more actions come here"])),
+        ("pages.drafts.file.head", texts(&["The drafts screen.", "Autosaves while typing."])),
+        ("pages.drafts.things[0].children[1].arguments.label.value", text("Save")),
+        ("pages.drafts.things[0].children[1].properties[\"structure.instance\"].value", sym("button")),
+        ("pages.drafts.things[0].children[1].note.end", texts(&["more actions come here"])),
     ];
     for (path, expected) in rows {
         let got = eval(&[("d", document.clone())], &format!("$d.{path}")).unwrap();
@@ -564,7 +583,7 @@ fn a_document_value_has_the_fields_of_the_document_model() {
     // A declaration value is an `expr` node whose entries `get` reads.
     let entries = eval(
         &[("d", document.clone())],
-        "get($d.screens.drafts.properties[\"state.local\"].value, [\"entries\", 1, \"name\"])",
+        "get($d.pages.drafts.things[0].properties[\"state.local\"].value, [\"entries\", 1, \"name\"])",
     );
     assert_eq!(entries, Ok(text("title")));
 }
@@ -581,8 +600,8 @@ fn properties_come_in_canonical_order() {
         ),
     ]);
     let document = field(&parse_package(&files), "document");
-    let properties = eval(&[("d", document)], "$d.screens.drafts.properties").unwrap();
-    assert_eq!(keys(&properties), ["identity.id", "layout.flow", "state.local"]);
+    let properties = eval(&[("d", document)], "$d.pages.drafts.things[0].properties").unwrap();
+    assert_eq!(keys(&properties), ["identity.id", "layout.flow", "state.local", "structure.screen"]);
 }
 
 /// 08 §6.3: each document identity maps to the line its node starts on.
@@ -610,13 +629,13 @@ fn the_line_map_names_every_node_of_the_drafts_package() {
         ("variables/color.dsn#color/entry:primary/mode:dark", "variables/color.dsn:5"),
         ("variables/color.dsn#color/entry:ink", "variables/color.dsn:6"),
         ("samples/drafts.dsn#drafts/option:value", "samples/drafts.dsn:2"),
-        ("screens/drafts.dsn#drafts", "screens/drafts.dsn:4"),
-        ("screens/drafts.dsn#drafts@interaction.keyboard.shortcut(\"mod+s\")", "screens/drafts.dsn:7"),
-        ("screens/drafts.dsn#drafts@state.local:$title", "screens/drafts.dsn:8"),
-        ("screens/drafts.dsn#drafts@logic.when($title, changes)", "screens/drafts.dsn:10"),
-        ("screens/drafts.dsn#drafts/save", "screens/drafts.dsn:19"),
-        ("screens/drafts.dsn#drafts/save@label", "screens/drafts.dsn:20"),
-        ("screens/drafts.dsn#drafts/save@events.on.press", "screens/drafts.dsn:21"),
+        ("pages/drafts.dsn#drafts", "pages/drafts.dsn:6"),
+        ("pages/drafts.dsn#drafts@interaction.keyboard.shortcut(\"mod+s\")", "pages/drafts.dsn:9"),
+        ("pages/drafts.dsn#drafts@state.local:$title", "pages/drafts.dsn:10"),
+        ("pages/drafts.dsn#drafts@logic.when($title, changes)", "pages/drafts.dsn:12"),
+        ("pages/drafts.dsn#drafts/save", "pages/drafts.dsn:22"),
+        ("pages/drafts.dsn#drafts/save@label", "pages/drafts.dsn:23"),
+        ("pages/drafts.dsn#drafts/save@events.on.press", "pages/drafts.dsn:24"),
         ("templates/button.dsn#button@events.custom:press", "templates/button.dsn:3"),
         ("templates/button.dsn#button@structure.parameters:$label", "templates/button.dsn:5"),
     ];
@@ -632,8 +651,8 @@ fn the_line_map_names_manifest_sections_and_broken_entries() {
     let manifest = "desen 1\n\npackage acme/ui\n  version: \"2.1.0\"\n  engine: \"1.2\"\n  uses\n    \
                     icons: \"acme/icons@1.3.0\"\n  renames\n    template chip -> tag\n    \
                     parameter button.$label -> button.$text\n";
-    let screen = "thing home\n  state.local: {\n    $a = 1,\n    $b = 2,\n    $c = 3,\n    $d = 4,\n    $e = 5,\n  }\n";
-    let files = text_files(&[("package.dsn", manifest), ("screens/home.dsn", screen)]);
+    let screen = "page home\n\nthing home\n  state.local: {\n    $a = 1,\n    $b = 2,\n    $c = 3,\n    $d = 4,\n    $e = 5,\n  }\n";
+    let files = text_files(&[("package.dsn", manifest), ("pages/home.dsn", screen)]);
     let formatted = format_package(&field(&parse_package(&files), "document"));
     assert_eq!(field(&formatted, "files"), files, "the files are canonical");
     let lines = field(&formatted, "lines");
@@ -643,9 +662,9 @@ fn the_line_map_names_manifest_sections_and_broken_entries() {
         ("package.dsn#manifest/uses:icons", "package.dsn:7"),
         ("package.dsn#manifest/renames", "package.dsn:8"),
         ("package.dsn#manifest/renames:parameter:button.$label", "package.dsn:10"),
-        ("screens/home.dsn#home@state.local", "screens/home.dsn:2"),
-        ("screens/home.dsn#home@state.local:$a", "screens/home.dsn:3"),
-        ("screens/home.dsn#home@state.local:$e", "screens/home.dsn:7"),
+        ("pages/home.dsn#home@state.local", "pages/home.dsn:4"),
+        ("pages/home.dsn#home@state.local:$a", "pages/home.dsn:5"),
+        ("pages/home.dsn#home@state.local:$e", "pages/home.dsn:9"),
     ] {
         assert_eq!(field(&lines, identity), text(place), "{identity}");
     }
@@ -687,7 +706,7 @@ fn a_file_that_does_not_parse_is_unparsed() {
     });
     // A `file` value for a `.dsn` path is read as UTF-8 (`home`).
     let document = field(&parsed, "document");
-    assert_eq!(keys(&field(&document, "screens")), ["drafts", "home"]);
+    assert_eq!(keys(&field(&document, "pages")), ["drafts", "home"]);
 }
 
 /// Without `package.dsn` the document keeps the other files' declarations;
@@ -707,7 +726,7 @@ fn a_package_without_a_manifest_still_has_a_document() {
     let document = field(&parsed, "document");
     assert_eq!(field(&document, "language"), num(0.0));
     assert_eq!(field(&field(&document, "manifest"), "owner"), text(""));
-    assert_eq!(keys(&field(&document, "screens")), ["drafts"]);
+    assert_eq!(keys(&field(&document, "pages")), ["drafts"]);
     let empty = record(&[("files", record(&[])), ("lines", record(&[]))]);
     assert_eq!(format_package(&document), empty);
 }
@@ -734,7 +753,7 @@ fn assets_and_vendored_folders_come_back_as_given() {
         ("package.dsn", text(MANIFEST)),
         ("packages/ui/package.dsn", text("desen 1\n\npackage acme/ui\n")),
         ("packages/ui/templates/chip.dsn", text(chip)),
-        ("screens/drafts.dsn", text("thing drafts\n")),
+        ("pages/drafts.dsn", text("page drafts\n\nthing drafts\n  structure.screen: true\n")),
     ]);
     let parsed = parse_package(&files);
     assert_eq!(field(&parsed, "diagnostics"), list(vec![]));
@@ -814,20 +833,20 @@ fn assets_outside_the_layout_do_not_parse() {
 fn format_package_refuses_what_it_cannot_write() {
     let document = field(&parse_package(&drafts_files()), "document");
     let renamed =
-        eval(&[("d", document.clone())], "put($d, [\"screens\", \"drafts\", \"name\"], \"Not a name\")")
+        eval(&[("d", document.clone())], "put($d, [\"pages\", \"drafts\", \"name\"], \"Not a name\")")
             .unwrap();
     let empty = record(&[("files", record(&[])), ("lines", record(&[]))]);
     assert_eq!(format_package(&renamed), empty);
-    let moved =
-        eval(&[("d", document.clone())], "put($d, [\"screens\", \"other\"], $d.screens.drafts)").unwrap();
+    let moved = eval(&[("d", document.clone())], "put($d, [\"pages\", \"other\"], $d.pages.drafts)").unwrap();
     assert_eq!(format_package(&moved), empty, "a key that is not its node's name");
     let half = eval(&[("d", document.clone())], "put($d, [\"language\"], 1.5)").unwrap();
     assert_eq!(format_package(&half), empty);
     assert_eq!(eval(&[], "format-package({ language: 1 })").unwrap_err().code, "R7006");
-    let broken = eval(&[("d", document)], "put($d, [\"screens\", \"drafts\", \"children\"], 3)").unwrap();
+    let broken =
+        eval(&[("d", document)], "put($d, [\"pages\", \"drafts\", \"things\", 0, \"children\"], 3)").unwrap();
     let error = eval(&[("d", broken)], "format-package($d)").unwrap_err();
     assert_eq!(error.code, "R7006");
-    assert!(error.message.contains("document.screens.drafts.children"), "{}", error.message);
+    assert!(error.message.contains("document.pages.drafts.things[0].children"), "{}", error.message);
     assert_eq!(eval(&[], "parse-package({ \"package.dsn\": 1 })").unwrap_err().code, "R7006");
 }
 
@@ -941,4 +960,57 @@ fn a_text_given_for_an_asset_is_the_file_of_its_bytes() {
     let dot = eval(&[("f", files)], "parse-package($f).document.vectors[0].data");
     let Ok(Value::File(dot)) = dot else { panic!("{dot:?}") };
     assert_eq!((dot.name(), dot.mime_type(), dot.bytes()), ("dot.svg", "image/svg+xml", &b"<svg/>"[..]));
+}
+
+#[test]
+fn empty_and_multi_root_pages_survive_the_document_value_round_trip() {
+    let files = text_files(&[
+        ("package.dsn", "desen 1\n\npackage acme/study\n  version: \"0.0.0\"\n  engine: \"1.0\"\n"),
+        ("pages/empty.dsn", "page empty\n"),
+        (
+            "pages/work.dsn",
+            "page work\n  placements: { home: { x: 40, y: 80 }, study: { x: -20, y: 400 } }\n\nthing home\n  structure.screen: true\n\nthing study\n  content.text.value: \"Work in progress\"\n",
+        ),
+    ]);
+    let parsed = parse_package(&files);
+    assert_eq!(field(&parsed, "diagnostics"), list(vec![]));
+    let document = field(&parsed, "document");
+    assert!(!keys(&document).iter().any(|name| name == "screens"));
+    assert_eq!(field(&document, "templates"), record(&[]));
+    let pages = field(&document, "pages");
+    assert_eq!(field(&field(&pages, "empty"), "things"), list(vec![]));
+    let work = field(&pages, "work");
+    assert_eq!(
+        eval(&[("p", work.clone())], "map($p.things, $thing -> $thing.name)"),
+        Ok(texts(&["home", "study"]))
+    );
+    assert_eq!(field(&field(&field(&work, "placements"), "study"), "x"), num(-20.0));
+    let formatted = format_package(&document);
+    assert_eq!(field(&formatted, "files"), files);
+    assert_same(&field(&parse_package(&field(&formatted, "files")), "document"), &document);
+}
+
+#[test]
+fn template_values_keep_their_source_and_file_comments_beside_same_named_pages() {
+    let template = "// Reusable composition.\n\nthing card\n  structure.template: true\n\n  thing label\n    content.text.value: \"Card\"\n\n// Definition tail.\n";
+    let files = text_files(&[
+        ("package.dsn", "desen 1\n\npackage acme/study\n  version: \"0.0.0\"\n  engine: \"1.0\"\n"),
+        ("pages/card.dsn", "page card\n\nthing card\n"),
+        ("templates/card.dsn", template),
+    ]);
+    let parsed = parse_package(&files);
+    assert_eq!(field(&parsed, "diagnostics"), list(vec![]));
+    let document = field(&parsed, "document");
+    assert_eq!(keys(&field(&document, "pages")), ["card"]);
+    let definition = field(&field(&document, "templates"), "card");
+    assert_eq!(field(&definition, "name"), text("card"));
+    assert_eq!(field(&field(&definition, "file"), "head"), texts(&["Reusable composition."]));
+    assert_eq!(field(&field(&definition, "file"), "tail"), texts(&["Definition tail."]));
+    let formatted = format_package(&document);
+    assert_eq!(field(&formatted, "files"), files);
+    assert_eq!(
+        field(&field(&formatted, "lines"), "templates/card.dsn#card/label"),
+        text("templates/card.dsn:6")
+    );
+    assert_same(&field(&parse_package(&field(&formatted, "files")), "document"), &document);
 }

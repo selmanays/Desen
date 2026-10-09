@@ -159,6 +159,24 @@ pub struct HttpRequest {
     pub timeout: u32,
 }
 
+/// An operation on a user-granted, versioned file store.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum StoreOperation {
+    Create,
+    Open,
+    Read,
+    Write,
+    History,
+    Export,
+}
+
+/// An immutable file snapshot, relative to the store's content prefix.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoreFile {
+    pub path: String,
+    pub bytes: Vec<u8>,
+}
+
 /// A typed request to the shell (spec 09 §5.3). Requests carry no Desen
 /// names, paths or expressions. Credential, media, embed and system
 /// requests join this list with the features that produce them.
@@ -167,22 +185,73 @@ pub struct HttpRequest {
 /// variants go at the end.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Request {
-    StorageWrite { key: [u8; 32], value: Vec<u8> },
-    StorageDelete { key: [u8; 32] },
-    ClipboardWrite { text: String },
-    ClipboardRead { id: u64 },
-    OpenUrl { url: String },
-    Cursor { kind: Cursor, image: Option<Box<CursorImage>> },
-    EditMenu { kind: EditMenuKind, position: Point, anchor: Rect, commands: Vec<EditCommand> },
+    StorageWrite {
+        key: [u8; 32],
+        value: Vec<u8>,
+    },
+    StorageDelete {
+        key: [u8; 32],
+    },
+    ClipboardWrite {
+        text: String,
+    },
+    ClipboardRead {
+        id: u64,
+    },
+    OpenUrl {
+        url: String,
+    },
+    Cursor {
+        kind: Cursor,
+        image: Option<Box<CursorImage>>,
+    },
+    EditMenu {
+        kind: EditMenuKind,
+        position: Point,
+        anchor: Rect,
+        commands: Vec<EditCommand>,
+    },
     EditMenuClose,
     TextInput(TextInputSession),
-    Window { id: u64, title: Option<String>, fullscreen: Option<bool> },
-    RequestCancel { id: u64 },
-    FileOpen { id: u64, multiple: bool, accept: Vec<String> },
-    FileSave { id: u64, name: String, content: Option<Vec<u8>>, url: Option<String> },
-    HttpCancel { id: u64 },
-    ImageFetch { id: u64, url: String },
+    Window {
+        id: u64,
+        title: Option<String>,
+        fullscreen: Option<bool>,
+    },
+    RequestCancel {
+        id: u64,
+    },
+    FileOpen {
+        id: u64,
+        multiple: bool,
+        accept: Vec<String>,
+    },
+    FileSave {
+        id: u64,
+        name: String,
+        content: Option<Vec<u8>>,
+        url: Option<String>,
+    },
+    HttpCancel {
+        id: u64,
+    },
+    ImageFetch {
+        id: u64,
+        url: String,
+    },
     Http(HttpRequest),
+    DirectoryOpen {
+        id: u64,
+    },
+    Store {
+        id: u64,
+        operation: StoreOperation,
+        store: Option<String>,
+        prefix: Option<String>,
+        revision: Option<String>,
+        label: Option<String>,
+        files: Vec<StoreFile>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

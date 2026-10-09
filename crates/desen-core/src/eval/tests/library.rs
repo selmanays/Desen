@@ -498,7 +498,7 @@ fn every_node_survives_the_field_map() {
         ),
         (
             "events.on.press",
-            "[invoke m(a: 1), cancel $h, reload $s, emit e { a: 1 }, undo $u, redo $u, if $a then [] else [], each $l as $x, $i do [], after 1s do [], every 1s do [], debounce 1s do [], throttle 1s do []]",
+            "[invoke m(a: 1), cancel $h, reload $s, emit e { a: 1 }, undo $u, redo $u, clear-history $u, clear-history ?, if $a then [] else [], each $l as $x, $i do [], after 1s do [], every 1s do [], debounce 1s do [], throttle 1s do []]",
         ),
         ("state.local", "{ $a: list<text> = [], $b: { x: number }?,$c: ui::Size | none, $d: desen::Point }"),
         ("structure.parameters", "{ $a: bind boolean = false }"),
@@ -589,4 +589,25 @@ fn every_schema_function_is_known() {
             assert_ne!(error.code, "D2602", "`{name}` is not dispatched");
         }
     }
+}
+
+#[test]
+fn documents_parse_types_with_the_declaration_grammar() {
+    for source in
+        ["text", "map<file>", "list<Receipt>?", "{ id: text, values: list<number> }", "left | right"]
+    {
+        let escaped = source.replace('{', "\\{").replace('}', "\\}");
+        let call = format!("parse-type(\"{escaped}\")");
+        let actual = ok(&format!("{call}.value"));
+        assert_eq!(actual, crate::syntax::parse_type(source).unwrap());
+        assert_eq!(ok(&format!("count({call}.diagnostics)")), num(0.0));
+        let printed = ok(&format!("format-value(\"type\", {call}.value, true)"));
+        let Value::Text(printed) = printed else { panic!("type text") };
+        assert_eq!(crate::syntax::parse_type(&printed).unwrap(), actual);
+    }
+    assert_eq!(ok("parse-type(\"map<\").value"), Value::None);
+    assert_eq!(ok("count(parse-type(\"map<\").diagnostics)"), num(1.0));
+    assert_eq!(ok("parse-type(\"map<\").diagnostics[0].file"), text(""));
+    assert!(crate::syntax::parse_type("1 + 2").is_err());
+    assert!(crate::syntax::parse_type("text extra").is_err());
 }

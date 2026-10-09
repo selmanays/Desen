@@ -15,7 +15,7 @@
 //! so the runtime drives it and the tests replay it. A member is bound only
 //! when the file breaks no rule, its entry breaks none, and the entry uses
 //! only what this engine build runs: not `page`, `stream`, a `multipart`
-//! body, `store`, `clear` or the `file` type (docs/mvp-subset.md). Any
+//! body, `store` or `clear`. Any
 //! other member fails with `unbound` (R7302); an invalid file never stops
 //! the load (09 §7.3 item 6).
 

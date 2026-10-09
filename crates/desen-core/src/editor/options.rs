@@ -7,8 +7,8 @@ use super::facet::{self, Candidate, InputKind};
 use super::names;
 use super::tree::{self, parameters};
 use super::{
-    Choice, Command, CommandKind, CreateKind, Editor, Input, Level, LineRef, PageKind, Pick, Placement,
-    Query, Target, ThingRef,
+    CanvasPlacement, Choice, Command, CommandKind, CreateKind, Editor, Input, Level, LineRef, Pick,
+    Placement, Query, Target, ThingRef,
 };
 use crate::schema::{self, Class, SchemaEntry};
 use crate::syntax::document::Thing;
@@ -36,6 +36,10 @@ pub(crate) fn options(editor: &Editor, query: &Query) -> Vec<Choice> {
         Query::RenameName(target) => rename_name(editor, target, all),
         Query::CreateKind => create_kind(editor, all),
         Query::CreateName(kind) => create_name(editor, *kind, all),
+        Query::PlaceTarget => place_targets(editor, all),
+        Query::PlaceX(thing) => coordinate(editor, thing, "x"),
+        Query::PlaceY(thing) => coordinate(editor, thing, "y"),
+        Query::SetEntryTarget => entry_targets(editor, all),
     }
 }
 
@@ -77,6 +81,8 @@ fn has_option(editor: &Editor, kind: CommandKind) -> bool {
         CommandKind::Delete => delete_target(editor, any),
         CommandKind::Create => create_kind(editor, any),
         CommandKind::Rename => rename_target(editor, any),
+        CommandKind::Place => place_targets(editor, any),
+        CommandKind::SetEntry => entry_targets(editor, any),
     }
     .is_empty()
 }
@@ -115,16 +121,22 @@ fn placement_candidates(editor: &Editor, moving: Option<&ThingRef>) -> Vec<Place
     if let Some(page) = editor.page() {
         out.push(Placement::Area(page.clone()));
     }
-    if let Some(page) = editor.edited_page() {
+    let pages = if moving.is_some() {
+        tree::pages(editor.document())
+    } else {
+        editor.edited_page().cloned().into_iter().collect()
+    };
+    for page in &pages {
+        if moving.is_some() && Some(page) != editor.page() {
+            out.push(Placement::Area(page.clone()));
+        }
         for thing in tree::things_of(editor.document(), page) {
             if moving.is_some_and(|m| thing.is_within(m)) {
                 continue;
             }
             out.push(Placement::Inside(thing.clone()));
-            if !thing.is_root() {
-                out.push(Placement::Before(thing.clone()));
-                out.push(Placement::After(thing));
-            }
+            out.push(Placement::Before(thing.clone()));
+            out.push(Placement::After(thing));
         }
     }
     out
@@ -228,7 +240,7 @@ fn missing_parameters(editor: &Editor, thing: &Thing) -> Vec<String> {
     let Some(Value::Symbol(template)) = thing.property("structure.instance").map(|m| &m.value) else {
         return Vec::new();
     };
-    let Some(root) = editor.document().templates.get(&**template).and_then(|t| t.root()) else {
+    let Some(root) = editor.document().template(template).and_then(|t| t.root()) else {
         return Vec::new();
     };
     parameters(root)
@@ -305,15 +317,15 @@ fn remove_target(editor: &Editor, want: Want) -> Vec<Choice> {
 }
 
 /// The edited file's non-root things, in document order.
-fn non_root_things(editor: &Editor) -> Vec<ThingRef> {
+fn editable_things(editor: &Editor) -> Vec<ThingRef> {
     editor
         .edited_page()
-        .map(|page| tree::things_of(editor.document(), page).into_iter().filter(|t| !t.is_root()).collect())
+        .map(|page| tree::things_of(editor.document(), page).into_iter().collect())
         .unwrap_or_default()
 }
 
 fn move_target(editor: &Editor, want: Want) -> Vec<Choice> {
-    keep(non_root_things(editor), want, |thing| {
+    keep(editable_things(editor), want, |thing| {
         (!placements(editor, Some(thing), Want::Any).is_empty())
             .then(|| choice(thing.identity(), Pick::Target(Target::Thing(thing.clone()))))
     })
@@ -321,7 +333,7 @@ fn move_target(editor: &Editor, want: Want) -> Vec<Choice> {
 
 /// The edited file's non-root things, then every page.
 fn targets(editor: &Editor) -> Vec<Target> {
-    let mut out: Vec<Target> = non_root_things(editor).into_iter().map(Target::Thing).collect();
+    let mut out: Vec<Target> = editable_things(editor).into_iter().map(Target::Thing).collect();
     out.extend(tree::pages(editor.document()).into_iter().map(Target::Page));
     out
 }
@@ -375,18 +387,18 @@ fn rename_name(editor: &Editor, target: &Target, want: Want) -> Vec<Choice> {
 }
 
 fn create_kind(editor: &Editor, want: Want) -> Vec<Choice> {
-    keep([CreateKind::Screen, CreateKind::Template], want, |&kind| {
-        (!create_name(editor, kind, Want::Any).is_empty()).then(|| choice(kind.label(), Pick::Kind(kind)))
-    })
+    keep(
+        [CreateKind::Page, CreateKind::Template, CreateKind::Type, CreateKind::ContractType],
+        want,
+        |&kind| {
+            (!create_name(editor, kind, Want::Any).is_empty()).then(|| choice(kind.label(), Pick::Kind(kind)))
+        },
+    )
 }
 
 /// `create.name`: the engine's name, then a free name.
 fn create_name(editor: &Editor, kind: CreateKind, want: Want) -> Vec<Choice> {
-    let page_kind = match kind {
-        CreateKind::Screen => PageKind::Screen,
-        CreateKind::Template => PageKind::Template,
-    };
-    let engine = names::page_name(editor.document(), page_kind, None);
+    let engine = names::create_name(editor.document(), kind, None);
     let valid = editor.offered(&Command::Create(kind, engine.clone()));
     if !valid {
         return Vec::new();
@@ -397,4 +409,46 @@ fn create_name(editor: &Editor, kind: CreateKind, want: Want) -> Vec<Choice> {
         Want::All => all.to_vec(),
         Want::Any => all.into_iter().take(1).collect(),
     }
+}
+
+/// Independent roots have authoring positions; their geometry is unrelated.
+fn place_targets(editor: &Editor, want: Want) -> Vec<Choice> {
+    keep(editable_things(editor).into_iter().filter(ThingRef::is_root), want, |thing| {
+        (!coordinate(editor, thing, "x").is_empty() || !coordinate(editor, thing, "y").is_empty())
+            .then(|| choice(thing.identity(), Pick::Target(Target::Thing(thing.clone()))))
+    })
+}
+
+fn coordinate(editor: &Editor, thing: &ThingRef, axis: &str) -> Vec<Choice> {
+    if !thing.is_root() || tree::thing(editor.document(), thing).is_none() {
+        return Vec::new();
+    }
+    let current = tree::position(editor.document(), thing);
+    let possible = [0.0, 1.0, -1.0].into_iter().any(|value| {
+        let next = if axis == "x" {
+            CanvasPlacement { x: value, y: current.y }
+        } else {
+            CanvasPlacement { x: current.x, y: value }
+        };
+        editor.offered(&Command::Place(thing.clone(), next))
+    });
+    if possible {
+        vec![choice(
+            InputKind::Number.label(),
+            Pick::Input(Input { kind: InputKind::Number, key: axis.to_string(), range: None }),
+        )]
+    } else {
+        Vec::new()
+    }
+}
+
+fn entry_targets(editor: &Editor, want: Want) -> Vec<Choice> {
+    let mut targets: Vec<Option<String>> =
+        editor.document().screens().map(|(name, _)| Some(name.to_string())).collect();
+    targets.push(None);
+    keep(targets, want, |name| {
+        editor
+            .offered(&Command::SetEntry(name.clone()))
+            .then(|| choice(name.clone().unwrap_or_else(|| "none".to_string()), Pick::Entry(name.clone())))
+    })
 }

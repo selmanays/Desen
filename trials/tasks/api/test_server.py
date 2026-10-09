@@ -17,13 +17,11 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import server  # noqa: E402
 
-APP = "http://127.0.0.1:8001"
-DESIGNED = "http://127.0.0.1:8003"
+APP = "http://127.0.0.1:8000"
 OTHER_ORIGINS = [
-    "http://127.0.0.1:8000",
-    "http://127.0.0.1:8002",
-    "http://localhost:8001",
-    "https://127.0.0.1:8001",
+    "http://127.0.0.1:9000",
+    "http://localhost:8000",
+    "https://127.0.0.1:8000",
     "http://example.com",
     "null",
 ]
@@ -162,14 +160,14 @@ class ServerTest(unittest.TestCase):
         self.assertEqual((status, body), (400, {"message": "A task with this title already exists."}))
         self.assertEqual(api.request("POST", body={"title": ""})[0], 422)
 
-    def test_cors_allows_exactly_the_app_origins_without_credentials(self):
+    def test_cors_allows_the_ui_origin_without_credentials(self):
         api = self.start()
-        for origin in [APP, DESIGNED]:
-            for method, body in [("GET", None), ("POST", {"title": origin})]:
-                _, headers, _ = api.request(method, body=body, headers={"Origin": origin})
-                self.assertEqual(headers["Access-Control-Allow-Origin"], origin)
-                self.assertEqual(headers["Vary"], "Origin")
-                self.assertIsNone(headers["Access-Control-Allow-Credentials"])
+        for method, body in [("GET", None), ("POST", {"title": APP})]:
+            status, headers, _ = api.request(method, body=body, headers={"Origin": APP})
+            self.assertEqual(status, 200 if method == "GET" else 201)
+            self.assertEqual(headers["Access-Control-Allow-Origin"], APP)
+            self.assertEqual(headers["Vary"], "Origin")
+            self.assertIsNone(headers["Access-Control-Allow-Credentials"])
         _, headers, _ = api.request("GET")
         self.assertIsNone(headers["Access-Control-Allow-Origin"])
 
@@ -228,7 +226,7 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(headers["Access-Control-Allow-Methods"], "GET, POST, OPTIONS")
         self.assertEqual(headers["Access-Control-Allow-Headers"], "Content-Type")
         self.assertIsNone(headers["Access-Control-Allow-Credentials"])
-        status, headers, _ = api.request("OPTIONS", headers={"Origin": "http://127.0.0.1:8000"})
+        status, headers, _ = api.request("OPTIONS", headers={"Origin": "http://127.0.0.1:9000"})
         self.assertEqual(status, 403)
         self.assertIsNone(headers["Access-Control-Allow-Origin"])
         self.assertEqual(api.request("OPTIONS", "/api/other", headers={"Origin": APP})[0], 404)

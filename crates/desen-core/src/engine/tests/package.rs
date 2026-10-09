@@ -8,9 +8,12 @@ pub(super) const MANIFEST: &str =
     "desen 1\n\npackage test/app\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: app\n";
 
 /// Canonical, so the files its document writes are its own.
-const APP: &str = "thing app
+const APP: &str = "page app
+
+thing app
   layout.flow: vertical
   state.derived: { $parsed = parse-package(self.data.package.files), $same = format-package($parsed.document).files == self.data.package.files, $names = join(keys(self.data.package.files), \", \") }
+  structure.screen: true
 
   thing names
     content.text.value: $names
@@ -52,16 +55,16 @@ pub(super) fn shown(engine: &mut Engine, path: &str) -> Value {
 
 #[test]
 fn a_loaded_package_reads_and_parses_its_own_archive() {
-    let (file, _) = crate::syntax::parse_file("screens/app.dsn", APP.as_bytes());
+    let (file, _) = crate::syntax::parse_file("pages/app.dsn", APP.as_bytes());
     assert_eq!(crate::syntax::format_file(&file.unwrap()).as_deref(), Some(APP), "the screen is canonical");
     let mut engine = loaded(&[
         ("assets/vectors/dot.svg", b"<svg viewBox=\"0 0 1 1\"/>"),
         ("package.dsn", MANIFEST.as_bytes()),
-        ("screens/app.dsn", APP.as_bytes()),
+        ("pages/app.dsn", APP.as_bytes()),
     ]);
     assert_eq!(
         shown(&mut engine, "names"),
-        Value::text("assets/vectors/dot.svg, package.dsn, screens/app.dsn")
+        Value::text("assets/vectors/dot.svg, package.dsn, pages/app.dsn")
     );
     assert_eq!(shown(&mut engine, "counts"), Value::text("0 diagnostics, 0 unparsed"));
     assert_eq!(shown(&mut engine, "same"), Value::text("same"));

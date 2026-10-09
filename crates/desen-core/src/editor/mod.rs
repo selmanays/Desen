@@ -12,7 +12,7 @@
 //! is completed with [`Editor::complete`], which holds the typed value to
 //! the same rule.
 //!
-//! This is the structural part of the model (MVP 2 stage B1a). A value is a
+//! This is the structural part of the model (Playground version 2 stage B1a). A value is a
 //! single choice here: a constant, a symbol, a token or a free literal
 //! (text, number, length, color, …). A line whose value needs the value
 //! builder of 08 §8.6 (expressions, actions, declarations, `structure.each`)
@@ -23,7 +23,9 @@
 //! A design that is an editor runs these commands through the language's
 //! `run-command` ([`run_command`], 05 §15.9, 08 §8.1 item 1).
 
+mod controls;
 mod cover;
+mod declaration;
 mod facet;
 mod names;
 mod options;
@@ -32,28 +34,32 @@ mod run;
 mod tree;
 mod validity;
 
+use std::rc::Rc;
+
 #[cfg(test)]
 mod tests;
 
 use crate::diag::Diagnostic;
+pub use crate::syntax::document::CanvasPlacement;
 use crate::syntax::document::Package;
 use crate::syntax::normal::normalize_package;
 use crate::value::Value;
 
+pub use controls::value_controls;
 pub use cover::constant as cover_constant;
 pub use facet::{Input, InputKind};
-pub use run::run_command;
+pub use run::{run_command, run_commands};
 
 use validity::{Errors, IdentityMap};
 
-/// Whether a page is a screen or a template (08 §8.2 item 1).
+/// The kind of source open for editing; a template is not a page document.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum PageKind {
-    Screen,
+    Page,
     Template,
 }
 
-/// A screen or a template, named by its root.
+/// An open editor source: an authoring page or a reusable template definition.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Page {
     pub kind: PageKind,
@@ -61,42 +67,37 @@ pub struct Page {
 }
 
 impl Page {
-    pub fn screen(name: &str) -> Self {
-        Page { kind: PageKind::Screen, name: name.to_string() }
+    pub fn new(name: &str) -> Self {
+        Self { kind: PageKind::Page, name: name.to_string() }
     }
 
     pub fn template(name: &str) -> Self {
-        Page { kind: PageKind::Template, name: name.to_string() }
+        Self { kind: PageKind::Template, name: name.to_string() }
     }
 
-    /// The page's file, which is also its identity: `screens/home.dsn`.
     pub fn file(&self) -> String {
         let folder = match self.kind {
-            PageKind::Screen => "screens",
+            PageKind::Page => "pages",
             PageKind::Template => "templates",
         };
         format!("{folder}/{}.dsn", self.name)
     }
 
-    /// The page a file names, `screens/home.dsn` or `templates/chip.dsn`;
-    /// whether the document has it is not asked.
     pub fn from_file(file: &str) -> Option<Page> {
-        let (folder, rest) = file.split_once('/')?;
-        let name = rest.strip_suffix(".dsn").filter(|name| crate::syntax::lexer::is_name(name))?;
+        let (folder, name) = file.split_once('/')?;
+        let name = name.strip_suffix(".dsn")?;
+        if !crate::syntax::lexer::is_name(name) {
+            return None;
+        }
         match folder {
-            "screens" => Some(Page::screen(name)),
+            "pages" => Some(Page::new(name)),
             "templates" => Some(Page::template(name)),
             _ => None,
         }
     }
-
-    /// Its root thing.
-    pub fn root(&self) -> ThingRef {
-        ThingRef { page: self.clone(), path: vec![self.name.clone()] }
-    }
 }
 
-/// A thing of a page, by the names from the root down (08 §6.1).
+/// A thing of an editable source, by the names from the root down (08 §6.1).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ThingRef {
     pub page: Page,
@@ -105,7 +106,7 @@ pub struct ThingRef {
 }
 
 impl ThingRef {
-    /// Its document identity: `screens/home.dsn#home/list/row`.
+    /// Its document identity: `pages/workspace.dsn#home/list/row`.
     pub fn identity(&self) -> String {
         format!("{}#{}", self.page.file(), self.path.join("/"))
     }
@@ -163,7 +164,7 @@ impl LineRef {
         LineRef { thing: thing.clone(), key: key.to_string() }
     }
 
-    /// `screens/home.dsn#home/save@label` (08 §6.1).
+    /// `pages/workspace.dsn#home/save@label` (08 §6.1).
     pub fn identity(&self) -> String {
         crate::check::locate::member_identity(&self.thing.identity(), &self.key)
     }
@@ -185,7 +186,7 @@ impl LineRef {
 /// Where `add` and `move` put a thing (08 §8.3 item 4).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Placement {
-    /// The last child of the page's root.
+    /// The last independent top-level thing on the page.
     Area(Page),
     /// The last child of the thing.
     Inside(ThingRef),
@@ -194,7 +195,7 @@ pub enum Placement {
 }
 
 impl Placement {
-    /// `area(screens/home.dsn)`, `inside(…)`, `before(…)`, `after(…)`.
+    /// `area(pages/workspace.dsn)`, `inside(…)`, `before(…)`, `after(…)`.
     pub fn label(&self) -> String {
         match self {
             Placement::Area(page) => format!("area({})", page.file()),
@@ -224,15 +225,23 @@ impl Target {
 /// The declaration kinds `create` makes here (08 §8.3 item 5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum CreateKind {
-    Screen,
+    Page,
     Template,
+    Type,
+    ContractType,
+    DataMember,
+    ActionMember,
 }
 
 impl CreateKind {
     pub fn label(self) -> &'static str {
         match self {
-            CreateKind::Screen => "screen",
+            CreateKind::Page => "page",
             CreateKind::Template => "template",
+            CreateKind::Type => "type",
+            CreateKind::ContractType => "contract-type",
+            CreateKind::DataMember => "data-member",
+            CreateKind::ActionMember => "action-member",
         }
     }
 }
@@ -246,19 +255,32 @@ pub enum Command {
     Select(Option<ThingRef>),
     /// Makes a thing without lines, named by 08 §8.7, and selects it.
     Add(Placement),
+    /// Adds an independent root at its authored workspace coordinates in one edit.
+    AddPlaced(Placement, CanvasPlacement),
     /// Writes a line's value, making the line when it is missing.
     Set(LineRef, Value),
     /// Removes an existing line.
     Remove(LineRef),
-    /// Moves a non-root thing.
+    /// Moves a thing, including an independent root.
     Move(ThingRef, Placement),
-    /// Deletes a non-root thing or a page.
+    /// Deletes a thing or a page.
     Delete(Target),
-    /// Renames a non-root thing or a page and rewrites what refers to it
+    /// Renames a thing or a page and rewrites what refers to it
     /// (08 §8.10 item 5).
     Rename(Target, String),
-    /// Makes a screen or template file and opens its page.
+    /// Makes an empty authoring page and opens it.
     Create(CreateKind, String),
+    /// Makes a typed contract member, including its empty sample.
+    CreateTyped(CreateKind, String, Value),
+    /// Writes or removes a declaration value by its document identity.
+    SetDeclaration(String, Value),
+    RemoveDeclaration(String),
+    DeleteDeclaration(String),
+    RenameDeclaration(String, String),
+    /// Changes only a top-level thing's position in its authoring workspace.
+    Place(ThingRef, CanvasPlacement),
+    /// Explicitly chooses or clears the application entry screen.
+    SetEntry(Option<String>),
 }
 
 /// The commands, in the order of 08 §8.3's table.
@@ -273,10 +295,12 @@ pub enum CommandKind {
     Delete,
     Create,
     Rename,
+    Place,
+    SetEntry,
 }
 
 impl CommandKind {
-    pub const ALL: [CommandKind; 9] = [
+    pub const ALL: [CommandKind; 11] = [
         CommandKind::Open,
         CommandKind::Select,
         CommandKind::Add,
@@ -286,6 +310,8 @@ impl CommandKind {
         CommandKind::Delete,
         CommandKind::Create,
         CommandKind::Rename,
+        CommandKind::Place,
+        CommandKind::SetEntry,
     ];
 
     pub fn label(self) -> &'static str {
@@ -299,6 +325,8 @@ impl CommandKind {
             CommandKind::Delete => "delete",
             CommandKind::Create => "create",
             CommandKind::Rename => "rename",
+            CommandKind::Place => "place",
+            CommandKind::SetEntry => "set-entry",
         }
     }
 }
@@ -331,6 +359,10 @@ pub enum Query {
     RenameName(Target),
     CreateKind,
     CreateName(CreateKind),
+    PlaceTarget,
+    PlaceX(ThingRef),
+    PlaceY(ThingRef),
+    SetEntryTarget,
 }
 
 /// What choosing an option gives.
@@ -344,11 +376,12 @@ pub enum Pick {
     Level(Level),
     Line(LineRef),
     Value(Value),
-    /// A free input: literal text, a number, a color, a name (docs/mvp-2.md).
+    /// A free input: literal text, a number, a color or a name.
     Input(Input),
     Target(Target),
     Name(String),
     Kind(CreateKind),
+    Entry(Option<String>),
 }
 
 /// One option: a label that is unique in its set, and what it gives.
@@ -374,7 +407,7 @@ impl Rejection {
 /// The editor's state: the document, the open page and the selection.
 #[derive(Debug, Clone)]
 pub struct Editor {
-    document: Package,
+    document: Rc<Package>,
     page: Option<Page>,
     selection: Option<ThingRef>,
     /// The document's errors, for telling new ones (08 §8.4 item 4).
@@ -393,23 +426,34 @@ struct Outcome {
     written: Vec<String>,
 }
 
+/// Entry screen's workspace, else the first page by name.
+fn initial_page(document: &Package) -> Option<Page> {
+    let entry =
+        document.manifest.options.iter().find(|(key, _)| key == "entry").and_then(
+            |(_, member)| match &member.value {
+                Value::Symbol(name) => document
+                    .pages
+                    .iter()
+                    .find(|(_, page)| {
+                        page.trees.iter().any(|tree| {
+                            tree.root().is_some_and(|root| root.name == **name && tree::role(tree, "screen"))
+                        })
+                    })
+                    .map(|(name, _)| Page::new(name)),
+                _ => None,
+            },
+        );
+    entry.or_else(|| tree::pages(document).into_iter().next())
+}
+
 impl Editor {
     /// An editor on `document`, opened as 08 §8.2 item 2 says: the entry
     /// screen, or the first page by name, or none.
     pub fn new(document: &Package) -> Self {
         let document = tree::compact_package(&normalize_package(document));
-        let entry =
-            document.manifest.options.iter().find(|(key, _)| key == "entry").and_then(|(_, member)| {
-                match &member.value {
-                    Value::Symbol(name) => Some(Page::screen(name)),
-                    _ => None,
-                }
-            });
-        let page = entry
-            .filter(|page| tree::tree(&document, page).is_some())
-            .or_else(|| tree::pages(&document).into_iter().next());
+        let page = initial_page(&document);
         let errors = Errors::of(&document);
-        Editor { document, page, selection: None, errors }
+        Editor { document: Rc::new(document), page, selection: None, errors }
     }
 
     pub fn document(&self) -> &Package {
@@ -471,7 +515,7 @@ impl Editor {
                 diagnostics: local,
             });
         }
-        Ok(Editor { document, page: outcome.page, selection: outcome.selection, errors })
+        Ok(Editor { document: Rc::new(document), page: outcome.page, selection: outcome.selection, errors })
     }
 
     /// The options of one question (08 §8.5), in a fixed order.
@@ -492,6 +536,14 @@ impl Editor {
             }
             (Query::RenameName(target), Pick::Name(name)) => Command::Rename(target.clone(), name),
             (Query::CreateName(kind), Pick::Name(name)) => Command::Create(*kind, name),
+            (Query::PlaceX(thing), Pick::Value(Value::Number(x))) if input.key == "x" => {
+                let current = tree::position(&self.document, thing);
+                Command::Place(thing.clone(), CanvasPlacement { x, y: current.y })
+            }
+            (Query::PlaceY(thing), Pick::Value(Value::Number(y))) if input.key == "y" => {
+                let current = tree::position(&self.document, thing);
+                Command::Place(thing.clone(), CanvasPlacement { x: current.x, y })
+            }
             _ => return Err(Rejection::new("The input is not one of this question's options.")),
         };
         self.judge(&command)?;
@@ -516,7 +568,7 @@ impl Editor {
             }
             return unchanged();
         };
-        if *document == self.document {
+        if document == self.document.as_ref() {
             return unchanged();
         }
         let errors = Errors::of(document);
@@ -551,7 +603,7 @@ impl Editor {
         };
         match command {
             Command::Open(page) => {
-                if tree::tree(&self.document, page).is_none() {
+                if !tree::exists(&self.document, page) {
                     return Err(Rejection::new(format!("There is no page `{}`.", page.file())));
                 }
                 Ok(unchanged(Some(page.clone()), None))
@@ -577,8 +629,9 @@ impl Editor {
         let tree::Edit { document, map, written, created, opened } = edit;
         let document = tree::compact_package(&normalize_package(&document));
         let follow = |page: &Page| -> Option<Page> {
-            let root = map.map(&page.root().identity())?;
-            tree::thing_at(&document, &root).map(|thing| thing.page)
+            let file = map.map(&page.file())?;
+            let next = Page::from_file(&file)?;
+            tree::exists(&document, &next).then_some(next)
         };
         // A new page opens, and so does the launch page when the open page
         // is deleted (08 §8.2 item 2); a page opens with nothing selected.
@@ -586,7 +639,7 @@ impl Editor {
             opened.is_some() || (self.page.is_some() && self.page.as_ref().and_then(follow).is_none());
         let page = match opened {
             Some(page) => Some(page),
-            None => self.page.as_ref().and_then(follow),
+            None => self.page.as_ref().and_then(follow).or_else(|| initial_page(&document)),
         };
         let selection = match created {
             Some(thing) => Some(thing),

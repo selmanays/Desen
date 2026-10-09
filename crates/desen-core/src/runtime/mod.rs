@@ -44,6 +44,8 @@
 //!   b)`) and payload positions go to `Host::readout_call`; after a layout
 //!   pass that changed geometry call `mark_layout_changed`, so every value
 //!   that read geometry recomputes (07 §7.2 item 4).
+//!   `mark_readout_changed` tracks a parameterized readout's live source
+//!   independently of layout (for example pointer coordinates, 07 §5.1).
 //! - **Pointer order.** For a press that takes focus from an input, the
 //!   engine dispatches `input.commit` and drains its emits in the same task
 //!   before the press (06 §9.3 item 4); every other commit is queued
@@ -61,10 +63,10 @@
 //!   with runtime identities, 10 §5); task results carry effects such as
 //!   `storage-write` (09 §5.5); `store()` is the persistence store.
 //!
-//! Not in this runtime yet: the actions `focus`, `scroll`, `navigate`,
-//! `open`, `close`, `copy`, `invoke`, `cancel`, `reload`, `undo`, `redo`
-//! and the timers, so handles and the `network.*` keys that follow them;
-//! data sources; history; dependencies; overlay layers, navigation and
+//! Not in this runtime yet: the actions `scroll`, `navigate`,
+//! `open`, `close`, `copy`, `reload` and the remaining system invokes
+//! and the timers;
+//! data sources; dependencies; overlay layers, navigation and
 //! deep links. `Runtime::new` refuses a package whose code uses one of
 //! these constructs or a function the evaluator does not carry
 //! (`CompileError::Unimplemented`), so none of them runs.
@@ -76,14 +78,22 @@ mod actions;
 mod canvas;
 mod dispatch;
 mod evaluate;
+mod history;
 mod mount;
 mod names;
 mod props;
+pub(crate) mod requests;
 mod scope;
 mod task;
 mod transaction;
 mod watch;
 mod world;
+
+#[cfg(test)]
+thread_local! {
+    static FIXED_CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static DISCARDED_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::Rc;
@@ -99,15 +109,28 @@ use crate::syntax::document::Package;
 use crate::value::{ThingRef, Value};
 
 pub use dispatch::{DispatchOutcome, Event, QueuedEvent};
+pub use history::HistoryInput;
 pub use mount::THING_DEPTH;
 pub use task::TaskResult;
-pub use world::{Effect, LayerKind, Payload, PayloadCall, TaskKind};
+pub use world::{Effect, FocusRequest, LayerKind, Payload, PayloadCall, TaskKind};
 
 use scope::Cx;
 use world::{Flags, G, Site, World};
 
 /// What the runtime needs from the engine stage while it evaluates.
 pub trait Host {
+    /// A positional payload vector in viewport px, transformed with the
+    /// linear part of the painted geometry (06 §4.2). Hosts without a
+    /// vector mapping use the point readout fallback.
+    fn payload_vector(
+        &mut self,
+        _thing: ThingRef,
+        _vector: (f64, f64),
+        _space: &Value,
+    ) -> Option<EvalResult<Value>> {
+        None
+    }
+
     /// A parameterized readout of a thing (`geometry.space.bounds`,
     /// `geometry.space.convert`, …) from the last layout. `None` when the
     /// engine has nothing to report: the readout then gives its schema
@@ -201,12 +224,22 @@ pub enum BindSource {
 pub struct Runtime {
     g: G,
     w: World,
+    /// Mounts present at the last settled layout broadcast.
+    layout_notified_mount_seq: u64,
 }
 
 impl Runtime {
     /// Lowers a package that passed `check` into a runtime ready to launch.
     pub fn new(package: &Package) -> Result<Runtime, CompileError> {
-        Ok(Runtime::with_program(Rc::new(Program::new(package)?)))
+        let mut runtime = Runtime::with_program(Rc::new(Program::new(package)?));
+        runtime.set_bindings(package, None);
+        Ok(runtime)
+    }
+
+    /// Installs only this running package's binding adapter. Canvas
+    /// runtimes never inherit the outer application's bindings.
+    pub fn set_bindings(&mut self, package: &Package, bindings: Option<&[u8]>) {
+        self.w.requests.adapter = Some(crate::binding::Adapter::new(package, bindings));
     }
 
     /// A runtime of a lowered program, not launched.
@@ -217,6 +250,7 @@ impl Runtime {
         let id_index = g.derived();
         let mut nodes = world::NodeKinds::default();
         nodes.insert(id_index, world::NodeKind::IdIndex);
+        let fixed_leaves = vec![Vec::new(); program.defs.len()];
         let w = World {
             program,
             things: Vec::new(),
@@ -232,11 +266,10 @@ impl Runtime {
             root_slot: None,
             structure,
             layout_epoch,
+            readout_epochs: BTreeMap::new(),
             id_index,
             globals: BTreeMap::new(),
             environment_reads: BTreeSet::new(),
-            schema_entries: None,
-            schema_diagnostics: None,
             package_files: world::PackageFiles::None,
             store: BTreeMap::new(),
             stored_bytes: 0,
@@ -256,15 +289,18 @@ impl Runtime {
             rename_seq: 0,
             txn: None,
             live: world::Tally::default(),
+            history: history::Histories::default(),
+            requests: requests::Requests::default(),
             diagnostics: Vec::new(),
             reported: BTreeSet::new(),
             budgets: Vec::new(),
             leaf_info: vec![None; crate::schema::entries().len()],
+            fixed_leaves,
             launched: false,
             environment_values: None,
             canvas: None,
         };
-        Runtime { g, w }
+        Runtime { g, w, layout_notified_mount_seq: 0 }
     }
 
     /// Gives the running package the files of the archive it was loaded
@@ -328,6 +364,26 @@ impl Runtime {
         self.dispatch_with(host, target, event, payload, false)
     }
 
+    /// One keyboard dispatch selects both key and shortcut handlers (06 §6.3).
+    pub fn dispatch_keyboard(
+        &mut self,
+        host: &mut dyn Host,
+        target: ThingRef,
+        event: &Event,
+        payload: &Payload,
+        typing: bool,
+    ) -> DispatchOutcome {
+        if !self.w.is_mounted(target) {
+            return DispatchOutcome::default();
+        }
+        let mut cx = Self::cx(&mut self.w, host);
+        let keyboard = dispatch::Keyboard::new(&mut cx, &mut self.g, event, payload, typing);
+        let route = dispatch::Route { keyboard, ..dispatch::Route::default() };
+        let outcome = dispatch::dispatch(&mut cx, &mut self.g, target, event, payload, route);
+        self.w.builtin_depth = 0;
+        outcome
+    }
+
     /// `dispatch` for an `input.commit` whose session ended because the
     /// input became disabled: its keys still run (06 §4.11 item 7).
     pub fn dispatch_to_disabled(
@@ -352,7 +408,7 @@ impl Runtime {
             return DispatchOutcome::default();
         }
         let mut cx = Self::cx(&mut self.w, host);
-        let route = dispatch::Route { depth: 0, path: None, allow_disabled_target: allow_disabled };
+        let route = dispatch::Route { allow_disabled_target: allow_disabled, ..dispatch::Route::default() };
         let outcome = dispatch::dispatch(&mut cx, &mut self.g, target, event, payload, route);
         // Its built-ins come next; what they queue is at depth 1.
         self.w.builtin_depth = 0;
@@ -392,6 +448,64 @@ impl Runtime {
         dispatch::drain_next(&mut cx, &mut self.g)
     }
 
+    /// Input facts used by local history, before the input's writes.
+    pub fn history_input(&mut self, input: HistoryInput) {
+        history::input(&mut self.w, &mut self.g, input);
+    }
+
+    /// Marks only the layout task's initial two-way synchronization prefix.
+    pub fn history_sync(&mut self, active: bool) {
+        history::sync(&mut self.w, &mut self.g, active);
+    }
+
+    /// Ends the initial layout baseline before completion handlers run.
+    pub fn history_layout_complete(&mut self) {
+        history::layout_complete(&mut self.w);
+    }
+
+    /// The layout phase has converged. Drawn document worlds remain inert.
+    pub fn layout_completed(&mut self, host: &mut dyn Host) {
+        if self.w.canvas.is_some() {
+            return;
+        }
+        self.layout_notified_mount_seq = self.w.mount_seq;
+        let mut cx = Self::cx(&mut self.w, host);
+        dispatch::layout_completed(&mut cx, &mut self.g);
+    }
+
+    /// A live mount created after the last completion still needs its event.
+    pub fn layout_completion_pending(&self) -> bool {
+        if self.w.canvas.is_some() || self.w.mount_seq <= self.layout_notified_mount_seq {
+            return false;
+        }
+        self.w
+            .things
+            .iter()
+            .filter_map(|entry| entry.rec.as_ref())
+            .any(|thing| !thing.leaving && thing.mount_seq > self.layout_notified_mount_seq)
+    }
+
+    /// The closest history owner with an available step (schema/04 B1).
+    pub fn history_nearest(&self, target: ThingRef, redo: bool) -> Option<ThingRef> {
+        history::nearest(&self.w, target, redo)
+    }
+
+    /// A built-in history command in the open input task.
+    pub fn history_undo(&mut self, _host: &mut dyn Host, owner: ThingRef, redo: bool) -> bool {
+        let Some(owner) = history::available_owner(&self.w, owner, redo) else { return false };
+        history::undo(&mut self.w, &mut self.g, owner, redo)
+    }
+
+    /// Whether a bind leaf writes into a local state listed in history (I7).
+    pub fn history_bound(&mut self, host: &mut dyn Host, thing: ThingRef, leaf: Leaf) -> bool {
+        let mut cx = Self::cx(&mut self.w, host);
+        let Some((layer, line)) = props::winning_line(&mut cx, &mut self.g, thing, leaf) else {
+            return false;
+        };
+        actions::history_target(&mut cx, &mut self.g, Site::Thing(thing, layer), &line)
+            .is_some_and(|cell| cx.w.history.contains(cell))
+    }
+
     /// The open task's sequence number, kind and time.
     pub fn current_task(&self) -> Option<(u64, TaskKind, f64)> {
         self.w.task.as_ref().map(|t| (t.seq, t.kind, t.time))
@@ -400,6 +514,32 @@ impl Runtime {
     /// Ends the open task: settles it and returns its effects.
     pub fn end_task(&mut self, host: &mut dyn Host) -> TaskResult {
         let mut cx = Self::cx(&mut self.w, host);
+        task::end(&mut cx, &mut self.g)
+    }
+
+    /// A non-HTTP shell reply (09 §4.7), delivered in its own task.
+    pub fn data_task(
+        &mut self,
+        host: &mut dyn Host,
+        time: f64,
+        reply: &desen_frame::message::DataReply,
+    ) -> TaskResult {
+        self.begin_task(host, TaskKind::Data, time);
+        let mut cx = Self::cx(&mut self.w, host);
+        requests::data(&mut cx, &mut self.g, reply);
+        task::end(&mut cx, &mut self.g)
+    }
+
+    /// A unary HTTP response part (09 §4.6), delivered in its own task.
+    pub fn response_task(
+        &mut self,
+        host: &mut dyn Host,
+        time: f64,
+        response: &desen_frame::Response,
+    ) -> TaskResult {
+        self.begin_task(host, TaskKind::Data, time);
+        let mut cx = Self::cx(&mut self.w, host);
+        requests::response(&mut cx, &mut self.g, response);
         task::end(&mut cx, &mut self.g)
     }
 
@@ -500,11 +640,69 @@ impl Runtime {
         props::leaf(&mut cx, &mut self.g, thing, leaf).unwrap_or(Value::None)
     }
 
+    /// A scene snapshot tracks mounting through its tree listing, rather
+    /// than a reactive dependency on immutable defaults and literal sources.
+    /// Dynamic, failing and bind leaves keep ordinary reactive resolution.
+    pub(crate) fn scene_leaf(&mut self, host: &mut dyn Host, thing: ThingRef, leaf: Leaf) -> Value {
+        self.scene_leaf_read(host, thing, leaf).0
+    }
+
+    /// Classifies the dependency at the same time as its value resolves.
+    pub(crate) fn scene_leaf_read(
+        &mut self,
+        host: &mut dyn Host,
+        thing: ThingRef,
+        leaf: Leaf,
+    ) -> (Value, bool) {
+        let fixed = self
+            .w
+            .thing(thing)
+            .and_then(|t| self.w.program.def(t.def))
+            .is_some_and(|def| def.leaves.slot(leaf).is_none());
+        if fixed {
+            let mut cx = Self::cx(&mut self.w, host);
+            (props::leaf_info(&mut cx, leaf).default.clone(), leaf.is_bind())
+        } else {
+            let mut cx = Self::cx(&mut self.w, host);
+            match props::fixed_leaf(&mut cx, thing, leaf) {
+                Some(value) => (value, false),
+                None => (props::leaf(&mut cx, &mut self.g, thing, leaf).unwrap_or(Value::None), true),
+            }
+        }
+    }
+
     /// A leaf's effective value (schema/00 §10.2); `none` for an unmounted
     /// thing.
     pub fn effective(&mut self, host: &mut dyn Host, thing: ThingRef, leaf: Leaf) -> Value {
         let mut cx = Self::cx(&mut self.w, host);
         props::effective(&mut cx, &mut self.g, thing, leaf).unwrap_or(Value::None)
+    }
+
+    /// Reports a failed deferred request in its layout task (10 §5).
+    pub fn focus_failed(&mut self, request: &FocusRequest) {
+        self.w.report("R7104", "`focus` has no focusable target.".to_string(), Some(request.origin.clone()));
+    }
+
+    /// Resolves a frozen focus operand after reconciliation (06 §2.5).
+    pub fn resolve_focus(&mut self, host: &mut dyn Host, request: &FocusRequest) -> Option<ThingRef> {
+        use world::FocusOperand;
+        match &request.target {
+            FocusOperand::Thing(thing) => self.w.is_mounted(*thing).then_some(*thing),
+            FocusOperand::Named(target) => {
+                names::resolve_frozen(&self.w, target).filter(|thing| self.w.is_mounted(*thing))
+            }
+            FocusOperand::Identity { id, ancestors } => {
+                let mut cx = Self::cx(&mut self.w, host);
+                let index = cx.read(&mut self.g, cx.w.id_index).ok()?;
+                let reference = ancestors.iter().copied().find(|thing| cx.w.is_mounted(*thing));
+                let (target, tie) = names::thing_by_id(cx.w, &index, id, reference);
+                if tie {
+                    cx.w.report("R7001", "The focus identity lookup found two things at the same distance; the first in tree order was used.".to_string(), Some(request.origin.clone()));
+                }
+                target
+            }
+            FocusOperand::Clear | FocusOperand::Missing => None,
+        }
     }
 
     /// A leaf's resolved value when it is a number (a px length included).
@@ -579,6 +777,17 @@ impl Runtime {
         self.has_pending_work(host)
     }
 
+    /// A parameterized readout's source changed. Only its existing readers
+    /// become stale; an unread path creates no cell or work.
+    pub fn mark_readout_changed(&mut self, path: &str) -> bool {
+        let Some(&epoch) = self.w.readout_epochs.get(path) else { return false };
+        let next = match self.g.read(epoch, &mut NoCompute) {
+            Ok(Value::Number(n)) => n + 1.0,
+            _ => 1.0,
+        };
+        transaction::write_kept(&mut self.w, &mut self.g, epoch, Value::Number(next))
+    }
+
     /// Whether the next check point has work: a maintenance input changed
     /// or a `logic.when` test went stale since the last task (for example
     /// after `set_readout`).
@@ -620,7 +829,11 @@ impl Runtime {
                 let site = Site::Thing(thing, layer);
                 let two_way = actions::is_lvalue(&scope::Scope { cx: &mut cx, g, site, event: None }, &line);
                 if two_way {
-                    actions::write_lvalue(&mut cx, g, site, &line, value)
+                    let prior = cx.w.history.via_input;
+                    cx.w.history.via_input = leaf == crate::leaf!("input.value");
+                    let result = actions::write_lvalue(&mut cx, g, site, &line, value);
+                    cx.w.history.via_input = prior;
+                    result
                 } else if leaf.is_edge() {
                     Ok(props::move_edge(&mut cx, g, thing, leaf, value))
                 } else {
@@ -650,6 +863,11 @@ impl Runtime {
         self.g.clock()
     }
 
+    /// Whether the mounted tree, including sibling order, kept its structure.
+    pub fn structure_unchanged_since(&self, mark: u64) -> bool {
+        self.g.unchanged_since(self.w.structure, mark)
+    }
+
     /// Whether every leaf of `thing` read so far has kept the value it had
     /// at `mark`, whoever read it since: none is stale and none changed
     /// after the mark. A thing none of whose leaves was read yet has not,
@@ -659,6 +877,66 @@ impl Runtime {
         self.w
             .thing(thing)
             .is_some_and(|t| t.leaves.read() && t.leaves.values().all(|&id| self.g.unchanged_since(id, mark)))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn take_fixed_checks() -> usize {
+        FIXED_CHECKS.with(|count| count.replace(0))
+    }
+
+    /// Whether one consumer's resolved leaves kept their results at `mark`.
+    pub fn read_leaves_unchanged_since(&self, thing: ThingRef, leaves: &[Leaf], mark: u64) -> bool {
+        let Some(t) = self.w.thing(thing) else { return false };
+        let Some(def) = self.w.program.def(t.def) else { return false };
+        let Some(copy) = self.w.copy(t.copy) else { return false };
+        let presence = t.leaves.presence().or(copy.mounted);
+        if presence.is_some_and(|id| !self.g.unchanged_since(id, mark)) {
+            return false;
+        }
+        leaves.iter().all(|&leaf| match def.leaves.slot(leaf) {
+            Some(slot) => {
+                let fixed = self
+                    .w
+                    .fixed_leaves
+                    .get(t.def.0 as usize)
+                    .and_then(|leaves| leaves.get(slot))
+                    .and_then(Option::as_ref)
+                    .is_some_and(Option::is_some);
+                #[cfg(test)]
+                if fixed {
+                    FIXED_CHECKS.with(|count| count.set(count.get() + 1));
+                }
+                fixed || t.leaves.get(slot).is_some_and(|id| self.g.unchanged_since(id, mark))
+            }
+            None => true,
+        })
+    }
+
+    /// Keeps consumer dependencies except immutable defaults and successful
+    /// fixed scene resolutions. Binds and unproven resolutions stay reactive.
+    pub(crate) fn retain_read_leaves(&self, thing: ThingRef, leaves: &mut Vec<Leaf>) {
+        let Some(t) = self.w.thing(thing) else { return };
+        let Some(def) = self.w.program.def(t.def) else { return };
+        let fixed = self.w.fixed_leaves.get(t.def.0 as usize);
+        leaves.retain(|leaf| {
+            let tracked = leaf.is_bind()
+                || def.leaves.slot(*leaf).is_some_and(|slot| {
+                    !fixed
+                        .and_then(|leaves| leaves.get(slot))
+                        .and_then(Option::as_ref)
+                        .is_some_and(Option::is_some)
+                });
+            #[cfg(test)]
+            if !tracked {
+                DISCARDED_READS.with(|count| count.set(count.get() + 1));
+            }
+            tracked
+        });
+    }
+
+    #[cfg(test)]
+    pub(crate) fn take_discarded_reads() -> usize {
+        DISCARDED_READS.with(|count| count.replace(0))
     }
 
     /// Runtime diagnostics since the last call, in the order they occurred.
@@ -724,7 +1002,7 @@ impl Runtime {
 }
 
 /// `expand(document, root, scope)` (05 §15.9, 08 §9.1): the root's
-/// `desen::CanvasNode` value and the bytes of canonical text compiled for it,
+/// list of `desen::CanvasNode` copies and the bytes of canonical text compiled for it,
 /// 0 when a cache had the document compiled. No engine calls it, so missing
 /// `scope.environment` fields take DEFAULT_ENVIRONMENT (07 §17).
 pub fn expand(document: &Value, root: &str, scope: &Value) -> EvalResult<(Value, u64)> {

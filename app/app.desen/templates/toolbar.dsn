@@ -1,0 +1,37 @@
+// A reusable tool selector. Its bound value is shared with the host;
+// deleting is an intention the host handles for its own document.
+thing toolbar
+  layout.flow: horizontal
+  layout.distribution.gap: 4
+  layout.distribution.padding: 4
+  appearance.fill.color: #FFFFFF
+  appearance.border.width: 1
+  appearance.border.color: #D9D9D9
+  appearance.border.radius: 8
+  events.custom: [delete]
+  accessibility.role: toolbar
+  structure.template: true
+  structure.parameters: { $canDelete: boolean = false, $tool: bind add | select = select }
+  structure.example: [
+    { name: select, arguments: { tool: select } },
+    { name: add, arguments: { tool: add } },
+    { name: deletable, arguments: { canDelete: true, tool: select } },
+  ]
+
+  thing add
+    active: $tool == add
+    label: "Add"
+    events.on.press: set $tool = add
+    structure.instance: tool-button
+
+  thing select
+    active: $tool == select
+    label: "Select"
+    events.on.press: set $tool = select
+    structure.instance: tool-button
+
+  thing delete
+    enabled: $canDelete
+    label: "Delete"
+    events.on.press: emit delete
+    structure.instance: tool-button

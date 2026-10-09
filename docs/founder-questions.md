@@ -4,15 +4,317 @@ Kurucunun sorgulamasıyla ortaya çıkan önemli konular. Her soru neyi açığa
 
 Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **uygulanıyor**, **kapandı**.
 
+## 2026-10-10 — Ortak bakım ve GitHub main'e birleştirme
+
+**Talimat.** Kurucu performans, genel odak yönetimi ve dağıtımın sonraki aşamasını tamamlayıp güncel kodu GitHub main'e birleştirmemizi istedi. Bu mesaj Git push ve birleştirme onayıdır. App'in tasarımı ortak engine yeteneklerini kullanmaya devam eder.
+
+**Kapsam.** İlk paneldeki tekrar işler, gerçek hareket ölçümü, genel focus action/scope desteği ve kayıtlı geliştirici build'ine güvenli paket güncelleme. Public registry için host/alan adı ve npm için geçerli erişim henüz sağlanmadı; dağıtım paketi hazırlamak bunları yayımlamış olmak değildir.
+
+## 2026-10-09 — Yeni proje kimliğini pencerede sorma
+
+**Talimat.** Paket kimliği ana panelde sürekli açık bir input olmasın; New project penceresinde sorulsun. Akış App'in kendi `project-new` template'inde kurulur. Create project yeni oturumu başlatır; Cancel ve Escape mevcut oturumu korur. Entry input'u şimdilik kalır; gelecekteki düzenlemesi ertelendi.
+
+**Durum: kapandı.** Tam kapı, 125 App testi, üç arayüzden yeniden kurma ve macOS pencere testi geçti. Yeni iki test eski pakette başarısız, güncel pakette başarılı. Web ve macOS canlı denemeleri tamamlandı; kurucunun insan kontrolü ayrı listededir.
+
+## 2026-10-09 — Page ve template adlarını listede düzenleme
+
+**Talimat.** Pages ve Templates kısa adlarıyla gösterilsin; çift tıklamayla yerinde düzenlensin, ayrı Page name alanı kalksın. Ortak `page-item` tasarımı genel input ve `rename` komutunu kullanır. Gerçek dosya yolları ve template referansları korunur.
+
+**Açıklama.** O sıradaki Package input’u New project için hazırlanan kimlikti; açık package’ı yeniden adlandırmıyordu. Entry çalışan tasarımın başlangıç Screen’idir; editörde açık page’den bağımsızdır.
+
+## 2026-10-09 — Yerinde Thing adlandırma
+
+**Talimat.** Layers’taki Thing adları ve tuvaldeki kök adları çift tıklamayla düzenlenebilsin; akış App tasarımında kurulsun. Genel input ve belge komutları kullanılır. Görünen çeşit adı ortak Thing adına dönüştürülmez; kendi örnek entry’sini düzenler. İnsan kontrolü `app/docs/human-run.md` listesindedir.
+
+Canlı kontrol, mevcut `input.selection` bind’inin metin modeline uygulanmadığını gösterdi. Evrensel input bağlantısı spec’teki aralığı uygular; adlandırma davranışı App şablonlarında kalır.
+
+## 2026-10-09 — Tek proje açma akışı
+
+**Karar: kapandı.** Kurucu iki açma seçeneğinin farkını ve gerekliliğini sordu; tek Open project akışında birleştirilmesini istedi. Seçilen klasörde geçmiş varsa yüklenir, yoksa yalnız tasarım açılır; geçmiş ilk kayıtta oluşur. Eski ayrı kontrol ve ona bağlı state/handler kaldırılır. Geçmiş bozuksa hata verilir; dosya erişimi seçilen klasörle sınırlıdır.
+
+## 2026-10-08 — Kaydetme geçmişi ve yayınlama planı
+
+**Kurucunun isteği.** Tasarım dosyası otomatik kaydedilsin; tasarımcı adlandırdığı kayıt noktaları oluşturabilsin. Yayınlanan tasarım gerçek ortamlarda kullanılacak paket olsun; geliştirici npm’deki `desen` ile reposuna çekip binding’lerini bağlayabilsin. Yeni arayüzler de App’in Desen tasarımında kurulsun. Önce mimari ve klasör önerisi sunulsun; uygulama için onay beklensin.
+
+**Durum: uygulama onaylandı.** Kurucu, sunulan kayıt ve yayınlama planına “onaylıyorum” dedi. `.desen/` tasarım kaynağının dışında `history/` ile kalıcı kayıt geçmişi; seçilmiş konuma otomatik kayıt; tarayıcı desteği olmadığında cihaz içi kalıcı depo ve açık dışa aktarma uygulanacak. Oturum içi `state.history`, kalıcı kayıt geçmişi ve yayın sürümleri ayrı kalacak. Önce kayıt ve geçmiş, sonra ayrı `services/registry/` servisi ile npm/CLI çekme akışı doğrulanacak. Bu onay uzak servis dağıtımı, npm yayını, Git birleştirme veya push onayı değildir.
+
+## 2026-10-08 — Boş başlangıç, yeni proje ve gerçek proje açma
+
+**Kurucunun talimatı.** App kendi paketini otomatik açmasın; boş başlasın. Yeni proje ve mevcut projeyi açma mevcut arayüzün Desen tasarımında kurulsun. Open project ile App’in kendi paketi de açılabilsin. App’e backend veya ayrı ekran eklenmesin.
+
+**Karşılığı: kapandı.** Genel `system.directory.open()` seçilen klasörü göreli yollarla `map<file>` olarak verir. App dosyaları mevcut `parse-package` ve checker ile denetler. Başarılı yeni/açma genel `clear-history` ile oturum sınırı kurar; iptal/hata önceki belgeyi korur. Aşağıdaki önceki “Yeni proje: sonraya bırakıldı” kaydı bu açık talimatla sonlanmıştır.
+
+**Doğrulama.** Tam kapı, 105 App arayüz testi, üç arayüzden yeniden kurma ve macOS pencere testi geçti. Gerçek `app/app.desen` klasörü web ve macOS seçicilerinden açıldı; iki ortamda New project boş page verdi, macOS seçicisi iptal edilince mevcut belge korundu. Release kapıları geçti: seçim medyanı 12,72 ms, property kaydı 26,31 ms, açılış 64,63 ms. Bağımsız kaynak incelemesi tamamlandı. İnsan kontrolü ayrı listededir; henüz kabul sayılmadı. Birleştirme ve push yapılmadı.
+
+## 2026-10-08 — Tasarımda klavye kısayolları
+
+**Soru ve kurucunun yaklaşımı.** Tasarımcı kendi ürününün kısayol kombinasyonlarını belirleyebilmeli. App'in geri al, ileri al ve sil kısayollarını sonsuz tuval Thing'inde tanımlamak, oradaki Thing ekleme davranışının mantıksal devamıdır.
+
+**Uygulama.** Kurucu “tamam hadi yap bunu” diyerek uygulamaya geçilmesini istedi. Kapsam, kuralın yazıldığı Thing ve klavye odağıdır. Tuş kombinasyonları ve çağırdıkları işlemler App tasarımında; eşleştirme, yönlendirme ve genel `state.history` engine'dedir. Input'un kendi metin undo'su korunur. `run-command` undo/redo desteği ayrı ve henüz yoktur.
+
+**Son kontrol.** Tam kapı geçti: 1186 core, 103 App arayüz testi ve üç arayüzden yeniden kurma dahil. Güncel macOS pencere testi geçti. Son release koşusunda ortancalar seçim 12,28 ms, kayıt 29,42 ms, yeniden açma 7,01 ms ile mevcut kapıları geçti; bu bütün karelerin süre garantisi değildir. Güncel web ve macOS release pencerelerinde açılışın geri alınmaması, boyutlandırmanın tek geri ve ileri alınması denendi. İlk panel ve nadir sıçrama aşağıdaki bekleyen konulardır. İnsan kabulü ayrı; birleştirme ve push yapılmadı.
+
+## 2026-10-08 — History başlangıcı ve yeni proje sınırı
+
+**Kurucunun kararı: uygulandı; insan kontrolü açık.** Geri alma, belgenin açılmasıyla başlayan çalışma oturumunda yapılan düzenlemelere aittir; ilk yükleme geri alınmaz. Mount ve ilk yerleşim başlangıcı ortak history'de kurulmuştur.
+
+**Boyutlandırma: uygulandı; insan kontrolü açık.** Kurucunun kabul ettiği genel `lifecycle.layout` olayıyla son aday ölçülür; belge ve sunum konumu birlikte yazılır. Geç bırakma ve aynı frame'de sayfa/seçim değiştirme regresyonları geçer. İlk açılışta `$page` boşken de gerçek açık workspace korunur. Bütün Layout yazmaları aynı history adımına katılmaz.
+
+**Yeni proje: sonraya bırakıldı.** Kurucu mevcut Yeni proje butonunu teyit etti; bu alanın ileride geliştirileceğini, şimdi buraya özel bir davranış gerekmediğini söyledi. Bu tur Yeni proje veya `reset-history` geliştirmesi yapılmaz. Belge açma/değiştirme akışının oturum sınırı ileride genel açma mekanizmasıyla tamamlanır; mevcut §8.11 hedefi kabul edilmiş uygulama gibi sunulmaz.
+
+## 2026-10-08 — Seçimlerle koşul ve işlem kurma
+
+**Kurucunun talimatı.** İfade gücünü kısıtlamadan seçimlerle davranış kurma konusunu sonraya bırak.
+
+**Durum: şimdilik bekliyor.** Hazır senaryolar yerine iç içe kurulabilen ifade/action parçaları yaklaşımı konuşuldu; tam kapsamlı kurucu henüz uygulanmış veya kanıtlanmış değildir. Bu talimat yeni geliştirme başlatmaz.
+
+## 2026-10-08 — Performansta sonraya bırakılan iki konu
+
+**Kurucunun talimatı.** İlk Properties panelinin kalan kurulum maliyetini ve geçmişteki nadir hareket sıçramasının açıklanmamış nedenini kaydet; bunlara sonra bakılacak.
+
+**Durum: 10 Ekim bakımı yapıldı; kalan maliyet ve sıçrama nedeni açık.** Değişmeyen kaynak, bağımlılık ve odak verilerindeki tekrarlar kaldırıldı. Son ilk panel ölçümü 36,98 ms; mevcut üç hız kapısı geçti. İlk kurulum maliyeti sürüyor; nadir hareket sıçramasının nedeni kanıtlanmadı. Bu kayıt konuları çözülmüş veya kabul edilmiş saymaz. Ölçümler [performans kaydındadır](performance.md).
+
+## 2026-10-08 — Properties içindeki logic kuralları
+
+**Soru.** Kurucu App kökü seçiliyken `logic.when` başlıklarının ve değerlerinin neden kod biçiminde göründüğünü; gerekli olup olmadığını ve App'in kendi içinde tasarlanmasıyla uyumunu sordu.
+
+**Karşılığı.** Üç yazılı satır, seçilen Thing'in belge içindeki davranış tanımlarıdır. Başlık koşulu içeren tam anahtar, input ise action metnidir. Son boş satır, şemadan gelen yeni koşul ekleme alanıdır. Kurallar App'in yerel state'ini izler: eski boyutlandırma kaydını temizler, seçimle Layers dallarını açar ve düzenlenen Thing değişince geçici property satırlarını/hata mesajını temizler. Bunlar ortak `logic.when` ve state action'larıyla `.dsn` tasarımında kurulmuştur. Mevcut koşul, satır temizlenip yeni anahtar eklenerek değiştirilir; action kendi input'unda düzenlenir. Bugünkü App ifadeleri ve action'ları metinle kurdurur; tamamen kodsuz değildir. Açık belgenin değişmesi çalışan App'i anlık olarak yeniden programlamaz.
+
+**Belge bulgusu.** `08` §8.9 madde 2'nin “Tasarımcı Desen dilini görmez” ifadesi, hemen sonraki metin input'u kuralı ve sürüm 1'in mevcut davranışıyla hedef/mevcut durum ayrımını net kurmuyor. Bu soruda yeni arayüz geliştirmesi veya spec değişikliği yapılmadı.
+
+## 2026-10-07 — İlk panel, Thing ekleme ve Rust kullanımı
+
+**İstek.** Kurucu ilk panel açılışının 47 ms ve Thing eklemenin 92 ms kalmasını sorguladı; ortak mimaride çözüm ve Rust kullanımının denetlenmesini istedi. 8 Ekim’de açık işleri yama, hile veya kısayol kullanmadan tamamlamamızı istedi.
+
+**Karşılığı.** Değişmeyen belge ve sabit şema bilgileri paylaşılır; Scene gereksiz reaktif hücre kurmaz. Görünmez ancestor altındaki görsel yerleşim/metin hazırlığı ertelenir; mount davranışları ve son ölçümler korunur. Genel `add`, mevcut `x/y` alanlarıyla bağımsız page root'unu tek belge düzenlemesinde kurar; App iki komut yerine bunu kullanır. Görünüm ve eklenen sonuç değişmez.
+
+**Durum: ortak bakım uygulandı; ilk panelin kalan maliyeti ve büyük ölçek açık.** Yerel `f55880c` derlemesinin iki ters sıralı native kıyasında ilk panel 33,35–36,16 ms, ekleme 43,22–47,20 ms, kayıt ortancası 23,87–23,98 ms oldu. Son referans aramasının yeniden kullanımı ilk panelde de kazanç verdi. Son WASM kıyasında pahalı ilk pan karesi 19,97–20,44 → 14,13–15,20 ms; bütün çıktı ve pikseller temel sürümle eşit. Önceki 19,86 ms sıçrama, 576 karede gerçek thread CPU süresini de kaydeden tanıda tekrarlanmadı; nedeni hâlâ kanıtlanmadı. Tam kapı, gerçek macOS pencere testi ve mevcut üç hız kapısı geçti. Worker aktarımı/tarayıcı sunumu ve FPS ölçülmedi; insan kabulü ayrı. App’e özel koşul, yeni bağımlılık veya gevşetilmiş bütçe yok. Birleştirme veya push yapılmadı. [Ölçümler ve Rust denetimi](performance.md).
+
+## 2026-10-06 — Performans iyileştirmelerinin kapsamı
+
+**İstek.** Kurucu App'in bir kanıt uygulaması olduğunu vurguladı; iyileştirmelerin genel Desen mimarisine yapılmasını ve Rust'ın gücünden yararlanılmasını istedi.
+
+**Karşılığı.** Profilde bulunan gereksiz ağaç dolaşımı, yerleşim girdisi kopyaları ve child indekslerinin yeniden kurulması ortak engine'de giderilir. Tekrar kullanım gerçek yapı ve property değişimlerine dayanır. App'e özel bir koşul, ayar veya bütçe değişikliği eklenmez.
+
+**Durum: bu ortak bakım uygulandı; ilk kurulum ve pahalı geçişler açık.** Tam kontrol, üç yeniden kurma, gerçek macOS pencere testi ve canlı web kontrolü geçti. Yoğun başlangıç yükündeki ölçümler kabul sayılmadı. Yük azaldığında ardışık üç karşılaştırmada seçim 13,23–13,29 ms, kayıt 40,35–40,72 ms ile mevcut kapılar geçti. Yoğunluk 2'de kaydırma/zoom ortancaları 13,97/14,14 ms oldu. İlk panel açılışı ve ekleme maliyetleri sürer; insan kabulü ayrı kalır. [Kontroller ve sınırlar](performance.md).
+
+## 2026-10-06 — Seçim, property kaydı ve R7205 bakımı
+
+**İstek.** Kurucu açık hız bütçesi aşımlarının ve seçim geçişindeki `R7205`'in vizyona sadık, evrensel mimariyle çözülmesini istedi. Hedef büyük ekiplerin de kullanabileceği Desen'dir.
+
+**Karşılığı.** Ortak engine'de eski sanal alt ağaç ölçümü geçersiz kılınır; yerleşim önbelleği kendi okuduğu property sonuçlarını izler; hatasız belgenin checker tür bilgisi aynı düğümlerin derlenmesinde tekrar kullanılır. App'e özel yol, tasarım değişikliği veya bütçe gevşetmesi yoktur. Ölçüm geçerliliği schema/03 S7'de netleştirilir.
+
+**Durum: bu bakımın otomatik ve canlı kontrolleri kapandı; insan kabulü ayrı.** Eski commit'te hatayı yakalayan iki regresyon testi güncel kodda geçer. Tam kontrol seti, üç arayüzden yeniden kurma ve gerçek macOS pencere testi geçti. Canlı web'de seçim geçişi ve Properties kaydırması diagnostic üretmedi. Üç release koşusunda seçim ortancaları 14,67–14,86 ms, kayıt 40,79–41,23 ms; yeniden açma 9,06 ms ile değişmeyen kapılar geçti. İlk panel açılışı, ekleme, pahalı tek kareler ve yoğunluk 2'de hareket hedefi açık kalır; büyük liste yol haritası da sürer. [Ölçümler ve sınırlar](performance.md).
+
+## 2026-10-06 — Dünden beri vizyon ve mimari sınırı
+
+**Soru.** Kurucu 5–6 Ekim değişikliklerinin vizyonu ve mimariyi bozup bozmadığını teyit istedi.
+
+**İnceleme.** `2fa36e1`–`466e9d6` değişikliklerinde App'e özel engine koşulu veya ürün koduna App paketi bağımlılığı saptanmadı. App görünüm ve akışı kendi `.dsn` tasarımında; engine hareket/boyut/açı olaylarını, genel yerleşimi ve çizimi sağlar. Resize/rotate isabet ölçüleri App'te yazılıdır. `AGENTS.md` ilkeleri ve ürün bağımlılıkları bu aralıkta değiştirilmemiştir. Bu kod incelemesi yeni bir tam test koşusu değildir; bütün olası tasarımlar için kusursuzluk garantisi vermez.
+
+**O sıradaki açık işler.** Seçim 19,79 ms ve kayıt 56,07 ms bütçeleri aşmıştı; bu ölçümler `4844003` aşamasına aittir. Seçim geçişindeki `R7205` ve hız kapılarının sonraki bakımı üstte kaydedilmiştir. İnsan kontrolleri ve büyük ölçekli performans işleri açıktır; sınır incelemesi bunların kabulü değildir.
+
+## 2026-10-06 — Hover çizgisi ve instance içinde çift tıklama
+
+**İstek.** Kurucu kesikli mor işareti yalnız hover için istedi. Instance içindeki Thing tek tıklamayla seçilmeyecek; parent seçiliyken child'a çift tıklamayla girilecek. Template ve instance içindeki seçili Thing düz mor olacak.
+
+**Karşılığı.** App mevcut `interaction.pointer.double-click` olayını kullanır; her çift tıklama gerçek runtime ağacında bir parent–child adımıdır. Slot fill aynı sınırı izler. Layers'tan doğrudan seçim korunur; iç Thing'in taşıma ve tutamaç kısıtları değişmez. Template tanımının normal çocukları doğrudan seçilebilir. Seçili iç Thing'in düz çizgisinin üzerine kesikli hover eklenmez; yalnız seçim pasif child çizgilerini açmaz. `selection-mark` örnekleri düz iç seçim ve kesikli iç hover'ı ayrı gösterir.
+
+**Kontrol.** 97 App arayüz testi, 12 kurulum/inceleme testi, 1121 core testi ve gerçek macOS pencere testi geçti. Çift tıklama regresyonu önceki pakette başarısızdır. Web’de tek tıklama parent’ta kaldı; çift tıklama iç metni düz mor ve tutamaçsız seçti.
+
+**Durum: uygulandı; insan kontrolü açık.** Önceki kayıttaki hover ve seçimde aynı kesikli çizgi kararı bu istekle değişmiştir. Uzun, ignored üç yeniden kurma koşusu bu turda tekrar çalıştırılmadı. Önceki performans ve R7205 bulguları açık kalır.
+
+## 2026-10-06 — Instance tutamaçları ve iç katmanlar
+
+**İstek.** Kurucu önceki instance tutamaçlarını kapatma isteğini değiştirdi: instance kökü boyutlandırılıp döndürülsün; yalnız instance içindeki kesikli işaretler tutamaçsız kalsın. Sık noktalı görünümün yerine daha boşluklu çizgi, iç Thing'ler için Layers'tan seçim istedi.
+
+**Karşılığı.** Instance ancestor'ı bulunmayan instance kökü mevcut seçim jestlerini kullanır; genel `set` komutları instance'ın boyut/açı override'larını yazar. İç Thing'ler, slot fill'ler ve iç içe instance'lar tutamaçsız ve sürüklenemez kalır. İç işaretler `dashed`, 1 px kalınlık, 3 px çizgi, 2 px boşluk ve 1 px köşe radius'u kullanır. Layers kaynak ağacına instance'ların bütün örnek ve kopyalardaki runtime içlerini ekler; özel satır tam kendi node'unu seçer, Properties `source`'u düzenler. Slot fill her runtime kopyasında bir kez gösterilir; kapalı üst dallar canvas seçimiyle açılır. Engine veya komut modeli değişmez.
+
+**Kontrol.** Tam kontrol seti ve üç arayüzden yeniden kurma koşusu geçti. Dört yeni Layers testi eski pakette başarısızdır. Web'de instance kökünün tutamaçları ve Layers'tan iç metin seçimi görüldü; gerçek macOS pencere testi geçti. Bağımsız inceleme tamamlandı. Seçim 19,79 ms, kayıt 56,07 ms: hız kapıları geçmedi; karşılaştırma [performans belgesinde](performance.md). Yeniden açma 9,58 ms ile geçti.
+
+**Durum: uygulandı; performans ve insan kontrolü açık.** İnsan adımları [koşu listesinde](../app/docs/human-run.md). Önceki `R7205` bulgusu bu turda kapandı sayılmaz.
+
+## 2026-10-06 — Instance içi noktalı işaret
+
+**İstek ve karşılığı.** Kurucu iç işaretleri daha kısa, noktaya yakın ve köşelerde iri birleşimler olmadan istedi. App’in `selection-mark/instance-child` örneği ve hover/seçim instance’ları mevcut `dotted` stilini kullanır; kalınlık 1 ekran pikselidir. Yuvarlak noktalar ve küçük köşe uçları ortak PA4 çiziminden gelir. Hover ve seçim görünümü aynı kalır. Dört ilgili test ve 93 arayüz testi geçti; nokta kontrolü önceki paketle başarısızdır. Web’de görsel doğrulandı, macOS güncel tasarımla açıldı; bağımsız inceleme tamamlandı. Önceki hız ve R7205 bulguları açık kalır.
+
+**Sonraki istek.** Kurucu bu görünümü fazla sık buldu; yukarıdaki yeni karar daha boşluklu kesikli çizgi kullanır. Bu kayıt önceki uygulama ve kontrolleri anlatır.
+
+## 2026-10-06 — Kök adıyla seçim ve instance jestleri
+
+**İstek.** Kurucu, görünür tutamaçları olmayan instance’larda resize/rotate imleçlerinin ve jestlerinin hâlâ çalıştığını; ikinci tıklamada Properties açık kalırken seçim çizgisinin kaybolduğunu bildirdi. Bağımsız köklerin gövdeden yeni seçilmemesini veya hover işareti almamasını; yalnız ad hover’ının kök hover’ını ve ad rengini, ad tıklamasının kök seçimini üretmesini istedi.
+
+**Karşılığı.** App instance ve instance içi seçimlerde işaretin eksenini `none` yapar. Bağımsız kök gövdesi yeni kök seçimi ve hover üretmez; önceden seçili kök gövdesinden taşınabilir, seçili instance’a hareketsiz ikinci tıklama içine girebilir. Her bağımsız kökün adı vardır: örnek adı yoksa kaynak Thing’in adı gösterilir. Ad yalnız kendi hover’ında veya kök seçiliyken renklidir. Kesik çizginin ikinci tıklamada görünmemesi web’de eski renderer derlemesiyle tekrarlandı; yeni derlemede çizgi görünür. Tam kontrol seti, üç arayüzden yeniden kurma ve native pencere testi geçti. İnsan adımları işaretsizdir. Seçim hız bütçesi açık; ölçümler [performans belgesinde](performance.md).
+
+**Sonraki istek.** Yukarıdaki yeni karar instance kökünde tutamaçları ve jestleri geri açar; instance içindeki Thing'ler pasif kalır. Kök adıyla seçim kuralı sürer.
+
+**Açık bulgu.** `toolbar/select` kökünden `Add` instance’ına geçerken tek `R7205` çıkıyor; Properties yerleşimi sonraki karede tamamlanıyor. Aynı adımlar `b2984c3` paketinde de aynı uyarıyı verdi. Kök neden henüz doğrulanmadı; bu eski yerleşim sorunu bu seçim düzeltmesiyle kapandı sayılmaz.
+
+## 2026-10-05 — Template ve instance işaretleri
+
+**İstek.** Template hover/seçim mor olsun; instance köşe tutamaçlarını göstermesin. Kurucu, instance’ın doğrudan altındaki bütün Thing’lerin iki durumda da aynı kesik mor çizgiyle, seçim kalınlığında görünmesini ve instance içindeki Thing’lerin sürüklenmemesini istedi.
+
+**Sonraki istek.** Instance köşelerini kapatma isteği 6 Ekim'deki yeni kararla değişti; iç Thing'lerin sürüklenmemesi sürer.
+
+**Karşılığı.** Mevcut `CanvasNode.template`, kaynak belge ve runtime ağaç bilgisi kullanılır. `selection-mark` renk, çizgi türü ve tutamaç görünümünü parametrelerle taşır; iç işaretler bu şablonun pasif instance’larıdır. Sürükleme yalnız gerçek instance ancestor’ı bulunmayan Thing’lerde hazırlanır; slot fill’ler de içeridedir. App backend’i eklenmez. CPU renderer’ın mevcut `dashed` ve `dotted` değerlerini atladığı testte bulundu; eksik çizim desteği PA4’teki ortak kurala göre tamamlandı. Doğrulama üstteki seçim kaydında; insan koşusu listede.
+
+## 2026-10-05 — Sürekli girdide genel mimari maliyeti
+
+**İstek.** Kurucu hızlı yön değişimi ve zoom'daki takılmayı bildirdi; web'in macOS'tan daha belirgin olduğunu söyledi. İncelemenin bütün Desen mimarisini kapsamasını istedi.
+
+**Karşılığı.** Web engine/çizimi mevcut #13 kararına uygun Worker'a taşınır. Ortak engine'de gereksiz yerleşim girdisi kopyası; çizicide sabit kaplamayı ve opak rengi piksel piksel tekrar işleme giderilir. Mesaj sırası ve piksel sonucu korunur. App tasarımı değişmez. Tam kapı, üç yeniden kurma ve gerçek macOS pencere koşusu geçti; bağımsız inceleme yapıldı. Ağır web ölçümünde pan/zoom 72–81 ms’den 19–20 ms’ye indi. 16 ms hareket hedefi hâlâ açık; bu sonuç tam akıcılık kabulü sayılmaz. Ölçüm ve sınırları [performance.md](performance.md)’dedir. İnsan kontrolü listede bekliyor.
+
+## 2026-10-05 — Kaydırma uyarısı ve genel hız bakımı
+
+**İstek.** Kurucu bakımın App’e özel yama olmadan yapılmasını istedi; `toolbar` kökü seçiliyken Properties kaydırmasında `R7205` gördü. macOS imlecinin son derlemeyle düzeldiğini ayrıca bildirdi.
+
+**Neden ve karşılığı.** İç içe sanal listelerde dış öğenin gerçek `fit` ölçümü, alt öğelerin tahminlerini içeriyordu; kaydırınca ölçüm tekrar değişiyordu. Gerçek ölçüm aynı alandaki içeriği ölçer, pencere dışındaki öğeleri dizmez veya çizmez. Ayrı scroller bağımsız kalır. Hız profilinde değişmeyen dil şeması tekrar çözülüyor ve paylaşılan tür dalları tekrar denetleniyordu. Şema türleri/imzaları paylaşılır; yerel state türünün aynı derinlikteki denetimi tekrar yapılmaz. Hücre sayacı da değişen ifade düğümünün ortak alt ağaçlarını baştan saymaz. Belge doğrulaması, hücre sınırı, üç geçiş sınırı ve hız bütçeleri korunur. Seçim ve yeniden açma testleri artık süreyi yalnız yazdırmaz, sınırı da doğrular. İmleç için mevcut AppKit tracking ve görünür imleci yeniden uygulama testleri korunur.
+
+**Kontrol.** Yeni regresyonlar eski davranışta başarısızdır. Tam kontrol, üç arayüzden yeniden kurma ve gerçek macOS pencere koşusu geçti. Üç boyutta 252 Properties kaydırması ve canlı web’de aşağı/yukarı kaydırma `R7205` üretmedi. Son release kapıları: seçim 14,7 ms, commit 48,0 ms, yeniden açma 10,3 ms. Web 8000 ve macOS son kaynakla açık. **Durum: uygulandı; insan koşusu listede bekliyor.**
+
+## 2026-10-05 — Dış kenarlık ve aynı şablonda hover çeşidi
+
+**İstek.** Root ismi el imleci göstermesin; isim veya çizimde hover, seçimin iki katı kalınlıkta dış kenarlık ve mavi isim üretsin. Seçim ve hover birlikte kalsın. Kurucu hover’ın aynı `selection-mark` şablonunda tutamaçsız çeşit olmasını istedi.
+
+**Karşılığı.** App tasarımında aynı şablon iki instance olarak kullanılır; hover çeşidi `strokeWidth: 2` taşır ve jest/tutamaç eksenini açmaz. İki çizgi `outside` kullanır, ortak geometri hesabı dönüşümleri takip eder. İsimdeki `pointer` satırı kaldırılır; görünüm mevcut hover okumalarından gelir. Engine veya backend geliştirmesi gerekmedi; insan kontrolü ayrı listede bekliyor.
+
+## 2026-10-05 — Kontrol gövdesini metinden ayır; toolbar’ı template yap
+
+**İstek.** Kurucu, App kontrollerinde gövde ile metnin ayrı Thing’ler olmasını, buton örneklerinin `Button` yazmasını ve araç seçme mantığının bağımsız `toolbar` template’ine taşınmasını istedi.
+
+**Karşılığı.** Buton, liste kontrolü, seçim oku ve input çerçevesi child metinden ayrıldı. Toolbar kendi Add/Select seçimini `bind` ile host’a iletir; Delete özel olaydır. Screen yalnız instance ve belge komutu bağlantısını taşır. Engine veya backend geliştirmesi gerekmedi. İnsan kontrolü ayrı listede bekliyor.
+
+**Kontrol.** Tam kontrol seti, arayüzden yeniden kurulum ve gerçek macOS pencere testi geçti. Son release ölçümünde seçim 20,9 ms ve commit 66,8 ms ile bütçeleri aştı; performans işi sürüm belgesinde açık tutuldu.
+
+## 2026-10-05 — Bütün katmanları açma/kapama ve macOS imleci
+
+**İstek.** Açma/kapama bütün çocuklu katmanlarda çalışsın; yapraklarda görünmesin. Tutamaç hover’ı ve jestler çalışırken imlecin pırpırlayıp normale dönmesi düzelsin. Kurucu bunun macOS App’te olduğunu belirtti.
+
+**Karşılığı.** App’in `layer-row` template’i bütün kaynak ağacında kullanılır; kapatma belgeyi veya canvas’ı değiştirmez, canvas seçimi üst dalları açar. Native shell, AppKit’in desteklemediği `ActiveAlways + CursorUpdate` birleşimini kullanıyordu. Hover sürekli izlenir; imleç için key window’da çalışan ayrı tracking alanı kurulur. Engine veya tutamaç tasarımına özel bir davranış eklenmez. **Doğrulama.** Yeni katman testi eski pakette başarısız, güncel pakette başarılıdır. AppKit tracking testi önce hatayı yakaladı; düzeltme sonrası ve gerçek pencere smoke koşusu geçti. Tam kontrol seti ve üç arayüzden yeniden kurma testi geçti. **Durum: uygulandı; insan kontrolü bekliyor.**
+
+## 2026-10-05 — Çeşitleri şablon altında seçmek ve düzenlemek
+
+**İstek.** Kurucu bütün çeşitli App şablonlarını hiyerarşik göstermeyi; çeşidi canvas veya Layers’tan seçince değerlerini sağ panelden düzenlemeyi ve yeni çeşit oluşturmayı istedi. Parametre ve ifadelerin input olarak kalmasını kabul etti; hover gibi durumlar da genel mekanizmayı kullanmalı.
+
+**Uygulama.** Mevcut `structure.example` argument/state/forced alanları ortak tanımdan ayrı düzenlenir. Her dal aynı kaynak ağacını gösterir. `+ Variant` seçili örneği kopyalar; genel `set` ve checker ile yazılır. Çeşit adı runtime davranışı seçmez; davranışın mevcut parametre/state/readout bağı korunur. **Doğrulama.** Beş yeni App testi eski pakette başarısızdır; güncel 83 App testi, tam kontrol seti ve üç yeniden kurma testi geçti. Canlı web’de hiyerarşi, çeşit seçimi ve inspector doğrulandı. **Durum: uygulandı; insan kontrolü bekliyor.**
+
+**Hız kontrolü.** Tek başına release ölçümünde commit 59,1 ms çıktı; önceki paket aynı engine ile 51,3 ms. İlk başlatma 101,1 ms; önceki paket 89,8 ms. 50/100 ms bütçeleri değiştirilmedi; bu aşama bu iki sınırı karşılamıyor.
+
+## 2026-10-05 — İsimlerin eski yeri ve görünür seçim ölçüleri
+
+**İstek.** İsim yazıları eski yerine dönsün; seçim çizgisi ve tutamaçlar küçük ve ince görünmesin.
+
+**Karşılığı.** Yazı root’un 4 px üstündedir. Etiketin boş dolgu alanı kaldırılır; metin App katmanında tutamaçların üstünde kalırken görünür köşe karesini örtmez. Kamera ölçeği ters çevrilir; ekran yoğunluğuna ikinci kez bölünmez. Tutamaç görünür 8 px, çizgi 1 px’tir; Retina’da da aynı görünür ölçü korunur. Algılama alanları App’in 16 / 16 / 6 görünür px tercihini fiziksel ölçüye çevirir. Engine ve dört instance kurulumu değişmez. **Durum: uygulandı; insan kontrolü bekliyor.**
+
+## 2026-10-05 — Tutamaç hover’ı ve dört instance’ın kurulması
+
+**İstek.** Canlı tutamaç hover’ını düzelt; `structure.each` ile dört instance üretimini şimdilik koru ve gerekçesini açıkla.
+
+**Tanı ve çözüm.** İsim etiketi üst köşenin girdisini örtüyordu. İlk düzeltmede App seçim katmanı üste alındı ve etiket uzaklaştırıldı; kurucu bunu istemedi. Güncel yerleşim üstteki kayıttadır. Ayrıca genel `pointer.position(local)` okuması pointer değişimini bağımlılık olarak izlemiyordu. Engine güncel koordinatı handler’dan önce yayımlar; yalnız bu okumaya bağımlı ifadeler yenilenir. Dört köşe ve iki ekran yoğunluğu gerçek pointer girdisiyle sınanır.
+
+**Doğrulama.** Tam kontrol seti, üç arayüzden yeniden kurma testi, dört köşede canlı web kontrolü ve iki native smoke koşusu geçti. Ayrı hız kontrolünde 50 ms bütçesi kararlı geçmedi: aynı koşullarda eski commit’in üç medyanı 51,64 / 58,79 / 52,17 ms; yeni sürümün 54,27 / 54,92 / 49,63 ms. Hız sorunu kapanmış sayılmadı.
+
+**Şimdilik korunan tercih.** `structure.each` dört gerçek template instance’ı üretir; tek yerleşim ifadesi ve sabit köşe anahtarları için seçildi. Zorunlu bir App pratiği değildir. Dört sabit köşeyi ayrı instance olarak kurmak mevcut Layers arayüzünde daha kolay incelenebilir; görünüm paylaşımı zaten template tarafından sağlanır. Kurucu bu tur çoğaltmayı değiştirmemeyi istedi. **Durum: uygulandı; insan kontrolü bekliyor.**
+
+## 2026-10-05 — Tasarımın pointer davranışı App seçimini etkilememeli
+
+**Soru.** Tuval yalnız gösterim yapıyorsa tasarımın `passthrough` değeri neden frame’in seçilmesini engelliyor?
+
+**Tanı.** `node-view` girdiyi kapatıyor; tasarımın handler’ı çalışmıyor. Fakat App’in kendi click/press filtresi kaynak node’un `passthrough` değerini okuyup seçimden çıkarıyor. Çalışma davranışının anlamı böylece düzenleme seçimine taşınıyor. 08 §9.4 madde 1 bu filtreyi tarif ederken §9.3 madde 7 tasarımın App arayüzünü etkilemeyeceğini söylüyor; çelişki var. Önceki tanı mekanizmayı açıkladı ama bu ihlali belirtmedi. **Çözüm.** Kurucunun devam talimatıyla App’in click/press filtresi kaynak `passthrough` değerini okumaktan çıkarıldı; §9.4 aynı yalıtım kuralına bağlandı. Çalışan tasarımın pointer davranışı korunur. **Durum: uygulandı; insan kontrolü bekliyor.**
+
+## 2026-10-05 — Tutamaç ayrı template; frame tıklamasının tanısı
+
+**İstek.** Tutamaç normal ve hover örnekleri olan bağımsız bir template olsun; seçim kenarlığı bunu instance olarak kullansın. Frame’in gövde/kenar tıklamasıyla seçilememesi yalnız tanılansın.
+
+**Karşılığı.** `selection-handle` çizimi ve iki durumunu taşır; `selection-mark/corner` dört instance üretir. Hover ve pointer konumu tutamaç template’inin içinde okunur; örnekler `hovered` argument’ıyla normal/hover durumunu açıkça gösterir. Frame, çizgi ve tutamaçlar `passthrough: true` olduğu için App’in mevcut seçim filtresi bunları atlar; isim etiketi doğrudan kökü seçer. Dolgusuz olması neden değildir. Bu turda yalnız tanı istendi; sonraki sızıntı düzeltme talimatıyla üstteki kayıtta giderildi. **Durum: uygulandı; insan kontrolü bekliyor.**
+
+## 2026-10-05 — İki tutamaç davranışının alanlarını tasarımcı yönetir
+
+**Karar.** Kurucu, resize ve rotate algılama alanlarının engine sabiti olmasını reddetti; iki davranışın parametrelerle ayrı yönetilmesini istedi. `resizable.hit-size`, `rotatable.hit-size` ve `rotatable.hit-offset` tasarım değerleridir. Genişlik yoksa pointer alanı üretilmez; sıfır genişlik alanı kapatır. Ortak noktada resize önceliklidir. App seçim template’i 16 px resize, 16 px rotate ve 6 px uzaklık yazar; bu ölçüler App tasarım tercihi, engine varsayılanı değildir. Kurucu ilk denemede geçişte boşluk gördü; yalnız çapraz testin yetersiz olduğu doğrulandı. Rotate bölgesi köşenin dış çevresini kapsar; dört köşe, beş yaklaşım yönü ve iki ekran yoğunluğu test edilir. **Durum: uygulandı; insan kontrolü bekliyor.**
+
+## 2026-10-05 — Tutamacın dışından döndürme
+
+**İstek.** Köşe merkezinden biraz uzakta sürükleme döndürsün; davranış App seviyesinde tasarlanabilsin.
+
+**Karşılığı.** Mevcut `manipulation.rotatable` köşe jesti ve iki boyutlu transform aktarımı genel engine özelliği olarak tamamlanır. App template’i jesti etkinleştirir; App instance’ı bildirilen açıyı belge komutuna bağlar. Engine App’i tanımaz. Kurucu tutamaçların biraz küçültülmesini istedi. App tasarımında ölçü 10 fiziksel px olarak ayarlandı; kamera ve Thing ölçeği bu ölçüyü büyütmez. **Durum: uygulandı; insan kontrolü bekliyor.**
+
+## 2026-10-05 — Tuvaldeki isim etiketinden seçim
+
+**İstek.** Thing üstündeki ada tıklamak ilgili kökü seçsin; isim yalnız kök seçiliyken seçim kenarlığıyla aynı renkte olsun. Davranış App seviyesinde tasarlansın.
+
+**Karşılığı.** `example-name` template’i sıradan click ile `press` üretir; App instance’ı etiketin bağlı olduğu örnek kökünü seçer. Seçili kökün adı mevcut seçim mavisini, diğer adlar mevcut griyi kullanır. Engine değişmez. **Durum: uygulandı; insan kontrolü bekliyor.**
+
+## 2026-10-05 — Genel boyutlandırma ve oran kilidi
+
+**İstek.** Yeniden boyutlandırma sağ panel property'leriyle kurulabilsin; oran kilitliyse orantılı, değilse serbest olsun. Children mevcut layout kurallarını izlesin. Seçim köşelerindeki küçük kutucuklar ve davranışları App'in kendi tasarımında tanımlansın; App backend'i veya ayrı auto-layout özelliği eklenmesin.
+
+**Karşılığı.** Mevcut `manipulation.resizable` engine desteği tamamlandı; yeni boolean `lock-aspect-ratio` ölçülen başlangıç oranını korur. `geometry.size.aspect-ratio`'nun numeric fit türetmesi korunur. App seçim template'i görünür tutamaçları çizer; boyut komutları children'ı yeniden yazmaz. [Teknik sınır](decisions/thing-resizing.md). **Durum: uygulandı; yeni insan adımları kabul bekliyor.** Otomatik doğrulama insan kabulü sayılmaz.
+
+## 2026-10-04 — Thing sürükleme genel Desen özelliği olmalı
+
+**İstek.** Sağ paneldeki property'lerle sürükleme davranışı tasarlanabilsin. App'e özel backend yapılmasın; gereken eksik genel engine desteği tamamlansın. App'in sonsuz tuvalinde Thing'e basınca seçim başlasın, önceden seçmek gerekmesin ve bırakınca seçim kalsın.
+
+**Karşılığı.** Genel `manipulation.movable` olayları ve App'in kendi `.dsn` tasarımındaki belge komutları kullanılır. Engine Thing konumunu kendisi değiştirmez. Page kökü, iç Thing ve template sunumu kendi veri modellerinde taşınır; iptal başlangıç belgesini korur. [Sınır ve gerekçe](decisions/thing-movement.md). **Durum: kapandı (uygulama).** Tam kapı, yeniden kurma, hız bütçeleri ve native pencere smoke testi geçti; canlı web sürükleme doğrulandı. macOS canlı sürükleme ve yeni insan adımları kabul bekler. Otomatik test ve canlı kontrol insan kabulü sayılmaz.
+
+## 2026-10-04 — Desen App ve genel sistemlerin kaynak ayrımı
+
+**İstek.** Playground/editör bundan sonra Desen App, kısaca app olarak anılsın. Tasarımcıya verilecek ürün ile mimarinin kanıt uygulaması aynıdır. Aynı kök içinde App’in kodları genel engine/geliştirici ve ticari sistemlerin kodlarıyla karışmasın; açılışta kendi taşınan paketini açmaya devam etsin.
+
+**Karşılığı.** Paket, ürün belgeleri, başlatıcılar ve App testleri `app/` alanındadır; genel sistemler `crates/`, `docs/`, `tools/`, `scripts/` ve `trials/` altında kalır. Native App test beklentileri yalnız geliştirme test derlemesine girer. [Kaynak sınırı](decisions/app-source-boundary.md) aynı Git geçmişini ve mevcut paket kimliklerini korur; ayrı Git/lisans kararı verilmiş sayılmaz. Tam kapı, kendini kurma ve native pencere testleri geçti. Bu taşıma yeni görünüm/davranış veya insan kabulü eklemez.
+
+## 2026-10-04 — Tasarım ekranı kendi ölçüsünü taşımalı
+
+**Karar.** Kurucu, sonsuz tuvaldeki ekranın cihaz veya görünür canvas boyutunu kullanmasını hata olarak tanımladı. Boyut Screen Thing'ine atanır; Screen root'ta `fill` engine tarafından reddedilir ve seçenek olarak sunulmaz. Playground tasarım örnekleri için 1440×900 px seçildi. Child Thing'lerin parent'larını doldurması korunur.
+
+**Belge düzeltmeleri.** Playground ana ürünün gelişen sürümüdür; mevcut dropdown anlatılır. Henüz editörde kaydetme yoktur, kaynak arşiv önbelleği tasarım kaydı değildir. Bütün UI/ajan kontrolleri 8000'de yürür. Tam tasarımı aynı editör içinde adım adım kurma hedefi sürer; bütün olası devamları hesaplama talebi kurucuya ait değildir.
+
+**Doğrulama.** Pencere/camera değişimi ve root'un kendi ölçüsünü değiştirme regresyonları geçti; Screen checker, seçenek ve runtime kontrolleri aynı kuralı izliyor. Tam kapı ve üç arayüzden yeniden kurma testi geçti. Canlı web menüsünde `fill` sunulmuyor. Yeni insan adımları kabul bekler; ayrı R7205 kaydı açık kalır.
+
+## 2026-10-04 — Aynı ürünün gelişimi ve kendini kurma kanıtı
+
+**İstek.** Playground ana ürünün gelişen tasarımıdır. Bugünkü sınırlı imkânlar ve zor property girişi hata sayılmadan, vizyonla çatışan ve ajanları yanlış yönlendiren noktalar incelensin; güncel editörün kendi arayüzünden kurulabildiği doğrulansın.
+
+**Bulgu.** Güncel tasarımdan üretilen tam UI yeniden kurma testi tekrar geçti (233,65 s); dropdown, renk örneği ve accordion da kuruluyor. Davranışlar bugün ham Desen ifadeleriyle giriliyor; bu test yardımsız insan kullanımının kabulü değildir. İnceleme sırasında Screen çizimi gerçek canvas kutusunu viewport sayıyordu; pencere değişince örnek de boyut değiştiriyordu. Bu yanlış kural sonraki “Tasarım ekranı kendi ölçüsünü taşımalı” kararıyla düzeltildi. Sürüm 1'deki “gerçek bir ürün tasarlamak değil” cümlesi, eski dropdown kapsamı ve sürüm 2'de kayıt/port talimatları güncel ürün tanımıyla birlikte okununca yanıltıcı. İnceleme tek başına uygulamayı değiştirmedi; sonraki açık kurucu talimatıyla ekran bağımlılığı ve bu eski belge cümleleri düzeltildi.
+
+## 2026-10-04 — Property-row tuvalinde zoom ve R7205
+
+**İstek.** Web’de `property-row` template’i açıkken zoom sırasında çıkan yerleşim uyarısının kaynağı düzeltilsin. macOS aynı engine uyarılarını log’da bildirir.
+
+**Bulgu.** Kendi yerel kutusu gereksiz viewport dönüşümünden geçirilince zoom 0,1 altında 320 px, 319,99999999999994 px okunuyordu. Bu ölçüyü yeniden kullanan sıradan bir `.dsn` tasarımı her karede R7205 üretiyordu. Engine kendi yerel bounds/content ölçüsünü tam döndürecek şekilde düzeltildi; eksik Thing ve tekil dönüşüm kontrolleri korundu. Uyarı ve üç pass sınırı değiştirilmedi. Canlı `property-row` olayının aynı nedenden kaynaklandığı henüz kesinleşmedi. Daha sonraki web kontrolünde Playground Screen seçiliyken Properties paneli kaydırıldığında dört R7205 uyarısı yeniden görüldü; mesaj sayısı durdu. Kaynağı henüz doğrulanmadı; bu uyarı kapandı sayılmadı.
+
+## 2026-10-04 — Properties ana parentleri accordion olsun
+
+**İstek.** Ana parentler kapalı gelsin; içindeki parametrelerden en az biri atanmışsa o parent açık gelsin. Tasarım ve davranış Desen template’iyle, backend geliştirmeden kurulsun.
+
+**Karşılığı.** `property-group` template’i bütün satırları parentlerine göre toplar; ataması olan grubun başlangıç state’i açıktır. Elle açıp kapatma aynı Thing’te korunur; seçim değişince atamalar yeniden okunur. Kapalı satırlar mevcut visibility kuralıyla taslaklarını korur. `closed/open` örnekleri kendi çalışma alanındadır. İnsan kontrolü ayrı kabul bekler.
+
+## 2026-10-04 — Seçim neden görünmüyor; renk önizlemesi tasarımın içinde mi?
+
+**İstek.** Seçilen değer input’ta hemen görünsün; seçenekler hover rengi alsın. Renk önizlemesi editörün içinde kurulabilsin ve kendi tasarımında görülebilsin.
+
+**Karşılığı.** İlk karede eski metni tutan genel çizim önbelleği düzeltildi; odak değiştiren bir çözüm eklenmedi. Hover sıradan property ifadesidir. Önizleme zaten `property-row/field/swatch` Thing’idir, ancak tür bilgisi eksik örneklerde çizilmiyordu. `color`, `color-empty` ve `options-hover` örnekleri eklendi. Aynı tasarım mevcut property input’larından kurulabilir; ifadeleri seçerek kurma henüz yapılmış sayılmaz. İnsan kabulü ayrı listededir.
+
+## 2026-10-03 — Property girişlerinin seçilebilir olması
+
+**İstek.** Bütün property’leri boolean, seçenek, sayı/birim, renk ve diğer girişler olarak parent/child sırasıyla belirle; uygun alanları editörün kendi `.dsn` tasarımında seçilebilir yap. Hiçbir property kaldırılmasın; uygun biçimi henüz olmayanlar mevcut input’ta kalsın.
+
+**Karşılığı.** [Katalog](../app/docs/property-controls.md) şemadan üretilir. `property-row` template’i boolean ve sonlu değerleri açılır listeden yazabilir; sayı/birim ve renk girişi ipucu taşır. İfade ve bileşik değer girişi korunur. `value-controls` yalnız giriş bilgisi okur; seçimi mevcut checker ve `run-command` yazar. İnsan denemesi ayrı listededir; otomatik test geçmesi kurucunun kabulü sayılmaz.
+
+## 2026-10-03 — Playground sürümleri ve boş çalışma alanı
+
+**İstek.** Playground sürüm 1 ve sürüm 2 aynı editörün ardışık sürümleridir. Yeni çalışma alanı, tasarımcı Thing ekleyene kadar boş olmalıdır.
+
+**Karşılığı.** `create(page)` yalnız Page belgesi oluşturur; `add` gerçek Thing ekler. Template’ler bağımsız kalır. Ayrımın nedeni [karar belgesinde](decisions/page-workspaces.md), uygulanan kapsam [sürüm 1](../app/docs/version-1.md) belgesindedir. İnsan denemesi yeni ve ayrı işaretlerle bekler.
+
 ## 2026-09-29 — Araç çubuğundaki Delete düğmesi nereden çıktı?
 
 **Soru.** Toolbar'a Add ve Select'in yanına bir Delete düğmesi geldi; neden?
 
 **Açığa çıkardığı.**
-- Düğme MVP 1 planının 3. aşamasındandı: editörü boş bir projeden sadece arayüzle kurmak için bir thing'i silebilmek gerekiyor (08 §8.3 `delete`). Yerleşimi kurucuya ayrıca gösterilmemişti.
+- Düğme Playground sürüm 1 planının 3. aşamasındandı: editörü boş bir projeden sadece arayüzle kurmak için bir thing'i silebilmek gerekiyor (08 §8.3 `delete`). Yerleşimi kurucuya ayrıca gösterilmemişti.
 - Figma'da seçili şey Delete ya da Backspace tuşuyla silinir. Bunun için motora, her tasarımın kullanabileceği genel klavye kısayolları gerekir; bu engine'de henüz yok.
 
-**Durum.** Karara bağlandı: MVP 1'de düğme kalır ([mvp.md](mvp.md), Toolbar). Sezgisel arayüz aşamasında silme Delete/Backspace tuşuna taşınır.
+**Durum.** Karara bağlandı: Playground sürüm 1'de düğme kalır ([playground-v1.md](../app/docs/version-1.md), Toolbar). Sezgisel arayüz aşamasında silme Delete/Backspace tuşuna taşınır.
 
 ## 2026-09-28 — Varsayılan bir ekran boyutu mimariye aykırı değil mi?
 
@@ -24,20 +326,22 @@ Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **u
 
 **Durum.** Kapandı. `fill` bir kök canvas'ın iç kutusunu sıradan scroller kuralıyla dolduruyor; çizilen ekran bu ölçüyü genel `geometry.space.content` okumasıyla alıyor; kutunun güvenli alanı yok. macOS penceresi açıldığı ekranın kullanılabilir alanıyla açılıyor. 1280×800 sadece ekranı olmayan koşularda (testler) kaldı.
 
+**Güncel kural.** Yukarıdaki canvas ölçüsüne bağlama yaklaşımı 4 Ekim kararıyla geçersizdir; tasarım ekranı kendi boyutunu taşır ([08](language/08-document-editor.md) §9.3).
+
 ## 2026-09-28 — Desen arayüzü Desen editöründe kurulabiliyor mu?
 
 **Soru.** Tasarımcı (ya da bir ajan) editörü açıp Desen'in kendi arayüzünü kurabilmeli. Bugün girinti gibi davranışlar formül yazmayı gerektiriyor; `tool-button`'un aktif hâli ya da `property-row`'un hata hâli template sayfasında görünmüyor. Bu vizyondan sapma değil mi?
 
 **Açığa çıkardığı.**
 - Kanıt, arayüzü `.dsn` kodu yazıp editörde göstermekle karşılanıyordu. Gerçek ölçüt, arayüzün editörün içinden kurulabilmesidir (#16).
-- Tasarımcı formül yazmaz; değerleri, state'i ve olayları seçerek kurar (MVP 2 B iddiası). Bunu sağlayacak değer kurucu B1b'dir.
+- Tasarımcı formül yazmaz; değerleri, state'i ve olayları seçerek kurar (Playground sürüm 2 B iddiası). Bunu sağlayacak değer kurucu B1b'dir.
 - Template'ler durumlarını ve çeşitlerini gösteremiyor: 03 §6 tek bir `structure.example` tanır ve o sadece parametre verir. İç state'ler (hata) ve etkileşim hâlleri (hover, odak) gösterilemez.
 - Öneri: template isimli örneklerden oluşan bir liste tanımlar; her örnek parametre değerleri, iç state değerleri ve etkileşim hâlleri verir; template sayfası hepsini isimleriyle yan yana çizer (Figma varyantları gibi). `expand`'in scope'u bunları zaten alır (arguments, states, forced).
 - Önerilen sıra: bellekte düzenleme (E1, sürüyor) → `create` (sayfa ve template) → template örnekleri → B1b. Kabul testi: bir ajan editörün kendi ekranını dosyalara dokunmadan, sadece komutlar ve seçeneklerle yeniden kurar.
 
-**Durum.** Uygulanıyor; kalanlar kurucuyla yapılacak: canlı ajan koşusu, insan kısa koşusu ve görsel gözden geçirme. Soru MVP 1'in iki başarı ölçütü oldu ([mvp.md](mvp.md), Başarı ölçütü).
-- (a) Kendini kurma, zamanlama kapıları dışında, testle kanıtlandı ([mvp.md](mvp.md), Başarı ölçütü): betik yeni bir projeden, çalışan playground'da sadece girdilerle, editor'ün kendi package'ını yorumlar hariç byte byte kuruyor; kurulan editor aynı gezinip kendini aynı karelerle yeniden kuruyor. Değerler Desen metni olarak yazılıyor; seçerek kurma (B1b) MVP 2'de.
-- (b) Template'ler isimli örneklerini yan yana gösteriyor, seçim çerçevesi bir template, Layers template'leri adlandırıyor ve çizilmeyeni soluk gösteriyor. Görsel liste [mvp1-human-run.md](mvp1-human-run.md)'dedir.
+**Durum.** Uygulanıyor; kalanlar kurucuyla yapılacak: canlı ajan koşusu, insan kısa koşusu ve görsel gözden geçirme. Soru Playground sürüm 1'in iki başarı ölçütü oldu ([playground-v1.md](../app/docs/version-1.md), Başarı ölçütü).
+- (a) Kendini kurma, zamanlama kapıları dışında, testle kanıtlandı ([playground-v1.md](../app/docs/version-1.md), Başarı ölçütü): betik yeni bir projeden, çalışan playground'da sadece girdilerle, editor'ün kendi package'ını yorumlar hariç byte byte kuruyor; kurulan editor aynı gezinip kendini aynı karelerle yeniden kuruyor. Değerler Desen metni olarak yazılıyor; seçerek kurma (B1b) Playground sürüm 2'de.
+- (b) Template'ler isimli örneklerini yan yana gösteriyor, seçim çerçevesi bir template, Layers template'leri adlandırıyor ve çizilmeyeni soluk gösteriyor. Görsel liste [playground-v1-human-run.md](../app/docs/human-run.md)'dedir.
 
 ## 2026-09-28 — Canvas'a eklenenlerin durağan olduğunu sistem nereden biliyor?
 
@@ -61,7 +365,7 @@ Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **u
 - Ajan editörü tipli komutlar ve sonlu seçeneklerle kullanır (#16); checker geçersiz tasarımı engeller, evrensel davranışlar hazır gelir (#15).
 - Core ekransız ve platformdan bağımsız olduğu için mimaride engel yoktur; bu yeni bir shell türüdür, core değişikliği değildir.
 
-**Durum.** Açık; MVP 2, mobil shell'ler ve GPU renderer'dan sonra.
+**Durum.** Açık; Playground sürüm 2, mobil shell'ler ve GPU renderer'dan sonra.
 
 ## 2026-09-28 — Ekranı taşıyan bir editör çerçevesi olabilir mi?
 
@@ -73,7 +377,7 @@ Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **u
 - Kurucunun modeli: tasarımcı canvas'ta bir thing ekler ve ayarından onu kök ekran yapar. Bu dilin dosya modeline uyar: bir screen, kök thing'i ekran olan bir dosyadır ve onu editörün `create` komutu yazar (08 §8.3). "Bu thing'i ekran yap", düzenleme aşamasında bu komutun arayüzü olabilir.
 - Açık bir model sorusu: kurucu ekranın yanına deneme tasarımları koymak istiyor. Bugün bir screen dosyasında tek bir kök vardır (02); bir sayfanın birden çok üst düzey thing taşıyabilmesi dil ve belge modelinde bir karardır.
 
-**Durum.** Açık; çerçeve ve önizleme penceresi kaldırıldı, kök doğrudan çiziliyor. Ekran kurma akışı ve sayfada birden çok üst düzey thing düzenleme aşamasında ele alınacak.
+**Durum.** Çalışma alanı ayrımı 2026-10-03 isteğiyle uygulandı: Page boş veya çok köklüdür; screen rolü tasarımcının Thing’e verdiği `structure.screen` satırıdır. Yukarıdaki açıklamalar önceki modelin kaydıdır. Güncel kural: [Page ile Thing ayrımı](decisions/page-workspaces.md).
 
 ## 2026-09-28 — Desen tvOS'ta, watchOS'ta, hatta saatte çalışabilir mi?
 

@@ -1,0 +1,41 @@
+// Draws one thing of the design from data, in edit mode: it looks as its properties say, but nothing in it runs
+// and nothing in it reaches the editor around the canvas.
+thing node-view
+  identity.id: $node.id
+  // nothing drawn can be focused, typed into, scrolled or dragged
+  existence.enabled: false
+  existence.mounted: $node.properties["existence.mounted"] != false
+  // a fixed thing would cover the editor's panels, and a sticky one would stick to the editor's own canvas
+  geometry.position: match $props["geometry.position"] { fixed: absolute, sticky: relative, _: none }
+  // a page is a free board unless it sets its own flow
+  layout.flow: $board and "layout.flow" not in $props ? free : none
+  // presses, hover and cursor fall through to the canvas, which hit-tests the drawn things itself
+  interaction.pointer.passthrough: true
+  // paths whose effect leaves the thing's own drawing, keys that spread does not take (handlers, declarations,
+  // structure.* and existence.mounted), and values the canvas does not compute
+  state.derived: {
+    $blocked = [
+      "system.",
+      "navigation.",
+      "motion.",
+      "interaction.focus.",
+      "accessibility.live-region",
+      "accessibility.semantics.modal",
+      "content.video.playing",
+      "content.audio.playing",
+      "content.embedded",
+    ],
+    $spreadable = to-map(filter(self.data.schema.entries, $s -> match $s.class { leaf: $s.path != existence.mounted and not starts-with("{$s.path}", "structure."), group: $s.shorthand != none, alias | mode-group: true, _: false }), $s -> "{$s.path}", $s -> true),
+    $props = to-map(filter(entries($node.properties), $e -> $spreadable[$e.key] != none and not some($blocked, $p -> starts-with($e.key, $p)) and match $e.value { expr: false, _: true }), $e -> $e.key, $e -> $e.value),
+  }
+  structure.template: true
+  structure.parameters: { $board: boolean = false, $node: Node }
+  structure.example: {
+    node: { id: "example", properties: { geometry.size: 100, appearance.fill.color: #D9D9D9 }, children: [] },
+  }
+  structure.spread: $props
+
+  thing child
+    node: $child
+    structure.instance: node-view
+    structure.each: $node.children as $child

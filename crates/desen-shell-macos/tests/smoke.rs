@@ -1,5 +1,5 @@
 //! `harness = false`: the app itself, in a real window. With
-//! `DESEN_WINDOW=1` it runs the binary twice on `tests/smoke.desen` with a
+//! `DESEN_WINDOW=1` it runs the binary twice on `app/tests/fixtures/smoke.desen` with a
 //! fresh data folder: `--smoke`, which closes its window, then
 //! `--smoke quit`, which quits through `terminate:`. Each run checks
 //! itself (see `platform::smoke`), must end by itself with exit code 0,
@@ -68,7 +68,7 @@ fn main() {
     // An editor that edits and stores a scratch document: the playground as
     // it was before it became a viewer of its own package, kept for the
     // shell's checks, which type, compose, paste and store.
-    let package: PathBuf = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/smoke.desen");
+    let package: PathBuf = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app/tests/fixtures/smoke.desen");
     let data = std::env::temp_dir().join(format!("desen-macos-smoke-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&data);
     let package = package.to_str().unwrap();

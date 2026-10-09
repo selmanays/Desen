@@ -74,11 +74,28 @@ impl Solver<'_> {
         if let (AxisIn::Exact(a), AxisIn::Exact(b)) = (w, h) {
             return Size::new(nonneg(a), nonneg(b));
         }
-        let key = CacheKey::new(w, h, &ctx, self.style(id));
+        let style = self.style(id);
+        let ratio = style.aspect_ratio.filter(|r| r.is_finite() && *r > 0.0);
+        if let Some(scroll) = style.scroll.filter(|s| s.virtualization) {
+            // S3: an unbounded fit viewport takes its whole content size.
+            // A cap, max or aspect ratio can bound it before virtualization.
+            let fitted = [
+                matches!(w, AxisIn::Fit(None)) && !(ratio.is_some() && matches!(h, AxisIn::Exact(_))),
+                matches!(h, AxisIn::Fit(None)) && ratio.is_none(),
+            ];
+            let whole = [Axis::X, Axis::Y].into_iter().any(|axis| {
+                fitted[axis.index()]
+                    && scroll.axis.scrolls(axis)
+                    && style.max(axis).and_then(|l| l.resolve(ctx.reference[axis.index()])).is_none()
+            });
+            if whole && let Some(info) = self.info_mut(id) {
+                info.measure_whole = true;
+            }
+        }
+        let key = CacheKey::new(w, h, &ctx, self.style(id), self.measures_whole(id));
         if let Some(size) = self.s.sizes.get(id, key) {
             return size;
         }
-        let ratio = self.style(id).aspect_ratio.filter(|r| r.is_finite() && *r > 0.0);
         let refs = ctx.reference;
         let (width, height) = match (w, h) {
             (AxisIn::Exact(a), AxisIn::Exact(b)) => (a, b),
@@ -120,7 +137,7 @@ impl Solver<'_> {
         match (w, h) {
             (AxisIn::Fit(cap), AxisIn::Fit(_)) if !self.measures_eagerly(id) => {
                 // Keyed with an open height, which the width never reads.
-                let key = CacheKey::new(w, AxisIn::Fit(None), &ctx, self.style(id));
+                let key = CacheKey::new(w, AxisIn::Fit(None), &ctx, self.style(id), self.measures_whole(id));
                 if let Some(width) = self.s.fit_widths.get(id, key) {
                     return width;
                 }
@@ -140,6 +157,10 @@ impl Solver<'_> {
         if let Some(size) = self.virtual_override(id) {
             return size.get(axis);
         }
+        let previous_domain = self.whole_domain;
+        if self.is_virtual_item(id) && self.info(id).live {
+            self.whole_domain = self.info(id).virt;
+        }
         let pads = self.pads(id);
         let other_axis = axis.other();
         let inner_other = other.map(|o| nonneg(o - pads.along(other_axis)));
@@ -158,6 +179,7 @@ impl Solver<'_> {
                 extent = extent.min(avail);
             }
         }
+        self.whole_domain = previous_domain;
         content.max(extent) + pads.along(axis)
     }
 
@@ -209,17 +231,7 @@ impl Solver<'_> {
     /// scroller's scrolled axes are unbounded (S3).
     fn flow_extent(&mut self, id: NodeId, size: [Option<f64>; 2]) -> Size {
         let fb = match self.style(id).scroll {
-            Some(scroll) => {
-                let scrolled = [scroll.axis.scrolls(Axis::X), scroll.axis.scrolls(Axis::Y)];
-                let open = |a: usize| if scrolled[a] { None } else { size[a] };
-                FlowBox {
-                    size: [open(0), open(1)],
-                    avail: [open(0), open(1)],
-                    reference: size,
-                    scrolled,
-                    origin: Default::default(),
-                }
-            }
+            Some(scroll) => FlowBox::scroller(size, scroll),
             None => FlowBox::plain(size),
         };
         self.run_flow(id, &fb, false)
@@ -312,7 +324,8 @@ impl Solver<'_> {
                     Some(v) => AxisIn::Exact(self.clamp(child, main, v, fb.reference)),
                     None => AxisIn::Fit(None),
                 },
-                // S3: on a scrolled axis `fill` is the scroller's content box.
+                // S3: on a scrolled axis `fill` uses its reference box;
+                // unbounded pan has no reference on that axis.
                 SizeValue::Fill if fb.scrolled[mi] => match fb.reference[mi] {
                     Some(t) => AxisIn::Exact(self.clamp(child, main, t, fb.reference)),
                     None => AxisIn::Fit(None),

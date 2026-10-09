@@ -16,7 +16,91 @@ use crate::syntax::document::{File, FileKind, Member, Package, ThingTree, TypeDe
 use crate::syntax::node::Node;
 use crate::syntax::normal::normalize_package;
 use crate::types::{Type, TypeEnv, TypeName};
-use crate::value::Value;
+use crate::value::{Record, Value};
+
+/// Every plain record in source order, including records nested in an
+/// expression. Package equality compares records as maps; their key order
+/// is also needed to reuse canonical text and diagnostic locations.
+pub(super) fn record_order(package: &Package) -> Vec<Rc<Record>> {
+    fn value(input: &Value, out: &mut Vec<Rc<Record>>) {
+        match input {
+            Value::Record(record) => {
+                out.push(record.clone());
+                for (_, child) in record.iter() {
+                    value(child, out);
+                }
+            }
+            Value::List(items) => {
+                for child in items.iter() {
+                    value(child, out);
+                }
+            }
+            Value::Expr(node) => crate::syntax::normal::for_each_child(node, &mut |child| value(child, out)),
+            _ => {}
+        }
+    }
+    fn members(members: &[(String, crate::syntax::document::Member)], out: &mut Vec<Rc<Record>>) {
+        for (_, member) in members {
+            value(&member.value, out);
+        }
+    }
+    fn types(types: &[TypeDecl], out: &mut Vec<Rc<Record>>) {
+        for declaration in types {
+            for field in &declaration.fields {
+                value(&field.ty, out);
+            }
+            if let Some(alias) = &declaration.alias {
+                value(alias, out);
+            }
+        }
+    }
+    fn tree(tree: &ThingTree, out: &mut Vec<Rc<Record>>) {
+        for thing in &tree.things {
+            for member in thing.arguments.values() {
+                value(&member.value, out);
+            }
+            members(&thing.properties, out);
+        }
+    }
+    let Package { language: _, manifest, contract, types: type_file, variables, pages, templates, samples } =
+        package;
+    let mut out = Vec::new();
+    members(&manifest.options, &mut out);
+    if let Some(contract) = contract {
+        types(&contract.types, &mut out);
+        for declaration in contract.data.iter().chain(&contract.actions) {
+            for parameter in &declaration.params {
+                value(&parameter.ty, &mut out);
+            }
+            value(&declaration.result, &mut out);
+            members(&declaration.options, &mut out);
+        }
+    }
+    if let Some(type_file) = type_file {
+        types(&type_file.types, &mut out);
+    }
+    for collection in variables.values() {
+        value(&collection.ty, &mut out);
+        for entry in &collection.entries {
+            value(&entry.value, &mut out);
+            for mode in entry.modes.iter().flatten() {
+                value(&mode.value, &mut out);
+            }
+        }
+    }
+    for page in pages.values() {
+        for definition in &page.trees {
+            tree(definition, &mut out);
+        }
+    }
+    for definition in templates.values() {
+        tree(definition, &mut out);
+    }
+    for sample in samples.values() {
+        members(&sample.options, &mut out);
+    }
+    out
+}
 
 /// Parses and checks a package's files: `parse-package` then `check`.
 pub fn check_files(files: &[(String, Vec<u8>)]) -> (Option<Package>, Vec<Diagnostic>) {
@@ -47,7 +131,7 @@ pub(crate) fn check(package: &Package) -> Vec<Diagnostic> {
 /// The required engine of a `desen N` package (09 §8.4 item 1): `"N.m"`,
 /// m the highest `since` minor it uses. Every construct of this engine
 /// build is in minor 0, so it is `"N.0"`.
-pub(crate) fn required_engine(language: u32) -> String {
+pub fn required_engine(language: u32) -> String {
     format!("{language}.0")
 }
 
@@ -76,26 +160,54 @@ pub fn type_package(package: &Package) -> Typing {
 
 /// Checks a package whose files `unparsed` did not parse (10 §2.5 item 4).
 pub(crate) fn check_with(package: &Package, unparsed: &[String]) -> Vec<Diagnostic> {
+    check_typed(package, unparsed).0
+}
+
+/// The check and the exact normalized nodes whose static facts it recorded.
+pub(super) fn check_typed(package: &Package, unparsed: &[String]) -> (Vec<Diagnostic>, Package, Typing) {
+    check_prepared(package, unparsed, false).0
+}
+
+type TypedCheck = (Vec<Diagnostic>, Package, Typing);
+type CanonicalCheck = (TypedCheck, Option<super::Canonical>);
+
+/// The check and the canonical digest and byte cost from its printed files.
+pub(super) fn check_canonical(package: &Package) -> CanonicalCheck {
+    check_prepared(package, &[], true)
+}
+
+fn check_prepared(package: &Package, unparsed: &[String], canonical: bool) -> CanonicalCheck {
+    let printable = canonical && crate::syntax::lines::printable_shape(package);
     let normal = normalize_package(package);
     let marks = normal_form_marks(package, &normal);
     let order = manifest_order(package);
-    let docs = file_docs(normal);
+    let docs = file_docs(normal.clone());
+    let canonical = (printable && docs.iter().all(|doc| !doc.text.text().is_empty()))
+        .then(|| super::canonical_key(docs.iter().map(|doc| (doc.path.as_str(), doc.text.text()))));
     let mut out = Vec::new();
     let types = build_types(&docs, &mut out);
     let mut model = Model::new(&docs);
     model.types_unparsed = unparsed.iter().any(|f| f == "types.dsn" || f == "contract.dsn");
     model.contract_unparsed = unparsed.iter().any(|f| f == "contract.dsn");
+    model.unparsed_pages =
+        unparsed.iter().any(|path| matches!(FileKind::of_path(path), Some((FileKind::Page, _))));
     model.unparsed_roots = unparsed
         .iter()
-        .filter_map(|f| {
-            FileKind::of_path(f).filter(|(k, _)| matches!(k, FileKind::Screen | FileKind::Template))
-        })
+        .filter_map(|f| FileKind::of_path(f).filter(|(k, _)| *k == FileKind::Screen))
+        .map(|(_, stem)| stem.to_string())
+        .collect();
+    model.unparsed_templates = unparsed
+        .iter()
+        .filter_map(|f| FileKind::of_path(f).filter(|(k, _)| *k == FileKind::Template))
         .map(|(_, stem)| stem.to_string())
         .collect();
     let empty = TextMap::empty();
     let mut checker = Checker::new(Some(&model), &types, &empty);
+    checker.typing = Some(Typing::default());
     checker.types_file(&docs);
     checker.contract_file();
+    checker.root_names();
+    checker.page_placements();
     checker.manifest(order);
     for index in 0..model.trees.len() {
         checker.tree(index);
@@ -106,7 +218,7 @@ pub(crate) fn check_with(package: &Package, unparsed: &[String]) -> Vec<Diagnost
     checker.unprintable(&docs);
     out.append(&mut checker.out);
     sort_and_dedup(&mut out);
-    out
+    ((out, normal, checker.take_typing()), canonical)
 }
 
 // ---- Normal form (08 §5) ------------------------------------------------------
@@ -114,6 +226,7 @@ pub(crate) fn check_with(package: &Package, unparsed: &[String]) -> Vec<Diagnost
 /// A member whose value or key is not in normal form.
 struct Mark {
     file: String,
+    root: String,
     thing: u32,
     /// The canonical key of a property, or the name of an argument.
     key: String,
@@ -122,20 +235,22 @@ struct Mark {
 
 fn normal_form_marks(original: &Package, normal: &Package) -> Vec<Mark> {
     let mut marks = Vec::new();
-    let pairs = [
-        ("screens", &original.screens, &normal.screens),
-        ("templates", &original.templates, &normal.templates),
-    ];
-    for (folder, before, after) in pairs {
-        for (name, tree) in before {
-            let Some(norm) = after.get(name) else { continue };
-            tree_marks(&format!("{folder}/{name}.dsn"), tree, norm, &mut marks);
+    for (name, before) in &original.pages {
+        let Some(after) = normal.pages.get(name) else { continue };
+        for (tree, norm) in before.trees.iter().zip(&after.trees) {
+            tree_marks(&format!("pages/{name}.dsn"), tree, norm, &mut marks);
+        }
+    }
+    for (name, before) in &original.templates {
+        if let Some(after) = normal.templates.get(name) {
+            tree_marks(&format!("templates/{name}.dsn"), before, after, &mut marks);
         }
     }
     marks
 }
 
 fn tree_marks(file: &str, tree: &ThingTree, norm: &ThingTree, marks: &mut Vec<Mark>) {
+    let root = tree.root().map(|thing| thing.name.clone()).unwrap_or_default();
     for (i, (thing, n)) in tree.things.iter().zip(norm.things.iter()).enumerate() {
         let thing_index = u32::try_from(i).unwrap_or(u32::MAX);
         for (key, member) in &thing.properties {
@@ -144,6 +259,7 @@ fn tree_marks(file: &str, tree: &ThingTree, norm: &ThingTree, marks: &mut Vec<Ma
             if canonical != *key || !same {
                 marks.push(Mark {
                     file: file.to_string(),
+                    root: root.clone(),
                     thing: thing_index,
                     key: canonical,
                     argument: false,
@@ -154,6 +270,7 @@ fn tree_marks(file: &str, tree: &ThingTree, norm: &ThingTree, marks: &mut Vec<Ma
             if n.arguments.get(name).is_none_or(|m| m.value != member.value) {
                 marks.push(Mark {
                     file: file.to_string(),
+                    root: root.clone(),
                     thing: thing_index,
                     key: name.clone(),
                     argument: true,
@@ -434,7 +551,7 @@ impl<'a> Checker<'a> {
     fn entry_screen(&mut self, name: &str, at: &Value) {
         let Some(model) = self.model else { return };
         let Some((index, tree)) = model.screen(name) else {
-            if !model.unparsed_roots.iter().any(|r| r == name) {
+            if model.template(name).is_some() || !model.screen_may_be_unparsed(name) {
                 self.report("D6106", format!("`{name}` is not a screen of this package."), At::Value(at));
             }
             return;
@@ -463,13 +580,83 @@ impl<'a> Checker<'a> {
 
     // ---- Things (03) -------------------------------------------------------------
 
+    fn page_placements(&mut self) {
+        let Some(model) = self.model else { return };
+        for (index, doc) in model.files.iter().enumerate() {
+            let File::Page(page) = &doc.file else { continue };
+            self.set_file(index);
+            for (name, position) in &page.placements {
+                self.identity = Some(format!("{}#page:{}@placements:{name}", doc.path, page.name));
+                if !position.x.is_finite() || !position.y.is_finite() {
+                    self.report(
+                        "D2406",
+                        "A canvas placement has finite x and y coordinates.",
+                        At::Placement(position),
+                    );
+                }
+                if page.tree(name).is_none() {
+                    self.report(
+                        "D1007",
+                        format!("This page has no top-level thing named `{name}` to place."),
+                        At::Placement(position),
+                    );
+                }
+            }
+        }
+    }
+
+    /// A page's roots are siblings; only marked definitions share the
+    /// package-wide screen/template namespace.
+    fn root_names(&mut self) {
+        let Some(model) = self.model else { return };
+        let mut siblings: BTreeMap<_, Vec<usize>> = BTreeMap::new();
+        let mut definitions: BTreeMap<_, Vec<usize>> = BTreeMap::new();
+        for (index, tree) in model.trees.iter().enumerate() {
+            siblings.entry((tree.file, tree.name.as_str())).or_default().push(index);
+            if matches!(tree.kind, FileKind::Screen | FileKind::Template) {
+                definitions.entry(tree.name.as_str()).or_default().push(index);
+            }
+        }
+        for group in siblings.values().filter(|group| group.len() > 1) {
+            for index in group {
+                let tree = &model.trees[*index];
+                let Some(info) = tree.info(tree.root()) else { continue };
+                self.set_file(tree.file);
+                self.identity = Some(info.identity.clone());
+                self.report(
+                    "D1008",
+                    format!("This page has another top-level thing named `{}`.", tree.name),
+                    At::Thing(info.thing),
+                );
+            }
+        }
+        for group in definitions.values().filter(|group| group.len() > 1) {
+            for index in group {
+                let tree = &model.trees[*index];
+                let Some(info) = tree.info(tree.root()) else { continue };
+                self.set_file(tree.file);
+                self.identity = Some(info.identity.clone());
+                let role =
+                    if tree.kind == FileKind::Screen { "structure.screen" } else { "structure.template" };
+                self.report_line(
+                    "D1105",
+                    format!("A screen or template named `{}` is already declared.", tree.name),
+                    info,
+                    role,
+                );
+            }
+        }
+    }
+
     fn tree(&mut self, index: usize) {
         let Some(model) = self.model else { return };
         let Some(tree) = model.tree(index) else { return };
         self.set_file(tree.file);
         let root = tree.root();
         // Screen and template names (01 §4.3).
-        if let Some(info) = tree.info(root) {
+        if let Some(info) = tree.info(root)
+            && matches!(tree.kind, FileKind::Screen | FileKind::Template)
+        {
             self.identity = Some(info.identity.clone());
             let name = tree.name.as_str();
             if matches!(name, "back" | "url" | "else") || self.bad_member_name(name) {
@@ -597,16 +784,19 @@ impl<'a> Checker<'a> {
         let thing = info.thing;
         let has = |key: &str| thing.property(key);
         let template_flag = matches!(has("structure.template").map(|m| &m.value), Some(Value::Boolean(true)));
+        let screen_flag = matches!(has("structure.screen").map(|m| &m.value), Some(Value::Boolean(true)));
         let instance = has("structure.instance").is_some();
-        let is_template_root = is_root && kind == FileKind::Template;
-        if is_template_root && !template_flag {
-            self.report(
+        let definition_root = is_root && matches!(kind, FileKind::Screen | FileKind::Template);
+        let template_root = is_root && kind == FileKind::Template;
+        if template_root && !template_flag {
+            self.report_line(
                 "D3013",
                 "The root of a `templates/` file carries `structure.template: true`.",
-                At::Thing(thing),
+                info,
+                "structure.template",
             );
         }
-        if !is_template_root && template_flag {
+        if template_flag && !template_root {
             self.report_line(
                 "D3013",
                 "Only the root of a `templates/` file is a template.",
@@ -614,18 +804,26 @@ impl<'a> Checker<'a> {
                 "structure.template",
             );
         }
-        if is_root && instance {
+        if screen_flag && (!is_root || kind == FileKind::Template || template_flag) {
+            self.report_line(
+                "D3013",
+                "A screen must be a top-level page thing and cannot also be a template.",
+                info,
+                "structure.screen",
+            );
+        }
+        if definition_root && instance {
             self.report_line(
                 "D3014",
-                "The root of a screen or template file cannot be an instance.",
+                "A screen or template definition cannot be an instance.",
                 info,
                 "structure.instance",
             );
         }
-        if is_root && has("structure.each").is_some() {
+        if definition_root && has("structure.each").is_some() {
             self.report_line(
                 "D3302",
-                "The root of a screen or template file is never repeated.",
+                "A screen or template definition is never repeated.",
                 info,
                 "structure.each",
             );
@@ -646,7 +844,7 @@ impl<'a> Checker<'a> {
                     info,
                     "structure.parameters",
                 );
-            } else if !is_root {
+            } else if !definition_root {
                 self.report_line(
                     "D3015",
                     "Only the root of a template or screen declares parameters.",
@@ -663,7 +861,7 @@ impl<'a> Checker<'a> {
                 "events.custom",
             );
         }
-        if !is_root && has("structure.example").is_some() {
+        if !definition_root && has("structure.example").is_some() {
             self.report_line(
                 "D3801",
                 "Only the root of a template or screen has a `structure.example`.",
@@ -675,7 +873,7 @@ impl<'a> Checker<'a> {
             if has("state.persistence").is_some() {
                 self.report_line(
                     "D3007",
-                    "Only screens persist state; a template takes it through a `bind` parameter.",
+                    "Only a screen subtree can persist state.",
                     info,
                     "state.persistence",
                 );
@@ -693,7 +891,7 @@ impl<'a> Checker<'a> {
             ["structure.slot", "structure.slot.placeholder"].into_iter().find(|key| has(key).is_some());
         if let Some(key) = placeholder {
             if kind != FileKind::Template {
-                self.report_line("D3301", "A slot placeholder stands only in a template file.", info, key);
+                self.report_line("D3301", "A slot placeholder stands only in a template subtree.", info, key);
             } else if instance {
                 self.report_line("D3307", "An instance root cannot be a slot placeholder.", info, key);
             }
@@ -1023,8 +1221,10 @@ impl<'a> Checker<'a> {
     fn normal_form(&mut self, marks: &[Mark]) {
         let Some(model) = self.model else { return };
         for mark in marks {
-            let Some(tree_index) =
-                model.trees.iter().position(|t| model.file(t.file).is_some_and(|d| d.path == mark.file))
+            let Some(tree_index) = model
+                .trees
+                .iter()
+                .position(|t| t.name == mark.root && model.file(t.file).is_some_and(|d| d.path == mark.file))
             else {
                 continue;
             };

@@ -8,19 +8,20 @@
 //! (07 §15). Effective leaves then inherit along the logical parents
 //! (schema/00 §10.2).
 
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use super::BindSource;
 use super::evaluate;
 use super::scope::{Cx, EVALUATION_STEPS, Scope};
-use super::world::{Budget, CopyId, G, LayerKind, LeafInfo, NodeKind, Origin, Site, SlotId, WatcherId};
-use crate::compile::{DefaultKey, Layer, PropLine, Source, VariableValue, spread_reaches};
+use super::world::{Budget, CopyId, G, LayerKind, LeafInfo, NodeKind, Site, SlotId, WatcherId};
+use crate::compile::{DefaultKey, FileKind, Layer, PropLine, Source, VariableValue, spread_reaches};
 use crate::eval::{EvalError, EvalResult, Locals};
 use crate::leaf;
 use crate::reactive::{Compute, NodeId, ReadError};
 use crate::schema::{self, Class, Leaf};
 use crate::types::lower::{NameContext, lower_text};
-use crate::types::zero_value;
+use crate::types::{Type, zero_value};
 use crate::value::{Record, ThingRef, Value};
 
 impl Compute<Value, EvalError> for Cx<'_> {
@@ -130,21 +131,44 @@ fn line(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, layer: LayerKind, index: us
     eval_at(cx, g, site, &line.value)
 }
 
-/// The leaf info of a schema leaf or mode group, parsed once.
+thread_local! {
+    static LEAF_INFO: RefCell<Vec<Option<Rc<LeafInfo>>>> =
+        RefCell::new(vec![None; schema::entries().len()]);
+}
+
+/// Fixed schema metadata, parsed once per thread and shared by runtimes.
 pub(crate) fn leaf_info(cx: &mut Cx<'_>, leaf: Leaf) -> Rc<LeafInfo> {
     if let Some(Some(info)) = cx.w.leaf_info.get(leaf.index()) {
         return info.clone();
     }
-    let entry = leaf.entry();
-    let info = Rc::new(LeafInfo {
-        default: entry.map_or(Value::None, |e| crate::syntax::parse_expr(e.default).unwrap_or(Value::None)),
-        ty: entry.and_then(|e| e.ty).and_then(|t| lower_text(t, NameContext::Schema).ok()),
-        range: entry.and_then(|e| e.range).and_then(Range::parse),
+    let info = LEAF_INFO.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        cache[leaf.index()]
+            .get_or_insert_with(|| {
+                let entry = leaf.entry();
+                Rc::new(LeafInfo {
+                    default: entry
+                        .map_or(Value::None, |e| crate::syntax::parse_expr(e.default).unwrap_or(Value::None)),
+                    ty: entry.and_then(|e| e.ty).and_then(|t| lower_text(t, NameContext::Schema).ok()),
+                    range: entry.and_then(|e| e.range).and_then(Range::parse),
+                })
+            })
+            .clone()
     });
     if let Some(slot) = cx.w.leaf_info.get_mut(leaf.index()) {
         *slot = Some(info.clone());
     }
     info
+}
+
+fn screen_leaf_type(cx: &Cx<'_>, thing: ThingRef, leaf: Leaf) -> Option<Type> {
+    let def = cx.w.program.def(cx.w.thing(thing)?.def)?;
+    let file = cx.w.program.files.get(def.file.0 as usize)?;
+    if file.kind == FileKind::Screen && file.root == def.id {
+        crate::check::screen_size_type(leaf.path())
+    } else {
+        None
+    }
 }
 
 /// A spread map normalized to one value per leaf (03 §9): group and alias
@@ -192,7 +216,8 @@ fn spread(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, layer: LayerKind) -> Eval
         let coverage = targets.len() as u32;
         for leaf in targets {
             let info = leaf_info(cx, leaf);
-            let converted = match &info.ty {
+            let screen_type = screen_leaf_type(cx, thing, leaf);
+            let converted = match screen_type.as_ref().or(info.ty.as_ref()) {
                 Some(ty) => evaluate::convert(value.clone(), ty, &program.types),
                 None => Ok(value.clone()),
             };
@@ -336,7 +361,7 @@ pub(crate) fn assigned(
         };
         let value = match found {
             Ok(Value::None) => continue,
-            Ok(value) => finish(cx, &info, value),
+            Ok(value) => finish(cx, thing, leaf, &info, value),
             Err(error) => Err(error),
         };
         return Some(value.unwrap_or_else(|error| {
@@ -348,6 +373,49 @@ pub(crate) fn assigned(
         }));
     }
     None
+}
+
+/// A successful immutable literal resolution needs no per-copy reactive node.
+/// Dynamic precedence, binds, moved edges and failing values keep ordinary reads.
+pub(crate) fn fixed_leaf(cx: &mut Cx<'_>, thing: ThingRef, leaf: Leaf) -> Option<Value> {
+    if leaf.is_bind() {
+        return None;
+    }
+    let (def, template) = cx.w.thing(thing).map(|t| (t.def, t.template))?;
+    let slot = cx.w.program.def(def)?.leaves.slot(leaf);
+    if let Some(Some(value)) = slot.and_then(|slot| cx.w.fixed_leaves.get(def.0 as usize)?.get(slot)) {
+        return value.clone();
+    }
+    let program = cx.w.program.clone();
+    let sources = &program.def(def)?.leaves;
+    let info = leaf_info(cx, leaf);
+    let resolved = (|| {
+        for source in slot.map_or(&[][..], |slot| sources.sources(slot)) {
+            let Source::Line(layer, index) = *source else { return None };
+            let line = program
+                .def(if layer == LayerKind::Own { def } else { template.unwrap_or(def) })?
+                .layer
+                .props
+                .get(index)?;
+            if !line.value.is_plain() {
+                return None;
+            }
+            let value = extract(line, &line.value, leaf);
+            if !value.is_none() {
+                return finish(cx, thing, leaf, &info, value).ok();
+            }
+        }
+        Some(info.default.clone())
+    })();
+    if let Some(slot) = slot
+        && let Some(leaves) = cx.w.fixed_leaves.get_mut(def.0 as usize)
+    {
+        if leaves.is_empty() {
+            leaves.resize(sources.len(), None);
+        }
+        leaves[slot] = Some(resolved.clone());
+    }
+    resolved
 }
 
 /// Where a bind leaf's value comes from now (schema/00 §9.2).
@@ -406,8 +474,9 @@ pub(crate) fn winning_line(
 }
 
 /// A source's value converted to the leaf's type and put in its range.
-fn finish(cx: &Cx<'_>, info: &LeafInfo, value: Value) -> EvalResult<Value> {
-    let converted = match &info.ty {
+fn finish(cx: &Cx<'_>, thing: ThingRef, leaf: Leaf, info: &LeafInfo, value: Value) -> EvalResult<Value> {
+    let screen_type = screen_leaf_type(cx, thing, leaf);
+    let converted = match screen_type.as_ref().or(info.ty.as_ref()) {
         Some(ty) => evaluate::convert(value, ty, &cx.w.program.types),
         None => Ok(value),
     };
@@ -654,7 +723,8 @@ fn compute_effective(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, leaf: Leaf) ->
                         } else {
                             "responsive.preference.locale"
                         };
-                        global(cx, g, path)?
+                        Scope { cx, g, site: Site::Thing(thing, LayerKind::Own), event: None }
+                            .global_readout(path, Some(thing))?
                     }
                 }
             }
@@ -787,8 +857,10 @@ fn source(cx: &mut Cx<'_>, g: &mut G, slot: SlotId) -> EvalResult<Value> {
     let s = cx.w.slot(slot).ok_or_else(missing)?;
     let def = program.def(s.def).ok_or_else(missing)?;
     let repeat = def.repeat.as_ref().ok_or_else(missing)?;
-    let (parent, layer) = s.lexical.ok_or_else(missing)?;
-    let site = Site::Thing(parent, layer);
+    let site = match s.lexical {
+        Some((parent, layer)) => Site::Thing(parent, layer),
+        None => Site::Definition(s.def),
+    };
     let items: Vec<(Value, Value)> = match eval_at(cx, g, site, &repeat.source)? {
         Value::None => Vec::new(),
         Value::List(items) => {
@@ -826,10 +898,7 @@ fn source(cx: &mut Cx<'_>, g: &mut G, slot: SlotId) -> EvalResult<Value> {
                     None => {
                         // D3302's case reached at runtime: the copy is still
                         // keyed, by its whole item, but not silently.
-                        let origin = Origin {
-                            identity: Rc::from(program.identity(def.id).as_str()),
-                            file: program.file_path(def.id),
-                        };
+                        let origin = super::mount::slot_origin(cx, slot);
                         cx.w.report(
                             "D3302",
                             format!(
@@ -905,14 +974,8 @@ fn id_index(cx: &mut Cx<'_>, g: &mut G) -> EvalResult<Value> {
 /// A global readout (schema/00 §10.9).
 pub(crate) fn global(cx: &mut Cx<'_>, g: &mut G, path: &'static str) -> EvalResult<Value> {
     match path {
-        "data.schema.entries" => {
-            let entries = cx.w.schema_entries.get_or_insert_with(super::globals::schema_entries);
-            Ok(entries.clone())
-        }
-        "data.schema.diagnostics" => {
-            let codes = cx.w.schema_diagnostics.get_or_insert_with(super::globals::schema_diagnostics);
-            Ok(codes.clone())
-        }
+        "data.schema.entries" => Ok(super::globals::schema_entries()),
+        "data.schema.diagnostics" => Ok(super::globals::schema_diagnostics()),
         "data.package.files" => Ok(super::globals::package_files(&mut cx.w.package_files)),
         _ => match cx.w.globals.get(path).copied() {
             Some(cell) => {
@@ -921,8 +984,7 @@ pub(crate) fn global(cx: &mut Cx<'_>, g: &mut G, path: &'static str) -> EvalResu
                 }
                 cx.read(g, cell)
             }
-            None => Ok(schema::readout(path)
-                .map_or(Value::None, |e| crate::syntax::parse_expr(e.default).unwrap_or(Value::None))),
+            None => Ok(super::globals::readout_default(path)),
         },
     }
 }
@@ -947,10 +1009,7 @@ pub(crate) fn readout_cell(
     // On the canvas a readout is forced or its schema default (08 §9.1
     // item 3): the canvas has no engine to maintain it.
     let forced = cx.w.canvas.as_ref().and_then(|c| c.forced(&t.identity, path));
-    let default = forced.unwrap_or_else(|| {
-        schema::readout(path)
-            .map_or(Value::None, |e| crate::syntax::parse_expr(e.default).unwrap_or(Value::None))
-    });
+    let default = forced.unwrap_or_else(|| super::globals::readout_default(path));
     let id = g.cell(default);
     cx.w.thing_mut(thing)?.readouts.insert(path, id);
     Some(id)

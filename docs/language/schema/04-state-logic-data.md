@@ -25,11 +25,12 @@ Bu dosya ontology'nin 11 STATE, 12 LOGIC, 13 EVENTS, 14 ACTIONS, 15 DATA, 16 NET
 | `state.external` | construct | — | — | — | syntax: a contract `data` member bound by a `data.binding` entry; read with `$n.value`. State owned outside the package → [L04]. |
 | `state.binding` | construct | — | — | — | syntax: the `bind T` parameter type → [L03]; an lvalue given to a bind leaf → [S00]. Two-way binding. |
 | `state.default` | construct | — | — | — | syntax: `= e` in `state.local` entries → [L04] and in `structure.parameters` entries → [L03]; the `default` of every schema entry → [S00]. Initial and fallback values. |
-| `state.persistence` | declaration | `declarations` | — | entries name: refs states; key: name | syntax: `$n key "k"`. Keeps a local state of the same thing on the device. Only in screen files (D3007); entry checks D3102, D3103. Addresses, encoding, reading, writing and quota → [L04]. |
+| `state.persistence` | declaration | `declarations` | — | entries name: refs states; key: name | syntax: `$n key "k"`. Keeps a local state of the same thing on the device. Only in screen subtrees (D3007); entry checks D3102, D3103. Addresses, encoding, reading, writing and quota → [L04]. |
 | `state.synchronization` | construct | — | — | — | syntax: every write whose lvalue starts at the `.value` of a `data.binding` source: `set`, `add`, `remove`, `toggle`, `increment` and key renames. Optimistic data → [L04]. |
-| `state.history` | declaration | `declarations` | — | entries name: refs states | syntax: `$n`. A single undo stack for the listed states of the same thing (D3101). Steps, merging, limits and lifetime → [L04]. The entry is also the parent of the four rows below. conventions C19: the undo keys (Rule B1). |
+| `state.history` | declaration | `declarations` | — | entries name: refs states | syntax: `$n`. A single undo stack for the listed states of the same thing (D3101). Steps, merging, limits and lifetime → [L04]. The entry is also the parent of the five rows below. conventions C19: the undo keys (Rule B1). |
 | `state.history.undo` | construct | — | — | operands state: refs states | syntax: the `undo $n` action; `op undo`. A state in no block: D3112 → [L04]. |
 | `state.history.redo` | construct | — | — | operands state: refs states | syntax: the `redo $n` action; `op redo` → [L04]. |
+| `state.history.clear` | construct | — | — | operands state: refs states | syntax: the `clear-history $n` action; `op clear-history`. Establishes the listed states' current values as an empty history baseline; savepoints restore it → [L04] §4.6. |
 | `state.history.can-undo` | readout | `boolean` | `false` | read | True while the thing's own `state.history` block has a step to undo; false on a thing without a block. Read through its owner: `@canvas.state.history.can-undo`. |
 | `state.history.can-redo` | readout | `boolean` | `false` | read | True while the thing's own `state.history` block has a step to redo. |
 | `state.variables` | construct | — | — | — | syntax: the collections of `variables/*.dsn` → [L02]; the `var(c.e)` expression → [L05]. Design variables (tokens); storage and resolution by mode → [L04]; model → [tokens.md][tokens]. They reach other rows as `token T` options. |
@@ -166,13 +167,16 @@ Bu dosya ontology'nin 11 STATE, 12 LOGIC, 13 EVENTS, 14 ACTIONS, 15 DATA, 16 NET
 | `logic.functions.document.parse-package` | function | → [L05] | — | call | Parses package files into a document. |
 | `logic.functions.document.format-package` | function | → [L05] | — | call | The canonical files and line map of a document. |
 | `logic.functions.document.check` | function | → [L05] | — | call | Every publish check and the required engine. |
-| `logic.functions.document.expand` | function | → [L05] | — | call | `env`. The canvas tree of a root. |
+| `logic.functions.document.expand` | function | → [L05] | — | call | `env`. The canvas trees of a top-level thing named by its canonical source identity; returns a list, including every repeated root. |
 | `logic.functions.document.examples` | function | → [L05] | — | call | The names of a root's examples. |
+| `logic.functions.document.run-commands` | function | → [L05] | — | call | Editor komutlarını atomik transaction olarak uygular; son checker reddinin adayını ayrı draft olarak döndürür. |
 | `logic.functions.document.run-command` | function | → [L05] | — | call | Runs one editor command on a document: the resulting document, open page and selection, or why the command was refused. |
+| `logic.functions.document.value-controls` | function | → [L05] | — | call | A thing line's single-value choice texts and literal input kinds from its schema facet or instance parameter type; does not write the document or search command completion. |
 | `logic.functions.document.escape-identity` | function | → [L05] | — | call | Escapes one part of a document identity. |
 | `logic.functions.document.parse-expr` | function | → [L05] | — | call | Parses a single expression. |
 | `logic.functions.document.format-expr` | function | → [L05] | — | call | Writes a single expression. |
 | `logic.functions.document.expr` | function | → [L05] | — | call | Builds a single expression node. |
+| `logic.functions.document.parse-type` | function | → [L05] | — | call | Bir declaration type node'unu okur. |
 | `logic.functions.document.parse-value` | function | → [L05] | — | call | Parses a single member value as a line with the given key would read it. |
 | `logic.functions.document.format-value` | function | → [L05] | — | call | Writes a single member value for a given key. |
 | `logic.functions.document.parse-key` | function | → [L05] | — | call | Parses a key into canonical key text. |
@@ -197,7 +201,7 @@ Bu dosya ontology'nin 11 STATE, 12 LOGIC, 13 EVENTS, 14 ACTIONS, 15 DATA, 16 NET
 
 ## 14 ACTIONS
 
-Action'lar handler, trigger ve handle satırlarının değeridir; action slot'ları ve sıra [06-behavior][L06]'da, savepoint'ler ve maliyetler [07-runtime][L07] §4'tedir. Bu kategori ontology'nin action kelimelerini tutar. Diğer action kelimelerinin kayıtları kendi alanlarındadır: `let` → `logic.derive`; `if` → `logic.if`; `each` → `logic.each`; `after`, `every`, `debounce`, `throttle` → `logic.*`; `emit`, `stop`, `prevent` → `events.emit`, `events.propagate`, `events.prevent`; `reload` → `data.async.reload`; `undo`, `redo` → `state.history.undo`, `state.history.redo`.
+Action'lar handler, trigger ve handle satırlarının değeridir; action slot'ları ve sıra [06-behavior][L06]'da, savepoint'ler ve maliyetler [07-runtime][L07] §4'tedir. Bu kategori ontology'nin action kelimelerini tutar. Diğer action kelimelerinin kayıtları kendi alanlarındadır: `let` → `logic.derive`; `if` → `logic.if`; `each` → `logic.each`; `after`, `every`, `debounce`, `throttle` → `logic.*`; `emit`, `stop`, `prevent` → `events.emit`, `events.propagate`, `events.prevent`; `reload` → `data.async.reload`; `undo`, `redo`, `clear-history` → `state.history.undo`, `state.history.redo`, `state.history.clear`.
 
 | path | class | type | default | options | notes |
 |---|---|---|---|---|---|
@@ -211,11 +215,11 @@ Action'lar handler, trigger ve handle satırlarının değeridir; action slot'la
 | `actions.hide` | construct | — | — | operands thing: things | syntax: `hide t`; `op hide` → [L06]. |
 | `actions.focus` | construct | — | — | operands thing: things focusable | syntax: `focus t`, `focus none`; `op focus` → [L06]. |
 | `actions.scroll` | construct | — | — | operands thing: things scrollable; to: enum start, end or things or record or token number; animated: bool | syntax: `scroll t to e [animated]`; `op scroll`. A target that is not statically a descendant: D3705 → [L06]. |
-| `actions.navigate` | construct | — | — | operands screen: refs screens; arguments: record; replace, back: bool | syntax: `navigate s [r] [replace]`, `navigate back`; `op navigate`. `navigate s` only in screen files (D3006); `navigate back` anywhere. `navigate back` realizes `navigation.back` without dispatching it → [L06]; stack → [L07]. |
-| `actions.open` | construct | — | — | operands url: bool; target: refs screens or text; arguments: record | syntax: `open s [r]`, `open url e`; `op open`. The screen form opens an overlay layer; the layer's root brings C20 (Rule B2). `open s` only in screen files (D3006); `open url` anywhere. `open url` is bound to a gesture (D3603) → [L06]. |
+| `actions.navigate` | construct | — | — | operands screen: refs screens; arguments: record; replace, back: bool | syntax: `navigate s [r] [replace]`, `navigate back`; `op navigate`. `navigate s` only in screen subtrees (D3006); `navigate back` anywhere. `navigate back` realizes `navigation.back` without dispatching it → [L06]; stack → [L07]. |
+| `actions.open` | construct | — | — | operands url: bool; target: refs screens or text; arguments: record | syntax: `open s [r]`, `open url e`; `op open`. The screen form opens an overlay layer; the layer's root brings C20 (Rule B2). `open s` only in screen subtrees (D3006); `open url` anywhere. `open url` is bound to a gesture (D3603) → [L06]. |
 | `actions.close` | construct | — | — | — | syntax: the `close` symbol in an action slot. Closes the overlay layer that contains `self` → [L06]. |
 | `actions.copy` | construct | — | — | operands value: values | syntax: `copy e`; `op copy`. Operand type: D2705. Bound to a gesture (D3603) → [L06]. |
-| `actions.invoke` | construct | — | — | operands target: refs contract-actions or refs requests | syntax: `invoke m(p: e, …)`, `invoke system.<group>.<request>(p: e, …)`; `op invoke`. Yields a `handle<T>` with the fields `id`, `status`, `progress`, `result`, `last`, `error`. A missing argument: D4010 on a contract member, D3001 on a system request; a contract member outside a screen file: D3006 → [L06]. |
+| `actions.invoke` | construct | — | — | operands target: refs contract-actions or refs requests | syntax: `invoke m(p: e, …)`, `invoke system.<group>.<request>(p: e, …)`; `op invoke`. Yields a `handle<T>` with the fields `id`, `status`, `progress`, `result`, `last`, `error`. A missing argument: D4010 on a contract member, D3001 on a system request; a contract member outside a screen subtree: D3006 → [L06]. |
 | `actions.cancel` | construct | — | — | operands handle: refs handles | syntax: `cancel h`; `op cancel` → [L06]. |
 
 ---
@@ -228,7 +232,7 @@ Action'lar handler, trigger ve handle satırlarının değeridir; action slot'la
 | `data.value` | construct | — | — | — | syntax: literals, symbols, texts and `$x` reads → [L05]. |
 | `data.object` | construct | — | — | — | syntax: record literals, record types and named types with `key` → [L05]. |
 | `data.collection` | construct | — | — | — | syntax: list literals, `list<T>`, `map<T>`, and index and select steps → [L05]. |
-| `data.binding` | declaration | `declarations` | — | entries value: refs contract-data | syntax: `{ $n = member(p: e, …) }`. Binds a contract `data` member; `$n` reads a `source<T>` (`data.async`). Only in screen files (D3006). Loading, gated arguments and reloads → [L04]. |
+| `data.binding` | declaration | `declarations` | — | entries value: refs contract-data | syntax: `{ $n = member(p: e, …) }`. Binds a contract `data` member; `$n` reads a `source<T>` (`data.async`). Only in screen subtrees (D3006). Loading, gated arguments and reloads → [L04]. |
 | `data.query` | construct | — | — | — | syntax: the named arguments of a `data.binding` call; `bindings.json` puts each into the path, the query or the body → [L04]. |
 | `data.filter` | construct | — | — | — | syntax: the `filter`, `find`, `find-index`, `compact`, `unique`, `tree-filter` functions. |
 | `data.sort` | construct | — | — | — | syntax: the `sort`, `reverse` functions. |
@@ -319,7 +323,7 @@ Action'lar handler, trigger ve handle satırlarının değeridir; action slot'la
 
 Bu alanların capability'leri aşağıdaki evrensel davranışları getirir; katalog kimlikleri C19–C22'dir ([03-interaction-input][S03]). Tasarımcı bunları tasarlamaz ve açmaz; capability bir thing'de bulunduğunda kendiliğinden çalışırlar. Uygulama bunlara sıradan handler satırlarıyla tepki verebilir ya da `prevent` ile iptal edebilir. Tuş adımlarının yerleşik tuş zincirindeki yeri [06-behavior][L06] §6.6'dadır.
 
-**B1 (C19). `state.history`: geri alma tuşları.** Tuş zincirinde text editing adımından sonra `mod+z` `undo`'yu, `mod+shift+z` `redo`'yu çalıştırır; `responsive.platform.os` `windows` iken `ctrl+y` de `redo`'yu çalıştırır. Hedef, tuşun gittiği thing'in (focus'taki thing ya da en üst layer'ın root'u) geri alınacak (ileri alınacak) adımı olan `state.history` bloğunu taşıyan en yakın ancestor-or-self'idir. Böyle bir blok yoksa tuş tüketilmez. Kendi undo'su açık olan, focus'taki bir text input bu tuşları önce tüketir ([S03]). İptal: o tuş basışının bir handler'ında `prevent`.
+**B1 (C19). `state.history`: geri alma tuşları.** Tuş zincirinde text editing adımından sonra `mod+z` `undo`'yu, `mod+shift+z` `redo`'yu çalıştırır; `responsive.platform.os` `windows` iken `ctrl+y` de `redo`'yu çalıştırır. Hedef, tuşun gittiği thing'in (focus'taki thing ya da en üst layer'ın root'u) geri alınacak (ileri alınacak) adımı olan `state.history` bloğunu taşıyan en yakın ancestor-or-self'idir. Aynı thing'de iki katman da history taşıyorsa önce adımı olan instance stack'i, o uygun değilse adımı olan template stack'i seçilir; readout'ların katman önceliği değişmez ([L04] §4.5). Böyle bir blok yoksa tuş tüketilmez. Kendi undo'su açık olan, focus'taki bir text input bu tuşları önce tüketir ([S03]). İptal: o tuş basışının bir handler'ında `prevent`.
 
 **B2 (C20). Overlay layer: odak ve Escape.** `open` ile açılan bir overlay layer'ın kökü focus'u tuzağa alır ve modal semantics taşır ([06-behavior][L06]). En üst layer bir overlay layer iken tuş zincirinin hiçbir adımının tüketmediği bir `Escape` basışı, tuşun gittiği thing'e takip eden bir görev olarak `navigation.back` dispatch eder; onun varsayılanı o layer'ı kapatır. İptal: o tuş basışının ya da `navigation.back`'in bir handler'ında `prevent`.
 

@@ -18,8 +18,10 @@ struct Named {
     names: Rc<RefCell<BTreeMap<ThingId, String>>>,
     clicks: Rc<RefCell<Vec<ThingId>>>,
     marked: bool,
+    selective: bool,
     clock: Rc<RefCell<u64>>,
     changed: Rc<RefCell<BTreeMap<ThingId, u64>>>,
+    leaf_changes: Rc<RefCell<BTreeMap<(ThingId, &'static str), u64>>>,
     roles: Rc<RefCell<Vec<ThingId>>>,
 }
 
@@ -30,8 +32,10 @@ impl Named {
             names: Rc::default(),
             clicks: Rc::default(),
             marked: false,
+            selective: false,
             clock: Rc::default(),
             changed: Rc::default(),
+            leaf_changes: Rc::default(),
             roles: Rc::default(),
         }
     }
@@ -40,11 +44,16 @@ impl Named {
         Named { marked: true, ..Named::new(fake) }
     }
 
+    fn selective(fake: &Rc<RefCell<Fake>>) -> Self {
+        Named { selective: true, ..Named::marked(fake) }
+    }
+
     fn set(&self, thing: ThingId, path: &'static str, value: Value) {
         self.scene.0.borrow_mut().set(thing, path, value);
         let mut clock = self.clock.borrow_mut();
         *clock += 1;
         self.changed.borrow_mut().insert(thing, *clock);
+        self.leaf_changes.borrow_mut().insert((thing, path), *clock);
     }
 
     fn take_roles(&self) -> Vec<ThingId> {
@@ -78,6 +87,15 @@ impl Scene for Named {
 
     fn unchanged_since(&self, thing: ThingId, mark: u64) -> bool {
         self.marked && self.changed.borrow().get(&thing).is_none_or(|&at| at <= mark)
+    }
+
+    fn unchanged_leaves_since(&self, thing: ThingId, leaves: &[Leaf], mark: u64) -> bool {
+        if !self.selective {
+            return self.unchanged_since(thing, mark);
+        }
+        let changes = self.leaf_changes.borrow();
+        self.scene.0.borrow().things.iter().any(|t| t.id == thing)
+            && leaves.iter().all(|leaf| changes.get(&(thing, leaf.path())).is_none_or(|&at| at <= mark))
     }
 }
 
@@ -325,6 +343,140 @@ fn removed_and_hidden_things_send_their_topmost_node() {
 }
 
 #[test]
+fn hidden_semantics() {
+    fn same(engines: &mut [Engine; 2], t: f64) -> TickOutput {
+        let outputs: Vec<_> = engines
+            .iter_mut()
+            .map(|engine| {
+                engine.send(pointer(t, t as u64, PointerPhase::Move, 399.0, 299.0));
+                tick(engine, t + 0.5)
+            })
+            .collect();
+        assert_eq!(outputs[0], outputs[1]);
+        let things: Vec<_> = engines[0].pipeline.things().collect();
+        assert_eq!(things, engines[1].pipeline.things().collect::<Vec<_>>());
+        for thing in things {
+            assert_eq!(engines[0].bounds(thing), engines[1].bounds(thing));
+            assert_eq!(
+                engines[0].pipeline.entry_of(thing).unwrap().facts,
+                engines[1].pipeline.entry_of(thing).unwrap().facts,
+            );
+        }
+        outputs[0].clone()
+    }
+
+    let scenes = [toolbar_scene(), toolbar_scene()];
+    let programs = [Named::marked(&scenes[0]), Named::new(&scenes[1])];
+    let reads: Vec<_> = (0..2).map(|_| Rc::new(std::cell::Cell::new(0))).collect();
+    let value = Rc::new(RefCell::new(text("")));
+    for (program, reads) in programs.iter().zip(&reads) {
+        program.set(7, "existence.visible", no());
+        let reads = reads.clone();
+        let value = value.clone();
+        program.scene.0.borrow_mut().rule(
+            8,
+            "content.text.value",
+            Box::new(move |_| {
+                reads.set(reads.get() + 1);
+                value.borrow().clone()
+            }),
+        );
+    }
+    let mut engines = programs.clone().map(|program| Engine::with_program(Box::new(program)));
+    for engine in &mut engines {
+        engine.send(launch(1.0, 400.0, 300.0));
+    }
+    same(&mut engines, 2.0);
+    assert_eq!(programs[0].take_roles(), [1, 2, 3, 4, 5, 6]);
+    assert!(reads.iter().all(|reads| reads.get() == 0), "invisible text has no semantic reader");
+    *value.borrow_mut() = text("Awake");
+    for program in &programs {
+        program.set(8, "content.text.value", text("Awake"));
+    }
+    assert_eq!(same(&mut engines, 3.0).semantics, None);
+    assert!(reads.iter().all(|reads| reads.get() == 0));
+    for program in &programs {
+        program.set(7, "existence.visible", yes());
+    }
+    let diff = same(&mut engines, 4.0).semantics.unwrap();
+    assert_eq!(outline(&diff.add), [("#8", None, 2, "static-text", "Awake")]);
+    assert!(reads.iter().all(|reads| reads.get() > 0));
+
+    for program in &programs {
+        program.set(7, "existence.visible", no());
+    }
+    assert_eq!(same(&mut engines, 5.0).semantics.unwrap().remove, ["#8"]);
+    let before: Vec<_> = reads.iter().map(|reads| reads.get()).collect();
+    for (program, reads) in programs.iter().zip(&reads) {
+        let mut fake = program.scene.0.borrow_mut();
+        fake.remove(8);
+        fake.add(9, Some(7), &[]);
+        let reads = reads.clone();
+        fake.rule(
+            9,
+            "content.text.value",
+            Box::new(move |_| {
+                reads.set(reads.get() + 1);
+                text("Remounted")
+            }),
+        );
+    }
+    assert_eq!(same(&mut engines, 6.0).semantics, None);
+    assert_eq!(reads.iter().map(|reads| reads.get()).collect::<Vec<_>>(), before);
+    for program in &programs {
+        program.set(7, "existence.visible", yes());
+    }
+    let diff = same(&mut engines, 7.0).semantics.unwrap();
+    assert_eq!(outline(&diff.add), [("#9", None, 2, "static-text", "Remounted")]);
+    assert_eq!(scenes[0].borrow().readouts, scenes[1].borrow().readouts);
+}
+
+#[test]
+fn hidden_watchers() {
+    let source = "page app
+
+thing app
+  geometry.size.width: self.responsive.viewport.width
+  geometry.size.height: self.responsive.viewport.height
+  state.local: { $visible: boolean = false, $source: text = \"old\", $divisor: number = 0 }
+  interaction.pointer.click: [set $source = \"{$source}!\", set $divisor = 1]
+  interaction.keyboard.key(\"v\"): set $visible = not $visible
+  interaction.focus.focusable: true
+  accessibility.label: \"Workspace\"
+  structure.screen: true
+
+  thing panel
+    existence.visible: $visible
+    state.local: { $shown: text = $source, $seen: number = 0 }
+    logic.when($source, changes): [set $shown = $source, set $seen = $seen + 1]
+
+    thing label
+      content.text.value: $shown
+
+    thing quotient
+      content.text.value: \"{1 / $divisor}\"
+";
+    // An unused hidden property is lazy (07 §5.3–§5.4), while the
+    // mounted panel's watcher keeps following its source (E1).
+    let mut engine = package::loaded(&[
+        ("package.dsn", package::MANIFEST.as_bytes()),
+        ("pages/app.dsn", source.as_bytes()),
+    ]);
+    let panel = "screens/app.dsn#app/panel";
+    click(&mut engine, 4.0, 1, 350.0, 250.0);
+    let hidden = tick(&mut engine, 4.5);
+    assert!(hidden.diagnostics.is_empty(), "{:?}", hidden.diagnostics);
+    assert_eq!(engine.state(panel, "shown"), Some(text("old!")));
+    assert_eq!(engine.state(panel, "seen"), Some(n(1.0)));
+    engine.send(key(5.0, 3, "v", false));
+    let shown = tick(&mut engine, 5.5);
+    assert!(shown.diagnostics.is_empty(), "{:?}", shown.diagnostics);
+    let added = shown.semantics.unwrap().add;
+    assert!(added.iter().any(|node| node.name == "old!"));
+    assert!(added.iter().any(|node| node.name == "1"));
+}
+
+#[test]
 fn a_node_whose_parent_goes_is_moved_before_the_removal() {
     let fake = toolbar_scene();
     let (mut engine, _, _) = start(&fake, 1.0);
@@ -490,4 +642,128 @@ fn only_things_changed_since_the_last_walk_are_read_again() {
     assert_eq!(named.take_roles(), [3], "only the changed thing is read again");
     assert_eq!(outline(&diff.update), [("#3", Some("#2"), 0, "button", "Add tool")]);
     assert_eq!(diff.update[0].states.first(), Some(&("pressed".to_string(), "true".to_string())));
+}
+
+#[test]
+fn semantic_reads_validate_only_their_consumed_leaves() {
+    fn same(engines: &mut [Engine; 2], scenes: &[Rc<RefCell<Fake>>; 2], t: f64) -> TickOutput {
+        let outputs: Vec<_> = engines
+            .iter_mut()
+            .map(|engine| {
+                engine.send(pointer(t, t as u64, PointerPhase::Move, 399.0, 299.0));
+                tick(engine, t + 0.5)
+            })
+            .collect();
+        assert_eq!(outputs[0], outputs[1]);
+        let things: Vec<_> = engines[0].pipeline.things().collect();
+        assert_eq!(things, engines[1].pipeline.things().collect::<Vec<_>>());
+        for thing in things {
+            assert_eq!(engines[0].bounds(thing), engines[1].bounds(thing));
+            assert_eq!(
+                engines[0].pipeline.entry_of(thing).unwrap().facts,
+                engines[1].pipeline.entry_of(thing).unwrap().facts,
+            );
+        }
+        assert_eq!(scenes[0].borrow().readouts, scenes[1].borrow().readouts);
+        outputs[0].clone()
+    }
+
+    let scenes = [toolbar_scene(), toolbar_scene()];
+    let programs = [Named::selective(&scenes[0]), Named::new(&scenes[1])];
+    let set = |thing, path, value: Value| {
+        for program in &programs {
+            program.set(thing, path, value.clone());
+        }
+    };
+    let mut engines = programs.clone().map(|program| Engine::with_program(Box::new(program)));
+    for engine in &mut engines {
+        engine.send(launch(1.0, 400.0, 300.0));
+    }
+    assert!(same(&mut engines, &scenes, 2.0).semantics.is_some());
+    programs[0].take_roles();
+
+    set(8, "appearance.fill.color", hex(0xF24822));
+    assert_eq!(same(&mut engines, &scenes, 3.0).semantics, None);
+    let mut unrelated_reads = programs[0].take_roles();
+    set(8, "geometry.size.width", n(120.0));
+    let diff = same(&mut engines, &scenes, 4.0).semantics.unwrap();
+    assert_eq!(find(&diff.update, "#8").bounds.width, 120.0);
+    unrelated_reads.extend(programs[0].take_roles());
+
+    // Detail leaves join the initial semantic reads in its dependency set.
+    set(8, "accessibility.description", text("Description"));
+    let diff = same(&mut engines, &scenes, 5.0).semantics.unwrap();
+    assert_eq!(find(&diff.update, "#8").description, "Description");
+    assert_eq!(programs[0].take_roles(), [8]);
+    set(8, "appearance.fill.color", hex(0x0D99FF));
+    assert_eq!(same(&mut engines, &scenes, 6.0).semantics, None);
+    unrelated_reads.extend(programs[0].take_roles());
+
+    // Input kind is supplied by the pipeline rather than the semantic reads.
+    set(8, "input.type", sym("line"));
+    set(8, "input.editable", no());
+    set(8, "input.value", text("First"));
+    let diff = same(&mut engines, &scenes, 7.0).semantics.unwrap();
+    let input = find(&diff.update, "#8");
+    assert_eq!(
+        (input.role.as_str(), input.name.as_str(), input.value.as_deref()),
+        ("static-text", "First", Some("First"))
+    );
+    programs[0].take_roles();
+    set(8, "input.value", text("Second"));
+    let diff = same(&mut engines, &scenes, 8.0).semantics.unwrap();
+    assert_eq!(find(&diff.update, "#8").value.as_deref(), Some("Second"));
+    assert_eq!(programs[0].take_roles(), [8]);
+    set(8, "input.type", sym("none"));
+    let diff = same(&mut engines, &scenes, 9.0).semantics.unwrap();
+    let plain = find(&diff.update, "#8");
+    assert_eq!((plain.name.as_str(), plain.value.as_deref()), ("Hello", None));
+    programs[0].take_roles();
+
+    set(7, "existence.visible", no());
+    assert_eq!(same(&mut engines, &scenes, 10.0).semantics.unwrap().remove, ["#8"]);
+    set(8, "content.text.value", text("Revealed"));
+    set(8, "accessibility.description", text("Current"));
+    assert_eq!(same(&mut engines, &scenes, 11.0).semantics, None);
+    set(7, "existence.visible", yes());
+    let diff = same(&mut engines, &scenes, 12.0).semantics.unwrap();
+    let revealed = find(&diff.add, "#8");
+    assert_eq!((revealed.name.as_str(), revealed.description.as_str()), ("Revealed", "Current"));
+
+    set(8, "content.text.value", text(""));
+    assert_eq!(same(&mut engines, &scenes, 13.0).semantics.unwrap().remove, ["#8"]);
+    set(8, "accessibility.role", sym("button"));
+    set(8, "accessibility.label", text("Restore"));
+    let diff = same(&mut engines, &scenes, 14.0).semantics.unwrap();
+    assert_eq!(outline(&diff.add), [("#8", None, 2, "button", "Restore")]);
+    assert_eq!(find(&diff.add, "#8").description, "Current");
+
+    // Count actual semantic leaf reads after all output and geometry oracles.
+    assert_eq!(unrelated_reads, [], "paint and geometry do not reread semantic input");
+}
+
+#[test]
+fn inert_program_forwards_consumer_dependency_validation() {
+    let scenes = [toolbar_scene(), toolbar_scene()];
+    let programs = [Named::selective(&scenes[0]), Named::new(&scenes[1])];
+    let mut engines = programs.clone().map(Engine::with_scene);
+    for engine in &mut engines {
+        engine.send(launch(1.0, 400.0, 300.0));
+    }
+    assert_eq!(tick(&mut engines[0], 2.0), tick(&mut engines[1], 2.0));
+    programs[0].take_roles();
+    for program in &programs {
+        program.set(8, "geometry.size.width", n(120.0));
+    }
+    let outputs: Vec<_> = engines
+        .iter_mut()
+        .map(|engine| {
+            engine.send(pointer(3.0, 1, PointerPhase::Move, 399.0, 299.0));
+            tick(engine, 3.5)
+        })
+        .collect();
+    assert_eq!(outputs[0], outputs[1]);
+    assert_eq!(engines[0].bounds(8), engines[1].bounds(8));
+    assert_eq!(scenes[0].borrow().readouts, scenes[1].borrow().readouts);
+    assert_eq!(programs[0].take_roles(), [], "the wrapper preserves selected dependencies");
 }

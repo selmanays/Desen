@@ -7,8 +7,8 @@
 use std::rc::Rc;
 
 use super::document::{
-    Collection, Contract, File, FileNote, LineNote, Manifest, Member, MemberDecl, Note, Sample, ThingId,
-    ThingTree, TypeDecl, TypeFile,
+    Collection, Contract, DesignPage, File, FileNote, LineNote, Manifest, Member, MemberDecl, Note, Sample,
+    ThingId, ThingTree, TypeDecl, TypeFile,
 };
 use super::lexer::{self, MAX_NESTING, is_escaped, is_name, is_type_name, is_var_name};
 use super::node::{BinaryOp, MatchSubject, NameOrHole, Node, UnaryOp};
@@ -265,6 +265,12 @@ pub enum SpanKind {
     Key,
     /// The name of a `thing NAME` line (`Thing`).
     Thing,
+    /// A workspace page declaration (`DesignPage`).
+    Page,
+    /// A page's placements line (`DesignPage`).
+    Placements,
+    /// One page position (`CanvasPlacement`).
+    CanvasPlacement,
     /// A declaration entry (`DeclEntry`).
     Entry,
     /// An `events.custom` entry (`EventDecl`).
@@ -426,7 +432,7 @@ impl Printer {
             Value::Record(record) => self.record(record.entries(), ctx, container_breaks(value))?,
             Value::Expr(node) => self.node(value, node, min, ctx)?,
             // Runtime kinds have no literal form (08 §5.2 item 1).
-            Value::Thing(_) | Value::Time(_) | Value::File(_) => return Err(Unprintable),
+            Value::Thing(_) | Value::Time(_) | Value::File(_) | Value::Handle(_) => return Err(Unprintable),
         }
         Ok(())
     }
@@ -912,6 +918,10 @@ impl Printer {
             }
             Node::Redo { state } => {
                 self.push("redo ");
+                self.name_or_hole(state, true)?;
+            }
+            Node::ClearHistory { state } => {
+                self.push("clear-history ");
                 self.name_or_hole(state, true)?;
             }
             Node::If { test, then, otherwise } => {
@@ -1678,6 +1688,72 @@ impl Printer {
         self.file_tail(&collection.file)
     }
 
+    fn page(&mut self, page: &DesignPage) -> Out {
+        check(is_name(&page.name))?;
+        self.file_head(&page.file)?;
+        let (before, after) = Self::note_parts(&page.note);
+        self.before(0, before)?;
+        self.indent_line(0);
+        self.mark_start(SpanKind::Page, page);
+        self.push("page ");
+        self.push(&page.name);
+        self.after(&after)?;
+        if !page.placements.is_empty() || page.placements_note.is_some() {
+            let mut entries = crate::value::Record::new();
+            for (name, point) in &page.placements {
+                check(is_name(name) && point.x.is_finite() && point.y.is_finite())?;
+                entries.insert(
+                    Rc::from(name.as_str()),
+                    Value::record(
+                        [(Rc::from("x"), Value::Number(point.x)), (Rc::from("y"), Value::Number(point.y))]
+                            .into_iter()
+                            .collect(),
+                    ),
+                );
+            }
+            let member = Member { value: Value::record(entries), note: page.placements_note.clone() };
+            let first_span = self.spans.as_ref().map_or(0, Vec::len);
+            self.marked_member_line(
+                2,
+                "placements",
+                &member,
+                None,
+                Some((SpanKind::Placements, span_addr(page))),
+            )?;
+            if let (Some(spans), Value::Record(entries)) = (&mut self.spans, &member.value) {
+                let mut mapped: Vec<Span> = spans[first_span..]
+                    .iter()
+                    .filter(|span| span.kind == SpanKind::Placements)
+                    .copied()
+                    .collect();
+                for (name, point) in &page.placements {
+                    if let Some(value) = entries.get(name)
+                        && let Some(span) = spans[first_span..]
+                            .iter()
+                            .find(|span| span.kind == SpanKind::Value && span.addr == span_addr(value))
+                    {
+                        mapped.push(Span {
+                            kind: SpanKind::CanvasPlacement,
+                            addr: span_addr(point),
+                            ..*span
+                        });
+                    }
+                }
+                // The ordinary value spans name temporary records, not page nodes.
+                spans.truncate(first_span);
+                spans.extend(mapped);
+            }
+        }
+        self.end(0, &page.note)?;
+        for tree in &page.trees {
+            check(tree.root().is_some_and(|root| root.file.is_none()))?;
+            self.blank_line();
+            let mut visited = vec![false; tree.things.len()];
+            self.thing(tree, tree.root, 0, &mut visited)?;
+        }
+        self.file_tail(&page.file)
+    }
+
     fn sample(&mut self, sample: &Sample) -> Out {
         check(is_name(&sample.name))?;
         self.file_head(&sample.file)?;
@@ -1832,6 +1908,12 @@ pub(crate) fn values_too_deep(file: &File) -> bool {
     let mut too_deep = false;
     let mut visit = |v: &Value| too_deep = too_deep || depth_exceeds(v, RAW_DEPTH_LIMIT);
     match file {
+        File::Page(page) => {
+            for thing in page.trees.iter().flat_map(|tree| &tree.things) {
+                thing.arguments.values().for_each(|m| visit(&m.value));
+                thing.properties.iter().for_each(|(_, m)| visit(&m.value));
+            }
+        }
         File::Thing(tree) => {
             for thing in &tree.things {
                 thing.arguments.values().for_each(|m| visit(&m.value));
@@ -1878,12 +1960,19 @@ pub fn format_file(file: &File) -> Option<String> {
     print_file(&file, Printer::new()).map(|(text, _)| text)
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static FILE_PRINTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// The text of a document already in normal form (`normalize_file`), with
 /// the byte range of every printed node. A span names its node by address
 /// (`span_addr`) in `file` itself, so the spans hold only while `file` is
 /// neither mutated nor cloned. For a normal-form file the text is its
 /// canonical text; the file is not normalized again.
 pub fn format_file_spans(file: &File) -> Option<(String, Vec<Span>)> {
+    #[cfg(test)]
+    FILE_PRINTS.with(|n| n.set(n.get() + 1));
     if values_too_deep(file) {
         return None;
     }
@@ -1898,6 +1987,7 @@ fn print_file(file: &File, mut printer: Printer) -> Option<(String, Option<Vec<S
         File::Types(types) => printer.types_file(types),
         File::Variables(collection) => printer.collection(collection),
         File::Sample(sample) => printer.sample(sample),
+        File::Page(page) => printer.page(page),
         File::Thing(tree) => {
             let root = tree.root().ok_or(Unprintable);
             match root {

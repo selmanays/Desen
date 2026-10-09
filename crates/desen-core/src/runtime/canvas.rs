@@ -29,7 +29,7 @@ use crate::eval::package_map::{Unfit, written_value};
 use crate::eval::{EvalError, EvalResult, Locals};
 use crate::syntax::document::Package;
 use crate::types::{Type, TypeName};
-use crate::value::{Record, ThingRef, Value};
+use crate::value::{Expr, List, Record, ThingRef, Value};
 use desen_frame::message::EnvironmentValues;
 
 /// How many compiled documents the cache keeps, the most recent first.
@@ -42,6 +42,13 @@ struct Compiled {
     diagnostics: Rc<[Diagnostic]>,
 }
 
+struct Cached {
+    input: Value,
+    key: Digest,
+    document: Package,
+    compiled: Rc<Compiled>,
+}
+
 /// EMBED_DEPTH (07 §16, 08 §9.1 item 7): how many canvases may nest. An
 /// `expand` evaluated on a canvas opens one canvas more, as a sub-engine
 /// nests; past this the nested `expand` fails with R7213 and its canvas
@@ -49,7 +56,7 @@ struct Compiled {
 pub(crate) const EMBED_DEPTH: usize = 4;
 
 thread_local! {
-    static CACHE: RefCell<Vec<(Digest, Package, Rc<Compiled>)>> = const { RefCell::new(Vec::new()) };
+    static CACHE: RefCell<Vec<Cached>> = const { RefCell::new(Vec::new()) };
     /// How many `expand` calls are running on this thread, the outermost first.
     static DEPTH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
@@ -58,6 +65,7 @@ thread_local! {
 thread_local! {
     /// How many times `expand` opened a tree on this thread.
     pub(crate) static EXPANDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(crate) static COMPILE_PRINTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Counts one running `expand` for as long as it lives.
@@ -87,7 +95,7 @@ fn record(fields: Vec<(&str, Value)>) -> Value {
     Value::record(fields.into_iter().map(|(k, v)| (Rc::from(k), v)).collect::<Record>())
 }
 
-/// `expand(document, root, scope)`: the root's `desen::CanvasNode`, the
+/// `expand(document, root, scope)`: every root copy as a `desen::CanvasNode`, the
 /// bytes of canonical text compiled for it, 0 when the cache had it
 /// (05 §14.8 item 1), and the environment readouts the drawing read from
 /// `engine`. `engine` is the environment of the engine that calls it, which
@@ -119,6 +127,8 @@ pub(crate) fn expand(
         .unwrap_or_default();
     let map = |name: &str| as_record(&field(&scope, name)).cloned().unwrap_or_default();
     let canvas = Canvas {
+        environments: map("environments"),
+        contexts: BTreeMap::new(),
         arguments: map("arguments"),
         states: map("states"),
         data: map("data"),
@@ -245,14 +255,11 @@ pub(crate) fn example_scope(cx: &mut Cx<'_>, g: &mut G, site: Site, name: &str, 
     }
 }
 
-/// The screen or template `root` names; R7005 when there is none.
+/// An independent page thing by canonical source identity.
 fn root_def(program: &Program, root: &str) -> EvalResult<crate::compile::DefId> {
-    program
-        .screens
-        .get(root)
-        .or_else(|| program.templates.get(root))
-        .copied()
-        .ok_or_else(|| EvalError::new("R7005", format!("`{root}` is no screen or template of the document.")))
+    program.roots.get(root).copied().ok_or_else(|| {
+        EvalError::new("R7005", format!("`{root}` is not a top-level thing identity of the document."))
+    })
 }
 
 fn field(record: &Value, name: &str) -> Value {
@@ -281,6 +288,39 @@ fn read_scope(scope: &Value) -> EvalResult<Value> {
 /// The compiled document, from the cache when the same document was
 /// compiled before; the bytes of its canonical files when it was not.
 fn compile(document: &Value) -> EvalResult<(Rc<Compiled>, u64)> {
+    // A record is immutable. Reusing that exact input needs neither a
+    // second conversion nor canonical printing just to find the cache.
+    if let Value::Record(input) = document
+        && let Some(found) = CACHE.with(|cache| {
+            let mut cache = cache.borrow_mut();
+            let at = cache
+                .iter()
+                .position(|entry| matches!(&entry.input, Value::Record(value) if Rc::ptr_eq(value, input)))?;
+            let entry = cache.remove(at);
+            let found = entry.compiled.clone();
+            cache.insert(0, entry);
+            Some(found)
+        })
+    {
+        return Ok((found, 0));
+    }
+    // Raw inputs may contain ignored fields beyond the value depth limit.
+    // Leave those to the existing conversion without recursively comparing them.
+    // Complete inputs also preserve dependency files and record order.
+    let bounded = !crate::syntax::normal::depth_exceeds(document, crate::eval::limits::VALUE_NESTING);
+    if bounded
+        && let Some(found) = CACHE.with(|cache| {
+            let mut cache = cache.borrow_mut();
+            let at = cache.iter().position(|entry| same_input(&entry.input, document))?;
+            let mut entry = cache.remove(at);
+            let found = entry.compiled.clone();
+            entry.input = document.clone();
+            cache.insert(0, entry);
+            Some(found)
+        })
+    {
+        return Ok((found, 0));
+    }
     let written = match written_value(document) {
         Ok(written) => written,
         Err(Unfit::Unprintable) => {
@@ -293,16 +333,32 @@ fn compile(document: &Value) -> EvalResult<(Rc<Compiled>, u64)> {
             ));
         }
     };
-    let printed = crate::syntax::lines::print_package(&written.package)
-        .ok_or_else(|| EvalError::new("R7005", "The document has a node with no normal form (D6204)."))?;
-    let mut hash = Sha256::new();
-    let mut bytes = 0u64;
-    for (path, text) in &printed.files {
-        for part in [path.as_bytes(), &[0], text.as_bytes(), &[0]] {
-            hash.update(part);
-        }
-        bytes += text.len() as u64;
+    // An editor check already prepared these exact canonical files. Its
+    // normalized nodes still own the static facts used to lower the program.
+    enum CheckedFiles {
+        Checked(Rc<crate::check::Checked>),
+        Printed(crate::syntax::lines::Printed),
     }
+    let prepared = if bounded { crate::check::prepared_check(&written.package) } else { None };
+    let (mut hash, bytes, files) = match prepared {
+        Some(prepared) => (prepared.prefix, prepared.bytes, CheckedFiles::Checked(prepared.checked)),
+        None => {
+            #[cfg(test)]
+            COMPILE_PRINTS.with(|count| count.set(count.get() + 1));
+            let printed = crate::syntax::lines::print_package(&written.package).ok_or_else(|| {
+                EvalError::new("R7005", "The document has a node with no normal form (D6204).")
+            })?;
+            let mut hash = Sha256::new();
+            let mut bytes = 0u64;
+            for (path, text) in &printed.files {
+                for part in [path.as_bytes(), &[0], text.as_bytes(), &[0]] {
+                    hash.update(part);
+                }
+                bytes += text.len() as u64;
+            }
+            (hash, bytes, CheckedFiles::Printed(printed))
+        }
+    };
     // Vendored files are part of what compiles (dependencies' templates).
     for (path, content) in written.files.iter().filter(|(path, _)| path.starts_with("packages/")) {
         let data: &[u8] = match content {
@@ -316,24 +372,82 @@ fn compile(document: &Value) -> EvalResult<(Rc<Compiled>, u64)> {
     let key = hash.finish();
     if let Some(found) = CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
-        let at = cache.iter().position(|(k, document, _)| *k == key && *document == written.package)?;
-        let entry = cache.remove(at);
-        let found = entry.2.clone();
+        let at = cache.iter().position(|entry| entry.key == key && entry.document == written.package)?;
+        let mut entry = cache.remove(at);
+        let found = entry.compiled.clone();
+        entry.input = document.clone();
         cache.insert(0, entry);
         Some(found)
     }) {
         return Ok((found, 0));
     }
-    let diagnostics = crate::check::checked_printed(&written.package, &printed);
-    let sanitized = crate::compile::faulty::sanitize(&written.package, &diagnostics);
-    let program = Rc::new(Program::for_canvas(&sanitized, &dependencies(document)));
+    let checked = match files {
+        CheckedFiles::Checked(checked) => checked,
+        CheckedFiles::Printed(printed) => crate::check::checked_typed(&written.package, &printed),
+    };
+    let diagnostics = checked.diagnostics.clone();
+    let dependencies = dependencies(document);
+    let program = Rc::new(if diagnostics.iter().all(|d| d.severity != crate::diag::Severity::Error) {
+        Program::for_checked_canvas(&checked, &dependencies)
+    } else {
+        let sanitized = crate::compile::faulty::sanitize(&written.package, &diagnostics);
+        Program::for_canvas(&sanitized, &dependencies)
+    });
     let compiled = Rc::new(Compiled { program, diagnostics });
     CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
-        cache.insert(0, (key, written.package.clone(), compiled.clone()));
+        cache.insert(
+            0,
+            Cached {
+                input: document.clone(),
+                key,
+                document: written.package.clone(),
+                compiled: compiled.clone(),
+            },
+        );
         cache.truncate(CACHE_SIZE);
     });
     Ok((compiled, bytes))
+}
+
+/// Language equality ignores map order; a compiled document also preserves
+/// that order in text, diagnostics and returned authored values.
+fn same_input(a: &Value, b: &Value) -> bool {
+    a == b && same_order(a, b)
+}
+
+/// Structural equality already matched every expression's non-value fields.
+/// Visit its children only to check the ordering equality does not preserve.
+fn same_order(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Record(a), Value::Record(b)) => {
+            Rc::ptr_eq(a, b)
+                || (a.len() == b.len()
+                    && a.iter().zip(b.iter()).all(|((ak, av), (bk, bv))| ak == bk && same_order(av, bv)))
+        }
+        (Value::List(a), Value::List(b)) => {
+            List::ptr_eq(a, b)
+                || (a.len() == b.len() && a.iter().zip(b.iter()).all(|(a, b)| same_order(a, b)))
+        }
+        (Value::Expr(a), Value::Expr(b)) => {
+            if Expr::ptr_eq(a, b) {
+                return true;
+            }
+            let mut children = Vec::new();
+            crate::syntax::normal::for_each_child(a, &mut |child| children.push(child.clone()));
+            let mut at = 0;
+            let mut same = true;
+            crate::syntax::normal::for_each_child(b, &mut |child| {
+                same &= children.get(at).is_some_and(|a| same_order(a, child));
+                at += 1;
+            });
+            same && at == children.len()
+        }
+        (Value::File(a), Value::File(b)) => {
+            a == b && a.name() == b.name() && a.mime_type() == b.mime_type() && a.bytes() == b.bytes()
+        }
+        _ => std::mem::discriminant(a) == std::mem::discriminant(b),
+    }
 }
 
 /// The documents of the document's dependencies and of theirs, by alias
@@ -376,6 +490,7 @@ struct Entry {
 fn tree(cx: &mut Cx<'_>, g: &mut G, root: SlotId, checked: &[Diagnostic]) -> Value {
     let program = cx.w.program.clone();
     let mut entries: Vec<Entry> = Vec::new();
+    let mut roots = Vec::new();
     // (slot, copy index, parent entry): an explicit stack, as deep trees go.
     let mut stack: Vec<(SlotId, usize, Option<usize>)> = Vec::new();
     let copies_of = |cx: &Cx<'_>, slot: SlotId| cx.w.slot(slot).map(|s| s.copies.clone()).unwrap_or_default();
@@ -397,6 +512,8 @@ fn tree(cx: &mut Cx<'_>, g: &mut G, root: SlotId, checked: &[Diagnostic]) -> Val
         entries.push(Entry { id, def: slot.def, thing: copy.thing, children: Vec::new() });
         if let Some(parent) = parent.and_then(|p| entries.get_mut(p)) {
             parent.children.push(at);
+        } else {
+            roots.push(at);
         }
         for child in children.iter().rev() {
             for (i, _) in copies_of(cx, *child).iter().enumerate().rev() {
@@ -449,7 +566,7 @@ fn tree(cx: &mut Cx<'_>, g: &mut G, root: SlotId, checked: &[Diagnostic]) -> Val
             *slot = Some(node);
         }
     }
-    values.into_iter().next().flatten().unwrap_or(Value::None)
+    Value::list(roots.into_iter().filter_map(|index| values.get_mut(index).and_then(Option::take)).collect())
 }
 
 /// The node a runtime diagnostic belongs to: the one with its identity, or

@@ -8,6 +8,9 @@ members = [
     "crates/desen-shell-web",
     "crates/desen-shell-macos",
     "crates/desen-cli",
+    "crates/desen-store",
+    "services/registry",
+    "app/tests",
 ]
 
 [workspace.package]
@@ -17,11 +20,13 @@ rust-version = "1.90"
 publish = false
 
 [workspace.dependencies]
+desen-store = { path = "crates/desen-store" }
 desen-frame = { path = "crates/desen-frame" }
 desen-core = { path = "crates/desen-core" }
 desen-render-cpu = { path = "crates/desen-render-cpu" }
 desen-shell = { path = "crates/desen-shell" }
 desen-shell-web = { path = "crates/desen-shell-web" }
+desen-shell-macos = { path = "crates/desen-shell-macos" }
 
 [workspace.lints.rust]
 unused_must_use = "deny"

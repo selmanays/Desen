@@ -100,7 +100,7 @@ Tip üretimleri [01-syntax](01-syntax.md) §6.11'dedir. Bu bölüm tiplerin anla
 
 1. **Donmuş küme.** Built-in tip adları major 1 boyunca donmuştur ([01-syntax](01-syntax.md) §4.3). Bir minor küçük harfli yeni bir tip adı eklemez. Yeni engine tipleri sadece `desen::Name` olarak gelir (§4).
 2. **Adlar.** Bir tip konumunda listedeki küçük harfli bir ad built-in'dir. Listede olmayan küçük harfli bir ad bir symbol member'dır. Büyük harfle başlayan bir ad bir TYPENAME'dir (§3.3). Bare büyük harfli bir ad hiçbir zaman bir engine tipini göstermez.
-3. **Type argument'ları.** `list`, `map`, `source`, `handle` ve `stream` tam olarak bir type argument'ı alır; diğer built-in'ler hiç almaz (D2402).
+3. **Type argument'ları.** Tip bildirimlerinde `list`, `map`, `source`, `handle` ve `stream` tam olarak bir type argument'ı alır; diğer built-in'ler hiç almaz (D2402). `match` içindeki yalın `list`, `map`, `source` ve `handle` testleri her eleman tipine uyar (§10).
 4. **`stream<T>`** sadece bir contract action'ının sonucu olarak ya da `handle<stream<T>>` içinde yazılır. **Tek başına `none`** sadece bir contract action'ının sonucu olarak ya da `handle<none>` içinde yazılır. Başka yerde ikisi de D2402'dir; `contract.dsn`'de ise D4004'tür ([04-state-data-contract](04-state-data-contract.md) §8.2 madde 4). `none` bir union'da `?`'ye katlanır (§3.2).
 
 ### 3.2 Union'lar ve optional'lar
@@ -152,10 +152,13 @@ Tip üretimleri [01-syntax](01-syntax.md) §6.11'dedir. Bu bölüm tiplerin anla
 
 **Storable tipler** şunlardır: data tipleri, `image`, `vector`, `font`, `expr`, `desen::Flex`, ve bunlardan kurulmuş list'ler, map'ler, record'lar ve union'lar.
 
+**History snapshot tipleri** storable tipler, `file` ve bunlardan kurulmuş list, map, record, optional ve union'lardır; adlandırılmış tipler tanımlarına göre değerlendirilir. History bellekte aynı değişmez dosya referansını tutar; persistence kodlaması gerektirmez. `thing`, `source`, `handle`, `stream` ve `action` bu kapsama girmez.
+
 | Yer | İzin verilen tipler | Aksi |
 |---|---|---|
 | contract tipleri, `data` sonuçları, `action` parametreleri ve sonuçları | data tipleri ve `file`. Bir `action` sonucu ayrıca `stream<T>` ya da `none` olabilir. Contract union kuralı ve `file`'ın yeri [04-state-data-contract](04-state-data-contract.md)'tedir. | D4004 |
-| `state.persistence` ve `state.history` hedefleri | storable tipler | D2410 |
+| `state.persistence` hedefleri | storable tipler | D2410 |
+| `state.history` hedefleri | history snapshot tipleri | D2410 |
 | `state.local` | her tip; ama içinde hiçbir yerde `source<…>` ya da optional olmayan `thing` bulunamaz | D2410 |
 | `structure.parameters` | her tip; `bind` kuralları [03-things](03-things.md) §4.3 | D2410 |
 | `state.derived`, `let`, lambda parametreleri | her tip | |
@@ -214,7 +217,7 @@ Alanların durum tablosu, gated argument'lar ve optimistic yazımlar [04-state-d
 
 ### 3.6 `file`, `thing`, `expr`, `any`, `action`
 
-1. **`file`.** Salt okunur dört alanı vardır: `name: text`, `type: text` (MIME type; bilinmiyorsa `""`), `size: number` (byte), `image: image?` (dosya PNG ya da JPEG ise çözülmüş image, değilse `none`). Bir `file` bir referanstır; iki file sadece aynı dosya olduklarında eşittir. Storable değildir. Contract'taki yeri [04-state-data-contract](04-state-data-contract.md)'tedir.
+1. **`file`.** Salt okunur dört alanı vardır: `name: text`, `type: text` (MIME type; bilinmiyorsa `""`), `size: number` (byte), `image: image?` (dosya PNG ya da JPEG ise çözülmüş image, değilse `none`). Bir `file` bir referanstır; iki file sadece aynı dosya olduklarında eşittir. Storable değildir; bellekteki history snapshot'ı aynı referansı tutabilir (§3.4). Contract'taki yeri [04-state-data-contract](04-state-data-contract.md)'tedir.
 2. **`thing`.** Runtime'daki bir thing'e referanstır. Kimlikle karşılaştırılır. Mount'tan çıkmış thing'lere referanslar §6.10'dadır.
 3. **`expr`.** Değerleri belge op tablosunun node'larıdır ([08-document-editor](08-document-editor.md)): ifade op'ları, action op'ları, declaration op'ları, `repeat`, tip op'ları ve `hole`. Plain değerler kendi tiplerinde durur. Bir `expr` veridir: hiçbir zaman çalışmaz; onu sadece document function'ları yorumlar (§15.9).
 4. **`any`.** §12.
@@ -489,8 +492,8 @@ Bir hole (`?`) bulunduğu konumun beklenen tipini alır; beklenen tip yoksa tipi
    1. içinde bulunulan lambda'ların parametreleri, içten dışa;
    2. içinde bulunulan action listelerinin `let`'leri ve action `each` alias'ları, içten dışa. Bir `let`'in nerede göründüğü [06-behavior](06-behavior.md)'dadır;
    3. site thing'in ve lexical ancestor'larının `structure.each` alias'ları, içten dışa;
-   4. site thing'in declaration'ları, sonra dosyanın root'una kadar her lexical ancestor'ın declaration'ları. Declaration'lar `structure.parameters`, `state.local`, `state.derived` ve `data.binding` entry'leridir. `state.persistence` ve `state.history` entry'leri ad tanımlamaz; var olan bir `state.local`'i adlandırır.
-2. **Dosya sınırı.** Bir template dosyasının satırları o dosyanın dışındaki hiçbir adı görmez. Bir template'in declaration'ları bir instance'ın site'ında görünmez. Bir instance'ın host tarafındaki declaration'ları template'in içinde görünmez ([03-things](03-things.md) §2.3, §3.4).
+   4. site thing'in declaration'ları, sonra bağımsız üst düzey thing'in köküne kadar her lexical ancestor'ın declaration'ları. Declaration'lar `structure.parameters`, `state.local`, `state.derived` ve `data.binding` entry'leridir. `state.persistence` ve `state.history` entry'leri ad tanımlamaz; var olan bir `state.local`'i adlandırır.
+2. **Kapsam sınırı.** Bir üst düzey thing'in satırları aynı page'deki diğer üst düzey thing'lerin lexical adlarını görmez. Page kapsam kurmaz. Bir template tanımının satırları o tanımın dışındaki hiçbir lexical adı görmez. Bir template'in declaration'ları bir instance'ın site'ında görünmez. Bir instance'ın host tarafındaki declaration'ları template'in içinde görünmez ([03-things](03-things.md) §2.3, §3.4).
 3. **Bulunamayan ad.** Hiçbir yere çözülmeyen bir `$x` D1006'dır.
 4. **Gölgeleme yok.** Yazıldığı yerde görünen bir adı yeniden kullanan bir declaration, `let`, action `each` alias'ı, `structure.each` alias'ı ya da lambda parametresi D1001'dir. Kardeş listeler ve kardeş lambda'lar aynı adı kullanabilir.
 5. **`$item` ve `$index`**, `as` yazılmamış bir `structure.each`'in örtük alias'larıdır; thing'de ve descendant'larında görünürler. `as $item` ve `as $item, $index` geçerlidir ve `as`'sız yazıma eşdeğerdir. Başka her `as` sadece yazdığı adları tanımlar: `as $x` index'e ad vermez, `as $x, $i` ikisini de adlandırır; o zaman `$item` ve `$index` yoktur. Onları başka bir rolde ya da başka bir yerde (declaration, `let`, action `each`, lambda parametresi) declare etmek D1005'tir ([01-syntax](01-syntax.md) §4.3, [03-things](03-things.md) §8.2).
@@ -504,16 +507,16 @@ Bir hole (`?`) bulunduğu konumun beklenen tipini alır; beklenen tip yoksa tipi
 ### 6.2 `self`, `parent` ve `.parent`
 
 1. **`self`** tipi `thing`'dir: satırın runtime thing'i ([03-things](03-things.md) §1.4).
-2. **`parent`** tipi `thing`'dir; bir screen root'unda `thing?`'dir ve orada `none`'dır. Mantıksal parent'tır: bir fill thing için placeholder, fixed bir thing için ağaçtaki parent'ı. Bir template root'unda `parent`, instance'ın parent'ıdır: capability'leri okunur ve bir thingref olarak kullanılır.
+2. **`parent`** tipi `thing`'dir; bağımsız bir root’ta `thing?`’dir ve orada `none`’dır. Mantıksal parent'tır: bir fill thing için placeholder, fixed bir thing için ağaçtaki parent'ı. Bir template root'unda `parent`, instance'ın parent'ıdır: capability'leri okunur ve bir thingref olarak kullanılır.
 3. **`.parent`** herhangi bir thing değerinde `thing?`'dir: parent ilişkisi. Hiçbir zaman bir schema path'i değildir.
 
 ### 6.3 `@name`
 
-1. **Statik çözüm.** `@name` satırın site'ından bir thing declaration'ına çözülür. Arama site thing'den dosyanın root'una doğru yürür. Her ancestor A'da önce A'nın kendisi, sonra A'nın subtree'si breadth-first denenir. En yakın eşleşme kazanır: önce ancestor uzaklığı, sonra derinlik.
+1. **Statik çözüm.** `@name` satırın site'ından bir thing declaration'ına çözülür. Arama site thing'den bağımsız üst düzey thing'in köküne doğru yürür. Her ancestor A'da önce A'nın kendisi, sonra A'nın subtree'si breadth-first denenir. En yakın eşleşme kazanır: önce ancestor uzaklığı, sonra derinlik.
 2. **Sonuçlar:**
    - aynı uzaklıkta iki eşleşme D1002'dir; fix-it `@{id}`'dir;
    - eşleşme yoksa D1007'dir; bir `accessibility.relations.*` değerinde de.
-3. **Sınırlar.** Arama başka bir template'in içine hiçbir zaman girmez; aynı dosyada yazılmış fill thing'lere girer. Bir template'in içinde template'in kendi adı root'unu gösterir: `button` template'inde `@button`.
+3. **Sınırlar.** Arama bağımsız üst düzey thing’in dışına ya da başka bir template’in içine hiçbir zaman girmez; aynı tanım alt ağacında yazılmış fill thing’lere girer. Bir template'in içinde template'in kendi adı root'unu gösterir: `button` template'inde `@button`.
 4. **Copy'ler.** Bir `each` copy'sinin içinden, aynı tekrarlanan subtree'deki bir thing'e yapılan `@name` aynı copy'yi bulur. Tekrarlanan bir thing'e onun dışından yapılan referans copy key'leri ister (§6.4); key'siz D1003'tür. Bir `events.listen` key'i için de aynısı geçerlidir.
 5. **Tip.** Checker, referans veren thing mount'luyken hedefin de her zaman mount'lu olduğunu ispatlayabildiğinde `@name`'in tipi `thing`'dir, aksi halde `thing?`'dir. İspat şudur: referans veren ile hedefin en alçak ortak ancestor'ının kesin olarak altında, hedef dahil ona kadar hiçbir thing'in `existence.mounted`'i, template katmanı dahil hiçbir kaynakta, literal `true` dışında bir değerle yazılmamıştır.
 6. **Runtime.** `thing?` bir referans, hedef mount'lu değilken, exit transition'ı oynarken de, `none`'dır. Hedef, `existence.mounted`'i false olduğu anda ad çözümünden çıkar ([07-runtime](07-runtime.md)).
@@ -539,7 +542,7 @@ Bir hole (`?`) bulunduğu konumun beklenen tipini alır; beklenen tip yoksa tipi
 
 ### 6.6 `.$x` okumaları
 
-1. **Receiver.** Receiver, aynı dosyada statik olarak çözülen bir `@name` ya da `@name[k…]`'dir. Başka her receiver D1101'dir: `self`, `parent`, `@{…}`, `event.target`, bir thing değeri ve `.parent` zincirleri dahil.
+1. **Receiver.** Receiver, aynı bağımsız thing alt ağacında statik olarak çözülen bir `@name` ya da `@name[k…]`'dir. Başka her receiver D1101'dir: `self`, `parent`, `@{…}`, `event.target`, bir thing değeri ve `.parent` zincirleri dahil.
 2. **Ad.** `$x`, o thing'e o dosyada yazılmış bir declaration'dır. Yerleştirilmiş bir template'in içindeki bir declaration hiçbir zaman okunamaz. Aksi D1102'dir.
 3. **Erişim.** Okuma salt okunurdur ve reaktiftir. `.$x` hiçbir zaman lvalue değildir: lvalue bir `$x` ile başlar, bu yüzden onu hedef almak bir parse hatasıdır ([01-syntax](01-syntax.md) §6.9).
 4. **Tip.** Declaration'ın tipidir; receiver `thing?` ise optional olur.
@@ -753,11 +756,14 @@ Sadece şu konumlar T tipinde bir yere `T?` kabul eder:
 5. **Hiç narrow edilmeyenler.** Capability okumaları (`self.x`, `@x.path`) ve thing üzerinden state okumaları (`@x.$s`). Fix-it `let $v = …` ile değeri almak ve `$v`'yi test etmektir.
 6. **Aliasing.** Bir instance'ın iki `bind` argument'ı aynı lvalue ya da biri diğerinin prefix'i olamaz (D1103, [03-things](03-things.md) §4.3). Bu yüzden bir template içinde bir `bind` parameter'ına yazmak başkasının olgusunu bozmaz.
 
-`User`, `types.dsn`'de `{ name: text, city: text? }` alanlı bir record olsun. `screens/profile.dsn`:
+`User`, `types.dsn`'de `{ name: text, city: text? }` alanlı bir record olsun. `pages/profile.dsn`:
 
 ```
+page profile
+
 thing profile
   state.local: { $user: User? }
+  structure.screen: true
 
   thing name
     content.text.value: $user != none ? "Hello {$user.name}" : "Hello"
@@ -958,12 +964,15 @@ VM step'leri tam ve deterministik sayılır. Görev başına bütçe [07-runtime
 3. Bir lambda saftır ve hiçbir şey yazamaz; gövdesi bir `expr`'dir.
 4. Bir lambda her eleman için tam olarak bir kez, list sırasıyla, tree function'larında pre-order'la değerlendirilir. `sort`, `unique`, `group-by` ve `to-map` key'leri karşılaştırmadan önce her eleman için key'i bir kez hesaplar.
 
-`screens/cart.dsn`, `Item` `price: number` alanlı bir record iken:
+`pages/cart.dsn`, `Item` `price: number` alanlı bir record iken:
 
 ```
+page cart
+
 thing cart
   content.text.value: "{count($items)} items, {format-number(sum($items, $i -> $i.price), 2)}"
   state.local: { $items: list<Item> = [] }
+  structure.screen: true
 ```
 
 ### 14.5 Saflık, `env` ve reaktif konumlar
@@ -991,9 +1000,9 @@ Text function'ları NFC code point dizileri üzerinde çalışır. Index'ler gra
 1. **Boyut maliyeti** şunların toplamıdır:
    - her list argument'ının ve bir list sonucunun eleman sayısı;
    - tree function'larında her tree argument'ının node sayısı;
-   - her text argument'ı ve bir text sonucu için ⌈code point ÷ 64⌉. `parse`, `highlight`, `format-json`, `parse-expr`, `format-expr`, `parse-value`, `format-value`, `parse-key` ve `check-value` bunun yerine ⌈code point ÷ 16⌉ kullanır;
+   - her text argument'ı ve bir text sonucu için ⌈code point ÷ 64⌉. `parse`, `highlight`, `format-json`, `parse-expr`, `format-expr`, `parse-value`, `parse-type`, `format-value`, `parse-key` ve `check-value` bunun yerine ⌈code point ÷ 16⌉ kullanır;
    - `sort` için ayrıca n·⌈log2(n + 1)⌉;
-   - `parse-package`, `format-package`, `check`, `expand`, `examples` ve `run-command` için ayrıca okunan ya da üretilen dosyaların toplam byte'ı ÷ 16'nın tavanı. Engine'in dosya başına içerik hash'iyle tuttuğu cache'ten gelen dosyalar sayılmaz; `run-command` bunun dışındadır (§15.9). `check`, `expand`, `examples` ve `run-command` için byte'lar incelenen dosyaların canonical metnidir: `run-command`'da verilen belgeninki, belgeye dokunan kabul edilmiş bir komutta sonuç belgeninki de.
+   - `parse-package`, `format-package`, `check`, `expand`, `examples`, `run-command` ve `run-commands` için ayrıca okunan ya da üretilen dosyaların toplam byte'ı ÷ 16'nın tavanı. Engine'in dosya başına içerik hash'iyle tuttuğu cache'ten gelen dosyalar sayılmaz; `run-command` bunun dışındadır (§15.9). `check`, `expand`, `examples`, `run-command` ve `run-commands` için byte'lar incelenen dosyaların canonical metnidir: `run-command`'da verilen belgeninki, belgeye dokunan kabul edilmiş bir komutta sonuç belgeninki de.
 2. **Hatalar.** Başarısız olan bir function aşağıda verilen R kodunu bildirir ve onu içeren ifade başarısız olur (§13.3).
 3. Argument'larının hepsi sabit olan ve bu yüzden her çalışmada başarısız olacağı derleme anında bilinen bir çağrı D2605'tir: kötü bir kısayol metni, aralık dışı `decimals`, 16ms'nin altında bir `now` adımı gibi.
 
@@ -1201,7 +1210,7 @@ Space dönüşümü bir function değil, `geometry.space.convert` readout'udur (
 
 ### 15.9 document
 
-Bu function'lar package belgelerini ve tek değerleri işler. Editor, playground ve agent onları kullanır ([08-document-editor](08-document-editor.md), [../mvp.md](../mvp.md)). Hiçbiri text'i kod olarak çalıştırmaz. Belge tipleri [08-document-editor](08-document-editor.md)'de, `desen::Diagnostic` [10-diagnostics](10-diagnostics.md)'tedir.
+Bu function'lar package belgelerini ve tek değerleri işler. Editor, app ve agent onları kullanır ([08-document-editor](08-document-editor.md), [sürüm 1](../../app/docs/version-1.md)). Hiçbiri text'i kod olarak çalıştırmaz. Belge tipleri [08-document-editor](08-document-editor.md)'de, `desen::Diagnostic` [10-diagnostics](10-diagnostics.md)'tedir.
 
 - `parse-package(files: map<text | file>) → { document: desen::Package, unparsed: list<text>, diagnostics: list<desen::Diagnostic> }`:
   - key'ler package'a göreli, `/` ayırıcılı path'lerdir; `packages/…` ve `embedded/…` dahil;
@@ -1211,24 +1220,27 @@ Bu function'lar package belgelerini ve tek değerleri işler. Editor, playground
   - çalışan package kendi dosyalarını bu biçimde `self.data.package.files`'tan okur ([schema/04-state-logic-data](schema/04-state-logic-data.md)).
 - `format-package(document: desen::Package) → { files: map<text | file>, lines: map<text> }`: belgenin normal biçimini yazar ([08-document-editor](08-document-editor.md)). `.dsn` dosyaları text, asset'ler `file` verisi olarak çıkar; vendor edilmiş klasörler byte byte yazılır. `lines` node identity'sinden `file:line`'a eşlemedir. Normal biçimi olmayan bir node taşıyan belge için boş `files` ve `lines` döndürür; o node'u `check` D6204 olarak bildirir ([08-document-editor](08-document-editor.md) §5.2).
 - `check(document: desen::Package, bindings: text? = none) → { diagnostics: list<desen::Diagnostic>, engine: text }`: publish'in bütün kontrolleri ve hesaplanan required engine ([09-engine-publish-security](09-engine-publish-security.md)). `bindings` bir `bindings.json`'ın metnidir; verilirse deploy check'in diagnostic'leri de eklenir ([04-state-data-contract](04-state-data-contract.md)), `none` ise D45 kontrolleri atlanır.
-- `expand(document: desen::Package, root: text, scope: desen::Scope) → desen::CanvasNode`, *env* (çağıran engine'in environment'ı): bir screen'i ya da template'i hiç handler çalıştırmadan açar. Anlamı [08-document-editor](08-document-editor.md)'dedir. `scope.example` root'un hangi örneğini açtığını seçer ([08-document-editor](08-document-editor.md) §9.1 madde 1).
-- `examples(document: desen::Package, root: text) → list<symbol?>`: root'un örneklerinin adları, yazıldığı sırayla ([03-things](03-things.md) §6). Record biçimindeki, örneği olmayan, boş list'li ya da satırı check hatası taşıyan ([08-document-editor](08-document-editor.md) §11.1) bir root için `[none]`'dır: tek, adsız örneği. Screen ya da template olmayan bir root R7005'tir. Canvas her elemanı `scope.example` olarak `expand`'e verir ([08-document-editor](08-document-editor.md) §9.5).
-- `run-command(document: desen::Package, command: desen::Command, selection: text? = none, page: text? = none) → { document: desen::Package, page: text?, selection: text?, refusal: text?, diagnostics: list<desen::Diagnostic> }`: bir editor komutunu belgeye uygular ([08-document-editor](08-document-editor.md) §8.3–§8.4). Desen'le yazılmış bir editor, bir projeyi açmak ve yeni proje başlatmak dışında belgeyi sadece bununla değiştirir ([08-document-editor](08-document-editor.md) §8.1 madde 1, §8.11). Saftır.
-  - `selection` seçili belge thing'inin identity'sidir; seçim bir canvas node'uysa onun `source`'udur. `page` açık page'in dosyasıdır, örneğin `screens/home.dsn`. Belgede olmayan bir thing'i adlandıran `selection` `none` sayılır; `none` olan ya da belgede olmayan bir page'i adlandıran `page` açılış page'idir ([08-document-editor](08-document-editor.md) §8.2 madde 2).
-  - **Kabul edilen komut.** `document` komuttan sonraki belgedir ve normal formdadır ([08-document-editor](08-document-editor.md) §5.4 madde 2); belgeye dokunmayan `open` ve `select` verilen belgeyi döndürür. `page` komuttan sonra açık olan page'dir: `open` hedefini, `create` yeni page'i açar; açık page'i yeniden adlandıran bir `rename` yeni dosyasını verir; açık page silindiyse `none`, yani açılış page'idir ([08-document-editor](08-document-editor.md) §8.2 madde 2). `selection` komutun bıraktığı seçimdir: `add` yeni thing'i, `select` hedefini seçer, `open`, `create` ve açık page'i silen bir `delete` seçimi kaldırır, diğerleri seçimi [08-document-editor](08-document-editor.md) §8.2 madde 5'teki gibi izler. `refusal` `none`'dır, `diagnostics` boştur.
+- `expand(document: desen::Package, root: text, scope: desen::Scope) → list<desen::CanvasNode>`, *env* (çağıran engine'in environment'ı): canonical `pages/<page>.dsn#<thing>` veya `templates/<name>.dsn#<name>` identity'siyle bir bağımsız thing'i hiç handler çalıştırmadan açar. Sıradan thing, screen ve template kabul edilir; page bir thing değildir. Sonuç o üst düzey thing'in açılan root'larının listesidir: sıradan bir `structure.each` sıfır ya da daha çok root verebilir; screen/template genellikle tek root verir. Anlamı [08-document-editor](08-document-editor.md)'dedir. `scope.example` root'un hangi örneğini açtığını seçer ([08-document-editor](08-document-editor.md) §9.1 madde 1).
+- `examples(document: desen::Package, root: text) → list<symbol?>`: root'un örneklerinin adları, yazıldığı sırayla ([03-things](03-things.md) §6). Record biçimindeki, örneği olmayan, boş list'li ya da satırı check hatası taşıyan ([08-document-editor](08-document-editor.md) §11.1) bir root için `[none]`'dır: tek, adsız örneği. Var olmayan ya da üst düzey thing olmayan bir root R7005'tir. Canvas her elemanı `scope.example` olarak `expand`'e verir ([08-document-editor](08-document-editor.md) §9.5).
+- `run-command(document: desen::Package, command: desen::Command, selection: text? = none, page: text? = none) → { document: desen::Package, page: text?, selection: text?, refusal: text?, diagnostics: list<desen::Diagnostic> }`: bir editor komutunu belgeye uygular ([08-document-editor](08-document-editor.md) §8.3–§8.4). Desen'le yazılmış bir editor, bir projeyi açmak ve yeni proje başlatmak dışında belgeyi sadece `run-command` veya atomik `run-commands` ile değiştirir ([08-document-editor](08-document-editor.md) §8.1 madde 1, §8.11). Saftır.
+  - `selection` seçili belge thing'inin identity'sidir; seçim bir canvas node'uysa onun `source`'udur. `page` açık çalışma alanının dosyasıdır: `pages/home.dsn` veya `templates/button.dsn`. Template çalışma alanı bir Page belgesi değildir. Belgede olmayan bir thing'i adlandıran `selection` `none` sayılır; `none` olan ya da belgede olmayan bir page'i adlandıran `page` açılış page'idir ([08-document-editor](08-document-editor.md) §8.2 madde 2).
+  - **Kabul edilen komut.** `document` komuttan sonraki belgedir ve normal formdadır ([08-document-editor](08-document-editor.md) §5.4 madde 2); belgeye dokunmayan `open` ve `select` verilen belgeyi döndürür. `page` komuttan sonra açık olan page'dir: `open` hedefini, `create` yeni page'i açar; açık page'i yeniden adlandıran bir `rename` yeni dosyasını verir; açık page silindiyse açılış page’inin gerçek dosya yoludur; yalnız hiç page veya template yoksa `none` olur ([08-document-editor](08-document-editor.md) §8.2 madde 2). `selection` komutun bıraktığı seçimdir: `add` yeni thing'i, `select` hedefini seçer, `open`, `create` ve açık page'i silen bir `delete` seçimi kaldırır, diğerleri seçimi [08-document-editor](08-document-editor.md) §8.2 madde 5'teki gibi izler. `refusal` `none`'dır, `diagnostics` boştur.
   - `create`'te ve `rename`'de `name` `none` ise ad engine'in adıdır ([08-document-editor](08-document-editor.md) §8.7 madde 2).
   - **Reddedilen komut** hiçbir şeyi değiştirmez: `document`, `page` ve `selection` verilenlerdir. `refusal` nedenini söyler, `diagnostics` komutun yazdığı node'lardaki yeni hatalardır ([08-document-editor](08-document-editor.md) §8.4 madde 1).
   - Engine'in gerçeklemediği bir komut ya da hedef türü de reddedilir; `refusal` bunu söyler.
   - Belgeye uymayan bir `document` ya da `desen::Command`'a uymayan bir `command` R7006, normal biçimi olmayan bir node taşıyan belge R7005'tir.
   - `run-command`'ın maliyetindeki byte'lar kontrol ettiği canonical metnindir (§14.8); engine'in önbellekleri bunu değiştirmez.
+- `run-commands(document: desen::Package, commands: list<desen::Command>, selection: text? = none, page: text? = none) → { document: desen::Package, draft: desen::Package?, page: text?, selection: text?, refusal: text?, diagnostics: list<desen::Diagnostic> }`: ordinary editor komutlarını sırayla tek atomik transaction olarak uygular. Ara adaylar için checker çalışmaz; son aday §8.4'teki aynı yerel geçerlilik kuralıyla bir kez kontrol edilir. Birbirine başvuran declaration'lar böyle birlikte kurulabilir. Kabul edilirse `document` son adaydır, `draft` ve `refusal` `none`'dır. Checker reddederse `document`, `page` ve `selection` değişmez; `draft` reddedilen son aday, `diagnostics` yeni yerel hatalardır. Yapısal komut reddinde `draft` `none` kalır. Taslak yalnız arayüzde düzenleme içindir; kabul edilen belge yerine geçirilmez. Boş liste belgeyi değiştirmez. Maliyet verilen belge ve kontrol edilen son adayın canonical byte toplamıdır (§14.8); hiçbir devam araması yapmaz.
 - `escape-identity(part: text) → text`: bir identity parçasını, yani bir key metnini, bir entry adını ya da bir copy key'inin metnini, [08-document-editor](08-document-editor.md) §6.1 madde 3'ün kaçışıyla yazar. Bir satırın identity'si `"{thing}@{escape-identity(key)}"`'dir; `run-command` hedefleri böyle okur.
+- `value-controls(document: desen::Package, target: text) → { choices: list<text>, inputs: list<text> }`: bir Thing'in property veya instance argument satırının giriş bilgisini verir. `target`, [08-document-editor](08-document-editor.md) §6.1'deki satır identity'sidir; satır henüz yazılmamış olabilir, Thing belgede olmalıdır. `choices`, schema `options` alanındaki tek seçimle yazılabilen sabit, boolean, symbol ve türü uyan token adaylarının `format-value(key, value, true)` ile yazılmış metinleridir; instance argument'ları kendi parameter türünden gelir. `inputs`, kabul edilen serbest literal türleridir (`text`, `number`, `length`, `duration`, `angle`, `color`, `fraction`). Tek seçimle kurulamayan action, declaration ve bileşik değerler seçenek üretmez; mevcut metin girdisi kullanılabilir. Bu salt bir tür/aday okumasıdır: belgeyi değiştirmez, eksik değer yazmaz ve seçeneklerin bütün belgeye karşı geçerliliğini aramaz. Asıl yazma ve yerindeki kontrol `run-command` ile yapılır. Biçimsiz identity veya belgede olmayan Thing R7005; `desen::Package`'a uymayan belge R7006, normal biçimi olmayan belge R7005'tir.
 - `parse-expr(source: text) → { value: any, diagnostics: list<desen::Diagnostic> }`: tek bir `expr`'yi ([01-syntax](01-syntax.md) §6.10) belge biçimine çevirir. Parse edilemeyen text'te `value` `none`'dır.
 - `format-expr(value: any) → text`: bir plain değeri ya da bir ifade node'unu canonical tek satırlık metne çevirir; satır kırma uygulanmaz ([08-document-editor](08-document-editor.md) §4.5). Text biçimi olmayan bir değer (thing, handle, source, file, time, image verisi) ya da ifade dışı bir node R7005'tir.
 - `expr(op: text, fields: map<any>) → expr`: tek bir node kurar. Bilinmeyen bir `op` ya da op'un satırına uymayan alanlar R7005'tir. Op tablosu [08-document-editor](08-document-editor.md)'dedir.
+- `parse-type(source: text) → { value: any, diagnostics: list<desen::Diagnostic> }`: tek bir declaration type ifadesini okur; contract alanı, parametresi ve result ile aynı grammar kullanılır ([01-syntax](01-syntax.md) §6.11). Değer bir type node'udur; bilinmeyen type adının belge içinde çözülmesi `run-command`/`check` sırasında denetlenir. Parse hatasında `value` `none` olur.
 - `parse-value(key: text, source: text) → { value: any, diagnostics: list<desen::Diagnostic> }`: bir üye değerini o key'li bir satırın değeri gibi okur ([01-syntax](01-syntax.md) §7.4, §7.5, §7.17). Tek segmentli bir key bir argument değeri okur.
 - `format-value(key: text, value: any, inline: boolean) → text`: bir üye değerini o key'in değeri olarak canonical biçimde yazar. `inline: false` iken değer, satır genişliğine bakılmadan yapısına göre kırılır ([08-document-editor](08-document-editor.md) §4.5). `inline: true` satır kırmayı kapatır ve tek satırlık metni verir: panel input'ları bunu gösterir ve kabul eder ([08-document-editor](08-document-editor.md)).
 - `parse-key(source: text) → { key: text, diagnostics: list<desen::Diagnostic> }`: bir key'i okur ve canonical key metnini döndürür ([01-syntax](01-syntax.md) §7.13). Key'i `data.schema`'ya karşı kontrol etmez.
-- `check-value(key: text, source: text) → { value: any, diagnostics: list<desen::Diagnostic> }`: `parse-value` gibi okur, sonra değeri tek başına, bir package olmadan kontrol eder. Playground'un paneli bir değeri bununla property'nin ya da argument'ın tipine göre kontrol eder ([../mvp.md](../mvp.md)).
+- `check-value(key: text, source: text) → { value: any, diagnostics: list<desen::Diagnostic> }`: `parse-value` gibi okur, sonra değeri tek başına, bir package olmadan kontrol eder. Desen App'in paneli bir değeri bununla property'nin ya da argument'ın tipine göre kontrol eder ([sürüm 1](../../app/docs/version-1.md)).
   - Key'in biçimini ve class'ını `check` gibi kontrol eder: D2102, D2104, D2101, D2701.
   - Tek segmentli bir key bir argument'tır: değer bir argument değeri olarak okunur ve türü kontrol edilir; argument'ın type'ı bir package olmadan bilinmediği için type'ı `any` sayılır ve key için D2102 verilmez. Type'ı `check`, editor'de `run-command` kontrol eder.
   - Değerin türünü (ifade, action değeri, declaration değeri) ve tipini key'in tipine karşı `check` gibi kontrol eder: literal'ler, symbol member'ları, operatörler, function çağrıları, `self` üzerinden capability okumaları ve atanabilirlik.
@@ -1244,7 +1256,7 @@ Bu function'lar package belgelerini ve tek değerleri işler. Editor, playground
     Bilinmeyen bir tip, [10](10-diagnostics.md) §2.5 madde 4'teki çözülemeyen bir node'unki gibidir: her tipe uyar. Ona bağlı bir sonucun tipi de bilinmez: bir member'ı ya da index'i, onu içeren bir dal, sol tarafı bilinmeyen bir `??`, bir operand'ı bilinmeyen bir aritmetik operatör (`+`, `-`, `*`, `/`, tek operand'lı `-`), formunu ya da tip değişkenini bilinmeyen bir argument'ın belirlediği bir function çağrısı. §12 ve §14.3'ün `any`'den sonuç tipi çıkaran kuralları (§12 madde 2'de tipi öbür operand'ın belirlemesi, madde 3, tip değişkenlerinin bağlanması) ona uygulanmaz. `check-value` bilinmeyen bir tipten doğan hiçbir diagnostic'i, D2507 dahil, bildirmez. Adların tipi ne olursa olsun geçerli olan hataları bildirir: örneğin parse hataları, key'in biçimi ve class'ı, key'in tipine uymayan bir literal ya da sabit, bilinmeyen bir symbol member'ı ve bir adın yanında ondan bağımsız bir tip hatası (`trim($a) + 1`, `$a + true`). Ad ve kapsam kontrolleri ve adlara bağlı tip kontrolleri `check`'in işidir; editor'de satırı yerinde `run-command` kontrol eder ([08-document-editor](08-document-editor.md) §8.4 madde 1).
   - Parse hatası varsa `value` `none`'dır; sadece check hataları varsa `value` okunan değerdir.
 
-`parse-expr`, `parse-value`, `parse-key` ve `check-value`'nun diagnostic'lerinde konum `source` içindedir ve `file` alanı `""`'dir. `check-value`'da key'le ilgili bir diagnostic'in (D2101, D2102, D2104, D2701) konumu yoktur, çünkü key `source`'un parçası değildir.
+`parse-expr`, `parse-value`, `parse-type`, `parse-key` ve `check-value`'nun diagnostic'lerinde konum `source` içindedir ve `file` alanı `""`'dir. `check-value`'da key'le ilgili bir diagnostic'in (D2101, D2102, D2104, D2701) konumu yoktur, çünkü key `source`'un parçası değildir.
 
 ## 16. Yapılandırılmış text
 

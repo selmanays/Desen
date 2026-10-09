@@ -19,21 +19,21 @@ fn check(folder: &Path) -> (Option<i32>, String) {
 fn an_unimplemented_construct_fails_the_check() {
     let dir = std::env::temp_dir().join(format!("desen-cli-check-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(dir.join("screens")).unwrap();
+    fs::create_dir_all(dir.join("pages")).unwrap();
     let manifest = "desen 1\n\npackage acme/test\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: home\n";
     fs::write(dir.join("package.dsn"), manifest).unwrap();
-    let home = "thing home\n  content.text.value: lower($a)\n  state.local: { $a = \"A\" }\n";
-    fs::write(dir.join("screens/home.dsn"), home).unwrap();
+    let home = "page home\n\nthing home\n  structure.screen: true\n  content.text.value: lower($a)\n  state.local: { $a = \"A\" }\n";
+    fs::write(dir.join("pages/home.dsn"), home).unwrap();
     let lower =
-        "screens/home.dsn:2:23: E R7403 The function `lower` is not implemented by this engine build.\n";
+        "pages/home.dsn:4:23: E R7403 The function `lower` is not implemented by this engine build.\n";
     assert_eq!(check(&dir), (Some(1), lower.to_string()));
-    fs::write(dir.join("screens/home.dsn"), home.replace("lower", "trim")).unwrap();
+    fs::write(dir.join("pages/home.dsn"), home.replace("lower", "trim")).unwrap();
     assert_eq!(check(&dir), (Some(0), String::new()));
     let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn the_playground_checks_clean() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../playground.desen");
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app/app.desen");
     assert_eq!(check(&dir), (Some(0), String::new()));
 }

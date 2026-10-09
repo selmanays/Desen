@@ -4,7 +4,7 @@
 
 use desen_frame::{Cursor, Frame, Rgba8, Size};
 
-use crate::layout::{self, Direction, PositionMode, SpaceRef};
+use crate::layout::{self, Direction, PositionMode};
 use crate::leaf;
 use crate::paint::{
     Decoration, GlyphOutline, GlyphSource, Highlight, Node, NodeId as PaintId, Paint, Point64, Rect64,
@@ -16,7 +16,7 @@ use crate::text::paragraph::{Affinity, DecorationLine, DecorationSpan, GlyphLine
 use crate::value::Value;
 
 use super::cursor::{CursorFacts, from_symbol};
-use super::hit::HitNode;
+use super::hit::{HitNode, HitShape};
 use super::pipeline::{Pipeline, SceneLeaves, View};
 use super::scene::{Geometry, Scene, ThingId};
 use super::style::{Leaves, color, solid_paint, visuals};
@@ -204,10 +204,11 @@ impl Pipeline {
         let is_root = entry.parent.is_none();
 
         let geometry = Geometry::new(&self.tree, &self.layout, &self.nodes, &self.parents, self.live);
-        let mut leaves = SceneLeaves { scene: &mut *scene, geometry: &geometry, thing };
+        let mut leaves = SceneLeaves { scene: &mut *scene, geometry: &geometry, thing, read: None };
         let v = visuals(&mut leaves, rtl, frame.width, frame.height);
         let radii = fit_radii(frame.width, frame.height, v.radii);
         let mut node = Node::new(thing, Rect64::new(frame.x, frame.y, frame.width, frame.height));
+        node.transform = (!laid.transform.is_identity()).then_some(laid.transform.0);
         node.unscrolled = parent_scroller && entry.position == PositionMode::Absolute;
         node.fill_color = v.fill_color;
         node.radii = radii;
@@ -337,19 +338,20 @@ impl Pipeline {
         let Ok(paint_id) = self.paint.push(paint_parent, node) else { return };
 
         // The hit node: the painted border box in viewport px.
-        let Ok(bounds) = self.layout.bounds(&self.tree, node_id, SpaceRef::Space(layout::Space::Viewport))
-        else {
-            return;
-        };
+        let local = layout::Rect::new(0.0, 0.0, frame.width, frame.height);
+        let Ok(matrix) = self.layout.local_to_viewport(&self.tree, node_id) else { return };
+        let Some(bounds) = matrix.apply_rect(&local) else { return };
         let scale = if frame.width > 0.0 { bounds.width / frame.width } else { 1.0 };
         let scaled = radii.map(|r| r * scale);
         // A `fixed` thing keeps its logical parent for the event path
         // (06 §4.3); `fixed` makes hit-testing skip that parent's clips.
         let parent_hit = parent.and_then(|p| p.hit);
+        let shape = matrix.inverse().map(|inverse| HitShape { inverse, rect: local, radii });
         let hit = HitNode {
             id: thing,
             parent: parent_hit,
             rect: bounds,
+            shape,
             radii: scaled,
             hittable: true,
             passthrough,

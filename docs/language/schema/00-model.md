@@ -399,9 +399,9 @@ Seçimin diğer mode'unun leaf'inin etkisi yoktur; mode literal ise D2105'tir.
 
 ## 12. Static leaf'ler
 
-1. Language 1'in static leaf'leri tam olarak şunlardır: `structure.template`, `structure.instance`, `structure.slot.placeholder` (ve onu kapsayan `structure.slot` shorthand'i), `structure.slot.fill`, `structure.example` ve `navigation.route`.
+1. Language 1'in static leaf'leri tam olarak şunlardır: `structure.screen`, `structure.template`, `structure.instance`, `structure.slot.placeholder` (ve onu kapsayan `structure.slot` shorthand'i), `structure.slot.fill`, `structure.example` ve `navigation.route`.
 2. Static bir leaf'in değeri şudur:
-   - `structure.template`: `true` ya da `false`;
+   - `structure.screen` ve `structure.template`: `true` ya da `false`;
    - `structure.instance`: bir template referansı, `NAME` ya da `NAME::NAME`;
    - `structure.slot`, `structure.slot.placeholder`, `structure.slot.fill`: bir symbol literal'i;
    - `structure.example`: alanları sabit olan bir record literal'i ya da her biri böyle bir record literal'i olan örneklerin list literal'i ([03-things](../03-things.md) §6); sabitler: literal'ler, bare adlar, path değerleri, `var()` referansları, sabitlerden oluşan list ve record literal'leri ve sabit argument'lı saf function çağrıları (sabit çağrılar), örneğin `time("2026-01-01T00:00:00Z")`;
@@ -470,9 +470,11 @@ Leaf aralıkları satırlarındadır.
 3. **Geçerlilik.** Sunulan her seçenek o site'ta geçerlidir: değeri beklenen type'a atanabilir, aralığın içindedir ve yazıldığında bir check hatası doğurmaz. Uyarı doğuran seçenekler dışarıda bırakılmaz. Checker her komuttan sonra çalışır. Geçerlilik komutun bütün sonucuna göre değerlendirilir: `set(structure.instance, T)` T'nin her required parameter'ı için bir argument satırı da yazar, değerini T'nin ana örneğinin argument'larındaki alandan, alan yoksa ya da instance recursive'se parameter type'ının zero value'sundan alarak; `bind` parameter'larının argument'larını ve ne alanı ne zero value'su olan parameter'larınkini değer kurmayla kurar. Required parameter'lı bir template de, bu argument'lar tamamlanabildiğinde ve sonuç bu satırlarla birlikte yeni bir hata taşımadığında seçenektir ([03-things](../03-things.md) §4.2 madde 9, [08-document-editor](../08-document-editor.md) §8.3 madde 8).
 4. Kümeler sonludur. Bir kaynak hiyerarşikse (token'lar collection → entry, path'ler domain → group → entry) seçim kademe kademe yapılır.
 
+Bir satırın giriş biçimi `value-controls(document, target)` ile okunur ([05](../05-expressions-types-functions.md) §15.9): tek değer adayları ve serbest literal türleri. Bu okuma hiçbir komut uygulamaz; satırın henüz yazılmamış değeri `run-command` ile yazılırken yerinde kontrol edilir. §15.1 madde 3'ün bütün komut seçeneklerini kapsayan geçerlilik kuralı, [08](../08-document-editor.md) §8.4'teki komut seçenek kümeleri için sürer.
+
 ### 15.2 Notasyon
 
-`options` sütunu `;` ile ayrılmış biçimlerden oluşur. Yazılış sırası sunuluş sırasıdır. Bu tablo options notasyonunun tek tanımıdır; domain dosyaları onu tekrarlamaz, buraya bağlanır. Bir biçim bir seçenek türünü adlandırır; o site'ta geçersiz olan seçenekler zaten sunulmadığı için (§15.1 madde 3) satırlar notes'taki kodların getirdiği kısıtları biçime yazmaz: bir screen dosyası dışında `refs screens` boştur (D3006).
+`options` sütunu `;` ile ayrılmış biçimlerden oluşur. Yazılış sırası sunuluş sırasıdır. Bu tablo options notasyonunun tek tanımıdır; domain dosyaları onu tekrarlamaz, buraya bağlanır. Bir biçim bir seçenek türünü adlandırır; o site'ta geçersiz olan seçenekler zaten sunulmadığı için (§15.1 madde 3) satırlar notes'taki kodların getirdiği kısıtları biçime yazmaz: bir screen alt ağacı dışında `refs screens` boştur (D3006).
 
 | Biçim | Sunduğu seçenekler |
 |---|---|
@@ -517,7 +519,7 @@ Leaf aralıkları satırlarındadır.
 | `—` | Yok: satır değer tutmaz. |
 | `f: X`, `f, g: X` | Bir biçimi izleyen parça: biçimin kurduğu şeyin f adlı parçası (record alanı, map key'i, request parameter'ı, readout ya da function argument'ı, construct operand'ı, declaration entry alanı, key parçası) X'in seçeneklerini alır. Parçalar `;` ile ayrılır. Yazılmayan parça `typed`'dır. |
 | `X or Y` | Tek bir konumun birden çok biçimi, yazıldığı sırayla: `enum start, end or things`. `or` ayrılmış bir kelime olduğu için bir listenin üyesi olamaz; önündeki listeyi bitirir. |
-| `X (offered only on a templates/ root)` | X'in seçenekleri sadece bir `templates/` root'unda sunulur. |
+| `X (offered only on a pages/ root)` | X'in seçenekleri sadece bir `pages/` root'unda sunulur. |
 
 ### 15.3 Type'a göre facet
 
@@ -571,7 +573,7 @@ Bir instance'ın argument satırlarının facet'i parameter type'larından bu ta
 1. Static olmayan her değer konumunda, facet'in sabit ve token seçeneklerinden sonra ifade türleri sunulur: state ya da parameter (scope'taki `$x`'ler; handler değerlerinde `event` alanları), capability'nin runtime değeri (type'ı uyan leaf ve readout okumaları), thing referansı (`things`, `@{…}`), operatör, function çağrısı (`logic.functions`, sonucu uyanlar), koşul (`? :`), `match` (konulu ya da konusuz), metin şablonu (text için), list ya da record kurma, ve sadece action slot'larında action ([agent.md](../../agent.md)).
 2. Bir tür, sadece engine onu atanabilir parçalarla tamamlayabildiğinde sunulur. Parçaları (operand'lar, argument'lar, dallar, kollar, elemanlar) aynı kurallarla, kendi beklenen type'larına göre sunulur.
 3. Static bir leaf'te sadece facet'in sabit seçenekleri sunulur. `structure.example`'ın değerlerinde (§12 madde 5) bunlara sabit çağrılar eklenir ([05-expressions-types-functions](../05-expressions-types-functions.md) §5.9): sonucu değerin beklenen type'ına uyan bir function'ın, argument'ları `var()` içermeyen sabit seçeneklerden kurulan çağrısı, `time("2026-01-01T00:00:00Z")` gibi. *env* olarak değerlendirilen çağrılar, `now` ve `uid` sunulmaz.
-4. **Action kurucusu.** Önce action kelimesi (§18'in 25 action kelimesi ve `prevent`, `stop`, `close`), sonra operand'ları, her biri kendi construct satırının `operands` seçenekleriyle ([04-state-logic-data](04-state-logic-data.md)): yazma hedefleri için `lvalue T`, `show`, `hide`, `focus`, `scroll` için `things`, `navigate` ve `open` için `refs screens`, `invoke` için `refs contract-actions` ve `refs requests`, `emit` için `refs custom-events`, `reload` için `refs sources`, `undo` ve `redo` için `state.history`'deki state'ler, zaman operand'ları için `duration` facet'i (§15.3). İki ya da daha çok action bir list olarak item item kurulur. Bir action'ın izinli olmadığı yer (slot kuralları, `stop` ve `prevent`'in yerleri) seçenek üretmez ([06-behavior](../06-behavior.md)).
+4. **Action kurucusu.** Önce action kelimesi (§18'in 26 action kelimesi ve `prevent`, `stop`, `close`), sonra operand'ları, her biri kendi construct satırının `operands` seçenekleriyle ([04-state-logic-data](04-state-logic-data.md)): yazma hedefleri için `lvalue T`, `show`, `hide`, `focus`, `scroll` için `things`, `navigate` ve `open` için `refs screens`, `invoke` için `refs contract-actions` ve `refs requests`, `emit` için `refs custom-events`, `reload` için `refs sources`, `undo`, `redo` ve `clear-history` için `state.history`'deki state'ler, zaman operand'ları için `duration` facet'i (§15.3). İki ya da daha çok action bir list olarak item item kurulur. Bir action'ın izinli olmadığı yer (slot kuralları, `stop` ve `prevent`'in yerleri) seçenek üretmez ([06-behavior](../06-behavior.md)).
 
 ### 15.6 Key seçenekleri
 
@@ -616,7 +618,9 @@ Handler entry'lerinin `key` sütunu path'ten sonraki biçimi verir; `key X` face
 
 ## 17. Panel satırları
 
-Bu bölümün satırları MVP'nin geçici metin yüzeyidir: değerler ve key'ler (`("Enter")` gibi) text input'lara yazılır. Tasarımcı arayüzü değildir; tasarımcı dili görmez ve ileride bu input'ların yerini §15'in option set'lerini sunan seçiciler alır ([agent.md](../../agent.md), madde 10).
+Bu bölüm panelin bütün satırlarını tanımlar. Desen App, tek değer seçimlerini `value-controls` ile açılabilir bir listede sunar; serbest literal'ler, key'ler (`("Enter")` gibi) ve tek seçimle kurulamayan değerler metin girdisinde kalır. Bu metin girdileri henüz dili gösterir; ileride karmaşık değerler de §15'in kurucularıyla seçilerek kurulabilir ([agent.md](../../agent.md), madde 10).
+
+Desen App’in kendi tasarımı bu satırları ana parent accordion’larında sunar ([08](../08-document-editor.md) §8.9). Kapalı bir grup satırlarını kaldırmaz; açılınca aynı girişlere erişilir. Satırların kapsamı ve grup içi sırası aşağıdaki kurallardır.
 
 1. `data.schema`'dan kurulan bir panel, seçili thing'in her key'i için bir satır gösterir. Her satır bir etiket ve tek bir değer girdisidir.
 2. **Sabit satırlar.** Leaf'lerin, mode group'ların, alias'ların, shorthand'li ve composite group'ların, declaration key'lerinin, `structure.each`'in ve argümansız durabilen her handler'ın, yani `key`'i `none` olan ve `arguments`'ında `required` bir argument'ı olmayan handler'ın (`interaction.pointer.click`, `interaction.keyboard.key`, `lifecycle.mount`), birer sabit satırı vardır. Bir instance, template'inin her parameter'ı için bir argument satırı gösterir.
@@ -626,7 +630,7 @@ Bu bölümün satırları MVP'nin geçici metin yüzeyidir: değerler ve key'ler
    3. Üye ancak bekleyen satırın değeri boş ya da `none` olmayan bir değer commit ettiğinde yazılır. Seçim thing'den ayrılınca bekleyen satır düşer.
    4. Keyed bir path'in var olan bir üyesi canonical key'iyle etiketli sıradan bir satırdır. Key'i düzenlenemez: argument'larını değiştirmek o satırı temizleyip yeni key'i key satırından eklemektir.
 4. **Değerler ve template katmanı.** Bir değerin commit'i ve instance satırında template katmanının gösterilmesi [08-document-editor](../08-document-editor.md) §8.9 madde 3–4'tedir. Bir instance satırı template'in değerine eşit olsa bile override olarak kalır; editor onu kendiliğinden silmez (§6.2).
-5. **Playground.** Playground'un paneli bu bölümün bütün satırlarını gösterir: sabit satırlar, argument satırları, key satırları ve bekleyen satırlar. Panelin başındaki ad satırı ve hangi satırların salt okunur olduğu [mvp.md](../../mvp.md)'nin kararıdır.
+5. **Desen App.** Desen App'in paneli bu bölümün bütün satırlarını gösterir: sabit satırlar, argument satırları, key satırları ve bekleyen satırlar. Panelin başındaki ad satırı ve hangi satırların salt okunur olduğu [sürüm 1](../../../app/docs/version-1.md)'nin kararıdır.
 
 ---
 
@@ -647,7 +651,7 @@ LanguageNode = { name: text, kind: node | op | type | construct | word,
 | `construct` | construct → path tablosunun bir yazımı ([01-syntax](../01-syntax.md)) | `text`: belgedeki yeri; `path` |
 | `word` | `actions`, `action-symbols`, `key-directed`, `reserved` ya da `connectors` | `values`: kelimeler |
 
-- `actions`: parser'ın 25 action kelimesi, `set let toggle increment add remove show hide focus scroll navigate open copy invoke cancel reload emit undo redo if each after every debounce throttle`.
+- `actions`: parser'ın 26 action kelimesi, `set let toggle increment add remove show hide focus scroll navigate open copy invoke cancel reload emit undo redo clear-history if each after every debounce throttle`.
 - `action-symbols`: `prevent`, `stop`, `close`.
 - `key-directed`: değer biçimi key'e göre okunan üç key, `data.binding`, `events.custom`, `structure.each`.
 - `reserved` ve `connectors`: [01-syntax](../01-syntax.md)'in listeleri.

@@ -1,6 +1,62 @@
 //! The effective cursor (schema/03 P3–P5).
 
-use desen_frame::Cursor;
+use desen_frame::{
+    Command, Cursor, CursorImage, FillRule, Frame, Layer, Paint, Part, PartKind, PathPart, Point, Rect,
+    Resources, Rgba8, Size,
+};
+
+/// P5: a built-in vector for a cursor the shell cannot show natively.
+pub(super) fn image(kind: Cursor, density: f64) -> Option<Box<CursorImage>> {
+    if kind != Cursor::Rotate {
+        return None;
+    }
+    let density = density as f32;
+    let p = |x, y| Point { x, y };
+    let mut root = Layer::plain(1);
+    root.transform = [density, 0.0, 0.0, 0.0, density, 0.0, 0.0, 0.0, 1.0];
+    // Filled outlines use the same vector on every renderer, without strokes.
+    for (id, outer, inner, tip, base, half, color) in [
+        (2, 9.5, 6.0, 17.0, 10.0, 4.0, Rgba8::new(255, 255, 255, 255)),
+        (3, 8.5, 7.0, 15.0, 11.0, 2.0, Rgba8::new(0, 0, 0, 255)),
+    ] {
+        let a = outer * 0.552_284_8;
+        let b = inner * 0.552_284_8;
+        let commands = vec![
+            Command::Move(p(12.0 + outer, 12.0)),
+            Command::Cubic(p(12.0 + outer, 12.0 + a), p(12.0 + a, 12.0 + outer), p(12.0, 12.0 + outer)),
+            Command::Cubic(p(12.0 - a, 12.0 + outer), p(12.0 - outer, 12.0 + a), p(12.0 - outer, 12.0)),
+            Command::Cubic(p(12.0 - outer, 12.0 - a), p(12.0 - a, 12.0 - outer), p(12.0, 12.0 - outer)),
+            Command::Line(p(12.0, 12.0 - inner)),
+            Command::Cubic(p(12.0 - b, 12.0 - inner), p(12.0 - inner, 12.0 - b), p(12.0 - inner, 12.0)),
+            Command::Cubic(p(12.0 - inner, 12.0 + b), p(12.0 - b, 12.0 + inner), p(12.0, 12.0 + inner)),
+            Command::Cubic(p(12.0 + b, 12.0 + inner), p(12.0 + inner, 12.0 + b), p(12.0 + inner, 12.0)),
+            Command::Close,
+            Command::Move(p(tip, 4.0)),
+            Command::Line(p(base, 4.0 + half)),
+            Command::Line(p(base, 4.0 - half)),
+            Command::Close,
+        ];
+        root.parts.push(Part {
+            id,
+            kind: PartKind::Path(PathPart {
+                commands,
+                fill_rule: FillRule::NonZero,
+                fill: Some(Paint::Solid(color)),
+                stroke: None,
+            }),
+        });
+    }
+    let side = (24.0 * density).ceil() as u32;
+    Some(Box::new(CursorImage {
+        frame: Frame {
+            size: Size { width: side, height: side },
+            root,
+            resources: Resources::default(),
+            damage: vec![Rect::new(0.0, 0.0, side as f32, side as f32)],
+        },
+        hotspot: p(12.0 * density, 12.0 * density),
+    }))
+}
 
 /// What one thing contributes to cursor resolution.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -15,14 +15,37 @@ const MANIFEST: &str =
 
 /// A package from files; `package.dsn` is added when missing.
 fn package(files: &[(&str, &str)]) -> Package {
-    let mut all: Vec<(String, Vec<u8>)> =
-        files.iter().map(|(p, t)| (p.to_string(), t.as_bytes().to_vec())).collect();
+    let mut all: Vec<(String, Vec<u8>)> = files
+        .iter()
+        .map(|(path, text)| {
+            let text = if let Some(name) = path.strip_prefix("pages/").and_then(|p| p.strip_suffix(".dsn")) {
+                if text.starts_with("thing ") { page_source(name, text) } else { text.to_string() }
+            } else {
+                text.to_string()
+            };
+            (path.to_string(), text.into_bytes())
+        })
+        .collect();
     if !all.iter().any(|(p, _)| p == "package.dsn") {
         all.push(("package.dsn".to_string(), MANIFEST.as_bytes().to_vec()));
     }
     let (package, diagnostics) = parse_package(&all);
     assert!(diagnostics.is_empty(), "{diagnostics:#?}");
     package.unwrap()
+}
+
+/// Canonical page fixture for the screen command cases.
+fn page_source(name: &str, body: &str) -> String {
+    let body = if body.contains("  structure.template: true") {
+        body.to_string()
+    } else {
+        let (head, rest) = body.split_once('\n').unwrap_or((body, ""));
+        format!("{head}\n  structure.screen: true\n{rest}")
+    };
+    let source = format!("page {name}\n\n{body}");
+    let (file, diagnostics) = crate::syntax::parse_file(&format!("pages/{name}.dsn"), source.as_bytes());
+    assert!(diagnostics.is_empty(), "{diagnostics:#?}");
+    crate::syntax::printer::format_file(&file.unwrap()).unwrap()
 }
 
 /// An editor on an error-free package.
@@ -33,11 +56,11 @@ fn editor(files: &[(&str, &str)]) -> Editor {
 }
 
 fn home() -> ThingRef {
-    Page::screen("home").root()
+    at("home")
 }
 
 fn at(path: &str) -> ThingRef {
-    ThingRef { page: Page::screen("home"), path: path.split('/').map(str::to_string).collect() }
+    ThingRef { page: Page::new("home"), path: path.split('/').map(str::to_string).collect() }
 }
 
 fn labels(e: &Editor, q: &Query) -> Vec<String> {
@@ -65,7 +88,7 @@ fn select(e: &Editor, thing: &ThingRef) -> Editor {
 
 /// The canonical text of the `home` screen.
 fn home_text(e: &Editor) -> String {
-    file_text(e, "screens/home.dsn")
+    file_text(e, "pages/home.dsn")
 }
 
 fn file_text(e: &Editor, path: &str) -> String {
@@ -85,16 +108,16 @@ fn value_labels(e: &Editor, thing: &ThingRef, key: &str) -> Vec<String> {
 
 #[test]
 fn opens_the_entry_screen_or_the_first_page() {
-    let e = editor(&[("screens/home.dsn", "thing home\n"), ("screens/about.dsn", "thing about\n")]);
-    assert_eq!(e.page(), Some(&Page::screen("home")));
+    let e = editor(&[("pages/home.dsn", "thing home\n"), ("pages/about.dsn", "thing about\n")]);
+    assert_eq!(e.page(), Some(&Page::new("home")));
     assert_eq!(e.selection(), None);
     let manifest = "desen 1\n\npackage acme/test\n  version: \"0.0.0\"\n  engine: \"1.0\"\n";
     let e = Editor::new(&package(&[
         ("package.dsn", manifest),
-        ("screens/zeta.dsn", "thing zeta\n"),
+        ("pages/zeta.dsn", "thing zeta\n"),
         ("templates/alpha.dsn", "thing alpha\n  structure.template: true\n"),
     ]));
-    assert_eq!(e.page(), Some(&Page::template("alpha")));
+    assert_eq!(e.page(), Some(&Page::new("zeta")));
     let e = Editor::new(&package(&[("package.dsn", manifest)]));
     assert_eq!(e.page(), None);
     assert_eq!(labels(&e, &Query::Command), ["create"]);
@@ -103,37 +126,32 @@ fn opens_the_entry_screen_or_the_first_page() {
 #[test]
 fn open_offers_the_pages_by_name_that_change_the_view() {
     let e = editor(&[
-        ("screens/home.dsn", "thing home\n\n  thing a\n"),
-        ("screens/about.dsn", "thing about\n"),
+        ("pages/home.dsn", "thing home\n\n  thing a\n"),
+        ("pages/about.dsn", "thing about\n"),
         ("templates/chip.dsn", "thing chip\n  structure.template: true\n"),
     ]);
     // `home` is open with nothing selected: opening it changes nothing.
-    assert_eq!(labels(&e, &Query::OpenPage), ["screens/about.dsn", "templates/chip.dsn"]);
+    assert_eq!(labels(&e, &Query::OpenPage), ["pages/about.dsn", "templates/chip.dsn"]);
     let e = select(&e, &at("home/a"));
-    assert_eq!(labels(&e, &Query::OpenPage), ["screens/about.dsn", "templates/chip.dsn", "screens/home.dsn"]);
+    assert_eq!(labels(&e, &Query::OpenPage), ["pages/about.dsn", "pages/home.dsn", "templates/chip.dsn"]);
     let e = apply(&e, Command::Open(Page::template("chip")));
     assert_eq!(e.page(), Some(&Page::template("chip")));
     assert_eq!(e.selection(), None);
-    assert!(e.apply(&Command::Open(Page::screen("nowhere"))).is_err());
+    assert!(e.apply(&Command::Open(Page::new("nowhere"))).is_err());
 }
 
 #[test]
 fn select_offers_the_open_page_in_document_order_then_none() {
-    let e = editor(&[("screens/home.dsn", "thing home\n\n  thing a\n\n    thing b\n\n  thing c\n")]);
+    let e = editor(&[("pages/home.dsn", "thing home\n\n  thing a\n\n    thing b\n\n  thing c\n")]);
     assert_eq!(
         labels(&e, &Query::SelectTarget),
-        [
-            "screens/home.dsn#home",
-            "screens/home.dsn#home/a",
-            "screens/home.dsn#home/a/b",
-            "screens/home.dsn#home/c"
-        ]
+        ["pages/home.dsn#home", "pages/home.dsn#home/a", "pages/home.dsn#home/a/b", "pages/home.dsn#home/c"]
     );
     let e = select(&e, &at("home/a/b"));
     assert_eq!(e.edited(), Some(&at("home/a/b")));
     assert_eq!(
         labels(&e, &Query::SelectTarget),
-        ["screens/home.dsn#home", "screens/home.dsn#home/a", "screens/home.dsn#home/c", "none"]
+        ["pages/home.dsn#home", "pages/home.dsn#home/a", "pages/home.dsn#home/c", "none"]
     );
     assert!(e.apply(&Command::Select(Some(at("home/x")))).is_err());
 }
@@ -142,38 +160,44 @@ fn select_offers_the_open_page_in_document_order_then_none() {
 
 #[test]
 fn add_places_a_numbered_thing_and_selects_it() {
-    let e = editor(&[("screens/home.dsn", "thing home\n\n  thing a\n\n    thing thing-1\n")]);
+    let e = editor(&[("pages/home.dsn", "thing home\n\n  thing a\n\n    thing thing-1\n")]);
     assert_eq!(
         labels(&e, &Query::AddPlacement),
         [
-            "area(screens/home.dsn)",
-            "inside(screens/home.dsn#home)",
-            "inside(screens/home.dsn#home/a)",
-            "before(screens/home.dsn#home/a)",
-            "after(screens/home.dsn#home/a)",
-            "inside(screens/home.dsn#home/a/thing-1)",
-            "before(screens/home.dsn#home/a/thing-1)",
-            "after(screens/home.dsn#home/a/thing-1)",
+            "area(pages/home.dsn)",
+            "inside(pages/home.dsn#home)",
+            "before(pages/home.dsn#home)",
+            "after(pages/home.dsn#home)",
+            "inside(pages/home.dsn#home/a)",
+            "before(pages/home.dsn#home/a)",
+            "after(pages/home.dsn#home/a)",
+            "inside(pages/home.dsn#home/a/thing-1)",
+            "before(pages/home.dsn#home/a/thing-1)",
+            "after(pages/home.dsn#home/a/thing-1)",
         ]
     );
     // The name is unique in the file, not only among siblings.
     let e = apply(&e, Command::Add(Placement::Before(at("home/a"))));
     assert_eq!(e.selection(), Some(&at("home/thing-2")));
-    let e = apply(&e, Command::Add(Placement::Area(Page::screen("home"))));
-    assert_eq!(e.selection(), Some(&at("home/thing-3")));
+    let e = apply(&e, Command::Add(Placement::Area(Page::new("home"))));
+    assert_eq!(e.selection(), Some(&at("thing-1")));
     let e = apply(&e, Command::Add(Placement::After(at("home/a/thing-1"))));
     assert_eq!(
         home_text(&e),
-        "thing home\n  thing thing-2\n\n  thing a\n    thing thing-1\n\n    thing thing-4\n\n  thing thing-3\n"
+        page_source(
+            "home",
+            "thing home\n  thing thing-2\n\n  thing a\n    thing thing-1\n\n    thing thing-3\n\nthing thing-1\n"
+        )
     );
-    assert!(e.apply(&Command::Add(Placement::Before(home()))).is_err());
+    let e = apply(&e, Command::Add(Placement::Before(home())));
+    assert_eq!(e.document().pages["home"].trees[0].root().unwrap().name, "thing-2");
 }
 
 // ---- set: the property tree (schema/00 §15.7) -------------------------------------
 
 #[test]
 fn set_target_offers_the_lines_then_the_tree() {
-    let e = editor(&[("screens/home.dsn", "thing home\n  layout.flow: vertical\n")]);
+    let e = editor(&[("pages/home.dsn", "thing home\n  layout.flow: vertical\n")]);
     // Nothing selected: nothing to set (08 §8.3).
     assert!(labels(&e, &Query::SetTarget(None)).is_empty());
     assert!(!labels(&e, &Query::Command).contains(&"set".to_string()));
@@ -207,7 +231,7 @@ fn set_target_offers_the_lines_then_the_tree() {
 
 #[test]
 fn an_alternatives_configuration_is_offered_only_under_its_literal_mode() {
-    let e = editor(&[("screens/home.dsn", "thing home\n")]);
+    let e = editor(&[("pages/home.dsn", "thing home\n")]);
     let e = select(&e, &home());
     let flow = Some(Level::Path("layout.flow".into()));
     assert!(
@@ -225,7 +249,7 @@ fn an_alternatives_configuration_is_offered_only_under_its_literal_mode() {
 
 #[test]
 fn values_come_from_the_facet_then_free_literals() {
-    let e = editor(&[("screens/home.dsn", "thing home\n\n  thing a\n    content.text.value: \"Hi\"\n")]);
+    let e = editor(&[("pages/home.dsn", "thing home\n\n  thing a\n    content.text.value: \"Hi\"\n")]);
     let e = select(&e, &home());
     // enum, and the current value is never offered.
     assert_eq!(
@@ -242,7 +266,7 @@ fn values_come_from_the_facet_then_free_literals() {
         ["-1", "0", "1", "2", "10", "100", "<number>"]
     );
     // Literals of the line's type: a length, a color, a number, a duration.
-    assert_eq!(value_labels(&e, &home(), "geometry.size"), ["fill", "fit", "<length>"]);
+    assert_eq!(value_labels(&e, &home(), "geometry.size"), ["fit", "<length>"]);
     assert_eq!(value_labels(&e, &home(), "content.text.fill"), ["<color>"]);
     assert_eq!(value_labels(&e, &home(), "content.text.weight"), ["<number>"]);
     assert_eq!(value_labels(&e, &home(), "motion.transition.duration"), ["<duration>"]);
@@ -255,9 +279,52 @@ fn values_come_from_the_facet_then_free_literals() {
 }
 
 #[test]
+fn screen_root_size_controls_and_commands_keep_fill_on_children_and_templates() {
+    let e = editor(&[
+        ("pages/home.dsn", "thing home\n\n  thing child\n"),
+        ("templates/panel.dsn", "thing panel\n  structure.template: true\n  geometry.size: fill\n"),
+        ("variables/size.dsn", "variables size: fill | fit\n  flexible: fill\n"),
+    ]);
+    let files = format_package(e.document())
+        .into_iter()
+        .map(|(path, text)| (path, Content::Text(Rc::from(text))))
+        .collect();
+    let folder = crate::syntax::read_folder(files, &[]);
+    let document = crate::eval::package_map::package_value(&folder);
+    let template = ThingRef { page: Page::template("panel"), path: vec!["panel".into()] };
+    for key in ["geometry.size", "geometry.size.width", "geometry.size.height"] {
+        let line = LineRef::new(&home(), key);
+        let Value::Record(controls) = value_controls(&document, &line.identity()).unwrap() else {
+            panic!("control metadata")
+        };
+        assert_eq!(controls.get("choices"), Some(&Value::list(vec![Value::text("fit")])));
+        assert_eq!(controls.get("inputs"), Some(&Value::list(vec![Value::text("length")])));
+        assert_eq!(value_labels(&select(&e, &home()), &home(), key), ["fit", "<length>"]);
+        assert!(
+            e.apply(&Command::Set(line, Value::symbol("fill")))
+                .unwrap_err()
+                .diagnostics
+                .iter()
+                .any(|d| d.code == "D2406")
+        );
+        for thing in [&at("home/child"), &template] {
+            let Value::Record(controls) =
+                value_controls(&document, &LineRef::new(thing, key).identity()).unwrap()
+            else {
+                panic!("control metadata")
+            };
+            let Some(Value::List(choices)) = controls.get("choices") else { panic!("choices") };
+            assert!(choices.contains(&Value::text("fill")));
+            assert!(choices.contains(&Value::text("var(size.flexible)")));
+            assert!(set(&e, thing, key, "fill").errors().is_empty());
+        }
+    }
+}
+
+#[test]
 fn tokens_are_offered_when_their_type_fits() {
     let e = editor(&[
-        ("screens/home.dsn", "thing home\n"),
+        ("pages/home.dsn", "thing home\n"),
         ("variables/space.dsn", "variables space: length\n  s: 4\n  m: 8\n"),
         ("variables/color.dsn", "variables color: color\n  primary: #0D99FF\n"),
     ]);
@@ -273,7 +340,7 @@ fn tokens_are_offered_when_their_type_fits() {
 
 #[test]
 fn free_inputs_read_literals_and_the_command_checks_the_range() {
-    let e = editor(&[("screens/home.dsn", "thing home\n")]);
+    let e = editor(&[("pages/home.dsn", "thing home\n")]);
     let e = select(&e, &home());
     let line = LineRef::new(&home(), "content.text.weight");
     let Pick::Input(input) = pick(&e, &Query::SetValue(line.clone()), "<number>") else { panic!() };
@@ -299,9 +366,12 @@ fn free_inputs_read_literals_and_the_command_checks_the_range() {
 
 #[test]
 fn a_note_limits_structure_template_to_a_template_root() {
-    let e = editor(&[("screens/home.dsn", "thing home\n")]);
+    let e = editor(&[("pages/home.dsn", "thing home\n")]);
     let e = select(&e, &home());
     assert!(value_labels(&e, &home(), "structure.template").is_empty());
+    assert!(
+        e.apply(&Command::Set(LineRef::new(&home(), "structure.template"), Value::Boolean(true))).is_err()
+    );
     let structure = labels(&e, &Query::SetTarget(Some(Level::Path("structure".into()))));
     assert!(!structure.contains(&"structure.template".to_string()), "{structure:?}");
 }
@@ -310,7 +380,7 @@ fn a_note_limits_structure_template_to_a_template_root() {
 fn a_value_without_canonical_text_is_refused() {
     // D6204 has no identity; it counts against a command that wrote into
     // its file (08 §8.4 item 1).
-    let e = editor(&[("screens/home.dsn", "thing home\n")]);
+    let e = editor(&[("pages/home.dsn", "thing home\n")]);
     let line = LineRef::new(&home(), "geometry.position.z");
     let refused = e.apply(&Command::Set(line, Value::Number(f64::INFINITY))).unwrap_err();
     let codes: Vec<(&str, Option<&str>)> =
@@ -324,7 +394,7 @@ const CHIP: &str = "thing chip\n  structure.template: true\n  structure.paramete
 
 #[test]
 fn an_instance_gets_its_required_arguments() {
-    let e = editor(&[("screens/home.dsn", "thing home\n\n  thing a\n"), ("templates/chip.dsn", CHIP)]);
+    let e = editor(&[("pages/home.dsn", "thing home\n\n  thing a\n"), ("templates/chip.dsn", CHIP)]);
     let a = at("home/a");
     let e = select(&e, &a);
     assert_eq!(value_labels(&e, &a, "structure.instance"), ["chip"]);
@@ -333,7 +403,10 @@ fn an_instance_gets_its_required_arguments() {
     // default.
     assert_eq!(
         home_text(&e),
-        "thing home\n  thing a\n    label: \"Chip\"\n    on: false\n    structure.instance: chip\n"
+        page_source(
+            "home",
+            "thing home\n  thing a\n    label: \"Chip\"\n    on: false\n    structure.instance: chip\n"
+        )
     );
     assert_eq!(labels(&e, &Query::SetTarget(Some(Level::Arguments))), ["size"]);
     assert_eq!(value_labels(&e, &a, "size"), ["sm", "md"]);
@@ -348,7 +421,7 @@ fn an_instance_gets_its_required_arguments() {
 fn an_instance_needing_the_value_builder_is_neither_offered_nor_applied() {
     let field = "thing field\n  structure.template: true\n  structure.parameters: { $value: bind text }\n";
     let e = editor(&[
-        ("screens/home.dsn", "thing home\n\n  thing a\n"),
+        ("pages/home.dsn", "thing home\n\n  thing a\n"),
         ("templates/chip.dsn", CHIP),
         ("templates/field.dsn", field),
     ]);
@@ -368,7 +441,7 @@ fn a_bind_argument_is_left_to_the_value_builder_even_with_an_example() {
     // The example's field is a constant; a `bind` argument is an lvalue
     // (08 §8.3 item 8.2).
     let field = "thing field\n  structure.template: true\n  structure.parameters: { $value: bind text }\n  structure.example: { value: \"x\" }\n";
-    let e = editor(&[("screens/home.dsn", "thing home\n\n  thing a\n"), ("templates/field.dsn", field)]);
+    let e = editor(&[("pages/home.dsn", "thing home\n\n  thing a\n"), ("templates/field.dsn", field)]);
     let line = LineRef::new(&at("home/a"), "structure.instance");
     let refused = e.apply(&Command::Set(line, Value::symbol("field"))).unwrap_err();
     assert_eq!(
@@ -381,7 +454,7 @@ fn a_bind_argument_is_left_to_the_value_builder_even_with_an_example() {
 #[test]
 fn a_recursive_instance_takes_zero_values() {
     let node = "thing node\n  structure.template: true\n  structure.parameters: { $depth: number }\n  structure.example: { depth: 3 }\n\n  thing inner\n    existence.mounted: $depth > 0\n";
-    let e = editor(&[("screens/home.dsn", "thing home\n"), ("templates/node.dsn", node)]);
+    let e = editor(&[("pages/home.dsn", "thing home\n"), ("templates/node.dsn", node)]);
     let inner = ThingRef { page: Page::template("node"), path: vec!["node".into(), "inner".into()] };
     let e = apply(&e, Command::Open(Page::template("node")));
     let e = select(&e, &inner);
@@ -397,16 +470,19 @@ fn set_instance_seeds_arguments_from_the_main_example() {
     let chip = "thing chip\n  structure.template: true\n  structure.parameters: { $label: text }\n  \
                 structure.example: [\n    { name: main, arguments: { label: \"Main\" } },\n    \
                 { name: other, arguments: { label: \"Other\" } },\n  ]\n";
-    let e = editor(&[("screens/home.dsn", "thing home\n\n  thing a\n"), ("templates/chip.dsn", chip)]);
+    let e = editor(&[("pages/home.dsn", "thing home\n\n  thing a\n"), ("templates/chip.dsn", chip)]);
     let e = set(&e, &at("home/a"), "structure.instance", "chip");
-    assert_eq!(home_text(&e), "thing home\n  thing a\n    label: \"Main\"\n    structure.instance: chip\n");
+    assert_eq!(
+        home_text(&e),
+        page_source("home", "thing home\n  thing a\n    label: \"Main\"\n    structure.instance: chip\n")
+    );
 }
 
 #[test]
 fn a_fill_thing_is_offered_its_templates_slots() {
     let card = "thing card\n  structure.template: true\n\n  thing top\n    structure.slot: header\n\n  thing body\n    structure.slot: default\n";
     let e = editor(&[
-        ("screens/home.dsn", "thing home\n\n  thing c\n    structure.instance: card\n\n    thing f\n"),
+        ("pages/home.dsn", "thing home\n\n  thing c\n    structure.instance: card\n\n    thing f\n"),
         ("templates/card.dsn", card),
     ]);
     let f = at("home/c/f");
@@ -420,7 +496,7 @@ fn a_symbol_written_through_a_shorthand_is_offered_again() {
     let card = "thing card\n  structure.template: true\n\n  thing top\n    structure.slot: header\n";
     let row = "thing row\n  structure.template: true\n\n  thing lead\n";
     let e = editor(&[
-        ("screens/home.dsn", "thing home\n"),
+        ("pages/home.dsn", "thing home\n"),
         ("templates/card.dsn", card),
         ("templates/row.dsn", row),
     ]);
@@ -436,7 +512,7 @@ fn a_symbol_written_through_a_shorthand_is_offered_again() {
 #[test]
 fn remove_offers_lines_whose_removal_adds_no_error() {
     let body = "thing home\n  layout.flow: horizontal\n  state.local: { $n = 1 }\n\n  thing a\n    content.text.value: \"{$n}\"\n";
-    let e = editor(&[("screens/home.dsn", body)]);
+    let e = editor(&[("pages/home.dsn", body)]);
     let e = select(&e, &home());
     assert_eq!(labels(&e, &Query::RemoveTarget), ["layout.flow"]);
     let e2 = apply(&e, Command::Remove(LineRef::new(&home(), "layout.flow")));
@@ -452,16 +528,19 @@ fn remove_offers_lines_whose_removal_adds_no_error() {
 
 #[test]
 fn a_shorthand_groups_lines_are_a_minimal_cover() {
-    let e = editor(&[("screens/home.dsn", "thing home\n")]);
+    let e = editor(&[("pages/home.dsn", "thing home\n")]);
     let e = select(&e, &home());
     let e = set(&e, &home(), "layout.distribution.padding.horizontal", "8");
     assert!(home_text(&e).contains("  layout.distribution.padding.horizontal: 8\n"));
     let e = set(&e, &home(), "layout.distribution.padding.vertical", "8");
-    assert_eq!(home_text(&e), "thing home\n  layout.distribution.padding: 8\n");
+    assert_eq!(home_text(&e), page_source("home", "thing home\n  layout.distribution.padding: 8\n"));
     let e = set(&e, &home(), "layout.distribution.padding.top", "4");
     assert_eq!(
         home_text(&e),
-        "thing home\n  layout.distribution.padding.horizontal: 8\n  layout.distribution.padding.top: 4\n  layout.distribution.padding.bottom: 8\n"
+        page_source(
+            "home",
+            "thing home\n  layout.distribution.padding.horizontal: 8\n  layout.distribution.padding.top: 4\n  layout.distribution.padding.bottom: 8\n"
+        )
     );
     // Radius: an alias per equal pair, and no two aliases share a corner.
     let e = set(&e, &home(), "appearance.border.radius.top", "1");
@@ -477,24 +556,41 @@ fn a_shorthand_groups_lines_are_a_minimal_cover() {
 }
 
 #[test]
+fn a_single_leaf_shorthand_can_be_updated_through_its_leaf_repeatedly() {
+    let e = editor(&[("pages/home.dsn", "thing home\n")]);
+    let e = set(&e, &home(), "geometry.transform.rotate.z", "90deg");
+    let e = set(&e, &home(), "geometry.transform.rotate.z", "180deg");
+    assert!(home_text(&e).contains("  geometry.transform.rotate: 180deg\n"));
+    let e = set(&e, &home(), "content.text.selection.enabled", "true");
+    let e = set(&e, &home(), "content.text.selection.enabled", "false");
+    assert!(home_text(&e).contains("  content.text.selection: false\n"));
+}
+
+#[test]
 fn a_cover_with_an_expression_is_left_alone() {
-    let e = editor(&[("screens/home.dsn", "thing home\n  layout.distribution.padding.top: 1 + 1\n")]);
+    let e = editor(&[("pages/home.dsn", "thing home\n  layout.distribution.padding.top: 1 + 1\n")]);
     let e = select(&e, &home());
     let e = set(&e, &home(), "layout.distribution.padding.bottom", "2");
     assert_eq!(
         home_text(&e),
-        "thing home\n  layout.distribution.padding.top: 1 + 1\n  layout.distribution.padding.bottom: 2\n"
+        page_source(
+            "home",
+            "thing home\n  layout.distribution.padding.top: 1 + 1\n  layout.distribution.padding.bottom: 2\n"
+        )
     );
 }
 
 #[test]
 fn a_cover_with_a_comment_is_left_alone() {
     let body = "thing home\n  // Wide.\n  layout.distribution.padding.horizontal: 8\n";
-    let e = editor(&[("screens/home.dsn", body)]);
+    let e = editor(&[("pages/home.dsn", body)]);
     let e = set(&e, &home(), "layout.distribution.padding.vertical", "8");
     assert_eq!(
         home_text(&e),
-        "thing home\n  // Wide.\n  layout.distribution.padding.horizontal: 8\n  layout.distribution.padding.vertical: 8\n"
+        page_source(
+            "home",
+            "thing home\n  // Wide.\n  layout.distribution.padding.horizontal: 8\n  layout.distribution.padding.vertical: 8\n"
+        )
     );
 }
 
@@ -503,13 +599,16 @@ fn a_cover_with_two_lines_on_one_leaf_is_left_alone() {
     // `top` and `start` both assign the top-start corner (D2103): the
     // corner has no value, so no cover is computed and no line is lost.
     let body = "thing home\n  appearance.border.radius.top: 1\n  appearance.border.radius.start: 2\n";
-    let e = Editor::new(&package(&[("screens/home.dsn", body)]));
+    let e = Editor::new(&package(&[("pages/home.dsn", body)]));
     let codes: Vec<&str> = e.errors().iter().map(|d| d.code).collect();
     assert_eq!(codes, ["D2103"]);
     let e = set(&e, &home(), "appearance.border.radius.bottom-end", "3");
     assert_eq!(
         home_text(&e),
-        "thing home\n  appearance.border.radius.top: 1\n  appearance.border.radius.start: 2\n  appearance.border.radius.bottom-end: 3\n"
+        page_source(
+            "home",
+            "thing home\n  appearance.border.radius.top: 1\n  appearance.border.radius.start: 2\n  appearance.border.radius.bottom-end: 3\n"
+        )
     );
 }
 
@@ -518,45 +617,47 @@ fn a_cover_with_two_lines_on_one_leaf_is_left_alone() {
 #[test]
 fn an_error_that_moves_with_its_node_is_not_new() {
     let body = "thing home\n\n  thing a\n    content.text.weight: 2000\n\n  thing b\n";
-    let e = Editor::new(&package(&[("screens/home.dsn", body)]));
+    let e = Editor::new(&package(&[("pages/home.dsn", body)]));
     let places: Vec<&str> = e.errors().iter().filter_map(|d| d.identity.as_deref()).collect();
-    assert_eq!(places, ["screens/home.dsn#home/a@content.text.weight"]);
+    assert_eq!(places, ["pages/home.dsn#home/a@content.text.weight"]);
     // The rename writes the renamed thing, which now holds the error, and
     // the move writes the moved one; the error only moved with it.
     let a = Target::Thing(at("home/a"));
     assert_eq!(labels(&e, &Query::RenameName(a.clone())), ["thing-1", "<name>"]);
     let renamed = apply(&e, Command::Rename(a, "c".into()));
     let places: Vec<&str> = renamed.errors().iter().filter_map(|d| d.identity.as_deref()).collect();
-    assert_eq!(places, ["screens/home.dsn#home/c@content.text.weight"]);
+    assert_eq!(places, ["pages/home.dsn#home/c@content.text.weight"]);
     let placement = Placement::Inside(at("home/b"));
     assert!(labels(&e, &Query::MovePlacement(at("home/a"))).contains(&placement.label()));
     let moved = apply(&e, Command::Move(at("home/a"), placement));
     let places: Vec<&str> = moved.errors().iter().filter_map(|d| d.identity.as_deref()).collect();
-    assert_eq!(places, ["screens/home.dsn#home/b/a@content.text.weight"]);
+    assert_eq!(places, ["pages/home.dsn#home/b/a@content.text.weight"]);
 }
 
 // ---- move (08 §8.3 items 4 and 7) -------------------------------------------------
 
 #[test]
 fn move_offers_placements_outside_itself_that_change_the_tree() {
-    let e = editor(&[("screens/home.dsn", "thing home\n\n  thing a\n\n    thing b\n\n  thing c\n")]);
+    let e = editor(&[("pages/home.dsn", "thing home\n\n  thing a\n\n    thing b\n\n  thing c\n")]);
     let e = select(&e, &home());
     assert_eq!(
         labels(&e, &Query::MovePlacement(at("home/a"))),
         [
-            "area(screens/home.dsn)",
-            "inside(screens/home.dsn#home)",
-            "inside(screens/home.dsn#home/c)",
-            "after(screens/home.dsn#home/c)"
+            "area(pages/home.dsn)",
+            "inside(pages/home.dsn#home)",
+            "before(pages/home.dsn#home)",
+            "after(pages/home.dsn#home)",
+            "inside(pages/home.dsn#home/c)",
+            "after(pages/home.dsn#home/c)"
         ]
     );
     // Before `c` is where `a` already is.
     assert!(
         !labels(&e, &Query::MovePlacement(at("home/a")))
-            .contains(&"before(screens/home.dsn#home/c)".to_string())
+            .contains(&"before(pages/home.dsn#home/c)".to_string())
     );
     let e = apply(&e, Command::Move(at("home/c"), Placement::Inside(at("home/a"))));
-    assert_eq!(home_text(&e), "thing home\n  thing a\n    thing b\n\n    thing c\n");
+    assert_eq!(home_text(&e), page_source("home", "thing home\n  thing a\n    thing b\n\n    thing c\n"));
     assert!(e.apply(&Command::Move(at("home/a"), Placement::Inside(at("home/a/b")))).is_err());
 }
 
@@ -564,24 +665,28 @@ fn move_offers_placements_outside_itself_that_change_the_tree() {
 fn a_moved_thing_takes_a_free_name_and_its_references_follow() {
     let body =
         "thing home\n  accessibility.relations.labelled-by: @x\n\n  thing a\n\n    thing x\n\n  thing x\n";
-    let e = editor(&[("screens/home.dsn", body)]);
+    let e = editor(&[("pages/home.dsn", body)]);
     let e = select(&e, &at("home/x"));
     let e = apply(&e, Command::Move(at("home/x"), Placement::Inside(at("home/a"))));
     assert_eq!(
         home_text(&e),
-        "thing home\n  accessibility.relations.labelled-by: @x-2\n\n  thing a\n    thing x\n\n    thing x-2\n"
+        page_source(
+            "home",
+            "thing home\n  accessibility.relations.labelled-by: @x-2\n\n  thing a\n    thing x\n\n    thing x-2\n"
+        )
     );
     assert_eq!(e.selection(), Some(&at("home/a/x-2")));
     assert!(e.errors().is_empty());
 }
 
 #[test]
-fn moves_stay_inside_their_file() {
-    let e =
-        editor(&[("screens/home.dsn", "thing home\n\n  thing a\n"), ("screens/about.dsn", "thing about\n")]);
-    let other = Page::screen("about").root();
-    let refused = e.apply(&Command::Move(at("home/a"), Placement::Inside(other))).unwrap_err();
-    assert_eq!(refused.message, "A thing moves only inside its own file.");
+fn an_unreferenced_subtree_can_move_to_another_page() {
+    let e = editor(&[("pages/home.dsn", "thing home\n\n  thing a\n"), ("pages/about.dsn", "thing about\n")]);
+    let other = ThingRef { page: Page::new("about"), path: vec!["about".into()] };
+    let e = apply(&e, Command::Move(at("home/a"), Placement::Inside(other.clone())));
+    assert!(!home_text(&e).contains("thing a"));
+    assert!(file_text(&e, "pages/about.dsn").contains("  thing a\n"));
+    assert!(tree::thing(e.document(), &other.child("a")).is_some());
 }
 
 // ---- delete ------------------------------------------------------------------------
@@ -589,30 +694,36 @@ fn moves_stay_inside_their_file() {
 #[test]
 fn delete_offers_what_nothing_needs() {
     let body = "thing home\n  accessibility.relations.labelled-by: @a\n\n  thing a\n\n  thing b\n";
-    let e = editor(&[("screens/home.dsn", body), ("screens/about.dsn", "thing about\n")]);
+    let e = editor(&[("pages/home.dsn", body), ("pages/about.dsn", "thing about\n")]);
     // `a` is named by `@a`; `home` is the entry.
-    assert_eq!(labels(&e, &Query::DeleteTarget), ["screens/home.dsn#home/b", "screens/about.dsn"]);
+    assert_eq!(labels(&e, &Query::DeleteTarget), ["pages/home.dsn#home/b", "pages/about.dsn"]);
     let e = select(&e, &at("home/b"));
     let e = apply(&e, Command::Delete(Target::Thing(at("home/b"))));
     assert_eq!(e.selection(), None);
-    // Deleting the open page opens the launch page, with nothing selected,
-    // even a thing of another page (08 §8.2 item 2).
-    let e = apply(&e, Command::Open(Page::screen("about")));
+    // Selecting another page's thing opens that page. Deleting the old
+    // page leaves the surviving page open and clears selection.
+    let e = apply(&e, Command::Open(Page::new("about")));
     let e = select(&e, &at("home/a"));
-    let e = apply(&e, Command::Delete(Target::Page(Page::screen("about"))));
-    assert_eq!((e.page(), e.selection()), (None, None));
-    assert!(e.apply(&Command::Delete(Target::Thing(home()))).is_err());
+    let e = apply(&e, Command::Delete(Target::Page(Page::new("about"))));
+    assert_eq!((e.page(), e.selection()), (Some(&Page::new("home")), None));
+    // Offered options must stay globally valid; an explicit deletion may
+    // leave an unresolved entry in the draft, without rewriting the entry.
+    assert!(!labels(&e, &Query::DeleteTarget).contains(&home().identity()));
+    let deleted = apply(&e, Command::Delete(Target::Thing(home())));
+    assert_eq!(file_text(&deleted, "pages/home.dsn"), "page home\n");
+    assert!(file_text(&deleted, "package.dsn").contains("entry: home"));
+    assert_eq!(deleted.errors().iter().map(|d| d.code).collect::<Vec<_>>(), ["D6106"]);
 }
 
 // ---- rename (08 §8.7, §8.10 item 5) ------------------------------------------------
 
 #[test]
 fn rename_offers_the_engines_name_and_a_free_name() {
-    let e = editor(&[("screens/home.dsn", "thing home\n\n  thing a\n\n  thing thing-1\n")]);
+    let e = editor(&[("pages/home.dsn", "thing home\n\n  thing a\n\n  thing thing-1\n")]);
     assert_eq!(labels(&e, &Query::RenameName(Target::Thing(at("home/a")))), ["thing-2", "<name>"]);
     // The engine's name is the current one: only a free name.
     assert_eq!(labels(&e, &Query::RenameName(Target::Thing(at("home/thing-1")))), ["<name>"]);
-    assert_eq!(labels(&e, &Query::RenameName(Target::Page(Page::screen("home")))), ["screen-1", "<name>"]);
+    assert_eq!(labels(&e, &Query::RenameName(Target::Page(Page::new("home")))), ["page-1", "<name>"]);
     assert!(e.apply(&Command::Rename(Target::Thing(at("home/a")), "thing-1".into())).is_err());
     let refused = e.apply(&Command::Rename(Target::Thing(at("home/a")), "Not a name".into())).unwrap_err();
     assert_eq!(refused.message, "`Not a name` is not a name.");
@@ -621,12 +732,15 @@ fn rename_offers_the_engines_name_and_a_free_name() {
 #[test]
 fn a_renamed_thing_is_renamed_where_it_is_named() {
     let body = "thing home\n  accessibility.relations.labelled-by: @a\n\n  thing a\n\n  thing b\n    accessibility.relations.described-by: @a\n";
-    let e = editor(&[("screens/home.dsn", body)]);
+    let e = editor(&[("pages/home.dsn", body)]);
     let e = select(&e, &at("home/a"));
     let e = apply(&e, Command::Rename(Target::Thing(at("home/a")), "title".into()));
     assert_eq!(
         home_text(&e),
-        "thing home\n  accessibility.relations.labelled-by: @title\n\n  thing title\n\n  thing b\n    accessibility.relations.described-by: @title\n"
+        page_source(
+            "home",
+            "thing home\n  accessibility.relations.labelled-by: @title\n\n  thing title\n\n  thing b\n    accessibility.relations.described-by: @title\n"
+        )
     );
     assert_eq!(e.selection(), Some(&at("home/title")));
 }
@@ -636,11 +750,14 @@ fn a_renamed_thing_is_renamed_in_keys() {
     // A key argument's `@a` and the thing segment of `events.listen.a.…`
     // (08 §8.10 item 5).
     let body = "thing home\n  state.local: { $n = 0 }\n  logic.when(@a.interaction.pointer.hovered): set $n = 1\n  events.listen.a.interaction.pointer.press: set $n = 2\n\n  thing a\n";
-    let e = editor(&[("screens/home.dsn", body)]);
+    let e = editor(&[("pages/home.dsn", body)]);
     let e = apply(&e, Command::Rename(Target::Thing(at("home/a")), "title".into()));
     assert_eq!(
         home_text(&e),
-        "thing home\n  state.local: { $n = 0 }\n  logic.when(@title.interaction.pointer.hovered): set $n = 1\n  events.listen.title.interaction.pointer.press: set $n = 2\n\n  thing title\n"
+        page_source(
+            "home",
+            "thing home\n  state.local: { $n = 0 }\n  logic.when(@title.interaction.pointer.hovered): set $n = 1\n  events.listen.title.interaction.pointer.press: set $n = 2\n\n  thing title\n"
+        )
     );
     assert!(e.errors().is_empty(), "{:#?}", e.errors());
 }
@@ -655,7 +772,7 @@ fn name_input(e: &Editor, thing: &str) -> (Query, Input) {
 #[test]
 fn a_typed_name_that_would_capture_a_reference_is_refused() {
     let body = "thing home\n\n  thing a\n    accessibility.relations.labelled-by: @y\n\n    thing x\n\n  thing b\n\n    thing y\n";
-    let e = editor(&[("screens/home.dsn", body)]);
+    let e = editor(&[("pages/home.dsn", body)]);
     let (query, input) = name_input(&e, "home/a/x");
     // `@y` on `a` names `b/y`; a child `y` of `a` would be nearer. The
     // command alone adds no error at all.
@@ -664,7 +781,7 @@ fn a_typed_name_that_would_capture_a_reference_is_refused() {
     let refused = e.complete(&query, &input, "y").unwrap_err();
     assert_eq!(
         refused.message,
-        "A reference on `screens/home.dsn#home/a` would stop naming `screens/home.dsn#home/b/y`."
+        "A reference on `pages/home.dsn#home/a` would stop naming `pages/home.dsn#home/b/y`."
     );
     assert_eq!(
         e.complete(&query, &input, "z"),
@@ -675,7 +792,7 @@ fn a_typed_name_that_would_capture_a_reference_is_refused() {
 #[test]
 fn a_typed_name_that_would_add_an_error_elsewhere_is_refused() {
     let body = "thing home\n\n  thing a\n    accessibility.relations.labelled-by: @y\n\n  thing b\n\n    thing y\n\n  thing c\n\n    thing x\n";
-    let e = editor(&[("screens/home.dsn", body)]);
+    let e = editor(&[("pages/home.dsn", body)]);
     let (query, input) = name_input(&e, "home/c/x");
     // A `y` under `c` is as near to `a` as `b/y` (D1002). The error is not
     // in what the rename writes, so the command alone is accepted.
@@ -693,7 +810,7 @@ fn a_line_that_names_a_thing_can_be_changed_and_removed() {
     // Taking a line out of the document changes what no `@name` names: its
     // own references leave with it and are not lost (08 §8.4 item 3, §8.5).
     let body = "thing home\n  existence.visible: @a.interaction.pointer.hovered\n\n  thing a\n    content.text.value: \"A\"\n\n  thing b\n    accessibility.label: \"{@a.content.text.value}\"\n\n  thing c\n    accessibility.relations.labelled-by: @a\n";
-    let e = editor(&[("screens/home.dsn", body)]);
+    let e = editor(&[("pages/home.dsn", body)]);
     let e = select(&e, &home());
     assert_eq!(value_labels(&e, &home(), "existence.visible"), ["true", "false"]);
     assert_eq!(labels(&e, &Query::RemoveTarget), ["existence.visible"]);
@@ -711,7 +828,7 @@ fn a_line_that_names_a_thing_can_be_changed_and_removed() {
 
 #[test]
 fn a_typed_value_is_read_as_its_input_and_must_change_the_line() {
-    let e = editor(&[("screens/home.dsn", "thing home\n  content.text.weight: 600\n")]);
+    let e = editor(&[("pages/home.dsn", "thing home\n  content.text.weight: 600\n")]);
     let line = LineRef::new(&home(), "content.text.weight");
     let query = Query::SetValue(line.clone());
     let e = select(&e, &home());
@@ -727,34 +844,39 @@ fn a_typed_value_is_read_as_its_input_and_must_change_the_line() {
 }
 
 #[test]
-fn a_renamed_page_is_renamed_where_it_is_named() {
+fn renamed_role_roots_rewrite_entry_navigation_instances_and_local_references() {
     let about = "thing about\n  interaction.pointer.click: navigate home\n\n  thing c\n    label: \"A\"\n    on: true\n    structure.instance: chip\n\n  thing d\n    interaction.pointer.click: open home\n";
     let home = "thing home\n\n  thing t\n    accessibility.relations.labelled-by: @home\n";
     let chip = format!("{CHIP}\n  thing inner\n    accessibility.relations.labelled-by: @chip\n");
-    let e =
-        editor(&[("screens/home.dsn", home), ("screens/about.dsn", about), ("templates/chip.dsn", &chip)]);
-    let e = apply(&e, Command::Rename(Target::Page(Page::screen("home")), "start".into()));
-    assert_eq!(e.page(), Some(&Page::screen("start")));
+    let e = editor(&[("pages/home.dsn", home), ("pages/about.dsn", about), ("templates/chip.dsn", &chip)]);
+    let e = apply(&e, Command::Rename(Target::Thing(at("home")), "start".into()));
+    assert_eq!(e.page(), Some(&Page::new("home")));
     assert!(file_text(&e, "package.dsn").contains("entry: start"));
-    let about = file_text(&e, "screens/about.dsn");
+    let about = file_text(&e, "pages/about.dsn");
     assert!(about.contains("navigate start") && about.contains("open start"), "{about}");
     // `@home` inside the page names its root.
     assert_eq!(
-        file_text(&e, "screens/start.dsn"),
-        "thing start\n  thing t\n    accessibility.relations.labelled-by: @start\n"
+        file_text(&e, "pages/home.dsn"),
+        page_source("home", "thing start\n  thing t\n    accessibility.relations.labelled-by: @start\n")
     );
-    let e = apply(&e, Command::Rename(Target::Page(Page::template("chip")), "tag".into()));
+    let e = apply(
+        &e,
+        Command::Rename(
+            Target::Thing(ThingRef { page: Page::template("chip"), path: vec!["chip".into()] }),
+            "tag".into(),
+        ),
+    );
     assert!(
-        file_text(&e, "screens/about.dsn").contains("structure.instance: tag"),
+        file_text(&e, "pages/about.dsn").contains("structure.instance: tag"),
         "{}",
-        file_text(&e, "screens/about.dsn")
+        file_text(&e, "pages/about.dsn")
     );
     let tag = file_text(&e, "templates/tag.dsn");
     assert!(tag.starts_with("thing tag\n") && tag.contains("labelled-by: @tag\n"), "{tag}");
     assert!(e.errors().is_empty(), "{:#?}", e.errors());
     // Another page's name, as it is or in other letter case, is refused
     // (D6005).
-    let refused = |name: &str| e.apply(&Command::Rename(Target::Page(Page::template("tag")), name.into()));
+    let refused = |name: &str| e.apply(&Command::Rename(Target::Page(Page::new("home")), name.into()));
     assert_eq!(refused("about").unwrap_err().message, "There is already a page `about`.");
     assert_eq!(refused("About").unwrap_err().message, "`About` differs from `about` only in letter case.");
 }
@@ -822,7 +944,7 @@ fn tab_with_a_call() -> String {
 }
 
 fn tab_editor_of(text: &str) -> Editor {
-    let e = editor(&[("screens/home.dsn", "thing home\n"), ("templates/tab.dsn", text)]);
+    let e = editor(&[("pages/home.dsn", "thing home\n"), ("templates/tab.dsn", text)]);
     assert!(e.errors().is_empty(), "{:#?}", e.errors());
     apply(&e, Command::Open(tab()))
 }
@@ -863,9 +985,9 @@ fn moving_a_thing_rewrites_example_paths_with_its_new_name() {
 }
 
 #[test]
-fn renaming_a_page_rewrites_the_first_step_of_example_paths() {
+fn renaming_a_template_root_rewrites_the_first_step_of_example_paths() {
     let e = tab_editor();
-    let e = apply(&e, Command::Rename(Target::Page(tab()), "tag".into()));
+    let e = apply(&e, Command::Rename(Target::Thing(in_tab("tab")), "tag".into()));
     assert_eq!(
         example_keys(&e, "templates/tag.dsn"),
         ["*", "tag/mark", "tag/mark-2", "tag/mark@state.local:$on", "tag/row[\"a\"]/label"]
@@ -877,34 +999,42 @@ fn renaming_a_page_rewrites_the_first_step_of_example_paths() {
 
 #[test]
 fn create_makes_a_page_and_opens_it() {
-    let e = editor(&[("screens/home.dsn", "thing home\n")]);
-    assert_eq!(labels(&e, &Query::CreateKind), ["screen", "template"]);
-    assert_eq!(labels(&e, &Query::CreateName(CreateKind::Template)), ["template-1", "<name>"]);
-    let e = apply(&e, Command::Create(CreateKind::Template, "card".into()));
-    assert_eq!(e.page(), Some(&Page::template("card")));
-    assert_eq!(file_text(&e, "templates/card.dsn"), "thing card\n  structure.template: true\n");
+    let e = editor(&[("pages/home.dsn", "thing home\n")]);
+    assert_eq!(labels(&e, &Query::CreateKind), ["page", "template", "type"]);
+    assert_eq!(labels(&e, &Query::CreateName(CreateKind::Page)), ["page-1", "<name>"]);
+    let e = apply(&e, Command::Create(CreateKind::Page, "card".into()));
+    assert_eq!(e.page(), Some(&Page::new("card")));
+    assert_eq!(file_text(&e, "pages/card.dsn"), "page card\n");
+    assert!(e.document().pages["card"].trees.is_empty());
+    assert_eq!(e.selection(), None);
     for name in ["Home", "con", "1a", "card"] {
-        let refused = e.apply(&Command::Create(CreateKind::Screen, name.into())).unwrap_err();
+        let refused = e.apply(&Command::Create(CreateKind::Page, name.into())).unwrap_err();
         assert!(!refused.diagnostics.is_empty(), "{name}");
     }
-    assert_eq!(labels(&e, &Query::CreateName(CreateKind::Screen)), ["screen-1", "<name>"]);
+    assert_eq!(labels(&e, &Query::CreateName(CreateKind::Page)), ["page-1", "<name>"]);
 }
 
 // ---- The command question ----------------------------------------------------------
 
 #[test]
 fn the_command_question_offers_what_can_be_completed() {
-    let e = editor(&[("screens/home.dsn", "thing home\n")]);
-    assert_eq!(labels(&e, &Query::Command), ["select", "add", "create", "rename"]);
+    let e = editor(&[("pages/home.dsn", "thing home\n")]);
+    assert_eq!(labels(&e, &Query::Command), ["select", "add", "create", "rename", "place", "set-entry"]);
     let e = select(&e, &home());
-    assert_eq!(labels(&e, &Query::Command), ["open", "select", "add", "set", "create", "rename"]);
+    assert_eq!(
+        labels(&e, &Query::Command),
+        ["open", "select", "add", "set", "create", "rename", "place", "set-entry"]
+    );
     let e = apply(&e, Command::Add(Placement::Inside(home())));
-    // One child cannot move anywhere else.
-    assert_eq!(labels(&e, &Query::Command), ["open", "select", "add", "set", "delete", "create", "rename"]);
+    // A child can move out to become an independent root.
+    assert_eq!(
+        labels(&e, &Query::Command),
+        ["open", "select", "add", "set", "move", "delete", "create", "rename", "place", "set-entry"]
+    );
     let e = apply(&e, Command::Add(Placement::Inside(home())));
     assert_eq!(
         labels(&e, &Query::Command),
-        ["open", "select", "add", "set", "move", "delete", "create", "rename"]
+        ["open", "select", "add", "set", "move", "delete", "create", "rename", "place", "set-entry"]
     );
     // A line of another thing is not the edited node's.
     let e = set(&e, &at("home/thing-1"), "layout.flow", "horizontal");
@@ -1033,6 +1163,18 @@ fn random_command(e: &Editor, rng: &mut Rng, trace: &mut Trace) -> Option<Comman
                 _ => return None,
             }
         }
+        CommandKind::Place => {
+            let Pick::Target(Target::Thing(thing)) = ask(e, &Query::PlaceTarget, rng, trace)? else {
+                return None;
+            };
+            let query = if rng.below(2) == 0 { Query::PlaceX(thing) } else { Query::PlaceY(thing) };
+            let Pick::Input(input) = ask(e, &query, rng, trace)? else { return None };
+            typed(e, &query, &input, rng)?
+        }
+        CommandKind::SetEntry => match ask(e, &Query::SetEntryTarget, rng, trace)? {
+            Pick::Entry(name) => Command::SetEntry(name),
+            _ => return None,
+        },
         CommandKind::Rename => {
             let Pick::Target(target) = ask(e, &Query::RenameTarget, rng, trace)? else { return None };
             let query = Query::RenameName(target.clone());
@@ -1074,10 +1216,10 @@ fn walk(start: &Editor, seed: u64, choices: usize) -> (Trace, Editor) {
 fn walk_start() -> Editor {
     editor(&[
         (
-            "screens/home.dsn",
+            "pages/home.dsn",
             "thing home\n\n  thing a\n\n    thing b\n\n  thing c\n    content.text.value: \"Hi\"\n",
         ),
-        ("screens/about.dsn", "thing about\n"),
+        ("pages/about.dsn", "thing about\n"),
         ("templates/chip.dsn", CHIP),
         ("variables/space.dsn", "variables space: length\n  s: 4\n  m: 8\n"),
     ])
@@ -1136,7 +1278,7 @@ fn commanded(document: &Value, width: f64) -> Value {
     let command = Value::record(
         [
             (Rc::from("op"), Value::Symbol(Rc::from("set"))),
-            (Rc::from("target"), Value::text("screens/home.dsn#home@geometry.size.width")),
+            (Rc::from("target"), Value::text("pages/home.dsn#home@geometry.size.width")),
             (Rc::from("value"), Value::Number(width)),
         ]
         .into_iter()
@@ -1154,10 +1296,10 @@ fn commanded(document: &Value, width: f64) -> Value {
 /// and so is the canvas that draws it.
 #[test]
 fn a_document_is_checked_once_per_content() {
-    let home = "thing home\n  layout.flow: free\n  geometry.size.width: 7\n";
+    let home = page_source("home", "thing home\n  layout.flow: free\n  geometry.size.width: 7\n");
     let files = vec![
         ("package.dsn".to_string(), Content::Text(Rc::from(MANIFEST))),
-        ("screens/home.dsn".to_string(), Content::Text(Rc::from(home))),
+        ("pages/home.dsn".to_string(), Content::Text(Rc::from(home))),
     ];
     let folder = crate::syntax::folder::read_folder(files, &[]);
     let mut document = crate::eval::package_map::package_value(&folder);
@@ -1176,6 +1318,674 @@ fn a_document_is_checked_once_per_content() {
             .chain([(Rc::from("now"), Value::Time(0.0)), (Rc::from("seed"), Value::Number(0.0))])
             .collect(),
     );
-    crate::runtime::expand(&document, "home", &scope).unwrap();
+    crate::runtime::expand(&document, "pages/home.dsn#home", &scope).unwrap();
     assert_eq!(checks() - before, 4, "the canvas draws the last document as checked");
+}
+
+#[test]
+fn run_commands_prepare_exact_documents_once_and_keep_caller_state_and_costs() {
+    let files = vec![
+        ("package.dsn".to_string(), Content::Text(Rc::from(MANIFEST))),
+        (
+            "pages/home.dsn".to_string(),
+            Content::Text(Rc::from(page_source("home", "thing home\n  geometry.size.width: 7\n"))),
+        ),
+        ("pages/about.dsn".to_string(), Content::Text(Rc::from(page_source("about", "thing about\n")))),
+    ];
+    let folder = crate::syntax::folder::read_folder(files, &[]);
+    let document = crate::eval::package_map::package_value(&folder);
+    let preparations = || run::PREPARATIONS.with(std::cell::Cell::get);
+    let select_none =
+        Value::record([(Rc::from("op"), Value::Symbol(Rc::from("select")))].into_iter().collect());
+    let before = preparations();
+    let cold = run_command(&document, &select_none, None, None).unwrap();
+    let hot = run_command(&document, &select_none, None, None).unwrap();
+    assert_eq!(preparations() - before, 1, "the exact immutable input is prepared once");
+    assert_eq!(cold, hot, "reuse preserves the result and canonical byte charge");
+    let result = |value: &Value, field: &str| {
+        let Value::Record(record) = value else { panic!("a result record") };
+        record.get(field).cloned().unwrap()
+    };
+    let caller_page = Value::text("pages/about.dsn");
+    let caller_selection = Value::text("pages/home.dsn#home");
+    let inspect = Value::record(
+        [
+            (Rc::from("op"), Value::Symbol(Rc::from("set"))),
+            (Rc::from("target"), Value::text("pages/missing.dsn#missing@geometry.size.width")),
+            (Rc::from("value"), Value::Number(1.0)),
+        ]
+        .into_iter()
+        .collect(),
+    );
+    let (custom, _) = run_command(&document, &inspect, Some(&caller_selection), Some(&caller_page)).unwrap();
+    assert_eq!(result(&custom, "page"), caller_page);
+    assert_eq!(result(&custom, "selection"), caller_selection);
+    let (plain, _) = run_command(&document, &inspect, None, None).unwrap();
+    assert_eq!(result(&plain, "page"), Value::text("pages/home.dsn"));
+    assert_eq!(result(&plain, "selection"), Value::None);
+
+    let set = Value::record(
+        [
+            (Rc::from("op"), Value::Symbol(Rc::from("set"))),
+            (Rc::from("target"), Value::text("pages/home.dsn#home@geometry.size.width")),
+            (Rc::from("value"), Value::Number(11.0)),
+        ]
+        .into_iter()
+        .collect(),
+    );
+    let changed = run_command(&document, &set, Some(&caller_selection), Some(&caller_page)).unwrap();
+    let next = result(&changed.0, "document");
+    let resumed = run_command(&next, &inspect, None, None).unwrap();
+    assert_eq!(preparations() - before, 1, "a command result carries its prepared document");
+    assert_eq!(result(&resumed.0, "page"), Value::text("pages/home.dsn"));
+    assert_eq!(result(&resumed.0, "selection"), Value::None);
+    let repeated = run_command(&document, &set, Some(&caller_selection), Some(&caller_page)).unwrap();
+    assert_eq!(changed, repeated, "cached checks keep command costs and diagnostics");
+    let Value::Record(set_record) = &set else { panic!("a command record") };
+    let mut invalid_set = (**set_record).clone();
+    invalid_set.insert(Rc::from("value"), Value::text("wide"));
+    let invalid_set = Value::record(invalid_set);
+    let refused = run_command(&document, &invalid_set, None, None).unwrap();
+    assert_ne!(result(&refused.0, "refusal"), Value::None);
+    assert_ne!(result(&refused.0, "diagnostics"), Value::list(Vec::new()));
+    let again = run_command(&document, &invalid_set, None, None).unwrap();
+    assert_eq!(refused, again, "reuse preserves a refusal's diagnostics and canonical byte charge");
+
+    let Value::Record(record) = &document else { panic!("a document record") };
+    let fields: Vec<_> = record.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+    let reversed = Value::record(fields.into_iter().rev().collect());
+    assert_eq!(document, reversed, "record equality ignores authored field order");
+    let before = preparations();
+    let reordered = run_command(&reversed, &select_none, None, None).unwrap();
+    assert_eq!(preparations() - before, 1, "equal differently authored inputs are still validated");
+    assert_eq!(reordered, cold);
+    let again = run_command(&reversed, &select_none, None, None).unwrap();
+    assert_eq!(preparations() - before, 1);
+    assert_eq!(reordered, again);
+
+    for language in [Value::text("bad"), Value::Number(0.5)] {
+        let mut invalid = (**record).clone();
+        invalid.insert(Rc::from("language"), language.clone());
+        let invalid = Value::record(invalid);
+        let before = preparations();
+        for _ in 0..2 {
+            let error = run_command(&invalid, &select_none, None, None).unwrap_err();
+            assert_eq!(error.code, if matches!(language, Value::Text(_)) { "R7006" } else { "R7005" });
+        }
+        assert_eq!(preparations() - before, 2, "invalid inputs are validated on every call");
+    }
+}
+
+// ---- Independent authoring pages ---------------------------------------------------
+
+fn workspace_thing(page: &str, path: &str) -> ThingRef {
+    ThingRef { page: Page::new(page), path: path.split('/').map(str::to_string).collect() }
+}
+
+fn empty_editor() -> Editor {
+    editor(&[("package.dsn", "desen 1\n\npackage acme/test\n  version: \"0.0.0\"\n  engine: \"1.0\"\n")])
+}
+
+#[test]
+fn creating_a_blank_page_adds_no_thing_role_geometry_or_entry() {
+    let before = empty_editor();
+    let e = apply(&before, Command::Create(CreateKind::Page, "work".into()));
+    assert_eq!(e.page(), Some(&Page::new("work")));
+    assert_eq!(e.selection(), None);
+    assert_eq!(file_text(&e, "pages/work.dsn"), "page work\n");
+    let page = &e.document().pages["work"];
+    assert!(page.trees.is_empty() && page.placements.is_empty());
+    assert_eq!(e.document().manifest, before.document().manifest);
+    assert_eq!(e.document().screens().count(), 0);
+    assert_eq!(e.document().templates().count(), 0);
+}
+
+#[test]
+fn adding_to_a_page_area_creates_ordered_independent_trees() {
+    let e = apply(&empty_editor(), Command::Create(CreateKind::Page, "work".into()));
+    let e = apply(&e, Command::Add(Placement::Area(Page::new("work"))));
+    let first = workspace_thing("work", "thing-1");
+    assert_eq!(e.selection(), Some(&first));
+    let e = apply(&e, Command::Add(Placement::Area(Page::new("work"))));
+    assert_eq!(e.selection(), Some(&workspace_thing("work", "thing-2")));
+    assert_eq!(file_text(&e, "pages/work.dsn"), "page work\n\nthing thing-1\n\nthing thing-2\n");
+    assert!(e.document().pages["work"].trees.iter().all(|tree| tree.things.len() == 1));
+    let e = apply(&e, Command::Add(Placement::Inside(first)));
+    assert_eq!(e.document().pages["work"].trees.len(), 2);
+    assert_eq!(e.document().pages["work"].trees[0].things.len(), 2);
+    assert_eq!(e.document().pages["work"].trees[1].things.len(), 1);
+}
+
+#[test]
+fn page_and_root_names_are_independent_and_entry_follows_only_the_screen() {
+    let e = editor(&[(
+        "pages/home.dsn",
+        "page home\n  placements: { home: { x: 17, y: -4 } }\n\nthing home\n  structure.screen: true\n",
+    )]);
+    let e = select(&e, &home());
+    let e = apply(&e, Command::Rename(Target::Page(Page::new("home")), "work".into()));
+    assert_eq!(e.page(), Some(&Page::new("work")));
+    assert_eq!(e.selection(), Some(&workspace_thing("work", "home")));
+    assert!(file_text(&e, "package.dsn").contains("entry: home"));
+    assert!(e.document().screen("home").is_some());
+    assert_eq!(e.document().pages["work"].placements["home"], CanvasPlacement { x: 17.0, y: -4.0 });
+    let e = apply(&e, Command::Rename(Target::Thing(workspace_thing("work", "home")), "start".into()));
+    assert!(e.document().pages.contains_key("work"));
+    assert!(file_text(&e, "package.dsn").contains("entry: start"));
+    assert_eq!(e.selection(), Some(&workspace_thing("work", "start")));
+    assert_eq!(e.document().pages["work"].placements["start"], CanvasPlacement { x: 17.0, y: -4.0 });
+    assert!(!e.document().pages["work"].placements.contains_key("home"));
+}
+
+#[test]
+fn placing_a_root_changes_authoring_coordinates_without_changing_its_geometry() {
+    let e = editor(&[(
+        "pages/home.dsn",
+        "page home\n\nthing home\n  structure.screen: true\n  geometry.position.x: 12\n  geometry.position.y: 8\n  geometry.size: 70\n\n  thing child\n",
+    )]);
+    let root = e.document().pages["home"].trees[0].clone();
+    let e = apply(&e, Command::Place(home(), CanvasPlacement { x: -80.5, y: 220.0 }));
+    assert_eq!(e.document().pages["home"].trees[0], root);
+    assert_eq!(e.document().pages["home"].placements["home"], CanvasPlacement { x: -80.5, y: 220.0 });
+    let query = Query::PlaceY(home());
+    let Pick::Input(input) = pick(&e, &query, "<number>") else { panic!() };
+    let command = e.complete(&query, &input, "-15").unwrap();
+    let e = apply(&e, command);
+    assert_eq!(e.document().pages["home"].placements["home"], CanvasPlacement { x: -80.5, y: -15.0 });
+    assert_eq!(e.document().pages["home"].trees[0], root);
+    assert!(e.options(&Query::PlaceX(at("home/child"))).is_empty());
+    assert!(e.apply(&Command::Place(at("home/child"), CanvasPlacement::default())).is_err());
+    assert!(e.apply(&Command::Place(home(), CanvasPlacement { x: f64::NAN, y: 0.0 })).is_err());
+}
+
+#[test]
+fn setting_a_screen_role_does_not_choose_entry_and_entry_is_explicitly_clearable() {
+    let e = apply(&empty_editor(), Command::Create(CreateKind::Page, "work".into()));
+    let e = apply(&e, Command::Add(Placement::Area(Page::new("work"))));
+    let root = workspace_thing("work", "thing-1");
+    let e = set(&e, &root, "structure.screen", "true");
+    assert!(!file_text(&e, "package.dsn").contains("entry:"));
+    assert_eq!(labels(&e, &Query::SetEntryTarget), ["thing-1"]);
+    let e = apply(&e, Command::SetEntry(Some("thing-1".into())));
+    assert!(file_text(&e, "package.dsn").contains("entry: thing-1"));
+    assert_eq!(labels(&e, &Query::SetEntryTarget), ["none"]);
+    assert!(e.apply(&Command::SetEntry(Some("work".into()))).is_err());
+    let e = apply(&e, Command::SetEntry(None));
+    assert!(!file_text(&e, "package.dsn").contains("entry:"));
+    assert!(e.document().screen("thing-1").is_some());
+}
+
+#[test]
+fn moving_a_screen_between_pages_keeps_its_template_instances_independent() {
+    let e = editor(&[
+        (
+            "pages/work.dsn",
+            "page work\n  placements: { home: { x: 50, y: 60 } }\n\nthing home\n  structure.screen: true\n\n  thing instance\n    structure.instance: chip\n",
+        ),
+        (
+            "templates/chip.dsn",
+            "thing chip\n  structure.template: true\n\n  thing label\n    accessibility.relations.labelled-by: @chip\n",
+        ),
+        (
+            "pages/destination.dsn",
+            "page destination\n\nthing link\n  structure.screen: true\n  interaction.pointer.click: navigate home\n",
+        ),
+    ]);
+    let definition = e.document().templates["chip"].clone();
+    let e = select(&e, &workspace_thing("work", "home/instance"));
+    let e =
+        apply(&e, Command::Move(workspace_thing("work", "home"), Placement::Area(Page::new("destination"))));
+    assert_eq!(e.selection(), Some(&workspace_thing("destination", "home/instance")));
+    assert!(e.document().pages["work"].trees.is_empty());
+    assert!(e.document().pages["work"].placements.is_empty());
+    assert_eq!(
+        e.document().pages["destination"]
+            .trees
+            .iter()
+            .map(|tree| tree.root().unwrap().name.as_str())
+            .collect::<Vec<_>>(),
+        ["link", "home"]
+    );
+    assert_eq!(e.document().pages["destination"].placements["home"], CanvasPlacement { x: 50.0, y: 60.0 });
+    assert_eq!(e.document().templates["chip"], definition);
+    assert!(e.document().screen("home").is_some());
+    assert!(file_text(&e, "package.dsn").contains("entry: home"));
+    let text = file_text(&e, "pages/destination.dsn");
+    assert!(text.contains("navigate home") && text.contains("structure.instance: chip"));
+    let template = ThingRef { page: Page::template("chip"), path: vec!["chip".into()] };
+    assert!(e.apply(&Command::Move(template.clone(), Placement::Area(Page::new("destination")))).is_err());
+    assert!(e.apply(&Command::Place(template, CanvasPlacement::default())).is_err());
+    assert!(e.errors().is_empty(), "{:#?}", e.errors());
+}
+
+#[test]
+fn a_created_template_composition_updates_every_instance_and_survives_rename() {
+    let e = apply(&empty_editor(), Command::Create(CreateKind::Page, "card".into()));
+    let e = apply(&e, Command::Create(CreateKind::Template, "card".into()));
+    assert_eq!(e.page(), Some(&Page::template("card")));
+    assert!(e.document().pages["card"].trees.is_empty());
+    assert_eq!(file_text(&e, "templates/card.dsn"), "thing card\n  structure.template: true\n");
+    let e = apply(&e, Command::Add(Placement::Area(Page::template("card"))));
+    let title = ThingRef { page: Page::template("card"), path: vec!["card".into(), "thing-1".into()] };
+    assert_eq!(e.selection(), Some(&title));
+    let e = set(&e, &title, "content.text.value", "\"Before\"");
+    let e = apply(&e, Command::Add(Placement::Area(Page::new("card"))));
+    let first = workspace_thing("card", "thing-1");
+    let e = set(&e, &first, "structure.instance", "card");
+    let e = apply(&e, Command::Add(Placement::Area(Page::new("card"))));
+    let second = workspace_thing("card", "thing-2");
+    let e = set(&e, &second, "structure.instance", "card");
+    let assert_copies = |e: &Editor, expected: &str| {
+        let files = format_package(e.document())
+            .into_iter()
+            .map(|(path, text)| (path, Content::Text(Rc::from(text))))
+            .collect();
+        let folder = crate::syntax::read_folder(files, &[]);
+        let document = crate::eval::package_map::package_value(&folder);
+        let scope = Value::record(
+            [
+                (Rc::from("environment"), Value::record(Default::default())),
+                (Rc::from("modes"), Value::record(Default::default())),
+                (Rc::from("arguments"), Value::record(Default::default())),
+                (Rc::from("states"), Value::record(Default::default())),
+                (Rc::from("data"), Value::record(Default::default())),
+                (Rc::from("statuses"), Value::record(Default::default())),
+                (Rc::from("forced"), Value::record(Default::default())),
+                (Rc::from("now"), Value::Time(0.0)),
+                (Rc::from("seed"), Value::Number(0.0)),
+            ]
+            .into_iter()
+            .collect(),
+        );
+        for target in [&first, &second] {
+            let (Value::List(roots), _) =
+                crate::runtime::expand(&document, &target.identity(), &scope).unwrap()
+            else {
+                panic!("canvas roots")
+            };
+            let Value::Record(root) = &roots[0] else { panic!("canvas root") };
+            let Some(Value::List(children)) = root.get("children") else { panic!("children") };
+            let Value::Record(child) = &children[0] else { panic!("child") };
+            let Some(Value::Record(properties)) = child.get("properties") else { panic!("properties") };
+            assert_eq!(properties.get("content.text.value"), Some(&Value::text(expected)));
+        }
+    };
+    assert_copies(&e, "Before");
+    let e = set(&e, &title, "content.text.value", "\"After\"");
+    assert_copies(&e, "After");
+    let e = apply(&e, Command::Rename(Target::Page(Page::template("card")), "tile".into()));
+    assert!(e.document().pages.contains_key("card"));
+    assert!(!e.document().pages.contains_key("tile"));
+    assert!(!e.document().templates.contains_key("card"));
+    assert!(e.document().templates.contains_key("tile"));
+    assert_eq!(file_text(&e, "pages/card.dsn").matches("structure.instance: tile").count(), 2);
+    assert_copies(&e, "After");
+}
+
+#[test]
+fn a_missing_template_root_cannot_delete_or_rename_its_definition() {
+    let e = apply(&empty_editor(), Command::Create(CreateKind::Template, "card".into()));
+    let missing = ThingRef { page: Page::template("card"), path: vec!["missing".into()] };
+    assert!(e.apply(&Command::Delete(Target::Thing(missing.clone()))).is_err());
+    assert!(e.apply(&Command::Rename(Target::Thing(missing), "tile".into())).is_err());
+    assert!(e.document().templates.contains_key("card"));
+}
+
+#[test]
+fn selection_and_open_share_the_unchanged_document() {
+    let editor = Editor::new(&package(&[("pages/home.dsn", "thing home\n")]));
+    let selected = editor.apply(&Command::Select(None)).unwrap();
+    let opened = selected.apply(&Command::Open(Page::new("home"))).unwrap();
+    let copied = opened.clone();
+    for next in [&selected, &opened, &copied] {
+        assert!(std::ptr::eq(editor.document(), next.document()));
+        assert_eq!(editor.canonical_bytes(), next.canonical_bytes());
+        assert_eq!(editor.errors(), next.errors());
+    }
+    let edited = opened.apply(&Command::Add(Placement::Area(Page::new("home")))).unwrap();
+    assert!(!std::ptr::eq(editor.document(), edited.document()));
+    assert_eq!(editor.document().pages["home"].trees.len(), 1);
+    assert_eq!(edited.document().pages["home"].trees.len(), 2);
+}
+
+#[test]
+fn positioned_add_matches_add_then_place_and_rejects_invalid_coordinates() {
+    let files = vec![
+        (
+            "package.dsn".into(),
+            Content::Text(Rc::from(
+                "desen 1\n\npackage acme/test\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: home\n",
+            )),
+        ),
+        (
+            "pages/home.dsn".into(),
+            Content::Text(Rc::from(
+                "page home\n\nthing home\n  structure.screen: true\n  geometry.size.width: 320\n  geometry.size.height: 240\n",
+            )),
+        ),
+        ("pages/work.dsn".into(), Content::Text(Rc::from("page work\n"))),
+    ];
+    let folder = crate::syntax::folder::read_folder(files, &[]);
+    let document = crate::eval::package_map::package_value(&folder);
+    let field = |value: &Value, key: &str| {
+        let Value::Record(record) = value else { panic!("a result record") };
+        record.get(key).cloned().unwrap()
+    };
+    let parse = |text: &str| crate::syntax::parse_expr(text).unwrap();
+    let positioned =
+        parse("{ op: add, placement: { at: area, target: \"pages/work.dsn\" }, x: -12.5, y: 23 }");
+    let (single, single_cost) = crate::editor::run_command(&document, &positioned, None, None).unwrap();
+    assert_eq!(field(&single, "refusal"), Value::None);
+    let plain = parse("{ op: add, placement: { at: area, target: \"pages/work.dsn\" } }");
+    let (added, add_cost) = crate::editor::run_command(&document, &plain, None, None).unwrap();
+    let Value::Text(target) = field(&added, "selection") else { panic!("the new root") };
+    let place = parse(&format!("{{ op: place, target: \"{target}\", x: -12.5, y: 23 }}"));
+    let (sequential, place_cost) =
+        crate::editor::run_command(&field(&added, "document"), &place, None, None).unwrap();
+    assert_eq!(field(&sequential, "refusal"), Value::None);
+    assert_eq!(field(&single, "document"), field(&sequential, "document"));
+    assert_eq!(field(&single, "selection"), field(&added, "selection"));
+    assert!(single_cost < add_cost + place_cost, "one edit charges one resulting document");
+    for source in [
+        "{ op: add, placement: { at: area, target: \"pages/work.dsn\" }, x: 1 }",
+        "{ op: add, placement: { at: area, target: \"pages/work.dsn\" }, y: 1 }",
+        "{ op: add, placement: { at: inside, target: \"pages/home.dsn#home\" }, x: 1, y: 2 }",
+    ] {
+        let (refused, _) = crate::editor::run_command(&document, &parse(source), None, None).unwrap();
+        assert_ne!(field(&refused, "refusal"), Value::None, "{source}");
+        assert_eq!(field(&refused, "document"), document, "refusal creates no thing");
+    }
+    let Value::Record(command) = positioned else { panic!("a command record") };
+    let mut infinite = (*command).clone();
+    infinite.insert(Rc::from("x"), Value::Number(f64::INFINITY));
+    let (refused, _) = crate::editor::run_command(&document, &Value::record(infinite), None, None).unwrap();
+    assert_ne!(field(&refused, "refusal"), Value::None);
+    assert_eq!(field(&refused, "document"), document);
+}
+
+#[test]
+fn declaration_commands_build_a_contract_through_run_command() {
+    let folder = crate::syntax::folder::read_folder(
+        vec![(
+            "package.dsn".into(),
+            Content::Text(Rc::from(
+                "desen 1\n\npackage acme/declarations\n  version: \"0.0.0\"\n  engine: \"1.0\"\n",
+            )),
+        )],
+        &[],
+    );
+    let mut document = crate::eval::package_map::package_value(&folder);
+    let field = |record: &Value, name: &str| {
+        let Value::Record(record) = record else { panic!("a command result") };
+        record.get(name).cloned().unwrap()
+    };
+    let commands = [
+        vec![
+            ("op", Value::symbol("create")),
+            ("kind", Value::symbol("contract-type")),
+            ("name", Value::text("Receipt")),
+        ],
+        vec![
+            ("op", Value::symbol("set")),
+            ("target", Value::text("contract.dsn#type:Receipt/field:identity")),
+            ("value", crate::syntax::parse_type("text").unwrap()),
+        ],
+        vec![
+            ("op", Value::symbol("create")),
+            ("kind", Value::symbol("action-member")),
+            ("name", Value::text("submit")),
+            ("type", crate::syntax::parse_type("Receipt").unwrap()),
+        ],
+        vec![
+            ("op", Value::symbol("set")),
+            ("target", Value::text("contract.dsn#action:submit/param:files")),
+            ("value", crate::syntax::parse_type("map<file>").unwrap()),
+        ],
+        vec![
+            ("op", Value::symbol("set")),
+            ("target", Value::text("contract.dsn#action:submit/option:errors")),
+            ("value", Value::list(vec![Value::symbol("invalid-input"), Value::symbol("server-rejected")])),
+        ],
+    ];
+    let commands = Value::list(
+        commands
+            .into_iter()
+            .map(|fields| {
+                Value::record(fields.into_iter().map(|(key, value)| (Rc::from(key), value)).collect())
+            })
+            .collect(),
+    );
+    let (result, _) = run_commands(&document, &commands, None, None).unwrap();
+    assert_eq!(field(&result, "refusal"), Value::None, "{result:?}");
+    document = field(&result, "document");
+    let written = crate::eval::package_map::written_value(&document).unwrap();
+    let canonical = format_package(&written.package)
+        .into_iter()
+        .map(|(path, source)| (path, source.into_bytes()))
+        .collect::<Vec<_>>();
+    let (package, diagnostics) = crate::syntax::parse_package(&canonical);
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    let package = package.unwrap();
+    let contract = package.contract.unwrap();
+    assert_eq!(contract.types[0].fields[0].name, "identity");
+    assert_eq!(contract.actions[0].params[0].name, "files");
+    assert_eq!(
+        crate::syntax::format_value("type", &contract.actions[0].params[0].ty, true).as_deref(),
+        Some("map<file>")
+    );
+    assert_eq!(package.samples["submit"].options.len(), 0);
+}
+
+#[test]
+fn declaration_edits_are_atomic_and_use_the_real_checker() {
+    let empty = empty_editor();
+    let e = apply(&empty, Command::Create(CreateKind::Type, "Receipt".into()));
+    let e = apply(
+        &e,
+        Command::SetDeclaration(
+            "types.dsn#type:Receipt/field:id".into(),
+            crate::syntax::parse_type("text").unwrap(),
+        ),
+    );
+    let e = apply(&e, Command::SetDeclaration("types.dsn#type:Receipt/key".into(), Value::text("id")));
+    let before = e.document().clone();
+    for command in [
+        Command::SetDeclaration("types.dsn#type:Receipt/field:broken".into(), Value::Number(3.0)),
+        Command::SetDeclaration("types.dsn#type:Receipt/key".into(), Value::text("missing")),
+        Command::SetDeclaration(
+            "types.dsn#type:Receipt/field:broken".into(),
+            crate::syntax::parse_type("Unknown").unwrap(),
+        ),
+        Command::CreateTyped(CreateKind::ActionMember, "submit".into(), Value::Number(4.0)),
+        Command::Create(CreateKind::ContractType, "receipt".into()),
+    ] {
+        assert!(e.apply(&command).is_err(), "{command:?}");
+        assert_eq!(e.document(), &before);
+    }
+    assert!(!e.document().samples.contains_key("submit"));
+    let e = apply(
+        &e,
+        Command::SetDeclaration(
+            "types.dsn#type:Receipt/alias".into(),
+            crate::syntax::parse_type("number").unwrap(),
+        ),
+    );
+    let ty = &e.document().types.as_ref().unwrap().types[0];
+    assert!(ty.fields.is_empty());
+    assert!(ty.key.is_none());
+    let e = apply(
+        &e,
+        Command::SetDeclaration(
+            "types.dsn#type:Receipt/field:value".into(),
+            crate::syntax::parse_type("text").unwrap(),
+        ),
+    );
+    assert!(e.document().types.as_ref().unwrap().types[0].alias.is_none());
+    let e = apply(&e, Command::RemoveDeclaration("types.dsn#type:Receipt/field:value".into()));
+    assert!(e.document().types.as_ref().unwrap().types[0].fields.is_empty());
+}
+
+#[test]
+fn declaration_rename_rewrites_types_invocations_bindings_and_samples() {
+    let e = editor(&[
+        (
+            "contract.dsn",
+            "type Receipt\n  id: text\n\ndata receipts(): list<Receipt>\n\naction submit(): Receipt\n",
+        ),
+        ("samples/receipts.dsn", "sample receipts\n"),
+        ("samples/submit.dsn", "sample submit\n"),
+        (
+            "pages/home.dsn",
+            "thing home\n  data.binding: { $receipts = receipts() }\n  state.local: { $submitting: handle<Receipt>? }\n  interaction.pointer.click: set $submitting = invoke submit()\n",
+        ),
+    ]);
+    let e = apply(&e, Command::RenameDeclaration("contract.dsn#type:Receipt".into(), "Result".into()));
+    let e = apply(&e, Command::RenameDeclaration("contract.dsn#action:submit".into(), "send".into()));
+    let e = apply(&e, Command::RenameDeclaration("contract.dsn#data:receipts".into(), "results".into()));
+    let text = format_package(e.document()).into_iter().map(|(_, text)| text).collect::<String>();
+    assert!(text.contains("handle<Result>"), "{text}");
+    assert!(text.contains("invoke send()"), "{text}");
+    assert!(text.contains("results()"), "{text}");
+    assert!(!text.contains("Receipt"), "{text}");
+    assert!(!e.document().samples.contains_key("submit"));
+    assert_eq!(e.document().samples["send"].name, "send");
+    assert!(e.errors().is_empty(), "{:?}", e.errors());
+    let e = apply(&e, Command::DeleteDeclaration("contract.dsn#action:send".into()));
+    assert!(!e.document().samples.contains_key("send"));
+}
+
+#[test]
+fn deleting_last_declarations_removes_their_files_and_member_samples() {
+    let e = apply(&empty_editor(), Command::Create(CreateKind::Type, "Metric".into()));
+    let e = apply(&e, Command::DeleteDeclaration("types.dsn#type:Metric".into()));
+    assert!(e.document().types.is_none());
+    let e = apply(
+        &e,
+        Command::CreateTyped(
+            CreateKind::DataMember,
+            "items".into(),
+            crate::syntax::parse_type("list<text>").unwrap(),
+        ),
+    );
+    assert!(e.document().samples.contains_key("items"));
+    let e = apply(&e, Command::DeleteDeclaration("contract.dsn#data:items".into()));
+    assert!(e.document().contract.is_none());
+    assert!(e.document().samples.is_empty());
+}
+
+#[test]
+fn atomic_command_batches_keep_checker_refusals_as_separate_drafts() {
+    let folder = crate::syntax::folder::read_folder(
+        vec![(
+            "package.dsn".into(),
+            Content::Text(Rc::from(
+                "desen 1\n\npackage acme/atomic\n  version: \"0.0.0\"\n  engine: \"1.0\"\n",
+            )),
+        )],
+        &[],
+    );
+    let document = crate::eval::package_map::package_value(&folder);
+    let field = |record: &Value, name: &str| {
+        let Value::Record(record) = record else { panic!("a command result") };
+        record.get(name).cloned().unwrap()
+    };
+    let make = |fields: Vec<(&str, Value)>| {
+        Value::record(fields.into_iter().map(|(key, value)| (Rc::from(key), value)).collect())
+    };
+    let create = make(vec![
+        ("op", Value::symbol("create")),
+        ("kind", Value::symbol("contract-type")),
+        ("name", Value::text("Receipt")),
+    ]);
+    let (refused, _) = run_commands(&document, &Value::list(vec![create.clone()]), None, None).unwrap();
+    assert_eq!(field(&refused, "document"), document);
+    assert!(!field(&refused, "refusal").is_none());
+    let candidate = crate::eval::package_map::written_value(&field(&refused, "draft")).unwrap();
+    assert_eq!(candidate.package.contract.unwrap().types[0].name, "Receipt");
+    let Value::List(diagnostics) = field(&refused, "diagnostics") else { panic!("diagnostics") };
+    assert_eq!(field(&diagnostics[0], "code"), Value::text("D4001"));
+
+    let member = make(vec![
+        ("op", Value::symbol("create")),
+        ("kind", Value::symbol("action-member")),
+        ("name", Value::text("send")),
+        ("type", crate::syntax::parse_type("Receipt").unwrap()),
+    ]);
+    let (accepted, _) =
+        run_commands(&document, &Value::list(vec![create.clone(), member]), None, None).unwrap();
+    assert_eq!(field(&accepted, "refusal"), Value::None);
+    assert_eq!(field(&accepted, "draft"), Value::None);
+    let written = crate::eval::package_map::written_value(&field(&accepted, "document")).unwrap();
+    assert!(Editor::new(&written.package).errors().is_empty());
+    assert!(written.package.samples.contains_key("send"));
+
+    let bad = make(vec![
+        ("op", Value::symbol("set")),
+        ("target", Value::text("contract.dsn#type:Missing/field:id")),
+        ("value", crate::syntax::parse_type("text").unwrap()),
+    ]);
+    let (refused, _) = run_commands(&document, &Value::list(vec![create, bad]), None, None).unwrap();
+    assert_eq!(field(&refused, "document"), document);
+    assert_eq!(field(&refused, "draft"), Value::None, "structural failures have no final candidate");
+    let (empty, _) = run_commands(&document, &Value::list(Vec::new()), None, None).unwrap();
+    assert_eq!(field(&empty, "document"), document);
+    assert_eq!(field(&empty, "refusal"), Value::None);
+}
+
+#[test]
+fn atomic_command_batches_follow_created_selection_through_later_rename() {
+    let folder = crate::syntax::folder::read_folder(
+        vec![(
+            "package.dsn".into(),
+            Content::Text(Rc::from(
+                "desen 1\n\npackage acme/atomic\n  version: \"0.0.0\"\n  engine: \"1.0\"\n",
+            )),
+        )],
+        &[],
+    );
+    let document = crate::eval::package_map::package_value(&folder);
+    let make = |fields: Vec<(&str, Value)>| {
+        Value::record(fields.into_iter().map(|(key, value)| (Rc::from(key), value)).collect())
+    };
+    let commands = Value::list(vec![
+        make(vec![
+            ("op", Value::symbol("create")),
+            ("kind", Value::symbol("page")),
+            ("name", Value::text("work")),
+        ]),
+        make(vec![
+            ("op", Value::symbol("add")),
+            (
+                "placement",
+                make(vec![("at", Value::symbol("area")), ("target", Value::text("pages/work.dsn"))]),
+            ),
+        ]),
+        make(vec![
+            ("op", Value::symbol("rename")),
+            ("target", Value::text("pages/work.dsn#thing-1")),
+            ("name", Value::text("shape")),
+        ]),
+    ]);
+    let (result, _) = run_commands(&document, &commands, None, None).unwrap();
+    let Value::Record(result) = result else { panic!("receipt") };
+    assert_eq!(result.get("refusal"), Some(&Value::None));
+    assert_eq!(result.get("selection"), Some(&Value::text("pages/work.dsn#shape")));
+    assert_eq!(result.get("page"), Some(&Value::text("pages/work.dsn")));
+}
+
+#[test]
+fn published_declaration_rename_needs_a_real_baseline_and_preserves_the_document() {
+    let e = editor(&[
+        ("package.dsn", "desen 1\n\npackage acme/published\n  version: \"1.0.0\"\n  engine: \"1.0\"\n"),
+        ("contract.dsn", "type Receipt\n  id: text\n\naction send(): Receipt\n"),
+        ("samples/send.dsn", "sample send\n"),
+    ]);
+    let before = e.document().clone();
+    for (target, name) in [("contract.dsn#type:Receipt", "Result"), ("contract.dsn#action:send", "submit")] {
+        let refused = e.apply(&Command::RenameDeclaration(target.into(), name.into())).unwrap_err();
+        assert!(refused.message.contains("last-published baseline"), "{refused:?}");
+        assert_eq!(e.document(), &before);
+    }
+    assert!(e.document().manifest.renames.is_none(), "no invented publication history");
+    assert!(e.document().samples.contains_key("send"));
 }

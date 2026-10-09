@@ -303,6 +303,9 @@ pub enum Node {
     Redo {
         state: NameOrHole,
     },
+    ClearHistory {
+        state: NameOrHole,
+    },
     If {
         test: Value,
         then: Value,
@@ -411,6 +414,7 @@ impl Node {
             Node::Emit { .. } => "emit",
             Node::Undo { .. } => "undo",
             Node::Redo { .. } => "redo",
+            Node::ClearHistory { .. } => "clear-history",
             Node::If { .. } => "if",
             Node::Each { .. } => "each",
             Node::Timer { op, .. } => op.text(),
@@ -450,6 +454,7 @@ impl Node {
                 | Node::Emit { .. }
                 | Node::Undo { .. }
                 | Node::Redo { .. }
+                | Node::ClearHistory { .. }
                 | Node::If { .. }
                 | Node::Each { .. }
                 | Node::Timer { .. }

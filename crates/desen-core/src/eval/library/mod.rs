@@ -270,8 +270,8 @@ pub(crate) fn call(ev: &mut Eval<'_>, node: &Node, name: &str, args: &[Arg<'_>])
         "get" | "put" | "merge" | "delete-at" | "tree-find" | "tree-path" | "tree-flatten"
         | "tree-entries" | "tree-map" | "tree-filter" | "tree-insert" => data::call(ev, &a),
         "parse-package" | "format-package" | "parse-expr" | "format-expr" | "expr" | "parse-value"
-        | "format-value" | "parse-key" | "check" | "check-value" | "expand" | "examples" | "run-command"
-        | "escape-identity" => document::call(ev, &a),
+        | "parse-type" | "format-value" | "parse-key" | "check" | "check-value" | "expand" | "examples"
+        | "run-command" | "run-commands" | "escape-identity" | "value-controls" => document::call(ev, &a),
         _ if UNIMPLEMENTED.contains(&name) => return Err(EvalError::not_implemented(&function(name))),
         _ => return Err(EvalError::new("D2602", format!("There is no function `{name}`."))),
     }?;
@@ -284,7 +284,7 @@ pub(crate) fn call(ev: &mut Eval<'_>, node: &Node, name: &str, args: &[Arg<'_>])
 fn size_cost(name: &str, args: &[Arg<'_>], result: &Value) -> u64 {
     let per_text: u64 = match name {
         "parse" | "highlight" | "format-json" | "parse-expr" | "format-expr" | "parse-value"
-        | "format-value" | "parse-key" | "check-value" => 16,
+        | "parse-type" | "format-value" | "parse-key" | "check-value" => 16,
         _ => 64,
     };
     let tree = name.starts_with("tree-");

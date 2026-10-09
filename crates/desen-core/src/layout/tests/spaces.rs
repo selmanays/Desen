@@ -138,6 +138,55 @@ fn a_singular_transform_cannot_be_converted_into() {
 }
 
 #[test]
+fn own_local_boxes_are_exact_inside_fractional_zoom() {
+    let mut scene = Scene::new(725.0, 837.0);
+    scene.env.density = 2.0;
+    let scroller = scene.root(Style {
+        flow: Flow::Free,
+        scroll: Some(Scroll {
+            axis: ScrollAxis::Both,
+            zoom: 0.1,
+            zoom_min: 0.1,
+            zoom_max: 8.0,
+            pan_bounds: PanBounds::Unbounded,
+            offset: Some(Point::new(23.7, 41.3)),
+            ..Scroll::default()
+        }),
+        ..sized(SizeValue::Fill, SizeValue::Fill)
+    });
+    let child = scene.add(
+        scroller,
+        Style {
+            x: Length::px(40.0),
+            y: Length::px(40.0),
+            padding: Padding::all(4.0),
+            ..sized(px(320.0), px(58.0))
+        },
+    );
+    let hidden = scene.add(scroller, Style { visible: false, ..Style::DEFAULT });
+    scene.run();
+    for space in [LOCAL, SpaceRef::Thing(child)] {
+        assert_eq!(scene.layout.bounds(&scene.tree, child, space).unwrap(), rect(0.0, 0.0, 320.0, 58.0));
+        assert_eq!(scene.layout.content(&scene.tree, child, space).unwrap(), rect(4.0, 4.0, 312.0, 50.0));
+    }
+    assert_rect(scene.viewport(child), rect(1.63, -0.13, 32.0, 5.8));
+    for read in [Layout::bounds, Layout::content] {
+        assert_eq!(read(&scene.layout, &scene.tree, 99, LOCAL), Err(SpaceError::NotLaidOut(99)));
+        assert_eq!(
+            read(&scene.layout, &scene.tree, hidden, SpaceRef::Thing(hidden)),
+            Err(SpaceError::NotLaidOut(hidden))
+        );
+    }
+    scene.style(child).transform =
+        Some(Transform { matrix: Matrix::scale(0.0, 1.0), ..Transform::default() });
+    scene.run();
+    for space in [LOCAL, SpaceRef::Thing(child)] {
+        assert_eq!(scene.layout.bounds(&scene.tree, child, space), Err(SpaceError::Singular));
+        assert_eq!(scene.layout.content(&scene.tree, child, space), Err(SpaceError::Singular));
+    }
+}
+
+#[test]
 fn things_that_never_saw_layout() {
     let mut scene = Scene::new(800.0, 600.0);
     let root = scene.root(Style { padding: Padding::all(5.0), ..Style::DEFAULT });

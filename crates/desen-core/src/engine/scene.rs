@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 use crate::layout::{self, Layout, LayoutTree, NodeId, Point, Rect, SpaceError, SpaceRef};
 use crate::runtime::BindSource;
 use crate::schema::Leaf;
-use crate::value::Value;
+use crate::value::{ThingRef, Value};
 
 /// Names one mounting of a thing: the same while the thing stays mounted and
 /// never reused afterwards (the runtime's mount serial, 07 §8.3). Layer and
@@ -36,6 +36,11 @@ pub struct SceneThing {
 
 /// The running package, as the frame pipeline reads and writes it.
 pub trait Scene: AsScene {
+    /// The listed mounting named by a thing-valued leaf.
+    fn thing_id(&self, _thing: ThingRef) -> Option<ThingId> {
+        None
+    }
+
     /// Replaces `out` with the mounted things of the top layer in tree
     /// pre-order (07 §1): every parent before its children, siblings in
     /// child order. None is deeper than THING_DEPTH (07 §8.7); the pipeline
@@ -46,6 +51,12 @@ pub trait Scene: AsScene {
     /// sets it or when the thing is not mounted.
     fn leaf(&mut self, geometry: &Geometry<'_>, thing: ThingId, leaf: Leaf) -> Value;
 
+    /// The resolved value and whether retained input must track it.
+    /// A scene without an immutability proof tracks every read.
+    fn read_leaf(&mut self, geometry: &Geometry<'_>, thing: ThingId, leaf: Leaf) -> (Value, bool) {
+        (self.leaf(geometry, thing, leaf), true)
+    }
+
     /// Writes an engine-maintained readout of a thing (07 §7.2); returns
     /// whether its value changed.
     fn set_readout(&mut self, geometry: &Geometry<'_>, thing: ThingId, path: &str, value: Value) -> bool;
@@ -55,6 +66,9 @@ pub trait Scene: AsScene {
     /// `logic.when` test or a maintenance input read the geometry, so a
     /// layout task must settle it (07 §7.3).
     fn layout_changed(&mut self, geometry: &Geometry<'_>) -> bool;
+
+    /// A parameterized readout's source changed independently of layout.
+    fn readout_changed(&mut self, _path: &str) {}
 
     /// A number that changes whenever a leaf may read differently; `None`
     /// when the scene cannot tell, so the pipeline reads it every frame.
@@ -80,11 +94,25 @@ pub trait Scene: AsScene {
         false
     }
 
+    /// Whether the leaves read by one consumer kept their values since `mark`.
+    /// Other consumers' reads must not invalidate that consumer's retained input.
+    fn unchanged_leaves_since(&self, thing: ThingId, _leaves: &[Leaf], mark: u64) -> bool {
+        self.unchanged_since(thing, mark)
+    }
+
     /// The leaves whose path starts with `prefix` that some line of
     /// `thing` may set; each other such leaf that is not a bind leaf reads
     /// its schema default. `None` when the scene cannot tell.
     fn assigned(&self, _thing: ThingId, _prefix: &str) -> Option<Vec<Leaf>> {
         None
+    }
+
+    /// Keeps the leaves whose results this consumer must validate later.
+    /// Without stronger evidence, only unassigned non-bind defaults are fixed.
+    fn retain_read_leaves(&self, thing: ThingId, leaves: &mut Vec<Leaf>) {
+        if let Some(assigned) = self.assigned(thing, "") {
+            leaves.retain(|leaf| leaf.is_bind() || assigned.contains(leaf));
+        }
     }
 
     /// Where a bind leaf of `thing` takes its value from (schema/00 §9.2).
@@ -338,6 +366,24 @@ impl<'a> Geometry<'a> {
         self.layout
             .convert_point(self.tree, node, point, a, b)
             .map_err(|e| self.error(e, reader, &[from, to]))
+    }
+
+    /// A payload delta uses only the transform's linear part (06 §4.2).
+    /// Applying translations to two points first would lose precision.
+    pub fn convert_vector(
+        &self,
+        reader: ThingId,
+        point: Point,
+        from: Space,
+        to: Space,
+    ) -> Result<Point, GeometryError> {
+        let node = self.node(reader)?;
+        let (a, b) = (self.space(from)?, self.space(to)?);
+        let matrix =
+            self.layout.conversion(self.tree, node, a, b).map_err(|e| self.error(e, reader, &[from, to]))?;
+        let m = matrix.0;
+        let point = Point::new(m[0] * point.x + m[1] * point.y, m[3] * point.x + m[4] * point.y);
+        if point.x.is_finite() && point.y.is_finite() { Ok(point) } else { Err(GeometryError::Singular) }
     }
 
     /// `geometry.space.convert(rect, from, to)` read on `reader`.

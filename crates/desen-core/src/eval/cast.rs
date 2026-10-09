@@ -9,7 +9,7 @@ use super::ops::kind_name;
 use crate::syntax::node::Node;
 use crate::types::lower::{NameContext, lower};
 use crate::types::{Type, TypeEnv, Zero};
-use crate::value::{Color, Record, Value};
+use crate::value::{Color, Expr, List, Record, Value};
 
 /// Named types may alias each other; a chain longer than this is a loop
 /// that the checker reports (D2408), so the conversion gives up.
@@ -26,6 +26,16 @@ enum Mode {
 struct Caster<'a> {
     types: &'a dyn TypeEnv,
     mode: Mode,
+}
+
+/// Identity for aggregates, and the same representation for scalar values.
+fn same_value(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Record(a), Value::Record(b)) => Rc::ptr_eq(a, b),
+        (Value::List(a), Value::List(b)) => List::ptr_eq(a, b),
+        (Value::Expr(a), Value::Expr(b)) => Expr::ptr_eq(a, b),
+        _ => std::mem::discriminant(a) == std::mem::discriminant(b) && a == b,
+    }
 }
 
 /// The boundary conversion of 05 §3.8 and the `any` cast of 05 §12: a
@@ -127,7 +137,12 @@ impl Caster<'_> {
             // A source or handle value is the record of its fields (05 §3.5);
             // only the canvas makes them (08 §9.1 item 3).
             Type::Source(inner) => self.cast(value, &source_record(inner), depth + 1),
-            Type::Handle(inner) => self.cast(value, &handle_record(inner), depth + 1),
+            Type::Handle(inner) => match value {
+                Value::Handle(handle) => {
+                    keep(crate::types::equivalent(handle.result_type(), inner, self.types))
+                }
+                _ => self.cast(value, &handle_record(inner), depth + 1),
+            },
             // No runtime values of these kinds reach the evaluator.
             Type::Action | Type::Stream(_) => None,
             Type::List(element) => match value {
@@ -137,19 +152,23 @@ impl Caster<'_> {
             Type::Map(element) => match value {
                 Value::Record(map) => {
                     let mut out = Record::new();
+                    let mut unchanged = true;
                     for (key, item) in map.iter() {
                         let converted = self.cast(item, element, depth + 1)?;
                         if !fits_only {
+                            unchanged &= same_value(item, &converted);
                             out.insert(key.clone(), converted);
                         }
                     }
-                    if fits_only { same() } else { Some(Value::record(out)) }
+                    if fits_only || unchanged { same() } else { Some(Value::record(out)) }
                 }
                 _ => None,
             },
             Type::Record(fields) => match value {
                 Value::Record(record) => {
                     let mut out = Record::new();
+                    let mut unchanged = record.len() == fields.len();
+                    let mut original = record.iter();
                     for field in fields.iter() {
                         let converted = match record.get(&field.name) {
                             Some(item) => self.cast(item, &field.ty, depth + 1)?,
@@ -157,10 +176,13 @@ impl Caster<'_> {
                             None => return None,
                         };
                         if !fits_only {
+                            unchanged &= original.next().is_some_and(|(name, item)| {
+                                *name == field.name && same_value(item, &converted)
+                            });
                             out.insert(field.name.clone(), converted);
                         }
                     }
-                    if fits_only { same() } else { Some(Value::record(out)) }
+                    if fits_only || unchanged { same() } else { Some(Value::record(out)) }
                 }
                 _ => None,
             },
@@ -180,13 +202,15 @@ impl Caster<'_> {
 
     fn each_item(&self, value: &Value, items: &[Value], element: &Type, depth: usize) -> Option<Value> {
         let mut out = Vec::with_capacity(if self.mode == Mode::Fits { 0 } else { items.len() });
+        let mut unchanged = true;
         for item in items {
             let converted = self.cast(item, element, depth + 1)?;
             if self.mode == Mode::Convert {
+                unchanged &= same_value(item, &converted);
                 out.push(converted);
             }
         }
-        if self.mode == Mode::Fits { Some(value.clone()) } else { Some(Value::list(out)) }
+        if self.mode == Mode::Fits || unchanged { Some(value.clone()) } else { Some(Value::list(out)) }
     }
 }
 

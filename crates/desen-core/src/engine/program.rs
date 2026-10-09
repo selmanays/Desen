@@ -17,7 +17,8 @@ use desen_frame::{EnvironmentUpdate, Launch, Modality};
 
 use super::scene::{Geometry, Scene, SceneThing, ThingId};
 use crate::diag::Diagnostic;
-use crate::runtime::BindSource;
+use crate::interaction::keys::HistoryCommand;
+use crate::runtime::{BindSource, HistoryInput};
 use crate::schema::Leaf;
 use crate::value::Value;
 
@@ -132,15 +133,40 @@ pub enum TaskKind {
 /// The shell effects of a task, in commit order (07 §4.2).
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Effects {
-    /// `storage-write`s: address and blob (09 §5.5).
-    pub storage: Vec<([u8; 32], Vec<u8>)>,
+    /// Shell requests in commit order (09 §5.2).
+    pub requests: Vec<desen_frame::Request>,
+    pub focus: Vec<crate::runtime::FocusRequest>,
 }
 
 /// The running package's side of the engine.
 pub trait Program: Scene {
+    fn focus_failed(&mut self, _request: &crate::runtime::FocusRequest) {}
+
+    fn resolve_focus(
+        &mut self,
+        _geometry: &Geometry<'_>,
+        _request: &crate::runtime::FocusRequest,
+    ) -> Option<ThingId> {
+        None
+    }
     /// The launch task (07 §11): environment, seed, storage snapshot and
     /// the entry screen's mount.
     fn launch(&mut self, geometry: &Geometry<'_>, launch: &Launch, t: f64) -> Effects;
+
+    /// A non-HTTP reply, with handle updates and terminal subscriptions.
+    fn data(
+        &mut self,
+        _geometry: &Geometry<'_>,
+        _reply: &desen_frame::message::DataReply,
+        _t: f64,
+    ) -> Effects {
+        Effects::default()
+    }
+
+    /// An HTTP reply part, with typed action handle updates.
+    fn response(&mut self, _geometry: &Geometry<'_>, _reply: &desen_frame::Response, _t: f64) -> Effects {
+        Effects::default()
+    }
 
     /// The initial transaction of an environment task (07 §12 item 2) in
     /// the open `Environment` task: writes the fields an `environment`
@@ -160,6 +186,45 @@ pub trait Program: Scene {
         event: &Event,
         payload: &Payload,
     ) -> Outcome;
+
+    /// Key and shortcut handlers share one dispatch (06 §6.3 item 5).
+    fn dispatch_keyboard(
+        &mut self,
+        geometry: &Geometry<'_>,
+        target: ThingId,
+        event: &Event,
+        payload: &Payload,
+        _typing: bool,
+    ) -> Outcome {
+        self.dispatch(geometry, target, event, payload)
+    }
+
+    /// The real input boundary used by general state history (04 §4.3).
+    fn history_input(&mut self, _input: HistoryInput<ThingId>) {}
+
+    /// Marks only the layout sync prefix as writes caused by prior input.
+    fn history_sync(&mut self, _active: bool) {}
+
+    /// The initial layout has converged; subsequent writes are authored.
+    fn history_layout_complete(&mut self) {}
+
+    /// Runs `lifecycle.layout` after layout feedback has converged.
+    fn layout_completed(&mut self, _geometry: &Geometry<'_>) {}
+
+    /// A new live mount has not received its first layout completion.
+    fn layout_completion_pending(&self) -> bool {
+        false
+    }
+
+    /// Restores the nearest eligible history stack in the key chain.
+    fn history_key(&mut self, _geometry: &Geometry<'_>, _target: ThingId, _command: HistoryCommand) -> bool {
+        false
+    }
+
+    /// Whether a bind resolves to a local state tracked by history (I7).
+    fn history_bound(&mut self, _geometry: &Geometry<'_>, _thing: ThingId, _leaf: Leaf) -> bool {
+        false
+    }
 
     /// Queues an ontology event a built-in raises at a thing: `input.commit`
     /// (06 §9.3 items 2–3) or a clipboard command (§6.6 step 10). It joins
@@ -225,6 +290,10 @@ pub trait Program: Scene {
 pub struct Inert<S>(pub S);
 
 impl<S: Scene> Scene for Inert<S> {
+    fn thing_id(&self, thing: crate::value::ThingRef) -> Option<ThingId> {
+        self.0.thing_id(thing)
+    }
+
     fn things(&mut self, out: &mut Vec<SceneThing>) {
         self.0.things(out);
     }
@@ -257,8 +326,16 @@ impl<S: Scene> Scene for Inert<S> {
         self.0.unchanged_since(thing, mark)
     }
 
+    fn unchanged_leaves_since(&self, thing: ThingId, leaves: &[Leaf], mark: u64) -> bool {
+        self.0.unchanged_leaves_since(thing, leaves, mark)
+    }
+
     fn assigned(&self, thing: ThingId, prefix: &str) -> Option<Vec<Leaf>> {
         self.0.assigned(thing, prefix)
+    }
+
+    fn retain_read_leaves(&self, thing: ThingId, leaves: &mut Vec<Leaf>) {
+        self.0.retain_read_leaves(thing, leaves);
     }
 
     fn bind_source(&mut self, geometry: &Geometry<'_>, thing: ThingId, leaf: Leaf) -> BindSource {

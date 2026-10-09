@@ -518,6 +518,32 @@ fn a_long_list_reorders_by_key() {
 }
 
 #[test]
+fn derived_children_follow_kept_copies_order() {
+    let package = package(
+        "s",
+        &[(
+            "screens/s.dsn",
+            "thing s\n  state.local: { $items: list<text> = [\"a\", \"b\", \"c\"] }\n  \
+             state.derived: { $children = self.structure.children }\n  \
+             interaction.pointer.click: set $items = reverse($items)\n\n  \
+             thing row\n    structure.each: $items\n",
+        )],
+    );
+    let mut h = Harness::launch(&package);
+    let root = h.rt.root().unwrap();
+    let original = h.rt.children(root);
+    assert_eq!(h.state(root, "children"), Value::list(original.iter().copied().map(Value::Thing).collect()));
+    h.click(root);
+    assert_eq!(h.rt.children(root), original.iter().rev().copied().collect::<Vec<_>>());
+    assert_eq!(
+        h.state(root, "children"),
+        Value::list(original.into_iter().rev().map(Value::Thing).collect()),
+        "a derived structure read retained the old sibling order",
+    );
+    assert!(h.diagnostics().is_empty());
+}
+
+#[test]
 fn a_failing_default_without_a_zero_value_does_not_mount() {
     let package = package(
         "s",
@@ -1560,15 +1586,15 @@ fn a_package_with_an_action_this_build_does_not_run_does_not_start() {
         "s",
         &[(
             "screens/s.dsn",
-            "thing s\n  interaction.pointer.click: [\n    set $n = 1,\n    focus self,\n  ]\n  \
+            "thing s\n  interaction.pointer.click: [\n    set $n = 1,\n    scroll self to start,\n  ]\n  \
              state.local: { $n = 0 }\n",
         )],
     );
     let Err(CompileError::Unimplemented(uses)) = Runtime::new(&package) else {
-        panic!("the runtime started a package that uses `focus`")
+        panic!("the runtime started a package that uses `scroll`")
     };
     let found: Vec<(&str, &str)> = uses.iter().map(|d| (d.code, d.message.as_str())).collect();
-    assert_eq!(found, [("R7403", "The action `focus` is not implemented by this engine build.")]);
+    assert_eq!(found, [("R7403", "The action `scroll` is not implemented by this engine build.")]);
 }
 
 #[test]

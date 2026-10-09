@@ -107,9 +107,13 @@ const ENGINE_TYPE_TEXTS: &[(&str, &str)] = &[
     (
         "Package",
         "{ language: number, manifest: Manifest, contract: Contract?, types: TypeFile?, \
-         variables: map<Collection>, screens: map<Thing>, templates: map<Thing>, samples: map<Sample>, \
+         variables: map<Collection>, pages: map<Page>, templates: map<Thing>, samples: map<Sample>, \
          images: list<Asset>, vectors: list<Asset>, fonts: list<Asset>, dependencies: map<Vendored>, \
          embedded: map<Vendored> }",
+    ),
+    (
+        "Page",
+        "{ name: text, things: list<Thing>, placements: map<Point>, note: Note?, file: FileNote?, placements-note: LineNote? }",
     ),
     ("Asset", "{ name: text, variant: text?, format: png | jpeg | svg | ttf, data: file }"),
     (
@@ -150,10 +154,10 @@ const ENGINE_TYPE_TEXTS: &[(&str, &str)] = &[
     (
         "Command",
         "{ op: open | select | add | set | remove | duplicate | move | delete | create | add-asset | rename \
-         | fix | undo | redo, target: text?, placement: { at: area | inside | before | after, target: text }?, \
-         value: any, kind: (screen | template | type | contract-type | data-member | action-member \
+         | fix | undo | redo | place | set-entry, target: text?, placement: { at: area | inside | before | after, target: text }?, \
+         value: any, kind: (page | template | type | contract-type | data-member | action-member \
          | collection)?, name: text?, type: any, folder: (images | vectors | fonts)?, variant: text?, \
-         file: file?, diagnostic: Diagnostic?, index: number? }",
+         file: file?, diagnostic: Diagnostic?, index: number?, x: number?, y: number? }",
     ),
     // The canvas (08 §9.2); `CanvasNode` is keyed by `id` (`KEYED_ENGINE_TYPES`).
     (
@@ -163,7 +167,7 @@ const ENGINE_TYPE_TEXTS: &[(&str, &str)] = &[
     ),
     (
         "Scope",
-        "{ environment: Environment, modes: map<symbol>, arguments: map<any>, example: symbol?, \
+        "{ environment: Environment, environments: map<Environment>?, modes: map<symbol>, arguments: map<any>, example: symbol?, \
          states: map<any>, data: map<any>, statuses: map<symbol>, forced: map<map<any>>, now: time, \
          seed: number }",
     ),
@@ -174,8 +178,22 @@ const ENGINE_TYPE_TEXTS: &[(&str, &str)] = &[
 /// The engine types declared with a key (05 §3.3 item 4): name and key field.
 const KEYED_ENGINE_TYPES: &[(&str, &str)] = &[("CanvasNode", "id")];
 
+#[cfg(test)]
+thread_local! {
+    static ENGINE_TYPE_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Every engine type of language 1 that has a definition in the spec.
 pub fn engine_types() -> EngineTypes {
+    thread_local! {
+        static TYPES: EngineTypes = build_engine_types();
+    }
+    TYPES.with(Clone::clone)
+}
+
+fn build_engine_types() -> EngineTypes {
+    #[cfg(test)]
+    ENGINE_TYPE_BUILDS.with(|n| n.set(n.get() + 1));
     let mut types = EngineTypes::new();
     for (name, text) in ENGINE_TYPE_TEXTS {
         // The texts are fixed engine data; a failure is a bug the tests catch.
@@ -185,6 +203,21 @@ pub fn engine_types() -> EngineTypes {
         }
     }
     types
+}
+
+#[cfg(test)]
+#[test]
+fn repeated_engine_type_environments_share_fixed_schema_work() {
+    let mut first = engine_types();
+    let before = ENGINE_TYPE_BUILDS.with(std::cell::Cell::get);
+    for _ in 0..16 {
+        let next = engine_types();
+        assert!(next.get("Paint").is_some());
+    }
+    assert_eq!(ENGINE_TYPE_BUILDS.with(std::cell::Cell::get), before);
+    first.insert("Paint", Type::Text);
+    assert_eq!(first.get("Paint").map(|t| &t.definition), Some(&Type::Text));
+    assert_ne!(engine_types().get("Paint").map(|t| &t.definition), Some(&Type::Text));
 }
 
 /// A package's named types: the engine types and the package's own
@@ -257,6 +290,7 @@ mod tests {
             "Align",
             "Block",
             "Package",
+            "Page",
             "Thing",
             "CanvasNode",
             "Scope",

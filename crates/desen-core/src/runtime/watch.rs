@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use super::dispatch;
 use super::scope::Cx;
-use super::world::{G, LayerKind, NodeKind, Payload, Site, Watcher, WatcherId};
+use super::world::{G, LayerKind, NodeKind, OrderKeys, Payload, Site, Watcher, WatcherId};
 use crate::value::{Record, ThingRef, Value};
 
 /// Whether a `logic.when(c)` test holds (07 §6.1 item 1): its value is the
@@ -103,9 +103,13 @@ pub(crate) fn round(cx: &mut Cx<'_>, g: &mut G) -> bool {
             pending.push((Vec::new(), w.layer, w.line, WatcherId(i as u32)));
         }
     }
-    for entry in &mut pending {
-        if let Some(thing) = cx.w.watcher(entry.3).map(|w| w.thing) {
-            entry.0 = cx.w.order_key(thing);
+    {
+        let many = pending.len() > 1;
+        let mut keys = OrderKeys::new(cx.w);
+        for entry in &mut pending {
+            if let Some(thing) = cx.w.watcher(entry.3).map(|w| w.thing) {
+                entry.0 = if many { keys.key(thing) } else { cx.w.order_key(thing) };
+            }
         }
     }
     pending.sort();

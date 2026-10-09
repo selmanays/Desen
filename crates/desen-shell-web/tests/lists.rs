@@ -44,7 +44,7 @@ fn package(n: usize) -> Vec<u8> {
                 content.text.fill: #F27A1A\n";
     let last = n - 1;
     let screen = format!(
-        "thing shop\n  geometry.size: fill\n  appearance.fill.color: #F5F5F5\n  state.local: {{\n    \
+        "page shop\n\nthing shop\n  structure.screen: true\n  geometry.size.width: self.responsive.viewport.width\n  geometry.size.height: self.responsive.viewport.height\n  appearance.fill.color: #F5F5F5\n  state.local: {{\n    \
          $gen: number = 0,\n    \
          $items: list<Product> = map(range({n}), $i -> {{ id: \"p{{$i}}\", title: \"Product {{$i}}\", \
          brand: \"Brand {{$i}}\", price: $i * 3 + 9 }}),\n  }}\n\n  \
@@ -76,7 +76,7 @@ fn package(n: usize) -> Vec<u8> {
         ("package.dsn", manifest.to_string()),
         ("types.dsn", types.to_string()),
         ("templates/product-card.dsn", card.to_string()),
-        ("screens/shop.dsn", screen),
+        ("pages/shop.dsn", screen),
     ];
     let entries = files.into_iter().map(|(path, text)| Entry { path: path.into(), bytes: text.into_bytes() });
     Archive::from_entries(entries.collect()).unwrap().to_bytes()

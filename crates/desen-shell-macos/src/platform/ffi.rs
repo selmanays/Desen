@@ -18,6 +18,24 @@ macro_rules! opaque {
 }
 
 opaque!(Object, Class, Protocol, Ivar, Method);
+opaque!(DirectoryStream);
+
+/// Darwin's 64-bit inode `struct dirent` (SDK sys/dirent.h).
+#[repr(C)]
+pub struct DirectoryEntry {
+    pub inode: u64,
+    pub seek_offset: u64,
+    pub record_length: u16,
+    pub name_length: u16,
+    pub kind: u8,
+    pub name: [c_char; 1024],
+}
+
+// Darwin SDK sys/fcntl.h: all opens below are read-only and never create.
+pub const O_NONBLOCK: c_int = 0x00000004;
+pub const O_NOFOLLOW: c_int = 0x00000100;
+pub const O_DIRECTORY: c_int = 0x00100000;
+pub const O_CLOEXEC: c_int = 0x01000000;
 
 /// `SEL`.
 pub type RawSel = *const c_void;
@@ -110,6 +128,13 @@ unsafe extern "C" {
     pub safe fn pthread_main_np() -> c_int;
     /// Fills `length` ≤ 256 bytes from the kernel's random source.
     pub fn getentropy(buffer: *mut c_void, length: usize) -> c_int;
+    pub fn openat(directory: c_int, path: *const c_char, flags: c_int, ...) -> c_int;
+    #[cfg_attr(target_arch = "x86_64", link_name = "fdopendir$INODE64")]
+    pub fn fdopendir(fd: c_int) -> *mut DirectoryStream;
+    #[cfg_attr(target_arch = "x86_64", link_name = "readdir$INODE64")]
+    pub fn readdir(directory: *mut DirectoryStream) -> *mut DirectoryEntry;
+    pub fn closedir(directory: *mut DirectoryStream) -> c_int;
+    pub fn __error() -> *mut c_int;
 }
 
 #[link(name = "Foundation", kind = "framework")]

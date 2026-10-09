@@ -81,12 +81,19 @@ pub(super) struct Entry {
 }
 
 /// What a full read of a thing gave, kept to reuse while the scene says its
-/// leaves read the same (`Scene::unchanged`).
+/// leaves have kept the values read here (`Scene::unchanged_since`).
 #[derive(Debug, Clone)]
 struct Read {
+    #[cfg(test)]
+    _copies: ReadCopies,
+    /// The scene clock after this read, independent of later readers.
+    mark: Option<u64>,
+    /// Resolved leaves this input actually read, independent of paint and semantics.
+    leaves: Vec<Leaf>,
     /// The direction it inherited then (its own `layout.direction` may be
     /// unset).
     inherited: Direction,
+    visual_deferred: bool,
     visible: bool,
     position: PositionMode,
     direction: Direction,
@@ -96,6 +103,40 @@ struct Read {
     /// The facts before the ancestors were folded in.
     facts: Facts,
     style: Style,
+}
+
+#[cfg(test)]
+std::thread_local! {
+    static TOPOLOGY_MAP_WORK: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static FORCE_TOPOLOGY_REBUILD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static READ_COPIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+#[derive(Debug, Default)]
+struct ReadCopies;
+
+#[cfg(test)]
+impl Clone for ReadCopies {
+    fn clone(&self) -> Self {
+        READ_COPIES.with(|copies| copies.set(copies.get() + 1));
+        ReadCopies
+    }
+}
+
+#[cfg(test)]
+pub(super) fn take_read_copies() -> usize {
+    READ_COPIES.with(|copies| copies.replace(0))
+}
+
+#[cfg(test)]
+pub(super) fn take_topology_map_work() -> usize {
+    TOPOLOGY_MAP_WORK.with(|work| work.replace(0))
+}
+
+#[cfg(test)]
+pub(super) fn force_topology_rebuild(force: bool) {
+    FORCE_TOPOLOGY_REBUILD.with(|value| value.set(force));
 }
 
 /// The layout readouts last written for a thing (07 §7.2), so only changes
@@ -136,6 +177,14 @@ fn beyond(inner: Rect, outer: Rect) -> (bool, bool) {
         inner.x < outer.x - OVERFLOW_EPSILON || inner.right() > outer.right() + OVERFLOW_EPSILON,
         inner.y < outer.y - OVERFLOW_EPSILON || inner.bottom() > outer.bottom() + OVERFLOW_EPSILON,
     )
+}
+
+/// The accepted topology of one entry in an ordered scene listing.
+#[derive(Debug, Clone, Copy)]
+struct Listed {
+    parent: Option<usize>,
+    depth: usize,
+    node: NodeId,
 }
 
 /// A layout node's slot.
@@ -262,15 +311,22 @@ pub(super) struct SceneLeaves<'s, 'g> {
     pub scene: &'s mut dyn Scene,
     pub geometry: &'g Geometry<'g>,
     pub thing: ThingId,
+    pub read: Option<&'s mut Vec<Leaf>>,
 }
 
 impl Leaves for SceneLeaves<'_, '_> {
     fn leaf(&mut self, leaf: Leaf) -> Value {
-        self.scene.leaf(self.geometry, self.thing, leaf)
+        let (value, tracked) = self.scene.read_leaf(self.geometry, self.thing, leaf);
+        if tracked && let Some(read) = self.read.as_mut() {
+            read.push(leaf);
+        }
+        value
     }
-}
 
-impl SceneLeaves<'_, '_> {
+    fn thing_id(&self, thing: crate::value::ThingRef) -> Option<ThingId> {
+        self.scene.thing_id(thing)
+    }
+
     /// Where one of the thing's bind leaves takes its value from.
     fn bind_source(&mut self, leaf: Leaf) -> BindSource {
         self.scene.bind_source(self.geometry, self.thing, leaf)
@@ -294,8 +350,15 @@ pub(super) struct Scrolled {
 pub struct PhaseReport {
     /// Passes that ran layout.
     pub passes: usize,
-    /// Layout input was still dirty after LAYOUT_PASSES (R7205).
+    /// Feedback was still dirty after a full LAYOUT_PASSES attempt (R7205).
     pub overflowed: bool,
+}
+
+/// The layout task's reason: feedback after a pass, or settled geometry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum LayoutTask {
+    Feedback,
+    Completed,
 }
 
 /// The layout and paint state of one engine instance.
@@ -313,6 +376,10 @@ pub struct Pipeline {
     free: Vec<NodeId>,
     pass: u64,
     list: Vec<SceneThing>,
+    listed: Vec<SceneThing>,
+    /// Accepted node, parent index and depth while the full listing is identical.
+    /// Invalid listings and allocation failures leave this unset.
+    listing: Option<Vec<Listed>>,
     pub(super) entries: Vec<Entry>,
     children: Vec<(usize, NodeId)>,
     /// Entry indices grouped by parent in child order, and per entry the
@@ -330,11 +397,15 @@ pub struct Pipeline {
     /// The thing a focus move went to, which the next layout shows (06
     /// §7.8), and the time of that frame.
     reveal: Option<(ThingId, f64)>,
+    /// Scrollers whose camera a direct manipulation keeps for this phase.
+    anchoring_skips: BTreeSet<ThingId>,
     seen: Vec<Option<Seen>>,
     /// Applied layout input that no layout has computed yet.
     pending: bool,
     /// The scene's version after the last layout phase.
     version: Option<u64>,
+    /// Changes to the tree or effective facts focus observation needs.
+    focus_revision: u64,
     pub(super) paint: PaintTree,
     pub(super) builder: FrameBuilder,
     /// The painted things in paint order, as hit-testing sees them.
@@ -365,6 +436,8 @@ impl Pipeline {
             free: Vec::new(),
             pass: 0,
             list: Vec::new(),
+            listed: Vec::new(),
+            listing: None,
             entries: Vec::new(),
             children: Vec::new(),
             kids: Vec::new(),
@@ -374,9 +447,11 @@ impl Pipeline {
             refused: Vec::new(),
             sync: Vec::new(),
             reveal: None,
+            anchoring_skips: BTreeSet::new(),
             seen: Vec::new(),
             pending: false,
             version: None,
+            focus_revision: 0,
             paint: PaintTree::new(),
             builder: FrameBuilder::new(),
             hits: Vec::new(),
@@ -406,6 +481,10 @@ impl Pipeline {
     /// The things of the last pass in tree pre-order.
     pub fn things(&self) -> impl Iterator<Item = ThingId> + '_ {
         self.entries.iter().map(|e| e.thing)
+    }
+
+    pub(super) fn focus_revision(&self) -> u64 {
+        self.focus_revision
     }
 
     /// The next layout must run even if no input changed: the viewport,
@@ -456,6 +535,37 @@ impl Pipeline {
         self.invalidate();
     }
 
+    /// The latest effective camera, including built-ins queued before layout.
+    pub(super) fn effective_scroll(&self, thing: ThingId) -> Option<(layout::Point, f64)> {
+        self.scroll.get(&thing)?.effective
+    }
+
+    /// Moving authored content keeps its surface and ancestor cameras;
+    /// the gesture's final commit and cancellation use the same rule.
+    pub(super) fn suppress_anchoring(&mut self, thing: ThingId) {
+        let mut surface = None;
+        let mut at = Some(thing);
+        while let Some(current) = at {
+            if self.scroll.contains_key(&current) {
+                self.anchoring_skips.insert(current);
+                if surface.is_none() {
+                    surface = Some(current);
+                }
+            }
+            at = self.parents.get(&current).copied();
+        }
+        for &scroller in self.scroll.keys() {
+            let mut at = Some(scroller);
+            while let Some(current) = at {
+                if current == thing || Some(current) == surface {
+                    self.anchoring_skips.insert(scroller);
+                    break;
+                }
+                at = self.parents.get(&current).copied();
+            }
+        }
+    }
+
     /// Shows `thing`, which a focus move went to, in the first layout of
     /// the next phase (06 §7.8): that layout lays it out, even as a culled
     /// virtual item (S7 item 7), and computes the reveal from its own
@@ -494,7 +604,8 @@ impl Pipeline {
             let Some(state) = self.layout.node(entry.node).and_then(|n| n.scroll) else { continue };
             let Some(hold) = self.scroll.get_mut(&entry.thing) else { continue };
             hold.effective = Some((state.offset, state.zoom));
-            let mut style = self.tree.style_mut(entry.node).and_then(|s| s.scroll.as_mut());
+            let before = self.tree.style(entry.node).and_then(|s| s.scroll);
+            let mut style = before;
             if !sources.offset_one_way() {
                 hold.offset = Some(state.offset);
                 if let Some(scroll) = style.as_mut() {
@@ -515,6 +626,11 @@ impl Pipeline {
                     self.sync.push((entry.thing, leaf!("scroll.zoom.value"), value));
                 }
             }
+            if style != before
+                && let Some(current) = self.tree.style_mut(entry.node)
+            {
+                current.scroll = style;
+            }
         }
     }
 
@@ -525,6 +641,8 @@ impl Pipeline {
     }
 
     fn position_of(&self, thing: ThingId) -> Option<usize> {
+        #[cfg(test)]
+        TOPOLOGY_MAP_WORK.with(|work| work.set(work.get() + 1));
         let node = *self.nodes.get(&thing)?;
         let slot = self.slots.get(node as usize)?;
         (slot.pass == self.pass && slot.thing == Some(thing)).then_some(slot.index)
@@ -532,6 +650,8 @@ impl Pipeline {
 
     /// The node of `thing`, allocated when it has none.
     fn node_for(&mut self, thing: ThingId) -> Option<NodeId> {
+        #[cfg(test)]
+        TOPOLOGY_MAP_WORK.with(|work| work.set(work.get() + 1));
         if let Some(&node) = self.nodes.get(&thing) {
             return Some(node);
         }
@@ -555,59 +675,107 @@ impl Pipeline {
     fn read(&mut self, scene: &mut dyn Scene, view: &View, editing: Option<&Editing>) -> bool {
         self.pass = self.pass.wrapping_add(1).max(1);
         scene.things(&mut self.list);
-        self.entries.clear();
+        let mut index = 0;
+        let mut structure_changed = false;
         let mut changed = false;
+        let mut focus_changed = false;
+        let reuse = self.listing.is_some() && self.list == self.listed;
+        #[cfg(test)]
+        let reuse = reuse && !FORCE_TOPOLOGY_REBUILD.with(std::cell::Cell::get);
+        let mut listing =
+            if reuse { self.listing.take().unwrap_or_default() } else { Vec::with_capacity(self.list.len()) };
+        let mut reusable = true;
         let list = std::mem::take(&mut self.list);
         let refused_before = std::mem::take(&mut self.too_deep);
-        for thing in &list {
-            let parent = match thing.parent {
-                None => None,
-                // A thing whose parent was not listed first is not shown.
-                Some(parent) => match self.position_of(parent) {
-                    Some(index) => Some(index),
-                    None => continue,
-                },
-            };
-            if self.position_of(thing.id).is_some() {
-                continue;
-            }
-            // A thing deeper than THING_DEPTH is left out; its children then
-            // find their parent unlisted (07 §8.7).
-            let depth = parent.and_then(|p| self.entries.get(p)).map_or(0, |p| p.depth + 1);
-            if depth > THING_DEPTH {
-                if !refused_before.contains(&thing.id) {
-                    self.refused.push(thing.id);
+        for (row, thing) in list.iter().enumerate() {
+            let Listed { parent, depth, node } = if reuse {
+                listing[row]
+            } else {
+                let parent = match thing.parent {
+                    None => None,
+                    // A thing whose parent was not listed first is not shown.
+                    Some(parent) => match self.position_of(parent) {
+                        Some(index) => Some(index),
+                        None => {
+                            reusable = false;
+                            continue;
+                        }
+                    },
+                };
+                if self.position_of(thing.id).is_some() {
+                    reusable = false;
+                    continue;
                 }
-                self.too_deep.insert(thing.id);
-                continue;
-            }
-            let Some(node) = self.node_for(thing.id) else { continue };
-            if let Some(parent) = thing.parent {
-                self.parents.insert(thing.id, parent);
-            }
-            let index = self.entries.len();
+                // A thing deeper than THING_DEPTH is left out; its children then
+                // find their parent unlisted (07 §8.7).
+                let depth = parent.and_then(|p| self.entries.get(p)).map_or(0, |p| p.depth + 1);
+                if depth > THING_DEPTH {
+                    reusable = false;
+                    if !refused_before.contains(&thing.id) {
+                        self.refused.push(thing.id);
+                    }
+                    self.too_deep.insert(thing.id);
+                    continue;
+                }
+                let Some(node) = self.node_for(thing.id) else {
+                    reusable = false;
+                    continue;
+                };
+                if let Some(parent) = thing.parent {
+                    #[cfg(test)]
+                    TOPOLOGY_MAP_WORK.with(|work| work.set(work.get() + 1));
+                    self.parents.insert(thing.id, parent);
+                }
+                let accepted = Listed { parent, depth, node };
+                listing.push(accepted);
+                accepted
+            };
             if let Some(slot) = self.slots.get_mut(node as usize) {
                 slot.pass = self.pass;
                 slot.index = index;
             }
             let inherited = parent.and_then(|p| self.entries.get(p)).map_or(view.direction, |e| e.direction);
-            let parent_facts = parent.and_then(|p| self.entries.get(p)).map(|e| e.facts.clone());
+            let parent_shown = parent.and_then(|p| self.entries.get(p)).is_none_or(|e| e.facts.shown);
             // A thing whose leaves read as before keeps its last read; the
             // focused input's text comes from the engine, not its leaves.
             let edited = editing.is_some_and(|e| e.thing == thing.id);
-            let kept = if !edited && scene.unchanged(thing.id) {
-                self.slots
-                    .get(node as usize)
-                    .and_then(|s| s.read.as_deref())
-                    .filter(|r| r.inherited == inherited)
-                    .cloned()
+            let kept = if !edited {
+                self.slots.get(node as usize).and_then(|s| s.read.as_deref()).filter(|r| {
+                    r.inherited == inherited
+                        && (!r.visual_deferred || !parent_shown)
+                        && r.mark.map_or_else(
+                            || scene.unchanged(thing.id),
+                            |mark| scene.unchanged_leaves_since(thing.id, &r.leaves, mark),
+                        )
+                })
             } else {
                 None
             };
             if let Some(read) = kept {
+                let inherited_facts = parent
+                    .and_then(|p| self.entries.get(p))
+                    .map(|e| (e.facts.shown, e.facts.active, e.facts.editable_subtree));
+                // Keep the same resolved entry; only ancestor-dependent
+                // facts need folding again when its own inputs are current.
+                if let Some(entry) = self.entries.get_mut(index).filter(|e| e.thing == thing.id) {
+                    structure_changed |= entry.parent != parent || !self.tree.contains(node);
+                    entry.parent = parent;
+                    entry.depth = depth;
+                    let (shown, active, editable) = inherited_facts.unwrap_or((true, true, true));
+                    let old_shown = entry.facts.shown;
+                    let old_focusable = entry.facts.can_focus();
+                    entry.facts.shown = read.facts.shown && shown;
+                    entry.facts.active = read.facts.active && active;
+                    entry.facts.editable_subtree = read.facts.editable_subtree && editable;
+                    focus_changed |=
+                        old_shown != entry.facts.shown || old_focusable != entry.facts.can_focus();
+                    entry.style = (!self.tree.contains(node)).then(|| read.style.clone());
+                    index += 1;
+                    continue;
+                }
                 let mut facts = read.facts.clone();
-                facts.derive(parent_facts.as_ref());
-                self.entries.push(Entry {
+                facts.derive(parent.and_then(|p| self.entries.get(p)).map(|e| &e.facts));
+                let entry = Entry {
                     thing: thing.id,
                     parent,
                     depth,
@@ -620,11 +788,24 @@ impl Pipeline {
                     text: read.text,
                     facts,
                     style: (!self.tree.contains(node)).then(|| read.style.clone()),
-                });
+                };
+                structure_changed = true;
+                if let Some(current) = self.entries.get_mut(index) {
+                    *current = entry;
+                } else {
+                    self.entries.push(entry);
+                }
+                index += 1;
                 continue;
             }
             let geometry = Geometry::new(&self.tree, &self.layout, &self.nodes, &self.parents, self.live);
-            let mut leaves = SceneLeaves { scene: &mut *scene, geometry: &geometry, thing: thing.id };
+            let mut read_leaves = Vec::new();
+            let mut leaves = SceneLeaves {
+                scene: &mut *scene,
+                geometry: &geometry,
+                thing: thing.id,
+                read: Some(&mut read_leaves),
+            };
             let scroller = matches!(leaves.leaf(leaf!("scroll.scrollable")), Value::Boolean(true));
             let sources = scroller.then(|| ScrollSources {
                 offset: leaves.bind_source(leaf!("scroll.offset")),
@@ -641,23 +822,37 @@ impl Pipeline {
                 None => (ScrollState::default(), false),
             };
             let kind = paragraph_kind(&mut leaves);
-            let (text, placeholder) = if kind.is_input() {
-                // A focused input shows its editing text: the value with any
-                // preedit (I3).
-                let value = match editing.filter(|e| e.thing == thing.id) {
-                    Some(e) => Rc::from(e.display.as_str()),
-                    None => text_of(leaves.leaf(leaf!("input.value"))),
-                };
-                if value.is_empty() {
-                    (text_of(leaves.leaf(leaf!("input.placeholder"))), true)
+            let display = parent_shown.then(|| {
+                if kind.is_input() {
+                    // A focused input shows its editing text: the value with any
+                    // preedit (I3).
+                    let value = match editing.filter(|e| e.thing == thing.id) {
+                        Some(e) => Rc::from(e.display.as_str()),
+                        None => text_of(leaves.leaf(leaf!("input.value"))),
+                    };
+                    if value.is_empty() {
+                        (text_of(leaves.leaf(leaf!("input.placeholder"))), true)
+                    } else {
+                        (value, false)
+                    }
                 } else {
-                    (value, false)
+                    (text_of(leaves.leaf(leaf!("content.text.value"))), false)
                 }
+            });
+            let shows_text = display.as_ref().is_some_and(|(text, _)| kind.is_input() || !text.is_empty());
+            // An invisible ancestor excludes this subtree from layout (E1).
+            // Keep its last visual input; a reveal always reads it afresh.
+            let mut style = if parent_shown {
+                layout_style(&mut leaves, scroll_state, shows_text)
             } else {
-                (text_of(leaves.leaf(leaf!("content.text.value"))), false)
+                let mut style = self
+                    .slots
+                    .get(node as usize)
+                    .and_then(|s| s.read.as_deref())
+                    .map_or_else(Style::default, |r| r.style.clone());
+                style.visible = !matches!(leaves.leaf(leaf!("existence.visible")), Value::Boolean(false));
+                style
             };
-            let shows_text = kind.is_input() || !text.is_empty();
-            let mut style = layout_style(&mut leaves, scroll_state, shows_text);
             style.each_group = thing.each;
             if let Some(scroll) = style.scroll.as_mut()
                 && let Some(hold) = self.scroll.get_mut(&thing.id)
@@ -672,23 +867,36 @@ impl Pipeline {
             };
             let resolved = facts::read(&mut leaves, kind, sources, style.visible);
             let mut facts = resolved.clone();
-            facts.derive(parent_facts.as_ref());
-            let shown = if shows_text && style.visible {
+            facts.derive(parent.and_then(|p| self.entries.get(p)).map(|e| &e.facts));
+            let shown = if let Some((text, placeholder)) = display.filter(|_| shows_text && facts.shown) {
                 let text_style = text_style(&mut leaves, direction);
                 if let Some(measurer) = self.measurer.as_mut() {
-                    changed |= measurer.set(node, &text, &text_style, kind);
+                    let updated = measurer.set(node, &text, &text_style, kind);
+                    if updated {
+                        self.tree.invalidate_measurement(node);
+                    }
+                    changed |= updated;
                 }
                 Some(Shown { kind, placeholder })
             } else {
                 None
             };
+            scene.retain_read_leaves(thing.id, &mut read_leaves);
+            read_leaves.sort_unstable();
+            read_leaves.dedup();
+            let mark = scene.mark();
             if let Some(slot) = self.slots.get_mut(node as usize) {
                 slot.text = shown.is_some();
                 // A thing with engine-held scroll state reads its scroll
                 // leaves every pass (the sync of `ScrollHold`).
                 slot.read = (!scroller && !edited).then(|| {
                     Box::new(Read {
+                        #[cfg(test)]
+                        _copies: ReadCopies,
+                        mark,
+                        leaves: read_leaves,
                         inherited,
+                        visual_deferred: !parent_shown,
                         visible: style.visible,
                         position: style.position,
                         direction,
@@ -700,7 +908,7 @@ impl Pipeline {
                     })
                 });
             }
-            self.entries.push(Entry {
+            let entry = Entry {
                 thing: thing.id,
                 parent,
                 depth,
@@ -713,11 +921,36 @@ impl Pipeline {
                 text: shown,
                 facts,
                 style: Some(style),
+            };
+            structure_changed |= self
+                .entries
+                .get(index)
+                .is_none_or(|old| old.thing != entry.thing || old.parent != entry.parent)
+                || !self.tree.contains(node);
+            focus_changed |= self.entries.get(index).is_none_or(|old| {
+                old.facts.shown != entry.facts.shown
+                    || old.facts.can_focus() != entry.facts.can_focus()
+                    || old.facts.autofocus != entry.facts.autofocus
+                    || old.facts.focused != entry.facts.focused
+                    || old.facts.focus_scope != entry.facts.focus_scope
             });
+            if let Some(current) = self.entries.get_mut(index) {
+                *current = entry;
+            } else {
+                self.entries.push(entry);
+            }
+            index += 1;
         }
-        self.list = list;
-        changed |= self.remove_stale();
-        changed |= self.apply();
+        structure_changed |= self.entries.len() != index;
+        self.entries.truncate(index);
+        self.list = std::mem::replace(&mut self.listed, list);
+        self.listing = reusable.then_some(listing);
+        let removed = self.remove_stale();
+        if focus_changed || structure_changed || removed {
+            self.focus_revision = self.focus_revision.wrapping_add(1);
+        }
+        changed |= removed;
+        changed |= self.apply(structure_changed || removed);
         changed
     }
 
@@ -760,7 +993,7 @@ impl Pipeline {
 
     /// Inserts new things, updates changed styles and puts children in
     /// the listed order.
-    fn apply(&mut self) -> bool {
+    fn apply(&mut self, structure_changed: bool) -> bool {
         let mut changed = false;
         for index in 0..self.entries.len() {
             let parent_node = self
@@ -779,12 +1012,15 @@ impl Pipeline {
                     (Some(_), None) => continue,
                 };
                 changed |= inserted.is_ok();
-            } else if let Some(current) = self.tree.style_mut(node)
-                && *current != style
-            {
-                *current = style;
+            } else if self.tree.style(node).is_some_and(|current| *current != style) {
+                if let Some(current) = self.tree.style_mut(node) {
+                    *current = style;
+                }
                 changed = true;
             }
+        }
+        if !structure_changed {
+            return changed;
         }
         self.children.clear();
         self.kids.clear();
@@ -836,7 +1072,9 @@ impl Pipeline {
             layout::Environment { viewport: view.viewport, density: view.density, direction: view.direction };
         // Anchoring never corrects a one-way offset (S13 item 3).
         for entry in &self.entries {
-            if entry.facts.scroll.is_some_and(|s| s.sources.offset_one_way()) {
+            if entry.facts.scroll.is_some_and(|s| s.sources.offset_one_way())
+                || self.anchoring_skips.contains(&entry.thing)
+            {
                 self.layout.skip_anchoring(entry.node);
             }
         }
@@ -1008,12 +1246,37 @@ impl Pipeline {
         editing: Option<&Editing>,
         layout_task: &mut dyn FnMut(&mut P, &Pipeline),
     ) -> PhaseReport {
+        self.layout_phase_with_completion(scene, view, editing, &mut |scene, pipeline, kind| {
+            if kind == LayoutTask::Feedback {
+                layout_task(scene, pipeline);
+            }
+        })
+    }
+
+    /// Reports settled geometry even when state changed without changing
+    /// layout input. Completion writes share the remaining pass budget.
+    pub(super) fn layout_phase_with_completion<P: Scene + ?Sized>(
+        &mut self,
+        scene: &mut P,
+        view: &View,
+        editing: Option<&Editing>,
+        layout_task: &mut dyn FnMut(&mut P, &mut Pipeline, LayoutTask),
+    ) -> PhaseReport {
         let mut report = PhaseReport::default();
         let version = scene.as_scene().version();
+        let mut completion_pass = None;
         if version.is_some() && version == self.version && !self.pending {
-            return report;
+            layout_task(scene, self, LayoutTask::Completed);
+            completion_pass = Some(0);
+            if scene.as_scene().version() == version && !self.pending {
+                self.anchoring_skips.clear();
+                return report;
+            }
         }
-        self.phase_body(scene, view, editing, layout_task, &mut report);
+        self.phase_body(scene, view, editing, layout_task, &mut report, completion_pass);
+        if !self.pending {
+            self.anchoring_skips.clear();
+        }
         self.version = scene.as_scene().version();
         report
     }
@@ -1023,23 +1286,28 @@ impl Pipeline {
         scene: &mut P,
         view: &View,
         editing: Option<&Editing>,
-        layout_task: &mut dyn FnMut(&mut P, &Pipeline),
+        layout_task: &mut dyn FnMut(&mut P, &mut Pipeline, LayoutTask),
         report: &mut PhaseReport,
+        mut completion_pass: Option<usize>,
     ) {
         loop {
             let dirty = self.read(scene.as_scene(), view, editing) || self.pending;
-            if !dirty && report.passes > 0 {
-                break;
+            if !dirty {
+                if completion_pass.is_some() {
+                    break;
+                }
+                layout_task(scene, self, LayoutTask::Completed);
+                completion_pass = Some(report.passes);
+                continue;
             }
             if report.passes == LAYOUT_PASSES {
-                report.overflowed = dirty;
+                // Completion starts new feedback with the remaining passes.
+                // Only a full attempt can report failed convergence.
+                report.overflowed = completion_pass.is_none_or(|at| report.passes - at == LAYOUT_PASSES);
                 self.pending = dirty;
                 break;
             }
-            if !dirty {
-                break;
-            }
-            let (geometry_changed, unsettled, pending) = self.compute(scene.as_scene(), view);
+            let (_, unsettled, pending) = self.compute(scene.as_scene(), view);
             report.passes += 1;
             if unsettled {
                 self.pending = true;
@@ -1048,10 +1316,7 @@ impl Pipeline {
             // writes change is read by the next pass.
             let synced = !self.sync.is_empty();
             if pending || synced {
-                layout_task(scene, self);
-            }
-            if !geometry_changed && !unsettled && !synced {
-                break;
+                layout_task(scene, self, LayoutTask::Feedback);
             }
         }
     }

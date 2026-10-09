@@ -12,25 +12,31 @@ use std::collections::{BTreeMap, VecDeque};
 use std::rc::Rc;
 
 use desen_frame::{
-    ClipboardCommand, ClipboardInput, EditCommand, EditMenuKind, EnvironmentUpdate, EnvironmentValues,
-    GestureInput, GestureKind, GesturePhase, KeyInput, KeyPhase, Modality, Modifiers, Os, Point,
-    PointerButton, PointerInput, PointerPhase, PointerType, Request, TextEvent, TextInputPhase,
-    TextInputSession, TextRange, WheelInput,
+    ClipboardCommand, ClipboardInput, Cursor, EditCommand, EditMenuKind, EnvironmentUpdate,
+    EnvironmentValues, GestureInput, GestureKind, GesturePhase, InputKind, KeyInput, KeyPhase, Modality,
+    Modifiers, Os, Point, PointerButton, PointerInput, PointerPhase, PointerType, Request, TextEvent,
+    TextInputPhase, TextInputSession, TextRange, WheelInput,
 };
 
 use crate::diag::Diagnostic;
-use crate::interaction::focus::{Focus, FocusTarget, FocusTree, TaskModality, press_focus};
+use crate::interaction::constants::{
+    MOVE_KEY_STEP_PX, MOVE_KEY_STEP_SHIFT_PX, ROTATE_SHIFT_SNAP_DEG, TYPEAHEAD_RESET_MS,
+};
+use crate::interaction::focus::{
+    ClosedScope, Focus, FocusScope, FocusTarget, FocusTree, TaskModality, contains, nav_key, press_focus,
+};
 use crate::interaction::is_apple;
 use crate::interaction::keys::{
-    ActivationPress, KeyTracker, activation_press, clipboard_command, sets_keyboard_modality, tab_direction,
+    ActivationPress, KeyTracker, activation_press, clipboard_command, history_command,
+    sets_keyboard_modality, tab_direction,
 };
 use crate::interaction::pointer::{
-    CancelCause, ClaimKind, FollowUp, HoverTracker, PointerEvent, PointerEventKind, PointerMachine,
-    PointerStep, PointerTree, PressHit,
+    CancelCause, ClaimKind, ClaimOffer, FollowUp, HoverTracker, PointerEvent, PointerEventKind,
+    PointerMachine, PointerStep, PointerTree, PressHit, Zone,
 };
 use crate::interaction::scroll::{
-    PinchOutcome, PinchRouter, ScrollTree, WheelOutcome, WheelRouter, scroll_key, scroll_key_target,
-    scrollbars, thumb_drag_offset, track_press_offset, wheel_delta_px,
+    PinchOutcome, PinchRouter, ScrollAxis, ScrollTree, WheelOutcome, WheelRouter, scroll_key,
+    scroll_key_target, scrollbars, thumb_drag_offset, track_press_offset, wheel_delta_px,
 };
 use crate::interaction::text_edit::{
     Commit, CommitCause, EditOutcome, InputConfig, SessionFields, TextInput, TextLayoutQuery,
@@ -38,7 +44,7 @@ use crate::interaction::text_edit::{
 use crate::layout;
 use crate::leaf;
 use crate::paint::Point64;
-use crate::runtime::BindSource;
+use crate::runtime::{BindSource, HistoryInput};
 use crate::schema::Leaf;
 use crate::text::input::InputGeometry;
 use crate::text::paragraph::{Paragraph, TextBox};
@@ -50,7 +56,9 @@ use super::facts;
 use super::hit::hit_test;
 use super::pipeline::{Pipeline, Scrolled, number, point_value, record};
 use super::program::{Event, Field, Outcome, Payload, PayloadCall, Program, QueuedEvent, TaskKind};
+use super::resizing::{self, HandleZone, ResizeZone};
 use super::scene::ThingId;
+use super::scene::{GeometryError, Space};
 use super::text::paragraph_kind;
 use super::tree::{Sourced, Tree};
 
@@ -86,12 +94,87 @@ struct BarDrag {
     start: layout::Point,
 }
 
+/// A move reports offsets against the starting boxes, never against the
+/// geometry the design has since written (schema/03 M1).
+#[derive(Debug, Clone)]
+struct Moving {
+    thing: ThingId,
+    axis: ScrollAxis,
+    start: layout::Rect,
+    bounds: Option<layout::Rect>,
+    motion: PointerMotion,
+    offset: layout::Point,
+    center: layout::Point,
+    key: Option<String>,
+}
+
+/// Motion accumulated against actual cameras, shared by move and resize.
+#[derive(Debug, Clone)]
+struct PointerMotion {
+    raw: layout::Point,
+    scrolls: Vec<(ThingId, (layout::Point, f64))>,
+    last_pointer: Point,
+}
+
+#[derive(Debug, Clone)]
+struct Rotating {
+    thing: ThingId,
+    pivot: layout::Point,
+    x: layout::Point,
+    y: layout::Point,
+    last: f64,
+    raw: f64,
+    angle: f64,
+}
+
+#[derive(Debug, Clone)]
+struct Resizing {
+    thing: ThingId,
+    zone: ResizeZone,
+    start: layout::Rect,
+    proportional: bool,
+    motion: PointerMotion,
+    offset: layout::Point,
+}
+
+/// Fresh capabilities include activation by the press before SLOP (07 §4.1).
+struct Claims<'a> {
+    tree: Tree<'a>,
+    movable: BTreeMap<ThingId, bool>,
+    resizable: BTreeMap<ThingId, bool>,
+}
+
+impl PointerTree for Claims<'_> {
+    type Id = ThingId;
+    fn parent(&self, id: ThingId) -> Option<ThingId> {
+        PointerTree::parent(&self.tree, id)
+    }
+    fn mounted(&self, id: ThingId) -> bool {
+        self.tree.mounted(id)
+    }
+    fn enabled(&self, id: ThingId) -> bool {
+        self.tree.enabled(id)
+    }
+    fn can_receive(&self, id: ThingId) -> bool {
+        self.tree.can_receive(id)
+    }
+    fn claims(&self, id: ThingId) -> ClaimOffer {
+        let mut offer = self.tree.claims(id);
+        offer.movable = self.movable.get(&id).copied().unwrap_or(offer.movable);
+        offer.resizable = self.resizable.get(&id).copied().unwrap_or(offer.resizable);
+        offer
+    }
+}
+
 /// What a task hands back to the engine besides the program's own work.
 #[derive(Debug, Default)]
 pub(super) struct TaskOut {
+    pub focus: Vec<crate::runtime::FocusRequest>,
     pub requests: Vec<Request>,
     /// New engine-held scroll offsets and zooms (S4, S6).
     pub scrolls: Vec<Scrolled>,
+    /// Direct manipulation keeps its camera through this task's layout.
+    pub anchoring_skips: Vec<ThingId>,
     /// The scroller whose scrollbar hit strip is under the pointer, when a
     /// pointer input moved it (S12 `auto` shows the bar there).
     pub strip: Option<Option<ThingId>>,
@@ -112,12 +195,29 @@ struct Written {
     editing: Option<ThingId>,
 }
 
+#[cfg(test)]
+thread_local! {
+    static FOCUS_OBSERVATION_WORK: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(super) fn take_focus_observation_work() -> usize {
+    FOCUS_OBSERVATION_WORK.with(|work| work.replace(0))
+}
+
 /// The engine's interaction state.
 pub(super) struct InputState {
     pointer: PointerMachine<ThingId>,
     hover: HoverTracker<ThingId>,
     keys: KeyTracker<ThingId>,
     pub focus: Focus<ThingId>,
+    focus_chain: Vec<(ThingId, Option<FocusScope<ThingId>>)>,
+    focus_shown: BTreeMap<ThingId, bool>,
+    focus_values: BTreeMap<ThingId, bool>,
+    focus_observed: Option<u64>,
+    pub(super) focus_requests: Vec<crate::runtime::FocusRequest>,
+    typeahead: BTreeMap<ThingId, (String, f64)>,
+    focus_modality: TaskModality,
     wheel: WheelRouter<ThingId>,
     pinch: PinchRouter<ThingId>,
     /// The editing models of text inputs that have had focus, while they
@@ -141,6 +241,13 @@ pub(super) struct InputState {
     /// (06 §9.3 item 4): its focus move commits nothing again.
     committed: Option<ThingId>,
     bar_drag: Option<BarDrag>,
+    moving: Option<Moving>,
+    resizing: Option<Resizing>,
+    rotating: Option<Rotating>,
+    press_zone: Option<(ThingId, HandleZone)>,
+    press_position: Option<Point>,
+    /// Autoscroll's synthetic move runs on its newly laid-out geometry.
+    scroll_move: bool,
     /// A focus move the next layout shows (06 §7.8).
     reveal: Option<ThingId>,
     /// The last pointer input, for synthetic moves.
@@ -163,6 +270,13 @@ impl InputState {
             hover: HoverTracker::new(),
             keys: KeyTracker::new(),
             focus: Focus::new(),
+            focus_chain: Vec::new(),
+            focus_shown: BTreeMap::new(),
+            focus_values: BTreeMap::new(),
+            focus_observed: None,
+            focus_requests: Vec::new(),
+            typeahead: BTreeMap::new(),
+            focus_modality: task_modality(env.modality),
             wheel: WheelRouter::new(),
             pinch: PinchRouter::new(),
             texts: BTreeMap::new(),
@@ -175,6 +289,12 @@ impl InputState {
             queue: VecDeque::new(),
             committed: None,
             bar_drag: None,
+            moving: None,
+            resizing: None,
+            rotating: None,
+            press_zone: None,
+            press_position: None,
+            scroll_move: false,
             reveal: None,
             pointer_input: None,
             autoscroll_at: None,
@@ -189,6 +309,10 @@ impl InputState {
     pub fn environment(&mut self, env: &EnvironmentValues) {
         self.pointer.set_density(env.density);
         self.pointer.set_multi_click(env.multi_click);
+    }
+
+    pub(super) fn launch_modality(&mut self, modality: Modality) {
+        self.focus_modality = task_modality(modality);
     }
 }
 
@@ -208,6 +332,19 @@ impl Cx<'_> {
 
     fn dispatch(&mut self, target: ThingId, event: &Event, payload: &Payload) -> Outcome {
         let outcome = self.program.dispatch(&self.pipeline.geometry(), target, event, payload);
+        self.out.consumed |= outcome.consumed;
+        outcome
+    }
+
+    fn dispatch_keyboard(
+        &mut self,
+        target: ThingId,
+        event: &Event,
+        payload: &Payload,
+        typing: bool,
+    ) -> Outcome {
+        let outcome =
+            self.program.dispatch_keyboard(&self.pipeline.geometry(), target, event, payload, typing);
         self.out.consumed |= outcome.consumed;
         outcome
     }
@@ -235,18 +372,16 @@ impl Cx<'_> {
 
     fn end(&mut self) {
         let effects = self.program.end_task(&self.pipeline.geometry());
-        for (key, value) in effects.storage {
-            self.out.requests.push(Request::StorageWrite { key, value });
-        }
+        self.out.requests.extend(effects.requests);
+        self.out.focus.extend(effects.focus);
         let diagnostics = self.program.take_diagnostics();
         self.out.diagnostics.extend(diagnostics);
     }
 
     fn modality(&mut self, modality: Modality) {
         let effects = self.program.set_modality(&self.pipeline.geometry(), modality, self.t);
-        for (key, value) in effects.storage {
-            self.out.requests.push(Request::StorageWrite { key, value });
-        }
+        self.out.requests.extend(effects.requests);
+        self.out.focus.extend(effects.focus);
     }
 
     fn os(&self) -> Os {
@@ -292,6 +427,89 @@ fn text(value: &str) -> Value {
     Value::Text(Rc::from(value))
 }
 
+fn fold_text(text: &str) -> String {
+    crate::unicode::nfc(text)
+        .chars()
+        .map(crate::unicode::simple_case_fold)
+        .collect::<String>()
+        .trim_start()
+        .to_string()
+}
+
+fn task_modality(modality: Modality) -> TaskModality {
+    match modality {
+        Modality::Keyboard => TaskModality::Keyboard,
+        Modality::Touch => TaskModality::Touch,
+        Modality::Pointer => TaskModality::Pointer,
+    }
+}
+
+/// The accessible name available in this engine (A4); unnamed members
+/// use shown subtree text in reading order (06 §7.11 item 4).
+fn focus_name(cx: &mut Cx<'_>, thing: ThingId) -> String {
+    let text = |value| match value {
+        Value::Text(text) => Some(text),
+        _ => None,
+    };
+    let label = text(cx.leaf(thing, leaf!("accessibility.label")));
+    let authored_role = match cx.leaf(thing, leaf!("accessibility.role")) {
+        Value::Symbol(role) => Some(role),
+        _ => None,
+    };
+    let input = cx.pipeline.entry_of(thing).and_then(|entry| entry.facts.input.as_ref());
+    let input_role = input.map(super::semantics::input_role);
+    let own = text(
+        cx.leaf(thing, if input_role.is_some() { leaf!("input.value") } else { leaf!("content.text.value") }),
+    );
+    let placeholder =
+        if input_role.is_some() { text(cx.leaf(thing, leaf!("input.placeholder"))) } else { None };
+    let role = authored_role.as_deref().or(input_role).unwrap_or_else(|| {
+        if own.as_deref().is_some_and(|text| !text.is_empty()) {
+            super::semantics::STATIC_TEXT
+        } else {
+            "group"
+        }
+    });
+    let mut out = String::new();
+    let mut stack = vec![thing];
+    while let Some(id) = stack.pop() {
+        if !cx.tree().shown(id)
+            || cx.leaf(id, leaf!("accessibility.semantics.hidden")) == Value::Boolean(true)
+        {
+            continue;
+        }
+        if let Value::Text(text) = cx.leaf(id, leaf!("content.text.value"))
+            && !text.trim().is_empty()
+        {
+            if !out.is_empty() {
+                out.push(' ');
+            }
+            out.push_str(&text);
+        }
+        let tree = cx.tree();
+        let children: Vec<_> = (0..tree.child_count(id)).filter_map(|index| tree.child(id, index)).collect();
+        let mut ordered: Vec<_> = children
+            .into_iter()
+            .enumerate()
+            .map(|(index, id)| {
+                let order = match cx.leaf(id, leaf!("accessibility.reading-order")) {
+                    Value::Number(order) => order,
+                    _ => 0.0,
+                };
+                (order, index, id)
+            })
+            .collect();
+        ordered.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        stack.extend(ordered.into_iter().rev().map(|(_, _, id)| id));
+    }
+    match super::semantics::name_source(role, label.as_ref(), own.as_ref(), &out, placeholder.as_ref()) {
+        super::semantics::NameSource::Label(label) => label.to_string(),
+        super::semantics::NameSource::Content | super::semantics::NameSource::None => out,
+        super::semantics::NameSource::Own(own) => own.to_string(),
+        super::semantics::NameSource::Placeholder(placeholder) => placeholder.to_string(),
+    }
+}
+
 fn button_name(button: PointerButton) -> &'static str {
     match button {
         PointerButton::Primary => "primary",
@@ -331,6 +549,151 @@ fn delta_call(position: Point, delta: Point) -> PayloadCall {
     PayloadCall::Delta { from: (to.0 - f64::from(delta.x), to.1 - f64::from(delta.y)), to }
 }
 
+fn axis(value: &Value) -> Option<ScrollAxis> {
+    match value {
+        Value::Symbol(s) => match &**s {
+            "horizontal" => Some(ScrollAxis::Horizontal),
+            "vertical" => Some(ScrollAxis::Vertical),
+            "both" => Some(ScrollAxis::Both),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn geometry_error(cx: &mut Cx<'_>, error: GeometryError) {
+    let (code, message) = match error {
+        GeometryError::NotLaidOut(_) => {
+            ("R7011", "A manipulation coordinate goes through a thing that was not laid out.")
+        }
+        GeometryError::Singular => {
+            ("R7004", "The transform chain cannot map this manipulation coordinate: it is singular.")
+        }
+    };
+    cx.out.diagnostics.push(Diagnostic::new(code, message));
+}
+
+/// Converts a vector with the current transform's linear part (06 §4.2).
+fn vector(
+    cx: &mut Cx<'_>,
+    thing: ThingId,
+    point: layout::Point,
+    from: Space,
+    to: Space,
+) -> Option<layout::Point> {
+    match cx.pipeline.geometry().convert_vector(thing, point, from, to) {
+        Ok(point) => Some(point),
+        Err(error) => {
+            geometry_error(cx, error);
+            None
+        }
+    }
+}
+
+fn move_call(cx: &mut Cx<'_>, thing: ThingId, point: layout::Point) -> Option<PayloadCall> {
+    let p = vector(cx, thing, point, Space::World, Space::Viewport)?;
+    Some(PayloadCall::Delta { from: (0.0, 0.0), to: (p.x, p.y) })
+}
+
+fn camera_scrolls(cx: &Cx<'_>, thing: ThingId, include_self: bool) -> Vec<(ThingId, (layout::Point, f64))> {
+    let mut scrolls = Vec::new();
+    let mut camera = true;
+    for t in cx.tree().chain(thing) {
+        if camera
+            && (include_self || t != thing)
+            && let Some(s) = cx.tree().scroller(t)
+        {
+            scrolls.push((t, (s.offset, s.effective_zoom())));
+        }
+        let Some(entry) = cx.pipeline.entry_of(t) else { break };
+        if entry.position == layout::PositionMode::Fixed {
+            break;
+        }
+        camera = entry.position.in_flow();
+    }
+    scrolls.reverse();
+    scrolls
+}
+
+/// Adds pointer motion and real camera changes in the gesture's own basis.
+/// Geometry written by the design cannot feed back into the accumulated offset.
+fn advance_pointer(
+    cx: &mut Cx<'_>,
+    thing: ThingId,
+    motion: &mut PointerMotion,
+    position: Point,
+    delta: Point,
+    basis: Space,
+) -> bool {
+    let Some(d) =
+        vector(cx, thing, layout::Point::new(f64::from(delta.x), f64::from(delta.y)), Space::Viewport, basis)
+    else {
+        return false;
+    };
+    let mut raw = layout::Point::new(motion.raw.x + d.x, motion.raw.y + d.y);
+    let mut scrolls = motion.scrolls.clone();
+    let mut previous_point =
+        layout::Point::new(f64::from(motion.last_pointer.x), f64::from(motion.last_pointer.y));
+    // Correct cameras outside in; inner corrections see restored outer cameras.
+    for (scroller, previous) in &mut scrolls {
+        if let Some(now) = cx.tree().scroller(*scroller) {
+            let Some(local) = cx.tree().local_point(*scroller, previous_point) else {
+                geometry_error(cx, GeometryError::Singular);
+                return false;
+            };
+            let zoom_change = 1.0 / now.effective_zoom() - 1.0 / previous.1;
+            let d = layout::Point::new(
+                now.offset.x - previous.0.x + local.x * zoom_change,
+                now.offset.y - previous.0.y + local.y * zoom_change,
+            );
+            let Some(viewport) = vector(cx, *scroller, d, Space::World, Space::Viewport) else {
+                return false;
+            };
+            let Some(local) = vector(cx, thing, viewport, Space::Viewport, basis) else { return false };
+            raw.x += local.x;
+            raw.y += local.y;
+            previous_point.x -= viewport.x;
+            previous_point.y -= viewport.y;
+            *previous = (now.offset, now.effective_zoom());
+        }
+    }
+    motion.raw = raw;
+    motion.scrolls = scrolls;
+    motion.last_pointer = position;
+    true
+}
+
+fn rotation_position(rotating: &Rotating, point: Point) -> f64 {
+    let px = f64::from(point.x) - rotating.pivot.x;
+    let py = f64::from(point.y) - rotating.pivot.y;
+    let det = rotating.x.x * rotating.y.y - rotating.x.y * rotating.y.x;
+    let x = (px * rotating.y.y - py * rotating.y.x) / det;
+    let y = (py * rotating.x.x - px * rotating.x.y) / det;
+    y.atan2(x).to_degrees()
+}
+
+fn resize_call(cx: &mut Cx<'_>, thing: ThingId, point: layout::Point) -> Option<PayloadCall> {
+    let p = vector(cx, thing, point, Space::Local, Space::Viewport)?;
+    Some(PayloadCall::Delta { from: (0.0, 0.0), to: (p.x, p.y) })
+}
+
+fn clamped_move(moving: &Moving) -> layout::Point {
+    let clamp = |horizontal: bool| {
+        let (allowed, amount, begin, length) = if horizontal {
+            (moving.axis.horizontal(), moving.motion.raw.x, moving.start.x, moving.start.width)
+        } else {
+            (moving.axis.vertical(), moving.motion.raw.y, moving.start.y, moving.start.height)
+        };
+        if !allowed {
+            return 0.0;
+        }
+        let Some(bounds) = moving.bounds else { return amount };
+        let (edge, size) = if horizontal { (bounds.x, bounds.width) } else { (bounds.y, bounds.height) };
+        if length > size { 0.0 } else { amount.clamp(edge - begin, edge + size - begin - length) }
+    };
+    layout::Point::new(clamp(true), clamp(false))
+}
+
 /// A pointer event's name, filters and payload (schema/03 rows).
 fn pointer_event(e: &PointerEvent<ThingId>, os: Os) -> (Event, Payload) {
     let button = e.button.unwrap_or(PointerButton::Primary);
@@ -368,28 +731,78 @@ fn pointer_event(e: &PointerEvent<ThingId>, os: Os) -> (Event, Payload) {
 impl InputState {
     // --- tasks ------------------------------------------------------------
 
+    /// Publish the input's coordinates before its handlers or maintenance read them.
+    pub fn prepare_input(&mut self, input: &InputKind) {
+        self.focus_modality = match input {
+            InputKind::Key(input) if sets_keyboard_modality(input) => TaskModality::Keyboard,
+            InputKind::Text(_) => TaskModality::Keyboard,
+            InputKind::Pointer(pointer) if pointer.pointer_type == PointerType::Touch => TaskModality::Touch,
+            InputKind::Pointer(_) | InputKind::Wheel(_) | InputKind::Gesture(_) | InputKind::Clipboard(_) => {
+                TaskModality::Pointer
+            }
+            _ => self.focus_modality,
+        };
+        match input {
+            InputKind::Pointer(input) if input.pointer_type != PointerType::Touch => {
+                let previous = self.position;
+                self.pointer_input = Some(input.clone());
+                self.position = match input.kind {
+                    PointerPhase::Leave => None,
+                    _ => Some(input.position),
+                };
+                self.last_position = self.position.or(self.last_position);
+                self.delta = match (previous, self.position) {
+                    (Some(a), Some(b)) => Point { x: b.x - a.x, y: b.y - a.y },
+                    _ => Point { x: 0.0, y: 0.0 },
+                };
+            }
+            InputKind::Wheel(input) => {
+                self.position = Some(input.position);
+                self.last_position = self.position;
+            }
+            InputKind::Gesture(input) if input.kind == GestureKind::Pinch => {
+                self.position = Some(input.position);
+                self.last_position = self.position;
+            }
+            _ => {}
+        }
+    }
+
     /// A mouse or pen input (06 §5). Touch is not part of the first engine.
     pub fn pointer_input(&mut self, cx: &mut Cx<'_>, input: &PointerInput) {
         if input.pointer_type == PointerType::Touch {
             return;
         }
-        let previous = self.position;
-        self.pointer_input = Some(input.clone());
-        self.position = match input.kind {
-            PointerPhase::Leave => None,
-            _ => Some(input.position),
-        };
-        self.last_position = self.position.or(self.last_position);
-        self.delta = match (previous, self.position) {
-            (Some(a), Some(b)) => Point { x: b.x - a.x, y: b.y - a.y },
-            _ => Point { x: 0.0, y: 0.0 },
-        };
-        let hit = self.position.and_then(|p| hit_at(cx.pipeline, p));
+        let (hit, zone) = self.position.map_or((None, None), |p| {
+            resizing::hit(cx.pipeline, layout::Point::new(f64::from(p.x), f64::from(p.y)), cx.env.density)
+        });
+        if input.kind == PointerPhase::Down && self.pointer.capture_target().is_none() {
+            self.press_zone = hit.zip(zone);
+            self.press_position = Some(input.position);
+        }
         let bar = self.position.and_then(|p| scrollbar_at(cx, hit, p));
         cx.out.strip = Some(bar.map(|b| b.scroller));
         let activation = matches!(input.kind, PointerPhase::Down | PointerPhase::Up);
         cx.modality(Modality::Pointer);
         cx.begin(TaskKind::Input { activation });
+        match input.kind {
+            PointerPhase::Down
+                if self.pointer.sequence_pointer().is_none() && (hit.is_some() || bar.is_some()) =>
+            {
+                cx.program.history_input(HistoryInput::PointerPress(input.pointer));
+            }
+            PointerPhase::Up
+                if self.pointer.sequence_pointer() == Some(input.pointer)
+                    && self.pointer.sequence_button()
+                        == Some(input.button.unwrap_or(PointerButton::Primary)) =>
+            {
+                cx.program.history_input(HistoryInput::PointerEnd(input.pointer));
+            }
+            PointerPhase::Cancel if self.pointer.sequence_pointer() == Some(input.pointer) => {
+                cx.program.history_input(HistoryInput::PointerEnd(input.pointer));
+            }
+            _ => {}
+        }
         self.focus.modality_changed(false);
         let primary_down = input.kind == PointerPhase::Down
             && input.button.unwrap_or(PointerButton::Primary) == PointerButton::Primary;
@@ -426,12 +839,50 @@ impl InputState {
             }
         }
         let mut steps = Vec::new();
+        let origin = self.pointer.capture_target().or(hit);
+        let chain: Vec<_> = origin.map(|t| cx.tree().chain(t).collect()).unwrap_or_default();
+        let mut editable = true;
+        let mut movable = BTreeMap::new();
+        let mut resizable = BTreeMap::new();
+        for &thing in chain.iter().rev() {
+            editable &= cx.leaf(thing, leaf!("manipulation.editable")) != Value::Boolean(false);
+            movable.insert(
+                thing,
+                editable && axis(&cx.leaf(thing, leaf!("manipulation.movable.axis"))).is_some(),
+            );
+            let resize_axis = axis(&cx.leaf(thing, leaf!("manipulation.resizable.axis")));
+            resizable.insert(thing, editable && resize_axis.is_some());
+            if self.press_zone.is_none()
+                && editable
+                && self.pointer.capture_target() == Some(thing)
+                && let (Some(position), Some(axis)) = (self.press_position, resize_axis)
+                && let Value::Number(size) = cx.leaf(thing, leaf!("manipulation.resizable.hit-size"))
+                && let Some(zone) = resizing::zone_for(
+                    cx.pipeline,
+                    thing,
+                    layout::Point::new(f64::from(position.x), f64::from(position.y)),
+                    cx.env.density,
+                    axis,
+                    size,
+                )
+            {
+                self.press_zone = Some((thing, HandleZone::Resize(zone)));
+                self.pointer.refresh_zone(thing, Zone::Resize);
+            }
+        }
         {
-            let tree = cx.tree();
+            let tree = Claims { tree: cx.tree(), movable, resizable };
             let space = self.keys.is_held("Space");
             let press = match press_bar {
                 Some(b) => PressHit { target: Some(b.scroller), zone: None, scrollbar: true },
-                None => PressHit::thing(hit),
+                None => PressHit {
+                    target: hit,
+                    zone: zone.map(|z| match z {
+                        HandleZone::Resize(_) => Zone::Resize,
+                        HandleZone::Rotate => Zone::Rotate,
+                    }),
+                    scrollbar: false,
+                },
             };
             self.pointer.input(input, cx.t, press, &tree, space, &mut steps);
         }
@@ -465,15 +916,34 @@ impl InputState {
                     self.press_builtins(cx, target, count, shift);
                 }
                 PointerStep::FollowUp(next) => self.queue.push_back(Next::Pointer(next)),
-                PointerStep::ClaimStart(_) => cx.out.consumed = true,
+                PointerStep::ClaimStart(claim) => {
+                    cx.out.consumed = true;
+                    if claim.kind == ClaimKind::Move {
+                        self.start_move(cx, claim.thing, None);
+                    } else if claim.kind == ClaimKind::Resize {
+                        self.start_resize(cx, claim.thing);
+                    } else if claim.kind == ClaimKind::Rotate {
+                        self.start_rotate(cx, claim.thing);
+                    }
+                }
                 PointerStep::ClaimMove { claim, position, delta, total } => match claim.kind {
+                    ClaimKind::Resize => self.resize_pointer(cx, claim.thing, position, delta),
+                    ClaimKind::Rotate => self.rotate_pointer(cx, position),
+                    ClaimKind::Move => self.move_pointer(cx, claim.thing, position, delta),
                     ClaimKind::TextSelection => self.drag_select(cx, claim.thing, position),
                     ClaimKind::ScrollPan => self.pan(cx, claim.thing, delta),
                     ClaimKind::Scrollbar => self.drag_thumb(cx, total),
                     _ => {}
                 },
-                PointerStep::ClaimEnd { claim, .. } => {
+                PointerStep::ClaimEnd { claim, cancelled } => {
                     cx.out.consumed = true;
+                    if claim.kind == ClaimKind::Move {
+                        self.end_move(cx, cancelled);
+                    } else if claim.kind == ClaimKind::Resize {
+                        self.end_resize(cx, cancelled);
+                    } else if claim.kind == ClaimKind::Rotate {
+                        self.end_rotate(cx, cancelled);
+                    }
                     if claim.kind == ClaimKind::TextSelection
                         && let Some(model) = self.texts.get_mut(&claim.thing)
                     {
@@ -485,6 +955,362 @@ impl InputState {
                 }
             }
         }
+    }
+
+    fn editable(&mut self, cx: &mut Cx<'_>, thing: ThingId) -> bool {
+        let chain: Vec<_> = cx.tree().chain(thing).collect();
+        chain.into_iter().all(|t| cx.leaf(t, leaf!("manipulation.editable")) != Value::Boolean(false))
+    }
+
+    fn start_move(&mut self, cx: &mut Cx<'_>, thing: ThingId, key: Option<String>) {
+        let Some(axis) = axis(&cx.leaf(thing, leaf!("manipulation.movable.axis"))) else { return };
+        self.end_move(cx, true);
+        let geometry = cx.pipeline.geometry();
+        let start = match geometry.bounds(thing, Space::World) {
+            Ok(bounds) => bounds,
+            Err(error) => {
+                geometry_error(cx, error);
+                return;
+            }
+        };
+        let viewport = match geometry.bounds(thing, Space::Viewport) {
+            Ok(bounds) => bounds,
+            Err(error) => {
+                geometry_error(cx, error);
+                return;
+            }
+        };
+        let center =
+            layout::Point::new(viewport.x + viewport.width / 2.0, viewport.y + viewport.height / 2.0);
+        let bounds = match cx.leaf(thing, leaf!("manipulation.movable.bounds")) {
+            Value::Thing(reference) => {
+                let Some(bound) = cx.program.thing_id(reference) else {
+                    geometry_error(cx, GeometryError::NotLaidOut(thing));
+                    return;
+                };
+                let geometry = cx.pipeline.geometry();
+                let result = geometry
+                    .bounds(bound, Space::Viewport)
+                    .and_then(|rect| geometry.convert_rect(thing, rect, Space::Viewport, Space::World));
+                match result {
+                    Ok(bounds) => Some(bounds),
+                    Err(error) => {
+                        geometry_error(cx, error);
+                        return;
+                    }
+                }
+            }
+            _ => None,
+        };
+        let scrolls = camera_scrolls(cx, thing, true);
+        self.moving = Some(Moving {
+            thing,
+            axis,
+            start,
+            bounds,
+            motion: PointerMotion {
+                raw: layout::Point::ZERO,
+                scrolls,
+                last_pointer: self.press_position.or(self.pointer.position()).unwrap_or_default(),
+            },
+            offset: layout::Point::ZERO,
+            center,
+            key,
+        });
+        cx.out.anchoring_skips.push(thing);
+        cx.readout(thing, "manipulation.dragging", Value::Boolean(true));
+        let position = if self.moving.as_ref().is_some_and(|m| m.key.is_some()) {
+            PayloadCall::Point { x: center.x, y: center.y }
+        } else {
+            point_call(self.pointer.position().unwrap_or_default())
+        };
+        let payload = Payload::default()
+            .call("position", position)
+            .field("modifiers", modifiers_value(self.current_modifiers(), cx.os()));
+        cx.dispatch(thing, &Event::new("manipulation.movable.start"), &payload);
+    }
+
+    fn current_modifiers(&self) -> Modifiers {
+        if self.moving.as_ref().is_some_and(|m| m.key.is_some()) {
+            self.keys.modifiers()
+        } else {
+            self.pointer_input.as_ref().map_or(self.keys.modifiers(), |p| p.modifiers)
+        }
+    }
+
+    fn move_pointer(&mut self, cx: &mut Cx<'_>, thing: ThingId, position: Point, delta: Point) {
+        let Some(mut moving) = self.moving.take().filter(|m| m.thing == thing) else { return };
+        if advance_pointer(cx, thing, &mut moving.motion, position, delta, Space::World) {
+            self.report_move(cx, &mut moving, point_call(position));
+        }
+        self.moving = Some(moving);
+    }
+
+    fn report_move(&mut self, cx: &mut Cx<'_>, moving: &mut Moving, position: PayloadCall) {
+        let offset = clamped_move(moving);
+        let delta = layout::Point::new(offset.x - moving.offset.x, offset.y - moving.offset.y);
+        let (Some(delta_call), Some(offset_call)) =
+            (move_call(cx, moving.thing, delta), move_call(cx, moving.thing, offset))
+        else {
+            return;
+        };
+        moving.offset = offset;
+        cx.out.anchoring_skips.push(moving.thing);
+        let payload = Payload::default()
+            .call("position", position)
+            .call("delta", delta_call)
+            .call("offset", offset_call)
+            .field(
+                "modifiers",
+                modifiers_value(
+                    if moving.key.is_some() {
+                        self.keys.modifiers()
+                    } else {
+                        self.pointer_input.as_ref().map_or(self.keys.modifiers(), |p| p.modifiers)
+                    },
+                    cx.os(),
+                ),
+            );
+        cx.dispatch(moving.thing, &Event::new("manipulation.movable.move"), &payload);
+    }
+
+    fn end_move(&mut self, cx: &mut Cx<'_>, cancelled: bool) {
+        if !cancelled
+            && let Some(moving) = &self.moving
+            && moving.key.is_none()
+            && let Some(position) = self.pointer.position()
+            && (position != moving.motion.last_pointer
+                || moving.motion.scrolls.iter().any(|&(thing, (offset, zoom))| {
+                    cx.tree()
+                        .scroller(thing)
+                        .is_some_and(|s| s.offset != offset || s.effective_zoom() != zoom)
+                }))
+        {
+            let delta = Point {
+                x: position.x - moving.motion.last_pointer.x,
+                y: position.y - moving.motion.last_pointer.y,
+            };
+            self.move_pointer(cx, moving.thing, position, delta);
+        }
+        let Some(moving) = self.moving.take() else { return };
+        cx.readout(moving.thing, "manipulation.dragging", Value::Boolean(false));
+        cx.out.anchoring_skips.push(moving.thing);
+        if cx.pipeline.entry_of(moving.thing).is_none() {
+            return;
+        }
+        let position = if moving.key.is_some() {
+            let Some(d) = vector(cx, moving.thing, moving.offset, Space::World, Space::Viewport) else {
+                return;
+            };
+            PayloadCall::Point { x: moving.center.x + d.x, y: moving.center.y + d.y }
+        } else {
+            point_call(self.pointer.position().or(self.last_position).unwrap_or_default())
+        };
+        let Some(offset) = move_call(cx, moving.thing, moving.offset) else { return };
+        let payload = Payload::default()
+            .call("position", position)
+            .call("offset", offset)
+            .field("cancelled", Value::Boolean(cancelled));
+        cx.dispatch(moving.thing, &Event::new("manipulation.movable.end"), &payload);
+    }
+
+    fn start_resize(&mut self, cx: &mut Cx<'_>, thing: ThingId) {
+        let Some((_, HandleZone::Resize(zone))) = self.press_zone.filter(|&(target, _)| target == thing)
+        else {
+            return;
+        };
+        if !self.editable(cx, thing) || axis(&cx.leaf(thing, leaf!("manipulation.resizable.axis"))).is_none()
+        {
+            return;
+        }
+        self.end_move(cx, true);
+        self.end_resize(cx, true);
+        let start = match cx.pipeline.geometry().bounds(thing, Space::Local) {
+            Ok(bounds) => bounds,
+            Err(error) => {
+                geometry_error(cx, error);
+                return;
+            }
+        };
+        let proportional =
+            cx.leaf(thing, leaf!("manipulation.resizable.lock-aspect-ratio")) == Value::Boolean(true);
+        if proportional && (start.width <= 0.0 || start.height <= 0.0) {
+            cx.out.diagnostics.push(Diagnostic::new(
+                "R7005",
+                "Proportional resizing needs a positive measured width and height.",
+            ));
+            return;
+        }
+        self.resizing = Some(Resizing {
+            thing,
+            zone,
+            start,
+            proportional,
+            motion: PointerMotion {
+                raw: layout::Point::ZERO,
+                scrolls: camera_scrolls(cx, thing, false),
+                last_pointer: self.press_position.or(self.pointer.position()).unwrap_or_default(),
+            },
+            offset: layout::Point::ZERO,
+        });
+        cx.out.anchoring_skips.push(thing);
+        cx.readout(thing, "manipulation.dragging", Value::Boolean(true));
+        let payload = Payload::default()
+            .field("zone", sym(zone.name()))
+            .call("position", point_call(self.pointer.position().unwrap_or_default()))
+            .field("modifiers", modifiers_value(self.current_modifiers(), cx.os()));
+        cx.dispatch(thing, &Event::new("manipulation.resizable.start"), &payload);
+    }
+
+    fn resize_pointer(&mut self, cx: &mut Cx<'_>, thing: ThingId, position: Point, delta: Point) {
+        let Some(mut resizing) = self.resizing.take().filter(|r| r.thing == thing) else { return };
+        if advance_pointer(cx, thing, &mut resizing.motion, position, delta, Space::Local) {
+            let offset = resizing.zone.offset(resizing.motion.raw, resizing.start, resizing.proportional);
+            let delta = layout::Point::new(offset.x - resizing.offset.x, offset.y - resizing.offset.y);
+            if let (Some(delta), Some(offset_call)) =
+                (resize_call(cx, thing, delta), resize_call(cx, thing, offset))
+            {
+                resizing.offset = offset;
+                cx.out.anchoring_skips.push(thing);
+                let payload = Payload::default()
+                    .field("zone", sym(resizing.zone.name()))
+                    .call("position", point_call(position))
+                    .call("delta", delta)
+                    .call("offset", offset_call)
+                    .field("modifiers", modifiers_value(self.current_modifiers(), cx.os()));
+                cx.dispatch(thing, &Event::new("manipulation.resizable.resize"), &payload);
+            }
+        }
+        self.resizing = Some(resizing);
+    }
+
+    fn end_resize(&mut self, cx: &mut Cx<'_>, cancelled: bool) {
+        if !cancelled
+            && let Some(resizing) = &self.resizing
+            && let Some(position) = self.pointer.position()
+            && (position != resizing.motion.last_pointer
+                || resizing.motion.scrolls.iter().any(|&(thing, (offset, zoom))| {
+                    cx.tree()
+                        .scroller(thing)
+                        .is_some_and(|s| s.offset != offset || s.effective_zoom() != zoom)
+                }))
+        {
+            let delta = Point {
+                x: position.x - resizing.motion.last_pointer.x,
+                y: position.y - resizing.motion.last_pointer.y,
+            };
+            self.resize_pointer(cx, resizing.thing, position, delta);
+        }
+        let Some(resizing) = self.resizing.take() else { return };
+        cx.readout(resizing.thing, "manipulation.dragging", Value::Boolean(false));
+        cx.out.anchoring_skips.push(resizing.thing);
+        if cx.pipeline.entry_of(resizing.thing).is_none() {
+            return;
+        }
+        let Some(offset) = resize_call(cx, resizing.thing, resizing.offset) else { return };
+        let payload = Payload::default()
+            .field("zone", sym(resizing.zone.name()))
+            .call("offset", offset)
+            .field("cancelled", Value::Boolean(cancelled));
+        cx.dispatch(resizing.thing, &Event::new("manipulation.resizable.end"), &payload);
+    }
+
+    fn start_rotate(&mut self, cx: &mut Cx<'_>, thing: ThingId) {
+        if !self.editable(cx, thing)
+            || cx.leaf(thing, leaf!("manipulation.rotatable.enabled")) != Value::Boolean(true)
+        {
+            return;
+        }
+        let geometry = cx.pipeline.geometry();
+        let Ok(bounds) = geometry.bounds(thing, Space::Local) else { return };
+        let Some(entry) = cx.pipeline.entry_of(thing) else { return };
+        let Some(style) = cx.pipeline.tree.style(entry.node) else { return };
+        let transform = style.transform.unwrap_or_default();
+        let origin = layout::Point::new(
+            transform.origin[0].resolve_or_px(Some(bounds.width)),
+            transform.origin[1].resolve_or_px(Some(bounds.height)),
+        );
+        let Ok(pivot) = geometry.convert_point(thing, origin, Space::Local, Space::Viewport) else { return };
+        let Ok(x) =
+            geometry.convert_vector(thing, layout::Point::new(1.0, 0.0), Space::Local, Space::Viewport)
+        else {
+            return;
+        };
+        let Ok(y) =
+            geometry.convert_vector(thing, layout::Point::new(0.0, 1.0), Space::Local, Space::Viewport)
+        else {
+            return;
+        };
+        if (x.x * y.y - x.y * y.x).abs() <= f64::EPSILON {
+            return;
+        }
+        self.end_rotate(cx, true);
+        let mut rotating = Rotating { thing, pivot, x, y, last: 0.0, raw: 0.0, angle: 0.0 };
+        let position = self.press_position.or(self.position).unwrap_or_default();
+        rotating.last = rotation_position(&rotating, position);
+        self.rotating = Some(rotating);
+        cx.readout(thing, "manipulation.dragging", Value::Boolean(true));
+        let payload = Payload::default()
+            .call("position", point_call(position))
+            .field("modifiers", modifiers_value(self.current_modifiers(), cx.os()));
+        cx.dispatch(thing, &Event::new("manipulation.rotatable.start"), &payload);
+    }
+
+    fn rotate_pointer(&mut self, cx: &mut Cx<'_>, position: Point) {
+        let Some(mut rotating) = self.rotating.take() else { return };
+        let next = rotation_position(&rotating, position);
+        rotating.raw += (next - rotating.last + 180.0).rem_euclid(360.0) - 180.0;
+        rotating.last = next;
+        self.report_rotation(cx, &mut rotating);
+        self.rotating = Some(rotating);
+    }
+
+    fn report_rotation(&self, cx: &mut Cx<'_>, rotating: &mut Rotating) {
+        let step = match cx.leaf(rotating.thing, leaf!("manipulation.rotatable.step")) {
+            Value::Angle(step) if step > 0.0 => Some(step),
+            _ => None,
+        };
+        let step = if self.current_modifiers().shift {
+            if step.is_some() { None } else { Some(ROTATE_SHIFT_SNAP_DEG) }
+        } else {
+            step
+        };
+        let angle = step.map_or(rotating.raw, |step| (rotating.raw / step).round() * step);
+        let payload = Payload::default()
+            .field("angle", Value::Angle(angle))
+            .field("change", Value::Angle(angle - rotating.angle))
+            .field("modifiers", modifiers_value(self.current_modifiers(), cx.os()));
+        rotating.angle = angle;
+        cx.dispatch(rotating.thing, &Event::new("manipulation.rotatable.rotate"), &payload);
+    }
+
+    fn end_rotate(&mut self, cx: &mut Cx<'_>, cancelled: bool) {
+        if !cancelled && let Some(position) = self.pointer.position() {
+            self.rotate_pointer(cx, position);
+        }
+        let Some(rotating) = self.rotating.take() else { return };
+        cx.readout(rotating.thing, "manipulation.dragging", Value::Boolean(false));
+        if cx.pipeline.entry_of(rotating.thing).is_none() {
+            return;
+        }
+        let payload = Payload::default()
+            .field("angle", Value::Angle(rotating.angle))
+            .field("cancelled", Value::Boolean(cancelled));
+        cx.dispatch(rotating.thing, &Event::new("manipulation.rotatable.end"), &payload);
+    }
+
+    pub(super) fn resize_cursor(&self, pipeline: &Pipeline) -> Option<Cursor> {
+        self.resizing.as_ref().and_then(|r| r.zone.cursor(pipeline, r.thing))
+    }
+
+    pub(super) fn zone_cursor(&self, pipeline: &Pipeline, density: f64) -> Option<Cursor> {
+        let position = self.position?;
+        let (thing, zone) = resizing::hit(
+            pipeline,
+            layout::Point::new(f64::from(position.x), f64::from(position.y)),
+            density,
+        );
+        zone?.cursor(pipeline, thing?)
     }
 
     /// The primary press built-ins (06 §7.4, schema/03 I3 Pointer): focus
@@ -500,7 +1326,7 @@ impl InputState {
         }) else {
             return;
         };
-        self.apply(cx, input, outcome);
+        self.apply(cx, input, outcome, false);
     }
 
     /// The text drag-selection moved: the selection extends to the text
@@ -518,7 +1344,7 @@ impl InputState {
         if let Some(outcome) =
             self.with_layout(cx, input, |model, layout, t| model.pointer_drag(point, t, &UNICODE, layout))
         {
-            self.apply(cx, input, outcome);
+            self.apply(cx, input, outcome, false);
         }
     }
 
@@ -556,8 +1382,6 @@ impl InputState {
     /// hit thing (its nearest enabled ancestor, 06 §4.11 item 5), then the
     /// scroll or zoom built-in unless prevented.
     pub fn wheel_input(&mut self, cx: &mut Cx<'_>, input: &WheelInput) {
-        self.position = Some(input.position);
-        self.last_position = self.position;
         let hit = hit_at(cx.pipeline, input.position);
         cx.modality(Modality::Pointer);
         cx.begin(TaskKind::Input { activation: false });
@@ -597,13 +1421,11 @@ impl InputState {
     /// dispatched to the deepest thing hit when the pinch began (its nearest
     /// enabled ancestor, 06 §4.11 item 5) and bubbles; then the zoom
     /// built-in runs unless it was prevented. A rotate has no built-in here:
-    /// nothing in the first engine is rotatable, so it is not consumed.
+    /// trackpad rotation is not yet connected to direct manipulation.
     pub fn gesture_input(&mut self, cx: &mut Cx<'_>, input: &GestureInput) {
         if input.kind != GestureKind::Pinch {
             return;
         }
-        self.position = Some(input.position);
-        self.last_position = self.position;
         let hit = hit_at(cx.pipeline, input.position);
         cx.modality(Modality::Pointer);
         cx.begin(TaskKind::Input { activation: false });
@@ -649,12 +1471,51 @@ impl InputState {
         cx.begin(TaskKind::Input { activation });
         self.keys.set_modifiers(input.modifiers);
         let focused = self.focused(cx);
+        let text_input = focused.is_some_and(|f| self.is_text_input(cx, f));
+        let typing = self.editing_thing(cx).is_some();
+        let move_target = focused.filter(|&f| {
+            !text_input
+                && press
+                && matches!(input.key.as_str(), "ArrowLeft" | "ArrowRight" | "ArrowUp" | "ArrowDown")
+                && self.editable(cx, f)
+                && axis(&cx.leaf(f, leaf!("manipulation.movable.axis"))).is_some()
+        });
+        let moving_key = self.moving.as_ref().filter(|m| m.key.as_deref() == Some(&input.key));
+        if let Some(moving) = moving_key {
+            cx.program.history_input(HistoryInput::MoveKey {
+                thing: moving.thing,
+                key: Rc::from(input.key.as_str()),
+                repeat: input.repeat,
+                release: !press,
+            });
+        } else if let Some(thing) = move_target {
+            cx.program.history_input(HistoryInput::MoveKey {
+                thing,
+                key: Rc::from(input.key.as_str()),
+                repeat: input.repeat,
+                release: false,
+            });
+        } else if let Some(thing) = focused
+            && typing
+            && press
+            && (matches!(input.key.as_str(), "Backspace" | "Delete" | "Enter")
+                || input.text.as_ref().is_some_and(|t| !t.is_empty()))
+        {
+            cx.program.history_input(HistoryInput::Typing { thing });
+        } else {
+            cx.program.history_input(HistoryInput::Keyboard);
+        }
         // Escape during a claimed gesture ends the gesture and reaches no
         // key (06 §5.6 item 7).
         let mut steps = Vec::new();
-        if press && input.key == "Escape" && self.pointer.escape(&mut steps) {
+        let keyboard_move = self.moving.as_ref().is_some_and(|m| m.key.is_some());
+        if press && input.key == "Escape" && (self.pointer.escape(&mut steps) || keyboard_move) {
+            cx.program.history_input(HistoryInput::PointerCancelAll);
             self.keys.key_down(input, None);
             self.run_steps(cx, &mut steps, false);
+            if keyboard_move {
+                self.end_move(cx, true);
+            }
             cx.out.consumed = true;
             self.end_task(cx);
             self.follow_ups(cx);
@@ -686,7 +1547,11 @@ impl InputState {
             .field("text", input.text.as_deref().map_or(Value::None, text))
             .field("modifiers", modifiers_value(input.modifiers, cx.os()))
             .field("repeat", Value::Boolean(input.repeat));
-        let outcome = cx.dispatch(target, &event, &payload);
+        let outcome = cx.dispatch_keyboard(target, &event, &payload, typing);
+        if !press && self.moving.as_ref().is_some_and(|m| m.key.as_deref() == Some(&input.key)) {
+            self.end_move(cx, false);
+            cx.out.consumed = true;
+        }
         if !outcome.prevented {
             if press {
                 self.key_chain(cx, input, focused, root);
@@ -708,7 +1573,8 @@ impl InputState {
     }
 
     /// The built-in key chain (06 §6.6) steps of the first engine: 1 text
-    /// editing, 4 Tab, 8 activation, 10 clipboard chords, 12 scroll keys.
+    /// editing, 2 history, 4 Tab, 5 movable, 8 activation, 10 clipboard chords,
+    /// 12 scroll keys.
     fn key_chain(&mut self, cx: &mut Cx<'_>, input: &KeyInput, focused: Option<ThingId>, root: ThingId) {
         // 1. Text editing in the focused input, Enter's commit included. A
         // key it does not consume still ended a running composition, whose
@@ -718,10 +1584,20 @@ impl InputState {
                 self.with_layout(cx, thing, |model, layout, t| model.key(input, t, &UNICODE, layout))
         {
             let consumed = outcome.consumed;
-            self.apply(cx, thing, outcome);
+            let typing_edit = matches!(input.key.as_str(), "Backspace" | "Delete" | "Enter")
+                || input.text.as_ref().is_some_and(|t| !t.is_empty());
+            self.apply(cx, thing, outcome, typing_edit);
             if consumed {
                 return;
             }
+        }
+        // 2. A text input consumes its own undo first; otherwise the nearest
+        // ancestor with an actual history step receives the command (B1).
+        if let Some(command) = history_command(input, cx.os())
+            && cx.program.history_key(&cx.pipeline.geometry(), focused.unwrap_or(root), command)
+        {
+            cx.out.consumed = true;
+            return;
         }
         // 4. Tab and shift+Tab (06 §7.9).
         if let Some(direction) = tab_direction(input, cx.os()) {
@@ -733,6 +1609,26 @@ impl InputState {
                 self.set_focus(cx, Some(next), TaskModality::Keyboard, false);
                 cx.out.consumed = true;
             }
+            return;
+        }
+        // 5. Movable arrows (M1): one press/repeat sequence, physical axes.
+        if let Some(thing) = focused
+            && self.move_key(cx, thing, input)
+        {
+            return;
+        }
+        // 7. Scope arrows, Home and End precede activation and scrolling.
+        if let Some(key) = nav_key(input)
+            && let Some(outcome) = self.focus.navigate(&cx.tree(), key)
+        {
+            if let Some(target) = outcome.target {
+                self.set_focus(cx, Some(target), TaskModality::Keyboard, false);
+            }
+            cx.out.consumed = true;
+            return;
+        }
+        if self.typeahead_key(cx, input) {
+            cx.out.consumed = true;
             return;
         }
         // 8. Activation keys (06 §6.7): Enter activates only in the web
@@ -775,6 +1671,45 @@ impl InputState {
         }
     }
 
+    fn move_key(&mut self, cx: &mut Cx<'_>, thing: ThingId, input: &KeyInput) -> bool {
+        let Some(axis) = axis(&cx.leaf(thing, leaf!("manipulation.movable.axis"))) else { return false };
+        if !self.editable(cx, thing) {
+            return false;
+        }
+        let step = if input.modifiers.shift { MOVE_KEY_STEP_SHIFT_PX } else { MOVE_KEY_STEP_PX };
+        let delta = match input.key.as_str() {
+            "ArrowLeft" if axis.horizontal() => layout::Point::new(-step, 0.0),
+            "ArrowRight" if axis.horizontal() => layout::Point::new(step, 0.0),
+            "ArrowUp" if axis.vertical() => layout::Point::new(0.0, -step),
+            "ArrowDown" if axis.vertical() => layout::Point::new(0.0, step),
+            _ => return false,
+        };
+        if self.resizing.is_some() || self.moving.as_ref().is_some_and(|m| m.key.is_none()) {
+            return false;
+        }
+        let continuing =
+            self.moving.as_ref().is_some_and(|m| m.thing == thing && m.key.as_deref() == Some(&input.key));
+        if !continuing {
+            self.end_move(cx, false);
+            self.start_move(cx, thing, Some(input.key.clone()));
+        }
+        let Some(mut moving) = self.moving.take() else { return false };
+        moving.motion.raw.x += delta.x;
+        moving.motion.raw.y += delta.y;
+        // Position is the starting centre plus the reported offset; report
+        // first to apply axis and bounds, then form the position from it.
+        let offset = clamped_move(&moving);
+        let Some(d) = vector(cx, thing, offset, Space::World, Space::Viewport) else {
+            self.moving = Some(moving);
+            return false;
+        };
+        let position = PayloadCall::Point { x: moving.center.x + d.x, y: moving.center.y + d.y };
+        self.report_move(cx, &mut moving, position);
+        self.moving = Some(moving);
+        cx.out.consumed = true;
+        true
+    }
+
     /// A clipboard command's `manipulation.clipboard.*` event at the focused
     /// thing or the root, with the pasted text (M4). A paste's position is
     /// the pointer's last known one; with none yet, the target's centre
@@ -814,7 +1749,7 @@ impl InputState {
         if outcome.selection_changed {
             self.reveal_caret(cx, target);
         }
-        self.apply(cx, target, outcome);
+        self.apply(cx, target, outcome, false);
     }
 
     /// A clipboard command from the platform's Edit menu or the text's edit
@@ -845,7 +1780,7 @@ impl InputState {
             if outcome.selection_changed {
                 self.reveal_caret(cx, thing);
             }
-            self.apply(cx, thing, outcome);
+            self.apply(cx, thing, outcome, false);
         }
         self.end_task(cx);
     }
@@ -869,7 +1804,7 @@ impl InputState {
             let outcome =
                 self.with_layout(cx, thing, |model, layout, t| model.text_event(event, t, &UNICODE, layout));
             if let Some(outcome) = outcome {
-                self.apply(cx, thing, outcome);
+                self.apply(cx, thing, outcome, true);
             }
             if let Some((phase, ended)) = phase {
                 let shown = match (&ended, event) {
@@ -889,6 +1824,9 @@ impl InputState {
     /// message changed and runs `lifecycle.suspend`, then the task ends
     /// like any other, the focused input catching up with what it wrote.
     pub fn environment_task(&mut self, cx: &mut Cx<'_>, update: &EnvironmentUpdate) {
+        if let Some(modality) = update.modality {
+            self.focus_modality = task_modality(modality);
+        }
         cx.begin(TaskKind::Environment);
         cx.program.environment(&cx.pipeline.geometry(), update);
         self.end_task(cx);
@@ -1073,7 +2011,7 @@ impl InputState {
         let model = self.texts.get_mut(&input)?;
         let mut outcome = model.focus_lost(cx.t, &UNICODE);
         let commit = outcome.commit.take();
-        self.apply(cx, input, outcome);
+        self.apply(cx, input, outcome, false);
         commit
     }
 
@@ -1107,18 +2045,23 @@ impl InputState {
         {
             let tree = cx.tree();
             self.focus.set(&tree, next.map(FocusTarget::Thing), modality);
+            self.typeahead.retain(|&scope, _| next.is_some_and(|next| contains(&tree, scope, next)));
+            if let Some(next) = next {
+                self.focus_chain = tree.chain(next).map(|id| (id, tree.scope(id))).collect();
+            }
         }
         // Every focus move but a press's own shows the thing (06 §7.8).
         if !by_pointer && next.is_some() {
             self.reveal = next;
         }
         if old != next {
+            cx.program.history_input(HistoryInput::Boundary);
             if let Some(old) = old
                 && let Some(commit) = self.leave_session(cx, old)
                 && self.committed != Some(old)
                 && cx.pipeline.entry_of(old).is_some()
             {
-                queue_commit(cx, old, &commit, false);
+                queue_commit(cx, old, &commit, !cx.tree().focusable(old));
             }
             if let Some(next) = next
                 && self.is_text_input(cx, next)
@@ -1129,6 +2072,147 @@ impl InputState {
         self.write_focus(cx);
     }
 
+    fn typeahead_key(&mut self, cx: &mut Cx<'_>, input: &KeyInput) -> bool {
+        let Some(text) = input.text.as_deref().filter(|text| crate::unicode::grapheme_count(text) == 1)
+        else {
+            return false;
+        };
+        if input.modifiers.alt || input.modifiers.ctrl || input.modifiers.cmd {
+            return false;
+        }
+        let Some(focused) = self.focus.focused_thing() else { return false };
+        let mut at = Some(focused);
+        while let Some(id) = at {
+            let tree = cx.tree();
+            if let Some(scope) = tree.scope(id) {
+                let mut members = Vec::new();
+                Focus::members(&tree, id, &mut members);
+                let position = members.iter().position(|&member| contains(&tree, member, focused));
+                if scope.typeahead && (id == focused || position.is_some()) {
+                    let (buffer, last) = self.typeahead.entry(id).or_default();
+                    if cx.t - *last >= TYPEAHEAD_RESET_MS {
+                        buffer.clear();
+                    }
+                    if text == " " && buffer.is_empty() {
+                        return false;
+                    }
+                    buffer.push_str(text);
+                    *last = cx.t;
+                    let query = fold_text(buffer);
+                    let mut graphemes = crate::unicode::graphemes(&query).map(|(_, text)| text);
+                    let first = graphemes.next().unwrap_or("");
+                    let repeated = !first.is_empty() && graphemes.all(|g| g == first);
+                    let prefix = if repeated { first } else { &query };
+                    let start = position.map_or(0, |position| if repeated { position + 1 } else { position });
+                    let mut target = None;
+                    for offset in 0..members.len() {
+                        let member = members[(start + offset) % members.len()];
+                        if fold_text(&focus_name(cx, member)).starts_with(prefix) {
+                            target = Some(member);
+                            break;
+                        }
+                    }
+                    if let Some(target) = target {
+                        self.set_focus(cx, Some(target), TaskModality::Keyboard, false);
+                    }
+                    return true;
+                }
+                if scope.trap {
+                    return false;
+                }
+            }
+            at = FocusTree::parent(&tree, id);
+        }
+        false
+    }
+
+    /// Deferred requests run once after the task's first layout pass
+    /// (06 §7.2), after the layout sync writes (07 §7.3).
+    pub(super) fn layout_focus(&mut self, cx: &mut Cx<'_>) {
+        let modality = self.focus_modality;
+        let closed = self.focus_chain.iter().rev().find_map(|&(id, scope)| {
+            let scope = scope?;
+            let restore =
+                cx.pipeline.entry_of(id).and_then(|entry| entry.facts.focus_scope).unwrap_or(scope).restore;
+            (!cx.tree().shown(id)).then_some(ClosedScope { scope: id, restore })
+        });
+        let lost = self.focus.focused_thing().is_some_and(|id| !cx.tree().focusable(id));
+        if lost || closed.is_some() {
+            let parent = self
+                .focus_chain
+                .iter()
+                .skip(1)
+                .find_map(|&(id, _)| cx.pipeline.entry_of(id).is_some().then_some(id));
+            let next = self.focus.resolve_loss(&cx.tree(), closed, parent);
+            self.set_focus(cx, next, modality, false);
+        }
+        let revision = cx.pipeline.focus_revision();
+        if self.focus_observed != Some(revision) {
+            let mut shown = BTreeMap::new();
+            let mut autofocus = Vec::new();
+            let mut values = BTreeMap::new();
+            let mut changed = Vec::new();
+            for entry in &cx.pipeline.entries {
+                #[cfg(test)]
+                FOCUS_OBSERVATION_WORK.with(|work| work.set(work.get() + 1));
+                let id = entry.thing;
+                shown.insert(id, entry.facts.shown);
+                if entry.facts.shown && entry.facts.autofocus && self.focus_shown.get(&id) != Some(&true) {
+                    autofocus.push(id);
+                }
+                if let Some(value) = entry.facts.focused {
+                    values.insert(id, value);
+                    if self.focus_values.get(&id).copied().unwrap_or(false) != value {
+                        changed.push((id, value));
+                    }
+                }
+            }
+            self.focus_shown = shown;
+            self.focus_values = values;
+            self.focus_observed = Some(revision);
+            for id in autofocus {
+                let tree = cx.tree();
+                let target = match tree.scope(id).filter(|scope| scope.trap) {
+                    Some(scope) => self.focus.entry_member(&tree, id, &scope),
+                    None => self.focus.resolve_request(&tree, id),
+                };
+                if let Some(target) = target {
+                    self.set_focus(cx, Some(target), modality, false);
+                }
+            }
+            for (id, value) in changed {
+                if value {
+                    if let Some(target) = self.focus.resolve_request(&cx.tree(), id) {
+                        self.set_focus(cx, Some(target), modality, false);
+                    }
+                } else if self.focus.focused_thing() == Some(id) {
+                    self.set_focus(cx, None, modality, false);
+                }
+            }
+        }
+        for request in std::mem::take(&mut self.focus_requests) {
+            if request.clears() {
+                self.set_focus(cx, None, modality, false);
+            } else {
+                let target = cx
+                    .program
+                    .resolve_focus(&cx.pipeline.geometry(), &request)
+                    .and_then(|id| self.focus.resolve_request(&cx.tree(), id));
+                if let Some(target) = target {
+                    self.set_focus(cx, Some(target), modality, false);
+                } else {
+                    cx.program.focus_failed(&request);
+                }
+            }
+        }
+        if let Some(id) = self.focus.last_holder().filter(|&id| cx.pipeline.entry_of(id).is_some()) {
+            self.focus_chain = cx.tree().chain(id).map(|id| (id, cx.tree().scope(id))).collect();
+        } else {
+            self.focus_chain.clear();
+        }
+        self.drain(cx);
+    }
+
     /// A text input took focus and opens its editing model. The value and
     /// rows it got while unfocused reach the model before its session
     /// starts; the selection they moved is written with the one focus sets.
@@ -1137,16 +2221,18 @@ impl InputState {
         let value = value_leaf(cx, input);
         // Its `input.type` went in this task: it is no text input (I1).
         let Some(config) = config_of(cx, input) else { return };
+        let selection = selection_of(cx, input);
         let model = self.texts.entry(input).or_insert_with(|| TextInput::new(&value, config));
-        let mut outcome = catch_up(model, &value, config, cx.t);
+        let mut outcome = catch_up(model, &value, config, selection, cx.t);
         let gained = model.focus_gained(cx.t, by_pointer);
         outcome.selection_changed |= gained.selection_changed;
+        outcome.selection_changed |= sync_selection(model, selection);
         // A focus move that shows the input shows its caret too (I9, 06
         // §7.8); a press puts the caret at the pointer instead.
         if !by_pointer {
             self.reveal_caret(cx, input);
         }
-        self.apply(cx, input, outcome);
+        self.apply(cx, input, outcome, false);
     }
 
     /// `focused`, `focus-within`, `focus-visible` and `content.text.editing`.
@@ -1234,11 +2320,17 @@ impl InputState {
 
     /// Applies an edit's outcome: the value and selection writes (bind
     /// leaves, I3), the readouts, a commit and a clipboard write.
-    fn apply(&mut self, cx: &mut Cx<'_>, input: ThingId, outcome: EditOutcome) {
+    fn apply(&mut self, cx: &mut Cx<'_>, input: ThingId, outcome: EditOutcome, typing: bool) {
         if outcome.consumed || outcome.value_changed || outcome.selection_changed {
             cx.out.consumed |= outcome.consumed;
         }
         let Some(model) = self.texts.get(&input) else { return };
+        if outcome.selection_changed && !outcome.value_changed {
+            cx.program.history_input(HistoryInput::Boundary);
+        }
+        if outcome.value_changed && typing {
+            cx.program.history_input(HistoryInput::Typing { thing: input });
+        }
         if outcome.value_changed {
             let value = text(model.value());
             cx.bind(input, leaf!("input.value"), value);
@@ -1269,6 +2361,7 @@ impl InputState {
             && cx.pipeline.entry_of(focused).is_none()
         {
             // An unmounted input dispatches nothing (I4).
+            cx.program.history_input(HistoryInput::Boundary);
             self.focus.forget(focused);
         }
         let focused = self.focused(cx).filter(|&f| self.is_text_input(cx, f));
@@ -1283,13 +2376,14 @@ impl InputState {
             self.write_focus(cx);
             return;
         };
+        let selection = selection_of(cx, thing);
         let Some(model) = self.texts.get_mut(&thing) else { return };
-        let mut outcome = catch_up(model, &value, config, cx.t);
+        let mut outcome = catch_up(model, &value, config, selection, cx.t);
         let commit = outcome.commit.take();
         if outcome.selection_changed {
             self.reveal_caret(cx, thing);
         }
-        self.apply(cx, thing, outcome);
+        self.apply(cx, thing, outcome, false);
         if let Some(commit) = commit {
             // The session stopped editing in this task: its commit runs
             // before the task ends (06 §9.3 items 3 and 5).
@@ -1313,11 +2407,13 @@ impl InputState {
                 Value::Text(v) => v,
                 _ => Rc::from(""),
             };
+            let selection = selection_of(cx, thing);
             let Some(model) = self.texts.get_mut(&thing) else { continue };
-            if model.value() != &*value {
-                let mut outcome = model.set_value_external(&value, false, cx.t, &UNICODE);
-                outcome.value_changed = false;
-                self.apply(cx, thing, outcome);
+            let mut outcome = model.set_value_external(&value, selection.is_some(), cx.t, &UNICODE);
+            outcome.selection_changed |= sync_selection(model, selection);
+            outcome.value_changed = false;
+            if outcome.selection_changed {
+                self.apply(cx, thing, outcome, false);
             }
         }
     }
@@ -1343,13 +2439,50 @@ impl InputState {
     /// focused thing can no longer hold focus, hover, `pressed` and focus
     /// follow in a layout task. Returns whether one ran.
     pub fn after_paint(&mut self, cx: &mut Cx<'_>) -> bool {
-        let hit = self.position.and_then(|p| hit_at(cx.pipeline, p));
+        let hit = self.position.and_then(|p| {
+            resizing::hit(cx.pipeline, layout::Point::new(f64::from(p.x), f64::from(p.y)), cx.env.density).0
+        });
         let lost = self.focus.focused_thing().filter(|&f| !cx.tree().focusable(f));
-        if hit == self.hit && lost.is_none() {
+        let capture_lost = self.pointer.capture_target().is_some_and(|t| !cx.tree().can_receive(t));
+        let move_lost = self.moving.as_ref().is_some_and(|m| !cx.tree().can_receive(m.thing));
+        let rotate_lost = self.rotating.as_ref().is_some_and(|r| !cx.tree().can_receive(r.thing));
+        let resize_lost = self.resizing.as_ref().is_some_and(|r| !cx.tree().can_receive(r.thing));
+        if hit == self.hit
+            && lost.is_none()
+            && !capture_lost
+            && !move_lost
+            && !rotate_lost
+            && !resize_lost
+            && !self.scroll_move
+        {
             return false;
         }
         cx.begin(TaskKind::Layout);
+        if capture_lost {
+            cx.program.history_input(HistoryInput::PointerCancelAll);
+            let mut steps = Vec::new();
+            self.pointer.cancel(CancelCause::CaptureLost, &cx.tree(), &mut steps);
+            self.run_steps(cx, &mut steps, false);
+        }
+        if move_lost {
+            self.end_move(cx, true);
+        }
+        if rotate_lost {
+            self.end_rotate(cx, true);
+        }
+        if resize_lost {
+            self.end_resize(cx, true);
+        }
+        if std::mem::take(&mut self.scroll_move)
+            && let Some(pointer) = self.pointer_input.clone()
+        {
+            let mut steps = Vec::new();
+            let input = PointerInput { kind: PointerPhase::Move, ..pointer };
+            self.pointer.moved(&input, hit, &cx.tree(), self.keys.is_held("Space"), &mut steps);
+            self.run_steps(cx, &mut steps, false);
+        }
         if let Some(lost) = lost {
+            cx.program.history_input(HistoryInput::Boundary);
             // 06 §7.5 item 3: the nearest focusable ancestor, or nothing. A
             // mounted input that stopped editing takes its composition into
             // the value, writes it and commits (I4, 06 §9.3 item 7); the
@@ -1387,12 +2520,14 @@ impl InputState {
     /// sequences end and Space activation disarms. Focus stays.
     pub fn window_blur(&mut self, cx: &mut Cx<'_>) {
         cx.begin(TaskKind::FollowUp { activation: false });
+        cx.program.history_input(HistoryInput::PointerCancelAll);
         let mut steps = Vec::new();
         {
             let tree = cx.tree();
             self.pointer.cancel(CancelCause::WindowBlur, &tree, &mut steps);
         }
         self.run_steps(cx, &mut steps, false);
+        self.end_move(cx, true);
         self.bar_drag = None;
         self.keys.window_blur();
         self.wheel.end();
@@ -1458,6 +2593,10 @@ impl InputState {
     /// dispatches a synthetic `move`. Returns whether it ran, so the frame
     /// asks for the next vsync.
     pub fn autoscroll(&mut self, cx: &mut Cx<'_>) -> bool {
+        if self.pointer.active_claim().is_some_and(|c| matches!(c.kind, ClaimKind::Move | ClaimKind::Resize))
+        {
+            return self.move_autoscroll(cx);
+        }
         let claim = self.pointer.active_claim().filter(|c| c.kind == ClaimKind::TextSelection);
         let (Some(claim), Some(position), Some(pointer)) = (claim, self.position, self.pointer_input.clone())
         else {
@@ -1509,6 +2648,52 @@ impl InputState {
         true
     }
 
+    fn move_autoscroll(&mut self, cx: &mut Cx<'_>) -> bool {
+        let (Some(thing), Some(pointer)) = (self.manipulating_thing(), self.position) else {
+            self.autoscroll_at = None;
+            return false;
+        };
+        let density = if cx.env.density > 0.0 && cx.env.density.is_finite() { cx.env.density } else { 1.0 };
+        let speed = |at: f64, start: f64, end: f64| {
+            let (direction, distance) = if at < start + AUTOSCROLL_ZONE / density {
+                (-1.0, ((at - start) * density).clamp(0.0, AUTOSCROLL_ZONE))
+            } else if at > end - AUTOSCROLL_ZONE / density {
+                (1.0, ((end - at) * density).clamp(0.0, AUTOSCROLL_ZONE))
+            } else {
+                return 0.0;
+            };
+            direction * AUTOSCROLL_SPEED * (AUTOSCROLL_ZONE - distance) / AUTOSCROLL_ZONE
+        };
+        let tree = cx.tree();
+        let candidate = tree.chain(thing).skip(1).find_map(|thing| {
+            let mut scroller = tree.scroller(thing)?;
+            if let Some((offset, zoom)) = cx.pipeline.effective_scroll(thing) {
+                scroller.offset = offset;
+                scroller.zoom = zoom;
+            }
+            let b = scroller.viewport;
+            let velocity = layout::Point::new(
+                if scroller.axis.horizontal() { speed(f64::from(pointer.x), b.x, b.right()) } else { 0.0 },
+                if scroller.axis.vertical() { speed(f64::from(pointer.y), b.y, b.bottom()) } else { 0.0 },
+            );
+            scroller.can_move(velocity).then_some((thing, scroller, velocity))
+        });
+        let Some((thing, scroller, velocity)) = candidate else {
+            self.autoscroll_at = None;
+            return false;
+        };
+        let since = self.autoscroll_at.map_or(0.0, |last| (cx.t - last).max(0.0));
+        self.autoscroll_at = Some(cx.t);
+        let offset = scroller.scrolled_by(layout::Point::new(velocity.x * since, velocity.y * since));
+        if offset != scroller.offset {
+            cx.begin(TaskKind::Input { activation: false });
+            self.scroll_to(cx, thing, offset, None);
+            self.scroll_move = true;
+            self.end_task(cx);
+        }
+        true
+    }
+
     /// The thing the last focus move went to, which the next layout shows
     /// (06 §7.8).
     pub fn take_reveal(&mut self) -> Option<ThingId> {
@@ -1518,6 +2703,11 @@ impl InputState {
     /// The capture target of the pointer (schema/03 `captured`).
     pub fn capture_target(&self) -> Option<ThingId> {
         self.pointer.capture_target()
+    }
+
+    /// The direct manipulation whose camera remains stable while its design writes.
+    pub fn manipulating_thing(&self) -> Option<ThingId> {
+        self.moving.as_ref().map(|m| m.thing).or_else(|| self.resizing.as_ref().map(|r| r.thing))
     }
 
     /// The running claimed gesture's kind (P3 item 1).
@@ -1720,11 +2910,44 @@ fn value_leaf(cx: &mut Cx<'_>, thing: ThingId) -> Rc<str> {
 /// the rows: a session they end takes its composition into the value and
 /// commits (06 §9.3 item 7). The outcome writes what the model changed;
 /// the leaf's own value is not written back.
-fn catch_up(model: &mut TextInput, value: &str, config: InputConfig, t: f64) -> EditOutcome {
-    let external = model.set_value_external(value, false, t, &UNICODE);
+fn catch_up(
+    model: &mut TextInput,
+    value: &str,
+    config: InputConfig,
+    selection: Option<TextRange>,
+    t: f64,
+) -> EditOutcome {
+    let external = model.set_value_external(value, selection.is_some(), t, &UNICODE);
+    let selected = sync_selection(model, selection);
     let mut outcome = model.set_config(config, t, &UNICODE);
-    outcome.selection_changed |= external.selection_changed;
+    outcome.selection_changed |= external.selection_changed || selected;
     outcome
+}
+
+/// Read the effective bind edge, including the user's held caret movements.
+fn selection_of(cx: &mut Cx<'_>, thing: ThingId) -> Option<TextRange> {
+    if cx.bind_source(thing, leaf!("input.selection")) == BindSource::Uncontrolled {
+        return None;
+    }
+    let Value::Record(fields) = cx.leaf(thing, leaf!("input.selection")) else { return None };
+    let (Some(Value::Number(start)), Some(Value::Number(end))) = (fields.get("start"), fields.get("end"))
+    else {
+        return None;
+    };
+    (start.is_finite() && end.is_finite())
+        .then_some(TextRange { start: start.max(0.0).floor() as u32, end: end.max(0.0).floor() as u32 })
+}
+
+fn sync_selection(model: &mut TextInput, selection: Option<TextRange>) -> bool {
+    let Some(range) = selection else { return false };
+    let count = u32::try_from(crate::unicode::grapheme_count(model.value())).unwrap_or(u32::MAX);
+    let range = TextRange {
+        start: range.start.min(range.end).min(count),
+        end: range.start.max(range.end).min(count),
+    };
+    // An equal ordered range can have a backwards anchor: keep its moving end.
+    range != model.selection_graphemes(&UNICODE)
+        && model.set_selection_graphemes(&UNICODE, range).selection_changed
 }
 
 /// The model configuration from the input's rows (schema/03 I1–I9) as
@@ -1749,7 +2972,7 @@ fn config_of(cx: &mut Cx<'_>, thing: ThingId) -> Option<InputConfig> {
         secure: rows.secure,
         case: rows.case,
         max_length: rows.max_length,
-        own_undo: true,
+        own_undo: !cx.program.history_bound(&cx.pipeline.geometry(), thing, leaf!("input.value")),
         rtl: cx.pipeline.entry_of(thing).is_some_and(|e| e.direction == layout::Direction::Rtl),
         os: cx.env.os,
     })

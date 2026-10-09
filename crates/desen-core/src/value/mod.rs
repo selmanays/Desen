@@ -3,19 +3,20 @@
 //! A `Value` is immutable and shares its parts through `Rc`. The variants here
 //! are the plain document values (08 §2.2) and `Expr`, a document node
 //! (05 §3.6), and the runtime-only kinds this engine has: thing references,
-//! `time` and `file`. Later stages add the others (handles, sources,
+//! `time`, `file` and request handles. Later stages add the others (sources,
 //! functions) as further variants; code that must work on every value
 //! matches them with a final `_` arm.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::hash_map::Entry;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::hash::{BuildHasherDefault, DefaultHasher, Hash, Hasher};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 use crate::syntax::node::Node;
 use crate::syntax::normal::for_each_child;
-use crate::unicode::normalize::nfc;
+use crate::types::Type;
+use crate::unicode::normalize::nfc_borrowed;
 
 /// An sRGB color with four 8-bit channels, not premultiplied.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -35,22 +36,108 @@ pub struct ThingRef {
     pub generation: u32,
 }
 
+/// An opaque request identity with a live state owned by its runtime.
+#[derive(Debug)]
+pub struct HandleRef(Rc<HandleData>);
+
+#[derive(Debug)]
+struct HandleData {
+    id: u64,
+    result: Type,
+    released: Rc<RefCell<BTreeSet<u64>>>,
+}
+
+impl HandleRef {
+    pub(crate) fn new(id: u64, result: Type, released: Rc<RefCell<BTreeSet<u64>>>) -> Self {
+        Self(Rc::new(HandleData { id, result, released }))
+    }
+
+    pub fn id(&self) -> u64 {
+        self.0.id
+    }
+    pub fn result_type(&self) -> &Type {
+        &self.0.result
+    }
+    pub(crate) fn unreferenced(&self) -> bool {
+        Rc::strong_count(&self.0) == 1
+    }
+}
+
+impl Clone for HandleRef {
+    fn clone(&self) -> Self {
+        Self(self.0.clone())
+    }
+}
+
+impl Drop for HandleRef {
+    fn drop(&mut self) {
+        if Rc::strong_count(&self.0) == 2 {
+            self.0.released.borrow_mut().insert(self.0.id);
+        }
+    }
+}
+
+impl PartialEq for HandleRef {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct WeakFileRef(Weak<FileData>);
+
+impl WeakFileRef {
+    pub fn upgrade(&self) -> Option<FileRef> {
+        self.0.upgrade().map(FileRef)
+    }
+}
+
 /// A `file` (05 §3.6 item 1): bytes with a name and a MIME type, shared
 /// through `Rc`. A file is a reference: two files are equal only when they
 /// are the same file, so a copy of its bytes is another file.
 #[derive(Clone)]
 pub struct FileRef(Rc<FileData>);
 
+#[derive(Debug)]
 struct FileData {
     name: Rc<str>,
     mime_type: Rc<str>,
     bytes: Vec<u8>,
+    released: Option<(u64, Rc<RefCell<BTreeSet<u64>>>)>,
+}
+
+impl Drop for FileData {
+    fn drop(&mut self) {
+        if let Some((id, released)) = &self.released {
+            released.borrow_mut().insert(*id);
+        }
+    }
 }
 
 impl FileRef {
     /// A new file; `mime_type` is `""` when the type is not known.
     pub fn new(name: &str, mime_type: &str, bytes: Vec<u8>) -> FileRef {
-        FileRef(Rc::new(FileData { name: Rc::from(name), mime_type: Rc::from(mime_type), bytes }))
+        FileRef(Rc::new(FileData {
+            name: Rc::from(nfc_borrowed(name).as_ref()),
+            mime_type: Rc::from(nfc_borrowed(mime_type).as_ref()),
+            bytes,
+            released: None,
+        }))
+    }
+
+    pub(crate) fn from_shell(
+        name: &str,
+        mime_type: &str,
+        bytes: Vec<u8>,
+        id: u64,
+        released: Rc<RefCell<BTreeSet<u64>>>,
+    ) -> FileRef {
+        FileRef(Rc::new(FileData {
+            name: Rc::from(nfc_borrowed(name).as_ref()),
+            mime_type: Rc::from(nfc_borrowed(mime_type).as_ref()),
+            bytes,
+            released: Some((id, released)),
+        }))
     }
 
     /// The file's name, like `logo@2x.png`.
@@ -65,6 +152,10 @@ impl FileRef {
 
     pub fn bytes(&self) -> &[u8] {
         &self.0.bytes
+    }
+
+    pub(crate) fn downgrade(&self) -> WeakFileRef {
+        WeakFileRef(Rc::downgrade(&self.0))
     }
 
     /// Whether both are the same file.
@@ -299,6 +390,8 @@ pub enum Value {
     /// A `file`, compared by identity (05 §3.6 item 1). Never a document
     /// value: it has no literal form.
     File(FileRef),
+    /// A live request, compared by identity (05 §3.5).
+    Handle(HandleRef),
 }
 
 fn no_negative_zero(x: f64) -> f64 {
@@ -336,7 +429,7 @@ impl Value {
 
     /// Text, normalized to NFC.
     pub fn text(text: &str) -> Value {
-        Value::Text(Rc::from(nfc(text).as_str()))
+        Value::Text(Rc::from(nfc_borrowed(text).as_ref()))
     }
 
     pub fn symbol(name: &str) -> Value {
@@ -362,9 +455,20 @@ impl Value {
         Value::Expr(Expr(Rc::new(Nested { value: node, depth: deepest.saturating_add(1) })))
     }
 
+    /// The nesting depth when already known, without walking the value.
+    /// Replacing a record entry clears its cached depth.
+    pub(crate) fn cached_nesting(&self) -> Option<usize> {
+        match self {
+            Value::List(list) => Some(list.0.depth),
+            Value::Record(record) => record.depth.get(),
+            Value::Expr(expr) => Some(expr.0.depth),
+            _ => Some(0),
+        }
+    }
+
     /// How deep the value nests (07 §16 VALUE_NESTING): 0 for a scalar, 1 for
-    /// a flat list, record or `expr` node. Containers know their depth, so
-    /// this does not walk the value.
+    /// a flat list, record or `expr` node. Lists and nodes keep their depth;
+    /// a record counts it once until an entry is replaced.
     pub fn nesting(&self) -> usize {
         match self {
             Value::List(list) => list.0.depth,
@@ -484,6 +588,7 @@ impl Value {
             // Files compare by identity; like `expr` nodes they hash only as
             // their kind, so the hash stays deterministic.
             Value::File(_) => state.write_u8(15),
+            Value::Handle(_) => state.write_u8(16),
         }
     }
 }
@@ -574,6 +679,7 @@ impl PartialEq for Value {
             (Value::Thing(a), Value::Thing(b)) => a == b,
             (Value::Time(a), Value::Time(b)) => a == b,
             (Value::File(a), Value::File(b)) => a == b,
+            (Value::Handle(a), Value::Handle(b)) => a == b,
             _ => false,
         }
     }
@@ -595,6 +701,66 @@ mod tests {
     #[test]
     fn text_is_nfc() {
         assert_eq!(Value::text("e\u{301}"), Value::Text(Rc::from("\u{E9}")));
+    }
+
+    #[test]
+    fn nfc_text_avoids_temporary_copies() {
+        use crate::unicode::normalize::{NFC_FAST_COPY_BYTES, is_nfc, nfc};
+
+        fn check(input: &str, expected: &str) -> usize {
+            NFC_FAST_COPY_BYTES.with(|bytes| bytes.set(0));
+            let Value::Text(text) = Value::text(input) else { panic!("text value") };
+            let copied = NFC_FAST_COPY_BYTES.with(|bytes| bytes.replace(0));
+            assert_eq!(text.as_bytes(), expected.as_bytes(), "{input:?}");
+            let owned: String = nfc(input);
+            assert_eq!(owned.as_bytes(), expected.as_bytes(), "owned {input:?}");
+            assert!(is_nfc(&text), "NFC {input:?}");
+            copied
+        }
+
+        let mut copied = 0;
+        for (input, expected) in [
+            ("", ""),
+            ("a\0b\r\nc", "a\0b\r\nc"),
+            ("caf\u{E9}", "caf\u{E9}"),
+            ("e\u{301}", "\u{E9}"),
+            ("\u{212B}", "\u{C5}"),
+            ("s\u{307}\u{323}", "\u{1E69}"),
+            ("\u{AC01}", "\u{AC01}"),
+            ("\u{1100}\u{1161}\u{11A8}", "\u{AC01}"),
+            ("\u{958}", "\u{915}\u{93C}"),
+            ("\u{915}\u{93C}", "\u{915}\u{93C}"),
+            ("\u{300}a", "\u{300}a"),
+            ("\u{1F469}\u{200D}\u{1F4BB}", "\u{1F469}\u{200D}\u{1F4BB}"),
+            ("\u{10FFFF}", "\u{10FFFF}"),
+        ] {
+            copied += check(input, expected);
+        }
+        for cp in 0..0x300 {
+            let input = format!("left{}right", char::from_u32(cp).unwrap());
+            copied += check(&input, &input);
+        }
+        for entry in crate::schema::entries() {
+            for input in [entry.path, entry.default, entry.options, entry.since, entry.meaning] {
+                copied += check(input, &nfc(input));
+            }
+            for input in [entry.ty, entry.shorthand, entry.range, entry.key, entry.payload, entry.syntax]
+                .into_iter()
+                .flatten()
+            {
+                copied += check(input, &nfc(input));
+            }
+        }
+        let value = {
+            let input = String::from("borrowed input owns its stored text");
+            NFC_FAST_COPY_BYTES.with(|bytes| bytes.set(0));
+            let value = Value::text(&input);
+            copied += NFC_FAST_COPY_BYTES.with(|bytes| bytes.replace(0));
+            value
+        };
+        let Value::Text(text) = value else { panic!("owned text") };
+        assert_eq!(text.as_bytes(), b"borrowed input owns its stored text");
+        assert_eq!(copied, 0, "temporary NFC String copies in Value::text");
     }
 
     #[test]

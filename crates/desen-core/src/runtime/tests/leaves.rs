@@ -30,21 +30,22 @@ fn only_leaves_a_thing_can_assign_get_a_node() {
             "appearance.fill.color" => {
                 assert_eq!(value, Value::Color(crate::value::Color { r: 255, g: 0, b: 0, a: 255 }))
             }
+            "structure.screen" => assert_eq!(value, Value::Boolean(true)),
             path if path.starts_with("layout.distribution.padding.") => assert_eq!(value, Value::Number(8.0)),
             _ => assert_eq!(value, default_of(leaf), "{}", leaf.path()),
         }
     }
     let binds = Leaf::all().filter(|l| l.is_bind()).count();
-    // A node per assigned leaf (the fill and four paddings) and per bind
-    // leaf, the two lines, a cell per unassigned bind leaf's engine value,
+    // A node per assigned leaf (the fill, four paddings and screen role) and per bind
+    // leaf, the three lines, a cell per unassigned bind leaf's engine value,
     // and the presence cell.
-    assert_eq!(h.rt.g.len() - before, (5 + binds) + 2 + binds + 1);
+    assert_eq!(h.rt.g.len() - before, (6 + binds) + 3 + binds + 1);
     assert!(h.rt.leaves_current(s));
     assert!(h.diagnostics().is_empty());
     // Each of those leaves has its own slot of the definition's table.
     let t = h.rt.w.thing(s).unwrap();
     let slots = h.rt.w.program.def(t.def).unwrap().leaves.len();
-    assert_eq!(slots, 5 + binds);
+    assert_eq!(slots, 6 + binds);
     assert_eq!(t.leaves.values().count(), slots + 1, "every slot and the presence cell");
     let again = h.rt.leaf(&mut *h.host, s, leaf!("layout.distribution.padding.end"));
     assert_eq!((again, h.rt.w.thing(s).unwrap().leaves.values().count()), (Value::Number(8.0), slots + 1));
@@ -77,6 +78,44 @@ fn a_default_read_goes_stale_when_its_thing_unmounts() {
     assert_eq!(h.leaf(s, "content.text.value"), Value::text(""), "the failing line gives the default");
     let diagnostics = h.diagnostics();
     assert!(diagnostics.iter().any(|d| d.starts_with("R7011")), "{diagnostics:?}");
+}
+
+#[test]
+fn screen_root_sizes_reject_any_and_dynamic_spread_fill_at_runtime() {
+    for source in ["  geometry.size: $size\n", "  structure.spread: $spread\n"] {
+        let body = format!(
+            "thing s\n  state.local: {{ $size: any = fill, $spread: map<any> = {{ geometry.size: fill }} }}\n  \
+             interaction.pointer.click: [set $size = 240, set $spread = {{ geometry.size: 240 }}]\n{source}\n  \
+             thing child\n    geometry.size: $size\n\n  \
+             thing panel\n    structure.instance: panel\n"
+        );
+        let package = package(
+            "s",
+            &[
+                ("screens/s.dsn", &body),
+                ("templates/panel.dsn", "thing panel\n  structure.template: true\n  geometry.size: fill\n"),
+            ],
+        );
+        let mut h = Harness::launch(&package);
+        let s = h.find("screens/s.dsn#s");
+        let child = h.find("screens/s.dsn#s/child");
+        let panel = h.find("screens/s.dsn#s/panel");
+        for key in ["geometry.size.width", "geometry.size.height"] {
+            assert_eq!(h.leaf(s, key), Value::symbol("fit"), "{source} {key}");
+            assert_eq!(h.leaf(child, key), Value::symbol("fill"));
+            assert_eq!(h.leaf(panel, key), Value::symbol("fill"));
+        }
+        let code = if source.contains("structure.spread") { "R7015" } else { "R7006" };
+        let diagnostics = h.diagnostics();
+        assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+        assert!(diagnostics.iter().all(|d| d.starts_with(code)), "{diagnostics:?}");
+        h.click(s);
+        for key in ["geometry.size.width", "geometry.size.height"] {
+            assert_eq!(h.leaf(s, key), Value::Number(240.0));
+            assert_eq!(h.leaf(child, key), Value::Number(240.0));
+        }
+        assert!(h.diagnostics().is_empty());
+    }
 }
 
 /// `leaves_current` and `leaves_unchanged_since` see a thing's first leaf
@@ -145,4 +184,182 @@ fn node_kinds_follow_the_graphs_places() {
     assert_eq!(kinds.remove(&a), None, "an old id removes nothing");
     assert_eq!(kinds.remove(&b), Some(NodeKind::Mounted { copy }));
     assert_eq!(kinds.get(&b), None);
+}
+
+#[test]
+fn scene_literal_sources_share_resolution_without_reactive_nodes() {
+    let package = package(
+        "s",
+        &[
+            (
+                "screens/s.dsn",
+                "thing s\n  state.local: { $color = #FF0000, $shown = true }\n  \
+                 interaction.pointer.click: [set $color = #0000FF, set $shown = false]\n\n  \
+                 thing first\n    structure.instance: tile\n    appearance.fill.color: none\n\n  \
+                 thing second\n    structure.instance: tile\n\n  \
+                 thing changing\n    existence.mounted: $shown\n    appearance.fill.color: $color\n",
+            ),
+            (
+                "templates/tile.dsn",
+                "thing tile\n  structure.template: true\n  appearance.fill.color: #00FF00\n  \
+                 layout.distribution.padding: 8\n  existence.opacity: 0.5\n",
+            ),
+        ],
+    );
+    let mut h = Harness::launch(&package);
+    let root = h.find("screens/s.dsn#s");
+    let first = h.find("screens/s.dsn#s/first");
+    let second = h.find("screens/s.dsn#s/second");
+    let changing = h.find("screens/s.dsn#s/changing");
+    let before = h.rt.g.len();
+    let paths = ["appearance.fill.color", "layout.distribution.padding.start", "existence.opacity"];
+    for thing in [first, second] {
+        for path in paths {
+            let leaf = Leaf::of(path).unwrap();
+            let scene = h.rt.scene_leaf(&mut *h.host, thing, leaf);
+            assert_eq!(
+                scene,
+                match path {
+                    "appearance.fill.color" => crate::syntax::parse_expr("#00FF00").unwrap(),
+                    "existence.opacity" => Value::Number(0.5),
+                    _ => Value::Number(8.0),
+                }
+            );
+        }
+    }
+    assert_eq!(h.rt.g.len(), before, "literal snapshots add no reactive nodes");
+    let mark = h.rt.mark();
+    let leaves = paths.map(|path| Leaf::of(path).unwrap());
+    assert!(h.rt.read_leaves_unchanged_since(first, &leaves, mark));
+    for thing in [first, second] {
+        for path in paths {
+            let scene = h.rt.scene_leaf(&mut *h.host, thing, Leaf::of(path).unwrap());
+            assert_eq!(scene, h.leaf(thing, path), "ordinary expression readers agree");
+        }
+    }
+    let color = Leaf::of("appearance.fill.color").unwrap();
+    assert_eq!(h.rt.scene_leaf(&mut *h.host, changing, color), h.state(root, "color"));
+    let marked = h.rt.mark();
+    h.click(root);
+    assert!(!h.rt.read_leaves_unchanged_since(changing, &[color], marked));
+    assert_eq!(h.rt.scene_leaf(&mut *h.host, changing, color), Value::None);
+    assert_eq!(h.rt.scene_leaf(&mut *h.host, first, color), crate::syntax::parse_expr("#00FF00").unwrap());
+    assert!(h.diagnostics().is_empty());
+    assert_scene_cache_keeps_dynamic_failures_and_engine_written_binds_live();
+}
+
+fn assert_scene_cache_keeps_dynamic_failures_and_engine_written_binds_live() {
+    let package = package(
+        "s",
+        &[(
+            "screens/s.dsn",
+            "thing s\n  state.local: { $width: any = \"bad\", $color = #FF0000 }\n  \
+             interaction.pointer.click: [set $width = 12, set $color = #0000FF]\n\n  \
+             thing fixed\n    structure.each: [1, 2] as $item\n    \
+             identity.metadata: { stable: [1, 2] }\n    appearance.fill.color: #00FF00\n\n  \
+             thing changing\n    geometry.size.width: $width\n    appearance.fill.color: $color\n\n  \
+             thing spread\n    structure.spread: { existence.opacity: 0.75 }\n",
+        )],
+    );
+    let mut h = Harness::launch(&package);
+    let root = h.find("screens/s.dsn#s");
+    let first = h.find("screens/s.dsn#s/fixed[1]");
+    let second = h.find("screens/s.dsn#s/fixed[2]");
+    let changing = h.find("screens/s.dsn#s/changing");
+    let spread = h.find("screens/s.dsn#s/spread");
+    // Sparse source sets, composites, all bind leaves and a spread's full
+    // coverage must use the same slot and source order as the definition.
+    for def in &h.rt.w.program.defs {
+        for leaf in Leaf::all() {
+            let expected = def.leaves.leaves().iter().position(|&assigned| assigned == leaf);
+            assert_eq!(def.leaves.slot(leaf), expected, "{}: {}", def.name, leaf.path());
+        }
+    }
+    let metadata = leaf!("identity.metadata");
+    let color = leaf!("appearance.fill.color");
+    let before = h.rt.g.len();
+    for thing in [first, second] {
+        assert_eq!(
+            h.rt.scene_leaf(&mut *h.host, thing, metadata),
+            record(&[("stable", Value::list(vec![Value::Number(1.0), Value::Number(2.0)]))]),
+        );
+        assert_eq!(
+            h.rt.scene_leaf(&mut *h.host, thing, color),
+            crate::syntax::parse_expr("#00FF00").unwrap(),
+        );
+    }
+    assert_eq!(h.rt.g.len(), before, "fixed snapshots need no reactive nodes for either copy");
+    let fixed_mark = h.rt.mark();
+    assert_eq!(h.rt.scene_leaf(&mut *h.host, changing, color), h.state(root, "color"));
+    let width = leaf!("geometry.size.width");
+    assert_eq!(h.rt.scene_leaf(&mut *h.host, changing, width), default_of(width));
+    let diagnostics = h.diagnostics();
+    assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+    assert!(diagnostics[0].starts_with("R7006 "), "{diagnostics:?}");
+    assert_eq!(h.rt.scene_leaf(&mut *h.host, spread, leaf!("existence.opacity")), Value::Number(0.75),);
+    let marked = h.rt.mark();
+    h.click(root);
+    assert!(!h.rt.read_leaves_unchanged_since(changing, &[color, width], marked));
+    assert_eq!(h.rt.scene_leaf(&mut *h.host, changing, width), Value::Number(12.0));
+    assert_eq!(h.rt.scene_leaf(&mut *h.host, changing, color), h.state(root, "color"));
+    assert!(h.rt.read_leaves_unchanged_since(first, &[metadata, color], fixed_mark));
+
+    let input = leaf!("input.value");
+    let original = h.rt.scene_leaf(&mut *h.host, first, input);
+    assert_eq!(h.rt.scene_leaf(&mut *h.host, second, input), original);
+    let bind_mark = h.rt.mark();
+    assert_eq!(h.rt.builtin_write(&mut *h.host, first, input, Value::text("typed")), Ok(true),);
+    assert!(!h.rt.read_leaves_unchanged_since(first, &[input], bind_mark));
+    assert_eq!(h.rt.scene_leaf(&mut *h.host, first, input), Value::text("typed"));
+    assert_eq!(h.rt.scene_leaf(&mut *h.host, second, input), original);
+    assert!(h.diagnostics().is_empty());
+}
+
+/// Mount keeps only the slot fields it reads. A long keyed slot must not
+/// copy its growing sibling list for every new thing (07 §8.3).
+#[test]
+fn mounting_keyed_copies_keeps_scalar_slot_snapshot_work_bounded() {
+    let count = 32;
+    let document = package(
+        "s",
+        &[(
+            "screens/s.dsn",
+            &format!(
+                "thing s\n  state.local: {{ $log: list<text> = [] }}\n\n  \
+                 thing row\n    structure.each: range({count})\n    \
+                 state.local: {{ $a: text = uid(), $b: text = uid() }}\n    \
+                 lifecycle.create: add \"row-create {{$item}}\" to $log\n    \
+                 lifecycle.mount: add \"row-mount {{$item}}\" to $log\n\n    \
+                 thing child\n      state.local: {{ $c: text = uid() }}\n      \
+                 lifecycle.create: add \"child-create {{$item}}\" to $log\n      \
+                 lifecycle.mount: add \"child-mount {{$item}}\" to $log\n"
+            ),
+        )],
+    );
+    mount::take_slot_snapshot_copies();
+    let mut h = Harness::launch(&document);
+    let copied_ids = mount::take_slot_snapshot_copies();
+    let root = h.find("screens/s.dsn#s");
+    let mut rng = crate::base::rng::SplitMix64::new(7);
+    let mut expected = Vec::new();
+    for index in 0..count {
+        let row = h.find(&format!("screens/s.dsn#s/row[{index}]"));
+        let child = h.find(&format!("screens/s.dsn#s/row[{index}]/child"));
+        assert_eq!(h.state(row, "a"), Value::text(&rng.next_uid()));
+        assert_eq!(h.state(row, "b"), Value::text(&rng.next_uid()));
+        assert_eq!(h.state(child, "c"), Value::text(&rng.next_uid()));
+        expected.extend([
+            Value::text(&format!("row-create {index}")),
+            Value::text(&format!("child-create {index}")),
+            Value::text(&format!("child-mount {index}")),
+            Value::text(&format!("row-mount {index}")),
+        ]);
+    }
+    assert_eq!(h.state(root, "log"), Value::list(expected));
+    assert!(h.diagnostics().is_empty());
+    assert!(
+        copied_ids <= h.rt.things().len() * 2,
+        "slot snapshots copied {copied_ids} sibling IDs for {} mounted things",
+        h.rt.things().len(),
+    );
 }

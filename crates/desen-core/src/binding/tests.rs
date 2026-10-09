@@ -844,10 +844,7 @@ fn members_without_a_usable_entry_are_unbound() {
     );
     assert_eq!(Adapter::new(&package, Some(missing.as_bytes())).unbound("archive"), Some(Unbound::NoEntry));
     let file_type = MAIL_BINDINGS.replacen("\"body\": \"multipart\"", "\"body\": \"json\"", 1);
-    assert_eq!(
-        Adapter::new(&package, Some(file_type.as_bytes())).unbound("upload"),
-        Some(Unbound::Unsupported("file"))
-    );
+    assert_eq!(Adapter::new(&package, Some(file_type.as_bytes())).unbound("upload"), None);
 }
 
 // ---- Typed JSON (04 §10) ---------------------------------------------------------------------
@@ -1071,7 +1068,7 @@ fn encodes_each_type() {
         encode(&Value::Color(Color { r: 13, g: 153, b: 255, a: 128 }), "color").unwrap(),
         "\"#0D99FF80\""
     );
-    assert!(matches!(encode(&text("x"), "file"), Err(Unwritable::File)));
+    assert!(matches!(encode(&text("x"), "file"), Err(Unwritable::Shape(_))));
     assert!(matches!(encode(&text("x"), "number"), Err(Unwritable::Shape(_))));
 }
 
@@ -1114,4 +1111,25 @@ fn json_values_round_trip_through_their_types() {
             "{json}"
         );
     }
+}
+
+#[test]
+fn file_json_round_trips_immutable_bytes_and_rejects_noncanonical_base64() {
+    let bytes = vec![0, 255, 1, 128];
+    let value =
+        Value::File(crate::value::FileRef::new("café.bin", "application/octet-stream", bytes.clone()));
+    let encoded = encode(&value, "file").unwrap();
+    assert_eq!(
+        encoded,
+        "{\"name\":\"café.bin\",\"type\":\"application/octet-stream\",\"data\":\"AP8BgA==\"}"
+    );
+    let decoded = decode(&encoded, "file").unwrap();
+    let Value::File(file) = decoded else { panic!() };
+    assert_eq!(file.bytes(), bytes);
+    assert_eq!(file.name(), "café.bin");
+    for data in ["AP8BgA", "AP8BgB==", "AP8BgA==AAAA", "____"] {
+        let json = format!("{{\"name\":\"a\",\"type\":\"\",\"data\":\"{data}\"}}");
+        assert!(decode(&json, "file").is_err(), "{data}");
+    }
+    assert!(decode("{\"name\":\"a\",\"type\":\"\",\"data\":\"\",\"data\":\"\"}", "file").is_err());
 }

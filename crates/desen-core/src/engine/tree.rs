@@ -107,7 +107,8 @@ impl PointerTree for Tree<'_> {
         let text_input = facts.input.as_ref().is_some_and(|i| i.editable);
         let selectable = facts.selectable && entry.text.is_some_and(|s| !s.kind.is_input());
         ClaimOffer {
-            movable: false,
+            movable: facts.editable_subtree && facts.movable.is_some(),
+            resizable: facts.editable_subtree && facts.resizable.is_some(),
             draggable: false,
             reorder_child: false,
             text_selection: text_input || selectable,
@@ -145,9 +146,8 @@ impl FocusTree for Tree<'_> {
         self.entry(id).map_or(0.0, |e| e.facts.focus_order)
     }
 
-    /// Focus scopes are not part of the first engine (docs/mvp-subset.md).
-    fn scope(&self, _id: ThingId) -> Option<FocusScope<ThingId>> {
-        None
+    fn scope(&self, id: ThingId) -> Option<FocusScope<ThingId>> {
+        self.entry(id).filter(|e| e.facts.shown).and_then(|e| e.facts.focus_scope)
     }
 
     fn link_stops(&self, _id: ThingId) -> u32 {

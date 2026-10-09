@@ -9,8 +9,8 @@
 use desen_frame::Rgba8;
 
 use crate::layout::{
-    Align, Alignment, Content, Direction, Distribution, Flow, Justification, Length, LineAlignment, Padding,
-    PanBounds, PositionMode, Scroll, ScrollAxis, SizeValue, Style, Track,
+    Align, Alignment, Content, Direction, Distribution, Flow, Justification, Length, LineAlignment, Matrix,
+    Padding, PanBounds, PositionMode, Scroll, ScrollAxis, SizeValue, Style, Track, Transform,
 };
 use crate::leaf;
 use crate::paint::{Border, BorderPlacement, Paint, Sides};
@@ -20,6 +20,14 @@ use crate::value::Value;
 /// Reads a thing's resolved leaves.
 pub trait Leaves {
     fn leaf(&mut self, leaf: Leaf) -> Value;
+
+    fn bind_source(&mut self, _leaf: Leaf) -> crate::runtime::BindSource {
+        crate::runtime::BindSource::Uncontrolled
+    }
+
+    fn thing_id(&self, _thing: crate::value::ThingRef) -> Option<super::scene::ThingId> {
+        None
+    }
 }
 
 impl<F: FnMut(Leaf) -> Value> Leaves for F {
@@ -159,6 +167,41 @@ pub fn layout_style(leaves: &mut dyn Leaves, scroll_state: ScrollState, text: bo
     };
     style.x = length(&leaves.leaf(leaf!("geometry.position.x"))).unwrap_or(Length::ZERO);
     style.y = length(&leaves.leaf(leaf!("geometry.position.y"))).unwrap_or(Length::ZERO);
+    let angle = |value: Value| match value {
+        Value::Angle(a) | Value::Number(a) => a,
+        _ => 0.0,
+    };
+    let rotation = angle(leaves.leaf(leaf!("geometry.transform.rotate.z")));
+    let (sin, cos) = if rotation.rem_euclid(90.0) == 0.0 {
+        match (rotation / 90.0).rem_euclid(4.0) as u8 {
+            0 => (0.0, 1.0),
+            1 => (1.0, 0.0),
+            2 => (0.0, -1.0),
+            _ => (-1.0, 0.0),
+        }
+    } else {
+        rotation.to_radians().sin_cos()
+    };
+    let rotate = Matrix([cos, -sin, 0.0, sin, cos, 0.0, 0.0, 0.0, 1.0]);
+    let skew_x = angle(leaves.leaf(leaf!("geometry.transform.skew.x"))).to_radians().tan();
+    let skew_y = angle(leaves.leaf(leaf!("geometry.transform.skew.y"))).to_radians().tan();
+    let skew = Matrix([1.0, skew_x, 0.0, skew_y, 1.0, 0.0, 0.0, 0.0, 1.0]);
+    let scale = Matrix::scale(
+        number(&leaves.leaf(leaf!("geometry.transform.scale.x")), 1.0),
+        number(&leaves.leaf(leaf!("geometry.transform.scale.y")), 1.0),
+    );
+    let translate = [
+        length(&leaves.leaf(leaf!("geometry.transform.translate.x"))).unwrap_or(Length::ZERO),
+        length(&leaves.leaf(leaf!("geometry.transform.translate.y"))).unwrap_or(Length::ZERO),
+    ];
+    let origin = [
+        length(&leaves.leaf(leaf!("geometry.transform.origin.x"))).unwrap_or(Length::percent(50.0)),
+        length(&leaves.leaf(leaf!("geometry.transform.origin.y"))).unwrap_or(Length::percent(50.0)),
+    ];
+    let matrix = rotate.then_apply(&skew).then_apply(&scale);
+    if !matrix.is_identity() || translate != [Length::ZERO; 2] || origin != [Length::percent(50.0); 2] {
+        style.transform = Some(Transform { translate, origin, matrix });
+    }
     style.alignment = symbol(&leaves.leaf(leaf!("geometry.position.alignment"))).and_then(align);
     style.width = size(&leaves.leaf(leaf!("geometry.size.width")));
     style.height = size(&leaves.leaf(leaf!("geometry.size.height")));

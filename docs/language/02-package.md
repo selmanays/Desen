@@ -13,8 +13,8 @@ Bu bölüm bir design package'ın diskteki biçimini tanımlar: klasör düzeni 
 | `contract.dsn` | contract type'ları, `data` ve `action` üyeleri ([04](04-state-data-contract.md)) | isteğe bağlı; yoksa contract boştur |
 | `types.dsn` | package type'ları ([05](05-expressions-types-functions.md)) | isteğe bağlı |
 | `variables/<collection>.dsn` | bir variable collection (§8) | isteğe bağlı |
-| `screens/<screen>.dsn` | bir screen ([03](03-things.md)) | isteğe bağlı |
-| `templates/<template>.dsn` | bir template ([03](03-things.md)) | isteğe bağlı |
+| `pages/<page>.dsn` | boş olabilen bir çalışma alanı; bağımsız üst düzey thing'ler | isteğe bağlı |
+| `templates/<name>.dsn` | bağımsız tekrar kullanılabilir thing tanımı | isteğe bağlı |
 | `samples/<member>.dsn` | bir contract üyesinin sample'ı ([04](04-state-data-contract.md)) | isteğe bağlı |
 | `assets/images/<name>.png`, `<name>@2x.png`, `<name>@3x.png` (ya da `.jpg`) | bir image ve density variant'ları (§7.3, §7.4) | isteğe bağlı |
 | `assets/vectors/<name>.svg` | bir vector (§7.2) | isteğe bağlı |
@@ -42,15 +42,15 @@ Bu bölüm bir design package'ın diskteki biçimini tanımlar: klasör düzeni 
    - normal dosya olmayan bir giriş: symbolic link ya da device ([09](09-engine-publish-security.md) §7.1).
 
    Font dosyalarının ve family klasörlerinin adları §7.5'e tabidir (D6306).
-3. **Dosya başına bir declaration.**
-   - `variables/`, `screens/`, `templates/` ve `samples/` altındaki her dosya, klasörünün türünden tam olarak bir declaration taşır (§3).
+3. **Dosya başlıkları.**
+   - `templates/`, `variables/` ve `samples/` altındaki her dosya, klasörünün türünden tam olarak bir declaration taşır (§3). `pages/` altındaki dosya bir `page` başlığı ve sıfır ya da daha çok üst düzey `thing` taşır.
    - `contract.dsn` sadece `type`, `data` ve `action` declaration'ları taşır. `types.dsn` sadece `type` declaration'ları taşır.
    - Başka türden bir declaration, ya da tek declaration'lık bir dosyada ikinci bir declaration D6002'dir.
-   - Declaration'ın adı dosyanın stem'ine eşittir (D6004). Fix-it dosyayı yeniden adlandırır.
+   - Page başlığının, template root'unun, collection ve sample başlığının adı dosyanın stem’ine eşittir (D6004); page’in thing adları bağımsızdır. Fix-it dosyayı yeniden adlandırır.
 4. **Boş ve eksik dosyalar.** Hiç declaration'ı olmayan bir `.dsn` dosyası, yani boş ya da sadece yorumdan oluşan bir dosya, D6006'dır. `package.dsn` yoksa D6007'dir.
-5. **Dosya adı olan adlar.** Screen, template, collection, sample, image ve vector stem'i, font family ve dependency alias adları bir dosya ya da klasör adı olur. Her biri için:
+5. **Dosya adı olan adlar.** Page, template, collection, sample, image ve vector stem'i, font family ve dependency alias adları bir dosya ya da klasör adı olur. Her biri için:
    - en çok 64 karakterdir;
-   - grubunda ASCII case folding altında tektir; screen'ler ve template'ler tek bir gruptur (§4);
+   - grubunda ASCII case folding altında tektir; page'ler kendi grubudur (§4);
    - case folding altında bir Windows device adı değildir: `con`, `prn`, `aux`, `nul`, `com1`–`com9`, `lpt1`–`lpt9`.
 
    İhlal D6005'tir.
@@ -73,12 +73,15 @@ Bir dosyanın türünü bulunduğu yer belirler. İlk declaration satırı bu t�
 | `contract.dsn` | `type`, `data` ya da `action` | contract declaration'ları | [04](04-state-data-contract.md) |
 | `types.dsn` | `type` | package type'ları | [05](05-expressions-types-functions.md) |
 | `variables/<c>.dsn` | `variables c: T` | bir collection | §8 |
-| `screens/<s>.dsn` | `thing s` | bir screen root'u | [03](03-things.md) |
-| `templates/<t>.dsn` | `thing t` | `structure.template: true` taşıyan bir template root'u | [03](03-things.md) |
+| `pages/<p>.dsn` | `page p` | optional `placements`, ardından sıralı üst düzey thing'ler | [03](03-things.md), [08](08-document-editor.md) |
+| `templates/<t>.dsn` | `thing t` | `structure.template: true` taşıyan tek root ve alt ağacı | [03](03-things.md) |
 | `samples/<m>.dsn` | `sample m` | bir sample | [04](04-state-data-contract.md) |
 
 - Manifest, contract, types, variables ve samples dosyaları bir tasarımı değil package'ı anlatır. Bu yüzden `thing` ile başlamazlar ve kendi declaration satırlarıyla yazılırlar.
-- Screen ve template dosyaları sıradan thing dosyalarıdır. Template ile screen arasındaki fark `structure.template` property'sidir (D3013, [03](03-things.md)).
+- Page bir thing, scope ya da runtime parent değildir. Page adı dosya adıyla aynıdır; thing adları ondan bağımsızdır. `structure.screen: true` üst düzey thing'e screen rolü verir ([03](03-things.md)); bu rolü taşımayan thing sıradandır. Bir page boş olabilir, birden çok screen ve sıradan thing taşıyabilir. Template page'den bağımsız bir tekrar kullanım tanımıdır; kendi `templates/<name>.dsn` dosyasında durur ve page'e `structure.instance` ile yerleştirilir.
+- `placements` page'in editör yerleşim verisidir: üst düzey thing adından sonlu `{ x, y }` sayıları içeren bir noktaya map. Thing'in `geometry.position` satırlarını, runtime yerleşimini ya da viewport'unu değiştirmez. Eksik yerleşim `{ x: 0, y: 0 }` demektir. Sonlu sayı olmayan koordinat veya yanlış point biçimi parse sırasında D2406’dır; aynı page’de bulunmayan bir üst düzey thing’i adlandıran key D1007’dir.
+
+**Eski screen kaynaklarını içe alma.** Desen App sürümü okuyucusu eski `screens/<name>.dsn` dosyalarını tek yönlü olarak page modeline alır ve root’una `structure.screen: true` ekler. `templates/` canonical ve bağımsız kalır. `format-package`, page'leri `pages/`, template tanımlarını `templates/` altında yazar. `desen fmt` dosya başına çalışır, klasör taşımaz ve kabul ettiği eski screen dosyasının biçimini korur.
 
 ### 3.2 Language header
 
@@ -94,7 +97,8 @@ Bir dosyanın türünü bulunduğu yer belirler. İlk declaration satırı bu t�
 
 | Grup | Üyeleri | Başka bir package'tan erişim |
 |---|---|---|
-| roots | screen'ler ve template'ler (tek grup) | template'ler `alias::name` ile, sadece `structure.instance`'ta ([03](03-things.md)); screen'ler hiçbir zaman |
+| pages | page adları | hiçbir zaman |
+| roots | page'lerde işaretlenmiş screen'ler ve bağımsız template tanımları (package genelinde tek grup) | template'ler `alias::name` ile, sadece `structure.instance`'ta ([03](03-things.md)); screen'ler hiçbir zaman |
 | types | `contract.dsn` ve `types.dsn` type'ları (tek grup) | `alias::Type` |
 | collections | variable collection'ları | language 1'de hiçbir zaman (§8.9) |
 | members | contract'ın `data` ve `action` üyeleri (tek grup) | hiçbir zaman |
@@ -161,7 +165,7 @@ package acme/ui
 |---|---|
 | `version` | `"MAJOR.MINOR.PATCH"`: ondalık, baştaki sıfırlar olmadan, pre-release ya da build eki olmadan (D6104). `"0.0.0"` package'ın hiç yayınlanmadığını gösterir. Değeri sadece publish yazar ve [09](09-engine-publish-security.md)'daki semver kurallarıyla hesaplar. |
 | `engine` | `"MAJOR.MINOR"`. MAJOR header'daki N'ye eşittir (D6105). Değer package'ın hesaplanan required engine'ine eşittir ([09](09-engine-publish-security.md)); eskimiş bir değer D6101'dir ve fix-it'i vardır. Editor değeri her kayıtta, publish de check'ten önce yeniden yazar; tasarımcı D6101 görmez. `desen fmt` bu değeri değiştirmez. |
-| `entry` | Varsa package bir **app**, yoksa bir **library**'dir. Değer bu package'ın bir screen'ini adlandırır ve o screen'in required parameter'ı yoktur, çünkü app oradan argument'sız başlar (D6106). |
+| `entry` | Çalıştırılacak screen'in adıdır. Varsa o thing `structure.screen: true` taşır ve required parameter'ı yoktur (D6106). Entry'siz belge düzenlenebilir bir taslaktır; çalıştırma entry gerektirir. Bir thing'i screen yapmak entry'yi kendiliğinden yazmaz. |
 | `uses` | Dependency pin'leri, satır başına bir tane, alias'a göre sıralı (§6.1). |
 | `renames` | Son yayınlanan version'dan beri yapılan yeniden adlandırmalar (§5.5). |
 
@@ -170,14 +174,14 @@ package acme/ui
 | | App | Library |
 |---|---|---|
 | `entry` | var | yok |
-| `screens/` | olabilir | olamaz (D6112) |
+| screen tanımları | olabilir | yayınlanan library'de olamaz (D6112) |
 | `contract.dsn` ve contract üyeleri | olabilir | olamaz (D6112) |
 | `samples/` | olabilir | olamaz (D6112) |
-| `templates/`, `types.dsn`, `variables/`, `assets/` | olabilir | olabilir |
+| `pages/`, `types.dsn`, `variables/`, `assets/` | olabilir | olabilir |
 | bir `uses` dependency'si olmak | olamaz (D6108) | olabilir |
 | embedded package olmak | olabilir | olabilir ([schema/05](schema/05-motion-responsive-system-structure.md)) |
 
-Bu yüzden bir app başka bir package'ın içinde sadece embedded çalışır. Library'lerin contract'ı olmadığı için network erişimleri de yoktur.
+Entry'siz taslağın screen içermesi editörde hata değildir; library yayınlama ve dependency doğrulaması library kısıtlarını ayrıca uygular. Bu yüzden bir app başka bir package'ın içinde sadece embedded çalışır. Library'lerin contract'ı olmadığı için network erişimleri de yoktur.
 
 ### 5.5 Renames
 
@@ -461,14 +465,17 @@ variables strings: text
 
 ### 8.8 Kullanım
 
-Aynı property bir literal de bir token da alabilir. `screens/settings.dsn`:
+Aynı property bir literal de bir token da alabilir. `pages/settings.dsn`:
 
 ```
+page settings
+
 thing settings
   layout.distribution.padding: var(space.4)
   appearance.fill.color: var(color.surface)
   appearance.border: var(border.default)
   appearance.border.radius: var(radius.md)
+  structure.screen: true
 
   thing title
     content.text.value: "Settings"

@@ -1,0 +1,106 @@
+// One row of the Layers panel: the thing's name and, for an instance, its template's name, muted. A thing no example
+// draws on the canvas is dimmed, as Figma dims a hidden layer.
+thing layer-row
+  layout.flow: horizontal
+  layout.distribution.gap: 6
+  layout.distribution.padding.vertical: 4
+  layout.distribution.padding.end: 8
+  // one step in for each level of the tree
+  layout.distribution.padding.start: 24 + ($depth - 1) * 12
+  layout.distribution.alignment: center
+  appearance.fill.color: $selected ? #DCEEFF : none
+  appearance.border.radius: 4
+  interaction.pointer.click: emit press
+  interaction.focus.focusable: true
+  interaction.cursor: pointer
+  events.custom: [press, expand, name-press, rename: { name: text }]
+  accessibility.role: button
+  accessibility.label: $label
+  accessibility.state.selected: $selected
+  structure.template: true
+  structure.parameters: {
+    $depth: number = 1,
+    $drawn: boolean = true,
+    $expanded: boolean?,
+    $label: text,
+    $selected: boolean = false,
+    $template: text?,
+  }
+  structure.example: [
+    { name: thing, arguments: { label: "sidebar" } },
+    { name: selected, arguments: { label: "sidebar", selected: true } },
+    { name: nested, arguments: { depth: 3, label: "title" } },
+    { name: instance, arguments: { depth: 3, label: "select", template: "tool-button" } },
+    { name: undrawn, arguments: { depth: 3, drawn: false, label: "error" } },
+    { name: collapsed, arguments: { depth: 2, label: "active", expanded: false } },
+    { name: expanded, arguments: { depth: 2, label: "active", expanded: true } },
+  ]
+
+  thing expand
+    existence.mounted: $expanded != none
+    geometry.position: absolute
+    geometry.position.x: 4 + ($depth - 1) * 12
+    geometry.position.y: 4
+    geometry.size: 14
+    layout.distribution.justification: center
+    interaction.pointer.click: [
+      emit expand,
+      stop,
+    ]
+    interaction.cursor: pointer
+    accessibility.role: button
+    accessibility.label: "Expand {$label}"
+    accessibility.state.expanded: $expanded == true
+
+    thing label
+      content.text.value: $expanded == true ? "v" : ">"
+      content.text.size: 12
+      content.text.alignment: center
+      content.text.fill: #6B6B6B
+
+  thing name
+    geometry.size.min.width: $editing ? 40 : 0
+    appearance.fill.color: $editing ? #FFFFFF : none
+    content.text.size: 12
+    content.text.fill: $drawn ? #1E1E1E : #9A9A9A
+    interaction.pointer.click: [
+      emit name-press,
+      stop,
+    ]
+    interaction.pointer.double-click: [
+      if not $editing then [
+        set $text = $label,
+        set $editing = true,
+      ],
+      stop,
+    ]
+    interaction.keyboard.key("Escape"): if $editing then [
+      set $editing = false,
+      set $text = $label,
+      stop,
+      prevent,
+    ]
+    interaction.focus.focusable: true
+    input.value: $text
+    input.type: line
+    input.editable: $editing
+    input.selection: $editing ? { start: 0, end: count($label) } : none
+    input.commit: if $editing then [
+      let $name = trim(event.value),
+      set $editing = false,
+      set $text = $label,
+      if $name != "" and $name != $label then emit rename { name: $name },
+      stop,
+    ]
+    state.local: { $editing: boolean = false, $text: text = $label }
+    logic.when($label, changes): [
+      set $text = $label,
+      set $editing = false,
+    ]
+    accessibility.label: $label
+
+  thing template
+    existence.mounted: $template != none
+    content.text.value: $template ?? ""
+    content.text.size: 11
+    content.text.fill: #9A9A9A

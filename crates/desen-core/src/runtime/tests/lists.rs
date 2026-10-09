@@ -38,6 +38,44 @@ fn shop(n: usize) -> Package {
     )
 }
 
+/// Initial checkpoints and an equal recomputed source use the copies
+/// already in source order without rebuilding the same key index (07 §9).
+#[test]
+fn unchanged_each_sources_do_not_rebuild_their_key_indices() {
+    let document = package(
+        "s",
+        &[(
+            "screens/s.dsn",
+            "thing s\n  state.local: { $revision = 0, $size = 32 }\n  \
+             interaction.pointer.click: increment $revision\n  \
+             interaction.pointer.double-click: increment $size\n\n  \
+             thing row\n    structure.each: $revision >= 0 ? range($size) : [] as $item, $index\n    \
+             content.text.value: \"{$item}:{$index}\"\n\n  \
+             thing plain\n    structure.each: $revision >= 0 ? range($size) : []\n",
+        )],
+    );
+    mount::take_source_entry_indices();
+    mount::take_source_copy_reads();
+    let mut h = Harness::launch(&document);
+    assert_eq!(mount::take_source_entry_indices(), 2, "each source is indexed only when first mounted");
+    assert_eq!(mount::take_source_copy_reads(), 0, "the just-applied source needs no copy scan");
+    let root = h.find("screens/s.dsn#s");
+    let original = h.rt.children(root);
+    let (_, task) = h.click(root);
+    assert_eq!(mount::take_source_entry_indices(), 0, "equal source results need no second index");
+    assert_eq!(mount::take_source_copy_reads(), 0, "equal source results need no copy scan");
+    assert_eq!(h.rt.children(root), original);
+    assert_eq!(task.follow_ups, 0);
+    let first = h.find("screens/s.dsn#s/row[0]");
+    assert_eq!(h.leaf(first, "content.text.value"), Value::text("0:0"));
+    h.fire(root, "interaction.pointer.double-click", Payload::none());
+    assert_eq!(h.rt.children(root).len(), 66);
+    assert!(original.iter().all(|thing| h.rt.is_mounted(*thing)));
+    let added = h.find("screens/s.dsn#s/row[32]");
+    assert_eq!(h.leaf(added, "content.text.value"), Value::text("32:32"));
+    assert!(h.diagnostics().is_empty());
+}
+
 /// The median time of `reps` clicks on a control.
 fn time_clicks(h: &mut Harness, control: &str, reps: usize) -> f64 {
     let thing = h.find(&format!("{ROOT}/{control}"));

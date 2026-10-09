@@ -1,0 +1,18 @@
+[Unit]
+Description=Desen publication registry
+After=network.target
+
+[Service]
+User=desen-registry
+Group=desen-registry
+ExecStart=/opt/desen-registry/desen-registry --port 8000 --root /var/lib/desen-registry --token-file /etc/desen-registry/token
+Restart=on-failure
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/desen-registry
+
+[Install]
+WantedBy=multi-user.target

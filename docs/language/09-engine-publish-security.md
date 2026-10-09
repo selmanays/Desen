@@ -31,9 +31,10 @@ package archive ─verify hash→ files ─parse→ desen::Package ◀── the
 | `desen-shell-web` | web shell: WebAssembly ve küçük bir JavaScript katmanı | `desen-shell` |
 | `desen-shell-macos` | macOS shell | `desen-shell` |
 | `desen-cli` | `desen` komutları (§11) | `desen-core` |
+| `desen-store` | Genel sürümlü dosya deposu ve güvenli native dosya erişimi | `desen-core` |
 
 1. Renderer crate'leri sadece `desen-frame`'e bağlıdır. Renderer'ın dili görmediğini böylece derleyici garanti eder.
-2. `desen-frame`, `desen-core`, `desen-render-cpu`, `desen-shell` ve `desen-cli` `#![forbid(unsafe_code)]` taşır. `unsafe` sadece shell crate'lerinin `platform` modülünde bulunur.
+2. `desen-frame`, `desen-core`, `desen-render-cpu` ve `desen-shell` `#![forbid(unsafe_code)]` taşır. CLI dosya işlemleri ve kayıt modeli güvenli Rust'tır. `unsafe` yalnız platform köprülerinde bulunur: shell işletim sistemi/bellek sınırı, CLI WebAssembly byte aktarımı ve `desen-store` dosya descriptor erişimi. Her blok güvenlik gerekçesini taşır ([mühendislik kuralları](../engineering.md)).
 3. Bu bölümdeki Frame, mesaj ve request type'ları `desen-frame`'in Rust type'larıdır. Dilde görünmezler ve `desen::` namespace'inde değildirler. Aşağıdaki type gösterimleri Desen kodu değil, bu verinin şemasıdır. Alanlarda geçen `Blend`, `Filter`, `Cursor`, `Environment`, `PointerButton` ve `Permission` dilin `desen::` type'larıdır ve aynı üyeleri taşır ([05](05-expressions-types-functions.md)).
 
 ## 2. Sınır kuralı
@@ -271,13 +272,13 @@ response = { request: u64, part: head { status: u16, headers: list<{ name: text,
 ```text
 data = { request: u64, part: update { value: any }
                            | end { value: any }
-                           | error { kind: denied | unsupported | network, message: text }
+                           | error { kind: denied | unsupported | network | conflict, message: text }
                            | cancelled }
 ```
 
 1. `data`, HTTP dışı request'leri cevaplar ve onların durumunu günceller.
 2. Bir request için sıfır ya da daha çok `update`, ardından tam olarak bir `end`, `error` ya da `cancelled` gelir. Media ve embed request'leri `update` alır ve bitiş almaz; onları `media-close` ve `embed-hide` bitirir.
-3. **Hata türleri.** Kullanıcının reddettiği bir izin `denied`'dır. Platformun sağlamadığı bir request `unsupported`'tır; shell onu bu hatayla cevaplar. Bir indirme hatası `network`'tür. Kullanıcının kapattığı bir dialog `cancelled`'dır.
+3. **Hata türleri.** Kullanıcının reddettiği bir izin `denied`'dır. Platformun sağlamadığı bir request `unsupported`'tır; shell onu bu hatayla cevaplar. Bir indirme hatası `network`'tür. Sürümlü depoda beklenen son revision değişmişse `conflict`'tir. Kullanıcının kapattığı bir dialog `cancelled`'dır.
 4. Değerlerin biçimi request tablosundadır (§5.3). Handle'ların bu cevaplardan status alması [06](06-behavior.md)'dadır.
 
 ### 4.8 `tick`
@@ -287,6 +288,9 @@ data = { request: u64, part: update { value: any }
    - başka herhangi bir mesajdan sonraki ilk vsync'te;
    - core'un bildirdiği her due time'da ya da ondan sonraki ilk vsync'te (§5.11);
    - core istediği sürece her vsync'te.
+
+   Asenkron host’ta önceki tick bitmeden ikinci tick gönderilmez. Bu sırada gözlenen uygun vsync veya due time için tek bir talep tutulur; önceki çıktı uygulandığında talep hâlâ geçerliyse yeni tick hemen gönderilir. Sonradan gelen bir mesaj tek başına eski gözlemi kendi ilk vsync’i sayamaz; daha eski geçerli talebin başlattığı frame ise kuyruktaki mesajları [07](07-runtime.md) §2.2 sırasıyla içerir. Tick’in `t`’si gönderildiği andaki monoton shell zamanıdır. Ara tick’ler birikmez.
+
 3. App suspended iken shell tick göndermeyebilir. Devam edince ilk tick'te gecikmiş timer'lar [07](07-runtime.md)'deki gibi çalışır.
 
 ## 5. Core → shell çıktıları
@@ -328,6 +332,8 @@ Her request type'lı veridir. `id` taşıyan request'lerin cevabı o id ile geli
 | `clipboard-write` | `text` | — |
 | `clipboard-read` | `id` | `end { text: text?, files: list<File> }` |
 | `file-open` | `id`, `multiple`, `accept: list<text>` | `end list<File>`, ya da `cancelled` |
+| `directory-open` | `id` | seçilen klasöre göre `/` ayrımlı dosya yolundan `File`'a map: `end map<File>`, `error` ya da `cancelled` ([schema/05](schema/05-motion-responsive-system-structure.md)) |
+| `store` | `id`, `operation: create \| open \| read \| write \| history \| export`, `store: text?`, `prefix: text?`, `revision: text?`, `label: text?`, `files: list<{ path: text, bytes: bytes }>` | S7'deki makbuz, dosya map'i veya revision listesiyle `end`; hata veya `cancelled` ([schema/05](schema/05-motion-responsive-system-structure.md)) |
 | `file-save` | `id`, `name`, `content: bytes?`, `url: text?` | `update { progress }`, sonra `end none`, `error` ya da `cancelled` |
 | `open-url` | `url` | — |
 | `media-open`, `media-update`, `media-close` | `id`, `kind: video \| audio`, `source: text \| File`, `playing`, `time: f64?`, `loop`, `muted`, `volume`, `rate` | `update { status, time, duration, natural-size }` |
@@ -346,6 +352,8 @@ Her request type'lı veridir. `id` taşıyan request'lerin cevabı o id ile geli
 |---|---|---|
 | `system.clipboard.read` | `clipboard-read` | yok |
 | `system.file.open` | `file-open` | yok |
+| `system.directory.open` | `directory-open` | yok |
+| `system.store.create`, `system.store.open`, `system.store.read`, `system.store.write`, `system.store.history`, `system.store.export` | `store` | tamamlanmış dayanıklı yazma geri alınmaz; core sonraki cevapları atar |
 | `system.file.save` | `file-save` | indirme durur |
 | `system.camera.capture` | `camera` | yok |
 | `system.microphone.record` | `microphone-start` | kayıt durur ve atılır |
@@ -393,7 +401,7 @@ Part = { name: text, filename: text?, type: text, content: bytes | File }
 File = { ref: u64, name: text, type: text, size: u64, bytes: bytes? }
 ```
 
-1. Kullanıcının seçtiği, bıraktığı, yapıştırdığı, çektiği ya da kaydettiği her dosya sınırdan bir `File` olarak geçer. `ref` dosyayı shell'de tutan opak bir referanstır; `type` MIME type'ıdır.
+1. Kullanıcının seçtiği, bıraktığı, yapıştırdığı, çektiği ya da kaydettiği her dosya sınırdan bir `File` olarak geçer. Seçtiği klasör için platformun verdiği, o klasöre göreli dosyalar da seçilmiştir: native shell sembolik bağ izlemez, web shell tarayıcının izin verdiği dosya listesini okur. `ref` dosyayı shell'de tutan opak bir referanstır; `type` MIME type'ıdır.
 2. Boyutu RESPONSE_SIZE'ı ([07](07-runtime.md) §16) aşmayan dosyalarda shell `bytes`'ı da gönderir. Daha büyük dosyalarda `bytes` `none`'dır.
 3. Core `bytes`'ı PNG ya da JPEG imzası taşıyan dosyalarda çözer ve `file` değerinin `image` alanını doldurur ([05](05-expressions-types-functions.md)).
 4. **Kullanım.**
@@ -418,7 +426,7 @@ File = { ref: u64, name: text, type: text, size: u64, bytes: bytes? }
 cursor = { kind: Cursor, image: { frame: Frame, hotspot: { x: f32, y: f32 } }? }
 ```
 
-1. Core bir `cursor` request'ini sadece etkin cursor değiştiğinde ve frame başına en çok bir kez gönderir. Etkin cursor'un kuralları [schema/03](schema/03-interaction-input.md)'tedir.
+1. Core bir `cursor` request'ini etkin cursor ya da cursor image'ının density'si değiştiğinde ve frame başına en çok bir kez gönderir. Etkin cursor'un kuralları [schema/03](schema/03-interaction-input.md)'tedir.
 2. `kind` `custom` olduğunda, ya da shell'in `launch.cursors`'ta listelemediği bir symbol olduğunda, `image` bulunur. `frame`, cursor'u mevcut density'de çizen küçük bir Frame'dir: `custom.image` vector'ünden ya da engine'in o symbol için taşıdığı vector'den. Shell onu renderer'a rasterize ettirir ve `hotspot`'u screen px olarak kullanır. Listede olmayan bir symbol image'sız gelirse shell `default`'u gösterir. macOS shell'i AppKit'in karşılığı olan her symbol'ü ve `hidden`'ı listeler; `move`, `wait`, `progress`, `help` ve `rotate`'in karşılığı yoktur.
 3. Bir `custom` image önce kendi doğal boyutuna, sonra oranı korunarak 64 × 64 px'e sığacak şekilde küçültülür.
 4. Touch pointer'da shell cursor göstermez.
@@ -529,7 +537,7 @@ Core bir `load` mesajını şu sırayla işler:
 2. Archive'ı okur.
 3. Mini-reader `package.dsn`'in header'ını okur ([01](01-syntax.md)). Major'ü engine çalıştırmıyorsa yükleme başarısızdır (D6009).
 4. Manifest'i okur. Engine manifest'in `engine` değerini karşılamıyorsa (§8.3) yükleme başarısızdır.
-5. Compile cache'te hash ve engine version'ı için bir sonuç varsa onu kullanır. Yoksa package'ı parse eder ve kontrol eder; check error'ı olan bir package reddedilir. Sonra derler. Language 1'in bir kısmını gerçekleyen bir engine build'i (ilk engine gibi, [mvp-subset.md](../mvp-subset.md)) derlerken package'ın kendi kodunda gerçeklemediği her yapıyı konumuyla bildirir (R7403) ve package'ı `engine` sebebiyle reddeder.
+5. Compile cache'te hash ve engine version'ı için bir sonuç varsa onu kullanır. Yoksa package'ı parse eder ve kontrol eder; check error'ı olan bir package reddedilir. Sonra derler. Language 1'in bir kısmını gerçekleyen bir engine build'i (ilk engine gibi, [engine-scope.md](../engine-scope.md)) derlerken package'ın kendi kodunda gerçeklemediği her yapıyı konumuyla bildirir (R7403) ve package'ı `engine` sebebiyle reddeder.
 6. `bindings`'i binding adapter'a verir. Geçersiz bir `bindings.json` yüklemeyi durdurmaz; her contract üyesi runtime'da `unbound` ile başarısız olur (R7302).
 7. `load-result { ok: true }` üretir ve `launch`'ı bekler.
 
@@ -717,7 +725,7 @@ Release, [decisions.md](../decisions.md)'deki temel kuralın app başına uygula
 2. Metni çalıştırmak. Metin `expr` verisine parse edilebilir. `expand` belge ifadelerini sadece kendisine verilen scope'a karşı değerlendirir ve hiçbir action çalıştırmaz ([08](08-document-editor.md)).
 3. Function tanımlamak ya da sınırsız döngü kurmak ([05](05-expressions-types-functions.md), [07](07-runtime.md)).
 4. Başka bir package'ın state'ini, host'unun state'ini, credential'ları ya da başka package'ların saklanan değerlerini okumak.
-5. Kullanıcının seçmediği, bırakmadığı ya da yapıştırmadığı bir dosyayı okumak.
+5. Kullanıcının seçmediği, bırakmadığı ya da yapıştırmadığı ve `system.store` ile erişim izni vermediği bir dosyayı okumak.
 6. Gesture chain dışında bir gesture-gated effect çalıştırmak (§12.3).
 7. Clipboard'u gesture chain dışında okumak. Private clipboard payload'unu başka bir package'tan okumak ([schema/03](schema/03-interaction-input.md)).
 8. Bir platform menüsü açmak. Platformun edit menüsünü sadece engine, text input'ların ve seçilebilir metnin yerleşik davranışı olarak ister; package onu sadece `prevent` ile iptal edebilir (§5.10 madde 4).
@@ -730,7 +738,7 @@ Gesture chain'in tanımı ve activation input'ları [06](06-behavior.md)'dadır.
 |---|---|
 | `copy` | hiçbir şey yazılmaz (R7102) |
 | `open url` | açılmaz (R7102) |
-| `system.clipboard.read`, `system.file.open`, `system.file.save`, `system.share.open`, `system.camera.capture`, `system.microphone.record`, `system.window.set-fullscreen`, `system.permissions.request` | handle takip eden bir task'ta `denied` hatasıyla biter (R7102) |
+| `system.clipboard.read`, `system.file.open`, `system.file.save`, `system.directory.open`, `system.store.create`, `system.store.open`, `system.store.export`, `system.share.open`, `system.camera.capture`, `system.microphone.record`, `system.window.set-fullscreen`, `system.permissions.request` | handle takip eden bir task'ta `denied` hatasıyla biter (R7102) |
 | izni `prompt` iken `system.notifications.show` | handle `denied` ile biter (R7102) |
 | sesli media oynatma | status `blocked` olur (§5.7) |
 
@@ -786,7 +794,7 @@ thing autosave
 
 1. Dosya ve decoder sınırları [02](02-package.md)'de, runtime sınırları [07](07-runtime.md)'dedir. Aynı image sınırları kullanıcı dosyalarına ve indirilen image'lara da uygulanır.
 2. SVG'de DOCTYPE, entity'ler ve dış referanslar yasaktır ([02](02-package.md)).
-3. Core hiçbir girdi yüzünden panic olmaz. `desen-frame`, `desen-core`, `desen-render-cpu` ve `desen-cli`'da `unsafe` yoktur (§1.2).
+3. Core hiçbir girdi yüzünden panic olmaz. Dil, renderer ve CLI dosya işlemlerinde `unsafe` yoktur; platform köprüleri §1.2'de sınırlandırılır.
 4. Tek bir cevap ya da chunk'ın boyutu sınırlıdır; aşan cevap `network` hatasıdır (R7303).
 
 ### 12.8 Bütünlük

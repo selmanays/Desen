@@ -1,8 +1,8 @@
 # Desen Language 1
 
-Son güncelleme: 2026-09-27 · Durum: detaylı spec
+Son güncelleme: 2026-10-04 · Durum: detaylı spec
 
-Bu klasör Desen dilinin ilk major'ünü, yani language 1'i (`desen 1`) ayrıntılı olarak tanımlar: bir `.dsn` metninin nasıl okunduğunu, bir package'ın nasıl kontrol edildiğini, bir tasarımın engine'de nasıl çalıştığını, editor'ün belgeyi nasıl değiştirdiğini ve engine'in dış dünyayla sınırını. Dilin onaylanmış çekirdeği [language.md](../language.md)'dir ve temel kuralları özetler. Bu spec o çekirdeği ayrıntılandırır ve onunla çelişemez; bir çelişki bu spec'in hatasıdır ve çekirdeğe göre düzeltilir. Ürün kararları [decisions.md](../decisions.md)'de, capability'ler [thing-ontology.md](../thing-ontology.md)'de, agent modeli [agent.md](../agent.md)'de, token mimarisi [tokens.md](../tokens.md)'de, ilk MVP [mvp.md](../mvp.md)'dedir; spec bunlara da uyar. Tasarımcı bu dili görmez; dili core okur, editor yazar.
+Bu klasör Desen dilinin ilk major'ünü, yani language 1'i (`desen 1`) ayrıntılı olarak tanımlar: bir `.dsn` metninin nasıl okunduğunu, bir package'ın nasıl kontrol edildiğini, bir tasarımın engine'de nasıl çalıştığını, editor'ün belgeyi nasıl değiştirdiğini ve engine'in dış dünyayla sınırını. Dilin onaylanmış çekirdeği [language.md](../language.md)'dir ve temel kuralları özetler. Bu spec o çekirdeği ayrıntılandırır ve onunla çelişemez; bir çelişki bu spec'in hatasıdır ve çekirdeğe göre düzeltilir. Ürün kararları [decisions.md](../decisions.md)'de, capability'ler [thing-ontology.md](../thing-ontology.md)'de, agent modeli [agent.md](../agent.md)'de, token mimarisi [tokens.md](../tokens.md)'de, ilk Desen App sürümü [sürüm 1](../../app/docs/version-1.md)'dedir; spec bunlara da uyar. Tasarımcı bu dili görmez; dili core okur, editor yazar.
 
 ## Chapter'lar
 
@@ -37,9 +37,9 @@ Bu klasör Desen dilinin ilk major'ünü, yani language 1'i (`desen 1`) ayrınt�
 4. **`desen::` engine tipleri.** Engine'in tanımladığı tipler kaynakta `desen::Name` diye yazılır (`desen::Point`, `desen::Error`); `data.schema` satırları onları bare yazar (`Point`). Yapısaldırlar. Tam liste [05](05-expressions-types-functions.md) §4'tedir. `desen` bir `uses` alias'ı olamaz (D6107), bu yüzden package tipleriyle çakışmazlar. `desen-frame`'in Frame, mesaj ve request tipleri Rust tipleridir ve `desen::` namespace'inde değildir ([09](09-engine-publish-security.md) §1.2).
 5. **Notlar.**
    - `> Açık soru:` kullanıcının bilerek açık bıraktığı bir soruyu işaretler. Spec onu karara bağlamaz; yanındaki değerler, örneğin options'taki `steps …` listeleri, geçici yer tutuculardır ve normatif değildir.
-   - `> Geçici:` Desen Editor tasarlanana kadar geçici olan bir editor UX kuralını işaretler ([08](08-document-editor.md) §8.1 madde 6).
+   - `> Geçici:` Desen App arayüzü olgunlaşana kadar geçici olan bir editor UX kuralını işaretler ([08](08-document-editor.md) §8.1 madde 6).
 6. **Version.** Language 1'in her şeyi `since: "1.0"`'dır. Bir major içinde dil sadece büyür ([01](01-syntax.md) §9, [09](09-engine-publish-security.md) §8).
-7. **Playground.** MVP playground'a ait kurallar (açılış, komutlar, Properties satırları) dil kuralı değildir; [mvp.md](../mvp.md)'dedir.
+7. **Desen App.** Desen App'e ait kurallar (açılış, komutlar, Properties satırları) dil kuralı değildir; [sürüm 1](../../app/docs/version-1.md)'dedir.
 
 ## Sözlük
 
@@ -47,9 +47,9 @@ Bu klasör Desen dilinin ilk major'ünü, yani language 1'i (`desen 1`) ayrınt�
 |---|---|
 | thing | Desen'in tek node'u. Adı, argument'ları, property'leri, child'ları ve note'u vardır. Rolü property'lerinden ve dosyasının yerinden çıkar ([03](03-things.md) §1). |
 | things | Child'ı olan bir thing'e verilen ad; ayrı bir tür değildir ([thing-ontology.md](../thing-ontology.md)). schema/00'ın options notasyonunda satırın adlandırabildiği thing'lerin kümesidir (§15.2). |
-| template | `structure.template: true` taşıyan thing. Sadece bir `templates/` dosyasının root'u olabilir. Tanımlandığı yerde çizilmez, sadece instance'larıyla var olur ([03](03-things.md) §2). |
+| template | `structure.template: true` taşıyan thing. Sadece bir page’in üst düzey thing’i olabilir. Tanımlandığı yerde çizilmez, sadece instance'larıyla var olur ([03](03-things.md) §2). |
 | instance | `structure.instance: button` ya da `ui::button` taşıyan thing. Argument satırları sadece instance'ta yazılır. Template'in davranışına ekler, onu değiştiremez ([03](03-things.md) §3, §5). |
-| screen | Bir `screens/` dosyasının root thing'i. Instance edilemez; `navigate` ve `open` ile mount edilir. Bir app'in `entry`'si bir screen'dir ([03](03-things.md) §12–§14). |
+| screen | Bir page’in `structure.screen: true` taşıyan üst düzey thing’i. Instance edilemez; `navigate` ve `open` ile mount edilir. Bir app'in `entry`'si bir screen'dir ([03](03-things.md) §12–§14). |
 | package | Tasarımcının yayınladığı birim: `.dsn` dosyaları ve asset'lerden oluşan bir klasör. Manifest'teki `owner/name` ile tanımlanır. `entry`'si varsa app'tir ([02](02-package.md)). |
 | library | `entry`'si olmayan package. Screen, contract ve sample taşımaz; template, type, variable ve asset sunar. Başka package'lara `uses` dependency'si olarak girer ([02](02-package.md) §5.4). |
 | handler | Key'i bir event olan, değeri bir action ya da action listesi olan property satırı: `interaction.pointer.click: toggle $open`. Prefix key'leri `events.on.*`, `events.capture.*` ve `events.listen.*`'dır ([06](06-behavior.md) §3). |
@@ -72,4 +72,4 @@ Kullanıcı şu soruları bilerek açık bıraktı. Language 1 onları karara ba
 3. **Localization stratejisi.** Mode'lar generic'tir: ayrılmış bir `locale` axis'i ve BCP 47 prefix fallback'i yoktur. Formatlama locale'i her zaman environment'tan gelir; çeviri metinleri bir `text` collection'ının mode'larında tutulabilir ([02](02-package.md) §8.7, [05](05-expressions-types-functions.md) §14.6).
 4. **Geliştirici tarafından gelen contract type'ları.** Geliştiricinin önce eklediği bir üye, result'u `any` olan bir taslak olarak girer ve yayınlanabilir: D4008 bir uyarıdır, tasarım alanları dinamik okur. Type'ların geliştirici tarafından gelmesi sonraki bir özelliktir ([04](04-state-data-contract.md) §11.4).
 5. **Package test dosyaları.** Language 1'de `tests/` ve `examples/` klasörleri yoktur (D6001) ve CLI'ın test komutu yoktur. Bir root'un editor'deki örnekleri `structure.example`'dan gelir; engine testleri Rust test suite'indedir ([02](02-package.md) §1, [09](09-engine-publish-security.md) §11).
-6. **Editor UX (geçici).** Komut seti, option set'leri, geçerlilik, history ve canvas yalıtımı normatiftir. Screen ve template başına page, etiket slug'ları, ikinci tıklamayla instance'ın içine girme gibi UX davranışları Desen Editor tasarlanana kadar geçicidir. Editor tasarımcının açıkça yazdığı bir satırı, özellikle bir instance override'ını, hiçbir zaman kendiliğinden silmez ([08](08-document-editor.md) §8.1).
+6. **Editor UX (geçici).** Komut seti, option set'leri, geçerlilik, history ve canvas yalıtımı normatiftir. Açılış page'i, etiket slug'ları, ikinci tıklamayla instance'ın içine girme gibi UX davranışları Desen App arayüzü olgunlaşana kadar geçicidir. Editor tasarımcının açıkça yazdığı bir satırı, özellikle bir instance override'ını, hiçbir zaman kendiliğinden silmez ([08](08-document-editor.md) §8.1).

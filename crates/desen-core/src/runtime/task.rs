@@ -40,6 +40,7 @@ pub(crate) fn begin(cx: &mut Cx<'_>, g: &mut G, kind: TaskKind, time: f64) {
         effects: Vec::new(),
         steps: 0,
     });
+    super::history::begin(cx.w, g, kind);
     transaction::open(cx, g);
 }
 
@@ -126,8 +127,20 @@ pub(crate) fn maintenance(cx: &mut Cx<'_>, g: &mut G) {
 /// Ends the open task: commits its initial transaction, settles it, then
 /// commits persistence (04 §3.4) and hands over its effects.
 pub(crate) fn end(cx: &mut Cx<'_>, g: &mut G) -> TaskResult {
+    let mut result = end_one(cx, g);
+    while let Some(delivery) = super::requests::next(cx.w) {
+        super::requests::begin_delivery(cx, g, delivery);
+        let follow_up = end_one(cx, g);
+        result.effects.extend(follow_up.effects);
+    }
+    super::requests::collect(cx, g);
+    result
+}
+
+fn end_one(cx: &mut Cx<'_>, g: &mut G) -> TaskResult {
     transaction::close(cx, g);
     settle(cx, g);
+    super::history::end(cx.w, g);
     commit_persistence(cx, g);
     cx.w.renames.clear();
     match cx.w.task.take() {

@@ -15,13 +15,15 @@ use super::appkit::{
 };
 use super::ffi::{self, BOOL, NO, Object};
 use super::foundation::NSBundle;
+use super::menu;
 use super::objc::{
     ClassBuilder, ClassRef, Error, Id, MainThread, Message, NSRect, NSSize, Sel, autoreleasepool, method,
     nil, object_type, sel, send, send_super,
 };
 use super::pasteboard::Pasteboard;
+#[cfg(feature = "app-tests")]
+use super::smoke;
 use super::view::{DesenView, Trace, ViewState};
-use super::{menu, smoke};
 use crate::args::{self, Command, Options, USAGE};
 use crate::events::is_command_key_up;
 use crate::runtime::clock::Clock;
@@ -162,6 +164,11 @@ pub fn main() -> ExitCode {
 
 /// Runs the app until its window closes or it quits.
 pub fn run(options: &Options) -> ExitCode {
+    #[cfg(not(feature = "app-tests"))]
+    if options.smoke.is_some() {
+        report("--smoke requires the app-tests feature");
+        return ExitCode::FAILURE;
+    }
     let Ok(mt) = MainThread::get() else {
         report("the app must run on the main thread");
         return ExitCode::FAILURE;
@@ -205,10 +212,17 @@ fn start(mt: MainThread, options: &Options) -> Result<(ExitCode, Option<Weak<Tra
             return Ok((ExitCode::FAILURE, None));
         }
     };
+    let bindings = match options.bindings.as_deref().map(std::fs::read).transpose() {
+        Ok(bindings) => bindings,
+        Err(error) => {
+            report(&format!("cannot read the supplied bindings: {error}"));
+            return Ok((ExitCode::FAILURE, None));
+        }
+    };
     let archives = Archives { given, bundled: bundle.resource("app", "dsnpkg").map(PathBuf::from) };
     let mut clock = Clock::new();
     let frame_name = data.frame_name();
-    let mut session = Session::open(clock.now(), archives, data);
+    let mut session = Session::open_with_bindings(clock.now(), archives, data, bindings);
     // A tick never waits for the disk; without a thread for it, stored
     // values are written as they come.
     if !session.write_in_background() {
@@ -257,17 +271,18 @@ fn start(mt: MainThread, options: &Options) -> Result<(ExitCode, Option<Weak<Tra
     let view = DesenView::new(mt, NSRect::new(0.0, 0.0, size.width, size.height), state)?;
     // The display link comes autoreleased: its pool ends before the run.
     autoreleasepool(|| view.attach(&window))?;
-    match smoke {
-        // A smoke run's window keeps no frame between runs.
-        Some(_) => smoke::place(&window),
-        None => {
-            match screen {
-                Some(frame) => window.set_frame_origin(frame.origin),
-                None => window.center(),
-            }
-            if options.size.is_none() {
-                window.set_frame_autosave_name(&frame_name)?;
-            }
+    // A development check's window keeps no frame between runs.
+    #[cfg(feature = "app-tests")]
+    if smoke.is_some() {
+        smoke::place(&window);
+    }
+    if smoke.is_none() {
+        match screen {
+            Some(frame) => window.set_frame_origin(frame.origin),
+            None => window.center(),
+        }
+        if options.size.is_none() {
+            window.set_frame_autosave_name(&frame_name)?;
         }
     }
 
@@ -286,6 +301,7 @@ fn start(mt: MainThread, options: &Options) -> Result<(ExitCode, Option<Weak<Tra
         window.order_front_regardless();
     }
 
+    #[cfg(feature = "app-tests")]
     let harness = match smoke {
         None => None,
         Some(end) => {
@@ -297,6 +313,7 @@ fn start(mt: MainThread, options: &Options) -> Result<(ExitCode, Option<Weak<Tra
 
     // The window closed. AppKit keeps a closed window alive for a while,
     // so the view leaves it now and goes with the last reference.
+    #[cfg(feature = "app-tests")]
     drop(harness);
     window.remove_content_view();
     drop(view);

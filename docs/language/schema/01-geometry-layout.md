@@ -41,7 +41,7 @@ Bu dosya ontology'nin 01 IDENTITY, 02 EXISTENCE, 03 GEOMETRY ve 04 LAYOUT alanla
 - `identity.role` serbest bir tasarım rolüdür. Editor onu layer ikonları ve gruplama için kullanır. Semantics tree, focus, cursor, hiçbir built-in davranış ve hiçbir kontrol onu okumaz; assistive technology'nin gördüğü sadece `accessibility.role`'dür.
 - `identity.tags` editor filtreleri içindir ve `hero in self.identity.tags` ile okunabilir. Başka etkisi yoktur.
 - `identity.metadata` araçlar için serbest data'dır. `label` anahtarı, değeri `text` olan editor katman etiketidir.
-- Editor'ün bu alanları nasıl gösterdiği (layer ikonları, gruplama, filtreler, katman etiketi) Desen Editor tasarlanana kadar geçici UX'tir ([08-document-editor](../08-document-editor.md)); runtime anlamları bu kurallardaki gibidir.
+- Editor'ün bu alanları nasıl gösterdiği (layer ikonları, gruplama, filtreler, katman etiketi) Desen App arayüzü olgunlaşana kadar geçici UX'tir ([08-document-editor](../08-document-editor.md)); runtime anlamları bu kurallardaki gibidir.
 
 ---
 
@@ -195,7 +195,7 @@ Placement = top | top-start | top-end | top-left | top-right
 | path | class | type | default | options | notes |
 |---|---|---|---|---|---|
 | `geometry.size` | group | — | — | enum fill, fit; token length | shorthand `length \| fill \| fit` → `width`, `height`. The size of the border box. |
-| `geometry.size.width` | leaf | `length \| fill \| fit` | `fit` | enum fill, fit; token length | `frame`. px, `%` of the containing box width (L15), `fill` (L3) or `fit` (L4). Reads the resolved value; the laid-out width is `bounds(local).width`. |
+| `geometry.size.width` | leaf | `length \| fill \| fit` | `fit` | enum fill, fit; token length | `frame`. px, `%` of the containing box width (L15), `fill` (L3) or `fit` (L4). Screen root: `length \| fit`; `fill` is D2406. Reads the resolved value; the laid-out width is `bounds(local).width`. |
 | `geometry.size.height` | leaf | `length \| fill \| fit` | `fit` | enum fill, fit; token length | `frame`. As `width`, vertically. |
 | `geometry.size.min` | group | — | — | token length | shorthand `length?` → `min.width`, `min.height`. Lower bounds. |
 | `geometry.size.min.width` | leaf | `length?` | `none` | token length | `none`: no lower bound; the automatic minimum applies while shrinking (L6). Rule G10. |
@@ -356,6 +356,7 @@ Ardından min ve max clamp eder (G10) ve aspect ratio uygulanır (G11). Negatif 
 **L4. `fit` ölçümü.**
 - **Available size.** Her child, parent'ının her eksende sunduğu available size'a karşı ölçülür: parent'ın content box boyutu biliniyorsa o; parent'ın o eksendeki boyutu da `fit` ve henüz bilinmiyorsa unbounded.
 - **Belirsiz referanslar.** Bir parent'ın bir eksendeki boyutu child'larından ölçülürken, child'ların o eksendeki `%` ve `fill` boyutları `fit` olarak ölçülür. Parent'ın boyutu belli olunca ona göre çözülürler.
+- **Sonsuz alan.** `scroll.pan.bounds: unbounded` olan bir scroller'ın kaydırılan ekseni sonlu boyut referansı sunmaz. Görünür kutu kameranın alanıdır; içerik Thing'lerini boyutlandırmaz. O eksendeki `%` ve `fill` içerikten ölçülür; Thing'in kendi boyutu çözüldükten sonra children'ı kendi parent kutusunu kullanır ([03](03-interaction-input.md) S3).
 - **İçerik fit boyutu.** Text: width = min(max-content width, available width), height = o genişlikte kırılmış text'in yüksekliği ([02-appearance-content](02-appearance-content.md)). Image ve video: natural size, available width'e orantılı küçültülmüş. Vector: viewBox boyutu ya da `path`'in bounds'u. Canvas: şekillerinin bounds'larının (0, 0)'dan birleşimi. Embedded ve audio: 0.
 - **Child'ların flow extent'i.** Flow algoritmasının (L5–L10) in-flow child'lara verdiği boyut. Flow dışı child'lar hiçbir zaman sayılmaz.
 - **Sonuç.** Her eksende `fit` = max(içerik fit boyutu, child'ların flow extent'i) + padding.
@@ -412,7 +413,7 @@ Layout dört frame leaf'in resolved değerlerini, diğer her leaf'in animated de
 
 **L12. Baseline'lar.** Bir thing'in ilk baseline'ı, varsa kendi text content'inin ilk baseline'ıdır. Yoksa, derinlik öncelikli aranarak baseline'ı olan ilk in-flow child'ının ilk baseline'ıdır. O da yoksa thing'in alt kenarıdır.
 
-**L13. Root'lar.** Bir screen root'u ve `open` ile açılan bir layer'ın root'u viewport'ta yerleşir: available size viewport'tur, `%` ve `fill` viewport'a göredir ve viewport'un başlangıcına yerleşir. Stretch edilmez: default `fit` ile fit boyutunu alır.
+**L13. Root'lar.** Bir screen root'u ve `open` ile açılan bir layer'ın root'u çalışan uygulamada viewport'ta yerleşir: available size viewport'tur, `%` viewport'a göredir ve viewport'un başlangıcına yerleşir. Screen root'un parent'ı yoktur; `geometry.size`, `.width` ve `.height` için `fill` geçersizdir (D2406). Bu sınır checker'da ve runtime değer denetiminde uygulanır; seçenek metadata'sı da aynı bağlam türünü kullanır. Child ve template kullanımında `fill` korunur. Root stretch edilmez: default `fit` ile fit boyutunu alır. Sonsuz çalışma alanında ise viewport kameradır; çizimin boyutu kendi Thing satırlarından ölçülür ([08](../08-document-editor.md) §9.3).
 
 **L14. Sayılar.** Layout f64 mantıksal px ile hesaplar ve hiç yuvarlamaz. Device pixel'e snapping sadece draw part'lar üretilirken yapılır ([09-engine-publish-security](../09-engine-publish-security.md)).
 

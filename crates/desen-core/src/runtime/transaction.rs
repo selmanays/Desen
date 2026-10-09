@@ -28,6 +28,8 @@ pub(crate) fn open(cx: &mut Cx<'_>, g: &mut G) {
         mount_seq: cx.w.mount_seq,
         root: cx.w.root,
         root_slot: cx.w.root_slot,
+        history: cx.w.history.checkpoint(),
+        requests: cx.w.requests.checkpoint(),
         ..Txn::default()
     });
 }
@@ -37,19 +39,43 @@ pub(crate) fn open(cx: &mut Cx<'_>, g: &mut G) {
 pub(crate) fn close(cx: &mut Cx<'_>, g: &mut G) {
     let Some(txn) = cx.w.txn.take() else { return };
     let change = live_change(cx, g, &txn);
-    if change.total <= LIVE_CELLS {
+    let requests = super::requests::live_change(cx, g, &change.references);
+    let total = change.total.saturating_sub(requests.removed).saturating_add(requests.added);
+    if total <= LIVE_CELLS {
         g.commit_savepoint();
         let live = &mut cx.w.live;
         for cell in change.gone {
             live.cells.remove(&cell);
+            live.handles.remove(&cell);
         }
         live.cells.extend(change.counted);
-        live.total = change.total;
+        for (cell, deltas) in change.handles {
+            let handles = live.handles.entry(cell).or_default();
+            for (id, delta) in deltas {
+                let next = handles.get(&id).copied().unwrap_or(0).saturating_add_signed(delta);
+                if next == 0 {
+                    handles.remove(&id);
+                } else {
+                    handles.insert(id, next);
+                }
+            }
+            if handles.is_empty() {
+                live.handles.remove(&cell);
+            }
+        }
+        live.total = total;
         live.written.clear();
+        super::requests::commit_live(cx.w, requests);
+        super::requests::commit(cx, g, txn.effects);
         commit(cx, g, txn);
+        super::history::commit(cx.w);
     } else {
+        let data = txn.data;
         g.rollback_savepoint();
         rollback(cx, g, txn);
+        if let Some(id) = data {
+            super::requests::reject_result(cx, id);
+        }
         cx.w.report(
             "R7206",
             format!(
@@ -113,6 +139,7 @@ fn rollback(cx: &mut Cx<'_>, g: &mut G, txn: Txn) {
     for (id, old) in txn.slots {
         if let Some(slot) = cx.w.slots.get_mut(id.0 as usize).and_then(Option::as_mut) {
             slot.copies = old.copies;
+            slot.applied_source = old.applied_source;
             slot.dirty = old.dirty;
             slot.renames_seen = old.renames_seen;
         }
@@ -144,6 +171,8 @@ fn rollback(cx: &mut Cx<'_>, g: &mut G, txn: Txn) {
     }
     cx.w.emits.truncate(txn.emits);
     cx.w.renames.truncate(txn.renames);
+    super::history::rollback(cx.w, txn.history);
+    cx.w.requests.rollback(g, txn.requests);
 }
 
 /// Writes a value the engine stage or the shell reports (a readout, an
@@ -165,12 +194,15 @@ struct Change {
     total: u64,
     gone: Vec<NodeId>,
     counted: Vec<(NodeId, (u64, Declared))>,
+    handles: Vec<(NodeId, BTreeMap<u64, i64>)>,
+    references: BTreeMap<u64, i64>,
 }
 
 fn live_change(cx: &mut Cx<'_>, g: &mut G, txn: &Txn) -> Change {
     let program = cx.w.program.clone();
     let live = &cx.w.live;
     let mut total = live.total;
+    let mut references = BTreeMap::new();
     let buried_copies: BTreeMap<CopyId, &Copy> = txn
         .buried
         .iter()
@@ -189,6 +221,11 @@ fn live_change(cx: &mut Cx<'_>, g: &mut G, txn: &Txn) -> Change {
             if let Some((count, _)) = live.cells.get(cell) {
                 total = total.saturating_sub(*count);
                 gone.push(*cell);
+                if let Some(handles) = live.handles.get(cell) {
+                    for (id, count) in handles {
+                        *references.entry(*id).or_insert(0) -= *count as i64;
+                    }
+                }
             }
         }
     }
@@ -210,23 +247,42 @@ fn live_change(cx: &mut Cx<'_>, g: &mut G, txn: &Txn) -> Change {
             }
         }
     }
-    let mut counter = Counter { types: &program.types, texts: BTreeMap::new(), added: 0, removed: 0 };
+    let mut counter = Counter::new(&program.types);
     let any = Type::Any;
     let mut counted = Vec::with_capacity(fresh.len() + rewritten.len());
+    let mut handles = Vec::new();
     for (cell, declared) in fresh {
         let ty = declared.ty(&program).unwrap_or(&any);
+        counter.handles.clear();
         let count = cx.read(g, cell).map_or(1, |value| counter.count(&value, ty));
         total = total.saturating_add(count);
         counted.push((cell, (count, declared)));
+        if !counter.handles.is_empty() {
+            merge_references(&mut references, &counter.handles);
+            handles.push((cell, std::mem::take(&mut counter.handles)));
+        }
     }
     // The old values stay alive while counting, as the text cache needs.
     for (cell, count, declared, before) in &rewritten {
         let ty = declared.ty(&program).unwrap_or(&any);
+        counter.handles.clear();
         let count = cx.read(g, *cell).map_or(1, |value| counter.recount(*count, before, &value, ty));
         total = total.saturating_add(count);
         counted.push((*cell, (count, *declared)));
+        counter.handles.retain(|_, delta| *delta != 0);
+        if !counter.handles.is_empty() {
+            merge_references(&mut references, &counter.handles);
+            handles.push((*cell, std::mem::take(&mut counter.handles)));
+        }
     }
-    Change { total, gone, counted }
+    references.retain(|_, delta| *delta != 0);
+    Change { total, gone, counted, handles, references }
+}
+
+fn merge_references(target: &mut BTreeMap<u64, i64>, changes: &BTreeMap<u64, i64>) {
+    for (id, delta) in changes {
+        *target.entry(*id).or_insert(0) += delta;
+    }
 }
 
 /// A mounted thing's state cells and where their types are declared: its
@@ -252,6 +308,13 @@ fn state_cells(program: &Program, w: &World, t: &ThingRec, out: &mut Vec<(NodeId
 /// Texts at least this long are counted once per count.
 const SHARED_TEXT: usize = 256;
 
+#[cfg(test)]
+thread_local! {
+    static COUNT_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static NODE_PROJECTIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static NODE_COMPARISONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Counts cells (07 §16): a scalar is 1 cell, a text 1 plus its code
 /// points, a list, record or map 1 plus its elements' cells, and a map's
 /// keys count as texts. The declared type tells a map from a record; a
@@ -265,13 +328,30 @@ struct Counter<'a> {
     /// recounted.
     added: u64,
     removed: u64,
+    /// Handle occurrences gained or lost in the counted parts.
+    handles: BTreeMap<u64, i64>,
+    direction: i64,
 }
 
 impl Counter<'_> {
+    fn new(types: &ProgramTypes) -> Counter<'_> {
+        Counter {
+            types,
+            texts: BTreeMap::new(),
+            added: 0,
+            removed: 0,
+            handles: BTreeMap::new(),
+            direction: 1,
+        }
+    }
+
     fn count(&mut self, value: &Value, ty: &Type) -> u64 {
+        #[cfg(test)]
+        COUNT_VISITS.with(|n| n.set(n.get() + 1));
         let any = Type::Any;
         let mut cells: u64 = 1;
         match value {
+            Value::Handle(handle) => *self.handles.entry(handle.id()).or_insert(0) += self.direction,
             Value::Text(text) => return self.text(text),
             Value::List(items) => {
                 let shape = self.shape(ty, value);
@@ -300,6 +380,8 @@ impl Counter<'_> {
             // A document node counts as its field record (08 §2.3–§2.6).
             Value::Expr(_) => {
                 if let Some(node) = value.as_node() {
+                    #[cfg(test)]
+                    NODE_PROJECTIONS.with(|n| n.set(n.get() + 1));
                     for (_, field) in crate::eval::node_map::node_fields(node).iter() {
                         cells = cells.saturating_add(self.count(field, &any));
                         if cells > LIVE_CELLS {
@@ -329,6 +411,10 @@ impl Counter<'_> {
     /// type: whole parts where they differ in kind, else a list's items by
     /// position and a record's fields by key, skipping shared parts.
     fn change(&mut self, old: &Value, new: &Value, ty: &Type) {
+        self.change_inner(old, new, ty, false);
+    }
+
+    fn change_inner(&mut self, old: &Value, new: &Value, ty: &Type, nodes_compared: bool) {
         if self.added > LIVE_CELLS {
             return;
         }
@@ -338,6 +424,7 @@ impl Counter<'_> {
             (Value::Record(a), Value::Record(b)) if Rc::ptr_eq(a, b) => {}
             (Value::Text(a), Value::Text(b)) if Rc::ptr_eq(a, b) => {}
             (Value::Expr(a), Value::Expr(b)) if Expr::ptr_eq(a, b) => {}
+            (Value::Handle(a), Value::Handle(b)) if a == b => {}
             (Value::List(a), Value::List(b)) => {
                 let shape = self.shape(ty, new);
                 let element = match &shape {
@@ -346,10 +433,10 @@ impl Counter<'_> {
                 };
                 let common = a.len().min(b.len());
                 for (item, was) in b.iter().zip(a.iter()) {
-                    self.change(was, item, element);
+                    self.change_inner(was, item, element, nodes_compared);
                 }
                 for was in &a[common..] {
-                    let cells = self.count(was, element);
+                    let cells = self.remove(was, element);
                     self.removed = self.removed.saturating_add(cells);
                 }
                 for item in &b[common..] {
@@ -361,7 +448,7 @@ impl Counter<'_> {
                 for (key, field) in b.iter() {
                     let field_ty = field_type(&shape, key);
                     match a.get(key) {
-                        Some(was) => self.change(was, field, field_ty),
+                        Some(was) => self.change_inner(was, field, field_ty, nodes_compared),
                         None => {
                             let key_cells = self.key_cells(&shape, key);
                             self.added = self.added.saturating_add(key_cells);
@@ -371,12 +458,40 @@ impl Counter<'_> {
                 }
                 for (key, was) in a.iter().filter(|(key, _)| b.get(key).is_none()) {
                     let cells =
-                        self.key_cells(&shape, key).saturating_add(self.count(was, field_type(&shape, key)));
+                        self.key_cells(&shape, key).saturating_add(self.remove(was, field_type(&shape, key)));
+                    self.removed = self.removed.saturating_add(cells);
+                }
+            }
+            (Value::Expr(a), Value::Expr(b)) => {
+                // Equal nodes have the same cell count without shared
+                // storage. Try whole-subtree equality once so an unequal
+                // result does not repeat that search at each depth.
+                if !nodes_compared {
+                    #[cfg(test)]
+                    NODE_COMPARISONS.with(|n| n.set(n.get() + 1));
+                    if a == b {
+                        return;
+                    }
+                }
+                // Nodes count as field records (08 §2.3–§2.6). Diff their
+                // fields too, so a changed node keeps its shared subtrees.
+                #[cfg(test)]
+                NODE_PROJECTIONS.with(|n| n.set(n.get() + 2));
+                let a = crate::eval::node_map::node_fields(a);
+                let b = crate::eval::node_map::node_fields(b);
+                for (key, field) in b.iter() {
+                    match a.get(key) {
+                        Some(was) => self.change_inner(was, field, &any, true),
+                        None => self.add(field, &any),
+                    }
+                }
+                for (_, was) in a.iter().filter(|(key, _)| b.get(key).is_none()) {
+                    let cells = self.remove(was, &any);
                     self.removed = self.removed.saturating_add(cells);
                 }
             }
             _ => {
-                let cells = self.count(old, ty);
+                let cells = self.remove(old, ty);
                 self.removed = self.removed.saturating_add(cells);
                 self.add(new, ty);
             }
@@ -388,6 +503,13 @@ impl Counter<'_> {
             let cells = self.count(value, ty);
             self.added = self.added.saturating_add(cells);
         }
+    }
+
+    fn remove(&mut self, value: &Value, ty: &Type) -> u64 {
+        self.direction = -1;
+        let cells = self.count(value, ty);
+        self.direction = 1;
+        cells
     }
 
     /// The cells of a field's key: none in a record, a text's in a map.
@@ -424,6 +546,11 @@ impl Counter<'_> {
     }
 }
 
+/// Counts an externally delivered value with the same rules as state.
+pub(crate) fn count_value(types: &ProgramTypes, value: &Value, ty: &Type) -> u64 {
+    Counter::new(types).count(value, ty)
+}
+
 /// The type of a field under a record's shape: its declared type in a
 /// record, the element type in a map, else `any`.
 fn field_type<'t>(shape: &'t Type, key: &str) -> &'t Type {
@@ -441,6 +568,239 @@ mod tests {
     use crate::runtime::NoCompute;
     use crate::runtime::tests::{Harness, package};
     use crate::runtime::world::Payload;
+    use std::cell::Cell;
+
+    #[test]
+    fn changed_nodes_keep_shared_subtrees_out_of_live_cell_recounts() {
+        use crate::syntax::node::{Node, expr};
+        let shared = expr(Node::List { items: vec![Value::Number(1.0); 200] });
+        let mut items = vec![shared; 256];
+        let old = expr(Node::List { items: items.clone() });
+        items[128] = expr(Node::List { items: vec![Value::Number(2.0)] });
+        let new = expr(Node::List { items });
+        let program = Program::new(&package("s", &[("screens/s.dsn", "thing s\n")])).unwrap();
+        let mut counter = Counter::new(&program.types);
+        let before = counter.count(&old, &Type::Any);
+        COUNT_VISITS.with(|n| n.set(0));
+        let counted = counter.recount(before, &old, &new, &Type::Any);
+        let visits = COUNT_VISITS.with(Cell::get);
+        assert_eq!(counted, counter.count(&new, &Type::Any));
+        assert!(visits < 500, "a changed node recounted {visits} values");
+    }
+
+    #[test]
+    fn handle_reference_recounts_visit_only_changed_parts() {
+        use crate::value::HandleRef;
+
+        let program = Program::new(&package("s", &[("screens/s.dsn", "thing s\n")])).unwrap();
+        let handle = HandleRef::new(1, Type::File, Rc::new(std::cell::RefCell::new(BTreeSet::new())));
+        let mut items = vec![Value::list(vec![Value::Handle(handle.clone()); 200]); 256];
+        let old = Value::list(items.clone());
+        items[128] = Value::list(vec![Value::Handle(handle.clone()); 199]);
+        let new = Value::list(items);
+        let mut counter = Counter::new(&program.types);
+        let before = counter.count(&old, &Type::Any);
+        assert_eq!(counter.handles, BTreeMap::from([(1, 51_200)]));
+        counter.handles.clear();
+        COUNT_VISITS.with(|n| n.set(0));
+        let after = counter.recount(before, &old, &new, &Type::Any);
+        assert_eq!(after, before - 1);
+        assert_eq!(counter.handles, BTreeMap::from([(1, -1)]));
+        assert!(COUNT_VISITS.with(Cell::get) < 500, "shared handle lists are not scanned again");
+    }
+
+    #[test]
+    fn aliases_share_one_handle_result_and_copied_state_counts_it_again() {
+        use desen_frame::message::{DataPart, DataReply, File, ReplyValue};
+
+        let source = "thing s\n  interaction.pointer.click: set $h = invoke system.directory.open()\n  interaction.pointer.double-click: if $h != none then set $aliases = [$h, $h]\n  interaction.pointer.context: [set $h = none, set $aliases = []]\n  state.local: { $h: handle<map<file>>?, $aliases: list<handle<map<file>>> = [], $copy: map<file> = {} }\n\n  thing copy\n    interaction.pointer.click: [stop, set $copy = $h.result ?? {}]\n\n  thing clear\n    interaction.pointer.click: [stop, set $copy = {}]\n";
+        let mut h = Harness::launch(&package("s", &[("screens/s.dsn", source)]));
+        let s = h.find("screens/s.dsn#s");
+        let baseline = h.rt.w.live.total;
+        h.click(s);
+        assert_eq!(h.rt.w.live.total, baseline + 2, "pending result and last are none scalars");
+        h.rt.data_task(
+            &mut *h.host,
+            2000.0,
+            &DataReply {
+                request: 1,
+                part: DataPart::End {
+                    value: ReplyValue::Record(vec![(
+                        "one.dsn".into(),
+                        ReplyValue::File(File {
+                            reference: 1,
+                            name: "one.dsn".into(),
+                            mime_type: "text/plain".into(),
+                            size: 0,
+                            bytes: Some(Vec::new()),
+                        }),
+                    )]),
+                },
+            },
+        );
+        assert_eq!(h.rt.w.live.total, baseline + 11, "the file map is ten cells, last is one");
+        h.fire(s, "interaction.pointer.double-click", Payload::none());
+        assert_eq!(h.rt.w.live.total, baseline + 13, "two aliases add their scalar references");
+        let copy = h.find("screens/s.dsn#s/copy");
+        h.click(copy);
+        assert_eq!(h.rt.w.live.total, baseline + 22, "copying the result into state counts its map again");
+        h.fire(s, "interaction.pointer.context", Payload::none());
+        assert_eq!(
+            h.rt.w.live.total,
+            baseline + 9,
+            "forgetting the final alias frees the handle contribution"
+        );
+        assert!(h.rt.w.live.handles.is_empty());
+        let clear = h.find("screens/s.dsn#s/clear");
+        h.click(clear);
+        assert_eq!(h.rt.w.live.total, baseline);
+        assert!(h.diagnostics().is_empty());
+    }
+
+    #[test]
+    fn a_response_handler_can_forget_its_handle_before_the_commit_is_counted() {
+        use desen_frame::message::{DataPart, DataReply, File, ReplyValue};
+
+        let source = "thing s\n  interaction.pointer.click: set $h = invoke system.file.open()\n  network.response($h): set $h = none\n  state.local: { $h: handle<list<file>>? }\n";
+        let mut h = Harness::launch(&package("s", &[("screens/s.dsn", source)]));
+        let s = h.find("screens/s.dsn#s");
+        let baseline = h.rt.w.live.total;
+        h.click(s);
+        h.rt.data_task(
+            &mut *h.host,
+            2000.0,
+            &DataReply {
+                request: 1,
+                part: DataPart::End {
+                    value: ReplyValue::List(vec![ReplyValue::File(File {
+                        reference: 1,
+                        name: "one.dsn".into(),
+                        mime_type: "text/plain".into(),
+                        size: 0,
+                        bytes: Some(Vec::new()),
+                    })]),
+                },
+            },
+        );
+        assert_eq!(h.rt.w.live.total, baseline);
+        assert!(h.rt.w.live.handles.is_empty());
+        assert!(h.diagnostics().is_empty());
+    }
+
+    #[test]
+    fn equal_unshared_nodes_keep_their_live_cell_counts_without_projection() {
+        use crate::syntax::node::{Node, expr};
+        use crate::value::Record;
+
+        fn nested(reverse: bool) -> Value {
+            let number = if reverse { Value::Length { px: 2.0, pct: 0.0 } } else { Value::Number(2.0) };
+            let mut fields = vec![
+                (Rc::from("number"), number),
+                (Rc::from("text"), Value::text("İstanbul")),
+                (Rc::from("length"), Value::length(4.0, 25.0).unwrap()),
+            ];
+            if reverse {
+                fields.reverse();
+            }
+            let record = Value::record(fields.into_iter().collect::<Record>());
+            expr(Node::Call {
+                function: Rc::from("concat"),
+                args: vec![expr(Node::List {
+                    items: vec![
+                        expr(Node::Record { entries: vec![(Rc::from("value"), record)] }),
+                        Value::None,
+                        Value::Boolean(true),
+                    ],
+                })],
+            })
+        }
+
+        let program = Program::new(&package("s", &[("screens/s.dsn", "thing s\n")])).unwrap();
+        let mut counter = Counter::new(&program.types);
+        let equal = [
+            (expr(Node::Var { name: Rc::from("x") }), expr(Node::Var { name: Rc::from("x") })),
+            (nested(false), nested(true)),
+        ];
+        for (old, new) in &equal {
+            let (Value::Expr(a), Value::Expr(b)) = (old, new) else { panic!() };
+            assert!(!Expr::ptr_eq(a, b));
+            assert_eq!(old, new);
+            let before = counter.count(old, &Type::Any);
+            let expected = counter.count(new, &Type::Any);
+            assert_eq!(before, expected);
+            NODE_PROJECTIONS.with(|n| n.set(0));
+            NODE_COMPARISONS.with(|n| n.set(0));
+            COUNT_VISITS.with(|n| n.set(0));
+            assert_eq!(counter.recount(before, old, new, &Type::Any), expected);
+            assert_eq!(NODE_PROJECTIONS.with(Cell::get), 0, "equal nodes need no field records");
+            assert_eq!(NODE_COMPARISONS.with(Cell::get), 1);
+            assert_eq!(COUNT_VISITS.with(Cell::get), 0, "equal nodes need no cell recount");
+        }
+
+        let changed = [
+            (expr(Node::Var { name: Rc::from("x") }), expr(Node::Var { name: Rc::from("longer") })),
+            (nested(false), expr(Node::List { items: vec![Value::text("different")] })),
+            (
+                expr(Node::Record {
+                    entries: vec![(Rc::from("a"), Value::Number(1.0)), (Rc::from("b"), Value::None)],
+                }),
+                expr(Node::Record {
+                    entries: vec![(Rc::from("b"), Value::None), (Rc::from("a"), Value::Number(1.0))],
+                }),
+            ),
+        ];
+        for (old, new) in &changed {
+            assert_ne!(old, new);
+            let before = counter.count(old, &Type::Any);
+            let expected = counter.count(new, &Type::Any);
+            assert_eq!(counter.recount(before, old, new, &Type::Any), expected);
+        }
+
+        // The structural comparison of an unequal node must not repeat
+        // through the lists and records between its descendant nodes.
+        let chain = |text: &str| {
+            (0..24).fold(Value::text(text), |child, _| {
+                expr(Node::Record { entries: vec![(Rc::from("child"), Value::list(vec![child]))] })
+            })
+        };
+        let old = chain("before");
+        let new = chain("after");
+        let before = counter.count(&old, &Type::Any);
+        let expected = counter.count(&new, &Type::Any);
+        NODE_COMPARISONS.with(|n| n.set(0));
+        assert_eq!(counter.recount(before, &old, &new, &Type::Any), expected);
+        assert_eq!(NODE_COMPARISONS.with(Cell::get), 1, "an unequal subtree is compared once");
+
+        // Independent nodes within an ordinary container each get their
+        // own comparison, rather than inheriting another node's result.
+        let old = Value::list(equal.iter().map(|(old, _)| old.clone()).collect::<Vec<_>>());
+        let new = Value::list(equal.iter().map(|(_, new)| new.clone()).collect::<Vec<_>>());
+        let before = counter.count(&old, &Type::Any);
+        let expected = counter.count(&new, &Type::Any);
+        NODE_COMPARISONS.with(|n| n.set(0));
+        NODE_PROJECTIONS.with(|n| n.set(0));
+        assert_eq!(counter.recount(before, &old, &new, &Type::Any), expected);
+        assert_eq!(NODE_COMPARISONS.with(Cell::get), equal.len());
+        assert_eq!(NODE_PROJECTIONS.with(Cell::get), 0);
+
+        // Shared text keeps the boundary fixture small. Its count still
+        // includes every occurrence, and one additional scalar exceeds it.
+        let text = Value::text(&"x".repeat(1 << 20));
+        let text_cells = counter.count(&text, &Type::Any);
+        let mut items = vec![text; (LIVE_CELLS / text_cells) as usize];
+        let base = expr(Node::List { items: items.clone() });
+        let remaining = LIVE_CELLS - counter.count(&base, &Type::Any);
+        items.push(Value::text(&"x".repeat((remaining - 1) as usize)));
+        let old = expr(Node::List { items: items.clone() });
+        let equal = expr(Node::List { items: items.clone() });
+        assert_eq!(counter.count(&old, &Type::Any), LIVE_CELLS);
+        assert_eq!(counter.recount(LIVE_CELLS, &old, &equal, &Type::Any), LIVE_CELLS);
+        items.push(Value::Boolean(false));
+        let over = expr(Node::List { items });
+        let expected = counter.count(&over, &Type::Any);
+        assert_eq!(expected, LIVE_CELLS + 1);
+        assert_eq!(counter.recount(LIVE_CELLS, &equal, &over, &Type::Any), expected);
+    }
 
     /// The tally holds exactly the state cells of the mounted things, each
     /// with the count a count from scratch gives its value.
@@ -456,7 +816,7 @@ mod tests {
         let mut mounted: Vec<NodeId> = cells.iter().map(|(cell, _)| *cell).collect();
         mounted.sort();
         assert_eq!(tallied, mounted, "the tally counts the mounted state cells");
-        let mut counter = Counter { types: &program.types, texts: BTreeMap::new(), added: 0, removed: 0 };
+        let mut counter = Counter::new(&program.types);
         let mut total = 0;
         for (cell, (count, declared)) in h.rt.w.live.cells.clone() {
             let value = h.rt.g.read(cell, &mut NoCompute).unwrap_or(Value::None);

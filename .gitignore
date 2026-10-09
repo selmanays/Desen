@@ -2,3 +2,5 @@
 /target/
 /.work/
 /.claude/
+/npm/desen/dist/
+/npm/desen/web/

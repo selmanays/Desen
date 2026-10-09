@@ -21,6 +21,25 @@ const NO_MODS = mods(false, false, false, false);
 const P = { x: 10.5, y: 20.25 };
 const FILE = { reference: 9n, name: 'a.png', mimeType: 'image/png', size: 3n, bytes: Uint8Array.of(1, 2, 3) };
 
+const directoryOutput = {
+  type: 'tick', frame: null, requests: [{ type: 'directory-open', id: 300n }], inputs: [],
+  schedule: { due: null, vsync: false }, diagnostics: [],
+};
+strictEqual(encodeOutput(directoryOutput)[4], 16);
+deepStrictEqual(decodeOutput(encodeOutput(directoryOutput)), directoryOutput);
+
+for (const operation of ['create', 'open', 'read', 'write', 'history', 'export']) {
+  const output = {
+    ...directoryOutput,
+    requests: [{ type: 'store', id: 300n, operation, store: 'capability', prefix: 'document.desen',
+      revision: 'head', label: 'Save point', files: [{ path: 'assets/font.bin', bytes: Uint8Array.of(0, 255, 1) }] }],
+  };
+  strictEqual(encodeOutput(output)[4], 17);
+  deepStrictEqual(decodeOutput(encodeOutput(output)), output);
+}
+const conflictMessage = { t: 1, type: 'data', request: 1n, part: { type: 'error', kind: 'conflict', message: 'The head changed.' } };
+deepStrictEqual(decodeMessage(encodeMessage(conflictMessage)), conflictMessage);
+
 const ENVIRONMENT = {
   viewport: { width: 1280, height: 800, safeArea: { top: 1, right: 2, bottom: 3, left: 4 } },
   density: 2,

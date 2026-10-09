@@ -56,6 +56,93 @@ fn unbounded_pan_keeps_any_offset_on_scrolled_axes() {
 }
 
 #[test]
+fn unbounded_free_content_keeps_authored_sizes_across_viewports() {
+    let mut scene = Scene::new(800.0, 600.0);
+    let scroller = scene.root(Style {
+        flow: Flow::Free,
+        scroll: Some(Scroll { pan_bounds: PanBounds::Unbounded, ..scroll(ScrollAxis::Both) }),
+        ..sized(SizeValue::Fill, SizeValue::Fill)
+    });
+    let fixed = scene.add(scroller, sized(px(240.0), px(160.0)));
+    let inner = scene.add(fixed, sized(SizeValue::Fill, SizeValue::Fill));
+    let filled = scene.add(scroller, sized(SizeValue::Fill, SizeValue::Fill));
+    scene.add(filled, sized(px(70.0), px(30.0)));
+    let percent = scene.add(scroller, sized(pct(50.0), pct(50.0)));
+    scene.add(percent, sized(px(90.0), px(40.0)));
+    let clamped = scene.add(
+        scroller,
+        Style {
+            max_width: Some(Length::px(160.0)),
+            min_height: Some(Length::px(90.0)),
+            aspect_ratio: Some(2.0),
+            ..sized(SizeValue::Fill, SizeValue::Fit)
+        },
+    );
+    scene.add(clamped, sized(px(300.0), px(10.0)));
+    let natural = scene
+        .add(scroller, Style { content: Content::Natural { width: 640.0, height: 480.0 }, ..Style::DEFAULT });
+
+    for viewport in [Size::new(800.0, 600.0), Size::new(320.0, 240.0), Size::new(1200.0, 800.0)] {
+        scene.env.viewport = viewport;
+        assert!(!scene.run().unsettled);
+        for (id, size) in [
+            (fixed, Size::new(240.0, 160.0)),
+            (inner, Size::new(240.0, 160.0)),
+            (filled, Size::new(70.0, 30.0)),
+            (percent, Size::new(90.0, 40.0)),
+            (clamped, Size::new(160.0, 90.0)),
+            (natural, Size::new(640.0, 480.0)),
+        ] {
+            assert_eq!(scene.frame(id).size(), size, "node {id} at {viewport:?}");
+        }
+    }
+}
+
+#[test]
+fn unbounded_pan_leaves_unscrolled_axes_bounded() {
+    let mut scene = Scene::new(300.0, 200.0);
+    let scroller = scene.root(Style {
+        flow: Flow::Free,
+        scroll: Some(Scroll { pan_bounds: PanBounds::Unbounded, ..scroll(ScrollAxis::Vertical) }),
+        ..sized(SizeValue::Fill, SizeValue::Fill)
+    });
+    let child = scene.add(scroller, sized(SizeValue::Fill, SizeValue::Fill));
+    scene.add(child, sized(px(70.0), px(30.0)));
+    for viewport in [Size::new(300.0, 200.0), Size::new(600.0, 400.0)] {
+        scene.env.viewport = viewport;
+        assert!(!scene.run().unsettled);
+        assert_eq!(scene.frame(child).size(), Size::new(viewport.width, 30.0));
+    }
+}
+
+#[test]
+fn unbounded_linear_content_uses_its_own_extent_for_fill_and_stretch() {
+    let mut scene = Scene::new(300.0, 200.0);
+    let scroller = scene.root(Style {
+        flow: Flow::Horizontal,
+        gap: 10.0,
+        scroll: Some(Scroll { pan_bounds: PanBounds::Unbounded, ..scroll(ScrollAxis::Both) }),
+        ..sized(SizeValue::Fill, SizeValue::Fill)
+    });
+    let fitted = scene.add(scroller, Style::DEFAULT);
+    scene.add(fitted, sized(px(80.0), px(40.0)));
+    let filled = scene.add(
+        scroller,
+        Style {
+            grow: 1.0,
+            content: Content::Natural { width: 50.0, height: 20.0 },
+            ..sized(SizeValue::Fill, SizeValue::Fill)
+        },
+    );
+    for viewport in [Size::new(300.0, 200.0), Size::new(800.0, 600.0)] {
+        scene.env.viewport = viewport;
+        assert!(!scene.run().unsettled);
+        assert_rect(scene.frame(fitted), rect(0.0, 0.0, 80.0, 40.0));
+        assert_rect(scene.frame(filled), rect(90.0, 0.0, 50.0, 40.0));
+    }
+}
+
+#[test]
 fn zoom_is_clamped_and_shrinks_the_extent() {
     let mut scene = Scene::new(800.0, 600.0);
     let config = Scroll { zoom: 2.0, zoom_min: 0.5, zoom_max: 4.0, ..scroll(ScrollAxis::Vertical) };
@@ -334,6 +421,104 @@ fn a_measurement_that_differs_from_the_estimate_asks_for_another_pass() {
     let report = scene.run();
     assert!(!report.unsettled);
     assert_close(scene.frame(rows[4]).y, 250.0);
+}
+
+#[test]
+fn a_measured_virtual_container_uses_real_nested_fit_sizes() {
+    let mut scene = Scene::new(800.0, 600.0);
+    let scroller = scene.root(Style {
+        scroll: Some(Scroll { virtualization: true, ..Scroll::default() }),
+        ..sized(px(300.0), px(200.0))
+    });
+    let group = scene.add(scroller, Style { each_group: Some(1), ..Style::DEFAULT });
+    let mut rows = Vec::new();
+    let mut children = Vec::new();
+    for index in 0..40 {
+        let row = scene.add(group, Style { each_group: Some(2), ..Style::DEFAULT });
+        rows.push(row);
+        children.push(scene.add(row, sized(px(10.0), px(if index % 2 == 0 { 20.0 } else { 60.0 }))));
+    }
+    scene.run();
+    assert_eq!(scene.layout.node(group).unwrap().measured, Some(Size::new(300.0, 1600.0)));
+    assert_eq!(scene.frame(group).height, 1600.0);
+    assert!(scene.layout.node(*rows.last().unwrap()).unwrap().culled);
+    assert!(!scene.layout.laid_out_last(&scene.tree, *children.last().unwrap()));
+}
+
+#[test]
+fn an_unbounded_fit_scroller_measures_nested_virtual_items_to_size_its_viewport() {
+    let mut scene = Scene::new(800.0, 600.0);
+    let scroller = scene.root(Style {
+        scroll: Some(Scroll { virtualization: true, ..Scroll::default() }),
+        gap: 4.0,
+        padding: Padding::all(8.0),
+        ..sized(px(320.0), SizeValue::Fit)
+    });
+    let mut groups = Vec::new();
+    for count in [1, 0, 0, 0, 2] {
+        let group = scene
+            .add(scroller, Style { width: SizeValue::Fill, each_group: Some(1), gap: 2.0, ..Style::DEFAULT });
+        groups.push(group);
+        let header = scene.add(
+            group,
+            Style {
+                width: SizeValue::Fill,
+                each_group: Some(2),
+                flow: Flow::Horizontal,
+                gap: 6.0,
+                padding: Padding::all(6.0),
+                ..Style::DEFAULT
+            },
+        );
+        scene.text(header, Style { each_group: Some(3), ..Style::DEFAULT }, "v");
+        scene.text(header, Style { each_group: Some(3), ..Style::DEFAULT }, "Heading");
+        for index in 0..count {
+            let row = scene.add(
+                group,
+                Style { each_group: Some(2), gap: 2.0, padding: Padding::all(4.0), ..Style::DEFAULT },
+            );
+            scene.text(row, Style { each_group: Some(4), ..Style::DEFAULT }, "Label");
+            scene.text(
+                row,
+                Style { each_group: Some(4), text_input: true, padding: Padding::all(4.0), ..Style::DEFAULT },
+                "Value",
+            );
+            if index == 1 {
+                scene.text(
+                    row,
+                    Style { each_group: Some(4), ..Style::DEFAULT },
+                    "This longer note wraps below the field's value.",
+                );
+            }
+        }
+    }
+    assert!(!scene.run().unsettled);
+    assert_rect(scene.frame(scroller), rect(0.0, 0.0, 320.0, 414.0));
+    assert_close(state(&scene, scroller).content_size.height, 414.0);
+    assert_eq!(state(&scene, scroller).extent, Point::ZERO);
+    for (group, (y, height)) in
+        groups.iter().zip([(8.0, 92.0), (104.0, 32.0), (140.0, 32.0), (176.0, 32.0), (212.0, 194.0)])
+    {
+        assert_rect(scene.frame(*group), rect(8.0, y, 304.0, height));
+        assert!(!scene.layout.node(*group).unwrap().culled);
+    }
+
+    // A max or aspect ratio bounds a fit viewport, so off-window copies
+    // still use estimates and stay culled.
+    for ratio in [false, true] {
+        let mut bounded = Scene::new(800.0, 600.0);
+        let (scroller, rows, _) = virtual_list(&mut bounded, 1000, 0.0);
+        let style = bounded.style(scroller);
+        style.height = SizeValue::Fit;
+        if ratio {
+            style.aspect_ratio = Some(1.5);
+        } else {
+            style.max_height = Some(Length::px(200.0));
+        }
+        assert!(!bounded.run().unsettled);
+        assert_close(bounded.frame(scroller).height, 200.0);
+        assert!(bounded.layout.node(rows[8]).unwrap().culled);
+    }
 }
 
 #[test]
@@ -774,4 +959,35 @@ fn intrinsic_size_is_the_unconstrained_natural_size() {
     assert_close(scene.frame(card).width, 50.0);
     let intrinsic = scene.layout.intrinsic_size(&scene.tree, card, &mut scene.text);
     assert_eq!(intrinsic, Size::new(92.0, 24.0));
+}
+
+#[test]
+fn changed_descendants_invalidate_virtual_item_measurements() {
+    let mut scene = Scene::new(300.0, 400.0);
+    let scroller = scene.root(Style {
+        scroll: Some(Scroll { virtualization: true, ..scroll(ScrollAxis::Vertical) }),
+        ..sized(px(300.0), px(400.0))
+    });
+    let mut bodies = Vec::new();
+    let mut groups = Vec::new();
+    for _ in 0..20 {
+        let group = scene.add(scroller, Style { each_group: Some(1), ..Style::DEFAULT });
+        scene.add(group, sized(px(100.0), px(20.0)));
+        bodies.push(scene.add(group, sized(px(100.0), px(180.0))));
+        groups.push(group);
+    }
+    for _ in 0..3 {
+        if !scene.run().unsettled {
+            break;
+        }
+    }
+    for body in bodies {
+        scene.style(body).visible = false;
+    }
+    assert!(!scene.run().unsettled);
+    assert_eq!(state(&scene, scroller).content_size.height, 400.0);
+    for (i, group) in groups.iter().enumerate() {
+        assert_eq!(scene.frame(*group).height, 20.0);
+        assert_eq!(scene.frame(*group).y, i as f64 * 20.0);
+    }
 }

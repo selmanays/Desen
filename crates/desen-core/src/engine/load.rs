@@ -182,7 +182,7 @@ mod tests {
         let bytes = archive(&[("package.dsn", MANIFEST), ("screens/home.dsn", "thing home\n")]);
         let loaded = load_document(&load(bytes.clone())).unwrap();
         assert_eq!(loaded.hash, sha256(&bytes));
-        assert!(loaded.package.screens.contains_key("home"));
+        assert!(loaded.package.screen("home").is_some());
     }
 
     #[test]
@@ -287,10 +287,10 @@ mod tests {
 
     #[test]
     fn loads_the_playground() {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../playground.desen");
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app/app.desen");
         let archive = crate::base::archive::archive_folder(&dir).unwrap();
         let loaded = load_document(&load(archive.to_bytes())).unwrap();
-        assert!(loaded.package.screens.contains_key("playground"));
-        assert_eq!(loaded.package.templates.len(), 8);
+        assert!(loaded.package.screen("playground").is_some());
+        assert_eq!(loaded.package.templates().count(), 16);
     }
 }

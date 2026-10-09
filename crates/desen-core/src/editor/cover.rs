@@ -33,6 +33,17 @@ fn group_of(key: &str) -> Option<&'static SchemaEntry> {
     None
 }
 
+/// A one-leaf shorthand and its leaf name the same editable value.
+/// Reuse the existing line, including its note, instead of making a tie.
+pub(crate) fn single_leaf_line<'a>(thing: &'a Thing, key: &str) -> Option<&'a str> {
+    let group = group_of(key)?;
+    let [leaf] = group.covers else { return None };
+    if key != group.path && key != *leaf {
+        return None;
+    }
+    thing.properties.iter().find(|(k, _)| k == group.path || k == leaf).map(|(k, _)| k.as_str())
+}
+
 /// A constant line value: a literal, a token or a negated token. The
 /// minimal cover rewrites a group's lines only when every one of them is.
 pub fn constant(value: &Value) -> bool {
