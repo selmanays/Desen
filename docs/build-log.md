@@ -2,6 +2,15 @@
 
 Desen'in geliştirilmesinde yapılanların kısa kaydı. En yeni kayıt en üsttedir.
 
+## 2026-10-10
+
+**01:59 — Desen App ve ortak altyapının main'e integrasyonu.** Kurucunun onayıyla önceki App aşamaları ve bu bakım [PR #2](https://github.com/selmanays/Desen/pull/2) üzerinden aynı geçmişte toplanır. Boş/multi-root Page, bağımsız template ve varyantlar, tasarlanmış property/layer/mark akışları, hareket/boyutlandırma, proje açma/oluşturma ve kayıt/geçmiş/yerel yayın korunur. App paketi ortak ürün crate'lerine veya npm paketine gömülmez.
+
+- Genel odak action/scope, autofocus, geri dönüş, yönlü gezinme ve Unicode typeahead uygulandı. Değişmeyen kaynak listesi, leaf bağımlılığı ve odak haritalarındaki tekrar işler kaldırıldı. Dil kuralı, App tasarımı veya hız bütçesi değiştirilmedi. Odak ve performans aşamaları bağımsız ajanlarca sekiz hata türüne göre incelendi; yeni regresyonların temel sürümde başarısızlığı doğrulandı.
+- Kayıtlı geliştirici build'i gerçek binding metni ve engine sürümüyle tutulur. Güvenli pull, uygun yeni yayını alır, binding'i korur ve yerel kaynak değişikliğini reddeder. npm ve Mac mimarisine uygun registry paketleri hazırlandı; içerik ve checksum doğrulandı. Public servis/npm yayını yapılmadı; host/alan adı ve geçerli npm erişimi gerekiyor.
+- Son `sh scripts/check.sh` bütünüyle geçti: 1.247 core, 125 App arayüz testi ve üç release yeniden kurma kanıtı (913,21 s), WASM/npm/web kontrolleri. Son gerçek macOS pencere smoke testi geçti. Release seçim ortancası 13,47/16 ms, property kaydı 36,64/50 ms, yeniden açma 8,83/100 ms. İnsan kabulü ayrıca kalır.
+- İlk panel 36,98 ms, ilk Thing ekleme 58,56 ms; bu gerçek kurulum maliyetleri ve nadir hareket sıçramasının nedeni açık. WASM hareketinde 16 ms üstü kareler var; büyük liste/maddeleşme yol haritası kapanmadı. [Son ölçümler](performance.md). Web yalnız 8000'de ve macOS son ürün binary'siyle yeniden açıldı; binary/WASM kopyalarının hash eşitliği doğrulandı. Alttaki kayıtlar kendi tarihlerindeki dal durumunu anlatır.
+
 ## 2026-10-05
 
 **01:46 — Genel Thing boyutlandırma ve App tutamaçları (yerel dal).** `manipulation.resizable` engine desteği tamamlandı; `lock-aspect-ratio` gerçek başlangıç oranını korur. Kenar/köşe, pointer capture, iptal, son bırakma hareketi, kamera ve autoscroll genel davranışlardır. Engine geometri veya görünür tutamaç üretmez.
