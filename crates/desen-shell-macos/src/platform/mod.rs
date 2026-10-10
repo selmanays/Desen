@@ -38,6 +38,7 @@ pub mod settings;
 pub mod smoke;
 pub mod surface;
 pub mod text;
+pub mod url;
 pub mod view;
 
 #[cfg(test)]

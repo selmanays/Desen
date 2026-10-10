@@ -1,6 +1,6 @@
 # Desen App sürüm 1: insan koşusu ve görsel kontrol
 
-Son güncelleme: 2026-10-10
+Son güncelleme: 2026-10-11
 
 Kurucunun Desen App sürüm 1'i elle denemesi için iki liste: kısa koşu ve görsel kontrol ([sürüm 1](version-1.md), Başarı ölçütü).
 
@@ -15,17 +15,17 @@ Kurucunun Desen App sürüm 1'i elle denemesi için iki liste: kısa koşu ve g�
 
 ## Kayıt ve yayınlama — 9 Ekim 2026
 
-Web ve registry için `sh app/scripts/web.sh`, native App için `sh app/scripts/macos.sh` kullanılır. macOS başlatıcısı registry'yi başlatmaz; yayın kontrolünde aynı 8000 sunucusu açık kalmalıdır. Yerel kayıt sunucusuz da çalışır. Bu yeni kontroller henüz insan kabulü sayılmaz.
+`sh app/scripts/web.sh` arayüz, hesap API'si ve registry'yi aynı 8000 adresinde başlatır. `sh app/scripts/macos.sh` native App'i bu servislere bağlar; hesap kaydı ve yayın için servisler açık kalmalıdır. Aşağıdaki güncel hesap kontrolleri henüz insan kabulü sayılmaz.
 
-- [ ] Yeni projede Save project ile boş bir depo seç; gerçek kayıt konumunu ve Saved bilgisini gör. Web klasör seçme API'si yoksa tarayıcı konumu açık yazsın; API varken izin reddi sessizce tarayıcı kaydına geçmesin.
+- [ ] Girişten sonra New project ile bir hesap projesi oluştur. Save now ve otomatik kayıt klasör seçtirmeden hesaba yazsın; Saved ve Saved to your account bilgilerini gör.
 - [ ] Bir Thing ekle/düzenle; önce Unsaved changes/Saving, sonra Saved gör. İlk yazma sürerken başka değişiklik yap; o da kaydedilsin.
-- [ ] History’den adlandırılmış nokta oluştur; uygulamayı yeniden açıp Open project ile kaynak `desen.package` ve kardeş `history/` klasörünün bulunduğu depoyu aç. Aynı kayıtlar kalsın; oturum undo'su açılış belgesinin öncesine gitmesin.
+- [ ] History’den adlandırılmış nokta oluştur; uygulamayı yeniden açıp girişten sonra projeler listesinden aynı projeyi seç. Aynı kayıtlar kalsın; oturum undo'su açılış belgesinin öncesine gitmesin.
 - [ ] Eski kaydı Restore ile aç; sonraki kayıt silinmesin, yeni revision oluşsun. Oturum içi geri al eski kayda dönüşü geri alabilsin.
-- [ ] Export al; ZIP içinde tek kaynak `desen.package` ve kardeş history dosyalarını gör. ZIP'i çıkarıp Open project ile yeniden aç; geçmiş korunsun. İptal edilen seçici belgeyi bozmasın. Tarayıcı deposunda kayıt yaptıysan Export almayı da dene.
-- [ ] App’in kendi `app/project/` kayıtlı projesini Open project ile aç; aynı depodaki History kayıtlarını ve tuvalde History/Publish template’lerini incele.
+- [ ] Export, ardından Download ZIP'e bas; ZIP içinde tek kaynak `desen.package` ve kardeş `history/` dosyalarını gör. ZIP'i çıkarıp Open project ile içe aktar: kaynaklar yeni hesap projesine geçsin, klasör geçmişi hesabın geçmişi yerine yazılmasın. İptal edilen seçici belgeyi bozmasın.
+- [ ] App’in kendi `app/project/` projesini Open project ile içe aktar; tuvalde History/Publish template’lerini incele. History yeni hesap projesinin kayıtlarını göstersin; klasördeki geçmiş değişmesin.
 - [ ] Eksik taslağı kaydet; Publish hata versin. Geçerli entry screen’i olan bir tasarımın kayıt revision’ını yayınla; sonuç kimlik ve sürümü göstersin.
-- [ ] Başarılı yayından sonra komut görünsün; Copy command ile kopyala. Global npm kurulumundan sonra ayrı boş geliştirici klasöründe bu tek `desen pull … --registry …` komutunu çalıştır; tasarım ve binding iskeleti gelsin. Yayın başarısızsa yeni komut üretilmesin. Public adres kurulana kadar loopback komutunu aynı bilgisayarda dene.
-- [ ] `run` içeren npm sürümünde geliştirici aynı klasörde `desen run` çalıştırsın; verilen yerel adresi açınca çekilen tasarım görünsün. Birden fazla package varsa `--package` seçimi istensin. App/registry sunucusu kapalıyken de tasarım açılabilsin; contract çağrıları yalnız gerçek binding'leriyle çalışsın. Aynı cihazdaki elle denemede 8000'i kullanan App sunucusunu önce kapat.
+- [ ] Başarılı yayından sonra komut görünsün; Copy command ile kopyala. Bağımsız beta9 CLI'ı kurup ayrı boş geliştirici klasöründe bu tek `desen pull …` komutunu çalıştır; tasarım ve binding iskeleti gelsin. Yerel yayın komutu açık `--registry` adresi taşısın. Yayın başarısızsa yeni komut üretilmesin.
+- [ ] Aynı klasörde `desen run` çalıştır; verilen yerel adresi açınca çekilen tasarım görünsün. Birden fazla package varsa `--package` seçimi istensin. Backend gerektirmeyen tasarım App/registry kapalıyken de açılsın; contract çağrıları gerçek binding'leriyle çalışsın. Aynı cihazdaki elle denemede 8000'i kullanan App sunucusunu önce kapat. Public npm beta7 eski runtime taşır; yeni özellikler için bağımsız beta9 kullanılır.
 - [ ] Yayından sonra tasarımı değiştir; önceki yayın değişmesin. Yeniden yayınla; yeni sürüm oluşsun.
 - [ ] Web ve macOS’ta aynı kayıt/yayın akışlarını dene. Registry kapalıysa hata gör; kaydedilmiş tasarım ve son başarılı yayın bilgisi kaybolmasın.
 - [ ] Geliştirici binding’leri doldurup `desen register --registry …` çalıştırsın. Tasarımcı yeni uygun sürüm yayınladığında App'in verdiği çekiş komutu kaynak kopyasını yenilesin ve binding metnini korusun; yerel kaynak değişikliğini ezmesin. Yeni binding isteyen bir yayında önceki uygun sürüm gelsin.
@@ -93,11 +93,11 @@ Web ve registry için `sh app/scripts/web.sh`, native App için `sh app/scripts/
 
 ## Proje oturumu
 
-- [ ] Web ve macOS açılışında tuval, Pages, Templates ve Layers boştur; App'in tasarımı otomatik açılmaz.
+- [ ] Web ve macOS açılışında giriş, geçerli oturum varsa hesap projeleri görünsün; App'in tasarımı otomatik açılmasın. Girişten sonra projeler listesinden seçmeden editör açılmasın.
 - [ ] New project pencere açsın; ana panelde paket kimliği input'u olmasın. Pencerede `desen/demo` yazıp Create project veya Enter ile boş page oluştur; hiçbir Screen/Thing/entry oluşmasın.
 - [ ] Pencerede kimliği değiştirip Cancel veya Escape ile kapat: belge ve geri alma geçmişi korunsun. Hatalı kimlikte pencere açık kalsın ve hata alanın altında görünsün.
 - [ ] Pencere açıkken Tab yalnız pencerenin kontrollerini dolaşsın; geri alma kimlik taslağını değiştirsin, arkadaki belgeyi değiştirmesin.
-- [ ] Open project: `app/project/` klasörünü seç; gerçek App tasarımı, bağımsız template’leri, örnekleri ve kalıcı geçmişi açılsın.
+- [ ] Open project: `app/project/` klasörünü seç; gerçek App tasarımı, bağımsız template’leri ve örnekleri yeni hesap projesinde açılsın. Sonraki kayıtlar bu projeye yazılsın; klasör geçmişi hesaba taşınmasın.
 - [ ] Açma seçicisini iptal et: belge, page, seçim ve geri alma geçmişi korunsun.
 - [ ] Hatalı package klasörünü aç: hata panelde görünsün, mevcut belge korunsun.
 - [ ] Bir düzenleme yap, sonra başka proje aç veya New project ve Create project ile yeni oturum başlat: geri al önceki projeyi getirmesin; yeni düzenleme geri/ileri alınabilsin.
@@ -105,7 +105,7 @@ Web ve registry için `sh app/scripts/web.sh`, native App için `sh app/scripts/
 ## Başlarken
 
 1. `sh app/scripts/web.sh` çalıştır ve http://127.0.0.1:8000/ adresini aç.
-2. App boş açılır. Kendi tasarımını incelemek için Open project'e bas ve `app/project/` klasörünü seç. Kaynak ve kalıcı geçmiş birlikte açılır; Save project ve sonraki otomatik kayıt aynı konuma yazar. Yeni projenin ilk kaydı için boş klasör seçilir; içinde `desen.package/` ve kardeş `history/` oluşur. Yenileme boş çalışma alanına döner.
+2. Giriş yap; projeler sayfası açılsın. Kendi tasarımını incelemek için Open project'e bas ve `app/project/` klasörünü seç. Kaynaklar yeni hesap projesine aktarılır; Save now ve otomatik kayıt bu projeye yazar. Yenilemeden sonra projeler listesinden yeniden açılır; klasörün eski geçmişi hesaba taşınmaz.
 
 ## Kısa koşu
 
@@ -213,7 +213,7 @@ Kısa koşunun yazmadığı satırlar (editor'ün kendi state'ini okurlar; tam k
 Open project ile `app/project/` klasörünü seç; ardından page'leri açarak bak. Aynı kareler kendini kuran editörden `target/engine-tests/rebuild-*.png` olarak yazılır: package açıldıktan sonra, her page, bir seçim çerçevesi ve içine girilmiş bir instance.
 
 - [ ] App paketi açılınca canvas `playground`'un iki örneğini soldan sağa çizer: `empty` ve `in-use`. Her örneğin adı root'unun hemen üstündedir. İkincisini görmek için canvas'ı sağa kaydır.
-- [ ] `empty`'de çizilen editor'ün Pages'i, Layers'ı ve canvas'ı boştur. `in-use` küçük bir örnek projeyi gösterir: Pages'te ve Layers'ta onu, canvas'ında `home`'u. Hiçbir şey seçili değildir ve Properties çizilmez.
+- [ ] `empty` giriş tasarımını gösterir. `in-use` küçük bir örnek projeyi gösterir: Pages'te ve Layers'ta onu, canvas'ında `home`'u. Hiçbir şey seçili değildir ve Properties çizilmez.
 - [ ] Pages çalışma alanlarını, Templates bağımsız tanımları kısa adlarıyla listeler; `selection-mark` ve `example-name` dahil.
 - [ ] `tool-button`: üç çeşitte de `Button` yazısı vardır; `active` mavi ve beyaz yazılı, `disabled` soluktur. Gövdenin altında ayrı `label` katmanı bulunur.
 - [ ] Toolbar'daki Delete hiçbir şey seçili değilken soluktur ve basılmaz; silinmesine izin verilen bir thing seçilince koyulaşır.

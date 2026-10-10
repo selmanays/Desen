@@ -19,6 +19,7 @@ pub mod draw;
 pub mod facts;
 pub mod hit;
 pub mod input;
+mod links;
 pub mod load;
 pub mod pipeline;
 pub mod program;
@@ -310,16 +311,65 @@ impl Engine {
     /// One frame (07 §2.2) at time `t`.
     fn tick(&mut self, t: f64) -> TickOutput {
         let mut out = TickOutput::default();
+        let mut clocks = self.program.clock_timers();
         for queued in self.stream.take() {
+            self.clock_tasks(&mut clocks, queued.message.t, false, &mut out);
             self.task(queued, &mut out);
         }
         out.inputs.extend(self.dropped.drain(..).map(|id| InputResult { id, consumed: false }));
         if self.phase == Phase::Launched {
+            self.clock_tasks(&mut clocks, t, true, &mut out);
             self.frame(t, &mut out);
+        }
+        if let Some(due) = self.program.clock_due() {
+            out.schedule.due = Some(out.schedule.due.map_or(due, |other| other.min(due)));
         }
         coalesce_storage(&mut out.requests);
         out.diagnostics = self.take_diagnostics();
         out
+    }
+
+    /// Coalesces unobserved clock buckets between messages, preserving
+    /// each message's view of time and the same-time message-first rule.
+    fn clock_tasks(
+        &mut self,
+        clocks: &mut [crate::runtime::ClockTimer],
+        t: f64,
+        inclusive: bool,
+        out: &mut TickOutput,
+    ) {
+        let mut due = Vec::new();
+        for clock in clocks.iter() {
+            let mut time = crate::eval::env::stepped_time(t, clock.step);
+            if !inclusive && time >= t {
+                time = crate::eval::env::stepped_time(t.next_down(), clock.step);
+            }
+            if time < clock.due {
+                continue;
+            }
+            due.push((*clock, time));
+        }
+        due.sort_by(|(a, ta), (b, tb)| ta.total_cmp(tb).then_with(|| a.order.cmp(&b.order)));
+        due.dedup_by(|(_, a), (_, b)| a == b);
+        for (_, time) in due {
+            let mut ready = Vec::new();
+            for clock in clocks.iter_mut() {
+                let value = crate::eval::env::stepped_time(time, clock.step);
+                if value >= clock.due {
+                    ready.push(*clock);
+                    clock.due = crate::runtime::clocks::next_boundary(time, clock.step);
+                }
+            }
+            let effects = self.program.clock_task(&self.pipeline.geometry(), &ready, time);
+            let task = TaskOut {
+                requests: effects.requests,
+                focus: effects.focus,
+                diagnostics: self.program.take_diagnostics(),
+                ..TaskOut::default()
+            };
+            self.finish_task(task, time, out);
+            self.dirty = true;
+        }
     }
 
     /// Steps 5–8 of a frame: layout, paint and the outputs.
@@ -347,7 +397,7 @@ impl Engine {
         // A focus move shows its thing (06 §7.8): the first layout of the
         // phase lays it out and computes the reveal from its own positions.
         if let Some(thing) = self.input.take_reveal() {
-            self.pipeline.reveal(thing, t);
+            self.pipeline.reveal_focus(thing, t);
         }
         if let Some(thing) = self.input.manipulating_thing() {
             self.pipeline.suppress_anchoring(thing);
@@ -388,11 +438,12 @@ impl Engine {
         }
         // The semantics diff of the same layout (09 §5.9). It reads leaves,
         // so the paint is remembered with the scene version after it.
-        out.semantics = self.semantics.update(
+        out.semantics = self.semantics.update_link_focus(
             &mut *self.program,
             &self.pipeline,
             view.density,
             self.input.focus.focused_thing(),
+            self.input.focused_run(&self.pipeline),
             report.passes > 0,
         );
         if paint {
@@ -467,7 +518,7 @@ impl Engine {
                     task.focus.extend(effects.focus);
                     task.diagnostics.extend(program.take_diagnostics());
                     if let Some(thing) = self.input.take_reveal() {
-                        pipeline.reveal(thing, t);
+                        pipeline.reveal_focus(thing, t);
                     }
                 };
             self.pipeline.layout_phase_with_completion(&mut *self.program, view, editing, &mut layout_task)
@@ -567,13 +618,11 @@ impl Engine {
                         InputKind::Clipboard(clipboard) => self.input.clipboard_input(&mut cx, clipboard),
                         InputKind::SelectAll => self.input.select_all_input(&mut cx),
                         InputKind::Gesture(gesture) => self.input.gesture_input(&mut cx, gesture),
-                        // Drops, assistive actions, back and deep links are
-                        // outside the first engine (docs/mvp-subset.md):
-                        // they are reported unconsumed.
-                        InputKind::Drop(_)
-                        | InputKind::Assist(_)
-                        | InputKind::Back
-                        | InputKind::DeepLink { .. } => {}
+                        InputKind::Assist(assist) => {
+                            self.input.assist_link(&mut cx, assist, self.semantics.link_target(&assist.node))
+                        }
+                        // Drops, back and deep links are reported unconsumed.
+                        InputKind::Drop(_) | InputKind::Back | InputKind::DeepLink { .. } => {}
                     }
                 }
                 let consumed = task.consumed;
@@ -684,7 +733,7 @@ impl Engine {
             capture.map(|c| resolved_at(Some(c))),
             self.input.zone_cursor(&self.pipeline, self.environment.density),
             false,
-            false,
+            hit.and_then(|h| hits.get(h)).is_some_and(|h| links::at(&self.pipeline, h.id, pointer).is_some()),
             hit.map(|h| resolved_at(Some(h))),
         );
         if self.cursor == Some(effective) {

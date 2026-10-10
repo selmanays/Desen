@@ -36,10 +36,15 @@ use desen_core::base::sha256::{Sha256, to_hex};
 use desen_render_cpu::Renderer;
 
 use super::layers;
-use super::playground_scenario::project;
 use super::playground_scenario::{H, ROOT, W, debug_hash, environment, key};
+use super::playground_scenario::{cloud, project};
 use super::script::{Act, AnswerKey, Mistake, Step};
 use super::ui;
+
+#[path = "publish_bridge.rs"]
+mod publish_bridge;
+#[path = "store_bridge.rs"]
+mod store_bridge;
 
 /// Where the canvas draws the open page: the nodes under it are the design,
 /// not the editor.
@@ -148,6 +153,9 @@ pub struct Driver {
     pub faults: Vec<String>,
     requests: Vec<Request>,
     trace: Option<Trace>,
+    store: Option<store_bridge::Bridge>,
+    cloud: Option<cloud::Cloud>,
+    publisher: Option<publish_bridge::Bridge>,
 }
 
 /// A line per tick output, each naming the step it belongs to: its frame,
@@ -181,6 +189,62 @@ impl Driver {
     }
 
     fn start(archive: Vec<u8>, traced: bool) -> Driver {
+        Self::start_with_bridge(archive, traced, None, true, None)
+    }
+
+    /// Open the user's durable project through the ordinary Store reply.
+    #[allow(dead_code)]
+    pub fn start_with_store(archive: Vec<u8>, path: &std::path::Path) -> Result<Driver, String> {
+        if cloud::bindings(&archive).is_some() {
+            return Err("filesystem authoring needs the captured Store-capable editor baseline".into());
+        }
+        let bridge = store_bridge::Bridge::new(path)?;
+        Ok(Self::start_with_bridge(archive, false, Some(bridge), true, None))
+    }
+
+    /// Launch an editor with an empty destination; New project and Save are UI acts.
+    #[allow(dead_code)]
+    pub fn start_with_empty_store(archive: Vec<u8>, path: &std::path::Path) -> Result<Driver, String> {
+        if cloud::bindings(&archive).is_some() {
+            return Err("filesystem authoring needs the captured Store-capable editor baseline".into());
+        }
+        let bridge = store_bridge::Bridge::new(path)?;
+        if std::fs::read_dir(path).map_err(|error| error.to_string())?.next().is_some() {
+            return Err("a new project needs an empty destination".into());
+        }
+        Ok(Self::start_with_bridge(archive, false, Some(bridge), false, None))
+    }
+
+    /// The captured editor opens a saved project and publishes through the
+    /// existing loopback registry's ordinary HTTP endpoint.
+    #[allow(dead_code)]
+    pub fn start_with_publication(
+        archive: Vec<u8>,
+        project: &std::path::Path,
+        token: &std::path::Path,
+    ) -> Result<Driver, String> {
+        if cloud::bindings(&archive).is_some() {
+            return Err("bootstrap publication needs the captured Store-capable editor baseline".into());
+        }
+        let store = store_bridge::Bridge::new(project)?;
+        let publisher = publish_bridge::Bridge::new(&archive, token)?;
+        Ok(Self::start_with_bridge(archive, false, Some(store), true, Some(publisher)))
+    }
+
+    fn start_with_bridge(
+        archive: Vec<u8>,
+        traced: bool,
+        mut store: Option<store_bridge::Bridge>,
+        open: bool,
+        publisher: Option<publish_bridge::Bridge>,
+    ) -> Driver {
+        let bindings =
+            publisher.as_ref().map(|bridge| bridge.bindings.clone()).or_else(|| cloud::bindings(&archive));
+        let mut cloud =
+            if publisher.is_none() { bindings.as_ref().map(|_| cloud::Cloud::new()) } else { None };
+        if open && let Some(host) = &mut cloud {
+            host.seed(&archive, "Chosen project");
+        }
         let mut driver = Driver {
             engine: Engine::new(),
             t: 1.0,
@@ -193,6 +257,9 @@ impl Driver {
             inputs: 0,
             faults: Vec::new(),
             requests: Vec::new(),
+            store: None,
+            cloud,
+            publisher,
             trace: traced.then(|| Trace {
                 renderer: Renderer::new(),
                 pixels: vec![0; (W * H * 4) as usize],
@@ -200,7 +267,7 @@ impl Driver {
                 lines: Vec::new(),
             }),
         };
-        let load = Load { archive: archive.clone(), hash: None, bindings: None };
+        let load = Load { archive: archive.clone(), hash: None, bindings };
         let reply = driver.engine.send(Message { t: driver.t, body: MessageBody::Load(load) });
         assert!(matches!(&reply, Reply::Load(r) if r.ok), "the playground loads: {reply:?}");
         let launch = Launch {
@@ -214,6 +281,16 @@ impl Driver {
         let reply = driver.engine.send(Message { t: driver.t, body: MessageBody::Launch(launch) });
         assert!(matches!(reply, Reply::None), "the playground launches: {reply:?}");
         driver.settle();
+        if !open {
+            driver.store = store;
+            return driver;
+        }
+        if driver.cloud.is_some() {
+            let selected =
+                driver.control("button", "Chosen project").expect("the authenticated project list");
+            driver.press(&selected).expect("open the chosen cloud project");
+            return driver;
+        }
         let open = driver.control("button", "Open project").expect("the Open project button");
         driver.press(&open).expect("press Open project");
         let request = driver
@@ -226,9 +303,13 @@ impl Driver {
             .expect("Open project requests a folder");
         driver.requests.clear();
         driver.t += 1.0;
-        driver
-            .engine
-            .send(Message { t: driver.t, body: MessageBody::Data(project::open_reply(request, &archive)) });
+        let reply = if let Some(bridge) = &mut store {
+            bridge.open(request).expect("the selected project opens")
+        } else {
+            project::open_reply(request, &archive)
+        };
+        driver.engine.send(Message { t: driver.t, body: MessageBody::Data(reply) });
+        driver.store = store;
         driver.settle();
         driver
     }
@@ -259,6 +340,13 @@ impl Driver {
             panic!("a tick answers with a tick")
         };
         self.ticks += 1;
+        let output_hash = |value: &dyn std::fmt::Debug| {
+            let Some(cloud) = &self.cloud else { return debug_hash(value) };
+            let text = cloud.canonical_debug(&format!("{value:?}"));
+            let mut hash = Sha256::new();
+            hash.update(text.as_bytes());
+            to_hex(&hash.finish())
+        };
         if let Some(trace) = &mut self.trace {
             let pixels = match &out.frame {
                 Some(frame) => {
@@ -273,9 +361,9 @@ impl Driver {
                 "{} {}: frame {} pixels {pixels} semantics {} requests {} inputs {} schedule {} diagnostics {}",
                 self.ticks,
                 trace.step,
-                debug_hash(&out.frame),
-                debug_hash(&out.semantics),
-                debug_hash(&out.requests),
+                output_hash(&out.frame),
+                output_hash(&out.semantics),
+                output_hash(&out.requests),
                 debug_hash(&out.inputs),
                 debug_hash(&out.schedule),
                 debug_hash(&out.diagnostics),
@@ -302,8 +390,49 @@ impl Driver {
                 self.faults.push(format!("a storage request: {request:?}"));
             }
         }
+        let mut replied = false;
+        if let Some(cloud) = &mut self.cloud {
+            for request in &out.requests {
+                for body in cloud.respond_request(request) {
+                    self.t += 1.0;
+                    self.engine.send(Message { t: self.t, body });
+                    replied = true;
+                }
+            }
+        }
+        if let Some(bridge) = &mut self.store {
+            for request in &out.requests {
+                if matches!(request, Request::Store { .. }) {
+                    match bridge.handle(request) {
+                        Ok(reply) => {
+                            self.t += 1.0;
+                            self.engine.send(Message { t: self.t, body: MessageBody::Data(reply) });
+                            replied = true;
+                        }
+                        Err(why) => self.faults.push(why),
+                    }
+                }
+            }
+        }
+        if let Some(publisher) = &mut self.publisher {
+            for request in &out.requests {
+                if let Request::Http(request) = request {
+                    match publisher.handle(request) {
+                        Ok(responses) => {
+                            for response in responses {
+                                self.t += 1.0;
+                                self.engine
+                                    .send(Message { t: self.t, body: MessageBody::Response(response) });
+                            }
+                            replied = true;
+                        }
+                        Err(why) => self.faults.push(why),
+                    }
+                }
+            }
+        }
         self.requests.extend(out.requests);
-        out.semantics.is_none() && !out.schedule.vsync
+        !replied && out.semantics.is_none() && !out.schedule.vsync
     }
 
     /// Ticks until a frame changes no semantics and asks for no next frame.
@@ -815,7 +944,10 @@ impl Driver {
     pub fn perform(&mut self, step: &Step) -> Result<(), String> {
         if !matches!(
             &step.act,
-            Act::CreateDeclaration { .. } | Act::SetDeclaration { .. } | Act::ApplyDeclarations
+            Act::CreateDeclaration { .. }
+                | Act::SetDeclaration { .. }
+                | Act::RemoveDeclaration { .. }
+                | Act::ApplyDeclarations
         ) && let Ok(button) = self.control("button", "Declarations")
             && state(&button, "expanded") == Some("true")
         {
@@ -827,6 +959,7 @@ impl Driver {
                 self.create_declaration(kind, name, result.as_deref())
             }
             Act::SetDeclaration { target, text } => self.set_declaration(target, text),
+            Act::RemoveDeclaration { target } => self.remove_declaration(target),
             Act::ApplyDeclarations => self.apply_declarations(),
             Act::Create { kind } => self.create(kind),
             Act::PageName { text } => self.page_name(text),
@@ -858,6 +991,58 @@ impl Driver {
     /// No runtime error and no storage request so far.
     pub fn check_faults(&self) -> Result<(), String> {
         if self.faults.is_empty() { Ok(()) } else { Err(self.faults.join("\n")) }
+    }
+
+    /// A real press on the App's Save control, followed by its Store reply.
+    #[allow(dead_code)]
+    pub fn save_project(&mut self) -> Result<(), String> {
+        let button =
+            self.control("button", "Save now").or_else(|_| self.control("button", "Save project"))?;
+        self.press(&button)?;
+        self.check_faults()?;
+        if let Some(cloud) = &self.cloud {
+            if cloud.requests.iter().any(|request| request.method == desen_frame::HttpMethod::Put) {
+                return Ok(());
+            }
+            return Err("Save produced no authenticated project write".into());
+        }
+        let bridge = self.store.as_ref().ok_or("no durable project was selected")?;
+        if bridge.writes == 0 {
+            return Err("Save produced no durable Store write".into());
+        }
+        Ok(())
+    }
+
+    /// Publish the selected saved head using visible controls, then save the
+    /// version and dependency changes returned by the publication receipt.
+    #[allow(dead_code)]
+    pub fn publish_saved_project(&mut self) -> Result<desen_core::base::json::Json, String> {
+        let button = self.control("button", "Publish")?;
+        self.press(&button)?;
+        let selected = self.control("button", "Publish selected revision")?;
+        self.press(&selected)?;
+        self.check_faults()?;
+        let receipt =
+            self.publisher.as_ref().and_then(|publisher| publisher.receipt.clone()).ok_or_else(|| {
+                let messages = self
+                    .editor()
+                    .map(|node| node.name.clone())
+                    .filter(|name| !name.is_empty())
+                    .collect::<Vec<_>>();
+                format!("Publish produced no successful receipt; visible text: {messages:?}")
+            })?;
+        let text = |key| match receipt.get(key) {
+            Some(desen_core::base::json::Json::String(value)) => Ok(value.as_str()),
+            _ => Err(format!("publication receipt has no {key}")),
+        };
+        let result = format!("Published {}@{}", text("identity")?, text("version")?);
+        if !self.editor().any(|node| node.name == result) {
+            return Err(format!("the App did not display `{result}`"));
+        }
+        let close = self.control("button", "Close")?;
+        self.press(&close)?;
+        self.save_project()?;
+        Ok(receipt)
     }
 
     fn new_project(&mut self, identity: &str) -> Result<(), String> {
@@ -947,6 +1132,18 @@ impl Driver {
             return Ok(());
         }
         Err("the declaration draft was not committed".into())
+    }
+
+    fn remove_declaration(&mut self, target: &str) -> Result<(), String> {
+        self.open_declarations()?;
+        let (subject, member) = target.rsplit_once('/').ok_or("declaration value has no member")?;
+        let declaration = self.control("button", subject)?;
+        self.press(&declaration)?;
+        let field = self.control("textbox", "Declaration member")?;
+        self.write(&field, member)?;
+        let remove = self.control("button", "Remove declaration value")?;
+        self.press(&remove)?;
+        Ok(())
     }
 
     fn create(&mut self, kind: &str) -> Result<(), String> {
@@ -1120,7 +1317,7 @@ impl Driver {
         let field = self.reveal_field(Some(key))?;
         self.write(&field, text)?;
         let shown = self.value(&Self::field_suffix(Some(key)));
-        if shown.as_deref() != Some(text) {
+        if shown.as_deref() != Some(text) && !(text.is_empty() && shown.is_none()) {
             return Err(format!("the row `{key}` shows {shown:?}"));
         }
         let error = self.by_suffix(&Self::error_suffix(Some(key)))?.map(|n| n.name);

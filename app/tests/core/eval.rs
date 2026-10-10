@@ -150,10 +150,11 @@ fn screen_env() -> FakeEnv {
         .var("completedResize", Value::None)
         .var("writing", Value::None)
         .var("reading", Value::None)
-        .var("publishReading", Value::None)
+        .var("cloudReading", Value::None)
+        .var("creating", Value::None)
         .var("publishing", Value::None)
         .var("savedDocument", Value::None)
-        .var("store", Value::None)
+        .var("cloud", Value::None)
         .var("saveError", Value::None)
         .var("tool", sym("select"))
         .var("nodes", list(vec![]));

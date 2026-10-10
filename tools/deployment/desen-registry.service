@@ -1,0 +1,19 @@
+[Unit]
+Description=Desen public design registry and CLI releases
+After=network.target
+
+[Service]
+User=desen
+Group=desen
+UMask=0077
+ExecStart=/srv/desen/current/bin/desen-registry --root /srv/desen/registry --token-file /srv/desen/private/registry-token --public-url https://desen.run/ --port 8083 --cli-releases /srv/desen/current/distribution
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/srv/desen/registry
+
+[Install]
+WantedBy=multi-user.target

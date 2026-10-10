@@ -27,7 +27,7 @@ use super::facts::{self, Facts, ScrollSources};
 use super::hit::HitNode;
 use super::scene::{Geometry, Live, Scene, SceneThing, ThingId};
 use super::style::{Leaves, ScrollState, layout_style};
-use super::text::{paragraph_kind, text_style};
+use super::text::{paragraph_kind, text_spans, text_style};
 
 /// LAYOUT_PASSES (07 §17): layout passes per frame.
 pub const LAYOUT_PASSES: usize = 3;
@@ -45,6 +45,13 @@ pub struct View {
     pub density: f64,
     /// `responsive.preference.direction`.
     pub direction: Direction,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Reveal {
+    thing: ThingId,
+    range: Option<(usize, usize)>,
+    t: f64,
 }
 
 /// What a thing shows as text.
@@ -370,6 +377,7 @@ pub struct Pipeline {
     /// The parent of every listed thing, for readouts of things not laid
     /// out yet.
     pub(super) parents: BTreeMap<ThingId, ThingId>,
+    pub(super) links: BTreeMap<ThingId, Vec<super::links::Link>>,
     /// The engine's pointer and caret for their readouts.
     pub(super) live: Live,
     slots: Vec<Slot>,
@@ -396,7 +404,7 @@ pub struct Pipeline {
     sync: Vec<(ThingId, Leaf, Value)>,
     /// The thing a focus move went to, which the next layout shows (06
     /// §7.8), and the time of that frame.
-    reveal: Option<(ThingId, f64)>,
+    reveal: Option<Reveal>,
     /// Scrollers whose camera a direct manipulation keeps for this phase.
     anchoring_skips: BTreeSet<ThingId>,
     seen: Vec<Option<Seen>>,
@@ -431,6 +439,7 @@ impl Pipeline {
             layout: Layout::new(),
             nodes: BTreeMap::new(),
             parents: BTreeMap::new(),
+            links: BTreeMap::new(),
             live: Live::default(),
             slots: Vec::new(),
             free: Vec::new(),
@@ -574,8 +583,20 @@ impl Pipeline {
     /// shows its scrollbar from `t` (S12), and the sync step writes its
     /// offset (07 §7.4).
     pub(super) fn reveal(&mut self, thing: ThingId, t: f64) {
-        self.reveal = Some((thing, t));
+        self.reveal = Some(Reveal { thing, range: None, t });
         self.invalidate();
+    }
+
+    pub(super) fn reveal_focus(&mut self, target: crate::interaction::focus::FocusTarget<ThingId>, t: f64) {
+        let thing = target.thing();
+        let range = match target {
+            crate::interaction::focus::FocusTarget::Link(_, index) => {
+                super::links::visible(self, thing).nth(index as usize).map(|link| (link.start, link.end))
+            }
+            crate::interaction::focus::FocusTarget::Thing(_) => None,
+        };
+        self.reveal(thing, t);
+        self.reveal = Some(Reveal { thing, range, t });
     }
 
     /// The sync step's writes after the last layout pass (07 §7.4): the
@@ -869,9 +890,24 @@ impl Pipeline {
             let mut facts = resolved.clone();
             facts.derive(parent.and_then(|p| self.entries.get(p)).map(|e| &e.facts));
             let shown = if let Some((text, placeholder)) = display.filter(|_| shows_text && facts.shown) {
-                let text_style = text_style(&mut leaves, direction);
+                let mut text_style = text_style(&mut leaves, direction);
+                text_style.secure = !placeholder && facts.input.as_ref().is_some_and(|input| input.secure);
+                let spans = text_spans(&mut leaves, &text_style, &text);
+                let links = if kind.is_input() {
+                    Vec::new()
+                } else {
+                    super::links::read(
+                        &leaves.leaf(leaf!("content.text.runs")),
+                        crate::unicode::graphemes(&text).count(),
+                    )
+                };
+                if links.is_empty() {
+                    self.links.remove(&thing.id);
+                } else {
+                    self.links.insert(thing.id, links);
+                }
                 if let Some(measurer) = self.measurer.as_mut() {
-                    let updated = measurer.set(node, &text, &text_style, kind);
+                    let updated = measurer.set_spans(node, &text, &text_style, kind, &spans);
                     if updated {
                         self.tree.invalidate_measurement(node);
                     }
@@ -879,6 +915,7 @@ impl Pipeline {
                 }
                 Some(Shown { kind, placeholder })
             } else {
+                self.links.remove(&thing.id);
                 None
             };
             scene.retain_read_leaves(thing.id, &mut read_leaves);
@@ -974,6 +1011,7 @@ impl Pipeline {
             self.free.push(node);
             self.nodes.remove(&thing);
             self.parents.remove(&thing);
+            self.links.remove(&thing);
             self.scroll.remove(&thing);
             if let Some(measurer) = self.measurer.as_mut() {
                 measurer.remove(node);
@@ -1079,14 +1117,20 @@ impl Pipeline {
             }
         }
         let reveal = self.reveal.take();
-        if let Some(&node) = reveal.and_then(|(thing, _)| self.nodes.get(&thing)) {
-            self.layout.reveal(node);
+        if let Some(Reveal { thing, range, .. }) = reveal
+            && let Some(&node) = self.nodes.get(&thing)
+        {
+            if let Some((start, end)) = range {
+                self.layout.reveal_text(node, start, end);
+            } else {
+                self.layout.reveal(node);
+            }
         }
         let report = match self.measurer.as_mut() {
             Some(measurer) => self.layout.compute(&self.tree, &env, measurer),
             None => self.layout.compute(&self.tree, &env, &mut NoText),
         };
-        if let Some((_, t)) = reveal {
+        if let Some(Reveal { t, .. }) = reveal {
             for &node in self.layout.revealed() {
                 let thing = self.slots.get(node as usize).and_then(|s| s.thing);
                 if let Some(hold) = thing.and_then(|thing| self.scroll.get_mut(&thing)) {

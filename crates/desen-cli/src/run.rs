@@ -18,7 +18,7 @@ use desen_core::diag::sort_and_dedup;
 
 use crate::package;
 
-pub const USAGE: &str = "desen run [--package DIR] [--bindings FILE] [--port N]";
+pub const USAGE: &str = "desen run [--package DIR] [--bindings FILE] [--port N] [--origin URL]";
 const DEFAULT_PORT: u16 = 8000;
 const WORKERS: usize = 4;
 const MAX_PENDING: usize = 16;
@@ -32,6 +32,7 @@ pub struct Options {
     pub package: Option<PathBuf>,
     pub bindings: Option<PathBuf>,
     pub port: u16,
+    pub origin: Option<String>,
 }
 
 #[derive(Debug)]
@@ -59,12 +60,12 @@ impl fmt::Display for Error {
 impl std::error::Error for Error {}
 
 pub fn parse_args(args: &[String]) -> Result<Options, String> {
-    let mut options = Options { package: None, bindings: None, port: DEFAULT_PORT };
+    let mut options = Options { package: None, bindings: None, port: DEFAULT_PORT, origin: None };
     let mut port_seen = false;
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {
         let (option, inline) = arg.split_once('=').map_or((arg.as_str(), None), |(a, b)| (a, Some(b)));
-        if !matches!(option, "--package" | "--bindings" | "--port") {
+        if !matches!(option, "--package" | "--bindings" | "--port" | "--origin") {
             return Err(format!("unknown option `{arg}`"));
         }
         let value = inline
@@ -84,6 +85,12 @@ pub fn parse_args(args: &[String]) -> Result<Options, String> {
                     return Err("more than one bindings file".into());
                 }
             }
+            "--origin" => {
+                if options.origin.is_some() {
+                    return Err("more than one origin".into());
+                }
+                options.origin = Some(canonical_origin(value)?);
+            }
             _ => {
                 if port_seen {
                     return Err("more than one port".into());
@@ -97,6 +104,77 @@ pub fn parse_args(args: &[String]) -> Result<Options, String> {
         }
     }
     Ok(options)
+}
+
+fn canonical_origin(text: &str) -> Result<String, String> {
+    let invalid = || {
+        "--origin must be an HTTPS or loopback HTTP origin without credentials, a path, query or fragment"
+            .to_string()
+    };
+    if text.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err(invalid());
+    }
+    let (scheme, authority) = text.split_once("://").ok_or_else(invalid)?;
+    let scheme = if scheme.eq_ignore_ascii_case("https") {
+        "https"
+    } else if scheme.eq_ignore_ascii_case("http") {
+        "http"
+    } else {
+        return Err(invalid());
+    };
+    if authority.is_empty() || authority.contains(['/', '\\', '@', '%', '?', '#']) {
+        return Err(invalid());
+    }
+    let (host, port) = if let Some(bracketed) = authority.strip_prefix('[') {
+        let (address, suffix) = bracketed.split_once(']').ok_or_else(invalid)?;
+        let address = address.parse::<std::net::Ipv6Addr>().map_err(|_| invalid())?;
+        (format!("[{address}]"), suffix)
+    } else {
+        let (host, port) =
+            authority.split_once(':').map_or((authority, ""), |(host, _)| (host, &authority[host.len()..]));
+        let domain = host.strip_suffix('.').unwrap_or(host);
+        if host.len() > 253
+            || domain.split('.').any(|label| {
+                label.is_empty()
+                    || label.len() > 63
+                    || label.starts_with('-')
+                    || label.ends_with('-')
+                    || !label.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            })
+        {
+            return Err(invalid());
+        }
+        let numeric = domain.rsplit('.').next().is_some_and(|label| {
+            label.bytes().all(|b| b.is_ascii_digit())
+                || label
+                    .to_ascii_lowercase()
+                    .strip_prefix("0x")
+                    .is_some_and(|digits| digits.bytes().all(|b| b.is_ascii_hexdigit()))
+        });
+        let host = if numeric {
+            domain.parse::<Ipv4Addr>().map_err(|_| invalid())?.to_string()
+        } else {
+            host.to_ascii_lowercase()
+        };
+        (host, port)
+    };
+    let port = if port.is_empty() {
+        None
+    } else {
+        let digits = port.strip_prefix(':').ok_or_else(invalid)?;
+        if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(invalid());
+        }
+        Some(digits.parse::<u16>().map_err(|_| invalid())?)
+    };
+    if scheme == "http" && !matches!(host.as_str(), "localhost" | "127.0.0.1" | "[::1]") {
+        return Err(invalid());
+    }
+    let port = match (scheme, port) {
+        ("http", Some(80)) | ("https", Some(443)) | (_, None) => String::new(),
+        (_, Some(port)) => format!(":{port}"),
+    };
+    Ok(format!("{scheme}://{host}{port}"))
 }
 
 pub fn run(options: &Options) -> Result<(), Error> {
@@ -135,9 +213,15 @@ pub fn run(options: &Options) -> Result<(), Error> {
     let local = listener.local_addr().map_err(|e| Error::failed(e.to_string()))?;
     let relative = runtime.directory.strip_prefix(&cwd).unwrap_or(&runtime.directory);
     let display = if relative.as_os_str().is_empty() { Path::new(".") } else { relative };
-    println!("Running {} at http://{local}/", display.display());
-    let host = local.to_string();
-    let origin = format!("http://{host}");
+    let local_origin = format!("http://{local}");
+    let origin =
+        canonical_origin(options.origin.as_deref().unwrap_or(&local_origin)).map_err(Error::usage)?;
+    let host = origin.split_once("://").map_or("", |(_, host)| host).to_string();
+    let public_navigation = options.origin.is_some();
+    println!("Running {} at {origin}/", display.display());
+    if options.origin.is_some() {
+        println!("Listening on http://{local}/");
+    }
     let runtime = Arc::new(runtime);
     let (sender, receiver) = mpsc::sync_channel::<TcpStream>(MAX_PENDING);
     let receiver = Arc::new(Mutex::new(receiver));
@@ -154,7 +238,7 @@ pub fn run(options: &Options) -> Result<(), Error> {
                 };
                 match next {
                     Ok(stream) => {
-                        let _ = handle_connection(stream, &runtime, &host, &origin);
+                        let _ = handle_connection(stream, &runtime, &host, &origin, public_navigation);
                     }
                     Err(_) => return,
                 }
@@ -434,6 +518,8 @@ struct Request<'a> {
     host: Option<&'a str>,
     origin: Option<&'a str>,
     fetch_site: Option<&'a str>,
+    fetch_mode: Option<&'a str>,
+    fetch_dest: Option<&'a str>,
 }
 
 fn request(head: &str) -> Result<Request<'_>, u16> {
@@ -450,7 +536,15 @@ fn request(head: &str) -> Result<Request<'_>, u16> {
     if target.is_empty() || target.chars().any(|c| c.is_control()) {
         return Err(400);
     }
-    let mut request = Request { method, target, host: None, origin: None, fetch_site: None };
+    let mut request = Request {
+        method,
+        target,
+        host: None,
+        origin: None,
+        fetch_site: None,
+        fetch_mode: None,
+        fetch_dest: None,
+    };
     for line in lines.take_while(|line| !line.is_empty()) {
         let (name, value) = line.split_once(':').ok_or(400u16)?;
         if name.is_empty()
@@ -468,6 +562,10 @@ fn request(head: &str) -> Result<Request<'_>, u16> {
             Some(&mut request.origin)
         } else if name.eq_ignore_ascii_case("sec-fetch-site") {
             Some(&mut request.fetch_site)
+        } else if name.eq_ignore_ascii_case("sec-fetch-mode") {
+            Some(&mut request.fetch_mode)
+        } else if name.eq_ignore_ascii_case("sec-fetch-dest") {
+            Some(&mut request.fetch_dest)
         } else {
             None
         };
@@ -480,15 +578,26 @@ fn request(head: &str) -> Result<Request<'_>, u16> {
     Ok(request)
 }
 
-fn handle_connection(mut stream: TcpStream, runtime: &Runtime, host: &str, origin: &str) -> io::Result<()> {
+fn handle_connection(
+    mut stream: TcpStream,
+    runtime: &Runtime,
+    host: &str,
+    origin: &str,
+    public_navigation: bool,
+) -> io::Result<()> {
     stream.set_read_timeout(Some(TIMEOUT))?;
     stream.set_write_timeout(Some(TIMEOUT))?;
     let response = match read_head(&mut stream) {
         Ok(head) => match request(&head) {
             Ok(request) => {
-                let mut response = if request.host != Some(host)
-                    || request.origin.is_some_and(|value| value != origin)
-                    || request.fetch_site == Some("cross-site")
+                let navigation = public_navigation
+                    && request.method == "GET"
+                    && request.origin.is_none()
+                    && request.fetch_mode == Some("navigate")
+                    && request.fetch_dest == Some("document");
+                let mut response = if request.host.is_none_or(|value| !same_host(value, host, origin))
+                    || request.origin.is_some_and(|value| !same_origin(value, origin))
+                    || request.fetch_site == Some("cross-site") && !navigation
                 {
                     Response::error(403)
                 } else if !matches!(request.method, "GET" | "HEAD") {
@@ -518,6 +627,17 @@ fn handle_connection(mut stream: TcpStream, runtime: &Runtime, host: &str, origi
     stream.set_read_timeout(Some(Duration::from_secs(1)))?;
     let _ = io::copy(&mut (&mut stream).take(1 << 20), &mut io::sink());
     Ok(())
+}
+
+fn same_host(value: &str, host: &str, origin: &str) -> bool {
+    value.eq_ignore_ascii_case(host)
+        || origin
+            .split_once("://")
+            .is_some_and(|(scheme, _)| same_origin(&format!("{scheme}://{value}"), origin))
+}
+
+fn same_origin(value: &str, origin: &str) -> bool {
+    value == origin || canonical_origin(value).is_ok_and(|canonical| canonical == origin)
 }
 
 fn read_head(stream: &mut impl Read) -> Result<String, u16> {

@@ -150,8 +150,12 @@ impl FocusTree for Tree<'_> {
         self.entry(id).filter(|e| e.facts.shown).and_then(|e| e.facts.focus_scope)
     }
 
-    fn link_stops(&self, _id: ThingId) -> u32 {
-        0
+    fn link_stops(&self, id: ThingId) -> u32 {
+        if self.active(id) {
+            super::links::visible(self.pipeline, id).count().min(u32::MAX as usize) as u32
+        } else {
+            0
+        }
     }
 
     fn selected(&self, _id: ThingId) -> bool {

@@ -334,6 +334,17 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq> Graph<V, E> {
         self.len() == 0
     }
 
+    /// Whether a read would become a computed node's dependency.
+    pub(crate) fn is_computing(&self) -> bool {
+        !self.frames.is_empty()
+    }
+
+    /// Whether a source still has computed readers. Unlinked holes do
+    /// not keep an external source, such as a clock, alive.
+    pub(crate) fn has_readers(&self, id: NodeId) -> bool {
+        self.slot(id).is_some_and(|slot| slot.readers.len() > self.marks[id.index()].holes as usize)
+    }
+
     /// Removes a node. Its dependents become stale; reading the removed id
     /// yields `ReadError::Removed`.
     pub fn remove(&mut self, id: NodeId) {

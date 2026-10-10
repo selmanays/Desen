@@ -98,7 +98,10 @@ fn step_stays(script: &[Step], keep: &[bool], i: usize, subject: &str) -> bool {
     let next = keep.get(i + 1).copied().unwrap_or(false);
     match &step.act {
         Act::NewProject { .. } => true,
-        Act::CreateDeclaration { .. } | Act::SetDeclaration { .. } | Act::ApplyDeclarations => false,
+        Act::CreateDeclaration { .. }
+        | Act::SetDeclaration { .. }
+        | Act::RemoveDeclaration { .. }
+        | Act::ApplyDeclarations => false,
         Act::PageName { text } => SCOPE.iter().any(|s| s.starts_with(&format!("pages/{text}.dsn#"))),
         Act::Entry { text } => SCOPE
             .iter()
@@ -137,7 +140,10 @@ pub fn describe(act: &Act) -> String {
                 "Project: New project'e bas; pencerede `Package (owner/name)` alanına `{identity}` yaz, Create project'e bas."
             )
         }
-        Act::CreateDeclaration { .. } | Act::SetDeclaration { .. } | Act::ApplyDeclarations => act.describe(),
+        Act::CreateDeclaration { .. }
+        | Act::SetDeclaration { .. }
+        | Act::RemoveDeclaration { .. }
+        | Act::ApplyDeclarations => act.describe(),
         Act::Create { kind } if kind == "template" => "Templates: + Template'e bas.".into(),
         Act::Create { .. } => "Pages: + Page'e bas.".into(),
         Act::PageName { text } => format!("Pages: açık sayfanın adına çift tıkla, `{text}` yaz, Enter."),

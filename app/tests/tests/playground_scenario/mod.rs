@@ -23,6 +23,8 @@ use desen_frame::{
     TickOutput, Viewport, WheelInput, WheelSource, WheelUnit,
 };
 use desen_render_cpu::Renderer;
+#[path = "../support/cloud.rs"]
+pub(crate) mod cloud;
 #[path = "../support/project.rs"]
 pub(crate) mod project;
 
@@ -34,9 +36,12 @@ pub const SOURCE: &str = "pages/playground.dsn#playground";
 /// The playground's root as the canvas draws its main example, `empty`: the
 /// example's name is a step of its identity (08 §6.2 item 2).
 pub const EMPTY: &str = "pages/playground.dsn#playground[empty]";
+pub const IN_USE: &str = "pages/playground.dsn#playground[in-use]";
 
 pub fn archive() -> Vec<u8> {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../project/desen.package");
+    let dir = std::env::var_os("DESEN_APP_TEST_SOURCE")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../project/desen.package"));
     desen_core::base::archive::archive_folder(&dir).unwrap().to_bytes()
 }
 
@@ -121,6 +126,7 @@ pub struct Session {
     step: String,
     ticks: usize,
     nodes: BTreeMap<String, SemanticsNode>,
+    cloud: Option<cloud::Cloud>,
 }
 
 impl Session {
@@ -138,6 +144,9 @@ impl Session {
     /// As [`Session::launch`], with another package's archive: the playground
     /// rebuilt through its own UI, for one.
     pub fn launch_archive(archive: Vec<u8>, storage: Vec<([u8; 32], Vec<u8>)>, digest: bool) -> Session {
+        let bindings = cloud::bindings(&archive);
+        let mut cloud = bindings.as_ref().map(|_| cloud::Cloud::new());
+        let project = cloud.as_mut().map(|cloud| cloud.seed(&archive, "Fixture project"));
         let mut session = Session {
             engine: Engine::new(),
             renderer: Renderer::new(),
@@ -151,8 +160,9 @@ impl Session {
             step: "load".into(),
             ticks: 0,
             nodes: BTreeMap::new(),
+            cloud,
         };
-        let load = Load { archive: archive.clone(), hash: None, bindings: None };
+        let load = Load { archive: archive.clone(), hash: None, bindings };
         let reply = session.engine.send(Message { t: session.t, body: MessageBody::Load(load) });
         let Reply::Load(result) = &reply else { panic!("a load answers with a load result: {reply:?}") };
         assert!(result.ok, "the playground loads: {:#?}", result.diagnostics);
@@ -173,6 +183,16 @@ impl Session {
         session.t = 3.0;
         session.at("launch");
         session.tick();
+        if let Some(project) = project {
+            let desen_core::base::json::Json::String(id) = project.get("id").unwrap() else {
+                panic!("a seeded project's identity")
+            };
+            let identity = format!("{ROOT}/projects-surface/.list/project{}", key(id));
+            let row = session.engine.find(&identity).expect("the authenticated project's row");
+            let (x, y) = session.center(row);
+            session.click(x, y);
+            return session;
+        }
         let open = session.engine.find(&format!("{ROOT}/sidebar/project-panel/open")).expect("Open project");
         let (x, y) = session.center(open);
         let out = session.click(x, y);
@@ -205,6 +225,26 @@ impl Session {
     }
 
     pub fn tick(&mut self) -> TickOutput {
+        let mut requests = Vec::new();
+        for _ in 0..16 {
+            let mut out = self.tick_once();
+            let replies = self.cloud.as_mut().map_or_else(Vec::new, |cloud| {
+                out.requests.iter().flat_map(|request| cloud.respond_request(request)).collect::<Vec<_>>()
+            });
+            requests.extend(out.requests.iter().cloned());
+            if replies.is_empty() {
+                out.requests = requests;
+                return out;
+            }
+            for body in replies {
+                self.t += 1.0;
+                self.engine.send(Message { t: self.t, body });
+            }
+        }
+        panic!("the fixture API did not settle");
+    }
+
+    fn tick_once(&mut self) -> TickOutput {
         self.t += 16.0;
         let reply = self.engine.send(Message { t: self.t, body: MessageBody::Tick });
         let Reply::Tick(out) = reply else { panic!("a tick answers with a tick") };
@@ -240,14 +280,21 @@ impl Session {
         }
         self.diagnostics.extend(out.diagnostics.iter().cloned());
         self.ticks += 1;
+        let output_hash = |value: &dyn std::fmt::Debug| {
+            let Some(cloud) = &self.cloud else { return debug_hash(value) };
+            let text = cloud.canonical_debug(&format!("{value:?}"));
+            let mut hash = Sha256::new();
+            hash.update(text.as_bytes());
+            to_hex(&hash.finish())
+        };
         if let Some(lines) = &mut self.digest {
             lines.push(format!(
                 "{} {}: frame {} pixels {pixels} semantics {} requests {} inputs {} schedule {} diagnostics {}",
                 self.ticks,
                 self.step,
-                debug_hash(&out.frame),
-                debug_hash(&out.semantics),
-                debug_hash(&out.requests),
+                output_hash(&out.frame),
+                output_hash(&out.semantics),
+                output_hash(&out.requests),
                 debug_hash(&out.inputs),
                 debug_hash(&out.schedule),
                 debug_hash(&out.diagnostics),
@@ -512,6 +559,26 @@ impl Session {
         self.click(x, y);
         self.tick();
     }
+
+    pub fn show_example(&mut self, root: &str) {
+        let canvas =
+            self.engine.bounds(self.engine.find(&format!("{ROOT}/stage/workspace")).unwrap()).unwrap();
+        let bounds = self.engine.bounds(self.drawn(root, root)).unwrap();
+        self.t += desen_core::interaction::constants::WHEEL_SEQUENCE_GAP_MS + 1.0;
+        self.input(InputKind::Wheel(WheelInput {
+            position: Point {
+                x: (canvas.x + canvas.width / 2.0) as f32,
+                y: (canvas.y + canvas.height / 2.0) as f32,
+            },
+            delta: Point { x: (bounds.x - canvas.x - 40.0) as f32, y: (bounds.y - canvas.y - 40.0) as f32 },
+            unit: WheelUnit::Px,
+            modifiers: Modifiers::default(),
+            source: WheelSource::Mouse,
+            phase: None,
+            momentum: false,
+        }));
+        self.settle();
+    }
 }
 
 /// The document identity of a thing of the playground's own page.
@@ -540,11 +607,12 @@ pub fn browse(session: &mut Session) {
     let row = session.layer_row(&thing("stage/workspace"));
     session.select_row(row);
     session.at("click the drawn Layers title");
-    session.click_drawn(EMPTY, &node("sidebar/layers-panel/title"));
+    session.show_example(IN_USE);
+    session.click_drawn(IN_USE, &format!("{IN_USE}/sidebar/layers-panel/title"));
     session.at("click the drawn canvas three times");
     // Its empty area, clear of the Properties panel: the drawn overlay passes
     // the clicks on to the drawn workspace under it.
-    let drawn = session.engine.bounds(session.drawn(EMPTY, &node("stage/workspace"))).unwrap();
+    let drawn = session.engine.bounds(session.drawn(IN_USE, &format!("{IN_USE}/stage/workspace"))).unwrap();
     for _ in 0..3 {
         session.click((drawn.x + 100.0) as f32, (drawn.y + 100.0) as f32);
         session.tick();
@@ -565,14 +633,15 @@ pub fn browse(session: &mut Session) {
         momentum: false,
     }));
     session.settle();
-    session.click_drawn(EMPTY, &node("stage/toolbar/.select"));
-    session.click_drawn(EMPTY, &node("stage/toolbar/.select"));
+    session.click_drawn(IN_USE, &format!("{IN_USE}/stage/toolbar/.select"));
+    session.click_drawn(IN_USE, &format!("{IN_USE}/stage/toolbar/.select"));
     session.at("a document thing no example draws a node of");
     let row = session.layer_row(&thing("stage/workspace/overlay/name"));
     session.select_row(row);
     session.at("open tool-button");
     let row = session.page_row("tool-button");
     session.select_row(row);
+    session.show_example("templates/tool-button.dsn#tool-button[inactive]");
     session.at("select its root on the canvas");
     session.click_drawn(
         "templates/tool-button.dsn#tool-button[inactive]",

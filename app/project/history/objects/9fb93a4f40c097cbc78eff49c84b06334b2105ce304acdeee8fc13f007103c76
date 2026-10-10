@@ -1,0 +1,4 @@
+thing account-projects
+  structure.template: true
+
+  thing thing-1

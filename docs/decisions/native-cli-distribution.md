@@ -15,8 +15,8 @@ Kurulum açık sürüm seçer, checksum ve hedef bilgilerini doğrular; kullanı
 
 ## Platform ve sürüm
 
-Ürün crate'lerine dış Rust bağımlılığı eklenmez. HTTPS macOS'un sağladığı libcurl üzerinden sertifika ve hostname doğrulamasıyla yürür. Linux sağlayıcısı mevcut sistem libcurl'ünü kullanabilir; bulunamazsa işlem açık hata verir. Bu aşamanın hazırlanıp doğrulanan dağıtım hedefi Apple Silicon macOS'tur. Diğer hedefler derlenip doğrulanmadan manifest'e eklenmez.
+Engine, runtime ve CLI'a dış Rust bağımlılığı eklenmez. HTTPS macOS ve Linux'un sistem libcurl'ü üzerinden sertifika ve hostname doğrulamasıyla yürür; bulunamazsa işlem açık hata verir. Apple Silicon macOS ve x86_64 Linux arşivleri kendi platformlarında derlenip sınanır. Diğer hedefler doğrulanmadan manifest'e eklenmez.
 
-Bağımsız arşivin ve npm'in `1.0.0-beta.8` sürümü engine `1.0.0` taşır. Ön sürüm eki dağıtım sürümünü gösterir; kayıt ve uyumluluk gerçek engine sürümünü kullanır.
+Bağımsız `1.0.0-beta.9` arşivi engine `1.0.0` taşır. Ön sürüm eki dağıtım sürümünü gösterir; kayıt ve uyumluluk gerçek engine sürümünü kullanır. npm'deki son yüklenmiş sürüm `beta.7`'dir; yeni native adapter kaynakta hazırdır ve ayrıca npm yayını gerektirir.
 
-`desen.run` için sunucu henüz sağlanmadı. Kod ve kurulum akışı yerel 8000 sunucusunda doğrulanır; genel alan adına kurulum ve npm yüklemesi ayrı adımlardır. Bu karar onların yapıldığını veya onaylandığını belirtmez.
+Kurucu aynı gün VPS ve `desen.run` kurulumunu onayladı; genel dağıtım bu sunucuda yürütülür. npm yüklemesi ayrı bir yayın adımıdır.

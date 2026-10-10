@@ -85,6 +85,7 @@ impl Drop for Fixture {
 struct Running {
     child: Child,
     address: SocketAddr,
+    advertised: String,
     diagnostics: Receiver<String>,
     stdout_thread: Option<JoinHandle<()>>,
     stderr_thread: Option<JoinHandle<()>>,
@@ -92,6 +93,9 @@ struct Running {
 
 impl Running {
     fn start(mut command: Command) -> Self {
+        let public_origin = command
+            .get_args()
+            .any(|arg| arg.to_str().is_some_and(|arg| arg == "--origin" || arg.starts_with("--origin=")));
         let mut child = command.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
         let (sender, receiver) = mpsc::channel();
         let stdout = child.stdout.take().unwrap();
@@ -108,10 +112,19 @@ impl Running {
             }
         });
         let line = receiver.recv_timeout(Duration::from_secs(10));
-        let address = line.as_deref().ok().and_then(|line| {
-            line.strip_prefix("Running ")?.split_once(" at http://")?.1.strip_suffix('/')?.parse().ok()
-        });
-        if address.is_none() {
+        let advertised = line
+            .as_deref()
+            .ok()
+            .and_then(|line| line.strip_prefix("Running ")?.rsplit_once(" at ")?.1.strip_suffix('/'));
+        let address = if public_origin {
+            receiver
+                .recv_timeout(Duration::from_secs(10))
+                .ok()
+                .and_then(|line| line.strip_prefix("Listening on http://")?.strip_suffix('/')?.parse().ok())
+        } else {
+            advertised.and_then(|url| url.strip_prefix("http://")?.parse().ok())
+        };
+        if address.is_none() || advertised.is_none() {
             let _ = child.kill();
             let _ = child.wait();
             stdout_thread.join().unwrap();
@@ -126,6 +139,7 @@ impl Running {
         Running {
             child,
             address,
+            advertised: advertised.unwrap().into(),
             diagnostics,
             stdout_thread: Some(stdout_thread),
             stderr_thread: Some(stderr_thread),
@@ -378,6 +392,153 @@ fn native_run_limits_routes_origins_methods_and_headers() {
     assert_eq!(running.raw(b"garbage\r\n\r\n").status, 400);
     let duplicate = format!("GET / HTTP/1.1\r\nHost: {}\r\nHost: attacker.example\r\n\r\n", running.address);
     assert_eq!(running.raw(duplicate.as_bytes()).status, 400);
+}
+
+#[test]
+fn native_run_accepts_only_the_configured_reverse_proxy_origin() {
+    let f = Fixture::new();
+    fs::write(f.repository.join("bindings.json"), BINDINGS).unwrap();
+    fs::write(f.repository.join(".env"), "operator-secret").unwrap();
+    let running =
+        Running::start(f.command(&f.repository, &["--port", "0", "--origin", "HTTPS://Preview.Example:443"]));
+    assert_eq!(running.advertised, "https://preview.example");
+    let headers = [
+        ("Host", "preview.example"),
+        ("Origin", "https://preview.example"),
+        ("Sec-Fetch-Site", "same-origin"),
+    ];
+    for path in ["/desen.js", "/engine.js", "/desen_shell_web.wasm", "/app.dsnpkg", "/bindings.json"] {
+        assert_eq!(running.exchange("GET", path, &headers).status, 200, "{path}");
+    }
+    assert_eq!(running.exchange("GET", "/bindings.json", &headers).bytes, BINDINGS.as_bytes());
+    assert_eq!(running.exchange("GET", "/.env", &headers).status, 404);
+    assert_eq!(running.exchange("GET", "/desen.js", &[("Host", "preview.example")]).status, 200);
+    let navigation = [
+        ("Host", "preview.example"),
+        ("Sec-Fetch-Site", "cross-site"),
+        ("Sec-Fetch-Mode", "navigate"),
+        ("Sec-Fetch-Dest", "document"),
+    ];
+    let landing = running.exchange("GET", "/", &navigation);
+    assert_eq!(landing.status, 302);
+    assert_eq!(running.exchange("GET", &landing.headers["location"], &navigation).status, 200);
+    for (mode, destination, origin) in [
+        ("cors", "script", None),
+        ("navigate", "iframe", None),
+        ("navigate", "document", Some("https://attacker.example")),
+    ] {
+        let mut rejected = vec![
+            ("Host", "preview.example"),
+            ("Sec-Fetch-Site", "cross-site"),
+            ("Sec-Fetch-Mode", mode),
+            ("Sec-Fetch-Dest", destination),
+        ];
+        if let Some(origin) = origin {
+            rejected.push(("Origin", origin));
+        }
+        assert_eq!(running.exchange("GET", "/desen.js", &rejected).status, 403);
+    }
+    assert_eq!(
+        running
+            .exchange(
+                "GET",
+                "/desen.js",
+                &[("Host", "PREVIEW.EXAMPLE:443"), ("Origin", "HTTPS://PREVIEW.EXAMPLE:443")]
+            )
+            .status,
+        200
+    );
+    for rejected in [
+        [("Host", "attacker.example"), ("Origin", "https://preview.example")],
+        [("Host", "preview.example"), ("Origin", "https://attacker.example")],
+        [("Host", "preview.example"), ("Origin", "http://preview.example")],
+        [("Host", "preview.example:8443"), ("Origin", "https://preview.example")],
+        [("Host", "preview.example"), ("Sec-Fetch-Site", "cross-site")],
+    ] {
+        assert_eq!(running.exchange("GET", "/app.dsnpkg", &rejected).status, 403);
+    }
+    assert_eq!(running.get("/desen.js").status, 403, "the backend Host is not the selected public Host");
+    assert_eq!(
+        running.exchange("GET", "/desen.js", &[("X-Forwarded-Host", "preview.example")]).status,
+        403,
+        "forwarding headers cannot choose an origin"
+    );
+    assert_eq!(running.exchange("GET", "https://preview.example/app.dsnpkg", &headers).status, 200);
+    for target in [
+        "https://attacker.example/app.dsnpkg",
+        "https://preview.example.attacker/app.dsnpkg",
+        "//preview.example/app.dsnpkg",
+    ] {
+        assert_eq!(running.exchange("GET", target, &headers).status, 403);
+    }
+    assert_eq!(running.exchange("POST", "/app.dsnpkg", &headers).status, 405);
+}
+
+#[test]
+fn native_run_canonicalizes_loopback_ipv6_and_nondefault_public_origins() {
+    let f = Fixture::new();
+    let local = f.start();
+    assert_eq!(
+        local
+            .exchange(
+                "GET",
+                "/",
+                &[
+                    ("Sec-Fetch-Site", "cross-site"),
+                    ("Sec-Fetch-Mode", "navigate"),
+                    ("Sec-Fetch-Dest", "document")
+                ]
+            )
+            .status,
+        403,
+        "public navigation requires an explicit origin"
+    );
+    drop(local);
+    for (input, expected) in [
+        ("HTTP://LOCALHOST:80", "http://localhost"),
+        ("https://[0:0:0:0:0:0:0:1]:443", "https://[::1]"),
+        ("https://Preview.Example:08443", "https://preview.example:8443"),
+    ] {
+        let running = Running::start(f.command(&f.repository, &["--origin", input, "--port", "0"]));
+        assert_eq!(running.advertised, expected);
+        let host = expected.split_once("://").unwrap().1;
+        assert_eq!(running.exchange("GET", "/desen.js", &[("Host", host), ("Origin", expected)]).status, 200);
+    }
+}
+
+#[test]
+fn native_run_reports_public_origin_usage_and_rejects_invalid_origins() {
+    let f = Fixture::new();
+    let help = f.command(&f.repository, &["--help"]).output().unwrap();
+    assert_eq!(help.status.code(), Some(0));
+    assert!(String::from_utf8_lossy(&help.stdout).contains("[--origin URL]"));
+    for origin in [
+        "http://public.example",
+        "ftp://public.example",
+        "https://",
+        "https://user:password@public.example",
+        "https://public.example/",
+        "https://public.example/path",
+        "https://public.example?query=value",
+        "https://public.example#fragment",
+        "https://public.example\\path",
+        "https://public%2eexample",
+        "https://public.example:",
+        "https://public.example:65536",
+        "https://public.example:word",
+        "https://[::1",
+        "https://[invalid]",
+        "https://public..example",
+        "https://-public.example",
+        "https://public.example\n",
+        "https://127.1",
+        "https://0x7f000001",
+        "https://0x",
+    ] {
+        f.failure(&["--origin", origin, "--port", "0"], 2, "--origin must be");
+    }
+    f.failure(&["--origin"], 2, "--origin needs a value");
+    f.failure(&["--origin=https://one.example", "--origin=https://two.example"], 2, "more than one origin");
 }
 
 #[test]

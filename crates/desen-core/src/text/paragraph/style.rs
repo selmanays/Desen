@@ -1,8 +1,22 @@
 //! The resolved text style of one paragraph: the `content.text.*` leaves of
 //! schema/02 that shape and lay out text, and the paragraph direction.
 
+use super::DecorationLine;
 use crate::layout::{Direction, Length};
+use crate::paint::Paint;
 use crate::text::bundled::BundledFamily;
+use desen_frame::Rgba8;
+
+/// A resolved, non-overlapping range in grapheme indices (TX6).
+#[derive(Debug, Clone, PartialEq)]
+pub struct TextSpan {
+    pub start: usize,
+    pub end: usize,
+    pub style: TextStyle,
+    pub fill: Option<Paint>,
+    pub background: Option<Rgba8>,
+    pub decoration: Option<DecorationLine>,
+}
 
 /// `content.text.alignment` (TX8).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -71,6 +85,9 @@ impl ParagraphKind {
 /// size.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TextStyle {
+    /// `input.secure-entry` (I8): one bullet per source grapheme, with
+    /// caret offsets still referring to the real text. Placeholders are unmasked.
+    pub secure: bool,
     /// `content.text.font` (TX1). Package and dependency families are not
     /// supported yet.
     pub family: BundledFamily,
@@ -100,6 +117,7 @@ impl Default for TextStyle {
     /// The schema defaults.
     fn default() -> Self {
         TextStyle {
+            secure: false,
             family: BundledFamily::Sans,
             weight: 400.0,
             italic: false,

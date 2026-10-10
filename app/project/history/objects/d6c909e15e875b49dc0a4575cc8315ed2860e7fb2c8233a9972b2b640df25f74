@@ -1,0 +1,26 @@
+thing account-projects
+  structure.template: true
+
+  thing header
+    thing title
+
+    thing user
+
+    thing sign-out
+
+  thing actions
+    thing new
+
+    thing import
+
+    thing refresh
+
+  thing description
+
+  thing error
+
+  thing list
+    thing empty
+
+    thing project
+      thing name

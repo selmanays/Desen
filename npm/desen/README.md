@@ -11,10 +11,16 @@ npm install --global desen@beta
 npm install desen@beta
 ```
 
-The npm channel requires Node 22+. Its `desen` launcher calls the same native
-Rust executable. It uses the bundled matching target, an explicitly selected
-`DESEN_BINARY`, or a matching standalone command on PATH. It performs no
-post-install download and contains no JavaScript distribution or server logic.
+The published npm release is `1.0.0-beta.7` and contains an older browser
+runtime. New Markdown, secure-entry masking and reactive-clock behavior are
+available in standalone `1.0.0-beta.9`. This source prepares the beta9 native
+adapter and browser SDK; they have not been uploaded to npm.
+
+The npm channel requires Node 22+. The beta9 launcher prepared in this source
+calls the same native Rust executable. It uses the bundled matching target,
+an explicitly selected `DESEN_BINARY`, or a matching standalone command on PATH.
+It performs no post-install download and contains no JavaScript distribution or
+server logic.
 An unavailable target reports that a standalone release is required.
 
 ```sh

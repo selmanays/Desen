@@ -24,11 +24,15 @@ use desen_shell_macos::runtime::session::Session;
 use desen_shell_macos::runtime::storage::DataDir;
 use desen_shell_web::shell::Shell;
 use desen_shell_web::wire::{Output, decode_output};
+#[path = "support/cloud.rs"]
+mod cloud;
 
 const SEED: u64 = 0x5eed;
 
 fn archive() -> Vec<u8> {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../project/desen.package");
+    let dir = std::env::var_os("DESEN_APP_TEST_SOURCE")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../project/desen.package"));
     desen_core::base::archive::archive_folder(&dir).unwrap().to_bytes()
 }
 
@@ -65,21 +69,51 @@ fn mac_image(density: f64) -> FrameImage {
     let data =
         TempDir(std::env::temp_dir().join(format!("desen-macos-pixels-{density}-{}", std::process::id())));
     let _ = std::fs::remove_dir_all(&data.0);
-    let archives = Archives { given: Some(archive()), bundled: None };
-    let mut session = Session::open(1.0, archives, DataDir::new(data.0.clone()));
+    let chosen = archive();
+    let bindings = cloud::bindings(&chosen);
+    let mut cloud = bindings.as_ref().map(|_| cloud::Cloud::anonymous());
+    let archives = Archives { given: Some(chosen), bundled: None };
+    let mut session = Session::open_with_bindings(1.0, archives, DataDir::new(data.0.clone()), bindings);
     session.set_readings(2.0, readings(density));
     assert!(session.launch(2.0, SEED));
-    let ticked = session.tick(3.0);
-    assert!(ticked.frame.is_some(), "the first frame");
+    let mut t = 3.0;
+    let ticked = loop {
+        let ticked = session.tick(t);
+        assert!(ticked.frame.is_some(), "the first frame");
+        let replies = cloud.as_mut().map_or_else(Vec::new, |cloud| {
+            ticked
+                .requests
+                .iter()
+                .flat_map(|request| match request {
+                    desen_shell::host::ShellRequest::Http(request) => cloud.respond(request),
+                    _ => Vec::new(),
+                })
+                .collect::<Vec<_>>()
+        });
+        if replies.is_empty() {
+            break ticked;
+        }
+        for response in replies {
+            t += 1.0;
+            session.response(t, response);
+        }
+        t += 16.0;
+        assert!(t < 300.0, "the fixture API settles");
+    };
     assert!(session.take_problems().is_empty());
     FrameImage::new(session.pixels(), session.frame_size(), ticked.density).expect("an image")
 }
 
 fn web_pixels(density: f64) -> (Size, Vec<u8>) {
     let mut shell = Shell::new(Box::new(Engine::new()), Box::new(Renderer::new()), Box::new(Renderer::new()));
-    let Output::Load(result) = decode_output(shell.load(1.0, archive())).unwrap() else {
-        panic!("a load result")
+    let chosen = archive();
+    let bindings = cloud::bindings(&chosen);
+    let mut cloud = bindings.as_ref().map(|_| cloud::Cloud::anonymous());
+    let load = Message {
+        t: 1.0,
+        body: MessageBody::Load(desen_frame::Load { archive: chosen, hash: None, bindings }),
     };
+    let Output::Load(result) = decode_output(shell.send(load)).unwrap() else { panic!("a load result") };
     assert!(result.ok);
     // The launch the session builds: the readings' environment, no stored
     // values, no deep link, no cursors.
@@ -91,8 +125,30 @@ fn web_pixels(density: f64) -> (Size, Vec<u8>) {
         cursors: Vec::new(),
     };
     shell.send(Message { t: 2.0, body: MessageBody::Launch(launch) });
-    let Output::Tick(report) = decode_output(shell.tick(3.0)).unwrap() else { panic!("a tick") };
-    assert!(report.frame.is_some());
+    let mut t = 3.0;
+    loop {
+        let Output::Tick(report) = decode_output(shell.tick(t)).unwrap() else { panic!("a tick") };
+        assert!(report.frame.is_some());
+        let replies = cloud.as_mut().map_or_else(Vec::new, |cloud| {
+            report
+                .requests
+                .iter()
+                .flat_map(|request| match request {
+                    desen_shell::host::ShellRequest::Http(request) => cloud.respond(request),
+                    _ => Vec::new(),
+                })
+                .collect::<Vec<_>>()
+        });
+        if replies.is_empty() {
+            break;
+        }
+        for response in replies {
+            t += 1.0;
+            shell.send(Message { t, body: MessageBody::Response(response) });
+        }
+        t += 16.0;
+        assert!(t < 300.0, "the fixture API settles");
+    }
     (shell.size(), shell.pixels().to_vec())
 }
 

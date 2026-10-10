@@ -619,6 +619,7 @@ pub enum TaskKind {
     Environment,
     Data,
     Layout,
+    Clock,
 }
 
 #[derive(Debug)]
@@ -681,6 +682,8 @@ pub(crate) struct World {
     pub task_seq: u64,
     pub task: Option<Task>,
     pub last_time: f64,
+    pub clocks: BTreeMap<u64, super::clocks::ClockTimer>,
+    pub clock_seq: u64,
     pub marks: Vec<Mark>,
     pub flags: Flags,
     pub emits: VecDeque<Emitted>,

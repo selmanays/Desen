@@ -1,0 +1,45 @@
+thing account-projects
+  geometry.size.width: $width != none ? $width : fill
+  geometry.size.height: $height != none ? $height : fill
+  events.custom: [
+    create,
+    import,
+    refresh,
+    sign-out,
+    open: { id: text },
+  ]
+  structure.template: true
+  structure.parameters: {
+    $width: number?,
+    $height: number?,
+    $name: text = "",
+    $projects: list<Project> = [],
+    $busy: boolean = false,
+    $error: text?,
+  }
+
+  thing header
+    thing title
+
+    thing user
+
+    thing sign-out
+
+  thing actions
+    thing new
+
+    thing import
+
+    thing refresh
+
+  thing description
+
+  thing error
+
+  thing list
+    thing empty
+
+    thing project
+      thing name
+
+      thing revision

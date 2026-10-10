@@ -250,11 +250,54 @@ fn concurrent_publications_receive_distinct_versions_and_hashes() {
 }
 
 #[test]
+fn separate_registry_instances_hold_the_publication_boundary_through_commit() {
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    let temp = Temp::new();
+    let first_registry = Registry::open(&temp.0).unwrap();
+    let operator_registry = Registry::open(&temp.0).unwrap();
+    let (entered, wait_entered) = mpsc::channel();
+    let (release, wait_release) = mpsc::channel();
+    let first = std::thread::spawn(move || {
+        first_registry.publish_if(&library(100), |_| {
+            assert!(!first_registry.contains("acme/product")?);
+            entered.send(()).unwrap();
+            wait_release.recv_timeout(Duration::from_secs(10)).unwrap();
+            Ok(())
+        })
+    });
+    wait_entered.recv_timeout(Duration::from_secs(10)).unwrap();
+    let (started, wait_started) = mpsc::channel();
+    let (operator_entered, wait_operator) = mpsc::channel();
+    let operator = std::thread::spawn(move || {
+        started.send(()).unwrap();
+        operator_registry.publish_if(&library(120), |_| {
+            operator_entered.send(()).unwrap();
+            Ok(())
+        })
+    });
+    wait_started.recv_timeout(Duration::from_secs(10)).unwrap();
+    let raced = wait_operator.recv_timeout(Duration::from_millis(500));
+    release.send(()).unwrap();
+    let first = first.join().unwrap();
+    let operator = operator.join().unwrap();
+    assert!(raced.is_err(), "another Registry crossed the accept/commit boundary");
+    let first = first.unwrap();
+    let operator = operator.unwrap();
+    assert_eq!(first.version, "1.0.0");
+    assert_eq!(operator.version, "1.0.1");
+    let registry = Registry::open(&temp.0).unwrap();
+    assert_eq!(registry.get("acme/product", Some("1.0.0")).unwrap(), first);
+    assert_eq!(registry.get("acme/product", None).unwrap(), operator);
+}
+
+#[test]
 fn failed_storage_commit_does_not_replace_the_last_published_version() {
     let temp = Temp::new();
     let registry = Registry::open(&temp.0).unwrap();
     let first = registry.publish(&library(100)).unwrap();
-    let location = fs::read_dir(&temp.0).unwrap().next().unwrap().unwrap().path();
+    let location = temp.0.join(sha256::to_hex(&sha256::sha256(b"acme/product")));
     let index = fs::read(location.join("history/index.json")).unwrap();
     fs::write(location.join("history/pending.json"), b"broken journal").unwrap();
     assert!(registry.publish(&library(120)).is_err());
@@ -268,7 +311,7 @@ fn corrupted_publications_fail_integrity_checks() {
     let temp = Temp::new();
     let registry = Registry::open(&temp.0).unwrap();
     let publication = registry.publish(&library(100)).unwrap();
-    let location = fs::read_dir(&temp.0).unwrap().next().unwrap().unwrap().path();
+    let location = temp.0.join(sha256::to_hex(&sha256::sha256(b"acme/product")));
     fs::write(location.join("history/objects").join(publication.hash), b"corrupt").unwrap();
     assert!(registry.get("acme/product", None).is_err());
 }

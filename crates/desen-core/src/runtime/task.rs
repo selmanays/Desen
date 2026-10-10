@@ -27,8 +27,8 @@ pub struct TaskResult {
 /// Opens a task and its initial transaction (07 §3.2 item 1).
 pub(crate) fn begin(cx: &mut Cx<'_>, g: &mut G, kind: TaskKind, time: f64) {
     cx.w.task_seq += 1;
-    let time = if time < cx.w.last_time { cx.w.last_time } else { time };
-    cx.w.last_time = time;
+    let time = if !matches!(kind, TaskKind::Clock) && time < cx.w.last_time { cx.w.last_time } else { time };
+    cx.w.last_time = cx.w.last_time.max(time);
     cx.w.builtin_depth = 0;
     cx.w.reported.clear();
     cx.w.task = Some(Task {

@@ -9,12 +9,11 @@ thing playground
   geometry.size.height: $height ?? self.responsive.viewport.height
   layout.flow: horizontal
   appearance.fill.color: #FFFFFF
-  // Escape abandons a prepared press before the move gesture begins. Active moves deliver their own cancelled end.
   interaction.keyboard.key("Escape"): if $newProjectOpen then [
     set $newProjectOpen = false,
     set $projectError = none,
     prevent,
-  ] else if $moving != none and not @workspace.manipulation.dragging then set $moving = none
+  ] else if $moving != none and @workspace.manipulation.dragging != true then set $moving = none
   interaction.keyboard.shortcut("mod+shift+z"): if $newProjectOpen then prevent
   interaction.keyboard.shortcut("mod+y"): if $newProjectOpen then prevent
   interaction.keyboard.shortcut("mod+z"): if $newProjectOpen then prevent
@@ -43,25 +42,37 @@ thing playground
       embedded: {},
     },
     $identity: text = "desen/project-1",
+    $account: User?,
+    $route: projects | editor = projects,
+    $cloud: Project?,
+    $projects: list<Project> = [],
+    $checking: handle<User?>?,
+    $signingIn: handle<User>?,
+    $signingOut: handle<none>?,
+    $loadingProjects: handle<list<Project>>?,
+    $creating: handle<Project>?,
+    $importing: boolean = false,
+    $accountError: text?,
+    $exportFile: ExportFile?,
     $newProjectOpen: boolean = false,
     $opened: time = now(),
     $page: text?,
     $pending: list<text> = [],
     $projectError: text?,
-    $store: { id: text, location: text, prefix: text, revision: text }?,
     $savedDocument: desen::Package?,
+    $saveAfter: time?,
     $writingDocument: desen::Package?,
-    $writing: handle<any>?,
+    $writing: handle<ProjectSnapshot>?,
     $reading: handle<any>?,
-    $listing: handle<any>?,
-    $exporting: handle<any>?,
+    $cloudReading: handle<ProjectSnapshot>?,
+    $listing: handle<list<ProjectRevision>>?,
+    $exporting: handle<ExportFile>?,
     $restoring: boolean = false,
     $historyOpen: boolean = false,
     $historyRows: list<any> = [],
     $saveError: text?,
     $publishOpen: boolean = false,
     $publishRevision: text?,
-    $publishReading: handle<any>?,
     $publishing: handle<Publication>?,
     $publicationSource: desen::Package?,
     $published: Publication?,
@@ -99,10 +110,10 @@ thing playground
   // then the slots, each key row after its path's written members and pending rows. A row's id is its key text; a key
   // row's is its path and key form.
   state.derived: {
-    $projectBusy: boolean = $writing != none or $reading != none or $publishReading != none or $publishing != none,
+    $projectBusy: boolean = $writing != none or $reading != none or $cloudReading != none or $creating != none or $publishing != none,
     $dirty: boolean = $document.language == 1 and $document != $savedDocument,
-    $saveClock = $store != none and $dirty and $saveError == none and $writing == none ? now(500ms) : none,
-    $saveStatus: text = $writing != none ? "Saving…" : $saveError != none ? "Save failed" : $store == none ? "Not saved yet" : $dirty ? "Unsaved changes" : "Saved",
+    $saveSource = $cloud != none and $dirty and $saveError == none and not $projectBusy ? $document : none,
+    $saveStatus: text = $writing != none ? "Saving…" : $saveError != none ? "Save failed" : $cloud == none ? "Not saved yet" : $dirty ? "Unsaved changes" : "Saved",
     $resizeContext: { source: text, node: text, kind: place | geometry | presentation, origin: any, size: desen::Size, zone: desen::ResizeZone, locked: boolean, alignment: desen::Point }? = $resizing != none ? $resizing : $completedResize,
     $resizeBounds = $resizeContext != none ? @{$resizeContext.node}.geometry.space.bounds(local) : none,
     $resizeGrowth = $resizeContext != none and $resizeBounds != none ? { x: $resizeBounds.width - $resizeContext.size.width, y: $resizeBounds.height - $resizeContext.size.height } : none,
@@ -132,7 +143,7 @@ thing playground
     $open = first(concat(filter($workspaces, $p -> $p.file == $page), filter($pages, $p -> some($p.roots, $r -> $r.name == "{$launch}" and $r.properties["structure.screen"].value == true)), $workspaces)),
     $drawingWorkspace = $completedResize != none ? find($workspaces, $p -> $p.file == $completedResize.page) : $open,
     $things = flatten(map($workspaces, $p -> flatten(map($p.roots, $r -> concat([{ id: "{$p.file}#{$r.name}", file: $p.file, depth: 0, node: $r }], map(tree-entries($r), $e -> { id: join(concat(["{$p.file}#{$r.name}"], map(range(1, $e.depth + 1), $m -> get($r, slice($e.path, 0, 2 * $m)).name ?? "")), "/"), file: $p.file, depth: $e.depth, node: $e.node })))))),
-    $environments = to-map(filter(@workspace.existence.mounted == true ? @workspace.structure.children : [], $n -> $n.identity.id != none), $n -> "{$n.identity.id}", $n -> { viewport: { width: $n.geometry.space.bounds(local).width, height: $n.geometry.space.bounds(local).height } }),
+    $environments = to-map(filter(@workspace.existence.mounted == true ? @workspace.structure.children ?? [] : [], $n -> $n.identity.id != none), $n -> "{$n.identity.id}", $n -> { viewport: { width: $n.geometry.space.bounds(local).width, height: $n.geometry.space.bounds(local).height } }),
     $drawings = $drawingWorkspace == none ? [] : flatten(map($drawingWorkspace.roots, $r -> flatten(map(examples($document, "{$drawingWorkspace.file}#{$r.name}"), ($e, $i) -> map(expand($displayDocument, "{$drawingWorkspace.file}#{$r.name}", {
       environment: { viewport: { width: 0, height: 0 } },
       environments: $environments,
@@ -168,7 +179,7 @@ thing playground
     $scopes = to-map($nodes, $n -> $n.id, $n -> join(slice(split($n.id, "/."), 0, -1), "/.")),
     $hoverPointer = @workspace.interaction.pointer.position(viewport),
     $hoverTitle = find($drawings, $d -> @{"caption:{$d.node.id}"}.interaction.pointer.hovered == true),
-    $hoverHit = $hoverPointer != none and @workspace.interaction.pointer.hovered ? find(reverse($nodes), $n -> $n.mounted and inside($hoverPointer, @{$n.id}.geometry.space.bounds(viewport)) and @{$n.id}.existence.visible ?? false) : none,
+    $hoverHit = $hoverPointer != none and @workspace.interaction.pointer.hovered == true ? find(reverse($nodes), $n -> $n.mounted and inside($hoverPointer, @{$n.id}.geometry.space.bounds(viewport)) and @{$n.id}.existence.visible ?? false) : none,
     $hoverDrawing = $hoverTitle != none ? $hoverTitle.node : find($canvases, $c -> $c.id == $hoverHit.id or tree-path($c, $n -> $n.id == $hoverHit.id) != none),
     $hoverPath = $hoverDrawing == none ? [] : tree-path($hoverDrawing, $n -> $n.id == $hoverHit.id) ?? [],
     $hoverChain = $hoverDrawing == none ? [] : reverse(map(range(0, count($hoverPath) / 2 + 1), $m -> get($hoverDrawing, slice($hoverPath, 0, 2 * $m)).id ?? "")),
@@ -339,17 +350,26 @@ thing playground
   }
   // Only authored document edits and template presentation positions belong to this shared history.
   state.history: { $document, $templatePositions }
+  logic.when($cloud.revision, changes): [
+    if $exporting != none then cancel $exporting,
+    set $exporting = none,
+    set $exportFile = none,
+  ]
   // A later document edit supersedes a proposal awaiting its final layout measurement.
   logic.when($completedResize != none and $document != $completedResize.document): set $completedResize = none
-  // The periodic reading exists only while a saved document is dirty. Receipts,
-  // rather than submitted requests, determine what the UI calls saved.
-  logic.when($saveClock, changes): if $saveClock != none and $store != none and $writing == none and $reading == none then [
+  logic.when($document, changes): [
+    if $exporting != none then cancel $exporting,
+    set $exporting = none,
+    set $exportFile = none,
+  ]
+  logic.when($saveAfter != none and now(16ms) >= $saveAfter): if $saveSource != none and $cloud != none and not $projectBusy then [
     let $files = format-package(put($document, ["manifest", "options", "engine", "value"], check($document).engine)).files,
     if count(keys($files)) > 0 then [
       set $writingDocument = $document,
-      set $writing = invoke system.store.write(store: $store.id, revision: $store.revision, files: $files),
+      set $writing = invoke save-project(project: $cloud.id, revision: $cloud.revision, files: { source: to-map(entries($files), $entry -> $entry.key, $entry -> match $entry.value { text: $entry.value, _: none }), assets: to-map(entries($files), $entry -> $entry.key, $entry -> match $entry.value { file: $entry.value, _: none }) }, label: none),
     ] else set $saveError = "The draft cannot be written yet.",
   ]
+  logic.when($saveSource, changes): set $saveAfter = $saveSource != none ? now() + 500ms : none
   // Selecting a canvas child reveals its source path in the Layers tree.
   logic.when($selection.id, changes): if $selection != none then [
     set $expandedLayers = to-map(concat(entries($expandedLayers), map($selectedLayerAncestors, $a -> { key: $a, value: true }), $selectedLayer.branch == true ? [{ key: "{$selectedLayer.id}", value: true }] : []), $e -> $e.key, $e -> $e.value),
@@ -382,6 +402,50 @@ thing playground
       set $selection = $node == none ? { id: $sourceBefore, canvas: false } : { id: $node, canvas: true },
       set $refusal = none,
     ],
+  ]
+  events.on.project-files: [
+    let $read = parse-package(event.result.files),
+    let $errors = filter(concat($read.diagnostics, check($read.document).diagnostics), $d -> $d.severity == error),
+    if $read.document.language == 1 and count($read.unparsed) == 0 and ($restoring or event.result.id != none or count($errors) == 0) then [
+      set $document = $read.document,
+      set $identity = "{$read.document.manifest.owner}/{$read.document.manifest.name}",
+      if not $restoring then [
+        if $listing != none then cancel $listing,
+        if $exporting != none then cancel $exporting,
+        set $listing = none,
+        set $exporting = none,
+        set $cloud = event.result.id != none ? { id: event.result.id, name: event.result.name, revision: event.result.revision, time_ms: event.result.time_ms } : none,
+        set $savedDocument = event.result.id != none ? $read.document : none,
+        set $historyRows = [],
+        set $published = none,
+        set $publishOpen = false,
+        set $historyOpen = false,
+        set $exportFile = none,
+        clear-history $document,
+      ],
+      set $templatePositions = {},
+      set $expandedLayers = {},
+      set $exampleContext = none,
+      set $pending = [],
+      set $refusal = none,
+      set $page = none,
+      set $selection = none,
+      set $pressed = none,
+      set $moving = none,
+      set $resizing = none,
+      set $completedResize = none,
+      set $rotating = none,
+      set $saveError = none,
+      set $projectError = none,
+      set $route = editor,
+      if $importing then [
+        set $writingDocument = $document,
+        set $creating = invoke create-project(name: $identity, files: { source: to-map(entries(format-package($document).files), $entry -> $entry.key, $entry -> match $entry.value { text: $entry.value, _: none }), assets: to-map(entries(format-package($document).files), $entry -> $entry.key, $entry -> match $entry.value { file: $entry.value, _: none }) }),
+      ],
+      if ($historyOpen or $publishOpen) and $cloud != none then set $listing = invoke project-history(project: $cloud.id),
+    ] else set $projectError = first($errors).message ?? "The selected files cannot be opened as a Desen draft.",
+    set $restoring = false,
+    set $importing = false,
   ]
   // Names at every entry point use the same document commands and selection reconciliation.
   events.on.rename-label: if event.index == none then emit rename-thing { command: { op: rename, target: event.subject, name: event.name } } else [
@@ -430,29 +494,140 @@ thing playground
       set $selection = $done.selection == none ? none : { id: $done.selection, canvas: false },
     ],
   ]
+  events.on.session-ended: [
+    if $checking != none then cancel $checking,
+    if $signingIn != none then cancel $signingIn,
+    if $signingOut != none then cancel $signingOut,
+    if $loadingProjects != none then cancel $loadingProjects,
+    if $creating != none then cancel $creating,
+    if $writing != none then cancel $writing,
+    if $reading != none then cancel $reading,
+    if $cloudReading != none then cancel $cloudReading,
+    if $listing != none then cancel $listing,
+    if $exporting != none then cancel $exporting,
+    if $publishing != none then cancel $publishing,
+    set $checking = none,
+    set $signingIn = none,
+    set $signingOut = none,
+    set $loadingProjects = none,
+    set $creating = none,
+    set $writing = none,
+    set $reading = none,
+    set $cloudReading = none,
+    set $listing = none,
+    set $exporting = none,
+    set $publishing = none,
+    set $importing = false,
+    set $restoring = false,
+    set $account = none,
+    set $identity = "",
+    set $cloud = none,
+    set $projects = [],
+    set $document = {
+      language: 0,
+      manifest: { owner: "", name: "", options: {} },
+      variables: {},
+      pages: {},
+      templates: {},
+      samples: {},
+      images: [],
+      vectors: [],
+      fonts: [],
+      dependencies: {},
+      embedded: {},
+    },
+    set $savedDocument = none,
+    set $writingDocument = none,
+    set $published = none,
+    set $exportFile = none,
+    set $publicationSource = none,
+    set $historyRows = [],
+    set $newProjectOpen = false,
+    set $historyOpen = false,
+    set $publishOpen = false,
+    set $route = projects,
+    set $templatePositions = {},
+    set $expandedLayers = {},
+    set $exampleContext = none,
+    set $pending = [],
+    set $refusal = none,
+    set $page = none,
+    set $selection = none,
+    set $pressed = none,
+    set $moving = none,
+    set $resizing = none,
+    set $completedResize = none,
+    set $rotating = none,
+    clear-history $document,
+  ]
   events.custom: [
     delete-selection,
+    session-ended,
+    project-files: { result: any },
     rename-label: { subject: text, name: text, index: number? },
     rename-thing: { command: desen::Command },
     edit-example: { command: desen::Command, row: text?, index: number },
     rename-workspace: { file: text, name: text },
   ]
+  network.response($checking): [
+    if event.status == success then [
+      set $account = event.result,
+      if $account != none then set $loadingProjects = invoke projects(),
+    ],
+    if event.status == error then set $accountError = event.error.message,
+    set $checking = none,
+  ]
+  network.response($cloudReading): [
+    if event.status == success and event.result != none then emit project-files { result: event.result },
+    if event.status == error then [
+      set $projectError = event.error.message,
+      set $restoring = false,
+      set $importing = false,
+      if event.error.kind == unauthorized then emit session-ended,
+    ],
+    set $cloudReading = none,
+  ]
+  network.response($creating): [
+    if event.status == success and event.result != none then [
+      set $cloud = event.result,
+      set $savedDocument = $writingDocument,
+      set $newProjectOpen = false,
+      set $route = editor,
+      set $saveError = none,
+    ],
+    if event.status == error then [
+      set $projectError = event.error.message,
+      if event.error.kind == unauthorized then emit session-ended,
+    ],
+    set $creating = none,
+    set $writingDocument = none,
+  ]
   network.response($exporting): [
-    if event.status == error then set $saveError = event.error.message,
+    if event.status == success then set $exportFile = event.result,
+    if event.status == error then [
+      set $saveError = event.error.message,
+      if event.error.kind == unauthorized then emit session-ended,
+    ],
     set $exporting = none,
   ]
   network.response($listing): [
-    if event.status == success and event.result != none then set $historyRows = event.result,
-    if event.status == error then set $saveError = event.error.message,
+    if event.status == success and event.result != none then set $historyRows = map(event.result, $r -> { revision: $r.id, label: $r.label, time: $r.time_ms }),
+    if event.status == error then [
+      set $saveError = event.error.message,
+      if event.error.kind == unauthorized then emit session-ended,
+    ],
     set $listing = none,
   ]
-  network.response($publishReading): [
+  network.response($loadingProjects): [
     if event.status == success and event.result != none then [
-      set $publicationSource = parse-package(event.result.files).document,
-      set $publishing = invoke publish(files: event.result.files),
+      set $projects = event.result,
+      set $accountError = none,
     ],
-    if event.status == error then set $publishError = event.error.message,
-    set $publishReading = none,
+    if event.status == error then [
+      set $accountError = event.error.message,
+      if event.error.kind == unauthorized then emit session-ended,
+    ],
+    set $loadingProjects = none,
   ]
   network.response($publishing): [
     if event.status == success and event.result != none then [
@@ -465,56 +640,56 @@ thing playground
         set $document = put(put(put($document, ["manifest", "options", "version", "value"], event.result.version), ["manifest", "options", "engine", "value"], event.result.engine), ["manifest", "renames"], $renames),
       ],
       set $publishError = none,
-    ] else if event.status == error then set $publishError = event.error.message,
+    ] else if event.status == error then [
+      set $publishError = event.error.message,
+      if event.error.kind == unauthorized then emit session-ended,
+    ],
     set $publishing = none,
     set $publicationSource = none,
   ]
   network.response($reading): [
-    if event.status == success and event.result != none then [
-      let $read = parse-package(event.result.files),
-      let $errors = filter(concat($read.diagnostics, check($read.document).diagnostics), $d -> $d.severity == error),
-      if $read.document.language == 1 and count($read.unparsed) == 0 and ($restoring or event.result.store != none or count($errors) == 0) then [
-        set $document = $read.document,
-        set $identity = "{$read.document.manifest.owner}/{$read.document.manifest.name}",
-        if not $restoring then [
-          set $store = event.result.store != none ? { id: event.result.store, location: event.result.location, prefix: event.result.prefix, revision: event.result.revision } : none,
-          set $savedDocument = event.result.store != none ? $read.document : none,
-          set $historyRows = [],
-          set $published = none,
-          set $publishOpen = false,
-          set $historyOpen = false,
-          clear-history $document,
-        ],
-        set $templatePositions = {},
-        set $expandedLayers = {},
-        set $exampleContext = none,
-        set $pending = [],
-        set $refusal = none,
-        set $page = none,
-        set $selection = none,
-        set $pressed = none,
-        set $moving = none,
-        set $resizing = none,
-        set $completedResize = none,
-        set $rotating = none,
-        set $saveError = none,
-        set $projectError = none,
-        if ($historyOpen or $publishOpen) and $store != none then set $listing = invoke system.store.history(store: $store.id),
-      ] else if $restoring then set $saveError = "The saved files cannot be opened as a Desen draft." else set $projectError = first($errors).message ?? "The selected files cannot be opened as a Desen draft.",
-    ] else if event.status == error then if $restoring then set $saveError = event.error.message else set $projectError = event.error.message,
+    if event.status == success and event.result != none then emit project-files { result: event.result },
+    if event.status == error then [
+      set $projectError = event.error.message,
+      set $restoring = false,
+      set $importing = false,
+      if event.error.kind == unauthorized then emit session-ended,
+    ],
     set $reading = none,
-    set $restoring = false,
+  ]
+  network.response($signingIn): [
+    if event.status == success then [
+      set $account = event.result,
+      set $accountError = none,
+      set $route = projects,
+      set $loadingProjects = invoke projects(),
+    ],
+    if event.status == error then set $accountError = event.error.message,
+    set $signingIn = none,
+  ]
+  network.response($signingOut): [
+    if event.status == success then emit session-ended,
+    if event.status == error then [
+      set $accountError = event.error.message,
+      if event.error.kind == unauthorized then emit session-ended,
+    ],
+    set $signingOut = none,
   ]
   network.response($writing): [
     if event.status == success and event.result != none then [
-      set $store = { id: event.result.store, location: event.result.location, prefix: event.result.prefix, revision: event.result.revision },
+      set $cloud = { id: event.result.id, name: event.result.name, revision: event.result.revision, time_ms: event.result.time_ms },
       set $savedDocument = $writingDocument,
       set $saveError = none,
-      if $historyOpen or $publishOpen then set $listing = invoke system.store.history(store: event.result.store),
-    ] else if event.status == error then set $saveError = event.error.message,
+      set $exportFile = none,
+      if $historyOpen or $publishOpen then set $listing = invoke project-history(project: event.result.id),
+    ] else if event.status == error then [
+      set $saveError = event.error.message,
+      if event.error.kind == unauthorized then emit session-ended,
+    ],
     set $writing = none,
     set $writingDocument = none,
   ]
+  lifecycle.mount: set $checking = invoke current-user()
   // The live and released proposals share the same measured preview; completion commits it once.
   lifecycle.layout: if $completedResize != none then [
     if $resizeBounds != none and $resized.refusal == none then [
@@ -534,12 +709,13 @@ thing playground
     {
       name: in-use,
       arguments: { width: 1440, height: 900 },
-      states: { "playground@state.local:$document": get(parse-package({ package.dsn: "desen 1\n\npackage desen/sample\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: home\n", "pages/home.dsn": "page home\n\nthing home\n  structure.screen: true\n  geometry.size.width: 320\n  layout.distribution.gap: 12\n  layout.distribution.padding: 16\n  appearance.fill.color: #FFFFFF\n\n  thing title\n    content.text.value: \"Home\"\n    content.text.size: 20\n    content.text.weight: 600\n\n  thing featured\n    title: \"Featured\"\n    structure.instance: card\n\n  thing drafts\n    existence.mounted: false\n\n    thing draft\n      title: \"Draft\"\n      structure.instance: card\n", "templates/card.dsn": "thing card\n  layout.distribution.gap: 4\n  layout.distribution.padding: 12\n  appearance.fill.color: #F2F2F2\n  appearance.border.radius: 8\n  structure.template: true\n  structure.parameters: \{ $title: text \}\n\n  thing heading\n    content.text.value: $title\n    content.text.size: 14\n    content.text.weight: 600\n\n  thing body\n    content.text.value: \"A card of the sample.\"\n    content.text.size: 12\n    content.text.fill: #6B6B6B\n" }), ["document"]) },
+      states: { "playground@state.local:$account": { id: "example-account", email: "designer@example.com", name: "Designer" }, "playground@state.local:$route": editor, "playground@state.local:$document": get(parse-package({ package.dsn: "desen 1\n\npackage desen/sample\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: home\n", "pages/home.dsn": "page home\n\nthing home\n  structure.screen: true\n  geometry.size.width: 320\n  layout.distribution.gap: 12\n  layout.distribution.padding: 16\n  appearance.fill.color: #FFFFFF\n\n  thing title\n    content.text.value: \"Home\"\n    content.text.size: 20\n    content.text.weight: 600\n\n  thing featured\n    title: \"Featured\"\n    structure.instance: card\n\n  thing drafts\n    existence.mounted: false\n\n    thing draft\n      title: \"Draft\"\n      structure.instance: card\n", "templates/card.dsn": "thing card\n  layout.distribution.gap: 4\n  layout.distribution.padding: 12\n  appearance.fill.color: #F2F2F2\n  appearance.border.radius: 8\n  structure.template: true\n  structure.parameters: \{ $title: text \}\n\n  thing heading\n    content.text.value: $title\n    content.text.size: 14\n    content.text.weight: 600\n\n  thing body\n    content.text.value: \"A card of the sample.\"\n    content.text.size: 12\n    content.text.fill: #6B6B6B\n" }), ["document"]) },
     },
   ]
 
   thing sidebar
     existence.enabled: not $newProjectOpen
+    existence.mounted: $account != none and $route == editor
     geometry.size.width: 240
     geometry.size.height: fill
     appearance.fill.color: #F7F7F7
@@ -589,6 +765,7 @@ thing playground
           set $projectError = none,
           set $saveError = none,
           set $restoring = false,
+          set $importing = true,
           set $reading = invoke system.store.open(),
         ]
         structure.instance: tool-button
@@ -598,42 +775,42 @@ thing playground
         layout.flow: horizontal
 
         thing save
-          enabled: $document.language == 1 and not $projectBusy
-          label: $store == none ? "Save project" : "Save now"
+          enabled: $cloud != none and not $projectBusy
+          label: "Save now"
           events.on.press: [
             let $files = format-package(put($document, ["manifest", "options", "engine", "value"], check($document).engine)).files,
             if count(keys($files)) > 0 then [
               set $saveError = none,
               set $writingDocument = $document,
-              if $store == none then set $writing = invoke system.store.create(prefix: "desen.package", files: $files) else set $writing = invoke system.store.write(store: $store.id, revision: $store.revision, files: $files),
+              if $cloud != none then set $writing = invoke save-project(project: $cloud.id, revision: $cloud.revision, files: { source: to-map(entries($files), $entry -> $entry.key, $entry -> match $entry.value { text: $entry.value, _: none }), assets: to-map(entries($files), $entry -> $entry.key, $entry -> match $entry.value { file: $entry.value, _: none }) }, label: none),
             ] else set $saveError = "The draft cannot be written yet.",
           ]
           structure.instance: tool-button
 
         thing history
-          enabled: $store != none and not $projectBusy
+          enabled: $cloud != none and not $projectBusy
           label: "History"
-          events.on.press: if $store != none then [
+          events.on.press: if $cloud != none then [
             set $historyOpen = true,
-            set $listing = invoke system.store.history(store: $store.id),
+            set $listing = invoke project-history(project: $cloud.id),
           ]
           structure.instance: tool-button
 
         thing export
-          enabled: $store != none and not $dirty and not $projectBusy and $exporting == none
-          label: "Export"
-          events.on.press: if $store != none then set $exporting = invoke system.store.export(store: $store.id)
+          enabled: $cloud != none and not $dirty and not $projectBusy and $exporting == none
+          label: $exportFile == none ? "Export" : "Download ZIP"
+          events.on.press: if $cloud != none then [if $exportFile == none then set $exporting = invoke export-project(project: $cloud.id) else invoke system.file.save(name: $exportFile.name, content: $exportFile.content)]
           structure.instance: tool-button
 
       thing publish
-        enabled: $store != none and not $projectBusy
+        enabled: $cloud != none and not $projectBusy
         label: "Publish"
         geometry.size.width: fill
-        events.on.press: if $store != none then [
+        events.on.press: if $cloud != none then [
           set $publishOpen = true,
-          set $publishRevision = $store.revision,
+          set $publishRevision = $cloud.revision,
           set $publishError = none,
-          set $listing = invoke system.store.history(store: $store.id),
+          set $listing = invoke project-history(project: $cloud.id),
         ]
         structure.instance: tool-button
 
@@ -644,9 +821,9 @@ thing playground
         content.text.fill: $saveError != none ? #F24822 : #6B6B6B
 
       thing save-location
-        existence.mounted: $store != none
+        existence.mounted: $cloud != none
         geometry.size.width: fill
-        content.text.value: $store.location ?? ""
+        content.text.value: "Saved to your account"
         content.text.size: 10
         content.text.fill: #6B6B6B
 
@@ -679,6 +856,16 @@ thing playground
         content.text.value: $projectError ?? ""
         content.text.size: 11
         content.text.fill: #F24822
+
+      thing projects
+        enabled: not $projectBusy and not $dirty
+        label: "Your projects"
+        events.on.press: [
+          set $route = projects,
+          set $accountError = none,
+          set $loadingProjects = invoke projects(),
+        ]
+        structure.instance: tool-button
 
     thing declarations
       document: $document
@@ -902,6 +1089,7 @@ thing playground
 
   thing stage
     existence.enabled: not $newProjectOpen
+    existence.mounted: $account != none and $route == editor
     geometry.size: fill
     layout.flow: overlay
     appearance.clipping: true
@@ -1274,7 +1462,7 @@ thing playground
     taken: $taken
     texts: $texts
     existence.enabled: not $newProjectOpen
-    existence.mounted: $picked != none
+    existence.mounted: $account != none and $route == editor and $picked != none
     geometry.size.height: fill
     events.on.edit: [
       let $done = run-command($document, event.command, $source, $open.file),
@@ -1294,7 +1482,7 @@ thing playground
     structure.instance: properties-panel
 
   thing new-project-backdrop
-    existence.mounted: $newProjectOpen
+    existence.mounted: $account != none and $newProjectOpen
     geometry.position: absolute
     geometry.position.z: 12
     geometry.size: fill
@@ -1305,7 +1493,7 @@ thing playground
     busy: $projectBusy
     error: $projectError
     identity: $identity
-    existence.mounted: $newProjectOpen
+    existence.mounted: $account != none and $newProjectOpen
     geometry.position: absolute
     geometry.position.z: 13
     geometry.position.alignment: center
@@ -1318,9 +1506,16 @@ thing playground
       let $errors = filter(concat($started.diagnostics, check($started.document).diagnostics), $d -> $d.severity == error),
       let $read = "{$started.document.manifest.owner}/{$started.document.manifest.name}",
       if count($errors) == 0 and $read == event.identity then [
+        if $listing != none then cancel $listing,
+        if $exporting != none then cancel $exporting,
+        set $listing = none,
+        set $exporting = none,
+        set $exportFile = none,
         set $identity = event.identity,
         set $document = $started.document,
-        set $store = none,
+        set $writingDocument = $started.document,
+        set $cloud = none,
+        set $creating = invoke create-project(name: event.identity, files: { source: to-map(entries(format-package($started.document).files), $entry -> $entry.key, $entry -> match $entry.value { text: $entry.value, _: none }), assets: to-map(entries(format-package($started.document).files), $entry -> $entry.key, $entry -> match $entry.value { file: $entry.value, _: none }) }),
         set $savedDocument = none,
         set $historyRows = [],
         set $published = none,
@@ -1340,7 +1535,6 @@ thing playground
         set $completedResize = none,
         set $rotating = none,
         set $projectError = none,
-        set $newProjectOpen = false,
         clear-history $document,
       ] else set $projectError = first($errors).message ?? "Write the package as `owner/name` and nothing else.",
     ]
@@ -1348,41 +1542,86 @@ thing playground
 
   thing project-history
     busy: $projectBusy or $listing != none
-    location: $store.location ?? ""
+    location: $cloud.name ?? ""
     rows: $historyRows
     existence.enabled: not $newProjectOpen
-    existence.mounted: $historyOpen
+    existence.mounted: $account != none and $route == editor and $historyOpen
     geometry.position: absolute
     geometry.position.z: 10
     geometry.position.alignment: center
-    events.on.checkpoint: if $store != none then [
+    events.on.checkpoint: if $cloud != none then [
       let $files = format-package(put($document, ["manifest", "options", "engine", "value"], check($document).engine)).files,
       set $writingDocument = $document,
-      set $writing = invoke system.store.write(store: $store.id, revision: $store.revision, files: $files, label: event.label),
+      set $writing = invoke save-project(project: $cloud.id, revision: $cloud.revision, files: { source: to-map(entries($files), $entry -> $entry.key, $entry -> match $entry.value { text: $entry.value, _: none }), assets: to-map(entries($files), $entry -> $entry.key, $entry -> match $entry.value { file: $entry.value, _: none }) }, label: event.label),
     ]
     events.on.close: set $historyOpen = false
-    events.on.restore: if $store != none then [
+    events.on.restore: if $cloud != none then [
       set $saveError = none,
       set $restoring = true,
-      set $reading = invoke system.store.read(store: $store.id, revision: event.revision),
+      set $cloudReading = invoke read-revision(project: $cloud.id, revision: event.revision),
     ]
     structure.instance: project-history
 
   thing project-publish
-    busy: $publishing != none or $publishReading != none or $listing != none
+    busy: $publishing != none or $listing != none
     command: $published == none ? "" : $published.registry == "https://desen.run/" ? "desen pull {$published.identity}" : "desen pull {$published.identity} --registry \"{$published.registry}\""
     error: $publishError
     result: $published == none ? "" : "Published {$published.identity}@{$published.version}"
     revision: $publishRevision
     rows: $historyRows
     existence.enabled: not $newProjectOpen
-    existence.mounted: $publishOpen
+    existence.mounted: $account != none and $route == editor and $publishOpen
     geometry.position: absolute
     geometry.position.z: 11
     geometry.position.alignment: center
     events.on.close: set $publishOpen = false
-    events.on.publish: if $store != none and not $projectBusy then [
+    events.on.publish: if $cloud != none and not $projectBusy then [
       set $publishError = none,
-      set $publishReading = invoke system.store.read(store: $store.id, revision: event.revision),
+      set $publicationSource = $document,
+      set $publishing = invoke publish(project: $cloud.id, revision: event.revision),
     ]
     structure.instance: project-publish
+
+  thing login-surface
+    existence.mounted: $account == none
+    geometry.position: absolute
+    geometry.size: fill
+    layout.flow: overlay
+    layout.distribution.alignment: center
+    layout.distribution.justification: center
+    appearance.fill.color: #F8F9FB
+
+    thing login
+      busy: $checking != none or $signingIn != none
+      error: $accountError
+      events.on.sign-in: [
+        set $accountError = none,
+        set $signingIn = invoke login(email: event.email, password: event.password),
+      ]
+      structure.instance: account-login
+
+  thing projects-surface
+    busy: $projectBusy or $loadingProjects != none or $signingOut != none
+    error: $accountError != none ? $accountError : $projectError
+    name: $account.name ?? ""
+    projects: $projects
+    existence.mounted: $account != none and $route == projects
+    geometry.position: absolute
+    geometry.size: fill
+    events.on.create: [
+      set $projectError = none,
+      set $newProjectOpen = true,
+    ]
+    events.on.import: [
+      set $projectError = none,
+      set $importing = true,
+      set $reading = invoke system.store.open(),
+    ]
+    events.on.open: [
+      set $projectError = none,
+      set $restoring = false,
+      set $cloudReading = invoke open-project(project: event.id),
+    ]
+    events.on.refresh: set $loadingProjects = invoke projects()
+    events.on.sign-out: set $signingOut = invoke logout()
+    structure.instance: account-projects

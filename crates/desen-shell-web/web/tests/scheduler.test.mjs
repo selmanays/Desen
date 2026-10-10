@@ -20,7 +20,8 @@ globalThis.requestAnimationFrame = (callback) => {
 };
 globalThis.setTimeout = (callback, delay) => {
   const id = nextTimer++;
-  timers.set(id, { callback, at: clock + delay });
+  const duration = delay > 0x7fffffff ? 1 : delay;
+  timers.set(id, { callback, at: clock + duration });
   return id;
 };
 globalThis.clearTimeout = (id) => timers.delete(id);
@@ -88,6 +89,28 @@ function harness(synchronous = false) {
 }
 
 try {
+  // Browser timeouts overflow beyond the signed 32-bit delay limit.
+  // An early wake must rearm the remainder without ticking the core.
+  {
+    const h = harness();
+    const limit = 0x7fffffff;
+    const due = limit + 100;
+    h.shell.schedule.due = due;
+    h.shell.planTick();
+    strictEqual([...timers.values()][0].at, limit, 'long deadlines stay within the browser timer range');
+    h.timer(limit);
+    h.raf(limit + 16);
+    strictEqual(h.ticks.length, 0, 'the core waits for its actual deadline');
+    strictEqual([...timers.values()][0].at, due, 'the early wake rearms the remaining interval');
+    h.timer(due);
+    h.raf(due + 16);
+    strictEqual(h.ticks.length, 1);
+    strictEqual(h.ticks[0].t, due + 16);
+    h.ticks[0].complete(output());
+    await settle();
+    strictEqual(timers.size, 0);
+  }
+
   // A render that ends just after vsync must not wait one extra refresh.
   {
     const h = harness();

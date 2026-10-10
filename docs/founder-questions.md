@@ -4,6 +4,22 @@ Kurucunun sorgulamasıyla ortaya çıkan önemli konular. Her soru neyi açığa
 
 Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **uygulanıyor**, **kapandı**.
 
+## 2026-10-10 — Normal IME oluşumunda caret kaydırması
+
+**Bekleyen bulgu.** Güvenli giriş incelemesinde normal IME'nin ilk uzun preedit metni için caret kaydırmasının önceki paragrafla hesaplandığı görüldü. `Compose` seçim değişimini bildirir, değeri henüz değiştirmez; kabul edilmiş değer yazımı için düzeltilen reveal yolu bu olaya girmez.
+
+**Beklenti.** Oluşum sırasında güncel gösterim paragrafıyla caret input kutusunda tutulmalı; iptal, wrapped multiline ve autoscroll aynı genel I9 kurallarını korumalı.
+
+**Durum: açık.** Ayrı uygulama kusuru olarak bekler. `secure-entry` IME'yi engeller; tamamlanan güvenli giriş maskelemesi bu normal IME kusurunu çözmüş sayılmaz.
+
+## 2026-10-10 — Canlı App, hesaplar ve geliştirici sitesi
+
+**İstek.** Kurucu Contabo VPS ve `desen.run` alan adını sağladı; `desen.app` DNS kurulumu ile iki sitenin canlı ve birlikte güncellenmesini istedi. App önce giriş, sonra son projeler sayfası ve editörü açacak. Hesap bağlantısı gerçek binding ile App backend'ine yapılacak. İngilizce landing/docs ve App'in yeni arayüzleri gerçek App'te tasarlanıp kaydedilecek; canlı siteler normal yayın ve geliştirici çekişiyle kurulacak.
+
+**Kurucunun kararı.** “Projeler hesaplara bağlı olarak sunucuda saklansın. Auth kütüphanelerine yalnız App backend’inde izin veriyorum; engine sıfır bağımlılıkta kalsın. Planı onaylıyorum.” Markdown ve Linux dağıtımındaki eksikler genel yetenek olarak tamamlanır; yerel yayın token'ı canlı browser binding'ine taşınmaz. Arayüzler gerçek App'te tasarlanıp kaydedilir; VPS normal yayın/çekiş akışını kullanır. Erişim sırları bu kayıtta tutulmaz.
+
+**Uygulama: kapandı — 11 Ekim.** İki alan adı HTTPS ile canlıdır. App 2.0.1 ve Run 1.0.0 gerçek App Save/Publish akışından sonra normal CLI ile sunucuya çekildi. Web'de giriş, hesap projesi, otomatik kayıt ve yenilemeden sonra yeniden açma; macOS'ta giriş, hesap projesi ve gerçek ZIP kaydı doğrulandı. Beta9 temiz macOS/Linux kurulum ve geliştirici çekişi kanıtları geçti. Tam kapı ve üç arayüzden yeniden kurma testi geçti; son App backend dosya adı düzeltmesi ayrı test ve incelemeyle doğrulandı. npm yüklemesi ve Git push/merge yapılmadı. Ayrıntı ve açık bulgular [dağıtım makbuzunda](deployment-beta9.md); manuel kabul kutuları kurucu adına işaretlenmedi.
+
 ## 2026-10-10 — Geliştirici dağıtımında npm zorunluluğu
 
 **Soru.** npm bağımsızlık ilkesini ihlal ediyor mu; ana geliştirici aracı kendi sunucumuzdan indirilebilir, npm isteğe bağlı kalabilir mi?

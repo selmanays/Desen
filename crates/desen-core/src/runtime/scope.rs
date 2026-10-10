@@ -642,6 +642,14 @@ impl Env for Scope<'_, '_> {
         Ok(self.cx.w.now())
     }
 
+    fn now_step(&mut self, step: f64) -> EvalResult<f64> {
+        if self.g.is_computing() {
+            super::clocks::read(self.cx, self.g, step)
+        } else {
+            Ok(crate::eval::env::stepped_time(self.cx.w.now(), step))
+        }
+    }
+
     fn uid(&mut self) -> EvalResult<Value> {
         Ok(Value::text(&self.cx.w.rng.next_uid()))
     }

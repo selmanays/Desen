@@ -105,3 +105,17 @@ fn accepted_types(accept: &[String]) -> Result<Vec<Id<Object>>, Error> {
     }
     Ok(types)
 }
+
+/// Stops the save panel's nested run loop after its request is cancelled.
+/// The caller tracks which request owns the currently open modal panel.
+pub fn cancel_save() -> Result<(), Error> {
+    let _main = MainThread::get()?;
+    let class = ClassRef::get(c"NSApplication")?;
+    // SAFETY: sharedApplication returns the live application; abortModal is
+    // AppKit's no-argument method for stopping its current modal run loop.
+    unsafe {
+        let app: *mut Object = send(class.as_object(), sel!(c"sharedApplication"), ());
+        send::<_, ()>(app, sel!(c"abortModal"), ());
+    }
+    Ok(())
+}

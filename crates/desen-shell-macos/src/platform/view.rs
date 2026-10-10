@@ -9,8 +9,9 @@
 //! when it is free, never a panic.
 
 use std::cell::{Cell, RefCell};
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::ffi::{CStr, c_void};
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::OnceLock;
 
@@ -42,6 +43,7 @@ use crate::frame_bytes::FrameImage;
 use crate::keys::KeysDown;
 use crate::runtime::clock::Clock;
 use crate::runtime::environment::{PlatformSettings, Readings};
+use crate::runtime::file_save::{FileSaveWorker, Source as SaveSource};
 use crate::runtime::file_store::{FileStoreWorker, Job as StoreJob};
 use crate::runtime::session::Session;
 use crate::runtime::ticks::Wake;
@@ -141,6 +143,10 @@ pub struct ViewState {
     /// A modal panel may run callbacks that deliver another request.
     picking: Cell<bool>,
     file_stores: RefCell<FileStoreWorker>,
+    file_saves: RefCell<FileSaveWorker>,
+    save_destinations: RefCell<BTreeMap<u64, Option<PathBuf>>>,
+    save_picker: Cell<Option<u64>>,
+    downloads: RefCell<super::http::HttpClient>,
     http: RefCell<super::http::HttpClient>,
     cursor: RefCell<PointerCursor>,
     /// The text's edit menu.
@@ -182,6 +188,10 @@ impl ViewState {
             files: RefCell::new(Files::new()),
             picking: Cell::new(false),
             file_stores: RefCell::new(FileStoreWorker::new()),
+            file_saves: RefCell::new(FileSaveWorker::default()),
+            save_destinations: RefCell::new(BTreeMap::new()),
+            save_picker: Cell::new(None),
+            downloads: RefCell::new(super::http::HttpClient::default()),
             http: RefCell::new(super::http::HttpClient::default()),
             cursor: RefCell::new(PointerCursor::default()),
             edit_menu: RefCell::new(EditMenu::default()),
@@ -606,10 +616,8 @@ pub(super) fn after_messages(state: &ViewState) {
 /// before anything reaches Quartz.
 fn tick_now(state: &ViewState) {
     take_store_replies(state);
-    let responses = state.http.borrow_mut().take();
-    for response in responses {
-        state.deliver(Pending::Response(response));
-    }
+    take_save_replies(state);
+    take_http_replies(state);
     state.drain();
     let now = state.now();
     let Some((ticked, buffer, problems)) = state.with_session(|session| {
@@ -681,6 +689,11 @@ fn apply_requests(state: &ViewState, requests: Vec<ShellRequest>) {
                     report("cannot write to the clipboard");
                 }
             }
+            ShellRequest::OpenUrl { url } => {
+                if let Err(error) = super::url::open(&url) {
+                    report(&format!("cannot open URL: {error}"));
+                }
+            }
             ShellRequest::Cursor { kind, image } => show_cursor(state, kind, image.as_ref()),
             // A touch callout (`kind`) is a menu on the Mac; the anchor
             // is for callouts.
@@ -690,6 +703,8 @@ fn apply_requests(state: &ViewState, requests: Vec<ShellRequest>) {
                 open_files(state, id, false, multiple, &accept)
             }
             ShellRequest::DirectoryOpen { id } => open_files(state, id, true, false, &[]),
+            ShellRequest::FileSave { id, name, content, url } => file_save(state, id, &name, content, url),
+            ShellRequest::RequestCancel { id } => cancel_save(state, id),
             ShellRequest::Store { id, operation, store, prefix, revision, label, files } => {
                 file_store(
                     state,
@@ -699,6 +714,124 @@ fn apply_requests(state: &ViewState, requests: Vec<ShellRequest>) {
             ShellRequest::Http(request) => state.http.borrow_mut().send(request),
             ShellRequest::HttpCancel { id } => state.http.borrow_mut().cancel(id),
             _ => {}
+        }
+    }
+}
+
+fn take_http_replies(state: &ViewState) {
+    let responses = state.http.borrow_mut().take();
+    for response in responses {
+        state.deliver(Pending::Response(response));
+    }
+}
+
+fn save_error(state: &ViewState, id: u64, kind: DataErrorKind, message: String) {
+    state.save_destinations.borrow_mut().remove(&id);
+    state.deliver(Pending::Data(DataReply { request: id, part: DataPart::Error { kind, message } }));
+}
+
+fn file_save(state: &ViewState, id: u64, name: &str, content: Option<Vec<u8>>, url: Option<String>) {
+    if content.is_some() == url.is_some() {
+        save_error(state, id, DataErrorKind::Network, "file save requires one source".into());
+        return;
+    }
+    if url.as_ref().is_some_and(|url| !super::http::https_download(url)) {
+        save_error(state, id, DataErrorKind::Denied, "file downloads require HTTPS".into());
+        return;
+    }
+    if state.picking.replace(true) {
+        save_error(state, id, DataErrorKind::Denied, "a location picker is already open".into());
+        return;
+    }
+    state.save_destinations.borrow_mut().insert(id, None);
+    state.save_picker.set(Some(id));
+    // The panel's nested run loop may cancel the request or deliver inputs.
+    // No session or RefCell borrow crosses this AppKit call.
+    let selected = picker::save(name);
+    state.save_picker.set(None);
+    state.picking.set(false);
+    if !state.save_destinations.borrow().contains_key(&id) {
+        return;
+    }
+    let path = match selected {
+        Ok(Some(path)) => path,
+        Ok(None) => {
+            state.save_destinations.borrow_mut().remove(&id);
+            state.deliver(Pending::Data(DataReply { request: id, part: DataPart::Cancelled }));
+            return;
+        }
+        Err(error) => {
+            save_error(state, id, DataErrorKind::Denied, error.to_string());
+            return;
+        }
+    };
+    state.save_destinations.borrow_mut().insert(id, Some(path.clone()));
+    if let Some(bytes) = content {
+        let result = state.file_saves.borrow_mut().submit(id, path, SaveSource::Bytes(bytes));
+        if let Err(message) = result {
+            save_error(state, id, DataErrorKind::Network, message);
+        }
+    } else if let Some(url) = url {
+        state.downloads.borrow_mut().download(id, url);
+    }
+}
+
+fn cancel_save(state: &ViewState, id: u64) {
+    state.save_destinations.borrow_mut().remove(&id);
+    state.downloads.borrow_mut().cancel(id);
+    state.file_saves.borrow_mut().cancel(id);
+    if state.save_picker.get() == Some(id)
+        && let Err(error) = picker::cancel_save()
+    {
+        report(&format!("cannot cancel the save panel: {error}"));
+    }
+}
+
+fn take_save_replies(state: &ViewState) {
+    use super::http::DownloadPart;
+    let downloads = state.downloads.borrow_mut().take_downloads();
+    for reply in downloads {
+        let id = reply.request;
+        match reply.part {
+            DownloadPart::Progress(progress) => {
+                if state.save_destinations.borrow().contains_key(&id) {
+                    state.deliver(Pending::Data(DataReply {
+                        request: id,
+                        part: DataPart::Update {
+                            value: ReplyValue::Record(vec![(
+                                "progress".into(),
+                                ReplyValue::Number(progress),
+                            )]),
+                        },
+                    }));
+                }
+            }
+            DownloadPart::File(path) => {
+                let source = SaveSource::Temporary(path);
+                let destination = state.save_destinations.borrow().get(&id).cloned().flatten();
+                if let Some(destination) = destination {
+                    let result = state.file_saves.borrow_mut().submit(id, destination, source);
+                    if let Err(message) = result {
+                        save_error(state, id, DataErrorKind::Network, message);
+                    }
+                }
+            }
+            DownloadPart::Error(reason) => {
+                if state.save_destinations.borrow().contains_key(&id) {
+                    save_error(
+                        state,
+                        id,
+                        DataErrorKind::Network,
+                        format!("file download failed: {reason:?}"),
+                    );
+                }
+            }
+        }
+    }
+    let replies = state.file_saves.borrow_mut().take();
+    for reply in replies {
+        if state.save_destinations.borrow_mut().remove(&reply.request).is_some() {
+            state.deliver(Pending::Data(reply));
         }
     }
 }
@@ -885,7 +1018,11 @@ fn schedule(state: &ViewState) {
         // nothing ticks any more.
         return;
     };
-    if state.file_stores.borrow().pending() || state.http.borrow().pending() {
+    if state.file_stores.borrow().pending()
+        || state.file_saves.borrow().pending()
+        || state.downloads.borrow().pending()
+        || state.http.borrow().pending()
+    {
         let poll = now + 8.0;
         wake = match wake {
             Wake::Idle => Wake::At(poll),
@@ -916,6 +1053,8 @@ fn schedule(state: &ViewState) {
 /// timer only restarts the display link).
 fn tick_if_owed(state: &ViewState, vsync: bool) {
     take_store_replies(state);
+    take_save_replies(state);
+    take_http_replies(state);
     let now = state.now();
     if state.with_session(|s| s.ticks(now, vsync)) == Some(true) {
         tick_now(state);

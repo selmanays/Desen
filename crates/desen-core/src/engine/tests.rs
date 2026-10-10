@@ -19,6 +19,8 @@ use crate::runtime::BindSource;
 use crate::schema::Leaf;
 use crate::value::{Color, Value};
 
+use crate::compile::tests::app_account;
+mod clocks;
 mod depth;
 mod editing;
 mod fixed_consumer;
@@ -33,6 +35,8 @@ mod package;
 mod presentation;
 mod requests;
 mod resizable;
+mod rich_text;
+mod secure_text;
 mod semantics;
 
 type Rule = Box<dyn Fn(&Geometry<'_>) -> Value>;
@@ -1629,17 +1633,50 @@ fn pinch(t: f64, id: u64, phase: desen_frame::GesturePhase, scale: f32, at: Poin
 fn a_pinch_zooms_the_playground_canvas_about_its_centre() {
     use crate::interaction::scroll::ScrollTree;
     use desen_frame::GesturePhase::{Begin, Change, End};
+    use desen_frame::{DataPart, DataReply, StoreOperation};
 
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app/project/desen.package");
-    let archive = crate::base::archive::archive_folder(&dir).unwrap().to_bytes();
+    let archive = crate::base::archive::archive_folder(&dir).unwrap();
+    let files = archive.clone().into_entries().into_iter().map(|e| (e.path, e.bytes)).collect();
+    let package = crate::compile::tests::playground_package();
     let mut engine = Engine::new();
-    let load = Load { archive, hash: None, bindings: None };
+    let load =
+        Load { archive: archive.to_bytes(), hash: None, bindings: Some(app_account::bindings(&package)) };
     let Reply::Load(result) = engine.send(Message { t: 1.0, body: MessageBody::Load(load) }) else {
         panic!("a load result")
     };
     assert!(result.ok, "{:#?}", result.diagnostics);
     engine.send(launch(2.0, 1280.0, 800.0));
-    tick(&mut engine, 3.0);
+    let mut time = 3.0;
+    answer_app_requests(&mut engine, &mut time);
+    let import = engine.find("screens/playground.dsn#playground/projects-surface/.actions/import").unwrap();
+    let rect = engine.bounds(import).unwrap();
+    click(
+        &mut engine,
+        time + 1.0,
+        1,
+        (rect.x + rect.width / 2.0) as f32,
+        (rect.y + rect.height / 2.0) as f32,
+    );
+    time += 2.0;
+    let out = tick(&mut engine, time);
+    let request = out
+        .requests
+        .iter()
+        .find_map(|request| match request {
+            Request::Store { id, operation: StoreOperation::Open, .. } => Some(*id),
+            _ => None,
+        })
+        .expect("the chosen folder request");
+    time += 0.1;
+    engine.send(Message {
+        t: time,
+        body: MessageBody::Data(DataReply {
+            request,
+            part: DataPart::End { value: app_account::files(files) },
+        }),
+    });
+    answer_app_requests(&mut engine, &mut time);
     let workspace = engine.find("screens/playground.dsn#playground/stage/workspace").expect("the canvas");
     let canvas = |engine: &Engine| super::tree::Tree::new(engine.pipeline()).scroller(workspace).unwrap();
     let before = canvas(&engine);
@@ -1648,9 +1685,9 @@ fn a_pinch_zooms_the_playground_canvas_about_its_centre() {
     for (id, (phase, scale)) in
         [(Begin, 1.0), (Change, 1.5), (Change, 2.0), (End, 2.0)].into_iter().enumerate()
     {
-        engine.send(pinch(10.0 + id as f64, id as u64 + 1, phase, scale, centre));
+        engine.send(pinch(time + 1.0 + id as f64, id as u64 + 3, phase, scale, centre));
     }
-    let out = tick(&mut engine, 20.0);
+    let out = tick(&mut engine, time + 10.0);
     let consumed: Vec<bool> = out.inputs.iter().map(|r| r.consumed).collect();
     assert_eq!(consumed, [true; 4]);
     let after = canvas(&engine);
@@ -1663,6 +1700,25 @@ fn a_pinch_zooms_the_playground_canvas_about_its_centre() {
     let (a, b) = (world(&before), world(&after));
     assert!((a.0 - b.0).abs() < 1e-9 && (a.1 - b.1).abs() < 1e-9, "{a:?} {b:?}");
     assert_ne!(after.offset, before.offset);
+}
+
+fn answer_app_requests(engine: &mut Engine, time: &mut f64) {
+    for _ in 0..8 {
+        *time += 0.1;
+        let out = tick(engine, *time);
+        assert!(out.diagnostics.is_empty(), "{:?}", out.diagnostics);
+        if out.requests.is_empty() {
+            return;
+        }
+        for request in out.requests {
+            let Request::Http(request) = request else { panic!("normal HTTP fixture request") };
+            for response in app_account::responses(&request) {
+                *time += 0.1;
+                engine.send(Message { t: *time, body: MessageBody::Response(response) });
+            }
+        }
+    }
+    panic!("account fixture did not settle");
 }
 
 // --- S13 anchoring --------------------------------------------------------------------------

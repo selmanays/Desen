@@ -41,6 +41,22 @@ impl EvalError {
 
 pub type EvalResult<T> = Result<T, EvalError>;
 
+/// The last represented epoch boundary. Division can round an exact
+/// boundary just below its index; compare the adjacent product before
+/// flooring it a second time.
+pub(crate) fn stepped_time(time: f64, step: f64) -> f64 {
+    let index = (time / step).floor();
+    let value = index * step;
+    let next = (index + 1.0) * step;
+    if value > time {
+        (index - 1.0) * step
+    } else if next <= time && next > value {
+        next
+    } else {
+        value
+    }
+}
+
 #[cfg(test)]
 thread_local! {
     pub(crate) static LOCAL_STORAGE_GROWS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -170,6 +186,12 @@ pub trait Env {
 
     /// The task's time in epoch ms (07 §5.6).
     fn now(&mut self) -> EvalResult<f64>;
+
+    /// A stepped clock. Reactive environments retain its dependency;
+    /// ordinary evaluation uses the fixed task time.
+    fn now_step(&mut self, step: f64) -> EvalResult<f64> {
+        Ok(stepped_time(self.now()?, step))
+    }
 
     /// The next `uid()` text (07 §14.5).
     fn uid(&mut self) -> EvalResult<Value>;

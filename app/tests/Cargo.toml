@@ -12,6 +12,9 @@ desen-render-cpu.workspace = true
 desen-shell.workspace = true
 desen-shell-web.workspace = true
 desen-shell-macos = { workspace = true, features = ["app-tests"] }
+desen-store.workspace = true
+desen-app-server = { path = "../../services/app" }
+desen-registry = { path = "../../services/registry" }
 
 [lints]
 workspace = true

@@ -140,6 +140,24 @@ pub struct Effects {
 
 /// The running package's side of the engine.
 pub trait Program: Scene {
+    /// Reactive clock timers present before this frame's tasks.
+    fn clock_timers(&mut self) -> Vec<crate::runtime::ClockTimer> {
+        Vec::new()
+    }
+
+    fn clock_task(
+        &mut self,
+        _geometry: &Geometry<'_>,
+        _timers: &[crate::runtime::ClockTimer],
+        _time: f64,
+    ) -> Effects {
+        Effects::default()
+    }
+
+    fn clock_due(&mut self) -> Option<f64> {
+        None
+    }
+
     /// Package-owned data matching the shell's current clipboard text.
     fn clipboard_payload(&self, _pasted: Option<&str>) -> Value {
         Value::None

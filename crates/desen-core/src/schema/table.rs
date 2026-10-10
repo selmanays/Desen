@@ -25304,7 +25304,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
     SchemaEntry {
         path: "system.file.save",
         class: Class::Request,
-        ty: Some("(name: text, content: text?, url: text?) → none"),
+        ty: Some("(name: text, content: (text | file)?, url: text?) → none"),
         default: "none",
         is_static: false,
         bind: Bind::No,
@@ -25329,11 +25329,11 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         permission: None,
         env: false,
         syntax: None,
-        options: "params name: text; content: text; url: text",
+        options: "params name: text; content: text or file; url: text",
         tokens: false,
         since: "1.0",
         order: 2,
-        meaning: "Saves a file where the user chooses. Takes exactly one of `content` (text the design produced) and `url` (an `https` URL the shell downloads); every other case fails (R7005). The handle's `progress` follows a download. Dismissing it is `cancelled`.",
+        meaning: "Dosyayı kullanıcının seçtiği yere kaydeder. `content` ve `url`'den tam olarak birini alır; aksi R7005'tir. `content` bir metin ise UTF-8 byte'larını, bir `file` ise dosyanın byte'larını değiştirmeden kaydeder. `url`, shell'in indirdiği bir `https` URL'sidir; handle'ın `progress` alanı indirmeyi izler. Kullanıcının kaydetme isteminden vazgeçmesi `cancelled` verir.",
     },
     SchemaEntry {
         path: "system.directory",

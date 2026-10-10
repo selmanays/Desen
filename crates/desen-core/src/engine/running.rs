@@ -516,6 +516,19 @@ impl Scene for Running {
 }
 
 impl Program for Running {
+    fn clock_timers(&mut self) -> Vec<runtime::ClockTimer> {
+        self.runtime.clock_timers()
+    }
+
+    fn clock_task(&mut self, geometry: &Geometry<'_>, timers: &[runtime::ClockTimer], time: f64) -> Effects {
+        let mut host = Readouts { geometry, names: &self.names };
+        effects(self.runtime.clock_task(&mut host, timers, time))
+    }
+
+    fn clock_due(&mut self) -> Option<f64> {
+        self.runtime.clock_due()
+    }
+
     fn clipboard_payload(&self, pasted: Option<&str>) -> Value {
         self.runtime.clipboard_payload(pasted)
     }

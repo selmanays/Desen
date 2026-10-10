@@ -1,0 +1,43 @@
+thing account-login
+  geometry.size.width: 400
+  geometry.size.height: fit
+  layout.distribution.gap: 16
+  layout.distribution.padding: 32
+  appearance.fill.color: #FFFFFF
+  appearance.border.width: 1
+  appearance.border.color: #E4E7EC
+  appearance.border.radius: 16
+  state.local: { $email: text = "", $password: text = "" }
+  events.custom: [sign-in: { email: text, password: text }]
+  accessibility.role: group
+  accessibility.label: "Sign in"
+  structure.template: true
+  structure.parameters: { $busy: boolean = false, $error: text? }
+  structure.example: [{ name: default }]
+
+  thing title
+    content.text.value: "Welcome to Desen"
+    content.text.weight: 600
+    content.text.size: 24
+    content.text.fill: #1E1E1E
+
+  thing description
+    geometry.size.width: fill
+    content.text.value: "Sign in to your design workspace."
+    content.text.size: 14
+    content.text.fill: #6B6B6B
+
+  thing email-label
+    content.text.value: "Email"
+
+  thing email
+    thing text
+
+  thing password-label
+
+  thing password
+    thing text
+
+  thing error
+
+  thing submit

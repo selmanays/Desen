@@ -7,7 +7,7 @@
 //! - `shape`: glyphs, positions and clusters for a run of text.
 //! - `registry`: the faces of an engine instance under stable ids, and
 //!   their outlines for paint.
-//! - `paragraph`: a text in one style laid out in a box: line breaking,
+//! - `paragraph`: styled text laid out in a box: line breaking,
 //!   alignment, truncation, carets, hit testing and glyphs for paint.
 //! - `measure`, `input`, `segment`: the adapters that give layout
 //!   (`Measure`), the text input model (`TextLayoutQuery`) and the
@@ -33,7 +33,7 @@ pub use input::InputGeometry;
 pub use measure::TextMeasurer;
 pub use paragraph::{
     Affinity, Caret, DecorationLine, DecorationSpan, GlyphLine, Hit, LineInfo, Overflow, Paragraph,
-    ParagraphKind, TextAlign, TextBox, TextMetrics, TextStyle, VerticalAlign, Wrapping,
+    ParagraphKind, TextAlign, TextBox, TextMetrics, TextSpan, TextStyle, VerticalAlign, Wrapping,
 };
 pub use registry::{FaceId, FontRegistry, RegisteredFace};
 pub use segment::EngineUnicode;

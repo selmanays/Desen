@@ -12,8 +12,9 @@ use std::rc::Rc;
 
 use desen_core::engine::{Engine, Reply};
 use desen_frame::{
-    ColorScheme, Contrast, Direction, InputKind, Insets, Message, Modifiers, Point, PointerButton,
-    PointerInput, PointerPhase, PointerType, Severity, Size, Viewport, WheelInput, WheelSource, WheelUnit,
+    ColorScheme, Contrast, Direction, InputKind, Insets, Message, MessageBody, Modifiers, Point,
+    PointerButton, PointerInput, PointerPhase, PointerType, Severity, Size, Viewport, WheelInput,
+    WheelSource, WheelUnit,
 };
 use desen_render_cpu::Renderer;
 use desen_shell::host::{Core, Host};
@@ -22,6 +23,8 @@ use desen_shell_macos::runtime::environment::Readings;
 use desen_shell_macos::runtime::load::{Archives, Source};
 use desen_shell_macos::runtime::session::{Session, Ticked};
 use desen_shell_macos::runtime::storage::DataDir;
+#[path = "support/cloud.rs"]
+mod cloud;
 #[path = "support/project.rs"]
 mod project;
 
@@ -30,7 +33,9 @@ const H: u32 = 800;
 const ROOT: &str = "screens/playground.dsn#playground";
 
 fn package() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../project/desen.package")
+    std::env::var_os("DESEN_APP_TEST_SOURCE")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../project/desen.package"))
 }
 
 fn archive() -> Vec<u8> {
@@ -56,11 +61,17 @@ impl Drop for TempDir {
 }
 
 /// The engine behind the session, shared so the test can find things.
-struct Shared(Rc<RefCell<Engine>>);
+struct Shared {
+    engine: Rc<RefCell<Engine>>,
+    bindings: Option<Vec<u8>>,
+}
 
 impl Core for Shared {
-    fn send(&mut self, message: Message) -> Reply {
-        self.0.borrow_mut().send(message)
+    fn send(&mut self, mut message: Message) -> Reply {
+        if let MessageBody::Load(load) = &mut message.body {
+            load.bindings = self.bindings.clone();
+        }
+        self.engine.borrow_mut().send(message)
     }
 }
 
@@ -89,10 +100,25 @@ struct Mac {
     session: Session,
     engine: Rc<RefCell<Engine>>,
     t: f64,
+    cloud: Option<cloud::Cloud>,
 }
 
 impl Mac {
     fn open_project(&mut self, archive: &[u8]) {
+        if let Some(cloud) = &mut self.cloud {
+            let saved = cloud.seed(archive, "Fixture project");
+            let desen_core::base::json::Json::String(id) = saved.get("id").unwrap() else {
+                panic!("a seeded project's identity")
+            };
+            let identity = format!("{ROOT}/projects-surface/.list/project[\"{id}\"]");
+            let refresh = self.find(&format!("{ROOT}/projects-surface/.actions/refresh")).unwrap();
+            let (x, y) = self.center(refresh);
+            self.click(x, y);
+            let row = self.find(&identity).expect("the authenticated project's row");
+            let (x, y) = self.center(row);
+            self.click(x, y);
+            return;
+        }
         let open = self.find(&format!("{ROOT}/sidebar/project-panel/open")).expect("Open project");
         let (x, y) = self.center(open);
         self.pointer(PointerPhase::Move, x, y);
@@ -118,19 +144,61 @@ impl Mac {
 
     /// Loads, launches and draws the first frame.
     fn open(data: &Path, archives: Archives) -> (Mac, Ticked) {
+        let chosen =
+            archives.given.clone().unwrap_or_else(|| std::fs::read(data.join("last-good.dsnpkg")).unwrap());
+        let bindings = cloud::bindings(&chosen);
+        let cloud = bindings.as_ref().map(|_| cloud::Cloud::new());
         let engine = Rc::new(RefCell::new(Engine::new()));
-        let host =
-            Host::new(Box::new(Shared(engine.clone())), Box::new(Renderer::new()), Box::new(Renderer::new()));
+        let host = Host::new(
+            Box::new(Shared { engine: engine.clone(), bindings }),
+            Box::new(Renderer::new()),
+            Box::new(Renderer::new()),
+        );
         let mut session = Session::with_host(host, 1.0, archives, DataDir::new(data.to_path_buf()));
         assert!(session.take_problems().is_empty());
         session.set_readings(2.0, readings());
         assert!(session.launch(2.0, 0x5eed));
-        let mut mac = Mac { session, engine, t: 3.0 };
-        let first = mac.tick();
+        let mut mac = Mac { session, engine, t: 3.0, cloud };
+        let first = mac.tick_once();
+        if mac.reply_http(&first.requests) {
+            mac.tick();
+        }
         (mac, first)
     }
 
+    fn reply_http(&mut self, requests: &[desen_shell::host::ShellRequest]) -> bool {
+        let replies = self.cloud.as_mut().map_or_else(Vec::new, |cloud| {
+            requests
+                .iter()
+                .flat_map(|request| match request {
+                    desen_shell::host::ShellRequest::Http(request) => cloud.respond(request),
+                    _ => Vec::new(),
+                })
+                .collect::<Vec<_>>()
+        });
+        let delivered = !replies.is_empty();
+        for response in replies {
+            self.t += 1.0;
+            self.session.response(self.t, response);
+        }
+        delivered
+    }
+
     fn tick(&mut self) -> Ticked {
+        let mut requests = Vec::new();
+        for _ in 0..16 {
+            let mut ticked = self.tick_once();
+            let delivered = self.reply_http(&ticked.requests);
+            requests.extend(ticked.requests.iter().cloned());
+            if !delivered {
+                ticked.requests = requests;
+                return ticked;
+            }
+        }
+        panic!("the fixture API did not settle");
+    }
+
+    fn tick_once(&mut self) -> Ticked {
         self.t += 16.0;
         let ticked = self.session.tick(self.t);
         let errors: Vec<_> = ticked.diagnostics.iter().filter(|d| d.severity == Severity::Error).collect();
@@ -139,12 +207,12 @@ impl Mac {
         ticked
     }
 
-    fn input(&mut self, kind: InputKind) {
+    fn input(&mut self, kind: InputKind) -> u64 {
         self.t += 1.0;
-        self.session.input(self.t, kind).expect("launched");
+        self.session.input(self.t, kind).expect("launched")
     }
 
-    fn pointer(&mut self, phase: PointerPhase, x: f32, y: f32) {
+    fn pointer(&mut self, phase: PointerPhase, x: f32, y: f32) -> u64 {
         let button = matches!(phase, PointerPhase::Down | PointerPhase::Up).then_some(PointerButton::Primary);
         let buttons = if phase == PointerPhase::Down { vec![PointerButton::Primary] } else { Vec::new() };
         self.input(InputKind::Pointer(PointerInput {
@@ -156,7 +224,7 @@ impl Mac {
             position: Point { x, y },
             pressure: 0.0,
             modifiers: Modifiers::default(),
-        }));
+        }))
     }
 
     fn click(&mut self, x: f32, y: f32) {
@@ -225,6 +293,7 @@ fn the_playground_loads_from_its_folder_launches_and_draws() {
     assert_eq!(first.density, 1.0);
     assert_eq!(mac.session.frame_size(), Size { width: W, height: H });
     assert!(mac.session.pixels().chunks_exact(4).all(|p| p[3] == 255), "the window is opaque");
+    assert!(mac.ink(16, 20, 300, 90, 0xB0) > 20, "the project list's authored title is drawn");
     let environment = mac.session.environment().unwrap();
     assert_eq!((environment.os, environment.shell), (desen_frame::Os::Macos, desen_frame::ShellKind::Native));
     assert_eq!(std::fs::read(data.0.join("last-good.dsnpkg")).unwrap(), archive, "last-good is written");
@@ -268,7 +337,7 @@ fn the_viewer_selects_stores_nothing_and_relaunches_from_the_data_folder() {
     assert_eq!(again.session.source(), Some(Source::LastGood));
     assert!(first.frame.is_some());
     assert!(again.find(&format!("{ROOT}/properties-panel")).is_none(), "nothing is selected");
-    assert!(again.ink(16, 8, 80, 30, 0xB0) > 20, "the Project title");
+    assert!(again.find(&format!("{ROOT}/projects-surface")).is_some(), "the authenticated project list");
     assert!(
         again.find(&format!("{ROOT}/sidebar/pages-panel/page[\"playground\"]")).is_none(),
         "the project starts empty"
@@ -279,8 +348,9 @@ fn the_viewer_selects_stores_nothing_and_relaunches_from_the_data_folder() {
 fn inputs_come_back_with_their_ids() {
     let data = TempDir::new("ids");
     let (mut mac, _) = Mac::open(&data.0, Archives { given: Some(archive()), bundled: None });
-    mac.pointer(PointerPhase::Move, 600.0, 400.0);
-    mac.input(InputKind::Wheel(WheelInput {
+    mac.open_project(&archive());
+    let moved = mac.pointer(PointerPhase::Move, 600.0, 400.0);
+    let wheeled = mac.input(InputKind::Wheel(WheelInput {
         position: Point { x: 600.0, y: 400.0 },
         delta: Point { x: 0.0, y: 40.0 },
         unit: WheelUnit::Px,
@@ -291,6 +361,6 @@ fn inputs_come_back_with_their_ids() {
     }));
     let ticked = mac.tick();
     let ids: Vec<u64> = ticked.inputs.iter().map(|r| r.id).collect();
-    assert_eq!(ids, [1, 2]);
+    assert_eq!(ids, [moved, wheeled]);
     assert!(ticked.inputs[1].consumed, "the canvas takes the wheel");
 }

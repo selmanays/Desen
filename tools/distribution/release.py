@@ -14,6 +14,7 @@ import tarfile
 
 TARGETS = {
     "aarch64-apple-darwin", "x86_64-apple-darwin",
+    "x86_64-unknown-linux-gnu",
 }
 RELEASE = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?")
 

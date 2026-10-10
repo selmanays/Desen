@@ -209,6 +209,19 @@ cp "$TEST_SERVER/$path" "$destination"
         self.assertEqual(len(self.requests.read_text().splitlines()), 1)
         self.assertFalse(self.prefix.exists())
 
+    def test_linux_installs_its_verified_artifact_from_the_same_release(self):
+        target = "x86_64-unknown-linux-gnu"
+        archive = RELEASE.build(self.binary, self.web, self.output, VERSION, target)
+        manifest = json.loads((archive.parent / "manifest.json").read_text())
+        self.assertEqual(set(manifest["artifacts"]), {TARGET, target})
+        result = self.install("--version", VERSION, env={**self.env, "TEST_OS": "Linux", "TEST_ARCH": "x86_64"})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.requests.read_text().splitlines()[-1],
+                         f"https://distribution.test/releases/{VERSION}/{archive.name}")
+        installed = (self.prefix / "bin/desen").resolve().parent.parent
+        self.assertEqual(installed.name, target)
+        self.assertEqual(installed.parent.name, VERSION)
+
     def test_prefix_symlinks_and_insecure_servers_are_rejected_before_download(self):
         actual = self.root / "actual"
         actual.mkdir()

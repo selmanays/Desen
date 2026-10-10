@@ -1,0 +1,26 @@
+thing account-login
+  geometry.size.width: 400
+  geometry.size.height: fit
+  layout.distribution.gap: 16
+  state.local: { $email: text = "", $password: text = "" }
+  events.custom: [sign-in: { email: text, password: text }]
+  structure.template: true
+  structure.parameters: { $busy: boolean = false, $error: text? }
+
+  thing title
+
+  thing description
+
+  thing email-label
+
+  thing email
+    thing text
+
+  thing password-label
+
+  thing password
+    thing text
+
+  thing error
+
+  thing submit

@@ -1,9 +1,11 @@
 //! Desen App version 1 criterion (a) at the command level: a brand-new project rebuilt
-//! into the playground's own package K, one UI act at a time.
+//! into the unpublished draft of the playground's own package K, one UI act at a time.
 //!
 //! The script is generated from K (`script`), replayed in the playground's
 //! state through `run-command` (`oracle`), and the result must be K byte for
-//! byte, notes aside (`notes`): no command writes a note (08 §8.3). The
+//! byte, notes aside (`notes`): no command writes a note (08 §8.3). Only
+//! the tool-owned publication version becomes New project's `0.0.0`;
+//! required engine, identity and every design file stay exact. The
 //! coverage guard names every node of K that no act of the UI builds, so a
 //! construct the UI cannot make turns these tests red. Set
 //! `DESEN_REBUILD_SCRIPT=<path>` to write the script as a checklist a human
@@ -50,9 +52,8 @@ use oracle::Files;
 use script::{AnswerKey, Mistake, Step};
 use ui::{Outcome, Ui};
 
-/// K: the playground package's files, as `archive_folder` reads them
-/// (hidden files skipped).
-fn answer_key() -> Vec<(String, Content)> {
+/// The saved package's exact files, as `archive_folder` reads them.
+fn saved_key() -> Vec<(String, Content)> {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../project/desen.package");
     let archive = desen_core::base::archive::archive_folder(&dir).unwrap();
     archive
@@ -60,6 +61,23 @@ fn answer_key() -> Vec<(String, Content)> {
         .iter()
         .map(|e| (e.path.clone(), Content::from_bytes(&e.path, e.bytes.clone())))
         .collect()
+}
+
+/// K is a new draft: publication writes `version` (08 §8.3 item 3),
+/// while the UI's New project starts at `0.0.0` (08 §8.11 item 3).
+/// Publication receipts are checked separately by app_web::publication.
+fn answer_key() -> Vec<(String, Content)> {
+    let mut files = saved_key();
+    let mut folder = desen_core::syntax::read_folder(files.clone(), &[]);
+    let (_, version) = folder.package.manifest.options.iter_mut().find(|(key, _)| key == "version").unwrap();
+    version.value = desen_core::value::Value::text("0.0.0");
+    let (_, manifest) = desen_core::syntax::format_package(&folder.package)
+        .into_iter()
+        .find(|(path, _)| path == "package.dsn")
+        .unwrap();
+    let (_, content) = files.iter_mut().find(|(path, _)| path == "package.dsn").unwrap();
+    *content = text(&manifest);
+    files
 }
 
 fn text(t: &str) -> Content {
@@ -106,11 +124,24 @@ fn steps() -> &'static [Step] {
 /// rebuild writes them, writes the thing's lines as they are.
 #[test]
 fn the_answer_key_is_canonical_checked_and_minimally_covered() {
-    let files = answer_key();
+    let files = saved_key();
     let bytes: Vec<(String, Vec<u8>)> = files.iter().map(|(p, c)| (p.clone(), c.bytes().to_vec())).collect();
     let (package, diagnostics) = desen_core::check::check_files(&bytes);
     assert!(diagnostics.is_empty(), "P2: `desen check` finds nothing: {diagnostics:#?}");
     let mut package = package.unwrap();
+    let draft = answer_key();
+    for ((saved_path, saved), (draft_path, drafted)) in files.iter().zip(&draft) {
+        assert_eq!(saved_path, draft_path);
+        if saved_path != "package.dsn" {
+            assert_eq!(saved.bytes(), drafted.bytes(), "every design file stays byte exact");
+        }
+    }
+    let mut draft_manifest = desen_core::syntax::read_folder(draft, &[]).package.manifest;
+    let (_, draft_version) = draft_manifest.options.iter_mut().find(|(key, _)| key == "version").unwrap();
+    assert_eq!(draft_version.value, desen_core::value::Value::text("0.0.0"));
+    draft_version.value =
+        package.manifest.options.iter().find(|(key, _)| key == "version").unwrap().1.value.clone();
+    assert_eq!(draft_manifest, package.manifest, "only the publication version changes");
     let printed = desen_core::syntax::format_package(&package);
     let dsn: Vec<&(String, Vec<u8>)> = bytes.iter().filter(|(p, _)| p.ends_with(".dsn")).collect();
     assert_eq!(printed.len(), dsn.len(), "P1: every .dsn file is printed");
@@ -172,6 +203,84 @@ fn every_node_of_the_answer_key_has_a_step() {
     let uncovered = script::uncovered(&key);
     assert!(uncovered.is_empty(), "no act builds:\n{}", uncovered.join("\n"));
     assert!(!steps().is_empty());
+}
+
+/// B2's trace preserves correspondence between every real backend project,
+/// including projects created by the running UI after the seeded one.
+#[test]
+fn the_cloud_trace_tracks_projects_created_after_the_seed() {
+    use desen_core::base::json::{self, Json};
+    use desen_frame::{Header, HttpBody, HttpMethod, HttpRequest, ResponsePart};
+    use playground_scenario::cloud::{Cloud, ORIGIN};
+
+    fn replay() -> String {
+        let files = Files::from([("package.dsn".into(), PACKAGE.as_bytes().to_vec())]);
+        let mut cloud = Cloud::new();
+        let seeded = cloud.seed(&archive_of(&files), "Seeded");
+        let mut projects = vec![seeded.clone()];
+        let mut bodies = Vec::new();
+        for (index, name) in ["Created A", "Created B"].into_iter().enumerate() {
+            let body = Json::Object(vec![
+                ("name".into(), Json::String(name.into())),
+                ("files".into(), desen_app_server::encode_files(&files)),
+            ]);
+            let request = HttpRequest {
+                id: index as u64 + 1,
+                method: HttpMethod::Post,
+                url: format!("{ORIGIN}/app/v1/projects"),
+                headers: vec![Header { name: "Content-Type".into(), value: "application/json".into() }],
+                body: Some(HttpBody::Bytes(body.to_text().into_bytes())),
+                credentials: Vec::new(),
+                cookies: true,
+                stream: None,
+                timeout: 30_000,
+            };
+            let responses = cloud.respond(&request);
+            assert!(matches!(responses[0].part, ResponsePart::Head { status: 201, .. }));
+            let ResponsePart::Chunk { bytes } = &responses[1].part else { panic!("the real API body") };
+            projects.push(json::parse_bytes(bytes).unwrap());
+            bodies.push(bytes.clone());
+        }
+        let ids = projects
+            .iter()
+            .map(|project| match project.get("id") {
+                Some(Json::String(id)) => id.clone(),
+                _ => panic!("the backend's project ID"),
+            })
+            .collect::<Vec<_>>();
+        assert!(ids[0] != ids[1] && ids[1] != ids[2] && ids[0] != ids[2]);
+        assert_eq!(cloud.project, Some(seeded), "response tracking does not replace the seeded project");
+        let reply = cloud.api("GET", &format!("/app/v1/projects/{}/history", ids[1]), Json::Null);
+        assert_eq!(reply.status, 200);
+        let history = json::parse_bytes(&reply.body).unwrap();
+        let trace = format!(
+            "{:?} {projects:?} {history:?} url {ORIGIN}/app/v1/projects/{} node projects[{}] input7 t16 due500 unknown-id",
+            cloud.account, ids[1], ids[1]
+        );
+        let normalized = cloud.canonical_debug(&trace);
+        for id in &ids {
+            assert!(!normalized.contains(id), "every observed project ID is normalized");
+        }
+        for index in 0..ids.len() {
+            assert!(normalized.contains(&format!("<fixture-project-id-{}>", index + 1)));
+        }
+        assert!(normalized.contains("url https://app.fixture.test/app/v1/projects/<fixture-project-id-2> node projects[<fixture-project-id-2>]"));
+        assert!(normalized.contains("input7 t16 due500 unknown-id"));
+        let Json::Array(revisions) = &history else { panic!("the real history") };
+        let Some(Json::String(revision)) = revisions[0].get("id") else { panic!("the durable revision") };
+        assert!(normalized.contains(revision), "revision identities are kept exact");
+        for project in &projects {
+            let Some(Json::Number(time)) = project.get("time_ms") else { panic!("the server time") };
+            let engine_values = format!("t: {time:?}, due: {time:?}, value: {time:?}");
+            assert_eq!(cloud.canonical_debug(&engine_values), engine_values);
+        }
+        for (body, id) in bodies.iter().zip(&ids[1..]) {
+            assert!(String::from_utf8_lossy(body).contains(id), "API response bytes retain the real ID");
+        }
+        normalized
+    }
+
+    assert_eq!(replay(), replay(), "two real backend sessions have the same engine trace");
 }
 
 const PACKAGE: &str =

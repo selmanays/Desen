@@ -14,7 +14,7 @@
 //!
 //! Not in this engine (docs/mvp-subset.md): relations (A6) with the name
 //! and the description they give, and so the description's fallbacks;
-//! live regions and announcements (A5); `semantics.merge`; link runs; the
+//! live regions and announcements (A5); `semantics.merge`; the
 //! `level`, `position`, `set-size`, `orientation`, `shortcut` and
 //! `language` rows; `value.now`, `.min` and `.max`; custom actions; and
 //! the derivations of `state.selected` and `state.invalid`, which read the
@@ -596,6 +596,7 @@ pub struct Semantics {
     /// The scene version and the focused thing at the last walk.
     version: Option<u64>,
     focused: Option<ThingId>,
+    focused_run: Option<(ThingId, usize)>,
     walked: bool,
     /// The focused node as last sent.
     focus: Option<String>,
@@ -605,6 +606,8 @@ pub struct Semantics {
     ranges: Vec<(usize, usize)>,
     built: Vec<Built>,
     name: String,
+    link_nodes: BTreeMap<String, SemanticsNode>,
+    link_targets: BTreeMap<String, (ThingId, usize)>,
 }
 
 impl Semantics {
@@ -624,17 +627,34 @@ impl Semantics {
         focused: Option<ThingId>,
         laid_out: bool,
     ) -> Option<SemanticsDiff> {
+        self.update_link_focus(program, pipeline, density, focused, None, laid_out)
+    }
+
+    pub(super) fn link_target(&self, id: &str) -> Option<(ThingId, usize)> {
+        self.link_targets.get(id).copied()
+    }
+
+    pub(super) fn update_link_focus(
+        &mut self,
+        program: &mut dyn Program,
+        pipeline: &Pipeline,
+        density: f64,
+        focused: Option<ThingId>,
+        focused_run: Option<(ThingId, usize)>,
+        laid_out: bool,
+    ) -> Option<SemanticsDiff> {
         let version = program.version();
         let same = version.is_some() && version == self.version;
-        if self.walked && !laid_out && same && focused == self.focused {
+        if self.walked && !laid_out && same && focused == self.focused && focused_run == self.focused_run {
             return None;
         }
-        let diff = self.walk(program, pipeline, density, focused, same);
+        let diff = self.walk(program, pipeline, density, focused, focused_run, same);
         self.walked = true;
         // Reading leaves may add graph nodes: the version after the walk
         // is the one the next frame compares with.
         self.version = program.version();
         self.focused = focused;
+        self.focused_run = focused_run;
         diff
     }
 
@@ -646,6 +666,7 @@ impl Semantics {
         pipeline: &Pipeline,
         density: f64,
         focused: Option<ThingId>,
+        focused_run: Option<(ThingId, usize)>,
         same: bool,
     ) -> Option<SemanticsDiff> {
         self.walks = self.walks.wrapping_add(1).max(1);
@@ -924,22 +945,81 @@ impl Semantics {
         }
         // Nodes under a removed node count as removed (09 §5.9 item 2).
         let removed: BTreeSet<&str> = gone.iter().map(|sent| &*sent.id).collect();
-        let remove: Vec<String> = gone
+        let mut remove: Vec<String> = gone
             .iter()
             .filter(|sent| !sent.parent.as_deref().is_some_and(|p| removed.contains(p)))
             .map(|sent| sent.id.to_string())
             .collect();
 
-        let focus = focused
-            .and_then(|thing| {
-                self.built.iter().find(|b| entries.get(b.entry).is_some_and(|e| e.thing == thing))
+        let mut added: Vec<SemanticsNode> = add.into_iter().map(|(_, node)| node).collect();
+        let mut links = BTreeMap::new();
+        self.link_targets.clear();
+        for built in &self.built {
+            let Some(entry) = entries.get(built.entry) else { continue };
+            if !entry.facts.shown {
+                continue;
+            }
+            let Some(ranges) = pipeline.links.get(&entry.thing) else { continue };
+            let Some(paragraph) = pipeline.measurer.as_ref().and_then(|m| m.paragraph(entry.node)) else {
+                continue;
+            };
+            let mut position = 0u32;
+            for link in ranges {
+                let Some(bounds) = super::links::bounds(pipeline, entry.thing, link) else { continue };
+                let id = format!("{}::text-link[{}]", built.id, link.index);
+                let start = paragraph.grapheme_offset(link.start);
+                let end = paragraph.grapheme_offset(link.end);
+                let node = SemanticsNode {
+                    id: id.clone(),
+                    parent: Some(built.id.to_string()),
+                    index: built.children.saturating_add(position),
+                    role: "link".into(),
+                    name: paragraph.text().get(start..end).unwrap_or_default().into(),
+                    description: String::new(),
+                    value: None,
+                    states: if entry.facts.active {
+                        Vec::new()
+                    } else {
+                        vec![("disabled".into(), "true".into())]
+                    },
+                    relations: Vec::new(),
+                    actions: if entry.facts.active { vec!["activate".into()] } else { Vec::new() },
+                    bounds: device(bounds, density),
+                    live: None,
+                    protected: false,
+                };
+                match self.link_nodes.get(&id) {
+                    None => added.push(node.clone()),
+                    Some(old) if old != &node => update.push(node.clone()),
+                    _ => {}
+                }
+                self.link_targets.insert(id.clone(), (entry.thing, link.index));
+                links.insert(id, node);
+                position = position.saturating_add(1);
+            }
+        }
+        for (id, node) in &self.link_nodes {
+            if !links.contains_key(id) && !node.parent.as_ref().is_some_and(|p| removed.contains(p.as_str()))
+            {
+                remove.push(id.clone());
+            }
+        }
+        self.link_nodes = links;
+        let focus = focused_run
+            .and_then(|target| {
+                self.link_targets.iter().find(|(_, t)| **t == target).map(|(id, _)| id.clone())
             })
-            .map(|built| built.id.to_string());
-        if add.is_empty() && update.is_empty() && remove.is_empty() && focus == self.focus {
+            .or_else(|| {
+                focused
+                    .and_then(|thing| {
+                        self.built.iter().find(|b| entries.get(b.entry).is_some_and(|e| e.thing == thing))
+                    })
+                    .map(|built| built.id.to_string())
+            });
+        if added.is_empty() && update.is_empty() && remove.is_empty() && focus == self.focus {
             return None;
         }
         self.focus = focus.clone();
-        let add = add.into_iter().map(|(_, node)| node).collect();
-        Some(SemanticsDiff { add, update, remove, focus, announcements: Vec::new() })
+        Some(SemanticsDiff { add: added, update, remove, focus, announcements: Vec::new() })
     }
 }

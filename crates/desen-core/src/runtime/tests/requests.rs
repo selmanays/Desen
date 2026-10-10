@@ -127,6 +127,190 @@ fn file_request_arguments_live_fields_and_terminal_delivery() {
 }
 
 #[test]
+fn file_save_text_commits_utf8_and_delivers_a_none_result_once() {
+    let source = "thing s\n  interaction.pointer.click: set $h = invoke system.file.save(name: \"çizim.dsn\", content: \"thing çizim\\n\")\n  network.response($h): [set $seen = event.status, set $result = event.result, increment $responses]\n  content.text.value: \"{$h.status}\"\n  state.local: { $h: handle<none>?, $seen: symbol = pending, $result: any = 1, $responses = 0 }\n";
+    let checked = crate::check::check_package(&package("s", &[("screens/s.dsn", source)]));
+    assert!(checked.iter().all(|d| d.code != "R7403"), "{checked:?}");
+    let mut h = run(source);
+    let s = h.find("screens/s.dsn#s");
+    let (_, task) = h.click(s);
+    assert_eq!(
+        task.effects,
+        [Effect::Request(Request::FileSave {
+            id: 1,
+            name: "çizim.dsn".to_string(),
+            content: Some("thing çizim\n".as_bytes().to_vec()),
+            url: None,
+        })]
+    );
+    assert_eq!(h.leaf(s, "content.text.value"), Value::text("pending"));
+    reply(&mut h, 1, DataPart::End { value: ReplyValue::None });
+    assert_eq!(h.state(s, "seen"), Value::symbol("success"));
+    assert_eq!(h.state(s, "result"), Value::None);
+    reply(&mut h, 1, DataPart::Cancelled);
+    assert_eq!(h.state(s, "responses"), Value::Number(1.0));
+    assert!(h.diagnostics().is_empty());
+}
+
+#[test]
+fn file_save_preserves_binary_file_bytes_and_name() {
+    let mut h = run(
+        "thing s\n  interaction.pointer.click: set $pick = invoke system.file.open()\n  network.response($pick): set $files = event.result ?? []\n  interaction.pointer.double-click: set $save = invoke system.file.save(name: $files[0].name, content: $files[0])\n  network.response($save): set $seen = event.status\n  state.local: { $pick: handle<list<file>>?, $files: list<file> = [], $save: handle<none>?, $seen: symbol = pending }\n",
+    );
+    let s = h.find("screens/s.dsn#s");
+    h.click(s);
+    let bytes = [0x50, 0x4b, 0xff, 0x00, 0xc3, 0x28];
+    reply(&mut h, 1, DataPart::End { value: ReplyValue::List(vec![file("project.zip", &bytes)]) });
+    let (_, task) = h.fire(s, "interaction.pointer.double-click", Payload::none());
+    assert_eq!(
+        task.effects,
+        [Effect::Request(Request::FileSave {
+            id: 2,
+            name: "project.zip".to_string(),
+            content: Some(bytes.to_vec()),
+            url: None,
+        })]
+    );
+    reply(&mut h, 2, DataPart::End { value: ReplyValue::None });
+    assert_eq!(h.state(s, "seen"), Value::symbol("success"));
+    assert!(h.diagnostics().is_empty());
+}
+
+#[test]
+fn file_save_download_checks_media_origins_and_exposes_live_progress() {
+    let source = "thing s\n  interaction.pointer.click: [set $h = invoke system.file.save(name: \"archive.zip\", url: \"HTTPS://cdn.example.test:443/export?a=1#download\"), set $before = $h.status]\n  network.response($h): [set $error = event.error.kind ?? \"\", increment $responses]\n  content.text.value: \"{$h.status}:{$h.progress}\"\n  state.local: { $h: handle<none>?, $before: symbol = success, $error: symbol | text = \"\", $responses = 0 }\n";
+    let package = package("s", &[("screens/s.dsn", source)]);
+    for (bindings, allowed) in [
+        (None, true),
+        (Some(r#"{"desen":1,"package":"test/app"}"#), true),
+        (Some(r#"{"desen":1,"package":"test/app","media":[]}"#), false),
+        (Some(r#"{"desen":1,"package":"test/app","media":["https://CDN.example.test/"]}"#), true),
+        (Some(r#"{"desen":1,"package":"test/app","media":["https://cdn.example.test:443"]}"#), true),
+        (Some(r#"{"desen":1,"package":"test/app","media":["https://cdn.example.test:8443"]}"#), false),
+        (Some(r#"{"desen":1,"package":"test/app","media":["https://cdn.example.test.evil"]}"#), false),
+        (Some(r#"{"desen":1,"package":"test/app","media":"https://cdn.example.test"}"#), false),
+    ] {
+        let mut h = Harness::launch(&package);
+        h.rt.set_bindings(&package, bindings.map(str::as_bytes));
+        let s = h.find("screens/s.dsn#s");
+        let (_, task) = h.click(s);
+        assert_eq!(h.state(s, "before"), Value::symbol("pending"), "{bindings:?}");
+        if !allowed {
+            assert!(task.effects.is_empty(), "{bindings:?}");
+            assert_eq!(h.state(s, "error"), Value::symbol("denied"), "{bindings:?}");
+            assert!(h.diagnostics().iter().any(|d| d.starts_with("R7102")));
+            continue;
+        }
+        assert_eq!(
+            task.effects,
+            [Effect::Request(Request::FileSave {
+                id: 1,
+                name: "archive.zip".to_string(),
+                content: None,
+                url: Some("HTTPS://cdn.example.test:443/export?a=1#download".to_string()),
+            })],
+            "{bindings:?}"
+        );
+        for progress in [0.25, f64::NAN, 2.0] {
+            reply(
+                &mut h,
+                1,
+                DataPart::Update {
+                    value: ReplyValue::Record(vec![("progress".to_string(), ReplyValue::Number(progress))]),
+                },
+            );
+            assert_eq!(h.leaf(s, "content.text.value"), Value::text("pending:0.25"));
+            assert_eq!(h.state(s, "responses"), Value::Number(0.0));
+        }
+        reply(&mut h, 1, DataPart::End { value: ReplyValue::None });
+        assert_eq!(h.leaf(s, "content.text.value"), Value::text("success:"));
+        assert_eq!(h.state(s, "responses"), Value::Number(1.0));
+        assert!(h.diagnostics().is_empty());
+    }
+}
+
+#[test]
+fn file_save_requires_one_text_source_and_a_text_name() {
+    for arguments in [
+        "name: \"a\"",
+        "name: \"a\", content: \"text\", url: \"https://example.test/a\"",
+        "name: \"a\", content: none, url: none",
+        "name: \"a\", content: 1",
+        "name: \"a\", url: 1",
+        "name: none, content: \"text\"",
+        "content: \"text\"",
+    ] {
+        let mut h = run(&format!(
+            "thing s\n  interaction.pointer.click: set $h = invoke system.file.save({arguments})\n  state.local: {{ $h: handle<none>? }}\n"
+        ));
+        let s = h.find("screens/s.dsn#s");
+        let (_, task) = h.click(s);
+        assert!(task.effects.is_empty(), "{arguments}");
+        assert_eq!(h.state(s, "h"), Value::None, "{arguments}");
+        assert!(h.diagnostics().iter().any(|d| d.starts_with("R7005")), "{arguments}");
+    }
+}
+
+#[test]
+fn file_save_denies_non_https_urls_and_missing_gestures_in_a_follow_up() {
+    for url in [
+        "http://localhost/archive.zip",
+        "ftp://example.test/archive.zip",
+        "https://",
+        "https://user@example.test/archive.zip",
+        "https://example.test:65536/archive.zip",
+    ] {
+        let mut h = run(&format!(
+            "thing s\n  interaction.pointer.click: [set $h = invoke system.file.save(name: \"archive.zip\", url: \"{url}\"), set $before = $h.status]\n  network.response($h): set $error = event.error.kind ?? \"\"\n  state.local: {{ $h: handle<none>?, $before: symbol = success, $error: symbol | text = \"\" }}\n"
+        ));
+        let s = h.find("screens/s.dsn#s");
+        let (_, task) = h.click(s);
+        assert!(task.effects.is_empty(), "{url}");
+        assert_eq!(h.state(s, "before"), Value::symbol("pending"), "{url}");
+        assert_eq!(h.state(s, "error"), Value::symbol("denied"), "{url}");
+        assert!(h.diagnostics().iter().any(|d| d.starts_with("R7102")));
+    }
+    let mut h = run(
+        "thing s\n  lifecycle.mount: [set $h = invoke system.file.save(name: \"a.txt\", content: \"text\"), set $before = $h.status]\n  network.response($h): set $error = event.error.kind ?? \"\"\n  state.local: { $h: handle<none>?, $before: symbol = success, $error: symbol | text = \"\" }\n",
+    );
+    let s = h.find("screens/s.dsn#s");
+    assert!(h.launched.effects.is_empty());
+    assert_eq!(h.state(s, "before"), Value::symbol("pending"));
+    assert_eq!(h.state(s, "error"), Value::symbol("denied"));
+    assert!(h.diagnostics().iter().any(|d| d.starts_with("R7102")));
+}
+
+#[test]
+fn file_save_cancellation_and_rollback_follow_the_general_request_lifecycle() {
+    let mut h = run(
+        "thing s\n  interaction.pointer.click: [set $h = invoke system.file.save(name: \"a.txt\", content: \"a\"), cancel $h]\n  interaction.pointer.double-click: set $h = invoke system.file.save(name: \"b.txt\", content: \"b\")\n  interaction.pointer.context: [set $h = invoke system.file.save(name: \"c.txt\", content: \"c\"), set $items[5] = 1]\n  network.response($h): [set $seen = event.status, increment $responses]\n  state.local: { $h: handle<none>?, $seen: symbol = pending, $responses = 0, $items: list<number> = [0] }\n",
+    );
+    let s = h.find("screens/s.dsn#s");
+    let (_, task) = h.click(s);
+    assert!(task.effects.is_empty());
+    assert_eq!(h.state(s, "seen"), Value::symbol("cancelled"));
+    assert_eq!(h.state(s, "responses"), Value::Number(1.0));
+    let (_, task) = h.fire(s, "interaction.pointer.double-click", Payload::none());
+    assert_eq!(
+        task.effects,
+        [Effect::Request(Request::FileSave {
+            id: 2,
+            name: "b.txt".to_string(),
+            content: Some(b"b".to_vec()),
+            url: None,
+        })]
+    );
+    let owner = h.state(s, "h");
+    let (_, task) = h.fire(s, "interaction.pointer.context", Payload::none());
+    assert!(task.effects.is_empty());
+    assert_eq!(h.state(s, "h"), owner);
+    reply(&mut h, 2, DataPart::End { value: ReplyValue::None });
+    assert_eq!(h.state(s, "seen"), Value::symbol("success"));
+    assert_eq!(h.state(s, "responses"), Value::Number(2.0));
+    assert_eq!(h.diagnostics().iter().filter(|d| d.starts_with("R7002")).count(), 1);
+}
+
+#[test]
 fn directory_request_delivers_relative_file_map() {
     let mut h = run(
         "thing s\n  interaction.pointer.click: set $h = invoke system.directory.open()\n  network.response($h): set $files = event.result ?? {}\n  state.local: { $h: handle<map<file>>?, $files: map<file> = {} }\n",

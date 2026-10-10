@@ -6,7 +6,7 @@ use std::path::Path;
 
 use super::*;
 use crate::base::archive::archive_folder;
-use crate::compile::tests::playground_package;
+use crate::compile::tests::{app_account as account, playground_package};
 use crate::leaf;
 
 const ROOT: &str = "screens/playground.dsn#playground";
@@ -25,12 +25,17 @@ pub(super) fn launch() -> Harness {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app/project/desen.package");
     let files: Vec<_> =
         archive_folder(&dir).unwrap().into_entries().into_iter().map(|e| (e.path, e.bytes)).collect();
-    let mut rt = Runtime::new(&playground_package()).unwrap();
+    let package = playground_package();
+    let mut rt = Runtime::new(&package).unwrap();
+    rt.set_bindings(&package, Some(&account::bindings(&package)));
     rt.set_package_files(files.clone());
     let mut host: Box<dyn Host> = Box::new(NoHost);
     let launched = rt.launch(&mut *host, LaunchOptions::headless(7, 1_000.0));
     let mut h = Harness { rt, host, time: 1_000.0, launched };
+    let startup = h.launched.effects.clone();
+    answer_account_requests(&mut h, startup);
     open_project(&mut h, files);
+    complete_layout(&mut h);
     h
 }
 
@@ -44,17 +49,22 @@ fn launch_on(extra: &[(&str, &str)], mut host: Box<dyn Host>) -> Harness {
     files.extend(extra.iter().map(|(path, text)| (path.to_string(), text.as_bytes().to_vec())));
     let (package, diagnostics) = crate::syntax::parse_package(&files);
     assert!(diagnostics.is_empty(), "{diagnostics:#?}");
-    let mut rt = Runtime::new(&package.unwrap()).unwrap();
+    let package = package.unwrap();
+    let mut rt = Runtime::new(&package).unwrap();
+    rt.set_bindings(&package, Some(&account::bindings(&package)));
     rt.set_package_files(files.clone());
     let launched = rt.launch(&mut *host, LaunchOptions::headless(7, 1_000.0));
     let mut h = Harness { rt, host, time: 1_000.0, launched };
+    let startup = h.launched.effects.clone();
+    answer_account_requests(&mut h, startup);
     open_project(&mut h, files);
+    complete_layout(&mut h);
     h
 }
 
 fn open_project(h: &mut Harness, files: Vec<(String, Vec<u8>)>) {
-    use desen_frame::{DataPart, DataReply, File, ReplyValue, Request, StoreOperation};
-    let open = h.find(&format!("{ROOT}/sidebar/project-panel/open"));
+    use desen_frame::{DataPart, DataReply, Request, StoreOperation};
+    let open = h.find(&format!("{ROOT}/projects-surface/.actions/import"));
     let result = press(h, open);
     let request = result
         .effects
@@ -64,27 +74,34 @@ fn open_project(h: &mut Harness, files: Vec<(String, Vec<u8>)>) {
             _ => None,
         })
         .expect("the folder request");
-    let value = ReplyValue::Record(
-        files
-            .into_iter()
-            .enumerate()
-            .map(|(index, (path, bytes))| {
-                let name = path.rsplit('/').next().expect("a file name").to_string();
-                let file = File {
-                    reference: index as u64 + 1,
-                    name,
-                    mime_type: String::new(),
-                    size: bytes.len() as u64,
-                    bytes: Some(bytes),
-                };
-                (path, ReplyValue::File(file))
-            })
-            .collect(),
-    );
-    let value = ReplyValue::Record(vec![("files".into(), value)]);
+    let value = account::files(files);
     h.time += 1.0;
-    h.rt.data_task(&mut *h.host, h.time, &DataReply { request, part: DataPart::End { value } });
+    let result = h.rt.data_task(&mut *h.host, h.time, &DataReply { request, part: DataPart::End { value } });
+    answer_account_requests(h, result.effects);
     assert!(h.diagnostics().is_empty(), "the chosen project opens");
+}
+
+fn complete_layout(h: &mut Harness) {
+    h.time += 1.0;
+    h.rt.begin_task(&mut *h.host, TaskKind::Layout, h.time);
+    h.rt.history_layout_complete();
+    h.rt.layout_completed(&mut *h.host);
+    let result = h.rt.end_task(&mut *h.host);
+    answer_account_requests(h, result.effects);
+}
+
+fn answer_account_requests(h: &mut Harness, effects: Vec<Effect>) {
+    use desen_frame::Request;
+    use std::collections::VecDeque;
+    let mut pending: VecDeque<_> = effects.into();
+    while let Some(effect) = pending.pop_front() {
+        let Effect::Request(Request::Http(request)) = effect else { continue };
+        for response in account::responses(&request) {
+            h.time += 1.0;
+            let result = h.rt.response_task(&mut *h.host, h.time, &response);
+            pending.extend(result.effects);
+        }
+    }
 }
 
 /// The canvas nodes of the editor's `$canvas`, in pre-order.
@@ -225,7 +242,7 @@ fn opening_the_app_package_lists_its_entry_page_and_templates() {
     let mut h = launch();
     let diagnostics = h.diagnostics();
     assert!(diagnostics.is_empty(), "{diagnostics:#?}");
-    assert!(h.launched.effects.is_empty(), "the launch writes nothing");
+    assert!(h.launched.effects.iter().all(|effect| matches!(effect, Effect::Request(desen_frame::Request::Http(request)) if request.method == desen_frame::HttpMethod::Get)), "launch only reads the existing account session");
     assert!(h.rt.storage_snapshot().is_empty());
     let rows: Vec<ThingRef> = copies(&h, &pages_prefix())
         .into_iter()
@@ -241,6 +258,8 @@ fn opening_the_app_package_lists_its_entry_page_and_templates() {
         .collect();
     let labels: Vec<Value> = templates.iter().map(|&r| h.leaf(r, "accessibility.label")).collect();
     let names = [
+        "account-login",
+        "account-projects",
         "declaration-editor",
         "example-editor",
         "example-name",
@@ -268,13 +287,16 @@ fn opening_the_app_package_lists_its_entry_page_and_templates() {
     assert_eq!((field(&root, "source"), field(&root, "template")), (text(SOURCE), Value::None));
     let board = h.find(&format!("{ROOT}/stage/workspace/board{}", key(EMPTY)));
     assert_eq!(h.leaf(board, "identity.id"), text(EMPTY));
-    // The inner editor's panel titles and its toolbar, from the design.
+    // The drawn initial state shows the login; the authored in-use example
+    // carries the editor's panel titles and toolbar.
+    let login = drawn(&mut h, &format!("{EMPTY}/login-surface/login/.title"));
+    assert_eq!(h.leaf(login, "content.text.value"), text("Welcome to Desen"));
     for (id, label) in [
         ("sidebar/pages-panel/header/title", "Pages"),
         ("sidebar/layers-panel/title", "Layers"),
         ("stage/toolbar/.select/.label", "Select"),
     ] {
-        let id = format!("{EMPTY}/{id}");
+        let id = format!("{IN_USE}/{id}");
         let node = canvas_node(&mut h, &id);
         let Value::Record(properties) = field(&node, "properties") else { panic!() };
         assert_eq!(properties.get("content.text.value"), Some(&text(label)), "{id}");
@@ -304,7 +326,7 @@ fn the_drawn_editor_opens_no_project() {
         "the running editor's project"
     );
     assert_eq!(copies(&h, &pages_prefix()).len(), 1);
-    assert_eq!(copies(&h, &templates_prefix()).len(), 16);
+    assert_eq!(copies(&h, &templates_prefix()).len(), 18);
     let nodes = drawn_nodes(&mut h);
     let ids: Vec<String> = nodes
         .iter()
@@ -365,7 +387,8 @@ fn new_project_holds_only_the_manifest_and_an_empty_page() {
         Ok(true)
     );
     let create = h.find(&format!("{ROOT}/new-project/.actions/create"));
-    press(&mut h, create);
+    let result = press(&mut h, create);
+    answer_account_requests(&mut h, result.effects);
     let document = h.state(root, "document");
     let written = crate::eval::package_map::written_value(&document).unwrap_or_else(|_| panic!("a document"));
     let printed = crate::syntax::lines::print_package(&written.package).expect("a normal form");
@@ -479,22 +502,16 @@ fn layers_show_the_open_page_tree_root_first() {
         "title",
         "new",
         "label",
-        "label",
         "open",
-        "label",
         "label",
         "storage-actions",
         "save",
         "label",
-        "label",
         "history",
-        "label",
         "label",
         "export",
         "label",
-        "label",
         "publish",
-        "label",
         "label",
         "save-status",
         "save-location",
@@ -509,6 +526,8 @@ fn layers_show_the_open_page_tree_root_first() {
         "hint",
         "error",
         "error",
+        "projects",
+        "label",
         "declarations",
         "header",
         "label",
@@ -517,7 +536,6 @@ fn layers_show_the_open_page_tree_root_first() {
         "header",
         "title",
         "create-page",
-        "label",
         "label",
         "page",
         "body",
@@ -530,7 +548,6 @@ fn layers_show_the_open_page_tree_root_first() {
         "title",
         "create-template",
         "label",
-        "label",
         "template",
         "body",
         "name",
@@ -540,7 +557,6 @@ fn layers_show_the_open_page_tree_root_first() {
         "layers-panel",
         "title",
         "add-root",
-        "label",
         "label",
         "add-example",
         "layer",
@@ -589,17 +605,25 @@ fn layers_show_the_open_page_tree_root_first() {
         "label",
         "delete",
         "label",
-        "add",
-        "label",
-        "select",
-        "label",
-        "delete",
-        "label",
         "properties-panel",
         "new-project-backdrop",
         "new-project",
         "project-history",
         "project-publish",
+        "login-surface",
+        "login",
+        "title",
+        "description",
+        "email-label",
+        "email",
+        "text",
+        "password-label",
+        "password",
+        "text",
+        "error",
+        "submit",
+        "label",
+        "projects-surface",
     ];
     assert_eq!(layer_labels(&mut h), names.map(text));
     let depth = |h: &mut Harness, id: &str| {
@@ -608,12 +632,14 @@ fn layers_show_the_open_page_tree_root_first() {
     };
     assert_eq!(depth(&mut h, ROOT), Value::Number(24.0));
     assert_eq!(depth(&mut h, &format!("{ROOT}/stage/workspace/board")), Value::Number(24.0 + 3.0 * 12.0));
-    for example in [EMPTY, IN_USE] {
-        let label = format!("{example}/sidebar/project-panel/header/new/.label");
-        assert_eq!(depth(&mut h, &label), Value::Number(24.0 + 5.0 * 12.0));
-        let nested_label = format!("{example}/stage/toolbar/.add/.label");
-        assert_eq!(depth(&mut h, &nested_label), Value::Number(24.0 + 4.0 * 12.0));
-    }
+    let label = format!("{IN_USE}/sidebar/project-panel/header/new/.label");
+    assert_eq!(depth(&mut h, &label), Value::Number(24.0 + 5.0 * 12.0));
+    let nested_label = format!("{IN_USE}/stage/toolbar/.add/.label");
+    assert_eq!(depth(&mut h, &nested_label), Value::Number(24.0 + 4.0 * 12.0));
+    let title = format!("{EMPTY}/login-surface/login/.title");
+    assert_eq!(depth(&mut h, &title), Value::Number(24.0 + 3.0 * 12.0));
+    let submit_label = format!("{EMPTY}/login-surface/login/.submit/.label");
+    assert_eq!(depth(&mut h, &submit_label), Value::Number(24.0 + 4.0 * 12.0));
 }
 
 /// 08 §9.4 item 4: a Layers row shows an instance's template by its name,
@@ -667,7 +693,7 @@ fn a_layer_row_selects_the_first_canvas_node_and_shows_its_lines() {
     let row = layer(&h, &title);
     let result = press(&mut h, row);
     assert!(result.effects.is_empty(), "selecting writes nothing");
-    let drawn = format!("{EMPTY}/sidebar/pages-panel/header/title");
+    let drawn = format!("{IN_USE}/sidebar/pages-panel/header/title");
     assert_eq!(selection(&mut h), record(&[("id", text(&drawn)), ("canvas", Value::Boolean(true))]));
     let row = layer(&h, &title);
     assert_eq!(h.leaf(row, "accessibility.state.selected"), Value::Boolean(true), "Layers highlights it");
@@ -696,7 +722,7 @@ fn a_layer_row_selects_the_first_canvas_node_and_shows_its_lines() {
     let workspace = format!("{ROOT}/stage/workspace");
     let row = layer(&h, &workspace);
     press(&mut h, row);
-    let drawn = format!("{EMPTY}/stage/workspace");
+    let drawn = format!("{IN_USE}/stage/workspace");
     assert_eq!(selection(&mut h), record(&[("id", text(&drawn)), ("canvas", Value::Boolean(true))]));
     assert_eq!(shown(&mut h, "scroll.zoom.max"), text("8"));
     let Value::Text(click) = shown(&mut h, "interaction.pointer.click") else { panic!() };

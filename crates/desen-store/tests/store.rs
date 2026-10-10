@@ -424,3 +424,55 @@ fn case_insensitive_volumes_cannot_silently_alias_two_authored_paths() {
     assert!(Store::create(&temp.0, "document", &snapshot, 10).is_err());
     assert!(!temp.0.join("history/index.json").exists());
 }
+
+#[test]
+fn bounded_history_and_export_return_complete_results_or_a_limit_error() {
+    let temp = Temp::new();
+    let first = files(&[("a.txt", b"first"), ("assets/same.bin", b"shared")]);
+    let mut store = Store::create(&temp.0, "document", &first, 10).unwrap();
+    let second = files(&[("a.txt", b"second"), ("assets/same.bin", b"shared")]);
+    store.write("r0000000000000001", &second, Some("Named"), 20).unwrap();
+    let exported = store.export().unwrap();
+    let total = exported.iter().map(|(path, bytes)| path.len() + bytes.len()).sum::<usize>();
+    assert_eq!(store.export_limited(total, exported.len()).unwrap(), exported);
+    assert!(matches!(store.export_limited(total - 1, exported.len()), Err(Error::Limit)));
+    assert!(matches!(store.export_limited(total, exported.len() - 1), Err(Error::Limit)));
+    let history = store.history().unwrap();
+    let metadata = fs::read(temp.0.join("history/index.json")).unwrap().len()
+        + history.iter().map(|revision| revision.to_json().len()).sum::<usize>();
+    assert_eq!(store.history_limited(2, metadata).unwrap(), history);
+    assert!(matches!(store.history_limited(1, metadata), Err(Error::Limit)));
+    assert!(matches!(store.history_limited(2, metadata - 1), Err(Error::Limit)));
+    assert_eq!(store.read(None).unwrap(), second);
+    assert_eq!(store.history().unwrap(), history);
+}
+
+#[test]
+fn bounded_reads_stop_before_following_history_beyond_the_limit() {
+    let temp = Temp::new();
+    let snapshot = files(&[("a.txt", b"same")]);
+    let mut store = Store::create(&temp.0, "document", &snapshot, 10).unwrap();
+    store.write("r0000000000000001", &snapshot, Some("Named"), 20).unwrap();
+    fs::remove_file(temp.0.join("history/revisions/r0000000000000001.json")).unwrap();
+    assert!(matches!(store.history_limited(1, 4096), Err(Error::Limit)));
+    assert!(matches!(store.export_limited(4096, 1), Err(Error::Limit)));
+    assert!(matches!(store.history(), Err(Error::Io(_))));
+    assert!(matches!(store.export(), Err(Error::Io(_))));
+}
+
+#[test]
+fn bounded_export_preserves_valid_metadata_without_expanding_it_after_the_read() {
+    let temp = Temp::new();
+    let snapshot = files(&[("a.txt", b"same")]);
+    let store = Store::create(&temp.0, "document", &snapshot, 1_000_000_000_000_000).unwrap();
+    let revision_path = temp.0.join("history/revisions/r0000000000000001.json");
+    let stored = fs::read_to_string(&revision_path).unwrap().replace("1000000000000000", "1e15");
+    fs::write(&revision_path, stored.as_bytes()).unwrap();
+    let exported = store.export().unwrap();
+    assert_eq!(&exported["history/revisions/r0000000000000001.json"], stored.as_bytes());
+    let total = exported.iter().map(|(path, bytes)| path.len() + bytes.len()).sum::<usize>();
+    let bounded = store.export_limited(total, exported.len()).unwrap();
+    assert_eq!(bounded, exported);
+    assert_eq!(bounded.iter().map(|(path, bytes)| path.len() + bytes.len()).sum::<usize>(), total);
+    assert!(matches!(store.export_limited(total - 1, exported.len()), Err(Error::Limit)));
+}

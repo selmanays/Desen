@@ -25,6 +25,7 @@ mod color;
 mod data;
 mod document;
 mod geometry;
+mod markdown;
 mod math;
 mod shortcut;
 mod text;

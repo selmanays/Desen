@@ -2,6 +2,28 @@
 
 Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğrusunu söyleyen kaynak. En yeni ders en üsttedir.
 
+## 2026-10-11 — Karşılaştırma yardımcısının maliyetini de ölç
+
+Cloud trace karşılaştırması her gözlenmiş kayıt zamanı için tüm metni tekrar tarıyordu; uzun UI koşusu ilerledikçe testin kendi maliyeti büyüdü. Aynı metadata öneklerini ve tam sayı tokenlarını tek taramada eşleştir; kaynak, hash, kimlik ve engine zamanlarını koru. Regresyon ve bağımsız eşdeğerlik incelemesi geçmeden bu değişikliği test güvencesi sayma.
+
+## 2026-10-11 — Yayın sahipliği kararı kalıcı kayıtla aynı kilitte olmalı
+
+Registry'nin örnek içi Mutex'i, ayrı süreçteki operator yayınının hesap sahipliği kabulü ile Store commit'i arasına girmesini önlemiyordu. Store'un daha sonra aldığı kilit de erken sahiplik kaydını korumuyordu. Her kimlik için ortak dosya kilidi, güncel yayını okuma, sahiplik kararı ve kalıcı kayıt boyunca tutulmalı; aynı süreci paylaşan tek Registry testi yeterli değildir.
+
+## 2026-10-10 — Güvenli session canvas maskelemesini kanıtlamaz
+
+`secure-entry` için shell'in password alanı ve değersiz semantics node'u çalışıyordu; canvas ham karakter gliflerini çiziyordu. I8'in her grapheme için `•` kuralı ortak paragraf şekillendirmesinde uygulanmalı. Güvenli giriş testi frame'deki glif ve outline'ları, çok byte'lı caret sınırlarını, odaktan ayrılmayı ve ilk düzenlemenin kaydırmasını birlikte doğrulamalı.
+
+## 2026-10-10 — Dağıtımı gerçek tarayıcı başlıklarıyla doğrula
+
+Sunucuda düz HTTP kontrolünün geçmesi, HTTPS tarayıcısının çalıştığını göstermedi. Modül isteğinin gerçek Origin'i yerel CLI adresiyle uyuşmadı; nginx'in varsayılan HTTP/1.0 isteği de hesap API'sinde reddedildi. Genel public origin tanımı ve açık upstream HTTP/1.1 gerekir. Yükleme, giriş ve kayıt gerçek tarayıcıyla doğrulanmadan dağıtımı tamamlanmış sayma. Üretilmiş docs yanıtlarının web sunucusu tarafından okunabilir izinleri de sınanmalı.
+
+Autosave için `debounce` önerirken spec'teki tanımı çalışan engine desteği sandım; gerçek Load denetimi R7403 verdi. Checker'ın geçmesi runtime desteğini kanıtlamaz; zamanlama aynı engine'de hem bekleme hem sonraki kayıtla sınanmalı.
+
+Yerel yayında eski registry binary'si `system.file.save` çağrısının yeni `file` içerik türünü reddetti. Kaynak testi, çalışan aracın güncel olduğunu kanıtlamaz; yayında kullanılan CLI, registry ve runtime aynı son kaynaktan derlenmeli.
+
+Yayın sonrası yeniden kurma testi, araçların yazdığı sürüm numarasını tasarımcının yeni taslağından bekledi. Ham kaynağın canonical denetimi korunmalı; yeniden kurma yalnız yayın sürümünü yeni taslağın `0.0.0` değerine ayırmalı. Tasarım dosyaları, kimlik ve engine karşılaştırması gevşetilmemeli.
+
 ## 2026-10-10 — Çekişi taşırken atomik güncellemeyi yeniden kanıtla
 
 Eski npm çekişindeki dosya dosya yerleştirmeyi Rust’a taşımak, spec 09 §11’deki atomik klasör değişimini sağlamıyordu. Bağımsız inceleme bunu yakaladı. Tam paket önce hazırlanmalı; işletim sistemi klasörleri tek işlemle değiştirmeli. Binding geçici dosyası kendi hedef diskinde hazırlanmalı; kurulum checksum’u da seçilen manifest arşiviyle eşleşmeli.

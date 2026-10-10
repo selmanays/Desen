@@ -2,6 +2,7 @@
 //! TX10). The text module implements it with shaping and line breaking;
 //! layout never shapes text itself.
 
+use super::geom::{Rect, Size};
 use super::tree::NodeId;
 
 /// Measures the text content of nodes whose style has `Content::Text`.
@@ -28,6 +29,11 @@ pub trait Measure {
     /// The first baseline, from the top of the content box, of the text laid
     /// out at `width`; `None` when the text has no line (L12).
     fn first_baseline(&mut self, node: NodeId, width: f64) -> Option<f64>;
+
+    /// A grapheme range in the final content box, for focus reveal (TX12).
+    fn text_range_bounds(&mut self, _node: NodeId, _size: Size, _start: usize, _end: usize) -> Option<Rect> {
+        None
+    }
 }
 
 /// A measurer for trees without text: every text measures as empty.

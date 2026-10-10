@@ -65,7 +65,7 @@
 //!
 //! Not in this runtime yet: the actions `scroll`, `navigate`,
 //! `open`, `close`, `copy`, `reload` and the remaining system invokes
-//! and the timers;
+//! and deferred-action timers (`after`, `every`, `debounce`);
 //! data sources; dependencies; overlay layers, navigation and
 //! deep links. `Runtime::new` refuses a package whose code uses one of
 //! these constructs or a function the evaluator does not carry
@@ -76,6 +76,7 @@ pub mod persist;
 
 mod actions;
 mod canvas;
+pub(crate) mod clocks;
 mod dispatch;
 mod evaluate;
 mod history;
@@ -108,6 +109,7 @@ use crate::schema::Leaf;
 use crate::syntax::document::Package;
 use crate::value::{ThingRef, Value};
 
+pub use clocks::ClockTimer;
 pub use dispatch::{DispatchOutcome, Event, QueuedEvent};
 pub use history::HistoryInput;
 pub use mount::THING_DEPTH;
@@ -279,6 +281,8 @@ impl Runtime {
             task_seq: 0,
             task: None,
             last_time: 0.0,
+            clocks: BTreeMap::new(),
+            clock_seq: 0,
             marks: Vec::new(),
             flags: Flags::default(),
             emits: VecDeque::new(),

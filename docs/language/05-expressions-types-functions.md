@@ -1278,18 +1278,19 @@ Bu function'lar package belgelerini ve tek değerleri işler. Editor, app ve age
 
 ### 16.2 `parse(t, markdown)`
 
-1. **Lehçe.** CommonMark ile GFM'in üç uzantısı: tablolar, strikethrough (`~~`) ve genişletilmiş autolink'ler. Engine 1.0'ın CLDR, tzdb, CommonMark ve GFM sürümleri [07-runtime](07-runtime.md) §14 madde 10'dadır.
+1. **Lehçe.** CommonMark ile GFM'in üç uzantısı: tablolar, strikethrough (`~` ya da `~~`) ve genişletilmiş autolink'ler. Engine 1.0'ın CLDR, tzdb, CommonMark ve GFM sürümleri [07-runtime](07-runtime.md) §14 madde 10'dadır.
    - Task list item'ları desteklenmez; `[ ]` text olarak kalır.
    - Dipnotlar desteklenmez.
-   - Blok ya da satır içi ham HTML literal text olarak kalır.
+   - Blok ham HTML, son satır sonu olmadan literal bir `paragraph` olur; iç satır sonları `"\n"`, `runs` `[]`'dır. Satır içi ham HTML literal text olarak kalır.
    - Link reference tanımları uygulanır ve entity'ler çözülür.
-   - Bir image `![alt](url)`, `url`'e bir `link` run'ı taşıyan alt text'i olur.
-2. **Text.** Bir paragrafın, başlığın ya da hücrenin `text`'i işaretlemesi silinmiş satır içi içeriğidir. Yumuşak satır sonu `" "`, sert satır sonu `"\n"` olur.
+   - Bir image `![alt](url)`, `url`'e bir `link` run'ı taşıyan alt text'i olur. Alt text'in kendi satır içi run'ları korunur.
+2. **Text.** Satır içi içeriği ayrıştırılan paragrafın, başlığın ya da hücrenin `text`'i işaretlemesi silinmiş içeriktir. Yumuşak satır sonu `" "`, sert satır sonu `"\n"` olur.
 3. **Run'lar.**
    - Türler `bold` (strong), `italic` (emphasis), `code` (code span), `strikethrough` ve `link`'tir.
    - Bir link run'ının `link` alanı hedefi tutar. Scheme'i `https`, `http`, `mailto` ya da `tel` olmayan bir hedef link run'ı üretmez.
    - `start` ve `end` `text`'in grapheme'lerini sayar; `end` hariçtir.
-   - Run'lar `start`'a, sonra `end`'e göre azalan sırayla dizilir; dıştaki run içtekinden önce gelir.
+   - İşaretleme sınırı grapheme'nin içine düşerse grapheme bölünmez: ilk code point'ini kapsayan run bütün grapheme'yi kapsar; yalnız sonraki code point'leri kapsayan parça run üretmez.
+   - Run'lar `start`'a göre artan, eşit `start`'ta `end`'e göre azalan sırayla dizilir; dıştaki run içtekinden önce gelir.
    - Sadece `start`, `end`, `kind` ve `link` doldurulur.
 4. Run'ların stilleri ve link aktivasyonu [schema/02-appearance-content](schema/02-appearance-content.md)'tedir.
 

@@ -135,6 +135,7 @@ Her task şu adımlarla çalışır:
 1. Bir timer task'ı, due time'ı ≤ T olan ilk frame'de çalışır (§2.2). Frame'in task listesi kurulduktan sonra oluşan bir timer en erken bir sonraki frame'de çalışır; `after 0ms` bu yüzden bir sonraki frame'de çalışır.
 2. Bir tick bir `every` timer'ının birden çok due time'ını geçmişse body bir kez çalışır. `now()` geçen son due time'dır. Sonraki due time, T'den sonraki ilk due time'dır.
 3. Clock timer'ı sadece bir `now(step)` okuyucusu mount'lu olduğu sürece vardır. Okuyucular sadece floor edilmiş değer değiştiğinde yeniden hesaplanır ([05](05-expressions-types-functions.md)).
+   Frame başındaki clock okuyucularının gözlenmeyen ara adımları birleştirilir: clock her message'tan önce onun `t`'sinden küçük son epoch katına, message'lardan sonra T'ye eşit ya da küçük son kata ilerler; bu katların zamanını taşıyan timer task'ları zaman sırasıyla çalışır ve her task'ta zamanı gelen bütün clock kaynakları watcher denetiminden önce o task zamanındaki katlarına atomik ilerler. Frame içinde oluşan yeni clock timer'ı sonraki frame'i bekler.
 4. Deferred body ve clock timer task'ları gesture chain değildir. Bir core gesture timer'ının dispatch ettiği event'in activation sınıfı [06](06-behavior.md)'dadır.
 5. Timer'ların sahipliği, handle'ları, capture kuralları ve `throttle`'ın satır içi ilk çalışması [06](06-behavior.md)'dadır. Sahibin unmount'u §8.4'te, suspend'den dönüş §12'dedir.
 

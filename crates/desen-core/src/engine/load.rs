@@ -291,6 +291,6 @@ mod tests {
         let archive = crate::base::archive::archive_folder(&dir).unwrap();
         let loaded = load_document(&load(archive.to_bytes())).unwrap();
         assert!(loaded.package.screen("playground").is_some());
-        assert_eq!(loaded.package.templates().count(), 16);
+        assert_eq!(loaded.package.templates().count(), 18);
     }
 }

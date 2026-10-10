@@ -1,7 +1,8 @@
-//! NSURLSession transport for general unary binding requests. Foundation does
-//! network I/O; delegates enqueue messages without borrowing the view/session.
+//! NSURLSession transport for unary binding requests and file downloads.
+//! Foundation does network I/O; delegates never borrow the view/session.
 use std::collections::{BTreeMap, VecDeque};
 use std::ffi::{CStr, c_void};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -27,6 +28,7 @@ struct InFlight {
     deadline: Instant,
     headed: bool,
     bytes: usize,
+    download: bool,
 }
 impl InFlight {
     fn accept_chunk(&mut self, length: usize) -> bool {
@@ -34,27 +36,57 @@ impl InFlight {
         self.headed && self.bytes <= RESPONSE_LIMIT
     }
 }
+#[derive(Debug)]
+pub enum DownloadPart {
+    Progress(f64),
+    File(PathBuf),
+    Error(NetworkFailure),
+}
+#[derive(Debug)]
+pub struct DownloadReply {
+    pub request: u64,
+    pub part: DownloadPart,
+}
 #[derive(Default)]
 struct Replies {
     active: BTreeMap<usize, InFlight>,
     messages: VecDeque<Response>,
+    downloads: VecDeque<DownloadReply>,
     closed: bool,
 }
 impl Replies {
     fn terminal(&mut self, task: usize, part: ResponsePart) {
         if let Some(active) = self.active.remove(&task) {
-            self.messages.push_back(Response { request: active.request, part });
+            if active.download {
+                let reason = match part {
+                    ResponsePart::Error { reason } => reason,
+                    _ => NetworkFailure::Network,
+                };
+                self.downloads
+                    .push_back(DownloadReply { request: active.request, part: DownloadPart::Error(reason) });
+            } else {
+                self.messages.push_back(Response { request: active.request, part });
+            }
         }
     }
     fn cancel(&mut self, request: u64) {
         self.active.retain(|_, active| active.request != request);
         self.messages.retain(|message| message.request != request);
+        self.downloads.retain(|reply| {
+            if reply.request != request {
+                return true;
+            }
+            if let DownloadPart::File(path) = &reply.part {
+                let _ = std::fs::remove_file(path);
+            }
+            false
+        });
     }
     fn expire(&mut self, now: Instant) -> Vec<u64> {
         let expired: Vec<_> = self
             .active
             .iter()
-            .filter(|(_, active)| !active.headed && now >= active.deadline)
+            .filter(|(_, active)| !active.download && !active.headed && now >= active.deadline)
             .map(|(task, active)| (*task, active.request))
             .collect();
         for (task, _) in &expired {
@@ -76,7 +108,7 @@ impl HttpClient {
     pub fn send(&mut self, request: HttpRequest) {
         let id = request.id;
         self.cancel(id);
-        let result = self.start(&request);
+        let result = self.start(&request, false);
         if let Err(error) = result {
             report(&format!("HTTP request failed: {error}"));
             if let Ok(mut shared) = self.shared.lock() {
@@ -87,7 +119,30 @@ impl HttpClient {
             }
         }
     }
-    fn start(&mut self, request: &HttpRequest) -> Result<(), Error> {
+    /// A credential-free HTTPS download. Foundation streams to disk; its file
+    /// bypasses the core's bounded unary-response buffers.
+    pub fn download(&mut self, id: u64, url: String) {
+        self.cancel(id);
+        let request = HttpRequest {
+            id,
+            method: HttpMethod::Get,
+            url,
+            headers: Vec::new(),
+            body: None,
+            credentials: Vec::new(),
+            cookies: false,
+            timeout: 0,
+            stream: None,
+        };
+        if self.start(&request, true).is_err()
+            && let Ok(mut shared) = self.shared.lock()
+        {
+            shared
+                .downloads
+                .push_back(DownloadReply { request: id, part: DownloadPart::Error(NetworkFailure::Network) });
+        }
+    }
+    fn start(&mut self, request: &HttpRequest, download: bool) -> Result<(), Error> {
         if request.stream.is_some() || matches!(request.body, Some(HttpBody::Multipart(_))) {
             return Err(Error::Nil("native HTTP stream/multipart transport is unavailable"));
         }
@@ -99,6 +154,9 @@ impl HttpClient {
         }
         self.ensure_session()?;
         let url = checked_url(&request.url)?;
+        if download && !https_download(&request.url) {
+            return Err(Error::Nil("file downloads require HTTPS"));
+        }
         let request_cls = ClassRef::get(c"NSMutableURLRequest")?;
         // SAFETY: requestWithURL returns a live autoreleased NSMutableURLRequest.
         let raw: Obj = unsafe { send(request_cls.as_object(), sel!(c"requestWithURL:"), (url.as_object(),)) };
@@ -153,9 +211,11 @@ impl HttpClient {
         let Some(session) = &self.session else {
             return Err(Error::Nil("NSURLSession"));
         };
-        // SAFETY: dataTaskWithRequest returns a live +0 task of this session.
-        let raw: Obj =
-            unsafe { send(session.as_object(), sel!(c"dataTaskWithRequest:"), (configured.as_object(),)) };
+        let selector =
+            if download { sel!(c"downloadTaskWithRequest:") } else { sel!(c"dataTaskWithRequest:") };
+        // SAFETY: dataTaskWithRequest/downloadTaskWithRequest return a live
+        // autoreleased task of this session for the configured NSURLRequest.
+        let raw: Obj = unsafe { send(session.as_object(), selector, (configured.as_object(),)) };
         // SAFETY: raw is nil or a live task, retained for cancellation.
         let task = unsafe { Id::<NSURLSessionTask>::retain(raw.cast()) }
             .ok_or(Error::Nil("NSURLSessionDataTask"))?;
@@ -169,6 +229,7 @@ impl HttpClient {
                     deadline: Instant::now() + Duration::from_millis(u64::from(request.timeout)),
                     headed: false,
                     bytes: 0,
+                    download,
                 },
             );
         }
@@ -236,7 +297,9 @@ impl HttpClient {
         }
     }
     pub fn pending(&self) -> bool {
-        self.shared.lock().is_ok_and(|shared| !shared.active.is_empty() || !shared.messages.is_empty())
+        self.shared.lock().is_ok_and(|shared| {
+            !shared.active.is_empty() || !shared.messages.is_empty() || !shared.downloads.is_empty()
+        })
     }
     pub fn take(&mut self) -> Vec<Response> {
         let (expired, messages) = self
@@ -263,6 +326,19 @@ impl HttpClient {
         }
         messages
     }
+    pub fn take_downloads(&mut self) -> Vec<DownloadReply> {
+        let replies = self
+            .shared
+            .lock()
+            .map(|mut shared| shared.downloads.drain(..).collect::<Vec<_>>())
+            .unwrap_or_default();
+        for reply in &replies {
+            if !matches!(reply.part, DownloadPart::Progress(_)) {
+                self.tasks.remove(&reply.request);
+            }
+        }
+        replies
+    }
 }
 impl Drop for HttpClient {
     fn drop(&mut self) {
@@ -270,6 +346,11 @@ impl Drop for HttpClient {
             shared.closed = true;
             shared.active.clear();
             shared.messages.clear();
+            for reply in shared.downloads.drain(..) {
+                if let DownloadPart::File(path) = reply.part {
+                    let _ = std::fs::remove_file(path);
+                }
+            }
         }
         if let Some(session) = &self.session {
             // SAFETY: invalidates this session and cancels its tasks. Delegate
@@ -279,6 +360,14 @@ impl Drop for HttpClient {
             }
         }
     }
+}
+
+pub fn https_download(source: &str) -> bool {
+    checked_url(source).is_ok_and(|url| {
+        // SAFETY: a checked NSURL's scheme getter returns NSString or nil.
+        unsafe { NSString::retained(send::<_, Obj>(url.as_object(), sel!(c"scheme"), ())) }
+            .is_some_and(|scheme| scheme.to_string_lossy().eq_ignore_ascii_case("https"))
+    })
 }
 
 fn checked_url(source: &str) -> Result<Id<Object>, Error> {
@@ -293,10 +382,11 @@ fn checked_url(source: &str) -> Result<Id<Object>, Error> {
         unsafe { NSString::retained(send::<_, Obj>(url.as_object(), selector, ())) }
             .map(|s| s.to_string_lossy())
     };
-    let scheme = property(sel!(c"scheme"));
-    let host = property(sel!(c"host"));
+    let scheme = property(sel!(c"scheme")).map(|scheme| scheme.to_ascii_lowercase());
+    let host = property(sel!(c"host")).map(|host| host.to_ascii_lowercase());
     let local = matches!(host.as_deref(), Some("localhost" | "127.0.0.1" | "::1" | "[::1]"));
     if !(scheme.as_deref() == Some("https") || scheme.as_deref() == Some("http") && local)
+        || host.as_ref().is_none_or(String::is_empty)
         || property(sel!(c"user")).is_some()
         || property(sel!(c"password")).is_some()
     {
@@ -333,6 +423,14 @@ fn methods() -> Vec<Method> {
             head as extern "C" fn(Obj, Sel, Obj, Obj, Obj, Completion),
         ),
         method(c"URLSession:dataTask:didReceiveData:", chunk as extern "C" fn(Obj, Sel, Obj, Obj, Obj)),
+        method(
+            c"URLSession:downloadTask:didWriteData:totalBytesWritten:totalBytesExpectedToWrite:",
+            download_progress as extern "C" fn(Obj, Sel, Obj, Obj, i64, i64, i64),
+        ),
+        method(
+            c"URLSession:downloadTask:didFinishDownloadingToURL:",
+            download_finished as extern "C" fn(Obj, Sel, Obj, Obj, Obj),
+        ),
         method(c"URLSession:task:didCompleteWithError:", complete as extern "C" fn(Obj, Sel, Obj, Obj, Obj)),
         method(
             c"URLSession:task:willPerformHTTPRedirection:newRequest:completionHandler:",
@@ -350,6 +448,7 @@ fn register() -> Result<(ClassRef, isize), Error> {
     // DataDelegate inherits TaskDelegate; adding its parent again is rejected
     // by class_addProtocol because the class already conforms to it.
     builder.add_protocol(c"NSURLSessionDataDelegate")?;
+    builder.add_protocol(c"NSURLSessionDownloadDelegate")?;
     for method in methods() {
         // SAFETY: IMP signatures match Foundation's delegate declarations;
         // runtime protocol encodings are checked by the test below.
@@ -500,6 +599,72 @@ extern "C" fn chunk(this: Obj, _: Sel, _: Obj, task: Obj, data: Obj) {
         shared.messages.push_back(Response { request, part: ResponsePart::Chunk { bytes } });
     }
 }
+extern "C" fn download_progress(this: Obj, _: Sel, _: Obj, task: Obj, _: i64, written: i64, expected: i64) {
+    let Some(shared) = shared(this) else { return };
+    let Ok(mut shared) = shared.lock() else { return };
+    let id = task_id(task);
+    if shared.closed {
+        return;
+    }
+    let Some(active) = shared.active.get_mut(&id).filter(|active| active.download) else { return };
+    active.headed = true;
+    if written < 0 || expected <= 0 {
+        return;
+    }
+    let request = active.request;
+    let progress = (written as f64 / expected as f64).clamp(0.0, 1.0);
+    shared
+        .downloads
+        .retain(|reply| reply.request != request || !matches!(reply.part, DownloadPart::Progress(_)));
+    shared.downloads.push_back(DownloadReply { request, part: DownloadPart::Progress(progress) });
+}
+extern "C" fn download_finished(this: Obj, _: Sel, _: Obj, task: Obj, location: Obj) {
+    let Some(shared) = shared(this) else { return };
+    let id = task_id(task);
+    let live = shared
+        .lock()
+        .is_ok_and(|shared| !shared.closed && shared.active.get(&id).is_some_and(|active| active.download));
+    if !live {
+        return;
+    }
+    // SAFETY: Foundation supplies a download task and a live file NSURL; the
+    // response status and path getters have their Foundation signatures.
+    let (status, path) = unsafe {
+        let response: Obj = send(task, sel!(c"response"), ());
+        let status: isize = send(response, sel!(c"statusCode"), ());
+        let path = NSString::retained(send::<_, Obj>(location, sel!(c"path"), ()))
+            .map(|path| PathBuf::from(path.to_string_lossy()));
+        (status, path)
+    };
+    let retained = path.and_then(|path| {
+        if !(200..300).contains(&status) {
+            return None;
+        }
+        let file = path.file_name()?.to_string_lossy();
+        let retained = path.with_file_name(format!("{file}.desen-{}-{id}", std::process::id()));
+        // Foundation removes its file after this callback. Move it beside that
+        // file before returning; the save worker copies to the granted folder.
+        std::fs::rename(path, &retained).ok()?;
+        Some(retained)
+    });
+    if let Ok(mut shared) = shared.lock() {
+        if let Some(path) = retained {
+            if !shared.closed
+                && let Some(active) = shared.active.remove(&id)
+            {
+                shared
+                    .downloads
+                    .push_back(DownloadReply { request: active.request, part: DownloadPart::File(path) });
+            } else {
+                let _ = std::fs::remove_file(path);
+            }
+        } else {
+            shared.terminal(id, ResponsePart::Error { reason: NetworkFailure::Network });
+        }
+    } else if let Some(path) = retained {
+        let _ = std::fs::remove_file(path);
+    }
+}
 extern "C" fn complete(this: Obj, _: Sel, _: Obj, task: Obj, error: Obj) {
     let Some(shared) = shared(this) else { return };
     let Ok(mut shared) = shared.lock() else { return };
@@ -532,7 +697,9 @@ fn same_origin(task: Obj, request: Obj) -> bool {
         let left: Obj = send(original, sel!(c"URL"), ());
         let right: Obj = send(request, sel!(c"URL"), ());
         let origin = |url: Obj| -> Option<(String, String, usize)> {
-            let scheme = NSString::retained(send::<_, Obj>(url, sel!(c"scheme"), ()))?.to_string_lossy();
+            let scheme = NSString::retained(send::<_, Obj>(url, sel!(c"scheme"), ()))?
+                .to_string_lossy()
+                .to_ascii_lowercase();
             let host = NSString::retained(send::<_, Obj>(url, sel!(c"host"), ()))?.to_string_lossy();
             let port: Obj = send(url, sel!(c"port"), ());
             let port = if port.is_null() {
@@ -540,7 +707,7 @@ fn same_origin(task: Obj, request: Obj) -> bool {
             } else {
                 send(port, sel!(c"unsignedIntegerValue"), ())
             };
-            Some((scheme.to_ascii_lowercase(), host.to_ascii_lowercase(), port))
+            Some((scheme, host.to_ascii_lowercase(), port))
         };
         let source = origin(left);
         source.is_some() && source == origin(right)
@@ -548,11 +715,13 @@ fn same_origin(task: Obj, request: Obj) -> bool {
 }
 extern "C" fn redirect(this: Obj, _: Sel, _: Obj, task: Obj, _: Obj, request: Obj, completion: Completion) {
     let live = shared(this).is_some_and(|shared| {
-        shared.lock().is_ok_and(|shared| !shared.closed && shared.active.contains_key(&task_id(task)))
+        shared.lock().is_ok_and(|shared| {
+            !shared.closed && shared.active.get(&task_id(task)).is_some_and(|active| !active.download)
+        })
     });
     let allowed = live && same_origin(task, request);
-    // Redirects inside the explicit binding origin preserve standard HTTP
-    // behavior. A different origin cannot receive payload or credentials.
+    // Binding requests keep redirects inside their explicit origin. Downloads
+    // reject redirects, so no redirected request can add cookies or a referrer.
     if !allowed
         && let Some(shared) = shared(this)
         && let Ok(mut shared) = shared.lock()
@@ -594,9 +763,12 @@ mod tests {
         let (class, _) = delegate_class().unwrap();
         assert!(class.conforms_to(c"NSURLSessionDataDelegate"));
         assert!(class.conforms_to(c"NSURLSessionTaskDelegate"));
+        assert!(class.conforms_to(c"NSURLSessionDownloadDelegate"));
         for method in methods().into_iter().filter(|method| method.sel != c"dealloc") {
             let expected = protocol_method_types(c"NSURLSessionDataDelegate", method.sel, false)
                 .or_else(|| protocol_method_types(c"NSURLSessionTaskDelegate", method.sel, false))
+                .or_else(|| protocol_method_types(c"NSURLSessionDownloadDelegate", method.sel, false))
+                .or_else(|| protocol_method_types(c"NSURLSessionDownloadDelegate", method.sel, true))
                 .unwrap();
             assert_eq!(method.types, strip_offsets(&expected), "{:?}", method.sel);
         }
@@ -605,8 +777,12 @@ mod tests {
     fn only_head_wait_expires_and_cancel_removes_queued_and_late_replies() {
         let now = Instant::now();
         let mut replies = Replies::default();
-        replies.active.insert(1, InFlight { request: 10, deadline: now, headed: false, bytes: 0 });
-        replies.active.insert(2, InFlight { request: 20, deadline: now, headed: true, bytes: 0 });
+        replies
+            .active
+            .insert(1, InFlight { request: 10, deadline: now, headed: false, bytes: 0, download: false });
+        replies
+            .active
+            .insert(2, InFlight { request: 20, deadline: now, headed: true, bytes: 0, download: false });
         assert_eq!(replies.expire(now), [10]);
         assert!(replies.active.contains_key(&2), "a response body has no deadline");
         replies.cancel(10);
@@ -617,12 +793,29 @@ mod tests {
     }
     #[test]
     fn response_byte_budget_counts_all_chunks_and_rejects_before_head() {
-        let mut active = InFlight { request: 1, deadline: Instant::now(), headed: false, bytes: 0 };
+        let mut active =
+            InFlight { request: 1, deadline: Instant::now(), headed: false, bytes: 0, download: false };
         assert!(!active.accept_chunk(1));
         active.headed = true;
         assert!(active.accept_chunk(RESPONSE_LIMIT - 1));
         assert!(!active.accept_chunk(1), "separately small chunks cannot exceed the total byte budget");
         assert!(!active.accept_chunk(usize::MAX), "byte counting cannot wrap around");
+    }
+    #[test]
+    fn downloads_require_https_and_cancellation_releases_retained_files() {
+        autoreleasepool(|| {
+            for url in ["http://127.0.0.1:8000/file", "file:///tmp/file", "https://user@example.com/file"] {
+                assert!(!https_download(url));
+            }
+            assert!(https_download("https://example.com/file.zip"));
+        });
+        let path = std::env::temp_dir().join(format!("desen-cancel-download-{}", std::process::id()));
+        std::fs::write(&path, b"bytes").unwrap();
+        let mut replies = Replies::default();
+        replies.downloads.push_back(DownloadReply { request: 7, part: DownloadPart::File(path.clone()) });
+        replies.cancel(7);
+        assert!(replies.downloads.is_empty());
+        assert!(!path.exists());
     }
     #[test]
     #[ignore = "requires the existing port-8000 server and DESEN_HTTP_TEST_URL"]

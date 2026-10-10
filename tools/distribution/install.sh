@@ -95,10 +95,10 @@ artifact=$(awk -v target="$target" -v filename="$name" '
   selected && /^    }[,]?$/ { selected = 0; next }
   selected {
     line = $0; sub(/^[[:space:]]+/, "", line); sub(/,$/, "", line);
-    if (line ~ /^\"sha256\": \"[0-9a-f]+\"$/) {
+    if (line ~ /^"sha256": "[0-9a-f]+"$/) {
       hash = substr(line, 12, length(line) - 12); hashes++;
     } else if (line == "\"file\": \"" filename "\"") files++;
-    else if (line ~ /^\"bytes\": [1-9][0-9]*$/) { bytes = substr(line, 10); sizes++ }
+    else if (line ~ /^"bytes": [1-9][0-9]*$/) { bytes = substr(line, 10); sizes++ }
     else invalid = 1;
   }
   END {

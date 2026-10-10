@@ -5,6 +5,7 @@
 import { WorkerEngine } from './worker-engine.js';
 export { Engine } from './engine.js';
 import { HttpTransport } from './http.js';
+import { FileSaver } from './file-save.js';
 import { StoreAdapter, archiveOwner } from './store.js';
 import { altGraphOf, keyName, keyText, modifiersOf, physicalName } from './keys.js';
 
@@ -14,6 +15,7 @@ const ZOOM_LEVELS = [0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1
 const STORAGE_PREFIX = 'desen:';
 const LAST_GOOD_CACHE = 'desen-archives';
 const MAX_PANEL_ROWS = 200;
+const MAX_TIMEOUT_MS = 0x7fffffff;
 
 // desen::Cursor → CSS. `rotate` and `custom` have no CSS keyword, so the
 // engine sends their image (spec 09 §5.8).
@@ -212,6 +214,7 @@ export class WebShell {
       files: this.files,
       respond: (request, part) => this.post({ type: 'response', request, part }),
     });
+    this.fileSaver = new FileSaver({ ...network, respond: (request, part) => this.data(request, part) });
     this.pendingAsync = 0;
     this.outbox = Promise.resolve();
     this.gestureScale = 1;
@@ -346,7 +349,8 @@ export class WebShell {
     if (this.dirty || (this.schedule.vsync && !hidden)) {
       this.requestTick();
     } else if (this.schedule.due !== null && !hidden) {
-      this.dueTimer = setTimeout(() => this.requestTick(), Math.max(0, this.schedule.due - now()));
+      const delay = Math.min(MAX_TIMEOUT_MS, Math.max(0, this.schedule.due - now()));
+      this.dueTimer = setTimeout(() => this.requestTick(), delay);
     }
   }
 
@@ -447,11 +451,12 @@ export class WebShell {
         this.fetches.delete(q.id);
         this.http.cancel(q.id);
         break;
-      // The browser cannot open its edit menu on request (spec 09 §5.10);
-      // requests answered by `data` need nothing on cancel here.
+      case 'request-cancel':
+        this.fileSaver.cancel(q.id);
+        break;
+      // The browser cannot open its edit menu on request (spec 09 §5.10).
       case 'edit-menu':
       case 'edit-menu-close':
-      case 'request-cancel':
         break;
     }
   }
@@ -592,21 +597,7 @@ export class WebShell {
   }
 
   saveFile(q) {
-    const link = document.createElement('a');
-    link.download = q.name;
-    let objectUrl = null;
-    if (q.content !== null) {
-      objectUrl = URL.createObjectURL(new Blob([q.content]));
-      link.href = objectUrl;
-    } else if (q.url !== null) {
-      link.href = q.url;
-    } else {
-      this.data(q.id, { type: 'error', kind: 'unsupported', message: 'nothing to save' });
-      return;
-    }
-    link.click();
-    if (objectUrl) setTimeout(() => URL.revokeObjectURL(objectUrl), 0);
-    this.data(q.id, { type: 'end', value: null });
+    this.fileSaver.send(q);
   }
 
   async fetchImage(q) {

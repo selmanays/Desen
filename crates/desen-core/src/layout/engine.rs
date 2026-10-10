@@ -149,6 +149,7 @@ pub struct Layout {
     lay_out: Vec<NodeId>,
     /// The thing the next layout shows in its scrollers (06 §7.8).
     reveal: Option<NodeId>,
+    reveal_range: Option<(usize, usize)>,
 }
 
 /// How a parent resolved one axis of a child before asking its size.
@@ -389,6 +390,7 @@ pub(super) struct Solver<'a> {
     pub lay_out: &'a [NodeId],
     /// The thing shown in its scrollers.
     pub reveal: Option<NodeId>,
+    pub reveal_range: Option<(usize, usize)>,
 }
 
 impl Layout {
@@ -447,6 +449,7 @@ impl Layout {
             skip_anchoring: &self.skip_anchoring,
             lay_out: &self.lay_out,
             reveal: self.reveal,
+            reveal_range: self.reveal_range,
         };
         solver.prepare();
         for &root in tree.roots() {
@@ -459,6 +462,7 @@ impl Layout {
         self.skip_anchoring.clear();
         self.lay_out.clear();
         self.reveal = None;
+        self.reveal_range = None;
         report
     }
 
@@ -484,6 +488,13 @@ impl Layout {
     pub fn reveal(&mut self, id: NodeId) {
         self.lay_out(id);
         self.reveal = Some(id);
+        self.reveal_range = None;
+    }
+
+    /// Shows a text range using its geometry in the layout that applies the reveal.
+    pub fn reveal_text(&mut self, id: NodeId, start: usize, end: usize) {
+        self.reveal(id);
+        self.reveal_range = Some((start, end));
     }
 
     /// The scrollers the reveal of the last [`Layout::compute`] moved.
@@ -522,6 +533,7 @@ impl Layout {
             skip_anchoring: &[],
             lay_out: &[],
             reveal: None,
+            reveal_range: None,
         };
         solver.prepare();
         if !solver.info(id).participates {
@@ -1447,8 +1459,21 @@ impl<'a> Solver<'a> {
                     .then_apply(&m);
             }
         }
-        let size = path.first().and_then(|&id| self.nodes.get(id as usize)).map(|n| n.frame.size());
-        let bounds = size.and_then(|size| m.apply_rect(&Rect::from_origin_size(Point::ZERO, size)));
+        let local = path.first().and_then(|&id| {
+            let node = self.nodes.get(id as usize)?;
+            if self.reveal == Some(id)
+                && let Some((start, end)) = self.reveal_range
+            {
+                let content = node.content_box;
+                let mut range = self.measure.text_range_bounds(id, content.size(), start, end)?;
+                range.x += content.x;
+                range.y += content.y;
+                Some(range)
+            } else {
+                Some(Rect::from_origin_size(Point::ZERO, node.frame.size()))
+            }
+        });
+        let bounds = local.and_then(|rect| m.apply_rect(&rect));
         for &(id, frame) in frames.iter().rev() {
             if let Some(node) = self.node_mut(id) {
                 node.frame = frame;

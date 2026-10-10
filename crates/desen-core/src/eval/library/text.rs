@@ -14,8 +14,8 @@ use crate::syntax::parser::expr::is_builtin_type;
 use crate::value::{Color, Record, Value};
 
 /// The `parse` formats whose rules or data this engine build does not
-/// carry: markdown, the locale's digits and WHATWG URL parsing.
-pub(super) const UNIMPLEMENTED_FORMATS: [&str; 3] = ["markdown", "numeric", "url"];
+/// carry: the locale's digits and WHATWG URL parsing.
+pub(super) const UNIMPLEMENTED_FORMATS: [&str; 2] = ["numeric", "url"];
 
 pub(super) fn in_format(format: &str) -> String {
     format!("`parse` in the `{format}` format")
@@ -116,6 +116,7 @@ pub(super) fn call(a: &Args<'_, '_>) -> EvalResult<Value> {
             a.arity(2, 2)?;
             let t = a.text(0)?;
             match a.symbol(1)? {
+                "markdown" => super::markdown::parse(t),
                 "json" => from_json_text(t),
                 "hex-color" => {
                     Ok(hex_color(t.trim_matches(is_white_space)).map_or(Value::None, Value::Color))

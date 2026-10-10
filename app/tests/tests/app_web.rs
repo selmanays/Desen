@@ -8,6 +8,8 @@
 // Test helpers outside `#[test]` functions may unwrap.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+#[path = "app_web/account.rs"]
+mod account;
 #[path = "app_web/file_store.rs"]
 mod file_store;
 #[path = "app_web/inline_names.rs"]
@@ -134,16 +136,42 @@ struct Session {
     shell: Shell,
     t: f64,
     next_id: u64,
+    cloud: Option<support::cloud::Cloud>,
+}
+
+struct ObservedCore {
+    engine: Engine,
+    tree: std::rc::Rc<std::cell::RefCell<Tree>>,
+}
+
+impl desen_shell_web::shell::Core for ObservedCore {
+    fn send(&mut self, message: Message) -> desen_core::engine::Reply {
+        let reply = self.engine.send(message);
+        if let desen_core::engine::Reply::Tick(out) = &reply
+            && let Some(diff) = &out.semantics
+        {
+            self.tree.borrow_mut().apply(diff);
+        }
+        reply
+    }
 }
 
 impl Session {
     fn start() -> Session {
-        let engine = Engine::new();
-        let mut shell = Shell::new(Box::new(engine), Box::new(Renderer::new()), Box::new(Renderer::new()));
+        let tree = std::rc::Rc::new(std::cell::RefCell::new(Tree::default()));
+        let core = ObservedCore { engine: Engine::new(), tree: tree.clone() };
+        let mut shell = Shell::new(Box::new(core), Box::new(Renderer::new()), Box::new(Renderer::new()));
         let chosen = archive();
-        let Output::Load(result) = decode_output(shell.load(1.0, chosen.clone())).unwrap() else {
-            panic!("a load result")
+        let bindings = support::cloud::bindings(&chosen);
+        let mut cloud = bindings.as_ref().map(|_| support::cloud::Cloud::new());
+        if let Some(cloud) = &mut cloud {
+            cloud.seed(&chosen, "Fixture project");
+        }
+        let load = Message {
+            t: 1.0,
+            body: MessageBody::Load(desen_frame::Load { archive: chosen.clone(), hash: None, bindings }),
         };
+        let Output::Load(result) = decode_output(shell.send(load)).unwrap() else { panic!("a load result") };
         assert!(result.ok, "the playground loads: {:#?}", result.diagnostics);
         let launch = Launch {
             seed: 0x5eed,
@@ -153,9 +181,20 @@ impl Session {
             cursors: Vec::new(),
         };
         shell.send(Message { t: 2.0, body: MessageBody::Launch(launch) });
-        let mut session = Session { shell, t: 3.0, next_id: 1 };
+        let mut session = Session { shell, t: 3.0, next_id: 1, cloud };
         let report = session.tick();
         assert!(report.frame.is_some(), "the first frame");
+        if session.cloud.is_some() {
+            let row = tree
+                .borrow()
+                .nodes
+                .values()
+                .find(|node| node.role == "button" && node.name == "Fixture project")
+                .expect("the authenticated project's row")
+                .clone();
+            session.click(row.bounds.x + row.bounds.width / 2.0, row.bounds.y + row.bounds.height / 2.0);
+            return session;
+        }
         let picked = session.click(120.0, 60.0);
         let request = picked
             .requests
@@ -178,6 +217,35 @@ impl Session {
     }
 
     fn tick(&mut self) -> TickReport {
+        let mut requests = Vec::new();
+        for _ in 0..16 {
+            let mut report = self.tick_once();
+            let replies = self.cloud.as_mut().map_or_else(Vec::new, |cloud| {
+                report
+                    .requests
+                    .iter()
+                    .flat_map(|request| match request {
+                        desen_shell::host::ShellRequest::Http(request) => {
+                            cloud.respond_request(&desen_frame::Request::Http(request.clone()))
+                        }
+                        _ => Vec::new(),
+                    })
+                    .collect::<Vec<_>>()
+            });
+            requests.extend(report.requests.iter().cloned());
+            if replies.is_empty() {
+                report.requests = requests;
+                return report;
+            }
+            for body in replies {
+                self.t += 1.0;
+                self.shell.send(Message { t: self.t, body });
+            }
+        }
+        panic!("the fixture API did not settle");
+    }
+
+    fn tick_once(&mut self) -> TickReport {
         self.t += 16.0;
         match decode_output(self.shell.tick(self.t)).unwrap() {
             Output::Tick(report) => {
@@ -342,6 +410,7 @@ struct Direct {
     tree: Option<Tree>,
     /// The codes of every runtime diagnostic the ticks reported, in order.
     reported: Vec<String>,
+    cloud: Option<support::cloud::Cloud>,
 }
 
 const ROOT: &str = "screens/playground.dsn#playground";
@@ -350,10 +419,12 @@ const ROOT: &str = "screens/playground.dsn#playground";
 /// with a sample project open.
 const IN_USE: &str = "pages/playground.dsn#playground[in-use]";
 
-/// The canvas node a thing of the playground's page, by its document
-/// identity, has in the page's main example.
-fn node_of(identity: &str) -> String {
-    format!("{EMPTY}{}", identity.strip_prefix(SOURCE).expect("a thing of the playground's page"))
+fn in_use_node(path: &str) -> String {
+    format!("{IN_USE}/{path}")
+}
+
+fn in_use_node_of(identity: &str) -> String {
+    format!("{IN_USE}{}", identity.strip_prefix(SOURCE).expect("a thing of the playground's page"))
 }
 
 /// The root of the Properties panel's template page, by its document
@@ -391,7 +462,7 @@ impl Direct {
     ) -> Direct {
         let mut direct = Direct::launch_blank_in(archive.clone(), storage, environment);
         // Editing fixtures explicitly choose their source through the public picker flow.
-        if direct.engine.find(OPEN_PROJECT).is_some() {
+        if direct.cloud.is_some() || direct.engine.find(OPEN_PROJECT).is_some() {
             direct.open_project(&archive);
         }
         direct
@@ -411,6 +482,18 @@ impl Direct {
         environment: EnvironmentValues,
         bindings: Option<Vec<u8>>,
     ) -> Direct {
+        let cloud_bindings = support::cloud::bindings(&archive);
+        let cloud = cloud_bindings.as_ref().map(|_| support::cloud::Cloud::new());
+        Self::launch_blank_with_cloud(archive, storage, environment, bindings.or(cloud_bindings), cloud)
+    }
+
+    fn launch_blank_with_cloud(
+        archive: Vec<u8>,
+        storage: Vec<([u8; 32], Vec<u8>)>,
+        environment: EnvironmentValues,
+        bindings: Option<Vec<u8>>,
+        cloud: Option<support::cloud::Cloud>,
+    ) -> Direct {
         let mut engine = Engine::new();
         let load = desen_frame::Load { archive, hash: None, bindings };
         let reply = engine.send(Message { t: 1.0, body: MessageBody::Load(load) });
@@ -426,12 +509,33 @@ impl Direct {
             stored: std::collections::BTreeMap::new(),
             tree: Some(Tree::default()),
             reported: Vec::new(),
+            cloud,
         };
         direct.tick();
         direct
     }
 
     fn tick(&mut self) -> desen_frame::TickOutput {
+        let mut requests = Vec::new();
+        for _ in 0..16 {
+            let mut out = self.tick_once();
+            let replies = self.cloud.as_mut().map_or_else(Vec::new, |cloud| {
+                out.requests.iter().flat_map(|request| cloud.respond_request(request)).collect::<Vec<_>>()
+            });
+            requests.extend(out.requests.iter().cloned());
+            if replies.is_empty() {
+                out.requests = requests;
+                return out;
+            }
+            for body in replies {
+                self.t += 1.0;
+                self.engine.send(Message { t: self.t, body });
+            }
+        }
+        panic!("the fixture API did not settle");
+    }
+
+    fn tick_once(&mut self) -> desen_frame::TickOutput {
         self.t += 16.0;
         let reply = self.engine.send(Message { t: self.t, body: MessageBody::Tick });
         let desen_core::engine::Reply::Tick(out) = reply else { panic!("a tick answers with a tick") };
@@ -656,6 +760,26 @@ impl Direct {
     fn drawn(&self, root: &str, id: &str) -> u64 {
         let identity = drawn_identity(root, id);
         self.engine.find(&identity).unwrap_or_else(|| panic!("nothing drawn at {identity}"))
+    }
+
+    /// Pan an authored example into the workspace through ordinary wheel input.
+    fn show_example(&mut self, root: &str) {
+        let canvas = self.engine.bounds(part(self, "stage/workspace")).unwrap();
+        let bounds = self.engine.bounds(self.drawn(root, root)).unwrap();
+        self.t += desen_core::interaction::constants::WHEEL_SEQUENCE_GAP_MS + 1.0;
+        self.input(InputKind::Wheel(desen_frame::WheelInput {
+            position: Point {
+                x: (canvas.x + canvas.width / 2.0) as f32,
+                y: (canvas.y + canvas.height / 2.0) as f32,
+            },
+            delta: Point { x: (bounds.x - canvas.x - 40.0) as f32, y: (bounds.y - canvas.y - 40.0) as f32 },
+            unit: desen_frame::WheelUnit::Px,
+            modifiers: Modifiers::default(),
+            source: desen_frame::WheelSource::Mouse,
+            phase: None,
+            momentum: false,
+        }));
+        self.settle();
     }
 
     /// The value the field of the `path` row shows, as the semantics tree
@@ -897,6 +1021,8 @@ fn opening_the_app_package_draws_its_actual_design() {
     p.settle();
     p.save("playground-launch");
     let names = [
+        "account-login",
+        "account-projects",
         "declaration-editor",
         "example-editor",
         "example-name",
@@ -924,6 +1050,8 @@ fn opening_the_app_package_draws_its_actual_design() {
         })
         .collect();
     let expected: Vec<(String, Option<String>)> = [
+        ("account-login", "false"),
+        ("account-projects", "false"),
         ("declaration-editor", "false"),
         ("example-editor", "false"),
         ("example-name", "false"),
@@ -948,42 +1076,34 @@ fn opening_the_app_package_draws_its_actual_design() {
     assert_eq!(rows, expected);
     assert!(p.engine.find(&format!("{ROOT}/properties-panel")).is_none(), "nothing is selected");
     assert_eq!(p.mark(), None);
+    assert_drawn_editor_opens_no_project(&p);
+    p.show_example(IN_USE);
     for (id, text) in
         [("sidebar/pages-panel/header/title", "Pages"), ("sidebar/layers-panel/title", "Layers")]
     {
-        let drawn = p.drawn(EMPTY, &node(id));
+        let drawn = p.drawn(IN_USE, &in_use_node(id));
         assert!(p.engine.bounds(drawn).unwrap().x >= 240.0, "{id} is on the canvas");
         assert!(glyphs(&p, drawn, text) > 20, "{text} is drawn in its box");
     }
-    // The drawn editor is the design itself, drawn 40 px into the canvas:
-    // its sidebar starts there.
-    assert_eq!(pixel(&p.pixels, 300, 700), [0xF7, 0xF7, 0xF7, 255], "the drawn sidebar");
-    assert_eq!(pixel(&p.pixels, 519, 700), [0xE3, 0xE3, 0xE3, 255], "its end border");
-    // Its toolbar sits at the bottom of the authored 900 px design,
-    // past the window's bottom until the canvas is panned up to it.
-    let select = p.drawn(EMPTY, &node("stage/toolbar/.select"));
+    let select = p.drawn(IN_USE, &in_use_node("stage/toolbar/.select"));
     p.wheel(700.0, 400.0, 250.0);
     assert!(p.engine.bounds(select).unwrap().y + 32.0 < f64::from(H), "the canvas panned");
     assert!(glyphs(&p, select, "Select") > 20, "Select is drawn in its box");
     assert!(p.stored.is_empty(), "nothing is stored");
 }
 
-/// Opening a project is an act of the running editor (08 §8.11): the
-/// editor explicitly opens its own package, but nothing runs on the canvas
-/// (08 §9.1 item 3), so the editor drawn there opens none. Its Pages and
-/// Layers are empty and its canvas draws nothing, so no drawn thing comes
-/// from a canvas nested in it, and no R7213 (07 §16 EMBED_DEPTH) is
-/// reported.
+/// Opening a project is an act of the running editor (08 §8.11). The main
+/// authored example stays at login because canvas previews run no acts.
 #[test]
 fn the_drawn_editor_opens_no_project() {
     let mut p = Direct::start();
     p.settle();
     p.save("playground-drawn-editor");
-    // The running editor opened its package: its page, sixteen templates and the entry
+    // The running editor opened its package: its page, eighteen templates and the entry
     // page's source things and the instance descendants in its examples are listed.
     assert_eq!(sidebar_rows(&p, "pages-panel/page"), 1);
-    assert_eq!(sidebar_rows(&p, "templates-panel/template"), 16);
-    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 128);
+    assert_eq!(sidebar_rows(&p, "templates-panel/template"), 18);
+    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 129);
     assert_drawn_editor_opens_no_project(&p);
     // No tick reported a runtime error, R7213 among them (`Direct::tick`).
     assert!(p.stored.is_empty());
@@ -997,36 +1117,14 @@ fn sidebar_rows(p: &Direct, of: &str) -> usize {
     things.into_iter().filter(|&t| p.engine.identity(t).is_some_and(|i| row(&i))).count()
 }
 
-/// The editor drawn on the canvas has no project open: its Pages panel
-/// holds only its header, with the title and the two buttons, its Layers
-/// panel only its title, and nothing is drawn in its canvas.
+/// The main authored example shows the login design. Its session action
+/// never runs on the canvas, so it has neither an editor nor a project.
 fn assert_drawn_editor_opens_no_project(p: &Direct) {
-    let identities: Vec<String> =
-        p.engine.pipeline().things().filter_map(|t| p.engine.identity(t).map(|i| i.to_string())).collect();
-    let drawn_in = |id: &str| {
-        let at = format!("{}/", drawn_identity(EMPTY, &node(id)));
-        identities.iter().filter(|i| i.starts_with(&at)).cloned().collect::<Vec<String>>()
-    };
-    let header = ["header", "header/title", "header/create-page", "header/create-page/.label"]
-        .map(|id| drawn_identity(EMPTY, &node(&format!("sidebar/pages-panel/{id}"))));
-    assert_eq!(drawn_in("sidebar/pages-panel"), header, "the drawn pages-panel");
-    let title = drawn_identity(EMPTY, &node("sidebar/layers-panel/title"));
-    let add = drawn_identity(EMPTY, &node("sidebar/layers-panel/add-root"));
-    let label = drawn_identity(EMPTY, &node("sidebar/layers-panel/add-root/.label"));
-    assert_eq!(drawn_in("sidebar/layers-panel"), [title, add, label], "the drawn layers-panel");
-    let overlay = drawn_identity(EMPTY, &node("stage/workspace/overlay"));
-    assert_eq!(drawn_in("stage/workspace"), [overlay], "only the App's empty label overlay");
-    assert_eq!(drawn_in("stage/workspace/overlay"), Vec::<String>::new(), "no labels or drawings");
-    // Its surface up to the window's edge, or to the Properties panel.
-    let canvas = p.engine.bounds(p.drawn(EMPTY, &node("stage/workspace"))).unwrap();
-    let panel = p.engine.find(&format!("{ROOT}/properties-panel"));
-    let x1 = panel.and_then(|t| p.engine.bounds(t)).map_or(W, |b| b.x as u32);
-    let (x0, y0) = (canvas.x as u32 + 1, canvas.y as u32 + 1);
-    let marks = (y0..y0 + 600)
-        .flat_map(|y| (x0..x1).map(move |x| (x, y)))
-        .filter(|&(x, y)| pixel(&p.pixels, x, y) != [0xED, 0xED, 0xED, 255])
-        .count();
-    assert_eq!(marks, 0, "the drawn canvas is its plain surface");
+    assert!(p.engine.find(&drawn_identity(EMPTY, &node("login-surface/login"))).is_some());
+    for path in ["sidebar", "stage", "projects-surface", "new-project", "project-history", "project-publish"]
+    {
+        assert!(p.engine.find(&drawn_identity(EMPTY, &node(path))).is_none(), "the drawn {path} is closed");
+    }
 }
 
 /// 08 §9.4, §8.2 item 4, §8.9: a click on the canvas selects the drawn
@@ -1038,8 +1136,9 @@ fn assert_drawn_editor_opens_no_project(p: &Direct) {
 #[test]
 fn clicks_on_the_canvas_select_by_levels_and_show_the_lines() {
     let mut p = Direct::start_with(archive_with(&[PROBE]));
+    p.show_example(IN_USE);
     let title = thing("sidebar/pages-panel/header/title");
-    let drawn = p.drawn(EMPTY, &node_of(&title));
+    let drawn = p.drawn(IN_USE, &in_use_node_of(&title));
     p.press(drawn);
     p.save("playground-select-title");
     assert_selection_box(p.mark(), p.engine.bounds(drawn));
@@ -1054,6 +1153,7 @@ fn clicks_on_the_canvas_select_by_levels_and_show_the_lines() {
     // selects its root; double-clicks enter one runtime child at a time.
     let row = p.page_row("probe");
     p.press(row);
+    p.show_example(PROBE_ROOT);
     let first = format!("{PROBE_ROOT}/first");
     let root = p.drawn(PROBE_ROOT, &first);
     let name = p.drawn(PROBE_ROOT, &format!("{first}/.body/name/label"));
@@ -1118,7 +1218,7 @@ fn the_page_root_is_drawn_on_the_canvas_directly() {
     let in_use = format!("{ROOT}/stage/workspace/board{}", key(IN_USE));
     assert_eq!(
         under,
-        [board, in_use, format!("{ROOT}/stage/workspace/overlay")],
+        [board, in_use, format!("{ROOT}/stage/workspace/hover"), format!("{ROOT}/stage/workspace/overlay")],
         "each board and the App's label overlay are direct canvas children"
     );
     let (x, y) = p.on_canvas(20.0, 20.0);
@@ -1795,16 +1895,17 @@ fn an_example_name_selects_its_root() {
 #[test]
 fn the_selection_frame_is_an_instance_of_selection_mark() {
     let mut p = Direct::start();
+    p.show_example(IN_USE);
     let frame = format!("{ROOT}/stage/workspace/selection");
     assert!(p.engine.find(&frame).is_none(), "no frame while nothing is selected");
     let title = thing("sidebar/pages-panel/header/title");
-    let drawn = p.drawn(EMPTY, &node_of(&title));
+    let drawn = p.drawn(IN_USE, &in_use_node_of(&title));
     p.press(drawn);
     let b = p.engine.bounds(drawn).unwrap();
     assert_selection_box(p.mark(), Some(b));
     assert_selection_box(p.engine.bounds(p.engine.find(&frame).unwrap()), Some(b));
     // Another node: the frame follows it.
-    let layers = p.drawn(EMPTY, &node("sidebar/layers-panel/title"));
+    let layers = p.drawn(IN_USE, &in_use_node("sidebar/layers-panel/title"));
     p.press(layers);
     assert_selection_box(p.mark(), p.engine.bounds(layers));
     assert!(!p.outlined(b), "the old box is no longer framed");
@@ -1882,9 +1983,10 @@ fn each_screen_example_keeps_its_authored_size_and_environment() {
 #[test]
 fn a_canvas_click_selects_the_overlay_even_if_the_design_passes_through() {
     let mut p = Direct::start();
+    p.show_example(IN_USE);
     p.wheel(700.0, 400.0, 200.0);
     // The drawn toolbar's top padding, above the canvas's own bottom edge.
-    let toolbar = p.drawn(EMPTY, &node("stage/toolbar"));
+    let toolbar = p.drawn(IN_USE, &in_use_node("stage/toolbar"));
     let t = p.engine.bounds(toolbar).unwrap();
     assert!(t.y + 3.0 < f64::from(H), "the drawn toolbar's top is in sight: {t:?}");
     p.click((t.x + t.width / 2.0) as f32, (t.y + 2.0) as f32);
@@ -1892,7 +1994,7 @@ fn a_canvas_click_selects_the_overlay_even_if_the_design_passes_through() {
     assert_eq!(p.highlighted(&thing("stage/toolbar")).as_deref(), Some("true"));
     assert_eq!(p.field_value("structure.instance").as_deref(), Some("toolbar"));
     p.wheel(700.0, 400.0, -200.0);
-    let overlay = p.drawn(EMPTY, &node("stage/workspace/overlay"));
+    let overlay = p.drawn(IN_USE, &in_use_node("stage/workspace/overlay"));
     let b = p.engine.bounds(overlay).unwrap();
     p.click((b.x.max(240.0) + 100.0) as f32, (b.y.max(0.0) + 100.0) as f32);
     p.tick();
@@ -1910,6 +2012,7 @@ fn a_canvas_click_selects_the_overlay_even_if_the_design_passes_through() {
 #[test]
 fn layers_select_every_thing_of_the_page() {
     let mut p = Direct::start();
+    p.show_example(IN_USE);
     let names: Vec<String> = p
         .layer_rows()
         .into_iter()
@@ -1927,7 +2030,7 @@ fn layers_select_every_thing_of_the_page() {
     p.press(row);
     assert_eq!(p.highlighted(&workspace).as_deref(), Some("true"));
     assert_eq!(p.field_value("scroll.pan.bounds").as_deref(), Some("unbounded"));
-    let drawn = p.drawn(EMPTY, &node_of(&workspace));
+    let drawn = p.drawn(IN_USE, &in_use_node_of(&workspace));
     assert_selection_box(p.mark(), p.engine.bounds(drawn));
     // Only the editor in use draws the Pages rows: its first row is framed
     // there, past the window's right edge.
@@ -2097,6 +2200,7 @@ fn add_bears_one_thing_without_lines_and_selects_it() {
 #[test]
 fn add_on_a_layers_row_bears_the_thing_inside_that_thing() {
     let mut p = Direct::start();
+    let original_names = layer_names(&p);
     let add = p.engine.find(&format!("{ROOT}/stage/toolbar/.add")).expect("the Add tool");
     p.press(add);
     let panel = thing("properties-panel");
@@ -2110,18 +2214,9 @@ fn add_on_a_layers_row_bears_the_thing_inside_that_thing() {
     let born = thing("properties-panel/thing-1");
     let names = layer_names(&p);
     let at = names.iter().position(|n| n == "properties-panel").unwrap();
-    assert_eq!(
-        &names[at..],
-        [
-            "properties-panel",
-            "thing-1",
-            "new-project-backdrop",
-            "new-project",
-            "project-history",
-            "project-publish"
-        ],
-        "the panel's last child and the following dialog instances"
-    );
+    let mut expected = original_names;
+    expected.insert(at + 1, "thing-1".into());
+    assert_eq!(names, expected, "only the panel's last child is added");
     assert_eq!(p.highlighted(&born).as_deref(), Some("true"), "selected");
     assert_eq!(p.highlighted(&panel).as_deref(), Some("false"));
     assert!(
@@ -2285,7 +2380,7 @@ fn plus_page_creates_an_empty_workspace_then_plain_independent_things() {
     p.select(&thing("sidebar"));
     p.press(part(&p, "sidebar/pages-panel/header/create-page"));
     assert_eq!(open_page(&p), "pages/page-1.dsn");
-    assert_eq!(page_rows(&p).len(), 18);
+    assert_eq!(page_rows(&p).len(), 20);
     assert!(layer_names(&p).is_empty());
     assert!(p.engine.find(&format!("{ROOT}/properties-panel")).is_none());
     assert_eq!(p.mark(), None);
@@ -2331,13 +2426,14 @@ fn the_name_row_renames_the_selected_thing_and_the_selection_follows() {
     // A thing selected on the canvas, where its frame shows: the frame
     // follows the renamed node.
     p.press(p.page_row("playground"));
+    p.show_example(IN_USE);
     let title = thing("sidebar/pages-panel/header/title");
-    p.press(p.drawn(EMPTY, &node_of(&title)));
-    assert_selection_box(p.mark(), p.engine.bounds(p.drawn(EMPTY, &node_of(&title))));
+    p.press(p.drawn(IN_USE, &in_use_node_of(&title)));
+    assert_selection_box(p.mark(), p.engine.bounds(p.drawn(IN_USE, &in_use_node_of(&title))));
     p.rename("heading");
     p.save("playground-renamed");
     let heading = thing("sidebar/pages-panel/header/heading");
-    assert_selection_box(p.mark(), p.engine.bounds(p.drawn(EMPTY, &node_of(&heading))));
+    assert_selection_box(p.mark(), p.engine.bounds(p.drawn(IN_USE, &in_use_node_of(&heading))));
     assert_eq!(p.highlighted(&heading).as_deref(), Some("true"));
 
     // The probe's second instance of page-item, entered: its `name` is the
@@ -2345,6 +2441,7 @@ fn the_name_row_renames_the_selected_thing_and_the_selection_follows() {
     // still the selected one, not the first's.
     let row = p.page_row("probe");
     p.press(row);
+    p.show_example(PROBE_ROOT);
     let second = p.drawn(PROBE_ROOT, &format!("{PROBE_ROOT}/second/.body/name/label"));
     p.press(second);
     p.double_press(second);
@@ -2513,12 +2610,14 @@ fn deleting_a_page_asks_once_more_and_opens_another() {
     p.press(p.engine.find(&x).unwrap());
     p.press(p.engine.find(&x).unwrap());
     p.save("playground-page-deleted");
-    assert_eq!(page_rows(&p).len(), 16);
+    assert_eq!(page_rows(&p).len(), 18);
     assert!(!page_rows(&p).iter().any(|(file, _)| file == "templates/tool-button.dsn"));
     assert_eq!(open_page(&p), "pages/playground.dsn", "the launch page");
     assert!(p.engine.find(&format!("{ROOT}/properties-panel")).is_none(), "nothing is selected");
     // The last page has no "×".
     for name in [
+        "account-login",
+        "account-projects",
         "declaration-editor",
         "example-editor",
         "example-name",
@@ -2559,7 +2658,7 @@ fn edits_live_in_the_running_editor_and_a_relaunch_shows_the_package_as_it_was()
     p.add_at(260.0, 20.0);
     let born = "pages/playground.dsn#thing-1".to_string();
     assert_eq!(p.highlighted(&born).as_deref(), Some("true"));
-    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 129);
+    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 130);
     assert!(p.engine.find(&drawn_identity(&born, &born)).is_some(), "the canvas draws the edited page");
     p.row_field("geometry.position.x");
     assert_eq!(p.field_value("geometry.position.x").as_deref(), Some(""), "its row places it, not the click");
@@ -2579,7 +2678,7 @@ fn edits_live_in_the_running_editor_and_a_relaunch_shows_the_package_as_it_was()
     let mut again = p.relaunch(archive_with(&[SKETCH]));
     again.settle();
     again.save("playground-relaunched");
-    assert_eq!(sidebar_rows(&again, "layers-panel/layer"), 128, "the editor's own page as it was");
+    assert_eq!(sidebar_rows(&again, "layers-panel/layer"), 129, "the editor's own page as it was");
     let row = again.page_row("sketch");
     again.press(row);
     assert_eq!(layer_names(&again), ["sketch", "frame"]);
@@ -2635,7 +2734,7 @@ fn clicks_through_the_web_shell_open_the_properties_panel() {
     session.save("playground-shell-launch");
     // The drawn editor's empty canvas shows at the right edge until the
     // panel takes that place.
-    assert_eq!(pixel(session.pixels(), 1270, 400), [0xED, 0xED, 0xED, 255], "no panel yet");
+    assert_eq!(pixel(session.pixels(), 1270, 400), [0xF8, 0xF9, 0xFB, 255], "no panel yet");
     assert!(ink(session.pixels(), 16, 8, 80, 30, 0xB0) > 20, "the Project title");
     // The Layers row of the root thing, first under the Layers title.
     let mut layout = Direct::start();
@@ -3266,9 +3365,35 @@ impl Direct {
     }
 
     fn open_project(&mut self, archive: &[u8]) {
+        if let Some(cloud) = &mut self.cloud {
+            let project = cloud.seed(archive, "Fixture project");
+            let desen_core::base::json::Json::String(id) = project.get("id").unwrap() else {
+                panic!("a seeded project's identity")
+            };
+            let id = id.clone();
+            self.open_cloud_project(&id);
+            return;
+        }
         let request = self.pick_project();
         self.project_reply(support::project::open_reply(request, archive));
         assert_eq!(self.project_error(), None, "the chosen project opens");
+    }
+
+    fn open_cloud_project(&mut self, id: &str) {
+        if self.engine.find(&format!("{ROOT}/projects-surface")).is_none() {
+            if matches!(self.engine.state(ROOT, "dirty"), Some(desen_core::value::Value::Boolean(true))) {
+                self.press(part(self, "sidebar/project-panel/storage-actions/save"));
+                assert_eq!(
+                    self.engine.state(ROOT, "savedDocument"),
+                    self.engine.state(ROOT, "document"),
+                    "the fixture saves through the real API before leaving the current project"
+                );
+            }
+            self.press(part(self, "sidebar/project-panel/projects"));
+        }
+        self.press(part(self, "projects-surface/.actions/refresh"));
+        self.press(part(self, &format!("projects-surface/.list/project{}", key(id))));
+        assert_eq!(self.project_error(), None, "the private project opens");
     }
 
     fn page_name(&mut self, name: &str) {
@@ -3361,9 +3486,9 @@ fn a_malformed_package_name_starts_nothing_and_says_why() {
     p.new_project("Desen/Demo");
     p.save("playground-new-project-refused");
     assert_eq!(p.project_error().as_deref(), Some("The `package` line names the package as `owner/name`."));
-    assert_eq!(page_rows(&p).len(), 17, "the editor's own pages");
+    assert_eq!(page_rows(&p).len(), 19, "the editor's own pages");
     assert_eq!(open_page(&p), "pages/playground.dsn");
-    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 128);
+    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 129);
     assert_eq!(p.highlighted(&title).as_deref(), Some("true"), "the selection stays");
     assert_eq!(p.row_value("content.text.value").as_deref(), Some("\"Pages\""));
     // Text that parses as another identity, here with a comment after it,
@@ -3422,47 +3547,17 @@ fn a_new_project_is_built_with_the_editors_commands() {
     assert!(p.stored.is_empty());
 }
 
-/// 08 §8.11 item 4 (pin): nothing runs on the canvas, so the drawn editor
-/// starts no project: its Project panel draws the title, the New project
-/// button and project/storage controls, with its creation dialog closed
-/// and no error, as no act of it ran; its Pages list is empty.
+/// 08 §8.11 item 4: the authored login button stays inert on the canvas.
 #[test]
 fn the_drawn_editor_starts_no_project() {
     let mut p = Direct::start();
     p.settle();
-    let identities: Vec<String> =
-        p.engine.pipeline().things().filter_map(|t| p.engine.identity(t).map(|i| i.to_string())).collect();
-    let at = format!("{}/", drawn_identity(EMPTY, &node("sidebar/project-panel")));
-    let drawn: Vec<&String> = identities.iter().filter(|i| i.starts_with(&at)).collect();
-    let expected = [
-        "header",
-        "header/title",
-        "header/new",
-        "header/new/.label",
-        "open",
-        "open/.label",
-        "storage-actions",
-        "storage-actions/save",
-        "storage-actions/save/.label",
-        "storage-actions/history",
-        "storage-actions/history/.label",
-        "storage-actions/export",
-        "storage-actions/export/.label",
-        "publish",
-        "publish/.label",
-        "save-status",
-    ]
-    .map(|id| drawn_identity(EMPTY, &node(&format!("sidebar/project-panel/{id}"))));
-    assert_eq!(drawn, expected.iter().collect::<Vec<_>>());
-    assert!(
-        p.engine.find(&drawn_identity(EMPTY, &node("sidebar/project-panel/package"))).is_none(),
-        "Package belongs to the closed creation dialog"
-    );
-    assert!(
-        p.engine.find(&drawn_identity(EMPTY, &node("new-project"))).is_none(),
-        "the drawn editor does not open its dialog"
-    );
     assert_drawn_editor_opens_no_project(&p);
+    let before = p.engine.state(ROOT, "document").unwrap();
+    let sign_in = p.drawn(EMPTY, &node("login-surface/login/.submit"));
+    p.press(sign_in);
+    assert_drawn_editor_opens_no_project(&p);
+    assert_eq!(p.engine.state(ROOT, "document"), Some(before), "the drawn login performs no act");
 }
 
 /// Frame times of the editor: launch, a quiet frame, selecting through
@@ -4099,7 +4194,7 @@ fn the_playground_page_draws_the_editor_in_use_with_a_sample_project() {
     assert!(p.engine.find(&panel).is_none(), "no Properties");
     // The running editor still edits its own package.
     assert_eq!(sidebar_rows(&p, "pages-panel/page"), 1);
-    assert_eq!(sidebar_rows(&p, "templates-panel/template"), 16);
+    assert_eq!(sidebar_rows(&p, "templates-panel/template"), 18);
     assert_eq!(page_rows(&p).iter().filter(|(_, open)| *open).count(), 1);
     assert!(p.stored.is_empty());
 }
@@ -4107,9 +4202,28 @@ fn the_playground_page_draws_the_editor_in_use_with_a_sample_project() {
 #[test]
 #[ignore]
 fn playground_times() {
+    // Account provisioning, password hashing and the stored project arrange
+    // the host. The timer covers engine Load, Launch, real HTTP and UI opening.
+    let source = archive();
+    let bindings = support::cloud::bindings(&source);
+    let mut cloud = bindings.as_ref().map(|_| support::cloud::Cloud::new());
+    let project = cloud.as_mut().map(|cloud| cloud.seed(&source, "Fixture project"));
+    let project_id = project.as_ref().map(|project| {
+        let desen_core::base::json::Json::String(id) = project.get("id").unwrap() else {
+            panic!("a seeded project's identity")
+        };
+        id.as_str()
+    });
+    let loaded_source = source.clone();
+    let environment = environment();
     let started = std::time::Instant::now();
-    let mut p = Direct::start();
-    println!("load, launch and first frame {:8.2} ms", started.elapsed().as_secs_f64() * 1000.0);
+    let mut p = Direct::launch_blank_with_cloud(loaded_source, Vec::new(), environment, bindings, cloud);
+    if let Some(id) = project_id {
+        p.open_cloud_project(id);
+    } else if p.engine.find(OPEN_PROJECT).is_some() {
+        p.open_project(&source);
+    }
+    println!("load, launch, HTTP and opening {:8.2} ms", started.elapsed().as_secs_f64() * 1000.0);
     p.tree = None;
     let time = |p: &mut Direct, label: &str| {
         let start = std::time::Instant::now();
@@ -4130,7 +4244,8 @@ fn playground_times() {
     click(&mut p, row);
     time(&mut p, "select in Layers (panel opens)");
     time(&mut p, "next frame");
-    let drawn = p.drawn(EMPTY, &node("sidebar/layers-panel/title"));
+    p.show_example(IN_USE);
+    let drawn = p.drawn(IN_USE, &in_use_node("sidebar/layers-panel/title"));
     click(&mut p, drawn);
     time(&mut p, "select on the canvas");
     p.pointer(PointerPhase::Move, 700.0, 400.0);
@@ -4469,7 +4584,8 @@ fn the_editors_layout_settles_in_every_frame() {
         gestures(&mut p, &mut step, &format!("{width} × {height}"));
     }
     // Selecting on the canvas and in Layers, then zooming around the frame.
-    let drawn = p.drawn(EMPTY, &node("sidebar/layers-panel/title"));
+    p.show_example(IN_USE);
+    let drawn = p.drawn(IN_USE, &in_use_node("sidebar/layers-panel/title"));
     p.press(drawn);
     step(&mut p, "select on the canvas".into());
     gestures(&mut p, &mut step, "selected on the canvas");
@@ -5461,7 +5577,7 @@ fn canvas_rotation_cursor_reaches_the_web_shell_as_visible_pixels() {
         let bounds = p.engine.bounds(root).unwrap();
         let corner = ((bounds.x + bounds.width + 11.0) as f32, (bounds.y + bounds.height + 11.0) as f32);
         let shell = Shell::new(Box::new(p.engine), Box::new(Renderer::new()), Box::new(Renderer::new()));
-        let mut session = Session { shell, t: p.t, next_id: p.next_id };
+        let mut session = Session { shell, t: p.t, next_id: p.next_id, cloud: p.cloud };
         session.pointer(PointerPhase::Move, corner.0, corner.1);
         let report = session.tick();
         let image = report

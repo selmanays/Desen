@@ -186,6 +186,7 @@ const PLAYGROUND: &str = "pages/playground.dsn#playground";
 /// The playground's root as a canvas draws its main example, `empty`: its
 /// identity carries the example's name (08 §6.2 item 2).
 const EMPTY: &str = "pages/playground.dsn#playground[empty]";
+const EDITOR: &str = "pages/playground.dsn#playground[in-use]";
 
 fn text(value: &str) -> Value {
     Value::text(value)
@@ -202,7 +203,11 @@ fn copies(root: &Value, prefix: &str) -> Vec<Value> {
 /// The scope with the playground's own document in its `$document`: no
 /// canvas opens a project itself (08 §9.1 item 3), so a test gives it one.
 fn opened() -> Scope {
-    Scope { states: vec![(format!("{EMPTY}@state.local:$document"), playground())], ..scope() }
+    Scope {
+        example: Some("in-use"),
+        states: vec![(format!("{EDITOR}@state.local:$document"), playground())],
+        ..scope()
+    }
 }
 
 /// Opening a project is an act of the running editor (08 §8.11), and
@@ -219,8 +224,8 @@ fn the_playground_on_a_canvas_opens_no_project() {
         assert!(copies(&root, &format!("{EMPTY}/{rows}")).is_empty(), "no {rows}…]");
     }
     assert_eq!(
-        property(&node(&root, &format!("{EMPTY}/stage/toolbar/.select/.label")), "content.text.value"),
-        Some(text("Select"))
+        property(&node(&root, &format!("{EMPTY}/login-surface/login/.title")), "content.text.value"),
+        Some(text("Welcome to Desen"))
     );
 }
 
@@ -234,47 +239,47 @@ fn the_playground_screen_expands() {
     assert_eq!(field(&root, "source"), text(PLAYGROUND));
     assert_eq!(field(&root, "template"), Value::None);
     // The toolbar's `tool-button` instance.
-    let select = node(&root, &format!("{EMPTY}/stage/toolbar/.select"));
+    let select = node(&root, &format!("{EDITOR}/stage/toolbar/.select"));
     assert_eq!(field(&select, "template"), text("tool-button"));
     assert_eq!(
-        property(&node(&root, &format!("{EMPTY}/stage/toolbar/.select/.label")), "content.text.value"),
+        property(&node(&root, &format!("{EDITOR}/stage/toolbar/.select/.label")), "content.text.value"),
         Some(text("Select"))
     );
     assert_eq!(property(&select, "accessibility.state.pressed"), Some(Value::Boolean(true)));
     // Authoring pages and reusable definitions have separate lists; the
     // entry screen's page is open.
-    let pages = copies(&root, &format!("{EMPTY}/sidebar/pages-panel/page["));
+    let pages = copies(&root, &format!("{EDITOR}/sidebar/pages-panel/page["));
     let names: Vec<Value> = pages.iter().map(|n| node(&root, &format!("{}/.body/name", id(n)))).collect();
     let labels: Vec<Option<Value>> = names.iter().map(|n| property(n, "accessibility.label")).collect();
     assert_eq!(labels, [Some(text("playground"))]);
     assert_eq!(field(&pages[0], "source"), text(&format!("{PLAYGROUND}/sidebar/pages-panel/page")));
     assert_eq!(field(&names[0], "source"), text("templates/page-item.dsn#page-item/body/name"));
     assert_eq!(property(&names[0], "accessibility.state.current"), Some(Value::Boolean(true)));
-    let templates = copies(&root, &format!("{EMPTY}/sidebar/templates-panel/template["));
-    assert_eq!(templates.len(), 16);
+    let templates = copies(&root, &format!("{EDITOR}/sidebar/templates-panel/template["));
+    assert_eq!(templates.len(), 18);
     for template in templates {
         let name = node(&root, &format!("{}/.body/name", id(&template)));
         assert_eq!(property(&name, "accessibility.state.current"), Some(Value::Boolean(false)));
     }
     // Nothing is selected: the Properties panel is not mounted and has
     // neither properties nor children.
-    let panel = node(&root, &format!("{EMPTY}/properties-panel"));
+    let panel = node(&root, &format!("{EDITOR}/properties-panel"));
     assert_eq!(field(&panel, "mounted"), Value::Boolean(false));
     assert!(children(&panel).is_empty());
     assert_eq!(field(&panel, "properties"), Value::record(Record::new()));
     // The board draws the open page, the playground again, from a nested
     // `expand` for each of its examples: each id is that canvas's root,
     // with the width and height authored in the example's arguments.
-    let boards = copies(&root, &format!("{EMPTY}/stage/workspace/board["));
+    let boards = copies(&root, &format!("{EDITOR}/stage/workspace/board["));
     let ids: Vec<Option<Value>> = boards.iter().map(|b| property(b, "identity.id")).collect();
-    assert_eq!(ids, [Some(text(EMPTY)), Some(text(&format!("{PLAYGROUND}[in-use]")))]);
+    assert_eq!(ids, [Some(text(EMPTY)), Some(text(EDITOR))]);
     for board in &boards {
         assert_eq!(field(board, "template"), text("node-view"));
         assert_eq!(property(board, "geometry.size.width"), Some(Value::Number(1440.0)));
         assert_eq!(property(board, "geometry.size.height"), Some(Value::Number(900.0)));
     }
     // Groups open into their leaves.
-    let sidebar = node(&root, &format!("{EMPTY}/sidebar/pages-panel"));
+    let sidebar = node(&root, &format!("{EDITOR}/sidebar/pages-panel"));
     assert_eq!(property(&sidebar, "layout.distribution.padding.start"), Some(Value::Number(8.0)));
     assert_eq!(property(&sidebar, "layout.distribution.padding"), None);
 }
@@ -494,14 +499,17 @@ fn the_properties_panel_example_shows_a_selected_things_rows() {
 /// each example.
 #[test]
 fn node_ids_are_the_runtime_identities() {
-    let h = super::playground::launch();
+    let mut h = super::playground::launch();
     let running: Vec<String> = h.rt.things().iter().map(|t| t.identity.to_string()).collect();
-    let root = expand(&playground(), "playground", &opened());
+    let owner = h.find("screens/playground.dsn#playground");
+    let mut preview = opened();
+    preview.states.push((format!("{EDITOR}@state.local:$cloud"), h.state(owner, "cloud")));
+    let root = expand(&playground(), "playground", &preview);
     let mounted: Vec<String> =
         all(&root).iter().filter(|n| field(n, "mounted") == Value::Boolean(true)).map(id).collect();
     let stepless: Vec<String> = mounted
         .iter()
-        .map(|id| format!("screens/playground.dsn#playground{}", id.strip_prefix(EMPTY).unwrap()))
+        .map(|id| format!("screens/playground.dsn#playground{}", id.strip_prefix(EDITOR).unwrap()))
         .collect();
     assert_eq!(stepless, running);
     // Each of the board's copies draws the root of one example and a thing
@@ -509,7 +517,7 @@ fn node_ids_are_the_runtime_identities() {
     // it.
     for example in ["empty", "in-use"] {
         let key = format!("[\"pages%2Fplayground.dsn%23playground%5B{example}%5D\"]");
-        let board = format!("{EMPTY}/stage/workspace/board{key}/");
+        let board = format!("{EDITOR}/stage/workspace/board{key}/");
         let drawn = mounted.iter().filter(|id| id.starts_with(&board)).count();
         let page = expand(&playground(), "playground", &Scope { example: Some(example), ..scope() });
         let nodes = all(&page).iter().filter(|n| field(n, "mounted") == Value::Boolean(true)).count();
@@ -1093,34 +1101,34 @@ fn scope_states_give_locals_their_values() {
         record(&[("id", text(&format!("{PLAYGROUND}/sidebar"))), ("canvas", Value::Boolean(false))]);
     let mut states = opened();
     states.states.extend([
-        (format!("{EMPTY}@state.local:$page"), text("templates/tool-button.dsn")),
-        (format!("{EMPTY}@state.local:$selection"), selected),
+        (format!("{EDITOR}@state.local:$page"), text("templates/tool-button.dsn")),
+        (format!("{EDITOR}@state.local:$selection"), selected),
     ]);
     let root = expand(&playground(), "playground", &states);
     assert_eq!(every_diagnostic(&root), Vec::<String>::new());
-    let page = node(&root, &format!("{EMPTY}/sidebar/templates-panel/template[\"tool-button\"]/.body/name"));
+    let page = node(&root, &format!("{EDITOR}/sidebar/templates-panel/template[\"tool-button\"]/.body/name"));
     assert_eq!(property(&page, "accessibility.state.current"), Some(Value::Boolean(true)));
     let board = node(
         &root,
         &format!(
-            "{EMPTY}/stage/workspace/board[\"templates%2Ftool-button.dsn%23tool-button%5Binactive%5D\"]"
+            "{EDITOR}/stage/workspace/board[\"templates%2Ftool-button.dsn%23tool-button%5Binactive%5D\"]"
         ),
     );
     assert_eq!(property(&board, "accessibility.label"), Some(text("Button")));
-    let panel = node(&root, &format!("{EMPTY}/properties-panel"));
+    let panel = node(&root, &format!("{EDITOR}/properties-panel"));
     assert_eq!(field(&panel, "mounted"), Value::Boolean(true));
     // One row per assignable entry of the engine's `data.schema`.
-    let groups = copies(&root, &format!("{EMPTY}/properties-panel/.group["));
+    let groups = copies(&root, &format!("{EDITOR}/properties-panel/.group["));
     assert!(groups.len() > 10);
     let rows: Vec<_> = groups.iter().flat_map(|g| copies(&root, &format!("{}/.row[", id(g)))).collect();
     assert!(rows.len() > 100);
     // A value that does not fit the local's type is reported and the
     // default is used.
     let mut wrong = opened();
-    wrong.states.push((format!("{EMPTY}@state.local:$page"), Value::Number(3.0)));
+    wrong.states.push((format!("{EDITOR}@state.local:$page"), Value::Number(3.0)));
     let root = expand(&playground(), "playground", &wrong);
     assert!(diagnostics(&root).iter().any(|d| d.starts_with("R7006")), "{:?}", diagnostics(&root));
-    let page = node(&root, &format!("{EMPTY}/sidebar/pages-panel/page[\"playground\"]/.body/name"));
+    let page = node(&root, &format!("{EDITOR}/sidebar/pages-panel/page[\"playground\"]/.body/name"));
     assert_eq!(property(&page, "accessibility.state.current"), Some(Value::Boolean(true)));
 }
 

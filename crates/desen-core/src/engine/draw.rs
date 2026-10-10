@@ -8,7 +8,7 @@ use crate::layout::{self, Direction, PositionMode};
 use crate::leaf;
 use crate::paint::{
     Decoration, GlyphOutline, GlyphSource, Highlight, Node, NodeId as PaintId, Paint, Point64, Rect64,
-    Scroll, ScrollbarAxis, Scrollbars, Text, TextRun, Window,
+    Scroll, ScrollbarAxis, Scrollbars, Text, TextRun, TextStroke, Window,
 };
 use crate::text::FontRegistry;
 use crate::text::input::InputGeometry;
@@ -227,11 +227,13 @@ impl Pipeline {
         let mut lines: Vec<GlyphLine> = Vec::new();
         let mut selection = Vec::new();
         let mut spans: Vec<DecorationSpan> = Vec::new();
+        let mut backgrounds = Vec::new();
+        let mut underlines: Vec<Vec<Decoration>> = Vec::new();
+        let mut line_paints = Vec::new();
+        let mut stroke = None;
         let mut caret = None;
         let mut text_clip = None;
         let mut ink = Rgba8::new(0, 0, 0, 255);
-        let mut run_paint = Paint::Solid(ink);
-        let mut size = 0.0;
         let mut text_origin = Point64::default();
         let mut selection_color = Rgba8::new(13, 153, 255, 64);
         let mut cursor_text = false;
@@ -241,7 +243,7 @@ impl Pipeline {
         {
             let fill = leaves.leaf(leaf!("content.text.fill"));
             ink = color(&fill).unwrap_or(ink);
-            run_paint = if shown.placeholder {
+            let run_paint = if shown.placeholder {
                 match color(&leaves.leaf(leaf!("input.placeholder-fill"))) {
                     Some(c) => Paint::Solid(c),
                     // `none`: the text fill at 50% alpha.
@@ -253,7 +255,6 @@ impl Pipeline {
             if let Some(c) = color(&leaves.leaf(leaf!("content.text.selection.color"))) {
                 selection_color = c;
             }
-            size = paragraph.size();
             let origin = Point64::new(content.x, content.y);
             let mine = editing.filter(|e| e.thing == thing);
             let scroll = mine.map_or(Point64::default(), |e| e.scroll);
@@ -261,6 +262,54 @@ impl Pipeline {
             let input = InputGeometry::new(paragraph, origin, scroll, caret_width);
             text_origin = input.text_origin();
             paragraph.write_glyphs(text_origin, &mut glyphs, &mut lines);
+            let base_decoration = match symbol(&leaves.leaf(leaf!("content.text.decoration.line"))) {
+                Some("underline") => Some(DecorationLine::Underline),
+                Some("strikethrough") => Some(DecorationLine::Strikethrough),
+                Some("overline") => Some(DecorationLine::Overline),
+                _ => None,
+            };
+            let decoration_color = color(&leaves.leaf(leaf!("content.text.decoration.color")));
+            let decoration_thickness =
+                super::style::length(&leaves.leaf(leaf!("content.text.decoration.thickness")))
+                    .map(|l| l.px.max(0.0));
+            let stroke_width = length_px(&leaves.leaf(leaf!("content.text.stroke.width")), 0.0).max(0.0);
+            if stroke_width > 0.0 {
+                stroke = Some(TextStroke {
+                    width: stroke_width,
+                    paint: solid_paint(&leaves.leaf(leaf!("content.text.stroke.color")))
+                        .unwrap_or(Paint::Solid(Rgba8::new(0, 0, 0, 255))),
+                });
+            }
+            for line in &lines {
+                let range = line.span.and_then(|i| paragraph.spans().get(i));
+                let fill = range.and_then(|s| s.fill.as_ref()).cloned().unwrap_or_else(|| run_paint.clone());
+                let fill_color = match &fill {
+                    Paint::Solid(c) => *c,
+                    Paint::Gradient(g) => g.stops.first().map_or(ink, |s| s.color),
+                };
+                let mut decorations = Vec::new();
+                if let Some(kind) = range.and_then(|s| s.decoration).or(base_decoration) {
+                    let mut geometry = Vec::new();
+                    paragraph.glyph_decorations(line, kind, &mut geometry);
+                    for span in geometry {
+                        decorations.push(Decoration {
+                            x: span.x + text_origin.x,
+                            width: span.width,
+                            offset: span.offset,
+                            thickness: decoration_thickness.unwrap_or(span.thickness),
+                            color: decoration_color.unwrap_or(fill_color),
+                        });
+                    }
+                }
+                if let Some(color) = range.and_then(|s| s.background) {
+                    let mut rect = line.bounds;
+                    rect.x += text_origin.x;
+                    rect.y += text_origin.y;
+                    backgrounds.push(Highlight { rect, color });
+                }
+                line_paints.push(fill);
+                underlines.push(decorations);
+            }
             if shown.kind.is_input() || paragraph.clips() {
                 text_clip = Some(Rect64::new(content.x, content.y, content.width, content.height));
             }
@@ -299,7 +348,6 @@ impl Pipeline {
 
         // The preedit underline (I3) is a decoration of its line's run, so
         // it moves with the run's snapped baseline.
-        let mut underlines: Vec<Vec<Decoration>> = vec![Vec::new(); lines.len()];
         for span in &spans {
             if let Some(run) = lines.iter().position(|l| l.line == span.line)
                 && let Some(list) = underlines.get_mut(run)
@@ -316,11 +364,12 @@ impl Pipeline {
         let runs: Vec<TextRun<'_>> = lines
             .iter()
             .zip(&underlines)
-            .map(|(line, underline)| TextRun {
-                size,
+            .zip(&line_paints)
+            .map(|((line, underline), paint)| TextRun {
+                size: line.size,
                 baseline: line.baseline,
-                paint: run_paint.clone(),
-                stroke: None,
+                paint: paint.clone(),
+                stroke: stroke.clone(),
                 glyphs: glyphs.get(line.glyphs.clone()).unwrap_or_default(),
                 decorations: underline,
             })
@@ -328,7 +377,7 @@ impl Pipeline {
         if shown.is_some() {
             node.text = Some(Text {
                 clip: text_clip,
-                backgrounds: &[],
+                backgrounds: &backgrounds,
                 selection: &selection,
                 selection_color,
                 runs: &runs,

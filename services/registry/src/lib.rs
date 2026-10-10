@@ -165,12 +165,30 @@ impl Registry {
         Ok(publication)
     }
 
+    /// Checks a durable publication without treating an empty reserved storage
+    /// directory as a published identity. Incomplete history still fails.
+    pub fn contains(&self, name: &str) -> Result<bool, Error> {
+        let location = self.location(name)?;
+        if !location.exists() {
+            return Ok(false);
+        }
+        let Some(store) = Store::open_if_present(location)? else {
+            return Ok(false);
+        };
+        let publication = Publication::from_files(&store.read(None)?)?;
+        if publication.identity != name {
+            return Err(Error::Corrupt("registry identity does not match its stored package".into()));
+        }
+        Ok(true)
+    }
+
     pub fn publish(&self, source: &Files) -> Result<Publication, Error> {
         self.publish_if(source, |_| Ok(()))
     }
 
     /// Checks the final immutable payload against the caller's delivery
-    /// boundary before making a publication durable.
+    /// boundary before making a publication durable. The current publication,
+    /// callback and commit share an identity lock across instances and processes.
     pub fn publish_if(
         &self,
         source: &Files,
@@ -202,6 +220,10 @@ impl Registry {
         {
             return Err(Error::Invalid("D6112: publishing a library requires no screen, contract or samples; choose an entry to publish an app".into()));
         }
+        let _publication_lock = desen_store::lock_directory(
+            &self.root,
+            &format!(".publication-locks/{}", hash(name.as_bytes())),
+        )?;
         let location = self.location(&name)?;
         if !location.exists() {
             fs::create_dir(&location)?;

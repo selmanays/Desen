@@ -462,6 +462,10 @@ impl Ui {
         ]))
     }
 
+    pub fn remove_declaration(&mut self, target: &str) -> Outcome {
+        self.stage_declaration(field(vec![("op", Value::symbol("remove")), ("target", Value::text(target))]))
+    }
+
     pub fn apply_declarations(&mut self) -> Outcome {
         if self.declaration_commands.is_empty() {
             return Outcome::Unchanged;
