@@ -55,6 +55,16 @@ pub(crate) struct Requests {
     released_files: Rc<RefCell<BTreeSet<u64>>>,
     pub follow_ups: VecDeque<Delivery>,
     pub adapter: Option<Adapter>,
+    clipboard: Option<ClipboardEntry>,
+    pending_copies: Vec<ClipboardEntry>,
+}
+
+#[derive(Debug)]
+struct ClipboardEntry {
+    owner: Rc<str>,
+    package: Rc<str>,
+    text: String,
+    value: Option<Value>,
 }
 
 #[derive(Debug)]
@@ -68,6 +78,7 @@ pub(crate) struct Checkpoint {
     next_id: u64,
     follow_ups: usize,
     cancelled: usize,
+    pending_copies: usize,
 }
 
 impl Requests {
@@ -76,6 +87,7 @@ impl Requests {
             next_id: self.next_id,
             follow_ups: self.follow_ups.len(),
             cancelled: self.cancelled.len(),
+            pending_copies: self.pending_copies.len(),
         }
     }
 
@@ -91,7 +103,51 @@ impl Requests {
             }
         }
         self.follow_ups.truncate(checkpoint.follow_ups);
+        self.pending_copies.truncate(checkpoint.pending_copies);
     }
+}
+
+/// Immediate copy is a transaction effect; neither a failed handler nor a
+/// rolled-back transaction can replace the private clipboard entry.
+pub(crate) fn copy(cx: &mut Cx<'_>, site: Site, value: Value) -> EvalResult<()> {
+    if matches!(value, Value::Handle(_)) {
+        return Err(EvalError::not_implemented("The action `copy` with a handle operand"));
+    }
+    if !activation(cx.w) {
+        cx.w.report("R7102", "Copy requires a gesture chain.".to_string(), Some(cx.w.site_origin(site)));
+        return Ok(());
+    }
+    let (text, value) = match value {
+        Value::Text(text) => (text.to_string(), None),
+        value => {
+            let Value::Text(text) = crate::eval::format_json(&value)? else { unreachable!() };
+            (text.to_string(), Some(value))
+        }
+    };
+    let Some(task) = cx.w.task.as_mut() else { return Ok(()) };
+    task.effects.push(Effect::Request(Request::ClipboardWrite { text: text.clone() }));
+    cx.w.requests.pending_copies.push(ClipboardEntry {
+        owner: cx.w.program.owner.clone(),
+        package: cx.w.program.name.clone(),
+        text,
+        value,
+    });
+    Ok(())
+}
+
+/// A paste receives private data only in its owning package and only while
+/// the shell's current plain text still equals the committed JSON text.
+pub(crate) fn clipboard_payload(w: &World, pasted: Option<&str>) -> Value {
+    w.requests
+        .clipboard
+        .as_ref()
+        .filter(|entry| {
+            entry.owner == w.program.owner
+                && entry.package == w.program.name
+                && Some(entry.text.as_str()) == pasted
+        })
+        .and_then(|entry| entry.value.clone())
+        .unwrap_or(Value::None)
 }
 
 pub(crate) fn supported(target: &NameOrHole) -> bool {
@@ -425,6 +481,9 @@ pub(crate) fn commit(cx: &mut Cx<'_>, g: &mut G, start: usize) {
     });
     task.effects.extend(committed);
     cx.w.task = Some(task);
+    for entry in cx.w.requests.pending_copies.drain(..) {
+        cx.w.requests.clipboard = Some(entry);
+    }
     for id in cx.w.requests.cancelled.drain(..) {
         if let Some(handle) = cx.w.requests.handles.get_mut(&id) {
             handle.http = None;

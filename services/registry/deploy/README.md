@@ -14,7 +14,9 @@ The current service uses one operator token; account and per-owner authorization
 are a separate product stage.
 
 The example service binds to `127.0.0.1:8000`. A trusted HTTPS reverse proxy is the
-only public entry point. Replace `REGISTRY_DOMAIN`, supply its real TLS certificate,
+only public entry point. Set `--public-url https://REGISTRY_DOMAIN/` on the registry
+so publication receipts advertise the externally reachable address. Without it,
+receipts use the actual loopback listener address. Replace `REGISTRY_DOMAIN`, supply its real TLS certificate,
 and keep the backend unavailable from the internet. The proxy supplies the
 loopback Host header and removes Origin because the public host boundary belongs
 to that proxy. Publication and app-build registration still require the bearer

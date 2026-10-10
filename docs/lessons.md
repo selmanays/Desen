@@ -2,6 +2,10 @@
 
 Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğrusunu söyleyen kaynak. En yeni ders en üsttedir.
 
+## 2026-10-10 — İlk çekişe backend bağlantı adımlarını yükleme
+
+Geliştiriciye tasarımı çekmeyi anlatırken binding düzenleme ve build kaydını aynı başlangıç tarifine ekledim. İlk pull bunları istemiyordu; yayın adresini ortam değişkeniyle kurma ve elle komut yazma yükünü de kullanıcıya bıraktım. Yayın sonucu kopyalanabilir komutu sunmalı; geliştirici tasarımı tek komutla alıp bağlantıları kendi çalışma aşamasında kurmalı. Standart global npm kurulumu doğrudan `desen` komutunu sağlar.
+
 ## 2026-10-10 — Kaynak paketi kayıtlı proje diye sunma
 
 Örneği yalnız `.desen` kaynaklarıyla hazırladım; kullanıcı aynı klasöre kaydedebileceğini bekledi. İlk kayıt boş depo istedi ve kaynak klasörünü reddetti. Spec'teki kaynak açma ile geçmişli proje açma ayrımını okuyup gerçek Save, yeniden açma ve Publish akışlarıyla örneği hazırlamalıydım. Örnek artık App'in oluşturduğu proje kökünü ve kardeş `history/` klasörünü içeriyor; sonraki kayıtta seçici açılmadığı doğrulandı.

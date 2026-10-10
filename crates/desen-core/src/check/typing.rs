@@ -50,6 +50,10 @@ pub struct Typing {
 }
 
 impl Typing {
+    pub(crate) fn statics(&self) -> &Statics {
+        &self.statics
+    }
+
     /// The default key of the `structure.each` line of a thing, by its
     /// canonical source identity.
     pub fn each_key(&self, identity: &str) -> Option<&EachKey> {

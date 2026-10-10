@@ -1370,6 +1370,7 @@ thing playground
 
   thing project-publish
     busy: $publishing != none or $publishReading != none or $listing != none
+    command: $published == none ? "" : "desen pull {$published.identity} --registry \"{$published.registry}\""
     error: $publishError
     result: $published == none ? "" : "Published {$published.identity}@{$published.version}"
     revision: $publishRevision

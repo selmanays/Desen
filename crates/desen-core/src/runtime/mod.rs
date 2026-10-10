@@ -511,6 +511,11 @@ impl Runtime {
         self.w.task.as_ref().map(|t| (t.seq, t.kind, t.time))
     }
 
+    /// Private payload for a paste input carrying the shell's current text.
+    pub fn clipboard_payload(&self, pasted: Option<&str>) -> Value {
+        requests::clipboard_payload(&self.w, pasted)
+    }
+
     /// Ends the open task: settles it and returns its effects.
     pub fn end_task(&mut self, host: &mut dyn Host) -> TaskResult {
         let mut cx = Self::cx(&mut self.w, host);

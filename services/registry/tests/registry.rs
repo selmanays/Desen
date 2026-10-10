@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{Read, Write};
-use std::net::TcpStream;
+use std::net::{SocketAddr, TcpStream};
 use std::path::PathBuf;
 use std::sync::{
     Arc,
@@ -304,6 +304,18 @@ fn exchange(
     body: &[u8],
     extra: &str,
 ) -> (u16, Vec<u8>) {
+    let (_, status, response) = exchange_at(options, method, target, authenticated, body, extra);
+    (status, response)
+}
+
+fn exchange_at(
+    options: &Options,
+    method: &str,
+    target: &str,
+    authenticated: bool,
+    body: &[u8],
+    extra: &str,
+) -> (SocketAddr, u16, Vec<u8>) {
     let server = Server::bind(options).unwrap();
     let address = server.local_addr().unwrap();
     let worker = std::thread::spawn(move || server.serve_one().unwrap());
@@ -317,7 +329,109 @@ fn exchange(
     let split = response.windows(4).position(|part| part == b"\r\n\r\n").unwrap();
     let header = std::str::from_utf8(&response[..split]).unwrap();
     let status = header.split(' ').nth(1).unwrap().parse().unwrap();
-    (status, response[split + 4..].to_vec())
+    (address, status, response[split + 4..].to_vec())
+}
+
+#[test]
+fn publication_receipt_returns_the_bound_registry_without_changing_immutable_metadata() {
+    let temp = Temp::new();
+    let token_file = temp.0.join("token.txt");
+    fs::write(&token_file, "0123456789abcdef0123456789abcdef").unwrap();
+    let options = Options {
+        root: temp.0.join("data"),
+        web: None,
+        package: None,
+        token_file,
+        port: 0,
+        public_url: None,
+    };
+    let (address, status, receipt) =
+        exchange_at(&options, "POST", "/v1/publications", true, &encoded(&library(100)), "");
+    assert_eq!(status, 201, "{}", String::from_utf8_lossy(&receipt));
+    assert_ne!(address.port(), 0);
+    let receipt = json::parse_bytes(&receipt).unwrap();
+    assert_eq!(receipt.get("registry"), Some(&Json::String(format!("http://{address}/"))));
+    let stored = Registry::open(&options.root).unwrap().get("acme/product", Some("1.0.0")).unwrap();
+    assert!(stored.metadata().get("registry").is_none(), "the service address is a transport receipt");
+}
+
+#[test]
+fn public_registry_urls_require_safe_https_prefixes() {
+    for url in [
+        "https://registry.example",
+        "https://registry.example/",
+        "https://registry.example/desen/",
+        "HTTPS://registry.example:443/team-a/desen",
+        "https://registry.example/a_b~c/%E2%82%AC/",
+    ] {
+        let args = ["--token-file", "unused", "--public-url", url].map(str::to_owned);
+        assert!(Options::parse(&args).is_ok(), "{url}");
+    }
+    for url in [
+        "http://registry.example/",
+        "//registry.example/",
+        "https:///desen/",
+        "https://user:secret@registry.example/",
+        "https://registry.example/?token=secret",
+        "https://registry.example/#fragment",
+        "https://registry.example/with space/",
+        "https://registry.example/\n",
+        "https://registry.example/$(command)/",
+        "https://registry.example/`command`/",
+        "https://registry.example/';command/",
+        "https://registry.example/a&b/",
+        "https://registry.example/a\\b/",
+        "https://registry.example:/",
+        "https://registry.example:65536/",
+        "https://registry.example:443:444/",
+        "https://-registry.example/",
+        "https://registry..example/",
+        "https://registry.example/%ZZ/",
+        "https://registry.example/%A/",
+    ] {
+        let args = ["--token-file", "unused", "--public-url", url].map(str::to_owned);
+        assert!(Options::parse(&args).is_err(), "{url}");
+    }
+}
+
+#[test]
+fn publication_receipt_uses_the_explicit_https_registry_prefix() {
+    let temp = Temp::new();
+    let token_file = temp.0.join("token.txt");
+    fs::write(&token_file, "0123456789abcdef0123456789abcdef").unwrap();
+    let args = vec![
+        "--root".into(),
+        temp.0.join("data").to_str().unwrap().into(),
+        "--token-file".into(),
+        token_file.to_str().unwrap().into(),
+        "--port".into(),
+        "0".into(),
+        "--public-url".into(),
+        "https://registry.example:443/team-a/desen".into(),
+    ];
+    let options = Options::parse(&args).unwrap();
+    let (address, status, receipt) =
+        exchange_at(&options, "POST", "/v1/publications", true, &encoded(&library(100)), "");
+    assert!(address.ip().is_loopback());
+    assert_ne!(address.port(), 0);
+    assert_eq!(status, 201, "{}", String::from_utf8_lossy(&receipt));
+    let receipt = json::parse_bytes(&receipt).unwrap();
+    assert_eq!(
+        receipt.get("registry"),
+        Some(&Json::String("https://registry.example:443/team-a/desen/".into()))
+    );
+    assert_eq!(
+        exchange(
+            &options,
+            "GET",
+            "/v1/packages/acme/product",
+            false,
+            &[],
+            "Origin: https://registry.example\r\n"
+        )
+        .0,
+        403
+    );
 }
 
 #[test]
@@ -325,7 +439,14 @@ fn real_http_publication_authorizes_and_distribution_returns_a_verified_archive(
     let temp = Temp::new();
     let token_file = temp.0.join("token.txt");
     fs::write(&token_file, "0123456789abcdef0123456789abcdef").unwrap();
-    let options = Options { root: temp.0.join("data"), web: None, package: None, token_file, port: 0 };
+    let options = Options {
+        root: temp.0.join("data"),
+        web: None,
+        package: None,
+        token_file,
+        port: 0,
+        public_url: None,
+    };
     let body = encoded(&library(100));
     assert_eq!(exchange(&options, "POST", "/v1/publications", false, &body, "").0, 401);
     assert_eq!(
@@ -419,7 +540,14 @@ fn http_build_registration_requires_auth_and_release_lookup_uses_exact_bindings(
     let temp = Temp::new();
     let token_file = temp.0.join("token.txt");
     fs::write(&token_file, "0123456789abcdef0123456789abcdef").unwrap();
-    let options = Options { root: temp.0.join("data"), web: None, package: None, token_file, port: 0 };
+    let options = Options {
+        root: temp.0.join("data"),
+        web: None,
+        package: None,
+        token_file,
+        port: 0,
+        public_url: None,
+    };
     Registry::open(&options.root).unwrap().publish(&app_with_actions(false)).unwrap();
     let bindings = "{\"desen\":1,\"package\":\"acme/product\",\"api\":\"https://api.example\",\"actions\":{\"submit\":{\"post\":\"/orders\"}}}";
     let body = Json::Object(vec![

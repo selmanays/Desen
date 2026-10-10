@@ -127,6 +127,7 @@ fn metadata(saved: &[StoreFile]) -> Vec<u8> {
         ("version".into(), Json::String("1.0.0".into())),
         ("engine".into(), Json::String("1.0".into())),
         ("hash".into(), Json::String(sha256::to_hex(&sha256::sha256(&archive)))),
+        ("registry".into(), Json::String("https://packages.example.com/team/".into())),
         (
             "files".into(),
             Json::Object(
@@ -150,6 +151,31 @@ fn metadata(saved: &[StoreFile]) -> Vec<u8> {
     ])
     .to_text()
     .into_bytes()
+}
+
+#[test]
+fn a_published_design_shows_and_copies_the_command_from_its_actual_registry_receipt() {
+    let mut p = start();
+    let created = save(&mut p);
+    let http = publication(&mut p, &files(&created), FIRST);
+    assert!(p.engine.find(&format!("{ROOT}/project-publish/.handoff")).is_none());
+    respond(
+        &mut p,
+        &http,
+        [
+            ResponsePart::Head { status: 201, headers: Vec::new() },
+            ResponsePart::Chunk { bytes: metadata(&files(&created)) },
+            ResponsePart::End,
+        ],
+    );
+    let command = "desen pull test/chosen --registry \"https://packages.example.com/team/\"";
+    assert_eq!(p.tree().node(&format!("{ROOT}/project-publish/.handoff/command/text")).name, command,);
+    let out = click(&mut p, "project-publish/.handoff/copy-command");
+    assert!(
+        out.requests
+            .iter()
+            .any(|request| { matches!(request, Request::ClipboardWrite { text } if text == command) })
+    );
 }
 
 #[test]

@@ -516,6 +516,10 @@ impl Scene for Running {
 }
 
 impl Program for Running {
+    fn clipboard_payload(&self, pasted: Option<&str>) -> Value {
+        self.runtime.clipboard_payload(pasted)
+    }
+
     fn focus_failed(&mut self, request: &runtime::FocusRequest) {
         self.runtime.focus_failed(request);
     }

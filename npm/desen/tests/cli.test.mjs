@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { archiveFiles, installPull, pull, register, rust, updatePull } from '../src/cli.mjs';
+import { archiveFiles, installPull, main, pull, register, rust, updatePull } from '../src/cli.mjs';
 
 function archive(files) {
   return Buffer.concat([Buffer.from('DSNPKG1\n'), ...Object.entries(files).sort(([a], [b]) => Buffer.compare(Buffer.from(a), Buffer.from(b))).flatMap(([path, content]) => {
@@ -23,6 +23,28 @@ const files = {
 const source = archive(files), hash = createHash('sha256').update(source).digest('hex');
 const publication = { identity: 'acme/store', version: '1.0.0', engine: '1.0', hash, archive: { name: 'store.dsnpkg', type: 'application/octet-stream', data: source.toString('base64') } };
 const fetcher = async () => new Response(JSON.stringify(publication));
+
+function command(args, cwd, { response = publication, request, env = {} } = {}) {
+  const environment = { ...process.env };
+  delete environment.DESEN_REGISTRY; delete environment.DESEN_REGISTRY_TOKEN;
+  Object.assign(environment, env);
+  const script = `
+    import assert from 'node:assert/strict';
+    import { main } from ${JSON.stringify(new URL('../src/cli.mjs', import.meta.url).href)};
+    assert.equal(process.env.DESEN_REGISTRY, ${JSON.stringify(env.DESEN_REGISTRY)});
+    const expected = ${JSON.stringify(request)};
+    globalThis.fetch = async (url, options = {}) => {
+      assert.equal(url.href, expected.url);
+      assert.equal(options.method ?? 'GET', expected.method ?? 'GET');
+      if (expected.authorization) assert.equal(options.headers.Authorization, expected.authorization);
+      if (expected.body) assert.deepEqual(JSON.parse(options.body), expected.body);
+      return new Response(${JSON.stringify(JSON.stringify(response))});
+    };
+    try { process.exitCode = await main(${JSON.stringify(args)}); }
+    catch (error) { console.error(error.message); process.exitCode = 1; }
+  `;
+  return execFileSync(process.execPath, ['--input-type=module', '--eval', script], { cwd, env: environment, encoding: 'utf8', stdio: 'pipe' });
+}
 
 test('prepack accepts prereleases only for the actual bundled engine version', async () => {
   const cwd = await mkdtemp(join(tmpdir(), 'desen-npm-prepack-'));
@@ -52,6 +74,72 @@ test('first pull verifies immutable archive bytes and prepares developer binding
     const bindings = JSON.parse(await readFile(result.bindings, 'utf8'));
     assert.equal(bindings.package, 'acme/store'); assert.equal(bindings.api, '');
     assert.deepEqual(bindings.actions, { submit: { post: '' } });
+  } finally { await rm(cwd, { recursive: true, force: true }); }
+});
+
+test('CLI first pull uses an explicit registry and accepts bindings in either option order', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'desen-npm-command-pull-'));
+  const registry = 'https://registry.example/distribution/';
+  const request = { url: `${registry}v1/packages/acme/store` };
+  const choices = [
+    { args: ['acme/store', '--registry', registry], bindings: 'desen/bindings.json' },
+    { args: ['acme/store', '--registry', registry, '--bindings', 'config/bindings.json'], bindings: 'config/bindings.json' },
+    { args: ['acme/store', '--bindings', 'config/bindings.json', '--registry', registry], bindings: 'config/bindings.json' },
+    { args: ['acme/store', '--registry', registry], bindings: 'desen/bindings.json', env: { DESEN_REGISTRY: 'https://other.example/' } },
+    { args: ['acme/store'], bindings: 'desen/bindings.json', env: { DESEN_REGISTRY: registry } },
+  ];
+  try {
+    for (const [index, choice] of choices.entries()) {
+      const cwd = join(root, String(index)); await mkdir(cwd);
+      assert.equal(command(['pull', ...choice.args], cwd, { request, env: choice.env }), 'acme/store@1.0.0 → desen/store.desen\n');
+      for (const [path, bytes] of Object.entries(files)) assert.deepEqual(await readFile(join(cwd, 'desen/store.desen', path)), Buffer.from(bytes));
+      assert.deepEqual(JSON.parse(await readFile(join(cwd, choice.bindings), 'utf8')), {
+        desen: 1, package: 'acme/store', api: '', data: {}, actions: { submit: { post: '' } },
+      });
+    }
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('CLI register uses an explicit registry and accepts bindings in either option order', async () => {
+  const cwd = await mkdtemp(join(tmpdir(), 'desen-npm-command-register-'));
+  const registry = 'https://registry.example/distribution/';
+  try {
+    const first = await pull('acme/store', { cwd, registry, fetcher, bindings: 'config/bindings.json' });
+    const text = await readFile(first.bindings, 'utf8');
+    const receipt = { identity: 'acme/store', engine: '1.0.0', bindingsHash: createHash('sha256').update(text).digest('hex') };
+    const options = {
+      response: receipt, env: { DESEN_REGISTRY_TOKEN: 'test-registration-token' },
+      request: { url: `${registry}v1/builds`, method: 'POST', authorization: 'Bearer test-registration-token', body: { identity: 'acme/store', engine: '1.0.0', bindings: text } },
+    };
+    for (const args of [
+      ['register', '--registry', registry, '--bindings', 'config/bindings.json'],
+      ['register', '--bindings', 'config/bindings.json', '--registry', registry],
+    ]) assert.equal(command(args, cwd, options), 'acme/store registered for engine 1.0.0\n');
+    assert.equal(await readFile(first.bindings, 'utf8'), text);
+    assert.throws(() => command(['register', '--registry', registry, '--bindings', 'config/bindings.json'], cwd, { ...options, env: {} }), /DESEN_REGISTRY_TOKEN/u);
+  } finally { await rm(cwd, { recursive: true, force: true }); }
+});
+
+test('CLI registry options reject missing duplicate and unsafe values without writing files', async () => {
+  const cwd = await mkdtemp(join(tmpdir(), 'desen-npm-command-options-'));
+  try {
+    for (const command of ['pull', 'register']) {
+      for (const [args, expected] of [
+        [['--registry'], 'desen: --registry needs a URL'],
+        [['--registry', '--bindings', 'config/bindings.json'], 'desen: --registry needs a URL'],
+        [['--registry', 'https://registry.example/', '--registry', 'https://other.example/'], 'desen: --registry may be given once'],
+        [['--registry', 'https://registry.example/', '--bindings'], 'desen: --bindings needs a file'],
+        [['--registry', 'https://registry.example/', '--bindings', 'a.json', '--bindings', 'b.json'], 'desen: --bindings may be given once'],
+      ]) {
+        const messages = [];
+        assert.equal(await main([command, ...args], { cwd, err: (message) => messages.push(message) }), 2);
+        assert.deepEqual(messages, [expected]);
+      }
+    }
+    for (const registry of ['http://registry.example/', 'https://user:password@registry.example/', 'https://registry.example/?token=value']) {
+      await assert.rejects(main(['pull', 'acme/store', '--registry', registry], { cwd }), /registry must use HTTPS|invalid registry URL/u);
+    }
+    assert.deepEqual(await readdir(cwd), []);
   } finally { await rm(cwd, { recursive: true, force: true }); }
 });
 

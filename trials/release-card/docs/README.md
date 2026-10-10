@@ -8,7 +8,7 @@ Bu örnek, Desen App’in kendi tasarımından bağımsızdır. Kartın görün�
 2. **Open project** ile `trials/release-card/saved-project` klasörünü seç. İçindeki `.desen` alt klasörünü seçme; proje kökü tasarım ve geçmişi birlikte içerir.
 3. `release-card` page’ini aç. Kartın başlığını veya rengini Properties panelinden değiştir; butonun gövde ve metin Thing’lerini Templates altında inceleyebilirsin.
 4. **Save now** ile aynı projeye kaydet. Yeniden klasör seçilmez; otomatik kayıt da bu konumu kullanır.
-5. **Publish** aç; kayıtlı revision’ı seçip **Publish selected revision** düğmesine bas. Kimlik `desen/npm-release-trial` olarak kalmalı.
+5. **Publish** aç; kayıtlı revision’ı seçip **Publish selected revision** düğmesine bas. **Copy command** ile geliştiriciye verilecek komutu kopyala. Kimlik `desen/npm-release-trial` olarak kalmalı.
 
 Tuval tasarım gösterimidir; gerçek HTTP çağrısını aşağıdaki çalışan uygulamada dene. `samples/inspectRelease.dsn`, tasarım ortamının örnek verisidir; çalışan uygulama binding üzerinden gerçek yayın bilgisini okur.
 
@@ -16,7 +16,17 @@ Tuval tasarım gösterimidir; gerçek HTTP çağrısını aşağıdaki çalışa
 
 ## Geliştirici tarafı
 
-Depo kökünde:
+Komutu doğrudan terminalde kullanmak için bir kez `npm install --global desen@beta` kurulur. Geliştirici kendi reposunda App'in verdiği tek komutu çalıştırır:
+
+```sh
+desen pull desen/npm-release-trial --registry "http://127.0.0.1:8000/"
+```
+
+Bu adres mevcut yerel deneme içindir; başka cihazda çalışan geliştiriciye public HTTPS servis adresi gerekir. Tasarım `desen/npm-release-trial.desen/`, bağlantı iskeleti `desen/bindings.json` içine gelir. Backend endpoint'lerini kurmak ilk çekişin önkoşulu değildir. Yeni komut seçeneği npm’de yayımlanan `1.0.0-beta.4` paketindedir; `beta` etiketi bu sürüme gider.
+
+## Otomatik entegrasyon kontrolü
+
+Yalnız bu depodaki deneme düzeneği için:
 
 ```sh
 node trials/release-card/consumer.mjs
@@ -54,3 +64,5 @@ Otomatik hazırlık için `node trials/release-card/consumer.mjs --publish-fixtu
 Gerçek npm checker’ı tasarımı diagnosticsiz kabul etti. Yerel registry’de `1.0.0` yayımlanıp çekildi; metin değişikliğiyle `1.0.1` yayımlanıp tekrar çekildi. Binding dosyası byte olarak korundu. Tarayıcıdaki npm runtime’ında butona basınca gerçek servis yanıtındaki `1.0.1` göründü; sample dosyası `1.0.0` taşıyor. Arşiv hash’i ve çekilen beş kaynak dosyası doğrulandı. Son koşunun teknik çıktısı `target/release-card-consumer/evidence.json` içindedir.
 
 Sonraki Chrome kontrolünde kurucunun değiştirdiği başlık (“Tasarımı yayına taşı 2”) App'in **Save project** akışıyla boş `saved-project/` klasörüne kaydedildi. Aynı proje kökü tekrar açıldı; değişiklikler korundu ve **Save now** ikinci seçici açmadan çalıştı. **Publish selected revision**, yerel registry’de `1.0.2` yayımladı. Gerçek npm CLI bu sürümü çekti; checker, arşiv hash’i, beş kaynak dosyası ve binding korunması doğrulandı. Engine ve App kaynakları değiştirilmedi. Kurucunun kendi denemesi ayrı kabul adımıdır.
+
+Tek komutun canlı kontrolünde kayıtlı örneğin bir test kopyası App’te açıldı. Publish, `desen/npm-release-trial@1.0.3` yayımladı; Copy command, makbuzdaki kimlik ve gerçek `http://127.0.0.1:8000/` adresinden üretilen komutu panoya yazdı. Hazırlanan `desen@1.0.0-beta.4` tarball’ı standart global npm kurulumu ile `desen` komutunu sağladı. Bu tek komut boş `target/handoff-developer/` reposuna tasarımı ve bağlantı iskeletini çekti; kurucunun değiştirdiği başlık korundu ve checker geçti. Kurucunun kayıtlı proje geçmişi değiştirilmedi. Ekran kanıtı `target/handoff-proof.png` içindedir. Tam kapı ve macOS pencere testi geçti; üç tam yeniden kurma 904 saniyede tamamlandı. `1.0.0-beta.4`, npm’de `beta` etiketiyle yayımlandı. npm’den global kurulumdan sonra aynı komut `target/handoff-npm-developer/` adlı ikinci boş repoda da geçti. Beş kaynak dosyası ilk çekişle byte olarak aynıydı; checker geçti ve npm arşiv hash’i hazırlanan tarball ile eşleşti.

@@ -7,7 +7,7 @@
 //! this.
 //!
 //! The constructs, from what the runtime and the evaluator carry:
-//! - the actions `scroll`, `navigate`, `open`, `close`, `copy`,
+//! - the actions `scroll`, `navigate`, `open`, `close`, deferred `copy`,
 //!   unimplemented system `invoke` requests, `reload` and the timers
 //!   (`runtime::actions` runs the others);
 //! - the key `data.binding` (data sources);
@@ -19,6 +19,7 @@
 //! `logic.when` test) is placed on the key. `structure.example` is left
 //! out: this engine never evaluates it.
 
+use std::cell::OnceCell;
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
@@ -37,6 +38,16 @@ use crate::value::Value;
 /// Every use in `package` of a construct this engine build does not
 /// implement, as an R7403 in its file, sorted (10 §2.5).
 pub(crate) fn unimplemented(package: &Package) -> Vec<Diagnostic> {
+    if let Some(prepared) = crate::check::prepared_check(package) {
+        return unimplemented_with_statics(&prepared.checked.normal, Some(prepared.checked.typing.statics()));
+    }
+    unimplemented_with_statics(package, None)
+}
+
+pub(crate) fn unimplemented_with_statics(
+    package: &Package,
+    provided: Option<&crate::eval::Statics>,
+) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     if package.manifest.uses.is_some() {
         // The printer gives the `uses` item no place, as for D6107.
@@ -44,30 +55,32 @@ pub(crate) fn unimplemented(package: &Package) -> Vec<Diagnostic> {
     }
     let empty = TextMap::empty();
     let streams = stream_actions(package);
+    let support = Support { package, provided, statics: OnceCell::new() };
     let mut found = Vec::new();
     for (path, tree) in thing_files(package) {
-        things(&path, tree, &empty, &streams, &mut found);
+        things(&path, tree, &empty, &streams, &support, &mut found);
     }
     if !found.is_empty() {
         // Locate the uses on the normal form, as `check` does.
         let normal = normalize_package(package);
-        for (name, page) in normal.pages {
+        let support = Support { package: &normal, provided: None, statics: OnceCell::new() };
+        for (name, page) in &normal.pages {
             let path = format!("pages/{name}.dsn");
-            let file = File::Page(page);
+            let file = File::Page(page.clone());
             let File::Page(page) = &file else { continue };
             let text = format_file_spans(&file)
                 .map_or_else(TextMap::empty, |(text, spans)| TextMap::new(text, spans));
             for tree in &page.trees {
-                things(&path, tree, &text, &streams, &mut out);
+                things(&path, tree, &text, &streams, &support, &mut out);
             }
         }
-        for (name, tree) in normal.templates {
+        for (name, tree) in &normal.templates {
             let path = format!("templates/{name}.dsn");
-            let file = File::Thing(tree);
+            let file = File::Thing(tree.clone());
             let File::Thing(tree) = &file else { continue };
             let text = format_file_spans(&file)
                 .map_or_else(TextMap::empty, |(text, spans)| TextMap::new(text, spans));
-            things(&path, tree, &text, &streams, &mut out);
+            things(&path, tree, &text, &streams, &support, &mut out);
         }
     }
     sort_and_dedup(&mut out);
@@ -125,11 +138,29 @@ fn stream_actions(package: &Package) -> BTreeSet<Rc<str>> {
 }
 
 /// The uses in every argument and property line of a file's things.
+struct Support<'p> {
+    package: &'p Package,
+    provided: Option<&'p crate::eval::Statics>,
+    statics: OnceCell<crate::eval::Statics>,
+}
+
+impl Support<'_> {
+    fn copy_handle(&self, node: &Node) -> bool {
+        self.provided
+            .unwrap_or_else(|| {
+                self.statics.get_or_init(|| crate::check::type_package(self.package).into_statics())
+            })
+            .get(node)
+            .is_some_and(|fact| fact.copy_handle)
+    }
+}
+
 fn things(
     file: &str,
     tree: &ThingTree,
     text: &TextMap,
     streams: &BTreeSet<Rc<str>>,
+    support: &Support<'_>,
     out: &mut Vec<Diagnostic>,
 ) {
     // Pre-order with an explicit stack, as the program's lowering walks.
@@ -142,7 +173,7 @@ fn things(
         let lines = thing.properties.iter().map(|(key, member)| (key.as_str(), member, true));
         for (key, member, property) in members.chain(lines) {
             let mut finder =
-                Finder { text, streams, key: text.find(SpanKind::Key, member), found: Vec::new() };
+                Finder { text, streams, support, key: text.find(SpanKind::Key, member), found: Vec::new() };
             if property {
                 finder.property(key, member);
             } else {
@@ -170,6 +201,7 @@ fn things(
 struct Finder<'t> {
     text: &'t TextMap,
     streams: &'t BTreeSet<Rc<str>>,
+    support: &'t Support<'t>,
     /// Where the line's key is: the place of a use that has none of its own.
     key: Option<Location>,
     found: Vec<(Option<Location>, String)>,
@@ -254,9 +286,11 @@ impl Finder<'_> {
             Node::Scroll { .. }
             | Node::Navigate { .. }
             | Node::Open { .. }
-            | Node::Copy { .. }
             | Node::Reload { .. }
             | Node::Timer { .. } => Some(format!("The action `{}`", node.op())),
+            Node::Copy { .. } if self.support.copy_handle(node) => {
+                Some("The action `copy` with a handle operand".to_string())
+            }
             Node::Invoke { target: crate::syntax::node::NameOrHole::Name(name), .. }
                 if self.streams.contains(name) =>
             {

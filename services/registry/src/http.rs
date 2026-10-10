@@ -31,6 +31,7 @@ pub struct Options {
     pub package: Option<PathBuf>,
     pub token_file: PathBuf,
     pub port: u16,
+    pub public_url: Option<String>,
 }
 
 impl Options {
@@ -38,7 +39,10 @@ impl Options {
         let mut values = BTreeMap::new();
         let mut at = 0;
         while let Some(flag) = args.get(at) {
-            if !matches!(flag.as_str(), "--root" | "--web" | "--package" | "--token-file" | "--port") {
+            if !matches!(
+                flag.as_str(),
+                "--root" | "--web" | "--package" | "--token-file" | "--port" | "--public-url"
+            ) {
                 return Err(format!("unknown option {flag}"));
             }
             let value = args.get(at + 1).ok_or_else(|| format!("{flag} needs a value"))?;
@@ -58,8 +62,56 @@ impl Options {
             port: values.get("--port").map_or(Ok(8000), |port| {
                 port.parse::<u16>().map_err(|_| "--port must be an integer from 0 to 65535".to_owned())
             })?,
+            public_url: values.get("--public-url").map(|value| public_url(value)).transpose()?,
         })
     }
+}
+
+fn public_url(value: &str) -> Result<String, String> {
+    let invalid = || {
+        "public URL must be an HTTPS base URL without credentials, query, fragment or shell characters"
+            .to_owned()
+    };
+    if !value.get(..8).is_some_and(|scheme| scheme.eq_ignore_ascii_case("https://"))
+        || !value.bytes().all(|byte| {
+            byte.is_ascii_alphanumeric() || matches!(byte, b':' | b'/' | b'.' | b'-' | b'_' | b'~' | b'%')
+        })
+    {
+        return Err(invalid());
+    }
+    let after = value.get(8..).ok_or_else(invalid)?;
+    let (authority, path) = after.split_once('/').unwrap_or((after, ""));
+    let host = if let Some((host, port)) = authority.split_once(':') {
+        if port.is_empty() || !port.bytes().all(|byte| byte.is_ascii_digit()) || port.parse::<u16>().is_err()
+        {
+            return Err(invalid());
+        }
+        host
+    } else {
+        authority
+    };
+    let domain = host.strip_suffix('.').unwrap_or(host);
+    if domain.len() > 253
+        || domain.split('.').any(|label| {
+            label.is_empty()
+                || label.len() > 63
+                || !label.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
+                || !label.as_bytes().last().is_some_and(u8::is_ascii_alphanumeric)
+                || !label.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+        })
+    {
+        return Err(invalid());
+    }
+    let mut bytes = path.bytes();
+    while let Some(byte) = bytes.next() {
+        if byte == b'%'
+            && !(bytes.next().is_some_and(|byte| byte.is_ascii_hexdigit())
+                && bytes.next().is_some_and(|byte| byte.is_ascii_hexdigit()))
+        {
+            return Err(invalid());
+        }
+    }
+    Ok(format!("https://{}/", after.trim_end_matches('/')))
 }
 
 pub struct Server {
@@ -73,10 +125,13 @@ struct State {
     package: Option<PathBuf>,
     token: String,
     address: SocketAddr,
+    registry_url: String,
 }
 
 impl Server {
     pub fn bind(options: &Options) -> Result<Self, Error> {
+        let configured_url =
+            options.public_url.as_deref().map(public_url).transpose().map_err(Error::Invalid)?;
         let token = fs::read_to_string(&options.token_file)?;
         let token = token.trim().to_owned();
         if token.len() < 32 || token.len() > 4096 || token.bytes().any(|byte| byte <= 0x20 || byte >= 0x7f) {
@@ -92,6 +147,7 @@ impl Server {
             package: options.package.as_ref().map(fs::canonicalize).transpose()?,
             token,
             address,
+            registry_url: configured_url.unwrap_or_else(|| format!("http://{address}/")),
         });
         Ok(Self { listener, state })
     }
@@ -286,7 +342,7 @@ impl State {
             let mut receipt = Vec::new();
             self.registry
                 .publish_if(&files, |publication| {
-                    receipt = publication_receipt(publication)?;
+                    receipt = publication_receipt(publication, &self.registry_url)?;
                     if receipt.len() > MAX_PUBLICATION_BYTES {
                         return Err(Error::Invalid(
                             "publication receipt exceeds the 16 MiB HTTP response budget".into(),
@@ -385,11 +441,12 @@ fn build_fields<'a>(body: &'a Json, third: &str) -> Result<(&'a str, &'a str, &'
     Ok((get("identity")?, get("engine")?, get(third)?))
 }
 
-fn publication_receipt(publication: &Publication) -> Result<Vec<u8>, Error> {
+fn publication_receipt(publication: &Publication, registry_url: &str) -> Result<Vec<u8>, Error> {
     let Json::Object(mut receipt) = publication.metadata() else {
         return Err(Error::Corrupt("publication metadata is not a record".into()));
     };
     let archive = Archive::read(&publication.archive).map_err(|error| Error::Corrupt(error.to_string()))?;
+    receipt.push(("registry".into(), Json::String(registry_url.into())));
     receipt.push((
         "files".into(),
         Json::Object(

@@ -129,7 +129,7 @@ export async function installPull(staging, bindingTemp, destination, bindingPath
 }
 
 function registryUrl(registry) {
-  if (!registry) throw new Error('set DESEN_REGISTRY to the publication service URL');
+  if (!registry) throw new Error('give --registry URL or set DESEN_REGISTRY to the publication service URL');
   const url = new URL(registry);
   if (url.protocol !== 'https:' && !(url.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname))) throw new Error('registry must use HTTPS or loopback HTTP');
   if (url.username || url.password || url.hash || url.search) throw new Error('invalid registry URL');
@@ -313,13 +313,21 @@ export async function pull(identity, { cwd = process.cwd(), registry = process.e
 export async function main(args, { cwd = process.cwd(), out = console.log, err = console.error } = {}) {
   if (args[0] === '--version') { out(`desen ${(await rust({ operation: 'version' })).version}`); return 0; }
   const command = args.shift();
-  if (!command || ['help', '--help'].includes(command)) { out('usage: desen check|fmt [--package dir] | pull [owner/name] [--bindings file] | register [--bindings file]'); return 0; }
+  if (!command || ['help', '--help'].includes(command)) { out('usage: desen check|fmt [--package dir] | pull [owner/name] [--registry URL] [--bindings file] | register [--registry URL] [--bindings file]'); return 0; }
   if (command === 'pull' || command === 'register') {
-    const identity = command === 'pull' && args[0] && !args[0].startsWith('-') ? args.shift() : undefined; let bindings;
-    if (args[0] === '--bindings') { args.shift(); bindings = args.shift(); if (!bindings) { err('desen: --bindings needs a file'); return 2; } }
-    if (args.length) { err(`desen ${command}: invalid arguments`); return 2; }
-    if (command === 'register') { const result = await register({ cwd, bindings }); out(`${result.identity} registered for engine ${result.engine}`); return 0; }
-    const result = await pull(identity, { cwd, bindings }); out(`${result.identity}@${result.version} → ${relative(cwd, result.destination)}`); return 0;
+    const identity = command === 'pull' && args[0] && !args[0].startsWith('-') ? args.shift() : undefined;
+    const options = new Map();
+    while (args.length) {
+      const option = args.shift();
+      if (!['--bindings', '--registry'].includes(option)) { err(`desen ${command}: invalid arguments`); return 2; }
+      if (options.has(option)) { err(`desen: ${option} may be given once`); return 2; }
+      const value = args.shift();
+      if (!value || value.startsWith('-')) { err(`desen: ${option} needs ${option === '--registry' ? 'a URL' : 'a file'}`); return 2; }
+      options.set(option, value);
+    }
+    const bindings = options.get('--bindings'), registry = options.get('--registry');
+    if (command === 'register') { const result = await register({ cwd, bindings, registry }); out(`${result.identity} registered for engine ${result.engine}`); return 0; }
+    const result = await pull(identity, { cwd, bindings, registry }); out(`${result.identity}@${result.version} → ${relative(cwd, result.destination)}`); return 0;
   }
   if (!['check', 'fmt'].includes(command)) { err(`desen: command ${command} is not implemented`); return 2; }
   let given, format = 'text', bindings;

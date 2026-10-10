@@ -194,6 +194,10 @@ impl Run<'_> {
                 locals.bind(name.clone(), value);
                 Ok(())
             }
+            Node::Copy { value } => {
+                let value = self.eval(cx, g, locals, value)?;
+                super::requests::copy(cx, self.site, value)
+            }
             Node::Undo { state } | Node::Redo { state } | Node::ClearHistory { state } => {
                 let crate::syntax::node::NameOrHole::Name(name) = state else {
                     return Err(EvalError::new("D6203", "An unfilled hole `?` has no value."));
@@ -305,7 +309,7 @@ impl Run<'_> {
                 }
                 Ok(())
             }
-            // `scroll`, `navigate`, `open`, `copy`, `reload` and the timers.
+            // `scroll`, `navigate`, `open`, `reload` and the timers.
             other => Err(not_implemented(other.op())),
         }
     }

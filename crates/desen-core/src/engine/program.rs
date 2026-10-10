@@ -140,6 +140,11 @@ pub struct Effects {
 
 /// The running package's side of the engine.
 pub trait Program: Scene {
+    /// Package-owned data matching the shell's current clipboard text.
+    fn clipboard_payload(&self, _pasted: Option<&str>) -> Value {
+        Value::None
+    }
+
     fn focus_failed(&mut self, _request: &crate::runtime::FocusRequest) {}
 
     fn resolve_focus(

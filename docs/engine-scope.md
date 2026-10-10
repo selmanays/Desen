@@ -75,7 +75,8 @@ Yayınlama App'in genel contract action'ıdır. Genel binding adapter gerçek HT
 **Action kelimeleri** ([06](language/06-behavior.md) §2):
 - Kullanılanlar: `set` (lvalue adımları `.f`, `[k]`, `[tree f: v]`; olmayan map key'ini yaratır), `let`, `add … to` (list), `remove … from` (map key'i), `emit N` ve `emit N { … }`, `if … then … else …`, action slot'unda guard `match`, action listeleri (boş `[]` kol değeri dahil), `undo`, `redo`, `clear-history` ve `prevent`; `invoke` (dosya/klasör seçimi, sürümlü depo ve stream olmayan contract action'ları) ve `cancel`.
 - `focus` ve literal `focus none` genel odak isteklerini üretir; istekler ilk layout pass'inden sonra uygulanır.
-- Runtime'a gerekmeyenler: `toggle`, `increment`, `show`, `hide`, `scroll`, `navigate`, `open`, `copy`, `reload`, action `each`, `after`, `every`, `debounce`, `throttle`, `close`. `stop` genel dispatch'te çalışır.
+- `copy` text veya JSON'a eşlenebilen değeri gesture chain içinde commit'te panoya yazar; özel JSON girdisi aynı package'a yapılan paste'te, sistem panosunun metni hâlâ eşleşiyorsa okunur. Handle sonucu bekleyen `copy` henüz desteklenmez (R7403).
+- Runtime'a gerekmeyenler: `toggle`, `increment`, `show`, `hide`, `scroll`, `navigate`, `open`, `reload`, action `each`, `after`, `every`, `debounce`, `throttle`, `close`. `stop` genel dispatch'te çalışır.
 
 **Yapı** ([03](language/03-things.md)):
 - Template ve instance: `structure.template`, `structure.parameters`, argument'lar, `structure.example` (§2–§4, §6).
@@ -224,7 +225,7 @@ Taşıma sırasında ilgili scroller'lar ve son hareketi/iptali gösteren layout
 **Launch ve determinizm:**
 - `load`: archive, header, parse, check ve compile ([09](language/09-engine-publish-security.md) §7.1–§7.3); hash doğrulaması henüz yoktur; `bindings` çalışan package'ın adapter'ına yüklenir.
 - Bu engine'in gerçeklemediği bir yapıyı kendi kodunda kullanan package load'da reddedilir: her kullanım konumuyla R7403'tür, `load-result`'ın sebebi `engine`'dir ([09](language/09-engine-publish-security.md) §7.3). `desen check` aynı kullanımları bildirir. Bu yapılar:
-  - `scroll`, `navigate`, `open`, `close`, `copy`, `reload`, `after`, `every`, `debounce` ve `throttle` action'ları;
+  - `scroll`, `navigate`, `open`, `close`, handle sonucu bekleyen `copy`, `reload`, `after`, `every`, `debounce` ve `throttle` action'ları;
   - Dosya/klasör seçimi ve sürümlü depo dışındaki system `invoke` action'ları; sonucu stream olan contract `invoke` çağrıları;
   - `data.binding` key'i ve manifest'in `uses` item'ı;
   - `lower`, `upper`, `format-number`, `format-time`, `relative-day`, `format-relative` ve `highlight` function'ları; `markdown`, `numeric` ve `url` biçiminde `parse`; zone'u literal `utc` olmayan `time-parts` ve `make-time`.

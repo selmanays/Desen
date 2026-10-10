@@ -379,7 +379,8 @@ impl Program {
     /// Lowers a package document. A construct this engine build does not
     /// implement or a missing entry screen stops it.
     pub fn new(package: &Package) -> Result<Program, CompileError> {
-        let unimplemented = support::unimplemented(package);
+        let typing = crate::check::type_package(package);
+        let unimplemented = support::unimplemented_with_statics(package, Some(typing.statics()));
         if !unimplemented.is_empty() {
             return Err(CompileError::Unimplemented(unimplemented));
         }
@@ -387,7 +388,7 @@ impl Program {
         if program.entry.is_none() {
             return Err(CompileError::NoEntry);
         }
-        program.finish(package, &[]);
+        program.finish_typed(typing, &[]);
         Ok(program)
     }
 

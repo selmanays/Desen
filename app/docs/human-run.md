@@ -24,9 +24,10 @@ Web ve registry için `sh app/scripts/web.sh`, native App için `sh app/scripts/
 - [ ] Export al; ZIP içinde tek kaynak `.desen` ve kardeş history dosyalarını gör. ZIP'i çıkarıp Open project ile yeniden aç; geçmiş korunsun. İptal edilen seçici belgeyi bozmasın. Tarayıcı deposunda kayıt yaptıysan Export almayı da dene.
 - [ ] App’in kendi `app/app.desen` paketini Open project ile açıp yeni depoya kaydet; History ve Publish template’lerini tuvalde incele.
 - [ ] Eksik taslağı kaydet; Publish hata versin. Geçerli entry screen’i olan bir tasarımın kayıt revision’ını yayınla; sonuç kimlik ve sürümü göstersin.
+- [ ] Başarılı yayından sonra komut görünsün; Copy command ile kopyala. Global npm kurulumundan sonra ayrı boş geliştirici klasöründe bu tek `desen pull … --registry …` komutunu çalıştır; tasarım ve binding iskeleti gelsin. Yayın başarısızsa yeni komut üretilmesin. Public adres kurulana kadar loopback komutunu aynı bilgisayarda dene.
 - [ ] Yayından sonra tasarımı değiştir; önceki yayın değişmesin. Yeniden yayınla; yeni sürüm oluşsun.
 - [ ] Web ve macOS’ta aynı kayıt/yayın akışlarını dene. Registry kapalıysa hata gör; kaydedilmiş tasarım ve son başarılı yayın bilgisi kaybolmasın.
-- [ ] Geliştirici ilk `desen pull owner/name` ile kimlik/sürüm/engine/hash doğrulamasından geçen package ve sağ tarafları boş binding iskeleti alsın; mevcut dosyalar tekrar çekişle ezilmesin. Binding’leri doldurup `desen register` çalıştır; tasarımcı yeni uygun sürüm yayınladığında `desen pull` kaynak kopyasını yenilesin ve binding metnini korusun. Yeni binding isteyen bir yayında önceki uygun sürüm gelsin.
+- [ ] Geliştirici binding’leri doldurup `desen register --registry …` çalıştırsın. Tasarımcı yeni uygun sürüm yayınladığında App'in verdiği çekiş komutu kaynak kopyasını yenilesin ve binding metnini korusun; yerel kaynak değişikliğini ezmesin. Yeni binding isteyen bir yayında önceki uygun sürüm gelsin.
 - [ ] Registry’yi aynı 8000 portunda yeniden aç; kayıtlı build için uygun sürüm seçimi sürsün. Yerel `.dsn` değişikliği veya çekiş sırasında değişen binding varsa güncelleme durup dosyaları korusun.
 
 ## Geri alma ve klavye — 8 Ekim 2026

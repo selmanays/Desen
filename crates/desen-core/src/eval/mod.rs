@@ -40,7 +40,7 @@ pub use cast::{convert, fits, source_record, type_test, zero};
 pub use env::{Env, EvalError, EvalResult, Locals};
 pub use library::{diagnostic_value, unimplemented_call};
 /// What the binding adapter's typed JSON shares with the library (04 §10).
-pub(crate) use library::{hex_color, is_symbol, iso_text, parse_iso};
+pub(crate) use library::{format_json, hex_color, is_symbol, iso_text, parse_iso};
 pub use statics::{CallStatics, NodeStatics, Statics};
 pub use text::{color_text, positional, text_of};
 

@@ -31,7 +31,7 @@ mod text;
 mod time;
 
 pub use document::diagnostic_value;
-pub(crate) use text::{hex_color, is_symbol};
+pub(crate) use text::{format_json, hex_color, is_symbol};
 pub(crate) use time::{iso_text, parse_iso};
 
 use std::rc::Rc;

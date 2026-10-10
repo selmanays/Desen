@@ -110,9 +110,7 @@ pub(super) fn call(a: &Args<'_, '_>) -> EvalResult<Value> {
         }
         "format-json" => {
             a.arity(1, 1)?;
-            let mut out = String::new();
-            json::write(&to_json(a.value(0)?, 0)?, &mut out);
-            limits::text(&out)
+            format_json(a.value(0)?)
         }
         "parse" => {
             a.arity(2, 2)?;
@@ -177,6 +175,13 @@ fn fill(t: &str, values: &Record) -> EvalResult<Value> {
         limits::check_text(&out)?;
     }
     out.push_str(rest);
+    limits::text(&out)
+}
+
+/// Canonical JSON text, shared by `format-json` and immediate `copy`.
+pub(crate) fn format_json(value: &Value) -> EvalResult<Value> {
+    let mut out = String::new();
+    json::write(&to_json(value, 0)?, &mut out);
     limits::text(&out)
 }
 

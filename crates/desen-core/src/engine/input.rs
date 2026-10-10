@@ -1721,7 +1721,12 @@ impl InputState {
         pasted: Option<&str>,
         target: ThingId,
     ) -> (Event, Payload) {
-        let mut payload = Payload::default().field("payload", Value::None);
+        let private = if command == ClipboardCommand::Paste {
+            cx.program.clipboard_payload(pasted)
+        } else {
+            Value::None
+        };
+        let mut payload = Payload::default().field("payload", private);
         if command == ClipboardCommand::Paste {
             let position = self.last_position.map_or_else(|| self.center_of(cx, target), point_call);
             payload = payload

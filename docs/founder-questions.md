@@ -4,6 +4,10 @@ Kurucunun sorgulamasıyla ortaya çıkan önemli konular. Her soru neyi açığa
 
 Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **uygulanıyor**, **kapandı**.
 
+## 2026-10-10 — Yayından geliştiriciye tek komut
+
+**Talimat.** Kurucu, yayın sonrası App'in kopyalanabilir bir `desen` komutu göstermesini ve geliştiricinin tek komutla kendi reposuna tasarımı çekmesini istedi. Doğrudan terminal komutu standart global npm kurulumuyla sağlanır. İlk pull binding kurulumunu beklemez; gerçek backend bağlantısı geliştiricinin sonraki işidir. Yayın adresi komutta taşınır; tasarım kaynağına yazılmaz. Yerel denemeye özel ürün kodu eklenmez.
+
 ## 2026-10-10 — Açılmış örnekte kayıt yeniden klasör istiyor
 
 **Soru.** Release-card açıldıktan sonra Save project neden klasör istiyor ve dolu kaynak klasörünü reddediyor?

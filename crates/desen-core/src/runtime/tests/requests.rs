@@ -22,6 +22,87 @@ fn reply(h: &mut Harness, request: u64, part: DataPart) -> TaskResult {
 }
 
 #[test]
+fn authored_copy_commits_plain_text_and_canonical_json_with_private_payload() {
+    let mut h = run(
+        "thing s\n  interaction.pointer.click: copy { title: \"Türkçe\\n\", items: [true, none, 2] }\n  interaction.pointer.double-click: copy \"desen pull test/card\"\n",
+    );
+    let s = h.find("screens/s.dsn#s");
+    let json = "{\"title\":\"Türkçe\\n\",\"items\":[true,null,2]}";
+    h.rt.begin_task(&mut *h.host, TaskKind::Input { activation: true }, h.time + 1.0);
+    h.rt.dispatch(&mut *h.host, s, &Event::ontology("interaction.pointer.click").unwrap(), &Payload::none());
+    assert_eq!(h.rt.clipboard_payload(Some(json)), Value::None, "copy does not escape before commit");
+    let task = h.rt.end_task(&mut *h.host);
+    assert_eq!(task.effects, [Effect::Request(Request::ClipboardWrite { text: json.to_string() })]);
+    assert_eq!(
+        h.rt.clipboard_payload(Some(json)),
+        record(&[
+            ("title", Value::text("Türkçe\n")),
+            ("items", Value::list(vec![Value::Boolean(true), Value::None, Value::Number(2.0)]))
+        ])
+    );
+    assert_eq!(h.rt.clipboard_payload(Some("external text")), Value::None);
+    assert_eq!(h.rt.clipboard_payload(None), Value::None);
+    let (_, task) = h.fire(s, "interaction.pointer.double-click", Payload::none());
+    assert_eq!(
+        task.effects,
+        [Effect::Request(Request::ClipboardWrite { text: "desen pull test/card".to_string() })]
+    );
+    assert_eq!(
+        h.rt.clipboard_payload(Some(json)),
+        Value::None,
+        "a plain-text copy replaces private JSON data"
+    );
+    assert!(h.diagnostics().is_empty());
+}
+
+#[test]
+fn authored_copy_without_activation_writes_nothing_and_keeps_private_payload() {
+    let mut h = run(
+        "thing s\n  interaction.pointer.click: copy { id: 7 }\n  interaction.pointer.double-click: copy \"blocked\"\n",
+    );
+    let s = h.find("screens/s.dsn#s");
+    h.click(s);
+    let (_, task) = h.rt.dispatch_event(
+        &mut *h.host,
+        TaskKind::Input { activation: false },
+        h.time + 1.0,
+        s,
+        &Event::ontology("interaction.pointer.double-click").unwrap(),
+        &Payload::none(),
+    );
+    assert!(task.effects.is_empty());
+    assert_eq!(h.rt.clipboard_payload(Some("{\"id\":7}")), record(&[("id", Value::Number(7.0))]));
+    assert!(h.diagnostics().iter().any(|diagnostic| diagnostic.starts_with("R7102")));
+}
+
+#[test]
+fn authored_copy_failed_savepoint_restores_shell_effects_and_private_payload() {
+    let mut h = run(
+        "thing s\n  interaction.pointer.click: copy { id: 7 }\n  interaction.pointer.double-click: [copy { id: 8 }, set $items[5] = 1]\n  state.local: { $items: list<number> = [0] }\n",
+    );
+    let s = h.find("screens/s.dsn#s");
+    h.click(s);
+    let (_, task) = h.fire(s, "interaction.pointer.double-click", Payload::none());
+    assert!(task.effects.is_empty());
+    assert_eq!(h.rt.clipboard_payload(Some("{\"id\":7}")), record(&[("id", Value::Number(7.0))]));
+    assert_eq!(h.rt.clipboard_payload(Some("{\"id\":8}")), Value::None);
+    assert!(h.diagnostics().iter().any(|diagnostic| diagnostic.starts_with("R7002")));
+}
+
+#[test]
+fn authored_copy_private_payload_never_crosses_running_package_ownership() {
+    let mut a = run("thing s\n  interaction.pointer.click: copy { secret: \"private\" }\n");
+    let root = a.find("screens/s.dsn#s");
+    a.click(root);
+    let mut package =
+        package("s", &[("screens/s.dsn", "thing s\n  content.text.value: \"other package\"\n")]);
+    package.manifest.owner = "other".to_string();
+    let b = Harness::launch(&package);
+    assert_eq!(b.rt.clipboard_payload(Some("{\"secret\":\"private\"}")), Value::None);
+    assert_ne!(a.rt.clipboard_payload(Some("{\"secret\":\"private\"}")), Value::None);
+}
+
+#[test]
 fn file_request_arguments_live_fields_and_terminal_delivery() {
     let mut h = run(
         "thing s\n  interaction.pointer.click: set $h = invoke system.file.open(multiple: true, accept: [\".dsn\"])\n  network.response($h): [set $seen = event.status, set $files = event.result ?? [], increment $responses]\n  content.text.value: \"{$h.id}:{$h.status}\"\n  state.local: { $h: handle<list<file>>?, $seen: symbol = pending, $files: list<file> = [], $responses = 0 }\n",

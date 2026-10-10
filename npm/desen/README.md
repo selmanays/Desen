@@ -4,26 +4,35 @@ The Desen engine and developer CLI, with no runtime package dependencies. The
 checker and formatter use the Rust core compiled to WebAssembly. Node 22 or later
 is required.
 
-The current preview is installed with `npm install desen@beta`. Its prerelease
+Install the command once with `npm install --global desen@beta`. This makes
+`desen` available directly in the terminal. The browser SDK can separately be
+added to an application with `npm install desen@beta`. Its prerelease
 suffix identifies the npm release; `desen --version` reports the bundled engine
 version. Publication uses the `beta` tag until a stable release is approved.
 
-Set `DESEN_REGISTRY` to your publication service's HTTPS URL. Local development
-uses `http://127.0.0.1:8000/`.
+After publishing, Desen App shows a command the designer can copy and send to
+the developer. Run that single command from the developer repository:
 
 ```sh
-desen pull owner/name
+desen pull owner/name --registry https://registry.example.com/
 ```
 
-The first pull verifies the archive hash, package identity, version and engine,
+No binding setup or build registration is required for the first pull. It
+verifies the archive hash, package identity, version and engine,
 then writes `desen/name.desen/` and `desen/bindings.json`. Fill the binding endpoints
 in that JSON file. The published source belongs to the designer.
 
 ```sh
 desen check --bindings desen/bindings.json
-DESEN_REGISTRY_TOKEN=... desen register
-desen pull
+DESEN_REGISTRY_TOKEN=... desen register --registry https://registry.example.com/
+desen pull --registry https://registry.example.com/
 ```
+
+`--registry` takes precedence over `DESEN_REGISTRY`. The environment variable
+remains available for build automation. Local development may use loopback
+HTTP; a command containing `127.0.0.1` reaches only the machine running it.
+The command selects the newest publication for a first pull, and the newest
+compatible release for an existing registered build; it does not pin a version.
 
 Registration stores the exact binding bytes and the engine version for this app
 build. Later pulls select the newest compatible release. A newer publication

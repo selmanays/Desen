@@ -3,6 +3,7 @@ type Publication
   version: text
   engine: text
   hash: text
+  registry: text
   files: map<file>
 
 action publish(files: map<file>): Publication
