@@ -2,6 +2,10 @@
 
 Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğrusunu söyleyen kaynak. En yeni ders en üsttedir.
 
+## 2026-10-10 — Klasör okuyucusunu işletim sistemi dosyalarıyla sınama
+
+Proje açma testleri temiz klasörlerle geçti; gerçek klasördeki gizli metadata güvenli yol kontrolüne takıldı. Paket spec'i bu girişleri zaten dışlar. Dosya taraması ile açık kaynak anahtarı doğrulaması ayrı tutulmalı; açma, ilk kayıt ve yeniden kayıt gizli dosyaları okumadan ve silmeden çalışmalı.
+
 ## 2026-10-10 — Çekişe gereksiz kimlik klasörleri ekleme
 
 Paket sahibini ve adını kaynak klasörünün üstüne iki katman olarak ekledim; `desen` sahibiyle iç içe iki `desen` klasörü oluştu. Kimlik zaten manifest'tedir. Kurucu repo kökünde standart kaynak klasörünü seçti; çoklu tasarım için açık hedef seçimi yeterlidir.

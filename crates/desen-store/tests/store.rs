@@ -170,6 +170,51 @@ fn deletion_updates_the_mirror_but_keeps_prior_bytes_and_preserves_unowned_files
 }
 
 #[test]
+fn writing_a_snapshot_preserves_hidden_entries_without_importing_or_reading_them() {
+    use std::os::unix::fs::symlink;
+
+    let temp = Temp::new();
+    let original = files(&[("source.txt", b"first"), ("nested/asset.bin", &[0, 255, 0])]);
+    let mut store = Store::create(&temp.0, "document", &original, 10).unwrap();
+    let working = temp.0.join("document");
+    fs::create_dir(working.join("nested/.metadata")).unwrap();
+    fs::create_dir(working.join("metadata")).unwrap();
+    fs::write(working.join("metadata/.notes"), b"existing metadata").unwrap();
+    fs::write(working.join(".notes"), b"private").unwrap();
+    fs::write(working.join("nested/.notes"), b"nested private").unwrap();
+    symlink("missing", working.join(".link")).unwrap();
+    symlink("missing", working.join("nested/.metadata/unreadable")).unwrap();
+    let changed = files(&[("source.txt", b"second"), ("nested/asset.bin", &[0, 255, 0])]);
+    store.write("r0000000000000001", &changed, None, 20).unwrap();
+    assert_eq!(store.read(None).unwrap(), changed);
+    assert_eq!(store.read(Some("r0000000000000001")).unwrap(), original);
+    assert_eq!(fs::read(working.join("source.txt")).unwrap(), b"second");
+    assert_eq!(fs::read(working.join(".notes")).unwrap(), b"private");
+    assert_eq!(fs::read(working.join("nested/.notes")).unwrap(), b"nested private");
+    assert!(fs::symlink_metadata(working.join(".link")).unwrap().is_symlink());
+    assert!(fs::symlink_metadata(working.join("nested/.metadata/unreadable")).unwrap().is_symlink());
+    let without_nested = files(&[("source.txt", b"third")]);
+    store.write("r0000000000000002", &without_nested, None, 30).unwrap();
+    assert!(!working.join("nested/asset.bin").exists());
+    assert_eq!(fs::read(working.join("nested/.notes")).unwrap(), b"nested private");
+    let final_snapshot = files(&[("source.txt", b"fourth")]);
+    let revision = store.write("r0000000000000003", &final_snapshot, None, 40).unwrap();
+    assert_eq!(fs::read(working.join("metadata/.notes")).unwrap(), b"existing metadata");
+    fs::create_dir(working.join("unowned-empty")).unwrap();
+    assert!(matches!(store.write(&revision.id, &Files::new(), None, 50), Err(Error::Invalid(_))));
+    fs::remove_dir(working.join("unowned-empty")).unwrap();
+    fs::write(working.join("metadata/unowned.txt"), b"precious").unwrap();
+    assert!(matches!(store.write(&revision.id, &Files::new(), None, 60), Err(Error::Invalid(_))));
+    assert_eq!(fs::read(working.join("metadata/unowned.txt")).unwrap(), b"precious");
+    fs::remove_file(working.join("metadata/unowned.txt")).unwrap();
+    assert!(store.export().unwrap().keys().all(|path| !path.split('/').any(|part| part.starts_with('.'))));
+    drop(store);
+    let reopened = Store::open(&temp.0).unwrap();
+    assert_eq!(reopened.receipt().id, revision.id);
+    assert_eq!(reopened.read(None).unwrap(), final_snapshot);
+}
+
+#[test]
 fn an_interrupted_mirror_is_restored_from_the_last_committed_index() {
     let temp = Temp::new();
     let original = files(&[("old.txt", b"old")]);
@@ -205,6 +250,50 @@ fn creation_claim(revision: &Revision, owned: &[&str]) -> Vec<u8> {
     ])
     .to_text()
     .into_bytes()
+}
+
+#[test]
+fn new_and_interrupted_stores_preserve_hidden_destination_entries() {
+    use desen_core::base::sha256;
+    use std::os::unix::fs::symlink;
+
+    for interrupted in [false, true] {
+        let temp = Temp::new();
+        fs::create_dir(temp.0.join(".metadata")).unwrap();
+        fs::write(temp.0.join(".notes"), b"private").unwrap();
+        symlink("missing", temp.0.join(".link")).unwrap();
+        symlink("missing", temp.0.join(".metadata/unreadable")).unwrap();
+        if interrupted {
+            let initial = Revision {
+                id: "r0000000000000001".into(),
+                parent: None,
+                time_ms: 10,
+                label: None,
+                prefix: "document".into(),
+                files: BTreeMap::from([("old.txt".into(), sha256::to_hex(&sha256::sha256(b"old")))]),
+            };
+            fs::write(temp.0.join("pending-create.json"), creation_claim(&initial, &["old.txt"])).unwrap();
+            fs::create_dir(temp.0.join("document")).unwrap();
+            fs::write(temp.0.join("document/old.txt"), b"old").unwrap();
+            fs::write(temp.0.join("document/.notes"), b"working private").unwrap();
+        }
+        let current = files(&[("new.txt", b"new")]);
+        let store = Store::create(&temp.0, "document", &current, 20).unwrap();
+        assert_eq!(store.read(None).unwrap(), current);
+        assert_eq!(store.history().unwrap().len(), 1);
+        assert_eq!(fs::read(temp.0.join(".notes")).unwrap(), b"private");
+        assert!(fs::symlink_metadata(temp.0.join(".link")).unwrap().is_symlink());
+        assert!(fs::symlink_metadata(temp.0.join(".metadata/unreadable")).unwrap().is_symlink());
+        assert!(!temp.0.join("pending-create.json").exists());
+        assert!(!temp.0.join("document/old.txt").exists());
+        if interrupted {
+            assert_eq!(fs::read(temp.0.join("document/.notes")).unwrap(), b"working private");
+        }
+        assert!(
+            store.export().unwrap().keys().all(|path| !path.split('/').any(|part| part.starts_with('.')))
+        );
+        assert_eq!(Store::open(&temp.0).unwrap().read(None).unwrap(), current);
+    }
 }
 
 #[test]

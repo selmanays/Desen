@@ -4,6 +4,12 @@ Kurucunun sorgulamasıyla ortaya çıkan önemli konular. Her soru neyi açığa
 
 Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **uygulanıyor**, **kapandı**.
 
+## 2026-10-10 — Proje açarken geçersiz göreli yol
+
+**Soru.** Paket seçildiğinde `invalid relative path` hatası neden çıkıyor; çözüm App'e özel mi?
+
+**Durum: kapandı.** Klasördeki gizli işletim sistemi dosyaları görünür kaynak yolları gibi doğrulanıyordu. Mevcut paket kuralı genel `system.store` okuyucularına uygulandı: web ve macOS gizli girişleri okumadan dışlar, kayıtta yerinde korur. App tasarımı değişmedi; açık yol ve geçmiş doğrulaması korundu. Yedi yeni test eski davranışta başarısız oldu; web store kontrolleri, 18 native store testi, App'in 127 arayüz testi ve macOS smoke geçti. Bağımsız inceleme tamam; gizli dosyası olan gerçek örnek Chrome'da klasör seçimiyle açıldı. Çalışan web ve macOS sürümleri güncellendi.
+
 ## 2026-10-10 — Çekişte iç içe klasörler
 
 **Kurucunun isteği.** Boş klasöre çekişin iki iç içe `desen` klasörü üretmesini sorguladı; öneriler arasından “Repo kökünde desen.package” düzenini seçti.

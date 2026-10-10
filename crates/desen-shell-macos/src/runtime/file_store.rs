@@ -196,7 +196,7 @@ fn ordinary_directory(path: &std::path::Path) -> Result<ReplyValue, Failure> {
     let directory = crate::files::Directory::open(path)?;
     let mut files = Files::new();
     let mut size = "files".len();
-    for (key, path) in directory.paths()? {
+    for (key, path) in directory.visible_paths()? {
         size = size.saturating_add(key.len());
         let limit = (crate::files::RESPONSE_SIZE as usize)
             .checked_sub(size)
@@ -416,6 +416,47 @@ mod tests {
     fn field<'a>(value: &'a ReplyValue, key: &str) -> &'a ReplyValue {
         let ReplyValue::Record(fields) = value else { panic!("record receipt") };
         &fields.iter().find(|(name, _)| name == key).unwrap().1
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn ordinary_store_open_skips_hidden_entries_before_reading_them() {
+        use std::fs;
+        use std::os::unix::fs::symlink;
+
+        use crate::runtime::storage::tests::TempDir;
+
+        let plain = TempDir::new("store-open-hidden");
+        fs::create_dir_all(plain.0.join("nested/.metadata")).unwrap();
+        fs::write(plain.0.join("source.txt"), b"authored").unwrap();
+        fs::write(plain.0.join(".notes"), b"private").unwrap();
+        fs::write(plain.0.join("nested/.notes"), b"nested private").unwrap();
+        fs::write(plain.0.join("nested/asset.bin"), [0, 255, 0]).unwrap();
+        let directory = crate::files::Directory::open(&plain.0).unwrap();
+        assert!(directory.paths().unwrap().iter().any(|(key, _)| key == ".notes"));
+        symlink("missing", plain.0.join("nested/.metadata/unreadable")).unwrap();
+        symlink("missing", plain.0.join(".link")).unwrap();
+        let job = Job {
+            id: 1,
+            operation: StoreOperation::Open,
+            token: None,
+            path: Some(plain.0.clone()),
+            prefix: None,
+            revision: None,
+            label: None,
+            files: Vec::new(),
+        };
+        let result =
+            run(&job, &mut BTreeMap::new(), &mut 1).unwrap_or_else(|error| panic!("{}", error.message));
+        let ReplyValue::Record(files) = field(&result, "files") else { panic!("ordinary files") };
+        assert_eq!(
+            files.iter().map(|(key, _)| key.as_str()).collect::<Vec<_>>(),
+            ["nested/asset.bin", "source.txt"]
+        );
+        assert_eq!(fs::read(plain.0.join(".notes")).unwrap(), b"private");
+        assert_eq!(fs::read(plain.0.join("nested/.notes")).unwrap(), b"nested private");
+        assert!(fs::symlink_metadata(plain.0.join(".link")).unwrap().is_symlink());
+        assert!(fs::symlink_metadata(plain.0.join("nested/.metadata/unreadable")).unwrap().is_symlink());
     }
 
     #[cfg(target_os = "macos")]

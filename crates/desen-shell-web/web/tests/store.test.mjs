@@ -1,6 +1,7 @@
 // Run: node crates/desen-shell-web/web/tests/store.test.mjs
 import { deepStrictEqual, strictEqual, rejects, match } from 'node:assert/strict';
 import { webcrypto } from 'node:crypto';
+import { test } from 'node:test';
 import { VersionedStore, StoreAdapter, DirectoryBackend, archiveOwner, hashBytes, safePath, zip } from '../store.js';
 Object.defineProperty(globalThis, 'crypto', { value: webcrypto, configurable: true });
 const utf8 = new TextEncoder();
@@ -179,7 +180,7 @@ await rejects(directory.read('package.dsn'), (error) => error.kind === 'denied')
 class TestDirectory {
   constructor(files, path = '', state = null, empty = []) {
     this.path = path; this.name = path.split('/').at(-1) || 'chosen'; this.kind = 'directory';
-    this.state = state ?? { files: new Map(files), directories: new Set(['', ...empty]), writes: [], permissions: [] };
+    this.state = state ?? { files: new Map(files), directories: new Set(['', ...empty]), writes: [], reads: [], permissions: [] };
     for (const name of this.state.files.keys()) {
       const parts = name.split('/');
       for (let i = 1; i < parts.length; i++) this.state.directories.add(parts.slice(0, i).join('/'));
@@ -202,7 +203,10 @@ class TestDirectory {
       state.files.set(path, new Uint8Array()); state.writes.push(path);
     }
     return { name, kind: 'file',
-      getFile: async () => ({ size: state.files.get(path).length, arrayBuffer: async () => state.files.get(path).slice().buffer }),
+      getFile: async () => {
+        state.reads.push(path);
+        return { size: state.files.get(path).length, arrayBuffer: async () => state.files.get(path).slice().buffer };
+      },
       createWritable: async () => ({
         write: async (bytes) => { state.files.set(path, bytes.slice()); state.writes.push(path); },
         close: async () => {}, abort: async () => {},
@@ -235,12 +239,58 @@ strictEqual(ordinaryRoot.state.permissions.every((mode) => mode === 'read'), tru
 strictEqual(ordinaryAdapter.stores.size, 0, 'an import grants no persistent write capability');
 strictEqual(ordinaryCatalog.entries.length, 0, 'imports are not recorded as saved browser stores');
 
+await test('directory handle import ignores hidden files and subtrees at every depth', async () => {
+  const root = new TestDirectory(input({
+    'package.dsn': 'source', 'pages/page.dsn': 'page page',
+    '.metadata': 'root metadata', '.cache/private.txt': 'hidden subtree',
+    'pages/.metadata': 'nested metadata', 'pages/.cache/private.txt': 'nested hidden subtree',
+  }).map(({ path, bytes }) => [path, bytes]));
+  const before = [...root.state.files].map(([path, bytes]) => [path, bytes.slice()]);
+  const result = await new StoreAdapter({ ...options, catalog: new MemoryCatalog(), picker: async () => root }).request({ operation: 'open' });
+  deepStrictEqual([...result.files.keys()], ['package.dsn', 'pages/page.dsn']);
+  deepStrictEqual(root.state.reads.sort(), ['package.dsn', 'pages/page.dsn'], 'hidden bytes are never opened');
+  deepStrictEqual([...root.state.files], before, 'import preserves all selected device files');
+  strictEqual(root.state.writes.length, 0);
+});
+
+await test('directory store creation preserves hidden entries in an otherwise empty chosen folder', async () => {
+  const hidden = input({ '.metadata': 'root metadata', '.cache/private': 'hidden subtree' });
+  const root = new TestDirectory(hidden.map(({ path, bytes }) => [path, bytes]));
+  const adapter = new StoreAdapter({ ...options, catalog: new MemoryCatalog(), picker: async () => root });
+  const saved = await adapter.request({ operation: 'create', prefix: 'source', files: input({ 'package.dsn': 'first save' }) });
+  strictEqual(saved.revision, 'r0000000000000001');
+  strictEqual(text.decode(root.state.files.get('source/package.dsn')), 'first save');
+  for (const { path, bytes } of hidden) deepStrictEqual(root.state.files.get(path), bytes, 'initial save preserves hidden files');
+});
+
 const savedRoot = new TestDirectory(retryStore.backend.files);
 const savedAdapter = new StoreAdapter({ ...options, catalog: new MemoryCatalog(), picker: async () => savedRoot });
 const savedOpen = await savedAdapter.request({ operation: 'open' });
 strictEqual(savedOpen.revision, retried.revision, 'the same request still opens a durable store');
 strictEqual(text.decode(savedOpen.files.get('new')), 'new');
 strictEqual(savedAdapter.stores.size, 1);
+await test('saved directory recovery preserves hidden entries and still rejects unowned visible files', async () => {
+  const root = new TestDirectory([]);
+  const original = new VersionedStore(new DirectoryBackend(root, 'hidden-recovery'), { token: 'original', location: 'device' });
+  const saved = await original.create('source', input({ 'package.dsn': 'saved', 'pages/page.dsn': 'page page' }));
+  const hidden = input({ '.metadata': 'root', '.cache/private': 'root subtree', 'source/.metadata': 'source', 'source/pages/.cache/private': 'nested' });
+  for (const { path, bytes } of hidden) root.state.files.set(path, bytes);
+  const selected = new TestDirectory(null, '', root.state);
+  root.state.reads = [];
+  const adapter = new StoreAdapter({ ...options, catalog: new MemoryCatalog(), picker: async () => selected });
+  const opened = await adapter.request({ operation: 'open' });
+  strictEqual(opened.revision, saved.revision);
+  deepStrictEqual([...opened.files.keys()], ['package.dsn', 'pages/page.dsn']);
+  const next = await adapter.request({ operation: 'write', store: opened.store, revision: opened.revision, files: input({ 'package.dsn': 'edited' }) });
+  strictEqual(next.revision, 'r0000000000000002');
+  for (const { path, bytes } of hidden) deepStrictEqual(root.state.files.get(path), bytes, 'recovery and save leave hidden entries intact');
+  strictEqual(root.state.reads.some((path) => path.split('/').some((part) => part.startsWith('.'))), false);
+  root.state.files.set('source/precious.txt', utf8.encode('unowned'));
+  const writes = root.state.writes.length;
+  await rejects(adapter.request({ operation: 'write', store: opened.store, revision: next.revision, files: input({ 'package.dsn': 'must not save' }) }), /outside this history/);
+  strictEqual(root.state.writes.length, writes, 'visible unowned-file refusal still precedes changes');
+  strictEqual(text.decode(root.state.files.get('source/precious.txt')), 'unowned');
+});
 const corruptRoot = new TestDirectory([['history/index.json', utf8.encode('broken')], ['package.dsn', utf8.encode('must not import')]]);
 const corruptAdapter = new StoreAdapter({ ...options, picker: async () => corruptRoot });
 await rejects(corruptAdapter.request({ operation: 'open' }), /JSON|invalid/i);
@@ -293,6 +343,35 @@ class PickerElement {
 }
 globalThis.document = { createElement: (tag) => new PickerElement(tag), body: { append() {} } };
 const selectedFile = (path, bytes) => ({ webkitRelativePath: path, size: bytes.length, arrayBuffer: async () => bytes.slice().buffer });
+await test('directory input import ignores hidden files without weakening relative paths or revision validation', async () => {
+  const ignored = (path) => ({ webkitRelativePath: path, size: 256 * 1024 * 1024 + 1, arrayBuffer: async () => { throw new Error('hidden bytes must not be read'); } });
+  const catalog = new MemoryCatalog();
+  const adapter = new StoreAdapter({ ...options, catalog });
+  folderSelection = [selectedFile('chosen/package.dsn', utf8.encode('fallback source')), selectedFile('chosen/pages/page.dsn', utf8.encode('page page')),
+    ignored('chosen/.metadata'), ignored('chosen/.cache/private'), ignored('chosen/pages/.metadata'), ignored('chosen/pages/.cache/private')];
+  const opened = await adapter.request({ operation: 'open' });
+  deepStrictEqual([...opened.files.keys()], ['package.dsn', 'pages/page.dsn']);
+  strictEqual(text.decode(opened.files.get('package.dsn')), 'fallback source');
+  strictEqual(catalog.entries.length, 0);
+  folderSelection = [...exported].map(([path, bytes]) => selectedFile('chosen/' + path, bytes));
+  folderSelection.push(ignored('chosen/.metadata'), ignored('chosen/store.desen/.cache/private'));
+  const saved = await adapter.request({ operation: 'open' });
+  strictEqual(saved.revision, restored.revision, 'the fallback still validates and imports committed history');
+  strictEqual(text.decode(saved.files.get('package.dsn')), 'first');
+  const rejected = new StoreAdapter({ ...options, catalog: new MemoryCatalog() });
+  for (const path of ['chosen/../outside', 'chosen/.cache/../outside', 'chosen/a\\b', 'chosen/a:b', 'chosen/a//b']) {
+    folderSelection = [selectedFile(path, utf8.encode('invalid'))];
+    await rejects(rejected.request({ operation: 'open' }), /relative (path|folder)/);
+  }
+  const invalidHistory = new Map(exported);
+  const revisionPath = 'history/revisions/' + restored.revision + '.json';
+  const revision = JSON.parse(text.decode(invalidHistory.get(revisionPath)));
+  revision.files['.hidden'] = digest;
+  invalidHistory.set(revisionPath, utf8.encode(JSON.stringify(revision)));
+  folderSelection = [...invalidHistory].map(([path, bytes]) => selectedFile('chosen/' + path, bytes));
+  await rejects(rejected.request({ operation: 'open' }), /relative path/);
+  strictEqual(rejected.catalog.entries.length, 0, 'invalid revision paths grant no durable store');
+});
 folderSelection = [selectedFile('chosen/package.dsn', utf8.encode('actual picker')), selectedFile('chosen/assets/raw.bin', new Uint8Array([0, 255]))];
 const emptyBrowserCatalog = new MemoryCatalog();
 const actualFolderAdapter = new StoreAdapter({ ...options, catalog: emptyBrowserCatalog });

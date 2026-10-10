@@ -39,12 +39,24 @@ impl Directory {
     /// Native relative paths retain their original bytes for openat;
     /// only the map keys are normalized for the language's text values.
     pub fn paths(&self) -> Result<Vec<(String, PathBuf)>, Problem> {
+        self.collect_paths(false)
+    }
+
+    /// Source snapshots omit hidden entries before opening or walking them.
+    pub fn visible_paths(&self) -> Result<Vec<(String, PathBuf)>, Problem> {
+        self.collect_paths(true)
+    }
+
+    fn collect_paths(&self, visible: bool) -> Result<Vec<(String, PathBuf)>, Problem> {
         let mut pending = vec![(PathBuf::new(), self.root.try_clone().map_err(problem)?)];
         let mut paths = Vec::new();
         let mut bytes = 0u64;
         while let Some((relative, directory)) = pending.pop() {
             for name in names(&directory).map_err(problem)? {
                 let name = name.map_err(problem)?;
+                if visible && name.as_bytes().starts_with(b".") {
+                    continue;
+                }
                 let file = open_at(&directory, &name, false).map_err(problem)?;
                 let metadata = file.metadata().map_err(problem)?;
                 let path = relative.join(&name);

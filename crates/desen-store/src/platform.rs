@@ -371,7 +371,8 @@ pub(super) fn create(
     let head = make_revision(prefix, None, 1, files, label, time_ms)?;
     let directory = Directory::open(root)?;
     let _lock = directory.lock()?;
-    let existing = directory.names()?;
+    let existing =
+        directory.names()?.into_iter().filter(|name| !name.as_bytes().starts_with(b".")).collect::<Vec<_>>();
     let previous = if existing.is_empty() {
         None
     } else {
@@ -634,12 +635,28 @@ fn parent(root: &Directory, path: &str, create: bool) -> Result<(Directory, Stri
     Ok((directory, name.to_owned()))
 }
 
-fn tree(root: &Directory) -> Result<(BTreeSet<String>, BTreeSet<String>), Error> {
+struct Tree {
+    files: BTreeSet<String>,
+    directories: BTreeSet<String>,
+    preserved: BTreeSet<String>,
+}
+
+fn tree(root: &Directory) -> Result<Tree, Error> {
     let mut pending = vec![(String::new(), Directory(root.0.try_clone()?))];
     let mut files = BTreeSet::new();
     let mut directories = BTreeSet::new();
+    let mut preserved = BTreeSet::new();
     while let Some((path, directory)) = pending.pop() {
         for name in directory.names()? {
+            if name.as_bytes().starts_with(b".") {
+                if !path.is_empty() {
+                    preserved.insert(path.clone());
+                    for (position, _) in path.match_indices('/') {
+                        preserved.insert(path[..position].to_owned());
+                    }
+                }
+                continue;
+            }
             let file = directory.entry(&name, false)?;
             let part =
                 name.to_str().ok_or_else(|| Error::Corrupt("a stored file path is not UTF-8".into()))?;
@@ -659,7 +676,7 @@ fn tree(root: &Directory) -> Result<(BTreeSet<String>, BTreeSet<String>), Error>
             }
         }
     }
-    Ok((files, directories))
+    Ok(Tree { files, directories, preserved })
 }
 
 fn materialize(
@@ -670,7 +687,7 @@ fn materialize(
     files: &Files,
 ) -> Result<(), Error> {
     let working = root.child(prefix, true)?;
-    let (actual_files, actual_directories) = tree(&working)?;
+    let Tree { files: actual_files, directories: actual_directories, preserved } = tree(&working)?;
     let mut owned_directories = BTreeSet::new();
     for path in owned.keys() {
         for (position, _) in path.match_indices('/') {
@@ -678,7 +695,9 @@ fn materialize(
         }
     }
     if actual_files.iter().any(|path| !owned.contains_key(path))
-        || actual_directories.iter().any(|path| !owned_directories.contains(path))
+        || actual_directories
+            .iter()
+            .any(|path| !owned_directories.contains(path) && !preserved.contains(path))
     {
         return Err(Error::Invalid(
             "the working folder contains files or directories outside this history".into(),
@@ -691,7 +710,7 @@ fn materialize(
     let mut remove_directories = actual_directories.into_iter().collect::<Vec<_>>();
     remove_directories.sort_by_key(|path| std::cmp::Reverse(path.matches('/').count()));
     for path in remove_directories {
-        if files.keys().any(|file| file.starts_with(&format!("{path}/"))) {
+        if preserved.contains(&path) || files.keys().any(|file| file.starts_with(&format!("{path}/"))) {
             continue;
         }
         let (directory, name) = parent(&working, &path, false)?;
