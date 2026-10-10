@@ -4,11 +4,19 @@ Kurucunun sorgulamasıyla ortaya çıkan önemli konular. Her soru neyi açığa
 
 Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **uygulanıyor**, **kapandı**.
 
+## 2026-10-10 — Açılmış örnekte kayıt yeniden klasör istiyor
+
+**Soru.** Release-card açıldıktan sonra Save project neden klasör istiyor ve dolu kaynak klasörünü reddediyor?
+
+**Bulgu: kapandı.** Örnek yalnız geçmişsiz `.desen` kaynağı olarak hazırlanmıştı; schema/05 S7 gereği bu açılış kayıt konumu üretmez. İlk Save boş proje kökü ister; sonraki kayıtlar ve otomatik kayıt aynı konuma gider. Kurucunun değişiklikleri gerçek App akışıyla `trials/release-card/saved-project/` içine kaydedildi. Kök yeniden açıldı, Save now seçicisiz çalıştı ve App içinden yerel `1.0.2` yayını gerçek npm ile çekildi. Ürün kodu değiştirilmedi; örnek ve açılacak klasör tarifi düzeltildi.
+
 ## 2026-10-10 — Codex tarayıcısında klasör açma
 
 **Soru.** Aynı örnek Chrome'da açılırken Codex içindeki tarayıcıda neden Pages boş kalıyor?
 
 **Bulgu: açık.** Kurucu Open project'e kendi basıp klasörü seçtiğinde `showDirectoryPicker`, klasör yerine `AbortError: The user aborted a request` döndürdü. İzin kontrolü ve dosya okuma başlamadı; oturum değişmedi. Desen bu sonucu iptal saydığı için mevcut boş belge korundu. Chrome aynı klasörü okuma izniyle açtı. Codex tarayıcısının seçim/izin işlemini neden iptal bildirdiği henüz belirlenmedi; Desen kaynakları değiştirilmedi.
+
+**Kurucunun kararı.** “Bu sorun kalsın şimdilik” diyerek incelemeyi erteledi.
 
 ## 2026-10-10 — Bağımsız tasarımla npm denemesi
 

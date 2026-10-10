@@ -1,0 +1,26 @@
+thing trial-button
+  existence.enabled: not $busy
+  geometry.size.height: 44
+  layout.flow: horizontal
+  layout.distribution.padding.horizontal: 18
+  layout.distribution.alignment: center
+  layout.distribution.justification: center
+  appearance.fill.color: self.interaction.pointer.hovered == true ? #1763C0 : #2478DA
+  appearance.border.radius: 8
+  interaction.pointer.click: emit press
+  interaction.focus.focusable: true
+  interaction.cursor: pointer
+  events.custom: [press]
+  accessibility.role: button
+  accessibility.label: $label
+  structure.template: true
+  structure.parameters: { $label: text, $busy: boolean = false }
+  structure.example: [
+    { name: normal, arguments: { label: "Button" } },
+    { name: busy, arguments: { label: "Bekleniyor…", busy: true } },
+  ]
+
+  thing label
+    content.text.value: $label
+    content.text.size: 15
+    content.text.fill: #FFFFFF

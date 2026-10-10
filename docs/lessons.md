@@ -2,9 +2,13 @@
 
 Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğrusunu söyleyen kaynak. En yeni ders en üsttedir.
 
+## 2026-10-10 — Kaynak paketi kayıtlı proje diye sunma
+
+Örneği yalnız `.desen` kaynaklarıyla hazırladım; kullanıcı aynı klasöre kaydedebileceğini bekledi. İlk kayıt boş depo istedi ve kaynak klasörünü reddetti. Spec'teki kaynak açma ile geçmişli proje açma ayrımını okuyup gerçek Save, yeniden açma ve Publish akışlarıyla örneği hazırlamalıydım. Örnek artık App'in oluşturduğu proje kökünü ve kardeş `history/` klasörünü içeriyor; sonraki kayıtta seçici açılmadığı doğrulandı.
+
 ## 2026-10-10 — Örnek paketin App'te açılışını da doğrula
 
-Bağımsız npm örneğini `.dsn` dosyalarıyla hazırlayıp checker, yayın ve runtime akışını doğruladım; App'te açılış tamamlanmadan hazır diye sundum. Kurucu kartı editörde göremedi. Chrome'da gerçek Open project, klasör seçimi ve okuma izniyle kart açıldı; page, template, katmanlar ve Properties paneli görüldü. Codex içindeki tarayıcının seçici yanıtını beklemesi hâlâ ayrı bir bulgu. Runtime'ın çalışması, tasarımcının aynı paketi App'te açabildiğinin yerine geçmez.
+Bağımsız npm örneğini `.dsn` dosyalarıyla hazırlayıp checker, yayın ve runtime akışını doğruladım; App'te açılış tamamlanmadan hazır diye sundum. Kurucu kartı editörde göremedi. Chrome'da gerçek Open project, klasör seçimi ve okuma izniyle kart açıldı; page, template, katmanlar ve Properties paneli görüldü. Runtime'ın çalışması, tasarımcının aynı paketi App'te açabildiğinin yerine geçmez.
 
 ## 2026-10-10 — Hareket ölçümü gerçek düzenleme oturumunu açmalı
 

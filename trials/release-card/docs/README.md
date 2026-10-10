@@ -1,16 +1,18 @@
 # App → yayın → npm denemesi
 
-Bu örnek, Desen App’in kendi tasarımından bağımsızdır. Kartın görünümü, buton şablonu ve yanıtı gösteren davranışlar `../design.desen/` içinde tasarlanmıştır. Screen ölçüsü tasarımda 960 × 640 px olarak yazılıdır.
+Bu örnek, Desen App’in kendi tasarımından bağımsızdır. Kartın görünümü, buton şablonu ve yanıtı gösteren davranışlar Desen dosyalarında tasarlanmıştır. Screen ölçüsü tasarımda 960 × 640 px olarak yazılıdır. `../saved-project/`, App’in gerçek kayıt akışıyla oluşturulmuş, geçmişiyle birlikte açılabilen örnektir.
 
 ## Tasarımcı tarafı
 
 1. App’i `http://127.0.0.1:8000/` adresinde aç.
-2. **Open project** ile `trials/release-card/design.desen` klasörünü seç.
+2. **Open project** ile `trials/release-card/saved-project` klasörünü seç. İçindeki `.desen` alt klasörünü seçme; proje kökü tasarım ve geçmişi birlikte içerir.
 3. `release-card` page’ini aç. Kartın başlığını veya rengini Properties panelinden değiştir; butonun gövde ve metin Thing’lerini Templates altında inceleyebilirsin.
-4. **Save project** ile bir çalışma klasörü seç. Kayıt ve history, kaynak `.desen` klasörünün dışında tutulur.
+4. **Save now** ile aynı projeye kaydet. Yeniden klasör seçilmez; otomatik kayıt da bu konumu kullanır.
 5. **Publish** aç; kayıtlı revision’ı seçip **Publish selected revision** düğmesine bas. Kimlik `desen/npm-release-trial` olarak kalmalı.
 
 Tuval tasarım gösterimidir; gerçek HTTP çağrısını aşağıdaki çalışan uygulamada dene. `samples/inspectRelease.dsn`, tasarım ortamının örnek verisidir; çalışan uygulama binding üzerinden gerçek yayın bilgisini okur.
+
+`design.desen/` ilk kaynak örneğidir ve geçmiş içermez. Bunu açarsan ilk **Save project**, yeni proje deposu için bir kez **boş klasör** ister. Dolu kaynak klasörünü seçmek `choose an empty store folder` hatası verir. İlk kayıttan sonra sonraki açılışlarda tasarım ve `history/` klasörlerini içeren proje kökünü seç.
 
 ## Geliştirici tarafı
 
@@ -34,7 +36,10 @@ Tasarımda başlığı değiştirip yeniden kaydet/yayınla; aynı komutu tekrar
 
 ## Dosyalar
 
-- Düzenlenebilir tasarım: `trials/release-card/design.desen/`
+- Açılacak kayıtlı proje: `trials/release-card/saved-project/`
+- Bu projenin tasarımı: `trials/release-card/saved-project/npm-release-trial.desen/`
+- Kalıcı geçmişi: `trials/release-card/saved-project/history/`
+- Geçmişsiz başlangıç kaynağı: `trials/release-card/design.desen/`
 - Geliştirici çalışma alanı: `target/release-card-consumer/`
 - Çekilen tasarım: `target/release-card-consumer/desen/npm-release-trial.desen/`
 - Geliştirici bağlantıları: `target/release-card-consumer/desen/bindings.json`
@@ -48,6 +53,4 @@ Otomatik hazırlık için `node trials/release-card/consumer.mjs --publish-fixtu
 
 Gerçek npm checker’ı tasarımı diagnosticsiz kabul etti. Yerel registry’de `1.0.0` yayımlanıp çekildi; metin değişikliğiyle `1.0.1` yayımlanıp tekrar çekildi. Binding dosyası byte olarak korundu. Tarayıcıdaki npm runtime’ında butona basınca gerçek servis yanıtındaki `1.0.1` göründü; sample dosyası `1.0.0` taşıyor. Arşiv hash’i ve çekilen beş kaynak dosyası doğrulandı. Son koşunun teknik çıktısı `target/release-card-consumer/evidence.json` içindedir.
 
-App’te klasör açma ve elle kayıt/yayın akışını tasarımcı adımlarıyla kontrol et; bu turdaki otomatik yayın, App arayüzü kabulü olarak sayılmadı. Engine ve App kaynakları değiştirilmedi.
-
-Sonraki canlı kontrolde Chrome'da **Open project** ile `design.desen` klasörü seçilip okuma izni verildi; kart, page, template ve katmanlar açıldı. `title` katmanı seçilip Properties paneli görüldü. Codex içindeki tarayıcıda kurucunun elle seçimi `showDirectoryPicker` tarafından `AbortError` ile iptal bildirildi; izin kontrolü ve dosya okuma başlamadı. Bu tarayıcı bulgusu açık; elle kayıt/yayın kabulü henüz yapılmadı.
+Sonraki Chrome kontrolünde kurucunun değiştirdiği başlık (“Tasarımı yayına taşı 2”) App'in **Save project** akışıyla boş `saved-project/` klasörüne kaydedildi. Aynı proje kökü tekrar açıldı; değişiklikler korundu ve **Save now** ikinci seçici açmadan çalıştı. **Publish selected revision**, yerel registry’de `1.0.2` yayımladı. Gerçek npm CLI bu sürümü çekti; checker, arşiv hash’i, beş kaynak dosyası ve binding korunması doğrulandı. Engine ve App kaynakları değiştirilmedi. Kurucunun kendi denemesi ayrı kabul adımıdır.
