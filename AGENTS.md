@@ -6,14 +6,14 @@ A handover for coding agents. Read it fully before you change anything.
 
 **Desen App** (or **app**) is the designer-facing editor, formerly Playground. Its successive versions develop the same product. It is an ordinary Desen design: a designer or an agent must be able to build it, or a better product, inside the app.
 
-- `app/app.desen/`: the app's `.dsn` package. It starts empty; its designed New project and Open project actions start an editing session. It edits the document through general `run-command` commands and atomic `run-commands`.
+- `app/desen.package/`: the app's `.dsn` package. It starts empty; its designed New project and Open project actions start an editing session. It edits the document through general `run-command` commands and atomic `run-commands`.
 - `app/docs/`: app versions, property controls and the human run. `app/scripts/`: web and macOS launchers. `app/tests/`: the `desen-app-tests` crate and app acceptance tests.
 - `crates/`: reusable language, engine, renderer, shells and CLI. Their product builds must not embed or depend on the app package or its tests. Consumer integration tests are development-only. The engine's `editor` module is the general document editing model, not the app UI.
 - `docs/`: Turkish normative language spec (`language/01…10`, `language/schema/`), system architecture and shared decisions. `tools/`, `scripts/` and `trials/`: development, shared checks and integration trials.
 
 This is one Git repository with separate source ownership. `services/registry/` owns publication and distribution; `npm/desen/` owns the developer package. Repository extraction and licensing are separate future decisions ([source boundary](docs/decisions/app-source-boundary.md)).
 
-The app opens a user-chosen project folder, including its own design package. Its designed save/history/publish workflows use general system.store capabilities and contract actions. Filesystem history stays outside the .desen source folder; session undo stays in memory. The local registry serves the development API on the same port 8000; public deployment and npm upload are separate approval steps. Acceptance criteria and pending manual checks are in `app/docs/version-1.md` and `app/docs/human-run.md`; version 2 is in `app/docs/version-2.md`. Existing `playground` package identities and test function names are compatibility names, not a second product.
+The app opens a user-chosen project folder, including its own design package. Its designed save/history/publish workflows use general system.store capabilities and contract actions. Filesystem history stays outside the desen.package source folder; session undo stays in memory. The local registry serves the development API on the same port 8000; public deployment and npm upload are separate approval steps. Acceptance criteria and pending manual checks are in `app/docs/version-1.md` and `app/docs/human-run.md`; version 2 is in `app/docs/version-2.md`. Existing `playground` package identities and test function names are compatibility names, not a second product.
 
 ## The founder's principles (non-negotiable)
 

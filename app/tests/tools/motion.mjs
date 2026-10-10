@@ -131,7 +131,7 @@ async function measure(module, archive, density, selected) {
     const opening = tick().requests.find((request) => request.type === 'store' && request.operation === 'open');
     if (!opening) throw new Error('The Open project action did not request a folder');
     engine.send({ t: ++time, type: 'data', request: opening.id,
-      part: { type: 'end', value: projectFiles(path.join(ROOT, 'app/app.desen')) } });
+      part: { type: 'end', value: projectFiles(path.join(ROOT, 'app/desen.package')) } });
     for (let step = 0; step < 20; step++) tick();
     if (selected) {
       const position = { x: selection[0], y: selection[1] };
@@ -179,7 +179,7 @@ async function measure(module, archive, density, selected) {
   }
 }
 
-const archive = archiveFolder(path.join(ROOT, 'app/app.desen'));
+const archive = archiveFolder(path.join(ROOT, 'app/desen.package'));
 const wasmPath = process.env.DESEN_MOTION_WASM ?? path.join(ROOT, 'target/wasm32-unknown-unknown/release/desen_shell_web.wasm');
 const module = await WebAssembly.compile(fs.readFileSync(wasmPath));
 console.log('WASM motion benchmark: 96 frames per mode; tick times are milliseconds.');

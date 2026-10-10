@@ -23,11 +23,28 @@ export async function rust(input, wasm = process.env.DESEN_CLI_WASM ?? join(root
 export async function folder(given, cwd) {
   if (given) return resolve(cwd, given);
   if (await exists(join(cwd, 'package.dsn'))) return cwd;
-  const candidates = (await readdir(join(cwd, 'desen'), { withFileTypes: true }).catch(() => []))
-    .filter((entry) => entry.isDirectory() && entry.name.endsWith('.desen'));
-  if (candidates.length !== 1) throw new Error('give one package folder with --package');
-  return join(cwd, 'desen', candidates[0].name);
+  if (await exists(join(cwd, 'desen.package'))) return join(cwd, 'desen.package');
+  const candidates = [];
+  const entries = await readdir(join(cwd, 'desen'), { withFileTypes: true }).catch((error) => {
+    if (error.code === 'ENOENT') return [];
+    throw error;
+  });
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue;
+    if (entry.name.endsWith('.desen')) candidates.push(join(cwd, 'desen', entry.name));
+    else for (const project of await readdir(join(cwd, 'desen', entry.name), { withFileTypes: true })) {
+      if (project.isDirectory() && await exists(join(cwd, 'desen', entry.name, project.name, 'desen.package')))
+        candidates.push(join(cwd, 'desen', entry.name, project.name, 'desen.package'));
+    }
+  }
+  if (candidates.length !== 1) {
+    const error = new Error('give one package folder with --package');
+    error.code = candidates.length ? 'DESEN_AMBIGUOUS_PACKAGE' : 'DESEN_NO_PACKAGE';
+    throw error;
+  }
+  return candidates[0];
 }
+export function bindingFolder(directory) { return join(dirname(directory), 'bindings.json'); }
 async function exists(path) { return lstat(path).then(() => true, (error) => { if (error.code === 'ENOENT') return false; throw error; }); }
 
 export async function filesOf(dir) {
@@ -139,8 +156,7 @@ export async function installPull(staging, bindingTemp, destination, bindingPath
 }
 
 function registryUrl(registry) {
-  if (!registry) throw new Error('give --registry URL or set DESEN_REGISTRY to the publication service URL');
-  const url = new URL(registry);
+  const url = new URL(registry ?? 'https://desen.run/');
   if (url.protocol !== 'https:' && !(url.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname))) throw new Error('registry must use HTTPS or loopback HTTP');
   if (url.username || url.password || url.hash || url.search) throw new Error('invalid registry URL');
   if (!url.href.endsWith('/')) url.pathname += '/';
@@ -182,10 +198,20 @@ async function regularText(path) {
   } finally { await handle.close(); }
 }
 
-export async function register({ cwd = process.cwd(), registry = process.env.DESEN_REGISTRY, token = process.env.DESEN_REGISTRY_TOKEN, fetcher = fetch, runner = rust, bindings = 'desen/bindings.json' } = {}) {
+export async function register({ cwd = process.cwd(), registry = process.env.DESEN_REGISTRY, token = process.env.DESEN_REGISTRY_TOKEN, fetcher = fetch, runner = rust, bindings } = {}) {
   const url = registryUrl(registry);
   if (!token || /[\u0000-\u0020\u007f]/u.test(token)) throw new Error('set DESEN_REGISTRY_TOKEN to register this app build');
-  const text = await regularText(resolve(cwd, bindings)), identity = bindingIdentity(text);
+  let bindingPath = bindings ? resolve(cwd, bindings) : undefined;
+  if (!bindingPath) {
+    try { bindingPath = bindingFolder(await folder(undefined, cwd)); }
+    catch (error) {
+      if (error.code !== 'DESEN_NO_PACKAGE') throw error;
+      const legacy = join(cwd, 'desen', 'bindings.json');
+      if (!(await exists(legacy))) throw error;
+      bindingPath = legacy;
+    }
+  }
+  const text = await regularText(bindingPath), identity = bindingIdentity(text);
   const engine = (await runner({ operation: 'version' })).version;
   const body = JSON.stringify({ identity, engine, bindings: text });
   const result = await request(new URL('v1/builds', url), fetcher, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body });
@@ -264,8 +290,28 @@ export async function updatePull(staging, destination, previous, bindingPath, bi
   await rm(backup, { recursive: true });
 }
 
-export async function pull(identity, { cwd = process.cwd(), registry = process.env.DESEN_REGISTRY, fetcher = fetch, runner = rust, bindings = 'desen/bindings.json' } = {}) {
-  const url = registryUrl(registry), bindingPath = resolve(cwd, bindings);
+export async function pull(identity, { cwd = process.cwd(), registry = process.env.DESEN_REGISTRY, fetcher = fetch, runner = rust, bindings } = {}) {
+  const url = registryUrl(registry);
+  let destination, bindingPath = bindings ? resolve(cwd, bindings) : undefined;
+  if (!identity && !bindingPath) {
+    destination = await folder(undefined, cwd);
+    bindingPath = bindingFolder(destination);
+  }
+  if (!identity && bindingPath && await exists(bindingPath)) identity = bindingIdentity(await regularText(bindingPath));
+  if (!/^[a-z0-9]+(?:-[a-z0-9]+)*\/[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(identity ?? '')) throw new Error('first pull needs owner/name');
+  const [owner, name] = identity.split('/');
+  if (!destination) {
+    const canonical = join(cwd, 'desen', owner, name, 'desen.package'), legacy = join(cwd, 'desen', `${name}.desen`);
+    let legacyMatches = false;
+    if (await exists(legacy)) {
+      const prepared = await runner({ operation: 'bindings', ...(await filesOf(legacy)) });
+      if (prepared.exit !== 0) throw new Error('legacy package failed verification; its files are preserved');
+      legacyMatches = prepared.identity === identity;
+    }
+    if (await exists(canonical) && legacyMatches) throw new Error('both current and legacy package folders exist; their files are preserved');
+    destination = legacyMatches ? legacy : canonical;
+  }
+  bindingPath ??= bindingFolder(destination);
   const hasBindings = await exists(bindingPath);
   const bindingText = hasBindings ? await regularText(bindingPath) : undefined;
   if (hasBindings) {
@@ -273,8 +319,6 @@ export async function pull(identity, { cwd = process.cwd(), registry = process.e
     if (identity && identity !== registered) throw new Error('given package identity differs from existing bindings');
     identity = registered;
   }
-  if (!/^[a-z0-9]+(?:-[a-z0-9]+)*\/[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(identity ?? '')) throw new Error('first pull needs owner/name');
-  const name = identity.split('/')[1], destination = join(cwd, 'desen', `${name}.desen`);
   const bindingRelative = relative(destination, bindingPath);
   if (bindingRelative !== '..' && !bindingRelative.startsWith(`..${sep}`) && !isAbsolute(bindingRelative)) throw new Error('bindings must remain outside the published package');
   const existing = await exists(destination);

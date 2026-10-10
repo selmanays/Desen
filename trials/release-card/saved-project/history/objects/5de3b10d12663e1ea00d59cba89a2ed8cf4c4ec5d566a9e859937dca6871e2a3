@@ -1,6 +1,0 @@
-type ReleaseInfo
-  identity: text
-  version: text
-  engine: text
-
-action inspectRelease(): ReleaseInfo

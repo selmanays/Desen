@@ -72,7 +72,7 @@ pub(super) fn receipt(revision: &str) -> ReplyValue {
     ReplyValue::Record(vec![
         ("store".into(), ReplyValue::Text(STORE.into())),
         ("location".into(), ReplyValue::Text("Device folder: chosen".into())),
-        ("prefix".into(), ReplyValue::Text("chosen.desen".into())),
+        ("prefix".into(), ReplyValue::Text("desen.package".into())),
         ("revision".into(), ReplyValue::Text(revision.into())),
         ("time".into(), ReplyValue::Number(1700000000000.0)),
         ("label".into(), ReplyValue::None),
@@ -167,7 +167,7 @@ fn saving_a_project_sends_canonical_files_and_waits_for_the_durable_receipt() {
     let saving = request(&click(&mut p, SAVE), StoreOperation::Create);
     let Request::Store { store, prefix, revision, files: written, .. } = &saving else { panic!("store") };
     assert_eq!(store, &None);
-    assert_eq!(prefix.as_deref(), Some("chosen.desen"));
+    assert_eq!(prefix.as_deref(), Some("desen.package"));
     assert_eq!(revision, &None);
     assert_eq!(
         written.iter().map(|file| file.path.as_str()).collect::<Vec<_>>(),

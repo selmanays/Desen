@@ -4,7 +4,7 @@ Tarih: 2026-10-04
 
 Kurucunun kararı: Playground/editörün ürün adı **Desen App**, kısaca **app**. Mimariyi doğrulayan uygulama ile tasarımcılara verilecek ürün aynıdır; sürüm 1 ve 2 bu ürünün devam eden sürümleridir.
 
-App’in tasarımı `app/app.desen/`, ürün belgeleri `app/docs/`, başlatma scriptleri `app/scripts/`, kabul testleri `app/tests/` altında bulunur. App boş çalışma alanıyla başlar; tasarımındaki New project veya Open project eylemi belge oturumunu başlatır. Kendi paketi de klasör seçilerek aynı akışla açılır. Paket içindeki mevcut kimlikler korunur; klasör taşıma yeni bir tasarım üretmez.
+App’in tasarımı `app/desen.package/`, ürün belgeleri `app/docs/`, başlatma scriptleri `app/scripts/`, kabul testleri `app/tests/` altında bulunur. App boş çalışma alanıyla başlar; tasarımındaki New project veya Open project eylemi belge oturumunu başlatır. Kendi paketi de klasör seçilerek aynı akışla açılır. Paket içindeki mevcut kimlikler korunur; klasör taşıma yeni bir tasarım üretmez.
 
 `crates/` dil, engine, renderer, shell ve CLI’ın genel kaynak alanıdır. Buradaki ürün kodu App paketini veya kabul testlerini içe almaz. App, genel engine API’lerini kullanır; arayüz, template’ler ve çalışma akışı `.dsn` tasarımındadır. Core’un `editor` modülü bütün tasarımlar için belge düzenleme modelidir; App’in arayüzü değildir.
 

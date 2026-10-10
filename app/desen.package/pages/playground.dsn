@@ -566,7 +566,7 @@ thing playground
           geometry.size.width: fill
           layout.distribution.padding.horizontal: 8
           layout.distribution.padding.vertical: 4
-          content.text.value: "Project"
+          content.text.value: $document.language == 1 ? $identity : "Project"
           content.text.weight: 600
           content.text.size: 11
           content.text.fill: #6B6B6B
@@ -605,7 +605,7 @@ thing playground
             if count(keys($files)) > 0 then [
               set $saveError = none,
               set $writingDocument = $document,
-              if $store == none then set $writing = invoke system.store.create(prefix: "{$document.manifest.name}.desen", files: $files) else set $writing = invoke system.store.write(store: $store.id, revision: $store.revision, files: $files),
+              if $store == none then set $writing = invoke system.store.create(prefix: "desen.package", files: $files) else set $writing = invoke system.store.write(store: $store.id, revision: $store.revision, files: $files),
             ] else set $saveError = "The draft cannot be written yet.",
           ]
           structure.instance: tool-button
@@ -1370,7 +1370,7 @@ thing playground
 
   thing project-publish
     busy: $publishing != none or $publishReading != none or $listing != none
-    command: $published == none ? "" : "desen pull {$published.identity} --registry \"{$published.registry}\""
+    command: $published == none ? "" : $published.registry == "https://desen.run/" ? "desen pull {$published.identity}" : "desen pull {$published.identity} --registry \"{$published.registry}\""
     error: $publishError
     result: $published == none ? "" : "Published {$published.identity}@{$published.version}"
     revision: $publishRevision

@@ -566,7 +566,7 @@ fn loads_answer_with_a_load_result() {
     assert_eq!(result.reason, Some(LoadFailure::Archive));
     assert_eq!(result.diagnostics.first().map(|d| d.code.as_str()), Some("R7401"));
     // A failed load leaves the engine open to another one.
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app/app.desen");
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app/desen.package");
     let archive = crate::base::archive::archive_folder(&dir).unwrap().to_bytes();
     let good = Load { archive, hash: None, bindings: None };
     let Reply::Load(result) = engine.send(Message { t: 2.0, body: MessageBody::Load(good.clone()) }) else {
@@ -1630,7 +1630,7 @@ fn a_pinch_zooms_the_playground_canvas_about_its_centre() {
     use crate::interaction::scroll::ScrollTree;
     use desen_frame::GesturePhase::{Begin, Change, End};
 
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app/app.desen");
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app/desen.package");
     let archive = crate::base::archive::archive_folder(&dir).unwrap().to_bytes();
     let mut engine = Engine::new();
     let load = Load { archive, hash: None, bindings: None };

@@ -3,7 +3,7 @@ import { constants } from 'node:fs';
 import { lstat, open, readFile, readdir, realpath } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { folder, filesOf, rust } from './cli.mjs';
+import { folder, bindingFolder, filesOf, rust } from './cli.mjs';
 
 const web = fileURLToPath(new URL('../web/', import.meta.url));
 const usage = 'desen run [--package dir] [--bindings file] [--port N]';
@@ -62,7 +62,7 @@ export async function startRun({ cwd = process.cwd(), given, bindings, port = 80
     throw error;
   }
   await packageArchive(directory);
-  const selectedBinding = resolve(cwd, bindings ?? 'desen/bindings.json');
+  const selectedBinding = bindings === undefined ? bindingFolder(directory) : resolve(cwd, bindings);
   async function findBinding() {
     try { return await selectedPath(selectedBinding, cwd); }
     catch (error) {

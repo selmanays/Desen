@@ -14,12 +14,12 @@ After publishing, Desen App shows a command the designer can copy and send to
 the developer. Run that single command from the developer repository:
 
 ```sh
-desen pull owner/name --registry https://registry.example.com/
+desen pull owner/name
 ```
 
 No binding setup or build registration is required for the first pull. It
 verifies the archive hash, package identity, version and engine,
-then writes `desen/name.desen/` and `desen/bindings.json`. Start the pulled design:
+then writes `desen/owner/name/desen.package/` and the selected package's sibling `bindings.json`. Start the pulled design:
 
 ```sh
 desen run
@@ -27,7 +27,7 @@ desen run
 
 Open the HTTP address printed in the terminal. The command finds the same
 package as `check`, serves the installed npm web engine on loopback port 8000,
-and reads the actual `desen/bindings.json` when present. Use `--port 3000` if
+and reads its sibling `bindings.json` when present. Use `--port 3000` if
 another application occupies port 8000; `--package dir` selects a package
 explicitly and `--bindings file` selects another binding file. Source and
 bindings are read again when the page reloads. The developer repository is
@@ -39,12 +39,12 @@ engine diagnostics; the CLI never chooses an API address. The published source
 belongs to the designer.
 
 ```sh
-desen check --bindings desen/bindings.json
+desen check --bindings desen/owner/name/bindings.json
 DESEN_REGISTRY_TOKEN=... desen register --registry https://registry.example.com/
 desen pull --registry https://registry.example.com/
 ```
 
-`--registry` takes precedence over `DESEN_REGISTRY`. The environment variable
+`--registry` takes precedence over `DESEN_REGISTRY`; without either, the publication service is `https://desen.run/`. The editor web site is independent. The environment variable
 remains available for build automation. Local development may use loopback
 HTTP; a command containing `127.0.0.1` reaches only the machine running it.
 The command selects the newest publication for a first pull, and the newest

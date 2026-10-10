@@ -34,6 +34,38 @@ fn an_unimplemented_construct_fails_the_check() {
 
 #[test]
 fn the_playground_checks_clean() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app/app.desen");
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app/desen.package");
     assert_eq!(check(&dir), (Some(0), String::new()));
+}
+
+#[test]
+fn check_and_fmt_discover_the_canonical_pulled_package_from_its_developer_repository() {
+    let dir = std::env::temp_dir().join(format!("desen-cli-canonical-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    let source = dir.join("desen/acme/sample/desen.package");
+    fs::create_dir_all(source.join("pages")).unwrap();
+    fs::write(
+        source.join("package.dsn"),
+        "desen 1\n\npackage acme/sample\n  version: \"1.0.0\"\n  engine: \"1.0\"\n  entry: home\n",
+    )
+    .unwrap();
+    fs::write(
+        source.join("pages/home.dsn"),
+        "page home\n\nthing home\n  structure.screen: true\n  geometry.size: 400\n",
+    )
+    .unwrap();
+    for command in ["check", "fmt"] {
+        let output =
+            Command::new(env!("CARGO_BIN_EXE_desen")).arg(command).current_dir(&dir).output().unwrap();
+        assert!(
+            output.status.success(),
+            "{command}: {}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    assert!(source.join("package.dsn").is_file());
+    assert!(!dir.join("desen/sample.desen").exists());
+    assert!(!dir.join("desen/acme/sample/history").exists());
+    let _ = fs::remove_dir_all(&dir);
 }

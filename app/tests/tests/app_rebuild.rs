@@ -53,7 +53,7 @@ use ui::{Outcome, Ui};
 /// K: the playground package's files, as `archive_folder` reads them
 /// (hidden files skipped).
 fn answer_key() -> Vec<(String, Content)> {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../app.desen");
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../desen.package");
     let archive = desen_core::base::archive::archive_folder(&dir).unwrap();
     archive
         .entries()

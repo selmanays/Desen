@@ -110,6 +110,10 @@ fn respond(
 }
 
 fn metadata(saved: &[StoreFile]) -> Vec<u8> {
+    metadata_at(saved, "https://packages.example.com/team/")
+}
+
+fn metadata_at(saved: &[StoreFile], registry: &str) -> Vec<u8> {
     let published: Vec<_> = saved
         .iter()
         .map(|file| Entry {
@@ -127,7 +131,7 @@ fn metadata(saved: &[StoreFile]) -> Vec<u8> {
         ("version".into(), Json::String("1.0.0".into())),
         ("engine".into(), Json::String("1.0".into())),
         ("hash".into(), Json::String(sha256::to_hex(&sha256::sha256(&archive)))),
-        ("registry".into(), Json::String("https://packages.example.com/team/".into())),
+        ("registry".into(), Json::String(registry.into())),
         (
             "files".into(),
             Json::Object(
@@ -151,6 +155,26 @@ fn metadata(saved: &[StoreFile]) -> Vec<u8> {
     ])
     .to_text()
     .into_bytes()
+}
+
+#[test]
+fn the_public_registry_handoff_uses_the_npm_default_without_an_address_argument() {
+    let mut p = start();
+    let created = save(&mut p);
+    let http = publication(&mut p, &files(&created), FIRST);
+    respond(
+        &mut p,
+        &http,
+        [
+            ResponsePart::Head { status: 201, headers: Vec::new() },
+            ResponsePart::Chunk { bytes: metadata_at(&files(&created), "https://desen.run/") },
+            ResponsePart::End,
+        ],
+    );
+    let command = "desen pull test/chosen";
+    assert_eq!(p.tree().node(&format!("{ROOT}/project-publish/.handoff/command/text")).name, command);
+    let out = click(&mut p, "project-publish/.handoff/copy-command");
+    assert!(out.requests.iter().any(|r| matches!(r, Request::ClipboardWrite { text } if text == command)));
 }
 
 #[test]

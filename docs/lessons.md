@@ -2,6 +2,10 @@
 
 Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğrusunu söyleyen kaynak. En yeni ders en üsttedir.
 
+## 2026-10-10 — Hazırlanmış örneği arayüzden oluşturulmuş sayma
+
+Dosyalarını elle yazdığım örneği App'te düzenlemek, kaydetmek ve yayımlamak; boş projeden App'te oluşturulabileceğinin kanıtı değildi. Üstelik örneğin dolu sample sonucunu yazan bir App denetimi yoktu. Eski statik runtime kopyasını aynı sunucuda bırakmak da npm `run` ile karıştırılmasına yol açtı. Yeni deneme gerçekten New project'ten başlamalı; tasarım dosyaları sonradan elle tamamlanmamalı ve eski runtime kopyaları sunulmaya devam etmemeli.
+
 ## 2026-10-10 — Paket çekmek çalıştırmak değildir
 
 Kopyalanan komutla pull başarılı olunca geliştirici akışını hazır saydım; npm paketinde tasarımı çalıştıracak komut henüz yoktu. Çekiş kanıtı çalışma kanıtının yerine geçmez. Bu akışın kabulü, yayımlanan npm sürümünün çekilmiş tasarımı gerçek tarayıcıda çalıştırmasını da kapsamalı.

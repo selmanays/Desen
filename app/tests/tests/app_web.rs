@@ -51,7 +51,7 @@ fn archive_with(extra: &[(&str, &str)]) -> Vec<u8> {
     use desen_core::base::archive::{Archive, Entry};
     let dir = std::env::var_os("DESEN_APP_TEST_SOURCE")
         .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../app.desen"));
+        .unwrap_or_else(|| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../desen.package"));
     let mut entries = desen_core::base::archive::archive_folder(&dir).unwrap().into_entries();
     entries.extend(
         extra.iter().map(|(path, text)| Entry { path: path.to_string(), bytes: text.as_bytes().to_vec() }),

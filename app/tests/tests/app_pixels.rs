@@ -28,7 +28,7 @@ use desen_shell_web::wire::{Output, decode_output};
 const SEED: u64 = 0x5eed;
 
 fn archive() -> Vec<u8> {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../app.desen");
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../desen.package");
     desen_core::base::archive::archive_folder(&dir).unwrap().to_bytes()
 }
 

@@ -8,9 +8,9 @@ use crate::schema::{self, Class};
 use crate::syntax::document::{File, Thing, ThingTree};
 use crate::syntax::node::Node;
 
-const SCREEN: &str = include_str!("../../app.desen/pages/playground.dsn");
-const PROPERTY_ROW: &str = include_str!("../../app.desen/templates/property-row.dsn");
-const SELECTION_MARK: &str = include_str!("../../app.desen/templates/selection-mark.dsn");
+const SCREEN: &str = include_str!("../../desen.package/pages/playground.dsn");
+const PROPERTY_ROW: &str = include_str!("../../desen.package/templates/property-row.dsn");
+const SELECTION_MARK: &str = include_str!("../../desen.package/templates/selection-mark.dsn");
 
 fn tree(path: &str, source: &str) -> ThingTree {
     match crate::syntax::parse_file(path, source.as_bytes()) {

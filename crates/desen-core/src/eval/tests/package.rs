@@ -197,7 +197,7 @@ fn check_lines(files: &Value, lines: &Value) {
 /// come back byte for byte, and the line map points at each node.
 #[test]
 fn own_packages_come_back_byte_for_byte() {
-    for folder in ["app/app.desen", "trials/tasks/tasks.desen"] {
+    for folder in ["app/desen.package", "trials/tasks/tasks.desen"] {
         let files = folder_files(folder);
         let parsed = parse_package(&files);
         assert_eq!(field(&parsed, "diagnostics"), list(vec![]), "{folder}");

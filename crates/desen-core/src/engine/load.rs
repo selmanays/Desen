@@ -287,7 +287,7 @@ mod tests {
 
     #[test]
     fn loads_the_playground() {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app/app.desen");
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app/desen.package");
         let archive = crate::base::archive::archive_folder(&dir).unwrap();
         let loaded = load_document(&load(archive.to_bytes())).unwrap();
         assert!(loaded.package.screen("playground").is_some());

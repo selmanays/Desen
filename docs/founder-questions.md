@@ -4,6 +4,12 @@ Kurucunun sorgulamasıyla ortaya çıkan önemli konular. Her soru neyi açığa
 
 Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **uygulanıyor**, **kapandı**.
 
+## 2026-10-10 — Paket adı, yayın adresi ve gerçek App denemesi
+
+**Kurucunun isteği.** Kaynak klasörünün standart adını `desen.package` seçti; `.dsn` dosya uzantısı korunur. Önceden hazırlanmış `npm-release-trial` kimliğinin kaynağını ve aynı 8000 portundaki eski runtime/binding bağlantısını sorguladı. Yeni örnek boş projeden App içinde oluşturulup kaydedilmeli ve yayımlanmalı.
+
+**Durum: kapandı.** App düzenlemesi ve gerçek arayüz denemesi tamam; beta.6 public npm'de yayımlandı ve resmi npm kurulumu doğrulandı. Eski `/npm-trial/` kopyası test betiğinin çıktısıydı; npm `run` çıktısı değildi. Eski örnek, kurucunun kayıtlarıyla birlikte depo dışına yedeklendi. Kimlik New project'te açıkça yazılır ve Project başlığında görünür. Yeni kaynak ve pull klasörleri standart adı kullanır; eski kayıt konumları taşınmadan açılır. npm yayın servisi varsayılanı `https://desen.run/`, App sitesi bundan bağımsızdır. Public sunucu henüz yok; yerel yayının gerçek adresi kopyalanan komutta kalır.
+
 ## 2026-10-10 — Çekilen tasarımı çalıştırma komutu
 
 **Kurucunun isteği.** `desen pull` ile tasarımı kendi klasörüne çektikten sonra geliştiricinin bunu yine npm komutuyla çalıştırmasını istedi. Ardından komut adını “desen serve yerine desen run” olarak seçti; dağıtım alan adının da `desen.run` olacağını hatırlattı.
@@ -472,7 +478,7 @@ Canlı kontrol, mevcut `input.selection` bind’inin metin modeline uygulanmadı
 **Soru.** Tasarımcı yayınladıktan sonra geliştirici reposuna `.desen` klasörünü mü, `.dsnpkg` arşivini mi çeker? Geliştiricinin tasarıma dokunmasını istemiyoruz.
 
 **Açığa çıkardığı.**
-- Repoya klasör girer: `desen/<name>.desen/` ve `desen/bindings.json` ([flows.md](flows.md) §2). Desen'in PR'larında tasarımın değişikliği böylece okunur bir metin farkı olur; arşiv git'te ikili bir dosya olurdu.
+- Repoya kaynak klasörü girer: güncel düzen `desen/<owner>/<name>/desen.package/` ve kardeşi `bindings.json` ([flows.md](flows.md) §2). Desen'in PR'larında tasarımın değişikliği böylece okunur bir metin farkı olur; arşiv git'te ikili bir dosya olurdu.
 - Cihazdaki app tasarımı Desen'den alır: her açılışta kendine uyan en son sürümü sorar, arşivi indirir ve hash'iyle doğrular ([09](language/09-engine-publish-security.md) §7.4). Repodaki kopya ilk açılış ve internet yokken içindir (#12).
 - Repodaki kopyanın yayınlanmış bir sürümle aynı olduğunu hiçbir kural denetlemiyor. Geliştirici oradaki bir dosyayı değiştirirse build geçer ve değişiklik en azından ilk açılışta ve internet yokken kullanıcılara ulaşır. 09 §7.4 güncel arşivi Desen'in cevabıyla version'la mı hash'le mi karşılaştırdığını da söylemiyor; version'la karşılaştırıyorsa değişiklik yeni bir sürüm çıkana kadar kalır.
 - Vendor edilmiş library'ler için bu kural zaten var: kopya, yayınlanmış sürümle byte byte aynı olmalı (D6111, [02](language/02-package.md) §6.2 madde 3).

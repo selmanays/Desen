@@ -36,7 +36,7 @@ pub const SOURCE: &str = "pages/playground.dsn#playground";
 pub const EMPTY: &str = "pages/playground.dsn#playground[empty]";
 
 pub fn archive() -> Vec<u8> {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../app.desen");
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../desen.package");
     desen_core::base::archive::archive_folder(&dir).unwrap().to_bytes()
 }
 

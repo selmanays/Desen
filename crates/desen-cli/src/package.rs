@@ -69,7 +69,9 @@ pub fn parse_args(args: &[String], allow_format: bool) -> Result<Options, String
 }
 
 /// The package folder: the one given, else the current folder when it holds
-/// `package.dsn`, else the one `desen/*.desen` folder (09 §11 item 2).
+/// `package.dsn`, else `desen.package`, else the one pulled package under
+/// `desen/<owner>/<name>/desen.package` (09 §11 item 2). Legacy
+/// `desen/*.desen` folders remain readable.
 pub fn package_folder(given: Option<&Path>, cwd: &Path) -> Result<PathBuf, String> {
     if let Some(dir) = given {
         return Ok(dir.to_path_buf());
@@ -77,12 +79,25 @@ pub fn package_folder(given: Option<&Path>, cwd: &Path) -> Result<PathBuf, Strin
     if cwd.join("package.dsn").is_file() {
         return Ok(cwd.to_path_buf());
     }
+    let canonical = cwd.join("desen.package");
+    if canonical.is_dir() {
+        return Ok(canonical);
+    }
     let mut found = Vec::new();
     if let Ok(entries) = fs::read_dir(cwd.join("desen")) {
         for entry in entries.flatten() {
             let path = entry.path();
             if path.is_dir() && path.extension().is_some_and(|e| e == "desen") {
                 found.push(path);
+            } else if path.is_dir()
+                && let Ok(packages) = fs::read_dir(path)
+            {
+                for package in packages.flatten() {
+                    let path = package.path().join("desen.package");
+                    if path.is_dir() {
+                        found.push(path);
+                    }
+                }
             }
         }
     }
@@ -90,7 +105,7 @@ pub fn package_folder(given: Option<&Path>, cwd: &Path) -> Result<PathBuf, Strin
     match found.len() {
         1 => Ok(found.remove(0)),
         0 => Err("no package here: give a folder, or run in a folder with `package.dsn`".into()),
-        _ => Err("more than one `desen/*.desen` folder; give one with --package".into()),
+        _ => Err("more than one package under `desen/`; give one with --package".into()),
     }
 }
 
@@ -338,6 +353,28 @@ mod tests {
         assert_eq!(package_folder(None, &dir).unwrap(), dir.join("desen/app.desen"));
         fs::create_dir_all(dir.join("desen/other.desen")).unwrap();
         assert!(package_folder(None, &dir).is_err());
+        fs::write(dir.join("package.dsn"), MANIFEST).unwrap();
+        assert_eq!(package_folder(None, &dir).unwrap(), dir);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn finds_canonical_packages_without_using_the_manifest_name_as_the_folder_name() {
+        let dir = scratch("canonical-folder");
+        let pulled = dir.join("desen/acme/design/desen.package");
+        fs::create_dir_all(&pulled).unwrap();
+        assert_eq!(package_folder(None, &dir).unwrap(), pulled);
+        assert_eq!(package_folder(None, pulled.parent().unwrap()).unwrap(), pulled);
+        let legacy = dir.join("desen/previous.desen");
+        fs::create_dir_all(&legacy).unwrap();
+        assert!(package_folder(None, &dir).is_err(), "canonical and legacy candidates are ambiguous");
+        fs::remove_dir_all(legacy).unwrap();
+        fs::create_dir_all(dir.join("desen/other/design/desen.package")).unwrap();
+        assert!(package_folder(None, &dir).is_err(), "identities from different owners are ambiguous");
+        assert_eq!(package_folder(Some(&pulled), &dir).unwrap(), pulled);
+        let canonical = dir.join("desen.package");
+        fs::create_dir_all(&canonical).unwrap();
+        assert_eq!(package_folder(None, &dir).unwrap(), canonical);
         fs::write(dir.join("package.dsn"), MANIFEST).unwrap();
         assert_eq!(package_folder(None, &dir).unwrap(), dir);
         let _ = fs::remove_dir_all(&dir);

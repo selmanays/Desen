@@ -2,7 +2,7 @@
 
 Desen App is the designer-facing editor, formerly Playground. It is both the product we are developing and an ordinary Desen design used to prove the architecture. A designer must be able to create this editor, or a better application, using the same editor.
 
-- `app.desen/`: the design package; the running app starts empty and can open this package through Open project.
+- `desen.package/`: the design package; the running app starts empty and can open this package through Open project.
 - `docs/`: product versions, property input catalogue and manual checks.
 - `scripts/web.sh`, `scripts/macos.sh`: launch the app using the reusable platform shells.
 - `tests/`: the `desen-app-tests` development crate and app-specific acceptance tests.

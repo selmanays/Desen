@@ -30,7 +30,7 @@ const H: u32 = 800;
 const ROOT: &str = "screens/playground.dsn#playground";
 
 fn package() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../app.desen")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../desen.package")
 }
 
 fn archive() -> Vec<u8> {

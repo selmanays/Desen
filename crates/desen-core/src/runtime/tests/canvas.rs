@@ -43,7 +43,7 @@ fn texts(files: &[(&str, &str)]) -> Value {
 }
 
 fn playground() -> Value {
-    document("app/app.desen")
+    document("app/desen.package")
 }
 
 fn tasks() -> Value {

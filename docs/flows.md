@@ -55,8 +55,8 @@ Desen        sürüm 1'i paketleyip saklar; henüz bir repoya bağlı değil
 Geliştirici  desen package'ıyla Store'u reposuna çeker
     │
 Desen        repoya iki şey koyar:
-    │          desen/store.desen/    design package'ın kopyası, dokunulmaz
-    │          desen/bindings.json   sol tarafı dolu, sağ tarafı boş
+    │          desen/acme/store/desen.package/    design package'ın kopyası, dokunulmaz
+    │          desen/acme/store/bindings.json   sol tarafı dolu, sağ tarafı boş
     │
 Geliştirici  repoyu GitHub'da Desen'e bağlar (PR açılabilsin diye)
     │

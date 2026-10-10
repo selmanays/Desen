@@ -1,2 +1,0 @@
-sample inspectRelease
-  result: { identity: "desen/npm-release-trial", version: "1.0.0", engine: "1.0" }

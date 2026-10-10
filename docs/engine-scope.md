@@ -2,7 +2,7 @@
 
 Son güncelleme: 2026-10-10
 
-İlk engine'in [Desen App](../app/app.desen/)'i çalıştırmak için gerçeklemesi gereken language 1 alt kümesi. Alt küme iki kaynaktan çıkar: package'ın gerçekten kullandıkları ve onların altında engine'in yapması gerekenler. Kurallar spec'tedir; bu doküman sadece hangilerinin ilk engine'e girdiğini söyler ve section'lara bağlanır. Engine 1.0 yine language 1'in tamamını gerçekler; bu alt küme ilk kabul testinin ([sürüm 1](../app/docs/version-1.md)) sınırıdır ve [engineering.md](engineering.md)'deki adımların sırasını izler.
+İlk engine'in [Desen App](../app/desen.package/)'i çalıştırmak için gerçeklemesi gereken language 1 alt kümesi. Alt küme iki kaynaktan çıkar: package'ın gerçekten kullandıkları ve onların altında engine'in yapması gerekenler. Kurallar spec'tedir; bu doküman sadece hangilerinin ilk engine'e girdiğini söyler ve section'lara bağlanır. Engine 1.0 yine language 1'in tamamını gerçekler; bu alt küme ilk kabul testinin ([sürüm 1](../app/docs/version-1.md)) sınırıdır ve [engineering.md](engineering.md)'deki adımların sırasını izler.
 
 App’in kaynak alanı `app/` altında ayrıdır. Bu belge motorun genel yeteneklerini anlatır; motor App paketini, arayüzünü veya kabul testlerini içe almaz ([kaynak sınırı](decisions/app-source-boundary.md)).
 
@@ -40,7 +40,7 @@ Runtime, layout, text, renderer ve shell ise alt kümedir: app'in kendi `.dsn` d
 
 ## Dosya seçimi ve oturum
 
-Genel `invoke` altyapısı `system.file.open`, `system.directory.open` ve `system.store.create/open/read/write/history/export` isteklerini taşır. Sonuç `network.response` üzerinden gelir; diğer system request'ler henüz R7403 verir. Dosya yolları göreli, depoya erişim shell'in çalışan package'a verdiği opak capability'dir. `open`, seçilen klasörde geçmiş yoksa yalnız dosyaları okur; capability ve geçmiş üretmez. `create`, `open` ve `export` kullanıcı etkinleştirmesi ister; `read`, `write` ve `history` verilmiş capability ile arka planda çalışır. Kalıcı revision geçmişi depo klasöründe, `.desen` paketinin dışında tutulur; başarı dayanıklı yazmanın makbuzudur. Açma, otomatik kayıt, adlandırılmış kayıt noktası ve geçmişten geri yükleme akışları App tasarımındadır; engine App’i veya package adını tanımaz. `clear-history $s` yalnız oturumdaki genel undo stack’ini temizler.
+Genel `invoke` altyapısı `system.file.open`, `system.directory.open` ve `system.store.create/open/read/write/history/export` isteklerini taşır. Sonuç `network.response` üzerinden gelir; diğer system request'ler henüz R7403 verir. Dosya yolları göreli, depoya erişim shell'in çalışan package'a verdiği opak capability'dir. `open`, seçilen klasörde geçmiş yoksa yalnız dosyaları okur; capability ve geçmiş üretmez. `create`, `open` ve `export` kullanıcı etkinleştirmesi ister; `read`, `write` ve `history` verilmiş capability ile arka planda çalışır. Kalıcı revision geçmişi depo klasöründe, `desen.package` kaynaklarının dışında tutulur; başarı dayanıklı yazmanın makbuzudur. Açma, otomatik kayıt, adlandırılmış kayıt noktası ve geçmişten geri yükleme akışları App tasarımındadır; engine App’i veya package adını tanımaz. `clear-history $s` yalnız oturumdaki genel undo stack’ini temizler.
 
 Yayınlama App'in genel contract action'ıdır. Genel binding adapter gerçek HTTP isteğini gönderir; registry servisi doğrulanan paketi immutable archive olarak kaydeder ve semver sonucunu verir. Bu çağrı engine'e App'e özel yayın komutu eklemez.
 
