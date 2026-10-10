@@ -573,7 +573,7 @@ Shell bu denemelerde de aynı `bindings`'i verir. Hiçbiri yüklenemezse shell b
 ### 8.3 Engine version'ı
 
 1. Engine version'ı `MAJOR.MINOR.PATCH`'tir. MAJOR language major'üdür. MINOR `since` taşıyan yüzeyi büyütür. PATCH hata düzeltir ve `since` taşıyan hiçbir şeyi eklemez ya da kaldırmaz.
-2. npm `desen` package'ının version'ı, taşıdığı engine'in version'ıdır. Bir app'in engine version'ı onu build eden `desen` package'ının ya da native shell'e derlenen engine'in version'ıdır.
+2. npm `desen` package'ının `MAJOR.MINOR.PATCH` kısmı, taşıdığı engine'in version'ıdır. Ön sürümlerdeki ek (`1.0.0-beta.3` gibi) npm yayın sırasını belirtir; engine version'ı yine `1.0.0`'dır. Bir app'in engine version'ı, npm package'ında veya native shell'de taşınan engine'in version'ıdır; kayıt, karşılama ve compile cache bunu kullanır. Ön sürüm yayını `beta` etiketiyle yapılır.
 3. **Karşılama.** E engine'i R requirement'ını (`"MAJOR.MINOR"`) şu durumlardan birinde karşılar:
    - `E.major == R.major` ve `E.minor ≥ R.minor`;
    - `E.major == R.major + 1`.
