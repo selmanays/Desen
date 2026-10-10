@@ -4,6 +4,10 @@ Kurucunun sorgulamasıyla ortaya çıkan önemli konular. Her soru neyi açığa
 
 Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **uygulanıyor**, **kapandı**.
 
+## 2026-10-10 — Bağımsız tasarımla npm denemesi
+
+**Talimat.** Kurucu npm testlerinin App'in kendi tasarımı yerine App'te düzenlenebilen ayrı bir örnekle hazırlanmasını istedi. `trials/release-card/` kartı, gerçek yayın servisini bir contract action üzerinden okur. Tasarımcı kayıt/yayın akışı App'te; geliştirici pull, binding ve runtime denemesi aynı 8000 sunucusunda yapılır. Public registry kurulumu bu denemenin kapsamı değildir.
+
 ## 2026-10-10 — Ortak bakım ve GitHub main'e birleştirme
 
 **Talimat.** Kurucu performans, genel odak yönetimi ve dağıtımın sonraki aşamasını tamamlayıp güncel kodu GitHub main'e birleştirmemizi istedi. Bu mesaj Git push ve birleştirme onayıdır. App'in tasarımı ortak engine yeteneklerini kullanmaya devam eder.

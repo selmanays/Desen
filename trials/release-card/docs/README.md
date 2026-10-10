@@ -1,0 +1,51 @@
+# App → yayın → npm denemesi
+
+Bu örnek, Desen App’in kendi tasarımından bağımsızdır. Kartın görünümü, buton şablonu ve yanıtı gösteren davranışlar `../design.desen/` içinde tasarlanmıştır. Screen ölçüsü tasarımda 960 × 640 px olarak yazılıdır.
+
+## Tasarımcı tarafı
+
+1. App’i `http://127.0.0.1:8000/` adresinde aç.
+2. **Open project** ile `trials/release-card/design.desen` klasörünü seç.
+3. `release-card` page’ini aç. Kartın başlığını veya rengini Properties panelinden değiştir; butonun gövde ve metin Thing’lerini Templates altında inceleyebilirsin.
+4. **Save project** ile bir çalışma klasörü seç. Kayıt ve history, kaynak `.desen` klasörünün dışında tutulur.
+5. **Publish** aç; kayıtlı revision’ı seçip **Publish selected revision** düğmesine bas. Kimlik `desen/npm-release-trial` olarak kalmalı.
+
+Tuval tasarım gösterimidir; gerçek HTTP çağrısını aşağıdaki çalışan uygulamada dene. `samples/inspectRelease.dsn`, tasarım ortamının örnek verisidir; çalışan uygulama binding üzerinden gerçek yayın bilgisini okur.
+
+## Geliştirici tarafı
+
+Depo kökünde:
+
+```sh
+node trials/release-card/consumer.mjs
+```
+
+Komut, kurulu gerçek `desen@1.0.0-beta.3` paketini kullanır. Tasarımı npm CLI ile çeker; `inspectRelease` contract’ını mevcut 8000 yayın servisine bağlar; checker’dan geçirir ve geliştirici build’ini kaydeder. Yayın arşivinin SHA-256 değerini doğrular. npm paketindeki web runtime’ını aynı sunucuda hazırlar.
+
+Kurulu paket kaldırılırsa tekrar hazırlamak için:
+
+```sh
+npm install --prefix target/npm-beta-consumer --no-audit --no-fund --save-exact desen@1.0.0-beta.3
+```
+
+Ardından `http://127.0.0.1:8000/npm-trial/` adresini aç. **Yayın bilgisini oku** düğmesi gerçek HTTP isteği gönderir; paket kimliğini, tasarım sürümünü ve engine gereksinimini gösterir.
+
+Tasarımda başlığı değiştirip yeniden kaydet/yayınla; aynı komutu tekrar çalıştır ve deneme sayfasını yenile. Yeni tasarım görünmeli; geliştiricinin `bindings.json` bağlantıları korunmalı.
+
+## Dosyalar
+
+- Düzenlenebilir tasarım: `trials/release-card/design.desen/`
+- Geliştirici çalışma alanı: `target/release-card-consumer/`
+- Çekilen tasarım: `target/release-card-consumer/desen/npm-release-trial.desen/`
+- Geliştirici bağlantıları: `target/release-card-consumer/desen/bindings.json`
+- Çalışan npm örneği: `target/app-web/npm-trial/`
+
+`desen@1.0.0-beta.3`, engine ve geliştirici araçlarının npm sürümüdür. Kartın yayın sürümü ayrı olarak Desen registry tarafından verilir. Bu deneme yereldir; `desen.run` sunucusu kurulunca gerçek dağıtım ayrıca doğrulanacak.
+
+Otomatik hazırlık için `node trials/release-card/consumer.mjs --publish-fixture`, kaynak örneği doğrudan yerel registry’ye yayımlar. Bu seçenek App’in elle kayıt/yayın kontrolünün yerine geçmez.
+
+## Doğrulama — 10 Ekim 2026
+
+Gerçek npm checker’ı tasarımı diagnosticsiz kabul etti. Yerel registry’de `1.0.0` yayımlanıp çekildi; metin değişikliğiyle `1.0.1` yayımlanıp tekrar çekildi. Binding dosyası byte olarak korundu. Tarayıcıdaki npm runtime’ında butona basınca gerçek servis yanıtındaki `1.0.1` göründü; sample dosyası `1.0.0` taşıyor. Arşiv hash’i ve çekilen beş kaynak dosyası doğrulandı. Son koşunun teknik çıktısı `target/release-card-consumer/evidence.json` içindedir.
+
+App’te klasör açma ve elle kayıt/yayın akışını tasarımcı adımlarıyla kontrol et; bu turdaki otomatik yayın, App arayüzü kabulü olarak sayılmadı. Engine ve App kaynakları değiştirilmedi.
