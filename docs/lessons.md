@@ -2,6 +2,10 @@
 
 Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğrusunu söyleyen kaynak. En yeni ders en üsttedir.
 
+## 2026-10-10 — Paket çekmek çalıştırmak değildir
+
+Kopyalanan komutla pull başarılı olunca geliştirici akışını hazır saydım; npm paketinde tasarımı çalıştıracak komut henüz yoktu. Çekiş kanıtı çalışma kanıtının yerine geçmez. Bu akışın kabulü, yayımlanan npm sürümünün çekilmiş tasarımı gerçek tarayıcıda çalıştırmasını da kapsamalı.
+
 ## 2026-10-10 — İlk çekişe backend bağlantı adımlarını yükleme
 
 Geliştiriciye tasarımı çekmeyi anlatırken binding düzenleme ve build kaydını aynı başlangıç tarifine ekledim. İlk pull bunları istemiyordu; yayın adresini ortam değişkeniyle kurma ve elle komut yazma yükünü de kullanıcıya bıraktım. Yayın sonucu kopyalanabilir komutu sunmalı; geliştirici tasarımı tek komutla alıp bağlantıları kendi çalışma aşamasında kurmalı. Standart global npm kurulumu doğrudan `desen` komutunu sağlar.

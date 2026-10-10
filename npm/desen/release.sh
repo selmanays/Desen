@@ -3,7 +3,7 @@
 set -eu
 cd "$(dirname "$0")/../.."
 sh npm/desen/build.sh
-node --test npm/desen/tests/cli.test.mjs
+node --test npm/desen/tests/*.test.mjs
 node npm/desen/src/package.mjs
 mkdir -p target/npm-release
 npm pack ./npm/desen --ignore-scripts --json --pack-destination target/npm-release

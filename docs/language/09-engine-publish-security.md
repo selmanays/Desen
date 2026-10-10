@@ -686,7 +686,7 @@ Release, [decisions.md](../decisions.md)'deki temel kuralın app başına uygula
 
 ## 11. CLI
 
-1. CLI komutları `desen-cli`'dadır. Native binary ve npm `desen` package'ı (core ile CLI'ın WebAssembly build'i) aynı komutları ve aynı çıktıyı verir.
+1. Dil işlemlerini `desen-cli` yürütür; npm `desen` package'ı aynı core ve CLI'ın WebAssembly build'ini taşır. Ortak komutların dil denetimi ve çıktısı aynıdır. Sunucu başlatma gibi taşıyıcı işlemler platformun CLI katmanındadır; mevcut platform desteği [engine-scope](../engine-scope.md)'ta belirtilir.
 2. **Package klasörü.** `desen merge` ve `desen serve` dışındaki komutlar bir package klasöründe çalışır. Klasörü `--package <path>` verir. Verilmezse: bulunulan dizin `package.dsn` içeriyorsa odur; içermiyorsa `desen/` altındaki tek `*.desen` klasörüdür. İkisi de yoksa ya da birden çok klasör varsa kullanım hatasıdır.
 
 | Komut | Yaptığı |
@@ -698,10 +698,12 @@ Release, [decisions.md](../decisions.md)'deki temel kuralın app başına uygula
 | `desen upgrade <alias> [x.y.z]` | Bir `uses` pin'ini taşır: version verilmezse aynı major'ün en yeni version'ına. Aradaki yayınlanmış version'ların `renames`'ini package'a uygular ve yeni version'ı vendor eder. Major değiştiren bir taşıma açık bir version ister. |
 | `desen pull [owner/name] [--registry <url>] [--bindings <file>]` | Package'ı `desen/<name>.desen/`'e çeker ve `bindings.json`'ı kaydeder. İlk çekişte `owner/name` gerekir; en yeni yayınlanmış version'ı çeker ve sol tarafları dolu, sağ tarafları boş bir `bindings.json` yazar. İlk çekiş binding kurulumunu veya build kaydını beklemez. Sonraki çekişler, o `bindings.json` ve CLI'ın engine'i için release edilmiş en yeni version'ı çeker (§10.3). |
 | `desen register [--registry <url>] [--bindings <file>]` | `bindings.json`'ın içeriğini bir app build'i için Desen'e kaydeder. App build'leri bunu build sırasında çalıştırır. |
+| `desen run [--package <path>] [--bindings <file>] [--port N]` | Package klasörü kuralıyla seçilen tasarımı, kurulu npm package'ındaki web engine ile yerel tarayıcı uygulaması olarak çalıştırır. Sunucu yalnız loopback adresinde dinler; varsayılan port 8000'dir. Birden çok package varsa `--package` gerekir. Registry sunucusu başlatmaz; tasarım kaynağını veya geliştiricinin binding dosyasını değiştirmez. |
 | `desen serve [--port N] [--package <path>] [dir]` | Geliştirme için `dir`'i yerel bir HTTP sunucusuyla sunar: sadece loopback adresinde, dizin listelemeden ve `dir`'in dışına çıkmadan. `--package` verilirse `/app.dsnpkg`, o package klasörünün her istekte yeniden kurulan archive'ıdır (§7.1); web shell package'ı oradan yükler. Bu komut §2'deki package klasörü kuralına uymaz: package'ı sadece `--package` verir. |
 
 3. `pull` ve `register`'da `--bindings` verilmezse dosya `desen/bindings.json`'dır. `check` deploy check'i sadece `--bindings` verildiğinde çalıştırır.
    Yayın servisi adresini `--registry` verir; yoksa `DESEN_REGISTRY` kullanılır. İki seçenek herhangi bir sırada yazılabilir. Adres HTTPS olmalıdır; yerel geliştirmede loopback HTTP kullanılabilir. Adres tasarım kaynağına veya geliştiricinin binding endpoint'lerine yazılmaz.
+   `run`, `--bindings` verilmezse bulunulan dizindeki `desen/bindings.json`'ı varsa kullanır; yoksa tasarım bindings verilmeden açılır. Açıkça seçilmiş binding dosyası yoksa kullanım hatasıdır. Komut HTTP adresini yazar; tarayıcıyı kullanıcı açar. Başka uygulamanın önbelleğindeki package'a düşmez.
 4. **Çıktı.** `text` biçiminde her diagnostic bir satırdır: `<path>:<line>:<col>: <E|W> <code> <message>`. Path'ler bulunulan dizine görelidir. `json` biçimi `list<desen::Diagnostic>`'in JSON'udur ([10](10-diagnostics.md)).
 5. **Exit kodları.** `0` başarı, warning'ler olsa da. `1` bir error diagnostic'i, `fmt`'nin yazamadığı bir dosya, bir merge conflict'i ya da başarısız bir registry işlemi. `2` kullanım hatası.
 6. `desen --version` CLI'ın engine version'ını yazar.

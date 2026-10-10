@@ -22,7 +22,17 @@ Komutu doğrudan terminalde kullanmak için bir kez `npm install --global desen@
 desen pull desen/npm-release-trial --registry "http://127.0.0.1:8000/"
 ```
 
-Bu adres mevcut yerel deneme içindir; başka cihazda çalışan geliştiriciye public HTTPS servis adresi gerekir. Tasarım `desen/npm-release-trial.desen/`, bağlantı iskeleti `desen/bindings.json` içine gelir. Backend endpoint'lerini kurmak ilk çekişin önkoşulu değildir. Yeni komut seçeneği npm’de yayımlanan `1.0.0-beta.4` paketindedir; `beta` etiketi bu sürüme gider.
+Bu adres mevcut yerel deneme içindir; başka cihazda çalışan geliştiriciye public HTTPS servis adresi gerekir. Tasarım `desen/npm-release-trial.desen/`, bağlantı iskeleti `desen/bindings.json` içine gelir. Backend endpoint'lerini kurmak ilk çekişin önkoşulu değildir.
+
+Çekişten sonra aynı klasörde:
+
+```sh
+desen run
+```
+
+Terminalin verdiği adresi tarayıcıda aç. Komut kurulu npm paketinin web engine'ini kullanır; App'i veya registry'yi başlatmaz. Varsayılan port 8000'dir; aynı cihazda bu portu kullanan App sunucusunu önce kapat. Başka package veya bağlantı dosyası için `--package` ve `--bindings`, geliştiricinin kendi ortamındaki port seçimi için `--port` kullanılabilir. `desen/bindings.json` varsa otomatik kullanılır; yoksa görünüm bağlantısız açılır. Bu örneğin **Yayın bilgisini oku** çağrısı için geliştirici bu dosyada gerçek `inspectRelease` endpoint'ini kurar; ilk görünüm bunu beklemez.
+
+`--registry` çekiş seçeneği `1.0.0-beta.4` ile geldi. `run` içeren `1.0.0-beta.5` npm’de `beta` etiketiyle yayımlandı. Doğrudan npm’den kurulan komut, `target/handoff-npm-developer` içindeki gerçek çekişi App/registry kapalıyken tarayıcıda açtı. Arşiv hash’i hazırlanan paketle eşleşti; 29 npm testi ve bağımsız inceleme geçti. Görsel kanıt: `target/npm-run-proof.png`. Kartın backend çağrısı için endpoint kurulmadı; bu doğrulama ilk görünümü kapsar.
 
 ## Otomatik entegrasyon kontrolü
 

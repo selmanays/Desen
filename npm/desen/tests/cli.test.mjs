@@ -53,7 +53,7 @@ test('prepack accepts prereleases only for the actual bundled engine version', a
   try {
     await mkdir(join(cwd, 'src'));
     await writeFile(join(cwd, 'src/package.mjs'), await readFile(join(root, 'src/package.mjs')));
-    for (const path of ['src/cli.mjs', 'bin', 'web']) await symlink(join(root, path), join(cwd, path));
+    for (const path of ['src/cli.mjs', 'src/run.mjs', 'bin', 'web']) await symlink(join(root, path), join(cwd, path));
     for (const version of ['1.0.0', '1.0.0-beta.3', '1.0.0-preview.0']) {
       await writeFile(join(cwd, 'package.json'), JSON.stringify({ ...manifest, version }));
       assert.match(execFileSync(process.execPath, ['src/package.mjs'], { cwd, encoding: 'utf8' }), /engine ready/u);

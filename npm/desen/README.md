@@ -19,8 +19,24 @@ desen pull owner/name --registry https://registry.example.com/
 
 No binding setup or build registration is required for the first pull. It
 verifies the archive hash, package identity, version and engine,
-then writes `desen/name.desen/` and `desen/bindings.json`. Fill the binding endpoints
-in that JSON file. The published source belongs to the designer.
+then writes `desen/name.desen/` and `desen/bindings.json`. Start the pulled design:
+
+```sh
+desen run
+```
+
+Open the HTTP address printed in the terminal. The command finds the same
+package as `check`, serves the installed npm web engine on loopback port 8000,
+and reads the actual `desen/bindings.json` when present. Use `--port 3000` if
+another application occupies port 8000; `--package dir` selects a package
+explicitly and `--bindings file` selects another binding file. Source and
+bindings are read again when the page reloads. The developer repository is
+not exposed as a static directory and no source files are generated or changed.
+
+The initial design can render before endpoints are connected. Fill the binding
+endpoints in that JSON file to run backend actions. Missing connections remain
+engine diagnostics; the CLI never chooses an API address. The published source
+belongs to the designer.
 
 ```sh
 desen check --bindings desen/bindings.json
@@ -46,5 +62,5 @@ exported from `desen`; the headless browser engine is exported from `desen/engin
 
 From the source repository, `sh npm/desen/release.sh` builds, tests and writes a
 local npm tarball under `target/npm-release/`. It does not upload the package.
-The native CLI currently provides `check`, `fmt` and `serve`; remote distribution
-commands use this npm CLI.
+The native CLI currently provides `check`, `fmt` and the static-file `serve`
+utility. Remote distribution and `run` use this npm CLI.

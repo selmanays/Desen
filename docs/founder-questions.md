@@ -4,6 +4,12 @@ Kurucunun sorgulamasıyla ortaya çıkan önemli konular. Her soru neyi açığa
 
 Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **uygulanıyor**, **kapandı**.
 
+## 2026-10-10 — Çekilen tasarımı çalıştırma komutu
+
+**Kurucunun isteği.** `desen pull` ile tasarımı kendi klasörüne çektikten sonra geliştiricinin bunu yine npm komutuyla çalıştırmasını istedi. Ardından komut adını “desen serve yerine desen run” olarak seçti; dağıtım alan adının da `desen.run` olacağını hatırlattı.
+
+**Durum: kapandı.** npm `desen run`, standart package bulma kuralıyla tasarımı seçip paketteki web engine ile loopback'te çalıştırır. `--package`, `--bindings` ve `--port` açık seçeneklerdir. `1.0.0-beta.5` yayımlandı; gerçek npm kurulumu ve çekilmiş tasarımın tarayıcıda açılması doğrulandı. Bu yerel çalışma komutu public registry kurulumu veya yeni bir App backend'i değildir. Native CLI'ın mevcut `serve` komutu korunur; bu aşama native `run` desteği eklemez.
+
 ## 2026-10-10 — Yayından geliştiriciye tek komut
 
 **Talimat.** Kurucu, yayın sonrası App'in kopyalanabilir bir `desen` komutu göstermesini ve geliştiricinin tek komutla kendi reposuna tasarımı çekmesini istedi. Doğrudan terminal komutu standart global npm kurulumuyla sağlanır. İlk pull binding kurulumunu beklemez; gerçek backend bağlantısı geliştiricinin sonraki işidir. Yayın adresi komutta taşınır; tasarım kaynağına yazılmaz. Yerel denemeye özel ürün kodu eklenmez.

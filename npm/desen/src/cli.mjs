@@ -1,4 +1,4 @@
-import { readFile, readdir, lstat, mkdir, writeFile, link, unlink, rmdir, rm, open, rename } from 'node:fs/promises';
+import { readFile, readdir, lstat, realpath, mkdir, writeFile, link, unlink, rmdir, rm, open, rename } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { dirname, basename, resolve, relative, join, sep, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -20,7 +20,7 @@ export async function rust(input, wasm = process.env.DESEN_CLI_WASM ?? join(root
   return JSON.parse(Buffer.from(api.memory.buffer, api.desen_cli_output_ptr(), length).toString('utf8'));
 }
 
-async function folder(given, cwd) {
+export async function folder(given, cwd) {
   if (given) return resolve(cwd, given);
   if (await exists(join(cwd, 'package.dsn'))) return cwd;
   const candidates = (await readdir(join(cwd, 'desen'), { withFileTypes: true }).catch(() => []))
@@ -30,20 +30,30 @@ async function folder(given, cwd) {
 }
 async function exists(path) { return lstat(path).then(() => true, (error) => { if (error.code === 'ENOENT') return false; throw error; }); }
 
-async function filesOf(dir) {
+export async function filesOf(dir) {
+  const base = await realpath(dir);
   const files = Object.create(null), notRegular = [];
   let size = 0;
   async function walk(parts) {
-    const entries = await readdir(join(dir, ...parts), { withFileTypes: true });
+    const directory = join(base, ...parts);
+    if (await realpath(directory) !== directory) throw new Error('package directory changed or contains a symbolic link');
+    const entries = await readdir(directory, { withFileTypes: true });
     for (const entry of entries) {
       if (entry.name.startsWith('.')) continue;
       const path = [...parts, entry.name].join('/');
       if (!safePath(path)) throw new Error('invalid package path');
       if (entry.isDirectory()) await walk([...parts, entry.name]);
       else if (entry.isFile()) {
-        const handle = await open(join(dir, path), constants.O_RDONLY | constants.O_NOFOLLOW);
+        const target = join(base, path);
+        if (await realpath(target) !== target) throw new Error('package file changed or contains a symbolic link');
+        const handle = await open(target, constants.O_RDONLY | constants.O_NOFOLLOW);
         let bytes;
-        try { if (!(await handle.stat()).isFile()) throw new Error('package path is no longer a regular file'); bytes = await handle.readFile(); }
+        try {
+          const stat = await handle.stat();
+          if (!stat.isFile()) throw new Error('package path is no longer a regular file');
+          if (stat.size > 64 * 1024 * 1024) throw new Error('package size limit exceeded');
+          bytes = await handle.readFile();
+        }
         finally { await handle.close(); }
         size += bytes.length;
         if (bytes.length > 64 * 1024 * 1024 || size > 256 * 1024 * 1024) throw new Error('package size limit exceeded');
@@ -313,7 +323,8 @@ export async function pull(identity, { cwd = process.cwd(), registry = process.e
 export async function main(args, { cwd = process.cwd(), out = console.log, err = console.error } = {}) {
   if (args[0] === '--version') { out(`desen ${(await rust({ operation: 'version' })).version}`); return 0; }
   const command = args.shift();
-  if (!command || ['help', '--help'].includes(command)) { out('usage: desen check|fmt [--package dir] | pull [owner/name] [--registry URL] [--bindings file] | register [--registry URL] [--bindings file]'); return 0; }
+  if (!command || ['help', '--help'].includes(command)) { out('usage: desen check|fmt [--package dir] | pull [owner/name] [--registry URL] [--bindings file] | register [--registry URL] [--bindings file] | run [--package dir] [--bindings file] [--port N]'); return 0; }
+  if (command === 'run') return (await import('./run.mjs')).mainRun(args, { cwd, out, err });
   if (command === 'pull' || command === 'register') {
     const identity = command === 'pull' && args[0] && !args[0].startsWith('-') ? args.shift() : undefined;
     const options = new Map();

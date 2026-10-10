@@ -1,6 +1,6 @@
 # Desen App sürüm 1: insan koşusu ve görsel kontrol
 
-Son güncelleme: 2026-10-09
+Son güncelleme: 2026-10-10
 
 Kurucunun Desen App sürüm 1'i elle denemesi için iki liste: kısa koşu ve görsel kontrol ([sürüm 1](version-1.md), Başarı ölçütü).
 
@@ -25,6 +25,7 @@ Web ve registry için `sh app/scripts/web.sh`, native App için `sh app/scripts/
 - [ ] App’in kendi `app/app.desen` paketini Open project ile açıp yeni depoya kaydet; History ve Publish template’lerini tuvalde incele.
 - [ ] Eksik taslağı kaydet; Publish hata versin. Geçerli entry screen’i olan bir tasarımın kayıt revision’ını yayınla; sonuç kimlik ve sürümü göstersin.
 - [ ] Başarılı yayından sonra komut görünsün; Copy command ile kopyala. Global npm kurulumundan sonra ayrı boş geliştirici klasöründe bu tek `desen pull … --registry …` komutunu çalıştır; tasarım ve binding iskeleti gelsin. Yayın başarısızsa yeni komut üretilmesin. Public adres kurulana kadar loopback komutunu aynı bilgisayarda dene.
+- [ ] `run` içeren npm sürümünde geliştirici aynı klasörde `desen run` çalıştırsın; verilen yerel adresi açınca çekilen tasarım görünsün. Birden fazla package varsa `--package` seçimi istensin. App/registry sunucusu kapalıyken de tasarım açılabilsin; contract çağrıları yalnız gerçek binding'leriyle çalışsın. Aynı cihazdaki elle denemede 8000'i kullanan App sunucusunu önce kapat.
 - [ ] Yayından sonra tasarımı değiştir; önceki yayın değişmesin. Yeniden yayınla; yeni sürüm oluşsun.
 - [ ] Web ve macOS’ta aynı kayıt/yayın akışlarını dene. Registry kapalıysa hata gör; kaydedilmiş tasarım ve son başarılı yayın bilgisi kaybolmasın.
 - [ ] Geliştirici binding’leri doldurup `desen register --registry …` çalıştırsın. Tasarımcı yeni uygun sürüm yayınladığında App'in verdiği çekiş komutu kaynak kopyasını yenilesin ve binding metnini korusun; yerel kaynak değişikliğini ezmesin. Yeni binding isteyen bir yayında önceki uygun sürüm gelsin.
