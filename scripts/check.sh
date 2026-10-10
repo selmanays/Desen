@@ -21,6 +21,7 @@ cargo test --release --quiet -p desen-app-tests --test app_rebuild -- --ignored 
 cargo build -p desen-shell-web --target wasm32-unknown-unknown --release --quiet
 # The macOS shell builds elsewhere too: its AppKit bridge is gated to macOS.
 cargo check -p desen-shell-macos --target wasm32-unknown-unknown --quiet
+python3 -B -m unittest discover -s tools/distribution/tests
 sh npm/desen/build.sh
 node --test npm/desen/tests/*.test.mjs
 node crates/desen-shell-web/web/tests/wire.test.mjs

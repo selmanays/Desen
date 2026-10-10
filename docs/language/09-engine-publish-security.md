@@ -34,7 +34,7 @@ package archive ─verify hash→ files ─parse→ desen::Package ◀── the
 | `desen-store` | Genel sürümlü dosya deposu ve güvenli native dosya erişimi | `desen-core` |
 
 1. Renderer crate'leri sadece `desen-frame`'e bağlıdır. Renderer'ın dili görmediğini böylece derleyici garanti eder.
-2. `desen-frame`, `desen-core`, `desen-render-cpu` ve `desen-shell` `#![forbid(unsafe_code)]` taşır. CLI dosya işlemleri ve kayıt modeli güvenli Rust'tır. `unsafe` yalnız platform köprülerinde bulunur: shell işletim sistemi/bellek sınırı, CLI WebAssembly byte aktarımı ve `desen-store` dosya descriptor erişimi. Her blok güvenlik gerekçesini taşır ([mühendislik kuralları](../engineering.md)).
+2. `desen-frame`, `desen-core`, `desen-render-cpu` ve `desen-shell` `#![forbid(unsafe_code)]` taşır. CLI dosya işlemleri ve kayıt modeli güvenli Rust'tır. `unsafe` yalnız platform köprülerinde bulunur: shell işletim sistemi/bellek sınırı, CLI WebAssembly byte aktarımı, CLI işletim sistemi ağ/atomik klasör erişimi ve `desen-store` dosya descriptor erişimi. Her blok güvenlik gerekçesini taşır ([mühendislik kuralları](../engineering.md)).
 3. Bu bölümdeki Frame, mesaj ve request type'ları `desen-frame`'in Rust type'larıdır. Dilde görünmezler ve `desen::` namespace'inde değildirler. Aşağıdaki type gösterimleri Desen kodu değil, bu verinin şemasıdır. Alanlarda geçen `Blend`, `Filter`, `Cursor`, `Environment`, `PointerButton` ve `Permission` dilin `desen::` type'larıdır ve aynı üyeleri taşır ([05](05-expressions-types-functions.md)).
 
 ## 2. Sınır kuralı
@@ -573,7 +573,7 @@ Shell bu denemelerde de aynı `bindings`'i verir. Hiçbiri yüklenemezse shell b
 ### 8.3 Engine version'ı
 
 1. Engine version'ı `MAJOR.MINOR.PATCH`'tir. MAJOR language major'üdür. MINOR `since` taşıyan yüzeyi büyütür. PATCH hata düzeltir ve `since` taşıyan hiçbir şeyi eklemez ya da kaldırmaz.
-2. npm `desen` package'ının `MAJOR.MINOR.PATCH` kısmı, taşıdığı engine'in version'ıdır. Ön sürümlerdeki ek (`1.0.0-beta.3` gibi) npm yayın sırasını belirtir; engine version'ı yine `1.0.0`'dır. Bir app'in engine version'ı, npm package'ında veya native shell'de taşınan engine'in version'ıdır; kayıt, karşılama ve compile cache bunu kullanır. Ön sürüm yayını `beta` etiketiyle yapılır.
+2. Bağımsız CLI dağıtımının ve isteğe bağlı npm `desen` package'ının `MAJOR.MINOR.PATCH` kısmı, taşıdığı engine'in version'ıdır. Ön sürümlerdeki ek (`1.0.0-beta.8` gibi) dağıtım yayın sırasını belirtir; engine version'ı yine `1.0.0`'dır. Bir app'in engine version'ı, kullandığı runtime'ın taşıdığı engine'in version'ıdır; kayıt, karşılama ve compile cache bunu kullanır. npm ön sürüm yayını `beta` etiketiyle yapılır.
 3. **Karşılama.** E engine'i R requirement'ını (`"MAJOR.MINOR"`) şu durumlardan birinde karşılar:
    - `E.major == R.major` ve `E.minor ≥ R.minor`;
    - `E.major == R.major + 1`.
@@ -676,7 +676,7 @@ Release, [decisions.md](../decisions.md)'deki temel kuralın app başına uygula
    - package'ın yeni kopyası (geliştiricinin seçtiği kaynak klasörü; varsayılan `desen.package/`);
    - `bindings.json`'da eksik satırların iskeleti: sol tarafları dolu, sağ tarafları boş;
    - `data` ve `action` rename'leri için anahtar taşımaları;
-   - engine karşılanmıyorsa `desen` npm package'ının version artışı.
+   - engine karşılanmıyorsa kullanılan Desen runtime'ının version artışı; dağıtım kanalı npm olmak zorunda değildir.
 4. Tasarımcı editor'de o app için "geliştirici bekleniyor" durumunu görür. PR merge edilip yeni `bindings.json` kaydedilince version o app'e release edilir.
 
 ### 10.4 Rollback
@@ -686,7 +686,7 @@ Release, [decisions.md](../decisions.md)'deki temel kuralın app başına uygula
 
 ## 11. CLI
 
-1. Dil işlemlerini `desen-cli` yürütür; npm `desen` package'ı aynı core ve CLI'ın WebAssembly build'ini taşır. Ortak komutların dil denetimi ve çıktısı aynıdır. Sunucu başlatma gibi taşıyıcı işlemler platformun CLI katmanındadır; mevcut platform desteği [engine-scope](../engine-scope.md)'ta belirtilir.
+1. `check`, `fmt`, `pull`, `register` ve `run` genel Rust `desen-cli` komutlarıdır. Bağımsız kurulum Node veya npm gerektirmez. İsteğe bağlı npm `desen` package'ı komutları aynı native binary'ye yönlendirir; web SDK'sını ayrıca taşır. Mevcut platform desteği [engine-scope](../engine-scope.md)'ta belirtilir.
 2. **Package klasörü.** Mevcut kaynağı okuyan komutlarda klasörü `--package <path>` verir. `pull`, ilk çekişte yeni kaynak klasörünü oluşturabilir; hedef kuralı aşağıdaki komut tablosundadır. `merge` kendi kaynak yollarını, `serve` ise yalnız açık `--package` seçimini kullanır. Verilmezse: bulunulan dizin `package.dsn` içeriyorsa odur; yoksa `desen.package/` altındaki kaynaktır; o da yoksa önceki çekiş düzenlerinden `desen/<owner>/<name>/desen.package/` ve `desen/*.desen` altındaki tek pakettir. Bu eski konumlar yalnız mevcut kaynakları keşfetmek içindir; yeni çekişler bunları üretmez. Hiç aday yoksa veya birden çok aday varsa kullanım hatasıdır.
 
 | Komut | Yaptığı |
@@ -698,7 +698,7 @@ Release, [decisions.md](../decisions.md)'deki temel kuralın app başına uygula
 | `desen upgrade <alias> [x.y.z]` | Bir `uses` pin'ini taşır: version verilmezse aynı major'ün en yeni version'ına. Aradaki yayınlanmış version'ların `renames`'ini package'a uygular ve yeni version'ı vendor eder. Major değiştiren bir taşıma açık bir version ister. |
 | `desen pull [owner/name] [--package <path>] [--registry <url>] [--bindings <file>]` | Yeni package'ı varsayılan olarak repo kökündeki `desen.package/`'e, açık `--package` varsa o kaynak klasörüne çeker ve `bindings.json`'ı kaydeder. İlk çekişte `owner/name` gerekir; en yeni yayınlanmış version'ı çeker ve sol tarafları dolu, sağ tarafları boş bir `bindings.json` yazar. İlk çekiş binding kurulumunu veya build kaydını beklemez. Sonraki çekişler, o `bindings.json` ve CLI'ın engine'i için release edilmiş en yeni version'ı çeker (§10.3). Aynı kimliğin eski kaynak konumu varsa yerinde güncellenir; kendiliğinden taşınmaz. Başka kimliğe ait hedef dosyaları değiştirmeden hata verir. Açık hedef seçilmeden aynı kimlikte birden fazla kaynak varsa `--package` ile seçim ister. |
 | `desen register [--package <path>] [--registry <url>] [--bindings <file>]` | `bindings.json`'ın içeriğini bir app build'i için Desen'e kaydeder. App build'leri bunu build sırasında çalıştırır. |
-| `desen run [--package <path>] [--bindings <file>] [--port N]` | Package klasörü kuralıyla seçilen tasarımı, kurulu npm package'ındaki web engine ile yerel tarayıcı uygulaması olarak çalıştırır. Sunucu yalnız loopback adresinde dinler; varsayılan port 8000'dir. Birden çok package varsa `--package` gerekir. Registry sunucusu başlatmaz; tasarım kaynağını veya geliştiricinin binding dosyasını değiştirmez. |
+| `desen run [--package <path>] [--bindings <file>] [--port N]` | Package klasörü kuralıyla seçilen tasarımı, CLI'ın kendi kurulumunda taşınan web engine ile yerel tarayıcı uygulaması olarak çalıştırır. Sunucu yalnız loopback adresinde dinler; varsayılan port 8000'dir. Birden çok package varsa `--package` gerekir. Registry sunucusu başlatmaz; tasarım kaynağını veya geliştiricinin binding dosyasını değiştirmez. |
 | `desen serve [--port N] [--package <path>] [dir]` | Geliştirme için `dir`'i yerel bir HTTP sunucusuyla sunar: sadece loopback adresinde, dizin listelemeden ve `dir`'in dışına çıkmadan. `--package` verilirse `/app.dsnpkg`, o package klasörünün her istekte yeniden kurulan archive'ıdır (§7.1); web shell package'ı oradan yükler. Bu komut §2'deki package klasörü kuralına uymaz: package'ı sadece `--package` verir. |
 
 3. `pull`, `register` ve `run` için `--bindings` verilmezse dosya seçilen kaynak klasörünün kardeşi `bindings.json`'dır: varsayılan yeni çekişte repo kökündeki `bindings.json`. Eski `desen/<name>.desen` çekişleri kardeş `desen/bindings.json` kullanmaya devam eder. `check` deploy check'i sadece `--bindings` verildiğinde çalıştırır.
@@ -709,6 +709,7 @@ Release, [decisions.md](../decisions.md)'deki temel kuralın app başına uygula
 5. **Exit kodları.** `0` başarı, warning'ler olsa da. `1` bir error diagnostic'i, `fmt`'nin yazamadığı bir dosya, bir merge conflict'i ya da başarısız bir registry işlemi. `2` kullanım hatası.
 6. `desen --version` CLI'ın engine version'ını yazar.
 7. Package test dosyaları language 1'in dışındadır, bu yüzden test komutu yoktur. Engine testleri Rust test suite'indedir ve `cargo test` ile çalışır.
+8. Bağımsız kurulum Desen sunucusundan açıkça seçilmiş sürümün hedef arşivini indirir; hash, engine ve platform bilgilerini doğrular. `desen` binary'si ve kendi web runtime'ı birlikte kurulur. npm bu kurulumun koşulu değildir. Dağıtım ayrıntıları [bağımsız CLI kararında](../decisions/native-cli-distribution.md) yer alır.
 
 ## 12. Güvenlik ve sandbox
 
@@ -798,7 +799,7 @@ thing autosave
 
 1. Dosya ve decoder sınırları [02](02-package.md)'de, runtime sınırları [07](07-runtime.md)'dedir. Aynı image sınırları kullanıcı dosyalarına ve indirilen image'lara da uygulanır.
 2. SVG'de DOCTYPE, entity'ler ve dış referanslar yasaktır ([02](02-package.md)).
-3. Core hiçbir girdi yüzünden panic olmaz. Dil, renderer ve CLI dosya işlemlerinde `unsafe` yoktur; platform köprüleri §1.2'de sınırlandırılır.
+3. Core hiçbir girdi yüzünden panic olmaz. Dil, renderer ve CLI dosya işlemlerinin platformdan bağımsız katmanında `unsafe` yoktur; platform köprüleri §1.2'de sınırlandırılır.
 4. Tek bir cevap ya da chunk'ın boyutu sınırlıdır; aşan cevap `network` hatasıdır (R7303).
 
 ### 12.8 Bütünlük

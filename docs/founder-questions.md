@@ -4,6 +4,16 @@ Kurucunun sorgulamasıyla ortaya çıkan önemli konular. Her soru neyi açığa
 
 Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **uygulanıyor**, **kapandı**.
 
+## 2026-10-10 — Geliştirici dağıtımında npm zorunluluğu
+
+**Soru.** npm bağımsızlık ilkesini ihlal ediyor mu; ana geliştirici aracı kendi sunucumuzdan indirilebilir, npm isteğe bağlı kalabilir mi?
+
+**Kurucunun kararı.** “pull, register ve run genel Rust CLI’da olsun; desen kendi sunucumuzdan npm ve Node gerektirmeden kurulabilsin. npm isteğe bağlı kalsın, belgeleri de güncelle.” Uygulama bu talimatla yürür; public sunucu kurulumu veya npm yüklemesi yapılmış sayılmaz. Kapsam ve platform sınırı [bağımsız CLI kararında](decisions/native-cli-distribution.md).
+
+**Ayrım.** Kurucu npm’in bir marketplace olduğunu hatırlattı. npm kullanmak tek başına mimari bağımlılık değildir. Motor ve bağımsız CLI Node’dan bağımsızdır. `npm install desen@beta` web SDK’yı, global npm kurulumu aynı Rust komutuna yönlendiren katmanı sağlar; bu npm katmanı Node 22+ ister. Kendi sunucusundaki arşiv, Node kullanmayan CLI kurulumu için alternatiftir.
+
+**Uygulama: kapandı.** Rust CLI, bağımsız arşiv/kurulum ve npm yönlendirmesi hazır. Tam kapı ve üç arayüzden yeniden kurma testi geçti; bağımsız inceleme tamamlandı. Apple Silicon macOS'ta yerel arşivden kurulan CLI, PATH'te Node/npm/Rust araçları olmadan App'ten yayımlanmış kartı çekti, denetledi, build kaydetti ve gerçek tarayıcıda çalıştırdı; düğmenin tasarlanmış davranışı da denendi. App tasarımı değişmedi. `beta.8` arşivi ve npm tarball'ı yerelde hazır; public npm `beta.7` olarak kalır. Genel sunucu kurulumu ve yeni npm yayını ayrı adımlardır.
+
 ## 2026-10-10 — App'in kendi projesini ortak kayıt düzenine taşıma
 
 **Kurucunun isteği.** App'in kendi tasarımı da release-card gibi kayıtlı proje kökünü kullansın; taşıma gerçek App kaydetme akışıyla yapılsın ve belgeler güncellensin.

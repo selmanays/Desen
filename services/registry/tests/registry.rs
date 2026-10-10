@@ -333,6 +333,59 @@ fn exchange_at(
 }
 
 #[test]
+fn registry_serves_only_explicit_native_cli_release_files() {
+    let temp = Temp::new();
+    let releases = temp.0.join("cli-release");
+    let version = releases.join("releases/1.0.0-beta.8");
+    fs::create_dir_all(&version).unwrap();
+    fs::write(releases.join("install.sh"), b"#!/bin/sh\n").unwrap();
+    fs::write(version.join("manifest.json"), b"{\"version\":\"1.0.0-beta.8\"}").unwrap();
+    fs::write(version.join("SHA256SUMS"), b"checksums\n").unwrap();
+    fs::write(version.join("desen-1.0.0-beta.8-aarch64-apple-darwin.tar.gz"), b"archive").unwrap();
+    fs::write(version.join("operator-secret"), b"secret").unwrap();
+    let token = temp.0.join("token");
+    fs::write(&token, "0123456789abcdef0123456789abcdef").unwrap();
+    let args = [
+        "--root",
+        temp.0.join("store").to_str().unwrap(),
+        "--token-file",
+        token.to_str().unwrap(),
+        "--cli-releases",
+        releases.to_str().unwrap(),
+        "--port",
+        "0",
+    ]
+    .map(str::to_owned);
+    let options = Options::parse(&args).unwrap();
+    for (path, bytes) in [
+        ("/install.sh", b"#!/bin/sh\n".as_slice()),
+        ("/releases/1.0.0-beta.8/manifest.json", b"{\"version\":\"1.0.0-beta.8\"}".as_slice()),
+        ("/releases/1.0.0-beta.8/SHA256SUMS", b"checksums\n".as_slice()),
+        ("/releases/1.0.0-beta.8/desen-1.0.0-beta.8-aarch64-apple-darwin.tar.gz", b"archive".as_slice()),
+    ] {
+        assert_eq!(exchange(&options, "GET", path, false, b"", ""), (200, bytes.to_vec()));
+        assert_eq!(exchange(&options, "HEAD", path, false, b"", ""), (200, Vec::new()));
+    }
+    for path in [
+        "/releases/1.0.0-beta.8/operator-secret",
+        "/releases/../token",
+        "/releases/01.0.0/manifest.json",
+        "/releases/1.0.0-beta.8/desen-2.0.0-aarch64-apple-darwin.tar.gz",
+        "/releases/1.0.0-beta.8/%2e%2e/token",
+    ] {
+        assert_eq!(exchange(&options, "GET", path, false, b"", "").0, 404, "{path}");
+    }
+    let disabled = Options { cli_releases: None, ..options.clone() };
+    assert_eq!(exchange(&disabled, "GET", "/install.sh", false, b"", "").0, 404);
+    #[cfg(unix)]
+    {
+        fs::remove_file(version.join("SHA256SUMS")).unwrap();
+        std::os::unix::fs::symlink(&token, version.join("SHA256SUMS")).unwrap();
+        assert_eq!(exchange(&options, "GET", "/releases/1.0.0-beta.8/SHA256SUMS", false, b"", "").0, 404);
+    }
+}
+
+#[test]
 fn publication_receipt_returns_the_bound_registry_without_changing_immutable_metadata() {
     let temp = Temp::new();
     let token_file = temp.0.join("token.txt");
@@ -340,6 +393,7 @@ fn publication_receipt_returns_the_bound_registry_without_changing_immutable_met
     let options = Options {
         root: temp.0.join("data"),
         web: None,
+        cli_releases: None,
         package: None,
         token_file,
         port: 0,
@@ -442,6 +496,7 @@ fn real_http_publication_authorizes_and_distribution_returns_a_verified_archive(
     let options = Options {
         root: temp.0.join("data"),
         web: None,
+        cli_releases: None,
         package: None,
         token_file,
         port: 0,
@@ -543,6 +598,7 @@ fn http_build_registration_requires_auth_and_release_lookup_uses_exact_bindings(
     let options = Options {
         root: temp.0.join("data"),
         web: None,
+        cli_releases: None,
         package: None,
         token_file,
         port: 0,

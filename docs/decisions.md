@@ -1,6 +1,6 @@
 # Desen Decisions
 
-Son güncelleme: 2026-10-04
+Son güncelleme: 2026-10-10
 
 ## Amaç
 
@@ -9,7 +9,7 @@ Desen geleneksel frontend'i ortadan kaldırır. Tasarımcı Desen App'de tasarla
 ## Nasıl çalışır
 
 1. Tasarımcı editor'de tasarlar ve yayınlar. Çıktı bir **design package**'tır: arayüzü mantıksal olarak tanımlar ve hiçbir programlama diline bağlı değildir.
-2. Geliştirici npm'deki `desen` package'ıyla tasarımı reposuna çeker. Reponun hangi dilde olduğu fark etmez.
+2. Geliştirici bağımsız Rust `desen` komutuyla tasarımı reposuna çeker. Node/npm gerekmez; npm isteğe bağlı kurulum ve web SDK kanalıdır. Reponun hangi dilde olduğu fark etmez ([dağıtım](decisions/native-cli-distribution.md)).
 3. Desen repoya bir **binding file** (`bindings.json`) koyar. Geliştirici bağlantıları sadece bu dosyayı düzenleyerek yapar; design package'a dokunmaz.
 4. Arayüzü her ortamda Desen'in engine'i çalıştırır.
 5. Repoya bağlandıktan sonra da tasarımın sahibi tasarımcıdır. Tasarımcı yeni bir sürüm yayınladığında:

@@ -28,6 +28,7 @@ const MAX_BODY: usize = 24 * 1024 * 1024;
 pub struct Options {
     pub root: PathBuf,
     pub web: Option<PathBuf>,
+    pub cli_releases: Option<PathBuf>,
     pub package: Option<PathBuf>,
     pub token_file: PathBuf,
     pub port: u16,
@@ -41,7 +42,13 @@ impl Options {
         while let Some(flag) = args.get(at) {
             if !matches!(
                 flag.as_str(),
-                "--root" | "--web" | "--package" | "--token-file" | "--port" | "--public-url"
+                "--root"
+                    | "--web"
+                    | "--cli-releases"
+                    | "--package"
+                    | "--token-file"
+                    | "--port"
+                    | "--public-url"
             ) {
                 return Err(format!("unknown option {flag}"));
             }
@@ -54,6 +61,7 @@ impl Options {
         Ok(Self {
             root: values.get("--root").map_or_else(|| PathBuf::from("registry"), PathBuf::from),
             web: values.get("--web").map(PathBuf::from),
+            cli_releases: values.get("--cli-releases").map(PathBuf::from),
             package: values.get("--package").map(PathBuf::from),
             token_file: values
                 .get("--token-file")
@@ -122,6 +130,7 @@ pub struct Server {
 struct State {
     registry: Registry,
     web: Option<PathBuf>,
+    cli_releases: Option<PathBuf>,
     package: Option<PathBuf>,
     token: String,
     address: SocketAddr,
@@ -144,6 +153,7 @@ impl Server {
         let state = Arc::new(State {
             registry: Registry::open(&options.root)?,
             web: options.web.as_ref().map(fs::canonicalize).transpose()?,
+            cli_releases: options.cli_releases.as_ref().map(fs::canonicalize).transpose()?,
             package: options.package.as_ref().map(fs::canonicalize).transpose()?,
             token,
             address,
@@ -395,6 +405,9 @@ impl State {
             return Err((405, "static files use GET".into()));
         }
         let path = request.target.split('?').next().unwrap_or_default();
+        if path == "/install.sh" || path.starts_with("/releases/") {
+            return self.cli_release(path);
+        }
         if path == "/app.dsnpkg"
             && let Some(package) = &self.package
         {
@@ -428,6 +441,88 @@ impl State {
             .map(|bytes| (200, content_type(&file), bytes))
             .map_err(|error| (500, error.to_string()))
     }
+
+    fn cli_release(&self, path: &str) -> Result<(u16, &'static str, Vec<u8>), (u16, String)> {
+        let root = self.cli_releases.as_ref().ok_or_else(|| (404, "no CLI releases configured".into()))?;
+        let parts = path.strip_prefix('/').unwrap_or_default().split('/').collect::<Vec<_>>();
+        let allowed = parts == ["install.sh"]
+            || matches!(parts.as_slice(), ["releases", version, file]
+            if valid_release(version) && (*file == "manifest.json" || *file == "SHA256SUMS"
+                || (file.starts_with(&format!("desen-{version}-")) && file.ends_with(".tar.gz")
+                    && file.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_')))));
+        if !allowed {
+            return Err((404, "invalid CLI release path".into()));
+        }
+        let mut file = root.clone();
+        for part in parts {
+            file.push(part);
+            let entry = fs::symlink_metadata(&file).map_err(|_| (404, "CLI release was not found".into()))?;
+            if entry.file_type().is_symlink() {
+                return Err((404, "CLI release symbolic links are refused".into()));
+            }
+        }
+        let canonical = fs::canonicalize(&file).map_err(|_| (404, "CLI release was not found".into()))?;
+        let metadata = fs::metadata(&canonical).map_err(|_| (404, "CLI release was not found".into()))?;
+        if !canonical.starts_with(root) || !metadata.is_file() || metadata.len() > 64 * 1024 * 1024 {
+            return Err((404, "CLI release is unavailable".into()));
+        }
+        let mut options = fs::OpenOptions::new();
+        options.read(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            #[cfg(target_os = "macos")]
+            options.custom_flags(0x100 | 0x4);
+            #[cfg(target_os = "linux")]
+            options.custom_flags(0x20000 | 0x800);
+        }
+        let bytes = options
+            .open(&canonical)
+            .and_then(|file| {
+                if !file.metadata()?.is_file() {
+                    return Err(io::Error::other("CLI release must be a regular file"));
+                }
+                let mut bytes = Vec::new();
+                file.take(64 * 1024 * 1024 + 1).read_to_end(&mut bytes)?;
+                Ok(bytes)
+            })
+            .map_err(|error| (500, error.to_string()))?;
+        if bytes.len() > 64 * 1024 * 1024 {
+            return Err((404, "CLI release exceeds the file limit".into()));
+        }
+        let kind = if path.ends_with(".json") {
+            "application/json"
+        } else if path.ends_with(".tar.gz") {
+            "application/gzip"
+        } else {
+            "text/plain; charset=utf-8"
+        };
+        Ok((200, kind, bytes))
+    }
+}
+
+fn valid_release(version: &str) -> bool {
+    if version.len() > 64 {
+        return false;
+    }
+    let (core, suffix) =
+        version.split_once('-').map_or((version, None), |(core, suffix)| (core, Some(suffix)));
+    let parts = core.split('.').collect::<Vec<_>>();
+    parts.len() == 3
+        && parts.iter().all(|part| {
+            !part.is_empty()
+                && (part.len() == 1 || !part.starts_with('0'))
+                && part.bytes().all(|byte| byte.is_ascii_digit())
+        })
+        && suffix.is_none_or(|suffix| {
+            suffix.split('.').all(|part| {
+                !part.is_empty()
+                    && part.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+                    && (!part.bytes().all(|byte| byte.is_ascii_digit())
+                        || part.len() == 1
+                        || !part.starts_with('0'))
+            })
+        })
 }
 
 fn build_fields<'a>(body: &'a Json, third: &str) -> Result<(&'a str, &'a str, &'a str), (u16, String)> {

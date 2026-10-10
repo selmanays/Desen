@@ -28,8 +28,17 @@ service account, token and an approved deployment. Those resources are not
 created by this bundle. The service and nginx examples are reviewable templates;
 validate their paths and permissions on the selected host before enabling them.
 
+Standalone CLI files are built separately with `sh tools/distribution/build.sh`.
+Copy the prepared `target/cli-release/` to `/opt/desen-registry/cli-release/`
+and add `--cli-releases /opt/desen-registry/cli-release` to the service command.
+The example unit contains this flag. Keep the versioned artifacts immutable and
+read-only; they are separate from live publication data and credentials. Only
+explicit installer, manifest, checksum and archive paths are served.
+
 Endpoints:
 
+- `GET /install.sh`: standalone installer.
+- `GET /releases/<version>/manifest.json`, `SHA256SUMS` and target `.tar.gz`: standalone release files.
 - `POST /v1/publications`: authenticated immutable publication.
 - `GET /v1/packages/owner/name[?version=x.y.z]`: verified published source.
 - `POST /v1/builds`: authenticated `{identity, engine, bindings}` registration.

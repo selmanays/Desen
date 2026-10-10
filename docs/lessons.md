@@ -2,6 +2,10 @@
 
 Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğrusunu söyleyen kaynak. En yeni ders en üsttedir.
 
+## 2026-10-10 — Çekişi taşırken atomik güncellemeyi yeniden kanıtla
+
+Eski npm çekişindeki dosya dosya yerleştirmeyi Rust’a taşımak, spec 09 §11’deki atomik klasör değişimini sağlamıyordu. Bağımsız inceleme bunu yakaladı. Tam paket önce hazırlanmalı; işletim sistemi klasörleri tek işlemle değiştirmeli. Binding geçici dosyası kendi hedef diskinde hazırlanmalı; kurulum checksum’u da seçilen manifest arşiviyle eşleşmeli.
+
 ## 2026-10-10 — Canlı kayıt yazımıyla kaynak testlerini çakıştırma
 
 App'in kayıtlı kökünü yeniden açarken aynı kaynak klasörünü okuyan tam kontrolü çalıştırdım. Tarayıcının geçici `.crswap` dosyaları paket testlerine denk geldi. Gerçek kayıt ve yeniden açılış tamamlandıktan sonra kaynakları doğrulayıp kontrolü çalıştır; geçici dosyayı yok sayarak paket kuralını gevşetme.

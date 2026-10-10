@@ -1,4 +1,4 @@
 #!/usr/bin/env node
-import { main } from '../src/cli.mjs';
-try { process.exitCode = await main(process.argv.slice(2)); }
+import { runNative } from '../src/native.mjs';
+try { process.exitCode = await runNative(process.argv.slice(2)); }
 catch (error) { console.error(`desen: ${error.message}`); process.exitCode = 1; }
