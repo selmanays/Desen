@@ -50,4 +50,4 @@ Gerçek npm checker’ı tasarımı diagnosticsiz kabul etti. Yerel registry’d
 
 App’te klasör açma ve elle kayıt/yayın akışını tasarımcı adımlarıyla kontrol et; bu turdaki otomatik yayın, App arayüzü kabulü olarak sayılmadı. Engine ve App kaynakları değiştirilmedi.
 
-Sonraki canlı kontrolde Chrome'da **Open project** ile `design.desen` klasörü seçilip okuma izni verildi; kart, page, template ve katmanlar açıldı. `title` katmanı seçilip Properties paneli görüldü. Codex içindeki tarayıcıda seçicinin yanıtını bekleyen durum ayrıca açık; elle kayıt/yayın kabulü henüz yapılmadı.
+Sonraki canlı kontrolde Chrome'da **Open project** ile `design.desen` klasörü seçilip okuma izni verildi; kart, page, template ve katmanlar açıldı. `title` katmanı seçilip Properties paneli görüldü. Codex içindeki tarayıcıda kurucunun elle seçimi `showDirectoryPicker` tarafından `AbortError` ile iptal bildirildi; izin kontrolü ve dosya okuma başlamadı. Bu tarayıcı bulgusu açık; elle kayıt/yayın kabulü henüz yapılmadı.

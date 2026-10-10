@@ -4,6 +4,12 @@ Kurucunun sorgulamasıyla ortaya çıkan önemli konular. Her soru neyi açığa
 
 Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **uygulanıyor**, **kapandı**.
 
+## 2026-10-10 — Codex tarayıcısında klasör açma
+
+**Soru.** Aynı örnek Chrome'da açılırken Codex içindeki tarayıcıda neden Pages boş kalıyor?
+
+**Bulgu: açık.** Kurucu Open project'e kendi basıp klasörü seçtiğinde `showDirectoryPicker`, klasör yerine `AbortError: The user aborted a request` döndürdü. İzin kontrolü ve dosya okuma başlamadı; oturum değişmedi. Desen bu sonucu iptal saydığı için mevcut boş belge korundu. Chrome aynı klasörü okuma izniyle açtı. Codex tarayıcısının seçim/izin işlemini neden iptal bildirdiği henüz belirlenmedi; Desen kaynakları değiştirilmedi.
+
 ## 2026-10-10 — Bağımsız tasarımla npm denemesi
 
 **Talimat.** Kurucu npm testlerinin App'in kendi tasarımı yerine App'te düzenlenebilen ayrı bir örnekle hazırlanmasını istedi. `trials/release-card/` kartı, gerçek yayın servisini bir contract action üzerinden okur. Tasarımcı kayıt/yayın akışı App'te; geliştirici pull, binding ve runtime denemesi aynı 8000 sunucusunda yapılır. Public registry kurulumu bu denemenin kapsamı değildir.
