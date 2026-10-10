@@ -4,6 +4,10 @@ The Desen engine and developer CLI, with no runtime package dependencies. The
 checker and formatter use the Rust core compiled to WebAssembly. Node 22 or later
 is required.
 
+The current preview is installed with `npm install desen@beta`. Its prerelease
+suffix identifies the npm release; `desen --version` reports the bundled engine
+version. Publication uses the `beta` tag until a stable release is approved.
+
 Set `DESEN_REGISTRY` to your publication service's HTTPS URL. Local development
 uses `http://127.0.0.1:8000/`.
 

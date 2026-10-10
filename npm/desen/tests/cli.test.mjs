@@ -1,9 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, readdir, lstat, mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, lstat, mkdir, rm, writeFile, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { archiveFiles, installPull, pull, register, rust, updatePull } from '../src/cli.mjs';
 
 function archive(files) {
@@ -21,6 +23,25 @@ const files = {
 const source = archive(files), hash = createHash('sha256').update(source).digest('hex');
 const publication = { identity: 'acme/store', version: '1.0.0', engine: '1.0', hash, archive: { name: 'store.dsnpkg', type: 'application/octet-stream', data: source.toString('base64') } };
 const fetcher = async () => new Response(JSON.stringify(publication));
+
+test('prepack accepts prereleases only for the actual bundled engine version', async () => {
+  const cwd = await mkdtemp(join(tmpdir(), 'desen-npm-prepack-'));
+  const root = fileURLToPath(new URL('../', import.meta.url));
+  const manifest = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'));
+  try {
+    await mkdir(join(cwd, 'src'));
+    await writeFile(join(cwd, 'src/package.mjs'), await readFile(join(root, 'src/package.mjs')));
+    for (const path of ['src/cli.mjs', 'bin', 'web']) await symlink(join(root, path), join(cwd, path));
+    for (const version of ['1.0.0', '1.0.0-beta.3', '1.0.0-preview.0']) {
+      await writeFile(join(cwd, 'package.json'), JSON.stringify({ ...manifest, version }));
+      assert.match(execFileSync(process.execPath, ['src/package.mjs'], { cwd, encoding: 'utf8' }), /engine ready/u);
+    }
+    for (const version of ['1.0.1-beta.3', '2.0.0', '1.0.0-beta.03', '1.0.0-']) {
+      await writeFile(join(cwd, 'package.json'), JSON.stringify({ ...manifest, version }));
+      assert.throws(() => execFileSync(process.execPath, ['src/package.mjs'], { cwd, stdio: 'pipe' }), /npm base version/u);
+    }
+  } finally { await rm(cwd, { recursive: true, force: true }); }
+});
 
 test('first pull verifies immutable archive bytes and prepares developer bindings', async () => {
   const cwd = await mkdtemp(join(tmpdir(), 'desen-npm-pull-'));

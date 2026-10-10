@@ -8,7 +8,11 @@ Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **u
 
 **Talimat.** Kurucu performans, genel odak yönetimi ve dağıtımın sonraki aşamasını tamamlayıp güncel kodu GitHub main'e birleştirmemizi istedi. Bu mesaj Git push ve birleştirme onayıdır. App'in tasarımı ortak engine yeteneklerini kullanmaya devam eder.
 
-**Kapsam.** İlk paneldeki tekrar işler, gerçek hareket ölçümü, genel focus action/scope desteği ve kayıtlı geliştirici build'ine güvenli paket güncelleme. Public registry için host/alan adı ve npm için geçerli erişim henüz sağlanmadı; dağıtım paketi hazırlamak bunları yayımlamış olmak değildir.
+**Kapsam.** İlk paneldeki tekrar işler, gerçek hareket ölçümü, genel focus action/scope desteği ve kayıtlı geliştirici build'ine güvenli paket güncelleme. Dağıtım paketi hazırlamak bunları yayımlamış olmak değildir.
+
+**Kurucunun dağıtım kararı.** Alan adı `desen.run`, npm paket adı `desen` olacak. Kurucu henüz sunucu olmadığını belirtti. Gerçek registry kurulumu sunucu sağlanana kadar bekler; npm yayını için geçerli erişim ayrıca gerekir. Bu cevaplar DNS değişikliği, hosting satın alma veya npm yayını onayı sayılmaz.
+
+**npm yayın onayı.** Kurucu bu kayıttan sonra güncel paketin ön sürüm olarak yüklenmesini ve eski npm sürümlerinin kalıcı silinmesini açıkça istedi. Ayrıca `1.0.0-beta.3` önerisini onayladı: npm ön sürüm eki yayın sırasıdır; taşınan engine `1.0.0` kalır. 09 §8.3 ve paket doğrulaması bu ayrımı açıkça taşır. Bu onay public Desen registry'si için sunucu kurulumu değildir.
 
 ## 2026-10-09 — Yeni proje kimliğini pencerede sorma
 

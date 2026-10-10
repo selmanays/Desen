@@ -1,6 +1,6 @@
 {
   "name": "desen",
-  "version": "1.0.0",
+  "version": "1.0.0-beta.3",
   "type": "module",
   "description": "The Desen engine and developer CLI",
   "bin": {
@@ -18,6 +18,9 @@
   ],
   "engines": {
     "node": ">=22"
+  },
+  "publishConfig": {
+    "tag": "beta"
   },
   "scripts": {
     "test": "node --test tests/cli.test.mjs",
