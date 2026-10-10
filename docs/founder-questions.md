@@ -8,7 +8,7 @@ Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **u
 
 **Kurucunun isteği.** Boş klasöre çekişin iki iç içe `desen` klasörü üretmesini sorguladı; öneriler arasından “Repo kökünde desen.package” düzenini seçti.
 
-**Durum: uygulanıyor.** Yeni çekiş repo kökünde `desen.package/` ve kardeşi `bindings.json` üretir. Çoklu tasarım için açık `--package` hedefi kullanılır. Paket kimliği manifest'te kalır; önceki çekişler kendiliğinden taşınmadan yerinde güncellenebilir.
+**Durum: kapandı.** Yeni çekiş repo kökünde `desen.package/` ve kardeşi `bindings.json` üretir. Çoklu tasarım için açık `--package` hedefi kullanılır. Paket kimliği manifest'te kalır; önceki çekişler kendiliğinden taşınmadan yerinde güncellenebilir. 36 npm testi ve bağımsız inceleme geçti. Beta.7 npm'de yayımlandı; resmi kurulum ve boş klasöre gerçek çekiş doğrulandı.
 
 ## 2026-10-10 — Paket adı, yayın adresi ve gerçek App denemesi
 
