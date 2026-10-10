@@ -22,7 +22,7 @@ Web ve registry için `sh app/scripts/web.sh`, native App için `sh app/scripts/
 - [ ] History’den adlandırılmış nokta oluştur; uygulamayı yeniden açıp Open project ile kaynak `desen.package` ve kardeş `history/` klasörünün bulunduğu depoyu aç. Aynı kayıtlar kalsın; oturum undo'su açılış belgesinin öncesine gitmesin.
 - [ ] Eski kaydı Restore ile aç; sonraki kayıt silinmesin, yeni revision oluşsun. Oturum içi geri al eski kayda dönüşü geri alabilsin.
 - [ ] Export al; ZIP içinde tek kaynak `desen.package` ve kardeş history dosyalarını gör. ZIP'i çıkarıp Open project ile yeniden aç; geçmiş korunsun. İptal edilen seçici belgeyi bozmasın. Tarayıcı deposunda kayıt yaptıysan Export almayı da dene.
-- [ ] App’in kendi `app/desen.package` paketini Open project ile açıp yeni depoya kaydet; History ve Publish template’lerini tuvalde incele.
+- [ ] App’in kendi `app/project/` kayıtlı projesini Open project ile aç; aynı depodaki History kayıtlarını ve tuvalde History/Publish template’lerini incele.
 - [ ] Eksik taslağı kaydet; Publish hata versin. Geçerli entry screen’i olan bir tasarımın kayıt revision’ını yayınla; sonuç kimlik ve sürümü göstersin.
 - [ ] Başarılı yayından sonra komut görünsün; Copy command ile kopyala. Global npm kurulumundan sonra ayrı boş geliştirici klasöründe bu tek `desen pull … --registry …` komutunu çalıştır; tasarım ve binding iskeleti gelsin. Yayın başarısızsa yeni komut üretilmesin. Public adres kurulana kadar loopback komutunu aynı bilgisayarda dene.
 - [ ] `run` içeren npm sürümünde geliştirici aynı klasörde `desen run` çalıştırsın; verilen yerel adresi açınca çekilen tasarım görünsün. Birden fazla package varsa `--package` seçimi istensin. App/registry sunucusu kapalıyken de tasarım açılabilsin; contract çağrıları yalnız gerçek binding'leriyle çalışsın. Aynı cihazdaki elle denemede 8000'i kullanan App sunucusunu önce kapat.
@@ -97,7 +97,7 @@ Web ve registry için `sh app/scripts/web.sh`, native App için `sh app/scripts/
 - [ ] New project pencere açsın; ana panelde paket kimliği input'u olmasın. Pencerede `desen/demo` yazıp Create project veya Enter ile boş page oluştur; hiçbir Screen/Thing/entry oluşmasın.
 - [ ] Pencerede kimliği değiştirip Cancel veya Escape ile kapat: belge ve geri alma geçmişi korunsun. Hatalı kimlikte pencere açık kalsın ve hata alanın altında görünsün.
 - [ ] Pencere açıkken Tab yalnız pencerenin kontrollerini dolaşsın; geri alma kimlik taslağını değiştirsin, arkadaki belgeyi değiştirmesin.
-- [ ] Open project: `app/desen.package` klasörünü seç; gerçek App tasarımı, bağımsız template’leri ve örnekleri açılsın.
+- [ ] Open project: `app/project/` klasörünü seç; gerçek App tasarımı, bağımsız template’leri, örnekleri ve kalıcı geçmişi açılsın.
 - [ ] Açma seçicisini iptal et: belge, page, seçim ve geri alma geçmişi korunsun.
 - [ ] Hatalı package klasörünü aç: hata panelde görünsün, mevcut belge korunsun.
 - [ ] Bir düzenleme yap, sonra başka proje aç veya New project ve Create project ile yeni oturum başlat: geri al önceki projeyi getirmesin; yeni düzenleme geri/ileri alınabilsin.
@@ -105,7 +105,7 @@ Web ve registry için `sh app/scripts/web.sh`, native App için `sh app/scripts/
 ## Başlarken
 
 1. `sh app/scripts/web.sh` çalıştır ve http://127.0.0.1:8000/ adresini aç.
-2. App boş açılır. Kendi tasarımını incelemek için Open project'e bas ve `app/desen.package` klasörünü seç. Save project ile kayıt konumunu seç; daha sonra Open project ile bu kalıcı geçmişi yeniden aç. Yenileme boş çalışma alanına döner.
+2. App boş açılır. Kendi tasarımını incelemek için Open project'e bas ve `app/project/` klasörünü seç. Kaynak ve kalıcı geçmiş birlikte açılır; Save project ve sonraki otomatik kayıt aynı konuma yazar. Yeni projenin ilk kaydı için boş klasör seçilir; içinde `desen.package/` ve kardeş `history/` oluşur. Yenileme boş çalışma alanına döner.
 
 ## Kısa koşu
 
@@ -210,7 +210,7 @@ Kısa koşunun yazmadığı satırlar (editor'ün kendi state'ini okurlar; tam k
 
 ## Görsel kontrol
 
-Open project ile `app/desen.package` klasörünü seç; ardından page'leri açarak bak. Aynı kareler kendini kuran editörden `target/engine-tests/rebuild-*.png` olarak yazılır: package açıldıktan sonra, her page, bir seçim çerçevesi ve içine girilmiş bir instance.
+Open project ile `app/project/` klasörünü seç; ardından page'leri açarak bak. Aynı kareler kendini kuran editörden `target/engine-tests/rebuild-*.png` olarak yazılır: package açıldıktan sonra, her page, bir seçim çerçevesi ve içine girilmiş bir instance.
 
 - [ ] App paketi açılınca canvas `playground`'un iki örneğini soldan sağa çizer: `empty` ve `in-use`. Her örneğin adı root'unun hemen üstündedir. İkincisini görmek için canvas'ı sağa kaydır.
 - [ ] `empty`'de çizilen editor'ün Pages'i, Layers'ı ve canvas'ı boştur. `in-use` küçük bir örnek projeyi gösterir: Pages'te ve Layers'ta onu, canvas'ında `home`'u. Hiçbir şey seçili değildir ve Properties çizilmez.

@@ -11,4 +11,6 @@ Desen lets designers build working interfaces as `.dsn` design packages. **Desen
 
 This remains one Git repository. The app uses the general engine model; normal product builds do not include the app's source or tests. Commercial services and licensing are separate decisions.
 
+Saved designer projects contain `desen.package/` and sibling `history/`. The app’s own saved project is `app/project/`; select that folder through Open project. Developer pulls contain source and bindings, without designer history.
+
 Run from the repository root: `sh app/scripts/web.sh` (port 8000), or `sh app/scripts/macos.sh`. Shared gate: `sh scripts/check.sh`. Read [AGENTS.md](AGENTS.md) before changing the project.

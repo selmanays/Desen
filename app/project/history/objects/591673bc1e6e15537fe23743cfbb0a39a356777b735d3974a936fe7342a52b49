@@ -1,0 +1,91 @@
+// One row of the Pages or Templates panel. File identities stay with the caller;
+// this row displays and edits the workspace's name (08 §8.2).
+thing page-item
+  layout.distribution.gap: 2
+  events.custom: [press, remove, rename: { name: text }]
+  structure.template: true
+  structure.parameters: { $current: boolean = false, $label: text, $refusal: text?, $removable: boolean = false }
+  structure.example: [
+    { name: page, arguments: { label: "home" } },
+    { name: current, arguments: { current: true, label: "card", removable: true } },
+    { name: deleting, arguments: { current: true, label: "card", removable: true }, states: { "page-item/body/remove@state.local:$asking": true } },
+  ]
+
+  thing body
+    layout.flow: horizontal
+    appearance.fill.color: $current ? #DCEEFF : none
+    appearance.border.radius: 4
+
+    thing name
+      geometry.size.width: fill
+      layout.distribution.padding.horizontal: 8
+      layout.distribution.padding.vertical: 4
+      interaction.pointer.click: emit press
+      interaction.focus.focusable: true
+      interaction.cursor: pointer
+      accessibility.role: button
+      accessibility.label: $label
+      accessibility.state.current: $current
+
+      thing label
+        geometry.size.width: fill
+        appearance.fill.color: $editing ? #FFFFFF : none
+        content.text.weight: $current ? 600 : 400
+        content.text.size: 12
+        content.text.fill: #1E1E1E
+        interaction.pointer.click: if $editing then stop
+        interaction.pointer.double-click: [
+          if not $editing then [
+            set $text = $label,
+            set $editing = true,
+          ],
+          stop,
+        ]
+        interaction.keyboard.key("Escape"): if $editing then [
+          set $editing = false,
+          set $text = $label,
+          stop,
+          prevent,
+        ]
+        interaction.focus.focusable: true
+        input.value: $text
+        input.type: line
+        input.editable: $editing
+        input.selection: $editing ? { start: 0, end: count($label) } : none
+        input.commit: if $editing then [
+          let $name = trim(event.value),
+          set $editing = false,
+          set $text = $label,
+          if $name != "" and $name != $label then emit rename { name: $name },
+          stop,
+        ]
+        state.local: { $editing: boolean = false, $text: text = $label }
+        logic.when($label, changes): [
+          set $text = $label,
+          set $editing = false,
+        ]
+        accessibility.label: $label
+
+    // Deletion is confirmed in the row; opening another workspace drops it.
+    thing remove
+      existence.mounted: $removable
+      layout.distribution.padding.horizontal: 8
+      layout.distribution.padding.vertical: 4
+      interaction.pointer.click: if $asking then emit remove else set $asking = true
+      interaction.focus.focusable: true
+      interaction.cursor: pointer
+      state.local: { $asking: boolean = false }
+      accessibility.role: button
+      accessibility.label: $asking ? "Confirm deleting {$label}" : "Delete {$label}"
+
+      thing label
+        content.text.value: $asking ? "Delete" : "×"
+        content.text.size: 12
+        content.text.fill: $asking ? #F24822 : #6B6B6B
+
+  thing error
+    existence.mounted: $refusal != none
+    layout.distribution.padding.horizontal: 8
+    content.text.value: $refusal ?? ""
+    content.text.size: 11
+    content.text.fill: #F24822

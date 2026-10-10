@@ -2,6 +2,10 @@
 
 Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğrusunu söyleyen kaynak. En yeni ders en üsttedir.
 
+## 2026-10-10 — Canlı kayıt yazımıyla kaynak testlerini çakıştırma
+
+App'in kayıtlı kökünü yeniden açarken aynı kaynak klasörünü okuyan tam kontrolü çalıştırdım. Tarayıcının geçici `.crswap` dosyaları paket testlerine denk geldi. Gerçek kayıt ve yeniden açılış tamamlandıktan sonra kaynakları doğrulayıp kontrolü çalıştır; geçici dosyayı yok sayarak paket kuralını gevşetme.
+
 ## 2026-10-10 — Klasör okuyucusunu işletim sistemi dosyalarıyla sınama
 
 Proje açma testleri temiz klasörlerle geçti; gerçek klasördeki gizli metadata güvenli yol kontrolüne takıldı. Paket spec'i bu girişleri zaten dışlar. Dosya taraması ile açık kaynak anahtarı doğrulaması ayrı tutulmalı; açma, ilk kayıt ve yeniden kayıt gizli dosyaları okumadan ve silmeden çalışmalı.

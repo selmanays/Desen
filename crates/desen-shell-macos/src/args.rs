@@ -200,8 +200,9 @@ mod tests {
     #[test]
     fn every_flag() {
         let options =
-            run(&["--package", "app/desen.package", "--data", "/tmp/d", "--size", "900x560.5"]).unwrap();
-        assert_eq!(options.source, Some(SourceArg::Package("app/desen.package".into())));
+            run(&["--package", "app/project/desen.package", "--data", "/tmp/d", "--size", "900x560.5"])
+                .unwrap();
+        assert_eq!(options.source, Some(SourceArg::Package("app/project/desen.package".into())));
         assert_eq!(options.data, Some(PathBuf::from("/tmp/d")));
         assert_eq!(options.size, Some((900.0, 560.5)));
         assert_eq!(options.smoke, None);

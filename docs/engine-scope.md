@@ -2,7 +2,7 @@
 
 Son güncelleme: 2026-10-10
 
-İlk engine'in [Desen App](../app/desen.package/)'i çalıştırmak için gerçeklemesi gereken language 1 alt kümesi. Alt küme iki kaynaktan çıkar: package'ın gerçekten kullandıkları ve onların altında engine'in yapması gerekenler. Kurallar spec'tedir; bu doküman sadece hangilerinin ilk engine'e girdiğini söyler ve section'lara bağlanır. Engine 1.0 yine language 1'in tamamını gerçekler; bu alt küme ilk kabul testinin ([sürüm 1](../app/docs/version-1.md)) sınırıdır ve [engineering.md](engineering.md)'deki adımların sırasını izler.
+İlk engine'in [Desen App](../app/project/desen.package/)'i çalıştırmak için gerçeklemesi gereken language 1 alt kümesi. Alt küme iki kaynaktan çıkar: package'ın gerçekten kullandıkları ve onların altında engine'in yapması gerekenler. Kurallar spec'tedir; bu doküman sadece hangilerinin ilk engine'e girdiğini söyler ve section'lara bağlanır. Engine 1.0 yine language 1'in tamamını gerçekler; bu alt küme ilk kabul testinin ([sürüm 1](../app/docs/version-1.md)) sınırıdır ve [engineering.md](engineering.md)'deki adımların sırasını izler.
 
 App’in kaynak alanı `app/` altında ayrıdır. Bu belge motorun genel yeteneklerini anlatır; motor App paketini, arayüzünü veya kabul testlerini içe almaz ([kaynak sınırı](decisions/app-source-boundary.md)).
 

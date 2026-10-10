@@ -13,4 +13,4 @@ path = Path("target/app-web/index.html")
 path.write_text(path.read_text().replace("start();", 'start({ bindings: "registry-bindings.json" });'))
 PY_INDEX
 cp target/wasm32-unknown-unknown/release/desen_shell_web.wasm target/app-web/
-exec target/release/desen-registry --port 8000 --root target/registry --token-file target/registry-token --package app/desen.package --web target/app-web
+exec target/release/desen-registry --port 8000 --root target/registry --token-file target/registry-token --package app/project/desen.package --web target/app-web

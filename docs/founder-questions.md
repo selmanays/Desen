@@ -4,6 +4,12 @@ Kurucunun sorgulamasıyla ortaya çıkan önemli konular. Her soru neyi açığa
 
 Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **uygulanıyor**, **kapandı**.
 
+## 2026-10-10 — App'in kendi projesini ortak kayıt düzenine taşıma
+
+**Kurucunun isteği.** App'in kendi tasarımı da release-card gibi kayıtlı proje kökünü kullansın; taşıma gerçek App kaydetme akışıyla yapılsın ve belgeler güncellensin.
+
+**Durum: kapandı.** Chrome'da Open project → Save project ile `app/project/` oluşturuldu: kaynaklar `desen.package/`, geçmiş kardeşi `history/` altında. Yirmi kaynak dosyanın içeriği değişmedi. Kök yeniden açıldı; History ilk kaydı gösterdi. Başlatıcılar, test yolları ve belgeler yeni konuma taşındı. Tam kontrol, üç arayüzden yeniden kurulum testi ve bağımsız inceleme geçti; engine veya App davranışı değişmedi.
+
 ## 2026-10-10 — Proje açarken geçersiz göreli yol
 
 **Soru.** Paket seçildiğinde `invalid relative path` hatası neden çıkıyor; çözüm App'e özel mi?

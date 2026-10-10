@@ -15,6 +15,8 @@ proje-klasörü/
     objects/
 ```
 
+App’in kendi kayıtlı projesi `app/project/`, kart örneği `trials/release-card/project/` altında aynı düzeni kullanır. Kaynakla birlikte geçmişi açmak için Open project’te bu proje klasörü seçilir; çalıştırıcı ve CLI yalnız içindeki `desen.package/` kaynağını okur.
+
 Web'de yazılabilir klasör seçme API'si varsa kullanıcı boş depo klasörünü seçer. İzin reddi veya iptal açık hata/iptal sonucu verir; sessizce başka yere kaydetmez. Bu API yoksa kayıt tarayıcının IndexedDB deposuna yapılır ve App gerçek konumu gösterir. Tarayıcı verisi silinirse bu kayıt da silinebilir; Export kaynak ve geçmişi birlikte taşınabilir ZIP olarak verir. Tek Open project, sıradan `desen.package` klasörünü veya kaynak ve kardeş `history/` klasörünün olduğu proje klasörünü açar. Seçilen klasörde geçmiş varsa yüklenir; yoksa ilk kayda kadar yalnız tasarım açılır. Seçilen klasörün dışındaki dosyalar okunmaz. Klasör seçme API'si olmayan web sürümünde aynı açma akışı tarayıcı kayıtlarını veya klasör içe aktarmayı sunar. İçe alınan gerçek geçmiş doğrulanıp tarayıcı deposuna taşınır; App bu konumu gösterir, kaynak cihaz klasörüne yazmaz. Hata/iptal mevcut belgeyi ve son başarılı kaydı korur.
 
 Native dosya deposu disk kilidiyle, web cihaz klasörü aynı origin içindeki tarayıcı kilidiyle yazılır. Web ve native'in aynı cihaz klasörüne eşzamanlı yazması ortak kilitle korunmaz; bu aşama böyle bir ortak düzenleme garantisi vermez. IndexedDB işlemleri kendi deposunda atomiktir.
@@ -45,7 +47,7 @@ Sağ panelin [property giriş kataloğu](property-controls.md) şemadan üretili
 
 Aşağıdaki Tasks yol haritası 4 Ekim planının kaydıdır. Güncel kayıt/yayın aşaması web ve macOS HTTP taşımasını ve contract bildirimi düzenlemeyi kullanır; bunlar artık bekleyen altyapı işleri değildir. Bu yetenekler kodsuz davranış kurucunun veya insan kabulünün tamamlandığı anlamına gelmez.
 
-Desen App sürüm 2, ürünleşen Desen editörünün devamıdır; aynı `app/desen.package/` tasarımı geliştirilir. İlk sürümün kendini kurma ölçütü [sürüm 1](version-1.md)'dedir. Bu sürüm vizyonun henüz kanıtlanmamış iki iddiasını ölçer ([founder-questions.md](../../docs/founder-questions.md)):
+Desen App sürüm 2, ürünleşen Desen editörünün devamıdır; aynı `app/project/desen.package/` tasarımı geliştirilir. İlk sürümün kendini kurma ölçütü [sürüm 1](version-1.md)'dedir. Bu sürüm vizyonun henüz kanıtlanmamış iki iddiasını ölçer ([founder-questions.md](../../docs/founder-questions.md)):
 
 - **(A)** Uygulama backend'e sadece `bindings.json` ile bağlanır.
 - **(B)** Davranış kod yazmadan kurulur.
@@ -88,8 +90,8 @@ Sürüm 2, aynı Desen App'i ve testlerini geliştirir. Kurucu ve ajanlar arayü
 |---|---|
 | Sürüm geçişi | Sürüm 1'in kalan kabul kontrollerinden sonra sürüm 2 dalları main'den açılır; kapının tabanı o main'dir. Desen App tasarımı ve genel `data.schema` özellikleri bu sürümün kapsamında geliştirilir. |
 | Tasarımın kaynağı | Kayıt ve açma akışı yukarıdaki kayıt aşamasındadır. Son başarılı arşiv önbelleği ayrı bir yükleme yedeğidir; tasarımcının kayıt geçmişinin yerine geçmez. |
-| Klasörler | Deneme `trials/` altında durur: cevap anahtarı olan package, `bindings.json`'lar, yerel API. Tasarımcının çıktıları `.work/` ya da `target/` altına yazılır. Editörün tasarımı `app/desen.package/` içinde geliştirilir. Deneme build çıktıları `target/trial-web/`'e yazılır; web shell'in kodu (`crates/desen-shell-web/web/*.js`) genel ve geriye uyumlu eklemelerle değişir. |
-| Package'lar | Tasks cevap anahtarı `desen/tasks-trial`, editör denemesi `desen/editor-trial` package'ıdır. Desen App'in kendisi `app/desen.package/` içinde geliştirilir. |
+| Klasörler | Deneme `trials/` altında durur: cevap anahtarı olan package, `bindings.json`'lar, yerel API. Tasarımcının çıktıları `.work/` ya da `target/` altına yazılır. Editörün tasarımı `app/project/desen.package/` içinde geliştirilir. Deneme build çıktıları `target/trial-web/`'e yazılır; web shell'in kodu (`crates/desen-shell-web/web/*.js`) genel ve geriye uyumlu eklemelerle değişir. |
+| Package'lar | Tasks cevap anahtarı `desen/tasks-trial`, editör denemesi `desen/editor-trial` package'ıdır. Desen App'in kendisi `app/project/desen.package/` içinde geliştirilir. |
 | Çalıştırma | Arayüz ve ajan kontrolleri aynı 8000 sunucusunu kullanır. Geliştirme sayfaları `?fallback=0` ile açılır; böylece yükleme hatasında önbellekteki eski arşiv bir "geçti" sonucu oluşturmaz. Canlı backend denemesinin yerel HTTP API'si ayrı bir servistir; arayüz için yeni port açılmaz. |
 | `bindings.json` | Sayfa adresindeki bir parametreyle verilir (`?bindings=`), mevcut `?package=` gibi. Verilmezse app'in yükleme yolu birebir aynı kalır. Sayfanın adını verdiği dosya okunamazsa shell başlamaz ve nedeni panelde görünür; son başarılı arşiv aynı bindings'le yüklenir. Adres parametreleri (`?bindings=`, `?package=`, `?wasm=`) sadece sayfanın kendi origin'ini gösterebilir: bir link'le başka bir backend, tasarım ya da engine verilemez. |
 | Dallar | Her aşama kısa ömürlü bir dalda yapılır ve kapılar geçince birleşir. Aynı dosyalarda çalışan performans işiyle paralel yürümez. |

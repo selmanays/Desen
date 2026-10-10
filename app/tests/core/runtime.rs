@@ -22,7 +22,7 @@ const IN_USE: &str = "pages/playground.dsn#playground[in-use]";
 /// The playground launched as the engine launches it: its archive's
 /// entries are what `data.package.files` reads.
 pub(super) fn launch() -> Harness {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app/desen.package");
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app/project/desen.package");
     let files: Vec<_> =
         archive_folder(&dir).unwrap().into_entries().into_iter().map(|e| (e.path, e.bytes)).collect();
     let mut rt = Runtime::new(&playground_package()).unwrap();
@@ -38,7 +38,7 @@ pub(super) fn launch() -> Harness {
 /// the same way on `host`, which answers the geometry readouts: the editor
 /// opens it, extra pages included.
 fn launch_on(extra: &[(&str, &str)], mut host: Box<dyn Host>) -> Harness {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app/desen.package");
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app/project/desen.package");
     let mut files: Vec<(String, Vec<u8>)> =
         archive_folder(&dir).unwrap().into_entries().into_iter().map(|e| (e.path, e.bytes)).collect();
     files.extend(extra.iter().map(|(path, text)| (path.to_string(), text.as_bytes().to_vec())));
