@@ -49,3 +49,5 @@ Otomatik hazırlık için `node trials/release-card/consumer.mjs --publish-fixtu
 Gerçek npm checker’ı tasarımı diagnosticsiz kabul etti. Yerel registry’de `1.0.0` yayımlanıp çekildi; metin değişikliğiyle `1.0.1` yayımlanıp tekrar çekildi. Binding dosyası byte olarak korundu. Tarayıcıdaki npm runtime’ında butona basınca gerçek servis yanıtındaki `1.0.1` göründü; sample dosyası `1.0.0` taşıyor. Arşiv hash’i ve çekilen beş kaynak dosyası doğrulandı. Son koşunun teknik çıktısı `target/release-card-consumer/evidence.json` içindedir.
 
 App’te klasör açma ve elle kayıt/yayın akışını tasarımcı adımlarıyla kontrol et; bu turdaki otomatik yayın, App arayüzü kabulü olarak sayılmadı. Engine ve App kaynakları değiştirilmedi.
+
+Sonraki canlı kontrolde Chrome'da **Open project** ile `design.desen` klasörü seçilip okuma izni verildi; kart, page, template ve katmanlar açıldı. `title` katmanı seçilip Properties paneli görüldü. Codex içindeki tarayıcıda seçicinin yanıtını bekleyen durum ayrıca açık; elle kayıt/yayın kabulü henüz yapılmadı.

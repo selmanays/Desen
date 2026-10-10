@@ -2,6 +2,10 @@
 
 Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğrusunu söyleyen kaynak. En yeni ders en üsttedir.
 
+## 2026-10-10 — Örnek paketin App'te açılışını da doğrula
+
+Bağımsız npm örneğini `.dsn` dosyalarıyla hazırlayıp checker, yayın ve runtime akışını doğruladım; App'te açılış tamamlanmadan hazır diye sundum. Kurucu kartı editörde göremedi. Chrome'da gerçek Open project, klasör seçimi ve okuma izniyle kart açıldı; page, template, katmanlar ve Properties paneli görüldü. Codex içindeki tarayıcının seçici yanıtını beklemesi hâlâ ayrı bir bulgu. Runtime'ın çalışması, tasarımcının aynı paketi App'te açabildiğinin yerine geçmez.
+
 ## 2026-10-10 — Hareket ölçümü gerçek düzenleme oturumunu açmalı
 
 App boş başlamaya geçince eski WASM hareket betiği kaynak projeyi açmadan ölçüyordu. İlk panelin bulunduğunu da doğrulamıyordu. Betik artık gerçek Open project eylemiyle paketi açar ve seçili koşulda Properties panelini doğrular. Başlangıç akışı değişince performans fixture'ını da kontrol et; eski betiğin çalışması doğru senaryoyu ölçtüğünü kanıtlamaz.
