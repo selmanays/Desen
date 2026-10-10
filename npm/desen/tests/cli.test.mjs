@@ -4,7 +4,7 @@ import { mkdtemp, readFile, readdir, lstat, mkdir, rename, rm, writeFile, symlin
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { archiveFiles, folder, installPull, main, pull, register, rust, updatePull } from '../src/cli.mjs';
 
@@ -69,8 +69,8 @@ test('canonical first pull verifies immutable archive bytes and prepares adjacen
   const cwd = await mkdtemp(join(tmpdir(), 'desen-npm-pull-'));
   try {
     const result = await pull('acme/store', { cwd, registry: 'http://127.0.0.1:8000/', fetcher });
-    assert.equal(result.destination, join(cwd, 'desen/acme/store/desen.package'));
-    assert.equal(result.bindings, join(cwd, 'desen/acme/store/bindings.json'));
+    assert.equal(result.destination, join(cwd, 'desen.package'));
+    assert.equal(result.bindings, join(cwd, 'bindings.json'));
     assert.equal(result.version, '1.0.0');
     assert.deepEqual(await readFile(join(result.destination, 'assets/images/mark.png')), files['assets/images/mark.png']);
     const bindings = JSON.parse(await readFile(result.bindings, 'utf8'));
@@ -84,18 +84,18 @@ test('CLI first pull uses an explicit registry and accepts bindings in either op
   const registry = 'https://registry.example/distribution/';
   const request = { url: `${registry}v1/packages/acme/store` };
   const choices = [
-    { args: ['acme/store', '--registry', registry], bindings: 'desen/acme/store/bindings.json' },
+    { args: ['acme/store', '--registry', registry], bindings: 'bindings.json' },
     { args: ['acme/store', '--registry', registry, '--bindings', 'config/bindings.json'], bindings: 'config/bindings.json' },
     { args: ['acme/store', '--bindings', 'config/bindings.json', '--registry', registry], bindings: 'config/bindings.json' },
-    { args: ['acme/store', '--registry', registry], bindings: 'desen/acme/store/bindings.json', env: { DESEN_REGISTRY: 'https://other.example/' } },
-    { args: ['acme/store'], bindings: 'desen/acme/store/bindings.json', env: { DESEN_REGISTRY: registry } },
-    { args: ['acme/store'], bindings: 'desen/acme/store/bindings.json', request: { url: 'https://desen.run/v1/packages/acme/store' } },
+    { args: ['acme/store', '--registry', registry], bindings: 'bindings.json', env: { DESEN_REGISTRY: 'https://other.example/' } },
+    { args: ['acme/store'], bindings: 'bindings.json', env: { DESEN_REGISTRY: registry } },
+    { args: ['acme/store'], bindings: 'bindings.json', request: { url: 'https://desen.run/v1/packages/acme/store' } },
   ];
   try {
     for (const [index, choice] of choices.entries()) {
       const cwd = join(root, String(index)); await mkdir(cwd);
-      assert.equal(command(['pull', ...choice.args], cwd, { request: choice.request ?? request, env: choice.env }), 'acme/store@1.0.0 → desen/acme/store/desen.package\n');
-      for (const [path, bytes] of Object.entries(files)) assert.deepEqual(await readFile(join(cwd, 'desen/acme/store/desen.package', path)), Buffer.from(bytes));
+      assert.equal(command(['pull', ...choice.args], cwd, { request: choice.request ?? request, env: choice.env }), 'acme/store@1.0.0 → desen.package\n');
+      for (const [path, bytes] of Object.entries(files)) assert.deepEqual(await readFile(join(cwd, 'desen.package', path)), Buffer.from(bytes));
       assert.deepEqual(JSON.parse(await readFile(join(cwd, choice.bindings), 'utf8')), {
         desen: 1, package: 'acme/store', api: '', data: {}, actions: { submit: { post: '' } },
       });
@@ -133,6 +133,8 @@ test('CLI registry options reject missing duplicate and unsafe values without wr
         [['--registry', 'https://registry.example/', '--registry', 'https://other.example/'], 'desen: --registry may be given once'],
         [['--registry', 'https://registry.example/', '--bindings'], 'desen: --bindings needs a file'],
         [['--registry', 'https://registry.example/', '--bindings', 'a.json', '--bindings', 'b.json'], 'desen: --bindings may be given once'],
+        [['--package'], 'desen: --package needs a package directory'],
+        [['--package', 'first/desen.package', '--package', 'second/desen.package'], 'desen: --package may be given once'],
       ]) {
         const messages = [];
         assert.equal(await main([command, ...args], { cwd, err: (message) => messages.push(message) }), 2);
@@ -266,7 +268,7 @@ test('registered pulls update verified source and preserve exact developer bindi
     assert.equal(await readFile(result.bindings, 'utf8'), bindingText);
     assert.equal(await readFile(join(result.destination, 'pages/home.dsn'), 'utf8'), nextFiles['pages/home.dsn']);
     await assert.rejects(lstat(join(result.destination, 'assets/images/mark.png')), { code: 'ENOENT' });
-    assert.deepEqual((await readdir(join(cwd, 'desen'))).sort(), ['acme']);
+    assert.deepEqual((await readdir(cwd)).sort(), ['bindings.json', 'desen.package']);
   } finally { await rm(cwd, { recursive: true, force: true }); }
 });
 
@@ -303,7 +305,7 @@ test('bindings edited while a release downloads keep the previous package', asyn
     await assert.rejects(pull(undefined, { cwd, registry: 'http://127.0.0.1:8000/', fetcher: raced }), /bindings changed during pull/u);
     assert.equal(await readFile(join(first.destination, 'pages/home.dsn'), 'utf8'), files['pages/home.dsn']);
     assert.match(await readFile(first.bindings, 'utf8'), /https:\/\/changed.example/u);
-    assert.deepEqual((await readdir(join(cwd, 'desen'))).sort(), ['acme']);
+    assert.deepEqual((await readdir(cwd)).sort(), ['bindings.json', 'desen.package']);
   } finally { await rm(cwd, { recursive: true, force: true }); }
 });
 
@@ -316,7 +318,7 @@ test('failed staged updates restore the previous package directory', async () =>
     await assert.rejects(updatePull(join(cwd, 'missing-stage'), first.destination, previous, first.bindings, text), { code: 'ENOENT' });
     assert.equal(await readFile(join(first.destination, 'package.dsn'), 'utf8'), files['package.dsn']);
     assert.equal(await readFile(first.bindings, 'utf8'), text);
-    assert.deepEqual((await readdir(join(cwd, 'desen'))).sort(), ['acme']);
+    assert.deepEqual((await readdir(cwd)).sort(), ['bindings.json', 'desen.package']);
   } finally { await rm(cwd, { recursive: true, force: true }); }
 });
 
@@ -337,6 +339,7 @@ test('register sends exact build bindings with authorization and validates its r
     await writeFile(first.bindings, Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(text)]));
     await assert.rejects(register(options), SyntaxError);
     await writeFile(first.bindings, text);
+    await mkdir(join(cwd, 'desen'));
     await rename(first.bindings, join(cwd, 'desen/bindings.json'));
     await rm(first.destination, { recursive: true });
     assert.equal((await register(options)).identity, 'acme/store');
@@ -359,29 +362,29 @@ test('a registry release that fails local deploy check cannot replace existing s
 test('binding destinations inside published source are rejected before creating files', async () => {
   const cwd = await mkdtemp(join(tmpdir(), 'desen-npm-binding-location-'));
   try {
-    await assert.rejects(pull('acme/store', { cwd, registry: 'http://127.0.0.1:8000/', fetcher, bindings: 'desen/acme/store/desen.package/bindings.json' }), /outside the published package/u);
+    await assert.rejects(pull('acme/store', { cwd, registry: 'http://127.0.0.1:8000/', fetcher, bindings: 'desen.package/bindings.json' }), /outside the published package/u);
     assert.deepEqual(await readdir(cwd), []);
   } finally { await rm(cwd, { recursive: true, force: true }); }
 });
 
-test('canonical packages with the same name and different owners keep separate source and bindings', async () => {
+test('packages with the same name and different owners use explicitly separate targets', async () => {
   const cwd = await mkdtemp(join(tmpdir(), 'desen-npm-owners-'));
   try {
     const first = await pull('acme/store', { cwd, fetcher });
     const otherFiles = { ...files, 'package.dsn': files['package.dsn'].replace('acme/store', 'other/store') };
     const bytes = archive(otherFiles), other = { ...publication, identity: 'other/store', hash: createHash('sha256').update(bytes).digest('hex'), archive: { ...publication.archive, data: bytes.toString('base64') } };
-    const second = await pull('other/store', { cwd, fetcher: async (url) => {
+    await assert.rejects(pull('other/store', { cwd, fetcher }), /different package identity/u);
+    const second = await pull('other/store', { cwd, given: 'designs/other/desen.package', fetcher: async (url) => {
       assert.equal(url.href, 'https://desen.run/v1/packages/other/store');
       return new Response(JSON.stringify(other));
     } });
-    assert.equal(first.destination, join(cwd, 'desen/acme/store/desen.package'));
-    assert.equal(second.destination, join(cwd, 'desen/other/store/desen.package'));
-    assert.equal(second.bindings, join(cwd, 'desen/other/store/bindings.json'));
+    assert.equal(first.destination, join(cwd, 'desen.package'));
+    assert.equal(second.destination, join(cwd, 'designs/other/desen.package'));
+    assert.equal(second.bindings, join(cwd, 'designs/other/bindings.json'));
     assert.equal(JSON.parse(await readFile(first.bindings, 'utf8')).package, 'acme/store');
     assert.equal(JSON.parse(await readFile(second.bindings, 'utf8')).package, 'other/store');
-    await assert.rejects(folder(undefined, cwd), /give one package folder/u);
-    await assert.rejects(pull(undefined, { cwd, fetcher }), /give one package folder/u);
-    assert.equal(await folder('desen/other/store/desen.package', cwd), second.destination);
+    assert.equal(await folder(undefined, cwd), first.destination);
+    assert.equal(await folder('designs/other/desen.package', cwd), second.destination);
   } finally { await rm(cwd, { recursive: true, force: true }); }
 });
 
@@ -406,34 +409,118 @@ test('register never substitutes legacy bindings when canonical package discover
   } finally { await rm(cwd, { recursive: true, force: true }); }
 });
 
-test('canonical discovery and legacy pull updates preserve the existing source and binding locations', async () => {
-  const cwd = await mkdtemp(join(tmpdir(), 'desen-npm-legacy-'));
+test('root discovery and both previous pull layouts preserve their source and binding locations', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'desen-npm-legacy-'));
   try {
-    const first = await pull('acme/store', { cwd, registry: 'http://127.0.0.1:8000/', fetcher });
-    assert.equal(first.destination, join(cwd, 'desen/acme/store/desen.package'));
-    assert.equal(await folder(undefined, cwd), first.destination);
-    const legacy = join(cwd, 'desen/store.desen'), bindingPath = join(cwd, 'desen/bindings.json');
-    await rename(first.destination, legacy);
-    await rename(first.bindings, bindingPath);
-    const text = (await readFile(bindingPath, 'utf8')).replace('"api": ""', '"api": "https://api.example"');
-    await writeFile(bindingPath, text);
-    const next = published({ ...files, 'pages/home.dsn': files['pages/home.dsn'].replace('320', '360') }, '1.0.1');
-    const result = await pull(undefined, { cwd, registry: 'http://127.0.0.1:8000/', fetcher: async (url) => new Response(JSON.stringify(url.pathname === '/v1/releases' ? next : publication)) });
-    assert.equal(await folder(undefined, cwd), legacy);
-    assert.equal(result.destination, legacy);
-    assert.equal(result.bindings, bindingPath);
-    assert.equal(await readFile(bindingPath, 'utf8'), text);
-    assert.match(await readFile(join(legacy, 'pages/home.dsn'), 'utf8'), /width: 360/u);
-    await assert.rejects(lstat(first.destination), { code: 'ENOENT' });
+    for (const [name, layout] of [['beta', 'desen/acme/store/desen.package'], ['older', 'desen/store.desen']]) {
+      const cwd = join(root, name); await mkdir(cwd);
+      const first = await pull('acme/store', { cwd, registry: 'http://127.0.0.1:8000/', fetcher });
+      assert.equal(first.destination, join(cwd, 'desen.package'));
+      assert.equal(await folder(undefined, cwd), first.destination);
+      const legacy = join(cwd, layout), bindingPath = join(legacy, '../bindings.json');
+      await mkdir(join(legacy, '..'), { recursive: true });
+      await rename(first.destination, legacy);
+      await rename(first.bindings, bindingPath);
+      const text = (await readFile(bindingPath, 'utf8')).replace('"api": ""', '"api": "https://api.example"');
+      await writeFile(bindingPath, text);
+      const next = published({ ...files, 'pages/home.dsn': files['pages/home.dsn'].replace('320', '360') }, '1.0.1');
+      const result = await pull(undefined, { cwd, registry: 'http://127.0.0.1:8000/', fetcher: async (url) => new Response(JSON.stringify(url.pathname === '/v1/releases' ? next : publication)) });
+      assert.equal(await folder(undefined, cwd), legacy);
+      assert.equal(result.destination, legacy);
+      assert.equal(result.bindings, bindingPath);
+      assert.equal(await readFile(bindingPath, 'utf8'), text);
+      assert.match(await readFile(join(legacy, 'pages/home.dsn'), 'utf8'), /width: 360/u);
+      await assert.rejects(lstat(first.destination), { code: 'ENOENT' });
+      const direct = join(cwd, 'desen.package');
+      await rename(legacy, direct);
+      await rename(bindingPath, join(cwd, 'bindings.json'));
+      assert.equal(await folder(undefined, cwd), direct);
+      assert.equal(await folder(undefined, direct), direct);
+      const sourceRun = await pull('acme/store', { cwd: direct, registry: 'http://127.0.0.1:8000/', fetcher: async () => new Response(JSON.stringify(next)) });
+      assert.equal(sourceRun.destination, direct);
+      assert.equal(sourceRun.bindings, join(cwd, 'bindings.json'));
+      await assert.rejects(lstat(join(direct, 'desen.package')), { code: 'ENOENT' });
+    }
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('pull defaults to a repository root source folder and explicit targets keep independent bindings', async () => {
+  const cwd = await mkdtemp(join(tmpdir(), 'desen-npm-root-target-'));
+  const registry = 'https://registry.example/';
+  try {
+    const first = await pull('acme/store', { cwd, registry, fetcher });
+    assert.equal(first.destination, join(cwd, 'desen.package'));
+    assert.equal(first.bindings, join(cwd, 'bindings.json'));
+    assert.deepEqual((await readdir(cwd)).sort(), ['bindings.json', 'desen.package']);
     const otherBytes = archive({ ...files, 'package.dsn': files['package.dsn'].replace('acme/store', 'other/store') });
     const other = { ...publication, identity: 'other/store', hash: createHash('sha256').update(otherBytes).digest('hex'), archive: { ...publication.archive, data: otherBytes.toString('base64') } };
-    const separate = await pull('other/store', { cwd, fetcher: async () => new Response(JSON.stringify(other)) });
-    assert.equal(separate.destination, join(cwd, 'desen/other/store/desen.package'));
-    assert.equal(JSON.parse(await readFile(bindingPath, 'utf8')).package, 'acme/store');
-    assert.match(await readFile(join(legacy, 'pages/home.dsn'), 'utf8'), /width: 360/u);
-    const direct = join(cwd, 'desen.package');
-    await rename(legacy, direct);
-    assert.equal(await folder(undefined, cwd), direct);
-    assert.equal(await folder(undefined, direct), direct);
+    const target = 'designs/second/desen.package';
+    assert.equal(command(['pull', 'other/store', '--package', target, '--registry', registry], cwd, { response: other, request: { url: `${registry}v1/packages/other/store` } }), `other/store@1.0.0 → ${target}\n`);
+    const secondText = await readFile(join(cwd, 'designs/second/bindings.json'), 'utf8');
+    assert.equal(JSON.parse(secondText).package, 'other/store');
+    const receipt = { identity: 'other/store', engine: '1.0.0', bindingsHash: createHash('sha256').update(secondText).digest('hex') };
+    assert.equal(command(['register', '--package', target, '--registry', registry], cwd, {
+      response: receipt, env: { DESEN_REGISTRY_TOKEN: 'test-registration-token' },
+      request: { url: `${registry}v1/builds`, method: 'POST', authorization: 'Bearer test-registration-token', body: { identity: 'other/store', engine: '1.0.0', bindings: secondText } },
+    }), 'other/store registered for engine 1.0.0\n');
+    await assert.rejects(pull('acme/store', { cwd, given: target, registry, fetcher }), /identity differs|different package identity/u);
+    await assert.rejects(register({ cwd, given: target, bindings: 'bindings.json', registry, token: 'test-registration-token', fetcher }), /bindings package identity differs/u);
+    assert.equal(await readFile(join(cwd, 'designs/second/bindings.json'), 'utf8'), secondText);
+    assert.equal(await readFile(join(first.destination, 'package.dsn'), 'utf8'), files['package.dsn']);
   } finally { await rm(cwd, { recursive: true, force: true }); }
+});
+
+test('pull refuses duplicate root and beta package copies before changing either source', async () => {
+  const cwd = await mkdtemp(join(tmpdir(), 'desen-npm-duplicate-target-'));
+  try {
+    const paths = ['desen.package', 'desen/acme/store/desen.package'];
+    const text = JSON.stringify({ desen: 1, package: 'acme/store', api: 'https://api.example/', data: {}, actions: { submit: { post: '' } } });
+    for (const path of paths) {
+      for (const [file, bytes] of Object.entries(files)) {
+        const target = join(cwd, path, file);
+        await mkdir(join(target, '..'), { recursive: true });
+        await writeFile(target, bytes);
+      }
+      await writeFile(join(cwd, path, '../bindings.json'), text);
+    }
+    let requests = 0;
+    await assert.rejects(pull('acme/store', { cwd, registry: 'https://registry.example/', fetcher: async () => {
+      requests += 1; return fetcher();
+    } }), /ambiguous|both current and legacy/u);
+    assert.equal(requests, 0);
+    for (const path of paths) assert.equal(await readFile(join(cwd, path, 'package.dsn'), 'utf8'), files['package.dsn']);
+  } finally { await rm(cwd, { recursive: true, force: true }); }
+});
+
+test('an atomic update preserves a real process working directory inside the selected source', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'desen-npm-working-directory-'));
+  try {
+    for (const [index, child] of [[], ['pages']].entries()) {
+      const cwd = join(root, String(index)), destination = join(cwd, 'desen.package'), staging = join(cwd, 'pending-package');
+      for (const directory of [destination, staging]) {
+        for (const [path, bytes] of Object.entries(files)) {
+          const target = join(directory, path);
+          await mkdir(join(target, '..'), { recursive: true });
+          const changed = directory === staging && path === 'pages/home.dsn' ? bytes.replace('320', '360')
+            : directory === staging && path === 'package.dsn' ? bytes.replace('1.0.0', '1.0.1') : bytes;
+          await writeFile(target, changed);
+        }
+      }
+      const bindingPath = join(cwd, 'bindings.json'), text = JSON.stringify({ desen: 1, package: 'acme/store', api: 'https://api.example/', data: {}, actions: { submit: { post: '' } } });
+      await writeFile(bindingPath, text);
+      const alias = join(root, `alias-${index}`); await symlink(cwd, alias);
+      const script = `
+        import { archiveFiles, updatePull } from ${JSON.stringify(new URL('../src/cli.mjs', import.meta.url).href)};
+        try { await updatePull(${JSON.stringify(staging)}, ${JSON.stringify(join(alias, 'desen.package'))}, archiveFiles(Buffer.from(${JSON.stringify(source.toString('base64'))}, 'base64')), ${JSON.stringify(bindingPath)}, ${JSON.stringify(text)}); }
+        catch (error) { console.error(error.message); process.exitCode = 1; }
+      `;
+      const result = spawnSync(process.execPath, ['--input-type=module', '--eval', script], { cwd: join(destination, ...child), encoding: 'utf8' });
+      assert.equal(result.status, 1, result.stderr);
+      assert.match(result.stderr, /parent repository.*--package/u);
+      assert.equal(await readFile(join(destination, 'package.dsn'), 'utf8'), files['package.dsn']);
+      assert.equal(await readFile(join(destination, 'pages/home.dsn'), 'utf8'), files['pages/home.dsn']);
+      assert.equal(await readFile(bindingPath, 'utf8'), text);
+      assert.deepEqual((await readdir(cwd)).sort(), ['bindings.json', 'desen.package', 'pending-package']);
+    }
+  } finally { await rm(root, { recursive: true, force: true }); }
 });

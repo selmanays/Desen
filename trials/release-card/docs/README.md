@@ -33,7 +33,7 @@ desen run
 
 Yerel yayın adresi aynı cihazdaki servis içindir. Public servis kurulduğunda `https://desen.run/` varsayılanından yayın çekilir ve App yalnız `desen pull desen/release-card` gösterir. `desen.app` editörün adresidir; yayın servisi değildir.
 
-Çekilen kaynak `desen/desen/release-card/desen.package/`, geliştiricinin binding dosyası bunun kardeşi `bindings.json` olur. İlk `desen` geliştirici reposundaki tasarım alanıdır; ikinci `desen` paket sahibidir. `desen run` adresini terminale yazar. 8000 doluysa geliştirici açıkça `--port 3000` seçebilir.
+Yeni çekiş doğrudan repo kökünde `desen.package/` ve `bindings.json` üretir. Paket sahibinin ve adının kaydı `package.dsn` içindedir; fazladan kimlik klasörü oluşturulmaz. `desen run` adresini terminale yazar. 8000 doluysa geliştirici açıkça `--port 3000` seçebilir.
 
 ## Bu turun kanıtı
 
@@ -43,5 +43,6 @@ Yerel yayın adresi aynı cihazdaki servis içindir. Public servis kurulduğunda
 - App Publish `desen/release-card@1.0.0` yayımladı; Copy command gerçek yerel makbuzdan üretildi.
 - Yeni npm CLI ile boş geliştirici klasörüne çekilen iki kaynak dosyası, App'in kaydettiği kaynakla byte olarak aynıydı.
 - Hazırlanan beta.6 tarball'ı npm ile makinedeki `desen` komutuna kuruldu; `desen run` çekilmiş tasarımı açtı. Gerçek tarayıcı tıklaması butonu yeşile ve metni “Çalışıyor — tekrar dene”ye çevirdi. Ekran kanıtları `target/package-created-ui-publish.png` ve `target/package-created-ui-run.png` içindedir. Beta.6 public npm'de yayımlandı; resmi kurulumdaki 17 dosya test edilen tarball ile aynıydı. Yayımlanan npm sürümüyle boş klasöre yapılan çekiş App kaynağıyla byte olarak aynıydı ve gerçek checker geçti.
+- Repo kökü düzeni beta.7 adayında doğrulandı: 36 npm testi ve bağımsız inceleme geçti; üç yeni regresyon eski commit'te başarısızdı. Boş klasöre gerçek `release-card@1.0.1` çekişi yalnız `desen.package/` ve `bindings.json` üretti. Kaynaklar App'ten yayımlanan arşivle byte olarak aynıydı; `desen check` geçti. Geliştirici binding iskeletinin boş değerleri korunur. Kanıt `target/npm-beta7-root-pull-proof.json` içindedir.
 
 Eski `/npm-trial/` statik runtime ve elle hazırlanmış kaynak örneği kaldırıldı. Kurucunun eski değişiklikleriyle kayıt geçmişinin tamamı depo dışındaki `DesenProject-backups/release-card-20261010-130033/` yedeğinde korunur. Eski betik binding endpoint'ini kendisi yazıyordu; bu, geliştirici bağlantısıydı ve npm `run` tarafından bulunmuş bir App adresi değildi.

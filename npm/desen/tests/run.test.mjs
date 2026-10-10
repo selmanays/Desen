@@ -16,7 +16,7 @@ const bindings = JSON.stringify({ desen: 1, package: 'example/preview', api: 'ht
 
 async function fixture(t) {
   const cwd = await realpath(await mkdtemp(join(tmpdir(), 'desen-npm-run-')));
-  const directory = join(cwd, 'desen', 'example', 'preview', 'desen.package');
+  const directory = join(cwd, 'desen.package');
   await mkdir(join(directory, 'pages'), { recursive: true });
   for (const [path, text] of Object.entries(files)) await writeFile(join(directory, path), text);
   const errors = [], running = [];
@@ -45,10 +45,10 @@ function http(url, { path = '/', method = 'GET', headers = {} } = {}) {
 
 test('run discovers the pulled design and serves the shipped host and real engine with developer bindings', async (t) => {
   const f = await fixture(t);
-  await writeFile(join(f.cwd, 'desen/example/preview/bindings.json'), bindings);
+  await writeFile(join(f.cwd, 'bindings.json'), bindings);
   const run = await f.start();
   assert.equal(run.directory, f.directory);
-  assert.equal(run.bindings, join(f.cwd, 'desen/example/preview/bindings.json'));
+  assert.equal(run.bindings, join(f.cwd, 'bindings.json'));
   const redirect = await http(run.url);
   assert.equal(redirect.status, 302);
   const location = new URL(redirect.headers.location, run.url);
@@ -79,7 +79,7 @@ test('run discovers the pulled design and serves the shipped host and real engin
 
 test('run reloads authored source and bindings without changing or copying the developer repository', async (t) => {
   const f = await fixture(t);
-  await writeFile(join(f.cwd, 'desen/example/preview/bindings.json'), bindings);
+  await writeFile(join(f.cwd, 'bindings.json'), bindings);
   const run = await f.start();
   const before = await http(run.url, { path: '/app.dsnpkg' });
   const changed = files['pages/home.dsn'].replace('320', '480');
@@ -89,7 +89,7 @@ test('run reloads authored source and bindings without changing or copying the d
   assert.notDeepEqual(after.bytes, before.bytes);
   assert.equal(Buffer.from(archiveFiles(after.bytes)['pages/home.dsn'], 'base64').toString(), changed);
   const updated = bindings.replace('https://api.example/', 'https://other.example/');
-  await writeFile(join(f.cwd, 'desen/example/preview/bindings.json'), updated);
+  await writeFile(join(f.cwd, 'bindings.json'), updated);
   assert.equal((await http(run.url, { path: '/bindings.json' })).bytes.toString(), updated);
   assert.equal(await readFile(join(f.directory, 'pages/home.dsn'), 'utf8'), changed);
   assert.equal(await readFile(join(f.directory, 'package.dsn'), 'utf8'), files['package.dsn']);
@@ -110,35 +110,38 @@ test('run supports a design with no backend bindings and rejects an explicitly m
   const archive = await http(run.url, { path: '/app.dsnpkg' });
   const wasm = await http(run.url, { path: '/desen_shell_web.wasm' });
   assert.equal(new Engine((await WebAssembly.instantiate(wasm.bytes, {})).instance).load(1, archive.bytes).ok, true);
-  await writeFile(join(f.cwd, 'desen/example/preview/bindings.json'), bindings);
+  await writeFile(join(f.cwd, 'bindings.json'), bindings);
   const configured = await http(run.url);
   assert.equal(new URL(configured.headers.location, run.url).searchParams.get('bindings'), '/bindings.json');
   assert.equal((await http(run.url, { path: '/bindings.json' })).bytes.toString(), bindings);
-  await rm(join(f.cwd, 'desen/example/preview/bindings.json'));
+  await rm(join(f.cwd, 'bindings.json'));
   assert.equal(new URL((await http(run.url)).headers.location, run.url).searchParams.has('bindings'), false);
   assert.equal((await http(run.url, { path: '/bindings.json' })).status, 404);
   await assert.rejects(f.start({ bindings: 'missing.json' }), /selected bindings file does not exist/u);
 });
 
-test('run accepts a package working directory and explicit selection while ambiguous discovery fails', async (t) => {
+test('run accepts working-directory and explicit selection while previous-layout discovery remains unambiguous', async (t) => {
   const f = await fixture(t);
   assert.equal((await f.start({ cwd: f.directory })).directory, f.directory);
+  const legacy = join(f.cwd, 'desen/example/preview/desen.package');
+  await mkdir(join(legacy, '..'), { recursive: true });
+  await rename(f.directory, legacy);
   await mkdir(join(f.cwd, 'desen', 'example', 'another', 'desen.package'), { recursive: true });
   await assert.rejects(f.start(), /give one package folder with --package/u);
-  assert.equal((await f.start({ given: 'desen/example/preview/desen.package' })).directory, f.directory);
+  assert.equal((await f.start({ given: 'desen/example/preview/desen.package' })).directory, legacy);
   await assert.rejects(f.start({ given: 'desen/example/another/desen.package' }), /package\.dsn|package/u);
 });
 
 test('run discovers a canonical source folder directly and keeps legacy sibling binding support', async (t) => {
   const f = await fixture(t);
   const direct = join(f.cwd, 'desen.package');
-  await rename(f.directory, direct);
   await writeFile(join(f.cwd, 'bindings.json'), bindings);
   const current = await f.start();
   assert.equal(current.directory, direct);
   assert.equal(current.bindings, join(f.cwd, 'bindings.json'));
   assert.equal((await http(current.url, { path: '/bindings.json' })).bytes.toString(), bindings);
   const legacy = join(f.cwd, 'desen', 'preview.desen');
+  await mkdir(join(f.cwd, 'desen'));
   await rename(direct, legacy);
   await rename(join(f.cwd, 'bindings.json'), join(f.cwd, 'desen/bindings.json'));
   const previous = await f.start();
@@ -164,9 +167,9 @@ test('run refuses symbolic links in selected packages, package children and bind
   await assert.rejects(f.start(), /regular files|D/u);
   await rm(join(f.directory, 'linked-pages'));
   await writeFile(join(f.cwd, 'binding-source.json'), bindings);
-  await symlink(join(f.cwd, 'binding-source.json'), join(f.cwd, 'desen/example/preview/bindings.json'));
+  await symlink(join(f.cwd, 'binding-source.json'), join(f.cwd, 'bindings.json'));
   await assert.rejects(f.start(), /symbolic link/u);
-  await rm(join(f.cwd, 'desen/example/preview/bindings.json'));
+  await rm(join(f.cwd, 'bindings.json'));
   await mkdir(join(f.cwd, 'configuration'));
   await writeFile(join(f.cwd, 'configuration/bindings.json'), bindings);
   await symlink(join(f.cwd, 'configuration'), join(f.cwd, 'linked-configuration'));
@@ -175,7 +178,7 @@ test('run refuses symbolic links in selected packages, package children and bind
 
 test('run detects package and binding symlinks introduced after startup instead of serving their targets', async (t) => {
   const f = await fixture(t);
-  const path = join(f.cwd, 'desen/example/preview/bindings.json');
+  const path = join(f.cwd, 'bindings.json');
   await writeFile(path, bindings);
   const run = await f.start();
   await writeFile(join(f.cwd, 'secret.txt'), 'repository-secret');
@@ -194,7 +197,7 @@ test('run serves only mapped package and runtime routes, never arbitrary reposit
   const f = await fixture(t);
   await writeFile(join(f.cwd, '.env'), 'repository-secret');
   const run = await f.start();
-  for (const path of ['/.env', '/../.env', '/%2e%2e/.env', '/%2e%2e%2f.env', '/desen/example/preview/desen.package/package.dsn', '/package.dsn', '/src/cli.mjs', '/node_modules/desen/package.json']) {
+  for (const path of ['/.env', '/../.env', '/%2e%2e/.env', '/%2e%2e%2f.env', '/desen.package/package.dsn', '/desen/example/preview/desen.package/package.dsn', '/package.dsn', '/src/cli.mjs', '/node_modules/desen/package.json']) {
     const response = await http(run.url, { path });
     assert.equal(response.status, 404, path);
     assert.ok(!response.bytes.includes(Buffer.from('repository-secret')), path);

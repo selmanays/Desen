@@ -1,6 +1,6 @@
 # Desen Flows
 
-Son güncelleme: 2026-10-04
+Son güncelleme: 2026-10-10
 
 Desen'in uçtan uca nasıl çalıştığı. Örnek olarak "Store" adlı bir uygulama kullanılıyor. Kararlar: [decisions.md](decisions.md).
 
@@ -55,8 +55,8 @@ Desen        sürüm 1'i paketleyip saklar; henüz bir repoya bağlı değil
 Geliştirici  desen package'ıyla Store'u reposuna çeker
     │
 Desen        repoya iki şey koyar:
-    │          desen/acme/store/desen.package/    design package'ın kopyası, dokunulmaz
-    │          desen/acme/store/bindings.json   sol tarafı dolu, sağ tarafı boş
+    │          desen.package/    design package'ın kopyası, dokunulmaz
+    │          bindings.json   sol tarafı dolu, sağ tarafı boş
     │
 Geliştirici  repoyu GitHub'da Desen'e bağlar (PR açılabilsin diye)
     │

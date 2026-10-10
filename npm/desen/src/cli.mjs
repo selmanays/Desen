@@ -198,20 +198,27 @@ async function regularText(path) {
   } finally { await handle.close(); }
 }
 
-export async function register({ cwd = process.cwd(), registry = process.env.DESEN_REGISTRY, token = process.env.DESEN_REGISTRY_TOKEN, fetcher = fetch, runner = rust, bindings } = {}) {
+export async function register({ cwd = process.cwd(), registry = process.env.DESEN_REGISTRY, token = process.env.DESEN_REGISTRY_TOKEN, fetcher = fetch, runner = rust, bindings, given } = {}) {
   const url = registryUrl(registry);
   if (!token || /[\u0000-\u0020\u007f]/u.test(token)) throw new Error('set DESEN_REGISTRY_TOKEN to register this app build');
   let bindingPath = bindings ? resolve(cwd, bindings) : undefined;
   if (!bindingPath) {
-    try { bindingPath = bindingFolder(await folder(undefined, cwd)); }
+    try { bindingPath = bindingFolder(await folder(given, cwd)); }
     catch (error) {
-      if (error.code !== 'DESEN_NO_PACKAGE') throw error;
+      if (given || error.code !== 'DESEN_NO_PACKAGE') throw error;
       const legacy = join(cwd, 'desen', 'bindings.json');
       if (!(await exists(legacy))) throw error;
       bindingPath = legacy;
     }
   }
   const text = await regularText(bindingPath), identity = bindingIdentity(text);
+  if (given) {
+    const selected = await folder(given, cwd), stat = await lstat(selected);
+    if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error('selected package must be an ordinary directory');
+    const prepared = await runner({ operation: 'bindings', ...(await filesOf(selected)) });
+    if (prepared.exit !== 0) throw new Error('selected package failed verification');
+    if (prepared.identity !== identity) throw new Error('bindings package identity differs from the selected source');
+  }
   const engine = (await runner({ operation: 'version' })).version;
   const body = JSON.stringify({ identity, engine, bindings: text });
   const result = await request(new URL('v1/builds', url), fetcher, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body });
@@ -250,6 +257,11 @@ async function stageFiles(staging, files) {
 // The old directory remains recoverable until every replacement file has
 // been claimed exclusively. Bindings are read again before committing.
 export async function updatePull(staging, destination, previous, bindingPath, bindingText) {
+  const directory = await realpath(destination), working = await realpath(process.cwd());
+  const current = relative(directory, working);
+  if (!isAbsolute(current) && current !== '..' && !current.startsWith(`..${sep}`)) {
+    throw new Error('cannot replace the process working directory or its ancestor; run from the parent repository using --package to select the source');
+  }
   const backup = join(dirname(destination), `.${basename(destination)}-backup-${randomUUID()}`);
   await unchanged(destination, previous);
   if (await regularText(bindingPath) !== bindingText) throw new Error('bindings changed during pull; retry after registering them');
@@ -290,27 +302,41 @@ export async function updatePull(staging, destination, previous, bindingPath, bi
   await rm(backup, { recursive: true });
 }
 
-export async function pull(identity, { cwd = process.cwd(), registry = process.env.DESEN_REGISTRY, fetcher = fetch, runner = rust, bindings } = {}) {
+async function pullFolder(identity, given, cwd, runner, discovered) {
+  if (given) {
+    const selected = await folder(given, cwd);
+    if (await exists(selected)) {
+      const stat = await lstat(selected);
+      if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error('selected package must be an ordinary directory');
+    }
+    return selected;
+  }
+  const primary = await exists(join(cwd, 'package.dsn')) ? cwd : join(cwd, 'desen.package');
+  const [owner, name] = identity.split('/'), matches = [];
+  const candidates = new Set([primary, discovered, join(cwd, 'desen', owner, name, 'desen.package'), join(cwd, 'desen', `${name}.desen`)]);
+  for (const candidate of candidates) {
+    if (!candidate || !(await exists(candidate))) continue;
+    const stat = await lstat(candidate);
+    if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error('existing package must be an ordinary directory');
+    const prepared = await runner({ operation: 'bindings', ...(await filesOf(candidate)) });
+    if (prepared.exit !== 0) throw new Error('existing package failed verification; its files are preserved');
+    if (prepared.identity === identity) matches.push(candidate);
+    else if (candidate === primary) throw new Error('existing source has a different package identity; select another target with --package');
+  }
+  if (matches.length > 1) throw new Error('ambiguous existing package copies; select one with --package; their files are preserved');
+  return matches[0] ?? primary;
+}
+
+export async function pull(identity, { cwd = process.cwd(), registry = process.env.DESEN_REGISTRY, fetcher = fetch, runner = rust, bindings, given } = {}) {
   const url = registryUrl(registry);
   let destination, bindingPath = bindings ? resolve(cwd, bindings) : undefined;
   if (!identity && !bindingPath) {
-    destination = await folder(undefined, cwd);
+    destination = await folder(given, cwd);
     bindingPath = bindingFolder(destination);
   }
   if (!identity && bindingPath && await exists(bindingPath)) identity = bindingIdentity(await regularText(bindingPath));
   if (!/^[a-z0-9]+(?:-[a-z0-9]+)*\/[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(identity ?? '')) throw new Error('first pull needs owner/name');
-  const [owner, name] = identity.split('/');
-  if (!destination) {
-    const canonical = join(cwd, 'desen', owner, name, 'desen.package'), legacy = join(cwd, 'desen', `${name}.desen`);
-    let legacyMatches = false;
-    if (await exists(legacy)) {
-      const prepared = await runner({ operation: 'bindings', ...(await filesOf(legacy)) });
-      if (prepared.exit !== 0) throw new Error('legacy package failed verification; its files are preserved');
-      legacyMatches = prepared.identity === identity;
-    }
-    if (await exists(canonical) && legacyMatches) throw new Error('both current and legacy package folders exist; their files are preserved');
-    destination = legacyMatches ? legacy : canonical;
-  }
+  destination = await pullFolder(identity, given, cwd, runner, destination);
   bindingPath ??= bindingFolder(destination);
   const hasBindings = await exists(bindingPath);
   const bindingText = hasBindings ? await regularText(bindingPath) : undefined;
@@ -344,9 +370,9 @@ export async function pull(identity, { cwd = process.cwd(), registry = process.e
   }
   if (existing && equalFiles(files, previous)) return { identity, version: publication.version, destination, bindings: bindingPath };
   const parent = dirname(destination);
-  if (await exists(parent) && !(await lstat(parent)).isDirectory()) throw new Error('desen directory must be an ordinary directory');
+  if (await exists(parent) && !(await lstat(parent)).isDirectory()) throw new Error('package parent must be an ordinary directory');
   await mkdir(parent, { recursive: true }); await mkdir(dirname(bindingPath), { recursive: true });
-  const lockPath = join(parent, `.${name}.pull-lock`);
+  const lockPath = join(parent, `.${basename(destination)}.pull-lock`);
   const lock = await open(lockPath, 'wx');
   const staging = join(parent, `pending-${randomUUID()}`), bindingTemp = join(dirname(bindingPath), `pending-${randomUUID()}.json`);
   try {
@@ -367,22 +393,22 @@ export async function pull(identity, { cwd = process.cwd(), registry = process.e
 export async function main(args, { cwd = process.cwd(), out = console.log, err = console.error } = {}) {
   if (args[0] === '--version') { out(`desen ${(await rust({ operation: 'version' })).version}`); return 0; }
   const command = args.shift();
-  if (!command || ['help', '--help'].includes(command)) { out('usage: desen check|fmt [--package dir] | pull [owner/name] [--registry URL] [--bindings file] | register [--registry URL] [--bindings file] | run [--package dir] [--bindings file] [--port N]'); return 0; }
+  if (!command || ['help', '--help'].includes(command)) { out('usage: desen check|fmt [--package dir] | pull [owner/name] [--package dir] [--registry URL] [--bindings file] | register [--package dir] [--registry URL] [--bindings file] | run [--package dir] [--bindings file] [--port N]'); return 0; }
   if (command === 'run') return (await import('./run.mjs')).mainRun(args, { cwd, out, err });
   if (command === 'pull' || command === 'register') {
     const identity = command === 'pull' && args[0] && !args[0].startsWith('-') ? args.shift() : undefined;
     const options = new Map();
     while (args.length) {
       const option = args.shift();
-      if (!['--bindings', '--registry'].includes(option)) { err(`desen ${command}: invalid arguments`); return 2; }
+      if (!['--bindings', '--registry', '--package'].includes(option)) { err(`desen ${command}: invalid arguments`); return 2; }
       if (options.has(option)) { err(`desen: ${option} may be given once`); return 2; }
       const value = args.shift();
-      if (!value || value.startsWith('-')) { err(`desen: ${option} needs ${option === '--registry' ? 'a URL' : 'a file'}`); return 2; }
+      if (!value || value.startsWith('-')) { err(`desen: ${option} needs ${option === '--registry' ? 'a URL' : option === '--package' ? 'a package directory' : 'a file'}`); return 2; }
       options.set(option, value);
     }
-    const bindings = options.get('--bindings'), registry = options.get('--registry');
-    if (command === 'register') { const result = await register({ cwd, bindings, registry }); out(`${result.identity} registered for engine ${result.engine}`); return 0; }
-    const result = await pull(identity, { cwd, bindings, registry }); out(`${result.identity}@${result.version} → ${relative(cwd, result.destination)}`); return 0;
+    const bindings = options.get('--bindings'), registry = options.get('--registry'), given = options.get('--package');
+    if (command === 'register') { const result = await register({ cwd, bindings, registry, given }); out(`${result.identity} registered for engine ${result.engine}`); return 0; }
+    const result = await pull(identity, { cwd, bindings, registry, given }); out(`${result.identity}@${result.version} → ${relative(cwd, result.destination)}`); return 0;
   }
   if (!['check', 'fmt'].includes(command)) { err(`desen: command ${command} is not implemented`); return 2; }
   let given, format = 'text', bindings;

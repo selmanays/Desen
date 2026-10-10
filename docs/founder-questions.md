@@ -4,6 +4,12 @@ Kurucunun sorgulamasıyla ortaya çıkan önemli konular. Her soru neyi açığa
 
 Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **uygulanıyor**, **kapandı**.
 
+## 2026-10-10 — Çekişte iç içe klasörler
+
+**Kurucunun isteği.** Boş klasöre çekişin iki iç içe `desen` klasörü üretmesini sorguladı; öneriler arasından “Repo kökünde desen.package” düzenini seçti.
+
+**Durum: uygulanıyor.** Yeni çekiş repo kökünde `desen.package/` ve kardeşi `bindings.json` üretir. Çoklu tasarım için açık `--package` hedefi kullanılır. Paket kimliği manifest'te kalır; önceki çekişler kendiliğinden taşınmadan yerinde güncellenebilir.
+
 ## 2026-10-10 — Paket adı, yayın adresi ve gerçek App denemesi
 
 **Kurucunun isteği.** Kaynak klasörünün standart adını `desen.package` seçti; `.dsn` dosya uzantısı korunur. Önceden hazırlanmış `npm-release-trial` kimliğinin kaynağını ve aynı 8000 portundaki eski runtime/binding bağlantısını sorguladı. Yeni örnek boş projeden App içinde oluşturulup kaydedilmeli ve yayımlanmalı.
@@ -478,7 +484,7 @@ Canlı kontrol, mevcut `input.selection` bind’inin metin modeline uygulanmadı
 **Soru.** Tasarımcı yayınladıktan sonra geliştirici reposuna `.desen` klasörünü mü, `.dsnpkg` arşivini mi çeker? Geliştiricinin tasarıma dokunmasını istemiyoruz.
 
 **Açığa çıkardığı.**
-- Repoya kaynak klasörü girer: güncel düzen `desen/<owner>/<name>/desen.package/` ve kardeşi `bindings.json` ([flows.md](flows.md) §2). Desen'in PR'larında tasarımın değişikliği böylece okunur bir metin farkı olur; arşiv git'te ikili bir dosya olurdu.
+- Repoya kaynak klasörü girer: güncel varsayılan düzen repo kökündeki `desen.package/` ve kardeşi `bindings.json` ([flows.md](flows.md) §2). Desen'in PR'larında tasarımın değişikliği böylece okunur bir metin farkı olur; arşiv git'te ikili bir dosya olurdu.
 - Cihazdaki app tasarımı Desen'den alır: her açılışta kendine uyan en son sürümü sorar, arşivi indirir ve hash'iyle doğrular ([09](language/09-engine-publish-security.md) §7.4). Repodaki kopya ilk açılış ve internet yokken içindir (#12).
 - Repodaki kopyanın yayınlanmış bir sürümle aynı olduğunu hiçbir kural denetlemiyor. Geliştirici oradaki bir dosyayı değiştirirse build geçer ve değişiklik en azından ilk açılışta ve internet yokken kullanıcılara ulaşır. 09 §7.4 güncel arşivi Desen'in cevabıyla version'la mı hash'le mi karşılaştırdığını da söylemiyor; version'la karşılaştırıyorsa değişiklik yeni bir sürüm çıkana kadar kalır.
 - Vendor edilmiş library'ler için bu kural zaten var: kopya, yayınlanmış sürümle byte byte aynı olmalı (D6111, [02](language/02-package.md) §6.2 madde 3).

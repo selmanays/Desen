@@ -19,7 +19,7 @@ desen pull owner/name
 
 No binding setup or build registration is required for the first pull. It
 verifies the archive hash, package identity, version and engine,
-then writes `desen/owner/name/desen.package/` and the selected package's sibling `bindings.json`. Start the pulled design:
+then writes `desen.package/` and its sibling `bindings.json` directly in the repository root. Start the pulled design:
 
 ```sh
 desen run
@@ -39,7 +39,7 @@ engine diagnostics; the CLI never chooses an API address. The published source
 belongs to the designer.
 
 ```sh
-desen check --bindings desen/owner/name/bindings.json
+desen check --bindings bindings.json
 DESEN_REGISTRY_TOKEN=... desen register --registry https://registry.example.com/
 desen pull --registry https://registry.example.com/
 ```
@@ -49,6 +49,23 @@ remains available for build automation. Local development may use loopback
 HTTP; a command containing `127.0.0.1` reaches only the machine running it.
 The command selects the newest publication for a first pull, and the newest
 compatible release for an existing registered build; it does not pin a version.
+
+For another design in the same repository, choose its source folder explicitly:
+
+```sh
+desen pull owner/another --package products/another/desen.package
+desen register --package products/another/desen.package
+desen run --package products/another/desen.package
+```
+
+Each selected folder uses its own adjacent `bindings.json`. Existing nested
+folders from earlier CLI versions are updated in place. A different identity
+at the selected destination stops the pull without replacing existing
+files. Duplicate copies require an explicit `--package` selection.
+
+Run updates from the repository root. An update cannot replace the terminal's
+working directory or one of its parents; select the source with `--package`
+from outside it. Reading a package and pulling unchanged files still work there.
 
 Registration stores the exact binding bytes and the engine version for this app
 build. Later pulls select the newest compatible release. A newer publication

@@ -2,6 +2,10 @@
 
 Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğrusunu söyleyen kaynak. En yeni ders en üsttedir.
 
+## 2026-10-10 — Çekişe gereksiz kimlik klasörleri ekleme
+
+Paket sahibini ve adını kaynak klasörünün üstüne iki katman olarak ekledim; `desen` sahibiyle iç içe iki `desen` klasörü oluştu. Kimlik zaten manifest'tedir. Kurucu repo kökünde standart kaynak klasörünü seçti; çoklu tasarım için açık hedef seçimi yeterlidir.
+
 ## 2026-10-10 — Hazırlanmış örneği arayüzden oluşturulmuş sayma
 
 Dosyalarını elle yazdığım örneği App'te düzenlemek, kaydetmek ve yayımlamak; boş projeden App'te oluşturulabileceğinin kanıtı değildi. Üstelik örneğin dolu sample sonucunu yazan bir App denetimi yoktu. Eski statik runtime kopyasını aynı sunucuda bırakmak da npm `run` ile karıştırılmasına yol açtı. Yeni deneme gerçekten New project'ten başlamalı; tasarım dosyaları sonradan elle tamamlanmamalı ve eski runtime kopyaları sunulmaya devam etmemeli.

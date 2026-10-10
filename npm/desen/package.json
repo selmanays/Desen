@@ -1,6 +1,6 @@
 {
   "name": "desen",
-  "version": "1.0.0-beta.6",
+  "version": "1.0.0-beta.7",
   "type": "module",
   "description": "The Desen engine and developer CLI",
   "bin": {
