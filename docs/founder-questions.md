@@ -14,6 +14,8 @@ Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **u
 
 **npm yayın onayı.** Kurucu bu kayıttan sonra güncel paketin ön sürüm olarak yüklenmesini ve eski npm sürümlerinin kalıcı silinmesini açıkça istedi. Ayrıca `1.0.0-beta.3` önerisini onayladı: npm ön sürüm eki yayın sırasıdır; taşınan engine `1.0.0` kalır. 09 §8.3 ve paket doğrulaması bu ayrımı açıkça taşır. Bu onay public Desen registry'si için sunucu kurulumu değildir.
 
+**Yayın tamamlandı.** Public npm'de yalnız `1.0.0-beta.3` kaldı; dört eski sürümün metadata ve tarball adresleri 404 veriyor. Yeni paket temiz klasöre `desen@beta` ile kuruldu; checksum, gerçek Rust check/fmt ve browser export'ları doğrulandı. npm temizlikte `latest` etiketini de aynı beta sürümüne taşıdı; kaldırma isteğini E400 ile reddetti. `beta` ve `latest` aynı ön sürüme işaret ediyor; kararlı `1.0.0` yayımlanmadı.
+
 ## 2026-10-09 — Yeni proje kimliğini pencerede sorma
 
 **Talimat.** Paket kimliği ana panelde sürekli açık bir input olmasın; New project penceresinde sorulsun. Akış App'in kendi `project-new` template'inde kurulur. Create project yeni oturumu başlatır; Cancel ve Escape mevcut oturumu korur. Entry input'u şimdilik kalır; gelecekteki düzenlemesi ertelendi.

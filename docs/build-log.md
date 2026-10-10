@@ -4,6 +4,10 @@ Desen'in geliştirilmesinde yapılanların kısa kaydı. En yeni kayıt en üstt
 
 ## 2026-10-10
 
+**09:23 — Onaylı npm ön sürüm yayını.** [PR #3](https://github.com/selmanays/Desen/pull/3), kurucunun açık onayıyla `desen@1.0.0-beta.3` yayınını kaydeder. Ön sürüm eki npm yayın sırasıdır; engine `1.0.0` ve uyumluluk kimliği korunur. 09 §8.3, prepack ve README aynı ayrımı taşır. Ürün engine'i ve App tasarımı değişmedi.
+- 16 npm testi geçti; yeni gerçek prepack regresyonu `7c103da` doğrulayıcısında beklenen nedenle başarısız. 15 dosyalık tarball bağımsız incelendi; public paket checksum'u yerel paketle aynı. Temiz `desen@beta` kurulumu, CLI sürümü, gerçek Rust check/D2102, canonical fmt, browser export'ları ve WASM eşitliği doğrulandı.
+- `0.0.1` ve `1.0.0-beta.0/1/2` tek tek kalıcı kaldırıldı; metadata ve tarball adresleri 404. npm'in otomatik eklediği `latest` etiketi E400 nedeniyle kaldı; iki etiket de `beta.3`'e işaret ediyor. Public Desen registry kurulumu `desen.run` için sunucu sağlanmasını bekler. Bağımsız inceleme: `integration_review`, sekiz hata türünde engelleyici bulgu yok.
+
 **01:59 — Desen App ve ortak altyapının main'e integrasyonu.** Kurucunun onayıyla önceki App aşamaları ve bu bakım [PR #2](https://github.com/selmanays/Desen/pull/2) üzerinden aynı geçmişte toplanır. Boş/multi-root Page, bağımsız template ve varyantlar, tasarlanmış property/layer/mark akışları, hareket/boyutlandırma, proje açma/oluşturma ve kayıt/geçmiş/yerel yayın korunur. App paketi ortak ürün crate'lerine veya npm paketine gömülmez.
 
 - Genel odak action/scope, autofocus, geri dönüş, yönlü gezinme ve Unicode typeahead uygulandı. Değişmeyen kaynak listesi, leaf bağımlılığı ve odak haritalarındaki tekrar işler kaldırıldı. Dil kuralı, App tasarımı veya hız bütçesi değiştirilmedi. Odak ve performans aşamaları bağımsız ajanlarca sekiz hata türüne göre incelendi; yeni regresyonların temel sürümde başarısızlığı doğrulandı.
