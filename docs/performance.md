@@ -1,12 +1,60 @@
 # Performans mimarisi
 
-Son güncelleme: 2026-10-10
+Son güncelleme: 2026-10-12
 
 İlke [decisions.md](decisions.md) #18'dedir: engine sadece görüneni ve değişeni hesaplar, tasarımcı hiçbir performans ayarı yapmaz. Bu doküman ilkenin nasıl gerçekleneceğini söyler. Kabul edilmiş bir tasarımdır; spec değişiklikleri engine'le birlikte, yol haritasının adımlarında girer. O zamana kadar geçerli kurallar spec'tekilerdir.
 
 ## Neden
 
 27 Eylül ölçümleri [build-log.md](build-log.md)'dedir (11:24): 10.000 öğede açılış 3,8 sn, kaydırma 371 ms, bellek 1,2 GB. Engine her mount edilmiş thing için iş yapıyordu; sanallaştırma yerleşimi ve çizimi atlıyor, öğeleri kurmayı atlamıyordu. Aşağıdaki yol haritası bu daha büyük işi kapsar.
+
+## 11–12 Ekim — Güncel App kabulü
+
+**İş açık.** Güncel 34 dosyalı `r1175` App, 13.622 mantıksal Thing içeriyor. Son korunan release binary aynı test gövdeleriyle ölçüldü:
+
+| Ölçüm | Son korunan kod | Değişmeyen sınır |
+|---|---:|---:|
+| Seçim ortancası | 24,90 ms | 16 ms |
+| Property kaydı ortancası | 91,41 ms | 50 ms |
+| Yeniden açma | 400,76 ms | 100 ms |
+
+Üç hız kapısı da başarısız. Bütün ön davranış kontrolleri geçti; ham örnekler ve sıçramalar saklanıyor. Korunan kodun 1.309 core testi, fmt/clippy ve aşama bazında bağımsız incelemeleri geçti. `r1175` App'in mevcut 140 arayüz testi daha önce korunan engine temelinde geçti; güncel tam kapı ve üç self-rebuild kabulü tamamlanmadı. Canlı beta11 korunuyor; hazırlanan beta12 etkinleştirilmedi. Alttaki eski 32 dosyalı App ölçümleri güncel tasarımın kabulü değildir.
+
+### Korunan değişiklikler
+
+- İfade değerlendirmesinde gereksiz geçici listeler ve değişmeyen dönüşüm çıktıları kaldırıldı. Kayıt oluşturucu bilinen alan sayısı için belleği baştan ayırır. Değerlendirme sırası, adım bütçesi ve hatalar korunur.
+- Daha önce başarıyla hesaplanmış reaktif okuyucu, okuduğu güvenli record alanlarını ve map key'lerini izler. İlk okuma, hata sonrası tekrar ve runtime referansı içeren değerler bütün kaydı izler. Tekrar öğesi alias'ı da aynı genel graph cell'e bağlıdır; remount ve rollback olağan yoldadır.
+- Scene, çözümlenmiş property düğümünü mount kuşağı ve presence bağımlılığıyla yeniden kullanır. CPU çizicinin bütün alanı yazacak `fill` işlemi önce aynı alanı sıfırlamaz; olağan reset korunur.
+- Belge komutları değişmeyen DSL dosyalarının Value/AST kimliğini korur. Dosya sırası, normalizasyon, compaction ve çapraz dosya ad değişiklikleri kontrol edilir. Paylaşım writer'ın aynı kökü ve mevcut dört girişli önbelleğin ömrüyle sınırlıdır; bilinmeyen/kopyalanmış girdiler tam yolu kullanır. Checker, canonical byte maliyeti, taze `expand`, callback'ler ve mantıksal mount korunur.
+- Layers ara kayıtları tam kaynak ağacı yerine yalnız panelin okuduğu alanları taşır; Inspector tam kaynağı okur. Sıra, tekrar eden kimlikler, instance altları ve varyantlar korunur. Bu App değişikliği arayüzden 24 işlemle kuruldu, gerçek Save akışıyla `r1175` kaydedildi; kaynak ve revizyon aynıdır.
+- Bakım, kirlenen fiziksel parent'lara giden yolları dolaşır; temiz alt ağaçlarda child uzlaştırması yapmaz. Güncel çocuk sırası, yeni mount'lar, lifecycle, watcher ve rollback davranışları korunur. Genel kaynak testinde tek parent değişikliğinin ziyaret sayısı **206 → 1** oldu; aynı testin davranış karşılaştırmaları iki yolda da geçti.
+
+Yeni kaynak tüketimi testleri kendi gerçek temel sürümlerinde önce davranış kontrollerini geçip son kaynak assertion'ında başarısız oldu. Korunan dosya paylaşımı, tek App kıyasında kayıt süresini **94,01 → 89,93 ms** azalttı; seçim **27,29 → 26,77 ms**, yeniden açma **405,82 → 406,73 ms** oldu. Küçük kazanç, bütçelerin kapandığı anlamına gelmez. Kanıtlar: `target/file-snapshots/outcome.json`, `target/layers-metadata-authoring/before-after-outcome.json` ve `target/oct11-general-performance/`.
+
+Bakım değişikliğinin tek gerçek App kıyası: seçim **27,01 → 24,90 ms**, kayıt **91,19 → 91,41 ms**, yeniden açma **410,21 → 400,76 ms**. Mantıksal Thing sayıları ve test gövdeleri aynı kaldı. Bu tek çift tutarlılık kanıtı değildir; kayıt ve yeniden açmanın ana maliyeti kapanmadı. Kaynak, davranış, temel sürüm ve release makbuzları: `target/dirty-parent-maintenance/validation-v2/outcome.json`.
+
+### Çıkarılan denemeler
+
+Gerçek App'e net kazanç taşımayan adaylar üründe bırakılmadı. Her kıyas tek kez yapıldı; kurtarma ölçümü veya gevşetilmiş sınır yok:
+
+| Deneme | Seçim / kayıt / yeniden açma, ms | Sonuç |
+|---|---|---|
+| Scene değişim kuyruğu | 26,88/94,51/405,71 → 41,24/92,81/440,88 | Çıkarıldı |
+| İlk başarılı okumadan alan takibi | 27,73/94,83/407,11 → 28,21/94,83/441,02 | Çıkarıldı |
+| Küçük graph kenarını inline saklama | 27,09/90,14/405,76 → 27,36/89,28/400,18 | Net App kazancı kanıtlanmadı; düğüm başına +8 bayt nedeniyle çıkarıldı |
+
+Inline denemesinin bin öğeli genel fixture'ında 5.000 heap ayırma kaldırıldı; bu, App'teki dağılım veya hız kazancı değildir. Üç adayın davranış testleri ve bağımsız incelemesi geçti, fakat hız sınırları geçmedi. Önceki graph projection ve `expand` sonucu paylaşımı denemeleri de daha yavaş çıktığı için tamamen çıkarılmıştı. Kaynaklar hash düzeyinde geri doğrulandı. Ham sonuçlar ve kaldırma makbuzları `target/scene-frontier/`, `target/first-field-reads/`, `target/inline-graph-edges/` ve ortak performans klasöründedir.
+
+### Son tanı ve sıradaki iş
+
+Aynı App'in pahalı karesindeki çağrı adresleri, işletim sistemi örneklerinden ayrıldı. Bu izler kabul süresi veya kesin faz süresi değildir:
+
+- Sıcak property kaydında 1.599 örnek: bellek ayırma/bırakma %19,64; karşılaştırma/kayıt arama %15,38; kontrol/parse/format/hash %13,01; ifade/koleksiyon çıktısı %12,82; Env/Graph %10,51; diğer işler %28,64.
+- Yeniden açma tick'inde 326 örnek: task/veri akışı %45,1; Scene girdileri %18,7; semantics %9,5; diğer frame işleri %9,5; çizim hazırlığı %6,7; layout sonrası reaktif işler %5,2; layout solver %4,3; CPU çizici %0,9. Örtüşen mount ve `expand` alt ağaçları bu paylara ayrıca eklenmez.
+
+Hesap oluşturma ve dosya sistemi fixture'ı yeniden açma timer'ından öncedir; yaklaşık 400 ms bu fixture'a atfedilmez. Temiz dalların bakım maliyeti azaltıldı; kalan büyük maliyet reaktif veri akışı ve gerçek kurulumdur. Sonraki iyileştirme bu işlerin ortak kaynağına odaklanmalı; gerçek yeni nesneler ve callback'ler atlanmayacak.
+
+Eski 1.148,58 ms property kaydı ve 223,19 ms seçim sıçramaları da saklanır; nedenleri kapanmış sayılmaz. Ham izler: `retained-r1175-os-sample-20261011T195404Z/` ve `snapshot-reopen-os-sample-20261011T204238Z/`.
 
 ## 10 Ekim — Değişmeyen girdilerin tekrar işlenmesi
 

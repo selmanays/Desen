@@ -664,6 +664,15 @@ pub(crate) enum PackageFiles {
     Value(Value),
 }
 
+/// Physical parents with changed maintenance inputs and their ancestor paths.
+/// These hints never schedule a transaction; the slot and copy flags do.
+#[derive(Default)]
+pub(crate) struct DirtyParents {
+    pub parents: BTreeSet<ThingRef>,
+    pub paths: BTreeSet<ThingRef>,
+    pub full: bool,
+}
+
 pub(crate) struct World {
     pub program: Rc<Program>,
     pub things: Vec<ThingEntry>,
@@ -679,6 +688,7 @@ pub(crate) struct World {
     pub root_slot: Option<SlotId>,
     pub destinations: Vec<super::navigation::Destination>,
     pub pending_navigation: VecDeque<super::navigation::Command>,
+    pub dirty_parents: DirtyParents,
     pub visibility_events: Vec<(ThingRef, bool)>,
     /// Bumped whenever a thing mounts or unmounts.
     pub structure: NodeId,
@@ -866,6 +876,8 @@ impl World {
     pub fn set_slot_dirty(&mut self, id: SlotId) {
         if let Some(slot) = self.slots.get_mut(id.0 as usize).and_then(Option::as_mut) {
             slot.dirty = true;
+            let parent = slot.parent;
+            self.mark_parent_dirty(parent);
         }
     }
 
@@ -873,6 +885,28 @@ impl World {
     pub fn set_copy_dirty(&mut self, id: CopyId) {
         if let Some(copy) = self.copies.get_mut(id.0 as usize).and_then(Option::as_mut) {
             copy.dirty = true;
+            let slot = copy.slot;
+            let parent = self.slot(slot).and_then(|slot| slot.parent);
+            self.mark_parent_dirty(parent);
+        }
+    }
+
+    fn mark_parent_dirty(&mut self, parent: Option<ThingRef>) {
+        let Some(parent) = parent else {
+            self.dirty_parents.full = true;
+            return;
+        };
+        self.dirty_parents.parents.insert(parent);
+        let mut at = Some(parent);
+        while let Some(current) = at {
+            let Some(thing) = self.thing(current) else {
+                self.dirty_parents.full = true;
+                return;
+            };
+            at = thing.parent;
+            if !self.dirty_parents.paths.insert(current) {
+                break;
+            }
         }
     }
 
@@ -914,6 +948,7 @@ impl World {
             self.things.get_mut(r.index as usize).filter(|e| e.generation == r.generation && e.rec.is_none())
         {
             entry.rec = Some(rec);
+            self.dirty_parents.full = true;
         }
     }
 
@@ -953,6 +988,7 @@ impl World {
     pub fn put_slot(&mut self, id: SlotId, slot: Slot) {
         if let Some(entry) = self.slots.get_mut(id.0 as usize).filter(|e| e.is_none()) {
             *entry = Some(slot);
+            self.dirty_parents.full = true;
         }
     }
 
@@ -988,6 +1024,7 @@ impl World {
     pub fn put_copy(&mut self, id: CopyId, copy: Copy) {
         if let Some(entry) = self.copies.get_mut(id.0 as usize).filter(|e| e.is_none()) {
             *entry = Some(copy);
+            self.dirty_parents.full = true;
         }
     }
 

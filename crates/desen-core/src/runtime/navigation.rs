@@ -198,6 +198,9 @@ pub(crate) fn maintain(cx: &mut Cx<'_>, g: &mut G) {
     // The fixed queue belongs to committed transactions. Lifecycle actions
     // join the next maintenance after this transaction commits.
     let commands = std::mem::take(&mut cx.w.pending_navigation);
+    if !commands.is_empty() {
+        cx.w.dirty_parents.full = true;
+    }
     for command in commands {
         match command.screen {
             Some(screen) if command.history_back => {

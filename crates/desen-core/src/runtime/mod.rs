@@ -298,6 +298,7 @@ impl Runtime {
             root_slot: None,
             destinations: Vec::new(),
             pending_navigation: VecDeque::new(),
+            dirty_parents: world::DirtyParents::default(),
             visibility_events: Vec::new(),
             structure,
             layout_epoch,

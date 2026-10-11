@@ -30,6 +30,22 @@ pub(crate) const RECURSION_DEPTH: usize = 64;
 /// screen or layer root is at depth 0 (07 §8.7).
 pub const THING_DEPTH: usize = 256;
 
+#[cfg(test)]
+thread_local! {
+    static FORCE_FULL_MAINTENANCE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static MAINTENANCE_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(crate) fn force_full_maintenance(full: bool) {
+    FORCE_FULL_MAINTENANCE.with(|value| value.set(full));
+}
+
+#[cfg(test)]
+pub(crate) fn take_maintenance_visits() -> usize {
+    MAINTENANCE_VISITS.with(|count| count.replace(0))
+}
+
 /// Escapes a copy key's text for an identity (08 §6.1 item 3).
 fn escape(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
@@ -1153,8 +1169,12 @@ fn source_difference(cx: &mut Cx<'_>, g: &mut G, slot: SlotId) -> Option<bool> {
 }
 
 /// A maintenance transaction's structural pass (07 §8.1 item 2.2): walks
-/// the mounted forest in pre-order and reconciles every dirty slot and copy.
+/// the dirty ancestor paths in pre-order and reconciles every dirty slot and copy.
 pub(crate) fn maintain(cx: &mut Cx<'_>, g: &mut G) {
+    let dirty = std::mem::take(&mut cx.w.dirty_parents);
+    let full = dirty.full;
+    #[cfg(test)]
+    let full = full || FORCE_FULL_MAINTENANCE.with(std::cell::Cell::get);
     let mut stack: Vec<ThingRef> = if cx.w.destinations.is_empty() {
         cx.w.root.into_iter().collect()
     } else {
@@ -1164,7 +1184,19 @@ pub(crate) fn maintain(cx: &mut Cx<'_>, g: &mut G) {
         if !cx.w.is_mounted(r) {
             continue;
         }
-        reconcile_children(cx, g, r);
+        // New hints stay queued for the next pass, and also participate in
+        // this pass when their parent has not been visited yet.
+        let full = full || cx.w.dirty_parents.full;
+        if !full && !dirty.paths.contains(&r) && !cx.w.dirty_parents.paths.contains(&r) {
+            continue;
+        }
+        if full || dirty.parents.contains(&r) || cx.w.dirty_parents.parents.contains(&r) {
+            #[cfg(test)]
+            MAINTENANCE_VISITS.with(|count| count.set(count.get() + 1));
+            reconcile_children(cx, g, r);
+        }
+        // Reconciliation may reorder or mount children. Traverse the
+        // resulting physical order, never a worklist's insertion order.
         let children = cx.w.child_things(r);
         stack.extend(children.into_iter().rev());
     }

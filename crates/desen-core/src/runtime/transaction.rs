@@ -176,6 +176,7 @@ fn rollback(cx: &mut Cx<'_>, g: &mut G, txn: Txn) {
     cx.w.renames.truncate(txn.renames);
     super::history::rollback(cx.w, txn.history);
     cx.w.requests.rollback(g, txn.requests);
+    cx.w.dirty_parents.full = true;
 }
 
 /// Writes a value the engine stage or the shell reports (a readout, an
