@@ -14,11 +14,11 @@ Son güncelleme: 2026-10-12
 
 | Ölçüm | Son korunan kod | Değişmeyen sınır |
 |---|---:|---:|
-| Seçim ortancası | 25,21 ms | 16 ms |
-| Property kaydı ortancası | 90,55 ms | 50 ms |
-| Yeniden açma | 406,40 ms | 100 ms |
+| Seçim ortancası | 24,68 ms | 16 ms |
+| Property kaydı ortancası | 85,88 ms | 50 ms |
+| Yeniden açma | 395,84 ms | 100 ms |
 
-Üç hız kapısı da başarısız. Bütün ön davranış kontrolleri geçti; ham örnekler ve sıçramalar saklanıyor. Korunan kodun 1.310 core testi, fmt/clippy ve aşama bazında bağımsız incelemeleri geçti. `r1175` App'in mevcut 140 arayüz testi daha önce korunan engine temelinde geçti; güncel tam kapı ve üç self-rebuild kabulü tamamlanmadı. Canlı beta11 korunuyor; hazırlanan beta12 etkinleştirilmedi. Alttaki eski 32 dosyalı App ölçümleri güncel tasarımın kabulü değildir.
+Üç hız kapısı da başarısız. Bütün ön davranış kontrolleri geçti; testin yazdığı ortanca, min/max ve sıçramaları içeren ham çıktılar saklanıyor. Korunan kodun 1.311 core testi, fmt/clippy ve aşama bazında bağımsız incelemeleri geçti. `r1175` App'in mevcut 140 arayüz testi daha önce korunan engine temelinde geçti; güncel tam kapı ve üç self-rebuild kabulü tamamlanmadı. Canlı beta11 korunuyor; hazırlanan beta12 etkinleştirilmedi. Alttaki eski 32 dosyalı App ölçümleri güncel tasarımın kabulü değildir.
 
 ### Korunan değişiklikler
 
@@ -29,12 +29,15 @@ Son güncelleme: 2026-10-12
 - Layers ara kayıtları tam kaynak ağacı yerine yalnız panelin okuduğu alanları taşır; Inspector tam kaynağı okur. Sıra, tekrar eden kimlikler, instance altları ve varyantlar korunur. Bu App değişikliği arayüzden 24 işlemle kuruldu, gerçek Save akışıyla `r1175` kaydedildi; kaynak ve revizyon aynıdır.
 - Bakım, kirlenen fiziksel parent'lara giden yolları dolaşır; temiz alt ağaçlarda child uzlaştırması yapmaz. Güncel çocuk sırası, yeni mount'lar, lifecycle, watcher ve rollback davranışları korunur. Genel kaynak testinde tek parent değişikliğinin ziyaret sayısı **206 → 1** oldu; aynı testin davranış karşılaştırmaları iki yolda da geçti.
 - Composite ve spread property kaynakları, başarılı sıcak okumada yalnız tüketilen alanı izler. Başarısız dönüşüm bütün kayda bağlı kalır; sonraki değişiklikte hata yeniden bildirilir. Kaynağın değerlendirmesi aynı kalırken ilgisiz leaf hesabı kalkar: genel testte **2 → 1**. İlk okuma, runtime referansları, öncelik ve adım maliyetleri korunur.
+- Belge komutları, zaten canonical olan girdinin değişmeyen dosyalarını yeniden normalleştirmez; ağaç yapısı aynıysa arena yeniden kurulmaz. Yeni veya belirsiz dosyalar tam yolu kullanır. Başlangıç girdisinin tam denetimi, alan sırası, ad değişiklikleri, checker ve byte/adım maliyetleri korunur. Genel testte normalleştirilen değer sayısı **8 → 2**, yeniden kurulan ağaç sayısı **4 → 0** oldu.
 
 Yeni kaynak tüketimi testleri kendi gerçek temel sürümlerinde önce davranış kontrollerini geçip son kaynak assertion'ında başarısız oldu. Korunan dosya paylaşımı, tek App kıyasında kayıt süresini **94,01 → 89,93 ms** azalttı; seçim **27,29 → 26,77 ms**, yeniden açma **405,82 → 406,73 ms** oldu. Küçük kazanç, bütçelerin kapandığı anlamına gelmez. Kanıtlar: `target/file-snapshots/outcome.json`, `target/layers-metadata-authoring/before-after-outcome.json` ve `target/oct11-general-performance/`.
 
 Bakım değişikliğinin tek gerçek App kıyası: seçim **27,01 → 24,90 ms**, kayıt **91,19 → 91,41 ms**, yeniden açma **410,21 → 400,76 ms**. Mantıksal Thing sayıları ve test gövdeleri aynı kaldı. Bu tek çift tutarlılık kanıtı değildir; kayıt ve yeniden açmanın ana maliyeti kapanmadı. Kaynak, davranış, temel sürüm ve release makbuzları: `target/dirty-parent-maintenance/validation-v2/outcome.json`.
 
 Property kaynaklarının alan takibiyle tek App kıyası: seçim **25,32 → 25,21 ms**, kayıt **93,21 → 90,55 ms**, yeniden açma **406,91 → 406,40 ms**. Geniş hız kazancı kanıtlanmadı; genel bağımlılık doğruluğu ve iş sayımı nedeniyle küçük değişiklik korundu. Üç bütçe hâlâ başarısız; eski kayıttaki 627,95 ms sıçrama dahil bütün örnekler saklandı. Kanıt: `target/assigned-field-reads/outcome.json`.
+
+Artımlı belge işleminin tek App kıyası: seçim **24,68 → 24,68 ms**, kayıt **89,71 → 85,88 ms**, yeniden açma **400,54 → 395,84 ms**. Bu tek çift tutarlılık kanıtı değildir. Tam yolla karşılaştırma taşıma, silme, çapraz dosya ad değişikliği, atomik komutlar, draft/refusal ve bilinmeyen girdilerde aynı sonucu verdi. Aynı test gerçek `94c9515` temelinde bütün davranış kontrollerini geçip son iş sayımı assertion'ında başarısız oldu. App, test gövdeleri ve 13.622 Thing sayısı sabit; bütün çıktılar saklandı. Harness her tekil örneği yazmaz. Kanıt: `target/incremental-editor/outcome.json`.
 
 ### Çıkarılan denemeler
 

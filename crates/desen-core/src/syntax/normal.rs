@@ -344,8 +344,15 @@ fn norm_key(key: &str) -> Rc<str> {
     Rc::from(nfc(key).as_str())
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static NORMALIZED_VALUES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// N(v) for a value (08 §5.1).
 pub fn normalize_value(value: &Value) -> Value {
+    #[cfg(test)]
+    NORMALIZED_VALUES.with(|n| n.set(n.get() + 1));
     match value {
         Value::Number(x) => Value::number(*x).unwrap_or(Value::Number(*x)),
         Value::Length { px, pct } => Value::length(*px, *pct).unwrap_or(Value::Length { px: *px, pct: *pct }),
@@ -725,6 +732,46 @@ pub fn normalize_package(package: &Package) -> Package {
         templates: package.templates.iter().map(|(k, t)| (k.clone(), normalize_tree(t))).collect(),
         samples: package.samples.iter().map(|(k, s)| (k.clone(), normalize_sample(s))).collect(),
     }
+}
+
+/// Normalize an owned edit relative to an already-normal document.
+pub(crate) fn normalize_edited(mut package: Package, previous: &Package) -> Package {
+    use super::source::unchanged;
+
+    if !unchanged(&previous.manifest, &package.manifest) {
+        package.manifest = normalize_manifest(&package.manifest);
+    }
+    if let Some(contract) = &mut package.contract
+        && previous.contract.as_ref().is_none_or(|before| !unchanged(before, contract))
+    {
+        *contract = normalize_contract(contract);
+    }
+    if let Some(types) = &mut package.types
+        && previous.types.as_ref().is_none_or(|before| !unchanged(before, types))
+    {
+        *types = normalize_types(types);
+    }
+    for (name, collection) in &mut package.variables {
+        if previous.variables.get(name).is_none_or(|before| !unchanged(before, collection)) {
+            *collection = normalize_collection(collection);
+        }
+    }
+    for (name, page) in &mut package.pages {
+        if previous.pages.get(name).is_none_or(|before| !unchanged(before, page)) {
+            *page = normalize_page(page);
+        }
+    }
+    for (name, tree) in &mut package.templates {
+        if previous.templates.get(name).is_none_or(|before| !unchanged(before, tree)) {
+            *tree = normalize_tree(tree);
+        }
+    }
+    for (name, sample) in &mut package.samples {
+        if previous.samples.get(name).is_none_or(|before| !unchanged(before, sample)) {
+            *sample = normalize_sample(sample);
+        }
+    }
+    package
 }
 
 #[cfg(test)]

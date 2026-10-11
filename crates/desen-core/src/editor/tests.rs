@@ -2188,3 +2188,341 @@ fn published_declaration_rename_needs_a_real_baseline_and_preserves_the_document
     assert!(e.document().manifest.renames.is_none(), "no invented publication history");
     assert!(e.document().samples.contains_key("send"));
 }
+
+#[test]
+fn edits_normalize_changed_files_and_compact_changed_topology_only() {
+    use crate::eval::package_map::{package_value, written_value};
+    use crate::syntax::document::{LineNote, Note, Thing};
+    use crate::syntax::node::Node;
+    use crate::syntax::normal::NORMALIZED_VALUES;
+
+    fn full<T>(run: impl FnOnce() -> T) -> T {
+        let previous = FORCE_FULL_EDITS.replace(true);
+        let result = run();
+        FORCE_FULL_EDITS.set(previous);
+        result
+    }
+    fn same(actual: &Editor, expected: &Editor) {
+        assert_eq!(actual.document(), expected.document());
+        assert_eq!(format_package(actual.document()), format_package(expected.document()));
+        assert_eq!(
+            crate::syntax::lines::print_package(actual.document()),
+            crate::syntax::lines::print_package(expected.document())
+        );
+        assert_eq!(actual.errors(), expected.errors());
+        assert_eq!(actual.canonical_bytes(), expected.canonical_bytes());
+        assert_eq!(actual.page(), expected.page());
+        assert_eq!(actual.selection(), expected.selection());
+    }
+    fn checked(editor: &Editor, command: Command) -> Editor {
+        let expected = full(|| editor.apply(&command));
+        let actual = editor.apply(&command);
+        match (actual, expected) {
+            (Ok(actual), Ok(expected)) => {
+                same(&actual, &expected);
+                assert!(actual.errors().is_empty(), "{command:?}: {:?}", actual.errors());
+                match &command {
+                    Command::Select(target) => assert_eq!(actual.selection(), target.as_ref()),
+                    Command::Set(line, value) => {
+                        let thing = tree::thing(actual.document(), &line.thing).unwrap();
+                        assert_eq!(
+                            thing.property(&line.key).unwrap().value,
+                            crate::syntax::normal::normalize_value(value)
+                        );
+                    }
+                    Command::Remove(line) => assert!(
+                        tree::thing(actual.document(), &line.thing).unwrap().property(&line.key).is_none()
+                    ),
+                    Command::Create(CreateKind::Page, name) => {
+                        assert!(actual.document().pages.contains_key(name))
+                    }
+                    Command::Add(_) => {
+                        assert!(tree::thing(actual.document(), actual.selection().unwrap()).is_some())
+                    }
+                    Command::Delete(Target::Thing(target)) => {
+                        assert!(tree::thing(actual.document(), target).is_none())
+                    }
+                    Command::Delete(Target::Page(target)) => {
+                        assert!(!tree::exists(actual.document(), target))
+                    }
+                    Command::Rename(Target::Thing(target), name) => {
+                        assert!(tree::thing(actual.document(), target).is_none());
+                        let mut renamed = target.clone();
+                        *renamed.path.last_mut().unwrap() = name.clone();
+                        if renamed.page.kind == PageKind::Template {
+                            renamed.page.name = name.clone();
+                        }
+                        assert!(tree::thing(actual.document(), &renamed).is_some());
+                    }
+                    Command::Rename(Target::Page(target), name) => {
+                        assert!(!tree::exists(actual.document(), target));
+                        assert!(tree::exists(actual.document(), &Page::new(name)));
+                    }
+                    Command::Move(target, Placement::Inside(parent)) => {
+                        assert!(tree::thing(actual.document(), target).is_none());
+                        assert!(tree::thing(actual.document(), &parent.child(target.name())).is_some());
+                    }
+                    _ => {}
+                }
+                actual
+            }
+            (Err(actual), Err(expected)) => {
+                assert_eq!(actual, expected);
+                assert!(
+                    matches!(&command, Command::Set(line, Value::Text(value)) if line.key == "geometry.size.width" && &**value == "invalid"),
+                    "unexpected refusal: {command:?}: {actual:?}"
+                );
+                editor.clone()
+            }
+            (actual, expected) => panic!("{command:?}: {actual:?} != {expected:?}"),
+        }
+    }
+    fn field(value: &Value, key: &str) -> Value {
+        let Value::Record(value) = value else { panic!("record") };
+        value.get(key).cloned().unwrap()
+    }
+    fn batch(document: &Value, commands: Value) -> Value {
+        let expected = full(|| run_commands(document, &commands, None, None)).unwrap();
+        let actual = run_commands(document, &commands, None, None).unwrap();
+        assert_eq!(actual, expected, "atomic outputs and charged canonical bytes");
+        for key in ["document", "draft"] {
+            let actual_document = field(&actual.0, key);
+            let expected_document = field(&expected.0, key);
+            if !actual_document.is_none() {
+                let actual = written_value(&actual_document).unwrap();
+                let expected = written_value(&expected_document).unwrap();
+                assert_eq!(actual.package, expected.package);
+                assert_eq!(
+                    crate::syntax::lines::print_package(&actual.package),
+                    crate::syntax::lines::print_package(&expected.package)
+                );
+            }
+        }
+        actual.0
+    }
+
+    let mut source = package(&[
+        (
+            "pages/home.dsn",
+            "thing home\n  geometry.size.width: 7\n  data.binding: { $receipts = receipts() }\n  state.local: { $submitting: handle<Receipt>? }\n  interaction.pointer.click: set $submitting = invoke submit()\n\n  thing card\n    structure.instance: chip\n\n  thing other\n",
+        ),
+        ("pages/about.dsn", "thing about\n  interaction.pointer.click: navigate home\n"),
+        (
+            "templates/chip.dsn",
+            "thing chip\n  structure.template: true\n  content.text.value: \"{format-json({ beta: { z: 2, a: 1 }, alpha: 1 })}\"\n",
+        ),
+        ("templates/unused.dsn", "thing unused\n  structure.template: true\n  identity.tags: [proof]\n"),
+        ("variables/space.dsn", "variables space: length\n  small: 4\n"),
+        ("types.dsn", "type Metric = number\n"),
+        (
+            "contract.dsn",
+            "type Receipt\n  id: text\n\ndata receipts(): list<Receipt>\n\naction submit(): Receipt\n",
+        ),
+        ("samples/receipts.dsn", "sample receipts\n"),
+        ("samples/submit.dsn", "sample submit\n"),
+    ]);
+    // The initial input need not be normalized or compact. Only Editor's
+    // already-normal result may serve as the proof for a subsequent edit.
+    let page = source.pages.get_mut("home").unwrap();
+    page.placements.insert("home".into(), CanvasPlacement { x: -0.0, y: -0.0 });
+    page.note = Some(Note { before: vec!["e\u{301}".into()], ..Note::default() });
+    page.trees[0].things.push(Thing::new("unreachable"));
+    let unused = source.templates.get_mut("unused").unwrap();
+    unused.things[0].properties.iter_mut().find(|(key, _)| key == "identity.tags").unwrap().1.value =
+        Value::expr(Node::List { items: vec![Value::symbol("proof")] });
+    let mut editor = Editor::new(&source);
+    assert!(editor.errors().is_empty(), "{:?}", editor.errors());
+    assert_eq!(editor.document().pages["home"].trees[0].things.len(), 3);
+    assert_eq!(editor.document().pages["home"].placements["home"].x.to_bits(), 0.0_f64.to_bits());
+    assert!(matches!(
+        editor.document().templates["unused"].things[0].property("identity.tags").unwrap().value,
+        Value::List(_)
+    ));
+
+    let chip = ThingRef { page: Page::template("chip"), path: vec!["chip".into()] };
+    for command in [
+        Command::Select(Some(at("home/card"))),
+        Command::Set(LineRef::new(&home(), "geometry.size.width"), Value::Number(-0.0)),
+        Command::Place(home(), CanvasPlacement { x: -0.0, y: 12.0 }),
+        Command::Remove(LineRef::new(&home(), "geometry.size.width")),
+        Command::Set(
+            LineRef::new(&chip, "content.text.value"),
+            crate::syntax::parse_value(
+                "content.text.value",
+                "\"{format-json({ alpha: 1, beta: { a: 1, z: 2 } })}\"",
+            )
+            .unwrap(),
+        ),
+        Command::Set(
+            LineRef::new(&chip, "state.derived"),
+            crate::syntax::parse_value("state.derived", "{ $label = sum([1, 2], $x -> $x) }").unwrap(),
+        ),
+        Command::Set(
+            LineRef::new(&chip, "state.derived"),
+            crate::syntax::parse_value("state.derived", "{ $label = sum([1, 2], $y -> $y) }").unwrap(),
+        ),
+        Command::Rename(Target::Thing(home()), "start".into()),
+        Command::Rename(Target::Thing(chip), "tag".into()),
+        Command::Move(
+            ThingRef::from_identity("pages/home.dsn#start/card").unwrap(),
+            Placement::Inside(ThingRef::from_identity("pages/home.dsn#start/other").unwrap()),
+        ),
+        Command::Delete(Target::Thing(ThingRef::from_identity("pages/home.dsn#start/other/card").unwrap())),
+        Command::Create(CreateKind::Page, "work".into()),
+        Command::Add(Placement::Area(Page::new("work"))),
+        Command::Rename(Target::Page(Page::new("work")), "draft".into()),
+        Command::Delete(Target::Page(Page::new("draft"))),
+        Command::SetDeclaration(
+            "types.dsn#type:Metric/alias".into(),
+            crate::syntax::parse_type("length").unwrap(),
+        ),
+        Command::RenameDeclaration("contract.dsn#type:Receipt".into(), "Result".into()),
+        Command::RenameDeclaration("contract.dsn#action:submit".into(), "send".into()),
+        Command::RenameDeclaration("contract.dsn#data:receipts".into(), "results".into()),
+        Command::Set(
+            LineRef::new(&ThingRef::from_identity("pages/home.dsn#start").unwrap(), "geometry.size.width"),
+            Value::text("invalid"),
+        ),
+    ] {
+        editor = checked(&editor, command);
+    }
+    let text = format_package(editor.document()).into_iter().map(|(_, text)| text).collect::<String>();
+    assert!(text.contains("navigate start"));
+    assert!(text.contains("thing tag"));
+    assert!(text.contains("handle<Result>"));
+    assert!(text.contains("invoke send()"));
+    assert!(text.contains("results()"));
+    assert!(text.contains("$y -> $y"));
+    assert!(editor.document().samples.contains_key("send"));
+    assert!(editor.document().samples.contains_key("results"));
+
+    let start = ThingRef::from_identity("pages/home.dsn#start").unwrap();
+    editor = checked(&editor, Command::Set(LineRef::new(&start, "geometry.size.width"), Value::Number(0.0)));
+    // PartialEq treats these zeros as equal; normalization still has to run.
+    let mut zeros = tree::Edit::new(editor.document());
+    let page = zeros.document.pages.get_mut("home").unwrap();
+    page.placements.get_mut("start").unwrap().x = -0.0;
+    page.trees[0].things[0]
+        .properties
+        .iter_mut()
+        .find(|(key, _)| key == "geometry.size.width")
+        .unwrap()
+        .1
+        .value = Value::Number(-0.0);
+    let normalized = editor.finish(zeros).document.unwrap();
+    let Value::Number(width) =
+        normalized.pages["home"].trees[0].things[0].property("geometry.size.width").unwrap().value
+    else {
+        panic!("number")
+    };
+    assert_eq!(width.to_bits(), 0.0_f64.to_bits());
+    assert_eq!(normalized.pages["home"].placements["start"].x.to_bits(), 0.0_f64.to_bits());
+
+    // Direct edit metadata has the same source guard as command-written values.
+    let mut edit = tree::Edit::new(editor.document());
+    let root = &mut edit.document.pages.get_mut("home").unwrap().trees[0].things[0];
+    root.note = Some(Note { after: Some("e\u{301}".into()), ..Note::default() });
+    root.properties.push((
+        "identity.label".into(),
+        crate::syntax::document::Member {
+            value: Value::Text(Rc::from("e\u{301}")),
+            note: Some(LineNote { before: vec!["e\u{301}".into()], after: None }),
+        },
+    ));
+    let forced = tree::compact_package(&normalize_package(&edit.document));
+    let actual = editor.finish(edit).document.unwrap();
+    assert_eq!(actual, forced);
+    assert_eq!(crate::syntax::lines::print_package(&actual), crate::syntax::lines::print_package(&forced));
+
+    let files = format_package(editor.document())
+        .into_iter()
+        .map(|(path, source)| (path, Content::Text(Rc::from(source))))
+        .collect();
+    let folder = crate::syntax::folder::read_folder(files, &[]);
+    let multi = package_value(&folder);
+    let atomic = batch(
+        &multi,
+        Value::list(vec![
+            crate::syntax::parse_expr(
+                "{ op: set, target: \"pages/home.dsn#start@geometry.size.width\", value: 21 }",
+            )
+            .unwrap(),
+            crate::syntax::parse_expr("{ op: remove, target: \"pages/home.dsn#start@geometry.size.width\" }")
+                .unwrap(),
+            crate::syntax::parse_expr(
+                "{ op: set, target: \"templates/tag.dsn#tag@existence.opacity\", value: 0.5 }",
+            )
+            .unwrap(),
+        ]),
+    );
+    assert_eq!(field(&atomic, "refusal"), Value::None);
+    assert_eq!(field(&atomic, "draft"), Value::None);
+    let written = written_value(&field(&atomic, "document")).unwrap();
+    assert!(written.package.pages["home"].trees[0].things[0].property("geometry.size.width").is_none());
+    assert_eq!(
+        written.package.templates["tag"].things[0].property("existence.opacity").unwrap().value,
+        Value::Number(0.5)
+    );
+
+    let folder = crate::syntax::folder::read_folder(
+        vec![("package.dsn".into(), Content::Text(Rc::from(MANIFEST)))],
+        &[],
+    );
+    let document = package_value(&folder);
+    let parse = |source| crate::syntax::parse_expr(source).unwrap();
+    let create = parse("{ op: create, kind: contract-type, name: \"Draft\" }");
+    let refused = batch(&document, Value::list(vec![create.clone()]));
+    assert_ne!(field(&refused, "refusal"), Value::None);
+    assert_ne!(field(&refused, "draft"), Value::None);
+    assert_eq!(field(&refused, "document"), document);
+    let mut action = Record::new();
+    action.insert(Rc::from("op"), Value::symbol("create"));
+    action.insert(Rc::from("kind"), Value::symbol("action-member"));
+    action.insert(Rc::from("name"), Value::text("send"));
+    action.insert(Rc::from("type"), crate::syntax::parse_type("Draft").unwrap());
+    let accepted = batch(&document, Value::list(vec![create.clone(), Value::record(action)]));
+    assert_eq!(field(&accepted, "refusal"), Value::None);
+    assert_eq!(field(&accepted, "draft"), Value::None);
+    let refused = batch(
+        &document,
+        Value::list(vec![
+            create,
+            parse("{ op: set, target: \"contract.dsn#type:Missing/field:x\", value: 1 }"),
+        ]),
+    );
+    assert_eq!(field(&refused, "document"), document);
+    assert_eq!(field(&refused, "draft"), Value::None);
+
+    // A custom runtime document is validated and normalized at its boundary.
+    let Value::Record(mut custom) = document else { panic!("package") };
+    Rc::make_mut(&mut custom).insert(Rc::from("custom"), Value::Number(9.0));
+    let custom = Value::Record(custom);
+    let command = parse("{ op: create, kind: page, name: \"scratch\" }");
+    let expected = full(|| run_command(&custom, &command, None, None)).unwrap();
+    let actual = run_command(&custom, &command, None, None).unwrap();
+    assert_eq!(actual, expected);
+    assert_eq!(field(&actual.0, "refusal"), Value::None);
+    let Value::Record(next) = field(&actual.0, "document") else { panic!("package") };
+    assert_eq!(next.get("custom"), None, "the ordinary writer keeps the Package fields");
+    assert!(!field(&field(&Value::Record(next), "pages"), "scratch").is_none());
+
+    let resource = self::editor(&[
+        ("pages/home.dsn", "thing home\n  geometry.size.width: 7\n"),
+        ("pages/about.dsn", "thing about\n"),
+        ("templates/one.dsn", "thing one\n  structure.template: true\n"),
+        ("templates/two.dsn", "thing two\n  structure.template: true\n"),
+    ]);
+    NORMALIZED_VALUES.set(0);
+    tree::COMPACTED_TREES.set(0);
+    let command = Command::Set(LineRef::new(&home(), "geometry.size.width"), Value::Number(11.0));
+    let document = resource.run(&command).unwrap().document.unwrap();
+    let work = (NORMALIZED_VALUES.get(), tree::COMPACTED_TREES.get());
+    let next = resource.apply(&command).unwrap();
+    assert_eq!(document, *next.document());
+    assert_eq!(
+        tree::thing(next.document(), &home()).unwrap().property("geometry.size.width").unwrap().value,
+        Value::Number(11.0)
+    );
+    assert!(next.errors().is_empty());
+    assert_eq!(work, (2, 0), "unchanged files and canonical arenas need no normalization or rebuilding");
+}

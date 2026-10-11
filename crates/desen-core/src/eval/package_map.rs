@@ -25,6 +25,7 @@ use crate::syntax::document::{
 };
 use crate::syntax::folder::{Folder, Vendored};
 use crate::syntax::lexer::{is_name, is_pin};
+use crate::syntax::source::SourceValues;
 use crate::value::{Expr, List, Record, Value};
 
 // Only exact roots produced by this writer can carry file snapshots. Weak
@@ -241,77 +242,6 @@ fn same_order(a: &Value, b: &Value) -> bool {
             a == b && a.name() == b.name() && a.mime_type() == b.mime_type() && a.bytes() == b.bytes()
         }
         _ => std::mem::discriminant(a) == std::mem::discriminant(b),
-    }
-}
-
-trait SourceValues {
-    fn values<'a>(&'a self, out: &mut Vec<&'a Value>);
-}
-
-fn member_values<'a>(members: &'a [(String, Member)], out: &mut Vec<&'a Value>) {
-    out.extend(members.iter().map(|(_, member)| &member.value));
-}
-
-fn type_values<'a>(types: &'a [TypeDecl], out: &mut Vec<&'a Value>) {
-    for declaration in types {
-        out.extend(declaration.fields.iter().map(|field| &field.ty));
-        out.extend(declaration.alias.iter());
-    }
-}
-
-impl SourceValues for Manifest {
-    fn values<'a>(&'a self, out: &mut Vec<&'a Value>) {
-        member_values(&self.options, out);
-    }
-}
-
-impl SourceValues for Contract {
-    fn values<'a>(&'a self, out: &mut Vec<&'a Value>) {
-        type_values(&self.types, out);
-        for declaration in self.data.iter().chain(&self.actions) {
-            out.extend(declaration.params.iter().map(|parameter| &parameter.ty));
-            out.push(&declaration.result);
-            member_values(&declaration.options, out);
-        }
-    }
-}
-
-impl SourceValues for TypeFile {
-    fn values<'a>(&'a self, out: &mut Vec<&'a Value>) {
-        type_values(&self.types, out);
-    }
-}
-
-impl SourceValues for Collection {
-    fn values<'a>(&'a self, out: &mut Vec<&'a Value>) {
-        out.push(&self.ty);
-        for entry in &self.entries {
-            out.push(&entry.value);
-            out.extend(entry.modes.iter().flatten().map(|mode| &mode.value));
-        }
-    }
-}
-
-impl SourceValues for DesignPage {
-    fn values<'a>(&'a self, out: &mut Vec<&'a Value>) {
-        for tree in &self.trees {
-            tree.values(out);
-        }
-    }
-}
-
-impl SourceValues for ThingTree {
-    fn values<'a>(&'a self, out: &mut Vec<&'a Value>) {
-        for thing in &self.things {
-            out.extend(thing.arguments.values().map(|member| &member.value));
-            member_values(&thing.properties, out);
-        }
-    }
-}
-
-impl SourceValues for Sample {
-    fn values<'a>(&'a self, out: &mut Vec<&'a Value>) {
-        member_values(&self.options, out);
     }
 }
 
