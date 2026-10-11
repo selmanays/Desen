@@ -22,7 +22,7 @@ use super::world::{Canvas, G, Site, SlotId};
 use super::{NoHost, Runtime, apply_update, evaluate, globals, mount, props, write_environment};
 use crate::base::rng::SplitMix64;
 use crate::base::sha256::{Digest, Sha256};
-use crate::compile::Program;
+use crate::compile::{Def, DefId, Program};
 use crate::diag::Diagnostic;
 use crate::eval::diagnostic_value;
 use crate::eval::package_map::{Unfit, written_value};
@@ -131,6 +131,7 @@ pub(crate) fn expand(
         contexts: BTreeMap::new(),
         arguments: map("arguments"),
         states: map("states"),
+        example_states: BTreeMap::new(),
         data: map("data"),
         statuses: map("statuses"),
         forced: map("forced"),
@@ -209,12 +210,14 @@ fn example(
 /// Puts the drawn example's `states` and `forced` under the scope's own
 /// (08 §9.1 item 1): a key the scope gives, in `forced` an (id, path)
 /// pair, wins. The example's paths (03 §6 item 6) become full runtime
-/// identities under `root`, the root's identity with its example step; a
-/// path that does not start at the root's name names nothing drawn and is
-/// left out. The values are constants and are evaluated at the root's
-/// copy, `site`.
+/// identities under `root`, the root's identity with its example step;
+/// paths outside its written subtree, including template internals, are
+/// left out (03 §6 items 6–7). The values are constants and are evaluated
+/// at the root's copy, `site`.
 pub(crate) fn example_scope(cx: &mut Cx<'_>, g: &mut G, site: Site, name: &str, root: &str) {
     let Some(example) = cx.w.canvas.as_ref().and_then(|c| c.example.clone()) else { return };
+    let Some(def) = cx.w.site_def(site) else { return };
+    let program = cx.w.program.clone();
     let origin = cx.w.site_origin(site);
     let absolute = |path: &str| -> Option<String> {
         let rest = path.strip_prefix(name)?;
@@ -235,13 +238,25 @@ pub(crate) fn example_scope(cx: &mut Cx<'_>, g: &mut G, site: Site, name: &str, 
     let forced = evaluated(cx, "forced", &example.forced);
     let Some(canvas) = cx.w.canvas.as_mut() else { return };
     for (key, value) in states.iter().flat_map(|r| r.iter()) {
+        let Some((path, member)) = key.split_once('@') else { continue };
+        let Some(local) = member.strip_prefix("state.local:$").and_then(crate::syntax::identity::unescape)
+        else {
+            continue;
+        };
+        let Some(thing) = example_thing(&program, def, path) else { continue };
+        if !thing.layer.locals.iter().any(|entry| entry.name.as_ref() == local.as_str()) {
+            continue;
+        }
         if let Some(key) = absolute(key)
-            && canvas.states.get(&key).is_none()
+            && !canvas.example_states.contains_key(key.as_str())
         {
-            canvas.states.insert(Rc::from(key), value.clone());
+            canvas.example_states.insert(Rc::from(key), (thing.id, value.clone()));
         }
     }
     for (key, readouts) in forced.iter().flat_map(|r| r.iter()) {
+        if &**key != "*" && example_thing(&program, def, key).is_none() {
+            continue;
+        }
         let Some(key) = (if &**key == "*" { Some(key.to_string()) } else { absolute(key) }) else { continue };
         let Value::Record(readouts) = readouts else { continue };
         let mut entry =
@@ -253,6 +268,22 @@ pub(crate) fn example_scope(cx: &mut Cx<'_>, g: &mut G, site: Site, name: &str, 
         }
         canvas.forced.insert(Rc::from(key), Value::record(entry));
     }
+}
+
+/// Resolves only definitions written under the example's root. A copy
+/// key is required exactly on repeated things; its value depends on data.
+fn example_thing<'p>(program: &'p Program, root: DefId, path: &str) -> Option<&'p Def> {
+    let mut thing = program.def(root)?;
+    for (index, step) in path.split('/').enumerate() {
+        let (name, keyed) = step.split_once('[').map_or((step, false), |(name, _)| (name, true));
+        if index != 0 {
+            thing = thing.children.iter().filter_map(|id| program.def(*id)).find(|def| &*def.name == name)?;
+        }
+        if &*thing.name != name || thing.repeat.is_some() != keyed {
+            return None;
+        }
+    }
+    Some(thing)
 }
 
 /// An independent page thing by canonical source identity.

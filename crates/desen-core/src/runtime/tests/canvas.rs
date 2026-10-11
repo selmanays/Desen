@@ -1054,6 +1054,122 @@ fn an_examples_keys_reach_every_node_a_copy_or_nothing() {
     assert_eq!(row("y"), Some(text("hovered up")));
 }
 
+/// 03 §6 items 6–7: D3806 example keys cannot reach an instance's private
+/// template definitions or local states. The caller's explicit scope can.
+#[test]
+fn an_examples_invalid_private_keys_do_not_cross_template_boundaries() {
+    let document = texts(&[
+        (
+            "pages/host.dsn",
+            r#"page host
+
+thing host
+  structure.screen: true
+  content.text.value: join([$root, self.interaction.pointer.pressed ? "pressed" : "up"], " ")
+  state.local: { $root: text = "root" }
+  structure.example: [
+    {
+      name: shown,
+      states: {
+        "host@state.local:$root": "given",
+        "host/panel@state.local:$rootSecret": "leaked-root",
+        "host/panel@state.local:$shared": "own-example",
+        "host/panel/.caption@state.local:$captionSecret": "leaked-child",
+        "host/own@state.local:$own": "own",
+        "host/row[\"x\"]@state.local:$row": "x",
+      },
+      forced: {
+        "*": { interaction.pointer.hovered: true },
+        host: { interaction.pointer.pressed: true },
+        "host/panel": { interaction.pointer.pressed: true },
+        "host/panel/.caption": { interaction.pointer.pressed: true },
+        "host/row[\"x\"]": { interaction.pointer.pressed: true },
+        "host/missing": { interaction.pointer.pressed: true },
+      },
+    },
+  ]
+
+  thing panel
+    state.local: { $shared: text = "own-default" }
+    structure.instance: badge
+
+    thing fill
+      content.text.value: $shared
+      structure.slot.fill: body
+
+  thing own
+    content.text.value: $own
+    state.local: { $own: text = "default" }
+
+  thing row
+    content.text.value: join([$row, self.interaction.pointer.hovered ? "hovered" : "rest", self.interaction.pointer.pressed ? "pressed" : "up"], " ")
+    state.local: { $row: text = "row" }
+    structure.each: ["x", "y"]
+"#,
+        ),
+        (
+            "templates/badge.dsn",
+            r#"thing badge
+  content.text.value: join([$rootSecret, $shared, self.interaction.pointer.pressed ? "pressed" : "up"], " ")
+  state.local: { $rootSecret: text = "template", $shared: text = "template-shared" }
+  structure.template: true
+
+  thing caption
+    content.text.value: join([$captionSecret, self.interaction.pointer.hovered ? "hovered" : "rest", self.interaction.pointer.pressed ? "pressed" : "up"], " ")
+    state.local: { $captionSecret: text = "caption" }
+
+  thing body
+    structure.slot: body
+"#,
+        ),
+    ]);
+    let drawn = "pages/host.dsn#host[shown]";
+    let root = expand(&document, "host", &scope());
+    let read =
+        |root: &Value, path: &str| property(&node(root, &format!("{drawn}{path}")), "content.text.value");
+    assert_eq!(read(&root, ""), Some(text("given pressed")));
+    assert_eq!(read(&root, "/own"), Some(text("own")));
+    assert_eq!(read(&root, "/panel/fill"), Some(text("own-example")));
+    assert_eq!(read(&root, "/row[\"x\"]"), Some(text("x hovered pressed")));
+    assert_eq!(read(&root, "/row[\"y\"]"), Some(text("row hovered up")));
+    let diagnostics = every_diagnostic(&root);
+    assert_eq!(diagnostics.len(), 4, "{diagnostics:?}");
+    assert!(diagnostics.iter().all(|d| d.contains("D3806:")), "{diagnostics:?}");
+    assert_eq!(
+        read(&root, "/panel"),
+        Some(text("template template-shared pressed")),
+        "private root states are ignored"
+    );
+    assert_eq!(
+        read(&root, "/panel/.caption"),
+        Some(text("caption hovered up")),
+        "private child keys are ignored"
+    );
+
+    let explicit = Scope {
+        states: vec![
+            (format!("{drawn}/panel/.caption@state.local:$captionSecret"), text("scope")),
+            (format!("{drawn}/panel@state.local:$shared"), text("scope-shared")),
+        ],
+        forced: vec![
+            (
+                format!("{drawn}/panel/.caption"),
+                record(&[("interaction.pointer.pressed", Value::Boolean(true))]),
+            ),
+            (
+                format!("{drawn}/row[\"x\"]"),
+                record(&[("interaction.pointer.pressed", Value::Boolean(false))]),
+            ),
+        ],
+        ..scope()
+    };
+    let root = expand(&document, "host", &explicit);
+    assert_eq!(read(&root, "/panel"), Some(text("template scope-shared pressed")));
+    assert_eq!(read(&root, "/panel/fill"), Some(text("scope-shared")));
+    assert_eq!(read(&root, "/panel/.caption"), Some(text("scope hovered pressed")));
+    assert_eq!(read(&root, "/row[\"x\"]"), Some(text("x hovered up")), "scope takes precedence");
+}
+
 /// 08 §9.1 item 1: a name the root has no example for fails the call.
 #[test]
 fn an_unknown_example_fails_with_r7005() {

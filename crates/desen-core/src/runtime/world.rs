@@ -756,6 +756,9 @@ pub(crate) struct Canvas {
     pub arguments: Record,
     /// `"<runtime identity>@state.local:$x"` → value.
     pub states: Record,
+    /// Example states belong to their written definition, so an instance's
+    /// own local cannot override a same-named template local.
+    pub example_states: BTreeMap<Rc<str>, (DefId, Value)>,
     /// Data member → value.
     pub data: Record,
     /// Contract member → status.

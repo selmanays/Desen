@@ -670,11 +670,19 @@ fn init_locals(cx: &mut Cx<'_>, g: &mut G, r: ThingRef, layer: LayerKind, layer_
     for local in &d.layer.locals {
         let mut value = None;
         let mut address = None;
-        // On the canvas a local starts from `scope.states`, else its default
-        // (08 §9.1 item 3); nothing is stored.
+        // Explicit scope states precede the example's own definition and
+        // the local's default (08 §9.1 item 3); nothing is stored.
         let given = cx.w.canvas.as_ref().and_then(|c| {
             let key = format!("{}@state.local:${}", identity.identity, local.name);
-            c.states.get(key.as_str()).cloned()
+            c.states
+                .get(key.as_str())
+                .or_else(|| {
+                    c.example_states
+                        .get(key.as_str())
+                        .filter(|(owner, _)| *owner == layer_def)
+                        .map(|(_, value)| value)
+                })
+                .cloned()
         });
         if let Some(given) = given {
             match evaluate::convert(given, &local.ty, &program.types) {
