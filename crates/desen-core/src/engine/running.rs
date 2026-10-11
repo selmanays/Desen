@@ -545,6 +545,19 @@ impl Scene for Running {
         self.ref_of(thing).is_some_and(|r| self.runtime.read_leaves_unchanged_since(r, leaves, mark))
     }
 
+    fn resolve_read_leaves(&self, thing: ThingId, leaves: &[Leaf]) -> Option<crate::runtime::ResolvedReads> {
+        self.runtime.resolve_read_leaves(self.ref_of(thing)?, leaves)
+    }
+
+    fn resolved_reads_unchanged_since(
+        &self,
+        thing: ThingId,
+        reads: &crate::runtime::ResolvedReads,
+        mark: u64,
+    ) -> bool {
+        self.ref_of(thing).is_some_and(|r| self.runtime.resolved_reads_unchanged_since(reads, r, mark))
+    }
+
     fn assigned(&self, thing: ThingId, prefix: &str) -> Option<Vec<Leaf>> {
         self.runtime.assigned(self.ref_of(thing)?, prefix)
     }

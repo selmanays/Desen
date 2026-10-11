@@ -377,6 +377,19 @@ impl<S: Scene> Scene for Inert<S> {
         self.0.unchanged_leaves_since(thing, leaves, mark)
     }
 
+    fn resolve_read_leaves(&self, thing: ThingId, leaves: &[Leaf]) -> Option<crate::runtime::ResolvedReads> {
+        self.0.resolve_read_leaves(thing, leaves)
+    }
+
+    fn resolved_reads_unchanged_since(
+        &self,
+        thing: ThingId,
+        reads: &crate::runtime::ResolvedReads,
+        mark: u64,
+    ) -> bool {
+        self.0.resolved_reads_unchanged_since(thing, reads, mark)
+    }
+
     fn assigned(&self, thing: ThingId, prefix: &str) -> Option<Vec<Leaf>> {
         self.0.assigned(thing, prefix)
     }

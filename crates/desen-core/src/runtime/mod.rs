@@ -95,6 +95,7 @@ mod world;
 thread_local! {
     static FIXED_CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static DISCARDED_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static READ_SLOT_CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -230,6 +231,16 @@ pub enum BindSource {
     OneWay,
 }
 
+/// Already resolved consumer dependencies, bound to one runtime and mounting.
+/// Nodes retain their graph generations, so removing them invalidates the read.
+#[derive(Debug, Clone)]
+pub struct ResolvedReads {
+    owner: Rc<()>,
+    thing: ThingRef,
+    presence: Option<crate::reactive::NodeId>,
+    nodes: Vec<crate::reactive::NodeId>,
+}
+
 /// A running package.
 pub struct Runtime {
     g: G,
@@ -237,6 +248,7 @@ pub struct Runtime {
     /// Mounts present at the last settled layout broadcast.
     layout_notified_mount_seq: u64,
     visibility_listeners: [bool; 2],
+    read_owner: Rc<()>,
 }
 
 impl Runtime {
@@ -325,7 +337,7 @@ impl Runtime {
             environment_values: None,
             canvas: None,
         };
-        Runtime { g, w, layout_notified_mount_seq: 0, visibility_listeners }
+        Runtime { g, w, layout_notified_mount_seq: 0, visibility_listeners, read_owner: Rc::new(()) }
     }
 
     /// Gives the running package the files of the archive it was loaded
@@ -961,23 +973,74 @@ impl Runtime {
         if presence.is_some_and(|id| !self.g.unchanged_since(id, mark)) {
             return false;
         }
-        leaves.iter().all(|&leaf| match def.leaves.slot(leaf) {
-            Some(slot) => {
-                let fixed = self
-                    .w
-                    .fixed_leaves
-                    .get(t.def.0 as usize)
-                    .and_then(|leaves| leaves.get(slot))
-                    .and_then(Option::as_ref)
-                    .is_some_and(Option::is_some);
-                #[cfg(test)]
-                if fixed {
-                    FIXED_CHECKS.with(|count| count.set(count.get() + 1));
+        leaves.iter().all(|&leaf| {
+            #[cfg(test)]
+            READ_SLOT_CHECKS.with(|checks| checks.set(checks.get() + 1));
+            match def.leaves.slot(leaf) {
+                Some(slot) => {
+                    let fixed = self
+                        .w
+                        .fixed_leaves
+                        .get(t.def.0 as usize)
+                        .and_then(|leaves| leaves.get(slot))
+                        .and_then(Option::as_ref)
+                        .is_some_and(Option::is_some);
+                    #[cfg(test)]
+                    if fixed {
+                        FIXED_CHECKS.with(|count| count.set(count.get() + 1));
+                    }
+                    fixed || t.leaves.get(slot).is_some_and(|id| self.g.unchanged_since(id, mark))
                 }
-                fixed || t.leaves.get(slot).is_some_and(|id| self.g.unchanged_since(id, mark))
+                None => true,
             }
-            None => true,
         })
+    }
+
+    /// Resolves dependency handles once, after the consumer has read its values.
+    /// No values are evaluated; an unread dynamic leaf cannot be retained.
+    pub fn resolve_read_leaves(&self, thing: ThingRef, leaves: &[Leaf]) -> Option<ResolvedReads> {
+        let t = self.w.thing(thing)?;
+        let def = self.w.program.def(t.def)?;
+        let copy = self.w.copy(t.copy)?;
+        let fixed = self.w.fixed_leaves.get(t.def.0 as usize);
+        let mut nodes = Vec::with_capacity(leaves.len());
+        for &leaf in leaves {
+            #[cfg(test)]
+            READ_SLOT_CHECKS.with(|checks| checks.set(checks.get() + 1));
+            let Some(slot) = def.leaves.slot(leaf) else { continue };
+            if fixed.and_then(|leaves| leaves.get(slot)).and_then(Option::as_ref).is_some_and(Option::is_some)
+            {
+                continue;
+            }
+            nodes.push(t.leaves.get(slot)?);
+        }
+        nodes.sort_unstable();
+        nodes.dedup();
+        Some(ResolvedReads {
+            owner: self.read_owner.clone(),
+            thing,
+            presence: t.leaves.presence().or(copy.mounted),
+            nodes,
+        })
+    }
+
+    /// Validates retained handles without resolving their schema slots again.
+    /// Presence is read afresh because an intervening read can create its cell.
+    pub fn resolved_reads_unchanged_since(&self, reads: &ResolvedReads, thing: ThingRef, mark: u64) -> bool {
+        if !Rc::ptr_eq(&self.read_owner, &reads.owner) || reads.thing != thing {
+            return false;
+        }
+        let Some(t) = self.w.thing(thing) else { return false };
+        let Some(copy) = self.w.copy(t.copy) else { return false };
+        let presence = t.leaves.presence().or(copy.mounted);
+        presence == reads.presence
+            && presence.is_none_or(|id| self.g.unchanged_since(id, mark))
+            && reads.nodes.iter().all(|&id| self.g.unchanged_since(id, mark))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn take_read_slot_checks() -> usize {
+        READ_SLOT_CHECKS.with(|checks| checks.replace(0))
     }
 
     /// Keeps consumer dependencies except immutable defaults and successful

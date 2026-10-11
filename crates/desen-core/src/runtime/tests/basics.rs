@@ -359,6 +359,10 @@ fn default_mounted_inputs_are_recreated_after_a_maintenance_rollback() {
     let copy = h.rt.w.thing(child).unwrap().copy;
     h.leaf(child, "content.text.value");
     let before = h.rt.w.thing(child).unwrap().leaves.presence().unwrap();
+    let reads = h.rt.resolve_read_leaves(child, &[crate::leaf!("content.text.value")]).unwrap();
+    let empty = h.rt.resolve_read_leaves(child, &[]).unwrap();
+    assert!(h.rt.resolved_reads_unchanged_since(&reads, child, h.rt.mark()));
+    assert!(h.rt.resolved_reads_unchanged_since(&empty, child, h.rt.mark()));
     h.click(child);
     h.click(s);
     assert_eq!(h.state(child, "count"), Value::Number(1.0));
@@ -370,6 +374,8 @@ fn default_mounted_inputs_are_recreated_after_a_maintenance_rollback() {
     assert!(h.rt.is_mounted(child));
     let restored = h.rt.w.copy(copy).unwrap().mounted;
     assert!(!h.rt.g.contains(before));
+    assert!(!h.rt.resolved_reads_unchanged_since(&reads, child, h.rt.mark()));
+    assert!(!h.rt.resolved_reads_unchanged_since(&empty, child, h.rt.mark()));
     assert_eq!(restored, None, "the restored copy needs no mounted node");
     assert_eq!(h.state(child, "count"), Value::Number(1.0));
     h.fire(s, "interaction.pointer.context", Payload::none());

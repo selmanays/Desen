@@ -104,6 +104,7 @@ struct Read {
     mark: Option<u64>,
     /// Resolved leaves this input actually read, independent of paint and semantics.
     leaves: Vec<Leaf>,
+    resolved: Option<crate::runtime::ResolvedReads>,
     /// The direction it inherited then (its own `layout.direction` may be
     /// unset).
     inherited: Direction,
@@ -779,7 +780,10 @@ impl Pipeline {
                         && (!r.visual_deferred || !parent_shown)
                         && r.mark.map_or_else(
                             || scene.unchanged(thing.id),
-                            |mark| scene.unchanged_leaves_since(thing.id, &r.leaves, mark),
+                            |mark| match &r.resolved {
+                                Some(reads) => scene.resolved_reads_unchanged_since(thing.id, reads, mark),
+                                None => scene.unchanged_leaves_since(thing.id, &r.leaves, mark),
+                            },
                         )
                 })
             } else {
@@ -944,6 +948,7 @@ impl Pipeline {
                         #[cfg(test)]
                         _copies: ReadCopies,
                         mark,
+                        resolved: scene.resolve_read_leaves(thing.id, &read_leaves),
                         leaves: read_leaves,
                         inherited,
                         visual_deferred: !parent_shown,

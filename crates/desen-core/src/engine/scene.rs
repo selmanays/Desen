@@ -12,7 +12,7 @@
 use std::collections::BTreeMap;
 
 use crate::layout::{self, Layout, LayoutTree, NodeId, Point, Rect, SpaceError, SpaceRef};
-use crate::runtime::BindSource;
+use crate::runtime::{BindSource, ResolvedReads};
 use crate::schema::Leaf;
 use crate::value::{ThingRef, Value};
 
@@ -104,6 +104,16 @@ pub trait Scene: AsScene {
     /// Other consumers' reads must not invalidate that consumer's retained input.
     fn unchanged_leaves_since(&self, thing: ThingId, _leaves: &[Leaf], mark: u64) -> bool {
         self.unchanged_since(thing, mark)
+    }
+
+    /// Optional handles prepared after a consumer resolved its retained inputs.
+    fn resolve_read_leaves(&self, _thing: ThingId, _leaves: &[Leaf]) -> Option<ResolvedReads> {
+        None
+    }
+
+    /// A retained handle set stays valid only in the scene that prepared it.
+    fn resolved_reads_unchanged_since(&self, _thing: ThingId, _reads: &ResolvedReads, _mark: u64) -> bool {
+        false
     }
 
     /// The leaves whose path starts with `prefix` that some line of

@@ -512,6 +512,7 @@ struct Kept {
     read: Read,
     /// Only the leaves this consumer read, including its node details.
     leaves: Vec<Leaf>,
+    resolved: Option<crate::runtime::ResolvedReads>,
     input: bool,
     /// Its node as the shell has it.
     sent: Option<Sent>,
@@ -696,13 +697,17 @@ impl Semantics {
                     let input = entry.facts.input.is_some();
                     if kept.input != input
                         || (!same
-                            && !mark.is_some_and(|mark| {
-                                program.unchanged_leaves_since(entry.thing, &kept.leaves, mark)
+                            && !mark.is_some_and(|mark| match &kept.resolved {
+                                Some(reads) => {
+                                    program.resolved_reads_unchanged_since(entry.thing, reads, mark)
+                                }
+                                None => program.unchanged_leaves_since(entry.thing, &kept.leaves, mark),
                             }))
                     {
                         kept.leaves.clear();
                         kept.read = read(program, &geometry, entry.thing, &kept.lines, &mut kept.leaves);
                         program.retain_read_leaves(entry.thing, &mut kept.leaves);
+                        kept.resolved = program.resolve_read_leaves(entry.thing, &kept.leaves);
                         kept.input = input;
                     }
                     kept.listed = walk;
@@ -720,6 +725,7 @@ impl Semantics {
                         noded: 0,
                         lines,
                         read,
+                        resolved: program.resolve_read_leaves(entry.thing, &leaves),
                         leaves,
                         input: entry.facts.input.is_some(),
                         sent: None,
@@ -813,6 +819,7 @@ impl Semantics {
                     let detail =
                         detail(program, &geometry, entry.thing, &kept.lines, input, &mut kept.leaves);
                     program.retain_read_leaves(entry.thing, &mut kept.leaves);
+                    kept.resolved = program.resolve_read_leaves(entry.thing, &kept.leaves);
                     kept.read.detail = Some(Box::new(detail));
                 }
             }

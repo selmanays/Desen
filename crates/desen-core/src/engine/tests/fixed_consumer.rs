@@ -223,6 +223,7 @@ fn fixed_reads_leave_consumer_guards() {
     let old_mark = a.runtime().mark();
     assert!(a.runtime().read_leaves_unchanged_since(old_ref, &[], old_mark));
     let mut work = Vec::new();
+    let mut slots = Vec::new();
     for step in 0..7 {
         let t = 3.0 + f64::from(step);
         for scene in [&mut a, &mut b.0] {
@@ -256,7 +257,9 @@ fn fixed_reads_leave_consumer_guards() {
         view.direction = if step % 2 == 0 { Direction::Ltr } else { Direction::Rtl };
         view.density = 1.0 + f64::from(step % 3) * 0.25;
         Runtime::take_fixed_checks();
+        Runtime::take_read_slot_checks();
         phase(&mut cached, &mut a, &view);
+        slots.push(Runtime::take_read_slot_checks());
         work.push(Runtime::take_fixed_checks());
         phase(&mut fresh, &mut b, &view);
         same(&mut cached, &mut fresh, &mut a, &mut b, &view, t);
@@ -298,4 +301,5 @@ fn fixed_reads_leave_consumer_guards() {
         0,
         "retained consumers repeatedly classified fixed inputs: {work:?}"
     );
+    assert_eq!(slots[0], 0, "unchanged retained inputs resolved schema slots again: {slots:?}");
 }
