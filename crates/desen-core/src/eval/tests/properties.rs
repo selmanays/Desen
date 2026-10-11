@@ -12,6 +12,62 @@ use crate::value::Color;
 
 struct Gen(SplitMix64);
 
+#[test]
+fn scalar_equality_keeps_node_cost_without_a_work_stack() {
+    let expression = crate::syntax::parse_expr("1 + 2").unwrap();
+    let pairs = [
+        (Value::None, Value::None, true),
+        (num(3.0), Value::Angle(3.0), true),
+        (Value::Angle(3.0), num(3.0), true),
+        (num(3.0), Value::Angle(4.0), false),
+        (text("same"), text("same"), true),
+        (text("left"), text("right"), false),
+        (expression.clone(), expression, true),
+        (Value::None, Value::list(vec![num(1.0)]), false),
+        (record(&[("x", num(1.0))]), num(1.0), false),
+    ];
+    crate::eval::ops::EQUALITY_STACK_HEAP.with(|n| n.set(0));
+    for _ in 0..64 {
+        for (a, b, expected) in &pairs {
+            let mut count = 7;
+            assert_eq!(crate::eval::ops::equal_counting(a, b, &mut count), *expected);
+            assert_eq!(count, 8);
+        }
+    }
+    let heaps = crate::eval::ops::EQUALITY_STACK_HEAP.with(std::cell::Cell::get);
+    let shared = record(&[("items", Value::list(vec![num(1.0), num(2.0)])), ("empty", Value::None)]);
+    let mut count = 0;
+    assert!(crate::eval::ops::equal_counting(&shared, &shared, &mut count));
+    assert_eq!(count, 5, "shared aggregates still visit every compared value node");
+    assert_eq!(heaps, 0, "scalar and cross-kind equality needs no work stack");
+}
+
+#[test]
+fn single_members_keep_reads_and_steps_without_a_name_vector() {
+    let mut env = FakeEnv::new().var("r", record(&[("value", num(9.0))])).var("absent", Value::None);
+    let member = crate::syntax::parse_expr("$r.value").unwrap();
+    let mut locals = Locals::new();
+    crate::eval::expr::MEMBER_CHAIN_HEAP.with(|n| n.set(0));
+    for _ in 0..512 {
+        let before = env.steps;
+        assert_eq!(evaluate(&member, &mut locals, &mut env).unwrap(), num(9.0));
+        assert_eq!(env.steps, before + 2);
+    }
+    assert_eq!(run_in(&mut env, "$absent.value").unwrap(), Value::None);
+    assert_eq!(run_in(&mut env, "@root.parent").unwrap(), Value::None);
+    env.vars.insert("detached".into(), Value::Thing(ThingRef { index: 99, generation: 0 }));
+    assert_eq!(run_in(&mut env, "$detached.parent").unwrap_err().code, "R7011");
+    let heaps = crate::eval::expr::MEMBER_CHAIN_HEAP.with(std::cell::Cell::get);
+    env.vars.insert("nested".into(), record(&[("leaf", record(&[("value", num(9.0))]))]));
+    let before = env.steps;
+    assert_eq!(run_in(&mut env, "$nested.leaf.value").unwrap(), num(9.0));
+    assert_eq!(env.steps, before + 3);
+    assert_eq!(crate::eval::expr::MEMBER_CHAIN_HEAP.with(std::cell::Cell::get), heaps + 1);
+    env.budget = env.steps + 1;
+    assert_eq!(evaluate(&member, &mut locals, &mut env).unwrap_err().code, "R7201");
+    assert_eq!(heaps, 0, "single members borrow their existing name");
+}
+
 impl Gen {
     fn below(&mut self, n: u64) -> u64 {
         self.0.next_u64() % n

@@ -12,6 +12,11 @@ use super::limits;
 use crate::syntax::node::BinaryOp;
 use crate::value::Value;
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static EQUALITY_STACK_HEAP: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// The largest time magnitude in ms (05 §2.1).
 pub const TIME_LIMIT: f64 = 8.64e15;
 
@@ -275,6 +280,15 @@ pub fn compare(operator: BinaryOp, a: &Value, b: &Value) -> EvalResult<bool> {
 /// `==`. The count is the number of value nodes compared, which `==`, `!=`
 /// and `in` charge as steps (05 §13.4).
 pub fn equal_counting(a: &Value, b: &Value, count: &mut u64) -> bool {
+    if !matches!((a, b), (Value::List(_), Value::List(_)) | (Value::Record(_), Value::Record(_))) {
+        *count += 1;
+        return match (a, b) {
+            (Value::Number(x), Value::Angle(y)) | (Value::Angle(x), Value::Number(y)) => x == y,
+            _ => a == b,
+        };
+    }
+    #[cfg(test)]
+    EQUALITY_STACK_HEAP.with(|n| n.set(n.get() + 1));
     let mut stack: Vec<(&Value, &Value)> = vec![(a, b)];
     while let Some((a, b)) = stack.pop() {
         *count += 1;

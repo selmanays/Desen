@@ -21,6 +21,7 @@ use crate::value::{FileRef, Record, Value};
 #[cfg(test)]
 thread_local! {
     pub(crate) static CALL_ARGS_HEAP: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(crate) static MEMBER_CHAIN_HEAP: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 pub(crate) struct Eval<'a> {
@@ -60,6 +61,8 @@ fn not_callable() -> EvalError {
 /// A `member` chain `base.a.b.c` as its base and names.
 fn member_chain(node: &Node) -> Option<(&Value, Vec<Rc<str>>)> {
     let Node::Member { target, name } = node else { return None };
+    #[cfg(test)]
+    MEMBER_CHAIN_HEAP.with(|n| n.set(n.get() + 1));
     let mut names = vec![name.clone()];
     let mut base = target;
     while let Some(Node::Member { target, name }) = base.as_node() {
@@ -272,6 +275,13 @@ impl<'a> Eval<'a> {
     /// names to `Env::capability` (05 §6.9) and `.parent` to
     /// `Env::thing_parent`; `none` propagates (05 §8.1).
     fn member(&mut self, node: &Node) -> EvalResult<Value> {
+        if let Node::Member { target, name } = node
+            && !matches!(target.as_node(), Some(Node::Member { .. }))
+        {
+            self.env.step(0)?;
+            let base = self.value(target)?;
+            return self.read_path(base, std::slice::from_ref(name));
+        }
         let Some((base, names)) = member_chain(node) else {
             return Err(not_a_value(node));
         };
