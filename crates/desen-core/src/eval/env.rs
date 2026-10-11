@@ -12,6 +12,7 @@
 use std::rc::Rc;
 
 use super::statics::NodeStatics;
+use crate::reactive::ReadTicket;
 use crate::syntax::node::Node;
 use crate::types::TypeEnv;
 use crate::value::{HandleRef, Value};
@@ -124,11 +125,32 @@ impl Locals {
     }
 }
 
+/// A normal variable value with an optional deferred dependency reservation.
+#[derive(Debug)]
+pub struct VarRead {
+    pub value: Value,
+    pub(crate) ticket: Option<ReadTicket>,
+}
+
+impl VarRead {
+    pub fn whole(value: Value) -> Self {
+        Self { value, ticket: None }
+    }
+}
+
 /// What the evaluator needs from the running package for one site.
 pub trait Env {
     /// `$name` when no local binds it: `structure.each` aliases, then
     /// declarations, along the site's lexical chain (05 §6.1 items 3–4).
     fn var(&mut self, name: &str) -> EvalResult<Value>;
+
+    /// Reads a selector's target in the same order as an ordinary variable.
+    fn var_read(&mut self, name: &str) -> EvalResult<VarRead> {
+        self.var(name).map(VarRead::whole)
+    }
+
+    /// Unsupported selectors keep the ordinary full dependency.
+    fn refine_var_read(&mut self, _read: &mut VarRead, _key: Option<&Rc<str>>) {}
 
     /// `self` (05 §6.2).
     fn self_thing(&mut self) -> EvalResult<Value>;

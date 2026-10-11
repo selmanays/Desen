@@ -27,6 +27,177 @@ fn owned_node(h: &mut Harness, site: Site, name: &str) -> Option<NodeId> {
 }
 
 #[test]
+fn warm_fields_track_selected_keys_without_repeating_consumers() {
+    let document = package(
+        "s",
+        &[(
+            "screens/s.dsn",
+            r#"thing s
+  state.local: { $data: map<any> = { a: { x: 1 }, b: { x: 2 }, unused: 0 }, $key = "a" }
+  state.derived: { $direct = $data.a.x, $dynamic = $data[$key].x, $both = [$data.a.x, $data.b.x], $whole = [$data.a.x, keys($data)], $missing = $data.absent }
+  interaction.pointer.click: set $data.unused = $data.unused + 1
+  interaction.pointer.double-click: set $data.b.x = $data.b.x + 1
+  interaction.pointer.press: set $data.a.x = $data.a.x + 1
+  interaction.pointer.context: set $key = "b"
+  interaction.pointer.move: set $data = { a: { x: 2 }, b: { x: 3 }, unused: 20, absent: none }
+  interaction.pointer.wheel: set $data = { a: { x: 2 }, b: { x: 3 }, unused: 21 }
+"#,
+        )],
+    );
+    let mut h = Harness::launch(&document);
+    let root = h.find("screens/s.dsn#s");
+    let site = Site::Thing(root, LayerKind::Own);
+    let names = ["direct", "dynamic", "both", "whole", "missing"];
+    let nodes = names.map(|name| node(&mut h, site, name).unwrap());
+    let check = |h: &mut Harness, a, b, dynamic| {
+        assert_eq!(h.state(root, "direct"), Value::Number(a));
+        assert_eq!(h.state(root, "dynamic"), Value::Number(dynamic));
+        assert_eq!(h.state(root, "both"), Value::list(vec![Value::Number(a), Value::Number(b)]));
+        let whole = h.state(root, "whole");
+        let Value::List(items) = whole else { panic!("not a list") };
+        assert_eq!(items[0], Value::Number(a));
+        assert_eq!(h.state(root, "missing"), Value::None);
+    };
+    super::super::props::take_computations();
+    check(&mut h, 1.0, 2.0, 1.0);
+    h.click(root);
+    check(&mut h, 1.0, 2.0, 1.0);
+    let first = super::super::props::take_computations();
+    assert!(nodes.iter().all(|node| first[node] == 2), "cold reads remain whole: {first:?}");
+    for _ in 0..16 {
+        h.click(root);
+        check(&mut h, 1.0, 2.0, 1.0);
+    }
+    let unrelated = super::super::props::take_computations();
+    h.fire(root, "interaction.pointer.double-click", Payload::none());
+    check(&mut h, 1.0, 3.0, 1.0);
+    h.fire(root, "interaction.pointer.context", Payload::none());
+    check(&mut h, 1.0, 3.0, 3.0);
+    h.fire(root, "interaction.pointer.press", Payload::none());
+    check(&mut h, 2.0, 3.0, 3.0);
+    h.fire(root, "interaction.pointer.move", Payload::none());
+    check(&mut h, 2.0, 3.0, 3.0);
+    let present = h.state(root, "whole");
+    h.fire(root, "interaction.pointer.wheel", Payload::none());
+    check(&mut h, 2.0, 3.0, 3.0);
+    assert_ne!(h.state(root, "whole"), present, "whole reads observe key presence");
+    assert!(h.diagnostics().is_empty());
+
+    let grow = vec!["set $text = \"{$text}{$text}\""; 20].join(", ");
+    let many = format!("[{}]", vec!["$text"; 100].join(", "));
+    let document = package(
+        "s",
+        &[
+            (
+                "templates/item.dsn",
+                "thing item\n  structure.template: true\n  structure.parameters: { $label: text }\n  content.text.value: $label\n",
+            ),
+            (
+                "screens/s.dsn",
+                &format!(
+                    r#"thing s
+  state.local: {{ $items: list<any> = [{{ id: 1, label: "A", unused: 0, show: true }}, {{ id: 2, label: "B", unused: 0, show: true }}], $big = false, $text = "x" }}
+  interaction.pointer.click: increment $items[0].unused
+  interaction.pointer.double-click: set $items[0].label = "Edited"
+  interaction.pointer.context: set $items = reverse($items)
+  interaction.pointer.press: set $items = slice($items, 0, 1)
+  interaction.pointer.wheel: set $items = [{{ id: 1, label: "Fresh", unused: 0, show: true }}, {{ id: 2, label: "B", unused: 0, show: true }}]
+  interaction.pointer.move: [{grow}, set $big = true]
+  interaction.pointer.release: set $big = false
+
+  thing group
+    existence.mounted: not $big
+
+    thing row
+      label: $row.label
+      structure.instance: item
+      structure.each: $items as $row, $i key $row.id
+      existence.mounted: $row.show
+      state.local: {{ $changes = 0 }}
+      state.derived: {{ $selected = $row.label, $both = [$row.id, $row.label], $position = $i, $whole = $row }}
+      logic.when($row.label, changes): increment $changes
+
+  thing large
+    existence.mounted: $big
+    state.local: {{ $values: list<text> = {many} }}
+"#
+                ),
+            ),
+        ],
+    );
+    let mut aliased = Harness::launch(&document);
+    let root = aliased.find("screens/s.dsn#s");
+    let group = aliased.find("screens/s.dsn#s/group");
+    let row = aliased.find("screens/s.dsn#s/group/row[1]");
+    let other = aliased.find("screens/s.dsn#s/group/row[2]");
+    let site = Site::Thing(row, LayerKind::Own);
+    let mut alias_nodes = ["selected", "both", "position", "whole"]
+        .map(|name| node(&mut aliased, site, name).unwrap())
+        .to_vec();
+    alias_nodes.push(node(&mut aliased, Site::Thing(row, LayerKind::Template), "label").unwrap());
+    let check_alias = |h: &mut Harness, row, label: &str, position, unused, changes| {
+        assert_eq!(h.state(row, "selected"), Value::text(label));
+        assert_eq!(h.state(row, "both"), Value::list(vec![Value::Number(1.0), Value::text(label)]));
+        assert_eq!(h.state(row, "position"), Value::Number(position));
+        assert_eq!(h.state(row, "changes"), Value::Number(changes));
+        assert_eq!(h.leaf(row, "content.text.value"), Value::text(label));
+        assert_eq!(
+            h.state(row, "whole"),
+            record(&[
+                ("id", Value::Number(1.0)),
+                ("label", Value::text(label)),
+                ("unused", Value::Number(unused)),
+                ("show", Value::Boolean(true)),
+            ])
+        );
+    };
+    check_alias(&mut aliased, row, "A", 0.0, 0.0, 0.0);
+    aliased.click(root);
+    check_alias(&mut aliased, row, "A", 0.0, 1.0, 0.0);
+    super::super::props::take_computations();
+    for i in 0..16 {
+        aliased.click(root);
+        check_alias(&mut aliased, row, "A", 0.0, f64::from(i + 2), 0.0);
+    }
+    let alias_unrelated = super::super::props::take_computations();
+    aliased.fire(root, "interaction.pointer.double-click", Payload::none());
+    check_alias(&mut aliased, row, "Edited", 0.0, 17.0, 1.0);
+    aliased.fire(root, "interaction.pointer.context", Payload::none());
+    assert_eq!(aliased.rt.children(group), [other, row]);
+    check_alias(&mut aliased, row, "Edited", 1.0, 17.0, 1.0);
+    aliased.fire(root, "interaction.pointer.press", Payload::none());
+    assert_eq!(aliased.rt.children(group), [other]);
+    assert!(!aliased.rt.is_mounted(row));
+    aliased.fire(root, "interaction.pointer.wheel", Payload::none());
+    let fresh = aliased.find("screens/s.dsn#s/group/row[1]");
+    assert_ne!(fresh, row);
+    assert_eq!(aliased.rt.children(group), [fresh, other]);
+    check_alias(&mut aliased, fresh, "Fresh", 0.0, 0.0, 0.0);
+    assert!(aliased.diagnostics().is_empty());
+    aliased.fire(root, "interaction.pointer.move", Payload::none());
+    assert!(aliased.diagnostics().iter().any(|d| d.starts_with("R7206")));
+    assert_eq!(aliased.rt.children(group), [fresh, other], "maintenance rollback restores keyed copies");
+    check_alias(&mut aliased, fresh, "Fresh", 0.0, 0.0, 0.0);
+    aliased.fire(root, "interaction.pointer.release", Payload::none());
+    aliased.click(root);
+    check_alias(&mut aliased, fresh, "Fresh", 0.0, 1.0, 0.0);
+    aliased.fire(root, "interaction.pointer.double-click", Payload::none());
+    check_alias(&mut aliased, fresh, "Edited", 0.0, 1.0, 1.0);
+    assert!(aliased.diagnostics().is_empty());
+    assert_eq!(
+        alias_nodes.iter().map(|node| alias_unrelated.get(node).copied().unwrap_or(0)).collect::<Vec<_>>(),
+        [0, 0, 0, 16, 0],
+        "unread item fields must not rerun warm alias consumers"
+    );
+    assert_eq!(unrelated.get(&nodes[3]), Some(&16), "whole reads still recompute");
+    assert_eq!(
+        nodes.map(|node| unrelated.get(&node).copied().unwrap_or(0)),
+        [0, 0, 0, 16, 0],
+        "unread map changes must not rerun warm field consumers"
+    );
+}
+
+#[test]
 fn scope_reads_borrow_declarations() {
     let document = package(
         "s",

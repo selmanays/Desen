@@ -24,8 +24,30 @@ use crate::types::lower::{NameContext, lower_text};
 use crate::types::{Type, zero_value};
 use crate::value::{Record, ThingRef, Value};
 
-impl Compute<Value, EvalError> for Cx<'_> {
+#[cfg(test)]
+thread_local! {
+    static COMPUTATIONS: RefCell<Option<std::collections::BTreeMap<NodeId, usize>>> = const { RefCell::new(None) };
+}
+
+#[cfg(test)]
+pub(super) fn take_computations() -> std::collections::BTreeMap<NodeId, usize> {
+    COMPUTATIONS.with(|runs| runs.borrow_mut().replace(Default::default()).unwrap_or_default())
+}
+
+impl Compute<Value, EvalError, Rc<str>> for Cx<'_> {
+    fn project<'v>(&self, value: &'v Value, key: &Rc<str>) -> Option<&'v Value> {
+        let Value::Record(record) = value else { return None };
+        let selected = record.get(key).unwrap_or(&Value::None);
+        (!selected.has_runtime_references()).then_some(selected)
+    }
+
     fn compute(&mut self, g: &mut G, node: NodeId) -> Result<Value, ReadError<EvalError>> {
+        #[cfg(test)]
+        COMPUTATIONS.with(|runs| {
+            if let Some(runs) = &mut *runs.borrow_mut() {
+                *runs.entry(node).or_default() += 1;
+            }
+        });
         let Some(kind) = self.w.nodes.get(&node).copied() else { return Err(ReadError::Removed) };
         self.w.budgets.push(Budget::Evaluation(EVALUATION_STEPS));
         let result = match kind {

@@ -19,7 +19,7 @@ use crate::value::{List, Record, ThingRef, Value};
 
 pub use crate::compile::LayerKind;
 
-pub(crate) type G = Graph<Value, EvalError>;
+pub(crate) type G = Graph<Value, EvalError, Rc<str>>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct SlotId(pub u32);

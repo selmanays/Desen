@@ -15,7 +15,7 @@ use super::world::{
     Budget, CanvasEnvironment, CopyId, G, LayerKind, NodeKind, Payload, PayloadCall, Site, World,
 };
 use crate::compile::{DefId, Layer};
-use crate::eval::{Env, EvalError, EvalResult, NodeStatics};
+use crate::eval::{Env, EvalError, EvalResult, NodeStatics, VarRead};
 use crate::reactive::{NodeId, ReadError};
 use crate::schema::{self, Class, Leaf, Runtime as Facet};
 use crate::syntax::node::Node;
@@ -411,6 +411,21 @@ impl Env for Scope<'_, '_> {
 
     fn var(&mut self, name: &str) -> EvalResult<Value> {
         self.lookup(name)
+    }
+
+    fn var_read(&mut self, name: &str) -> EvalResult<VarRead> {
+        let found = self
+            .resolve(name)
+            .ok_or_else(|| EvalError::new("D1006", format!("`${name}` is not declared here.")))?;
+        let node = found.node();
+        let (value, ticket) = self.g.read_deferred(node, self.cx).map_err(read_error)?;
+        Ok(VarRead { value, ticket })
+    }
+
+    fn refine_var_read(&mut self, read: &mut VarRead, key: Option<&Rc<str>>) {
+        if let Some(ticket) = read.ticket.take() {
+            self.g.refine(ticket, &read.value, key.cloned(), self.cx);
+        }
     }
 
     fn self_thing(&mut self) -> EvalResult<Value> {

@@ -1150,7 +1150,7 @@ pub fn examples(document: &Value, root: &str) -> EvalResult<(Value, u64)> {
 /// A computation stand-in for reading cells outside any evaluation.
 struct NoCompute;
 
-impl crate::reactive::Compute<Value, EvalError> for NoCompute {
+impl crate::reactive::Compute<Value, EvalError, Rc<str>> for NoCompute {
     fn compute(
         &mut self,
         _graph: &mut G,
