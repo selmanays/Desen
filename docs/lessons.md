@@ -2,6 +2,18 @@
 
 Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğrusunu söyleyen kaynak. En yeni ders en üsttedir.
 
+## 2026-10-11 — Derlenen kaynağı doğrula
+
+Tanı kopyasıyla paylaşılan Cargo hedefi eski binary'yi `fresh` saydı; yeni kaynak ölçüme hazır sanıldı. Ölçümden önce gerçek kaynak yolları doğrulanınca hata bulundu ve ürün yeniden derlendi; eski binary ile ölçüm yapılmadı. Tanı kopyasına ayrı hedef ver. Kabul binary'sinin kaynak yollarını ve hash'lerini doğrula; `fresh` veya dosya tarihi tek başına kanıt değildir.
+
+## 2026-10-11 — Ölçümün gerçek başlangıcını doğrula
+
+Eski WASM hareket betiği hesap girişinden önceki açılışı varsayıyordu; ilk tick `R7302` verdi. Bu koşuyu ölçüm sayma veya tanıyı susturma. Her iki sürüme aynı olağan binding cevaplarını ver; açılan kaynak dosyalarını, Page'i ve seçilen Thing'in Properties adını ayrıca doğrula. Tek tıklamanın hata vermemesi seçimin kanıtı değildir; eski native sonuçlar bu eksik doğrulama nedeniyle tanısal olarak kalır.
+
+## 2026-10-11 — Kaynak paketini lint sonucu gelmeden dondurma
+
+Dar testler geçince son lint koşusunu beklemeden dağıtım kaynağını dondurdum; lint düzeltmesi eski paketi geçersiz kıldı. Ortak şablona taşınan App'in bazı eski test yolları da ancak bütün core testleri çalışınca bulundu. Etkin sunucu değişmedi, eski hazırlık korundu ve derleme durduruldu. Kaynağı bütün ilgili testler ve lint geçtikten sonra dondur; her yeni paket ayrı hash ve dosya adı taşımalı.
+
 ## 2026-10-11 — Geri dönüşü korunmuş sayfalarla sınama
 
 Proje açarken listeyi `replace` ile kaldırdım; tarayıcı Geri eski belgeye çıktı ve runtime yeniden başladı. Listeyi normal `navigate` ile koruyan test, ortak bakımın yalnız öndeki ağacı dolaştığını da ortaya çıkardı: arkadaki kirli yapılar R7202 döngüsünde kalıyordu. Bakım bütün mount edilmiş sayfaları kapsamalı; Geri testi aynı belge, mount ve Undo geçmişinin korunduğunu da doğrulamalı. İşlem limiti artırılmaz, kirli iş gizlenmez.
@@ -30,7 +42,7 @@ Registry'nin örnek içi Mutex'i, ayrı süreçteki operator yayınının hesap 
 
 Sunucuda düz HTTP kontrolünün geçmesi, HTTPS tarayıcısının çalıştığını göstermedi. Modül isteğinin gerçek Origin'i yerel CLI adresiyle uyuşmadı; nginx'in varsayılan HTTP/1.0 isteği de hesap API'sinde reddedildi. Genel public origin tanımı ve açık upstream HTTP/1.1 gerekir. Yükleme, giriş ve kayıt gerçek tarayıcıyla doğrulanmadan dağıtımı tamamlanmış sayma. Üretilmiş docs yanıtlarının web sunucusu tarafından okunabilir izinleri de sınanmalı.
 
-Autosave için `debounce` önerirken spec'teki tanımı çalışan engine desteği sandım; gerçek Load denetimi R7403 verdi. Checker'ın geçmesi runtime desteğini kanıtlamaz; zamanlama aynı engine'de hem bekleme hem sonraki kayıtla sınanmalı.
+Autosave için `debounce` önerirken spec'teki tanımı çalışan engine desteği sandım; gerçek Load denetimi R7403 verdi. Checker'ın geçmesi runtime desteğini kanıtlamaz; zamanlama aynı engine'de hem bekleme hem sonraki kayıtla sınanmalı. 12 Ekim bakım testi de Screen geçişini açık `instant` yazmadığı için launch'ta R7403 verdi; bu koşu davranış veya kaynak kanıtı sayılmadı. Fixture, desteklenen geçişi iki Screen'e açıkça yazarak düzeltildi.
 
 Yerel yayında eski registry binary'si `system.file.save` çağrısının yeni `file` içerik türünü reddetti. Kaynak testi, çalışan aracın güncel olduğunu kanıtlamaz; yayında kullanılan CLI, registry ve runtime aynı son kaynaktan derlenmeli.
 

@@ -11,10 +11,13 @@ python3 -B tools/unicode/gen_tables.py --check
 python3 -B tools/unicode/gen_text_tables.py --check
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace --quiet
+# Keep debug core coverage, and run complete UI traversal in the product profile.
+cargo test -p desen-core --quiet
+# The CLI also emits a cdylib; integration test crates use the unwind harness.
+CARGO_PROFILE_RELEASE_PANIC=unwind cargo test --release --workspace --quiet
 # Desen App rebuilt through its own UI, and what it rebuilt browsing
 # and rebuilding itself, take minutes even in release.
-cargo test --release --quiet -p desen-app-tests --test app_rebuild -- --ignored --exact \
+CARGO_PROFILE_RELEASE_PANIC=unwind cargo test --release --quiet -p desen-app-tests --test app_rebuild -- --ignored --exact \
   the_playground_rebuilds_itself_through_its_own_ui \
   the_rebuilt_playground_browses_like_the_original \
   the_rebuilt_playground_rebuilds_itself

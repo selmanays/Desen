@@ -18,8 +18,9 @@ sh tools/distribution/build.sh
 native `bin/desen`, its `web/` runtime and release metadata. Build tools belong to
 the source repository; developers installing the archive do not need them.
 
-Release `1.0.0-beta.11` contains `aarch64-apple-darwin` and
-`x86_64-unknown-linux-gnu` archives in one manifest. Each archive is packaged on
+This source targets `1.0.0-beta.12`; its final performance checks and deployment
+are pending. The public release remains `1.0.0-beta.11`. The distribution contains
+`aarch64-apple-darwin` and `x86_64-unknown-linux-gnu` archives in one manifest. Each archive is packaged on
 its native platform and contains the same browser runtime. HTTPS commands use
 the operating system's libcurl provider. Other targets need their own verified
 archive before they are available.
@@ -83,11 +84,12 @@ configuration and must not contain operator secrets.
 With an explicit origin, ordinary top-level GET navigation from another site
 is allowed; cross-site iframe and subresource requests remain denied.
 
-The [optional npm package source](../../npm/desen/README.md) prepares a beta11
+The [optional npm package source](../../npm/desen/README.md) prepares a beta12
 adapter for these same native commands and separately exports the browser SDK.
 The published npm release remains `1.0.0-beta.7`; this stage does not upload a
 new npm package. It contains an older browser runtime; the new Markdown,
 secure-entry masking and reactive-clock behavior are available in the beta11
-standalone release. The beta11 adapter and browser SDK are prepared in source.
+standalone release. Beta12 has not been activated; its adapter and browser SDK
+are prepared in source.
 The source adapter contains no second implementation of pulling, registration
 or serving.

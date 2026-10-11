@@ -87,8 +87,8 @@ Yayınlama App'in genel contract action'ıdır. Genel binding adapter gerçek HT
 - `structure.each`: list ve symbol list source'ları, instance üzerinde, keyed (§8).
 - `structure.spread` ve property önceliği: açık satır spread'i yener, `none` veren satır spread'e düşer (§9, §11).
 - Recursion: `node-view` kendini `structure.each` altında instance eder (§10).
-- Tek screen, `entry`'dir (§12–§13).
-- Kullanılmayanlar: slot'lar, `bind` parameter'ları, route'lar, `structure.package`.
+- Launch screen'i `entry` belirler; diğer bağımsız Screen'lere `navigate` ve route üzerinden geçilir (§12–§13).
+- `bind` parameter'ları yayın penceresinde kullanılır; route'lar App ve Docs'un Page adreslerini taşır. `things` slot'u ortak editör şablonuna hesaplı veya demo proje kontrollerini taşır. `structure.package` mevcut App tasarımında kullanılmaz; destek sınırları yukarıdadır.
 
 ## Property'ler
 
@@ -200,7 +200,7 @@ Taşıma sırasında ilgili scroller'lar ve son hareketi/iptali gösteren layout
 **Scroll ve zoom** ([schema/03](language/schema/03-interaction-input.md) S1–S9, S12, S13):
 - Scroller, offset, clip, wheel yönlendirme, shift+wheel, scrollbar; `unbounded` pan ve bir nokta etrafında zoom (S6); virtualization (S7); scroll tuşları (S9); anchoring (S13).
 - Canvas'ta wheel ve iki parmak pan, ctrl+wheel zoom; web'de pinch ctrl+wheel olarak gelir ([09](language/09-engine-publish-security.md) §4.4). Trackpad momentum'u tarayıcının sıradan wheel input'ları olarak gelir ve wheel scroll'u kenarda durur ([09](language/09-engine-publish-security.md) §4.4 madde 3; C14, Platform hissi).
-- Bilinen sınır: virtualization (S7) ekran dışındaki öğelerin yerleşimini ve çizimini atlar ama onları kurmayı atlamaz; mount edilen her thing iş yapar ([performance.md](performance.md) Neden). Bu yüzden app'in `in-use` örneğinde seçim yoktur: seçimle çizilen Properties paneli yaklaşık 1.230 thing mount ediyor, seçim değişimi ve commit zamanlama kapılarını aşıyordu ([sürüm 1](../app/docs/version-1.md), Açılış). Mimari çözüm her scroller'da ayıklamadır ([performance.md](performance.md) yol haritası, adım 4); o gelince seçili hal geri gelir.
+- Bilinen sınır: virtualization (S7) ekran dışındaki öğelerin yerleşimini ve çizimini atlar ama onları kurmayı atlamaz; mount edilen her thing iş yapar ([performance.md](performance.md) Neden). App'in ortak editöründeki `in-use` örneği, küçük örnek projenin `home` kökü seçili ve Properties paneli açık olarak çizilir. Genel ayıklama ve maddeleşme yol haritası hâlâ açıktır; güncel App'in hız kapıları [performans belgesinde](performance.md) ayrıca izlenir.
 
 **Canvas'ta isabet ve seçim:**
 - Desen App isabeti kendisi bulur ([08](language/08-document-editor.md) §9.4): canvas node'larının pre-order'ının tersi, `geometry.space.bounds(viewport)` ve effective `existence.visible`; sonra runtime instance hiyerarşisi (madde 2–3); App parent seçimini tek tıklamada korur, genel çift tıklama olayıyla ilk child’a geçer. Tasarımın `interaction.pointer.passthrough` değeri düzenleme seçimini etkilemez. Bağımsız kök adından seçilir ve kök hover'ı yalnız adından gelir; önceden seçili kök gövdesinden taşınabilir. Instance ancestor'ı bulunan iç Thing'lerde App resize/rotate bölgelerini açmaz; dış instance kökünde genel jestler kendi boyut/açı override'larını yazar. Bunlar App tasarımıdır; engine scroll offset'i ve zoom'dan geçen settled geometry'yi ([schema/00](language/schema/00-model.md) §10 madde 6–7) ve `@{}` id index'ini ([05](language/05-expressions-types-functions.md) §6.5) sağlar.
@@ -222,6 +222,7 @@ Taşıma sırasında ilgili scroller'lar ve son hareketi/iptali gösteren layout
 - Kutu şekli, fill, solid border, clipping, boya sırası, kendi layer'ı olan thing'ler ([schema/02](language/schema/02-appearance-content.md) PA1, PA3, PA4, PA6, PA9, PA10). Caret, seçim vurgusu ve scrollbar'lar core'un rect part'larıdır ([09](language/09-engine-publish-security.md) §3.3).
 - Rol, ad, state'ler ve link run node'ları semantics tree'ye girer ([schema/05](language/schema/05-motion-responsive-system-structure.md) A1–A4).
 - Semantics tree'de olmayanlar: relation'lar ve verdikleri ad ve açıklama (A6); live region'lar ve duyurular (A5); `semantics.merge`; `level`, `position`, `set-size`, `orientation`, `shortcut` ve `language` satırları; `value.now`, `.min` ve `.max`; custom action'lar; `state.selected` ve `state.invalid` türetmeleri, çünkü bu engine selection scope'larını ve validation readout'larını tutmaz.
+- Core'daki `assist` yalnız metin içi linklerin `activate` ve `focus` işlemlerini uygular; sıradan Thing'lerde `accessibility.actions.*` event dispatch'i ve varsayılan işlemler henüz uygulanmadı.
 
 **Persistence** ([04](language/04-state-data-contract.md) §3):
 - Engine `state.persistence`'ı taşır: SHA-256 adres, JSON blob (`expr` node'ları dahil), core'un store'undan okuma (store launch snapshot'ıyla başlar; [04](language/04-state-data-contract.md) §3.3), her commit'te `storage-write` ([09](language/09-engine-publish-security.md) §5.5). SHA-256 ve JSON kodlaması kendimizindir. App belgesi `state.persistence`'ı olmayan bir `state.local`'dır; hesap kaydı genel contract action'ları üzerinden App backend'ine gider.
@@ -334,7 +335,7 @@ Kodların anlamı ve seviyesi [10](language/10-diagnostics.md) §6'dadır.
 - Motion ([schema/05](language/schema/05-motion-responsive-system-structure.md) 18) ve manipulation'ın rotate, drag and drop, reorder, selection scope'ları ([schema/03](language/schema/03-interaction-input.md) 08). `movable` ve `resizable` genel desteği yukarıda tanımlıdır.
 - Timer'lar ve yukarıda desteklendiği belirtilmeyen sistem handle'ları ([06](language/06-behavior.md) §2.6, §2.8, §3.6).
 - Dosya/klasör seçimi, dosya kaydı ve sürümlü depo dışındaki system request'leri ve izinler ([schema/05](language/schema/05-motion-responsive-system-structure.md) 21, [09](language/09-engine-publish-security.md) §12).
-- Runtime'da: slot'lar, `.$x` ve copy key'leri.
+- Runtime'da: `.$x` ve copy key'leri.
 - Touch, çok temaslı gesture input'u ve assistive action'ların shell'den iletilmesi ([06](language/06-behavior.md) §5.8, §8); semantics diff'in platforma bağlanması. Core'un mouse/pen pointer akışı çalışır; shell'lerin kalem donanımıyla canlı entegrasyonu bu aşamada doğrulanmadı.
 - Locale'e bağlı formatlama ve `highlight` ([05](language/05-expressions-types-functions.md) §14.6, §15.3, §15.6, §16).
 - Editor altyapısı: option set'leri, `run-command`'ın `undo`/`redo` komutları, merge ve preview ([08](language/08-document-editor.md) §7–§10). Desen App kullanıcı tarafından seçilen projeyi `parse-package` ile okur, `run-command` ve `run-commands` ile düzenler; belge değişikliklerini genel `state.history` ile geri alır. Option set'lerini henüz kullanmaz ([sürüm 2](../app/docs/version-2.md)). App hesap kayıt/geçmiş/export/yayın akışlarını genel contract action'larıyla, klasör içe aktarma ve bootstrap yazarlığını genel `system.store` ile kurar. HTTP unary action ve file JSON aktarımı uygulanır; stream ve source yükleme kapsamı aşağıdaki sınırlara tabidir.

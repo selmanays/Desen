@@ -4,6 +4,14 @@ Kurucunun sorgulamasıyla ortaya çıkan önemli konular. Her soru neyi açığa
 
 Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **uygulanıyor**, **kapandı**.
 
+## 2026-10-11 — Genel performans, kaynak sınırları ve tarayıcı demosu
+
+**İstek.** Canlı ölçümlerle genel Desen performansı iyileştirilecek; engine, renderer, shell ve App sınırları ve App'in kendi içinde tasarlanabilirliği denetlenecek. Run'ın İngilizce karşılama ve belgeleri geliştiriciye akışı anlatacak. Login'deki Try demo ayrı Page'de editörü açacak; belge yalnız çalışma belleğinde kalacak, yenilemede boş başlayacak; açma, kaydetme ve yayınlama olmayacak.
+
+**Durum: uygulanıyor.** Demo ortak editör tasarımını paylaşır; engine veya shell demo kipini bilmez. Bellekteki state'in yeni mount'ta yeniden kurulması yenileme davranışını sağlar. Tasarım değişiklikleri gerçek App kayıt akışıyla yapılır; geçmiş elle yazılmaz. Performans ölçümü ile kaynak sınırı denetimi ayrı doğrulanır. İnsan kabulü kurucu adına yapılmaz.
+
+**Son kontrol.** App, Run ve Docs kaynakları gerçek kayıt/yayın makbuzlarıyla eşleşir; demo dosya veya hesap işlemi içermez. Güncel 34 dosyalı App'in seçim/kayıt/yeniden açma hız testleri henüz başarısızdır. Bu nedenle beta12 canlıya alınmadı; genel runtime düzeltmesi sürer. [Güncel ölçümler](performance.md).
+
 ## 2026-10-11 — Gerçek sayfalar, tarayıcı geçmişi ve proje sahipliği
 
 **İstek.** Geri/ileri ve yenilemede siyah bekleme, URL'deki başlatma ayarları ve hesapta görünmeyen ürün kaynakları düzeltilecek. Kurucu `selmanaycom@gmail.com` hesabını süper admin seçti; App, Run ve Run Docs için üç ayrı proje istedi. Farklı ekranlar gerçek Page olmalı; template yalnız ortak parçaları taşımalı.
