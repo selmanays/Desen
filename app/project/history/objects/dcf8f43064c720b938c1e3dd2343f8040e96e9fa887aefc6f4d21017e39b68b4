@@ -1,0 +1,5 @@
+thing editor-workspace
+  structure.template: true
+
+  thing sidebar
+    thing thing-1

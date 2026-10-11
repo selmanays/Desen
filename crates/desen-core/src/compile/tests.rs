@@ -51,7 +51,27 @@ fn lowers_the_playground() {
     let entry = program.entry.unwrap();
     assert_eq!(program.identity(entry), "pages/login.dsn#login");
 
-    let page = find(&program, "pages/playground.dsn#playground/sidebar/pages-panel/page");
+    let editor = program.def(find(&program, "pages/playground.dsn#playground/editor")).unwrap();
+    assert_eq!(
+        program.identity(editor.instance_of.unwrap()),
+        "templates/editor-workspace.dsn#editor-workspace"
+    );
+    assert_eq!(
+        editor.arguments.iter().map(|(name, _)| &**name).collect::<Vec<_>>(),
+        ["documentRevision", "initialDocument", "resetHistory", "resetWorkspace"]
+    );
+    let HandlerKind::On { name, event } = &editor.layer.handlers[0].kind else { panic!() };
+    assert_eq!(&**name, "change");
+    assert_eq!(
+        program.identity(program.event(event.unwrap()).unwrap().def),
+        "templates/editor-workspace.dsn#editor-workspace"
+    );
+    assert_eq!(
+        editor.layer.handlers[0].value,
+        crate::syntax::parse_value("events.on.change", "set $document = event.document").unwrap()
+    );
+
+    let page = find(&program, "templates/editor-workspace.dsn#editor-workspace/sidebar/pages-panel/page");
     let def = program.def(page).unwrap();
     assert_eq!(program.identity(def.instance_of.unwrap()), "templates/page-item.dsn#page-item");
     let names: Vec<&str> = def.arguments.iter().map(|(n, _)| &**n).collect();
@@ -67,19 +87,22 @@ fn lowers_the_playground() {
     assert_eq!(program.identity(event.def), "templates/page-item.dsn#page-item");
 
     // The board draws each independent canvas root, explicitly keyed by its node id.
-    let board = find(&program, "pages/playground.dsn#playground/stage/workspace/board");
+    let board = find(&program, "templates/editor-workspace.dsn#editor-workspace/stage/workspace/board");
     let repeat = program.def(board).unwrap().repeat.as_ref().unwrap();
     assert!(repeat.key.is_some(), "drawings keep the identity of their canvas node");
 
-    // The editor's state is ordinary local state, none of it persisted.
-    // Its picker opens a chosen package, and a new edited node clears a
-    // refusal and the pending rows.
+    // Account operations belong to the Screen; the shared template owns
+    // the editor's ordinary local state and command history.
     let root = program.def(find(&program, "pages/playground.dsn#playground")).unwrap();
     let locals: Vec<&str> = root.layer.locals.iter().map(|l| &*l.name).collect();
     assert_eq!(
         locals,
         [
             "document",
+            "sourceDocument",
+            "sourceRevision",
+            "resetWorkspace",
+            "resetHistory",
             "identity",
             "account",
             "cloud",
@@ -88,9 +111,6 @@ fn lowers_the_playground() {
             "importing",
             "exportFile",
             "newProjectOpen",
-            "opened",
-            "page",
-            "pending",
             "projectError",
             "savedDocument",
             "saveAfter",
@@ -110,44 +130,20 @@ fn lowers_the_playground() {
             "publicationSource",
             "published",
             "publishError",
-            "refusal",
-            "selection",
-            "pressed",
-            "clickable",
-            "templatePositions",
-            "expandedLayers",
-            "exampleContext",
-            "rotating",
-            "resizing",
-            "completedResize",
-            "moving",
-            "tool",
         ]
     );
     assert!(root.layer.locals.iter().all(|l| l.persist.is_none()));
     let handlers: Vec<&HandlerKind> = root.layer.handlers.iter().map(|h| &h.kind).collect();
-    let event = |name: &str| {
+    assert!(root.layer.history.is_none());
+    let event = |def: &Def, name: &str| {
         Some(
-            root.layer
+            def.layer
                 .events
                 .iter()
                 .copied()
                 .find(|id| &*program.event(*id).unwrap().name == name)
-                .expect("the editor declares its custom event"),
+                .expect("the definition declares its custom event"),
         )
-    };
-    let example =
-        HandlerKind::When { test: crate::syntax::parse_expr("$selection.id").unwrap(), changes: true };
-    let completion = HandlerKind::When {
-        test: crate::syntax::parse_expr(
-            "$completedResize != none and $document != $completedResize.document",
-        )
-        .unwrap(),
-        changes: false,
-    };
-    let source = HandlerKind::When {
-        test: crate::syntax::node::expr(Node::Var { name: Rc::from("source") }),
-        changes: true,
     };
     assert_eq!(
         handlers,
@@ -172,22 +168,14 @@ fn lowers_the_playground() {
                 filters: vec![(Rc::from("chord"), Value::text("mod+z"))],
             },
             &HandlerKind::When { test: crate::syntax::parse_expr("$cloud.revision").unwrap(), changes: true },
-            &completion,
             &HandlerKind::When { test: crate::syntax::parse_expr("$document").unwrap(), changes: true },
             &HandlerKind::When {
                 test: crate::syntax::parse_expr("$saveAfter != none and now(16ms) >= $saveAfter").unwrap(),
                 changes: false,
             },
             &HandlerKind::When { test: crate::syntax::parse_expr("$saveSource").unwrap(), changes: true },
-            &example,
-            &source,
-            &HandlerKind::On { name: Rc::from("delete-selection"), event: event("delete-selection") },
-            &HandlerKind::On { name: Rc::from("edit-example"), event: event("edit-example") },
-            &HandlerKind::On { name: Rc::from("project-files"), event: event("project-files") },
-            &HandlerKind::On { name: Rc::from("rename-label"), event: event("rename-label") },
-            &HandlerKind::On { name: Rc::from("rename-thing"), event: event("rename-thing") },
-            &HandlerKind::On { name: Rc::from("rename-workspace"), event: event("rename-workspace") },
-            &HandlerKind::On { name: Rc::from("session-ended"), event: event("session-ended") },
+            &HandlerKind::On { name: Rc::from("project-files"), event: event(root, "project-files") },
+            &HandlerKind::On { name: Rc::from("session-ended"), event: event(root, "session-ended") },
             &HandlerKind::Handle { path: "network.response", name: Rc::from("checking") },
             &HandlerKind::Handle { path: "network.response", name: Rc::from("cloudReading") },
             &HandlerKind::Handle { path: "network.response", name: Rc::from("creating") },
@@ -198,19 +186,93 @@ fn lowers_the_playground() {
             &HandlerKind::Handle { path: "network.response", name: Rc::from("writing") },
             &HandlerKind::Event { path: "lifecycle.appear", filters: Vec::new() },
             &HandlerKind::Event { path: "lifecycle.disappear", filters: Vec::new() },
+        ]
+    );
+
+    let root = program.def(editor.instance_of.unwrap()).unwrap();
+    let locals: Vec<&str> = root.layer.locals.iter().map(|local| &*local.name).collect();
+    assert_eq!(
+        locals,
+        [
+            "document",
+            "opened",
+            "page",
+            "pending",
+            "refusal",
+            "selection",
+            "pressed",
+            "clickable",
+            "templatePositions",
+            "expandedLayers",
+            "exampleContext",
+            "rotating",
+            "resizing",
+            "completedResize",
+            "moving",
+            "tool",
+        ]
+    );
+    assert!(root.layer.locals.iter().all(|local| local.persist.is_none()));
+    assert_eq!(
+        root.layer.history.as_ref().unwrap().iter().map(|name| &**name).collect::<Vec<_>>(),
+        ["document", "templatePositions"]
+    );
+    let completion = HandlerKind::When {
+        test: crate::syntax::parse_expr(
+            "$completedResize != none and $document != $completedResize.document",
+        )
+        .unwrap(),
+        changes: false,
+    };
+    let handlers: Vec<&HandlerKind> = root.layer.handlers.iter().map(|handler| &handler.kind).collect();
+    assert_eq!(
+        handlers,
+        [
+            &HandlerKind::Event {
+                path: "interaction.keyboard.key",
+                filters: vec![
+                    (Rc::from("name"), Value::text("Escape")),
+                    (Rc::from("phase"), Value::symbol("press")),
+                ],
+            },
+            &completion,
+            &HandlerKind::When { test: crate::syntax::parse_expr("$document").unwrap(), changes: true },
+            &HandlerKind::When { test: crate::syntax::parse_expr("$selection.id").unwrap(), changes: true },
+            &HandlerKind::When {
+                test: crate::syntax::node::expr(Node::Var { name: Rc::from("source") }),
+                changes: true,
+            },
+            &HandlerKind::When {
+                test: crate::syntax::parse_expr(
+                    "{ document: $initialDocument, revision: $documentRevision }",
+                )
+                .unwrap(),
+                changes: true,
+            },
+            &HandlerKind::On { name: Rc::from("delete-selection"), event: event(root, "delete-selection") },
+            &HandlerKind::On { name: Rc::from("edit-example"), event: event(root, "edit-example") },
+            &HandlerKind::On { name: Rc::from("rename-label"), event: event(root, "rename-label") },
+            &HandlerKind::On { name: Rc::from("rename-thing"), event: event(root, "rename-thing") },
+            &HandlerKind::On { name: Rc::from("rename-workspace"), event: event(root, "rename-workspace") },
             &HandlerKind::Event { path: "lifecycle.layout", filters: Vec::new() },
         ]
+    );
+    assert_eq!(
+        root.layer.handlers[2].value,
+        crate::syntax::parse_value("logic.when($document, changes)", "emit change { document: $document }")
+            .unwrap()
     );
 }
 
 #[test]
 fn covers_leaves_through_groups_aliases_and_composites() {
     let program = Program::new(&playground_package()).unwrap();
-    let stage = find(&program, "pages/playground.dsn#playground/stage");
+    let stage = find(&program, "templates/editor-workspace.dsn#editor-workspace/stage");
     let size = program.def(stage).unwrap().layer.props.iter().find(|l| &*l.key == "geometry.size").unwrap();
     assert_eq!(size.whole, [leaf!("geometry.size.width"), leaf!("geometry.size.height")]);
     assert_eq!(size.coverage, 2);
-    let title = find(&program, "pages/playground.dsn#playground/sidebar/pages-panel/header/title");
+    let title =
+        find(&program, "templates/editor-workspace.dsn#editor-workspace/sidebar/pages-panel/header/title");
     let padding = program
         .def(title)
         .unwrap()
@@ -347,10 +409,13 @@ fn leaf_sources_rank_own_lines_own_spread_then_the_template() {
 #[test]
 fn resolves_names_statically() {
     let program = Program::new(&playground_package()).unwrap();
-    let overlay = find(&program, "pages/playground.dsn#playground/stage/workspace/overlay");
+    let overlay = find(&program, "templates/editor-workspace.dsn#editor-workspace/stage/workspace/overlay");
     let path = program.resolve_name(overlay, "workspace").unwrap();
     assert_eq!(path.up, 1);
-    assert_eq!(program.identity(path.target), "pages/playground.dsn#playground/stage/workspace");
+    assert_eq!(
+        program.identity(path.target),
+        "templates/editor-workspace.dsn#editor-workspace/stage/workspace"
+    );
     assert!(path.down.is_empty(), "the workspace is the label overlay's parent");
 
     let package = package_of(&[

@@ -1,8 +1,14 @@
 # Desen App sürüm 2
 
+## Ortak editör ve Try demo — 11 Ekim 2026
+
+Girişte **Try demo**, ayrı `demo` Page’ini açar. Hesaplı `playground` Page’i ve demo, aynı `editor-workspace` template’ini kullanır. Layers, tuval, toolbar, Properties ve Declarations bu ortak tasarımın içindedir; hesap, dosya, geçmiş ve yayın kontrolleri yalnız hesaplı Page’in `project` slotuna yerleştirilir.
+
+Demo belgesi template’in sıradan yerel state’idir. Dosya açma, kaydetme, dışa aktarma, yayınlama ve hesap çağrısı içermez. Yeni runtime boş taslak kurduğu için yenileme tuvali sıfırlar; engine, shell veya backend’de demo modu yoktur. Aynı düzenleme komutları, seçim, taşıma ve oturum undo’su kullanılır. Ortak template’in `in-use` örneği seçili Thing ve Properties panelini de gösterir. Ajan kontrolleri insan kabulünün yerine geçmez.
+
 ## Hesaplar ve canlı dağıtım — 10 Ekim 2026
 
-Güncel açılış giriş → hesaba bağlı projeler → editördür. Yeni proje, kayıt, geçmiş, ZIP ve yayın hesabın backend sözleşmelerini kullanır; davranış ve görünüm yine App tasarımındadır. [Hesap akışı](accounts.md) ve [canlı dağıtım kararı](../../docs/decisions/live-app-deployment.md) güncel sınırı anlatır. Aşağıdaki 9 Ekim dosya deposu aşaması tarihsel tabandır; hesap projesi kaydetmek cihaz klasörü seçtirmez.
+Güncel açılış giriş → hesaba bağlı projeler → editördür. Yeni proje, kayıt, geçmiş, ZIP ve yayın hesabın backend sözleşmelerini kullanır; davranış ve görünüm yine App tasarımındadır. Open project klasörün yalnız kaynaklarını yeni hesap projesine aktarır; klasör geçmişini içe almaz. [Hesap akışı](accounts.md) ve [canlı dağıtım kararı](../../docs/decisions/live-app-deployment.md) güncel sınırı anlatır. Aşağıdaki 9 Ekim dosya deposu aşaması tarihsel tabandır; hesap projesi kaydetmek cihaz klasörü seçtirmez ve oradaki geçmiş açma/kayıt seçeneklerini sunmaz.
 
 ## Kayıt, geçmiş ve yayınlama — 9 Ekim 2026
 
@@ -19,7 +25,7 @@ proje-klasörü/
     objects/
 ```
 
-App’in kendi kayıtlı projesi `app/project/`, kart örneği `trials/release-card/project/` altında aynı düzeni kullanır. Kaynakla birlikte geçmişi açmak için Open project’te bu proje klasörü seçilir; çalıştırıcı ve CLI yalnız içindeki `desen.package/` kaynağını okur.
+App’in kendi kayıtlı projesi `app/project/`, kart örneği `trials/release-card/project/` altında aynı düzeni kullanır. Bu tarihsel dosya deposu aşamasında Open project kaynakla birlikte geçmişi açıyordu; güncel hesap App'i bu klasörden yalnız kaynak aktarır. Çalıştırıcı ve CLI yalnız içindeki `desen.package/` kaynağını okur.
 
 Web'de yazılabilir klasör seçme API'si varsa kullanıcı boş depo klasörünü seçer. İzin reddi veya iptal açık hata/iptal sonucu verir; sessizce başka yere kaydetmez. Bu API yoksa kayıt tarayıcının IndexedDB deposuna yapılır ve App gerçek konumu gösterir. Tarayıcı verisi silinirse bu kayıt da silinebilir; Export kaynak ve geçmişi birlikte taşınabilir ZIP olarak verir. Tek Open project, sıradan `desen.package` klasörünü veya kaynak ve kardeş `history/` klasörünün olduğu proje klasörünü açar. Seçilen klasörde geçmiş varsa yüklenir; yoksa ilk kayda kadar yalnız tasarım açılır. Seçilen klasörün dışındaki dosyalar okunmaz. Klasör seçme API'si olmayan web sürümünde aynı açma akışı tarayıcı kayıtlarını veya klasör içe aktarmayı sunar. İçe alınan gerçek geçmiş doğrulanıp tarayıcı deposuna taşınır; App bu konumu gösterir, kaynak cihaz klasörüne yazmaz. Hata/iptal mevcut belgeyi ve son başarılı kaydı korur.
 

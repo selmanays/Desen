@@ -1,0 +1,19 @@
+thing editor-workspace
+  structure.template: true
+
+  thing sidebar
+    thing project-panel
+
+    thing entry
+
+    thing declarations
+
+    thing pages-panel
+      thing header
+        thing title
+
+        thing create-page
+
+      thing page
+
+    thing thing-1

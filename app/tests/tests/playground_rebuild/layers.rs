@@ -19,11 +19,30 @@ pub struct Row {
     pub index: Option<usize>,
 }
 
-struct Node {
-    id: String,
-    source: String,
-    name: String,
+pub struct Node {
+    pub id: String,
+    pub source: String,
+    pub name: String,
+    pub instance: bool,
     children: Vec<Node>,
+}
+
+pub struct Review {
+    pub rows: Vec<Row>,
+    roots: Vec<Node>,
+}
+
+impl Review {
+    pub fn path(&self, identity: &str) -> Option<Vec<&Node>> {
+        let mut path = Vec::new();
+        self.roots.iter().any(|root| root.path(identity, &mut path)).then_some(path)
+    }
+
+    pub fn row(&self, node: &Node) -> Option<&Row> {
+        self.rows.iter().find(|row| row.id == node.id).or_else(|| {
+            self.rows.iter().find(|row| row.id.split("@example:").next() == Some(node.source.as_str()))
+        })
+    }
 }
 
 fn field<'v>(value: &'v Value, name: &str) -> Result<&'v Value, String> {
@@ -43,12 +62,27 @@ impl Node {
         let Value::List(children) = field(value, "children")? else {
             return Err("canvas children are not a list".into());
         };
+        let instance = match field(value, "template")? {
+            Value::None => false,
+            Value::Text(_) => true,
+            _ => return Err("canvas template is neither text nor none".into()),
+        };
         Ok(Node {
             id: text(value, "id")?,
             source: text(value, "source")?,
             name: text(value, "name")?,
+            instance,
             children: children.iter().map(Node::read).collect::<Result<_, _>>()?,
         })
+    }
+
+    fn path<'n>(&'n self, identity: &str, path: &mut Vec<&'n Node>) -> bool {
+        path.push(self);
+        if self.id == identity || self.children.iter().any(|child| child.path(identity, path)) {
+            return true;
+        }
+        path.pop();
+        false
     }
 
     fn preorder<'n>(&'n self, out: &mut Vec<&'n Node>) {
@@ -71,11 +105,12 @@ fn source_id(source: &str, index: Option<usize>) -> String {
 }
 
 /// All rows, including the children of initially folded variant branches.
-pub fn rows(k: &AnswerKey, file: &str) -> Result<Vec<Row>, String> {
+pub fn review(k: &AnswerKey, file: &str) -> Result<Review, String> {
     let document = package_value(&k.folder);
     let things = ui::page_things(k.package(), file);
     let template = file.starts_with("templates/");
     let mut out = Vec::new();
+    let mut roots = Vec::new();
     for (root, _, thing) in things.iter().filter(|(_, depth, _)| *depth == 0) {
         let (Value::List(examples), _) = desen_core::runtime::examples(&document, root)
             .map_err(|e| format!("examples of `{root}`: {}", e.message))?
@@ -145,12 +180,13 @@ pub fn rows(k: &AnswerKey, file: &str) -> Result<Vec<Row>, String> {
             let nodes: Vec<_> = drawings.iter().flat_map(|(_, roots)| roots).collect();
             append_sources(&mut out, &authored, &nodes, None);
         }
+        roots.extend(drawings.into_iter().flat_map(|(_, nodes)| nodes));
     }
     let mut ids = BTreeSet::new();
     if let Some(row) = out.iter().find(|row| !ids.insert(row.id.clone())) {
         return Err(format!("Layers oracle repeats `{}`", row.id));
     }
-    Ok(out)
+    Ok(Review { rows: out, roots })
 }
 
 fn append_sources(

@@ -9,7 +9,7 @@ fn layer_field(p: &mut Direct, source: &str) -> u64 {
 }
 
 fn caption_field(p: &Direct, root: &str) -> u64 {
-    let identity = format!("{ROOT}/stage/workspace/overlay/name{}/.label", key(root));
+    let identity = format!("{EDITOR_ROOT}/.stage/workspace/overlay/name{}/.label", key(root));
     p.engine.find(&identity).expect("the root caption text")
 }
 
@@ -31,7 +31,7 @@ fn enter(p: &mut Direct) {
 }
 
 fn selected(p: &mut Direct) -> Option<String> {
-    let desen_core::value::Value::Record(value) = p.engine.state(ROOT, "selection")? else {
+    let desen_core::value::Value::Record(value) = p.engine.state(EDITOR_ROOT, "selection")? else {
         return None;
     };
     let desen_core::value::Value::Text(id) = value.get("id")? else { return None };
@@ -97,7 +97,7 @@ fn layers_names_commit_on_enter_and_leave_and_cancel_on_escape() {
     assert_eq!(p.engine.state(ROOT, "document"), Some(before), "a duplicate name changes nothing");
     assert_eq!(layer_names(&p), probe_names("probe", "viewport"));
     assert_eq!(p.tree().node(NAME_FIELD).value.as_deref(), Some("viewport"));
-    let error = format!("{ROOT}/properties-panel/.name/.error");
+    let error = format!("{EDITOR_ROOT}/.properties-panel/.name/.error");
     assert_eq!(p.tree().node(&error).name, "There is already a sibling named `first`.");
 }
 
@@ -184,7 +184,7 @@ fn an_instance_child_layer_name_renames_its_source_and_keeps_the_selected_copy()
 fn double_clicking_a_layer_name_with_add_active_edits_without_inserting_a_thing() {
     let mut p = Direct::start_with(archive_with(&[PROBE]));
     let field = layer_field(&mut p, &format!("{PROBE_ROOT}/size"));
-    p.press(p.engine.find(&format!("{ROOT}/stage/toolbar/.add")).unwrap());
+    p.press(p.engine.find(&format!("{EDITOR_ROOT}/.stage/toolbar/.add")).unwrap());
     let before = p.engine.state(ROOT, "document").unwrap();
     begin(&mut p, field);
     assert_eq!(p.engine.state(ROOT, "document"), Some(before), "name clicks never insert a Thing");
@@ -224,7 +224,7 @@ fn an_example_caption_rename_keeps_its_root_in_a_multi_root_page() {
     assert_eq!(p.engine.state(ROOT, "document"), Some(before), "an invalid example name changes nothing");
     assert_eq!(example_name(&p, compact).0, "compact");
     assert_eq!(p.tree().node(NAME_FIELD).value.as_deref(), Some("beta"));
-    let error = format!("{ROOT}/properties-panel/.name/.error");
+    let error = format!("{EDITOR_ROOT}/.properties-panel/.name/.error");
     assert!(
         !p.tree().node(&error).name.is_empty(),
         "the Screen example's name refusal is visible in Properties"

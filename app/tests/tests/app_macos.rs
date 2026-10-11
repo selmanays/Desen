@@ -31,6 +31,7 @@ mod project;
 const W: u32 = 1280;
 const H: u32 = 800;
 const ROOT: &str = "screens/playground.dsn#playground";
+const EDITOR_ROOT: &str = "screens/playground.dsn#playground/editor";
 
 fn package() -> PathBuf {
     std::env::var_os("DESEN_APP_TEST_SOURCE")
@@ -117,14 +118,20 @@ impl Mac {
             let row = self.find_suffix(&suffix).expect("the authenticated project's visible row");
             let (x, y) = self.center(row);
             self.click(x, y);
-            let row = self
-                .find(&format!("{ROOT}/sidebar/pages-panel/page[\"playground\"]"))
-                .expect("the authored editor page");
+            let workspace = if self.shared_editor() {
+                "sidebar/templates-panel/template[\"editor-workspace\"]"
+            } else {
+                "sidebar/pages-panel/page[\"playground\"]"
+            };
+            let row = self.find(&self.editor_path(workspace)).expect("the authored editor workspace");
             let (x, y) = self.center(row);
             self.click(x, y);
             return;
         }
-        let open = self.find(&format!("{ROOT}/sidebar/project-panel/open")).expect("Open project");
+        let open = self
+            .find(&format!("{EDITOR_ROOT}/project-controls/open"))
+            .or_else(|| self.find(&format!("{ROOT}/sidebar/project-panel/open")))
+            .expect("Open project");
         let (x, y) = self.center(open);
         self.pointer(PointerPhase::Move, x, y);
         self.pointer(PointerPhase::Down, x, y);
@@ -243,6 +250,14 @@ impl Mac {
         self.engine.borrow().find(identity)
     }
 
+    fn shared_editor(&self) -> bool {
+        self.find(EDITOR_ROOT).is_some()
+    }
+
+    fn editor_path(&self, path: &str) -> String {
+        if self.shared_editor() { format!("{EDITOR_ROOT}/.{path}") } else { format!("{ROOT}/{path}") }
+    }
+
     fn find_suffix(&self, suffix: &str) -> Option<u64> {
         let engine = self.engine.borrow();
         let mut things = engine
@@ -324,23 +339,28 @@ fn the_viewer_selects_stores_nothing_and_relaunches_from_the_data_folder() {
     let data = TempDir::new("relaunch");
     let (mut mac, _) = Mac::open(&data.0, Archives { given: Some(archive()), bundled: None });
     mac.open_project(&archive());
-    let title = "pages%2Fplayground.dsn%23playground%2Fsidebar%2Fpages-panel%2Fheader%2Ftitle";
-    let row =
-        mac.find(&format!("{ROOT}/sidebar/layers-panel/layer[\"{title}\"]")).expect("the title's Layers row");
-    let layers = mac.find(&format!("{ROOT}/sidebar/layers-panel")).unwrap();
+    let title = if mac.shared_editor() {
+        "templates%2Feditor-workspace.dsn%23editor-workspace%2Fsidebar%2Fpages-panel%2Fheader%2Ftitle"
+    } else {
+        "pages%2Fplayground.dsn%23playground%2Fsidebar%2Fpages-panel%2Fheader%2Ftitle"
+    };
+    let row = mac
+        .find(&mac.editor_path(&format!("sidebar/layers-panel/layer[\"{title}\"]")))
+        .expect("the title's Layers row");
+    let layers = mac.find(&mac.editor_path("sidebar/layers-panel")).unwrap();
     mac.reveal(row, layers);
     let (x, y) = mac.center(row);
     mac.click(x, y);
     mac.tick();
-    assert!(mac.find(&format!("{ROOT}/properties-panel")).is_some(), "the Properties panel opened");
+    assert!(mac.find(&mac.editor_path("properties-panel")).is_some(), "the Properties panel opened");
     let field = mac
-        .find(&format!(
-            "{ROOT}/properties-panel/.group[\"content\"]/.row[\"content.text.value\"]/.field/text"
-        ))
+        .find(
+            &mac.editor_path("properties-panel/.group[\"content\"]/.row[\"content.text.value\"]/.field/text"),
+        )
         .unwrap();
     let b = mac.engine.borrow().bounds(field).unwrap();
     assert!(b.x > 960.0, "the panel is on the right: {b:?}");
-    let mark = mac.find(&format!("{ROOT}/stage/workspace/selection")).unwrap();
+    let mark = mac.find(&mac.editor_path("stage/workspace/selection")).unwrap();
     let m = mac.engine.borrow().bounds(mark).unwrap();
     assert!(m.x >= 240.0 && m.width > 20.0 && m.height > 10.0, "the canvas frames the title: {m:?}");
     let stored: Vec<_> =
@@ -352,10 +372,10 @@ fn the_viewer_selects_stores_nothing_and_relaunches_from_the_data_folder() {
     let (again, first) = Mac::open(&data.0, Archives::default());
     assert_eq!(again.session.source(), Some(Source::LastGood));
     assert!(first.frame.is_some());
-    assert!(again.find(&format!("{ROOT}/properties-panel")).is_none(), "nothing is selected");
+    assert!(again.find(&again.editor_path("properties-panel")).is_none(), "nothing is selected");
     assert!(again.find_suffix("/refresh").is_some(), "the authenticated project list");
     assert!(
-        again.find(&format!("{ROOT}/sidebar/pages-panel/page[\"playground\"]")).is_none(),
+        again.find(&again.editor_path("sidebar/pages-panel/page[\"playground\"]")).is_none(),
         "the project starts empty"
     );
 }

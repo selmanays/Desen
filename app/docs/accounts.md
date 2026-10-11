@@ -1,7 +1,8 @@
 # Hesaplar ve projeler
 
-App önce giriş tasarımını, girişten sonra hesaba bağlı projeleri açar. Giriş, projeler ve editör bağımsız `.dsn` Page’leridir; ortak kontroller template’lerde kalır; backend bağlantıları geliştiricinin `bindings.json` dosyasındadır. Engine'de App veya kullanıcı hesabına özel bir dal yoktur.
+App önce giriş tasarımını, girişten sonra hesaba bağlı projeleri açar. Giriş, projeler, hesaplı editör ve demo bağımsız `.dsn` Page’leridir; ortak kontroller template’lerde kalır; backend bağlantıları geliştiricinin `bindings.json` dosyasındadır. Engine'de App veya kullanıcı hesabına özel bir dal yoktur.
 
+- **Try demo**, giriş yapmadan aynı ortak editör template’ini kullanır. Belge bellektedir; yenileme boş başlatır. Demo dosya veya hesap işlemi sunmaz.
 - Yeni proje, hesabın sunucudaki çalışma alanını oluşturur. Open project bir klasörü içe aktarır; projeler listesindeki seçim mevcut hesap projesini açar.
 - Kaydetme ve otomatik kaydetme sunucudaki son revizyonu esas alır. Otomatik kayıt, son düzenlemeden 500 ms sonra genel `now(16ms)` saatiyle başlar; yeni düzenleme süreyi yeniden başlatır. Çakışmada taslak korunur; başarısız kayıt başarı sayılmaz.
 - Geçmişten geri dönmek eski kaydı silmez; yeni bir düzenleme ve ardından yeni revizyon oluşturur. Oturum içi geri alma bellekte kalır.

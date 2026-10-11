@@ -169,6 +169,7 @@ fn publishing_the_selected_saved_revision_preserves_actual_binary_file_bytes() {
     let second = field(&mut p, "revision");
     assert_ne!(second, first);
     let current = p.engine.state(ROOT, "document").unwrap();
+    let selection = p.engine.state(EDITOR_ROOT, "selection").unwrap();
     let (request, mut cloud) = publication(&mut p, &first);
     let replies = cloud.respond(&request);
     assert!(matches!(replies[0].part, ResponsePart::Head { status: 201, .. }));
@@ -194,6 +195,12 @@ fn publishing_the_selected_saved_revision_preserves_actual_binary_file_bytes() {
     assert_eq!(p.engine.state(ROOT, "document"), Some(current));
     assert_eq!(p.engine.state(ROOT, "published"), Some(Value::None));
     let out = respond(&mut p, replies[2..].iter().cloned());
+    assert_eq!(
+        p.engine.state(EDITOR_ROOT, "selection"),
+        Some(selection),
+        "publication keeps the current selection"
+    );
+    assert_eq!(p.engine.state(EDITOR_ROOT, "document"), p.engine.state(ROOT, "document"));
     assert_eq!(version(&mut p), Value::text("1.0.0"));
     assert!(matches!(p.engine.state(ROOT, "published"), Some(Value::Record(_))));
     assert_eq!(p.tree().node(&format!("{ROOT}/project-publish/.result")).name, "Published test/chosen@1.0.0");

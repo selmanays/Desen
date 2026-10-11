@@ -1,0 +1,9 @@
+thing editor-workspace
+  structure.template: true
+
+  thing sidebar
+    thing project-panel
+
+    thing entry
+
+    thing declarations

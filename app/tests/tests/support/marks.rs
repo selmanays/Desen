@@ -38,7 +38,7 @@ fn select_caption(p: &mut Direct, root: &str) {
 }
 
 fn selected_id(p: &mut Direct) -> Option<String> {
-    let desen_core::value::Value::Record(record) = p.engine.state(ROOT, "selection")? else {
+    let desen_core::value::Value::Record(record) = p.engine.state(EDITOR_ROOT, "selection")? else {
         return None;
     };
     let desen_core::value::Value::Text(id) = record.get("id")? else { return None };
@@ -118,7 +118,7 @@ fn template_marks_are_purple_while_ordinary_things_stay_blue() {
     let b = p.engine.bounds(root).unwrap();
     p.pointer(PointerPhase::Move, (b.x + 220.0) as f32, (b.y + 160.0) as f32);
     p.tick();
-    assert!(p.engine.find(&format!("{ROOT}/stage/workspace/hover")).is_none());
+    assert!(p.engine.find(&format!("{EDITOR_ROOT}/.stage/workspace/hover")).is_none());
     assert!(!caption_has_color(&p, MARK_TEMPLATE, PURPLE), "a root body does not color its caption");
     let (x, y) = caption_point(&p, MARK_TEMPLATE);
     p.pointer(PointerPhase::Move, x, y);
@@ -129,7 +129,8 @@ fn template_marks_are_purple_while_ordinary_things_stay_blue() {
     leave_drawing(&mut p);
     solid_band(&p, root, 1, PURPLE);
     assert!(caption_has_color(&p, MARK_TEMPLATE, PURPLE), "selection keeps the caption purple");
-    let handle = p.engine.find(&format!("{ROOT}/stage/workspace/selection/.corner[top-left]")).unwrap();
+    let handle =
+        p.engine.find(&format!("{EDITOR_ROOT}/.stage/workspace/selection/.corner[top-left]")).unwrap();
     let h = p.engine.bounds(handle).unwrap();
     assert_eq!(pixel(&p.pixels, h.x as u32 + 2, h.y as u32 + 2), [255; 4]);
 
@@ -151,7 +152,7 @@ fn instance_roots_mark_all_immediate_children_and_forbid_descendant_drag() {
     let b = p.engine.bounds(root).unwrap();
     p.pointer(PointerPhase::Move, (b.x + 220.0) as f32, (b.y + 160.0) as f32);
     p.tick();
-    assert!(p.engine.find(&format!("{ROOT}/stage/workspace/hover")).is_none());
+    assert!(p.engine.find(&format!("{EDITOR_ROOT}/.stage/workspace/hover")).is_none());
     assert_eq!(selected_id(&mut p), None);
     let (x, y) = caption_point(&p, MARK_ROOT);
     p.pointer(PointerPhase::Move, x, y);
@@ -177,7 +178,8 @@ fn instance_roots_mark_all_immediate_children_and_forbid_descendant_drag() {
             "selection does not expose passive child outlines"
         );
     }
-    let handle = p.engine.find(&format!("{ROOT}/stage/workspace/selection/.corner[top-left]")).unwrap();
+    let handle =
+        p.engine.find(&format!("{EDITOR_ROOT}/.stage/workspace/selection/.corner[top-left]")).unwrap();
     let h = p.engine.bounds(handle).unwrap();
     assert_eq!(pixel(&p.pixels, h.x as u32 + 2, h.y as u32 + 2), [255; 4]);
 
@@ -228,13 +230,14 @@ fn instance_roots_mark_all_immediate_children_and_forbid_descendant_drag() {
             p.click(x, y);
             assert_eq!(selected_id(&mut p), parent, "a single click cannot enter a child");
             p.double_press(child);
-            let selected = p.engine.state(ROOT, "selection").unwrap();
+            let selected = p.engine.state(EDITOR_ROOT, "selection").unwrap();
             if matches!(&selected, desen_core::value::Value::Record(r) if r.get("id") == Some(&desen_core::value::Value::Text(format!("{MARK_ROOT}{path}").into())))
             {
                 break;
             }
         }
-        let desen_core::value::Value::Record(selected) = p.engine.state(ROOT, "selection").unwrap() else {
+        let desen_core::value::Value::Record(selected) = p.engine.state(EDITOR_ROOT, "selection").unwrap()
+        else {
             panic!("the descendant is selected");
         };
         assert_eq!(
@@ -242,7 +245,7 @@ fn instance_roots_mark_all_immediate_children_and_forbid_descendant_drag() {
             Some(&desen_core::value::Value::Text(format!("{MARK_ROOT}{path}").into()))
         );
         assert!(
-            p.engine.find(&format!("{ROOT}/stage/workspace/hover")).is_none(),
+            p.engine.find(&format!("{EDITOR_ROOT}/.stage/workspace/hover")).is_none(),
             "a selected descendant has no dashed hover overlay"
         );
         leave_drawing(&mut p);
@@ -257,14 +260,16 @@ fn instance_roots_mark_all_immediate_children_and_forbid_descendant_drag() {
         assert_eq!(p.engine.bounds(child), Some(before), "re-click preserves even the small private body");
         assert_eq!(p.engine.state(ROOT, "document"), Some(document.clone()));
         solid_band(&p, child, 1, PURPLE);
-        assert!(p.engine.find(&format!("{ROOT}/stage/workspace/selection/.corner[top-left]")).is_none());
+        assert!(
+            p.engine.find(&format!("{EDITOR_ROOT}/.stage/workspace/selection/.corner[top-left]")).is_none()
+        );
         let outside = (before.x + before.width + 11.0, before.y + before.height + 11.0);
         p.pointer(PointerPhase::Move, outside.0 as f32, outside.1 as f32);
         no_transform_cursor(&p.tick());
         p.pointer(PointerPhase::Down, x, y);
         p.tick();
         assert_eq!(
-            p.engine.state(ROOT, "moving"),
+            p.engine.state(EDITOR_ROOT, "moving"),
             Some(desen_core::value::Value::None),
             "no drag preparation for {path}"
         );
@@ -362,7 +367,7 @@ fn ordinary_root_caption_and_repeated_clicks_preserve_the_outline_and_controls()
     let body = ((before.x + 150.0) as f32, (before.y + 90.0) as f32);
     p.pointer(PointerPhase::Move, body.0, body.1);
     p.tick();
-    assert!(p.engine.find(&format!("{ROOT}/stage/workspace/hover")).is_none());
+    assert!(p.engine.find(&format!("{EDITOR_ROOT}/.stage/workspace/hover")).is_none());
     assert!(!caption_has_color(&p, PLAIN_ROOT, BLUE));
     p.click(body.0, body.1);
     p.tick();

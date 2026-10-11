@@ -28,15 +28,15 @@ use desen_core::syntax::parse_key;
 use desen_core::value::Value;
 use desen_frame::{
     Input, InputKind, KeyInput, KeyPhase, Launch, Load, Message, MessageBody, Modifiers, Point,
-    PointerButton, PointerInput, PointerPhase, PointerType, Request, SemanticsNode, Severity, TextEvent,
-    WheelInput, WheelSource, WheelUnit,
+    PointerButton, PointerInput, PointerPhase, PointerType, Rect, Request, SemanticsNode, Severity,
+    TextEvent, WheelInput, WheelSource, WheelUnit,
 };
 
 use desen_core::base::sha256::{Sha256, to_hex};
 use desen_render_cpu::Renderer;
 
 use super::layers;
-use super::playground_scenario::{H, ROOT, W, debug_hash, environment, key};
+use super::playground_scenario::{EDITOR_ROOT, H, ROOT, W, debug_hash, environment, key};
 use super::playground_scenario::{cloud, project};
 use super::script::{Act, AnswerKey, Mistake, Step};
 use super::ui;
@@ -47,12 +47,6 @@ mod http_bridge;
 mod publish_bridge;
 #[path = "store_bridge.rs"]
 mod store_bridge;
-
-/// Where the canvas draws the open page: the nodes under it are the design,
-/// not the editor.
-fn board() -> String {
-    format!("{ROOT}/stage/workspace/board[")
-}
 
 /// A pause that ends a wheel sequence, so the next wheel starts a new one
 /// over the scroller under it (schema/03 S8).
@@ -180,6 +174,20 @@ struct CanvasTarget<'k> {
 }
 
 impl Driver {
+    fn shared_editor(&self) -> bool {
+        self.engine.find(EDITOR_ROOT).is_some()
+    }
+
+    /// The controls in the actual loaded editor, including captured Store fixtures.
+    fn editor_path(&self, path: &str) -> String {
+        if self.shared_editor() { format!("{EDITOR_ROOT}/.{path}") } else { format!("{ROOT}/{path}") }
+    }
+
+    /// Where the canvas draws the open page: its nodes belong to the design.
+    fn board(&self) -> String {
+        self.editor_path("stage/workspace/board[")
+    }
+
     /// Loads and launches a package's archive, then lets the first frames
     /// settle.
     pub fn launch(archive: Vec<u8>) -> Driver {
@@ -565,13 +573,43 @@ impl Driver {
         Ok(())
     }
 
+    fn double_click(&mut self, x: f32, y: f32) {
+        self.t += desen_core::interaction::constants::MULTI_CLICK_MS + 1.0;
+        self.pointer(PointerPhase::Move, x, y);
+        for _ in 0..2 {
+            self.pointer(PointerPhase::Down, x, y);
+            self.pointer(PointerPhase::Up, x, y);
+            self.settle();
+        }
+    }
+
+    fn project_viewport(&self, own_panel: bool) -> Result<Rect, String> {
+        if !own_panel {
+            return Ok(self.control("group", "Project")?.bounds);
+        }
+        // Entry belongs to the editor's scroller, outside the Project slot.
+        let panel = self
+            .engine
+            .find(&self.editor_path("sidebar/project-panel"))
+            .and_then(|panel| self.engine.bounds(panel))
+            .ok_or("the editor's project panel is absent")?;
+        Ok(Rect::new(panel.x as f32, panel.y as f32, panel.width as f32, panel.height as f32))
+    }
+
     /// Presses a control at its center.
     fn press(&mut self, node: &SemanticsNode) -> Result<(), String> {
         let mut node = node.clone();
-        if node.id.starts_with(&format!("{ROOT}/sidebar/project-panel/")) {
+        let own_project =
+            self.shared_editor() && node.id.starts_with(&self.editor_path("sidebar/project-panel/"));
+        let project = if self.shared_editor() {
+            format!("{EDITOR_ROOT}/project-controls/")
+        } else {
+            self.editor_path("sidebar/project-panel/")
+        };
+        if node.id.starts_with(&project) || node.id.starts_with(&self.editor_path("sidebar/project-panel/")) {
             let mut last = None;
             for i in 0..40 {
-                let panel = self.control("group", "Project")?.bounds;
+                let panel = self.project_viewport(own_project)?;
                 let top = panel.y;
                 let bottom = panel.y + panel.height;
                 let (x, y) = center(&node);
@@ -589,12 +627,12 @@ impl Driver {
                 self.wheel(x.min(panel.x + panel.width / 2.0), middle, y - middle);
                 node = self.nodes.get(&node.id).cloned().ok_or("the project control disappeared")?;
             }
-            let panel = self.control("group", "Project")?.bounds;
+            let panel = self.project_viewport(own_project)?;
             if node.bounds.y < panel.y || node.bounds.y + node.bounds.height > panel.y + panel.height {
                 return Err(format!("Project does not show `{}` within its viewport", node.name));
             }
         }
-        if node.id.starts_with(&format!("{ROOT}/sidebar/declarations/.body/")) {
+        if node.id.starts_with(&self.editor_path("sidebar/declarations/.body/")) {
             let mut last = None;
             for i in 0..40 {
                 let panel = self.control("group", "Declaration controls")?.bounds;
@@ -616,7 +654,7 @@ impl Driver {
                 node = self.nodes.get(&node.id).cloned().ok_or("the declaration control disappeared")?;
             }
         }
-        if node.id.starts_with(&format!("{ROOT}/sidebar/templates-panel/")) {
+        if node.id.starts_with(&self.editor_path("sidebar/templates-panel/")) {
             let mut last = None;
             for i in 0..30 {
                 // The named group reports the actual viewport; a
@@ -692,13 +730,13 @@ impl Driver {
 
     /// The editor's own nodes: everything but the design the canvas draws.
     fn editor(&self) -> impl Iterator<Item = &SemanticsNode> {
-        let board = board();
+        let board = self.board();
         self.nodes.values().filter(move |n| !n.id.starts_with(&board))
     }
 
     /// The design's nodes the canvas draws.
     fn drawn(&self) -> impl Iterator<Item = &SemanticsNode> {
-        let board = board();
+        let board = self.board();
         self.nodes.values().filter(move |n| n.id.starts_with(&board))
     }
 
@@ -763,11 +801,14 @@ impl Driver {
             .ok_or_else(|| format!("Layers has no row `{identity}`"))
     }
 
-    /// Layers follows the Templates viewport. Its own heading and Add
-    /// button scroll with the rows, so neither marks its visible top.
-    fn layers_top(&self) -> Result<f32, String> {
-        let templates = self.control("group", "Templates")?.bounds;
-        Ok(templates.y + templates.height)
+    /// The panel's own settled viewport; its heading scrolls with the rows.
+    fn layers_viewport(&self) -> Result<Rect, String> {
+        let panel = self
+            .engine
+            .find(&self.editor_path("sidebar/layers-panel"))
+            .and_then(|panel| self.engine.bounds(panel))
+            .ok_or("the editor's Layers panel is absent")?;
+        Ok(Rect::new(panel.x as f32, panel.y as f32, panel.width as f32, panel.height as f32))
     }
 
     /// The Layers row of a thing, with the panel wheeled until the row is in
@@ -776,45 +817,53 @@ impl Driver {
         let mut last = None;
         for i in 0..80 {
             let row = self.layer_row(identity)?;
-            let top = self.layers_top()?;
-            let (x, y) = center(&row);
-            let middle = (top + H as f32) / 2.0;
-            if row.bounds.y > top && row.bounds.y + row.bounds.height <= H as f32 {
+            let panel = self.layers_viewport()?;
+            let top = panel.y;
+            let bottom = panel.y + panel.height;
+            let (_, y) = center(&row);
+            let middle = (top + bottom) / 2.0;
+            if row.bounds.y > top && row.bounds.y + row.bounds.height <= bottom {
                 return Ok(row);
             }
             if last == Some(y) {
-                return Err(format!("Layers does not scroll to the row `{identity}`"));
+                return Err(format!(
+                    "Layers does not scroll to the row `{identity}`: row {:?}, viewport {panel:?}",
+                    row.bounds
+                ));
             }
             last = Some(y);
             if i == 0 {
                 self.t += WHEEL_PAUSE_MS;
             }
-            self.wheel(x, middle, (y - middle).clamp(-600.0, 600.0));
+            self.wheel(panel.x + panel.width / 2.0, middle, y - middle);
         }
         Err(format!("Layers does not scroll to the row `{identity}`"))
     }
 
     /// The field of a Properties row: the Name row's for `None`.
-    fn field_suffix(row: Option<&str>) -> String {
+    fn field_suffix(&self, row: Option<&str>) -> String {
+        let panel = self.editor_path("properties-panel");
         match row {
-            Some(id) => format!("/properties-panel/.group{}/.row{}/.field/text", key(row_group(id)), key(id)),
-            None => "/properties-panel/.name/.field/text".into(),
+            Some(id) => {
+                format!("{panel}/.group{}/.row{}/.field/text", key(row_group(id)), key(id))
+            }
+            None => format!("{panel}/.name/.field/text"),
         }
     }
 
-    fn error_suffix(row: Option<&str>) -> String {
+    fn error_suffix(&self, row: Option<&str>) -> String {
+        let panel = self.editor_path("properties-panel");
         match row {
-            Some(id) => format!("/properties-panel/.group{}/.row{}/.error", key(row_group(id)), key(id)),
-            None => "/properties-panel/.name/.error".into(),
+            Some(id) => format!("{panel}/.group{}/.row{}/.error", key(row_group(id)), key(id)),
+            None => format!("{panel}/.name/.error"),
         }
     }
 
     /// The Properties fields in the window, each with its row's id.
     fn fields_in_view(&self) -> Vec<(Option<String>, SemanticsNode)> {
+        let panel = self.editor_path("properties-panel/");
         self.editor()
-            .filter(|n| {
-                n.role == "textbox" && n.id.contains("/properties-panel/") && n.id.ends_with("/.field/text")
-            })
+            .filter(|n| n.role == "textbox" && n.id.starts_with(&panel) && n.id.ends_with("/.field/text"))
             .filter(|n| n.bounds.y >= 0.0 && n.bounds.y + n.bounds.height <= H as f32)
             .map(|n| {
                 let row = n.id.strip_suffix("/.field/text").unwrap_or(&n.id);
@@ -831,7 +880,7 @@ impl Driver {
         if let Some(row) = row {
             self.open_group(row_group(row))?;
         }
-        let suffix = Self::field_suffix(row);
+        let suffix = self.field_suffix(row);
         let target = row_order(&self.slots, row);
         let label = row.unwrap_or("Name");
         // Down first when the rows in view do not say which way: rows of
@@ -878,7 +927,7 @@ impl Driver {
             if i == 0 {
                 self.t += WHEEL_PAUSE_MS;
             }
-            self.wheel(x, H as f32 / 2.0, dy.clamp(-600.0, 600.0));
+            self.wheel(x, H as f32 / 2.0, dy);
         }
         Err(format!("Properties does not scroll to the row `{label}`"))
     }
@@ -886,13 +935,14 @@ impl Driver {
     /// Opens the row's accordion by its visible header before searching
     /// for the field. Read-only field checks never change this state.
     fn open_group(&mut self, group: &str) -> Result<(), String> {
-        let suffix = format!("/properties-panel/.group{}/.header", key(group));
+        let panel = self.editor_path("properties-panel/.group");
+        let suffix = format!("{panel}{}/.header", key(group));
         let target = self.slots.iter().position(|s| row_group(&s.id) == group).map_or(-1.0, |i| i as f64);
         let mut last = None;
         for i in 0..200 {
             let headers: Vec<_> = self
                 .editor()
-                .filter(|n| n.id.contains("/properties-panel/.group[") && n.id.ends_with("/.header"))
+                .filter(|n| n.id.starts_with(&panel) && n.id.ends_with("/.header"))
                 .filter(|n| n.bounds.y >= 0.0 && n.bounds.y + n.bounds.height <= H as f32)
                 .cloned()
                 .collect();
@@ -936,7 +986,7 @@ impl Driver {
             if i == 0 {
                 self.t += WHEEL_PAUSE_MS;
             }
-            self.wheel(W as f32 - 100.0, H as f32 / 2.0, dy.clamp(-600.0, 600.0));
+            self.wheel(W as f32 - 100.0, H as f32 / 2.0, dy);
         }
         Err(format!("Properties does not show accordion `{group}`"))
     }
@@ -971,7 +1021,7 @@ impl Driver {
 
     /// Whether the Properties panel shows a thing.
     fn edits_something(&self) -> bool {
-        self.by_suffix(&Self::field_suffix(None)).ok().flatten().is_some()
+        self.by_suffix(&self.field_suffix(None)).ok().flatten().is_some()
     }
 
     /// The Layers rows highlighted.
@@ -996,9 +1046,23 @@ impl Driver {
         if highlighted != [identity] {
             return Err(format!("Layers highlights {highlighted:?}, not `{identity}`"));
         }
-        let name = self.value(&Self::field_suffix(None));
+        let name = self.value(&self.field_suffix(None));
         if name.as_deref() != Some(name_of(identity)) {
             return Err(format!("the Name row shows {name:?}, not `{}`", name_of(identity)));
+        }
+        Ok(())
+    }
+
+    fn check_canvas_selected(&self, review: &layers::Review, node: &layers::Node) -> Result<(), String> {
+        let row = review.row(node).ok_or_else(|| format!("no Layers oracle row for `{}`", node.id))?;
+        let wanted = row.id.split("@example:").next().unwrap();
+        let selected = self.highlighted();
+        if selected != [wanted] {
+            return Err(format!("Layers highlights {selected:?}, expected physical node `{wanted}`"));
+        }
+        let name = self.value(&self.field_suffix(None));
+        if name.as_deref() != Some(&node.name) {
+            return Err(format!("the Name row shows {name:?}, expected `{}`", node.name));
         }
         Ok(())
     }
@@ -1064,7 +1128,7 @@ impl Driver {
         // A mistake shows its one error under its row; any other act none.
         let errors = self.errors();
         let expected = match (&step.act, step.mistake) {
-            (Act::Set { key, .. }, Some(_)) => vec![Self::error_suffix(Some(key))],
+            (Act::Set { key, .. }, Some(_)) => vec![self.error_suffix(Some(key))],
             _ => Vec::new(),
         };
         let matches = errors.len() == expected.len()
@@ -1471,11 +1535,11 @@ impl Driver {
         let layers: Vec<String> = self.layer_rows().into_iter().map(|(i, _)| i).collect();
         let field = self.reveal_field(Some(key))?;
         self.write(&field, text)?;
-        let shown = self.value(&Self::field_suffix(Some(key)));
+        let shown = self.value(&self.field_suffix(Some(key)));
         if shown.as_deref() != Some(text) && !(text.is_empty() && shown.is_none()) {
             return Err(format!("the row `{key}` shows {shown:?}"));
         }
-        let error = self.by_suffix(&Self::error_suffix(Some(key)))?.map(|n| n.name);
+        let error = self.by_suffix(&self.error_suffix(Some(key)))?.map(|n| n.name);
         match (mistake, error) {
             (None, None) => {}
             (None, Some(error)) => return Err(format!("the row `{key}` shows the error `{error}`")),
@@ -1507,12 +1571,12 @@ impl Driver {
         let row = format!("{path}{form}");
         let field = self.reveal_field(Some(&row))?;
         self.write(&field, part)?;
-        let cleared = self.value(&Self::field_suffix(Some(&row)));
+        let cleared = self.value(&self.field_suffix(Some(&row)));
         if cleared.as_deref() != Some("") {
             return Err(format!("the key row `{row}` keeps {cleared:?}"));
         }
         let pending = parse_key(&format!("{path}{part}")).map_err(|_| format!("`{path}{part}` is no key"))?;
-        let shown = self.value(&Self::field_suffix(Some(&pending)));
+        let shown = self.value(&self.field_suffix(Some(&pending)));
         if shown.as_deref() != Some("") {
             return Err(format!("no empty pending row `{pending}`: {shown:?}"));
         }
@@ -1553,8 +1617,9 @@ impl Driver {
         for (_, file) in ui::pages(k) {
             self.open(&file).map_err(|why| format!("opening `{file}`: {why}"))?;
             let things = ui::page_things(k, &file);
-            let expected = layers::rows(answer_key, &file)?;
-            for row in &expected {
+            let review = layers::review(answer_key, &file)?;
+            let expected = &review.rows;
+            for row in expected {
                 let shown = self.reveal_layer(&row.id)?;
                 if row.branch {
                     self.press(&shown)?;
@@ -1588,7 +1653,7 @@ impl Driver {
                     if selected != [row.id.clone()] {
                         return Err(format!("selecting `{}` highlights {selected:?}", row.id));
                     }
-                    let name = self.value(&Self::field_suffix(None));
+                    let name = self.value(&self.field_suffix(None));
                     if name.as_deref() != Some(name_of(&row.source)) {
                         return Err(format!("selecting `{}` shows the Name {name:?}", row.id));
                     }
@@ -1615,7 +1680,7 @@ impl Driver {
             self.open(&file)?;
             // A page change keeps the canvas view. Reveal its first root
             // before choosing the nearby text and other drawn targets.
-            let title = format!("{ROOT}/stage/workspace/overlay/name[");
+            let title = self.editor_path("stage/workspace/overlay/name[");
             let first = self
                 .editor()
                 .find(|n| n.id.starts_with(&title) && n.id.ends_with("/.label"))
@@ -1643,11 +1708,32 @@ impl Driver {
                 // Nothing selected: the canvas has the window's width, as
                 // when the targets were found.
                 self.open(&file)?;
+                let canvas = last_key(&target.node).ok_or("the target has no canvas identity")?;
+                let path =
+                    review.path(&canvas).ok_or_else(|| format!("no canvas oracle path to `{canvas}`"))?;
+                let owner = if path.len() == 1 {
+                    0
+                } else {
+                    path.iter().position(|node| node.instance).unwrap_or(path.len() - 1)
+                };
+                if owner == 0 && path.len() > 1 {
+                    let label =
+                        format!("{}{}", self.editor_path("stage/workspace/overlay/name"), key(&path[0].id));
+                    let label = if self.nodes.contains_key(&format!("{label}/.label")) {
+                        format!("{label}/.label")
+                    } else {
+                        label
+                    };
+                    let (x, y) = self.reveal_canvas(&label)?;
+                    self.click(x, y)?;
+                    self.check_canvas_selected(&review, path[0])?;
+                }
                 // A root may be completely covered by its text child. Its
                 // authored canvas label selects the root without entering it.
                 let identity = if !target.source.split_once('#').unwrap().1.contains('/') {
                     let canvas = last_key(&target.node).unwrap();
-                    let label = format!("{ROOT}/stage/workspace/overlay/name{}", key(&canvas));
+                    let label =
+                        format!("{}{}", self.editor_path("stage/workspace/overlay/name"), key(&canvas));
                     let field = format!("{label}/.label");
                     if self.nodes.contains_key(&field) {
                         field
@@ -1661,6 +1747,17 @@ impl Driver {
                 };
                 let (x, y) = self.reveal_canvas(&identity)?;
                 self.click(x, y)?;
+                self.check_canvas_selected(&review, path[owner])
+                    .map_err(|why| format!("first click of `{}`: {why}", target.source))?;
+                // Each double-click enters the next child in the independent
+                // expanded oracle, including private parents of a slot fill.
+                for child in &path[owner + 1..] {
+                    let (x, y) = self.reveal_canvas(&identity)?;
+                    self.double_click(x, y);
+                    self.check_canvas_selected(&review, child).map_err(|why| {
+                        format!("entering `{}` on the way to `{}`: {why}", child.id, target.source)
+                    })?;
+                }
                 self.check_selected(&target.source)
                     .map_err(|why| format!("clicking `{}` of `{}`: {why}", target.node, target.source))?;
                 self.check_properties(&target.source, target.thing)?;
@@ -1719,6 +1816,10 @@ impl Driver {
     /// inside an instance: its canvas node with the example step dropped.
     fn source(&self, node: &SemanticsNode) -> Option<String> {
         let canvas = last_key(&node.id)?;
+        Self::canvas_source(&canvas)
+    }
+
+    fn canvas_source(canvas: &str) -> Option<String> {
         let (file, path) = canvas.split_once('#')?;
         let (root, rest) = path.split_once('/').map_or((path, ""), |(r, s)| (r, s));
         let root = root.split_once('[').map_or(root, |(r, _)| r);
@@ -1730,8 +1831,8 @@ impl Driver {
     /// semantics tree shows drawn and that take pointer input (08 §9.4 item
     /// 1): each root with pointer input, then three more, texts
     /// first, each clicked where a person can click it. A drawn node
-    /// inside an instance is none of them: no thing of the page has its
-    /// path. A page that draws none of them gives none.
+    /// inside an instance is included when its source is authored here,
+    /// including slot fills. A page that draws none of them gives none.
     fn targets<'k>(&self, things: &[(String, usize, &'k Thing)]) -> Result<Vec<CanvasTarget<'k>>, String> {
         // Keep each chosen copy's semantics identity: different examples
         // may show different descendants of the same source.

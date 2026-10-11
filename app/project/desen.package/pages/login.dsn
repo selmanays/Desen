@@ -138,3 +138,9 @@ thing login
         set $password = "",
       ]
       structure.instance: tool-button
+
+    thing demo
+      label: "Try demo"
+      geometry.size.width: fill
+      events.on.press: navigate demo
+      structure.instance: tool-button

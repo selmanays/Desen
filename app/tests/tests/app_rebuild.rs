@@ -550,15 +550,15 @@ fn the_scripts_mistakes_are_refused_and_change_nothing() {
 }
 
 /// The acts are the playground's own: the rows the script writes through
-/// are the rows the running playground shows, for its entry screen's root,
-/// for an instance on that page, and with a pending row a key row asked
+/// are the rows the running playground shows, for its editor definition's root,
+/// for an instance in that definition, and with a pending row a key row asked
 /// for.
 #[test]
 fn the_scripts_rows_are_the_running_playgrounds() {
-    use playground_scenario::{Session, key};
+    use playground_scenario::{EDITOR_ROOT, Session, key};
     let mut session = Session::start();
     let mut model = Ui::launch(answer_key());
-    assert!(matches!(model.open_page("pages/playground.dsn"), Outcome::Done | Outcome::Unchanged));
+    assert!(matches!(model.open_page("templates/editor-workspace.dsn"), Outcome::Done | Outcome::Unchanged));
     let package = model.package();
     let things = model.layers(&package);
     let root = things[0].clone();
@@ -568,10 +568,14 @@ fn the_scripts_rows_are_the_running_playgrounds() {
         .into_iter()
         .find(|(_, _, t)| t.property("structure.instance").is_some())
         .map(|(id, _, _)| id)
-        .expect("the entry screen has an instance");
+        .expect("the editor definition has an instance");
     let shown = |session: &Session| -> Vec<String> {
         session
-            .find_all(|i| i.contains("/properties-panel/.group[") && i.contains("/.row[") && i.ends_with(']'))
+            .find_all(|i| {
+                i.starts_with(&format!("{EDITOR_ROOT}/.properties-panel/.group["))
+                    && i.contains("/.row[")
+                    && i.ends_with(']')
+            })
             .into_iter()
             .map(|t| {
                 let identity = session.engine.identity(t).unwrap().to_string();
@@ -648,7 +652,7 @@ fn the_human_short_run_is_cut_from_the_script() {
         let outcome = step.act.perform(&mut ui);
         assert_eq!(outcome, Outcome::Done, "step {}. {}", i + 1, step.act.describe());
     }
-    assert_eq!(run.steps.len(), 82, "the two templates and their Screen instance; Login is outside this run");
+    assert_eq!(run.steps.len(), 78, "the two control templates and their shared editor instance");
     check_short_run(&ui.document, run);
     assert!(!run.left_out.is_empty());
     let block = short_run::checklist(run);
@@ -680,7 +684,7 @@ fn check_short_run(document: &desen_core::value::Value, run: &short_run::ShortRu
     let (_, folder) =
         ui::parsed(files.iter().map(|(p, b)| (p.clone(), Content::from_bytes(p, b.clone()))).collect());
     let built = &folder.package;
-    let file = "pages/playground.dsn";
+    let file = "templates/editor-workspace.dsn";
     let ours = ui::page_things(built, file);
     let theirs = ui::page_things(key.package(), file);
     let mut toolbar = 0;
@@ -696,7 +700,7 @@ fn check_short_run(document: &desen_core::value::Value, run: &short_run::ShortRu
         };
         assert_eq!(lines(rebuilt, false), lines(thing, true), "the lines of {id}");
     }
-    assert_eq!(toolbar, 1, "the screen holds one toolbar instance");
+    assert_eq!(toolbar, 1, "the editor definition holds one toolbar instance");
 }
 
 /// The short run through the running playground's UI, as the founder does
@@ -929,11 +933,11 @@ fn the_visual_review_frames_the_original() {
 /// row of the drawn `in-use` editor, entered one child per double-click.
 fn review_frames(x: Vec<u8>) {
     use desen_frame::Point;
-    use playground_scenario::{H, ROOT, SOURCE, Session, W};
+    use playground_scenario::{EDITOR_ROOT, H, SOURCE, Session, W};
     let save = |session: &Session, name: &str| png::write(name, W, H, &session.pixels);
     // The selection frame the workspace draws, where it is.
     let mark = |session: &Session| {
-        let selection = format!("{ROOT}/stage/workspace/selection");
+        let selection = format!("{EDITOR_ROOT}/.stage/workspace/selection");
         session.find(|i| i == selection).and_then(|t| session.engine.bounds(t))
     };
     let assert_frame = |actual: Option<desen_core::layout::Rect>,
@@ -955,7 +959,7 @@ fn review_frames(x: Vec<u8>) {
         for _ in 0..20 {
             let canvas = session
                 .engine
-                .bounds(session.engine.find(&format!("{ROOT}/stage/workspace")).unwrap())
+                .bounds(session.engine.find(&format!("{EDITOR_ROOT}/.stage/workspace")).unwrap())
                 .unwrap();
             let b = session.engine.bounds(session.drawn(root, id)).unwrap();
             if b.x >= canvas.x + 12.0
@@ -1008,9 +1012,9 @@ fn review_frames(x: Vec<u8>) {
     assert!(b.x >= 0.0 && b.y >= 0.0 && b.x + b.width <= f64::from(W) && b.y + b.height <= f64::from(H));
     save(&session, "rebuild-selected-selection");
 
-    // Clear the selection, then pan the `in-use` example left of where the
-    // Properties panel opens.
-    session.select_row(session.page_row("playground"));
+    // Open the shared editor definition, then pan its `in-use` example
+    // left of where the Properties panel opens.
+    session.select_row(session.page_row("editor-workspace"));
     session.settle();
     let in_use = format!("{SOURCE}[in-use]");
     let page = format!("{in_use}/sidebar/pages-panel/page[\"home\"]");

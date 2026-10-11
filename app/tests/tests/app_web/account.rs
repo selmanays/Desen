@@ -166,7 +166,7 @@ fn account_login_creates_a_private_project_and_logout_clears_the_editor() {
     );
     assert!(p.engine.find(ROOT).is_none(), "the private editor is not mounted");
     assert!(p.engine.find(&format!("{LOGIN_ROOT}/form")).is_some());
-    assert!(p.engine.find(&format!("{ROOT}/stage")).is_none());
+    assert!(p.engine.find(&format!("{EDITOR_ROOT}/.stage")).is_none());
 
     type_value(&mut p, &format!("{LOGIN_ROOT}/form/email/text"), support::cloud::EMAIL);
     type_value(&mut p, &format!("{LOGIN_ROOT}/form/password/text"), "wrong password");
@@ -193,7 +193,7 @@ fn account_login_creates_a_private_project_and_logout_clears_the_editor() {
     assert!(p.engine.find(ROOT).is_none(), "the private editor is not mounted");
     assert_eq!(p.engine.state(ROOT, "cloud"), None, "the editor and its private state were unmounted");
     assert!(p.engine.find(&format!("{LOGIN_ROOT}/form")).is_some());
-    assert!(p.engine.find(&format!("{ROOT}/stage")).is_none());
+    assert!(p.engine.find(&format!("{EDITOR_ROOT}/.stage")).is_none());
     let reply = p.cloud.as_mut().unwrap().api("GET", &format!("/app/v1/projects/{id}"), Json::Null);
     assert_eq!(reply.status, 401, "the session cookie was revoked by the backend");
 }
@@ -215,7 +215,7 @@ fn account_direct_project_route_loads_owned_project_without_covered_login_redire
     );
     p.settle();
     assert_eq!(cloud_field(&mut p, "id"), *id);
-    assert!(p.engine.find(&format!("{ROOT}/stage")).is_some());
+    assert!(p.engine.find(&format!("{EDITOR_ROOT}/.stage")).is_some());
     assert!(p.engine.find(LOGIN_ROOT).is_none(), "covered entry Login is absent from visible UI");
     assert!(p.engine.find(PROJECTS_ROOT).is_none(), "Login did not redirect the active editor");
     let requests = &p.cloud.as_ref().unwrap().requests;

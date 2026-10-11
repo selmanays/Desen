@@ -40,7 +40,7 @@ fn opening_and_cancelling_new_project_preserves_the_document_and_session_history
     let stored = p.stored.clone();
     open_dialog(&mut p);
     assert!(p.engine.state(ROOT, "document") == Some(edited.clone()));
-    assert!(p.engine.find(&format!("{ROOT}/sidebar/project-panel/package")).is_none());
+    assert!(p.engine.find(&format!("{EDITOR_ROOT}/project-controls/package")).is_none());
     let field = package(&p);
     let initial = p.tree().node(&p.engine.identity(field).unwrap()).value.clone();
     type_identity(&mut p, "desen/discarded");
@@ -83,7 +83,7 @@ fn opening_and_cancelling_new_project_preserves_the_document_and_session_history
     p.press(part(&p, "new-project/.actions/cancel"));
     assert!(p.engine.find(&format!("{ROOT}/new-project")).is_none());
     assert!(p.engine.state(ROOT, "document") == Some(edited));
-    assert_eq!(open_page(&p), "pages/playground.dsn");
+    assert_eq!(open_page(&p), "templates/editor-workspace.dsn");
     assert_eq!(p.stored, stored, "drafting and cancellation request no storage action");
     undo(&mut p);
     assert!(p.engine.state(ROOT, "document") == Some(before), "Cancel preserves the old undo history");
@@ -110,9 +110,9 @@ fn creating_new_project_refuses_invalid_identity_then_starts_an_empty_session() 
     assert!(p.engine.find(&format!("{ROOT}/new-project")).is_none());
     assert_eq!(page_rows(&p), [("pages/page-1.dsn".to_string(), true)]);
     assert!(layer_names(&p).is_empty());
-    assert_eq!(p.engine.state(ROOT, "selection"), Some(desen_core::value::Value::None));
+    assert_eq!(p.engine.state(EDITOR_ROOT, "selection"), Some(desen_core::value::Value::None));
     assert_eq!(
-        p.tree().node(&format!("{ROOT}/sidebar/project-panel/entry/.field/text")).value.as_deref(),
+        p.tree().node(&format!("{EDITOR_ROOT}/.sidebar/project-panel/entry/.field/text")).value.as_deref(),
         Some("")
     );
     let created = p.engine.state(ROOT, "document").unwrap();

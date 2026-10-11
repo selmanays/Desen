@@ -1682,8 +1682,9 @@ fn a_pinch_zooms_the_playground_canvas_about_its_centre() {
         }),
     });
     answer_app_requests(&mut engine, &mut time, &mut account);
-    let page =
-        engine.find("screens/playground.dsn#playground/sidebar/pages-panel/page[\"playground\"]").unwrap();
+    let page = engine
+        .find("screens/playground.dsn#playground/editor/.sidebar/pages-panel/page[\"playground\"]")
+        .unwrap();
     let rect = engine.bounds(page).unwrap();
     click(
         &mut engine,
@@ -1694,7 +1695,8 @@ fn a_pinch_zooms_the_playground_canvas_about_its_centre() {
     );
     time += 2.0;
     answer_app_requests(&mut engine, &mut time, &mut account);
-    let workspace = engine.find("screens/playground.dsn#playground/stage/workspace").expect("the canvas");
+    let workspace =
+        engine.find("screens/playground.dsn#playground/editor/.stage/workspace").expect("the canvas");
     let canvas = |engine: &Engine| super::tree::Tree::new(engine.pipeline()).scroller(workspace).unwrap();
     let before = canvas(&engine);
     let v = before.viewport;

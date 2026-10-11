@@ -65,7 +65,7 @@ fn field(p: &mut Direct, field: &str) -> String {
 }
 
 fn status(p: &Direct) -> String {
-    p.tree().node(&format!("{ROOT}/sidebar/project-panel/save-status")).name.clone()
+    p.tree().node(&format!("{EDITOR_ROOT}/project-controls/save-status")).name.clone()
 }
 
 fn answer(p: &mut Direct, responses: Vec<Response>) -> desen_frame::TickOutput {
@@ -122,7 +122,7 @@ fn saving_a_project_sends_canonical_files_and_waits_for_the_durable_receipt() {
     let saving = add(&mut p, &id);
     assert!(
         p.tree()
-            .node(&format!("{ROOT}/{EXPORT}"))
+            .node(&control_identity(EXPORT))
             .states
             .iter()
             .any(|(name, value)| name == "disabled" && value == "true"),
@@ -250,6 +250,7 @@ fn restoring_a_revision_keeps_the_current_head_and_creates_a_new_undoable_edit()
     let mut p = start();
     let id = field(&mut p, "id");
     let initial = field(&mut p, "revision");
+    let original = p.engine.state(EDITOR_ROOT, "document").unwrap();
     p.add_root("newer");
     click(&mut p, SAVE);
     let current = field(&mut p, "revision");
@@ -264,6 +265,12 @@ fn restoring_a_revision_keeps_the_current_head_and_creates_a_new_undoable_edit()
     let out = answer(&mut p, cloud.respond(&reading));
     assert_eq!(field(&mut p, "revision"), current, "an old revision cannot move the durable head backward");
     assert_ne!(p.engine.state(ROOT, "document"), Some(newer.clone()));
+    assert_eq!(
+        p.engine.state(EDITOR_ROOT, "document"),
+        Some(original),
+        "restoring the original source replaces the private edited document"
+    );
+    assert_eq!(layer_names(&p), ["card"]);
     let writing = if out.requests.iter().any(|r| matches!(r, Request::Http(r) if r.method == HttpMethod::Put))
     {
         request(&out, HttpMethod::Put, &format!("/projects/{id}"))
@@ -279,7 +286,15 @@ fn restoring_a_revision_keeps_the_current_head_and_creates_a_new_undoable_edit()
     let Json::Array(rows) = json::parse_bytes(&history.body).unwrap() else { panic!("history") };
     assert!(rows.len() >= 3);
     click(&mut p, "project-history/.header/close");
+    p.show_example("pages/home.dsn#card");
     p.select_root_caption("pages/home.dsn#card");
+    assert!(
+        p.engine
+            .focused()
+            .and_then(|thing| p.engine.identity(thing))
+            .is_some_and(|id| id.starts_with(EDITOR_ROOT)),
+        "the visible canvas caption has editor focus"
+    );
     p.key_with("z", Modifiers { ctrl: true, ..Modifiers::default() });
     p.tick();
     assert_eq!(p.engine.state(ROOT, "document"), Some(newer), "restoration is undoable in the session");
@@ -292,6 +307,12 @@ fn opening_an_account_project_sets_a_fresh_session_baseline_and_preserves_its_du
     click(&mut p, SAVE);
     p.open_project(&project());
     let opened = p.engine.state(ROOT, "document").unwrap();
+    assert_eq!(
+        p.engine.state(EDITOR_ROOT, "document"),
+        Some(opened.clone()),
+        "an identical-source opening applies a new session request"
+    );
+    assert_eq!(layer_names(&p), ["card"]);
     let id = field(&mut p, "id");
     assert_eq!(status(&p), "Saved");
     p.select_root_caption("pages/home.dsn#card");

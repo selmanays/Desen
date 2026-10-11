@@ -1,6 +1,6 @@
 //! The human short run (app/docs/human-run.md): the steps of the rebuild
 //! script S that start a new project and build `tool-button` with its
-//! examples and the entry screen's toolbar with its buttons.
+//! examples and the editor definition's toolbar with its buttons.
 //!
 //! The short run is cut from S, never written by hand. A step stays when
 //! the thing it acts on is in [`SCOPE`]: a scope thing, one inside it, or
@@ -20,7 +20,7 @@ use super::ui::{self, Outcome, Ui};
 pub const SCOPE: [&str; 3] = [
     "templates/tool-button.dsn#tool-button",
     "templates/toolbar.dsn#toolbar",
-    "pages/playground.dsn#playground/stage/toolbar",
+    "templates/editor-workspace.dsn#editor-workspace/stage/toolbar",
 ];
 
 /// Whether `thing` is a scope thing or inside one: its lines are built.
@@ -61,14 +61,22 @@ pub fn cut(script: &[Step], key: Vec<(String, Content)>) -> ShortRun {
     // The lines the editor refuses when the short run is played alone.
     let mut short = Ui::launch(key.clone());
     let mut refused = vec![None; kept.len()];
+    let mut unchanged = vec![false; kept.len()];
     for (i, step) in kept.iter().enumerate() {
-        if let Outcome::Refused(why) = step.act.perform(&mut short) {
-            refused[i] = Some((short.selection.clone().unwrap_or_default(), why));
+        match step.act.perform(&mut short) {
+            Outcome::Refused(why) => {
+                refused[i] = Some((short.selection.clone().unwrap_or_default(), why));
+            }
+            Outcome::Unchanged => unchanged[i] = true,
+            _ => {}
         }
     }
     let mut steps = Vec::new();
     let mut left_out = Vec::new();
     for (i, step) in kept.iter().enumerate() {
+        if unchanged[i] {
+            continue;
+        }
         if let (Some((thing, why)), Act::Set { key, text }) = (&refused[i], &step.act) {
             left_out.push((format!("{thing}@{key}: {text}"), why.clone()));
             continue;
