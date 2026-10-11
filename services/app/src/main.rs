@@ -13,7 +13,7 @@ fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
             eprintln!(
-                "desen-app-server: {message}\nusage: desen-app-server serve --root DIR --origin URL [--port N] [--local-http-cookie] [--registry-root DIR --registry-url URL]\n       desen-app-server create-account --root DIR --email EMAIL --name NAME --password-stdin\n       desen-app-server assign-publication-owner --root DIR --registry-root DIR --email EMAIL --identity OWNER/NAME"
+                "desen-app-server: {message}\nusage: desen-app-server serve --root DIR --origin URL [--port N] [--local-http-cookie] [--registry-root DIR --registry-url URL]\n       desen-app-server create-account --root DIR --email EMAIL --name NAME --password-stdin\n       desen-app-server assign-role --root DIR --email EMAIL --role user|superadmin\n       desen-app-server assign-publication-owner --root DIR --registry-root DIR --email EMAIL --identity OWNER/NAME"
             );
             ExitCode::FAILURE
         }
@@ -45,6 +45,7 @@ fn run() -> Result<(), String> {
                 | "--registry-root"
                 | "--registry-url"
                 | "--identity"
+                | "--role"
         ) {
             return Err(format!("unknown option {flag}"));
         }
@@ -60,6 +61,7 @@ fn run() -> Result<(), String> {
             if values.contains_key("--email")
                 || values.contains_key("--name")
                 || values.contains_key("--identity")
+                || values.contains_key("--role")
                 || flags.contains(&"--password-stdin")
             {
                 return Err("unexpected serving option".into());
@@ -91,6 +93,7 @@ fn run() -> Result<(), String> {
                 || values.contains_key("--registry-root")
                 || values.contains_key("--registry-url")
                 || values.contains_key("--identity")
+                || values.contains_key("--role")
                 || flags.contains(&"--local-http-cookie")
                 || !flags.contains(&"--password-stdin")
             {
@@ -109,6 +112,17 @@ fn run() -> Result<(), String> {
             let password = String::from_utf8(bytes).map_err(|_| "password must be UTF-8")?;
             let account =
                 App::create_account(root, email, name, &password).map_err(|error| error.to_string())?;
+            println!("{}", account.to_text());
+            Ok(())
+        }
+        "assign-role" => {
+            if !flags.is_empty() || values.keys().any(|key| !matches!(*key, "--root" | "--email" | "--role"))
+            {
+                return Err("unexpected account role option".into());
+            }
+            let email = values.get("--email").ok_or("--email is required")?;
+            let role = values.get("--role").ok_or("--role is required")?;
+            let account = App::assign_role(root, email, role).map_err(|error| error.to_string())?;
             println!("{}", account.to_text());
             Ok(())
         }

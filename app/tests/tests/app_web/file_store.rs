@@ -88,7 +88,9 @@ fn add(p: &mut Direct, id: &str) -> HttpRequest {
 #[test]
 fn one_open_action_imports_plain_folders_into_the_authenticated_account() {
     let mut p = Direct::launch_blank_in(archive(), Vec::new(), environment());
-    let out = click(&mut p, "projects-surface/.actions/import");
+    let button = p.named_control("button", "Open project");
+    let (x, y) = p.center(button);
+    let out = p.click(x, y);
     let id = out
         .requests
         .iter()

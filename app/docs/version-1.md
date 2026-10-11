@@ -1,6 +1,6 @@
 # Desen App sürüm 1
 
-Son güncelleme: 2026-10-10
+Son güncelleme: 2026-10-11
 
 Desen App sürüm 1, Desen editörünün ilk sürümüdür: bir infinite canvas, bir toolbar, Project, Pages ve Layers panelleri ve bir Properties paneli. Sürüm 2 aynı `app/project/desen.package/` tasarımını geliştirir; editör adım adım ürünleşir. İlk sürüm mimarinin uçtan uca çalıştığını kanıtlar:
 - thing'lerin sadece property'lerle her şeye dönüşebildiğini,
@@ -9,7 +9,7 @@ Desen App sürüm 1, Desen editörünün ilk sürümüdür: bir infinite canvas,
 
 Önceki ürün adı Playground idi. App’in kaynakları, ürün belgeleri, başlatıcıları ve kabul testleri aynı kökteki `app/` alanındadır; genel dil ve motor `crates/` altında kalır ([kaynak sınırı](../../docs/decisions/app-source-boundary.md)). Paket kimliği `desen/playground` ve `playground` screen adı bu taşıma sırasında değişmez.
 
-App giriş ekranıyla başlar; girişten sonra hesaba bağlı projeler listelenir. Yeni proje veya açma işlemi editörü başlatır; kendi `app/project/` kayıtlı projesi de içe aktarılıp düzenlenebilir. Bütün kayıtlı tasarımcı projelerinde kaynak `desen.package/`, kalıcı geçmiş kardeş `history/` klasöründedir. Pages, Layers, canvas, toolbar ve Properties sıradan Desen Thing'leridir. Gösterim gerçek belge kaynağından gelir. Düzenlemeler genel `run-command` veya atomik `run-commands`, geri/ileri alma genel state history kullanır. Kayıt/geçmiş ve publish devam eden aynı ürünün [sürüm 2 aşamasındadır](version-2.md#kayıt-geçmiş-ve-yayınlama--9-ekim-2026). Güncel hesap ve proje akışı [accounts.md](accounts.md) belgesindedir.
+App giriş ekranıyla başlar; girişten sonra hesaba bağlı projeler listelenir. Giriş, projeler ve editör ayrı Page’lerdir; template’ler ortak parçaları tanımlar. Yeni proje veya açma işlemi editörü başlatır; kendi `app/project/` kayıtlı projesi de içe aktarılıp düzenlenebilir. Bütün kayıtlı tasarımcı projelerinde kaynak `desen.package/`, kalıcı geçmiş kardeş `history/` klasöründedir. Pages, Layers, canvas, toolbar ve Properties sıradan Desen Thing'leridir. Gösterim gerçek belge kaynağından gelir. Düzenlemeler genel `run-command` veya atomik `run-commands`, geri/ileri alma genel state history kullanır. Kayıt/geçmiş ve publish devam eden aynı ürünün [sürüm 2 aşamasındadır](version-2.md#kayıt-geçmiş-ve-yayınlama--9-ekim-2026). Güncel hesap ve proje akışı [accounts.md](accounts.md) belgesindedir.
 
 Editörün işlevleri ve tasarımcıya yönelik arayüzü birlikte geliştirilir. Sürüm 1'in aşağıdaki kapsam sınırları ilk tabanı anlatır; güncel kayıt, yayın ve contract düzenleme akışları [sürüm 2](version-2.md)'dedir. Aynı App geliştirilir.
 

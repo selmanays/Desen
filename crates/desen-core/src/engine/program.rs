@@ -234,6 +234,9 @@ pub trait Program: Scene {
     /// Runs `lifecycle.layout` after layout feedback has converged.
     fn layout_completed(&mut self, _geometry: &Geometry<'_>) {}
 
+    /// Runs the last pass's disappear/appear events in the layout task.
+    fn layout_visibility(&mut self, _geometry: &Geometry<'_>) {}
+
     /// A new live mount has not received its first layout completion.
     fn layout_completion_pending(&self) -> bool {
         false
@@ -274,6 +277,27 @@ pub trait Program: Scene {
     /// Settles the open task (maintenance, watchers) and returns its
     /// effects (07 §3.2).
     fn end_task(&mut self, geometry: &Geometry<'_>) -> Effects;
+
+    fn deep_link(&mut self, _geometry: &Geometry<'_>, _url: &str) -> bool {
+        false
+    }
+    fn navigate_back(&mut self, _geometry: &Geometry<'_>) -> bool {
+        false
+    }
+
+    /// The current destination's Back event target, including a destination
+    /// mounted by an earlier task before this frame's layout phase.
+    fn navigation_target(&self, focused: Option<ThingId>) -> Option<ThingId> {
+        focused
+    }
+
+    fn history_back(&mut self, _geometry: &Geometry<'_>, _url: &str) -> bool {
+        false
+    }
+
+    fn mounted(&self, _thing: ThingId) -> Option<bool> {
+        None
+    }
 
     /// Sets `responsive.input.modality` before an input's dispatch (06
     /// §7.7), without running handlers.

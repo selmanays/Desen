@@ -53,7 +53,7 @@ export const HTTP_STREAM = ['sse', 'ndjson', 'websocket'];
 const MESSAGE = ['load', 'launch', 'input', 'environment', 'response', 'data', 'tick'];
 const INPUT = [
   'pointer', 'wheel', 'gesture', 'key', 'text', 'clipboard', 'select-all', 'drop', 'assist', 'back',
-  'deep-link',
+  'deep-link', 'history-back',
 ];
 const TEXT_EVENT = ['insert', 'delete', 'compose', 'compose-end', 'compose-cancel', 'replace', 'select'];
 const RESPONSE_PART = ['head', 'chunk', 'progress', 'end', 'error'];
@@ -62,8 +62,9 @@ const OUTPUT = ['none', 'load', 'tick', 'rejected'];
 const REQUEST = [
   'storage-write', 'storage-delete', 'clipboard-write', 'clipboard-read', 'open-url', 'cursor',
   'edit-menu', 'edit-menu-close', 'text-input', 'window', 'request-cancel', 'file-open', 'file-save',
-  'http-cancel', 'image-fetch', 'http', 'directory-open', 'store',
+  'http-cancel', 'image-fetch', 'http', 'directory-open', 'store', 'navigation',
 ];
+const NAVIGATION_OPERATION = ['push', 'replace', 'back'];
 const STORE_OPERATION = ['create', 'open', 'read', 'write', 'history', 'export'];
 const HTTP_BODY = ['bytes', 'multipart'];
 const PART_CONTENT = ['bytes', 'file'];
@@ -624,6 +625,7 @@ function writeInput(w, input) {
       }
       break;
     case 'deep-link':
+    case 'history-back':
       w.str(input.url);
       break;
     case 'select-all':
@@ -703,6 +705,7 @@ function readInput(r) {
       throw new WireError(`unknown assist action ${tag}`);
     }
     case 'deep-link':
+    case 'history-back':
       return { type, url: r.str() };
     default:
       return { type };
@@ -1027,6 +1030,11 @@ function readRequest(r) {
       };
     case 'open-url':
       return { type, url: r.str() };
+    case 'navigation':
+      return {
+        type, operation: r.code(NAVIGATION_OPERATION), url: r.option(r.str),
+        input: r.option(() => r.varint()),
+      };
     case 'cursor': {
       const kind = r.code(CURSOR);
       const image = r.option(() => {
@@ -1155,6 +1163,11 @@ function writeRequest(w, q) {
       break;
     case 'open-url':
       w.str(q.url);
+      break;
+    case 'navigation':
+      w.code(NAVIGATION_OPERATION, q.operation);
+      w.option(q.url, (url) => w.str(url));
+      w.option(q.input, (input) => w.varint(input));
       break;
     case 'cursor':
       w.code(CURSOR, q.kind);

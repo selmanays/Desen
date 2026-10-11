@@ -205,7 +205,10 @@ fn copies(root: &Value, prefix: &str) -> Vec<Value> {
 fn opened() -> Scope {
     Scope {
         example: Some("in-use"),
-        states: vec![(format!("{EDITOR}@state.local:$document"), playground())],
+        states: vec![
+            (format!("{EDITOR}@state.local:$document"), playground()),
+            (format!("{EDITOR}@state.local:$page"), text("pages/playground.dsn")),
+        ],
         ..scope()
     }
 }
@@ -224,8 +227,8 @@ fn the_playground_on_a_canvas_opens_no_project() {
         assert!(copies(&root, &format!("{EMPTY}/{rows}")).is_empty(), "no {rows}…]");
     }
     assert_eq!(
-        property(&node(&root, &format!("{EMPTY}/login-surface/login/.title")), "content.text.value"),
-        Some(text("Welcome to Desen"))
+        property(&node(&root, &format!("{EMPTY}/session-status/message")), "content.text.value"),
+        Some(text("Open a project from your account."))
     );
 }
 
@@ -247,16 +250,16 @@ fn the_playground_screen_expands() {
     );
     assert_eq!(property(&select, "accessibility.state.pressed"), Some(Value::Boolean(true)));
     // Authoring pages and reusable definitions have separate lists; the
-    // entry screen's page is open.
+    // explicitly selected editor page is open.
     let pages = copies(&root, &format!("{EDITOR}/sidebar/pages-panel/page["));
     let names: Vec<Value> = pages.iter().map(|n| node(&root, &format!("{}/.body/name", id(n)))).collect();
     let labels: Vec<Option<Value>> = names.iter().map(|n| property(n, "accessibility.label")).collect();
-    assert_eq!(labels, [Some(text("playground"))]);
+    assert_eq!(labels, ["login", "playground", "projects"].map(|name| Some(text(name))));
     assert_eq!(field(&pages[0], "source"), text(&format!("{PLAYGROUND}/sidebar/pages-panel/page")));
     assert_eq!(field(&names[0], "source"), text("templates/page-item.dsn#page-item/body/name"));
-    assert_eq!(property(&names[0], "accessibility.state.current"), Some(Value::Boolean(true)));
+    assert_eq!(property(&names[1], "accessibility.state.current"), Some(Value::Boolean(true)));
     let templates = copies(&root, &format!("{EDITOR}/sidebar/templates-panel/template["));
-    assert_eq!(templates.len(), 18);
+    assert_eq!(templates.len(), 16);
     for template in templates {
         let name = node(&root, &format!("{}/.body/name", id(&template)));
         assert_eq!(property(&name, "accessibility.state.current"), Some(Value::Boolean(false)));
@@ -500,8 +503,29 @@ fn the_properties_panel_example_shows_a_selected_things_rows() {
 #[test]
 fn node_ids_are_the_runtime_identities() {
     let mut h = super::playground::launch();
-    let running: Vec<String> = h.rt.things().iter().map(|t| t.identity.to_string()).collect();
-    let owner = h.find("screens/playground.dsn#playground");
+    let owner = h.rt.root().expect("the active Editor destination");
+    assert_eq!(h.rt.identity(owner).as_deref(), Some("screens/playground.dsn#playground"));
+    let under_owner = |mut thing| loop {
+        if thing == owner {
+            return true;
+        }
+        let Some(parent) = h.rt.parent(thing) else { return false };
+        thing = parent;
+    };
+    let things = h.rt.things();
+    assert!(
+        things.iter().any(|thing| {
+            thing.parent.is_none()
+                && thing.identity.as_ref() == "screens/projects.dsn#projects"
+                && !under_owner(thing.thing)
+        }),
+        "the project list remains mounted below the Editor"
+    );
+    let running: Vec<String> = things
+        .iter()
+        .filter(|thing| under_owner(thing.thing))
+        .map(|thing| thing.identity.to_string())
+        .collect();
     let mut preview = opened();
     preview.states.push((format!("{EDITOR}@state.local:$cloud"), h.state(owner, "cloud")));
     let root = expand(&playground(), "playground", &preview);
@@ -1128,7 +1152,7 @@ fn scope_states_give_locals_their_values() {
     wrong.states.push((format!("{EDITOR}@state.local:$page"), Value::Number(3.0)));
     let root = expand(&playground(), "playground", &wrong);
     assert!(diagnostics(&root).iter().any(|d| d.starts_with("R7006")), "{:?}", diagnostics(&root));
-    let page = node(&root, &format!("{EDITOR}/sidebar/pages-panel/page[\"playground\"]/.body/name"));
+    let page = node(&root, &format!("{EDITOR}/sidebar/pages-panel/page[\"login\"]/.body/name"));
     assert_eq!(property(&page, "accessibility.state.current"), Some(Value::Boolean(true)));
 }
 

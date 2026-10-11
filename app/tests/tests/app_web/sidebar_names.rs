@@ -48,15 +48,17 @@ fn a_page_list_name_is_short_and_renames_its_file_without_renaming_the_screen() 
     assert_eq!(label(&p, "workbench"), "workbench");
     assert_eq!(layer_names(&p).first().map(String::as_str), Some("playground"));
     let entry = format!("{ROOT}/sidebar/project-panel/entry/.field/text");
-    assert_eq!(p.tree().node(&entry).value.as_deref(), Some("playground"));
+    assert_eq!(p.tree().node(&entry).value.as_deref(), Some("login"));
     let (x, y) = p.on_canvas(10.0, 10.0);
     p.click(x, y);
     p.key_with("z", Modifiers { ctrl: true, ..Modifiers::default() });
     p.tick();
     p.tick();
-    assert_eq!(open_page(&p), "pages/playground.dsn");
+    assert_eq!(open_page(&p), "pages/login.dsn", "the restored document falls back to its entry");
     assert_eq!(label(&p, "playground"), "playground");
-    assert_eq!(p.tree().node(&entry).value.as_deref(), Some("playground"));
+    p.press(p.page_row("playground"));
+    assert_eq!(layer_names(&p).first().map(String::as_str), Some("playground"));
+    assert_eq!(p.tree().node(&entry).value.as_deref(), Some("login"));
 }
 
 #[test]

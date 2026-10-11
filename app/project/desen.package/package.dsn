@@ -3,4 +3,4 @@ desen 1
 package desen/playground
   version: "2.0.1"
   engine: "1.0"
-  entry: playground
+  entry: login

@@ -565,7 +565,7 @@ thing todos
 2. Eşleşen route'un screen'i, route'tan gelen argument'larla, `navigate S { … }` gibi push edilir; açık overlay layer'lar kapanır. Eşleşme kuralları [schema/04](schema/04-state-logic-data.md) N1–N2'dedir.
 3. Eşleşme yoksa link yok sayılır (R7101).
 4. Launch'taki link §11'dedir.
-5. `navigation.back` event'inin varsayılanı (en üst overlay layer'ı kapatmak, yoksa en üst destination'ı pop etmek, yoksa isteği platforma bırakmak) [06](06-behavior.md)'dadır. Bu bölümdeki `close` ve `navigate back` etkilerini kullanır.
+5. Adres taşımayan `navigation.back` event'inin varsayılanı (en üst overlay layer'ı kapatmak, yoksa en üst destination'ı pop etmek, yoksa isteği platforma bırakmak) [06](06-behavior.md)'dadır. Bu bölümdeki `close` ve `navigate back` etkilerini kullanır. Hedef adres taşıyan tarayıcı Back'i [schema/04](schema/04-state-logic-data.md) B3'e göre önceki mount'a döner veya adresten yeniden kurar.
 
 ### 10.6 Örnek
 

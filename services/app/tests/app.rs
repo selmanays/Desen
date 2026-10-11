@@ -905,6 +905,165 @@ fn account_records_use_random_argon2_salts_and_concurrent_creation_is_exclusive(
     assert_eq!(fixture.app.handle(&req).status, 429);
 }
 
+fn assign_role(fixture: &Fixture, email: &str, role: &str) -> std::process::Output {
+    std::process::Command::new(env!("CARGO_BIN_EXE_desen-app-server"))
+        .args(["assign-role", "--root"])
+        .arg(&fixture.path)
+        .args(["--email", email, "--role", role])
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn operator_role_assignment_preserves_live_sessions_credentials_and_private_projects() {
+    let fixture = Fixture::configured(true);
+    let (ada, cookie) = fixture.login("ada@example.test", None);
+    let (_, other) = fixture.login("lin@example.test", None);
+    let own = fixture.create_files(&cookie, &publication_files("ada/owned"));
+    let foreign = fixture.create(&other);
+    let id = text(&own, "id");
+    let foreign_id = text(&foreign, "id");
+    let record_path = fixture.path.join("auth/accounts").join(format!(
+        "{}.json",
+        desen_core::base::sha256::to_hex(&desen_core::base::sha256::sha256(b"ada@example.test"))
+    ));
+    let before = json::parse_bytes(&fs::read(&record_path).unwrap()).unwrap();
+    let result = assign_role(&fixture, " ADA@example.test ", "superadmin");
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    let assigned = json::parse_bytes(&result.stdout).unwrap();
+    assert_eq!(text(&assigned, "role"), "superadmin");
+    assert_eq!(assigned.get("id"), ada.get("id"));
+    assert!(assigned.get("password_hash").is_none());
+    let after = json::parse_bytes(&fs::read(&record_path).unwrap()).unwrap();
+    for field in ["id", "email", "name", "password_hash"] {
+        assert_eq!(after.get(field), before.get(field));
+    }
+    let current = fixture.app.handle(&request("GET", "/app/v1/current-user", Some(&cookie), Json::Null));
+    assert_eq!(current.status, 200);
+    assert_eq!(text(&value(&current), "role"), "superadmin");
+    assert_eq!(text(&fixture.login("ada@example.test", None).0, "role"), "superadmin");
+    let restarted = App::open(&fixture.path, Config::new(ORIGIN)).unwrap();
+    let reply = restarted.handle(&request(
+        "POST",
+        "/app/v1/login",
+        None,
+        Json::Object(vec![
+            ("email".into(), Json::String("ada@example.test".into())),
+            ("password".into(), Json::String(PASSWORD.into())),
+        ]),
+    ));
+    assert_eq!(reply.status, 200);
+    assert_eq!(text(&value(&reply), "role"), "superadmin");
+    assert_eq!(
+        value(&fixture.app.handle(&request("GET", "/app/v1/projects", Some(&cookie), Json::Null))),
+        Json::Array(vec![own.clone()])
+    );
+    for suffix in ["", "/history", "/export", "/export-link", "/export.zip", "/export-file"] {
+        assert_eq!(
+            fixture
+                .app
+                .handle(&request(
+                    "GET",
+                    &format!("/app/v1/projects/{foreign_id}{suffix}"),
+                    Some(&cookie),
+                    Json::Null
+                ))
+                .status,
+            404
+        );
+    }
+    assert_eq!(
+        fixture
+            .app
+            .handle(&request(
+                "PUT",
+                &format!("/app/v1/projects/{foreign_id}"),
+                Some(&cookie),
+                Json::Object(vec![
+                    ("revision".into(), foreign.get("revision").unwrap().clone()),
+                    ("files".into(), encode_files(&files("stolen"))),
+                ])
+            ))
+            .status,
+        404
+    );
+    let publish = |project, revision| {
+        request(
+            "POST",
+            &format!("/app/v1/projects/{project}/publish"),
+            Some(&cookie),
+            Json::Object(vec![("revision".into(), Json::String(revision))]),
+        )
+    };
+    assert_eq!(fixture.app.handle(&publish(foreign_id, text(&foreign, "revision").into())).status, 404);
+    assert_eq!(fixture.app.handle(&publish(id, text(&own, "revision").into())).status, 201);
+    let location = fixture.path.join("accounts").join(text(&ada, "id")).join("projects").join(id);
+    let store = Store::open(location).unwrap();
+    assert_eq!(store.receipt().id, text(&own, "revision"));
+    assert_eq!(store.read(None).unwrap(), publication_files("ada/owned"));
+    let result = assign_role(&fixture, "ada@example.test", "user");
+    assert!(result.status.success());
+    assert_eq!(
+        text(
+            &value(&fixture.app.handle(&request("GET", "/app/v1/current-user", Some(&cookie), Json::Null))),
+            "role"
+        ),
+        "user"
+    );
+    let stable = fs::read(&record_path).unwrap();
+    assert!(!assign_role(&fixture, "ada@example.test", "administrator").status.success());
+    assert!(!assign_role(&fixture, "missing@example.test", "superadmin").status.success());
+    assert_eq!(fs::read(&record_path).unwrap(), stable);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(fs::metadata(record_path).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+}
+
+#[test]
+fn legacy_accounts_default_to_user_and_public_requests_cannot_assign_a_role() {
+    let fixture = Fixture::new();
+    let (_, cookie) = fixture.login("ada@example.test", None);
+    let path = fixture.path.join("auth/accounts").join(format!(
+        "{}.json",
+        desen_core::base::sha256::to_hex(&desen_core::base::sha256::sha256(b"ada@example.test"))
+    ));
+    let Json::Object(mut fields) = json::parse_bytes(&fs::read(&path).unwrap()).unwrap() else {
+        unreachable!()
+    };
+    fields.retain(|(name, _)| name != "role");
+    fs::write(&path, Json::Object(fields.clone()).to_text()).unwrap();
+    let current = fixture.app.handle(&request("GET", "/app/v1/current-user", Some(&cookie), Json::Null));
+    assert_eq!(current.status, 200);
+    assert_eq!(value(&current).get("role"), Some(&Json::String("user".into())));
+    let stable = fs::read(&path).unwrap();
+    for route in ["/app/v1/assign-role", "/app/v1/accounts/role"] {
+        assert_eq!(
+            fixture
+                .app
+                .handle(&request(
+                    "POST",
+                    route,
+                    Some(&cookie),
+                    Json::Object(vec![("role".into(), Json::String("superadmin".into()))])
+                ))
+                .status,
+            404
+        );
+    }
+    assert_eq!(fs::read(&path).unwrap(), stable);
+    for role in [Json::String("administrator".into()), Json::Null, Json::Number(1.0)] {
+        let mut corrupt = fields.clone();
+        corrupt.push(("role".into(), role));
+        fs::write(&path, Json::Object(corrupt).to_text()).unwrap();
+        assert_eq!(
+            fixture.app.handle(&request("GET", "/app/v1/current-user", Some(&cookie), Json::Null)).status,
+            503
+        );
+    }
+}
+
 #[test]
 fn insecure_cookie_mode_is_explicit_and_restricted_to_loopback_http() {
     for origin in ["http://public.example.test", "https://app.example.test", "http://127.0.0.1.attacker.test"]

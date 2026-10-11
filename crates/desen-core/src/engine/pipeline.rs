@@ -54,6 +54,13 @@ struct Reveal {
     t: f64,
 }
 
+#[derive(Debug, Clone, Copy, Default)]
+struct Visibility {
+    shown: bool,
+    laid_out: bool,
+    clip: Rect,
+}
+
 /// What a thing shows as text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Shown {
@@ -408,6 +415,9 @@ pub struct Pipeline {
     /// Scrollers whose camera a direct manipulation keeps for this phase.
     anchoring_skips: BTreeSet<ThingId>,
     seen: Vec<Option<Seen>>,
+    on_screen: Vec<ThingId>,
+    next_on_screen: Vec<ThingId>,
+    visibility: Vec<Visibility>,
     /// Applied layout input that no layout has computed yet.
     pending: bool,
     /// The scene's version after the last layout phase.
@@ -458,6 +468,9 @@ impl Pipeline {
             reveal: None,
             anchoring_skips: BTreeSet::new(),
             seen: Vec::new(),
+            on_screen: Vec::new(),
+            next_on_screen: Vec::new(),
+            visibility: Vec::new(),
             pending: false,
             version: None,
             focus_revision: 0,
@@ -1168,7 +1181,66 @@ impl Pipeline {
                 &self.parents,
                 self.live,
             ));
-        (changed, report.unsettled, pending)
+        let visibility = self.update_visibility(scene, view);
+        (changed, report.unsettled, pending || visibility)
+    }
+
+    fn update_visibility(&mut self, scene: &mut dyn Scene, view: &View) -> bool {
+        let window = Rect::new(0.0, 0.0, view.viewport.width, view.viewport.height);
+        let intersection = |a: Rect, b: Rect| {
+            let x = a.x.max(b.x);
+            let y = a.y.max(b.y);
+            Rect::new(
+                x,
+                y,
+                (a.right().min(b.right()) - x).max(0.0),
+                (a.bottom().min(b.bottom()) - y).max(0.0),
+            )
+        };
+        self.visibility.clear();
+        self.next_on_screen.clear();
+        for entry in &self.entries {
+            let parent = entry.parent.and_then(|p| self.visibility.get(p)).copied();
+            let fixed = entry.position == PositionMode::Fixed;
+            let shown = entry.visible && parent.is_none_or(|p| p.shown);
+            let laid_out = self.layout.node(entry.node).is_some_and(|n| n.seen && !n.culled)
+                && (fixed || parent.is_none_or(|p| p.laid_out));
+            let clip = if fixed { window } else { parent.map_or(window, |p| p.clip) };
+            let clipped = if shown && laid_out {
+                self.layout
+                    .bounds(&self.tree, entry.node, layout::SpaceRef::Space(layout::Space::Viewport))
+                    .map_or(Rect::ZERO, |bounds| intersection(bounds, clip))
+            } else {
+                Rect::ZERO
+            };
+            if shown && laid_out && clipped.width > 0.0 && clipped.height > 0.0 {
+                self.next_on_screen.push(entry.thing);
+            }
+            let clip = if self.tree.style(entry.node).is_some_and(|s| s.clipping) { clipped } else { clip };
+            self.visibility.push(Visibility { shown, laid_out, clip });
+        }
+        self.next_on_screen.sort_unstable();
+        let mut pending = false;
+        let (mut old, mut new) = (0, 0);
+        while old < self.on_screen.len() || new < self.next_on_screen.len() {
+            match (self.on_screen.get(old), self.next_on_screen.get(new)) {
+                (Some(a), Some(b)) if a == b => {
+                    old += 1;
+                    new += 1;
+                }
+                (Some(&thing), next) if next.is_none_or(|&next| thing < next) => {
+                    pending |= scene.set_on_screen(thing, false);
+                    old += 1;
+                }
+                (_, Some(&thing)) => {
+                    pending |= scene.set_on_screen(thing, true);
+                    new += 1;
+                }
+                _ => break,
+            }
+        }
+        std::mem::swap(&mut self.on_screen, &mut self.next_on_screen);
+        pending
     }
 
     /// Writes the layout readouts of the things this pass laid out where

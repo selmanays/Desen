@@ -212,6 +212,7 @@ fn check_prepared(package: &Package, unparsed: &[String], canonical: bool) -> Ca
     for index in 0..model.trees.len() {
         checker.tree(index);
     }
+    checker.routes();
     checker.recursion();
     checker.persistence_keys();
     checker.normal_form(&marks);
@@ -543,6 +544,62 @@ impl<'a> Checker<'a> {
                     self.report("D6107", "`desen` cannot be a `uses` alias.", At::Line);
                 } else if !crate::syntax::lexer::is_pin(&u.pin) {
                     self.report("D6107", format!("`{}` is not a pin `owner/name@x.y.z`.", u.pin), At::Line);
+                }
+            }
+        }
+    }
+
+    fn routes(&mut self) {
+        let Some(model) = self.model else { return };
+        let mut patterns = BTreeMap::new();
+        for (index, tree) in model.trees.iter().enumerate() {
+            if tree.kind != FileKind::Screen {
+                continue;
+            }
+            let Some(info) = tree.info(tree.root()) else { continue };
+            let Some(member) = info.thing.property("navigation.route") else { continue };
+            let Value::Text(route) = &member.value else { continue };
+            self.file = model.files[tree.file].path.clone();
+            self.text = &model.files[tree.file].text;
+            let site = Site { tree: index, thing: tree.root() };
+            let path = route.trim_end_matches('/');
+            let key = if path.is_empty() { "/" } else { path };
+            if patterns.insert(key.to_string(), index).is_some() {
+                self.report_line(
+                    "D3403",
+                    "Two screens have the same route pattern.",
+                    info,
+                    "navigation.route",
+                );
+            }
+            if route.as_ref() != "*" && (!route.starts_with('/') || route.contains(['?', '#'])) {
+                self.report_line(
+                    "D3402",
+                    "A route is a slash-separated path or a lone wildcard.",
+                    info,
+                    "navigation.route",
+                );
+            }
+            for name in route.split('/').filter_map(|part| part.strip_prefix(':')) {
+                let found = info
+                    .decls
+                    .iter()
+                    .enumerate()
+                    .find(|(_, d)| d.kind == DeclKind::Parameter && d.name.as_ref() == name);
+                let valid = found.is_some_and(|(i, _)| {
+                    let mut ty = self.decl_type(site, i);
+                    for _ in 0..16 {
+                        ty = self.expand(&ty);
+                        if let Type::Optional(inner) = ty {
+                            ty = (*inner).clone();
+                        } else {
+                            break;
+                        }
+                    }
+                    matches!(ty, Type::Text | Type::Number | Type::Boolean | Type::Symbols(_))
+                });
+                if !valid {
+                    self.report_line("D3402", format!("Route segment `:{name}` must name a text, number, boolean or symbol-union parameter."), info, "navigation.route");
                 }
             }
         }

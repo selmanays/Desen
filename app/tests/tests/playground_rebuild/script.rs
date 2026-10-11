@@ -51,12 +51,18 @@ pub enum Act {
     SetDeclaration { target: String, text: String },
     /// Declarations: remove one named value through its existing control.
     RemoveDeclaration { target: String },
+    /// Declarations: select the whole declaration and press Delete declaration.
+    DeleteDeclaration { target: String },
     /// Declarations: check and commit the complete staged declaration draft.
     ApplyDeclarations,
     /// Pages: + Page.
     Create { kind: String },
     /// Pages: a page's row.
     Open { file: String },
+    /// Pages or Templates: the open row's Delete and confirmation controls.
+    DeleteWorkspace { file: String },
+    /// Layers selection, followed by the toolbar's Delete control.
+    DeleteThing { thing: String },
     /// Layers, with Select: a thing's row.
     Select { thing: String },
     /// Toolbar: Add, then Layers: a thing's row.
@@ -97,6 +103,7 @@ impl Act {
             }
             Act::SetDeclaration { target, text } => ui.set_declaration(target, text),
             Act::RemoveDeclaration { target } => ui.remove_declaration(target),
+            Act::DeleteDeclaration { target } => ui.delete_declaration(target),
             Act::ApplyDeclarations => ui.apply_declarations(),
             Act::Create { kind } => ui.create(kind),
             Act::PageName { text } => ui.page_name(text),
@@ -104,6 +111,8 @@ impl Act {
             Act::Entry { text } => ui.entry(text),
             Act::Place { x, y } => ui.place(x, y),
             Act::Open { file } => ui.open_page(file),
+            Act::DeleteWorkspace { file } => ui.delete_workspace(file),
+            Act::DeleteThing { thing } => ui.delete_thing(thing),
             Act::Select { thing } => ui.select(thing),
             Act::Add { inside } => ui.add(inside),
             Act::Name { text } => ui.name(text),
@@ -131,6 +140,9 @@ impl Act {
             Act::RemoveDeclaration { target } => {
                 format!("Declarations: select `{target}`, press Remove declaration value.")
             }
+            Act::DeleteDeclaration { target } => {
+                format!("Declarations: select `{target}`, press Delete declaration.")
+            }
             Act::ApplyDeclarations => {
                 "Declarations: press Apply declarations to check and commit the staged draft.".into()
             }
@@ -149,6 +161,12 @@ impl Act {
                 if file.starts_with("templates/") { "Templates" } else { "Pages" },
                 file.rsplit('/').next().unwrap().strip_suffix(".dsn").unwrap()
             ),
+            Act::DeleteWorkspace { file } => {
+                format!("Pages or Templates: open `{file}`, press Delete, then confirm Delete.")
+            }
+            Act::DeleteThing { thing } => {
+                format!("Layers: select `{}`, then press Delete in the toolbar.", path(thing))
+            }
 
             Act::Select { thing } => format!("Layers: press `{}`.", path(thing)),
             Act::Add { inside } => format!("Toolbar: press Add. Layers: press `{}`.", path(inside)),
@@ -670,7 +688,8 @@ pub fn generate(key: &AnswerKey) -> Result<Vec<Step>, Vec<String>> {
 }
 
 /// A deterministic patch from an existing project. Values can be cleared
-/// through existing controls; deleting or reordering things is unsupported.
+/// through existing controls; deletion uses the workspace and toolbar controls.
+/// Reordering things is unsupported.
 #[allow(dead_code)]
 pub fn generate_patch(before: &AnswerKey, after: &AnswerKey) -> Result<Vec<Step>, Vec<String>> {
     use std::collections::BTreeMap;
@@ -680,9 +699,24 @@ pub fn generate_patch(before: &AnswerKey, after: &AnswerKey) -> Result<Vec<Step>
     let one = |result: Result<(), String>| result.map_err(fail);
     let old_files = before.files.iter().map(|(path, content)| (path, content)).collect::<BTreeMap<_, _>>();
     let wanted_files = after.files.iter().map(|(path, content)| (path, content)).collect::<BTreeMap<_, _>>();
+    let mut deletions = Vec::new();
     for (path, content) in old_files {
         let Some(next) = wanted_files.get(path) else {
-            return Err(fail(format!("deleting {path} is not supported by this authoring runner")));
+            if ui::pages(old).iter().any(|(_, file)| file == path) {
+                deletions.push(Act::DeleteWorkspace { file: path.clone() });
+                continue;
+            }
+            // The ordinary declaration Delete control removes an emptied
+            // declaration file and the member's generated sample together.
+            if (path == "contract.dsn" && wanted.contract.is_none())
+                || (path == "types.dsn" && wanted.types.is_none())
+                || (path.starts_with("samples/")
+                    && old.samples.keys().any(|name| path == &format!("samples/{name}.dsn"))
+                    && !wanted.samples.keys().any(|name| path == &format!("samples/{name}.dsn")))
+            {
+                continue;
+            }
+            return Err(fail(format!("deleting {path} requires its own UI control")));
         };
         if !path.ends_with(".dsn") && content != *next {
             return Err(fail(format!("changing asset {path} requires its own UI control")));
@@ -741,13 +775,25 @@ pub fn generate_patch(before: &AnswerKey, after: &AnswerKey) -> Result<Vec<Step>
     };
     let old_values = values(&old_declarations);
     let next_values = values(&next_declarations);
+    let mut deleted = Vec::new();
     for key in old_creations.keys() {
         if !next_creations.contains_key(key) {
-            return Err(fail(format!("deleting declaration {} {} is unsupported", key.0, key.1)));
+            let (file, kind) = match key.0.as_str() {
+                "contract-type" => ("contract.dsn", "type"),
+                "type" => ("types.dsn", "type"),
+                "data-member" => ("contract.dsn", "data"),
+                "action-member" => ("contract.dsn", "action"),
+                _ => return Err(fail(format!("unknown declaration kind {}", key.0))),
+            };
+            let target = format!("{file}#{kind}:{}", key.1);
+            one(g.act(Act::DeleteDeclaration { target: target.clone() }))?;
+            deleted.push(target);
         }
     }
     for target in old_values.keys() {
-        if !next_values.contains_key(target) {
+        if !next_values.contains_key(target)
+            && !deleted.iter().any(|subject| target.starts_with(&format!("{subject}/")))
+        {
             one(g.act(Act::RemoveDeclaration { target: target.clone() }))?;
         }
     }
@@ -784,8 +830,13 @@ pub fn generate_patch(before: &AnswerKey, after: &AnswerKey) -> Result<Vec<Step>
             .collect::<BTreeMap<_, _>>();
         let target_things = ui::page_things(wanted, &file);
         for id in old_things.keys() {
-            if !target_things.iter().any(|(next, _, _)| next == id) {
-                return Err(fail(format!("deleting or renaming thing {id} is unsupported")));
+            if !target_things.iter().any(|(next, _, _)| next == id)
+                && !old_things.keys().any(|parent| {
+                    id.starts_with(&format!("{parent}/"))
+                        && !target_things.iter().any(|(next, _, _)| next == parent)
+                })
+            {
+                deletions.push(Act::DeleteThing { thing: id.clone() });
             }
         }
         if !ui::pages(old).iter().any(|(_, old)| *old == file) {
@@ -855,12 +906,29 @@ pub fn generate_patch(before: &AnswerKey, after: &AnswerKey) -> Result<Vec<Step>
             }
         }
     }
+    // Remove instances before their obsolete definition workspaces, so the
+    // running canvas never expands an already deleted template.
+    deletions.sort_by_key(|act| matches!(act, Act::DeleteWorkspace { .. }));
     // Each round visits every remaining changed value once. A successful
     // round removes at least one value, bounding rounds by the patch size.
-    while !pending.is_empty() {
+    while !pending.is_empty() || !deletions.is_empty() {
         let mut remaining = Vec::new();
+        let mut remaining_deletions = Vec::new();
         let mut refusals = Vec::new();
-        let count = pending.len();
+        let count = pending.len() + deletions.len();
+        for act in deletions {
+            let mut trial = Generator { ui: g.ui.clone(), steps: Vec::new() };
+            match trial.act(act.clone()) {
+                Ok(()) => {
+                    g.ui = trial.ui;
+                    g.steps.extend(trial.steps);
+                }
+                Err(why) => {
+                    refusals.push(why);
+                    remaining_deletions.push(act);
+                }
+            }
+        }
         for (file, id, line) in pending {
             one(g.open(&file))?;
             one(g.act(Act::Select { thing: id.clone() }))?;
@@ -876,10 +944,11 @@ pub fn generate_patch(before: &AnswerKey, after: &AnswerKey) -> Result<Vec<Step>
                 }
             }
         }
-        if remaining.len() == count {
+        if remaining.len() + remaining_deletions.len() == count {
             return Err(refusals);
         }
         pending = remaining;
+        deletions = remaining_deletions;
     }
     for (name, page) in &wanted.pages {
         let file = format!("pages/{name}.dsn");

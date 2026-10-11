@@ -2,6 +2,18 @@
 
 Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğrusunu söyleyen kaynak. En yeni ders en üsttedir.
 
+## 2026-10-11 — Geri dönüşü korunmuş sayfalarla sınama
+
+Proje açarken listeyi `replace` ile kaldırdım; tarayıcı Geri eski belgeye çıktı ve runtime yeniden başladı. Listeyi normal `navigate` ile koruyan test, ortak bakımın yalnız öndeki ağacı dolaştığını da ortaya çıkardı: arkadaki kirli yapılar R7202 döngüsünde kalıyordu. Bakım bütün mount edilmiş sayfaları kapsamalı; Geri testi aynı belge, mount ve Undo geçmişinin korunduğunu da doğrulamalı. İşlem limiti artırılmaz, kirli iş gizlenmez.
+
+## 2026-10-11 — Operatör kayıtlarını servis kullanıcısıyla oluştur
+
+İlk yayın sahipliği kayıtlarını root ile oluşturdum; `0600` dosyaları App servisi okuyamadı ve gerçek hesap yayını 503 verdi. Üretim sahiplik ve rol komutlarını servisin `desen` kullanıcısıyla çalıştır. İzni genişletme: mevcut iki kaydın yalnız dosya sahibini düzeltirken içerik hash'i ve `0600` korundu; ardından gerçek hesap yayını ayrıca sınanmalı.
+
+## 2026-10-11 — Sayfa yapısını gerçek navigation ile doğrula
+
+İlk canlı tasarımda giriş, projeler ve editörü aynı screen içinde template/mounted değişimiyle kurdum. Bu yapı gerçek sayfa geçmişini temsil etmiyordu; kurucu bağımsız ekranların Page olmasını hatırlattı. Ayrı Page ve genel destination/route kullan; template'i paylaşılan parçalar için ayır. Back/Forward'u yalnız tek bir hareketle sınama: yenileme, iptal ve aynı tick'teki diğer navigation isteklerini de gerçek shell sınırında doğrula.
+
 ## 2026-10-11 — Karşılaştırma yardımcısının maliyetini de ölç
 
 Cloud trace karşılaştırması her gözlenmiş kayıt zamanı için tüm metni tekrar tarıyordu; uzun UI koşusu ilerledikçe testin kendi maliyeti büyüdü. Aynı metadata öneklerini ve tam sayı tokenlarını tek taramada eşleştir; kaynak, hash, kimlik ve engine zamanlarını koru. Regresyon ve bağımsız eşdeğerlik incelemesi geçmeden bu değişikliği test güvencesi sayma.

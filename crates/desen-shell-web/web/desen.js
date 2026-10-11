@@ -7,6 +7,7 @@ export { Engine } from './engine.js';
 import { HttpTransport } from './http.js';
 import { FileSaver } from './file-save.js';
 import { StoreAdapter, archiveOwner } from './store.js';
+import { BrowserNavigation } from './navigation.js';
 import { altGraphOf, keyName, keyText, modifiersOf, physicalName } from './keys.js';
 
 // Spec 07 §16 RESPONSE_SIZE: larger files cross without their bytes.
@@ -176,7 +177,7 @@ class Panel {
  * in `network` (see HttpTransport).
  */
 export class WebShell {
-  constructor({ engine, canvas, panel, network = {} }) {
+  constructor({ engine, canvas, panel, network = {}, basePath = '/' }) {
     this.engine = engine;
     this.canvas = canvas;
     this.context = canvas.getContext('2d');
@@ -220,6 +221,9 @@ export class WebShell {
     this.gestureScale = 1;
     this.text = null;
     this.environment = null;
+    this.basePath = basePath;
+    this.navigation = null;
+    this.presented = false;
   }
 
   // Messages.
@@ -378,6 +382,13 @@ export class WebShell {
   present(frame) {
     const { width, height } = frame;
     if (width === 0 || height === 0) return;
+    if (!this.presented) {
+      this.presented = true;
+      performance.mark?.('desen:first-frame');
+      if (performance.getEntriesByName?.('desen:startup-start').length) {
+        performance.measure?.('desen:startup', 'desen:startup-start', 'desen:first-frame');
+      }
+    }
     if (this.canvas.width !== width || this.canvas.height !== height) {
       this.canvas.width = width;
       this.canvas.height = height;
@@ -424,6 +435,9 @@ export class WebShell {
         break;
       case 'open-url':
         window.open(q.url, '_blank', 'noopener,noreferrer');
+        break;
+      case 'navigation':
+        this.navigation?.apply(q);
         break;
       case 'window':
         this.windowRequest(q);
@@ -656,6 +670,7 @@ export class WebShell {
   // Consumed inputs (spec 09 §5.10): the only default the web shell applies
   // to an unconsumed input is page zoom, which it performs itself.
   settleInput(id, consumed) {
+    this.navigation?.settle(id, consumed);
     const zoom = this.zoomCandidates.get(id);
     this.zoomCandidates.delete(id);
     if (!zoom || consumed) return;
@@ -789,7 +804,7 @@ export class WebShell {
       seed: seed[0],
       environment: this.environment,
       storage: this.storageSnapshot(),
-      deepLink: null,
+      deepLink: this.navigation?.route() ?? null,
       cursors: Object.keys(CSS_CURSORS),
     });
   }
@@ -1184,6 +1199,8 @@ export class WebShell {
   }
 
   listen() {
+    this.navigation = new BrowserNavigation({ basePath: this.basePath, input: (kind) => this.input(kind) });
+    this.navigation.listen();
     const canvas = this.canvas;
     for (const type of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'pointerleave']) {
       canvas.addEventListener(type, (e) => this.onPointer(e));
@@ -1264,7 +1281,7 @@ export function queryAddress(params, name, page) {
  * or `start({ bindings })`, like the package's; null when the page names none.
  */
 export function bindingsAddress(options, params, page) {
-  return options.bindings ?? queryAddress(params, 'bindings', page);
+  return Object.hasOwn(options, 'bindings') ? options.bindings : queryAddress(params, 'bindings', page);
 }
 
 // Spec 09 §7.3: when the archive cannot be fetched or does not load, the
@@ -1309,6 +1326,7 @@ export async function loadPackage(shell, archive, { fallback = true, bindings = 
  * name the page's own origin (see `queryAddress`).
  */
 export async function start(options = {}) {
+  performance.mark?.('desen:startup-start');
   const page = location.href;
   const params = new URLSearchParams(location.search);
   const canvas = options.canvas ?? document.getElementById('desen-canvas');
@@ -1318,7 +1336,10 @@ export async function start(options = {}) {
     const bindingsUrl = bindingsAddress(options, params, page);
     const wasmUrl = options.wasm ?? queryAddress(params, 'wasm', page) ?? 'desen_shell_web.wasm';
     const packageUrl = options.package ?? queryAddress(params, 'package', page) ?? 'app.dsnpkg';
-    enginePromise = WorkerEngine.create(new URL(wasmUrl, page).href);
+    enginePromise = WorkerEngine.create(new URL(wasmUrl, page).href).then((engine) => {
+      performance.mark?.('desen:module-ready');
+      return engine;
+    });
     const [engine, archive, bindings] = await Promise.all([
       enginePromise,
       fetchBytes(packageUrl).catch((error) => {
@@ -1327,15 +1348,18 @@ export async function start(options = {}) {
       }),
       bindingsUrl === null ? null : fetchBytes(bindingsUrl),
     ]);
-    const shell = new WebShell({ engine, canvas, panel });
+    const shell = new WebShell({ engine, canvas, panel, basePath: options.basePath ?? '/' });
+    performance.mark?.('desen:network-ready');
     shell.safeAreaProbe = document.getElementById('desen-safe-area');
     shell.createTextElements();
     await Promise.all([shell.readLayout(), shell.readPermissions()]);
+    performance.mark?.('desen:environment-ready');
     const fallback = fallbackEnabled(options, params);
     if (!(await loadPackage(shell, archive, { fallback, bindings }))) {
       engine.close();
       return null;
     }
+    performance.mark?.('desen:package-ready');
     shell.listen();
     shell.launch();
     canvas.focus({ preventScroll: true });

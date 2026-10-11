@@ -4,20 +4,8 @@ thing run-site
   geometry.size.width: $width ?? self.responsive.viewport.width
   geometry.size.height: $height ?? self.responsive.viewport.height
   appearance.fill.color: #F8FAF6
-  state.local: { $document = "home", $markdown = "", $reading: handle<text>?, $error: text? }
-  state.derived: { $blocks = parse($markdown, markdown) }
-  events.on.select-document: [
-    if $reading != none then cancel $reading,
-    set $document = event.document,
-    set $markdown = "",
-    set $error = none,
-    if $document == "home" then set $reading = none else set $reading = invoke read-document(document: $document),
-  ]
-  events.custom: [select-document: { document: text }]
-  network.response($reading): [
-    if event.status == success then set $markdown = event.result ?? "" else if event.status == error then set $error = "This document could not be loaded.",
-    set $reading = none,
-  ]
+  navigation.route: "/"
+  navigation.transition: instant
   structure.screen: true
   structure.parameters: { $width: number?, $height: number? }
   structure.example: [
@@ -37,7 +25,6 @@ thing run-site
       content.text.weight: 600
       content.text.size: 24
       content.text.fill: #182F26
-      interaction.pointer.click: emit select-document { document: "home" }
       interaction.focus.focusable: true
       interaction.cursor: pointer
       accessibility.role: button
@@ -56,7 +43,6 @@ thing run-site
     scroll.scrollable: true
 
     thing landing
-      existence.mounted: $document == "home"
       geometry.size.width: fill
       layout.distribution.gap: 24
 
@@ -77,7 +63,7 @@ thing run-site
       thing start
         active: true
         label: "Install Desen"
-        events.on.press: emit select-document { document: "install" }
+        events.on.press: open url "https://desen.run/docs/"
         structure.instance: site-button
 
       thing commands
@@ -93,43 +79,3 @@ thing run-site
           content.text.size: 18
           content.text.fill: #FFFFFF
           content.text.selection: true
-
-    thing documentation
-      existence.mounted: $document != "home"
-      geometry.size.width: fill
-      layout.distribution.gap: 24
-
-      thing navigation
-        geometry.size.width: fill
-        layout.flow: horizontal
-        layout.distribution.gap: 8
-
-        thing item
-          active: $document == $item.document
-          label: $item.label
-          events.on.press: emit select-document { document: $item.document }
-          structure.instance: site-button
-          structure.each: [{ document: "install", label: "Install" }, { document: "workflow", label: "Workflow" }, { document: "bindings", label: "Bindings" }] as $item key $item.document
-
-      thing loading
-        existence.mounted: $reading != none
-        content.text.value: "Loading document…"
-        content.text.fill: #486153
-
-      thing failed
-        existence.mounted: $error != none
-        layout.distribution.gap: 12
-
-        thing reason
-          content.text.value: $error ?? ""
-          content.text.fill: #486153
-
-        thing retry
-          label: "Try again"
-          events.on.press: emit select-document { document: $document }
-          structure.instance: site-button
-
-      thing block
-        block: $block
-        structure.instance: document-block
-        structure.each: $blocks as $block, $index key $index

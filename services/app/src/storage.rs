@@ -90,6 +90,29 @@ pub fn read(path: &Path, limit: usize) -> Result<Vec<u8>, Error> {
 /// A fully flushed record becomes visible in one link operation. Existing
 /// records cannot be replaced by a concurrent provisioning process.
 pub fn create_file(path: &Path, bytes: &[u8]) -> Result<(), Error> {
+    let temporary = pending_file(path, bytes)?;
+    let result = fs::hard_link(&temporary, path);
+    let _ = fs::remove_file(&temporary);
+    result.map_err(|error| {
+        if error.kind() == std::io::ErrorKind::AlreadyExists { Error::Conflict } else { error.into() }
+    })?;
+    sync_parent(path)
+}
+
+/// The caller holds the record's update lock. Validate the existing private
+/// file before atomically replacing it with a fully flushed private record.
+pub fn replace_file(path: &Path, bytes: &[u8]) -> Result<(), Error> {
+    read(path, 4096)?;
+    let temporary = pending_file(path, bytes)?;
+    let result = fs::rename(&temporary, path);
+    if result.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    result?;
+    sync_parent(path)
+}
+
+fn pending_file(path: &Path, bytes: &[u8]) -> Result<PathBuf, Error> {
     let parent = path.parent().ok_or_else(|| Error::Invalid("record needs a parent directory".into()))?;
     existing_directory(parent)?;
     let temporary = parent.join(format!(".pending-{}", random_identifier()?));
@@ -100,12 +123,7 @@ pub fn create_file(path: &Path, bytes: &[u8]) -> Result<(), Error> {
         let _ = fs::remove_file(&temporary);
         return Err(error.into());
     }
-    let result = fs::hard_link(&temporary, path);
-    let _ = fs::remove_file(&temporary);
-    result.map_err(|error| {
-        if error.kind() == std::io::ErrorKind::AlreadyExists { Error::Conflict } else { error.into() }
-    })?;
-    sync_parent(path)
+    Ok(temporary)
 }
 
 fn sync_parent(path: &Path) -> Result<(), Error> {

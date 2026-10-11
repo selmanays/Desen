@@ -6,6 +6,14 @@ fn run(source: &str) -> Harness {
     Harness::launch(&package("s", &[("screens/s.dsn", source)]))
 }
 
+fn launch_address() -> Effect {
+    Effect::Request(Request::Navigation {
+        operation: desen_frame::NavigationOperation::Replace,
+        url: None,
+        input: None,
+    })
+}
+
 fn file(name: &str, bytes: &[u8]) -> ReplyValue {
     ReplyValue::File(File {
         reference: 1,
@@ -274,7 +282,7 @@ fn file_save_denies_non_https_urls_and_missing_gestures_in_a_follow_up() {
         "thing s\n  lifecycle.mount: [set $h = invoke system.file.save(name: \"a.txt\", content: \"text\"), set $before = $h.status]\n  network.response($h): set $error = event.error.kind ?? \"\"\n  state.local: { $h: handle<none>?, $before: symbol = success, $error: symbol | text = \"\" }\n",
     );
     let s = h.find("screens/s.dsn#s");
-    assert!(h.launched.effects.is_empty());
+    assert_eq!(h.launched.effects, [launch_address()]);
     assert_eq!(h.state(s, "before"), Value::symbol("pending"));
     assert_eq!(h.state(s, "error"), Value::symbol("denied"));
     assert!(h.diagnostics().iter().any(|d| d.starts_with("R7102")));
@@ -336,7 +344,7 @@ fn gesture_denial_is_a_follow_up_with_pending_visible_first() {
         "thing s\n  lifecycle.mount: [set $h = invoke system.directory.open(), set $before = $h.status]\n  network.response($h): set $error = event.error.kind ?? \"\"\n  state.local: { $h: handle<map<file>>?, $before: symbol = success, $error: symbol | text = \"\" }\n",
     );
     let s = h.find("screens/s.dsn#s");
-    assert!(h.launched.effects.is_empty());
+    assert_eq!(h.launched.effects, [launch_address()]);
     assert_eq!(h.state(s, "before"), Value::symbol("pending"));
     assert_eq!(h.state(s, "error"), Value::symbol("denied"));
     assert!(h.diagnostics().iter().any(|d| d.starts_with("R7102")));
@@ -477,15 +485,18 @@ fn granted_store_writes_run_in_background_and_report_revision_conflicts() {
     let s = h.find("screens/s.dsn#s");
     assert_eq!(
         h.launched.effects,
-        [Effect::Request(Request::Store {
-            id: 1,
-            operation: StoreOperation::Write,
-            store: Some("capability".to_string()),
-            prefix: None,
-            revision: Some("head".to_string()),
-            label: Some("Named point".to_string()),
-            files: vec![StoreFile { path: "pages/one.dsn".to_string(), bytes: b"thing one\n".to_vec() }],
-        })]
+        [
+            Effect::Request(Request::Store {
+                id: 1,
+                operation: StoreOperation::Write,
+                store: Some("capability".to_string()),
+                prefix: None,
+                revision: Some("head".to_string()),
+                label: Some("Named point".to_string()),
+                files: vec![StoreFile { path: "pages/one.dsn".to_string(), bytes: b"thing one\n".to_vec() }],
+            }),
+            launch_address()
+        ]
     );
     reply(
         &mut h,
@@ -502,7 +513,7 @@ fn store_create_without_gesture_is_denied_and_cancelled_write_ignores_receipt() 
         "thing s\n  lifecycle.mount: set $h = invoke system.store.create(prefix: \"document.desen\", files: {})\n  interaction.pointer.click: [set $h = invoke system.store.write(store: \"capability\", revision: \"head\", files: {}), cancel $h]\n  network.response($h): [set $seen = event.status, increment $responses]\n  state.local: { $h: handle<any>?, $seen: symbol = pending, $responses = 0 }\n",
     );
     let s = h.find("screens/s.dsn#s");
-    assert!(h.launched.effects.is_empty());
+    assert_eq!(h.launched.effects, [launch_address()]);
     assert_eq!(h.state(s, "seen"), Value::symbol("error"));
     assert!(h.diagnostics().iter().any(|d| d.starts_with("R7102")));
     let (_, task) = h.click(s);

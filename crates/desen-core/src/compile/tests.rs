@@ -49,7 +49,7 @@ fn lowers_the_playground() {
     let program = Program::new(&playground_package()).unwrap();
     assert_eq!((&*program.owner, &*program.name), ("desen", "playground"));
     let entry = program.entry.unwrap();
-    assert_eq!(program.identity(entry), "pages/playground.dsn#playground");
+    assert_eq!(program.identity(entry), "pages/login.dsn#login");
 
     let page = find(&program, "pages/playground.dsn#playground/sidebar/pages-panel/page");
     let def = program.def(page).unwrap();
@@ -74,7 +74,7 @@ fn lowers_the_playground() {
     // The editor's state is ordinary local state, none of it persisted.
     // Its picker opens a chosen package, and a new edited node clears a
     // refusal and the pending rows.
-    let root = program.def(entry).unwrap();
+    let root = program.def(find(&program, "pages/playground.dsn#playground")).unwrap();
     let locals: Vec<&str> = root.layer.locals.iter().map(|l| &*l.name).collect();
     assert_eq!(
         locals,
@@ -82,16 +82,10 @@ fn lowers_the_playground() {
             "document",
             "identity",
             "account",
-            "route",
             "cloud",
-            "projects",
             "checking",
-            "signingIn",
-            "signingOut",
-            "loadingProjects",
             "creating",
             "importing",
-            "accountError",
             "exportFile",
             "newProjectOpen",
             "opened",
@@ -132,6 +126,16 @@ fn lowers_the_playground() {
     );
     assert!(root.layer.locals.iter().all(|l| l.persist.is_none()));
     let handlers: Vec<&HandlerKind> = root.layer.handlers.iter().map(|h| &h.kind).collect();
+    let event = |name: &str| {
+        Some(
+            root.layer
+                .events
+                .iter()
+                .copied()
+                .find(|id| &*program.event(*id).unwrap().name == name)
+                .expect("the editor declares its custom event"),
+        )
+    };
     let example =
         HandlerKind::When { test: crate::syntax::parse_expr("$selection.id").unwrap(), changes: true };
     let completion = HandlerKind::When {
@@ -177,25 +181,23 @@ fn lowers_the_playground() {
             &HandlerKind::When { test: crate::syntax::parse_expr("$saveSource").unwrap(), changes: true },
             &example,
             &source,
-            &HandlerKind::On { name: Rc::from("delete-selection"), event: Some(EventId(0)) },
-            &HandlerKind::On { name: Rc::from("edit-example"), event: Some(EventId(5)) },
-            &HandlerKind::On { name: Rc::from("project-files"), event: Some(EventId(2)) },
-            &HandlerKind::On { name: Rc::from("rename-label"), event: Some(EventId(3)) },
-            &HandlerKind::On { name: Rc::from("rename-thing"), event: Some(EventId(4)) },
-            &HandlerKind::On { name: Rc::from("rename-workspace"), event: Some(EventId(6)) },
-            &HandlerKind::On { name: Rc::from("session-ended"), event: Some(EventId(1)) },
+            &HandlerKind::On { name: Rc::from("delete-selection"), event: event("delete-selection") },
+            &HandlerKind::On { name: Rc::from("edit-example"), event: event("edit-example") },
+            &HandlerKind::On { name: Rc::from("project-files"), event: event("project-files") },
+            &HandlerKind::On { name: Rc::from("rename-label"), event: event("rename-label") },
+            &HandlerKind::On { name: Rc::from("rename-thing"), event: event("rename-thing") },
+            &HandlerKind::On { name: Rc::from("rename-workspace"), event: event("rename-workspace") },
+            &HandlerKind::On { name: Rc::from("session-ended"), event: event("session-ended") },
             &HandlerKind::Handle { path: "network.response", name: Rc::from("checking") },
             &HandlerKind::Handle { path: "network.response", name: Rc::from("cloudReading") },
             &HandlerKind::Handle { path: "network.response", name: Rc::from("creating") },
             &HandlerKind::Handle { path: "network.response", name: Rc::from("exporting") },
             &HandlerKind::Handle { path: "network.response", name: Rc::from("listing") },
-            &HandlerKind::Handle { path: "network.response", name: Rc::from("loadingProjects") },
             &HandlerKind::Handle { path: "network.response", name: Rc::from("publishing") },
             &HandlerKind::Handle { path: "network.response", name: Rc::from("reading") },
-            &HandlerKind::Handle { path: "network.response", name: Rc::from("signingIn") },
-            &HandlerKind::Handle { path: "network.response", name: Rc::from("signingOut") },
             &HandlerKind::Handle { path: "network.response", name: Rc::from("writing") },
-            &HandlerKind::Event { path: "lifecycle.mount", filters: Vec::new() },
+            &HandlerKind::Event { path: "lifecycle.appear", filters: Vec::new() },
+            &HandlerKind::Event { path: "lifecycle.disappear", filters: Vec::new() },
             &HandlerKind::Event { path: "lifecycle.layout", filters: Vec::new() },
         ]
     );
@@ -455,7 +457,12 @@ fn actions_this_build_does_not_run_stop_the_program() {
     assert_eq!(
         refused(&[("package.dsn", APP), ("screens/s.dsn", screen)]),
         [
-            refusal("pages/s.dsn", Some((6, 5)), click, "The action `navigate`"),
+            refusal(
+                "pages/s.dsn",
+                Some((6, 5)),
+                click,
+                "Navigation with a transition other than literal `instant`",
+            ),
             refusal("pages/s.dsn", Some((7, 20)), click, "The action `close`"),
             refusal("pages/s.dsn", Some((13, 29)), mount, "The action `after`"),
         ]

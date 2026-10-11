@@ -67,6 +67,12 @@ pub trait Scene: AsScene {
     /// layout task must settle it (07 §7.3).
     fn layout_changed(&mut self, geometry: &Geometry<'_>) -> bool;
 
+    /// The last pass changed a thing's on-screen state (07 §7.2–3).
+    /// Returns whether its lifecycle event needs a layout task.
+    fn set_on_screen(&mut self, _thing: ThingId, _shown: bool) -> bool {
+        false
+    }
+
     /// A parameterized readout's source changed independently of layout.
     fn readout_changed(&mut self, _path: &str) {}
 
@@ -174,7 +180,39 @@ pub struct Geometry<'a> {
     live: Live,
 }
 
+/// The last settled geometry of a covered destination. Its things share
+/// one snapshot until their destination becomes visible again or unmounts.
+#[derive(Debug)]
+pub(crate) struct GeometrySnapshot {
+    tree: LayoutTree,
+    layout: Layout,
+    nodes: BTreeMap<ThingId, NodeId>,
+    parents: BTreeMap<ThingId, ThingId>,
+}
+
+impl GeometrySnapshot {
+    pub(crate) fn geometry(&self, current: &Geometry<'_>) -> Geometry<'_> {
+        Geometry::new(&self.tree, &self.layout, &self.nodes, &self.parents, current.live)
+    }
+}
+
 impl<'a> Geometry<'a> {
+    pub(crate) fn contains(&self, thing: ThingId) -> bool {
+        self.nodes.contains_key(&thing) || self.parents.contains_key(&thing)
+    }
+
+    pub(crate) fn listed(&self) -> impl Iterator<Item = ThingId> + '_ {
+        self.nodes.keys().chain(self.parents.keys()).copied()
+    }
+
+    pub(crate) fn snapshot(&self) -> GeometrySnapshot {
+        GeometrySnapshot {
+            tree: self.tree.clone(),
+            layout: self.layout.readout_snapshot(),
+            nodes: self.nodes.clone(),
+            parents: self.parents.clone(),
+        }
+    }
     pub(crate) fn new(
         tree: &'a LayoutTree,
         layout: &'a Layout,

@@ -213,6 +213,8 @@ pub(super) struct InputState {
     keys: KeyTracker<ThingId>,
     pub focus: Focus<ThingId>,
     focus_chain: Vec<(ThingId, Option<FocusScope<ThingId>>)>,
+    destination_root: Option<ThingId>,
+    destination_focus: BTreeMap<ThingId, Option<FocusTarget<ThingId>>>,
     focus_shown: BTreeMap<ThingId, bool>,
     focus_values: BTreeMap<ThingId, bool>,
     focus_observed: Option<u64>,
@@ -272,6 +274,8 @@ impl InputState {
             keys: KeyTracker::new(),
             focus: Focus::new(),
             focus_chain: Vec::new(),
+            destination_root: None,
+            destination_focus: BTreeMap::new(),
             focus_shown: BTreeMap::new(),
             focus_values: BTreeMap::new(),
             focus_observed: None,
@@ -1464,7 +1468,9 @@ impl InputState {
     pub fn key_input(&mut self, cx: &mut Cx<'_>, input: &KeyInput) {
         let press = input.kind == KeyPhase::Down;
         let activation = press && !matches!(input.key.as_str(), "Escape" | "Shift" | "Ctrl" | "Alt" | "Cmd");
-        let Some(root) = cx.tree().root_thing() else { return };
+        let Some(root) = cx.program.navigation_target(None).or_else(|| cx.tree().root_thing()) else {
+            return;
+        };
         if sets_keyboard_modality(input) {
             cx.modality(Modality::Keyboard);
             self.focus.modality_changed(true);
@@ -1526,7 +1532,7 @@ impl InputState {
             focused.unwrap_or(root)
         } else {
             match self.keys.key_up(input) {
-                Some(t) if cx.tree().can_receive(t) => t,
+                Some(t) if cx.tree().can_receive(t) && cx.program.navigation_target(Some(t)) == Some(t) => t,
                 Some(_) => focused.unwrap_or(root),
                 // Its press was never dispatched: neither is the release
                 // (06 §6.1 item 1).
@@ -1553,7 +1559,7 @@ impl InputState {
             self.end_move(cx, false);
             cx.out.consumed = true;
         }
-        if !outcome.prevented {
+        if !outcome.prevented && cx.program.navigation_target(None).is_none_or(|current| current == root) {
             if press {
                 self.key_chain(cx, input, focused, root);
             } else if input.key == "Space" {
@@ -1787,6 +1793,47 @@ impl InputState {
         self.follow_ups(cx);
     }
 
+    pub fn navigation_back(&mut self, cx: &mut Cx<'_>) {
+        cx.begin(TaskKind::Input { activation: false });
+        self.back_default(cx, None);
+        self.end_task(cx);
+        self.follow_ups(cx);
+    }
+
+    fn back_default(&mut self, cx: &mut Cx<'_>, url: Option<&str>) {
+        let Some(target) = cx.program.navigation_target(self.focused(cx)).or_else(|| cx.tree().root_thing())
+        else {
+            return;
+        };
+        let outcome = cx.program.dispatch(
+            &cx.pipeline.geometry(),
+            target,
+            &Event::new("navigation.back"),
+            &Payload::none(),
+        );
+        cx.out.consumed |= outcome.prevented;
+        if !outcome.prevented {
+            cx.out.consumed |= match url {
+                Some(url) => cx.program.history_back(&cx.pipeline.geometry(), url),
+                None => cx.program.navigate_back(&cx.pipeline.geometry()),
+            };
+        }
+    }
+
+    pub fn history_back(&mut self, cx: &mut Cx<'_>, url: &str) {
+        cx.begin(TaskKind::Input { activation: false });
+        self.back_default(cx, Some(url));
+        self.end_task(cx);
+        self.follow_ups(cx);
+    }
+
+    pub fn deep_link(&mut self, cx: &mut Cx<'_>, url: &str) {
+        cx.begin(TaskKind::Input { activation: false });
+        cx.out.consumed |= cx.program.deep_link(&cx.pipeline.geometry(), url);
+        self.end_task(cx);
+        self.follow_ups(cx);
+    }
+
     /// The `select-all` command (09 §4.4 item 7): the focused text input's
     /// whole value.
     pub fn select_all_input(&mut self, cx: &mut Cx<'_>) {
@@ -1936,7 +1983,11 @@ impl InputState {
                     }
                     self.end_task(cx);
                 }
-                Next::Pointer(FollowUp::NavigationBack) => {}
+                Next::Pointer(FollowUp::NavigationBack) => {
+                    cx.begin(TaskKind::FollowUp { activation: false });
+                    self.back_default(cx, None);
+                    self.end_task(cx);
+                }
                 Next::KeyClick { target, modifiers } => {
                     if !cx.tree().can_receive(target) {
                         continue;
@@ -2091,7 +2142,9 @@ impl InputState {
     }
 
     fn focused(&self, cx: &Cx<'_>) -> Option<ThingId> {
-        self.focus.focused_thing().filter(|&f| cx.pipeline.entry_of(f).is_some())
+        self.focus.focused_thing().filter(|&f| {
+            cx.pipeline.entry_of(f).is_some() && cx.program.navigation_target(Some(f)) == Some(f)
+        })
     }
 
     fn is_text_input(&self, cx: &Cx<'_>, thing: ThingId) -> bool {
@@ -2174,7 +2227,7 @@ impl InputState {
             if let Some(old) = old
                 && let Some(commit) = self.leave_session(cx, old)
                 && self.committed != Some(old)
-                && cx.pipeline.entry_of(old).is_some()
+                && cx.program.mounted(old).unwrap_or_else(|| cx.pipeline.entry_of(old).is_some())
             {
                 queue_commit(cx, old, &commit, !cx.tree().focusable(old));
             }
@@ -2245,6 +2298,22 @@ impl InputState {
     /// (06 §7.2), after the layout sync writes (07 §7.3).
     pub(super) fn layout_focus(&mut self, cx: &mut Cx<'_>) {
         let modality = self.focus_modality;
+        let root = cx.tree().root_thing();
+        if root != self.destination_root {
+            if let Some(old) = self.destination_root {
+                self.destination_focus.insert(old, self.focus.focused());
+            }
+            self.destination_focus.retain(|&root, _| {
+                cx.program.mounted(root).unwrap_or_else(|| cx.pipeline.entry_of(root).is_some())
+            });
+            let saved = root.and_then(|root| self.destination_focus.get(&root).copied()).flatten();
+            let saved = saved.filter(|target| match *target {
+                FocusTarget::Thing(thing) => cx.tree().focusable(thing),
+                FocusTarget::Link(thing, stop) => stop < cx.tree().link_stops(thing),
+            });
+            self.set_focus_target(cx, saved, modality, false);
+            self.destination_root = root;
+        }
         let closed = self.focus_chain.iter().rev().find_map(|&(id, scope)| {
             let scope = scope?;
             let restore =
@@ -2282,8 +2351,14 @@ impl InputState {
                     }
                 }
             }
-            self.focus_shown = shown;
-            self.focus_values = values;
+            self.focus_shown.retain(|&thing, _| {
+                cx.program.mounted(thing).unwrap_or_else(|| cx.pipeline.entry_of(thing).is_some())
+            });
+            self.focus_values.retain(|&thing, _| {
+                cx.program.mounted(thing).unwrap_or_else(|| cx.pipeline.entry_of(thing).is_some())
+            });
+            self.focus_shown.extend(shown);
+            self.focus_values.extend(values);
             self.focus_observed = Some(revision);
             for id in autofocus {
                 let tree = cx.tree();
@@ -2557,8 +2632,9 @@ impl InputState {
     }
 
     /// Forgets the models of unmounted inputs.
-    pub fn forget_unmounted(&mut self, pipeline: &Pipeline) {
-        self.texts.retain(|&thing, _| pipeline.entry_of(thing).is_some());
+    pub fn forget_unmounted(&mut self, pipeline: &Pipeline, program: &dyn Program) {
+        self.texts
+            .retain(|&thing, _| program.mounted(thing).unwrap_or_else(|| pipeline.entry_of(thing).is_some()));
         if let Some(armed) = self.space_armed
             && pipeline.entry_of(armed).is_none()
         {

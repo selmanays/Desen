@@ -418,7 +418,7 @@ impl Engine {
         }
         out.schedule.vsync |= self.pipeline.needs_layout();
         out.schedule.vsync |= self.program.layout_completion_pending();
-        self.input.forget_unmounted(&self.pipeline);
+        self.input.forget_unmounted(&self.pipeline, &*self.program);
         let animating = scrollbars_due(&self.pipeline, t, &mut out.schedule);
         let caret_due = self.input.caret_due(t, blink);
         if let Some(due) = caret_due {
@@ -511,7 +511,10 @@ impl Engine {
                         focus_applied = true;
                     }
                     if kind == LayoutTask::Completed {
+                        program.layout_visibility(&geometry);
                         program.layout_completed(&geometry);
+                    } else {
+                        program.layout_visibility(&geometry);
                     }
                     let effects = program.end_task(&geometry);
                     task.requests.extend(effects.requests);
@@ -601,6 +604,23 @@ impl Engine {
                 self.dirty = true;
                 self.input.prepare_input(&input.kind);
                 self.sync_pointer_readouts();
+                // A previous task can change the destination before layout.
+                // Physical hit testing waits for its real geometry; keyboard
+                // and address inputs can already target the current mount.
+                let destination = self.program.navigation_target(None);
+                let laid_out = self.pipeline.things().next();
+                if destination.is_some_and(|root| Some(root) != laid_out)
+                    && !matches!(
+                        input.kind,
+                        InputKind::Key(_)
+                            | InputKind::Back
+                            | InputKind::HistoryBack { .. }
+                            | InputKind::DeepLink { .. }
+                    )
+                {
+                    out.inputs.extend(queued.input_ids.iter().map(|&id| InputResult { id, consumed: false }));
+                    return;
+                }
                 let mut task = TaskOut::default();
                 {
                     let mut cx = Cx {
@@ -621,11 +641,18 @@ impl Engine {
                         InputKind::Assist(assist) => {
                             self.input.assist_link(&mut cx, assist, self.semantics.link_target(&assist.node))
                         }
-                        // Drops, back and deep links are reported unconsumed.
-                        InputKind::Drop(_) | InputKind::Back | InputKind::DeepLink { .. } => {}
+                        InputKind::Back => self.input.navigation_back(&mut cx),
+                        InputKind::HistoryBack { url } => self.input.history_back(&mut cx, url),
+                        InputKind::DeepLink { url } => self.input.deep_link(&mut cx, url),
+                        InputKind::Drop(_) => {}
                     }
                 }
                 let consumed = task.consumed;
+                for request in &mut task.requests {
+                    if let Request::Navigation { input: owner, .. } = request {
+                        *owner = Some(input.id);
+                    }
+                }
                 self.finish_task(task, t, out);
                 out.inputs.extend(queued.input_ids.iter().map(|&id| InputResult { id, consumed }));
             }

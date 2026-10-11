@@ -41,6 +41,8 @@ use super::playground_scenario::{cloud, project};
 use super::script::{Act, AnswerKey, Mistake, Step};
 use super::ui;
 
+#[path = "http_bridge.rs"]
+mod http_bridge;
 #[path = "publish_bridge.rs"]
 mod publish_bridge;
 #[path = "store_bridge.rs"]
@@ -156,6 +158,7 @@ pub struct Driver {
     store: Option<store_bridge::Bridge>,
     cloud: Option<cloud::Cloud>,
     publisher: Option<publish_bridge::Bridge>,
+    http: Option<http_bridge::Bridge>,
 }
 
 /// A line per tick output, each naming the step it belongs to: its frame,
@@ -189,7 +192,7 @@ impl Driver {
     }
 
     fn start(archive: Vec<u8>, traced: bool) -> Driver {
-        Self::start_with_bridge(archive, traced, None, true, None)
+        Self::start_with_bridge(archive, traced, None, true, None, None)
     }
 
     /// Open the user's durable project through the ordinary Store reply.
@@ -199,7 +202,7 @@ impl Driver {
             return Err("filesystem authoring needs the captured Store-capable editor baseline".into());
         }
         let bridge = store_bridge::Bridge::new(path)?;
-        Ok(Self::start_with_bridge(archive, false, Some(bridge), true, None))
+        Ok(Self::start_with_bridge(archive, false, Some(bridge), true, None, None))
     }
 
     /// Launch an editor with an empty destination; New project and Save are UI acts.
@@ -212,7 +215,7 @@ impl Driver {
         if std::fs::read_dir(path).map_err(|error| error.to_string())?.next().is_some() {
             return Err("a new project needs an empty destination".into());
         }
-        Ok(Self::start_with_bridge(archive, false, Some(bridge), false, None))
+        Ok(Self::start_with_bridge(archive, false, Some(bridge), false, None, None))
     }
 
     /// The captured editor opens a saved project and publishes through the
@@ -228,7 +231,63 @@ impl Driver {
         }
         let store = store_bridge::Bridge::new(project)?;
         let publisher = publish_bridge::Bridge::new(&archive, token)?;
-        Ok(Self::start_with_bridge(archive, false, Some(store), true, Some(publisher)))
+        Ok(Self::start_with_bridge(archive, false, Some(store), true, Some(publisher), None))
+    }
+
+    /// Open an existing owned project through its real account list and
+    /// ordinary shell HTTP; the cookie jar stays outside engine bindings.
+    #[allow(dead_code)]
+    pub fn start_with_http(
+        archive: Vec<u8>,
+        origin: &str,
+        bindings: Vec<u8>,
+        cookie_jar: &std::path::Path,
+        project: &str,
+    ) -> Result<Driver, String> {
+        if project.is_empty() || !project.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-') {
+            return Err("the selected project ID must be opaque ASCII".into());
+        }
+        let http = http_bridge::Bridge::new(origin, bindings, cookie_jar)?;
+        let mut driver = Self::start_with_bridge(archive, false, None, false, None, Some(http));
+        driver.check_faults()?;
+        let suffix = format!("/project{}", key(project));
+        let row = driver.by_suffix(&suffix)?.ok_or("the selected owned project has no visible row")?;
+        driver.press(&row)?;
+        driver.check_faults()?;
+        if driver.engine.state(ROOT, "cloud").and_then(|value| match value {
+            Value::Record(fields) => fields.get("id").cloned(),
+            _ => None,
+        }) != Some(Value::text(project))
+        {
+            return Err("the selected project did not open in the real editor".into());
+        }
+        Ok(driver)
+    }
+
+    /// Import a user-chosen saved folder through the visible Open project
+    /// control. Its Store reply is then consumed by the designed account action.
+    #[allow(dead_code)]
+    pub fn start_with_http_import(
+        archive: Vec<u8>,
+        origin: &str,
+        bindings: Vec<u8>,
+        cookie_jar: &std::path::Path,
+        project: &std::path::Path,
+    ) -> Result<Driver, String> {
+        if !project.join("desen.package").is_dir() {
+            return Err("account import needs the chosen saved project folder".into());
+        }
+        let store = store_bridge::Bridge::new(project)?;
+        let http = http_bridge::Bridge::new(origin, bindings, cookie_jar)?;
+        let mut driver = Self::start_with_bridge(archive, false, Some(store), false, None, Some(http));
+        driver.check_faults()?;
+        let open = driver.control("button", "Open project")?;
+        driver.press(&open)?;
+        driver.check_faults()?;
+        if !matches!(driver.engine.state(ROOT, "cloud"), Some(Value::Record(_))) {
+            return Err("the imported folder did not open as an owned account project".into());
+        }
+        Ok(driver)
     }
 
     fn start_with_bridge(
@@ -237,11 +296,16 @@ impl Driver {
         mut store: Option<store_bridge::Bridge>,
         open: bool,
         publisher: Option<publish_bridge::Bridge>,
+        http: Option<http_bridge::Bridge>,
     ) -> Driver {
-        let bindings =
-            publisher.as_ref().map(|bridge| bridge.bindings.clone()).or_else(|| cloud::bindings(&archive));
-        let mut cloud =
-            if publisher.is_none() { bindings.as_ref().map(|_| cloud::Cloud::new()) } else { None };
+        let bindings = http.as_ref().map(|bridge| bridge.bindings.clone()).or_else(|| {
+            publisher.as_ref().map(|bridge| bridge.bindings.clone()).or_else(|| cloud::bindings(&archive))
+        });
+        let mut cloud = if publisher.is_none() && http.is_none() {
+            bindings.as_ref().map(|_| cloud::Cloud::new())
+        } else {
+            None
+        };
         if open && let Some(host) = &mut cloud {
             host.seed(&archive, "Chosen project");
         }
@@ -260,6 +324,7 @@ impl Driver {
             store: None,
             cloud,
             publisher,
+            http,
             trace: traced.then(|| Trace {
                 renderer: Renderer::new(),
                 pixels: vec![0; (W * H * 4) as usize],
@@ -289,6 +354,7 @@ impl Driver {
             let selected =
                 driver.control("button", "Chosen project").expect("the authenticated project list");
             driver.press(&selected).expect("open the chosen cloud project");
+            driver.open("pages/playground.dsn").expect("choose the editor's authored page");
             return driver;
         }
         let open = driver.control("button", "Open project").expect("the Open project button");
@@ -316,7 +382,7 @@ impl Driver {
 
     /// The one read of the engine's state: the running editor's `$document`,
     /// after the run.
-    pub fn document(mut self) -> Value {
+    pub fn document(&mut self) -> Value {
         self.engine.state(ROOT, "document").expect("the editor holds `$document`")
     }
 
@@ -418,6 +484,23 @@ impl Driver {
             for request in &out.requests {
                 if let Request::Http(request) = request {
                     match publisher.handle(request) {
+                        Ok(responses) => {
+                            for response in responses {
+                                self.t += 1.0;
+                                self.engine
+                                    .send(Message { t: self.t, body: MessageBody::Response(response) });
+                            }
+                            replied = true;
+                        }
+                        Err(why) => self.faults.push(why),
+                    }
+                }
+            }
+        }
+        if let Some(bridge) = &mut self.http {
+            for request in &out.requests {
+                if let Request::Http(request) = request {
+                    match bridge.handle(request) {
                         Ok(responses) => {
                             for response in responses {
                                 self.t += 1.0;
@@ -947,6 +1030,7 @@ impl Driver {
             Act::CreateDeclaration { .. }
                 | Act::SetDeclaration { .. }
                 | Act::RemoveDeclaration { .. }
+                | Act::DeleteDeclaration { .. }
                 | Act::ApplyDeclarations
         ) && let Ok(button) = self.control("button", "Declarations")
             && state(&button, "expanded") == Some("true")
@@ -960,6 +1044,7 @@ impl Driver {
             }
             Act::SetDeclaration { target, text } => self.set_declaration(target, text),
             Act::RemoveDeclaration { target } => self.remove_declaration(target),
+            Act::DeleteDeclaration { target } => self.delete_declaration(target),
             Act::ApplyDeclarations => self.apply_declarations(),
             Act::Create { kind } => self.create(kind),
             Act::PageName { text } => self.page_name(text),
@@ -967,6 +1052,8 @@ impl Driver {
             Act::Entry { text } => self.entry(text),
             Act::Place { x, y } => self.place(x, y),
             Act::Open { file } => self.open(file),
+            Act::DeleteWorkspace { file } => self.delete_workspace(file),
+            Act::DeleteThing { thing } => self.delete_thing(thing),
             Act::Select { thing } => self.select(thing),
             Act::Add { inside } => self.add(inside),
             Act::Name { text } => self.name(text),
@@ -1006,11 +1093,25 @@ impl Driver {
             }
             return Err("Save produced no authenticated project write".into());
         }
+        if let Some(http) = &self.http {
+            if http.writes == 0 {
+                return Err("Save produced no authenticated project write".into());
+            }
+            if self.engine.state(ROOT, "savedDocument") != self.engine.state(ROOT, "document") {
+                return Err("the editor did not confirm its latest document was saved".into());
+            }
+            return Ok(());
+        }
         let bridge = self.store.as_ref().ok_or("no durable project was selected")?;
         if bridge.writes == 0 {
             return Err("Save produced no durable Store write".into());
         }
         Ok(())
+    }
+
+    #[allow(dead_code)]
+    pub fn saved_snapshot(&self) -> Option<desen_core::base::json::Json> {
+        self.http.as_ref().and_then(|http| http.snapshot.clone())
     }
 
     /// Publish the selected saved head using visible controls, then save the
@@ -1022,8 +1123,12 @@ impl Driver {
         let selected = self.control("button", "Publish selected revision")?;
         self.press(&selected)?;
         self.check_faults()?;
-        let receipt =
-            self.publisher.as_ref().and_then(|publisher| publisher.receipt.clone()).ok_or_else(|| {
+        let receipt = self
+            .http
+            .as_ref()
+            .and_then(|http| http.publication.clone())
+            .or_else(|| self.publisher.as_ref().and_then(|publisher| publisher.receipt.clone()))
+            .ok_or_else(|| {
                 let messages = self
                     .editor()
                     .map(|node| node.name.clone())
@@ -1146,6 +1251,18 @@ impl Driver {
         Ok(())
     }
 
+    fn delete_declaration(&mut self, target: &str) -> Result<(), String> {
+        self.open_declarations()?;
+        let declaration = self.control("button", target)?;
+        self.press(&declaration)?;
+        let delete = self.control("button", "Delete declaration")?;
+        self.press(&delete)?;
+        if self.control("button", target).is_ok() {
+            return Err(format!("the declaration `{target}` is still visible"));
+        }
+        Ok(())
+    }
+
     fn create(&mut self, kind: &str) -> Result<(), String> {
         if kind != "page" && kind != "template" {
             return Err(format!("unknown page kind `{kind}`"));
@@ -1255,6 +1372,44 @@ impl Driver {
         self.press(&row)?;
         self.edited = None;
         self.check_opened(file)
+    }
+
+    fn delete_workspace(&mut self, file: &str) -> Result<(), String> {
+        self.open(file)?;
+        let row = self
+            .page_rows()
+            .into_iter()
+            .find(|row| workspace_file(row).as_deref() == Some(file))
+            .ok_or_else(|| format!("Pages has no row `{file}`"))?;
+        let remove = format!(
+            "{}/.body/remove",
+            row.id.strip_suffix("/.body/name").ok_or("workspace row has no name control")?
+        );
+        let button = self.nodes.get(&remove).cloned().ok_or("workspace has no Delete control")?;
+        self.press(&button)?;
+        let button = self.nodes.get(&remove).cloned().ok_or("workspace has no Delete confirmation")?;
+        if !button.name.starts_with("Confirm deleting ") {
+            return Err(format!("Delete did not ask for confirmation: {}", button.name));
+        }
+        self.press(&button)?;
+        if self.page_rows().iter().any(|row| workspace_file(row).as_deref() == Some(file)) {
+            return Err(format!("Delete left `{file}` in the workspace list"));
+        }
+        self.edited = None;
+        self.check_faults()
+    }
+
+    fn delete_thing(&mut self, thing: &str) -> Result<(), String> {
+        let (file, _) = thing.split_once('#').ok_or("the thing has no workspace file")?;
+        self.open(file)?;
+        self.select(thing)?;
+        let button = self.control("button", "Delete")?;
+        self.press(&button)?;
+        if self.layer_rows().iter().any(|(id, _)| id == thing || id.starts_with(&format!("{thing}/"))) {
+            return Err(format!("Delete left `{thing}` in Layers"));
+        }
+        self.edited = None;
+        self.check_faults()
     }
 
     fn select(&mut self, thing: &str) -> Result<(), String> {
@@ -1467,6 +1622,21 @@ impl Driver {
                 .map(|n| n.id.clone());
             if let Some(first) = first {
                 self.reveal_canvas(&first)?;
+            }
+            // A caption can be visible while every drawn child is outside
+            // the window. Pan to a real text before choosing the targets.
+            let of_page = |node: &SemanticsNode| {
+                self.source(node)
+                    .is_some_and(|source| things.iter().any(|(identity, ..)| *identity == source))
+            };
+            if !self.drawn().any(|node| of_page(node) && self.spot(node).is_some()) {
+                let first = self
+                    .drawn()
+                    .find(|node| of_page(node) && matches!(node.role.as_str(), "static-text" | "heading"))
+                    .map(|node| node.id.clone());
+                if let Some(first) = first {
+                    self.reveal_canvas(&first)?;
+                }
             }
             let mut done = Vec::new();
             for target in self.targets(&things).map_err(|why| format!("`{file}`: {why}"))? {

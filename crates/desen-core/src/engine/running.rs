@@ -11,7 +11,7 @@ use desen_frame::{EnvironmentUpdate, Launch, Modality};
 
 use super::pipeline::{point_value, record};
 use super::program::{Effects, Event, Field, Outcome, Payload, PayloadCall, Program, QueuedEvent, TaskKind};
-use super::scene::{Geometry, GeometryError, Scene, SceneThing, Space, ThingId};
+use super::scene::{Geometry, GeometryError, GeometrySnapshot, Scene, SceneThing, Space, ThingId};
 use crate::compile::{CompileError, DefId};
 use crate::diag::Diagnostic;
 use crate::eval::{EvalError, EvalResult};
@@ -30,6 +30,7 @@ struct Names {
     refs: BTreeMap<ThingId, ThingRef>,
     last_ref: Cell<Option<(ThingId, Option<ThingRef>)>>,
     ids: BTreeMap<ThingRef, ThingId>,
+    covered: BTreeMap<ThingId, Rc<GeometrySnapshot>>,
     #[cfg(test)]
     ref_lookups: Cell<usize>,
 }
@@ -114,6 +115,12 @@ fn not_laid_out(detail: &str) -> EvalError {
 }
 
 impl Readouts<'_> {
+    fn geometry(&self, thing: Option<ThingId>) -> Geometry<'_> {
+        thing
+            .filter(|&id| !self.geometry.contains(id))
+            .and_then(|id| self.names.covered.get(&id))
+            .map_or(*self.geometry, |snapshot| snapshot.geometry(self.geometry))
+    }
     fn space(&self, value: &Value) -> EvalResult<Space> {
         match value {
             Value::Symbol(name) => match &**name {
@@ -181,9 +188,10 @@ impl Readouts<'_> {
             ancestor = parents.parent(at);
         }
         let listed = ancestor.and_then(|at| self.names.ids.get(&at).copied());
+        let geometry = self.geometry(listed);
         let result = self
             .space(args.first().unwrap_or(&Value::None))
-            .and_then(|space| self.geometry.unlisted(listed, space).map(rect_value).map_err(Readouts::error));
+            .and_then(|space| geometry.unlisted(listed, space).map(rect_value).map_err(Readouts::error));
         Some(result)
     }
 }
@@ -217,44 +225,47 @@ impl Host for Readouts<'_> {
         let Some(&id) = self.names.ids.get(&thing) else {
             return self.unlisted(thing, path, args, parents);
         };
+        if !self.geometry.contains(id) && !self.names.covered.contains_key(&id) {
+            return self.unlisted(thing, path, args, parents);
+        }
+        let geometry = self.geometry(Some(id));
         match path {
             "geometry.space.bounds" => {
-                let result = self.space(args.first().unwrap_or(&Value::None)).and_then(|space| {
-                    self.geometry.bounds(id, space).map(rect_value).map_err(Readouts::error)
-                });
+                let result = self
+                    .space(args.first().unwrap_or(&Value::None))
+                    .and_then(|space| geometry.bounds(id, space).map(rect_value).map_err(Readouts::error));
                 Some(result)
             }
             "geometry.space.content" => {
-                let result = self.space(args.first().unwrap_or(&Value::None)).and_then(|space| {
-                    self.geometry.content(id, space).map(rect_value).map_err(Readouts::error)
-                });
+                let result = self
+                    .space(args.first().unwrap_or(&Value::None))
+                    .and_then(|space| geometry.content(id, space).map(rect_value).map_err(Readouts::error));
                 Some(result)
             }
             "interaction.pointer.position" => {
-                let result = self.space(args.first().unwrap_or(&Value::None)).and_then(|space| {
-                    match self.geometry.pointer_position(id, space) {
-                        None => Ok(Value::None),
-                        Some(point) => point.map(|p| point_value(p.x, p.y)).map_err(Readouts::error),
-                    }
-                });
+                let result =
+                    self.space(args.first().unwrap_or(&Value::None)).and_then(|space| {
+                        match geometry.pointer_position(id, space) {
+                            None => Ok(Value::None),
+                            Some(point) => point.map(|p| point_value(p.x, p.y)).map_err(Readouts::error),
+                        }
+                    });
                 Some(result)
             }
             "interaction.pointer.delta" => {
                 let result = self.space(args.first().unwrap_or(&Value::None)).and_then(|space| {
-                    self.geometry
-                        .pointer_delta(id, space)
-                        .map(|p| point_value(p.x, p.y))
-                        .map_err(Readouts::error)
+                    geometry.pointer_delta(id, space).map(|p| point_value(p.x, p.y)).map_err(Readouts::error)
                 });
                 Some(result)
             }
             "input.caret.bounds" => {
-                let result = self.space(args.first().unwrap_or(&Value::None)).and_then(|space| {
-                    match self.geometry.caret_bounds(id, space) {
-                        None => Ok(Value::None),
-                        Some(rect) => rect.map(rect_value).map_err(Readouts::error),
-                    }
-                });
+                let result =
+                    self.space(args.first().unwrap_or(&Value::None)).and_then(|space| {
+                        match geometry.caret_bounds(id, space) {
+                            None => Ok(Value::None),
+                            Some(rect) => rect.map(rect_value).map_err(Readouts::error),
+                        }
+                    });
                 Some(result)
             }
             "geometry.space.convert" => {
@@ -268,17 +279,14 @@ impl Host for Readouts<'_> {
                             let x = number_of(&value, "x").unwrap_or(0.0);
                             let y = number_of(&value, "y").unwrap_or(0.0);
                             let rect = layout::Rect::new(x, y, width, height);
-                            self.geometry
-                                .convert_rect(id, rect, from, to)
-                                .map(rect_value)
-                                .map_err(Readouts::error)
+                            geometry.convert_rect(id, rect, from, to).map(rect_value).map_err(Readouts::error)
                         }
                         _ => {
                             let point = layout::Point::new(
                                 number_of(&value, "x").unwrap_or(0.0),
                                 number_of(&value, "y").unwrap_or(0.0),
                             );
-                            self.geometry
+                            geometry
                                 .convert_point(id, point, from, to)
                                 .map(|p| point_value(p.x, p.y))
                                 .map_err(Readouts::error)
@@ -301,6 +309,7 @@ fn effects(result: TaskResult) -> Effects {
                 out.requests.push(desen_frame::Request::StorageWrite { key: address, value: blob });
             }
             Effect::Request(request) => out.requests.push(request),
+            Effect::Navigate { .. } => {}
         }
     }
     out
@@ -316,6 +325,47 @@ fn task_kind(kind: TaskKind) -> runtime::TaskKind {
 }
 
 impl Running {
+    fn complete(
+        &mut self,
+        geometry: &Geometry<'_>,
+        previous: Option<ThingRef>,
+        result: TaskResult,
+    ) -> Effects {
+        if previous != self.runtime.root() {
+            let snapshot = Rc::new(geometry.snapshot());
+            for id in geometry.listed() {
+                if self.names.refs.get(&id).is_some_and(|&thing| self.runtime.is_mounted(thing)) {
+                    self.names.covered.insert(id, snapshot.clone());
+                }
+            }
+            self.names
+                .covered
+                .retain(|id, _| self.names.refs.get(id).is_some_and(|&thing| self.runtime.is_mounted(thing)));
+            self.refresh_names(&self.runtime.things());
+        }
+        effects(result)
+    }
+
+    fn refresh_names(&mut self, things: &[runtime::ThingInfo]) {
+        let same = things.len() == self.names.refs.len()
+            && things.iter().all(|info| self.names.refs.get(&info.mount_seq) == Some(&info.thing));
+        if same {
+            return;
+        }
+        #[cfg(test)]
+        {
+            self.name_builds += 1;
+        }
+        self.names.last_ref.set(None);
+        self.names.refs.clear();
+        self.names.ids.clear();
+        for info in things {
+            self.names.refs.insert(info.mount_seq, info.thing);
+            self.names.ids.insert(info.thing, info.mount_seq);
+        }
+        self.names.covered.retain(|id, _| self.names.refs.contains_key(id));
+    }
+
     fn event(event: &Event) -> runtime::Event {
         runtime::Event::Ontology { path: event.path, filters: event.filters.clone() }
     }
@@ -406,23 +456,16 @@ impl Scene for Running {
         }
         self.listed.clear();
         let things = self.runtime.things();
-        let same_names = things.len() == self.names.refs.len()
-            && things.iter().all(|info| self.names.refs.get(&info.mount_seq) == Some(&info.thing));
-        if !same_names {
-            #[cfg(test)]
-            {
-                self.name_builds += 1;
-            }
-            self.names.last_ref.set(None);
-            self.names.refs.clear();
-            self.names.ids.clear();
-            for info in &things {
-                self.names.refs.insert(info.mount_seq, info.thing);
-                self.names.ids.insert(info.thing, info.mount_seq);
-            }
-        }
+        self.refresh_names(&things);
         let mut used = BTreeMap::new();
+        let mut visible = false;
         for info in things {
+            if info.parent.is_none() {
+                visible = self.runtime.root() == Some(info.thing);
+            }
+            if !visible {
+                continue;
+            }
             let parent = info.parent.and_then(|p| self.names.ids.get(&p).copied());
             // A copy's runtime identity ends in its key (08 §6.2 item 1);
             // copies of one `each` share their parent and definition.
@@ -474,6 +517,10 @@ impl Scene for Running {
         self.runtime.mark_layout_changed(&mut host)
     }
 
+    fn set_on_screen(&mut self, thing: ThingId, shown: bool) -> bool {
+        self.ref_of(thing).is_some_and(|r| self.runtime.set_on_screen(r, shown))
+    }
+
     fn readout_changed(&mut self, path: &str) {
         self.runtime.mark_readout_changed(path);
     }
@@ -521,8 +568,10 @@ impl Program for Running {
     }
 
     fn clock_task(&mut self, geometry: &Geometry<'_>, timers: &[runtime::ClockTimer], time: f64) -> Effects {
+        let previous = self.runtime.root();
         let mut host = Readouts { geometry, names: &self.names };
-        effects(self.runtime.clock_task(&mut host, timers, time))
+        let result = self.runtime.clock_task(&mut host, timers, time);
+        self.complete(geometry, previous, result)
     }
 
     fn clock_due(&mut self) -> Option<f64> {
@@ -543,15 +592,18 @@ impl Program for Running {
         self.id_of(target)
     }
     fn launch(&mut self, geometry: &Geometry<'_>, launch: &Launch, t: f64) -> Effects {
+        let previous = self.runtime.root();
         self.modality = Some(launch.environment.modality);
         let options = LaunchOptions {
             seed: launch.seed,
             time: t,
             environment: launch.environment.clone(),
             storage: launch.storage.clone(),
+            deep_link: launch.deep_link.clone(),
         };
         let mut host = Readouts { geometry, names: &self.names };
-        effects(self.runtime.launch(&mut host, options))
+        let result = self.runtime.launch(&mut host, options);
+        self.complete(geometry, previous, result)
     }
 
     fn environment(&mut self, geometry: &Geometry<'_>, update: &EnvironmentUpdate) {
@@ -626,6 +678,11 @@ impl Program for Running {
         self.runtime.layout_completed(&mut host);
     }
 
+    fn layout_visibility(&mut self, geometry: &Geometry<'_>) {
+        let mut host = Readouts { geometry, names: &self.names };
+        self.runtime.layout_visibility(&mut host);
+    }
+
     fn layout_completion_pending(&self) -> bool {
         self.runtime.layout_completion_pending()
     }
@@ -682,18 +739,58 @@ impl Program for Running {
     }
 
     fn data(&mut self, geometry: &Geometry<'_>, reply: &desen_frame::message::DataReply, t: f64) -> Effects {
+        let previous = self.runtime.root();
         let mut host = Readouts { geometry, names: &self.names };
-        effects(self.runtime.data_task(&mut host, t, reply))
+        let result = self.runtime.data_task(&mut host, t, reply);
+        self.complete(geometry, previous, result)
     }
 
     fn response(&mut self, geometry: &Geometry<'_>, reply: &desen_frame::Response, t: f64) -> Effects {
+        let previous = self.runtime.root();
         let mut host = Readouts { geometry, names: &self.names };
-        effects(self.runtime.response_task(&mut host, t, reply))
+        let result = self.runtime.response_task(&mut host, t, reply);
+        self.complete(geometry, previous, result)
+    }
+
+    fn mounted(&self, thing: ThingId) -> Option<bool> {
+        Some(self.ref_of(thing).is_some_and(|r| self.runtime.is_mounted(r)))
+    }
+
+    fn deep_link(&mut self, geometry: &Geometry<'_>, url: &str) -> bool {
+        let mut host = Readouts { geometry, names: &self.names };
+        self.runtime.deep_link(&mut host, url)
+    }
+
+    fn history_back(&mut self, geometry: &Geometry<'_>, url: &str) -> bool {
+        let mut host = Readouts { geometry, names: &self.names };
+        self.runtime.history_back(&mut host, url)
+    }
+
+    fn navigate_back(&mut self, geometry: &Geometry<'_>) -> bool {
+        let mut host = Readouts { geometry, names: &self.names };
+        self.runtime.navigate_back(&mut host)
+    }
+
+    fn navigation_target(&self, focused: Option<ThingId>) -> Option<ThingId> {
+        let root = self.runtime.root()?;
+        if let Some(id) = focused
+            && let Some(mut thing) = self.ref_of(id)
+        {
+            while let Some(parent) = self.runtime.parent(thing) {
+                thing = parent;
+            }
+            if thing == root {
+                return Some(id);
+            }
+        }
+        self.id_of(root)
     }
 
     fn end_task(&mut self, geometry: &Geometry<'_>) -> Effects {
+        let previous = self.runtime.root();
         let mut host = Readouts { geometry, names: &self.names };
-        effects(self.runtime.end_task(&mut host))
+        let result = self.runtime.end_task(&mut host);
+        self.complete(geometry, previous, result)
     }
 
     /// The runtime writes environment readouts only in environment tasks,
@@ -704,8 +801,10 @@ impl Program for Running {
         }
         self.modality = Some(modality);
         let update = EnvironmentUpdate { modality: Some(modality), ..EnvironmentUpdate::default() };
+        let previous = self.runtime.root();
         let mut host = Readouts { geometry, names: &self.names };
-        effects(self.runtime.environment_task(&mut host, t, &update))
+        let result = self.runtime.environment_task(&mut host, t, &update);
+        self.complete(geometry, previous, result)
     }
 
     fn write_bind(&mut self, geometry: &Geometry<'_>, thing: ThingId, leaf: Leaf, value: Value) -> bool {

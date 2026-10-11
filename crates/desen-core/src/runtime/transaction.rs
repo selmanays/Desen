@@ -28,6 +28,7 @@ pub(crate) fn open(cx: &mut Cx<'_>, g: &mut G) {
         mount_seq: cx.w.mount_seq,
         root: cx.w.root,
         root_slot: cx.w.root_slot,
+        destinations: cx.w.destinations.clone(),
         history: cx.w.history.checkpoint(),
         requests: cx.w.requests.checkpoint(),
         ..Txn::default()
@@ -67,6 +68,7 @@ pub(crate) fn close(cx: &mut Cx<'_>, g: &mut G) {
         live.written.clear();
         super::requests::commit_live(cx.w, requests);
         super::requests::commit(cx, g, txn.effects);
+        super::navigation::commit(cx.w, txn.effects);
         commit(cx, g, txn);
         super::history::commit(cx.w);
     } else {
@@ -162,6 +164,7 @@ fn rollback(cx: &mut Cx<'_>, g: &mut G, txn: Txn) {
     }
     cx.w.root = txn.root;
     cx.w.root_slot = txn.root_slot;
+    cx.w.destinations = txn.destinations;
     cx.w.mount_seq = txn.mount_seq;
     for (cell, value) in txn.kept {
         g.write(cell, value);

@@ -18,7 +18,7 @@ sh tools/distribution/build.sh
 native `bin/desen`, its `web/` runtime and release metadata. Build tools belong to
 the source repository; developers installing the archive do not need them.
 
-Release `1.0.0-beta.9` contains `aarch64-apple-darwin` and
+Release `1.0.0-beta.11` contains `aarch64-apple-darwin` and
 `x86_64-unknown-linux-gnu` archives in one manifest. Each archive is packaged on
 its native platform and contains the same browser runtime. HTTPS commands use
 the operating system's libcurl provider. Other targets need their own verified
@@ -32,7 +32,7 @@ serves the installer and versioned files through the registry's existing routes.
 
 ```sh
 curl --fail --show-error --silent https://desen.run/install.sh -o /tmp/desen-install.sh
-sh /tmp/desen-install.sh --version 1.0.0-beta.9
+sh /tmp/desen-install.sh --version 1.0.0-beta.11
 ```
 
 The installer verifies the selected target and checksum, installs under
@@ -83,11 +83,11 @@ configuration and must not contain operator secrets.
 With an explicit origin, ordinary top-level GET navigation from another site
 is allowed; cross-site iframe and subresource requests remain denied.
 
-The [optional npm package source](../../npm/desen/README.md) prepares a beta9
+The [optional npm package source](../../npm/desen/README.md) prepares a beta11
 adapter for these same native commands and separately exports the browser SDK.
 The published npm release remains `1.0.0-beta.7`; this stage does not upload a
 new npm package. It contains an older browser runtime; the new Markdown,
-secure-entry masking and reactive-clock behavior are available in the beta9
-standalone release. The beta9 adapter and browser SDK are prepared in source.
+secure-entry masking and reactive-clock behavior are available in the beta11
+standalone release. The beta11 adapter and browser SDK are prepared in source.
 The source adapter contains no second implementation of pulling, registration
 or serving.

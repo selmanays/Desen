@@ -110,11 +110,16 @@ impl Mac {
             let desen_core::base::json::Json::String(id) = saved.get("id").unwrap() else {
                 panic!("a seeded project's identity")
             };
-            let identity = format!("{ROOT}/projects-surface/.list/project[\"{id}\"]");
-            let refresh = self.find(&format!("{ROOT}/projects-surface/.actions/refresh")).unwrap();
+            let suffix = format!("/project[\"{id}\"]");
+            let refresh = self.find_suffix("/refresh").expect("the visible Refresh control");
             let (x, y) = self.center(refresh);
             self.click(x, y);
-            let row = self.find(&identity).expect("the authenticated project's row");
+            let row = self.find_suffix(&suffix).expect("the authenticated project's visible row");
+            let (x, y) = self.center(row);
+            self.click(x, y);
+            let row = self
+                .find(&format!("{ROOT}/sidebar/pages-panel/page[\"playground\"]"))
+                .expect("the authored editor page");
             let (x, y) = self.center(row);
             self.click(x, y);
             return;
@@ -238,6 +243,17 @@ impl Mac {
         self.engine.borrow().find(identity)
     }
 
+    fn find_suffix(&self, suffix: &str) -> Option<u64> {
+        let engine = self.engine.borrow();
+        let mut things = engine
+            .pipeline()
+            .things()
+            .filter(|thing| engine.identity(*thing).is_some_and(|identity| identity.ends_with(suffix)));
+        let found = things.next()?;
+        assert!(things.next().is_none(), "one visible control ends with {suffix}");
+        Some(found)
+    }
+
     fn center(&self, thing: u64) -> (f32, f32) {
         let b = self.engine.borrow().bounds(thing).expect("laid out");
         ((b.x + b.width / 2.0) as f32, (b.y + b.height / 2.0) as f32)
@@ -337,7 +353,7 @@ fn the_viewer_selects_stores_nothing_and_relaunches_from_the_data_folder() {
     assert_eq!(again.session.source(), Some(Source::LastGood));
     assert!(first.frame.is_some());
     assert!(again.find(&format!("{ROOT}/properties-panel")).is_none(), "nothing is selected");
-    assert!(again.find(&format!("{ROOT}/projects-surface")).is_some(), "the authenticated project list");
+    assert!(again.find_suffix("/refresh").is_some(), "the authenticated project list");
     assert!(
         again.find(&format!("{ROOT}/sidebar/pages-panel/page[\"playground\"]")).is_none(),
         "the project starts empty"

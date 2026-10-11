@@ -4,6 +4,12 @@ Kurucunun sorgulamasıyla ortaya çıkan önemli konular. Her soru neyi açığa
 
 Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **uygulanıyor**, **kapandı**.
 
+## 2026-10-11 — Gerçek sayfalar, tarayıcı geçmişi ve proje sahipliği
+
+**İstek.** Geri/ileri ve yenilemede siyah bekleme, URL'deki başlatma ayarları ve hesapta görünmeyen ürün kaynakları düzeltilecek. Kurucu `selmanaycom@gmail.com` hesabını süper admin seçti; App, Run ve Run Docs için üç ayrı proje istedi. Farklı ekranlar gerçek Page olmalı; template yalnız ortak parçaları taşımalı.
+
+**Uygulama: kapandı.** Giriş, projeler ve editör; docs kurulum, iş akışı ve bindings içerikleri ayrı Page'lerdir. Genel destination yaşamı core'da, tarayıcı geçmişi web shell'dedir. Canlı App ve Docs'ta Back/Forward aynı motor oturumunda, temiz URL'lerle çalıştı; açık proje URL'sini yenilemek de geçti. Üç tasarım süper admin hesabından gerçek Save/Publish ile yayımlandı; hesap kaydı, sabit yayın, normal geliştirici çekişi ve aktif sunucu kaynakları birebir eşit. Tam kapı, üç arayüzden yeniden kurma, native pencere testi, hız kapıları ve bağımsız inceleme geçti. İnsan kabul kutuları işaretlenmedi; npm yüklemesi ve Git push/merge yapılmadı. Kanıtlar ve sınırlar [beta11 makbuzunda](deployment-beta11.md).
+
 ## 2026-10-10 — Normal IME oluşumunda caret kaydırması
 
 **Bekleyen bulgu.** Güvenli giriş incelemesinde normal IME'nin ilk uzun preedit metni için caret kaydırmasının önceki paragrafla hesaplandığı görüldü. `Compose` seçim değişimini bildirir, değeri henüz değiştirmez; kabul edilmiş değer yazımı için düzeltilen reveal yolu bu olaya girmez.

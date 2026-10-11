@@ -63,11 +63,11 @@
 //!   with runtime identities, 10 §5); task results carry effects such as
 //!   `storage-write` (09 §5.5); `store()` is the persistence store.
 //!
-//! Not in this runtime yet: the actions `scroll`, `navigate`,
-//! `open`, `close`, `copy`, `reload` and the remaining system invokes
+//! Not in this runtime yet: the actions `scroll`, overlay `open`,
+//! `close`, deferred `copy`, `reload` and the remaining system invokes
 //! and deferred-action timers (`after`, `every`, `debounce`);
-//! data sources; dependencies; overlay layers, navigation and
-//! deep links. `Runtime::new` refuses a package whose code uses one of
+//! data sources; dependencies; overlay layers and non-instant navigation
+//! transitions. `Runtime::new` refuses a package whose code uses one of
 //! these constructs or a function the evaluator does not carry
 //! (`CompileError::Unimplemented`), so none of them runs.
 
@@ -82,6 +82,7 @@ mod evaluate;
 mod history;
 mod mount;
 mod names;
+mod navigation;
 mod props;
 pub(crate) mod requests;
 mod scope;
@@ -184,12 +185,19 @@ pub struct LaunchOptions {
     pub environment: EnvironmentValues,
     /// The storage snapshot: address → blob.
     pub storage: Vec<([u8; 32], Vec<u8>)>,
+    pub deep_link: Option<String>,
 }
 
 impl LaunchOptions {
     /// A headless launch: the default environment and no storage.
     pub fn headless(seed: u64, time: f64) -> LaunchOptions {
-        LaunchOptions { seed, time, environment: globals::default_environment(), storage: Vec::new() }
+        LaunchOptions {
+            seed,
+            time,
+            environment: globals::default_environment(),
+            storage: Vec::new(),
+            deep_link: None,
+        }
     }
 }
 
@@ -228,6 +236,7 @@ pub struct Runtime {
     w: World,
     /// Mounts present at the last settled layout broadcast.
     layout_notified_mount_seq: u64,
+    visibility_listeners: [bool; 2],
 }
 
 impl Runtime {
@@ -246,6 +255,15 @@ impl Runtime {
 
     /// A runtime of a lowered program, not launched.
     fn with_program(program: Rc<Program>) -> Runtime {
+        let visibility_listeners = ["lifecycle.disappear", "lifecycle.appear"].map(|path| {
+            program.defs.iter().any(|def| {
+                def.layer.handlers.iter().any(|line| {
+                    matches!(&line.kind, crate::compile::HandlerKind::Listen {
+                        target: crate::compile::CaptureTarget::Event { path: p, .. }, ..
+                    } if *p == path)
+                })
+            })
+        });
         let mut g = G::new();
         let structure = g.cell(Value::Number(0.0));
         let layout_epoch = g.cell(Value::Number(0.0));
@@ -266,6 +284,9 @@ impl Runtime {
             nodes,
             root: None,
             root_slot: None,
+            destinations: Vec::new(),
+            pending_navigation: VecDeque::new(),
+            visibility_events: Vec::new(),
             structure,
             layout_epoch,
             readout_epochs: BTreeMap::new(),
@@ -304,7 +325,7 @@ impl Runtime {
             environment_values: None,
             canvas: None,
         };
-        Runtime { g, w, layout_notified_mount_seq: 0 }
+        Runtime { g, w, layout_notified_mount_seq: 0, visibility_listeners }
     }
 
     /// Gives the running package the files of the archive it was loaded
@@ -336,14 +357,24 @@ impl Runtime {
             cx.w.store.insert(address, blob);
         }
         // The initial maintenance is not a follow-up transaction (07 §3.4).
-        if let Some(entry) = cx.w.program.entry {
-            let screen = cx.w.program.def(entry).map(|d| d.name.clone()).unwrap_or_else(|| Rc::from(""));
-            let history = g.cell(globals::navigation_history(&screen));
-            cx.w.globals.insert("navigation.history", history);
-            mount::add_slot(&mut cx, g, None, None, entry);
-        }
+        navigation::launch(&mut cx, g, options.deep_link.as_deref());
         dispatch::drain(&mut cx, g);
         task::end(&mut cx, g)
+    }
+
+    pub fn deep_link(&mut self, host: &mut dyn Host, url: &str) -> bool {
+        let mut cx = Self::cx(&mut self.w, host);
+        navigation::deep_link(&mut cx, &mut self.g, url)
+    }
+
+    pub fn history_back(&mut self, host: &mut dyn Host, url: &str) -> bool {
+        let mut cx = Self::cx(&mut self.w, host);
+        navigation::history_back(&mut cx, &mut self.g, url)
+    }
+
+    pub fn navigate_back(&mut self, host: &mut dyn Host) -> bool {
+        let mut cx = Self::cx(&mut self.w, host);
+        navigation::back(&mut cx, &mut self.g)
     }
 
     /// Opens a task; ends any task still open first.
@@ -475,6 +506,34 @@ impl Runtime {
         self.layout_notified_mount_seq = self.w.mount_seq;
         let mut cx = Self::cx(&mut self.w, host);
         dispatch::layout_completed(&mut cx, &mut self.g);
+    }
+
+    /// A pass's actual on-screen state, including clipping and coverage.
+    pub fn set_on_screen(&mut self, thing: ThingRef, shown: bool) -> bool {
+        if self.w.canvas.is_some() {
+            return false;
+        }
+        let Some(t) = self.w.thing_mut(thing) else { return false };
+        if t.on_screen == shown {
+            return false;
+        }
+        t.on_screen = shown;
+        let path = if shown { "lifecycle.appear" } else { "lifecycle.disappear" };
+        if self.visibility_listeners[usize::from(shown)] || self.handles(thing, path) {
+            self.w.visibility_events.push((thing, shown));
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Dispatches visibility changes in the open layout transaction.
+    pub fn layout_visibility(&mut self, host: &mut dyn Host) {
+        if self.w.visibility_events.is_empty() {
+            return;
+        }
+        let mut cx = Self::cx(&mut self.w, host);
+        dispatch::visibility_changed(&mut cx, &mut self.g);
     }
 
     /// A live mount created after the last completion still needs its event.

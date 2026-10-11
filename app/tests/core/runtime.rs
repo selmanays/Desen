@@ -22,6 +22,10 @@ const IN_USE: &str = "pages/playground.dsn#playground[in-use]";
 /// The playground launched as the engine launches it: its archive's
 /// entries are what `data.package.files` reads.
 pub(super) fn launch() -> Harness {
+    launch_project(true)
+}
+
+fn launch_project(choose_editor: bool) -> Harness {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app/project/desen.package");
     let files: Vec<_> =
         archive_folder(&dir).unwrap().into_entries().into_iter().map(|e| (e.path, e.bytes)).collect();
@@ -33,9 +37,13 @@ pub(super) fn launch() -> Harness {
     let launched = rt.launch(&mut *host, LaunchOptions::headless(7, 1_000.0));
     let mut h = Harness { rt, host, time: 1_000.0, launched };
     let startup = h.launched.effects.clone();
-    answer_account_requests(&mut h, startup);
-    open_project(&mut h, files);
-    complete_layout(&mut h);
+    let mut account = account::Fixture::default();
+    answer_account_requests(&mut h, startup, &mut account);
+    complete_layout(&mut h, &mut account);
+    open_project(&mut h, files, &mut account);
+    if choose_editor {
+        choose_editor_page(&mut h);
+    }
     h
 }
 
@@ -56,15 +64,17 @@ fn launch_on(extra: &[(&str, &str)], mut host: Box<dyn Host>) -> Harness {
     let launched = rt.launch(&mut *host, LaunchOptions::headless(7, 1_000.0));
     let mut h = Harness { rt, host, time: 1_000.0, launched };
     let startup = h.launched.effects.clone();
-    answer_account_requests(&mut h, startup);
-    open_project(&mut h, files);
-    complete_layout(&mut h);
+    let mut account = account::Fixture::default();
+    answer_account_requests(&mut h, startup, &mut account);
+    complete_layout(&mut h, &mut account);
+    open_project(&mut h, files, &mut account);
+    choose_editor_page(&mut h);
     h
 }
 
-fn open_project(h: &mut Harness, files: Vec<(String, Vec<u8>)>) {
+fn open_project(h: &mut Harness, files: Vec<(String, Vec<u8>)>, account: &mut account::Fixture) {
     use desen_frame::{DataPart, DataReply, Request, StoreOperation};
-    let open = h.find(&format!("{ROOT}/projects-surface/.actions/import"));
+    let open = h.find("screens/projects.dsn#projects/actions/import");
     let result = press(h, open);
     let request = result
         .effects
@@ -77,31 +87,50 @@ fn open_project(h: &mut Harness, files: Vec<(String, Vec<u8>)>) {
     let value = account::files(files);
     h.time += 1.0;
     let result = h.rt.data_task(&mut *h.host, h.time, &DataReply { request, part: DataPart::End { value } });
-    answer_account_requests(h, result.effects);
+    answer_account_requests(h, result.effects, account);
+    complete_layout(h, account);
     assert!(h.diagnostics().is_empty(), "the chosen project opens");
 }
 
-fn complete_layout(h: &mut Harness) {
-    h.time += 1.0;
-    h.rt.begin_task(&mut *h.host, TaskKind::Layout, h.time);
-    h.rt.history_layout_complete();
-    h.rt.layout_completed(&mut *h.host);
-    let result = h.rt.end_task(&mut *h.host);
-    answer_account_requests(h, result.effects);
+/// The headless layout host explicitly reports the active destination's
+/// visibility at the same runtime boundary used by the actual engine.
+fn complete_layout(h: &mut Harness, account: &mut account::Fixture) {
+    for _ in 0..8 {
+        let active = h.rt.root();
+        h.time += 1.0;
+        h.rt.begin_task(&mut *h.host, TaskKind::Layout, h.time);
+        for root in h.rt.things().into_iter().filter(|thing| thing.parent.is_none()) {
+            h.rt.set_on_screen(root.thing, Some(root.thing) == active);
+        }
+        h.rt.history_layout_complete();
+        h.rt.layout_visibility(&mut *h.host);
+        h.rt.layout_completed(&mut *h.host);
+        let result = h.rt.end_task(&mut *h.host);
+        answer_account_requests(h, result.effects, account);
+        if h.rt.root() == active {
+            return;
+        }
+    }
+    panic!("the chosen project did not settle after layout");
 }
 
-fn answer_account_requests(h: &mut Harness, effects: Vec<Effect>) {
+fn answer_account_requests(h: &mut Harness, effects: Vec<Effect>, account: &mut account::Fixture) {
     use desen_frame::Request;
     use std::collections::VecDeque;
     let mut pending: VecDeque<_> = effects.into();
     while let Some(effect) = pending.pop_front() {
         let Effect::Request(Request::Http(request)) = effect else { continue };
-        for response in account::responses(&request) {
+        for response in account.responses(&request) {
             h.time += 1.0;
             let result = h.rt.response_task(&mut *h.host, h.time, &response);
             pending.extend(result.effects);
         }
     }
+}
+
+fn choose_editor_page(h: &mut Harness) {
+    let row = h.find(&format!("{ROOT}/sidebar/pages-panel/page{}/.body/name", key("playground")));
+    press(h, row);
 }
 
 /// The canvas nodes of the editor's `$canvas`, in pre-order.
@@ -239,27 +268,39 @@ fn drawn(h: &mut Harness, id: &str) -> ThingRef {
 /// and nothing is stored.
 #[test]
 fn opening_the_app_package_lists_its_entry_page_and_templates() {
-    let mut h = launch();
+    let mut h = launch_project(false);
     let diagnostics = h.diagnostics();
     assert!(diagnostics.is_empty(), "{diagnostics:#?}");
-    assert!(h.launched.effects.iter().all(|effect| matches!(effect, Effect::Request(desen_frame::Request::Http(request)) if request.method == desen_frame::HttpMethod::Get)), "launch only reads the existing account session");
+    assert!(
+        matches!(
+            h.launched.effects.as_slice(),
+            [Effect::Request(desen_frame::Request::Navigation {
+                operation: desen_frame::NavigationOperation::Replace,
+                url: Some(url),
+                input: None,
+            })] if url == "/login"
+        ),
+        "launch sets the entry address; the session check starts after layout"
+    );
     assert!(h.rt.storage_snapshot().is_empty());
     let rows: Vec<ThingRef> = copies(&h, &pages_prefix())
         .into_iter()
         .map(|r| h.find(&format!("{}/.body/name", h.rt.identity(r).unwrap())))
         .collect();
     let labels: Vec<Value> = rows.iter().map(|&r| h.leaf(r, "accessibility.label")).collect();
-    assert_eq!(labels, [text("playground")]);
+    assert_eq!(labels, [text("login"), text("playground"), text("projects")]);
     let current: Vec<Value> = rows.iter().map(|&r| h.leaf(r, "accessibility.state.current")).collect();
-    assert_eq!(current, [Value::Boolean(true)], "the entry screen's page is open");
+    assert_eq!(
+        current,
+        [Value::Boolean(true), Value::Boolean(false), Value::Boolean(false)],
+        "the entry screen's page is open"
+    );
     let templates: Vec<ThingRef> = copies(&h, &templates_prefix())
         .into_iter()
         .map(|r| h.find(&format!("{}/.body/name", h.rt.identity(r).unwrap())))
         .collect();
     let labels: Vec<Value> = templates.iter().map(|&r| h.leaf(r, "accessibility.label")).collect();
     let names = [
-        "account-login",
-        "account-projects",
         "declaration-editor",
         "example-editor",
         "example-name",
@@ -281,16 +322,16 @@ fn opening_the_app_package_lists_its_entry_page_and_templates() {
     assert!(templates.iter().all(|&r| h.leaf(r, "accessibility.state.current") == Value::Boolean(false)));
     assert_eq!(selection(&mut h), Value::None);
     assert!(h.rt.find(&format!("{ROOT}/properties-panel")).is_none(), "nothing is selected at launch");
+    let login = drawn(&mut h, "pages/login.dsn#login[default]/form/title");
+    assert_eq!(h.leaf(login, "content.text.value"), text("Welcome to Desen"));
+    choose_editor_page(&mut h);
     // The canvas's root is the page file's root thing, drawn on the board
     // in its main example.
     let root = canvas_node(&mut h, EMPTY);
     assert_eq!((field(&root, "source"), field(&root, "template")), (text(SOURCE), Value::None));
     let board = h.find(&format!("{ROOT}/stage/workspace/board{}", key(EMPTY)));
     assert_eq!(h.leaf(board, "identity.id"), text(EMPTY));
-    // The drawn initial state shows the login; the authored in-use example
-    // carries the editor's panel titles and toolbar.
-    let login = drawn(&mut h, &format!("{EMPTY}/login-surface/login/.title"));
-    assert_eq!(h.leaf(login, "content.text.value"), text("Welcome to Desen"));
+    // The authored in-use example carries the editor's panels and toolbar.
     for (id, label) in [
         ("sidebar/pages-panel/header/title", "Pages"),
         ("sidebar/layers-panel/title", "Layers"),
@@ -325,8 +366,8 @@ fn the_drawn_editor_opens_no_project() {
         text("playground"),
         "the running editor's project"
     );
-    assert_eq!(copies(&h, &pages_prefix()).len(), 1);
-    assert_eq!(copies(&h, &templates_prefix()).len(), 18);
+    assert_eq!(copies(&h, &pages_prefix()).len(), 3);
+    assert_eq!(copies(&h, &templates_prefix()).len(), 16);
     let nodes = drawn_nodes(&mut h);
     let ids: Vec<String> = nodes
         .iter()
@@ -366,19 +407,58 @@ fn the_drawn_editor_opens_no_project() {
     assert_eq!(h.diagnostics(), Vec::<String>::new());
 }
 
-/// 08 §8.11 item 3: New project replaces the document with the smallest
-/// draft under the identity chosen in its dialog: its manifest and empty `pages/page-1.dsn`,
-/// with no thing and no entry screen. The first page is
-/// open, nothing is selected, and no reason is shown.
+/// 08 §8.11 item 3: New project opens a new Editor with the smallest draft
+/// under the identity chosen in its dialog: its manifest and empty
+/// `pages/page-1.dsn`, with no thing and no entry screen. The covered Editor
+/// keeps its document and history; the new Editor has no selection or reason.
 #[test]
 fn new_project_holds_only_the_manifest_and_an_empty_page() {
+    fn subtree(h: &Harness, root: ThingRef) -> Vec<ThingRef> {
+        let mut pending = vec![root];
+        let mut things = Vec::new();
+        while let Some(thing) = pending.pop() {
+            things.push(thing);
+            pending.extend(h.rt.children(thing).into_iter().rev());
+        }
+        things
+    }
+    fn find(h: &Harness, root: ThingRef, identity: &str) -> ThingRef {
+        subtree(h, root)
+            .into_iter()
+            .find(|&thing| h.rt.identity(thing).as_deref() == Some(identity))
+            .unwrap_or_else(|| panic!("no active thing {identity}"))
+    }
+    fn replay(h: &mut Harness, owner: ThingRef, redo: bool) {
+        h.time += 16.0;
+        h.rt.begin_task(&mut *h.host, TaskKind::Input { activation: true }, h.time);
+        h.rt.history_input(HistoryInput::Keyboard);
+        assert!(h.rt.history_undo(&mut *h.host, owner, redo));
+        h.rt.end_task(&mut *h.host);
+        assert!(h.diagnostics().is_empty());
+    }
     let mut h = launch();
-    let root = h.find(ROOT);
-    let before = h.state(root, "document");
-    let new = h.find(&format!("{ROOT}/sidebar/project-panel/header/new"));
+    let previous = h.rt.root().expect("the active Editor");
+    let before = h.state(previous, "document");
+    let add_page = find(&h, previous, &format!("{ROOT}/sidebar/pages-panel/header/create-page"));
+    press(&mut h, add_page);
+    let edited = h.state(previous, "document");
+    assert_ne!(edited, before, "the real Page command creates an undoable edit");
+    assert_eq!(h.rt.history_nearest(previous, false), Some(previous));
+    replay(&mut h, previous, false);
+    assert_eq!(h.state(previous, "document"), before);
+    assert_eq!(h.rt.history_nearest(previous, true), Some(previous));
+    let projects = find(&h, previous, &format!("{ROOT}/sidebar/project-panel/projects"));
+    assert_eq!(h.leaf(projects, "existence.enabled"), Value::Boolean(true));
+    press(&mut h, projects);
+    let mut account = account::Fixture::default();
+    complete_layout(&mut h, &mut account);
+    let project_screen = h.rt.root().expect("the active Projects destination");
+    let project_root = "screens/projects.dsn#projects";
+    assert_eq!(h.rt.identity(project_screen).as_deref(), Some(project_root));
+    let new = find(&h, project_screen, &format!("{project_root}/actions/new"));
     press(&mut h, new);
-    assert_eq!(h.state(root, "document"), before, "opening the dialog keeps the current project");
-    let package = h.find(&format!("{ROOT}/new-project/.package/text"));
+    assert_eq!(h.state(previous, "document"), before, "opening the dialog keeps the covered project");
+    let package = find(&h, project_screen, &format!("{project_root}/new-project/.package/text"));
     press(&mut h, package);
     assert_eq!(h.leaf(package, "accessibility.label"), text("Package (owner/name)"));
     assert_eq!(h.rt.builtin_write(&mut *h.host, package, leaf!("input.value"), text("")), Ok(true));
@@ -386,9 +466,18 @@ fn new_project_holds_only_the_manifest_and_an_empty_page() {
         h.rt.builtin_write(&mut *h.host, package, leaf!("input.value"), text("desen/playground")),
         Ok(true)
     );
-    let create = h.find(&format!("{ROOT}/new-project/.actions/create"));
+    let create = find(&h, project_screen, &format!("{project_root}/new-project/.actions/create"));
     let result = press(&mut h, create);
-    answer_account_requests(&mut h, result.effects);
+    answer_account_requests(&mut h, result.effects, &mut account);
+    complete_layout(&mut h, &mut account);
+    let root = h.rt.root().expect("the new active Editor destination");
+    assert_ne!(root, previous, "each project has an independent Editor mount");
+    assert_eq!(h.rt.identity(root).as_deref(), Some(ROOT));
+    assert!(h.rt.is_mounted(previous), "the previous Editor remains covered");
+    assert_eq!(h.state(previous, "document"), before);
+    assert_eq!(h.rt.history_nearest(previous, true), Some(previous));
+    assert_eq!(h.rt.history_nearest(root, false), None, "the new document has no Undo step");
+    assert_eq!(h.rt.history_nearest(root, true), None, "the new document has no Redo step");
     let document = h.state(root, "document");
     let written = crate::eval::package_map::written_value(&document).unwrap_or_else(|_| panic!("a document"));
     let printed = crate::syntax::lines::print_package(&written.package).expect("a normal form");
@@ -403,12 +492,31 @@ fn new_project_holds_only_the_manifest_and_an_empty_page() {
     assert!(written.files.is_empty(), "no asset or vendored file");
     assert_eq!(crate::check::check_package(&written.package), Vec::new(), "it checks clean");
     assert_eq!(h.state(root, "page"), Value::None);
-    assert_eq!(selection(&mut h), Value::None);
+    assert_eq!(h.state(root, "selection"), Value::None);
     assert_eq!(h.state(root, "projectError"), Value::None);
-    assert_eq!(copies(&h, &pages_prefix()).len(), 1);
-    assert!(layer_labels(&mut h).is_empty());
-    assert!(drawn_nodes(&mut h).is_empty());
+    let active = subtree(&h, root);
+    assert_eq!(copies(&h, &pages_prefix()).into_iter().filter(|thing| active.contains(thing)).count(), 1);
+    assert!(copies(&h, &layers_prefix()).into_iter().all(|thing| !active.contains(&thing)));
+    assert_eq!(h.state(root, "nodes"), Value::list(Vec::new()));
     assert!(written.package.manifest.options.iter().all(|(key, _)| key != "entry"));
+    h.time += 16.0;
+    h.rt.begin_task(&mut *h.host, TaskKind::Input { activation: false }, h.time);
+    assert!(h.rt.history_back(&mut *h.host, "/projects"));
+    let result = h.rt.end_task(&mut *h.host);
+    answer_account_requests(&mut h, result.effects, &mut account);
+    complete_layout(&mut h, &mut account);
+    assert_eq!(h.rt.root(), Some(project_screen));
+    assert!(!h.rt.is_mounted(root), "Back pops the new Editor");
+    let back = find(&h, project_screen, &format!("{project_root}/header/back"));
+    let result = press(&mut h, back);
+    answer_account_requests(&mut h, result.effects, &mut account);
+    complete_layout(&mut h, &mut account);
+    assert_eq!(h.rt.root(), Some(previous), "Back returns to the same previous Editor mount");
+    assert_eq!(h.state(previous, "document"), before);
+    replay(&mut h, previous, true);
+    assert_eq!(h.state(previous, "document"), edited, "the previous edit's Redo was preserved");
+    replay(&mut h, previous, false);
+    assert_eq!(h.state(previous, "document"), before, "Undo restores that Editor's baseline");
 }
 
 /// A screen of a test package whose root fills its window and shows the
@@ -610,20 +718,10 @@ fn layers_show_the_open_page_tree_root_first() {
         "new-project",
         "project-history",
         "project-publish",
-        "login-surface",
-        "login",
-        "title",
-        "description",
-        "email-label",
-        "email",
-        "text",
-        "password-label",
-        "password",
-        "text",
-        "error",
-        "submit",
+        "session-status",
+        "message",
+        "retry",
         "label",
-        "projects-surface",
     ];
     assert_eq!(layer_labels(&mut h), names.map(text));
     let depth = |h: &mut Harness, id: &str| {
@@ -636,10 +734,10 @@ fn layers_show_the_open_page_tree_root_first() {
     assert_eq!(depth(&mut h, &label), Value::Number(24.0 + 5.0 * 12.0));
     let nested_label = format!("{IN_USE}/stage/toolbar/.add/.label");
     assert_eq!(depth(&mut h, &nested_label), Value::Number(24.0 + 4.0 * 12.0));
-    let title = format!("{EMPTY}/login-surface/login/.title");
-    assert_eq!(depth(&mut h, &title), Value::Number(24.0 + 3.0 * 12.0));
-    let submit_label = format!("{EMPTY}/login-surface/login/.submit/.label");
-    assert_eq!(depth(&mut h, &submit_label), Value::Number(24.0 + 4.0 * 12.0));
+    let message = format!("{ROOT}/session-status/message");
+    assert_eq!(depth(&mut h, &message), Value::Number(24.0 + 2.0 * 12.0));
+    let retry_label = format!("{EMPTY}/session-status/retry/.label");
+    assert_eq!(depth(&mut h, &retry_label), Value::Number(24.0 + 3.0 * 12.0));
 }
 
 /// 08 §9.4 item 4: a Layers row shows an instance's template by its name,

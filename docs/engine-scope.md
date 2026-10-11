@@ -2,9 +2,15 @@
 
 Son güncelleme: 2026-10-11
 
-İlk engine'in [Desen App](../app/project/desen.package/)'i çalıştırmak için gerçeklemesi gereken language 1 alt kümesi. Alt küme iki kaynaktan çıkar: package'ın gerçekten kullandıkları ve onların altında engine'in yapması gerekenler. Kurallar spec'tedir; bu doküman sadece hangilerinin ilk engine'e girdiğini söyler ve section'lara bağlanır. Engine 1.0 yine language 1'in tamamını gerçekler; bu alt küme ilk kabul testinin ([sürüm 1](../app/docs/version-1.md)) sınırıdır ve [engineering.md](engineering.md)'deki adımların sırasını izler.
+Bu build'in uyguladığı language 1 kapsamı. Desen App genel mimarinin kanıt uygulamasıdır; destek App'e özel değildir. Hedef language 1'in tamamıdır. Kurallar normatif spec'tedir; burada uygulanan yetenekler ve henüz desteklenmeyen yapılar listelenir. İlk kabul tabanı [sürüm 1](../app/docs/version-1.md) ve [engineering.md](engineering.md) belgesindedir.
 
 App’in kaynak alanı `app/` altında ayrıdır. Bu belge motorun genel yeteneklerini anlatır; motor App paketini, arayüzünü veya kabul testlerini içe almaz ([kaynak sınırı](decisions/app-source-boundary.md)).
+
+## Sayfa geçişleri
+
+`navigate screen [arguments] [replace]` ve `navigate back`, açık `navigation.transition: instant` ile çalışır. Destination'lar bağımsız mount taşır; örtülen destination'ın state'i, geri alma ve odağı korunur. `navigation.history` gerçek stack'i okur. Genel typed route eşleştirmesi launch ve çalışan link'lerde uygulanır. Web shell URL'yi ve geri/ileri geçmişini aynı core stack'ine bağlar; sayfa geçişinde engine veya WASM yeniden yüklenmez. `open url` izinli scheme ve gerçek kullanıcı etkinleştirmesiyle çalışır. Overlay `open`, `close` ve animasyonlu screen geçişleri henüz R7403 verir.
+
+`lifecycle.appear/disappear`, gerçek yerleşimde görünürlük değişince tüm Thing'lerde çalışır; örtülme ve geri dönüş de buna dahildir. Unmount, son yerleşimde görünür olan Thing'in `disappear` olayını `destroy` öncesinde çalıştırır. `lifecycle.update` bildirimi henüz uygulanmadı.
 
 ## Tam olanlar ve alt küme olanlar
 
@@ -61,22 +67,19 @@ Yayınlama App'in genel contract action'ıdır. Genel binding adapter gerçek HT
 
 **Key biçimleri** ([01](language/01-syntax.md) §6.12, [06](language/06-behavior.md) §3):
 - Kullanılanlar: plain key (leaf, shorthand'li group, alias, mode group, declaration, `structure.each`); argümansız event key (`interaction.pointer.click`, `input.commit`, `lifecycle.mount`, `lifecycle.layout`); filtreli `interaction.keyboard.shortcut`; `events.on.<name>`; `logic.when(e, changes)`. Runtime filtreli `key` ve `shortcut` satırlarını capture ve listen dahil aynı dispatch'te seçer.
-- Runtime'a gerekmeyenler: rising-edge `logic.when(c)`. `network.response($h)` desteklenen sistem ve contract action handle'larının son cevabını teslim eder.
 
 **Değerler ve ifadeler:**
 - Literal'ler: number (`-16` dahil), px length olarak number, duration (`16ms`, `500ms`), `#RRGGBB` color, text ve interpolation (text, number, path, symbol; [05](language/05-expressions-types-functions.md) §11), boolean, `none`, symbol, path değeri (`structure.each`), list, record, noktalı key'li record (`structure.example`) ([01](language/01-syntax.md) §5).
 - Declaration değerleri: `state.local`, `state.derived`, `state.persistence` (`key "…"`), `state.history`, default'lu `structure.parameters`, payload'lı `events.custom` ([04](language/04-state-data-contract.md) §1.2). `structure.each` repeat'i `as $a, $b` ve `key e` ile ([03](language/03-things.md) §8).
 - İfadeler: `$x`, `self`, `event`, `@name`, `@{e}`; member erişimi, capability okuması ve parametreli readout çağrısı ([05](language/05-expressions-types-functions.md) §6); `m[k]`, `xs[i]`, `x[tree f: v]` (§9); bir ve iki parametreli lambda'lar (§14.4); `+ - *`, `== != > >=`, `in`, `not in`, `and or not`, `??`, `? :` (§7); subject ve guard `match`, pattern olarak symbol, `a | b`, type test (`expr`) ve `_` (§10); narrowing (§8.5); `any` cast'leri (§12).
-- Runtime'a gerekmeyenler: `/`, `< <=`, tuple `match`, `var()`, `parent`, `.parent`, `.$x`, copy key'leri, `alias::`, hole, angle, `%` length, `fr`.
 - `file` değerleri ([05](language/05-expressions-types-functions.md) §3.6): `name`, `type` ve `size` okunur. Bu engine image çözmez; PNG ya da JPEG imzalı bir dosyanın `image` alanını okumak runtime'da R7403'tür.
 
 **Type'lar** ([05](language/05-expressions-types-functions.md) §3–§5): `text`, `number`, `boolean`, `length`, `path`, `time`, `duration`, `file`, `handle<T>`, `any`, `list<T>`, `map<T>`, `T?`, symbol union, inline record type; engine type'ları `desen::Point`, `desen::Rect`, `desen::SchemaEntry`, `desen::SchemaArgument`, `desen::Diagnostic`, `desen::Package`, `desen::Page`, `desen::Thing`, `desen::CanvasNode` (keyed, `key id`), `desen::Scope`, `desen::Example` ve `desen::Command` (§4; [08](language/08-document-editor.md) §1, §8.3, §9.2).
 
 **Action kelimeleri** ([06](language/06-behavior.md) §2):
-- Kullanılanlar: `set` (lvalue adımları `.f`, `[k]`, `[tree f: v]`; olmayan map key'ini yaratır), `let`, `add … to` (list), `remove … from` (map key'i), `emit N` ve `emit N { … }`, `if … then … else …`, action slot'unda guard `match`, action listeleri (boş `[]` kol değeri dahil), `undo`, `redo`, `clear-history` ve `prevent`; `invoke` (dosya/klasör seçimi, sürümlü depo ve stream olmayan contract action'ları) ve `cancel`.
+- Kullanılanlar: `set` (lvalue adımları `.f`, `[k]`, `[tree f: v]`; olmayan map key'ini yaratır), `let`, `add … to` (list), `remove … from` (map key'i), `emit N` ve `emit N { … }`, `if … then … else …`, action slot'unda guard `match`, action listeleri (boş `[]` kol değeri dahil), `undo`, `redo`, `clear-history`, `prevent`, action `each`, `navigate screen [arguments] [replace]`, `navigate back` ve `open url`; `invoke` (dosya/klasör seçimi, sürümlü depo ve stream olmayan contract action'ları) ve `cancel`.
 - `focus` ve literal `focus none` genel odak isteklerini üretir; istekler ilk layout pass'inden sonra uygulanır.
 - `copy` text veya JSON'a eşlenebilen değeri gesture chain içinde commit'te panoya yazar; özel JSON girdisi aynı package'a yapılan paste'te, sistem panosunun metni hâlâ eşleşiyorsa okunur. Handle sonucu bekleyen `copy` henüz desteklenmez (R7403).
-- Runtime'a gerekmeyenler: `toggle`, `increment`, `show`, `hide`, `scroll`, `navigate`, `open`, `reload`, action `each`, `after`, `every`, `debounce`, `throttle`, `close`. `stop` genel dispatch'te çalışır.
 
 **Yapı** ([03](language/03-things.md)):
 - Template ve instance: `structure.template`, `structure.parameters`, argument'lar, `structure.example` (§2–§4, §6).
@@ -107,8 +110,9 @@ Desen App'in yazdığı ve okuduğu path'ler, domain'e göre:
 | LOGIC | `logic.when(e, changes)` | `event.value`, `event.previous` | [07](language/07-runtime.md) §6 |
 | EVENTS | `events.custom` (payload'lı), `events.on.<name>` | `event.value` | [06](language/06-behavior.md) §4.8 |
 | DATA | — | `data.schema.entries`, `data.package.files` (global) | [schema/04](language/schema/04-state-logic-data.md) DATA |
+| NAVIGATION | `navigation.route`, `.transition: instant` | `navigation.history` | [schema/04](language/schema/04-state-logic-data.md) N1–N4, B3 |
 | ACCESSIBILITY | `accessibility.role` (`heading`, `button`, `toolbar`), `.label`, `.state.selected`, `.state.current`, `.state.pressed` | — | [schema/05](language/schema/05-motion-responsive-system-structure.md) A1–A4 |
-| LIFECYCLE | `lifecycle.layout` (tamamlanan boyutlandırmayı yazar) | — | [07](language/07-runtime.md) §8.3 |
+| LIFECYCLE | `lifecycle.appear`, `.disappear` (oturum kontrolü ve iptal); `.layout` (tamamlanan boyutlandırmayı yazar) | — | [07](language/07-runtime.md) §7.2–§7.3, §8.3–§8.4 |
 | STRUCTURE | `structure.screen`, `.template`, `.instance`, `.parameters`, `.example`, `.each`, `.spread` | — | [03](language/03-things.md) |
 
 - **Convention'lar** ([schema/03](language/schema/03-interaction-input.md) Evrensel davranışlar): C1 (butonlar ve satırlar), C13 (clipboard), C14 (üç scroller), C15 (canvas zoom'u), C17 (satır input'u).
@@ -231,7 +235,7 @@ Taşıma sırasında ilgili scroller'lar ve son hareketi/iptali gösteren layout
 **Launch ve determinizm:**
 - `load`: archive, header, parse, check ve compile ([09](language/09-engine-publish-security.md) §7.1–§7.3); hash doğrulaması henüz yoktur; `bindings` çalışan package'ın adapter'ına yüklenir.
 - Bu engine'in gerçeklemediği bir yapıyı kendi kodunda kullanan package load'da reddedilir: her kullanım konumuyla R7403'tür, `load-result`'ın sebebi `engine`'dir ([09](language/09-engine-publish-security.md) §7.3). `desen check` aynı kullanımları bildirir. Bu yapılar:
-  - `scroll`, `navigate`, `open`, `close`, handle sonucu bekleyen `copy`, `reload`, `after`, `every`, `debounce` ve `throttle` action'ları;
+  - `scroll`, overlay açan `open`, `close`, handle sonucu bekleyen `copy`, `reload`, `after`, `every`, `debounce` ve `throttle` action'ları;
   - Dosya/klasör seçimi, dosya kaydı ve sürümlü depo dışındaki system `invoke` action'ları; sonucu stream olan contract `invoke` çağrıları;
   - `data.binding` key'i ve manifest'in `uses` item'ı;
   - `lower`, `upper`, `format-number`, `format-time`, `relative-day`, `format-relative` ve `highlight` function'ları; `numeric` ve `url` biçiminde `parse`; zone'u literal `utc` olmayan `time-parts` ve `make-time`.
@@ -300,15 +304,15 @@ Kodların anlamı ve seviyesi [10](language/10-diagnostics.md) §6'dadır.
 
 **Shell → core** ([09](language/09-engine-publish-security.md) §4):
 - `load`: `DSNPKG1` archive'ı (§7.1); `hash` yok. `bindings` çalışan package için verilen dosyadır; core onu adapter'a verir.
-- `launch`: tarayıcının kriptografik rastgelelik kaynağından `seed`, tam environment, storage snapshot'ı, `deep-link: none`, `cursors`.
-- `input`: mouse `pointer`'ı (`down`, `move`, `up`, `cancel`, `leave`), `wheel` (`phase` `none`), `key` (mod+v'de `clipboard` alanıyla), text olayları (§6.2), `clipboard`, `select-all`.
+- `launch`: shell'in kriptografik rastgelelik kaynağından `seed`, tam environment, storage snapshot'ı, varsa package'a göre `deep-link` ve `cursors`.
+- `input`: mouse `pointer`'ı (`down`, `move`, `up`, `cancel`, `leave`), `wheel` (`phase` `none`), `key` (mod+v'de `clipboard` alanıyla), text olayları (§6.2), `clipboard`, `select-all`, `back`, `deep-link` ve hedef URL taşıyan `history-back`.
 - `environment`: `desen::Environment` alanları (`platform.shell: web`), platform ayarları (tarayıcının açmadıkları `none`'dır ve fallback sabitleri kullanılır; [07](language/07-runtime.md) §17), `suspended`.
 - `tick`: vsync'te ([07](language/07-runtime.md) §2.3).
-- `data`: desteklenen sistem isteklerinin sonuçları genel request handle'larına ve `network.response` dinleyicilerine gider. `response`: stream olmayan contract HTTP cevabının başlığı, byte parçaları, ilerlemesi ve terminal sonucu handle'a gider. Gerekmeyenler: `drop`, `assist`, `back`, `deep-link`. macOS shell trackpad pinch'ini `gesture` olarak gönderir.
+- `data`: desteklenen sistem isteklerinin sonuçları genel request handle'larına ve `network.response` dinleyicilerine gider. `response`: stream olmayan contract HTTP cevabının başlığı, byte parçaları, ilerlemesi ve terminal sonucu handle'a gider. `drop` ve `assist` shell bağlantıları henüz tamamlanmadı. macOS shell trackpad pinch'ini `gesture` olarak gönderir.
 
 **Core → shell** ([09](language/09-engine-publish-security.md) §5):
 - `frame`, `inputs` (consumed), `schedule`, `diagnostics`, `load-result`.
-- Request'ler: `storage-write`, `clipboard-write`, `cursor`, `text-input`, `edit-menu`, `edit-menu-close`, `file-open`, `directory-open`, `file-save`, `open-url`, `store` ve `request-cancel`. Tarayıcı native edit menüsünü istek üzerine açamaz; web shell `edit-menu`'yü yok sayar (§5.10).
+- Request'ler: `storage-write`, `clipboard-write`, `cursor`, `text-input`, `edit-menu`, `edit-menu-close`, `file-open`, `directory-open`, `file-save`, `open-url`, `navigation`, `store` ve `request-cancel`. Tarayıcı native edit menüsünü istek üzerine açamaz; web shell `edit-menu`'yü yok sayar (§5.10).
 - `system.file.save`: kullanıcı gesture'ında ad ve tam olarak bir `content` veya `url`; content UTF-8 text ya da file byte'larıdır. URL yalnız HTTPS ve media izniyle alınır; cookie, referrer ve redirect yoktur. Web save picker ya da indirme; macOS save picker, geçici dosyadan atomik yazma ve URL için disk üzerinde streaming kullanır. `handle<none>` picker yolunda yazma kapandıktan, web indirme fallback'inde tarayıcıya teslimden sonra gelir; fallback diske kayıt makbuzu vermez. İptal desteklenir ([schema/05](language/schema/05-motion-responsive-system-structure.md) S05, [09](language/09-engine-publish-security.md) §5.3).
 - Web shell ilettiği input'ların tarayıcı default'larını engeller; mod+v'nin keydown'ı hariç, çünkü paste içeriğini tarayıcının `paste` olayı getirir. Canvas ctrl+wheel'i tükettiği için sayfa zoom'u olmaz (§5.10).
 - `semantics`: core üretir; web shell'in onu tarayıcının accessibility ağacına bağlaması Bu sürümün dışındadır.
@@ -326,7 +330,7 @@ Kodların anlamı ve seviyesi [10](language/10-diagnostics.md) §6'dadır.
 - Variables, token'lar ve mode'lar ([02](language/02-package.md) §8, [04](language/04-state-data-contract.md) §7).
 - Dependency'ler, vendoring, library'ler, renames ([02](language/02-package.md) §5.4–§6); embedded package'lar ([07](language/07-runtime.md) §13).
 - Asset'ler ve çözülmeleri ([02](language/02-package.md) §7); image, vector, video, audio, canvas shape'leri, embedded content ([schema/02](language/schema/02-appearance-content.md)).
-- Navigation: route'lar, deep link'ler, birden çok destination, overlay layer'lar ([03](language/03-things.md) §12–§14, [07](language/07-runtime.md) §10).
+- Navigation'ın overlay layer'ları ve animasyonlu geçişleri ([03](language/03-things.md) §12–§14, [07](language/07-runtime.md) §10). Route, deep link ve bağımsız destination desteği yukarıda tanımlıdır.
 - Motion ([schema/05](language/schema/05-motion-responsive-system-structure.md) 18) ve manipulation'ın rotate, drag and drop, reorder, selection scope'ları ([schema/03](language/schema/03-interaction-input.md) 08). `movable` ve `resizable` genel desteği yukarıda tanımlıdır.
 - Timer'lar ve yukarıda desteklendiği belirtilmeyen sistem handle'ları ([06](language/06-behavior.md) §2.6, §2.8, §3.6).
 - Dosya/klasör seçimi, dosya kaydı ve sürümlü depo dışındaki system request'leri ve izinler ([schema/05](language/schema/05-motion-responsive-system-structure.md) 21, [09](language/09-engine-publish-security.md) §12).

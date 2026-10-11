@@ -60,6 +60,10 @@ impl Cloud {
         Self::anonymous_with_registry("https://registry.fixture.test/")
     }
 
+    pub fn create_account(&self, email: &str, name: &str, password: &str) -> Json {
+        App::create_account(&self.root, email, name, password).unwrap()
+    }
+
     fn anonymous_with_registry(registry_url: &str) -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         let root = std::env::temp_dir().join(format!(

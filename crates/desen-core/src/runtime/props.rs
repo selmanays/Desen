@@ -93,7 +93,12 @@ fn param(cx: &mut Cx<'_>, g: &mut G, copy: CopyId, index: usize) -> EvalResult<V
         None => def.layer.params.get(index),
     }
     .ok_or_else(missing)?;
-    let argument = def.arguments.iter().find(|(name, _)| *name == decl.name).map(|(_, v)| v.clone());
+    let argument =
+        cx.w.slot(slot)
+            .and_then(|s| s.arguments.as_ref())
+            .and_then(|args| args.get(&decl.name))
+            .cloned()
+            .or_else(|| def.arguments.iter().find(|(name, _)| *name == decl.name).map(|(_, v)| v.clone()));
     let value = match argument {
         Some(argument) => eval_at(cx, g, Site::Copy(copy, LayerKind::Own), &argument)?,
         None => Value::None,
@@ -992,6 +997,9 @@ pub(crate) fn global(cx: &mut Cx<'_>, g: &mut G, path: &'static str) -> EvalResu
 /// A per-thing readout the engine stage maintains; unset readouts read
 /// their schema default (schema/00 §10.5).
 pub(crate) fn readout(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, path: &'static str) -> EvalResult<Value> {
+    if path == "navigation.current" && cx.w.canvas.is_none() {
+        return super::navigation::current(cx, g, thing);
+    }
     let cell = readout_cell(cx, g, thing, path).ok_or_else(missing)?;
     cx.read(g, cell)
 }

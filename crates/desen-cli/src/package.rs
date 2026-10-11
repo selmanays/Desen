@@ -381,8 +381,7 @@ mod tests {
                      make it focusable or give it an interactive role.\n";
         let upper =
             "pages/home.dsn:5:23: E R7403 The function `upper` is not implemented by this engine build.\n";
-        let navigate =
-            "pages/home.dsn:6:30: E R7403 The action `navigate` is not implemented by this engine build.\n";
+        let navigate = "pages/home.dsn:6:30: E R7403 Navigation with a transition other than literal `instant` is not implemented by this engine build.\n";
         let (out, exit) = check(&options, &dir);
         assert_eq!(exit, Exit::Failed);
         assert_eq!(out, format!("{press}{upper}{navigate}"));

@@ -21,7 +21,7 @@ use super::world::{
 };
 use crate::compile::{DefId, HandlerKind, ParamDecl, Program};
 use crate::reactive::NodeId;
-use crate::value::{DeepMap, List, ThingRef, Value};
+use crate::value::{DeepMap, List, Record, ThingRef, Value};
 
 /// RECURSION_DEPTH (07 §16).
 pub(crate) const RECURSION_DEPTH: usize = 64;
@@ -72,12 +72,28 @@ pub(crate) fn add_slot(
     lexical: Option<(ThingRef, LayerKind)>,
     def: DefId,
 ) -> SlotId {
+    add_slot_with_arguments(cx, g, parent, lexical, def, None)
+}
+
+pub(crate) fn add_root(cx: &mut Cx<'_>, g: &mut G, def: DefId, arguments: Record) -> SlotId {
+    add_slot_with_arguments(cx, g, None, None, def, Some(arguments))
+}
+
+fn add_slot_with_arguments(
+    cx: &mut Cx<'_>,
+    g: &mut G,
+    parent: Option<ThingRef>,
+    lexical: Option<(ThingRef, LayerKind)>,
+    def: DefId,
+    arguments: Option<Record>,
+) -> SlotId {
     // Its copies are made from the source as it is, renames included.
     let renames_seen = cx.w.rename_seq;
     let slot = cx.w.add_slot(Slot {
         def,
         parent,
         lexical,
+        arguments,
         source: None,
         applied_source: None,
         copies: Vec::new(),
@@ -524,6 +540,7 @@ pub(crate) fn mount(cx: &mut Cx<'_>, g: &mut G, copy: CopyId) -> Option<ThingRef
         holds: Default::default(),
         moved: Default::default(),
         visibility: None,
+        on_screen: false,
         watchers: Vec::new(),
         mount_seq: cx.w.mount_seq,
         identity,
@@ -796,6 +813,9 @@ pub(crate) fn unmount(cx: &mut Cx<'_>, g: &mut G, r: ThingRef) {
     if let Some(t) = cx.w.thing_mut(r) {
         t.listeners_detached = true;
     }
+    if cx.w.thing(r).is_some_and(|t| t.on_screen) {
+        dispatch::lifecycle(cx, g, r, "lifecycle.disappear");
+    }
     dispatch::lifecycle(cx, g, r, "lifecycle.destroy");
     for slot in children {
         bury_slot(cx, g, slot);
@@ -829,7 +849,7 @@ fn bury_thing(cx: &mut Cx<'_>, g: &mut G, r: ThingRef) {
 }
 
 /// Takes out a slot whose things are already unmounted, with its copies.
-fn bury_slot(cx: &mut Cx<'_>, g: &mut G, id: SlotId) {
+pub(crate) fn bury_slot(cx: &mut Cx<'_>, g: &mut G, id: SlotId) {
     let Some(slot) = cx.w.take_slot(id) else { return };
     for copy in &slot.copies {
         bury_copy(cx, g, *copy);
@@ -1125,9 +1145,13 @@ fn source_difference(cx: &mut Cx<'_>, g: &mut G, slot: SlotId) -> Option<bool> {
 }
 
 /// A maintenance transaction's structural pass (07 §8.1 item 2.2): walks
-/// the tree in pre-order and reconciles every dirty slot and copy.
+/// the mounted forest in pre-order and reconciles every dirty slot and copy.
 pub(crate) fn maintain(cx: &mut Cx<'_>, g: &mut G) {
-    let mut stack: Vec<ThingRef> = cx.w.root.into_iter().collect();
+    let mut stack: Vec<ThingRef> = if cx.w.destinations.is_empty() {
+        cx.w.root.into_iter().collect()
+    } else {
+        cx.w.destinations.iter().rev().map(|d| d.root).collect()
+    };
     while let Some(r) = stack.pop() {
         if !cx.w.is_mounted(r) {
             continue;

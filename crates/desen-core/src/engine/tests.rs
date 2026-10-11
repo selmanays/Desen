@@ -31,6 +31,7 @@ mod layout_completion;
 mod listing;
 mod movable;
 mod movable_camera;
+mod navigation;
 mod package;
 mod presentation;
 mod requests;
@@ -632,7 +633,10 @@ fn a_package_that_uses_what_this_build_lacks_does_not_load() {
         [
             ("R7401", "The package failed to load: it uses constructs this engine build does not implement."),
             ("R7403", "pages/home.dsn:4:23: The function `upper` is not implemented by this engine build."),
-            ("R7403", "pages/home.dsn:5:30: The action `navigate` is not implemented by this engine build."),
+            (
+                "R7403",
+                "pages/home.dsn:5:30: Navigation with a transition other than literal `instant` is not implemented by this engine build."
+            ),
         ]
     );
 }
@@ -1648,8 +1652,9 @@ fn a_pinch_zooms_the_playground_canvas_about_its_centre() {
     assert!(result.ok, "{:#?}", result.diagnostics);
     engine.send(launch(2.0, 1280.0, 800.0));
     let mut time = 3.0;
-    answer_app_requests(&mut engine, &mut time);
-    let import = engine.find("screens/playground.dsn#playground/projects-surface/.actions/import").unwrap();
+    let mut account = app_account::Fixture::default();
+    answer_app_requests(&mut engine, &mut time, &mut account);
+    let import = engine.find("screens/projects.dsn#projects/actions/import").unwrap();
     let rect = engine.bounds(import).unwrap();
     click(
         &mut engine,
@@ -1676,7 +1681,19 @@ fn a_pinch_zooms_the_playground_canvas_about_its_centre() {
             part: DataPart::End { value: app_account::files(files) },
         }),
     });
-    answer_app_requests(&mut engine, &mut time);
+    answer_app_requests(&mut engine, &mut time, &mut account);
+    let page =
+        engine.find("screens/playground.dsn#playground/sidebar/pages-panel/page[\"playground\"]").unwrap();
+    let rect = engine.bounds(page).unwrap();
+    click(
+        &mut engine,
+        time + 1.0,
+        2,
+        (rect.x + rect.width / 2.0) as f32,
+        (rect.y + rect.height / 2.0) as f32,
+    );
+    time += 2.0;
+    answer_app_requests(&mut engine, &mut time, &mut account);
     let workspace = engine.find("screens/playground.dsn#playground/stage/workspace").expect("the canvas");
     let canvas = |engine: &Engine| super::tree::Tree::new(engine.pipeline()).scroller(workspace).unwrap();
     let before = canvas(&engine);
@@ -1702,7 +1719,7 @@ fn a_pinch_zooms_the_playground_canvas_about_its_centre() {
     assert_ne!(after.offset, before.offset);
 }
 
-fn answer_app_requests(engine: &mut Engine, time: &mut f64) {
+fn answer_app_requests(engine: &mut Engine, time: &mut f64, account: &mut app_account::Fixture) {
     for _ in 0..8 {
         *time += 0.1;
         let out = tick(engine, *time);
@@ -1711,8 +1728,19 @@ fn answer_app_requests(engine: &mut Engine, time: &mut f64) {
             return;
         }
         for request in out.requests {
-            let Request::Http(request) = request else { panic!("normal HTTP fixture request") };
-            for response in app_account::responses(&request) {
+            if matches!(
+                request,
+                Request::Navigation { .. }
+                    | Request::Cursor { kind: Cursor::Default | Cursor::Pointer, image: None }
+            ) || matches!(
+                &request,
+                Request::TextInput(session)
+                    if session.phase == desen_frame::TextInputPhase::Open && !session.editable
+            ) {
+                continue;
+            }
+            let Request::Http(request) = request else { panic!("normal HTTP fixture request: {request:?}") };
+            for response in account.responses(&request) {
                 *time += 0.1;
                 engine.send(Message { t: *time, body: MessageBody::Response(response) });
             }

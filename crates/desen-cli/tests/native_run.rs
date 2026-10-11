@@ -15,6 +15,8 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use desen_core::base::archive::Archive;
+use desen_core::base::json::{Json, parse as parse_json};
+use desen_core::base::sha256::sha256;
 
 const MANIFEST: &str =
     "desen 1\n\npackage example/preview\n  version: \"1.0.0\"\n  engine: \"1.0\"\n  entry: home\n";
@@ -23,6 +25,7 @@ const BINDINGS: &str =
     r#"{"desen":1,"package":"example/preview","api":"https://api.example/","data":{},"actions":{}}"#;
 const SCRIPTS: &[&str] =
     &["desen.js", "engine.js", "wire.js", "worker.js", "worker-engine.js", "http.js", "keys.js", "store.js"];
+const INDEX: &str = include_str!("../../desen-shell-web/web/index.html");
 
 struct Fixture {
     root: PathBuf,
@@ -46,7 +49,7 @@ impl Fixture {
         fs::create_dir_all(&web).unwrap();
         fs::write(source.join("package.dsn"), MANIFEST).unwrap();
         fs::write(source.join("pages/home.dsn"), HOME).unwrap();
-        fs::write(web.join("index.html"), "<canvas id=desen></canvas>").unwrap();
+        fs::write(web.join("index.html"), INDEX).unwrap();
         fs::write(web.join("desen_shell_web.wasm"), [0, 97, 115, 109, 1, 0, 0, 0]).unwrap();
         for name in SCRIPTS {
             fs::write(web.join(name), format!("// installed {name}\n")).unwrap();
@@ -55,7 +58,10 @@ impl Fixture {
     }
 
     fn command(&self, cwd: &Path, args: &[&str]) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_desen"));
+        let binary = std::env::var_os("DESEN_TEST_RUN_CLI")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| env!("CARGO_BIN_EXE_desen").into());
+        let mut command = Command::new(binary);
         command.arg("run").args(args).current_dir(cwd).env("DESEN_WEB_ROOT", &self.web);
         command
     }
@@ -209,6 +215,257 @@ fn source_bytes(response: &Response, path: &str) -> Vec<u8> {
     Archive::read(&response.bytes).unwrap().get(path).unwrap().to_vec()
 }
 
+fn start_options(response: &Response) -> Json {
+    assert_eq!(response.status, 200);
+    assert!(!response.headers.contains_key("location"));
+    let html = std::str::from_utf8(&response.bytes).unwrap();
+    let json = html
+        .split_once("<script type=\"application/json\" id=\"desen-start-options\">")
+        .unwrap()
+        .1
+        .split_once("</script>")
+        .unwrap()
+        .0;
+    parse_json(json).unwrap()
+}
+
+#[test]
+fn native_run_bootstraps_the_selected_package_without_using_url_parameters() {
+    let f = Fixture::new();
+    let running = f.start();
+    let root = running.get("/");
+    let options = start_options(&root);
+    assert_eq!(options.get("basePath"), Some(&Json::String("/".into())));
+    assert_eq!(options.get("package"), Some(&Json::String("/app.dsnpkg".into())));
+    assert_eq!(options.get("wasm"), Some(&Json::String("/desen_shell_web.wasm".into())));
+    assert_eq!(options.get("fallback"), Some(&Json::Bool(false)));
+    assert_eq!(options.get("bindings"), Some(&Json::Null));
+    for query in [
+        "?package=https://foreign.example/&bindings=data:text/plain,secret&fallback=1",
+        "?bindings=%3C/script%3E%3Cscript%3Eattack()%3C/script%3E&wasm=wrong",
+    ] {
+        let reply = running.get(&format!("/{query}"));
+        assert_eq!(reply.bytes, root.bytes);
+        assert_eq!(start_options(&reply), options);
+        assert!(!std::str::from_utf8(&reply.bytes).unwrap().contains("attack()"));
+    }
+}
+
+#[test]
+fn native_run_bootstrap_refuses_missing_or_repeated_options_slots() {
+    let f = Fixture::new();
+    assert_eq!(f.start().get("/").status, 200);
+    fs::write(f.web.join("index.html"), "<canvas></canvas>").unwrap();
+    f.failure(&["--port", "0"], 1, "exactly one Desen start options placeholder");
+    fs::write(f.web.join("index.html"), format!("{INDEX}{INDEX}")).unwrap();
+    f.failure(&["--port", "0"], 1, "exactly one Desen start options placeholder");
+}
+
+#[test]
+fn native_run_revalidates_exact_runtime_bytes_across_runner_restarts() {
+    let f = Fixture::new();
+    let running = f.start();
+    for name in ["desen.js", "desen_shell_web.wasm"] {
+        let target = format!("/{name}");
+        let first = running.get(&target);
+        assert_eq!(first.status, 200);
+        assert_eq!(first.headers["cache-control"], "no-cache");
+        let digest = sha256(&first.bytes).iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+        let tag = format!("\"{digest}\"");
+        assert_eq!(first.headers["etag"], tag);
+        for condition in [tag.clone(), format!("\"older\", W/{tag}"), "*".into()] {
+            let unchanged = running.exchange("GET", &target, &[("If-None-Match", &condition)]);
+            assert_eq!(unchanged.status, 304);
+            assert!(unchanged.bytes.is_empty());
+            assert_eq!(unchanged.headers["etag"], tag);
+            assert!(!unchanged.headers.contains_key("content-length"));
+        }
+        let head = running.exchange("HEAD", &target, &[]);
+        assert_eq!(head.status, 200);
+        assert!(head.bytes.is_empty());
+        assert_eq!(head.headers["content-length"], first.bytes.len().to_string());
+    }
+    let first = running.get("/desen.js");
+    drop(running);
+    fs::write(f.web.join("desen.js"), "// upgraded installed runtime\n").unwrap();
+    let upgraded = f.start();
+    let changed = upgraded.exchange("GET", "/desen.js", &[("If-None-Match", &first.headers["etag"])]);
+    assert_eq!(changed.status, 200);
+    assert_ne!(changed.headers["etag"], first.headers["etag"]);
+    assert_eq!(changed.bytes, b"// upgraded installed runtime\n");
+}
+
+#[test]
+fn native_run_revalidates_current_source_without_caching_bindings() {
+    let f = Fixture::new();
+    let running = f.start();
+    let root = running.get("/");
+    let archive = running.get("/app.dsnpkg");
+    for (target, first) in [("/", &root), ("/app.dsnpkg", &archive)] {
+        assert_eq!(first.headers["cache-control"], "no-cache");
+        let unchanged = running.exchange("GET", target, &[("If-None-Match", &first.headers["etag"])]);
+        assert_eq!(unchanged.status, 304);
+        assert!(unchanged.bytes.is_empty());
+    }
+    fs::write(f.source.join("pages/home.dsn"), HOME.replace("320", "480")).unwrap();
+    let changed = running.exchange("GET", "/app.dsnpkg", &[("If-None-Match", &archive.headers["etag"])]);
+    assert_eq!(changed.status, 200);
+    assert_ne!(changed.headers["etag"], archive.headers["etag"]);
+    fs::write(f.repository.join("bindings.json"), BINDINGS).unwrap();
+    let changed_html = running.exchange("GET", "/", &[("If-None-Match", &root.headers["etag"])]);
+    assert_eq!(changed_html.status, 200);
+    assert_ne!(changed_html.headers["etag"], root.headers["etag"]);
+    assert_eq!(start_options(&changed_html).get("bindings"), Some(&Json::String("/bindings.json".into())));
+    let private = running.exchange("GET", "/bindings.json", &[("If-None-Match", "*")]);
+    assert_eq!(private.status, 200);
+    assert_eq!(private.headers["cache-control"], "no-store");
+    assert!(!private.headers.contains_key("etag"));
+    assert_eq!(private.bytes, BINDINGS.as_bytes());
+    fs::write(f.source.join("pages/home.dsn"), format!("{HOME}  bad.property: true\n")).unwrap();
+    let invalid = running.exchange("GET", "/app.dsnpkg", &[("If-None-Match", &changed.headers["etag"])]);
+    assert_eq!(invalid.status, 500);
+    assert_eq!(invalid.headers["cache-control"], "no-store");
+    assert!(!invalid.bytes.starts_with(b"DSNPKG1"));
+}
+
+#[test]
+fn native_run_serves_authored_routes_at_a_configured_base_path() {
+    let f = Fixture::new();
+    let details = "\nthing details\n  navigation.route: \"/cards/:slug\"\n  navigation.transition: instant\n  structure.screen: true\n  structure.parameters: { $slug: text }\n  geometry.size.width: 320\n  geometry.size.height: 240\n";
+    fs::write(f.source.join("pages/home.dsn"), format!("{HOME}{details}")).unwrap();
+    fs::write(f.repository.join("bindings.json"), BINDINGS).unwrap();
+    let running = Running::start(f.command(
+        &f.repository,
+        &["--port", "0", "--origin", "https://preview.example", "--base-path", "/docs/"],
+    ));
+    assert_eq!(running.advertised, "https://preview.example/docs");
+    let headers = [("Host", "preview.example")];
+    for target in ["/docs/", "/docs/cards/a.b", "/docs/cards/%C3%B6?view=full"] {
+        let reply = running.exchange("GET", target, &headers);
+        let options = start_options(&reply);
+        assert_eq!(options.get("basePath"), Some(&Json::String("/docs/".into())));
+        assert_eq!(options.get("package"), Some(&Json::String("/docs/app.dsnpkg".into())));
+        assert_eq!(options.get("wasm"), Some(&Json::String("/docs/desen_shell_web.wasm".into())));
+        assert_eq!(options.get("bindings"), Some(&Json::String("/docs/bindings.json".into())));
+    }
+    for target in ["/docs/desen.js", "/docs/app.dsnpkg", "/docs/bindings.json"] {
+        assert_eq!(running.exchange("GET", target, &headers).status, 200);
+    }
+    for target in [
+        "/",
+        "/desen.js",
+        "/docsevil/cards/test",
+        "/docs/cards",
+        "/docs/cards/a/other",
+        "/docs/secret.dsn",
+        "/docs/desen.package/package.dsn",
+        "/docs/cards/%2e%2e",
+    ] {
+        assert_eq!(running.exchange("GET", target, &headers).status, 404, "{target}");
+    }
+    fs::write(f.source.join("pages/home.dsn"), format!("{HOME}{}", details.replace("/cards/", "/entries/")))
+        .unwrap();
+    assert_eq!(running.exchange("GET", "/docs/cards/test", &headers).status, 404);
+    assert_eq!(running.exchange("GET", "/docs/entries/test", &headers).status, 200);
+}
+
+#[test]
+fn native_run_reloads_authored_routes_with_decoded_segments_and_trailing_slashes() {
+    let f = Fixture::new();
+    let details = "\nthing details\n  navigation.route: \"/cards/:slug\"\n  navigation.transition: instant\n  structure.screen: true\n  structure.parameters: { $slug: text }\n  geometry.size.width: 320\n  geometry.size.height: 240\n\nthing typed\n  navigation.route: \"/typed/:title/:count/:enabled/:mode\"\n  navigation.transition: instant\n  structure.screen: true\n  structure.parameters: { $title: text, $count: number, $enabled: boolean, $mode: small | large, $query: text? }\n  geometry.size.width: 320\n  geometry.size.height: 240\n\nthing empty\n  navigation.route: \"/empty/:title/end\"\n  navigation.transition: instant\n  structure.screen: true\n  structure.parameters: { $title: text }\n  geometry.size.width: 320\n  geometry.size.height: 240\n";
+    fs::write(f.source.join("pages/home.dsn"), format!("{HOME}{details}")).unwrap();
+    let running = f.start();
+    for target in [
+        "/cards/title/",
+        "/cards/%C3%A7%2Fa",
+        "/cards/%5C",
+        "/cards/%00",
+        "/typed/a%2Fb/-12.5/true/large/?query=first&query=second&unknown=ignored",
+        "/empty//end/",
+    ] {
+        let reply = running.get(target);
+        assert_eq!(reply.status, 200, "{target}");
+        assert_eq!(start_options(&reply).get("package"), Some(&Json::String("/app.dsnpkg".into())));
+    }
+    for target in ["/cards/%zz", "/cards/%C3", "/cards/%2e%2e", "/desen.package/package.dsn"] {
+        assert_eq!(running.get(target).status, 404, "{target}");
+    }
+}
+
+#[test]
+fn native_run_redirects_the_mount_root_without_changing_query_or_origin() {
+    let f = Fixture::new();
+    let running = Running::start(f.command(
+        &f.repository,
+        &["--port", "0", "--origin", "https://preview.example", "--base-path", "/docs/"],
+    ));
+    let headers = [("Host", "preview.example")];
+    let target = "/docs?view=full&query=%C3%B6%2F&query=next";
+    let reply = running.exchange("GET", target, &headers);
+    assert_eq!(reply.status, 308);
+    assert_eq!(reply.headers["location"], "/docs/?view=full&query=%C3%B6%2F&query=next");
+    assert_eq!(reply.headers["cache-control"], "no-store");
+    assert!(!reply.headers.contains_key("etag"));
+    let canonical = running.exchange("GET", &reply.headers["location"], &headers);
+    assert_eq!(start_options(&canonical).get("basePath"), Some(&Json::String("/docs/".into())));
+    let absolute = running.exchange("GET", &format!("https://preview.example{target}"), &headers);
+    assert_eq!(absolute.headers["location"], reply.headers["location"]);
+    let head = running.exchange("HEAD", target, &headers);
+    assert_eq!(head.status, 308);
+    assert_eq!(head.headers["location"], reply.headers["location"]);
+    assert!(head.bytes.is_empty());
+    assert_eq!(running.exchange("GET", target, &[("Host", "foreign.example")]).status, 403);
+    assert_eq!(
+        running
+            .exchange("GET", target, &[("Host", "preview.example"), ("Origin", "https://foreign.example")])
+            .status,
+        403
+    );
+    assert_eq!(running.exchange("GET", "/docsevil", &headers).status, 404);
+}
+
+#[test]
+fn native_run_validates_the_mount_path_without_relaxing_origin_checks() {
+    let f = Fixture::new();
+    let running = Running::start(f.command(
+        &f.repository,
+        &["--port", "0", "--origin", "https://preview.example", "--base-path", "/docs"],
+    ));
+    let reply = running.exchange("GET", "/docs/", &[("Host", "preview.example")]);
+    assert_eq!(start_options(&reply).get("basePath"), Some(&Json::String("/docs/".into())));
+    assert_eq!(running.exchange("GET", "/docs/desen.js", &[("Host", "foreign.example")]).status, 403);
+    assert_eq!(
+        running
+            .exchange(
+                "GET",
+                "/docs/desen.js",
+                &[("Host", "preview.example"), ("Origin", "https://foreign.example")]
+            )
+            .status,
+        403
+    );
+    drop(running);
+    for path in [
+        "relative",
+        "//",
+        "/docs//",
+        "/docs//other",
+        "/./",
+        "/docs/../",
+        "/docs/%2e%2e/",
+        "/docs/%2f/",
+        "/docs/%5c/",
+        "/docs/%00/",
+        "/docs/%zz/",
+        "/docs?query=1",
+        "/docs#fragment",
+        "/</script>/",
+    ] {
+        f.failure(&["--base-path", path, "--port", "0"], 2, "--base-path must be");
+    }
+    f.failure(&["--base-path", "/one", "--base-path", "/two", "--port", "0"], 2, "more than one base path");
+}
+
 #[test]
 fn native_run_serves_the_installed_runtime_package_and_sibling_bindings() {
     let f = Fixture::new();
@@ -225,16 +482,12 @@ fn native_run_serves_the_installed_runtime_package_and_sibling_bindings() {
         .env("PATH", "");
     let running = Running::start(command);
     assert!(running.address.ip().is_loopback());
-    let redirect = running.get("/");
-    assert_eq!(redirect.status, 302);
-    let target = &redirect.headers["location"];
-    assert!(target.contains("package=%2Fapp.dsnpkg"));
-    assert!(target.contains("wasm=%2Fdesen_shell_web.wasm"));
-    assert!(target.contains("fallback=0"));
-    assert!(target.contains("bindings=%2Fbindings.json"));
-    let host = running.get(target);
-    assert_eq!(host.status, 200);
-    assert_eq!(host.bytes, fs::read(f.web.join("index.html")).unwrap());
+    let host = running.get("/");
+    let options = start_options(&host);
+    assert_eq!(options.get("package"), Some(&Json::String("/app.dsnpkg".into())));
+    assert_eq!(options.get("wasm"), Some(&Json::String("/desen_shell_web.wasm".into())));
+    assert_eq!(options.get("fallback"), Some(&Json::Bool(false)));
+    assert_eq!(options.get("bindings"), Some(&Json::String("/bindings.json".into())));
     assert_eq!(host.headers["content-type"], "text/html; charset=utf-8");
     for name in SCRIPTS.iter().copied().chain(["desen_shell_web.wasm"]) {
         let asset = running.get(&format!("/{name}"));
@@ -270,15 +523,13 @@ fn native_run_serves_the_installed_runtime_package_and_sibling_bindings() {
 fn native_run_reloads_authored_source_and_binding_changes() {
     let f = Fixture::new();
     let running = f.start();
-    assert!(!running.get("/").headers["location"].contains("bindings="));
+    assert_eq!(start_options(&running.get("/")).get("bindings"), Some(&Json::Null));
     assert_eq!(running.get("/bindings.json").status, 404);
     fs::write(f.repository.join("bindings.json"), BINDINGS).unwrap();
     let configured = running.get("/?view=preview&package=wrong&package=other&bindings=wrong");
-    let target = &configured.headers["location"];
-    assert!(target.starts_with("/?view=preview&package=%2Fapp.dsnpkg"));
-    assert_eq!(target.matches("package=").count(), 1);
-    assert!(target.contains("bindings=%2Fbindings.json"));
-    assert_eq!(running.get(target).status, 200);
+    let options = start_options(&configured);
+    assert_eq!(options.get("package"), Some(&Json::String("/app.dsnpkg".into())));
+    assert_eq!(options.get("bindings"), Some(&Json::String("/bindings.json".into())));
     let first = running.get("/app.dsnpkg");
     let changed = HOME.replace("320", "480");
     fs::write(f.source.join("pages/home.dsn"), &changed).unwrap();
@@ -291,7 +542,7 @@ fn native_run_reloads_authored_source_and_binding_changes() {
     assert_eq!(fs::read_to_string(f.source.join("pages/home.dsn")).unwrap(), changed);
     assert_eq!(fs::read_to_string(f.source.join("package.dsn")).unwrap(), MANIFEST);
     fs::remove_file(f.repository.join("bindings.json")).unwrap();
-    assert!(!running.get(target).headers["location"].contains("bindings="));
+    assert_eq!(start_options(&running.get("/")).get("bindings"), Some(&Json::Null));
     assert_eq!(running.get("/bindings.json").status, 404);
     fs::write(f.source.join("pages/home.dsn"), format!("{HOME}  bad.property: true\n")).unwrap();
     let invalid = running.get("/app.dsnpkg");
@@ -374,7 +625,7 @@ fn native_run_limits_routes_origins_methods_and_headers() {
     let valid =
         running.exchange("GET", "/app.dsnpkg", &[("Origin", &origin), ("Sec-Fetch-Site", "same-origin")]);
     assert_eq!(valid.status, 200);
-    assert_eq!(valid.headers["cache-control"], "no-store");
+    assert_eq!(valid.headers["cache-control"], "no-cache");
     assert_eq!(valid.headers["x-content-type-options"], "nosniff");
     assert_eq!(running.get(&format!("{origin}/app.dsnpkg")).status, 200);
     let head = running.exchange("HEAD", "/app.dsnpkg", &[]);
@@ -420,8 +671,8 @@ fn native_run_accepts_only_the_configured_reverse_proxy_origin() {
         ("Sec-Fetch-Dest", "document"),
     ];
     let landing = running.exchange("GET", "/", &navigation);
-    assert_eq!(landing.status, 302);
-    assert_eq!(running.exchange("GET", &landing.headers["location"], &navigation).status, 200);
+    assert_eq!(landing.status, 200);
+    assert!(!landing.headers.contains_key("location"));
     for (mode, destination, origin) in [
         ("cors", "script", None),
         ("navigate", "iframe", None),

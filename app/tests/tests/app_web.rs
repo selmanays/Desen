@@ -494,11 +494,22 @@ impl Direct {
         bindings: Option<Vec<u8>>,
         cloud: Option<support::cloud::Cloud>,
     ) -> Direct {
+        Self::launch_blank_at(archive, storage, environment, bindings, cloud, None)
+    }
+
+    fn launch_blank_at(
+        archive: Vec<u8>,
+        storage: Vec<([u8; 32], Vec<u8>)>,
+        environment: EnvironmentValues,
+        bindings: Option<Vec<u8>>,
+        cloud: Option<support::cloud::Cloud>,
+        deep_link: Option<String>,
+    ) -> Direct {
         let mut engine = Engine::new();
         let load = desen_frame::Load { archive, hash: None, bindings };
         let reply = engine.send(Message { t: 1.0, body: MessageBody::Load(load) });
         assert!(matches!(reply, desen_core::engine::Reply::Load(ref r) if r.ok), "{reply:?}");
-        let launch = Launch { seed: 0x5eed, environment, storage, deep_link: None, cursors: Vec::new() };
+        let launch = Launch { seed: 0x5eed, environment, storage, deep_link, cursors: Vec::new() };
         engine.send(Message { t: 2.0, body: MessageBody::Launch(launch) });
         let mut direct = Direct {
             engine,
@@ -983,13 +994,28 @@ impl Direct {
     /// Ticks until the frame no longer changes: scrollbars have faded and
     /// nothing is due.
     fn settle(&mut self) {
-        for _ in 0..200 {
+        let mut last_schedule = String::new();
+        for index in 0..200 {
             let out = self.tick();
             if out.frame.is_none() && out.schedule.due.is_none() && !out.schedule.vsync {
                 return;
             }
+            if index == 199 {
+                last_schedule = format!("{:?}", out.schedule);
+            }
         }
-        panic!("the frame never settled");
+        panic!(
+            "the frame never settled: {last_schedule}; dirty {:?}; saveAfter {:?}; busy {:?}; focused {:?}; editing {:?}; page {}",
+            self.engine.state(ROOT, "dirty"),
+            self.engine.state(ROOT, "saveAfter"),
+            self.engine.state(ROOT, "projectBusy"),
+            self.engine.focused().and_then(|thing| self.engine.identity(thing)),
+            self.engine
+                .focused()
+                .and_then(|thing| self.engine.identity(thing))
+                .and_then(|id| self.engine.state(&id, "editing")),
+            open_page(self)
+        );
     }
 }
 
@@ -1010,7 +1036,7 @@ fn glyphs(p: &Direct, drawn: u64, text: &str) -> usize {
     }
 }
 
-/// 08 §8.2 items 1–2: after choosing the package its entry page is open, the page and templates are
+/// 08 §8.2 items 1–2: after choosing the package and its editor page, pages and templates are
 /// listed by name with their files, and the canvas draws the editor's own
 /// design from `expand`: its titles, and its toolbar once the canvas is
 /// panned to it, show in the drawn things' own boxes. Nothing is selected
@@ -1021,8 +1047,8 @@ fn opening_the_app_package_draws_its_actual_design() {
     p.settle();
     p.save("playground-launch");
     let names = [
-        "account-login",
-        "account-projects",
+        "login",
+        "projects",
         "declaration-editor",
         "example-editor",
         "example-name",
@@ -1050,8 +1076,8 @@ fn opening_the_app_package_draws_its_actual_design() {
         })
         .collect();
     let expected: Vec<(String, Option<String>)> = [
-        ("account-login", "false"),
-        ("account-projects", "false"),
+        ("login", "false"),
+        ("projects", "false"),
         ("declaration-editor", "false"),
         ("example-editor", "false"),
         ("example-name", "false"),
@@ -1099,11 +1125,11 @@ fn the_drawn_editor_opens_no_project() {
     let mut p = Direct::start();
     p.settle();
     p.save("playground-drawn-editor");
-    // The running editor opened its package: its page, eighteen templates and the entry
+    // The running editor opened its package: three pages, sixteen templates and the editor
     // page's source things and the instance descendants in its examples are listed.
-    assert_eq!(sidebar_rows(&p, "pages-panel/page"), 1);
-    assert_eq!(sidebar_rows(&p, "templates-panel/template"), 18);
-    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 129);
+    assert_eq!(sidebar_rows(&p, "pages-panel/page"), 3);
+    assert_eq!(sidebar_rows(&p, "templates-panel/template"), 16);
+    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 119);
     assert_drawn_editor_opens_no_project(&p);
     // No tick reported a runtime error, R7213 among them (`Direct::tick`).
     assert!(p.stored.is_empty());
@@ -1117,10 +1143,10 @@ fn sidebar_rows(p: &Direct, of: &str) -> usize {
     things.into_iter().filter(|&t| p.engine.identity(t).is_some_and(|i| row(&i))).count()
 }
 
-/// The main authored example shows the login design. Its session action
-/// never runs on the canvas, so it has neither an editor nor a project.
+/// The empty authored editor example has no project. Its lifecycle actions
+/// never run on the canvas, so account requests and project loading stay inert.
 fn assert_drawn_editor_opens_no_project(p: &Direct) {
-    assert!(p.engine.find(&drawn_identity(EMPTY, &node("login-surface/login"))).is_some());
+    assert!(p.engine.find(&drawn_identity(EMPTY, &node("session-status"))).is_some());
     for path in ["sidebar", "stage", "projects-surface", "new-project", "project-history", "project-publish"]
     {
         assert!(p.engine.find(&drawn_identity(EMPTY, &node(path))).is_none(), "the drawn {path} is closed");
@@ -1218,7 +1244,7 @@ fn the_page_root_is_drawn_on_the_canvas_directly() {
     let in_use = format!("{ROOT}/stage/workspace/board{}", key(IN_USE));
     assert_eq!(
         under,
-        [board, in_use, format!("{ROOT}/stage/workspace/hover"), format!("{ROOT}/stage/workspace/overlay")],
+        [board, in_use, format!("{ROOT}/stage/workspace/overlay")],
         "each board and the App's label overlay are direct canvas children"
     );
     let (x, y) = p.on_canvas(20.0, 20.0);
@@ -2514,24 +2540,23 @@ fn page_and_template_names_follow_their_own_document_kinds() {
 }
 
 /// 08 §8.10 item 5: renaming the entry screen rewrites the manifest's
-/// `entry`. The launch page is the entry screen (08 §8.2 item 2), and it is
-/// what opens once the open page is deleted: `pages/workbench.dsn`,
-/// where an entry left naming `playground` would open the first page by
-/// name, `templates/layer-row.dsn`.
+/// `entry`. After another workspace is deleted, the actual Login entry
+/// page reopens with its renamed root (08 §8.2 item 2).
 #[test]
 fn renaming_the_entry_screen_rewrites_the_entry() {
     let mut p = Direct::start();
-    let row = p.layer_row(SOURCE);
+    p.press(p.page_row("login"));
+    let row = p.layer_row("pages/login.dsn#login");
     p.press(row);
     p.rename("workbench");
-    assert_eq!(open_page(&p), "pages/playground.dsn");
-    assert_eq!(p.highlighted("pages/playground.dsn#workbench").as_deref(), Some("true"));
+    assert_eq!(open_page(&p), "pages/login.dsn");
+    assert_eq!(p.highlighted("pages/login.dsn#workbench").as_deref(), Some("true"));
     let row = p.page_row("tool-button");
     p.press(row);
     let remove = format!("{}/.body/remove", p.engine.identity(p.page_row("tool-button")).unwrap());
     p.press(p.engine.find(&remove).unwrap());
     p.press(p.engine.find(&remove).unwrap());
-    assert_eq!(open_page(&p), "pages/playground.dsn", "the entry names the renamed screen");
+    assert_eq!(open_page(&p), "pages/login.dsn", "the entry names the renamed screen");
 }
 
 /// 08 §8.3 delete: the toolbar's Delete deletes the edited thing, and the
@@ -2585,6 +2610,17 @@ fn deleting_a_page_asks_once_more_and_opens_another() {
     let mut p = Direct::start();
     let remove =
         |p: &Direct, name: &str| format!("{}/.body/remove", p.engine.identity(p.page_row(name)).unwrap());
+    // Remove the two account pages through their normal row confirmations.
+    // The following assertions exercise the last ordinary page's guard.
+    for name in ["login", "projects"] {
+        let row = p.page_row(name);
+        p.press(row);
+        let x = remove(&p, name);
+        p.press(p.engine.find(&x).unwrap());
+        p.press(p.engine.find(&x).unwrap());
+    }
+    let row = p.page_row("playground");
+    p.press(row);
     // Only the open page's row can delete it.
     assert!(p.engine.find(&remove(&p, "playground")).is_none(), "the last ordinary page remains");
     assert_eq!(p.engine.find(&remove(&p, "tool-button")), None);
@@ -2610,14 +2646,12 @@ fn deleting_a_page_asks_once_more_and_opens_another() {
     p.press(p.engine.find(&x).unwrap());
     p.press(p.engine.find(&x).unwrap());
     p.save("playground-page-deleted");
-    assert_eq!(page_rows(&p).len(), 18);
+    assert_eq!(page_rows(&p).len(), 16);
     assert!(!page_rows(&p).iter().any(|(file, _)| file == "templates/tool-button.dsn"));
     assert_eq!(open_page(&p), "pages/playground.dsn", "the launch page");
     assert!(p.engine.find(&format!("{ROOT}/properties-panel")).is_none(), "nothing is selected");
     // The last page has no "×".
     for name in [
-        "account-login",
-        "account-projects",
         "declaration-editor",
         "example-editor",
         "example-name",
@@ -2654,11 +2688,12 @@ fn deleting_a_page_asks_once_more_and_opens_another() {
 #[test]
 fn edits_live_in_the_running_editor_and_a_relaunch_shows_the_package_as_it_was() {
     let mut p = Direct::start_with(archive_with(&[SKETCH]));
+    let baseline_layers = sidebar_rows(&p, "layers-panel/layer");
     // Beside the drawn root of the editor's own page.
     p.add_at(260.0, 20.0);
     let born = "pages/playground.dsn#thing-1".to_string();
     assert_eq!(p.highlighted(&born).as_deref(), Some("true"));
-    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 130);
+    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), baseline_layers + 1);
     assert!(p.engine.find(&drawn_identity(&born, &born)).is_some(), "the canvas draws the edited page");
     p.row_field("geometry.position.x");
     assert_eq!(p.field_value("geometry.position.x").as_deref(), Some(""), "its row places it, not the click");
@@ -2678,7 +2713,11 @@ fn edits_live_in_the_running_editor_and_a_relaunch_shows_the_package_as_it_was()
     let mut again = p.relaunch(archive_with(&[SKETCH]));
     again.settle();
     again.save("playground-relaunched");
-    assert_eq!(sidebar_rows(&again, "layers-panel/layer"), 129, "the editor's own page as it was");
+    assert_eq!(
+        sidebar_rows(&again, "layers-panel/layer"),
+        baseline_layers,
+        "the editor's own page as it was"
+    );
     let row = again.page_row("sketch");
     again.press(row);
     assert_eq!(layer_names(&again), ["sketch", "frame"]);
@@ -3268,8 +3307,6 @@ fn written_keyed_members_show_as_rows() {
 }
 
 /// The designed New project dialog input and the sidebar entry point.
-const PACKAGE_FIELD: &str = "screens/playground.dsn#playground/new-project/.package/text";
-const NEW_PROJECT: &str = "screens/playground.dsn#playground/sidebar/project-panel/header/new";
 const OPEN_PROJECT: &str = "screens/playground.dsn#playground/sidebar/project-panel/open";
 const PROJECT_ERROR: &str = "screens/playground.dsn#playground/sidebar/project-panel/error";
 
@@ -3372,15 +3409,21 @@ impl Direct {
             };
             let id = id.clone();
             self.open_cloud_project(&id);
-            return;
+        } else {
+            let request = self.pick_project();
+            self.project_reply(support::project::open_reply(request, archive));
+            assert_eq!(self.project_error(), None, "the chosen project opens");
         }
-        let request = self.pick_project();
-        self.project_reply(support::project::open_reply(request, archive));
-        assert_eq!(self.project_error(), None, "the chosen project opens");
+        // Editing fixtures choose the authored editor page through Pages.
+        // Account tests use launch_blank_* to observe the actual entry page.
+        let row = format!("{ROOT}/sidebar/pages-panel/page{}", key("playground"));
+        if let Some(row) = self.engine.find(&row) {
+            self.press(row);
+        }
     }
 
     fn open_cloud_project(&mut self, id: &str) {
-        if self.engine.find(&format!("{ROOT}/projects-surface")).is_none() {
+        if !self.tree().nodes.values().any(|node| node.role == "button" && node.name == "Refresh") {
             if matches!(self.engine.state(ROOT, "dirty"), Some(desen_core::value::Value::Boolean(true))) {
                 self.press(part(self, "sidebar/project-panel/storage-actions/save"));
                 assert_eq!(
@@ -3389,11 +3432,34 @@ impl Direct {
                     "the fixture saves through the real API before leaving the current project"
                 );
             }
-            self.press(part(self, "sidebar/project-panel/projects"));
+            self.press(self.named_control("button", "Your projects"));
         }
-        self.press(part(self, "projects-surface/.actions/refresh"));
-        self.press(part(self, &format!("projects-surface/.list/project{}", key(id))));
+        self.press(self.named_control("button", "Refresh"));
+        let suffix = format!("/project{}", key(id));
+        let row = self
+            .tree()
+            .nodes
+            .values()
+            .find(|node| node.role == "button" && node.id.ends_with(&suffix))
+            .expect("the chosen private project's visible row")
+            .id
+            .clone();
+        self.press(self.engine.find(&row).unwrap());
         assert_eq!(self.project_error(), None, "the private project opens");
+    }
+
+    fn named_control(&self, role: &str, name: &str) -> u64 {
+        let drawn = format!("{ROOT}/stage/workspace/");
+        let nodes = self
+            .tree()
+            .nodes
+            .values()
+            .filter(|node| node.role == role && node.name == name && !node.id.starts_with(&drawn))
+            .collect::<Vec<_>>();
+        let [node] = nodes.as_slice() else {
+            panic!("one visible {role} named {name}; found {}", nodes.len())
+        };
+        self.engine.find(&node.id).expect("the control is mounted")
     }
 
     fn page_name(&mut self, name: &str) {
@@ -3421,16 +3487,16 @@ impl Direct {
 
     /// Opens New project, enters its Package identity, then presses Create project (08 §8.11).
     fn new_project(&mut self, identity: &str) {
-        if self.engine.find(&format!("{ROOT}/new-project")).is_none() {
-            let new = self.engine.find(NEW_PROJECT).expect("the New project button");
+        if !self.tree().nodes.values().any(|node| node.role == "dialog" && node.name == "New project") {
+            let new = self.named_control("button", "New project");
             self.press(new);
         }
-        let field = self.engine.find(PACKAGE_FIELD).expect("the dialog's Package input");
+        let field = self.named_control("textbox", "Package (owner/name)");
         self.press(field);
         self.input(InputKind::SelectAll);
         self.input(InputKind::Text(TextEvent::Insert { text: identity.into() }));
         self.tick();
-        self.press(part(self, "new-project/.actions/create"));
+        self.press(self.named_control("button", "Create project"));
     }
 
     /// The text under Package: why the last project was not started.
@@ -3488,7 +3554,7 @@ fn a_malformed_package_name_starts_nothing_and_says_why() {
     assert_eq!(p.project_error().as_deref(), Some("The `package` line names the package as `owner/name`."));
     assert_eq!(page_rows(&p).len(), 19, "the editor's own pages");
     assert_eq!(open_page(&p), "pages/playground.dsn");
-    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 129);
+    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 119);
     assert_eq!(p.highlighted(&title).as_deref(), Some("true"), "the selection stays");
     assert_eq!(p.row_value("content.text.value").as_deref(), Some("\"Pages\""));
     // Text that parses as another identity, here with a comment after it,
@@ -3547,17 +3613,17 @@ fn a_new_project_is_built_with_the_editors_commands() {
     assert!(p.stored.is_empty());
 }
 
-/// 08 §8.11 item 4: the authored login button stays inert on the canvas.
+/// 08 §8.11 item 4: the authored account retry stays inert on the canvas.
 #[test]
 fn the_drawn_editor_starts_no_project() {
     let mut p = Direct::start();
     p.settle();
     assert_drawn_editor_opens_no_project(&p);
     let before = p.engine.state(ROOT, "document").unwrap();
-    let sign_in = p.drawn(EMPTY, &node("login-surface/login/.submit"));
-    p.press(sign_in);
+    let retry = p.drawn(EMPTY, &node("session-status/retry"));
+    p.press(retry);
     assert_drawn_editor_opens_no_project(&p);
-    assert_eq!(p.engine.state(ROOT, "document"), Some(before), "the drawn login performs no act");
+    assert_eq!(p.engine.state(ROOT, "document"), Some(before), "the drawn account check performs no act");
 }
 
 /// Frame times of the editor: launch, a quiet frame, selecting through
@@ -4193,8 +4259,8 @@ fn the_playground_page_draws_the_editor_in_use_with_a_sample_project() {
     let panel = drawn_identity(IN_USE, &format!("{IN_USE}/properties-panel"));
     assert!(p.engine.find(&panel).is_none(), "no Properties");
     // The running editor still edits its own package.
-    assert_eq!(sidebar_rows(&p, "pages-panel/page"), 1);
-    assert_eq!(sidebar_rows(&p, "templates-panel/template"), 18);
+    assert_eq!(sidebar_rows(&p, "pages-panel/page"), 3);
+    assert_eq!(sidebar_rows(&p, "templates-panel/template"), 16);
     assert_eq!(page_rows(&p).iter().filter(|(_, open)| *open).count(), 1);
     assert!(p.stored.is_empty());
 }
@@ -4220,6 +4286,7 @@ fn playground_times() {
     let mut p = Direct::launch_blank_with_cloud(loaded_source, Vec::new(), environment, bindings, cloud);
     if let Some(id) = project_id {
         p.open_cloud_project(id);
+        p.press(p.page_row("playground"));
     } else if p.engine.find(OPEN_PROJECT).is_some() {
         p.open_project(&source);
     }
@@ -4526,6 +4593,7 @@ fn the_editors_layout_settles_in_every_frame() {
     };
     step(&mut p, "launch".into());
     let row = p.page_row("playground");
+    p.t += desen_core::interaction::constants::MULTI_CLICK_MS + 1.0;
     p.press(row);
     step(&mut p, "open the playground page".into());
     let wheel = |p: &mut Direct, (x, y): (f64, f64), delta: (f64, f64), modifiers: Modifiers| {
@@ -6059,9 +6127,19 @@ fn canvas_shortcuts_preserve_text_editing_and_platform_modifiers() {
 fn canvas_history_undoes_one_resize_with_its_settled_anchor() {
     use desen_core::engine::scene::Space;
     for (late_release, default_page) in [(false, false), (true, false), (true, true)] {
-        let mut p =
-            if default_page { Direct::start() } else { Direct::start_with(archive_with(&[RESIZE_SCENE])) };
-        let canvas_root = if default_page { EMPTY } else { RESIZE_ROOT };
+        let mut p = if default_page {
+            let source = archive();
+            let mut p = Direct::launch_blank_in(source.clone(), Vec::new(), environment());
+            let project = p.cloud.as_mut().unwrap().seed(&source, "Default page fixture");
+            let desen_core::base::json::Json::String(id) = project.get("id").unwrap() else {
+                panic!("the real private project ID")
+            };
+            p.open_cloud_project(id);
+            p
+        } else {
+            Direct::start_with(archive_with(&[RESIZE_SCENE]))
+        };
+        let canvas_root = if default_page { "pages/login.dsn#login[default]" } else { RESIZE_ROOT };
         if !default_page {
             p.press(p.page_row("resize-scene"));
         }

@@ -43,16 +43,10 @@ thing playground
     },
     $identity: text = "desen/project-1",
     $account: User?,
-    $route: projects | editor = projects,
     $cloud: Project?,
-    $projects: list<Project> = [],
     $checking: handle<User?>?,
-    $signingIn: handle<User>?,
-    $signingOut: handle<none>?,
-    $loadingProjects: handle<list<Project>>?,
     $creating: handle<Project>?,
     $importing: boolean = false,
-    $accountError: text?,
     $exportFile: ExportFile?,
     $newProjectOpen: boolean = false,
     $opened: time = now(),
@@ -437,7 +431,6 @@ thing playground
       set $rotating = none,
       set $saveError = none,
       set $projectError = none,
-      set $route = editor,
       if $importing then [
         set $writingDocument = $document,
         set $creating = invoke create-project(name: $identity, files: { source: to-map(entries(format-package($document).files), $entry -> $entry.key, $entry -> match $entry.value { text: $entry.value, _: none }), assets: to-map(entries(format-package($document).files), $entry -> $entry.key, $entry -> match $entry.value { file: $entry.value, _: none }) }),
@@ -496,9 +489,6 @@ thing playground
   ]
   events.on.session-ended: [
     if $checking != none then cancel $checking,
-    if $signingIn != none then cancel $signingIn,
-    if $signingOut != none then cancel $signingOut,
-    if $loadingProjects != none then cancel $loadingProjects,
     if $creating != none then cancel $creating,
     if $writing != none then cancel $writing,
     if $reading != none then cancel $reading,
@@ -507,9 +497,6 @@ thing playground
     if $exporting != none then cancel $exporting,
     if $publishing != none then cancel $publishing,
     set $checking = none,
-    set $signingIn = none,
-    set $signingOut = none,
-    set $loadingProjects = none,
     set $creating = none,
     set $writing = none,
     set $reading = none,
@@ -522,7 +509,6 @@ thing playground
     set $account = none,
     set $identity = "",
     set $cloud = none,
-    set $projects = [],
     set $document = {
       language: 0,
       manifest: { owner: "", name: "", options: {} },
@@ -545,7 +531,6 @@ thing playground
     set $newProjectOpen = false,
     set $historyOpen = false,
     set $publishOpen = false,
-    set $route = projects,
     set $templatePositions = {},
     set $expandedLayers = {},
     set $exampleContext = none,
@@ -559,6 +544,8 @@ thing playground
     set $completedResize = none,
     set $rotating = none,
     clear-history $document,
+    each self.navigation.history as $destination do navigate back,
+    navigate login replace,
   ]
   events.custom: [
     delete-selection,
@@ -571,10 +558,19 @@ thing playground
   ]
   network.response($checking): [
     if event.status == success then [
-      set $account = event.result,
-      if $account != none then set $loadingProjects = invoke projects(),
+      if $account != none and event.result != none and $account.id != event.result.id then emit session-ended else [
+        set $account = event.result,
+        set $projectError = none,
+        if $account == none then emit session-ended else if $id == none then [
+          each self.navigation.history as $destination do navigate back,
+          navigate projects replace,
+        ] else if $cloud == none then set $cloudReading = invoke open-project(project: $id),
+      ],
     ],
-    if event.status == error then set $accountError = event.error.message,
+    if event.status == error then [
+      set $projectError = event.error.message,
+      if event.error.kind == unauthorized then emit session-ended,
+    ],
     set $checking = none,
   ]
   network.response($cloudReading): [
@@ -589,11 +585,8 @@ thing playground
   ]
   network.response($creating): [
     if event.status == success and event.result != none then [
-      set $cloud = event.result,
-      set $savedDocument = $writingDocument,
-      set $newProjectOpen = false,
-      set $route = editor,
-      set $saveError = none,
+      each self.navigation.history as $destination do navigate back,
+      navigate playground { id: event.result.id } replace,
     ],
     if event.status == error then [
       set $projectError = event.error.message,
@@ -617,17 +610,6 @@ thing playground
       if event.error.kind == unauthorized then emit session-ended,
     ],
     set $listing = none,
-  ]
-  network.response($loadingProjects): [
-    if event.status == success and event.result != none then [
-      set $projects = event.result,
-      set $accountError = none,
-    ],
-    if event.status == error then [
-      set $accountError = event.error.message,
-      if event.error.kind == unauthorized then emit session-ended,
-    ],
-    set $loadingProjects = none,
   ]
   network.response($publishing): [
     if event.status == success and event.result != none then [
@@ -657,24 +639,6 @@ thing playground
     ],
     set $reading = none,
   ]
-  network.response($signingIn): [
-    if event.status == success then [
-      set $account = event.result,
-      set $accountError = none,
-      set $route = projects,
-      set $loadingProjects = invoke projects(),
-    ],
-    if event.status == error then set $accountError = event.error.message,
-    set $signingIn = none,
-  ]
-  network.response($signingOut): [
-    if event.status == success then emit session-ended,
-    if event.status == error then [
-      set $accountError = event.error.message,
-      if event.error.kind == unauthorized then emit session-ended,
-    ],
-    set $signingOut = none,
-  ]
   network.response($writing): [
     if event.status == success and event.result != none then [
       set $cloud = { id: event.result.id, name: event.result.name, revision: event.result.revision, time_ms: event.result.time_ms },
@@ -689,7 +653,13 @@ thing playground
     set $writing = none,
     set $writingDocument = none,
   ]
-  lifecycle.mount: set $checking = invoke current-user()
+  navigation.route: "/projects/:id"
+  navigation.transition: instant
+  lifecycle.appear: if $checking == none then [set $checking = invoke current-user()]
+  lifecycle.disappear: [
+    if $checking != none then cancel $checking,
+    set $checking = none,
+  ]
   // The live and released proposals share the same measured preview; completion commits it once.
   lifecycle.layout: if $completedResize != none then [
     if $resizeBounds != none and $resized.refusal == none then [
@@ -699,7 +669,7 @@ thing playground
     set $completedResize = none,
   ]
   structure.screen: true
-  structure.parameters: { $width: number?, $height: number? }
+  structure.parameters: { $width: number?, $height: number?, $id: text? }
   // The editor as the canvas draws it: empty, with no project and an empty canvas; and in use, with a small sample
   // project, not this package, in its state and nothing selected. The authored example dimensions are parameters
   // of this Screen Thing; a running application reads its real viewport when they are absent. An example opens
@@ -709,13 +679,13 @@ thing playground
     {
       name: in-use,
       arguments: { width: 1440, height: 900 },
-      states: { "playground@state.local:$account": { id: "example-account", email: "designer@example.com", name: "Designer" }, "playground@state.local:$route": editor, "playground@state.local:$document": get(parse-package({ package.dsn: "desen 1\n\npackage desen/sample\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: home\n", "pages/home.dsn": "page home\n\nthing home\n  structure.screen: true\n  geometry.size.width: 320\n  layout.distribution.gap: 12\n  layout.distribution.padding: 16\n  appearance.fill.color: #FFFFFF\n\n  thing title\n    content.text.value: \"Home\"\n    content.text.size: 20\n    content.text.weight: 600\n\n  thing featured\n    title: \"Featured\"\n    structure.instance: card\n\n  thing drafts\n    existence.mounted: false\n\n    thing draft\n      title: \"Draft\"\n      structure.instance: card\n", "templates/card.dsn": "thing card\n  layout.distribution.gap: 4\n  layout.distribution.padding: 12\n  appearance.fill.color: #F2F2F2\n  appearance.border.radius: 8\n  structure.template: true\n  structure.parameters: \{ $title: text \}\n\n  thing heading\n    content.text.value: $title\n    content.text.size: 14\n    content.text.weight: 600\n\n  thing body\n    content.text.value: \"A card of the sample.\"\n    content.text.size: 12\n    content.text.fill: #6B6B6B\n" }), ["document"]) },
+      states: { "playground@state.local:$account": { id: "example-account", email: "designer@example.com", name: "Designer" }, "playground@state.local:$document": get(parse-package({ package.dsn: "desen 1\n\npackage desen/sample\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: home\n", "pages/home.dsn": "page home\n\nthing home\n  structure.screen: true\n  geometry.size.width: 320\n  layout.distribution.gap: 12\n  layout.distribution.padding: 16\n  appearance.fill.color: #FFFFFF\n\n  thing title\n    content.text.value: \"Home\"\n    content.text.size: 20\n    content.text.weight: 600\n\n  thing featured\n    title: \"Featured\"\n    structure.instance: card\n\n  thing drafts\n    existence.mounted: false\n\n    thing draft\n      title: \"Draft\"\n      structure.instance: card\n", "templates/card.dsn": "thing card\n  layout.distribution.gap: 4\n  layout.distribution.padding: 12\n  appearance.fill.color: #F2F2F2\n  appearance.border.radius: 8\n  structure.template: true\n  structure.parameters: \{ $title: text \}\n\n  thing heading\n    content.text.value: $title\n    content.text.size: 14\n    content.text.weight: 600\n\n  thing body\n    content.text.value: \"A card of the sample.\"\n    content.text.size: 12\n    content.text.fill: #6B6B6B\n" }), ["document"]) },
     },
   ]
 
   thing sidebar
     existence.enabled: not $newProjectOpen
-    existence.mounted: $account != none and $route == editor
+    existence.mounted: $account != none
     geometry.size.width: 240
     geometry.size.height: fill
     appearance.fill.color: #F7F7F7
@@ -860,11 +830,7 @@ thing playground
       thing projects
         enabled: not $projectBusy and not $dirty
         label: "Your projects"
-        events.on.press: [
-          set $route = projects,
-          set $accountError = none,
-          set $loadingProjects = invoke projects(),
-        ]
+        events.on.press: navigate projects
         structure.instance: tool-button
 
     thing declarations
@@ -1089,7 +1055,7 @@ thing playground
 
   thing stage
     existence.enabled: not $newProjectOpen
-    existence.mounted: $account != none and $route == editor
+    existence.mounted: $account != none
     geometry.size: fill
     layout.flow: overlay
     appearance.clipping: true
@@ -1462,7 +1428,7 @@ thing playground
     taken: $taken
     texts: $texts
     existence.enabled: not $newProjectOpen
-    existence.mounted: $account != none and $route == editor and $picked != none
+    existence.mounted: $account != none and $picked != none
     geometry.size.height: fill
     events.on.edit: [
       let $done = run-command($document, event.command, $source, $open.file),
@@ -1545,7 +1511,7 @@ thing playground
     location: $cloud.name ?? ""
     rows: $historyRows
     existence.enabled: not $newProjectOpen
-    existence.mounted: $account != none and $route == editor and $historyOpen
+    existence.mounted: $account != none and $historyOpen
     geometry.position: absolute
     geometry.position.z: 10
     geometry.position.alignment: center
@@ -1570,7 +1536,7 @@ thing playground
     revision: $publishRevision
     rows: $historyRows
     existence.enabled: not $newProjectOpen
-    existence.mounted: $account != none and $route == editor and $publishOpen
+    existence.mounted: $account != none and $publishOpen
     geometry.position: absolute
     geometry.position.z: 11
     geometry.position.alignment: center
@@ -1582,46 +1548,25 @@ thing playground
     ]
     structure.instance: project-publish
 
-  thing login-surface
+  thing session-status
     existence.mounted: $account == none
     geometry.position: absolute
     geometry.size: fill
-    layout.flow: overlay
+    layout.distribution.gap: 12
     layout.distribution.alignment: center
     layout.distribution.justification: center
     appearance.fill.color: #F8F9FB
 
-    thing login
-      busy: $checking != none or $signingIn != none
-      error: $accountError
-      events.on.sign-in: [
-        set $accountError = none,
-        set $signingIn = invoke login(email: event.email, password: event.password),
-      ]
-      structure.instance: account-login
+    thing message
+      content.text.value: $projectError ?? ($checking != none ? "Checking your account…" : "Open a project from your account.")
+      content.text.size: 14
+      content.text.fill: #6B6B6B
 
-  thing projects-surface
-    busy: $projectBusy or $loadingProjects != none or $signingOut != none
-    error: $accountError != none ? $accountError : $projectError
-    name: $account.name ?? ""
-    projects: $projects
-    existence.mounted: $account != none and $route == projects
-    geometry.position: absolute
-    geometry.size: fill
-    events.on.create: [
-      set $projectError = none,
-      set $newProjectOpen = true,
-    ]
-    events.on.import: [
-      set $projectError = none,
-      set $importing = true,
-      set $reading = invoke system.store.open(),
-    ]
-    events.on.open: [
-      set $projectError = none,
-      set $restoring = false,
-      set $cloudReading = invoke open-project(project: event.id),
-    ]
-    events.on.refresh: set $loadingProjects = invoke projects()
-    events.on.sign-out: set $signingOut = invoke logout()
-    structure.instance: account-projects
+    thing retry
+      enabled: $checking == none
+      label: "Retry"
+      events.on.press: [
+        set $projectError = none,
+        set $checking = invoke current-user(),
+      ]
+      structure.instance: tool-button

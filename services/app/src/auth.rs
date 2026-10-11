@@ -30,6 +30,30 @@ pub(crate) struct Account {
     email: String,
     name: String,
     password_hash: String,
+    role: Role,
+}
+
+#[derive(Clone, Copy)]
+enum Role {
+    User,
+    Superadmin,
+}
+
+impl Role {
+    fn parse(value: &str) -> Result<Self, Error> {
+        match value {
+            "user" => Ok(Self::User),
+            "superadmin" => Ok(Self::Superadmin),
+            _ => Err(Error::Invalid("account role must be user or superadmin".into())),
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::User => "user",
+            Self::Superadmin => "superadmin",
+        }
+    }
 }
 
 impl Account {
@@ -38,6 +62,7 @@ impl Account {
             ("id".into(), Json::String(self.id.clone())),
             ("email".into(), Json::String(self.email.clone())),
             ("name".into(), Json::String(self.name.clone())),
+            ("role".into(), Json::String(self.role.name().into())),
         ])
     }
 
@@ -194,6 +219,11 @@ impl Auth {
             email: get("email")?,
             name: get("name")?,
             password_hash: get("password_hash")?,
+            role: match value.get("role") {
+                None => Role::User,
+                Some(Json::String(role)) => Role::parse(role)?,
+                _ => return Err(Error::Invalid("invalid account role".into())),
+            },
         };
         if !storage::identifier(&account.id) || account.email != email || !valid_hash(&account.password_hash)
         {
@@ -240,6 +270,7 @@ pub(crate) fn create_account(root: &Path, email: &str, name: &str, password: &st
         email,
         name: name.into(),
         password_hash: hash(password)?,
+        role: Role::User,
     };
     storage::create_file(
         &directory.join(format!("{}.json", storage::digest(account.email.as_bytes()))),
@@ -251,6 +282,20 @@ pub(crate) fn create_account(root: &Path, email: &str, name: &str, password: &st
 pub(crate) fn existing_account(root: &Path, email: &str) -> Result<Account, Error> {
     let email = normalize_email(email)?;
     Auth::open(root)?.read(&email)?.ok_or_else(|| Error::Invalid("account does not exist".into()))
+}
+
+pub(crate) fn assign_role(root: &Path, email: &str, role: &str) -> Result<Account, Error> {
+    let role = Role::parse(role)?;
+    let email = normalize_email(email)?;
+    let auth = Auth::open(root)?;
+    // Separate operator processes must read and replace the same account record
+    // in one boundary. Readers observe either complete record after the rename.
+    let _lock = desen_store::lock_directory(root, "auth")?;
+    let mut account = auth.read(&email)?.ok_or_else(|| Error::Invalid("account does not exist".into()))?;
+    account.role = role;
+    let path = auth.directory.join(format!("{}.json", storage::digest(email.as_bytes())));
+    storage::replace_file(&path, account.record().to_text().as_bytes())?;
+    Ok(account)
 }
 
 fn account_directory(root: &Path) -> Result<PathBuf, Error> {

@@ -131,9 +131,11 @@
   <header><span>Diagnostics</span><button type="button">Clear</button></header>
   <ol></ol>
 </aside>
+<script type="application/json" id="desen-start-options">{}</script>
 <script type="module">
-  import { start } from './desen.js';
-  start();
+  const options = JSON.parse(document.getElementById('desen-start-options').textContent);
+  const { start } = await import(new URL('desen.js', new URL(options.basePath ?? './', location.href)));
+  start(options);
 </script>
 </body>
 </html>

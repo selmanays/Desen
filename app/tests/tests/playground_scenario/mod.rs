@@ -187,10 +187,19 @@ impl Session {
             let desen_core::base::json::Json::String(id) = project.get("id").unwrap() else {
                 panic!("a seeded project's identity")
             };
-            let identity = format!("{ROOT}/projects-surface/.list/project{}", key(id));
+            let suffix = format!("/project{}", key(id));
+            let identity = session
+                .nodes
+                .values()
+                .find(|node| node.role == "button" && node.id.ends_with(&suffix))
+                .expect("the authenticated project's visible row")
+                .id
+                .clone();
             let row = session.engine.find(&identity).expect("the authenticated project's row");
             let (x, y) = session.center(row);
             session.click(x, y);
+            let row = session.page_row("playground");
+            session.select_row(row);
             return session;
         }
         let open = session.engine.find(&format!("{ROOT}/sidebar/project-panel/open")).expect("Open project");

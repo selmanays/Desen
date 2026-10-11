@@ -187,6 +187,14 @@ impl App {
         auth::create_account(&root, email, name, password).map(|account| account.user())
     }
 
+    /// Assign an explicit durable role through an operator action. Roles do not
+    /// change the ownership checks on private projects or publication identities.
+    pub fn assign_role(root: impl AsRef<Path>, email: &str, role: &str) -> Result<Json, Error> {
+        storage::existing_directory(root.as_ref())?;
+        let root = root.as_ref().canonicalize()?;
+        auth::assign_role(&root, email, role).map(|account| account.user())
+    }
+
     /// Tie a bootstrap publication to an existing account as an explicit,
     /// offline operator action. The public API never adopts existing packages.
     pub fn assign_publication_owner(

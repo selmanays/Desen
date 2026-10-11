@@ -394,6 +394,11 @@ pub(super) struct Solver<'a> {
 }
 
 impl Layout {
+    /// Only the settled values used by geometry readouts, without layout
+    /// work queues or measurement scratch.
+    pub(crate) fn readout_snapshot(&self) -> Self {
+        Self { nodes: self.nodes.clone(), env: self.env, pass: self.pass, ..Self::default() }
+    }
     pub fn new() -> Self {
         Layout::default()
     }

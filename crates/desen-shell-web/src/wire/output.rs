@@ -9,8 +9,9 @@
 
 use desen_frame::{
     BodyPart, CredentialHeader, Cursor, EditCommand, EditMenuKind, HttpBody, HttpMethod, HttpRequest,
-    HttpStream, InputResult, LoadFailure, LoadResult, PartContent, Rect, RuntimeDiagnostic, Schedule,
-    Severity, StoreFile, StoreOperation, TextInputPhase, TextInputSession, TextInputType,
+    HttpStream, InputResult, LoadFailure, LoadResult, NavigationOperation, PartContent, Rect,
+    RuntimeDiagnostic, Schedule, Severity, StoreFile, StoreOperation, TextInputPhase, TextInputSession,
+    TextInputType,
 };
 pub use desen_shell::host::{Bitmap, CursorBitmap, FrameReport, ShellRequest, TickReport};
 pub use desen_shell::pixels::PixelRect;
@@ -29,6 +30,7 @@ impl_code!(TextInputType, "text input type", [Line, Multiline]);
 impl_code!(HttpMethod, "http method", [Get, Post, Put, Patch, Delete]);
 impl_code!(HttpStream, "http stream", [Sse, Ndjson, WebSocket]);
 impl_code!(StoreOperation, "store operation", [Create, Open, Read, Write, History, Export]);
+impl_code!(NavigationOperation, "navigation operation", [Push, Replace, Back]);
 
 /// Everything one call into the module can answer.
 #[derive(Debug, Clone, PartialEq)]
@@ -306,6 +308,12 @@ fn write_request(w: &mut Writer, request: &ShellRequest) {
                 w.bytes(&file.bytes);
             });
         }
+        ShellRequest::Navigation { operation, url, input } => {
+            w.u8(18);
+            w.code(*operation);
+            w.option(url.as_deref(), Writer::str);
+            w.option(*input, Writer::varint);
+        }
     }
 }
 
@@ -442,6 +450,11 @@ fn read_request(r: &mut Reader<'_>) -> WireResult<ShellRequest> {
             revision: r.option(Reader::string)?,
             label: r.option(Reader::string)?,
             files: r.list(|r| Ok(StoreFile { path: r.string()?, bytes: r.bytes()? }))?,
+        },
+        18 => ShellRequest::Navigation {
+            operation: r.code()?,
+            url: r.option(Reader::string)?,
+            input: r.option(Reader::varint)?,
         },
         tag => return Err(WireError::Tag { what: "request", tag }),
     })

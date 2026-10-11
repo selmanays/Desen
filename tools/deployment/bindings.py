@@ -33,21 +33,21 @@ def app(origin):
     }
 
 
-def site(origin):
+def site(origin, docs=False):
     return {
-        "desen": 1, "package": "desen/run-site", "api": origin,
+        "desen": 1, "package": "desen/run-docs" if docs else "desen/run-site", "api": origin,
         "data": {},
-        "actions": {"read-document": {"get": "/content/{document}.json"}},
+        "actions": {"read-document": {"get": "/content/{document}.json"}} if docs else {},
     }
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("kind", choices=["app", "run"])
+    parser.add_argument("kind", choices=["app", "run", "docs"])
     parser.add_argument("output", type=Path)
     parser.add_argument("--origin")
     args = parser.parse_args()
     origin = args.origin or ("https://desen.app" if args.kind == "app" else "https://desen.run")
-    value = app(origin) if args.kind == "app" else site(origin)
+    value = app(origin) if args.kind == "app" else site(origin, args.kind == "docs")
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(value, indent=2) + "\n")

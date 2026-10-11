@@ -55,6 +55,36 @@ fn input_path(path: impl AsRef<Path>) -> std::path::PathBuf {
 
 #[test]
 #[ignore]
+fn proposed_patch_uses_only_supported_ui_controls() {
+    let proposed =
+        input_path(std::env::var_os("DESEN_AUTHORING_TARGET").expect("DESEN_AUTHORING_TARGET is required"));
+    let project =
+        input_path(std::env::var_os("DESEN_AUTHORING_PROJECT").expect("DESEN_AUTHORING_PROJECT is required"));
+    let before = key(&project.join("desen.package"));
+    let after = key(&proposed);
+    let steps = script::generate_patch(&before, &after)
+        .unwrap_or_else(|why| panic!("patch refused:\n{}", why.join("\n")));
+    let mut actual = ui::Ui::launch(before.files);
+    for step in &steps {
+        let outcome = step.act.perform(&mut actual);
+        assert!(
+            matches!(outcome, ui::Outcome::Done | ui::Outcome::Unchanged),
+            "{}: {outcome:?}",
+            step.act.describe()
+        );
+    }
+    assert_eq!(
+        script::canonical_files(&actual.document).unwrap(),
+        script::canonical_files(&ui::parsed(after.files).0).unwrap()
+    );
+    if let Some(path) = std::env::var_os("DESEN_AUTHORING_SCRIPT") {
+        std::fs::write(input_path(path), script::checklist(&steps)).expect("write the review checklist");
+    }
+    println!("Validated {} finite UI acts", steps.len());
+}
+
+#[test]
+#[ignore]
 fn apply_target_through_real_app() {
     let proposed = std::env::var_os("DESEN_AUTHORING_TARGET").expect("DESEN_AUTHORING_TARGET is required");
     let project = std::env::var_os("DESEN_AUTHORING_PROJECT").expect("DESEN_AUTHORING_PROJECT is required");
@@ -110,6 +140,100 @@ fn apply_target_through_real_app() {
         started.elapsed().as_secs_f64(),
         store.receipt().id
     );
+}
+
+#[test]
+#[ignore]
+fn apply_target_to_existing_account_project_through_real_app() {
+    let proposed = input_path(std::env::var_os("DESEN_AUTHORING_TARGET").expect("DESEN_AUTHORING_TARGET"));
+    let editor = input_path(std::env::var_os("DESEN_AUTHORING_EDITOR").expect("DESEN_AUTHORING_EDITOR"));
+    let bindings =
+        input_path(std::env::var_os("DESEN_AUTHORING_BINDINGS").expect("DESEN_AUTHORING_BINDINGS"));
+    let jar = input_path(std::env::var_os("DESEN_AUTHORING_COOKIE_JAR").expect("DESEN_AUTHORING_COOKIE_JAR"));
+    let origin = std::env::var("DESEN_AUTHORING_ORIGIN").expect("DESEN_AUTHORING_ORIGIN");
+    let id = std::env::var("DESEN_AUTHORING_PROJECT_ID").expect("DESEN_AUTHORING_PROJECT_ID");
+    let mut driver = driver::Driver::start_with_http(
+        archive_folder(&editor).unwrap().to_bytes(),
+        &origin,
+        std::fs::read(bindings).expect("read ordinary bindings"),
+        &jar,
+        &id,
+    )
+    .expect("open the selected account project through its visible row");
+    let actual = script::canonical_files(&driver.document()).unwrap();
+    let before = AnswerKey::new(
+        actual
+            .into_iter()
+            .map(|(path, bytes)| {
+                let content = Content::from_bytes(&path, bytes);
+                (path, content)
+            })
+            .collect(),
+    );
+    let after = key(&proposed);
+    let expected = script::canonical_files(&ui::parsed(after.files.clone()).0).unwrap();
+    let steps = script::generate_patch(&before, &after)
+        .unwrap_or_else(|why| panic!("remote patch refused:\n{}", why.join("\n")));
+    if let Some(path) = std::env::var_os("DESEN_AUTHORING_SCRIPT") {
+        std::fs::write(input_path(path), script::checklist(&steps))
+            .expect("write the account patch checklist");
+    }
+    let started = Instant::now();
+    for (index, step) in steps.iter().enumerate() {
+        assert!(started.elapsed() < Duration::from_secs(45 * 60), "account authoring exceeded 45 minutes");
+        driver.perform(step).unwrap_or_else(|why| panic!("act {} {}: {why}", index + 1, step.act.describe()));
+        if index % 20 == 0 || index + 1 == steps.len() {
+            println!("{}/{} account UI acts", index + 1, steps.len());
+        }
+    }
+    driver.save_project().expect("press actual Save now and finish its authenticated HTTP response");
+    assert_eq!(script::canonical_files(&driver.document()).unwrap(), expected);
+    let snapshot = driver.saved_snapshot().expect("the actual server returned its saved snapshot");
+    assert_eq!(snapshot.get("id"), Some(&desen_core::base::json::Json::String(id)));
+    assert_eq!(desen_app_server::decode_files(snapshot.get("files").unwrap()).unwrap(), expected);
+    if let Some(path) = std::env::var_os("DESEN_AUTHORING_RECEIPT") {
+        std::fs::write(input_path(path), snapshot.to_text())
+            .expect("write the non-credential saved snapshot");
+    }
+    if std::env::var("DESEN_AUTHORING_PUBLISH").as_deref() == Ok("1") {
+        let receipt = driver.publish_saved_project().expect("press Publish selected revision and Save now");
+        for key in ["identity", "version", "hash"] {
+            println!("{key}: {:?}", receipt.get(key));
+        }
+    }
+}
+
+#[test]
+#[ignore]
+fn import_saved_project_to_account_through_real_app() {
+    let project = input_path(std::env::var_os("DESEN_AUTHORING_PROJECT").expect("DESEN_AUTHORING_PROJECT"));
+    let editor = input_path(std::env::var_os("DESEN_AUTHORING_EDITOR").expect("DESEN_AUTHORING_EDITOR"));
+    let bindings =
+        input_path(std::env::var_os("DESEN_AUTHORING_BINDINGS").expect("DESEN_AUTHORING_BINDINGS"));
+    let jar = input_path(std::env::var_os("DESEN_AUTHORING_COOKIE_JAR").expect("DESEN_AUTHORING_COOKIE_JAR"));
+    let origin = std::env::var("DESEN_AUTHORING_ORIGIN").expect("DESEN_AUTHORING_ORIGIN");
+    let expected = script::canonical_files(&ui::parsed(key(&project.join("desen.package")).files).0).unwrap();
+    let mut driver = driver::Driver::start_with_http_import(
+        archive_folder(&editor).unwrap().to_bytes(),
+        &origin,
+        std::fs::read(bindings).expect("read ordinary bindings"),
+        &jar,
+        &project,
+    )
+    .expect("press Open project and consume the actual chosen folder's Store reply");
+    driver.save_project().expect("Save the imported account project through its actual API response");
+    assert_eq!(script::canonical_files(&driver.document()).unwrap(), expected);
+    let snapshot = driver.saved_snapshot().expect("the server returned the saved account snapshot");
+    assert_eq!(desen_app_server::decode_files(snapshot.get("files").unwrap()).unwrap(), expected);
+    if let Some(path) = std::env::var_os("DESEN_AUTHORING_RECEIPT") {
+        std::fs::write(input_path(path), snapshot.to_text()).expect("write the imported snapshot receipt");
+    }
+    if std::env::var("DESEN_AUTHORING_PUBLISH").as_deref() == Ok("1") {
+        let receipt = driver.publish_saved_project().expect("Publish the account-owned saved revision");
+        for key in ["identity", "version", "hash"] {
+            println!("{key}: {:?}", receipt.get(key));
+        }
+    }
 }
 
 #[test]
@@ -171,7 +295,7 @@ fn authenticated_ui_smoke_opens_the_chosen_cloud_project() {
 }
 
 #[test]
-fn patch_changes_values_adds_things_and_refuses_deletions() {
+fn patch_changes_values_adds_things_and_clears_properties() {
     let before = fixture("page home\n\nthing card\n  geometry.size: 80\n");
     let after = fixture(
         "page home\n\nthing card\n  geometry.size: 100\n\n  thing label\n    content.text.value: \"Added\"\n",
@@ -182,10 +306,83 @@ fn patch_changes_values_adds_things_and_refuses_deletions() {
         |step| matches!(&step.act, script::Act::Set { key, text } if key == "geometry.size" && text == "100")
     ));
     assert!(steps.iter().any(|step| matches!(step.act, script::Act::Add { .. })));
-    assert!(script::generate_patch(&after, &before).unwrap_err().iter().any(|why| why.contains("deleting")));
     let removed = fixture("page home\n\nthing card\n");
     assert!(script::generate_patch(&before, &removed).unwrap().iter().any(|step|
         matches!(&step.act, script::Act::Set { key, text } if key == "geometry.size" && text.is_empty())));
+}
+
+#[test]
+fn patch_removes_obsolete_subtrees_and_workspaces_through_delete_controls() {
+    let mut before = fixture(
+        "page home\n\nthing screen\n  structure.screen: true\n\n  thing panel\n    structure.instance: obsolete\n",
+    );
+    before.files.push((
+        "templates/obsolete.dsn".into(),
+        Content::from_bytes(
+            "templates/obsolete.dsn",
+            b"thing obsolete\n  structure.template: true\n\n  thing label\n    content.text.value: \"Old\"\n"
+                .to_vec(),
+        ),
+    ));
+    let before = AnswerKey::new(before.files);
+    let after = fixture("page home\n\nthing screen\n  structure.screen: true\n");
+    let steps = script::generate_patch(&before, &after).expect("existing Delete controls can remove both");
+    assert_eq!(steps.iter().filter(|step| step.act.describe().contains("Delete")).count(), 2);
+    let mut actual = ui::Ui::launch(before.files.clone());
+    for step in &steps {
+        assert!(matches!(step.act.perform(&mut actual), ui::Outcome::Done | ui::Outcome::Unchanged));
+    }
+    assert_eq!(
+        script::canonical_files(&actual.document).unwrap(),
+        script::canonical_files(&ui::parsed(after.files.clone()).0).unwrap()
+    );
+
+    let runtime = std::env::var_os("DESEN_APP_TEST_SOURCE")
+        .map(input_path)
+        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../project/desen.package"));
+    let mut driver = driver::Driver::launch(archive_folder(&runtime).unwrap().to_bytes());
+    for step in script::generate(&before).unwrap().iter().chain(&steps) {
+        driver.perform(step).unwrap_or_else(|why| panic!("{}: {why}", step.act.describe()));
+    }
+    assert_eq!(
+        script::canonical_files(&driver.document()).unwrap(),
+        script::canonical_files(&ui::parsed(after.files).0).unwrap(),
+        "the visible Delete controls reproduce the proposed package"
+    );
+}
+
+#[test]
+fn patch_deletes_a_declaration_and_its_sample_through_the_existing_control() {
+    let mut before = fixture("page home\n\nthing card\n  geometry.size: 100\n");
+    before.files.extend([
+        (
+            "contract.dsn".into(),
+            Content::from_bytes("contract.dsn", b"action read-document(document: text): text\n".to_vec()),
+        ),
+        (
+            "samples/read-document.dsn".into(),
+            Content::from_bytes("samples/read-document.dsn", b"sample read-document\n".to_vec()),
+        ),
+    ]);
+    let before = AnswerKey::new(before.files);
+    let after = fixture("page home\n\nthing card\n  geometry.size: 100\n");
+    let steps = script::generate_patch(&before, &after).expect("the existing declaration Delete control");
+    assert!(steps.iter().any(|step| matches!(&step.act, script::Act::DeleteDeclaration { target } if target == "contract.dsn#action:read-document")));
+    let mut actual = ui::Ui::launch(before.files.clone());
+    for step in &steps {
+        assert!(matches!(step.act.perform(&mut actual), ui::Outcome::Done | ui::Outcome::Unchanged));
+    }
+    let expected = script::canonical_files(&ui::parsed(after.files.clone()).0).unwrap();
+    assert_eq!(script::canonical_files(&actual.document).unwrap(), expected);
+
+    let runtime = std::env::var_os("DESEN_APP_TEST_SOURCE")
+        .map(input_path)
+        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../project/desen.package"));
+    let mut driver = driver::Driver::launch(archive_folder(&runtime).unwrap().to_bytes());
+    for step in script::generate(&before).unwrap().iter().chain(&steps) {
+        driver.perform(step).unwrap_or_else(|why| panic!("{}: {why}", step.act.describe()));
+    }
+    assert_eq!(script::canonical_files(&driver.document()).unwrap(), expected);
 }
 
 #[test]

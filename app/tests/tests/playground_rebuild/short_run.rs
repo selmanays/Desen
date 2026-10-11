@@ -101,7 +101,9 @@ fn step_stays(script: &[Step], keep: &[bool], i: usize, subject: &str) -> bool {
         Act::CreateDeclaration { .. }
         | Act::SetDeclaration { .. }
         | Act::RemoveDeclaration { .. }
+        | Act::DeleteDeclaration { .. }
         | Act::ApplyDeclarations => false,
+        Act::DeleteWorkspace { .. } | Act::DeleteThing { .. } => false,
         Act::PageName { text } => SCOPE.iter().any(|s| s.starts_with(&format!("pages/{text}.dsn#"))),
         Act::Entry { text } => SCOPE
             .iter()
@@ -143,6 +145,7 @@ pub fn describe(act: &Act) -> String {
         Act::CreateDeclaration { .. }
         | Act::SetDeclaration { .. }
         | Act::RemoveDeclaration { .. }
+        | Act::DeleteDeclaration { .. }
         | Act::ApplyDeclarations => act.describe(),
         Act::Create { kind } if kind == "template" => "Templates: + Template'e bas.".into(),
         Act::Create { .. } => "Pages: + Page'e bas.".into(),
@@ -155,6 +158,10 @@ pub fn describe(act: &Act) -> String {
             if file.starts_with("templates/") { "Templates" } else { "Pages" },
             file.rsplit('/').next().unwrap().strip_suffix(".dsn").unwrap()
         ),
+        Act::DeleteWorkspace { file } => {
+            format!("Pages veya Templates: `{file}` aç, Delete'e bas, silmeyi onayla.")
+        }
+        Act::DeleteThing { thing } => format!("Layers: `{thing}` seç, toolbar'da Delete'e bas."),
 
         Act::Select { thing } => format!("Layers: `{}` satırına bas.", path(thing)),
         Act::Add { inside } => format!("Toolbar: Add'e bas. Layers: `{}` satırına bas.", path(inside)),

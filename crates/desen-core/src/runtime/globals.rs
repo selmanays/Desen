@@ -422,15 +422,6 @@ fn permission(p: Permission) -> Value {
     })
 }
 
-/// `navigation.history` (schema/04): the destination stack, bottom first;
-/// this runtime has the entry screen's one destination.
-pub fn navigation_history(screen: &str) -> Value {
-    Value::list(vec![record(vec![
-        ("screen", Value::text(screen)),
-        ("arguments", Value::record(Record::new())),
-    ])])
-}
-
 /// The fields a partial `desen::Environment` record (05 §4) writes, as an
 /// update over another environment: a missing or `none` field follows the
 /// environment under it. A viewport is given for a box, which has no

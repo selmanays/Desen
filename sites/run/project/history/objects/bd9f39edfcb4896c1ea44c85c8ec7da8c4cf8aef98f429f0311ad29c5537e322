@@ -1,0 +1,81 @@
+page run-site
+
+thing run-site
+  geometry.size.width: $width ?? self.responsive.viewport.width
+  geometry.size.height: $height ?? self.responsive.viewport.height
+  appearance.fill.color: #F8FAF6
+  navigation.route: "/"
+  navigation.transition: instant
+  structure.screen: true
+  structure.parameters: { $width: number?, $height: number? }
+  structure.example: [
+    { name: default, arguments: { width: 1440, height: 900 } },
+  ]
+
+  thing header
+    geometry.size.width: fill
+    layout.flow: horizontal
+    layout.distribution.gap: 12
+    layout.distribution.padding.horizontal: max(24, (self.responsive.viewport.width - 960) / 2)
+    layout.distribution.padding.vertical: 20
+
+    thing brand
+      geometry.size.width: fill
+      content.text.value: "Desen Run"
+      content.text.weight: 600
+      content.text.size: 24
+      content.text.fill: #182F26
+      interaction.focus.focusable: true
+      interaction.cursor: pointer
+      accessibility.role: button
+      accessibility.label: "Desen Run home"
+
+    thing designer
+      content.text.value: "Open App"
+      content.text.runs: [{ start: 0, end: 8, kind: link, link: "https://desen.app" }]
+      content.text.fill: #182F26
+
+  thing body
+    geometry.size: fill
+    layout.distribution.gap: 32
+    layout.distribution.padding.horizontal: max(24, (self.responsive.viewport.width - 960) / 2)
+    layout.distribution.padding.vertical: 40
+    scroll.scrollable: true
+
+    thing landing
+      existence.mounted: $document == "home"
+      geometry.size.width: fill
+      layout.distribution.gap: 24
+
+      thing heading
+        geometry.size.width: fill
+        content.text.value: "Run your Desen design."
+        content.text.weight: 600
+        content.text.size: 48
+        content.text.fill: #182F26
+        accessibility.role: heading
+
+      thing lead
+        geometry.size.width: fill
+        content.text.value: "Design the interface in Desen App. Connect your backend. Run the published package with the standalone Rust CLI. Node and npm are optional."
+        content.text.size: 20
+        content.text.fill: #486153
+
+      thing start
+        active: true
+        label: "Install Desen"
+        structure.instance: site-button
+
+      thing commands
+        geometry.size.width: fill
+        layout.distribution.padding: 24
+        appearance.fill.color: #182F26
+        appearance.border.radius: 12
+
+        thing text
+          geometry.size.width: fill
+          content.text.value: "desen pull owner/name\ndesen run"
+          content.text.font: mono
+          content.text.size: 18
+          content.text.fill: #FFFFFF
+          content.text.selection: true

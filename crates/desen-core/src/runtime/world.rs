@@ -97,7 +97,14 @@ impl<'w> OrderKeys<'w> {
         while let Some(current) = at {
             let Some(t) = self.world.thing(current) else { break };
             let Some(copy) = self.world.copy(t.copy) else { break };
-            let Some(parent) = t.parent else { break };
+            let Some(parent) = t.parent else {
+                if self.world.destinations.len() > 1 {
+                    key.push(
+                        self.world.destinations.iter().position(|d| d.root == current).unwrap_or(0) as u32
+                    );
+                }
+                break;
+            };
             let slot_pos = self.world.thing(parent).and_then(|p| {
                 self.slots.entry(parent).or_insert_with(Positions::new).position(&p.children, copy.slot)
             });
@@ -174,6 +181,8 @@ pub(crate) struct ThingRec {
     pub moved: BTreeMap<Leaf, NodeId>,
     /// The visibility override cell of `show` and `hide` (06 §2.5).
     pub visibility: Option<NodeId>,
+    /// Whether the last actual layout pass put the thing on screen.
+    pub on_screen: bool,
     pub watchers: Vec<WatcherId>,
     pub mount_seq: u64,
     pub identity: Rc<str>,
@@ -252,6 +261,7 @@ pub(crate) struct Slot {
     pub parent: Option<ThingRef>,
     /// The lexical parent and the layer whose file the def is in.
     pub lexical: Option<(ThingRef, LayerKind)>,
+    pub arguments: Option<Record>,
     /// The eager node computing `[key, item]` pairs of a `structure.each`.
     pub source: Option<NodeId>,
     /// The successful source result last applied to these copies.
@@ -471,6 +481,7 @@ pub(crate) struct Txn {
     pub effects: usize,
     pub emits: usize,
     pub renames: usize,
+    pub destinations: Vec<super::navigation::Destination>,
     pub mount_seq: u64,
     pub root: Option<ThingRef>,
     pub root_slot: Option<SlotId>,
@@ -584,9 +595,18 @@ pub enum Effect {
     /// A committed focus request, applied after the first layout pass.
     Focus(FocusRequest),
     /// `storage-write` (09 §5.5): a new blob for an address.
-    StorageWrite { address: [u8; 32], blob: Vec<u8> },
+    StorageWrite {
+        address: [u8; 32],
+        blob: Vec<u8>,
+    },
     /// A committed system request or cancellation (09 §5.3).
     Request(desen_frame::Request),
+    Navigate {
+        screen: Option<DefId>,
+        arguments: Record,
+        replace: bool,
+        history_back: bool,
+    },
 }
 
 /// A committed focus operand, with its arguments evaluated by its action.
@@ -657,6 +677,9 @@ pub(crate) struct World {
     pub nodes: NodeKinds,
     pub root: Option<ThingRef>,
     pub root_slot: Option<SlotId>,
+    pub destinations: Vec<super::navigation::Destination>,
+    pub pending_navigation: VecDeque<super::navigation::Command>,
+    pub visibility_events: Vec<(ThingRef, bool)>,
     /// Bumped whenever a thing mounts or unmounts.
     pub structure: NodeId,
     /// Bumped by the engine stage when laid-out geometry changes.
@@ -1072,7 +1095,11 @@ impl World {
     /// The things of the tree in pre-order (07 §1).
     pub fn pre_order(&self) -> Vec<ThingRef> {
         let mut out = Vec::new();
-        let mut stack: Vec<ThingRef> = self.root.into_iter().collect();
+        let mut stack: Vec<ThingRef> = if self.destinations.is_empty() {
+            self.root.into_iter().collect()
+        } else {
+            self.destinations.iter().rev().map(|d| d.root).collect()
+        };
         while let Some(r) = stack.pop() {
             let Some(t) = self.thing(r) else { continue };
             out.push(r);
@@ -1106,7 +1133,12 @@ impl World {
         while let Some(current) = at {
             let Some(t) = self.thing(current) else { break };
             let Some(copy) = self.copy(t.copy) else { break };
-            let Some(parent) = t.parent else { break };
+            let Some(parent) = t.parent else {
+                if self.destinations.len() > 1 {
+                    key.push(self.destinations.iter().position(|d| d.root == current).unwrap_or(0) as u32);
+                }
+                break;
+            };
             let slot_pos = self.thing(parent).and_then(|p| sibling_position(&p.children, &copy.slot));
             let copy_pos = self.slot(copy.slot).and_then(|s| sibling_position(&s.copies, &t.copy));
             key.push(copy_pos.unwrap_or(0) as u32);

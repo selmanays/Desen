@@ -198,7 +198,7 @@ pub(crate) fn field(cx: &mut Cx<'_>, g: &mut G, reference: &HandleRef, name: &st
     Ok(fields.get(name).cloned().unwrap_or(Value::None))
 }
 
-fn activation(w: &World) -> bool {
+pub(crate) fn activation(w: &World) -> bool {
     matches!(
         w.task.as_ref().map(|t| t.kind),
         Some(TaskKind::Input { activation: true } | TaskKind::FollowUp { activation: true })

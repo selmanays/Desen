@@ -12,13 +12,17 @@ use std::thread;
 use std::time::Duration;
 
 use desen_core::base::archive::{Archive, Entry};
+use desen_core::base::json::Json;
+use desen_core::base::sha256::sha256;
 use desen_core::check::check_folder;
 use desen_core::compile::Program;
 use desen_core::diag::sort_and_dedup;
+use desen_core::value::Value;
 
 use crate::package;
 
-pub const USAGE: &str = "desen run [--package DIR] [--bindings FILE] [--port N] [--origin URL]";
+pub const USAGE: &str =
+    "desen run [--package DIR] [--bindings FILE] [--port N] [--origin URL] [--base-path PATH]";
 const DEFAULT_PORT: u16 = 8000;
 const WORKERS: usize = 4;
 const MAX_PENDING: usize = 16;
@@ -26,6 +30,7 @@ const MAX_HEAD: usize = 16 * 1024;
 const MAX_FILE: u64 = 64 * 1024 * 1024;
 const MAX_PACKAGE: u64 = 256 * 1024 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(10);
+const START_OPTIONS: &str = "<script type=\"application/json\" id=\"desen-start-options\">{}</script>";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Options {
@@ -33,6 +38,7 @@ pub struct Options {
     pub bindings: Option<PathBuf>,
     pub port: u16,
     pub origin: Option<String>,
+    pub base_path: String,
 }
 
 #[derive(Debug)]
@@ -60,12 +66,14 @@ impl fmt::Display for Error {
 impl std::error::Error for Error {}
 
 pub fn parse_args(args: &[String]) -> Result<Options, String> {
-    let mut options = Options { package: None, bindings: None, port: DEFAULT_PORT, origin: None };
+    let mut options =
+        Options { package: None, bindings: None, port: DEFAULT_PORT, origin: None, base_path: "/".into() };
     let mut port_seen = false;
+    let mut base_path_seen = false;
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {
         let (option, inline) = arg.split_once('=').map_or((arg.as_str(), None), |(a, b)| (a, Some(b)));
-        if !matches!(option, "--package" | "--bindings" | "--port" | "--origin") {
+        if !matches!(option, "--package" | "--bindings" | "--port" | "--origin" | "--base-path") {
             return Err(format!("unknown option `{arg}`"));
         }
         let value = inline
@@ -90,6 +98,13 @@ pub fn parse_args(args: &[String]) -> Result<Options, String> {
                     return Err("more than one origin".into());
                 }
                 options.origin = Some(canonical_origin(value)?);
+            }
+            "--base-path" => {
+                if base_path_seen {
+                    return Err("more than one base path".into());
+                }
+                options.base_path = canonical_base_path(value)?;
+                base_path_seen = true;
             }
             _ => {
                 if port_seen {
@@ -177,6 +192,91 @@ fn canonical_origin(text: &str) -> Result<String, String> {
     Ok(format!("{scheme}://{host}{port}"))
 }
 
+fn canonical_base_path(path: &str) -> Result<String, String> {
+    let invalid = || {
+        "--base-path must be an absolute URL path with no empty, dot or encoded separator segments"
+            .to_string()
+    };
+    if path == "/" {
+        return Ok(path.into());
+    }
+    let path = path.strip_prefix('/').ok_or_else(invalid)?;
+    let path = path.strip_suffix('/').unwrap_or(path);
+    if path.is_empty() || path.ends_with('/') {
+        return Err(invalid());
+    }
+    for segment in path.split('/') {
+        if segment.is_empty()
+            || !segment
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"-._~!$&'()*+,;=:@%".contains(&byte))
+        {
+            return Err(invalid());
+        }
+        let decoded = decode_segment(segment).ok_or_else(invalid)?;
+        if matches!(decoded.as_str(), "." | "..")
+            || decoded.bytes().any(|byte| byte == b'/' || byte == b'\\' || byte.is_ascii_control())
+        {
+            return Err(invalid());
+        }
+    }
+    Ok(format!("/{path}/"))
+}
+
+fn decode_segment(segment: &str) -> Option<String> {
+    let mut bytes = Vec::with_capacity(segment.len());
+    let mut input = segment.bytes();
+    while let Some(byte) = input.next() {
+        let byte = if byte == b'%' {
+            let a = (input.next()? as char).to_digit(16)?;
+            let b = (input.next()? as char).to_digit(16)?;
+            (a * 16 + b) as u8
+        } else {
+            byte
+        };
+        bytes.push(byte);
+    }
+    String::from_utf8(bytes).ok()
+}
+
+fn mounted_path<'a>(path: &'a str, base_path: &str) -> Option<&'a str> {
+    if base_path == "/" {
+        return Some(path);
+    }
+    let prefix = base_path.strip_suffix('/')?;
+    if path == prefix {
+        return Some("/");
+    }
+    path.strip_prefix(prefix).filter(|path| path.starts_with('/'))
+}
+
+// HTTP serves a possible authored path; the core owns argument conversion,
+// defaults and query matching (schema/04 N1). No source path is opened here.
+fn route_matches(route: &str, path: &str) -> bool {
+    let Some(parts) = path.strip_prefix('/').map(|path| path.trim_end_matches('/')).and_then(|path| {
+        if path.is_empty() {
+            Some(Vec::new())
+        } else {
+            path.split('/').map(decode_segment).collect::<Option<Vec<_>>>()
+        }
+    }) else {
+        return false;
+    };
+    if parts.iter().any(|part| matches!(part.as_str(), "." | "..")) {
+        return false;
+    }
+    if route == "*" {
+        return true;
+    }
+    let Some(route) = route.strip_prefix('/') else {
+        return false;
+    };
+    let route = route.trim_end_matches('/');
+    let segments = if route.is_empty() { Vec::new() } else { route.split('/').collect::<Vec<_>>() };
+    parts.len() == segments.len()
+        && segments.iter().zip(&parts).all(|(pattern, part)| pattern.starts_with(':') || *pattern == part)
+}
+
 pub fn run(options: &Options) -> Result<(), Error> {
     let cwd = std::env::current_dir()
         .and_then(|path| path.canonicalize())
@@ -201,6 +301,7 @@ pub fn run(options: &Options) -> Result<(), Error> {
         directory,
         bindings,
         explicit_bindings: options.bindings.is_some(),
+        base_path: options.base_path.clone(),
         assets: BTreeMap::new(),
     };
     if let Some(path) = runtime.binding_path()? {
@@ -218,7 +319,7 @@ pub fn run(options: &Options) -> Result<(), Error> {
         canonical_origin(options.origin.as_deref().unwrap_or(&local_origin)).map_err(Error::usage)?;
     let host = origin.split_once("://").map_or("", |(_, host)| host).to_string();
     let public_navigation = options.origin.is_some();
-    println!("Running {} at {origin}/", display.display());
+    println!("Running {} at {origin}{}", display.display(), options.base_path);
     if options.origin.is_some() {
         println!("Listening on http://{local}/");
     }
@@ -355,7 +456,16 @@ fn read_regular(path: &Path) -> io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
+struct SelectedPackage {
+    archive: Vec<u8>,
+    routes: Vec<String>,
+}
+
 fn package_archive(directory: &Path) -> Result<Vec<u8>, String> {
+    selected_package(directory).map(|package| package.archive)
+}
+
+fn selected_package(directory: &Path) -> Result<SelectedPackage, String> {
     unchanged_path(directory).map_err(|e| e.to_string())?;
     let mut pending = vec![(directory.to_path_buf(), String::new())];
     let mut entries = Vec::new();
@@ -393,8 +503,8 @@ fn package_archive(directory: &Path) -> Result<Vec<u8>, String> {
     not_regular.sort();
     let files: Vec<_> = entries.into_iter().map(|entry| (entry.path, entry.bytes)).collect();
     let (checked, mut diagnostics) = check_folder(&files, &not_regular);
-    if let Some(checked) = checked {
-        diagnostics.extend(Program::unimplemented(&checked));
+    if let Some(checked) = &checked {
+        diagnostics.extend(Program::unimplemented(checked));
     }
     sort_and_dedup(&mut diagnostics);
     let errors: Vec<_> =
@@ -405,11 +515,24 @@ fn package_archive(directory: &Path) -> Result<Vec<u8>, String> {
     if !not_regular.is_empty() {
         return Err("package must contain regular files".into());
     }
+    let routes = checked
+        .into_iter()
+        .flat_map(|package| {
+            package
+                .screens()
+                .filter_map(|(_, tree)| match &tree.root()?.property("navigation.route")?.value {
+                    Value::Text(route) => Some(route.to_string()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect();
     let entries = files.into_iter().map(|(path, bytes)| Entry { path, bytes }).collect();
-    Archive::from_entries(entries).map(|archive| archive.to_bytes()).map_err(|e| e.to_string())
+    let archive = Archive::from_entries(entries).map_err(|e| e.to_string())?.to_bytes();
+    Ok(SelectedPackage { archive, routes })
 }
 
-fn runtime_assets(root: &Path) -> Result<BTreeMap<String, Vec<u8>>, String> {
+fn runtime_assets(root: &Path) -> Result<BTreeMap<String, Asset>, String> {
     let root = selected_path(&absolute(root, &std::env::current_dir().map_err(|e| e.to_string())?))
         .map_err(|e| format!("installed web runtime: {e}"))?;
     let mut assets = BTreeMap::new();
@@ -423,20 +546,34 @@ fn runtime_assets(root: &Path) -> Result<BTreeMap<String, Vec<u8>>, String> {
             && (name == "index.html" || name.ends_with(".js") || name == "desen_shell_web.wasm")
         {
             let bytes = read_regular(&entry.path()).map_err(|e| format!("installed web runtime: {e}"))?;
-            assets.insert(format!("/{name}"), bytes);
+            assets.insert(format!("/{name}"), Asset::new(bytes));
         }
     }
     if ["/index.html", "/desen.js", "/desen_shell_web.wasm"].iter().any(|name| !assets.contains_key(*name)) {
         return Err("installed web runtime is incomplete".into());
     }
+    let html = assets.get("/index.html").ok_or("installed web runtime is incomplete")?;
+    configured_html(&html.bytes, false, "/")?;
     Ok(assets)
+}
+
+struct Asset {
+    bytes: Arc<[u8]>,
+    etag: String,
+}
+
+impl Asset {
+    fn new(bytes: Vec<u8>) -> Self {
+        Self { etag: entity_tag(&bytes), bytes: bytes.into() }
+    }
 }
 
 struct Runtime {
     directory: PathBuf,
     bindings: PathBuf,
     explicit_bindings: bool,
-    assets: BTreeMap<String, Vec<u8>>,
+    base_path: String,
+    assets: BTreeMap<String, Asset>,
 }
 
 impl Runtime {
@@ -467,27 +604,26 @@ impl Runtime {
             return Ok(Response::error(403));
         };
         let target = target.split('#').next().unwrap_or_default();
-        let (path, query) = target.split_once('?').unwrap_or((target, ""));
+        let path = target.split('?').next().unwrap_or_default();
+        if self.base_path != "/" && self.base_path.strip_suffix('/') == Some(path) {
+            let query = &target[path.len()..];
+            return Ok(Response::redirect(format!("{}{query}", self.base_path)));
+        }
+        let Some(path) = mounted_path(path, &self.base_path) else {
+            return Ok(Response::error(404));
+        };
         match path {
             "/" | "/index.html" => {
                 let has_bindings = self.binding_path().map_err(|e| e.to_string())?.is_some();
-                let configured = configured_query(query, has_bindings);
-                if configured != query {
-                    return Ok(Response {
-                        status: 302,
-                        content_type: "text/plain; charset=utf-8",
-                        bytes: Vec::new(),
-                        head_only: false,
-                        location: Some(format!("{path}?{configured}")),
-                    });
-                }
-                Ok(Response::bytes(
+                let template = self.assets.get("/index.html").ok_or("installed web runtime is incomplete")?;
+                Ok(Response::revalidate(
                     "text/html; charset=utf-8",
-                    self.assets.get("/index.html").cloned().unwrap_or_default(),
+                    configured_html(&template.bytes, has_bindings, &self.base_path)?,
+                    request.if_none_match,
                 ))
             }
             "/app.dsnpkg" => package_archive(&self.directory)
-                .map(|bytes| Response::bytes("application/octet-stream", bytes)),
+                .map(|bytes| Response::revalidate("application/octet-stream", bytes, request.if_none_match)),
             "/bindings.json" => {
                 if let Some(path) = self.binding_path().map_err(|e| e.to_string())? {
                     read_regular(&path)
@@ -498,15 +634,30 @@ impl Runtime {
                 }
             }
             _ => Ok(match self.assets.get(path) {
-                Some(bytes) => Response::bytes(
+                Some(asset) => Response::asset(
                     if path.ends_with(".wasm") {
                         "application/wasm"
                     } else {
                         "text/javascript; charset=utf-8"
                     },
-                    bytes.clone(),
+                    asset,
+                    request.if_none_match,
                 ),
-                None => Response::error(404),
+                None => {
+                    let selected = selected_package(&self.directory)?;
+                    if selected.routes.iter().any(|route| route_matches(route, path)) {
+                        let has_bindings = self.binding_path().map_err(|e| e.to_string())?.is_some();
+                        let template =
+                            self.assets.get("/index.html").ok_or("installed web runtime is incomplete")?;
+                        Response::revalidate(
+                            "text/html; charset=utf-8",
+                            configured_html(&template.bytes, has_bindings, &self.base_path)?,
+                            request.if_none_match,
+                        )
+                    } else {
+                        Response::error(404)
+                    }
+                }
             }),
         }
     }
@@ -520,6 +671,7 @@ struct Request<'a> {
     fetch_site: Option<&'a str>,
     fetch_mode: Option<&'a str>,
     fetch_dest: Option<&'a str>,
+    if_none_match: Option<&'a str>,
 }
 
 fn request(head: &str) -> Result<Request<'_>, u16> {
@@ -544,6 +696,7 @@ fn request(head: &str) -> Result<Request<'_>, u16> {
         fetch_site: None,
         fetch_mode: None,
         fetch_dest: None,
+        if_none_match: None,
     };
     for line in lines.take_while(|line| !line.is_empty()) {
         let (name, value) = line.split_once(':').ok_or(400u16)?;
@@ -566,6 +719,8 @@ fn request(head: &str) -> Result<Request<'_>, u16> {
             Some(&mut request.fetch_mode)
         } else if name.eq_ignore_ascii_case("sec-fetch-dest") {
             Some(&mut request.fetch_dest)
+        } else if name.eq_ignore_ascii_case("if-none-match") {
+            Some(&mut request.if_none_match)
         } else {
             None
         };
@@ -664,14 +819,42 @@ fn read_head(stream: &mut impl Read) -> Result<String, u16> {
 struct Response {
     status: u16,
     content_type: &'static str,
-    bytes: Vec<u8>,
+    bytes: Arc<[u8]>,
     head_only: bool,
+    etag: Option<String>,
     location: Option<String>,
 }
 
 impl Response {
     fn bytes(content_type: &'static str, bytes: Vec<u8>) -> Self {
-        Self { status: 200, content_type, bytes, head_only: false, location: None }
+        Self { status: 200, content_type, bytes: bytes.into(), head_only: false, etag: None, location: None }
+    }
+
+    fn revalidate(content_type: &'static str, bytes: Vec<u8>, condition: Option<&str>) -> Self {
+        Self::asset(content_type, &Asset::new(bytes), condition)
+    }
+
+    fn asset(content_type: &'static str, asset: &Asset, condition: Option<&str>) -> Self {
+        let unchanged = condition.is_some_and(|value| {
+            value
+                .split(',')
+                .map(str::trim)
+                .any(|tag| tag == "*" || tag.strip_prefix("W/").unwrap_or(tag) == asset.etag)
+        });
+        Self {
+            status: if unchanged { 304 } else { 200 },
+            content_type,
+            bytes: if unchanged { Arc::from([]) } else { Arc::clone(&asset.bytes) },
+            head_only: false,
+            etag: Some(asset.etag.clone()),
+            location: None,
+        }
+    }
+
+    fn redirect(location: String) -> Self {
+        let mut response = Self::bytes("text/plain; charset=utf-8", Vec::new()).with_status(308);
+        response.location = Some(location);
+        response
     }
 
     fn error(status: u16) -> Self {
@@ -686,14 +869,20 @@ impl Response {
     fn write_to(self, out: &mut impl Write) -> io::Result<()> {
         write!(
             out,
-            "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n",
+            "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nCache-Control: {}\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n",
             self.status,
             reason(self.status),
             self.content_type,
-            self.bytes.len()
+            if self.etag.is_some() { "no-cache" } else { "no-store" },
         )?;
+        if self.status != 304 {
+            write!(out, "Content-Length: {}\r\n", self.bytes.len())?;
+        }
         if self.status == 405 {
             write!(out, "Allow: GET, HEAD\r\n")?;
+        }
+        if let Some(etag) = self.etag {
+            write!(out, "ETag: {etag}\r\n")?;
         }
         if let Some(location) = self.location {
             write!(out, "Location: {location}\r\n")?;
@@ -709,7 +898,8 @@ impl Response {
 fn reason(status: u16) -> &'static str {
     match status {
         200 => "OK",
-        302 => "Found",
+        304 => "Not Modified",
+        308 => "Permanent Redirect",
         400 => "Bad Request",
         403 => "Forbidden",
         404 => "Not Found",
@@ -721,78 +911,37 @@ fn reason(status: u16) -> &'static str {
     }
 }
 
-fn configured_query(query: &str, bindings: bool) -> String {
-    let mut pairs: Vec<(String, String)> = query
-        .split('&')
-        .filter(|part| !part.is_empty())
-        .map(|part| {
-            let (name, value) = part.split_once('=').unwrap_or((part, ""));
-            (form_decode(name), form_decode(value))
-        })
-        .collect();
-    for (name, value) in [
-        ("package", "/app.dsnpkg"),
-        ("wasm", "/desen_shell_web.wasm"),
-        ("fallback", "0"),
-        ("bindings", "/bindings.json"),
-    ] {
-        let mut found = false;
-        pairs.retain_mut(|(key, current)| {
-            if key != name {
-                return true;
-            }
-            if (name == "bindings" && !bindings) || found {
-                return false;
-            }
-            *current = value.into();
-            found = true;
-            true
-        });
-        if !found && (name != "bindings" || bindings) {
-            pairs.push((name.into(), value.into()));
-        }
-    }
-    pairs
-        .iter()
-        .map(|(key, value)| format!("{}={}", form_encode(key), form_encode(value)))
-        .collect::<Vec<_>>()
-        .join("&")
+fn entity_tag(bytes: &[u8]) -> String {
+    let hash = sha256(bytes).iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+    format!("\"{hash}\"")
 }
 
-fn form_decode(text: &str) -> String {
-    let mut bytes = Vec::new();
-    let mut input = text.as_bytes().iter().copied().peekable();
-    while let Some(byte) = input.next() {
-        if byte == b'+' {
-            bytes.push(b' ');
-        } else if byte == b'%' {
-            let mut following = input.clone();
-            let value = following.next().and_then(|a| {
-                following.next().and_then(|b| (a as char).to_digit(16).zip((b as char).to_digit(16)))
-            });
-            if let Some((a, b)) = value {
-                input = following;
-                bytes.push((a * 16 + b) as u8);
-            } else {
-                bytes.push(byte);
-            }
-        } else {
-            bytes.push(byte);
-        }
+fn configured_html(template: &[u8], bindings: bool, base_path: &str) -> Result<Vec<u8>, String> {
+    let template = std::str::from_utf8(template).map_err(|_| "installed HTML is not UTF-8")?;
+    if template.matches(START_OPTIONS).count() != 1 {
+        return Err("installed HTML must contain exactly one Desen start options placeholder".into());
     }
-    String::from_utf8_lossy(&bytes).into_owned()
-}
-
-fn form_encode(text: &str) -> String {
-    let mut encoded = String::new();
-    for byte in text.bytes() {
-        if byte.is_ascii_alphanumeric() || b"*-._".contains(&byte) {
-            encoded.push(byte as char);
-        } else if byte == b' ' {
-            encoded.push('+');
-        } else {
-            encoded.push_str(&format!("%{byte:02X}"));
-        }
-    }
-    encoded
+    let mut options = vec![
+        ("package".into(), Json::String(format!("{base_path}app.dsnpkg"))),
+        ("wasm".into(), Json::String(format!("{base_path}desen_shell_web.wasm"))),
+        ("fallback".into(), Json::Bool(false)),
+        ("basePath".into(), Json::String(base_path.into())),
+    ];
+    options.push((
+        "bindings".into(),
+        if bindings { Json::String(format!("{base_path}bindings.json")) } else { Json::Null },
+    ));
+    // JSON is data inside a script element, so an HTML end tag must never
+    // be able to terminate it, including when URL mounting is configured.
+    let json = Json::Object(options)
+        .to_text()
+        .replace('<', "\\u003c")
+        .replace('>', "\\u003e")
+        .replace('&', "\\u0026");
+    Ok(template
+        .replace(
+            START_OPTIONS,
+            &format!("<script type=\"application/json\" id=\"desen-start-options\">{json}</script>"),
+        )
+        .into_bytes())
 }

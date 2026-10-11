@@ -1,0 +1,50 @@
+page projects
+
+thing projects
+  state.local: {
+    $account: User?,
+    $projects: list<Project> = [],
+    $checking: handle<User?>?,
+    $loading: handle<list<Project>>?,
+    $opening: handle<ProjectSnapshot>?,
+    $creating: handle<Project>?,
+    $reading: handle<any>?,
+    $signingOut: handle<none>?,
+    $newProjectOpen: boolean = false,
+    $identity: text = "desen/project-1",
+    $accountError: text?,
+    $projectError: text?,
+  }
+  state.derived: { $canBack: boolean = count(self.navigation.history) > 1, $name: text = $account.name ?? "", $busy: boolean = $checking != none or $loading != none or $opening != none or $creating != none or $reading != none or $signingOut != none, $error: text? = $accountError != none ? $accountError : $projectError }
+
+  thing header
+    thing title
+
+    thing user
+
+    thing back
+
+    thing sign-out
+
+  thing actions
+    thing new
+
+    thing import
+
+    thing refresh
+
+  thing description
+
+  thing error
+
+  thing list
+    thing empty
+
+    thing project
+      thing name
+
+      thing revision
+
+  thing new-project-backdrop
+
+  thing new-project

@@ -213,6 +213,7 @@ Her input bir task'tır. Hangi input'ların gesture chain başlattığı ve disp
 | `assist` | `node` (semantics node id'si), `action: activate \| focus \| increment \| decrement \| dismiss \| scroll-forward \| scroll-backward \| scroll-into-view \| invoke(name)` |
 | `back` | alan yok |
 | `deep-link` | `url: text` |
+| `history-back` | `url: text` (tarayıcının gittiği girişin package'a göre adresi) |
 
 1. **Konumlar** mantıksal pencere px'idir: device px ÷ `density`, origin sol üst.
 2. **`modifiers`** `{ shift, alt, ctrl, cmd: boolean }`'dur. AltGr ne `ctrl` ne `alt` olarak bildirilir. `mod`'u core platforma göre hesaplar ([06](06-behavior.md)).
@@ -228,7 +229,7 @@ Her input bir task'tır. Hangi input'ların gesture chain başlattığı ve disp
 7. **`select-all`**, platformun Edit menüsünden ya da text'in edit menüsünden (§5.10) gelen tümünü seç komutudur. Core onu açık edit menüsünün hedefinde çalıştırır: bir text input'un bütün değerini, seçilebilir metinde thing'in selection scope'unu, scope yoksa thing'in metnini seçer. Menü yoksa mod+a gibi odaktaki text input'ta, yoksa pencerenin text seçiminde çalışır ([schema/03](schema/03-interaction-input.md) I3, [schema/02](schema/02-appearance-content.md) TX13). mod+a `key` input'u olarak gelir.
 8. **`drop`**, başka bir uygulamadan sürükleme ve bırakmadır.
 9. **`assist`**, assistive technology'nin bir semantics node'u üzerindeki action'ıdır. Önce eşleşen `accessibility.actions.*` event'i dispatch edilir, `prevent` edilmezse varsayılanı çalışır ([06](06-behavior.md)).
-10. **`back`**, platformun geri isteğidir: Android'in geri tuşu ve geri hareketi, native iOS shell'inde leading kenardan kaydırma, tarayıcının geri tuşu ([schema/04](schema/04-state-logic-data.md)).
+10. **`back`**, adres taşımayan platform geri isteğidir: Android'in geri tuşu ve geri hareketi, native iOS shell'inde leading kenardan kaydırma ([schema/04](schema/04-state-logic-data.md)). Tarayıcı geri işlemi `history-back` taşır; aynı iptal edilebilir `navigation.back` olayını üretir. Varsayılanı URL'nin eşleşen screen ve argument'larına stack'te geri döner; bu mount yoksa URL'nin hedefini en üst destination'ın yerine kurar. Böylece yenilemeden sonra da gerçek tarayıcı adresi uygulanır. Eşleşmeyen URL R7101 verir ve input tüketilmez.
 11. **`deep-link`**, app çalışırken gelen bir link'tir, tarayıcının ileri tuşu dahil.
 12. **`File`** §5.6'dadır.
 
@@ -336,6 +337,7 @@ Her request type'lı veridir. `id` taşıyan request'lerin cevabı o id ile geli
 | `store` | `id`, `operation: create \| open \| read \| write \| history \| export`, `store: text?`, `prefix: text?`, `revision: text?`, `label: text?`, `files: list<{ path: text, bytes: bytes }>` | S7'deki makbuz, dosya map'i veya revision listesiyle `end`; hata veya `cancelled` ([schema/05](schema/05-motion-responsive-system-structure.md)) |
 | `file-save` | `id`, `name`, `content: bytes?`, `url: text?` | `update { progress }`, sonra `end none`, `error` ya da `cancelled` |
 | `open-url` | `url` | — |
+| `navigation` | `operation: push \| replace \| back`, `url: text?` (package'a göre canonical adres), `input: u64?` (işlemi başlatan input) | — |
 | `media-open`, `media-update`, `media-close` | `id`, `kind: video \| audio`, `source: text \| File`, `playing`, `time: f64?`, `loop`, `muted`, `volume`, `rate` | `update { status, time, duration, natural-size }` |
 | `embed-show`, `embed-hide` | `id`, `url`, `rect` (device px), `radii` | `update { status }` |
 | `cursor` | §5.8 | — |
@@ -364,7 +366,7 @@ Her request type'lı veridir. `id` taşıyan request'lerin cevabı o id ile geli
 | `system.window.set-fullscreen` | `window { fullscreen }` | yok |
 | `system.permissions.request` | `permission` | yok |
 
-2. `window { title }`, top destination'ın `system.window.title`'ı değiştiğinde çıkar. Başlık değiştiğinde `fullscreen`, fullscreen istendiğinde `title` `none`'dır.
+2. `navigation`, destination değiştiğinde çıkar. Web shell işlemi kendi geçmişine sırayla yansıtır; `input` mevcut bir tarayıcı geçişinin makbuzunu ayırır, aynı geçiş ikinci kez uygulanmaz. Route yoksa `url: none` adresi korur. Native shell adres isteğini etkisiz bırakır; destination stack core'da değişmiştir. `window { title }`, top destination'ın `system.window.title`'ı değiştiğinde çıkar. Başlık değiştiğinde `fullscreen`, fullscreen istendiğinde `title` `none`'dır.
 3. Bir request'in hangi platform API'siyle yapıldığı shell'in işidir. Platformda karşılığı olmayan bir request'i shell `unsupported` hatasıyla cevaplar. `haptics` ve `window { fullscreen }` için karşılığı olmayan platform etkisiz bir `end` verir ([schema/05](schema/05-motion-responsive-system-structure.md)).
 
 ### 5.4 HTTP

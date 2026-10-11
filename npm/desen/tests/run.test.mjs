@@ -41,15 +41,24 @@ function http(url, path = '/', method = 'GET') {
 test('npm run delegates to the native server with the actual installed browser runtime', async (t) => {
   const f = await fixture(t);
   await writeFile(join(f.cwd, 'bindings.json'), bindings);
-  const redirect = await http(f.url); assert.equal(redirect.status, 302);
-  const location = new URL(redirect.headers.location, f.url);
-  assert.equal(location.searchParams.get('package'), '/app.dsnpkg');
-  assert.equal(location.searchParams.get('bindings'), '/bindings.json');
-  for (const asset of ['index.html', 'desen.js', 'engine.js', 'wire.js', 'worker.js', 'worker-engine.js', 'http.js', 'keys.js', 'store.js', 'desen_shell_web.wasm']) {
-    const response = await http(f.url, asset === 'index.html' ? location.pathname + location.search : `/${asset}`); assert.equal(response.status, 200, asset);
+  const location = new URL(f.url);
+  assert.equal(location.pathname, '/'); assert.equal(location.search, '');
+  const html = await http(f.url); assert.equal(html.status, 200); assert.equal(html.headers.location, undefined);
+  assert.match(html.headers['content-type'], /^text\/html\b/u);
+  const text = html.bytes.toString('utf8'), placeholder = '<script type="application/json" id="desen-start-options">{}</script>';
+  const scripts = [...text.matchAll(/<script type="application\/json" id="desen-start-options">([^<]*)<\/script>/gu)];
+  assert.equal(scripts.length, 1);
+  const options = JSON.parse(scripts[0][1]);
+  assert.deepEqual(options, { package: '/app.dsnpkg', wasm: '/desen_shell_web.wasm', fallback: false, basePath: '/', bindings: '/bindings.json' });
+  assert.deepEqual(Buffer.from(text.replace(scripts[0][0], placeholder)), await readFile(new URL('../web/index.html', import.meta.url)));
+  const index = await http(f.url, '/index.html'); assert.equal(index.status, 200); assert.deepEqual(index.bytes, html.bytes);
+  for (const asset of ['desen.js', 'engine.js', 'wire.js', 'worker.js', 'worker-engine.js', 'http.js', 'keys.js', 'store.js', 'desen_shell_web.wasm']) {
+    const response = await http(f.url, `/${asset}`); assert.equal(response.status, 200, asset);
     assert.deepEqual(response.bytes, await readFile(new URL(`../web/${asset}`, import.meta.url)));
   }
-  const archive = await http(f.url, '/app.dsnpkg'), configuration = await http(f.url, '/bindings.json'), wasm = await http(f.url, '/desen_shell_web.wasm');
+  const archive = await http(f.url, options.package), configuration = await http(f.url, options.bindings), wasm = await http(f.url, options.wasm);
+  for (const response of [archive, configuration, wasm]) assert.equal(response.status, 200);
+  assert.equal(configuration.bytes.toString('utf8'), bindings);
   const engine = new Engine((await WebAssembly.instantiate(wasm.bytes, {})).instance);
   assert.equal(engine.load(1, archive.bytes, configuration.bytes).ok, true);
   await writeFile(join(f.directory, 'pages/home.dsn'), files['pages/home.dsn'].replace('320', '480'));

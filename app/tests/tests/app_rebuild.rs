@@ -558,6 +558,7 @@ fn the_scripts_rows_are_the_running_playgrounds() {
     use playground_scenario::{Session, key};
     let mut session = Session::start();
     let mut model = Ui::launch(answer_key());
+    assert!(matches!(model.open_page("pages/playground.dsn"), Outcome::Done | Outcome::Unchanged));
     let package = model.package();
     let things = model.layers(&package);
     let root = things[0].clone();
@@ -647,7 +648,7 @@ fn the_human_short_run_is_cut_from_the_script() {
         let outcome = step.act.perform(&mut ui);
         assert_eq!(outcome, Outcome::Done, "step {}. {}", i + 1, step.act.describe());
     }
-    assert_eq!(run.steps.len(), 83, "the two templates and their Screen instance");
+    assert_eq!(run.steps.len(), 82, "the two templates and their Screen instance; Login is outside this run");
     check_short_run(&ui.document, run);
     assert!(!run.left_out.is_empty());
     let block = short_run::checklist(run);

@@ -1,0 +1,37 @@
+page login
+
+thing login
+  layout.flow: overlay
+  layout.distribution.alignment: center
+  layout.distribution.justification: center
+  appearance.fill.color: #F8F9FB
+  state.local: { $checking: handle<User?>?, $signingIn: handle<User>?, $accountError: text? }
+  state.derived: { $busy: boolean = $checking != none or $signingIn != none, $error: text? = $accountError }
+  lifecycle.disappear: [
+    if $checking != none then cancel $checking,
+    set $checking = none,
+    if $signingIn != none then cancel $signingIn,
+    set $signingIn = none,
+  ]
+  structure.screen: true
+
+  thing form
+    state.local: { $email: text = "", $password: text = "" }
+
+    thing title
+
+    thing description
+
+    thing email-label
+
+    thing email
+      thing text
+
+    thing password-label
+
+    thing password
+      thing text
+
+    thing error
+
+    thing submit
