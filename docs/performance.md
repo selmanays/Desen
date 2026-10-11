@@ -14,11 +14,11 @@ Son güncelleme: 2026-10-12
 
 | Ölçüm | Son korunan kod | Değişmeyen sınır |
 |---|---:|---:|
-| Seçim ortancası | 24,90 ms | 16 ms |
-| Property kaydı ortancası | 91,41 ms | 50 ms |
-| Yeniden açma | 400,76 ms | 100 ms |
+| Seçim ortancası | 25,21 ms | 16 ms |
+| Property kaydı ortancası | 90,55 ms | 50 ms |
+| Yeniden açma | 406,40 ms | 100 ms |
 
-Üç hız kapısı da başarısız. Bütün ön davranış kontrolleri geçti; ham örnekler ve sıçramalar saklanıyor. Korunan kodun 1.309 core testi, fmt/clippy ve aşama bazında bağımsız incelemeleri geçti. `r1175` App'in mevcut 140 arayüz testi daha önce korunan engine temelinde geçti; güncel tam kapı ve üç self-rebuild kabulü tamamlanmadı. Canlı beta11 korunuyor; hazırlanan beta12 etkinleştirilmedi. Alttaki eski 32 dosyalı App ölçümleri güncel tasarımın kabulü değildir.
+Üç hız kapısı da başarısız. Bütün ön davranış kontrolleri geçti; ham örnekler ve sıçramalar saklanıyor. Korunan kodun 1.310 core testi, fmt/clippy ve aşama bazında bağımsız incelemeleri geçti. `r1175` App'in mevcut 140 arayüz testi daha önce korunan engine temelinde geçti; güncel tam kapı ve üç self-rebuild kabulü tamamlanmadı. Canlı beta11 korunuyor; hazırlanan beta12 etkinleştirilmedi. Alttaki eski 32 dosyalı App ölçümleri güncel tasarımın kabulü değildir.
 
 ### Korunan değişiklikler
 
@@ -28,10 +28,13 @@ Son güncelleme: 2026-10-12
 - Belge komutları değişmeyen DSL dosyalarının Value/AST kimliğini korur. Dosya sırası, normalizasyon, compaction ve çapraz dosya ad değişiklikleri kontrol edilir. Paylaşım writer'ın aynı kökü ve mevcut dört girişli önbelleğin ömrüyle sınırlıdır; bilinmeyen/kopyalanmış girdiler tam yolu kullanır. Checker, canonical byte maliyeti, taze `expand`, callback'ler ve mantıksal mount korunur.
 - Layers ara kayıtları tam kaynak ağacı yerine yalnız panelin okuduğu alanları taşır; Inspector tam kaynağı okur. Sıra, tekrar eden kimlikler, instance altları ve varyantlar korunur. Bu App değişikliği arayüzden 24 işlemle kuruldu, gerçek Save akışıyla `r1175` kaydedildi; kaynak ve revizyon aynıdır.
 - Bakım, kirlenen fiziksel parent'lara giden yolları dolaşır; temiz alt ağaçlarda child uzlaştırması yapmaz. Güncel çocuk sırası, yeni mount'lar, lifecycle, watcher ve rollback davranışları korunur. Genel kaynak testinde tek parent değişikliğinin ziyaret sayısı **206 → 1** oldu; aynı testin davranış karşılaştırmaları iki yolda da geçti.
+- Composite ve spread property kaynakları, başarılı sıcak okumada yalnız tüketilen alanı izler. Başarısız dönüşüm bütün kayda bağlı kalır; sonraki değişiklikte hata yeniden bildirilir. Kaynağın değerlendirmesi aynı kalırken ilgisiz leaf hesabı kalkar: genel testte **2 → 1**. İlk okuma, runtime referansları, öncelik ve adım maliyetleri korunur.
 
 Yeni kaynak tüketimi testleri kendi gerçek temel sürümlerinde önce davranış kontrollerini geçip son kaynak assertion'ında başarısız oldu. Korunan dosya paylaşımı, tek App kıyasında kayıt süresini **94,01 → 89,93 ms** azalttı; seçim **27,29 → 26,77 ms**, yeniden açma **405,82 → 406,73 ms** oldu. Küçük kazanç, bütçelerin kapandığı anlamına gelmez. Kanıtlar: `target/file-snapshots/outcome.json`, `target/layers-metadata-authoring/before-after-outcome.json` ve `target/oct11-general-performance/`.
 
 Bakım değişikliğinin tek gerçek App kıyası: seçim **27,01 → 24,90 ms**, kayıt **91,19 → 91,41 ms**, yeniden açma **410,21 → 400,76 ms**. Mantıksal Thing sayıları ve test gövdeleri aynı kaldı. Bu tek çift tutarlılık kanıtı değildir; kayıt ve yeniden açmanın ana maliyeti kapanmadı. Kaynak, davranış, temel sürüm ve release makbuzları: `target/dirty-parent-maintenance/validation-v2/outcome.json`.
+
+Property kaynaklarının alan takibiyle tek App kıyası: seçim **25,32 → 25,21 ms**, kayıt **93,21 → 90,55 ms**, yeniden açma **406,91 → 406,40 ms**. Geniş hız kazancı kanıtlanmadı; genel bağımlılık doğruluğu ve iş sayımı nedeniyle küçük değişiklik korundu. Üç bütçe hâlâ başarısız; eski kayıttaki 627,95 ms sıçrama dahil bütün örnekler saklandı. Kanıt: `target/assigned-field-reads/outcome.json`.
 
 ### Çıkarılan denemeler
 
@@ -53,6 +56,8 @@ Aynı App'in pahalı karesindeki çağrı adresleri, işletim sistemi örnekleri
 - Yeniden açma tick'inde 326 örnek: task/veri akışı %45,1; Scene girdileri %18,7; semantics %9,5; diğer frame işleri %9,5; çizim hazırlığı %6,7; layout sonrası reaktif işler %5,2; layout solver %4,3; CPU çizici %0,9. Örtüşen mount ve `expand` alt ağaçları bu paylara ayrıca eklenmez.
 
 Hesap oluşturma ve dosya sistemi fixture'ı yeniden açma timer'ından öncedir; yaklaşık 400 ms bu fixture'a atfedilmez. Temiz dalların bakım maliyeti azaltıldı; kalan büyük maliyet reaktif veri akışı ve gerçek kurulumdur. Sonraki iyileştirme bu işlerin ortak kaynağına odaklanmalı; gerçek yeni nesneler ve callback'ler atlanmayacak.
+
+`21906d08` kaynak kopyasındaki ayrı tanı, yalnız ilk ölçülen kayıt ve yeniden açma tick'inde temiz slot/copy ve watcher taramalarını çakışmayan sürelerle ölçtü: %0,25 ve %0,24. Bu taramalar ana hedef değildir. `collect` içindeki eager girdi/release işi kayıtta 25,44 ms, yeniden açmada 129,95 ms; yeniden açmanın Scene girdi okuması 77,49 ms tuttu. Eager sınırı değerlendirme, girdi değişimini uygulama ve release işlerini birlikte kapsar. Tanı araçlarının maliyeti bu sürelerde vardır; bunlar kabul ölçümü değildir. Henüz ayrıştırılmamış süreler bir nedene atfedilmedi. Kaynak ve gözlem makbuzları: `target/checkpoint-scan-diagnostic/summary.json`.
 
 Eski 1.148,58 ms property kaydı ve 223,19 ms seçim sıçramaları da saklanır; nedenleri kapanmış sayılmaz. Ham izler: `retained-r1175-os-sample-20261011T195404Z/` ve `snapshot-reopen-os-sample-20261011T204238Z/`.
 

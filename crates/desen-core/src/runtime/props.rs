@@ -367,6 +367,7 @@ pub(crate) fn assigned(
     let info = leaf_info(cx, leaf);
     let (def, template) = cx.w.thing(thing).map(|t| (t.def, t.template))?;
     for &source in sources(&program, def, leaf) {
+        let mut observed = None;
         let found = match source {
             Source::Line(layer, index) => {
                 let Some(line) = program
@@ -376,21 +377,46 @@ pub(crate) fn assigned(
                     continue;
                 };
                 let Some(node) = line_node(cx, g, thing, layer, index) else { continue };
-                cx.read(g, node).map(|v| extract(line, &v, leaf))
+                match line.composite.iter().find(|target| target.leaf == leaf).and_then(|t| t.field) {
+                    Some(field) => {
+                        g.read_deferred(node, cx).map_err(super::scope::read_error).map(|(value, ticket)| {
+                            let selected = extract(line, &value, leaf);
+                            observed = ticket.map(|ticket| (ticket, value, field));
+                            selected
+                        })
+                    }
+                    None => cx.read(g, node).map(|v| extract(line, &v, leaf)),
+                }
             }
             Source::Spread(layer) => {
                 let Some(node) = spread_node(cx, g, thing, layer) else { continue };
-                cx.read(g, node).map(|v| match v {
-                    Value::Record(map) => map.get(leaf.path()).cloned().unwrap_or(Value::None),
-                    _ => Value::None,
+                g.read_deferred(node, cx).map_err(super::scope::read_error).map(|(value, ticket)| {
+                    let selected = match &value {
+                        Value::Record(map) => map.get(leaf.path()).cloned().unwrap_or(Value::None),
+                        _ => Value::None,
+                    };
+                    observed = ticket.map(|ticket| (ticket, value, leaf.path()));
+                    selected
                 })
             }
         };
         let value = match found {
-            Ok(Value::None) => continue,
+            Ok(Value::None) => {
+                if let Some((ticket, value, field)) = observed {
+                    g.refine(ticket, &value, Some(Rc::from(field)), cx);
+                }
+                continue;
+            }
             Ok(value) => finish(cx, thing, leaf, &info, value),
             Err(error) => Err(error),
         };
+        // A conversion failure is reported even though the leaf returns its
+        // default. Keep the whole read so another source change reports it again.
+        if value.is_ok()
+            && let Some((ticket, value, field)) = observed
+        {
+            g.refine(ticket, &value, Some(Rc::from(field)), cx);
+        }
         return Some(value.unwrap_or_else(|error| {
             if report {
                 let identity = cx.w.thing_origin(thing);
