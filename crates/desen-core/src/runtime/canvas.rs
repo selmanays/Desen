@@ -66,6 +66,34 @@ thread_local! {
     /// How many times `expand` opened a tree on this thread.
     pub(crate) static EXPANDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(crate) static COMPILE_PRINTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static OWNED_TREE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static TREE_CLONES: std::cell::Cell<[usize; 3]> = const { std::cell::Cell::new([0; 3]) };
+}
+
+#[cfg(test)]
+fn count_tree_clones(kind: usize, len: usize) {
+    TREE_CLONES.with(|count| {
+        let mut value = count.get();
+        value[kind] += len;
+        count.set(value);
+    });
+}
+
+#[cfg(test)]
+pub(crate) fn take_tree_clones() -> [usize; 3] {
+    TREE_CLONES.with(|count| count.replace([0; 3]))
+}
+
+#[cfg(test)]
+pub(crate) fn with_owned_tree<T>(f: impl FnOnce() -> T) -> T {
+    struct Reset(bool);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            OWNED_TREE.with(|flag| flag.set(self.0));
+        }
+    }
+    let _reset = Reset(OWNED_TREE.with(|flag| flag.replace(true)));
+    f()
 }
 
 /// Counts one running `expand` for as long as it lives.
@@ -516,25 +544,73 @@ struct Entry {
     children: Vec<usize>,
 }
 
-/// The canvas tree of a root slot: every copy of every slot, mounted or
-/// not, in tree pre-order (08 §9.1 item 2).
-fn tree(cx: &mut Cx<'_>, g: &mut G, root: SlotId, checked: &[Diagnostic]) -> Value {
-    let program = cx.w.program.clone();
+/// Lists the opened occurrences before any property evaluation can change them.
+fn tree_entries(cx: &Cx<'_>, root: SlotId) -> (Vec<Entry>, Vec<usize>) {
+    #[cfg(test)]
+    if OWNED_TREE.with(std::cell::Cell::get) {
+        return owned_entries(cx, root);
+    }
+    let mut entries: Vec<Entry> = Vec::new();
+    let mut roots = Vec::new();
+    let mut stack: Vec<(SlotId, usize, Option<usize>)> = Vec::new();
+    let copies = cx.w.slot(root).map_or(0, |s| s.copies.len());
+    stack.extend((0..copies).rev().map(|i| (root, i, None)));
+    while let Some((slot_id, index, parent)) = stack.pop() {
+        let Some(slot) = cx.w.slot(slot_id) else { continue };
+        let Some(copy) = slot.copies.get(index).and_then(|c| cx.w.copy(*c)) else { continue };
+        let at = entries.len();
+        let thing = copy.thing.filter(|r| cx.w.is_mounted(*r));
+        let id = match thing {
+            Some(r) => cx.w.thing(r).map_or_else(|| Rc::from(""), |t| t.identity.clone()),
+            None => mount::identity_of(cx, slot, &copy.key, slot.def),
+        };
+        entries.push(Entry { id, def: slot.def, thing: copy.thing, children: Vec::new() });
+        if let Some(parent) = parent.and_then(|p| entries.get_mut(p)) {
+            parent.children.push(at);
+        } else {
+            roots.push(at);
+        }
+        if let Some(t) = thing.and_then(|r| cx.w.thing(r)) {
+            for &child in t.children.iter().rev() {
+                let copies = cx.w.slot(child).map_or(0, |s| s.copies.len());
+                stack.extend((0..copies).rev().map(|i| (child, i, Some(at))));
+            }
+        }
+    }
+    (entries, roots)
+}
+
+#[cfg(test)]
+fn owned_entries(cx: &Cx<'_>, root: SlotId) -> (Vec<Entry>, Vec<usize>) {
     let mut entries: Vec<Entry> = Vec::new();
     let mut roots = Vec::new();
     // (slot, copy index, parent entry): an explicit stack, as deep trees go.
     let mut stack: Vec<(SlotId, usize, Option<usize>)> = Vec::new();
-    let copies_of = |cx: &Cx<'_>, slot: SlotId| cx.w.slot(slot).map(|s| s.copies.clone()).unwrap_or_default();
+    let copies_of = |cx: &Cx<'_>, slot: SlotId| {
+        cx.w.slot(slot)
+            .map(|s| {
+                count_tree_clones(0, s.copies.len());
+                s.copies.clone()
+            })
+            .unwrap_or_default()
+    };
     for (i, _) in copies_of(cx, root).iter().enumerate().rev() {
         stack.push((root, i, None));
     }
     while let Some((slot_id, index, parent)) = stack.pop() {
-        let Some(slot) = cx.w.slot(slot_id).cloned() else { continue };
-        let Some(copy) = slot.copies.get(index).and_then(|c| cx.w.copy(*c)).cloned() else { continue };
+        let Some(original) = cx.w.slot(slot_id) else { continue };
+        count_tree_clones(0, original.copies.len());
+        let slot = original.clone();
+        let Some(original) = slot.copies.get(index).and_then(|c| cx.w.copy(*c)) else { continue };
+        count_tree_clones(1, original.params.len());
+        let copy = original.clone();
         let at = entries.len();
         let (id, children) = match copy.thing.filter(|r| cx.w.is_mounted(*r)) {
             Some(r) => {
-                let t = cx.w.thing(r).map(|t| (t.identity.clone(), t.children.clone()));
+                let t = cx.w.thing(r).map(|t| {
+                    count_tree_clones(2, t.children.len());
+                    (t.identity.clone(), t.children.clone())
+                });
                 let (id, slots) = t.unwrap_or_else(|| (Rc::from(""), Vec::new()));
                 (id, slots)
             }
@@ -552,6 +628,14 @@ fn tree(cx: &mut Cx<'_>, g: &mut G, root: SlotId, checked: &[Diagnostic]) -> Val
             }
         }
     }
+    (entries, roots)
+}
+
+/// The canvas tree of a root slot: every copy of every slot, mounted or
+/// not, in tree pre-order (08 §9.1 item 2).
+fn tree(cx: &mut Cx<'_>, g: &mut G, root: SlotId, checked: &[Diagnostic]) -> Value {
+    let program = cx.w.program.clone();
+    let (entries, roots) = tree_entries(cx, root);
     // Properties first: evaluating them reports the runtime diagnostics.
     let properties: Vec<Value> = entries
         .iter()

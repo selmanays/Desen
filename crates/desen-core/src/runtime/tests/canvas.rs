@@ -569,6 +569,128 @@ fn node_ids_are_the_runtime_identities() {
     }
 }
 
+#[test]
+fn borrowed_canvas_enumeration_keeps_every_occurrence_without_traversal_copies() {
+    use crate::runtime::canvas::{take_tree_clones, with_owned_tree};
+
+    let files = [
+        (
+            "package.dsn",
+            "desen 1\n\npackage test/app\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  uses\n    ui: \"acme/ui@1.0.0\"\n",
+        ),
+        (
+            "pages/home.dsn",
+            r#"page home
+
+thing home
+  content.text.value: "{$rootIndex} {$stamp} {$seen}"
+  existence.mounted: $rootIndex != 3
+  state.local: { $stamp: text = uid(), $seen: number = 0 }
+  lifecycle.mount: set $seen = 1
+  structure.each: range(0, 64) as $rootIndex key "root/{$rootIndex}]"
+
+  thing row
+    label: "{$rootIndex}:{$childIndex}"
+    existence.mounted: $childIndex != 5
+    structure.instance: ui::badge
+    structure.each: range(0, 8) as $childIndex key "cell/[{$childIndex}]"
+"#,
+        ),
+        ("packages/ui/package.dsn", "desen 1\n\npackage acme/ui\n  version: \"1.0.0\"\n  engine: \"1.0\"\n"),
+        (
+            "packages/ui/templates/badge.dsn",
+            r#"thing badge
+  content.text.value: $label
+  state.local: { $zero: number = 0 }
+  structure.template: true
+  structure.parameters: { $label: text }
+
+  thing first
+    content.text.value: "{1 / $zero}"
+
+  thing second
+    geometry.size.width: 1 / $zero
+"#,
+        ),
+    ];
+    let files =
+        files.into_iter().map(|(path, text)| (path.to_string(), Content::Text(Rc::from(text)))).collect();
+    let folder = crate::syntax::read_folder(files, &[]);
+    assert!(folder.diagnostics.is_empty(), "{:?}", folder.diagnostics);
+    let document = package_value(&folder);
+    let written = crate::eval::package_map::written_value(&document).unwrap();
+    assert_eq!(crate::check::check_package(&written.package), Vec::new());
+    let draw =
+        || crate::runtime::canvas::expand(&document, "pages/home.dsn#home", &scope().value(), None).unwrap();
+    let cold = draw();
+    assert!(cold.1 > 0);
+    take_tree_clones();
+    let actual = draw();
+    let borrowed_clones = take_tree_clones();
+    let reference = with_owned_tree(draw);
+    let owned_clones = take_tree_clones();
+    assert_eq!(actual, reference, "every value, diagnostic, byte cost and environment read");
+    assert_eq!(format!("{:?}", actual.0), format!("{:?}", reference.0), "record and diagnostic order");
+    assert_eq!(actual.0, cold.0);
+    assert_eq!(actual.1, 0);
+
+    let roots = items(&actual.0);
+    assert_eq!(roots.len(), 64);
+    let mut rng = crate::base::rng::SplitMix64::new(7);
+    let mut expected_ids = Vec::new();
+    let mut expected_diagnostics = Vec::new();
+    for (i, root) in roots.iter().enumerate() {
+        let root_id = format!("pages/home.dsn#home[\"root%2F{i}%5D\"]");
+        assert_eq!(id(root), root_id);
+        expected_ids.push(root_id.clone());
+        assert_eq!(field(root, "mounted"), Value::Boolean(i != 3));
+        assert!(diagnostics(root).is_empty());
+        let rows = children(root);
+        if i == 3 {
+            assert!(rows.is_empty());
+            assert_eq!(field(root, "properties"), map::<&str>(&[]));
+            continue;
+        }
+        let stamp = rng.next_uid();
+        assert_eq!(property(root, "content.text.value"), Some(text(&format!("{i} {stamp} 0"))));
+        assert_eq!(rows.len(), 8);
+        for (j, row) in rows.iter().enumerate() {
+            let row_id = format!("{root_id}/row[\"cell%2F%5B{j}%5D\"]");
+            assert_eq!(id(row), row_id);
+            expected_ids.push(row_id.clone());
+            assert_eq!(field(row, "source"), text("pages/home.dsn#home/row"));
+            assert_eq!(field(row, "template"), text("ui::badge"));
+            assert_eq!(field(row, "mounted"), Value::Boolean(j != 5));
+            assert!(diagnostics(row).is_empty());
+            let descendants = children(row);
+            if j == 5 {
+                assert!(descendants.is_empty());
+                assert_eq!(field(row, "properties"), map::<&str>(&[]));
+                continue;
+            }
+            assert_eq!(property(row, "content.text.value"), Some(text(&format!("{i}:{j}"))));
+            assert_eq!(descendants.len(), 2);
+            for (name, descendant) in ["first", "second"].into_iter().zip(descendants) {
+                let descendant_id = format!("{row_id}/.{name}");
+                assert_eq!(id(&descendant), descendant_id);
+                expected_ids.push(descendant_id.clone());
+                assert_eq!(field(&descendant, "source"), text("packages/ui/templates/badge.dsn"));
+                let codes = diagnostics(&descendant);
+                assert_eq!(codes.len(), 1, "{codes:?}");
+                assert!(codes[0].starts_with("R7004:"), "{codes:?}");
+                expected_diagnostics.push(format!("{descendant_id} {}", codes[0]));
+            }
+        }
+    }
+    let actual_ids: Vec<_> = roots.iter().flat_map(all).map(|node| id(&node)).collect();
+    assert_eq!(actual_ids, expected_ids, "every root and child occurrence in pre-order");
+    let actual_diagnostics: Vec<_> = roots.iter().flat_map(every_diagnostic).collect();
+    assert_eq!(actual_diagnostics, expected_diagnostics, "diagnostic owners and order");
+    assert_eq!(actual_ids.len(), 64 + 63 * (8 + 7 * 2));
+    assert_eq!(owned_clones, [64 * 65 + 63 * (8 * 9 + 7 * 4), 63 * 8, 63 * (1 + 7 * 2)]);
+    assert_eq!(borrowed_clones, [0; 3], "no copied sibling IDs, parameter IDs or child slot IDs");
+}
+
 /// The same document, root and scope give the same node; the second call
 /// compiles nothing (05 §14.8 item 1).
 #[test]

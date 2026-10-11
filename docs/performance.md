@@ -14,11 +14,11 @@ Son güncelleme: 2026-10-12
 
 | Ölçüm | Son korunan kod | Değişmeyen sınır |
 |---|---:|---:|
-| Seçim ortancası | 24,68 ms | 16 ms |
-| Property kaydı ortancası | 85,88 ms | 50 ms |
-| Yeniden açma | 395,84 ms | 100 ms |
+| Seçim ortancası | 24,78 ms | 16 ms |
+| Property kaydı ortancası | 85,73 ms | 50 ms |
+| Yeniden açma | 398,74 ms | 100 ms |
 
-Üç hız kapısı da başarısız. Bütün ön davranış kontrolleri geçti; testin yazdığı ortanca, min/max ve sıçramaları içeren ham çıktılar saklanıyor. Korunan kodun 1.311 core testi, fmt/clippy ve aşama bazında bağımsız incelemeleri geçti. `r1175` App'in mevcut 140 arayüz testi daha önce korunan engine temelinde geçti; güncel tam kapı ve üç self-rebuild kabulü tamamlanmadı. Canlı beta11 korunuyor; hazırlanan beta12 etkinleştirilmedi. Alttaki eski 32 dosyalı App ölçümleri güncel tasarımın kabulü değildir.
+Üç hız kapısı da başarısız. Bütün ön davranış kontrolleri geçti; testin yazdığı ortanca, min/max ve sıçramaları içeren ham çıktılar saklanıyor. Korunan kodun 1.312 core testi, fmt/clippy ve aşama bazında bağımsız incelemeleri geçti. `r1175` App'in mevcut 140 arayüz testi daha önce korunan engine temelinde geçti; güncel tam kapı ve üç self-rebuild kabulü tamamlanmadı. Canlı beta11 korunuyor; hazırlanan beta12 etkinleştirilmedi. Alttaki eski 32 dosyalı App ölçümleri güncel tasarımın kabulü değildir.
 
 ### Korunan değişiklikler
 
@@ -30,6 +30,7 @@ Son güncelleme: 2026-10-12
 - Bakım, kirlenen fiziksel parent'lara giden yolları dolaşır; temiz alt ağaçlarda child uzlaştırması yapmaz. Güncel çocuk sırası, yeni mount'lar, lifecycle, watcher ve rollback davranışları korunur. Genel kaynak testinde tek parent değişikliğinin ziyaret sayısı **206 → 1** oldu; aynı testin davranış karşılaştırmaları iki yolda da geçti.
 - Composite ve spread property kaynakları, başarılı sıcak okumada yalnız tüketilen alanı izler. Başarısız dönüşüm bütün kayda bağlı kalır; sonraki değişiklikte hata yeniden bildirilir. Kaynağın değerlendirmesi aynı kalırken ilgisiz leaf hesabı kalkar: genel testte **2 → 1**. İlk okuma, runtime referansları, öncelik ve adım maliyetleri korunur.
 - Belge komutları, zaten canonical olan girdinin değişmeyen dosyalarını yeniden normalleştirmez; ağaç yapısı aynıysa arena yeniden kurulmaz. Yeni veya belirsiz dosyalar tam yolu kullanır. Başlangıç girdisinin tam denetimi, alan sırası, ad değişiklikleri, checker ve byte/adım maliyetleri korunur. Genel testte normalleştirilen değer sayısı **8 → 2**, yeniden kurulan ağaç sayısı **4 → 0** oldu.
+- Canvas ağacının salt okunur dolaşımı Slot/Copy ve çocuk listelerini ödünç alır. Her kopya için bütün kardeş listesini kopyalayan karesel iş kalkar; property hesabı ve çıktı kurulumu aynı sırada sürer. 1.450 occurrence içeren genel testte kopyalanan kardeş/parametre/çocuk kimlikleri **10.460/504/945 → 0/0/0** oldu.
 
 Yeni kaynak tüketimi testleri kendi gerçek temel sürümlerinde önce davranış kontrollerini geçip son kaynak assertion'ında başarısız oldu. Korunan dosya paylaşımı, tek App kıyasında kayıt süresini **94,01 → 89,93 ms** azalttı; seçim **27,29 → 26,77 ms**, yeniden açma **405,82 → 406,73 ms** oldu. Küçük kazanç, bütçelerin kapandığı anlamına gelmez. Kanıtlar: `target/file-snapshots/outcome.json`, `target/layers-metadata-authoring/before-after-outcome.json` ve `target/oct11-general-performance/`.
 
@@ -38,6 +39,8 @@ Bakım değişikliğinin tek gerçek App kıyası: seçim **27,01 → 24,90 ms**
 Property kaynaklarının alan takibiyle tek App kıyası: seçim **25,32 → 25,21 ms**, kayıt **93,21 → 90,55 ms**, yeniden açma **406,91 → 406,40 ms**. Geniş hız kazancı kanıtlanmadı; genel bağımlılık doğruluğu ve iş sayımı nedeniyle küçük değişiklik korundu. Üç bütçe hâlâ başarısız; eski kayıttaki 627,95 ms sıçrama dahil bütün örnekler saklandı. Kanıt: `target/assigned-field-reads/outcome.json`.
 
 Artımlı belge işleminin tek App kıyası: seçim **24,68 → 24,68 ms**, kayıt **89,71 → 85,88 ms**, yeniden açma **400,54 → 395,84 ms**. Bu tek çift tutarlılık kanıtı değildir. Tam yolla karşılaştırma taşıma, silme, çapraz dosya ad değişikliği, atomik komutlar, draft/refusal ve bilinmeyen girdilerde aynı sonucu verdi. Aynı test gerçek `94c9515` temelinde bütün davranış kontrollerini geçip son iş sayımı assertion'ında başarısız oldu. App, test gövdeleri ve 13.622 Thing sayısı sabit; bütün çıktılar saklandı. Harness her tekil örneği yazmaz. Kanıt: `target/incremental-editor/outcome.json`.
+
+Ödünç Canvas dolaşımının tek App kıyası: seçim **24,72 → 24,78 ms**, kayıt **86,25 → 85,73 ms**, yeniden açma **395,43 → 398,74 ms**. Belirgin App kazancı gösterilmedi; bu tek çift regresyon veya tutarlılık kanıtı değildir. Düzeltme, yeni önbellek veya kalıcı alan eklemeden kanıtlanmış karesel kopyalamayı kaldırdığı için korundu. Aynı test gerçek `36fb3c3` temelinde bütün değer, UID, mounted, dependency, diagnostic ve sıra kontrollerini geçip yalnız son kaynak assertion'ında başarısız oldu. Kanıt: `target/borrowed-canvas-tree/outcome.json`.
 
 ### Çıkarılan denemeler
 
@@ -61,6 +64,21 @@ Aynı App'in pahalı karesindeki çağrı adresleri, işletim sistemi örnekleri
 Hesap oluşturma ve dosya sistemi fixture'ı yeniden açma timer'ından öncedir; yaklaşık 400 ms bu fixture'a atfedilmez. Temiz dalların bakım maliyeti azaltıldı; kalan büyük maliyet reaktif veri akışı ve gerçek kurulumdur. Sonraki iyileştirme bu işlerin ortak kaynağına odaklanmalı; gerçek yeni nesneler ve callback'ler atlanmayacak.
 
 `21906d08` kaynak kopyasındaki ayrı tanı, yalnız ilk ölçülen kayıt ve yeniden açma tick'inde temiz slot/copy ve watcher taramalarını çakışmayan sürelerle ölçtü: %0,25 ve %0,24. Bu taramalar ana hedef değildir. `collect` içindeki eager girdi/release işi kayıtta 25,44 ms, yeniden açmada 129,95 ms; yeniden açmanın Scene girdi okuması 77,49 ms tuttu. Eager sınırı değerlendirme, girdi değişimini uygulama ve release işlerini birlikte kapsar. Tanı araçlarının maliyeti bu sürelerde vardır; bunlar kabul ölçümü değildir. Henüz ayrıştırılmamış süreler bir nedene atfedilmedi. Kaynak ve gözlem makbuzları: `target/checkpoint-scan-diagnostic/summary.json`.
+
+`36fb3c3` üzerindeki tek ayrı tanıda değişken adının lexical hedefini bulma, kayıtta 2,50 ms (%2,90), yeniden açmada 16,61 ms (%4,05) tuttu. Süreler observer maliyetini içerir; boş probe kalibrasyonu gerçek maliyet düzeltmesi değildir ve çıkarılmadı. Bu küçük pay nedeniyle bağlama planı optimizasyonu başlatılmadı. Ürün kodu değişmedi; kabul ölçümü değildir. Kanıt: `target/lexical-resolve-diagnostic/outcome.json`.
+
+Aynı temel üzerindeki tek geniş faz tanısı, ilk kaydın 84,54 ms ve yeniden açma tick'inin 397,91 ms içindeki örtüşmeyen işleri ayırdı:
+
+| Tanı bölgesi | Kayıt | Yeniden açma |
+|---|---:|---:|
+| Source ve Mounted girdileri | 25,55 ms | 77,90 ms |
+| Canvas değerlendirme, derleme ve tree | 21,83 ms | 60,22 ms |
+| Checker | 17,71 ms | 0 ms |
+| Scene, yerleşim, readout, semantics ve paint | 9,17 ms | 184,07 ms |
+| Bakımın kendi işleri | 1,16 ms | 52,15 ms |
+| CPU renderer | 0,72 ms | 3,10 ms |
+
+Bu tanı kabul ölçümü değildir; geniş bölgelerin kendi içindeki alt nedenleri tek başına kanıtlamaz. Source/bakım süreleri saf VM süresi değildir. CPU renderer bu izde baskın çıkmadı. Buradan seçilen karesel Canvas dolaşımı yukarıdaki aşamada düzeltildi; bütün tree süresinin kazanıldığı ileri sürülmez. Sonraki inceleme checker'ın değişmeyen dosya hazırlığı ve ilk sunum girdilerinin genel paylaşım/erteleme sınırlarına bakar; henüz yeni kazanç kanıtı yok. Kanıt: `target/critical-path-diagnostic/outcome.json`.
 
 Eski 1.148,58 ms property kaydı ve 223,19 ms seçim sıçramaları da saklanır; nedenleri kapanmış sayılmaz. Ham izler: `retained-r1175-os-sample-20261011T195404Z/` ve `snapshot-reopen-os-sample-20261011T204238Z/`.
 
