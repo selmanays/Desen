@@ -1,0 +1,28 @@
+page overview
+
+thing overview
+  appearance.fill.color: #F8FAF6
+  state.local: { $markdown: text = "", $reading: handle<text>?, $error: text? }
+  state.derived: { $blocks = parse($markdown, markdown) }
+  network.response($reading): [
+    if event.status == success then set $markdown = event.result ?? "" else if event.status == error then set $error = "This document could not be loaded.",
+    set $reading = none,
+  ]
+  structure.screen: true
+
+  thing header
+    document: "overview"
+    layout.distribution.padding.horizontal: max(24, (self.responsive.viewport.width - 960) / 2)
+    layout.distribution.padding.vertical: 24
+    events.on.choose: match event.document { "overview": navigate overview, "install": navigate install, "workflow": navigate workflow, "bindings": navigate bindings }
+    structure.instance: docs-header
+
+  thing body
+    thing loading
+
+    thing failed
+      thing reason
+
+      thing retry
+
+    thing block

@@ -3,4 +3,4 @@ desen 1
 package desen/run-docs
   version: "0.0.0"
   engine: "1.0"
-  entry: install
+  entry: overview

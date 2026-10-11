@@ -1,39 +1,62 @@
 # From design to running product
 
-Design the screens, templates and interactions in [Desen App](https://desen.app). A published package contains the design and its contracts. Your development project connects those contracts to your backend.
+A published Desen package contains the interface source and its contracts. The designer continues to own that source. Your repository supplies the backend connections and runs the package with the Desen engine.
 
-## Pull, connect, run
+## 1. Design and publish
 
-1. Publish the design from Desen App.
-2. Run `desen pull owner/name` in an empty directory.
-3. Fill the generated `bindings.json` with your API origin and endpoints.
-4. Run `desen check --bindings bindings.json`, then `desen run`.
-5. Register the connected build so future pulls can update its source.
+In [Desen App](https://desen.app), create the screens, reusable templates, state and interactions. Declare the data and actions the design needs from a backend. Save the project, then publish a saved revision. Share the publication's Copy command with the developer.
+
+## 2. Pull the source
+
+Run the copied command from the development repository root:
 
 ```sh
-DESEN_REGISTRY_TOKEN=your-token desen register
+desen pull owner/name
 ```
 
-The registry token authorizes registration. It is not an application user's session token. Your backend owns user authentication and business data.
+The public registry is the default. If the copied command includes `--registry`, keep that option for later registration and pulls. Pull verifies the archive hash, package identity, publication version and engine requirement before writing source.
 
-## Keep each part in its place
+The first pull creates the source and binding skeleton immediately. The design's local interactions can run before a backend is connected. Requests to contracts without working bindings cannot complete successfully.
 
-| Location | Purpose |
-| --- | --- |
-| `desen.package/` | Published design source and contracts |
-| `bindings.json` | Your backend connections, beside the package |
-| Designer project's `history/` | Durable saves, beside its source package |
+## 3. Connect and validate
 
-Developer pulls contain source and bindings. Designer history belongs to the original saved project and is not copied into a developer pull. In the designer, Save now writes the design and its history together.
-
-## Receive design updates
-
-After registering, pull again from the same development directory:
+Fill `bindings.json` with your API origin and the endpoints for the declared contracts. Your backend owns user authentication, validation, business logic and storage.
 
 ```sh
+desen check --bindings bindings.json
+desen run
+```
+
+The check validates the design and its connections. Run opens a local server using the CLI's installed web runtime; open the printed address in your browser. Keep backend credentials intended for the server on the server. Browser bindings are visible to the application.
+
+## 4. Register and update
+
+Register the build's exact binding file and engine with an authorized registry token:
+
+```sh
+export DESEN_REGISTRY_TOKEN=your-registry-token
+desen register
 desen pull
 ```
 
-A registered update replaces the published source and preserves your binding file. A pull refuses to overwrite locally changed source. Return design changes to the designer project and publish a new version.
+The registry token authorizes build registration. It is separate from an application user's login session. If you use another registry, pass its `--registry` address to both commands.
 
-Read the Bindings tab to connect your contracts.
+A later pull selects the newest publication compatible with the registered bindings and engine. It preserves your binding file byte for byte. A newer incompatible design does not replace the last compatible release. After changing bindings, register the build again before requesting its next update.
+
+## Resolve a refused update
+
+Pull refuses to overwrite locally changed source or a binding file that changes during the update. Keep your local work, return interface changes to the designer project, and publish a new version. Run the update from the repository root; the package folder cannot be the terminal's working directory during its atomic replacement.
+
+Updates are requested by `desen pull`. This release does not automatically deploy your product or open GitHub binding PRs.
+
+## Keep source, bindings and history separate
+
+| Location | Purpose |
+| --- | --- |
+| `desen.package/` | Published interface source and contracts |
+| `bindings.json` | Your backend connections, beside the package |
+| Designer project's `history/` | Durable saves, beside its original source |
+
+Developer pulls do not include designer history. App folder import creates a new account project from the source; the folder's history is retained in the original project. Save now writes new account revisions.
+
+See [Bindings](https://desen.run/docs/bindings) for a complete HTTP example.

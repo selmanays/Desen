@@ -5,6 +5,7 @@ thing docs-header
   structure.template: true
   structure.parameters: { $document: text }
   structure.example: [
+    { name: overview, arguments: { document: "overview" } },
     { name: install, arguments: { document: "install" } },
     { name: workflow, arguments: { document: "workflow" } },
     { name: bindings, arguments: { document: "bindings" } },
@@ -12,12 +13,12 @@ thing docs-header
 
   thing top
     geometry.size.width: fill
-    layout.flow: horizontal
+    layout.flow: self.responsive.viewport.width < 600 ? vertical : horizontal
     layout.distribution.gap: 16
 
     thing brand
       geometry.size.width: fill
-      content.text.value: "Desen Run Docs"
+      content.text.value: "Desen Docs"
       content.text.weight: 600
       content.text.size: 24
       content.text.fill: #182F26
@@ -34,7 +35,7 @@ thing docs-header
 
   thing navigation
     geometry.size.width: fill
-    layout.flow: horizontal
+    layout.flow: self.responsive.viewport.width < 600 ? vertical : horizontal
     layout.distribution.gap: 8
 
     thing item
@@ -42,4 +43,4 @@ thing docs-header
       label: $item.label
       events.on.press: emit choose { document: $item.document }
       structure.instance: site-button
-      structure.each: [{ document: "install", label: "Install" }, { document: "workflow", label: "Workflow" }, { document: "bindings", label: "Bindings" }] as $item key $item.document
+      structure.each: [{ document: "overview", label: "Overview" }, { document: "install", label: "Install" }, { document: "workflow", label: "Workflow" }, { document: "bindings", label: "Bindings" }] as $item key $item.document

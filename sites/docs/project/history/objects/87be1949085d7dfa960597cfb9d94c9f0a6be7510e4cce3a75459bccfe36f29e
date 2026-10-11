@@ -1,0 +1,16 @@
+page overview
+
+thing overview
+  state.local: { $markdown: text = "", $reading: handle<text>?, $error: text? }
+
+  thing header
+
+  thing body
+    thing loading
+
+    thing failed
+      thing reason
+
+      thing retry
+
+    thing block
