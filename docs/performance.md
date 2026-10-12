@@ -18,7 +18,7 @@ Son güncelleme: 2026-10-12
 | Property kaydı ortancası | 86,53 ms | 50 ms |
 | Yeniden açma | 401,12 ms | 100 ms |
 
-Üç hız kapısı da başarısız. Bütün ön davranış kontrolleri geçti; testin yazdığı ortanca, min/max ve sıçramaları içeren ham çıktılar saklanıyor. Korunan kodun 1.312 core testi, fmt/clippy ve aşama bazında bağımsız incelemeleri geçti. `r1175` App'in mevcut 140 arayüz testi daha önce korunan engine temelinde geçti; güncel tam kapı ve üç self-rebuild kabulü tamamlanmadı. Canlı beta11 korunuyor; hazırlanan beta12 etkinleştirilmedi. Alttaki eski 32 dosyalı App ölçümleri güncel tasarımın kabulü değildir.
+Üç hız kapısı da başarısız. Bütün ön davranış kontrolleri geçti; testin yazdığı ortanca, min/max ve sıçramaları içeren ham çıktılar saklanıyor. Güncel kodun 1.312 core testi, fmt/clippy ve bağımsız incelemeleri geçti. Tam kapı, sayfa inceleme testinin 20 dakika 29 saniye çıktı üretmemesi üzerine durduruldu; `check: ok` yoktur ve üç self-rebuild çalışmadı. Önceki 140 arayüz testi güncel tam kabul değildir. Demo ve Run/Docs, kaynak eşitliği ve gerçek arayüz kontrolleriyle 12 Ekim'de geri alınabilir beta12 olarak canlıya verildi; beta11 geri dönüş için korundu. Bu teslim hız veya tam ürün kabulü değildir. Alttaki eski 32 dosyalı App ölçümleri güncel tasarımın kabulü değildir.
 
 ### Korunan değişiklikler
 
@@ -81,7 +81,9 @@ Aynı temel üzerindeki tek geniş faz tanısı, ilk kaydın 84,54 ms ve yeniden
 | Bakımın kendi işleri | 1,16 ms | 52,15 ms |
 | CPU renderer | 0,72 ms | 3,10 ms |
 
-Bu tanı kabul ölçümü değildir; geniş bölgelerin kendi içindeki alt nedenleri tek başına kanıtlamaz. Source/bakım süreleri saf VM süresi değildir. CPU renderer bu izde baskın çıkmadı. Buradan seçilen karesel Canvas dolaşımı yukarıdaki aşamada düzeltildi; bütün tree süresinin kazanıldığı ileri sürülmez. Sıradaki inceleme `structure.each` kaynağının hesaplanması ile sonucunun uzlaştırılmasını ayıracak; veri temsilinin maliyeti kanıtlanmadan yeni ürün değişikliği yapılmayacak. Kanıt: `target/critical-path-diagnostic/outcome.json`.
+Bu tanı kabul ölçümü değildir; geniş bölgelerin kendi içindeki alt nedenleri tek başına kanıtlamaz. Source/bakım süreleri saf VM süresi değildir. CPU renderer bu izde baskın çıkmadı. Buradan seçilen karesel Canvas dolaşımı yukarıdaki aşamada düzeltildi; bütün tree süresinin kazanıldığı ileri sürülmez. Kanıt: `target/critical-path-diagnostic/outcome.json`.
+
+Son tanılarda, yeniden açmanın item/index/key/decode işi toplam 2,17 ms; Source okumasının kendi süresi 77,83 ms, kopya karşılaştırması 0,056 ms tuttu. Kayıtta Source okumasının kendi süresi 20,86 ms, karşılaştırma 0,003 ms oldu. Source okumasındaki 22 yeniden hesaplamanın 20’si derived, ikisi Source; Param hesaplaması yok. Yeniden açmanın 40.185 yeniden hesaplaması ilk kurulumu da içerir; tek başına gereksiz tekrar ölçüsü değildir. Dönüşüm ve eşitlik ziyaretleri de sayıldı; sayılar bunların bütçe aşımına neden olduğunu kanıtlamaz. Kurucu 12 Ekim'de kalan teslimlerin bitirilmesini ve sürecin raporla sonlandırılmasını istedi. Ajan yeni tanı denemelerini durdurup Demo ve yayın teslimine döndü; bu teknik seçim kurucunun hız bütçelerinden vazgeçtiği anlamına gelmez. Tanı süreleri ölçüm aracının maliyetini içerir, kabul kanıtı değildir. Kanıtlar: `target/structural-source-diagnostic/outcome.json`, `target/source-pull-diagnostic/outcome.json`, `target/source-eval-work-diagnostic/outcome.json`.
 
 Eski 1.148,58 ms property kaydı ve 223,19 ms seçim sıçramaları da saklanır; nedenleri kapanmış sayılmaz. Ham izler: `retained-r1175-os-sample-20261011T195404Z/` ve `snapshot-reopen-os-sample-20261011T204238Z/`.
 

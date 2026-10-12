@@ -2,6 +2,10 @@
 
 Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğrusunu söyleyen kaynak. En yeni ders en üsttedir.
 
+## 2026-10-12 — Tanı çalışmasını teslimin yerine koyma
+
+Performans tanısını uzatıp kaynakta hazır Demo ve Run/Docs'un canlı teslimini beklettim. Kurucu süreci kapatmamı istedi. Tanı sonucunu ürün kazanımı sayma; sonuç vermeyen denemeleri bırak, kalan teslimleri doğrula ve başarısız bütçeleri açıkça raporla.
+
 ## 2026-10-11 — Derlenen kaynağı doğrula
 
 Tanı kopyasıyla paylaşılan Cargo hedefi eski binary'yi `fresh` saydı; yeni kaynak ölçüme hazır sanıldı. Ölçümden önce gerçek kaynak yolları doğrulanınca hata bulundu ve ürün yeniden derlendi; eski binary ile ölçüm yapılmadı. Tanı kopyasına ayrı hedef ver. Kabul binary'sinin kaynak yollarını ve hash'lerini doğrula; `fresh` veya dosya tarihi tek başına kanıt değildir.

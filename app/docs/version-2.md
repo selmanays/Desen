@@ -6,6 +6,8 @@ Girişte **Try demo**, ayrı `demo` Page’ini açar. Hesaplı `playground` Page
 
 Demo belgesi template’in sıradan yerel state’idir. Dosya açma, kaydetme, dışa aktarma, yayınlama ve hesap çağrısı içermez. Yeni runtime boş taslak kurduğu için yenileme tuvali sıfırlar; engine, shell veya backend’de demo modu yoktur. Aynı düzenleme komutları, seçim, taşıma ve oturum undo’su kullanılır. Ortak template’in `in-use` örneği seçili Thing ve Properties panelini de gösterir. Ajan kontrolleri insan kabulünün yerine geçmez.
 
+**12 Ekim teslimi.** App 2.2.1 ve bağımsız beta12 canlıdır. Gerçek tarayıcıda Demo düzenleme ve yenileme geçti; güncel core testleri ve native pencere testi geçti. Tam kapı sayfa incelemesinde durduruldu, üç tam yeniden kurma ve hız kabulü tamamlanmadı. [Güncel kabul durumu](../../docs/performance.md) eski aşama ölçümlerinin yerine geçer.
+
 ## Hesaplar ve canlı dağıtım — 10 Ekim 2026
 
 Güncel açılış giriş → hesaba bağlı projeler → editördür. Yeni proje, kayıt, geçmiş, ZIP ve yayın hesabın backend sözleşmelerini kullanır; davranış ve görünüm yine App tasarımındadır. Open project klasörün yalnız kaynaklarını yeni hesap projesine aktarır; klasör geçmişini içe almaz. [Hesap akışı](accounts.md) ve [canlı dağıtım kararı](../../docs/decisions/live-app-deployment.md) güncel sınırı anlatır. Aşağıdaki 9 Ekim dosya deposu aşaması tarihsel tabandır; hesap projesi kaydetmek cihaz klasörü seçtirmez ve oradaki geçmiş açma/kayıt seçeneklerini sunmaz.

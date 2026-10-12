@@ -18,8 +18,9 @@ sh tools/distribution/build.sh
 native `bin/desen`, its `web/` runtime and release metadata. Build tools belong to
 the source repository; developers installing the archive do not need them.
 
-This source targets `1.0.0-beta.12`; its final performance checks and deployment
-are pending. The public release remains `1.0.0-beta.11`. The distribution contains
+The public standalone release is `1.0.0-beta.12`. It is a controlled beta:
+performance budgets still fail and the complete UI acceptance gate is unfinished.
+Deployment does not imply those checks passed. The distribution contains
 `aarch64-apple-darwin` and `x86_64-unknown-linux-gnu` archives in one manifest. Each archive is packaged on
 its native platform and contains the same browser runtime. HTTPS commands use
 the operating system's libcurl provider. Other targets need their own verified
@@ -33,7 +34,7 @@ serves the installer and versioned files through the registry's existing routes.
 
 ```sh
 curl --fail --show-error --silent https://desen.run/install.sh -o /tmp/desen-install.sh
-sh /tmp/desen-install.sh --version 1.0.0-beta.11
+sh /tmp/desen-install.sh --version 1.0.0-beta.12
 ```
 
 The installer verifies the selected target and checksum, installs under
@@ -88,8 +89,8 @@ The [optional npm package source](../../npm/desen/README.md) prepares a beta12
 adapter for these same native commands and separately exports the browser SDK.
 The published npm release remains `1.0.0-beta.7`; this stage does not upload a
 new npm package. It contains an older browser runtime; the new Markdown,
-secure-entry masking and reactive-clock behavior are available in the beta11
-standalone release. Beta12 has not been activated; its adapter and browser SDK
-are prepared in source.
+secure-entry masking and reactive-clock behavior are available in the beta12
+standalone release. Its optional npm adapter and browser SDK are prepared in
+source; they have not been uploaded to npm.
 The source adapter contains no second implementation of pulling, registration
 or serving.

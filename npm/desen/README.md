@@ -13,8 +13,10 @@ npm install desen@beta
 
 The published npm release is `1.0.0-beta.7` and contains an older browser
 runtime. New Markdown, secure-entry masking and reactive-clock behavior are
-available in standalone `1.0.0-beta.11`. This source prepares the beta12 native
-adapter and browser SDK; they have not been uploaded to npm.
+available in standalone `1.0.0-beta.12`. This source prepares the beta12 native
+adapter and browser SDK; they have not been uploaded to npm. Standalone beta12
+is live; performance budgets still fail and the full UI acceptance gate is
+unfinished.
 
 The npm channel requires Node 22+. The beta12 launcher prepared in this source
 calls the same native Rust executable. It uses the bundled matching target,

@@ -1,12 +1,12 @@
 # Desen App sürüm 1: insan koşusu ve görsel kontrol
 
-Son güncelleme: 2026-10-11
+Son güncelleme: 2026-10-12
 
 Kurucunun Desen App sürüm 1'i elle denemesi için iki liste: kısa koşu ve görsel kontrol ([sürüm 1](version-1.md), Başarı ölçütü).
 
 ## Demo ve ortak editör — 11 Ekim 2026
 
-Bu kutular ajan testleriyle işaretlenmez. Demo ve ortak editör kaynakta hazırdır; güncel hız kapıları geçmediği için canlı beta11'e henüz alınmadı.
+Bu kutular ajan testleriyle işaretlenmez. Demo ve ortak editör 12 Ekim'de beta12 ile canlıya alındı. Ajanın gerçek tarayıcı kontrolü geçti; hız bütçeleri başarısız, tam kapı ve yeniden kurma kabulü eksiktir. [Teslim ve sınırlar](../../docs/founder-questions.md).
 
 - [ ] Girişte Try demo’yu seç; boş `page-1` açılsın. Page/Template/Thing oluştur; Properties, seçim ve undo çalışsın. Open project, Save, History, Export ve Publish bulunmasın.
 - [ ] Demo URL’sini yenile; belge tekrar boş olsun. Back to sign in giriş sayfasına dönsün; hesaplı proje listesi ve kayıt akışı ayrı çalışsın.
@@ -33,7 +33,7 @@ Bu kutular ajan testleriyle işaretlenmez. Demo ve ortak editör kaynakta hazır
 - [ ] App’in kendi `app/project/` projesini Open project ile içe aktar; tuvalde History/Publish template’lerini incele. History yeni hesap projesinin kayıtlarını göstersin; klasördeki geçmiş değişmesin.
 - [ ] Eksik taslağı kaydet; Publish hata versin. Geçerli entry screen’i olan bir tasarımın kayıt revision’ını yayınla; sonuç kimlik ve sürümü göstersin.
 - [ ] Başarılı yayından sonra komut görünsün; Copy command ile kopyala. Yayımlanmış bağımsız CLI'ı kurup ayrı boş geliştirici klasöründe bu tek `desen pull …` komutunu çalıştır; tasarım ve binding iskeleti gelsin. Yerel yayın komutu açık `--registry` adresi taşısın. Yayın başarısızsa yeni komut üretilmesin.
-- [ ] Aynı klasörde `desen run` çalıştır; verilen yerel adresi açınca çekilen tasarım görünsün. Birden fazla package varsa `--package` seçimi istensin. Backend gerektirmeyen tasarım App/registry kapalıyken de açılsın; contract çağrıları gerçek binding'leriyle çalışsın. Aynı cihazdaki elle denemede 8000'i kullanan App sunucusunu önce kapat. Public npm beta7 eski runtime taşır; yayımlanmış bağımsız sürüm beta11'dir, beta12 kabul bekler.
+- [ ] Aynı klasörde `desen run` çalıştır; verilen yerel adresi açınca çekilen tasarım görünsün. Birden fazla package varsa `--package` seçimi istensin. Backend gerektirmeyen tasarım App/registry kapalıyken de açılsın; contract çağrıları gerçek binding'leriyle çalışsın. Aynı cihazdaki elle denemede 8000'i kullanan App sunucusunu önce kapat. Public npm beta7 eski runtime taşır; bağımsız beta12 canlıdır, tam kabul eksikleri yukarıda belirtilmiştir.
 - [ ] Yayından sonra tasarımı değiştir; önceki yayın değişmesin. Yeniden yayınla; yeni sürüm oluşsun.
 - [ ] Web ve macOS’ta aynı kayıt/yayın akışlarını dene. Registry kapalıysa hata gör; kaydedilmiş tasarım ve son başarılı yayın bilgisi kaybolmasın.
 - [ ] Geliştirici binding’leri doldurup `desen register --registry …` çalıştırsın. Tasarımcı yeni uygun sürüm yayınladığında App'in verdiği çekiş komutu kaynak kopyasını yenilesin ve binding metnini korusun; yerel kaynak değişikliğini ezmesin. Yeni binding isteyen bir yayında önceki uygun sürüm gelsin.
