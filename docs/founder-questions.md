@@ -4,6 +4,14 @@ Kurucunun sorgulamasıyla ortaya çıkan önemli konular. Her soru neyi açığa
 
 Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **uygulanıyor**, **kapandı**.
 
+## 2026-10-12 — Kaydırırken hover işaretinin durması
+
+**İstek.** Kurucu, tuval kaydırılırken ve kaydırma sürerken imlecin altından geçen Thing’lerde hover işareti istemedi. Kaydırmanın bitmesi işareti geri getirmeyecek; sonraki gerçek imleç hareketi yeniden başlatacak. Mevcut seçim korunacak.
+
+**Uygulama.** Genel `scroll.active` readout’u mevcut wheel dizisi, momentum girdileri, pan, pinch ve scrollbar sahipliğini bildirir. App’in ortak editör tasarımı bununla hover aramasını durdurur ve yeniden başlamayı gerçek pointer hareketine bağlar. Genel engine hover kuralı değişmez; App’e özel motor davranışı veya yeni bekleme süresi eklenmez. Bu değişiklik açık hız bütçelerinin kapandığı anlamına gelmez.
+
+**Doğrulama.** Yeni App regresyonu önce eski tasarımda başarısız oldu. Core’da 97 kaydırma testi ve App’te 29 tuval testi geçti. Gerçek App Kaydet akışı yerel `r1183` kaydını, hesap Kaydet/Yayınla akışı App `2.2.2` yayınını oluşturdu; diğer üç hesap projesi korundu. Yerel web ve canlı demoda hover’ın kaydırma boyunca ve durduktan sonra kapalı kaldığı, sonraki hareketle döndüğü görüldü; seçim korundu. Yeni WASM ile App `2.2.2` canlıda doğrulandı; macOS shell de yeniden derlendi. Bağımsız inceleme sekiz hata türüne göre yeni bir ihlal bulmadı. Kanıtlar `target/scroll-hover-20261012/` altında. Tam kapı ve genel hız kabulü bu dar değişiklikle kapanmış sayılmaz.
+
 ## 2026-10-11 — Genel performans, kaynak sınırları ve tarayıcı demosu
 
 **İstek.** Canlı ölçümlerle genel Desen performansı iyileştirilecek; engine, renderer, shell ve App sınırları ve App'in kendi içinde tasarlanabilirliği denetlenecek. Run'ın İngilizce karşılama ve belgeleri geliştiriciye akışı anlatacak. Login'deki Try demo ayrı Page'de editörü açacak; belge yalnız çalışma belleğinde kalacak, yenilemede boş başlayacak; açma, kaydetme ve yayınlama olmayacak.

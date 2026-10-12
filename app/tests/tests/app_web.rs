@@ -1735,6 +1735,82 @@ fn canvas_hover_and_selection_share_an_outside_outline_without_a_hand_cursor() {
     p.save("canvas-hover-and-selection");
 }
 
+/// Scrolling hides hover, including moves between wheel packets and the
+/// momentum tail. Only a fresh pointer movement after it ends restores hover.
+#[test]
+fn canvas_scroll_suppresses_hover_until_a_new_pointer_move() {
+    let mut p = Direct::start_with(archive_with(&[HOVER_SCENE]));
+    p.press(p.page_row("hover-scene"));
+    let root = "templates/hover-scene.dsn#hover-scene[normal]";
+    let drawn = p.drawn(root, root);
+    let outline = format!("{EDITOR_ROOT}/.stage/workspace/hover/.outline");
+    let caption = |p: &Direct| {
+        let (_, name) = example_name(p, root);
+        ((name.x + name.width / 2.0) as f32, (name.y + name.height / 2.0) as f32)
+    };
+    let wheel = |p: &mut Direct, phase, momentum| {
+        let (x, y) = caption(p);
+        p.input(InputKind::Wheel(desen_frame::WheelInput {
+            position: Point { x, y },
+            delta: Point { x: 0.0, y: 4.0 },
+            unit: desen_frame::WheelUnit::Px,
+            modifiers: Modifiers::default(),
+            source: desen_frame::WheelSource::Trackpad,
+            phase,
+            momentum,
+        }));
+        p.tick();
+    };
+    let (x, y) = caption(&p);
+    p.click(x, y);
+    assert!(p.engine.find(&outline).is_some());
+    assert_selection_box(p.mark(), p.engine.bounds(drawn));
+
+    wheel(&mut p, Some(desen_frame::GesturePhase::Begin), false);
+    assert!(p.engine.find(&outline).is_none(), "scroll clears hover immediately");
+    assert_selection_box(p.mark(), p.engine.bounds(drawn));
+    let (x, y) = caption(&p);
+    p.pointer(PointerPhase::Move, x, y);
+    p.tick();
+    assert!(p.engine.find(&outline).is_none(), "a move during scrolling cannot restore hover");
+    wheel(&mut p, Some(desen_frame::GesturePhase::End), false);
+    wheel(&mut p, None, true);
+    let (x, y) = caption(&p);
+    p.pointer(PointerPhase::Move, x, y);
+    p.tick();
+    assert!(p.engine.find(&outline).is_none(), "momentum keeps hover suppressed");
+
+    p.t += desen_core::interaction::constants::WHEEL_SEQUENCE_GAP_MS + 1.0;
+    p.tick();
+    assert!(p.engine.find(&outline).is_none(), "ending scroll alone does not restore hover");
+    p.pointer(PointerPhase::Move, x, y);
+    p.tick();
+    assert!(p.engine.find(&outline).is_none(), "an unchanged pointer position is not a new move");
+    p.pointer(PointerPhase::Move, x + 1.0, y);
+    p.tick();
+    assert!(p.engine.find(&outline).is_some(), "a new move after scrolling restores hover");
+    assert_selection_box(p.mark(), p.engine.bounds(drawn));
+
+    p.scroll(x + 1.0, y, 4.0);
+    p.t += desen_core::interaction::constants::WHEEL_SEQUENCE_GAP_MS + 1.0;
+    p.tick();
+    let (x, y) = caption(&p);
+    p.pointer(PointerPhase::Move, 120.0, 400.0);
+    p.tick();
+    p.pointer(PointerPhase::Move, x, y);
+    p.tick();
+    assert!(p.engine.find(&outline).is_some(), "returning from a panel is a new pointer move");
+
+    p.scroll(x, y, 4.0);
+    p.t += desen_core::interaction::constants::WHEEL_SEQUENCE_GAP_MS + 1.0;
+    p.pointer(PointerPhase::Leave, x, y);
+    p.tick();
+    let (x, y) = caption(&p);
+    p.pointer(PointerPhase::Move, x, y);
+    p.tick();
+    assert!(p.engine.find(&outline).is_some(), "returning to the window restores hover on its first move");
+}
+
 /// A hover outline follows the actual transformed Thing, including after
 /// camera movement; an axis-aligned enclosing box would fail this check.
 #[test]
@@ -1790,6 +1866,9 @@ fn a_canvas_hover_outline_follows_rotation_scale_skew_and_camera_zoom() {
     }));
     p.tick();
     assert!(p.engine.bounds(drawn).unwrap().width > before_zoom.width);
+    assert!(p.engine.find(&format!("{EDITOR_ROOT}/.stage/workspace/hover/.outline")).is_none());
+    p.t += desen_core::interaction::constants::WHEEL_SEQUENCE_GAP_MS + 1.0;
+    p.tick();
     let (_, name) = example_name(&p, root);
     p.pointer(PointerPhase::Move, (name.x + name.width / 2.0) as f32, (name.y + name.height / 2.0) as f32);
     p.tick();

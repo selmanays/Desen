@@ -186,6 +186,7 @@ pub(super) struct TaskOut {
 /// The readouts input routing maintains, as last written.
 #[derive(Debug, Default)]
 struct Written {
+    scroll_active: Vec<ThingId>,
     hovered: Vec<ThingId>,
     captured: Vec<ThingId>,
     pressed: Vec<ThingId>,
@@ -899,6 +900,9 @@ impl InputState {
     }
 
     fn run_steps(&mut self, cx: &mut Cx<'_>, steps: &mut Vec<PointerStep<ThingId>>, shift: bool) {
+        // The pointer machine has already claimed or ended its gesture;
+        // move handlers observe the current scroll ownership.
+        self.sync_scroll_activity(cx);
         let mut index = 0;
         while let Some(step) = steps.get(index).copied() {
             index += 1;
@@ -1439,6 +1443,7 @@ impl InputState {
             let tree = cx.tree();
             self.pinch.begin(target, &tree);
         }
+        self.sync_scroll_activity(cx);
         let scale = f64::from(input.scale);
         let mut prevented = false;
         if let Some(target) = self.pinch.target().filter(|&t| cx.tree().active(t)) {
@@ -1902,6 +1907,7 @@ impl InputState {
     /// a session this ends commits in the task that ended it (06 §9.3 item
     /// 3). Then the task settles and hands over its effects.
     fn end_task(&mut self, cx: &mut Cx<'_>) {
+        self.sync_scroll_activity(cx);
         self.drain(cx);
         self.sync_editing(cx);
         cx.end();
@@ -2012,6 +2018,44 @@ impl InputState {
     }
 
     // --- hover, capture and pressed (06 §4.13, schema/03 rows) -------------
+
+    fn active_scrollers(&self, cx: &Cx<'_>) -> Vec<ThingId> {
+        let claim = self.pointer.active_claim().and_then(|claim| match claim.kind {
+            ClaimKind::ScrollPan => Some(claim.thing),
+            ClaimKind::Scrollbar => self.bar_drag.map(|drag| drag.scroller),
+            _ => None,
+        });
+        let tree = cx.tree();
+        let mut active: Vec<_> = [self.wheel.active(cx.t), self.pinch.scroller(), claim]
+            .into_iter()
+            .flatten()
+            .filter(|&thing| tree.active(thing) && tree.scroller(thing).is_some())
+            .collect();
+        active.sort_unstable();
+        active.dedup();
+        active
+    }
+
+    pub(super) fn sync_scroll_activity(&mut self, cx: &mut Cx<'_>) {
+        let active = self.active_scrollers(cx);
+        write_set(cx, "scroll.active", &self.written.scroll_active, &active);
+        self.written.scroll_active = active;
+    }
+
+    /// Expires a wheel sequence against message/frame time, even when
+    /// the pointer has not moved. Only a changed readout opens a task.
+    pub(super) fn refresh_scroll_activity(&mut self, cx: &mut Cx<'_>) -> bool {
+        if self.active_scrollers(cx) == self.written.scroll_active {
+            return false;
+        }
+        cx.begin(TaskKind::FollowUp { activation: false });
+        self.end_task(cx);
+        true
+    }
+
+    pub(super) fn scroll_activity_due(&self, t: f64) -> Option<f64> {
+        self.wheel.activity_due(t)
+    }
 
     /// Hover at the pointer: `leave`s deepest first, then `enter`s
     /// outermost first, each at its own thing, with the readouts.

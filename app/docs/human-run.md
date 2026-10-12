@@ -4,6 +4,12 @@ Son güncelleme: 2026-10-12
 
 Kurucunun Desen App sürüm 1'i elle denemesi için iki liste: kısa koşu ve görsel kontrol ([sürüm 1](version-1.md), Başarı ölçütü).
 
+## Kaydırma ve hover — 12 Ekim 2026
+
+- [ ] Thing veya kök adı hover işaretini gösterirken tuvali kaydır: hover işareti ve hover kaynaklı ad rengi kaybolsun; mevcut seçim ve tutamaçları kalsın.
+- [ ] Kaydırma/momentum sürerken imleci hareket ettir: yeni hover işareti çıkmasın. Kaydırma bitince imleci sabit tut: işaret dönmesin. Sonraki gerçek hareketle tekrar görünsün; panelden ve pencere dışından dönüşte de tek hareket yeterli olsun.
+- [ ] Space/middle pan ve zoom aynı kuralı izlesin. Tuval dışındaki Properties/Layers hover davranışları korunsun.
+
 ## Demo ve ortak editör — 11 Ekim 2026
 
 Bu kutular ajan testleriyle işaretlenmez. Demo ve ortak editör 12 Ekim'de beta12 ile canlıya alındı. Ajanın gerçek tarayıcı kontrolü geçti; hız bütçeleri başarısız, tam kapı ve yeniden kurma kabulü eksiktir. [Teslim ve sınırlar](../../docs/founder-questions.md).

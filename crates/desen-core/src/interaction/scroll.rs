@@ -222,6 +222,7 @@ struct WheelSequence<I> {
     last_t: f64,
     phased: bool,
     ended: bool,
+    momentum: bool,
     latch: Latch<I>,
 }
 
@@ -246,6 +247,29 @@ impl<I: Copy + PartialEq> WheelRouter<I> {
         match self.sequence?.latch {
             Latch::Scroll(id) | Latch::Zoom(id) => Some(id),
             Latch::Pending | Latch::Nothing => None,
+        }
+    }
+
+    /// The scroller in an ongoing wheel sequence. Phased gestures wait
+    /// for their end; unphased and momentum packets use the same gap as
+    /// wheel routing. Momentum can follow an already ended touch phase.
+    pub fn active(&self, t: f64) -> Option<I> {
+        let seq = self.sequence?;
+        if seq.ended && !seq.momentum {
+            return None;
+        }
+        let ongoing =
+            if seq.momentum || !seq.phased { t < seq.last_t + WHEEL_SEQUENCE_GAP_MS } else { !seq.ended };
+        ongoing.then(|| self.latched()).flatten()
+    }
+
+    /// The existing wheel sequence's next activity boundary.
+    pub fn activity_due(&self, t: f64) -> Option<f64> {
+        let seq = self.sequence?;
+        if self.active(t).is_some() && (seq.momentum || !seq.phased) {
+            Some(seq.last_t + WHEEL_SEQUENCE_GAP_MS)
+        } else {
+            None
         }
     }
 
@@ -277,11 +301,13 @@ impl<I: Copy + PartialEq> WheelRouter<I> {
                 last_t: t,
                 phased: input.phase.is_some(),
                 ended: false,
+                momentum: input.momentum,
                 latch: Latch::Pending,
             });
         }
         let Some(seq) = self.sequence.as_mut() else { return WheelOutcome::Nothing };
         seq.last_t = t;
+        seq.momentum = input.momentum && input.phase != Some(GesturePhase::End);
         if input.phase == Some(GesturePhase::End) {
             seq.ended = true;
         }
@@ -407,6 +433,11 @@ impl<I: Copy + PartialEq> PinchRouter<I> {
     /// The running pinch's target.
     pub fn target(&self) -> Option<I> {
         self.latch.and_then(|latch| latch.target)
+    }
+
+    /// The scroller owned by the ongoing pinch.
+    pub fn scroller(&self) -> Option<I> {
+        self.latch.and_then(|latch| latch.scroller.map(|(id, _)| id))
     }
 
     /// Ends the running pinch: the window lost system focus.

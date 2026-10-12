@@ -314,6 +314,7 @@ impl Engine {
         let mut clocks = self.program.clock_timers();
         for queued in self.stream.take() {
             self.clock_tasks(&mut clocks, queued.message.t, false, &mut out);
+            self.scroll_activity_task(queued.message.t, &mut out);
             self.task(queued, &mut out);
         }
         out.inputs.extend(self.dropped.drain(..).map(|id| InputResult { id, consumed: false }));
@@ -352,6 +353,7 @@ impl Engine {
         due.sort_by(|(a, ta), (b, tb)| ta.total_cmp(tb).then_with(|| a.order.cmp(&b.order)));
         due.dedup_by(|(_, a), (_, b)| a == b);
         for (_, time) in due {
+            self.scroll_activity_task(time, out);
             let mut ready = Vec::new();
             for clock in clocks.iter_mut() {
                 let value = crate::eval::env::stepped_time(time, clock.step);
@@ -372,8 +374,30 @@ impl Engine {
         }
     }
 
+    fn scroll_activity_task(&mut self, t: f64, out: &mut TickOutput) {
+        if self.phase != Phase::Launched {
+            return;
+        }
+        let mut task = TaskOut::default();
+        let changed = {
+            let mut cx = Cx {
+                program: &mut *self.program,
+                pipeline: &self.pipeline,
+                env: &self.environment,
+                t,
+                out: &mut task,
+            };
+            self.input.refresh_scroll_activity(&mut cx)
+        };
+        if changed {
+            self.finish_task(task, t, out);
+            self.dirty = true;
+        }
+    }
+
     /// Steps 5–8 of a frame: layout, paint and the outputs.
     fn frame(&mut self, t: f64, out: &mut TickOutput) {
+        self.scroll_activity_task(t, out);
         // The core gesture timer of text drag-selection (07 §3.5).
         let mut task = TaskOut::default();
         let scrolled = {
@@ -422,6 +446,9 @@ impl Engine {
         let animating = scrollbars_due(&self.pipeline, t, &mut out.schedule);
         let caret_due = self.input.caret_due(t, blink);
         if let Some(due) = caret_due {
+            out.schedule.due = Some(out.schedule.due.map_or(due, |d| d.min(due)));
+        }
+        if let Some(due) = self.input.scroll_activity_due(t) {
             out.schedule.due = Some(out.schedule.due.map_or(due, |d| d.min(due)));
         }
         // Paint when something shown may have changed: layout ran, the
@@ -505,10 +532,13 @@ impl Engine {
                         }
                         program.history_sync(false);
                     }
-                    if !focus_applied {
+                    {
                         let mut cx = Cx { program, pipeline, env: &self.environment, t, out: &mut task };
-                        self.input.layout_focus(&mut cx);
-                        focus_applied = true;
+                        self.input.sync_scroll_activity(&mut cx);
+                        if !focus_applied {
+                            self.input.layout_focus(&mut cx);
+                            focus_applied = true;
+                        }
                     }
                     if kind == LayoutTask::Completed {
                         program.layout_visibility(&geometry);

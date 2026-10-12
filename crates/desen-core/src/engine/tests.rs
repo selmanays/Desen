@@ -1246,6 +1246,196 @@ fn wheel_scrolls_the_scroller_under_the_pointer() {
 }
 
 #[test]
+fn scroll_activity_spans_wheel_packets_and_expires_without_pointer_motion() {
+    let (fake, live) = scroller_scene();
+    let mut engine = Engine::with_program(Box::new(live));
+    engine.send(launch(1.0, 400.0, 300.0));
+    tick(&mut engine, 2.0);
+    engine.send(Message {
+        t: 3.0,
+        body: MessageBody::Input(Input {
+            id: 1,
+            kind: InputKind::Wheel(desen_frame::WheelInput {
+                position: Point { x: 50.0, y: 50.0 },
+                delta: Point { x: 0.0, y: 30.0 },
+                unit: desen_frame::WheelUnit::Px,
+                modifiers: Modifiers::default(),
+                source: desen_frame::WheelSource::Mouse,
+                phase: None,
+                momentum: false,
+            }),
+        }),
+    });
+    let out = tick(&mut engine, 4.0);
+    assert_eq!(fake.borrow().readout(2, "scroll.active"), Some(Value::Boolean(true)));
+    assert_eq!(out.schedule.due, Some(153.0));
+    engine.send(press(30.0, 2, PointerPhase::Move, 55.0, 50.0));
+    tick(&mut engine, 31.0);
+    assert_eq!(fake.borrow().readout(2, "scroll.active"), Some(Value::Boolean(true)));
+    tick(&mut engine, 153.0);
+    assert_eq!(fake.borrow().readout(2, "scroll.active"), Some(Value::Boolean(false)));
+    assert_eq!(bounds(&engine, 3).y, -30.0, "ending activity does not change the camera");
+}
+
+#[test]
+fn scroll_activity_covers_trackpad_momentum_after_its_end_phase() {
+    let (fake, live) = scroller_scene();
+    let mut engine = Engine::with_program(Box::new(live));
+    engine.send(launch(1.0, 400.0, 300.0));
+    tick(&mut engine, 2.0);
+    let wheel = |t, id, phase, momentum| Message {
+        t,
+        body: MessageBody::Input(Input {
+            id,
+            kind: InputKind::Wheel(desen_frame::WheelInput {
+                position: Point { x: 50.0, y: 50.0 },
+                delta: Point { x: 0.0, y: 10.0 },
+                unit: desen_frame::WheelUnit::Px,
+                modifiers: Modifiers::default(),
+                source: desen_frame::WheelSource::Trackpad,
+                phase,
+                momentum,
+            }),
+        }),
+    };
+    engine.send(wheel(3.0, 1, Some(desen_frame::GesturePhase::Begin), false));
+    tick(&mut engine, 4.0);
+    assert_eq!(fake.borrow().readout(2, "scroll.active"), Some(Value::Boolean(true)));
+    tick(&mut engine, 500.0);
+    assert_eq!(fake.borrow().readout(2, "scroll.active"), Some(Value::Boolean(true)));
+    engine.send(wheel(510.0, 2, Some(desen_frame::GesturePhase::End), false));
+    tick(&mut engine, 511.0);
+    assert_eq!(fake.borrow().readout(2, "scroll.active"), Some(Value::Boolean(false)));
+    engine.send(wheel(512.0, 3, None, true));
+    let out = tick(&mut engine, 513.0);
+    assert_eq!(fake.borrow().readout(2, "scroll.active"), Some(Value::Boolean(true)));
+    assert_eq!(out.schedule.due, Some(662.0));
+    tick(&mut engine, 662.0);
+    assert_eq!(fake.borrow().readout(2, "scroll.active"), Some(Value::Boolean(false)));
+    engine.send(wheel(700.0, 4, None, true));
+    tick(&mut engine, 701.0);
+    assert_eq!(fake.borrow().readout(2, "scroll.active"), Some(Value::Boolean(true)));
+    engine.send(wheel(710.0, 5, Some(desen_frame::GesturePhase::End), true));
+    tick(&mut engine, 711.0);
+    assert_eq!(
+        fake.borrow().readout(2, "scroll.active"),
+        Some(Value::Boolean(false)),
+        "an explicit momentum end takes effect immediately"
+    );
+}
+
+#[test]
+fn scroll_activity_is_current_in_pointer_handlers_and_ends_with_capture() {
+    let (fake, live) = scroller_scene();
+    fake.borrow_mut().set(2, "scroll.pan.drag", Value::list(vec![sym("primary")]));
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let observed = seen.clone();
+    live.on(
+        2,
+        "interaction.pointer.move",
+        Box::new(move |fake, _| {
+            observed.borrow_mut().push(fake.readout(2, "scroll.active"));
+            false
+        }),
+    );
+    let mut engine = Engine::with_program(Box::new(live));
+    engine.send(launch(1.0, 400.0, 300.0));
+    tick(&mut engine, 2.0);
+    engine.send(press(3.0, 1, PointerPhase::Down, 50.0, 50.0));
+    engine.send(press(4.0, 2, PointerPhase::Move, 50.0, 30.0));
+    tick(&mut engine, 5.0);
+    assert_eq!(*seen.borrow(), [Some(Value::Boolean(true))], "pan owns the scroller before its move handler");
+    assert_eq!(fake.borrow().readout(2, "scroll.active"), Some(Value::Boolean(true)));
+    engine.send(press(6.0, 3, PointerPhase::Up, 50.0, 30.0));
+    tick(&mut engine, 7.0);
+    assert_eq!(fake.borrow().readout(2, "scroll.active"), Some(Value::Boolean(false)));
+    engine.send(press(8.0, 4, PointerPhase::Down, 195.0, 10.0));
+    tick(&mut engine, 9.0);
+    assert_eq!(
+        fake.borrow().readout(2, "scroll.active"),
+        Some(Value::Boolean(true)),
+        "a thumb press starts its drag"
+    );
+    engine.send(press(10.0, 5, PointerPhase::Cancel, 195.0, 10.0));
+    tick(&mut engine, 11.0);
+    assert_eq!(fake.borrow().readout(2, "scroll.active"), Some(Value::Boolean(false)));
+}
+
+#[test]
+fn scroll_activity_covers_pinch_and_window_blur() {
+    let (fake, live) = scroller_scene();
+    fake.borrow_mut().set(2, "scroll.zoom.max", n(4.0));
+    let mut engine = Engine::with_program(Box::new(live));
+    engine.send(launch(1.0, 400.0, 300.0));
+    tick(&mut engine, 2.0);
+    let pinch = |t, id, phase| Message {
+        t,
+        body: MessageBody::Input(Input {
+            id,
+            kind: InputKind::Gesture(desen_frame::GestureInput {
+                kind: desen_frame::GestureKind::Pinch,
+                phase,
+                position: Point { x: 50.0, y: 50.0 },
+                scale: 1.2,
+                angle: 0.0,
+            }),
+        }),
+    };
+    engine.send(pinch(3.0, 1, desen_frame::GesturePhase::Begin));
+    tick(&mut engine, 4.0);
+    assert_eq!(fake.borrow().readout(2, "scroll.active"), Some(Value::Boolean(true)));
+    engine.send(pinch(5.0, 2, desen_frame::GesturePhase::End));
+    tick(&mut engine, 6.0);
+    assert_eq!(fake.borrow().readout(2, "scroll.active"), Some(Value::Boolean(false)));
+    engine.send(pinch(7.0, 3, desen_frame::GesturePhase::Begin));
+    tick(&mut engine, 8.0);
+    assert_eq!(fake.borrow().readout(2, "scroll.active"), Some(Value::Boolean(true)));
+    engine.send(Message {
+        t: 9.0,
+        body: MessageBody::Environment(EnvironmentUpdate {
+            window_focused: Some(false),
+            ..EnvironmentUpdate::default()
+        }),
+    });
+    tick(&mut engine, 10.0);
+    assert_eq!(fake.borrow().readout(2, "scroll.active"), Some(Value::Boolean(false)));
+}
+
+#[test]
+fn scroll_activity_ends_when_layout_removes_the_scroller_capability() {
+    for path in ["scroll.scrollable", "existence.enabled"] {
+        let (fake, live) = scroller_scene();
+        fake.borrow_mut().set(2, "scroll.zoom.max", n(4.0));
+        let mut engine = Engine::with_program(Box::new(live));
+        engine.send(launch(1.0, 400.0, 300.0));
+        tick(&mut engine, 2.0);
+        engine.send(Message {
+            t: 3.0,
+            body: MessageBody::Input(Input {
+                id: 1,
+                kind: InputKind::Gesture(desen_frame::GestureInput {
+                    kind: desen_frame::GestureKind::Pinch,
+                    phase: desen_frame::GesturePhase::Begin,
+                    position: Point { x: 50.0, y: 50.0 },
+                    scale: 1.0,
+                    angle: 0.0,
+                }),
+            }),
+        });
+        tick(&mut engine, 4.0);
+        assert_eq!(fake.borrow().readout(2, "scroll.active"), Some(Value::Boolean(true)));
+        fake.borrow_mut().set(2, path, Value::Boolean(false));
+        engine.pipeline.invalidate();
+        tick(&mut engine, 5.0);
+        assert_eq!(
+            fake.borrow().readout(2, "scroll.active"),
+            Some(Value::Boolean(false)),
+            "{path} takes effect in the same frame without pointer motion"
+        );
+    }
+}
+
+#[test]
 fn losing_window_focus_cancels_the_press() {
     let (fake, live) = input_scene();
     let mut engine = Engine::with_program(Box::new(live.clone()));

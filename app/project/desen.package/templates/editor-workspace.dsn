@@ -3,6 +3,7 @@ thing editor-workspace
   geometry.size.height: $height
   layout.flow: horizontal
   appearance.fill.color: #FFFFFF
+  interaction.pointer.move: set $hoverPosition = event.position(viewport)
   interaction.keyboard.key("Escape"): if $moving != none and @workspace.manipulation.dragging != true then set $moving = none
   interaction.focus.focusable: true
   state.local: {
@@ -14,6 +15,8 @@ thing editor-workspace
     $selection: { id: text, canvas: boolean }?,
     $pressed: { id: text, canvas: boolean }?,
     $clickable: boolean = true,
+    $hoverReady: boolean = false,
+    $hoverPosition: desen::Point?,
     $templatePositions: map<desen::Point> = {},
     $expandedLayers: map<boolean> = {},
     $exampleContext: { root: text, index: number }?,
@@ -88,9 +91,10 @@ thing editor-workspace
     $levels = to-map($nodes, $n -> $n.id, $n -> count(split($n.id, "/.")) - 1),
     $scopes = to-map($nodes, $n -> $n.id, $n -> join(slice(split($n.id, "/."), 0, -1), "/.")),
     $hoverPointer = @workspace.interaction.pointer.position(viewport),
-    $hoverTitle = find($drawings, $d -> @{"caption:{$d.node.id}"}.interaction.pointer.hovered == true),
-    $hoverHit = $hoverPointer != none and @workspace.interaction.pointer.hovered == true ? find(reverse($nodes), $n -> $n.mounted and inside($hoverPointer, @{$n.id}.geometry.space.bounds(viewport)) and @{$n.id}.existence.visible ?? false) : none,
-    $hoverDrawing = $hoverTitle != none ? $hoverTitle.node : find($canvases, $c -> $c.id == $hoverHit.id or tree-path($c, $n -> $n.id == $hoverHit.id) != none),
+    $hoverEnabled = $hoverReady and @workspace.scroll.active != true,
+    $hoverTitle = $hoverEnabled ? find($drawings, $d -> @{"caption:{$d.node.id}"}.interaction.pointer.hovered == true) : none,
+    $hoverHit = $hoverEnabled and $hoverPointer != none and @workspace.interaction.pointer.hovered == true ? find(reverse($nodes), $n -> $n.mounted and inside($hoverPointer, @{$n.id}.geometry.space.bounds(viewport)) and @{$n.id}.existence.visible ?? false) : none,
+    $hoverDrawing = not $hoverEnabled ? none : $hoverTitle != none ? $hoverTitle.node : find($canvases, $c -> $c.id == $hoverHit.id or tree-path($c, $n -> $n.id == $hoverHit.id) != none),
     $hoverPath = $hoverDrawing == none ? [] : tree-path($hoverDrawing, $n -> $n.id == $hoverHit.id) ?? [],
     $hoverChain = $hoverDrawing == none ? [] : reverse(map(range(0, count($hoverPath) / 2 + 1), $m -> get($hoverDrawing, slice($hoverPath, 0, 2 * $m)).id ?? "")),
     $hoverCandidates = filter($hoverChain, $i -> $canvasRoots[$i] != true),
@@ -273,12 +277,17 @@ thing editor-workspace
   state.history: { $document, $templatePositions }
   logic.when($completedResize != none and $document != $completedResize.document): set $completedResize = none
   logic.when($document, changes): emit change { document: $document }
+  logic.when($hoverPointer == none): set $hoverPosition = none
   logic.when($selection.id, changes): if $selection != none then [
     set $expandedLayers = to-map(concat(entries($expandedLayers), map($selectedLayerAncestors, $a -> { key: $a, value: true }), $selectedLayer.branch == true ? [{ key: "{$selectedLayer.id}", value: true }] : []), $e -> $e.key, $e -> $e.value),
   ]
   logic.when($source, changes): [
     set $pending = [],
     set $refusal = none,
+  ]
+  logic.when(@workspace.scroll.active, changes): [
+    set $hoverPosition = $hoverPointer,
+    if @workspace.scroll.active then set $hoverReady = false,
   ]
   logic.when({ document: $initialDocument, revision: $documentRevision }, changes): [
     set $document = $initialDocument,
@@ -297,6 +306,10 @@ thing editor-workspace
       set $rotating = none,
     ],
     if $resetHistory then clear-history $document,
+  ]
+  logic.when({ offset: @workspace.scroll.offset, zoom: @workspace.scroll.zoom.value }, changes): [
+    set $hoverReady = false,
+    set $hoverPosition = $hoverPointer,
   ]
   events.on.delete-selection: if $picked != none then [
     let $deleted = run-command($document, { op: delete, target: $source }, $source, $open.file),
@@ -722,6 +735,8 @@ thing editor-workspace
         set $clickable = not event.cancelled and not event.moved,
         if not self.manipulation.dragging then set $moving = none,
       ]
+      interaction.pointer.move: if event.position(viewport) != $hoverPosition then set $hoverReady = not self.scroll.active
+      interaction.pointer.wheel: set $hoverReady = false
       interaction.keyboard.shortcut("Backspace"): [
         prevent,
         emit delete-selection,

@@ -2,6 +2,51 @@ use super::package::{MANIFEST, loaded, shown};
 use super::*;
 
 #[test]
+fn scroll_activity_is_current_in_clock_tasks() {
+    let source = r#"thing app
+  geometry.size: 100
+  scroll.scrollable: true
+  state.local: { $seen: boolean? }
+  state.derived: { $clock = now(200ms), $ready = not self.scroll.active }
+  logic.when($clock, changes): set $seen = self.scroll.active
+
+  thing content
+    geometry.size.width: 50
+    geometry.size.height: 500
+"#;
+    let mut engine = loaded(&[("package.dsn", MANIFEST.as_bytes()), ("screens/app.dsn", source.as_bytes())]);
+    assert_eq!(
+        engine.state("screens/app.dsn#app", "ready"),
+        Some(Value::Boolean(true)),
+        "the inactive readout is false before the first gesture"
+    );
+    engine.send(Message {
+        t: 10.0,
+        body: MessageBody::Input(Input {
+            id: 1,
+            kind: InputKind::Wheel(desen_frame::WheelInput {
+                position: Point { x: 25.0, y: 25.0 },
+                delta: Point { x: 0.0, y: 30.0 },
+                unit: desen_frame::WheelUnit::Px,
+                modifiers: Modifiers::default(),
+                source: desen_frame::WheelSource::Mouse,
+                phase: None,
+                momentum: false,
+            }),
+        }),
+    });
+    tick(&mut engine, 11.0);
+    assert_eq!(engine.state("screens/app.dsn#app", "seen"), Some(Value::None));
+    let out = tick(&mut engine, 201.0);
+    assert!(out.diagnostics.is_empty(), "{:?}", out.diagnostics);
+    assert_eq!(
+        engine.state("screens/app.dsn#app", "seen"),
+        Some(Value::Boolean(false)),
+        "the 200 ms task runs after the wheel sequence expired at 160 ms"
+    );
+}
+
+#[test]
 fn reactive_clock_wakes_quiet_frames_at_epoch_boundaries() {
     let source = r#"thing app
   state.local: { $hits = 0, $fired: time? }
