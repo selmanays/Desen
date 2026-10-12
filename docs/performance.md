@@ -14,9 +14,9 @@ Son güncelleme: 2026-10-12
 
 | Ölçüm | Son korunan kod | Değişmeyen sınır |
 |---|---:|---:|
-| Seçim ortancası | 24,78 ms | 16 ms |
-| Property kaydı ortancası | 85,73 ms | 50 ms |
-| Yeniden açma | 398,74 ms | 100 ms |
+| Seçim ortancası | 24,71 ms | 16 ms |
+| Property kaydı ortancası | 86,53 ms | 50 ms |
+| Yeniden açma | 401,12 ms | 100 ms |
 
 Üç hız kapısı da başarısız. Bütün ön davranış kontrolleri geçti; testin yazdığı ortanca, min/max ve sıçramaları içeren ham çıktılar saklanıyor. Korunan kodun 1.312 core testi, fmt/clippy ve aşama bazında bağımsız incelemeleri geçti. `r1175` App'in mevcut 140 arayüz testi daha önce korunan engine temelinde geçti; güncel tam kapı ve üç self-rebuild kabulü tamamlanmadı. Canlı beta11 korunuyor; hazırlanan beta12 etkinleştirilmedi. Alttaki eski 32 dosyalı App ölçümleri güncel tasarımın kabulü değildir.
 
@@ -51,8 +51,11 @@ Gerçek App'e net kazanç taşımayan adaylar üründe bırakılmadı. Her kıya
 | Scene değişim kuyruğu | 26,88/94,51/405,71 → 41,24/92,81/440,88 | Çıkarıldı |
 | İlk başarılı okumadan alan takibi | 27,73/94,83/407,11 → 28,21/94,83/441,02 | Çıkarıldı |
 | Küçük graph kenarını inline saklama | 27,09/90,14/405,76 → 27,36/89,28/400,18 | Net App kazancı kanıtlanmadı; düğüm başına +8 bayt nedeniyle çıkarıldı |
+| Sabit metin ayarı dönüşümlerini paylaşma | 24,71/86,53/401,12 → 24,87/86,45/396,54 | Ek depolamayı haklı çıkaran App kazancı gösterilmedi; çıkarıldı |
 
-Inline denemesinin bin öğeli genel fixture'ında 5.000 heap ayırma kaldırıldı; bu, App'teki dağılım veya hız kazancı değildir. Üç adayın davranış testleri ve bağımsız incelemesi geçti, fakat hız sınırları geçmedi. Önceki graph projection ve `expand` sonucu paylaşımı denemeleri de daha yavaş çıktığı için tamamen çıkarılmıştı. Kaynaklar hash düzeyinde geri doğrulandı. Ham sonuçlar ve kaldırma makbuzları `target/scene-frontier/`, `target/first-field-reads/`, `target/inline-graph-edges/` ve ortak performans klasöründedir.
+Inline denemesinin bin öğeli genel fixture'ında 5.000 heap ayırma kaldırıldı; bu, App'teki dağılım veya hız kazancı değildir. İlk üç adayın davranış testleri ve bağımsız incelemesi geçti, fakat hız sınırları geçmedi. Önceki graph projection ve `expand` sonucu paylaşımı denemeleri de daha yavaş çıktığı için tamamen çıkarılmıştı. Kaynaklar hash düzeyinde geri doğrulandı. Ham sonuçlar ve kaldırma makbuzları `target/scene-frontier/`, `target/first-field-reads/`, `target/inline-graph-edges/` ve ortak performans klasöründedir.
+
+Metin denemesinin genel testi, aynı yaşayan Pipeline üzerinde bind, dinamik alanlar, hata, yeniden mount ve metin bağlamını korudu; gerçek temel sürüm yalnız son dönüşüm sayımı kontrolünde başarısız oldu (**1.408 → 11**). Adayın 1.313 core testi ve bağımsız incelemesi geçti. Ancak Program başına 32 bayt, indeks slotu başına 8 bayt ve kullanılan Def planı başına 280 bayt ek depolama, tek App kıyasındaki küçük farkla gerekçelenemedi. Dokuz kaynak/test dosyası `4205100` ile birebir geri doğrulandı. Kanıt: `target/typed-text-inputs/outcome.json`.
 
 ### Son tanı ve sıradaki iş
 
@@ -78,7 +81,7 @@ Aynı temel üzerindeki tek geniş faz tanısı, ilk kaydın 84,54 ms ve yeniden
 | Bakımın kendi işleri | 1,16 ms | 52,15 ms |
 | CPU renderer | 0,72 ms | 3,10 ms |
 
-Bu tanı kabul ölçümü değildir; geniş bölgelerin kendi içindeki alt nedenleri tek başına kanıtlamaz. Source/bakım süreleri saf VM süresi değildir. CPU renderer bu izde baskın çıkmadı. Buradan seçilen karesel Canvas dolaşımı yukarıdaki aşamada düzeltildi; bütün tree süresinin kazanıldığı ileri sürülmez. Sonraki inceleme checker'ın değişmeyen dosya hazırlığı ve ilk sunum girdilerinin genel paylaşım/erteleme sınırlarına bakar; henüz yeni kazanç kanıtı yok. Kanıt: `target/critical-path-diagnostic/outcome.json`.
+Bu tanı kabul ölçümü değildir; geniş bölgelerin kendi içindeki alt nedenleri tek başına kanıtlamaz. Source/bakım süreleri saf VM süresi değildir. CPU renderer bu izde baskın çıkmadı. Buradan seçilen karesel Canvas dolaşımı yukarıdaki aşamada düzeltildi; bütün tree süresinin kazanıldığı ileri sürülmez. Sıradaki inceleme `structure.each` kaynağının hesaplanması ile sonucunun uzlaştırılmasını ayıracak; veri temsilinin maliyeti kanıtlanmadan yeni ürün değişikliği yapılmayacak. Kanıt: `target/critical-path-diagnostic/outcome.json`.
 
 Eski 1.148,58 ms property kaydı ve 223,19 ms seçim sıçramaları da saklanır; nedenleri kapanmış sayılmaz. Ham izler: `retained-r1175-os-sample-20261011T195404Z/` ve `snapshot-reopen-os-sample-20261011T204238Z/`.
 
