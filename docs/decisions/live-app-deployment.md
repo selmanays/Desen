@@ -22,6 +22,10 @@ Aşamalar: sunucu/Linux erişimi → hesap/proje backend'i → App'in giriş/pro
 
 Yeni dağıtımda önce gerçek App yayını alınır, yeni release dizinine `pull` yapılır, binding bağlantılarıyla `check` ve `register` tamamlanır. Paket sürümü/hash ve binary checksum makbuza yazılır. Etkin bağlantı değişip servisler yeniden başlatılır; HTTPS üzerinden giriş, kayıt, docs ve kurulum sınanır. Geri dönüş önceki release bağlantısını ve servislerini açar; özel proje geçmişini geri sarmaz. Sertifikalar certbot timer ile yenilenir.
 
+CLI, web runtime dosyalarını içerik hash'i taşıyan `/_desen/runtime/<hash>/` altında değişmez olarak sunar. HTML yeniden doğrulanır; bindings ve hesap cevapları özel kalır. CDN bu genel HTTP sözleşmesini kullanır; engine veya tasarım içine CDN kodu girmez.
+
+Cloudflare `.wasm` uzantısını [varsayılan olarak önbelleklemez](https://developers.cloudflare.com/cache/concepts/default-cache-behavior/). İki alanda `Desen immutable Wasm runtime` kuralı yalnız bu namespace'teki `desen_shell_web.wasm` dosyasını kapsar; Run'da `/docs/` mount'u da dahildir. Kural origin'in Cache-Control başlığını kullanır, başlık yoksa önbelleğe almaz. HTML, API ve bindings yolları kapsam dışındadır. Geçiş kabulü, yalnız dashboard'daki Active durumuyla verilmez: public yanıtta MISS → HIT, doğru bayt hash'i ve özel cevaplarda no-store ayrıca doğrulanır.
+
 ## Sayfalar ve web adresi — 11 Ekim 2026
 
 Kurucu App, Run ve Run Docs'u üç hesap projesi seçti. Giriş, proje listesi, editör ve docs içerikleri gerçek Page'lerdir. Paylaşılan başlık ve kontroller template olarak kalır.
