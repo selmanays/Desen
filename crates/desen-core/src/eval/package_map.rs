@@ -26,7 +26,7 @@ use crate::syntax::document::{
 use crate::syntax::folder::{Folder, Vendored};
 use crate::syntax::lexer::{is_name, is_pin};
 use crate::syntax::source::SourceValues;
-use crate::value::{Expr, List, Record, Value};
+use crate::value::{Record, Value};
 
 // Only exact roots produced by this writer can carry file snapshots. Weak
 // identities neither keep documents alive nor transfer to edited record copies.
@@ -203,46 +203,12 @@ fn snapshot<T: PartialEq + SourceValues>(
         previous.values(&mut before);
         current.values(&mut after);
         if before.len() == after.len()
-            && before.into_iter().zip(after).all(|(before, after)| same_order(before, after))
+            && before.into_iter().zip(after).all(|(before, after)| crate::value::same_order(before, after))
         {
             return original.clone();
         }
     }
     convert(current)
-}
-
-/// Source equality must preserve plain record order and value representation,
-/// including records inside expression nodes, just as a compiled input does.
-fn same_order(a: &Value, b: &Value) -> bool {
-    match (a, b) {
-        (Value::Record(a), Value::Record(b)) => {
-            Rc::ptr_eq(a, b)
-                || (a.len() == b.len()
-                    && a.iter().zip(b.iter()).all(|((ak, av), (bk, bv))| ak == bk && same_order(av, bv)))
-        }
-        (Value::List(a), Value::List(b)) => {
-            List::ptr_eq(a, b)
-                || (a.len() == b.len() && a.iter().zip(b.iter()).all(|(a, b)| same_order(a, b)))
-        }
-        (Value::Expr(a), Value::Expr(b)) => {
-            if Expr::ptr_eq(a, b) {
-                return true;
-            }
-            let mut children = Vec::new();
-            crate::syntax::normal::for_each_child(a, &mut |child| children.push(child.clone()));
-            let mut at = 0;
-            let mut same = true;
-            crate::syntax::normal::for_each_child(b, &mut |child| {
-                same &= children.get(at).is_some_and(|a| same_order(a, child));
-                at += 1;
-            });
-            same && at == children.len()
-        }
-        (Value::File(a), Value::File(b)) => {
-            a == b && a.name() == b.name() && a.mime_type() == b.mime_type() && a.bytes() == b.bytes()
-        }
-        _ => std::mem::discriminant(a) == std::mem::discriminant(b),
-    }
 }
 
 fn asset(asset: &Asset) -> Value {

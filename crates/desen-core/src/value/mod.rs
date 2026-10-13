@@ -546,6 +546,13 @@ impl Value {
         }
     }
 
+    /// Equal (05 §7.2) and in the same order everywhere: language equality
+    /// ignores map order, but text, diagnostics and returned authored values
+    /// keep it. Only such a value can stand in for another.
+    pub fn same(&self, other: &Value) -> bool {
+        self == other && same_order(self, other)
+    }
+
     /// How deep the value nests (07 §16 VALUE_NESTING): 0 for a scalar, 1 for
     /// a flat list, record or `expr` node. Lists and nodes keep their depth;
     /// a record counts it once until an entry is replaced.
@@ -732,6 +739,41 @@ impl<T> DeepMap<T> {
 impl<T> Default for DeepMap<T> {
     fn default() -> Self {
         DeepMap::with_capacity(0)
+    }
+}
+
+/// For two equal values: whether they keep their entries in the same
+/// order. Structural equality already matched every expression's non-value
+/// fields; only the ordering equality does not preserve is visited.
+pub(crate) fn same_order(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Record(a), Value::Record(b)) => {
+            Rc::ptr_eq(a, b)
+                || (a.len() == b.len()
+                    && a.iter().zip(b.iter()).all(|((ak, av), (bk, bv))| ak == bk && same_order(av, bv)))
+        }
+        (Value::List(a), Value::List(b)) => {
+            List::ptr_eq(a, b)
+                || (a.len() == b.len() && a.iter().zip(b.iter()).all(|(a, b)| same_order(a, b)))
+        }
+        (Value::Expr(a), Value::Expr(b)) => {
+            if Expr::ptr_eq(a, b) {
+                return true;
+            }
+            let mut children = Vec::new();
+            for_each_child(a, &mut |child| children.push(child.clone()));
+            let mut at = 0;
+            let mut same = true;
+            for_each_child(b, &mut |child| {
+                same &= children.get(at).is_some_and(|a| same_order(a, child));
+                at += 1;
+            });
+            same && at == children.len()
+        }
+        (Value::File(a), Value::File(b)) => {
+            a == b && a.name() == b.name() && a.mime_type() == b.mime_type() && a.bytes() == b.bytes()
+        }
+        _ => std::mem::discriminant(a) == std::mem::discriminant(b),
     }
 }
 

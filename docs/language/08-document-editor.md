@@ -976,7 +976,7 @@ Her komut parametresinin değeri, engine'in o anki belgeden ve `data.schema`'dan
 
 ### 9.1 `expand`
 
-`expand(document, root, scope)` ([05](05-expressions-types-functions.md) §15.9) bir üst düzey thing'in canvas'ta çizilecek ağaçlarını `list<desen::CanvasNode>` olarak hesaplar. Saftır; derlediği ifadeleri içeriğe göre önbellekler.
+`expand(document, root, scope)` ([05](05-expressions-types-functions.md) §15.9) bir üst düzey thing'in canvas'ta çizilecek ağaçlarını `list<desen::CanvasNode>` olarak hesaplar. Saftır: aynı belge, root, scope, engine ortamı ve iç içe canvas derinliği (madde 7) aynı ağaçları verir. Engine derlediği ifadeleri içeriğe göre önbellekler. Açtığı ağaçları da çağıran engine'de saklayabilir: belge yalnız property satırlarının değerlerinde ayrılıyorsa açık ağacı yerinde günceller. Bu önbellekler sonucu, diagnostic'leri ve maliyeti (05 §14.8) değiştirmez.
 
 1. **Root ve örnek.** Sonuç listedir: sıradan bir `structure.each` her copy için bir root üretir; boş source boş liste üretir. Root, bir page'in üst düzey thing'inin (`pages/home.dsn#card`) veya bağımsız template tanımının (`templates/card.dsn#card`) canonical identity'sidir; sıradan thing, screen veya template olabilir. Page root değildir ve scope vermez. `scope.example` root'un çizilecek örneğini adıyla seçer; `none` ana örnektir ([03](03-things.md) §6 madde 1). Root'un öyle adlı bir örneği yoksa `expand` R7005 ile başarısız olur. Çizilen örneğin adı varsa root'un adımına eklenir (§6.2 madde 2). Root'un her parameter'ı değerini önce `scope.arguments`'tan, sonra [03](03-things.md) §6 madde 9'un sırasıyla alır. Değer bulunamayan required bir parameter root'u child'sız bırakır (D3804).
 

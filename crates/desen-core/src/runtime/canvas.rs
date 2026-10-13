@@ -14,7 +14,7 @@
 //! stays pure: the same document, root and scope give the same node.
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use super::scope::{Cx, Scope};
@@ -22,14 +22,15 @@ use super::world::{Canvas, G, Site, SlotId};
 use super::{NoHost, Runtime, apply_update, evaluate, globals, mount, props, write_environment};
 use crate::base::rng::SplitMix64;
 use crate::base::sha256::{Digest, Sha256};
-use crate::compile::{Def, DefId, Program};
+use crate::compile::{Def, DefId, LayerKind, Program};
 use crate::diag::Diagnostic;
 use crate::eval::diagnostic_value;
 use crate::eval::package_map::{Unfit, written_value};
 use crate::eval::{EvalError, EvalResult, Locals};
+use crate::reactive::NodeId;
 use crate::syntax::document::Package;
 use crate::types::{Type, TypeName};
-use crate::value::{Expr, List, Record, ThingRef, Value};
+use crate::value::{Record, ThingRef, Value};
 use desen_frame::message::EnvironmentValues;
 
 /// How many compiled documents the cache keeps, the most recent first.
@@ -128,12 +129,14 @@ fn record(fields: Vec<(&str, Value)>) -> Value {
 /// (05 §14.8 item 1), and the environment readouts the drawing read from
 /// `engine`. `engine` is the environment of the engine that calls it, which
 /// the scope's `environment` fields override one by one; without one,
-/// DEFAULT_ENVIRONMENT (08 §9.1 item 3, 07 §17).
+/// DEFAULT_ENVIRONMENT (08 §9.1 item 3, 07 §17). `drawings` are the
+/// calling engine's kept drawings, if it keeps any.
 pub(crate) fn expand(
     document: &Value,
     root: &str,
     scope: &Value,
     engine: Option<&EnvironmentValues>,
+    drawings: Option<&mut Drawings>,
 ) -> EvalResult<(Value, u64, Vec<&'static str>)> {
     let _nested = Nested::enter()?;
     #[cfg(test)]
@@ -179,6 +182,24 @@ pub(crate) fn expand(
     let update = globals::environment_update(&field(&scope, "environment"));
     apply_update(&mut environment, &update);
 
+    let key = Key { root: Rc::from(root), scope, environment, depth: DEPTH.with(std::cell::Cell::get) };
+    let mut drawings = drawings;
+    if let Some(found) = drawings.as_deref_mut().and_then(|kept| kept.take(&key)) {
+        match follow(found, document, &compiled, &update) {
+            Ok(drawing) => {
+                let out = (drawing.node.clone(), bytes, drawing.reads.clone());
+                if let Some(kept) = drawings {
+                    kept.keep(drawing);
+                }
+                return Ok(out);
+            }
+            // A drawing that cannot follow the document is opened again.
+            Err(()) => {}
+        }
+    }
+
+    #[cfg(test)]
+    OPENS.with(|n| n.set(n.get() + 1));
     let mut rt = Runtime::with_program(program.clone());
     rt.w.canvas = Some(Box::new(canvas));
     rt.w.rng = SplitMix64::new(seed);
@@ -186,12 +207,321 @@ pub(crate) fn expand(
     let mut host = NoHost;
     let mut cx = Cx { w: &mut rt.w, host: &mut host };
     let g = &mut rt.g;
-    write_environment(&mut cx, g, &environment);
+    write_environment(&mut cx, g, &key.environment);
     let slot = mount::add_slot(&mut cx, g, None, None, def);
-    let node = tree(&mut cx, g, slot, &compiled.diagnostics);
-    let reads =
+    let mounted = line_nodes(&rt.w);
+    let mut cx = Cx { w: &mut rt.w, host: &mut host };
+    let node = tree(&mut cx, &mut rt.g, slot, &compiled.diagnostics);
+    let reads: Vec<&'static str> =
         rt.w.environment_reads.iter().copied().filter(|path| globals::from_engine(path, &update)).collect();
+    // A drawing that reported or drew a `uid()` is given out once: an
+    // update would not report again, nor draw in the order opening does.
+    if let Some(kept) = drawings
+        && rt.w.reported.is_empty()
+        && rt.w.rng == SplitMix64::new(seed)
+    {
+        rt.w.exact = true;
+        kept.keep(Drawing {
+            key,
+            document: document.clone(),
+            compiled,
+            runtime: rt,
+            slot,
+            mounted,
+            node: node.clone(),
+            reads: reads.clone(),
+        });
+    }
     Ok((node, bytes, reads))
+}
+
+/// What an opened drawing depends on besides its document (08 §9.1):
+/// the root, the scope, the environment the engine and the scope give,
+/// and how deep in canvases it is opened (item 7).
+struct Key {
+    root: Rc<str>,
+    scope: Value,
+    environment: EnvironmentValues,
+    depth: usize,
+}
+
+impl Key {
+    fn same(&self, other: &Key) -> bool {
+        self.root == other.root
+            && self.depth == other.depth
+            && self.environment == other.environment
+            && self.scope.same(&other.scope)
+    }
+}
+
+/// An opened drawing kept for the next `expand` of the same key: the
+/// runtime that holds it, its root slot, the property line nodes its
+/// mount read, and what it returned.
+pub(crate) struct Drawing {
+    key: Key,
+    document: Value,
+    compiled: Rc<Compiled>,
+    runtime: Runtime,
+    slot: SlotId,
+    mounted: BTreeSet<NodeId>,
+    node: Value,
+    reads: Vec<&'static str>,
+}
+
+/// The drawings an engine keeps from its `expand` calls (08 §9.1), the
+/// most recent first. A canvas runtime keeps none: what a nested drawing
+/// gives is held by the outer drawing's nodes.
+#[derive(Default)]
+pub(crate) struct Drawings(Vec<Drawing>);
+
+/// How many drawings an engine keeps.
+const DRAWINGS: usize = 4;
+
+impl Drawings {
+    /// Takes the drawing of `key` out, so a nested `expand` never meets a
+    /// drawing in use.
+    fn take(&mut self, key: &Key) -> Option<Drawing> {
+        let at = self.0.iter().position(|drawing| drawing.key.same(key))?;
+        Some(self.0.remove(at))
+    }
+
+    fn keep(&mut self, drawing: Drawing) {
+        self.0.retain(|other| !other.key.same(&drawing.key));
+        self.0.insert(0, drawing);
+        self.0.truncate(DRAWINGS);
+    }
+}
+
+impl std::fmt::Debug for Drawings {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Drawings").field("kept", &self.0.len()).finish()
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many times `expand` mounted a tree on this thread.
+    pub(crate) static OPENS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Every property line node the runtime has made so far.
+fn line_nodes(w: &super::world::World) -> BTreeSet<NodeId> {
+    w.things.iter().filter_map(|entry| entry.rec.as_ref()).flat_map(|t| t.lines.values().copied()).collect()
+}
+
+/// A kept drawing for `document`: as it is when the document compiled to
+/// the same program, or updated in place when the document differs from
+/// the drawing's only in property line values (03 §11). The runtime runs
+/// the new program, the changed lines compute again, and the tree is read
+/// again. `Err` leaves the document to opening the tree: a difference in
+/// anything but such values, a line the mount read (a mount input, a local
+/// state's default), or an update that reports or draws a `uid()`.
+fn follow(
+    mut drawing: Drawing,
+    document: &Value,
+    compiled: &Rc<Compiled>,
+    update: &desen_frame::message::EnvironmentUpdate,
+) -> Result<Drawing, ()> {
+    if Rc::ptr_eq(&drawing.compiled, compiled) {
+        return Ok(drawing);
+    }
+    let errors = |c: &Compiled| c.diagnostics.iter().any(|d| d.severity == crate::diag::Severity::Error);
+    if errors(&drawing.compiled) || errors(compiled) {
+        return Err(());
+    }
+    let members = changed_members(&drawing.document, document).ok_or(())?;
+    let lines = changed_lines(&drawing.compiled.program, &compiled.program, &members).ok_or(())?;
+    let rt = &mut drawing.runtime;
+    let rng = rt.w.rng;
+    let mut changed = Vec::new();
+    for entry in &rt.w.things {
+        let Some(thing) = &entry.rec else { continue };
+        for &(def, index) in &lines {
+            for (owns, layer) in
+                [(thing.def == def, LayerKind::Own), (thing.template == Some(def), LayerKind::Template)]
+            {
+                if owns && let Some(&node) = thing.lines.get(&(layer, index)) {
+                    changed.push(node);
+                }
+            }
+        }
+    }
+    if changed.iter().any(|node| drawing.mounted.contains(node)) {
+        return Err(());
+    }
+    rt.w.program = compiled.program.clone();
+    for node in changed {
+        rt.g.invalidate(node);
+    }
+    let mut host = NoHost;
+    let mut cx = Cx { w: &mut rt.w, host: &mut host };
+    let node = tree(&mut cx, &mut rt.g, drawing.slot, &compiled.diagnostics);
+    if !rt.w.reported.is_empty() || rt.w.rng != rng {
+        return Err(());
+    }
+    // Reads only grow: a field the old lines read stays read, which can
+    // draw again without need but never misses a change.
+    drawing.reads =
+        rt.w.environment_reads.iter().copied().filter(|path| globals::from_engine(path, update)).collect();
+    drawing.document = document.clone();
+    drawing.compiled = compiled.clone();
+    drawing.node = node;
+    Ok(drawing)
+}
+
+/// A property member that differs between two documents: its file, the
+/// path of its thing in the file (`playground/sidebar`) and its key.
+struct Changed {
+    file: String,
+    path: String,
+    key: Rc<str>,
+}
+
+/// Where two `desen::Package` documents (08 §1.2) differ, when they differ
+/// only in the values of things' existing property members; `None` for any
+/// other difference, notes included.
+fn changed_members(old: &Value, new: &Value) -> Option<Vec<Changed>> {
+    let (Value::Record(old), Value::Record(new)) = (old, new) else { return None };
+    if Rc::ptr_eq(old, new) {
+        return Some(Vec::new());
+    }
+    if old.len() != new.len() {
+        return None;
+    }
+    let mut out = Vec::new();
+    for ((key, a), (other, b)) in old.iter().zip(new.iter()) {
+        if key != other {
+            return None;
+        }
+        match &**key {
+            "pages" => each_entry(a, b, &mut |name, a, b| {
+                let (Value::Record(a), Value::Record(b)) = (a, b) else { return false };
+                if a.len() != b.len() {
+                    return false;
+                }
+                a.iter().zip(b.iter()).all(|((key, a), (other, b))| {
+                    key == other
+                        && match &**key {
+                            "things" => {
+                                let (Value::List(a), Value::List(b)) = (a, b) else { return false };
+                                a.len() == b.len()
+                                    && a.iter()
+                                        .zip(b.iter())
+                                        .all(|(a, b)| thing(&format!("pages/{name}.dsn"), "", a, b, &mut out))
+                            }
+                            _ => a.same(b),
+                        }
+                })
+            })?,
+            "templates" => each_entry(a, b, &mut |name, a, b| {
+                thing(&format!("templates/{name}.dsn"), "", a, b, &mut out)
+            })?,
+            _ if a.same(b) => {}
+            _ => return None,
+        }
+    }
+    Some(out)
+}
+
+/// Visits the entries of two maps with the same keys in the same order.
+fn each_entry(a: &Value, b: &Value, visit: &mut dyn FnMut(&str, &Value, &Value) -> bool) -> Option<()> {
+    let (Value::Record(a), Value::Record(b)) = (a, b) else { return None };
+    if Rc::ptr_eq(a, b) {
+        return Some(());
+    }
+    (a.len() == b.len() && a.iter().zip(b.iter()).all(|((ka, va), (kb, vb))| ka == kb && visit(ka, va, vb)))
+        .then_some(())
+}
+
+/// Compares two `desen::Thing`s under `parent`; records changed property
+/// values in `out` and says whether nothing else differs.
+fn thing(file: &str, parent: &str, old: &Value, new: &Value, out: &mut Vec<Changed>) -> bool {
+    let (Value::Record(a), Value::Record(b)) = (old, new) else { return false };
+    if Rc::ptr_eq(a, b) {
+        return true;
+    }
+    let Some(Value::Text(name)) = a.get("name") else { return false };
+    if a.len() != b.len() {
+        return false;
+    }
+    let path = if parent.is_empty() { name.to_string() } else { format!("{parent}/{name}") };
+    a.iter().zip(b.iter()).all(|((key, a), (other, b))| {
+        key == other
+            && match &**key {
+                "properties" => {
+                    let (Value::Record(a), Value::Record(b)) = (a, b) else { return false };
+                    Rc::ptr_eq(a, b)
+                        || (a.len() == b.len()
+                            && a.iter().zip(b.iter()).all(|((key, a), (other, b))| {
+                                key == other && (a.same(b) || member(file, &path, key, a, b, out))
+                            }))
+                }
+                "children" => {
+                    let (Value::List(a), Value::List(b)) = (a, b) else { return false };
+                    a.len() == b.len() && a.iter().zip(b.iter()).all(|(a, b)| thing(file, &path, a, b, out))
+                }
+                _ => a.same(b),
+            }
+    })
+}
+
+/// A property member whose value alone changed.
+fn member(file: &str, path: &str, key: &Rc<str>, old: &Value, new: &Value, out: &mut Vec<Changed>) -> bool {
+    let (Value::Record(a), Value::Record(b)) = (old, new) else { return false };
+    let unchanged_note = match (a.get("note"), b.get("note")) {
+        (Some(a), Some(b)) => a.same(b),
+        (None, None) => true,
+        _ => false,
+    };
+    if !unchanged_note || a.len() != b.len() || a.get("value").is_none() || b.get("value").is_none() {
+        return false;
+    }
+    out.push(Changed { file: file.to_string(), path: path.to_string(), key: key.clone() });
+    true
+}
+
+/// The lines the changed members are, as (definition, index in its
+/// layer's `props`), when both programs define the same things and every
+/// changed member is a property line (03 §11) that only its line nodes
+/// read: a handler, declaration or structure line is none, and neither is
+/// a line the program also lowers elsewhere (`existence.mounted`,
+/// `structure.spread`, `structure.screen`, which makes a file a screen).
+fn changed_lines(old: &Program, new: &Program, members: &[Changed]) -> Option<Vec<(DefId, usize)>> {
+    if old.defs.len() != new.defs.len()
+        || old.files.len() != new.files.len()
+        || old.files.iter().zip(&new.files).any(|(a, b)| a.kind != b.kind || a.path != b.path)
+        || old.screens != new.screens
+        || old.entry != new.entry
+    {
+        return None;
+    }
+    let mut out = Vec::new();
+    for changed in members {
+        let def = new.defs.iter().find(|d| {
+            *d.path == *changed.path
+                && new.file(d.file).is_some_and(|f| f.package.is_none() && *f.path == *changed.file)
+        })?;
+        let before = old.def(def.id)?;
+        if before.path != def.path || old.file_path(def.id) != new.file_path(def.id) {
+            return None;
+        }
+        let keys = |d: &Def| d.layer.props.iter().map(|l| l.key.clone()).collect::<Vec<_>>();
+        let same = |a: &Option<Value>, b: &Option<Value>| match (a, b) {
+            (Some(a), Some(b)) => a.same(b),
+            (None, None) => true,
+            _ => false,
+        };
+        if keys(before) != keys(def)
+            || before.leaves != def.leaves
+            || !same(&before.layer.mounted, &def.layer.mounted)
+            || !same(&before.layer.spread, &def.layer.spread)
+        {
+            return None;
+        }
+        let index = def.layer.props.iter().position(|line| line.key == changed.key)?;
+        out.push((def.id, index));
+    }
+    Some(out)
 }
 
 /// `examples(document, root)` (05 §15.9): the names of the root's examples
@@ -370,7 +700,7 @@ fn compile(document: &Value) -> EvalResult<(Rc<Compiled>, u64)> {
     if bounded
         && let Some(found) = CACHE.with(|cache| {
             let mut cache = cache.borrow_mut();
-            let at = cache.iter().position(|entry| same_input(&entry.input, document))?;
+            let at = cache.iter().position(|entry| entry.input.same(document))?;
             let mut entry = cache.remove(at);
             let found = entry.compiled.clone();
             entry.input = document.clone();
@@ -467,46 +797,6 @@ fn compile(document: &Value) -> EvalResult<(Rc<Compiled>, u64)> {
         cache.truncate(CACHE_SIZE);
     });
     Ok((compiled, bytes))
-}
-
-/// Language equality ignores map order; a compiled document also preserves
-/// that order in text, diagnostics and returned authored values.
-fn same_input(a: &Value, b: &Value) -> bool {
-    a == b && same_order(a, b)
-}
-
-/// Structural equality already matched every expression's non-value fields.
-/// Visit its children only to check the ordering equality does not preserve.
-fn same_order(a: &Value, b: &Value) -> bool {
-    match (a, b) {
-        (Value::Record(a), Value::Record(b)) => {
-            Rc::ptr_eq(a, b)
-                || (a.len() == b.len()
-                    && a.iter().zip(b.iter()).all(|((ak, av), (bk, bv))| ak == bk && same_order(av, bv)))
-        }
-        (Value::List(a), Value::List(b)) => {
-            List::ptr_eq(a, b)
-                || (a.len() == b.len() && a.iter().zip(b.iter()).all(|(a, b)| same_order(a, b)))
-        }
-        (Value::Expr(a), Value::Expr(b)) => {
-            if Expr::ptr_eq(a, b) {
-                return true;
-            }
-            let mut children = Vec::new();
-            crate::syntax::normal::for_each_child(a, &mut |child| children.push(child.clone()));
-            let mut at = 0;
-            let mut same = true;
-            crate::syntax::normal::for_each_child(b, &mut |child| {
-                same &= children.get(at).is_some_and(|a| same_order(a, child));
-                at += 1;
-            });
-            same && at == children.len()
-        }
-        (Value::File(a), Value::File(b)) => {
-            a == b && a.name() == b.name() && a.mime_type() == b.mime_type() && a.bytes() == b.bytes()
-        }
-        _ => std::mem::discriminant(a) == std::mem::discriminant(b),
-    }
 }
 
 /// The documents of the document's dependencies and of theirs, by alias

@@ -41,6 +41,10 @@ impl Compute<Value, EvalError, Rc<str>> for Cx<'_> {
         (!selected.has_runtime_references()).then_some(selected)
     }
 
+    fn same(&self, kept: &Value, new: &Value) -> bool {
+        if self.w.exact { kept.same(new) } else { kept == new }
+    }
+
     fn compute(&mut self, g: &mut G, node: NodeId) -> Result<Value, ReadError<EvalError>> {
         #[cfg(test)]
         COMPUTATIONS.with(|runs| {

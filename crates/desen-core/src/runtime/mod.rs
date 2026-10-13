@@ -413,6 +413,8 @@ impl Runtime {
             launched: false,
             environment_values: None,
             canvas: None,
+            exact: false,
+            drawings: canvas::Drawings::default(),
         };
         Runtime {
             g,
@@ -1313,7 +1315,7 @@ impl Runtime {
 /// 0 when a cache had the document compiled. No engine calls it, so missing
 /// `scope.environment` fields take DEFAULT_ENVIRONMENT (07 §17).
 pub fn expand(document: &Value, root: &str, scope: &Value) -> EvalResult<(Value, u64)> {
-    canvas::expand(document, root, scope, None).map(|(node, bytes, _)| (node, bytes))
+    canvas::expand(document, root, scope, None, None).map(|(node, bytes, _)| (node, bytes))
 }
 
 /// `examples(document, root)` (05 §15.9, 08 §9.5 item 1): the names of the

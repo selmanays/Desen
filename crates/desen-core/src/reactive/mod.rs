@@ -80,6 +80,14 @@ pub trait Compute<V, E, P = ()> {
     fn project<'v>(&self, _value: &'v V, _key: &P) -> Option<&'v V> {
         None
     }
+
+    /// Whether a recomputed value is no change from the kept one.
+    fn same(&self, kept: &V, new: &V) -> bool
+    where
+        V: PartialEq,
+    {
+        kept == new
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -228,12 +236,11 @@ impl<V, P: Clone + Eq + Hash> Fields<V, P> {
     where
         V: PartialEq,
     {
+        let same = |key: &P, old: &V| compute.project(value, key).is_some_and(|new| compute.same(old, new));
         match self {
             Self::Empty => false,
-            Self::One(key, old) => compute.project(value, key) == Some(old),
-            Self::Many { entries, .. } => {
-                entries.iter().all(|(key, old)| compute.project(value, key) == Some(old))
-            }
+            Self::One(key, old) => same(key, old),
+            Self::Many { entries, .. } => entries.iter().all(|(key, old)| same(key, old)),
         }
     }
 }
@@ -454,6 +461,21 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq, P: Clone + Eq + Hash> Graph<V, 
         if let Some(owner) = owner.checked_sub(1) {
             self.touch_owner(owner);
         }
+    }
+
+    /// Makes a derived node compute again on its next read, as if for the
+    /// first time, and its readers check it: what it computes from changed
+    /// under it outside the graph. Its next result is a change.
+    pub fn invalidate(&mut self, id: NodeId) {
+        let Some(slot) = self.slot_mut(id) else { return };
+        if slot.kind == Kind::Cell {
+            return;
+        }
+        slot.result = None;
+        if let Some(marks) = self.marks_mut(id) {
+            marks.retrying = false;
+        }
+        self.mark_dependents(vec![id]);
     }
 
     pub fn contains(&self, id: NodeId) -> bool {
@@ -823,7 +845,11 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq, P: Clone + Eq + Hash> Graph<V, 
         self.clock += 1;
         let clock = self.clock;
         if let Some(slot) = self.slot_mut(id) {
-            if slot.result.as_ref() != Some(&result) {
+            let same = match (slot.result.as_ref(), &result) {
+                (Some(Ok(kept)), Ok(new)) => compute.same(kept, new),
+                (kept, new) => kept == Some(new),
+            };
+            if !same {
                 slot.result = Some(result);
                 slot.version = clock;
             }
@@ -1028,6 +1054,24 @@ mod tests {
         let id = graph.derived();
         formulas.rules.insert(id, Box::new(f));
         id
+    }
+
+    /// A node whose formula changed outside the graph computes again when
+    /// invalidated, even with no dependencies, and its readers follow.
+    #[test]
+    fn an_invalidated_node_computes_again_and_its_readers_follow() {
+        let mut graph = G::new();
+        let mut formulas = Formulas::default();
+        let constant = std::rc::Rc::new(std::cell::Cell::new(1));
+        let read = constant.clone();
+        let line = rule(&mut formulas, &mut graph, move |_, _| Ok(read.get()));
+        let reader = rule(&mut formulas, &mut graph, move |g, f| Ok(g.read(line, f)? * 10));
+        assert_eq!(Runner(&mut formulas).read(&mut graph, reader), Ok(10));
+        constant.set(2);
+        assert_eq!(Runner(&mut formulas).read(&mut graph, reader), Ok(10), "nothing in the graph changed");
+        graph.invalidate(line);
+        assert_eq!(Runner(&mut formulas).read(&mut graph, reader), Ok(20));
+        assert_eq!((formulas.runs[&line], formulas.runs[&reader]), (2, 2));
     }
 
     #[test]

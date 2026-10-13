@@ -620,8 +620,10 @@ thing home
     let document = package_value(&folder);
     let written = crate::eval::package_map::written_value(&document).unwrap();
     assert_eq!(crate::check::check_package(&written.package), Vec::new());
-    let draw =
-        || crate::runtime::canvas::expand(&document, "pages/home.dsn#home", &scope().value(), None).unwrap();
+    let draw = || {
+        crate::runtime::canvas::expand(&document, "pages/home.dsn#home", &scope().value(), None, None)
+            .unwrap()
+    };
     let cold = draw();
     assert!(cold.1 > 0);
     take_tree_clones();
@@ -711,7 +713,7 @@ fn copied_canvas_inputs_skip_printing() {
     let root = "pages/home.dsn#home";
     let environment = crate::runtime::globals::default_environment();
     let draw = |document: &Value| {
-        crate::runtime::canvas::expand(document, root, &scope().value(), Some(&environment)).unwrap()
+        crate::runtime::canvas::expand(document, root, &scope().value(), Some(&environment), None).unwrap()
     };
     let before = crate::runtime::canvas::COMPILE_PRINTS.with(std::cell::Cell::get);
     let first = draw(&document);
@@ -736,7 +738,8 @@ fn copied_canvas_inputs_skip_printing() {
 
     let mut resized = environment.clone();
     resized.viewport.width += 10.0;
-    let resized = crate::runtime::canvas::expand(&copied, root, &scope().value(), Some(&resized)).unwrap();
+    let resized =
+        crate::runtime::canvas::expand(&copied, root, &scope().value(), Some(&resized), None).unwrap();
     assert_eq!(resized.1, 0);
     assert_eq!(resized.2, second.2);
     assert_eq!(
@@ -841,8 +844,14 @@ fn checked_canvas_inputs_reuse_canonical_files() {
     assert_eq!(clean, reordered, "plain record equality omits source order");
     let environment = globals::default_environment();
     let draw = |document: &Value| {
-        crate::runtime::canvas::expand(document, "pages/home.dsn#home", &scope().value(), Some(&environment))
-            .unwrap()
+        crate::runtime::canvas::expand(
+            document,
+            "pages/home.dsn#home",
+            &scope().value(),
+            Some(&environment),
+            None,
+        )
+        .unwrap()
     };
     let mut work = Vec::new();
     for (case, document) in [clean, nonnormal, faulty, reordered].iter().enumerate() {
@@ -925,8 +934,9 @@ fn canvas_cache_keeps_dependency_inputs() {
     let document = vendored_input("before");
     let copied = replace(&document, "language", field(&document, "language"));
     let root = "pages/home.dsn#home";
-    let draw =
-        |document: &Value| crate::runtime::canvas::expand(document, root, &scope().value(), None).unwrap();
+    let draw = |document: &Value| {
+        crate::runtime::canvas::expand(document, root, &scope().value(), None, None).unwrap()
+    };
     let before = crate::runtime::canvas::COMPILE_PRINTS.with(std::cell::Cell::get);
     let first = draw(&document);
     assert!(first.1 > 0);
@@ -1622,14 +1632,24 @@ fn scope_environments_follow_each_root_copy_and_its_children_and_nested_drawings
     }
     scope.environment.clear();
     let environment = globals::default_environment();
-    let (_, _, reads) =
-        crate::runtime::canvas::expand(&document, "pages/home.dsn#home", &scope.value(), Some(&environment))
-            .unwrap();
+    let (_, _, reads) = crate::runtime::canvas::expand(
+        &document,
+        "pages/home.dsn#home",
+        &scope.value(),
+        Some(&environment),
+        None,
+    )
+    .unwrap();
     assert!(reads.contains(&"responsive.viewport.width"), "the third root inherits the viewport");
     scope.environments.push(("pages/home.dsn#home[inherited]".to_string(), viewport(600.0, 400.0)));
-    let (_, _, reads) =
-        crate::runtime::canvas::expand(&document, "pages/home.dsn#home", &scope.value(), Some(&environment))
-            .unwrap();
+    let (_, _, reads) = crate::runtime::canvas::expand(
+        &document,
+        "pages/home.dsn#home",
+        &scope.value(),
+        Some(&environment),
+        None,
+    )
+    .unwrap();
     assert_eq!(reads, ["responsive.density", "responsive.preference.color-scheme"]);
 }
 
@@ -2180,4 +2200,82 @@ fn a_document_not_in_normal_form_is_not_drawn_as_its_normal_form() {
         assert_eq!(first.contains(&d6202), std::ptr::eq(order[0], &built), "{first:?}");
         assert_eq!(second.contains(&d6202), std::ptr::eq(order[1], &built), "{second:?}");
     }
+}
+
+/// Applies `set` edits one by one and draws each new document twice: with
+/// the drawings an engine keeps from the previous document, and opened
+/// afresh. Both give the same nodes in the same order (08 §9.1: `expand`
+/// is pure); the kept drawing reads at least the environment fields the
+/// opened one does. Returns which edits opened the tree again.
+fn follow_edits(mut document: Value, root: &str, scope: &Scope, edits: &[(String, Value)]) -> Vec<bool> {
+    let target = target(&document, root);
+    let scope = scope.value();
+    let opens = || crate::runtime::canvas::OPENS.with(std::cell::Cell::get);
+    let mut drawings = crate::runtime::canvas::Drawings::default();
+    crate::runtime::canvas::expand(&document, &target, &scope, None, Some(&mut drawings)).unwrap();
+    let mut opened = Vec::new();
+    for (line, value) in edits {
+        let command =
+            record(&[("op", Value::symbol("set")), ("target", text(line)), ("value", value.clone())]);
+        let (done, _) = crate::editor::run_command(&document, &command, None, None).unwrap();
+        assert_eq!(field(&done, "refusal"), Value::None, "{line}");
+        document = field(&done, "document");
+        let before = opens();
+        let (kept, _, kept_reads) =
+            crate::runtime::canvas::expand(&document, &target, &scope, None, Some(&mut drawings)).unwrap();
+        opened.push(opens() != before);
+        let (fresh, _, fresh_reads) =
+            crate::runtime::canvas::expand(&document, &target, &scope, None, None).unwrap();
+        assert!(kept.same(&fresh), "{line}: the kept drawing differs from the opened one");
+        assert!(fresh_reads.iter().all(|read| kept_reads.contains(read)), "{line}");
+    }
+    opened
+}
+
+/// 08 §9.1: a document that differs only in property values updates the
+/// kept drawing in place; one whose structure may follow the edit (a mount
+/// input reads it), or that adds a line, opens the tree again. Either way
+/// the drawing is what opening the new document gives.
+#[test]
+fn a_kept_drawing_follows_edits_as_opening_them_would() {
+    let home = "thing home\n  appearance.fill.color: #FFFFFF\n  state.local: { $rows: list<text> = [\"a\", \"b\"] }\n\n  \
+        thing card\n    structure.instance: card\n    title: \"One\"\n\n  \
+        thing row\n    structure.each: $rows as $row\n    content.text.value: \"row {$row}\"\n\n  \
+        thing marker\n    identity.id: \"marker\"\n    content.text.value: \"off\"\n\n  \
+        thing late\n    existence.mounted: @{\"marker\"}.content.text.value == \"on\"\n    content.text.value: \"late\"\n";
+    let card = "thing card\n  structure.template: true\n  structure.parameters: { $title: text = \"Card\" }\n  \
+        appearance.fill.color: #FF0000\n  content.text.value: $title\n\n  thing body\n    content.text.value: \"body\"\n";
+    let document = texts(&[("screens/home.dsn", home), ("templates/card.dsn", card)]);
+    let color = |r, g, b| Value::Color(crate::value::Color { r, g, b, a: 255 });
+    let edits = [
+        ("pages/home.dsn#home@appearance.fill.color", color(0, 255, 0)),
+        ("templates/card.dsn#card@appearance.fill.color", color(0, 0, 255)),
+        ("templates/card.dsn#card/body@content.text.value", text("body 2")),
+        ("pages/home.dsn#home/row@content.text.value", text("a row")),
+        ("pages/home.dsn#home/marker@content.text.value", text("on")),
+        ("pages/home.dsn#home/marker@identity.id", text("mark")),
+        ("pages/home.dsn#home/row@existence.opacity", Value::Number(0.5)),
+        ("pages/home.dsn#home@appearance.fill.color", color(1, 2, 3)),
+    ]
+    .map(|(line, value)| (line.to_string(), value));
+    let opened = follow_edits(document, "home", &scope(), &edits);
+    assert_eq!(opened, [false, false, false, false, true, true, true, false]);
+}
+
+/// The App's Properties panel drawn while property-row's own lines change:
+/// every row is an instance, and each edit updates the kept drawing.
+#[test]
+fn the_properties_panel_follows_edits_to_its_rows_template() {
+    let edits = [
+        ("templates/property-row.dsn#property-row@layout.distribution.gap", Value::Number(3.0)),
+        ("templates/property-row.dsn#property-row@layout.distribution.padding.vertical", Value::Number(6.0)),
+    ]
+    .map(|(line, value)| (line.to_string(), value));
+    let opened = follow_edits(
+        playground(),
+        "properties-panel",
+        &Scope { example: Some("selected"), ..scope() },
+        &edits,
+    );
+    assert_eq!(opened, [false, false], "an edited value opened the panel's tree again");
 }

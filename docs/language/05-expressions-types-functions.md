@@ -978,7 +978,7 @@ thing cart
 ### 14.5 Saflık, `env` ve reaktif konumlar
 
 1. Sonuçlar sadece argument'lara bağlıdır. İki istisna vardır:
-   - *env* işaretli function'lar ayrıca formatlama locale'ini, time zone'u, platformu, owner'ın yazı yönünü ya da (`expand`) engine'in environment'ını okur. Bunlar sürümlü ortam kaynaklarıdır; reaktif okuyucular okudukları alanlar değişince yeniden hesaplanır; `expand` çiziminin okuduğu alanlara bağlıdır ([08-document-editor](08-document-editor.md) §9.1 madde 3) ([07-runtime](07-runtime.md)). Satırlarda `env: true`'dur.
+   - *env* işaretli function'lar ayrıca formatlama locale'ini, time zone'u, platformu, owner'ın yazı yönünü ya da (`expand`) engine'in environment'ını ve iç içe canvas derinliğini ([08](08-document-editor.md) §9.1 madde 7) okur. Bunlar sürümlü ortam kaynaklarıdır; reaktif okuyucular okudukları alanlar değişince yeniden hesaplanır; `expand` çiziminin okuduğu alanlara bağlıdır ([08-document-editor](08-document-editor.md) §9.1 madde 3) ([07-runtime](07-runtime.md)). Satırlarda `env: true`'dur.
    - `now` ve `uid` enjekte edilen saati ve seed'i okur.
 2. `uid()` ve adımsız `now()` reaktif bir konumda (§13.2) D2508'dir. Action slot'larında, `state.local` default'larında ve sample'larda kullanılabilirler. `now(step)` her yerde kullanılabilir.
 

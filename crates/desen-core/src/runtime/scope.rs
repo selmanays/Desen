@@ -680,8 +680,20 @@ impl Env for Scope<'_, '_> {
         // drawing read, each in its own cell, so it draws again when one of
         // them changes and never for a field the drawing does not read.
         let context = self.canvas_environment(None);
-        let environment = context.as_ref().map(|c| &c.values).or(self.cx.w.environment_values.as_ref());
-        let (node, bytes, reads) = super::canvas::expand(document, root, scope, environment)?;
+        let environment =
+            context.as_ref().map(|c| c.values.clone()).or_else(|| self.cx.w.environment_values.clone());
+        // A canvas keeps no drawings: its nodes hold what nested ones give.
+        let mut drawings = std::mem::take(&mut self.cx.w.drawings);
+        let keeps = self.cx.w.canvas.is_none();
+        let opened = super::canvas::expand(
+            document,
+            root,
+            scope,
+            environment.as_ref(),
+            keeps.then_some(&mut drawings),
+        );
+        self.cx.w.drawings = drawings;
+        let (node, bytes, reads) = opened?;
         for path in reads {
             self.global_readout(path, None)?;
         }
