@@ -202,6 +202,8 @@ fn lowers_the_playground() {
             "selection",
             "pressed",
             "clickable",
+            "hoverReady",
+            "hoverPosition",
             "templatePositions",
             "expandedLayers",
             "exampleContext",
@@ -228,6 +230,7 @@ fn lowers_the_playground() {
     assert_eq!(
         handlers,
         [
+            &HandlerKind::Event { path: "interaction.pointer.move", filters: Vec::new() },
             &HandlerKind::Event {
                 path: "interaction.keyboard.key",
                 filters: vec![
@@ -237,14 +240,29 @@ fn lowers_the_playground() {
             },
             &completion,
             &HandlerKind::When { test: crate::syntax::parse_expr("$document").unwrap(), changes: true },
+            &HandlerKind::When {
+                test: crate::syntax::parse_expr("$hoverPointer == none").unwrap(),
+                changes: false,
+            },
             &HandlerKind::When { test: crate::syntax::parse_expr("$selection.id").unwrap(), changes: true },
             &HandlerKind::When {
                 test: crate::syntax::node::expr(Node::Var { name: Rc::from("source") }),
                 changes: true,
             },
             &HandlerKind::When {
+                test: crate::syntax::parse_expr("@workspace.scroll.active").unwrap(),
+                changes: true,
+            },
+            &HandlerKind::When {
                 test: crate::syntax::parse_expr(
                     "{ document: $initialDocument, revision: $documentRevision }",
+                )
+                .unwrap(),
+                changes: true,
+            },
+            &HandlerKind::When {
+                test: crate::syntax::parse_expr(
+                    "{ offset: @workspace.scroll.offset, zoom: @workspace.scroll.zoom.value }",
                 )
                 .unwrap(),
                 changes: true,
@@ -258,7 +276,7 @@ fn lowers_the_playground() {
         ]
     );
     assert_eq!(
-        root.layer.handlers[2].value,
+        root.layer.handlers[3].value,
         crate::syntax::parse_value("logic.when($document, changes)", "emit change { document: $document }")
             .unwrap()
     );

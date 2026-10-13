@@ -2,6 +2,10 @@
 
 Desen'in geliştirilmesinde yapılanların kısa kaydı. En yeni kayıt en üsttedir.
 
+## 2026-10-13
+
+**03:23 — Güncel App için sıkı derleme fixture'ı.** `lowers_the_playground`, kayıtlı App'in kaydırmada hover'ı durduran iki state'ini ve dört handler'ını artık tam olarak bekler. Handler değeri doğru sıradaki satırdan okunur. Ürün kodu, App tasarımı ve spec değişmedi; assertion kaldırılmadı. Exact regresyon ve 1.318 debug core testi geçti. Bağımsız `delivery_audit` incelemesi engelleyici bulgu bırakmadı. Bütün kaynak için tam kapı web bakımının sonunda kaydedilecek.
+
 ## 2026-10-10
 
 **09:23 — Onaylı npm ön sürüm yayını.** [PR #3](https://github.com/selmanays/Desen/pull/3), kurucunun açık onayıyla `desen@1.0.0-beta.3` yayınını kaydeder. Ön sürüm eki npm yayın sırasıdır; engine `1.0.0` ve uyumluluk kimliği korunur. 09 §8.3, prepack ve README aynı ayrımı taşır. Ürün engine'i ve App tasarımı değişmedi.
