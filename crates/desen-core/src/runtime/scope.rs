@@ -14,7 +14,7 @@ use super::Host;
 use super::world::{
     Budget, CanvasEnvironment, CopyId, G, LayerKind, NodeKind, Payload, PayloadCall, Site, World,
 };
-use crate::compile::{DefId, Layer};
+use crate::compile::{Declared, DefId, Layer};
 use crate::eval::{Env, EvalError, EvalResult, NodeStatics, VarRead};
 use crate::reactive::{NodeId, ReadError};
 use crate::schema::{self, Class, Leaf, Runtime as Facet};
@@ -253,33 +253,34 @@ impl Scope<'_, '_> {
                 },
             };
             let layer = self.layer_of(def)?;
-            // Parameters live on the copy: a template's are the instance's
-            // arguments, a screen root's are its own.
-            if let Some(i) = layer.params.iter().position(|p| &*p.name == name) {
-                let copy = f.copy.and_then(|c| w.copy(c))?;
-                let node = *copy.params.get(i)?;
-                let param = layer.params.get(i)?;
-                if !param.bind {
-                    return Some(VarRef::Param(node));
+            match (layer.declared(name), nodes) {
+                // Parameters live on the copy: a template's are the
+                // instance's arguments, a screen root's are its own.
+                (Some(Declared::Param(i)), _) => {
+                    let copy = f.copy.and_then(|c| w.copy(c))?;
+                    let node = *copy.params.get(i)?;
+                    let param = layer.params.get(i)?;
+                    if !param.bind {
+                        return Some(VarRef::Param(node));
+                    }
+                    let instance = w.slot(copy.slot).and_then(|s| w.program.def(s.def));
+                    let argument = instance.and_then(|d| d.arguments.iter().find(|(n, _)| *n == param.name));
+                    return Some(match argument {
+                        Some((_, argument)) => VarRef::BindArgument { node, copy: f.copy?, argument },
+                        None => VarRef::BindCell { node, ty: &param.ty },
+                    });
                 }
-                let instance = w.slot(copy.slot).and_then(|s| w.program.def(s.def));
-                let argument = instance.and_then(|d| d.arguments.iter().find(|(n, _)| *n == param.name));
-                return Some(match argument {
-                    Some((_, argument)) => VarRef::BindArgument { node, copy: f.copy?, argument },
-                    None => VarRef::BindCell { node, ty: &param.ty },
-                });
-            }
-            if let Some(nodes) = nodes {
-                if let Some(i) = layer.locals.iter().position(|l| &*l.name == name) {
+                (Some(Declared::Local(i)), Some(nodes)) => {
                     let local = layer.locals.get(i)?;
                     return nodes.locals.get(i).map(|node| VarRef::Local { node: *node, ty: &local.ty });
                 }
-                if let Some(i) = layer.derived.iter().position(|d| &*d.name == name) {
+                (Some(Declared::Derived(i)), Some(nodes)) => {
                     return nodes.derived.get(i).copied().map(VarRef::Derived);
                 }
-                if let Some(i) = layer.sources.iter().position(|s| &*s.name == name) {
+                (Some(Declared::Source(i)), Some(nodes)) => {
                     return nodes.sources.get(i).copied().map(VarRef::Derived);
                 }
+                _ => {}
             }
             if file_boundary {
                 return None;

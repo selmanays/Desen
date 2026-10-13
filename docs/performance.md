@@ -8,6 +8,28 @@ Son güncelleme: 2026-10-13
 
 27 Eylül ölçümleri [build-log.md](build-log.md)'dedir (11:24): 10.000 öğede açılış 3,8 sn, kaydırma 371 ms, bellek 1,2 GB. Engine her mount edilmiş thing için iş yapıyordu; sanallaştırma yerleşimi ve çizimi atlıyor, öğeleri kurmayı atlamıyordu. Aşağıdaki yol haritası bu daha büyük işi kapsar.
 
+## 13 Ekim — Seçim bütçesi paylı
+
+Önceki aşamadan sonra seçim 16 ms çevresinde kaldı; profil, kare başına bütün Thing'leri gezen sabit işleri ve tasarımın büyük listelerdeki ad aramalarını gösterdi.
+
+- **Semantics**, adı içerik metninden gelemeyen ve okumaları, olguları, yeri ve sınırları değişmeyen düğümü yeniden kurmaz. Kardeş sırası, okuma sırası yazılmadıkça layout'unkidir; kopyalanmaz.
+- **`$ad` araması** her katmanın bildirimlerini tek tek karşılaştırmaz: program kurulurken her katman adlarını aynı öncelikle (parametre, local, derived, data source) indeksler.
+- **Listeleme** her Thing'in adlarını kopyalamaz; ad haritaları ve sıralı olması gerekmeyen motor tabloları (record indeksi, alan izleri, çizim kimlikleri, odak gözlemi) sırasız hızlı hash tablosu kullanır. Çıktıya sırası yansıyan tablolar değişmedi.
+
+Üç yeni test gerçek temel sürümde assertion ile başarısız: listeleme 5 Thing'in adını kopyaladı (beklenen 0), 200 ek bildirimle arama 201 bildirim gezdi (beklenen 1), sırası değişmeyen kardeşler kopyalandı (5, beklenen 2). Dört bağımsız inceleyici önceki üç aşamada sekiz hata türüne göre somut bulgu bırakmadı.
+
+Makine yükü 7–11, swap yoğun; dönüşümlü koşu, ortanca ms:
+
+| Ölçüm | Temel | Önceki aşama | Bu aşama |
+|---|---:|---:|---:|
+| Seçim (≤16) | 25,64 / 26,36 / 25,95 | 17,74 / 15,97 / 17,42 | 14,32 / 14,04 / 14,12 |
+| Property kaydı (≤50) | 88,14 / 91,08 | 94,21 / 86,43 | 83,22 / 86,07 |
+| Yeniden açma (≤100) | 441,23 / 444,19 | 412,11 / 462,17 | 415,44 / 423,39 |
+| İşaretçi hareketi | 70,40 / 82,02 | 43,49 / 43,04 | 43,19 / 43,44 |
+| Panelde wheel | 69,48 / 93,09 | 45,06 / 44,20 | 38,62 / 41,62 |
+
+**Seçim bütçesi ~2 ms payla geçiyor; kayıt ve yeniden açma açık.** Kayıtta kalan iş: her komutta tam paket denetimi (~%17), açık sayfanın baştan `expand`'i (~%21) ve tasarımın bütün düğümler üzerindeki listeleri (~%33). Yeniden açmada aynı `expand` ve ~13.600 Thing'in kurulup dizilmesi var. İkisi de artımlı denetim, artımlı `expand` ve yol haritasının maddeleşme adımlarını ister; kare içi iyileştirmeler bu bütçeleri kapatmaz.
+
 ## 13 Ekim — Ortak sabit maliyetler
 
 İlk aşamadan sonra seçim karesinin profili çizim, semantics ve id indeksini öne çıkardı; kayıt ve yeniden açmada graph ve değer karşılaştırmaları göründü.

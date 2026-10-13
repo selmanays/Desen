@@ -18,6 +18,7 @@ use desen_frame::{
     Request, TextEvent, TextInputPhase, TextInputSession, TextRange, WheelInput,
 };
 
+use crate::base::hash::WordMap;
 use crate::diag::Diagnostic;
 use crate::interaction::constants::{
     MOVE_KEY_STEP_PX, MOVE_KEY_STEP_SHIFT_PX, ROTATE_SHIFT_SNAP_DEG, TYPEAHEAD_RESET_MS,
@@ -216,7 +217,7 @@ pub(super) struct InputState {
     focus_chain: Vec<(ThingId, Option<FocusScope<ThingId>>)>,
     destination_root: Option<ThingId>,
     destination_focus: BTreeMap<ThingId, Option<FocusTarget<ThingId>>>,
-    focus_shown: BTreeMap<ThingId, bool>,
+    focus_shown: WordMap<ThingId, bool>,
     focus_values: BTreeMap<ThingId, bool>,
     focus_observed: Option<u64>,
     pub(super) focus_requests: Vec<crate::runtime::FocusRequest>,
@@ -277,7 +278,7 @@ impl InputState {
             focus_chain: Vec::new(),
             destination_root: None,
             destination_focus: BTreeMap::new(),
-            focus_shown: BTreeMap::new(),
+            focus_shown: WordMap::default(),
             focus_values: BTreeMap::new(),
             focus_observed: None,
             focus_requests: Vec::new(),
@@ -2376,7 +2377,7 @@ impl InputState {
         }
         let revision = cx.pipeline.focus_revision();
         if self.focus_observed != Some(revision) {
-            let mut shown = BTreeMap::new();
+            let mut shown = Vec::with_capacity(cx.pipeline.entries.len());
             let mut autofocus = Vec::new();
             let mut values = BTreeMap::new();
             let mut changed = Vec::new();
@@ -2384,7 +2385,7 @@ impl InputState {
                 #[cfg(test)]
                 FOCUS_OBSERVATION_WORK.with(|work| work.set(work.get() + 1));
                 let id = entry.thing;
-                shown.insert(id, entry.facts.shown);
+                shown.push((id, entry.facts.shown));
                 if entry.facts.shown && entry.facts.autofocus && self.focus_shown.get(&id) != Some(&true) {
                     autofocus.push(id);
                 }

@@ -20,7 +20,11 @@
 //! from the slots, so the checks a frame makes of every node stay on small
 //! slots.
 
-use std::collections::HashMap;
+use std::fmt;
+use std::hash::Hash;
+use std::rc::Rc;
+
+use crate::base::hash::WordMap;
 
 #[cfg(test)]
 std::thread_local! {
@@ -32,9 +36,6 @@ fn projection_lookup() {
     #[cfg(test)]
     PROJECTION_LOOKUPS.with(|lookups| lookups.set(lookups.get() + 1));
 }
-use std::fmt;
-use std::hash::Hash;
-use std::rc::Rc;
 
 /// A node handle. Stale handles (to removed nodes) are detected by
 /// generation and read as `ReadError::Removed`.
@@ -196,7 +197,7 @@ struct Observed<V, P> {
 enum Fields<V, P> {
     Empty,
     One(P, V),
-    Many { entries: Vec<(P, V)>, index: HashMap<P, usize> },
+    Many { entries: Vec<(P, V)>, index: WordMap<P, usize> },
 }
 
 impl<V, P: Clone + Eq + Hash> Fields<V, P> {
@@ -256,7 +257,7 @@ pub struct Graph<V, E, P = ()> {
     /// Nodes being computed, innermost last, with the reads recorded so far.
     frames: Vec<Frame<V, P>>,
     /// Only warm computations with projected reads allocate this side table.
-    projections: HashMap<NodeId, Vec<Observed<V, P>>>,
+    projections: WordMap<NodeId, Vec<Observed<V, P>>>,
     owner: Rc<()>,
     /// The last frame's token; every frame gets a new one.
     tokens: u64,
@@ -290,7 +291,7 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq, P: Clone + Eq + Hash> Graph<V, 
             free: Vec::new(),
             clock: 0,
             frames: Vec::new(),
-            projections: HashMap::new(),
+            projections: WordMap::default(),
             owner: Rc::new(()),
             tokens: 0,
             spare: Vec::new(),

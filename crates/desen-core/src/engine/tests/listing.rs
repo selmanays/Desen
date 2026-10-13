@@ -250,3 +250,22 @@ fn consecutive_reference_queries_follow_reorder_and_remount() {
     }
     assert_eq!(costs, vec![1; 4], "consecutive reads repeat the identity map search");
 }
+
+#[test]
+fn a_listing_copies_no_names() {
+    let app = "thing app\n  thing row\n    structure.each: [\"a\", \"b\", \"c\"]\n\n  thing other\n";
+    let package =
+        crate::compile::tests::package_of(&[("package.dsn", package::MANIFEST), ("screens/app.dsn", app)]);
+    let mut running = running::Running::new(&package).unwrap();
+    running.runtime_mut().launch(&mut NoHost, LaunchOptions::headless(7, 1.0));
+    assert!(running.runtime_mut().take_diagnostics().is_empty());
+    crate::runtime::Runtime::take_info_builds();
+    let mut out = Vec::new();
+    running.things(&mut out);
+    assert_eq!(out.len(), 5);
+    assert_eq!(crate::runtime::Runtime::take_info_builds(), 0, "listing copied each thing's names");
+    let rows = out[1].each;
+    assert!(rows.is_some() && out[1..4].iter().all(|t| t.each == rows));
+    assert_eq!(out[4].each, None);
+    list(&mut running, &mut out);
+}

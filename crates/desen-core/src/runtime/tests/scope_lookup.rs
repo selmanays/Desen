@@ -340,3 +340,20 @@ fn scope_reads_borrow_declarations() {
     assert!(bind_write_clones.1 > 0, "bind writes still own their argument");
     assert_eq!(read_clones, (0, 0), "reads need only the resolved nodes");
 }
+
+#[test]
+fn finding_a_name_does_not_visit_every_declaration() {
+    let visited = |extra: usize| {
+        let states: String = (0..extra).map(|i| format!("$d{i} = {i}, ")).collect();
+        let source = format!(
+            "thing s\n  state.derived: {{ {states}$last = 7 }}\n\n  thing inner\n    content.text.value: \"{{$last}}\"\n"
+        );
+        let document = package("s", &[("screens/s.dsn", source.as_str())]);
+        let mut h = Harness::launch(&document);
+        let inner = h.find("screens/s.dsn#s/inner");
+        crate::compile::Layer::take_declarations_visited();
+        assert!(node(&mut h, Site::Thing(inner, LayerKind::Own), "last").is_some());
+        crate::compile::Layer::take_declarations_visited()
+    };
+    assert_eq!(visited(0), visited(200), "a lookup compared the name with every declaration");
+}

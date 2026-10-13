@@ -6,9 +6,9 @@
 //! differ: the old and new bounds of every part that was added, removed,
 //! changed, moved within the paint order or lies under a changed layer.
 
-use std::collections::BTreeMap;
-
 use desen_frame::{Backdrop, Blend, Clip, Filter, Layer, PartKind, Rect};
+
+use crate::base::hash::WordMap;
 
 use super::geom::Aabb;
 
@@ -179,7 +179,7 @@ pub(crate) fn diff(old: &Records, new: &Records, damage: &mut Damage) -> bool {
         old.layers.iter().enumerate().filter(|(_, l)| l.kept).map(|(i, l)| (l.id, i)).collect();
     old_layers.sort_unstable();
     // Whether each new layer, or any layer above it, differs from before.
-    let mut layer_changed: BTreeMap<u64, bool> = BTreeMap::new();
+    let mut layer_changed: WordMap<u64, bool> = WordMap::default();
     for layer in new.layers.iter().filter(|l| l.kept) {
         let parent_changed = layer.parent != 0 && layer_changed.get(&layer.parent).copied().unwrap_or(true);
         let this = match find(&old_layers, layer.id).and_then(|i| old.layers.get(i)) {

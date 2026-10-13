@@ -9,10 +9,11 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::hash_map::Entry;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap};
 use std::hash::{BuildHasherDefault, DefaultHasher, Hash, Hasher};
 use std::rc::{Rc, Weak};
 
+use crate::base::hash::WordMap;
 use crate::syntax::node::Node;
 use crate::syntax::normal::for_each_child;
 use crate::types::Type;
@@ -187,8 +188,8 @@ impl std::fmt::Debug for FileRef {
 pub struct Record {
     entries: Vec<(Rc<str>, Value)>,
     /// Key → position in `entries`, kept once the record is larger than
-    /// `INDEXED`, so a map of n entries builds in n log n (05 §14.8).
-    index: Option<BTreeMap<Rc<str>, usize>>,
+    /// `INDEXED`, so a map of n entries builds in time linear in n (05 §14.8).
+    index: Option<WordMap<Rc<str>, usize>>,
     /// How deep the record nests, once known; see `Value::nesting`.
     depth: Cell<Option<usize>>,
     /// Whether a child contains a runtime reference, once observed.
@@ -767,6 +768,7 @@ impl PartialEq for Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeMap;
 
     #[test]
     fn records_built_alike_compare_without_lookups() {

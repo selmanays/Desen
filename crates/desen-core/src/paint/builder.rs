@@ -17,12 +17,12 @@
 //!   border part                                                          unclipped
 //! ```
 
-use std::collections::BTreeMap;
-
 use desen_frame::{
     self as frame, Borders, Clip, Command, FillRule, Frame, Layer, Part, PartKind, PathPart, PositionedGlyph,
     RectPart, Resource, Resources, Rgba8, Size, TextPart,
 };
+
+use crate::base::hash::WordMap;
 
 use super::damage::{Damage, IRect, LayerProps, LayerRecord, Leaf, PartRecord, Records, diff};
 use super::geom::{
@@ -51,7 +51,7 @@ pub struct Window {
 pub struct FrameBuilder {
     next_id: u64,
     root: u64,
-    slots: BTreeMap<u64, NodeSlots>,
+    slots: WordMap<u64, NodeSlots>,
     glyphs: GlyphCache,
     serial: u64,
     last_size: Option<Size>,
@@ -73,7 +73,7 @@ impl FrameBuilder {
         FrameBuilder {
             next_id: 1,
             root: 0,
-            slots: BTreeMap::new(),
+            slots: WordMap::default(),
             glyphs: GlyphCache::default(),
             serial: 0,
             last_size: None,
@@ -308,7 +308,7 @@ struct Walk<'b> {
     tree: &'b PaintTree,
     source: &'b mut dyn GlyphSource,
     next_id: &'b mut u64,
-    slots: &'b mut BTreeMap<u64, NodeSlots>,
+    slots: &'b mut WordMap<u64, NodeSlots>,
     glyphs: &'b mut GlyphCache,
     stack: &'b mut Vec<Open>,
     open: &'b mut Vec<OpenNode>,

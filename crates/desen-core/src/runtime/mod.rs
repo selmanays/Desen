@@ -97,6 +97,7 @@ thread_local! {
     static DISCARDED_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static READ_SLOT_CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static RESOLVED_CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static INFO_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 use std::cell::RefCell;
@@ -219,6 +220,18 @@ pub struct ThingInfo {
     pub file: Rc<str>,
     /// The running package's mount order number (07 §8.3).
     pub mount_seq: u64,
+}
+
+/// A mounted thing as a scene lists it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ListedThing {
+    pub thing: ThingRef,
+    pub parent: Option<ThingRef>,
+    pub def: DefId,
+    /// The running package's mount order number (07 §8.3).
+    pub mount_seq: u64,
+    /// Whether it is a copy of a `structure.each`.
+    pub copy: bool,
 }
 
 /// Where a bind leaf's value comes from (schema/00 §9.2).
@@ -749,12 +762,35 @@ impl Runtime {
         self.w.pre_order().into_iter().filter_map(|r| self.info(r)).collect()
     }
 
+    /// The things of [`Runtime::things`] with only what a scene lists of
+    /// them: no name is copied.
+    pub fn listing(&self) -> Vec<ListedThing> {
+        self.w
+            .pre_order()
+            .into_iter()
+            .filter_map(|thing| {
+                let t = self.w.thing(thing)?;
+                self.w.program.def(t.def)?;
+                Some(ListedThing {
+                    thing,
+                    parent: t.parent,
+                    def: t.def,
+                    mount_seq: t.mount_seq,
+                    // A copy's runtime identity ends in its key (08 §6.2 item 1).
+                    copy: t.identity.ends_with(']'),
+                })
+            })
+            .collect()
+    }
+
     /// The runtime identity of a thing (08 §6.2).
     pub fn identity(&self, thing: ThingRef) -> Option<Rc<str>> {
         self.w.thing(thing).map(|t| t.identity.clone())
     }
 
     pub fn info(&self, thing: ThingRef) -> Option<ThingInfo> {
+        #[cfg(test)]
+        INFO_BUILDS.with(|builds| builds.set(builds.get() + 1));
         let t = self.w.thing(thing)?;
         let def = self.w.program.def(t.def)?;
         Some(ThingInfo {
@@ -1166,6 +1202,11 @@ impl Runtime {
         presence == reads.presence
             && presence.is_none_or(|id| self.g.unchanged_since(id, mark))
             && reads.nodes.iter().all(|&id| self.g.unchanged_since(id, mark))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn take_info_builds() -> usize {
+        INFO_BUILDS.with(|builds| builds.replace(0))
     }
 
     #[cfg(test)]

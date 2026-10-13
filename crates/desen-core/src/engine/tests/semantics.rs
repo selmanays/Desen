@@ -767,3 +767,30 @@ fn inert_program_forwards_consumer_dependency_validation() {
     assert_eq!(scenes[0].borrow().readouts, scenes[1].borrow().readouts);
     assert_eq!(programs[0].take_roles(), [], "the wrapper preserves selected dependencies");
 }
+
+#[test]
+fn siblings_are_copied_only_to_sort_them() {
+    let mut fake = Fake::default();
+    fake.add(1, None, &[("geometry.size.width", sym("fill")), ("geometry.size.height", sym("fill"))]);
+    fake.add(2, Some(1), &[("content.text.value", text("a"))]);
+    fake.add(3, Some(1), &[("content.text.value", text("b"))]);
+    fake.add(4, Some(1), &[("accessibility.role", sym("heading"))]);
+    fake.add(5, Some(4), &[("content.text.value", text("d")), ("accessibility.reading-order", n(1.0))]);
+    fake.add(6, Some(4), &[("content.text.value", text("c"))]);
+    let fake = Rc::new(RefCell::new(fake));
+    let mut engine = Engine::with_program(Box::new(Named::new(&fake)));
+    engine.send(launch(1.0, 400.0, 300.0));
+    crate::engine::semantics::take_copied_siblings();
+    let diff = tick(&mut engine, 2.0).semantics.expect("the tree");
+    assert_eq!(
+        outline(&diff.add),
+        [
+            ("#2", None, 0, "static-text", "a"),
+            ("#3", None, 1, "static-text", "b"),
+            ("#4", None, 2, "heading", "c d"),
+            ("#6", Some("#4"), 0, "static-text", "c"),
+            ("#5", Some("#4"), 1, "static-text", "d"),
+        ]
+    );
+    assert_eq!(crate::engine::semantics::take_copied_siblings(), 2, "siblings in child order were copied");
+}

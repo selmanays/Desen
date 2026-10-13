@@ -557,8 +557,8 @@ fn subtree_text(
     start: usize,
     entries: &[Entry],
     places: &[Place],
-    kids: &[usize],
-    ranges: &[(usize, usize)],
+    pipeline: &Pipeline,
+    sorted: &Sorted,
     kept: &[Option<Kept>],
     out: &mut String,
 ) {
@@ -577,14 +577,32 @@ fn subtree_text(
             }
             out.push_str(&kept.read.text);
         }
-        let (from, to) = ranges.get(index).copied().unwrap_or_default();
-        stack.extend(kids.get(from..to).unwrap_or_default().iter().rev());
+        stack.extend(sorted.children(pipeline, index).iter().rev());
+    }
+}
+
+/// Things' children in reading order: the layout's child order, except
+/// where the walk sorted siblings by `accessibility.reading-order`.
+#[derive(Default)]
+struct Sorted {
+    kids: Vec<usize>,
+    /// By entry: its sorted children's range in `kids`.
+    ranges: Vec<Option<(usize, usize)>>,
+}
+
+impl Sorted {
+    fn children<'a>(&'a self, pipeline: &'a Pipeline, index: usize) -> &'a [usize] {
+        match self.ranges.get(index).copied().flatten() {
+            Some((from, to)) => self.kids.get(from..to).unwrap_or_default(),
+            None => pipeline.children_of(index),
+        }
     }
 }
 
 #[cfg(test)]
 std::thread_local! {
     static NODE_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static COPIED_SIBLINGS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// The nodes walks made since the last call.
@@ -593,10 +611,21 @@ pub(super) fn take_node_builds() -> usize {
     NODE_BUILDS.with(|builds| builds.replace(0))
 }
 
+/// The siblings walks copied to sort since the last call.
+#[cfg(test)]
+pub(super) fn take_copied_siblings() -> usize {
+    COPIED_SIBLINGS.with(|copied| copied.replace(0))
+}
+
+/// Whether a sibling has an `accessibility.reading-order` of its own.
+fn reading_ordered(siblings: &[usize], places: &[Place]) -> bool {
+    siblings.iter().any(|i| places.get(*i).is_some_and(|p| p.order != 0.0))
+}
+
 /// Sorts siblings by `accessibility.reading-order`, ties in child order.
 fn by_reading_order(siblings: &mut [usize], places: &[Place]) {
-    let order = |index: &usize| places.get(*index).map_or(0.0, |p| p.order);
-    if siblings.iter().any(|i| order(i) != 0.0) {
+    if reading_ordered(siblings, places) {
+        let order = |index: &usize| places.get(*index).map_or(0.0, |p| p.order);
         siblings.sort_by(|a, b| order(a).total_cmp(&order(b)));
     }
 }
@@ -618,9 +647,7 @@ pub struct Semantics {
     /// The focused node as last sent.
     focus: Option<String>,
     places: Vec<Place>,
-    /// Every thing's children in reading order: `ranges[i]` in `kids`.
-    kids: Vec<usize>,
-    ranges: Vec<(usize, usize)>,
+    sorted: Sorted,
     built: Vec<Built>,
     name: String,
     link_nodes: BTreeMap<String, SemanticsNode>,
@@ -807,16 +834,22 @@ impl Semantics {
         }
 
         // Siblings in reading order.
-        self.kids.clear();
-        self.ranges.clear();
+        self.sorted.kids.clear();
+        self.sorted.ranges.clear();
         for index in 0..entries.len() {
-            let from = self.kids.len();
-            self.kids.extend_from_slice(pipeline.children_of(index));
-            let to = self.kids.len();
-            if let Some(siblings) = self.kids.get_mut(from..to) {
-                by_reading_order(siblings, &self.places);
-            }
-            self.ranges.push((from, to));
+            let children = pipeline.children_of(index);
+            let sorted = reading_ordered(children, &self.places).then(|| {
+                #[cfg(test)]
+                COPIED_SIBLINGS.with(|copied| copied.set(copied.get() + children.len()));
+                let from = self.sorted.kids.len();
+                self.sorted.kids.extend_from_slice(children);
+                let to = self.sorted.kids.len();
+                if let Some(siblings) = self.sorted.kids.get_mut(from..to) {
+                    by_reading_order(siblings, &self.places);
+                }
+                (from, to)
+            });
+            self.sorted.ranges.push(sorted);
         }
         let mut roots: Vec<usize> =
             entries.iter().enumerate().filter(|(_, e)| e.parent.is_none()).map(|(i, _)| i).collect();
@@ -846,8 +879,7 @@ impl Semantics {
                 self.built.push(Built { entry: index, id, parent, index: at, children: 0 });
                 holder = Some(self.built.len() - 1);
             }
-            let (from, to) = self.ranges.get(index).copied().unwrap_or_default();
-            stack.extend(self.kids.get(from..to).unwrap_or_default().iter().rev().map(|&c| (c, holder)));
+            stack.extend(self.sorted.children(pipeline, index).iter().rev().map(|&c| (c, holder)));
         }
 
         // What only nodes read.
@@ -917,8 +949,8 @@ impl Semantics {
                     built.entry,
                     entries,
                     &self.places,
-                    &self.kids,
-                    &self.ranges,
+                    pipeline,
+                    &self.sorted,
                     &self.kept,
                     &mut self.name,
                 );

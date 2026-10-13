@@ -12,6 +12,7 @@ use desen_frame::{EnvironmentUpdate, Launch, Modality};
 use super::pipeline::{point_value, record};
 use super::program::{Effects, Event, Field, Outcome, Payload, PayloadCall, Program, QueuedEvent, TaskKind};
 use super::scene::{Geometry, GeometryError, GeometrySnapshot, Reports, Scene, SceneThing, Space, ThingId};
+use crate::base::hash::WordMap;
 use crate::compile::{CompileError, DefId};
 use crate::diag::Diagnostic;
 use crate::eval::{EvalError, EvalResult};
@@ -27,9 +28,9 @@ use crate::value::{ThingRef, Value};
 /// Thing references and mount serials of the last listing.
 #[derive(Debug, Default)]
 struct Names {
-    refs: BTreeMap<ThingId, ThingRef>,
+    refs: WordMap<ThingId, ThingRef>,
     last_ref: Cell<Option<(ThingId, Option<ThingRef>)>>,
-    ids: BTreeMap<ThingRef, ThingId>,
+    ids: WordMap<ThingRef, ThingId>,
     covered: BTreeMap<ThingId, Rc<GeometrySnapshot>>,
     #[cfg(test)]
     ref_lookups: Cell<usize>,
@@ -46,7 +47,7 @@ pub struct Running {
     #[cfg(test)]
     pub(super) listing_builds: usize,
     /// Each `structure.each`'s number, by its copies' parent and definition.
-    groups: BTreeMap<(ThingRef, DefId), u32>,
+    groups: WordMap<(ThingRef, DefId), u32>,
     /// The number the next `each` gets; numbers are never reused.
     next_group: u32,
     modality: Option<Modality>,
@@ -65,7 +66,7 @@ impl Running {
             name_builds: 0,
             #[cfg(test)]
             listing_builds: 0,
-            groups: BTreeMap::new(),
+            groups: WordMap::default(),
             next_group: 0,
             modality: None,
         })
@@ -347,12 +348,12 @@ impl Running {
             self.names
                 .covered
                 .retain(|id, _| self.names.refs.get(id).is_some_and(|&thing| self.runtime.is_mounted(thing)));
-            self.refresh_names(&self.runtime.things());
+            self.refresh_names(&self.runtime.listing());
         }
         effects(result)
     }
 
-    fn refresh_names(&mut self, things: &[runtime::ThingInfo]) {
+    fn refresh_names(&mut self, things: &[runtime::ListedThing]) {
         let same = things.len() == self.names.refs.len()
             && things.iter().all(|info| self.names.refs.get(&info.mount_seq) == Some(&info.thing));
         if same {
@@ -458,9 +459,9 @@ impl Scene for Running {
             self.listing_builds += 1;
         }
         self.listed.clear();
-        let things = self.runtime.things();
+        let things = self.runtime.listing();
         self.refresh_names(&things);
-        let mut used = BTreeMap::new();
+        let mut used = WordMap::default();
         let mut visible = false;
         for info in things {
             if info.parent.is_none() {
@@ -470,11 +471,11 @@ impl Scene for Running {
                 continue;
             }
             let parent = info.parent.and_then(|p| self.names.ids.get(&p).copied());
-            // A copy's runtime identity ends in its key (08 §6.2 item 1);
-            // copies of one `each` share their parent and definition.
-            let each = match (info.parent, self.runtime.def(info.thing)) {
-                (Some(p), Some(def)) if info.identity.ends_with(']') => {
-                    let group = match used.get(&(p, def)).or_else(|| self.groups.get(&(p, def))) {
+            // Copies of one `each` share their parent and definition.
+            let each = match info.parent {
+                Some(p) if info.copy => {
+                    let key = (p, info.def);
+                    let group = match used.get(&key).or_else(|| self.groups.get(&key)) {
                         Some(&group) => group,
                         None => {
                             let group = self.next_group;
@@ -482,7 +483,7 @@ impl Scene for Running {
                             group
                         }
                     };
-                    used.insert((p, def), group);
+                    used.insert(key, group);
                     Some(group)
                 }
                 _ => None,

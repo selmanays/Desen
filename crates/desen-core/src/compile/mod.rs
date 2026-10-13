@@ -33,6 +33,7 @@ mod types;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
+use crate::base::hash::WordMap;
 use crate::check::{EachKey, Typing, list_items, record_entries};
 use crate::diag::Diagnostic;
 use crate::eval::{NodeStatics, Statics};
@@ -214,6 +215,23 @@ pub struct Layer {
     /// `data.binding` entries, in entry order.
     pub sources: Vec<SourceDecl>,
     pub events: Vec<EventId>,
+    /// Each declared name's first declaration, in the order a lookup tries
+    /// them; built once the program's layers are final.
+    names: WordMap<Rc<str>, Declared>,
+}
+
+#[cfg(test)]
+std::thread_local! {
+    static DECLARATIONS_VISITED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Where a layer declares a name: an index into that list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Declared {
+    Param(usize),
+    Local(usize),
+    Derived(usize),
+    Source(usize),
 }
 
 impl Layer {
@@ -222,6 +240,33 @@ impl Layer {
             || !self.locals.is_empty()
             || !self.derived.is_empty()
             || !self.sources.is_empty()
+    }
+
+    /// The first declaration of `name`: a parameter before a local state,
+    /// a derived state and a data source, each list in order.
+    pub fn declared(&self, name: &str) -> Option<Declared> {
+        #[cfg(test)]
+        DECLARATIONS_VISITED.with(|visited| visited.set(visited.get() + 1));
+        self.names.get(name).copied()
+    }
+
+    /// How many declarations lookups visited since the last call.
+    #[cfg(test)]
+    pub(crate) fn take_declarations_visited() -> usize {
+        DECLARATIONS_VISITED.with(|visited| visited.replace(0))
+    }
+
+    fn index_names(&mut self) {
+        let mut names = WordMap::default();
+        let params = self.params.iter().map(|d| &d.name).enumerate().map(|(i, n)| (n, Declared::Param(i)));
+        let locals = self.locals.iter().map(|d| &d.name).enumerate().map(|(i, n)| (n, Declared::Local(i)));
+        let derived =
+            self.derived.iter().map(|d| &d.name).enumerate().map(|(i, n)| (n, Declared::Derived(i)));
+        let sources = self.sources.iter().map(|d| &d.name).enumerate().map(|(i, n)| (n, Declared::Source(i)));
+        for (name, declared) in params.chain(locals).chain(derived).chain(sources) {
+            names.entry(name.clone()).or_insert(declared);
+        }
+        self.names = names;
     }
 }
 
@@ -520,6 +565,9 @@ impl Program {
     }
 
     fn finish_typed(&mut self, typing: crate::check::Typing, dependencies: &[(String, Package)]) {
+        for def in &mut self.defs {
+            def.layer.index_names();
+        }
         self.names = names::NameCache::build(self);
         self.resolve_events();
         self.resolve_default_keys(&typing, None);
