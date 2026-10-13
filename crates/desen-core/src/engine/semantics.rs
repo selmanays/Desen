@@ -514,8 +514,11 @@ struct Kept {
     leaves: Vec<Leaf>,
     resolved: Option<crate::runtime::ResolvedReads>,
     input: bool,
-    /// Its node as the shell has it.
+    /// Its node as the shell has it, and the entry facts it was made with.
     sent: Option<Sent>,
+    sent_facts: Option<Facts>,
+    /// The last walk that read `read` or its node details.
+    read_walk: u64,
     /// The scene reported its reads as touched (`Scene::take_touched`).
     touched: bool,
 }
@@ -577,6 +580,17 @@ fn subtree_text(
         let (from, to) = ranges.get(index).copied().unwrap_or_default();
         stack.extend(kids.get(from..to).unwrap_or_default().iter().rev());
     }
+}
+
+#[cfg(test)]
+std::thread_local! {
+    static NODE_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The nodes walks made since the last call.
+#[cfg(test)]
+pub(super) fn take_node_builds() -> usize {
+    NODE_BUILDS.with(|builds| builds.replace(0))
 }
 
 /// Sorts siblings by `accessibility.reading-order`, ties in child order.
@@ -732,6 +746,7 @@ impl Semantics {
                         program.retain_read_leaves(entry.thing, &mut kept.leaves);
                         kept.resolved = program.resolve_read_leaves(entry.thing, &kept.leaves);
                         kept.input = input;
+                        kept.read_walk = walk;
                     }
                     kept.listed = walk;
                 }
@@ -752,6 +767,8 @@ impl Semantics {
                         leaves,
                         input: entry.facts.input.is_some(),
                         sent: None,
+                        sent_facts: None,
+                        read_walk: walk,
                         touched: false,
                     });
                 }
@@ -845,6 +862,7 @@ impl Semantics {
                     program.retain_read_leaves(entry.thing, &mut kept.leaves);
                     kept.resolved = program.resolve_read_leaves(entry.thing, &kept.leaves);
                     kept.read.detail = Some(Box::new(detail));
+                    kept.read_walk = walk;
                 }
             }
         }
@@ -864,6 +882,29 @@ impl Semantics {
                 Some(Role::Derived(role)) => Shared::Fixed(role),
                 None => continue,
             };
+            let bounds = pipeline
+                .viewport_bounds(entry.thing, entry.node)
+                .map_or(Rect::new(0.0, 0.0, 0.0, 0.0), |r| device(r, density));
+            // A node made from the same reads, facts, place and bounds as
+            // the one sent is that node, unless its name may come from its
+            // subtree's text: a label that gives a name comes first (A4).
+            let parent = built.parent.and_then(|p| self.built.get(p)).map(|p| &p.id);
+            let named =
+                !CONTENT_NAMED.contains(&role.as_str()) || read.label.as_ref().is_some_and(|l| gives(l));
+            if kept.read_walk != walk
+                && named
+                && kept.sent_facts.as_ref() == Some(&entry.facts)
+                && kept.sent.as_ref().is_some_and(|sent| {
+                    sent.id == built.id
+                        && sent.parent.as_ref() == parent
+                        && sent.index == built.index
+                        && sent.bounds == bounds
+                })
+            {
+                continue;
+            }
+            #[cfg(test)]
+            NODE_BUILDS.with(|builds| builds.set(builds.get() + 1));
             let input = entry.facts.input.as_ref();
             // A4: the first source that gives a name. An input that only
             // displays is static text named by its value.
@@ -918,12 +959,14 @@ impl Semantics {
                 value,
                 states: states(detail, &entry.facts),
                 actions: if activatable { ACTIVATE } else { NO_ACTIONS },
-                bounds: pipeline
-                    .viewport_bounds(entry.thing, entry.node)
-                    .map_or(Rect::new(0.0, 0.0, 0.0, 0.0), |r| device(r, density)),
+                bounds,
                 protected,
             };
-            if kept.sent.as_ref() != Some(&sent) {
+            let differs = kept.sent.as_ref() != Some(&sent);
+            if let Some(Some(kept)) = self.kept.get_mut(entry.node as usize) {
+                kept.sent_facts = Some(entry.facts.clone());
+            }
+            if differs {
                 changed.push((at, sent));
             }
         }

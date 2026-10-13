@@ -589,6 +589,61 @@ thing app
     }
 }
 
+/// A walk makes again only the nodes whose reads, facts, place or bounds
+/// changed: the others are the nodes sent.
+#[test]
+fn semantics_make_only_changed_nodes() {
+    let source = format!(
+        r#"
+thing app
+  structure.screen: true
+  geometry.size.width: 400
+  geometry.size.height: 600
+  layout.flow: vertical
+  state.local: {{ $items: list<number> = {ROWS}, $picked = 1 }}
+  interaction.pointer.click: set $picked = $picked + 1
+
+  thing picked
+    geometry.size.width: 80
+    geometry.size.height: 12
+    accessibility.role: heading
+    accessibility.label: "picked {{$picked}}"
+
+  thing row
+    structure.each: $items as $item
+    geometry.size.width: 10 + $item
+    geometry.size.height: 12
+    accessibility.role: heading
+    accessibility.label: "row {{$item}}"
+"#
+    );
+    let mut scene = launched(&source);
+    let view = View { viewport: LayoutSize::new(400.0, 600.0), density: 1.0, direction: Direction::Ltr };
+    let mut pipeline = Pipeline::new();
+    let mut semantics = crate::engine::semantics::Semantics::new();
+    let mut names = std::collections::BTreeMap::new();
+    let mut builds = Vec::new();
+    for step in 0..4 {
+        if step > 0 {
+            fire(&mut scene, "interaction.pointer.click", 3.0 + f64::from(step));
+        }
+        phase(&mut pipeline, &mut scene, &view);
+        crate::engine::semantics::take_node_builds();
+        if let Some(diff) = semantics.update(&mut scene, &pipeline, view.density, None, true) {
+            for node in diff.add.into_iter().chain(diff.update) {
+                names.insert(node.id.clone(), node.name.clone());
+            }
+        }
+        builds.push(crate::engine::semantics::take_node_builds());
+        let picked = scene.id_of(scene.runtime().find("screens/app.dsn#app/picked").unwrap()).unwrap();
+        let id = scene.identity(picked).unwrap().to_string();
+        assert_eq!(names.get(&id).map(String::as_str), Some(format!("picked {}", step + 1).as_str()));
+        assert_eq!(names.len(), 21, "`picked` and the twenty rows");
+    }
+    // After the first walk, each click makes `picked` again, not the rows.
+    assert!(builds[1..].iter().all(|&n| n <= 2), "{builds:?}");
+}
+
 /// A layout that stops at its pass budget after its last read changed a
 /// style still gives semantics the bounds that style lays out with.
 fn style_read_after_the_last_pass() {

@@ -363,12 +363,9 @@ impl Running {
             self.name_builds += 1;
         }
         self.names.last_ref.set(None);
-        self.names.refs.clear();
-        self.names.ids.clear();
-        for info in things {
-            self.names.refs.insert(info.mount_seq, info.thing);
-            self.names.ids.insert(info.thing, info.mount_seq);
-        }
+        // Built at once: each map sorts its keys and fills its nodes in order.
+        self.names.refs = things.iter().map(|info| (info.mount_seq, info.thing)).collect();
+        self.names.ids = things.iter().map(|info| (info.thing, info.mount_seq)).collect();
         self.names.covered.retain(|id, _| self.names.refs.contains_key(id));
     }
 
