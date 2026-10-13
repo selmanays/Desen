@@ -11,6 +11,7 @@ thread_local! {
     static BLEND_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static COVERAGE_INSPECTIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static LAYER_SCALAR_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static SOURCE_COVERAGE_SCALINGS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[cfg(test)]
@@ -98,7 +99,26 @@ pub(crate) fn over(dst: &mut [u8], src: Px, cov: u8) {
     if cov == 0 || src[3] == 0 {
         return;
     }
-    let s = if cov == 255 {
+    let s = covered_source(src, cov);
+    if s[3] == 255 {
+        dst.copy_from_slice(&s);
+        return;
+    }
+    let inv = 255 - u32::from(s[3]);
+    for (d, s) in dst.iter_mut().zip(s) {
+        *d = (u32::from(s) + div255(u32::from(*d) * inv)) as u8;
+    }
+}
+
+/// The source colour and alpha are constant throughout one coverage span.
+#[inline]
+fn covered_source(src: Px, cov: u8) -> Px {
+    if cov == 0 || src[3] == 0 {
+        return [0; 4];
+    }
+    #[cfg(test)]
+    SOURCE_COVERAGE_SCALINGS.with(|n| n.set(n.get() + 1));
+    if cov == 255 {
         src
     } else {
         let c = u32::from(cov);
@@ -108,14 +128,6 @@ pub(crate) fn over(dst: &mut [u8], src: Px, cov: u8) {
             div255(u32::from(src[2]) * c) as u8,
             div255(u32::from(src[3]) * c) as u8,
         ]
-    };
-    if s[3] == 255 {
-        dst.copy_from_slice(&s);
-        return;
-    }
-    let inv = 255 - u32::from(s[3]);
-    for (d, s) in dst.iter_mut().zip(s) {
-        *d = (u32::from(s) + div255(u32::from(*d) * inv)) as u8;
     }
 }
 
@@ -256,8 +268,14 @@ fn paint_row(
                             filled += count;
                         }
                     } else {
+                        let source = covered_source(*px, c);
+                        let inverse = 255 - u32::from(source[3]);
                         for d in span.chunks_exact_mut(4) {
-                            over(d, *px, c);
+                            #[cfg(test)]
+                            BLEND_CALLS.with(|n| n.set(n.get() + 1));
+                            for (d, s) in d.iter_mut().zip(source) {
+                                *d = (u32::from(s) + div255(u32::from(*d) * inverse)) as u8;
+                            }
                         }
                     }
                 }
@@ -273,6 +291,10 @@ fn paint_row(
         }
     }
 }
+
+#[cfg(test)]
+#[path = "composite_span_tests.rs"]
+mod span_tests;
 
 /// Finds a coverage span a word at a time, then its exact last column.
 fn constant_prefix(cov: &[u8], value: u8) -> usize {

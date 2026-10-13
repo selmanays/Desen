@@ -4,6 +4,8 @@ Desen'in geliştirilmesinde yapılanların kısa kaydı. En yeni kayıt en üstt
 
 ## 2026-10-13
 
+**03:24 — Sabit renk span'ında tekrar hesabını kaldırma.** CPU çizici sabit coverage aralığında kaynak alfa ve renk ölçeklemesini piksel başına tekrarlamaz. Yuvarlama, saydamlık, blend ve RGBA aynı kalır. 86 çizici testi geçti; bütün 65.536 alfa/coverage çifti scalar oracle ile karşılaştırıldı. Gerçek temel sürümde pikseller eşitken iş sayımı 83 → beklenen 3 kontrolünde başarısızdır. Bağımsız `renderer_audit` sekiz hata türünde engelleyici bulgu bırakmadı; yeni bağımlılık veya tasarımcı ayarı eklenmedi.
+
 **03:23 — Güncel App için sıkı derleme fixture'ı.** `lowers_the_playground`, kayıtlı App'in kaydırmada hover'ı durduran iki state'ini ve dört handler'ını artık tam olarak bekler. Handler değeri doğru sıradaki satırdan okunur. Ürün kodu, App tasarımı ve spec değişmedi; assertion kaldırılmadı. Exact regresyon ve 1.318 debug core testi geçti. Bağımsız `delivery_audit` incelemesi engelleyici bulgu bırakmadı. Bütün kaynak için tam kapı web bakımının sonunda kaydedilecek.
 
 ## 2026-10-10
