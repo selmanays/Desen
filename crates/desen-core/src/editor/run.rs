@@ -24,7 +24,7 @@ use super::{
     CanvasPlacement, Command, CreateKind, Editor, LineRef, Page, Placement, Rejection, Target, ThingRef,
     names,
 };
-use crate::eval::package_map::{Unfit, with_package, written_value};
+use crate::eval::package_map::{Unfit, has_snapshot, with_package_from, written_value};
 use crate::eval::{EvalError, EvalResult, diagnostic_value};
 use crate::syntax::document::Package;
 use crate::types::{Type, TypeName};
@@ -34,7 +34,15 @@ use crate::value::{Record, Value};
 const PREPARED_SIZE: usize = 4;
 
 thread_local! {
-    static PREPARED: RefCell<Vec<(Rc<Record>, Editor)>> = const { RefCell::new(Vec::new()) };
+    static PREPARED: RefCell<Vec<Prepared>> = const { RefCell::new(Vec::new()) };
+}
+
+#[derive(Clone)]
+struct Prepared {
+    input: Rc<Record>,
+    editor: Editor,
+    /// The writer's source before normalization, owned by this prepared entry.
+    source: Option<Rc<Package>>,
 }
 
 #[cfg(test)]
@@ -47,13 +55,13 @@ fn unprintable() -> EvalError {
 }
 
 /// Only the exact immutable input can reuse its validation and normal form.
-fn prepared(document: &Value) -> EvalResult<Editor> {
+fn prepared(document: &Value) -> EvalResult<(Editor, Option<Rc<Package>>)> {
     if let Value::Record(input) = document
         && let Some(editor) = PREPARED.with(|cache| {
             let mut cache = cache.borrow_mut();
-            let at = cache.iter().position(|(record, _)| Rc::ptr_eq(record, input))?;
+            let at = cache.iter().position(|entry| Rc::ptr_eq(&entry.input, input))?;
             let entry = cache.remove(at);
-            let editor = entry.1.clone();
+            let editor = (entry.editor.clone(), entry.source.clone());
             cache.insert(0, entry);
             Some(editor)
         })
@@ -74,20 +82,24 @@ fn prepared(document: &Value) -> EvalResult<Editor> {
     };
     let editor = Editor::new(&written.package);
     editor.canonical_bytes().ok_or_else(unprintable)?;
-    remember(document, &editor);
-    Ok(editor)
+    let source = match document {
+        Value::Record(input) if has_snapshot(input) => Some(Rc::new(written.package)),
+        _ => None,
+    };
+    remember(document, &editor, source.clone());
+    Ok((editor, source))
 }
 
 /// A prepared document never carries a caller's page or selection.
-fn remember(document: &Value, editor: &Editor) {
+fn remember(document: &Value, editor: &Editor, source: Option<Rc<Package>>) {
     let Value::Record(input) = document else { return };
     let mut editor = editor.clone();
     editor.page = super::initial_page(editor.document());
     editor.selection = None;
     PREPARED.with(|cache| {
         let mut cache = cache.borrow_mut();
-        cache.retain(|(record, _)| !Rc::ptr_eq(record, input));
-        cache.insert(0, (input.clone(), editor));
+        cache.retain(|entry| !Rc::ptr_eq(&entry.input, input));
+        cache.insert(0, Prepared { input: input.clone(), editor, source });
         cache.truncate(PREPARED_SIZE);
     });
 }
@@ -101,7 +113,7 @@ pub fn run_command(
     selection: Option<&Value>,
     page: Option<&Value>,
 ) -> EvalResult<(Value, u64)> {
-    let editor = prepared(document)?;
+    let (editor, source) = prepared(document)?;
     let Value::Record(original) = document else {
         return Err(EvalError::new("R7006", "The document does not fit `desen::Package`."));
     };
@@ -119,8 +131,8 @@ pub fn run_command(
             } else {
                 // The editor writes only nodes with a normal form (08 §8.4).
                 bytes += next.canonical_bytes().unwrap_or(0);
-                let document = with_package(original, next.document());
-                remember(&document, &next);
+                let document = with_package_from(original, source.as_deref(), next.document());
+                remember(&document, &next, Some(next.document.clone()));
                 document
             };
             (document, next.page().cloned(), next.selection().cloned(), None)
@@ -152,7 +164,7 @@ pub fn run_commands(
     selection: Option<&Value>,
     page: Option<&Value>,
 ) -> EvalResult<(Value, u64)> {
-    let editor = prepared(document)?;
+    let (editor, source) = prepared(document)?;
     let Value::Record(original) = document else {
         return Err(EvalError::new("R7006", "The document does not fit `desen::Package`."));
     };
@@ -198,7 +210,7 @@ pub fn run_commands(
             .cloned()
             .collect::<Vec<_>>();
         if !diagnostics.is_empty() {
-            draft = with_package(original, candidate.document());
+            draft = with_package_from(original, source.as_deref(), candidate.document());
             refusal =
                 Some(Rejection { message: "The command transaction would add errors.".into(), diagnostics });
         }
@@ -207,8 +219,8 @@ pub fn run_commands(
         if candidate.document() == editor.document() {
             (document.clone(), &candidate)
         } else {
-            let document = with_package(original, candidate.document());
-            remember(&document, &candidate);
+            let document = with_package_from(original, source.as_deref(), candidate.document());
+            remember(&document, &candidate, Some(candidate.document.clone()));
             (document, &candidate)
         }
     } else {

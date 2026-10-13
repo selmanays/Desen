@@ -177,6 +177,13 @@ pub struct StoreFile {
     pub bytes: Vec<u8>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum NavigationOperation {
+    Push,
+    Replace,
+    Back,
+}
+
 /// A typed request to the shell (spec 09 §5.3). Requests carry no Desen
 /// names, paths or expressions. Credential, media, embed and system
 /// requests join this list with the features that produce them.
@@ -251,6 +258,11 @@ pub enum Request {
         revision: Option<String>,
         label: Option<String>,
         files: Vec<StoreFile>,
+    },
+    Navigation {
+        operation: NavigationOperation,
+        url: Option<String>,
+        input: Option<u64>,
     },
 }
 

@@ -1,0 +1,134 @@
+thing editor-workspace
+  geometry.size.width: $width
+  geometry.size.height: $height
+  layout.flow: horizontal
+  appearance.fill.color: #FFFFFF
+  events.custom: [
+    change: { document: desen::Package },
+    delete-selection,
+    rename-label: { subject: text, name: text, index: number? },
+    rename-thing: { command: desen::Command },
+    edit-example: { command: desen::Command, row: text?, index: number },
+    rename-workspace: { file: text, name: text },
+  ]
+  structure.template: true
+  structure.parameters: { $initialDocument: desen::Package, $width: number | fill = fill, $height: number | fill = fill }
+  structure.example: [
+    {
+      name: empty,
+      arguments: { width: 1440, height: 900, initialDocument: get(parse-package({ package.dsn: "desen 1\n\npackage desen/demo\n  version: \"0.0.0\"\n  engine: \"1.0\"\n", "pages/page-1.dsn": "page page-1\n" }), ["document"]) },
+    },
+    {
+      name: in-use,
+      arguments: { width: 1440, height: 900, initialDocument: get(parse-package({ package.dsn: "desen 1\n\npackage desen/sample\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: home\n", "pages/home.dsn": "page home\n\nthing home\n  structure.screen: true\n  geometry.size.width: 320\n  layout.distribution.gap: 12\n  layout.distribution.padding: 16\n  appearance.fill.color: #FFFFFF\n\n  thing title\n    content.text.value: \"Home\"\n    content.text.size: 20\n    content.text.weight: 600\n\n  thing featured\n    title: \"Featured\"\n    structure.instance: card\n\n  thing drafts\n    existence.mounted: false\n\n    thing draft\n      title: \"Draft\"\n      structure.instance: card\n", "templates/card.dsn": "thing card\n  layout.distribution.gap: 4\n  layout.distribution.padding: 12\n  appearance.fill.color: #F2F2F2\n  appearance.border.radius: 8\n  structure.template: true\n  structure.parameters: \{ $title: text \}\n\n  thing heading\n    content.text.value: $title\n    content.text.size: 14\n    content.text.weight: 600\n\n  thing body\n    content.text.value: \"A card of the sample.\"\n    content.text.size: 12\n    content.text.fill: #6B6B6B\n" }), ["document"]) },
+      states: { "editor-workspace@state.local:$selection": { id: "pages/home.dsn#home[default]/title", canvas: true } },
+    },
+  ]
+
+  thing sidebar
+    geometry.size.width: 240
+    geometry.size.height: fill
+    appearance.fill.color: #F7F7F7
+    appearance.border.width.end: 1
+    appearance.border.color: #E3E3E3
+
+    thing project-panel
+      geometry.size.max.height: 35%
+      scroll.scrollable: true
+      structure.slot: project
+
+    thing entry
+      key: "Entry"
+      kind: entry
+      subject: "package.dsn#manifest/option:entry"
+      structure.instance: property-row
+
+    thing declarations
+      document: {
+        language: 0,
+        manifest: {
+          owner: "",
+          name: "",
+          options: {},
+          uses: none,
+          renames: none,
+          note: none,
+          file: none,
+        },
+        contract: none,
+        types: none,
+        variables: {},
+        pages: {},
+        templates: {},
+        samples: {},
+        images: [],
+        vectors: [],
+        fonts: [],
+        dependencies: {},
+        embedded: {},
+      }
+      structure.instance: declaration-editor
+
+    thing pages-panel
+      layout.distribution.gap: 2
+      layout.distribution.padding: 8
+
+      thing header
+        layout.flow: horizontal
+        layout.distribution.alignment: center
+
+        thing title
+          geometry.size.width: fill
+          layout.distribution.padding.horizontal: 8
+          layout.distribution.padding.vertical: 4
+          content.text.value: "Pages"
+          content.text.weight: 600
+          content.text.size: 11
+          content.text.fill: #6B6B6B
+          accessibility.role: heading
+
+        thing create-page
+          label: "+ Page"
+          structure.instance: tool-button
+
+      thing page
+        label: "home"
+        structure.instance: page-item
+
+    thing templates-panel
+      geometry.size.max.height: 220
+      layout.distribution.gap: 2
+      layout.distribution.padding: 8
+
+      thing header
+        thing title
+
+        thing create-template
+
+      thing template
+
+    thing layers-panel
+      thing title
+
+      thing add-root
+
+      thing add-example
+
+      thing layer
+
+  thing stage
+    thing workspace
+      thing board
+
+      thing hover
+
+      thing instance-child-mark
+
+      thing selection
+
+      thing overlay
+        thing name
+
+    thing toolbar
+
+  thing properties-panel

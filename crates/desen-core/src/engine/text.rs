@@ -3,11 +3,16 @@
 
 use crate::layout::{Direction, Length};
 use crate::leaf;
+use crate::paint::Paint;
 use crate::text::BundledFamily;
-use crate::text::paragraph::{Overflow, ParagraphKind, TextAlign, TextStyle, VerticalAlign, Wrapping};
-use crate::value::Value;
+use crate::text::paragraph::{
+    DecorationLine, Overflow, ParagraphKind, TextAlign, TextSpan, TextStyle, VerticalAlign, Wrapping,
+};
+use crate::value::{Record, Value};
+use desen_frame::Rgba8;
+use std::collections::BTreeMap;
 
-use super::style::{Leaves, length};
+use super::style::{Leaves, color, length, solid_paint};
 
 fn symbol(value: &Value) -> Option<&str> {
     match value {
@@ -36,6 +41,7 @@ pub fn text_style(leaves: &mut dyn Leaves, direction: Direction) -> TextStyle {
     let max_lines = number(&leaves.leaf(leaf!("content.text.max-lines")))
         .map(|n| if n >= f64::from(u32::MAX) { u32::MAX } else { n.floor().max(1.0) as u32 });
     let style = TextStyle {
+        secure: false,
         family,
         weight: number(&leaves.leaf(leaf!("content.text.weight"))).unwrap_or(defaults.weight),
         italic: matches!(leaves.leaf(leaf!("content.text.italic")), Value::Boolean(true)),
@@ -82,6 +88,174 @@ pub fn paragraph_kind(leaves: &mut dyn Leaves) -> ParagraphKind {
     }
 }
 
+fn decoration(value: &Value) -> Option<DecorationLine> {
+    match symbol(value) {
+        Some("underline") => Some(DecorationLine::Underline),
+        Some("strikethrough") => Some(DecorationLine::Strikethrough),
+        Some("overline") => Some(DecorationLine::Overline),
+        _ => None,
+    }
+}
+
+#[derive(Default)]
+struct RunFields {
+    family: Option<BundledFamily>,
+    weight: Option<f64>,
+    italic: Option<bool>,
+    size: Option<f64>,
+    tracking: Option<Length>,
+    fill: Option<Paint>,
+    background: Option<Rgba8>,
+    decoration: Option<DecorationLine>,
+}
+
+impl RunFields {
+    fn read(run: &Record, styles: Option<&Record>) -> Self {
+        let kind = run.get("kind").and_then(symbol);
+        let named = kind.and_then(|kind| styles.and_then(|styles| styles.get(kind))).and_then(|v| match v {
+            Value::Record(record) => Some(&**record),
+            _ => None,
+        });
+        let field = |key: &str| {
+            run.get(key)
+                .filter(|v| !matches!(v, Value::None))
+                .or_else(|| named.and_then(|r| r.get(key)).filter(|v| !matches!(v, Value::None)))
+        };
+        Self {
+            family: field("font")
+                .and_then(symbol)
+                .map(|s| if s == "mono" { BundledFamily::Mono } else { BundledFamily::Sans })
+                .or((kind == Some("code")).then_some(BundledFamily::Mono)),
+            weight: field("weight").and_then(number).or((kind == Some("bold")).then_some(700.0)),
+            italic: field("italic")
+                .and_then(|v| match v {
+                    Value::Boolean(b) => Some(*b),
+                    _ => None,
+                })
+                .or((kind == Some("italic")).then_some(true)),
+            size: field("size").and_then(number),
+            tracking: field("tracking").and_then(length),
+            fill: field("fill").and_then(solid_paint),
+            background: field("background").and_then(color),
+            decoration: field("decoration").and_then(decoration).or(match kind {
+                Some("link") => Some(DecorationLine::Underline),
+                Some("strikethrough") => Some(DecorationLine::Strikethrough),
+                _ => None,
+            }),
+        }
+    }
+}
+
+#[derive(Default)]
+struct RunStack {
+    family: BTreeMap<usize, BundledFamily>,
+    weight: BTreeMap<usize, f64>,
+    italic: BTreeMap<usize, bool>,
+    size: BTreeMap<usize, f64>,
+    tracking: BTreeMap<usize, Length>,
+    fill: BTreeMap<usize, Paint>,
+    background: BTreeMap<usize, Rgba8>,
+    decoration: BTreeMap<usize, DecorationLine>,
+}
+
+fn stack<T: Clone>(values: &mut BTreeMap<usize, T>, index: usize, value: &Option<T>, insert: bool) {
+    if insert {
+        if let Some(value) = value {
+            values.insert(index, value.clone());
+        }
+    } else {
+        values.remove(&index);
+    }
+}
+
+impl RunStack {
+    fn change(&mut self, index: usize, fields: &RunFields, insert: bool) {
+        stack(&mut self.family, index, &fields.family, insert);
+        stack(&mut self.weight, index, &fields.weight, insert);
+        stack(&mut self.italic, index, &fields.italic, insert);
+        stack(&mut self.size, index, &fields.size, insert);
+        stack(&mut self.tracking, index, &fields.tracking, insert);
+        stack(&mut self.fill, index, &fields.fill, insert);
+        stack(&mut self.background, index, &fields.background, insert);
+        stack(&mut self.decoration, index, &fields.decoration, insert);
+    }
+
+    fn span(
+        &self,
+        start: usize,
+        end: usize,
+        base: &TextStyle,
+        base_decoration: Option<DecorationLine>,
+    ) -> TextSpan {
+        TextSpan {
+            start,
+            end,
+            style: TextStyle {
+                family: self.family.last_key_value().map_or(base.family, |(_, v)| *v),
+                weight: self.weight.last_key_value().map_or(base.weight, |(_, v)| *v),
+                italic: self.italic.last_key_value().map_or(base.italic, |(_, v)| *v),
+                size: self.size.last_key_value().map_or(base.size, |(_, v)| *v),
+                tracking: self.tracking.last_key_value().map_or(base.tracking, |(_, v)| *v),
+                ..*base
+            }
+            .sanitized(),
+            fill: self.fill.last_key_value().map(|(_, v)| v.clone()),
+            background: self.background.last_key_value().map(|(_, v)| *v),
+            decoration: self.decoration.last_key_value().map(|(_, v)| *v).or(base_decoration),
+        }
+    }
+}
+
+/// Resolve overlapping runs with one ordered stack per field. Work follows
+/// authored boundaries rather than comparing every run with every grapheme.
+pub fn text_spans(leaves: &mut dyn Leaves, base: &TextStyle, text: &str) -> Vec<TextSpan> {
+    let runs = leaves.leaf(leaf!("content.text.runs"));
+    let styles = leaves.leaf(leaf!("content.text.run-styles"));
+    let styles = match &styles {
+        Value::Record(r) => Some(&**r),
+        _ => None,
+    };
+    let base_decoration = decoration(&leaves.leaf(leaf!("content.text.decoration.line")));
+    let Value::List(runs) = runs else { return Vec::new() };
+    if runs.is_empty() {
+        return Vec::new();
+    }
+    let count = crate::unicode::graphemes(text).count();
+    let mut fields = Vec::new();
+    let mut events: BTreeMap<usize, Vec<(usize, bool)>> = BTreeMap::new();
+    for run in runs.iter() {
+        let Value::Record(run) = run else { continue };
+        let index =
+            |key| run.get(key).and_then(number).map(|n| n.max(0.0).min(count as f64).floor() as usize);
+        let (Some(start), Some(end)) = (index("start"), index("end")) else { continue };
+        if start >= end {
+            continue;
+        }
+        let i = fields.len();
+        fields.push(RunFields::read(run, styles));
+        events.entry(start).or_default().push((i, true));
+        events.entry(end).or_default().push((i, false));
+    }
+    let mut active = RunStack::default();
+    let mut previous = 0;
+    let mut out = Vec::new();
+    for (at, changes) in events {
+        if previous < at {
+            out.push(active.span(previous, at, base, base_decoration));
+        }
+        for (i, insert) in changes {
+            if let Some(fields) = fields.get(i) {
+                active.change(i, fields, insert);
+            }
+        }
+        previous = at;
+    }
+    if previous < count {
+        out.push(active.span(previous, count, base, base_decoration));
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
@@ -125,6 +299,7 @@ mod tests {
         assert_eq!(
             style,
             TextStyle {
+                secure: false,
                 family: BundledFamily::Mono,
                 weight: 600.0,
                 italic: true,

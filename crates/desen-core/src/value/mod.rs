@@ -191,6 +191,8 @@ pub struct Record {
     index: Option<BTreeMap<Rc<str>, usize>>,
     /// How deep the record nests, once known; see `Value::nesting`.
     depth: Cell<Option<usize>>,
+    /// Whether a child contains a runtime reference, once observed.
+    references: Cell<Option<bool>>,
 }
 
 /// Up to this many entries a scan is cheaper than an index.
@@ -198,7 +200,16 @@ const INDEXED: usize = 16;
 
 impl Record {
     pub fn new() -> Self {
-        Record { entries: Vec::new(), index: None, depth: Cell::new(Some(1)) }
+        Self::with_capacity(0)
+    }
+
+    pub fn with_capacity(capacity: usize) -> Self {
+        Record {
+            entries: Vec::with_capacity(capacity),
+            index: None,
+            depth: Cell::new(Some(1)),
+            references: Cell::new(None),
+        }
     }
 
     fn position(&self, key: &str) -> Option<usize> {
@@ -210,6 +221,7 @@ impl Record {
 
     /// Inserts or replaces; a replaced key keeps its first position.
     pub fn insert(&mut self, key: Rc<str>, value: Value) {
+        self.references.set(None);
         if let Some(entry) = self.position(&key).and_then(|i| self.entries.get_mut(i)) {
             entry.1 = value;
             // The replaced value may have been the deepest.
@@ -221,6 +233,10 @@ impl Record {
         }
         if let Some(index) = &mut self.index {
             index.insert(key.clone(), self.entries.len());
+        }
+        #[cfg(test)]
+        if !self.entries.is_empty() && self.entries.len() == self.entries.capacity() {
+            RECORD_GROWTHS.with(|growths| growths.set(growths.get() + 1));
         }
         self.entries.push((key, value));
         if self.index.is_none() && self.entries.len() > INDEXED {
@@ -268,7 +284,8 @@ impl std::fmt::Debug for Record {
 
 impl FromIterator<(Rc<str>, Value)> for Record {
     fn from_iter<I: IntoIterator<Item = (Rc<str>, Value)>>(iter: I) -> Self {
-        let mut record = Record::new();
+        let iter = iter.into_iter();
+        let mut record = Record::with_capacity(iter.size_hint().0);
         for (key, value) in iter {
             record.insert(key, value);
         }
@@ -297,6 +314,24 @@ pub struct Expr(Rc<Nested<Node>>);
 struct Nested<T> {
     value: T,
     depth: usize,
+    references: Cell<Option<bool>>,
+}
+
+#[cfg(test)]
+thread_local! {
+    static REFERENCE_SCANS: Cell<usize> = const { Cell::new(0) };
+    pub(crate) static RECORD_GROWTHS: Cell<usize> = const { Cell::new(0) };
+}
+
+fn cached_references(cache: &Cell<Option<bool>>, find: impl FnOnce() -> bool) -> bool {
+    if let Some(found) = cache.get() {
+        return found;
+    }
+    #[cfg(test)]
+    REFERENCE_SCANS.with(|scans| scans.set(scans.get() + 1));
+    let found = find();
+    cache.set(Some(found));
+    found
 }
 
 impl std::ops::Deref for List {
@@ -442,7 +477,7 @@ impl Value {
 
     pub fn list(items: Vec<Value>) -> Value {
         let depth = items.iter().map(Value::nesting).max().unwrap_or(0).saturating_add(1);
-        Value::List(List(Rc::new(Nested { value: items, depth })))
+        Value::List(List(Rc::new(Nested { value: items, depth, references: Cell::new(None) })))
     }
 
     pub fn record(record: Record) -> Value {
@@ -451,8 +486,34 @@ impl Value {
 
     pub fn expr(node: Node) -> Value {
         let mut deepest = 0;
-        for_each_child(&node, &mut |child| deepest = deepest.max(child.nesting()));
-        Value::Expr(Expr(Rc::new(Nested { value: node, depth: deepest.saturating_add(1) })))
+        for_each_child(&node, &mut |child| {
+            deepest = deepest.max(child.nesting());
+        });
+        Value::Expr(Expr(Rc::new(Nested {
+            value: node,
+            depth: deepest.saturating_add(1),
+            references: Cell::new(None),
+        })))
+    }
+
+    /// Whether retaining this value can retain a runtime reference. Each
+    /// immutable aggregate is inspected only on its first such observation.
+    pub(crate) fn has_runtime_references(&self) -> bool {
+        match self {
+            Value::Thing(_) | Value::File(_) | Value::Handle(_) => true,
+            Value::Record(record) => cached_references(&record.references, || {
+                record.iter().any(|(_, value)| value.has_runtime_references())
+            }),
+            Value::List(list) => {
+                cached_references(&list.0.references, || list.iter().any(Value::has_runtime_references))
+            }
+            Value::Expr(expr) => cached_references(&expr.0.references, || {
+                let mut found = false;
+                for_each_child(expr, &mut |child| found = found || child.has_runtime_references());
+                found
+            }),
+            _ => false,
+        }
     }
 
     /// The nesting depth when already known, without walking the value.
@@ -795,6 +856,52 @@ mod tests {
         let keys: Vec<&str> = record.iter().map(|(k, _)| &**k).collect();
         assert_eq!(keys, ["a", "b"]);
         assert_eq!(record.get("a"), Some(&Value::Number(3.0)));
+        assert!(!Value::record(Record::default()).has_runtime_references());
+        let released = Rc::new(RefCell::new(BTreeSet::new()));
+        let file = Value::File(FileRef::from_shell("x", "", vec![], 7, released.clone()));
+        let handle = Value::Handle(HandleRef::new(8, Type::Any, released.clone()));
+        let thing = Value::Thing(ThingRef { index: 0, generation: 0 });
+        for reference in [file, handle, thing] {
+            record.insert(Rc::from("a"), reference.clone());
+            assert!(Value::record(record.clone()).has_runtime_references());
+            assert!(Value::list(vec![Value::record(record.clone())]).has_runtime_references());
+            let collected: Record = record.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+            assert!(Value::record(collected).has_runtime_references());
+            for position in 0..3 {
+                let mut parts = [Value::None, Value::None, Value::None];
+                parts[position] = reference.clone();
+                let [test, then, otherwise] = parts;
+                assert!(Value::expr(Node::Cond { test, then, otherwise }).has_runtime_references());
+            }
+            assert!(
+                Value::expr(Node::Index { target: Value::None, index: reference }).has_runtime_references()
+            );
+            record.insert(Rc::from("a"), Value::Number(3.0));
+            assert!(!Value::record(record.clone()).has_runtime_references());
+        }
+        assert_eq!(*released.borrow(), BTreeSet::from([7, 8]));
+        assert!(!Value::expr(Node::List { items: vec![Value::None] }).has_runtime_references());
+        REFERENCE_SCANS.with(|scans| scans.set(0));
+        let nested = Value::list(vec![Value::expr(Node::List { items: vec![Value::None] })]);
+        let mut record: Record = [(Rc::from("nested"), nested)].into_iter().collect();
+        assert_eq!(REFERENCE_SCANS.with(Cell::get), 0, "construction does no reference scans");
+        let shared = Value::record(record.clone());
+        for _ in 0..32 {
+            assert!(!shared.clone().has_runtime_references());
+        }
+        assert_eq!(REFERENCE_SCANS.with(Cell::get), 3, "each aggregate is visited once");
+        // A record clone preserves its known result; replacing an entry
+        // invalidates only the clone, while shared children keep theirs.
+        let Value::Record(original) = shared else { unreachable!() };
+        record = (*original).clone();
+        assert!(!Value::record(record.clone()).has_runtime_references());
+        assert_eq!(REFERENCE_SCANS.with(Cell::get), 3);
+        record.insert(Rc::from("extra"), Value::Thing(ThingRef { index: 1, generation: 0 }));
+        assert!(Value::record(record.clone()).has_runtime_references());
+        assert_eq!(REFERENCE_SCANS.with(Cell::get), 4);
+        record.insert(Rc::from("extra"), Value::None);
+        assert!(!Value::record(record).has_runtime_references());
+        assert_eq!(REFERENCE_SCANS.with(Cell::get), 5);
     }
 
     #[test]

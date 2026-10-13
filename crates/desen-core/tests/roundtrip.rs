@@ -48,7 +48,7 @@ fn first_difference(expected: &str, actual: &str) -> String {
 }
 
 fn playground_files() -> Vec<(String, String)> {
-    let root = repo().join("app/app.desen");
+    let root = repo().join("app/project/desen.package");
     let mut files = Vec::new();
     let mut stack = vec![root.clone()];
     while let Some(dir) = stack.pop() {
@@ -83,10 +83,10 @@ fn playground_parses_as_a_package() {
     assert!(diagnostics.is_empty(), "{diagnostics:#?}");
     let package = package.unwrap();
     assert_eq!(package.manifest.owner, "desen");
-    assert_eq!(package.pages.len(), 1);
-    assert_eq!(package.templates.len(), 16);
-    assert_eq!(package.screens().count(), 1);
-    assert_eq!(package.templates().count(), 16);
+    assert_eq!(package.pages.len(), 4);
+    assert_eq!(package.templates.len(), 17);
+    assert_eq!(package.screens().count(), 4);
+    assert_eq!(package.templates().count(), 17);
     let printed = desen_core::syntax::format_package(&package);
     assert_eq!(printed.len(), files.len());
     for ((path, text), (source_path, source)) in printed.iter().zip(&files) {

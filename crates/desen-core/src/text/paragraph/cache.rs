@@ -10,12 +10,17 @@
 //! the lookups made.
 
 use std::collections::BTreeMap;
+use std::mem::size_of;
 use std::rc::Rc;
 
 use crate::text::registry::FontRegistry;
 
-use super::shaping::{ShapeStyle, Shaped, shape_text};
-use super::{Paragraph, ParagraphKind, TextStyle};
+#[cfg(test)]
+use super::shaping::shape_text;
+use super::shaping::{ShapeRange, ShapeStyle, Shaped, shape_ranges, shape_text_spans};
+use super::{Paragraph, ParagraphKind, TextSpan, TextStyle};
+
+type ShapeKey = (ShapeStyle, Vec<ShapeRange>);
 
 /// The part of the budget one entry may take: one long text does not push
 /// out many short ones.
@@ -36,9 +41,9 @@ pub(crate) struct ShapeCache {
     bytes: usize,
     lookups: u64,
     /// By shaping style, then text.
-    kept: BTreeMap<ShapeStyle, BTreeMap<Rc<str>, Kept>>,
+    kept: BTreeMap<ShapeKey, BTreeMap<Rc<str>, Kept>>,
     /// The kept entries by last use, least recent first.
-    by_use: BTreeMap<u64, (ShapeStyle, Rc<str>)>,
+    by_use: BTreeMap<u64, (ShapeKey, Rc<str>)>,
 }
 
 impl ShapeCache {
@@ -49,6 +54,7 @@ impl ShapeCache {
 
     /// The paragraph [`Paragraph::new`] builds from the same input, from
     /// the kept shaping of its text when there is one.
+    #[cfg(test)]
     pub fn paragraph(
         &mut self,
         fonts: &FontRegistry,
@@ -56,13 +62,25 @@ impl ShapeCache {
         style: &TextStyle,
         kind: ParagraphKind,
     ) -> Paragraph {
+        self.paragraph_spans(fonts, text, style, kind, &[])
+    }
+
+    pub fn paragraph_spans(
+        &mut self,
+        fonts: &FontRegistry,
+        text: &Rc<str>,
+        style: &TextStyle,
+        kind: ParagraphKind,
+        spans: &[TextSpan],
+    ) -> Paragraph {
         let style = style.effective(kind);
-        let shaped = self.shaped(fonts, text, ShapeStyle::of(&style));
-        Paragraph::with_shaped(shaped, style, kind)
+        let shaped =
+            self.shaped(fonts, text, (ShapeStyle::of(&style), shape_ranges(spans, ShapeStyle::of(&style))));
+        Paragraph::with_shaped(shaped, style, kind, spans)
     }
 
     /// `text` shaped in `style`: the kept entry, or a new one.
-    fn shaped(&mut self, fonts: &FontRegistry, text: &Rc<str>, style: ShapeStyle) -> Rc<Shaped> {
+    fn shaped(&mut self, fonts: &FontRegistry, text: &Rc<str>, style: ShapeKey) -> Rc<Shaped> {
         self.lookups += 1;
         let now = self.lookups;
         if let Some(kept) = self.kept.get_mut(&style).and_then(|texts| texts.get_mut(&**text)) {
@@ -72,12 +90,13 @@ impl ShapeCache {
             kept.used = now;
             return Rc::clone(&kept.shaped);
         }
-        let shaped = Rc::new(shape_text(fonts, Rc::clone(text), &style));
-        let bytes = shaped.bytes();
+        let shaped = Rc::new(shape_text_spans(fonts, Rc::clone(text), &style.0, &style.1));
+        // Both indexes own the style ranges; include their buffers in the budget.
+        let bytes = shaped.bytes() + 2 * style.1.len() * size_of::<ShapeRange>();
         if bytes <= self.budget / LARGEST_SHARE {
             self.make_room(bytes);
             self.bytes += bytes;
-            self.by_use.insert(now, (style, Rc::clone(text)));
+            self.by_use.insert(now, (style.clone(), Rc::clone(text)));
             let kept = Kept { shaped: Rc::clone(&shaped), bytes, used: now };
             self.kept.entry(style).or_default().insert(Rc::clone(text), kept);
         }
@@ -120,7 +139,11 @@ mod tests {
         let entries: Vec<&Kept> = cache.kept.values().flat_map(BTreeMap::values).collect();
         assert_eq!(entries.len(), cache.by_use.len());
         assert_eq!(entries.iter().map(|k| k.bytes).sum::<usize>(), cache.bytes);
-        assert!(entries.iter().all(|k| k.bytes == k.shaped.bytes()));
+        assert!(entries.iter().all(|k| {
+            cache.by_use.get(&k.used).is_some_and(|(key, _)| {
+                k.bytes == k.shaped.bytes() + 2 * key.1.len() * size_of::<ShapeRange>()
+            })
+        }));
         assert!(entries.iter().all(|k| cache.by_use.get(&k.used).is_some_and(|(_, t)| *t == k.shaped.text)));
         assert!(cache.bytes <= cache.budget);
         assert!(cache.kept.values().all(|texts| !texts.is_empty()));

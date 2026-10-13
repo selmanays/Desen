@@ -1,0 +1,51 @@
+thing editor-workspace
+  structure.template: true
+
+  thing sidebar
+    thing project-panel
+
+    thing entry
+
+    thing declarations
+
+    thing pages-panel
+      thing header
+        thing title
+
+        thing create-page
+
+      thing page
+
+    thing templates-panel
+      thing header
+        thing title
+
+        thing create-template
+
+      thing template
+
+    thing layers-panel
+      thing title
+
+      thing add-root
+
+      thing add-example
+
+      thing layer
+
+  thing stage
+    thing workspace
+      thing board
+
+      thing hover
+
+      thing instance-child-mark
+
+      thing selection
+
+      thing overlay
+        thing name
+
+    thing toolbar
+
+  thing properties-panel

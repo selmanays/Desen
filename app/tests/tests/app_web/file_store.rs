@@ -1,14 +1,13 @@
-//! The App authors its store workflow through normal actions and templates.
-//! Disk receipts are supplied at the public shell boundary, never by changing state.
+//! The designed App sends account saves and history acts through normal HTTP.
+//! Held responses exercise durable receipts without changing authored state.
 use super::*;
-use desen_core::base::archive::{Archive, Entry};
+use desen_core::base::{
+    archive::{Archive, Entry},
+    json::{self, Json},
+};
 use desen_core::value::Value;
-use desen_frame::{DataErrorKind, DataPart, DataReply, ReplyValue, Request, StoreFile, StoreOperation};
+use desen_frame::{HttpBody, HttpMethod, HttpRequest, Request, Response, ResponsePart, StoreOperation};
 
-const FIRST: &str = "r0000000000000001";
-const SECOND: &str = "r0000000000000002";
-const THIRD: &str = "r0000000000000003";
-const STORE: &str = "granted-test-store";
 const SAVE: &str = "sidebar/project-panel/storage-actions/save";
 const HISTORY: &str = "sidebar/project-panel/storage-actions/history";
 const EXPORT: &str = "sidebar/project-panel/storage-actions/export";
@@ -35,315 +34,290 @@ fn start() -> Direct {
     p
 }
 
-pub(super) fn click(p: &mut Direct, path: &str) -> desen_frame::TickOutput {
+fn click(p: &mut Direct, path: &str) -> desen_frame::TickOutput {
     let button = part(p, path);
     p.reveal_sidebar_control(button);
     let (x, y) = p.center(button);
     p.click(x, y)
 }
 
-pub(super) fn request(out: &desen_frame::TickOutput, expected: StoreOperation) -> Request {
+fn request(out: &desen_frame::TickOutput, method: HttpMethod, suffix: &str) -> HttpRequest {
     out.requests
         .iter()
-        .find(|request| matches!(request, Request::Store { operation, .. } if *operation == expected))
-        .unwrap_or_else(|| panic!("expected {expected:?}, got {:?}", out.requests))
-        .clone()
+        .find_map(|request| match request {
+            Request::Http(request) if request.method == method && request.url.ends_with(suffix) => {
+                Some(request.clone())
+            }
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("expected {method:?} {suffix}, got {:?}", out.requests))
 }
 
-fn id(request: &Request) -> u64 {
-    let Request::Store { id, .. } = request else { panic!("a store request") };
-    *id
+fn body(request: &HttpRequest) -> Json {
+    let Some(HttpBody::Bytes(bytes)) = &request.body else { panic!("JSON request body") };
+    json::parse_bytes(bytes).unwrap()
 }
 
-pub(super) fn files(request: &Request) -> Vec<StoreFile> {
-    let Request::Store { files, .. } = request else { panic!("a store request") };
-    files.clone()
-}
-
-pub(super) fn source_archive(files: &[StoreFile]) -> Vec<u8> {
-    Archive::from_entries(
-        files.iter().map(|file| Entry { path: file.path.clone(), bytes: file.bytes.clone() }).collect(),
-    )
-    .unwrap()
-    .to_bytes()
-}
-
-pub(super) fn receipt(revision: &str) -> ReplyValue {
-    ReplyValue::Record(vec![
-        ("store".into(), ReplyValue::Text(STORE.into())),
-        ("location".into(), ReplyValue::Text("Device folder: chosen".into())),
-        ("prefix".into(), ReplyValue::Text("chosen.desen".into())),
-        ("revision".into(), ReplyValue::Text(revision.into())),
-        ("time".into(), ReplyValue::Number(1700000000000.0)),
-        ("label".into(), ReplyValue::None),
-    ])
-}
-
-pub(super) fn read_result(revision: &str, archive: &[u8]) -> ReplyValue {
-    let DataPart::End { value: files } = support::project::directory_reply(0, archive).part else {
-        panic!("directory files")
-    };
-    let ReplyValue::Record(mut fields) = receipt(revision) else { panic!("a receipt") };
-    fields.push(("files".into(), files));
-    ReplyValue::Record(fields)
-}
-
-fn reply(p: &mut Direct, request: &Request, part: DataPart) -> desen_frame::TickOutput {
-    p.t += 1.0;
-    p.engine.send(Message { t: p.t, body: MessageBody::Data(DataReply { request: id(request), part }) });
-    p.tick()
-}
-
-pub(super) fn end(p: &mut Direct, request: &Request, value: ReplyValue) -> desen_frame::TickOutput {
-    reply(p, request, DataPart::End { value })
+fn field(p: &mut Direct, field: &str) -> String {
+    let Some(Value::Record(project)) = p.engine.state(ROOT, "cloud") else { panic!("an account project") };
+    let Some(Value::Text(value)) = project.get(field) else { panic!("project field {field}") };
+    value.to_string()
 }
 
 fn status(p: &Direct) -> String {
-    p.tree().node(&format!("{ROOT}/sidebar/project-panel/save-status")).name.clone()
+    p.tree().node(&format!("{EDITOR_ROOT}/project-controls/save-status")).name.clone()
 }
 
-fn store_revision(p: &mut Direct) -> String {
-    let Some(Value::Record(fields)) = p.engine.state(ROOT, "store") else { panic!("a granted store") };
-    let Some(Value::Text(revision)) = fields.get("revision") else { panic!("a revision") };
-    revision.to_string()
+fn answer(p: &mut Direct, responses: Vec<Response>) -> desen_frame::TickOutput {
+    for response in responses {
+        p.t += 1.0;
+        p.engine.send(Message { t: p.t, body: MessageBody::Response(response) });
+    }
+    p.tick()
 }
 
-pub(super) fn save(p: &mut Direct) -> Request {
-    let request = request(&click(p, SAVE), StoreOperation::Create);
-    end(p, &request, receipt(FIRST));
-    assert_eq!(status(p), "Saved");
-    request
-}
-
-pub(super) fn add(p: &mut Direct) -> Request {
+fn add(p: &mut Direct, id: &str) -> HttpRequest {
     let out = click(p, "sidebar/layers-panel/add-root");
-    if out
-        .requests
-        .iter()
-        .any(|request| matches!(request, Request::Store { operation: StoreOperation::Write, .. }))
-    {
-        return request(&out, StoreOperation::Write);
+    if out.requests.iter().any(|r| matches!(r, Request::Http(r) if r.method == HttpMethod::Put)) {
+        return request(&out, HttpMethod::Put, &format!("/projects/{id}"));
     }
     p.t += 550.0;
-    request(&p.tick(), StoreOperation::Write)
+    request(&p.tick(), HttpMethod::Put, &format!("/projects/{id}"))
 }
 
 #[test]
-fn one_open_action_reads_plain_folders_without_inventing_saved_history() {
+fn one_open_action_imports_plain_folders_into_the_authenticated_account() {
     let mut p = Direct::launch_blank_in(archive(), Vec::new(), environment());
-    let opening = request(&click(&mut p, "sidebar/project-panel/open"), StoreOperation::Open);
-    let DataPart::End { value: plain_files } = support::project::directory_reply(0, &project()).part else {
-        panic!("plain folder files")
-    };
-    end(&mut p, &opening, ReplyValue::Record(vec![("files".into(), plain_files)]));
+    let button = p.named_control("button", "Open project");
+    let (x, y) = p.center(button);
+    let out = p.click(x, y);
+    let id = out
+        .requests
+        .iter()
+        .find_map(|r| match r {
+            Request::Store { id, operation: StoreOperation::Open, .. } => Some(*id),
+            _ => None,
+        })
+        .expect("normal folder chooser");
+    p.project_reply(support::project::open_reply(id, &project()));
     assert_eq!(open_page(&p), "pages/home.dsn");
     assert_eq!(layer_names(&p), ["card"]);
-    assert_eq!(p.engine.state(ROOT, "store"), Some(Value::None));
-    assert_eq!(p.engine.state(ROOT, "savedDocument"), Some(Value::None));
-    assert_eq!(status(&p), "Not saved yet");
-    save(&mut p);
-    let opening = request(&click(&mut p, "sidebar/project-panel/open"), StoreOperation::Open);
-    end(&mut p, &opening, read_result(SECOND, &project()));
-    assert_eq!(store_revision(&mut p), SECOND);
     assert_eq!(status(&p), "Saved");
-    let opening = request(&click(&mut p, "sidebar/project-panel/open"), StoreOperation::Open);
-    let DataPart::End { value: plain_files } = support::project::directory_reply(0, &project()).part else {
-        panic!("plain folder files")
-    };
-    end(&mut p, &opening, ReplyValue::Record(vec![("files".into(), plain_files)]));
-    assert_eq!(p.engine.state(ROOT, "store"), Some(Value::None));
-    assert_eq!(status(&p), "Not saved yet");
-    let editing = click(&mut p, "sidebar/layers-panel/add-root");
-    assert!(!editing.requests.iter().any(|request| matches!(request, Request::Store { .. })));
-    p.t += 550.0;
-    assert!(!p.tick().requests.iter().any(|request| matches!(request, Request::Store { .. })));
+    assert_eq!(p.engine.state(ROOT, "savedDocument"), p.engine.state(ROOT, "document"));
+    let project_id = field(&mut p, "id");
+    let cloud = p.cloud.as_mut().unwrap();
+    assert!(cloud.requests.iter().any(|r| r.method == HttpMethod::Post && r.url.ends_with("/projects")));
+    let history = cloud.api("GET", &format!("/app/v1/projects/{project_id}/history"), Json::Null);
+    let Json::Array(rows) = json::parse_bytes(&history.body).unwrap() else { panic!("durable history") };
+    assert_eq!(rows.len(), 1, "import starts account history rather than inventing folder revisions");
 }
 
 #[test]
 fn saving_a_project_sends_canonical_files_and_waits_for_the_durable_receipt() {
     let mut p = start();
-    assert_eq!(status(&p), "Not saved yet");
-    assert!(!click(&mut p, EXPORT).requests.iter().any(|r| matches!(r, Request::Store { .. })));
-    let saving = request(&click(&mut p, SAVE), StoreOperation::Create);
-    let Request::Store { store, prefix, revision, files: written, .. } = &saving else { panic!("store") };
-    assert_eq!(store, &None);
-    assert_eq!(prefix.as_deref(), Some("chosen.desen"));
-    assert_eq!(revision, &None);
+    let id = field(&mut p, "id");
+    let before = field(&mut p, "revision");
+    let saved = p.engine.state(ROOT, "savedDocument").unwrap();
+    let mut cloud = p.cloud.take().unwrap();
+    let saving = add(&mut p, &id);
+    assert!(
+        p.tree()
+            .node(&control_identity(EXPORT))
+            .states
+            .iter()
+            .any(|(name, value)| name == "disabled" && value == "true"),
+        "export waits for the durable snapshot"
+    );
+    let input = body(&saving);
+    assert_eq!(input.get("revision"), Some(&Json::String(before.clone())));
+    let source = input.get("files").unwrap().get("source").unwrap();
+    let Json::Object(files) = source else { panic!("source files") };
     assert_eq!(
-        written.iter().map(|file| file.path.as_str()).collect::<Vec<_>>(),
+        files.iter().map(|(path, _)| path.as_str()).collect::<Vec<_>>(),
         ["package.dsn", "pages/home.dsn"]
     );
-    for file in written {
-        let (parsed, _) = desen_core::syntax::parse_file(&file.path, &file.bytes);
-        let canonical = desen_core::syntax::format_file(&parsed.unwrap()).unwrap();
-        assert_eq!(file.bytes, canonical.as_bytes(), "{} is canonical", file.path);
-    }
-    let (_, diagnostics) = desen_core::check::check_folder(
-        &written.iter().map(|file| (file.path.clone(), file.bytes.clone())).collect::<Vec<_>>(),
-        &[],
-    );
+    let written = files
+        .iter()
+        .map(|(path, value)| {
+            let Json::String(text) = value else { panic!("source text") };
+            let (parsed, _) = desen_core::syntax::parse_file(path, text.as_bytes());
+            assert_eq!(
+                text,
+                &desen_core::syntax::format_file(&parsed.unwrap()).unwrap(),
+                "{path} is canonical"
+            );
+            (path.clone(), text.as_bytes().to_vec())
+        })
+        .collect::<Vec<_>>();
+    let (_, diagnostics) = desen_core::check::check_folder(&written, &[]);
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
     assert_eq!(status(&p), "Saving…");
-    assert_eq!(p.engine.state(ROOT, "store"), Some(Value::None));
-    assert_eq!(p.engine.state(ROOT, "savedDocument"), Some(Value::None));
-    end(&mut p, &saving, receipt(FIRST));
+    assert_eq!(field(&mut p, "revision"), before);
+    assert_eq!(p.engine.state(ROOT, "savedDocument"), Some(saved));
+    answer(&mut p, cloud.respond(&saving));
     assert_eq!(status(&p), "Saved");
-    assert_eq!(store_revision(&mut p), FIRST);
+    assert_ne!(field(&mut p, "revision"), before);
     assert_eq!(p.engine.state(ROOT, "savedDocument"), p.engine.state(ROOT, "document"));
-    let export = request(&click(&mut p, EXPORT), StoreOperation::Export);
-    assert!(matches!(export, Request::Store { store: Some(ref token), .. } if token == STORE));
 }
 
 #[test]
 fn autosaving_preserves_edits_made_while_the_previous_snapshot_is_writing() {
     let mut p = start();
-    save(&mut p);
-    let first_write = add(&mut p);
+    let id = field(&mut p, "id");
+    let before = field(&mut p, "revision");
+    let mut cloud = p.cloud.take().unwrap();
+    let first_write = add(&mut p, &id);
     let first_document = p.engine.state(ROOT, "document").unwrap();
-    assert!(matches!(first_write, Request::Store { revision: Some(ref base), .. } if base == FIRST));
+    assert_eq!(body(&first_write).get("revision"), Some(&Json::String(before)));
     let pending = p.engine.state(ROOT, "writing").unwrap();
     let later = click(&mut p, "sidebar/layers-panel/add-root");
-    assert!(!later.requests.iter().any(|r| matches!(r, Request::Store { .. })));
-    let newer_document = p.engine.state(ROOT, "document").unwrap();
-    assert_ne!(first_document, newer_document);
+    assert!(!later.requests.iter().any(|r| matches!(r, Request::Http(_))));
+    let newer = p.engine.state(ROOT, "document").unwrap();
+    assert_ne!(first_document, newer);
     assert_eq!(p.engine.state(ROOT, "writing"), Some(pending));
-    let out = end(&mut p, &first_write, receipt(SECOND));
+    let out = answer(&mut p, cloud.respond(&first_write));
+    let second = field(&mut p, "revision");
     assert_eq!(p.engine.state(ROOT, "savedDocument"), Some(first_document));
-    assert_eq!(p.engine.state(ROOT, "document"), Some(newer_document.clone()));
-    let next_write = if out
-        .requests
-        .iter()
-        .any(|r| matches!(r, Request::Store { operation: StoreOperation::Write, .. }))
-    {
-        request(&out, StoreOperation::Write)
+    assert_eq!(p.engine.state(ROOT, "document"), Some(newer.clone()));
+    let next = if out.requests.iter().any(|r| matches!(r, Request::Http(r) if r.method == HttpMethod::Put)) {
+        request(&out, HttpMethod::Put, &format!("/projects/{id}"))
     } else {
         p.t += 550.0;
-        request(&p.tick(), StoreOperation::Write)
+        request(&p.tick(), HttpMethod::Put, &format!("/projects/{id}"))
     };
-    assert!(matches!(next_write, Request::Store { revision: Some(ref base), .. } if base == SECOND));
-    end(&mut p, &next_write, receipt(THIRD));
-    assert_eq!(p.engine.state(ROOT, "savedDocument"), Some(newer_document));
+    assert_eq!(body(&next).get("revision"), Some(&Json::String(second)));
+    answer(&mut p, cloud.respond(&next));
+    assert_eq!(p.engine.state(ROOT, "savedDocument"), Some(newer));
     assert_eq!(status(&p), "Saved");
 }
 
 #[test]
-fn failed_and_cancelled_store_writes_keep_the_unsaved_draft_and_last_saved_head() {
+fn failed_and_conflicting_cloud_writes_keep_the_unsaved_draft_and_last_saved_head() {
     let mut p = start();
-    let document = p.engine.state(ROOT, "document").unwrap();
-    let first = request(&click(&mut p, SAVE), StoreOperation::Create);
-    reply(&mut p, &first, DataPart::Cancelled);
-    assert_eq!(p.engine.state(ROOT, "document"), Some(document));
-    assert_eq!(p.engine.state(ROOT, "store"), Some(Value::None));
-    assert_eq!(status(&p), "Not saved yet");
-    save(&mut p);
-    let writing = add(&mut p);
-    let edited = p.engine.state(ROOT, "document").unwrap();
+    let id = field(&mut p, "id");
+    let before = field(&mut p, "revision");
     let saved = p.engine.state(ROOT, "savedDocument").unwrap();
-    reply(
+    let _cloud = p.cloud.take().unwrap();
+    let first = add(&mut p, &id);
+    let document = p.engine.state(ROOT, "document").unwrap();
+    answer(
         &mut p,
-        &writing,
-        DataPart::Error { kind: DataErrorKind::Denied, message: "permission lost".into() },
+        vec![Response {
+            request: first.id,
+            part: ResponsePart::Error { reason: desen_frame::NetworkFailure::Network },
+        }],
     );
-    assert_eq!(p.engine.state(ROOT, "document"), Some(edited));
+    assert_eq!(p.engine.state(ROOT, "document"), Some(document));
+    assert_eq!(field(&mut p, "revision"), before);
+    assert_eq!(p.engine.state(ROOT, "savedDocument"), Some(saved.clone()));
+    let writing = request(&click(&mut p, SAVE), HttpMethod::Put, &format!("/projects/{id}"));
+    answer(
+        &mut p,
+        vec![
+            Response { request: writing.id, part: ResponsePart::Head { status: 409, headers: Vec::new() } },
+            Response { request: writing.id, part: ResponsePart::End },
+        ],
+    );
     assert_eq!(p.engine.state(ROOT, "savedDocument"), Some(saved));
-    assert_eq!(store_revision(&mut p), FIRST);
+    assert_eq!(field(&mut p, "revision"), before);
     assert_eq!(status(&p), "Save failed");
     p.t += 2000.0;
     assert!(
-        !p.tick().requests.iter().any(|r| matches!(r, Request::Store { .. })),
-        "failure cannot produce autosave success"
+        !p.tick().requests.iter().any(|r| matches!(r, Request::Http(_))),
+        "failed save cannot be treated as durable success"
     );
 }
 
 #[test]
 fn project_history_is_a_designed_template_and_named_points_carry_the_entered_label() {
     let mut p = start();
-    save(&mut p);
-    let listing = request(&click(&mut p, HISTORY), StoreOperation::History);
+    let id = field(&mut p, "id");
+    let before = field(&mut p, "revision");
+    click(&mut p, HISTORY);
     assert!(p.engine.find(&format!("{ROOT}/project-history")).is_some());
-    end(
-        &mut p,
-        &listing,
-        ReplyValue::List(vec![ReplyValue::Record(vec![
-            ("revision".into(), ReplyValue::Text(FIRST.into())),
-            ("time".into(), ReplyValue::Number(1700000000000.0)),
-            ("label".into(), ReplyValue::None),
-        ])]),
-    );
     p.save("app-project-history");
     let field = p.engine.find(&format!("{ROOT}/project-history/.name/text")).unwrap();
     p.commit(field, "Checkout complete");
-    let named = request(&click(&mut p, "project-history/.checkpoint"), StoreOperation::Write);
-    assert!(
-        matches!(named, Request::Store { label: Some(ref label), revision: Some(ref base), .. } if label == "Checkout complete" && base == FIRST)
-    );
-    assert_eq!(status(&p), "Saving…");
-    end(&mut p, &named, receipt(SECOND));
-    assert_eq!(store_revision(&mut p), SECOND);
+    click(&mut p, "project-history/.checkpoint");
+    assert_ne!(self::field(&mut p, "revision"), before);
+    let history = p.cloud.as_mut().unwrap().api("GET", &format!("/app/v1/projects/{id}/history"), Json::Null);
+    let Json::Array(rows) = json::parse_bytes(&history.body).unwrap() else { panic!("history") };
+    assert!(rows.iter().any(|row| row.get("label") == Some(&Json::String("Checkout complete".into()))));
 }
 
 #[test]
 fn restoring_a_revision_keeps_the_current_head_and_creates_a_new_undoable_edit() {
     let mut p = start();
-    let initial = save(&mut p);
-    let edited = add(&mut p);
+    let id = field(&mut p, "id");
+    let initial = field(&mut p, "revision");
+    let original = p.engine.state(EDITOR_ROOT, "document").unwrap();
+    p.add_root("newer");
+    click(&mut p, SAVE);
+    let current = field(&mut p, "revision");
     let newer = p.engine.state(ROOT, "document").unwrap();
-    end(&mut p, &edited, receipt(SECOND));
-    let listing = request(&click(&mut p, HISTORY), StoreOperation::History);
-    end(
-        &mut p,
-        &listing,
-        ReplyValue::List(vec![ReplyValue::Record(vec![
-            ("revision".into(), ReplyValue::Text(FIRST.into())),
-            ("time".into(), ReplyValue::Number(1700000000000.0)),
-            ("label".into(), ReplyValue::Text("First draft".into())),
-        ])]),
+    click(&mut p, HISTORY);
+    let mut cloud = p.cloud.take().unwrap();
+    let reading = request(
+        &click(&mut p, &format!("project-history/.revisions/revision{}/restore", key(&initial))),
+        HttpMethod::Get,
+        &format!("/revisions/{initial}"),
     );
-    let restore = request(
-        &click(&mut p, &format!("project-history/.revisions/revision{}/restore", key(FIRST))),
-        StoreOperation::Read,
-    );
-    assert!(matches!(restore, Request::Store { revision: Some(ref rev), .. } if rev == FIRST));
-    let old_files = source_archive(&files(&initial));
-    let out = end(&mut p, &restore, read_result(FIRST, &old_files));
-    assert_eq!(
-        store_revision(&mut p),
-        SECOND,
-        "reading an old revision cannot move the durable head backward"
-    );
+    let out = answer(&mut p, cloud.respond(&reading));
+    assert_eq!(field(&mut p, "revision"), current, "an old revision cannot move the durable head backward");
     assert_ne!(p.engine.state(ROOT, "document"), Some(newer.clone()));
-    let writing = if out
-        .requests
-        .iter()
-        .any(|r| matches!(r, Request::Store { operation: StoreOperation::Write, .. }))
+    assert_eq!(
+        p.engine.state(EDITOR_ROOT, "document"),
+        Some(original),
+        "restoring the original source replaces the private edited document"
+    );
+    assert_eq!(layer_names(&p), ["card"]);
+    let writing = if out.requests.iter().any(|r| matches!(r, Request::Http(r) if r.method == HttpMethod::Put))
     {
-        request(&out, StoreOperation::Write)
+        request(&out, HttpMethod::Put, &format!("/projects/{id}"))
     } else {
         p.t += 550.0;
-        request(&p.tick(), StoreOperation::Write)
+        request(&p.tick(), HttpMethod::Put, &format!("/projects/{id}"))
     };
-    assert!(matches!(writing, Request::Store { revision: Some(ref base), .. } if base == SECOND));
-    end(&mut p, &writing, receipt(THIRD));
+    assert_eq!(body(&writing).get("revision"), Some(&Json::String(current.clone())));
+    answer(&mut p, cloud.respond(&writing));
+    p.cloud = Some(cloud);
+    assert_ne!(field(&mut p, "revision"), current);
+    let history = p.cloud.as_mut().unwrap().api("GET", &format!("/app/v1/projects/{id}/history"), Json::Null);
+    let Json::Array(rows) = json::parse_bytes(&history.body).unwrap() else { panic!("history") };
+    assert!(rows.len() >= 3);
     click(&mut p, "project-history/.header/close");
+    p.show_example("pages/home.dsn#card");
     p.select_root_caption("pages/home.dsn#card");
+    assert!(
+        p.engine
+            .focused()
+            .and_then(|thing| p.engine.identity(thing))
+            .is_some_and(|id| id.starts_with(EDITOR_ROOT)),
+        "the visible canvas caption has editor focus"
+    );
     p.key_with("z", Modifiers { ctrl: true, ..Modifiers::default() });
     p.tick();
     assert_eq!(p.engine.state(ROOT, "document"), Some(newer), "restoration is undoable in the session");
 }
 
 #[test]
-fn opening_a_saved_project_sets_a_fresh_session_baseline_without_losing_durable_identity() {
+fn opening_an_account_project_sets_a_fresh_session_baseline_and_preserves_its_durable_identity() {
     let mut p = start();
-    save(&mut p);
-    let writing = add(&mut p);
-    end(&mut p, &writing, receipt(SECOND));
-    let opening = request(&click(&mut p, "sidebar/project-panel/open"), StoreOperation::Open);
-    end(&mut p, &opening, read_result(FIRST, &project()));
+    p.add_root("older-session");
+    click(&mut p, SAVE);
+    p.open_project(&project());
     let opened = p.engine.state(ROOT, "document").unwrap();
-    assert_eq!(store_revision(&mut p), FIRST);
+    assert_eq!(
+        p.engine.state(EDITOR_ROOT, "document"),
+        Some(opened.clone()),
+        "an identical-source opening applies a new session request"
+    );
+    assert_eq!(layer_names(&p), ["card"]);
+    let id = field(&mut p, "id");
     assert_eq!(status(&p), "Saved");
     p.select_root_caption("pages/home.dsn#card");
     p.key_with("z", Modifiers { ctrl: true, ..Modifiers::default() });
     p.tick();
     assert_eq!(p.engine.state(ROOT, "document"), Some(opened), "undo stops at this opening");
+    assert_eq!(field(&mut p, "id"), id);
 }

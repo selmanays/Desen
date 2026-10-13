@@ -1,9 +1,11 @@
 //! Desen App version 1 criterion (a) at the command level: a brand-new project rebuilt
-//! into the playground's own package K, one UI act at a time.
+//! into the unpublished draft of the playground's own package K, one UI act at a time.
 //!
 //! The script is generated from K (`script`), replayed in the playground's
 //! state through `run-command` (`oracle`), and the result must be K byte for
-//! byte, notes aside (`notes`): no command writes a note (08 §8.3). The
+//! byte, notes aside (`notes`): no command writes a note (08 §8.3). Only
+//! the tool-owned publication version becomes New project's `0.0.0`;
+//! required engine, identity and every design file stay exact. The
 //! coverage guard names every node of K that no act of the UI builds, so a
 //! construct the UI cannot make turns these tests red. Set
 //! `DESEN_REBUILD_SCRIPT=<path>` to write the script as a checklist a human
@@ -50,16 +52,32 @@ use oracle::Files;
 use script::{AnswerKey, Mistake, Step};
 use ui::{Outcome, Ui};
 
-/// K: the playground package's files, as `archive_folder` reads them
-/// (hidden files skipped).
-fn answer_key() -> Vec<(String, Content)> {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../app.desen");
+/// The saved package's exact files, as `archive_folder` reads them.
+fn saved_key() -> Vec<(String, Content)> {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../project/desen.package");
     let archive = desen_core::base::archive::archive_folder(&dir).unwrap();
     archive
         .entries()
         .iter()
         .map(|e| (e.path.clone(), Content::from_bytes(&e.path, e.bytes.clone())))
         .collect()
+}
+
+/// K is a new draft: publication writes `version` (08 §8.3 item 3),
+/// while the UI's New project starts at `0.0.0` (08 §8.11 item 3).
+/// Publication receipts are checked separately by app_web::publication.
+fn answer_key() -> Vec<(String, Content)> {
+    let mut files = saved_key();
+    let mut folder = desen_core::syntax::read_folder(files.clone(), &[]);
+    let (_, version) = folder.package.manifest.options.iter_mut().find(|(key, _)| key == "version").unwrap();
+    version.value = desen_core::value::Value::text("0.0.0");
+    let (_, manifest) = desen_core::syntax::format_package(&folder.package)
+        .into_iter()
+        .find(|(path, _)| path == "package.dsn")
+        .unwrap();
+    let (_, content) = files.iter_mut().find(|(path, _)| path == "package.dsn").unwrap();
+    *content = text(&manifest);
+    files
 }
 
 fn text(t: &str) -> Content {
@@ -106,11 +124,24 @@ fn steps() -> &'static [Step] {
 /// rebuild writes them, writes the thing's lines as they are.
 #[test]
 fn the_answer_key_is_canonical_checked_and_minimally_covered() {
-    let files = answer_key();
+    let files = saved_key();
     let bytes: Vec<(String, Vec<u8>)> = files.iter().map(|(p, c)| (p.clone(), c.bytes().to_vec())).collect();
     let (package, diagnostics) = desen_core::check::check_files(&bytes);
     assert!(diagnostics.is_empty(), "P2: `desen check` finds nothing: {diagnostics:#?}");
     let mut package = package.unwrap();
+    let draft = answer_key();
+    for ((saved_path, saved), (draft_path, drafted)) in files.iter().zip(&draft) {
+        assert_eq!(saved_path, draft_path);
+        if saved_path != "package.dsn" {
+            assert_eq!(saved.bytes(), drafted.bytes(), "every design file stays byte exact");
+        }
+    }
+    let mut draft_manifest = desen_core::syntax::read_folder(draft, &[]).package.manifest;
+    let (_, draft_version) = draft_manifest.options.iter_mut().find(|(key, _)| key == "version").unwrap();
+    assert_eq!(draft_version.value, desen_core::value::Value::text("0.0.0"));
+    draft_version.value =
+        package.manifest.options.iter().find(|(key, _)| key == "version").unwrap().1.value.clone();
+    assert_eq!(draft_manifest, package.manifest, "only the publication version changes");
     let printed = desen_core::syntax::format_package(&package);
     let dsn: Vec<&(String, Vec<u8>)> = bytes.iter().filter(|(p, _)| p.ends_with(".dsn")).collect();
     assert_eq!(printed.len(), dsn.len(), "P1: every .dsn file is printed");
@@ -172,6 +203,84 @@ fn every_node_of_the_answer_key_has_a_step() {
     let uncovered = script::uncovered(&key);
     assert!(uncovered.is_empty(), "no act builds:\n{}", uncovered.join("\n"));
     assert!(!steps().is_empty());
+}
+
+/// B2's trace preserves correspondence between every real backend project,
+/// including projects created by the running UI after the seeded one.
+#[test]
+fn the_cloud_trace_tracks_projects_created_after_the_seed() {
+    use desen_core::base::json::{self, Json};
+    use desen_frame::{Header, HttpBody, HttpMethod, HttpRequest, ResponsePart};
+    use playground_scenario::cloud::{Cloud, ORIGIN};
+
+    fn replay() -> String {
+        let files = Files::from([("package.dsn".into(), PACKAGE.as_bytes().to_vec())]);
+        let mut cloud = Cloud::new();
+        let seeded = cloud.seed(&archive_of(&files), "Seeded");
+        let mut projects = vec![seeded.clone()];
+        let mut bodies = Vec::new();
+        for (index, name) in ["Created A", "Created B"].into_iter().enumerate() {
+            let body = Json::Object(vec![
+                ("name".into(), Json::String(name.into())),
+                ("files".into(), desen_app_server::encode_files(&files)),
+            ]);
+            let request = HttpRequest {
+                id: index as u64 + 1,
+                method: HttpMethod::Post,
+                url: format!("{ORIGIN}/app/v1/projects"),
+                headers: vec![Header { name: "Content-Type".into(), value: "application/json".into() }],
+                body: Some(HttpBody::Bytes(body.to_text().into_bytes())),
+                credentials: Vec::new(),
+                cookies: true,
+                stream: None,
+                timeout: 30_000,
+            };
+            let responses = cloud.respond(&request);
+            assert!(matches!(responses[0].part, ResponsePart::Head { status: 201, .. }));
+            let ResponsePart::Chunk { bytes } = &responses[1].part else { panic!("the real API body") };
+            projects.push(json::parse_bytes(bytes).unwrap());
+            bodies.push(bytes.clone());
+        }
+        let ids = projects
+            .iter()
+            .map(|project| match project.get("id") {
+                Some(Json::String(id)) => id.clone(),
+                _ => panic!("the backend's project ID"),
+            })
+            .collect::<Vec<_>>();
+        assert!(ids[0] != ids[1] && ids[1] != ids[2] && ids[0] != ids[2]);
+        assert_eq!(cloud.project, Some(seeded), "response tracking does not replace the seeded project");
+        let reply = cloud.api("GET", &format!("/app/v1/projects/{}/history", ids[1]), Json::Null);
+        assert_eq!(reply.status, 200);
+        let history = json::parse_bytes(&reply.body).unwrap();
+        let trace = format!(
+            "{:?} {projects:?} {history:?} url {ORIGIN}/app/v1/projects/{} node projects[{}] input7 t16 due500 unknown-id",
+            cloud.account, ids[1], ids[1]
+        );
+        let normalized = cloud.canonical_debug(&trace);
+        for id in &ids {
+            assert!(!normalized.contains(id), "every observed project ID is normalized");
+        }
+        for index in 0..ids.len() {
+            assert!(normalized.contains(&format!("<fixture-project-id-{}>", index + 1)));
+        }
+        assert!(normalized.contains("url https://app.fixture.test/app/v1/projects/<fixture-project-id-2> node projects[<fixture-project-id-2>]"));
+        assert!(normalized.contains("input7 t16 due500 unknown-id"));
+        let Json::Array(revisions) = &history else { panic!("the real history") };
+        let Some(Json::String(revision)) = revisions[0].get("id") else { panic!("the durable revision") };
+        assert!(normalized.contains(revision), "revision identities are kept exact");
+        for project in &projects {
+            let Some(Json::Number(time)) = project.get("time_ms") else { panic!("the server time") };
+            let engine_values = format!("t: {time:?}, due: {time:?}, value: {time:?}");
+            assert_eq!(cloud.canonical_debug(&engine_values), engine_values);
+        }
+        for (body, id) in bodies.iter().zip(&ids[1..]) {
+            assert!(String::from_utf8_lossy(body).contains(id), "API response bytes retain the real ID");
+        }
+        normalized
+    }
+
+    assert_eq!(replay(), replay(), "two real backend sessions have the same engine trace");
 }
 
 const PACKAGE: &str =
@@ -441,14 +550,15 @@ fn the_scripts_mistakes_are_refused_and_change_nothing() {
 }
 
 /// The acts are the playground's own: the rows the script writes through
-/// are the rows the running playground shows, for its entry screen's root,
-/// for an instance on that page, and with a pending row a key row asked
+/// are the rows the running playground shows, for its editor definition's root,
+/// for an instance in that definition, and with a pending row a key row asked
 /// for.
 #[test]
 fn the_scripts_rows_are_the_running_playgrounds() {
-    use playground_scenario::{Session, key};
+    use playground_scenario::{EDITOR_ROOT, Session, key};
     let mut session = Session::start();
     let mut model = Ui::launch(answer_key());
+    assert!(matches!(model.open_page("templates/editor-workspace.dsn"), Outcome::Done | Outcome::Unchanged));
     let package = model.package();
     let things = model.layers(&package);
     let root = things[0].clone();
@@ -458,10 +568,14 @@ fn the_scripts_rows_are_the_running_playgrounds() {
         .into_iter()
         .find(|(_, _, t)| t.property("structure.instance").is_some())
         .map(|(id, _, _)| id)
-        .expect("the entry screen has an instance");
+        .expect("the editor definition has an instance");
     let shown = |session: &Session| -> Vec<String> {
         session
-            .find_all(|i| i.contains("/properties-panel/.group[") && i.contains("/.row[") && i.ends_with(']'))
+            .find_all(|i| {
+                i.starts_with(&format!("{EDITOR_ROOT}/.properties-panel/.group["))
+                    && i.contains("/.row[")
+                    && i.ends_with(']')
+            })
             .into_iter()
             .map(|t| {
                 let identity = session.engine.identity(t).unwrap().to_string();
@@ -538,7 +652,7 @@ fn the_human_short_run_is_cut_from_the_script() {
         let outcome = step.act.perform(&mut ui);
         assert_eq!(outcome, Outcome::Done, "step {}. {}", i + 1, step.act.describe());
     }
-    assert_eq!(run.steps.len(), 83, "the two templates and their Screen instance");
+    assert_eq!(run.steps.len(), 78, "the two control templates and their shared editor instance");
     check_short_run(&ui.document, run);
     assert!(!run.left_out.is_empty());
     let block = short_run::checklist(run);
@@ -570,7 +684,7 @@ fn check_short_run(document: &desen_core::value::Value, run: &short_run::ShortRu
     let (_, folder) =
         ui::parsed(files.iter().map(|(p, b)| (p.clone(), Content::from_bytes(p, b.clone()))).collect());
     let built = &folder.package;
-    let file = "pages/playground.dsn";
+    let file = "templates/editor-workspace.dsn";
     let ours = ui::page_things(built, file);
     let theirs = ui::page_things(key.package(), file);
     let mut toolbar = 0;
@@ -586,7 +700,7 @@ fn check_short_run(document: &desen_core::value::Value, run: &short_run::ShortRu
         };
         assert_eq!(lines(rebuilt, false), lines(thing, true), "the lines of {id}");
     }
-    assert_eq!(toolbar, 1, "the screen holds one toolbar instance");
+    assert_eq!(toolbar, 1, "the editor definition holds one toolbar instance");
 }
 
 /// The short run through the running playground's UI, as the founder does
@@ -819,11 +933,11 @@ fn the_visual_review_frames_the_original() {
 /// row of the drawn `in-use` editor, entered one child per double-click.
 fn review_frames(x: Vec<u8>) {
     use desen_frame::Point;
-    use playground_scenario::{H, ROOT, SOURCE, Session, W};
+    use playground_scenario::{EDITOR_ROOT, H, SOURCE, Session, W};
     let save = |session: &Session, name: &str| png::write(name, W, H, &session.pixels);
     // The selection frame the workspace draws, where it is.
     let mark = |session: &Session| {
-        let selection = format!("{ROOT}/stage/workspace/selection");
+        let selection = format!("{EDITOR_ROOT}/.stage/workspace/selection");
         session.find(|i| i == selection).and_then(|t| session.engine.bounds(t))
     };
     let assert_frame = |actual: Option<desen_core::layout::Rect>,
@@ -845,7 +959,7 @@ fn review_frames(x: Vec<u8>) {
         for _ in 0..20 {
             let canvas = session
                 .engine
-                .bounds(session.engine.find(&format!("{ROOT}/stage/workspace")).unwrap())
+                .bounds(session.engine.find(&format!("{EDITOR_ROOT}/.stage/workspace")).unwrap())
                 .unwrap();
             let b = session.engine.bounds(session.drawn(root, id)).unwrap();
             if b.x >= canvas.x + 12.0
@@ -898,9 +1012,9 @@ fn review_frames(x: Vec<u8>) {
     assert!(b.x >= 0.0 && b.y >= 0.0 && b.x + b.width <= f64::from(W) && b.y + b.height <= f64::from(H));
     save(&session, "rebuild-selected-selection");
 
-    // Clear the selection, then pan the `in-use` example left of where the
-    // Properties panel opens.
-    session.select_row(session.page_row("playground"));
+    // Open the shared editor definition, then pan its `in-use` example
+    // left of where the Properties panel opens.
+    session.select_row(session.page_row("editor-workspace"));
     session.settle();
     let in_use = format!("{SOURCE}[in-use]");
     let page = format!("{in_use}/sidebar/pages-panel/page[\"home\"]");

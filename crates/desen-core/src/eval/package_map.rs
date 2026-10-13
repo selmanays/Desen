@@ -13,8 +13,9 @@
 //! of the argument would be; one that fits but has no normal form (08 §5.2)
 //! reads as [`Unfit::Unprintable`].
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 use crate::base::archive::is_valid_path;
 use crate::syntax::document::{
@@ -24,7 +25,37 @@ use crate::syntax::document::{
 };
 use crate::syntax::folder::{Folder, Vendored};
 use crate::syntax::lexer::{is_name, is_pin};
-use crate::value::{Record, Value};
+use crate::syntax::source::SourceValues;
+use crate::value::{Expr, List, Record, Value};
+
+// Only exact roots produced by this writer can carry file snapshots. Weak
+// identities neither keep documents alive nor transfer to edited record copies.
+const WRITTEN_SIZE: usize = 4;
+
+thread_local! {
+    static WRITTEN: RefCell<Vec<Weak<Record>>> = const { RefCell::new(Vec::new()) };
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(crate) static TREE_VALUES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn written(document: Value) -> Value {
+    if let Value::Record(record) = &document {
+        WRITTEN.with(|roots| {
+            let mut roots = roots.borrow_mut();
+            roots.retain(|root| root.strong_count() != 0);
+            roots.insert(0, Rc::downgrade(record));
+            roots.truncate(WRITTEN_SIZE);
+        });
+    }
+    document
+}
+
+pub(crate) fn has_snapshot(document: &Rc<Record>) -> bool {
+    WRITTEN.with(|roots| roots.borrow().iter().any(|root| root.ptr_eq(&Rc::downgrade(document))))
+}
 
 fn record(fields: Vec<(&str, Value)>) -> Value {
     Value::record(fields.into_iter().map(|(k, v)| (Rc::from(k), v)).collect::<Record>())
@@ -69,7 +100,7 @@ pub fn files_value(files: &[(String, Content)]) -> Value {
 
 /// The `desen::Package` of a folder read (08 §1.2).
 pub fn package_value(folder: &Folder) -> Value {
-    record(document_fields(
+    written(record(document_fields(
         &folder.package,
         [
             list(&folder.images, asset),
@@ -78,18 +109,26 @@ pub fn package_value(folder: &Folder) -> Value {
             map(folder.dependencies.iter(), vendored),
             map(folder.embedded.iter(), vendored),
         ],
-    ))
+        None,
+    )))
 }
 
 /// The document value `original` with `package` as its `.dsn` document:
 /// its assets and vendored folders are `original`'s (what `run-command`
 /// gives back, 05 §15.9).
 pub fn with_package(original: &Record, package: &Package) -> Value {
+    with_package_from(original, None, package)
+}
+
+/// The previous package is the exact writer-produced input, before editor
+/// normalization. A custom document has no such source snapshot.
+pub(crate) fn with_package_from(original: &Record, previous: Option<&Package>, package: &Package) -> Value {
     let kept = |name: &str| original.get(name).cloned().unwrap_or(Value::None);
-    record(document_fields(
+    written(record(document_fields(
         package,
         [kept("images"), kept("vectors"), kept("fonts"), kept("dependencies"), kept("embedded")],
-    ))
+        previous.map(|previous| (original, previous)),
+    )))
 }
 
 /// A `desen::Package`'s fields in 08 §1.2's order: the `.dsn` document's,
@@ -97,22 +136,113 @@ pub fn with_package(original: &Record, package: &Package) -> Value {
 fn document_fields(
     p: &Package,
     [images, vectors, fonts, dependencies, embedded]: [Value; 5],
+    previous: Option<(&Record, &Package)>,
 ) -> Vec<(&'static str, Value)> {
+    let old = |name: &str| previous.and_then(|(original, _)| original.get(name));
+    let source = previous.map(|(_, package)| package);
     vec![
         ("language", Value::Number(f64::from(p.language))),
-        ("manifest", manifest(&p.manifest)),
-        ("contract", p.contract.as_ref().map_or(Value::None, contract)),
-        ("types", p.types.as_ref().map_or(Value::None, type_file)),
-        ("variables", map(p.variables.iter(), collection)),
-        ("pages", map(p.pages.iter(), page)),
-        ("templates", map(p.templates.iter(), tree)),
-        ("samples", map(p.samples.iter(), sample)),
+        ("manifest", snapshot(old("manifest"), source.map(|s| &s.manifest), &p.manifest, manifest)),
+        (
+            "contract",
+            p.contract.as_ref().map_or(Value::None, |current| {
+                snapshot(old("contract"), source.and_then(|s| s.contract.as_ref()), current, contract)
+            }),
+        ),
+        (
+            "types",
+            p.types.as_ref().map_or(Value::None, |current| {
+                snapshot(old("types"), source.and_then(|s| s.types.as_ref()), current, type_file)
+            }),
+        ),
+        ("variables", snapshot_map(old("variables"), source.map(|s| &s.variables), &p.variables, collection)),
+        ("pages", snapshot_map(old("pages"), source.map(|s| &s.pages), &p.pages, page)),
+        ("templates", snapshot_map(old("templates"), source.map(|s| &s.templates), &p.templates, tree)),
+        ("samples", snapshot_map(old("samples"), source.map(|s| &s.samples), &p.samples, sample)),
         ("images", images),
         ("vectors", vectors),
         ("fonts", fonts),
         ("dependencies", dependencies),
         ("embedded", embedded),
     ]
+}
+
+fn snapshot_map<T: PartialEq + SourceValues>(
+    original: Option<&Value>,
+    previous: Option<&BTreeMap<String, T>>,
+    current: &BTreeMap<String, T>,
+    convert: fn(&T) -> Value,
+) -> Value {
+    let original = original.and_then(|value| match value {
+        Value::Record(record) => Some(record),
+        _ => None,
+    });
+    Value::record(
+        current
+            .iter()
+            .map(|(name, value)| {
+                let old = original.and_then(|map| map.get(name));
+                let before = previous.and_then(|map| map.get(name));
+                (Rc::from(name.as_str()), snapshot(old, before, value, convert))
+            })
+            .collect(),
+    )
+}
+
+fn snapshot<T: PartialEq + SourceValues>(
+    original: Option<&Value>,
+    previous: Option<&T>,
+    current: &T,
+    convert: fn(&T) -> Value,
+) -> Value {
+    if let (Some(original), Some(previous)) = (original, previous)
+        && previous == current
+    {
+        let mut before = Vec::new();
+        let mut after = Vec::new();
+        previous.values(&mut before);
+        current.values(&mut after);
+        if before.len() == after.len()
+            && before.into_iter().zip(after).all(|(before, after)| same_order(before, after))
+        {
+            return original.clone();
+        }
+    }
+    convert(current)
+}
+
+/// Source equality must preserve plain record order and value representation,
+/// including records inside expression nodes, just as a compiled input does.
+fn same_order(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Record(a), Value::Record(b)) => {
+            Rc::ptr_eq(a, b)
+                || (a.len() == b.len()
+                    && a.iter().zip(b.iter()).all(|((ak, av), (bk, bv))| ak == bk && same_order(av, bv)))
+        }
+        (Value::List(a), Value::List(b)) => {
+            List::ptr_eq(a, b)
+                || (a.len() == b.len() && a.iter().zip(b.iter()).all(|(a, b)| same_order(a, b)))
+        }
+        (Value::Expr(a), Value::Expr(b)) => {
+            if Expr::ptr_eq(a, b) {
+                return true;
+            }
+            let mut children = Vec::new();
+            crate::syntax::normal::for_each_child(a, &mut |child| children.push(child.clone()));
+            let mut at = 0;
+            let mut same = true;
+            crate::syntax::normal::for_each_child(b, &mut |child| {
+                same &= children.get(at).is_some_and(|a| same_order(a, child));
+                at += 1;
+            });
+            same && at == children.len()
+        }
+        (Value::File(a), Value::File(b)) => {
+            a == b && a.name() == b.name() && a.mime_type() == b.mime_type() && a.bytes() == b.bytes()
+        }
+        _ => std::mem::discriminant(a) == std::mem::discriminant(b),
+    }
 }
 
 fn asset(asset: &Asset) -> Value {
@@ -260,6 +390,8 @@ fn page(page: &DesignPage) -> Value {
 }
 
 fn tree(tree: &ThingTree) -> Value {
+    #[cfg(test)]
+    TREE_VALUES.with(|count| count.set(count.get() + 1));
     thing(tree, tree.root)
 }
 

@@ -1,250 +1,256 @@
-//! The designed publication flow reads a chosen durable revision, then uses
-//! its ordinary contract binding. Fixtures answer only public shell messages.
-use super::file_store::{add, click, end, files, read_result, receipt, request, save, source_archive};
+//! Publication selects a real immutable Cloud revision. The fixture backend
+//! answers public HTTP messages; partial replies stay behind that boundary.
 use super::*;
 use desen_core::base::archive::{Archive, Entry};
-use desen_core::base::{
-    base64,
-    json::{self, Json},
-    sha256,
-};
+use desen_core::base::json::{self, Json};
 use desen_core::value::Value;
-use desen_frame::{
-    HttpBody, HttpMethod, HttpRequest, ReplyValue, Request, Response, ResponsePart, StoreFile, StoreOperation,
-};
+use desen_frame::{HttpBody, HttpMethod, HttpRequest, Request, Response, ResponsePart};
+use desen_store::Files;
 
-const FIRST: &str = "r0000000000000001";
-const SECOND: &str = "r0000000000000002";
-const THIRD: &str = "r0000000000000003";
-const BINDINGS: &[u8] = br#"{
-  "desen": 1,
-  "package": "desen/playground",
-  "api": "http://127.0.0.1:8000",
-  "actions": { "publish": {
-    "post": "/v1/publications",
-    "errors": { "invalid-design": [422], "unauthorized": [401] }
-  } }
-}"#;
 const ASSET: &[u8] = include_bytes!("../../../../crates/desen-render-cpu/tests/reference/rects.png");
 
-fn start() -> Direct {
-    let source = Archive::from_entries(vec![
-        Entry {
-            path: "package.dsn".into(),
-            bytes:
-                b"desen 1\n\npackage test/chosen\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: home\n"
-                    .to_vec(),
-        },
-        Entry {
-            path: "pages/home.dsn".into(),
-            bytes: b"page home\n\nthing home\n  geometry.size: 80\n  structure.screen: true\n".to_vec(),
-        },
-        Entry { path: "assets/images/proof.png".into(), bytes: ASSET.to_vec() },
-    ])
-    .unwrap()
-    .to_bytes();
-    let mut p =
-        Direct::launch_blank_with_bindings(archive(), Vec::new(), environment(), Some(BINDINGS.to_vec()));
-    p.open_project(&source);
+fn project(valid: bool) -> Vec<u8> {
+    let mut files = vec![
+        (
+            "package.dsn".into(),
+            format!(
+                "desen 1\n\npackage test/chosen\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: {}\n",
+                if valid { "home" } else { "missing" }
+            )
+            .into_bytes(),
+        ),
+        (
+            "pages/home.dsn".into(),
+            b"page home\n\nthing home\n  geometry.size: 80\n  structure.screen: true\n".to_vec(),
+        ),
+        ("assets/images/proof.png".into(), ASSET.to_vec()),
+    ];
+    let (parsed, diagnostics) = desen_core::syntax::parse_package(&files);
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    for (path, text) in desen_core::syntax::format_package(&parsed.unwrap()) {
+        files.iter_mut().find(|(file, _)| file == &path).unwrap().1 = text.into_bytes();
+    }
+    Archive::from_entries(files.into_iter().map(|(path, bytes)| Entry { path, bytes }).collect())
+        .unwrap()
+        .to_bytes()
+}
+
+fn start(valid: bool, registry: &str) -> Direct {
+    let app = archive();
+    let bindings = support::cloud::bindings(&app).expect("the App declares account contracts");
+    let mut p = Direct::launch_blank_with_cloud(
+        app,
+        Vec::new(),
+        environment(),
+        Some(bindings),
+        Some(support::cloud::Cloud::with_registry_url(registry)),
+    );
+    p.open_project(&project(valid));
     p
+}
+
+fn field(p: &mut Direct, name: &str) -> String {
+    let Some(Value::Record(cloud)) = p.engine.state(ROOT, "cloud") else { panic!("a saved Cloud project") };
+    let Some(Value::Text(value)) = cloud.get(name) else { panic!("Cloud field {name}") };
+    value.to_string()
 }
 
 fn version(p: &mut Direct) -> Value {
     let mut value = p.engine.state(ROOT, "document").unwrap();
-    for key in ["manifest", "options", "version", "value"] {
-        let Value::Record(fields) = value else { panic!("record at {key}") };
-        value = fields.get(key).unwrap().clone();
+    for name in ["manifest", "options", "version", "value"] {
+        let Value::Record(fields) = value else { panic!("record at {name}") };
+        value = fields.get(name).unwrap().clone();
     }
     value
 }
 
-fn publication(p: &mut Direct, saved: &[StoreFile], selected: &str) -> HttpRequest {
-    let listing = request(&click(p, "sidebar/project-panel/publish"), StoreOperation::History);
-    let revisions = match p.engine.state(ROOT, "store") {
-        Some(Value::Record(fields)) if fields.get("revision") == Some(&Value::text(SECOND)) => {
-            vec![SECOND, FIRST]
-        }
-        _ => vec![FIRST],
-    };
-    end(
-        p,
-        &listing,
-        ReplyValue::List(
-            revisions
-                .into_iter()
-                .map(|revision| {
-                    ReplyValue::Record(vec![
-                        ("revision".into(), ReplyValue::Text(revision.into())),
-                        ("time".into(), ReplyValue::Number(1700000000000.0)),
-                        ("label".into(), ReplyValue::None),
-                    ])
-                })
-                .collect(),
-        ),
-    );
-    click(p, &format!("project-publish/.revisions/revision{}", key(selected)));
-    assert_eq!(p.engine.state(ROOT, "publishRevision"), Some(Value::text(selected)));
-    let reading = request(&click(p, "project-publish/.publish"), StoreOperation::Read);
-    assert!(matches!(&reading, Request::Store { revision: Some(revision), .. } if revision == selected));
-    let out = end(p, &reading, read_result(selected, &source_archive(saved)));
-    out.requests
-        .into_iter()
-        .find_map(|request| match request {
-            Request::Http(request) => Some(request),
-            _ => None,
-        })
-        .expect("publication uses the ordinary HTTP binding")
+fn click(p: &mut Direct, path: &str) -> desen_frame::TickOutput {
+    let button = part(p, path);
+    p.reveal_sidebar_control(button);
+    let (x, y) = p.center(button);
+    p.click(x, y)
 }
 
-fn respond(
-    p: &mut Direct,
-    request: &HttpRequest,
-    parts: impl IntoIterator<Item = ResponsePart>,
-) -> desen_frame::TickOutput {
-    for part in parts {
+fn http(out: &desen_frame::TickOutput, method: HttpMethod, suffix: &str) -> HttpRequest {
+    out.requests
+        .iter()
+        .find_map(|request| match request {
+            Request::Http(request) if request.method == method && request.url.ends_with(suffix) => {
+                Some(request.clone())
+            }
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("expected {method:?} {suffix}, got {:?}", out.requests))
+}
+
+fn body(request: &HttpRequest) -> Json {
+    let Some(HttpBody::Bytes(bytes)) = &request.body else { panic!("ordinary JSON bytes") };
+    json::parse_bytes(bytes).unwrap()
+}
+
+fn publication(p: &mut Direct, selected: &str) -> (HttpRequest, support::cloud::Cloud) {
+    click(p, "sidebar/project-panel/publish");
+    click(p, &format!("project-publish/.revisions/revision{}", key(selected)));
+    assert_eq!(p.engine.state(ROOT, "publishRevision"), Some(Value::text(selected)));
+    let cloud = p.cloud.take().unwrap();
+    let out = click(p, "project-publish/.publish");
+    let request = http(&out, HttpMethod::Post, "/publish");
+    let id = field(p, "id");
+    assert_eq!(request.url, format!("{}/app/v1/projects/{id}/publish", support::cloud::ORIGIN));
+    assert!(request.cookies, "publication uses the authenticated session");
+    assert_eq!(body(&request), Json::Object(vec![("revision".into(), Json::String(selected.into()))]));
+    (request, cloud)
+}
+
+fn respond(p: &mut Direct, replies: impl IntoIterator<Item = Response>) -> desen_frame::TickOutput {
+    for reply in replies {
         p.t += 1.0;
-        p.engine
-            .send(Message { t: p.t, body: MessageBody::Response(Response { request: request.id, part }) });
+        p.engine.send(Message { t: p.t, body: MessageBody::Response(reply) });
     }
     p.tick()
 }
 
-fn metadata(saved: &[StoreFile]) -> Vec<u8> {
-    let published: Vec<_> = saved
+fn reply_json(replies: &[Response]) -> Json {
+    let bytes = replies
         .iter()
-        .map(|file| Entry {
-            path: file.path.clone(),
-            bytes: if file.path == "package.dsn" {
-                String::from_utf8(file.bytes.clone()).unwrap().replace("\"0.0.0\"", "\"1.0.0\"").into_bytes()
-            } else {
-                file.bytes.clone()
-            },
+        .flat_map(|reply| match &reply.part {
+            ResponsePart::Chunk { bytes } => bytes.clone(),
+            _ => Vec::new(),
         })
-        .collect();
-    let archive = Archive::from_entries(published.clone()).unwrap().to_bytes();
-    Json::Object(vec![
-        ("identity".into(), Json::String("test/chosen".into())),
-        ("version".into(), Json::String("1.0.0".into())),
-        ("engine".into(), Json::String("1.0".into())),
-        ("hash".into(), Json::String(sha256::to_hex(&sha256::sha256(&archive)))),
-        (
-            "files".into(),
-            Json::Object(
-                published
-                    .into_iter()
-                    .map(|file| {
-                        let name = file.path.rsplit('/').next().unwrap().to_owned();
-                        let mime = if file.path.ends_with(".png") { "image/png" } else { "text/plain" };
-                        (
-                            file.path,
-                            Json::Object(vec![
-                                ("name".into(), Json::String(name)),
-                                ("type".into(), Json::String(mime.into())),
-                                ("data".into(), Json::String(base64::encode(&file.bytes))),
-                            ]),
-                        )
-                    })
-                    .collect(),
-            ),
-        ),
-    ])
-    .to_text()
-    .into_bytes()
+        .collect::<Vec<_>>();
+    json::parse_bytes(&bytes).unwrap()
+}
+
+fn snapshot(p: &mut Direct) -> Files {
+    let id = field(p, "id");
+    let reply = p.cloud.as_mut().unwrap().api("GET", &format!("/app/v1/projects/{id}"), Json::Null);
+    assert_eq!(reply.status, 200);
+    desen_app_server::decode_files(json::parse_bytes(&reply.body).unwrap().get("files").unwrap()).unwrap()
 }
 
 #[test]
-fn publishing_reads_the_selected_saved_revision_and_sends_actual_binary_file_bytes() {
-    let mut p = start();
-    let initial = save(&mut p);
-    let saved = files(&initial);
-    assert_eq!(saved.iter().find(|file| file.path == "assets/images/proof.png").unwrap().bytes, ASSET);
-    let writing = add(&mut p);
-    end(&mut p, &writing, receipt(SECOND));
+fn the_public_registry_handoff_uses_the_npm_default_without_an_address_argument() {
+    let mut p = start(true, "https://desen.run/");
+    let selected = field(&mut p, "revision");
+    let (request, mut cloud) = publication(&mut p, &selected);
+    let replies = cloud.respond(&request);
+    assert_eq!(reply_json(&replies).get("registry"), Some(&Json::String("https://desen.run/".into())));
+    respond(&mut p, replies);
+    let command = "desen pull test/chosen";
+    assert_eq!(p.tree().node(&format!("{ROOT}/project-publish/.handoff/command/text")).name, command);
+    let out = click(&mut p, "project-publish/.handoff/copy-command");
+    assert!(out.requests.iter().any(|r| matches!(r, Request::ClipboardWrite { text } if text == command)));
+}
+
+#[test]
+fn a_published_design_shows_and_copies_the_command_from_its_actual_registry_receipt() {
+    let registry = "https://packages.example.com/team/";
+    let mut p = start(true, registry);
+    let selected = field(&mut p, "revision");
+    let (request, mut cloud) = publication(&mut p, &selected);
+    assert!(p.engine.find(&format!("{ROOT}/project-publish/.handoff")).is_none());
+    let replies = cloud.respond(&request);
+    assert_eq!(reply_json(&replies).get("registry"), Some(&Json::String(registry.into())));
+    respond(&mut p, replies);
+    let command = "desen pull test/chosen --registry \"https://packages.example.com/team/\"";
+    assert_eq!(p.tree().node(&format!("{ROOT}/project-publish/.handoff/command/text")).name, command);
+    let out = click(&mut p, "project-publish/.handoff/copy-command");
+    assert!(out.requests.iter().any(|r| matches!(r, Request::ClipboardWrite { text } if text == command)));
+}
+
+#[test]
+fn publishing_the_selected_saved_revision_preserves_actual_binary_file_bytes() {
+    let mut p = start(true, "https://registry.fixture.test/");
+    let first = field(&mut p, "revision");
+    let initial = snapshot(&mut p);
+    assert_eq!(initial.get("assets/images/proof.png").unwrap(), ASSET);
+    p.add_root("later-only");
+    click(&mut p, "sidebar/project-panel/storage-actions/save");
+    let second = field(&mut p, "revision");
+    assert_ne!(second, first);
     let current = p.engine.state(ROOT, "document").unwrap();
-    let http = publication(&mut p, &saved, FIRST);
-    assert_eq!(http.method, HttpMethod::Post);
-    assert_eq!(http.url, "http://127.0.0.1:8000/v1/publications");
-    let Some(HttpBody::Bytes(body)) = &http.body else { panic!("JSON bytes") };
-    let json = json::parse_bytes(body).unwrap();
-    let Json::Object(encoded) = json.get("files").unwrap() else { panic!("file map") };
-    assert_eq!(encoded.len(), saved.len());
-    for file in &saved {
-        let entry = json.get("files").unwrap().get(&file.path).unwrap();
-        let Some(Json::String(data)) = entry.get("data") else { panic!("actual base64 bytes") };
-        assert_eq!(
-            base64::decode(data).unwrap(),
-            file.bytes,
-            "{} is the chosen immutable snapshot",
-            file.path
-        );
-    }
-    assert_eq!(version(&mut p), Value::text("0.0.0"));
-    let waiting = respond(
-        &mut p,
-        &http,
-        [
-            ResponsePart::Head { status: 201, headers: Vec::new() },
-            ResponsePart::Chunk { bytes: metadata(&saved) },
-        ],
+    let selection = p.engine.state(EDITOR_ROOT, "selection").unwrap();
+    let (request, mut cloud) = publication(&mut p, &first);
+    let replies = cloud.respond(&request);
+    assert!(matches!(replies[0].part, ResponsePart::Head { status: 201, .. }));
+    let receipt = reply_json(&replies);
+    let published = desen_app_server::decode_files(receipt.get("files").unwrap()).unwrap();
+    assert_eq!(published.get("assets/images/proof.png").unwrap(), ASSET);
+    assert_eq!(
+        published.get("pages/home.dsn"),
+        initial.get("pages/home.dsn"),
+        "the selected immutable revision supplies its source, rather than the current draft"
     );
+    assert!(
+        !String::from_utf8(published.get("pages/home.dsn").unwrap().clone()).unwrap().contains("later-only")
+    );
+    assert_eq!(version(&mut p), Value::text("0.0.0"));
+    let waiting = respond(&mut p, replies[..2].iter().cloned());
     assert!(
         !waiting
             .requests
             .iter()
-            .any(|request| matches!(request, Request::Store { operation: StoreOperation::Write, .. }))
+            .any(|request| matches!(request, Request::Http(request) if request.method == HttpMethod::Put))
     );
     assert_eq!(p.engine.state(ROOT, "document"), Some(current));
     assert_eq!(p.engine.state(ROOT, "published"), Some(Value::None));
-    let out = respond(&mut p, &http, [ResponsePart::End]);
+    let out = respond(&mut p, replies[2..].iter().cloned());
+    assert_eq!(
+        p.engine.state(EDITOR_ROOT, "selection"),
+        Some(selection),
+        "publication keeps the current selection"
+    );
+    assert_eq!(p.engine.state(EDITOR_ROOT, "document"), p.engine.state(ROOT, "document"));
     assert_eq!(version(&mut p), Value::text("1.0.0"));
     assert!(matches!(p.engine.state(ROOT, "published"), Some(Value::Record(_))));
     assert_eq!(p.tree().node(&format!("{ROOT}/project-publish/.result")).name, "Published test/chosen@1.0.0");
+    let id = field(&mut p, "id");
     let out = if out
         .requests
         .iter()
-        .any(|r| matches!(r, Request::Store { operation: StoreOperation::Write, .. }))
+        .any(|r| matches!(r, Request::Http(request) if request.method == HttpMethod::Put))
     {
         out
     } else {
         p.t += 550.0;
         p.tick()
     };
-    let updating = request(&out, StoreOperation::Write);
-    assert!(matches!(&updating, Request::Store { revision: Some(revision), .. } if revision == SECOND));
-    let written = files(&updating);
-    let manifest =
-        String::from_utf8(written.iter().find(|file| file.path == "package.dsn").unwrap().bytes.clone())
-            .unwrap();
+    let updating = http(&out, HttpMethod::Put, &format!("/projects/{id}"));
+    let request_body = body(&updating);
+    assert_eq!(request_body.get("revision"), Some(&Json::String(second.clone())));
+    let written = desen_app_server::decode_files(request_body.get("files").unwrap()).unwrap();
+    let manifest = String::from_utf8(written.get("package.dsn").unwrap().clone()).unwrap();
     assert!(manifest.contains("version: \"1.0.0\""));
     assert!(manifest.contains("engine: \"1.0\""));
-    end(&mut p, &updating, receipt(THIRD));
+    assert!(
+        String::from_utf8(written.get("pages/home.dsn").unwrap().clone()).unwrap().contains("later-only")
+    );
+    respond(&mut p, cloud.respond(&updating));
+    assert_ne!(field(&mut p, "revision"), second);
     assert_eq!(p.engine.state(ROOT, "savedDocument"), p.engine.state(ROOT, "document"));
 }
 
 #[test]
 fn a_publication_error_keeps_the_draft_and_saved_base_without_a_fake_receipt() {
-    let mut p = start();
-    let created = save(&mut p);
+    let mut p = start(false, "https://registry.fixture.test/");
+    let selected = field(&mut p, "revision");
     let before = p.engine.state(ROOT, "document").unwrap();
     let saved = p.engine.state(ROOT, "savedDocument").unwrap();
-    let http = publication(&mut p, &files(&created), FIRST);
-    let out = respond(
-        &mut p,
-        &http,
-        [
-            ResponsePart::Head { status: 422, headers: Vec::new() },
-            ResponsePart::Chunk { bytes: br#"{"error":"design refused"}"#.to_vec() },
-            ResponsePart::End,
-        ],
-    );
+    let (request, mut cloud) = publication(&mut p, &selected);
+    let replies = cloud.respond(&request);
+    assert!(matches!(replies[0].part, ResponsePart::Head { status: 422, .. }));
+    let receipt = reply_json(&replies);
+    let Some(Json::String(message)) = receipt.get("message") else { panic!("the actual backend failure") };
+    let out = respond(&mut p, replies);
     assert_eq!(p.engine.state(ROOT, "document"), Some(before));
     assert_eq!(p.engine.state(ROOT, "savedDocument"), Some(saved));
+    assert_eq!(field(&mut p, "revision"), selected);
     assert_eq!(p.engine.state(ROOT, "published"), Some(Value::None));
-    assert_eq!(p.engine.state(ROOT, "publishError"), Some(Value::text("design refused")));
-    assert_eq!(p.tree().node(&format!("{ROOT}/project-publish/.error")).name, "design refused");
+    assert_eq!(p.engine.state(ROOT, "publishError"), Some(Value::text(message)));
+    assert_eq!(p.tree().node(&format!("{ROOT}/project-publish/.error")).name, *message);
     assert!(
         !out.requests
             .iter()
-            .any(|request| matches!(request, Request::Store { operation: StoreOperation::Write, .. }))
+            .any(|request| matches!(request, Request::Http(request) if request.method == HttpMethod::Put))
     );
 }

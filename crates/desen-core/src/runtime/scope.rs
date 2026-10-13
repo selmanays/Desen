@@ -15,7 +15,7 @@ use super::world::{
     Budget, CanvasEnvironment, CopyId, G, LayerKind, NodeKind, Payload, PayloadCall, Site, World,
 };
 use crate::compile::{DefId, Layer};
-use crate::eval::{Env, EvalError, EvalResult, NodeStatics};
+use crate::eval::{Env, EvalError, EvalResult, NodeStatics, VarRead};
 use crate::reactive::{NodeId, ReadError};
 use crate::schema::{self, Class, Leaf, Runtime as Facet};
 use crate::syntax::node::Node;
@@ -413,6 +413,21 @@ impl Env for Scope<'_, '_> {
         self.lookup(name)
     }
 
+    fn var_read(&mut self, name: &str) -> EvalResult<VarRead> {
+        let found = self
+            .resolve(name)
+            .ok_or_else(|| EvalError::new("D1006", format!("`${name}` is not declared here.")))?;
+        let node = found.node();
+        let (value, ticket) = self.g.read_deferred(node, self.cx).map_err(read_error)?;
+        Ok(VarRead { value, ticket })
+    }
+
+    fn refine_var_read(&mut self, read: &mut VarRead, key: Option<&Rc<str>>) {
+        if let Some(ticket) = read.ticket.take() {
+            self.g.refine(ticket, &read.value, key.cloned(), self.cx);
+        }
+    }
+
     fn self_thing(&mut self) -> EvalResult<Value> {
         match self.cx.w.site_thing(self.site) {
             Some(r) => Ok(Value::Thing(r)),
@@ -640,6 +655,14 @@ impl Env for Scope<'_, '_> {
 
     fn now(&mut self) -> EvalResult<f64> {
         Ok(self.cx.w.now())
+    }
+
+    fn now_step(&mut self, step: f64) -> EvalResult<f64> {
+        if self.g.is_computing() {
+            super::clocks::read(self.cx, self.g, step)
+        } else {
+            Ok(crate::eval::env::stepped_time(self.cx.w.now(), step))
+        }
     }
 
     fn uid(&mut self) -> EvalResult<Value> {

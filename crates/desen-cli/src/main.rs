@@ -7,6 +7,7 @@
 use std::process::ExitCode;
 
 mod package;
+mod run;
 mod serve;
 
 fn main() -> ExitCode {
@@ -23,6 +24,26 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Some(command @ ("check" | "fmt")) => package_command(command, &args[1..]),
+        Some(command @ ("pull" | "register")) => distribution_command(command, &args[1..]),
+        Some("run") => {
+            if args[1..] == ["--help"] {
+                println!("usage: {}", run::USAGE);
+                return ExitCode::SUCCESS;
+            }
+            match run::parse_args(&args[1..]) {
+                Err(message) => {
+                    eprintln!("desen run: {message}\nusage: {}", run::USAGE);
+                    ExitCode::from(2)
+                }
+                Ok(options) => match run::run(&options) {
+                    Ok(()) => ExitCode::SUCCESS,
+                    Err(error) => {
+                        eprintln!("desen run: {error}");
+                        ExitCode::from(error.exit_code)
+                    }
+                },
+            }
+        }
         Some("serve") => match serve::parse_args(&args[1..]) {
             // A usage error exits with 2, a failure to serve with 1 (09 §11 item 5).
             Err(message) => {
@@ -42,6 +63,39 @@ fn main() -> ExitCode {
             eprintln!("desen: unknown command `{other}`");
             print_usage();
             ExitCode::from(2)
+        }
+    }
+}
+
+fn distribution_command(command: &str, args: &[String]) -> ExitCode {
+    use desen_cli::distribution;
+    let usage = if command == "pull" { distribution::PULL_USAGE } else { distribution::REGISTER_USAGE };
+    if args == ["--help"] {
+        println!("usage: {usage}");
+        return ExitCode::SUCCESS;
+    }
+    let options = match distribution::parse_args(command, args) {
+        Ok(options) => options,
+        Err(error) => {
+            eprintln!("desen {command}: {error}\nusage: {usage}");
+            return ExitCode::from(2);
+        }
+    };
+    let cwd = match std::env::current_dir() {
+        Ok(cwd) => cwd,
+        Err(error) => {
+            eprintln!("desen {command}: {error}");
+            return ExitCode::from(2);
+        }
+    };
+    match distribution::run(command, &options, &cwd) {
+        Ok(output) => {
+            print!("{output}");
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("desen {command}: {error}");
+            ExitCode::from(error.exit_code())
         }
     }
 }
@@ -86,5 +140,8 @@ fn print_usage() {
     println!("usage: desen <command>");
     println!("  {}", package::CHECK_USAGE);
     println!("  {}", package::FMT_USAGE);
+    println!("  {}", desen_cli::distribution::PULL_USAGE);
+    println!("  {}", desen_cli::distribution::REGISTER_USAGE);
+    println!("  {}", run::USAGE);
     println!("  {}", serve::USAGE);
 }

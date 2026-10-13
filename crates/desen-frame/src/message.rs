@@ -61,7 +61,13 @@ pub enum InputKind {
     Drop(DropInput),
     Assist(AssistInput),
     Back,
-    DeepLink { url: String },
+    DeepLink {
+        url: String,
+    },
+    /// Browser history's destination address; native Back has no address.
+    HistoryBack {
+        url: String,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]

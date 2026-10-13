@@ -90,6 +90,7 @@ const INPUT_DROP: u8 = 7;
 const INPUT_ASSIST: u8 = 8;
 const INPUT_BACK: u8 = 9;
 const INPUT_DEEP_LINK: u8 = 10;
+const INPUT_HISTORY_BACK: u8 = 11;
 
 const MOD_SHIFT: u8 = 1;
 const MOD_ALT: u8 = 2;
@@ -657,6 +658,10 @@ fn write_input(w: &mut Writer, kind: &InputKind) {
             w.u8(INPUT_DEEP_LINK);
             w.str(url);
         }
+        InputKind::HistoryBack { url } => {
+            w.u8(INPUT_HISTORY_BACK);
+            w.str(url);
+        }
     }
 }
 
@@ -715,6 +720,7 @@ fn read_input(r: &mut Reader<'_>) -> WireResult<InputKind> {
         INPUT_ASSIST => InputKind::Assist(AssistInput { node: r.string()?, action: read_assist_action(r)? }),
         INPUT_BACK => InputKind::Back,
         INPUT_DEEP_LINK => InputKind::DeepLink { url: r.string()? },
+        INPUT_HISTORY_BACK => InputKind::HistoryBack { url: r.string()? },
         tag => return Err(WireError::Tag { what: "input", tag }),
     })
 }

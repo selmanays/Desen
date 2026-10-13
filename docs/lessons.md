@@ -2,6 +2,96 @@
 
 Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğrusunu söyleyen kaynak. En yeni ders en üsttedir.
 
+## 2026-10-13 — Yüzeyi devretmeden gerçek worker desteğini ve ölçüyü doğrula
+
+İlk worker yüzeyi adayında desteği yalnız ana tarafta sınadım; devredilmiş yüzey geri alınamaz. Ayrıca pencereyi değiştirirken fiziksel kutuyu farklı DPR ile birleştirmek yanlış raster ölçüsü verdi. Gerçek worker desteği devirden önce sorgulanmalı; CSS ölçüsü aynı kareye ait DPR ile kullanılmalı. Node regresyonlarını gerçek tarayıcıdaki pencere değişimiyle tamamla; geçersiz fixture veya yanlış helper yüzünden düşen test temel sürüm kanıtı sayılmaz.
+
+## 2026-10-12 — Tanı çalışmasını teslimin yerine koyma
+
+Performans tanısını uzatıp kaynakta hazır Demo ve Run/Docs'un canlı teslimini beklettim. Kurucu süreci kapatmamı istedi. Tanı sonucunu ürün kazanımı sayma; sonuç vermeyen denemeleri bırak, kalan teslimleri doğrula ve başarısız bütçeleri açıkça raporla.
+
+## 2026-10-11 — Derlenen kaynağı doğrula
+
+Tanı kopyasıyla paylaşılan Cargo hedefi eski binary'yi `fresh` saydı; yeni kaynak ölçüme hazır sanıldı. Ölçümden önce gerçek kaynak yolları doğrulanınca hata bulundu ve ürün yeniden derlendi; eski binary ile ölçüm yapılmadı. Tanı kopyasına ayrı hedef ver. Kabul binary'sinin kaynak yollarını ve hash'lerini doğrula; `fresh` veya dosya tarihi tek başına kanıt değildir.
+
+## 2026-10-11 — Ölçümün gerçek başlangıcını doğrula
+
+Eski WASM hareket betiği hesap girişinden önceki açılışı varsayıyordu; ilk tick `R7302` verdi. Bu koşuyu ölçüm sayma veya tanıyı susturma. Her iki sürüme aynı olağan binding cevaplarını ver; açılan kaynak dosyalarını, Page'i ve seçilen Thing'in Properties adını ayrıca doğrula. Tek tıklamanın hata vermemesi seçimin kanıtı değildir; eski native sonuçlar bu eksik doğrulama nedeniyle tanısal olarak kalır.
+
+## 2026-10-11 — Kaynak paketini lint sonucu gelmeden dondurma
+
+Dar testler geçince son lint koşusunu beklemeden dağıtım kaynağını dondurdum; lint düzeltmesi eski paketi geçersiz kıldı. Ortak şablona taşınan App'in bazı eski test yolları da ancak bütün core testleri çalışınca bulundu. Etkin sunucu değişmedi, eski hazırlık korundu ve derleme durduruldu. Kaynağı bütün ilgili testler ve lint geçtikten sonra dondur; her yeni paket ayrı hash ve dosya adı taşımalı.
+
+## 2026-10-11 — Geri dönüşü korunmuş sayfalarla sınama
+
+Proje açarken listeyi `replace` ile kaldırdım; tarayıcı Geri eski belgeye çıktı ve runtime yeniden başladı. Listeyi normal `navigate` ile koruyan test, ortak bakımın yalnız öndeki ağacı dolaştığını da ortaya çıkardı: arkadaki kirli yapılar R7202 döngüsünde kalıyordu. Bakım bütün mount edilmiş sayfaları kapsamalı; Geri testi aynı belge, mount ve Undo geçmişinin korunduğunu da doğrulamalı. İşlem limiti artırılmaz, kirli iş gizlenmez.
+
+## 2026-10-11 — Operatör kayıtlarını servis kullanıcısıyla oluştur
+
+İlk yayın sahipliği kayıtlarını root ile oluşturdum; `0600` dosyaları App servisi okuyamadı ve gerçek hesap yayını 503 verdi. Üretim sahiplik ve rol komutlarını servisin `desen` kullanıcısıyla çalıştır. İzni genişletme: mevcut iki kaydın yalnız dosya sahibini düzeltirken içerik hash'i ve `0600` korundu; ardından gerçek hesap yayını ayrıca sınanmalı.
+
+## 2026-10-11 — Sayfa yapısını gerçek navigation ile doğrula
+
+İlk canlı tasarımda giriş, projeler ve editörü aynı screen içinde template/mounted değişimiyle kurdum. Bu yapı gerçek sayfa geçmişini temsil etmiyordu; kurucu bağımsız ekranların Page olmasını hatırlattı. Ayrı Page ve genel destination/route kullan; template'i paylaşılan parçalar için ayır. Back/Forward'u yalnız tek bir hareketle sınama: yenileme, iptal ve aynı tick'teki diğer navigation isteklerini de gerçek shell sınırında doğrula.
+
+## 2026-10-11 — Karşılaştırma yardımcısının maliyetini de ölç
+
+Cloud trace karşılaştırması her gözlenmiş kayıt zamanı için tüm metni tekrar tarıyordu; uzun UI koşusu ilerledikçe testin kendi maliyeti büyüdü. Aynı metadata öneklerini ve tam sayı tokenlarını tek taramada eşleştir; kaynak, hash, kimlik ve engine zamanlarını koru. Regresyon ve bağımsız eşdeğerlik incelemesi geçmeden bu değişikliği test güvencesi sayma.
+
+## 2026-10-11 — Yayın sahipliği kararı kalıcı kayıtla aynı kilitte olmalı
+
+Registry'nin örnek içi Mutex'i, ayrı süreçteki operator yayınının hesap sahipliği kabulü ile Store commit'i arasına girmesini önlemiyordu. Store'un daha sonra aldığı kilit de erken sahiplik kaydını korumuyordu. Her kimlik için ortak dosya kilidi, güncel yayını okuma, sahiplik kararı ve kalıcı kayıt boyunca tutulmalı; aynı süreci paylaşan tek Registry testi yeterli değildir.
+
+## 2026-10-10 — Güvenli session canvas maskelemesini kanıtlamaz
+
+`secure-entry` için shell'in password alanı ve değersiz semantics node'u çalışıyordu; canvas ham karakter gliflerini çiziyordu. I8'in her grapheme için `•` kuralı ortak paragraf şekillendirmesinde uygulanmalı. Güvenli giriş testi frame'deki glif ve outline'ları, çok byte'lı caret sınırlarını, odaktan ayrılmayı ve ilk düzenlemenin kaydırmasını birlikte doğrulamalı.
+
+## 2026-10-10 — Dağıtımı gerçek tarayıcı başlıklarıyla doğrula
+
+Sunucuda düz HTTP kontrolünün geçmesi, HTTPS tarayıcısının çalıştığını göstermedi. Modül isteğinin gerçek Origin'i yerel CLI adresiyle uyuşmadı; nginx'in varsayılan HTTP/1.0 isteği de hesap API'sinde reddedildi. Genel public origin tanımı ve açık upstream HTTP/1.1 gerekir. Yükleme, giriş ve kayıt gerçek tarayıcıyla doğrulanmadan dağıtımı tamamlanmış sayma. Üretilmiş docs yanıtlarının web sunucusu tarafından okunabilir izinleri de sınanmalı.
+
+Autosave için `debounce` önerirken spec'teki tanımı çalışan engine desteği sandım; gerçek Load denetimi R7403 verdi. Checker'ın geçmesi runtime desteğini kanıtlamaz; zamanlama aynı engine'de hem bekleme hem sonraki kayıtla sınanmalı. 12 Ekim bakım testi de Screen geçişini açık `instant` yazmadığı için launch'ta R7403 verdi; bu koşu davranış veya kaynak kanıtı sayılmadı. Fixture, desteklenen geçişi iki Screen'e açıkça yazarak düzeltildi.
+
+Yerel yayında eski registry binary'si `system.file.save` çağrısının yeni `file` içerik türünü reddetti. Kaynak testi, çalışan aracın güncel olduğunu kanıtlamaz; yayında kullanılan CLI, registry ve runtime aynı son kaynaktan derlenmeli.
+
+Yayın sonrası yeniden kurma testi, araçların yazdığı sürüm numarasını tasarımcının yeni taslağından bekledi. Ham kaynağın canonical denetimi korunmalı; yeniden kurma yalnız yayın sürümünü yeni taslağın `0.0.0` değerine ayırmalı. Tasarım dosyaları, kimlik ve engine karşılaştırması gevşetilmemeli.
+
+## 2026-10-10 — Çekişi taşırken atomik güncellemeyi yeniden kanıtla
+
+Eski npm çekişindeki dosya dosya yerleştirmeyi Rust’a taşımak, spec 09 §11’deki atomik klasör değişimini sağlamıyordu. Bağımsız inceleme bunu yakaladı. Tam paket önce hazırlanmalı; işletim sistemi klasörleri tek işlemle değiştirmeli. Binding geçici dosyası kendi hedef diskinde hazırlanmalı; kurulum checksum’u da seçilen manifest arşiviyle eşleşmeli.
+
+## 2026-10-10 — Canlı kayıt yazımıyla kaynak testlerini çakıştırma
+
+App'in kayıtlı kökünü yeniden açarken aynı kaynak klasörünü okuyan tam kontrolü çalıştırdım. Tarayıcının geçici `.crswap` dosyaları paket testlerine denk geldi. Gerçek kayıt ve yeniden açılış tamamlandıktan sonra kaynakları doğrulayıp kontrolü çalıştır; geçici dosyayı yok sayarak paket kuralını gevşetme.
+
+## 2026-10-10 — Klasör okuyucusunu işletim sistemi dosyalarıyla sınama
+
+Proje açma testleri temiz klasörlerle geçti; gerçek klasördeki gizli metadata güvenli yol kontrolüne takıldı. Paket spec'i bu girişleri zaten dışlar. Dosya taraması ile açık kaynak anahtarı doğrulaması ayrı tutulmalı; açma, ilk kayıt ve yeniden kayıt gizli dosyaları okumadan ve silmeden çalışmalı.
+
+## 2026-10-10 — Çekişe gereksiz kimlik klasörleri ekleme
+
+Paket sahibini ve adını kaynak klasörünün üstüne iki katman olarak ekledim; `desen` sahibiyle iç içe iki `desen` klasörü oluştu. Kimlik zaten manifest'tedir. Kurucu repo kökünde standart kaynak klasörünü seçti; çoklu tasarım için açık hedef seçimi yeterlidir.
+
+## 2026-10-10 — Hazırlanmış örneği arayüzden oluşturulmuş sayma
+
+Dosyalarını elle yazdığım örneği App'te düzenlemek, kaydetmek ve yayımlamak; boş projeden App'te oluşturulabileceğinin kanıtı değildi. Üstelik örneğin dolu sample sonucunu yazan bir App denetimi yoktu. Eski statik runtime kopyasını aynı sunucuda bırakmak da npm `run` ile karıştırılmasına yol açtı. Yeni deneme gerçekten New project'ten başlamalı; tasarım dosyaları sonradan elle tamamlanmamalı ve eski runtime kopyaları sunulmaya devam etmemeli.
+
+## 2026-10-10 — Paket çekmek çalıştırmak değildir
+
+Kopyalanan komutla pull başarılı olunca geliştirici akışını hazır saydım; npm paketinde tasarımı çalıştıracak komut henüz yoktu. Çekiş kanıtı çalışma kanıtının yerine geçmez. Bu akışın kabulü, yayımlanan npm sürümünün çekilmiş tasarımı gerçek tarayıcıda çalıştırmasını da kapsamalı.
+
+## 2026-10-10 — İlk çekişe backend bağlantı adımlarını yükleme
+
+Geliştiriciye tasarımı çekmeyi anlatırken binding düzenleme ve build kaydını aynı başlangıç tarifine ekledim. İlk pull bunları istemiyordu; yayın adresini ortam değişkeniyle kurma ve elle komut yazma yükünü de kullanıcıya bıraktım. Yayın sonucu kopyalanabilir komutu sunmalı; geliştirici tasarımı tek komutla alıp bağlantıları kendi çalışma aşamasında kurmalı. Standart global npm kurulumu doğrudan `desen` komutunu sağlar.
+
+## 2026-10-10 — Kaynak paketi kayıtlı proje diye sunma
+
+Örneği yalnız `.desen` kaynaklarıyla hazırladım; kullanıcı aynı klasöre kaydedebileceğini bekledi. İlk kayıt boş depo istedi ve kaynak klasörünü reddetti. Spec'teki kaynak açma ile geçmişli proje açma ayrımını okuyup gerçek Save, yeniden açma ve Publish akışlarıyla örneği hazırlamalıydım. Örnek artık App'in oluşturduğu proje kökünü ve kardeş `history/` klasörünü içeriyor; sonraki kayıtta seçici açılmadığı doğrulandı.
+
+## 2026-10-10 — Örnek paketin App'te açılışını da doğrula
+
+Bağımsız npm örneğini `.dsn` dosyalarıyla hazırlayıp checker, yayın ve runtime akışını doğruladım; App'te açılış tamamlanmadan hazır diye sundum. Kurucu kartı editörde göremedi. Chrome'da gerçek Open project, klasör seçimi ve okuma izniyle kart açıldı; page, template, katmanlar ve Properties paneli görüldü. Runtime'ın çalışması, tasarımcının aynı paketi App'te açabildiğinin yerine geçmez.
+
 ## 2026-10-10 — Hareket ölçümü gerçek düzenleme oturumunu açmalı
 
 App boş başlamaya geçince eski WASM hareket betiği kaynak projeyi açmadan ölçüyordu. İlk panelin bulunduğunu da doğrulamıyordu. Betik artık gerçek Open project eylemiyle paketi açar ve seçili koşulda Properties panelini doğrular. Başlangıç akışı değişince performans fixture'ını da kontrol et; eski betiğin çalışması doğru senaryoyu ölçtüğünü kanıtlamaz.

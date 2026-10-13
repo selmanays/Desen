@@ -20,6 +20,8 @@ mod geom;
 mod glyph;
 mod paint;
 mod path;
+#[cfg(test)]
+mod preparation_tests;
 mod raster;
 mod region;
 mod render;

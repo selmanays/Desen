@@ -133,6 +133,7 @@ const MESSAGES = {
   'assist-activate': input(13, { type: 'assist', node: 'n', action: 'activate' }),
   back: input(14, { type: 'back' }),
   'deep-link': input(0xffffffffffffffffn, { type: 'deep-link', url: 'https://example.com/x' }),
+  'history-back': input(15, { type: 'history-back', url: '/workflow?step=2' }),
   'environment-partial': {
     t: 3000,
     type: 'environment',
@@ -262,6 +263,15 @@ const OUTPUTS = {
     inputs: [],
     schedule: { due: null, vsync: false },
     diagnostics: [],
+  },
+  'tick-navigation': {
+    type: 'tick', frame: null,
+    requests: [
+      { type: 'navigation', operation: 'push', url: '/items/%C3%A7%2Fa?count=12.5', input: 0xffffffffffffffffn },
+      { type: 'navigation', operation: 'replace', url: '/', input: null },
+      { type: 'navigation', operation: 'back', url: null, input: 300n },
+    ],
+    inputs: [], schedule: { due: null, vsync: false }, diagnostics: [],
   },
   rejected: { type: 'rejected', reason: 'unknown message tag 9' },
 };

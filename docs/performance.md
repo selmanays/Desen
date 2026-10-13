@@ -1,12 +1,112 @@
 # Performans mimarisi
 
-Son güncelleme: 2026-10-10
+Son güncelleme: 2026-10-13
 
 İlke [decisions.md](decisions.md) #18'dedir: engine sadece görüneni ve değişeni hesaplar, tasarımcı hiçbir performans ayarı yapmaz. Bu doküman ilkenin nasıl gerçekleneceğini söyler. Kabul edilmiş bir tasarımdır; spec değişiklikleri engine'le birlikte, yol haritasının adımlarında girer. O zamana kadar geçerli kurallar spec'tekilerdir.
 
 ## Neden
 
 27 Eylül ölçümleri [build-log.md](build-log.md)'dedir (11:24): 10.000 öğede açılış 3,8 sn, kaydırma 371 ms, bellek 1,2 GB. Engine her mount edilmiş thing için iş yapıyordu; sanallaştırma yerleşimi ve çizimi atlıyor, öğeleri kurmayı atlamıyordu. Aşağıdaki yol haritası bu daha büyük işi kapsar.
+
+## 13 Ekim — Web yükleme ve sunum zinciri
+
+Canlı Run incelemesinde boşta sürekli çizim bulunmadı: kaydırma ve geçişler durunca tick, vsync ve yeni Frame duruyor. Kaydırmada maliyet, CPU çizimi ile değişen piksellerin worker'dan sayfaya taşınmasında. Destekleyen tarayıcılarda genel web shell görünür yüzeyin sahipliğini worker'a verir; RGBA baytları Wasm belleğinden doğrudan o yüzeye yazılır. Diğer tarayıcılar mevcut parça aktarımını korur. Worker desteği yüzey devredilmeden önce sınanır. Engine mesajları, input onayları ve kare sırası değişmez.
+
+Yayımlanmış `desen/run-site@1.1.1`, aynı temel Wasm ve 1440×900 / yoğunluk 2 ile iki ters sırada 80 kaydırma adımı karşılaştırıldı:
+
+| Tarayıcıdaki adım | Eski parça aktarımı | Worker yüzeyi |
+|---|---:|---:|
+| Ortanca | 17,2 / 17,2 ms | 11,0 / 15,3 ms |
+| p90 | 22,3 / 21,5 ms | 13,5 / 17,5 ms |
+
+Her koşuda 80 input onayı, 80 değişen kare ve 208.139.108 hasarlı piksel aynı. Son RGBA ve bütün çıktıların SHA-256 değerleri eşit. Bunlar ekran FPS garantisi veya App seçim/kayıt bütçesi kabulü değildir. Daha yavaş çıkan ara bitmap aktarımı çıkarıldı. CPU çizicide sabit renk span'ının kaynak alfa hesabı piksel başına tekrarlanmaz; bütün alfa/coverage çiftleri aynı RGBA sonucunu verir. Kaynak ölçekleme işi genel testte 83 → 3 oldu.
+
+Eski raster yeni pencereye esnetilmez. Gözlenen CSS ölçüsü ve o kareye ait piksel oranı birlikte kullanılır; pencere ve DPR değişimi gerçek tarayıcıda kontrol edilir. Wasm indirme/derleme ile worker yükleme paraleldir. JS ve Wasm tek içerik özetiyle adreslenir ve değişmez önbelleğe girer; tasarım ve binding'ler güncelliğini korur.
+
+İlk ziyarette runtime'ın yaklaşık 6,5 MB sıkıştırılmış indirmesi hâlâ bir ağ maliyetidir. Bu aşama font kapsamını azaltmaz ve sunucuda ilk görünür HTML'i üretmez; bunlar [web.md](web.md) içindeki ayrı mimari adımlardır. Ana klasörde korunan, kabul edilmemiş core denemeleri bu aşamaya dahil değildir. Yukarıdaki web ölçümleri alttaki açık üç App hız bütçesini kapatmaz.
+
+Claude'nin yeni incelemesindeki üç tekrar işi gerçek temel sürümde başarısız olan testlerle doğrulandı: parçalı hasarın opaklık kanıtı gereksiz alfa kopyasını kaldırır; dönüşüm ve güvenli çizim sınırları kare başına bir kez hazırlanır; CLI aynı gerçek kaynak byte'ları için doğrulanmış paketi kullanır. Örnek iş sayımları sırasıyla **768 → 0 byte**, **884 → 68 parça çağrısı**, **6 → 1 checker çağrısı**; piksel ve diagnostic sonuçları aynıdır.
+
+Beta13 canlı Run'da 1280×720 / yoğunluk 2 ile 16 ısınma ve 80 gerçek wheel inputu kontrol edildi: 80 onay, 92 kare, sıfır diagnostic ve 156.762.582 hasarlı piksel. Worker çizimi ve sunumunu içeren adım ortancası **5,5 ms**, p90 **6,3 ms**; eski canlı ölçümde **8,2 / 9,1 ms** idi. Eski ölçümde başka bir kabul testi çalışıyordu; bu iki kayıt kontrollü hız kıyası veya fiziksel FPS garantisi değildir. Önbelleği kapalı ilk ziyarette 6,5 MB indirme hâlâ yaklaşık iki saniye sürdü; önbellekli ayrı yüklemede ilk kare 316,7 ms'de geldi. İlk ziyaret gecikmesi açık kalır. Kanıtlar `target/web-lifecycle-measure/` altında saklanır.
+
+## 11–13 Ekim — Güncel App kabulü
+
+**Üç hız bütçesi açık.** Güncel 34 dosyalı `r1175` App, 13.622 mantıksal Thing içeriyor. Tam kapıdan sonra `d42f2a08` release binary aynı test gövdeleriyle bir kez ölçüldü:
+
+| Ölçüm | Son korunan kod | Değişmeyen sınır |
+|---|---:|---:|
+| Seçim ortancası | 25,70 ms | 16 ms |
+| Property kaydı ortancası | 88,29 ms | 50 ms |
+| Yeniden açma | 406,29 ms | 100 ms |
+
+Üç hız kapısı da başarısız. Bütün ön davranış kontrolleri geçti; ortanca, min/max ve sıçramaları içeren ham çıktılar saklanıyor. 12 Ekim'de tamamlanmayan tam kapı, test sürücüsündeki gereksiz kaydırmalar giderildikten sonra 13 Ekim'de `d42f2a08` üzerinde bütünüyle geçti: **`check: ok`**, 1.318 debug core testi, bütün release workspace, üç self-rebuild ve web/CLI kontrolleri. Gerçek macOS pencere smoke testi de geçti. Beta13 aynı doğrulanmış kaynak ve Wasm ile canlıya verildi; beta12 geri dönüş için korundu. Üç public runtime'ın byte ve cache doğrulamaları geçti; hesaptaki dört projenin kimliği ve revizyonu korundu. Bu doğruluk ve teslimat kabulü, hız bütçelerinin kabulü değildir. Alttaki eski 32 dosyalı App ölçümleri güncel tasarımın kabulü değildir.
+
+### Korunan değişiklikler
+
+- İfade değerlendirmesinde gereksiz geçici listeler ve değişmeyen dönüşüm çıktıları kaldırıldı. Kayıt oluşturucu bilinen alan sayısı için belleği baştan ayırır. Değerlendirme sırası, adım bütçesi ve hatalar korunur.
+- Daha önce başarıyla hesaplanmış reaktif okuyucu, okuduğu güvenli record alanlarını ve map key'lerini izler. İlk okuma, hata sonrası tekrar ve runtime referansı içeren değerler bütün kaydı izler. Tekrar öğesi alias'ı da aynı genel graph cell'e bağlıdır; remount ve rollback olağan yoldadır.
+- Scene, çözümlenmiş property düğümünü mount kuşağı ve presence bağımlılığıyla yeniden kullanır. CPU çizicinin bütün alanı yazacak `fill` işlemi önce aynı alanı sıfırlamaz; olağan reset korunur.
+- Belge komutları değişmeyen DSL dosyalarının Value/AST kimliğini korur. Dosya sırası, normalizasyon, compaction ve çapraz dosya ad değişiklikleri kontrol edilir. Paylaşım writer'ın aynı kökü ve mevcut dört girişli önbelleğin ömrüyle sınırlıdır; bilinmeyen/kopyalanmış girdiler tam yolu kullanır. Checker, canonical byte maliyeti, taze `expand`, callback'ler ve mantıksal mount korunur.
+- Layers ara kayıtları tam kaynak ağacı yerine yalnız panelin okuduğu alanları taşır; Inspector tam kaynağı okur. Sıra, tekrar eden kimlikler, instance altları ve varyantlar korunur. Bu App değişikliği arayüzden 24 işlemle kuruldu, gerçek Save akışıyla `r1175` kaydedildi; kaynak ve revizyon aynıdır.
+- Bakım, kirlenen fiziksel parent'lara giden yolları dolaşır; temiz alt ağaçlarda child uzlaştırması yapmaz. Güncel çocuk sırası, yeni mount'lar, lifecycle, watcher ve rollback davranışları korunur. Genel kaynak testinde tek parent değişikliğinin ziyaret sayısı **206 → 1** oldu; aynı testin davranış karşılaştırmaları iki yolda da geçti.
+- Composite ve spread property kaynakları, başarılı sıcak okumada yalnız tüketilen alanı izler. Başarısız dönüşüm bütün kayda bağlı kalır; sonraki değişiklikte hata yeniden bildirilir. Kaynağın değerlendirmesi aynı kalırken ilgisiz leaf hesabı kalkar: genel testte **2 → 1**. İlk okuma, runtime referansları, öncelik ve adım maliyetleri korunur.
+- Belge komutları, zaten canonical olan girdinin değişmeyen dosyalarını yeniden normalleştirmez; ağaç yapısı aynıysa arena yeniden kurulmaz. Yeni veya belirsiz dosyalar tam yolu kullanır. Başlangıç girdisinin tam denetimi, alan sırası, ad değişiklikleri, checker ve byte/adım maliyetleri korunur. Genel testte normalleştirilen değer sayısı **8 → 2**, yeniden kurulan ağaç sayısı **4 → 0** oldu.
+- Canvas ağacının salt okunur dolaşımı Slot/Copy ve çocuk listelerini ödünç alır. Her kopya için bütün kardeş listesini kopyalayan karesel iş kalkar; property hesabı ve çıktı kurulumu aynı sırada sürer. 1.450 occurrence içeren genel testte kopyalanan kardeş/parametre/çocuk kimlikleri **10.460/504/945 → 0/0/0** oldu.
+
+Yeni kaynak tüketimi testleri kendi gerçek temel sürümlerinde önce davranış kontrollerini geçip son kaynak assertion'ında başarısız oldu. Korunan dosya paylaşımı, tek App kıyasında kayıt süresini **94,01 → 89,93 ms** azalttı; seçim **27,29 → 26,77 ms**, yeniden açma **405,82 → 406,73 ms** oldu. Küçük kazanç, bütçelerin kapandığı anlamına gelmez. Kanıtlar: `target/file-snapshots/outcome.json`, `target/layers-metadata-authoring/before-after-outcome.json` ve `target/oct11-general-performance/`.
+
+Bakım değişikliğinin tek gerçek App kıyası: seçim **27,01 → 24,90 ms**, kayıt **91,19 → 91,41 ms**, yeniden açma **410,21 → 400,76 ms**. Mantıksal Thing sayıları ve test gövdeleri aynı kaldı. Bu tek çift tutarlılık kanıtı değildir; kayıt ve yeniden açmanın ana maliyeti kapanmadı. Kaynak, davranış, temel sürüm ve release makbuzları: `target/dirty-parent-maintenance/validation-v2/outcome.json`.
+
+Property kaynaklarının alan takibiyle tek App kıyası: seçim **25,32 → 25,21 ms**, kayıt **93,21 → 90,55 ms**, yeniden açma **406,91 → 406,40 ms**. Geniş hız kazancı kanıtlanmadı; genel bağımlılık doğruluğu ve iş sayımı nedeniyle küçük değişiklik korundu. Üç bütçe hâlâ başarısız; eski kayıttaki 627,95 ms sıçrama dahil bütün örnekler saklandı. Kanıt: `target/assigned-field-reads/outcome.json`.
+
+Artımlı belge işleminin tek App kıyası: seçim **24,68 → 24,68 ms**, kayıt **89,71 → 85,88 ms**, yeniden açma **400,54 → 395,84 ms**. Bu tek çift tutarlılık kanıtı değildir. Tam yolla karşılaştırma taşıma, silme, çapraz dosya ad değişikliği, atomik komutlar, draft/refusal ve bilinmeyen girdilerde aynı sonucu verdi. Aynı test gerçek `94c9515` temelinde bütün davranış kontrollerini geçip son iş sayımı assertion'ında başarısız oldu. App, test gövdeleri ve 13.622 Thing sayısı sabit; bütün çıktılar saklandı. Harness her tekil örneği yazmaz. Kanıt: `target/incremental-editor/outcome.json`.
+
+Ödünç Canvas dolaşımının tek App kıyası: seçim **24,72 → 24,78 ms**, kayıt **86,25 → 85,73 ms**, yeniden açma **395,43 → 398,74 ms**. Belirgin App kazancı gösterilmedi; bu tek çift regresyon veya tutarlılık kanıtı değildir. Düzeltme, yeni önbellek veya kalıcı alan eklemeden kanıtlanmış karesel kopyalamayı kaldırdığı için korundu. Aynı test gerçek `36fb3c3` temelinde bütün değer, UID, mounted, dependency, diagnostic ve sıra kontrollerini geçip yalnız son kaynak assertion'ında başarısız oldu. Kanıt: `target/borrowed-canvas-tree/outcome.json`.
+
+### Çıkarılan denemeler
+
+Gerçek App'e net kazanç taşımayan adaylar üründe bırakılmadı. Her kıyas tek kez yapıldı; kurtarma ölçümü veya gevşetilmiş sınır yok:
+
+| Deneme | Seçim / kayıt / yeniden açma, ms | Sonuç |
+|---|---|---|
+| Scene değişim kuyruğu | 26,88/94,51/405,71 → 41,24/92,81/440,88 | Çıkarıldı |
+| İlk başarılı okumadan alan takibi | 27,73/94,83/407,11 → 28,21/94,83/441,02 | Çıkarıldı |
+| Küçük graph kenarını inline saklama | 27,09/90,14/405,76 → 27,36/89,28/400,18 | Net App kazancı kanıtlanmadı; düğüm başına +8 bayt nedeniyle çıkarıldı |
+| Sabit metin ayarı dönüşümlerini paylaşma | 24,71/86,53/401,12 → 24,87/86,45/396,54 | Ek depolamayı haklı çıkaran App kazancı gösterilmedi; çıkarıldı |
+
+Inline denemesinin bin öğeli genel fixture'ında 5.000 heap ayırma kaldırıldı; bu, App'teki dağılım veya hız kazancı değildir. İlk üç adayın davranış testleri ve bağımsız incelemesi geçti, fakat hız sınırları geçmedi. Önceki graph projection ve `expand` sonucu paylaşımı denemeleri de daha yavaş çıktığı için tamamen çıkarılmıştı. Kaynaklar hash düzeyinde geri doğrulandı. Ham sonuçlar ve kaldırma makbuzları `target/scene-frontier/`, `target/first-field-reads/`, `target/inline-graph-edges/` ve ortak performans klasöründedir.
+
+Metin denemesinin genel testi, aynı yaşayan Pipeline üzerinde bind, dinamik alanlar, hata, yeniden mount ve metin bağlamını korudu; gerçek temel sürüm yalnız son dönüşüm sayımı kontrolünde başarısız oldu (**1.408 → 11**). Adayın 1.313 core testi ve bağımsız incelemesi geçti. Ancak Program başına 32 bayt, indeks slotu başına 8 bayt ve kullanılan Def planı başına 280 bayt ek depolama, tek App kıyasındaki küçük farkla gerekçelenemedi. Dokuz kaynak/test dosyası `4205100` ile birebir geri doğrulandı. Kanıt: `target/typed-text-inputs/outcome.json`.
+
+### Son tanı ve sıradaki iş
+
+Aynı App'in pahalı karesindeki çağrı adresleri, işletim sistemi örneklerinden ayrıldı. Bu izler kabul süresi veya kesin faz süresi değildir:
+
+- Sıcak property kaydında 1.599 örnek: bellek ayırma/bırakma %19,64; karşılaştırma/kayıt arama %15,38; kontrol/parse/format/hash %13,01; ifade/koleksiyon çıktısı %12,82; Env/Graph %10,51; diğer işler %28,64.
+- Yeniden açma tick'inde 326 örnek: task/veri akışı %45,1; Scene girdileri %18,7; semantics %9,5; diğer frame işleri %9,5; çizim hazırlığı %6,7; layout sonrası reaktif işler %5,2; layout solver %4,3; CPU çizici %0,9. Örtüşen mount ve `expand` alt ağaçları bu paylara ayrıca eklenmez.
+
+Hesap oluşturma ve dosya sistemi fixture'ı yeniden açma timer'ından öncedir; yaklaşık 400 ms bu fixture'a atfedilmez. Temiz dalların bakım maliyeti azaltıldı; kalan büyük maliyet reaktif veri akışı ve gerçek kurulumdur. Sonraki iyileştirme bu işlerin ortak kaynağına odaklanmalı; gerçek yeni nesneler ve callback'ler atlanmayacak.
+
+`21906d08` kaynak kopyasındaki ayrı tanı, yalnız ilk ölçülen kayıt ve yeniden açma tick'inde temiz slot/copy ve watcher taramalarını çakışmayan sürelerle ölçtü: %0,25 ve %0,24. Bu taramalar ana hedef değildir. `collect` içindeki eager girdi/release işi kayıtta 25,44 ms, yeniden açmada 129,95 ms; yeniden açmanın Scene girdi okuması 77,49 ms tuttu. Eager sınırı değerlendirme, girdi değişimini uygulama ve release işlerini birlikte kapsar. Tanı araçlarının maliyeti bu sürelerde vardır; bunlar kabul ölçümü değildir. Henüz ayrıştırılmamış süreler bir nedene atfedilmedi. Kaynak ve gözlem makbuzları: `target/checkpoint-scan-diagnostic/summary.json`.
+
+`36fb3c3` üzerindeki tek ayrı tanıda değişken adının lexical hedefini bulma, kayıtta 2,50 ms (%2,90), yeniden açmada 16,61 ms (%4,05) tuttu. Süreler observer maliyetini içerir; boş probe kalibrasyonu gerçek maliyet düzeltmesi değildir ve çıkarılmadı. Bu küçük pay nedeniyle bağlama planı optimizasyonu başlatılmadı. Ürün kodu değişmedi; kabul ölçümü değildir. Kanıt: `target/lexical-resolve-diagnostic/outcome.json`.
+
+Aynı temel üzerindeki tek geniş faz tanısı, ilk kaydın 84,54 ms ve yeniden açma tick'inin 397,91 ms içindeki örtüşmeyen işleri ayırdı:
+
+| Tanı bölgesi | Kayıt | Yeniden açma |
+|---|---:|---:|
+| Source ve Mounted girdileri | 25,55 ms | 77,90 ms |
+| Canvas değerlendirme, derleme ve tree | 21,83 ms | 60,22 ms |
+| Checker | 17,71 ms | 0 ms |
+| Scene, yerleşim, readout, semantics ve paint | 9,17 ms | 184,07 ms |
+| Bakımın kendi işleri | 1,16 ms | 52,15 ms |
+| CPU renderer | 0,72 ms | 3,10 ms |
+
+Bu tanı kabul ölçümü değildir; geniş bölgelerin kendi içindeki alt nedenleri tek başına kanıtlamaz. Source/bakım süreleri saf VM süresi değildir. CPU renderer bu izde baskın çıkmadı. Buradan seçilen karesel Canvas dolaşımı yukarıdaki aşamada düzeltildi; bütün tree süresinin kazanıldığı ileri sürülmez. Kanıt: `target/critical-path-diagnostic/outcome.json`.
+
+Son tanılarda, yeniden açmanın item/index/key/decode işi toplam 2,17 ms; Source okumasının kendi süresi 77,83 ms, kopya karşılaştırması 0,056 ms tuttu. Kayıtta Source okumasının kendi süresi 20,86 ms, karşılaştırma 0,003 ms oldu. Source okumasındaki 22 yeniden hesaplamanın 20’si derived, ikisi Source; Param hesaplaması yok. Yeniden açmanın 40.185 yeniden hesaplaması ilk kurulumu da içerir; tek başına gereksiz tekrar ölçüsü değildir. Dönüşüm ve eşitlik ziyaretleri de sayıldı; sayılar bunların bütçe aşımına neden olduğunu kanıtlamaz. Kurucu 12 Ekim'de kalan teslimlerin bitirilmesini ve sürecin raporla sonlandırılmasını istedi. Ajan yeni tanı denemelerini durdurup Demo ve yayın teslimine döndü; bu teknik seçim kurucunun hız bütçelerinden vazgeçtiği anlamına gelmez. Tanı süreleri ölçüm aracının maliyetini içerir, kabul kanıtı değildir. Kanıtlar: `target/structural-source-diagnostic/outcome.json`, `target/source-pull-diagnostic/outcome.json`, `target/source-eval-work-diagnostic/outcome.json`.
+
+Eski 1.148,58 ms property kaydı ve 223,19 ms seçim sıçramaları da saklanır; nedenleri kapanmış sayılmaz. Ham izler: `retained-r1175-os-sample-20261011T195404Z/` ve `snapshot-reopen-os-sample-20261011T204238Z/`.
 
 ## 10 Ekim — Değişmeyen girdilerin tekrar işlenmesi
 

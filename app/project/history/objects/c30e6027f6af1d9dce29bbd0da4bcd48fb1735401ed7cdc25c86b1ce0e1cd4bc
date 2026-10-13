@@ -1,0 +1,8 @@
+thing account-login
+  structure.template: true
+
+  thing title
+
+  thing description
+
+  thing thing-1

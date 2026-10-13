@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{Read, Write};
-use std::net::TcpStream;
+use std::net::{SocketAddr, TcpStream};
 use std::path::PathBuf;
 use std::sync::{
     Arc,
@@ -250,11 +250,54 @@ fn concurrent_publications_receive_distinct_versions_and_hashes() {
 }
 
 #[test]
+fn separate_registry_instances_hold_the_publication_boundary_through_commit() {
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    let temp = Temp::new();
+    let first_registry = Registry::open(&temp.0).unwrap();
+    let operator_registry = Registry::open(&temp.0).unwrap();
+    let (entered, wait_entered) = mpsc::channel();
+    let (release, wait_release) = mpsc::channel();
+    let first = std::thread::spawn(move || {
+        first_registry.publish_if(&library(100), |_| {
+            assert!(!first_registry.contains("acme/product")?);
+            entered.send(()).unwrap();
+            wait_release.recv_timeout(Duration::from_secs(10)).unwrap();
+            Ok(())
+        })
+    });
+    wait_entered.recv_timeout(Duration::from_secs(10)).unwrap();
+    let (started, wait_started) = mpsc::channel();
+    let (operator_entered, wait_operator) = mpsc::channel();
+    let operator = std::thread::spawn(move || {
+        started.send(()).unwrap();
+        operator_registry.publish_if(&library(120), |_| {
+            operator_entered.send(()).unwrap();
+            Ok(())
+        })
+    });
+    wait_started.recv_timeout(Duration::from_secs(10)).unwrap();
+    let raced = wait_operator.recv_timeout(Duration::from_millis(500));
+    release.send(()).unwrap();
+    let first = first.join().unwrap();
+    let operator = operator.join().unwrap();
+    assert!(raced.is_err(), "another Registry crossed the accept/commit boundary");
+    let first = first.unwrap();
+    let operator = operator.unwrap();
+    assert_eq!(first.version, "1.0.0");
+    assert_eq!(operator.version, "1.0.1");
+    let registry = Registry::open(&temp.0).unwrap();
+    assert_eq!(registry.get("acme/product", Some("1.0.0")).unwrap(), first);
+    assert_eq!(registry.get("acme/product", None).unwrap(), operator);
+}
+
+#[test]
 fn failed_storage_commit_does_not_replace_the_last_published_version() {
     let temp = Temp::new();
     let registry = Registry::open(&temp.0).unwrap();
     let first = registry.publish(&library(100)).unwrap();
-    let location = fs::read_dir(&temp.0).unwrap().next().unwrap().unwrap().path();
+    let location = temp.0.join(sha256::to_hex(&sha256::sha256(b"acme/product")));
     let index = fs::read(location.join("history/index.json")).unwrap();
     fs::write(location.join("history/pending.json"), b"broken journal").unwrap();
     assert!(registry.publish(&library(120)).is_err());
@@ -268,7 +311,7 @@ fn corrupted_publications_fail_integrity_checks() {
     let temp = Temp::new();
     let registry = Registry::open(&temp.0).unwrap();
     let publication = registry.publish(&library(100)).unwrap();
-    let location = fs::read_dir(&temp.0).unwrap().next().unwrap().unwrap().path();
+    let location = temp.0.join(sha256::to_hex(&sha256::sha256(b"acme/product")));
     fs::write(location.join("history/objects").join(publication.hash), b"corrupt").unwrap();
     assert!(registry.get("acme/product", None).is_err());
 }
@@ -304,6 +347,18 @@ fn exchange(
     body: &[u8],
     extra: &str,
 ) -> (u16, Vec<u8>) {
+    let (_, status, response) = exchange_at(options, method, target, authenticated, body, extra);
+    (status, response)
+}
+
+fn exchange_at(
+    options: &Options,
+    method: &str,
+    target: &str,
+    authenticated: bool,
+    body: &[u8],
+    extra: &str,
+) -> (SocketAddr, u16, Vec<u8>) {
     let server = Server::bind(options).unwrap();
     let address = server.local_addr().unwrap();
     let worker = std::thread::spawn(move || server.serve_one().unwrap());
@@ -317,7 +372,163 @@ fn exchange(
     let split = response.windows(4).position(|part| part == b"\r\n\r\n").unwrap();
     let header = std::str::from_utf8(&response[..split]).unwrap();
     let status = header.split(' ').nth(1).unwrap().parse().unwrap();
-    (status, response[split + 4..].to_vec())
+    (address, status, response[split + 4..].to_vec())
+}
+
+#[test]
+fn registry_serves_only_explicit_native_cli_release_files() {
+    let temp = Temp::new();
+    let releases = temp.0.join("cli-release");
+    let version = releases.join("releases/1.0.0-beta.8");
+    fs::create_dir_all(&version).unwrap();
+    fs::write(releases.join("install.sh"), b"#!/bin/sh\n").unwrap();
+    fs::write(version.join("manifest.json"), b"{\"version\":\"1.0.0-beta.8\"}").unwrap();
+    fs::write(version.join("SHA256SUMS"), b"checksums\n").unwrap();
+    fs::write(version.join("desen-1.0.0-beta.8-aarch64-apple-darwin.tar.gz"), b"archive").unwrap();
+    fs::write(version.join("operator-secret"), b"secret").unwrap();
+    let token = temp.0.join("token");
+    fs::write(&token, "0123456789abcdef0123456789abcdef").unwrap();
+    let args = [
+        "--root",
+        temp.0.join("store").to_str().unwrap(),
+        "--token-file",
+        token.to_str().unwrap(),
+        "--cli-releases",
+        releases.to_str().unwrap(),
+        "--port",
+        "0",
+    ]
+    .map(str::to_owned);
+    let options = Options::parse(&args).unwrap();
+    for (path, bytes) in [
+        ("/install.sh", b"#!/bin/sh\n".as_slice()),
+        ("/releases/1.0.0-beta.8/manifest.json", b"{\"version\":\"1.0.0-beta.8\"}".as_slice()),
+        ("/releases/1.0.0-beta.8/SHA256SUMS", b"checksums\n".as_slice()),
+        ("/releases/1.0.0-beta.8/desen-1.0.0-beta.8-aarch64-apple-darwin.tar.gz", b"archive".as_slice()),
+    ] {
+        assert_eq!(exchange(&options, "GET", path, false, b"", ""), (200, bytes.to_vec()));
+        assert_eq!(exchange(&options, "HEAD", path, false, b"", ""), (200, Vec::new()));
+    }
+    for path in [
+        "/releases/1.0.0-beta.8/operator-secret",
+        "/releases/../token",
+        "/releases/01.0.0/manifest.json",
+        "/releases/1.0.0-beta.8/desen-2.0.0-aarch64-apple-darwin.tar.gz",
+        "/releases/1.0.0-beta.8/%2e%2e/token",
+    ] {
+        assert_eq!(exchange(&options, "GET", path, false, b"", "").0, 404, "{path}");
+    }
+    let disabled = Options { cli_releases: None, ..options.clone() };
+    assert_eq!(exchange(&disabled, "GET", "/install.sh", false, b"", "").0, 404);
+    #[cfg(unix)]
+    {
+        fs::remove_file(version.join("SHA256SUMS")).unwrap();
+        std::os::unix::fs::symlink(&token, version.join("SHA256SUMS")).unwrap();
+        assert_eq!(exchange(&options, "GET", "/releases/1.0.0-beta.8/SHA256SUMS", false, b"", "").0, 404);
+    }
+}
+
+#[test]
+fn publication_receipt_returns_the_bound_registry_without_changing_immutable_metadata() {
+    let temp = Temp::new();
+    let token_file = temp.0.join("token.txt");
+    fs::write(&token_file, "0123456789abcdef0123456789abcdef").unwrap();
+    let options = Options {
+        root: temp.0.join("data"),
+        web: None,
+        cli_releases: None,
+        package: None,
+        token_file,
+        port: 0,
+        public_url: None,
+    };
+    let (address, status, receipt) =
+        exchange_at(&options, "POST", "/v1/publications", true, &encoded(&library(100)), "");
+    assert_eq!(status, 201, "{}", String::from_utf8_lossy(&receipt));
+    assert_ne!(address.port(), 0);
+    let receipt = json::parse_bytes(&receipt).unwrap();
+    assert_eq!(receipt.get("registry"), Some(&Json::String(format!("http://{address}/"))));
+    let stored = Registry::open(&options.root).unwrap().get("acme/product", Some("1.0.0")).unwrap();
+    assert!(stored.metadata().get("registry").is_none(), "the service address is a transport receipt");
+}
+
+#[test]
+fn public_registry_urls_require_safe_https_prefixes() {
+    for url in [
+        "https://registry.example",
+        "https://registry.example/",
+        "https://registry.example/desen/",
+        "HTTPS://registry.example:443/team-a/desen",
+        "https://registry.example/a_b~c/%E2%82%AC/",
+    ] {
+        let args = ["--token-file", "unused", "--public-url", url].map(str::to_owned);
+        assert!(Options::parse(&args).is_ok(), "{url}");
+    }
+    for url in [
+        "http://registry.example/",
+        "//registry.example/",
+        "https:///desen/",
+        "https://user:secret@registry.example/",
+        "https://registry.example/?token=secret",
+        "https://registry.example/#fragment",
+        "https://registry.example/with space/",
+        "https://registry.example/\n",
+        "https://registry.example/$(command)/",
+        "https://registry.example/`command`/",
+        "https://registry.example/';command/",
+        "https://registry.example/a&b/",
+        "https://registry.example/a\\b/",
+        "https://registry.example:/",
+        "https://registry.example:65536/",
+        "https://registry.example:443:444/",
+        "https://-registry.example/",
+        "https://registry..example/",
+        "https://registry.example/%ZZ/",
+        "https://registry.example/%A/",
+    ] {
+        let args = ["--token-file", "unused", "--public-url", url].map(str::to_owned);
+        assert!(Options::parse(&args).is_err(), "{url}");
+    }
+}
+
+#[test]
+fn publication_receipt_uses_the_explicit_https_registry_prefix() {
+    let temp = Temp::new();
+    let token_file = temp.0.join("token.txt");
+    fs::write(&token_file, "0123456789abcdef0123456789abcdef").unwrap();
+    let args = vec![
+        "--root".into(),
+        temp.0.join("data").to_str().unwrap().into(),
+        "--token-file".into(),
+        token_file.to_str().unwrap().into(),
+        "--port".into(),
+        "0".into(),
+        "--public-url".into(),
+        "https://registry.example:443/team-a/desen".into(),
+    ];
+    let options = Options::parse(&args).unwrap();
+    let (address, status, receipt) =
+        exchange_at(&options, "POST", "/v1/publications", true, &encoded(&library(100)), "");
+    assert!(address.ip().is_loopback());
+    assert_ne!(address.port(), 0);
+    assert_eq!(status, 201, "{}", String::from_utf8_lossy(&receipt));
+    let receipt = json::parse_bytes(&receipt).unwrap();
+    assert_eq!(
+        receipt.get("registry"),
+        Some(&Json::String("https://registry.example:443/team-a/desen/".into()))
+    );
+    assert_eq!(
+        exchange(
+            &options,
+            "GET",
+            "/v1/packages/acme/product",
+            false,
+            &[],
+            "Origin: https://registry.example\r\n"
+        )
+        .0,
+        403
+    );
 }
 
 #[test]
@@ -325,7 +536,15 @@ fn real_http_publication_authorizes_and_distribution_returns_a_verified_archive(
     let temp = Temp::new();
     let token_file = temp.0.join("token.txt");
     fs::write(&token_file, "0123456789abcdef0123456789abcdef").unwrap();
-    let options = Options { root: temp.0.join("data"), web: None, package: None, token_file, port: 0 };
+    let options = Options {
+        root: temp.0.join("data"),
+        web: None,
+        cli_releases: None,
+        package: None,
+        token_file,
+        port: 0,
+        public_url: None,
+    };
     let body = encoded(&library(100));
     assert_eq!(exchange(&options, "POST", "/v1/publications", false, &body, "").0, 401);
     assert_eq!(
@@ -419,7 +638,15 @@ fn http_build_registration_requires_auth_and_release_lookup_uses_exact_bindings(
     let temp = Temp::new();
     let token_file = temp.0.join("token.txt");
     fs::write(&token_file, "0123456789abcdef0123456789abcdef").unwrap();
-    let options = Options { root: temp.0.join("data"), web: None, package: None, token_file, port: 0 };
+    let options = Options {
+        root: temp.0.join("data"),
+        web: None,
+        cli_releases: None,
+        package: None,
+        token_file,
+        port: 0,
+        public_url: None,
+    };
     Registry::open(&options.root).unwrap().publish(&app_with_actions(false)).unwrap();
     let bindings = "{\"desen\":1,\"package\":\"acme/product\",\"api\":\"https://api.example\",\"actions\":{\"submit\":{\"post\":\"/orders\"}}}";
     let body = Json::Object(vec![

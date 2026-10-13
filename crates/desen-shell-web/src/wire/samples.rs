@@ -291,6 +291,7 @@ pub fn messages() -> Vec<(&'static str, Message)> {
         ),
         ("back", input(14, InputKind::Back)),
         ("deep-link", input(u64::MAX, InputKind::DeepLink { url: "https://example.com/x".into() })),
+        ("history-back", input(15, InputKind::HistoryBack { url: "/workflow?step=2".into() })),
         (
             "environment-partial",
             msg(
@@ -509,6 +510,29 @@ pub fn outputs() -> Vec<(&'static str, Output)> {
             }),
         ),
         ("tick-http", Output::Tick(TickReport { requests: http_requests(), ..TickReport::default() })),
+        (
+            "tick-navigation",
+            Output::Tick(TickReport {
+                requests: vec![
+                    ShellRequest::Navigation {
+                        operation: NavigationOperation::Push,
+                        url: Some("/items/%C3%A7%2Fa?count=12.5".into()),
+                        input: Some(u64::MAX),
+                    },
+                    ShellRequest::Navigation {
+                        operation: NavigationOperation::Replace,
+                        url: Some("/".into()),
+                        input: None,
+                    },
+                    ShellRequest::Navigation {
+                        operation: NavigationOperation::Back,
+                        url: None,
+                        input: Some(300),
+                    },
+                ],
+                ..TickReport::default()
+            }),
+        ),
         ("rejected", Output::Rejected("unknown message tag 9".into())),
     ]
 }

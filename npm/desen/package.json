@@ -1,8 +1,8 @@
 {
   "name": "desen",
-  "version": "1.0.0-beta.3",
+  "version": "1.0.0-beta.13",
   "type": "module",
-  "description": "The Desen engine and developer CLI",
+  "description": "The Desen browser SDK and optional native CLI adapter",
   "bin": {
     "desen": "bin/desen.mjs"
   },
@@ -13,7 +13,7 @@
   "files": [
     "bin/",
     "src/",
-    "dist/",
+    "dist/native/",
     "web/"
   ],
   "engines": {
@@ -23,7 +23,7 @@
     "tag": "beta"
   },
   "scripts": {
-    "test": "node --test tests/cli.test.mjs",
+    "test": "node --test tests/*.test.mjs",
     "prepack": "node src/package.mjs"
   }
 }

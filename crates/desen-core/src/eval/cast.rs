@@ -11,6 +11,13 @@ use crate::types::lower::{NameContext, lower};
 use crate::types::{Type, TypeEnv, Zero};
 use crate::value::{Color, Expr, List, Record, Value};
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static COLLECTION_OUTPUTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(crate) static RECORD_OUTPUTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(crate) static UNION_PARTITIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Named types may alias each other; a chain longer than this is a loop
 /// that the checker reports (D2408), so the conversion gives up.
 pub(super) const ALIAS_DEPTH: usize = 64;
@@ -151,38 +158,56 @@ impl Caster<'_> {
             },
             Type::Map(element) => match value {
                 Value::Record(map) => {
-                    let mut out = Record::new();
-                    let mut unchanged = true;
-                    for (key, item) in map.iter() {
+                    let mut out: Option<Record> = None;
+                    for (i, (key, item)) in map.iter().enumerate() {
                         let converted = self.cast(item, element, depth + 1)?;
                         if !fits_only {
-                            unchanged &= same_value(item, &converted);
-                            out.insert(key.clone(), converted);
+                            if out.is_none() && !same_value(item, &converted) {
+                                #[cfg(test)]
+                                COLLECTION_OUTPUTS.with(|n| n.set(n.get() + 1));
+                                out = Some(map.entries()[..i].iter().cloned().collect());
+                            }
+                            if let Some(out) = &mut out {
+                                out.insert(key.clone(), converted);
+                            }
                         }
                     }
-                    if fits_only || unchanged { same() } else { Some(Value::record(out)) }
+                    out.map_or_else(same, |out| Some(Value::record(out)))
                 }
                 _ => None,
             },
             Type::Record(fields) => match value {
                 Value::Record(record) => {
-                    let mut out = Record::new();
-                    let mut unchanged = record.len() == fields.len();
+                    let mut out = (!fits_only && record.len() != fields.len()).then(Record::new);
                     let mut original = record.iter();
-                    for field in fields.iter() {
+                    for (i, field) in fields.iter().enumerate() {
                         let converted = match record.get(&field.name) {
                             Some(item) => self.cast(item, &field.ty, depth + 1)?,
                             None if field.ty.is_optional() => Value::None,
                             None => return None,
                         };
                         if !fits_only {
-                            unchanged &= original.next().is_some_and(|(name, item)| {
-                                *name == field.name && same_value(item, &converted)
-                            });
-                            out.insert(field.name.clone(), converted);
+                            if out.is_none()
+                                && !original.next().is_some_and(|(name, item)| {
+                                    *name == field.name && same_value(item, &converted)
+                                })
+                            {
+                                #[cfg(test)]
+                                if i > 0 {
+                                    RECORD_OUTPUTS.with(|n| n.set(n.get() + 1));
+                                }
+                                out = Some(record.entries()[..i].iter().cloned().collect());
+                            }
+                            if let Some(out) = &mut out {
+                                #[cfg(test)]
+                                if out.is_empty() {
+                                    RECORD_OUTPUTS.with(|n| n.set(n.get() + 1));
+                                }
+                                out.insert(field.name.clone(), converted);
+                            }
                         }
                     }
-                    if fits_only || unchanged { same() } else { Some(Value::record(out)) }
+                    out.map_or_else(same, |out| Some(Value::record(out)))
                 }
                 _ => None,
             },
@@ -194,23 +219,33 @@ impl Caster<'_> {
             // of them, a symbol member and an asset type, and the member wins.
             Type::Union(members) => {
                 let symbolic = |member: &&Type| matches!(member, Type::Symbols(_) | Type::Symbol);
-                let (first, rest): (Vec<&Type>, Vec<&Type>) = members.iter().partition(symbolic);
-                first.into_iter().chain(rest).find_map(|member| self.cast(value, member, depth + 1))
+                members
+                    .iter()
+                    .filter(symbolic)
+                    .chain(members.iter().filter(|member| !symbolic(member)))
+                    .find_map(|member| self.cast(value, member, depth + 1))
             }
         }
     }
 
     fn each_item(&self, value: &Value, items: &[Value], element: &Type, depth: usize) -> Option<Value> {
-        let mut out = Vec::with_capacity(if self.mode == Mode::Fits { 0 } else { items.len() });
-        let mut unchanged = true;
-        for item in items {
+        let mut out: Option<Vec<Value>> = None;
+        for (i, item) in items.iter().enumerate() {
             let converted = self.cast(item, element, depth + 1)?;
             if self.mode == Mode::Convert {
-                unchanged &= same_value(item, &converted);
-                out.push(converted);
+                if out.is_none() && !same_value(item, &converted) {
+                    #[cfg(test)]
+                    COLLECTION_OUTPUTS.with(|n| n.set(n.get() + 1));
+                    let mut prefix = Vec::with_capacity(items.len());
+                    prefix.extend_from_slice(&items[..i]);
+                    out = Some(prefix);
+                }
+                if let Some(out) = &mut out {
+                    out.push(converted);
+                }
             }
         }
-        if self.mode == Mode::Fits || unchanged { Some(value.clone()) } else { Some(Value::list(out)) }
+        Some(out.map_or_else(|| value.clone(), Value::list))
     }
 }
 
@@ -273,4 +308,170 @@ pub fn type_test(value: &Value, ty: &Value, types: &dyn TypeEnv) -> EvalResult<b
     let ty = lower(ty, NameContext::Package)
         .map_err(|error| EvalError::new("D2405", format!("The pattern's type cannot be read: {error:?}.")))?;
     Ok(Caster { types, mode: Mode::Convert }.cast(value, &ty, 0).is_some())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::types::engine::EngineTypes;
+
+    #[test]
+    fn unchanged_records_validate_without_discarded_projections() {
+        let types = EngineTypes::new();
+        let caster = Caster { types: &types, mode: Mode::Convert };
+        let ty = Type::record([
+            (Rc::from("first"), Type::Angle),
+            (Rc::from("second"), Type::optional(Type::Text)),
+        ]);
+        let record = Value::record(
+            [(Rc::from("first"), Value::Angle(1.0)), (Rc::from("second"), Value::None)].into_iter().collect(),
+        );
+        RECORD_OUTPUTS.with(|n| n.set(0));
+        for _ in 0..64 {
+            assert!(same_value(&record, &convert(record.clone(), &ty, &types).unwrap()));
+            assert!(fits(&record, &ty, &types));
+        }
+        let outputs = RECORD_OUTPUTS.with(std::cell::Cell::get);
+        let changed = Value::record(
+            [(Rc::from("first"), Value::Number(1.0)), (Rc::from("extra"), Value::Boolean(true))]
+                .into_iter()
+                .collect(),
+        );
+        let converted = convert(changed.clone(), &ty, &types).unwrap();
+        assert_eq!(converted, record);
+        let Value::Record(fields) = converted else { panic!("record") };
+        assert_eq!(
+            fields.entries().iter().map(|(key, _)| key.as_ref()).collect::<Vec<_>>(),
+            ["first", "second"]
+        );
+        assert!(!fits(&changed, &ty, &types));
+        let reordered = Value::record(
+            [(Rc::from("second"), Value::None), (Rc::from("first"), Value::Angle(1.0))].into_iter().collect(),
+        );
+        assert!(fits(&reordered, &ty, &types));
+        let converted = convert(reordered, &ty, &types).unwrap();
+        let Value::Record(fields) = converted else { panic!("record") };
+        assert_eq!(
+            fields.entries().iter().map(|(key, _)| key.as_ref()).collect::<Vec<_>>(),
+            ["first", "second"]
+        );
+        let prefix = Value::record([(Rc::from("x"), Value::Number(1.0))].into_iter().collect());
+        let late = Value::record(
+            [
+                (Rc::from("first"), prefix.clone()),
+                (Rc::from("second"), Value::Number(2.0)),
+                (Rc::from("third"), Value::text("tail")),
+            ]
+            .into_iter()
+            .collect(),
+        );
+        let late_ty = Type::record([
+            (Rc::from("first"), Type::Map(Box::new(Type::Any))),
+            (Rc::from("second"), Type::Angle),
+            (Rc::from("third"), Type::Text),
+        ]);
+        let converted = convert(late, &late_ty, &types).unwrap();
+        let Value::Record(fields) = converted else { panic!("record") };
+        assert!(same_value(fields.get("first").unwrap(), &prefix));
+        assert_eq!(fields.get("second"), Some(&Value::Angle(2.0)));
+        assert_eq!(fields.get("third"), Some(&Value::text("tail")));
+        assert_eq!(
+            fields.entries().iter().map(|(key, _)| key.as_ref()).collect::<Vec<_>>(),
+            ["first", "second", "third"]
+        );
+        let empty = Type::record([]);
+        assert_eq!(convert(record.clone(), &empty, &types).unwrap(), Value::record(Record::new()));
+        let missing = Value::record([(Rc::from("first"), Value::Angle(1.0))].into_iter().collect());
+        assert_eq!(convert(missing, &ty, &types).unwrap(), record);
+        let invalid = Value::record([(Rc::from("first"), Value::Boolean(true))].into_iter().collect());
+        assert_eq!(convert(invalid, &ty, &types).unwrap_err().code, "R7006");
+        let limit = VALUE_NESTING + ALIAS_DEPTH;
+        let optional = Type::record([(Rc::from("x"), Type::optional(Type::Any))]);
+        assert_eq!(
+            caster.cast(&Value::record(Record::new()), &optional, limit),
+            Some(Value::record([(Rc::from("x"), Value::None)].into_iter().collect()))
+        );
+        assert!(
+            caster
+                .cast(&Value::record([(Rc::from("x"), Value::None)].into_iter().collect()), &optional, limit)
+                .is_none()
+        );
+        assert!(caster.cast(&record, &empty, limit).is_some());
+        assert!(caster.cast(&record, &empty, limit + 1).is_none());
+        assert_eq!(outputs, 0, "unchanged typed records need no output allocation");
+    }
+
+    #[test]
+    fn unions_keep_member_order_without_partition_vectors() {
+        let types = EngineTypes::new();
+        let ty = Type::Union(vec![Type::Angle, Type::Text, Type::Symbol].into());
+        UNION_PARTITIONS.with(|n| n.set(0));
+        for _ in 0..64 {
+            assert_eq!(convert(Value::Number(1.0), &ty, &types).unwrap(), Value::Angle(1.0));
+            assert_eq!(convert(Value::text("x"), &ty, &types).unwrap(), Value::text("x"));
+            assert_eq!(convert(Value::symbol("x"), &ty, &types).unwrap(), Value::symbol("x"));
+            assert!(!fits(&Value::Number(1.0), &ty, &types));
+            assert_eq!(convert(Value::Boolean(true), &ty, &types).unwrap_err().code, "R7006");
+        }
+        let reverse = Type::Union(vec![Type::Number, Type::Angle].into());
+        assert_eq!(convert(Value::Number(1.0), &reverse, &types).unwrap(), Value::Number(1.0));
+        let caster = Caster { types: &types, mode: Mode::Convert };
+        assert!(caster.cast(&Value::symbol("x"), &ty, VALUE_NESTING + ALIAS_DEPTH).is_none());
+        assert_eq!(
+            UNION_PARTITIONS.with(std::cell::Cell::get),
+            0,
+            "union dispatch needs no temporary partition"
+        );
+    }
+
+    #[test]
+    fn unchanged_collections_validate_without_building_discarded_outputs() {
+        let types = EngineTypes::new();
+        let caster = Caster { types: &types, mode: Mode::Convert };
+        let map = Value::record(
+            [(Rc::from("first"), Value::Angle(1.0)), (Rc::from("second"), Value::Angle(2.0))]
+                .into_iter()
+                .collect(),
+        );
+        let list = Value::list(vec![map.clone(), map.clone()]);
+        COLLECTION_OUTPUTS.with(|n| n.set(0));
+        for ty in [Type::Map(Box::new(Type::Any)), Type::Map(Box::new(Type::Angle))] {
+            assert!(same_value(&map, &convert(map.clone(), &ty, &types).unwrap()));
+            assert!(fits(&map, &ty, &types));
+            let ty = Type::List(Box::new(ty));
+            assert!(same_value(&list, &convert(list.clone(), &ty, &types).unwrap()));
+            assert!(fits(&list, &ty, &types));
+        }
+        let outputs = COLLECTION_OUTPUTS.with(std::cell::Cell::get);
+        let changed = Value::list(vec![Value::Angle(1.0), Value::Number(2.0), Value::Angle(3.0)]);
+        let angles = Type::List(Box::new(Type::Angle));
+        assert_eq!(
+            convert(changed, &angles, &types).unwrap(),
+            Value::list(vec![Value::Angle(1.0), Value::Angle(2.0), Value::Angle(3.0)])
+        );
+        let changed = Value::record(
+            [(Rc::from("first"), Value::Angle(1.0)), (Rc::from("second"), Value::Number(2.0))]
+                .into_iter()
+                .collect(),
+        );
+        let converted = convert(changed, &Type::Map(Box::new(Type::Angle)), &types).unwrap();
+        assert_eq!(converted, map);
+        let Value::Record(converted) = converted else { panic!("map") };
+        assert_eq!(
+            converted.entries().iter().map(|(key, _)| key.as_ref()).collect::<Vec<_>>(),
+            ["first", "second"]
+        );
+        let invalid = Value::list(vec![Value::Angle(1.0), Value::Number(2.0), Value::None]);
+        assert_eq!(convert(invalid, &angles, &types).unwrap_err().code, "R7006");
+        let limit = VALUE_NESTING + ALIAS_DEPTH;
+        for (empty, nonempty, ty) in [
+            (Value::list(vec![]), Value::list(vec![Value::None]), Type::List(Box::new(Type::Any))),
+            (Value::record(Record::new()), map, Type::Map(Box::new(Type::Any))),
+        ] {
+            assert!(same_value(&empty, &caster.cast(&empty, &ty, limit).unwrap()));
+            assert!(caster.cast(&nonempty, &ty, limit).is_none());
+            assert!(caster.cast(&empty, &ty, limit + 1).is_none());
+        }
+        assert_eq!(outputs, 0, "unchanged map and list conversions need no output collection");
+    }
 }

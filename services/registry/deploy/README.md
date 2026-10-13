@@ -14,7 +14,9 @@ The current service uses one operator token; account and per-owner authorization
 are a separate product stage.
 
 The example service binds to `127.0.0.1:8000`. A trusted HTTPS reverse proxy is the
-only public entry point. Replace `REGISTRY_DOMAIN`, supply its real TLS certificate,
+only public entry point. Set `--public-url https://REGISTRY_DOMAIN/` on the registry
+so publication receipts advertise the externally reachable address. Without it,
+receipts use the actual loopback listener address. Replace `REGISTRY_DOMAIN`, supply its real TLS certificate,
 and keep the backend unavailable from the internet. The proxy supplies the
 loopback Host header and removes Origin because the public host boundary belongs
 to that proxy. Publication and app-build registration still require the bearer
@@ -26,8 +28,17 @@ service account, token and an approved deployment. Those resources are not
 created by this bundle. The service and nginx examples are reviewable templates;
 validate their paths and permissions on the selected host before enabling them.
 
+Standalone CLI files are built separately with `sh tools/distribution/build.sh`.
+Copy the prepared `target/cli-release/` to `/opt/desen-registry/cli-release/`
+and add `--cli-releases /opt/desen-registry/cli-release` to the service command.
+The example unit contains this flag. Keep the versioned artifacts immutable and
+read-only; they are separate from live publication data and credentials. Only
+explicit installer, manifest, checksum and archive paths are served.
+
 Endpoints:
 
+- `GET /install.sh`: standalone installer.
+- `GET /releases/<version>/manifest.json`, `SHA256SUMS` and target `.tar.gz`: standalone release files.
 - `POST /v1/publications`: authenticated immutable publication.
 - `GET /v1/packages/owner/name[?version=x.y.z]`: verified published source.
 - `POST /v1/builds`: authenticated `{identity, engine, bindings}` registration.

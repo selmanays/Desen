@@ -1,0 +1,11 @@
+thing account-projects
+  structure.template: true
+
+  thing header
+    thing title
+
+    thing user
+
+    thing sign-out
+
+  thing thing-1

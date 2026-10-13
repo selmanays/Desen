@@ -676,6 +676,7 @@ fn random_paragraphs_keep_their_invariants() {
             text.push_str(rng.pick(&pieces));
         }
         let s = TextStyle {
+            secure: false,
             family: rng.pick(&[BundledFamily::Sans, BundledFamily::Mono]),
             weight: rng.pick(&[1.0, 400.0, 600.0, 1000.0, f64::NAN]),
             italic: rng.next().is_multiple_of(2),

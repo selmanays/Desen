@@ -1,6 +1,6 @@
 # Engineering
 
-Son güncelleme: 2026-10-04
+Son güncelleme: 2026-10-10
 
 Desen'in Rust kodunun nasıl yazılacağı. Bundan sonra yazılan her kod bu kurallara uyar.
 
@@ -13,7 +13,7 @@ Desen'in Rust kodunun nasıl yazılacağı. Bundan sonra yazılan her kod bu kur
 
 ## Dependency kuralı
 
-- Ürün crate'leri sıfır dependency'dir: sadece `core`, `alloc` ve `std` kullanılır.
+- Engine, runtime ve CLI ürün crate'leri sıfır dış dependency'dir: sadece `core`, `alloc` ve `std` kullanılır. Kurucunun açık onayıyla yalnız `services/app/` backend'inde güvenilir auth kütüphaneleri kullanılabilir; bu izin diğer backend bağımlılıklarını kapsamaz.
 - Test ve geliştirme tarafında da önce kendimiz yazarız. Bir araç gerçekten gerekirse onay alınarak eklenir; hiçbiri ürün crate'lerine girmez.
 - Platformla konuşmak için gereken bağlantıları kendimiz yazarız: web için WebAssembly import'ları ve küçük bir JavaScript katmanı, macOS için Objective-C runtime çağrıları.
 

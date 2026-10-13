@@ -1,6 +1,36 @@
 import { Engine, instantiate } from './engine.js';
 
 let engine = null;
+let presentation = null;
+
+function canvasSupported() {
+  if (typeof OffscreenCanvas !== 'function' || typeof ImageData !== 'function') return false;
+  try {
+    return new OffscreenCanvas(1, 1).getContext('2d') !== null;
+  } catch {
+    return false;
+  }
+}
+
+function createPresentation(canvas) {
+  if (!canvas) return null;
+  const context = canvas.getContext('2d');
+  if (!context || typeof ImageData !== 'function') throw new Error('worker canvas has no 2D context');
+  return { canvas, context };
+}
+
+function present(frame) {
+  if (!frame.width || !frame.height) return;
+  const pixels = engine.pixels(frame.width, frame.height);
+  if (!pixels) throw new Error('frame pixel buffer does not match its dimensions');
+  const { canvas, context } = presentation;
+  if (canvas.width !== frame.width || canvas.height !== frame.height) {
+    canvas.width = frame.width;
+    canvas.height = frame.height;
+  }
+  const image = new ImageData(pixels, frame.width, frame.height);
+  for (const r of frame.damage) context.putImageData(image, 0, 0, r.x, r.y, r.width, r.height);
+}
 
 // Wasm memory stays in this thread. Only changed device-pixel rectangles
 // cross to the page, in buffers that postMessage transfers without copying.
@@ -22,8 +52,12 @@ self.onmessage = async ({ data }) => {
   try {
     let output;
     switch (data.type) {
+      case 'capabilities':
+        output = { canvas: canvasSupported() };
+        break;
       case 'init':
         engine = new Engine(await instantiate(data.wasm));
+        presentation = createPresentation(data.canvas);
         output = null;
         break;
       case 'load':
@@ -38,8 +72,12 @@ self.onmessage = async ({ data }) => {
     }
     const transfer = [];
     if (output?.type === 'tick' && output.frame) {
-      output.frame.tiles = tiles(output.frame);
-      for (const tile of output.frame.tiles) transfer.push(tile.pixels.buffer);
+      if (presentation) {
+        present(output.frame);
+      } else {
+        output.frame.tiles = tiles(output.frame);
+        for (const tile of output.frame.tiles) transfer.push(tile.pixels.buffer);
+      }
     }
     self.postMessage({ id: data.id, output }, transfer);
   } catch (error) {

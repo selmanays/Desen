@@ -4,7 +4,7 @@ Bu bölüm bir design package'ın diskteki biçimini tanımlar: klasör düzeni 
 
 ## 1. Package klasörü
 
-1. Package bir klasördür. Araçlar klasöre `<name>.desen` adını verir; `acme/chat` package'ı `chat.desen/` klasöründe durur. Engine klasörün adına bakmaz; package'ı manifest'teki `owner/name` tanımlar (§5.2).
+1. Package bir klasördür. Araçların yeni kaynak klasörü adı `desen.package`'tır; içindeki Desen dosyalarının uzantısı `.dsn`'dir. App kaynakları `app/project/desen.package/`, kayıtlı projenin kaynakları `<proje>/desen.package/`, geliştirici ilk çekişi repo kökündeki `desen.package/` altında durur. Birden fazla tasarım için geliştirici `--package` ile kaynak hedefini açıkça seçer ([09](09-engine-publish-security.md) §11). Engine klasörün adına bakmaz; package'ı manifest'teki `owner/name` tanımlar (§5.2). Önceden oluşturulmuş `<name>.desen` klasörleri okunabilir; araçlar kullanıcının mevcut dosyalarını kendiliğinden taşımaz.
 2. Klasörde sadece şu girişler bulunur:
 
 | Path | İçerik | Var olması |

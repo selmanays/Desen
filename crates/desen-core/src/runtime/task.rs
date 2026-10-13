@@ -27,8 +27,8 @@ pub struct TaskResult {
 /// Opens a task and its initial transaction (07 §3.2 item 1).
 pub(crate) fn begin(cx: &mut Cx<'_>, g: &mut G, kind: TaskKind, time: f64) {
     cx.w.task_seq += 1;
-    let time = if time < cx.w.last_time { cx.w.last_time } else { time };
-    cx.w.last_time = time;
+    let time = if !matches!(kind, TaskKind::Clock) && time < cx.w.last_time { cx.w.last_time } else { time };
+    cx.w.last_time = cx.w.last_time.max(time);
     cx.w.builtin_depth = 0;
     cx.w.reported.clear();
     cx.w.task = Some(Task {
@@ -84,7 +84,9 @@ fn collect(cx: &mut Cx<'_>, g: &mut G) -> bool {
         }
     }
     super::props::end_moves(cx, g);
-    cx.w.slots.iter().flatten().any(|s| s.dirty) || cx.w.copies.iter().flatten().any(|c| c.dirty)
+    !cx.w.pending_navigation.is_empty()
+        || cx.w.slots.iter().flatten().any(|s| s.dirty)
+        || cx.w.copies.iter().flatten().any(|c| c.dirty)
 }
 
 /// Whether a check point would do anything: maintenance or a watcher test
@@ -99,6 +101,7 @@ pub(crate) fn settle(cx: &mut Cx<'_>, g: &mut G) {
         if collect(cx, g) {
             if !start_follow_up(cx) {
                 watch::discard_pending(cx);
+                cx.w.pending_navigation.clear();
                 return;
             }
             maintenance(cx, g);
@@ -119,6 +122,7 @@ pub(crate) fn settle(cx: &mut Cx<'_>, g: &mut G) {
 pub(crate) fn maintenance(cx: &mut Cx<'_>, g: &mut G) {
     commit_persistence(cx, g);
     transaction::open(cx, g);
+    super::navigation::maintain(cx, g);
     mount::maintain(cx, g);
     super::dispatch::drain(cx, g);
     transaction::close(cx, g);

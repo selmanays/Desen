@@ -19,6 +19,163 @@ use desen_frame::{
 };
 use std::collections::BTreeMap;
 
+#[cfg(test)]
+thread_local! {
+    static PART_DISPATCHES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(crate) fn take_part_dispatches() -> usize {
+    PART_DISPATCHES.with(|count| count.replace(0))
+}
+
+/// Bounds and accumulated transforms belong to this frame, independent of
+/// its damage regions. A bound is known only when culling cannot suppress
+/// diagnostics; every uncertain part keeps the complete painting path.
+#[derive(Default)]
+struct Preparation {
+    layers: Vec<PreparedLayer>,
+    parts: Vec<PreparedPart>,
+}
+
+struct PreparedLayer {
+    m: Mat3,
+    first: usize,
+    len: usize,
+    mask: Option<usize>,
+    bounds: Option<PixelRect>,
+}
+
+struct PreparedPart {
+    child: Option<usize>,
+    bounds: Option<PixelRect>,
+}
+
+enum Attach {
+    Root,
+    Part(usize),
+    Mask(usize),
+}
+
+impl Preparation {
+    fn new(root: &Layer, glyphs: &BTreeMap<u64, Glyph>) -> Self {
+        let mut result = Self::default();
+        let mut pending = vec![(root, Mat3::IDENTITY, Attach::Root)];
+        while let Some((layer, parent, attach)) = pending.pop() {
+            let index = result.layers.len();
+            match attach {
+                Attach::Root => {}
+                Attach::Part(part) => result.parts[part].child = Some(index),
+                Attach::Mask(parent) => result.layers[parent].mask = Some(index),
+            }
+            let m = parent.mul(&Mat3::from_frame(&layer.transform));
+            let first = result.parts.len();
+            result.parts.extend(
+                layer
+                    .parts
+                    .iter()
+                    .map(|part| PreparedPart { child: None, bounds: part_bounds(&part.kind, &m, glyphs) }),
+            );
+            // Effects and clips retain their original opening, diagnostic
+            // and compositing steps; only a plain subtree can be skipped.
+            let plain = m.is_finite()
+                && layer.opacity == 1.0
+                && layer.blend == Blend::Normal
+                && layer.blur == 0.0
+                && layer.filters.is_empty()
+                && layer.backdrop.is_none()
+                && layer.clip.is_none()
+                && layer.mask.is_none();
+            result.layers.push(PreparedLayer {
+                m,
+                first,
+                len: layer.parts.len(),
+                mask: None,
+                bounds: plain.then_some(PixelRect::EMPTY),
+            });
+            if let Some(mask) = layer.mask.as_deref() {
+                pending.push((mask, m, Attach::Mask(index)));
+            }
+            for (offset, part) in layer.parts.iter().enumerate().rev() {
+                if let PartKind::Layer(child) = &part.kind {
+                    pending.push((child, m, Attach::Part(first + offset)));
+                }
+            }
+        }
+        // Every child was appended after its parent. Reverse order merges
+        // whole plain subtrees without recursion, including very deep trees.
+        for index in (0..result.layers.len()).rev() {
+            let layer = &result.layers[index];
+            if layer.bounds.is_none() {
+                continue;
+            }
+            let bounds = result.parts[layer.first..layer.first + layer.len].iter().try_fold(
+                PixelRect::EMPTY,
+                |bounds, part| {
+                    let next = match part.child {
+                        Some(child) => result.layers[child].bounds,
+                        None => part.bounds,
+                    };
+                    next.map(|next| bounds.union(&next))
+                },
+            );
+            result.layers[index].bounds = bounds;
+        }
+        result
+    }
+}
+
+fn part_bounds(kind: &PartKind, m: &Mat3, glyphs: &BTreeMap<u64, Glyph>) -> Option<PixelRect> {
+    if !m.is_finite() {
+        return None;
+    }
+    match kind {
+        PartKind::Rect(rect) if rect.shadows.is_empty() => {
+            // Invalid geometry still reaches the painter's diagnostics.
+            let bounds = finite_rect(&rect.bounds)?;
+            if rect.radii.iter().any(|r| !r.x.is_finite() || !r.y.is_finite()) {
+                return None;
+            }
+            m.box_bounds(bounds).map(|bounds| bounds.outset(1))
+        }
+        PartKind::Path(path) if path.stroke.is_none() => {
+            m.box_bounds(path::command_bounds(&path.commands)?).map(|bounds| bounds.outset(1))
+        }
+        PartKind::Text(text) if text.stroke.is_none() && text.size.is_finite() && text.size > 0.0 => {
+            let size = f64::from(text.size);
+            let mut bounds = PixelRect::EMPTY;
+            for placed in &text.glyphs {
+                if !placed.x.is_finite() || !placed.y.is_finite() {
+                    return None;
+                }
+                let glyph = glyphs.get(&placed.glyph)?;
+                let shapes = match glyph.resource.color_layers.as_deref() {
+                    Some(layers) if !layers.is_empty() => glyph.layers.as_slice(),
+                    _ => std::slice::from_ref(&glyph.outline),
+                };
+                for shape in shapes {
+                    let em = match shape {
+                        Shape::Empty => continue,
+                        Shape::NonFinite => return None,
+                        Shape::Box(em) => em,
+                    };
+                    let (x, y) = (f64::from(placed.x), f64::from(placed.y));
+                    let device = m.box_bounds([
+                        x + em[0] * size,
+                        y + em[1] * size,
+                        x + em[2] * size,
+                        y + em[3] * size,
+                    ])?;
+                    // Match the glyph cache's existing rounding allowance.
+                    bounds = bounds.union(&device.outset(1));
+                }
+            }
+            Some(bounds)
+        }
+        _ => None,
+    }
+}
+
 /// Paints frames into premultiplied RGBA8 buffers.
 ///
 /// The renderer assumes the buffer passed to [`Renderer::render`] still holds
@@ -38,17 +195,25 @@ pub struct Renderer {
     surfaces: Vec<Vec<u8>>,
     colors: Vec<Px>,
     damage: Vec<PixelRect>,
+    /// Disjoint proved regions clipped to `frame_rect`, from the last repaint.
     opaque: Vec<PixelRect>,
     columns: Vec<f64>,
     coverage: Vec<u8>,
     region: RegionScratch,
     blur: BlurScratch,
     skipped: Skipped,
+    #[cfg(test)]
+    unprepared: bool,
 }
 
 impl Renderer {
     pub fn new() -> Renderer {
         Renderer::default()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn without_preparation() -> Renderer {
+        Renderer { unprepared: true, ..Renderer::default() }
     }
 
     /// Makes the next frame repaint everything, for example after the
@@ -58,9 +223,15 @@ impl Renderer {
         self.opaque.clear();
     }
 
-    /// Whether one region repainted by the last render is known fully opaque.
+    /// Whether every pixel in a region repainted by the last render is known fully opaque.
     pub fn pixels_opaque(&self, rect: PixelRect) -> bool {
-        !rect.is_empty() && self.opaque.iter().any(|opaque| opaque.contains_rect(&rect))
+        if rect.is_empty() || !self.frame_rect.contains_rect(&rect) {
+            return false;
+        }
+        // The proved rectangles are disjoint, so intersections count each
+        // queried pixel at most once. Frame bounds keep the exact area in
+        // range even on 32-bit targets.
+        self.opaque.iter().map(|opaque| opaque.intersect(&rect).area()).sum::<usize>() == rect.area()
     }
 
     /// Glyph resources currently held.
@@ -116,6 +287,10 @@ impl Renderer {
             rects.push(full);
         }
         self.last_size = Some(frame.size);
+        let prepare = rects.len() > 1;
+        #[cfg(test)]
+        let prepare = prepare && !self.unprepared;
+        let prepared = prepare.then(|| Preparation::new(&frame.root, &self.glyphs));
         let mut opaque = Opaque { rect: PixelRect::EMPTY, full: false };
         let mut targets = Targets {
             frame: Surface { data: pixels, rect: full, opaque: Some(&mut opaque) },
@@ -134,12 +309,15 @@ impl Renderer {
             if !first_paint_covers(&frame.root, *rect) {
                 targets.frame.clear(*rect);
             }
-            self.paint_tree(&frame.root, *rect, &mut targets, &mut open);
+            self.paint_tree(&frame.root, *rect, &mut targets, &mut open, prepared.as_ref());
             if targets.frame.opaque.as_ref().is_some_and(|opaque| opaque.full) {
                 self.opaque.push(*rect);
             }
             painted = painted.union(rect);
         }
+        debug_assert!(self.opaque.iter().enumerate().all(|(i, rect)| {
+            full.contains_rect(rect) && self.opaque[..i].iter().all(|other| !rect.intersects(other))
+        }));
         self.damage = rects;
         Ok(RenderReport { painted, skipped: self.skipped })
     }
@@ -165,16 +343,38 @@ impl Renderer {
         clip: PixelRect,
         targets: &mut Targets<'_>,
         open: &mut Vec<Open<'f>>,
+        prepared: Option<&Preparation>,
     ) {
         open.clear();
-        self.open_layer(root, &Mat3::IDENTITY, FRAME, clip, targets, open);
-        while let Some(top) = open.last_mut() {
+        let mut pending = Some((root, Mat3::IDENTITY, FRAME, clip, prepared.map(|_| 0)));
+        loop {
+            if let Some((layer, parent, target, clip, index)) = pending.take() {
+                let entry = prepared.and_then(|prepared| index.map(|index| &prepared.layers[index]));
+                if entry.is_some_and(|entry| entry.bounds.is_some_and(|bounds| !bounds.intersects(&clip))) {
+                    continue;
+                }
+                let m =
+                    entry.map_or_else(|| parent.mul(&Mat3::from_frame(&layer.transform)), |entry| entry.m);
+                if self.open_layer(layer, &m, target, clip, targets, open)
+                    && let Some(top) = open.last_mut()
+                {
+                    top.prepared = index;
+                }
+            }
+            let Some(top) = open.last_mut() else { break };
             let layer = top.layer;
             if let Some(part) = layer.parts.get(top.next) {
+                let entry = prepared.and_then(|prepared| {
+                    top.prepared.map(|index| &prepared.parts[prepared.layers[index].first + top.next])
+                });
                 top.next += 1;
                 let (m, clip, target) = (top.m, top.clip, top.target);
                 if let PartKind::Layer(child) = &part.kind {
-                    self.open_layer(child, &m, target, clip, targets, open);
+                    pending = Some((child, m, target, clip, entry.and_then(|entry| entry.child)));
+                } else if entry
+                    .is_some_and(|entry| entry.bounds.is_some_and(|bounds| !bounds.intersects(&clip)))
+                {
+                    continue;
                 } else if let Some(mut dst) = targets.get(target) {
                     self.paint_part(&part.kind, &m, &mut dst, clip);
                 }
@@ -184,34 +384,36 @@ impl Renderer {
                 let (m, clip) = (top.m, top.clip);
                 let data = self.take_surface(clip);
                 let target = targets.push(data, clip);
-                self.open_layer(mask, &m, target, clip, targets, open);
+                let index =
+                    prepared.and_then(|prepared| top.prepared.and_then(|index| prepared.layers[index].mask));
+                pending = Some((mask, m, target, clip, index));
             } else if let Some(done) = open.pop() {
                 self.close_layer(done, targets);
             }
         }
     }
 
-    /// Starts `layer`, whose parent space maps to device px by `parent`, on
+    /// Starts `layer`, whose space maps to device px by `m`, on
     /// target `dst` inside `clip` (which lies inside `dst`). Nothing is
     /// opened when nothing of the layer can show. An isolated layer paints
     /// into a surface of its own, composited when it is closed.
     fn open_layer<'f>(
         &mut self,
         layer: &'f Layer,
-        parent: &Mat3,
+        m: &Mat3,
         dst: usize,
         clip: PixelRect,
         targets: &mut Targets<'_>,
         open: &mut Vec<Open<'f>>,
-    ) {
-        let m = parent.mul(&Mat3::from_frame(&layer.transform));
+    ) -> bool {
+        let m = *m;
         if !m.is_finite() {
             self.skipped.insert(Skipped::NON_FINITE);
-            return;
+            return false;
         }
         let opacity = unit_to_u8(layer.opacity);
         if opacity == 0 || clip.is_empty() {
-            return;
+            return false;
         }
         if layer.blur > 0.0 {
             self.skipped.insert(Skipped::LAYER_BLUR);
@@ -237,7 +439,7 @@ impl Renderer {
                 if let Some(mask) = clip_mask {
                     self.masks.push(mask);
                 }
-                return;
+                return false;
             }
         }
 
@@ -254,7 +456,8 @@ impl Renderer {
         } else {
             (dst, None)
         };
-        open.push(Open { layer, m, clip, target, next: 0, isolation });
+        open.push(Open { layer, m, clip, target, next: 0, isolation, prepared: None });
+        true
     }
 
     /// Finishes a layer whose parts, child layers and mask layer are
@@ -291,6 +494,8 @@ impl Renderer {
 
     /// Paints a part other than a layer, which the traversal opens.
     fn paint_part(&mut self, kind: &PartKind, m: &Mat3, dst: &mut Surface<'_>, clip: PixelRect) {
+        #[cfg(test)]
+        PART_DISPATCHES.with(|count| count.set(count.get() + 1));
         match kind {
             PartKind::Rect(r) => self.paint_rect(r, m, dst, clip),
             PartKind::Text(t) => self.paint_text(t, m, dst, clip),
@@ -774,6 +979,7 @@ struct Open<'f> {
     /// The next part to paint.
     next: usize,
     isolation: Option<Isolation<'f>>,
+    prepared: Option<usize>,
 }
 
 impl<'f> Open<'f> {

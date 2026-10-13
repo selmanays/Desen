@@ -33,6 +33,7 @@ struct Handle {
     references: u64,
     cells: u64,
     http: Option<Http>,
+    updates_progress: bool,
 }
 
 #[derive(Debug)]
@@ -55,6 +56,16 @@ pub(crate) struct Requests {
     released_files: Rc<RefCell<BTreeSet<u64>>>,
     pub follow_ups: VecDeque<Delivery>,
     pub adapter: Option<Adapter>,
+    clipboard: Option<ClipboardEntry>,
+    pending_copies: Vec<ClipboardEntry>,
+}
+
+#[derive(Debug)]
+struct ClipboardEntry {
+    owner: Rc<str>,
+    package: Rc<str>,
+    text: String,
+    value: Option<Value>,
 }
 
 #[derive(Debug)]
@@ -68,6 +79,7 @@ pub(crate) struct Checkpoint {
     next_id: u64,
     follow_ups: usize,
     cancelled: usize,
+    pending_copies: usize,
 }
 
 impl Requests {
@@ -76,6 +88,7 @@ impl Requests {
             next_id: self.next_id,
             follow_ups: self.follow_ups.len(),
             cancelled: self.cancelled.len(),
+            pending_copies: self.pending_copies.len(),
         }
     }
 
@@ -91,12 +104,56 @@ impl Requests {
             }
         }
         self.follow_ups.truncate(checkpoint.follow_ups);
+        self.pending_copies.truncate(checkpoint.pending_copies);
     }
+}
+
+/// Immediate copy is a transaction effect; neither a failed handler nor a
+/// rolled-back transaction can replace the private clipboard entry.
+pub(crate) fn copy(cx: &mut Cx<'_>, site: Site, value: Value) -> EvalResult<()> {
+    if matches!(value, Value::Handle(_)) {
+        return Err(EvalError::not_implemented("The action `copy` with a handle operand"));
+    }
+    if !activation(cx.w) {
+        cx.w.report("R7102", "Copy requires a gesture chain.".to_string(), Some(cx.w.site_origin(site)));
+        return Ok(());
+    }
+    let (text, value) = match value {
+        Value::Text(text) => (text.to_string(), None),
+        value => {
+            let Value::Text(text) = crate::eval::format_json(&value)? else { unreachable!() };
+            (text.to_string(), Some(value))
+        }
+    };
+    let Some(task) = cx.w.task.as_mut() else { return Ok(()) };
+    task.effects.push(Effect::Request(Request::ClipboardWrite { text: text.clone() }));
+    cx.w.requests.pending_copies.push(ClipboardEntry {
+        owner: cx.w.program.owner.clone(),
+        package: cx.w.program.name.clone(),
+        text,
+        value,
+    });
+    Ok(())
+}
+
+/// A paste receives private data only in its owning package and only while
+/// the shell's current plain text still equals the committed JSON text.
+pub(crate) fn clipboard_payload(w: &World, pasted: Option<&str>) -> Value {
+    w.requests
+        .clipboard
+        .as_ref()
+        .filter(|entry| {
+            entry.owner == w.program.owner
+                && entry.package == w.program.name
+                && Some(entry.text.as_str()) == pasted
+        })
+        .and_then(|entry| entry.value.clone())
+        .unwrap_or(Value::None)
 }
 
 pub(crate) fn supported(target: &NameOrHole) -> bool {
     matches!(target, NameOrHole::Name(name) if !name.starts_with("system.") || matches!(&**name,
-        "system.file.open" | "system.directory.open"
+        "system.file.open" | "system.file.save" | "system.directory.open"
         | "system.store.create" | "system.store.open" | "system.store.read"
         | "system.store.write" | "system.store.history" | "system.store.export"))
 }
@@ -141,7 +198,7 @@ pub(crate) fn field(cx: &mut Cx<'_>, g: &mut G, reference: &HandleRef, name: &st
     Ok(fields.get(name).cloned().unwrap_or(Value::None))
 }
 
-fn activation(w: &World) -> bool {
+pub(crate) fn activation(w: &World) -> bool {
     matches!(
         w.task.as_ref().map(|t| t.kind),
         Some(TaskKind::Input { activation: true } | TaskKind::FollowUp { activation: true })
@@ -268,6 +325,7 @@ pub(crate) fn invoke(
     };
     let mut failure = None;
     let mut http = None;
+    let mut denial = None;
     let (result_type, request, gesture) = if !target.starts_with("system.") {
         let adapter = cx.w.requests.adapter.as_ref();
         let member = adapter.and_then(|a| a.contract().member(target));
@@ -307,6 +365,26 @@ pub(crate) fn invoke(
             _ => return Err(EvalError::new("R7006", "`accept` must be a list.")),
         };
         (Type::List(Box::new(Type::File)), Some(Request::FileOpen { id: 0, multiple, accept }), true)
+    } else if &**target == "system.file.save" {
+        let name = text_argument(&args, "name", true)?
+            .ok_or_else(|| EvalError::new("R7005", "`name` must be text."))?;
+        let content = match args.get("content") {
+            None | Some(Value::None) => None,
+            Some(Value::Text(text)) => Some(text.as_bytes()),
+            Some(Value::File(file)) => Some(file.bytes()),
+            _ => return Err(EvalError::new("R7005", "`content` must be text or a file.")),
+        };
+        let url = text_argument(&args, "url", false)?;
+        if content.is_some() == url.is_some() {
+            return Err(EvalError::new("R7005", "File save requires exactly one of `content` and `url`."));
+        }
+        if let Some(url) = &url
+            && !cx.w.requests.adapter.as_ref().is_some_and(|adapter| adapter.allows_media(url))
+        {
+            denial = Some("File save requires an HTTPS URL allowed by the media origins.");
+        }
+        let content = content.map(<[u8]>::to_vec);
+        (Type::None, Some(Request::FileSave { id: 0, name, content, url }), true)
     } else if &**target == "system.directory.open" {
         (Type::Map(Box::new(Type::File)), Some(Request::DirectoryOpen { id: 0 }), true)
     } else {
@@ -318,9 +396,18 @@ pub(crate) fn invoke(
     let id = cx.w.requests.next_id;
     let reference = HandleRef::new(id, result_type, cx.w.requests.released.clone());
     let cell = g.cell(fields(id, "pending", Value::None, Value::None));
+    let updates_progress = matches!(&request, Some(Request::FileSave { url: Some(_), .. }));
     cx.w.requests.handles.insert(
         id,
-        Handle { reference: reference.clone(), cell, sent: false, references: 0, cells: 0, http },
+        Handle {
+            reference: reference.clone(),
+            cell,
+            sent: false,
+            references: 0,
+            cells: 0,
+            http,
+            updates_progress,
+        },
     );
     cx.w.requests.active.insert(id);
     if open >= OPEN_HANDLES {
@@ -333,22 +420,17 @@ pub(crate) fn invoke(
     } else if let Some(failure) = failure {
         let value = failed_binding(cx, id, failure, Some(site));
         follow_up(cx.w, reference.clone(), Some(value));
-    } else if gesture && !activation(cx.w) {
-        cx.w.report(
-            "R7102",
-            "The request requires a gesture chain.".to_string(),
-            Some(cx.w.site_origin(site)),
-        );
-        follow_up(
-            cx.w,
-            reference.clone(),
-            Some(failed(id, "denied", "The request requires a gesture chain.")),
-        );
+    } else if let Some(message) =
+        denial.or_else(|| (gesture && !activation(cx.w)).then_some("The request requires a gesture chain."))
+    {
+        cx.w.report("R7102", message.to_string(), Some(cx.w.site_origin(site)));
+        follow_up(cx.w, reference.clone(), Some(failed(id, "denied", message)));
     } else if let Some(task) = cx.w.task.as_mut() {
         let request =
             request.ok_or_else(|| EvalError::new("R7301", "The request has no prepared operation."))?;
         let request = match request {
             Request::FileOpen { multiple, accept, .. } => Request::FileOpen { id, multiple, accept },
+            Request::FileSave { name, content, url, .. } => Request::FileSave { id, name, content, url },
             Request::DirectoryOpen { .. } => Request::DirectoryOpen { id },
             Request::Store { operation, store, prefix, revision, label, files, .. } => {
                 Request::Store { id, operation, store, prefix, revision, label, files }
@@ -399,7 +481,10 @@ pub(crate) fn commit(cx: &mut Cx<'_>, g: &mut G, start: usize) {
     let mut committed = task.effects.drain(start..).collect::<Vec<_>>();
     committed.retain(|effect| match effect {
         Effect::Request(
-            Request::FileOpen { id, .. } | Request::DirectoryOpen { id } | Request::Store { id, .. },
+            Request::FileOpen { id, .. }
+            | Request::FileSave { id, .. }
+            | Request::DirectoryOpen { id }
+            | Request::Store { id, .. },
         ) => {
             let Some(handle) = cx.w.requests.handles.get(id) else { return false };
             let cell = handle.cell;
@@ -425,6 +510,9 @@ pub(crate) fn commit(cx: &mut Cx<'_>, g: &mut G, start: usize) {
     });
     task.effects.extend(committed);
     cx.w.task = Some(task);
+    for entry in cx.w.requests.pending_copies.drain(..) {
+        cx.w.requests.clipboard = Some(entry);
+    }
     for id in cx.w.requests.cancelled.drain(..) {
         if let Some(handle) = cx.w.requests.handles.get_mut(&id) {
             handle.http = None;
@@ -510,16 +598,30 @@ fn reply_value(
     })
 }
 
-/// Applies a terminal shell reply in the caller's data task. Late replies
-/// and updates are ignored; these system operations deliver once.
+/// Applies a shell reply in the caller's data task. Download progress is
+/// live; a terminal result delivers once and ignores subsequent replies.
 pub(crate) fn data(cx: &mut Cx<'_>, g: &mut G, reply: &DataReply) {
     let Some(handle) = cx.w.requests.handles.get(&reply.request) else { return };
-    let (reference, cell, sent) = (handle.reference.clone(), handle.cell, handle.sent);
+    let (reference, cell, sent, updates_progress) =
+        (handle.reference.clone(), handle.cell, handle.sent, handle.updates_progress);
     if handle.http.is_some() || !sent || cx.read(g, cell).is_ok_and(|value| terminal(&value)) {
         return;
     }
     let value = match &reply.part {
-        DataPart::Update { .. } => return,
+        DataPart::Update { value } => {
+            if updates_progress
+                && let ReplyValue::Record(update) = value
+                && let Some((_, ReplyValue::Number(value))) = update.iter().find(|(key, _)| key == "progress")
+                && value.is_finite()
+                && (0.0..=1.0).contains(value)
+                && let Ok(Value::Record(fields)) = cx.read(g, cell)
+            {
+                let mut fields = (*fields).clone();
+                fields.insert("progress".into(), Value::Number(*value));
+                g.write(cell, Value::record(fields));
+            }
+            return;
+        }
         DataPart::End { value } => {
             let converted =
                 reply_value(value, &mut cx.w.requests.files, &cx.w.requests.released_files, &mut 0, 0)

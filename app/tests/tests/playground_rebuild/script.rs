@@ -49,12 +49,20 @@ pub enum Act {
     CreateDeclaration { kind: String, name: String, result: Option<String> },
     /// Declarations: select a declaration and write one named field or option.
     SetDeclaration { target: String, text: String },
+    /// Declarations: remove one named value through its existing control.
+    RemoveDeclaration { target: String },
+    /// Declarations: select the whole declaration and press Delete declaration.
+    DeleteDeclaration { target: String },
     /// Declarations: check and commit the complete staged declaration draft.
     ApplyDeclarations,
     /// Pages: + Page.
     Create { kind: String },
     /// Pages: a page's row.
     Open { file: String },
+    /// Pages or Templates: the open row's Delete and confirmation controls.
+    DeleteWorkspace { file: String },
+    /// Layers selection, followed by the toolbar's Delete control.
+    DeleteThing { thing: String },
     /// Layers, with Select: a thing's row.
     Select { thing: String },
     /// Toolbar: Add, then Layers: a thing's row.
@@ -94,6 +102,8 @@ impl Act {
                 ui.create_declaration(kind, name, result.as_deref())
             }
             Act::SetDeclaration { target, text } => ui.set_declaration(target, text),
+            Act::RemoveDeclaration { target } => ui.remove_declaration(target),
+            Act::DeleteDeclaration { target } => ui.delete_declaration(target),
             Act::ApplyDeclarations => ui.apply_declarations(),
             Act::Create { kind } => ui.create(kind),
             Act::PageName { text } => ui.page_name(text),
@@ -101,6 +111,8 @@ impl Act {
             Act::Entry { text } => ui.entry(text),
             Act::Place { x, y } => ui.place(x, y),
             Act::Open { file } => ui.open_page(file),
+            Act::DeleteWorkspace { file } => ui.delete_workspace(file),
+            Act::DeleteThing { thing } => ui.delete_thing(thing),
             Act::Select { thing } => ui.select(thing),
             Act::Add { inside } => ui.add(inside),
             Act::Name { text } => ui.name(text),
@@ -125,6 +137,12 @@ impl Act {
             Act::SetDeclaration { target, text } => {
                 format!("Declarations: select `{target}`, write `{text}`; press Apply declaration value.")
             }
+            Act::RemoveDeclaration { target } => {
+                format!("Declarations: select `{target}`, press Remove declaration value.")
+            }
+            Act::DeleteDeclaration { target } => {
+                format!("Declarations: select `{target}`, press Delete declaration.")
+            }
             Act::ApplyDeclarations => {
                 "Declarations: press Apply declarations to check and commit the staged draft.".into()
             }
@@ -143,6 +161,12 @@ impl Act {
                 if file.starts_with("templates/") { "Templates" } else { "Pages" },
                 file.rsplit('/').next().unwrap().strip_suffix(".dsn").unwrap()
             ),
+            Act::DeleteWorkspace { file } => {
+                format!("Pages or Templates: open `{file}`, press Delete, then confirm Delete.")
+            }
+            Act::DeleteThing { thing } => {
+                format!("Layers: select `{}`, then press Delete in the toolbar.", path(thing))
+            }
 
             Act::Select { thing } => format!("Layers: press `{}`.", path(thing)),
             Act::Add { inside } => format!("Toolbar: press Add. Layers: press `{}`.", path(inside)),
@@ -661,6 +685,323 @@ pub fn generate(key: &AnswerKey) -> Result<Vec<Step>, Vec<String>> {
     let mut steps = g.steps;
     mistakes(&mut steps, &key.files);
     Ok(steps)
+}
+
+/// A deterministic patch from an existing project. Values can be cleared
+/// through existing controls; deletion uses the workspace and toolbar controls.
+/// Reordering things is unsupported.
+#[allow(dead_code)]
+pub fn generate_patch(before: &AnswerKey, after: &AnswerKey) -> Result<Vec<Step>, Vec<String>> {
+    use std::collections::BTreeMap;
+    let old = before.package();
+    let wanted = after.package();
+    let fail = |why: String| vec![why];
+    let one = |result: Result<(), String>| result.map_err(fail);
+    let old_files = before.files.iter().map(|(path, content)| (path, content)).collect::<BTreeMap<_, _>>();
+    let wanted_files = after.files.iter().map(|(path, content)| (path, content)).collect::<BTreeMap<_, _>>();
+    let mut deletions = Vec::new();
+    for (path, content) in old_files {
+        let Some(next) = wanted_files.get(path) else {
+            if ui::pages(old).iter().any(|(_, file)| file == path) {
+                deletions.push(Act::DeleteWorkspace { file: path.clone() });
+                continue;
+            }
+            // The ordinary declaration Delete control removes an emptied
+            // declaration file and the member's generated sample together.
+            if (path == "contract.dsn" && wanted.contract.is_none())
+                || (path == "types.dsn" && wanted.types.is_none())
+                || (path.starts_with("samples/")
+                    && old.samples.keys().any(|name| path == &format!("samples/{name}.dsn"))
+                    && !wanted.samples.keys().any(|name| path == &format!("samples/{name}.dsn")))
+            {
+                continue;
+            }
+            return Err(fail(format!("deleting {path} requires its own UI control")));
+        };
+        if !path.ends_with(".dsn") && content != *next {
+            return Err(fail(format!("changing asset {path} requires its own UI control")));
+        }
+    }
+    if old.language != wanted.language
+        || old.manifest.owner != wanted.manifest.owner
+        || old.manifest.name != wanted.manifest.name
+        || old.manifest.uses != wanted.manifest.uses
+        || old.manifest.renames != wanted.manifest.renames
+        || old.variables != wanted.variables
+    {
+        return Err(fail("the proposed change needs controls outside this runner".into()));
+    }
+    let mut g = Generator { ui: Ui::launch(before.files.clone()), steps: Vec::new() };
+    let old_declarations = declarations(old);
+    let next_declarations = declarations(wanted);
+    if old_declarations != next_declarations {
+        // Old calls may name parameters the new contract removes. Clear only
+        // changed handlers through their normal row before the atomic draft.
+        for (_, file) in ui::pages(old) {
+            let target = ui::page_things(wanted, &file);
+            for (id, _, thing) in ui::page_things(old, &file) {
+                let Some((_, _, next)) = target.iter().find(|(next, _, _)| next == &id) else { continue };
+                for (key, member) in &thing.properties {
+                    if schema::handler_for_key(key).is_some()
+                        && next.property(key).is_none_or(|next| next.value != member.value)
+                    {
+                        one(g.open(&file))?;
+                        one(g.act(Act::Select { thing: id.clone() }))?;
+                        one(g.act(Act::Set { key: key.clone(), text: String::new() }))?;
+                    }
+                }
+            }
+        }
+    }
+    let creations = |acts: &[Act]| {
+        acts.iter()
+            .filter_map(|act| match act {
+                Act::CreateDeclaration { kind, name, result } => {
+                    Some(((kind.clone(), name.clone()), result.clone()))
+                }
+                _ => None,
+            })
+            .collect::<BTreeMap<_, _>>()
+    };
+    let old_creations = creations(&old_declarations);
+    let next_creations = creations(&next_declarations);
+    let values = |acts: &[Act]| {
+        acts.iter()
+            .filter_map(|act| match act {
+                Act::SetDeclaration { target, text } => Some((target.clone(), text.clone())),
+                _ => None,
+            })
+            .collect::<BTreeMap<_, _>>()
+    };
+    let old_values = values(&old_declarations);
+    let next_values = values(&next_declarations);
+    let mut deleted = Vec::new();
+    for key in old_creations.keys() {
+        if !next_creations.contains_key(key) {
+            let (file, kind) = match key.0.as_str() {
+                "contract-type" => ("contract.dsn", "type"),
+                "type" => ("types.dsn", "type"),
+                "data-member" => ("contract.dsn", "data"),
+                "action-member" => ("contract.dsn", "action"),
+                _ => return Err(fail(format!("unknown declaration kind {}", key.0))),
+            };
+            let target = format!("{file}#{kind}:{}", key.1);
+            one(g.act(Act::DeleteDeclaration { target: target.clone() }))?;
+            deleted.push(target);
+        }
+    }
+    for target in old_values.keys() {
+        if !next_values.contains_key(target)
+            && !deleted.iter().any(|subject| target.starts_with(&format!("{subject}/")))
+        {
+            one(g.act(Act::RemoveDeclaration { target: target.clone() }))?;
+        }
+    }
+    for act in next_declarations {
+        match &act {
+            Act::CreateDeclaration { kind, name, result } => {
+                if let Some(previous) = old_creations.get(&(kind.clone(), name.clone())) {
+                    if previous != result
+                        && let Some(result) = result
+                    {
+                        let label = if kind == "data-member" { "data" } else { "action" };
+                        one(g.act(Act::SetDeclaration {
+                            target: format!("contract.dsn#{label}:{name}/result"),
+                            text: result.clone(),
+                        }))?;
+                    }
+                } else {
+                    one(g.act(act))?;
+                }
+            }
+            Act::SetDeclaration { target, text } if old_values.get(target) != Some(text) => one(g.act(act))?,
+            _ => {}
+        }
+    }
+    if !g.ui.declaration_commands.is_empty() {
+        one(g.act(Act::ApplyDeclarations))?;
+    }
+    let slots = ui::slots();
+    let mut pending = Vec::new();
+    for (name, file) in ui::pages(wanted) {
+        let old_things = ui::page_things(old, &file)
+            .into_iter()
+            .map(|(id, _, thing)| (id, thing))
+            .collect::<BTreeMap<_, _>>();
+        let target_things = ui::page_things(wanted, &file);
+        for id in old_things.keys() {
+            if !target_things.iter().any(|(next, _, _)| next == id)
+                && !old_things.keys().any(|parent| {
+                    id.starts_with(&format!("{parent}/"))
+                        && !target_things.iter().any(|(next, _, _)| next == parent)
+                })
+            {
+                deletions.push(Act::DeleteThing { thing: id.clone() });
+            }
+        }
+        if !ui::pages(old).iter().any(|(_, old)| *old == file) {
+            let template = file.starts_with("templates/");
+            one(g.act(Act::Create { kind: if template { "template" } else { "page" }.into() }))?;
+            if template {
+                let created =
+                    g.ui.open(&g.ui.package()).ok_or_else(|| fail("new template did not open".into()))?;
+                let root = ui::page_things(&g.ui.package(), &created)
+                    .first()
+                    .map(|(id, _, _)| id.clone())
+                    .ok_or_else(|| fail("new template has no root".into()))?;
+                one(g.act(Act::Select { thing: root }))?;
+                one(g.act(Act::Name { text: name.clone() }))?;
+            } else {
+                one(g.act(Act::PageName { text: name.clone() }))?;
+            }
+        }
+        one(g.open(&file))?;
+        for (id, depth, thing) in &target_things {
+            let current = g.ui.package();
+            if ui::page_things(&current, &file).iter().any(|(existing, _, _)| existing == id) {
+                continue;
+            }
+            if *depth == 0 {
+                one(g.act(Act::AddRoot))?;
+            } else {
+                let parent = id.rsplit_once('/').ok_or_else(|| fail(format!("{id} has no parent")))?.0;
+                one(g.act(Act::Add { inside: parent.into() }))?;
+            }
+            one(g.act(Act::Name { text: thing.name.clone() }))?;
+        }
+        for (id, _, thing) in target_things {
+            let current = g.ui.package();
+            let current_thing = ui::page_things(&current, &file)
+                .into_iter()
+                .find(|(next, _, _)| next == &id)
+                .map(|(_, _, thing)| thing);
+            if let Some(previous) = old_things.get(&id) {
+                for key in previous.arguments.keys().chain(previous.properties.iter().map(|(key, _)| key)) {
+                    if !thing.arguments.contains_key(key)
+                        && thing.property(key).is_none()
+                        && current_thing.is_some_and(|thing| {
+                            thing.arguments.contains_key(key) || thing.property(key).is_some()
+                        })
+                    {
+                        pending.push((
+                            file.clone(),
+                            id.clone(),
+                            Line {
+                                key: key.clone(),
+                                text: String::new(),
+                                slot: key_slot(&slots, key).map(|slot| (slot.key.clone(), slot.form.clone())),
+                                order: (0, 0, 0),
+                            },
+                        ));
+                    }
+                }
+            }
+            for line in lines(wanted, thing, &slots) {
+                let same = current_thing
+                    .and_then(|thing| thing.arguments.get(&line.key).or_else(|| thing.property(&line.key)))
+                    .is_some_and(|member| ui::shown(&line.key, &member.value) == line.text);
+                if !same {
+                    pending.push((file.clone(), id.clone(), line));
+                }
+            }
+        }
+    }
+    // Remove instances before their obsolete definition workspaces, so the
+    // running canvas never expands an already deleted template.
+    deletions.sort_by_key(|act| matches!(act, Act::DeleteWorkspace { .. }));
+    // Each round visits every remaining changed value once. A successful
+    // round removes at least one value, bounding rounds by the patch size.
+    while !pending.is_empty() || !deletions.is_empty() {
+        let mut remaining = Vec::new();
+        let mut remaining_deletions = Vec::new();
+        let mut refusals = Vec::new();
+        let count = pending.len() + deletions.len();
+        for act in deletions {
+            let mut trial = Generator { ui: g.ui.clone(), steps: Vec::new() };
+            match trial.act(act.clone()) {
+                Ok(()) => {
+                    g.ui = trial.ui;
+                    g.steps.extend(trial.steps);
+                }
+                Err(why) => {
+                    refusals.push(why);
+                    remaining_deletions.push(act);
+                }
+            }
+        }
+        for (file, id, line) in pending {
+            one(g.open(&file))?;
+            one(g.act(Act::Select { thing: id.clone() }))?;
+            let mut trial = g.ui.clone();
+            match Generator::attempt(&mut trial, &line) {
+                Ok(steps) => {
+                    g.ui = trial;
+                    g.steps.extend(steps);
+                }
+                Err(why) => {
+                    refusals.push(format!("{id}@{}: {why}", line.key));
+                    remaining.push((file, id, line));
+                }
+            }
+        }
+        if remaining.len() + remaining_deletions.len() == count {
+            return Err(refusals);
+        }
+        pending = remaining;
+        deletions = remaining_deletions;
+    }
+    for (name, page) in &wanted.pages {
+        let file = format!("pages/{name}.dsn");
+        for (root, position) in &page.placements {
+            if old.pages.get(name).and_then(|page| page.placements.get(root)) != Some(position) {
+                one(g.open(&file))?;
+                one(g.act(Act::Select { thing: format!("{file}#{root}") }))?;
+                one(g.act(Act::Place {
+                    x: ui::shown("geometry.position.x", &Value::Number(position.x)),
+                    y: ui::shown("geometry.position.y", &Value::Number(position.y)),
+                }))?;
+            }
+        }
+    }
+    if ui::launch(old) != ui::launch(wanted) {
+        one(g.act(Act::Entry { text: ui::launch(wanted).unwrap_or_default() }))?;
+    }
+    let expected = canonical_files(&ui::parsed(after.files.clone()).0)?;
+    let built = canonical_files(&g.ui.document)?;
+    if built != expected {
+        let path = expected
+            .keys()
+            .chain(built.keys())
+            .find(|path| built.get(*path) != expected.get(*path))
+            .map(String::as_str)
+            .unwrap_or("package");
+        if let Some(directory) = std::env::var_os("DESEN_AUTHORING_REPLAY") {
+            for (path, bytes) in &built {
+                let target = std::path::Path::new(&directory).join(path);
+                if let Some(parent) = target.parent() {
+                    std::fs::create_dir_all(parent).map_err(|error| fail(error.to_string()))?;
+                }
+                std::fs::write(target, bytes).map_err(|error| fail(error.to_string()))?;
+            }
+        }
+        return Err(fail(format!(
+            "the UI patch does not reproduce {path}; check unsupported reorder, note, sample or manifest edits"
+        )));
+    }
+    Ok(g.steps)
+}
+
+#[allow(dead_code)]
+pub fn canonical_files(document: &Value) -> Result<std::collections::BTreeMap<String, Vec<u8>>, Vec<String>> {
+    let written = ui::written(document);
+    let printed = desen_core::syntax::lines::print_package(&written.package)
+        .ok_or_else(|| vec!["the document has no canonical form".into()])?;
+    Ok(printed
+        .files
+        .into_iter()
+        .map(|(path, text)| (path, text.into_bytes()))
+        .chain(written.files.into_iter().map(|(path, content)| (path, content.bytes().to_vec())))
+        .collect())
 }
 
 /// Puts the three mistakes before the first line of a leaf that each of them

@@ -195,17 +195,38 @@ impl Directory {
     }
 
     fn read(&self, part: &str, limit: usize) -> Result<Vec<u8>, Error> {
+        self.read_bounded(part, limit, limit, false)
+    }
+
+    fn read_limited(&self, part: &str, file_limit: usize, budget: usize) -> Result<Vec<u8>, Error> {
+        self.read_bounded(part, file_limit, budget, true)
+    }
+
+    fn read_bounded(
+        &self,
+        part: &str,
+        file_limit: usize,
+        budget: usize,
+        limited: bool,
+    ) -> Result<Vec<u8>, Error> {
         let file = self.entry(OsStr::new(part), false)?;
         let metadata = file.metadata()?;
         if !metadata.is_file() {
             return Err(Error::Corrupt("a stored entry is not a regular file".into()));
         }
-        if metadata.len() > limit as u64 {
+        if metadata.len() > file_limit as u64 {
             return Err(Error::Corrupt("a stored entry exceeds its size limit".into()));
         }
+        if metadata.len() > budget as u64 {
+            return Err(Error::Limit);
+        }
+        let limit = file_limit.min(budget);
         let mut bytes = Vec::new();
         file.take(limit as u64 + 1).read_to_end(&mut bytes)?;
         if bytes.len() > limit {
+            if limited && budget < file_limit {
+                return Err(Error::Limit);
+            }
             return Err(Error::Corrupt("a stored entry grew beyond its size limit".into()));
         }
         Ok(bytes)
@@ -351,7 +372,7 @@ impl Directory {
     }
 }
 
-struct Lock(File);
+pub(super) struct Lock(File);
 impl Drop for Lock {
     fn drop(&mut self) {
         // SAFETY: the lock's owned descriptor stays live through unlocking.
@@ -359,6 +380,14 @@ impl Drop for Lock {
             flock(self.0.as_raw_fd(), 8);
         }
     }
+}
+
+pub(super) fn lock_directory(root: &Path, path: &str) -> Result<Lock, Error> {
+    let mut directory = Directory::open(root)?;
+    for part in path.split('/') {
+        directory = directory.child(part, true)?;
+    }
+    directory.lock()
 }
 
 pub(super) fn create(
@@ -371,7 +400,8 @@ pub(super) fn create(
     let head = make_revision(prefix, None, 1, files, label, time_ms)?;
     let directory = Directory::open(root)?;
     let _lock = directory.lock()?;
-    let existing = directory.names()?;
+    let existing =
+        directory.names()?.into_iter().filter(|name| !name.as_bytes().starts_with(b".")).collect::<Vec<_>>();
     let previous = if existing.is_empty() {
         None
     } else {
@@ -475,7 +505,11 @@ fn read_index(history: &Directory) -> Result<Index, Error> {
 fn read_revision(history: &Directory, id: &str, prefix: &str) -> Result<Revision, Error> {
     sequence(id)?;
     let revisions = history.child("revisions", false)?;
-    let revision = Revision::from_json(&revisions.read(&format!("{id}.json"), MAX_METADATA_BYTES)?)?;
+    revision_from_bytes(&revisions.read(&format!("{id}.json"), MAX_METADATA_BYTES)?, id, prefix)
+}
+
+fn revision_from_bytes(bytes: &[u8], id: &str, prefix: &str) -> Result<Revision, Error> {
+    let revision = Revision::from_json(bytes)?;
     if revision.id != id || revision.prefix != prefix {
         return Err(Error::Corrupt("revision does not match the history index".into()));
     }
@@ -634,12 +668,28 @@ fn parent(root: &Directory, path: &str, create: bool) -> Result<(Directory, Stri
     Ok((directory, name.to_owned()))
 }
 
-fn tree(root: &Directory) -> Result<(BTreeSet<String>, BTreeSet<String>), Error> {
+struct Tree {
+    files: BTreeSet<String>,
+    directories: BTreeSet<String>,
+    preserved: BTreeSet<String>,
+}
+
+fn tree(root: &Directory) -> Result<Tree, Error> {
     let mut pending = vec![(String::new(), Directory(root.0.try_clone()?))];
     let mut files = BTreeSet::new();
     let mut directories = BTreeSet::new();
+    let mut preserved = BTreeSet::new();
     while let Some((path, directory)) = pending.pop() {
         for name in directory.names()? {
+            if name.as_bytes().starts_with(b".") {
+                if !path.is_empty() {
+                    preserved.insert(path.clone());
+                    for (position, _) in path.match_indices('/') {
+                        preserved.insert(path[..position].to_owned());
+                    }
+                }
+                continue;
+            }
             let file = directory.entry(&name, false)?;
             let part =
                 name.to_str().ok_or_else(|| Error::Corrupt("a stored file path is not UTF-8".into()))?;
@@ -659,7 +709,7 @@ fn tree(root: &Directory) -> Result<(BTreeSet<String>, BTreeSet<String>), Error>
             }
         }
     }
-    Ok((files, directories))
+    Ok(Tree { files, directories, preserved })
 }
 
 fn materialize(
@@ -670,7 +720,7 @@ fn materialize(
     files: &Files,
 ) -> Result<(), Error> {
     let working = root.child(prefix, true)?;
-    let (actual_files, actual_directories) = tree(&working)?;
+    let Tree { files: actual_files, directories: actual_directories, preserved } = tree(&working)?;
     let mut owned_directories = BTreeSet::new();
     for path in owned.keys() {
         for (position, _) in path.match_indices('/') {
@@ -678,7 +728,9 @@ fn materialize(
         }
     }
     if actual_files.iter().any(|path| !owned.contains_key(path))
-        || actual_directories.iter().any(|path| !owned_directories.contains(path))
+        || actual_directories
+            .iter()
+            .any(|path| !owned_directories.contains(path) && !preserved.contains(path))
     {
         return Err(Error::Invalid(
             "the working folder contains files or directories outside this history".into(),
@@ -691,7 +743,7 @@ fn materialize(
     let mut remove_directories = actual_directories.into_iter().collect::<Vec<_>>();
     remove_directories.sort_by_key(|path| std::cmp::Reverse(path.matches('/').count()));
     for path in remove_directories {
-        if files.keys().any(|file| file.starts_with(&format!("{path}/"))) {
+        if preserved.contains(&path) || files.keys().any(|file| file.starts_with(&format!("{path}/"))) {
             continue;
         }
         let (directory, name) = parent(&working, &path, false)?;
@@ -719,6 +771,33 @@ pub(super) fn history(store: &Store) -> Result<Vec<Revision>, Error> {
     history_from(&directory, &index)
 }
 
+pub(super) fn history_limited(
+    store: &Store,
+    max_revisions: usize,
+    max_metadata_bytes: usize,
+) -> Result<Vec<Revision>, Error> {
+    let _lock = store.directory.lock()?;
+    let directory = store.directory.child("history", false)?;
+    let index_bytes = directory.read_limited("index.json", MAX_METADATA_BYTES, max_metadata_bytes)?;
+    let index = Index::from_json(&index_bytes)?;
+    let mut remaining = max_metadata_bytes - index_bytes.len();
+    let revisions = directory.child("revisions", false)?;
+    let mut result = Vec::new();
+    let mut id = Some(index.head);
+    while let Some(current) = id {
+        if result.len() >= max_revisions {
+            return Err(Error::Limit);
+        }
+        sequence(&current)?;
+        let bytes = revisions.read_limited(&format!("{current}.json"), MAX_METADATA_BYTES, remaining)?;
+        remaining -= bytes.len();
+        let revision = revision_from_bytes(&bytes, &current, &index.prefix)?;
+        id = revision.parent.clone();
+        result.push(revision);
+    }
+    Ok(result)
+}
+
 fn history_from(directory: &Directory, index: &Index) -> Result<Vec<Revision>, Error> {
     let mut result = Vec::new();
     let mut id = Some(index.head.clone());
@@ -731,32 +810,72 @@ fn history_from(directory: &Directory, index: &Index) -> Result<Vec<Revision>, E
 }
 
 pub(super) fn export(store: &Store) -> Result<Files, Error> {
+    export_limited(store, super::MAX_TOTAL_BYTES, 1_000_000)
+}
+
+struct ExportBudget {
+    bytes: usize,
+    entries: usize,
+}
+
+impl ExportBudget {
+    fn read(
+        &mut self,
+        path: &str,
+        directory: &Directory,
+        name: &str,
+        file_limit: usize,
+    ) -> Result<Vec<u8>, Error> {
+        if self.entries == 0 || path.len() > self.bytes {
+            return Err(Error::Limit);
+        }
+        let bytes = directory.read_limited(name, file_limit, self.bytes - path.len())?;
+        self.bytes -= path.len() + bytes.len();
+        self.entries -= 1;
+        Ok(bytes)
+    }
+}
+
+pub(super) fn export_limited(store: &Store, max_bytes: usize, max_entries: usize) -> Result<Files, Error> {
     let _lock = store.directory.lock()?;
     let directory = store.directory.child("history", false)?;
-    let index = read_index(&directory)?;
-    let revisions = history_from(&directory, &index)?;
-    let Some(current) = revisions.first() else {
-        return Err(Error::Corrupt("history has no head".into()));
-    };
-    let mut export = read_files(&directory, current)?
-        .into_iter()
-        .map(|(path, bytes)| (format!("{}/{path}", index.prefix), bytes))
-        .collect::<Files>();
-    export.insert("history/index.json".into(), index.to_json());
+    let mut budget =
+        ExportBudget { bytes: max_bytes.min(super::MAX_TOTAL_BYTES), entries: max_entries.min(1_000_000) };
+    let index_bytes = budget.read("history/index.json", &directory, "index.json", MAX_METADATA_BYTES)?;
+    let index = Index::from_json(&index_bytes)?;
+    let mut export = Files::new();
+    export.insert("history/index.json".into(), index_bytes);
+    let revisions = directory.child("revisions", false)?;
     let objects = directory.child("objects", false)?;
-    for revision in revisions {
-        export.insert(format!("history/revisions/{}.json", revision.id), revision.to_json());
+    let mut id = Some(index.head.clone());
+    while let Some(current) = id {
+        sequence(&current)?;
+        let path = format!("history/revisions/{current}.json");
+        let bytes = budget.read(&path, &revisions, &format!("{current}.json"), MAX_METADATA_BYTES)?;
+        let revision = revision_from_bytes(&bytes, &current, &index.prefix)?;
+        export.insert(path, bytes);
+        if current == index.head {
+            for (path, hash) in &revision.files {
+                let path = format!("{}/{path}", index.prefix);
+                let bytes = budget.read(&path, &objects, hash, MAX_FILE_BYTES)?;
+                if digest(&bytes) != *hash {
+                    return Err(Error::Corrupt(format!("object {hash} failed its hash check")));
+                }
+                export.insert(path, bytes);
+            }
+        }
         for hash in revision.files.values() {
             let path = format!("history/objects/{hash}");
             if export.contains_key(&path) {
                 continue;
             }
-            let bytes = objects.read(hash, MAX_FILE_BYTES)?;
+            let bytes = budget.read(&path, &objects, hash, MAX_FILE_BYTES)?;
             if digest(&bytes) != *hash {
                 return Err(Error::Corrupt(format!("object {hash} failed its hash check")));
             }
             export.insert(path, bytes);
         }
+        id = revision.parent;
     }
     super::validate_files(&export)?;
     Ok(export)

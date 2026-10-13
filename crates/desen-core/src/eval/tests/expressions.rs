@@ -310,6 +310,19 @@ fn every_node_costs_a_step_and_the_budget_stops_evaluation() {
     env.budget = 10;
     let error = run_in(&mut env, "count(filter(range(100), $i -> $i > 50))").unwrap_err();
     assert_eq!(error.code, "R7201");
+    for (source, steps) in [("$map.a.x", 3), ("$map[$key].x", 4)] {
+        let mut env =
+            FakeEnv::new().var("map", record(&[("a", record(&[("x", num(7.0))]))])).var("key", text("a"));
+        assert_eq!(run_in(&mut env, source), Ok(num(7.0)));
+        assert_eq!(env.steps, steps, "{source}");
+        env.steps = 0;
+        env.budget = steps - 1;
+        assert_eq!(run_in(&mut env, source).unwrap_err().code, "R7201");
+    }
+    let mut env = FakeEnv::new();
+    let error = run_in(&mut env, "$target[$index]").unwrap_err();
+    assert_eq!(error.message, "No `$target`.", "target failure precedes the index");
+    assert_eq!(env.steps, 2);
 }
 
 #[test]
@@ -350,6 +363,32 @@ fn wrapping_a_large_value_costs_the_same_as_a_small_one() {
     run_in(&mut small, "count(map(range(5000), $i -> $big))").unwrap();
     run_in(&mut small, "count(to-map(range(5000), $i -> \"{$i}\", $i -> $big))").unwrap();
     assert_eq!(small.steps, steps, "the steps do not depend on what the lists hold");
+
+    let literal = parse(
+        "map(range(1000), $i -> { a: $i, b: $i, c: $i, d: $i, e: $i, f: $i, g: $i, h: $i, i: $i, j: $i, k: $i, l: $i, m: $i })",
+    );
+    let mut env = FakeEnv::new();
+    crate::value::RECORD_GROWTHS.with(|growths| growths.set(0));
+    let value = evaluate(&literal, &mut Locals::new(), &mut env).unwrap();
+    let growths = crate::value::RECORD_GROWTHS.with(std::cell::Cell::get);
+    let Value::List(items) = value else { panic!("record list") };
+    assert_eq!(items.len(), 1000);
+    for (i, item) in items.iter().enumerate() {
+        let Value::Record(record) = item else { panic!("record") };
+        let keys: Vec<&str> = record.iter().map(|(key, _)| &**key).collect();
+        assert_eq!(keys, ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m"]);
+        assert!(record.iter().all(|(_, value)| value == &num(i as f64)));
+    }
+    assert_eq!(env.steps, 17_002);
+    let mut bounded = FakeEnv::new();
+    bounded.budget = 17_001;
+    assert_eq!(evaluate(&literal, &mut Locals::new(), &mut bounded).unwrap_err().code, "R7201");
+    assert_eq!(bounded.steps, 17_002);
+    let mut missing = FakeEnv::new();
+    let error = run_in(&mut missing, "{ a: $first, b: $second }").unwrap_err();
+    assert_eq!(error.message, "No `$first`.");
+    assert_eq!(missing.steps, 2);
+    assert_eq!(growths, 0, "known record literal size avoids growing populated storage");
 }
 
 #[test]

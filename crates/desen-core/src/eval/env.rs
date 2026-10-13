@@ -12,6 +12,7 @@
 use std::rc::Rc;
 
 use super::statics::NodeStatics;
+use crate::reactive::ReadTicket;
 use crate::syntax::node::Node;
 use crate::types::TypeEnv;
 use crate::value::{HandleRef, Value};
@@ -40,6 +41,22 @@ impl EvalError {
 }
 
 pub type EvalResult<T> = Result<T, EvalError>;
+
+/// The last represented epoch boundary. Division can round an exact
+/// boundary just below its index; compare the adjacent product before
+/// flooring it a second time.
+pub(crate) fn stepped_time(time: f64, step: f64) -> f64 {
+    let index = (time / step).floor();
+    let value = index * step;
+    let next = (index + 1.0) * step;
+    if value > time {
+        (index - 1.0) * step
+    } else if next <= time && next > value {
+        next
+    } else {
+        value
+    }
+}
 
 #[cfg(test)]
 thread_local! {
@@ -108,11 +125,32 @@ impl Locals {
     }
 }
 
+/// A normal variable value with an optional deferred dependency reservation.
+#[derive(Debug)]
+pub struct VarRead {
+    pub value: Value,
+    pub(crate) ticket: Option<ReadTicket>,
+}
+
+impl VarRead {
+    pub fn whole(value: Value) -> Self {
+        Self { value, ticket: None }
+    }
+}
+
 /// What the evaluator needs from the running package for one site.
 pub trait Env {
     /// `$name` when no local binds it: `structure.each` aliases, then
     /// declarations, along the site's lexical chain (05 §6.1 items 3–4).
     fn var(&mut self, name: &str) -> EvalResult<Value>;
+
+    /// Reads a selector's target in the same order as an ordinary variable.
+    fn var_read(&mut self, name: &str) -> EvalResult<VarRead> {
+        self.var(name).map(VarRead::whole)
+    }
+
+    /// Unsupported selectors keep the ordinary full dependency.
+    fn refine_var_read(&mut self, _read: &mut VarRead, _key: Option<&Rc<str>>) {}
 
     /// `self` (05 §6.2).
     fn self_thing(&mut self) -> EvalResult<Value>;
@@ -170,6 +208,12 @@ pub trait Env {
 
     /// The task's time in epoch ms (07 §5.6).
     fn now(&mut self) -> EvalResult<f64>;
+
+    /// A stepped clock. Reactive environments retain its dependency;
+    /// ordinary evaluation uses the fixed task time.
+    fn now_step(&mut self, step: f64) -> EvalResult<f64> {
+        Ok(stepped_time(self.now()?, step))
+    }
 
     /// The next `uid()` text (07 §14.5).
     fn uid(&mut self) -> EvalResult<Value>;

@@ -12,6 +12,8 @@ use desen_core::base::sha256;
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod platform;
+mod zip;
+pub use zip::zip_limited;
 
 pub type Files = BTreeMap<String, Vec<u8>>;
 pub const MAX_FILE_BYTES: usize = 64 * 1024 * 1024;
@@ -26,6 +28,7 @@ pub enum Error {
     Corrupt(String),
     Conflict { expected: String, actual: String },
     NonEmpty,
+    Limit,
     Unsupported,
 }
 
@@ -39,6 +42,7 @@ impl fmt::Display for Error {
                 write!(f, "file store changed: expected {expected}, found {actual}")
             }
             Self::NonEmpty => write!(f, "a new file store needs an empty destination directory"),
+            Self::Limit => write!(f, "file store read exceeds the requested byte or entry limit"),
             Self::Unsupported => write!(f, "secure directory storage is unavailable on this platform"),
         }
     }
@@ -49,6 +53,27 @@ impl std::error::Error for Error {}
 impl From<io::Error> for Error {
     fn from(value: io::Error) -> Self {
         Self::Io(value)
+    }
+}
+
+/// An exclusive advisory lock held until this value is dropped.
+pub struct DirectoryLock {
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    _lock: platform::Lock,
+}
+
+/// Creates and locks a relative directory beneath an existing root without
+/// following symlinks. Use a separate directory when coordinating Store calls.
+pub fn lock_directory(root: impl AsRef<Path>, path: &str) -> Result<DirectoryLock, Error> {
+    validate_path(path)?;
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    {
+        Ok(DirectoryLock { _lock: platform::lock_directory(root.as_ref(), path)? })
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        let _ = root;
+        Err(Error::Unsupported)
     }
 }
 
@@ -426,6 +451,24 @@ impl Store {
         }
     }
 
+    /// Reads complete history only if its revision count and stored metadata
+    /// fit the caller's limits. No partial history is returned.
+    pub fn history_limited(
+        &self,
+        max_revisions: usize,
+        max_metadata_bytes: usize,
+    ) -> Result<Vec<Revision>, Error> {
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        {
+            platform::history_limited(self, max_revisions, max_metadata_bytes)
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        {
+            let _ = (max_revisions, max_metadata_bytes);
+            Err(Error::Unsupported)
+        }
+    }
+
     /// The ordinary current files and the complete committed history.
     /// Interrupted writes and unreferenced objects are excluded.
     pub fn export(&self) -> Result<Files, Error> {
@@ -435,6 +478,20 @@ impl Store {
         }
         #[cfg(not(any(target_os = "macos", target_os = "linux")))]
         {
+            Err(Error::Unsupported)
+        }
+    }
+
+    /// Bounds each read before allocating its bytes, including committed
+    /// history metadata. The byte budget includes relative file paths.
+    pub fn export_limited(&self, max_bytes: usize, max_entries: usize) -> Result<Files, Error> {
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        {
+            platform::export_limited(self, max_bytes, max_entries)
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        {
+            let _ = (max_bytes, max_entries);
             Err(Error::Unsupported)
         }
     }

@@ -34,6 +34,83 @@ fn an_unimplemented_construct_fails_the_check() {
 
 #[test]
 fn the_playground_checks_clean() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app/app.desen");
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app/project/desen.package");
     assert_eq!(check(&dir), (Some(0), String::new()));
+}
+
+#[test]
+fn native_check_validates_explicit_developer_bindings() {
+    let dir = std::env::temp_dir().join(format!("desen-cli-bindings-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(dir.join("desen.package/pages")).unwrap();
+    fs::write(
+        dir.join("desen.package/package.dsn"),
+        "desen 1\n\npackage acme/test\n  version: \"1.0.0\"\n  engine: \"1.0\"\n  entry: home\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("desen.package/pages/home.dsn"),
+        "page home\n\nthing home\n  structure.screen: true\n  geometry.size: 100\n",
+    )
+    .unwrap();
+    fs::write(dir.join("desen.package/contract.dsn"), "action submit(order: text): none\n").unwrap();
+    let run = || {
+        Command::new(env!("CARGO_BIN_EXE_desen"))
+            .args(["check", "--bindings", "bindings.json"])
+            .current_dir(&dir)
+            .output()
+            .unwrap()
+    };
+    fs::write(dir.join("bindings.json"), r#"{"desen":1,"package":"acme/test","api":"https://api.example/","data":{},"actions":{"submit":{"post":"/orders"}}}"#).unwrap();
+    let valid = run();
+    assert_eq!(
+        valid.status.code(),
+        Some(0),
+        "{}{}",
+        String::from_utf8_lossy(&valid.stdout),
+        String::from_utf8_lossy(&valid.stderr)
+    );
+    fs::write(
+        dir.join("bindings.json"),
+        r#"{"desen":1,"package":"acme/other","api":"https://api.example/","data":{},"actions":{}}"#,
+    )
+    .unwrap();
+    let incomplete = run();
+    assert_eq!(incomplete.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&incomplete.stdout).contains("D4502"));
+    fs::remove_file(dir.join("bindings.json")).unwrap();
+    assert_eq!(run().status.code(), Some(2));
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn check_and_fmt_discover_the_canonical_pulled_package_from_its_developer_repository() {
+    let dir = std::env::temp_dir().join(format!("desen-cli-canonical-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    let source = dir.join("desen/acme/sample/desen.package");
+    fs::create_dir_all(source.join("pages")).unwrap();
+    fs::write(
+        source.join("package.dsn"),
+        "desen 1\n\npackage acme/sample\n  version: \"1.0.0\"\n  engine: \"1.0\"\n  entry: home\n",
+    )
+    .unwrap();
+    fs::write(
+        source.join("pages/home.dsn"),
+        "page home\n\nthing home\n  structure.screen: true\n  geometry.size: 400\n",
+    )
+    .unwrap();
+    for command in ["check", "fmt"] {
+        let output =
+            Command::new(env!("CARGO_BIN_EXE_desen")).arg(command).current_dir(&dir).output().unwrap();
+        assert!(
+            output.status.success(),
+            "{command}: {}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    assert!(source.join("package.dsn").is_file());
+    assert!(!dir.join("desen/sample.desen").exists());
+    assert!(!dir.join("desen/acme/sample/history").exists());
+    let _ = fs::remove_dir_all(&dir);
 }

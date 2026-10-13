@@ -1,4 +1,4 @@
-//! The structure of `app/app.desen/pages/playground.dsn` (app/docs/version-1.md),
+//! The structure of `app/project/desen.package/pages/playground.dsn` (app/docs/version-1.md),
 //! with the layout rows of its templates.
 
 use super::*;

@@ -47,14 +47,26 @@ export class Engine {
   }
 }
 
-export async function instantiate(url) {
-  const response = fetch(url);
-  try {
-    return (await WebAssembly.instantiateStreaming(response, {})).instance;
-  } catch {
-    // Servers that do not send application/wasm.
-    const bytes = await (await fetch(url)).arrayBuffer();
-    return (await WebAssembly.instantiate(bytes, {})).instance;
-  }
+export async function compileModule(url) {
+  const response = await fetch(url, { credentials: 'same-origin' });
+  if (!response.ok) throw new Error(`runtime download failed (${response.status})`);
+  return wasmMime(response) && typeof WebAssembly.compileStreaming === 'function'
+    ? WebAssembly.compileStreaming(response)
+    : WebAssembly.compile(await response.arrayBuffer());
+}
+
+export async function instantiate(source) {
+  if (source instanceof WebAssembly.Module) return WebAssembly.instantiate(source, {});
+  const response = await fetch(source, { credentials: 'same-origin' });
+  if (!response.ok) throw new Error(`runtime download failed (${response.status})`);
+  // Consume the body once. Cloning a streaming body would buffer an
+  // unused full runtime; fallback is only needed for MIME/API support.
+  return wasmMime(response) && typeof WebAssembly.instantiateStreaming === 'function'
+    ? (await WebAssembly.instantiateStreaming(response, {})).instance
+    : (await WebAssembly.instantiate(await response.arrayBuffer(), {})).instance;
+}
+
+function wasmMime(response) {
+  return response.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase() === 'application/wasm';
 }
 

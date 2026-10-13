@@ -194,6 +194,10 @@ impl Run<'_> {
                 locals.bind(name.clone(), value);
                 Ok(())
             }
+            Node::Copy { value } => {
+                let value = self.eval(cx, g, locals, value)?;
+                super::requests::copy(cx, self.site, value)
+            }
             Node::Undo { state } | Node::Redo { state } | Node::ClearHistory { state } => {
                 let crate::syntax::node::NameOrHole::Name(name) = state else {
                     return Err(EvalError::new("D6203", "An unfilled hole `?` has no value."));
@@ -305,7 +309,48 @@ impl Run<'_> {
                 }
                 Ok(())
             }
-            // `scroll`, `navigate`, `open`, `copy`, `reload` and the timers.
+            Node::Open { url: true, target, .. } => {
+                let value = self.eval(cx, g, locals, target)?;
+                let Value::Text(url) = value else {
+                    return Err(EvalError::new("R7006", "An external URL must be text."));
+                };
+                let allowed = url.split_once(':').is_some_and(|(scheme, _)| {
+                    ["https", "mailto", "tel"].iter().any(|s| scheme.eq_ignore_ascii_case(s))
+                });
+                if !allowed || !super::requests::activation(cx.w) {
+                    cx.w.report(
+                        "R7102",
+                        "Opening this URL requires an allowed scheme and a gesture chain.".into(),
+                        Some(cx.w.site_origin(self.site)),
+                    );
+                } else if let Some(task) = &mut cx.w.task {
+                    task.effects.push(super::world::Effect::Request(desen_frame::Request::OpenUrl {
+                        url: url.to_string(),
+                    }));
+                }
+                Ok(())
+            }
+            Node::Navigate { screen, arguments, replace, back } => {
+                let target = if *back {
+                    None
+                } else {
+                    match screen {
+                        Some(crate::syntax::node::NameOrHole::Name(name)) => {
+                            cx.w.program.screens.get(name).copied()
+                        }
+                        _ => return Err(EvalError::new("R7101", "Navigation has no screen target.")),
+                    }
+                };
+                let args = match arguments {
+                    Some(value) => match self.eval(cx, g, locals, value)? {
+                        Value::Record(args) => (*args).clone(),
+                        _ => return Err(EvalError::new("R7006", "Navigation arguments must be a record.")),
+                    },
+                    None => Record::new(),
+                };
+                super::navigation::request(cx, g, target, args, *replace)
+            }
+            // `scroll`, `open`, `reload` and the timers.
             other => Err(not_implemented(other.op())),
         }
     }

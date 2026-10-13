@@ -243,7 +243,7 @@ Bir `thingref` şunlardan biridir: `@name`, `@name[k…]`, `@{e}`, `self`, `pare
 2. Bir gesture chain dışında commit edilirlerse:
    - `copy` ve `open url` yapılmaz (R7102);
    - request'in handle'ı bir follow-up task'ta `denied` kind'ıyla başarısız olur (R7102).
-3. Gesture-gated bir action, hiçbir zaman gesture chain'de çalışmayan bir değerdeyse D3603'tür (uyarı). Bu değerler şunlardır: `after`, `every` ve `debounce`'un `do` item'ı; `network.stream` ve `network.response` key'lerinin değeri; `lifecycle.suspend`, `lifecycle.update`, `lifecycle.layout`, `lifecycle.appear` ve `lifecycle.disappear` key'lerinin değeri.
+3. Gesture-gated bir action, hiçbir zaman gesture chain'de çalışmayan bir değerdeyse D3603'tür (uyarı). Bu değerler şunlardır: `after`, `every` ve `debounce`'un `do` item'ı; `network.stream` ve `network.response` key'lerinin değeri; `lifecycle.suspend`, `lifecycle.update`, `lifecycle.layout` ve `lifecycle.appear` key'lerinin değeri. Layout task'ındaki `lifecycle.disappear` gesture chain değildir; unmount sırasında maintenance task'ının gesture chain'ini izler ([07](07-runtime.md) §3.6, §8.4).
 
 ### 2.10 Hole'lar ve maliyet
 
@@ -351,7 +351,7 @@ Her ontology event'in bubble edip etmediği, `prevent`'in iptal ettiği built-in
 | `manipulation.clipboard.copy`, `.cut`, `.paste` | evet | metni kopyalamak, kesmek, eklemek | evet |
 | `manipulation.movable.*`, `.resizable.*`, `.rotatable.*`, `.draggable.start`, `.draggable.end` | hayır; target manipüle edilen thing'dir | — | hayır |
 | `manipulation.reorderable.reorder` | evet; target alan container'dır | — | evet |
-| `navigation.back` | evet | top overlay'i kapatmak, yoksa top destination'ı pop etmek, yoksa isteği platforma bırakmak | hayır |
+| `navigation.back` | evet | adres taşımayan istekte top overlay'i kapatmak, yoksa top destination'ı pop etmek, yoksa isteği platforma bırakmak; hedef adres taşıyan tarayıcı Back'inde [schema/04](schema/04-state-logic-data.md) B3 | hayır |
 | `accessibility.actions.activate`, `.increment`, `.decrement` | hayır | §8'deki default'lar | evet |
 | `accessibility.actions.dismiss` | hayır | Escape sentezi | hayır |
 | `accessibility.actions.invoke` | hayır | — | evet |

@@ -12,6 +12,7 @@
 
 pub mod clock;
 pub mod environment;
+pub mod file_save;
 pub mod file_store;
 pub mod load;
 pub mod session;

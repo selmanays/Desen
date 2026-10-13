@@ -11,7 +11,7 @@
 #   scripts/trial-guard.sh BRANCH           judge BRANCH against main
 #   scripts/trial-guard.sh BRANCH TARGET    ... against TARGET
 #
-# 1. Nothing changed in app/app.desen/, app/scripts/web.sh,
+# 1. Nothing changed in app/project/desen.package/, app/scripts/web.sh,
 #    docs/samples/ or the playground test files. A playground test file the
 #    merge base does not have yet is being introduced, not changed. The web
 #    shell's storage test passes, and a diff in crates/desen-shell-web/web/ is shown for review.

@@ -8,7 +8,7 @@
 use std::rc::Rc;
 
 use super::cast;
-use super::env::{Env, EvalError, EvalResult, Locals};
+use super::env::{Env, EvalError, EvalResult, Locals, VarRead};
 use super::library::{self, Arg};
 use super::limits::{self, VALUE_NESTING};
 use super::ops::{self, kind_name};
@@ -21,6 +21,7 @@ use crate::value::{FileRef, Record, Value};
 #[cfg(test)]
 thread_local! {
     pub(crate) static CALL_ARGS_HEAP: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(crate) static MEMBER_CHAIN_HEAP: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 pub(crate) struct Eval<'a> {
@@ -60,6 +61,8 @@ fn not_callable() -> EvalError {
 /// A `member` chain `base.a.b.c` as its base and names.
 fn member_chain(node: &Node) -> Option<(&Value, Vec<Rc<str>>)> {
     let Node::Member { target, name } = node else { return None };
+    #[cfg(test)]
+    MEMBER_CHAIN_HEAP.with(|n| n.set(n.get() + 1));
     let mut names = vec![name.clone()];
     let mut base = target;
     while let Some(Node::Member { target, name }) = base.as_node() {
@@ -144,9 +147,14 @@ impl<'a> Eval<'a> {
             },
             Node::Apply { target, args } => self.apply(target, args),
             Node::Index { target, index } => {
-                let target = self.value(target)?;
+                let mut target = self.selector_target(target)?;
                 let index = self.value(index)?;
-                Ok(select::read(&target, &Step::Index(index)))
+                let key = match (&target.value, &index) {
+                    (Value::Record(_), Value::Text(key)) => Some(key),
+                    _ => None,
+                };
+                self.env.refine_var_read(&mut target, key);
+                Ok(select::read(&target.value, &Step::Index(index)))
             }
             Node::Select { target, field, value, tree } => {
                 let target = self.value(target)?;
@@ -189,7 +197,7 @@ impl<'a> Eval<'a> {
             }
             Node::Record { entries } => {
                 limits::check_entries(entries.len())?;
-                let mut record = Record::new();
+                let mut record = Record::with_capacity(entries.len());
                 for (key, value) in entries {
                     let value = self.value(value)?;
                     record.insert(key.clone(), value);
@@ -268,17 +276,47 @@ impl<'a> Eval<'a> {
         }
     }
 
+    fn selector_target(&mut self, value: &Value) -> EvalResult<VarRead> {
+        if let Some(Node::Var { name }) = value.as_node()
+            && self.locals.get(name).is_none()
+        {
+            if self.depth >= VALUE_NESTING {
+                return Err(limits::too_deep());
+            }
+            self.depth += 1;
+            let result = self.env.step(1).and_then(|()| self.env.var_read(name));
+            self.depth -= 1;
+            result
+        } else {
+            self.value(value).map(VarRead::whole)
+        }
+    }
+
+    fn member_target(&mut self, value: &Value, name: Option<&Rc<str>>) -> EvalResult<Value> {
+        let mut target = self.selector_target(value)?;
+        let key = name.filter(|_| matches!(target.value, Value::Record(_)));
+        self.env.refine_var_read(&mut target, key);
+        Ok(target.value)
+    }
+
     /// `t.a.b.c`: member access, where a thing value hands the remaining
     /// names to `Env::capability` (05 §6.9) and `.parent` to
     /// `Env::thing_parent`; `none` propagates (05 §8.1).
     fn member(&mut self, node: &Node) -> EvalResult<Value> {
+        if let Node::Member { target, name } = node
+            && !matches!(target.as_node(), Some(Node::Member { .. }))
+        {
+            self.env.step(0)?;
+            let base = self.member_target(target, Some(name))?;
+            return self.read_path(base, std::slice::from_ref(name));
+        }
         let Some((base, names)) = member_chain(node) else {
             return Err(not_a_value(node));
         };
         // The outer member node is already charged; the inner ones are not
         // evaluated through `node`.
         self.env.step(names.len() as u64 - 1)?;
-        let base = self.value(base)?;
+        let base = self.member_target(base, names.first())?;
         self.read_path(base, &names)
     }
 

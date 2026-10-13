@@ -46,7 +46,7 @@ fn show(diagnostics: &[Diagnostic]) -> String {
 
 #[test]
 fn the_playground_checks_without_errors() {
-    let files = package_files(&repo().join("app/app.desen"));
+    let files = package_files(&repo().join("app/project/desen.package"));
     let (package, diagnostics) = check_files(&files);
     assert!(package.is_some(), "{}", show(&diagnostics));
     let errors: Vec<Diagnostic> = diagnostics.iter().filter(|d| d.is_error()).cloned().collect();
@@ -59,7 +59,7 @@ fn the_playground_checks_without_errors() {
 /// panic, and check-value takes every one of them for every key.
 #[test]
 fn odd_values_never_panic() {
-    let files = package_files(&repo().join("app/app.desen"));
+    let files = package_files(&repo().join("app/project/desen.package"));
     let odd = [
         "none",
         "?",
@@ -111,7 +111,7 @@ fn odd_values_never_panic() {
 #[test]
 fn every_line_of_a_valid_package_passes_check_value() {
     let mut packages = vec![
-        ("playground".to_string(), package_files(&repo().join("app/app.desen"))),
+        ("playground".to_string(), package_files(&repo().join("app/project/desen.package"))),
         ("tasks".to_string(), package_files(&repo().join("trials/tasks/tasks.desen"))),
     ];
     let mut samples = sample_packages(&repo().join("docs/samples"));

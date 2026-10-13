@@ -1,9 +1,18 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/../.."
-cargo build --release -p desen-cli --lib --target wasm32-unknown-unknown
-cargo build --release -p desen-shell-web --target wasm32-unknown-unknown
-mkdir -p npm/desen/dist npm/desen/web
-cp target/wasm32-unknown-unknown/release/desen_cli.wasm npm/desen/dist/
-cp target/wasm32-unknown-unknown/release/desen_shell_web.wasm npm/desen/web/
-cp crates/desen-shell-web/web/*.js npm/desen/web/
+mkdir -p target
+staging=$(mktemp -d "$PWD/target/npm-native.XXXXXXXX")
+trap 'rm -rf "$staging"' EXIT
+trap 'exit 1' HUP INT TERM
+version=$(cat tools/distribution/VERSION)
+python3 - "$version" <<'PY'
+import json, sys
+if json.load(open("npm/desen/package.json"))["version"] != sys.argv[1]:
+    raise SystemExit("npm version must equal the standalone distribution version")
+PY
+sh tools/distribution/build.sh "$version" "$staging"
+target=$(rustc -vV | sed -n 's/^host: //p')
+python3 -B tools/distribution/npm_bundle.py --releases "$staging" --package npm/desen --target "$target"
+mkdir -p npm/desen/web
+cp target/cli-build/web/* npm/desen/web/

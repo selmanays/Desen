@@ -231,18 +231,39 @@ fn scene_literal_sources_share_resolution_without_reactive_nodes() {
     let mark = h.rt.mark();
     let leaves = paths.map(|path| Leaf::of(path).unwrap());
     assert!(h.rt.read_leaves_unchanged_since(first, &leaves, mark));
+    let fixed_reads = h.rt.resolve_read_leaves(first, &leaves).unwrap();
+    let empty_reads = h.rt.resolve_read_leaves(first, &[]).unwrap();
+    assert!(h.rt.resolved_reads_unchanged_since(&fixed_reads, first, mark));
+    assert!(h.rt.resolved_reads_unchanged_since(&empty_reads, first, mark));
+    assert!(!h.rt.resolved_reads_unchanged_since(&fixed_reads, second, mark));
+    let other = Harness::launch(&package);
+    let other_first = other.find("screens/s.dsn#s/first");
+    assert_eq!(other_first, first, "separate runtime arenas can have identical handles");
+    assert!(!other.rt.resolved_reads_unchanged_since(&fixed_reads, other_first, other.rt.mark()));
     for thing in [first, second] {
         for path in paths {
             let scene = h.rt.scene_leaf(&mut *h.host, thing, Leaf::of(path).unwrap());
             assert_eq!(scene, h.leaf(thing, path), "ordinary expression readers agree");
         }
     }
+    assert!(
+        !h.rt.resolved_reads_unchanged_since(&empty_reads, first, mark),
+        "a newly read presence cell invalidates even an empty set"
+    );
+    assert_eq!(
+        h.rt.resolved_reads_unchanged_since(&fixed_reads, first, mark),
+        h.rt.read_leaves_unchanged_since(first, &leaves, mark),
+    );
     let color = Leaf::of("appearance.fill.color").unwrap();
     assert_eq!(h.rt.scene_leaf(&mut *h.host, changing, color), h.state(root, "color"));
     let marked = h.rt.mark();
+    let changing_reads = h.rt.resolve_read_leaves(changing, &[color]).unwrap();
+    let mounted_reads = h.rt.resolve_read_leaves(changing, &[]).unwrap();
     h.click(root);
     assert!(!h.rt.read_leaves_unchanged_since(changing, &[color], marked));
     assert_eq!(h.rt.scene_leaf(&mut *h.host, changing, color), Value::None);
+    assert!(!h.rt.resolved_reads_unchanged_since(&changing_reads, changing, marked));
+    assert!(!h.rt.resolved_reads_unchanged_since(&mounted_reads, changing, marked));
     assert_eq!(h.rt.scene_leaf(&mut *h.host, first, color), crate::syntax::parse_expr("#00FF00").unwrap());
     assert!(h.diagnostics().is_empty());
     assert_scene_cache_keeps_dynamic_failures_and_engine_written_binds_live();
@@ -277,6 +298,11 @@ fn assert_scene_cache_keeps_dynamic_failures_and_engine_written_binds_live() {
     }
     let metadata = leaf!("identity.metadata");
     let color = leaf!("appearance.fill.color");
+    let width = leaf!("geometry.size.width");
+    assert!(
+        h.rt.resolve_read_leaves(changing, &[color, width]).is_none(),
+        "unread dynamic slots retain the ordinary fallback"
+    );
     let before = h.rt.g.len();
     for thing in [first, second] {
         assert_eq!(
@@ -291,14 +317,16 @@ fn assert_scene_cache_keeps_dynamic_failures_and_engine_written_binds_live() {
     assert_eq!(h.rt.g.len(), before, "fixed snapshots need no reactive nodes for either copy");
     let fixed_mark = h.rt.mark();
     assert_eq!(h.rt.scene_leaf(&mut *h.host, changing, color), h.state(root, "color"));
-    let width = leaf!("geometry.size.width");
     assert_eq!(h.rt.scene_leaf(&mut *h.host, changing, width), default_of(width));
     let diagnostics = h.diagnostics();
     assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
     assert!(diagnostics[0].starts_with("R7006 "), "{diagnostics:?}");
     assert_eq!(h.rt.scene_leaf(&mut *h.host, spread, leaf!("existence.opacity")), Value::Number(0.75),);
     let marked = h.rt.mark();
+    let reads = h.rt.resolve_read_leaves(changing, &[color, width]).unwrap();
+    assert!(h.rt.resolved_reads_unchanged_since(&reads, changing, marked));
     h.click(root);
+    assert!(!h.rt.resolved_reads_unchanged_since(&reads, changing, marked));
     assert!(!h.rt.read_leaves_unchanged_since(changing, &[color, width], marked));
     assert_eq!(h.rt.scene_leaf(&mut *h.host, changing, width), Value::Number(12.0));
     assert_eq!(h.rt.scene_leaf(&mut *h.host, changing, color), h.state(root, "color"));
@@ -308,11 +336,39 @@ fn assert_scene_cache_keeps_dynamic_failures_and_engine_written_binds_live() {
     let original = h.rt.scene_leaf(&mut *h.host, first, input);
     assert_eq!(h.rt.scene_leaf(&mut *h.host, second, input), original);
     let bind_mark = h.rt.mark();
+    let bind_reads = h.rt.resolve_read_leaves(first, &[input]).unwrap();
     assert_eq!(h.rt.builtin_write(&mut *h.host, first, input, Value::text("typed")), Ok(true),);
     assert!(!h.rt.read_leaves_unchanged_since(first, &[input], bind_mark));
+    assert!(!h.rt.resolved_reads_unchanged_since(&bind_reads, first, bind_mark));
     assert_eq!(h.rt.scene_leaf(&mut *h.host, first, input), Value::text("typed"));
     assert_eq!(h.rt.scene_leaf(&mut *h.host, second, input), original);
     assert!(h.diagnostics().is_empty());
+    let mark = h.rt.mark();
+    let reads = h.rt.resolve_read_leaves(changing, &[color, width]).unwrap();
+    let empty = h.rt.resolve_read_leaves(changing, &[]).unwrap();
+    let nodes = h.rt.w.thing(changing).unwrap().leaves.values().copied().collect::<Vec<_>>();
+    for node in nodes {
+        h.rt.g.remove(node);
+    }
+    h.rt.w.thing_mut(changing).unwrap().leaves.clear();
+    assert!(
+        !h.rt.resolved_reads_unchanged_since(&reads, changing, mark),
+        "removed generations invalidate cached handles"
+    );
+    assert!(
+        !h.rt.resolved_reads_unchanged_since(&empty, changing, mark),
+        "removing the presence cell invalidates even an empty set"
+    );
+    h.rt.scene_leaf(&mut *h.host, changing, color);
+    h.rt.scene_leaf(&mut *h.host, changing, width);
+    assert!(
+        !h.rt.resolved_reads_unchanged_since(&reads, changing, h.rt.mark()),
+        "hydrated nodes cannot revive removed handles"
+    );
+    assert!(
+        !h.rt.resolved_reads_unchanged_since(&empty, changing, h.rt.mark()),
+        "a new presence generation cannot revive an empty set"
+    );
 }
 
 /// Mount keeps only the slot fields it reads. A long keyed slot must not
@@ -362,4 +418,133 @@ fn mounting_keyed_copies_keeps_scalar_slot_snapshot_work_bounded() {
         "slot snapshots copied {copied_ids} sibling IDs for {} mounted things",
         h.rt.things().len(),
     );
+}
+
+#[test]
+fn successful_source_fields_keep_independent_leaf_dependencies() {
+    let mut resources = Vec::new();
+    for spread in [false, true] {
+        let source = if spread {
+            "structure.spread: { appearance.border.width: $fields.width, appearance.border.color: $fields.color }"
+        } else {
+            "appearance.border: $fields"
+        };
+        let body = format!(
+            "thing s\n  state.local: {{ $fields: map<any> = {{ width: 8, color: #FF0000 }}, $shown = true }}\n  \
+             interaction.pointer.click: increment $fields.width\n  \
+             interaction.pointer.double-click: set $fields.width = none\n  \
+             interaction.pointer.move: set $fields = {{ color: #FF0000 }}\n  \
+             interaction.pointer.wheel: set $fields = {{ width: 11, color: #FF0000 }}\n  \
+             interaction.pointer.press: set $shown = false\n  \
+             interaction.pointer.context: set $shown = true\n\n  \
+             thing panel\n    structure.instance: panel\n    existence.mounted: $shown\n    {source}\n"
+        );
+        let document = package(
+            "s",
+            &[
+                ("screens/s.dsn", &body),
+                (
+                    "templates/panel.dsn",
+                    "thing panel\n  structure.template: true\n  appearance.border.width: 17\n  appearance.border.color: #0000FF\n",
+                ),
+            ],
+        );
+        let mut h = Harness::launch(&document);
+        let root = h.find("screens/s.dsn#s");
+        let panel = h.find("screens/s.dsn#s/panel");
+        let check = |h: &mut Harness, target, width| {
+            assert_eq!(h.leaf(target, "appearance.border.width.top"), Value::Number(width));
+            assert_eq!(
+                h.leaf(target, "appearance.border.color"),
+                crate::syntax::parse_expr("#FF0000").unwrap()
+            );
+            assert!(h.diagnostics().is_empty());
+        };
+        check(&mut h, panel, 8.0);
+        h.click(root);
+        check(&mut h, panel, 9.0);
+        let t = h.rt.w.thing(panel).unwrap();
+        let def = h.rt.w.program.def(t.def).unwrap();
+        let leaves = [leaf!("appearance.border.width.top"), leaf!("appearance.border.color")]
+            .map(|leaf| t.leaves.get(def.leaves.slot(leaf).unwrap()).unwrap());
+        let source = if spread {
+            *t.spreads.get(&LayerKind::Own).unwrap()
+        } else {
+            let index = def.layer.props.iter().position(|line| &*line.key == "appearance.border").unwrap();
+            *t.lines.get(&(LayerKind::Own, index)).unwrap()
+        };
+        let expression = if spread {
+            def.layer.spread.as_ref().unwrap().clone()
+        } else {
+            def.layer.props.iter().find(|line| &*line.key == "appearance.border").unwrap().value.clone()
+        };
+        super::super::props::take_computations();
+        h.click(root);
+        check(&mut h, panel, 10.0);
+        let work = super::super::props::take_computations();
+        resources.push((
+            work.get(&source).copied().unwrap_or(0),
+            leaves.map(|id| work.get(&id).copied().unwrap_or(0)).iter().sum::<usize>(),
+        ));
+        let cost = if spread { 5 } else { 1 };
+        for budget in [cost, cost - 1] {
+            let mut cx = Runtime::cx(&mut h.rt.w, &mut *h.host);
+            cx.w.budgets.push(super::super::world::Budget::Evaluation(budget));
+            let result = super::super::props::eval_at(
+                &mut cx,
+                &mut h.rt.g,
+                super::super::world::Site::Thing(panel, LayerKind::Own),
+                &expression,
+            );
+            assert!(matches!(cx.w.budgets.pop(), Some(super::super::world::Budget::Evaluation(0))));
+            if budget == cost {
+                assert!(matches!(result, Ok(Value::Record(_))));
+            } else {
+                assert_eq!(result.unwrap_err().code, "R7201");
+            }
+        }
+        h.fire(root, "interaction.pointer.double-click", Payload::none());
+        check(&mut h, panel, 17.0);
+        h.fire(root, "interaction.pointer.move", Payload::none());
+        check(&mut h, panel, 17.0);
+        h.fire(root, "interaction.pointer.wheel", Payload::none());
+        check(&mut h, panel, 11.0);
+        h.fire(root, "interaction.pointer.press", Payload::none());
+        assert!(h.rt.find("screens/s.dsn#s/panel").is_none());
+        h.fire(root, "interaction.pointer.context", Payload::none());
+        let remounted = h.find("screens/s.dsn#s/panel");
+        assert_ne!(remounted, panel);
+        check(&mut h, remounted, 11.0);
+    }
+
+    // A failed conversion returns the default, but each later source change
+    // still reports the failure, rather than refining the default's read.
+    let document = package(
+        "s",
+        &[(
+            "screens/s.dsn",
+            "thing s\n  state.local: { $fields: map<any> = { width: \"invalid\", color: #FF0000 } }\n  \
+             interaction.pointer.click: set $fields.color = #0000FF\n  \
+             interaction.pointer.double-click: set $fields.color = #00FF00\n  \
+             appearance.border: $fields\n",
+        )],
+    );
+    let mut h = Harness::launch(&document);
+    let root = h.find("screens/s.dsn#s");
+    for path in [None, Some("interaction.pointer.click"), Some("interaction.pointer.double-click")] {
+        if let Some(path) = path {
+            h.fire(root, path, Payload::none());
+        }
+        assert_eq!(
+            h.leaf(root, "appearance.border.width.top"),
+            default_of(leaf!("appearance.border.width.top"))
+        );
+        let diagnostics = h.diagnostics();
+        assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+        assert!(diagnostics[0].starts_with("R7006"), "{diagnostics:?}");
+    }
+    assert_eq!(h.leaf(root, "appearance.border.color"), crate::syntax::parse_expr("#00FF00").unwrap());
+    assert!(h.diagnostics().is_empty());
+
+    assert_eq!(resources, [(1, 1), (1, 1)], "a changed source reevaluates only the changed leaf");
 }

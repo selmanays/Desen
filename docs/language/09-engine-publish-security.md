@@ -34,7 +34,7 @@ package archive ─verify hash→ files ─parse→ desen::Package ◀── the
 | `desen-store` | Genel sürümlü dosya deposu ve güvenli native dosya erişimi | `desen-core` |
 
 1. Renderer crate'leri sadece `desen-frame`'e bağlıdır. Renderer'ın dili görmediğini böylece derleyici garanti eder.
-2. `desen-frame`, `desen-core`, `desen-render-cpu` ve `desen-shell` `#![forbid(unsafe_code)]` taşır. CLI dosya işlemleri ve kayıt modeli güvenli Rust'tır. `unsafe` yalnız platform köprülerinde bulunur: shell işletim sistemi/bellek sınırı, CLI WebAssembly byte aktarımı ve `desen-store` dosya descriptor erişimi. Her blok güvenlik gerekçesini taşır ([mühendislik kuralları](../engineering.md)).
+2. `desen-frame`, `desen-core`, `desen-render-cpu` ve `desen-shell` `#![forbid(unsafe_code)]` taşır. CLI dosya işlemleri ve kayıt modeli güvenli Rust'tır. `unsafe` yalnız platform köprülerinde bulunur: shell işletim sistemi/bellek sınırı, CLI WebAssembly byte aktarımı, CLI işletim sistemi ağ/atomik klasör erişimi ve `desen-store` dosya descriptor erişimi. Her blok güvenlik gerekçesini taşır ([mühendislik kuralları](../engineering.md)).
 3. Bu bölümdeki Frame, mesaj ve request type'ları `desen-frame`'in Rust type'larıdır. Dilde görünmezler ve `desen::` namespace'inde değildirler. Aşağıdaki type gösterimleri Desen kodu değil, bu verinin şemasıdır. Alanlarda geçen `Blend`, `Filter`, `Cursor`, `Environment`, `PointerButton` ve `Permission` dilin `desen::` type'larıdır ve aynı üyeleri taşır ([05](05-expressions-types-functions.md)).
 
 ## 2. Sınır kuralı
@@ -213,6 +213,7 @@ Her input bir task'tır. Hangi input'ların gesture chain başlattığı ve disp
 | `assist` | `node` (semantics node id'si), `action: activate \| focus \| increment \| decrement \| dismiss \| scroll-forward \| scroll-backward \| scroll-into-view \| invoke(name)` |
 | `back` | alan yok |
 | `deep-link` | `url: text` |
+| `history-back` | `url: text` (tarayıcının gittiği girişin package'a göre adresi) |
 
 1. **Konumlar** mantıksal pencere px'idir: device px ÷ `density`, origin sol üst.
 2. **`modifiers`** `{ shift, alt, ctrl, cmd: boolean }`'dur. AltGr ne `ctrl` ne `alt` olarak bildirilir. `mod`'u core platforma göre hesaplar ([06](06-behavior.md)).
@@ -228,7 +229,7 @@ Her input bir task'tır. Hangi input'ların gesture chain başlattığı ve disp
 7. **`select-all`**, platformun Edit menüsünden ya da text'in edit menüsünden (§5.10) gelen tümünü seç komutudur. Core onu açık edit menüsünün hedefinde çalıştırır: bir text input'un bütün değerini, seçilebilir metinde thing'in selection scope'unu, scope yoksa thing'in metnini seçer. Menü yoksa mod+a gibi odaktaki text input'ta, yoksa pencerenin text seçiminde çalışır ([schema/03](schema/03-interaction-input.md) I3, [schema/02](schema/02-appearance-content.md) TX13). mod+a `key` input'u olarak gelir.
 8. **`drop`**, başka bir uygulamadan sürükleme ve bırakmadır.
 9. **`assist`**, assistive technology'nin bir semantics node'u üzerindeki action'ıdır. Önce eşleşen `accessibility.actions.*` event'i dispatch edilir, `prevent` edilmezse varsayılanı çalışır ([06](06-behavior.md)).
-10. **`back`**, platformun geri isteğidir: Android'in geri tuşu ve geri hareketi, native iOS shell'inde leading kenardan kaydırma, tarayıcının geri tuşu ([schema/04](schema/04-state-logic-data.md)).
+10. **`back`**, adres taşımayan platform geri isteğidir: Android'in geri tuşu ve geri hareketi, native iOS shell'inde leading kenardan kaydırma ([schema/04](schema/04-state-logic-data.md)). Tarayıcı geri işlemi `history-back` taşır; aynı iptal edilebilir `navigation.back` olayını üretir. Varsayılanı URL'nin eşleşen screen ve argument'larına stack'te geri döner; bu mount yoksa URL'nin hedefini en üst destination'ın yerine kurar. Böylece yenilemeden sonra da gerçek tarayıcı adresi uygulanır. Eşleşmeyen URL R7101 verir ve input tüketilmez.
 11. **`deep-link`**, app çalışırken gelen bir link'tir, tarayıcının ileri tuşu dahil.
 12. **`File`** §5.6'dadır.
 
@@ -336,6 +337,7 @@ Her request type'lı veridir. `id` taşıyan request'lerin cevabı o id ile geli
 | `store` | `id`, `operation: create \| open \| read \| write \| history \| export`, `store: text?`, `prefix: text?`, `revision: text?`, `label: text?`, `files: list<{ path: text, bytes: bytes }>` | S7'deki makbuz, dosya map'i veya revision listesiyle `end`; hata veya `cancelled` ([schema/05](schema/05-motion-responsive-system-structure.md)) |
 | `file-save` | `id`, `name`, `content: bytes?`, `url: text?` | `update { progress }`, sonra `end none`, `error` ya da `cancelled` |
 | `open-url` | `url` | — |
+| `navigation` | `operation: push \| replace \| back`, `url: text?` (package'a göre canonical adres), `input: u64?` (işlemi başlatan input) | — |
 | `media-open`, `media-update`, `media-close` | `id`, `kind: video \| audio`, `source: text \| File`, `playing`, `time: f64?`, `loop`, `muted`, `volume`, `rate` | `update { status, time, duration, natural-size }` |
 | `embed-show`, `embed-hide` | `id`, `url`, `rect` (device px), `radii` | `update { status }` |
 | `cursor` | §5.8 | — |
@@ -364,7 +366,7 @@ Her request type'lı veridir. `id` taşıyan request'lerin cevabı o id ile geli
 | `system.window.set-fullscreen` | `window { fullscreen }` | yok |
 | `system.permissions.request` | `permission` | yok |
 
-2. `window { title }`, top destination'ın `system.window.title`'ı değiştiğinde çıkar. Başlık değiştiğinde `fullscreen`, fullscreen istendiğinde `title` `none`'dır.
+2. `navigation`, destination değiştiğinde çıkar. Web shell işlemi kendi geçmişine sırayla yansıtır; `input` mevcut bir tarayıcı geçişinin makbuzunu ayırır, aynı geçiş ikinci kez uygulanmaz. Route yoksa `url: none` adresi korur. Native shell adres isteğini etkisiz bırakır; destination stack core'da değişmiştir. `window { title }`, top destination'ın `system.window.title`'ı değiştiğinde çıkar. Başlık değiştiğinde `fullscreen`, fullscreen istendiğinde `title` `none`'dır.
 3. Bir request'in hangi platform API'siyle yapıldığı shell'in işidir. Platformda karşılığı olmayan bir request'i shell `unsupported` hatasıyla cevaplar. `haptics` ve `window { fullscreen }` için karşılığı olmayan platform etkisiz bir `end` verir ([schema/05](schema/05-motion-responsive-system-structure.md)).
 
 ### 5.4 HTTP
@@ -573,7 +575,7 @@ Shell bu denemelerde de aynı `bindings`'i verir. Hiçbiri yüklenemezse shell b
 ### 8.3 Engine version'ı
 
 1. Engine version'ı `MAJOR.MINOR.PATCH`'tir. MAJOR language major'üdür. MINOR `since` taşıyan yüzeyi büyütür. PATCH hata düzeltir ve `since` taşıyan hiçbir şeyi eklemez ya da kaldırmaz.
-2. npm `desen` package'ının `MAJOR.MINOR.PATCH` kısmı, taşıdığı engine'in version'ıdır. Ön sürümlerdeki ek (`1.0.0-beta.3` gibi) npm yayın sırasını belirtir; engine version'ı yine `1.0.0`'dır. Bir app'in engine version'ı, npm package'ında veya native shell'de taşınan engine'in version'ıdır; kayıt, karşılama ve compile cache bunu kullanır. Ön sürüm yayını `beta` etiketiyle yapılır.
+2. Bağımsız CLI dağıtımının ve isteğe bağlı npm `desen` package'ının `MAJOR.MINOR.PATCH` kısmı, taşıdığı engine'in version'ıdır. Ön sürümlerdeki ek (`1.0.0-beta.8` gibi) dağıtım yayın sırasını belirtir; engine version'ı yine `1.0.0`'dır. Bir app'in engine version'ı, kullandığı runtime'ın taşıdığı engine'in version'ıdır; kayıt, karşılama ve compile cache bunu kullanır. npm ön sürüm yayını `beta` etiketiyle yapılır.
 3. **Karşılama.** E engine'i R requirement'ını (`"MAJOR.MINOR"`) şu durumlardan birinde karşılar:
    - `E.major == R.major` ve `E.minor ≥ R.minor`;
    - `E.major == R.major + 1`.
@@ -673,10 +675,10 @@ Release, [decisions.md](../decisions.md)'deki temel kuralın app başına uygula
 1. Desen, bağlı her repository için ve bir app build'inin kaydettiği her `bindings.json` için (§11) deploy check'i çalıştırır. Check ve PR iskeletinin satırları [04](04-state-data-contract.md)'tedir. Aynı repoda birden çok app, örneğin web ve iOS, kendi dosyalarıyla ayrı değerlendirilir.
 2. Check geçer ve app'in engine'i required engine'i karşılarsa version o app'e release edilir. App onu bir sonraki açılışta alır (§7.4).
 3. Aksi halde Desen o repository'de bir PR açar. PR şunları içerir:
-   - package'ın yeni kopyası (`desen/<name>.desen/`);
+   - package'ın yeni kopyası (geliştiricinin seçtiği kaynak klasörü; varsayılan `desen.package/`);
    - `bindings.json`'da eksik satırların iskeleti: sol tarafları dolu, sağ tarafları boş;
    - `data` ve `action` rename'leri için anahtar taşımaları;
-   - engine karşılanmıyorsa `desen` npm package'ının version artışı.
+   - engine karşılanmıyorsa kullanılan Desen runtime'ının version artışı; dağıtım kanalı npm olmak zorunda değildir.
 4. Tasarımcı editor'de o app için "geliştirici bekleniyor" durumunu görür. PR merge edilip yeni `bindings.json` kaydedilince version o app'e release edilir.
 
 ### 10.4 Rollback
@@ -686,8 +688,8 @@ Release, [decisions.md](../decisions.md)'deki temel kuralın app başına uygula
 
 ## 11. CLI
 
-1. CLI komutları `desen-cli`'dadır. Native binary ve npm `desen` package'ı (core ile CLI'ın WebAssembly build'i) aynı komutları ve aynı çıktıyı verir.
-2. **Package klasörü.** `desen merge` ve `desen serve` dışındaki komutlar bir package klasöründe çalışır. Klasörü `--package <path>` verir. Verilmezse: bulunulan dizin `package.dsn` içeriyorsa odur; içermiyorsa `desen/` altındaki tek `*.desen` klasörüdür. İkisi de yoksa ya da birden çok klasör varsa kullanım hatasıdır.
+1. `check`, `fmt`, `pull`, `register` ve `run` genel Rust `desen-cli` komutlarıdır. Bağımsız kurulum Node veya npm gerektirmez. İsteğe bağlı npm `desen` package'ı komutları aynı native binary'ye yönlendirir; web SDK'sını ayrıca taşır. Mevcut platform desteği [engine-scope](../engine-scope.md)'ta belirtilir.
+2. **Package klasörü.** Mevcut kaynağı okuyan komutlarda klasörü `--package <path>` verir. `pull`, ilk çekişte yeni kaynak klasörünü oluşturabilir; hedef kuralı aşağıdaki komut tablosundadır. `merge` kendi kaynak yollarını, `serve` ise yalnız açık `--package` seçimini kullanır. Verilmezse: bulunulan dizin `package.dsn` içeriyorsa odur; yoksa `desen.package/` altındaki kaynaktır; o da yoksa önceki çekiş düzenlerinden `desen/<owner>/<name>/desen.package/` ve `desen/*.desen` altındaki tek pakettir. Bu eski konumlar yalnız mevcut kaynakları keşfetmek içindir; yeni çekişler bunları üretmez. Hiç aday yoksa veya birden çok aday varsa kullanım hatasıdır.
 
 | Komut | Yaptığı |
 |---|---|
@@ -696,15 +698,22 @@ Release, [decisions.md](../decisions.md)'deki temel kuralın app başına uygula
 | `desen merge <base> <ours> <theirs> <path>` | Git merge driver'ı. Sonucu `<ours>`'a yazar. Node düzeyindeki algoritma ve conflict biçimi [08](08-document-editor.md)'dedir. |
 | `desen migrate` | N−1 major'ündeki package'ı CLI'ın engine major'ü N'ye yazar. Vendor edilmiş package'ları değiştirmez; N−1'den eski olanlar D6108'dir. |
 | `desen upgrade <alias> [x.y.z]` | Bir `uses` pin'ini taşır: version verilmezse aynı major'ün en yeni version'ına. Aradaki yayınlanmış version'ların `renames`'ini package'a uygular ve yeni version'ı vendor eder. Major değiştiren bir taşıma açık bir version ister. |
-| `desen pull [owner/name] [--bindings <file>]` | Package'ı `desen/<name>.desen/`'e çeker ve `bindings.json`'ı kaydeder. İlk çekişte `owner/name` gerekir; en yeni yayınlanmış version'ı çeker ve sol tarafları dolu, sağ tarafları boş bir `bindings.json` yazar. Sonraki çekişler, o `bindings.json` ve CLI'ın engine'i için release edilmiş en yeni version'ı çeker (§10.3). |
-| `desen register [--bindings <file>]` | `bindings.json`'ın içeriğini bir app build'i için Desen'e kaydeder. App build'leri bunu build sırasında çalıştırır. |
+| `desen pull [owner/name] [--package <path>] [--registry <url>] [--bindings <file>]` | Yeni package'ı varsayılan olarak repo kökündeki `desen.package/`'e, açık `--package` varsa o kaynak klasörüne çeker ve `bindings.json`'ı kaydeder. İlk çekişte `owner/name` gerekir; en yeni yayınlanmış version'ı çeker ve sol tarafları dolu, sağ tarafları boş bir `bindings.json` yazar. İlk çekiş binding kurulumunu veya build kaydını beklemez. Sonraki çekişler, o `bindings.json` ve CLI'ın engine'i için release edilmiş en yeni version'ı çeker (§10.3). Aynı kimliğin eski kaynak konumu varsa yerinde güncellenir; kendiliğinden taşınmaz. Başka kimliğe ait hedef dosyaları değiştirmeden hata verir. Açık hedef seçilmeden aynı kimlikte birden fazla kaynak varsa `--package` ile seçim ister. |
+| `desen register [--package <path>] [--registry <url>] [--bindings <file>]` | `bindings.json`'ın içeriğini bir app build'i için Desen'e kaydeder. App build'leri bunu build sırasında çalıştırır. |
+| `desen run [--package <path>] [--bindings <file>] [--port N] [--origin <url>]` | Package klasörü kuralıyla seçilen tasarımı, CLI'ın kendi kurulumunda taşınan web engine ile tarayıcı uygulaması olarak çalıştırır. Sunucu yalnız loopback adresinde dinler; varsayılan port 8000'dir. HTTPS ters proxy arkasında `--origin` genel adresi seçer; yoksa yerel HTTP adresidir. Birden çok package varsa `--package` gerekir. Registry sunucusu başlatmaz; tasarım kaynağını veya geliştiricinin binding dosyasını değiştirmez. |
 | `desen serve [--port N] [--package <path>] [dir]` | Geliştirme için `dir`'i yerel bir HTTP sunucusuyla sunar: sadece loopback adresinde, dizin listelemeden ve `dir`'in dışına çıkmadan. `--package` verilirse `/app.dsnpkg`, o package klasörünün her istekte yeniden kurulan archive'ıdır (§7.1); web shell package'ı oradan yükler. Bu komut §2'deki package klasörü kuralına uymaz: package'ı sadece `--package` verir. |
 
-3. `pull` ve `register`'da `--bindings` verilmezse dosya `desen/bindings.json`'dır. `check` deploy check'i sadece `--bindings` verildiğinde çalıştırır.
+3. `pull`, `register` ve `run` için `--bindings` verilmezse dosya seçilen kaynak klasörünün kardeşi `bindings.json`'dır: varsayılan yeni çekişte repo kökündeki `bindings.json`. Eski `desen/<name>.desen` çekişleri kardeş `desen/bindings.json` kullanmaya devam eder. `check` deploy check'i sadece `--bindings` verildiğinde çalıştırır.
+   Yayın servisi adresini `--registry` verir; yoksa `DESEN_REGISTRY`, o da yoksa `https://desen.run/` kullanılır. Bu adres yayın servisidir; editörün barındırıldığı adres değildir. Seçenekler herhangi bir sırada yazılabilir. Adres HTTPS olmalıdır; yerel geliştirmede loopback HTTP kullanılabilir. Adres tasarım kaynağına veya geliştiricinin binding endpoint'lerine yazılmaz.
+   `run`, seçilen veya varsayılan binding dosyasını varsa kullanır; yoksa tasarım bindings verilmeden açılır. Açıkça seçilmiş binding dosyası yoksa kullanım hatasıdır. Komut seçilen adresi yazar; tarayıcıyı kullanıcı açar. Başka uygulamanın önbelleğindeki package'a düşmez. `--origin`, kullanıcı bilgisi, yol, query veya fragment içermeyen bir HTTPS origin'i ya da `localhost`, `127.0.0.1`, `[::1]` için HTTP origin'idir. Şema ve alan adı küçük harfe, port ve IPv6 adresi canonical biçime çevrilir; varsayılan 80/443 portu yazılmaz. İstek `Host` ve varsa `Origin` bu adrese uymalıdır; forwarding header'ları adres seçmez. Ters proxy genel `Host` değerini korur. Sunulan bindings tarayıcıya açıktır; işletmeci sırlarını içermez.
+   Açık `--origin` ile, beklenen `Host` üzerinde `Origin` olmadan gelen `GET`, `Sec-Fetch-Mode: navigate` ve `Sec-Fetch-Dest: document` ise başka siteden normal üst belge gezinmesine izin verilir. Çapraz siteden iframe ve alt kaynak istekleri reddedilir; varsayılan yerel sunucunun çapraz site denetimi korunur.
+   Web runtime'ı `/_desen/runtime/<içerik-hash'i>/` altında sunulur; varsa `--base-path` öneki bu adresin önüne gelir. Bu alan ve `/_desen/runtime` kök adresi barındırıcıya ayrılmıştır. Onunla örtüşebilen açık veya parametreli `navigation.route` varsa `run` başlamadan hata verir; parametrelerin type'ı dikkate alınır (N1). Örneğin `/:id/runtime` rotasında `$id: number` çakışmaz. `*` rotası korunur; ayrılmış adreslerin bu rotaya düşmeyeceğini açılışta bir warning bildirir. Eski runtime hash'i yeni dosyaları sunmaz; bulunamayan runtime adresi 404'tür.
+   Kaynak güncellemesi klasörü atomik olarak değiştirir; terminalin çalışma dizini kaynak klasörünün kendisi veya altındaysa güncelleme dosyalara dokunmadan reddedilir. Repo kökünden `--package <path>` ile çalıştırılır; değişiklik gerektirmeyen çekiş ve kaynak okuma komutları bu sınıra tabi değildir.
 4. **Çıktı.** `text` biçiminde her diagnostic bir satırdır: `<path>:<line>:<col>: <E|W> <code> <message>`. Path'ler bulunulan dizine görelidir. `json` biçimi `list<desen::Diagnostic>`'in JSON'udur ([10](10-diagnostics.md)).
 5. **Exit kodları.** `0` başarı, warning'ler olsa da. `1` bir error diagnostic'i, `fmt`'nin yazamadığı bir dosya, bir merge conflict'i ya da başarısız bir registry işlemi. `2` kullanım hatası.
 6. `desen --version` CLI'ın engine version'ını yazar.
 7. Package test dosyaları language 1'in dışındadır, bu yüzden test komutu yoktur. Engine testleri Rust test suite'indedir ve `cargo test` ile çalışır.
+8. Bağımsız kurulum Desen sunucusundan açıkça seçilmiş sürümün hedef arşivini indirir; hash, engine ve platform bilgilerini doğrular. `desen` binary'si ve kendi web runtime'ı birlikte kurulur. npm bu kurulumun koşulu değildir. Dağıtım ayrıntıları [bağımsız CLI kararında](../decisions/native-cli-distribution.md) yer alır.
 
 ## 12. Güvenlik ve sandbox
 
@@ -794,7 +803,7 @@ thing autosave
 
 1. Dosya ve decoder sınırları [02](02-package.md)'de, runtime sınırları [07](07-runtime.md)'dedir. Aynı image sınırları kullanıcı dosyalarına ve indirilen image'lara da uygulanır.
 2. SVG'de DOCTYPE, entity'ler ve dış referanslar yasaktır ([02](02-package.md)).
-3. Core hiçbir girdi yüzünden panic olmaz. Dil, renderer ve CLI dosya işlemlerinde `unsafe` yoktur; platform köprüleri §1.2'de sınırlandırılır.
+3. Core hiçbir girdi yüzünden panic olmaz. Dil, renderer ve CLI dosya işlemlerinin platformdan bağımsız katmanında `unsafe` yoktur; platform köprüleri §1.2'de sınırlandırılır.
 4. Tek bir cevap ya da chunk'ın boyutu sınırlıdır; aşan cevap `network` hatasıdır (R7303).
 
 ### 12.8 Bütünlük

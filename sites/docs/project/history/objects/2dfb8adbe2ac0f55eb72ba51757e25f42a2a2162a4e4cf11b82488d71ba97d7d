@@ -1,0 +1,59 @@
+page workflow
+
+thing workflow
+  geometry.size.width: $width ?? self.responsive.viewport.width
+  geometry.size.height: $height ?? self.responsive.viewport.height
+  layout.distribution.gap: 24
+  layout.distribution.padding.horizontal: max(24, (self.responsive.viewport.width - 960) / 2)
+  layout.distribution.padding.vertical: 24
+  appearance.fill.color: #F8FAF6
+  state.local: { $markdown: text = "", $reading: handle<text>?, $error: text? }
+  state.derived: { $blocks = parse($markdown, markdown) }
+  network.response($reading): [
+    if event.status == success then set $markdown = event.result ?? "" else if event.status == error then set $error = "This document could not be loaded.",
+    set $reading = none,
+  ]
+  navigation.route: "/workflow"
+  navigation.transition: instant
+  lifecycle.mount: set $reading = invoke read-document(document: "workflow")
+  structure.screen: true
+  structure.parameters: { $width: number?, $height: number? }
+  structure.example: [
+    { name: default, arguments: { width: 1440, height: 900 }, states: { "workflow@state.local:$markdown": "# From design to running product\n\nDesign the screens, templates and interactions in [Desen App](https://desen.app). A published package contains the design and its contracts. Your development project connects those contracts to your backend.\n\n## Pull, connect, run\n\n1. Publish the design from Desen App.\n2. Run `desen pull owner/name` in an empty directory.\n3. Fill the generated `bindings.json` with your API origin and endpoints.\n4. Run `desen check --bindings bindings.json`, then `desen run`.\n5. Register the connected build so future pulls can update its source.\n\n```sh\nDESEN_REGISTRY_TOKEN=your-token desen register\n```\n\nThe registry token authorizes registration. It is not an application user's session token. Your backend owns user authentication and business data.\n\n## Keep each part in its place\n\n| Location | Purpose |\n| --- | --- |\n| `desen.package/` | Published design source and contracts |\n| `bindings.json` | Your backend connections, beside the package |\n| Designer project's `history/` | Durable saves, beside its source package |\n\nDeveloper pulls contain source and bindings. Designer history belongs to the original saved project and is not copied into a developer pull. In the designer, Save now writes the design and its history together.\n\n## Receive design updates\n\nAfter registering, pull again from the same development directory:\n\n```sh\ndesen pull\n```\n\nA registered update replaces the published source and preserves your binding file. A pull refuses to overwrite locally changed source. Return design changes to the designer project and publish a new version.\n\nRead the Bindings tab to connect your contracts.\n" } },
+  ]
+
+  thing header
+    document: "workflow"
+    events.on.choose: match event.document { "install": navigate install, "workflow": navigate workflow, "bindings": navigate bindings }
+    structure.instance: docs-header
+
+  thing body
+    geometry.size: fill
+    layout.distribution.gap: 24
+    scroll.scrollable: true
+
+    thing loading
+      existence.mounted: $reading != none
+      content.text.value: "Loading document…"
+      content.text.fill: #486153
+
+    thing failed
+      existence.mounted: $error != none
+      layout.distribution.gap: 12
+
+      thing reason
+        content.text.value: $error ?? ""
+        content.text.fill: #486153
+
+      thing retry
+        label: "Try again"
+        events.on.press: [
+          set $error = none,
+          set $reading = invoke read-document(document: "workflow"),
+        ]
+        structure.instance: site-button
+
+    thing block
+      block: $block
+      structure.instance: document-block
+      structure.each: $blocks as $block, $index key $index

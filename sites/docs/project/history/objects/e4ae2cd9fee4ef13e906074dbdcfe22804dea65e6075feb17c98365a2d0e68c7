@@ -1,0 +1,84 @@
+thing document-block
+  geometry.size.width: fill
+  structure.template: true
+  structure.parameters: { $block: desen::Block }
+
+  thing text
+    existence.mounted: $block.type == paragraph or $block.type == heading
+    geometry.size.width: fill
+    content.text.value: $block.text
+    content.text.runs: $block.runs
+    content.text.weight: $block.type == heading ? 600 : 400
+    content.text.size: $block.type == heading ? $block.level == 1 ? 32 : 22 : 16
+    content.text.fill: #182F26
+    content.text.selection: true
+    accessibility.role: $block.type == heading ? heading : none
+    accessibility.semantics.level: $block.level
+
+  thing code
+    existence.mounted: $block.type == code
+    geometry.size.width: fill
+    layout.distribution.padding: 16
+    appearance.fill.color: #E9EEE9
+    appearance.border.radius: 8
+
+    thing text
+      geometry.size.width: fill
+      content.text.value: $block.text
+      content.text.font: mono
+      content.text.size: 13
+      content.text.fill: #182F26
+      content.text.selection: true
+
+  thing list
+    existence.mounted: $block.type == item-list
+    geometry.size.width: fill
+    layout.distribution.gap: 12
+
+    thing item
+      geometry.size.width: fill
+      layout.flow: horizontal
+      layout.distribution.gap: 12
+      structure.each: $block.items ?? [] as $item, $index key $index
+
+      thing marker
+        geometry.size.width: 24
+        content.text.value: $block.ordered == true ? fill("[number].", { number: ($block.start ?? 1) + $index }) : "•"
+        content.text.size: 16
+        content.text.fill: #182F26
+
+      thing body
+        geometry.size.width: fill
+        layout.distribution.gap: 8
+
+        thing text
+          geometry.size.width: fill
+          content.text.value: $paragraph.text
+          content.text.runs: $paragraph.runs
+          content.text.size: 16
+          content.text.fill: #182F26
+          content.text.selection: true
+          structure.each: $item.blocks as $paragraph, $paragraphIndex key $paragraphIndex
+
+  thing table
+    existence.mounted: $block.type == table
+    geometry.size.width: fill
+
+    thing row
+      geometry.size.width: fill
+      layout.flow: horizontal
+      layout.distribution.gap: 16
+      layout.distribution.padding: 12
+      appearance.fill.color: $index == 0 ? #E9EEE9 : none
+      appearance.border.width.bottom: 1
+      appearance.border.color: #D9E1D9
+      structure.each: $block.rows ?? [] as $row, $index key $index
+
+      thing cell
+        geometry.size.width: fill
+        content.text.value: $cell.text
+        content.text.runs: $cell.runs
+        content.text.weight: $index == 0 ? 600 : 400
+        content.text.fill: #182F26
+        content.text.selection: true
+        structure.each: $row as $cell, $cellIndex key $cellIndex

@@ -4,6 +4,116 @@ Kurucunun sorgulamasıyla ortaya çıkan önemli konular. Her soru neyi açığa
 
 Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **uygulanıyor**, **kapandı**.
 
+## 2026-10-13 — Yayımlanan arayüzlerde kaydırma, ilk yükleme ve pencere boyutu
+
+**İstek.** Kurucu Run'daki takılmalı kaydırmayı, ilk açılıştaki siyah beklemeyi ve pencere değişirken metnin esnemesini genel Desen zincirinde düzeltmemizi istedi. Sürekli render olabileceğini bir teori olarak sundu; kalite azaltma veya App'e özel ayar istemedi. Claude'den paralel öneri alınmasına izin verdi: “gerekirse değil aynı anda paralelde aynı görevi ona da verip önerisini alabilirsin”. Canlı doğrulamayı ve doğrulanan dalların main'e taşınmasını istedi.
+
+**Tanı ve uygulama.** Boşta sürekli çizim bulunmadı. Genel web shell, destekleyen worker'a görünür yüzeyi devreder; aynı piksellerin sayfa tarafında yeniden taşınması kalkar. Gerçek worker desteği devirden önce sınanır. Pencere değişimi eski rasterı esnetmez. CLI bütün runtime dosyalarını tek içerik hash'i altında önbellekler; Wasm derlemesi worker yüklemesiyle paraleldir. Genel CPU çizicide sabit renk hesabı span başına yapılır. [Ölçümler ve sınırlar](performance.md).
+
+**Durum: uygulanıyor.** Kaydırma kıyası aynı bütün pikselleri ve olay sonuçlarını üretti. İlk ziyaretin yaklaşık 6,5 MB sıkıştırılmış ağ maliyeti, font teslimi ve sunucu HTML'i ayrı açık mimari işlerdir; bu bakım üç App hız bütçesinin kabulü değildir.
+
+## 2026-10-12 — Kaydırırken hover işaretinin durması
+
+**İstek.** Kurucu, tuval kaydırılırken ve kaydırma sürerken imlecin altından geçen Thing’lerde hover işareti istemedi. Kaydırmanın bitmesi işareti geri getirmeyecek; sonraki gerçek imleç hareketi yeniden başlatacak. Mevcut seçim korunacak.
+
+**Uygulama.** Genel `scroll.active` readout’u mevcut wheel dizisi, momentum girdileri, pan, pinch ve scrollbar sahipliğini bildirir. App’in ortak editör tasarımı bununla hover aramasını durdurur ve yeniden başlamayı gerçek pointer hareketine bağlar. Genel engine hover kuralı değişmez; App’e özel motor davranışı veya yeni bekleme süresi eklenmez. Bu değişiklik açık hız bütçelerinin kapandığı anlamına gelmez.
+
+**Doğrulama.** Yeni App regresyonu önce eski tasarımda başarısız oldu. Core’da 97 kaydırma testi ve App’te 29 tuval testi geçti. Gerçek App Kaydet akışı yerel `r1183` kaydını, hesap Kaydet/Yayınla akışı App `2.2.2` yayınını oluşturdu; diğer üç hesap projesi korundu. Yerel web ve canlı demoda hover’ın kaydırma boyunca ve durduktan sonra kapalı kaldığı, sonraki hareketle döndüğü görüldü; seçim korundu. Yeni WASM ile App `2.2.2` canlıda doğrulandı; macOS shell de yeniden derlendi. Bağımsız inceleme sekiz hata türüne göre yeni bir ihlal bulmadı. Kanıtlar `target/scroll-hover-20261012/` altında. Tam kapı ve genel hız kabulü bu dar değişiklikle kapanmış sayılmaz.
+
+## 2026-10-11 — Genel performans, kaynak sınırları ve tarayıcı demosu
+
+**İstek.** Canlı ölçümlerle genel Desen performansı iyileştirilecek; engine, renderer, shell ve App sınırları ve App'in kendi içinde tasarlanabilirliği denetlenecek. Run'ın İngilizce karşılama ve belgeleri geliştiriciye akışı anlatacak. Login'deki Try demo ayrı Page'de editörü açacak; belge yalnız çalışma belleğinde kalacak, yenilemede boş başlayacak; açma, kaydetme ve yayınlama olmayacak.
+
+**Durum: işlevsel teslim tamamlandı; performans kabulü açık.** Demo ortak editör tasarımını paylaşır; engine veya shell demo kipini bilmez. Bellekteki state'in yeni mount'ta yeniden kurulması yenileme davranışını sağlar. Tasarım değişiklikleri gerçek App kayıt akışıyla yapılır; geçmiş elle yazılmaz. İnsan kabulü kurucu adına yapılmaz.
+
+**12 Ekim teslimi.** App 2.2.1, Run 1.1.1 ve Docs 2.0.0 gerçek kayıt/yayın kaynaklarıyla eşleşir; normal CLI çekişi, denetim ve build kaydıyla beta12 çalıştırıcısında canlıdır. Try demo, Thing/Properties düzenleme, undo, Page/Template oluşturma ve dolu belgenin yenilemede sıfırlanması gerçek tarayıcıda doğrulandı. Run/Docs'un İngilizce giriş, kurulum, iş akışı ve bindings içerikleri geliştirildi; sayfa adresleri ve geri/ileri çalıştı. Bağımsız denetim yeni kaynak sınırı veya sekiz hata türü ihlali bulmadı; engine bağımlılıksızdır. Native pencere testi geçti. Linux'ta public kurulum ve üç yayının pull/check/register/run akışı Node/npm/Rust araçları olmadan geçti. Beş servis, paket kaynakları ve korunan hesap kayıtları doğrulandı. Git push/merge ve npm yüklemesi yapılmadı.
+
+**Eksik kabul.** Seçim/kayıt/yeniden açma hız bütçeleri başarısızdır. Güncel tam kapı sayfa testinde 20:29 boyunca çıktı alamayınca durduruldu; üç tam yeniden kurma testi çalışmadı. Kurucu kalan işi bitirip raporlamamızı istedi; ajan tanı denemelerini sonlandırarak işlevsel teslimi yaptı. Bu, kurucunun eksik kabulü onayladığı anlamına gelmez. [Güncel ölçümler ve açık nedenler](performance.md). Kanıtlar: `target/final-validation-20261012/`, `target/current-release-delivery/`, `target/final-app-publication/`.
+
+## 2026-10-11 — Gerçek sayfalar, tarayıcı geçmişi ve proje sahipliği
+
+**İstek.** Geri/ileri ve yenilemede siyah bekleme, URL'deki başlatma ayarları ve hesapta görünmeyen ürün kaynakları düzeltilecek. Kurucu `selmanaycom@gmail.com` hesabını süper admin seçti; App, Run ve Run Docs için üç ayrı proje istedi. Farklı ekranlar gerçek Page olmalı; template yalnız ortak parçaları taşımalı.
+
+**Uygulama: kapandı.** Giriş, projeler ve editör; docs kurulum, iş akışı ve bindings içerikleri ayrı Page'lerdir. Genel destination yaşamı core'da, tarayıcı geçmişi web shell'dedir. Canlı App ve Docs'ta Back/Forward aynı motor oturumunda, temiz URL'lerle çalıştı; açık proje URL'sini yenilemek de geçti. Üç tasarım süper admin hesabından gerçek Save/Publish ile yayımlandı; hesap kaydı, sabit yayın, normal geliştirici çekişi ve aktif sunucu kaynakları birebir eşit. Tam kapı, üç arayüzden yeniden kurma, native pencere testi, hız kapıları ve bağımsız inceleme geçti. İnsan kabul kutuları işaretlenmedi; npm yüklemesi ve Git push/merge yapılmadı. Kanıtlar ve sınırlar [beta11 makbuzunda](deployment-beta11.md).
+
+## 2026-10-10 — Normal IME oluşumunda caret kaydırması
+
+**Bekleyen bulgu.** Güvenli giriş incelemesinde normal IME'nin ilk uzun preedit metni için caret kaydırmasının önceki paragrafla hesaplandığı görüldü. `Compose` seçim değişimini bildirir, değeri henüz değiştirmez; kabul edilmiş değer yazımı için düzeltilen reveal yolu bu olaya girmez.
+
+**Beklenti.** Oluşum sırasında güncel gösterim paragrafıyla caret input kutusunda tutulmalı; iptal, wrapped multiline ve autoscroll aynı genel I9 kurallarını korumalı.
+
+**Durum: açık.** Ayrı uygulama kusuru olarak bekler. `secure-entry` IME'yi engeller; tamamlanan güvenli giriş maskelemesi bu normal IME kusurunu çözmüş sayılmaz.
+
+## 2026-10-10 — Canlı App, hesaplar ve geliştirici sitesi
+
+**İstek.** Kurucu Contabo VPS ve `desen.run` alan adını sağladı; `desen.app` DNS kurulumu ile iki sitenin canlı ve birlikte güncellenmesini istedi. App önce giriş, sonra son projeler sayfası ve editörü açacak. Hesap bağlantısı gerçek binding ile App backend'ine yapılacak. İngilizce landing/docs ve App'in yeni arayüzleri gerçek App'te tasarlanıp kaydedilecek; canlı siteler normal yayın ve geliştirici çekişiyle kurulacak.
+
+**Kurucunun kararı.** “Projeler hesaplara bağlı olarak sunucuda saklansın. Auth kütüphanelerine yalnız App backend’inde izin veriyorum; engine sıfır bağımlılıkta kalsın. Planı onaylıyorum.” Markdown ve Linux dağıtımındaki eksikler genel yetenek olarak tamamlanır; yerel yayın token'ı canlı browser binding'ine taşınmaz. Arayüzler gerçek App'te tasarlanıp kaydedilir; VPS normal yayın/çekiş akışını kullanır. Erişim sırları bu kayıtta tutulmaz.
+
+**Uygulama: kapandı — 11 Ekim.** İki alan adı HTTPS ile canlıdır. App 2.0.1 ve Run 1.0.0 gerçek App Save/Publish akışından sonra normal CLI ile sunucuya çekildi. Web'de giriş, hesap projesi, otomatik kayıt ve yenilemeden sonra yeniden açma; macOS'ta giriş, hesap projesi ve gerçek ZIP kaydı doğrulandı. Beta9 temiz macOS/Linux kurulum ve geliştirici çekişi kanıtları geçti. Tam kapı ve üç arayüzden yeniden kurma testi geçti; son App backend dosya adı düzeltmesi ayrı test ve incelemeyle doğrulandı. npm yüklemesi ve Git push/merge yapılmadı. Ayrıntı ve açık bulgular [dağıtım makbuzunda](deployment-beta9.md); manuel kabul kutuları kurucu adına işaretlenmedi.
+
+## 2026-10-10 — Geliştirici dağıtımında npm zorunluluğu
+
+**Soru.** npm bağımsızlık ilkesini ihlal ediyor mu; ana geliştirici aracı kendi sunucumuzdan indirilebilir, npm isteğe bağlı kalabilir mi?
+
+**Kurucunun kararı.** “pull, register ve run genel Rust CLI’da olsun; desen kendi sunucumuzdan npm ve Node gerektirmeden kurulabilsin. npm isteğe bağlı kalsın, belgeleri de güncelle.” Uygulama bu talimatla yürür; public sunucu kurulumu veya npm yüklemesi yapılmış sayılmaz. Kapsam ve platform sınırı [bağımsız CLI kararında](decisions/native-cli-distribution.md).
+
+**Ayrım.** Kurucu npm’in bir marketplace olduğunu hatırlattı. npm kullanmak tek başına mimari bağımlılık değildir. Motor ve bağımsız CLI Node’dan bağımsızdır. `npm install desen@beta` web SDK’yı, global npm kurulumu aynı Rust komutuna yönlendiren katmanı sağlar; bu npm katmanı Node 22+ ister. Kendi sunucusundaki arşiv, Node kullanmayan CLI kurulumu için alternatiftir.
+
+**Uygulama: kapandı.** Rust CLI, bağımsız arşiv/kurulum ve npm yönlendirmesi hazır. Tam kapı ve üç arayüzden yeniden kurma testi geçti; bağımsız inceleme tamamlandı. Apple Silicon macOS'ta yerel arşivden kurulan CLI, PATH'te Node/npm/Rust araçları olmadan App'ten yayımlanmış kartı çekti, denetledi, build kaydetti ve gerçek tarayıcıda çalıştırdı; düğmenin tasarlanmış davranışı da denendi. App tasarımı değişmedi. `beta.8` arşivi ve npm tarball'ı yerelde hazır; public npm `beta.7` olarak kalır. Genel sunucu kurulumu ve yeni npm yayını ayrı adımlardır.
+
+## 2026-10-10 — App'in kendi projesini ortak kayıt düzenine taşıma
+
+**Kurucunun isteği.** App'in kendi tasarımı da release-card gibi kayıtlı proje kökünü kullansın; taşıma gerçek App kaydetme akışıyla yapılsın ve belgeler güncellensin.
+
+**Durum: kapandı.** Chrome'da Open project → Save project ile `app/project/` oluşturuldu: kaynaklar `desen.package/`, geçmiş kardeşi `history/` altında. Yirmi kaynak dosyanın içeriği değişmedi. Kök yeniden açıldı; History ilk kaydı gösterdi. Başlatıcılar, test yolları ve belgeler yeni konuma taşındı. Tam kontrol, üç arayüzden yeniden kurulum testi ve bağımsız inceleme geçti; engine veya App davranışı değişmedi.
+
+## 2026-10-10 — Proje açarken geçersiz göreli yol
+
+**Soru.** Paket seçildiğinde `invalid relative path` hatası neden çıkıyor; çözüm App'e özel mi?
+
+**Durum: kapandı.** Klasördeki gizli işletim sistemi dosyaları görünür kaynak yolları gibi doğrulanıyordu. Mevcut paket kuralı genel `system.store` okuyucularına uygulandı: web ve macOS gizli girişleri okumadan dışlar, kayıtta yerinde korur. App tasarımı değişmedi; açık yol ve geçmiş doğrulaması korundu. Yedi yeni test eski davranışta başarısız oldu; web store kontrolleri, 18 native store testi, App'in 127 arayüz testi ve macOS smoke geçti. Bağımsız inceleme tamam; gizli dosyası olan gerçek örnek Chrome'da klasör seçimiyle açıldı. Çalışan web ve macOS sürümleri güncellendi.
+
+## 2026-10-10 — Çekişte iç içe klasörler
+
+**Kurucunun isteği.** Boş klasöre çekişin iki iç içe `desen` klasörü üretmesini sorguladı; öneriler arasından “Repo kökünde desen.package” düzenini seçti.
+
+**Durum: kapandı.** Yeni çekiş repo kökünde `desen.package/` ve kardeşi `bindings.json` üretir. Çoklu tasarım için açık `--package` hedefi kullanılır. Paket kimliği manifest'te kalır; önceki çekişler kendiliğinden taşınmadan yerinde güncellenebilir. 36 npm testi ve bağımsız inceleme geçti. Beta.7 npm'de yayımlandı; resmi kurulum ve boş klasöre gerçek çekiş doğrulandı.
+
+## 2026-10-10 — Paket adı, yayın adresi ve gerçek App denemesi
+
+**Kurucunun isteği.** Kaynak klasörünün standart adını `desen.package` seçti; `.dsn` dosya uzantısı korunur. Önceden hazırlanmış `npm-release-trial` kimliğinin kaynağını ve aynı 8000 portundaki eski runtime/binding bağlantısını sorguladı. Yeni örnek boş projeden App içinde oluşturulup kaydedilmeli ve yayımlanmalı.
+
+**Durum: kapandı.** App düzenlemesi ve gerçek arayüz denemesi tamam; beta.6 public npm'de yayımlandı ve resmi npm kurulumu doğrulandı. Eski `/npm-trial/` kopyası test betiğinin çıktısıydı; npm `run` çıktısı değildi. Eski örnek, kurucunun kayıtlarıyla birlikte depo dışına yedeklendi. Kimlik New project'te açıkça yazılır ve Project başlığında görünür. Yeni kaynak ve pull klasörleri standart adı kullanır; eski kayıt konumları taşınmadan açılır. npm yayın servisi varsayılanı `https://desen.run/`, App sitesi bundan bağımsızdır. Public sunucu henüz yok; yerel yayının gerçek adresi kopyalanan komutta kalır.
+
+## 2026-10-10 — Çekilen tasarımı çalıştırma komutu
+
+**Kurucunun isteği.** `desen pull` ile tasarımı kendi klasörüne çektikten sonra geliştiricinin bunu yine npm komutuyla çalıştırmasını istedi. Ardından komut adını “desen serve yerine desen run” olarak seçti; dağıtım alan adının da `desen.run` olacağını hatırlattı.
+
+**Durum: kapandı.** npm `desen run`, standart package bulma kuralıyla tasarımı seçip paketteki web engine ile loopback'te çalıştırır. `--package`, `--bindings` ve `--port` açık seçeneklerdir. `1.0.0-beta.5` yayımlandı; gerçek npm kurulumu ve çekilmiş tasarımın tarayıcıda açılması doğrulandı. Bu yerel çalışma komutu public registry kurulumu veya yeni bir App backend'i değildir. Native CLI'ın mevcut `serve` komutu korunur; bu aşama native `run` desteği eklemez.
+
+## 2026-10-10 — Yayından geliştiriciye tek komut
+
+**Talimat.** Kurucu, yayın sonrası App'in kopyalanabilir bir `desen` komutu göstermesini ve geliştiricinin tek komutla kendi reposuna tasarımı çekmesini istedi. Doğrudan terminal komutu standart global npm kurulumuyla sağlanır. İlk pull binding kurulumunu beklemez; gerçek backend bağlantısı geliştiricinin sonraki işidir. Yayın adresi komutta taşınır; tasarım kaynağına yazılmaz. Yerel denemeye özel ürün kodu eklenmez.
+
+## 2026-10-10 — Açılmış örnekte kayıt yeniden klasör istiyor
+
+**Soru.** Release-card açıldıktan sonra Save project neden klasör istiyor ve dolu kaynak klasörünü reddediyor?
+
+**Bulgu: kapandı.** Örnek yalnız geçmişsiz `.desen` kaynağı olarak hazırlanmıştı; schema/05 S7 gereği bu açılış kayıt konumu üretmez. İlk Save boş proje kökü ister; sonraki kayıtlar ve otomatik kayıt aynı konuma gider. Kurucunun değişiklikleri gerçek App akışıyla `trials/release-card/saved-project/` içine kaydedildi. Kök yeniden açıldı, Save now seçicisiz çalıştı ve App içinden yerel `1.0.2` yayını gerçek npm ile çekildi. Ürün kodu değiştirilmedi; örnek ve açılacak klasör tarifi düzeltildi.
+
+## 2026-10-10 — Codex tarayıcısında klasör açma
+
+**Soru.** Aynı örnek Chrome'da açılırken Codex içindeki tarayıcıda neden Pages boş kalıyor?
+
+**Bulgu: açık.** Kurucu Open project'e kendi basıp klasörü seçtiğinde `showDirectoryPicker`, klasör yerine `AbortError: The user aborted a request` döndürdü. İzin kontrolü ve dosya okuma başlamadı; oturum değişmedi. Desen bu sonucu iptal saydığı için mevcut boş belge korundu. Chrome aynı klasörü okuma izniyle açtı. Codex tarayıcısının seçim/izin işlemini neden iptal bildirdiği henüz belirlenmedi; Desen kaynakları değiştirilmedi.
+
+**Kurucunun kararı.** “Bu sorun kalsın şimdilik” diyerek incelemeyi erteledi.
+
+## 2026-10-10 — Bağımsız tasarımla npm denemesi
+
+**Talimat.** Kurucu npm testlerinin App'in kendi tasarımı yerine App'te düzenlenebilen ayrı bir örnekle hazırlanmasını istedi. `trials/release-card/` kartı, gerçek yayın servisini bir contract action üzerinden okur. Tasarımcı kayıt/yayın akışı App'te; geliştirici pull, binding ve runtime denemesi aynı 8000 sunucusunda yapılır. Public registry kurulumu bu denemenin kapsamı değildir.
+
 ## 2026-10-10 — Ortak bakım ve GitHub main'e birleştirme
 
 **Talimat.** Kurucu performans, genel odak yönetimi ve dağıtımın sonraki aşamasını tamamlayıp güncel kodu GitHub main'e birleştirmemizi istedi. Bu mesaj Git push ve birleştirme onayıdır. App'in tasarımı ortak engine yeteneklerini kullanmaya devam eder.
@@ -444,7 +554,7 @@ Canlı kontrol, mevcut `input.selection` bind’inin metin modeline uygulanmadı
 **Soru.** Tasarımcı yayınladıktan sonra geliştirici reposuna `.desen` klasörünü mü, `.dsnpkg` arşivini mi çeker? Geliştiricinin tasarıma dokunmasını istemiyoruz.
 
 **Açığa çıkardığı.**
-- Repoya klasör girer: `desen/<name>.desen/` ve `desen/bindings.json` ([flows.md](flows.md) §2). Desen'in PR'larında tasarımın değişikliği böylece okunur bir metin farkı olur; arşiv git'te ikili bir dosya olurdu.
+- Repoya kaynak klasörü girer: güncel varsayılan düzen repo kökündeki `desen.package/` ve kardeşi `bindings.json` ([flows.md](flows.md) §2). Desen'in PR'larında tasarımın değişikliği böylece okunur bir metin farkı olur; arşiv git'te ikili bir dosya olurdu.
 - Cihazdaki app tasarımı Desen'den alır: her açılışta kendine uyan en son sürümü sorar, arşivi indirir ve hash'iyle doğrular ([09](language/09-engine-publish-security.md) §7.4). Repodaki kopya ilk açılış ve internet yokken içindir (#12).
 - Repodaki kopyanın yayınlanmış bir sürümle aynı olduğunu hiçbir kural denetlemiyor. Geliştirici oradaki bir dosyayı değiştirirse build geçer ve değişiklik en azından ilk açılışta ve internet yokken kullanıcılara ulaşır. 09 §7.4 güncel arşivi Desen'in cevabıyla version'la mı hash'le mi karşılaştırdığını da söylemiyor; version'la karşılaştırıyorsa değişiklik yeni bir sürüm çıkana kadar kalır.
 - Vendor edilmiş library'ler için bu kural zaten var: kopya, yayınlanmış sürümle byte byte aynı olmalı (D6111, [02](language/02-package.md) §6.2 madde 3).

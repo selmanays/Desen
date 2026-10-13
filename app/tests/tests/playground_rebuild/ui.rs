@@ -462,6 +462,14 @@ impl Ui {
         ]))
     }
 
+    pub fn remove_declaration(&mut self, target: &str) -> Outcome {
+        self.stage_declaration(field(vec![("op", Value::symbol("remove")), ("target", Value::text(target))]))
+    }
+
+    pub fn delete_declaration(&mut self, target: &str) -> Outcome {
+        self.stage_declaration(field(vec![("op", Value::symbol("delete")), ("target", Value::text(target))]))
+    }
+
     pub fn apply_declarations(&mut self) -> Outcome {
         if self.declaration_commands.is_empty() {
             return Outcome::Unchanged;
@@ -583,6 +591,45 @@ impl Ui {
         self.page = Some(file.to_string());
         self.select_thing(None);
         Outcome::Done
+    }
+
+    /// The open workspace row's confirmed Delete action.
+    pub fn delete_workspace(&mut self, file: &str) -> Outcome {
+        if let Outcome::Error(why) = self.open_page(file) {
+            return Outcome::Error(why);
+        }
+        let package = self.package();
+        if file.starts_with("pages/") && package.pages.len() == 1 {
+            return Outcome::Error("the last page has no Delete control".into());
+        }
+        self.delete_target(&package, file, None)
+    }
+
+    /// Select a Layers row and press the toolbar's Delete action.
+    pub fn delete_thing(&mut self, thing: &str) -> Outcome {
+        let Some((file, _)) = thing.split_once('#') else {
+            return Outcome::Error("the thing has no workspace file".into());
+        };
+        if let Outcome::Error(why) = self.open_page(file) {
+            return Outcome::Error(why);
+        }
+        if let Outcome::Error(why) = self.select(thing) {
+            return Outcome::Error(why);
+        }
+        let package = self.package();
+        self.delete_target(&package, thing, Some(thing))
+    }
+
+    fn delete_target(&mut self, package: &Package, target: &str, selection: Option<&str>) -> Outcome {
+        let command = field(vec![("op", Value::symbol("delete")), ("target", Value::text(target))]);
+        match self.run(package, command, selection) {
+            Ok(result) => {
+                self.take(&result);
+                self.select_thing(None);
+                Outcome::Done
+            }
+            Err(message) => Outcome::Refused(message),
+        }
     }
 
     /// A Layers row of the open page with Select: selects its thing.

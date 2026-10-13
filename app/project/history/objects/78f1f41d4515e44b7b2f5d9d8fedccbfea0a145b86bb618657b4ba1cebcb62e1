@@ -1,0 +1,58 @@
+thing account-projects
+  geometry.size.width: $width != none ? $width : fill
+  geometry.size.height: $height != none ? $height : fill
+  layout.distribution.gap: 24
+  layout.distribution.padding: 32
+  appearance.fill.color: #F8F9FB
+  events.custom: [
+    create,
+    import,
+    refresh,
+    sign-out,
+    open: { id: text },
+  ]
+  structure.template: true
+  structure.parameters: {
+    $width: number?,
+    $height: number?,
+    $name: text = "",
+    $projects: list<Project> = [],
+    $busy: boolean = false,
+    $error: text?,
+  }
+  structure.example: [
+    { name: default, arguments: { width: 1440, height: 900 } },
+  ]
+
+  thing header
+    geometry.size.width: fill
+    layout.flow: horizontal
+    layout.distribution.gap: 12
+    layout.distribution.alignment: center
+
+    thing title
+      geometry.size.width: fill
+      content.text.value: "Your projects"
+
+    thing user
+
+    thing sign-out
+
+  thing actions
+    thing new
+
+    thing import
+
+    thing refresh
+
+  thing description
+
+  thing error
+
+  thing list
+    thing empty
+
+    thing project
+      thing name
+
+      thing revision

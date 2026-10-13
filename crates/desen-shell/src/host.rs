@@ -9,8 +9,9 @@
 #![forbid(unsafe_code)]
 
 use desen_frame::{
-    CursorImage, EditCommand, EditMenuKind, Frame, HttpRequest, InputResult, LoadResult, Message, Point,
-    Rect, Request, RuntimeDiagnostic, Schedule, Size, StoreFile, StoreOperation, TextInputSession,
+    CursorImage, EditCommand, EditMenuKind, Frame, HttpRequest, InputResult, LoadResult, Message,
+    NavigationOperation, Point, Rect, Request, RuntimeDiagnostic, Schedule, Size, StoreFile, StoreOperation,
+    TextInputSession,
 };
 
 use crate::pixels::{PixelRect, buffer_len, pixel_rect};
@@ -133,6 +134,11 @@ pub enum ShellRequest {
         label: Option<String>,
         files: Vec<StoreFile>,
     },
+    Navigation {
+        operation: NavigationOperation,
+        url: Option<String>,
+        input: Option<u64>,
+    },
 }
 
 impl ShellRequest {
@@ -166,6 +172,9 @@ impl ShellRequest {
             Request::DirectoryOpen { id } => ShellRequest::DirectoryOpen { id },
             Request::Store { id, operation, store, prefix, revision, label, files } => {
                 ShellRequest::Store { id, operation, store, prefix, revision, label, files }
+            }
+            Request::Navigation { operation, url, input } => {
+                ShellRequest::Navigation { operation, url, input }
             }
         }
     }

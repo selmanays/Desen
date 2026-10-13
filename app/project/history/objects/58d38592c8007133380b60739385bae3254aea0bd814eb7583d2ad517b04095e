@@ -1,0 +1,57 @@
+page demo
+  placements: { demo: { x: 40, y: 0 } }
+
+thing demo
+  geometry.size.width: $width ?? self.responsive.viewport.width
+  geometry.size.height: $height ?? self.responsive.viewport.height
+  appearance.fill.color: #FFFFFF
+  state.local: {
+    $sourceDocument: desen::Package = {
+      language: 0,
+      manifest: { owner: "", name: "", options: {} },
+      variables: {},
+      pages: {},
+      templates: {},
+      samples: {},
+      images: [],
+      vectors: [],
+      fonts: [],
+      dependencies: {},
+      embedded: {},
+    },
+  }
+  navigation.route: "/demo"
+  navigation.transition: instant
+  lifecycle.mount: set $sourceDocument = parse-package({ package.dsn: "desen 1\n\npackage desen/demo\n  version: \"0.0.0\"\n  engine: \"1.0\"\n", "pages/page-1.dsn": "page page-1\n" }).document
+  structure.screen: true
+  structure.parameters: { $width: number?, $height: number? }
+
+  thing editor
+    initialDocument: $sourceDocument
+    structure.instance: editor-workspace
+
+    thing demo-controls
+      layout.distribution.gap: 8
+      layout.distribution.padding: 12
+      appearance.border.width.bottom: 1
+      appearance.border.color: #E3E3E3
+      accessibility.role: group
+      accessibility.label: "Demo"
+      structure.slot.fill: project
+
+      thing title
+        content.text.value: "Desen demo"
+        content.text.weight: 600
+        content.text.size: 12
+
+      thing description
+        geometry.size.width: fill
+        content.text.value: "Try the editor. Refresh starts a blank canvas."
+        content.text.size: 11
+        content.text.fill: #6B6B6B
+
+      thing leave
+        label: "Back to sign in"
+        geometry.size.width: fill
+        events.on.press: navigate login replace
+        structure.instance: tool-button

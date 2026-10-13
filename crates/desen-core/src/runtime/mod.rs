@@ -63,11 +63,11 @@
 //!   with runtime identities, 10 §5); task results carry effects such as
 //!   `storage-write` (09 §5.5); `store()` is the persistence store.
 //!
-//! Not in this runtime yet: the actions `scroll`, `navigate`,
-//! `open`, `close`, `copy`, `reload` and the remaining system invokes
-//! and the timers;
-//! data sources; dependencies; overlay layers, navigation and
-//! deep links. `Runtime::new` refuses a package whose code uses one of
+//! Not in this runtime yet: the actions `scroll`, overlay `open`,
+//! `close`, deferred `copy`, `reload` and the remaining system invokes
+//! and deferred-action timers (`after`, `every`, `debounce`);
+//! data sources; dependencies; overlay layers and non-instant navigation
+//! transitions. `Runtime::new` refuses a package whose code uses one of
 //! these constructs or a function the evaluator does not carry
 //! (`CompileError::Unimplemented`), so none of them runs.
 
@@ -76,11 +76,13 @@ pub mod persist;
 
 mod actions;
 mod canvas;
+pub(crate) mod clocks;
 mod dispatch;
 mod evaluate;
 mod history;
 mod mount;
 mod names;
+mod navigation;
 mod props;
 pub(crate) mod requests;
 mod scope;
@@ -93,6 +95,7 @@ mod world;
 thread_local! {
     static FIXED_CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static DISCARDED_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static READ_SLOT_CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -108,6 +111,7 @@ use crate::schema::Leaf;
 use crate::syntax::document::Package;
 use crate::value::{ThingRef, Value};
 
+pub use clocks::ClockTimer;
 pub use dispatch::{DispatchOutcome, Event, QueuedEvent};
 pub use history::HistoryInput;
 pub use mount::THING_DEPTH;
@@ -182,12 +186,19 @@ pub struct LaunchOptions {
     pub environment: EnvironmentValues,
     /// The storage snapshot: address → blob.
     pub storage: Vec<([u8; 32], Vec<u8>)>,
+    pub deep_link: Option<String>,
 }
 
 impl LaunchOptions {
     /// A headless launch: the default environment and no storage.
     pub fn headless(seed: u64, time: f64) -> LaunchOptions {
-        LaunchOptions { seed, time, environment: globals::default_environment(), storage: Vec::new() }
+        LaunchOptions {
+            seed,
+            time,
+            environment: globals::default_environment(),
+            storage: Vec::new(),
+            deep_link: None,
+        }
     }
 }
 
@@ -220,12 +231,24 @@ pub enum BindSource {
     OneWay,
 }
 
+/// Already resolved consumer dependencies, bound to one runtime and mounting.
+/// Nodes retain their graph generations, so removing them invalidates the read.
+#[derive(Debug, Clone)]
+pub struct ResolvedReads {
+    owner: Rc<()>,
+    thing: ThingRef,
+    presence: Option<crate::reactive::NodeId>,
+    nodes: Vec<crate::reactive::NodeId>,
+}
+
 /// A running package.
 pub struct Runtime {
     g: G,
     w: World,
     /// Mounts present at the last settled layout broadcast.
     layout_notified_mount_seq: u64,
+    visibility_listeners: [bool; 2],
+    read_owner: Rc<()>,
 }
 
 impl Runtime {
@@ -244,6 +267,15 @@ impl Runtime {
 
     /// A runtime of a lowered program, not launched.
     fn with_program(program: Rc<Program>) -> Runtime {
+        let visibility_listeners = ["lifecycle.disappear", "lifecycle.appear"].map(|path| {
+            program.defs.iter().any(|def| {
+                def.layer.handlers.iter().any(|line| {
+                    matches!(&line.kind, crate::compile::HandlerKind::Listen {
+                        target: crate::compile::CaptureTarget::Event { path: p, .. }, ..
+                    } if *p == path)
+                })
+            })
+        });
         let mut g = G::new();
         let structure = g.cell(Value::Number(0.0));
         let layout_epoch = g.cell(Value::Number(0.0));
@@ -264,6 +296,10 @@ impl Runtime {
             nodes,
             root: None,
             root_slot: None,
+            destinations: Vec::new(),
+            pending_navigation: VecDeque::new(),
+            dirty_parents: world::DirtyParents::default(),
+            visibility_events: Vec::new(),
             structure,
             layout_epoch,
             readout_epochs: BTreeMap::new(),
@@ -279,6 +315,8 @@ impl Runtime {
             task_seq: 0,
             task: None,
             last_time: 0.0,
+            clocks: BTreeMap::new(),
+            clock_seq: 0,
             marks: Vec::new(),
             flags: Flags::default(),
             emits: VecDeque::new(),
@@ -300,7 +338,7 @@ impl Runtime {
             environment_values: None,
             canvas: None,
         };
-        Runtime { g, w, layout_notified_mount_seq: 0 }
+        Runtime { g, w, layout_notified_mount_seq: 0, visibility_listeners, read_owner: Rc::new(()) }
     }
 
     /// Gives the running package the files of the archive it was loaded
@@ -332,14 +370,24 @@ impl Runtime {
             cx.w.store.insert(address, blob);
         }
         // The initial maintenance is not a follow-up transaction (07 §3.4).
-        if let Some(entry) = cx.w.program.entry {
-            let screen = cx.w.program.def(entry).map(|d| d.name.clone()).unwrap_or_else(|| Rc::from(""));
-            let history = g.cell(globals::navigation_history(&screen));
-            cx.w.globals.insert("navigation.history", history);
-            mount::add_slot(&mut cx, g, None, None, entry);
-        }
+        navigation::launch(&mut cx, g, options.deep_link.as_deref());
         dispatch::drain(&mut cx, g);
         task::end(&mut cx, g)
+    }
+
+    pub fn deep_link(&mut self, host: &mut dyn Host, url: &str) -> bool {
+        let mut cx = Self::cx(&mut self.w, host);
+        navigation::deep_link(&mut cx, &mut self.g, url)
+    }
+
+    pub fn history_back(&mut self, host: &mut dyn Host, url: &str) -> bool {
+        let mut cx = Self::cx(&mut self.w, host);
+        navigation::history_back(&mut cx, &mut self.g, url)
+    }
+
+    pub fn navigate_back(&mut self, host: &mut dyn Host) -> bool {
+        let mut cx = Self::cx(&mut self.w, host);
+        navigation::back(&mut cx, &mut self.g)
     }
 
     /// Opens a task; ends any task still open first.
@@ -473,6 +521,34 @@ impl Runtime {
         dispatch::layout_completed(&mut cx, &mut self.g);
     }
 
+    /// A pass's actual on-screen state, including clipping and coverage.
+    pub fn set_on_screen(&mut self, thing: ThingRef, shown: bool) -> bool {
+        if self.w.canvas.is_some() {
+            return false;
+        }
+        let Some(t) = self.w.thing_mut(thing) else { return false };
+        if t.on_screen == shown {
+            return false;
+        }
+        t.on_screen = shown;
+        let path = if shown { "lifecycle.appear" } else { "lifecycle.disappear" };
+        if self.visibility_listeners[usize::from(shown)] || self.handles(thing, path) {
+            self.w.visibility_events.push((thing, shown));
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Dispatches visibility changes in the open layout transaction.
+    pub fn layout_visibility(&mut self, host: &mut dyn Host) {
+        if self.w.visibility_events.is_empty() {
+            return;
+        }
+        let mut cx = Self::cx(&mut self.w, host);
+        dispatch::visibility_changed(&mut cx, &mut self.g);
+    }
+
     /// A live mount created after the last completion still needs its event.
     pub fn layout_completion_pending(&self) -> bool {
         if self.w.canvas.is_some() || self.w.mount_seq <= self.layout_notified_mount_seq {
@@ -509,6 +585,11 @@ impl Runtime {
     /// The open task's sequence number, kind and time.
     pub fn current_task(&self) -> Option<(u64, TaskKind, f64)> {
         self.w.task.as_ref().map(|t| (t.seq, t.kind, t.time))
+    }
+
+    /// Private payload for a paste input carrying the shell's current text.
+    pub fn clipboard_payload(&self, pasted: Option<&str>) -> Value {
+        requests::clipboard_payload(&self.w, pasted)
     }
 
     /// Ends the open task: settles it and returns its effects.
@@ -893,23 +974,74 @@ impl Runtime {
         if presence.is_some_and(|id| !self.g.unchanged_since(id, mark)) {
             return false;
         }
-        leaves.iter().all(|&leaf| match def.leaves.slot(leaf) {
-            Some(slot) => {
-                let fixed = self
-                    .w
-                    .fixed_leaves
-                    .get(t.def.0 as usize)
-                    .and_then(|leaves| leaves.get(slot))
-                    .and_then(Option::as_ref)
-                    .is_some_and(Option::is_some);
-                #[cfg(test)]
-                if fixed {
-                    FIXED_CHECKS.with(|count| count.set(count.get() + 1));
+        leaves.iter().all(|&leaf| {
+            #[cfg(test)]
+            READ_SLOT_CHECKS.with(|checks| checks.set(checks.get() + 1));
+            match def.leaves.slot(leaf) {
+                Some(slot) => {
+                    let fixed = self
+                        .w
+                        .fixed_leaves
+                        .get(t.def.0 as usize)
+                        .and_then(|leaves| leaves.get(slot))
+                        .and_then(Option::as_ref)
+                        .is_some_and(Option::is_some);
+                    #[cfg(test)]
+                    if fixed {
+                        FIXED_CHECKS.with(|count| count.set(count.get() + 1));
+                    }
+                    fixed || t.leaves.get(slot).is_some_and(|id| self.g.unchanged_since(id, mark))
                 }
-                fixed || t.leaves.get(slot).is_some_and(|id| self.g.unchanged_since(id, mark))
+                None => true,
             }
-            None => true,
         })
+    }
+
+    /// Resolves dependency handles once, after the consumer has read its values.
+    /// No values are evaluated; an unread dynamic leaf cannot be retained.
+    pub fn resolve_read_leaves(&self, thing: ThingRef, leaves: &[Leaf]) -> Option<ResolvedReads> {
+        let t = self.w.thing(thing)?;
+        let def = self.w.program.def(t.def)?;
+        let copy = self.w.copy(t.copy)?;
+        let fixed = self.w.fixed_leaves.get(t.def.0 as usize);
+        let mut nodes = Vec::with_capacity(leaves.len());
+        for &leaf in leaves {
+            #[cfg(test)]
+            READ_SLOT_CHECKS.with(|checks| checks.set(checks.get() + 1));
+            let Some(slot) = def.leaves.slot(leaf) else { continue };
+            if fixed.and_then(|leaves| leaves.get(slot)).and_then(Option::as_ref).is_some_and(Option::is_some)
+            {
+                continue;
+            }
+            nodes.push(t.leaves.get(slot)?);
+        }
+        nodes.sort_unstable();
+        nodes.dedup();
+        Some(ResolvedReads {
+            owner: self.read_owner.clone(),
+            thing,
+            presence: t.leaves.presence().or(copy.mounted),
+            nodes,
+        })
+    }
+
+    /// Validates retained handles without resolving their schema slots again.
+    /// Presence is read afresh because an intervening read can create its cell.
+    pub fn resolved_reads_unchanged_since(&self, reads: &ResolvedReads, thing: ThingRef, mark: u64) -> bool {
+        if !Rc::ptr_eq(&self.read_owner, &reads.owner) || reads.thing != thing {
+            return false;
+        }
+        let Some(t) = self.w.thing(thing) else { return false };
+        let Some(copy) = self.w.copy(t.copy) else { return false };
+        let presence = t.leaves.presence().or(copy.mounted);
+        presence == reads.presence
+            && presence.is_none_or(|id| self.g.unchanged_since(id, mark))
+            && reads.nodes.iter().all(|&id| self.g.unchanged_since(id, mark))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn take_read_slot_checks() -> usize {
+        READ_SLOT_CHECKS.with(|checks| checks.replace(0))
     }
 
     /// Keeps consumer dependencies except immutable defaults and successful
@@ -1019,7 +1151,7 @@ pub fn examples(document: &Value, root: &str) -> EvalResult<(Value, u64)> {
 /// A computation stand-in for reading cells outside any evaluation.
 struct NoCompute;
 
-impl crate::reactive::Compute<Value, EvalError> for NoCompute {
+impl crate::reactive::Compute<Value, EvalError, Rc<str>> for NoCompute {
     fn compute(
         &mut self,
         _graph: &mut G,

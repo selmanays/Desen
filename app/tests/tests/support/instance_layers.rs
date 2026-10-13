@@ -18,11 +18,11 @@ const FILES: [(&str, &str); 3] = [
 const SCENE: &str = "pages/instance-layers.dsn#scene";
 
 fn row(identity: &str) -> String {
-    format!("{ROOT}/sidebar/layers-panel/layer{}", key(identity))
+    format!("{EDITOR_ROOT}/.sidebar/layers-panel/layer{}", key(identity))
 }
 
 fn selected(p: &mut Direct) -> Option<String> {
-    let desen_core::value::Value::Record(value) = p.engine.state(ROOT, "selection")? else {
+    let desen_core::value::Value::Record(value) = p.engine.state(EDITOR_ROOT, "selection")? else {
         return None;
     };
     let desen_core::value::Value::Text(id) = value.get("id")? else { return None };
@@ -57,7 +57,9 @@ fn instance_layers_expand_runtime_children_and_select_their_exact_copy() {
             assert_selection_box(p.mark(), p.engine.bounds(p.drawn(SCENE, &leaf)));
             assert_eq!(p.field_value("appearance.fill.color").as_deref(), Some("#FFD600"));
             assert!(
-                p.engine.find(&format!("{ROOT}/stage/workspace/selection/.corner[top-left]")).is_none(),
+                p.engine
+                    .find(&format!("{EDITOR_ROOT}/.stage/workspace/selection/.corner[top-left]"))
+                    .is_none(),
                 "a private child has no resize handle"
             );
         }
@@ -95,7 +97,7 @@ fn instance_layers_expand_runtime_children_and_select_their_exact_copy() {
     p.select(&inner);
     assert_only_row_selected(&p, &inner);
     assert_eq!(
-        p.engine.state(ROOT, "selection"),
+        p.engine.state(EDITOR_ROOT, "selection"),
         Some(desen_core::value::Value::record(
             [
                 ("id".into(), desen_core::value::Value::Text(inner.into())),
@@ -196,7 +198,7 @@ fn instance_layers_include_each_page_example_with_one_slot_fill_per_runtime_copy
     let later = "pages/page-instance-copies.dsn#copies/later";
     p.select(later);
     assert_eq!(
-        p.engine.state(ROOT, "selection"),
+        p.engine.state(EDITOR_ROOT, "selection"),
         Some(desen_core::value::Value::record(
             [
                 (

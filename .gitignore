@@ -4,3 +4,5 @@
 /.claude/
 /npm/desen/dist/
 /npm/desen/web/
+/.private/
+__pycache__/

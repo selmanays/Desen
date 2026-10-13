@@ -27,6 +27,8 @@ use crate::value::Value;
 /// The static facts of one expression node.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct NodeStatics {
+    /// `copy` whose operand may be a handle, requiring deferred shell copy.
+    pub copy_handle: bool,
     /// A test position (05 §8.4) whose type is `any`.
     pub any_test: bool,
     /// For `a ?? b` with `a: any` and `b` of another type: the type of

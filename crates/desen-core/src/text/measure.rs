@@ -17,9 +17,9 @@ use std::cell::OnceCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use crate::layout::{Measure, NodeId};
+use crate::layout::{Measure, NodeId, Rect, Size};
 
-use super::paragraph::{Overflow, Paragraph, ParagraphKind, ShapeCache, TextBox, TextStyle};
+use super::paragraph::{Overflow, Paragraph, ParagraphKind, ShapeCache, TextBox, TextSpan, TextStyle};
 use super::registry::FontRegistry;
 
 /// How many widths each node remembers heights for: layout measures a node
@@ -33,11 +33,32 @@ const SHAPE_CACHE_BYTES: usize = 4 << 20;
 /// (width bits, fit height, first baseline) of a measurement.
 type Height = (u64, f64, Option<f64>);
 
+fn layout_spans(spans: &[TextSpan], base: &TextStyle, kind: ParagraphKind) -> Vec<(usize, usize, TextStyle)> {
+    let base = base.effective(kind);
+    let mut out: Vec<(usize, usize, TextStyle)> = Vec::new();
+    for span in spans {
+        let style = span.style.effective(kind);
+        if style == base || span.start >= span.end {
+            continue;
+        }
+        if let Some(last) = out.last_mut()
+            && last.1 == span.start
+            && last.2 == style
+        {
+            last.1 = span.end;
+        } else {
+            out.push((span.start, span.end, style));
+        }
+    }
+    out
+}
+
 #[derive(Debug, Clone)]
 struct Entry {
     /// What [`TextMeasurer::set`] gave, which the paragraph is built from.
     text: Rc<str>,
     style: TextStyle,
+    spans: Vec<TextSpan>,
     kind: ParagraphKind,
     /// Shaped on first use.
     paragraph: OnceCell<Paragraph>,
@@ -54,7 +75,7 @@ impl Entry {
     /// The paragraph, shaped without the shape cache: for
     /// [`TextMeasurer::paragraph`], which cannot update the cache.
     fn build(&self, fonts: &FontRegistry) -> Paragraph {
-        Paragraph::new(fonts, &self.text, &self.style, self.kind)
+        Paragraph::new_spans(fonts, &self.text, &self.style, self.kind, &self.spans)
     }
 }
 
@@ -81,12 +102,36 @@ impl TextMeasurer {
     /// when empty). Returns whether that changes its paragraph, which is
     /// then shaped on its next use.
     pub fn set(&mut self, node: NodeId, text: &Rc<str>, style: &TextStyle, kind: ParagraphKind) -> bool {
-        if self.nodes.get(&node).is_some_and(|e| e.matches(text, style, kind)) {
-            return false;
+        self.set_spans(node, text, style, kind, &[])
+    }
+
+    pub fn set_spans(
+        &mut self,
+        node: NodeId,
+        text: &Rc<str>,
+        style: &TextStyle,
+        kind: ParagraphKind,
+        spans: &[TextSpan],
+    ) -> bool {
+        if let Some(entry) = self.nodes.get_mut(&node)
+            && entry.matches(text, style, kind)
+        {
+            if entry.spans == spans {
+                return false;
+            }
+            if layout_spans(&entry.spans, &entry.style, kind) == layout_spans(spans, style, kind) {
+                entry.spans.clear();
+                entry.spans.extend_from_slice(spans);
+                if let Some(paragraph) = entry.paragraph.get_mut() {
+                    paragraph.update_spans(spans);
+                }
+                return false;
+            }
         }
         let entry = Entry {
             text: Rc::clone(text),
             style: *style,
+            spans: spans.to_vec(),
             kind,
             paragraph: OnceCell::new(),
             heights: Vec::new(),
@@ -122,7 +167,8 @@ impl TextMeasurer {
     fn shaped(&mut self, node: NodeId) -> Option<(&mut Paragraph, &mut Vec<Height>)> {
         let entry = self.nodes.get_mut(&node)?;
         if entry.paragraph.get().is_none() {
-            let paragraph = self.cache.paragraph(&self.fonts, &entry.text, &entry.style, entry.kind);
+            let paragraph =
+                self.cache.paragraph_spans(&self.fonts, &entry.text, &entry.style, entry.kind, &entry.spans);
             entry.paragraph = OnceCell::from(paragraph);
         }
         Some((entry.paragraph.get_mut()?, &mut entry.heights))
@@ -190,6 +236,17 @@ impl Measure for TextMeasurer {
     /// not know the box height `vertical-alignment` places the text in.
     fn first_baseline(&mut self, node: NodeId, width: f64) -> Option<f64> {
         self.measure(node, width).1
+    }
+
+    fn text_range_bounds(&mut self, node: NodeId, size: Size, start: usize, end: usize) -> Option<Rect> {
+        let paragraph = self.place(node, TextBox::new(Some(size.width), Some(size.height)))?;
+        let mut rects = Vec::new();
+        paragraph.range_rects(start, end, &mut rects);
+        rects.into_iter().map(|r| Rect::new(r.x, r.y, r.width, r.height)).reduce(|a, b| {
+            let x = a.x.min(b.x);
+            let y = a.y.min(b.y);
+            Rect::new(x, y, (a.x + a.width).max(b.x + b.width) - x, (a.y + a.height).max(b.y + b.height) - y)
+        })
     }
 }
 

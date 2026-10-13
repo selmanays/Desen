@@ -359,6 +359,10 @@ fn default_mounted_inputs_are_recreated_after_a_maintenance_rollback() {
     let copy = h.rt.w.thing(child).unwrap().copy;
     h.leaf(child, "content.text.value");
     let before = h.rt.w.thing(child).unwrap().leaves.presence().unwrap();
+    let reads = h.rt.resolve_read_leaves(child, &[crate::leaf!("content.text.value")]).unwrap();
+    let empty = h.rt.resolve_read_leaves(child, &[]).unwrap();
+    assert!(h.rt.resolved_reads_unchanged_since(&reads, child, h.rt.mark()));
+    assert!(h.rt.resolved_reads_unchanged_since(&empty, child, h.rt.mark()));
     h.click(child);
     h.click(s);
     assert_eq!(h.state(child, "count"), Value::Number(1.0));
@@ -370,6 +374,8 @@ fn default_mounted_inputs_are_recreated_after_a_maintenance_rollback() {
     assert!(h.rt.is_mounted(child));
     let restored = h.rt.w.copy(copy).unwrap().mounted;
     assert!(!h.rt.g.contains(before));
+    assert!(!h.rt.resolved_reads_unchanged_since(&reads, child, h.rt.mark()));
+    assert!(!h.rt.resolved_reads_unchanged_since(&empty, child, h.rt.mark()));
     assert_eq!(restored, None, "the restored copy needs no mounted node");
     assert_eq!(h.state(child, "count"), Value::Number(1.0));
     h.fire(s, "interaction.pointer.context", Payload::none());
@@ -651,4 +657,279 @@ fn immutable_schema_catalogues_are_shared_across_runtimes() {
     assert_eq!(second.state(b, "width"), Value::Number(original_width));
     assert!(first.diagnostics().is_empty());
     assert!(second.diagnostics().is_empty());
+}
+
+/// Sparse maintenance keeps the full traversal's state, order, lifecycle
+/// and rollback behavior while visiting only parents with changed inputs.
+#[test]
+fn maintenance_visits_only_dirty_parent_paths() {
+    fn same(pair: &mut [Harness; 2]) {
+        assert_eq!(pair[0].rt.things(), pair[1].rt.things());
+        let root = pair[0].find("screens/s.dsn#s");
+        for name in [
+            "items", "log", "big", "broken", "cascade", "later", "siblings", "before", "after", "probe",
+            "text",
+        ] {
+            assert_eq!(pair[0].state(root, name), pair[1].state(root, name), "${name}");
+        }
+        for info in pair[0].rt.things() {
+            if info.template.is_some() {
+                for name in ["count", "seen", "token"] {
+                    assert_eq!(pair[0].state(info.thing, name), pair[1].state(info.thing, name));
+                }
+            }
+            for path in ["content.text.value", "geometry.size.width"] {
+                assert_eq!(pair[0].leaf(info.thing, path), pair[1].leaf(info.thing, path));
+            }
+        }
+    }
+
+    fn fire(pair: &mut [Harness; 2], target: ThingRef, event: &str) -> [usize; 2] {
+        let mut results = Vec::new();
+        let work = std::array::from_fn(|index| {
+            mount::force_full_maintenance(index == 1);
+            mount::take_maintenance_visits();
+            results.push(pair[index].fire(target, event, Payload::none()));
+            let visits = mount::take_maintenance_visits();
+            mount::force_full_maintenance(false);
+            visits
+        });
+        assert_eq!(results[0], results[1], "dispatch, effects and follow-up transactions");
+        same(pair);
+        work
+    }
+
+    let template = r#"thing unit
+  structure.template: true
+  structure.parameters: { $value: text, $position: number, $live: boolean, $log: bind list<text> }
+  existence.mounted: $live
+  state.local: { $count = 0, $seen = 0, $token: text = uid() }
+  logic.when($count, changes): increment $seen
+  lifecycle.create: add "create {$value} {$position}" to $log
+  lifecycle.mount: [add "mount {$value} {$position}" to $log, focus self, emit ready]
+  events.custom: [ready]
+  events.on.ready: add "ready {$value} {$position}" to $log
+  lifecycle.destroy: add "destroy {$value} {$position}" to $log
+  interaction.pointer.click: [increment $count, stop]
+  content.text.value: "{$value}:{$position}:{$count}"
+
+  thing badge
+    geometry.size.width: 100
+"#;
+    let grow = vec!["set $text = \"{$text}{$text}\""; 20].join(",\n    ");
+    let many = format!("[{}]", vec!["$text"; 100].join(", "));
+    let screen = r#"thing s
+  structure.screen: true
+  navigation.transition: instant
+  state.local: {
+    $items: list<Row> = [{ id: "a", label: "A", show: true }, { id: "b", label: "B", show: true }],
+    $log: list<text> = [], $big = false, $broken = false, $divisor = 0, $text = "x",
+    $cascade = false, $later: list<number> = [], $siblings: list<text> = [],
+    $before = 0, $after = 0, $probe = 0,
+  }
+  interaction.pointer.double-click: set $items = reverse($items)
+  interaction.pointer.context: set $items = [
+    { id: "c", label: "C", show: true },
+    { id: "a", label: "A2", show: false },
+    { id: "b", label: "B2", show: true },
+  ]
+  interaction.pointer.press: set $items = [{ id: "a", label: "A", show: true }, { id: "b", label: "B", show: true }]
+  interaction.pointer.release: [set $broken = false, set $big = false]
+  interaction.pointer.move: set $big = true
+  interaction.pointer.wheel: set $broken = true
+
+  thing quiet
+    structure.each: range(64)
+
+    thing inner
+      thing leaf
+
+  thing small
+    existence.mounted: not $big
+
+    thing row
+      value: $row.label
+      position: $index
+      live: $row.show
+      log: $log
+      structure.instance: unit
+      structure.each: $items as $row, $index key $row.id
+
+  thing large
+    existence.mounted: $big
+    state.local: { $values: list<text> = MANY }
+
+  thing gated
+    existence.mounted: $broken ? 1 / $divisor == 0 : true
+
+  thing early
+    thing trigger
+      existence.mounted: $cascade
+      lifecycle.create: [add "create early" to $log, set $later = [1, 2], set $siblings = ["new"]]
+      lifecycle.mount: [add "mount early" to $log, emit ready]
+      events.custom: [ready]
+      events.on.ready: add "ready early" to $log
+
+  thing late
+    thing branch
+      thing row
+        structure.each: $later
+        lifecycle.create: add "create later {$item}" to $log
+        lifecycle.mount: add "mount later {$item}" to $log
+
+  thing sibling
+    structure.each: $siblings
+    lifecycle.create: add "create sibling {$item}" to $log
+    lifecycle.mount: add "mount sibling {$item}" to $log
+
+  thing grow
+    interaction.pointer.click: [GROW, stop]
+
+  thing cascade
+    interaction.pointer.click: [set $cascade = true, stop]
+
+  thing errors
+    interaction.pointer.click: [set $before = 1, set $probe = 1 / $divisor, set $after = 1, stop]
+
+  thing visit
+    interaction.pointer.click: [navigate other, stop]
+"#
+        .replace("GROW", &grow)
+        .replace("MANY", &many);
+    let document = package(
+        "s",
+        &[
+            ("types.dsn", "type Row key id\n  id: text\n  label: text\n  show: boolean\n"),
+            ("templates/unit.dsn", template),
+            ("screens/s.dsn", &screen),
+            (
+                "screens/other.dsn",
+                "thing other\n  structure.screen: true\n  navigation.transition: instant\n  interaction.pointer.click: navigate back\n\n  thing child\n",
+            ),
+        ],
+    );
+    let diagnostics = crate::check::check_package(&document);
+    assert!(diagnostics.iter().all(|d| !d.is_error()), "{diagnostics:#?}");
+    mount::force_full_maintenance(false);
+    let first = Harness::launch(&document);
+    mount::force_full_maintenance(true);
+    let second = Harness::launch(&document);
+    mount::force_full_maintenance(false);
+    let mut pair = [first, second];
+    assert_eq!(pair[0].launched, pair[1].launched);
+    assert!(!pair[0].launched.effects.is_empty(), "lifecycle focus effects are observed");
+    same(&mut pair);
+    let root = pair[0].find("screens/s.dsn#s");
+    assert_eq!(
+        pair[0].state(root, "log"),
+        texts(&["create A 0", "mount A 0", "create B 1", "mount B 1", "ready A 0", "ready B 1"])
+    );
+    let original = pair[0].find("screens/s.dsn#s/small/row[\"a\"]");
+    let kept = pair[0].find("screens/s.dsn#s/small/row[\"b\"]");
+    let token = pair[0].state(kept, "token");
+    fire(&mut pair, kept, "interaction.pointer.click");
+    assert_eq!(pair[0].state(kept, "count"), Value::Number(1.0));
+    assert_eq!(pair[0].state(kept, "seen"), Value::Number(1.0));
+
+    let mut work = Vec::new();
+    work.push(fire(&mut pair, root, "interaction.pointer.double-click"));
+    let small = pair[0].find("screens/s.dsn#s/small");
+    assert_eq!(pair[0].rt.children(small), [kept, original]);
+    assert_eq!(pair[0].leaf(kept, "content.text.value"), Value::text("B:0:1"));
+    work.push(fire(&mut pair, root, "interaction.pointer.context"));
+    assert!(!pair[0].rt.is_mounted(original), "mounted sees the retained copy's new item");
+    assert!(pair[0].rt.is_mounted(kept));
+    assert_eq!(pair[0].leaf(kept, "content.text.value"), Value::text("B2:2:1"));
+    assert_eq!(pair[0].state(kept, "token"), token);
+    let added = pair[0].find("screens/s.dsn#s/small/row[\"c\"]");
+    work.push(fire(&mut pair, root, "interaction.pointer.press"));
+    assert!(!pair[0].rt.is_mounted(added));
+    let remounted = pair[0].find("screens/s.dsn#s/small/row[\"a\"]");
+    assert_ne!(remounted, original);
+    assert_eq!(pair[0].state(remounted, "count"), Value::Number(0.0));
+    assert_eq!(pair[0].state(kept, "count"), Value::Number(1.0));
+
+    // Lifecycle writes during the earlier parent dirty a later descendant
+    // and a sibling at the already visited ancestor. Both settle normally.
+    let Value::List(before_log) = pair[0].state(root, "log") else { panic!() };
+    let cascade = pair[0].find("screens/s.dsn#s/cascade");
+    fire(&mut pair, cascade, "interaction.pointer.click");
+    let Value::List(log) = pair[0].state(root, "log") else { panic!() };
+    assert_eq!(
+        &log[before_log.len()..],
+        &[
+            "create early",
+            "mount early",
+            "ready early",
+            "create sibling new",
+            "mount sibling new",
+            "create later 1",
+            "mount later 1",
+            "create later 2",
+            "mount later 2",
+        ]
+        .map(Value::text),
+        "parent reconciliation precedes the current descendant order",
+    );
+    for identity in [
+        "screens/s.dsn#s/late/branch/row[1]",
+        "screens/s.dsn#s/late/branch/row[2]",
+        "screens/s.dsn#s/sibling[\"new\"]",
+    ] {
+        assert!(pair[0].rt.find(identity).is_some());
+    }
+
+    let errors = pair[0].find("screens/s.dsn#s/errors");
+    fire(&mut pair, errors, "interaction.pointer.click");
+    assert_eq!(
+        pair[0].state(root, "before"),
+        Value::Number(0.0),
+        "the failed handler rolls back its earlier write"
+    );
+    assert_eq!(
+        pair[0].state(root, "after"),
+        Value::Number(0.0),
+        "the failed action stops before its successor"
+    );
+    fire(&mut pair, root, "interaction.pointer.wheel");
+    assert!(pair[0].rt.find("screens/s.dsn#s/gated").is_some(), "failed mounted input retains its copy");
+    fire(&mut pair, root, "interaction.pointer.release");
+    let diagnostics = pair.each_mut().map(Harness::diagnostics);
+    assert_eq!(diagnostics[0], diagnostics[1]);
+    assert!(diagnostics[0].iter().any(|d| d.starts_with("R7004")), "{diagnostics:?}");
+
+    let grow = pair[0].find("screens/s.dsn#s/grow");
+    fire(&mut pair, grow, "interaction.pointer.click");
+    let before = pair[0].rt.things();
+    let before_log = pair[0].state(root, "log");
+    fire(&mut pair, root, "interaction.pointer.move");
+    assert_eq!(pair[0].rt.things(), before, "rollback restores generations and mount order");
+    assert_eq!(pair[0].state(root, "log"), before_log, "rolled-back lifecycle writes disappear");
+    assert_eq!(pair[0].state(root, "big"), Value::Boolean(true), "the input transaction already committed");
+    let diagnostics = pair.each_mut().map(Harness::diagnostics);
+    assert_eq!(diagnostics[0], diagnostics[1]);
+    assert!(diagnostics[0].iter().any(|d| d.starts_with("R7206")), "{diagnostics:?}");
+    fire(&mut pair, root, "interaction.pointer.release");
+    fire(&mut pair, kept, "interaction.pointer.click");
+    assert_eq!(pair[0].state(kept, "count"), Value::Number(2.0));
+    assert_eq!(pair[0].state(kept, "seen"), Value::Number(2.0), "revived watchers retain their baseline");
+
+    let visit = pair[0].find("screens/s.dsn#s/visit");
+    fire(&mut pair, visit, "interaction.pointer.click");
+    let destination = pair[0].find("screens/other.dsn#other");
+    fire(&mut pair, destination, "interaction.pointer.click");
+    assert!(!pair[0].rt.is_mounted(destination));
+    assert!(pair[0].rt.is_mounted(kept));
+    let diagnostics = pair.each_mut().map(Harness::diagnostics);
+    assert_eq!(diagnostics[0], diagnostics[1]);
+    assert!(diagnostics[0].is_empty(), "{diagnostics:?}");
+
+    // This is the only resource assertion. The unchanged old traversal
+    // passes every semantic assertion above and visits the quiet forest.
+    assert_eq!(
+        work.iter().map(|pair| pair[0]).collect::<Vec<_>>(),
+        [1, 1, 1],
+        "only the dirty physical parent is reconciled: {work:?}",
+    );
+    assert!(work.iter().all(|pair| pair[1] >= 128), "the full oracle traverses the quiet forest: {work:?}");
 }

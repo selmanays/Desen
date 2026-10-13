@@ -88,6 +88,7 @@ async function importDirectory(root) {
   const visit = async (directory, prefix, depth) => {
     if (depth > 256) fail('folder nesting is too deep');
     for await (const [name, handle] of directory.entries()) {
+      if (name.startsWith('.')) continue;
       if (++count > 1000000) fail('the folder has too many entries');
       const path = safePath((prefix + name).normalize('NFC'));
       if (handle.kind === 'directory') await visit(handle, path + '/', depth + 1);
@@ -107,6 +108,7 @@ async function pickedDirectory(files) {
     if (parts.length < 2 || parts.some((part) => !part || part === '.' || part === '..')
         || (root !== null && root !== parts[0])) fail('the browser did not provide one relative folder');
     root = parts[0];
+    if (parts.slice(1).some((part) => part.startsWith('.'))) continue;
     const path = safePath(parts.slice(1).join('/').normalize('NFC'));
     if (path === 'history' || path.startsWith('history/') || path === 'pending-create.json') {
       snapshot = true;
@@ -558,7 +560,7 @@ export class DirectoryBackend {
   }
   async isEmpty() {
     await this.permission();
-    for await (const _entry of this.root.entries()) return false;
+    for await (const [name] of this.root.entries()) if (!name.startsWith('.')) return false;
     return true;
   }
   async list(prefix) {
@@ -568,6 +570,7 @@ export class DirectoryBackend {
     const visit = async (directory, base, depth) => {
       if (depth > 256) fail('store folder nesting is too deep');
       for await (const [name, handle] of directory.entries()) {
+        if (name.startsWith('.')) continue;
         if (++entries > 1000000) fail('store has too many entries');
         const path = base + name;
         safePath(path);

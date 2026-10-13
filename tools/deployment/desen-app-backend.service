@@ -1,0 +1,19 @@
+[Unit]
+Description=Desen account and project service
+After=network.target
+
+[Service]
+User=desen
+Group=desen
+UMask=0077
+ExecStart=/srv/desen/current/bin/desen-app-server serve --root /srv/desen/private/app --origin https://desen.app --port 8081 --registry-root /srv/desen/registry --registry-url https://desen.run/
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/srv/desen/private/app /srv/desen/registry
+
+[Install]
+WantedBy=multi-user.target

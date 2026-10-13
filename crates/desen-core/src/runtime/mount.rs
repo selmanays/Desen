@@ -21,7 +21,7 @@ use super::world::{
 };
 use crate::compile::{DefId, HandlerKind, ParamDecl, Program};
 use crate::reactive::NodeId;
-use crate::value::{DeepMap, List, ThingRef, Value};
+use crate::value::{DeepMap, List, Record, ThingRef, Value};
 
 /// RECURSION_DEPTH (07 §16).
 pub(crate) const RECURSION_DEPTH: usize = 64;
@@ -29,6 +29,22 @@ pub(crate) const RECURSION_DEPTH: usize = 64;
 /// THING_DEPTH (07 §16): the deepest a thing is in its thing tree, where a
 /// screen or layer root is at depth 0 (07 §8.7).
 pub const THING_DEPTH: usize = 256;
+
+#[cfg(test)]
+thread_local! {
+    static FORCE_FULL_MAINTENANCE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static MAINTENANCE_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(crate) fn force_full_maintenance(full: bool) {
+    FORCE_FULL_MAINTENANCE.with(|value| value.set(full));
+}
+
+#[cfg(test)]
+pub(crate) fn take_maintenance_visits() -> usize {
+    MAINTENANCE_VISITS.with(|count| count.replace(0))
+}
 
 /// Escapes a copy key's text for an identity (08 §6.1 item 3).
 fn escape(text: &str) -> String {
@@ -72,12 +88,28 @@ pub(crate) fn add_slot(
     lexical: Option<(ThingRef, LayerKind)>,
     def: DefId,
 ) -> SlotId {
+    add_slot_with_arguments(cx, g, parent, lexical, def, None)
+}
+
+pub(crate) fn add_root(cx: &mut Cx<'_>, g: &mut G, def: DefId, arguments: Record) -> SlotId {
+    add_slot_with_arguments(cx, g, None, None, def, Some(arguments))
+}
+
+fn add_slot_with_arguments(
+    cx: &mut Cx<'_>,
+    g: &mut G,
+    parent: Option<ThingRef>,
+    lexical: Option<(ThingRef, LayerKind)>,
+    def: DefId,
+    arguments: Option<Record>,
+) -> SlotId {
     // Its copies are made from the source as it is, renames included.
     let renames_seen = cx.w.rename_seq;
     let slot = cx.w.add_slot(Slot {
         def,
         parent,
         lexical,
+        arguments,
         source: None,
         applied_source: None,
         copies: Vec::new(),
@@ -524,6 +556,7 @@ pub(crate) fn mount(cx: &mut Cx<'_>, g: &mut G, copy: CopyId) -> Option<ThingRef
         holds: Default::default(),
         moved: Default::default(),
         visibility: None,
+        on_screen: false,
         watchers: Vec::new(),
         mount_seq: cx.w.mount_seq,
         identity,
@@ -653,11 +686,19 @@ fn init_locals(cx: &mut Cx<'_>, g: &mut G, r: ThingRef, layer: LayerKind, layer_
     for local in &d.layer.locals {
         let mut value = None;
         let mut address = None;
-        // On the canvas a local starts from `scope.states`, else its default
-        // (08 §9.1 item 3); nothing is stored.
+        // Explicit scope states precede the example's own definition and
+        // the local's default (08 §9.1 item 3); nothing is stored.
         let given = cx.w.canvas.as_ref().and_then(|c| {
             let key = format!("{}@state.local:${}", identity.identity, local.name);
-            c.states.get(key.as_str()).cloned()
+            c.states
+                .get(key.as_str())
+                .or_else(|| {
+                    c.example_states
+                        .get(key.as_str())
+                        .filter(|(owner, _)| *owner == layer_def)
+                        .map(|(_, value)| value)
+                })
+                .cloned()
         });
         if let Some(given) = given {
             match evaluate::convert(given, &local.ty, &program.types) {
@@ -796,6 +837,9 @@ pub(crate) fn unmount(cx: &mut Cx<'_>, g: &mut G, r: ThingRef) {
     if let Some(t) = cx.w.thing_mut(r) {
         t.listeners_detached = true;
     }
+    if cx.w.thing(r).is_some_and(|t| t.on_screen) {
+        dispatch::lifecycle(cx, g, r, "lifecycle.disappear");
+    }
     dispatch::lifecycle(cx, g, r, "lifecycle.destroy");
     for slot in children {
         bury_slot(cx, g, slot);
@@ -829,7 +873,7 @@ fn bury_thing(cx: &mut Cx<'_>, g: &mut G, r: ThingRef) {
 }
 
 /// Takes out a slot whose things are already unmounted, with its copies.
-fn bury_slot(cx: &mut Cx<'_>, g: &mut G, id: SlotId) {
+pub(crate) fn bury_slot(cx: &mut Cx<'_>, g: &mut G, id: SlotId) {
     let Some(slot) = cx.w.take_slot(id) else { return };
     for copy in &slot.copies {
         bury_copy(cx, g, *copy);
@@ -1125,14 +1169,34 @@ fn source_difference(cx: &mut Cx<'_>, g: &mut G, slot: SlotId) -> Option<bool> {
 }
 
 /// A maintenance transaction's structural pass (07 §8.1 item 2.2): walks
-/// the tree in pre-order and reconciles every dirty slot and copy.
+/// the dirty ancestor paths in pre-order and reconciles every dirty slot and copy.
 pub(crate) fn maintain(cx: &mut Cx<'_>, g: &mut G) {
-    let mut stack: Vec<ThingRef> = cx.w.root.into_iter().collect();
+    let dirty = std::mem::take(&mut cx.w.dirty_parents);
+    let full = dirty.full;
+    #[cfg(test)]
+    let full = full || FORCE_FULL_MAINTENANCE.with(std::cell::Cell::get);
+    let mut stack: Vec<ThingRef> = if cx.w.destinations.is_empty() {
+        cx.w.root.into_iter().collect()
+    } else {
+        cx.w.destinations.iter().rev().map(|d| d.root).collect()
+    };
     while let Some(r) = stack.pop() {
         if !cx.w.is_mounted(r) {
             continue;
         }
-        reconcile_children(cx, g, r);
+        // New hints stay queued for the next pass, and also participate in
+        // this pass when their parent has not been visited yet.
+        let full = full || cx.w.dirty_parents.full;
+        if !full && !dirty.paths.contains(&r) && !cx.w.dirty_parents.paths.contains(&r) {
+            continue;
+        }
+        if full || dirty.parents.contains(&r) || cx.w.dirty_parents.parents.contains(&r) {
+            #[cfg(test)]
+            MAINTENANCE_VISITS.with(|count| count.set(count.get() + 1));
+            reconcile_children(cx, g, r);
+        }
+        // Reconciliation may reorder or mount children. Traverse the
+        // resulting physical order, never a worklist's insertion order.
         let children = cx.w.child_things(r);
         stack.extend(children.into_iter().rev());
     }

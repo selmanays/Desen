@@ -16,12 +16,13 @@ fn main() {
 
     use desen_core::engine::Reply;
     use desen_frame::{
-        ColorScheme, Contrast, Direction, Frame, InputKind, Insets, LoadResult, Message, MessageBody,
+        ColorScheme, Contrast, DataErrorKind, DataPart, DataReply, Direction, Frame, HttpMethod, HttpRequest,
+        InputKind, Insets, LoadResult, Message, MessageBody, Request, Response, ResponsePart, TickOutput,
         Viewport,
     };
     use desen_shell::host::{Core, Host};
     use desen_shell::raster::Raster;
-    use desen_shell_macos::platform::objc::{MainThread, NSRect, autoreleasepool};
+    use desen_shell_macos::platform::objc::{MainThread, Message as _, NSRect, autoreleasepool};
     use desen_shell_macos::platform::view::{DesenView, ViewState};
     use desen_shell_macos::runtime::clock::Clock;
     use desen_shell_macos::runtime::environment::Readings;
@@ -33,6 +34,9 @@ fn main() {
     struct Counted {
         inputs: Rc<RefCell<Vec<u64>>>,
         drops: Rc<Cell<u32>>,
+        requests: Rc<RefCell<Vec<Request>>>,
+        data: Rc<RefCell<Vec<DataReply>>>,
+        responses: Rc<RefCell<Vec<Response>>>,
     }
 
     impl Core for Counted {
@@ -45,7 +49,18 @@ fn main() {
                     self.inputs.borrow_mut().push(input.id);
                     Reply::None
                 }
-                MessageBody::Tick => Reply::Tick(Box::default()),
+                MessageBody::Tick => Reply::Tick(Box::new(TickOutput {
+                    requests: std::mem::take(&mut *self.requests.borrow_mut()),
+                    ..TickOutput::default()
+                })),
+                MessageBody::Data(reply) => {
+                    self.data.borrow_mut().push(reply);
+                    Reply::None
+                }
+                MessageBody::Response(reply) => {
+                    self.responses.borrow_mut().push(reply);
+                    Reply::None
+                }
                 _ => Reply::None,
             }
         }
@@ -86,8 +101,17 @@ fn main() {
     let data = std::env::temp_dir().join(format!("desen-macos-appkit-{}", std::process::id()));
     let inputs = Rc::new(RefCell::new(Vec::new()));
     let drops = Rc::new(Cell::new(0));
+    let requests = Rc::new(RefCell::new(Vec::new()));
+    let data_replies = Rc::new(RefCell::new(Vec::new()));
+    let responses = Rc::new(RefCell::new(Vec::new()));
     autoreleasepool(|| {
-        let core = Counted { inputs: inputs.clone(), drops: drops.clone() };
+        let core = Counted {
+            inputs: inputs.clone(),
+            drops: drops.clone(),
+            requests: requests.clone(),
+            data: data_replies.clone(),
+            responses: responses.clone(),
+        };
         let host = Host::new(Box::new(core), Box::new(NoRaster), Box::new(NoRaster));
         let archives = Archives { given: Some(b"archive".to_vec()), bundled: None };
         let session = Session::with_host(host, 1.0, archives, DataDir::new(data.clone()));
@@ -119,6 +143,60 @@ fn main() {
         view.send_input(InputKind::Back);
         assert_eq!(*inputs.borrow(), [1, 2, 3, 4], "the queue went first, in order");
         assert_eq!(drops.get(), 0);
+
+        // A file-save request crosses the public shell/core message boundary.
+        // Unsafe download schemes are denied before opening any modal panel.
+        requests.borrow_mut().push(Request::FileSave {
+            id: 51,
+            name: "archive.zip".into(),
+            content: None,
+            url: Some("http://127.0.0.1:8000/archive.zip".into()),
+        });
+        view.send_input(InputKind::Back);
+        // SAFETY: this is the registered display callback of the live view.
+        unsafe {
+            desen_shell_macos::platform::objc::send::<_, ()>(
+                view.as_object(),
+                desen_shell_macos::platform::objc::Sel::register(c"desenFrame:"),
+                (std::ptr::null_mut::<desen_shell_macos::platform::ffi::Object>(),),
+            );
+        }
+        assert!(
+            matches!(
+                data_replies.borrow().as_slice(),
+                [DataReply { request: 51, part: DataPart::Error { kind: DataErrorKind::Denied, .. } }]
+            ),
+            "file-save denial must reach the core, rather than dropping its handle"
+        );
+        // A transport result wakes an otherwise idle core from the poll timer.
+        // The invalid URL is rejected locally, without making a network request.
+        requests.borrow_mut().push(Request::Http(HttpRequest {
+            id: 52,
+            method: HttpMethod::Get,
+            url: "http://example.com/unsafe".into(),
+            headers: Vec::new(),
+            body: None,
+            credentials: Vec::new(),
+            cookies: false,
+            stream: None,
+            timeout: 1000,
+        }));
+        view.send_input(InputKind::Back);
+        // SAFETY: these are the registered display/poll callbacks of the view.
+        unsafe {
+            use desen_shell_macos::platform::objc::{Sel, send};
+            let nil = std::ptr::null_mut::<desen_shell_macos::platform::ffi::Object>();
+            send::<_, ()>(view.as_object(), Sel::register(c"desenFrame:"), (nil,));
+            assert!(responses.borrow().is_empty());
+            send::<_, ()>(view.as_object(), Sel::register(c"desenTimer:"), (nil,));
+        }
+        assert!(
+            matches!(
+                responses.borrow().as_slice(),
+                [Response { request: 52, part: ResponsePart::Error { .. } }]
+            ),
+            "idle polling must deliver the queued HTTP result without another user input"
+        );
         drop(view);
     });
     assert_eq!(drops.get(), 1, "dealloc freed the view's state and its engine");

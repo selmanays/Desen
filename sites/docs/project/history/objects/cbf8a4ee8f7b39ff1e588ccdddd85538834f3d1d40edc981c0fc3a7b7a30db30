@@ -1,0 +1,58 @@
+page bindings
+
+thing bindings
+  geometry.size.width: $width ?? self.responsive.viewport.width
+  geometry.size.height: $height ?? self.responsive.viewport.height
+  layout.distribution.padding.horizontal: max(24, (self.responsive.viewport.width - 960) / 2)
+  layout.distribution.padding.vertical: 24
+  appearance.fill.color: #F8FAF6
+  state.local: { $markdown: text = "", $reading: handle<text>?, $error: text? }
+  state.derived: { $blocks = parse($markdown, markdown) }
+  network.response($reading): [
+    if event.status == success then set $markdown = event.result ?? "" else if event.status == error then set $error = "This document could not be loaded.",
+    set $reading = none,
+  ]
+  navigation.route: "/bindings"
+  navigation.transition: instant
+  lifecycle.mount: set $reading = invoke read-document(document: "bindings")
+  structure.screen: true
+  structure.parameters: { $width: number?, $height: number? }
+  structure.example: [
+    { name: default, arguments: { width: 1440, height: 900 }, states: { "bindings@state.local:$markdown": "# Connect your backend\n\nA Desen contract names the data a design reads and the actions it invokes. A separate **binding file** maps those names to your HTTP API. Backend code stays in your development project.\n\n## Declare the contract\n\nFor example, this site reads a Markdown document as text:\n\n```desen\naction read-document(document: text): text\n```\n\nA designed thing starts the read with `invoke read-document(document: $document)`. Its `network.response` handler stores the returned text in local state. Then `parse($markdown, markdown)` returns blocks with text and rich text runs. Ordinary templates choose how those blocks look.\n\n## Supply the connection\n\nKeep `bindings.json` beside `desen.package/`:\n\n```json\n\{\n  \"desen\": 1,\n  \"package\": \"desen/run-docs\",\n  \"api\": \"https://desen.run\",\n  \"actions\": \{\n    \"read-document\": \{\n      \"get\": \"/content/\{document\}.json\"\n    \}\n  \}\n\}\n```\n\nThe document argument fills the path placeholder. The response is a JSON string containing the Markdown source. Desen parses and renders that text inside the design.\n\n## Validate before running\n\n```sh\ndesen check --bindings bindings.json\ndesen run --bindings bindings.json\n```\n\nData contracts provide reactive reads; actions perform explicit requests, including this GET. A binding connects a declared contract to an endpoint, while your backend implements its authentication, validation and storage.\n\nThe published package carries the contract. Your registered development build keeps its own API connections when new design versions are pulled.\n\nUse the Install or Workflow tabs above to continue.\n" } },
+  ]
+
+  thing header
+    document: "bindings"
+    events.on.choose: match event.document { "install": navigate install, "workflow": navigate workflow, "bindings": navigate bindings }
+    structure.instance: docs-header
+
+  thing body
+    geometry.size: fill
+    layout.distribution.gap: 24
+    scroll.scrollable: true
+
+    thing loading
+      existence.mounted: $reading != none
+      content.text.value: "Loading document…"
+      content.text.fill: #486153
+
+    thing failed
+      existence.mounted: $error != none
+      layout.distribution.gap: 12
+
+      thing reason
+        content.text.value: $error ?? ""
+        content.text.fill: #486153
+
+      thing retry
+        label: "Try again"
+        events.on.press: [
+          set $error = none,
+          set $reading = invoke read-document(document: "bindings"),
+        ]
+        structure.instance: site-button
+
+    thing block
+      block: $block
+      structure.instance: document-block
+      structure.each: $blocks as $block, $index key $index

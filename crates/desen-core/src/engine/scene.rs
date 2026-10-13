@@ -12,7 +12,7 @@
 use std::collections::BTreeMap;
 
 use crate::layout::{self, Layout, LayoutTree, NodeId, Point, Rect, SpaceError, SpaceRef};
-use crate::runtime::BindSource;
+use crate::runtime::{BindSource, ResolvedReads};
 use crate::schema::Leaf;
 use crate::value::{ThingRef, Value};
 
@@ -67,6 +67,12 @@ pub trait Scene: AsScene {
     /// layout task must settle it (07 §7.3).
     fn layout_changed(&mut self, geometry: &Geometry<'_>) -> bool;
 
+    /// The last pass changed a thing's on-screen state (07 §7.2–3).
+    /// Returns whether its lifecycle event needs a layout task.
+    fn set_on_screen(&mut self, _thing: ThingId, _shown: bool) -> bool {
+        false
+    }
+
     /// A parameterized readout's source changed independently of layout.
     fn readout_changed(&mut self, _path: &str) {}
 
@@ -98,6 +104,16 @@ pub trait Scene: AsScene {
     /// Other consumers' reads must not invalidate that consumer's retained input.
     fn unchanged_leaves_since(&self, thing: ThingId, _leaves: &[Leaf], mark: u64) -> bool {
         self.unchanged_since(thing, mark)
+    }
+
+    /// Optional handles prepared after a consumer resolved its retained inputs.
+    fn resolve_read_leaves(&self, _thing: ThingId, _leaves: &[Leaf]) -> Option<ResolvedReads> {
+        None
+    }
+
+    /// A retained handle set stays valid only in the scene that prepared it.
+    fn resolved_reads_unchanged_since(&self, _thing: ThingId, _reads: &ResolvedReads, _mark: u64) -> bool {
+        false
     }
 
     /// The leaves whose path starts with `prefix` that some line of
@@ -174,7 +190,39 @@ pub struct Geometry<'a> {
     live: Live,
 }
 
+/// The last settled geometry of a covered destination. Its things share
+/// one snapshot until their destination becomes visible again or unmounts.
+#[derive(Debug)]
+pub(crate) struct GeometrySnapshot {
+    tree: LayoutTree,
+    layout: Layout,
+    nodes: BTreeMap<ThingId, NodeId>,
+    parents: BTreeMap<ThingId, ThingId>,
+}
+
+impl GeometrySnapshot {
+    pub(crate) fn geometry(&self, current: &Geometry<'_>) -> Geometry<'_> {
+        Geometry::new(&self.tree, &self.layout, &self.nodes, &self.parents, current.live)
+    }
+}
+
 impl<'a> Geometry<'a> {
+    pub(crate) fn contains(&self, thing: ThingId) -> bool {
+        self.nodes.contains_key(&thing) || self.parents.contains_key(&thing)
+    }
+
+    pub(crate) fn listed(&self) -> impl Iterator<Item = ThingId> + '_ {
+        self.nodes.keys().chain(self.parents.keys()).copied()
+    }
+
+    pub(crate) fn snapshot(&self) -> GeometrySnapshot {
+        GeometrySnapshot {
+            tree: self.tree.clone(),
+            layout: self.layout.readout_snapshot(),
+            nodes: self.nodes.clone(),
+            parents: self.parents.clone(),
+        }
+    }
     pub(crate) fn new(
         tree: &'a LayoutTree,
         layout: &'a Layout,

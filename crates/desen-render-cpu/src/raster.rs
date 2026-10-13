@@ -15,6 +15,7 @@ use desen_frame::FillRule;
 #[cfg(test)]
 thread_local! {
     static COVERAGE_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static MASK_INITIALIZED_BYTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// A directed line in device space. Rasterized edges lie inside the bounds
@@ -40,6 +41,19 @@ impl Mask {
         let rect = if rect.is_empty() { PixelRect::EMPTY } else { rect };
         self.rect = rect;
         self.data.clear();
+        #[cfg(test)]
+        MASK_INITIALIZED_BYTES.with(|bytes| bytes.set(bytes.get() + rect.area()));
+        self.data.resize(rect.area(), 0);
+    }
+
+    /// Prepares a mask whose caller will overwrite every pixel before use.
+    fn prepare_fill(&mut self, rect: PixelRect) {
+        let rect = if rect.is_empty() { PixelRect::EMPTY } else { rect };
+        self.rect = rect;
+        #[cfg(test)]
+        MASK_INITIALIZED_BYTES.with(|bytes| {
+            bytes.set(bytes.get() + rect.area().saturating_sub(self.data.len()));
+        });
         self.data.resize(rect.area(), 0);
     }
 
@@ -89,7 +103,7 @@ impl Rasterizer {
     ) {
         let bounds = extent;
         let out = bounds.intersect(&clip);
-        mask.reset(out);
+        mask.prepare_fill(out);
         if out.is_empty() {
             return;
         }
@@ -268,6 +282,66 @@ mod tests {
         raster.fill(edges, edge_bounds(edges), rule, clip, &mut mask);
         assert!(raster.acc.iter().all(|a| *a == 0.0), "accumulator left dirty");
         mask
+    }
+
+    #[test]
+    fn reused_fill_masks_keep_exact_coverage_without_reinitializing_the_prefix() {
+        let extent = PixelRect::new(-12, -8, 64, 48);
+        let outer = polygon(&[(-5.75, -3.5), (47.25, -3.5), (47.25, 34.75), (-5.75, 34.75)]);
+        let mut hole = outer.clone();
+        hole.extend(polygon(&[(4.25, 3.75), (4.25, 27.5), (39.75, 27.5), (39.75, 3.75)]));
+        let repeated: Vec<_> = (0..17).flat_map(|_| outer.iter().copied()).collect();
+        let triangle = polygon(&[(-9.25, 1.5), (58.5, 7.25), (8.75, 42.75)]);
+        let horizontal = polygon(&[(1.5, 7.25), (29.75, 7.25)]);
+        let shapes = [outer, hole, repeated, triangle, horizontal, Vec::new()];
+        let clips = [
+            extent,
+            PixelRect::new(-2, 1, 33, 24),
+            PixelRect::new(8, -5, 43, 18),
+            PixelRect::new(19, 9, 20, 10),
+            PixelRect::new(90, 60, 110, 75),
+            PixelRect::new(-8, -6, 58, 43),
+            PixelRect::new(-6, 13, 34, 14),
+            extent,
+        ];
+        let mut raster = Rasterizer::default();
+        let mut reused = Mask::default();
+        let mut work = Vec::new();
+        for edges in &shapes {
+            for rule in [FillRule::NonZero, FillRule::EvenOdd] {
+                for clip in clips {
+                    let mut expected = Mask::default();
+                    Rasterizer::default().fill(edges, extent, rule, clip, &mut expected);
+                    reused.data.fill(193);
+                    let tail = expected.data.len().saturating_sub(reused.data.len());
+                    MASK_INITIALIZED_BYTES.with(|bytes| bytes.set(0));
+                    raster.fill(edges, extent, rule, clip, &mut reused);
+                    let initialized = MASK_INITIALIZED_BYTES.with(std::cell::Cell::get);
+                    assert_eq!(reused.rect, expected.rect, "{rule:?}, {clip:?}");
+                    assert_eq!(reused.data, expected.data, "{rule:?}, {clip:?}");
+                    assert!(raster.acc.iter().all(|value| *value == 0.0));
+                    assert!(raster.visited.iter().all(|visited| !visited));
+                    assert!(raster.touched.iter().all(Vec::is_empty));
+                    work.push((initialized, tail));
+                }
+            }
+        }
+        // Ordinary reset is also used by partial writers and must clear
+        // every byte, including a retained prefix and a relocated rectangle.
+        for rect in [clips[1], clips[2], extent, PixelRect::new(9, 4, 9, 6), clips[1]] {
+            reused.data.fill(193);
+            reused.reset(rect);
+            assert_eq!(reused.rect, if rect.is_empty() { PixelRect::EMPTY } else { rect });
+            assert_eq!(reused.data.len(), rect.area());
+            assert!(reused.data.iter().all(|byte| *byte == 0));
+            if let Some(first) = reused.data.first_mut() {
+                *first = 255;
+            }
+            assert!(reused.data.iter().skip(1).all(|byte| *byte == 0));
+        }
+        for (initialized, tail) in work {
+            assert_eq!(initialized, tail, "fill initialized bytes that it immediately overwrites");
+        }
     }
 
     #[test]

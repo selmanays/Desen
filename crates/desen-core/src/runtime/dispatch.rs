@@ -258,7 +258,10 @@ fn handlers(cx: &Cx<'_>, thing: ThingRef, pick: &dyn Fn(&HandlerKind) -> bool) -
 /// listeners of the event on it (§4.7 item 6); lifecycle events do not
 /// bubble.
 pub(crate) fn lifecycle(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, path: &'static str) {
-    let current = |cx: &Cx<'_>| cx.w.thing(thing).is_some_and(|t| !t.leaving || path == "lifecycle.destroy");
+    let current = |cx: &Cx<'_>| {
+        cx.w.thing(thing)
+            .is_some_and(|t| !t.leaving || matches!(path, "lifecycle.disappear" | "lifecycle.destroy"))
+    };
     let values =
         handlers(cx, thing, &|kind| matches!(kind, HandlerKind::Event { path: p, .. } if *p == path));
     for (layer, value) in values {
@@ -270,6 +273,23 @@ pub(crate) fn lifecycle(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, path: &'sta
     if current(cx) {
         listeners(cx, g, thing, &Event::Ontology { path, filters: Vec::new() }, &Payload::none());
     }
+}
+
+/// One pass's visibility transitions: every disappearance before every
+/// appearance, each in tree pre-order (07 §7.3).
+pub(crate) fn visibility_changed(cx: &mut Cx<'_>, g: &mut G) {
+    let events = std::mem::take(&mut cx.w.visibility_events);
+    let mut ordered: Vec<_> = {
+        let mut keys = super::world::OrderKeys::new(cx.w);
+        events.into_iter().map(|(thing, shown)| (shown, keys.key(thing), thing)).collect()
+    };
+    ordered.sort();
+    for (shown, _, thing) in ordered {
+        if cx.w.is_mounted(thing) {
+            lifecycle(cx, g, thing, if shown { "lifecycle.appear" } else { "lifecycle.disappear" });
+        }
+    }
+    drain(cx, g);
 }
 
 /// Settled layout is delivered once to the mounted tree, then its emits.

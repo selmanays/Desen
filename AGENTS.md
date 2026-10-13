@@ -6,14 +6,14 @@ A handover for coding agents. Read it fully before you change anything.
 
 **Desen App** (or **app**) is the designer-facing editor, formerly Playground. Its successive versions develop the same product. It is an ordinary Desen design: a designer or an agent must be able to build it, or a better product, inside the app.
 
-- `app/app.desen/`: the app's `.dsn` package. It starts empty; its designed New project and Open project actions start an editing session. It edits the document through general `run-command` commands and atomic `run-commands`.
+- `app/project/`: the app's saved design project, containing its `.dsn` package in `desen.package/` and durable `history/` beside it. The running app starts with its designed login, then lists the account’s projects. Try demo opens a separate Page with the same editor template and an in-memory document; it has no account or file operations. New project, Open project and folder import start an editing session. It edits the document through general `run-command` commands and atomic `run-commands`.
 - `app/docs/`: app versions, property controls and the human run. `app/scripts/`: web and macOS launchers. `app/tests/`: the `desen-app-tests` crate and app acceptance tests.
 - `crates/`: reusable language, engine, renderer, shells and CLI. Their product builds must not embed or depend on the app package or its tests. Consumer integration tests are development-only. The engine's `editor` module is the general document editing model, not the app UI.
 - `docs/`: Turkish normative language spec (`language/01…10`, `language/schema/`), system architecture and shared decisions. `tools/`, `scripts/` and `trials/`: development, shared checks and integration trials.
 
-This is one Git repository with separate source ownership. `services/registry/` owns publication and distribution; `npm/desen/` owns the developer package. Repository extraction and licensing are separate future decisions ([source boundary](docs/decisions/app-source-boundary.md)).
+This is one Git repository with separate source ownership. `services/app/` owns accounts and private cloud projects; `services/registry/` owns publication and distribution; `tools/distribution/` owns standalone Rust CLI delivery; `npm/desen/` owns the optional CLI adapter and browser SDK. Node/npm must not be required for standalone `pull`, `register` or `run`. Repository extraction and licensing are separate future decisions ([source boundary](docs/decisions/app-source-boundary.md)).
 
-The app opens a user-chosen project folder, including its own design package. Its designed save/history/publish workflows use general system.store capabilities and contract actions. Filesystem history stays outside the .desen source folder; session undo stays in memory. The local registry serves the development API on the same port 8000; public deployment and npm upload are separate approval steps. Acceptance criteria and pending manual checks are in `app/docs/version-1.md` and `app/docs/human-run.md`; version 2 is in `app/docs/version-2.md`. Existing `playground` package identities and test function names are compatibility names, not a second product.
+The app opens account-owned cloud projects or imports a user-chosen project folder, including its own saved project at `app/project/`. Account saves, history, export and publication are contract actions implemented by `services/app/`; the engine does not know about accounts or the app. Save changes to this design through the app's real Save now flow so source and history stay together; never generate or edit history files by hand. All saved designer projects use `<project>/desen.package/` with sibling `history/`; developer pulls contain source and separate bindings, without designer history. The account backend uses the general store for durable revisions; the authored app uses contract actions. Folder import and bootstrap authoring use general system.store capabilities. Filesystem history stays outside the desen.package source folder; session undo stays in memory. The local launcher exposes UI, account API and registry on port 8000; public deployment and npm upload are separate approval steps. Acceptance criteria and pending manual checks are in `app/docs/version-1.md` and `app/docs/human-run.md`; version 2 is in `app/docs/version-2.md`. Existing `playground` package identities and test function names are compatibility names, not a second product.
 
 ## The founder's principles (non-negotiable)
 
@@ -42,15 +42,15 @@ Before merging anything, check it against the mistakes already made (details in 
 
 ## Conventions
 
-- Turkish only in `docs/` directories, including `app/docs/`. Code, comments, tests, commit messages and file names are English. Match the surrounding code, its naming and comment density.
-- Zero dependencies in product crates.
+- Repository `docs/` and `app/docs/` are Turkish. The founder approved English for public site copy and `sites/docs/content/`. Code, comments, tests, commit messages and file names are English. Match the surrounding code, its naming and comment density.
+- Zero external dependencies in engine, runtime and CLI product crates. Only the App backend in `services/app/` may use vetted authentication libraries, as explicitly approved by the founder.
 - Canonical form: `cargo fmt`, and `desen fmt` for `.dsn` files.
 - Every new test must fail on the base commit.
 - One `docs/build-log.md` entry per merged stage, newest first, Turkish, with the time.
 
 ## Checks
 
-- Gate: `sh scripts/check.sh` (about 6 minutes on the Mac; rebuild tests run in release on their own line).
+- Gate: `sh scripts/check.sh`: formatting, debug lints and core tests, all workspace tests in release, three release self-rebuild checks and web/CLI checks. All assertions stay enabled; wait for `check: ok`.
 - App UI: `cargo test -p desen-app-tests --test app_web`. Self-rebuild: `cargo test --release -p desen-app-tests --test app_rebuild -- --ignored`.
 - Native macOS UI smoke: `DESEN_WINDOW=1 cargo test -p desen-shell-macos --features app-tests --test smoke`. Its fixture and UI expectations live in `app/tests/`; normal product builds do not include them.
 - Timing budgets, in release: `cargo test --release -p desen-app-tests --test app_web <name> -- --ignored --nocapture` for `playground_switch_times` (≤ 16 ms), `playground_commit_times` (≤ 50 ms) and `playground_times` (reopening the app ≤ 100 ms).

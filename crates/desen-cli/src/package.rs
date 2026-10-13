@@ -12,7 +12,7 @@ use desen_core::diag::{Diagnostic, Severity, sort_and_dedup};
 use desen_core::syntax::document::FileKind;
 use desen_core::syntax::{format_file, not_regular_entry, parse_file};
 
-pub const CHECK_USAGE: &str = "desen check [--package <dir>] [--format text|json] [dir]";
+pub const CHECK_USAGE: &str = "desen check [--package <dir>] [--bindings <file>] [--format text|json] [dir]";
 pub const FMT_USAGE: &str = "desen fmt [--package <dir>] [dir]";
 
 /// How a command ended (09 §11 item 5).
@@ -33,12 +33,14 @@ pub enum Format {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Options {
     pub package: Option<PathBuf>,
+    pub bindings: Option<PathBuf>,
     pub format: Format,
 }
 
 /// Parses the arguments after `check` or `fmt`.
 pub fn parse_args(args: &[String], allow_format: bool) -> Result<Options, String> {
     let mut package = None;
+    let mut bindings = None;
     let mut format = Format::Text;
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {
@@ -57,6 +59,13 @@ pub fn parse_args(args: &[String], allow_format: bool) -> Result<Options, String
                     None => return Err("--format needs `text` or `json`".into()),
                 };
             }
+            "--bindings" if allow_format => {
+                let file =
+                    rest.next().filter(|value| !value.starts_with('-')).ok_or("--bindings needs a file")?;
+                if bindings.replace(PathBuf::from(file)).is_some() {
+                    return Err("more than one bindings file".into());
+                }
+            }
             other if other.starts_with('-') => return Err(format!("unknown option `{other}`")),
             dir => {
                 if package.replace(PathBuf::from(dir)).is_some() {
@@ -65,11 +74,13 @@ pub fn parse_args(args: &[String], allow_format: bool) -> Result<Options, String
             }
         }
     }
-    Ok(Options { package, format })
+    Ok(Options { package, bindings, format })
 }
 
 /// The package folder: the one given, else the current folder when it holds
-/// `package.dsn`, else the one `desen/*.desen` folder (09 §11 item 2).
+/// `package.dsn`, else `desen.package`, else the one pulled package under
+/// `desen/<owner>/<name>/desen.package` (09 §11 item 2). Legacy
+/// `desen/*.desen` folders remain readable.
 pub fn package_folder(given: Option<&Path>, cwd: &Path) -> Result<PathBuf, String> {
     if let Some(dir) = given {
         return Ok(dir.to_path_buf());
@@ -77,12 +88,25 @@ pub fn package_folder(given: Option<&Path>, cwd: &Path) -> Result<PathBuf, Strin
     if cwd.join("package.dsn").is_file() {
         return Ok(cwd.to_path_buf());
     }
+    let canonical = cwd.join("desen.package");
+    if canonical.is_dir() {
+        return Ok(canonical);
+    }
     let mut found = Vec::new();
     if let Ok(entries) = fs::read_dir(cwd.join("desen")) {
         for entry in entries.flatten() {
             let path = entry.path();
             if path.is_dir() && path.extension().is_some_and(|e| e == "desen") {
                 found.push(path);
+            } else if path.is_dir()
+                && let Ok(packages) = fs::read_dir(path)
+            {
+                for package in packages.flatten() {
+                    let path = package.path().join("desen.package");
+                    if path.is_dir() {
+                        found.push(path);
+                    }
+                }
             }
         }
     }
@@ -90,7 +114,7 @@ pub fn package_folder(given: Option<&Path>, cwd: &Path) -> Result<PathBuf, Strin
     match found.len() {
         1 => Ok(found.remove(0)),
         0 => Err("no package here: give a folder, or run in a folder with `package.dsn`".into()),
-        _ => Err("more than one `desen/*.desen` folder; give one with --package".into()),
+        _ => Err("more than one package under `desen/`; give one with --package".into()),
     }
 }
 
@@ -107,6 +131,34 @@ pub fn read_files(root: &Path) -> Result<(Files, Vec<String>), FolderError> {
     Ok((files, folder.not_regular))
 }
 
+fn read_bindings(path: &Path) -> io::Result<Vec<u8>> {
+    use std::io::Read;
+    if !fs::symlink_metadata(path)?.file_type().is_file() {
+        return Err(io::Error::other("bindings must be a regular file"));
+    }
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        #[cfg(target_os = "macos")]
+        options.custom_flags(0x100 | 0x4);
+        #[cfg(target_os = "linux")]
+        options.custom_flags(0x20000 | 0x800);
+    }
+    let file = options.open(path)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() || metadata.len() > 16 * 1024 * 1024 {
+        return Err(io::Error::other("bindings must be a regular file within 16 MiB"));
+    }
+    let mut bytes = Vec::new();
+    file.take(16 * 1024 * 1024 + 1).read_to_end(&mut bytes)?;
+    if bytes.len() > 16 * 1024 * 1024 {
+        return Err(io::Error::other("bindings exceed 16 MiB"));
+    }
+    Ok(bytes)
+}
+
 /// Overwrites `path` only while it is still a regular file, so a symbolic
 /// link put in its place after the package was read is never written
 /// through.
@@ -114,7 +166,21 @@ fn write_regular(path: &Path, bytes: &[u8]) -> io::Result<()> {
     if !fs::symlink_metadata(path)?.file_type().is_file() {
         return Err(io::Error::other("not a regular file"));
     }
-    let mut file = fs::OpenOptions::new().write(true).truncate(true).open(path)?;
+    let mut options = fs::OpenOptions::new();
+    options.write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        #[cfg(target_os = "macos")]
+        options.custom_flags(0x100 | 0x4);
+        #[cfg(target_os = "linux")]
+        options.custom_flags(0x20000 | 0x800);
+    }
+    let mut file = options.open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::other("not a regular file"));
+    }
+    file.set_len(0)?;
     file.write_all(bytes)
 }
 
@@ -159,6 +225,14 @@ pub fn check(options: &Options, cwd: &Path) -> (String, Exit) {
     let (package, mut diagnostics) = check_folder(&files, &not_regular);
     if let Some(package) = &package {
         diagnostics.extend(Program::unimplemented(package));
+        if let Some(path) = &options.bindings {
+            let path = if path.is_absolute() { path.clone() } else { cwd.join(path) };
+            let bytes = match read_bindings(&path) {
+                Ok(bytes) => bytes,
+                Err(error) => return (format!("desen check: cannot read bindings: {error}\n"), Exit::Usage),
+            };
+            diagnostics.extend(desen_core::binding::deploy_check(&bytes, package));
+        }
         sort_and_dedup(&mut diagnostics);
     }
     let exit = if diagnostics.iter().any(Diagnostic::is_error) { Exit::Failed } else { Exit::Ok };
@@ -256,7 +330,8 @@ mod tests {
         assert_eq!(o.package, Some(PathBuf::from("pkg")));
         assert!(parse_args(&args(&["--format", "json"]), false).is_err());
         assert!(parse_args(&args(&["a", "b"]), true).is_err());
-        assert!(parse_args(&args(&["--bindings", "x"]), true).is_err());
+        assert_eq!(parse_args(&args(&["--bindings", "x"]), true).unwrap().bindings, Some(PathBuf::from("x")));
+        assert!(parse_args(&args(&["--bindings", "x"]), false).is_err());
     }
 
     #[test]
@@ -268,7 +343,7 @@ mod tests {
             "page home\n\nthing home\n  structure.screen: true\n  geometry.size.width: \"wide\"\n",
         )
         .unwrap();
-        let options = Options { package: Some(dir.clone()), format: Format::Text };
+        let options = Options { package: Some(dir.clone()), bindings: None, format: Format::Text };
         let (out, exit) = check(&options, &dir);
         assert_eq!(exit, Exit::Failed);
         assert_eq!(out, "pages/home.dsn:4:24: E D2406 Expected `(length | fit)?`, found `text`.\n");
@@ -301,13 +376,12 @@ mod tests {
         let home = "page home\n\nthing home\n  structure.screen: true\n  geometry.size.width: 12\n  content.text.value: upper($a)\n  \
                     interaction.pointer.click: navigate home\n  state.local: { $a = \"a\" }\n";
         fs::write(dir.join("pages/home.dsn"), home).unwrap();
-        let options = Options { package: Some(dir.clone()), format: Format::Text };
+        let options = Options { package: Some(dir.clone()), bindings: None, format: Format::Text };
         let press = "pages/home.dsn:3:7: W D5006 `home` reacts to a press but no keyboard can reach it; \
                      make it focusable or give it an interactive role.\n";
         let upper =
             "pages/home.dsn:5:23: E R7403 The function `upper` is not implemented by this engine build.\n";
-        let navigate =
-            "pages/home.dsn:6:30: E R7403 The action `navigate` is not implemented by this engine build.\n";
+        let navigate = "pages/home.dsn:6:30: E R7403 Navigation with a transition other than literal `instant` is not implemented by this engine build.\n";
         let (out, exit) = check(&options, &dir);
         assert_eq!(exit, Exit::Failed);
         assert_eq!(out, format!("{press}{upper}{navigate}"));
@@ -344,6 +418,28 @@ mod tests {
     }
 
     #[test]
+    fn finds_canonical_packages_without_using_the_manifest_name_as_the_folder_name() {
+        let dir = scratch("canonical-folder");
+        let pulled = dir.join("desen/acme/design/desen.package");
+        fs::create_dir_all(&pulled).unwrap();
+        assert_eq!(package_folder(None, &dir).unwrap(), pulled);
+        assert_eq!(package_folder(None, pulled.parent().unwrap()).unwrap(), pulled);
+        let legacy = dir.join("desen/previous.desen");
+        fs::create_dir_all(&legacy).unwrap();
+        assert!(package_folder(None, &dir).is_err(), "canonical and legacy candidates are ambiguous");
+        fs::remove_dir_all(legacy).unwrap();
+        fs::create_dir_all(dir.join("desen/other/design/desen.package")).unwrap();
+        assert!(package_folder(None, &dir).is_err(), "identities from different owners are ambiguous");
+        assert_eq!(package_folder(Some(&pulled), &dir).unwrap(), pulled);
+        let canonical = dir.join("desen.package");
+        fs::create_dir_all(&canonical).unwrap();
+        assert_eq!(package_folder(None, &dir).unwrap(), canonical);
+        fs::write(dir.join("package.dsn"), MANIFEST).unwrap();
+        assert_eq!(package_folder(None, &dir).unwrap(), dir);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn formats_files_and_leaves_broken_ones() {
         let dir = scratch("fmt");
         fs::write(dir.join("package.dsn"), MANIFEST).unwrap();
@@ -357,7 +453,7 @@ mod tests {
             "page broken\n\nthing broken\n  structure.screen: true\n  geometry.size: (\n",
         )
         .unwrap();
-        let options = Options { package: Some(dir.clone()), format: Format::Text };
+        let options = Options { package: Some(dir.clone()), bindings: None, format: Format::Text };
         let (out, exit) = fmt(&options, &dir);
         assert_eq!(exit, Exit::Failed);
         assert!(out.contains("pages/home.dsn\n"), "{out}");
@@ -385,7 +481,7 @@ mod tests {
         fs::write(dir.join("pages/.draft.dsn"), "thing   draft\n").unwrap();
         #[cfg(unix)]
         std::os::unix::fs::symlink("/nonexistent/desen", dir.join(".dangling")).unwrap();
-        let options = Options { package: Some(dir.clone()), format: Format::Text };
+        let options = Options { package: Some(dir.clone()), bindings: None, format: Format::Text };
         assert_eq!(check(&options, &dir), (String::new(), Exit::Ok));
         assert_eq!(fmt(&options, &dir), (String::new(), Exit::Ok));
         assert_eq!(fs::read_to_string(dir.join("pages/.draft.dsn")).unwrap(), "thing   draft\n");
@@ -406,7 +502,7 @@ mod tests {
         .unwrap();
         fs::write(dir.join("package.dsn"), MANIFEST).unwrap();
         std::os::unix::fs::symlink(outside.join("home.dsn"), dir.join("pages/home.dsn")).unwrap();
-        let options = Options { package: Some(dir.clone()), format: Format::Text };
+        let options = Options { package: Some(dir.clone()), bindings: None, format: Format::Text };
         // The link is D6001, and the entry `home` it would declare is not
         // also reported missing (10 §2.5 item 4).
         let (out, exit) = check(&options, &dir);

@@ -1,6 +1,6 @@
 # Desen Decisions
 
-Son güncelleme: 2026-10-04
+Son güncelleme: 2026-10-10
 
 ## Amaç
 
@@ -9,7 +9,7 @@ Desen geleneksel frontend'i ortadan kaldırır. Tasarımcı Desen App'de tasarla
 ## Nasıl çalışır
 
 1. Tasarımcı editor'de tasarlar ve yayınlar. Çıktı bir **design package**'tır: arayüzü mantıksal olarak tanımlar ve hiçbir programlama diline bağlı değildir.
-2. Geliştirici npm'deki `desen` package'ıyla tasarımı reposuna çeker. Reponun hangi dilde olduğu fark etmez.
+2. Geliştirici bağımsız Rust `desen` komutuyla tasarımı reposuna çeker. Node/npm gerekmez; npm isteğe bağlı kurulum ve web SDK kanalıdır. Reponun hangi dilde olduğu fark etmez ([dağıtım](decisions/native-cli-distribution.md)).
 3. Desen repoya bir **binding file** (`bindings.json`) koyar. Geliştirici bağlantıları sadece bu dosyayı düzenleyerek yapar; design package'a dokunmaz.
 4. Arayüzü her ortamda Desen'in engine'i çalıştırır.
 5. Repoya bağlandıktan sonra da tasarımın sahibi tasarımcıdır. Tasarımcı yeni bir sürüm yayınladığında:
@@ -29,7 +29,7 @@ Adım adım akışlar: [flows.md](flows.md).
 7. **Core headless çalışır.** Tasarımı çalıştırır ve hesaplar ama çizmez. Renderer'lar core'a takılan ayrı parçalardır; core hiçbirini bilmez.
 8. **Rust, Desen'in backend'i içindir.** Arayüzü çalıştıran engine Rust ile yazılır. Editor'ün çıktısı ise Rust değil, dilden bağımsız bir design package'tır.
 9. **Editor Desen'le yapılır.** İlk engine'den sonra editor thing'lerle Desen'in içinde inşa edilir; kendi package'ını açar, düzenler, yayınlar. Çalışan kopyasını değiştirmez; bozuk bir sürümden öncekine dönülür.
-10. **Design package Desen diliyle yazılır.** `store.desen/` klasöründe `.dsn` dosyaları bulunur: `package.dsn`, `contract.dsn`, `types.dsn`, `variables/`, `pages/`, `templates/`, `samples/`, ayrıca `assets/`. Kurallar [language.md](language.md)'dedir.
+10. **Design package Desen diliyle yazılır.** `desen.package/` klasöründe `.dsn` dosyaları bulunur: `package.dsn`, `contract.dsn`, `types.dsn`, `variables/`, `pages/`, `templates/`, `samples/`, ayrıca `assets/`. Kurallar [language.md](language.md)'dedir.
 11. **Binding, data ve action'lardan oluşur; ilk bağlantı türü HTTP.** Contract "ne lazım" der, `bindings.json` "nereden gelir". Sol tarafı Desen yazar, sağ tarafı geliştirici doldurur. Tasarımcı status'leri tasarlar; engine status'ü HTTP cevabından çıkarır.
 12. **Uygulama kendine uyan en son tasarımı alır.** Her açılışta kendi binding'leri ve engine'iyle çalışan en son sürümü Desen'den ister; repodaki kopya ilk açılış ve offline durum içindir.
 13. **İlk renderer CPU'da çizer.** Core her thing'i beş draw part'a indirir: rect, text, image, path, layer. Saf Rust bir CPU renderer bunları çizer; her platformda ince bir shell onu ekrana bağlar. İlk shell web'dir; web'de çalıştığı onaylanınca macOS gelir ve testler tüm ortamlarda paralel çalışır. GPU renderer aynı part'larla eklenir ve ticari bir mobil yayından önce şarttır, çünkü telefonda sınırı piksel boyamak koyar. Web'de core ile renderer tarayıcının ana thread'ini bırakıp bir Worker'da çalışır.

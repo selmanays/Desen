@@ -12,10 +12,10 @@ use std::collections::{BTreeMap, VecDeque};
 use std::rc::Rc;
 
 use desen_frame::{
-    ClipboardCommand, ClipboardInput, Cursor, EditCommand, EditMenuKind, EnvironmentUpdate,
-    EnvironmentValues, GestureInput, GestureKind, GesturePhase, InputKind, KeyInput, KeyPhase, Modality,
-    Modifiers, Os, Point, PointerButton, PointerInput, PointerPhase, PointerType, Request, TextEvent,
-    TextInputPhase, TextInputSession, TextRange, WheelInput,
+    AssistAction, AssistInput, ClipboardCommand, ClipboardInput, Cursor, EditCommand, EditMenuKind,
+    EnvironmentUpdate, EnvironmentValues, GestureInput, GestureKind, GesturePhase, InputKind, KeyInput,
+    KeyPhase, Modality, Modifiers, Os, Point, PointerButton, PointerInput, PointerPhase, PointerType,
+    Request, TextEvent, TextInputPhase, TextInputSession, TextRange, WheelInput,
 };
 
 use crate::diag::Diagnostic;
@@ -186,11 +186,13 @@ pub(super) struct TaskOut {
 /// The readouts input routing maintains, as last written.
 #[derive(Debug, Default)]
 struct Written {
+    scroll_active: Vec<ThingId>,
     hovered: Vec<ThingId>,
     captured: Vec<ThingId>,
     pressed: Vec<ThingId>,
     focus_within: Vec<ThingId>,
     focused: Option<ThingId>,
+    focused_run: Option<(ThingId, usize)>,
     focus_visible: Option<ThingId>,
     editing: Option<ThingId>,
 }
@@ -212,6 +214,8 @@ pub(super) struct InputState {
     keys: KeyTracker<ThingId>,
     pub focus: Focus<ThingId>,
     focus_chain: Vec<(ThingId, Option<FocusScope<ThingId>>)>,
+    destination_root: Option<ThingId>,
+    destination_focus: BTreeMap<ThingId, Option<FocusTarget<ThingId>>>,
     focus_shown: BTreeMap<ThingId, bool>,
     focus_values: BTreeMap<ThingId, bool>,
     focus_observed: Option<u64>,
@@ -249,7 +253,7 @@ pub(super) struct InputState {
     /// Autoscroll's synthetic move runs on its newly laid-out geometry.
     scroll_move: bool,
     /// A focus move the next layout shows (06 §7.8).
-    reveal: Option<ThingId>,
+    reveal: Option<FocusTarget<ThingId>>,
     /// The last pointer input, for synthetic moves.
     pointer_input: Option<PointerInput>,
     /// When the text autoscroll last ran.
@@ -271,6 +275,8 @@ impl InputState {
             keys: KeyTracker::new(),
             focus: Focus::new(),
             focus_chain: Vec::new(),
+            destination_root: None,
+            destination_focus: BTreeMap::new(),
             focus_shown: BTreeMap::new(),
             focus_values: BTreeMap::new(),
             focus_observed: None,
@@ -894,6 +900,9 @@ impl InputState {
     }
 
     fn run_steps(&mut self, cx: &mut Cx<'_>, steps: &mut Vec<PointerStep<ThingId>>, shift: bool) {
+        // The pointer machine has already claimed or ended its gesture;
+        // move handlers observe the current scroll ownership.
+        self.sync_scroll_activity(cx);
         let mut index = 0;
         while let Some(step) = steps.get(index).copied() {
             index += 1;
@@ -1434,6 +1443,7 @@ impl InputState {
             let tree = cx.tree();
             self.pinch.begin(target, &tree);
         }
+        self.sync_scroll_activity(cx);
         let scale = f64::from(input.scale);
         let mut prevented = false;
         if let Some(target) = self.pinch.target().filter(|&t| cx.tree().active(t)) {
@@ -1463,7 +1473,9 @@ impl InputState {
     pub fn key_input(&mut self, cx: &mut Cx<'_>, input: &KeyInput) {
         let press = input.kind == KeyPhase::Down;
         let activation = press && !matches!(input.key.as_str(), "Escape" | "Shift" | "Ctrl" | "Alt" | "Cmd");
-        let Some(root) = cx.tree().root_thing() else { return };
+        let Some(root) = cx.program.navigation_target(None).or_else(|| cx.tree().root_thing()) else {
+            return;
+        };
         if sets_keyboard_modality(input) {
             cx.modality(Modality::Keyboard);
             self.focus.modality_changed(true);
@@ -1525,7 +1537,7 @@ impl InputState {
             focused.unwrap_or(root)
         } else {
             match self.keys.key_up(input) {
-                Some(t) if cx.tree().can_receive(t) => t,
+                Some(t) if cx.tree().can_receive(t) && cx.program.navigation_target(Some(t)) == Some(t) => t,
                 Some(_) => focused.unwrap_or(root),
                 // Its press was never dispatched: neither is the release
                 // (06 §6.1 item 1).
@@ -1552,7 +1564,7 @@ impl InputState {
             self.end_move(cx, false);
             cx.out.consumed = true;
         }
-        if !outcome.prevented {
+        if !outcome.prevented && cx.program.navigation_target(None).is_none_or(|current| current == root) {
             if press {
                 self.key_chain(cx, input, focused, root);
             } else if input.key == "Space" {
@@ -1599,14 +1611,26 @@ impl InputState {
             cx.out.consumed = true;
             return;
         }
+        // 3. A focused link's Enter precedes ordinary activation on every shell.
+        if input.key == "Enter"
+            && !input.modifiers.alt
+            && !input.modifiers.ctrl
+            && !input.modifiers.cmd
+            && let Some(FocusTarget::Link(thing, stop)) = self.focus.focused()
+            && let Some(link) = super::links::visible(cx.pipeline, thing).nth(stop as usize).cloned()
+        {
+            self.activate_link(cx, thing, link.index);
+            cx.out.consumed = true;
+            return;
+        }
         // 4. Tab and shift+Tab (06 §7.9).
         if let Some(direction) = tab_direction(input, cx.os()) {
             let next = {
                 let tree = cx.tree();
-                self.focus.tab(&tree, direction).map(FocusTarget::thing)
+                self.focus.tab(&tree, direction)
             };
             if let Some(next) = next {
-                self.set_focus(cx, Some(next), TaskModality::Keyboard, false);
+                self.set_focus_target(cx, Some(next), TaskModality::Keyboard, false);
                 cx.out.consumed = true;
             }
             return;
@@ -1721,7 +1745,12 @@ impl InputState {
         pasted: Option<&str>,
         target: ThingId,
     ) -> (Event, Payload) {
-        let mut payload = Payload::default().field("payload", Value::None);
+        let private = if command == ClipboardCommand::Paste {
+            cx.program.clipboard_payload(pasted)
+        } else {
+            Value::None
+        };
+        let mut payload = Payload::default().field("payload", private);
         if command == ClipboardCommand::Paste {
             let position = self.last_position.map_or_else(|| self.center_of(cx, target), point_call);
             payload = payload
@@ -1765,6 +1794,47 @@ impl InputState {
         if !cx.dispatch(target, &event, &payload).prevented {
             self.clipboard_default(cx, input.command, pasted, target);
         }
+        self.end_task(cx);
+        self.follow_ups(cx);
+    }
+
+    pub fn navigation_back(&mut self, cx: &mut Cx<'_>) {
+        cx.begin(TaskKind::Input { activation: false });
+        self.back_default(cx, None);
+        self.end_task(cx);
+        self.follow_ups(cx);
+    }
+
+    fn back_default(&mut self, cx: &mut Cx<'_>, url: Option<&str>) {
+        let Some(target) = cx.program.navigation_target(self.focused(cx)).or_else(|| cx.tree().root_thing())
+        else {
+            return;
+        };
+        let outcome = cx.program.dispatch(
+            &cx.pipeline.geometry(),
+            target,
+            &Event::new("navigation.back"),
+            &Payload::none(),
+        );
+        cx.out.consumed |= outcome.prevented;
+        if !outcome.prevented {
+            cx.out.consumed |= match url {
+                Some(url) => cx.program.history_back(&cx.pipeline.geometry(), url),
+                None => cx.program.navigate_back(&cx.pipeline.geometry()),
+            };
+        }
+    }
+
+    pub fn history_back(&mut self, cx: &mut Cx<'_>, url: &str) {
+        cx.begin(TaskKind::Input { activation: false });
+        self.back_default(cx, Some(url));
+        self.end_task(cx);
+        self.follow_ups(cx);
+    }
+
+    pub fn deep_link(&mut self, cx: &mut Cx<'_>, url: &str) {
+        cx.begin(TaskKind::Input { activation: false });
+        cx.out.consumed |= cx.program.deep_link(&cx.pipeline.geometry(), url);
         self.end_task(cx);
         self.follow_ups(cx);
     }
@@ -1837,6 +1907,7 @@ impl InputState {
     /// a session this ends commits in the task that ended it (06 §9.3 item
     /// 3). Then the task settles and hands over its effects.
     fn end_task(&mut self, cx: &mut Cx<'_>) {
+        self.sync_scroll_activity(cx);
         self.drain(cx);
         self.sync_editing(cx);
         cx.end();
@@ -1882,7 +1953,12 @@ impl InputState {
                     let event = PointerEvent { target, ..event };
                     cx.begin(TaskKind::FollowUp { activation: true });
                     let (name, payload) = pointer_event(&event, cx.os());
-                    cx.dispatch(target, &name, &payload);
+                    let outcome = cx.dispatch(target, &name, &payload);
+                    if !outcome.prevented
+                        && let Some(link) = super::links::at(cx.pipeline, target, event.position)
+                    {
+                        self.activate_link(cx, target, link.index);
+                    }
                     self.end_task(cx);
                     if double_click {
                         self.queue.push_back(Next::DoubleClick(event));
@@ -1913,7 +1989,11 @@ impl InputState {
                     }
                     self.end_task(cx);
                 }
-                Next::Pointer(FollowUp::NavigationBack) => {}
+                Next::Pointer(FollowUp::NavigationBack) => {
+                    cx.begin(TaskKind::FollowUp { activation: false });
+                    self.back_default(cx, None);
+                    self.end_task(cx);
+                }
                 Next::KeyClick { target, modifiers } => {
                     if !cx.tree().can_receive(target) {
                         continue;
@@ -1938,6 +2018,44 @@ impl InputState {
     }
 
     // --- hover, capture and pressed (06 §4.13, schema/03 rows) -------------
+
+    fn active_scrollers(&self, cx: &Cx<'_>) -> Vec<ThingId> {
+        let claim = self.pointer.active_claim().and_then(|claim| match claim.kind {
+            ClaimKind::ScrollPan => Some(claim.thing),
+            ClaimKind::Scrollbar => self.bar_drag.map(|drag| drag.scroller),
+            _ => None,
+        });
+        let tree = cx.tree();
+        let mut active: Vec<_> = [self.wheel.active(cx.t), self.pinch.scroller(), claim]
+            .into_iter()
+            .flatten()
+            .filter(|&thing| tree.active(thing) && tree.scroller(thing).is_some())
+            .collect();
+        active.sort_unstable();
+        active.dedup();
+        active
+    }
+
+    pub(super) fn sync_scroll_activity(&mut self, cx: &mut Cx<'_>) {
+        let active = self.active_scrollers(cx);
+        write_set(cx, "scroll.active", &self.written.scroll_active, &active);
+        self.written.scroll_active = active;
+    }
+
+    /// Expires a wheel sequence against message/frame time, even when
+    /// the pointer has not moved. Only a changed readout opens a task.
+    pub(super) fn refresh_scroll_activity(&mut self, cx: &mut Cx<'_>) -> bool {
+        if self.active_scrollers(cx) == self.written.scroll_active {
+            return false;
+        }
+        cx.begin(TaskKind::FollowUp { activation: false });
+        self.end_task(cx);
+        true
+    }
+
+    pub(super) fn scroll_activity_due(&self, t: f64) -> Option<f64> {
+        self.wheel.activity_due(t)
+    }
 
     /// Hover at the pointer: `leave`s deepest first, then `enter`s
     /// outermost first, each at its own thing, with the readouts.
@@ -1986,8 +2104,91 @@ impl InputState {
 
     // --- focus ------------------------------------------------------------
 
+    fn focus_valid(&self, cx: &Cx<'_>) -> bool {
+        match self.focus.focused() {
+            None => true,
+            Some(FocusTarget::Thing(thing)) => cx.tree().focusable(thing),
+            Some(FocusTarget::Link(thing, stop)) => stop < cx.tree().link_stops(thing),
+        }
+    }
+
+    pub(super) fn focused_run(&self, pipeline: &Pipeline) -> Option<(ThingId, usize)> {
+        match self.focus.focused() {
+            Some(FocusTarget::Link(thing, stop)) => {
+                super::links::visible(pipeline, thing).nth(stop as usize).map(|link| (thing, link.index))
+            }
+            _ => None,
+        }
+    }
+
+    fn activate_link(&mut self, cx: &mut Cx<'_>, thing: ThingId, index: usize) {
+        if !cx.tree().can_receive(thing) || self.is_text_input(cx, thing) {
+            return;
+        }
+        let text = cx.leaf(thing, leaf!("content.text.value"));
+        let count = match text {
+            Value::Text(t) => crate::unicode::graphemes(&t).count(),
+            _ => 0,
+        };
+        let runs = cx.leaf(thing, leaf!("content.text.runs"));
+        let Some(link) = super::links::read(&runs, count).into_iter().find(|link| link.index == index) else {
+            return;
+        };
+        let payload = Payload::default()
+            .field("url", Value::Text(link.url.clone()))
+            .field("start", number(link.start as f64))
+            .field("end", number(link.end as f64));
+        let outcome = cx.dispatch(thing, &Event::new("content.text.link"), &payload);
+        if !outcome.prevented
+            && link.url.split_once(':').is_some_and(|(scheme, _)| {
+                ["https", "mailto", "tel"].iter().any(|s| scheme.eq_ignore_ascii_case(s))
+            })
+        {
+            cx.out.requests.push(Request::OpenUrl { url: link.url.to_string() });
+        }
+    }
+
+    pub(super) fn assist_link(
+        &mut self,
+        cx: &mut Cx<'_>,
+        input: &AssistInput,
+        target: Option<(ThingId, usize)>,
+    ) {
+        let Some((thing, index)) = target else {
+            return;
+        };
+        if !cx.tree().can_receive(thing) {
+            return;
+        }
+        cx.begin(TaskKind::Input { activation: input.action == AssistAction::Activate });
+        match input.action {
+            AssistAction::Activate => {
+                self.activate_link(cx, thing, index);
+                cx.out.consumed = true;
+            }
+            AssistAction::Focus => {
+                if let Some(stop) =
+                    super::links::visible(cx.pipeline, thing).position(|link| link.index == index)
+                {
+                    self.set_focus_target(
+                        cx,
+                        Some(FocusTarget::Link(thing, stop as u32)),
+                        TaskModality::Assistive,
+                        false,
+                    );
+                    cx.out.consumed = true;
+                }
+            }
+            _ => {}
+        }
+        self.end_task(cx);
+        self.follow_ups(cx);
+    }
+
     fn focused(&self, cx: &Cx<'_>) -> Option<ThingId> {
-        self.focus.focused_thing().filter(|&f| cx.pipeline.entry_of(f).is_some())
+        self.focus.focused_thing().filter(|&f| {
+            cx.pipeline.entry_of(f).is_some() && cx.program.navigation_target(Some(f)) == Some(f)
+        })
     }
 
     fn is_text_input(&self, cx: &Cx<'_>, thing: ThingId) -> bool {
@@ -2041,10 +2242,21 @@ impl InputState {
         modality: TaskModality,
         by_pointer: bool,
     ) {
+        self.set_focus_target(cx, next.map(FocusTarget::Thing), modality, by_pointer);
+    }
+
+    fn set_focus_target(
+        &mut self,
+        cx: &mut Cx<'_>,
+        target: Option<FocusTarget<ThingId>>,
+        modality: TaskModality,
+        by_pointer: bool,
+    ) {
+        let next = target.map(FocusTarget::thing);
         let old = self.focus.focused_thing();
         {
             let tree = cx.tree();
-            self.focus.set(&tree, next.map(FocusTarget::Thing), modality);
+            self.focus.set(&tree, target, modality);
             self.typeahead.retain(|&scope, _| next.is_some_and(|next| contains(&tree, scope, next)));
             if let Some(next) = next {
                 self.focus_chain = tree.chain(next).map(|id| (id, tree.scope(id))).collect();
@@ -2052,14 +2264,14 @@ impl InputState {
         }
         // Every focus move but a press's own shows the thing (06 §7.8).
         if !by_pointer && next.is_some() {
-            self.reveal = next;
+            self.reveal = self.focus.focused();
         }
         if old != next {
             cx.program.history_input(HistoryInput::Boundary);
             if let Some(old) = old
                 && let Some(commit) = self.leave_session(cx, old)
                 && self.committed != Some(old)
-                && cx.pipeline.entry_of(old).is_some()
+                && cx.program.mounted(old).unwrap_or_else(|| cx.pipeline.entry_of(old).is_some())
             {
                 queue_commit(cx, old, &commit, !cx.tree().focusable(old));
             }
@@ -2130,13 +2342,29 @@ impl InputState {
     /// (06 §7.2), after the layout sync writes (07 §7.3).
     pub(super) fn layout_focus(&mut self, cx: &mut Cx<'_>) {
         let modality = self.focus_modality;
+        let root = cx.tree().root_thing();
+        if root != self.destination_root {
+            if let Some(old) = self.destination_root {
+                self.destination_focus.insert(old, self.focus.focused());
+            }
+            self.destination_focus.retain(|&root, _| {
+                cx.program.mounted(root).unwrap_or_else(|| cx.pipeline.entry_of(root).is_some())
+            });
+            let saved = root.and_then(|root| self.destination_focus.get(&root).copied()).flatten();
+            let saved = saved.filter(|target| match *target {
+                FocusTarget::Thing(thing) => cx.tree().focusable(thing),
+                FocusTarget::Link(thing, stop) => stop < cx.tree().link_stops(thing),
+            });
+            self.set_focus_target(cx, saved, modality, false);
+            self.destination_root = root;
+        }
         let closed = self.focus_chain.iter().rev().find_map(|&(id, scope)| {
             let scope = scope?;
             let restore =
                 cx.pipeline.entry_of(id).and_then(|entry| entry.facts.focus_scope).unwrap_or(scope).restore;
             (!cx.tree().shown(id)).then_some(ClosedScope { scope: id, restore })
         });
-        let lost = self.focus.focused_thing().is_some_and(|id| !cx.tree().focusable(id));
+        let lost = !self.focus_valid(cx);
         if lost || closed.is_some() {
             let parent = self
                 .focus_chain
@@ -2167,8 +2395,14 @@ impl InputState {
                     }
                 }
             }
-            self.focus_shown = shown;
-            self.focus_values = values;
+            self.focus_shown.retain(|&thing, _| {
+                cx.program.mounted(thing).unwrap_or_else(|| cx.pipeline.entry_of(thing).is_some())
+            });
+            self.focus_values.retain(|&thing, _| {
+                cx.program.mounted(thing).unwrap_or_else(|| cx.pipeline.entry_of(thing).is_some())
+            });
+            self.focus_shown.extend(shown);
+            self.focus_values.extend(values);
             self.focus_observed = Some(revision);
             for id in autofocus {
                 let tree = cx.tree();
@@ -2238,6 +2472,16 @@ impl InputState {
     /// `focused`, `focus-within`, `focus-visible` and `content.text.editing`.
     fn write_focus(&mut self, cx: &mut Cx<'_>) {
         let focused = self.focused(cx);
+        let focused_run = self.focused_run(cx.pipeline);
+        if self.written.focused_run != focused_run {
+            if let Some((thing, _)) = self.written.focused_run {
+                cx.readout(thing, "content.text.focused-run", Value::None);
+            }
+            if let Some((thing, index)) = focused_run {
+                cx.readout(thing, "content.text.focused-run", number(index as f64));
+            }
+            self.written.focused_run = focused_run;
+        }
         if self.written.focused != focused {
             if let Some(old) = self.written.focused {
                 cx.bind(old, leaf!("interaction.focus.focused"), Value::Boolean(false));
@@ -2295,11 +2539,14 @@ impl InputState {
         let model = self.texts.get_mut(&input)?;
         let mut display = String::new();
         model.display(&mut display);
+        let secure = !display.is_empty() && entry.facts.input.as_ref().is_some_and(|input| input.secure);
         let fresh;
-        let paragraph = if current.text() == display {
+        let paragraph = if current.text() == display && current.style().secure == secure {
             current
         } else {
-            let mut p = Paragraph::new(measurer.fonts(), &display, current.style(), current.kind());
+            let style = crate::text::paragraph::TextStyle { secure, ..*current.style() };
+            let mut p =
+                Paragraph::new_spans(measurer.fonts(), &display, &style, current.kind(), current.spans());
             p.layout(TextBox::new(Some(content.width), Some(content.height)));
             fresh = p;
             &fresh
@@ -2344,6 +2591,10 @@ impl InputState {
                 record(&[("start", number(f64::from(start))), ("end", number(f64::from(end)))]),
             );
             cx.readout(input, "input.caret.position", number(f64::from(caret)));
+        }
+        if outcome.value_changed && self.focus.focused_thing() == Some(input) {
+            // The edit changed the paragraph the earlier layout query used (I9).
+            self.reveal_caret(cx, input);
         }
         if let Some(copy) = outcome.copy {
             cx.out.requests.push(Request::ClipboardWrite { text: copy });
@@ -2425,8 +2676,9 @@ impl InputState {
     }
 
     /// Forgets the models of unmounted inputs.
-    pub fn forget_unmounted(&mut self, pipeline: &Pipeline) {
-        self.texts.retain(|&thing, _| pipeline.entry_of(thing).is_some());
+    pub fn forget_unmounted(&mut self, pipeline: &Pipeline, program: &dyn Program) {
+        self.texts
+            .retain(|&thing, _| program.mounted(thing).unwrap_or_else(|| pipeline.entry_of(thing).is_some()));
         if let Some(armed) = self.space_armed
             && pipeline.entry_of(armed).is_none()
         {
@@ -2442,7 +2694,7 @@ impl InputState {
         let hit = self.position.and_then(|p| {
             resizing::hit(cx.pipeline, layout::Point::new(f64::from(p.x), f64::from(p.y)), cx.env.density).0
         });
-        let lost = self.focus.focused_thing().filter(|&f| !cx.tree().focusable(f));
+        let lost = self.focus.focused_thing().filter(|_| !self.focus_valid(cx));
         let capture_lost = self.pointer.capture_target().is_some_and(|t| !cx.tree().can_receive(t));
         let move_lost = self.moving.as_ref().is_some_and(|m| !cx.tree().can_receive(m.thing));
         let rotate_lost = self.rotating.as_ref().is_some_and(|r| !cx.tree().can_receive(r.thing));
@@ -2696,7 +2948,7 @@ impl InputState {
 
     /// The thing the last focus move went to, which the next layout shows
     /// (06 §7.8).
-    pub fn take_reveal(&mut self) -> Option<ThingId> {
+    pub fn take_reveal(&mut self) -> Option<FocusTarget<ThingId>> {
         self.reveal.take()
     }
 

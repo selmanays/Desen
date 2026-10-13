@@ -24,8 +24,30 @@ use crate::types::lower::{NameContext, lower_text};
 use crate::types::{Type, zero_value};
 use crate::value::{Record, ThingRef, Value};
 
-impl Compute<Value, EvalError> for Cx<'_> {
+#[cfg(test)]
+thread_local! {
+    static COMPUTATIONS: RefCell<Option<std::collections::BTreeMap<NodeId, usize>>> = const { RefCell::new(None) };
+}
+
+#[cfg(test)]
+pub(super) fn take_computations() -> std::collections::BTreeMap<NodeId, usize> {
+    COMPUTATIONS.with(|runs| runs.borrow_mut().replace(Default::default()).unwrap_or_default())
+}
+
+impl Compute<Value, EvalError, Rc<str>> for Cx<'_> {
+    fn project<'v>(&self, value: &'v Value, key: &Rc<str>) -> Option<&'v Value> {
+        let Value::Record(record) = value else { return None };
+        let selected = record.get(key).unwrap_or(&Value::None);
+        (!selected.has_runtime_references()).then_some(selected)
+    }
+
     fn compute(&mut self, g: &mut G, node: NodeId) -> Result<Value, ReadError<EvalError>> {
+        #[cfg(test)]
+        COMPUTATIONS.with(|runs| {
+            if let Some(runs) = &mut *runs.borrow_mut() {
+                *runs.entry(node).or_default() += 1;
+            }
+        });
         let Some(kind) = self.w.nodes.get(&node).copied() else { return Err(ReadError::Removed) };
         self.w.budgets.push(Budget::Evaluation(EVALUATION_STEPS));
         let result = match kind {
@@ -93,7 +115,12 @@ fn param(cx: &mut Cx<'_>, g: &mut G, copy: CopyId, index: usize) -> EvalResult<V
         None => def.layer.params.get(index),
     }
     .ok_or_else(missing)?;
-    let argument = def.arguments.iter().find(|(name, _)| *name == decl.name).map(|(_, v)| v.clone());
+    let argument =
+        cx.w.slot(slot)
+            .and_then(|s| s.arguments.as_ref())
+            .and_then(|args| args.get(&decl.name))
+            .cloned()
+            .or_else(|| def.arguments.iter().find(|(name, _)| *name == decl.name).map(|(_, v)| v.clone()));
     let value = match argument {
         Some(argument) => eval_at(cx, g, Site::Copy(copy, LayerKind::Own), &argument)?,
         None => Value::None,
@@ -340,6 +367,7 @@ pub(crate) fn assigned(
     let info = leaf_info(cx, leaf);
     let (def, template) = cx.w.thing(thing).map(|t| (t.def, t.template))?;
     for &source in sources(&program, def, leaf) {
+        let mut observed = None;
         let found = match source {
             Source::Line(layer, index) => {
                 let Some(line) = program
@@ -349,21 +377,46 @@ pub(crate) fn assigned(
                     continue;
                 };
                 let Some(node) = line_node(cx, g, thing, layer, index) else { continue };
-                cx.read(g, node).map(|v| extract(line, &v, leaf))
+                match line.composite.iter().find(|target| target.leaf == leaf).and_then(|t| t.field) {
+                    Some(field) => {
+                        g.read_deferred(node, cx).map_err(super::scope::read_error).map(|(value, ticket)| {
+                            let selected = extract(line, &value, leaf);
+                            observed = ticket.map(|ticket| (ticket, value, field));
+                            selected
+                        })
+                    }
+                    None => cx.read(g, node).map(|v| extract(line, &v, leaf)),
+                }
             }
             Source::Spread(layer) => {
                 let Some(node) = spread_node(cx, g, thing, layer) else { continue };
-                cx.read(g, node).map(|v| match v {
-                    Value::Record(map) => map.get(leaf.path()).cloned().unwrap_or(Value::None),
-                    _ => Value::None,
+                g.read_deferred(node, cx).map_err(super::scope::read_error).map(|(value, ticket)| {
+                    let selected = match &value {
+                        Value::Record(map) => map.get(leaf.path()).cloned().unwrap_or(Value::None),
+                        _ => Value::None,
+                    };
+                    observed = ticket.map(|ticket| (ticket, value, leaf.path()));
+                    selected
                 })
             }
         };
         let value = match found {
-            Ok(Value::None) => continue,
+            Ok(Value::None) => {
+                if let Some((ticket, value, field)) = observed {
+                    g.refine(ticket, &value, Some(Rc::from(field)), cx);
+                }
+                continue;
+            }
             Ok(value) => finish(cx, thing, leaf, &info, value),
             Err(error) => Err(error),
         };
+        // A conversion failure is reported even though the leaf returns its
+        // default. Keep the whole read so another source change reports it again.
+        if value.is_ok()
+            && let Some((ticket, value, field)) = observed
+        {
+            g.refine(ticket, &value, Some(Rc::from(field)), cx);
+        }
         return Some(value.unwrap_or_else(|error| {
             if report {
                 let identity = cx.w.thing_origin(thing);
@@ -992,6 +1045,9 @@ pub(crate) fn global(cx: &mut Cx<'_>, g: &mut G, path: &'static str) -> EvalResu
 /// A per-thing readout the engine stage maintains; unset readouts read
 /// their schema default (schema/00 §10.5).
 pub(crate) fn readout(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, path: &'static str) -> EvalResult<Value> {
+    if path == "navigation.current" && cx.w.canvas.is_none() {
+        return super::navigation::current(cx, g, thing);
+    }
     let cell = readout_cell(cx, g, thing, path).ok_or_else(missing)?;
     cx.read(g, cell)
 }

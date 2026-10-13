@@ -143,10 +143,17 @@ pub(crate) fn things_of(document: &Package, page_ref: &Page) -> Vec<ThingRef> {
         .collect()
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(super) static COMPACTED_TREES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// The tree rebuilt with only its reachable things, in the order the
 /// parser makes them (pre-order, root first), so that a document the
 /// editor wrote equals the one its text parses to (08 §5.3 item 2).
 fn compact(tree: &ThingTree) -> ThingTree {
+    #[cfg(test)]
+    COMPACTED_TREES.with(|n| n.set(n.get() + 1));
     let order = preorder(tree);
     let mut index = vec![None; tree.things.len()];
     for (new, (id, _)) in order.iter().enumerate() {
@@ -180,6 +187,29 @@ pub(crate) fn compact_package(document: &Package) -> Package {
         *tree = compact(tree);
     }
     out
+}
+
+/// An already-compact topology needs no arena rebuilding after a value edit.
+pub(super) fn compact_edited(mut document: Package, previous: &Package) -> Package {
+    let same_topology = |before: &ThingTree, after: &ThingTree| {
+        before.root == after.root
+            && before.things.len() == after.things.len()
+            && before.things.iter().zip(&after.things).all(|(a, b)| a.children == b.children)
+    };
+    for (name, page) in &mut document.pages {
+        for (index, tree) in page.trees.iter_mut().enumerate() {
+            let before = previous.pages.get(name).and_then(|page| page.trees.get(index));
+            if before.is_none_or(|before| !same_topology(before, tree)) {
+                *tree = compact(tree);
+            }
+        }
+    }
+    for (name, tree) in &mut document.templates {
+        if previous.templates.get(name).is_none_or(|before| !same_topology(before, tree)) {
+            *tree = compact(tree);
+        }
+    }
+    document
 }
 
 /// The canonical key text; a property key that does not parse is refused.

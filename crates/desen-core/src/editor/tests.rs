@@ -1416,6 +1416,205 @@ fn run_commands_prepare_exact_documents_once_and_keep_caller_state_and_costs() {
     }
 }
 
+#[test]
+fn edited_documents_keep_unchanged_file_snapshots() {
+    use crate::eval::package_map::{TREE_VALUES, package_value, with_package, written_value};
+    use crate::syntax::node::Node;
+    use crate::value::Expr;
+
+    fn field(value: &Value, key: &str) -> Value {
+        let Value::Record(record) = value else { panic!("a record: {value:?}") };
+        record.get(key).cloned().unwrap()
+    }
+    fn command(op: &str, target: &str, value: Value) -> Value {
+        Value::record(
+            [
+                (Rc::from("op"), Value::symbol(op)),
+                (Rc::from("target"), Value::text(target)),
+                (Rc::from("value"), value),
+            ]
+            .into_iter()
+            .collect(),
+        )
+    }
+    fn edited(document: &Value, command: &Value, expected: &Editor) -> Value {
+        let (result, bytes) = run_command(document, command, None, None).unwrap();
+        assert_eq!(field(&result, "refusal"), Value::None);
+        assert_eq!(field(&result, "diagnostics"), Value::list(Vec::new()));
+        let next = field(&result, "document");
+        let before = Editor::new(&written_value(document).unwrap().package);
+        assert_eq!(bytes, before.canonical_bytes().unwrap() + expected.canonical_bytes().unwrap());
+        let Value::Record(original) = document else { panic!("document") };
+        let full = with_package(original, expected.document());
+        assert_eq!(next, full, "the normal writer remains the value oracle");
+        let written = written_value(&next).unwrap();
+        assert_eq!(written.package, *expected.document());
+        assert_eq!(
+            crate::syntax::lines::print_package(&written.package),
+            crate::syntax::lines::print_package(expected.document()),
+            "canonical files and every source identity's line remain the same"
+        );
+        let Value::Record(next_record) = &next else { panic!("document") };
+        let Value::Record(full_record) = &full else { panic!("document") };
+        assert_eq!(
+            next_record.iter().map(|(key, _)| key).collect::<Vec<_>>(),
+            full_record.iter().map(|(key, _)| key).collect::<Vec<_>>()
+        );
+        next
+    }
+    fn file(document: &Value, group: &str, name: &str) -> Value {
+        field(&field(document, group), name)
+    }
+    fn member(tree: &Value, key: &str) -> Value {
+        field(&field(&field(tree, "properties"), key), "value")
+    }
+
+    assert_eq!(
+        crate::syntax::printer::number_text(-0.0),
+        crate::syntax::printer::number_text(0.0),
+        "equal signed zero has the same canonical source representation"
+    );
+    let home_source = "thing home\n  geometry.size.width: 7\n\n  thing card\n    structure.instance: chip\n";
+    let chip = "thing chip\n  structure.template: true\n  content.text.value: \"{format-json({ beta: 2, alpha: 1 })}\"\n";
+    let files = [
+        ("package.dsn", MANIFEST.to_string()),
+        ("pages/home.dsn", page_source("home", home_source)),
+        (
+            "pages/about.dsn",
+            page_source("about", "thing about\n  interaction.pointer.click: navigate home\n"),
+        ),
+        ("templates/chip.dsn", chip.to_string()),
+        (
+            "templates/folded.dsn",
+            "thing folded\n  structure.template: true\n  identity.tags: [proof]\n".to_string(),
+        ),
+    ];
+    let files =
+        files.into_iter().map(|(path, source)| (path.to_string(), Content::Text(Rc::from(source)))).collect();
+    let mut folder = crate::syntax::folder::read_folder(files, &[]);
+    assert!(folder.diagnostics.is_empty(), "{:?}", folder.diagnostics);
+    let folded = folder.package.templates.get_mut("folded").unwrap();
+    let root = folded.root.0 as usize;
+    folded.things[root].properties.iter_mut().find(|(key, _)| key == "identity.tags").unwrap().1.value =
+        Value::expr(Node::List { items: vec![Value::symbol("proof")] });
+    let document = package_value(&folder);
+    let original = Editor::new(&folder.package);
+    assert!(original.errors().is_empty(), "{:?}", original.errors());
+    let expected =
+        apply(&original, Command::Set(LineRef::new(&home(), "geometry.size.width"), Value::Number(11.0)));
+    let before = TREE_VALUES.get();
+    let set = command("set", "pages/home.dsn#home@geometry.size.width", Value::Number(11.0));
+    let (result, _) = run_command(&document, &set, None, None).unwrap();
+    let tree_values = TREE_VALUES.get() - before;
+    let next = field(&result, "document");
+    let checked = edited(&document, &set, &expected);
+    assert_eq!(next, checked);
+    assert!(
+        matches!(member(&file(&next, "templates", "folded"), "identity.tags"), Value::List(_)),
+        "normalization writes an untouched non-normal file"
+    );
+    let Value::Record(old_folded) = file(&document, "templates", "folded") else { panic!("file") };
+    let Value::Record(new_folded) = file(&next, "templates", "folded") else { panic!("file") };
+    assert!(!Rc::ptr_eq(&old_folded, &new_folded));
+
+    let reordered =
+        crate::syntax::parse_value("content.text.value", "\"{format-json({ alpha: 1, beta: 2 })}\"").unwrap();
+    let chip_ref = ThingRef { page: Page::template("chip"), path: vec!["chip".into()] };
+    let reordered_editor =
+        apply(&expected, Command::Set(LineRef::new(&chip_ref, "content.text.value"), reordered.clone()));
+    assert_eq!(expected.document(), reordered_editor.document(), "map equality alone misses source order");
+    let ordered = edited(
+        &next,
+        &command("set", "templates/chip.dsn#chip@content.text.value", reordered),
+        &reordered_editor,
+    );
+    let Value::Record(old_chip) = file(&next, "templates", "chip") else { panic!("file") };
+    let Value::Record(new_chip) = file(&ordered, "templates", "chip") else { panic!("file") };
+    assert!(!Rc::ptr_eq(&old_chip, &new_chip), "changed literal order needs a new snapshot");
+
+    let renamed_editor = apply(&reordered_editor, Command::Rename(Target::Thing(home()), "start".into()));
+    let rename = Value::record(
+        [
+            (Rc::from("op"), Value::symbol("rename")),
+            (Rc::from("target"), Value::text("pages/home.dsn#home")),
+            (Rc::from("name"), Value::text("start")),
+        ]
+        .into_iter()
+        .collect(),
+    );
+    let renamed = edited(&ordered, &rename, &renamed_editor);
+    let written = written_value(&renamed).unwrap();
+    let text = format_package(&written.package);
+    assert!(text.iter().any(|(path, text)| path == "package.dsn" && text.contains("entry: start")));
+    assert!(text.iter().any(|(path, text)| path == "pages/about.dsn" && text.contains("navigate start")));
+    assert!(text.iter().any(|(path, text)| path == "pages/home.dsn" && text.contains("thing start")));
+
+    let template_editor = apply(&renamed_editor, Command::Rename(Target::Thing(chip_ref), "tag".into()));
+    let template_rename = Value::record(
+        [
+            (Rc::from("op"), Value::symbol("rename")),
+            (Rc::from("target"), Value::text("templates/chip.dsn#chip")),
+            (Rc::from("name"), Value::text("tag")),
+        ]
+        .into_iter()
+        .collect(),
+    );
+    let tagged = edited(&renamed, &template_rename, &template_editor);
+    let text = format_package(&written_value(&tagged).unwrap().package);
+    assert!(text.iter().all(|(path, _)| path != "templates/chip.dsn"));
+    assert!(text.iter().any(|(path, text)| path == "templates/tag.dsn" && text.starts_with("thing tag\n")));
+    assert!(
+        text.iter().any(|(path, text)| path == "pages/home.dsn" && text.contains("structure.instance: tag"))
+    );
+    let compacted_editor = apply(&template_editor, Command::Delete(Target::Thing(at("start/card"))));
+    let compacted =
+        edited(&tagged, &command("delete", "pages/home.dsn#start/card", Value::None), &compacted_editor);
+    let package = written_value(&compacted).unwrap().package;
+    assert_eq!(
+        package.pages["home"].trees[0].things.len(),
+        1,
+        "deleted arenas are compacted before snapshot comparison"
+    );
+
+    // A copied/custom root has no writer provenance, even when its other
+    // values still point to writer-produced file nodes.
+    let Value::Record(mut custom) = document.clone() else { panic!("document") };
+    let custom_record = Rc::make_mut(&mut custom);
+    let Value::Record(templates) = custom_record.get("templates").unwrap() else { panic!("templates") };
+    let mut templates = (**templates).clone();
+    let Value::Record(chip) = templates.get("chip").unwrap() else { panic!("template") };
+    let mut chip = (**chip).clone();
+    chip.insert(Rc::from("ignored-field"), Value::Number(5.0));
+    templates.insert(Rc::from("chip"), Value::record(chip));
+    custom_record.insert(Rc::from("templates"), Value::record(templates));
+    let custom = Value::Record(custom);
+    let custom_next = edited(&custom, &set, &expected);
+    let Value::Record(chip) = file(&custom_next, "templates", "chip") else { panic!("template") };
+    assert!(chip.get("ignored-field").is_none(), "unknown input still uses the complete writer");
+
+    // Resource assertions follow the normal-form, order, cost and rename oracles.
+    let Value::Record(old_about) = file(&document, "pages", "about") else { panic!("file") };
+    let Value::Record(new_about) = file(&next, "pages", "about") else { panic!("file") };
+    let old_chip = file(&document, "templates", "chip");
+    let new_chip = file(&next, "templates", "chip");
+    let (Value::Expr(old_expr), Value::Expr(new_expr)) =
+        (member(&old_chip, "content.text.value"), member(&new_chip, "content.text.value"))
+    else {
+        panic!("expression")
+    };
+    let (Value::Record(old_chip), Value::Record(new_chip)) = (old_chip, new_chip) else { panic!("file") };
+    assert_eq!(
+        (
+            tree_values,
+            Rc::ptr_eq(&old_about, &new_about),
+            Rc::ptr_eq(&old_chip, &new_chip),
+            Expr::ptr_eq(&old_expr, &new_expr)
+        ),
+        (2, true, true, true),
+        "unchanged files neither rebuild their trees nor lose their snapshots"
+    );
+}
+
 // ---- Independent authoring pages ---------------------------------------------------
 
 fn workspace_thing(page: &str, path: &str) -> ThingRef {
@@ -1988,4 +2187,342 @@ fn published_declaration_rename_needs_a_real_baseline_and_preserves_the_document
     }
     assert!(e.document().manifest.renames.is_none(), "no invented publication history");
     assert!(e.document().samples.contains_key("send"));
+}
+
+#[test]
+fn edits_normalize_changed_files_and_compact_changed_topology_only() {
+    use crate::eval::package_map::{package_value, written_value};
+    use crate::syntax::document::{LineNote, Note, Thing};
+    use crate::syntax::node::Node;
+    use crate::syntax::normal::NORMALIZED_VALUES;
+
+    fn full<T>(run: impl FnOnce() -> T) -> T {
+        let previous = FORCE_FULL_EDITS.replace(true);
+        let result = run();
+        FORCE_FULL_EDITS.set(previous);
+        result
+    }
+    fn same(actual: &Editor, expected: &Editor) {
+        assert_eq!(actual.document(), expected.document());
+        assert_eq!(format_package(actual.document()), format_package(expected.document()));
+        assert_eq!(
+            crate::syntax::lines::print_package(actual.document()),
+            crate::syntax::lines::print_package(expected.document())
+        );
+        assert_eq!(actual.errors(), expected.errors());
+        assert_eq!(actual.canonical_bytes(), expected.canonical_bytes());
+        assert_eq!(actual.page(), expected.page());
+        assert_eq!(actual.selection(), expected.selection());
+    }
+    fn checked(editor: &Editor, command: Command) -> Editor {
+        let expected = full(|| editor.apply(&command));
+        let actual = editor.apply(&command);
+        match (actual, expected) {
+            (Ok(actual), Ok(expected)) => {
+                same(&actual, &expected);
+                assert!(actual.errors().is_empty(), "{command:?}: {:?}", actual.errors());
+                match &command {
+                    Command::Select(target) => assert_eq!(actual.selection(), target.as_ref()),
+                    Command::Set(line, value) => {
+                        let thing = tree::thing(actual.document(), &line.thing).unwrap();
+                        assert_eq!(
+                            thing.property(&line.key).unwrap().value,
+                            crate::syntax::normal::normalize_value(value)
+                        );
+                    }
+                    Command::Remove(line) => assert!(
+                        tree::thing(actual.document(), &line.thing).unwrap().property(&line.key).is_none()
+                    ),
+                    Command::Create(CreateKind::Page, name) => {
+                        assert!(actual.document().pages.contains_key(name))
+                    }
+                    Command::Add(_) => {
+                        assert!(tree::thing(actual.document(), actual.selection().unwrap()).is_some())
+                    }
+                    Command::Delete(Target::Thing(target)) => {
+                        assert!(tree::thing(actual.document(), target).is_none())
+                    }
+                    Command::Delete(Target::Page(target)) => {
+                        assert!(!tree::exists(actual.document(), target))
+                    }
+                    Command::Rename(Target::Thing(target), name) => {
+                        assert!(tree::thing(actual.document(), target).is_none());
+                        let mut renamed = target.clone();
+                        *renamed.path.last_mut().unwrap() = name.clone();
+                        if renamed.page.kind == PageKind::Template {
+                            renamed.page.name = name.clone();
+                        }
+                        assert!(tree::thing(actual.document(), &renamed).is_some());
+                    }
+                    Command::Rename(Target::Page(target), name) => {
+                        assert!(!tree::exists(actual.document(), target));
+                        assert!(tree::exists(actual.document(), &Page::new(name)));
+                    }
+                    Command::Move(target, Placement::Inside(parent)) => {
+                        assert!(tree::thing(actual.document(), target).is_none());
+                        assert!(tree::thing(actual.document(), &parent.child(target.name())).is_some());
+                    }
+                    _ => {}
+                }
+                actual
+            }
+            (Err(actual), Err(expected)) => {
+                assert_eq!(actual, expected);
+                assert!(
+                    matches!(&command, Command::Set(line, Value::Text(value)) if line.key == "geometry.size.width" && &**value == "invalid"),
+                    "unexpected refusal: {command:?}: {actual:?}"
+                );
+                editor.clone()
+            }
+            (actual, expected) => panic!("{command:?}: {actual:?} != {expected:?}"),
+        }
+    }
+    fn field(value: &Value, key: &str) -> Value {
+        let Value::Record(value) = value else { panic!("record") };
+        value.get(key).cloned().unwrap()
+    }
+    fn batch(document: &Value, commands: Value) -> Value {
+        let expected = full(|| run_commands(document, &commands, None, None)).unwrap();
+        let actual = run_commands(document, &commands, None, None).unwrap();
+        assert_eq!(actual, expected, "atomic outputs and charged canonical bytes");
+        for key in ["document", "draft"] {
+            let actual_document = field(&actual.0, key);
+            let expected_document = field(&expected.0, key);
+            if !actual_document.is_none() {
+                let actual = written_value(&actual_document).unwrap();
+                let expected = written_value(&expected_document).unwrap();
+                assert_eq!(actual.package, expected.package);
+                assert_eq!(
+                    crate::syntax::lines::print_package(&actual.package),
+                    crate::syntax::lines::print_package(&expected.package)
+                );
+            }
+        }
+        actual.0
+    }
+
+    let mut source = package(&[
+        (
+            "pages/home.dsn",
+            "thing home\n  geometry.size.width: 7\n  data.binding: { $receipts = receipts() }\n  state.local: { $submitting: handle<Receipt>? }\n  interaction.pointer.click: set $submitting = invoke submit()\n\n  thing card\n    structure.instance: chip\n\n  thing other\n",
+        ),
+        ("pages/about.dsn", "thing about\n  interaction.pointer.click: navigate home\n"),
+        (
+            "templates/chip.dsn",
+            "thing chip\n  structure.template: true\n  content.text.value: \"{format-json({ beta: { z: 2, a: 1 }, alpha: 1 })}\"\n",
+        ),
+        ("templates/unused.dsn", "thing unused\n  structure.template: true\n  identity.tags: [proof]\n"),
+        ("variables/space.dsn", "variables space: length\n  small: 4\n"),
+        ("types.dsn", "type Metric = number\n"),
+        (
+            "contract.dsn",
+            "type Receipt\n  id: text\n\ndata receipts(): list<Receipt>\n\naction submit(): Receipt\n",
+        ),
+        ("samples/receipts.dsn", "sample receipts\n"),
+        ("samples/submit.dsn", "sample submit\n"),
+    ]);
+    // The initial input need not be normalized or compact. Only Editor's
+    // already-normal result may serve as the proof for a subsequent edit.
+    let page = source.pages.get_mut("home").unwrap();
+    page.placements.insert("home".into(), CanvasPlacement { x: -0.0, y: -0.0 });
+    page.note = Some(Note { before: vec!["e\u{301}".into()], ..Note::default() });
+    page.trees[0].things.push(Thing::new("unreachable"));
+    let unused = source.templates.get_mut("unused").unwrap();
+    unused.things[0].properties.iter_mut().find(|(key, _)| key == "identity.tags").unwrap().1.value =
+        Value::expr(Node::List { items: vec![Value::symbol("proof")] });
+    let mut editor = Editor::new(&source);
+    assert!(editor.errors().is_empty(), "{:?}", editor.errors());
+    assert_eq!(editor.document().pages["home"].trees[0].things.len(), 3);
+    assert_eq!(editor.document().pages["home"].placements["home"].x.to_bits(), 0.0_f64.to_bits());
+    assert!(matches!(
+        editor.document().templates["unused"].things[0].property("identity.tags").unwrap().value,
+        Value::List(_)
+    ));
+
+    let chip = ThingRef { page: Page::template("chip"), path: vec!["chip".into()] };
+    for command in [
+        Command::Select(Some(at("home/card"))),
+        Command::Set(LineRef::new(&home(), "geometry.size.width"), Value::Number(-0.0)),
+        Command::Place(home(), CanvasPlacement { x: -0.0, y: 12.0 }),
+        Command::Remove(LineRef::new(&home(), "geometry.size.width")),
+        Command::Set(
+            LineRef::new(&chip, "content.text.value"),
+            crate::syntax::parse_value(
+                "content.text.value",
+                "\"{format-json({ alpha: 1, beta: { a: 1, z: 2 } })}\"",
+            )
+            .unwrap(),
+        ),
+        Command::Set(
+            LineRef::new(&chip, "state.derived"),
+            crate::syntax::parse_value("state.derived", "{ $label = sum([1, 2], $x -> $x) }").unwrap(),
+        ),
+        Command::Set(
+            LineRef::new(&chip, "state.derived"),
+            crate::syntax::parse_value("state.derived", "{ $label = sum([1, 2], $y -> $y) }").unwrap(),
+        ),
+        Command::Rename(Target::Thing(home()), "start".into()),
+        Command::Rename(Target::Thing(chip), "tag".into()),
+        Command::Move(
+            ThingRef::from_identity("pages/home.dsn#start/card").unwrap(),
+            Placement::Inside(ThingRef::from_identity("pages/home.dsn#start/other").unwrap()),
+        ),
+        Command::Delete(Target::Thing(ThingRef::from_identity("pages/home.dsn#start/other/card").unwrap())),
+        Command::Create(CreateKind::Page, "work".into()),
+        Command::Add(Placement::Area(Page::new("work"))),
+        Command::Rename(Target::Page(Page::new("work")), "draft".into()),
+        Command::Delete(Target::Page(Page::new("draft"))),
+        Command::SetDeclaration(
+            "types.dsn#type:Metric/alias".into(),
+            crate::syntax::parse_type("length").unwrap(),
+        ),
+        Command::RenameDeclaration("contract.dsn#type:Receipt".into(), "Result".into()),
+        Command::RenameDeclaration("contract.dsn#action:submit".into(), "send".into()),
+        Command::RenameDeclaration("contract.dsn#data:receipts".into(), "results".into()),
+        Command::Set(
+            LineRef::new(&ThingRef::from_identity("pages/home.dsn#start").unwrap(), "geometry.size.width"),
+            Value::text("invalid"),
+        ),
+    ] {
+        editor = checked(&editor, command);
+    }
+    let text = format_package(editor.document()).into_iter().map(|(_, text)| text).collect::<String>();
+    assert!(text.contains("navigate start"));
+    assert!(text.contains("thing tag"));
+    assert!(text.contains("handle<Result>"));
+    assert!(text.contains("invoke send()"));
+    assert!(text.contains("results()"));
+    assert!(text.contains("$y -> $y"));
+    assert!(editor.document().samples.contains_key("send"));
+    assert!(editor.document().samples.contains_key("results"));
+
+    let start = ThingRef::from_identity("pages/home.dsn#start").unwrap();
+    editor = checked(&editor, Command::Set(LineRef::new(&start, "geometry.size.width"), Value::Number(0.0)));
+    // PartialEq treats these zeros as equal; normalization still has to run.
+    let mut zeros = tree::Edit::new(editor.document());
+    let page = zeros.document.pages.get_mut("home").unwrap();
+    page.placements.get_mut("start").unwrap().x = -0.0;
+    page.trees[0].things[0]
+        .properties
+        .iter_mut()
+        .find(|(key, _)| key == "geometry.size.width")
+        .unwrap()
+        .1
+        .value = Value::Number(-0.0);
+    let normalized = editor.finish(zeros).document.unwrap();
+    let Value::Number(width) =
+        normalized.pages["home"].trees[0].things[0].property("geometry.size.width").unwrap().value
+    else {
+        panic!("number")
+    };
+    assert_eq!(width.to_bits(), 0.0_f64.to_bits());
+    assert_eq!(normalized.pages["home"].placements["start"].x.to_bits(), 0.0_f64.to_bits());
+
+    // Direct edit metadata has the same source guard as command-written values.
+    let mut edit = tree::Edit::new(editor.document());
+    let root = &mut edit.document.pages.get_mut("home").unwrap().trees[0].things[0];
+    root.note = Some(Note { after: Some("e\u{301}".into()), ..Note::default() });
+    root.properties.push((
+        "identity.label".into(),
+        crate::syntax::document::Member {
+            value: Value::Text(Rc::from("e\u{301}")),
+            note: Some(LineNote { before: vec!["e\u{301}".into()], after: None }),
+        },
+    ));
+    let forced = tree::compact_package(&normalize_package(&edit.document));
+    let actual = editor.finish(edit).document.unwrap();
+    assert_eq!(actual, forced);
+    assert_eq!(crate::syntax::lines::print_package(&actual), crate::syntax::lines::print_package(&forced));
+
+    let files = format_package(editor.document())
+        .into_iter()
+        .map(|(path, source)| (path, Content::Text(Rc::from(source))))
+        .collect();
+    let folder = crate::syntax::folder::read_folder(files, &[]);
+    let multi = package_value(&folder);
+    let atomic = batch(
+        &multi,
+        Value::list(vec![
+            crate::syntax::parse_expr(
+                "{ op: set, target: \"pages/home.dsn#start@geometry.size.width\", value: 21 }",
+            )
+            .unwrap(),
+            crate::syntax::parse_expr("{ op: remove, target: \"pages/home.dsn#start@geometry.size.width\" }")
+                .unwrap(),
+            crate::syntax::parse_expr(
+                "{ op: set, target: \"templates/tag.dsn#tag@existence.opacity\", value: 0.5 }",
+            )
+            .unwrap(),
+        ]),
+    );
+    assert_eq!(field(&atomic, "refusal"), Value::None);
+    assert_eq!(field(&atomic, "draft"), Value::None);
+    let written = written_value(&field(&atomic, "document")).unwrap();
+    assert!(written.package.pages["home"].trees[0].things[0].property("geometry.size.width").is_none());
+    assert_eq!(
+        written.package.templates["tag"].things[0].property("existence.opacity").unwrap().value,
+        Value::Number(0.5)
+    );
+
+    let folder = crate::syntax::folder::read_folder(
+        vec![("package.dsn".into(), Content::Text(Rc::from(MANIFEST)))],
+        &[],
+    );
+    let document = package_value(&folder);
+    let parse = |source| crate::syntax::parse_expr(source).unwrap();
+    let create = parse("{ op: create, kind: contract-type, name: \"Draft\" }");
+    let refused = batch(&document, Value::list(vec![create.clone()]));
+    assert_ne!(field(&refused, "refusal"), Value::None);
+    assert_ne!(field(&refused, "draft"), Value::None);
+    assert_eq!(field(&refused, "document"), document);
+    let mut action = Record::new();
+    action.insert(Rc::from("op"), Value::symbol("create"));
+    action.insert(Rc::from("kind"), Value::symbol("action-member"));
+    action.insert(Rc::from("name"), Value::text("send"));
+    action.insert(Rc::from("type"), crate::syntax::parse_type("Draft").unwrap());
+    let accepted = batch(&document, Value::list(vec![create.clone(), Value::record(action)]));
+    assert_eq!(field(&accepted, "refusal"), Value::None);
+    assert_eq!(field(&accepted, "draft"), Value::None);
+    let refused = batch(
+        &document,
+        Value::list(vec![
+            create,
+            parse("{ op: set, target: \"contract.dsn#type:Missing/field:x\", value: 1 }"),
+        ]),
+    );
+    assert_eq!(field(&refused, "document"), document);
+    assert_eq!(field(&refused, "draft"), Value::None);
+
+    // A custom runtime document is validated and normalized at its boundary.
+    let Value::Record(mut custom) = document else { panic!("package") };
+    Rc::make_mut(&mut custom).insert(Rc::from("custom"), Value::Number(9.0));
+    let custom = Value::Record(custom);
+    let command = parse("{ op: create, kind: page, name: \"scratch\" }");
+    let expected = full(|| run_command(&custom, &command, None, None)).unwrap();
+    let actual = run_command(&custom, &command, None, None).unwrap();
+    assert_eq!(actual, expected);
+    assert_eq!(field(&actual.0, "refusal"), Value::None);
+    let Value::Record(next) = field(&actual.0, "document") else { panic!("package") };
+    assert_eq!(next.get("custom"), None, "the ordinary writer keeps the Package fields");
+    assert!(!field(&field(&Value::Record(next), "pages"), "scratch").is_none());
+
+    let resource = self::editor(&[
+        ("pages/home.dsn", "thing home\n  geometry.size.width: 7\n"),
+        ("pages/about.dsn", "thing about\n"),
+        ("templates/one.dsn", "thing one\n  structure.template: true\n"),
+        ("templates/two.dsn", "thing two\n  structure.template: true\n"),
+    ]);
+    NORMALIZED_VALUES.set(0);
+    tree::COMPACTED_TREES.set(0);
+    let command = Command::Set(LineRef::new(&home(), "geometry.size.width"), Value::Number(11.0));
+    let document = resource.run(&command).unwrap().document.unwrap();
+    let work = (NORMALIZED_VALUES.get(), tree::COMPACTED_TREES.get());
+    let next = resource.apply(&command).unwrap();
+    assert_eq!(document, *next.document());
+    assert_eq!(
+        tree::thing(next.document(), &home()).unwrap().property("geometry.size.width").unwrap().value,
+        Value::Number(11.0)
+    );
+    assert!(next.errors().is_empty());
+    assert_eq!(work, (2, 0), "unchanged files and canonical arenas need no normalization or rebuilding");
 }

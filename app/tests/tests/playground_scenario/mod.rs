@@ -23,20 +23,26 @@ use desen_frame::{
     TickOutput, Viewport, WheelInput, WheelSource, WheelUnit,
 };
 use desen_render_cpu::Renderer;
+#[path = "../support/cloud.rs"]
+pub(crate) mod cloud;
 #[path = "../support/project.rs"]
 pub(crate) mod project;
 
 pub const W: u32 = 1280;
 pub const H: u32 = 800;
 pub const ROOT: &str = "screens/playground.dsn#playground";
-pub const SOURCE: &str = "pages/playground.dsn#playground";
+pub const EDITOR_ROOT: &str = "screens/playground.dsn#playground/editor";
+pub const SOURCE: &str = "templates/editor-workspace.dsn#editor-workspace";
 
 /// The playground's root as the canvas draws its main example, `empty`: the
 /// example's name is a step of its identity (08 §6.2 item 2).
-pub const EMPTY: &str = "pages/playground.dsn#playground[empty]";
+pub const EMPTY: &str = "templates/editor-workspace.dsn#editor-workspace[empty]";
+pub const IN_USE: &str = "templates/editor-workspace.dsn#editor-workspace[in-use]";
 
 pub fn archive() -> Vec<u8> {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../app.desen");
+    let dir = std::env::var_os("DESEN_APP_TEST_SOURCE")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../project/desen.package"));
     desen_core::base::archive::archive_folder(&dir).unwrap().to_bytes()
 }
 
@@ -75,7 +81,7 @@ pub fn key(text: &str) -> String {
 /// and each node under it is a `child` copy keyed by its id (08 §9.3). The
 /// node's ancestors are the prefixes of its id at each `/`.
 pub fn drawn_identity(root: &str, id: &str) -> String {
-    let mut identity = format!("{ROOT}/stage/workspace/board{}", key(root));
+    let mut identity = format!("{EDITOR_ROOT}/.stage/workspace/board{}", key(root));
     let rest = id.strip_prefix(root).expect("a node of the open page");
     let mut at = root.to_string();
     for step in rest.split('/').skip(1) {
@@ -121,6 +127,7 @@ pub struct Session {
     step: String,
     ticks: usize,
     nodes: BTreeMap<String, SemanticsNode>,
+    cloud: Option<cloud::Cloud>,
 }
 
 impl Session {
@@ -138,6 +145,9 @@ impl Session {
     /// As [`Session::launch`], with another package's archive: the playground
     /// rebuilt through its own UI, for one.
     pub fn launch_archive(archive: Vec<u8>, storage: Vec<([u8; 32], Vec<u8>)>, digest: bool) -> Session {
+        let bindings = cloud::bindings(&archive);
+        let mut cloud = bindings.as_ref().map(|_| cloud::Cloud::new());
+        let project = cloud.as_mut().map(|cloud| cloud.seed(&archive, "Fixture project"));
         let mut session = Session {
             engine: Engine::new(),
             renderer: Renderer::new(),
@@ -151,8 +161,9 @@ impl Session {
             step: "load".into(),
             ticks: 0,
             nodes: BTreeMap::new(),
+            cloud,
         };
-        let load = Load { archive: archive.clone(), hash: None, bindings: None };
+        let load = Load { archive: archive.clone(), hash: None, bindings };
         let reply = session.engine.send(Message { t: session.t, body: MessageBody::Load(load) });
         let Reply::Load(result) = &reply else { panic!("a load answers with a load result: {reply:?}") };
         assert!(result.ok, "the playground loads: {:#?}", result.diagnostics);
@@ -173,7 +184,30 @@ impl Session {
         session.t = 3.0;
         session.at("launch");
         session.tick();
-        let open = session.engine.find(&format!("{ROOT}/sidebar/project-panel/open")).expect("Open project");
+        if let Some(project) = project {
+            let desen_core::base::json::Json::String(id) = project.get("id").unwrap() else {
+                panic!("a seeded project's identity")
+            };
+            let suffix = format!("/project{}", key(id));
+            let identity = session
+                .nodes
+                .values()
+                .find(|node| node.role == "button" && node.id.ends_with(&suffix))
+                .expect("the authenticated project's visible row")
+                .id
+                .clone();
+            let row = session.engine.find(&identity).expect("the authenticated project's row");
+            let (x, y) = session.center(row);
+            session.click(x, y);
+            let row = session.page_row("editor-workspace");
+            session.select_row(row);
+            return session;
+        }
+        let open = session
+            .engine
+            .find(&format!("{EDITOR_ROOT}/project-controls/open"))
+            .or_else(|| session.engine.find(&format!("{ROOT}/sidebar/project-panel/open")))
+            .expect("Open project");
         let (x, y) = session.center(open);
         let out = session.click(x, y);
         let request = out
@@ -205,6 +239,26 @@ impl Session {
     }
 
     pub fn tick(&mut self) -> TickOutput {
+        let mut requests = Vec::new();
+        for _ in 0..16 {
+            let mut out = self.tick_once();
+            let replies = self.cloud.as_mut().map_or_else(Vec::new, |cloud| {
+                out.requests.iter().flat_map(|request| cloud.respond_request(request)).collect::<Vec<_>>()
+            });
+            requests.extend(out.requests.iter().cloned());
+            if replies.is_empty() {
+                out.requests = requests;
+                return out;
+            }
+            for body in replies {
+                self.t += 1.0;
+                self.engine.send(Message { t: self.t, body });
+            }
+        }
+        panic!("the fixture API did not settle");
+    }
+
+    fn tick_once(&mut self) -> TickOutput {
         self.t += 16.0;
         let reply = self.engine.send(Message { t: self.t, body: MessageBody::Tick });
         let Reply::Tick(out) = reply else { panic!("a tick answers with a tick") };
@@ -240,14 +294,21 @@ impl Session {
         }
         self.diagnostics.extend(out.diagnostics.iter().cloned());
         self.ticks += 1;
+        let output_hash = |value: &dyn std::fmt::Debug| {
+            let Some(cloud) = &self.cloud else { return debug_hash(value) };
+            let text = cloud.canonical_debug(&format!("{value:?}"));
+            let mut hash = Sha256::new();
+            hash.update(text.as_bytes());
+            to_hex(&hash.finish())
+        };
         if let Some(lines) = &mut self.digest {
             lines.push(format!(
                 "{} {}: frame {} pixels {pixels} semantics {} requests {} inputs {} schedule {} diagnostics {}",
                 self.ticks,
                 self.step,
-                debug_hash(&out.frame),
-                debug_hash(&out.semantics),
-                debug_hash(&out.requests),
+                output_hash(&out.frame),
+                output_hash(&out.semantics),
+                output_hash(&out.requests),
                 debug_hash(&out.inputs),
                 debug_hash(&out.schedule),
                 debug_hash(&out.diagnostics),
@@ -359,7 +420,7 @@ impl Session {
     /// The Properties rows' paths, in the panel's order.
     pub fn row_paths(&self) -> Vec<String> {
         self.find_all(|i| {
-            i.contains("/properties-panel/.group[") && i.contains("/.row[\"") && i.ends_with("\"]")
+            i.contains("/.properties-panel/.group[") && i.contains("/.row[\"") && i.ends_with("\"]")
         })
         .into_iter()
         .filter_map(|t| {
@@ -374,7 +435,7 @@ impl Session {
     pub fn row_field(&mut self, path: &str) -> u64 {
         let group = path.split_once('.').map_or("arguments", |(group, _)| group);
         self.open_group(group);
-        let suffix = format!("/properties-panel/.group{}/.row{}/.field/text", key(group), key(path));
+        let suffix = format!("/.properties-panel/.group{}/.row{}/.field/text", key(group), key(path));
         let field_of = |s: &Session| s.find(|i| i.ends_with(&suffix));
         let mut field = field_of(self).unwrap_or_else(|| panic!("the {path} row"));
         for _ in 0..60 {
@@ -391,7 +452,7 @@ impl Session {
 
     /// Opens an accordion through its real accessible header.
     pub fn open_group(&mut self, group: &str) {
-        let identity = format!("{ROOT}/properties-panel/.group{}/.header", key(group));
+        let identity = format!("{EDITOR_ROOT}/.properties-panel/.group{}/.header", key(group));
         let header = self.engine.find(&identity).unwrap_or_else(|| panic!("the {group} accordion"));
         for i in 0..60 {
             let b = self.engine.bounds(header).expect("the header is laid out");
@@ -421,7 +482,7 @@ impl Session {
     }
 
     pub fn open_all_groups(&mut self) {
-        let prefix = format!("{ROOT}/properties-panel/.group[\"");
+        let prefix = format!("{EDITOR_ROOT}/.properties-panel/.group[\"");
         let groups: Vec<_> = self
             .find_all(|i| i.starts_with(&prefix) && i.ends_with("\"]/.header"))
             .into_iter()
@@ -452,7 +513,8 @@ impl Session {
     pub fn select_row(&mut self, row: u64) {
         let is_template = self.engine.identity(row).is_some_and(|i| i.contains("/templates-panel/"));
         let panel_name = if is_template { "templates-panel" } else { "layers-panel" };
-        let panel = self.find(|i| i == format!("{ROOT}/sidebar/{panel_name}")).expect("the sidebar panel");
+        let panel =
+            self.find(|i| i == format!("{EDITOR_ROOT}/.sidebar/{panel_name}")).expect("the sidebar panel");
         let panel = self.engine.bounds(panel).expect("laid out");
         let (top, bottom) = (panel.y, (panel.y + panel.height).min(f64::from(H)));
         let in_layers =
@@ -480,16 +542,18 @@ impl Session {
 
     /// The Layers row of a document thing of the open page.
     pub fn layer_row(&self, identity: &str) -> u64 {
-        let row = format!("{ROOT}/sidebar/layers-panel/layer{}", key(identity));
+        let row = format!("{EDITOR_ROOT}/.sidebar/layers-panel/layer{}", key(identity));
         self.engine.find(&row).unwrap_or_else(|| panic!("no Layers row for {identity}"))
     }
 
     /// The Pages row of a page, by its name.
     pub fn page_row(&self, name: &str) -> u64 {
-        let row = format!("{ROOT}/sidebar/pages-panel/page{}", key(name));
+        let row = format!("{EDITOR_ROOT}/.sidebar/pages-panel/page{}", key(name));
         self.engine
             .find(&row)
-            .or_else(|| self.engine.find(&format!("{ROOT}/sidebar/templates-panel/template{}", key(name))))
+            .or_else(|| {
+                self.engine.find(&format!("{EDITOR_ROOT}/.sidebar/templates-panel/template{}", key(name)))
+            })
             .unwrap_or_else(|| panic!("no workspace row for {name}"))
     }
 
@@ -511,6 +575,28 @@ impl Session {
         let (x, y) = self.center(self.drawn(root, id));
         self.click(x, y);
         self.tick();
+    }
+
+    pub fn show_example(&mut self, root: &str) {
+        let canvas = self
+            .engine
+            .bounds(self.engine.find(&format!("{EDITOR_ROOT}/.stage/workspace")).unwrap())
+            .unwrap();
+        let bounds = self.engine.bounds(self.drawn(root, root)).unwrap();
+        self.t += desen_core::interaction::constants::WHEEL_SEQUENCE_GAP_MS + 1.0;
+        self.input(InputKind::Wheel(WheelInput {
+            position: Point {
+                x: (canvas.x + canvas.width / 2.0) as f32,
+                y: (canvas.y + canvas.height / 2.0) as f32,
+            },
+            delta: Point { x: (bounds.x - canvas.x - 40.0) as f32, y: (bounds.y - canvas.y - 40.0) as f32 },
+            unit: WheelUnit::Px,
+            modifiers: Modifiers::default(),
+            source: WheelSource::Mouse,
+            phase: None,
+            momentum: false,
+        }));
+        self.settle();
     }
 }
 
@@ -540,18 +626,21 @@ pub fn browse(session: &mut Session) {
     let row = session.layer_row(&thing("stage/workspace"));
     session.select_row(row);
     session.at("click the drawn Layers title");
-    session.click_drawn(EMPTY, &node("sidebar/layers-panel/title"));
+    session.show_example(IN_USE);
+    session.click_drawn(IN_USE, &format!("{IN_USE}/sidebar/layers-panel/title"));
     session.at("click the drawn canvas three times");
     // Its empty area, clear of the Properties panel: the drawn overlay passes
     // the clicks on to the drawn workspace under it.
-    let drawn = session.engine.bounds(session.drawn(EMPTY, &node("stage/workspace"))).unwrap();
+    let drawn = session.engine.bounds(session.drawn(IN_USE, &format!("{IN_USE}/stage/workspace"))).unwrap();
     for _ in 0..3 {
         session.click((drawn.x + 100.0) as f32, (drawn.y + 100.0) as f32);
         session.tick();
     }
     session.at("click beside the page");
-    let canvas =
-        session.engine.bounds(session.engine.find(&format!("{ROOT}/stage/workspace")).unwrap()).unwrap();
+    let canvas = session
+        .engine
+        .bounds(session.engine.find(&format!("{EDITOR_ROOT}/.stage/workspace")).unwrap())
+        .unwrap();
     session.click((canvas.x + 20.0) as f32, (canvas.y + 20.0) as f32);
     session.tick();
     session.at("pan to the drawn toolbar and click its Select tool twice");
@@ -565,14 +654,15 @@ pub fn browse(session: &mut Session) {
         momentum: false,
     }));
     session.settle();
-    session.click_drawn(EMPTY, &node("stage/toolbar/.select"));
-    session.click_drawn(EMPTY, &node("stage/toolbar/.select"));
+    session.click_drawn(IN_USE, &format!("{IN_USE}/stage/toolbar/.select"));
+    session.click_drawn(IN_USE, &format!("{IN_USE}/stage/toolbar/.select"));
     session.at("a document thing no example draws a node of");
     let row = session.layer_row(&thing("stage/workspace/overlay/name"));
     session.select_row(row);
     session.at("open tool-button");
     let row = session.page_row("tool-button");
     session.select_row(row);
+    session.show_example("templates/tool-button.dsn#tool-button[inactive]");
     session.at("select its root on the canvas");
     session.click_drawn(
         "templates/tool-button.dsn#tool-button[inactive]",
@@ -584,7 +674,7 @@ pub fn browse(session: &mut Session) {
     let row = session.layer_row("templates/node-view.dsn#node-view/child");
     session.select_row(row);
     session.at("back to the playground");
-    let row = session.page_row("playground");
+    let row = session.page_row("editor-workspace");
     session.select_row(row);
     session.at("pan and zoom the canvas");
     session.wheel(600.0, 400.0, 200.0);

@@ -1,0 +1,97 @@
+page login
+
+thing login
+  layout.flow: overlay
+  layout.distribution.alignment: center
+  layout.distribution.justification: center
+  appearance.fill.color: #F8F9FB
+  state.local: { $checking: handle<User?>?, $signingIn: handle<User>?, $accountError: text? }
+  state.derived: { $busy: boolean = $checking != none or $signingIn != none, $error: text? = $accountError }
+  lifecycle.disappear: [
+    if $checking != none then cancel $checking,
+    set $checking = none,
+    if $signingIn != none then cancel $signingIn,
+    set $signingIn = none,
+  ]
+  structure.screen: true
+
+  thing form
+    geometry.size.width: 400
+    geometry.size.height: fit
+    layout.distribution.gap: 16
+    layout.distribution.padding: 32
+    appearance.fill.color: #FFFFFF
+    appearance.border.width: 1
+    appearance.border.color: #E4E7EC
+    appearance.border.radius: 16
+    state.local: { $email: text = "", $password: text = "" }
+    events.on.sign-in: [
+      set $accountError = none,
+      set $signingIn = invoke login(email: event.email, password: event.password),
+    ]
+    events.custom: [sign-in: { email: text, password: text }]
+    accessibility.role: group
+    accessibility.label: "Sign in"
+
+    thing title
+      content.text.value: "Welcome to Desen"
+      content.text.weight: 600
+      content.text.size: 24
+      content.text.fill: #1E1E1E
+
+    thing description
+      geometry.size.width: fill
+      content.text.value: "Sign in to your design workspace."
+      content.text.size: 14
+      content.text.fill: #6B6B6B
+
+    thing email-label
+      content.text.value: "Email"
+      content.text.size: 12
+      content.text.fill: #6B6B6B
+
+    thing email
+      geometry.size.width: fill
+      appearance.fill.color: #FFFFFF
+      appearance.border.width: 1
+      appearance.border.color: #D0D0D0
+      appearance.border.radius: 6
+
+      thing text
+        existence.enabled: not $busy
+        geometry.size.width: fill
+        layout.distribution.padding: 10
+        content.text.size: 14
+        content.text.fill: #1E1E1E
+        input.value: $email
+        input.type: line
+        input.keyboard-type: email
+        input.autocomplete: email
+        accessibility.label: "Email"
+
+    thing password-label
+      content.text.value: "Password"
+      content.text.size: 12
+      content.text.fill: #6B6B6B
+
+    thing password
+      geometry.size.width: fill
+      appearance.fill.color: #FFFFFF
+      appearance.border.width: 1
+      appearance.border.color: #D0D0D0
+      appearance.border.radius: 6
+
+      thing text
+        existence.enabled: not $busy
+        geometry.size.width: fill
+        layout.distribution.padding: 10
+        content.text.size: 14
+        input.value: $password
+        input.commit: if event.cause == enter and not $busy and trim($email) != "" and $password != "" then [
+          emit sign-in { email: trim($email), password: $password },
+          set $password = "",
+        ]
+
+    thing error
+
+    thing submit

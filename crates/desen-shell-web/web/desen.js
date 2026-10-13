@@ -3,9 +3,12 @@
 // The core and renderer run in a worker’s WebAssembly module.
 
 import { WorkerEngine } from './worker-engine.js';
+import { compileModule } from './engine.js';
 export { Engine } from './engine.js';
 import { HttpTransport } from './http.js';
+import { FileSaver } from './file-save.js';
 import { StoreAdapter, archiveOwner } from './store.js';
+import { BrowserNavigation } from './navigation.js';
 import { altGraphOf, keyName, keyText, modifiersOf, physicalName } from './keys.js';
 
 // Spec 07 §16 RESPONSE_SIZE: larger files cross without their bytes.
@@ -14,6 +17,7 @@ const ZOOM_LEVELS = [0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1
 const STORAGE_PREFIX = 'desen:';
 const LAST_GOOD_CACHE = 'desen-archives';
 const MAX_PANEL_ROWS = 200;
+const MAX_TIMEOUT_MS = 0x7fffffff;
 
 // desen::Cursor → CSS. `rotate` and `custom` have no CSS keyword, so the
 // engine sends their image (spec 09 §5.8).
@@ -174,13 +178,14 @@ class Panel {
  * in `network` (see HttpTransport).
  */
 export class WebShell {
-  constructor({ engine, canvas, panel, network = {} }) {
+  constructor({ engine, canvas, panel, network = {}, basePath = '/' }) {
     this.engine = engine;
     this.canvas = canvas;
-    this.context = canvas.getContext('2d');
+    this.context = engine.ownsCanvas ? null : canvas.getContext('2d');
     this.panel = panel;
     this.os = detectOs();
     this.zoom = 1;
+    this.pixelRatio = window.devicePixelRatio || 1;
     this.deviceSize = {
       width: Math.round(window.innerWidth * devicePixelRatio),
       height: Math.round(window.innerHeight * devicePixelRatio),
@@ -212,11 +217,15 @@ export class WebShell {
       files: this.files,
       respond: (request, part) => this.post({ type: 'response', request, part }),
     });
+    this.fileSaver = new FileSaver({ ...network, respond: (request, part) => this.data(request, part) });
     this.pendingAsync = 0;
     this.outbox = Promise.resolve();
     this.gestureScale = 1;
     this.text = null;
     this.environment = null;
+    this.basePath = basePath;
+    this.navigation = null;
+    this.presented = false;
   }
 
   // Messages.
@@ -228,10 +237,13 @@ export class WebShell {
 
   post(message) {
     if (!this.launched) return;
+    const density = message.type === 'launch' ? message.environment.density
+      : message.type === 'environment' ? message.update.density : null;
+    const pixelRatio = density == null ? null : density / this.zoom;
     if (this.pendingAsync > 0) {
-      this.outbox = this.outbox.then(() => this.deliver(message));
+      this.outbox = this.outbox.then(() => this.deliver(message, pixelRatio));
     } else {
-      this.deliver(message);
+      this.deliver(message, pixelRatio);
     }
   }
 
@@ -247,10 +259,11 @@ export class WebShell {
       .finally(() => this.pendingAsync--);
   }
 
-  deliver(message) {
+  deliver(message, pixelRatio = null) {
     if (!this.launched) return;
     this.call(() => {
       const out = this.engine.send({ ...message, t: this.time() });
+      if (pixelRatio !== null) this.pixelRatio = pixelRatio;
       if (!this.dirty) this.dirtyRevision++;
       this.dirty = true;
       this.requestTick();
@@ -319,9 +332,10 @@ export class WebShell {
     this.dirty = false;
     this.lastT = Math.max(this.lastT, t);
     this.tickInFlight = true;
+    const pixelRatio = this.pixelRatio;
     this.call(() => this.engine.tick(this.lastT), (out) => {
       this.tickInFlight = false;
-      if (out) this.handleOutput(out);
+      if (out) this.handleOutput(out, pixelRatio);
       else this.planTick();
     });
     // Observe the next requested boundary while the worker is busy.
@@ -346,16 +360,17 @@ export class WebShell {
     if (this.dirty || (this.schedule.vsync && !hidden)) {
       this.requestTick();
     } else if (this.schedule.due !== null && !hidden) {
-      this.dueTimer = setTimeout(() => this.requestTick(), Math.max(0, this.schedule.due - now()));
+      const delay = Math.min(MAX_TIMEOUT_MS, Math.max(0, this.schedule.due - now()));
+      this.dueTimer = setTimeout(() => this.requestTick(), delay);
     }
   }
 
   // Outputs (spec 09 §5).
 
-  handleOutput(out) {
+  handleOutput(out, pixelRatio) {
     switch (out.type) {
       case 'tick':
-        if (out.frame) this.present(out.frame);
+        if (out.frame) this.present(out.frame, pixelRatio);
         for (const request of out.requests) this.request(request);
         for (const { id, consumed } of out.inputs) this.settleInput(Number(id), consumed);
         this.panel.add('runtime', out.diagnostics);
@@ -371,13 +386,35 @@ export class WebShell {
     }
   }
 
-  present(frame) {
+  present(frame, pixelRatio = window.devicePixelRatio || 1) {
     const { width, height } = frame;
     if (width === 0 || height === 0) return;
+    if (!this.presented) {
+      this.presented = true;
+      performance.mark?.('desen:first-frame');
+      if (performance.getEntriesByName?.('desen:startup-start').length) {
+        performance.measure?.('desen:startup', 'desen:startup-start', 'desen:first-frame');
+      }
+    }
+    if (this.engine?.ownsCanvas) {
+      // The worker updates the placeholder's bitmap and natural size together.
+      // A fixed raster scale avoids stretching it between the two threads.
+      this.canvas.style.width = 'auto';
+      this.canvas.style.height = 'auto';
+      this.canvas.style.transformOrigin = '0 0';
+      this.canvas.style.transform = `scale(${1 / pixelRatio})`;
+      return;
+    }
     if (this.canvas.width !== width || this.canvas.height !== height) {
       this.canvas.width = width;
       this.canvas.height = height;
     }
+    // A pending worker frame retains its own raster scale during resize.
+    // Only its viewport changes; stretching the previous bitmap would also
+    // stretch text until the matching frame arrives.
+    this.canvas.style.width = `${width / pixelRatio}px`;
+    this.canvas.style.height = `${height / pixelRatio}px`;
+    this.canvas.style.transform = 'none';
     if (frame.tiles) {
       for (const r of frame.tiles) {
         if (r.width && r.height) this.context.putImageData(new ImageData(r.pixels, r.width, r.height), r.x, r.y);
@@ -421,6 +458,9 @@ export class WebShell {
       case 'open-url':
         window.open(q.url, '_blank', 'noopener,noreferrer');
         break;
+      case 'navigation':
+        this.navigation?.apply(q);
+        break;
       case 'window':
         this.windowRequest(q);
         break;
@@ -447,11 +487,12 @@ export class WebShell {
         this.fetches.delete(q.id);
         this.http.cancel(q.id);
         break;
-      // The browser cannot open its edit menu on request (spec 09 §5.10);
-      // requests answered by `data` need nothing on cancel here.
+      case 'request-cancel':
+        this.fileSaver.cancel(q.id);
+        break;
+      // The browser cannot open its edit menu on request (spec 09 §5.10).
       case 'edit-menu':
       case 'edit-menu-close':
-      case 'request-cancel':
         break;
     }
   }
@@ -592,21 +633,7 @@ export class WebShell {
   }
 
   saveFile(q) {
-    const link = document.createElement('a');
-    link.download = q.name;
-    let objectUrl = null;
-    if (q.content !== null) {
-      objectUrl = URL.createObjectURL(new Blob([q.content]));
-      link.href = objectUrl;
-    } else if (q.url !== null) {
-      link.href = q.url;
-    } else {
-      this.data(q.id, { type: 'error', kind: 'unsupported', message: 'nothing to save' });
-      return;
-    }
-    link.click();
-    if (objectUrl) setTimeout(() => URL.revokeObjectURL(objectUrl), 0);
-    this.data(q.id, { type: 'end', value: null });
+    this.fileSaver.send(q);
   }
 
   async fetchImage(q) {
@@ -665,6 +692,7 @@ export class WebShell {
   // Consumed inputs (spec 09 §5.10): the only default the web shell applies
   // to an unconsumed input is page zoom, which it performs itself.
   settleInput(id, consumed) {
+    this.navigation?.settle(id, consumed);
     const zoom = this.zoomCandidates.get(id);
     this.zoomCandidates.delete(id);
     if (!zoom || consumed) return;
@@ -754,16 +782,19 @@ export class WebShell {
           this.permissions[name] = permissionState(status.state);
           this.refreshEnvironment();
         });
-        return permissionState(status.state);
+        return status;
       } catch {
         return null;
       }
     };
     const media = Boolean(navigator.mediaDevices?.getUserMedia);
-    this.permissions.camera = (await query('camera')) ?? (media ? 'prompt' : 'unsupported');
-    this.permissions.microphone = (await query('microphone')) ?? (media ? 'prompt' : 'unsupported');
+    const [camera, microphone, notifications] = await Promise.all([
+      query('camera'), query('microphone'), 'Notification' in window ? query('notifications') : null,
+    ]);
+    this.permissions.camera = camera ? permissionState(camera.state) : media ? 'prompt' : 'unsupported';
+    this.permissions.microphone = microphone ? permissionState(microphone.state) : media ? 'prompt' : 'unsupported';
     this.permissions.notifications = 'Notification' in window
-      ? (await query('notifications')) ?? permissionState(Notification.permission)
+      ? permissionState(notifications?.state ?? Notification.permission)
       : 'unsupported';
   }
 
@@ -798,7 +829,7 @@ export class WebShell {
       seed: seed[0],
       environment: this.environment,
       storage: this.storageSnapshot(),
-      deepLink: null,
+      deepLink: this.navigation?.route() ?? null,
       cursors: Object.keys(CSS_CURSORS),
     });
   }
@@ -1169,22 +1200,28 @@ export class WebShell {
 
   observeSize() {
     const measure = (entry) => {
-      const box = entry.devicePixelContentBoxSize?.[0];
-      const width = box ? box.inlineSize : Math.round(entry.contentRect.width * devicePixelRatio);
-      const height = box ? box.blockSize : Math.round(entry.contentRect.height * devicePixelRatio);
+      // Layout and presentation share the browser's CSS-to-raster ratio.
+      // A physical display box can differ during viewport emulation.
+      const width = Math.round(entry.contentRect.width * devicePixelRatio);
+      const height = Math.round(entry.contentRect.height * devicePixelRatio);
       this.deviceSize = { width, height };
       this.refreshEnvironment();
     };
     const observer = new ResizeObserver((entries) => entries.forEach(measure));
     try {
-      observer.observe(this.canvas, { box: 'device-pixel-content-box' });
+      observer.observe(document.documentElement, { box: 'device-pixel-content-box' });
     } catch {
-      observer.observe(this.canvas);
+      observer.observe(document.documentElement);
     }
     // devicePixelRatio changes (moving between screens, browser zoom).
     const watchRatio = () => {
       const query = window.matchMedia(`(resolution: ${devicePixelRatio}dppx)`);
       query.addEventListener('change', () => {
+        const viewport = document.documentElement.getBoundingClientRect();
+        this.deviceSize = {
+          width: Math.round(viewport.width * devicePixelRatio),
+          height: Math.round(viewport.height * devicePixelRatio),
+        };
         this.refreshEnvironment();
         watchRatio();
       }, { once: true });
@@ -1193,6 +1230,8 @@ export class WebShell {
   }
 
   listen() {
+    this.navigation = new BrowserNavigation({ basePath: this.basePath, input: (kind) => this.input(kind) });
+    this.navigation.listen();
     const canvas = this.canvas;
     for (const type of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'pointerleave']) {
       canvas.addEventListener(type, (e) => this.onPointer(e));
@@ -1273,7 +1312,7 @@ export function queryAddress(params, name, page) {
  * or `start({ bindings })`, like the package's; null when the page names none.
  */
 export function bindingsAddress(options, params, page) {
-  return options.bindings ?? queryAddress(params, 'bindings', page);
+  return Object.hasOwn(options, 'bindings') ? options.bindings : queryAddress(params, 'bindings', page);
 }
 
 // Spec 09 §7.3: when the archive cannot be fetched or does not load, the
@@ -1318,6 +1357,7 @@ export async function loadPackage(shell, archive, { fallback = true, bindings = 
  * name the page's own origin (see `queryAddress`).
  */
 export async function start(options = {}) {
+  performance.mark?.('desen:startup-start');
   const page = location.href;
   const params = new URLSearchParams(location.search);
   const canvas = options.canvas ?? document.getElementById('desen-canvas');
@@ -1327,7 +1367,11 @@ export async function start(options = {}) {
     const bindingsUrl = bindingsAddress(options, params, page);
     const wasmUrl = options.wasm ?? queryAddress(params, 'wasm', page) ?? 'desen_shell_web.wasm';
     const packageUrl = options.package ?? queryAddress(params, 'package', page) ?? 'app.dsnpkg';
-    enginePromise = WorkerEngine.create(new URL(wasmUrl, page).href);
+    const module = compileModule(new URL(wasmUrl, page).href);
+    enginePromise = WorkerEngine.create(module, canvas).then((engine) => {
+      performance.mark?.('desen:module-ready');
+      return engine;
+    });
     const [engine, archive, bindings] = await Promise.all([
       enginePromise,
       fetchBytes(packageUrl).catch((error) => {
@@ -1336,15 +1380,18 @@ export async function start(options = {}) {
       }),
       bindingsUrl === null ? null : fetchBytes(bindingsUrl),
     ]);
-    const shell = new WebShell({ engine, canvas, panel });
+    const shell = new WebShell({ engine, canvas, panel, basePath: options.basePath ?? '/' });
+    performance.mark?.('desen:network-ready');
     shell.safeAreaProbe = document.getElementById('desen-safe-area');
     shell.createTextElements();
     await Promise.all([shell.readLayout(), shell.readPermissions()]);
+    performance.mark?.('desen:environment-ready');
     const fallback = fallbackEnabled(options, params);
     if (!(await loadPackage(shell, archive, { fallback, bindings }))) {
       engine.close();
       return null;
     }
+    performance.mark?.('desen:package-ready');
     shell.listen();
     shell.launch();
     canvas.focus({ preventScroll: true });

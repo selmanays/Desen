@@ -1,7 +1,7 @@
 //! `desen-shell-macos`: runs a Desen package in a macOS window.
 //!
 //! ```text
-//! cargo run -p desen-shell-macos -- --package path/to/design.desen
+//! cargo run -p desen-shell-macos -- --package path/to/desen.package
 //! ```
 
 #![forbid(unsafe_code)]

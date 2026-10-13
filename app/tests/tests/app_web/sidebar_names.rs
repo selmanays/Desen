@@ -38,25 +38,28 @@ fn label(p: &Direct, name: &str) -> String {
 #[test]
 fn a_page_list_name_is_short_and_renames_its_file_without_renaming_the_screen() {
     let mut p = Direct::start();
+    p.press(p.page_row("playground"));
     assert_eq!(label(&p, "playground"), "playground");
     assert_eq!(label(&p, "tool-button"), "tool-button");
-    assert!(p.engine.find(&format!("{ROOT}/sidebar/pages-panel/page-name")).is_none());
+    assert!(p.engine.find(&format!("{EDITOR_ROOT}/.sidebar/pages-panel/page-name")).is_none());
     begin(&mut p, "playground");
     type_name(&mut p, "workbench");
     enter(&mut p);
     assert_eq!(open_page(&p), "pages/workbench.dsn");
     assert_eq!(label(&p, "workbench"), "workbench");
     assert_eq!(layer_names(&p).first().map(String::as_str), Some("playground"));
-    let entry = format!("{ROOT}/sidebar/project-panel/entry/.field/text");
-    assert_eq!(p.tree().node(&entry).value.as_deref(), Some("playground"));
+    let entry = format!("{EDITOR_ROOT}/.sidebar/project-panel/entry/.field/text");
+    assert_eq!(p.tree().node(&entry).value.as_deref(), Some("login"));
     let (x, y) = p.on_canvas(10.0, 10.0);
     p.click(x, y);
     p.key_with("z", Modifiers { ctrl: true, ..Modifiers::default() });
     p.tick();
     p.tick();
-    assert_eq!(open_page(&p), "pages/playground.dsn");
+    assert_eq!(open_page(&p), "pages/login.dsn", "the restored document falls back to its entry");
     assert_eq!(label(&p, "playground"), "playground");
-    assert_eq!(p.tree().node(&entry).value.as_deref(), Some("playground"));
+    p.press(p.page_row("playground"));
+    assert_eq!(layer_names(&p).first().map(String::as_str), Some("playground"));
+    assert_eq!(p.tree().node(&entry).value.as_deref(), Some("login"));
 }
 
 #[test]

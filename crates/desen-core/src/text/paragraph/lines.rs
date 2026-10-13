@@ -216,7 +216,7 @@ fn line_box(p: &Paragraph, line: &mut LineBox, hidden: &[bool]) {
         .filter_map(|g| p.shaped.graphemes.get(g))
         .filter(|gr| !gr.has(TERMINATOR))
         .map(|gr| gr.face)
-        .chain(line.ellipsis.map(|_| p.shaped.ellipsis.face))
+        .chain(line.ellipsis.map(|e| p.ellipsis(line.start, e.at).face))
         .peekable();
     let (mut above, mut below) = (f64::NEG_INFINITY, f64::NEG_INFINITY);
     let drawn_any = faces.peek().is_some();
@@ -287,7 +287,6 @@ fn ellipsize_lines(p: &Paragraph, frame: TextBox, state: &mut LineState) {
     let total = state.lines.len();
     let visible = state.visible;
     let limit = frame.width.unwrap_or(f64::INFINITY);
-    let ellipsis = p.shaped.ellipsis.advance;
     for index in 0..visible {
         let Some(line) = state.lines.get(index).copied() else { continue };
         let hidden_after = index + 1 == visible && visible < total;
@@ -296,7 +295,9 @@ fn ellipsize_lines(p: &Paragraph, frame: TextBox, state: &mut LineState) {
         }
         let mut at = line.content;
         let width = loop {
-            let width = p.width(line.start, at) + if at > line.start { p.tracking } else { 0.0 } + ellipsis;
+            let width = p.width(line.start, at)
+                + if at > line.start { p.tracking_at(at - 1) } else { 0.0 }
+                + p.ellipsis(line.start, at).advance;
             if width <= limit + FIT_EPSILON || at == line.start {
                 break width;
             }
@@ -324,12 +325,11 @@ fn middle_ellipsis(p: &Paragraph, frame: TextBox, state: &mut LineState) {
     };
     let (start, content) = (first.start, tail.content);
     let limit = frame.width.unwrap_or(f64::INFINITY);
-    let (ellipsis, t) = (p.shaped.ellipsis.advance, p.tracking);
     let width = |a: usize, b: usize| {
         p.width(start, a)
-            + if a > start { t } else { 0.0 }
-            + ellipsis
-            + if b < content { t } else { 0.0 }
+            + if a > start { p.tracking_at(a - 1) } else { 0.0 }
+            + p.ellipsis(start, a).advance
+            + if b < content { p.tracking_at(a.saturating_sub(1)) } else { 0.0 }
             + p.width(b, content)
     };
     let (mut a, mut b) = (start, content);
@@ -381,7 +381,6 @@ fn place(p: &Paragraph, frame: TextBox, state: &mut LineState) {
         }
         (TextAlign::Center, _) => Side::Center,
     };
-    let t = p.tracking;
     let LineState { lines, xs, rs, hidden, .. } = state;
     let mut set = |g: usize, x: f64, r: f64| {
         if let (Some(xg), Some(rg)) = (xs.get_mut(g), rs.get_mut(g)) {
@@ -424,7 +423,7 @@ fn place(p: &Paragraph, frame: TextBox, state: &mut LineState) {
             let left = x;
             x += p.shaped.graphemes.get(g).map_or(0.0, |gr| gr.advance);
             if g + 1 < at || has_ellipsis {
-                x += t;
+                x += p.tracking_at(g);
             }
             if justify > 0.0 && p.is_gap(g) && g + 1 < line.fit {
                 x += justify;
@@ -433,9 +432,9 @@ fn place(p: &Paragraph, frame: TextBox, state: &mut LineState) {
         }
         if let Some(e) = line.ellipsis.as_mut() {
             e.x = x;
-            x += p.shaped.ellipsis.advance;
+            x += p.ellipsis(line.start, e.at).advance;
             if resume < line.content {
-                x += t;
+                x += p.tracking_at(e.at.saturating_sub(1));
             }
             for g in at..resume.min(line.end) {
                 set(g, e.x, e.x);
@@ -451,7 +450,7 @@ fn place(p: &Paragraph, frame: TextBox, state: &mut LineState) {
             let left = x;
             x += p.shaped.graphemes.get(g).map_or(0.0, |gr| gr.advance);
             if g + 1 < line.content {
-                x += t;
+                x += p.tracking_at(g);
             }
             set(g, left, x);
         }

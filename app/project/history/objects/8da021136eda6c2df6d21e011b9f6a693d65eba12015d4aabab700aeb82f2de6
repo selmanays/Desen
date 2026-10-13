@@ -1,0 +1,14 @@
+page projects
+
+thing projects
+  thing header
+    thing title
+
+    thing user
+
+    thing back
+
+    thing sign-out
+
+  thing actions
+    thing new

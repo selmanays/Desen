@@ -19,7 +19,7 @@ Design package'ın içeriği Desen diliyle yazılır. Bu doküman dilin onaylanm
 ## Package
 
 ```
-store.desen/
+desen.package/
   package.dsn        manifest: name, version, required engine, dependencies
   contract.dsn       data and actions the design expects from the backend
   types.dsn          types used by the package
@@ -202,7 +202,7 @@ Geliştirici `bindings.json`'da her birini bir endpoint'e bağlar.
 
 ## Diğer kararlar
 
-1. **Dosyalar:** Package bir klasördür (`store.desen/`), dosyaların uzantısı `.dsn`'dir. Bu, önceki JSON biçiminin yerine geçer ([decisions.md](decisions.md) #10).
+1. **Dosyalar:** Package bir klasördür (`desen.package/`), dosyaların uzantısı `.dsn`'dir. Bu, önceki JSON biçiminin yerine geçer ([decisions.md](decisions.md) #10).
 2. **Girinti:** 2 boşluktur; süslü parantezle blok açılmaz.
 3. **Referans işaretleri:** `$` değeri, `@` thing'i, `var()` design variable'ı, `::` başka bir package'ı gösterir.
 4. **Yorumlar:** `//` ile yazılır.

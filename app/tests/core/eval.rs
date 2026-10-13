@@ -8,9 +8,10 @@ use crate::schema::{self, Class};
 use crate::syntax::document::{File, Thing, ThingTree};
 use crate::syntax::node::Node;
 
-const SCREEN: &str = include_str!("../../app.desen/pages/playground.dsn");
-const PROPERTY_ROW: &str = include_str!("../../app.desen/templates/property-row.dsn");
-const SELECTION_MARK: &str = include_str!("../../app.desen/templates/selection-mark.dsn");
+const ACCOUNT_SCREEN: &str = include_str!("../../project/desen.package/pages/playground.dsn");
+const EDITOR_WORKSPACE: &str = include_str!("../../project/desen.package/templates/editor-workspace.dsn");
+const PROPERTY_ROW: &str = include_str!("../../project/desen.package/templates/property-row.dsn");
+const SELECTION_MARK: &str = include_str!("../../project/desen.package/templates/selection-mark.dsn");
 
 fn tree(path: &str, source: &str) -> ThingTree {
     match crate::syntax::parse_file(path, source.as_bytes()) {
@@ -150,10 +151,11 @@ fn screen_env() -> FakeEnv {
         .var("completedResize", Value::None)
         .var("writing", Value::None)
         .var("reading", Value::None)
-        .var("publishReading", Value::None)
+        .var("cloudReading", Value::None)
+        .var("creating", Value::None)
         .var("publishing", Value::None)
         .var("savedDocument", Value::None)
-        .var("store", Value::None)
+        .var("cloud", Value::None)
         .var("saveError", Value::None)
         .var("tool", sym("select"))
         .var("nodes", list(vec![]));
@@ -221,8 +223,8 @@ const MANIFEST: &str =
 /// page at launch. Document things retain independent source identities.
 #[test]
 fn pages_open_the_entry_and_things_have_their_identities() {
-    let screen = tree("pages/playground.dsn", SCREEN);
-    let playground = thing(&screen, "playground");
+    let screen = tree("templates/editor-workspace.dsn", EDITOR_WORKSPACE);
+    let playground = thing(&screen, "editor-workspace");
     let derived = property(playground, "state.derived");
     let mut env = screen_env();
     env.things[0].capabilities.insert(
@@ -263,11 +265,17 @@ fn pages_open_the_entry_and_things_have_their_identities() {
     env.vars.insert("page".into(), text("templates/card.dsn"));
     let locals = derive(&mut env, derived, "open");
     assert_eq!(get_field(locals.get("open").unwrap(), "name"), text("card"));
-    // With no project open, as on a canvas, the document is the empty
-    // package its default gives: no page and nothing to draw.
-    let default = declaration(property(playground, "state.local"), "document");
+    // The account's unopened document is its empty package. The shared
+    // editor receives that document through its public initialDocument
+    // parameter: no page and nothing to draw.
+    let account = tree("pages/playground.dsn", ACCOUNT_SCREEN);
+    let default = declaration(property(thing(&account, "playground"), "state.local"), "document");
     let empty = eval(&mut screen_env(), &mut Locals::new(), &default);
-    let mut env = screen_env().var("document", empty);
+    let initial = declaration(property(playground, "state.local"), "document");
+    let mut env = screen_env().var("initialDocument", empty.clone());
+    let document = eval(&mut env, &mut Locals::new(), &initial);
+    assert_eq!(document, empty);
+    env.vars.insert("document".into(), document);
     let locals = derive(&mut env, derived, "canvases");
     assert_eq!(locals.get("pages"), Some(&list(vec![])));
     assert_eq!(locals.get("canvases"), Some(&list(vec![])));
@@ -278,8 +286,8 @@ fn pages_open_the_entry_and_things_have_their_identities() {
 /// change the drawn root's viewport.
 #[test]
 fn the_canvas_uses_each_roots_bounds_as_its_viewport() {
-    let screen = tree("pages/playground.dsn", SCREEN);
-    let playground = thing(&screen, "playground");
+    let screen = tree("templates/editor-workspace.dsn", EDITOR_WORKSPACE);
+    let playground = thing(&screen, "editor-workspace");
     let derived = property(playground, "state.derived");
     let mut env = screen_env().var("opened", Value::Time(0.0));
     env.things[1].content = Some(rect(40.0, 40.0, 390.0, 844.0));
@@ -321,7 +329,7 @@ fn the_canvas_uses_each_roots_bounds_as_its_viewport() {
 /// its own: the root's authored size lines apply as they are.
 #[test]
 fn the_board_leaves_the_roots_size_to_the_root() {
-    let screen = tree("pages/playground.dsn", SCREEN);
+    let screen = tree("templates/editor-workspace.dsn", EDITOR_WORKSPACE);
     let board = thing(&screen, "board");
     for path in ["geometry.size", "geometry.size.width", "geometry.size.height"] {
         assert!(board.property(path).is_none(), "the board writes {path}");
@@ -374,8 +382,8 @@ fn click_on(canvas: Value, ids: &[&str], selected: Option<&str>, hit: &[&str]) -
 /// As `click`, on a page drawn once for each example, each drawing's nodes
 /// among `ids`.
 fn click_on_examples(canvases: Vec<Value>, ids: &[&str], selected: Option<&str>, hit: &[&str]) -> Value {
-    let screen = tree("pages/playground.dsn", SCREEN);
-    let playground = thing(&screen, "playground");
+    let screen = tree("templates/editor-workspace.dsn", EDITOR_WORKSPACE);
+    let playground = thing(&screen, "editor-workspace");
     let mut env = screen_env().var("canvases", list(canvases));
     if let Some(id) = selected {
         let selection = record(&[("id", text(id)), ("canvas", Value::Boolean(true))]);
@@ -511,7 +519,7 @@ fn a_canvas_click_selects_what_the_design_passes_through() {
 /// size.
 #[test]
 fn the_overlay_frames_the_selected_canvas_node() {
-    let screen = tree("pages/playground.dsn", SCREEN);
+    let screen = tree("templates/editor-workspace.dsn", EDITOR_WORKSPACE);
     let selection = thing(&screen, "selection");
     assert_eq!(property(selection, "structure.instance"), &parse("selection-mark"));
     let derived = property(thing(&screen, "workspace"), "state.derived");
@@ -569,8 +577,8 @@ fn the_overlay_frames_the_selected_canvas_node() {
 
 #[test]
 fn entries_keep_the_assignable_rows() {
-    let screen = tree("pages/playground.dsn", SCREEN);
-    let derived = property(thing(&screen, "playground"), "state.derived");
+    let screen = tree("templates/editor-workspace.dsn", EDITOR_WORKSPACE);
+    let derived = property(thing(&screen, "editor-workspace"), "state.derived");
     let mut env = screen_env();
     env.vars.insert("tokensAvailable".into(), Value::Boolean(false));
     let field = |row: &Value, name: &str| match row {

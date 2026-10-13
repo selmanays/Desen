@@ -414,6 +414,11 @@ pub struct Editor {
     errors: Errors,
 }
 
+#[cfg(test)]
+thread_local! {
+    static FORCE_FULL_EDITS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// What running a command gives before it is judged.
 struct Outcome {
     /// `None` when the command does not touch the document.
@@ -627,7 +632,18 @@ impl Editor {
     /// along (08 §8.2 item 5).
     fn finish(&self, edit: tree::Edit) -> Outcome {
         let tree::Edit { document, map, written, created, opened } = edit;
-        let document = tree::compact_package(&normalize_package(&document));
+        #[cfg(test)]
+        let force_full = FORCE_FULL_EDITS.get();
+        #[cfg(not(test))]
+        let force_full = false;
+        let document = if force_full {
+            tree::compact_package(&normalize_package(&document))
+        } else {
+            tree::compact_edited(
+                crate::syntax::normal::normalize_edited(document, &self.document),
+                &self.document,
+            )
+        };
         let follow = |page: &Page| -> Option<Page> {
             let file = map.map(&page.file())?;
             let next = Page::from_file(&file)?;

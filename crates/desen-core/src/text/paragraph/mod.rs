@@ -1,4 +1,4 @@
-//! Paragraph layout: one text in one style, shaped with the registry's
+//! Paragraph layout: text with resolved styled ranges, shaped with the registry's
 //! faces, broken into lines, aligned and queried (schema/02 TX1–TX11 and
 //! TX14, schema/03 I3 and I9).
 //!
@@ -30,7 +30,7 @@ mod style;
 mod tests;
 
 pub(crate) use cache::ShapeCache;
-pub use style::{Overflow, ParagraphKind, TextAlign, TextStyle, VerticalAlign, Wrapping};
+pub use style::{Overflow, ParagraphKind, TextAlign, TextSpan, TextStyle, VerticalAlign, Wrapping};
 
 use std::ops::Range;
 use std::rc::Rc;
@@ -128,13 +128,20 @@ pub struct TextMetrics {
     pub baseline: f64,
 }
 
-/// A line's glyphs in a buffer [`Paragraph::write_glyphs`] fills: one
-/// `paint::TextRun` each.
+/// Glyphs of one resolved style on a line in the buffer
+/// [`Paragraph::write_glyphs`] fills: one `paint::TextRun` each.
 #[derive(Debug, Clone, PartialEq)]
 pub struct GlyphLine {
     pub line: usize,
     pub baseline: f64,
     pub glyphs: Range<usize>,
+    pub size: f64,
+    /// The resolved span index, or `None` for the thing's base style.
+    pub span: Option<usize>,
+    pub start: usize,
+    pub end: usize,
+    /// The glyph range including its ellipsis, in content-box px.
+    pub bounds: Rect64,
 }
 
 /// `content.text.decoration.line`, and the underline of IME preedit text.
@@ -145,7 +152,7 @@ pub enum DecorationLine {
     Overline,
 }
 
-/// A decoration on one line, with the requested family's metrics (TX7):
+/// A decoration on one line, with its face's metrics (TX7):
 /// `offset` is its top edge down from the baseline.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DecorationSpan {
@@ -161,7 +168,9 @@ pub struct DecorationSpan {
 pub struct Paragraph {
     style: TextStyle,
     kind: ParagraphKind,
-    tracking: f64,
+    spans: Vec<TextSpan>,
+    tracking: Vec<f64>,
+    tracking_pen: Vec<f64>,
     /// The text shaped in the style; a `ShapeCache` shares it between the
     /// paragraphs of one text and shaping style.
     shaped: Rc<Shaped>,
@@ -174,16 +183,34 @@ impl Paragraph {
     /// Shapes `text` (NFC, as every text in the engine) in `style`. The
     /// paragraph starts laid out in an unbounded box.
     pub fn new(fonts: &FontRegistry, text: &str, style: &TextStyle, kind: ParagraphKind) -> Paragraph {
+        Self::new_spans(fonts, text, style, kind, &[])
+    }
+
+    pub fn new_spans(
+        fonts: &FontRegistry,
+        text: &str,
+        style: &TextStyle,
+        kind: ParagraphKind,
+        spans: &[TextSpan],
+    ) -> Paragraph {
         let style = style.effective(kind);
-        let shaped = shaping::shape_text(fonts, Rc::from(text), &ShapeStyle::of(&style));
-        Paragraph::with_shaped(Rc::new(shaped), style, kind)
+        let ranges = shaping::shape_ranges(spans, ShapeStyle::of(&style));
+        let shaped = shaping::shape_text_spans(fonts, Rc::from(text), &ShapeStyle::of(&style), &ranges);
+        Paragraph::with_shaped(Rc::new(shaped), style, kind, spans)
     }
 
     /// The paragraph of a text shaped in `ShapeStyle::of(&style)`, where
     /// `style` is already effective for `kind`.
-    fn with_shaped(shaped: Rc<Shaped>, style: TextStyle, kind: ParagraphKind) -> Paragraph {
+    fn with_shaped(
+        shaped: Rc<Shaped>,
+        style: TextStyle,
+        kind: ParagraphKind,
+        spans: &[TextSpan],
+    ) -> Paragraph {
         let mut paragraph = Paragraph {
-            tracking: style.tracking_px(),
+            spans: spans.to_vec(),
+            tracking: Vec::new(),
+            tracking_pen: Vec::new(),
             style,
             kind,
             shaped,
@@ -191,6 +218,14 @@ impl Paragraph {
             min_content: 0.0,
             state: LineState::default(),
         };
+        let mut pen = 0.0;
+        paragraph.tracking_pen.push(pen);
+        for g in 0..paragraph.grapheme_count() {
+            let tracking = paragraph.span_at(g).map_or(style.tracking_px(), |s| s.style.tracking_px());
+            paragraph.tracking.push(tracking);
+            pen += tracking;
+            paragraph.tracking_pen.push(pen);
+        }
         paragraph.max_content = paragraph.compute_max_content();
         // Negative tracking can make a word wider than its whole line.
         paragraph.min_content = paragraph.compute_min_content().min(paragraph.max_content);
@@ -205,6 +240,32 @@ impl Paragraph {
     /// The effective style (TX14 applied, numbers sanitized).
     pub fn style(&self) -> &TextStyle {
         &self.style
+    }
+
+    pub fn spans(&self) -> &[TextSpan] {
+        &self.spans
+    }
+
+    pub(crate) fn update_spans(&mut self, spans: &[TextSpan]) {
+        self.spans.clear();
+        self.spans.extend_from_slice(spans);
+    }
+
+    fn span_index(&self, g: usize) -> Option<usize> {
+        let i = self.spans.partition_point(|s| s.start <= g).checked_sub(1)?;
+        self.spans.get(i).filter(|s| g < s.end).map(|_| i)
+    }
+
+    fn span_at(&self, g: usize) -> Option<&TextSpan> {
+        self.span_index(g).and_then(|i| self.spans.get(i))
+    }
+
+    fn tracking_at(&self, g: usize) -> f64 {
+        self.tracking.get(g).copied().unwrap_or(self.style.tracking_px())
+    }
+
+    fn ellipsis(&self, start: usize, at: usize) -> &shaping::Piece {
+        if at > start { self.shaped.ellipsis_at(at - 1) } else { &self.shaped.ellipsis }
     }
 
     pub fn kind(&self) -> ParagraphKind {
@@ -246,7 +307,8 @@ impl Paragraph {
         if e <= a {
             return 0.0;
         }
-        self.pen_at(e) - self.pen_at(a) + self.tracking * ((e - a) as f64 - 1.0)
+        self.pen_at(e) - self.pen_at(a) + self.tracking_pen.get(e - 1).copied().unwrap_or(0.0)
+            - self.tracking_pen.get(a).copied().unwrap_or(0.0)
     }
 
     /// The width of `a..b` for fitting: hanging spaces at its end excluded.
@@ -534,7 +596,7 @@ impl Paragraph {
         let mut g = l.start;
         while g < l.content {
             if let Some(e) = l.ellipsis.filter(|e| e.at == g) {
-                if x < e.x + self.shaped.ellipsis.advance / 2.0 {
+                if x < e.x + self.ellipsis(l.start, e.at).advance / 2.0 {
                     return hit(g, Affinity::Downstream);
                 }
                 g = e.resume.max(g + 1);
@@ -587,59 +649,141 @@ impl Paragraph {
         }
     }
 
+    /// Visible glyph-range rectangles in grapheme indices, excluding line
+    /// terminators and text hidden by truncation (TX6, TX12).
+    pub fn range_rects(&self, start: usize, end: usize, out: &mut Vec<Rect64>) {
+        for line in self.state.lines.iter().take(self.drawn_lines()) {
+            let mut g = start.max(line.start);
+            let end = end.min(line.content);
+            while g < end {
+                while g < end && self.state.hidden.get(g).copied().unwrap_or(false) {
+                    g += 1;
+                }
+                let first = g;
+                while g < end && !self.state.hidden.get(g).copied().unwrap_or(false) {
+                    g += 1;
+                }
+                if first < g {
+                    let x = self.caret_x(line, first);
+                    let width = self.caret_x(line, g) - x;
+                    if width > 0.0 {
+                        out.push(Rect64::new(x, line.top, width, line.height()));
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn range_visible(&self, start: usize, end: usize) -> bool {
+        if start >= end || end > self.grapheme_count() {
+            return false;
+        }
+        (start..end).all(|g| {
+            if self.state.hidden.get(g).copied().unwrap_or(false) {
+                return false;
+            }
+            let line = self.line_index(g, Affinity::Downstream);
+            if line >= self.drawn_lines() {
+                return false;
+            }
+            let Some(line) = self.state.lines.get(line) else {
+                return false;
+            };
+            if self.clips() {
+                let left = self.state.xs.get(g).copied().unwrap_or(line.x);
+                let right = self.state.rs.get(g).copied().unwrap_or(left);
+                self.state.frame.width.is_none_or(|w| left >= 0.0 && right <= w)
+                    && self
+                        .state
+                        .frame
+                        .height
+                        .is_none_or(|h| line.top >= 0.0 && line.top + line.height() <= h)
+            } else {
+                true
+            }
+        })
+    }
+
     /// The spans of a decoration over `start..end` on the drawn lines,
     /// without hanging spaces and line breaks (TX7; I3's preedit underline).
     pub fn decorations(&self, start: usize, end: usize, kind: DecorationLine, out: &mut Vec<DecorationSpan>) {
         let (a, b) = (self.boundary(start.min(end)), self.boundary(start.max(end)));
-        let Some(face) = self.shaped.faces.first() else { return };
-        let (offset, thickness) = match kind {
-            DecorationLine::Underline => face.underline,
-            DecorationLine::Strikethrough => face.strikeout,
-            DecorationLine::Overline => (-face.ascent + 0.0, face.underline.1),
-        };
         for (index, line) in self.state.lines.iter().enumerate().take(self.drawn_lines()) {
-            let (s, e) = (a.max(line.start), b.min(line.content));
-            if s >= e {
+            self.decoration_range(index, line, a.max(line.start), b.min(line.content), kind, out);
+        }
+    }
+
+    fn decoration_range(
+        &self,
+        index: usize,
+        line: &LineBox,
+        start: usize,
+        end: usize,
+        kind: DecorationLine,
+        out: &mut Vec<DecorationSpan>,
+    ) {
+        let mut first = start;
+        while first < end {
+            if self.state.hidden.get(first).copied().unwrap_or(false) {
+                first += 1;
                 continue;
             }
-            let x0 = self.caret_x(line, s);
-            let x1 = self.caret_x(line, e);
-            if x1 > x0 {
-                out.push(DecorationSpan {
-                    line: index,
-                    x: x0,
-                    width: x1 - x0,
-                    baseline: line.baseline(),
-                    offset,
-                    thickness,
-                });
+            let face_index = self.shaped.graphemes.get(first).map_or(0, |g| g.face);
+            let mut last = first + 1;
+            while last < end
+                && !self.state.hidden.get(last).copied().unwrap_or(false)
+                && self.shaped.graphemes.get(last).is_some_and(|g| g.face == face_index)
+            {
+                last += 1;
             }
+            if let Some(face) = self.shaped.faces.get(face_index) {
+                let (offset, thickness) = match kind {
+                    DecorationLine::Underline => face.underline,
+                    DecorationLine::Strikethrough => face.strikeout,
+                    DecorationLine::Overline => (-face.ascent + 0.0, face.underline.1),
+                };
+                let x0 = self.caret_x(line, first);
+                let x1 = self.caret_x(line, last);
+                if x1 > x0 {
+                    out.push(DecorationSpan {
+                        line: index,
+                        x: x0,
+                        width: x1 - x0,
+                        baseline: line.baseline(),
+                        offset,
+                        thickness,
+                    });
+                }
+            }
+            first = last;
         }
     }
 
     // --- glyphs -------------------------------------------------------------
 
     /// Appends the drawn lines' glyphs, moved by `origin` (the content box
-    /// in the painted node's px), to `glyphs`, and one [`GlyphLine`] per
-    /// line with glyphs to `lines`. Nothing is drawn at size 0.
+    /// in the painted node's px), to `glyphs`, and their style ranges to
+    /// `lines`. Nothing is drawn for a range at size 0.
     pub fn write_glyphs(&self, origin: Point64, glyphs: &mut Vec<Glyph>, lines: &mut Vec<GlyphLine>) {
-        if self.style.size <= 0.0 {
-            return;
-        }
         for (index, line) in self.state.lines.iter().enumerate().take(self.drawn_lines()) {
-            let first = glyphs.len();
             let mut ellipsis_done = false;
             for g in line.start..line.end {
                 if let Some(e) = line.ellipsis.filter(|e| e.at == g) {
-                    self.push_ellipsis(e.x, origin, glyphs);
+                    self.push_ellipsis(line, e, index, origin, glyphs, lines);
                     ellipsis_done = true;
                 }
                 if self.state.hidden.get(g).copied().unwrap_or(false) {
                     continue;
                 }
                 let Some(gr) = self.shaped.graphemes.get(g) else { continue };
+                let size = self.shaped.faces.get(gr.face).map_or(0.0, |f| f.size);
+                if size <= 0.0 {
+                    continue;
+                }
                 let face = self.shaped.faces.get(gr.face).map_or(u32::MAX, |f| f.id.0);
                 let x = self.state.xs.get(g).copied().unwrap_or(0.0);
+                let right = self.state.rs.get(g).copied().unwrap_or(x);
+                let first = glyphs.len();
                 for piece in self.shaped.glyphs.get(gr.glyph_start..gr.glyph_end).unwrap_or_default() {
                     glyphs.push(Glyph {
                         face,
@@ -648,30 +792,125 @@ impl Paragraph {
                         dy: piece.dy,
                     });
                 }
+                Self::glyph_line(
+                    GlyphLine {
+                        line: index,
+                        baseline: origin.y + line.baseline(),
+                        glyphs: first..glyphs.len(),
+                        size,
+                        span: self.span_index(g),
+                        start: g,
+                        end: g + 1,
+                        bounds: Rect64::new(x, line.top, (right - x).max(0.0), line.height()),
+                    },
+                    lines,
+                );
             }
             if let Some(e) = line.ellipsis.filter(|_| !ellipsis_done) {
-                self.push_ellipsis(e.x, origin, glyphs);
-            }
-            if glyphs.len() > first {
-                lines.push(GlyphLine {
-                    line: index,
-                    baseline: origin.y + line.baseline(),
-                    glyphs: first..glyphs.len(),
-                });
+                self.push_ellipsis(line, e, index, origin, glyphs, lines);
             }
         }
     }
 
-    fn push_ellipsis(&self, x: f64, origin: Point64, glyphs: &mut Vec<Glyph>) {
-        let ellipsis = &self.shaped.ellipsis;
+    fn glyph_line(candidate: GlyphLine, lines: &mut Vec<GlyphLine>) {
+        if candidate.glyphs.is_empty() {
+            return;
+        }
+        if let Some(previous) = lines.last_mut()
+            && previous.line == candidate.line
+            && previous.span == candidate.span
+            && previous.size == candidate.size
+            && previous.glyphs.end == candidate.glyphs.start
+        {
+            previous.glyphs.end = candidate.glyphs.end;
+            previous.end = candidate.end;
+            let right =
+                (previous.bounds.x + previous.bounds.width).max(candidate.bounds.x + candidate.bounds.width);
+            previous.bounds.x = previous.bounds.x.min(candidate.bounds.x);
+            previous.bounds.width = right - previous.bounds.x;
+        } else {
+            lines.push(candidate);
+        }
+    }
+
+    fn push_ellipsis(
+        &self,
+        line: &LineBox,
+        e: lines::Ellipsis,
+        index: usize,
+        origin: Point64,
+        glyphs: &mut Vec<Glyph>,
+        lines: &mut Vec<GlyphLine>,
+    ) {
+        let ellipsis = self.ellipsis(line.start, e.at);
         let face = self.shaped.faces.get(ellipsis.face).map_or(u32::MAX, |f| f.id.0);
+        let size = self.shaped.faces.get(ellipsis.face).map_or(0.0, |f| f.size);
+        if size <= 0.0 {
+            return;
+        }
+        let first = glyphs.len();
         for piece in &ellipsis.glyphs {
             glyphs.push(Glyph {
                 face,
                 glyph: u32::from(piece.glyph),
-                x: origin.x + x + piece.dx,
+                x: origin.x + e.x + piece.dx,
                 dy: piece.dy,
             });
+        }
+        let start = if e.at > line.start { e.at - 1 } else { e.at };
+        Self::glyph_line(
+            GlyphLine {
+                line: index,
+                baseline: origin.y + line.baseline(),
+                glyphs: first..glyphs.len(),
+                size,
+                span: (e.at > line.start).then(|| self.span_index(start)).flatten(),
+                start,
+                end: e.at,
+                bounds: Rect64::new(e.x, line.top, ellipsis.advance, line.height()),
+            },
+            lines,
+        );
+    }
+
+    /// Decoration geometry for a painted style range, including an ellipsis.
+    pub fn glyph_decorations(&self, range: &GlyphLine, kind: DecorationLine, out: &mut Vec<DecorationSpan>) {
+        let first = out.len();
+        if let Some(line) = self.state.lines.get(range.line) {
+            self.decoration_range(
+                range.line,
+                line,
+                range.start.max(line.start),
+                range.end.min(line.content),
+                kind,
+                out,
+            );
+        }
+        if out.len() > first
+            && let Some(last) = out.last_mut()
+        {
+            last.width = (range.bounds.x + range.bounds.width - last.x).max(last.width);
+        } else if range.bounds.width > 0.0 {
+            let face_index = if range.start < range.end {
+                self.shaped.graphemes.get(range.start).map_or(self.shaped.ellipsis.face, |g| g.face)
+            } else {
+                self.shaped.ellipsis.face
+            };
+            if let Some(face) = self.shaped.faces.get(face_index) {
+                let (offset, thickness) = match kind {
+                    DecorationLine::Underline => face.underline,
+                    DecorationLine::Strikethrough => face.strikeout,
+                    DecorationLine::Overline => (-face.ascent, face.underline.1),
+                };
+                out.push(DecorationSpan {
+                    line: range.line,
+                    x: range.bounds.x,
+                    width: range.bounds.width,
+                    baseline: self.state.lines.get(range.line).map_or(0.0, LineBox::baseline),
+                    offset,
+                    thickness,
+                });
+            }
         }
     }
 

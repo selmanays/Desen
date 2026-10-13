@@ -20,7 +20,10 @@
 //! from the slots, so the checks a frame makes of every node stay on small
 //! slots.
 
+use std::collections::HashMap;
 use std::fmt;
+use std::hash::Hash;
+use std::rc::Rc;
 
 /// A node handle. Stale handles (to removed nodes) are detected by
 /// generation and read as `ReadError::Removed`.
@@ -58,8 +61,13 @@ pub enum ReadError<E> {
 
 /// Supplies the value of derived nodes. `compute` may read other nodes
 /// through `graph`; those reads become the node's dependencies.
-pub trait Compute<V, E> {
-    fn compute(&mut self, graph: &mut Graph<V, E>, node: NodeId) -> Result<V, ReadError<E>>;
+pub trait Compute<V, E, P = ()> {
+    fn compute(&mut self, graph: &mut Graph<V, E, P>, node: NodeId) -> Result<V, ReadError<E>>;
+
+    /// A borrowed, safe-to-retain projection; unsupported values stay whole.
+    fn project<'v>(&self, _value: &'v V, _key: &P) -> Option<&'v V> {
+        None
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -101,6 +109,8 @@ struct Slot<V, E> {
 struct Marks {
     /// In `stale_eager`, until the next `take_stale_eager`.
     queued: bool,
+    /// The last computation failed, even if an older success is retained.
+    retrying: bool,
     /// The holes in the slot's `readers`.
     holes: u32,
     /// While `relink` runs: 1 plus this node's place in the old
@@ -142,9 +152,72 @@ struct Read {
 
 /// A running computation.
 #[derive(Debug)]
-struct Frame {
+struct Frame<V, P> {
     token: u64,
     reads: Vec<Read>,
+    warm: bool,
+    projections: Vec<Observed<V, P>>,
+}
+
+/// A reservation can be refined once, in the computation that made it.
+#[derive(Debug)]
+pub struct ReadTicket {
+    owner: Rc<()>,
+    frame: u64,
+    at: usize,
+    version: u64,
+}
+
+#[derive(Debug)]
+struct Observed<V, P> {
+    at: usize,
+    pending: usize,
+    fields: Fields<V, P>,
+}
+
+#[derive(Debug)]
+enum Fields<V, P> {
+    Empty,
+    One(P, V),
+    Many { entries: Vec<(P, V)>, index: HashMap<P, usize> },
+}
+
+impl<V, P: Clone + Eq + Hash> Fields<V, P> {
+    fn contains(&self, key: &P) -> bool {
+        match self {
+            Self::Empty => false,
+            Self::One(old, _) => old == key,
+            Self::Many { index, .. } => index.contains_key(key),
+        }
+    }
+
+    fn insert(&mut self, key: P, value: V) {
+        match self {
+            Self::Empty => *self = Self::One(key, value),
+            Self::One(_, _) => {
+                let Self::One(old, observed) = std::mem::replace(self, Self::Empty) else { return };
+                let index = [(old.clone(), 0), (key.clone(), 1)].into_iter().collect();
+                *self = Self::Many { entries: vec![(old, observed), (key, value)], index };
+            }
+            Self::Many { entries, index } => {
+                index.insert(key.clone(), entries.len());
+                entries.push((key, value));
+            }
+        }
+    }
+
+    fn unchanged<E, C: Compute<V, E, P> + ?Sized>(&self, value: &V, compute: &C) -> bool
+    where
+        V: PartialEq,
+    {
+        match self {
+            Self::Empty => false,
+            Self::One(key, old) => compute.project(value, key) == Some(old),
+            Self::Many { entries, .. } => {
+                entries.iter().all(|(key, old)| compute.project(value, key) == Some(old))
+            }
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -155,7 +228,7 @@ struct UndoEntry<V, E> {
 
 /// The graph of one running package.
 #[derive(Debug)]
-pub struct Graph<V, E> {
+pub struct Graph<V, E, P = ()> {
     slots: Vec<Slot<V, E>>,
     /// Parallel to `slots`.
     marks: Vec<Marks>,
@@ -164,7 +237,10 @@ pub struct Graph<V, E> {
     /// value never reuses a version some reader has already seen.
     clock: u64,
     /// Nodes being computed, innermost last, with the reads recorded so far.
-    frames: Vec<Frame>,
+    frames: Vec<Frame<V, P>>,
+    /// Only warm computations with projected reads allocate this side table.
+    projections: HashMap<NodeId, Vec<Observed<V, P>>>,
+    owner: Rc<()>,
     /// The last frame's token; every frame gets a new one.
     tokens: u64,
     /// Emptied read lists of ended frames, for the next ones.
@@ -178,13 +254,13 @@ pub struct Graph<V, E> {
     changes: u64,
 }
 
-impl<V: Clone + PartialEq, E: Clone + PartialEq> Default for Graph<V, E> {
+impl<V: Clone + PartialEq, E: Clone + PartialEq, P: Clone + Eq + Hash> Default for Graph<V, E, P> {
     fn default() -> Self {
         Graph::new()
     }
 }
 
-impl<V: Clone + PartialEq, E: Clone + PartialEq> Graph<V, E> {
+impl<V: Clone + PartialEq, E: Clone + PartialEq, P: Clone + Eq + Hash> Graph<V, E, P> {
     pub fn new() -> Self {
         Graph {
             slots: Vec::new(),
@@ -192,6 +268,8 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq> Graph<V, E> {
             free: Vec::new(),
             clock: 0,
             frames: Vec::new(),
+            projections: HashMap::new(),
+            owner: Rc::new(()),
             tokens: 0,
             spare: Vec::new(),
             savepoints: Vec::new(),
@@ -334,6 +412,17 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq> Graph<V, E> {
         self.len() == 0
     }
 
+    /// Whether a read would become a computed node's dependency.
+    pub(crate) fn is_computing(&self) -> bool {
+        !self.frames.is_empty()
+    }
+
+    /// Whether a source still has computed readers. Unlinked holes do
+    /// not keep an external source, such as a clock, alive.
+    pub(crate) fn has_readers(&self, id: NodeId) -> bool {
+        self.slot(id).is_some_and(|slot| slot.readers.len() > self.marks[id.index()].holes as usize)
+    }
+
     /// Removes a node. Its dependents become stale; reading the removed id
     /// yields `ReadError::Removed`.
     pub fn remove(&mut self, id: NodeId) {
@@ -341,6 +430,7 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq> Graph<V, E> {
             return;
         }
         self.changes += 1;
+        self.projections.remove(&id);
         let Some(slot) = self.slot_mut(id) else { return };
         slot.live = false;
         slot.generation = slot.generation.wrapping_add(1);
@@ -383,31 +473,121 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq> Graph<V, E> {
 
     /// Reads a node's value without recording a dependency when no
     /// computation is running, or as a dependency of the running one.
-    pub fn read<C: Compute<V, E> + ?Sized>(
+    pub fn read<C: Compute<V, E, P> + ?Sized>(
         &mut self,
         id: NodeId,
         compute: &mut C,
     ) -> Result<V, ReadError<E>> {
+        self.read_value(id, compute, false).map(|(value, _)| value)
+    }
+
+    /// Reserve the normal read position before evaluating a selector. Only a
+    /// previously successful consumer can refine it; a cold read stays whole.
+    pub(crate) fn read_deferred<C: Compute<V, E, P> + ?Sized>(
+        &mut self,
+        id: NodeId,
+        compute: &mut C,
+    ) -> Result<(V, Option<ReadTicket>), ReadError<E>> {
+        self.read_value(id, compute, true)
+    }
+
+    fn read_value<C: Compute<V, E, P> + ?Sized>(
+        &mut self,
+        id: NodeId,
+        compute: &mut C,
+        deferred: bool,
+    ) -> Result<(V, Option<ReadTicket>), ReadError<E>> {
         self.ensure(id, compute)?;
         let slot = self.slot(id).ok_or(ReadError::Removed)?;
         let version = slot.version;
         let result = slot.result.clone();
+        let mut ticket = None;
         if let Some(frame) = self.frames.last_mut()
             && let Some(marks) = self.marks.get_mut(id.index as usize)
-            && marks.read_by != frame.token
         {
-            frame.reads.push(Read { node: id, version, outer: marks.read_by });
-            marks.read_by = frame.token;
+            let first = marks.read_by != frame.token;
+            let at = if first {
+                let at = frame.reads.len();
+                frame.reads.push(Read { node: id, version, outer: marks.read_by });
+                marks.read_by = frame.token;
+                Some(at)
+            } else {
+                None
+            };
+            if deferred && frame.warm && matches!(&result, Some(Ok(_))) {
+                let at = at.unwrap_or_else(|| {
+                    frame.reads.iter().position(|read| read.node == id).unwrap_or(frame.reads.len())
+                });
+                let observed = frame.projections.iter().position(|observed| observed.at == at);
+                let entry = if first {
+                    frame.projections.push(Observed { at, pending: 0, fields: Fields::Empty });
+                    frame.projections.last_mut()
+                } else {
+                    observed.and_then(|i| frame.projections.get_mut(i))
+                };
+                if let Some(entry) = entry {
+                    entry.pending += 1;
+                    ticket = Some(ReadTicket { owner: self.owner.clone(), frame: frame.token, at, version });
+                }
+            } else if let Some(i) = frame
+                .projections
+                .iter()
+                .position(|observed| frame.reads.get(observed.at).is_some_and(|read| read.node == id))
+            {
+                frame.projections.swap_remove(i);
+            }
         }
         match result {
-            Some(Ok(value)) => Ok(value),
+            Some(Ok(value)) => Ok((value, ticket)),
             Some(Err(error)) => Err(ReadError::Failed(error)),
             None => Err(ReadError::Removed),
         }
     }
 
+    pub(crate) fn refine<C: Compute<V, E, P> + ?Sized>(
+        &mut self,
+        ticket: ReadTicket,
+        value: &V,
+        key: Option<P>,
+        compute: &C,
+    ) {
+        if !Rc::ptr_eq(&self.owner, &ticket.owner) {
+            return;
+        }
+        let version = self
+            .frames
+            .last()
+            .and_then(|frame| frame.reads.get(ticket.at))
+            .and_then(|read| self.version(read.node));
+        let Some(frame) = self.frames.last_mut().filter(|frame| frame.token == ticket.frame) else { return };
+        let Some(i) = frame.projections.iter().position(|observed| observed.at == ticket.at) else { return };
+        if version != Some(ticket.version)
+            || frame.reads.get(ticket.at).is_none_or(|read| read.version != ticket.version)
+        {
+            frame.projections.swap_remove(i);
+            return;
+        }
+        let entry = &mut frame.projections[i];
+        if let Some(key) = key {
+            if entry.fields.contains(&key) {
+                entry.pending -= 1;
+                return;
+            }
+            if let Some(observed) = compute.project(value, &key) {
+                entry.fields.insert(key, observed.clone());
+                entry.pending -= 1;
+                return;
+            }
+        }
+        frame.projections.swap_remove(i);
+    }
+
     /// Brings a node up to date without recording a dependency.
-    fn ensure<C: Compute<V, E> + ?Sized>(&mut self, id: NodeId, compute: &mut C) -> Result<(), ReadError<E>> {
+    fn ensure<C: Compute<V, E, P> + ?Sized>(
+        &mut self,
+        id: NodeId,
+        compute: &mut C,
+    ) -> Result<(), ReadError<E>> {
         let (kind, state) = match self.slot(id) {
             Some(slot) => (slot.kind, slot.state),
             None => return Err(ReadError::Removed),
@@ -434,7 +614,7 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq> Graph<V, E> {
 
     /// Pulls the node's recorded dependencies in order and reports whether
     /// any of them now has a different version.
-    fn deps_changed<C: Compute<V, E> + ?Sized>(
+    fn deps_changed<C: Compute<V, E, P> + ?Sized>(
         &mut self,
         id: NodeId,
         compute: &mut C,
@@ -445,7 +625,7 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq> Graph<V, E> {
         }
         let deps = self.slot(id).map(|slot| slot.deps.clone()).unwrap_or_default();
         let mut changed = false;
-        for Dep { node: dep, version: seen, .. } in deps {
+        for (at, Dep { node: dep, version: seen, .. }) in deps.into_iter().enumerate() {
             match self.ensure(dep, compute) {
                 Ok(()) => {}
                 Err(ReadError::Removed) => {
@@ -461,8 +641,23 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq> Graph<V, E> {
                 Err(ReadError::Failed(_)) => {}
             }
             if self.version(dep) != Some(seen) {
-                changed = true;
-                break;
+                let unchanged = self
+                    .projections
+                    .get(&id)
+                    .and_then(|observed| observed.iter().find(|observed| observed.at == at))
+                    .is_some_and(|observed| {
+                        self.slot(dep).and_then(|slot| slot.result.as_ref()).is_some_and(
+                            |result| matches!(result, Ok(value) if observed.fields.unchanged(value, compute)),
+                        )
+                    });
+                if !unchanged {
+                    changed = true;
+                    break;
+                }
+                let version = self.version(dep).unwrap_or(seen);
+                if let Some(edge) = self.slot_mut(id).and_then(|slot| slot.deps.get_mut(at)) {
+                    edge.version = version;
+                }
             }
         }
         if let Some(slot) = self.slot_mut(id) {
@@ -471,7 +666,7 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq> Graph<V, E> {
         Ok(changed)
     }
 
-    fn recompute<C: Compute<V, E> + ?Sized>(
+    fn recompute<C: Compute<V, E, P> + ?Sized>(
         &mut self,
         id: NodeId,
         compute: &mut C,
@@ -481,9 +676,23 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq> Graph<V, E> {
         }
         self.tokens += 1;
         let reads = self.spare.pop().unwrap_or_default();
-        self.frames.push(Frame { token: self.tokens, reads });
+        let warm = self.slot(id).is_some_and(|slot| matches!(slot.result, Some(Ok(_))))
+            && self.marks_mut(id).is_some_and(|marks| !marks.retrying);
+        let mut projections = self.projections.remove(&id).unwrap_or_default();
+        projections.clear();
+        self.frames.push(Frame { token: self.tokens, reads, warm, projections });
         let outcome = compute.compute(self, id);
-        let mut reads = self.frames.pop().map(|frame| frame.reads).unwrap_or_default();
+        if let Some(marks) = self.marks_mut(id) {
+            marks.retrying = outcome.is_err();
+        }
+        let frame = self.frames.pop();
+        let (mut reads, mut projections) =
+            frame.map(|frame| (frame.reads, frame.projections)).unwrap_or_default();
+        if outcome.is_ok() {
+            projections.retain(|observed| observed.pending == 0 && !matches!(observed.fields, Fields::Empty));
+        } else {
+            projections.clear();
+        }
         for read in &reads {
             if let Some(marks) = self.marks_mut(read.node) {
                 marks.read_by = read.outer;
@@ -493,6 +702,9 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq> Graph<V, E> {
         reads.clear();
         self.spare.push(reads);
         let Some(deps) = deps else { return Err(ReadError::Removed) };
+        if !projections.is_empty() {
+            self.projections.insert(id, projections);
+        }
 
         let result = match outcome {
             Ok(value) => Ok(value),
@@ -778,6 +990,62 @@ mod tests {
         let b = rule(&mut formulas, &mut graph, move |g, f| g.read(a, f));
         formulas.rules.insert(a, Box::new(move |g: &mut G, f: &mut Formulas| g.read(b, f)));
         assert_eq!(Runner(&mut formulas).read(&mut graph, a), Err(ReadError::Cycle));
+        use crate::value::Value;
+        struct Projector {
+            data: NodeId,
+            mode: NodeId,
+            runs: usize,
+        }
+        impl Compute<Value, String, String> for Projector {
+            fn project<'v>(&self, value: &'v Value, key: &String) -> Option<&'v Value> {
+                let Value::Record(record) = value else { return None };
+                record.get(key)
+            }
+            fn compute(
+                &mut self,
+                g: &mut Graph<Value, String, String>,
+                node: NodeId,
+            ) -> Result<Value, ReadError<String>> {
+                self.runs += 1;
+                match g.read(self.mode, self)? {
+                    Value::Number(1.0) => return g.read(node, self),
+                    Value::Number(2.0) => return Err(ReadError::Removed),
+                    _ => {}
+                }
+                let (value, ticket) = g.read_deferred(self.data, self)?;
+                if let Some(ticket) = ticket {
+                    g.refine(ticket, &value, Some("a".into()), self);
+                }
+                Ok(match value {
+                    Value::Record(record) => record.get("a").cloned().unwrap_or(Value::None),
+                    _ => Value::None,
+                })
+            }
+        }
+        let data = |unused| {
+            Value::record(
+                [(Rc::from("a"), Value::Number(1.0)), (Rc::from("unused"), Value::Number(unused))]
+                    .into_iter()
+                    .collect(),
+            )
+        };
+        for failure in [1.0, 2.0] {
+            let mut g = Graph::new();
+            let mut p = Projector { data: g.cell(data(0.0)), mode: g.cell(Value::Number(0.0)), runs: 0 };
+            let node = g.derived();
+            assert_eq!(g.read(node, &mut p), Ok(Value::Number(1.0)));
+            g.write(p.data, data(1.0));
+            assert_eq!(g.read(node, &mut p), Ok(Value::Number(1.0)));
+            g.write(p.mode, Value::Number(failure));
+            assert!(g.read(node, &mut p).is_err());
+            g.write(p.mode, Value::Number(0.0));
+            assert_eq!(g.read(node, &mut p), Ok(Value::Number(1.0)));
+            assert!(!g.projections.contains_key(&node), "retry after cycle/removal reads whole");
+            let before = p.runs;
+            g.write(p.data, data(2.0));
+            assert_eq!(g.read(node, &mut p), Ok(Value::Number(1.0)));
+            assert_eq!(p.runs, before + 1);
+        }
     }
 
     #[test]
