@@ -213,6 +213,8 @@ impl Record {
     }
 
     fn position(&self, key: &str) -> Option<usize> {
+        #[cfg(test)]
+        RECORD_LOOKUPS.with(|lookups| lookups.set(lookups.get() + 1));
         match &self.index {
             Some(index) => index.get(key).copied(),
             None => self.entries.iter().position(|(k, _)| &**k == key),
@@ -297,7 +299,22 @@ impl FromIterator<(Rc<str>, Value)> for Record {
 /// (05 §7.2).
 impl PartialEq for Record {
     fn eq(&self, other: &Self) -> bool {
-        self.len() == other.len() && self.iter().all(|(k, v)| other.get(k) == Some(v))
+        if self.len() != other.len() {
+            return false;
+        }
+        // Records built alike keep their keys in the same order: those
+        // compare in place, and the rest by lookup.
+        let mut aligned = 0;
+        for ((key, value), (other_key, other_value)) in self.entries.iter().zip(&other.entries) {
+            if !Rc::ptr_eq(key, other_key) && key != other_key {
+                break;
+            }
+            if value != other_value {
+                return false;
+            }
+            aligned += 1;
+        }
+        self.entries.iter().skip(aligned).all(|(k, v)| other.get(k) == Some(v))
     }
 }
 
@@ -321,6 +338,7 @@ struct Nested<T> {
 thread_local! {
     static REFERENCE_SCANS: Cell<usize> = const { Cell::new(0) };
     pub(crate) static RECORD_GROWTHS: Cell<usize> = const { Cell::new(0) };
+    pub(crate) static RECORD_LOOKUPS: Cell<usize> = const { Cell::new(0) };
 }
 
 fn cached_references(cache: &Cell<Option<bool>>, find: impl FnOnce() -> bool) -> bool {
@@ -749,6 +767,48 @@ impl PartialEq for Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn records_built_alike_compare_without_lookups() {
+        let record = |pairs: &[(&str, f64)]| {
+            let mut r = Record::new();
+            for (k, v) in pairs {
+                r.insert(Rc::from(*k), Value::Number(*v));
+            }
+            r
+        };
+        // The map meaning: same keys, each with an equal value.
+        let as_map =
+            |r: &Record| r.iter().map(|(k, v)| (k.to_string(), v.clone())).collect::<BTreeMap<_, _>>();
+        let keys: Vec<String> = (0..40).map(|i| format!("k{i}")).collect();
+        let pairs = |order: &[usize], bump: Option<usize>| -> Vec<(&str, f64)> {
+            order.iter().map(|&i| (keys[i].as_str(), if Some(i) == bump { 99.0 } else { i as f64 })).collect()
+        };
+        let forward: Vec<usize> = (0..40).collect();
+        let mut reversed = forward.clone();
+        reversed.reverse();
+        let mut swapped = forward.clone();
+        swapped.swap(3, 30);
+        let cases = [
+            (pairs(&forward, None), pairs(&forward, None)),
+            (pairs(&forward, None), pairs(&reversed, None)),
+            (pairs(&forward, None), pairs(&swapped, None)),
+            (pairs(&forward, None), pairs(&forward, Some(39))),
+            (pairs(&forward, None), pairs(&swapped, Some(3))),
+            (pairs(&forward, None), pairs(&forward[..39], None)),
+            (pairs(&forward[..5], None), pairs(&[0, 1, 2, 3, 9], None)),
+            (pairs(&forward[..3], None), pairs(&[0, 2, 1], None)),
+        ];
+        for (a, b) in &cases {
+            let (a, b) = (record(a), record(b));
+            assert_eq!(a == b, as_map(&a) == as_map(&b));
+            assert_eq!(b == a, as_map(&a) == as_map(&b));
+        }
+        let (a, b) = (record(&pairs(&forward, None)), record(&pairs(&forward, None)));
+        RECORD_LOOKUPS.with(|lookups| lookups.set(0));
+        assert!(a == b);
+        assert_eq!(RECORD_LOOKUPS.with(|lookups| lookups.get()), 0, "keys in the same order were looked up");
+    }
 
     #[test]
     fn normalizes_zero_and_lengths() {

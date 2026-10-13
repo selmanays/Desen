@@ -696,6 +696,10 @@ pub(crate) struct World {
     pub layout_handlers: Vec<ThingRef>,
     /// Bumped whenever a thing mounts or unmounts.
     pub structure: NodeId,
+    /// Bumped with `structure` when the thing may carry an id, and when an
+    /// order changes: what the id index (`id_index`) depends on besides
+    /// the ids themselves.
+    pub id_structure: NodeId,
     /// Bumped by the engine stage when laid-out geometry changes.
     pub layout_epoch: NodeId,
     /// Change signals for parameterized readouts, allocated only when read.

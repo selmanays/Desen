@@ -3,6 +3,7 @@
 mod basics;
 mod canvas;
 mod history;
+mod id_index;
 mod leaves;
 mod lists;
 mod lookup;

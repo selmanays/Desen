@@ -338,6 +338,7 @@ impl Runtime {
         });
         let mut g = G::new();
         let structure = g.cell(Value::Number(0.0));
+        let id_structure = g.cell(Value::Number(0.0));
         let layout_epoch = g.cell(Value::Number(0.0));
         let id_index = g.derived();
         let mut nodes = world::NodeKinds::default();
@@ -362,6 +363,7 @@ impl Runtime {
             visibility_events: Vec::new(),
             layout_handlers: Vec::new(),
             structure,
+            id_structure,
             layout_epoch,
             readout_epochs: BTreeMap::new(),
             id_index,

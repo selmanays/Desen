@@ -69,13 +69,30 @@ pub(crate) fn key_text(key: &Value) -> String {
     crate::syntax::format_value("key", key, true).unwrap_or_default()
 }
 
-fn bump_structure(cx: &mut Cx<'_>, g: &mut G) {
-    let structure = cx.w.structure;
-    let next = match cx.read(g, structure) {
+fn bump_structure(cx: &mut Cx<'_>, g: &mut G, ids: bool) {
+    for cell in [Some(cx.w.structure), ids.then_some(cx.w.id_structure)].into_iter().flatten() {
+        let next = match cx.read(g, cell) {
+            Ok(Value::Number(n)) => n + 1.0,
+            _ => 1.0,
+        };
+        g.write(cell, Value::Number(next));
+    }
+}
+
+/// The destination stack changed: the tree the id index searches did.
+pub(crate) fn bump_id_structure(cx: &mut Cx<'_>, g: &mut G) {
+    let cell = cx.w.id_structure;
+    let next = match cx.read(g, cell) {
         Ok(Value::Number(n)) => n + 1.0,
         _ => 1.0,
     };
-    g.write(structure, Value::Number(next));
+    g.write(cell, Value::Number(next));
+}
+
+/// Whether a mounted thing may carry an id, so its mount, departure or
+/// removal changes the id index (`World::id_structure`).
+fn may_carry_id(cx: &Cx<'_>, r: ThingRef) -> bool {
+    cx.w.thing(r).is_some_and(|t| super::props::may_have_id(&cx.w.program, t.def))
 }
 
 /// Creates a slot for `def` under `parent` and fills it: each copy's
@@ -572,7 +589,8 @@ pub(crate) fn mount(cx: &mut Cx<'_>, g: &mut G, copy: CopyId) -> Option<ThingRef
         copy.thing = Some(r);
         copy.applied = true;
     }
-    bump_structure(cx, g);
+    let ids = may_carry_id(cx, r);
+    bump_structure(cx, g, ids);
 
     let layers: Vec<(LayerKind, DefId)> = template
         .map(|t| (LayerKind::Template, t))
@@ -809,8 +827,9 @@ fn discard(cx: &mut Cx<'_>, g: &mut G, r: ThingRef) {
     if cx.w.root == Some(r) {
         cx.w.root = None;
     }
+    let ids = may_carry_id(cx, r);
     drop_thing(cx, g, r);
-    bump_structure(cx, g);
+    bump_structure(cx, g, ids);
 }
 
 /// Unmounts a thing and its subtree in post-order (07 §8.4).
@@ -820,7 +839,8 @@ pub(crate) fn unmount(cx: &mut Cx<'_>, g: &mut G, r: ThingRef) {
         t.leaving = true;
     }
     // Lookups stop returning the departing thing before its lifecycle runs.
-    bump_structure(cx, g);
+    let ids = may_carry_id(cx, r);
+    bump_structure(cx, g, ids);
     for slot in &children {
         let copies = cx.w.slot(*slot).map(|s| s.copies.clone()).unwrap_or_default();
         for copy in copies {
@@ -854,7 +874,7 @@ pub(crate) fn unmount(cx: &mut Cx<'_>, g: &mut G, r: ThingRef) {
         cx.w.root = None;
     }
     bury_thing(cx, g, r);
-    bump_structure(cx, g);
+    bump_structure(cx, g, ids);
 }
 
 /// Takes an unmounted thing out of its arena and removes its derived
@@ -1336,10 +1356,17 @@ fn reconcile_children(cx: &mut Cx<'_>, g: &mut G, parent: ThingRef) {
         }
         let reordered = cx.w.slot(slot).is_some_and(|s| s.copies != order);
         if reordered {
+            // Copies that stay in a new relative order may move things that
+            // carry ids; added and removed copies report their own things.
+            let moved = cx.w.slot(slot).is_some_and(|s| {
+                let old: BTreeSet<CopyId> = s.copies.iter().copied().collect();
+                let new: BTreeSet<CopyId> = order.iter().copied().collect();
+                !s.copies.iter().filter(|c| new.contains(c)).eq(order.iter().filter(|c| old.contains(c)))
+            });
             if let Some(s) = cx.w.slot_mut(slot) {
                 s.copies = order;
             }
-            bump_structure(cx, g);
+            bump_structure(cx, g, moved);
         }
         if let Some(s) = cx.w.slot_mut(slot) {
             s.applied_source = source;

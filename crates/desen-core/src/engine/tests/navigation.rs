@@ -521,3 +521,45 @@ fn browser_back_targets_restore_existing_mounts_or_reconstruct_after_reload() {
     assert_eq!(denied.inputs, [InputResult { id: 5, consumed: true }]);
     assert!(navigation(&denied).is_empty());
 }
+
+/// A screen pushed over an open destination joins the tree its id lookups
+/// search: a lookup during its mount, before it is on the stack, does not
+/// keep missing its own things after it is.
+#[test]
+fn a_pushed_screen_finds_its_own_ids() {
+    let home = HOME.replace(
+        "  state.local: { $hits = 0 }",
+        "  state.local: { $hits = 0 }\n  interaction.keyboard.key(\"n\"): navigate found",
+    );
+    let found = r#"page found
+
+thing found
+  structure.screen: true
+  navigation.route: "/found"
+  navigation.transition: instant
+  geometry.size: 200
+  state.local: { $extra = false, $seen: text = "" }
+  state.derived: { $target = @{"target"}.content.text.value }
+  lifecycle.mount: set $seen = $target ?? "missing"
+  interaction.keyboard.key("x"): set $extra = not $extra
+
+  thing target
+    identity.id: "target"
+    content.text.value: "hit"
+
+  thing extra
+    existence.mounted: $extra
+    geometry.size: 10
+"#;
+    let (mut engine, _) = routed(&[("pages/home.dsn", &home), ("pages/found.dsn", found)], None);
+    engine.send(key(20.0, 1, "n", false));
+    let out = tick(&mut engine, 21.0);
+    assert!(out.diagnostics.is_empty(), "{:#?}", out.diagnostics);
+    let root = "screens/found.dsn#found";
+    assert!(engine.find(root).is_some(), "the pushed screen is shown");
+    assert_eq!(engine.state(root, "target"), Some(Value::text("hit")), "on the stack");
+    engine.send(key(30.0, 2, "x", false));
+    let out = tick(&mut engine, 31.0);
+    assert!(out.diagnostics.is_empty(), "{:#?}", out.diagnostics);
+    assert_eq!(engine.state(root, "target"), Some(Value::text("hit")), "after a mount without an id");
+}

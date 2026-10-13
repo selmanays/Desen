@@ -996,14 +996,15 @@ fn test(cx: &mut Cx<'_>, g: &mut G, watcher: WatcherId) -> EvalResult<Value> {
 
 /// Whether a thing may carry an `identity.id`: a line covers it or a
 /// spread may set it.
-fn may_have_id(program: &crate::compile::Program, def: crate::compile::DefId) -> bool {
+pub(crate) fn may_have_id(program: &crate::compile::Program, def: crate::compile::DefId) -> bool {
     !sources(program, def, leaf!("identity.id")).is_empty()
 }
 
 /// The id index (05 §6.5): id text → the mounted things carrying it, in
 /// tree pre-order.
 fn id_index(cx: &mut Cx<'_>, g: &mut G) -> EvalResult<Value> {
-    let structure = cx.w.structure;
+    // Only things that may carry an id change it (`World::id_structure`).
+    let structure = cx.w.id_structure;
     cx.read(g, structure)?;
     let program = cx.w.program.clone();
     let mut index = Record::new();

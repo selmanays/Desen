@@ -21,6 +21,17 @@
 //! slots.
 
 use std::collections::HashMap;
+
+#[cfg(test)]
+std::thread_local! {
+    static PROJECTION_LOOKUPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Counts a use of the projections side table.
+fn projection_lookup() {
+    #[cfg(test)]
+    PROJECTION_LOOKUPS.with(|lookups| lookups.set(lookups.get() + 1));
+}
 use std::fmt;
 use std::hash::Hash;
 use std::rc::Rc;
@@ -123,6 +134,8 @@ struct Marks {
     read_by: u64,
     /// 1 plus the owner `set_owner` gave it; 0 for none.
     owner: u32,
+    /// It has an entry in `Graph::projections`.
+    projected: bool,
 }
 
 /// A dependency: the node read, the version seen, and the reader's place
@@ -489,7 +502,10 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq, P: Clone + Eq + Hash> Graph<V, 
             return;
         }
         self.changes += 1;
-        self.projections.remove(&id);
+        if self.marks.get(id.index as usize).is_some_and(|marks| marks.projected) {
+            projection_lookup();
+            self.projections.remove(&id);
+        }
         if self.slot(id).is_some_and(|slot| slot.owned) {
             self.touch(id.index);
         }
@@ -704,9 +720,13 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq, P: Clone + Eq + Hash> Graph<V, 
                 Err(ReadError::Failed(_)) => {}
             }
             if self.version(dep) != Some(seen) {
-                let unchanged = self
-                    .projections
-                    .get(&id)
+                let projected = self.marks.get(id.index as usize).is_some_and(|marks| marks.projected);
+                let unchanged = projected
+                    .then(|| {
+                        projection_lookup();
+                        self.projections.get(&id)
+                    })
+                    .flatten()
                     .and_then(|observed| observed.iter().find(|observed| observed.at == at))
                     .is_some_and(|observed| {
                         self.slot(dep).and_then(|slot| slot.result.as_ref()).is_some_and(
@@ -741,7 +761,14 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq, P: Clone + Eq + Hash> Graph<V, 
         let reads = self.spare.pop().unwrap_or_default();
         let warm = self.slot(id).is_some_and(|slot| matches!(slot.result, Some(Ok(_))))
             && self.marks_mut(id).is_some_and(|marks| !marks.retrying);
-        let mut projections = self.projections.remove(&id).unwrap_or_default();
+        // Most nodes never project a read: they skip the side table.
+        let projected = self.marks_mut(id).is_some_and(|marks| std::mem::take(&mut marks.projected));
+        let mut projections = if projected {
+            projection_lookup();
+            self.projections.remove(&id).unwrap_or_default()
+        } else {
+            Vec::new()
+        };
         projections.clear();
         self.frames.push(Frame { token: self.tokens, reads, warm, projections });
         let outcome = compute.compute(self, id);
@@ -766,6 +793,10 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq, P: Clone + Eq + Hash> Graph<V, 
         self.spare.push(reads);
         let Some(deps) = deps else { return Err(ReadError::Removed) };
         if !projections.is_empty() {
+            if let Some(marks) = self.marks_mut(id) {
+                marks.projected = true;
+            }
+            projection_lookup();
             self.projections.insert(id, projections);
         }
 
@@ -1344,6 +1375,32 @@ mod tests {
         assert_eq!(reused.index, only_a.index, "the removed node's slot");
         graph.set_eager(reused, true);
         assert_eq!(graph.take_stale_eager(), [both, reused], "a removed node is not reported");
+    }
+
+    #[test]
+    fn nodes_without_projections_never_use_their_table() {
+        let mut graph = G::new();
+        let mut formulas = Formulas::default();
+        let cells: Vec<NodeId> = (0..20).map(|i| graph.cell(i)).collect();
+        let sum = {
+            let cells = cells.clone();
+            rule(&mut formulas, &mut graph, move |g, f| {
+                let mut total = 0;
+                for &cell in &cells {
+                    total += g.read(cell, f)?;
+                }
+                Ok(total)
+            })
+        };
+        let doubled = rule(&mut formulas, &mut graph, move |g, f| Ok(2 * g.read(sum, f)?));
+        PROJECTION_LOOKUPS.with(|lookups| lookups.set(0));
+        for step in 0..30 {
+            graph.write(cells[step % 20], 100 + step as i64);
+            assert!(Runner(&mut formulas).read(&mut graph, doubled).is_ok());
+        }
+        graph.remove(doubled);
+        graph.remove(sum);
+        assert_eq!(PROJECTION_LOOKUPS.with(|lookups| lookups.get()), 0, "the side table was used");
     }
 
     #[test]

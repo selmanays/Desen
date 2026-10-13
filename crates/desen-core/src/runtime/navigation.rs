@@ -127,6 +127,8 @@ fn sync(cx: &mut Cx<'_>, g: &mut G) {
     }
     cx.w.root = cx.w.destinations.last().map(|d| d.root);
     cx.w.root_slot = cx.w.destinations.last().map(|d| d.slot);
+    // A screen mounted before it joined the stack joins its id lookups now.
+    mount::bump_id_structure(cx, g);
 }
 
 pub(crate) fn current(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef) -> EvalResult<Value> {
