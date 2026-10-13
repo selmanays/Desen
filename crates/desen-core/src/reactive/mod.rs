@@ -93,6 +93,8 @@ struct Slot<V, E> {
     kind: Kind,
     state: State,
     eager: bool,
+    /// Its marks name an owner to report when it may read differently.
+    owned: bool,
     /// The last result; `None` before the first computation.
     result: Option<Result<V, E>>,
     /// Global counter value of the last change of `result`.
@@ -119,6 +121,8 @@ struct Marks {
     /// The token of the innermost running computation that has read this
     /// node, or of none: a read is recorded once per computation.
     read_by: u64,
+    /// 1 plus the owner `set_owner` gave it; 0 for none.
+    owner: u32,
 }
 
 /// A dependency: the node read, the version seen, and the reader's place
@@ -252,6 +256,11 @@ pub struct Graph<V, E, P = ()> {
     /// Counts cell writes, rollbacks, new nodes and removals: while it
     /// stays the same, every node reads what it read before.
     changes: u64,
+    /// Owners of nodes that may read differently since the last
+    /// `take_touched`, each once.
+    touched: Vec<u32>,
+    /// By owner: whether it is in `touched`.
+    touched_bits: Vec<u64>,
 }
 
 impl<V: Clone + PartialEq, E: Clone + PartialEq, P: Clone + Eq + Hash> Default for Graph<V, E, P> {
@@ -275,6 +284,8 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq, P: Clone + Eq + Hash> Graph<V, 
             savepoints: Vec::new(),
             stale_eager: Vec::new(),
             changes: 0,
+            touched: Vec::new(),
+            touched_bits: Vec::new(),
         }
     }
 
@@ -303,6 +314,7 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq, P: Clone + Eq + Hash> Graph<V, 
             slot.kind = kind;
             slot.state = state;
             slot.eager = false;
+            slot.owned = false;
             slot.result = result;
             slot.version = version;
             slot.deps.clear();
@@ -317,6 +329,7 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq, P: Clone + Eq + Hash> Graph<V, 
             kind,
             state,
             eager: false,
+            owned: false,
             result,
             version,
             deps: Vec::new(),
@@ -383,6 +396,52 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq, P: Clone + Eq + Hash> Graph<V, 
             .collect()
     }
 
+    /// Names the owner of a node. From now on, whenever the node may read
+    /// differently than now (it becomes stale, a write changes it, or it is
+    /// removed), its owner is reported once by `take_touched`. A node that
+    /// is not current now is reported at once. The tag lasts until the
+    /// node is removed or another owner is set.
+    pub fn set_owner(&mut self, id: NodeId, owner: u32) {
+        let Some((slot, marks)) = self.parts_mut(id) else { return };
+        slot.owned = true;
+        marks.owner = owner.saturating_add(1);
+        if slot.state != State::Clean {
+            self.touch_owner(owner);
+        }
+    }
+
+    /// The owners reported since the last call, each once, in the order
+    /// they were first reported.
+    pub fn take_touched(&mut self, out: &mut Vec<u32>) {
+        for &owner in &self.touched {
+            if let Some(word) = self.touched_bits.get_mut(owner as usize / 64) {
+                *word &= !(1 << (owner % 64));
+            }
+        }
+        out.append(&mut self.touched);
+    }
+
+    /// Reports an owner once until the next `take_touched`.
+    pub fn touch_owner(&mut self, owner: u32) {
+        let word = owner as usize / 64;
+        if self.touched_bits.len() <= word {
+            self.touched_bits.resize(word + 1, 0);
+        }
+        let bit = 1 << (owner % 64);
+        if self.touched_bits[word] & bit == 0 {
+            self.touched_bits[word] |= bit;
+            self.touched.push(owner);
+        }
+    }
+
+    /// Reports the owner of an owned node at `index`.
+    fn touch(&mut self, index: u32) {
+        let owner = self.marks.get(index as usize).map_or(0, |marks| marks.owner);
+        if let Some(owner) = owner.checked_sub(1) {
+            self.touch_owner(owner);
+        }
+    }
+
     pub fn contains(&self, id: NodeId) -> bool {
         self.slot(id).is_some()
     }
@@ -431,8 +490,12 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq, P: Clone + Eq + Hash> Graph<V, 
         }
         self.changes += 1;
         self.projections.remove(&id);
+        if self.slot(id).is_some_and(|slot| slot.owned) {
+            self.touch(id.index);
+        }
         let Some(slot) = self.slot_mut(id) else { return };
         slot.live = false;
+        slot.owned = false;
         slot.generation = slot.generation.wrapping_add(1);
         slot.result = None;
         let deps = std::mem::take(&mut slot.deps);
@@ -812,15 +875,18 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq, P: Clone + Eq + Hash> Graph<V, 
         self.clock += 1;
         self.changes += 1;
         let clock = self.clock;
-        let dependents = match self.slot_mut(id) {
+        let (dependents, owned) = match self.slot_mut(id) {
             Some(slot) => {
                 slot.result = result;
                 slot.version = clock;
                 slot.state = State::Clean;
-                live_readers(&slot.readers).collect()
+                (live_readers(&slot.readers).collect(), slot.owned)
             }
             None => return,
         };
+        if owned {
+            self.touch(id.index);
+        }
         self.mark_dependents(dependents);
     }
 
@@ -836,13 +902,17 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq, P: Clone + Eq + Hash> Graph<V, 
                 slot.state = State::Stale;
             }
             stack.extend(live_readers(&slot.readers));
-            // Most nodes are lazy; only an eager one needs its marks.
-            if slot.eager
+            let (eager, owned) = (slot.eager, slot.owned);
+            // Most nodes are lazy and unowned; only those need their marks.
+            if eager
                 && let Some(marks) = self.marks.get_mut(id.index as usize)
                 && !marks.queued
             {
                 marks.queued = true;
                 self.stale_eager.push(id);
+            }
+            if owned {
+                self.touch(id.index);
             }
         }
     }
@@ -1274,6 +1344,56 @@ mod tests {
         assert_eq!(reused.index, only_a.index, "the removed node's slot");
         graph.set_eager(reused, true);
         assert_eq!(graph.take_stale_eager(), [both, reused], "a removed node is not reported");
+    }
+
+    #[test]
+    fn owners_are_reported_once_whenever_their_nodes_may_read_differently() {
+        let mut graph = G::new();
+        let mut formulas = Formulas::default();
+        let (a, b) = (graph.cell(1), graph.cell(2));
+        let sum = rule(&mut formulas, &mut graph, move |g, f| Ok(g.read(a, f)? + g.read(b, f)?));
+        let only_b = rule(&mut formulas, &mut graph, move |g, f| g.read(b, f));
+        let mut taken = Vec::new();
+        // Not current yet: reported at once.
+        graph.set_owner(sum, 7);
+        graph.take_touched(&mut taken);
+        assert_eq!(taken, [7]);
+        for node in [sum, only_b] {
+            Runner(&mut formulas).read(&mut graph, node).unwrap();
+        }
+        graph.set_owner(sum, 7);
+        graph.set_owner(only_b, 3);
+        graph.set_owner(a, 3);
+        taken.clear();
+        graph.take_touched(&mut taken);
+        assert!(taken.is_empty(), "current nodes report nothing: {taken:?}");
+        // A write reports the cell's owner and its stale readers' owners,
+        // each once until taken.
+        graph.write(a, 5);
+        graph.write(a, 6);
+        graph.take_touched(&mut taken);
+        assert_eq!(taken, [3, 7]);
+        taken.clear();
+        graph.take_touched(&mut taken);
+        assert!(taken.is_empty());
+        // An equal write changes nothing; a stale node reports only once.
+        assert!(!graph.write(b, 2));
+        graph.write(a, 7);
+        graph.take_touched(&mut taken);
+        assert_eq!(taken, [3]);
+        taken.clear();
+        // Removal reports, and the reused slot carries no owner.
+        Runner(&mut formulas).read(&mut graph, sum).unwrap();
+        graph.remove(only_b);
+        graph.take_touched(&mut taken);
+        assert_eq!(taken, [3]);
+        taken.clear();
+        let reused = rule(&mut formulas, &mut graph, move |g, f| g.read(b, f));
+        assert_eq!(reused.index, only_b.index, "the removed node's slot");
+        Runner(&mut formulas).read(&mut graph, reused).unwrap();
+        graph.write(b, 9);
+        graph.take_touched(&mut taken);
+        assert_eq!(taken, [7], "only the owned reader of `b` reports");
     }
 
     /// A random graph of cells and derived nodes with dynamic dependencies,

@@ -25,7 +25,7 @@ use crate::value::{Record, Value};
 use super::draw::{Editing, Painted};
 use super::facts::{self, Facts, ScrollSources};
 use super::hit::HitNode;
-use super::scene::{Geometry, Live, Scene, SceneThing, ThingId};
+use super::scene::{Geometry, Live, Reports, Scene, SceneThing, ThingId, same_tracker};
 use super::style::{Leaves, ScrollState, layout_style};
 use super::text::{paragraph_kind, text_spans, text_style};
 
@@ -89,9 +89,22 @@ pub(super) struct Entry {
     pub text: Option<Shown>,
     /// What input routing reads.
     pub facts: Facts,
-    /// The layout input, moved into the tree when the pass applies it;
-    /// `None` when it is the tree's already.
-    style: Option<Style>,
+}
+
+impl Entry {
+    /// What its children's reads take from it.
+    fn passed_down(&self) -> (Direction, bool, bool, bool) {
+        (self.direction, self.facts.shown, self.facts.active, self.facts.editable_subtree)
+    }
+}
+
+/// What reading the things of a pass changed.
+#[derive(Debug, Default)]
+struct RowFlags {
+    structure_changed: bool,
+    focus_changed: bool,
+    /// A text measurement changed.
+    changed: bool,
 }
 
 /// What a full read of a thing gave, kept to reuse while the scene says its
@@ -125,6 +138,7 @@ std::thread_local! {
     static TOPOLOGY_MAP_WORK: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static FORCE_TOPOLOGY_REBUILD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static READ_COPIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static ROW_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[cfg(test)]
@@ -213,11 +227,21 @@ struct Slot {
     index: usize,
     text: bool,
     written: Written,
+    /// The scene reported that its read may read differently
+    /// (`Scene::take_touched`).
+    touched: bool,
 }
 
 impl Slot {
-    const FREE: Slot =
-        Slot { thing: None, read: None, pass: 0, index: 0, text: false, written: Written::DEFAULTS };
+    const FREE: Slot = Slot {
+        thing: None,
+        read: None,
+        pass: 0,
+        index: 0,
+        text: false,
+        written: Written::DEFAULTS,
+        touched: false,
+    };
 }
 
 /// What a layout readout reader could see of a node: when any of it
@@ -396,7 +420,24 @@ pub struct Pipeline {
     /// Accepted node, parent index and depth while the full listing is identical.
     /// Invalid listings and allocation failures leave this unset.
     listing: Option<Vec<Listed>>,
+    /// The scene's mark before the last listing (`Scene::structure_unchanged_since`).
+    listed_mark: Option<u64>,
+    /// Every listed thing's node was in the tree after the last pass.
+    complete: bool,
+    /// The view of the last pass: its roots inherit its direction.
+    read_view: Option<View>,
+    /// The entries read every pass, in order (`read_every_pass`).
+    volatile: Vec<usize>,
+    /// This pipeline's touched reports (`Scene::take_touched`) and the
+    /// handles they are about.
+    reports: Reports,
+    tracker: Option<Rc<()>>,
+    touched: Vec<ThingId>,
     pub(super) entries: Vec<Entry>,
+    /// The layout input this pass read, by entry index in increasing order,
+    /// moved into the tree when the pass applies it. An entry whose input
+    /// is the tree's already has none.
+    styles: Vec<(usize, Style)>,
     children: Vec<(usize, NodeId)>,
     /// Entry indices grouped by parent in child order, and per entry the
     /// range of its children there.
@@ -458,7 +499,15 @@ impl Pipeline {
             list: Vec::new(),
             listed: Vec::new(),
             listing: None,
+            listed_mark: None,
+            complete: false,
+            read_view: None,
+            volatile: Vec::new(),
+            reports: Reports::new(),
+            tracker: None,
+            touched: Vec::new(),
             entries: Vec::new(),
+            styles: Vec::new(),
             children: Vec::new(),
             kids: Vec::new(),
             kid_range: Vec::new(),
@@ -708,12 +757,34 @@ impl Pipeline {
     /// Reads the scene into entries and applies them to the layout tree and
     /// the text measurer. Returns whether any layout input changed.
     fn read(&mut self, scene: &mut dyn Scene, view: &View, editing: Option<&Editing>) -> bool {
+        // Retained reads the scene does not report since the last pass read
+        // as before: only reported ones need checking. Reports about other
+        // handles than the retained ones (a new scene) say nothing.
+        let tracker = scene.take_touched(&self.reports, &mut self.touched);
+        let tracked = same_tracker(tracker.as_ref(), self.tracker.as_ref());
+        self.tracker = tracker;
+        for thing in &self.touched {
+            if let Some(slot) = self.nodes.get(thing).and_then(|&node| self.slots.get_mut(node as usize)) {
+                slot.touched = true;
+            }
+        }
+        // The same listing as the last pass, every listed thing in the
+        // tree: only the things whose read may differ need reading.
+        let same_listing = self.complete
+            && self.read_view == Some(*view)
+            && self.listing.is_some()
+            && self.listed_mark.is_some_and(|mark| scene.structure_unchanged_since(mark));
+        #[cfg(test)]
+        let same_listing = same_listing && !FORCE_TOPOLOGY_REBUILD.with(std::cell::Cell::get);
+        if tracked && same_listing {
+            return self.read_changed(scene, view, editing);
+        }
         self.pass = self.pass.wrapping_add(1).max(1);
+        self.read_view = Some(*view);
+        let listed_mark = scene.mark();
         scene.things(&mut self.list);
         let mut index = 0;
-        let mut structure_changed = false;
-        let mut changed = false;
-        let mut focus_changed = false;
+        let mut flags = RowFlags::default();
         let reuse = self.listing.is_some() && self.list == self.listed;
         #[cfg(test)]
         let reuse = reuse && !FORCE_TOPOLOGY_REBUILD.with(std::cell::Cell::get);
@@ -722,6 +793,7 @@ impl Pipeline {
         let mut reusable = true;
         let list = std::mem::take(&mut self.list);
         let refused_before = std::mem::take(&mut self.too_deep);
+        self.volatile.clear();
         for (row, thing) in list.iter().enumerate() {
             let Listed { parent, depth, node } = if reuse {
                 listing[row]
@@ -765,248 +837,361 @@ impl Pipeline {
                 listing.push(accepted);
                 accepted
             };
-            if let Some(slot) = self.slots.get_mut(node as usize) {
-                slot.pass = self.pass;
-                slot.index = index;
+            self.read_row(
+                scene,
+                view,
+                editing,
+                tracked,
+                thing,
+                Listed { parent, depth, node },
+                index,
+                &mut flags,
+            );
+            if self.read_every_pass(node) {
+                self.volatile.push(index);
             }
-            let inherited = parent.and_then(|p| self.entries.get(p)).map_or(view.direction, |e| e.direction);
-            let parent_shown = parent.and_then(|p| self.entries.get(p)).is_none_or(|e| e.facts.shown);
-            // A thing whose leaves read as before keeps its last read; the
-            // focused input's text comes from the engine, not its leaves.
-            let edited = editing.is_some_and(|e| e.thing == thing.id);
-            let kept = if !edited {
-                self.slots.get(node as usize).and_then(|s| s.read.as_deref()).filter(|r| {
-                    r.inherited == inherited
-                        && (!r.visual_deferred || !parent_shown)
-                        && r.mark.map_or_else(
-                            || scene.unchanged(thing.id),
-                            |mark| match &r.resolved {
-                                Some(reads) => scene.resolved_reads_unchanged_since(thing.id, reads, mark),
-                                None => scene.unchanged_leaves_since(thing.id, &r.leaves, mark),
-                            },
-                        )
-                })
-            } else {
-                None
-            };
-            if let Some(read) = kept {
-                let inherited_facts = parent
-                    .and_then(|p| self.entries.get(p))
-                    .map(|e| (e.facts.shown, e.facts.active, e.facts.editable_subtree));
-                // Keep the same resolved entry; only ancestor-dependent
-                // facts need folding again when its own inputs are current.
-                if let Some(entry) = self.entries.get_mut(index).filter(|e| e.thing == thing.id) {
-                    structure_changed |= entry.parent != parent || !self.tree.contains(node);
-                    entry.parent = parent;
-                    entry.depth = depth;
-                    let (shown, active, editable) = inherited_facts.unwrap_or((true, true, true));
-                    let old_shown = entry.facts.shown;
-                    let old_focusable = entry.facts.can_focus();
-                    entry.facts.shown = read.facts.shown && shown;
-                    entry.facts.active = read.facts.active && active;
-                    entry.facts.editable_subtree = read.facts.editable_subtree && editable;
-                    focus_changed |=
-                        old_shown != entry.facts.shown || old_focusable != entry.facts.can_focus();
-                    entry.style = (!self.tree.contains(node)).then(|| read.style.clone());
-                    index += 1;
-                    continue;
-                }
-                let mut facts = read.facts.clone();
-                facts.derive(parent.and_then(|p| self.entries.get(p)).map(|e| &e.facts));
-                let entry = Entry {
-                    thing: thing.id,
-                    parent,
-                    depth,
-                    node,
-                    visible: read.visible,
-                    position: read.position,
-                    direction: read.direction,
-                    scroller: read.scroller,
-                    z: read.z,
-                    text: read.text,
-                    facts,
-                    style: (!self.tree.contains(node)).then(|| read.style.clone()),
-                };
-                structure_changed = true;
-                if let Some(current) = self.entries.get_mut(index) {
-                    *current = entry;
-                } else {
-                    self.entries.push(entry);
-                }
-                index += 1;
-                continue;
-            }
-            let geometry = Geometry::new(&self.tree, &self.layout, &self.nodes, &self.parents, self.live);
-            let mut read_leaves = Vec::new();
-            let mut leaves = SceneLeaves {
-                scene: &mut *scene,
-                geometry: &geometry,
-                thing: thing.id,
-                read: Some(&mut read_leaves),
-            };
-            let scroller = matches!(leaves.leaf(leaf!("scroll.scrollable")), Value::Boolean(true));
-            let sources = scroller.then(|| ScrollSources {
-                offset: leaves.bind_source(leaf!("scroll.offset")),
-                zoom: leaves.bind_source(leaf!("scroll.zoom.value")),
-            });
-            let (scroll_state, offset_written) = match sources {
-                Some(sources) => {
-                    let offset = leaves.leaf(leaf!("scroll.offset"));
-                    let zoom = leaves.leaf(leaf!("scroll.zoom.value"));
-                    let hold = self.scroll.entry(thing.id).or_default();
-                    let offset_written = hold.sync(offset, zoom, sources);
-                    (ScrollState { offset: hold.offset, zoom: hold.zoom }, offset_written)
-                }
-                None => (ScrollState::default(), false),
-            };
-            let kind = paragraph_kind(&mut leaves);
-            let display = parent_shown.then(|| {
-                if kind.is_input() {
-                    // A focused input shows its editing text: the value with any
-                    // preedit (I3).
-                    let value = match editing.filter(|e| e.thing == thing.id) {
-                        Some(e) => Rc::from(e.display.as_str()),
-                        None => text_of(leaves.leaf(leaf!("input.value"))),
-                    };
-                    if value.is_empty() {
-                        (text_of(leaves.leaf(leaf!("input.placeholder"))), true)
-                    } else {
-                        (value, false)
-                    }
-                } else {
-                    (text_of(leaves.leaf(leaf!("content.text.value"))), false)
-                }
-            });
-            let shows_text = display.as_ref().is_some_and(|(text, _)| kind.is_input() || !text.is_empty());
-            // An invisible ancestor excludes this subtree from layout (E1).
-            // Keep its last visual input; a reveal always reads it afresh.
-            let mut style = if parent_shown {
-                layout_style(&mut leaves, scroll_state, shows_text)
-            } else {
-                let mut style = self
-                    .slots
-                    .get(node as usize)
-                    .and_then(|s| s.read.as_deref())
-                    .map_or_else(Style::default, |r| r.style.clone());
-                style.visible = !matches!(leaves.leaf(leaf!("existence.visible")), Value::Boolean(false));
-                style
-            };
-            style.each_group = thing.each;
-            if let Some(scroll) = style.scroll.as_mut()
-                && let Some(hold) = self.scroll.get_mut(&thing.id)
+            index += 1;
+        }
+        flags.structure_changed |= self.entries.len() != index;
+        self.entries.truncate(index);
+        self.list = std::mem::replace(&mut self.listed, list);
+        self.listing = reusable.then_some(listing);
+        self.listed_mark = listed_mark;
+        let removed = self.remove_stale();
+        if flags.focus_changed || flags.structure_changed || removed {
+            self.focus_revision = self.focus_revision.wrapping_add(1);
+        }
+        let changed = flags.changed || removed;
+        // A removal may take listed nodes out of the tree with a subtree;
+        // then the next pass reads every thing again.
+        self.complete = !removed;
+        changed | self.apply(flags.structure_changed || removed)
+    }
+
+    /// A pass over the same listing (`read`): reads the things the scene
+    /// reported, those read every pass and the subtrees below a thing whose
+    /// passed-down input changed, in listing order. Every other thing keeps
+    /// its entry, as a full pass keeps it.
+    fn read_changed(&mut self, scene: &mut dyn Scene, view: &View, editing: Option<&Editing>) -> bool {
+        let mut rows = std::mem::take(&mut self.volatile);
+        for thing in self.touched.iter().chain(editing.map(|e| &e.thing)) {
+            if let Some(slot) = self.nodes.get(thing).and_then(|&node| self.slots.get(node as usize))
+                && slot.pass == self.pass
+                && slot.thing == Some(*thing)
             {
-                let size = self.layout.node(node).map_or(Size::ZERO, |n| n.frame.size());
-                hold.follow_zoom(scroll, size, offset_written);
+                rows.push(slot.index);
             }
-            let direction = style.direction.unwrap_or(inherited);
-            let z = match leaves.leaf(leaf!("geometry.position.z")) {
-                Value::Number(z) if z.is_finite() => z,
-                _ => 0.0,
-            };
-            let resolved = facts::read(&mut leaves, kind, sources, style.visible);
-            let mut facts = resolved.clone();
-            facts.derive(parent.and_then(|p| self.entries.get(p)).map(|e| &e.facts));
-            let shown = if let Some((text, placeholder)) = display.filter(|_| shows_text && facts.shown) {
-                let mut text_style = text_style(&mut leaves, direction);
-                text_style.secure = !placeholder && facts.input.as_ref().is_some_and(|input| input.secure);
-                let spans = text_spans(&mut leaves, &text_style, &text);
-                let links = if kind.is_input() {
-                    Vec::new()
-                } else {
-                    super::links::read(
-                        &leaves.leaf(leaf!("content.text.runs")),
-                        crate::unicode::graphemes(&text).count(),
-                    )
-                };
-                if links.is_empty() {
-                    self.links.remove(&thing.id);
-                } else {
-                    self.links.insert(thing.id, links);
-                }
-                if let Some(measurer) = self.measurer.as_mut() {
-                    let updated = measurer.set_spans(node, &text, &text_style, kind, &spans);
-                    if updated {
-                        self.tree.invalidate_measurement(node);
-                    }
-                    changed |= updated;
-                }
-                Some(Shown { kind, placeholder })
+        }
+        rows.sort_unstable();
+        rows.dedup();
+        let mut flags = RowFlags::default();
+        let mut volatile = Vec::new();
+        let (mut next, mut cursor, mut forced_until) = (0, 0, 0);
+        loop {
+            while rows.get(next).is_some_and(|&row| row < cursor) {
+                next += 1;
+            }
+            let row = if cursor < forced_until {
+                cursor
+            } else if let Some(&row) = rows.get(next) {
+                row
             } else {
-                self.links.remove(&thing.id);
-                None
+                break;
             };
-            scene.retain_read_leaves(thing.id, &mut read_leaves);
-            read_leaves.sort_unstable();
-            read_leaves.dedup();
-            let mark = scene.mark();
-            if let Some(slot) = self.slots.get_mut(node as usize) {
-                slot.text = shown.is_some();
-                // A thing with engine-held scroll state reads its scroll
-                // leaves every pass (the sync of `ScrollHold`).
-                slot.read = (!scroller && !edited).then(|| {
-                    Box::new(Read {
-                        #[cfg(test)]
-                        _copies: ReadCopies,
-                        mark,
-                        resolved: scene.resolve_read_leaves(thing.id, &read_leaves),
-                        leaves: read_leaves,
-                        inherited,
-                        visual_deferred: !parent_shown,
-                        visible: style.visible,
-                        position: style.position,
-                        direction,
-                        scroller,
-                        z,
-                        text: shown,
-                        facts: resolved,
-                        style: style.clone(),
-                    })
-                });
+            cursor = row + 1;
+            let (Some(&thing), Some(&listed)) =
+                (self.listed.get(row), self.listing.as_ref().and_then(|listing| listing.get(row)))
+            else {
+                break;
+            };
+            let before = self.entries.get(row).map(Entry::passed_down);
+            self.read_row(scene, view, editing, true, &thing, listed, row, &mut flags);
+            if self.read_every_pass(listed.node) {
+                volatile.push(row);
             }
+            if self.entries.get(row).map(Entry::passed_down) != before {
+                forced_until = forced_until.max(self.subtree_end(row));
+            }
+        }
+        self.volatile = volatile;
+        if flags.focus_changed || flags.structure_changed {
+            self.focus_revision = self.focus_revision.wrapping_add(1);
+        }
+        flags.changed | self.apply(flags.structure_changed)
+    }
+
+    /// Whether a thing keeps no read a later pass can reuse without a check.
+    fn read_every_pass(&self, node: NodeId) -> bool {
+        self.slots.get(node as usize).is_none_or(|slot| {
+            slot.read.as_ref().is_none_or(|read| read.mark.is_none() || read.resolved.is_none())
+        })
+    }
+
+    /// The listed things read since the last call, kept or not.
+    #[cfg(test)]
+    pub(super) fn take_row_reads() -> usize {
+        ROW_READS.with(|reads| reads.replace(0))
+    }
+
+    /// The index after the last entry of `row`'s subtree.
+    fn subtree_end(&self, row: usize) -> usize {
+        let Some(depth) = self.entries.get(row).map(|e| e.depth) else { return row + 1 };
+        let after = self.entries.iter().skip(row + 1).position(|e| e.depth <= depth);
+        after.map_or(self.entries.len(), |at| row + 1 + at)
+    }
+
+    /// Reads one listed thing into the entry at `index`, keeping its last
+    /// read while that reads as before.
+    #[allow(clippy::too_many_arguments)]
+    fn read_row(
+        &mut self,
+        scene: &mut dyn Scene,
+        view: &View,
+        editing: Option<&Editing>,
+        tracked: bool,
+        thing: &SceneThing,
+        listed: Listed,
+        index: usize,
+        flags: &mut RowFlags,
+    ) {
+        let Listed { parent, depth, node } = listed;
+        #[cfg(test)]
+        ROW_READS.with(|reads| reads.set(reads.get() + 1));
+        if let Some(slot) = self.slots.get_mut(node as usize) {
+            slot.pass = self.pass;
+            slot.index = index;
+        }
+        let inherited = parent.and_then(|p| self.entries.get(p)).map_or(view.direction, |e| e.direction);
+        let parent_shown = parent.and_then(|p| self.entries.get(p)).is_none_or(|e| e.facts.shown);
+        // A thing whose leaves read as before keeps its last read; the
+        // focused input's text comes from the engine, not its leaves.
+        let edited = editing.is_some_and(|e| e.thing == thing.id);
+        let touched = self.slots.get_mut(node as usize).is_none_or(|s| std::mem::take(&mut s.touched));
+        let kept = if !edited {
+            self.slots.get(node as usize).and_then(|s| s.read.as_deref()).filter(|r| {
+                r.inherited == inherited
+                    && (!r.visual_deferred || !parent_shown)
+                    && r.mark.map_or_else(
+                        || scene.unchanged(thing.id),
+                        |mark| match &r.resolved {
+                            Some(_) if tracked && !touched => true,
+                            Some(reads) => scene.resolved_reads_unchanged_since(thing.id, reads, mark),
+                            None => scene.unchanged_leaves_since(thing.id, &r.leaves, mark),
+                        },
+                    )
+            })
+        } else {
+            None
+        };
+        if let Some(read) = kept {
+            let inherited_facts = parent
+                .and_then(|p| self.entries.get(p))
+                .map(|e| (e.facts.shown, e.facts.active, e.facts.editable_subtree));
+            // Keep the same resolved entry; only ancestor-dependent
+            // facts need folding again when its own inputs are current.
+            if let Some(entry) = self.entries.get_mut(index).filter(|e| e.thing == thing.id) {
+                flags.structure_changed |= entry.parent != parent || !self.tree.contains(node);
+                entry.parent = parent;
+                entry.depth = depth;
+                let (shown, active, editable) = inherited_facts.unwrap_or((true, true, true));
+                let old_shown = entry.facts.shown;
+                let old_focusable = entry.facts.can_focus();
+                entry.facts.shown = read.facts.shown && shown;
+                entry.facts.active = read.facts.active && active;
+                entry.facts.editable_subtree = read.facts.editable_subtree && editable;
+                flags.focus_changed |=
+                    old_shown != entry.facts.shown || old_focusable != entry.facts.can_focus();
+                if !self.tree.contains(node) {
+                    self.styles.push((index, read.style.clone()));
+                }
+                return;
+            }
+            let mut facts = read.facts.clone();
+            facts.derive(parent.and_then(|p| self.entries.get(p)).map(|e| &e.facts));
             let entry = Entry {
                 thing: thing.id,
                 parent,
                 depth,
                 node,
-                visible: style.visible,
-                position: style.position,
-                direction,
-                scroller,
-                z,
-                text: shown,
+                visible: read.visible,
+                position: read.position,
+                direction: read.direction,
+                scroller: read.scroller,
+                z: read.z,
+                text: read.text,
                 facts,
-                style: Some(style),
             };
-            structure_changed |= self
-                .entries
-                .get(index)
-                .is_none_or(|old| old.thing != entry.thing || old.parent != entry.parent)
-                || !self.tree.contains(node);
-            focus_changed |= self.entries.get(index).is_none_or(|old| {
-                old.facts.shown != entry.facts.shown
-                    || old.facts.can_focus() != entry.facts.can_focus()
-                    || old.facts.autofocus != entry.facts.autofocus
-                    || old.facts.focused != entry.facts.focused
-                    || old.facts.focus_scope != entry.facts.focus_scope
-            });
+            if !self.tree.contains(node) {
+                self.styles.push((index, read.style.clone()));
+            }
+            flags.structure_changed = true;
             if let Some(current) = self.entries.get_mut(index) {
                 *current = entry;
             } else {
                 self.entries.push(entry);
             }
-            index += 1;
+            return;
         }
-        structure_changed |= self.entries.len() != index;
-        self.entries.truncate(index);
-        self.list = std::mem::replace(&mut self.listed, list);
-        self.listing = reusable.then_some(listing);
-        let removed = self.remove_stale();
-        if focus_changed || structure_changed || removed {
-            self.focus_revision = self.focus_revision.wrapping_add(1);
+        let geometry = Geometry::new(&self.tree, &self.layout, &self.nodes, &self.parents, self.live);
+        let mut read_leaves = Vec::new();
+        let mut leaves = SceneLeaves {
+            scene: &mut *scene,
+            geometry: &geometry,
+            thing: thing.id,
+            read: Some(&mut read_leaves),
+        };
+        let scroller = matches!(leaves.leaf(leaf!("scroll.scrollable")), Value::Boolean(true));
+        let sources = scroller.then(|| ScrollSources {
+            offset: leaves.bind_source(leaf!("scroll.offset")),
+            zoom: leaves.bind_source(leaf!("scroll.zoom.value")),
+        });
+        let (scroll_state, offset_written) = match sources {
+            Some(sources) => {
+                let offset = leaves.leaf(leaf!("scroll.offset"));
+                let zoom = leaves.leaf(leaf!("scroll.zoom.value"));
+                let hold = self.scroll.entry(thing.id).or_default();
+                let offset_written = hold.sync(offset, zoom, sources);
+                (ScrollState { offset: hold.offset, zoom: hold.zoom }, offset_written)
+            }
+            None => (ScrollState::default(), false),
+        };
+        let kind = paragraph_kind(&mut leaves);
+        let display = parent_shown.then(|| {
+            if kind.is_input() {
+                // A focused input shows its editing text: the value with any
+                // preedit (I3).
+                let value = match editing.filter(|e| e.thing == thing.id) {
+                    Some(e) => Rc::from(e.display.as_str()),
+                    None => text_of(leaves.leaf(leaf!("input.value"))),
+                };
+                if value.is_empty() {
+                    (text_of(leaves.leaf(leaf!("input.placeholder"))), true)
+                } else {
+                    (value, false)
+                }
+            } else {
+                (text_of(leaves.leaf(leaf!("content.text.value"))), false)
+            }
+        });
+        let shows_text = display.as_ref().is_some_and(|(text, _)| kind.is_input() || !text.is_empty());
+        // An invisible ancestor excludes this subtree from layout (E1).
+        // Keep its last visual input; a reveal always reads it afresh.
+        let mut style = if parent_shown {
+            layout_style(&mut leaves, scroll_state, shows_text)
+        } else {
+            let mut style = self
+                .slots
+                .get(node as usize)
+                .and_then(|s| s.read.as_deref())
+                .map_or_else(Style::default, |r| r.style.clone());
+            style.visible = !matches!(leaves.leaf(leaf!("existence.visible")), Value::Boolean(false));
+            style
+        };
+        style.each_group = thing.each;
+        if let Some(scroll) = style.scroll.as_mut()
+            && let Some(hold) = self.scroll.get_mut(&thing.id)
+        {
+            let size = self.layout.node(node).map_or(Size::ZERO, |n| n.frame.size());
+            hold.follow_zoom(scroll, size, offset_written);
         }
-        changed |= removed;
-        changed |= self.apply(structure_changed || removed);
-        changed
+        let direction = style.direction.unwrap_or(inherited);
+        let z = match leaves.leaf(leaf!("geometry.position.z")) {
+            Value::Number(z) if z.is_finite() => z,
+            _ => 0.0,
+        };
+        let resolved = facts::read(&mut leaves, kind, sources, style.visible);
+        let mut facts = resolved.clone();
+        facts.derive(parent.and_then(|p| self.entries.get(p)).map(|e| &e.facts));
+        let shown = if let Some((text, placeholder)) = display.filter(|_| shows_text && facts.shown) {
+            let mut text_style = text_style(&mut leaves, direction);
+            text_style.secure = !placeholder && facts.input.as_ref().is_some_and(|input| input.secure);
+            let spans = text_spans(&mut leaves, &text_style, &text);
+            let links = if kind.is_input() {
+                Vec::new()
+            } else {
+                super::links::read(
+                    &leaves.leaf(leaf!("content.text.runs")),
+                    crate::unicode::graphemes(&text).count(),
+                )
+            };
+            if links.is_empty() {
+                self.links.remove(&thing.id);
+            } else {
+                self.links.insert(thing.id, links);
+            }
+            if let Some(measurer) = self.measurer.as_mut() {
+                let updated = measurer.set_spans(node, &text, &text_style, kind, &spans);
+                if updated {
+                    self.tree.invalidate_measurement(node);
+                }
+                flags.changed |= updated;
+            }
+            Some(Shown { kind, placeholder })
+        } else {
+            self.links.remove(&thing.id);
+            // What a full pass's retain would let go at its end.
+            if let Some(measurer) = self.measurer.as_mut() {
+                measurer.remove(node);
+            }
+            None
+        };
+        scene.retain_read_leaves(thing.id, &mut read_leaves);
+        read_leaves.sort_unstable();
+        read_leaves.dedup();
+        let mark = scene.mark();
+        if let Some(slot) = self.slots.get_mut(node as usize) {
+            slot.text = shown.is_some();
+            // A thing with engine-held scroll state reads its scroll
+            // leaves every pass (the sync of `ScrollHold`).
+            slot.read = (!scroller && !edited).then(|| {
+                Box::new(Read {
+                    #[cfg(test)]
+                    _copies: ReadCopies,
+                    mark,
+                    resolved: scene.resolve_read_leaves(thing.id, &read_leaves),
+                    leaves: read_leaves,
+                    inherited,
+                    visual_deferred: !parent_shown,
+                    visible: style.visible,
+                    position: style.position,
+                    direction,
+                    scroller,
+                    z,
+                    text: shown,
+                    facts: resolved,
+                    style: style.clone(),
+                })
+            });
+        }
+        let entry = Entry {
+            thing: thing.id,
+            parent,
+            depth,
+            node,
+            visible: style.visible,
+            position: style.position,
+            direction,
+            scroller,
+            z,
+            text: shown,
+            facts,
+        };
+        self.styles.push((index, style));
+        flags.structure_changed |=
+            self.entries.get(index).is_none_or(|old| old.thing != entry.thing || old.parent != entry.parent)
+                || !self.tree.contains(node);
+        flags.focus_changed |= self.entries.get(index).is_none_or(|old| {
+            old.facts.shown != entry.facts.shown
+                || old.facts.can_focus() != entry.facts.can_focus()
+                || old.facts.autofocus != entry.facts.autofocus
+                || old.facts.focused != entry.facts.focused
+                || old.facts.focus_scope != entry.facts.focus_scope
+        });
+        if let Some(current) = self.entries.get_mut(index) {
+            *current = entry;
+        } else {
+            self.entries.push(entry);
+        }
     }
 
     /// Removes the nodes of things this pass did not list.
@@ -1051,23 +1236,22 @@ impl Pipeline {
     /// the listed order.
     fn apply(&mut self, structure_changed: bool) -> bool {
         let mut changed = false;
-        for index in 0..self.entries.len() {
-            let parent_node = self
-                .entries
-                .get(index)
-                .and_then(|e| e.parent)
-                .and_then(|p| self.entries.get(p))
-                .map(|p| p.node);
-            let Some(entry) = self.entries.get_mut(index) else { continue };
-            let Some(style) = entry.style.take() else { continue };
+        // Parents come before their children, as in the entries.
+        for (index, style) in std::mem::take(&mut self.styles) {
+            let Some(entry) = self.entries.get(index) else { continue };
+            let parent_node = entry.parent.and_then(|p| self.entries.get(p)).map(|p| p.node);
             let node = entry.node;
             if !self.tree.contains(node) {
                 let inserted = match (entry.parent, parent_node) {
                     (None, _) => self.tree.insert_root(node, style),
                     (Some(_), Some(parent)) => self.tree.insert_child(parent, node, style),
-                    (Some(_), None) => continue,
+                    (Some(_), None) => {
+                        self.complete = false;
+                        continue;
+                    }
                 };
                 changed |= inserted.is_ok();
+                self.complete &= inserted.is_ok();
             } else if self.tree.style(node).is_some_and(|current| *current != style) {
                 if let Some(current) = self.tree.style_mut(node) {
                     *current = style;

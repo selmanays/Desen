@@ -361,3 +361,142 @@ fn completion_mounts_close_their_initial_history_before_a_later_sync() {
     assert_eq!(engine.state(&child_path, "canUndo"), Some(Value::Boolean(true)));
     assert_eq!(engine.state(&child_path, "childCalls"), Some(n(1.0)));
 }
+
+/// Without `events.listen` keys, completion visits only the things whose
+/// lines handle it, in the tree pre-order the full walk gives: a package
+/// with a listen key for another event takes the full walk and runs the
+/// same handlers in the same order.
+#[test]
+fn completion_visits_only_its_handlers_in_tree_order() {
+    let manifest = "desen 1\n\npackage test/app\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: app\n";
+    let card = "thing card\n  structure.template: true\n  geometry.size.width: 20\n  geometry.size.height: 10\n  \
+                state.local: { $calls = 0 }\n  lifecycle.layout: increment $calls\n";
+    let app = |listen: &str| {
+        format!(
+            r#"thing app
+  geometry.size.width: 400
+  geometry.size.height: 600
+  layout.flow: vertical
+  state.local: {{ $log: list<text> = [], $items: list<text> = ["x", "y", "z"], $extra = false, $rows: list<number> = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20] }}
+  interaction.keyboard.key("n"): set $extra = true
+  interaction.keyboard.key("m"): [set $extra = false, set $items = ["z", "x"]]
+  lifecycle.layout: add "app" to $log
+{listen}
+  thing plain
+    structure.each: $rows as $row
+    geometry.size.width: 10
+    geometry.size.height: 2
+
+  thing first
+    layout.flow: vertical
+    lifecycle.layout: add "first" to $log
+
+    thing inner
+      geometry.size.height: 4
+      lifecycle.layout: add "inner" to $log
+
+  thing item
+    structure.each: $items as $item
+    geometry.size.height: 4
+    lifecycle.layout: add "item {{$item}}" to $log
+
+  thing late
+    existence.mounted: $extra
+    geometry.size.height: 4
+    lifecycle.layout: add "late" to $log
+
+  thing used
+    structure.instance: card
+"#
+        )
+    };
+    let start = |source: &str| {
+        let package = crate::compile::tests::package_of(&[
+            ("package.dsn", manifest),
+            ("templates/card.dsn", card),
+            ("screens/app.dsn", source),
+        ]);
+        let errors: Vec<Diagnostic> =
+            crate::check::check_package(&package).into_iter().filter(Diagnostic::is_error).collect();
+        assert!(errors.is_empty(), "{errors:#?}");
+        let mut engine = Engine::with_program(Box::new(running::Running::new(&package).unwrap()));
+        engine.send(launch(1.0, 400.0, 600.0));
+        tick(&mut engine, 2.0);
+        engine
+    };
+    let mut indexed = start(&app(""));
+    let mut walked = start(&app("  events.listen.app.interaction.pointer.click: add \"click\" to $log\n"));
+    let used = format!("{ROOT}/used");
+    let mut visits = Vec::new();
+    for (time, id, name) in [(3.0, 1, "n"), (4.0, 2, "m"), (5.0, 3, "n")] {
+        crate::runtime::Runtime::take_lifecycle_visits();
+        let out = send_key(&mut indexed, time, id, name);
+        assert!(out.diagnostics.is_empty(), "{:?}", out.diagnostics);
+        visits.push(crate::runtime::Runtime::take_lifecycle_visits());
+        let out = send_key(&mut walked, time, id, name);
+        assert!(out.diagnostics.is_empty(), "{:?}", out.diagnostics);
+        assert_eq!(state(&mut indexed, "log"), state(&mut walked, "log"));
+        assert_eq!(indexed.state(&used, "calls"), walked.state(&used, "calls"));
+    }
+    let log = state(&mut indexed, "log");
+    let Value::List(log) = log else { panic!("a list") };
+    let tail: Vec<Value> = log.iter().rev().take(7).rev().cloned().collect();
+    let expected = ["app", "first", "inner", "item z", "item x", "late"];
+    assert_eq!(&tail[1..], expected.map(text).as_slice(), "tree pre-order after the last change");
+    assert!(indexed.state(&used, "calls").is_some_and(|calls| calls != n(0.0)));
+    // Each completion visits the handlers, not the twenty plain rows.
+    assert!(visits.iter().all(|&v| v <= 12), "visits per key: {visits:?}");
+}
+
+/// Remounting a thing that handles completion keeps no candidates for
+/// things gone long ago, with or without `events.listen` keys.
+#[test]
+fn completion_candidates_do_not_outlive_their_things() {
+    use crate::runtime::{Event as RuntimeEvent, LaunchOptions, NoHost, Payload as RuntimePayload, TaskKind};
+    for listen in ["", "  events.listen.app.interaction.pointer.double-click: add \"double\" to $log\n"] {
+        let source = format!(
+            r#"thing app
+  geometry.size.width: 400
+  geometry.size.height: 300
+  state.local: {{ $mounted = true, $log: list<text> = [], $rows: list<number> = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] }}
+  interaction.pointer.click: set $mounted = not $mounted
+{listen}
+  thing plain
+    structure.each: $rows as $row
+    geometry.size.height: 2
+
+  thing child
+    existence.mounted: $mounted
+    geometry.size.height: 4
+    lifecycle.layout: add "child" to $log
+"#
+        );
+        let package = crate::compile::tests::package_of(&[
+            ("package.dsn", package::MANIFEST),
+            ("screens/app.dsn", &source),
+        ]);
+        let mut scene = running::Running::new(&package).unwrap();
+        scene.runtime_mut().launch(&mut NoHost, LaunchOptions::headless(7, 1.0));
+        let root = scene.runtime().find("screens/app.dsn#app").unwrap();
+        for step in 0..30u32 {
+            scene.runtime_mut().dispatch_event(
+                &mut NoHost,
+                TaskKind::Input { activation: true },
+                3.0 + f64::from(step),
+                root,
+                &RuntimeEvent::ontology("interaction.pointer.click").unwrap(),
+                &RuntimePayload::none(),
+            );
+            scene.runtime_mut().layout_completed(&mut NoHost);
+        }
+        assert!(scene.runtime_mut().take_diagnostics().is_empty());
+        let candidates = scene.runtime().layout_candidates();
+        assert!(candidates <= 2, "{listen:?}: {candidates} candidates");
+        if listen.is_empty() {
+            // Without listen keys, completion visits only the handler.
+            crate::runtime::Runtime::take_lifecycle_visits();
+            scene.runtime_mut().layout_completed(&mut NoHost);
+            assert!(crate::runtime::Runtime::take_lifecycle_visits() <= 1, "completion walked the tree");
+        }
+    }
+}

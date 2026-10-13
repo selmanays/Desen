@@ -690,6 +690,10 @@ pub(crate) struct World {
     pub pending_navigation: VecDeque<super::navigation::Command>,
     pub dirty_parents: DirtyParents,
     pub visibility_events: Vec<(ThingRef, bool)>,
+    /// Every thing added whose lines may handle `lifecycle.layout`, some
+    /// no longer mounted: `layout_handled` finds the mounted ones. Kept
+    /// only where completion uses them (`add_thing`).
+    pub layout_handlers: Vec<ThingRef>,
     /// Bumped whenever a thing mounts or unmounts.
     pub structure: NodeId,
     /// Bumped by the engine stage when laid-out geometry changes.
@@ -920,6 +924,19 @@ impl World {
 
     /// Adds a thing; the open transaction records it as created.
     pub fn add_thing(&mut self, rec: ThingRec) -> ThingRef {
+        // Only a world whose completion uses them keeps candidates: a
+        // canvas has no completion, and `events.listen` keys walk the tree.
+        let handles_layout = self.canvas.is_none()
+            && !self.program.listens
+            && [rec.template, Some(rec.def)]
+            .into_iter()
+            .flatten()
+            .filter_map(|d| self.program.def(d))
+            .any(|d| {
+                d.layer.handlers.iter().any(|line| {
+                    matches!(&line.kind, crate::compile::HandlerKind::Event { path, .. } if *path == "lifecycle.layout")
+                })
+            });
         let r = if let Some(index) = self.free_things.pop()
             && let Some(entry) = self.things.get_mut(index as usize)
         {
@@ -933,7 +950,52 @@ impl World {
         if let Some(txn) = self.txn.as_mut() {
             txn.born_things.push(r);
         }
+        if handles_layout {
+            self.layout_handlers.push(r);
+        }
         r
+    }
+
+    /// The mounted things whose lines handle `lifecycle.layout`, in tree
+    /// pre-order: the things of `pre_order` that one such line could run
+    /// on. Forgets the ones whose place was freed.
+    pub fn layout_handled(&mut self) -> Vec<ThingRef> {
+        let things = &self.things;
+        self.layout_handlers
+            .retain(|r| things.get(r.index as usize).is_some_and(|e| e.generation == r.generation));
+        let mut keyed: Vec<(Vec<u32>, ThingRef)> =
+            self.layout_handlers.iter().filter_map(|&r| Some((self.tree_key(r)?, r))).collect();
+        keyed.sort();
+        keyed.into_iter().map(|(_, r)| r).collect()
+    }
+
+    /// A mounted thing's place in `pre_order`, as a key that sorts in that
+    /// order; `None` when `pre_order` does not reach it.
+    fn tree_key(&self, r: ThingRef) -> Option<Vec<u32>> {
+        let mut key = Vec::new();
+        let mut at = r;
+        loop {
+            let t = self.thing(at)?;
+            let Some(parent) = t.parent else {
+                let root = if self.destinations.is_empty() {
+                    (self.root == Some(at)).then_some(0)
+                } else {
+                    self.destinations.iter().position(|d| d.root == at)
+                };
+                key.push(u32::try_from(root?).ok()?);
+                break;
+            };
+            let copy = self.copy(t.copy)?;
+            let slot = self.slot(copy.slot)?;
+            let copy_at = slot.copies.iter().position(|&c| c == t.copy)?;
+            let slot_at = self.thing(parent)?.children.iter().position(|&s| s == copy.slot)?;
+            (copy.thing == Some(at)).then_some(())?;
+            key.push(u32::try_from(copy_at).ok()?);
+            key.push(u32::try_from(slot_at).ok()?);
+            at = parent;
+        }
+        key.reverse();
+        Some(key)
     }
 
     /// Takes a thing's record out without freeing its place: the thing

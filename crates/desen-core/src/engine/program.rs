@@ -369,6 +369,10 @@ impl<S: Scene> Scene for Inert<S> {
         self.0.mark()
     }
 
+    fn structure_unchanged_since(&self, mark: u64) -> bool {
+        self.0.structure_unchanged_since(mark)
+    }
+
     fn unchanged_since(&self, thing: ThingId, mark: u64) -> bool {
         self.0.unchanged_since(thing, mark)
     }
@@ -377,8 +381,16 @@ impl<S: Scene> Scene for Inert<S> {
         self.0.unchanged_leaves_since(thing, leaves, mark)
     }
 
-    fn resolve_read_leaves(&self, thing: ThingId, leaves: &[Leaf]) -> Option<crate::runtime::ResolvedReads> {
+    fn resolve_read_leaves(
+        &mut self,
+        thing: ThingId,
+        leaves: &[Leaf],
+    ) -> Option<crate::runtime::ResolvedReads> {
         self.0.resolve_read_leaves(thing, leaves)
+    }
+
+    fn take_touched(&mut self, reports: &super::scene::Reports, out: &mut Vec<ThingId>) -> Option<Rc<()>> {
+        self.0.take_touched(reports, out)
     }
 
     fn resolved_reads_unchanged_since(

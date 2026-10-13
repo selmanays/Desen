@@ -10,8 +10,10 @@
 //! the [`Geometry`] of the last layout pass to answer them from (07 §7.2).
 
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
 use crate::layout::{self, Layout, LayoutTree, NodeId, Point, Rect, SpaceError, SpaceRef};
+pub use crate::runtime::Reports;
 use crate::runtime::{BindSource, ResolvedReads};
 use crate::schema::Leaf;
 use crate::value::{ThingRef, Value};
@@ -21,6 +23,11 @@ use crate::value::{ThingRef, Value};
 /// part ids and every per-thing state of the engine follow it (09 §3.2
 /// item 5).
 pub type ThingId = u64;
+
+/// Whether two trackers (`Scene::take_touched`) are the same handles'.
+pub fn same_tracker(a: Option<&Rc<()>>, b: Option<&Rc<()>>) -> bool {
+    matches!((a, b), (Some(a), Some(b)) if Rc::ptr_eq(a, b))
+}
 
 /// A mounted thing as the pipeline sees it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -94,6 +101,12 @@ pub trait Scene: AsScene {
         None
     }
 
+    /// Whether `things` lists now what it listed at `mark`. `false` when
+    /// the scene cannot tell.
+    fn structure_unchanged_since(&self, _mark: u64) -> bool {
+        false
+    }
+
     /// Whether every leaf of `thing` reads now what it read at `mark`, even
     /// when others read it in between. `false` when the scene cannot tell.
     fn unchanged_since(&self, _thing: ThingId, _mark: u64) -> bool {
@@ -107,7 +120,20 @@ pub trait Scene: AsScene {
     }
 
     /// Optional handles prepared after a consumer resolved its retained inputs.
-    fn resolve_read_leaves(&self, _thing: ThingId, _leaves: &[Leaf]) -> Option<ResolvedReads> {
+    fn resolve_read_leaves(&mut self, _thing: ThingId, _leaves: &[Leaf]) -> Option<ResolvedReads> {
+        None
+    }
+
+    /// Replaces `out` with every listed thing some of whose resolved
+    /// handles (`resolve_read_leaves`) may read differently since the
+    /// consumer's last call, and returns which handles it reports for.
+    /// Handles of a thing it leaves out keep their values, so they need no
+    /// check; a thing it names may still read as before. `None` when the
+    /// scene cannot tell.
+    /// The tracker it returns stays valid while held, so no other
+    /// handles can be mistaken for them.
+    fn take_touched(&mut self, _reports: &Reports, out: &mut Vec<ThingId>) -> Option<Rc<()>> {
+        out.clear();
         None
     }
 

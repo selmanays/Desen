@@ -33,7 +33,7 @@ use crate::value::Value;
 use super::facts::{Facts, InputFacts};
 use super::pipeline::{Entry, Pipeline, SceneLeaves};
 use super::program::Program;
-use super::scene::{Geometry, Space, ThingId};
+use super::scene::{Geometry, Reports, Space, ThingId, same_tracker};
 use super::style::Leaves;
 
 /// The role of a static-text node (A1, A2); no `desen::Role` names it.
@@ -516,6 +516,8 @@ struct Kept {
     input: bool,
     /// Its node as the shell has it.
     sent: Option<Sent>,
+    /// The scene reported its reads as touched (`Scene::take_touched`).
+    touched: bool,
 }
 
 /// Where a listed thing stands in this walk.
@@ -609,6 +611,10 @@ pub struct Semantics {
     name: String,
     link_nodes: BTreeMap<String, SemanticsNode>,
     link_targets: BTreeMap<String, (ThingId, usize)>,
+    /// This walk's touched reports and the handles they are about.
+    reports: Reports,
+    tracker: Option<Rc<()>>,
+    touched: Vec<ThingId>,
 }
 
 impl Semantics {
@@ -679,8 +685,20 @@ impl Semantics {
 
         // Each listed thing's leaves, kept while they read the same. Others
         // read leaves too (layout, paint, input), so a leaf that is current
-        // may still have changed since this walk last read it.
+        // may still have changed since this walk last read it. Retained
+        // reads the scene does not report as touched read as before.
         let mark = self.mark;
+        let tracker = program.take_touched(&self.reports, &mut self.touched);
+        let tracked = same_tracker(tracker.as_ref(), self.tracker.as_ref());
+        self.tracker = tracker;
+        for &thing in &self.touched {
+            let Some(node) = pipeline.node_of(thing) else { continue };
+            if let Some(Some(kept)) = self.kept.get_mut(node as usize)
+                && kept.thing == thing
+            {
+                kept.touched = true;
+            }
+        }
         for entry in entries {
             // E1 excludes the entire invisible subtree from semantics.
             // Its old nodes leave below; a reveal prepares current leaves.
@@ -695,9 +713,11 @@ impl Semantics {
             match cell {
                 Some(kept) if kept.thing == entry.thing => {
                     let input = entry.facts.input.is_some();
+                    let touched = std::mem::take(&mut kept.touched);
                     if kept.input != input
                         || (!same
                             && !mark.is_some_and(|mark| match &kept.resolved {
+                                Some(_) if tracked && !touched => true,
                                 Some(reads) => {
                                     program.resolved_reads_unchanged_since(entry.thing, reads, mark)
                                 }
@@ -729,6 +749,7 @@ impl Semantics {
                         leaves,
                         input: entry.facts.input.is_some(),
                         sent: None,
+                        touched: false,
                     });
                 }
             }

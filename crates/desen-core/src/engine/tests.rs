@@ -39,6 +39,7 @@ mod resizable;
 mod rich_text;
 mod secure_text;
 mod semantics;
+mod touched_reads;
 
 type Rule = Box<dyn Fn(&Geometry<'_>) -> Value>;
 

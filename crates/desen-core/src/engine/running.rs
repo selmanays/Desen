@@ -11,7 +11,7 @@ use desen_frame::{EnvironmentUpdate, Launch, Modality};
 
 use super::pipeline::{point_value, record};
 use super::program::{Effects, Event, Field, Outcome, Payload, PayloadCall, Program, QueuedEvent, TaskKind};
-use super::scene::{Geometry, GeometryError, GeometrySnapshot, Scene, SceneThing, Space, ThingId};
+use super::scene::{Geometry, GeometryError, GeometrySnapshot, Reports, Scene, SceneThing, Space, ThingId};
 use crate::compile::{CompileError, DefId};
 use crate::diag::Diagnostic;
 use crate::eval::{EvalError, EvalResult};
@@ -73,6 +73,12 @@ impl Running {
 
     pub fn runtime(&self) -> &Runtime {
         &self.runtime
+    }
+
+    /// The retainers that `take_touched` keeps reports for.
+    #[cfg(test)]
+    pub(super) fn report_count(&self) -> usize {
+        self.runtime.report_count()
     }
 
     pub fn runtime_mut(&mut self) -> &mut Runtime {
@@ -537,6 +543,10 @@ impl Scene for Running {
         Some(self.runtime.mark())
     }
 
+    fn structure_unchanged_since(&self, mark: u64) -> bool {
+        self.runtime.structure_unchanged_since(mark)
+    }
+
     fn unchanged_since(&self, thing: ThingId, mark: u64) -> bool {
         self.ref_of(thing).is_some_and(|r| self.runtime.leaves_unchanged_since(r, mark))
     }
@@ -545,8 +555,26 @@ impl Scene for Running {
         self.ref_of(thing).is_some_and(|r| self.runtime.read_leaves_unchanged_since(r, leaves, mark))
     }
 
-    fn resolve_read_leaves(&self, thing: ThingId, leaves: &[Leaf]) -> Option<crate::runtime::ResolvedReads> {
-        self.runtime.resolve_read_leaves(self.ref_of(thing)?, leaves)
+    fn resolve_read_leaves(
+        &mut self,
+        thing: ThingId,
+        leaves: &[Leaf],
+    ) -> Option<crate::runtime::ResolvedReads> {
+        let thing = self.ref_of(thing)?;
+        self.runtime.resolve_read_leaves(thing, leaves)
+    }
+
+    fn take_touched(&mut self, reports: &Reports, out: &mut Vec<ThingId>) -> Option<Rc<()>> {
+        out.clear();
+        // A retainer's first call starts its reports: its earlier reads
+        // were never reported to it, and the tracker it has not seen yet
+        // tells it so.
+        for owner in self.runtime.take_touched(reports) {
+            if let Some(id) = self.runtime.thing_at(owner).and_then(|thing| self.names.ids.get(&thing)) {
+                out.push(*id);
+            }
+        }
+        Some(self.runtime.read_tracker())
     }
 
     fn resolved_reads_unchanged_since(

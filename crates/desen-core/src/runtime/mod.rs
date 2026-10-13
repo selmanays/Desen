@@ -96,10 +96,12 @@ thread_local! {
     static FIXED_CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static DISCARDED_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static READ_SLOT_CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static RESOLVED_CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 use desen_frame::message::{EnvironmentUpdate, EnvironmentValues};
 
@@ -241,6 +243,62 @@ pub struct ResolvedReads {
     nodes: Vec<crate::reactive::NodeId>,
 }
 
+/// The touched reports (`Scene::take_touched`) of one retainer of
+/// resolved reads (`Scene::resolve_read_leaves`). The runtime holds only a weak
+/// handle to it, so a dropped retainer leaves nothing behind.
+#[derive(Debug, Default)]
+pub struct Reports(Rc<RefCell<Places>>);
+
+impl Reports {
+    pub fn new() -> Reports {
+        Reports::default()
+    }
+
+    /// The handle a scene keeps.
+    pub fn downgrade(&self) -> Weak<RefCell<Places>> {
+        Rc::downgrade(&self.0)
+    }
+
+    /// Whether `handle` is this retainer's.
+    pub fn is(&self, handle: &Rc<RefCell<Places>>) -> bool {
+        Rc::ptr_eq(&self.0, handle)
+    }
+
+    pub fn take(&self) -> Vec<u32> {
+        self.0.borrow_mut().take()
+    }
+}
+
+/// Places of things (`ThingRef::index`), each once.
+#[derive(Debug, Default)]
+pub struct Places {
+    list: Vec<u32>,
+    bits: Vec<u64>,
+}
+
+impl Places {
+    pub fn insert(&mut self, place: u32) {
+        let word = place as usize / 64;
+        if self.bits.len() <= word {
+            self.bits.resize(word + 1, 0);
+        }
+        let bit = 1 << (place % 64);
+        if self.bits[word] & bit == 0 {
+            self.bits[word] |= bit;
+            self.list.push(place);
+        }
+    }
+
+    pub fn take(&mut self) -> Vec<u32> {
+        for &place in &self.list {
+            if let Some(word) = self.bits.get_mut(place as usize / 64) {
+                *word &= !(1 << (place % 64));
+            }
+        }
+        std::mem::take(&mut self.list)
+    }
+}
+
 /// A running package.
 pub struct Runtime {
     g: G,
@@ -249,6 +307,8 @@ pub struct Runtime {
     layout_notified_mount_seq: u64,
     visibility_listeners: [bool; 2],
     read_owner: Rc<()>,
+    /// The living retainers' reports (`take_touched`).
+    reports: Vec<Weak<RefCell<Places>>>,
 }
 
 impl Runtime {
@@ -300,6 +360,7 @@ impl Runtime {
             pending_navigation: VecDeque::new(),
             dirty_parents: world::DirtyParents::default(),
             visibility_events: Vec::new(),
+            layout_handlers: Vec::new(),
             structure,
             layout_epoch,
             readout_epochs: BTreeMap::new(),
@@ -338,7 +399,14 @@ impl Runtime {
             environment_values: None,
             canvas: None,
         };
-        Runtime { g, w, layout_notified_mount_seq: 0, visibility_listeners, read_owner: Rc::new(()) }
+        Runtime {
+            g,
+            w,
+            layout_notified_mount_seq: 0,
+            visibility_listeners,
+            read_owner: Rc::new(()),
+            reports: Vec::new(),
+        }
     }
 
     /// Gives the running package the files of the archive it was loaded
@@ -999,7 +1067,11 @@ impl Runtime {
 
     /// Resolves dependency handles once, after the consumer has read its values.
     /// No values are evaluated; an unread dynamic leaf cannot be retained.
-    pub fn resolve_read_leaves(&self, thing: ThingRef, leaves: &[Leaf]) -> Option<ResolvedReads> {
+    ///
+    /// The handles' nodes report `thing` through `take_touched` whenever
+    /// they may read differently than now, so a consumer need not check an
+    /// unreported thing's handles again.
+    pub fn resolve_read_leaves(&mut self, thing: ThingRef, leaves: &[Leaf]) -> Option<ResolvedReads> {
         let t = self.w.thing(thing)?;
         let def = self.w.program.def(t.def)?;
         let copy = self.w.copy(t.copy)?;
@@ -1017,17 +1089,72 @@ impl Runtime {
         }
         nodes.sort_unstable();
         nodes.dedup();
-        Some(ResolvedReads {
-            owner: self.read_owner.clone(),
-            thing,
-            presence: t.leaves.presence().or(copy.mounted),
-            nodes,
-        })
+        let presence = t.leaves.presence().or(copy.mounted);
+        for &id in nodes.iter().chain(&presence) {
+            self.g.set_owner(id, thing.index);
+        }
+        Some(ResolvedReads { owner: self.read_owner.clone(), thing, presence, nodes })
+    }
+
+    /// Which reads `take_touched` reports for: this runtime's own. While
+    /// a holder keeps it, no other runtime's tracker is the same.
+    pub fn read_tracker(&self) -> Rc<()> {
+        self.read_owner.clone()
+    }
+
+    /// The place (`ThingRef::index`) of every thing some of whose
+    /// resolved handles (`resolve_read_leaves`) may read differently since
+    /// this retainer's last call, each once; `thing_at` names its thing
+    /// now. Every living retainer hears every report, wherever the runtime
+    /// moves; a retainer's first call starts its reports.
+    pub fn take_touched(&mut self, reports: &Reports) -> Vec<u32> {
+        let mut owners = Vec::new();
+        self.g.take_touched(&mut owners);
+        let mut known = false;
+        self.reports.retain(|handle| {
+            let Some(places) = handle.upgrade() else { return false };
+            known |= reports.is(&places);
+            let mut places = places.borrow_mut();
+            for &owner in &owners {
+                places.insert(owner);
+            }
+            true
+        });
+        if !known {
+            self.reports.push(reports.downgrade());
+        }
+        reports.take()
+    }
+
+    /// The `lifecycle.layout` candidates the world keeps.
+    #[cfg(test)]
+    pub(crate) fn layout_candidates(&self) -> usize {
+        self.w.layout_handlers.len()
+    }
+
+    /// The things lifecycle events visited since the last call.
+    #[cfg(test)]
+    pub(crate) fn take_lifecycle_visits() -> usize {
+        dispatch::take_lifecycle_visits()
+    }
+
+    /// The retainers whose reports `take_touched` keeps.
+    #[cfg(test)]
+    pub(crate) fn report_count(&self) -> usize {
+        self.reports.len()
+    }
+
+    /// The mounted thing at a place, if any.
+    pub fn thing_at(&self, index: u32) -> Option<ThingRef> {
+        let entry = self.w.things.get(index as usize).filter(|e| e.rec.is_some())?;
+        Some(ThingRef { index, generation: entry.generation })
     }
 
     /// Validates retained handles without resolving their schema slots again.
     /// Presence is read afresh because an intervening read can create its cell.
     pub fn resolved_reads_unchanged_since(&self, reads: &ResolvedReads, thing: ThingRef, mark: u64) -> bool {
+        #[cfg(test)]
+        RESOLVED_CHECKS.with(|checks| checks.set(checks.get() + 1));
         if !Rc::ptr_eq(&self.read_owner, &reads.owner) || reads.thing != thing {
             return false;
         }
@@ -1037,6 +1164,11 @@ impl Runtime {
         presence == reads.presence
             && presence.is_none_or(|id| self.g.unchanged_since(id, mark))
             && reads.nodes.iter().all(|&id| self.g.unchanged_since(id, mark))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn take_resolved_checks() -> usize {
+        RESOLVED_CHECKS.with(|checks| checks.replace(0))
     }
 
     #[cfg(test)]

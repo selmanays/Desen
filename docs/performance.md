@@ -8,6 +8,29 @@ Son güncelleme: 2026-10-13
 
 27 Eylül ölçümleri [build-log.md](build-log.md)'dedir (11:24): 10.000 öğede açılış 3,8 sn, kaydırma 371 ms, bellek 1,2 GB. Engine her mount edilmiş thing için iş yapıyordu; sanallaştırma yerleşimi ve çizimi atlıyor, öğeleri kurmayı atlamıyordu. Aşağıdaki yol haritası bu daha büyük işi kapsar.
 
+## 13 Ekim — Kare işi değişenle orantılı
+
+Seçim karesinin profili, sürenin yarısından fazlasının değişmeyen Thing'leri yoklamaya gittiğini gösterdi: layout her geçişte bütün Thing'lerin okuduğu node'ları tek tek kontrol ediyor, semantics aynısını tekrarlıyor, `lifecycle.layout` dağıtımı bütün ağacı dolaşıyordu.
+
+- Reaktif graph, bir tüketicinin okuduğu node'lar bayatlayınca, yazılınca veya silinince sahibi olan Thing'i bildirir. Layout ve semantics yalnız bildirilen Thing'lerin okumasını kesin kontrolle doğrular. Bildirim kutusu tüketicinindir; runtime yalnız zayıf referans tutar, runtime taşınınca alıcıları da taşınır. Core'da global sayaç yoktur.
+- Listeleme aynıyken bir geçiş yalnız bildirilen, her geçişte okunan (scroller, düzenlenen input) ve ebeveynden aktarılan değeri değişen alt ağaçları okur. Görünüm değişince, bir düğüm ağaçtan düşünce veya liste değişince tam geçiş yapılır.
+- `events.listen` olmayan pakette `lifecycle.layout` yalnız handler'ı olan Thing'lere, `pre_order` sırasıyla gider.
+- Geçişin bekleyen layout stilleri girdilerden ayrıldı; girdi 848 bayttan küçüldü.
+
+Her adımda bildirimli ve tam kontrollü iki pipeline'ın stil, sınır, olgu, Frame, hit ve diagnostic sonuçları eşit. Sekiz yeni test gerçek temel sürümde kaynak assertion'ında başarısız (tıklama başına 72 kontrol, sessiz layout'ta 6–18 okuma, tuş başına 30 ziyaret). Codex'in salt-okuma incelemesi altı kenar durumu buldu (iki pipeline, ölü kayıt, global sayaç, runtime takası, listen adayı, boşalan metin); her biri testle doğrulanıp düzeltildi.
+
+Aynı App, release, makine yükü 6–15 iken üç dönüşümlü koşu, ortanca ms:
+
+| Ölçüm | Temel | Aşama |
+|---|---:|---:|
+| Seçim (≤16) | 26,08 / 26,20 / 26,07 | 20,71 / 20,90 / 20,25 |
+| Property kaydı (≤50) | 90,56 / 90,82 / 90,55 | 86,43 / 86,39 / 86,74 |
+| Yeniden açma (≤100) | 410,88 / 406,42 / 512,54 | 409,49 / 387,50 / 386,62 |
+| İşaretçi hareketi | 67,88 / 66,20 / 66,28 | 51,96 / 46,77 / 50,97 |
+| Panelde wheel | 67,66 / 67,60 / 75,82 | 62,86 / 52,96 / 56,60 |
+
+**Üç bütçe hâlâ aşılıyor.** Seçimde kalan büyük işler çizim, semantics, id indeksi ve tasarımın binlerce öğe üzerindeki `find` ifadeleridir.
+
 ## 13 Ekim — Web yükleme ve sunum zinciri
 
 Canlı Run incelemesinde boşta sürekli çizim bulunmadı: kaydırma ve geçişler durunca tick, vsync ve yeni Frame duruyor. Kaydırmada maliyet, CPU çizimi ile değişen piksellerin worker'dan sayfaya taşınmasında. Destekleyen tarayıcılarda genel web shell görünür yüzeyin sahipliğini worker'a verir; RGBA baytları Wasm belleğinden doğrudan o yüzeye yazılır. Diğer tarayıcılar mevcut parça aktarımını korur. Worker desteği yüzey devredilmeden önce sınanır. Engine mesajları, input onayları ve kare sırası değişmez.

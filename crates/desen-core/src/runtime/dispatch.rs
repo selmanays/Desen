@@ -258,6 +258,8 @@ fn handlers(cx: &Cx<'_>, thing: ThingRef, pick: &dyn Fn(&HandlerKind) -> bool) -
 /// listeners of the event on it (§4.7 item 6); lifecycle events do not
 /// bubble.
 pub(crate) fn lifecycle(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, path: &'static str) {
+    #[cfg(test)]
+    LIFECYCLE_VISITS.with(|visits| visits.set(visits.get() + 1));
     let current = |cx: &Cx<'_>| {
         cx.w.thing(thing)
             .is_some_and(|t| !t.leaving || matches!(path, "lifecycle.disappear" | "lifecycle.destroy"))
@@ -292,9 +294,23 @@ pub(crate) fn visibility_changed(cx: &mut Cx<'_>, g: &mut G) {
     drain(cx, g);
 }
 
+#[cfg(test)]
+std::thread_local! {
+    static LIFECYCLE_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The things lifecycle events visited since the last call.
+#[cfg(test)]
+pub(crate) fn take_lifecycle_visits() -> usize {
+    LIFECYCLE_VISITS.with(|visits| visits.replace(0))
+}
+
 /// Settled layout is delivered once to the mounted tree, then its emits.
+/// Without `events.listen` keys, only a thing whose own lines handle the
+/// event runs anything: the others are passed over in the same order.
 pub(crate) fn layout_completed(cx: &mut Cx<'_>, g: &mut G) {
-    for thing in cx.w.pre_order() {
+    let things = if cx.w.program.listens { cx.w.pre_order() } else { cx.w.layout_handled() };
+    for thing in things {
         lifecycle(cx, g, thing, "lifecycle.layout");
     }
     drain(cx, g);
