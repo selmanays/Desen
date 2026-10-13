@@ -38,6 +38,7 @@ pub struct Renderer {
     surfaces: Vec<Vec<u8>>,
     colors: Vec<Px>,
     damage: Vec<PixelRect>,
+    /// Disjoint proved regions clipped to `frame_rect`, from the last repaint.
     opaque: Vec<PixelRect>,
     columns: Vec<f64>,
     coverage: Vec<u8>,
@@ -58,9 +59,15 @@ impl Renderer {
         self.opaque.clear();
     }
 
-    /// Whether one region repainted by the last render is known fully opaque.
+    /// Whether every pixel in a region repainted by the last render is known fully opaque.
     pub fn pixels_opaque(&self, rect: PixelRect) -> bool {
-        !rect.is_empty() && self.opaque.iter().any(|opaque| opaque.contains_rect(&rect))
+        if rect.is_empty() || !self.frame_rect.contains_rect(&rect) {
+            return false;
+        }
+        // The proved rectangles are disjoint, so intersections count each
+        // queried pixel at most once. Frame bounds keep the exact area in
+        // range even on 32-bit targets.
+        self.opaque.iter().map(|opaque| opaque.intersect(&rect).area()).sum::<usize>() == rect.area()
     }
 
     /// Glyph resources currently held.
@@ -140,6 +147,9 @@ impl Renderer {
             }
             painted = painted.union(rect);
         }
+        debug_assert!(self.opaque.iter().enumerate().all(|(i, rect)| {
+            full.contains_rect(rect) && self.opaque[..i].iter().all(|other| !rect.intersects(other))
+        }));
         self.damage = rects;
         Ok(RenderReport { painted, skipped: self.skipped })
     }

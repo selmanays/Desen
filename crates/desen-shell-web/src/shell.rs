@@ -348,4 +348,98 @@ mod tests {
     }
 
     include!("opaque_source_tests.rs");
+
+    #[test]
+    fn overlapping_opaque_damage_keeps_presented_pixels_in_the_raw_buffer() {
+        use desen_render_cpu::{RenderReport, Renderer};
+
+        struct RecordedRenderer {
+            renderer: Renderer,
+            reports: Rc<RefCell<Vec<RenderReport>>>,
+        }
+
+        impl Raster for RecordedRenderer {
+            fn render(&mut self, frame: &Frame, pixels: &mut [u8]) {
+                self.reports.borrow_mut().push(self.renderer.render(frame, pixels).unwrap());
+            }
+
+            fn pixels_opaque(&self, rect: PixelRect) -> bool {
+                Raster::pixels_opaque(&self.renderer, rect)
+            }
+        }
+
+        let rect = |id, bounds, color| Part {
+            id,
+            kind: PartKind::Rect(RectPart {
+                bounds,
+                radii: NO_RADII,
+                fill: Some(Paint::Solid(color)),
+                borders: Borders::none(),
+                shadows: Vec::new(),
+            }),
+        };
+        let mut first = frame(16, 12, vec![Rect::new(0.0, 0.0, 16.0, 12.0)]);
+        first.root.parts = vec![
+            rect(2, Rect::new(0.0, 0.0, 16.0, 12.0), Rgba8::new(30, 80, 170, 255)),
+            rect(3, Rect::new(6.0, 6.0, 3.0, 2.0), Rgba8::new(220, 20, 70, 129)),
+        ];
+        let mut second = first.clone();
+        second.root.parts[1] = rect(3, Rect::new(6.0, 6.0, 3.0, 2.0), Rgba8::new(10, 210, 40, 127));
+        // The host reports these original rectangles; the real renderer
+        // paints their union as three disjoint proved opaque regions.
+        second.damage = vec![Rect::new(0.0, 0.0, 10.0, 10.0), Rect::new(5.0, 5.0, 10.0, 7.0)];
+        let frames = [first, second];
+        let core = ScriptedCore {
+            seen: Rc::new(RefCell::new(Vec::new())),
+            replies: frames.iter().cloned().map(|frame| tick_with(Some(frame), Vec::new())).collect(),
+        };
+        let reports = Rc::new(RefCell::new(Vec::new()));
+        let raster = RecordedRenderer { renderer: Renderer::new(), reports: reports.clone() };
+        let mut shell = Shell::new(Box::new(core), Box::new(raster), Box::new(Renderer::new()));
+        let mut oracle = Renderer::new();
+        let mut expected = vec![0; 16 * 12 * 4];
+        let mut copies = Vec::new();
+        let mut pointers = Vec::new();
+        let mut snapshots = Vec::new();
+        for (index, frame) in frames.iter().enumerate() {
+            PRESENTED_BYTES.with(|count| count.set(0));
+            let output = tick_report(shell.tick(index as f64 + 1.0));
+            copies.push(PRESENTED_BYTES.with(std::cell::Cell::get));
+            pointers.push((shell.pixels().as_ptr(), shell.host.pixels().as_ptr()));
+            oracle.invalidate();
+            let expected_report = oracle.render(frame, &mut expected).unwrap();
+            let painted = if index == 0 {
+                desen_render_cpu::PixelRect::new(0, 0, 16, 12)
+            } else {
+                desen_render_cpu::PixelRect::new(0, 0, 15, 12)
+            };
+            assert_eq!(
+                reports.borrow()[index],
+                RenderReport { painted, skipped: expected_report.skipped },
+                "raster report, frame {index}"
+            );
+            let damage = frame.damage.iter().filter_map(|rect| pixel_rect(*rect, frame.size)).collect();
+            assert_eq!(
+                output.frame,
+                Some(FrameReport { width: frame.size.width, height: frame.size.height, damage })
+            );
+            assert_eq!(output.inputs, [InputResult { id: 4, consumed: true }]);
+            assert_eq!(output.schedule, Schedule { due: Some(10.0), vsync: false });
+            assert!(output.requests.is_empty() && output.diagnostics.is_empty());
+            assert_eq!(shell.size(), frame.size);
+            assert!(expected.chunks_exact(4).all(|pixel| pixel[3] == 255));
+            assert_eq!(shell.host.pixels(), expected, "fragmented and full repaint, frame {index}");
+            assert_eq!(shell.pixels(), exact_straight(&expected), "straight RGBA, frame {index}");
+            snapshots.push(expected.clone());
+        }
+        assert_ne!(snapshots[0], snapshots[1], "the overlapping damage updates real pixels");
+        // Check the work and ownership bounds only after the complete RGBA
+        // and frame-report oracles have passed for both frames.
+        assert_eq!(copies, [0, 0], "proved opaque damage needs no straight-alpha reconstruction");
+        for (presented, raw) in &pointers {
+            assert_eq!(presented, raw, "presentation borrows the real renderer buffer");
+            assert_eq!(*raw, pointers[0].1, "the same size retains the raw allocation");
+        }
+        assert!(shell.present.is_empty(), "opaque frames never allocate the fallback buffer");
+    }
 }

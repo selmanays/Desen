@@ -146,3 +146,78 @@ fn opaque_first_paint_avoids_clear_after_exact_pixel_oracles() {
     // All pixel, report, opacity and fallback checks run before this bound.
     assert_eq!(eligible_clear, 0, "a fully overwritten damage region needs no zero writes");
 }
+
+#[test]
+fn opaque_queries_cover_disjoint_damage_without_certifying_gaps() {
+    let mut first = frame();
+    first.root.parts[1] = rect(Rect::new(6.0, 6.0, 3.0, 2.0), Rgba8::new(220, 20, 70, 129));
+    let mut changed = first.clone();
+    changed.root.parts[1] = rect(Rect::new(6.0, 6.0, 3.0, 2.0), Rgba8::new(10, 210, 40, 127));
+    changed.damage = vec![Rect::new(0.0, 0.0, 10.0, 10.0), Rect::new(5.0, 5.0, 10.0, 7.0)];
+
+    let mut renderer = Renderer::new();
+    let mut oracle = Renderer::new();
+    let mut pixels = vec![211; 16 * 12 * 4];
+    let mut expected = pixels.clone();
+    renderer.render(&first, &mut pixels).unwrap();
+    oracle.render(&first, &mut expected).unwrap();
+    let report = renderer.render(&changed, &mut pixels).unwrap();
+    oracle.invalidate();
+    let expected_report = oracle.render(&changed, &mut expected).unwrap();
+    assert_eq!(pixels, expected, "fragmented and full repaint preserve every pixel");
+    assert_eq!(report.skipped, expected_report.skipped);
+    assert!(pixels.chunks_exact(4).all(|pixel| pixel[3] == 255));
+
+    for query in [
+        PixelRect::EMPTY,
+        PixelRect::new(4, 3, 2, 1),
+        PixelRect::new(-1, 0, 10, 10),
+        PixelRect::new(0, 0, 17, 12),
+        PixelRect::new(i32::MIN, i32::MIN, i32::MAX, i32::MAX),
+        PixelRect::new(0, 0, 15, 12),
+        PixelRect::new(10, 0, 15, 5),
+    ] {
+        assert!(
+            !renderer.pixels_opaque(query),
+            "an empty, outside or unproved area cannot be certified: {query:?}"
+        );
+    }
+
+    // An independent pixel-set oracle includes every integral query around
+    // the two overlapping damages; gaps are not opaque merely because the
+    // bounding box is opaque. The renderer internally splits their union.
+    let proof = [PixelRect::new(0, 0, 10, 10), PixelRect::new(5, 5, 15, 12)];
+    for y0 in -1..=12 {
+        for y1 in y0..=13 {
+            for x0 in -1..=16 {
+                for x1 in x0..=17 {
+                    let query = PixelRect::new(x0, y0, x1, y1);
+                    let known = !query.is_empty()
+                        && x0 >= 0
+                        && y0 >= 0
+                        && x1 <= 16
+                        && y1 <= 12
+                        && (y0..y1).all(|y| {
+                            (x0..x1)
+                                .all(|x| proof.iter().any(|p| x >= p.x0 && x < p.x1 && y >= p.y0 && y < p.y1))
+                        });
+                    assert_eq!(renderer.pixels_opaque(query), known, "exact opacity proof for {query:?}");
+                }
+            }
+        }
+    }
+
+    let mut translucent = changed.clone();
+    first_rect(&mut translucent).fill = Some(Paint::Solid(Rgba8::new(30, 80, 170, 254)));
+    let mut uncertain = Renderer::new();
+    uncertain.render(&translucent, &mut expected).unwrap();
+    uncertain.render(&translucent, &mut expected).unwrap();
+    assert!(!uncertain.pixels_opaque(proof[0]), "translucent paints do not establish an opaque proof");
+
+    renderer.invalidate();
+    assert!(!renderer.pixels_opaque(proof[0]));
+    renderer.render(&changed, &mut pixels).unwrap();
+    assert!(renderer.pixels_opaque(PixelRect::new(0, 0, 16, 12)));
+    assert!(renderer.render(&changed, &mut [0; 4]).is_err());
+    assert!(!renderer.pixels_opaque(proof[0]), "a failed render clears its proof");
+}
