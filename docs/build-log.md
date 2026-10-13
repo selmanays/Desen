@@ -4,6 +4,8 @@ Desen'in geliştirilmesinde yapılanların kısa kaydı. En yeni kayıt en üstt
 
 ## 2026-10-13
 
+**05:55 — Değişmeyen paketin doğrulanmış çıktısını kullanma.** Genel CLI her istekte gerçek dosya ağacını ve byte’ları okur; aynı kaynak için checker, arşiv ve ETag yeniden üretilmez. Değişen/geçersiz kaynak, symlink ve path kontrolleri korunur; eski başarılı arşive kaçış yoktur. Gerçek temel sürümde altı doğrulama, adayda bir; 26 native CLI testi ve Clippy geçti. Bağımsız `delivery_audit/snapshot_review` engelleyici bulgu bırakmadı. Spec ve binding cache kuralları değişmedi.
+
 **05:55 — Parçalı karede ortak çizim hazırlığı.** Çoklu hasar için dönüşümler ve kanıtlanabilen sınırlar kare başına bir kez hazırlanır; görünmeyen sıradan parçalar tekrar gezilmez. Efekt, clip, mask, bilinmeyen sınır ve diagnostic yolları eski doğrulamayı korur. Tam piksel/report eşitliğinden sonra örnek parça çağrıları 884 → 68; gerçek temel sürümde iş sınırı başarısız, adayda başarılı. 78 çizici testi ve Clippy geçti; bağımsız `renderer_audit` incelemesinde engelleyici yok. Bağımlılık, App ayarı veya gevşetilmiş bütçe eklenmedi.
 
 **05:55 — Parçalı hasarda opaklık kanıtını koruma.** Çizici, birbirinden ayrılmış boyanan alanların birleşimini tam piksel kapsamıyla doğrular; web shell gereksiz alfa dönüşüm kopyasına düşmez. Piksel, report, saydamlık, boşluk ve hata oracle’ları korunur. İki gerçek temel sürüm regresyonu başarısız; adayda başarılı. Örnek shell kopyası 768 byte’tan sıfıra iner. Bağımsız `delivery_audit` ve `renderer_audit` incelemesi engelleyici bulgu bırakmadı; canlı süre kazanımı ayrıca ölçülecek.

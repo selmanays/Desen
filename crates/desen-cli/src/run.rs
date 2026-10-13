@@ -7,7 +7,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufWriter, Read, Write};
 use std::net::{Ipv4Addr, Shutdown, SocketAddr, SocketAddrV4, TcpListener, TcpStream};
 use std::path::{Component, Path, PathBuf};
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, Mutex, MutexGuard, mpsc};
 use std::thread;
 use std::time::Duration;
 
@@ -37,6 +37,11 @@ const TIMEOUT: Duration = Duration::from_secs(10);
 const START_OPTIONS: &str = "<script type=\"application/json\" id=\"desen-start-options\">{}</script>";
 const RUNTIME_PREFIX: &str = "/_desen/runtime/";
 const IMMUTABLE_CACHE: &str = "public, max-age=31536000, immutable";
+
+#[cfg(test)]
+thread_local! {
+    static PACKAGE_CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Options {
@@ -338,8 +343,8 @@ pub fn run(options: &Options) -> Result<(), Error> {
     if !directory.is_dir() {
         return Err(Error::usage("the selected package must be a directory"));
     }
-    let routes = selected_package(&directory).map_err(Error::failed)?.routes;
-    if routes.iter().any(|route| route == "*") {
+    let selected = selected_package(&directory).map_err(Error::failed)?;
+    if selected.routes.iter().any(|route| route == "*") {
         eprintln!(
             "desen run: warning: the reserved web runtime path /_desen/runtime/ bypasses the authored * fallback route"
         );
@@ -355,6 +360,7 @@ pub fn run(options: &Options) -> Result<(), Error> {
         base_path: options.base_path.clone(),
         assets: BTreeMap::new(),
         asset_version: String::new(),
+        package: Mutex::new(selected),
     };
     if let Some(path) = runtime.binding_path()? {
         read_regular(&path).map_err(|e| Error::failed(format!("bindings: {e}")))?;
@@ -510,15 +516,22 @@ fn read_regular(path: &Path) -> io::Result<Vec<u8>> {
 }
 
 struct SelectedPackage {
-    archive: Vec<u8>,
+    source: PackageSource,
+    archive: Asset,
     routes: Vec<String>,
 }
 
-fn package_archive(directory: &Path) -> Result<Vec<u8>, String> {
-    selected_package(directory).map(|package| package.archive)
+#[derive(PartialEq, Eq)]
+struct PackageSource {
+    files: Vec<(String, Vec<u8>)>,
+    not_regular: Vec<String>,
 }
 
 fn selected_package(directory: &Path) -> Result<SelectedPackage, String> {
+    checked_package(package_source(directory)?)
+}
+
+fn package_source(directory: &Path) -> Result<PackageSource, String> {
     unchanged_path(directory).map_err(|e| e.to_string())?;
     let mut pending = vec![(directory.to_path_buf(), String::new())];
     let mut entries = Vec::new();
@@ -555,7 +568,13 @@ fn selected_package(directory: &Path) -> Result<SelectedPackage, String> {
     entries.sort_by(|a, b| a.path.cmp(&b.path));
     not_regular.sort();
     let files: Vec<_> = entries.into_iter().map(|entry| (entry.path, entry.bytes)).collect();
-    let (checked, mut diagnostics) = check_folder(&files, &not_regular);
+    Ok(PackageSource { files, not_regular })
+}
+
+fn checked_package(source: PackageSource) -> Result<SelectedPackage, String> {
+    #[cfg(test)]
+    PACKAGE_CHECKS.with(|checks| checks.set(checks.get() + 1));
+    let (checked, mut diagnostics) = check_folder(&source.files, &source.not_regular);
     if let Some(checked) = &checked {
         diagnostics.extend(Program::unimplemented(checked));
     }
@@ -565,7 +584,7 @@ fn selected_package(directory: &Path) -> Result<SelectedPackage, String> {
     if !errors.is_empty() {
         return Err(errors.join("\n"));
     }
-    if !not_regular.is_empty() {
+    if !source.not_regular.is_empty() {
         return Err("package must contain regular files".into());
     }
     let mut routes = Vec::new();
@@ -585,9 +604,10 @@ fn selected_package(directory: &Path) -> Result<SelectedPackage, String> {
             routes.push(route.to_string());
         }
     }
-    let entries = files.into_iter().map(|(path, bytes)| Entry { path, bytes }).collect();
+    let entries =
+        source.files.iter().map(|(path, bytes)| Entry { path: path.clone(), bytes: bytes.clone() }).collect();
     let archive = Archive::from_entries(entries).map_err(|e| e.to_string())?.to_bytes();
-    Ok(SelectedPackage { archive, routes })
+    Ok(SelectedPackage { source, archive: Asset::new(archive), routes })
 }
 
 fn runtime_assets(root: &Path) -> Result<BTreeMap<String, Asset>, String> {
@@ -645,9 +665,22 @@ struct Runtime {
     base_path: String,
     assets: BTreeMap<String, Asset>,
     asset_version: String,
+    package: Mutex<SelectedPackage>,
 }
 
 impl Runtime {
+    fn current_package(&self) -> Result<MutexGuard<'_, SelectedPackage>, String> {
+        let mut package = self.package.lock().map_err(|_| "package snapshot is unavailable")?;
+        // Read the real tree on every request: metadata alone cannot prove
+        // unchanged bytes or detect a newly introduced symbolic link.
+        let source = package_source(&self.directory)?;
+        if source != package.source {
+            // Failed validation returns an error, never the previous archive.
+            *package = checked_package(source)?;
+        }
+        Ok(package)
+    }
+
     fn html(&self, bindings: bool) -> Result<Vec<u8>, String> {
         let template = self.assets.get("/index.html").ok_or("installed web runtime is incomplete")?;
         let runtime_path = format!("{}_desen/runtime/{}/", self.base_path, self.asset_version);
@@ -720,8 +753,10 @@ impl Runtime {
                     request.if_none_match,
                 ))
             }
-            "/app.dsnpkg" => package_archive(&self.directory)
-                .map(|bytes| Response::revalidate("application/octet-stream", bytes, request.if_none_match)),
+            "/app.dsnpkg" => {
+                let package = self.current_package()?;
+                Ok(Response::asset("application/octet-stream", &package.archive, request.if_none_match))
+            }
             "/bindings.json" => {
                 if let Some(path) = self.binding_path().map_err(|e| e.to_string())? {
                     read_regular(&path)
@@ -742,7 +777,7 @@ impl Runtime {
                     request.if_none_match,
                 ),
                 None => {
-                    let selected = selected_package(&self.directory)?;
+                    let selected = self.current_package()?;
                     if selected.routes.iter().any(|route| route_matches(route, path)) {
                         let has_bindings = self.binding_path().map_err(|e| e.to_string())?.is_some();
                         Response::revalidate(
@@ -1081,4 +1116,88 @@ fn configured_html(
             &format!("<script type=\"application/json\" id=\"desen-start-options\">{json}</script>"),
         )
         .into_bytes())
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+
+    use super::*;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    struct Source(PathBuf);
+
+    impl Source {
+        fn new() -> Self {
+            static NEXT: AtomicU32 = AtomicU32::new(0);
+            let index = NEXT.fetch_add(1, Ordering::Relaxed);
+            let root =
+                std::env::temp_dir().join(format!("desen-package-snapshot-{}-{index}", std::process::id()));
+            let _ = fs::remove_dir_all(&root);
+            fs::create_dir_all(root.join("desen.package/pages")).unwrap();
+            let root = root.canonicalize().unwrap();
+            fs::write(
+                root.join("desen.package/package.dsn"),
+                "desen 1\n\npackage example/preview\n  version: \"1.0.0\"\n  engine: \"1.0\"\n  entry: home\n",
+            )
+            .unwrap();
+            fs::write(
+                root.join("desen.package/pages/home.dsn"),
+                "page home\n\nthing home\n  geometry.size.width: 320\n  geometry.size.height: 240\n  structure.screen: true\n  navigation.route: \"/example\"\n  navigation.transition: instant\n",
+            )
+            .unwrap();
+            Self(root)
+        }
+
+        fn runtime(&self) -> Runtime {
+            let directory = self.0.join("desen.package");
+            let selected = selected_package(&directory).unwrap();
+            let assets = BTreeMap::from([(
+                "/index.html".into(),
+                Asset::new(format!("<html><head></head><body>{START_OPTIONS}</body></html>").into_bytes()),
+            )]);
+            let asset_version = runtime_version(&assets);
+            Runtime {
+                directory,
+                bindings: self.0.join("bindings.json"),
+                explicit_bindings: false,
+                base_path: "/".into(),
+                assets,
+                asset_version,
+                package: Mutex::new(selected),
+            }
+        }
+    }
+
+    impl Drop for Source {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn response(runtime: &Runtime, method: &str, target: &str, condition: Option<&str>) -> Response {
+        let condition = condition.map_or(String::new(), |tag| format!("If-None-Match: {tag}\r\n"));
+        let head = format!("{method} {target} HTTP/1.1\r\nHost: 127.0.0.1:1\r\n{condition}\r\n");
+        runtime.response(&request(&head).unwrap(), "http://127.0.0.1:1").unwrap()
+    }
+
+    #[test]
+    fn runtime_reuses_one_verified_package_for_unchanged_get_head_and_route_requests() {
+        PACKAGE_CHECKS.with(|checks| checks.set(0));
+        let source = Source::new();
+        let runtime = source.runtime();
+        let first = response(&runtime, "GET", "/app.dsnpkg", None);
+        let second = response(&runtime, "GET", "/app.dsnpkg", None);
+        let conditional = response(&runtime, "GET", "/app.dsnpkg", first.etag.as_deref());
+        let head = response(&runtime, "HEAD", "/app.dsnpkg", None);
+        let route = response(&runtime, "GET", "/example", None);
+        assert_eq!((first.status, second.status, head.status, route.status), (200, 200, 200, 200));
+        assert_eq!(conditional.status, 304);
+        assert!(conditional.bytes.is_empty());
+        PACKAGE_CHECKS.with(|checks| {
+            assert_eq!(checks.get(), 1, "unchanged requests must reuse the startup validation and archive")
+        });
+        assert!(Arc::ptr_eq(&first.bytes, &second.bytes));
+        assert!(Arc::ptr_eq(&first.bytes, &head.bytes));
+    }
 }

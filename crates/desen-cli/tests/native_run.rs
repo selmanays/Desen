@@ -485,10 +485,45 @@ fn native_run_revalidates_current_source_without_caching_bindings() {
         assert_eq!(unchanged.status, 304);
         assert!(unchanged.bytes.is_empty());
     }
-    fs::write(f.source.join("pages/home.dsn"), HOME.replace("320", "480")).unwrap();
+    let home = f.source.join("pages/home.dsn");
+    let original_modified = fs::metadata(&home).unwrap().modified().unwrap();
+    let changed_home = HOME.replace("320", "480");
+    fs::write(&home, &changed_home).unwrap();
+    // Same-length content with a restored timestamp must still invalidate.
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&home)
+        .unwrap()
+        .set_times(fs::FileTimes::new().set_modified(original_modified))
+        .unwrap();
     let changed = running.exchange("GET", "/app.dsnpkg", &[("If-None-Match", &archive.headers["etag"])]);
     assert_eq!(changed.status, 200);
     assert_ne!(changed.headers["etag"], archive.headers["etag"]);
+    assert_eq!(source_bytes(&changed, "pages/home.dsn"), changed_home.as_bytes());
+    let extra_path = f.source.join("pages/extra.dsn");
+    let extra = "page extra\n\nthing extra\n  geometry.size.width: 100\n  geometry.size.height: 100\n  structure.screen: true\n  navigation.route: \"/extra\"\n  navigation.transition: instant\n";
+    fs::write(&extra_path, extra).unwrap();
+    let added = running.exchange("GET", "/app.dsnpkg", &[("If-None-Match", &changed.headers["etag"])]);
+    assert_eq!(added.status, 200);
+    assert_eq!(source_bytes(&added, "pages/extra.dsn"), extra.as_bytes());
+    assert_eq!(running.get("/extra").status, 200);
+    fs::write(&extra_path, extra.replace("/extra", "/other")).unwrap();
+    assert_eq!(running.get("/extra").status, 404);
+    assert_eq!(running.get("/other").status, 200);
+    fs::remove_file(&extra_path).unwrap();
+    assert_eq!(running.get("/other").status, 404);
+    let removed = running.exchange("GET", "/app.dsnpkg", &[("If-None-Match", &added.headers["etag"])]);
+    assert_eq!(removed.status, 200);
+    assert_eq!(removed.bytes, changed.bytes);
+    fs::remove_file(&home).unwrap();
+    let missing = running.exchange("GET", "/app.dsnpkg", &[("If-None-Match", &changed.headers["etag"])]);
+    assert_eq!(missing.status, 500);
+    assert_eq!(missing.headers["cache-control"], "no-store");
+    fs::write(&home, &changed_home).unwrap();
+    assert_eq!(
+        running.exchange("GET", "/app.dsnpkg", &[("If-None-Match", &changed.headers["etag"])]).status,
+        304
+    );
     fs::write(f.repository.join("bindings.json"), BINDINGS).unwrap();
     let changed_html = running.exchange("GET", "/", &[("If-None-Match", &root.headers["etag"])]);
     assert_eq!(changed_html.status, 200);
@@ -1069,6 +1104,7 @@ fn native_run_refuses_symbolic_links_introduced_after_startup() {
     let binding = f.repository.join("bindings.json");
     fs::write(&binding, BINDINGS).unwrap();
     let running = f.start();
+    let archive = running.get("/app.dsnpkg");
     let secret = f.repository.join("secret.txt");
     fs::write(&secret, "repository-secret").unwrap();
     fs::remove_file(&binding).unwrap();
@@ -1079,11 +1115,19 @@ fn native_run_refuses_symbolic_links_introduced_after_startup() {
     let home = f.source.join("pages/home.dsn");
     fs::remove_file(&home).unwrap();
     symlink(&secret, &home).unwrap();
-    let response = running.get("/app.dsnpkg");
+    let response = running.exchange("GET", "/app.dsnpkg", &[("If-None-Match", &archive.headers["etag"])]);
     assert_eq!(response.status, 500);
     assert!(!response.bytes.starts_with(b"DSNPKG1"));
     fs::remove_file(&home).unwrap();
     fs::write(&home, HOME).unwrap();
+    let pages = f.source.join("pages");
+    let moved_pages = f.repository.join("relocated-pages");
+    fs::rename(&pages, &moved_pages).unwrap();
+    symlink(&moved_pages, &pages).unwrap();
+    assert_eq!(running.get("/app.dsnpkg").status, 500);
+    fs::remove_file(&pages).unwrap();
+    fs::rename(&moved_pages, &pages).unwrap();
+    assert_eq!(running.get("/app.dsnpkg").status, 200);
     let moved = f.repository.join("other.package");
     fs::rename(&f.source, &moved).unwrap();
     symlink(&moved, &f.source).unwrap();
