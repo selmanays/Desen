@@ -1,6 +1,6 @@
 # Install Desen
 
-The standalone **Rust CLI** includes the command and its browser runtime. Release **1.0.0-beta.12** is verified on Apple Silicon macOS and x64 GNU/Linux. Using it requires no Node, npm, Python or Rust toolchain.
+The standalone **Rust CLI** includes the command and its browser runtime. Release **1.0.0-beta.13** is verified on Apple Silicon macOS and x64 GNU/Linux. Using it requires no Node, npm, Python or Rust toolchain.
 
 ## Standalone installer
 
@@ -8,7 +8,7 @@ Download the installer, then select the release explicitly:
 
 ```sh
 curl --fail --show-error --silent https://desen.run/install.sh -o /tmp/desen-install.sh
-sh /tmp/desen-install.sh --version 1.0.0-beta.12
+sh /tmp/desen-install.sh --version 1.0.0-beta.13
 ```
 
 The installer verifies the archive checksum, installs the CLI and runtime under `~/.local`, and links `~/.local/bin/desen`. If that directory is outside your shell's PATH, add it for the current terminal:

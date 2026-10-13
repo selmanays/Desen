@@ -25,17 +25,21 @@ Eski raster yeni pencereye esnetilmez. Gözlenen CSS ölçüsü ve o kareye ait 
 
 İlk ziyarette runtime'ın yaklaşık 6,5 MB sıkıştırılmış indirmesi hâlâ bir ağ maliyetidir. Bu aşama font kapsamını azaltmaz ve sunucuda ilk görünür HTML'i üretmez; bunlar [web.md](web.md) içindeki ayrı mimari adımlardır. Ana klasörde korunan, kabul edilmemiş core denemeleri bu aşamaya dahil değildir. Yukarıdaki web ölçümleri alttaki açık üç App hız bütçesini kapatmaz.
 
-## 11–12 Ekim — Güncel App kabulü
+Claude'nin yeni incelemesindeki üç tekrar işi gerçek temel sürümde başarısız olan testlerle doğrulandı: parçalı hasarın opaklık kanıtı gereksiz alfa kopyasını kaldırır; dönüşüm ve güvenli çizim sınırları kare başına bir kez hazırlanır; CLI aynı gerçek kaynak byte'ları için doğrulanmış paketi kullanır. Örnek iş sayımları sırasıyla **768 → 0 byte**, **884 → 68 parça çağrısı**, **6 → 1 checker çağrısı**; piksel ve diagnostic sonuçları aynıdır.
 
-**İş açık.** Güncel 34 dosyalı `r1175` App, 13.622 mantıksal Thing içeriyor. Son korunan release binary aynı test gövdeleriyle ölçüldü:
+Beta13 canlı Run'da 1280×720 / yoğunluk 2 ile 16 ısınma ve 80 gerçek wheel inputu kontrol edildi: 80 onay, 92 kare, sıfır diagnostic ve 156.762.582 hasarlı piksel. Worker çizimi ve sunumunu içeren adım ortancası **5,5 ms**, p90 **6,3 ms**; eski canlı ölçümde **8,2 / 9,1 ms** idi. Eski ölçümde başka bir kabul testi çalışıyordu; bu iki kayıt kontrollü hız kıyası veya fiziksel FPS garantisi değildir. Önbelleği kapalı ilk ziyarette 6,5 MB indirme hâlâ yaklaşık iki saniye sürdü; önbellekli ayrı yüklemede ilk kare 316,7 ms'de geldi. İlk ziyaret gecikmesi açık kalır. Kanıtlar `target/web-lifecycle-measure/` altında saklanır.
+
+## 11–13 Ekim — Güncel App kabulü
+
+**Üç hız bütçesi açık.** Güncel 34 dosyalı `r1175` App, 13.622 mantıksal Thing içeriyor. Tam kapıdan sonra `d42f2a08` release binary aynı test gövdeleriyle bir kez ölçüldü:
 
 | Ölçüm | Son korunan kod | Değişmeyen sınır |
 |---|---:|---:|
-| Seçim ortancası | 24,71 ms | 16 ms |
-| Property kaydı ortancası | 86,53 ms | 50 ms |
-| Yeniden açma | 401,12 ms | 100 ms |
+| Seçim ortancası | 25,70 ms | 16 ms |
+| Property kaydı ortancası | 88,29 ms | 50 ms |
+| Yeniden açma | 406,29 ms | 100 ms |
 
-Üç hız kapısı da başarısız. Bütün ön davranış kontrolleri geçti; testin yazdığı ortanca, min/max ve sıçramaları içeren ham çıktılar saklanıyor. Güncel kodun 1.312 core testi, fmt/clippy ve bağımsız incelemeleri geçti. Tam kapı, sayfa inceleme testinin 20 dakika 29 saniye çıktı üretmemesi üzerine durduruldu; `check: ok` yoktur ve üç self-rebuild çalışmadı. Önceki 140 arayüz testi güncel tam kabul değildir. Demo ve Run/Docs, kaynak eşitliği ve gerçek arayüz kontrolleriyle 12 Ekim'de geri alınabilir beta12 olarak canlıya verildi; beta11 geri dönüş için korundu. Bu teslim hız veya tam ürün kabulü değildir. Alttaki eski 32 dosyalı App ölçümleri güncel tasarımın kabulü değildir.
+Üç hız kapısı da başarısız. Bütün ön davranış kontrolleri geçti; ortanca, min/max ve sıçramaları içeren ham çıktılar saklanıyor. 12 Ekim'de tamamlanmayan tam kapı, test sürücüsündeki gereksiz kaydırmalar giderildikten sonra 13 Ekim'de `d42f2a08` üzerinde bütünüyle geçti: **`check: ok`**, 1.318 debug core testi, bütün release workspace, üç self-rebuild ve web/CLI kontrolleri. Gerçek macOS pencere smoke testi de geçti. Beta13 aynı doğrulanmış kaynak ve Wasm ile canlıya verildi; beta12 geri dönüş için korundu. Üç public runtime'ın byte ve cache doğrulamaları geçti; hesaptaki dört projenin kimliği ve revizyonu korundu. Bu doğruluk ve teslimat kabulü, hız bütçelerinin kabulü değildir. Alttaki eski 32 dosyalı App ölçümleri güncel tasarımın kabulü değildir.
 
 ### Korunan değişiklikler
 
