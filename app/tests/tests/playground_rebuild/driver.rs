@@ -932,8 +932,8 @@ impl Driver {
         Err(format!("Properties does not scroll to the row `{label}`"))
     }
 
-    /// Opens the row's accordion by its visible header before searching
-    /// for the field. Read-only field checks never change this state.
+    /// Opens a closed accordion by its visible header. An open accordion
+    /// already exposes its fields even when the header has scrolled away.
     fn open_group(&mut self, group: &str) -> Result<(), String> {
         let panel = self.editor_path("properties-panel/.group");
         let suffix = format!("{panel}{}/.header", key(group));
@@ -948,14 +948,11 @@ impl Driver {
                 .collect();
             let fields = self.fields_in_view();
             let dy = match self.by_suffix(&suffix)? {
+                Some(header) if state(&header, "expanded") == Some("true") => return Ok(()),
                 Some(header)
                     if header.bounds.y >= 0.0 && header.bounds.y + header.bounds.height <= H as f32 =>
                 {
-                    return if state(&header, "expanded") == Some("true") {
-                        Ok(())
-                    } else {
-                        self.press(&header)
-                    };
+                    return self.press(&header);
                 }
                 Some(header) => center(&header).1 - H as f32 / 2.0,
                 None => {
@@ -1896,5 +1893,44 @@ impl Driver {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reading_a_visible_property_keeps_an_open_accordion_scrolled() {
+        let mut driver = Driver::launch(super::super::playground_scenario::archive());
+        driver.open("templates/selection-mark.dsn").unwrap();
+        driver.select("templates/selection-mark.dsn#selection-mark").unwrap();
+        let first = driver.reveal_field(Some("geometry.transform.skew.x")).unwrap();
+        assert!(!first.value.as_deref().unwrap_or_default().is_empty());
+
+        let header = driver
+            .by_suffix(&format!(
+                "{}/.group{}/.header",
+                driver.editor_path("properties-panel"),
+                key("geometry")
+            ))
+            .unwrap()
+            .expect("the real accordion header remains in semantics");
+        assert_eq!(state(&header, "expanded"), Some("true"));
+        assert!(
+            header.bounds.y + header.bounds.height <= 0.0,
+            "the open header has scrolled above the window"
+        );
+        let row = Some("geometry.transform.scale.y");
+        let shown = driver.by_suffix(&driver.field_suffix(row)).unwrap().expect("the next property exists");
+        assert!(shown.bounds.y >= 0.0 && shown.bounds.y + shown.bounds.height <= H as f32);
+        assert!(!shown.value.as_deref().unwrap_or_default().is_empty());
+
+        let (inputs, ticks) = (driver.inputs, driver.ticks);
+        let again = driver.reveal_field(row).unwrap();
+        assert_eq!(again.value, shown.value, "the next field still shows its authored value");
+        assert_eq!(driver.inputs, inputs, "reading a visible field needs no wheel input");
+        assert_eq!(driver.ticks, ticks, "reading a visible field needs no settle frames");
+        driver.check_faults().unwrap();
     }
 }
