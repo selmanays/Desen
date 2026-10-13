@@ -1879,20 +1879,28 @@ impl Driver {
 
     /// The Properties rows of a selected thing show K's text of its every
     /// argument and line.
-    fn check_properties(&mut self, identity: &str, thing: &Thing) -> Result<(), String> {
-        let lines = thing
+    fn check_properties(&mut self, identity: &str, thing: &Thing) -> Result<Vec<(String, String)>, String> {
+        let mut lines: Vec<_> = thing
             .arguments
             .iter()
             .map(|(k, m)| (k.clone(), m.value.clone()))
-            .chain(thing.properties.iter().map(|(k, m)| (k.clone(), m.value.clone())));
+            .chain(thing.properties.iter().map(|(k, m)| (k.clone(), m.value.clone())))
+            .collect();
+        // Visit the same rows in their panel order, retaining source order
+        // when arguments or keyed members share a position.
+        lines.sort_by(|(a, _), (b, _)| {
+            row_order(&self.slots, Some(a)).total_cmp(&row_order(&self.slots, Some(b)))
+        });
+        let mut read = Vec::with_capacity(lines.len());
         for (key, value) in lines {
             let field = self.reveal_field(Some(&key)).map_err(|why| format!("`{identity}`: {why}"))?;
             let want = ui::shown(&key, &value);
             if field.value.as_deref().unwrap_or_default() != want {
                 return Err(format!("`{identity}`: the row `{key}` shows {:?}, K has `{want}`", field.value));
             }
+            read.push((key, field.value.unwrap_or_default()));
         }
-        Ok(())
+        Ok(read)
     }
 }
 
@@ -1932,5 +1940,80 @@ mod tests {
         assert_eq!(driver.inputs, inputs, "reading a visible field needs no wheel input");
         assert_eq!(driver.ticks, ticks, "reading a visible field needs no settle frames");
         driver.check_faults().unwrap();
+    }
+
+    #[test]
+    fn reading_all_properties_in_panel_order_avoids_source_order_backtracking() {
+        let archive = super::super::playground_scenario::archive();
+        let files = desen_core::base::archive::Archive::read(&archive)
+            .unwrap()
+            .entries()
+            .iter()
+            .map(|entry| {
+                (
+                    entry.path.clone(),
+                    desen_core::syntax::document::Content::from_bytes(&entry.path, entry.bytes.clone()),
+                )
+            })
+            .collect();
+        let folder = desen_core::syntax::read_folder(files, &[]);
+        let mut thing = folder.package.templates.get("tool-button").unwrap().root().unwrap().clone();
+        let slots = ui::slots();
+        thing
+            .properties
+            .sort_by(|(a, _), (b, _)| row_order(&slots, Some(a)).total_cmp(&row_order(&slots, Some(b))));
+        // Change only the oracle's source order, alternating the panel's
+        // first and last rows. The real document and every value stay exact.
+        let mut remaining = std::mem::take(&mut thing.properties).into_iter();
+        while let Some(first) = remaining.next() {
+            thing.properties.push(first);
+            if let Some(last) = remaining.next_back() {
+                thing.properties.push(last);
+            }
+        }
+        let expected: BTreeMap<_, _> = thing
+            .arguments
+            .iter()
+            .chain(thing.properties.iter().map(|(key, member)| (key, member)))
+            .map(|(key, member)| (key.clone(), ui::shown(key, &member.value)))
+            .collect();
+        let start = || {
+            let mut driver = Driver::launch(archive.clone());
+            driver.open("templates/tool-button.dsn").unwrap();
+            driver.select("templates/tool-button.dsn#tool-button").unwrap();
+            driver
+        };
+        let mut source = start();
+        let before = (source.inputs, source.ticks);
+        let mut source_read = Vec::new();
+        for (key, member) in
+            thing.arguments.iter().chain(thing.properties.iter().map(|(key, member)| (key, member)))
+        {
+            let field = source.reveal_field(Some(key)).unwrap();
+            let shown = field.value.unwrap_or_default();
+            assert_eq!(shown, ui::shown(key, &member.value), "source-order row `{key}`");
+            source_read.push((key.clone(), shown));
+        }
+        let source_work = (source.inputs - before.0, source.ticks - before.1);
+        source.check_faults().unwrap();
+
+        let mut ordered = start();
+        let before = (ordered.inputs, ordered.ticks);
+        let ordered_read = ordered.check_properties("templates/tool-button.dsn#tool-button", &thing).unwrap();
+        let ordered_work = (ordered.inputs - before.0, ordered.ticks - before.1);
+        ordered.check_faults().unwrap();
+        assert_eq!(source_read.len(), thing.arguments.len() + thing.properties.len());
+        assert_eq!(ordered_read.len(), source_read.len(), "every argument and property is still read");
+        assert_eq!(source_read.into_iter().collect::<BTreeMap<_, _>>(), expected);
+        assert_eq!(ordered_read.into_iter().collect::<BTreeMap<_, _>>(), expected);
+        // Compare actual UI work only after both complete value oracles.
+        assert!(
+            ordered_work.0 < source_work.0,
+            "panel-order inputs {ordered_work:?}, source-order inputs {source_work:?}"
+        );
+        assert!(
+            ordered_work.1 < source_work.1,
+            "panel-order ticks {ordered_work:?}, source-order ticks {source_work:?}"
+        );
     }
 }

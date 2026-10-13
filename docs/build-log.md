@@ -4,6 +4,8 @@ Desen'in geliştirilmesinde yapılanların kısa kaydı. En yeni kayıt en üstt
 
 ## 2026-10-13
 
+**05:55 — Tam UI denetiminde panel sırasını izleme.** Test sürücüsü aynı bütün argüman ve property’leri panel sırasıyla okur; her gerçek seçim, reveal ve değer assertion’ı korunur. İki eş App oturumuyla kapsam/değer eşitliği, sonra Input/Tick azalması doğrulanır. Gerçek temel sürüm iş sınırında başarısız, adayda başarılı; ilk derleme hatası kanıt sayılmadı. Bağımsız `delivery_audit` sekiz hata türünde engelleyici bulgu bırakmadı. Bu test iyileştirmesi ürün hızının kabulü değildir.
+
 **05:55 — Değişmeyen paketin doğrulanmış çıktısını kullanma.** Genel CLI her istekte gerçek dosya ağacını ve byte’ları okur; aynı kaynak için checker, arşiv ve ETag yeniden üretilmez. Değişen/geçersiz kaynak, symlink ve path kontrolleri korunur; eski başarılı arşive kaçış yoktur. Gerçek temel sürümde altı doğrulama, adayda bir; 26 native CLI testi ve Clippy geçti. Bağımsız `delivery_audit/snapshot_review` engelleyici bulgu bırakmadı. Spec ve binding cache kuralları değişmedi.
 
 **05:55 — Parçalı karede ortak çizim hazırlığı.** Çoklu hasar için dönüşümler ve kanıtlanabilen sınırlar kare başına bir kez hazırlanır; görünmeyen sıradan parçalar tekrar gezilmez. Efekt, clip, mask, bilinmeyen sınır ve diagnostic yolları eski doğrulamayı korur. Tam piksel/report eşitliğinden sonra örnek parça çağrıları 884 → 68; gerçek temel sürümde iş sınırı başarısız, adayda başarılı. 78 çizici testi ve Clippy geçti; bağımsız `renderer_audit` incelemesinde engelleyici yok. Bağımlılık, App ayarı veya gevşetilmiş bütçe eklenmedi.
