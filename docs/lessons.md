@@ -2,6 +2,10 @@
 
 Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğrusunu söyleyen kaynak. En yeni ders en üsttedir.
 
+## 2026-10-13 — Yüzeyi devretmeden gerçek worker desteğini ve ölçüyü doğrula
+
+İlk worker yüzeyi adayında desteği yalnız ana tarafta sınadım; devredilmiş yüzey geri alınamaz. Ayrıca pencereyi değiştirirken fiziksel kutuyu farklı DPR ile birleştirmek yanlış raster ölçüsü verdi. Gerçek worker desteği devirden önce sorgulanmalı; CSS ölçüsü aynı kareye ait DPR ile kullanılmalı. Node regresyonlarını gerçek tarayıcıdaki pencere değişimiyle tamamla; geçersiz fixture veya yanlış helper yüzünden düşen test temel sürüm kanıtı sayılmaz.
+
 ## 2026-10-12 — Tanı çalışmasını teslimin yerine koyma
 
 Performans tanısını uzatıp kaynakta hazır Demo ve Run/Docs'un canlı teslimini beklettim. Kurucu süreci kapatmamı istedi. Tanı sonucunu ürün kazanımı sayma; sonuç vermeyen denemeleri bırak, kalan teslimleri doğrula ve başarısız bütçeleri açıkça raporla.

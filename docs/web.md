@@ -1,8 +1,10 @@
 # Web'de içerik
 
-Son güncelleme: 2026-09-27
+Son güncelleme: 2026-10-13
 
 [decisions.md](decisions.md) #20'nin nasıl gerçekleneceği: arama motorları, yapay zekâ tarayıcıları, sayfayı okuyan ajanlar, ekran okuyucular, sayfada arama ve otomatik doldurma. Kabul edilmiş bir tasarımdır; spec değişiklikleri engine'le birlikte girer. Ayrıntılı İngilizce tasarım ve kaynaklar yerel `.work/web-content-*.md` dosyalarındadır.
+
+13 Ekim bakımında indirme/derleme sırası, değişmez runtime önbelleği ve worker'da doğrudan piksel sunumu iyileştirildi ([performance.md](performance.md)). Aşağıdaki sunucu HTML'i, devralma ve font teslimi adımları henüz uygulanmış değildir; önbellek bunların yerine geçmez.
 
 ## Sorun nereden geliyor
 
@@ -24,7 +26,7 @@ Son güncelleme: 2026-09-27
    - **Görünen katman.** Görünen her node DOM'da gerçek yerinde durur. Ekran okuyucular, ajanlar, focus ve otomatik doldurma bu katmanda çalışır; her input gerçek bir input elementidir.
    - **İçerik katmanı.** Ekran dışındaki yüklenmiş öğelerin anlamı (rol, ad, metin, link, fiyat metni, görsel açıklaması) boşta kalan zamanda `hidden="until-found"` olarak doldurulur. Sayfada arama onları bulur, core da bulunan öğeye kaydırır. Kare maliyeti değişen kadardır.
    - **Gizli sekmeler ve kapalı bölümler.** Ürün açıklaması, özellikler ve yorumlar gibi içerik de aynı yolla bulunabilir olur. Bir sekmenin kontrol ettiği içerik tarayıcı onu bulunca açılır.
-6. **Font'lar wasm'dan çıkar.** Wasm'ın 13,8 MB'ının 10 MB'ı gömülü font'lardır. Font'lar ayrı dosyalar olarak bir kez yüklenir; aynı baytlar hem engine'e hem DOM katmanına verilir.
+6. **Font'lar wasm'dan çıkar.** 13 Ekim'de incelenen 16,2 MB Wasm'ın yaklaşık 9,9 MB'ı gömülü font'lardır. Font'lar ayrı dosyalar olarak bir kez yüklenir; aynı baytlar hem engine'e hem DOM katmanına verilir. Font'ların core'a teslimi diğer kaynaklar gibi sıralı mesaj akışında olur; kapsam, yüz seçimi ve ilk yerleşimin doğruluğu korunur.
 7. **Sayfada arama sonraya bırakılmaz.** Performans tasarımının bunu erteleyen D12 kararı geri çekildi. Semantics diff'inin yeni biçimi içerik alanlarını ve kaymayan bir kardeş referansını baştan taşır ([performance.md](performance.md) 6. adım).
 
 ## Diğer platformlar

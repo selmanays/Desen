@@ -4,6 +4,14 @@ Kurucunun sorgulamasıyla ortaya çıkan önemli konular. Her soru neyi açığa
 
 Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **uygulanıyor**, **kapandı**.
 
+## 2026-10-13 — Yayımlanan arayüzlerde kaydırma, ilk yükleme ve pencere boyutu
+
+**İstek.** Kurucu Run'daki takılmalı kaydırmayı, ilk açılıştaki siyah beklemeyi ve pencere değişirken metnin esnemesini genel Desen zincirinde düzeltmemizi istedi. Sürekli render olabileceğini bir teori olarak sundu; kalite azaltma veya App'e özel ayar istemedi. Claude'den paralel öneri alınmasına izin verdi: “gerekirse değil aynı anda paralelde aynı görevi ona da verip önerisini alabilirsin”. Canlı doğrulamayı ve doğrulanan dalların main'e taşınmasını istedi.
+
+**Tanı ve uygulama.** Boşta sürekli çizim bulunmadı. Genel web shell, destekleyen worker'a görünür yüzeyi devreder; aynı piksellerin sayfa tarafında yeniden taşınması kalkar. Gerçek worker desteği devirden önce sınanır. Pencere değişimi eski rasterı esnetmez. CLI bütün runtime dosyalarını tek içerik hash'i altında önbellekler; Wasm derlemesi worker yüklemesiyle paraleldir. Genel CPU çizicide sabit renk hesabı span başına yapılır. [Ölçümler ve sınırlar](performance.md).
+
+**Durum: uygulanıyor.** Kaydırma kıyası aynı bütün pikselleri ve olay sonuçlarını üretti. İlk ziyaretin yaklaşık 6,5 MB sıkıştırılmış ağ maliyeti, font teslimi ve sunucu HTML'i ayrı açık mimari işlerdir; bu bakım üç App hız bütçesinin kabulü değildir.
+
 ## 2026-10-12 — Kaydırırken hover işaretinin durması
 
 **İstek.** Kurucu, tuval kaydırılırken ve kaydırma sürerken imlecin altından geçen Thing’lerde hover işareti istemedi. Kaydırmanın bitmesi işareti geri getirmeyecek; sonraki gerçek imleç hareketi yeniden başlatacak. Mevcut seçim korunacak.

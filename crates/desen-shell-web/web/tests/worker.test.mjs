@@ -133,7 +133,7 @@ class BrowserWorker {
         },
         desen_pixels_ptr: () => 4096, desen_pixels_len: () => 48,
       };
-      globalThis.fetch = async () => new Response();
+      globalThis.fetch = async () => new Response(null, { headers: { 'Content-Type': 'application/wasm' } });
       WebAssembly.instantiateStreaming = async () => ({ instance: { exports } });
       globalThis.self = { postMessage: (message, transfer) => parentPort.postMessage(message, transfer) };
       await import(${JSON.stringify(script.href)});
@@ -172,7 +172,7 @@ try {
   const painted = [];
   globalThis.ImageData = class { constructor(pixels, width, height) { Object.assign(this, { pixels, width, height }); } };
   WebShell.prototype.present.call({
-    canvas: { width: 4, height: 3 },
+    canvas: { width: 4, height: 3, style: {} },
     context: { putImageData: (...args) => painted.push(args) },
   }, out.frame);
   deepStrictEqual(painted.map(([image, x, y]) => [image.width, image.height, x, y]), [[2, 2, 1, 1]]);

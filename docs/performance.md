@@ -1,12 +1,29 @@
 # Performans mimarisi
 
-Son güncelleme: 2026-10-12
+Son güncelleme: 2026-10-13
 
 İlke [decisions.md](decisions.md) #18'dedir: engine sadece görüneni ve değişeni hesaplar, tasarımcı hiçbir performans ayarı yapmaz. Bu doküman ilkenin nasıl gerçekleneceğini söyler. Kabul edilmiş bir tasarımdır; spec değişiklikleri engine'le birlikte, yol haritasının adımlarında girer. O zamana kadar geçerli kurallar spec'tekilerdir.
 
 ## Neden
 
 27 Eylül ölçümleri [build-log.md](build-log.md)'dedir (11:24): 10.000 öğede açılış 3,8 sn, kaydırma 371 ms, bellek 1,2 GB. Engine her mount edilmiş thing için iş yapıyordu; sanallaştırma yerleşimi ve çizimi atlıyor, öğeleri kurmayı atlamıyordu. Aşağıdaki yol haritası bu daha büyük işi kapsar.
+
+## 13 Ekim — Web yükleme ve sunum zinciri
+
+Canlı Run incelemesinde boşta sürekli çizim bulunmadı: kaydırma ve geçişler durunca tick, vsync ve yeni Frame duruyor. Kaydırmada maliyet, CPU çizimi ile değişen piksellerin worker'dan sayfaya taşınmasında. Destekleyen tarayıcılarda genel web shell görünür yüzeyin sahipliğini worker'a verir; RGBA baytları Wasm belleğinden doğrudan o yüzeye yazılır. Diğer tarayıcılar mevcut parça aktarımını korur. Worker desteği yüzey devredilmeden önce sınanır. Engine mesajları, input onayları ve kare sırası değişmez.
+
+Yayımlanmış `desen/run-site@1.1.1`, aynı temel Wasm ve 1440×900 / yoğunluk 2 ile iki ters sırada 80 kaydırma adımı karşılaştırıldı:
+
+| Tarayıcıdaki adım | Eski parça aktarımı | Worker yüzeyi |
+|---|---:|---:|
+| Ortanca | 17,2 / 17,2 ms | 11,0 / 15,3 ms |
+| p90 | 22,3 / 21,5 ms | 13,5 / 17,5 ms |
+
+Her koşuda 80 input onayı, 80 değişen kare ve 208.139.108 hasarlı piksel aynı. Son RGBA ve bütün çıktıların SHA-256 değerleri eşit. Bunlar ekran FPS garantisi veya App seçim/kayıt bütçesi kabulü değildir. Daha yavaş çıkan ara bitmap aktarımı çıkarıldı. CPU çizicide sabit renk span'ının kaynak alfa hesabı piksel başına tekrarlanmaz; bütün alfa/coverage çiftleri aynı RGBA sonucunu verir. Kaynak ölçekleme işi genel testte 83 → 3 oldu.
+
+Eski raster yeni pencereye esnetilmez. Gözlenen CSS ölçüsü ve o kareye ait piksel oranı birlikte kullanılır; pencere ve DPR değişimi gerçek tarayıcıda kontrol edilir. Wasm indirme/derleme ile worker yükleme paraleldir. JS ve Wasm tek içerik özetiyle adreslenir ve değişmez önbelleğe girer; tasarım ve binding'ler güncelliğini korur.
+
+İlk ziyarette runtime'ın yaklaşık 6,5 MB sıkıştırılmış indirmesi hâlâ bir ağ maliyetidir. Bu aşama font kapsamını azaltmaz ve sunucuda ilk görünür HTML'i üretmez; bunlar [web.md](web.md) içindeki ayrı mimari adımlardır. Ana klasörde korunan, kabul edilmemiş core denemeleri bu aşamaya dahil değildir. Yukarıdaki web ölçümleri alttaki açık üç App hız bütçesini kapatmaz.
 
 ## 11–12 Ekim — Güncel App kabulü
 

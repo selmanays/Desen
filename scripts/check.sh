@@ -33,6 +33,9 @@ node crates/desen-shell-web/web/tests/keys.test.mjs
 node crates/desen-shell-web/web/tests/cursor.test.mjs
 node crates/desen-shell-web/web/tests/worker.test.mjs
 node crates/desen-shell-web/web/tests/scheduler.test.mjs
+node crates/desen-shell-web/web/tests/presentation.test.mjs
+node crates/desen-shell-web/web/tests/startup.test.mjs
+node crates/desen-shell-web/web/tests/worker-canvas.test.mjs
 node crates/desen-shell-web/web/tests/navigation.test.mjs
 node crates/desen-shell-web/web/tests/fallback.test.mjs
 node crates/desen-shell-web/web/tests/storage.test.mjs
