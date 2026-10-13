@@ -15,8 +15,12 @@ use desen_core::base::archive::{Archive, Entry};
 use desen_core::base::json::Json;
 use desen_core::base::sha256::sha256;
 use desen_core::check::check_folder;
-use desen_core::compile::Program;
+use desen_core::compile::{Program, ProgramTypes};
 use desen_core::diag::sort_and_dedup;
+use desen_core::syntax::document::Thing;
+use desen_core::syntax::node::Node;
+use desen_core::types::Type;
+use desen_core::types::lower::{NameContext, lower_param};
 use desen_core::value::Value;
 
 use crate::package;
@@ -31,6 +35,8 @@ const MAX_FILE: u64 = 64 * 1024 * 1024;
 const MAX_PACKAGE: u64 = 256 * 1024 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(10);
 const START_OPTIONS: &str = "<script type=\"application/json\" id=\"desen-start-options\">{}</script>";
+const RUNTIME_PREFIX: &str = "/_desen/runtime/";
+const IMMUTABLE_CACHE: &str = "public, max-age=31536000, immutable";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Options {
@@ -277,6 +283,46 @@ fn route_matches(route: &str, path: &str) -> bool {
         && segments.iter().zip(&parts).all(|(pattern, part)| pattern.starts_with(':') || *pattern == part)
 }
 
+fn runtime_route_conflict(route: &str, root: &Thing, types: &ProgramTypes) -> bool {
+    let Some(path) = route.strip_prefix('/') else {
+        return false;
+    };
+    let mut segments = path.trim_end_matches('/').split('/');
+    ["_desen", "runtime"].iter().all(|reserved| {
+        segments.next().is_some_and(|segment| match segment.strip_prefix(':') {
+            Some(name) => route_parameter_accepts(root, name, reserved, types),
+            None => segment == *reserved,
+        })
+    })
+}
+
+fn route_parameter_accepts(root: &Thing, name: &str, segment: &str, types: &ProgramTypes) -> bool {
+    let Some(Node::Declarations { entries }) =
+        root.property("structure.parameters").and_then(|property| property.value.as_node())
+    else {
+        return false;
+    };
+    let Some(ty) =
+        entries.iter().find(|entry| entry.name.as_ref() == name).and_then(|entry| entry.ty.as_ref())
+    else {
+        return false;
+    };
+    let Ok(parameter) = lower_param(ty, NameContext::Package) else {
+        return false;
+    };
+    let mut ty = parameter.ty;
+    for _ in 0..16 {
+        ty = types.unfold(&ty);
+        match ty {
+            Type::Optional(inner) => ty = *inner,
+            Type::Text => return true,
+            Type::Symbols(members) => return members.iter().any(|member| member.as_ref() == segment),
+            _ => return false,
+        }
+    }
+    false
+}
+
 pub fn run(options: &Options) -> Result<(), Error> {
     let cwd = std::env::current_dir()
         .and_then(|path| path.canonicalize())
@@ -292,7 +338,12 @@ pub fn run(options: &Options) -> Result<(), Error> {
     if !directory.is_dir() {
         return Err(Error::usage("the selected package must be a directory"));
     }
-    package_archive(&directory).map_err(Error::failed)?;
+    let routes = selected_package(&directory).map_err(Error::failed)?.routes;
+    if routes.iter().any(|route| route == "*") {
+        eprintln!(
+            "desen run: warning: the reserved web runtime path /_desen/runtime/ bypasses the authored * fallback route"
+        );
+    }
     let bindings = match &options.bindings {
         Some(path) => absolute(path, &cwd),
         None => directory.parent().unwrap_or(&directory).join("bindings.json"),
@@ -303,11 +354,13 @@ pub fn run(options: &Options) -> Result<(), Error> {
         explicit_bindings: options.bindings.is_some(),
         base_path: options.base_path.clone(),
         assets: BTreeMap::new(),
+        asset_version: String::new(),
     };
     if let Some(path) = runtime.binding_path()? {
         read_regular(&path).map_err(|e| Error::failed(format!("bindings: {e}")))?;
     }
     runtime.assets = runtime_assets(&web_root()?).map_err(Error::failed)?;
+    runtime.asset_version = runtime_version(&runtime.assets);
     let address = SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::LOCALHOST, options.port));
     let listener =
         TcpListener::bind(address).map_err(|e| Error::failed(format!("cannot listen on {address}: {e}")))?;
@@ -515,18 +568,23 @@ fn selected_package(directory: &Path) -> Result<SelectedPackage, String> {
     if !not_regular.is_empty() {
         return Err("package must contain regular files".into());
     }
-    let routes = checked
-        .into_iter()
-        .flat_map(|package| {
-            package
-                .screens()
-                .filter_map(|(_, tree)| match &tree.root()?.property("navigation.route")?.value {
-                    Value::Text(route) => Some(route.to_string()),
-                    _ => None,
-                })
-                .collect::<Vec<_>>()
-        })
-        .collect();
+    let mut routes = Vec::new();
+    if let Some(package) = &checked {
+        let types = ProgramTypes::new(package);
+        for (_, tree) in package.screens() {
+            let Some(root) = tree.root() else { continue };
+            let Some(Value::Text(route)) = root.property("navigation.route").map(|property| &property.value)
+            else {
+                continue;
+            };
+            if runtime_route_conflict(route, root, &types) {
+                return Err(format!(
+                    "authored route {route} overlaps the reserved web runtime path /_desen/runtime/"
+                ));
+            }
+            routes.push(route.to_string());
+        }
+    }
     let entries = files.into_iter().map(|(path, bytes)| Entry { path, bytes }).collect();
     let archive = Archive::from_entries(entries).map_err(|e| e.to_string())?.to_bytes();
     Ok(SelectedPackage { archive, routes })
@@ -553,8 +611,20 @@ fn runtime_assets(root: &Path) -> Result<BTreeMap<String, Asset>, String> {
         return Err("installed web runtime is incomplete".into());
     }
     let html = assets.get("/index.html").ok_or("installed web runtime is incomplete")?;
-    configured_html(&html.bytes, false, "/")?;
+    configured_html(&html.bytes, false, "/", "/", &assets)?;
     Ok(assets)
+}
+
+// Every relative module import and worker uses one immutable runtime
+// directory. A change to any asset changes that directory's address.
+fn runtime_version(assets: &BTreeMap<String, Asset>) -> String {
+    let mut identity = Vec::new();
+    for (path, asset) in assets {
+        identity.extend_from_slice(&(path.len() as u64).to_le_bytes());
+        identity.extend_from_slice(path.as_bytes());
+        identity.extend_from_slice(asset.etag.as_bytes());
+    }
+    entity_tag(&identity).trim_matches('"').into()
 }
 
 struct Asset {
@@ -574,9 +644,16 @@ struct Runtime {
     explicit_bindings: bool,
     base_path: String,
     assets: BTreeMap<String, Asset>,
+    asset_version: String,
 }
 
 impl Runtime {
+    fn html(&self, bindings: bool) -> Result<Vec<u8>, String> {
+        let template = self.assets.get("/index.html").ok_or("installed web runtime is incomplete")?;
+        let runtime_path = format!("{}_desen/runtime/{}/", self.base_path, self.asset_version);
+        configured_html(&template.bytes, bindings, &self.base_path, &runtime_path, &self.assets)
+    }
+
     fn binding_path(&self) -> Result<Option<PathBuf>, Error> {
         match selected_path(&self.bindings) {
             Ok(path) if path == self.bindings => Ok(Some(path)),
@@ -612,13 +689,34 @@ impl Runtime {
         let Some(path) = mounted_path(path, &self.base_path) else {
             return Ok(Response::error(404));
         };
+        if path == RUNTIME_PREFIX.trim_end_matches('/') || path.starts_with(RUNTIME_PREFIX) {
+            let Some((version, name)) =
+                path.strip_prefix(RUNTIME_PREFIX).and_then(|rest| rest.split_once('/'))
+            else {
+                return Ok(Response::error(404));
+            };
+            if version != self.asset_version || !(name.ends_with(".js") || name == "desen_shell_web.wasm") {
+                return Ok(Response::error(404));
+            }
+            return Ok(match self.assets.get(&format!("/{name}")) {
+                Some(asset) => Response::immutable_asset(
+                    if name.ends_with(".wasm") {
+                        "application/wasm"
+                    } else {
+                        "text/javascript; charset=utf-8"
+                    },
+                    asset,
+                    request.if_none_match,
+                ),
+                None => Response::error(404),
+            });
+        }
         match path {
             "/" | "/index.html" => {
                 let has_bindings = self.binding_path().map_err(|e| e.to_string())?.is_some();
-                let template = self.assets.get("/index.html").ok_or("installed web runtime is incomplete")?;
                 Ok(Response::revalidate(
                     "text/html; charset=utf-8",
-                    configured_html(&template.bytes, has_bindings, &self.base_path)?,
+                    self.html(has_bindings)?,
                     request.if_none_match,
                 ))
             }
@@ -647,11 +745,9 @@ impl Runtime {
                     let selected = selected_package(&self.directory)?;
                     if selected.routes.iter().any(|route| route_matches(route, path)) {
                         let has_bindings = self.binding_path().map_err(|e| e.to_string())?.is_some();
-                        let template =
-                            self.assets.get("/index.html").ok_or("installed web runtime is incomplete")?;
                         Response::revalidate(
                             "text/html; charset=utf-8",
-                            configured_html(&template.bytes, has_bindings, &self.base_path)?,
+                            self.html(has_bindings)?,
                             request.if_none_match,
                         )
                     } else {
@@ -823,11 +919,20 @@ struct Response {
     head_only: bool,
     etag: Option<String>,
     location: Option<String>,
+    cache_control: &'static str,
 }
 
 impl Response {
     fn bytes(content_type: &'static str, bytes: Vec<u8>) -> Self {
-        Self { status: 200, content_type, bytes: bytes.into(), head_only: false, etag: None, location: None }
+        Self {
+            status: 200,
+            content_type,
+            bytes: bytes.into(),
+            head_only: false,
+            etag: None,
+            location: None,
+            cache_control: "no-store",
+        }
     }
 
     fn revalidate(content_type: &'static str, bytes: Vec<u8>, condition: Option<&str>) -> Self {
@@ -848,7 +953,14 @@ impl Response {
             head_only: false,
             etag: Some(asset.etag.clone()),
             location: None,
+            cache_control: "no-cache",
         }
+    }
+
+    fn immutable_asset(content_type: &'static str, asset: &Asset, condition: Option<&str>) -> Self {
+        let mut response = Self::asset(content_type, asset, condition);
+        response.cache_control = IMMUTABLE_CACHE;
+        response
     }
 
     fn redirect(location: String) -> Self {
@@ -873,7 +985,7 @@ impl Response {
             self.status,
             reason(self.status),
             self.content_type,
-            if self.etag.is_some() { "no-cache" } else { "no-store" },
+            self.cache_control,
         )?;
         if self.status != 304 {
             write!(out, "Content-Length: {}\r\n", self.bytes.len())?;
@@ -916,16 +1028,26 @@ fn entity_tag(bytes: &[u8]) -> String {
     format!("\"{hash}\"")
 }
 
-fn configured_html(template: &[u8], bindings: bool, base_path: &str) -> Result<Vec<u8>, String> {
+fn configured_html(
+    template: &[u8],
+    bindings: bool,
+    base_path: &str,
+    runtime_path: &str,
+    assets: &BTreeMap<String, Asset>,
+) -> Result<Vec<u8>, String> {
     let template = std::str::from_utf8(template).map_err(|_| "installed HTML is not UTF-8")?;
     if template.matches(START_OPTIONS).count() != 1 {
         return Err("installed HTML must contain exactly one Desen start options placeholder".into());
     }
+    if template.matches("</head>").count() != 1 {
+        return Err("installed HTML must contain exactly one head closing tag".into());
+    }
     let mut options = vec![
         ("package".into(), Json::String(format!("{base_path}app.dsnpkg"))),
-        ("wasm".into(), Json::String(format!("{base_path}desen_shell_web.wasm"))),
+        ("wasm".into(), Json::String(format!("{runtime_path}desen_shell_web.wasm"))),
         ("fallback".into(), Json::Bool(false)),
         ("basePath".into(), Json::String(base_path.into())),
+        ("runtimePath".into(), Json::String(runtime_path.into())),
     ];
     options.push((
         "bindings".into(),
@@ -938,7 +1060,22 @@ fn configured_html(template: &[u8], bindings: bool, base_path: &str) -> Result<V
         .replace('<', "\\u003c")
         .replace('>', "\\u003e")
         .replace('&', "\\u0026");
+    let escaped_path = runtime_path.replace('&', "&amp;").replace('"', "&quot;");
+    let mut preload = String::new();
+    for path in assets.keys().filter(|path| path.ends_with(".js")) {
+        let name = path
+            .trim_start_matches('/')
+            .replace('&', "&amp;")
+            .replace('"', "&quot;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;");
+        preload.push_str(&format!("<link rel=\"modulepreload\" href=\"{escaped_path}{name}\">\n"));
+    }
+    preload.push_str(&format!(
+        "<link rel=\"preload\" href=\"{escaped_path}desen_shell_web.wasm\" as=\"fetch\" type=\"application/wasm\" crossorigin=\"anonymous\">\n</head>"
+    ));
     Ok(template
+        .replace("</head>", &preload)
         .replace(
             START_OPTIONS,
             &format!("<script type=\"application/json\" id=\"desen-start-options\">{json}</script>"),

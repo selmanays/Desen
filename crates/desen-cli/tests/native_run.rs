@@ -12,7 +12,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use desen_core::base::archive::Archive;
 use desen_core::base::json::{Json, parse as parse_json};
@@ -71,7 +71,21 @@ impl Fixture {
     }
 
     fn failure(&self, args: &[&str], code: i32, message: &str) {
-        let output = self.command(&self.repository, args).output().unwrap();
+        let mut child = self
+            .command(&self.repository, args)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while child.try_wait().unwrap().is_none() {
+            if Instant::now() >= deadline {
+                child.kill().unwrap();
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        let output = child.wait_with_output().unwrap();
         assert_eq!(output.status.code(), Some(code), "{}", String::from_utf8_lossy(&output.stderr));
         assert!(
             String::from_utf8_lossy(&output.stderr).contains(message),
@@ -128,7 +142,7 @@ impl Running {
                 .ok()
                 .and_then(|line| line.strip_prefix("Listening on http://")?.strip_suffix('/')?.parse().ok())
         } else {
-            advertised.and_then(|url| url.strip_prefix("http://")?.parse().ok())
+            advertised.and_then(|url| url.strip_prefix("http://")?.split('/').next()?.parse().ok())
         };
         if address.is_none() || advertised.is_none() {
             let _ = child.kill();
@@ -229,6 +243,167 @@ fn start_options(response: &Response) -> Json {
     parse_json(json).unwrap()
 }
 
+fn runtime_path(options: &Json) -> &str {
+    match options.get("runtimePath") {
+        Some(Json::String(path)) => path,
+        value => panic!("the installed runtime needs its own content-versioned URL: {value:?}"),
+    }
+}
+
+#[test]
+fn native_run_versions_and_preloads_one_immutable_runtime_without_caching_project_data() {
+    let f = Fixture::new();
+    fs::write(f.repository.join("bindings.json"), BINDINGS).unwrap();
+    let running = f.start();
+    let page = running.get("/");
+    let options = start_options(&page);
+    let prefix = runtime_path(&options);
+    let hash = prefix.strip_prefix("/_desen/runtime/").unwrap().strip_suffix('/').unwrap();
+    assert_eq!(hash.len(), 64);
+    assert!(hash.bytes().all(|byte| byte.is_ascii_hexdigit()));
+    let html = std::str::from_utf8(&page.bytes).unwrap();
+    for name in SCRIPTS.iter().copied().chain(["desen_shell_web.wasm"]) {
+        let url = format!("{prefix}{name}");
+        let reply = running.get(&url);
+        assert_eq!(reply.status, 200, "{url}");
+        assert_eq!(reply.bytes, fs::read(f.web.join(name)).unwrap());
+        assert_eq!(reply.headers["cache-control"], "public, max-age=31536000, immutable");
+        assert_eq!(running.exchange("GET", &url, &[("Origin", "https://foreign.example")]).status, 403);
+        let unchanged = running.exchange("GET", &url, &[("If-None-Match", &reply.headers["etag"])]);
+        assert_eq!(unchanged.status, 304);
+        assert_eq!(unchanged.headers["cache-control"], reply.headers["cache-control"]);
+        assert!(unchanged.bytes.is_empty());
+        let head = running.exchange("HEAD", &url, &[]);
+        assert_eq!(head.status, 200);
+        assert!(head.bytes.is_empty());
+        assert_eq!(head.headers["content-length"], reply.bytes.len().to_string());
+        let preload = if name.ends_with(".js") {
+            format!("<link rel=\"modulepreload\" href=\"{url}\">")
+        } else {
+            format!(
+                "<link rel=\"preload\" href=\"{url}\" as=\"fetch\" type=\"application/wasm\" crossorigin=\"anonymous\">"
+            )
+        };
+        assert!(html.split_once("</head>").unwrap().0.contains(&preload), "{preload}");
+    }
+    assert_eq!(options.get("wasm"), Some(&Json::String(format!("{prefix}desen_shell_web.wasm"))));
+    assert_eq!(page.headers["cache-control"], "no-cache");
+    assert_eq!(running.get("/app.dsnpkg").headers["cache-control"], "no-cache");
+    assert_eq!(running.get("/bindings.json").headers["cache-control"], "no-store");
+    for leaf in ["index.html", "app.dsnpkg", "bindings.json", "../desen.js", "missing.js"] {
+        assert_eq!(running.get(&format!("{prefix}{leaf}")).status, 404);
+    }
+}
+
+#[test]
+fn native_run_never_serves_new_runtime_bytes_at_a_previous_content_version() {
+    let f = Fixture::new();
+    let running = f.start();
+    let first = start_options(&running.get("/"));
+    let first_prefix = runtime_path(&first).to_string();
+    drop(running);
+    let unchanged = f.start();
+    assert_eq!(runtime_path(&start_options(&unchanged.get("/"))), first_prefix);
+    drop(unchanged);
+    fs::write(f.web.join("wire.js"), "// upgraded wire module\n").unwrap();
+    let upgraded = f.start();
+    let next = start_options(&upgraded.get("/"));
+    let next_prefix = runtime_path(&next);
+    assert_ne!(next_prefix, first_prefix);
+    for name in SCRIPTS.iter().copied().chain(["desen_shell_web.wasm"]) {
+        assert_eq!(upgraded.get(&format!("{first_prefix}{name}")).status, 404);
+        assert_eq!(upgraded.get(&format!("{next_prefix}{name}")).status, 200);
+    }
+    assert_eq!(upgraded.get(&format!("{next_prefix}wire.js")).bytes, b"// upgraded wire module\n");
+    let legacy = upgraded.get("/wire.js");
+    assert_eq!(legacy.headers["cache-control"], "no-cache");
+    assert_eq!(legacy.bytes, b"// upgraded wire module\n");
+}
+
+#[test]
+fn native_run_runtime_versions_survive_base_path_mounting_and_do_not_fall_back_to_routes() {
+    let f = Fixture::new();
+    let generic = "\nthing catchall\n  navigation.route: \"*\"\n  navigation.transition: instant\n  structure.screen: true\n  geometry.size.width: 320\n  geometry.size.height: 240\n";
+    fs::write(f.source.join("pages/home.dsn"), format!("{HOME}{generic}")).unwrap();
+    let running = Running::start(f.command(&f.repository, &["--port", "0", "--base-path", "/docs/"]));
+    let options = start_options(&running.get("/docs/"));
+    let prefix = runtime_path(&options);
+    assert!(prefix.starts_with("/docs/_desen/runtime/"));
+    assert_eq!(running.get(&format!("{prefix}wire.js")).status, 200);
+    for target in [
+        "/_desen/runtime/wrong/wire.js",
+        "/docs/_desen/runtime/wrong/wire.js",
+        "/docs/_desen/runtime/",
+        "/docs/_desen/runtime",
+    ] {
+        let reply = running.get(target);
+        assert_eq!(reply.status, 404, "{target}");
+        assert_eq!(reply.headers["cache-control"], "no-store");
+    }
+}
+
+#[test]
+fn native_run_rejects_authored_routes_overlapping_its_reserved_runtime_namespace() {
+    let f = Fixture::new();
+    for route in [
+        "/_desen/runtime",
+        "/_desen/runtime/:version/:file",
+        "/:area/runtime/:version/:file",
+        "/_desen/:kind/:version/:file",
+        "/:area/:kind",
+    ] {
+        let source = format!(
+            "{HOME}\nthing blocked\n  navigation.route: \"{route}\"\n  navigation.transition: instant\n  structure.screen: true\n  structure.parameters: {{ $area: text, $kind: text, $version: text, $file: text }}\n  geometry.size.width: 320\n  geometry.size.height: 240\n"
+        );
+        fs::write(f.source.join("pages/home.dsn"), source).unwrap();
+        f.failure(
+            &["--port", "0"],
+            1,
+            &format!("authored route {route} overlaps the reserved web runtime path /_desen/runtime/"),
+        );
+    }
+}
+
+#[test]
+fn native_run_warns_about_reserved_runtime_paths_without_removing_the_catchall_route() {
+    let f = Fixture::new();
+    let fallback = "\nthing fallback\n  navigation.route: \"*\"\n  navigation.transition: instant\n  structure.screen: true\n  geometry.size.width: 320\n  geometry.size.height: 240\n";
+    fs::write(f.source.join("pages/home.dsn"), format!("{HOME}{fallback}")).unwrap();
+    let running = f.start();
+    let warning = running.diagnostics.recv_timeout(Duration::from_secs(2));
+    assert!(
+        warning.is_ok_and(|message| message.contains(
+            "warning: the reserved web runtime path /_desen/runtime/ bypasses the authored * fallback route"
+        )),
+        "run must explain the reserved namespace before accepting the catchall route"
+    );
+    assert_eq!(running.get("/missing").status, 200);
+    for target in ["/_desen/runtime", "/_desen/runtime/missing/wire.js"] {
+        assert_eq!(running.get(target).status, 404);
+    }
+}
+
+#[test]
+fn native_run_preserves_typed_routes_that_cannot_match_the_reserved_runtime_namespace() {
+    let f = Fixture::new();
+    fs::write(f.source.join("types.dsn"), "type RuntimeId = number?\n").unwrap();
+    let source = format!(
+        "{HOME}\nthing numeric\n  navigation.route: \"/:id/runtime\"\n  navigation.transition: instant\n  structure.screen: true\n  structure.parameters: {{ $id: RuntimeId }}\n  geometry.size.width: 320\n  geometry.size.height: 240\n\nthing flagroute\n  navigation.route: \"/_desen/:enabled\"\n  navigation.transition: instant\n  structure.screen: true\n  structure.parameters: {{ $enabled: boolean }}\n  geometry.size.width: 320\n  geometry.size.height: 240\n\nthing symbolic\n  navigation.route: \"/:kind/runtime/:id\"\n  navigation.transition: instant\n  structure.screen: true\n  structure.parameters: {{ $kind: cards | panels, $id: number }}\n  geometry.size.width: 320\n  geometry.size.height: 240\n"
+    );
+    fs::write(f.source.join("pages/home.dsn"), source).unwrap();
+    let running = f.start();
+    let options = start_options(&running.get("/"));
+    let prefix = runtime_path(&options);
+    assert_eq!(running.get(&format!("{prefix}wire.js")).status, 200);
+    for target in ["/123/runtime", "/_desen/true", "/cards/runtime/42"] {
+        assert_eq!(running.get(target).status, 200, "{target}");
+    }
+    for target in ["/_desen/runtime", "/_desen/runtime/"] {
+        assert_eq!(running.get(target).status, 404, "{target}");
+    }
+    assert!(running.diagnostics.try_iter().next().is_none());
+}
+
 #[test]
 fn native_run_bootstraps_the_selected_package_without_using_url_parameters() {
     let f = Fixture::new();
@@ -237,7 +412,10 @@ fn native_run_bootstraps_the_selected_package_without_using_url_parameters() {
     let options = start_options(&root);
     assert_eq!(options.get("basePath"), Some(&Json::String("/".into())));
     assert_eq!(options.get("package"), Some(&Json::String("/app.dsnpkg".into())));
-    assert_eq!(options.get("wasm"), Some(&Json::String("/desen_shell_web.wasm".into())));
+    assert_eq!(
+        options.get("wasm"),
+        Some(&Json::String(format!("{}desen_shell_web.wasm", runtime_path(&options))))
+    );
     assert_eq!(options.get("fallback"), Some(&Json::Bool(false)));
     assert_eq!(options.get("bindings"), Some(&Json::Null));
     for query in [
@@ -345,7 +523,10 @@ fn native_run_serves_authored_routes_at_a_configured_base_path() {
         let options = start_options(&reply);
         assert_eq!(options.get("basePath"), Some(&Json::String("/docs/".into())));
         assert_eq!(options.get("package"), Some(&Json::String("/docs/app.dsnpkg".into())));
-        assert_eq!(options.get("wasm"), Some(&Json::String("/docs/desen_shell_web.wasm".into())));
+        assert_eq!(
+            options.get("wasm"),
+            Some(&Json::String(format!("{}desen_shell_web.wasm", runtime_path(&options))))
+        );
         assert_eq!(options.get("bindings"), Some(&Json::String("/docs/bindings.json".into())));
     }
     for target in ["/docs/desen.js", "/docs/app.dsnpkg", "/docs/bindings.json"] {
@@ -485,7 +666,10 @@ fn native_run_serves_the_installed_runtime_package_and_sibling_bindings() {
     let host = running.get("/");
     let options = start_options(&host);
     assert_eq!(options.get("package"), Some(&Json::String("/app.dsnpkg".into())));
-    assert_eq!(options.get("wasm"), Some(&Json::String("/desen_shell_web.wasm".into())));
+    assert_eq!(
+        options.get("wasm"),
+        Some(&Json::String(format!("{}desen_shell_web.wasm", runtime_path(&options))))
+    );
     assert_eq!(options.get("fallback"), Some(&Json::Bool(false)));
     assert_eq!(options.get("bindings"), Some(&Json::String("/bindings.json".into())));
     assert_eq!(host.headers["content-type"], "text/html; charset=utf-8");

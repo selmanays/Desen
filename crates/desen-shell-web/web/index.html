@@ -34,9 +34,10 @@
   }
   #desen-canvas {
     position: fixed;
-    inset: 0;
-    width: 100vw;
-    height: 100vh;
+    left: 0;
+    top: 0;
+    width: 0;
+    height: 0;
     display: block;
     outline: none;
     touch-action: none;
@@ -134,7 +135,7 @@
 <script type="application/json" id="desen-start-options">{}</script>
 <script type="module">
   const options = JSON.parse(document.getElementById('desen-start-options').textContent);
-  const { start } = await import(new URL('desen.js', new URL(options.basePath ?? './', location.href)));
+  const { start } = await import(new URL('desen.js', new URL(options.runtimePath ?? options.basePath ?? './', location.href)));
   start(options);
 </script>
 </body>

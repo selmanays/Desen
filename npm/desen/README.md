@@ -11,16 +11,15 @@ npm install --global desen@beta
 npm install desen@beta
 ```
 
-The published npm release is `1.0.0-beta.7` and contains an older browser
-runtime. New Markdown, secure-entry masking and reactive-clock behavior are
-available in standalone `1.0.0-beta.12`. This source prepares the beta12 native
-adapter and browser SDK; they have not been uploaded to npm. Standalone beta12
-is live; performance budgets still fail and the full UI acceptance gate is
-unfinished.
+The published npm release remains `1.0.0-beta.7` and contains an older browser
+runtime. This source prepares the beta13 native adapter and browser SDK; they
+have not been uploaded to npm. The current public standalone release is beta12;
+beta13 delivery is being validated separately. App timing budgets and human
+acceptance remain open.
 
-The npm channel requires Node 22+. The beta12 launcher prepared in this source
-calls the same native Rust executable. It uses the bundled matching target,
-an explicitly selected `DESEN_BINARY`, or a matching standalone command on PATH.
+The npm channel requires Node 22+. The launcher prepared in this source calls
+the same native Rust executable. It uses the bundled matching target, an
+explicitly selected `DESEN_BINARY`, or a matching standalone command on PATH.
 It performs no post-install download and contains no JavaScript distribution or
 server logic.
 An unavailable target reports that a standalone release is required.

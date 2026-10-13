@@ -4,6 +4,8 @@ Desen'in geliştirilmesinde yapılanların kısa kaydı. En yeni kayıt en üstt
 
 ## 2026-10-13
 
+**03:25 — Genel web runtime'ının değişmez teslimi.** CLI, JS ve Wasm'ı tek içerik hash'i altında sunar; HTML erken preload taşır. Runtime bir yıl değişmez önbellekte kalır; kaynak ve binding güncelliği korunur. Mounted yol, eski hash'in 404'ü, özel/veri cache sınırları ve typed route çakışması denetlenir. `*` korunur ve ayrılmış alan için warning verir. Değişen normatif cümle: **09 §11**, `run` barındırıcısının runtime alanı; dilin N1 route türleri değişmedi. Altı yeni CLI regresyonu gerçek temel sürümde assertion ile başarısız; odak CLI/npm kontrolleri geçti. Bağımsız `delivery_audit` engelleyici bulgu bırakmadı. Beta13 Mac/Linux teslimi hazırlanıyor; npm yayını yapılmadı.
+
 **03:24 — Sabit renk span'ında tekrar hesabını kaldırma.** CPU çizici sabit coverage aralığında kaynak alfa ve renk ölçeklemesini piksel başına tekrarlamaz. Yuvarlama, saydamlık, blend ve RGBA aynı kalır. 86 çizici testi geçti; bütün 65.536 alfa/coverage çifti scalar oracle ile karşılaştırıldı. Gerçek temel sürümde pikseller eşitken iş sayımı 83 → beklenen 3 kontrolünde başarısızdır. Bağımsız `renderer_audit` sekiz hata türünde engelleyici bulgu bırakmadı; yeni bağımlılık veya tasarımcı ayarı eklenmedi.
 
 **03:23 — Güncel App için sıkı derleme fixture'ı.** `lowers_the_playground`, kayıtlı App'in kaydırmada hover'ı durduran iki state'ini ve dört handler'ını artık tam olarak bekler. Handler değeri doğru sıradaki satırdan okunur. Ürün kodu, App tasarımı ve spec değişmedi; assertion kaldırılmadı. Exact regresyon ve 1.318 debug core testi geçti. Bağımsız `delivery_audit` incelemesi engelleyici bulgu bırakmadı. Bütün kaynak için tam kapı web bakımının sonunda kaydedilecek.
