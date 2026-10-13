@@ -428,11 +428,19 @@ pub struct Pipeline {
     read_view: Option<View>,
     /// The entries read every pass, in order (`read_every_pass`).
     volatile: Vec<usize>,
+    /// By layout node: the leaf values of each thing's last paint.
+    pub(super) draws: Vec<Option<Box<super::draw::DrawRead>>>,
+    /// The paint's touched reports and the handles they are about.
+    pub(super) draw_reports: Reports,
+    pub(super) draw_tracker: Option<Rc<()>>,
+    pub(super) draw_tracked: bool,
+    /// Counts the changes of `draw_tracker`.
+    pub(super) draw_era: u64,
     /// This pipeline's touched reports (`Scene::take_touched`) and the
     /// handles they are about.
     reports: Reports,
     tracker: Option<Rc<()>>,
-    touched: Vec<ThingId>,
+    pub(super) touched: Vec<ThingId>,
     pub(super) entries: Vec<Entry>,
     /// The layout input this pass read, by entry index in increasing order,
     /// moved into the tree when the pass applies it. An entry whose input
@@ -460,6 +468,11 @@ pub struct Pipeline {
     on_screen: Vec<ThingId>,
     next_on_screen: Vec<ThingId>,
     visibility: Vec<Visibility>,
+    /// By layout node: the viewport bounds the last visibility update
+    /// computed, with the number of that update (`viewport_bounds`). A read
+    /// that changes the tree counts as an update that computed none.
+    viewport: Vec<(u64, Rect)>,
+    visibility_updates: u64,
     /// Applied layout input that no layout has computed yet.
     pending: bool,
     /// The scene's version after the last layout phase.
@@ -503,6 +516,11 @@ impl Pipeline {
             complete: false,
             read_view: None,
             volatile: Vec::new(),
+            draws: Vec::new(),
+            draw_reports: Reports::new(),
+            draw_tracker: None,
+            draw_tracked: false,
+            draw_era: 0,
             reports: Reports::new(),
             tracker: None,
             touched: Vec::new(),
@@ -521,6 +539,8 @@ impl Pipeline {
             on_screen: Vec::new(),
             next_on_screen: Vec::new(),
             visibility: Vec::new(),
+            viewport: Vec::new(),
+            visibility_updates: 0,
             pending: false,
             version: None,
             focus_revision: 0,
@@ -584,6 +604,22 @@ impl Pipeline {
     }
 
     /// The children of the entry at `index`, in child order.
+    /// A listed thing's bounds in the viewport space, as the last layout
+    /// gives them (`Geometry::bounds`).
+    pub(super) fn viewport_bounds(
+        &self,
+        thing: ThingId,
+        node: NodeId,
+    ) -> Result<Rect, super::scene::GeometryError> {
+        // The last visibility update computed them for the tree and layout
+        // of now: layout changes only in a pass, every pass ends with that
+        // update, and a read that changes the tree counts as one.
+        match self.viewport.get(node as usize) {
+            Some(&(update, bounds)) if update == self.visibility_updates && update > 0 => Ok(bounds),
+            _ => self.geometry().bounds(thing, super::scene::Space::Viewport),
+        }
+    }
+
     pub(super) fn children_of(&self, index: usize) -> &[usize] {
         let (start, len) = self.kid_range.get(index).copied().unwrap_or((0, 0));
         self.kids.get(start as usize..(start + len) as usize).unwrap_or_default()
@@ -865,7 +901,17 @@ impl Pipeline {
         // A removal may take listed nodes out of the tree with a subtree;
         // then the next pass reads every thing again.
         self.complete = !removed;
-        changed | self.apply(flags.structure_changed || removed)
+        let changed = changed | self.apply(flags.structure_changed || removed);
+        self.tree_changed(changed);
+        changed
+    }
+
+    /// A read changed the layout tree: bounds it gives may differ from the
+    /// last visibility update's until the next layout pass.
+    fn tree_changed(&mut self, changed: bool) {
+        if changed {
+            self.visibility_updates += 1;
+        }
     }
 
     /// A pass over the same listing (`read`): reads the things the scene
@@ -917,7 +963,9 @@ impl Pipeline {
         if flags.focus_changed || flags.structure_changed {
             self.focus_revision = self.focus_revision.wrapping_add(1);
         }
-        flags.changed | self.apply(flags.structure_changed)
+        let changed = flags.changed | self.apply(flags.structure_changed);
+        self.tree_changed(changed);
+        changed
     }
 
     /// Whether a thing keeps no read a later pass can reuse without a check.
@@ -1222,6 +1270,9 @@ impl Pipeline {
             if let Some(seen) = self.seen.get_mut(index) {
                 *seen = None;
             }
+            if let Some(read) = self.draws.get_mut(index) {
+                *read = None;
+            }
             self.builder.release(thing);
             changed = true;
         }
@@ -1388,6 +1439,8 @@ impl Pipeline {
         };
         self.visibility.clear();
         self.next_on_screen.clear();
+        self.visibility_updates += 1;
+        let update = self.visibility_updates;
         for entry in &self.entries {
             let parent = entry.parent.and_then(|p| self.visibility.get(p)).copied();
             let fixed = entry.position == PositionMode::Fixed;
@@ -1396,9 +1449,21 @@ impl Pipeline {
                 && (fixed || parent.is_none_or(|p| p.laid_out));
             let clip = if fixed { window } else { parent.map_or(window, |p| p.clip) };
             let clipped = if shown && laid_out {
-                self.layout
-                    .bounds(&self.tree, entry.node, layout::SpaceRef::Space(layout::Space::Viewport))
-                    .map_or(Rect::ZERO, |bounds| intersection(bounds, clip))
+                let bounds = self.layout.bounds(
+                    &self.tree,
+                    entry.node,
+                    layout::SpaceRef::Space(layout::Space::Viewport),
+                );
+                if let Ok(bounds) = bounds {
+                    let at = entry.node as usize;
+                    if self.viewport.len() <= at {
+                        self.viewport.resize(at + 1, (0, Rect::ZERO));
+                    }
+                    if let Some(slot) = self.viewport.get_mut(at) {
+                        *slot = (update, bounds);
+                    }
+                }
+                bounds.map_or(Rect::ZERO, |bounds| intersection(bounds, clip))
             } else {
                 Rect::ZERO
             };
@@ -1570,7 +1635,9 @@ impl Pipeline {
         let mut report = PhaseReport::default();
         let version = scene.as_scene().version();
         let mut completion_pass = None;
-        if version.is_some() && version == self.version && !self.pending {
+        // The version says nothing about a scene that reads another runtime.
+        let same = super::scene::same_scene(scene.as_scene().read_tracker().as_ref(), self.tracker.as_ref());
+        if same && version.is_some() && version == self.version && !self.pending {
             layout_task(scene, self, LayoutTask::Completed);
             completion_pass = Some(0);
             if scene.as_scene().version() == version && !self.pending {

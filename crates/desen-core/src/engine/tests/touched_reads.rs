@@ -315,6 +315,334 @@ thing app
     }
 }
 
+/// A paint reads the leaves of the things the scene reports, and reuses
+/// the others' values: frames, hits and painted facts stay those of a
+/// paint that reads every leaf.
+#[test]
+fn paints_read_only_touched_leaves() {
+    let source = format!(
+        r#"
+thing app
+  structure.screen: true
+  geometry.size.width: 400
+  geometry.size.height: 600
+  layout.flow: vertical
+  state.local: {{ $items: list<number> = {ROWS}, $tint = #336699, $label = "one" }}
+  interaction.pointer.click: set $tint = $tint == #336699 ? #993366 : #336699
+  interaction.pointer.context: set $label = $label == "one" ? "two" : "one"
+
+  thing tinted
+    geometry.size.width: 40
+    geometry.size.height: 12
+    appearance.fill.color: $tint
+    appearance.border.radius: 3
+
+  thing label
+    content.text.value: $label
+    content.text.fill: #222222
+
+  thing row
+    structure.each: $items as $item
+    geometry.size.width: 10 + $item
+    geometry.size.height: 4
+    appearance.fill.color: #446688
+    interaction.cursor: pointer
+"#
+    );
+    let mut a = launched(&source);
+    let mut b = Unreported(launched(&source));
+    let mut reported = Pipeline::new();
+    let mut checked = Pipeline::new();
+    let view = View { viewport: LayoutSize::new(400.0, 600.0), density: 1.0, direction: Direction::Ltr };
+    phase(&mut reported, &mut a, &view);
+    phase(&mut checked, &mut b, &view);
+    same(&mut reported, &mut checked, &mut a, &mut b, &view);
+    let mut reads = Vec::new();
+    for (step, event) in
+        ["interaction.pointer.click", "", "interaction.pointer.context", "interaction.pointer.click"]
+            .into_iter()
+            .enumerate()
+    {
+        let t = 3.0 + step as f64;
+        if !event.is_empty() {
+            fire(&mut a, event, t);
+            fire(&mut b.0, event, t);
+        }
+        phase(&mut reported, &mut a, &view);
+        phase(&mut checked, &mut b, &view);
+        crate::engine::draw::take_paint_reads();
+        let frame = reported.draw(&mut a, &view, 9.0, None);
+        reads.push(crate::engine::draw::take_paint_reads());
+        assert_eq!(frame, checked.draw(&mut b, &view, 9.0, None), "step {step}");
+        assert_eq!(reported.hits, checked.hits);
+        assert_eq!(reported.painted, checked.painted);
+    }
+    // A quiet paint reads nothing; a change reads one thing's leaves, not
+    // the twenty rows'.
+    assert_eq!(reads[1], 0, "{reads:?}");
+    assert!(reads.iter().all(|&n| n <= 40), "{reads:?}");
+}
+
+/// The same runtime with no freshness proof at all: every layout and paint
+/// reads every leaf.
+struct Fresh(running::Running);
+
+impl Scene for Fresh {
+    fn thing_id(&self, thing: crate::value::ThingRef) -> Option<ThingId> {
+        self.0.thing_id(thing)
+    }
+
+    fn things(&mut self, out: &mut Vec<SceneThing>) {
+        self.0.things(out);
+    }
+
+    fn leaf(&mut self, geometry: &Geometry<'_>, thing: ThingId, leaf: Leaf) -> Value {
+        self.0.leaf(geometry, thing, leaf)
+    }
+
+    fn set_readout(&mut self, geometry: &Geometry<'_>, thing: ThingId, path: &str, value: Value) -> bool {
+        self.0.set_readout(geometry, thing, path, value)
+    }
+
+    fn layout_changed(&mut self, geometry: &Geometry<'_>) -> bool {
+        self.0.layout_changed(geometry)
+    }
+
+    fn assigned(&self, thing: ThingId, prefix: &str) -> Option<Vec<Leaf>> {
+        self.0.assigned(thing, prefix)
+    }
+
+    fn bind_source(&mut self, geometry: &Geometry<'_>, thing: ThingId, leaf: Leaf) -> BindSource {
+        self.0.bind_source(geometry, thing, leaf)
+    }
+}
+
+/// A paint after another runtime takes none of the last runtime's values
+/// for a thing it did not paint in between, even with the same thing ids.
+#[test]
+fn paints_after_a_runtime_change_take_no_old_values() {
+    let scene = |shown: &str, fill: &str| {
+        format!(
+            r#"
+thing app
+  structure.screen: true
+  geometry.size.width: 200
+  geometry.size.height: 100
+  state.local: {{ $shown = {shown} }}
+  interaction.pointer.click: set $shown = not $shown
+
+  thing parent
+    existence.visible: $shown
+    geometry.size.width: 100
+    geometry.size.height: 50
+
+    thing child
+      geometry.size.width: 40
+      geometry.size.height: 20
+      appearance.fill.color: {fill}
+"#
+        )
+    };
+    let (a_source, b_source) = (scene("true", "#FF0000"), scene("false", "#0000FF"));
+    let (mut a, mut b) = (launched(&a_source), launched(&b_source));
+    let (mut fresh_a, mut fresh_b) = (Fresh(launched(&a_source)), Fresh(launched(&b_source)));
+    let view = View { viewport: LayoutSize::new(200.0, 100.0), density: 1.0, direction: Direction::Ltr };
+    let mut pipeline = Pipeline::new();
+    let mut fresh = Pipeline::new();
+    // The same history in both: two frames of A, then B.
+    for _ in 0..2 {
+        phase(&mut pipeline, &mut a, &view);
+        phase(&mut fresh, &mut fresh_a, &view);
+        let painted = pipeline.draw(&mut a, &view, 2.0, None);
+        assert_eq!(painted, fresh.draw(&mut fresh_a, &view, 2.0, None));
+    }
+    for step in 0..3 {
+        if step > 0 {
+            fire(&mut b, "interaction.pointer.click", 3.0 + f64::from(step));
+            fire(&mut fresh_b.0, "interaction.pointer.click", 3.0 + f64::from(step));
+        }
+        pipeline.invalidate();
+        fresh.invalidate();
+        phase(&mut pipeline, &mut b, &view);
+        phase(&mut fresh, &mut fresh_b, &view);
+        let painted = pipeline.draw(&mut b, &view, 9.0, None);
+        assert_eq!(painted, fresh.draw(&mut fresh_b, &view, 9.0, None), "step {step}");
+        assert_eq!(pipeline.painted, fresh.painted, "step {step}");
+    }
+    // B's own values are kept: a quiet paint reads none again.
+    crate::engine::draw::take_paint_reads();
+    pipeline.draw(&mut b, &view, 9.0, None);
+    assert_eq!(crate::engine::draw::take_paint_reads(), 0, "a quiet paint read again");
+}
+
+/// Layout and semantics after another runtime at the same version read
+/// that runtime: equal version counters of two runtimes say nothing.
+#[test]
+fn another_runtime_at_the_same_version_is_read_afresh() {
+    let scene = |width: u32, text: &str| {
+        format!(
+            r#"
+thing app
+  structure.screen: true
+  geometry.size.width: 200
+  geometry.size.height: 100
+
+  thing child
+    geometry.size.width: {width}
+    geometry.size.height: 20
+    accessibility.role: button
+    accessibility.label: "{text}"
+"#
+        )
+    };
+    let mut a = launched(&scene(10, "red"));
+    let mut b = launched(&scene(20, "blue"));
+    let view = View { viewport: LayoutSize::new(200.0, 100.0), density: 1.0, direction: Direction::Ltr };
+    let mut pipeline = Pipeline::new();
+    let mut semantics = crate::engine::semantics::Semantics::new();
+    let mut names = std::collections::BTreeMap::new();
+    fn apply(
+        names: &mut std::collections::BTreeMap<String, String>,
+        diff: Option<desen_frame::SemanticsDiff>,
+    ) {
+        let Some(diff) = diff else { return };
+        for node in diff.add.into_iter().chain(diff.update) {
+            names.insert(node.id.clone(), node.name.clone());
+        }
+        for id in diff.remove {
+            names.remove(&id);
+        }
+    }
+    // Both runtimes warm up alike, so their version counters agree.
+    let (mut other, mut other_semantics) = (Pipeline::new(), crate::engine::semantics::Semantics::new());
+    for _ in 0..2 {
+        phase(&mut pipeline, &mut a, &view);
+        apply(&mut names, semantics.update(&mut a, &pipeline, 1.0, None, true));
+        phase(&mut other, &mut b, &view);
+        other_semantics.update(&mut b, &other, 1.0, None, true);
+    }
+    assert_eq!(a.version(), b.version(), "the runtimes are at the same version");
+    phase(&mut pipeline, &mut b, &view);
+    apply(&mut names, semantics.update(&mut b, &pipeline, 1.0, None, true));
+    let child = b.id_of(b.runtime().find("screens/app.dsn#app/child").unwrap()).unwrap();
+    assert_eq!(pipeline.geometry().bounds(child, Space::Local).unwrap().width, 20.0);
+    let id = b.identity(child).unwrap().to_string();
+    assert_eq!(names.get(&id).map(String::as_str), Some("blue"));
+    // A scene that gives versions but no tracker is not the runtime read
+    // before either.
+    let mut a = launched(&scene(10, "red"));
+    let mut unnamed = Unreported(launched(&scene(20, "blue")));
+    let (mut pipeline, mut other) = (Pipeline::new(), Pipeline::new());
+    for _ in 0..2 {
+        phase(&mut pipeline, &mut a, &view);
+        phase(&mut other, &mut unnamed, &view);
+    }
+    assert_eq!(a.version(), unnamed.version(), "the scenes are at the same version");
+    phase(&mut pipeline, &mut unnamed, &view);
+    assert_eq!(pipeline.geometry().bounds(child, Space::Local).unwrap().width, 20.0);
+}
+
+/// Semantics take the viewport bounds the layout computed: a walk over
+/// laid-out nodes computes none again, and gives the same bounds.
+#[test]
+fn semantics_take_the_laid_out_bounds() {
+    let source = format!(
+        r#"
+thing app
+  structure.screen: true
+  geometry.size.width: 400
+  geometry.size.height: 600
+  layout.flow: vertical
+  state.local: {{ $items: list<number> = {ROWS}, $label = "one" }}
+  interaction.pointer.click: set $label = $label == "one" ? "two" : "one"
+
+  thing row
+    structure.each: $items as $item
+    geometry.size.width: 10 + $item
+    geometry.size.height: 12
+    accessibility.role: button
+    accessibility.label: "row {{$item}} {{$label}}"
+"#
+    );
+    let mut scene = launched(&source);
+    let view = View { viewport: LayoutSize::new(400.0, 600.0), density: 2.0, direction: Direction::Ltr };
+    let mut pipeline = Pipeline::new();
+    let mut semantics = crate::engine::semantics::Semantics::new();
+    phase(&mut pipeline, &mut scene, &view);
+    semantics.update(&mut scene, &pipeline, view.density, None, true);
+    fire(&mut scene, "interaction.pointer.click", 3.0);
+    phase(&mut pipeline, &mut scene, &view);
+    crate::engine::scene::take_bounds_calls();
+    let diff = semantics.update(&mut scene, &pipeline, view.density, None, true).unwrap();
+    assert_eq!(crate::engine::scene::take_bounds_calls(), 0, "laid-out bounds computed again");
+    assert_eq!(diff.update.len(), 20);
+    style_read_after_the_last_pass();
+    for node in &diff.update {
+        let thing = scene.id_of(scene.runtime().find(&node.id).unwrap()).unwrap();
+        let laid = pipeline.geometry().bounds(thing, Space::Viewport).unwrap();
+        let expected = (laid.x * 2.0, laid.y * 2.0, laid.width * 2.0, laid.height * 2.0);
+        let given = node.bounds;
+        assert_eq!(
+            (f64::from(given.x), f64::from(given.y), f64::from(given.width), f64::from(given.height)),
+            expected
+        );
+    }
+}
+
+/// A layout that stops at its pass budget after its last read changed a
+/// style still gives semantics the bounds that style lays out with.
+fn style_read_after_the_last_pass() {
+    let source = r#"
+thing app
+  structure.screen: true
+  geometry.size.width: 400
+  geometry.size.height: 300
+  state.local: { $running = false }
+  interaction.pointer.click: set $running = true
+
+  thing parent
+    geometry.position: absolute
+    geometry.position.x: 100
+    geometry.transform.scale: 2
+    geometry.size.width: 200
+    geometry.size.height: 100
+
+    thing child
+      geometry.size.width: $running ? self.geometry.space.bounds(local).width + 1 : 10
+      geometry.size.height: 10
+      geometry.position: self.geometry.space.bounds(local).width >= 13 ? fixed : relative
+      accessibility.role: button
+      accessibility.label: "Grow"
+"#;
+    let mut scene = launched(source);
+    let view = View { viewport: LayoutSize::new(400.0, 300.0), density: 1.0, direction: Direction::Ltr };
+    let mut pipeline = Pipeline::new();
+    let mut semantics = crate::engine::semantics::Semantics::new();
+    let layout = |pipeline: &mut Pipeline, scene: &mut running::Running| {
+        pipeline.layout_phase(scene, &view, None, &mut |_, _| {});
+    };
+    layout(&mut pipeline, &mut scene);
+    semantics.update(&mut scene, &pipeline, view.density, None, true);
+    fire(&mut scene, "interaction.pointer.click", 3.0);
+    let mut bounds = std::collections::BTreeMap::new();
+    for _ in 0..3 {
+        layout(&mut pipeline, &mut scene);
+        if let Some(diff) = semantics.update(&mut scene, &pipeline, view.density, None, true) {
+            for node in diff.add.into_iter().chain(diff.update) {
+                bounds.insert(node.id.clone(), node.bounds);
+            }
+        }
+        let child = scene.id_of(scene.runtime().find("screens/app.dsn#app/parent/child").unwrap()).unwrap();
+        let id = scene.identity(child).unwrap().to_string();
+        let laid = pipeline.geometry().bounds(child, Space::Viewport).unwrap();
+        let given = bounds[&id];
+        assert_eq!(
+            (f64::from(given.x), f64::from(given.y), f64::from(given.width), f64::from(given.height)),
+            (laid.x, laid.y, laid.width, laid.height)
+        );
+    }
+}
+
 /// A thing whose text goes away lets its measured paragraph go in a pass
 /// over the same listing, as a full pass does.
 #[test]

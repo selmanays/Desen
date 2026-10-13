@@ -48,6 +48,80 @@ pub struct Painted {
     pub cursor: CursorFacts,
 }
 
+/// The leaf values one paint of a thing read, reused while the scene
+/// reports none of its handles touched (`Scene::take_touched`).
+pub(super) struct DrawRead {
+    thing: ThingId,
+    /// The scene clock after the read, and the tracked leaves' handles.
+    mark: Option<u64>,
+    resolved: Option<crate::runtime::ResolvedReads>,
+    tracked: Vec<crate::schema::Leaf>,
+    values: Vec<(crate::schema::Leaf, Value)>,
+    /// The scene reported its handles as touched since.
+    pub(super) touched: bool,
+    /// The reports' era it was last known current in (`Pipeline::draw_era`):
+    /// reports of an earlier era may have gone elsewhere.
+    era: u64,
+}
+
+/// A paint's leaves: the values of the thing's last paint while they read
+/// the same, else the scene's, recorded for the next paint.
+struct PaintLeaves<'p, 's, 'g> {
+    scene: SceneLeaves<'s, 'g>,
+    replay: Option<&'p [(crate::schema::Leaf, Value)]>,
+    /// Where the next leaf of a replay is, when this paint reads the leaves
+    /// in the last paint's order.
+    next: usize,
+    /// A fresh read's values, in the order read.
+    record: Vec<(crate::schema::Leaf, Value)>,
+    /// A leaf the last paint did not read: this paint keeps no record.
+    missed: bool,
+}
+
+impl Leaves for PaintLeaves<'_, '_, '_> {
+    fn leaf(&mut self, leaf: crate::schema::Leaf) -> Value {
+        if let Some(values) = self.replay {
+            let at = match values.get(self.next) {
+                Some((read, _)) if *read == leaf => Some(self.next),
+                _ => values.iter().position(|(read, _)| *read == leaf),
+            };
+            if let Some(at) = at
+                && let Some((_, value)) = values.get(at)
+            {
+                self.next = at + 1;
+                return value.clone();
+            }
+            self.missed = true;
+        }
+        #[cfg(test)]
+        PAINT_READS.with(|reads| reads.set(reads.get() + 1));
+        let value = self.scene.leaf(leaf);
+        if self.replay.is_none() {
+            self.record.push((leaf, value.clone()));
+        }
+        value
+    }
+
+    fn thing_id(&self, thing: crate::value::ThingRef) -> Option<ThingId> {
+        self.scene.thing_id(thing)
+    }
+
+    fn bind_source(&mut self, leaf: crate::schema::Leaf) -> crate::runtime::BindSource {
+        self.scene.bind_source(leaf)
+    }
+}
+
+#[cfg(test)]
+std::thread_local! {
+    static PAINT_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The leaves paints read from the scene since the last call.
+#[cfg(test)]
+pub(super) fn take_paint_reads() -> usize {
+    PAINT_READS.with(|reads| reads.replace(0))
+}
+
 /// Glyph outlines when the fonts did not load: nothing to draw.
 struct NoGlyphs;
 
@@ -119,6 +193,21 @@ impl Pipeline {
         self.hits.clear();
         self.painted.clear();
         self.live.caret = None;
+        // A paint reuses the leaf values of a thing the scene does not
+        // report since its last paint (`DrawRead`).
+        let tracker = scene.take_touched(&self.draw_reports, &mut self.touched);
+        self.draw_tracked = super::scene::same_tracker(tracker.as_ref(), self.draw_tracker.as_ref());
+        if !self.draw_tracked {
+            self.draw_era += 1;
+        }
+        self.draw_tracker = tracker;
+        for thing in &self.touched {
+            if let Some(read) = self.nodes.get(thing).and_then(|&node| self.draws.get_mut(node as usize))
+                && let Some(read) = read.as_mut()
+            {
+                read.touched = true;
+            }
+        }
         let count = self.entries.len();
         let mut placed = vec![Placed::default(); count];
         // Effective visibility (E1) comes from the tree, whatever the paint
@@ -133,27 +222,36 @@ impl Pipeline {
         // Siblings paint by `z`, ties in child order (G4). `fixed` things
         // leave the tree for the overlay stack, which paints after it in
         // `z` and then mount order (G2); each takes its subtree along.
-        let mut children: Vec<(usize, f64, usize)> = Vec::with_capacity(count);
         let mut roots = Vec::new();
         let mut overlay: Vec<(f64, ThingId, usize)> = Vec::new();
         for (index, entry) in self.entries.iter().enumerate() {
             match (entry.position == PositionMode::Fixed, entry.parent) {
                 (true, _) => overlay.push((entry.z, entry.thing, index)),
-                (false, Some(parent)) => children.push((parent, entry.z, index)),
                 (false, None) => roots.push(index),
+                (false, Some(_)) => {}
             }
         }
-        children.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
         overlay.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
         let mut stack: Vec<usize> = Vec::new();
+        let mut siblings: Vec<usize> = Vec::new();
         let starts = roots.into_iter().chain(overlay.into_iter().map(|(_, _, index)| index));
         for start in starts.collect::<Vec<_>>() {
             stack.push(start);
             while let Some(index) = stack.pop() {
                 self.draw_one(scene, index, &mut placed, now, editing);
-                let from = children.partition_point(|c| c.0 < index);
-                let to = children.partition_point(|c| c.0 <= index);
-                stack.extend(children.get(from..to).unwrap_or_default().iter().rev().map(|c| c.2));
+                // The children in child order, as the last layout put them.
+                let entries = &self.entries;
+                let z = |child: &usize| entries.get(*child).map_or(0.0, |e| e.z);
+                siblings.clear();
+                siblings.extend(
+                    self.children_of(index).iter().copied().filter(|&child| {
+                        entries.get(child).is_some_and(|e| e.position != PositionMode::Fixed)
+                    }),
+                );
+                if siblings.windows(2).any(|pair| z(&pair[0]) != z(&pair[1])) {
+                    siblings.sort_by(|a, b| z(a).total_cmp(&z(b)));
+                }
+                stack.extend(siblings.iter().rev());
             }
         }
         let window = Window { size: device_size(view), density: view.density };
@@ -204,7 +302,24 @@ impl Pipeline {
         let is_root = entry.parent.is_none();
 
         let geometry = Geometry::new(&self.tree, &self.layout, &self.nodes, &self.parents, self.live);
-        let mut leaves = SceneLeaves { scene: &mut *scene, geometry: &geometry, thing, read: None };
+        let last =
+            self.draws.get_mut(node_id as usize).and_then(Option::take).filter(|read| read.thing == thing);
+        let era = self.draw_era;
+        let current = last.as_ref().is_some_and(|read| {
+            (self.draw_tracked && read.era == era && !read.touched && read.resolved.is_some())
+                || read.mark.is_some_and(|mark| match &read.resolved {
+                    Some(reads) => scene.resolved_reads_unchanged_since(thing, reads, mark),
+                    None => scene.unchanged_leaves_since(thing, &read.tracked, mark),
+                })
+        });
+        let mut tracked = Vec::new();
+        let mut leaves = PaintLeaves {
+            scene: SceneLeaves { scene: &mut *scene, geometry: &geometry, thing, read: Some(&mut tracked) },
+            replay: last.as_ref().filter(|_| current).map(|read| read.values.as_slice()),
+            next: 0,
+            record: Vec::new(),
+            missed: false,
+        };
         let v = visuals(&mut leaves, rtl, frame.width, frame.height);
         let radii = fit_radii(frame.width, frame.height, v.radii);
         let mut node = Node::new(thing, Rect64::new(frame.x, frame.y, frame.width, frame.height));
@@ -345,6 +460,40 @@ impl Pipeline {
             layer_root: is_root,
         };
         let passthrough = boolean(&leaves.leaf(leaf!("interaction.pointer.passthrough")));
+        let PaintLeaves { record, missed, replay, .. } = leaves;
+        let replayed = replay.is_some();
+        let read = match last {
+            // Every value came from the last paint: its handles stay.
+            Some(mut last) if replayed && !missed => {
+                last.touched = false;
+                last.era = era;
+                Some(last)
+            }
+            // A fresh read; a partly replayed one is not kept.
+            _ if !replayed => {
+                scene.retain_read_leaves(thing, &mut tracked);
+                tracked.sort_unstable();
+                tracked.dedup();
+                let mark = scene.mark();
+                let resolved = scene.resolve_read_leaves(thing, &tracked);
+                Some(Box::new(DrawRead {
+                    thing,
+                    mark,
+                    resolved,
+                    tracked,
+                    values: record,
+                    touched: false,
+                    era,
+                }))
+            }
+            _ => None,
+        };
+        if self.draws.len() <= node_id as usize && read.is_some() {
+            self.draws.resize_with(node_id as usize + 1, || None);
+        }
+        if let Some(slot) = self.draws.get_mut(node_id as usize) {
+            *slot = read;
+        }
 
         // The preedit underline (I3) is a decoration of its line's run, so
         // it moves with the run's snapped baseline.

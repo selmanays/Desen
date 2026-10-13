@@ -361,6 +361,10 @@ impl<S: Scene> Scene for Inert<S> {
         self.0.version()
     }
 
+    fn read_tracker(&self) -> Option<Rc<()>> {
+        self.0.read_tracker()
+    }
+
     fn unchanged(&self, thing: ThingId) -> bool {
         self.0.unchanged(thing)
     }

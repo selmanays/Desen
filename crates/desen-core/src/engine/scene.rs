@@ -24,9 +24,31 @@ use crate::value::{ThingRef, Value};
 /// item 5).
 pub type ThingId = u64;
 
+#[cfg(test)]
+std::thread_local! {
+    static BOUNDS_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The `Geometry::bounds` calls since the last call.
+#[cfg(test)]
+pub(super) fn take_bounds_calls() -> usize {
+    BOUNDS_CALLS.with(|calls| calls.replace(0))
+}
+
 /// Whether two trackers (`Scene::take_touched`) are the same handles'.
 pub fn same_tracker(a: Option<&Rc<()>>, b: Option<&Rc<()>>) -> bool {
     matches!((a, b), (Some(a), Some(b)) if Rc::ptr_eq(a, b))
+}
+
+/// Whether a scene that reads `now` may be the one last read with `last`:
+/// both name the same runtime, or neither names one. A pipeline that reads
+/// scenes naming no runtime cannot tell them apart, so their versions say
+/// something only while it reads one of them.
+pub fn same_scene(now: Option<&Rc<()>>, last: Option<&Rc<()>>) -> bool {
+    match (now, last) {
+        (None, None) => true,
+        (now, last) => same_tracker(now, last),
+    }
 }
 
 /// A mounted thing as the pipeline sees it.
@@ -85,7 +107,14 @@ pub trait Scene: AsScene {
 
     /// A number that changes whenever a leaf may read differently; `None`
     /// when the scene cannot tell, so the pipeline reads it every frame.
+    /// Two scenes' numbers say nothing about each other (`read_tracker`).
     fn version(&self) -> Option<u64> {
+        None
+    }
+
+    /// Which runtime's values the scene reads now, as `take_touched`
+    /// returns it, without taking any report; `None` when it cannot tell.
+    fn read_tracker(&self) -> Option<Rc<()>> {
         None
     }
 
@@ -329,6 +358,8 @@ impl<'a> Geometry<'a> {
     /// §10.7): the layout places it so when it is in the layout tree, and
     /// its nearest listed ancestor with a layout does when it is not.
     pub fn bounds(&self, thing: ThingId, space: Space) -> Result<Rect, GeometryError> {
+        #[cfg(test)]
+        BOUNDS_CALLS.with(|calls| calls.set(calls.get() + 1));
         if let Ok(node) = self.node(thing) {
             let space_ref = self.space(space)?;
             return self

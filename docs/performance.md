@@ -8,6 +8,31 @@ Son güncelleme: 2026-10-13
 
 27 Eylül ölçümleri [build-log.md](build-log.md)'dedir (11:24): 10.000 öğede açılış 3,8 sn, kaydırma 371 ms, bellek 1,2 GB. Engine her mount edilmiş thing için iş yapıyordu; sanallaştırma yerleşimi ve çizimi atlıyor, öğeleri kurmayı atlamıyordu. Aşağıdaki yol haritası bu daha büyük işi kapsar.
 
+## 13 Ekim — Ortak sabit maliyetler
+
+İlk aşamadan sonra seçim karesinin profili çizim, semantics ve id indeksini öne çıkardı; kayıt ve yeniden açmada graph ve değer karşılaştırmaları göründü.
+
+- **Id indeksi** yalnız id taşıyabilen Thing'ler mount/unmount olunca, kalan kopyaların sırası değişince veya hedef yığını değişince yeniden kurulur. Id'siz satırların gelip gitmesi onu artık baştan kurmaz. Yığına giren ekran kendi id'lerini hemen bulur; eskiden ancak başka bir yapı değişikliğinden sonra buluyordu.
+- **Graph**, projection tutmayan node'lar için yan tabloya hiç dokunmaz.
+- **Record eşitliği** aynı sırada kurulmuş anahtarları yerinde karşılaştırır; kalanlar eski aramayla bakılır.
+- **Çizim**, bildirim almayan Thing'in son çizimde okuduğu leaf değerlerini yeniden kullanır; runtime değişince her kayıt yeniden doğrulanır. Kardeş sırası layout'un tuttuğu sıradan gelir, z farkı varsa kararlı sıralanır.
+- **Semantics**, layout'un görünürlük geçişinde hesapladığı viewport sınırlarını kullanır; okuma ağacı değiştirince bu önbellek geçersizdir.
+- Layout ve semantics'in sürüm kısa yolu yalnız aynı runtime için geçerlidir: farklı runtime'ların sayaçları birbirine bir şey söylemez.
+
+Her değişiklik için yeni test gerçek temel sürümde assertion ile başarısız (6 id indeksi yeniden kurulumu, 62 tablo erişimi, 40 anahtar araması, 330 boya okuması, yeniden hesaplanan sınırlar, aynı sürümde eski genişlik, yığındaki ekranın boş araması). Codex'in salt-okuma incelemesinin bulguları (runtime değişiminde boya kaydı, aynı sürümlü runtime, kimliksiz sahne, geçiş bütçesinden sonra stil) testle doğrulanıp düzeltildi; gereksiz kalan semantics era kontrolü kaldırıldı.
+
+Makine yükü 9–12 iken üç dönüşümlü koşu, ortanca ms (s7'nin son hali bu yükte ölçülemedi; yük 25–75 iken en düşük seçim 15,5–15,9 ms):
+
+| Ölçüm | Temel | Aşama |
+|---|---:|---:|
+| Seçim (≤16) | 25,49 / 25,74 / 26,55 | 15,65 / 15,80 / 16,05 |
+| Property kaydı (≤50) | 89,85 / 91,55 / 89,48 | 82,67 / 84,22 / 83,39 |
+| Yeniden açma (≤100) | 409,75 / 410,51 / 406,24 | 375,98 / 386,45 / 376,57 |
+| İşaretçi hareketi | 67,61 / 66,83 / 64,86 | 43,45 / 42,31 / 43,70 |
+| Panelde wheel | 65,55 / 67,99 / 66,96 | 45,07 / 43,49 / 44,09 |
+
+**Seçim bütçenin sınırında; kayıt ve yeniden açma açık.** Kayıtta kalan iş belge `expand`'i (~18 ms), her komutta tam paket denetimi (~13 ms) ve tasarımın büyük listeler üzerindeki ifadeleridir. Yeniden açma, ekran dışındaki binlerce Thing'in kurulmasıdır; yol haritasının maddeleşme adımlarını gerektirir.
+
 ## 13 Ekim — Kare işi değişenle orantılı
 
 Seçim karesinin profili, sürenin yarısından fazlasının değişmeyen Thing'leri yoklamaya gittiğini gösterdi: layout her geçişte bütün Thing'lerin okuduğu node'ları tek tek kontrol ediyor, semantics aynısını tekrarlıyor, `lifecycle.layout` dağıtımı bütün ağacı dolaşıyordu.

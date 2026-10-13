@@ -535,6 +535,10 @@ impl Scene for Running {
         Some(self.runtime.changes())
     }
 
+    fn read_tracker(&self) -> Option<Rc<()>> {
+        Some(self.runtime.read_tracker())
+    }
+
     fn unchanged(&self, thing: ThingId) -> bool {
         self.ref_of(thing).is_some_and(|r| self.runtime.leaves_current(r))
     }

@@ -33,7 +33,7 @@ use crate::value::Value;
 use super::facts::{Facts, InputFacts};
 use super::pipeline::{Entry, Pipeline, SceneLeaves};
 use super::program::Program;
-use super::scene::{Geometry, Reports, Space, ThingId, same_tracker};
+use super::scene::{Geometry, Reports, ThingId, same_tracker};
 use super::style::Leaves;
 
 /// The role of a static-text node (A1, A2); no `desen::Role` names it.
@@ -651,7 +651,10 @@ impl Semantics {
         laid_out: bool,
     ) -> Option<SemanticsDiff> {
         let version = program.version();
-        let same = version.is_some() && version == self.version;
+        // The version says nothing about a scene that reads another runtime.
+        let same = version.is_some()
+            && version == self.version
+            && super::scene::same_scene(program.read_tracker().as_ref(), self.tracker.as_ref());
         if self.walked && !laid_out && same && focused == self.focused && focused_run == self.focused_run {
             return None;
         }
@@ -915,8 +918,8 @@ impl Semantics {
                 value,
                 states: states(detail, &entry.facts),
                 actions: if activatable { ACTIVATE } else { NO_ACTIONS },
-                bounds: geometry
-                    .bounds(entry.thing, Space::Viewport)
+                bounds: pipeline
+                    .viewport_bounds(entry.thing, entry.node)
                     .map_or(Rect::new(0.0, 0.0, 0.0, 0.0), |r| device(r, density)),
                 protected,
             };
