@@ -3,11 +3,14 @@
 //! the same way on every run; tables that use it are only looked up, and
 //! nothing that reaches output depends on their order.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasherDefault, Hasher};
 
 /// A hash table with [`WordHasher`].
 pub type WordMap<K, V> = HashMap<K, V, BuildHasherDefault<WordHasher>>;
+
+/// A hash set with [`WordHasher`].
+pub type WordSet<K> = HashSet<K, BuildHasherDefault<WordHasher>>;
 
 /// Each word is multiplied in and folded, and MurmurHash3's
 /// finalizer spreads every bit into the low bits a table indexes by.

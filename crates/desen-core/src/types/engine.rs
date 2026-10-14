@@ -15,6 +15,31 @@ pub struct EngineTypes {
     types: Rc<BTreeMap<Rc<str>, NamedType>>,
 }
 
+impl EngineTypes {
+    /// About how many heap bytes the types hold, the shared table once
+    /// across the calls that share `seen`.
+    pub(crate) fn heap_bytes(&self, seen: &mut crate::base::hash::WordSet<usize>) -> usize {
+        if !seen.insert(Rc::as_ptr(&self.types) as *const u8 as usize) {
+            return 0;
+        }
+        let entry = std::mem::size_of::<(Rc<str>, NamedType)>();
+        2 * std::mem::size_of::<usize>()
+            + self
+                .types
+                .iter()
+                .map(|(name, named)| {
+                    entry
+                        + if seen.insert(name.as_ptr() as usize) {
+                            2 * std::mem::size_of::<usize>() + name.len()
+                        } else {
+                            0
+                        }
+                        + named.heap_bytes(seen)
+                })
+                .sum::<usize>()
+    }
+}
+
 fn field(name: &str, ty: Type) -> (Rc<str>, Type) {
     (name.into(), ty)
 }

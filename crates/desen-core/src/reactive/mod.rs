@@ -88,6 +88,10 @@ pub trait Compute<V, E, P = ()> {
     {
         kept == new
     }
+
+    /// Takes the result a recomputed node gave before, which the graph no
+    /// longer keeps.
+    fn replaced(&mut self, _old: V) {}
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -115,6 +119,12 @@ struct Slot<V, E> {
     eager: bool,
     /// Its marks name an owner to report when it may read differently.
     owned: bool,
+    /// Its result changed since `settle_sole` last weighed it: it is in
+    /// `Graph::unweighed`.
+    unweighed: bool,
+    /// The bytes of its result that it alone holds, as `settle_sole` last
+    /// weighed them; 0 until then.
+    sole: u32,
     /// The last result; `None` before the first computation.
     result: Option<Result<V, E>>,
     /// Global counter value of the last change of `result`.
@@ -277,11 +287,21 @@ pub struct Graph<V, E, P = ()> {
     /// Counts cell writes, rollbacks, new nodes and removals: while it
     /// stays the same, every node reads what it read before.
     changes: u64,
+    /// How many nodes are live.
+    live: usize,
     /// Owners of nodes that may read differently since the last
     /// `take_touched`, each once.
     touched: Vec<u32>,
     /// By owner: whether it is in `touched`.
     touched_bits: Vec<u64>,
+    /// Whether it keeps `sole`: only a graph that measures what its results
+    /// hold alone does.
+    tracks_sole: bool,
+    /// The slots whose result changed since they were last weighed, each
+    /// index once.
+    unweighed: Vec<NodeId>,
+    /// The bytes the weighed results hold alone, summed.
+    sole: usize,
 }
 
 impl<V: Clone + PartialEq, E: Clone + PartialEq, P: Clone + Eq + Hash> Default for Graph<V, E, P> {
@@ -305,8 +325,12 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq, P: Clone + Eq + Hash> Graph<V, 
             savepoints: Vec::new(),
             stale_eager: Vec::new(),
             changes: 0,
+            live: 0,
             touched: Vec::new(),
             touched_bits: Vec::new(),
+            tracks_sole: false,
+            unweighed: Vec::new(),
+            sole: 0,
         }
     }
 
@@ -326,6 +350,7 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq, P: Clone + Eq + Hash> Graph<V, 
     fn alloc(&mut self, kind: Kind, result: Option<Result<V, E>>, state: State) -> NodeId {
         self.clock += 1;
         self.changes += 1;
+        self.live += 1;
         let version = self.clock;
         if let Some(index) = self.free.pop()
             && let Some(slot) = self.slots.get_mut(index as usize)
@@ -341,7 +366,9 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq, P: Clone + Eq + Hash> Graph<V, 
             slot.deps.clear();
             slot.readers.clear();
             *marks = Marks::default();
-            return NodeId { index, generation: slot.generation };
+            let id = NodeId { index, generation: slot.generation };
+            self.changed_result(id);
+            return id;
         }
         let index = self.slots.len() as u32;
         self.slots.push(Slot {
@@ -351,13 +378,66 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq, P: Clone + Eq + Hash> Graph<V, 
             state,
             eager: false,
             owned: false,
+            unweighed: false,
+            sole: 0,
             result,
             version,
             deps: Vec::new(),
             readers: Vec::new(),
         });
         self.marks.push(Marks::default());
-        NodeId { index, generation: 0 }
+        let id = NodeId { index, generation: 0 };
+        self.changed_result(id);
+        id
+    }
+
+    /// Notes that `id`'s result changed: what it held alone is no longer
+    /// counted, and the new result waits to be weighed.
+    fn changed_result(&mut self, id: NodeId) {
+        let tracks = self.tracks_sole;
+        let Some(slot) = self.slots.get_mut(id.index as usize) else { return };
+        self.sole -= slot.sole as usize;
+        slot.sole = 0;
+        if tracks && slot.live && !slot.unweighed && slot.result.is_some() {
+            slot.unweighed = true;
+            self.unweighed.push(id);
+        }
+    }
+
+    /// Starts keeping the bytes each result holds alone; every result held
+    /// now waits to be weighed.
+    pub fn track_sole(&mut self) {
+        self.tracks_sole = true;
+        for index in 0..self.slots.len() {
+            let Some(slot) = self.slots.get(index) else { continue };
+            let id = NodeId { index: index as u32, generation: slot.generation };
+            self.changed_result(id);
+        }
+    }
+
+    /// Weighs the results that changed since they were last weighed, each
+    /// by what `weigh` says it alone holds, and returns the bytes all the
+    /// weighed results hold alone. A result something else also holds
+    /// weighs no more than its sole part, so the sum never exceeds what
+    /// the graph's results hold.
+    pub fn settle_sole(&mut self, mut weigh: impl FnMut(&V) -> usize) -> usize {
+        for id in std::mem::take(&mut self.unweighed) {
+            let Some(slot) = self.slots.get_mut(id.index as usize) else { continue };
+            if !std::mem::take(&mut slot.unweighed) || !slot.live {
+                continue;
+            }
+            if let Some(Ok(value)) = &slot.result {
+                slot.sole = u32::try_from(weigh(value)).unwrap_or(u32::MAX);
+                self.sole += slot.sole as usize;
+            }
+        }
+        self.sole
+    }
+
+    /// The bytes the weighed results hold alone (`settle_sole`), without
+    /// weighing any.
+    pub fn sole_bytes(&self) -> usize {
+        self.sole
     }
 
     fn slot(&self, id: NodeId) -> Option<&Slot<V, E>> {
@@ -466,16 +546,19 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq, P: Clone + Eq + Hash> Graph<V, 
     /// Makes a derived node compute again on its next read, as if for the
     /// first time, and its readers check it: what it computes from changed
     /// under it outside the graph. Its next result is a change.
-    pub fn invalidate(&mut self, id: NodeId) {
-        let Some(slot) = self.slot_mut(id) else { return };
+    /// Returns the result it no longer keeps.
+    pub fn invalidate(&mut self, id: NodeId) -> Option<Result<V, E>> {
+        let slot = self.slot_mut(id)?;
         if slot.kind == Kind::Cell {
-            return;
+            return None;
         }
-        slot.result = None;
+        let old = slot.result.take();
+        self.changed_result(id);
         if let Some(marks) = self.marks_mut(id) {
             marks.retrying = false;
         }
         self.mark_dependents(vec![id]);
+        old
     }
 
     pub fn contains(&self, id: NodeId) -> bool {
@@ -498,9 +581,87 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq, P: Clone + Eq + Hash> Graph<V, 
         self.slot(id).map(|slot| slot.version)
     }
 
+    /// About how many bytes the graph's slots take, whatever they hold.
+    pub fn slot_bytes(&self) -> usize {
+        self.slots.capacity() * std::mem::size_of::<Slot<V, E>>()
+            + self.marks.capacity() * std::mem::size_of::<Marks>()
+    }
+
+    /// About how many bytes the graph's tables hold beside its slots: the
+    /// nodes' links, the projections' tables, the free list and the spare
+    /// read buffers; their values are `footprint`'s.
+    pub fn table_bytes(&self) -> usize {
+        use std::mem::size_of;
+        let links: usize = self
+            .slots
+            .iter()
+            .filter(|slot| slot.live)
+            .map(|slot| {
+                slot.deps.capacity() * size_of::<Dep>() + slot.readers.capacity() * size_of::<Reader>()
+            })
+            .sum();
+        let projections: usize = self
+            .projections
+            .values()
+            .map(|list| {
+                list.capacity() * size_of::<Observed<V, P>>()
+                    + list
+                        .iter()
+                        .map(|observed| match &observed.fields {
+                            Fields::Many { entries, index } => {
+                                entries.capacity() * size_of::<(P, V)>()
+                                    + index.capacity() * size_of::<(P, usize)>()
+                            }
+                            _ => 0,
+                        })
+                        .sum::<usize>()
+            })
+            .sum();
+        links
+            + projections
+            + self.projections.capacity() * size_of::<(NodeId, Vec<Observed<V, P>>)>()
+            + self.free.capacity() * size_of::<u32>()
+            + self.spare.iter().map(|reads| reads.capacity() * size_of::<Read>()).sum::<usize>()
+    }
+
+    /// About how many bytes the graph holds beside its slots: its tables
+    /// and the values of its results and of the fields read from them, the
+    /// values as `weigh` counts them.
+    pub fn footprint(&self, mut weigh: impl FnMut(&V) -> usize) -> usize {
+        let mut total = self.table_bytes();
+        for slot in self.slots.iter().filter(|slot| slot.live) {
+            if let Some(Ok(value)) = &slot.result {
+                total += weigh(value);
+            }
+        }
+        for observed in self.projections.values().flatten() {
+            match &observed.fields {
+                Fields::Empty => {}
+                Fields::One(_, value) => total += weigh(value),
+                Fields::Many { entries, .. } => {
+                    total += entries.iter().map(|(_, value)| weigh(value)).sum::<usize>()
+                }
+            }
+        }
+        total
+    }
+
+    /// The results of the nodes whose results changed after the clock read
+    /// `since`, as `weigh` counts them.
+    pub fn changed_results(&self, since: u64, mut weigh: impl FnMut(&V) -> usize) -> usize {
+        self.slots
+            .iter()
+            .filter(|slot| slot.live && slot.version > since)
+            .map(|slot| match &slot.result {
+                Some(Ok(value)) => weigh(value),
+                _ => 0,
+            })
+            .sum()
+    }
+
     /// Number of live nodes.
     pub fn len(&self) -> usize {
-        self.slots.iter().filter(|slot| slot.live).count()
+        self.live
     }
 
     pub fn is_empty(&self) -> bool {
@@ -525,6 +686,7 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq, P: Clone + Eq + Hash> Graph<V, 
             return;
         }
         self.changes += 1;
+        self.live -= 1;
         if self.marks.get(id.index as usize).is_some_and(|marks| marks.projected) {
             projection_lookup();
             self.projections.remove(&id);
@@ -537,6 +699,9 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq, P: Clone + Eq + Hash> Graph<V, 
         slot.owned = false;
         slot.generation = slot.generation.wrapping_add(1);
         slot.result = None;
+        let sole = std::mem::take(&mut slot.sole) as usize;
+        self.sole -= sole;
+        let Some(slot) = self.slots.get_mut(id.index as usize) else { return };
         let deps = std::mem::take(&mut slot.deps);
         let readers = std::mem::take(&mut slot.readers);
         for dep in deps {
@@ -844,17 +1009,24 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq, P: Clone + Eq + Hash> Graph<V, 
         };
         self.clock += 1;
         let clock = self.clock;
+        let mut replaced = None;
         if let Some(slot) = self.slot_mut(id) {
             let same = match (slot.result.as_ref(), &result) {
                 (Some(Ok(kept)), Ok(new)) => compute.same(kept, new),
                 (kept, new) => kept == Some(new),
             };
             if !same {
-                slot.result = Some(result);
+                replaced = Some(slot.result.replace(result));
                 slot.version = clock;
             }
             slot.deps = deps;
             slot.state = State::Clean;
+        }
+        if let Some(old) = replaced {
+            self.changed_result(id);
+            if let Some(Ok(old)) = old {
+                compute.replaced(old);
+            }
         }
         Ok(())
     }
@@ -942,6 +1114,7 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq, P: Clone + Eq + Hash> Graph<V, 
             }
             None => return,
         };
+        self.changed_result(id);
         if owned {
             self.touch(id.index);
         }
@@ -1072,6 +1245,40 @@ mod tests {
         graph.invalidate(line);
         assert_eq!(Runner(&mut formulas).read(&mut graph, reader), Ok(20));
         assert_eq!((formulas.runs[&line], formulas.runs[&reader]), (2, 2));
+    }
+
+    /// A graph that keeps what its results hold alone counts each result
+    /// once it is weighed, takes it off when the result changes, is
+    /// invalidated or removed, and weighs only the results that changed.
+    #[test]
+    fn sole_bytes_follow_the_results_the_graph_holds() {
+        let mut graph = G::new();
+        let mut formulas = Formulas::default();
+        let a = graph.cell(10);
+        graph.track_sole();
+        let b = graph.cell(20);
+        let double = rule(&mut formulas, &mut graph, move |g, f| Ok(g.read(a, f)? * 2));
+        let weighed = std::cell::Cell::new(0);
+        let weigh = |value: &i64| {
+            weighed.set(weighed.get() + 1);
+            usize::try_from(*value).unwrap_or(0)
+        };
+        assert_eq!(graph.settle_sole(weigh), 30, "a cell made before tracking is weighed too");
+        assert_eq!(Runner(&mut formulas).read(&mut graph, double), Ok(20));
+        assert_eq!(graph.settle_sole(weigh), 50);
+        assert_eq!(weighed.get(), 3, "only the new result was weighed again");
+        graph.write(a, 5);
+        assert_eq!(graph.sole_bytes(), 40, "a changed result is no longer counted");
+        assert_eq!(Runner(&mut formulas).read(&mut graph, double), Ok(10));
+        assert_eq!(graph.settle_sole(weigh), 35);
+        graph.remove(b);
+        assert_eq!(graph.sole_bytes(), 15);
+        assert!(graph.invalidate(double).is_some());
+        assert_eq!(graph.sole_bytes(), 5);
+        assert_eq!(graph.settle_sole(weigh), 5);
+        let untracked = &mut G::new();
+        untracked.cell(7);
+        assert_eq!(untracked.settle_sole(weigh), 0, "an untracked graph weighs nothing");
     }
 
     #[test]
@@ -1301,6 +1508,7 @@ mod tests {
     /// left behind.
     fn check_links(graph: &G) {
         assert!(graph.frames.is_empty());
+        assert_eq!(graph.len(), graph.slots.iter().filter(|slot| slot.live).count());
         for (index, slot) in graph.slots.iter().enumerate().filter(|(_, slot)| slot.live) {
             let id = NodeId { index: index as u32, generation: slot.generation };
             let marks = graph.marks[index];

@@ -20,6 +20,7 @@ use std::rc::Rc;
 use super::scope::{Cx, Scope};
 use super::world::{Canvas, G, Site, SlotId};
 use super::{NoHost, Runtime, apply_update, evaluate, globals, mount, props, write_environment};
+use crate::base::hash::WordSet;
 use crate::base::rng::SplitMix64;
 use crate::base::sha256::{Digest, Sha256};
 use crate::compile::{Def, DefId, LayerKind, Program};
@@ -30,7 +31,7 @@ use crate::eval::{EvalError, EvalResult, Locals};
 use crate::reactive::NodeId;
 use crate::syntax::document::Package;
 use crate::types::{Type, TypeName};
-use crate::value::{Record, ThingRef, Value};
+use crate::value::{List, Record, ThingRef, Value};
 use desen_frame::message::EnvironmentValues;
 
 /// How many compiled documents the cache keeps, the most recent first.
@@ -41,6 +42,27 @@ struct Compiled {
     program: Rc<Program>,
     /// The check diagnostics of the document as written.
     diagnostics: Rc<[Diagnostic]>,
+    /// The bytes the program and diagnostics hold, once weighed.
+    bytes: std::cell::OnceCell<usize>,
+}
+
+impl Compiled {
+    /// The bytes the program and its diagnostics hold, weighed once.
+    fn bytes(&self) -> usize {
+        *self.bytes.get_or_init(|| {
+            let diagnostics = self
+                .diagnostics
+                .iter()
+                .map(|d| {
+                    std::mem::size_of::<Diagnostic>()
+                        + d.message.capacity()
+                        + d.file.capacity()
+                        + d.identity.as_ref().map_or(0, String::capacity)
+                })
+                .sum::<usize>();
+            self.program.heap_bytes(&mut crate::base::hash::WordSet::default()) + diagnostics
+        })
+    }
 }
 
 struct Cached {
@@ -185,16 +207,14 @@ pub(crate) fn expand(
     let key = Key { root: Rc::from(root), scope, environment, depth: DEPTH.with(std::cell::Cell::get) };
     let mut drawings = drawings;
     if let Some(found) = drawings.as_deref_mut().and_then(|kept| kept.take(&key)) {
-        match follow(found, document, &compiled, &update) {
-            Ok(drawing) => {
-                let out = (drawing.node.clone(), bytes, drawing.reads.clone());
-                if let Some(kept) = drawings {
-                    kept.keep(drawing);
-                }
-                return Ok(out);
+        let known = drawings.as_deref().and_then(|kept| kept.document_bytes(document));
+        // A drawing that cannot follow the document is opened again.
+        if let Ok(drawing) = follow(found, document, &compiled, &update, known) {
+            let out = (drawing.node.clone(), bytes, drawing.reads.clone());
+            if let Some(kept) = drawings {
+                kept.keep(drawing);
             }
-            // A drawing that cannot follow the document is opened again.
-            Err(()) => {}
+            return Ok(out);
         }
     }
 
@@ -211,7 +231,8 @@ pub(crate) fn expand(
     let slot = mount::add_slot(&mut cx, g, None, None, def);
     let mounted = line_nodes(&rt.w);
     let mut cx = Cx { w: &mut rt.w, host: &mut host };
-    let node = tree(&mut cx, &mut rt.g, slot, &compiled.diagnostics);
+    let opened = open(&mut cx, &mut rt.g, slot, &compiled.diagnostics);
+    let node = opened.value();
     let reads: Vec<&'static str> =
         rt.w.environment_reads.iter().copied().filter(|path| globals::from_engine(path, &update)).collect();
     // A drawing that reported or drew a `uid()` is given out once: an
@@ -221,16 +242,28 @@ pub(crate) fn expand(
         && rt.w.rng == SplitMix64::new(seed)
     {
         rt.w.exact = true;
-        kept.keep(Drawing {
+        let mut anchors = WordSet::default();
+        key.scope.heap_bytes(&mut anchors);
+        let document_bytes = kept
+            .document_bytes(document)
+            .unwrap_or_else(|| Bound::whole(document.heap_bytes(&mut WordSet::default())));
+        let mut drawing = Drawing {
             key,
             document: document.clone(),
             compiled,
             runtime: rt,
-            slot,
+            opened,
             mounted,
             node: node.clone(),
             reads: reads.clone(),
-        });
+            own: Bound::whole(0),
+            document_bytes,
+            released: Vec::new(),
+            released_tops: WordSet::default(),
+            anchors,
+        };
+        drawing.own = Bound::whole(drawing.own_bytes());
+        kept.keep(drawing);
     }
     Ok((node, bytes, reads))
 }
@@ -255,46 +288,255 @@ impl Key {
 }
 
 /// An opened drawing kept for the next `expand` of the same key: the
-/// runtime that holds it, its root slot, the property line nodes its
-/// mount read, and what it returned.
+/// runtime that holds it, its tree, the property line nodes its mount
+/// read, and what it returned; and bounds of the bytes it holds.
 pub(crate) struct Drawing {
     key: Key,
     document: Value,
     compiled: Rc<Compiled>,
     runtime: Runtime,
-    slot: SlotId,
+    opened: Opened,
     mounted: BTreeSet<NodeId>,
     node: Value,
     reads: Vec<&'static str>,
+    /// At least the bytes it holds besides its program and document: its
+    /// runtime, scope, opened tables and tree, and the values it let go.
+    own: Bound,
+    /// At least the bytes its document holds.
+    document_bytes: Bound,
+    /// Values updates replaced while something else also held them. Each
+    /// stays counted in `own` until this list alone holds it.
+    released: Vec<Value>,
+    /// The allocations of `released`, so each is listed once.
+    released_tops: WordSet<usize>,
+    /// The scope's allocations: values an update draws from the scope hold
+    /// nothing new.
+    anchors: WordSet<usize>,
+}
+
+/// An upper bound of bytes: what a part weighed when last weighed whole,
+/// with what updates added since.
+#[derive(Clone, Copy, Debug)]
+struct Bound {
+    bytes: usize,
+    weighed: usize,
+}
+
+impl Bound {
+    fn whole(bytes: usize) -> Bound {
+        Bound { bytes, weighed: bytes }
+    }
+
+    /// Whether what updates added since the last whole weigh is as much
+    /// as that weigh: weighing it whole again then costs no more than
+    /// counting those additions did.
+    fn doubled(&self) -> bool {
+        self.bytes > self.weighed.saturating_mul(2)
+    }
+}
+
+impl Drawing {
+    /// The bytes it holds besides its program and document, weighed
+    /// whole, each shared part once. It never deduplicates against the
+    /// program or the document: a value they share stays counted when the
+    /// drawing moves to another program or document.
+    fn own_bytes(&self) -> usize {
+        let mut seen = WordSet::default();
+        let rt = &self.runtime;
+        self.key.scope.heap_bytes(&mut seen)
+            + rt.g.slot_bytes()
+            + rt.g.footprint(|value| value.heap_bytes(&mut seen))
+            + rt.w.heap_bytes(&mut seen)
+            + self.node.heap_bytes(&mut seen)
+            + self.opened.heap_bytes(&mut seen)
+            + self.mounted.len() * std::mem::size_of::<NodeId>()
+            + self.reads.capacity() * std::mem::size_of::<&'static str>()
+            + self.released.iter().map(|value| value.heap_bytes(&mut seen)).sum::<usize>()
+            + self.lists_bytes()
+    }
+
+    /// The bytes of its release list and pointer sets.
+    fn lists_bytes(&self) -> usize {
+        self.released.capacity() * std::mem::size_of::<Value>()
+            + (self.released_tops.capacity() + self.anchors.capacity()) * std::mem::size_of::<usize>()
+    }
+
+    /// Weighs its own part whole; the values only `released` held go.
+    fn weigh_own(&mut self) {
+        self.released.clear();
+        self.released_tops.clear();
+        self.own = Bound::whole(self.own_bytes());
+    }
+
+    /// Lets go of the released values nothing else holds any more, and
+    /// takes the bytes that frees off `own`.
+    fn drain(&mut self) {
+        let (released, tops) = (&mut self.released, &mut self.released_tops);
+        loop {
+            let mut freed = 0usize;
+            let before = released.len();
+            released.retain(|value| {
+                if !value.held_once() {
+                    return true;
+                }
+                freed = freed.saturating_add(value.sole_bytes());
+                if let Some(top) = value.allocation() {
+                    tops.remove(&top);
+                }
+                false
+            });
+            self.own.bytes = self.own.bytes.saturating_sub(freed);
+            if released.len() == before {
+                break;
+            }
+        }
+    }
+
+    /// Lists a value an update replaced; it is let go once nothing else
+    /// holds it.
+    fn release(&mut self, value: Value) {
+        if let Some(top) = value.allocation()
+            && self.released_tops.insert(top)
+        {
+            self.released.push(value);
+        }
+    }
 }
 
 /// The drawings an engine keeps from its `expand` calls (08 §9.1), the
-/// most recent first. A canvas runtime keeps none: what a nested drawing
-/// gives is held by the outer drawing's nodes.
+/// most recently used first. They are a cache, kept only for speed:
+/// whatever they hold can be opened again. Their bytes are bounded from
+/// above: each drawing's own part, and each program and document they
+/// hold once. The engine fits them to the memory it holds itself,
+/// counted from below, after every `expand` call and at the end of every
+/// task (`World::fit_drawings`): together they never weigh more, the most
+/// recently used kept first, with no limit a design or a designer sets. A
+/// canvas runtime keeps none: what a nested drawing gives is held by the
+/// outer drawing's nodes.
 #[derive(Default)]
-pub(crate) struct Drawings(Vec<Drawing>);
-
-/// How many drawings an engine keeps.
-const DRAWINGS: usize = 4;
+pub(crate) struct Drawings {
+    kept: Vec<Drawing>,
+}
 
 impl Drawings {
+    /// Keeps, the most recently used first, each drawing that still fits
+    /// `room` bytes with those kept before it, and lets go of the others.
+    /// A drawing costs its own part, and its program and document unless a
+    /// drawing kept before it holds the same one.
+    pub(crate) fn within(&mut self, room: usize) -> &mut Drawings {
+        self.drain();
+        let mut units = Units::default();
+        self.kept.retain(|drawing| {
+            let cost = units.cost(drawing);
+            if units.held.saturating_add(cost) > room {
+                return false;
+            }
+            units.add(drawing, cost);
+            true
+        });
+        self
+    }
+
+    /// The bytes the kept drawings hold at most.
+    pub(crate) fn held(&self) -> usize {
+        let mut units = Units::default();
+        for drawing in &self.kept {
+            let cost = units.cost(drawing);
+            units.add(drawing, cost);
+        }
+        units.held
+    }
+
+    /// Lets go of the released values nothing else holds any more.
+    pub(crate) fn drain(&mut self) {
+        for drawing in &mut self.kept {
+            drawing.drain();
+        }
+    }
+
+    /// The bound of a kept drawing's document, if one holds `document`.
+    fn document_bytes(&self, document: &Value) -> Option<Bound> {
+        let at = document.allocation()?;
+        self.kept.iter().find(|drawing| drawing.document.allocation() == Some(at)).map(|d| d.document_bytes)
+    }
+
+    /// Each kept drawing's bounds: its own part, its document and its
+    /// program.
+    #[cfg(test)]
+    pub(crate) fn parts(&self) -> Vec<(usize, usize, usize)> {
+        self.kept.iter().map(|d| (d.own.bytes, d.document_bytes.bytes, d.compiled.bytes())).collect()
+    }
+
+    /// What the kept drawings hold now, weighed whole: each one's own part,
+    /// and each program and document they hold once.
+    #[cfg(test)]
+    pub(crate) fn whole(&self) -> usize {
+        let mut units = Units::default();
+        let mut total = 0;
+        for drawing in &self.kept {
+            total += drawing.own_bytes();
+            if units.new_document(drawing) {
+                total += drawing.document.heap_bytes(&mut WordSet::default());
+            }
+            if units.new_program(drawing) {
+                total += drawing.compiled.bytes();
+            }
+            units.add(drawing, 0);
+        }
+        total
+    }
+
     /// Takes the drawing of `key` out, so a nested `expand` never meets a
     /// drawing in use.
     fn take(&mut self, key: &Key) -> Option<Drawing> {
-        let at = self.0.iter().position(|drawing| drawing.key.same(key))?;
-        Some(self.0.remove(at))
+        let at = self.kept.iter().position(|drawing| drawing.key.same(key))?;
+        Some(self.kept.remove(at))
     }
 
+    /// Keeps a drawing as the most recently used; the engine fits the
+    /// drawings to its memory next.
     fn keep(&mut self, drawing: Drawing) {
-        self.0.retain(|other| !other.key.same(&drawing.key));
-        self.0.insert(0, drawing);
-        self.0.truncate(DRAWINGS);
+        self.kept.retain(|other| !other.key.same(&drawing.key));
+        self.kept.insert(0, drawing);
+        #[cfg(test)]
+        PEAK.with(|peak| peak.set(peak.get().max(self.held())));
+    }
+}
+
+/// The programs and documents counted so far, and the bytes held.
+#[derive(Default)]
+struct Units {
+    documents: Vec<usize>,
+    programs: Vec<*const Compiled>,
+    held: usize,
+}
+
+impl Units {
+    fn new_document(&self, drawing: &Drawing) -> bool {
+        drawing.document.allocation().is_none_or(|at| !self.documents.contains(&at))
+    }
+
+    fn new_program(&self, drawing: &Drawing) -> bool {
+        !self.programs.contains(&Rc::as_ptr(&drawing.compiled))
+    }
+
+    /// What keeping `drawing` adds to what is counted.
+    fn cost(&self, drawing: &Drawing) -> usize {
+        drawing.own.bytes
+            + if self.new_document(drawing) { drawing.document_bytes.bytes } else { 0 }
+            + if self.new_program(drawing) { drawing.compiled.bytes() } else { 0 }
+    }
+
+    fn add(&mut self, drawing: &Drawing, cost: usize) {
+        self.documents.extend(drawing.document.allocation());
+        self.programs.push(Rc::as_ptr(&drawing.compiled));
+        self.held = self.held.saturating_add(cost);
     }
 }
 
 impl std::fmt::Debug for Drawings {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Drawings").field("kept", &self.0.len()).finish()
+        f.debug_struct("Drawings").field("kept", &self.kept.len()).finish()
     }
 }
 
@@ -302,6 +544,10 @@ impl std::fmt::Debug for Drawings {
 thread_local! {
     /// How many times `expand` mounted a tree on this thread.
     pub(crate) static OPENS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How many things' properties `expand` read on this thread.
+    pub(crate) static PROPERTY_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// The most bytes kept drawings held together on this thread.
+    pub(crate) static PEAK: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Every property line node the runtime has made so far.
@@ -321,6 +567,7 @@ fn follow(
     document: &Value,
     compiled: &Rc<Compiled>,
     update: &desen_frame::message::EnvironmentUpdate,
+    known: Option<Bound>,
 ) -> Result<Drawing, ()> {
     if Rc::ptr_eq(&drawing.compiled, compiled) {
         return Ok(drawing);
@@ -329,12 +576,10 @@ fn follow(
     if errors(&drawing.compiled) || errors(compiled) {
         return Err(());
     }
-    let members = changed_members(&drawing.document, document).ok_or(())?;
-    let lines = changed_lines(&drawing.compiled.program, &compiled.program, &members).ok_or(())?;
-    let rt = &mut drawing.runtime;
-    let rng = rt.w.rng;
+    let diff = changed_members(&drawing.document, document).ok_or(())?;
+    let lines = changed_lines(&drawing.compiled.program, &compiled.program, &diff.members).ok_or(())?;
     let mut changed = Vec::new();
-    for entry in &rt.w.things {
+    for entry in &drawing.runtime.w.things {
         let Some(thing) = &entry.rec else { continue };
         for &(def, index) in &lines {
             for (owns, layer) in
@@ -349,23 +594,88 @@ fn follow(
     if changed.iter().any(|node| drawing.mounted.contains(node)) {
         return Err(());
     }
+    drawing.drain();
+    // What the update makes is counted with what the drawing already holds
+    // from its scope or still lists as released left out.
+    let mut seen = drawing.anchors.clone();
+    seen.extend(drawing.released_tops.iter().copied());
+    let rt = &mut drawing.runtime;
+    let rng = rt.w.rng;
+    let (clock, slots, tables) = (rt.g.clock(), rt.g.slot_bytes(), rt.g.table_bytes());
+    let world = rt.w.heap_bytes(&mut WordSet::default());
     rt.w.program = compiled.program.clone();
+    let mut released = Vec::new();
     for node in changed {
-        rt.g.invalidate(node);
+        if let Some(Ok(old)) = rt.g.invalidate(node) {
+            released.push(old);
+        }
     }
     let mut host = NoHost;
     let mut cx = Cx { w: &mut rt.w, host: &mut host };
-    let node = tree(&mut cx, &mut rt.g, drawing.slot, &compiled.diagnostics);
+    let checked_same = drawing.compiled.diagnostics == compiled.diagnostics;
+    let rebuilt =
+        refresh(&mut cx, &mut rt.g, &mut drawing.opened, &compiled.diagnostics, checked_same, &mut seen);
+    released.append(&mut rt.w.replaced);
     if !rt.w.reported.is_empty() || rt.w.rng != rng {
         return Err(());
     }
     // Reads only grow: a field the old lines read stays read, which can
     // draw again without need but never misses a change.
+    let reads = drawing.reads.capacity();
     drawing.reads =
         rt.w.environment_reads.iter().copied().filter(|path| globals::from_engine(path, update)).collect();
+    let reads = drawing.reads.capacity().saturating_sub(reads) * std::mem::size_of::<&'static str>();
+    // What the update made: new slots and tables, the values its nodes
+    // computed again, what the world holds more, the nodes it made anew
+    // and the list of them. Nothing is taken off here: what it replaced is
+    // released, and taken off once nothing else holds it.
+    let made = rt.g.slot_bytes().saturating_sub(slots)
+        + rt.g.table_bytes().saturating_sub(tables)
+        + rt.w.heap_bytes(&mut WordSet::default()).saturating_sub(world)
+        + rt.g.changed_results(clock, |value| value.heap_bytes(&mut seen))
+        + rebuilt.made
+        + reads;
+    let node = drawing.opened.value();
+    let made = made + node.own_bytes();
+    released.push(std::mem::replace(&mut drawing.node, node));
+    released.extend(rebuilt.released);
+    let lists = drawing.lists_bytes();
+    for value in released {
+        drawing.release(value);
+    }
+    let made = made + drawing.lists_bytes().saturating_sub(lists);
+    drawing.own.bytes = drawing.own.bytes.saturating_add(made);
+    // The document is held once by the drawings that share it; a new one
+    // holds at most the old one and what the diff counted anew.
+    if drawing.document.allocation() != document.allocation() {
+        drawing.document_bytes = known.unwrap_or(Bound {
+            bytes: drawing.document_bytes.bytes.saturating_add(diff.bytes),
+            weighed: drawing.document_bytes.weighed,
+        });
+        if drawing.document_bytes.doubled() {
+            drawing.document_bytes = Bound::whole(document.heap_bytes(&mut WordSet::default()));
+        }
+    }
     drawing.document = document.clone();
     drawing.compiled = compiled.clone();
-    drawing.node = node;
+    if drawing.own.doubled() {
+        drawing.weigh_own();
+    }
+    #[cfg(test)]
+    {
+        let own = drawing.own_bytes();
+        assert!(
+            drawing.own.bytes >= own,
+            "an update weighs {} where the drawing holds {own}",
+            drawing.own.bytes
+        );
+        let held = drawing.document.heap_bytes(&mut WordSet::default());
+        assert!(
+            drawing.document_bytes.bytes >= held,
+            "the document weighs {:?} and holds {held}",
+            drawing.document_bytes
+        );
+    }
     Ok(drawing)
 }
 
@@ -377,65 +687,117 @@ struct Changed {
     key: Rc<str>,
 }
 
-/// Where two `desen::Package` documents (08 §1.2) differ, when they differ
-/// only in the values of things' existing property members; `None` for any
-/// other difference, notes included.
-fn changed_members(old: &Value, new: &Value) -> Option<Vec<Changed>> {
-    let (Value::Record(old), Value::Record(new)) = (old, new) else { return None };
-    if Rc::ptr_eq(old, new) {
-        return Some(Vec::new());
+/// How two `desen::Package` documents (08 §1.2) differ when they differ
+/// only in the values of things' existing property members: the changed
+/// members, and about how many bytes the new document holds that the old
+/// one does not share with it in the same place (the records on the way to
+/// the members, the members, and equal parts made anew), each once.
+#[derive(Default)]
+struct Diff {
+    members: Vec<Changed>,
+    bytes: usize,
+    seen: WordSet<usize>,
+}
+
+impl Diff {
+    /// A container the new document made anew in place of `old`: its own
+    /// bytes and the keys it does not share with `old`.
+    fn made(&mut self, old: &Value, new: &Value) {
+        self.bytes = self.bytes.saturating_add(new.own_bytes());
+        if let (Value::Record(a), Value::Record(b)) = (old, new) {
+            for ((key, _), (old_key, _)) in b.iter().zip(a.iter()) {
+                if !Rc::ptr_eq(key, old_key) {
+                    self.bytes = self.bytes.saturating_add(Value::text_bytes(key, &mut self.seen));
+                }
+            }
+        }
     }
-    if old.len() != new.len() {
+
+    /// Whether `old` and `new` are the same; the new one is counted when
+    /// it is held in another allocation.
+    fn same(&mut self, old: &Value, new: &Value) -> bool {
+        if !old.same(new) {
+            return false;
+        }
+        if old.allocation() != new.allocation() {
+            self.bytes = self.bytes.saturating_add(new.heap_bytes(&mut self.seen));
+        }
+        true
+    }
+}
+
+/// Where two documents differ, when they differ only in the values of
+/// things' existing property members; `None` for any other difference,
+/// notes included.
+fn changed_members(old: &Value, new: &Value) -> Option<Diff> {
+    let mut diff = Diff::default();
+    let (Value::Record(a), Value::Record(b)) = (old, new) else { return None };
+    if Rc::ptr_eq(a, b) {
+        return Some(diff);
+    }
+    if a.len() != b.len() {
         return None;
     }
-    let mut out = Vec::new();
-    for ((key, a), (other, b)) in old.iter().zip(new.iter()) {
+    diff.made(old, new);
+    for ((key, a), (other, b)) in a.iter().zip(b.iter()) {
         if key != other {
             return None;
         }
         match &**key {
-            "pages" => each_entry(a, b, &mut |name, a, b| {
-                let (Value::Record(a), Value::Record(b)) = (a, b) else { return false };
-                if a.len() != b.len() {
+            "pages" => each_entry(a, b, &mut diff, &mut |name, a, b, diff| {
+                let (Value::Record(pa), Value::Record(pb)) = (a, b) else { return false };
+                if pa.len() != pb.len() {
                     return false;
                 }
-                a.iter().zip(b.iter()).all(|((key, a), (other, b))| {
+                diff.made(a, b);
+                pa.iter().zip(pb.iter()).all(|((key, a), (other, b))| {
                     key == other
                         && match &**key {
                             "things" => {
-                                let (Value::List(a), Value::List(b)) = (a, b) else { return false };
-                                a.len() == b.len()
-                                    && a.iter()
-                                        .zip(b.iter())
-                                        .all(|(a, b)| thing(&format!("pages/{name}.dsn"), "", a, b, &mut out))
+                                let (Value::List(la), Value::List(lb)) = (a, b) else { return false };
+                                if !List::ptr_eq(la, lb) {
+                                    diff.made(a, b);
+                                }
+                                la.len() == lb.len()
+                                    && la
+                                        .iter()
+                                        .zip(lb.iter())
+                                        .all(|(a, b)| thing(&format!("pages/{name}.dsn"), "", a, b, diff))
                             }
-                            _ => a.same(b),
+                            _ => diff.same(a, b),
                         }
                 })
             })?,
-            "templates" => each_entry(a, b, &mut |name, a, b| {
-                thing(&format!("templates/{name}.dsn"), "", a, b, &mut out)
+            "templates" => each_entry(a, b, &mut diff, &mut |name, a, b, diff| {
+                thing(&format!("templates/{name}.dsn"), "", a, b, diff)
             })?,
-            _ if a.same(b) => {}
+            _ if diff.same(a, b) => {}
             _ => return None,
         }
     }
-    Some(out)
+    Some(diff)
 }
 
 /// Visits the entries of two maps with the same keys in the same order.
-fn each_entry(a: &Value, b: &Value, visit: &mut dyn FnMut(&str, &Value, &Value) -> bool) -> Option<()> {
-    let (Value::Record(a), Value::Record(b)) = (a, b) else { return None };
-    if Rc::ptr_eq(a, b) {
+fn each_entry(
+    a: &Value,
+    b: &Value,
+    diff: &mut Diff,
+    visit: &mut dyn FnMut(&str, &Value, &Value, &mut Diff) -> bool,
+) -> Option<()> {
+    let (Value::Record(ma), Value::Record(mb)) = (a, b) else { return None };
+    if Rc::ptr_eq(ma, mb) {
         return Some(());
     }
-    (a.len() == b.len() && a.iter().zip(b.iter()).all(|((ka, va), (kb, vb))| ka == kb && visit(ka, va, vb)))
-        .then_some(())
+    diff.made(a, b);
+    (ma.len() == mb.len()
+        && ma.iter().zip(mb.iter()).all(|((ka, va), (kb, vb))| ka == kb && visit(ka, va, vb, diff)))
+    .then_some(())
 }
 
 /// Compares two `desen::Thing`s under `parent`; records changed property
-/// values in `out` and says whether nothing else differs.
-fn thing(file: &str, parent: &str, old: &Value, new: &Value, out: &mut Vec<Changed>) -> bool {
+/// values in `diff` and says whether nothing else differs.
+fn thing(file: &str, parent: &str, old: &Value, new: &Value, diff: &mut Diff) -> bool {
     let (Value::Record(a), Value::Record(b)) = (old, new) else { return false };
     if Rc::ptr_eq(a, b) {
         return true;
@@ -444,29 +806,38 @@ fn thing(file: &str, parent: &str, old: &Value, new: &Value, out: &mut Vec<Chang
     if a.len() != b.len() {
         return false;
     }
+    diff.made(old, new);
     let path = if parent.is_empty() { name.to_string() } else { format!("{parent}/{name}") };
     a.iter().zip(b.iter()).all(|((key, a), (other, b))| {
         key == other
             && match &**key {
                 "properties" => {
-                    let (Value::Record(a), Value::Record(b)) = (a, b) else { return false };
-                    Rc::ptr_eq(a, b)
-                        || (a.len() == b.len()
-                            && a.iter().zip(b.iter()).all(|((key, a), (other, b))| {
-                                key == other && (a.same(b) || member(file, &path, key, a, b, out))
-                            }))
+                    let (Value::Record(ma), Value::Record(mb)) = (a, b) else { return false };
+                    if Rc::ptr_eq(ma, mb) {
+                        return true;
+                    }
+                    diff.made(a, b);
+                    ma.len() == mb.len()
+                        && ma.iter().zip(mb.iter()).all(|((key, a), (other, b))| {
+                            key == other && (diff.same(a, b) || member(file, &path, key, a, b, diff))
+                        })
                 }
                 "children" => {
-                    let (Value::List(a), Value::List(b)) = (a, b) else { return false };
-                    a.len() == b.len() && a.iter().zip(b.iter()).all(|(a, b)| thing(file, &path, a, b, out))
+                    let (Value::List(la), Value::List(lb)) = (a, b) else { return false };
+                    if List::ptr_eq(la, lb) {
+                        return true;
+                    }
+                    diff.made(a, b);
+                    la.len() == lb.len()
+                        && la.iter().zip(lb.iter()).all(|(a, b)| thing(file, &path, a, b, diff))
                 }
-                _ => a.same(b),
+                _ => diff.same(a, b),
             }
     })
 }
 
 /// A property member whose value alone changed.
-fn member(file: &str, path: &str, key: &Rc<str>, old: &Value, new: &Value, out: &mut Vec<Changed>) -> bool {
+fn member(file: &str, path: &str, key: &Rc<str>, old: &Value, new: &Value, diff: &mut Diff) -> bool {
     let (Value::Record(a), Value::Record(b)) = (old, new) else { return false };
     let unchanged_note = match (a.get("note"), b.get("note")) {
         (Some(a), Some(b)) => a.same(b),
@@ -476,7 +847,8 @@ fn member(file: &str, path: &str, key: &Rc<str>, old: &Value, new: &Value, out: 
     if !unchanged_note || a.len() != b.len() || a.get("value").is_none() || b.get("value").is_none() {
         return false;
     }
-    out.push(Changed { file: file.to_string(), path: path.to_string(), key: key.clone() });
+    diff.bytes = diff.bytes.saturating_add(new.heap_bytes(&mut diff.seen));
+    diff.members.push(Changed { file: file.to_string(), path: path.to_string(), key: key.clone() });
     true
 }
 
@@ -782,7 +1154,7 @@ fn compile(document: &Value) -> EvalResult<(Rc<Compiled>, u64)> {
         let sanitized = crate::compile::faulty::sanitize(&written.package, &diagnostics);
         Program::for_canvas(&sanitized, &dependencies)
     });
-    let compiled = Rc::new(Compiled { program, diagnostics });
+    let compiled = Rc::new(Compiled { program, diagnostics, bytes: std::cell::OnceCell::new() });
     CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
         cache.insert(
@@ -921,10 +1293,43 @@ fn owned_entries(cx: &Cx<'_>, root: SlotId) -> (Vec<Entry>, Vec<usize>) {
     (entries, roots)
 }
 
-/// The canvas tree of a root slot: every copy of every slot, mounted or
-/// not, in tree pre-order (08 §9.1 item 2).
-fn tree(cx: &mut Cx<'_>, g: &mut G, root: SlotId, checked: &[Diagnostic]) -> Value {
-    let program = cx.w.program.clone();
+/// The canvas tree of a root slot (08 §9.1 item 2), kept by occurrence so
+/// an update reads again only the things that may have changed: every
+/// copy of every slot, mounted or not, in tree pre-order, each with its
+/// properties and its node, whose value holds its subtree.
+struct Opened {
+    entries: Vec<Entry>,
+    roots: Vec<usize>,
+    properties: Vec<Value>,
+    nodes: Vec<Value>,
+}
+
+impl Opened {
+    /// About how many heap bytes the opened tree's tables hold, each shared
+    /// part once in `seen`.
+    fn heap_bytes(&self, seen: &mut crate::base::hash::WordSet<usize>) -> usize {
+        use std::mem::size_of;
+        let tables = self.entries.capacity() * size_of::<Entry>()
+            + self.roots.capacity() * size_of::<usize>()
+            + (self.properties.capacity() + self.nodes.capacity()) * size_of::<Value>();
+        let entries: usize = self
+            .entries
+            .iter()
+            .map(|entry| entry.children.capacity() * size_of::<usize>() + Value::text_bytes(&entry.id, seen))
+            .sum();
+        let values: usize =
+            self.properties.iter().chain(self.nodes.iter()).map(|value| value.heap_bytes(seen)).sum();
+        tables + entries + values
+    }
+
+    /// The roots' nodes, as `expand` returns them.
+    fn value(&self) -> Value {
+        Value::list(self.roots.iter().filter_map(|&root| self.nodes.get(root).cloned()).collect())
+    }
+}
+
+/// Opens the canvas tree of a root slot.
+fn open(cx: &mut Cx<'_>, g: &mut G, root: SlotId, checked: &[Diagnostic]) -> Opened {
     let (entries, roots) = tree_entries(cx, root);
     // Properties first: evaluating them reports the runtime diagnostics.
     let properties: Vec<Value> = entries
@@ -943,35 +1348,132 @@ fn tree(cx: &mut Cx<'_>, g: &mut G, root: SlotId, checked: &[Diagnostic]) -> Val
             list.push(d);
         }
     }
-    let mut values: Vec<Option<Value>> = entries.iter().map(|_| None).collect();
-    for (i, entry) in entries.iter().enumerate().rev() {
-        let def = program.def(entry.def);
-        let source = program.source_identity(entry.def);
-        let children: Vec<Value> =
-            entry.children.iter().filter_map(|c| values.get_mut(*c).and_then(Option::take)).collect();
-        let own = checked.iter().filter(|d| {
-            d.identity.as_deref().is_some_and(|id| {
-                id == source || id.strip_prefix(source.as_str()).is_some_and(|rest| rest.starts_with('@'))
-            })
-        });
-        let diagnostics: Vec<Value> =
-            own.chain(runtime.get(i).into_iter().flatten()).map(diagnostic_value).collect();
-        let mounted = entry.thing.is_some_and(|r| cx.w.is_mounted(r));
-        let node = record(vec![
-            ("id", Value::text(&entry.id)),
-            ("source", Value::text(&source)),
-            ("name", Value::text(def.map_or("", |d| &d.name))),
-            ("template", def.and_then(|d| d.instance.as_deref()).map_or(Value::None, Value::text)),
-            ("mounted", Value::Boolean(mounted)),
-            ("properties", properties.get(i).cloned().unwrap_or(Value::None)),
-            ("children", Value::list(children)),
-            ("diagnostics", Value::list(diagnostics)),
-        ]);
-        if let Some(slot) = values.get_mut(i) {
-            *slot = Some(node);
+    let mut opened = Opened { entries, roots, properties, nodes: Vec::new() };
+    opened.nodes = vec![Value::None; opened.entries.len()];
+    for i in (0..opened.entries.len()).rev() {
+        let node = node(cx, &opened, i, checked, runtime.get(i).map_or(&[][..], Vec::as_slice));
+        if let Some(slot) = opened.nodes.get_mut(i) {
+            *slot = node;
         }
     }
-    Value::list(roots.into_iter().filter_map(|index| values.get_mut(index).and_then(Option::take)).collect())
+    opened
+}
+
+/// Reads again what may have changed in an opened tree whose structure
+/// stayed: a thing's properties come from its line and spread nodes
+/// (03 §11), so one whose nodes were all current before anything was read
+/// again reads as before. Which things those are is settled first: reading
+/// a thing can compute another's stale node (`@child.x`), and nothing an
+/// update reads writes, so a node current then stays current, and every
+/// node that computes again belongs to a thing read again. A node is made
+/// again only when its properties, a child node or the check diagnostics
+/// changed; every other node is the one it was. A kept drawing has no
+/// runtime diagnostic, and an update that reports is not kept.
+fn refresh(
+    cx: &mut Cx<'_>,
+    g: &mut G,
+    opened: &mut Opened,
+    checked: &[Diagnostic],
+    checked_same: bool,
+    seen: &mut WordSet<usize>,
+) -> Rebuilt {
+    let stale: Vec<Option<ThingRef>> = opened
+        .entries
+        .iter()
+        .map(|entry| {
+            let r = entry.thing.filter(|r| cx.w.is_mounted(*r))?;
+            let t = cx.w.thing(r)?;
+            t.lines.values().chain(t.spreads.values()).any(|&node| g.is_stale(node)).then_some(r)
+        })
+        .collect();
+    let mut changed = vec![!checked_same; opened.entries.len()];
+    let mut rebuilt = Rebuilt::default();
+    let mut read_again = vec![false; opened.entries.len()];
+    for (i, r) in stale.into_iter().enumerate() {
+        let Some(r) = r else { continue };
+        let read = properties(cx, g, r);
+        if let Some(kept) = opened.properties.get_mut(i)
+            && !kept.same(&read)
+        {
+            rebuilt.released.push(std::mem::replace(kept, read));
+            if let Some(flag) = changed.get_mut(i) {
+                *flag = true;
+            }
+            if let Some(flag) = read_again.get_mut(i) {
+                *flag = true;
+            }
+        }
+    }
+    for i in (0..opened.entries.len()).rev() {
+        let child_changed =
+            opened.entries.get(i).is_some_and(|e| e.children.iter().any(|&c| changed.get(c) == Some(&true)));
+        if !child_changed && changed.get(i) != Some(&true) {
+            continue;
+        }
+        let node = node(cx, opened, i, checked, &[]);
+        // Properties read before are held already.
+        if read_again.get(i) != Some(&true)
+            && let Some(at) = opened.properties.get(i).and_then(Value::allocation)
+        {
+            seen.insert(at);
+        }
+        rebuilt.made = rebuilt.made.saturating_add(node_bytes(&node, seen));
+        if let Some(slot) = opened.nodes.get_mut(i) {
+            rebuilt.released.push(std::mem::replace(slot, node));
+        }
+        if let Some(flag) = changed.get_mut(i) {
+            *flag = true;
+        }
+    }
+    rebuilt
+}
+
+/// About how many bytes the nodes an update made anew hold, and what they
+/// replaced: the earlier nodes and properties.
+#[derive(Default)]
+struct Rebuilt {
+    made: usize,
+    released: Vec<Value>,
+}
+
+/// About how many bytes a `desen::CanvasNode` holds itself and `seen` has
+/// not counted: its record and properties, without its children's nodes,
+/// which are counted as nodes of their own.
+fn node_bytes(node: &Value, seen: &mut WordSet<usize>) -> usize {
+    if let Value::Record(record) = node
+        && let Some(Value::List(children)) = record.get("children")
+    {
+        for child in children.iter() {
+            seen.extend(child.allocation());
+        }
+    }
+    node.heap_bytes(seen)
+}
+
+/// The `desen::CanvasNode` of an entry, with its children's nodes.
+fn node(cx: &Cx<'_>, opened: &Opened, i: usize, checked: &[Diagnostic], runtime: &[Diagnostic]) -> Value {
+    let program = &cx.w.program;
+    let Some(entry) = opened.entries.get(i) else { return Value::None };
+    let def = program.def(entry.def);
+    let source = program.source_identity(entry.def);
+    let children: Vec<Value> = entry.children.iter().filter_map(|c| opened.nodes.get(*c).cloned()).collect();
+    let own = checked.iter().filter(|d| {
+        d.identity.as_deref().is_some_and(|id| {
+            id == source || id.strip_prefix(source.as_str()).is_some_and(|rest| rest.starts_with('@'))
+        })
+    });
+    let diagnostics: Vec<Value> = own.chain(runtime).map(diagnostic_value).collect();
+    let mounted = entry.thing.is_some_and(|r| cx.w.is_mounted(r));
+    record(vec![
+        ("id", Value::text(&entry.id)),
+        ("source", Value::text(&source)),
+        ("name", Value::text(def.map_or("", |d| &d.name))),
+        ("template", def.and_then(|d| d.instance.as_deref()).map_or(Value::None, Value::text)),
+        ("mounted", Value::Boolean(mounted)),
+        ("properties", opened.properties.get(i).cloned().unwrap_or(Value::None)),
+        ("children", Value::list(children)),
+        ("diagnostics", Value::list(diagnostics)),
+    ])
 }
 
 /// The node a runtime diagnostic belongs to: the one with its identity, or
@@ -1017,6 +1519,8 @@ fn canvas_inert(path: &str) -> bool {
 /// A mounted thing's `properties` (08 §9.2 item 1): every leaf and mode
 /// group a source writes, by path, with its resolved value.
 fn properties(cx: &mut Cx<'_>, g: &mut G, r: ThingRef) -> Value {
+    #[cfg(test)]
+    PROPERTY_READS.with(|n| n.set(n.get() + 1));
     let program = cx.w.program.clone();
     let Some(def) = cx.w.thing(r).and_then(|t| program.def(t.def)) else {
         return Value::record(Record::new());

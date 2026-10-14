@@ -11,7 +11,7 @@ use super::document::{
     MemberDecl, ModeValue, Note, Package, Param, Rename, Sample, Section, Thing, ThingTree, TypeDecl,
     TypeFile, Use, VarEntry,
 };
-use super::node::{BinaryOp, DeclEntry, EventDecl, MatchArm, MatchSubject, Node, UnaryOp, expr};
+use super::node::{BinaryOp, DeclEntry, EventDecl, MatchArm, MatchSubject, NameOrHole, Node, UnaryOp, expr};
 use super::order::{sort_members, sort_properties};
 use super::parser::{MANIFEST_OPTIONS, MEMBER_OPTIONS, SAMPLE_OPTIONS};
 use crate::unicode::normalize::nfc;
@@ -151,6 +151,94 @@ pub(crate) fn has_hole(value: &Value) -> bool {
             found
         }
         _ => false,
+    }
+}
+
+/// The bytes `node`'s own buffers hold, each list at its capacity, and its
+/// names as `name` counts them; the values inside it are left to
+/// `for_each_child`, and the node itself to its holder.
+pub(crate) fn node_buffers(node: &Node, name: &mut dyn FnMut(&Rc<str>) -> usize) -> usize {
+    use std::mem::size_of;
+    let values = |items: &Vec<Value>| items.capacity() * size_of::<Value>();
+    let entries = |items: &Vec<(Rc<str>, Value)>, name: &mut dyn FnMut(&Rc<str>) -> usize| {
+        items.capacity() * size_of::<(Rc<str>, Value)>() + items.iter().map(|(n, _)| name(n)).sum::<usize>()
+    };
+    let target = |target: &NameOrHole, name: &mut dyn FnMut(&Rc<str>) -> usize| match target {
+        NameOrHole::Name(n) => name(n),
+        NameOrHole::Hole => 0,
+    };
+    match node {
+        Node::SelfRef
+        | Node::Parent
+        | Node::Event
+        | Node::Wild
+        | Node::Hole
+        | Node::ThingId { .. }
+        | Node::Index { .. }
+        | Node::Unary { .. }
+        | Node::Binary { .. }
+        | Node::Cond { .. }
+        | Node::TypeTest { .. }
+        | Node::Set { .. }
+        | Node::Toggle { .. }
+        | Node::Increment { .. }
+        | Node::Add { .. }
+        | Node::Remove { .. }
+        | Node::Show { .. }
+        | Node::Hide { .. }
+        | Node::Focus { .. }
+        | Node::Scroll { .. }
+        | Node::Open { .. }
+        | Node::Copy { .. }
+        | Node::Cancel { .. }
+        | Node::If { .. }
+        | Node::Timer { .. }
+        | Node::TOptional { .. }
+        | Node::TBind { .. } => 0,
+        Node::Var { name: n } | Node::TSymbol { name: n } => name(n),
+        Node::Member { name: n, .. } | Node::StateOf { name: n, .. } | Node::Let { name: n, .. } => name(n),
+        Node::Select { field, .. } => name(field),
+        Node::Variable { collection, entry } => name(collection) + name(entry),
+        Node::Qualified { package, name: n } => name(package) + name(n),
+        Node::TNamed { package, name: n } => package.as_ref().map_or(0, &mut *name) + name(n),
+        Node::Thing { name: n, keys } => name(n) + values(keys),
+        Node::Call { function, args } => name(function) + values(args),
+        Node::TBuiltin { name: n, args } => name(n) + values(args),
+        Node::Apply { args, .. } => values(args),
+        Node::List { items } | Node::Tuple { items } => values(items),
+        Node::Text { parts } => values(parts),
+        Node::Alt { options } => values(options),
+        Node::TUnion { members } => values(members),
+        Node::MemberCall { member, args } => name(member) + entries(args, name),
+        Node::Record { entries: items } | Node::TRecord { fields: items } => entries(items, name),
+        Node::Invoke { target: t, arguments } => target(t, name) + entries(arguments, name),
+        Node::Navigate { screen, .. } => screen.as_ref().map_or(0, |s| target(s, name)),
+        Node::Reload { source: t }
+        | Node::Emit { event: t, .. }
+        | Node::Undo { state: t }
+        | Node::Redo { state: t }
+        | Node::ClearHistory { state: t } => target(t, name),
+        Node::Match { subject, arms } => {
+            arms.capacity() * size_of::<MatchArm>()
+                + match subject {
+                    MatchSubject::Tuple(items) => values(items),
+                    MatchSubject::Subject(_) | MatchSubject::Guard => 0,
+                }
+        }
+        Node::Lambda { params, .. } => {
+            params.capacity() * size_of::<Rc<str>>() + params.iter().map(&mut *name).sum::<usize>()
+        }
+        Node::Each { item, index, .. } => name(item) + index.as_ref().map_or(0, &mut *name),
+        Node::Repeat { item, index, .. } => {
+            item.as_ref().map_or(0, &mut *name) + index.as_ref().map_or(0, &mut *name)
+        }
+        Node::Declarations { entries: items } => {
+            items.capacity() * size_of::<DeclEntry>()
+                + items.iter().map(|e| name(&e.name) + e.key.as_ref().map_or(0, &mut *name)).sum::<usize>()
+        }
+        Node::EventDeclarations { entries: items } => {
+            items.capacity() * size_of::<EventDecl>() + items.iter().map(|e| name(&e.name)).sum::<usize>()
+        }
     }
 }
 

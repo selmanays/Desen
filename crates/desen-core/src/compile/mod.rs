@@ -31,9 +31,10 @@ mod support;
 mod types;
 
 use std::collections::BTreeMap;
+use std::mem::size_of;
 use std::rc::Rc;
 
-use crate::base::hash::WordMap;
+use crate::base::hash::{WordMap, WordSet};
 use crate::check::{EachKey, Typing, list_items, record_entries};
 use crate::diag::Diagnostic;
 use crate::eval::{NodeStatics, Statics};
@@ -410,6 +411,188 @@ pub struct Program {
     statics: Statics,
 }
 
+/// About how many heap bytes a shared text holds, if `seen` has not
+/// counted it yet.
+fn text_bytes(text: &Rc<str>, seen: &mut WordSet<usize>) -> usize {
+    Value::text_bytes(text, seen)
+}
+
+fn optional_text_bytes(text: &Option<Rc<str>>, seen: &mut WordSet<usize>) -> usize {
+    text.as_ref().map_or(0, |text| text_bytes(text, seen))
+}
+
+fn optional_value_bytes(value: &Option<Value>, seen: &mut WordSet<usize>) -> usize {
+    value.as_ref().map_or(0, |value| value.heap_bytes(seen))
+}
+
+/// A list of named values: its buffer, names and values.
+fn entries_bytes(entries: &Vec<(Rc<str>, Value)>, seen: &mut WordSet<usize>) -> usize {
+    entries.capacity() * size_of::<(Rc<str>, Value)>()
+        + entries.iter().map(|(name, value)| text_bytes(name, seen) + value.heap_bytes(seen)).sum::<usize>()
+}
+
+impl VariableCollection {
+    fn heap_bytes(&self, seen: &mut WordSet<usize>) -> usize {
+        let VariableCollection { axis, entries } = self;
+        let mut total = 0;
+        if let Some((name, modes)) = axis {
+            total += text_bytes(name, seen) + modes.capacity() * size_of::<Rc<str>>();
+            for mode in modes {
+                total += text_bytes(mode, seen);
+            }
+        }
+        for (name, value) in entries {
+            total += size_of::<(Rc<str>, VariableValue)>() + text_bytes(name, seen);
+            total += match value {
+                VariableValue::Single(value) => value.heap_bytes(seen),
+                VariableValue::Modes(modes) => entries_bytes(modes, seen),
+            };
+        }
+        total
+    }
+}
+
+impl Def {
+    fn heap_bytes(&self, seen: &mut WordSet<usize>) -> usize {
+        let Def {
+            id: _,
+            file: _,
+            name,
+            parent: _,
+            children,
+            path,
+            instance,
+            instance_of: _,
+            template_root: _,
+            arguments,
+            layer,
+            repeat,
+            placeholder,
+            fill,
+            examples,
+            leaves,
+        } = self;
+        let mut total = text_bytes(name, seen)
+            + text_bytes(path, seen)
+            + optional_text_bytes(instance, seen)
+            + optional_text_bytes(placeholder, seen)
+            + optional_text_bytes(fill, seen)
+            + children.capacity() * size_of::<DefId>()
+            + entries_bytes(arguments, seen)
+            + layer.heap_bytes(seen)
+            + examples.capacity() * size_of::<Example>()
+            + leaves.heap_bytes();
+        if let Some(Repeat { source, item, index, key, default_key, source_path }) = repeat {
+            total += source.heap_bytes(seen)
+                + text_bytes(item, seen)
+                + optional_text_bytes(index, seen)
+                + optional_value_bytes(key, seen);
+            if let DefaultKey::Field(field) = default_key {
+                total += text_bytes(field, seen);
+            }
+            if let Some(path) = source_path {
+                total += path.capacity() * size_of::<Rc<str>>();
+                for step in path {
+                    total += text_bytes(step, seen);
+                }
+            }
+        }
+        for Example { name, arguments, states, forced } in examples {
+            total += optional_text_bytes(name, seen)
+                + optional_value_bytes(arguments, seen)
+                + optional_value_bytes(states, seen)
+                + optional_value_bytes(forced, seen);
+        }
+        total
+    }
+}
+
+impl Layer {
+    fn heap_bytes(&self, seen: &mut WordSet<usize>) -> usize {
+        let Layer {
+            props,
+            spread,
+            mounted,
+            handlers,
+            params,
+            locals,
+            history,
+            derived,
+            sources,
+            events,
+            names,
+        } = self;
+        let mut total = props.capacity() * size_of::<PropLine>()
+            + handlers.capacity() * size_of::<HandlerLine>()
+            + params.capacity() * size_of::<ParamDecl>()
+            + locals.capacity() * size_of::<LocalDecl>()
+            + derived.capacity() * size_of::<DerivedDecl>()
+            + sources.capacity() * size_of::<SourceDecl>()
+            + events.capacity() * size_of::<EventId>()
+            + names.capacity() * size_of::<(Rc<str>, Declared)>()
+            + optional_value_bytes(spread, seen)
+            + optional_value_bytes(mounted, seen);
+        for PropLine { key, value, whole, composite, coverage: _ } in props {
+            total += text_bytes(key, seen)
+                + value.heap_bytes(seen)
+                + whole.capacity() * size_of::<Leaf>()
+                + composite.capacity() * size_of::<Target>();
+        }
+        for HandlerLine { key, value, kind } in handlers {
+            total += text_bytes(key, seen) + value.heap_bytes(seen) + kind.heap_bytes(seen);
+        }
+        for ParamDecl { name, ty, bind: _, default } in params {
+            total += text_bytes(name, seen) + ty.heap_bytes(seen) + optional_value_bytes(default, seen);
+        }
+        for LocalDecl { name, ty, default, persist } in locals {
+            total += text_bytes(name, seen)
+                + ty.heap_bytes(seen)
+                + optional_value_bytes(default, seen)
+                + optional_text_bytes(persist, seen);
+        }
+        if let Some(names) = history {
+            total += names.capacity() * size_of::<Rc<str>>();
+            for name in names {
+                total += text_bytes(name, seen);
+            }
+        }
+        for DerivedDecl { name, ty, value } in derived {
+            total += text_bytes(name, seen)
+                + ty.as_ref().map_or(0, |ty| ty.heap_bytes(seen))
+                + value.heap_bytes(seen);
+        }
+        for SourceDecl { name, member, args, unloaded: _ } in sources {
+            total += text_bytes(name, seen) + optional_text_bytes(member, seen) + entries_bytes(args, seen);
+        }
+        for name in names.keys() {
+            total += text_bytes(name, seen);
+        }
+        total
+    }
+}
+
+impl HandlerKind {
+    fn heap_bytes(&self, seen: &mut WordSet<usize>) -> usize {
+        match self {
+            HandlerKind::Event { path: _, filters } => entries_bytes(filters, seen),
+            HandlerKind::On { name, event: _ } => text_bytes(name, seen),
+            HandlerKind::Capture(target) => target.heap_bytes(seen),
+            HandlerKind::Listen { thing, target } => text_bytes(thing, seen) + target.heap_bytes(seen),
+            HandlerKind::When { test, changes: _ } => test.heap_bytes(seen),
+            HandlerKind::Handle { path: _, name } => text_bytes(name, seen),
+        }
+    }
+}
+
+impl CaptureTarget {
+    fn heap_bytes(&self, seen: &mut WordSet<usize>) -> usize {
+        match self {
+            CaptureTarget::Event { path: _, filters } => entries_bytes(filters, seen),
+            CaptureTarget::Custom { name, event: _ } => text_bytes(name, seen),
+        }
+    }
+}
+
 /// Why a package cannot run at all.
 #[derive(Debug, Clone, PartialEq)]
 pub enum CompileError {
@@ -580,6 +763,83 @@ impl Program {
             statics.extend(typing.into_statics());
         }
         self.statics = statics;
+    }
+
+    /// About how many heap bytes the program holds, each shared part once
+    /// across the calls that share `seen`: every field, so a new one is
+    /// not left out unweighed.
+    pub(crate) fn heap_bytes(&self, seen: &mut WordSet<usize>) -> usize {
+        let Program {
+            owner,
+            name,
+            files,
+            defs,
+            events,
+            types,
+            entry: _,
+            roots,
+            screens,
+            templates,
+            variables,
+            vendored_variables,
+            data,
+            samples,
+            listens: _,
+            names,
+            statics,
+        } = self;
+        let mut total = text_bytes(owner, seen)
+            + text_bytes(name, seen)
+            + files.capacity() * size_of::<FileDef>()
+            + defs.capacity() * size_of::<Def>()
+            + events.capacity() * size_of::<EventDecl>()
+            + types.heap_bytes(seen)
+            + names.heap_bytes(seen)
+            + statics.heap_bytes(seen);
+        for file in files {
+            total += text_bytes(&file.path, seen) + optional_text_bytes(&file.package, seen);
+        }
+        for event in events {
+            total +=
+                text_bytes(&event.name, seen) + event.payload.as_ref().map_or(0, |ty| ty.heap_bytes(seen));
+        }
+        for map in [roots, screens, templates] {
+            total += map.len() * size_of::<(Rc<str>, DefId)>();
+            for key in map.keys() {
+                total += text_bytes(key, seen);
+            }
+        }
+        for (name, collection) in variables {
+            total += size_of::<(Rc<str>, VariableCollection)>()
+                + text_bytes(name, seen)
+                + collection.heap_bytes(seen);
+        }
+        for (alias, collections) in vendored_variables {
+            total += size_of::<(Rc<str>, BTreeMap<Rc<str>, VariableCollection>)>() + text_bytes(alias, seen);
+            for (name, collection) in collections {
+                total += size_of::<(Rc<str>, VariableCollection)>()
+                    + text_bytes(name, seen)
+                    + collection.heap_bytes(seen);
+            }
+        }
+        for (name, member) in data {
+            total += size_of::<(Rc<str>, DataMember)>()
+                + text_bytes(name, seen)
+                + member.params.capacity() * size_of::<(Rc<str>, Type)>()
+                + member.result.heap_bytes(seen);
+            for (param, ty) in &member.params {
+                total += text_bytes(param, seen) + ty.heap_bytes(seen);
+            }
+        }
+        for (name, options) in samples {
+            total += size_of::<(Rc<str>, Vec<(Rc<str>, Value)>)>()
+                + text_bytes(name, seen)
+                + entries_bytes(options, seen);
+        }
+        for def in defs {
+            total += def.heap_bytes(seen);
+        }
+        total
     }
 
     /// The mode axes the package's and its dependencies' collections

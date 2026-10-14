@@ -96,6 +96,71 @@ pub enum Type {
     Optional(Box<Type>),
 }
 
+/// About how many heap bytes a shared text holds, if `seen` has not
+/// counted it yet.
+fn text_bytes(text: &Rc<str>, seen: &mut crate::base::hash::WordSet<usize>) -> usize {
+    if seen.insert(text.as_ptr() as usize) { 2 * std::mem::size_of::<usize>() + text.len() } else { 0 }
+}
+
+impl TypeName {
+    /// About how many heap bytes its names hold.
+    pub(crate) fn heap_bytes(&self, seen: &mut crate::base::hash::WordSet<usize>) -> usize {
+        self.package.as_ref().map_or(0, |package| text_bytes(package, seen)) + text_bytes(&self.name, seen)
+    }
+}
+
+impl Type {
+    /// About how many heap bytes the type holds below itself, each shared
+    /// part once across the calls that share `seen`.
+    pub(crate) fn heap_bytes(&self, seen: &mut crate::base::hash::WordSet<usize>) -> usize {
+        const RC: usize = 2 * std::mem::size_of::<usize>();
+        let size = std::mem::size_of::<Type>();
+        match self {
+            Type::List(inner)
+            | Type::Map(inner)
+            | Type::Source(inner)
+            | Type::Handle(inner)
+            | Type::Stream(inner)
+            | Type::Optional(inner) => size + inner.heap_bytes(seen),
+            Type::Symbols(members) => {
+                if !seen.insert(Rc::as_ptr(members) as *const u8 as usize) {
+                    return 0;
+                }
+                RC + members.len() * std::mem::size_of::<Rc<str>>()
+                    + members.iter().map(|member| text_bytes(member, seen)).sum::<usize>()
+            }
+            Type::Record(fields) => {
+                if !seen.insert(Rc::as_ptr(fields) as *const u8 as usize) {
+                    return 0;
+                }
+                RC + fields.len() * std::mem::size_of::<Field>()
+                    + fields
+                        .iter()
+                        .map(|field| text_bytes(&field.name, seen) + field.ty.heap_bytes(seen))
+                        .sum::<usize>()
+            }
+            Type::Named(name) => name.heap_bytes(seen),
+            Type::Union(members) => {
+                if !seen.insert(Rc::as_ptr(members) as *const u8 as usize) {
+                    return 0;
+                }
+                RC + members.len() * size
+                    + members.iter().map(|member| member.heap_bytes(seen)).sum::<usize>()
+            }
+            _ => 0,
+        }
+    }
+}
+
+impl NamedType {
+    /// About how many heap bytes the definition holds.
+    pub(crate) fn heap_bytes(&self, seen: &mut crate::base::hash::WordSet<usize>) -> usize {
+        self.name.heap_bytes(seen)
+            + self.key.as_ref().map_or(0, |key| text_bytes(key, seen))
+            + self.definition.heap_bytes(seen)
+    }
+}
+
 /// A named type's definition.
 #[derive(Debug, Clone, PartialEq)]
 pub struct NamedType {

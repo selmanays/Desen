@@ -138,6 +138,9 @@ pub(crate) fn end(cx: &mut Cx<'_>, g: &mut G) -> TaskResult {
         result.effects.extend(follow_up.effects);
     }
     super::requests::collect(cx, g);
+    // Kept drawings fit the engine as the task leaves it, even when no
+    // `expand` follows.
+    cx.w.fit_drawings(g);
     result
 }
 

@@ -2279,3 +2279,580 @@ fn the_properties_panel_follows_edits_to_its_rows_template() {
     );
     assert_eq!(opened, [false, false], "an edited value opened the panel's tree again");
 }
+
+/// 08 §9.1: updating a kept drawing reads again only the things whose
+/// lines may have changed, and every other node is the one it gave before.
+#[test]
+fn an_update_reads_again_only_what_may_have_changed() {
+    let home = "thing home\n  appearance.fill.color: #FFFFFF\n\n  thing title\n    content.text.value: \"Title\"\n\n  \
+        thing list\n\n    thing first\n      content.text.value: \"First\"\n\n    \
+        thing second\n      content.text.value: \"Second\"\n";
+    let mut document = texts(&[("screens/home.dsn", home)]);
+    let target = target(&document, "home");
+    let scope = scope().value();
+    let mut drawings = crate::runtime::canvas::Drawings::default();
+    let draw = |document: &Value, drawings: &mut crate::runtime::canvas::Drawings| {
+        items(&crate::runtime::canvas::expand(document, &target, &scope, None, Some(drawings)).unwrap().0)[0]
+            .clone()
+    };
+    let before = draw(&document, &mut drawings);
+    let command = record(&[
+        ("op", Value::symbol("set")),
+        ("target", text("pages/home.dsn#home/list/second@content.text.value")),
+        ("value", text("Changed")),
+    ]);
+    let (done, _) = crate::editor::run_command(&document, &command, None, None).unwrap();
+    document = field(&done, "document");
+    let reads = || crate::runtime::canvas::PROPERTY_READS.with(std::cell::Cell::get);
+    let read = reads();
+    let after = draw(&document, &mut drawings);
+    assert_eq!(reads() - read, 1, "an update read things whose lines did not change");
+    let shared =
+        |a: &Value, b: &Value| matches!((a, b), (Value::Record(a), Value::Record(b)) if Rc::ptr_eq(a, b));
+    let at = |root: &Value, id: &str| node(root, &format!("pages/home.dsn#home{id}"));
+    assert!(shared(&at(&before, "/title"), &at(&after, "/title")), "an unchanged node was made again");
+    assert!(shared(&at(&before, "/list/first"), &at(&after, "/list/first")));
+    assert!(!shared(&at(&before, "/list/second"), &at(&after, "/list/second")));
+    assert_eq!(property(&at(&after, "/list/second"), "content.text.value"), Some(text("Changed")));
+}
+
+/// 08 §9.1: a thing whose line an earlier thing reads (`@child`) still
+/// gives its own new value when the kept drawing is updated, as opening
+/// the document gives it, and a thing neither reads keeps its node.
+#[test]
+fn a_line_read_by_an_earlier_thing_updates_both() {
+    let home = "thing home\n  content.text.value: @child.content.text.value\n\n  \
+        thing child\n    content.text.value: \"one\"\n\n  thing other\n    content.text.value: \"other\"\n";
+    let mut document = texts(&[("screens/home.dsn", home)]);
+    let target = target(&document, "home");
+    let scope = scope().value();
+    let mut drawings = crate::runtime::canvas::Drawings::default();
+    let draw = |document: &Value, drawings: Option<&mut crate::runtime::canvas::Drawings>| {
+        items(&crate::runtime::canvas::expand(document, &target, &scope, None, drawings).unwrap().0)[0]
+            .clone()
+    };
+    let before = draw(&document, Some(&mut drawings));
+    let command = record(&[
+        ("op", Value::symbol("set")),
+        ("target", text("pages/home.dsn#home/child@content.text.value")),
+        ("value", text("two")),
+    ]);
+    let (done, _) = crate::editor::run_command(&document, &command, None, None).unwrap();
+    document = field(&done, "document");
+    let after = draw(&document, Some(&mut drawings));
+    assert!(after.same(&draw(&document, None)), "the kept drawing differs from opening the document");
+    let at = |root: &Value, id: &str| node(root, &format!("pages/home.dsn#home{id}"));
+    assert_eq!(property(&after, "content.text.value"), Some(text("two")));
+    assert_eq!(property(&at(&after, "/child"), "content.text.value"), Some(text("two")));
+    let shared =
+        |a: &Value, b: &Value| matches!((a, b), (Value::Record(a), Value::Record(b)) if Rc::ptr_eq(a, b));
+    assert!(shared(&at(&before, "/other"), &at(&after, "/other")), "an unchanged node was made again");
+}
+
+/// Every simple constant property value of a template file (a number,
+/// text, color or boolean on a key without arguments), changed: the line
+/// and the new value. Things are visited in tree pre-order.
+fn changed_constants(document: &Value, file: &str) -> Vec<(String, Value)> {
+    let mut out = Vec::new();
+    let root = field(&field(document, "templates"), file);
+    let mut stack = vec![(root, String::new())];
+    while let Some((thing, parent)) = stack.pop() {
+        let Value::Text(name) = field(&thing, "name") else { continue };
+        let path = if parent.is_empty() { name.to_string() } else { format!("{parent}/{name}") };
+        if let Value::Record(members) = field(&thing, "properties") {
+            for (key, member) in members.iter().filter(|(key, _)| !key.contains('(')) {
+                let changed = match field(member, "value") {
+                    Value::Number(n) => Value::Number(n + 1.0),
+                    Value::Text(t) => Value::text(&format!("{t}x")),
+                    Value::Boolean(b) => Value::Boolean(!b),
+                    Value::Color(c) => Value::Color(crate::value::Color { r: c.g, g: c.b, b: c.r, a: c.a }),
+                    _ => continue,
+                };
+                out.push((format!("templates/{file}.dsn#{path}@{key}"), changed));
+            }
+        }
+        for child in children(&thing).into_iter().rev() {
+            stack.push((child, path.clone()));
+        }
+    }
+    out
+}
+
+/// 08 §9.1, the App's own templates: every simple constant value of a
+/// drawn template and of the templates it instantiates, changed one by
+/// one through the editor's `set`, gives the kept drawing what opening
+/// the new document gives. Refused edits are left out; value changes that
+/// no mount read update in place.
+#[test]
+fn the_apps_templates_follow_every_constant_edit_as_opening_them_would() {
+    let pairs: [(&str, &[&str]); 4] = [
+        ("properties-panel", &["properties-panel", "property-group", "property-row"]),
+        ("toolbar", &["toolbar", "tool-button"]),
+        ("layer-row", &["layer-row"]),
+        ("selection-mark", &["selection-mark", "selection-handle"]),
+    ];
+    let mut in_place = 0;
+    for (root, files) in pairs {
+        let mut document = playground();
+        let edits: Vec<(String, Value)> =
+            files.iter().flat_map(|file| changed_constants(&document, file)).collect();
+        let accepted: Vec<(String, Value)> = edits
+            .into_iter()
+            .filter(|(line, value)| {
+                let command =
+                    record(&[("op", Value::symbol("set")), ("target", text(line)), ("value", value.clone())]);
+                let (done, _) = crate::editor::run_command(&document, &command, None, None).unwrap();
+                let ok = field(&done, "refusal") == Value::None;
+                if ok {
+                    document = field(&done, "document");
+                }
+                ok
+            })
+            .collect();
+        let opened = follow_edits(playground(), root, &scope(), &accepted);
+        in_place += opened.iter().filter(|opened| !**opened).count();
+    }
+    assert!(in_place > 20, "only {in_place} edits updated a kept drawing");
+}
+
+/// What an engine's own memory weighs: its graph and things, and the
+/// values its graph and program hold, each once.
+fn engine_bytes(h: &Harness) -> usize {
+    h.rt.g.slot_bytes() + h.rt.w.thing_bytes() + h.rt.w.value_bytes(&h.rt.g)
+}
+
+/// An expression for a text of `15 << (4 * levels)` code points, made in
+/// place with `replace`, so that only what keeps its value holds it.
+fn big_text(letter: char, levels: usize) -> String {
+    let piece = |count: usize| std::iter::repeat_n(letter, count).collect::<String>();
+    let mut made = format!("\"{}\"", piece(15));
+    for _ in 0..levels {
+        made = format!("replace({made}, \"{letter}\", \"{}\")", piece(16));
+    }
+    made
+}
+
+/// 08 §9.1: any engine keeps the drawings its `expand` calls open, with no
+/// setting: a drawing its tasks ask for again with the same inputs is not
+/// opened again. The drawings never weigh more than what the engine holds
+/// itself, after every call and every task: a drawing of a scope only the
+/// call held goes at once, also between the calls of one task, and once
+/// the engine lets go of what it held, the drawings it no longer has room
+/// for go when the task ends. The text the engine holds in its state is
+/// part of its room.
+#[test]
+fn an_engine_keeps_its_drawings_within_its_own_size() {
+    let probe = "thing probe\n  content.text.value: \"drawn\"\n\n  thing a\n    content.text.value: \"a\"\n";
+    let call = |data: &str, seed: &str| {
+        format!(
+            "expand(parse-package(self.data.package.files).document, \"pages/probe.dsn#probe\", {{ \
+            environment: {{}}, modes: {{}}, arguments: {{}}, states: {{}}, data: {data}, statuses: {{}}, \
+            forced: {{}}, now: $opened, seed: {seed} }})[0].properties[\"content.text.value\"]"
+        )
+    };
+    let unread = format!("{{ unread: {} }}", big_text('x', 4));
+    let home = format!(
+        "thing home\n  state.local: {{ $opened: time = now(), $n: number = 0, $held: text = {} }}\n  \
+        interaction.pointer.click: set $n = $n + 1\n  \
+        interaction.pointer.double-click: [set $n = -1, set $held = \"\"]\n  \
+        interaction.pointer.press: set $n = 100\n  interaction.pointer.context: set $n = 200\n  \
+        state.derived: {{\n    $drawn = $n >= 0 ? {} : \"\",\n    \
+        $many = $n == 200 ? map(range(8), $i -> {}) : [],\n  }}\n",
+        big_text('h', 3),
+        call(&format!("$n == 100 ? {unread} : {{}}"), "0"),
+        call(&unread, "$i"),
+    );
+    let sources = [("screens/home.dsn", home.as_str()), ("screens/probe.dsn", probe)];
+    let package = crate::runtime::tests::package("home", &sources);
+    let mut files: Vec<(String, Vec<u8>)> = vec![("package.dsn".to_string(), MANIFEST.as_bytes().to_vec())];
+    files.extend(sources.iter().map(|(path, text)| (path.to_string(), text.as_bytes().to_vec())));
+    let mut rt = Runtime::new(&package).unwrap();
+    rt.set_package_files(files);
+    let mut host: Box<dyn Host> = Box::new(NoHost);
+    let launched = rt.launch(&mut *host, LaunchOptions::headless(7, 1_000.0));
+    let mut h = Harness { rt, host, time: 1_000.0, launched };
+    let home = h.find("screens/home.dsn#home");
+    assert_eq!(h.state(home, "drawn"), text("drawn"));
+    let within = |h: &Harness| {
+        let held = h.rt.w.drawings.held();
+        assert!(held <= engine_bytes(h), "{held} bytes kept in an engine of {}", engine_bytes(h));
+        held
+    };
+    let opens = || crate::runtime::canvas::OPENS.with(std::cell::Cell::get);
+    let before = opens();
+    for _ in 0..3 {
+        h.click(home);
+        assert_eq!(h.state(home, "drawn"), text("drawn"));
+        assert!(within(&h) > 0, "the engine kept no drawing");
+    }
+    assert_eq!(opens(), before, "a drawing asked for again was opened again");
+    let small = within(&h);
+    // A scope of about 1 MiB that only the call held: its drawing goes.
+    h.fire(home, "interaction.pointer.press", Payload::none());
+    assert_eq!(h.state(home, "drawn"), text("drawn"));
+    assert_eq!(opens(), before + 1);
+    assert_eq!(within(&h), small, "the drawing of the large scope stayed");
+    // Eight such calls in one task: each drawing goes before the next call.
+    crate::runtime::canvas::PEAK.with(|peak| peak.set(0));
+    h.fire(home, "interaction.pointer.context", Payload::none());
+    assert_eq!(h.state(home, "many"), Value::list(vec![text("drawn"); 8]));
+    assert_eq!(opens(), before + 9);
+    assert_eq!(within(&h), small);
+    let peak = crate::runtime::canvas::PEAK.with(std::cell::Cell::get);
+    assert!(peak < small + (3 << 20) / 2, "the drawings of one task held {peak} bytes together");
+    // A task that draws nothing and lets the engine's text go.
+    h.fire(home, "interaction.pointer.double-click", Payload::none());
+    assert_eq!(h.state(home, "drawn"), text(""));
+    assert_eq!(within(&h), 0, "a drawing heavier than the engine stayed");
+}
+
+/// 08 §9.1: a drawing whose scope holds 128 MiB the drawing never reads,
+/// in a room of 1 MiB, goes as soon as the room is fitted, whatever else
+/// asks for it; drawings that fit stay.
+#[test]
+fn a_drawing_heavier_than_the_room_goes_at_once() {
+    let document = texts(&[("screens/home.dsn", "thing home\n  content.text.value: \"home\"\n")]);
+    let target = target(&document, "home");
+    let room = 1 << 20;
+    let mut drawings = crate::runtime::canvas::Drawings::default();
+    let small = Scope { seed: 1.0, ..scope() }.value();
+    crate::runtime::canvas::expand(&document, &target, &small, None, Some(&mut drawings)).unwrap();
+    let one = drawings.within(room).held();
+    assert!(one > 0 && one <= room, "{one}");
+    for seed in 2..6u32 {
+        let unread = Value::list(
+            (0..8).map(|part| Value::text(&format!("{seed}{part}{}", "x".repeat(16 << 20)))).collect(),
+        );
+        let scope = Scope { seed: f64::from(seed), data: vec![("unread", unread)], ..scope() }.value();
+        let (node, _, _) =
+            crate::runtime::canvas::expand(&document, &target, &scope, None, Some(&mut drawings)).unwrap();
+        assert_eq!(property(&items(&node)[0], "content.text.value"), Some(text("home")));
+        assert!(drawings.held() >= 128 << 20, "{} bytes: the scope was not weighed", drawings.held());
+        assert_eq!(drawings.within(room).held(), one, "seed {seed}: {} bytes kept", drawings.held());
+    }
+}
+
+/// 08 §9.1: over a long session of drawings with ever new inputs, the kept
+/// drawings never weigh more than the room: the most recently used stay
+/// while they fit, those of one document share its program and document,
+/// and a room smaller than one drawing keeps none.
+#[test]
+fn kept_drawings_stay_within_the_engine_over_a_long_session() {
+    let home = "thing home\n  content.text.value: \"home\"\n\n  thing a\n    content.text.value: \"a\"\n";
+    let document = texts(&[("screens/home.dsn", home)]);
+    let target = target(&document, "home");
+    let draw = |drawings: &mut crate::runtime::canvas::Drawings, now: f64| {
+        let scope = Scope { now, ..scope() }.value();
+        crate::runtime::canvas::expand(&document, &target, &scope, None, Some(drawings)).unwrap();
+    };
+    let mut measure = crate::runtime::canvas::Drawings::default();
+    draw(&mut measure, 1.0);
+    let one = measure.held();
+    draw(&mut measure, 2.0);
+    // What a second drawing of the same document adds: its own part.
+    let own = measure.held() - one;
+    assert!(own > 0 && own < one, "{own} of {one}");
+    let room = one * 5 / 2;
+    let mut drawings = crate::runtime::canvas::Drawings::default();
+    for step in 0..50u32 {
+        draw(&mut drawings, 2_000.0 + f64::from(step));
+        let held = drawings.within(room).held();
+        assert!(held <= room, "step {step}: {held} bytes kept");
+        assert!(held >= drawings.whole(), "step {step}: {held} weighs less than the drawings hold");
+    }
+    let held = drawings.held();
+    assert!(held + own > room, "{held} of {room}: a drawing that fits was let go");
+    let opens = || crate::runtime::canvas::OPENS.with(std::cell::Cell::get);
+    let before = opens();
+    draw(&mut drawings, 2_049.0);
+    assert_eq!(opens(), before, "the most recent drawing was opened again");
+    let mut small = crate::runtime::canvas::Drawings::default();
+    draw(&mut small, 1.0);
+    assert_eq!(small.within(one - 1).held(), 0, "a drawing heavier than the room stayed");
+}
+
+/// 08 §9.1: a kept drawing is weighed by the bytes it holds, its scope
+/// included, not by its nodes: the same small tree with a 1 MiB and an
+/// 8 MiB value in its scope weighs that much more, and only the lighter
+/// one fits a room between them.
+#[test]
+fn a_drawing_is_weighed_by_what_it_holds() {
+    let document = texts(&[("screens/home.dsn", "thing home\n  content.text.value: \"home\"\n")]);
+    let target = target(&document, "home");
+    let scope_with =
+        |bytes: usize| Scope { data: vec![("unread", Value::text(&"x".repeat(bytes)))], ..scope() }.value();
+    let (light, heavy) = (scope_with(1 << 20), scope_with(8 << 20));
+    let held = |scope: &Value, drawings: &mut crate::runtime::canvas::Drawings| {
+        crate::runtime::canvas::expand(&document, &target, scope, None, Some(drawings)).unwrap();
+        drawings.held()
+    };
+    let weigh = |scope: &Value| held(scope, &mut crate::runtime::canvas::Drawings::default());
+    let (one, eight) = (weigh(&light), weigh(&heavy));
+    assert!(one >= 1 << 20, "{one}");
+    assert!(eight >= one + (7 << 20), "{one} and {eight}: the scope's value was not weighed");
+    let room = one + (1 << 20);
+    let mut drawings = crate::runtime::canvas::Drawings::default();
+    assert_eq!(held(&light, &mut drawings), one);
+    assert_eq!(drawings.within(room).held(), one, "a lighter drawing fits the room");
+    assert!(held(&heavy, &mut drawings) >= one + (8 << 20));
+    assert_eq!(drawings.within(room).held(), one, "the heavier drawing stayed, or the lighter one went");
+}
+
+/// 08 §9.1: when the engine's room shrinks, the kept drawings that no
+/// longer fit go at once, also when the next `expand` fails before it
+/// would keep anything.
+#[test]
+fn a_shrinking_engine_lets_kept_drawings_go_at_once() {
+    let document = texts(&[("screens/home.dsn", "thing home\n  content.text.value: \"home\"\n")]);
+    let target = target(&document, "home");
+    let mut drawings = crate::runtime::canvas::Drawings::default();
+    for now in [1.0, 2.0] {
+        let scope = Scope { now, ..scope() }.value();
+        crate::runtime::canvas::expand(&document, &target, &scope, None, Some(&mut drawings)).unwrap();
+    }
+    let both = drawings.held();
+    assert!(both > 0, "the drawings were not kept");
+    assert!(
+        drawings.within(both / 2).held() <= both / 2,
+        "{} bytes kept within {}",
+        drawings.held(),
+        both / 2
+    );
+    let missing = crate::runtime::canvas::expand(
+        &document,
+        "pages/home.dsn#missing",
+        &scope().value(),
+        None,
+        Some(&mut drawings),
+    );
+    assert!(missing.is_err());
+    assert!(drawings.held() <= both / 2);
+}
+
+/// Sets `line` to `value` and returns the new document.
+fn set_line(document: &Value, line: &str, value: Value) -> Value {
+    let command = record(&[("op", Value::symbol("set")), ("target", text(line)), ("value", value)]);
+    let (done, _) = crate::editor::run_command(document, &command, None, None).unwrap();
+    assert_eq!(field(&done, "refusal"), Value::None, "{line}");
+    field(&done, "document")
+}
+
+/// 08 §9.1: a long session that writes "one" and "two" in turn holds the
+/// same tree throughout. The kept drawing's weight follows what it holds:
+/// what an update replaces is taken off once nothing else holds it, so the
+/// weight stays where the whole drawing weighs and never below it, it
+/// keeps fitting a room of two and a half times that, and no edit opens
+/// it again.
+#[test]
+fn a_drawing_edited_back_and_forth_keeps_its_weight() {
+    let home = "thing home\n  content.text.value: \"one\"\n\n  thing a\n    content.text.value: \"a\"\n";
+    let mut document = texts(&[("screens/home.dsn", home)]);
+    let target = target(&document, "home");
+    let scope = scope().value();
+    let mut drawings = crate::runtime::canvas::Drawings::default();
+    crate::runtime::canvas::expand(&document, &target, &scope, None, Some(&mut drawings)).unwrap();
+    let whole = drawings.held();
+    let room = whole * 5 / 2;
+    let opens = || crate::runtime::canvas::OPENS.with(std::cell::Cell::get);
+    let before = opens();
+    for step in 0..400u64 {
+        let value = if step % 2 == 0 { "two" } else { "one" };
+        document = set_line(&document, "pages/home.dsn#home@content.text.value", text(value));
+        let (node, _, _) =
+            crate::runtime::canvas::expand(&document, &target, &scope, None, Some(&mut drawings)).unwrap();
+        assert_eq!(property(&items(&node)[0], "content.text.value"), Some(text(value)));
+        let held = drawings.within(room).held();
+        assert!(held > 0, "step {step}: the drawing was let go");
+        assert!(held >= drawings.whole(), "step {step}: weighs {held}, less than it holds");
+        assert!(held.abs_diff(whole) <= whole / 16, "step {step}: weighs {held} against {whole}");
+    }
+    assert_eq!(opens(), before, "an edit opened the tree again");
+}
+
+/// Opens `root` of `document` under `scope`, edits `line` to `value`, and
+/// follows the edit; returns the drawings and the tree before and after.
+fn follow_one_edit(
+    document: &Value,
+    root: &str,
+    scope: &Value,
+    line: &str,
+    value: Value,
+) -> (crate::runtime::canvas::Drawings, Value, Value) {
+    let target = target(document, root);
+    let mut drawings = crate::runtime::canvas::Drawings::default();
+    let draw = |document: &Value, drawings: Option<&mut crate::runtime::canvas::Drawings>| {
+        items(&crate::runtime::canvas::expand(document, &target, scope, None, drawings).unwrap().0)[0].clone()
+    };
+    let before = draw(document, Some(&mut drawings));
+    assert!(drawings.held() >= drawings.whole());
+    let edited = set_line(document, line, value);
+    let opens = || crate::runtime::canvas::OPENS.with(std::cell::Cell::get);
+    let opened = opens();
+    let after = draw(&edited, Some(&mut drawings));
+    assert_eq!(opens(), opened, "the edit opened the tree again");
+    assert!(after.same(&draw(&edited, None)), "the kept drawing differs from the opened one");
+    (drawings, before, after)
+}
+
+/// 08 §9.1: a kept drawing never weighs less than it holds. A template's
+/// root shows a 512 KiB argument the scope still holds; an edit of the
+/// root's line to a short literal lets the line's value go, not the
+/// argument, and a room of one byte less than it holds lets it go.
+#[test]
+fn a_kept_drawing_never_weighs_less_than_it_holds() {
+    let children: String =
+        (0..1000).map(|i| format!("\n  thing c{i}\n    content.text.value: \"child {i}\"\n")).collect();
+    let label = format!(
+        "thing label\n  structure.template: true\n  structure.parameters: {{ $label: text = \"\" }}\n  \
+        content.text.value: $label\n{children}"
+    );
+    let document = texts(&[("screens/home.dsn", "thing home\n"), ("templates/label.dsn", &label)]);
+    let x = Value::text(&"x".repeat(512 << 10));
+    let scope = Scope { arguments: vec![("label", x.clone())], ..scope() }.value();
+    let (mut drawings, before, after) = follow_one_edit(
+        &document,
+        "label",
+        &scope,
+        "templates/label.dsn#label@content.text.value",
+        text("small"),
+    );
+    assert_eq!(property(&before, "content.text.value"), Some(x));
+    assert_eq!(property(&after, "content.text.value"), Some(text("small")));
+    assert_eq!(field(&after, "diagnostics"), Value::list(vec![]));
+    let child = |tree: &Value| items(&field(tree, "children"))[0].clone();
+    let (Value::Record(a), Value::Record(b)) = (child(&before), child(&after)) else { panic!() };
+    assert!(Rc::ptr_eq(&a, &b), "an unchanged child was made again");
+    let (held, whole) = (drawings.held(), drawings.whole());
+    assert!(held >= whole, "the drawings weigh {held} and hold {whole}");
+    assert_eq!(drawings.within(whole - 1).held(), 0, "a room smaller than what it holds kept the drawing");
+}
+
+/// 08 §9.1: a literal an unchanged thing still holds from the program the
+/// drawing was opened with stays weighed when an edit moves the drawing to
+/// a new program.
+#[test]
+fn an_old_literal_an_unchanged_thing_holds_stays_weighed() {
+    let big = "y".repeat(512 << 10);
+    let home = format!(
+        "thing home\n  content.text.value: \"one\"\n\n  thing a\n    content.text.value: \"{big}\"\n"
+    );
+    let document = texts(&[("screens/home.dsn", &home)]);
+    let (drawings, _, after) = follow_one_edit(
+        &document,
+        "home",
+        &scope().value(),
+        "pages/home.dsn#home@content.text.value",
+        text("two"),
+    );
+    assert_eq!(property(&after, "content.text.value"), Some(text("two")));
+    let (held, whole) = (drawings.held(), drawings.whole());
+    assert!(held >= whole, "the drawings weigh {held} and hold {whole}");
+}
+
+/// 08 §9.1: an example argument the scope's argument overrides is held by
+/// the drawing's canvas, not by its tree; it stays weighed when an edit
+/// moves the drawing to a new program.
+#[test]
+fn an_example_the_scope_overrides_stays_weighed() {
+    let big = "z".repeat(512 << 10);
+    let card = format!(
+        "thing card\n  structure.template: true\n  structure.parameters: {{ $label: text = \"\" }}\n  \
+        structure.example: [{{ name: a, arguments: {{ label: \"{big}\" }} }}]\n  content.text.value: $label\n\n  \
+        thing mark\n    content.text.value: \"one\"\n"
+    );
+    let document = texts(&[("screens/home.dsn", "thing home\n"), ("templates/card.dsn", &card)]);
+    let scope = Scope { example: Some("a"), arguments: vec![("label", text("x"))], ..scope() }.value();
+    let (drawings, _, after) = follow_one_edit(
+        &document,
+        "card",
+        &scope,
+        "templates/card.dsn#card/mark@content.text.value",
+        text("two"),
+    );
+    assert_eq!(property(&after, "content.text.value"), Some(text("x")));
+    let (held, whole) = (drawings.held(), drawings.whole());
+    assert!(held >= whole, "the drawings weigh {held} and hold {whole}");
+}
+
+/// 08 §9.1: drawings of one document hold its program and document once:
+/// together they weigh less than each kept alone, never less than they
+/// hold.
+#[test]
+fn drawings_of_one_document_count_its_program_and_document_once() {
+    let document = tab();
+    let target = target(&document, "tab");
+    let alone = |example: &'static str| {
+        let mut drawings = crate::runtime::canvas::Drawings::default();
+        let scope = Scope { example: Some(example), ..scope() }.value();
+        crate::runtime::canvas::expand(&document, &target, &scope, None, Some(&mut drawings)).unwrap();
+        drawings.held()
+    };
+    let mut drawings = crate::runtime::canvas::Drawings::default();
+    for example in ["inactive", "active"] {
+        let scope = Scope { example: Some(example), ..scope() }.value();
+        crate::runtime::canvas::expand(&document, &target, &scope, None, Some(&mut drawings)).unwrap();
+    }
+    let held = drawings.held();
+    assert!(held < alone("inactive") + alone("active"), "{held}: the shared parts were counted twice");
+    let parts = drawings.parts();
+    let (document, program) = (parts[0].1, parts[0].2);
+    assert_eq!(held, parts.iter().map(|(own, _, _)| own).sum::<usize>() + document + program);
+    assert!(held >= drawings.whole());
+}
+
+/// 08 §9.1: a document part the new document holds anew, equal to the
+/// old one, counts for what its new allocation holds, larger than the old
+/// one here.
+#[test]
+fn a_document_part_made_anew_is_weighed() {
+    let home = "thing home\n  content.text.value: \"one\"\n";
+    let document = texts(&[("screens/home.dsn", home)]);
+    let target = target(&document, "home");
+    let scope = scope().value();
+    let mut drawings = crate::runtime::canvas::Drawings::default();
+    crate::runtime::canvas::expand(&document, &target, &scope, None, Some(&mut drawings)).unwrap();
+    let edited = set_line(&document, "pages/home.dsn#home@content.text.value", text("two"));
+    let Value::Record(fields) = &edited else { panic!() };
+    let mut fields = (**fields).clone();
+    assert_eq!(fields.get("images"), Some(&Value::list(vec![])));
+    fields.insert(Rc::from("images"), Value::list(Vec::with_capacity(1 << 16)));
+    let edited = Value::record(fields);
+    let opens = || crate::runtime::canvas::OPENS.with(std::cell::Cell::get);
+    let before = opens();
+    crate::runtime::canvas::expand(&edited, &target, &scope, None, Some(&mut drawings)).unwrap();
+    assert_eq!(opens(), before, "the edit opened the tree again");
+    let document = drawings.parts()[0].1;
+    assert!(document >= (1 << 16) * std::mem::size_of::<Value>(), "{document}: the new list was not counted");
+    assert!(drawings.held() >= drawings.whole());
+}
+
+/// 08 §9.1: a value an edit replaces while something else still holds it
+/// stays counted, and is taken off once nothing but the drawing's release
+/// list holds it.
+#[test]
+fn a_released_value_is_taken_off_once_nothing_else_holds_it() {
+    let big = "w".repeat(512 << 10);
+    let home =
+        format!("thing home\n  content.text.value: \"{big}\"\n\n  thing a\n    content.text.value: \"a\"\n");
+    let document = texts(&[("screens/home.dsn", &home)]);
+    let (mut drawings, _, _) = follow_one_edit(
+        &document,
+        "home",
+        &scope().value(),
+        "pages/home.dsn#home@content.text.value",
+        text("a"),
+    );
+    let held = drawings.held();
+    assert!(held >= drawings.whole());
+    // Other documents push the edited one's programs out of the compile
+    // cache; the old literal is then held by the release list alone.
+    for i in 0..16 {
+        let other = texts(&[("screens/home.dsn", &format!("thing home\n  content.text.value: \"{i}\"\n"))]);
+        crate::runtime::canvas::expand(&other, &target(&other, "home"), &scope().value(), None, None)
+            .unwrap();
+    }
+    drawings.drain();
+    let drained = drawings.held();
+    assert!(drained + (512 << 10) <= held, "{held} then {drained}: the released literal was not taken off");
+    assert!(drained >= drawings.whole());
+}

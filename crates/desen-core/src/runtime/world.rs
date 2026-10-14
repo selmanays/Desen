@@ -247,6 +247,40 @@ impl LeafNodes {
         self.nodes.clear();
         self.presence = None;
     }
+
+    /// The bytes of its table.
+    fn bytes(&self) -> usize {
+        self.nodes.capacity() * std::mem::size_of::<Option<NodeId>>()
+    }
+}
+
+impl DeclNodes {
+    /// The bytes of its tables.
+    fn bytes(&self) -> usize {
+        (self.params.capacity() + self.locals.capacity() + self.derived.capacity() + self.sources.capacity())
+            * std::mem::size_of::<NodeId>()
+    }
+}
+
+impl ThingRec {
+    /// The bytes of its tables, each at its own element size; a B-tree
+    /// counts its entries only, which its nodes hold at least.
+    fn table_bytes(&self) -> usize {
+        use std::mem::size_of;
+        self.children.capacity() * size_of::<SlotId>()
+            + self.lexical.capacity() * size_of::<SlotId>()
+            + self.own.bytes()
+            + self.template_decls.bytes()
+            + self.leaves.bytes()
+            + self.effective.len() * size_of::<(Leaf, NodeId)>()
+            + self.lines.len() * size_of::<((LayerKind, usize), NodeId)>()
+            + self.spreads.len() * size_of::<(LayerKind, NodeId)>()
+            + self.readouts.len() * size_of::<(&'static str, NodeId)>()
+            + self.binds.len() * size_of::<(Leaf, NodeId)>()
+            + self.holds.len() * size_of::<(Leaf, (NodeId, Value))>()
+            + self.moved.len() * size_of::<(Leaf, NodeId)>()
+            + self.watchers.capacity() * size_of::<WatcherId>()
+    }
 }
 
 #[derive(Debug)]
@@ -299,6 +333,11 @@ pub(crate) struct NodeKinds {
 }
 
 impl NodeKinds {
+    /// The bytes of its table.
+    pub fn bytes(&self) -> usize {
+        self.kinds.capacity() * std::mem::size_of::<Option<(NodeId, NodeKind)>>()
+    }
+
     pub fn insert(&mut self, id: NodeId, kind: NodeKind) {
         let index = id.index();
         if self.kinds.len() <= index {
@@ -767,6 +806,11 @@ pub(crate) struct World {
     pub exact: bool,
     /// The drawings this engine's `expand` calls keep (08 §9.1).
     pub drawings: super::canvas::Drawings,
+    /// In a kept drawing's runtime, the results an update replaced, for
+    /// the drawing to let them go.
+    pub replaced: Vec<Value>,
+    /// The engine's program and the bytes it holds, once weighed.
+    pub program_bytes: Option<(std::rc::Weak<Program>, usize)>,
 }
 
 /// What `expand`'s scope gives the tree it opens (08 §9.1–§9.2). The canvas
@@ -808,6 +852,48 @@ pub(crate) struct CanvasEnvironment {
 }
 
 impl Canvas {
+    /// About how many heap bytes its records, contexts and example hold.
+    fn heap_bytes(&self, seen: &mut crate::base::hash::WordSet<usize>) -> usize {
+        use std::mem::size_of;
+        let Canvas {
+            environments,
+            contexts,
+            arguments,
+            states,
+            example_states,
+            data,
+            statuses,
+            forced,
+            modes,
+            example,
+            missing: _,
+        } = self;
+        let mut total = [environments, arguments, states, data, statuses, forced, modes]
+            .into_iter()
+            .map(|record| record.heap_bytes(seen))
+            .sum::<usize>()
+            + contexts.len() * size_of::<(CopyId, Rc<CanvasEnvironment>)>()
+            + example_states.len() * size_of::<(Rc<str>, (DefId, Value))>();
+        for context in contexts.values() {
+            if seen.insert(Rc::as_ptr(context) as *const u8 as usize) {
+                total += 2 * size_of::<usize>()
+                    + size_of::<CanvasEnvironment>()
+                    + context.readouts.len() * size_of::<(&'static str, Value)>()
+                    + context.readouts.values().map(|value| value.heap_bytes(seen)).sum::<usize>();
+            }
+        }
+        for (name, (_, value)) in example_states {
+            total += Value::text_bytes(name, seen) + value.heap_bytes(seen);
+        }
+        if let Some(crate::compile::Example { name, arguments, states, forced }) = example {
+            total += name.as_ref().map_or(0, |name| Value::text_bytes(name, seen));
+            for value in [arguments, states, forced].into_iter().flatten() {
+                total += value.heap_bytes(seen);
+            }
+        }
+        total
+    }
+
     /// A forced readout of a thing: its own entry, then `"*"`'s.
     pub fn forced(&self, identity: &str, path: &str) -> Option<Value> {
         [identity, "*"].into_iter().find_map(|at| self.forced_at(at, path))
@@ -840,6 +926,122 @@ impl World {
             .get_mut(r.index as usize)
             .filter(|e| e.generation == r.generation)
             .and_then(|e| e.rec.as_mut())
+    }
+
+    /// Fits the kept drawings to what the engine itself holds, counted
+    /// from below without walking its values: its graph's slots, its
+    /// program, and the results its graph alone holds as last weighed;
+    /// when those are not room enough, also its thing tables and the
+    /// results that changed since they were weighed. The drawings that do
+    /// not fit go, the least recently used first (08 §9.1).
+    pub(crate) fn fit_drawings(&mut self, g: &mut G) {
+        self.drawings.drain();
+        let held = self.drawings.held();
+        let mut room = g.slot_bytes() + self.program_bytes() + g.sole_bytes();
+        if held > room {
+            room += self.thing_bytes();
+        }
+        if held > room {
+            // Values a running evaluation still holds count as shared:
+            // weighing them now can only find less than they hold.
+            let weighed = g.sole_bytes();
+            room = room - weighed + g.settle_sole(Value::sole_bytes);
+        }
+        self.drawings.within(room);
+    }
+
+    /// The bytes the engine's program holds, weighed once a program.
+    fn program_bytes(&mut self) -> usize {
+        if let Some((program, bytes)) = &self.program_bytes
+            && program.upgrade().is_some_and(|program| Rc::ptr_eq(&program, &self.program))
+        {
+            return *bytes;
+        }
+        let bytes = self.program.heap_bytes(&mut crate::base::hash::WordSet::default());
+        self.program_bytes = Some((Rc::downgrade(&self.program), bytes));
+        bytes
+    }
+
+    /// About how many bytes the values the engine's graph and program hold
+    /// take, each shared value once, with the graph's tables.
+    #[cfg(test)]
+    pub(crate) fn value_bytes(&self, g: &G) -> usize {
+        let mut seen = crate::base::hash::WordSet::default();
+        g.footprint(|value| value.heap_bytes(&mut seen)) + self.program.heap_bytes(&mut seen)
+    }
+
+    /// The bytes of the thing table: each thing's record and its tables,
+    /// each at its own element size.
+    pub fn thing_bytes(&self) -> usize {
+        self.things.capacity() * std::mem::size_of::<ThingEntry>()
+            + self
+                .things
+                .iter()
+                .filter_map(|entry| entry.rec.as_ref())
+                .map(ThingRec::table_bytes)
+                .sum::<usize>()
+    }
+
+    /// About how many bytes the world holds beside its graph and program:
+    /// its tables at their element sizes and the values in them, each
+    /// shared value once across the calls that share `seen`. A kept
+    /// drawing's runtime is weighed this way.
+    pub(crate) fn heap_bytes(&self, seen: &mut crate::base::hash::WordSet<usize>) -> usize {
+        use std::mem::size_of;
+        let text = Value::text_bytes;
+        let mut total = self.thing_bytes()
+            + (self.free_things.capacity()
+                + self.free_slots.capacity()
+                + self.free_copies.capacity()
+                + self.free_watchers.capacity())
+                * size_of::<u32>()
+            + self.slots.capacity() * size_of::<Option<Slot>>()
+            + self.copies.capacity() * size_of::<Option<Copy>>()
+            + self.watchers.capacity() * size_of::<Option<Watcher>>()
+            + self.nodes.bytes()
+            + self.leaf_info.capacity() * size_of::<Option<Rc<LeafInfo>>>()
+            + self.fixed_leaves.capacity() * size_of::<Vec<Option<Option<Value>>>>()
+            + self.globals.len() * size_of::<(&'static str, NodeId)>()
+            + self.readout_epochs.len() * size_of::<(&'static str, NodeId)>()
+            + self.environment_reads.len() * size_of::<&'static str>();
+        for thing in self.things.iter().filter_map(|entry| entry.rec.as_ref()) {
+            total += text(&thing.identity, seen);
+            for (_, value) in thing.holds.values() {
+                total += value.heap_bytes(seen);
+            }
+        }
+        for slot in self.slots.iter().flatten() {
+            total += slot.arguments.as_ref().map_or(0, |arguments| arguments.heap_bytes(seen))
+                + slot
+                    .applied_source
+                    .as_ref()
+                    .map_or(0, |(_, list)| Value::List(list.clone()).heap_bytes(seen))
+                + slot.copies.capacity() * size_of::<CopyId>();
+        }
+        for copy in self.copies.iter().flatten() {
+            total += copy.key.heap_bytes(seen) + copy.params.capacity() * size_of::<NodeId>();
+        }
+        for watcher in self.watchers.iter().flatten() {
+            total += watcher.baseline.heap_bytes(seen) + watcher.previous.heap_bytes(seen);
+        }
+        for info in self.leaf_info.iter().flatten() {
+            if seen.insert(Rc::as_ptr(info) as *const u8 as usize) {
+                total += 2 * size_of::<usize>()
+                    + size_of::<LeafInfo>()
+                    + info.default.heap_bytes(seen)
+                    + info.ty.as_ref().map_or(0, |ty| ty.heap_bytes(seen));
+            }
+        }
+        for leaves in &self.fixed_leaves {
+            total += leaves.capacity() * size_of::<Option<Option<Value>>>();
+            for value in leaves.iter().flatten().flatten() {
+                total += value.heap_bytes(seen);
+            }
+        }
+        if let Some(canvas) = &self.canvas {
+            total += size_of::<Canvas>() + canvas.heap_bytes(seen);
+        }
+        total
     }
 
     pub fn is_mounted(&self, r: ThingRef) -> bool {

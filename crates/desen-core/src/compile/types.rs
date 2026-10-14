@@ -19,6 +19,29 @@ pub struct ProgramTypes {
 }
 
 impl ProgramTypes {
+    /// About how many heap bytes the types hold.
+    pub(crate) fn heap_bytes(&self, seen: &mut crate::base::hash::WordSet<usize>) -> usize {
+        let ProgramTypes { package, vendored, engine } = self;
+        let text = |text: &Rc<str>, seen: &mut crate::base::hash::WordSet<usize>| {
+            if seen.insert(text.as_ptr() as usize) {
+                2 * std::mem::size_of::<usize>() + text.len()
+            } else {
+                0
+            }
+        };
+        let mut total = engine.heap_bytes(seen);
+        for (name, named) in package {
+            total += std::mem::size_of::<(Rc<str>, NamedType)>() + text(name, seen) + named.heap_bytes(seen);
+        }
+        for ((alias, name), named) in vendored {
+            total += std::mem::size_of::<((Rc<str>, Rc<str>), NamedType)>()
+                + text(alias, seen)
+                + text(name, seen)
+                + named.heap_bytes(seen);
+        }
+        total
+    }
+
     pub fn new(package: &Package) -> ProgramTypes {
         let mut types = BTreeMap::new();
         let decls = package

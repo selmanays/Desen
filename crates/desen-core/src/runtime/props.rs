@@ -45,6 +45,12 @@ impl Compute<Value, EvalError, Rc<str>> for Cx<'_> {
         if self.w.exact { kept.same(new) } else { kept == new }
     }
 
+    fn replaced(&mut self, old: Value) {
+        if self.w.exact {
+            self.w.replaced.push(old);
+        }
+    }
+
     fn compute(&mut self, g: &mut G, node: NodeId) -> Result<Value, ReadError<EvalError>> {
         #[cfg(test)]
         COMPUTATIONS.with(|runs| {

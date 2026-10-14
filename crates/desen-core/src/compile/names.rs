@@ -31,6 +31,18 @@ pub(super) struct NameCache {
 }
 
 impl NameCache {
+    /// About how many heap bytes its resolutions hold.
+    pub(super) fn heap_bytes(&self, seen: &mut crate::base::hash::WordSet<usize>) -> usize {
+        self.resolved
+            .iter()
+            .map(|((_, name), path)| {
+                std::mem::size_of::<((DefId, Rc<str>), Option<NamePath>)>()
+                    + crate::value::Value::text_bytes(name, seen)
+                    + path.as_ref().map_or(0, |path| path.down.capacity() * std::mem::size_of::<DefId>())
+            })
+            .sum()
+    }
+
     pub(super) fn build(program: &Program) -> NameCache {
         let mut cache = NameCache::default();
         for def in &program.defs {

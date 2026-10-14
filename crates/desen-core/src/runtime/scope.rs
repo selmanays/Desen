@@ -693,6 +693,7 @@ impl Env for Scope<'_, '_> {
             keeps.then_some(&mut drawings),
         );
         self.cx.w.drawings = drawings;
+        self.cx.w.fit_drawings(self.g);
         let (node, bytes, reads) = opened?;
         for path in reads {
             self.global_readout(path, None)?;

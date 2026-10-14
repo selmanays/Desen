@@ -328,6 +328,9 @@ impl Runtime {
     /// Lowers a package that passed `check` into a runtime ready to launch.
     pub fn new(package: &Package) -> Result<Runtime, CompileError> {
         let mut runtime = Runtime::with_program(Rc::new(Program::new(package)?));
+        // An engine fits the drawings it keeps to what its own results hold
+        // alone, among the rest of its memory.
+        runtime.g.track_sole();
         runtime.set_bindings(package, None);
         Ok(runtime)
     }
@@ -415,6 +418,8 @@ impl Runtime {
             canvas: None,
             exact: false,
             drawings: canvas::Drawings::default(),
+            program_bytes: None,
+            replaced: Vec::new(),
         };
         Runtime {
             g,

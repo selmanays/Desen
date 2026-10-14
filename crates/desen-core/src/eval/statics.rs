@@ -57,6 +57,14 @@ pub struct Statics {
 }
 
 impl Statics {
+    /// About how many heap bytes the facts hold, each shared part once in
+    /// `seen`.
+    pub(crate) fn heap_bytes(&self, seen: &mut crate::base::hash::WordSet<usize>) -> usize {
+        // A B-tree's nodes hold at least its entries.
+        let entry = std::mem::size_of::<(usize, (Value, NodeStatics))>();
+        self.nodes.len() * entry + self.nodes.values().map(|(node, _)| node.heap_bytes(seen)).sum::<usize>()
+    }
+
     /// The facts of `node`.
     pub fn get(&self, node: &Node) -> Option<&NodeStatics> {
         self.nodes.get(&span_addr(node)).map(|(_, statics)| statics)

@@ -53,6 +53,16 @@ struct LeafSlots {
 }
 
 impl LeafSources {
+    /// About how many heap bytes its tables hold.
+    pub(crate) fn heap_bytes(&self) -> usize {
+        let LeafSources { leaves, first_block: _, slots, ends, sources, assigned_binds } = self;
+        leaves.capacity() * std::mem::size_of::<Leaf>()
+            + slots.capacity() * std::mem::size_of::<LeafSlots>()
+            + ends.capacity() * std::mem::size_of::<u32>()
+            + sources.capacity() * std::mem::size_of::<Source>()
+            + assigned_binds.capacity() * std::mem::size_of::<Leaf>()
+    }
+
     /// The sources of a definition's things: its own layer and, for an
     /// instance root, its template root's layer.
     pub fn new(own: &Layer, template: Option<&Layer>) -> LeafSources {
