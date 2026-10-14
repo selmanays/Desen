@@ -1288,18 +1288,51 @@ fn read_scope(scope: &Value) -> EvalResult<Value> {
         .map_err(|_| EvalError::new("R7006", "The scope does not fit `desen::Scope`."))
 }
 
-/// The parts of the compiled `document`'s weight, and what the allocator
-/// gives the `Rc` of a compiled document.
+/// The parts of the compiled `document`'s weight, and what letting each
+/// part go gives back to the allocator, the caches emptied first.
 #[cfg(test)]
-pub(crate) fn compiled_parts(document: &Value) -> (Vec<(&'static str, usize)>, usize) {
+pub(crate) fn compiled_parts(document: &Value) -> (Vec<(&'static str, usize)>, Vec<(&'static str, usize)>) {
     let (compiled, _) = compile(document).unwrap_or_else(|error| panic!("{error:?}"));
+    clear_cache();
+    crate::check::clear_cache();
+    crate::editor::clear_cache();
     let mut parts = Vec::new();
     compiled.parts(&mut |name, bytes| parts.push((name, bytes)));
+    let freed = |before: isize| usize::try_from(before - desen_counting_allocator::held()).unwrap_or(0);
     let before = desen_counting_allocator::held();
-    let made = Rc::<std::mem::MaybeUninit<Compiled>>::new_uninit();
+    let Ok(Compiled { program, diagnostics, bytes: _ }) = Rc::try_unwrap(compiled) else {
+        panic!("something else holds the compiled document")
+    };
+    let compiled = freed(before);
+    let before = desen_counting_allocator::held();
+    let Ok(program) = Rc::try_unwrap(program) else { panic!("something else holds the program") };
+    let program_box = freed(before);
+    let before = desen_counting_allocator::held();
+    drop(program);
+    let program = freed(before);
+    assert_eq!(Rc::strong_count(&diagnostics), 1, "something else holds the diagnostics");
+    let before = desen_counting_allocator::held();
+    drop(diagnostics);
+    let diagnostics = freed(before);
+    (
+        parts,
+        vec![
+            ("compiled", compiled),
+            ("program box", program_box),
+            ("program", program),
+            ("diagnostics", diagnostics),
+        ],
+    )
+}
+
+/// What the allocator gives a list of one kept drawing.
+#[cfg(test)]
+pub(crate) fn drawing_slot() -> usize {
+    let before = desen_counting_allocator::held();
+    let list = Vec::<Drawing>::with_capacity(1);
     let allocated = usize::try_from(desen_counting_allocator::held() - before).unwrap_or(0);
-    drop(made);
-    (parts, allocated)
+    drop(list);
+    allocated
 }
 
 /// The compiled document, from the cache when the same document was

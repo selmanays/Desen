@@ -3351,44 +3351,64 @@ fn a_drawings_requests_are_weighed() {
     assert!(counted >= freed, "the requests weigh {counted} and hold {freed}");
 }
 
-/// 08 §9.1: a kept drawing's program counts its own allocation and its
-/// program's, at least what the allocator gives each.
+/// 08 §9.1: a kept drawing's program counts its own allocation, its
+/// program's and its diagnostics', at least what letting each go gives
+/// back.
 #[test]
 fn a_programs_allocations_are_weighed() {
-    let document = texts(&[("screens/home.dsn", "thing home\n  content.text.value: \"home\"\n")]);
-    let (parts, compiled) = crate::runtime::canvas::compiled_parts(&document);
-    let part = |name: &str| parts.iter().find(|(part, _)| *part == name).map_or(0, |(_, bytes)| *bytes);
-    let before = desen_counting_allocator::held();
-    let made = Rc::<std::mem::MaybeUninit<crate::compile::Program>>::new_uninit();
-    let program = usize::try_from(desen_counting_allocator::held() - before).unwrap_or(0);
-    drop(made);
-    assert!(compiled > 0 && program > 0);
-    assert!(
-        part("compiled") >= compiled,
-        "the compiled document weighs {} and holds {compiled}",
-        part("compiled")
-    );
-    assert!(
-        part("program box") >= program,
-        "the program's box weighs {} and holds {program}",
-        part("program box")
-    );
+    let home = "thing home\n  identity.tags: [a, b]\n  content.text.value: \"home\"\n";
+    let plain = texts(&[("screens/home.dsn", home)]);
+    // Tags written as an expression give a warning, so the diagnostics
+    // hold one.
+    let Value::Record(original) = &plain else { panic!("a record") };
+    let Ok(written) = crate::eval::package_map::written_value(&plain) else { panic!("a document") };
+    let mut package = written.package;
+    let tree = package.pages.get_mut("home").unwrap().tree_mut("home").unwrap();
+    let root = tree.things.iter().position(|thing| &*thing.name == "home").unwrap();
+    tree.things[root].properties[0].1.value =
+        Value::expr(crate::syntax::node::Node::List { items: vec![Value::symbol("a"), Value::symbol("b")] });
+    let document = crate::eval::package_map::with_package(original, &package);
+    let (parts, freed) = crate::runtime::canvas::compiled_parts(&document);
+    assert_eq!(freed.len(), 4);
+    for (name, freed) in freed {
+        let counted = parts.iter().find(|(part, _)| *part == name).map_or(0, |(_, bytes)| *bytes);
+        assert!(freed > 0, "letting the {name} go gave nothing back");
+        assert!(counted >= freed, "the {name} weighs {counted} and holds {freed}");
+    }
+    let diagnostics = parts.iter().find(|(part, _)| *part == "diagnostics").map_or(0, |(_, bytes)| *bytes);
+    assert!(diagnostics > 2 * std::mem::size_of::<usize>(), "the document gave no warning");
 }
 
-/// 08 §9.1: a kept drawing's runtime holds an allocation of its own
-/// beside its world and graph; its weight counts at least what letting it
-/// go gives back.
+/// 08 §9.1: a kept drawing's runtime holds allocations of its own beside
+/// its world and graph: its read owner and its list of retainers' reports.
+/// A kept drawing's runtime starts no reports, but the list is weighed all
+/// the same. Its weight counts at least what letting them go gives back.
 #[test]
 fn a_drawings_runtime_is_weighed() {
     let mut drawings = kept("thing home\n  content.text.value: \"home\"\n");
+    let reports = crate::runtime::Reports::new();
+    drawings.newest_runtime().take_touched(&reports);
     let counted = drawings.newest_part("runtime");
-    // Made before, so that only the drawing's own is measured.
+    // Made before, so that only the drawing's own are measured.
     let spare = Rc::new(());
-    let owner = std::mem::replace(&mut drawings.newest_runtime().read_owner, spare);
+    let runtime = drawings.newest_runtime();
+    let owner = std::mem::replace(&mut runtime.read_owner, spare);
+    let list = std::mem::take(&mut runtime.reports);
     assert_eq!(Rc::strong_count(&owner), 1, "something else holds the drawing's read owner");
-    let freed = freed(owner);
-    assert!(freed > 0);
+    assert_eq!(list.len(), 1, "the retainer's reports were not started");
+    let freed = freed(owner) + freed(list);
     assert!(counted >= freed, "the runtime weighs {counted} and holds {freed}");
+}
+
+/// 08 §9.1: the slot a kept drawing takes in the list of kept drawings
+/// weighs at least what the allocator gives it.
+#[test]
+fn a_drawings_slot_is_weighed() {
+    let drawings = kept("thing home\n  content.text.value: \"home\"\n");
+    let slot = crate::runtime::canvas::drawing_slot();
+    let counted = drawings.newest_part("drawing");
+    assert!(slot > 0);
+    assert!(counted >= slot, "the drawing's slot weighs {counted} and holds {slot}");
 }
 
 /// 08 §9.1: the list of kept drawings holds no slot for a drawing that
