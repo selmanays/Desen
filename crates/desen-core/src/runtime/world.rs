@@ -995,10 +995,9 @@ impl World {
     pub(crate) fn fit_drawings(&mut self, g: &mut G) {
         self.drawings.drain();
         let held = self.drawings.held();
-        if held == 0 {
-            return;
-        }
-        let room = self.room(g, held);
+        // With nothing held there is no room to find; fitting still gives
+        // back the slots of drawings that went.
+        let room = if held == 0 { 0 } else { self.room(g, held) };
         self.drawings.fit(room);
     }
 
@@ -1313,6 +1312,67 @@ impl World {
         part("drawings", drawings.held());
         let replaced_held = replaced.iter().map(|value| value.heap_bytes(seen)).sum::<usize>();
         part("replaced", replaced.capacity() * size_of::<Value>() + replaced_held);
+    }
+
+    /// Lets the part `name` (`weigh_parts`) go alone: what the allocator
+    /// gets back.
+    #[cfg(test)]
+    pub(crate) fn let_part_go(&mut self, name: &str) -> usize {
+        use super::canvas::let_go;
+        match name {
+            "things" => let_go(&mut self.things, Vec::new()),
+            "free lists" => {
+                let_go(&mut self.free_things, Vec::new())
+                    + let_go(&mut self.free_slots, Vec::new())
+                    + let_go(&mut self.free_copies, Vec::new())
+                    + let_go(&mut self.free_watchers, Vec::new())
+            }
+            "slots" => let_go(&mut self.slots, Vec::new()),
+            "copies" => let_go(&mut self.copies, Vec::new()),
+            "watchers" => let_go(&mut self.watchers, Vec::new()),
+            "nodes" => let_go(&mut self.nodes, NodeKinds::default()),
+            "leaf info" => let_go(&mut self.leaf_info, Vec::new()),
+            "fixed leaves" => let_go(&mut self.fixed_leaves, Vec::new()),
+            "globals" => let_go(&mut self.globals, BTreeMap::new()),
+            "readout epochs" => let_go(&mut self.readout_epochs, BTreeMap::new()),
+            "canvas" => let_go(&mut self.canvas, None),
+            "environment" => let_go(&mut self.environment_values, None),
+            "layout handlers" => let_go(&mut self.layout_handlers, Vec::new()),
+            "diagnostics" => let_go(&mut self.diagnostics, Vec::new()),
+            "reported" => let_go(&mut self.reported, BTreeSet::new()),
+            "persisted" => let_go(&mut self.persisted, Vec::new()),
+            "renames" => let_go(&mut self.renames, Vec::new()),
+            "moves" => let_go(&mut self.moves, Vec::new()),
+            "marks" => let_go(&mut self.marks, Vec::new()),
+            "store" => let_go(&mut self.store, BTreeMap::new()),
+            "live" => let_go(&mut self.live, Tally::default()),
+            "package files" => let_go(&mut self.package_files, PackageFiles::None),
+            "destinations" => let_go(&mut self.destinations, Vec::new()),
+            "pending navigation" => let_go(&mut self.pending_navigation, VecDeque::new()),
+            "dirty parents" => let_go(&mut self.dirty_parents, DirtyParents::default()),
+            "visibility events" => let_go(&mut self.visibility_events, Vec::new()),
+            "clocks" => let_go(&mut self.clocks, BTreeMap::new()),
+            "emits" => let_go(&mut self.emits, VecDeque::new()),
+            "budgets" => let_go(&mut self.budgets, Vec::new()),
+            "history" => let_go(&mut self.history, super::history::Histories::default()),
+            "requests" => let_go(&mut self.requests, super::requests::Requests::default()),
+            "drawings" => let_go(&mut self.drawings, super::canvas::Drawings::default()),
+            "replaced" => let_go(&mut self.replaced, Vec::new()),
+            _ => panic!("the world has no part {name}"),
+        }
+    }
+
+    /// Each part (`weigh_parts`) let go alone, in the reverse of the order
+    /// the weight counts them, so that a value two parts hold goes with the
+    /// part that counted it: the part's name, what the weight counted for
+    /// it and what the allocator got back.
+    #[cfg(test)]
+    pub(crate) fn let_parts_go(&mut self) -> Vec<(&'static str, usize, usize)> {
+        let mut parts = Vec::new();
+        self.weigh_parts(&mut crate::base::hash::WordSet::default(), &mut |name, bytes| {
+            parts.push((name, bytes))
+        });
+        parts.into_iter().rev().map(|(name, counted)| (name, counted, self.let_part_go(name))).collect()
     }
 
     /// Whether the world holds no task, transaction, emit or request:

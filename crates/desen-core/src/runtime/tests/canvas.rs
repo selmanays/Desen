@@ -3445,18 +3445,22 @@ fn freed_by(drawings: crate::runtime::canvas::Drawings) -> usize {
     usize::try_from(before - desen_counting_allocator::held()).unwrap_or(0)
 }
 
-/// 08 §9.1: kept drawings never weigh less than they hold, measured by the
-/// allocator: for each case, everything else that held their parts is
-/// gone, and dropping them gives back no more than they weigh.
-#[test]
-fn kept_drawings_weigh_at_least_what_letting_them_go_frees() {
+/// Opens `root` of `document` with `scope` into `drawings`.
+fn open(document: &Value, root: &str, scope: &Value, drawings: &mut crate::runtime::canvas::Drawings) {
+    let target = target(document, root);
+    crate::runtime::canvas::expand(document, &target, scope, None, Some(drawings)).unwrap();
+}
+
+/// A named way to fill kept drawings.
+type Case = (&'static str, Box<dyn Fn(&mut crate::runtime::canvas::Drawings)>);
+
+/// Kept drawings of the kinds their weight counts: small and large trees,
+/// long expressions, scope arguments, examples, the app's workspace
+/// followed through edits, checker call types, clock steps and a line
+/// edited back and forth.
+fn weighing_cases() -> Vec<Case> {
     type Drawings = crate::runtime::canvas::Drawings;
-    type Case<'a> = Box<dyn Fn(&mut Drawings) + 'a>;
-    let open = |document: &Value, root: &str, scope: &Value, drawings: &mut Drawings| {
-        let target = target(document, root);
-        crate::runtime::canvas::expand(document, &target, scope, None, Some(drawings)).unwrap();
-    };
-    let cases: Vec<(&str, Case<'_>)> = vec![
+    vec![
         (
             "a small tree",
             Box::new(|drawings: &mut Drawings| {
@@ -3613,9 +3617,16 @@ fn kept_drawings_weigh_at_least_what_letting_them_go_frees() {
                 }
             }),
         ),
-    ];
-    for (name, build) in cases {
-        let mut drawings = Drawings::default();
+    ]
+}
+
+/// 08 §9.1: kept drawings never weigh less than they hold, measured by the
+/// allocator: for each case, everything else that held their parts is
+/// gone, and dropping them gives back no more than they weigh.
+#[test]
+fn kept_drawings_weigh_at_least_what_letting_them_go_frees() {
+    for (name, build) in weighing_cases() {
+        let mut drawings = crate::runtime::canvas::Drawings::default();
         build(&mut drawings);
         drawings.drain();
         let held = drawings.held();
@@ -3623,6 +3634,146 @@ fn kept_drawings_weigh_at_least_what_letting_them_go_frees() {
         let freed = freed_by(drawings);
         assert!(held >= freed, "{name}: the drawings weigh {held} and hold {freed}");
     }
+}
+
+/// 08 §9.1: each part of a kept drawing's own weight, its world's parts by
+/// name among them, holds no more than the weight counts for it: let go
+/// alone, it gives the allocator back no more, in every case. A part
+/// smaller than what the whole weight counts over would pass the test of
+/// the whole; here it cannot.
+#[test]
+fn every_part_of_a_kept_drawing_weighs_at_least_what_it_holds() {
+    let mut filled = std::collections::BTreeSet::new();
+    for (name, build) in weighing_cases() {
+        let mut drawings = crate::runtime::canvas::Drawings::default();
+        build(&mut drawings);
+        drawings.drain();
+        clear_caches();
+        for (part, counted, freed) in drawings.let_parts_go() {
+            assert!(counted >= freed, "{name}: the {part} weighs {counted} and holds {freed}");
+            if freed > 0 {
+                filled.insert(part);
+            }
+        }
+    }
+    // The parts the cases fill, each let go at least once.
+    for part in [
+        "drawing",
+        "key",
+        "graph",
+        "things",
+        "slots",
+        "copies",
+        "nodes",
+        "leaf info",
+        "fixed leaves",
+        "globals",
+        "readout epochs",
+        "canvas",
+        "environment",
+        "clocks",
+        "budgets",
+        "requests",
+        "runtime",
+        "node",
+        "opened",
+        "mounted",
+        "reads",
+        "lists",
+        "released",
+    ] {
+        assert!(filled.contains(part), "no case fills the {part}");
+    }
+}
+
+/// 08 §9.1: each part of a world holds no more than the weight counts for
+/// it, also the parts the cases of kept drawings leave empty: history,
+/// persistence, watchers and navigation, filled here by an engine. A
+/// task's requests and emits are left out: a kept drawing holds none (a
+/// test build checks every one), and its weight does not count what a
+/// task holds.
+#[test]
+fn every_part_of_an_engines_world_weighs_at_least_what_it_holds() {
+    let history = "thing s\n  state.local: { $n = 0, $double = 0, $log: list<number> = [] }\n  \
+        state.history: { $n, $double }\n  state.persistence: { $n key \"count\" }\n  \
+        logic.when($n, changes): [if event.value > 0 then set $double = 2 * event.value, add event.value to $log]\n  \
+        interaction.pointer.click: increment $n\n";
+    let visit = "thing s\n  structure.screen: true\n  interaction.pointer.click: navigate other\n";
+    let other = "thing other\n  structure.screen: true\n  navigation.transition: instant\n  \
+        interaction.pointer.click: navigate back\n";
+    let fails = "thing s\n  state.local: { $zero: number = 0, $x: number = 0 }\n  \
+        interaction.pointer.click: set $x = 1 / $zero\n";
+    let designs: [(&[(&str, &str)], usize); 3] = [
+        (&[("screens/s.dsn", history)], 5),
+        (&[("screens/s.dsn", visit), ("screens/other.dsn", other)], 1),
+        (&[("screens/s.dsn", fails)], 2),
+    ];
+    let mut filled = std::collections::BTreeSet::new();
+    for (files, clicks) in designs {
+        let package = crate::runtime::tests::package("s", files);
+        let mut h = Harness::launch(&package);
+        let s = h.find("screens/s.dsn#s");
+        for _ in 0..clicks {
+            h.click(s);
+        }
+        clear_caches();
+        for (part, counted, freed) in h.rt.w.let_parts_go() {
+            if ["requests", "emits"].contains(&part) {
+                continue;
+            }
+            assert!(counted >= freed, "the {part} weighs {counted} and holds {freed}");
+            if freed > 0 {
+                filled.insert(part);
+            }
+        }
+    }
+    for part in [
+        "things",
+        "slots",
+        "copies",
+        "watchers",
+        "nodes",
+        "leaf info",
+        "fixed leaves",
+        "globals",
+        "environment",
+        "diagnostics",
+        "reported",
+        "persisted",
+        "marks",
+        "store",
+        "live",
+        "destinations",
+        "budgets",
+        "history",
+    ] {
+        assert!(filled.contains(part), "no design fills the {part}");
+    }
+}
+
+/// 08 §9.1: when the last kept drawing goes, the engine gives its slot in
+/// the list back too.
+#[test]
+fn an_engine_gives_back_the_slot_of_its_last_drawing() {
+    let home = "thing home\n  state.local: { $zero: number = 0 }\n  content.text.value: \"one\"\n\n  \
+        thing a\n    content.text.size: 10\n    content.text.value: \"a\"\n";
+    let document = texts(&[("screens/home.dsn", home)]);
+    let mut drawings = crate::runtime::canvas::Drawings::default();
+    open(&document, "home", &scope().value(), &mut drawings);
+    assert!(drawings.held() > 0, "the drawing was not kept");
+    // An edit whose drawing reports is opened again, and not kept.
+    let edited = set_line(
+        &document,
+        "pages/home.dsn#home/a@content.text.size",
+        crate::syntax::parse_expr("10 / $zero").unwrap(),
+    );
+    open(&edited, "home", &scope().value(), &mut drawings);
+    assert_eq!(drawings.held(), 0, "the reporting drawing was kept");
+    assert!(drawings.empty_slots() > 0, "the list gave its slot back by itself");
+    let package = crate::runtime::tests::package("home", &[("screens/home.dsn", "thing home\n")]);
+    let mut h = Harness::launch(&package);
+    let drawings = crate::runtime::canvas::fit_in_engine(drawings, &mut h.rt);
+    assert_eq!(drawings.empty_slots(), 0, "the engine holds the slot of a drawing that went");
 }
 
 /// 08 §9.1: the room an engine gives its drawings is never more than the

@@ -378,10 +378,11 @@ impl Drawing {
         total
     }
 
-    /// What its own part holds, part by part, as `own_bytes` sums them.
-    /// The drawing, its key and its runtime name every field, so a new one
-    /// is not left out unweighed; its document and program are weighed as
-    /// units of their own (`Units`).
+    /// What its own part holds, part by part, as `own_bytes` sums them;
+    /// its world gives its own parts by name. The drawing, its key and its
+    /// runtime name every field, so a new one is not left out unweighed;
+    /// its document and program are weighed as units of their own
+    /// (`Units`).
     fn own_parts(&self, part: &mut dyn FnMut(&'static str, usize)) {
         use std::mem::size_of;
         #[cfg(test)]
@@ -417,7 +418,7 @@ impl Drawing {
             "graph",
             g.slot_bytes() + g.footprint(|value| value.heap_bytes(&mut seen)) + g.projection_keys(key_bytes),
         );
-        part("world", w.heap_bytes(&mut seen));
+        w.weigh_parts(&mut seen, &mut *part);
         // `read_owner` is an `Rc<()>`: its allocation holds the counts alone.
         part(
             "runtime",
@@ -427,8 +428,8 @@ impl Drawing {
         part("opened", opened.heap_bytes(&mut seen));
         part("mounted", Count::Most.set(mounted.len(), size_of::<NodeId>()));
         part("reads", reads.capacity() * size_of::<&'static str>());
-        part("released", released.iter().map(|value| value.heap_bytes(&mut seen)).sum::<usize>());
         part("lists", self.lists_bytes());
+        part("released", released.iter().map(|value| value.heap_bytes(&mut seen)).sum::<usize>());
     }
 
     /// The bytes of its release list and pointer sets.
@@ -648,6 +649,24 @@ impl Drawings {
     #[cfg(test)]
     pub(crate) fn empty_slots(&self) -> usize {
         self.kept.capacity() - self.kept.len()
+    }
+
+    /// Each part of each kept drawing's own weight let go alone, in the
+    /// reverse of the order the weight counts them, so that a value two
+    /// parts hold goes with the part that counted it: the part's name, what
+    /// the weight counted for it and what the allocator got back.
+    #[cfg(test)]
+    pub(crate) fn let_parts_go(mut self) -> Vec<(&'static str, usize, usize)> {
+        let mut out = Vec::new();
+        for drawing in &mut self.kept {
+            let mut parts = Vec::new();
+            drawing.own_parts(&mut |name, bytes| parts.push((name, bytes)));
+            for (name, counted) in parts.into_iter().rev() {
+                let freed = drawing.let_part_go(name);
+                out.push((name, counted, freed));
+            }
+        }
+        out
     }
 
     /// A part of the most recently used drawing's world, taken out by
@@ -1288,10 +1307,14 @@ fn read_scope(scope: &Value) -> EvalResult<Value> {
         .map_err(|_| EvalError::new("R7006", "The scope does not fit `desen::Scope`."))
 }
 
+/// Named parts and their bytes.
+#[cfg(test)]
+pub(crate) type Parts = Vec<(&'static str, usize)>;
+
 /// The parts of the compiled `document`'s weight, and what letting each
 /// part go gives back to the allocator, the caches emptied first.
 #[cfg(test)]
-pub(crate) fn compiled_parts(document: &Value) -> (Vec<(&'static str, usize)>, Vec<(&'static str, usize)>) {
+pub(crate) fn compiled_parts(document: &Value) -> (Parts, Parts) {
     let (compiled, _) = compile(document).unwrap_or_else(|error| panic!("{error:?}"));
     clear_cache();
     crate::check::clear_cache();
@@ -1323,6 +1346,71 @@ pub(crate) fn compiled_parts(document: &Value) -> (Vec<(&'static str, usize)>, V
             ("diagnostics", diagnostics),
         ],
     )
+}
+
+/// Puts `spare` in `field`'s place and lets what it held go: what the
+/// allocator gets back. `spare` is made before the measurement starts.
+#[cfg(test)]
+pub(crate) fn let_go<T>(field: &mut T, spare: T) -> usize {
+    let before = desen_counting_allocator::held();
+    drop(std::mem::replace(field, spare));
+    usize::try_from(before - desen_counting_allocator::held()).unwrap_or(0)
+}
+
+#[cfg(test)]
+impl Drawing {
+    /// Lets the part `name` of its own weight (`own_parts`) go alone: what
+    /// the allocator gets back. Its slot in the list cannot go alone; what
+    /// the allocator gives a list of one drawing is given instead.
+    fn let_part_go(&mut self, name: &str) -> usize {
+        match name {
+            "drawing" => drawing_slot(),
+            "key" => {
+                let environment = self.key.environment.clone();
+                let_go(&mut self.key.root, Rc::from(""))
+                    + let_go(&mut self.key.scope, Value::None)
+                    + let_go(&mut self.key.environment, environment)
+            }
+            "graph" => let_go(&mut self.runtime.g, G::default()),
+            "runtime" => {
+                let_go(&mut self.runtime.read_owner, Rc::new(()))
+                    + let_go(&mut self.runtime.reports, Vec::new())
+            }
+            "node" => let_go(&mut self.node, Value::None),
+            "opened" => {
+                let spare = Opened {
+                    entries: Vec::new(),
+                    roots: Vec::new(),
+                    properties: Vec::new(),
+                    nodes: Vec::new(),
+                };
+                let_go(&mut self.opened, spare)
+            }
+            "mounted" => let_go(&mut self.mounted, BTreeSet::new()),
+            "reads" => let_go(&mut self.reads, Vec::new()),
+            "lists" => {
+                let_go(&mut self.released, Vec::new())
+                    + let_go(&mut self.released_tops, WordSet::default())
+                    + let_go(&mut self.anchors, WordSet::default())
+            }
+            // Its values alone: the list that holds them is `lists`.
+            "released" => {
+                let before = desen_counting_allocator::held();
+                self.released.drain(..).for_each(drop);
+                usize::try_from(before - desen_counting_allocator::held()).unwrap_or(0)
+            }
+            name => self.runtime.w.let_part_go(name),
+        }
+    }
+}
+
+/// Fits `drawings` as the engine of `rt` fits its own, and gives them
+/// back.
+#[cfg(test)]
+pub(crate) fn fit_in_engine(drawings: Drawings, rt: &mut Runtime) -> Drawings {
+    let own = std::mem::replace(&mut rt.w.drawings, drawings);
+    rt.w.fit_drawings(&mut rt.g);
+    std::mem::replace(&mut rt.w.drawings, own)
 }
 
 /// What the allocator gives a list of one kept drawing.
