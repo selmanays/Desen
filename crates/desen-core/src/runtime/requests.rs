@@ -14,6 +14,7 @@ use desen_frame::{
 use super::dispatch;
 use super::scope::{Cx, Scope};
 use super::world::{Effect, G, LayerKind, Payload, Site, TaskKind, World};
+use crate::base::bytes::Count;
 use crate::binding::{Adapter, Failure, MemberKind, Method, ResponseBody};
 use crate::compile::HandlerKind;
 use crate::eval::{Env, EvalError, EvalResult};
@@ -83,6 +84,55 @@ pub(crate) struct Checkpoint {
 }
 
 impl Requests {
+    /// About how many heap bytes the requests' tables hold, each at its
+    /// element size, and the two release sets they share with handles. A
+    /// canvas runs no task, so it opens no request: the tables' entries are
+    /// left at their size, and a test build checks they are empty.
+    pub(crate) fn heap_bytes(&self) -> usize {
+        use std::mem::size_of;
+        let Requests {
+            next_id: _,
+            handles,
+            files,
+            active,
+            cancelled,
+            dirty_results,
+            released,
+            released_files,
+            follow_ups,
+            adapter: _,
+            clipboard: _,
+            pending_copies,
+        } = self;
+        let shared = |set: &Rc<RefCell<BTreeSet<u64>>>| {
+            2 * size_of::<usize>()
+                + size_of::<RefCell<BTreeSet<u64>>>()
+                + Count::Most.set(set.borrow().len(), size_of::<u64>())
+        };
+        Count::Most.map(handles.len(), size_of::<u64>(), size_of::<Handle>())
+            + Count::Most.map(files.len(), size_of::<u64>(), size_of::<WeakFileRef>())
+            + Count::Most.set(active.len(), size_of::<u64>())
+            + cancelled.capacity() * size_of::<u64>()
+            + Count::Most.set(dirty_results.len(), size_of::<u64>())
+            + shared(released)
+            + shared(released_files)
+            + follow_ups.capacity() * size_of::<Delivery>()
+            + pending_copies.capacity() * size_of::<ClipboardEntry>()
+    }
+
+    /// Whether no request, file, delivery or clipboard entry is held.
+    #[cfg(test)]
+    pub(crate) fn is_idle(&self) -> bool {
+        self.handles.is_empty()
+            && self.files.is_empty()
+            && self.active.is_empty()
+            && self.dirty_results.is_empty()
+            && self.follow_ups.is_empty()
+            && self.adapter.is_none()
+            && self.clipboard.is_none()
+            && self.pending_copies.is_empty()
+    }
+
     pub fn checkpoint(&self) -> Checkpoint {
         Checkpoint {
             next_id: self.next_id,
@@ -863,6 +913,21 @@ pub(crate) fn collect(cx: &mut Cx<'_>, g: &mut G) {
 mod tests {
     use super::*;
     use crate::runtime::tests::{Harness, package};
+
+    /// 08 §9.1: the requests a world holds, empty as a canvas leaves them,
+    /// weigh at least the allocations their shared release sets take.
+    #[test]
+    fn requests_weigh_at_least_what_they_allocate() {
+        let before = desen_counting_allocator::held();
+        let requests = Requests::default();
+        let bytes = usize::try_from(desen_counting_allocator::held() - before).unwrap_or(0);
+        assert!(bytes > 0, "the requests allocated nothing");
+        assert!(
+            requests.heap_bytes() >= bytes,
+            "the requests weigh {} and hold {bytes}",
+            requests.heap_bytes()
+        );
+    }
 
     #[test]
     fn store_snapshot_rejects_unsafe_paths_and_size_before_sending() {

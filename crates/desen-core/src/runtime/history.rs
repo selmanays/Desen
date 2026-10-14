@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::Rc;
 
 use super::world::{G, LayerKind, TaskKind, World};
+use crate::base::bytes::Count;
 use crate::interaction::constants::{HISTORY_STEPS, TYPING_MERGE_MS};
 use crate::reactive::NodeId;
 use crate::value::{ThingRef, Value};
@@ -40,6 +41,24 @@ struct Step {
     values: BTreeMap<NodeId, (Value, Value)>,
 }
 
+impl Step {
+    /// The bytes of a shared step, if `seen` has not counted it yet.
+    fn heap_bytes(step: &Rc<Step>, seen: &mut crate::base::hash::WordSet<usize>) -> usize {
+        use std::mem::size_of;
+        if !seen.insert(Rc::as_ptr(step) as usize) {
+            return 0;
+        }
+        let Step { id: _, group: _, values } = &**step;
+        2 * size_of::<usize>()
+            + size_of::<Step>()
+            + Count::Most.map(values.len(), size_of::<NodeId>(), size_of::<(Value, Value)>())
+            + values
+                .values()
+                .map(|(before, after)| before.heap_bytes(seen) + after.heap_bytes(seen))
+                .sum::<usize>()
+    }
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct Stack {
     cells: Vec<NodeId>,
@@ -55,6 +74,28 @@ pub(crate) struct Stack {
 }
 
 impl Stack {
+    /// The bytes of a shared stack, if `seen` has not counted it yet.
+    fn heap_bytes(self: &Rc<Self>, seen: &mut crate::base::hash::WordSet<usize>) -> usize {
+        use std::mem::size_of;
+        if !seen.insert(Rc::as_ptr(self) as usize) {
+            return 0;
+        }
+        let Stack { cells, signal: _, mounting: _, pending_layout: _, undo, redo, open, causes, replayed } =
+            &**self;
+        2 * size_of::<usize>()
+            + size_of::<Stack>()
+            + cells.capacity() * size_of::<NodeId>()
+            + (undo.capacity() + redo.capacity()) * size_of::<Rc<Step>>()
+            + undo
+                .iter()
+                .chain(redo)
+                .chain(open.as_ref().map(|(_, step)| step))
+                .map(|step| Step::heap_bytes(step, seen))
+                .sum::<usize>()
+            + Count::Most.map(causes.len(), size_of::<NodeId>(), size_of::<u64>())
+            + Count::Most.set(replayed.len(), size_of::<NodeId>())
+    }
+
     fn changed(&self) -> bool {
         self.open.as_ref().is_some_and(|(_, step)| !step.values.is_empty())
     }
@@ -87,6 +128,26 @@ enum Mode {
     Pointer,
     Typing,
     Move,
+}
+
+impl Context {
+    fn heap_bytes(&self, seen: &mut crate::base::hash::WordSet<usize>) -> usize {
+        let Context {
+            serial: _,
+            group: _,
+            task_group: _,
+            mode: _,
+            pointer: _,
+            typing: _,
+            typing_target: _,
+            typing_accepted: _,
+            task_changed: _,
+            moving,
+            ending: _,
+            initial_layout: _,
+        } = self;
+        moving.as_ref().map_or(0, |(_, name, _)| Value::text_bytes(name, seen))
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -124,6 +185,19 @@ pub(crate) struct Checkpoint {
 }
 
 impl Histories {
+    /// About how many heap bytes the histories hold: their tables as most
+    /// their B-trees hold, and each stack and step once across the calls
+    /// that share `seen`.
+    pub(crate) fn heap_bytes(&self, seen: &mut crate::base::hash::WordSet<usize>) -> usize {
+        use std::mem::size_of;
+        let Histories { cells, owners, journal, context, via_input: _, syncing: _ } = self;
+        Count::Most.map(cells.len(), size_of::<NodeId>(), size_of::<Owner>())
+            + Count::Most.set(owners.len(), size_of::<Owner>())
+            + journal.capacity() * size_of::<(Owner, Rc<Stack>)>()
+            + journal.iter().map(|(_, stack)| stack.heap_bytes(seen)).sum::<usize>()
+            + context.heap_bytes(seen)
+    }
+
     fn next(&mut self) -> u64 {
         self.context.serial += 1;
         self.context.serial

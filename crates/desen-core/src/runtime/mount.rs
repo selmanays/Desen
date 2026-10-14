@@ -120,6 +120,30 @@ fn add_slot_with_arguments(
     def: DefId,
     arguments: Option<Record>,
 ) -> SlotId {
+    mounting(cx, |cx| fill_slot(cx, g, parent, lexical, def, arguments))
+}
+
+/// Runs a mount. On the canvas, what a mount reads stays read: what it
+/// sets lasts until the tree opens again (08 §9.1 item 3).
+fn mounting<T>(cx: &mut Cx<'_>, run: impl FnOnce(&mut Cx<'_>) -> T) -> T {
+    if let Some(canvas) = cx.w.canvas.as_mut() {
+        canvas.mounting += 1;
+    }
+    let out = run(cx);
+    if let Some(canvas) = cx.w.canvas.as_mut() {
+        canvas.mounting -= 1;
+    }
+    out
+}
+
+fn fill_slot(
+    cx: &mut Cx<'_>,
+    g: &mut G,
+    parent: Option<ThingRef>,
+    lexical: Option<(ThingRef, LayerKind)>,
+    def: DefId,
+    arguments: Option<Record>,
+) -> SlotId {
     // Its copies are made from the source as it is, renames included.
     let renames_seen = cx.w.rename_seq;
     let slot = cx.w.add_slot(Slot {
@@ -524,6 +548,10 @@ pub(super) fn take_slot_snapshot_copies() -> usize {
 
 /// Mounts a copy's thing (07 §8.3). `None` when it cannot mount.
 pub(crate) fn mount(cx: &mut Cx<'_>, g: &mut G, copy: CopyId) -> Option<ThingRef> {
+    mounting(cx, |cx| mount_copy(cx, g, copy))
+}
+
+fn mount_copy(cx: &mut Cx<'_>, g: &mut G, copy: CopyId) -> Option<ThingRef> {
     let program = cx.w.program.clone();
     let c = cx.w.copy(copy)?.clone();
     let (def, definition, parent, identity) = {

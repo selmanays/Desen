@@ -167,6 +167,15 @@ struct Dep {
     at: u32,
 }
 
+/// The nodes some roots depend on (`Graph::reached`).
+pub(crate) struct Reached(Vec<u32>);
+
+impl Reached {
+    pub(crate) fn contains(&self, id: NodeId) -> bool {
+        self.0.get(id.index as usize) == Some(&(id.generation + 1))
+    }
+}
+
 /// A reader of a node, and where the reader's `deps` holds that node;
 /// `HOLE` for a reader that stopped reading it.
 #[derive(Debug, Clone, Copy)]
@@ -276,6 +285,11 @@ pub struct Graph<V, E, P = ()> {
     frames: Vec<Frame<V, P>>,
     /// Only warm computations with projected reads allocate this side table.
     projections: WordMap<NodeId, Vec<Observed<V, P>>>,
+    /// The largest capacity `projections` had: removals leave its buckets
+    /// in place while its `capacity()` drops.
+    projections_capacity: usize,
+    /// While noted, the nodes read outside any computation, in order.
+    direct: Option<Vec<NodeId>>,
     owner: Rc<()>,
     /// The last frame's token; every frame gets a new one.
     tokens: u64,
@@ -320,6 +334,8 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq, P: Clone + Eq + Hash> Graph<V, 
             clock: 0,
             frames: Vec::new(),
             projections: WordMap::default(),
+            projections_capacity: 0,
+            direct: None,
             owner: Rc::new(()),
             tokens: 0,
             spare: Vec::new(),
@@ -590,19 +606,40 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq, P: Clone + Eq + Hash> Graph<V, 
 
     /// About how many bytes the graph's tables hold beside its slots: the
     /// nodes' links, the projections' tables, the free list and the spare
-    /// read buffers; their values are `footprint`'s.
+    /// read buffers; their values are `footprint`'s. Every field is named,
+    /// so a new one is not left out unweighed.
     pub fn table_bytes(&self) -> usize {
         use std::mem::size_of;
-        let links: usize = self
-            .slots
+        let Graph {
+            slots,
+            marks: _,
+            free,
+            clock: _,
+            frames,
+            projections,
+            projections_capacity,
+            direct,
+            owner: _,
+            tokens: _,
+            spare,
+            savepoints,
+            stale_eager,
+            changes: _,
+            live: _,
+            touched,
+            touched_bits,
+            tracks_sole: _,
+            unweighed,
+            sole: _,
+        } = self;
+        let links: usize = slots
             .iter()
             .filter(|slot| slot.live)
             .map(|slot| {
                 slot.deps.capacity() * size_of::<Dep>() + slot.readers.capacity() * size_of::<Reader>()
             })
             .sum();
-        let projections: usize = self
-            .projections
+        let observed: usize = projections
             .values()
             .map(|list| {
                 list.capacity() * size_of::<Observed<V, P>>()
@@ -618,19 +655,25 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq, P: Clone + Eq + Hash> Graph<V, 
                         .sum::<usize>()
             })
             .sum();
+        // `owner` is an `Rc<()>`: its allocation holds the counts alone.
         links
-            + projections
-            + Count::Most.table(self.projections.capacity(), size_of::<(NodeId, Vec<Observed<V, P>>)>())
-            + self.free.capacity() * size_of::<u32>()
-            + self.spare.capacity() * size_of::<Vec<Read>>()
-            + self.spare.iter().map(|reads| reads.capacity() * size_of::<Read>()).sum::<usize>()
-            + self.frames.capacity() * size_of::<Frame<V, P>>()
-            + self.savepoints.capacity() * size_of::<Vec<UndoEntry<V, E>>>()
-            + self.savepoints.iter().map(|undo| undo.capacity() * size_of::<UndoEntry<V, E>>()).sum::<usize>()
-            + self.stale_eager.capacity() * size_of::<NodeId>()
-            + self.touched.capacity() * size_of::<u32>()
-            + self.touched_bits.capacity() * size_of::<u64>()
-            + self.unweighed.capacity() * size_of::<NodeId>()
+            + observed
+            + 2 * size_of::<usize>()
+            + Count::Most.table(
+                (*projections_capacity).max(projections.capacity()),
+                size_of::<(NodeId, Vec<Observed<V, P>>)>(),
+            )
+            + free.capacity() * size_of::<u32>()
+            + spare.capacity() * size_of::<Vec<Read>>()
+            + spare.iter().map(|reads| reads.capacity() * size_of::<Read>()).sum::<usize>()
+            + frames.capacity() * size_of::<Frame<V, P>>()
+            + direct.as_ref().map_or(0, |direct| direct.capacity() * size_of::<NodeId>())
+            + savepoints.capacity() * size_of::<Vec<UndoEntry<V, E>>>()
+            + savepoints.iter().map(|undo| undo.capacity() * size_of::<UndoEntry<V, E>>()).sum::<usize>()
+            + stale_eager.capacity() * size_of::<NodeId>()
+            + touched.capacity() * size_of::<u32>()
+            + touched_bits.capacity() * size_of::<u64>()
+            + unweighed.capacity() * size_of::<NodeId>()
     }
 
     /// The keys of the fields read from the nodes' results, as `weigh`
@@ -650,10 +693,15 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq, P: Clone + Eq + Hash> Graph<V, 
     }
 
     /// About how many bytes the graph holds beside its slots: its tables
-    /// and the values of its results and of the fields read from them, the
-    /// values as `weigh` counts them.
+    /// and the values of its results, of the fields read from them and of
+    /// the writes its savepoints can undo, as `weigh` counts them.
     pub fn footprint(&self, mut weigh: impl FnMut(&V) -> usize) -> usize {
         let mut total = self.table_bytes();
+        for entry in self.savepoints.iter().flatten() {
+            if let Some(Ok(value)) = &entry.previous {
+                total += weigh(value);
+            }
+        }
         for slot in self.slots.iter().filter(|slot| slot.live) {
             if let Some(Ok(value)) = &slot.result {
                 total += weigh(value);
@@ -696,6 +744,36 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq, P: Clone + Eq + Hash> Graph<V, 
     /// Whether a read would become a computed node's dependency.
     pub(crate) fn is_computing(&self) -> bool {
         !self.frames.is_empty()
+    }
+
+    /// Starts noting the nodes read outside any computation; returns what
+    /// was being noted, for `direct_reads` to restore.
+    pub(crate) fn note_direct_reads(&mut self) -> Option<Vec<NodeId>> {
+        self.direct.replace(Vec::new())
+    }
+
+    /// The nodes read outside any computation since `note_direct_reads`,
+    /// which gave `outer`; noting goes on as it was before.
+    pub(crate) fn direct_reads(&mut self, outer: Option<Vec<NodeId>>) -> Vec<NodeId> {
+        std::mem::replace(&mut self.direct, outer).unwrap_or_default()
+    }
+
+    /// The nodes `roots` depend on, themselves included, through the
+    /// dependencies their last computations read.
+    pub(crate) fn reached(&self, roots: impl IntoIterator<Item = NodeId>) -> Reached {
+        // Each reached slot's generation plus one; zero for one not reached.
+        let mut reached = vec![0u32; self.slots.len()];
+        let mut stack: Vec<NodeId> = roots.into_iter().collect();
+        while let Some(id) = stack.pop() {
+            let Some(slot) = self.slot(id) else { continue };
+            let Some(mark) = reached.get_mut(id.index as usize) else { continue };
+            if *mark != 0 {
+                continue;
+            }
+            *mark = id.generation + 1;
+            stack.extend(slot.deps.iter().map(|dep| dep.node));
+        }
+        Reached(reached)
     }
 
     /// Whether a source still has computed readers. Unlinked holes do
@@ -789,6 +867,11 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq, P: Clone + Eq + Hash> Graph<V, 
         compute: &mut C,
         deferred: bool,
     ) -> Result<(V, Option<ReadTicket>), ReadError<E>> {
+        if self.frames.is_empty()
+            && let Some(direct) = &mut self.direct
+        {
+            direct.push(id);
+        }
         self.ensure(id, compute)?;
         let slot = self.slot(id).ok_or(ReadError::Removed)?;
         let version = slot.version;
@@ -1011,6 +1094,7 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq, P: Clone + Eq + Hash> Graph<V, 
             }
             projection_lookup();
             self.projections.insert(id, projections);
+            self.projections_capacity = self.projections_capacity.max(self.projections.capacity());
         }
 
         let result = match outcome {
@@ -1659,6 +1743,66 @@ mod tests {
         assert_eq!(reused.index, only_a.index, "the removed node's slot");
         graph.set_eager(reused, true);
         assert_eq!(graph.take_stale_eager(), [both, reused], "a removed node is not reported");
+    }
+
+    /// Nodes that leave the projections table leave its buckets in place:
+    /// its part of the graph's tables never weighs less than letting the
+    /// table go frees.
+    #[test]
+    fn projections_are_weighed_from_above_after_removals() {
+        use crate::value::Value;
+        struct Projector {
+            data: NodeId,
+        }
+        impl Compute<Value, String, String> for Projector {
+            fn project<'v>(&self, value: &'v Value, key: &String) -> Option<&'v Value> {
+                let Value::Record(record) = value else { return None };
+                record.get(key)
+            }
+            fn compute(
+                &mut self,
+                g: &mut Graph<Value, String, String>,
+                _node: NodeId,
+            ) -> Result<Value, ReadError<String>> {
+                let (value, ticket) = g.read_deferred(self.data, self)?;
+                if let Some(ticket) = ticket {
+                    g.refine(ticket, &value, Some("a".into()), self);
+                }
+                Ok(match value {
+                    Value::Record(record) => record.get("a").cloned().unwrap_or(Value::None),
+                    _ => Value::None,
+                })
+            }
+        }
+        let data = |b: f64| {
+            Value::record(
+                [(Rc::from("a"), Value::Number(1.0)), (Rc::from("b"), Value::Number(b))]
+                    .into_iter()
+                    .collect(),
+            )
+        };
+        let mut g = Graph::new();
+        let mut p = Projector { data: g.cell(data(0.0)) };
+        let nodes: Vec<NodeId> = (0..896).map(|_| g.derived()).collect();
+        for b in [1.0, 2.0] {
+            for &node in &nodes {
+                assert_eq!(g.read(node, &mut p), Ok(Value::Number(1.0)));
+            }
+            g.write(p.data, data(b));
+        }
+        for &node in nodes.iter().filter(|node| node.index % 4 != 0) {
+            g.remove(node);
+        }
+        // The table was full, so most removals left tombstones.
+        assert!(2 * g.projections.capacity() < g.projections_capacity, "the removals kept the capacity");
+        let with = g.table_bytes();
+        let projections = std::mem::take(&mut g.projections);
+        g.projections_capacity = 0;
+        let part = with - g.table_bytes();
+        let before = desen_counting_allocator::held();
+        drop(projections);
+        let freed = usize::try_from(before - desen_counting_allocator::held()).unwrap_or(0);
+        assert!(part >= freed, "the projections weigh {part} and hold {freed}");
     }
 
     #[test]

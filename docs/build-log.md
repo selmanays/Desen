@@ -4,6 +4,16 @@ Desen'in geliştirilmesinde yapılanların kısa kaydı. En yeni kayıt en üstt
 
 ## 2026-10-14
 
+**18:35 — Kaydın her parçası sayılır; ortam okumaları kesin.** İki bağımsız inceleme ve Codex'in denetimleri kapandı:
+- **Eksik sayımlar.** Kaydın üst sınırı artık şunları da sayıyor: checker'ın çağrı tipleri, mount kümesi, saat adımları, hesaplama bütçeleri, istekler ve state geçmişleri. Hash tabloları silmelerden sonra en büyük kapasiteleriyle sayılıyor.
+- **Alanlar adıyla.** Dünya ve graph alanlarını adlarıyla sayıyor; dünya parça parça tartılıyor ve testler her parçayı ayırıcıyla karşılaştırıyor.
+- **Ortam okumaları.** Mount'un okudukları kalıcı; ağacın okudukları, okuduğu düğümlerden bağımlılık kapanışıyla bulunuyor. Takip edilen kayıt baştan açmayla aynı alanlara bağlı ve hiçbir bağımlılık kaçmıyor.
+- **unsafe.** Sayan ayırıcı ayrı geliştirme crate'ine taşındı; `desen-core` yine koşulsuz `forbid(unsafe_code)` taşıyor.
+
+Yeni 41 testin hepsi temel sürümde assertion ile düşer; 29 mutasyonun 29'u yakalanır ve her koşunun tam çıktısı saklanır. 1.380 core testi, fmt ve Clippy geçti.
+
+Yük kapılı ölçüm: seçim ~14,4 ms, kayıt ~83 → ~63 ms, yeniden açma ~370 ms. 1600 kayıtlık oturumda canlı yığın 400. turdan sonra düz (temel 280,4, bu aşama 319,7 MiB). Kayıt ve yeniden açma bütçeleri açık.
+
 **10:35 — Kayıt ve oda sınırları ayırıcıyla doğrulandı.** Codex'in incelemesi ve bağımsız inceleme bulguları kapandı:
 - **Oda.** Artık yalnız motorun tek başına tuttuğunu sayar. Kaplar iki sayımla ölçülür: oda "en az", kayıt "en çok". Önceki oda paylaşılan motor tiplerini de sayıyordu (222.794'e karşı 160.517 bayt). Ürün ve testler odayı aynı fonksiyonla hesaplar.
 - **Kanıt.** Test derlemesine sayan bir ayırıcı eklendi; kayıtların ve odanın sınırı, kap sayımları ve thing tabloları ayırıcının verdiği baytla iki yandan doğrulanır.

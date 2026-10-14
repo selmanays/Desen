@@ -2204,9 +2204,9 @@ fn a_document_not_in_normal_form_is_not_drawn_as_its_normal_form() {
 
 /// Applies `set` edits one by one and draws each new document twice: with
 /// the drawings an engine keeps from the previous document, and opened
-/// afresh. Both give the same nodes in the same order (08 §9.1: `expand`
-/// is pure); the kept drawing reads at least the environment fields the
-/// opened one does. Returns which edits opened the tree again.
+/// afresh. Both give the same nodes in the same order and depend on the
+/// same environment fields (08 §9.1: `expand` is pure; item 3). Returns
+/// which edits opened the tree again.
 fn follow_edits(mut document: Value, root: &str, scope: &Scope, edits: &[(String, Value)]) -> Vec<bool> {
     let target = target(&document, root);
     let scope = scope.value();
@@ -2227,7 +2227,7 @@ fn follow_edits(mut document: Value, root: &str, scope: &Scope, edits: &[(String
         let (fresh, _, fresh_reads) =
             crate::runtime::canvas::expand(&document, &target, &scope, None, None).unwrap();
         assert!(kept.same(&fresh), "{line}: the kept drawing differs from the opened one");
-        assert!(fresh_reads.iter().all(|read| kept_reads.contains(read)), "{line}");
+        assert_eq!(kept_reads, fresh_reads, "{line}: the kept drawing depends on other fields");
     }
     opened
 }
@@ -2384,6 +2384,103 @@ fn a_map_edited_only_in_order_updates_what_reads_it() {
     let opened = follow_edits(document, "home", &scope(), &[(line.to_string(), reordered)]);
     assert_eq!(opened, [false], "the reordered map opened the tree again");
     assert_eq!(crate::runtime::canvas::UNFOLLOWED.with(|why| why.take()), []);
+}
+
+/// 08 §9.1 item 3: a kept drawing followed in place depends on the
+/// environment fields its tree depends on now, as opening the document
+/// does: not on one only an old line read, nor on one a derived value no
+/// line reads any more read, nor on one a line another line now overrides
+/// read; still on one a state's default read when the tree was mounted.
+#[test]
+fn a_followed_drawing_depends_only_on_the_fields_its_tree_reads() {
+    let card = "thing card\n  structure.template: true\n  \
+        content.text.value: \"{self.responsive.viewport.width}\"\n";
+    let home = "thing home\n  state.local: { $h: number = @home.responsive.viewport.height }\n  \
+        state.derived: { $d: text = \"{@home.responsive.density}\" }\n  \
+        content.text.value: \"{@home.responsive.orientation} {$d}\"\n\n  \
+        thing a\n    content.text.value: \"{$h}\"\n\n  \
+        thing c\n    structure.instance: card\n    content.text.value: false ? \"own\" : none\n";
+    let document = texts(&[("screens/home.dsn", home), ("templates/card.dsn", card)]);
+    let target = target(&document, "home");
+    let mut drawings = crate::runtime::canvas::Drawings::default();
+    let (_, _, reads) =
+        crate::runtime::canvas::expand(&document, &target, &scope().value(), None, Some(&mut drawings))
+            .unwrap();
+    let all = [
+        "responsive.density",
+        "responsive.orientation",
+        "responsive.viewport.height",
+        "responsive.viewport.width",
+    ];
+    assert_eq!(reads, all);
+    let edits = [
+        ("pages/home.dsn#home@content.text.value", text("fixed"), vec![all[2], all[3]]),
+        ("pages/home.dsn#home/c@content.text.value", text("own"), vec![all[2]]),
+    ];
+    let opens = || crate::runtime::canvas::OPENS.with(std::cell::Cell::get);
+    let mut document = document;
+    for (line, value, expected) in edits {
+        document = set_line(&document, line, value);
+        let opened = opens();
+        let (_, _, kept) =
+            crate::runtime::canvas::expand(&document, &target, &scope().value(), None, Some(&mut drawings))
+                .unwrap();
+        assert_eq!(opens(), opened, "{line}: the edit opened the tree again");
+        let (_, _, fresh) =
+            crate::runtime::canvas::expand(&document, &target, &scope().value(), None, None).unwrap();
+        assert_eq!(kept, expected, "{line}");
+        assert_eq!(fresh, expected, "{line}: opening the document");
+    }
+}
+
+/// 08 §9.1 item 3: what a mount reads stays a field the drawing depends
+/// on, though the node that read it later computes without it or goes,
+/// and also once the kept drawing follows an edit in place.
+#[test]
+fn a_drawing_depends_on_what_its_mount_read() {
+    let width = crate::runtime::globals::default_environment().viewport.width;
+    let field = ["responsive.viewport.width"];
+    // A thing whose default fails at this width is let go with its nodes
+    // (R7013); at another width it mounts.
+    let gone = format!(
+        "thing home\n\n  thing a\n    state.derived: {{ $w = @home.responsive.viewport.width }}\n    \
+        state.local: {{ $k: symbol = 1 / ($w - {width}) > 0 ? wide : narrow }}\n    content.text.value: \"a\"\n"
+    );
+    let document = texts(&[("screens/home.dsn", &gone)]);
+    let (drawn, _, reads) =
+        crate::runtime::canvas::expand(&document, &target(&document, "home"), &scope().value(), None, None)
+            .unwrap();
+    assert_eq!(reads, field);
+    let a = node(&items(&drawn)[0], "pages/home.dsn#home/a");
+    assert!(diagnostics(&a).iter().any(|d| d.starts_with("R7013")), "{:?}", diagnostics(&a));
+    // A default that read a derived value the open computes again without
+    // the field keeps what it read at mount; an edit of another line
+    // keeps the drawing and the field.
+    let recomputed = "thing home\n  state.derived: { $d = count(@home.structure.children) < 2 ? \
+        \"{@home.responsive.viewport.width}\" : \"two\" }\n  content.text.value: \"{$d}\"\n\n  \
+        thing a\n    state.local: { $s: text = $d }\n    content.text.value: \"{$s}\"\n\n  \
+        thing b\n    content.text.value: \"b\"\n";
+    let document = texts(&[("screens/home.dsn", recomputed)]);
+    let target = target(&document, "home");
+    let mut drawings = crate::runtime::canvas::Drawings::default();
+    let (drawn, _, reads) =
+        crate::runtime::canvas::expand(&document, &target, &scope().value(), None, Some(&mut drawings))
+            .unwrap();
+    assert_eq!(reads, field);
+    let root = &items(&drawn)[0];
+    assert_eq!(property(root, "content.text.value"), Some(text("two")));
+    assert_eq!(
+        property(&node(root, "pages/home.dsn#home/a"), "content.text.value"),
+        Some(text(&format!("{width}")))
+    );
+    let edited = set_line(&document, "pages/home.dsn#home/b@content.text.value", text("b2"));
+    let opens = || crate::runtime::canvas::OPENS.with(std::cell::Cell::get);
+    let opened = opens();
+    let (_, _, kept) =
+        crate::runtime::canvas::expand(&edited, &target, &scope().value(), None, Some(&mut drawings))
+            .unwrap();
+    assert_eq!(opens(), opened, "the edit opened the tree again");
+    assert_eq!(kept, field, "the kept drawing lost what its mount read");
 }
 
 /// 08 §9.1: a line a local state's default or a `structure.each` source
@@ -2647,9 +2744,9 @@ fn an_engine_keeps_its_drawings_within_its_own_size() {
     // What the room counts, the engine really holds.
     let room = engine_bytes(&mut h);
     clear_caches();
-    let before = crate::base::allocated::held();
+    let before = desen_counting_allocator::held();
     drop(h);
-    let freed = usize::try_from(before - crate::base::allocated::held()).unwrap_or(0);
+    let freed = usize::try_from(before - desen_counting_allocator::held()).unwrap_or(0);
     assert!(room <= freed, "the room is {room} where the engine holds {freed}");
 }
 
@@ -3091,6 +3188,156 @@ fn a_released_value_is_taken_off_once_nothing_else_holds_it() {
     assert!(drained >= drawings.whole());
 }
 
+/// 08 §9.1: a kept drawing's set of the lines its mount read (here 500,
+/// which a later sibling's state default reads) is weighed from above:
+/// letting it go gives back no more than the weight counts.
+#[test]
+fn a_drawings_mount_set_is_weighed_from_above() {
+    let children: String =
+        (0..500).map(|i| format!("\n  thing c{i}\n    content.text.value: \"c{i}\"\n")).collect();
+    let read: Vec<String> = (0..500).map(|i| format!("@c{i}.content.text.value")).collect();
+    let home = format!(
+        "thing home\n{children}\n  thing reader\n    state.local: {{ $all: list<text> = [{}] }}\n    \
+        content.text.value: \"{{count($all)}}\"\n",
+        read.join(", ")
+    );
+    let document = texts(&[("screens/home.dsn", &home)]);
+    let mut drawings = crate::runtime::canvas::Drawings::default();
+    crate::runtime::canvas::expand(
+        &document,
+        &target(&document, "home"),
+        &scope().value(),
+        None,
+        Some(&mut drawings),
+    )
+    .unwrap();
+    assert!(drawings.held() > 0, "the drawing was not kept");
+    let (counted, mounted) = drawings.take_mounted();
+    assert!(mounted.len() >= 500, "{} lines: the mount read too few lines", mounted.len());
+    let before = desen_counting_allocator::held();
+    drop(mounted);
+    let freed = usize::try_from(before - desen_counting_allocator::held()).unwrap_or(0);
+    assert!(counted >= freed, "the mount set weighs {counted} and holds {freed}");
+}
+
+/// 08 §9.1: a kept drawing's set of released allocations keeps its
+/// buckets when the values go: its weight counts the set at the largest it
+/// was, never below what letting it go gives back.
+#[test]
+fn a_drawings_release_set_is_weighed_from_above_after_removals() {
+    let document = texts(&[("screens/home.dsn", "thing home\n  content.text.value: \"home\"\n")]);
+    let mut drawings = crate::runtime::canvas::Drawings::default();
+    crate::runtime::canvas::expand(
+        &document,
+        &target(&document, "home"),
+        &scope().value(),
+        None,
+        Some(&mut drawings),
+    )
+    .unwrap();
+    assert!(drawings.held() > 0, "the drawing was not kept");
+    let values = (0..896).map(|i| Value::text(&format!("released {i}"))).collect();
+    let (counted, tops) = drawings.release_and_take_tops(values);
+    assert!(tops.is_empty(), "a released value nothing else held stayed listed");
+    let before = desen_counting_allocator::held();
+    drop(tops);
+    let freed = usize::try_from(before - desen_counting_allocator::held()).unwrap_or(0);
+    assert!(counted >= freed, "the release set weighs {counted} and holds {freed}");
+}
+
+/// Opens `home` of a one-file document with drawings kept.
+fn kept(home: &str) -> crate::runtime::canvas::Drawings {
+    let document = texts(&[("screens/home.dsn", home)]);
+    let mut drawings = crate::runtime::canvas::Drawings::default();
+    crate::runtime::canvas::expand(
+        &document,
+        &target(&document, "home"),
+        &scope().value(),
+        None,
+        Some(&mut drawings),
+    )
+    .unwrap();
+    assert!(drawings.held() > 0, "the drawing was not kept");
+    drawings
+}
+
+/// What the allocator gets back when `part` goes.
+fn freed<T>(part: T) -> usize {
+    let before = desen_counting_allocator::held();
+    drop(part);
+    usize::try_from(before - desen_counting_allocator::held()).unwrap_or(0)
+}
+
+/// 08 §9.1: the tables a kept drawing's world fills on the canvas are
+/// weighed from above, each part on its own: the clock steps its lines
+/// read and the budgets of its nested computations.
+#[test]
+fn a_drawings_world_tables_are_weighed_from_above() {
+    let steps: String = (0..300).map(|k| format!("    $t{k} = now({}ms),\n", 16 + k)).collect();
+    let read: Vec<String> = (0..300).map(|k| format!("$t{k}")).collect();
+    let chain: String = (1..60).map(|k| format!("    $d{k} = $d{} + 1,\n", k - 1)).collect();
+    let home = format!(
+        "thing home\n  state.derived: {{\n{steps}    $d0 = 0,\n{chain}  }}\n  \
+        content.text.value: \"{{count([{}])}} {{$d59}}\"\n",
+        read.join(", ")
+    );
+    fn part<T>(home: &str, name: &str, take: impl FnOnce(&mut crate::runtime::world::World) -> T) {
+        let mut drawings = kept(home);
+        let (counted, part) = drawings.take_from_world(take);
+        let freed = freed(part);
+        assert!(freed > 0, "{name}: the drawing filled none");
+        assert!(counted >= freed, "{name} weigh {counted} and hold {freed}");
+    }
+    part(&home, "clock steps", |w| std::mem::take(&mut w.clocks));
+    part(&home, "budgets", |w| std::mem::take(&mut w.budgets));
+}
+
+/// The bytes `w` counts for its part `name`.
+fn world_part(w: &crate::runtime::world::World, name: &str) -> usize {
+    let mut bytes = None;
+    w.weigh_parts(&mut crate::base::hash::WordSet::default(), &mut |part, counted| {
+        if part == name {
+            bytes = Some(counted);
+        }
+    });
+    bytes.unwrap_or_else(|| panic!("the world has no part {name}"))
+}
+
+/// 08 §9.1: the state histories a world holds, with their undo steps,
+/// weigh at least what letting them go gives back. A canvas runs no
+/// handler and fills none; an engine's are weighed here.
+#[test]
+fn histories_weigh_at_least_what_they_hold() {
+    let home = "thing home\n  state.local: { $n: number = 0, $t: text = \"\" }\n  state.history: { $n, $t }\n  \
+        interaction.pointer.click: [increment $n, set $t = \"step {$n}\"]\n";
+    let package = crate::runtime::tests::package("home", &[("screens/home.dsn", home)]);
+    let mut h = Harness::launch(&package);
+    let home = h.find("screens/home.dsn#home");
+    for _ in 0..60 {
+        h.click(home);
+    }
+    let counted = world_part(&h.rt.w, "history");
+    let history = std::mem::take(&mut h.rt.w.history);
+    let freed = freed(history);
+    assert!(freed > 0, "the histories held nothing");
+    assert!(counted >= freed, "the histories weigh {counted} and hold {freed}");
+}
+
+/// 08 §9.1: a kept drawing's world holds requests though a canvas opens
+/// none: their weight is at least what letting them go gives back.
+#[test]
+fn a_drawings_requests_are_weighed() {
+    let mut drawings = kept("thing home\n  content.text.value: \"home\"\n");
+    let w = drawings.newest_world();
+    let counted = world_part(w, "requests");
+    // Made before, so that only the drawing's own requests are measured.
+    let spare = crate::runtime::requests::Requests::default();
+    let requests = std::mem::replace(&mut w.requests, spare);
+    let freed = freed(requests);
+    assert!(freed > 0, "the requests hold nothing");
+    assert!(counted >= freed, "the requests weigh {counted} and hold {freed}");
+}
+
 /// Empties the caches that may share a drawing's parts, so that what
 /// dropping drawings frees is all they hold.
 fn clear_caches() {
@@ -3103,9 +3350,9 @@ fn clear_caches() {
 /// first: all the drawings hold once nothing else holds their parts.
 fn freed_by(drawings: crate::runtime::canvas::Drawings) -> usize {
     clear_caches();
-    let before = crate::base::allocated::held();
+    let before = desen_counting_allocator::held();
     drop(drawings);
-    usize::try_from(before - crate::base::allocated::held()).unwrap_or(0)
+    usize::try_from(before - desen_counting_allocator::held()).unwrap_or(0)
 }
 
 /// 08 §9.1: kept drawings never weigh less than they hold, measured by the
@@ -3238,6 +3485,31 @@ fn kept_drawings_weigh_at_least_what_letting_them_go_frees() {
             }),
         ),
         (
+            "call types the checker records",
+            Box::new(|drawings: &mut Drawings| {
+                let nested = format!("{}$i{}", "[".repeat(40), "]".repeat(40));
+                let lines: String =
+                    (0..200).map(|k| format!("    $d{k} = map(range(3), $i -> {nested}),\n")).collect();
+                let home =
+                    format!("thing home\n  state.derived: {{\n{lines}  }}\n  content.text.value: \"home\"\n");
+                let document = texts(&[("screens/home.dsn", &home)]);
+                open(&document, "home", &scope().value(), drawings);
+            }),
+        ),
+        (
+            "steps of now() a drawing reads",
+            Box::new(|drawings: &mut Drawings| {
+                let lines: String = (0..3000).map(|k| format!("    $t{k} = now({}ms),\n", 16 + k)).collect();
+                let read: Vec<String> = (0..3000).map(|k| format!("$t{k}")).collect();
+                let home = format!(
+                    "thing home\n  state.derived: {{\n{lines}  }}\n  content.text.value: \"{{count([{}])}}\"\n",
+                    read.join(", ")
+                );
+                let document = texts(&[("screens/home.dsn", &home)]);
+                open(&document, "home", &scope().value(), drawings);
+            }),
+        ),
+        (
             "a line written \"one\" and \"two\" in turn",
             Box::new(|drawings: &mut Drawings| {
                 let home =
@@ -3296,9 +3568,9 @@ fn an_engines_room_is_never_more_than_it_holds() {
     assert!(room >= 2 * 61_440, "{room}: the texts the engine holds alone are not in its room");
     drop(std::mem::take(&mut h.rt.w.drawings));
     clear_caches();
-    let before = crate::base::allocated::held();
+    let before = desen_counting_allocator::held();
     drop(h);
-    let freed = usize::try_from(before - crate::base::allocated::held()).unwrap_or(0);
+    let freed = usize::try_from(before - desen_counting_allocator::held()).unwrap_or(0);
     assert!(room <= freed, "the room is {room} where the engine holds {freed}");
 }
 
@@ -3328,11 +3600,39 @@ fn an_engines_room_leaves_out_what_others_also_hold() {
     let room = engine_bytes(&mut h);
     assert!(room >= 61_440, "{room}: the text the engine holds alone is not in its room");
     clear_caches();
-    let before = crate::base::allocated::held();
+    let before = desen_counting_allocator::held();
     drop(h);
-    let freed = usize::try_from(before - crate::base::allocated::held()).unwrap_or(0);
+    let freed = usize::try_from(before - desen_counting_allocator::held()).unwrap_or(0);
     assert!(room <= freed, "the room is {room} where the engine holds {freed}");
     assert!(outside.held_once());
+}
+
+/// 08 §9.1: the room weighs a result when it changes. A value the engine
+/// held alone when weighed stays in the room while the engine holds it,
+/// though something else takes it too; once the engine lets it go, the
+/// room leaves it out at once.
+#[test]
+fn an_engines_room_keeps_a_weighed_value_until_the_engine_lets_it_go() {
+    let home = format!(
+        "thing home\n  state.local: {{ $own: text = {} }}\n  interaction.pointer.click: set $own = \"\"\n",
+        big_text('w', 3)
+    );
+    let package = crate::runtime::tests::package("home", &[("screens/home.dsn", home.as_str())]);
+    let mut h = Harness::launch(&package);
+    let home = h.find("screens/home.dsn#home");
+    // The results the room counts, settled as it settles them.
+    let sole = |h: &mut Harness| {
+        engine_bytes(h);
+        h.rt.g.sole_bytes()
+    };
+    let weighed = sole(&mut h);
+    assert!(weighed >= 61_440, "{weighed}: the text is not in the room");
+    let kept = h.state(home, "own");
+    assert_eq!(sole(&mut h), weighed, "the engine still holds the text");
+    h.click(home);
+    let left = sole(&mut h);
+    assert!(left + 61_440 <= weighed, "{left} of {weighed}: the text the engine let go stayed in its room");
+    assert!(kept.held_once());
 }
 
 /// 08 §9.1: the part of an engine's room its thing tables give is never
@@ -3361,9 +3661,9 @@ fn an_engines_room_counts_its_thing_tables_from_below() {
     let with = engine_bytes(&mut h);
     let things = std::mem::take(&mut h.rt.w.things);
     let part = with - engine_bytes(&mut h);
-    let before = crate::base::allocated::held();
+    let before = desen_counting_allocator::held();
     drop(things);
-    let freed = usize::try_from(before - crate::base::allocated::held()).unwrap_or(0);
+    let freed = usize::try_from(before - desen_counting_allocator::held()).unwrap_or(0);
     assert!(part <= freed, "the thing tables give {part} where they hold {freed}");
     assert!(2 * part >= freed, "{part} of {freed}: the thing tables are hardly counted");
 }

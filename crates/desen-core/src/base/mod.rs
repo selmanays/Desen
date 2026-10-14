@@ -5,8 +5,6 @@
 //! rounded IEEE-754 operations come from the platform; transcendental math
 //! and number text are written here.
 
-#[cfg(test)]
-pub(crate) mod allocated;
 pub mod archive;
 pub mod base64;
 pub(crate) mod bytes;

@@ -10,3 +10,6 @@ workspace = true
 
 [dependencies]
 desen-frame.workspace = true
+
+[dev-dependencies]
+desen-counting-allocator = { path = "../../tools/counting-allocator" }

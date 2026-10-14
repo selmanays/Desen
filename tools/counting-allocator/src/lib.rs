@@ -1,8 +1,9 @@
-//! The bytes each thread holds from the allocator, counted in tests so
-//! that the bytes the engine weighs can be checked against what is really
-//! allocated (08 §9.1). Only test builds use it.
-
-#![allow(unsafe_code)]
+//! The bytes each thread holds from the allocator, counted so that tests
+//! can check the bytes the engine weighs against what is really allocated
+//! (08 §9.1). A development crate: only test builds link it, and no
+//! product build depends on it. It is the one memory bridge outside the
+//! platform modules (09 §1 item 2), so the engine itself stays free of
+//! `unsafe`.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
@@ -63,6 +64,6 @@ static COUNTING: Counting = Counting;
 
 /// The bytes this thread holds from the allocator: what it was given less
 /// what it gave back.
-pub(crate) fn held() -> isize {
+pub fn held() -> isize {
     HELD.with(Cell::get)
 }

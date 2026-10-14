@@ -38,6 +38,20 @@ pub struct NodeStatics {
     pub call: Option<CallStatics>,
 }
 
+impl NodeStatics {
+    /// About how many heap bytes the facts hold below themselves: the
+    /// types they keep.
+    fn heap_bytes(
+        &self,
+        seen: &mut crate::base::hash::WordSet<usize>,
+        count: crate::base::bytes::Count,
+    ) -> usize {
+        let NodeStatics { copy_handle: _, any_test: _, coalesce, call } = self;
+        coalesce.as_ref().map_or(0, |ty| ty.heap_bytes(seen, count))
+            + call.as_ref().map_or(0, |call| call.result.heap_bytes(seen, count))
+    }
+}
+
 /// What the checker chose for a function call.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CallStatics {
@@ -65,7 +79,11 @@ impl Statics {
         count: crate::base::bytes::Count,
     ) -> usize {
         count.map(self.nodes.len(), std::mem::size_of::<usize>(), std::mem::size_of::<(Value, NodeStatics)>())
-            + self.nodes.values().map(|(node, _)| node.bytes(seen, count)).sum::<usize>()
+            + self
+                .nodes
+                .values()
+                .map(|(node, statics)| node.bytes(seen, count) + statics.heap_bytes(seen, count))
+                .sum::<usize>()
     }
 
     /// The facts of `node`.

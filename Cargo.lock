@@ -100,8 +100,13 @@ dependencies = [
 name = "desen-core"
 version = "0.1.0"
 dependencies = [
+ "desen-counting-allocator",
  "desen-frame",
 ]
+
+[[package]]
+name = "desen-counting-allocator"
+version = "0.1.0"
 
 [[package]]
 name = "desen-frame"

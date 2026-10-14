@@ -2,10 +2,27 @@
 
 Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğrusunu söyleyen kaynak. En yeni ders en üsttedir.
 
+## 2026-10-14 — Bir sınırın her parçası sayılır, her parçası sınanır
+
+**Hata.** Bağımsız inceleme, sınırları doğruladığımı söylediğim turda dört açık daha buldu:
+- **Üst sınır eksik saydı.** Programın tartısı, checker'ın kaydettiği çağrı tiplerini saymıyordu. Kaydın `mounted` kümesi de "en az" sayılıyordu.
+- **Hash tablosu varsayımı.** Hash tablosunun "en çok" sayımı `capacity()`'den kovaları buluyordu. Oysa silmeler kovaları bırakır, `capacity()` düşer.
+- **Spec ihlali.** Takip edilen kaydın ortam okumalarını "yalnız büyür" diye bıraktım; spec, kaydın yalnız kullandığı alanlara bağlı olduğunu söyler. İlk düzeltmem okumaları graph bağlarından çıkardı ve iki yönde açık verdi. Mount'ta okunup sonra atılan ya da yeniden hesaplanan düğümlerin alanları kayboldu; eksik bildirim, ortam değişince çizimin bayat kalması demektir. Geri alıp yalnız bir yönü korumak da çözüm değildi.
+- **unsafe kuralı.** Sayan ayırıcıyı `desen-core`'a koydum ve onun `forbid(unsafe_code)` kuralını test derlemesinde gevşettim; 09 §1 ve engineering.md'ye aykırıydı.
+
+Ayrıca dokümana kayıtlı koşusu olmayan bir sayı ve tek örnekli bir ayak izi yazdım. Bir ölçüm ikilisini de iki çalışma ağacının paylaştığı hedef dizininde derledim: Cargo öbür ağacın çekirdeğini yeniden kullandı ve "son kod" ikilisi temel kodla bağlandı. Bunu ancak iki sürümün sayıları birebir aynı çıkınca fark ettim.
+
+**Kural.**
+- Bir sınır iddiası, yapının her alanını ve kabın her doluluk geçmişini (silme dahil) kapsar; her biri ayırıcıyla sınanır.
+- Bir güvenlik kuralı test kolaylığı için gevşetilmez; araç kuralın dışında, ayrı bir crate'te durur.
+- Bir bağımlılık kümesi daraltılırken iki şart ayrı ayrı sınanır: hiçbir bağımlılık kaçmaz ve kullanılmayan bildirilmez. Mount'un okudukları kalıcıdır; ağacın okudukları, okuduğu düğümlerden bağımlılık kapanışıyla bulunur.
+- Dokümandaki her sayının kayıtlı bir koşusu olur; gürültülü ölçüm tekrarlanır ve aralıkla yazılır.
+- Her ölçüm ikilisinin derleme kaydında, ölçülen crate'lerin doğru ağaçtan derlendiği kontrol edilir.
+
 ## 2026-10-14 — Sınırı ölçerek doğrula, kanıtı saklayarak say
 
 **Hata.** Dört hata yaptım:
-- **Alt sınır fazla saydı.** Motorun odasını "alt sınır" diye yazdım. Oysa thread genelinde paylaşılan motor tiplerini de sayıyordu. Ayırıcıyla ölçünce oda 222.794, bırakılınca geri gelen 160.517 bayt çıktı.
+- **Alt sınır fazla saydı.** Motorun odasını "alt sınır" diye yazdım. Oysa thread genelinde paylaşılan motor tiplerini de sayıyordu; ayırıcıyla ölçünce oda, bırakılınca geri gelenden fazla çıktı.
 - **Oracle gevşedi.** Bu düzeltme sırasında testteki eşiği ürünün "en az" sayımı yerine "en çok" sayımla hesapladım. Bunu Codex yakaladı.
 - **Formül iki kopyaydı.** Odanın formülü üründe ve testte ayrı ayrı yazılıydı; testteki kopya ürünü denetlemiyordu.
 - **Mutasyon kanıtı eksikti.** Mutasyon sonucunda "hayatta kaldı" derken çıkış kodunu ve test özetini istemedim, çıktıyı da saklamadım. Bunu da Codex gösterdi.

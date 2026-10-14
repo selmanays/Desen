@@ -23,10 +23,7 @@
 //! - `text`, `layout`, `paint`: fonts and shaping, layout, and the Frame.
 //! - `engine`: the message-stream API a shell drives (spec 09 §4–§6).
 
-// Only the test build counts allocations, through one allocator that
-// needs `unsafe`.
-#![cfg_attr(not(test), forbid(unsafe_code))]
-#![cfg_attr(test, deny(unsafe_code))]
+#![forbid(unsafe_code)]
 
 pub mod base;
 pub mod binding;

@@ -12,6 +12,7 @@ members = [
     "services/registry",
     "services/app",
     "app/tests",
+    "tools/counting-allocator",
 ]
 
 [workspace.package]

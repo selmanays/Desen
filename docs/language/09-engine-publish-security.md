@@ -34,7 +34,7 @@ package archive ─verify hash→ files ─parse→ desen::Package ◀── the
 | `desen-store` | Genel sürümlü dosya deposu ve güvenli native dosya erişimi | `desen-core` |
 
 1. Renderer crate'leri sadece `desen-frame`'e bağlıdır. Renderer'ın dili görmediğini böylece derleyici garanti eder.
-2. `desen-frame`, `desen-core`, `desen-render-cpu` ve `desen-shell` `#![forbid(unsafe_code)]` taşır. CLI dosya işlemleri ve kayıt modeli güvenli Rust'tır. `unsafe` yalnız platform köprülerinde bulunur: shell işletim sistemi/bellek sınırı, CLI WebAssembly byte aktarımı, CLI işletim sistemi ağ/atomik klasör erişimi ve `desen-store` dosya descriptor erişimi. Her blok güvenlik gerekçesini taşır ([mühendislik kuralları](../engineering.md)).
+2. `desen-frame`, `desen-core`, `desen-render-cpu` ve `desen-shell` `#![forbid(unsafe_code)]` taşır. CLI dosya işlemleri ve kayıt modeli güvenli Rust'tır. `unsafe` yalnız platform köprülerinde bulunur: shell işletim sistemi/bellek sınırı, CLI WebAssembly byte aktarımı, CLI işletim sistemi ağ/atomik klasör erişimi ve `desen-store` dosya descriptor erişimi. Ürün derlemelerine girmeyen geliştirme crate'i `desen-counting-allocator` da testlerde sistem ayırıcısını sarar. Her blok güvenlik gerekçesini taşır ([mühendislik kuralları](../engineering.md)).
 3. Bu bölümdeki Frame, mesaj ve request type'ları `desen-frame`'in Rust type'larıdır. Dilde görünmezler ve `desen::` namespace'inde değildirler. Aşağıdaki type gösterimleri Desen kodu değil, bu verinin şemasıdır. Alanlarda geçen `Blend`, `Filter`, `Cursor`, `Environment`, `PointerButton` ve `Permission` dilin `desen::` type'larıdır ve aynı üyeleri taşır ([05](05-expressions-types-functions.md)).
 
 ## 2. Sınır kuralı

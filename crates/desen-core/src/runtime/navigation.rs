@@ -23,12 +23,26 @@ pub(crate) struct Destination {
     arguments: Record,
 }
 
+impl Destination {
+    /// About how many heap bytes its arguments hold.
+    pub(crate) fn heap_bytes(&self, seen: &mut crate::base::hash::WordSet<usize>) -> usize {
+        self.arguments.heap_bytes(seen)
+    }
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct Command {
     screen: Option<DefId>,
     arguments: Record,
     replace: bool,
     history_back: bool,
+}
+
+impl Command {
+    /// About how many heap bytes its arguments hold.
+    pub(crate) fn heap_bytes(&self, seen: &mut crate::base::hash::WordSet<usize>) -> usize {
+        self.arguments.heap_bytes(seen)
+    }
 }
 
 fn pattern(program: &Program, screen: DefId) -> Option<&str> {

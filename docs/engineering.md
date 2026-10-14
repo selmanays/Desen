@@ -49,7 +49,7 @@ desen-cli ──▶ desen-core
 ## `unsafe`
 
 - `desen-frame`, `desen-core` ve `desen-render-cpu` crate'lerinde `#![forbid(unsafe_code)]` vardır. CLI'ın dosya işlemleri de unsafe kullanmaz.
-- `unsafe` yalnız işletim sistemi veya WebAssembly bellek sınırını kuran `platform` modüllerinde bulunabilir: shell köprüleri, CLI'ın byte aktarımı ve `desen-store`'un dosya descriptor köprüsü. Her `unsafe` bloğun üstünde güvenlik gerekçesini anlatan bir `// SAFETY:` yorumu olur. Dil, engine, renderer ve kayıt modeli güvenli Rust'ta kalır.
+- `unsafe` yalnız işletim sistemi veya WebAssembly bellek sınırını kuran `platform` modüllerinde bulunabilir: shell köprüleri, CLI'ın byte aktarımı ve `desen-store`'un dosya descriptor köprüsü. Geliştirme crate'i `tools/counting-allocator/` da testlerin bayt ölçümü için sistem ayırıcısını sarar; ürün derlemelerine girmez. Her `unsafe` bloğun üstünde güvenlik gerekçesini anlatan bir `// SAFETY:` yorumu olur. Dil, engine, renderer ve kayıt modeli güvenli Rust'ta kalır.
 
 ## Veri tasarımı
 

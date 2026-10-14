@@ -384,7 +384,6 @@ impl Runtime {
             readout_epochs: BTreeMap::new(),
             id_index,
             globals: BTreeMap::new(),
-            environment_reads: BTreeSet::new(),
             package_files: world::PackageFiles::None,
             store: BTreeMap::new(),
             stored_bytes: 0,

@@ -194,6 +194,9 @@ pub(crate) fn expand(
         modes,
         example,
         missing: false,
+        mounting: 0,
+        mount_reads: BTreeSet::new(),
+        roots: BTreeMap::new(),
     };
     let now = match field(&scope, "now") {
         Value::Time(t) => t,
@@ -242,8 +245,7 @@ pub(crate) fn expand(
     let mut cx = Cx { w: &mut rt.w, host: &mut host };
     let opened = open(&mut cx, &mut rt.g, slot, &compiled.diagnostics);
     let node = opened.value();
-    let reads: Vec<&'static str> =
-        rt.w.environment_reads.iter().copied().filter(|path| globals::from_engine(path, &update)).collect();
+    let reads = environment_reads(&rt.w, &rt.g, &update);
     // A drawing that reported or drew a `uid()` is given out once: an
     // update would not report again, nor draw in the order opening does.
     if let Some(kept) = drawings
@@ -269,6 +271,7 @@ pub(crate) fn expand(
             document_bytes,
             released: Vec::new(),
             released_tops: WordSet::default(),
+            released_capacity: 0,
             anchors,
         };
         drawing.own = Bound::whole(drawing.own_bytes());
@@ -318,6 +321,9 @@ pub(crate) struct Drawing {
     released: Vec<Value>,
     /// The allocations of `released`, so each is listed once.
     released_tops: WordSet<usize>,
+    /// The largest capacity `released_tops` had: removals leave its
+    /// buckets in place while its `capacity()` drops.
+    released_capacity: usize,
     /// The scope's allocations: values an update draws from the scope hold
     /// nothing new.
     anchors: WordSet<usize>,
@@ -355,6 +361,8 @@ impl Drawing {
     /// program or the document: a value they share stays counted when the
     /// drawing moves to another program or document.
     fn own_bytes(&self) -> usize {
+        #[cfg(test)]
+        assert!(self.runtime.w.runs_no_task(), "a kept drawing's runtime ran a task");
         let mut seen = WordSet::default();
         let rt = &self.runtime;
         std::mem::size_of::<Drawing>()
@@ -367,7 +375,7 @@ impl Drawing {
             + rt.w.heap_bytes(&mut seen)
             + self.node.heap_bytes(&mut seen)
             + self.opened.heap_bytes(&mut seen)
-            + self.mounted.len() * std::mem::size_of::<NodeId>()
+            + Count::Most.set(self.mounted.len(), std::mem::size_of::<NodeId>())
             + self.reads.capacity() * std::mem::size_of::<&'static str>()
             + self.released.iter().map(|value| value.heap_bytes(&mut seen)).sum::<usize>()
             + self.lists_bytes()
@@ -376,7 +384,10 @@ impl Drawing {
     /// The bytes of its release list and pointer sets.
     fn lists_bytes(&self) -> usize {
         self.released.capacity() * std::mem::size_of::<Value>()
-            + Count::Most.table(self.released_tops.capacity(), std::mem::size_of::<usize>())
+            + Count::Most.table(
+                self.released_capacity.max(self.released_tops.capacity()),
+                std::mem::size_of::<usize>(),
+            )
             + Count::Most.table(self.anchors.capacity(), std::mem::size_of::<usize>())
     }
 
@@ -417,6 +428,7 @@ impl Drawing {
         if let Some(top) = value.allocation()
             && self.released_tops.insert(top)
         {
+            self.released_capacity = self.released_capacity.max(self.released_tops.capacity());
             self.released.push(value);
         }
     }
@@ -555,6 +567,51 @@ impl Drawings {
         total
     }
 
+    /// The most recently used drawing's world.
+    #[cfg(test)]
+    pub(crate) fn newest_world(&mut self) -> &mut super::world::World {
+        &mut self.kept[0].runtime.w
+    }
+
+    /// A part of the most recently used drawing's world, taken out by
+    /// `take`, with what its weight counted for that part.
+    #[cfg(test)]
+    pub(crate) fn take_from_world<T>(
+        &mut self,
+        take: impl FnOnce(&mut super::world::World) -> T,
+    ) -> (usize, T) {
+        let drawing = &mut self.kept[0];
+        let with = drawing.own_bytes();
+        let part = take(&mut drawing.runtime.w);
+        (with - drawing.own_bytes(), part)
+    }
+
+    /// The most recently used drawing's mount set, taken out, with what its
+    /// weight counted for it.
+    #[cfg(test)]
+    pub(crate) fn take_mounted(&mut self) -> (usize, BTreeSet<NodeId>) {
+        let drawing = &mut self.kept[0];
+        let with = drawing.own_bytes();
+        let mounted = std::mem::take(&mut drawing.mounted);
+        (with - drawing.own_bytes(), mounted)
+    }
+
+    /// Lists `values` as released by the most recently used drawing and
+    /// lets go of those nothing else holds; then takes its set of released
+    /// allocations out, with what its weight counted for it.
+    #[cfg(test)]
+    pub(crate) fn release_and_take_tops(&mut self, values: Vec<Value>) -> (usize, WordSet<usize>) {
+        let drawing = &mut self.kept[0];
+        for value in values {
+            drawing.release(value);
+        }
+        drawing.drain();
+        let with = drawing.own_bytes();
+        let tops = std::mem::take(&mut drawing.released_tops);
+        drawing.released_capacity = 0;
+        (with - drawing.own_bytes(), tops)
+    }
+
     /// Takes the drawing of `key` out, so a nested `expand` never meets a
     /// drawing in use.
     fn take(&mut self, key: &Key) -> Option<Drawing> {
@@ -623,6 +680,25 @@ thread_local! {
     pub(crate) static PEAK: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// Why kept drawings did not follow documents on this thread.
     pub(crate) static UNFOLLOWED: std::cell::RefCell<Vec<Unfollowed>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// The fields of the calling engine's environment a drawing depends on
+/// (08 §9.1 item 3): those its mounts read, which set what lasts until the
+/// tree opens again, and those the nodes its tree is made of depend on
+/// now; less the ones its scope gives.
+fn environment_reads(
+    w: &super::world::World,
+    g: &G,
+    update: &desen_frame::message::EnvironmentUpdate,
+) -> Vec<&'static str> {
+    let Some(canvas) = &w.canvas else { return Vec::new() };
+    let reached = g.reached(canvas.roots.values().flatten().copied());
+    w.globals
+        .iter()
+        .filter(|(path, cell)| canvas.mount_reads.contains(*path) || reached.contains(**cell))
+        .map(|(path, _)| *path)
+        .filter(|path| globals::from_engine(path, update))
+        .collect()
 }
 
 /// Every property line node the runtime has made so far.
@@ -709,11 +785,10 @@ fn follow(
     if !rt.w.reported.is_empty() || rt.w.rng != rng {
         return Err(Unfollowed::Effects);
     }
-    // Reads only grow: a field the old lines read stays read, which can
-    // draw again without need but never misses a change.
+    // The fields the tree depends on now: one only the old lines read is
+    // no longer one of them.
     let reads = drawing.reads.capacity();
-    drawing.reads =
-        rt.w.environment_reads.iter().copied().filter(|path| globals::from_engine(path, update)).collect();
+    drawing.reads = environment_reads(&rt.w, &rt.g, update);
     let reads = drawing.reads.capacity().saturating_sub(reads) * std::mem::size_of::<&'static str>();
     // What the update made: new slots and tables, the values its nodes
     // computed again, what the world holds more, the nodes it made anew
@@ -1611,6 +1686,17 @@ fn canvas_inert(path: &str) -> bool {
 fn properties(cx: &mut Cx<'_>, g: &mut G, r: ThingRef) -> Value {
     #[cfg(test)]
     PROPERTY_READS.with(|n| n.set(n.get() + 1));
+    // The nodes read for the thing's node are what it is made of.
+    let outer = g.note_direct_reads();
+    let properties = read_properties(cx, g, r);
+    let roots = g.direct_reads(outer);
+    if let Some(canvas) = cx.w.canvas.as_mut() {
+        canvas.roots.insert(r, roots);
+    }
+    properties
+}
+
+fn read_properties(cx: &mut Cx<'_>, g: &mut G, r: ThingRef) -> Value {
     let program = cx.w.program.clone();
     let Some(def) = cx.w.thing(r).and_then(|t| program.def(t.def)) else {
         return Value::record(Record::new());

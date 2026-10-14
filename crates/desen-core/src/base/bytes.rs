@@ -78,6 +78,8 @@ impl Count {
     /// `entry` bytes. It holds at least that many entries; at most its
     /// buckets, a power of two holding the capacity at a load of 7/8, each
     /// with a control byte, and a group of control bytes past the end.
+    /// Removals leave the buckets in place while `capacity()` drops: as
+    /// most, `capacity` is the largest the table had.
     pub(crate) fn table(self, capacity: usize, entry: usize) -> usize {
         match self {
             Count::Least => capacity * entry,
@@ -93,7 +95,7 @@ impl Count {
 #[cfg(test)]
 mod tests {
     use super::Count;
-    use crate::base::allocated::held;
+    use desen_counting_allocator::held;
 
     /// The bytes the allocator gives while `make` builds what it returns.
     fn allocated<T>(make: impl FnOnce() -> T) -> (T, usize) {
@@ -129,7 +131,7 @@ mod tests {
                 assert!(Count::Least.map(len, key, value) <= bytes, "{how} {len}: least over {bytes}");
                 assert!(Count::Most.map(len, key, value) >= bytes, "{how} {len}: most under {bytes}");
             }
-            let (table, bytes) = allocated(|| {
+            let (mut table, bytes) = allocated(|| {
                 let mut table = crate::base::hash::WordMap::<u64, u64>::default();
                 table.extend((0..len as u64).map(|i| (i, i)));
                 table
@@ -138,6 +140,15 @@ mod tests {
             let capacity = table.capacity();
             assert!(Count::Least.table(capacity, entry) <= bytes, "{len}: least over {bytes}");
             assert!(Count::Most.table(capacity, entry) >= bytes, "{len}: most under {bytes}");
+            // Removals keep the buckets: the largest capacity bounds them.
+            let before = held();
+            table.retain(|key, _| key % 4 == 0);
+            assert_eq!(held(), before, "{len}: removals gave bytes back");
+            assert!(
+                Count::Least.table(table.capacity(), entry) <= bytes,
+                "{len} thinned: least over {bytes}"
+            );
+            assert!(Count::Most.table(capacity, entry) >= bytes, "{len} thinned: most under {bytes}");
         }
         for len in [0, 1, 7, 8, 9, 100] {
             let (text, bytes) = allocated(|| std::rc::Rc::<str>::from("x".repeat(len).as_str()));

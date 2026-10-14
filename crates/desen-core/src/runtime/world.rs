@@ -748,11 +748,6 @@ pub(crate) struct World {
     pub id_index: NodeId,
     /// Global readouts (environment, `system.window.*`), by path.
     pub globals: BTreeMap<&'static str, NodeId>,
-    /// On the canvas, the global readouts its drawing read so far: the
-    /// environment readouts among them that the scope does not give are
-    /// what `expand` depends on in the engine that called it (08 §9.1
-    /// item 3).
-    pub environment_reads: BTreeSet<&'static str>,
     /// `data.package.files`: the archive's entries until first read, then
     /// their value.
     pub package_files: PackageFiles,
@@ -862,6 +857,14 @@ pub(crate) struct Canvas {
     pub example: Option<crate::compile::Example>,
     /// A required root parameter found no value: the root has no children.
     pub missing: bool,
+    /// How many mounts are running: what a mount reads sets what lasts
+    /// until the tree opens again.
+    pub mounting: u32,
+    /// The global readouts the mounts read, inside computations or not.
+    pub mount_reads: BTreeSet<&'static str>,
+    /// Each thing's nodes its properties read outside any computation: what
+    /// its node in the tree is made of (08 §9.2 item 1).
+    pub roots: BTreeMap<ThingRef, Vec<NodeId>>,
 }
 
 #[derive(Debug, Clone)]
@@ -887,13 +890,19 @@ impl Canvas {
             modes,
             example,
             missing: _,
+            mounting: _,
+            mount_reads,
+            roots,
         } = self;
         let mut total = [environments, arguments, states, data, statuses, forced, modes]
             .into_iter()
             .map(|record| record.heap_bytes(seen))
             .sum::<usize>()
             + Count::Most.map(contexts.len(), size_of::<CopyId>(), size_of::<Rc<CanvasEnvironment>>())
-            + Count::Most.map(example_states.len(), size_of::<Rc<str>>(), size_of::<(DefId, Value)>());
+            + Count::Most.map(example_states.len(), size_of::<Rc<str>>(), size_of::<(DefId, Value)>())
+            + Count::Most.set(mount_reads.len(), size_of::<&'static str>())
+            + Count::Most.map(roots.len(), size_of::<ThingRef>(), size_of::<Vec<NodeId>>())
+            + roots.values().map(|nodes| nodes.capacity() * size_of::<NodeId>()).sum::<usize>();
         for context in contexts.values() {
             if seen.insert(Rc::as_ptr(context) as *const u8 as usize) {
                 total += 2 * size_of::<usize>()
@@ -1010,98 +1019,233 @@ impl World {
     /// shared value once across the calls that share `seen`. A kept
     /// drawing's runtime is weighed this way.
     pub(crate) fn heap_bytes(&self, seen: &mut crate::base::hash::WordSet<usize>) -> usize {
+        let mut total = 0usize;
+        self.weigh_parts(seen, &mut |_, bytes| total += bytes);
+        total
+    }
+
+    /// Weighs the world part by part, as `heap_bytes` sums them: `part`
+    /// gets each part's name and bytes. Every field is named, so a new one
+    /// is not left out unweighed. A canvas runs no task (08 §9.1), so its
+    /// task, transaction, emits and requests stay empty; a test build
+    /// checks that for every kept drawing.
+    pub(crate) fn weigh_parts(
+        &self,
+        seen: &mut crate::base::hash::WordSet<usize>,
+        part: &mut dyn FnMut(&'static str, usize),
+    ) {
         use std::mem::size_of;
+        let World {
+            program: _,
+            things,
+            free_things,
+            slots,
+            free_slots,
+            copies,
+            free_copies,
+            watchers,
+            free_watchers,
+            nodes,
+            root: _,
+            root_slot: _,
+            destinations,
+            pending_navigation,
+            dirty_parents,
+            visibility_events,
+            layout_handlers,
+            structure: _,
+            id_structure: _,
+            layout_epoch: _,
+            readout_epochs,
+            id_index: _,
+            globals,
+            package_files,
+            store,
+            stored_bytes: _,
+            persisted,
+            rng: _,
+            mount_seq: _,
+            task_seq: _,
+            task: _,
+            last_time: _,
+            clocks,
+            clock_seq: _,
+            marks,
+            flags: _,
+            emits,
+            dispatch_depth: _,
+            builtin_depth: _,
+            renames,
+            rename_seq: _,
+            moves,
+            txn: _,
+            live,
+            history,
+            requests,
+            diagnostics,
+            reported,
+            budgets,
+            leaf_info,
+            fixed_leaves,
+            launched: _,
+            environment_values,
+            canvas,
+            exact: _,
+            drawings,
+            replaced,
+            program_bytes: _,
+        } = self;
         let text = Value::text_bytes;
-        let mut total = self.thing_bytes(Count::Most)
-            + (self.free_things.capacity()
-                + self.free_slots.capacity()
-                + self.free_copies.capacity()
-                + self.free_watchers.capacity())
-                * size_of::<u32>()
-            + self.slots.capacity() * size_of::<Option<Slot>>()
-            + self.copies.capacity() * size_of::<Option<Copy>>()
-            + self.watchers.capacity() * size_of::<Option<Watcher>>()
-            + self.nodes.bytes()
-            + self.leaf_info.capacity() * size_of::<Option<Rc<LeafInfo>>>()
-            + self.fixed_leaves.capacity() * size_of::<Vec<Option<Option<Value>>>>()
-            + Count::Most.map(self.globals.len(), size_of::<&'static str>(), size_of::<NodeId>())
-            + Count::Most.map(self.readout_epochs.len(), size_of::<&'static str>(), size_of::<NodeId>())
-            + Count::Most.set(self.environment_reads.len(), size_of::<&'static str>());
-        for thing in self.things.iter().filter_map(|entry| entry.rec.as_ref()) {
-            total += text(&thing.identity, seen);
-            for (_, value) in thing.holds.values() {
-                total += value.heap_bytes(seen);
-            }
-        }
-        for slot in self.slots.iter().flatten() {
-            total += slot.arguments.as_ref().map_or(0, |arguments| arguments.heap_bytes(seen))
-                + slot
-                    .applied_source
-                    .as_ref()
-                    .map_or(0, |(_, list)| Value::List(list.clone()).heap_bytes(seen))
-                + slot.copies.capacity() * size_of::<CopyId>();
-        }
-        for copy in self.copies.iter().flatten() {
-            total += copy.key.heap_bytes(seen) + copy.params.capacity() * size_of::<NodeId>();
-        }
-        for watcher in self.watchers.iter().flatten() {
-            total += watcher.baseline.heap_bytes(seen) + watcher.previous.heap_bytes(seen);
-        }
-        for info in self.leaf_info.iter().flatten() {
+        let held = |thing: &ThingRec, seen: &mut crate::base::hash::WordSet<usize>| {
+            text(&thing.identity, seen)
+                + thing.holds.values().map(|(_, value)| value.heap_bytes(seen)).sum::<usize>()
+        };
+        let things_held = things
+            .iter()
+            .filter_map(|entry| entry.rec.as_ref())
+            .map(|thing| held(thing, seen))
+            .sum::<usize>();
+        part("things", self.thing_bytes(Count::Most) + things_held);
+        part(
+            "free lists",
+            (free_things.capacity()
+                + free_slots.capacity()
+                + free_copies.capacity()
+                + free_watchers.capacity())
+                * size_of::<u32>(),
+        );
+        let slots_held = slots
+            .iter()
+            .flatten()
+            .map(|slot| {
+                slot.arguments.as_ref().map_or(0, |arguments| arguments.heap_bytes(seen))
+                    + slot
+                        .applied_source
+                        .as_ref()
+                        .map_or(0, |(_, list)| Value::List(list.clone()).heap_bytes(seen))
+                    + slot.copies.capacity() * size_of::<CopyId>()
+            })
+            .sum::<usize>();
+        part("slots", slots.capacity() * size_of::<Option<Slot>>() + slots_held);
+        let copies_held = copies
+            .iter()
+            .flatten()
+            .map(|copy| copy.key.heap_bytes(seen) + copy.params.capacity() * size_of::<NodeId>())
+            .sum::<usize>();
+        part("copies", copies.capacity() * size_of::<Option<Copy>>() + copies_held);
+        let watchers_held = watchers
+            .iter()
+            .flatten()
+            .map(|watcher| watcher.baseline.heap_bytes(seen) + watcher.previous.heap_bytes(seen))
+            .sum::<usize>();
+        part("watchers", watchers.capacity() * size_of::<Option<Watcher>>() + watchers_held);
+        part("nodes", nodes.bytes());
+        let mut infos = leaf_info.capacity() * size_of::<Option<Rc<LeafInfo>>>();
+        for info in leaf_info.iter().flatten() {
             if seen.insert(Rc::as_ptr(info) as *const u8 as usize) {
-                total += 2 * size_of::<usize>()
+                infos += 2 * size_of::<usize>()
                     + size_of::<LeafInfo>()
                     + info.default.heap_bytes(seen)
                     + info.ty.as_ref().map_or(0, |ty| ty.heap_bytes(seen, Count::Most));
             }
         }
-        for leaves in &self.fixed_leaves {
-            total += leaves.capacity() * size_of::<Option<Option<Value>>>();
-            for value in leaves.iter().flatten().flatten() {
-                total += value.heap_bytes(seen);
-            }
+        part("leaf info", infos);
+        let mut fixed = fixed_leaves.capacity() * size_of::<Vec<Option<Option<Value>>>>();
+        for leaves in fixed_leaves {
+            fixed += leaves.capacity() * size_of::<Option<Option<Value>>>()
+                + leaves.iter().flatten().flatten().map(|value| value.heap_bytes(seen)).sum::<usize>();
         }
-        if let Some(canvas) = &self.canvas {
-            total += size_of::<Canvas>() + canvas.heap_bytes(seen);
-        }
-        total += self.environment_values.as_ref().map_or(0, environment_bytes)
-            + self.layout_handlers.capacity() * size_of::<ThingRef>()
-            + self.diagnostics.capacity() * size_of::<Diagnostic>()
-            + self.diagnostics.iter().map(Diagnostic::heap_bytes).sum::<usize>()
-            + Count::Most.set(self.reported.len(), size_of::<(&'static str, Rc<str>)>())
-            + self.persisted.capacity() * size_of::<Persisted>()
-            + self.renames.capacity() * size_of::<Rename>()
-            + self.moves.capacity() * size_of::<(ThingRef, Leaf)>()
-            + self.marks.capacity() * size_of::<Mark>()
-            + Count::Most.map(self.store.len(), 32, size_of::<Vec<u8>>())
-            + self.store.values().map(Vec::capacity).sum::<usize>()
-            + Count::Most.map(self.live.cells.len(), size_of::<NodeId>(), size_of::<(u64, Declared)>())
-            + Count::Most.map(self.live.handles.len(), size_of::<NodeId>(), size_of::<BTreeMap<u64, u64>>())
-            + self.live.handles.values().map(|h| Count::Most.map(h.len(), 8, 8)).sum::<usize>()
-            + Count::Most.map(self.live.written.len(), size_of::<NodeId>(), size_of::<Value>());
-        for (_, text) in &self.reported {
-            total += Value::text_bytes(text, seen);
-        }
-        for persisted in &self.persisted {
-            total += persisted.stored.heap_bytes(seen);
-        }
-        for rename in &self.renames {
-            total += rename.path.capacity() * size_of::<Rc<str>>()
-                + rename.from.heap_bytes(seen)
-                + rename.to.heap_bytes(seen);
-        }
-        for value in self.live.written.values() {
-            total += value.heap_bytes(seen);
-        }
-        total += match &self.package_files {
-            PackageFiles::None => 0,
-            PackageFiles::Entries(entries) => {
-                entries.capacity() * size_of::<(String, Vec<u8>)>()
-                    + entries.iter().map(|(name, bytes)| name.capacity() + bytes.capacity()).sum::<usize>()
-            }
-            PackageFiles::Value(value) => value.heap_bytes(seen),
-        };
-        total
+        part("fixed leaves", fixed);
+        part("globals", Count::Most.map(globals.len(), size_of::<&'static str>(), size_of::<NodeId>()));
+        part(
+            "readout epochs",
+            Count::Most.map(readout_epochs.len(), size_of::<&'static str>(), size_of::<NodeId>()),
+        );
+        part("canvas", canvas.as_ref().map_or(0, |canvas| size_of::<Canvas>() + canvas.heap_bytes(seen)));
+        part("environment", environment_values.as_ref().map_or(0, environment_bytes));
+        part("layout handlers", layout_handlers.capacity() * size_of::<ThingRef>());
+        part(
+            "diagnostics",
+            diagnostics.capacity() * size_of::<Diagnostic>()
+                + diagnostics.iter().map(Diagnostic::heap_bytes).sum::<usize>(),
+        );
+        let reported_texts = reported.iter().map(|(_, text)| Value::text_bytes(text, seen)).sum::<usize>();
+        part(
+            "reported",
+            Count::Most.set(reported.len(), size_of::<(&'static str, Rc<str>)>()) + reported_texts,
+        );
+        let stored = persisted.iter().map(|persisted| persisted.stored.heap_bytes(seen)).sum::<usize>();
+        part("persisted", persisted.capacity() * size_of::<Persisted>() + stored);
+        let renamed = renames
+            .iter()
+            .map(|rename| {
+                rename.path.capacity() * size_of::<Rc<str>>()
+                    + rename.from.heap_bytes(seen)
+                    + rename.to.heap_bytes(seen)
+            })
+            .sum::<usize>();
+        part("renames", renames.capacity() * size_of::<Rename>() + renamed);
+        part("moves", moves.capacity() * size_of::<(ThingRef, Leaf)>());
+        part("marks", marks.capacity() * size_of::<Mark>());
+        part(
+            "store",
+            Count::Most.map(store.len(), 32, size_of::<Vec<u8>>())
+                + store.values().map(Vec::capacity).sum::<usize>(),
+        );
+        let written = live.written.values().map(|value| value.heap_bytes(seen)).sum::<usize>();
+        part(
+            "live",
+            Count::Most.map(live.cells.len(), size_of::<NodeId>(), size_of::<(u64, Declared)>())
+                + Count::Most.map(live.handles.len(), size_of::<NodeId>(), size_of::<BTreeMap<u64, u64>>())
+                + live.handles.values().map(|h| Count::Most.map(h.len(), 8, 8)).sum::<usize>()
+                + Count::Most.map(live.written.len(), size_of::<NodeId>(), size_of::<Value>())
+                + written,
+        );
+        part(
+            "package files",
+            match package_files {
+                PackageFiles::None => 0,
+                PackageFiles::Entries(entries) => {
+                    entries.capacity() * size_of::<(String, Vec<u8>)>()
+                        + entries
+                            .iter()
+                            .map(|(name, bytes)| name.capacity() + bytes.capacity())
+                            .sum::<usize>()
+                }
+                PackageFiles::Value(value) => value.heap_bytes(seen),
+            },
+        );
+        let routes = destinations.iter().map(|destination| destination.heap_bytes(seen)).sum::<usize>();
+        part("destinations", destinations.capacity() * size_of::<super::navigation::Destination>() + routes);
+        let commands = pending_navigation.iter().map(|command| command.heap_bytes(seen)).sum::<usize>();
+        part(
+            "pending navigation",
+            pending_navigation.capacity() * size_of::<super::navigation::Command>() + commands,
+        );
+        part(
+            "dirty parents",
+            Count::Most.set(dirty_parents.parents.len(), size_of::<ThingRef>())
+                + Count::Most.set(dirty_parents.paths.len(), size_of::<ThingRef>()),
+        );
+        part("visibility events", visibility_events.capacity() * size_of::<(ThingRef, bool)>());
+        part(
+            "clocks",
+            Count::Most.map(clocks.len(), size_of::<u64>(), size_of::<super::clocks::ClockTimer>()),
+        );
+        part("emits", emits.capacity() * size_of::<Emitted>());
+        part("budgets", budgets.capacity() * size_of::<Budget>());
+        part("history", history.heap_bytes(seen));
+        part("requests", requests.heap_bytes());
+        part("drawings", drawings.held());
+        let replaced_held = replaced.iter().map(|value| value.heap_bytes(seen)).sum::<usize>();
+        part("replaced", replaced.capacity() * size_of::<Value>() + replaced_held);
+    }
+
+    /// Whether the world holds no task, transaction, emit or request:
+    /// what a canvas, which runs no task, never holds.
+    #[cfg(test)]
+    pub(crate) fn runs_no_task(&self) -> bool {
+        self.task.is_none() && self.txn.is_none() && self.emits.is_empty() && self.requests.is_idle()
     }
 
     pub fn is_mounted(&self, r: ThingRef) -> bool {
