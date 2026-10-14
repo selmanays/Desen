@@ -2,6 +2,10 @@
 
 Desen'in geliştirilmesinde yapılanların kısa kaydı. En yeni kayıt en üsttedir.
 
+## 2026-10-14
+
+**03:55 — Açık çizim yerinde güncellenir; önbellek belleğe göre.** Engine `expand`'in açtığı ağaçları tutar. Belge yalnız property değerlerinde ayrılıyorsa ağaç baştan açılmaz: yalnız eskiyen thing'ler yeniden okunur, değişmeyen düğümler paylaşılır. Kayıtlar yukarıdan tartılır: yerini aldığını yalnız başka tutan kalmayınca düşer; program ve belge birer kez sayılır. Oda değerler yürünmeden aşağıdan sayılır. Her çağrıdan ve task'tan sonra en son kullanılan önce sığdırılır; sayı ve ayar yok. Codex'in paylaşım (eksik sayma) ve ifade (fazla sayma) bulguları testle doğrulanıp kapandı; ilk tasarımın her task'taki 17,5 ms'lik değer tartımı kaldırıldı. Yeni testler temel sürümde assertion ile başarısız; 12 mutasyonun 11'i yakalandı, kalan biri gereksiz koddu ve silindi. Kayıt ~81 → ~65 ms, uzun oturumda ayak izi temelden büyük değil; seçim değişmedi, yeniden açma açık.
+
 ## 2026-10-13
 
 **19:25 — Seçim bütçesi paylı.** Semantics değişmeyen düğümleri yeniden kurmaz ve layout'un kardeş sırasını kopyalamadan kullanır. `$ad` araması katman başına kurulan ad indeksinden gelir; listeleme adları kopyalamaz; sırası çıktıya yansımayan motor tabloları hızlı hash kullanır. Üç yeni test temel sürümde assertion ile başarısız; 1.339 core testi ve Clippy geçti. Dört bağımsız inceleyici önceki aşamalarda somut bulgu bırakmadı. Seçim ~26 → ~14,1 ms (bütçe ≤16 geçiyor); kayıt ~85 ms ve yeniden açma ~420 ms, bütçeleri açık.

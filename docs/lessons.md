@@ -2,6 +2,16 @@
 
 Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğrusunu söyleyen kaynak. En yeni ders en üsttedir.
 
+## 2026-10-14 — Bir tutucunun bıraktığı, belleğin bıraktığı değildir
+
+**Hata.** Kayıt tartısını simetrik tuttum: güncelleme yaptığını ekleyip yerini aldığını düşüyordu. Değer başka bir tutucuda (scope, parametre hücresi) yaşamaya devam ederken iki kez düşüldü, tartı tuttuğunun altına indi. Bunu Codex buldu. Aynı hesap "yeni program eskisinin yerini tutar" diyordu; oysa değişmeyen thing'ler eski programın literal'lerini tutmayı sürdürüyordu. Ayrıca motor odasını tam değer tartımıyla hesapladım ve App'te bunun her task'ta 17,5 ms tuttuğunu ancak ölçünce gördüm.
+
+**Kural.** Bir üst sınırdan yalnız gerçekten serbest kalan düşülür: Rc sayısı yalnız bırakılanı gösteriyorsa. Alt sınıra tahmini ek pay konmaz; yalnız kesin tutulan baytlar sayılır. Bir doğruluk mekanizmasının maliyeti, iddia edilmeden önce App'te ölçülür.
+
+## 2026-10-13 — Kod okumasından çıkan eşdeğerliği kanıt diye yazma
+
+Font notunda, engine sıfır ağırlıklı varyasyonları atladığı için `opsz`/`GRAD` verisini çıkarmanın çıktıyı "bit bit değiştirmeyeceğini" kesin bir sonuç gibi yazdım. Codex bunun yalnız kod okumasından çıkan bir çıkarım olduğunu, somut dönüşüm ve eşdeğer çıktı doğrulaması bulunmadığını gösterdi. Bir dönüşümün çıktıyı değiştirmediği ancak dönüşüm gerçekten yapılıp bütün girdilerde eskiyle karşılaştırılınca söylenir. O zamana kadar "beklenir" yazılır, neyin doğrulanmadığı da belirtilir. Tahmini sayılar tahmin diye işaretlenir.
+
 ## 2026-10-13 — Yüzeyi devretmeden gerçek worker desteğini ve ölçüyü doğrula
 
 İlk worker yüzeyi adayında desteği yalnız ana tarafta sınadım; devredilmiş yüzey geri alınamaz. Ayrıca pencereyi değiştirirken fiziksel kutuyu farklı DPR ile birleştirmek yanlış raster ölçüsü verdi. Gerçek worker desteği devirden önce sorgulanmalı; CSS ölçüsü aynı kareye ait DPR ile kullanılmalı. Node regresyonlarını gerçek tarayıcıdaki pencere değişimiyle tamamla; geçersiz fixture veya yanlış helper yüzünden düşen test temel sürüm kanıtı sayılmaz.

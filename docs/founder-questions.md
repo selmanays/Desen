@@ -4,6 +4,16 @@ Kurucunun sorgulamasıyla ortaya çıkan önemli konular. Her soru neyi açığa
 
 Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **uygulanıyor**, **kapandı**.
 
+## 2026-10-13 — Soğuk açılışta font baytları ve spec kapsamı
+
+**Açığa çıkardığı.** İlk ziyaretin ~6,1 MB sıkıştırılmış indirmesinin ~%73'ü wasm'a gömülü üç font dosyası. Gömülü Google Sans Latin, Yunan ve Kiril dışında ~20 yazı sistemi daha taşıyor (Etiyopik, İbranice, Devanagari ve diğer Hint yazıları, Tay, Khmer, Gürcü, Ermeni…). Spec ise bunların bundle edilmediğini söyler ([02](language/02-package.md) §7.6 madde 3, [07](language/07-runtime.md) §17); engine'in shaper'ı da yalnız `latn`, `grek` ve `cyrl` yazılarını tanır; diğerlerini yazıya özgü şekillendirme olmadan `DFLT` ile çizer. 7.536 glyph'ten yaklaşık 1.200'ü Latin, Yunan, Kiril ve sembollere doğrudan bağlı. Ayrıca `gvar` verisinin ~%60'ı (dosyanın ~%30'u) `opsz` ya da `GRAD` tepesi olan varyasyonlardır. Engine bu eksenleri default'ta bırakır; iki dosyanın `avar`'ı default'u 0'a eşler, `axis_scalar` orada bu varyasyonlara tam 0 verir, engine de bunları verilerini okumadan atlar. Bu yüzden yalnız bunları çıkaran bir dönüşümün engine çıktısını değiştirmemesi **beklenir**, ama bu bir çıkarımdır, kanıt değil. Somut dönüşüm yazılmadı. Bütün glyph'lerin dört ağırlıkta outline ve advance karşılaştırması, piksel testleri ve font'u tarayıcıda kullanacak DOM katmanının (`opsz` otomatik seçimi) etkisi henüz doğrulanmadı. Codex'in 13 Ekim notu doğru: yalnız 07 §17'nin blok listesine indirmek, combining işaretleri (U+0301) ve politonik Yunanca (U+1F04) gibi bugün çizilen karakterleri düşürür. Liste Latin, Yunan ve Kiril yazı sistemlerinin tamamını söylemiyor.
+
+**Öneri.** Spec ile font'u yazı sistemi düzeyinde aynı kapsama getirmek: Latin, Yunan ve Kiril'in bütün blokları (combining işaretler ve politonik Yunanca dahil) ile noktalama ve sembol blokları kalır. Diğer yazı sistemleri, 02 §7.6'nın söylediği gibi package font'una bırakılır. Kullanılmayan eksen verisi çıkarılır. Kaba tahmin (glyph sayısından; gerçek alt küme alınmadı): font baytları ~%60–70 azalır, ilk indirme ~6,1 MB'tan ~3 MB'a iner. Ardından web.md #6 uygulanır: font'lar wasm'dan çıkıp ayrı, değişmez dosyalar olarak paralel yüklenir; App, Run ve Docs aynı font önbelleğini paylaşır.
+
+**Karar gerektiren.** (1) Bu yazı sistemlerindeki metin bugün çiziliyor; kararla package font'u gerektirecek. Bu bir çıktı değişikliğidir, kalite kararı kurucunundur. (2) Font baytları değişir: engine minor'ü gerekir. Google Sans'ın değiştirilmiş sürümü için OFL ve marka koşulları (gerekirse ad değişikliği) kontrol edilmeli. (3) Doğru alt küme için `fonttools` kurulumu gerekir; kurulum izne bağlıdır.
+
+**Durum: açık.**
+
 ## 2026-10-13 — Yayımlanan arayüzlerde kaydırma, ilk yükleme ve pencere boyutu
 
 **İstek.** Kurucu Run'daki takılmalı kaydırmayı, ilk açılıştaki siyah beklemeyi ve pencere değişirken metnin esnemesini genel Desen zincirinde düzeltmemizi istedi. Sürekli render olabileceğini bir teori olarak sundu; kalite azaltma veya App'e özel ayar istemedi. Claude'den paralel öneri alınmasına izin verdi: “gerekirse değil aynı anda paralelde aynı görevi ona da verip önerisini alabilirsin”. Canlı doğrulamayı ve doğrulanan dalların main'e taşınmasını istedi.

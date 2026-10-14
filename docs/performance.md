@@ -1,12 +1,67 @@
 # Performans mimarisi
 
-Son güncelleme: 2026-10-13
+Son güncelleme: 2026-10-14
 
 İlke [decisions.md](decisions.md) #18'dedir: engine sadece görüneni ve değişeni hesaplar, tasarımcı hiçbir performans ayarı yapmaz. Bu doküman ilkenin nasıl gerçekleneceğini söyler. Kabul edilmiş bir tasarımdır; spec değişiklikleri engine'le birlikte, yol haritasının adımlarında girer. O zamana kadar geçerli kurallar spec'tekilerdir.
 
 ## Neden
 
 27 Eylül ölçümleri [build-log.md](build-log.md)'dedir (11:24): 10.000 öğede açılış 3,8 sn, kaydırma 371 ms, bellek 1,2 GB. Engine her mount edilmiş thing için iş yapıyordu; sanallaştırma yerleşimi ve çizimi atlıyor, öğeleri kurmayı atlamıyordu. Aşağıdaki yol haritası bu daha büyük işi kapsar.
+
+## 14 Ekim — Açık çizimin yerinde güncellenmesi ve belleğe göre önbellek
+
+Kayıtta ve bir template'e dönüşte `expand`, açık ağacı her seferinde baştan kuruyordu.
+
+- **Önbellek kaydı.** Her engine, `expand` çağrılarının açtığı ağaçları tutar. Bir kayıt (kodda `Drawing`), tek bir kök thing'in açılmış hâlidir. Kök, bir page'in üst düzey thing'i ya da bir template tanımının köküdür. Kayıt tek bir example, scope, ortam ve iç içe derinlik içindir. İçinde ağacın runtime'ı (thing'ler ve graph), program, scope, belge ve verdiği ağaç bulunur. Kullanıcı dilinde yeni bir kavram değildir; eski "4 tasarım" dört kayıttı.
+- **Yerinde güncelleme.** Belge yalnız property değerlerinde ayrılıyorsa kayıt baştan açılmaz:
+  - değişen satırlar yeniden hesaplanır ve yalnız eskiyen thing'ler yeniden okunur;
+  - yalnız değişen düğümler ve ataları yeniden kurulur, değişmeyenler paylaşılır;
+  - yapı, not ya da hata değişirse, ya da mount'un okuduğu bir satır değişirse ağaç baştan açılır.
+
+  Sonuç baştan açmayla aynıdır; App template'lerinde 101 sabit düzenlemeyle denendi.
+- **Kayıt yukarıdan tartılır.** Güncelleme yaptığını ekler, yerini aldığını listeler. Listedeki değer ancak listeden başka tutan kalmayınca, serbest kalan baytıyla düşülür. Kaydın kendi bölümü programla ya da belgeyle tekilleştirilmez. Program ve belge, kayıtlar arasında birer kez sayılır.
+- **Oda aşağıdan sayılır.** Motorun değerleri yürünmez. Oda şunlardan oluşur:
+  - slotlar;
+  - program;
+  - eleman boyutlarıyla thing tabloları;
+  - sonuçların yalnız kendisinin tuttuğu baytlar. Bunlar yalnız değişince ve yalnız oda gerekince tartılır.
+- **Sığdırma.** Her `expand` çağrısından ve her task'tan sonra yapılır. En son kullanılan önce tutulur, sığmayan hemen bırakılır. Sınırı tasarım ya da tasarımcı seçmez; App'e özel kod yoktur.
+
+Codex'in bulduğu iki hata bu yapıyla kapandı:
+- **Eksik sayma.** Bir tutucunun bıraktığı değer, başka bir tutucu tutarken düşülüyordu. Örnekte scope'taki 512 KiB argüman iki kez düşüldü.
+- **Fazla sayma.** İfade düğümleri yerinde tuttukları işlenenleri iki kez sayıyordu.
+
+İlk tasarım motor değerlerini her task'ta tartıyordu; App'te bu ortanca 17,5 ms, en çok 89,8 ms tuttu. Yeni tasarım değer yürümüyor.
+
+Release, dönüşümlü koşu, yük ~4, ortanca ms:
+
+| Ölçüm | Temel 1710a1ae | Bu aşama |
+|---|---:|---:|
+| Seçim (≤16) | 13,84 / 13,98 / 13,88 / 13,57 / 14,10 | 15,05 / 14,57 / 13,92 / 13,49 / 14,17 |
+| Property kaydı (≤50) | 80,78 / 80,60 | 64,77 / 67,42 |
+| Yeniden açma (≤100) | 384,72 / 372,62 | 367,24 / 372,78 |
+
+Uzun oturum: 400 kayıt (200'ü yeni değer, 200'ü iki değer sırayla), 40 seçim ve 8 sayfa ziyareti.
+
+| | Temel | Bu aşama |
+|---|---:|---:|
+| Kayıt ortancası | 80,73 ms | 62,45 ms |
+| İki değer sırayla | 67,87 ms | 45,64 ms |
+| Fiziksel ayak izi, son / tepe | 368 / 368 MiB | 360 / 360 MiB |
+
+- **Kayıtlar ve oda.** İzlemeli koşuda kayıtlar sığdırmadan önce en çok 79 MB, oda 44–60 MB. Fazlası, App'in canlı sınırlardan gelen `environments` anahtarlarıyla açtığı ve bir daha istenmeyen eski kayıtlar; bunlar en eski önce bırakılıyor.
+- **Tekil değer tartımı.** 10.663 sığdırmanın 94'ünde çalıştı: ortanca 0,09 ms, 20'si 1 ms'yi aştı, en çok 11,4 ms. Büyükleri sayfa ziyaretlerine ve odanın dolduğu kayıtlara denk geliyor.
+- **Yerinde güncelleme.** Ortanca 1,65 ms.
+- **Ayak izinin artışı.** İki sürümde de 100. turdan sonra yavaş artış var, demek ki önbellekten gelmiyor.
+
+Tartı ile ölçülen bellek ayrıdır: iddialar bayt modelindedir, ölçülen fiziksel ayak izi macOS `footprint` ile alındı. `ps` RSS'i serbest bırakılan sayfaları da saydığı için kullanılmadı.
+
+- **128 MiB okunmayan scope, oda 1 MiB.** Sığdırmadan sonra metinleri tutan kalmadı; yeniden 128 MiB ayırınca ayak izi 164 MiB'da kaldı. Sığdırılmasa 276 MiB'a çıkıyor.
+- **1000 child, 8 kayıt.** Tartı 23,6 MiB, ölçülen büyüme 22,0 MiB. Bırakılınca 8 yeni kayıt ayak izini büyütmedi.
+- **200 uzun ifade, 8 kayıt.** Tartı 6,1 MiB, ölçülen büyüme 3,2 MiB.
+- **2000 "one"/"two" kaydı.** Tartı bütün tartının 1,00–1,24 katı arasında; ayak izi 500. adımdan sonra sabit; hiç yeniden açma yok.
+
+**Kayıt ~81 → ~65 ms, seçim değişmedi, yeniden açma açık.** Kayıtta kalan iş, her komutta tam paket denetimi ve tasarımın büyük listeleri. Yeniden açma, yol haritasının maddeleşme adımlarını ister.
 
 ## 13 Ekim — Seçim bütçesi paylı
 
