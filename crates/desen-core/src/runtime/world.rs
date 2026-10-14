@@ -251,14 +251,17 @@ impl LeafNodes {
 
     /// The bytes of its table.
     fn bytes(&self) -> usize {
-        self.nodes.capacity() * std::mem::size_of::<Option<NodeId>>()
+        let LeafNodes { nodes, presence: _ } = self;
+        nodes.capacity() * std::mem::size_of::<Option<NodeId>>()
     }
 }
 
 impl DeclNodes {
-    /// The bytes of its tables.
+    /// The bytes of its tables. Its history stack, shared, is weighed with
+    /// the world's things (`World::weigh_parts`).
     fn bytes(&self) -> usize {
-        (self.params.capacity() + self.locals.capacity() + self.derived.capacity() + self.sources.capacity())
+        let DeclNodes { params, locals, derived, sources, history: _ } = self;
+        (params.capacity() + locals.capacity() + derived.capacity() + sources.capacity())
             * std::mem::size_of::<NodeId>()
     }
 }
@@ -266,22 +269,50 @@ impl DeclNodes {
 impl ThingRec {
     /// The bytes of its tables, each at its own element size, its B-tree
     /// maps bounded as `count` says.
+    /// Its identity, the values it holds and its history stacks are
+    /// shared, so they are weighed with the world's things
+    /// (`World::weigh_parts`).
     fn table_bytes(&self, count: Count) -> usize {
         use std::mem::size_of;
+        let ThingRec {
+            def: _,
+            template: _,
+            copy: _,
+            parent: _,
+            children,
+            lexical,
+            own,
+            template_decls,
+            leaves,
+            effective,
+            lines,
+            spreads,
+            readouts,
+            binds,
+            holds,
+            moved,
+            visibility: _,
+            on_screen: _,
+            watchers,
+            mount_seq: _,
+            identity: _,
+            leaving: _,
+            listeners_detached: _,
+        } = self;
         let id = size_of::<NodeId>();
-        self.children.capacity() * size_of::<SlotId>()
-            + self.lexical.capacity() * size_of::<SlotId>()
-            + self.own.bytes()
-            + self.template_decls.bytes()
-            + self.leaves.bytes()
-            + count.map(self.effective.len(), size_of::<Leaf>(), id)
-            + count.map(self.lines.len(), size_of::<(LayerKind, usize)>(), id)
-            + count.map(self.spreads.len(), size_of::<LayerKind>(), id)
-            + count.map(self.readouts.len(), size_of::<&'static str>(), id)
-            + count.map(self.binds.len(), size_of::<Leaf>(), id)
-            + count.map(self.holds.len(), size_of::<Leaf>(), size_of::<(NodeId, Value)>())
-            + count.map(self.moved.len(), size_of::<Leaf>(), id)
-            + self.watchers.capacity() * size_of::<WatcherId>()
+        children.capacity() * size_of::<SlotId>()
+            + lexical.capacity() * size_of::<SlotId>()
+            + own.bytes()
+            + template_decls.bytes()
+            + leaves.bytes()
+            + count.map(effective.len(), size_of::<Leaf>(), id)
+            + count.map(lines.len(), size_of::<(LayerKind, usize)>(), id)
+            + count.map(spreads.len(), size_of::<LayerKind>(), id)
+            + count.map(readouts.len(), size_of::<&'static str>(), id)
+            + count.map(binds.len(), size_of::<Leaf>(), id)
+            + count.map(holds.len(), size_of::<Leaf>(), size_of::<(NodeId, Value)>())
+            + count.map(moved.len(), size_of::<Leaf>(), id)
+            + watchers.capacity() * size_of::<WatcherId>()
     }
 }
 
@@ -1099,6 +1130,11 @@ impl World {
         let held = |thing: &ThingRec, seen: &mut crate::base::hash::WordSet<usize>| {
             text(&thing.identity, seen)
                 + thing.holds.values().map(|(_, value)| value.heap_bytes(seen)).sum::<usize>()
+                + [&thing.own.history, &thing.template_decls.history]
+                    .into_iter()
+                    .flatten()
+                    .map(|stack| stack.heap_bytes(seen))
+                    .sum::<usize>()
         };
         let things_held = things
             .iter()
@@ -1118,25 +1154,63 @@ impl World {
             .iter()
             .flatten()
             .map(|slot| {
-                slot.arguments.as_ref().map_or(0, |arguments| arguments.heap_bytes(seen))
-                    + slot
-                        .applied_source
+                let Slot {
+                    def: _,
+                    parent: _,
+                    lexical: _,
+                    arguments,
+                    source: _,
+                    applied_source,
+                    copies,
+                    dirty: _,
+                    renames_seen: _,
+                } = slot;
+                arguments.as_ref().map_or(0, |arguments| arguments.heap_bytes(seen))
+                    + applied_source
                         .as_ref()
                         .map_or(0, |(_, list)| Value::List(list.clone()).heap_bytes(seen))
-                    + slot.copies.capacity() * size_of::<CopyId>()
+                    + copies.capacity() * size_of::<CopyId>()
             })
             .sum::<usize>();
         part("slots", slots.capacity() * size_of::<Option<Slot>>() + slots_held);
         let copies_held = copies
             .iter()
             .flatten()
-            .map(|copy| copy.key.heap_bytes(seen) + copy.params.capacity() * size_of::<NodeId>())
+            .map(|copy| {
+                let Copy {
+                    slot: _,
+                    key,
+                    item: _,
+                    index: _,
+                    params,
+                    mounted: _,
+                    applied: _,
+                    thing: _,
+                    dirty: _,
+                } = copy;
+                key.heap_bytes(seen) + params.capacity() * size_of::<NodeId>()
+            })
             .sum::<usize>();
         part("copies", copies.capacity() * size_of::<Option<Copy>>() + copies_held);
         let watchers_held = watchers
             .iter()
             .flatten()
-            .map(|watcher| watcher.baseline.heap_bytes(seen) + watcher.previous.heap_bytes(seen))
+            .map(|watcher| {
+                let Watcher {
+                    thing: _,
+                    layer: _,
+                    line: _,
+                    changes: _,
+                    test: _,
+                    holds: _,
+                    baseline,
+                    fresh: _,
+                    pending: _,
+                    previous,
+                    dirty: _,
+                } = watcher;
+                baseline.heap_bytes(seen) + previous.heap_bytes(seen)
+            })
             .sum::<usize>();
         part("watchers", watchers.capacity() * size_of::<Option<Watcher>>() + watchers_held);
         part("nodes", nodes.bytes());

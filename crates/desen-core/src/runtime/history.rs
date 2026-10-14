@@ -75,7 +75,7 @@ pub(crate) struct Stack {
 
 impl Stack {
     /// The bytes of a shared stack, if `seen` has not counted it yet.
-    fn heap_bytes(self: &Rc<Self>, seen: &mut crate::base::hash::WordSet<usize>) -> usize {
+    pub(crate) fn heap_bytes(self: &Rc<Self>, seen: &mut crate::base::hash::WordSet<usize>) -> usize {
         use std::mem::size_of;
         if !seen.insert(Rc::as_ptr(self) as usize) {
             return 0;

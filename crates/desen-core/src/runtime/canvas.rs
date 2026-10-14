@@ -48,17 +48,29 @@ struct Compiled {
 }
 
 impl Compiled {
-    /// The bytes the program and its diagnostics hold, weighed once.
+    /// The bytes it holds, its own allocation and its program's included,
+    /// weighed once.
     fn bytes(&self) -> usize {
         *self.bytes.get_or_init(|| {
-            let diagnostics = 2 * std::mem::size_of::<usize>()
-                + self
-                    .diagnostics
-                    .iter()
-                    .map(|d| std::mem::size_of::<Diagnostic>() + d.heap_bytes())
-                    .sum::<usize>();
-            self.program.heap_bytes(&mut WordSet::default(), Count::Most) + diagnostics
+            let mut total = 0;
+            self.parts(&mut |_, bytes| total += bytes);
+            total
         })
+    }
+
+    /// What it holds, part by part, as `bytes` sums them.
+    fn parts(&self, part: &mut dyn FnMut(&'static str, usize)) {
+        use std::mem::size_of;
+        let Compiled { program, diagnostics, bytes: _ } = self;
+        // An `Rc`'s allocation holds its two counts and its value.
+        let counts = 2 * size_of::<usize>();
+        part("compiled", counts + size_of::<Compiled>());
+        part("program box", counts + size_of::<Program>());
+        part("program", program.heap_bytes(&mut WordSet::default(), Count::Most));
+        part(
+            "diagnostics",
+            counts + diagnostics.iter().map(|d| size_of::<Diagnostic>() + d.heap_bytes()).sum::<usize>(),
+        );
     }
 }
 
@@ -361,24 +373,62 @@ impl Drawing {
     /// program or the document: a value they share stays counted when the
     /// drawing moves to another program or document.
     fn own_bytes(&self) -> usize {
+        let mut total = 0;
+        self.own_parts(&mut |_, bytes| total += bytes);
+        total
+    }
+
+    /// What its own part holds, part by part, as `own_bytes` sums them.
+    /// The drawing, its key and its runtime name every field, so a new one
+    /// is not left out unweighed; its document and program are weighed as
+    /// units of their own (`Units`).
+    fn own_parts(&self, part: &mut dyn FnMut(&'static str, usize)) {
+        use std::mem::size_of;
         #[cfg(test)]
         assert!(self.runtime.w.runs_no_task(), "a kept drawing's runtime ran a task");
+        let Drawing {
+            key,
+            document: _,
+            compiled: _,
+            runtime,
+            opened,
+            mounted,
+            node,
+            reads,
+            own: _,
+            document_bytes: _,
+            released,
+            released_tops: _,
+            released_capacity: _,
+            anchors: _,
+        } = self;
+        let Key { root, scope, environment, depth: _ } = key;
+        let Runtime { g, w, layout_notified_mount_seq: _, visibility_listeners: _, read_owner: _, reports } =
+            runtime;
         let mut seen = WordSet::default();
-        let rt = &self.runtime;
-        std::mem::size_of::<Drawing>()
-            + Value::text_bytes(&self.key.root, &mut seen)
-            + super::world::environment_bytes(&self.key.environment)
-            + self.key.scope.heap_bytes(&mut seen)
-            + rt.g.slot_bytes()
-            + rt.g.footprint(|value| value.heap_bytes(&mut seen))
-            + rt.g.projection_keys(key_bytes)
-            + rt.w.heap_bytes(&mut seen)
-            + self.node.heap_bytes(&mut seen)
-            + self.opened.heap_bytes(&mut seen)
-            + Count::Most.set(self.mounted.len(), std::mem::size_of::<NodeId>())
-            + self.reads.capacity() * std::mem::size_of::<&'static str>()
-            + self.released.iter().map(|value| value.heap_bytes(&mut seen)).sum::<usize>()
-            + self.lists_bytes()
+        part("drawing", size_of::<Drawing>());
+        part(
+            "key",
+            Value::text_bytes(root, &mut seen)
+                + super::world::environment_bytes(environment)
+                + scope.heap_bytes(&mut seen),
+        );
+        part(
+            "graph",
+            g.slot_bytes() + g.footprint(|value| value.heap_bytes(&mut seen)) + g.projection_keys(key_bytes),
+        );
+        part("world", w.heap_bytes(&mut seen));
+        // `read_owner` is an `Rc<()>`: its allocation holds the counts alone.
+        part(
+            "runtime",
+            2 * size_of::<usize>() + reports.capacity() * size_of::<std::rc::Weak<RefCell<super::Places>>>(),
+        );
+        part("node", node.heap_bytes(&mut seen));
+        part("opened", opened.heap_bytes(&mut seen));
+        part("mounted", Count::Most.set(mounted.len(), size_of::<NodeId>()));
+        part("reads", reads.capacity() * size_of::<&'static str>());
+        part("released", released.iter().map(|value| value.heap_bytes(&mut seen)).sum::<usize>());
+        part("lists", self.lists_bytes());
     }
 
     /// The bytes of its release list and pointer sets.
@@ -471,6 +521,8 @@ impl Drawings {
             units.add(drawing, cost);
             true
         });
+        // A slot left empty is a drawing's size held for none.
+        self.kept.shrink_to_fit();
         self
     }
 
@@ -571,6 +623,31 @@ impl Drawings {
     #[cfg(test)]
     pub(crate) fn newest_world(&mut self) -> &mut super::world::World {
         &mut self.kept[0].runtime.w
+    }
+
+    /// The most recently used drawing's runtime.
+    #[cfg(test)]
+    pub(crate) fn newest_runtime(&mut self) -> &mut Runtime {
+        &mut self.kept[0].runtime
+    }
+
+    /// The bytes the most recently used drawing's own part counts for
+    /// `name`.
+    #[cfg(test)]
+    pub(crate) fn newest_part(&self, name: &str) -> usize {
+        let mut bytes = None;
+        self.kept[0].own_parts(&mut |part, counted| {
+            if part == name {
+                bytes = Some(counted);
+            }
+        });
+        bytes.unwrap_or_else(|| panic!("a drawing has no part {name}"))
+    }
+
+    /// Slots the kept drawings' list holds for no drawing.
+    #[cfg(test)]
+    pub(crate) fn empty_slots(&self) -> usize {
+        self.kept.capacity() - self.kept.len()
     }
 
     /// A part of the most recently used drawing's world, taken out by
@@ -1209,6 +1286,20 @@ fn read_scope(scope: &Value) -> EvalResult<Value> {
     let ty = Type::Named(TypeName::engine("Scope"));
     evaluate::convert(scope.clone(), &ty, &types)
         .map_err(|_| EvalError::new("R7006", "The scope does not fit `desen::Scope`."))
+}
+
+/// The parts of the compiled `document`'s weight, and what the allocator
+/// gives the `Rc` of a compiled document.
+#[cfg(test)]
+pub(crate) fn compiled_parts(document: &Value) -> (Vec<(&'static str, usize)>, usize) {
+    let (compiled, _) = compile(document).unwrap_or_else(|error| panic!("{error:?}"));
+    let mut parts = Vec::new();
+    compiled.parts(&mut |name, bytes| parts.push((name, bytes)));
+    let before = desen_counting_allocator::held();
+    let made = Rc::<std::mem::MaybeUninit<Compiled>>::new_uninit();
+    let allocated = usize::try_from(desen_counting_allocator::held() - before).unwrap_or(0);
+    drop(made);
+    (parts, allocated)
 }
 
 /// The compiled document, from the cache when the same document was

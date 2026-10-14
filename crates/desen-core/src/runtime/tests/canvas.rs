@@ -3303,9 +3303,9 @@ fn world_part(w: &crate::runtime::world::World, name: &str) -> usize {
     bytes.unwrap_or_else(|| panic!("the world has no part {name}"))
 }
 
-/// 08 §9.1: the state histories a world holds, with their undo steps,
-/// weigh at least what letting them go gives back. A canvas runs no
-/// handler and fills none; an engine's are weighed here.
+/// 08 §9.1: the state histories a world holds, and the things' stacks
+/// with their undo steps, weigh at least what letting them go gives back.
+/// A canvas runs no handler and fills none; an engine's are weighed here.
 #[test]
 fn histories_weigh_at_least_what_they_hold() {
     let home = "thing home\n  state.local: { $n: number = 0, $t: text = \"\" }\n  state.history: { $n, $t }\n  \
@@ -3321,6 +3321,19 @@ fn histories_weigh_at_least_what_they_hold() {
     let freed = freed(history);
     assert!(freed > 0, "the histories held nothing");
     assert!(counted >= freed, "the histories weigh {counted} and hold {freed}");
+    // The undo steps live in the things' stacks, weighed with the things.
+    let with = world_part(&h.rt.w, "things");
+    let before = desen_counting_allocator::held();
+    for entry in &mut h.rt.w.things {
+        if let Some(thing) = entry.rec.as_mut() {
+            drop(thing.own.history.take());
+            drop(thing.template_decls.history.take());
+        }
+    }
+    let freed = usize::try_from(before - desen_counting_allocator::held()).unwrap_or(0);
+    let counted = with - world_part(&h.rt.w, "things");
+    assert!(freed > 60 * std::mem::size_of::<Value>(), "{freed}: the stacks held no undo steps");
+    assert!(counted >= freed, "the stacks weigh {counted} and hold {freed}");
 }
 
 /// 08 §9.1: a kept drawing's world holds requests though a canvas opens
@@ -3336,6 +3349,63 @@ fn a_drawings_requests_are_weighed() {
     let freed = freed(requests);
     assert!(freed > 0, "the requests hold nothing");
     assert!(counted >= freed, "the requests weigh {counted} and hold {freed}");
+}
+
+/// 08 §9.1: a kept drawing's program counts its own allocation and its
+/// program's, at least what the allocator gives each.
+#[test]
+fn a_programs_allocations_are_weighed() {
+    let document = texts(&[("screens/home.dsn", "thing home\n  content.text.value: \"home\"\n")]);
+    let (parts, compiled) = crate::runtime::canvas::compiled_parts(&document);
+    let part = |name: &str| parts.iter().find(|(part, _)| *part == name).map_or(0, |(_, bytes)| *bytes);
+    let before = desen_counting_allocator::held();
+    let made = Rc::<std::mem::MaybeUninit<crate::compile::Program>>::new_uninit();
+    let program = usize::try_from(desen_counting_allocator::held() - before).unwrap_or(0);
+    drop(made);
+    assert!(compiled > 0 && program > 0);
+    assert!(
+        part("compiled") >= compiled,
+        "the compiled document weighs {} and holds {compiled}",
+        part("compiled")
+    );
+    assert!(
+        part("program box") >= program,
+        "the program's box weighs {} and holds {program}",
+        part("program box")
+    );
+}
+
+/// 08 §9.1: a kept drawing's runtime holds an allocation of its own
+/// beside its world and graph; its weight counts at least what letting it
+/// go gives back.
+#[test]
+fn a_drawings_runtime_is_weighed() {
+    let mut drawings = kept("thing home\n  content.text.value: \"home\"\n");
+    let counted = drawings.newest_part("runtime");
+    // Made before, so that only the drawing's own is measured.
+    let spare = Rc::new(());
+    let owner = std::mem::replace(&mut drawings.newest_runtime().read_owner, spare);
+    assert_eq!(Rc::strong_count(&owner), 1, "something else holds the drawing's read owner");
+    let freed = freed(owner);
+    assert!(freed > 0);
+    assert!(counted >= freed, "the runtime weighs {counted} and holds {freed}");
+}
+
+/// 08 §9.1: the list of kept drawings holds no slot for a drawing that
+/// went: fitting gives the space back.
+#[test]
+fn kept_drawings_hold_no_empty_slot() {
+    let document = texts(&[("screens/home.dsn", "thing home\n  content.text.value: \"home\"\n")]);
+    let target = target(&document, "home");
+    let mut drawings = crate::runtime::canvas::Drawings::default();
+    for seed in 0..5u32 {
+        let scope = Scope { seed: f64::from(seed), ..scope() }.value();
+        crate::runtime::canvas::expand(&document, &target, &scope, None, Some(&mut drawings)).unwrap();
+    }
+    assert!(drawings.empty_slots() > 0, "the list grew to exactly five");
+    let (own, shared, program) = drawings.parts()[0];
+    assert_eq!(drawings.within(own + shared + program).held(), own + shared + program);
+    assert_eq!(drawings.empty_slots(), 0, "the list holds slots for drawings that went");
 }
 
 /// Empties the caches that may share a drawing's parts, so that what
