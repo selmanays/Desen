@@ -13,6 +13,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::hash::{BuildHasherDefault, DefaultHasher, Hash, Hasher};
 use std::rc::{Rc, Weak};
 
+use crate::base::bytes::Count;
 use crate::base::hash::WordMap;
 use crate::syntax::node::Node;
 use crate::syntax::normal::{for_each_child, node_buffers};
@@ -205,10 +206,9 @@ impl Record {
     /// counts them.
     pub(crate) fn heap_bytes(&self, seen: &mut crate::base::hash::WordSet<usize>) -> usize {
         self.entries.capacity() * std::mem::size_of::<(Rc<str>, Value)>()
-            + self
-                .index
-                .as_ref()
-                .map_or(0, |index| index.capacity() * std::mem::size_of::<(Rc<str>, usize)>())
+            + self.index.as_ref().map_or(0, |index| {
+                Count::Most.table(index.capacity(), std::mem::size_of::<(Rc<str>, usize)>())
+            })
             + self
                 .entries
                 .iter()
@@ -564,9 +564,9 @@ impl Value {
         }
     }
 
-    /// About how many heap bytes the value's own container takes, without
-    /// what it holds: what a copy of it that shares its entries costs.
-    pub(crate) fn own_bytes(&self) -> usize {
+    /// The bytes of the value's own allocation, its lists' and records'
+    /// buffers included; a record's index as `count` bounds a hash table.
+    pub(crate) fn own_bytes(&self, count: Count) -> usize {
         const RC: usize = 2 * std::mem::size_of::<usize>();
         match self {
             Value::List(list) => {
@@ -576,10 +576,9 @@ impl Value {
             Value::Record(record) => {
                 RC + std::mem::size_of::<Record>()
                     + record.entries.capacity() * std::mem::size_of::<(Rc<str>, Value)>()
-                    + record
-                        .index
-                        .as_ref()
-                        .map_or(0, |index| index.capacity() * std::mem::size_of::<(Rc<str>, usize)>())
+                    + record.index.as_ref().map_or(0, |index| {
+                        count.table(index.capacity(), std::mem::size_of::<(Rc<str>, usize)>())
+                    })
             }
             _ => 0,
         }
@@ -588,12 +587,22 @@ impl Value {
     /// About how many heap bytes a shared text holds, if `seen` has not
     /// counted it yet.
     pub(crate) fn text_bytes(text: &Rc<str>, seen: &mut crate::base::hash::WordSet<usize>) -> usize {
-        if seen.insert(text.as_ptr() as usize) { 2 * std::mem::size_of::<usize>() + text.len() } else { 0 }
+        if seen.insert(text.as_ptr() as usize) { crate::base::bytes::text(text.len()) } else { 0 }
     }
 
     /// About how many heap bytes the value holds, each shared part counted
     /// once across the calls that share `seen`: what keeping it costs.
     pub(crate) fn heap_bytes(&self, seen: &mut crate::base::hash::WordSet<usize>) -> usize {
+        self.bytes(seen, Count::Most)
+    }
+
+    /// The heap bytes the value holds, each shared part once across the
+    /// calls that share `seen`, its hash tables bounded as `count` says.
+    pub(crate) fn bytes(&self, seen: &mut crate::base::hash::WordSet<usize>, count: Count) -> usize {
+        if count == Count::Least {
+            // As least, only what nothing else holds.
+            return self.sole_bytes();
+        }
         const RC: usize = 2 * std::mem::size_of::<usize>();
         let mut total = 0;
         let mut stack = vec![self];
@@ -603,13 +612,13 @@ impl Value {
                 Value::Text(t) | Value::Symbol(t) | Value::Path(t) => total += text(t, seen),
                 Value::List(list) => {
                     if seen.insert(Rc::as_ptr(&list.0) as *const u8 as usize) {
-                        total += value.own_bytes();
+                        total += value.own_bytes(count);
                         stack.extend(list.0.value.iter());
                     }
                 }
                 Value::Record(record) => {
                     if seen.insert(Rc::as_ptr(record) as *const u8 as usize) {
-                        total += value.own_bytes();
+                        total += value.own_bytes(count);
                         for (key, value) in record.entries.iter() {
                             total += text(key, seen);
                             stack.push(value);
@@ -623,7 +632,7 @@ impl Value {
                         total += RC
                             + std::mem::size_of::<Nested<Node>>()
                             + node_buffers(expr, &mut |name| Value::text_bytes(name, seen));
-                        for_each_child(expr, &mut |child| total += child.heap_bytes(seen));
+                        for_each_child(expr, &mut |child| total += child.bytes(seen, count));
                     }
                 }
                 Value::File(file) => {
@@ -644,18 +653,18 @@ impl Value {
     /// what letting it go frees; what anything else also holds is left out.
     pub(crate) fn sole_bytes(&self) -> usize {
         const RC: usize = 2 * std::mem::size_of::<usize>();
-        let text = |t: &Rc<str>| if Rc::strong_count(t) == 1 { RC + t.len() } else { 0 };
+        let text = |t: &Rc<str>| if Rc::strong_count(t) == 1 { crate::base::bytes::text(t.len()) } else { 0 };
         let mut total = 0;
         let mut stack = vec![self];
         while let Some(value) = stack.pop() {
             match value {
                 Value::Text(t) | Value::Symbol(t) | Value::Path(t) => total += text(t),
                 Value::List(list) if Rc::strong_count(&list.0) == 1 => {
-                    total += value.own_bytes();
+                    total += value.own_bytes(Count::Least);
                     stack.extend(list.0.value.iter());
                 }
                 Value::Record(record) if Rc::strong_count(record) == 1 => {
-                    total += value.own_bytes();
+                    total += value.own_bytes(Count::Least);
                     for (key, value) in record.entries.iter() {
                         total += text(key);
                         stack.push(value);
@@ -686,6 +695,18 @@ impl Value {
             Value::Expr(expr) => Some(Rc::as_ptr(&expr.0) as *const u8 as usize),
             Value::File(file) => Some(Rc::as_ptr(&file.0) as *const u8 as usize),
             _ => None,
+        }
+    }
+
+    /// How many holders its own allocation has; 1 for a value without one.
+    pub(crate) fn holders(&self) -> usize {
+        match self {
+            Value::Text(t) | Value::Symbol(t) | Value::Path(t) => Rc::strong_count(t),
+            Value::List(list) => Rc::strong_count(&list.0),
+            Value::Record(record) => Rc::strong_count(record),
+            Value::Expr(expr) => Rc::strong_count(&expr.0),
+            Value::File(file) => Rc::strong_count(&file.0),
+            _ => 1,
         }
     }
 
@@ -980,24 +1001,35 @@ mod tests {
         let call = crate::syntax::parse_expr("max(1, 2)").unwrap();
         let Value::Expr(expr) = &call else { panic!("{call:?}") };
         let Node::Call { function, args } = &**expr else { panic!("{call:?}") };
-        let expected = node + args.capacity() * std::mem::size_of::<Value>() + RC + function.len();
+        let name = crate::base::bytes::text(function.len());
+        let expected = node + args.capacity() * std::mem::size_of::<Value>() + name;
         assert_eq!(call.heap_bytes(&mut crate::base::hash::WordSet::default()), expected);
         assert_eq!(call.sole_bytes(), expected);
         let shared = function.clone();
-        assert_eq!(call.sole_bytes(), expected - RC - function.len(), "a name held elsewhere was counted");
+        assert_eq!(call.sole_bytes(), expected - name, "a name held elsewhere was counted");
         drop(shared);
+        let again = call.clone();
+        assert_eq!(call.sole_bytes(), 0, "a node held twice is held alone by neither");
+        drop(again);
+        // An operand's own allocation counts once, beside the list it is in.
+        let call = crate::syntax::parse_expr("max(\"abcd\", 2)").unwrap();
+        let Value::Expr(expr) = &call else { panic!("{call:?}") };
+        let Node::Call { args, .. } = &**expr else { panic!("{call:?}") };
+        let expected =
+            node + args.capacity() * std::mem::size_of::<Value>() + name + crate::base::bytes::text(4);
+        assert_eq!(call.heap_bytes(&mut crate::base::hash::WordSet::default()), expected);
+        assert_eq!(call.sole_bytes(), expected);
     }
 
     /// What only a value holds: a text another holder shares is left out.
     #[test]
     fn sole_bytes_leave_out_what_others_hold() {
-        const RC: usize = 2 * std::mem::size_of::<usize>();
         let text = Value::text("held");
         let list = Value::list(vec![text.clone()]);
-        let own = list.own_bytes();
+        let own = list.own_bytes(Count::Most);
         assert_eq!(list.sole_bytes(), own, "the text the test also holds was counted");
         drop(text);
-        assert_eq!(list.sole_bytes(), own + RC + 4);
+        assert_eq!(list.sole_bytes(), own + crate::base::bytes::text(4));
         let again = list.clone();
         assert_eq!(list.sole_bytes(), 0, "a list held twice is held alone by neither");
         drop(again);

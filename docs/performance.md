@@ -20,12 +20,18 @@ Kayıtta ve bir template'e dönüşte `expand`, açık ağacı her seferinde ba�
 
   Sonuç baştan açmayla aynıdır; App template'lerinde 101 sabit düzenlemeyle denendi.
 - **Kayıt yukarıdan tartılır.** Güncelleme yaptığını ekler, yerini aldığını listeler. Listedeki değer ancak listeden başka tutan kalmayınca, serbest kalan baytıyla düşülür. Kaydın kendi bölümü programla ya da belgeyle tekilleştirilmez. Program ve belge, kayıtlar arasında birer kez sayılır.
-- **Oda aşağıdan sayılır.** Motorun değerleri yürünmez. Oda şunlardan oluşur:
+- **Oda aşağıdan sayılır.** Motorun değerleri yürünmez. Oda, motorun yalnız kendisinin tuttuğu şunlardan oluşur:
   - slotlar;
   - program;
   - eleman boyutlarıyla thing tabloları;
   - sonuçların yalnız kendisinin tuttuğu baytlar. Bunlar yalnız değişince ve yalnız oda gerekince tartılır.
-- **Sığdırma.** Her `expand` çağrısından ve her task'tan sonra yapılır. En son kullanılan önce tutulur, sığmayan hemen bırakılır. Sınırı tasarım ya da tasarımcı seçmez; App'e özel kod yoktur.
+
+  Başkasının da tuttuğu bir değer odaya girmez. Thread genelinde paylaşılan motor tipleri de buna dahildir.
+- **İki sayım.** Kaplar iki yoldan sayılır: oda "en az", kayıt "en çok":
+  - vektör tamponu kapasitesiyle sayılır, iki yolda da kesindir;
+  - B-ağacı en az giriş başına anahtar+değer, en çok yarı dolu düğüm sınırıyla sayılır;
+  - hash tablosu en az kapasite×giriş, en çok kova sayısıyla sayılır.
+- **Sığdırma.** Her `expand` çağrısından ve her task'tan sonra yapılır. En son kullanılan önce tutulur, sığmayan hemen bırakılır. Sınırı tasarım ya da tasarımcı seçmez; App'e özel kod yoktur. Ürün ve testler odayı aynı fonksiyonla hesaplar.
 
 Codex'in bulduğu iki hata bu yapıyla kapandı:
 - **Eksik sayma.** Bir tutucunun bıraktığı değer, başka bir tutucu tutarken düşülüyordu. Örnekte scope'taki 512 KiB argüman iki kez düşüldü.
@@ -33,35 +39,44 @@ Codex'in bulduğu iki hata bu yapıyla kapandı:
 
 İlk tasarım motor değerlerini her task'ta tartıyordu; App'te bu ortanca 17,5 ms, en çok 89,8 ms tuttu. Yeni tasarım değer yürümüyor.
 
-Release, dönüşümlü koşu, yük ~4, ortanca ms:
+**Sınırlar ayırıcıyla doğrulandı.** Test derlemesinde sayan bir ayırıcı, her thread'in ayırıcıdan aldığı baytı tutar; ürün derlemesinde yoktur. İddialar bu ayırıcının istenen baytları üzerindedir:
+- 8 senaryoda kayıtları bırakmak, tartılarından fazla bayt geri vermez.
+- Bir engine'in odası, engine bırakılınca geri gelenden fazla değildir. Önceki oda paylaşılan motor tiplerini de sayıyordu: oda 222.794, geri gelen 160.517 bayttı.
+- Engine'in tuttuğu ama testin de tuttuğu 1 MiB'lık bir metin odaya girmez.
+- 3000 thing'in tablolarında oda payı 3.007.328 bayt; tablolar bırakılınca 3.775.288 bayt geri gelir.
+- Kap sayımları ayırıcının verdiği baytı iki yandan sınırlar.
+
+18 mutasyonun 18'i testlerle yakalanır. Sınıflama sıkıdır: "hayatta kaldı" ancak çıkış kodu 0 ve bütün testler geçtiyse denir; her koşunun tam çıktısı saklanır. Yeni 31 testin hepsi temel sürümde (1710a1ae) assertion ile düşer.
+
+Release, ikili sabit, dönüşümlü 7 tur, ortanca ms:
 
 | Ölçüm | Temel 1710a1ae | Bu aşama |
 |---|---:|---:|
-| Seçim (≤16) | 13,84 / 13,98 / 13,88 / 13,57 / 14,10 | 15,05 / 14,57 / 13,92 / 13,49 / 14,17 |
-| Property kaydı (≤50) | 80,78 / 80,60 | 64,77 / 67,42 |
-| Yeniden açma (≤100) | 384,72 / 372,62 | 367,24 / 372,78 |
+| Seçim (≤16) | 13,69–15,39 | 13,54–14,18 |
+| Property kaydı (≤50) | 80,57–83,46 | 62,34–65,23 |
+| Yeniden açma (≤100) | 367,12–379,10 | 358,20–396,16 |
 
 Uzun oturum: 400 kayıt (200'ü yeni değer, 200'ü iki değer sırayla), 40 seçim ve 8 sayfa ziyareti.
 
 | | Temel | Bu aşama |
 |---|---:|---:|
-| Kayıt ortancası | 80,73 ms | 62,45 ms |
-| İki değer sırayla | 67,87 ms | 45,64 ms |
-| Fiziksel ayak izi, son / tepe | 368 / 368 MiB | 360 / 360 MiB |
+| Kayıt ortancası | 80,66 ms | 61,99 ms |
+| İki değer sırayla | 68,35 ms | 46,97 ms |
+| Fiziksel ayak izi, açılış / son / tepe | 210 / 368 / 368 MiB | 230 / 325 / 325 MiB |
 
-- **Kayıtlar ve oda.** İzlemeli koşuda kayıtlar sığdırmadan önce en çok 79 MB, oda 44–60 MB. Fazlası, App'in canlı sınırlardan gelen `environments` anahtarlarıyla açtığı ve bir daha istenmeyen eski kayıtlar; bunlar en eski önce bırakılıyor.
-- **Tekil değer tartımı.** 10.663 sığdırmanın 94'ünde çalıştı: ortanca 0,09 ms, 20'si 1 ms'yi aştı, en çok 11,4 ms. Büyükleri sayfa ziyaretlerine ve odanın dolduğu kayıtlara denk geliyor.
-- **Yerinde güncelleme.** Ortanca 1,65 ms.
+İzlemeli koşuda (son kod) şunlar ölçüldü:
+- **Kayıtlar ve oda.** Kayıtlar sığdırmadan önce en çok 80,0 MB, oda 1,6–57,6 MB. 10.542 sığdırmanın 43'ü kayıt bıraktı. Fazlası, App'in canlı sınırlardan gelen `environments` anahtarlarıyla açtığı ve bir daha istenmeyen eski kayıtlar; bunlar en eski önce bırakılıyor.
+- **Tekil değer tartımı.** 54 kez çalıştı: ortanca 0,90 ms, 24'ü 1 ms'yi aştı, en çok 14,2 ms. Büyükleri sayfa ziyaretlerine ve odanın dolduğu kayıtlara denk geliyor.
+- **Yerinde güncelleme.** 852 takibin hepsi yerinde oldu; ortanca 1,68 ms.
 - **Ayak izinin artışı.** İki sürümde de 100. turdan sonra yavaş artış var, demek ki önbellekten gelmiyor.
 
-Tartı ile ölçülen bellek ayrıdır: iddialar bayt modelindedir, ölçülen fiziksel ayak izi macOS `footprint` ile alındı. `ps` RSS'i serbest bırakılan sayfaları da saydığı için kullanılmadı.
+Tartı ile ölçülen bellek ayrıdır. Fiziksel ayak izi macOS `footprint` ile alındı; `ps` RSS'i serbest bırakılan sayfaları da saydığı için kullanılmadı. Son kodla:
+- **128 MiB okunmayan scope, oda 1 MiB.** Sığdırmadan sonra metinleri tutan kalmadı; yeniden 128 MiB ayırınca ayak izi büyümedi. Sığdırılmasa 112 MiB büyüyor.
+- **1000 child, 8 kayıt.** Tartı 26,6 MiB, ayak izi büyümesi 13 MiB. Bırakılınca ayak izi geri döndü.
+- **200 uzun ifade, 8 kayıt.** Tartı 6,9 MiB, ayak izi büyümesi 1 MiB.
+- **2000 "one"/"two" kaydı.** Tartı bütün tartının 1,00–1,23 katı arasında; hiç yeniden açma yok.
 
-- **128 MiB okunmayan scope, oda 1 MiB.** Sığdırmadan sonra metinleri tutan kalmadı; yeniden 128 MiB ayırınca ayak izi 164 MiB'da kaldı. Sığdırılmasa 276 MiB'a çıkıyor.
-- **1000 child, 8 kayıt.** Tartı 23,6 MiB, ölçülen büyüme 22,0 MiB. Bırakılınca 8 yeni kayıt ayak izini büyütmedi.
-- **200 uzun ifade, 8 kayıt.** Tartı 6,1 MiB, ölçülen büyüme 3,2 MiB.
-- **2000 "one"/"two" kaydı.** Tartı bütün tartının 1,00–1,24 katı arasında; ayak izi 500. adımdan sonra sabit; hiç yeniden açma yok.
-
-**Kayıt ~81 → ~65 ms, seçim değişmedi, yeniden açma açık.** Kayıtta kalan iş, her komutta tam paket denetimi ve tasarımın büyük listeleri. Yeniden açma, yol haritasının maddeleşme adımlarını ister.
+**Kayıt ~81 → ~63 ms, seçim değişmedi, yeniden açma açık.** Kayıtta kalan iş, her komutta tam paket denetimi ve tasarımın büyük listeleri. Yeniden açma, yol haritasının maddeleşme adımlarını ister.
 
 ## 13 Ekim — Seçim bütçesi paylı
 

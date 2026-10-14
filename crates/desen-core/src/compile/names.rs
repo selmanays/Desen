@@ -7,6 +7,7 @@
 //! instantiated template (written fill things are children and are searched). Every `@name` written in the
 //! package is resolved once when the program is built.
 
+use crate::base::bytes::Count;
 use std::collections::{BTreeMap, VecDeque};
 use std::rc::Rc;
 
@@ -32,15 +33,19 @@ pub(super) struct NameCache {
 
 impl NameCache {
     /// About how many heap bytes its resolutions hold.
-    pub(super) fn heap_bytes(&self, seen: &mut crate::base::hash::WordSet<usize>) -> usize {
-        self.resolved
+    pub(super) fn heap_bytes(&self, seen: &mut crate::base::hash::WordSet<usize>, count: Count) -> usize {
+        count.map(
+            self.resolved.len(),
+            std::mem::size_of::<(DefId, Rc<str>)>(),
+            std::mem::size_of::<Option<NamePath>>(),
+        ) + self
+            .resolved
             .iter()
             .map(|((_, name), path)| {
-                std::mem::size_of::<((DefId, Rc<str>), Option<NamePath>)>()
-                    + crate::value::Value::text_bytes(name, seen)
+                count.text(name, seen)
                     + path.as_ref().map_or(0, |path| path.down.capacity() * std::mem::size_of::<DefId>())
             })
-            .sum()
+            .sum::<usize>()
     }
 
     pub(super) fn build(program: &Program) -> NameCache {

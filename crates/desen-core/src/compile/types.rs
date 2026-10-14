@@ -20,24 +20,21 @@ pub struct ProgramTypes {
 
 impl ProgramTypes {
     /// About how many heap bytes the types hold.
-    pub(crate) fn heap_bytes(&self, seen: &mut crate::base::hash::WordSet<usize>) -> usize {
+    pub(crate) fn heap_bytes(
+        &self,
+        seen: &mut crate::base::hash::WordSet<usize>,
+        count: crate::base::bytes::Count,
+    ) -> usize {
         let ProgramTypes { package, vendored, engine } = self;
-        let text = |text: &Rc<str>, seen: &mut crate::base::hash::WordSet<usize>| {
-            if seen.insert(text.as_ptr() as usize) {
-                2 * std::mem::size_of::<usize>() + text.len()
-            } else {
-                0
-            }
-        };
-        let mut total = engine.heap_bytes(seen);
-        for (name, named) in package {
-            total += std::mem::size_of::<(Rc<str>, NamedType)>() + text(name, seen) + named.heap_bytes(seen);
+        let named = std::mem::size_of::<NamedType>();
+        let mut total = engine.heap_bytes(seen, count)
+            + count.map(package.len(), std::mem::size_of::<Rc<str>>(), named)
+            + count.map(vendored.len(), std::mem::size_of::<(Rc<str>, Rc<str>)>(), named);
+        for (name, ty) in package {
+            total += count.text(name, seen) + ty.heap_bytes(seen, count);
         }
-        for ((alias, name), named) in vendored {
-            total += std::mem::size_of::<((Rc<str>, Rc<str>), NamedType)>()
-                + text(alias, seen)
-                + text(name, seen)
-                + named.heap_bytes(seen);
+        for ((alias, name), ty) in vendored {
+            total += count.text(alias, seen) + count.text(name, seen) + ty.heap_bytes(seen, count);
         }
         total
     }

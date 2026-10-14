@@ -24,6 +24,7 @@ use std::fmt;
 use std::hash::Hash;
 use std::rc::Rc;
 
+use crate::base::bytes::Count;
 use crate::base::hash::WordMap;
 
 #[cfg(test)]
@@ -610,7 +611,7 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq, P: Clone + Eq + Hash> Graph<V, 
                         .map(|observed| match &observed.fields {
                             Fields::Many { entries, index } => {
                                 entries.capacity() * size_of::<(P, V)>()
-                                    + index.capacity() * size_of::<(P, usize)>()
+                                    + Count::Most.table(index.capacity(), size_of::<(P, usize)>())
                             }
                             _ => 0,
                         })
@@ -619,9 +620,33 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq, P: Clone + Eq + Hash> Graph<V, 
             .sum();
         links
             + projections
-            + self.projections.capacity() * size_of::<(NodeId, Vec<Observed<V, P>>)>()
+            + Count::Most.table(self.projections.capacity(), size_of::<(NodeId, Vec<Observed<V, P>>)>())
             + self.free.capacity() * size_of::<u32>()
+            + self.spare.capacity() * size_of::<Vec<Read>>()
             + self.spare.iter().map(|reads| reads.capacity() * size_of::<Read>()).sum::<usize>()
+            + self.frames.capacity() * size_of::<Frame<V, P>>()
+            + self.savepoints.capacity() * size_of::<Vec<UndoEntry<V, E>>>()
+            + self.savepoints.iter().map(|undo| undo.capacity() * size_of::<UndoEntry<V, E>>()).sum::<usize>()
+            + self.stale_eager.capacity() * size_of::<NodeId>()
+            + self.touched.capacity() * size_of::<u32>()
+            + self.touched_bits.capacity() * size_of::<u64>()
+            + self.unweighed.capacity() * size_of::<NodeId>()
+    }
+
+    /// The keys of the fields read from the nodes' results, as `weigh`
+    /// counts them.
+    pub fn projection_keys(&self, mut weigh: impl FnMut(&P) -> usize) -> usize {
+        let mut total = 0;
+        for observed in self.projections.values().flatten() {
+            match &observed.fields {
+                Fields::Empty => {}
+                Fields::One(key, _) => total += weigh(key),
+                Fields::Many { entries, .. } => {
+                    total += entries.iter().map(|(key, _)| weigh(key)).sum::<usize>()
+                }
+            }
+        }
+        total
     }
 
     /// About how many bytes the graph holds beside its slots: its tables
@@ -1276,6 +1301,12 @@ mod tests {
         assert!(graph.invalidate(double).is_some());
         assert_eq!(graph.sole_bytes(), 5);
         assert_eq!(graph.settle_sole(weigh), 5);
+        graph.savepoint();
+        graph.write(a, 7);
+        assert_eq!(graph.settle_sole(weigh), 7);
+        graph.rollback_savepoint();
+        assert_eq!(graph.sole_bytes(), 0, "a result a rollback replaced is still counted");
+        assert_eq!(graph.settle_sole(weigh), 5, "the result a rollback restored is not weighed");
         let untracked = &mut G::new();
         untracked.cell(7);
         assert_eq!(untracked.settle_sole(weigh), 0, "an untracked graph weighs nothing");

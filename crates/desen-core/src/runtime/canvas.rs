@@ -20,7 +20,8 @@ use std::rc::Rc;
 use super::scope::{Cx, Scope};
 use super::world::{Canvas, G, Site, SlotId};
 use super::{NoHost, Runtime, apply_update, evaluate, globals, mount, props, write_environment};
-use crate::base::hash::WordSet;
+use crate::base::bytes::Count;
+use crate::base::hash::{WordMap, WordSet};
 use crate::base::rng::SplitMix64;
 use crate::base::sha256::{Digest, Sha256};
 use crate::compile::{Def, DefId, LayerKind, Program};
@@ -50,17 +51,13 @@ impl Compiled {
     /// The bytes the program and its diagnostics hold, weighed once.
     fn bytes(&self) -> usize {
         *self.bytes.get_or_init(|| {
-            let diagnostics = self
-                .diagnostics
-                .iter()
-                .map(|d| {
-                    std::mem::size_of::<Diagnostic>()
-                        + d.message.capacity()
-                        + d.file.capacity()
-                        + d.identity.as_ref().map_or(0, String::capacity)
-                })
-                .sum::<usize>();
-            self.program.heap_bytes(&mut crate::base::hash::WordSet::default()) + diagnostics
+            let diagnostics = 2 * std::mem::size_of::<usize>()
+                + self
+                    .diagnostics
+                    .iter()
+                    .map(|d| std::mem::size_of::<Diagnostic>() + d.heap_bytes())
+                    .sum::<usize>();
+            self.program.heap_bytes(&mut WordSet::default(), Count::Most) + diagnostics
         })
     }
 }
@@ -82,6 +79,12 @@ thread_local! {
     static CACHE: RefCell<Vec<Cached>> = const { RefCell::new(Vec::new()) };
     /// How many `expand` calls are running on this thread, the outermost first.
     static DEPTH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Empties this thread's compile cache.
+#[cfg(test)]
+pub(crate) fn clear_cache() {
+    CACHE.with(|cache| cache.borrow_mut().clear());
 }
 
 #[cfg(test)]
@@ -209,12 +212,18 @@ pub(crate) fn expand(
     if let Some(found) = drawings.as_deref_mut().and_then(|kept| kept.take(&key)) {
         let known = drawings.as_deref().and_then(|kept| kept.document_bytes(document));
         // A drawing that cannot follow the document is opened again.
-        if let Ok(drawing) = follow(found, document, &compiled, &update, known) {
-            let out = (drawing.node.clone(), bytes, drawing.reads.clone());
-            if let Some(kept) = drawings {
-                kept.keep(drawing);
+        match follow(found, document, &compiled, &update, known) {
+            Ok(drawing) => {
+                let out = (drawing.node.clone(), bytes, drawing.reads.clone());
+                if let Some(kept) = drawings {
+                    kept.keep(drawing);
+                }
+                return Ok(out);
             }
-            return Ok(out);
+            Err(_why) => {
+                #[cfg(test)]
+                UNFOLLOWED.with(|why| why.borrow_mut().push(_why));
+            }
         }
     }
 
@@ -314,6 +323,11 @@ pub(crate) struct Drawing {
     anchors: WordSet<usize>,
 }
 
+/// The bytes a projected field's key holds, counted for each reader.
+fn key_bytes(key: &Rc<str>) -> usize {
+    crate::base::bytes::text(key.len())
+}
+
 /// An upper bound of bytes: what a part weighed when last weighed whole,
 /// with what updates added since.
 #[derive(Clone, Copy, Debug)]
@@ -343,9 +357,13 @@ impl Drawing {
     fn own_bytes(&self) -> usize {
         let mut seen = WordSet::default();
         let rt = &self.runtime;
-        self.key.scope.heap_bytes(&mut seen)
+        std::mem::size_of::<Drawing>()
+            + Value::text_bytes(&self.key.root, &mut seen)
+            + super::world::environment_bytes(&self.key.environment)
+            + self.key.scope.heap_bytes(&mut seen)
             + rt.g.slot_bytes()
             + rt.g.footprint(|value| value.heap_bytes(&mut seen))
+            + rt.g.projection_keys(key_bytes)
             + rt.w.heap_bytes(&mut seen)
             + self.node.heap_bytes(&mut seen)
             + self.opened.heap_bytes(&mut seen)
@@ -358,7 +376,8 @@ impl Drawing {
     /// The bytes of its release list and pointer sets.
     fn lists_bytes(&self) -> usize {
         self.released.capacity() * std::mem::size_of::<Value>()
-            + (self.released_tops.capacity() + self.anchors.capacity()) * std::mem::size_of::<usize>()
+            + Count::Most.table(self.released_tops.capacity(), std::mem::size_of::<usize>())
+            + Count::Most.table(self.anchors.capacity(), std::mem::size_of::<usize>())
     }
 
     /// Weighs its own part whole; the values only `released` held go.
@@ -423,8 +442,14 @@ impl Drawings {
     /// `room` bytes with those kept before it, and lets go of the others.
     /// A drawing costs its own part, and its program and document unless a
     /// drawing kept before it holds the same one.
+    #[cfg(test)]
     pub(crate) fn within(&mut self, room: usize) -> &mut Drawings {
         self.drain();
+        self.fit(room)
+    }
+
+    /// `within` for drawings already drained.
+    pub(crate) fn fit(&mut self, room: usize) -> &mut Drawings {
         let mut units = Units::default();
         self.kept.retain(|drawing| {
             let cost = units.cost(drawing);
@@ -447,10 +472,58 @@ impl Drawings {
         units.held
     }
 
-    /// Lets go of the released values nothing else holds any more.
+    /// Lets go of the released values nothing but the drawings' release
+    /// lists holds any more, however many lists hold one, and takes the
+    /// bytes that frees off each drawing that listed it.
     pub(crate) fn drain(&mut self) {
-        for drawing in &mut self.kept {
-            drawing.drain();
+        loop {
+            // Which drawings list each released allocation.
+            let mut listed: WordMap<usize, Vec<usize>> = WordMap::default();
+            for (at, drawing) in self.kept.iter().enumerate() {
+                for value in &drawing.released {
+                    if let Some(top) = value.allocation() {
+                        listed.entry(top).or_default().push(at);
+                    }
+                }
+            }
+            let mut free: WordMap<usize, Vec<usize>> = WordMap::default();
+            for drawing in &self.kept {
+                for value in &drawing.released {
+                    if let Some(top) = value.allocation()
+                        && let Some(lists) = listed.get(&top)
+                        && value.holders() == lists.len()
+                    {
+                        free.insert(top, lists.clone());
+                    }
+                }
+            }
+            if free.is_empty() {
+                return;
+            }
+            // Each such value goes from every list; its bytes are what
+            // letting go of the last list's hold frees.
+            let mut bytes: WordMap<usize, usize> = WordMap::default();
+            for drawing in &mut self.kept {
+                let (released, tops) = (&mut drawing.released, &mut drawing.released_tops);
+                released.retain(|value| {
+                    let Some(top) = value.allocation().filter(|top| free.contains_key(top)) else {
+                        return true;
+                    };
+                    tops.remove(&top);
+                    if value.holders() == 1 {
+                        bytes.insert(top, value.sole_bytes());
+                    }
+                    false
+                });
+            }
+            for (top, lists) in &free {
+                let freed = bytes.get(top).copied().unwrap_or(0);
+                for &at in lists {
+                    if let Some(drawing) = self.kept.get_mut(at) {
+                        drawing.own.bytes = drawing.own.bytes.saturating_sub(freed);
+                    }
+                }
+            }
         }
     }
 
@@ -468,20 +541,16 @@ impl Drawings {
     }
 
     /// What the kept drawings hold now, weighed whole: each one's own part,
-    /// and each program and document they hold once.
+    /// each document allocation they hold once and each program once.
     #[cfg(test)]
     pub(crate) fn whole(&self) -> usize {
-        let mut units = Units::default();
+        let (mut documents, mut programs) = (WordSet::default(), WordSet::default());
         let mut total = 0;
         for drawing in &self.kept {
-            total += drawing.own_bytes();
-            if units.new_document(drawing) {
-                total += drawing.document.heap_bytes(&mut WordSet::default());
-            }
-            if units.new_program(drawing) {
+            total += drawing.own_bytes() + drawing.document.heap_bytes(&mut documents);
+            if programs.insert(Rc::as_ptr(&drawing.compiled) as usize) {
                 total += drawing.compiled.bytes();
             }
-            units.add(drawing, 0);
         }
         total
     }
@@ -494,9 +563,9 @@ impl Drawings {
     }
 
     /// Keeps a drawing as the most recently used; the engine fits the
-    /// drawings to its memory next.
+    /// drawings to its memory next. `take` already took out a drawing of
+    /// the same key.
     fn keep(&mut self, drawing: Drawing) {
-        self.kept.retain(|other| !other.key.same(&drawing.key));
         self.kept.insert(0, drawing);
         #[cfg(test)]
         PEAK.with(|peak| peak.set(peak.get().max(self.held())));
@@ -528,8 +597,12 @@ impl Units {
     }
 
     fn add(&mut self, drawing: &Drawing, cost: usize) {
-        self.documents.extend(drawing.document.allocation());
-        self.programs.push(Rc::as_ptr(&drawing.compiled));
+        if self.new_document(drawing) {
+            self.documents.extend(drawing.document.allocation());
+        }
+        if self.new_program(drawing) {
+            self.programs.push(Rc::as_ptr(&drawing.compiled));
+        }
         self.held = self.held.saturating_add(cost);
     }
 }
@@ -548,6 +621,8 @@ thread_local! {
     pub(crate) static PROPERTY_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// The most bytes kept drawings held together on this thread.
     pub(crate) static PEAK: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Why kept drawings did not follow documents on this thread.
+    pub(crate) static UNFOLLOWED: std::cell::RefCell<Vec<Unfollowed>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 /// Every property line node the runtime has made so far.
@@ -555,29 +630,43 @@ fn line_nodes(w: &super::world::World) -> BTreeSet<NodeId> {
     w.things.iter().filter_map(|entry| entry.rec.as_ref()).flat_map(|t| t.lines.values().copied()).collect()
 }
 
+/// Why a kept drawing does not follow a document.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Unfollowed {
+    /// One of the two documents does not compile without errors.
+    Errors,
+    /// The documents differ in more than property member values.
+    Document,
+    /// A changed member is no property line only its line nodes read.
+    Lines,
+    /// The mount read a changed line: a mount input or a state's default.
+    Mount,
+    /// The update reported something or drew a `uid()`.
+    Effects,
+}
+
 /// A kept drawing for `document`: as it is when the document compiled to
 /// the same program, or updated in place when the document differs from
 /// the drawing's only in property line values (03 §11). The runtime runs
 /// the new program, the changed lines compute again, and the tree is read
-/// again. `Err` leaves the document to opening the tree: a difference in
-/// anything but such values, a line the mount read (a mount input, a local
-/// state's default), or an update that reports or draws a `uid()`.
+/// again. `Err` says why the document is left to opening the tree.
 fn follow(
     mut drawing: Drawing,
     document: &Value,
     compiled: &Rc<Compiled>,
     update: &desen_frame::message::EnvironmentUpdate,
     known: Option<Bound>,
-) -> Result<Drawing, ()> {
+) -> Result<Drawing, Unfollowed> {
     if Rc::ptr_eq(&drawing.compiled, compiled) {
         return Ok(drawing);
     }
     let errors = |c: &Compiled| c.diagnostics.iter().any(|d| d.severity == crate::diag::Severity::Error);
     if errors(&drawing.compiled) || errors(compiled) {
-        return Err(());
+        return Err(Unfollowed::Errors);
     }
-    let diff = changed_members(&drawing.document, document).ok_or(())?;
-    let lines = changed_lines(&drawing.compiled.program, &compiled.program, &diff.members).ok_or(())?;
+    let diff = changed_members(&drawing.document, document).ok_or(Unfollowed::Document)?;
+    let lines = changed_lines(&drawing.compiled.program, &compiled.program, &diff.members)
+        .ok_or(Unfollowed::Lines)?;
     let mut changed = Vec::new();
     for entry in &drawing.runtime.w.things {
         let Some(thing) = &entry.rec else { continue };
@@ -592,7 +681,7 @@ fn follow(
         }
     }
     if changed.iter().any(|node| drawing.mounted.contains(node)) {
-        return Err(());
+        return Err(Unfollowed::Mount);
     }
     drawing.drain();
     // What the update makes is counted with what the drawing already holds
@@ -601,7 +690,8 @@ fn follow(
     seen.extend(drawing.released_tops.iter().copied());
     let rt = &mut drawing.runtime;
     let rng = rt.w.rng;
-    let (clock, slots, tables) = (rt.g.clock(), rt.g.slot_bytes(), rt.g.table_bytes());
+    let (clock, slots, tables) =
+        (rt.g.clock(), rt.g.slot_bytes(), rt.g.table_bytes() + rt.g.projection_keys(key_bytes));
     let world = rt.w.heap_bytes(&mut WordSet::default());
     rt.w.program = compiled.program.clone();
     let mut released = Vec::new();
@@ -615,9 +705,9 @@ fn follow(
     let checked_same = drawing.compiled.diagnostics == compiled.diagnostics;
     let rebuilt =
         refresh(&mut cx, &mut rt.g, &mut drawing.opened, &compiled.diagnostics, checked_same, &mut seen);
-    released.append(&mut rt.w.replaced);
+    released.append(&mut std::mem::take(&mut rt.w.replaced));
     if !rt.w.reported.is_empty() || rt.w.rng != rng {
-        return Err(());
+        return Err(Unfollowed::Effects);
     }
     // Reads only grow: a field the old lines read stays read, which can
     // draw again without need but never misses a change.
@@ -630,13 +720,13 @@ fn follow(
     // and the list of them. Nothing is taken off here: what it replaced is
     // released, and taken off once nothing else holds it.
     let made = rt.g.slot_bytes().saturating_sub(slots)
-        + rt.g.table_bytes().saturating_sub(tables)
+        + (rt.g.table_bytes() + rt.g.projection_keys(key_bytes)).saturating_sub(tables)
         + rt.w.heap_bytes(&mut WordSet::default()).saturating_sub(world)
         + rt.g.changed_results(clock, |value| value.heap_bytes(&mut seen))
         + rebuilt.made
         + reads;
     let node = drawing.opened.value();
-    let made = made + node.own_bytes();
+    let made = made + node.own_bytes(Count::Most);
     released.push(std::mem::replace(&mut drawing.node, node));
     released.extend(rebuilt.released);
     let lists = drawing.lists_bytes();
@@ -703,7 +793,7 @@ impl Diff {
     /// A container the new document made anew in place of `old`: its own
     /// bytes and the keys it does not share with `old`.
     fn made(&mut self, old: &Value, new: &Value) {
-        self.bytes = self.bytes.saturating_add(new.own_bytes());
+        self.bytes = self.bytes.saturating_add(new.own_bytes(Count::Most));
         if let (Value::Record(a), Value::Record(b)) = (old, new) {
             for ((key, _), (old_key, _)) in b.iter().zip(a.iter()) {
                 if !Rc::ptr_eq(key, old_key) {

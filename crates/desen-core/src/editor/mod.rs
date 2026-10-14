@@ -31,6 +31,8 @@ mod names;
 mod options;
 mod refs;
 mod run;
+#[cfg(test)]
+pub(crate) use run::clear_cache;
 mod tree;
 mod validity;
 

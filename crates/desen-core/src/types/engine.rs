@@ -16,26 +16,22 @@ pub struct EngineTypes {
 }
 
 impl EngineTypes {
-    /// About how many heap bytes the types hold, the shared table once
-    /// across the calls that share `seen`.
-    pub(crate) fn heap_bytes(&self, seen: &mut crate::base::hash::WordSet<usize>) -> usize {
-        if !seen.insert(Rc::as_ptr(&self.types) as *const u8 as usize) {
-            return 0;
-        }
-        let entry = std::mem::size_of::<(Rc<str>, NamedType)>();
-        2 * std::mem::size_of::<usize>()
+    /// About how many heap bytes the types hold, as `count` counts their
+    /// shared table: as least, nothing while other programs share it.
+    pub(crate) fn heap_bytes(
+        &self,
+        seen: &mut crate::base::hash::WordSet<usize>,
+        count: crate::base::bytes::Count,
+    ) -> usize {
+        let table = 2 * std::mem::size_of::<usize>()
+            + count.map(self.types.len(), std::mem::size_of::<Rc<str>>(), std::mem::size_of::<NamedType>());
+        let at = Rc::as_ptr(&self.types) as *const u8 as usize;
+        let Some(table) = count.shared(at, Rc::strong_count(&self.types), table, seen) else { return 0 };
+        table
             + self
                 .types
                 .iter()
-                .map(|(name, named)| {
-                    entry
-                        + if seen.insert(name.as_ptr() as usize) {
-                            2 * std::mem::size_of::<usize>() + name.len()
-                        } else {
-                            0
-                        }
-                        + named.heap_bytes(seen)
-                })
+                .map(|(name, named)| count.text(name, seen) + named.heap_bytes(seen, count))
                 .sum::<usize>()
     }
 }

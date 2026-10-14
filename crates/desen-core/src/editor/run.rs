@@ -37,6 +37,12 @@ thread_local! {
     static PREPARED: RefCell<Vec<Prepared>> = const { RefCell::new(Vec::new()) };
 }
 
+/// Empties this thread's prepared documents.
+#[cfg(test)]
+pub(crate) fn clear_cache() {
+    PREPARED.with(|cache| cache.borrow_mut().clear());
+}
+
 #[derive(Clone)]
 struct Prepared {
     input: Rc<Record>,

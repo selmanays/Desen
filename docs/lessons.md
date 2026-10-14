@@ -2,6 +2,20 @@
 
 Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğrusunu söyleyen kaynak. En yeni ders en üsttedir.
 
+## 2026-10-14 — Sınırı ölçerek doğrula, kanıtı saklayarak say
+
+**Hata.** Dört hata yaptım:
+- **Alt sınır fazla saydı.** Motorun odasını "alt sınır" diye yazdım. Oysa thread genelinde paylaşılan motor tiplerini de sayıyordu. Ayırıcıyla ölçünce oda 222.794, bırakılınca geri gelen 160.517 bayt çıktı.
+- **Oracle gevşedi.** Bu düzeltme sırasında testteki eşiği ürünün "en az" sayımı yerine "en çok" sayımla hesapladım. Bunu Codex yakaladı.
+- **Formül iki kopyaydı.** Odanın formülü üründe ve testte ayrı ayrı yazılıydı; testteki kopya ürünü denetlemiyordu.
+- **Mutasyon kanıtı eksikti.** Mutasyon sonucunda "hayatta kaldı" derken çıkış kodunu ve test özetini istemedim, çıktıyı da saklamadım. Bunu da Codex gösterdi.
+
+**Kural.**
+- Bir alt ya da üst sınır iddiası, ayırıcının gerçekten verdiği baytla iki yandan ölçülür.
+- Bir testin eşiği, ürünün kullandığı sınır tarafıyla aynı sayımı kullanır.
+- Ürün formülünün test kopyası yazılmaz; test aynı fonksiyonu çağırır.
+- Bir mutasyon ancak çıkış kodu 0, her test özeti "ok" ve test sayısı temel koşuyla aynıysa "hayatta kaldı" sayılır. Her koşunun tam çıktısı saklanır.
+
 ## 2026-10-14 — Bir tutucunun bıraktığı, belleğin bıraktığı değildir
 
 **Hata.** Kayıt tartısını simetrik tuttum: güncelleme yaptığını ekleyip yerini aldığını düşüyordu. Değer başka bir tutucuda (scope, parametre hücresi) yaşamaya devam ederken iki kez düşüldü, tartı tuttuğunun altına indi. Bunu Codex buldu. Aynı hesap "yeni program eskisinin yerini tutar" diyordu; oysa değişmeyen thing'ler eski programın literal'lerini tutmayı sürdürüyordu. Ayrıca motor odasını tam değer tartımıyla hesapladım ve App'te bunun her task'ta 17,5 ms tuttuğunu ancak ölçünce gördüm.

@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::Rc;
 
 use super::dispatch::Event;
+use crate::base::bytes::Count;
 use crate::base::rng::SplitMix64;
 use crate::compile::{DefId, Program};
 use crate::diag::Diagnostic;
@@ -263,22 +264,23 @@ impl DeclNodes {
 }
 
 impl ThingRec {
-    /// The bytes of its tables, each at its own element size; a B-tree
-    /// counts its entries only, which its nodes hold at least.
-    fn table_bytes(&self) -> usize {
+    /// The bytes of its tables, each at its own element size, its B-tree
+    /// maps bounded as `count` says.
+    fn table_bytes(&self, count: Count) -> usize {
         use std::mem::size_of;
+        let id = size_of::<NodeId>();
         self.children.capacity() * size_of::<SlotId>()
             + self.lexical.capacity() * size_of::<SlotId>()
             + self.own.bytes()
             + self.template_decls.bytes()
             + self.leaves.bytes()
-            + self.effective.len() * size_of::<(Leaf, NodeId)>()
-            + self.lines.len() * size_of::<((LayerKind, usize), NodeId)>()
-            + self.spreads.len() * size_of::<(LayerKind, NodeId)>()
-            + self.readouts.len() * size_of::<(&'static str, NodeId)>()
-            + self.binds.len() * size_of::<(Leaf, NodeId)>()
-            + self.holds.len() * size_of::<(Leaf, (NodeId, Value))>()
-            + self.moved.len() * size_of::<(Leaf, NodeId)>()
+            + count.map(self.effective.len(), size_of::<Leaf>(), id)
+            + count.map(self.lines.len(), size_of::<(LayerKind, usize)>(), id)
+            + count.map(self.spreads.len(), size_of::<LayerKind>(), id)
+            + count.map(self.readouts.len(), size_of::<&'static str>(), id)
+            + count.map(self.binds.len(), size_of::<Leaf>(), id)
+            + count.map(self.holds.len(), size_of::<Leaf>(), size_of::<(NodeId, Value)>())
+            + count.map(self.moved.len(), size_of::<Leaf>(), id)
             + self.watchers.capacity() * size_of::<WatcherId>()
     }
 }
@@ -813,6 +815,24 @@ pub(crate) struct World {
     pub program_bytes: Option<(std::rc::Weak<Program>, usize)>,
 }
 
+/// The heap bytes an environment's texts and lists hold.
+pub(crate) fn environment_bytes(values: &desen_frame::message::EnvironmentValues) -> usize {
+    values.locale.capacity()
+        + values.time_zone.capacity()
+        + values.clipboard_formats.as_ref().map_or(0, |formats| {
+            formats.capacity() * std::mem::size_of::<desen_frame::message::ClipboardFormat>()
+        })
+}
+
+/// The heap bytes an environment update's texts and lists hold.
+fn update_bytes(update: &desen_frame::message::EnvironmentUpdate) -> usize {
+    update.locale.as_ref().map_or(0, String::capacity)
+        + update.time_zone.as_ref().map_or(0, String::capacity)
+        + update.clipboard_formats.as_ref().and_then(Option::as_ref).map_or(0, |formats| {
+            formats.capacity() * std::mem::size_of::<desen_frame::message::ClipboardFormat>()
+        })
+}
+
 /// What `expand`'s scope gives the tree it opens (08 §9.1–§9.2). The canvas
 /// runs no handler, trigger, timer, lifecycle event or motion.
 #[derive(Debug, Clone)]
@@ -872,13 +892,15 @@ impl Canvas {
             .into_iter()
             .map(|record| record.heap_bytes(seen))
             .sum::<usize>()
-            + contexts.len() * size_of::<(CopyId, Rc<CanvasEnvironment>)>()
-            + example_states.len() * size_of::<(Rc<str>, (DefId, Value))>();
+            + Count::Most.map(contexts.len(), size_of::<CopyId>(), size_of::<Rc<CanvasEnvironment>>())
+            + Count::Most.map(example_states.len(), size_of::<Rc<str>>(), size_of::<(DefId, Value)>());
         for context in contexts.values() {
             if seen.insert(Rc::as_ptr(context) as *const u8 as usize) {
                 total += 2 * size_of::<usize>()
                     + size_of::<CanvasEnvironment>()
-                    + context.readouts.len() * size_of::<(&'static str, Value)>()
+                    + environment_bytes(&context.values)
+                    + update_bytes(&context.update)
+                    + Count::Most.map(context.readouts.len(), size_of::<&'static str>(), size_of::<Value>())
                     + context.readouts.values().map(|value| value.heap_bytes(seen)).sum::<usize>();
             }
         }
@@ -928,18 +950,27 @@ impl World {
             .and_then(|e| e.rec.as_mut())
     }
 
-    /// Fits the kept drawings to what the engine itself holds, counted
-    /// from below without walking its values: its graph's slots, its
-    /// program, and the results its graph alone holds as last weighed;
-    /// when those are not room enough, also its thing tables and the
-    /// results that changed since they were weighed. The drawings that do
-    /// not fit go, the least recently used first (08 §9.1).
+    /// Fits the kept drawings to the room the engine gives them (08 §9.1):
+    /// the most recently used are kept first; one that does not fit goes.
     pub(crate) fn fit_drawings(&mut self, g: &mut G) {
         self.drawings.drain();
         let held = self.drawings.held();
+        if held == 0 {
+            return;
+        }
+        let room = self.room(g, held);
+        self.drawings.fit(room);
+    }
+
+    /// What the engine itself holds, counted from below without walking
+    /// its values, as far as it takes to find room for `held` bytes: its
+    /// graph's slots, its program, and the results its graph alone holds
+    /// as last weighed; then its thing tables; then the results that
+    /// changed since they were weighed.
+    pub(crate) fn room(&mut self, g: &mut G, held: usize) -> usize {
         let mut room = g.slot_bytes() + self.program_bytes() + g.sole_bytes();
         if held > room {
-            room += self.thing_bytes();
+            room += self.thing_bytes(Count::Least);
         }
         if held > room {
             // Values a running evaluation still holds count as shared:
@@ -947,7 +978,7 @@ impl World {
             let weighed = g.sole_bytes();
             room = room - weighed + g.settle_sole(Value::sole_bytes);
         }
-        self.drawings.within(room);
+        room
     }
 
     /// The bytes the engine's program holds, weighed once a program.
@@ -957,28 +988,20 @@ impl World {
         {
             return *bytes;
         }
-        let bytes = self.program.heap_bytes(&mut crate::base::hash::WordSet::default());
+        let bytes = self.program.heap_bytes(&mut crate::base::hash::WordSet::default(), Count::Least);
         self.program_bytes = Some((Rc::downgrade(&self.program), bytes));
         bytes
     }
 
-    /// About how many bytes the values the engine's graph and program hold
-    /// take, each shared value once, with the graph's tables.
-    #[cfg(test)]
-    pub(crate) fn value_bytes(&self, g: &G) -> usize {
-        let mut seen = crate::base::hash::WordSet::default();
-        g.footprint(|value| value.heap_bytes(&mut seen)) + self.program.heap_bytes(&mut seen)
-    }
-
     /// The bytes of the thing table: each thing's record and its tables,
-    /// each at its own element size.
-    pub fn thing_bytes(&self) -> usize {
+    /// each at its own element size, its B-trees bounded as `count` says.
+    pub(crate) fn thing_bytes(&self, count: Count) -> usize {
         self.things.capacity() * std::mem::size_of::<ThingEntry>()
             + self
                 .things
                 .iter()
                 .filter_map(|entry| entry.rec.as_ref())
-                .map(ThingRec::table_bytes)
+                .map(|t| t.table_bytes(count))
                 .sum::<usize>()
     }
 
@@ -989,7 +1012,7 @@ impl World {
     pub(crate) fn heap_bytes(&self, seen: &mut crate::base::hash::WordSet<usize>) -> usize {
         use std::mem::size_of;
         let text = Value::text_bytes;
-        let mut total = self.thing_bytes()
+        let mut total = self.thing_bytes(Count::Most)
             + (self.free_things.capacity()
                 + self.free_slots.capacity()
                 + self.free_copies.capacity()
@@ -1001,9 +1024,9 @@ impl World {
             + self.nodes.bytes()
             + self.leaf_info.capacity() * size_of::<Option<Rc<LeafInfo>>>()
             + self.fixed_leaves.capacity() * size_of::<Vec<Option<Option<Value>>>>()
-            + self.globals.len() * size_of::<(&'static str, NodeId)>()
-            + self.readout_epochs.len() * size_of::<(&'static str, NodeId)>()
-            + self.environment_reads.len() * size_of::<&'static str>();
+            + Count::Most.map(self.globals.len(), size_of::<&'static str>(), size_of::<NodeId>())
+            + Count::Most.map(self.readout_epochs.len(), size_of::<&'static str>(), size_of::<NodeId>())
+            + Count::Most.set(self.environment_reads.len(), size_of::<&'static str>());
         for thing in self.things.iter().filter_map(|entry| entry.rec.as_ref()) {
             total += text(&thing.identity, seen);
             for (_, value) in thing.holds.values() {
@@ -1029,7 +1052,7 @@ impl World {
                 total += 2 * size_of::<usize>()
                     + size_of::<LeafInfo>()
                     + info.default.heap_bytes(seen)
-                    + info.ty.as_ref().map_or(0, |ty| ty.heap_bytes(seen));
+                    + info.ty.as_ref().map_or(0, |ty| ty.heap_bytes(seen, Count::Most));
             }
         }
         for leaves in &self.fixed_leaves {
@@ -1041,6 +1064,43 @@ impl World {
         if let Some(canvas) = &self.canvas {
             total += size_of::<Canvas>() + canvas.heap_bytes(seen);
         }
+        total += self.environment_values.as_ref().map_or(0, environment_bytes)
+            + self.layout_handlers.capacity() * size_of::<ThingRef>()
+            + self.diagnostics.capacity() * size_of::<Diagnostic>()
+            + self.diagnostics.iter().map(Diagnostic::heap_bytes).sum::<usize>()
+            + Count::Most.set(self.reported.len(), size_of::<(&'static str, Rc<str>)>())
+            + self.persisted.capacity() * size_of::<Persisted>()
+            + self.renames.capacity() * size_of::<Rename>()
+            + self.moves.capacity() * size_of::<(ThingRef, Leaf)>()
+            + self.marks.capacity() * size_of::<Mark>()
+            + Count::Most.map(self.store.len(), 32, size_of::<Vec<u8>>())
+            + self.store.values().map(Vec::capacity).sum::<usize>()
+            + Count::Most.map(self.live.cells.len(), size_of::<NodeId>(), size_of::<(u64, Declared)>())
+            + Count::Most.map(self.live.handles.len(), size_of::<NodeId>(), size_of::<BTreeMap<u64, u64>>())
+            + self.live.handles.values().map(|h| Count::Most.map(h.len(), 8, 8)).sum::<usize>()
+            + Count::Most.map(self.live.written.len(), size_of::<NodeId>(), size_of::<Value>());
+        for (_, text) in &self.reported {
+            total += Value::text_bytes(text, seen);
+        }
+        for persisted in &self.persisted {
+            total += persisted.stored.heap_bytes(seen);
+        }
+        for rename in &self.renames {
+            total += rename.path.capacity() * size_of::<Rc<str>>()
+                + rename.from.heap_bytes(seen)
+                + rename.to.heap_bytes(seen);
+        }
+        for value in self.live.written.values() {
+            total += value.heap_bytes(seen);
+        }
+        total += match &self.package_files {
+            PackageFiles::None => 0,
+            PackageFiles::Entries(entries) => {
+                entries.capacity() * size_of::<(String, Vec<u8>)>()
+                    + entries.iter().map(|(name, bytes)| name.capacity() + bytes.capacity()).sum::<usize>()
+            }
+            PackageFiles::Value(value) => value.heap_bytes(seen),
+        };
         total
     }
 

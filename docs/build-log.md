@@ -4,6 +4,13 @@ Desen'in geliştirilmesinde yapılanların kısa kaydı. En yeni kayıt en üstt
 
 ## 2026-10-14
 
+**10:35 — Kayıt ve oda sınırları ayırıcıyla doğrulandı.** Codex'in incelemesi ve bağımsız inceleme bulguları kapandı:
+- **Oda.** Artık yalnız motorun tek başına tuttuğunu sayar. Kaplar iki sayımla ölçülür: oda "en az", kayıt "en çok". Önceki oda paylaşılan motor tiplerini de sayıyordu (222.794'e karşı 160.517 bayt). Ürün ve testler odayı aynı fonksiyonla hesaplar.
+- **Kanıt.** Test derlemesine sayan bir ayırıcı eklendi; kayıtların ve odanın sınırı, kap sayımları ve thing tabloları ayırıcının verdiği baytla iki yandan doğrulanır.
+- **Spec ve testler.** 08 §9.1'in bellek kuralı eski hâline döndü; yalnız maliyet cümlesi 05 §14.8 ile çelişmesin diye saklanan ağaçlara indi. Gevşeyen test eşiği ürünün odasına bağlandı, zayıf testler sıkılaştı, takip reddinin nedeni testte görünür oldu.
+
+Yeni 31 testin hepsi temel sürümde assertion ile düşer. 18 mutasyonun 18'i yakalanır; "hayatta kaldı" artık çıkış kodu 0 ve bütün testlerin geçmesini ister, çıktılar saklanır. 1.370 core testi, fmt ve Clippy geçti. Seçim ~14 ms; kayıt ~81 → ~63 ms; yeniden açma ~370 ms. Kayıt ve yeniden açma bütçeleri açık.
+
 **03:55 — Açık çizim yerinde güncellenir; önbellek belleğe göre.** Engine `expand`'in açtığı ağaçları tutar. Belge yalnız property değerlerinde ayrılıyorsa ağaç baştan açılmaz: yalnız eskiyen thing'ler yeniden okunur, değişmeyen düğümler paylaşılır. Kayıtlar yukarıdan tartılır: yerini aldığını yalnız başka tutan kalmayınca düşer; program ve belge birer kez sayılır. Oda değerler yürünmeden aşağıdan sayılır. Her çağrıdan ve task'tan sonra en son kullanılan önce sığdırılır; sayı ve ayar yok. Codex'in paylaşım (eksik sayma) ve ifade (fazla sayma) bulguları testle doğrulanıp kapandı; ilk tasarımın her task'taki 17,5 ms'lik değer tartımı kaldırıldı. Yeni testler temel sürümde assertion ile başarısız; 12 mutasyonun 11'i yakalandı, kalan biri gereksiz koddu ve silindi. Kayıt ~81 → ~65 ms, uzun oturumda ayak izi temelden büyük değil; seçim değişmedi, yeniden açma açık.
 
 ## 2026-10-13

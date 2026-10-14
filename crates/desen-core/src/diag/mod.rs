@@ -133,6 +133,35 @@ pub struct Diagnostic {
 }
 
 impl Diagnostic {
+    /// The heap bytes it holds: its texts, related places and fixes.
+    pub(crate) fn heap_bytes(&self) -> usize {
+        use std::mem::size_of;
+        let text = |t: &Option<String>| t.as_ref().map_or(0, String::capacity);
+        self.message.capacity()
+            + self.file.capacity()
+            + text(&self.identity)
+            + self.related.capacity() * size_of::<Related>()
+            + self
+                .related
+                .iter()
+                .map(|r| r.message.capacity() + r.file.capacity() + text(&r.identity))
+                .sum::<usize>()
+            + self.fixes.capacity() * size_of::<Fix>()
+            + self
+                .fixes
+                .iter()
+                .map(|fix| {
+                    fix.label.capacity()
+                        + fix.edits.capacity() * size_of::<Edit>()
+                        + fix
+                            .edits
+                            .iter()
+                            .map(|e| e.target.capacity() + text(&e.value) + text(&e.field) + text(&e.name))
+                            .sum::<usize>()
+                })
+                .sum::<usize>()
+    }
+
     /// A diagnostic with the registry severity of `code`.
     ///
     /// An unregistered code is a bug in the engine; it is reported as an
