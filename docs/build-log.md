@@ -4,6 +4,13 @@ Desen'in geliştirilmesinde yapılanların kısa kaydı. En yeni kayıt en üstt
 
 ## 2026-10-15
 
+**23:14 — Property kaydı 50 ms'nin altında.** Denetim artık değişebileni hazırlıyor ve yürüyor ([performans](performance.md), 15 Ekim):
+- **Hazırlık.** Değişmeyen dosya yeniden normalleştirilmiyor, yazdırılmıyor ve hash'lenmiyor.
+- **Yürüyüş.** Bir dosyanın yürüyüşü, okuduğu adlar, kök arayüzleri ve dosyalar aynıysa yeniden kullanılıyor. Kök arayüzü; parametreler, custom event'ler, okunan satırlar ve satırların varlığıdır. Bir şablonun kök rengini değiştiren kayıtta, onu örnekleyen sayfalar yeniden yürünmüyor.
+- **Şema fonksiyonları** sıralı dizinde aranıyor; dizgi hash'i kelimeleri yerinde okuyor.
+
+Release, yük kapılı, 5 tur: kayıt ortancası 50,91–55,47 ms'den 46,53–46,95 ms'ye indi. Seçim 13,22–13,38 ms; editöre dönüş 351–357 ms, açık. Testlerde yeniden kullanılan her denetim bütün denetimle karşılaştırılıyor. 21 mutasyonun 21'i yakalanıyor. Yeni testler uyarlanmış ya da değişmemiş tabanda düşüyor. Çok-ajanlı inceleme ve Codex'in denetimi bir regresyon ile üç test açığı buldu; hepsi kapatıldı.
+
 **07:22 — Kaydın her parçası tek başına ölçülür.** Üçüncü ve dördüncü bağımsız incelemeler kapandı:
 - **Her alan adıyla.** Kayıt, anahtarı, runtime'ı ve dünyanın thing/slot/copy/watcher kayıtları bütün alanlarını adlarıyla sayıyor. Derlenen belgenin ve programın kutuları, okuma sahibi, rapor listesi ve thing'lerin geri alma yığınları da sayılıyor.
 - **Parça parça ölçüm.** Test, her kaydın her parçasını tartı sırasının tersine tek başına bırakıp ayırıcıyla karşılaştırıyor. Kayıtların boş bıraktığı parçaları üç motor tasarımı dolduruyor. Dünyanın 33 parçasından 22'si böyle sınanıyor; 11'i hiçbir senaryoda dolmadı.

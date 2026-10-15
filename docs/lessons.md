@@ -2,6 +2,18 @@
 
 Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğrusunu söyleyen kaynak. En yeni ders en üsttedir.
 
+## 2026-10-15 — Bir okumanın karşılaştırması, okunanı aynı kuralla bulmalı
+
+**Hata.** Başka bir dosyanın kökünden okunanı yalnız dosya ve kök adıyla kaydettim. Yeniden kullanımda kökü ilk eşleşmeyle buldum; oysa model aynı adın son ekran kökünü kullanıyordu. Bir sayfada aynı adlı iki kök olunca, yeniden kullanılan denetim bütün denetimden farklı olabilirdi. Önceki tabanda bu durum dosya okumasıyla yakalanıyordu; hatayı benim değişikliğim getirdi. Çok-ajanlı karşı-inceleme buldu.
+
+**Kural.** Bir okuma, yürüyüşün okuduğu şeyi tam olarak tanımlamalı. Tanımlayamıyorsa, örneğin iki kök aynı adı taşıyorsa, okuma eşleşmez ve yürüyüş yeniden yapılır. Yeni bir yeniden kullanma kuralı commit'ten önce karşı-incelemeden geçer.
+
+## 2026-10-15 — Arka planda başlayan süreç Ctrl-C almaz
+
+**Hata.** Mutasyon koşusunu `nohup … &` ile başlattım ve SIGINT ile durdurmak istedim. Arka plandaki süreç SIGINT'i yok saydı ve bir sonraki mutasyona geçti. SIGTERM ile kapattığımda ağaçta mutasyonlu bir dosya ve yetim bir cargo süreci kaldı. Dosyayı bilinen anchor'la geri aldım ve ağacın kaydedilen diff'le aynı olduğunu doğruladım.
+
+**Kural.** Uzun koşan betiklerin, adımlar arasında denetlenen bir durma dosyası olur. Bir koşu yalnız o dosyayla durdurulur. Durduktan sonra ağaç kaydedilen diff'le karşılaştırılır.
+
 ## 2026-10-15 — Hayatta kalan mutasyon eşdeğerlik kanıtı değildir
 
 **Hata.** Denetimde yürüyüşlerin yeniden kullanımında iki mutasyon hayatta kaldı. İkisini kod okumasına dayanarak "eşdeğer" diye raporladım:
