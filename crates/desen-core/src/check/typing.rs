@@ -40,6 +40,25 @@ pub enum EachKey {
     None,
 }
 
+/// What a walk records for the runtime, one record at a time: a node's
+/// fact, added when `insert` says so or changed only where the node has
+/// facts; an `each` line's default key; a `logic.when` condition.
+#[derive(Debug, Clone)]
+pub(crate) enum Write {
+    Fact(Value, bool, Fact),
+    Each(String, EachKey),
+    Condition((String, String), Value),
+}
+
+/// One of a node's facts (`NodeStatics`).
+#[derive(Debug, Clone)]
+pub(crate) enum Fact {
+    AnyTest(bool),
+    Coalesce(Option<Type>),
+    Call(Option<CallStatics>),
+    CopyHandle(bool),
+}
+
 /// The static facts `type_package` records.
 #[derive(Debug, Clone, Default)]
 pub struct Typing {
@@ -126,56 +145,33 @@ impl Checker<'_> {
             return;
         }
         let Some(path) = self.site_path(site) else { return };
-        if let Some(typing) = &mut self.typing {
-            typing.each.insert(path, key);
-        }
+        self.write(Write::Each(path, key));
     }
 
     /// Records whether a test position has the type `any`. A node typed
     /// again, quietly or not, is typed in the same context, so the last
     /// record stands.
     pub(crate) fn record_test(&mut self, test: &Value, any: bool) {
-        if any {
-            if let Some(statics) = self.statics.entry(test) {
-                statics.any_test = true;
-            }
-        } else if let Some(statics) = self.statics.recorded(test) {
-            statics.any_test = false;
-        }
+        self.write(Write::Fact(test.clone(), any, Fact::AnyTest(any)));
     }
 
     /// Records the type a present left side of `a ?? b` is cast to, when
     /// `a` has type `any` (05 §12 item 3): `b`'s, unless it is `any` too.
     pub(crate) fn record_coalesce(&mut self, at: &Value, cast: Option<Type>) {
-        match cast {
-            Some(ty) => {
-                if let Some(statics) = self.statics.entry(at) {
-                    statics.coalesce = Some(ty);
-                }
-            }
-            None => {
-                if let Some(statics) = self.statics.recorded(at) {
-                    statics.coalesce = None;
-                }
-            }
-        }
+        let insert = cast.is_some();
+        self.write(Write::Fact(at.clone(), insert, Fact::Coalesce(cast)));
     }
 
     /// Records the form a function call takes and its result type, or that
     /// no form takes it.
     pub(crate) fn record_call(&mut self, at: &Value, call: Option<CallStatics>) {
-        match call {
-            Some(call) => {
-                if let Some(statics) = self.statics.entry(at) {
-                    statics.call = Some(call);
-                }
-            }
-            None => {
-                if let Some(statics) = self.statics.recorded(at) {
-                    statics.call = None;
-                }
-            }
-        }
+        let insert = call.is_some();
+        self.write(Write::Fact(at.clone(), insert, Fact::Call(call)));
+    }
+
+    /// Records whether a `copy` operand may be a handle (deferred copy).
+    pub(crate) fn record_copy(&mut self, at: &Value, deferred: bool) {
+        self.write(Write::Fact(at.clone(), true, Fact::CopyHandle(deferred)));
     }
 
     /// Records the condition of the `logic.when` key `key` of `site`.
@@ -184,8 +180,43 @@ impl Checker<'_> {
             return;
         }
         let Some(identity) = self.site_path(site) else { return };
-        if let Some(typing) = &mut self.typing {
-            typing.conditions.insert((identity, key.to_string()), condition.clone());
+        self.write(Write::Condition((identity, key.to_string()), condition.clone()));
+    }
+
+    /// Records `write`, and keeps it while a file's walk is recorded.
+    fn write(&mut self, write: Write) {
+        self.replay(std::slice::from_ref(&write));
+        if let Some(writes) = &mut self.writes {
+            writes.push(write);
+        }
+    }
+
+    /// Records what a walk recorded, in its order.
+    pub(crate) fn replay(&mut self, writes: &[Write]) {
+        for write in writes {
+            match write {
+                Write::Each(path, key) => {
+                    if let Some(typing) = &mut self.typing {
+                        typing.each.insert(path.clone(), key.clone());
+                    }
+                }
+                Write::Condition(at, condition) => {
+                    if let Some(typing) = &mut self.typing {
+                        typing.conditions.insert(at.clone(), condition.clone());
+                    }
+                }
+                Write::Fact(at, insert, fact) => {
+                    let statics = if *insert { self.statics.entry(at) } else { self.statics.recorded(at) };
+                    if let Some(statics) = statics {
+                        match fact {
+                            Fact::AnyTest(any) => statics.any_test = *any,
+                            Fact::Coalesce(cast) => statics.coalesce = cast.clone(),
+                            Fact::Call(call) => statics.call = call.clone(),
+                            Fact::CopyHandle(deferred) => statics.copy_handle = *deferred,
+                        }
+                    }
+                }
+            }
         }
     }
 

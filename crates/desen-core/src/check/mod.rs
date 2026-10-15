@@ -93,7 +93,7 @@ struct Entry {
     document: Package,
     records: Vec<Rc<Record>>,
     checked: Rc<Checked>,
-    files: Vec<package::Prepared>,
+    kept: package::Kept,
 }
 
 /// The canonical files' hash before final padding, and their byte cost.
@@ -138,6 +138,8 @@ thread_local! {
     pub(crate) static VERIFY_CHECKS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// How many checks that reused an earlier one were compared.
     pub(crate) static VERIFIED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How many files' trees a check walked.
+    pub(crate) static WALKED_FILES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Empties this thread's cache of checked documents.
@@ -159,14 +161,14 @@ pub(crate) fn checked(package: &Package) -> (Rc<[Diagnostic]>, Option<u64>) {
     #[cfg(test)]
     CHECKS.with(|n| n.set(n.get() + 1));
     let base = latest();
-    let base = base.as_deref().map(|entry| (&entry.document, &entry.files[..]));
-    let (((diagnostics, normal, typing), canonical), files) = package::check_canonical(package, base);
+    let base = base.as_deref().map(|entry| package::Base { document: &entry.document, kept: &entry.kept });
+    let (((diagnostics, normal, typing), canonical), kept) = package::check_canonical(package, base);
     #[cfg(test)]
     verify(package, base.is_some(), (&diagnostics, &normal, &typing), canonical.as_ref());
     let checked = Rc::new(Checked { diagnostics: diagnostics.into(), normal, typing });
     let bytes = canonical.map(|canonical| {
         let bytes = canonical.bytes;
-        remember(package, canonical, checked.clone(), files);
+        remember(package, canonical, checked.clone(), kept);
         bytes
     });
     (checked.diagnostics.clone(), bytes)
@@ -189,7 +191,16 @@ fn verify(
     if !reused || !VERIFY_CHECKS.with(std::cell::Cell::get) {
         return;
     }
+    // The whole check counts nothing: counters tell what the check itself did.
+    let counters = (
+        PREPARED_FILES.with(std::cell::Cell::get),
+        WALKED_FILES.with(std::cell::Cell::get),
+        crate::syntax::printer::FILE_PRINTS.with(std::cell::Cell::get),
+    );
     let (((diagnostics, normal, typing), whole), _) = package::check_canonical(package, None);
+    PREPARED_FILES.with(|n| n.set(counters.0));
+    WALKED_FILES.with(|n| n.set(counters.1));
+    crate::syntax::printer::FILE_PRINTS.with(|n| n.set(counters.2));
     assert_eq!(typed.0, &diagnostics[..], "the diagnostics differ from a whole check");
     assert!(typed.1 == &normal, "the normal form differs from a whole check");
     if canonical.is_some() {
@@ -250,12 +261,12 @@ pub(crate) fn checked_typed(package: &Package, printed: &Printed) -> Rc<Checked>
     #[cfg(test)]
     CHECKS.with(|n| n.set(n.get() + 1));
     let base = latest();
-    let base = base.as_deref().map(|entry| (&entry.document, &entry.files[..]));
-    let ((diagnostics, normal, typing), files) = package::check_typed(package, base);
+    let base = base.as_deref().map(|entry| package::Base { document: &entry.document, kept: &entry.kept });
+    let ((diagnostics, normal, typing), kept) = package::check_typed(package, base);
     #[cfg(test)]
     verify(package, base.is_some(), (&diagnostics, &normal, &typing), None);
     let checked = Rc::new(Checked { diagnostics: diagnostics.into(), normal, typing });
-    remember(package, canonical, checked.clone(), files);
+    remember(package, canonical, checked.clone(), kept);
     checked
 }
 
@@ -454,6 +465,9 @@ pub(crate) struct Checker<'a> {
     /// (`eval::statics`), for the runtime and the checker's own constant
     /// calls.
     pub statics: Statics,
+    /// While one file's trees are walked: what the walk records, in order,
+    /// so that a later check can record it again without the walk.
+    pub writes: Option<Vec<typing::Write>>,
 }
 
 /// Values nest at most 128 deep (01 §2); this leaves room for the walk.
@@ -480,6 +494,7 @@ impl<'a> Checker<'a> {
             unresolved: 0,
             typing: None,
             statics: Statics::default(),
+            writes: None,
         }
     }
 
@@ -559,7 +574,7 @@ fn canonical_key<'a>(files: impl Iterator<Item = (&'a str, &'a str)>) -> Canonic
     Canonical { digest: hash.clone().finish(), prefix: hash, bytes }
 }
 
-fn remember(package: &Package, canonical: Canonical, checked: Rc<Checked>, files: Vec<package::Prepared>) {
+fn remember(package: &Package, canonical: Canonical, checked: Rc<Checked>, kept: package::Kept) {
     CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
         cache.insert(
@@ -569,7 +584,7 @@ fn remember(package: &Package, canonical: Canonical, checked: Rc<Checked>, files
                 document: package.clone(),
                 records: package::record_order(package),
                 checked,
-                files,
+                kept,
             }),
         );
         cache.truncate(CACHE_SIZE);

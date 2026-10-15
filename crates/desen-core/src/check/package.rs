@@ -164,32 +164,56 @@ pub(crate) fn check_with(package: &Package, unparsed: &[String]) -> Vec<Diagnost
 }
 
 /// The check and the exact normalized nodes whose static facts it recorded,
-/// and its prepared files; `base` gives the files an earlier check prepared.
-pub(super) fn check_typed(package: &Package, base: Option<Base<'_>>) -> (TypedCheck, Vec<Prepared>) {
-    let ((typed, _), prepared) = check_prepared(package, &[], false, base);
-    (typed, prepared)
+/// and what it keeps for the next check; `base` gives what an earlier check
+/// kept.
+pub(super) fn check_typed(package: &Package, base: Option<Base<'_>>) -> (TypedCheck, Kept) {
+    let ((typed, _), kept) = check_prepared(package, &[], false, base);
+    (typed, kept)
 }
 
 type TypedCheck = (Vec<Diagnostic>, Package, Typing);
 type CanonicalCheck = (TypedCheck, Option<super::Canonical>);
 
 /// The check and the canonical digest and byte cost from its printed
-/// files, and its prepared files; `base` gives the files an earlier check
-/// prepared.
-pub(super) fn check_canonical(package: &Package, base: Option<Base<'_>>) -> (CanonicalCheck, Vec<Prepared>) {
+/// files, and what it keeps for the next check; `base` gives what an
+/// earlier check kept.
+pub(super) fn check_canonical(package: &Package, base: Option<Base<'_>>) -> (CanonicalCheck, Kept) {
     check_prepared(package, &[], true, base)
 }
 
-/// An earlier check: the written document it checked and the files it
-/// prepared, in path order.
-pub(super) type Base<'b> = (&'b Package, &'b [Prepared]);
+/// An earlier check: the written document it checked and what it kept.
+#[derive(Clone, Copy)]
+pub(super) struct Base<'b> {
+    pub document: &'b Package,
+    pub kept: &'b Kept,
+}
+
+/// What a check keeps for the next one: its prepared files and the walks
+/// of their trees, each in path order.
+#[derive(Default)]
+pub(super) struct Kept {
+    files: Vec<Prepared>,
+    walks: Vec<Rc<Walk>>,
+}
+
+/// The walk of one file's trees: what it reported, what it recorded for the
+/// runtime, in order, and what it read of other files. A later check reuses
+/// it where the file, the package's manifest, types and contract, and every
+/// file and name the walk read are the same prepared files (08 §8.1 item
+/// 3).
+pub(super) struct Walk {
+    path: String,
+    diagnostics: Vec<Diagnostic>,
+    writes: Vec<super::typing::Write>,
+    reads: Vec<super::model::Read>,
+}
 
 fn check_prepared(
     package: &Package,
     unparsed: &[String],
     canonical: bool,
     base: Option<Base<'_>>,
-) -> (CanonicalCheck, Vec<Prepared>) {
+) -> (CanonicalCheck, Kept) {
     let prepared = prepare(package, base);
     let printable = canonical
         && crate::syntax::lines::names_written(package)
@@ -227,9 +251,7 @@ fn check_prepared(
     checker.root_names();
     checker.page_placements();
     checker.manifest(order);
-    for index in 0..model.trees.len() {
-        checker.tree(index);
-    }
+    let walks = walk_files(&mut checker, &model, &docs, base);
     checker.routes();
     checker.recursion();
     checker.persistence_keys();
@@ -237,7 +259,73 @@ fn check_prepared(
     checker.unprintable(&docs);
     out.append(&mut checker.out);
     sort_and_dedup(&mut out);
-    (((out, normal, checker.take_typing()), canonical), prepared)
+    (((out, normal, checker.take_typing()), canonical), Kept { files: prepared, walks })
+}
+
+/// Walks the trees file by file, reusing the walk `base` made of a file
+/// where it still stands (`reusable`).
+fn walk_files(
+    checker: &mut Checker<'_>,
+    model: &Model<'_>,
+    docs: &[Rc<FileDoc>],
+    base: Option<Base<'_>>,
+) -> Vec<Rc<Walk>> {
+    let mut walks = Vec::new();
+    let mut trees = (0..model.trees.len()).peekable();
+    while let Some(&first) = trees.peek() {
+        let file = model.trees[first].file;
+        let indices: Vec<usize> =
+            std::iter::from_fn(|| trees.next_if(|&index| model.trees[index].file == file)).collect();
+        let Some(doc) = docs.get(file) else { continue };
+        if let Some(walk) = base.and_then(|base| reusable(base, doc, model, docs)) {
+            checker.out.extend(walk.diagnostics.iter().cloned());
+            checker.replay(&walk.writes);
+            walks.push(walk);
+            continue;
+        }
+        #[cfg(test)]
+        super::WALKED_FILES.with(|n| n.set(n.get() + 1));
+        let start = checker.out.len();
+        model.begin_reads(file);
+        checker.writes = Some(Vec::new());
+        for index in indices {
+            checker.tree(index);
+        }
+        let writes = checker.writes.take().unwrap_or_default();
+        let reads = model.end_reads();
+        let diagnostics = checker.out.get(start..).unwrap_or_default().to_vec();
+        walks.push(Rc::new(Walk { path: doc.path.clone(), diagnostics, writes, reads }));
+    }
+    walks
+}
+
+/// The walk `base` made of `doc`'s trees, when it still stands: `doc` and
+/// the package's manifest, types and contract are the files the earlier
+/// check prepared, and every read of the walk gives what it gave.
+fn reusable(base: Base<'_>, doc: &Rc<FileDoc>, model: &Model<'_>, docs: &[Rc<FileDoc>]) -> Option<Rc<Walk>> {
+    let earlier = |path: &str| {
+        let files = &base.kept.files;
+        files
+            .binary_search_by(|p| p.doc.path.as_str().cmp(path))
+            .ok()
+            .and_then(|at| files.get(at))
+            .map(|p| &p.doc)
+    };
+    let now =
+        |path: &str| docs.binary_search_by(|d| d.path.as_str().cmp(path)).ok().and_then(|at| docs.get(at));
+    let same = |path: &str| match (earlier(path), now(path)) {
+        (Some(before), Some(after)) => Rc::ptr_eq(before, after),
+        (None, None) => true,
+        _ => false,
+    };
+    // Every walk reads the manifest, the package's types and its contract.
+    if !["package.dsn", "types.dsn", "contract.dsn"].into_iter().all(same) {
+        return None;
+    }
+    let walks = &base.kept.walks;
+    let walk =
+        walks.binary_search_by(|w| w.path.as_str().cmp(&doc.path)).ok().and_then(|at| walks.get(at))?;
+    (same(&walk.path) && walk.reads.iter().all(|read| model.gives(read, same))).then(|| walk.clone())
 }
 
 // ---- Prepared files (08 §8.1 item 3) ------------------------------------------
@@ -321,11 +409,11 @@ fn written(package: &Package) -> Vec<(String, Written<'_>)> {
 /// The files of `package` prepared for a check, in path order. A file
 /// `base` prepared from the same written file is reused.
 fn prepare(package: &Package, base: Option<Base<'_>>) -> Vec<Prepared> {
-    let before = base.map(|(document, _)| written(document)).unwrap_or_default();
+    let before = base.map(|base| written(base.document)).unwrap_or_default();
     written(package)
         .into_iter()
         .map(|(path, file)| {
-            let earlier = base.and_then(|(_, prepared)| {
+            let earlier = base.map(|base| &base.kept.files[..]).and_then(|prepared| {
                 let at = before.binary_search_by(|(p, _)| p.as_str().cmp(&path)).ok()?;
                 let found = prepared.binary_search_by(|p| p.doc.path.as_str().cmp(&path)).ok()?;
                 before[at].1.same(file).then(|| prepared[found].clone())
@@ -453,6 +541,7 @@ fn verify_prepared(
     if !super::VERIFY_CHECKS.with(std::cell::Cell::get) {
         return;
     }
+    let prints = crate::syntax::printer::FILE_PRINTS.with(std::cell::Cell::get);
     let whole = normalize_package(package);
     assert!(&whole == normal, "the prepared normal form differs from the whole document's");
     // Diagnostics are sorted by file first, so only each file's own order
@@ -482,6 +571,8 @@ fn verify_prepared(
             "the prepared files print where the whole document does not, or the other way"
         );
     }
+    // The reference prints count nothing.
+    crate::syntax::printer::FILE_PRINTS.with(|n| n.set(prints));
 }
 
 fn tree_marks(file: &str, tree: &ThingTree, norm: &ThingTree, marks: &mut Vec<Mark>) {

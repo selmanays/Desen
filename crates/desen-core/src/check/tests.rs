@@ -1932,3 +1932,174 @@ fn checks_reusing_files_give_what_whole_checks_give() {
     super::VERIFY_CHECKS.with(|on| on.set(false));
     assert!(super::VERIFIED.with(std::cell::Cell::get) > verified, "no check reused an earlier one");
 }
+
+/// 08 §8.1 item 3: a check walks again only the trees of the files an edit
+/// changed and of the files whose walk read one of them; an edit of the
+/// package's types walks every file. Each check gives what a whole check
+/// gives.
+#[test]
+fn a_check_walks_again_only_what_an_edit_can_change() {
+    use crate::syntax::document::Package;
+    use crate::value::Value;
+
+    let parsed = crate::syntax::parse_package(&[
+        ("package.dsn".to_string(), MANIFEST.as_bytes().to_vec()),
+        (
+            "pages/home.dsn".to_string(),
+            b"page home\n\nthing home\n  structure.screen: true\n\n  thing child\n    label: \"x\"\n    structure.instance: b\n"
+                .to_vec(),
+        ),
+        (
+            "templates/b.dsn".to_string(),
+            b"thing b\n  structure.template: true\n  structure.parameters: { $label: text }\n  content.text.value: $label\n\n  thing inner\n    size: 1\n    structure.instance: a\n"
+                .to_vec(),
+        ),
+        (
+            "templates/a.dsn".to_string(),
+            b"thing a\n  structure.template: true\n  structure.parameters: { $size: number }\n  content.text.size: $size\n"
+                .to_vec(),
+        ),
+        ("templates/c.dsn".to_string(), b"thing c\n  structure.template: true\n  content.text.value: \"c\"\n".to_vec()),
+        ("types.dsn".to_string(), b"type Point\n  x: number\n".to_vec()),
+    ])
+    .0
+    .unwrap();
+    let set = |package: &Package, file: &str, key: &str, value: Value| {
+        let mut edited = package.clone();
+        let tree = edited.templates.get_mut(file).unwrap();
+        let root = tree.things.iter_mut().find(|thing| &*thing.name == file).unwrap();
+        let member = root.properties.iter_mut().find(|(k, _)| k == key).unwrap();
+        member.1.value = value;
+        edited
+    };
+    let walked = |package: &Package| {
+        let before = super::WALKED_FILES.with(std::cell::Cell::get);
+        let diagnostics = super::checked(package).0;
+        (super::WALKED_FILES.with(std::cell::Cell::get) - before, diagnostics)
+    };
+    super::VERIFY_CHECKS.with(|on| on.set(true));
+    super::clear_cache();
+    let (whole, _) = walked(&parsed);
+    assert_eq!(whole, 4, "a first check walks every file with trees");
+    // An edit of a file no other walk reads.
+    let unrelated = set(&parsed, "c", "content.text.value", Value::text("c2"));
+    assert_eq!(walked(&unrelated).0, 1);
+    // An edit of `a`'s parameters: `b`, which instances `a`, is walked
+    // again and reports the argument that no longer fits; the page, which
+    // reads only `b`, is not.
+    let Some(crate::syntax::document::File::Thing(retyped)) = crate::syntax::parse_file(
+        "templates/a.dsn",
+        b"thing a\n  structure.template: true\n  structure.parameters: { $size: text }\n  content.text.size: $size\n",
+    )
+    .0 else {
+        panic!("a template")
+    };
+    let mut interface = unrelated.clone();
+    interface.templates.insert("a".to_string(), retyped);
+    let (count, diagnostics) = walked(&interface);
+    assert_eq!(count, 2, "{diagnostics:?}");
+    assert!(diagnostics.iter().any(|d| d.file == "templates/b.dsn" && d.is_error()), "{diagnostics:?}");
+    // An edit of the package's types.
+    let mut types = interface.clone();
+    let Some(crate::syntax::document::File::Types(retyped)) =
+        crate::syntax::parse_file("types.dsn", b"type Point\n  x: number\n  y: number\n").0
+    else {
+        panic!("types")
+    };
+    types.types = Some(retyped);
+    assert_eq!(walked(&types).0, 4);
+    super::VERIFY_CHECKS.with(|on| on.set(false));
+}
+
+/// 08 §8.1 item 3: a walk is walked again when a name it read gives
+/// another file than it gave, a screen or template that was missing
+/// included, or when a collection it read changed; a walk reused reports
+/// what it reported. Each check gives what a whole check gives.
+#[test]
+fn a_check_walks_again_where_a_name_it_read_changes() {
+    use crate::syntax::document::{File, Package};
+
+    let parse = |path: &str, text: &str| crate::syntax::parse_file(path, text.as_bytes()).0;
+    let parsed = crate::syntax::parse_package(&[
+        ("package.dsn".to_string(), MANIFEST.as_bytes().to_vec()),
+        (
+            "pages/home.dsn".to_string(),
+            b"page home\n\nthing home\n  structure.screen: true\n  interaction.pointer.click: navigate other\n\n  thing child\n    structure.instance: d\n"
+                .to_vec(),
+        ),
+        (
+            "templates/c.dsn".to_string(),
+            b"thing c\n  structure.template: true\n  content.text.size: var(color.size)\n".to_vec(),
+        ),
+        ("templates/e.dsn".to_string(), b"thing e\n  structure.template: true\n  content.text.value: \"e\"\n".to_vec()),
+        ("variables/color.dsn".to_string(), b"variables color: number\n  size: 1\n  gap: 2\n".to_vec()),
+    ])
+    .0
+    .unwrap();
+    let walked = |package: &Package| {
+        let before = super::WALKED_FILES.with(std::cell::Cell::get);
+        let diagnostics = super::checked(package).0;
+        (super::WALKED_FILES.with(std::cell::Cell::get) - before, diagnostics)
+    };
+    let home_errors = |diagnostics: &[Diagnostic]| {
+        diagnostics.iter().filter(|d| d.file == "pages/home.dsn" && d.is_error()).count()
+    };
+    super::VERIFY_CHECKS.with(|on| on.set(true));
+    super::clear_cache();
+    let (whole, diagnostics) = walked(&parsed);
+    assert_eq!(whole, 3, "a first check walks every file with trees");
+    assert_eq!(home_errors(&diagnostics), 2, "{diagnostics:?}");
+    // An edit of a file no other walk reads: the page's walk is reused
+    // with what it reported.
+    let mut unrelated = parsed.clone();
+    let Some(File::Thing(e)) =
+        parse("templates/e.dsn", "thing e\n  structure.template: true\n  content.text.value: \"f\"\n")
+    else {
+        panic!("a template")
+    };
+    unrelated.templates.insert("e".to_string(), e);
+    let (count, diagnostics) = walked(&unrelated);
+    assert_eq!((count, home_errors(&diagnostics)), (1, 2), "{diagnostics:?}");
+    // The template the page instances comes to exist: the page is walked
+    // again, and so is the new file.
+    let mut template = unrelated.clone();
+    let Some(File::Thing(d)) = parse("templates/d.dsn", "thing d\n  structure.template: true\n") else {
+        panic!("a template")
+    };
+    template.templates.insert("d".to_string(), d);
+    let (count, diagnostics) = walked(&template);
+    assert_eq!((count, home_errors(&diagnostics)), (2, 1), "{diagnostics:?}");
+    // So does the screen it navigates to.
+    let mut screen = template.clone();
+    let Some(File::Page(other)) =
+        parse("pages/other.dsn", "page other\n\nthing other\n  structure.screen: true\n")
+    else {
+        panic!("a page")
+    };
+    screen.pages.insert("other".to_string(), other);
+    let (count, diagnostics) = walked(&screen);
+    assert_eq!((count, home_errors(&diagnostics)), (2, 0), "{diagnostics:?}");
+    // A second screen named `other`, later in path order, is the one the
+    // name gives now: the page needs its argument.
+    let mut moved = screen.clone();
+    let Some(File::Page(zz)) = parse(
+        "pages/zz.dsn",
+        "page zz\n\nthing other\n  structure.screen: true\n  structure.parameters: { $id: number }\n",
+    ) else {
+        panic!("a page")
+    };
+    moved.pages.insert("zz".to_string(), zz);
+    let (count, diagnostics) = walked(&moved);
+    assert_eq!((count, home_errors(&diagnostics)), (2, 1), "{diagnostics:?}");
+    // A collection a walk read loses the entry it read.
+    let mut collection = moved.clone();
+    let Some(File::Variables(color)) = parse("variables/color.dsn", "variables color: number\n  gap: 2\n")
+    else {
+        panic!("a collection")
+    };
+    collection.variables.insert("color".to_string(), color);
+    let (count, diagnostics) = walked(&collection);
+    assert_eq!(count, 1);
+    assert!(diagnostics.iter().any(|d| d.file == "templates/c.dsn" && d.code == "D1104"), "{diagnostics:?}");
+    super::VERIFY_CHECKS.with(|on| on.set(false));
+}

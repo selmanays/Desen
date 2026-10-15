@@ -320,9 +320,7 @@ impl Checker<'_> {
                 }
                 let copied = if let Type::Handle(inner) = &expanded { &**inner } else { &ty };
                 let deferred = matches!(expanded, Type::Handle(_));
-                if let Some(statics) = self.statics.entry(at) {
-                    statics.copy_handle = deferred;
-                }
+                self.record_copy(at, deferred);
                 if !self.is_data_type(copied) {
                     self.report("D2705", format!("A `{ty}` value cannot be copied."), At::Value(value));
                 }

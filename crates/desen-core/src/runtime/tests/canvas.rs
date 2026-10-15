@@ -2651,8 +2651,9 @@ fn the_apps_templates_follow_every_constant_edit_as_opening_them_would() {
 }
 
 /// 08 §8.1 item 3: a check after an edit prepares again only the file the
-/// edit changed; the other files come from the check before. The editor
-/// remembers a command's result, so the next command starts from it.
+/// edit changed, and walks again only the trees an edit can change; the
+/// rest comes from the check before. The editor remembers a command's
+/// result, so the next command starts from it.
 #[test]
 fn a_check_after_an_edit_prepares_only_the_file_it_changed() {
     let mut document = playground();
@@ -2662,12 +2663,15 @@ fn a_check_after_an_edit_prepares_only_the_file_it_changed() {
     // The constant edits that change the document: a gray color, for one,
     // turns into itself. Each starts from the result of the one before.
     let mut counts = Vec::new();
+    let mut walks = Vec::new();
     for (line, value) in changed_constants(&document, "editor-workspace") {
         let command = record(&[("op", Value::symbol("set")), ("target", text(&line)), ("value", value)]);
         let before = prepared();
+        let walked = crate::check::WALKED_FILES.with(std::cell::Cell::get);
         let (done, _) = crate::editor::run_command(&document, &command, None, None).unwrap();
         let edited = field(&done, "document");
         if field(&done, "refusal") == Value::None && !edited.same(&document) {
+            walks.push(crate::check::WALKED_FILES.with(std::cell::Cell::get) - walked);
             counts.push(prepared() - before);
             document = edited;
         }
@@ -2676,6 +2680,14 @@ fn a_check_after_an_edit_prepares_only_the_file_it_changed() {
         }
     }
     assert_eq!(counts, [1, 1, 1], "files prepared by each edit's check");
+    // Each check walks again only the edited file and the files that read
+    // it: fewer than the files with trees, which a whole check walks.
+    let files = |kind: &str| match field(&document, kind) {
+        Value::Record(files) => files.len(),
+        _ => 0,
+    };
+    let with_trees = files("pages") + files("templates");
+    assert!(walks.iter().all(|walked| (1..with_trees).contains(walked)), "{walks:?} of {with_trees}");
 }
 
 /// 08 §8.1 item 3: a check that reuses the files of the check before gives

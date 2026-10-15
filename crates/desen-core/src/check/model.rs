@@ -118,6 +118,21 @@ pub(crate) struct Model<'d> {
     pub unparsed_templates: Vec<String>,
     /// A broken authoring page may contain any screen name.
     pub unparsed_pages: bool,
+    /// While the trees of one file are walked: that file, and what the
+    /// walk read of other files (`Read`).
+    reads: std::cell::RefCell<Option<(usize, std::collections::BTreeSet<Read>)>>,
+}
+
+/// What a walk of one file's trees read of other files: a name it looked
+/// up and the file that defines it (none when nothing does), or a file
+/// whose trees it read. A later check whose model gives the same reads,
+/// of the same prepared files, would walk that file the same way.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Read {
+    Template(String, Option<String>),
+    Screen(String, Option<String>),
+    Collection(String, Option<String>),
+    File(String),
 }
 
 /// Splits a normalized package into files and prints each one.
@@ -288,6 +303,7 @@ impl<'d> Model<'d> {
             unparsed_roots: Vec::new(),
             unparsed_templates: Vec::new(),
             unparsed_pages: false,
+            reads: std::cell::RefCell::new(None),
         };
         for (index, doc) in files.iter().enumerate() {
             match &doc.file {
@@ -317,19 +333,78 @@ impl<'d> Model<'d> {
     }
 
     pub fn file(&self, index: usize) -> Option<&'d FileDoc> {
+        self.read_file(index);
         self.files.get(index).map(|doc| &**doc)
     }
 
     /// A variables collection by name.
     pub fn collection(&self, name: &str) -> Option<&'d crate::syntax::document::Collection> {
-        self.files.iter().find_map(|doc| match &doc.file {
-            File::Variables(c) if c.name == name => Some(c),
+        let found = self.files.iter().find_map(|doc| match &doc.file {
+            File::Variables(c) if c.name == name => Some((doc, c)),
             _ => None,
-        })
+        });
+        self.read(|| Read::Collection(name.to_string(), found.map(|(doc, _)| doc.path.clone())));
+        found.map(|(_, c)| c)
     }
 
     pub fn tree(&self, index: usize) -> Option<&TreeDoc<'d>> {
-        self.trees.get(index)
+        let tree = self.trees.get(index)?;
+        self.read_file(tree.file);
+        Some(tree)
+    }
+
+    /// Starts recording what the walk of `file`'s trees reads of other files.
+    pub fn begin_reads(&self, file: usize) {
+        *self.reads.borrow_mut() = Some((file, std::collections::BTreeSet::new()));
+    }
+
+    /// What the walk read of other files since `begin_reads`.
+    pub fn end_reads(&self) -> Vec<Read> {
+        self.reads.borrow_mut().take().map(|(_, reads)| reads.into_iter().collect()).unwrap_or_default()
+    }
+
+    /// Notes a read while a walk is recorded.
+    fn read(&self, read: impl FnOnce() -> Read) {
+        if let Some((_, reads)) = &mut *self.reads.borrow_mut() {
+            reads.insert(read());
+        }
+    }
+
+    /// Notes a read of `file` when it is not the file walked.
+    fn read_file(&self, file: usize) {
+        if let Some((walked, reads)) = &mut *self.reads.borrow_mut()
+            && *walked != file
+            && let Some(doc) = self.files.get(file)
+        {
+            reads.insert(Read::File(doc.path.clone()));
+        }
+    }
+
+    /// Whether `read` gives what it gave when it was recorded: the same file
+    /// for a name, and each file as the `same` test says.
+    pub fn gives(&self, read: &Read, same: impl Fn(&str) -> bool) -> bool {
+        let path = |index: usize| self.files.get(index).map(|doc| doc.path.as_str());
+        let named = |found: Option<&str>, recorded: &Option<String>| {
+            found == recorded.as_deref() && recorded.as_deref().is_none_or(&same)
+        };
+        match read {
+            Read::Template(name, file) => named(
+                self.templates.get(name).and_then(|&t| self.trees.get(t)).and_then(|t| path(t.file)),
+                file,
+            ),
+            Read::Screen(name, file) => named(
+                self.screens.get(name).and_then(|&t| self.trees.get(t)).and_then(|t| path(t.file)),
+                file,
+            ),
+            Read::Collection(name, file) => named(
+                self.files
+                    .iter()
+                    .find(|doc| matches!(&doc.file, File::Variables(c) if c.name == *name))
+                    .map(|doc| doc.path.as_str()),
+                file,
+            ),
+            Read::File(file) => same(file),
+        }
     }
 
     pub fn thing(&self, tree: usize, id: u32) -> Option<&ThingInfo<'d>> {
@@ -345,13 +420,25 @@ impl<'d> Model<'d> {
     }
 
     pub fn template(&self, name: &str) -> Option<(usize, &TreeDoc<'d>)> {
-        let index = *self.templates.get(name)?;
-        self.tree(index).map(|t| (index, t))
+        let found = self.templates.get(name).and_then(|&index| Some((index, self.trees.get(index)?)));
+        self.read(|| {
+            Read::Template(
+                name.to_string(),
+                found.and_then(|(_, t)| self.files.get(t.file)).map(|d| d.path.clone()),
+            )
+        });
+        found.inspect(|(_, t)| self.read_file(t.file))
     }
 
     pub fn screen(&self, name: &str) -> Option<(usize, &TreeDoc<'d>)> {
-        let index = *self.screens.get(name)?;
-        self.tree(index).map(|t| (index, t))
+        let found = self.screens.get(name).and_then(|&index| Some((index, self.trees.get(index)?)));
+        self.read(|| {
+            Read::Screen(
+                name.to_string(),
+                found.and_then(|(_, t)| self.files.get(t.file)).map(|d| d.path.clone()),
+            )
+        });
+        found.inspect(|(_, t)| self.read_file(t.file))
     }
 }
 

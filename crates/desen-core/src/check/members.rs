@@ -944,7 +944,7 @@ impl Checker<'_> {
     /// when its thing has `structure.each`; the key itself depends on data
     /// and is not checked.
     fn example_thing(&self, site: Site, path: &str) -> Option<u32> {
-        let tree = self.model?.trees.get(site.tree)?;
+        let tree = self.model?.tree(site.tree)?;
         let mut at: Option<u32> = None;
         for step in path.split('/') {
             let (name, keyed) = step.split_once('[').map_or((step, false), |(name, _)| (name, true));
