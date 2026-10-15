@@ -1,12 +1,50 @@
 # Performans mimarisi
 
-Son güncelleme: 2026-10-14
+Son güncelleme: 2026-10-15
 
 İlke [decisions.md](decisions.md) #18'dedir: engine sadece görüneni ve değişeni hesaplar, tasarımcı hiçbir performans ayarı yapmaz. Bu doküman ilkenin nasıl gerçekleneceğini söyler. Kabul edilmiş bir tasarımdır; spec değişiklikleri engine'le birlikte, yol haritasının adımlarında girer. O zamana kadar geçerli kurallar spec'tekilerdir.
 
 ## Neden
 
 27 Eylül ölçümleri [build-log.md](build-log.md)'dedir (11:24): 10.000 öğede açılış 3,8 sn, kaydırma 371 ms, bellek 1,2 GB. Engine her mount edilmiş thing için iş yapıyordu; sanallaştırma yerleşimi ve çizimi atlıyor, öğeleri kurmayı atlamıyordu. Aşağıdaki yol haritası bu daha büyük işi kapsar.
+
+## 15 Ekim — Denetim yalnız değişebileni hazırlar ve yürür
+
+Her komut bütün paketi baştan normalleştiriyor, yazdırıyor, hash'liyor ve bütün ağaçları yürüyordu. 08 §8.1 madde 3'e göre denetim dosya başına önbelleklenir.
+
+- **Hazırlanan dosya.** Bir dosyanın normal formu, kanonik metni, işaretleri ve metin özeti, yazılı dosya değişmedikçe önceki denetimden alınır. Kanonik hash her dosyanın yolundan ve özetinden kurulur; düzenlemeden sonraki denetim yalnız yazdırdığı dosyanın metnini hash'ler.
+- **Yürüyüş.** Her dosyanın ağaçlarını yürüyüşü saklanır: bildirdikleri, runtime için sırayla yazdıkları ve başka dosyalardan okudukları. Okumalar iki türlüdür:
+  - **Ad okuması:** bir şablonun, ekranın ya da koleksiyonun hangi dosyada olduğu, ya da hiçbirinde olmadığı.
+  - **Dosya okuması:** okunan dosyanın içeriği.
+
+  Dosyanın kendisi, manifest, tipler ve contract aynıysa ve her okuma aynı sonucu veriyorsa yürüyüş yeniden kullanılır. Yazmalar sırayla yeniden uygulanır, böylece olgular bütün yürüyüşün bıraktığı gibi olur. App'in bir düzenlemesinde 21 dosyadan 3'ü yeniden yürünüyor.
+- **Şema fonksiyonları** adla, sıralı bir dizinde ikili aramayla bulunuyor.
+
+**Doğruluk.**
+- Testlerde yeniden kullanan her denetim, bütün bir denetimle şunlarda karşılaştırılır: tanılar, normal form, kanonik özet ve olgular. Olgular düğüm düğüm eşleştirilir.
+- Her bütün denetimin olguları, yazmaların doğrudan uyguladığı bir referans tabloyla da karşılaştırılır.
+- 12 mutasyonun 12'si yakalanıyor (`memory/mutations4/T-*`, `U-*`). İlk koşularda R4–R9 ve R11 hayatta kalmıştı; R8 ile R11'in eşdeğer olduğu kanıtlanmadan yapı ve oracle değiştirildi.
+- Yeni testler uyarlanmış tabanda düşer: taban + yalnız sayaç saplaması (`proof-m1b/`, `proof-c/`).
+
+**Bellek.** Denetim önbelleği, App'in üç düzenlemesinden sonra 13,91 MB'tan 14,46 MB'a çıktı (aynı oturum, e3177afd'ye karşı).
+
+**Kabul ölçümü.** Release, yük kapılı (1 dk yük <3), dönüşümlü 3 tur; ortanca ms (`memory/ab-m1/`, `ab-m1b/`, `ab-c/`):
+
+| Ölçüm | d767df18 | e3177afd | 66e7c375 | ded4d4e3 | Bütçe |
+|---|---:|---:|---:|---:|---|
+| Property kaydı | 60,50–61,14 | 52,93–54,11 | 51,28–51,71 | 50,98–52,79 | ≤50, açık |
+| Seçim | | 13,14–13,71 | 13,34–13,77 | 13,23–13,39 | ≤16 |
+| Editöre dönüş | | 357,9–360,1 | 353,9–359,3 | 357,4–358,3 | ≤100, açık |
+
+Hash değişikliğinin kazancı ölçümün gürültüsünden ayrılmadı: aynı turlarda 66e7c375 51,33–51,60 ms ölçüldü.
+
+**Kalan iş (tanı, kabul değil).**
+- **Kayıt döngüsü profili** (66e7c375, macOS `sample`; paylar `Engine::send`'e göre, örtüşür):
+  - tasarımın liste fonksiyonları %59 (çoğu lambda gövdeleri);
+  - `run_command` %17, içinde denetim %15,5;
+  - çizim %11;
+  - `examples` derlemesi %4,4.
+- **Dönüş tick'i** (e3177afd + iz, tek koşu): App'in derived değerleri 31 hesaplamada ~112,9 ms own süre tuttu. Bunların 28'i (~95,0 ms) aynı düğümün son dört sonucundan biriyle aynı sonucu verdi; önceki sonuçları saklamanın üst sınırı budur. Sonuçları, çizim önbelleğiyle aynı ortak oda sınırında tutmak teknik kapsamdadır. Ayrı bir bütçe, oda hesabının değişmesi ya da Page, state, mount veya lifecycle ömrünün değişmesi kurucu kararıdır.
 
 ## 14 Ekim — Açık çizimin yerinde güncellenmesi ve belleğe göre önbellek
 

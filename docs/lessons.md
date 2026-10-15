@@ -2,6 +2,32 @@
 
 Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğrusunu söyleyen kaynak. En yeni ders en üsttedir.
 
+## 2026-10-15 — Hayatta kalan mutasyon eşdeğerlik kanıtı değildir
+
+**Hata.** Denetimde yürüyüşlerin yeniden kullanımında iki mutasyon hayatta kaldı. İkisini kod okumasına dayanarak "eşdeğer" diye raporladım:
+- R8, dosya okumalarını kaydetmiyordu. Gerekçem, ad okumalarının da dosyayı denetlemesiydi; bu bütün okuma yolları için bir ispat değildi.
+- R11, ortak `replay` yolunu değiştiriyordu. Hem yeniden kullanılan denetim hem verify'ın sıfırdan referansı o yoldan geçtiği için, ikisinin eşitliği değişikliği yakalayamazdı.
+
+Bunu Codex gösterdi.
+
+**Kural.**
+- Hayatta kalan bir mutasyon ya yapıyla öldürülebilir hâle getirilir ya da kanıt sınırıyla açık bırakılır.
+  - Yapıyla: her mekanizmanın tek başına gerekli olduğu bir yapı kurulur. Örneğin ad okuması yalnız çözümlemeyi, dosya okuması içeriği denetler.
+  - Oracle'la: değiştirilen koddan bağımsız bir referans eklenir. Örneğin olgular, `replay` dışında doğrudan yazılarak karşılaştırılır.
+- Bir oracle, sınadığı kodla aynı yolu paylaşıyorsa o yoldaki hatayı göremez.
+
+## 2026-10-15 — Kendi işlerimiz ölçüm kapısını bekletmesin
+
+**Hata.** Yük kapılı bir ölçüm üç saati aşkın bekledi.
+- Beklemenin başında kendi tasarım iş akışımızın ajanları çalışıyordu.
+- Makinede macOS depolama servisleri ve tarayıcı da yüksekti.
+- Bekleme süresince dakika dakika kayıt yoktu; nedeni sonradan tam ayrıştırılamadı.
+
+**Kural.**
+- Kapı, beklerken her 5 dakikada yükü ve en meşgul süreçleri kaydeder.
+- Bir ölçüm kapıda beklerken bu kampanyanın iş akışı ya da derlemesi başlatılmaz; derlemeler ve mutasyonlar ölçümden önce biter.
+- Başka uygulamalar ve macOS servisleri kapatılmaz; uzayan bir bekleyişin nedeni kanıtıyla bildirilir.
+
 ## 2026-10-15 — Bütünün testi parçayı sınamaz
 
 **Hata.** Üç hata yaptım:
