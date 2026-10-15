@@ -1760,10 +1760,12 @@ fn generic_collection_patterns_accept_bare_type_names() {
     assert!(declaration.diagnostics.iter().any(|d| d.code == "D0116"));
 }
 
-/// A new check gets diagnostics, static facts and its canonical byte cost
-/// from one set of printed files. Unprintable raw inputs remain uncached.
-#[test]
-fn checked_misses_prepare_canonical_files_once() {
+/// Documents that are clean, have errors, nest calls, are not normal, name
+/// a file otherwise than its node, do not print, nest values too deep, fold
+/// a deep expression, reorder a record, and nest an expression deeper than
+/// a written document may though it folds: all but the parsed ones clones
+/// sharing their values.
+fn cache_fixtures() -> [crate::syntax::document::Package; 10] {
     use crate::syntax::document::Member;
     use crate::syntax::node::Node;
     use crate::value::Value;
@@ -1827,10 +1829,60 @@ fn checked_misses_prepare_canonical_files_once() {
         }
     }
     assert_eq!(nested, plain_reordered, "plain record equality omits key order");
+    // Deeper than a written document may be, though its normal form folds.
+    let mut too_deep_folded = clean.clone();
+    let mut value = Value::Number(1.0);
+    for _ in 0..257 {
+        value = Value::expr(Node::Unary { operator: crate::syntax::node::UnaryOp::Minus, operand: value });
+    }
+    too_deep_folded.pages.get_mut("home").unwrap().trees[0].things[0]
+        .properties
+        .push(("geometry.position.x".to_string(), Member::new(value)));
+    [
+        clean,
+        errors,
+        nested,
+        nonnormal,
+        wrong_name,
+        unprintable,
+        deep,
+        folded,
+        plain_reordered,
+        too_deep_folded,
+    ]
+}
+
+/// A new check gets diagnostics, static facts and its canonical byte cost
+/// from one set of printed files. Unprintable raw inputs remain uncached.
+#[test]
+fn checked_misses_prepare_canonical_files_once() {
+    use std::rc::Rc;
+
+    let [
+        clean,
+        errors,
+        nested,
+        nonnormal,
+        wrong_name,
+        unprintable,
+        deep,
+        folded,
+        plain_reordered,
+        too_deep_folded,
+    ] = cache_fixtures();
     let mut work = Vec::new();
-    for package in
-        [&clean, &errors, &nested, &nonnormal, &wrong_name, &unprintable, &deep, &folded, &plain_reordered]
-    {
+    for package in [
+        &clean,
+        &errors,
+        &nested,
+        &nonnormal,
+        &wrong_name,
+        &unprintable,
+        &deep,
+        &folded,
+        &plain_reordered,
+        &too_deep_folded,
+    ] {
         super::clear_cache();
         let before = crate::syntax::printer::FILE_PRINTS.with(std::cell::Cell::get);
         let (diagnostics, bytes) = super::checked(package);
@@ -1860,4 +1912,23 @@ fn checked_misses_prepare_canonical_files_once() {
         work.iter().all(|(prints, files)| prints == files),
         "one canonical print per file on a miss: {work:?}"
     );
+}
+
+/// 08 §8.1 item 3: checks one after another reuse the files the check
+/// before prepared, and still give what whole checks give, and their files
+/// what the whole documents gave, for documents that are not normal, name
+/// a file otherwise than its node, do not print or nest values too deep.
+#[test]
+fn checks_reusing_files_give_what_whole_checks_give() {
+    super::VERIFY_CHECKS.with(|on| on.set(true));
+    super::clear_cache();
+    let verified = super::VERIFIED.with(std::cell::Cell::get);
+    for package in cache_fixtures() {
+        super::checked(&package);
+        if let Some(printed) = crate::syntax::lines::print_package(&package) {
+            super::checked_typed(&package, &printed);
+        }
+    }
+    super::VERIFY_CHECKS.with(|on| on.set(false));
+    assert!(super::VERIFIED.with(std::cell::Cell::get) > verified, "no check reused an earlier one");
 }

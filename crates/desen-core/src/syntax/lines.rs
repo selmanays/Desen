@@ -24,9 +24,21 @@ pub struct Printed {
     pub lines: Vec<(String, String)>,
 }
 
+/// Whether every map key of the document is its node's name (08 §5.2
+/// item 3).
+pub(crate) fn names_written(package: &Package) -> bool {
+    package.variables.iter().all(|(name, collection)| collection.name == *name)
+        && package.pages.iter().all(|(name, page)| page.name == *name)
+        && package.templates.iter().all(|(name, tree)| tree.root().is_some_and(|root| root.name == *name))
+        && package.samples.iter().all(|(name, sample)| sample.name == *name)
+}
+
 /// The document's files before printing, by path; `None` when a map key is
 /// not its node's name (08 §5.2 item 3).
 fn files_of(package: &Package) -> Option<Vec<(String, File)>> {
+    if !names_written(package) {
+        return None;
+    }
     let mut files = vec![(
         "package.dsn".to_string(),
         File::Package { language: package.language, manifest: package.manifest.clone() },
@@ -38,34 +50,25 @@ fn files_of(package: &Package) -> Option<Vec<(String, File)>> {
         files.push(("types.dsn".to_string(), File::Types(types.clone())));
     }
     for (name, collection) in &package.variables {
-        if collection.name != *name {
-            return None;
-        }
         files.push((format!("variables/{name}.dsn"), File::Variables(collection.clone())));
     }
     for (name, page) in &package.pages {
-        if page.name != *name {
-            return None;
-        }
         files.push((format!("pages/{name}.dsn"), File::Page(page.clone())));
     }
     for (name, tree) in &package.templates {
-        if tree.root().is_none_or(|root| root.name != *name) {
-            return None;
-        }
         files.push((format!("templates/{name}.dsn"), File::Thing(tree.clone())));
     }
     for (name, sample) in &package.samples {
-        if sample.name != *name {
-            return None;
-        }
         files.push((format!("samples/{name}.dsn"), File::Sample(sample.clone())));
     }
     files.sort_by(|a, b| a.0.cmp(&b.0));
     Some(files)
 }
 
-/// Whether the raw document has valid file names and bounded values.
+/// Whether the raw document has valid file names and bounded values: the
+/// previous whole-document test, kept as the reference of the check's
+/// file-by-file one.
+#[cfg(test)]
 pub(crate) fn printable_shape(package: &Package) -> bool {
     files_of(package).is_some_and(|files| files.iter().all(|(_, file)| !values_too_deep(file)))
 }

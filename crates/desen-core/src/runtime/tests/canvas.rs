@@ -2650,6 +2650,68 @@ fn the_apps_templates_follow_every_constant_edit_as_opening_them_would() {
     assert!(in_place > 20, "only {in_place} edits updated a kept drawing");
 }
 
+/// 08 §8.1 item 3: a check after an edit prepares again only the file the
+/// edit changed; the other files come from the check before. The editor
+/// remembers a command's result, so the next command starts from it.
+#[test]
+fn a_check_after_an_edit_prepares_only_the_file_it_changed() {
+    let mut document = playground();
+    let prepared = || crate::check::PREPARED_FILES.with(std::cell::Cell::get);
+    crate::check::clear_cache();
+    crate::editor::clear_cache();
+    // The constant edits that change the document: a gray color, for one,
+    // turns into itself. Each starts from the result of the one before.
+    let mut counts = Vec::new();
+    for (line, value) in changed_constants(&document, "editor-workspace") {
+        let command = record(&[("op", Value::symbol("set")), ("target", text(&line)), ("value", value)]);
+        let before = prepared();
+        let (done, _) = crate::editor::run_command(&document, &command, None, None).unwrap();
+        let edited = field(&done, "document");
+        if field(&done, "refusal") == Value::None && !edited.same(&document) {
+            counts.push(prepared() - before);
+            document = edited;
+        }
+        if counts.len() == 3 {
+            break;
+        }
+    }
+    assert_eq!(counts, [1, 1, 1], "files prepared by each edit's check");
+}
+
+/// 08 §8.1 item 3: a check that reuses the files of the check before gives
+/// what a whole check gives, and its files what the whole document gave,
+/// for every constant edit of some of the App's own files and for an
+/// edit that adds a thing.
+#[test]
+fn checks_after_the_apps_edits_give_what_whole_checks_give() {
+    crate::check::VERIFY_CHECKS.with(|on| on.set(true));
+    crate::check::clear_cache();
+    crate::editor::clear_cache();
+    let verified = || crate::check::VERIFIED.with(std::cell::Cell::get);
+    let before = verified();
+    let mut document = playground();
+    let mut accepted = 0;
+    for file in ["editor-workspace", "layer-row", "property-row"] {
+        for (line, value) in changed_constants(&document, file) {
+            let command = record(&[("op", Value::symbol("set")), ("target", text(&line)), ("value", value)]);
+            let (done, _) = crate::editor::run_command(&document, &command, None, None).unwrap();
+            let changed = field(&done, "document");
+            if field(&done, "refusal") == Value::None && !changed.same(&document) {
+                document = changed;
+                accepted += 1;
+            }
+        }
+    }
+    let placement =
+        record(&[("at", Value::symbol("inside")), ("target", text("templates/layer-row.dsn#layer-row"))]);
+    let command = record(&[("op", Value::symbol("add")), ("placement", placement)]);
+    let (done, _) = crate::editor::run_command(&document, &command, None, None).unwrap();
+    assert_eq!(field(&done, "refusal"), Value::None);
+    crate::check::VERIFY_CHECKS.with(|on| on.set(false));
+    assert!(accepted > 50, "only {accepted} edits changed the document");
+    assert!(verified() - before > accepted, "only {} checks reused an earlier one", verified() - before);
+}
+
 /// The room an engine gives its drawings, every part counted as its fits
 /// count it: never more than it holds
 /// (an_engines_room_is_never_more_than_it_holds).

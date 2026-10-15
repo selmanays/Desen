@@ -85,13 +85,15 @@ pub fn check_package(package: &Package) -> Vec<Diagnostic> {
 /// How many checked documents the cache keeps, the most recent first.
 const CACHE_SIZE: usize = 4;
 
-/// A checked document, its canonical cost and the record orders that
-/// document equality does not compare.
+/// A checked document, its canonical cost, the record orders that
+/// document equality does not compare, and its prepared files, which the
+/// next check of an edited document reuses where a file is unchanged.
 struct Entry {
     canonical: Canonical,
     document: Package,
     records: Vec<Rc<Record>>,
     checked: Rc<Checked>,
+    files: Vec<package::Prepared>,
 }
 
 /// The canonical files' hash before final padding, and their byte cost.
@@ -120,7 +122,7 @@ thread_local! {
     /// its record orders find an entry before printing; callers with
     /// canonical text use its digest and the written document. D6202
     /// reads the written form, and record order affects printed locations.
-    static CACHE: RefCell<Vec<Entry>> = const { RefCell::new(Vec::new()) };
+    static CACHE: RefCell<Vec<Rc<Entry>>> = const { RefCell::new(Vec::new()) };
 }
 
 #[cfg(test)]
@@ -129,6 +131,13 @@ thread_local! {
     pub(crate) static CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// How many cache lookups needed canonical printing.
     pub(crate) static CACHE_PRINTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How many files a check normalized, marked and printed.
+    pub(crate) static PREPARED_FILES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Whether every check that reuses an earlier one is also made whole
+    /// and compared with it.
+    pub(crate) static VERIFY_CHECKS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// How many checks that reused an earlier one were compared.
+    pub(crate) static VERIFIED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Empties this thread's cache of checked documents.
@@ -149,14 +158,51 @@ pub(crate) fn checked(package: &Package) -> (Rc<[Diagnostic]>, Option<u64>) {
     CACHE_PRINTS.with(|n| n.set(n.get() + 1));
     #[cfg(test)]
     CHECKS.with(|n| n.set(n.get() + 1));
-    let ((diagnostics, normal, typing), canonical) = package::check_canonical(package);
+    let base = latest();
+    let base = base.as_deref().map(|entry| (&entry.document, &entry.files[..]));
+    let (((diagnostics, normal, typing), canonical), files) = package::check_canonical(package, base);
+    #[cfg(test)]
+    verify(package, base.is_some(), (&diagnostics, &normal, &typing), canonical.as_ref());
     let checked = Rc::new(Checked { diagnostics: diagnostics.into(), normal, typing });
     let bytes = canonical.map(|canonical| {
         let bytes = canonical.bytes;
-        remember(package, canonical, checked.clone());
+        remember(package, canonical, checked.clone(), files);
         bytes
     });
     (checked.diagnostics.clone(), bytes)
+}
+
+/// The most recently checked document.
+fn latest() -> Option<Rc<Entry>> {
+    CACHE.with(|cache| cache.borrow().first().cloned())
+}
+
+/// A check that reused an earlier one gives what a whole check gives:
+/// diagnostics, normal form, canonical text and static facts.
+#[cfg(test)]
+fn verify(
+    package: &Package,
+    reused: bool,
+    typed: (&[Diagnostic], &Package, &Typing),
+    canonical: Option<&Canonical>,
+) {
+    if !reused || !VERIFY_CHECKS.with(std::cell::Cell::get) {
+        return;
+    }
+    let (((diagnostics, normal, typing), whole), _) = package::check_canonical(package, None);
+    assert_eq!(typed.0, &diagnostics[..], "the diagnostics differ from a whole check");
+    assert!(typed.1 == &normal, "the normal form differs from a whole check");
+    if canonical.is_some() {
+        assert_eq!(
+            canonical.map(|c| (c.digest, c.bytes)),
+            whole.as_ref().map(|c| (c.digest, c.bytes)),
+            "the canonical text differs from a whole check"
+        );
+    }
+    if let Err(why) = typed.2.same_occurrences(typed.1, &typing, &normal) {
+        panic!("the static facts differ from a whole check: {why}");
+    }
+    VERIFIED.with(|n| n.set(n.get() + 1));
 }
 
 /// Reuses only a complete check of the same written document and record order.
@@ -203,9 +249,13 @@ pub(crate) fn checked_typed(package: &Package, printed: &Printed) -> Rc<Checked>
     }
     #[cfg(test)]
     CHECKS.with(|n| n.set(n.get() + 1));
-    let (diagnostics, normal, typing) = package::check_typed(package, &[]);
+    let base = latest();
+    let base = base.as_deref().map(|entry| (&entry.document, &entry.files[..]));
+    let ((diagnostics, normal, typing), files) = package::check_typed(package, base);
+    #[cfg(test)]
+    verify(package, base.is_some(), (&diagnostics, &normal, &typing), None);
     let checked = Rc::new(Checked { diagnostics: diagnostics.into(), normal, typing });
-    remember(package, canonical, checked.clone());
+    remember(package, canonical, checked.clone(), files);
     checked
 }
 
@@ -509,12 +559,18 @@ fn canonical_key<'a>(files: impl Iterator<Item = (&'a str, &'a str)>) -> Canonic
     Canonical { digest: hash.clone().finish(), prefix: hash, bytes }
 }
 
-fn remember(package: &Package, canonical: Canonical, checked: Rc<Checked>) {
+fn remember(package: &Package, canonical: Canonical, checked: Rc<Checked>, files: Vec<package::Prepared>) {
     CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
         cache.insert(
             0,
-            Entry { canonical, document: package.clone(), records: package::record_order(package), checked },
+            Rc::new(Entry {
+                canonical,
+                document: package.clone(),
+                records: package::record_order(package),
+                checked,
+                files,
+            }),
         );
         cache.truncate(CACHE_SIZE);
     });

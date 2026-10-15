@@ -10,7 +10,9 @@ use crate::syntax::format_file_spans;
 use crate::syntax::node::{DeclEntry, EventDecl, Node};
 use crate::value::Value;
 
-/// One checked file.
+/// One checked file: its normal form and its canonical text, whose spans
+/// are keyed by the addresses of these very nodes. A later check of the
+/// same written file shares it.
 pub(crate) struct FileDoc {
     pub path: String,
     pub file: File,
@@ -96,7 +98,7 @@ impl<'d> TreeDoc<'d> {
 
 /// The whole checked package.
 pub(crate) struct Model<'d> {
-    pub files: &'d [FileDoc],
+    pub files: &'d [Rc<FileDoc>],
     pub trees: Vec<TreeDoc<'d>>,
     pub screens: BTreeMap<String, usize>,
     pub templates: BTreeMap<String, usize>,
@@ -119,17 +121,17 @@ pub(crate) struct Model<'d> {
 }
 
 /// Splits a normalized package into files and prints each one.
-pub(crate) fn file_docs(package: Package) -> Vec<FileDoc> {
+pub(crate) fn file_docs(package: Package) -> Vec<Rc<FileDoc>> {
     split_files(package, true)
 }
 
 /// Splits a package into files without printing them: for a walk that
 /// locates nothing (`typing`).
-pub(crate) fn unprinted_file_docs(package: Package) -> Vec<FileDoc> {
+pub(crate) fn unprinted_file_docs(package: Package) -> Vec<Rc<FileDoc>> {
     split_files(package, false)
 }
 
-fn split_files(package: Package, print: bool) -> Vec<FileDoc> {
+fn split_files(package: Package, print: bool) -> Vec<Rc<FileDoc>> {
     let mut files = Vec::new();
     let Package { language, manifest, contract, types, variables, pages, templates, samples } = package;
     files.push(("package.dsn".to_string(), File::Package { language, manifest }));
@@ -162,7 +164,7 @@ fn split_files(package: Package, print: bool) -> Vec<FileDoc> {
                 Some((text, spans)) => TextMap::new(text, spans),
                 None => TextMap::empty(),
             };
-            FileDoc { path, file, text }
+            Rc::new(FileDoc { path, file, text })
         })
         .collect()
 }
@@ -272,7 +274,7 @@ fn tree_doc<'d>(file: usize, file_path: &str, kind: FileKind, tree: &'d ThingTre
 }
 
 impl<'d> Model<'d> {
-    pub fn new(files: &'d [FileDoc]) -> Self {
+    pub fn new(files: &'d [Rc<FileDoc>]) -> Self {
         let mut model = Model {
             files,
             trees: Vec::new(),
@@ -315,7 +317,7 @@ impl<'d> Model<'d> {
     }
 
     pub fn file(&self, index: usize) -> Option<&'d FileDoc> {
-        self.files.get(index)
+        self.files.get(index).map(|doc| &**doc)
     }
 
     /// A variables collection by name.

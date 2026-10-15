@@ -54,6 +54,48 @@ impl Typing {
         &self.statics
     }
 
+    /// Whether `other`, recorded by a check of `other_normal`, holds what
+    /// this one recorded for `normal`, occurrence by occurrence: the nodes
+    /// of the two normal forms and of their conditions are paired by their
+    /// places, and every fact must sit on a node of its own check.
+    #[cfg(test)]
+    pub(crate) fn same_occurrences(
+        &self,
+        normal: &crate::syntax::document::Package,
+        other: &Typing,
+        other_normal: &crate::syntax::document::Package,
+    ) -> Result<(), String> {
+        if self.each != other.each {
+            return Err("the each keys differ".to_string());
+        }
+        let mut pairs = BTreeMap::new();
+        let (ours, theirs) = (package_values(normal), package_values(other_normal));
+        if ours.len() != theirs.len() {
+            return Err("the normal forms hold different values".to_string());
+        }
+        for (a, b) in ours.into_iter().zip(theirs) {
+            pair(a, b, &mut pairs)?;
+        }
+        if !self.conditions.keys().eq(other.conditions.keys()) {
+            return Err("the conditions differ".to_string());
+        }
+        for (a, b) in self.conditions.values().zip(other.conditions.values()) {
+            pair(a, b, &mut pairs)?;
+        }
+        if self.statics.addresses().count() != other.statics.addresses().count() {
+            return Err("the checks record facts on different numbers of nodes".to_string());
+        }
+        for (address, facts) in self.statics.addresses() {
+            let Some(&paired) = pairs.get(&address) else {
+                return Err(format!("a fact {facts:?} sits on a node of no part of its check"));
+            };
+            if other.statics.at(paired) != Some(facts) {
+                return Err(format!("{facts:?} and {:?} differ at one occurrence", other.statics.at(paired)));
+            }
+        }
+        Ok(())
+    }
+
     /// The default key of the `structure.each` line of a thing, by its
     /// canonical source identity.
     pub fn each_key(&self, identity: &str) -> Option<&EachKey> {
@@ -152,5 +194,55 @@ impl Checker<'_> {
         let mut typing = self.typing.take().unwrap_or_default();
         typing.statics = std::mem::take(&mut self.statics);
         typing
+    }
+}
+
+/// The values of `package`'s files, file by file in the package's order.
+#[cfg(test)]
+fn package_values(package: &crate::syntax::document::Package) -> Vec<&Value> {
+    use crate::syntax::source::SourceValues;
+    let mut out = Vec::new();
+    package.manifest.values(&mut out);
+    if let Some(contract) = &package.contract {
+        contract.values(&mut out);
+    }
+    if let Some(types) = &package.types {
+        types.values(&mut out);
+    }
+    package.variables.values().for_each(|collection| collection.values(&mut out));
+    package.pages.values().for_each(|page| page.values(&mut out));
+    package.templates.values().for_each(|tree| tree.values(&mut out));
+    package.samples.values().for_each(|sample| sample.values(&mut out));
+    out
+}
+
+/// Pairs the nodes of `a` with those at the same places in `b`, by address.
+#[cfg(test)]
+fn pair(a: &Value, b: &Value, pairs: &mut BTreeMap<usize, usize>) -> Result<(), String> {
+    use crate::syntax::span_addr;
+    match (a, b) {
+        (Value::Expr(x), Value::Expr(y)) => {
+            pairs
+                .insert(span_addr::<crate::syntax::node::Node>(x), span_addr::<crate::syntax::node::Node>(y));
+            let (mut xs, mut ys) = (Vec::new(), Vec::new());
+            crate::syntax::normal::for_each_child(x, &mut |v| xs.push(v.clone()));
+            crate::syntax::normal::for_each_child(y, &mut |v| ys.push(v.clone()));
+            if xs.len() != ys.len() {
+                return Err(format!("the nodes {a:?} and {b:?} differ"));
+            }
+            xs.iter().zip(&ys).try_for_each(|(x, y)| pair(x, y, pairs))
+        }
+        (Value::List(x), Value::List(y)) if x.len() == y.len() => {
+            x.iter().zip(y.iter()).try_for_each(|(x, y)| pair(x, y, pairs))
+        }
+        (Value::Record(x), Value::Record(y)) if x.len() == y.len() => {
+            x.iter().zip(y.iter()).try_for_each(|((_, x), (_, y))| pair(x, y, pairs))
+        }
+        _ if std::mem::discriminant(a) == std::mem::discriminant(b)
+            && !matches!(a, Value::List(_) | Value::Record(_)) =>
+        {
+            Ok(())
+        }
+        _ => Err(format!("the values {a:?} and {b:?} differ")),
     }
 }

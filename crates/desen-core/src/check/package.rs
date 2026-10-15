@@ -160,28 +160,46 @@ pub fn type_package(package: &Package) -> Typing {
 
 /// Checks a package whose files `unparsed` did not parse (10 §2.5 item 4).
 pub(crate) fn check_with(package: &Package, unparsed: &[String]) -> Vec<Diagnostic> {
-    check_typed(package, unparsed).0
+    check_prepared(package, unparsed, false, None).0.0.0
 }
 
-/// The check and the exact normalized nodes whose static facts it recorded.
-pub(super) fn check_typed(package: &Package, unparsed: &[String]) -> (Vec<Diagnostic>, Package, Typing) {
-    check_prepared(package, unparsed, false).0
+/// The check and the exact normalized nodes whose static facts it recorded,
+/// and its prepared files; `base` gives the files an earlier check prepared.
+pub(super) fn check_typed(package: &Package, base: Option<Base<'_>>) -> (TypedCheck, Vec<Prepared>) {
+    let ((typed, _), prepared) = check_prepared(package, &[], false, base);
+    (typed, prepared)
 }
 
 type TypedCheck = (Vec<Diagnostic>, Package, Typing);
 type CanonicalCheck = (TypedCheck, Option<super::Canonical>);
 
-/// The check and the canonical digest and byte cost from its printed files.
-pub(super) fn check_canonical(package: &Package) -> CanonicalCheck {
-    check_prepared(package, &[], true)
+/// The check and the canonical digest and byte cost from its printed
+/// files, and its prepared files; `base` gives the files an earlier check
+/// prepared.
+pub(super) fn check_canonical(package: &Package, base: Option<Base<'_>>) -> (CanonicalCheck, Vec<Prepared>) {
+    check_prepared(package, &[], true, base)
 }
 
-fn check_prepared(package: &Package, unparsed: &[String], canonical: bool) -> CanonicalCheck {
-    let printable = canonical && crate::syntax::lines::printable_shape(package);
-    let normal = normalize_package(package);
-    let marks = normal_form_marks(package, &normal);
+/// An earlier check: the written document it checked and the files it
+/// prepared, in path order.
+pub(super) type Base<'b> = (&'b Package, &'b [Prepared]);
+
+fn check_prepared(
+    package: &Package,
+    unparsed: &[String],
+    canonical: bool,
+    base: Option<Base<'_>>,
+) -> (CanonicalCheck, Vec<Prepared>) {
+    let prepared = prepare(package, base);
+    let printable = canonical
+        && crate::syntax::lines::names_written(package)
+        && prepared.iter().all(|file| !file.too_deep);
+    let marks = marks(&prepared);
     let order = manifest_order(package);
-    let docs = file_docs(normal.clone());
+    let docs: Vec<Rc<FileDoc>> = prepared.iter().map(|file| file.doc.clone()).collect();
+    let normal = normal_package(package, &docs);
+    #[cfg(test)]
+    verify_prepared(package, &prepared, &normal, &marks, canonical.then_some(printable));
     let canonical = (printable && docs.iter().all(|doc| !doc.text.text().is_empty()))
         .then(|| super::canonical_key(docs.iter().map(|doc| (doc.path.as_str(), doc.text.text()))));
     let mut out = Vec::new();
@@ -219,12 +237,180 @@ fn check_prepared(package: &Package, unparsed: &[String], canonical: bool) -> Ca
     checker.unprintable(&docs);
     out.append(&mut checker.out);
     sort_and_dedup(&mut out);
-    ((out, normal, checker.take_typing()), canonical)
+    (((out, normal, checker.take_typing()), canonical), prepared)
+}
+
+// ---- Prepared files (08 §8.1 item 3) ------------------------------------------
+
+/// One file prepared for a check: its normal form and canonical text (its
+/// `FileDoc`), the normal-form marks of its written form, and whether its
+/// written values nest too deep to print. A later check whose written file
+/// is unchanged reuses all of it, the very nodes included: the text's spans
+/// and the walk's static facts are keyed by their addresses.
+#[derive(Clone)]
+pub(super) struct Prepared {
+    doc: Rc<FileDoc>,
+    marks: Vec<Mark>,
+    too_deep: bool,
+}
+
+/// A file of a package as written.
+#[derive(Clone, Copy)]
+enum Written<'p> {
+    Package(u32, &'p crate::syntax::document::Manifest),
+    Contract(&'p crate::syntax::document::Contract),
+    Types(&'p crate::syntax::document::TypeFile),
+    Variables(&'p crate::syntax::document::Collection),
+    Page(&'p crate::syntax::document::DesignPage),
+    Thing(&'p ThingTree),
+    Sample(&'p crate::syntax::document::Sample),
+}
+
+impl Written<'_> {
+    /// Whether `other` is this file unchanged, its values the same nodes.
+    fn same(self, other: Written<'_>) -> bool {
+        use crate::syntax::source::unchanged;
+        match (self, other) {
+            (Written::Package(a, m), Written::Package(b, n)) => a == b && unchanged(m, n),
+            (Written::Contract(a), Written::Contract(b)) => unchanged(a, b),
+            (Written::Types(a), Written::Types(b)) => unchanged(a, b),
+            (Written::Variables(a), Written::Variables(b)) => unchanged(a, b),
+            (Written::Page(a), Written::Page(b)) => unchanged(a, b),
+            (Written::Thing(a), Written::Thing(b)) => unchanged(a, b),
+            (Written::Sample(a), Written::Sample(b)) => unchanged(a, b),
+            _ => false,
+        }
+    }
+
+    fn file(self) -> File {
+        match self {
+            Written::Package(language, manifest) => File::Package { language, manifest: manifest.clone() },
+            Written::Contract(contract) => File::Contract(contract.clone()),
+            Written::Types(types) => File::Types(types.clone()),
+            Written::Variables(collection) => File::Variables(collection.clone()),
+            Written::Page(page) => File::Page(page.clone()),
+            Written::Thing(tree) => File::Thing(tree.clone()),
+            Written::Sample(sample) => File::Sample(sample.clone()),
+        }
+    }
+}
+
+/// The written files of `package` by path, in path order.
+fn written(package: &Package) -> Vec<(String, Written<'_>)> {
+    let mut files = vec![("package.dsn".to_string(), Written::Package(package.language, &package.manifest))];
+    if let Some(contract) = &package.contract {
+        files.push(("contract.dsn".to_string(), Written::Contract(contract)));
+    }
+    if let Some(types) = &package.types {
+        files.push(("types.dsn".to_string(), Written::Types(types)));
+    }
+    files.extend(
+        package.variables.iter().map(|(name, c)| (format!("variables/{name}.dsn"), Written::Variables(c))),
+    );
+    files.extend(package.pages.iter().map(|(name, page)| (format!("pages/{name}.dsn"), Written::Page(page))));
+    files.extend(
+        package.templates.iter().map(|(name, tree)| (format!("templates/{name}.dsn"), Written::Thing(tree))),
+    );
+    files.extend(
+        package.samples.iter().map(|(name, sample)| (format!("samples/{name}.dsn"), Written::Sample(sample))),
+    );
+    files.sort_by(|a, b| a.0.cmp(&b.0));
+    files
+}
+
+/// The files of `package` prepared for a check, in path order. A file
+/// `base` prepared from the same written file is reused.
+fn prepare(package: &Package, base: Option<Base<'_>>) -> Vec<Prepared> {
+    let before = base.map(|(document, _)| written(document)).unwrap_or_default();
+    written(package)
+        .into_iter()
+        .map(|(path, file)| {
+            let earlier = base.and_then(|(_, prepared)| {
+                let at = before.binary_search_by(|(p, _)| p.as_str().cmp(&path)).ok()?;
+                let found = prepared.binary_search_by(|p| p.doc.path.as_str().cmp(&path)).ok()?;
+                before[at].1.same(file).then(|| prepared[found].clone())
+            });
+            earlier.unwrap_or_else(|| prepare_file(path, file))
+        })
+        .collect()
+}
+
+/// Normalizes, marks and prints one written file (08 §5).
+fn prepare_file(path: String, written: Written<'_>) -> Prepared {
+    #[cfg(test)]
+    super::PREPARED_FILES.with(|n| n.set(n.get() + 1));
+    let raw = written.file();
+    let too_deep = crate::syntax::printer::values_too_deep(&raw);
+    let file = crate::syntax::normal::normalize_file(&raw);
+    let mut marks = Vec::new();
+    match (&raw, &file) {
+        (File::Page(before), File::Page(after)) => {
+            for (tree, norm) in before.trees.iter().zip(&after.trees) {
+                tree_marks(&path, tree, norm, &mut marks);
+            }
+        }
+        (File::Thing(before), File::Thing(after)) => tree_marks(&path, before, after, &mut marks),
+        _ => {}
+    }
+    // Printing before the move keeps the spans' addresses valid: the nodes
+    // live in heap buffers that moving a `File` does not touch.
+    let text = match crate::syntax::format_file_spans(&file) {
+        Some((text, spans)) => TextMap::new(text, spans),
+        None => TextMap::empty(),
+    };
+    Prepared { doc: Rc::new(FileDoc { path, file, text }), marks, too_deep }
+}
+
+/// The normal-form marks of the prepared files, file by file.
+fn marks(prepared: &[Prepared]) -> Vec<Mark> {
+    prepared.iter().flat_map(|file| file.marks.iter().cloned()).collect()
+}
+
+/// The normalized package of the prepared files of `package`.
+fn normal_package(package: &Package, docs: &[Rc<FileDoc>]) -> Package {
+    // Every package has its `package.dsn`, so its normal manifest is there.
+    let manifest = docs
+        .iter()
+        .find_map(|doc| match &doc.file {
+            File::Package { manifest, .. } => Some(manifest.clone()),
+            _ => None,
+        })
+        .unwrap_or_else(|| crate::syntax::normal::normalize_manifest(&package.manifest));
+    let mut normal = Package {
+        language: package.language,
+        manifest,
+        contract: None,
+        types: None,
+        variables: BTreeMap::new(),
+        pages: BTreeMap::new(),
+        templates: BTreeMap::new(),
+        samples: BTreeMap::new(),
+    };
+    for doc in docs {
+        let stem = |prefix: &str| {
+            doc.path.strip_prefix(prefix).and_then(|p| p.strip_suffix(".dsn")).map(str::to_string)
+        };
+        match &doc.file {
+            File::Package { .. } => {}
+            File::Contract(contract) => normal.contract = Some(contract.clone()),
+            File::Types(types) => normal.types = Some(types.clone()),
+            File::Variables(collection) => {
+                normal.variables.extend(stem("variables/").map(|name| (name, collection.clone())));
+            }
+            File::Page(page) => normal.pages.extend(stem("pages/").map(|name| (name, page.clone()))),
+            File::Thing(tree) => normal.templates.extend(stem("templates/").map(|name| (name, tree.clone()))),
+            File::Sample(sample) => {
+                normal.samples.extend(stem("samples/").map(|name| (name, sample.clone())))
+            }
+        }
+    }
+    normal
 }
 
 // ---- Normal form (08 §5) ------------------------------------------------------
 
 /// A member whose value or key is not in normal form.
+#[derive(Clone, Debug, PartialEq)]
 struct Mark {
     file: String,
     root: String,
@@ -234,6 +420,9 @@ struct Mark {
     argument: bool,
 }
 
+/// The marks of the whole document, as the check found them before it
+/// prepared files one by one: the reference of `marks`.
+#[cfg(test)]
 fn normal_form_marks(original: &Package, normal: &Package) -> Vec<Mark> {
     let mut marks = Vec::new();
     for (name, before) in &original.pages {
@@ -248,6 +437,51 @@ fn normal_form_marks(original: &Package, normal: &Package) -> Vec<Mark> {
         }
     }
     marks
+}
+
+/// The prepared files give what the whole document gave before they were
+/// prepared one by one: its normal form, marks, printed files and whether
+/// it prints.
+#[cfg(test)]
+fn verify_prepared(
+    package: &Package,
+    prepared: &[Prepared],
+    normal: &Package,
+    marks: &[Mark],
+    printable: Option<bool>,
+) {
+    if !super::VERIFY_CHECKS.with(std::cell::Cell::get) {
+        return;
+    }
+    let whole = normalize_package(package);
+    assert!(&whole == normal, "the prepared normal form differs from the whole document's");
+    // Diagnostics are sorted by file first, so only each file's own order
+    // of marks counts.
+    let by_file = |marks: &[Mark]| {
+        let mut marks = marks.to_vec();
+        marks.sort_by(|a, b| a.file.cmp(&b.file));
+        marks
+    };
+    assert_eq!(
+        by_file(marks),
+        by_file(&normal_form_marks(package, &whole)),
+        "the prepared marks differ from the whole document's"
+    );
+    let printed = file_docs(whole);
+    assert!(
+        printed
+            .iter()
+            .map(|doc| (&doc.path, doc.text.text()))
+            .eq(prepared.iter().map(|p| (&p.doc.path, p.doc.text.text()))),
+        "the prepared files print otherwise than the whole document's"
+    );
+    if let Some(printable) = printable {
+        assert_eq!(
+            printable,
+            crate::syntax::lines::printable_shape(package),
+            "the prepared files print where the whole document does not, or the other way"
+        );
+    }
 }
 
 fn tree_marks(file: &str, tree: &ThingTree, norm: &ThingTree, marks: &mut Vec<Mark>) {
@@ -288,7 +522,7 @@ fn manifest_order(package: &Package) -> Vec<String> {
 
 // ---- Types (05 §3.3) ------------------------------------------------------------
 
-pub(super) fn type_decls(docs: &[FileDoc]) -> Vec<(usize, &TypeDecl)> {
+pub(super) fn type_decls(docs: &[Rc<FileDoc>]) -> Vec<(usize, &TypeDecl)> {
     let mut out = Vec::new();
     for (index, doc) in docs.iter().enumerate() {
         match &doc.file {
@@ -306,7 +540,7 @@ fn type_identity(file: &str, name: &str) -> String {
 
 /// Lowers `types.dsn` and `contract.dsn` types into the package's type
 /// environment, reporting what is wrong with the written types.
-fn build_types(docs: &[FileDoc], out: &mut Vec<Diagnostic>) -> PackageTypes {
+fn build_types(docs: &[Rc<FileDoc>], out: &mut Vec<Diagnostic>) -> PackageTypes {
     let decls = type_decls(docs);
     let mut placeholders = PackageTypes::new();
     for (_, decl) in &decls {
@@ -363,7 +597,7 @@ impl<'a> Checker<'a> {
     }
 
     /// D2408 and D2409 on the package's types.
-    fn types_file(&mut self, docs: &'a [FileDoc]) {
+    fn types_file(&mut self, docs: &'a [Rc<FileDoc>]) {
         for (index, decl) in type_decls(docs) {
             self.set_file(index);
             let Some(doc) = docs.get(index) else { continue };
@@ -1326,7 +1560,7 @@ impl<'a> Checker<'a> {
     }
 
     /// D6204: a file whose document has no normal form.
-    fn unprintable(&mut self, docs: &[FileDoc]) {
+    fn unprintable(&mut self, docs: &[Rc<FileDoc>]) {
         for doc in docs {
             if !doc.text.text().is_empty() {
                 continue;

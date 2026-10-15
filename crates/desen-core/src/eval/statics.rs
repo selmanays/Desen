@@ -86,6 +86,18 @@ impl Statics {
                 .sum::<usize>()
     }
 
+    /// Each fact with the address of its node.
+    #[cfg(test)]
+    pub(crate) fn addresses(&self) -> impl Iterator<Item = (usize, &NodeStatics)> {
+        self.nodes.iter().map(|(address, (_, statics))| (*address, statics))
+    }
+
+    /// The facts of the node at `address`.
+    #[cfg(test)]
+    pub(crate) fn at(&self, address: usize) -> Option<&NodeStatics> {
+        self.nodes.get(&address).map(|(_, statics)| statics)
+    }
+
     /// The facts of `node`.
     pub fn get(&self, node: &Node) -> Option<&NodeStatics> {
         self.nodes.get(&span_addr(node)).map(|(_, statics)| statics)
