@@ -511,3 +511,25 @@ fn covers_name_leaves_only() {
         }
     }
 }
+
+/// Short function names are unique across groups (05 §14.1), so the index
+/// by name finds each function's own entry, comparing a few names, not
+/// every one.
+#[test]
+fn every_function_is_found_by_its_short_name() {
+    let all: Vec<&SchemaEntry> = functions().collect();
+    assert!(all.len() > 100, "{} functions", all.len());
+    let bound = usize::BITS - all.len().leading_zeros() + 1;
+    for entry in &all {
+        let before = FUNCTION_PROBES.with(std::cell::Cell::get);
+        let found = function(entry.name()).unwrap_or_else(|| panic!("{} is not found", entry.name()));
+        let probes = FUNCTION_PROBES.with(std::cell::Cell::get) - before;
+        assert!(std::ptr::eq(found, *entry), "{} finds {}", entry.name(), found.path);
+        assert!(probes <= bound as usize, "{} compared {probes} names", entry.name());
+    }
+    let mut names: Vec<&str> = all.iter().map(|entry| entry.name()).collect();
+    names.sort_unstable();
+    names.dedup();
+    assert_eq!(names.len(), all.len(), "short names are unique");
+    assert!(function("no-such-function").is_none());
+}

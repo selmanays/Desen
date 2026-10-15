@@ -452,5 +452,30 @@ pub fn functions() -> impl Iterator<Item = &'static SchemaEntry> {
 /// A function by the short name calls use; short names are unique across
 /// groups (spec 05 §14.1).
 pub fn function(short_name: &str) -> Option<&'static SchemaEntry> {
-    functions().find(|e| e.name() == short_name)
+    let by_name = functions_by_name();
+    let at = by_name
+        .binary_search_by(|(name, _)| {
+            #[cfg(test)]
+            FUNCTION_PROBES.with(|n| n.set(n.get() + 1));
+            name.cmp(&short_name)
+        })
+        .ok()?;
+    by_name.get(at).map(|(_, entry)| *entry)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many names finding functions by name compared.
+    pub(crate) static FUNCTION_PROBES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The functions by their short names, in name order.
+fn functions_by_name() -> &'static [(&'static str, &'static SchemaEntry)] {
+    static BY_NAME: std::sync::OnceLock<Vec<(&'static str, &'static SchemaEntry)>> =
+        std::sync::OnceLock::new();
+    BY_NAME.get_or_init(|| {
+        let mut by_name: Vec<_> = functions().map(|entry| (entry.name(), entry)).collect();
+        by_name.sort_by_key(|(name, _)| *name);
+        by_name
+    })
 }
