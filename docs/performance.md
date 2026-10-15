@@ -36,7 +36,22 @@ Kayıtta ve bir template'e dönüşte `expand`, açık ağacı her seferinde ba�
   - ağacın düğümlerinin şimdi okuduğu düğümlerden, graph bağımlılıklarının kapanışıyla bulunanlar.
 
   Böylece hiçbir bağımlılık kaçmaz. Yalnız eski bir satırın, artık okunmayan türetilmiş bir değerin ya da üstteki satırın gölgelediği bir satırın okuduğu alan düşer. Kayıt, baştan açmayla aynı alanlara bağlıdır; App'in 101 düzenlemesinde de.
-- **Her alan sayılır.** Kaydın dünyası ve graph'ı alanlarını adlarıyla sayar; yeni bir alan sayılmadan kalamaz. Dünya parça parça tartılır ve testler her parçayı ayırıcıyla karşılaştırır. Canvas hiç task çalıştırmadığı için task, transaction, emit ve istek durumu boş kalır; test derlemesi bunu her kayıtta denetler.
+- **Alanlar adıyla sayılır.** Şu yapılar alanlarını tek tek adlandırarak sayar:
+  - kayıt, anahtarı, runtime'ı ve programı;
+  - dünya, graph ve canvas;
+  - history ve istekler;
+  - dünyanın thing, slot, copy ve watcher kayıtları.
+
+  Bunlardan birine yeni bir alan eklemek, sayımda adı geçmeden derlenmez. Kayıt parça parça tartılır; dünyası da parçalarını adlarıyla verir.
+- **Her parça tek başına sınanır.** Test, her kaydın her parçasını tartı sırasının tersine tek tek bırakır. Yalnız kaydın listedeki yeri tek başına bırakılamaz; onun yerine ayırıcının tek kayıtlık bir listeye verdiği ölçülür. İki parçanın tuttuğu bir değer, böylece onu sayan parçayla gider. Her parçanın ayırıcıya geri verdiği, tartının o parça için saydığını aşmaz:
+  - 10 kayıt senaryosunda kaydın 10 kendi parçası ve dünyanın 13 parçası dolar;
+  - kayıtların boş bıraktığı 9 parçayı 3 motor tasarımı doldurur: history, persistence, watcher'lar, gezinme hedefleri, diagnostics, raporlar, işaretler, store ve canlı sayaçlar.
+
+  Dünyanın 33 parçasından 22'si böyle sınanır. 11'i hiçbir senaryoda dolmadı; onlar için ayırıcı kanıtı yok: boş thing/slot listeleri, layout handler'ları, ad değişiklikleri, taşımalar, paket dosyaları, bekleyen gezinme, kirli üst öğeler, görünürlük olayları, emit'ler, iç içe kayıtlar ve yerini alan değerler. İç içe kayıtların tartısı kayıt tartısının kendisidir; o, bütün kayıt testlerinde sınanır.
+
+  Bütün tartının testleri tek başına yetmezdi: o testlerin payı en az 87 KB'tır ve bundan küçük bir parçanın eksik sayılmasını yakalayamaz. Diagnostics kutusu (M35) ve listedeki yer (M38) bu yüzden önce hayatta kaldı. Rapor listesi (M37) başka bir nedenle kaldı: liste her kayıtta boştur, sayılmaması tartıyı hiç değiştirmez; onu yalnız listeyi dolduran test yakalar.
+
+  Runtime'ın tutucu raporları listesi bir kayıtta yapı gereği boştur; test onu bir kez doldurup tartısını ölçer. Canvas hiç task çalıştırmadığı için task, transaction, emit ve istek durumu boş kalır; test derlemesi bunu her kayıtta denetler. Tartı da bu yüzden bir task'ın tuttuğu istekleri saymaz; motor testi istekleri ve emit'leri dışarıda bırakır.
 - **Sığdırma.** Her `expand` çağrısından ve her task'tan sonra yapılır. En son kullanılan önce tutulur, sığmayan hemen bırakılır. Sınırı tasarım ya da tasarımcı seçmez; App'e özel kod yoktur. Ürün ve testler odayı aynı fonksiyonla hesaplar.
 
 Codex'in bulduğu iki hata bu yapıyla kapandı:
@@ -45,53 +60,70 @@ Codex'in bulduğu iki hata bu yapıyla kapandı:
 
 İlk tasarım motor değerlerini her task'ta tartıyordu; App'te bu ortanca 17,5 ms, en çok 89,8 ms tuttu. Yeni tasarım değer yürümüyor.
 
-**Sınırlar ayırıcıyla doğrulandı.** Geliştirme crate'i `desen-counting-allocator`, testlerde her thread'in ayırıcıdan aldığı baytı tutar; ürün derlemelerine girmez ve `desen-core` `unsafe` içermez. İddialar bu ayırıcının istenen baytları üzerindedir. Sayılar son kaynakla `target/claude-perf/memory/allocator-bounds-final.log`'dadır:
-- **Kayıtlar.** 10 senaryoda kayıtları bırakmak, tartılarından fazla bayt geri vermez. Örneğin 1000 child × 8 kayıtta tartı 28.920.264, geri gelen 27.545.888 bayt. Checker'ın kaydettiği iç içe çağrı tipleri önce sayılmıyordu: o senaryoda tartı 3.537.890, geri gelen 3.719.850 bayttı (mutasyon M19).
-- **Oda.** Engine bırakılınca geri gelenden fazla değildir: oda 143.762, geri gelen 160.517 bayt. Paylaşılan parçaları da sayan oda 216.858 (M1), programı "en çok" sayan oda 238.498 bayt çıkıyor (M14).
+**Sınırlar ayırıcıyla doğrulandı.** Geliştirme crate'i `desen-counting-allocator`, testlerde her thread'in ayırıcıdan aldığı baytı tutar; ürün derlemelerine girmez ve `desen-core` `unsafe` içermez. İddialar bu ayırıcının istenen baytları üzerindedir. Sayılar son kaynakla (d767df18) `target/claude-perf/memory/allocator-bounds-d767df18.log`'dadır:
+- **Kayıtlar.** 10 senaryoda kayıtları bırakmak, tartılarından fazla bayt geri vermez. Örneğin 1000 child × 8 kayıtta tartı 28.920.856, geri gelen 27.545.888 bayt. Checker'ın kaydettiği iç içe çağrı tipleri sayılmasa, "checker'ın kaydettiği çağrı tipleri" senaryosunda tartı 3.538.370, geri gelen 3.714.058 bayt olur (mutasyon M19, son kaynakta).
+- **Oda.** Engine bırakılınca geri gelenden fazla değildir: oda 143.762, geri gelen 160.517 bayt. Paylaşılan parçaları da sayan oda 216.858 (M1), programı "en çok" sayan oda 238.498 bayt çıkıyor (M14); ikisi de son kaynakta.
 - **Başkasının da tuttuğu.** Engine'in tuttuğu ama testin de tuttuğu 1 MiB'lık bir metin odaya girmez: oda 79.412, geri gelen 96.105 bayt.
 - **Thing tabloları.** 3000 thing'de oda payı 3.007.296 bayt; tablolar bırakılınca 3.775.256 bayt geri gelir.
 - **Dünyanın parçaları.** Her biri ayrı tartılır ve bırakılınca geri gelenden az değildir:
   - saat adımları 34.160'a karşı 23.472;
   - hesaplama bütçeleri 1.024'e karşı 1.024;
   - istekler 96'ya karşı 96;
-  - bir motorun state geçmişleri 688'e karşı 472 bayt.
+  - bir motorun state geçmişleri 688'e karşı 472;
+  - thing'lerin geri alma yığınları 50.408'e karşı 44.024 bayt.
+- **Kaydın parçaları.** Runtime (okuma sahibi ve rapor listesi) 48'e karşı 48, kaydın listedeki yeri 3.608'e karşı 3.608 bayt. Öbür parçalar yukarıdaki parça testinde.
+- **Programın parçaları.** Program ve belge, kayıtlar arasında birer kez sayılır; kaydın kendi bölümünde değildir. Önbellekler boşaltılıp bırakılınca:
+  - derlenen belgenin kutusu 56'ya karşı 56, programın kutusu 408'e karşı 408, diagnostics 768'e karşı 768;
+  - program 89.992'ye karşı 4.672: "en çok" sayım, programın thread genelinde paylaşılan parçalarını da sayar.
 - **Kaplar.** Sayımlar ayırıcının verdiği baytı iki yandan sınırlar; hash tabloları silmelerden sonra da.
 
-29 mutasyonun 29'u testlerle yakalanır. Sınıflama sıkıdır: "hayatta kaldı" ancak çıkış kodu 0 ve bütün testler geçtiyse denir; her koşunun tam çıktısı saklanır (`target/claude-perf/memory/mutations4/I-*`). Yeni 41 testin hepsi temel sürümde (1710a1ae) assertion ile düşer (`proof8/`).
+71 mutasyonun 71'i son kaynakta (d767df18) testlerle yakalanır (`target/claude-perf/memory/mutations4/M-*`, `L-*`):
+- M1–M38 sayımları, sığdırmayı, takibi ve ortam okumalarını bozar;
+- M39 boş yuvayı geri vermez;
+- P01–P23 ve Q01–Q09, kaydın ya da dünyanın adlı bir parçasını hiç saymaz.
 
-Release, ikililer sabit, dönüşümlü 5 tur. Her koşu ancak 1 dakikalık yük 3'ün altındayken başladı; yük ve en meşgul süreçler her koşudan önce kayıtlıdır (`memory/ab-idle3/order.log`). Ortanca ms:
+Daha önceki bir kaynakta M35 (diagnostics kutusu), M37 (rapor listesi) ve M38 (listedeki yer) hayatta kalmıştı; testleri o yüzden eklendi (`J-*`, `K-*`). Mutasyon yalnız denenen her hatayı en az bir testin yakaladığını gösterir; her testin ya da her assertion'ın ayrı bir hata yakaladığını göstermez. Sınıflama sıkıdır: "hayatta kaldı" ancak çıkış kodu 0 ve bütün testler geçtiyse denir; her koşunun tam çıktısı saklanır.
+
+Yeni 48 testin hepsi uyarlanmış tabanda düşer: 1710a1ae'ye testler ve eksik API'leri boş ya da 0 döndüren stub'lar eklendi. 47'si bir assertion'da düşer. Biri (`histories_weigh_at_least_what_they_hold`) kendi assertion'ına varmadan, tabanda adlı dünya parçası olmadığı için yardımcıda panikler. Çoğu, tabanda kayıt tutulmadığı için ön koşulda düşer. Bu, testlerin özellik olmadan geçmediğini gösterir; tabanda 48 ayrı kusur olduğunu göstermez (`proof8/base-fail-round8-scope.txt`).
+
+Release, ikililer son koddan (d767df18) sabit, dönüşümlü 5 tur. Her koşu ancak 1 dakikalık yük 3'ün altındayken başladı; yük ve en meşgul süreçler her koşudan önce kayıtlıdır (`memory/ab-idle5/order.log`). Ortanca ms:
 
 | Ölçüm | Temel 1710a1ae | Bu aşama | Bütçe |
 |---|---:|---:|---|
-| Seçim | 13,37–14,49 | 14,22–15,09 | ≤16, geçiyor |
-| Property kaydı | 81,51–84,39 | 62,32–65,56 | ≤50, açık |
-| Yeniden açma | 363,64–405,08 | 360,82–380,66 | ≤100, açık |
+| Seçim | 13,09–15,25 | 13,15–13,43 | ≤16, geçiyor |
+| Property kaydı | 77,66–78,80 | 59,63–60,56 | ≤50, açık |
+| Yeniden açma | 357,86–363,96 | 349,91–356,71 | ≤100, açık |
 
 İzlemeli koşuda (son kod, 400 tur) şunlar ölçüldü:
-- **Kayıtlar ve oda.** Kayıtlar sığdırmadan önce en çok 80,4 MB, oda 1,6–57,7 MB. 10.542 sığdırmanın 41'i kayıt bıraktı. Fazlası, App'in canlı sınırlardan gelen `environments` anahtarlarıyla açtığı ve bir daha istenmeyen eski kayıtlar; bunlar en eski önce bırakılıyor.
-- **Tekil değer tartımı.** 51 kez çalıştı: ortanca 0,95 ms, 24'ü 1 ms'yi aştı, en çok 10,8 ms.
-- **Yerinde güncelleme.** 870 takibin hepsi yerinde oldu; ortanca 1,88 ms. Kesin ortam okumalarının bağımlılık kapanışı ortancaya ~0,2 ms ekliyor.
+- **Kayıtlar ve oda.** Kayıtlar sığdırmadan önce en çok 80,4 MB, oda 1,6–57,7 MB. Bir şey tutarken yapılan 10.542 sığdırmanın 41'i kayıt bıraktı.
+- **Sayfa ziyaretleri.** İz döngüsü toolbar, properties-panel ve editor-workspace sayfalarını gezer. Her ziyarette motorun odası 57,7'den 43,2–45,6 MB'a iniyor ve kayıtlar ~62'den ~39 MB'a budanıyor; ardından editor-workspace kökü baştan açılıyor. İz, hangi anahtarın bırakıldığını yazmıyor ve aynı kök için yerinde takipler de var. Bu yüzden baştan açılışın nedeni kesinleşmedi. Bu döngü kabul testinin döngüsünden de farklıdır.
+- **Tekil değer tartımı.** 51 kez çalıştı: ortanca 0,93 ms, 24'ü 1 ms'yi aştı, en çok 8,6 ms.
+- **Yerinde güncelleme.** 870 takibin hepsi yerinde oldu; ortanca 1,80 ms.
 
-**Uzun oturum.** 1600 kayıt (200'ü yeni değer, gerisi iki değer sırayla), 160 seçim ve 32 kez üç sayfa ziyareti; yük kapılı, iki koşu. Canlı yığın, sayan ayırıcıyla ölçüldü: thread'in ayırıcıdan tuttuğu bayt. Ayırıcı yalnız ölçüm ikilisine eklendi, commit edilmedi (`memory/live2/`).
+**Uzun oturum.** 1600 kayıt (200'ü yeni değer, gerisi iki değer sırayla), 160 seçim ve 32 kez üç sayfa ziyareti; yük kapılı, iki koşu (`memory/ab-idle5/`). Kayıt ortancası sayan ayırıcı olmayan koşulardan alındı. Canlı yığın, sayan ayırıcılı koşularda ölçüldü: ayırıcının thread'e verdiği ve geri aldığı istenen baytların farkı. Bu, işletim sisteminin fiziksel sayfalarını ölçmez. Ayırıcı yalnız ölçüm ikilisine eklendi, commit edilmedi.
 
 | | Temel | Bu aşama |
 |---|---:|---:|
-| Kayıt ortancası | 70,67 / 71,53 ms | 49,04 / 49,76 ms |
+| Kayıt ortancası | 66,06 / 66,23 ms | 46,47 / 46,26 ms |
 | Canlı yığın, açılış | 174,1 MiB | 206,6 MiB |
-| Canlı yığın, 400. tur | 279,5 MiB | 318,8 MiB |
-| Canlı yığın, 1100–1600. tur | 280,4 MiB, düz | 319,7 MiB, düz |
+| Canlı yığın, 400–1000. tur | 279,4–279,5 MiB | 318,7–320,2 MiB |
+| Canlı yığın, 1050–1600. tur | 280,4 MiB | 319,6–321,2 MiB |
+| Canlı yığın, 1600. tur | 280,4 MiB | 319,6 MiB |
 
-- **Canlı bellek düz.** İki sürüm de 400. turdan sonra düzleşiyor ve 1600. tura kadar büyümüyor; 1100. turdaki 0,9 MiB'lık adım ikisinde de var. Kayıtların getirdiği fark sabit ~39 MiB, oda içinde.
-- **Ayak izi kanıt değil.** Fiziksel ayak izi aynı koşularda 294–383 MiB arasında salınıyor. İşletim sisteminin sayfaları ne zaman geri aldığını gösteriyor, canlı belleği değil. Önceki bir koşuda hiç geri alma olmadı ve ayak izi 466 MiB'a vardı.
-- **İddianın sınırı.** Bu, 1600 turla sınırlı bir ölçümdür; toplam App belleğinin süresiz sınırlı kaldığı buradan çıkmaz. Mekanizmayla kanıtlanan, kayıtların odayla sınırlı olduğudur.
+- **Ölçülen son bölümde yükselen eğilim yok.** İki koşu da aynı değerleri verdi. Bu aşamanın eğrisi tam düz değil: 50 turda bir alınan değerler, aralarında 1,5 MiB olan iki değer arasında gidip geliyor. İki sürümde de 1050. turda ortak bir ~0,9 MiB'lık adım var.
+- **Fark gerçek ama kaynağı ölçülmedi.** 1600. turda ~39,2 MiB'lık fark gerçek bir canlı ayırma farkıdır; 32,5 MiB'ı açılışta zaten var. İzde kayıtların oturum sonundaki tartısı 56,4 MB'tır, yani bir üst sınır. Fark bu sınırın içinde kalıyor, ama hangi parçadan geldiğini bu ölçüm göstermiyor.
+- **Ayak izi ayrı bir ölçüdür.** Uzun oturumların sonunda fiziksel ayak izi temelde 325–333 MiB, bu aşamada 338–343 MiB; tepe 352–359'a karşı 357–358 MiB. Ayak izi canlı yığınla aynı şeyi ölçmüyor ve koşudan koşuya salınıyor; önceki bir koşuda 470 MiB'a vardı.
+- **İddianın sınırı.** Ölçüm 1600 işlemle sınırlıdır; toplam App belleğinin süresiz sınırlı kaldığı buradan çıkmaz. Mekanizma ve testlerle kanıtlanan, kayıtların odayla sınırlı olduğudur.
 
-Tartı ile ölçülen bellek ayrıdır. Fiziksel ayak izi macOS `footprint` ile alındı; `ps` RSS'i serbest bırakılan sayfaları da saydığı için kullanılmadı. Son kodla, her senaryo ayrı süreçte (`memory/core-memory-v5.log`):
+Tartı ile ölçülen bellek ayrıdır. Fiziksel ayak izi macOS `footprint` ile alındı; `ps` RSS'i serbest bırakılan sayfaları da saydığı için kullanılmadı. Son kodla, her senaryo ayrı süreçte (`memory/ab-idle5/core-memory-v7.log`):
 - **128 MiB okunmayan scope, oda 1 MiB.** Sığdırmadan sonra metinleri tutan kalmadı; yeniden 128 MiB ayırınca ayak izi büyümedi. Sığdırılmasa 112 MiB büyüyor.
-- **1000 child, 8 kayıt.** Tartı 27,6 MiB, ayak izi büyümesi 23 MiB. Bırakılınca yerlerine açılan 8 kayıt ayak izini büyütmedi.
-- **200 uzun ifade, 8 kayıt.** Tartı 7,1 MiB, ayak izi büyümesi 3,4 MiB.
+- **1000 child, 8 kayıt.** Tartı 27,6 MiB, ayak izi büyümesi 22 MiB. Bırakılınca yerlerine açılan 8 kayıt ayak izini büyütmedi.
+- **200 uzun ifade, 8 kayıt.** Tartı 7,1 MiB, ayak izi büyümesi 4,3 MiB.
 - **2000 "one"/"two" kaydı.** Tartı bütün tartının 1,00–1,23 katı arasında; hiç yeniden açma yok; ayak izi 500. adımdan sonra büyümüyor.
 
-**Kayıt ~83 → ~63 ms (≤50 açık), seçim bütçe içinde, yeniden açma ~370 ms (≤100 açık).** Kayıtta kalan iş, her komutta tam paket denetimi ve tasarımın büyük listeleri. Yeniden açma, yol haritasının maddeleşme adımlarını ister.
+**Kayıt ~78 → ~60 ms (≤50 açık), seçim bütçe içinde, yeniden açma ~355 ms (≤100 açık).** Son kodun profilleri (`memory/prof7/`, macOS `sample`, 15 sn) kalan işin nerede olduğunu gösteriyor. Her pay, `Engine::send`'in örneklerine oranla, alt çağrılarıyla birlikte verilmiştir. Paylar örtüşür, toplanamaz:
+- **Kayıt döngüsü.** Döngü yazma ve ek kareleri de içerir; profilde Enter karesinin ortancası 65,77 ms. Kabul koşusunun 60 ms'siyle karıştırılmamalı. Her komutun tam paket denetimi (`check::checked`) örneklerin %27'si. Döngünün bir turu ortalama ~77 ms sürdüğüne göre denetim kayıt başına kabaca ~20 ms eder. Bu doğrudan bir ölçüm değil, kaba bir tahmindir. Öbür paylar: tasarımın liste işlevleri (`collection`) %52, kare çizimi %16, canvas çizimi %5.
+- **Yeniden açma döngüsü.** Property satırı sayfası ile çalışma alanı arasında gidip gelir; ortancası 231 ms. Kabul testi ise bunu oturumda bir kez, daha önceki adımlardan sonra ölçer (~355 ms). Paylar: tasarımın türetilmiş listeleri (`collection`) %55; App'in kendi şeylerinin mount/unmount'u (`reconcile_children`) %27; canvas'ta bir ağacın baştan açılması (`canvas::open` ve mount'u) %21. Bu açılışların neden kayıttan gelmediği ölçülmedi.
 
 ## 13 Ekim — Seçim bütçesi paylı
 

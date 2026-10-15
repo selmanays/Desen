@@ -2,26 +2,37 @@
 
 Desen'in geliştirilmesinde yapılanların kısa kaydı. En yeni kayıt en üsttedir.
 
+## 2026-10-15
+
+**07:22 — Kaydın her parçası tek başına ölçülür.** Üçüncü ve dördüncü bağımsız incelemeler kapandı:
+- **Her alan adıyla.** Kayıt, anahtarı, runtime'ı ve dünyanın thing/slot/copy/watcher kayıtları bütün alanlarını adlarıyla sayıyor. Derlenen belgenin ve programın kutuları, okuma sahibi, rapor listesi ve thing'lerin geri alma yığınları da sayılıyor.
+- **Parça parça ölçüm.** Test, her kaydın her parçasını tartı sırasının tersine tek başına bırakıp ayırıcıyla karşılaştırıyor. Kayıtların boş bıraktığı parçaları üç motor tasarımı dolduruyor. Dünyanın 33 parçasından 22'si böyle sınanıyor; 11'i hiçbir senaryoda dolmadı.
+- **Boş yuva.** Son kayıt da gidince liste yuvasını geri veriyor. Motor yolu, hiçbir şey tutulmayınca sığdırmaya varmadan dönüyordu.
+
+Yeni 48 testin hepsi uyarlanmış tabanda düşer; 71 mutasyonun 71'i son kaynakta yakalanır. 1.387 core testi, fmt ve Clippy geçti.
+
+Yük kapılı ölçüm (son kod): seçim ~13,3 ms, kayıt ~78 → ~60 ms, yeniden açma ~355 ms. Kayıt profilinde her komutun tam paket denetimi örneklerin %27'si (kaba tahminle ~20 ms). Yeniden açmada en büyük paylar tasarımın türetilmiş listeleri, mount ve canvas açılışı; nedenleri ayrıca ölçülecek. Kayıt ve yeniden açma bütçeleri açık.
+
 ## 2026-10-14
 
 **18:35 — Kaydın her parçası sayılır; ortam okumaları kesin.** İki bağımsız inceleme ve Codex'in denetimleri kapandı:
 - **Eksik sayımlar.** Kaydın üst sınırı artık şunları da sayıyor: checker'ın çağrı tipleri, mount kümesi, saat adımları, hesaplama bütçeleri, istekler ve state geçmişleri. Hash tabloları silmelerden sonra en büyük kapasiteleriyle sayılıyor.
-- **Alanlar adıyla.** Dünya ve graph alanlarını adlarıyla sayıyor; dünya parça parça tartılıyor ve testler her parçayı ayırıcıyla karşılaştırıyor.
+- **Alanlar adıyla.** Dünya ve graph alanlarını adlarıyla sayıyor. Dünya parça parça tartılıyor; saat adımları, hesaplama bütçeleri, istekler ve bir motorda state geçmişleri ayırıcıyla tek tek karşılaştırılıyor, öbür parçalar yalnız bütün tartının içinde.
 - **Ortam okumaları.** Mount'un okudukları kalıcı; ağacın okudukları, okuduğu düğümlerden bağımlılık kapanışıyla bulunuyor. Takip edilen kayıt baştan açmayla aynı alanlara bağlı ve hiçbir bağımlılık kaçmıyor.
 - **unsafe.** Sayan ayırıcı ayrı geliştirme crate'ine taşındı; `desen-core` yine koşulsuz `forbid(unsafe_code)` taşıyor.
 
-Yeni 41 testin hepsi temel sürümde assertion ile düşer; 29 mutasyonun 29'u yakalanır ve her koşunun tam çıktısı saklanır. 1.380 core testi, fmt ve Clippy geçti.
+Yeni 41 testin hepsi uyarlanmış tabanda (1710a1ae + testler + eksik API stub'ları) düşer; 29 mutasyonun 29'u yakalanır ve her koşunun tam çıktısı saklanır. 1.380 core testi, fmt ve Clippy geçti.
 
-Yük kapılı ölçüm: seçim ~14,4 ms, kayıt ~83 → ~63 ms, yeniden açma ~370 ms. 1600 kayıtlık oturumda canlı yığın 400. turdan sonra düz (temel 280,4, bu aşama 319,7 MiB). Kayıt ve yeniden açma bütçeleri açık.
+Yük kapılı ölçüm: seçim ~14,4 ms, kayıt ~83 → ~63 ms, yeniden açma ~370 ms. 1600 kayıtlık oturumda canlı yığının ölçülen son bölümünde yükselen eğilim yok; 1600. turda temel 280,4, bu aşama 319,7 MiB. Süresiz sınır bu ölçümden çıkmaz. Kayıt ve yeniden açma bütçeleri açık.
 
 **10:35 — Kayıt ve oda sınırları ayırıcıyla doğrulandı.** Codex'in incelemesi ve bağımsız inceleme bulguları kapandı:
 - **Oda.** Artık yalnız motorun tek başına tuttuğunu sayar. Kaplar iki sayımla ölçülür: oda "en az", kayıt "en çok". Önceki oda paylaşılan motor tiplerini de sayıyordu (222.794'e karşı 160.517 bayt). Ürün ve testler odayı aynı fonksiyonla hesaplar.
 - **Kanıt.** Test derlemesine sayan bir ayırıcı eklendi; kayıtların ve odanın sınırı, kap sayımları ve thing tabloları ayırıcının verdiği baytla iki yandan doğrulanır.
 - **Spec ve testler.** 08 §9.1'in bellek kuralı eski hâline döndü; yalnız maliyet cümlesi 05 §14.8 ile çelişmesin diye saklanan ağaçlara indi. Gevşeyen test eşiği ürünün odasına bağlandı, zayıf testler sıkılaştı, takip reddinin nedeni testte görünür oldu.
 
-Yeni 31 testin hepsi temel sürümde assertion ile düşer. 18 mutasyonun 18'i yakalanır; "hayatta kaldı" artık çıkış kodu 0 ve bütün testlerin geçmesini ister, çıktılar saklanır. 1.370 core testi, fmt ve Clippy geçti. Seçim ~14 ms; kayıt ~81 → ~63 ms; yeniden açma ~370 ms. Kayıt ve yeniden açma bütçeleri açık.
+Yeni 31 testin hepsi uyarlanmış tabanda (1710a1ae + testler + eksik API stub'ları) düşer. 18 mutasyonun 18'i yakalanır; "hayatta kaldı" artık çıkış kodu 0 ve bütün testlerin geçmesini ister, çıktılar saklanır. 1.370 core testi, fmt ve Clippy geçti. Seçim ~14 ms; kayıt ~81 → ~63 ms; yeniden açma ~370 ms. Kayıt ve yeniden açma bütçeleri açık.
 
-**03:55 — Açık çizim yerinde güncellenir; önbellek belleğe göre.** Engine `expand`'in açtığı ağaçları tutar. Belge yalnız property değerlerinde ayrılıyorsa ağaç baştan açılmaz: yalnız eskiyen thing'ler yeniden okunur, değişmeyen düğümler paylaşılır. Kayıtlar yukarıdan tartılır: yerini aldığını yalnız başka tutan kalmayınca düşer; program ve belge birer kez sayılır. Oda değerler yürünmeden aşağıdan sayılır. Her çağrıdan ve task'tan sonra en son kullanılan önce sığdırılır; sayı ve ayar yok. Codex'in paylaşım (eksik sayma) ve ifade (fazla sayma) bulguları testle doğrulanıp kapandı; ilk tasarımın her task'taki 17,5 ms'lik değer tartımı kaldırıldı. Yeni testler temel sürümde assertion ile başarısız; 12 mutasyonun 11'i yakalandı, kalan biri gereksiz koddu ve silindi. Kayıt ~81 → ~65 ms, uzun oturumda ayak izi temelden büyük değil; seçim değişmedi, yeniden açma açık.
+**03:55 — Açık çizim yerinde güncellenir; önbellek belleğe göre.** Engine `expand`'in açtığı ağaçları tutar. Belge yalnız property değerlerinde ayrılıyorsa ağaç baştan açılmaz: yalnız eskiyen thing'ler yeniden okunur, değişmeyen düğümler paylaşılır. Kayıtlar yukarıdan tartılır: yerini aldığını yalnız başka tutan kalmayınca düşer; program ve belge birer kez sayılır. Oda değerler yürünmeden aşağıdan sayılır. Her çağrıdan ve task'tan sonra en son kullanılan önce sığdırılır; sayı ve ayar yok. Codex'in paylaşım (eksik sayma) ve ifade (fazla sayma) bulguları testle doğrulanıp kapandı; ilk tasarımın her task'taki 17,5 ms'lik değer tartımı kaldırıldı. Yeni testler uyarlanmış tabanda (1710a1ae + testler + eksik API stub'ları) başarısız; 12 mutasyonun 11'i yakalandı, kalan biri gereksiz koddu ve silindi. Kayıt ~81 → ~65 ms, uzun oturumda ayak izi temelden büyük değil; seçim değişmedi, yeniden açma açık.
 
 ## 2026-10-13
 

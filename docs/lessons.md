@@ -2,6 +2,26 @@
 
 Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğrusunu söyleyen kaynak. En yeni ders en üsttedir.
 
+## 2026-10-15 — Bütünün testi parçayı sınamaz
+
+**Hata.** Üç hata yaptım:
+- Tek tek ölçülmeyen parçaların "bütün tartının testlerinde sınandığını" yazdım. Oysa o testlerin payı en az 87 KB'tı ve küçük bir parçanın eksik sayılmasını örtüyordu: iki mutasyon hayatta kaldı. Üçüncüsü, kayıtta hep boş kalan bir listenin sayımıydı; onu ancak listeyi dolduran bir test yakalar.
+- Boş yuva düzeltmesini yalnız test yardımcısının yolundan sınadım. Motorun kendi yolu, hiçbir şey tutulmayınca sığdırmaya varmadan dönüyordu.
+- Bir commit'i Clippy koşmadan yaptım.
+
+İlk ikisini bağımsız inceleme buldu.
+
+**Kural.**
+- Bir parça iddiası, o parçayı tek başına bırakan bir ölçümle sınanır; bütünün testi yalnız bütünü sınar.
+- Bir düzeltme ürünün kendi yolundan sınanır.
+- Her commit'ten önce fmt, Clippy ve testler koşar.
+
+## 2026-10-14 — Uyarlanmış tabanı adıyla raporla
+
+**Hata.** Yeni testlerin "temel sürümde assertion ile düştüğünü" yazdım. Oysa testler tabanda, eksik API'leri boş ya da 0 döndüren stub'larla koştu. Bir test kendi assertion'ına varmadan yardımcıda panikledi; çoğu da yalnız tabanda kayıt tutulmadığı için ön koşulda düştü. Bunu Codex gösterdi.
+
+**Kural.** Taban kanıtı neyin üzerinde koştuğunu söyler: değişmemiş taban mı, stub'lı taban mı. Her düşüşün yeri (test gövdesi, yardımcı, stub) ve mesajı sınıflanıp saklanır. Taban kanıtı testin özellik olmadan geçmediğini gösterir. Mutasyon yalnız denenen hatanın bir testçe yakalandığını gösterir; her testin ya da assertion'ın ayrı bir hata yakaladığını göstermez.
+
 ## 2026-10-14 — Bir sınırın her parçası sayılır, her parçası sınanır
 
 **Hata.** Bağımsız inceleme, sınırları doğruladığımı söylediğim turda dört açık daha buldu:
