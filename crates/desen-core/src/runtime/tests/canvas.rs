@@ -2692,6 +2692,8 @@ fn a_check_after_an_edit_prepares_only_the_file_it_changed() {
     };
     let with_trees = files("pages") + files("templates");
     assert!(walks.iter().all(|walked| (1..with_trees).contains(walked)), "{walks:?} of {with_trees}");
+    // An edit of a line that no other file reads walks only its own file.
+    assert!(walks.contains(&1), "{walks:?}");
     // And it hashes the text of the file it printed, not the whole
     // document's canonical text.
     crate::check::clear_cache();

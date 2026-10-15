@@ -183,8 +183,7 @@ impl<'a> Checker<'a> {
 
     fn compute_decl_type(&mut self, site: Site, index: usize) -> Type {
         let Some(model) = self.model else { return Type::Any };
-        let Some(info) = model.thing(site.tree, site.thing) else { return Type::Any };
-        let Some(decl) = info.decls.get(index) else { return Type::Any };
+        let Some(decl) = model.decl(site.tree, site.thing, index) else { return Type::Any };
         let place = match decl.kind {
             DeclKind::Parameter => Place::Parameter,
             DeclKind::Local => Place::Local,
@@ -467,12 +466,12 @@ impl<'a> Checker<'a> {
         let Some(info) = model.thing(site.tree, site.thing) else { return Vec::new() };
         let mut out: Vec<(Site, &'a EventDecl)> = info.events.iter().map(|e| (site, *e)).collect();
         if let Some(name) = &info.instance
-            && let Some((index, template)) = model.template(name)
+            && let Some(index) = model.template(name)
+            && let Some(root) = model.root(index)
+            && let Some(events) = model.root_events(index)
         {
-            let root = Site { tree: index, thing: template.root() };
-            if let Some(root_info) = template.info(root.thing) {
-                out.extend(root_info.events.iter().map(|e| (root, *e)));
-            }
+            let root = Site { tree: index, thing: root };
+            out.extend(events.iter().map(|e| (root, *e)));
         }
         out
     }
@@ -599,10 +598,10 @@ pub(crate) fn mounted_literally(checker: &Checker<'_>, info: &ThingInfo<'_>) -> 
         return false;
     }
     if let Some(name) = &info.instance
-        && let Some((_, template)) = checker.model.and_then(|m| m.template(name))
-        && let Some(root) = template.info(template.root())
+        && let Some(model) = checker.model
+        && let Some(template) = model.template(name)
     {
-        return literal(root.thing.property("existence.mounted").map(|m| &m.value));
+        return literal(model.root_line(template, "existence.mounted").map(|m| &m.value));
     }
     true
 }

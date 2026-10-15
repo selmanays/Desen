@@ -338,7 +338,8 @@ fn reusable(base: Base<'_>, doc: &Rc<FileDoc>, model: &Model<'_>, docs: &[Rc<Fil
     let walks = &base.kept.walks;
     let walk =
         walks.binary_search_by(|w| w.path.as_str().cmp(&doc.path)).ok().and_then(|at| walks.get(at))?;
-    (same(&walk.path) && walk.reads.iter().all(|read| model.gives(read, same))).then(|| walk.clone())
+    let before = |path: &str| earlier(path).map(|doc| &**doc);
+    (same(&walk.path) && walk.reads.iter().all(|read| model.gives(read, same, before))).then(|| walk.clone())
 }
 
 // ---- Prepared files (08 §8.1 item 3) ------------------------------------------
@@ -948,16 +949,16 @@ impl<'a> Checker<'a> {
 
     fn entry_screen(&mut self, name: &str, at: &Value) {
         let Some(model) = self.model else { return };
-        let Some((index, tree)) = model.screen(name) else {
+        let Some(index) = model.screen(name) else {
             if model.template(name).is_some() || !model.screen_may_be_unparsed(name) {
                 self.report("D6106", format!("`{name}` is not a screen of this package."), At::Value(at));
             }
             return;
         };
-        let root = Site { tree: index, thing: tree.root() };
-        let Some(info) = tree.info(root.thing) else { return };
-        let required: Vec<String> = info
-            .decls
+        let Some(root) = model.root(index) else { return };
+        let root = Site { tree: index, thing: root };
+        let Some(decls) = model.root_params(index) else { return };
+        let required: Vec<String> = decls
             .iter()
             .enumerate()
             .filter(|(_, d)| d.kind == DeclKind::Parameter && d.entry.value.is_none())
@@ -1309,7 +1310,7 @@ impl<'a> Checker<'a> {
         let template = info
             .instance
             .as_ref()
-            .and_then(|name| self.model.and_then(|m| m.template(name)).map(|(i, t)| (i, t.root())));
+            .and_then(|name| self.model.and_then(|m| m.template(name).and_then(|i| Some((i, m.root(i)?)))));
         let Some((t_index, t_root)) = template else {
             for (name, member) in &thing.arguments {
                 self.identity = Some(member_identity(&info.identity, name));
@@ -1330,9 +1331,9 @@ impl<'a> Checker<'a> {
         let root = Site { tree: t_index, thing: t_root };
         let params: Vec<(usize, Rc<str>, bool, bool)> = self
             .model
-            .and_then(|m| m.thing(t_index, t_root))
-            .map(|r| {
-                r.decls
+            .and_then(|m| m.root_params(t_index))
+            .map(|decls| {
+                decls
                     .iter()
                     .enumerate()
                     .filter(|(_, d)| d.kind == DeclKind::Parameter)
@@ -1439,11 +1440,11 @@ impl<'a> Checker<'a> {
 
     /// The record of `navigate` and `open`: a screen's arguments (03 §12).
     pub fn arguments_record(&mut self, at: &Value, screen: usize, record: Option<&Value>, cx: &Cx) {
-        let Some(tree) = self.model.and_then(|m| m.tree(screen)) else { return };
-        let root = Site { tree: screen, thing: tree.root() };
-        let Some(info) = tree.info(root.thing) else { return };
-        let params: Vec<(usize, Rc<str>, bool)> = info
-            .decls
+        let Some(model) = self.model else { return };
+        let Some(root) = model.root(screen) else { return };
+        let root = Site { tree: screen, thing: root };
+        let Some(decls) = model.root_params(screen) else { return };
+        let params: Vec<(usize, Rc<str>, bool)> = decls
             .iter()
             .enumerate()
             .filter(|(_, d)| d.kind == DeclKind::Parameter)
@@ -1685,13 +1686,15 @@ impl<'a> Checker<'a> {
         let Some(model) = self.model else { return };
         let Some(tree) = model.tree(site.tree) else { return };
         // The template layer of an instance root adds its lines.
-        let template_root =
-            info.instance.as_ref().and_then(|n| model.template(n)).and_then(|(_, t)| t.info(t.root()));
+        let template = info.instance.as_ref().and_then(|n| model.template(n));
         let line = |key: &str| -> Option<&Value> {
             info.thing
                 .property(key)
                 .map(|m| &m.value)
-                .or_else(|| template_root.and_then(|t| t.thing.property(key)).map(|m| &m.value))
+                .or_else(|| template.and_then(|t| model.root_line(t, key)).map(|m| &m.value))
+        };
+        let has = |key: &str| {
+            info.thing.property(key).is_some() || template.is_some_and(|t| model.root_has(t, key))
         };
         const INTERACTIVE: [&str; 19] = [
             "button",
@@ -1751,9 +1754,11 @@ impl<'a> Checker<'a> {
                 Some(_) => return,
             };
             let named_by_content = role.as_deref().is_some_and(|r| BY_CONTENT.contains(&r));
-            if !labelled && line("accessibility.relations.labelled-by").is_none() {
+            if !labelled && !has("accessibility.relations.labelled-by") {
                 let content = if named_by_content {
-                    self.subtree_text(tree, site.thing, template_root)
+                    let text =
+                        template.and_then(|t| model.root_line(t, "content.text.value")).map(|m| &m.value);
+                    self.subtree_text(tree, site.thing, text)
                 } else {
                     Some(false)
                 };
@@ -1765,7 +1770,7 @@ impl<'a> Checker<'a> {
         let pressable =
             ["interaction.pointer.click", "interaction.pointer.press", "interaction.pointer.double-click"]
                 .iter()
-                .any(|k| line(k).is_some());
+                .any(|k| has(k));
         let shows = [
             "content.text.value",
             "content.vector",
@@ -1774,7 +1779,7 @@ impl<'a> Checker<'a> {
             "content.image.source",
         ]
         .iter()
-        .any(|k| line(k).is_some());
+        .any(|k| has(k));
         if pressable && shows && !focusable && !interactive {
             let reachable = tree.chain(site.thing).into_iter().skip(1).any(|a| {
                 tree.info(a).is_some_and(|t| {
@@ -1800,7 +1805,7 @@ impl<'a> Checker<'a> {
         &self,
         tree: &super::model::TreeDoc<'_>,
         id: u32,
-        template_root: Option<&ThingInfo<'_>>,
+        template_text: Option<&Value>,
     ) -> Option<bool> {
         let mut stack = vec![id];
         let mut unknown = false;
@@ -1815,9 +1820,7 @@ impl<'a> Checker<'a> {
                 None
             }
         };
-        if let Some(found) = template_root
-            .and_then(|t| check(t.thing.property("content.text.value").map(|m| &m.value), &mut unknown))
-        {
+        if let Some(found) = check(template_text, &mut unknown) {
             return Some(found);
         }
         while let Some(at) = stack.pop() {

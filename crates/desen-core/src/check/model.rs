@@ -123,16 +123,21 @@ pub(crate) struct Model<'d> {
     reads: std::cell::RefCell<Option<(usize, std::collections::BTreeSet<Read>)>>,
 }
 
-/// What a walk of one file's trees read of other files: a name it looked
-/// up and the file that defines it (none when nothing does), or a file it
-/// read, the file a name gave included. A later check whose model gives
-/// the same reads, of the same prepared files, would walk that file the
-/// same way.
+/// What a walk of one file's trees read of other files (08 §8.1 item 3):
+/// a name it looked up and the file that defines it (none when nothing
+/// does); of another file's root thing, by the file and the root's name,
+/// its parameters, its custom events, one line or only whether it writes
+/// one; or a whole file. A later check whose model gives the same reads
+/// would walk that file the same way.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Read {
     Template(String, Option<String>),
     Screen(String, Option<String>),
     Collection(String, Option<String>),
+    Params(String, String),
+    Events(String, String),
+    Line(String, String, String),
+    Has(String, String, String),
     File(String),
 }
 
@@ -268,10 +273,7 @@ fn tree_doc<'d>(file: usize, file_path: &str, kind: FileKind, tree: &'d ThingTre
         .map(|(i, thing)| {
             let path: Vec<&str> =
                 names.get(i).map(|p| p.iter().map(String::as_str).collect()).unwrap_or_default();
-            let events = match thing.property("events.custom").and_then(|m| m.value.as_node()) {
-                Some(Node::EventDeclarations { entries }) => entries.iter().collect(),
-                _ => Vec::new(),
-            };
+            let events = custom_events(thing).iter().collect();
             let (instance, qualified_instance) = instance(thing);
             ThingInfo {
                 thing,
@@ -384,13 +386,26 @@ impl<'d> Model<'d> {
         }
     }
 
-    /// Whether `read` gives what it gave when it was recorded: a name, the
-    /// same file or none; a file, what the `same` test says. A name read
-    /// that found a file also read that file, so the file's own read tells
-    /// whether its content stands.
-    pub fn gives(&self, read: &Read, same: impl Fn(&str) -> bool) -> bool {
+    /// Whether `read` gives what it gave when it was recorded, with
+    /// `earlier` the files of the walk's check: a name, the same file or
+    /// none; a root's parameters, events or line, or whether it writes a
+    /// line, the same as that file's root gave; a file, what the `same`
+    /// test says.
+    pub fn gives<'e>(
+        &self,
+        read: &Read,
+        same: impl Fn(&str) -> bool,
+        earlier: impl Fn(&str) -> Option<&'e FileDoc>,
+    ) -> bool {
         let path = |index: usize| self.files.get(index).map(|doc| doc.path.as_str());
         let named = |found: Option<&str>, recorded: &Option<String>| found == recorded.as_deref();
+        // The root `name` of `file` now and in the walk's check.
+        let roots = |file: &str, name: &str| {
+            let before = earlier(file).and_then(|doc| root_named(&doc.file, name));
+            let now =
+                self.files.iter().find(|doc| doc.path == file).and_then(|doc| root_named(&doc.file, name));
+            (before, now)
+        };
         match read {
             Read::Template(name, file) => named(
                 self.templates.get(name).and_then(|&t| self.trees.get(t)).and_then(|t| path(t.file)),
@@ -407,6 +422,38 @@ impl<'d> Model<'d> {
                     .map(|doc| doc.path.as_str()),
                 file,
             ),
+            Read::Params(file, name) => {
+                same(file)
+                    || match roots(file, name) {
+                        (Some(before), Some(now)) => params(before).eq(params(now)),
+                        _ => false,
+                    }
+            }
+            Read::Events(file, name) => {
+                same(file)
+                    || match roots(file, name) {
+                        (Some(before), Some(now)) => custom_events(before) == custom_events(now),
+                        _ => false,
+                    }
+            }
+            Read::Line(file, name, key) => {
+                same(file)
+                    || match roots(file, name) {
+                        (Some(before), Some(now)) => {
+                            before.property(key).map(|m| &m.value) == now.property(key).map(|m| &m.value)
+                        }
+                        _ => false,
+                    }
+            }
+            Read::Has(file, name, key) => {
+                same(file)
+                    || match roots(file, name) {
+                        (Some(before), Some(now)) => {
+                            before.property(key).is_some() == now.property(key).is_some()
+                        }
+                        _ => false,
+                    }
+            }
             Read::File(file) => same(file),
         }
     }
@@ -423,26 +470,111 @@ impl<'d> Model<'d> {
         self.unparsed_templates.iter().any(|root| root == name)
     }
 
-    pub fn template(&self, name: &str) -> Option<(usize, &TreeDoc<'d>)> {
-        let found = self.templates.get(name).and_then(|&index| Some((index, self.trees.get(index)?)));
-        self.read(|| {
-            Read::Template(
-                name.to_string(),
-                found.and_then(|(_, t)| self.files.get(t.file)).map(|d| d.path.clone()),
-            )
-        });
-        found.inspect(|(_, t)| self.read_file(t.file))
+    /// The tree of the template `name`. Its content is read through the
+    /// root's interface (`root_params`, `root_events`, `root_line`, `root_has`) or as
+    /// the whole tree (`tree`, `thing`).
+    pub fn template(&self, name: &str) -> Option<usize> {
+        let found = self.templates.get(name).copied().filter(|&index| self.trees.get(index).is_some());
+        self.read(|| Read::Template(name.to_string(), found.and_then(|t| self.tree_path(t))));
+        found
     }
 
-    pub fn screen(&self, name: &str) -> Option<(usize, &TreeDoc<'d>)> {
-        let found = self.screens.get(name).and_then(|&index| Some((index, self.trees.get(index)?)));
-        self.read(|| {
-            Read::Screen(
-                name.to_string(),
-                found.and_then(|(_, t)| self.files.get(t.file)).map(|d| d.path.clone()),
-            )
-        });
-        found.inspect(|(_, t)| self.read_file(t.file))
+    /// The tree of the screen `name`, read as `template` says.
+    pub fn screen(&self, name: &str) -> Option<usize> {
+        let found = self.screens.get(name).copied().filter(|&index| self.trees.get(index).is_some());
+        self.read(|| Read::Screen(name.to_string(), found.and_then(|t| self.tree_path(t))));
+        found
+    }
+
+    /// The root thing of a tree.
+    pub fn root(&self, tree: usize) -> Option<u32> {
+        self.trees.get(tree).map(TreeDoc::root)
+    }
+
+    /// The parameters of a tree's root thing: the first of its
+    /// declarations, so their indices are the same in the whole list.
+    pub fn root_params(&self, tree: usize) -> Option<&[Decl<'d>]> {
+        let doc = self.trees.get(tree)?;
+        self.read_root(doc, Read::Params);
+        let decls = &doc.info(doc.root())?.decls;
+        decls.get(..decls.iter().take_while(|d| d.kind == DeclKind::Parameter).count())
+    }
+
+    /// The custom events a tree's root thing declares.
+    pub fn root_events(&self, tree: usize) -> Option<&[&'d EventDecl]> {
+        let doc = self.trees.get(tree)?;
+        self.read_root(doc, Read::Events);
+        Some(&doc.info(doc.root())?.events)
+    }
+
+    /// The line `key` of a tree's root thing.
+    pub fn root_line(&self, tree: usize, key: &str) -> Option<&'d crate::syntax::document::Member> {
+        let doc = self.trees.get(tree)?;
+        self.read_root(doc, |path, name| Read::Line(path, name, key.to_string()));
+        doc.info(doc.root())?.thing.property(key)
+    }
+
+    /// Whether a tree's root thing writes the line `key`.
+    pub fn root_has(&self, tree: usize, key: &str) -> bool {
+        let Some(doc) = self.trees.get(tree) else { return false };
+        self.read_root(doc, |path, name| Read::Has(path, name, key.to_string()));
+        doc.info(doc.root()).is_some_and(|root| root.thing.property(key).is_some())
+    }
+
+    /// One declaration of a thing: a root's parameter is read as the
+    /// root's parameters, any other as the thing's tree.
+    pub fn decl(&self, tree: usize, thing: u32, index: usize) -> Option<&Decl<'d>> {
+        let doc = self.trees.get(tree)?;
+        if thing == doc.root()
+            && let Some(param) = self.root_params(tree).and_then(|params| params.get(index))
+        {
+            return Some(param);
+        }
+        self.thing(tree, thing)?.decls.get(index)
+    }
+
+    fn tree_path(&self, tree: usize) -> Option<String> {
+        self.trees.get(tree).and_then(|t| self.files.get(t.file)).map(|d| d.path.clone())
+    }
+
+    /// Notes a read of a root's interface when it is another file's.
+    fn read_root(&self, doc: &TreeDoc<'d>, read: impl FnOnce(String, String) -> Read) {
+        if let Some((walked, reads)) = &mut *self.reads.borrow_mut()
+            && *walked != doc.file
+            && let Some(file) = self.files.get(doc.file)
+        {
+            reads.insert(read(file.path.clone(), doc.name.clone()));
+        }
+    }
+}
+
+/// The root thing named `name` of a file's trees, when it is the only one:
+/// of two, a read cannot tell which the walk read.
+fn root_named<'f>(file: &'f File, name: &str) -> Option<&'f Thing> {
+    match file {
+        File::Thing(tree) => tree.root().filter(|root| root.name == name),
+        File::Page(page) => {
+            let mut named = page.trees.iter().filter_map(ThingTree::root).filter(|root| root.name == name);
+            named.next().filter(|_| named.next().is_none())
+        }
+        _ => None,
+    }
+}
+
+/// What another file's walk reads of a root's parameters (`root_params`):
+/// each one's name, written type and whether it has a default.
+fn params(thing: &Thing) -> impl Iterator<Item = (Rc<str>, Option<Value>, bool)> + '_ {
+    declarations(thing)
+        .into_iter()
+        .take_while(|decl| decl.kind == DeclKind::Parameter)
+        .map(|decl| (decl.name, decl.entry.ty.clone(), decl.entry.value.is_some()))
+}
+
+/// The custom events a thing declares (`events.custom`).
+fn custom_events(thing: &Thing) -> &[EventDecl] {
+    match thing.property("events.custom").and_then(|m| m.value.as_node()) {
+        Some(Node::EventDeclarations { entries }) => entries,
+        _ => &[],
     }
 }
 

@@ -2117,3 +2117,102 @@ fn a_check_walks_again_where_a_name_it_read_changes() {
     assert!(diagnostics.iter().any(|d| d.file == "templates/c.dsn" && d.code == "D1104"), "{diagnostics:?}");
     super::VERIFY_CHECKS.with(|on| on.set(false));
 }
+
+/// 08 §8.1 item 3: a file that instances a template or navigates to a
+/// screen reads that root through its interface: its parameters, its
+/// custom events, the lines it reads and whether it writes others. An edit
+/// of the rest of the root leaves the file's walk standing; an edit of
+/// what it read walks it again, and so does a second root with the name.
+/// Each check gives what a whole check gives.
+#[test]
+fn a_check_walks_again_only_where_a_root_it_read_changes() {
+    use crate::syntax::document::{File, Package};
+
+    let parse = |path: &str, text: &str| crate::syntax::parse_file(path, text.as_bytes()).0;
+    let parsed = crate::syntax::parse_package(&[
+        ("package.dsn".to_string(), MANIFEST.as_bytes().to_vec()),
+        (
+            "pages/home.dsn".to_string(),
+            b"page home\n\nthing home\n  structure.screen: true\n  state.local: { $n = 0 }\n  interaction.keyboard.key(\"n\"): navigate detail\n\n  thing card\n    label: \"x\"\n    events.on.picked: set $n = 1\n    structure.instance: a\n"
+                .to_vec(),
+        ),
+        ("pages/detail.dsn".to_string(), b"page detail\n\nthing detail\n  structure.screen: true\n".to_vec()),
+    ])
+    .0
+    .unwrap();
+    // Template `a`: its parameters, its events (the click emits `go`), a
+    // focusable line and the rest.
+    let with = |package: &Package, params: &str, events: &str, rest: &str| {
+        let text = format!(
+            "thing a\n  structure.template: true\n  structure.parameters: {{ {params} }}\n  events.custom: [go, {events}]\n  interaction.pointer.click: emit go\n{rest}"
+        );
+        let Some(File::Thing(tree)) = parse("templates/a.dsn", &text) else { panic!("a template") };
+        let mut edited = package.clone();
+        edited.templates.insert("a".to_string(), tree);
+        edited
+    };
+    let page = |package: &Package, text: &str| {
+        let Some(File::Page(page)) = parse("pages/detail.dsn", text) else { panic!("a page") };
+        let mut edited = package.clone();
+        edited.pages.insert("detail".to_string(), page);
+        edited
+    };
+    let walked = |package: &Package| {
+        let before = super::WALKED_FILES.with(std::cell::Cell::get);
+        let diagnostics = super::checked(package).0;
+        (super::WALKED_FILES.with(std::cell::Cell::get) - before, diagnostics)
+    };
+    let home = |diagnostics: &[Diagnostic]| {
+        diagnostics.iter().filter(|d| d.file == "pages/home.dsn").map(|d| d.code).collect::<Vec<_>>()
+    };
+    // Each step changes one kind of read of the template's root.
+    super::VERIFY_CHECKS.with(|on| on.set(true));
+    super::clear_cache();
+    let first =
+        with(&parsed, "$label: text", "picked", "  content.text.value: \"Go\"\n  content.text.size: 12\n");
+    let (count, diagnostics) = walked(&first);
+    assert_eq!((count, home(&diagnostics)), (3, vec!["D5006"]), "{diagnostics:?}");
+    // Lines the page does not read, the value of a line it reads only to
+    // know it is written, and a declaration that is not a parameter.
+    let rest = "  content.text.size: 14\n  state.local: { $k = 0 }\n";
+    let unread = with(&parsed, "$label: text", "picked", &format!("  content.text.value: \"Run\"\n{rest}"));
+    let (count, diagnostics) = walked(&unread);
+    assert_eq!((count, home(&diagnostics)), (1, vec!["D5006"]), "{diagnostics:?}");
+    // Only whether a line is written: the instance shows nothing now.
+    let hidden = with(&parsed, "$label: text", "picked", rest);
+    let (count, diagnostics) = walked(&hidden);
+    assert_eq!((count, home(&diagnostics)), (2, Vec::<&str>::new()), "{diagnostics:?}");
+    // A line the page reads: the instance can be focused but is unnamed.
+    let reached = format!("  interaction.focus.focusable: true\n{rest}");
+    let focusable = with(&parsed, "$label: text", "picked", &reached);
+    let (count, diagnostics) = walked(&focusable);
+    assert_eq!((count, home(&diagnostics)), (2, vec!["D5002"]), "{diagnostics:?}");
+    // The custom events alone: the page handles one no longer declared.
+    let errors = |diagnostics: &[Diagnostic]| {
+        diagnostics.iter().filter(|d| d.file == "pages/home.dsn" && d.is_error()).count()
+    };
+    let renamed = with(&parsed, "$label: text", "chosen", &reached);
+    let (count, diagnostics) = walked(&renamed);
+    assert_eq!((count, home(&diagnostics).contains(&"D1601")), (2, true), "{diagnostics:?}");
+    let before = errors(&diagnostics);
+    // A parameter's type alone: the page's argument no longer fits.
+    let retyped = with(&parsed, "$label: number", "chosen", &reached);
+    let (count, diagnostics) = walked(&retyped);
+    assert_eq!((count, errors(&diagnostics)), (2, before + 1), "{diagnostics:?}");
+    // The screen the page navigates to, edited outside its parameters.
+    let shown = page(
+        &retyped,
+        "page detail\n\nthing detail\n  structure.screen: true\n  content.text.value: \"z\"\n",
+    );
+    let (count, diagnostics) = walked(&shown);
+    assert_eq!((count, home(&diagnostics).contains(&"D3001")), (1, false), "{diagnostics:?}");
+    // A second screen of that name, which the name now gives: the page
+    // needs its argument.
+    let doubled = page(
+        &shown,
+        "page detail\n\nthing detail\n  structure.screen: true\n  content.text.value: \"z\"\n\nthing detail\n  structure.screen: true\n  structure.parameters: { $id: number }\n",
+    );
+    let (count, diagnostics) = walked(&doubled);
+    assert_eq!((count, home(&diagnostics).contains(&"D3001")), (2, true), "{diagnostics:?}");
+    super::VERIFY_CHECKS.with(|on| on.set(false));
+}
