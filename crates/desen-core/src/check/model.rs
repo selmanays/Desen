@@ -124,9 +124,10 @@ pub(crate) struct Model<'d> {
 }
 
 /// What a walk of one file's trees read of other files: a name it looked
-/// up and the file that defines it (none when nothing does), or a file
-/// whose trees it read. A later check whose model gives the same reads,
-/// of the same prepared files, would walk that file the same way.
+/// up and the file that defines it (none when nothing does), or a file it
+/// read, the file a name gave included. A later check whose model gives
+/// the same reads, of the same prepared files, would walk that file the
+/// same way.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Read {
     Template(String, Option<String>),
@@ -339,12 +340,15 @@ impl<'d> Model<'d> {
 
     /// A variables collection by name.
     pub fn collection(&self, name: &str) -> Option<&'d crate::syntax::document::Collection> {
-        let found = self.files.iter().find_map(|doc| match &doc.file {
-            File::Variables(c) if c.name == name => Some((doc, c)),
+        let found = self.files.iter().enumerate().find_map(|(index, doc)| match &doc.file {
+            File::Variables(c) if c.name == name => Some((index, doc, c)),
             _ => None,
         });
-        self.read(|| Read::Collection(name.to_string(), found.map(|(doc, _)| doc.path.clone())));
-        found.map(|(_, c)| c)
+        self.read(|| Read::Collection(name.to_string(), found.map(|(_, doc, _)| doc.path.clone())));
+        found.map(|(index, _, c)| {
+            self.read_file(index);
+            c
+        })
     }
 
     pub fn tree(&self, index: usize) -> Option<&TreeDoc<'d>> {
@@ -380,13 +384,13 @@ impl<'d> Model<'d> {
         }
     }
 
-    /// Whether `read` gives what it gave when it was recorded: the same file
-    /// for a name, and each file as the `same` test says.
+    /// Whether `read` gives what it gave when it was recorded: a name, the
+    /// same file or none; a file, what the `same` test says. A name read
+    /// that found a file also read that file, so the file's own read tells
+    /// whether its content stands.
     pub fn gives(&self, read: &Read, same: impl Fn(&str) -> bool) -> bool {
         let path = |index: usize| self.files.get(index).map(|doc| doc.path.as_str());
-        let named = |found: Option<&str>, recorded: &Option<String>| {
-            found == recorded.as_deref() && recorded.as_deref().is_none_or(&same)
-        };
+        let named = |found: Option<&str>, recorded: &Option<String>| found == recorded.as_deref();
         match read {
             Read::Template(name, file) => named(
                 self.templates.get(name).and_then(|&t| self.trees.get(t)).and_then(|t| path(t.file)),

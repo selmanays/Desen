@@ -11,6 +11,7 @@ use super::model::{DeclKind, FileDoc, Model, ThingInfo, file_docs, member_id, un
 use super::types::Place;
 use super::typing::Typing;
 use super::{At, Checker, Cx, EventTy, Site, list_items, record_entries};
+use crate::base::sha256::Digest;
 use crate::diag::{Diagnostic, Edit, EditOp, Fix, sort_and_dedup};
 use crate::syntax::document::{File, FileKind, Member, Package, ThingTree, TypeDecl};
 use crate::syntax::node::Node;
@@ -224,8 +225,11 @@ fn check_prepared(
     let normal = normal_package(package, &docs);
     #[cfg(test)]
     verify_prepared(package, &prepared, &normal, &marks, canonical.then_some(printable));
-    let canonical = (printable && docs.iter().all(|doc| !doc.text.text().is_empty()))
-        .then(|| super::canonical_key(docs.iter().map(|doc| (doc.path.as_str(), doc.text.text()))));
+    let canonical = (printable && docs.iter().all(|doc| !doc.text.text().is_empty())).then(|| {
+        super::canonical_key(
+            prepared.iter().map(|file| (file.doc.path.as_str(), file.digest, file.doc.text.text().len())),
+        )
+    });
     let mut out = Vec::new();
     let types = build_types(&docs, &mut out);
     let mut model = Model::new(&docs);
@@ -257,6 +261,15 @@ fn check_prepared(
     checker.persistence_keys();
     checker.normal_form(&marks);
     checker.unprintable(&docs);
+    // A whole check replays each write as it makes it: the facts are those
+    // the writes set directly.
+    #[cfg(test)]
+    if base.is_none() {
+        assert!(
+            checker.statics.same_facts(&checker.direct),
+            "the replayed facts differ from those set directly"
+        );
+    }
     out.append(&mut checker.out);
     sort_and_dedup(&mut out);
     (((out, normal, checker.take_typing()), canonical), Kept { files: prepared, walks })
@@ -331,13 +344,15 @@ fn reusable(base: Base<'_>, doc: &Rc<FileDoc>, model: &Model<'_>, docs: &[Rc<Fil
 // ---- Prepared files (08 §8.1 item 3) ------------------------------------------
 
 /// One file prepared for a check: its normal form and canonical text (its
-/// `FileDoc`), the normal-form marks of its written form, and whether its
-/// written values nest too deep to print. A later check whose written file
-/// is unchanged reuses all of it, the very nodes included: the text's spans
-/// and the walk's static facts are keyed by their addresses.
+/// `FileDoc`), the digest of the text, the normal-form marks of its written
+/// form, and whether its written values nest too deep to print. A later
+/// check whose written file is unchanged reuses all of it, the very nodes
+/// included: the text's spans and the walk's static facts are keyed by
+/// their addresses.
 #[derive(Clone)]
 pub(super) struct Prepared {
     doc: Rc<FileDoc>,
+    digest: Digest,
     marks: Vec<Mark>,
     too_deep: bool,
 }
@@ -446,7 +461,8 @@ fn prepare_file(path: String, written: Written<'_>) -> Prepared {
         Some((text, spans)) => TextMap::new(text, spans),
         None => TextMap::empty(),
     };
-    Prepared { doc: Rc::new(FileDoc { path, file, text }), marks, too_deep }
+    let digest = super::text_digest(text.text());
+    Prepared { doc: Rc::new(FileDoc { path, file, text }), digest, marks, too_deep }
 }
 
 /// The normal-form marks of the prepared files, file by file.

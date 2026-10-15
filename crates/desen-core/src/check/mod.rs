@@ -62,7 +62,7 @@ pub(crate) use types::screen_size_type;
 pub use typing::{EachKey, Typing};
 pub use value::{CheckedValue, check_value, diagnostic_json, diagnostics_value};
 
-use crate::base::sha256::{Digest, Sha256};
+use crate::base::sha256::{Digest, Sha256, sha256};
 use crate::diag::{Diagnostic, Location, Severity, code_info};
 use crate::eval::Statics;
 use crate::syntax::SpanKind;
@@ -96,7 +96,8 @@ struct Entry {
     kept: package::Kept,
 }
 
-/// The canonical files' hash before final padding, and their byte cost.
+/// The canonical files' hash before final padding (`canonical_hash`), and
+/// their byte cost.
 struct Canonical {
     digest: Digest,
     prefix: Sha256,
@@ -140,6 +141,15 @@ thread_local! {
     pub(crate) static VERIFIED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// How many files' trees a check walked.
     pub(crate) static WALKED_FILES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How many bytes of canonical text checks hashed.
+    pub(crate) static HASHED_TEXT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The digest of a canonical text.
+pub(crate) fn text_digest(text: &str) -> Digest {
+    #[cfg(test)]
+    HASHED_TEXT.with(|n| n.set(n.get() + text.len()));
+    sha256(text.as_bytes())
 }
 
 /// Empties this thread's cache of checked documents.
@@ -195,12 +205,14 @@ fn verify(
     let counters = (
         PREPARED_FILES.with(std::cell::Cell::get),
         WALKED_FILES.with(std::cell::Cell::get),
+        HASHED_TEXT.with(std::cell::Cell::get),
         crate::syntax::printer::FILE_PRINTS.with(std::cell::Cell::get),
     );
     let (((diagnostics, normal, typing), whole), _) = package::check_canonical(package, None);
     PREPARED_FILES.with(|n| n.set(counters.0));
     WALKED_FILES.with(|n| n.set(counters.1));
-    crate::syntax::printer::FILE_PRINTS.with(|n| n.set(counters.2));
+    HASHED_TEXT.with(|n| n.set(counters.2));
+    crate::syntax::printer::FILE_PRINTS.with(|n| n.set(counters.3));
     assert_eq!(typed.0, &diagnostics[..], "the diagnostics differ from a whole check");
     assert!(typed.1 == &normal, "the normal form differs from a whole check");
     if canonical.is_some() {
@@ -244,7 +256,9 @@ pub(crate) fn prepared_check(package: &Package) -> Option<PreparedCheck> {
 }
 
 pub(crate) fn checked_typed(package: &Package, printed: &Printed) -> Rc<Checked> {
-    let canonical = canonical_key(printed.files.iter().map(|(path, text)| (path.as_str(), text.as_str())));
+    let canonical = canonical_key(
+        printed.files.iter().map(|(path, text)| (path.as_str(), text_digest(text), text.len())),
+    );
     let found = CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
         let at = cache
@@ -468,6 +482,10 @@ pub(crate) struct Checker<'a> {
     /// While one file's trees are walked: what the walk records, in order,
     /// so that a later check can record it again without the walk.
     pub writes: Option<Vec<typing::Write>>,
+    /// The facts as every write sets them directly, apart from the journal
+    /// and its replay: what a whole check's `statics` must hold.
+    #[cfg(test)]
+    pub direct: Statics,
 }
 
 /// Values nest at most 128 deep (01 §2); this leaves room for the walk.
@@ -495,6 +513,8 @@ impl<'a> Checker<'a> {
             typing: None,
             statics: Statics::default(),
             writes: None,
+            #[cfg(test)]
+            direct: Statics::default(),
         }
     }
 
@@ -562,16 +582,25 @@ impl<'a> Checker<'a> {
     }
 }
 
-fn canonical_key<'a>(files: impl Iterator<Item = (&'a str, &'a str)>) -> Canonical {
+fn canonical_key<'a>(files: impl Iterator<Item = (&'a str, Digest, usize)>) -> Canonical {
+    let (hash, bytes) = canonical_hash(files);
+    Canonical { digest: hash.clone().finish(), prefix: hash, bytes }
+}
+
+/// The hash of a package's canonical files before final padding, and their
+/// byte cost, from each file's path, the digest of its text and the text's
+/// length: a check that printed one file again hashes only that file's
+/// text.
+pub(crate) fn canonical_hash<'a>(files: impl Iterator<Item = (&'a str, Digest, usize)>) -> (Sha256, u64) {
     let mut hash = Sha256::new();
     let mut bytes = 0;
-    for (path, text) in files {
-        for part in [path.as_bytes(), &[0], text.as_bytes(), &[0]] {
+    for (path, digest, length) in files {
+        for part in [path.as_bytes(), &[0], &digest, &[0]] {
             hash.update(part);
         }
-        bytes += text.len() as u64;
+        bytes += length as u64;
     }
-    Canonical { digest: hash.clone().finish(), prefix: hash, bytes }
+    (hash, bytes)
 }
 
 fn remember(package: &Package, canonical: Canonical, checked: Rc<Checked>, kept: package::Kept) {

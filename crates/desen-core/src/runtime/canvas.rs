@@ -23,7 +23,7 @@ use super::{NoHost, Runtime, apply_update, evaluate, globals, mount, props, writ
 use crate::base::bytes::Count;
 use crate::base::hash::{WordMap, WordSet};
 use crate::base::rng::SplitMix64;
-use crate::base::sha256::{Digest, Sha256};
+use crate::base::sha256::Digest;
 use crate::compile::{Def, DefId, LayerKind, Program};
 use crate::diag::Diagnostic;
 use crate::eval::diagnostic_value;
@@ -1486,14 +1486,12 @@ fn compile(document: &Value) -> EvalResult<(Rc<Compiled>, u64)> {
             let printed = crate::syntax::lines::print_package(&written.package).ok_or_else(|| {
                 EvalError::new("R7005", "The document has a node with no normal form (D6204).")
             })?;
-            let mut hash = Sha256::new();
-            let mut bytes = 0u64;
-            for (path, text) in &printed.files {
-                for part in [path.as_bytes(), &[0], text.as_bytes(), &[0]] {
-                    hash.update(part);
-                }
-                bytes += text.len() as u64;
-            }
+            let (hash, bytes) = crate::check::canonical_hash(
+                printed
+                    .files
+                    .iter()
+                    .map(|(path, text)| (path.as_str(), crate::check::text_digest(text), text.len())),
+            );
             (hash, bytes, CheckedFiles::Printed(printed))
         }
     };

@@ -185,6 +185,10 @@ impl Checker<'_> {
 
     /// Records `write`, and keeps it while a file's walk is recorded.
     fn write(&mut self, write: Write) {
+        #[cfg(test)]
+        if let Write::Fact(at, _, fact) = &write {
+            set_directly(&mut self.direct, at, fact);
+        }
         self.replay(std::slice::from_ref(&write));
         if let Some(writes) = &mut self.writes {
             writes.push(write);
@@ -225,6 +229,22 @@ impl Checker<'_> {
         let mut typing = self.typing.take().unwrap_or_default();
         typing.statics = std::mem::take(&mut self.statics);
         typing
+    }
+}
+
+/// Sets a fact the way the checker set each one before walks were kept:
+/// a test of type `any`, a cast, a call form and a `copy` operand add the
+/// node's facts; the others change only facts the node already has.
+#[cfg(test)]
+fn set_directly(statics: &mut Statics, at: &Value, fact: &Fact) {
+    match fact {
+        Fact::AnyTest(true) => statics.entry(at).into_iter().for_each(|s| s.any_test = true),
+        Fact::AnyTest(false) => statics.recorded(at).into_iter().for_each(|s| s.any_test = false),
+        Fact::Coalesce(Some(ty)) => statics.entry(at).into_iter().for_each(|s| s.coalesce = Some(ty.clone())),
+        Fact::Coalesce(None) => statics.recorded(at).into_iter().for_each(|s| s.coalesce = None),
+        Fact::Call(Some(call)) => statics.entry(at).into_iter().for_each(|s| s.call = Some(call.clone())),
+        Fact::Call(None) => statics.recorded(at).into_iter().for_each(|s| s.call = None),
+        Fact::CopyHandle(deferred) => statics.entry(at).into_iter().for_each(|s| s.copy_handle = *deferred),
     }
 }
 

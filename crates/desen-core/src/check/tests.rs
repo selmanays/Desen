@@ -2012,8 +2012,8 @@ fn a_check_walks_again_only_what_an_edit_can_change() {
 }
 
 /// 08 §8.1 item 3: a walk is walked again when a name it read gives
-/// another file than it gave, a screen or template that was missing
-/// included, or when a collection it read changed; a walk reused reports
+/// another file than it gave, a screen, template or collection that was
+/// missing included, or when a file it read changed; a walk reused reports
 /// what it reported. Each check gives what a whole check gives.
 #[test]
 fn a_check_walks_again_where_a_name_it_read_changes() {
@@ -2029,7 +2029,8 @@ fn a_check_walks_again_where_a_name_it_read_changes() {
         ),
         (
             "templates/c.dsn".to_string(),
-            b"thing c\n  structure.template: true\n  content.text.size: var(color.size)\n".to_vec(),
+            b"thing c\n  structure.template: true\n  content.text.size: var(color.size)\n  content.text.value: var(words.hello)\n"
+                .to_vec(),
         ),
         ("templates/e.dsn".to_string(), b"thing e\n  structure.template: true\n  content.text.value: \"e\"\n".to_vec()),
         ("variables/color.dsn".to_string(), b"variables color: number\n  size: 1\n  gap: 2\n".to_vec()),
@@ -2041,9 +2042,10 @@ fn a_check_walks_again_where_a_name_it_read_changes() {
         let diagnostics = super::checked(package).0;
         (super::WALKED_FILES.with(std::cell::Cell::get) - before, diagnostics)
     };
-    let home_errors = |diagnostics: &[Diagnostic]| {
-        diagnostics.iter().filter(|d| d.file == "pages/home.dsn" && d.is_error()).count()
+    let errors = |diagnostics: &[Diagnostic], file: &str| {
+        diagnostics.iter().filter(|d| d.file == file && d.is_error()).count()
     };
+    let home_errors = |diagnostics: &[Diagnostic]| errors(diagnostics, "pages/home.dsn");
     super::VERIFY_CHECKS.with(|on| on.set(true));
     super::clear_cache();
     let (whole, diagnostics) = walked(&parsed);
@@ -2060,6 +2062,7 @@ fn a_check_walks_again_where_a_name_it_read_changes() {
     unrelated.templates.insert("e".to_string(), e);
     let (count, diagnostics) = walked(&unrelated);
     assert_eq!((count, home_errors(&diagnostics)), (1, 2), "{diagnostics:?}");
+    assert_eq!(errors(&diagnostics, "templates/c.dsn"), 1, "{diagnostics:?}");
     // The template the page instances comes to exist: the page is walked
     // again, and so is the new file.
     let mut template = unrelated.clone();
@@ -2091,8 +2094,19 @@ fn a_check_walks_again_where_a_name_it_read_changes() {
     moved.pages.insert("zz".to_string(), zz);
     let (count, diagnostics) = walked(&moved);
     assert_eq!((count, home_errors(&diagnostics)), (2, 1), "{diagnostics:?}");
+    // The collection a template reads comes to exist: only the template
+    // is walked again.
+    let mut words = moved.clone();
+    let Some(File::Variables(added)) =
+        parse("variables/words.dsn", "variables words: text\n  hello: \"hi\"\n")
+    else {
+        panic!("a collection")
+    };
+    words.variables.insert("words".to_string(), added);
+    let (count, diagnostics) = walked(&words);
+    assert_eq!((count, errors(&diagnostics, "templates/c.dsn")), (1, 0), "{diagnostics:?}");
     // A collection a walk read loses the entry it read.
-    let mut collection = moved.clone();
+    let mut collection = words.clone();
     let Some(File::Variables(color)) = parse("variables/color.dsn", "variables color: number\n  gap: 2\n")
     else {
         panic!("a collection")

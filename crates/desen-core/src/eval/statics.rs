@@ -98,6 +98,13 @@ impl Statics {
         self.nodes.get(&address).map(|(_, statics)| statics)
     }
 
+    /// Whether both tables hold the same facts on the same nodes.
+    #[cfg(test)]
+    pub(crate) fn same_facts(&self, other: &Statics) -> bool {
+        self.nodes.len() == other.nodes.len()
+            && self.addresses().all(|(address, facts)| other.at(address) == Some(facts))
+    }
+
     /// The facts of `node`.
     pub fn get(&self, node: &Node) -> Option<&NodeStatics> {
         self.nodes.get(&span_addr(node)).map(|(_, statics)| statics)

@@ -2650,9 +2650,9 @@ fn the_apps_templates_follow_every_constant_edit_as_opening_them_would() {
     assert!(in_place > 20, "only {in_place} edits updated a kept drawing");
 }
 
-/// 08 §8.1 item 3: a check after an edit prepares again only the file the
-/// edit changed, and walks again only the trees an edit can change; the
-/// rest comes from the check before. The editor remembers a command's
+/// 08 §8.1 item 3: a check after an edit prepares and hashes again only the
+/// file the edit changed, and walks again only the trees an edit can
+/// change; the rest comes from the check before. The editor remembers a command's
 /// result, so the next command starts from it.
 #[test]
 fn a_check_after_an_edit_prepares_only_the_file_it_changed() {
@@ -2664,14 +2664,18 @@ fn a_check_after_an_edit_prepares_only_the_file_it_changed() {
     // turns into itself. Each starts from the result of the one before.
     let mut counts = Vec::new();
     let mut walks = Vec::new();
+    let mut hashes = Vec::new();
+    let hashed = || crate::check::HASHED_TEXT.with(std::cell::Cell::get);
     for (line, value) in changed_constants(&document, "editor-workspace") {
         let command = record(&[("op", Value::symbol("set")), ("target", text(&line)), ("value", value)]);
         let before = prepared();
         let walked = crate::check::WALKED_FILES.with(std::cell::Cell::get);
+        let text = hashed();
         let (done, _) = crate::editor::run_command(&document, &command, None, None).unwrap();
         let edited = field(&done, "document");
         if field(&done, "refusal") == Value::None && !edited.same(&document) {
             walks.push(crate::check::WALKED_FILES.with(std::cell::Cell::get) - walked);
+            hashes.push(hashed() - text);
             counts.push(prepared() - before);
             document = edited;
         }
@@ -2688,6 +2692,15 @@ fn a_check_after_an_edit_prepares_only_the_file_it_changed() {
     };
     let with_trees = files("pages") + files("templates");
     assert!(walks.iter().all(|walked| (1..with_trees).contains(walked)), "{walks:?} of {with_trees}");
+    // And it hashes the text of the file it printed, not the whole
+    // document's canonical text.
+    crate::check::clear_cache();
+    let whole = hashed();
+    let written = crate::eval::package_map::written_value(&document).unwrap();
+    let bytes = crate::check::checked(&written.package).1.unwrap();
+    let whole = hashed() - whole;
+    assert_eq!(whole as u64, bytes, "a whole check hashes every file's text");
+    assert!(hashes.iter().all(|text| (1..whole).contains(text)), "{hashes:?} of {whole}");
 }
 
 /// 08 §8.1 item 3: a check that reuses the files of the check before gives
