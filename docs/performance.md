@@ -35,12 +35,12 @@ Her komut bütün paketi baştan normalleştiriyor, yazdırıyor, hash'liyor ve 
 
 | Ölçüm | d767df18 | e3177afd | 66e7c375 | ded4d4e3 | cdc9efd7 | Bütçe |
 |---|---:|---:|---:|---:|---:|---|
-| Property kaydı | 60,50–61,14 | 52,93–54,11 | 51,28–51,71 | 50,91–55,47 | 46,53–46,95 | ≤50, **geçiyor** |
-| Seçim | | 13,14–13,71 | 13,34–13,77 | 13,13–13,60 | 13,22–13,38 | ≤16 |
-| Editöre dönüş | | 357,9–360,1 | 353,9–359,3 | 358,99–363,01 | 351,15–357,14 | ≤100, açık |
+| Property kaydı | 60,50–61,14 | 52,93–54,11 | 51,28–51,71 | 50,91–55,47 | 46,53–46,95 | ≤50: yalnız cdc9efd7 geçiyor |
+| Seçim | | 13,14–13,71 | 13,34–13,77 | 13,13–13,60 | 13,22–13,38 | ≤16: hepsi geçiyor |
+| Editöre dönüş | | 357,9–360,1 | 353,9–359,3 | 358,99–363,01 | 351,15–357,14 | ≤100: hiçbiri geçmiyor, açık |
 
 - **ded4d4e3 (hash).** Kazancı gürültüden ayrılmadı: aynı turlarda 66e7c375 51,33–51,60 ms ölçüldü.
-- **cdc9efd7 (kök arayüzü okumaları).** Kayıt beş turun beşinde 50 ms'nin altında kaldı. Bundan önceki 3 turluk koşuda da üçünde geçti; o koşunun ilk iki turu mutasyonların hemen ardından, 5 dk yük 6–9 iken koştu (`memory/ab-f/`).
+- **cdc9efd7 (kök arayüzü okumaları).** Kayıt beş turun beşinde 50 ms'nin altında kaldı. Bundan önceki 3 turluk koşuda da üçünde geçti; o koşunun ilk iki turu mutasyonların hemen ardından, 5 dk yük 6–9 iken koştu (`memory/ab-f/`). O koşuda cdc9efd7'nin dönüşü iki turda 402,12 ve 477,00 ms ölçüldü. Sessiz tekrarda bu sıçrama görülmedi; nedeni kanıtlanmadı.
 
 **Kalan iş (tanı, kabul değil).**
 - **Kayıt döngüsü profili** (66e7c375, macOS `sample`; paylar `Engine::send`'e göre, örtüşür):
