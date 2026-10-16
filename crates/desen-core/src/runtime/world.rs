@@ -867,6 +867,11 @@ pub(crate) struct Canvas {
     pub environments: Record,
     /// Each evaluated copy inherits its independent root's environment.
     pub contexts: BTreeMap<CopyId, Rc<CanvasEnvironment>>,
+    /// What the drawing read of `environments` (08 §9.1): by independent
+    /// root identity and readout path, the value and whether the calling
+    /// engine gave it, so that a kept drawing is used again for another
+    /// scope only where it reads the same, from the same place.
+    pub context_reads: BTreeMap<(Rc<str>, &'static str), (Value, bool)>,
     /// Root parameters by name, without `$`.
     pub arguments: Record,
     /// `"<runtime identity>@state.local:$x"` → value.
@@ -900,9 +905,28 @@ pub(crate) struct Canvas {
 
 #[derive(Debug, Clone)]
 pub(crate) struct CanvasEnvironment {
+    /// The independent root's runtime identity.
+    pub identity: Rc<str>,
     pub values: desen_frame::message::EnvironmentValues,
     pub update: desen_frame::message::EnvironmentUpdate,
     pub readouts: BTreeMap<&'static str, Value>,
+}
+
+impl CanvasEnvironment {
+    /// The environment an independent root reads on a canvas (08 §9.1): its
+    /// runtime identity's entry of `scope.environments`, if any, merged
+    /// over the drawing's own environment.
+    pub fn of(
+        identity: Rc<str>,
+        environment: Option<&desen_frame::message::EnvironmentValues>,
+        entry: Option<&Value>,
+    ) -> CanvasEnvironment {
+        let update = super::globals::environment_update(entry.unwrap_or(&Value::None));
+        let mut values = environment.cloned().unwrap_or_else(super::globals::default_environment);
+        super::apply_update(&mut values, &update);
+        let readouts = super::globals::environment_readouts(&values).into_iter().collect();
+        CanvasEnvironment { identity, values, update, readouts }
+    }
 }
 
 impl Canvas {
@@ -912,6 +936,7 @@ impl Canvas {
         let Canvas {
             environments,
             contexts,
+            context_reads,
             arguments,
             states,
             example_states,
@@ -930,6 +955,11 @@ impl Canvas {
             .map(|record| record.heap_bytes(seen))
             .sum::<usize>()
             + Count::Most.map(contexts.len(), size_of::<CopyId>(), size_of::<Rc<CanvasEnvironment>>())
+            + Count::Most.map(
+                context_reads.len(),
+                size_of::<(Rc<str>, &'static str)>(),
+                size_of::<(Value, bool)>(),
+            )
             + Count::Most.map(example_states.len(), size_of::<Rc<str>>(), size_of::<(DefId, Value)>())
             + Count::Most.set(mount_reads.len(), size_of::<&'static str>())
             + Count::Most.map(roots.len(), size_of::<ThingRef>(), size_of::<Vec<NodeId>>())
@@ -938,11 +968,15 @@ impl Canvas {
             if seen.insert(Rc::as_ptr(context) as *const u8 as usize) {
                 total += 2 * size_of::<usize>()
                     + size_of::<CanvasEnvironment>()
+                    + Value::text_bytes(&context.identity, seen)
                     + environment_bytes(&context.values)
                     + update_bytes(&context.update)
                     + Count::Most.map(context.readouts.len(), size_of::<&'static str>(), size_of::<Value>())
                     + context.readouts.values().map(|value| value.heap_bytes(seen)).sum::<usize>();
             }
+        }
+        for ((identity, _), (value, _)) in context_reads {
+            total += Value::text_bytes(identity, seen) + value.heap_bytes(seen);
         }
         for (name, (_, value)) in example_states {
             total += Value::text_bytes(name, seen) + value.heap_bytes(seen);

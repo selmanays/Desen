@@ -323,13 +323,12 @@ impl Scope<'_, '_> {
                 continue;
             }
             let identity = super::mount::identity_of(self.cx, slot, &current.key, slot.def);
-            let environment = self.cx.w.canvas.as_ref()?.environments.get(&identity).cloned();
-            let update = super::globals::environment_update(&environment.unwrap_or(Value::None));
-            let mut values =
-                self.cx.w.environment_values.clone().unwrap_or_else(super::globals::default_environment);
-            super::apply_update(&mut values, &update);
-            let readouts = super::globals::environment_readouts(&values).into_iter().collect();
-            break Rc::new(CanvasEnvironment { values, update, readouts });
+            let entry = self.cx.w.canvas.as_ref()?.environments.get(&identity).cloned();
+            break Rc::new(CanvasEnvironment::of(
+                identity,
+                self.cx.w.environment_values.as_ref(),
+                entry.as_ref(),
+            ));
         };
         let canvas = self.cx.w.canvas.as_mut()?;
         for copy in copies {
@@ -347,8 +346,15 @@ impl Scope<'_, '_> {
             && let Some(context) = self.canvas_environment(receiver)
             && let Some(value) = context.readouts.get(path)
         {
-            if super::globals::from_engine(path, &context.update) {
+            let engine = super::globals::from_engine(path, &context.update);
+            if engine {
                 super::props::global(self.cx, self.g, path)?;
+            }
+            if let Some(canvas) = self.cx.w.canvas.as_mut() {
+                canvas
+                    .context_reads
+                    .entry((context.identity.clone(), path))
+                    .or_insert_with(|| (value.clone(), engine));
             }
             return Ok(value.clone());
         }

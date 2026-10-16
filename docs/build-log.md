@@ -2,6 +2,14 @@
 
 Desen'in geliştirilmesinde yapılanların kısa kaydı. En yeni kayıt en üsttedir.
 
+## 2026-10-16
+
+**06:29 — Editöre dönüş ~51 ms kısaldı; 100 ms hâlâ açık.** Tutulan çizim artık okumadığı `scope.environments` girdilerinden bağımsız ([performans](performance.md), 16 Ekim).
+- **Ölçüm.** Release, yük kapılı, 5 tur: dönüş ortancası 352,94 ms'den 301,91 ms'ye indi. Kayıt ve seçim değişmedi, bütçe içinde.
+- **Testler ve mutasyonlar.** İki yeni test tabanda düşüyor. Beklenen 10 mutasyonun 10'u yakalanıyor; D11 hayatta kaldı, bu eşdeğerlik kanıtı değil.
+- **Tanı kapısı.** trace21'in kapı kuralı sonuç görülmeden yazıldı.
+- **İnceleme.** Codex'in ve çok-ajanlı incelemelerin bulduğu iki fixture hatası (D3004, D6106) ve iki test açığı kapatıldı.
+
 ## 2026-10-15
 
 **23:14 — Property kaydı 50 ms'nin altında.** Denetim artık değişebileni hazırlıyor ve yürüyor ([performans](performance.md), 15 Ekim):

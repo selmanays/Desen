@@ -2,6 +2,20 @@
 
 Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğrusunu söyleyen kaynak. En yeni ders en üsttedir.
 
+## 2026-10-16 — Test fixture'ı da geçerli bir Desen olmalı
+
+**Hata.** Çizim anahtarı testinin fixture'larında iki dil kuralını çiğnedim:
+- `existence.mounted` içinde `self` okudum. Spec 05 bunu yasaklar (D3004). Çok-ajanlı karşı-inceleme yakaladı.
+- Kökleri ekran yapmadım. Manifestin `entry: home` girdisi bu yüzden D6106 verdi. Belge hep Error taşıdığı için takip reddedildi ve aday kendi testinde düştü. Sonuç sıfırdan açılışla eşit olduğu için oracle hatayı göstermedi. Codex buldu.
+
+**Kural.** Yeni bir testin her fixture'ı gerçek checker'la sınanır; test de fixture'ın diagnostic vermediğini doğrular. Bir fixture yazılmadan önce kullandığı her satırın normatif kuralı okunur.
+
+## 2026-10-16 — Anlık CPU değeri süren yük değildir
+
+**Hata.** Bir sürecin `ps` ile alınan %CPU örneğini (%262) süren bir yük gibi raporladım. Codex toplam CPU süresine baktı: o süreç bir çekirdeğin ortalama ~%29'unu kullanıyordu.
+
+**Kural.** Süren yük, toplam CPU süresinin geçen süreye oranıyla raporlanır. Anlık örnek yalnız anlık bir değer olarak yazılır.
+
 ## 2026-10-15 — Bir okumanın karşılaştırması, okunanı aynı kuralla bulmalı
 
 **Hata.** Başka bir dosyanın kökünden okunanı yalnız dosya ve kök adıyla kaydettim. Yeniden kullanımda kökü ilk eşleşmeyle buldum; oysa model aynı adın son ekran kökünü kullanıyordu. Bir sayfada aynı adlı iki kök olunca, yeniden kullanılan denetim bütün denetimden farklı olabilirdi. Önceki tabanda bu durum dosya okumasıyla yakalanıyordu; hatayı benim değişikliğim getirdi. Çok-ajanlı karşı-inceleme buldu.

@@ -8,6 +8,41 @@ Son güncelleme: 2026-10-15
 
 27 Eylül ölçümleri [build-log.md](build-log.md)'dedir (11:24): 10.000 öğede açılış 3,8 sn, kaydırma 371 ms, bellek 1,2 GB. Engine her mount edilmiş thing için iş yapıyordu; sanallaştırma yerleşimi ve çizimi atlıyor, öğeleri kurmayı atlamıyordu. Aşağıdaki yol haritası bu daha büyük işi kapsar.
 
+## 16 Ekim — Tutulan çizim okumadığı ortam girdilerinden bağımsız
+
+Dönüşte `editor-workspace` çizimleri yeniden açılıyordu. Anahtar bütün `scope`'u, dolayısıyla bütün `scope.environments` haritasını karşılaştırıyordu. Bu harita, board'daki her mount edilmiş çocuğun sınırlarını taşır. 08 §9.1'e göre saklanan ağaçlar sonucu, diagnostic'leri ve maliyeti değiştirmez.
+
+- **Okuma kaydı.** Çizim, bir bağımsız kökün ortamından okuduğu her readout'u değeriyle ve kaynağıyla kaydeder. Kaynak, kökün girdisi ya da çağıran motordur.
+- **Daraltılmış anahtar.** Tutulan çizim iki koşulda kullanılır:
+  - scope yalnız `environments` girdilerinde ayrılıyordur; haritanın verilmiş ya da boş olması iki tarafta aynıdır;
+  - kaydedilen her okuma, yeni haritadan aynı değeri aynı kaynaktan verir.
+
+  Kaynak farklıysa ıskalanır, çünkü kökün girdisinden gelen bir değer motor hücresine bağımlılık kurmamıştır.
+- **Yeni scope.** İsabette runtime yeni haritayı okur: harita yenilenir, bağlamlar boşaltılır, anahtarın scope'u değişir, eski scope bırakılanlara girer.
+- **Bellek.** Yeni scope üst sayımla eklenir, eskisi alt sayımla düşülür. Türlerle paylaşılan anahtar metinleri hiç düşülmez. Bu yüzden her isabet yaklaşık 624 B'lık kalıcı bir üst hesap fazlası bırakır; `doubled()` bunu 2× ile sınırlar. Bu değer inceleme tahminidir; iki şüpheci doğruladı.
+
+**Tanı (kabul değil).** trace21 (cdc9efd7 + gözlemci, tek koşu, tick 351,19 ms):
+- Dönüş tick'inde 3 ıskalama var; üçü de `templates/editor-workspace.dsn#editor-workspace`, derinlik 1.
+- Her ıskalama için tutulan çizimler arasında yalnız `scope.environments`'ta ayrılan 2, 1 ve 2 aday var.
+- Kapı kuralı sonuç görülmeden yazıldı (`target/claude-perf/proof-drawkey/classify-trace21.py`).
+
+**Doğruluk.**
+- İki yeni test var: ortam okumaları ve ağırlık. Tabanda önceden yazılan satırlarda düşerler; diğer 1394 test geçer.
+- Adayda şunlar geçti: tam core (1396/0/3), app_web (141/0/3), release core testleri, fmt ve Clippy.
+- D1–D10'un her biri beklenen testle yakalanıyor. D11 (ilk okuma yerine son okumanın tutulması) hayatta kaldı; eşdeğerlik kanıtı sayılmadı.
+- İlk aday koşusu fixture hatasıyla durdu. Fixture'lar D6106 taşıyordu (girdi bir ekran değildi), bu yüzden takip Error nedeniyle reddediliyordu. Fixture'lar artık gerçek checker'la sınanıyor.
+
+**Ölçüm.** Release, yük kapılı (1 dk yük <3), dönüşümlü, 5 tur, ortanca ms. İki ikili aynı ağaçta ve aynı hedefte derlendi (`target/claude-perf/memory/ab-dk/`):
+
+| Ölçüm | cdc9efd7 | + çizim anahtarı | Bütçe |
+|---|---:|---:|---|
+| Property kaydı | 45,92–46,92 | 45,77–46,60 | ≤50: ikisi de 5/5 |
+| Seçim | 13,02–13,12 | 12,90–13,14 | ≤16: ikisi de 5/5 |
+| Editöre dönüş | 348,50–353,94 | 298,92–304,50 | ≤100: ikisi de 0/5, açık |
+
+- Dönüş her turda 46,85–54,02 ms kısaldı; ortanca 352,94'ten 301,91 ms'ye indi. Kayıt ve seçimdeki fark gürültü düzeyinde.
+- "Dönüş" yalnız property satırından `editor-workspace`'e dönülen tick'tir. Soğuk web yüklemesi ve fiziksel kaydırma/FPS ayrı ölçülür.
+
 ## 15 Ekim — Denetim yalnız değişebileni hazırlar ve yürür
 
 Her komut bütün paketi baştan normalleştiriyor, yazdırıyor, hash'liyor ve bütün ağaçları yürüyordu. 08 §8.1 madde 3'e göre denetim dosya başına önbelleklenir.

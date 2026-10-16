@@ -18,7 +18,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use super::scope::{Cx, Scope};
-use super::world::{Canvas, G, Site, SlotId};
+use super::world::{Canvas, CanvasEnvironment, G, Site, SlotId};
 use super::{NoHost, Runtime, apply_update, evaluate, globals, mount, props, write_environment};
 use crate::base::bytes::Count;
 use crate::base::hash::{WordMap, WordSet};
@@ -197,6 +197,7 @@ pub(crate) fn expand(
     let canvas = Canvas {
         environments: map("environments"),
         contexts: BTreeMap::new(),
+        context_reads: BTreeMap::new(),
         arguments: map("arguments"),
         states: map("states"),
         example_states: BTreeMap::new(),
@@ -224,7 +225,8 @@ pub(crate) fn expand(
 
     let key = Key { root: Rc::from(root), scope, environment, depth: DEPTH.with(std::cell::Cell::get) };
     let mut drawings = drawings;
-    if let Some(found) = drawings.as_deref_mut().and_then(|kept| kept.take(&key)) {
+    if let Some(mut found) = drawings.as_deref_mut().and_then(|kept| kept.take(&key)) {
+        found.take_scope(&key);
         let known = drawings.as_deref().and_then(|kept| kept.document_bytes(document));
         // A drawing that cannot follow the document is opened again.
         match follow(found, document, &compiled, &update, known) {
@@ -309,6 +311,41 @@ impl Key {
             && self.environment == other.environment
             && self.scope.same(&other.scope)
     }
+
+    /// Whether `other` differs at most in the entries of its scope's
+    /// `environments`: a drawing depends only on what it reads of them
+    /// (08 §9.1, `Drawing::reads_the_same`). Both give environments, or
+    /// neither: without them a root reads the engine's environment cells.
+    fn same_but_environments(&self, other: &Key) -> bool {
+        let rest = |scope: &Value| {
+            as_record(scope).map(|r| r.iter().filter(|(name, _)| &***name != "environments").count())
+        };
+        self.root == other.root
+            && self.depth == other.depth
+            && self.environment == other.environment
+            && given_environments(&self.scope) == given_environments(&other.scope)
+            && match (as_record(&self.scope), as_record(&other.scope)) {
+                (Some(own), Some(new)) => {
+                    rest(&self.scope) == rest(&other.scope)
+                        && own
+                            .iter()
+                            .filter(|(name, _)| &***name != "environments")
+                            .all(|(name, value)| new.get(name).is_some_and(|other| other.same(value)))
+                }
+                _ => self.scope.same(&other.scope),
+            }
+    }
+}
+
+/// The `environments` of an `expand` scope, as the drawing's canvas holds
+/// them: empty when the scope gives none.
+fn scope_environments(scope: &Value) -> Record {
+    as_record(&field(scope, "environments")).cloned().unwrap_or_default()
+}
+
+/// Whether a scope gives any `environments`.
+fn given_environments(scope: &Value) -> bool {
+    as_record(&field(scope, "environments")).is_some_and(|environments| !environments.is_empty())
 }
 
 /// An opened drawing kept for the next `expand` of the same key: the
@@ -470,6 +507,57 @@ impl Drawing {
             if released.len() == before {
                 break;
             }
+        }
+    }
+
+    /// Whether, under `key`'s `environments`, the drawing reads what it
+    /// read under its own: each readout it took from an independent root's
+    /// environment, the same value from the same place (08 §9.1). A value
+    /// its root's entry gave set no dependency on the engine's cells, so one
+    /// the engine gives now does not stand for it, even when equal.
+    fn reads_the_same(&self, key: &Key) -> bool {
+        let Some(canvas) = self.runtime.w.canvas.as_ref() else { return false };
+        let environments = scope_environments(&key.scope);
+        let mut contexts: BTreeMap<&Rc<str>, CanvasEnvironment> = BTreeMap::new();
+        canvas.context_reads.iter().all(|((identity, path), (value, engine))| {
+            let context = contexts.entry(identity).or_insert_with(|| {
+                CanvasEnvironment::of(
+                    identity.clone(),
+                    self.runtime.w.environment_values.as_ref(),
+                    environments.get(identity),
+                )
+            });
+            context.readouts.get(path).is_some_and(|now| now.same(value))
+                && globals::from_engine(path, &context.update) == *engine
+        })
+    }
+
+    /// Takes the scope of an `expand` that `take` gave this drawing for:
+    /// from now on its runtime reads that scope's environments, as a tree
+    /// opened with it would, and its own scope is released. What it holds
+    /// more is added to its own part.
+    fn take_scope(&mut self, key: &Key) {
+        if self.key.scope.same(&key.scope) {
+            return;
+        }
+        self.drain();
+        let lists = self.lists_bytes();
+        let mut anchors = WordSet::default();
+        let mut made = key.scope.heap_bytes(&mut anchors);
+        let environments = scope_environments(&key.scope);
+        made += environments.heap_bytes(&mut anchors.clone());
+        if let Some(canvas) = self.runtime.w.canvas.as_mut() {
+            canvas.environments = environments;
+            // Each copy finds its root's environment in the new scope.
+            canvas.contexts.clear();
+        }
+        let scope = std::mem::replace(&mut self.key.scope, key.scope.clone());
+        self.anchors = anchors;
+        self.release(scope);
+        made += self.lists_bytes().saturating_sub(lists);
+        self.own.bytes = self.own.bytes.saturating_add(made);
+        if self.own.doubled() {
+            self.weigh_own();
         }
     }
 
@@ -711,7 +799,9 @@ impl Drawings {
     /// Takes the drawing of `key` out, so a nested `expand` never meets a
     /// drawing in use.
     fn take(&mut self, key: &Key) -> Option<Drawing> {
-        let at = self.kept.iter().position(|drawing| drawing.key.same(key))?;
+        let at = self.kept.iter().position(|drawing| {
+            drawing.key.same(key) || drawing.key.same_but_environments(key) && drawing.reads_the_same(key)
+        })?;
         Some(self.kept.remove(at))
     }
 

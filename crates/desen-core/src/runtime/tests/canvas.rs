@@ -1653,6 +1653,269 @@ fn scope_environments_follow_each_root_copy_and_its_children_and_nested_drawings
     assert_eq!(reads, ["responsive.density", "responsive.preference.color-scheme"]);
 }
 
+/// 08 §9.1: a kept drawing depends only on what it reads of
+/// `scope.environments`. An `expand` whose environments differ only where
+/// the drawing does not read them uses it again; one that changes a value
+/// it reads, a value its mount read, or where a value it reads comes from,
+/// opens it again; a drawing used again reads the new environments from
+/// then on. Each gives what opening afresh gives and depends on the same
+/// engine fields. Each case starts with no drawings: those kept for other
+/// scopes are used again by their own keys.
+#[test]
+fn a_kept_drawing_depends_only_on_what_it_reads_of_the_environments() {
+    type Drawings = crate::runtime::canvas::Drawings;
+    type Engine<'a> = Option<&'a desen_frame::message::EnvironmentValues>;
+    const TARGET: &str = "pages/home.dsn#home";
+    /// `draw_at` the screen root `TARGET`.
+    #[track_caller]
+    fn draw(drawings: &mut Drawings, document: &Value, scope: &Scope, engine: Engine<'_>) -> Shown {
+        draw_at(drawings, document, TARGET, scope, engine)
+    }
+    /// Expands `target` under `scope` into `drawings`; checks it against
+    /// opening afresh and returns whether it opened the tree, each root's
+    /// identity and text, and the text of its first root and whether each
+    /// of that root's children is mounted. A failed check names the step.
+    #[track_caller]
+    fn draw_at(
+        drawings: &mut Drawings,
+        document: &Value,
+        target: &str,
+        scope: &Scope,
+        engine: Engine<'_>,
+    ) -> Shown {
+        let scope = scope.value();
+        let opens = || crate::runtime::canvas::OPENS.with(std::cell::Cell::get);
+        let before = opens();
+        let (kept, _, kept_reads) =
+            crate::runtime::canvas::expand(document, target, &scope, engine, Some(drawings)).unwrap();
+        let opened = opens() != before;
+        let (fresh, _, fresh_reads) =
+            crate::runtime::canvas::expand(document, target, &scope, engine, None).unwrap();
+        assert!(kept.same(&fresh), "the kept drawing differs from the opened one");
+        assert_eq!(kept_reads, fresh_reads, "the kept drawing depends on other engine fields");
+        let roots =
+            items(&kept).iter().map(|root| (id(root), property(root, "content.text.value"))).collect();
+        let root = &items(&kept)[0];
+        let mounted =
+            children(root).iter().map(|child| field(child, "mounted") == Value::Boolean(true)).collect();
+        Shown { opened, roots, text: property(root, "content.text.value"), mounted }
+    }
+    struct Shown {
+        opened: bool,
+        roots: Vec<(String, Option<Value>)>,
+        text: Option<Value>,
+        mounted: Vec<bool>,
+    }
+    let viewport = |width: f64| {
+        record(&[("viewport", record(&[("width", Value::Number(width)), ("height", Value::Number(844.0))]))])
+    };
+    let dense = |width: f64, density: f64| {
+        let Value::Record(fields) = viewport(width) else { unreachable!() };
+        let mut fields = (*fields).clone();
+        fields.insert(Rc::from("density"), Value::Number(density));
+        Value::record(fields)
+    };
+    let given = |entries: &[(&str, Value)]| Scope {
+        environments: entries.iter().map(|(identity, entry)| (identity.to_string(), entry.clone())).collect(),
+        ..scope()
+    };
+    // Each fixture is a valid package: its entry `home` is a screen (D6106)
+    // and it reports nothing, so an edit is followed, not refused.
+    let valid = |document: Value| {
+        let written = crate::eval::package_map::written_value(&document).unwrap();
+        assert_eq!(crate::check::check_package(&written.package), Vec::new());
+        document
+    };
+    let at = |entry: Value| (TARGET, entry);
+    let other = |width: f64| ("other", viewport(width));
+    let mut sharp = globals::default_environment();
+    sharp.density = 2.0;
+
+    // Another root's entry, which the drawing does not read; then the
+    // width its mount reads.
+    let home = valid(texts(&[(
+        "pages/home.dsn",
+        "page home\n\nthing home\n  structure.screen: true\n  content.text.value: \"{self.responsive.density}\"\n\n  \
+         thing wide\n    \
+         existence.mounted: @home.responsive.viewport.width > 500\n    content.text.value: \"wide\"\n",
+    )]));
+    let mut drawings = Drawings::default();
+    let narrow = draw(&mut drawings, &home, &given(&[at(viewport(390.0)), other(100.0)]), None);
+    assert!(narrow.opened);
+    assert_eq!(narrow.mounted, [false]);
+    assert!(!draw(&mut drawings, &home, &given(&[at(viewport(390.0)), other(200.0)]), None).opened);
+    let wide = draw(&mut drawings, &home, &given(&[at(viewport(600.0)), other(200.0)]), None);
+    assert!(wide.opened);
+    assert_eq!(wide.mounted, [true]);
+
+    // The same density from the root's entry, which sets no dependency on
+    // the engine's cell, and then from the engine; the engine's then
+    // changes. And the other way round.
+    let mut drawings = Drawings::default();
+    assert!(draw(&mut drawings, &home, &given(&[at(dense(390.0, 1.0)), other(100.0)]), None).opened);
+    assert!(draw(&mut drawings, &home, &given(&[at(viewport(390.0)), other(100.0)]), None).opened);
+    assert!(!draw(&mut drawings, &home, &given(&[at(viewport(390.0)), other(200.0)]), None).opened);
+    let changed = draw(&mut drawings, &home, &given(&[at(viewport(390.0)), other(200.0)]), Some(&sharp));
+    assert!(changed.opened);
+    assert_eq!(changed.text, Some(text("2")));
+    let mut drawings = Drawings::default();
+    assert!(draw(&mut drawings, &home, &given(&[at(viewport(390.0)), other(100.0)]), None).opened);
+    assert!(draw(&mut drawings, &home, &given(&[at(dense(390.0, 1.0)), other(100.0)]), None).opened);
+
+    // The same, read only by a mount.
+    let mount = valid(texts(&[(
+        "pages/home.dsn",
+        "page home\n\nthing home\n  structure.screen: true\n  content.text.value: \"home\"\n\n  thing sharp\n    \
+         existence.mounted: @home.responsive.density > 1\n    content.text.value: \"sharp\"\n",
+    )]));
+    let mut drawings = Drawings::default();
+    let blunt = draw(&mut drawings, &mount, &given(&[at(dense(390.0, 1.0)), other(100.0)]), None);
+    assert!(blunt.opened);
+    assert_eq!(blunt.mounted, [false]);
+    assert!(draw(&mut drawings, &mount, &given(&[at(viewport(390.0)), other(100.0)]), None).opened);
+    assert!(!draw(&mut drawings, &mount, &given(&[at(viewport(390.0)), other(200.0)]), None).opened);
+    let changed = draw(&mut drawings, &mount, &given(&[at(viewport(390.0)), other(200.0)]), Some(&sharp));
+    assert!(changed.opened);
+    assert_eq!(changed.mounted, [true]);
+    let mut drawings = Drawings::default();
+    assert!(draw(&mut drawings, &mount, &given(&[at(viewport(390.0)), other(100.0)]), None).opened);
+    assert!(draw(&mut drawings, &mount, &given(&[at(dense(390.0, 1.0)), other(100.0)]), None).opened);
+
+    // A drawing used again reads the new environments from then on: its
+    // root, whose environment it has read, is edited to read the width it
+    // did not read, and reads the new one.
+    let density = valid(texts(&[(
+        "pages/home.dsn",
+        "page home\n\nthing home\n  structure.screen: true\n  content.text.value: \"{self.responsive.density}\"\n",
+    )]));
+    let width = crate::syntax::parse_expr("\"{self.responsive.viewport.width}\"").unwrap();
+    let reading = valid(set_line(&density, "pages/home.dsn#home@content.text.value", width));
+    let mut drawings = Drawings::default();
+    assert!(draw(&mut drawings, &density, &given(&[at(viewport(390.0))]), None).opened);
+    assert!(!draw(&mut drawings, &density, &given(&[at(viewport(777.0))]), None).opened);
+    let read = draw(&mut drawings, &reading, &given(&[at(viewport(777.0))]), None);
+    assert!(!read.opened);
+    assert_eq!(read.text, Some(text("777")));
+
+    // Used again for a scope and then for the one before, it reads that
+    // one's environments again.
+    let mut drawings = Drawings::default();
+    assert!(draw(&mut drawings, &density, &given(&[at(viewport(390.0))]), None).opened);
+    assert!(!draw(&mut drawings, &density, &given(&[at(viewport(777.0))]), None).opened);
+    assert!(!draw(&mut drawings, &density, &given(&[at(viewport(390.0))]), None).opened);
+    let read = draw(&mut drawings, &reading, &given(&[at(viewport(390.0))]), None);
+    assert!(!read.opened);
+    assert_eq!(read.text, Some(text("390")));
+
+    // Without environments a root reads the engine's cells, which a scope
+    // that gives them does not stand for; and another field of the scope
+    // still opens the tree again.
+    let mut drawings = Drawings::default();
+    assert!(draw(&mut drawings, &density, &given(&[]), None).opened);
+    let entry = draw(&mut drawings, &density, &given(&[at(dense(390.0, 2.0))]), None);
+    assert!(entry.opened);
+    assert_eq!(entry.text, Some(text("2")));
+    let local = valid(texts(&[(
+        "pages/home.dsn",
+        "page home\n\nthing home\n  structure.screen: true\n  state.local: { $x: number = 0 }\n  \
+         content.text.value: \"{$x}\"\n",
+    )]));
+    let x = |value: f64| vec![("pages/home.dsn#home@state.local:$x".to_string(), Value::Number(value))];
+    let mut drawings = Drawings::default();
+    let first = Scope { states: x(5.0), ..given(&[at(viewport(390.0)), other(100.0)]) };
+    assert!(draw(&mut drawings, &local, &first, None).opened);
+    let second = Scope { states: x(6.0), ..given(&[at(viewport(390.0)), other(200.0)]) };
+    let state = draw(&mut drawings, &local, &second, None);
+    assert!(state.opened);
+    assert_eq!(state.text, Some(text("6")));
+
+    // A root a new `each` item adds reads its own entry of the new map. A
+    // repeated root is no screen (D3302): it is the page's second root.
+    let each = |list: &str| {
+        let home = format!(
+            "page home\n\nthing home\n  structure.screen: true\n  content.text.value: \"home\"\n\n\
+             thing card\n  structure.each: [{list}] as $variant\n  \
+             content.text.value: \"{{self.responsive.density}}\"\n"
+        );
+        valid(texts(&[("pages/home.dsn", &home)]))
+    };
+    let card = "pages/home.dsn#card";
+    let a = ("pages/home.dsn#card[a]", viewport(390.0));
+    let b = ("pages/home.dsn#card[b]", dense(500.0, 3.0));
+    let shown = |roots: &[(&str, &str)]| -> Vec<(String, Option<Value>)> {
+        roots.iter().map(|(identity, value)| (identity.to_string(), Some(text(value)))).collect()
+    };
+    let mut drawings = Drawings::default();
+    let one = draw_at(&mut drawings, &each("a"), card, &given(&[a.clone(), other(100.0)]), None);
+    assert!(one.opened);
+    assert_eq!(one.roots, shown(&[("pages/home.dsn#card[a]", "1")]));
+    let both = draw_at(&mut drawings, &each("a, b"), card, &given(&[a, b, other(100.0)]), None);
+    assert_eq!(both.roots, shown(&[("pages/home.dsn#card[a]", "1"), ("pages/home.dsn#card[b]", "3")]));
+
+    // A nested drawing's reads are the outer root's.
+    let nested = valid(texts(&[(
+        "pages/home.dsn",
+        "page home\n\nthing home\n  structure.screen: true\n  state.derived: {\n    $inner = expand(parse-package({ \
+         package.dsn: \"desen 1\\n\\npackage test/inner\\n  version: \\\"0.0.0\\\"\\n  engine: \\\"1.0\\\"\\n  entry: probe\\n\", \
+         \"pages/probe.dsn\": \"page probe\\n\\nthing probe\\n  structure.screen: true\\n  content.text.value: \\\"\\{self.responsive.density\\}\\\"\\n\", \
+         }).document, \"pages/probe.dsn#probe\", { environment: {}, modes: {}, arguments: {}, states: {}, \
+         data: {}, statuses: {}, forced: {}, now: time(\"2026-01-01T00:00:00Z\"), seed: 0 }),\n  }\n  \
+         content.text.value: $inner[0].properties[\"content.text.value\"]\n",
+    )]));
+    let mut drawings = Drawings::default();
+    assert!(draw(&mut drawings, &nested, &given(&[at(viewport(390.0)), other(100.0)]), None).opened);
+    assert!(!draw(&mut drawings, &nested, &given(&[at(viewport(390.0)), other(300.0)]), None).opened);
+    let changed = draw(&mut drawings, &nested, &given(&[at(dense(390.0, 2.0)), other(300.0)]), None);
+    assert!(changed.opened);
+    assert_eq!(changed.text, Some(text("2")));
+}
+
+/// 08 §9.1: a drawing used again for other environments takes their scope
+/// and lets its own go: through a run of other roots' entries, each with an
+/// identity of a mebibyte, more than the rest of the drawing weighs, its
+/// weight follows what it holds, never below it and within a quarter of its
+/// first weight; and a room smaller than what it holds lets it go.
+#[test]
+fn a_drawing_used_again_for_other_environments_keeps_its_weight() {
+    let document = texts(&[(
+        "pages/home.dsn",
+        "page home\n\nthing home\n  structure.screen: true\n  content.text.value: \"{self.responsive.density}\"\n",
+    )]);
+    let written = crate::eval::package_map::written_value(&document).unwrap();
+    assert_eq!(crate::check::check_package(&written.package), Vec::new());
+    let target = "pages/home.dsn#home";
+    let viewport = |width: f64| {
+        record(&[("viewport", record(&[("width", Value::Number(width)), ("height", Value::Number(480.0))]))])
+    };
+    let scope_of = |step: u32| {
+        let environments = vec![
+            (target.to_string(), viewport(320.0 + f64::from(step))),
+            (format!("{step:04}").repeat(256 << 10), viewport(100.0)),
+        ];
+        Scope { environments, ..scope() }.value()
+    };
+    let mut drawings = crate::runtime::canvas::Drawings::default();
+    crate::runtime::canvas::expand(&document, target, &scope_of(0), None, Some(&mut drawings)).unwrap();
+    let whole = drawings.within(usize::MAX).held();
+    let room = whole * 5 / 2;
+    let opens = || crate::runtime::canvas::OPENS.with(std::cell::Cell::get);
+    let before = opens();
+    for step in 1..64 {
+        crate::runtime::canvas::expand(&document, target, &scope_of(step), None, Some(&mut drawings))
+            .unwrap();
+        let held = drawings.within(room).held();
+        assert!(held >= drawings.whole(), "step {step}: weighs {held}, less than it holds");
+        assert!(held.abs_diff(whole) <= whole / 4, "step {step}: weighs {held} against {whole}");
+    }
+    assert_eq!(opens(), before, "other environments opened the tree again");
+    let held = drawings.within(usize::MAX).held();
+    clear_caches();
+    let before = desen_counting_allocator::held();
+    assert_eq!(drawings.within(held - 1).held(), 0, "a room smaller than its weight kept the drawing");
+    let freed = usize::try_from(before - desen_counting_allocator::held()).unwrap_or(0);
+    assert!(held >= freed, "the drawing weighs {held} and holds {freed}");
+}
+
 /// 08 §9.1 item 3: in a running engine, missing `scope.environment` fields
 /// take that engine's own environment, the device the editor runs on, not
 /// DEFAULT_ENVIRONMENT, and the drawing follows it when it changes; the
@@ -3571,6 +3834,32 @@ fn weighing_cases() -> Vec<Case> {
                 let document = texts(&[("screens/home.dsn", &format!("thing home\n{body}"))]);
                 for seed in 0..8u32 {
                     open(&document, "home", &Scope { seed: f64::from(seed), ..scope() }.value(), drawings);
+                }
+            }),
+        ),
+        (
+            "environments a kept drawing reads the same",
+            Box::new(|drawings: &mut Drawings| {
+                let document = texts(&[(
+                    "pages/home.dsn",
+                    "page home\n\nthing home\n  structure.screen: true\n  \
+                     content.text.value: \"{self.responsive.density}\"\n",
+                )]);
+                let viewport = |width: f64| {
+                    record(&[(
+                        "viewport",
+                        record(&[("width", Value::Number(width)), ("height", Value::Number(480.0))]),
+                    )])
+                };
+                for (width, other) in [(320.0, "a"), (321.0, "b"), (322.0, "c")] {
+                    let scope = Scope {
+                        environments: vec![
+                            ("pages/home.dsn#home".to_string(), viewport(width)),
+                            (other.repeat(64 << 10), viewport(100.0)),
+                        ],
+                        ..scope()
+                    };
+                    open(&document, "home", &scope.value(), drawings);
                 }
             }),
         ),
