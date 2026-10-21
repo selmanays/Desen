@@ -441,6 +441,7 @@ fn publication_receipt_returns_the_bound_registry_without_changing_immutable_met
         token_file,
         port: 0,
         public_url: None,
+        origin: None,
     };
     let (address, status, receipt) =
         exchange_at(&options, "POST", "/v1/publications", true, &encoded(&library(100)), "");
@@ -532,6 +533,83 @@ fn publication_receipt_uses_the_explicit_https_registry_prefix() {
 }
 
 #[test]
+fn a_configured_page_origin_is_accepted_exactly_and_every_other_origin_still_refused() {
+    for origin in [
+        "http://127.0.0.1:8000",
+        "http://localhost",
+        "http://[::1]:8000",
+        "https://desen.app",
+        "https://a-b.example:8443",
+        "https://[::1]:8443",
+    ] {
+        let args = ["--token-file", "unused", "--origin", origin].map(str::to_owned);
+        assert_eq!(Options::parse(&args).unwrap().origin.as_deref(), Some(origin));
+    }
+    for origin in [
+        "*",
+        "null",
+        "http://example.com",
+        "http://127.0.0.2:8000",
+        "HTTP://127.0.0.1:8000",
+        "https://Desen.app",
+        "https://desen.app/",
+        "https://desen.app/path",
+        "https://desen.app?query",
+        "https://desen.app#fragment",
+        "https://user@desen.app",
+        "https://*.desen.app",
+        "https://desen.app:443",
+        "http://127.0.0.1:80",
+        "https://desen.app:",
+        "https://desen.app:08443",
+        "https://desen.app:+8443",
+        "https://desen.app:65536",
+        "https://-desen.app",
+        "https://desen..app",
+        "https://[2001:db8::1]",
+        "desen.app",
+    ] {
+        let args = ["--token-file", "unused", "--origin", origin].map(str::to_owned);
+        assert!(Options::parse(&args).is_err(), "{origin}");
+    }
+    let temp = Temp::new();
+    let token_file = temp.0.join("token.txt");
+    fs::write(&token_file, "0123456789abcdef0123456789abcdef").unwrap();
+    let options = Options {
+        root: temp.0.join("data"),
+        web: None,
+        cli_releases: None,
+        package: None,
+        token_file,
+        port: 0,
+        public_url: None,
+        origin: Some("http://127.0.0.1:8000".into()),
+    };
+    // The page's origin passes the guard (an unknown package is then 404);
+    // any other origin, a near one included, stays refused.
+    let lookup = |origin: &str| {
+        exchange(&options, "GET", "/v1/packages/acme/missing", false, &[], &format!("Origin: {origin}\r\n")).0
+    };
+    assert_eq!(lookup("http://127.0.0.1:8000"), 404);
+    for origin in [
+        "http://127.0.0.1:8001",
+        "http://localhost:8000",
+        "https://127.0.0.1:8000",
+        "https://foreign.example",
+        "null",
+    ] {
+        assert_eq!(lookup(origin), 403, "{origin}");
+    }
+    let body = encoded(&library(100));
+    let publish = |origin: &str| {
+        exchange(&options, "POST", "/v1/publications", false, &body, &format!("Origin: {origin}\r\n")).0
+    };
+    assert_eq!(publish("http://127.0.0.1:8000"), 401, "the page's origin carries no token");
+    let invalid = Options { origin: Some("https://desen.app/".into()), ..options.clone() };
+    assert!(Server::bind(&invalid).is_err(), "a literal Options is checked as the flag is");
+}
+
+#[test]
 fn real_http_publication_authorizes_and_distribution_returns_a_verified_archive() {
     let temp = Temp::new();
     let token_file = temp.0.join("token.txt");
@@ -544,6 +622,7 @@ fn real_http_publication_authorizes_and_distribution_returns_a_verified_archive(
         token_file,
         port: 0,
         public_url: None,
+        origin: None,
     };
     let body = encoded(&library(100));
     assert_eq!(exchange(&options, "POST", "/v1/publications", false, &body, "").0, 401);
@@ -614,13 +693,19 @@ fn registered_builds_keep_the_latest_compatible_release_across_restart() {
     assert_ne!(first.version, compatible.version);
     let incompatible = registry.publish(&app_with_actions(true)).unwrap();
     assert_ne!(compatible.version, incompatible.version);
-    assert_eq!(registry.released("acme/product", "1.0.0", &registered.bindings_hash).unwrap(), compatible);
+    assert_eq!(
+        registry.released("acme/product", "1.0.0", &registered.bindings_hash, None).unwrap(),
+        compatible
+    );
     drop(registry);
     let registry = Registry::open(&temp.0).unwrap();
-    assert_eq!(registry.released("acme/product", "1.0.0", &registered.bindings_hash).unwrap(), compatible);
-    assert!(registry.released("acme/product", "1.0.0", &"0".repeat(64)).is_err());
+    assert_eq!(
+        registry.released("acme/product", "1.0.0", &registered.bindings_hash, None).unwrap(),
+        compatible
+    );
+    assert!(registry.released("acme/product", "1.0.0", &"0".repeat(64), None).is_err());
     let old_engine = registry.register("acme/product", "0.9.0", bindings).unwrap();
-    assert!(registry.released("acme/product", "0.9.0", &old_engine.bindings_hash).is_err());
+    assert!(registry.released("acme/product", "0.9.0", &old_engine.bindings_hash, None).is_err());
     assert!(
         registry
             .register("acme/product", "1.0.0", br#"{"package":"acme/product","package":"acme/product"}"#)
@@ -628,9 +713,93 @@ fn registered_builds_keep_the_latest_compatible_release_across_restart() {
     );
     let complete = br#"{"desen":1,"package":"acme/product","api":"https://api.example","actions":{"submit":{"post":"/orders"},"ship":{"post":"/ship"}}}"#;
     let registered = registry.register("acme/product", "1.0.0", complete).unwrap();
-    assert_eq!(registry.released("acme/product", "1.0.0", &registered.bindings_hash).unwrap(), incompatible);
+    assert_eq!(
+        registry.released("acme/product", "1.0.0", &registered.bindings_hash, None).unwrap(),
+        incompatible
+    );
     registry.publish(&library(120)).unwrap();
-    assert_eq!(registry.released("acme/product", "1.0.0", &registered.bindings_hash).unwrap(), incompatible);
+    assert_eq!(
+        registry.released("acme/product", "1.0.0", &registered.bindings_hash, None).unwrap(),
+        incompatible
+    );
+}
+
+#[test]
+fn a_publication_reaches_only_the_platforms_it_was_published_for() {
+    use desen_shell::update::{Build, Lookup, Platform, lookup_answer};
+
+    let temp = Temp::new();
+    let registry = Registry::open(&temp.0).unwrap();
+    let bindings = br#"{"desen":1,"package":"acme/product","api":"https://api.example","actions":{"submit":{"post":"/orders"}}}"#;
+    let targets = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect::<Vec<_>>();
+    let web = registry.publish_for(&app_with_actions(false), Some(&targets(&["web"])), |_| Ok(())).unwrap();
+    assert_eq!(web.targets, Some(targets(&["web"])));
+    let build = registry.register("acme/product", "1.0.0", bindings).unwrap();
+    let released = |platform| registry.released("acme/product", "1.0.0", &build.bindings_hash, platform);
+    assert_eq!(released(Some("web")).unwrap(), web);
+    assert!(matches!(released(Some("ios")), Err(desen_registry::Error::Missing(_))), "not published for iOS");
+    assert_eq!(released(None).unwrap(), web, "a lookup without a platform, as `desen pull`, takes it");
+    let both =
+        registry.publish_for(&app_with_actions(false), Some(&targets(&["web", "ios"])), |_| Ok(())).unwrap();
+    assert_eq!(
+        (released(Some("ios")).unwrap(), released(Some("web")).unwrap()),
+        (both.clone(), both.clone())
+    );
+    assert!(released(Some("macos")).is_err());
+    // A newer web-only publication does not take iOS's release away.
+    let newer = registry.publish_for(&app_with_actions(false), Some(&targets(&["web"])), |_| Ok(())).unwrap();
+    assert_eq!((released(Some("ios")).unwrap(), released(Some("web")).unwrap()), (both, newer.clone()));
+    // A publication that chose no targets reaches every platform, as before targets.
+    let every = registry.publish(&app_with_actions(false)).unwrap();
+    assert_eq!((every.targets.clone(), released(Some("macos")).unwrap()), (None, every.clone()));
+    // Targets are kept with the publication.
+    drop(registry);
+    let registry = Registry::open(&temp.0).unwrap();
+    assert_eq!(registry.get("acme/product", Some(&newer.version)).unwrap().targets, Some(targets(&["web"])));
+    assert!(registry.released("acme/product", "1.0.0", &build.bindings_hash, Some("android")).is_err());
+    for invalid in [targets(&["android"]), targets(&["web", "web"]), targets(&["Web"])] {
+        assert!(
+            registry.publish_for(&app_with_actions(false), Some(&invalid), |_| Ok(())).is_err(),
+            "{invalid:?}"
+        );
+    }
+
+    // Over HTTP: the publication names its targets; an installed build names its platform.
+    let token_file = temp.0.join("token.txt");
+    fs::write(&token_file, "0123456789abcdef0123456789abcdef").unwrap();
+    let options = Options {
+        root: temp.0.clone(),
+        web: None,
+        cli_releases: None,
+        package: None,
+        token_file,
+        port: 0,
+        public_url: None,
+        origin: None,
+    };
+    let mut body = encoded(&app_with_actions(false));
+    body.pop();
+    body.extend_from_slice(br#","targets":["macos"]}"#);
+    let (status, receipt) = exchange(&options, "POST", "/v1/publications", true, &body, "");
+    assert_eq!(status, 201, "{}", String::from_utf8_lossy(&receipt));
+    let receipt = json::parse_bytes(&receipt).unwrap();
+    assert_eq!(receipt.get("targets"), Some(&Json::Array(vec![Json::String("macos".into())])));
+    const AT: &str = "http://127.0.0.1:1/";
+    let look = |platform| {
+        let build = Build::new(AT, bindings.to_vec(), platform).unwrap();
+        let request = build.lookup();
+        let target = format!("/{}", request.url.strip_prefix(AT).unwrap());
+        let (status, body) = exchange(&options, "POST", &target, false, &request.body, "");
+        lookup_answer(&build, status, &body).unwrap()
+    };
+    let Lookup::Released(on_mac) = look(Platform::Macos) else { panic!("macOS gets its release") };
+    assert_eq!(Some(&Json::String(on_mac.version.clone())), receipt.get("version"));
+    let Lookup::Released(on_ios) = look(Platform::Ios) else { panic!("iOS keeps its own") };
+    assert_ne!(on_ios.version, on_mac.version);
+    let mut bad = body.clone();
+    bad.truncate(bad.len() - br#","targets":["macos"]}"#.len());
+    bad.extend_from_slice(br#","targets":["android"]}"#);
+    assert_eq!(exchange(&options, "POST", "/v1/publications", true, &bad, "").0, 400);
 }
 
 #[test]
@@ -646,6 +815,7 @@ fn http_build_registration_requires_auth_and_release_lookup_uses_exact_bindings(
         token_file,
         port: 0,
         public_url: None,
+        origin: None,
     };
     Registry::open(&options.root).unwrap().publish(&app_with_actions(false)).unwrap();
     let bindings = "{\"desen\":1,\"package\":\"acme/product\",\"api\":\"https://api.example\",\"actions\":{\"submit\":{\"post\":\"/orders\"}}}";
@@ -671,4 +841,164 @@ fn http_build_registration_requires_auth_and_release_lookup_uses_exact_bindings(
     assert_eq!(json::parse_bytes(&release).unwrap().get("version"), Some(&Json::String("1.0.0".into())));
     let changed = query.replace("1.0.0", "1.0.1");
     assert_eq!(exchange(&options, "POST", "/v1/releases", false, changed.as_bytes(), "").0, 404);
+}
+
+#[test]
+fn an_installed_app_looks_up_metadata_and_fetches_the_immutable_archive() {
+    let temp = Temp::new();
+    let token_file = temp.0.join("token.txt");
+    fs::write(&token_file, "0123456789abcdef0123456789abcdef").unwrap();
+    let options = Options {
+        root: temp.0.join("data"),
+        web: None,
+        cli_releases: None,
+        package: None,
+        token_file,
+        port: 0,
+        public_url: None,
+        origin: None,
+    };
+    let registry = Registry::open(&options.root).unwrap();
+    let published = registry.publish(&app_with_actions(false)).unwrap();
+    let bindings = "{\"desen\":1,\"package\":\"acme/product\",\"api\":\"https://api.example\",\"actions\":{\"submit\":{\"post\":\"/orders\"}}}";
+    let registration = registry.register("acme/product", "1.0.0", bindings.as_bytes()).unwrap();
+    let query = |archive: Option<Json>| {
+        let mut members = vec![
+            ("identity".into(), Json::String("acme/product".into())),
+            ("engine".into(), Json::String("1.0.0".into())),
+            ("bindingsHash".into(), Json::String(registration.bindings_hash.clone())),
+        ];
+        members.extend(archive.map(|value| ("archive".into(), value)));
+        Json::Object(members).to_text()
+    };
+    let (status, metadata) =
+        exchange(&options, "POST", "/v1/releases", false, query(Some(Json::Bool(false))).as_bytes(), "");
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&metadata));
+    let metadata = json::parse_bytes(&metadata).unwrap();
+    assert_eq!(metadata.get("hash"), Some(&Json::String(published.hash.clone())));
+    assert_eq!(metadata.get("version"), Some(&Json::String("1.0.0".into())));
+    assert!(metadata.get("archive").is_none(), "the metadata alone");
+    let (status, inline) = exchange(&options, "POST", "/v1/releases", false, query(None).as_bytes(), "");
+    assert_eq!(status, 200);
+    assert!(
+        json::parse_bytes(&inline).unwrap().get("archive").is_some(),
+        "desen pull keeps the archive inline"
+    );
+    assert_eq!(
+        exchange(&options, "POST", "/v1/releases", false, query(Some(Json::Bool(true))).as_bytes(), "").0,
+        400
+    );
+    let (status, bytes) =
+        exchange(&options, "GET", "/v1/packages/acme/product/archive?version=1.0.0", false, b"", "");
+    assert_eq!(status, 200);
+    assert_eq!(bytes, published.archive, "the archive's own bytes");
+    assert_eq!(sha256::to_hex(&sha256::sha256(&bytes)), published.hash);
+    assert_eq!(exchange(&options, "GET", "/v1/packages/acme/product/archive", false, b"", "").0, 400);
+    assert_eq!(
+        exchange(&options, "GET", "/v1/packages/acme/product/archive?version=9.9.9", false, b"", "").0,
+        404
+    );
+    // A package named `archive` is still distributed at its own address.
+    let named: Files = source(true, &[])
+        .into_iter()
+        .map(|(path, bytes)| {
+            let text =
+                String::from_utf8(bytes).unwrap().replace("package acme/product", "package acme/archive");
+            (path, text.into_bytes())
+        })
+        .collect();
+    let archive_named = registry.publish(&named).unwrap();
+    for target in ["/v1/packages/acme/archive", "/v1/packages/acme/archive?version=1.0.0"] {
+        let (status, distributed) = exchange(&options, "GET", target, false, b"", "");
+        assert_eq!(status, 200, "{target}: {}", String::from_utf8_lossy(&distributed));
+        let distributed = json::parse_bytes(&distributed).unwrap();
+        assert_eq!(distributed.get("identity"), Some(&Json::String("acme/archive".into())), "{target}");
+        assert_eq!(distributed.get("hash"), Some(&Json::String(archive_named.hash.clone())), "{target}");
+    }
+    let (status, bytes) =
+        exchange(&options, "GET", "/v1/packages/acme/archive/archive?version=1.0.0", false, b"", "");
+    assert_eq!(
+        (status, bytes),
+        (200, archive_named.archive.clone()),
+        "the archive of the package named archive"
+    );
+}
+
+/// An installed app's release check (`desen_shell::update`) against the
+/// real registry server: its two requests, the registry's answers and the
+/// archive check every shell runs.
+#[test]
+fn an_installed_build_gets_its_immutable_compatible_release_from_the_real_registry() {
+    use desen_shell::update::{Build, Lookup, Platform, Release, check_archive, lookup_answer};
+
+    let temp = Temp::new();
+    let token_file = temp.0.join("token.txt");
+    fs::write(&token_file, "0123456789abcdef0123456789abcdef").unwrap();
+    let options = Options {
+        root: temp.0.join("data"),
+        web: None,
+        cli_releases: None,
+        package: None,
+        token_file,
+        port: 0,
+        public_url: None,
+        origin: None,
+    };
+    let registry = Registry::open(&options.root).unwrap();
+    // The request's address: each exchange binds a server of its own.
+    const AT: &str = "http://127.0.0.1:1/";
+    let send = |request: desen_shell::update::Request| {
+        let target = format!("/{}", request.url.strip_prefix(AT).unwrap());
+        exchange(&options, if request.post { "POST" } else { "GET" }, &target, false, &request.body, "")
+    };
+    let look = |build: &Build| -> Release {
+        let (status, body) = send(build.lookup());
+        match lookup_answer(build, status, &body).unwrap() {
+            Lookup::Released(release) => release,
+            Lookup::Nothing => panic!("nothing released: {}", String::from_utf8_lossy(&body)),
+        }
+    };
+    let submit = br#"{"desen":1,"package":"acme/product","api":"https://api.example","actions":{"submit":{"post":"/orders"}}}"#;
+    let first = registry.publish(&app_with_actions(false)).unwrap();
+    let old = Build::new(AT, submit.to_vec(), Platform::Ios).unwrap();
+    registry.register("acme/product", old.engine(), submit).unwrap();
+    let release = look(&old);
+    assert_eq!(
+        (release.version.as_str(), release.hash.as_str()),
+        (first.version.as_str(), first.hash.as_str())
+    );
+
+    // A newer publication between the lookup and the fetch changes nothing
+    // about what is fetched: the looked-up version's own bytes.
+    let newer = registry.publish(&app_with_actions(false)).unwrap();
+    assert_ne!(newer.version, first.version);
+    let (status, bytes) = send(old.archive(&release));
+    assert_eq!(bytes, first.archive);
+    assert_eq!(check_archive(&old, &release, status, &bytes), Ok(()));
+
+    // A publication that needs a binding the old build lacks never reaches
+    // it: the old build keeps the newest release its bindings pass.
+    let needs_ship = registry.publish(&app_with_actions(true)).unwrap();
+    let release = look(&old);
+    assert_eq!(release.version, newer.version, "not {}", needs_ship.version);
+    let (status, bytes) = send(old.archive(&release));
+    assert_eq!(check_archive(&old, &release, status, &bytes), Ok(()));
+
+    // The developer's new build, installed with the new binding, gets it.
+    let ship = br#"{"desen":1,"package":"acme/product","api":"https://api.example","actions":{"submit":{"post":"/orders"},"ship":{"post":"/ship"}}}"#;
+    let new = Build::new(AT, ship.to_vec(), Platform::Ios).unwrap();
+    registry.register("acme/product", new.engine(), ship).unwrap();
+    let release = look(&new);
+    assert_eq!(release.version, needs_ship.version);
+    let (status, bytes) = send(new.archive(&release));
+    assert_eq!(check_archive(&new, &release, status, &bytes), Ok(()));
+    // Its archive is refused by the old build's own check as well.
+    let as_old =
+        Release { build_engine: old.engine().into(), bindings_hash: old.bindings_hash().into(), ..release };
+    assert!(check_archive(&old, &as_old, status, &bytes).is_err(), "the old bindings lack `ship`");
+
+    // An unregistered build is answered with nothing.
+    let other = Build::new(AT, ship.iter().copied().chain(*b" ").collect(), Platform::Ios).unwrap();
+    let (status, body) = send(other.lookup());
+    assert_eq!(lookup_answer(&other, status, &body), Ok(Lookup::Nothing));
 }

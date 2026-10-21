@@ -31,12 +31,22 @@ impl<'a> InputGeometry<'a> {
     /// `scroll` the input's scroll offset and `caret_width` the resolved
     /// `input.caret.width`.
     pub fn new(paragraph: &'a Paragraph, origin: Point64, scroll: Point64, caret_width: f64) -> Self {
-        InputGeometry {
+        let mut geometry = InputGeometry {
             paragraph,
             origin: Point64::new(finite(origin.x), finite(origin.y)),
             scroll: Point64::new(finite(scroll.x), finite(scroll.y)),
             caret_width: finite(caret_width).max(0.0),
-        }
+        };
+        // Hit testing and painting must use the same bounded offset, even
+        // while autoscroll proposes a step beyond the content's edge (I9).
+        geometry.scroll = if geometry.scroll == Point64::default() {
+            // Zero is always in range. Static text must not scan all its
+            // lines just to establish that its unchanged offset is zero.
+            Point64::default()
+        } else {
+            geometry.clamp_scroll(geometry.scroll)
+        };
+        geometry
     }
 
     pub fn paragraph(&self) -> &'a Paragraph {
@@ -55,6 +65,17 @@ impl<'a> InputGeometry<'a> {
         let caret = self.paragraph.caret(offset, affinity);
         let o = self.text_origin();
         Rect64::new(o.x + caret.x, o.y + caret.top, self.caret_width, caret.height)
+    }
+
+    /// Whether `point`, in local px, lies on the painted highlight of the
+    /// display range `start..end`: inside one of the line rectangles the
+    /// selection paints (TX13), moved with the text.
+    pub fn range_contains(&self, start: usize, end: usize, point: Point64) -> bool {
+        let mut rects = Vec::new();
+        self.paragraph.selection_rects(start, end, &mut rects);
+        let o = self.text_origin();
+        let (x, y) = (point.x - o.x, point.y - o.y);
+        rects.iter().any(|r| x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height)
     }
 
     /// The largest scroll offset: the text's extent past the content box,

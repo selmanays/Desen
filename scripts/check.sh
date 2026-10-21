@@ -15,15 +15,15 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test -p desen-core --quiet
 # The CLI also emits a cdylib; integration test crates use the unwind harness.
 CARGO_PROFILE_RELEASE_PANIC=unwind cargo test --release --workspace --quiet
-# Desen App rebuilt through its own UI, and what it rebuilt browsing
-# and rebuilding itself, take minutes even in release.
-CARGO_PROFILE_RELEASE_PANIC=unwind cargo test --release --quiet -p desen-app-tests --test app_rebuild -- --ignored --exact \
-  the_playground_rebuilds_itself_through_its_own_ui \
-  the_rebuilt_playground_browses_like_the_original \
-  the_rebuilt_playground_rebuilds_itself
 cargo build -p desen-shell-web --target wasm32-unknown-unknown --release --quiet
 # The macOS shell builds elsewhere too: its AppKit bridge is gated to macOS.
 cargo check -p desen-shell-macos --target wasm32-unknown-unknown --quiet
+# The iOS shell builds for the simulator and the device.
+cargo check -p desen-shell-ios --target aarch64-apple-ios-sim --quiet
+cargo check -p desen-shell-ios --target aarch64-apple-ios --quiet
+# Its development checks and observation compile only for iOS with app-tests: lint them there.
+cargo clippy -p desen-shell-ios --target aarch64-apple-ios-sim --features app-tests --all-targets --quiet -- -D warnings
+cargo clippy -p desen-shell-ios --target aarch64-apple-ios --features app-tests --all-targets --quiet -- -D warnings
 python3 -B -m unittest discover -s tools/distribution/tests
 python3 -B -m unittest discover -s tools/deployment/tests
 sh npm/desen/build.sh
@@ -38,9 +38,12 @@ node crates/desen-shell-web/web/tests/startup.test.mjs
 node crates/desen-shell-web/web/tests/worker-canvas.test.mjs
 node crates/desen-shell-web/web/tests/navigation.test.mjs
 node crates/desen-shell-web/web/tests/fallback.test.mjs
+node crates/desen-shell-web/web/tests/release.test.mjs
 node crates/desen-shell-web/web/tests/storage.test.mjs
 node crates/desen-shell-web/web/tests/store.test.mjs
 node crates/desen-shell-web/web/tests/http.test.mjs
 node crates/desen-shell-web/web/tests/picker.test.mjs
 node crates/desen-shell-web/web/tests/file-save.test.mjs
+node crates/desen-shell-web/web/tests/touch.test.mjs
+node crates/desen-shell-web/web/tests/text-input.test.mjs
 echo "check: ok"

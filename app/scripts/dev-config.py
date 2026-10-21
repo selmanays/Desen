@@ -26,8 +26,10 @@ config = {
         ["target/release/desen-app-server", "serve", "--root", "target/app-accounts",
          "--origin", "http://127.0.0.1:8000", "--port", "8081", "--local-http-cookie",
          "--registry-root", "target/registry", "--registry-url", "http://127.0.0.1:8000/"],
+        # Pages served at this origin ask the registry for their releases.
         ["target/release/desen-registry", "--port", "8083", "--root", "target/registry",
-         "--token-file", "target/registry-token", "--cli-releases", "target/cli-release"],
+         "--token-file", "target/registry-token", "--cli-releases", "target/cli-release",
+         "--origin", "http://127.0.0.1:8000"],
         ["target/release/desen", "run", "--package", "app/project/desen.package",
          "--bindings", "target/app-bindings.json", "--port", "8080",
          "--origin", "http://127.0.0.1:8000"],

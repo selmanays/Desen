@@ -23,6 +23,7 @@ use desen_shell_macos::runtime::environment::Readings;
 use desen_shell_macos::runtime::load::{Archives, Source};
 use desen_shell_macos::runtime::session::{Session, Ticked};
 use desen_shell_macos::runtime::storage::DataDir;
+use desen_shell_macos::runtime::{DEVICE, TEXT_SCALE};
 #[path = "support/cloud.rs"]
 mod cloud;
 #[path = "support/project.rs"]
@@ -78,6 +79,7 @@ impl Core for Shared {
 
 fn readings() -> Readings {
     Readings {
+        device: DEVICE,
         viewport: Viewport {
             width: f64::from(W),
             height: f64::from(H),
@@ -88,6 +90,7 @@ fn readings() -> Readings {
         locale: "en-US".into(),
         direction: Direction::Ltr,
         time_zone: "UTC".into(),
+        text_scale: TEXT_SCALE,
         reduced_motion: false,
         reduced_transparency: false,
         contrast: Contrast::Standard,
@@ -156,8 +159,10 @@ impl Mac {
 
     /// Loads, launches and draws the first frame.
     fn open(data: &Path, archives: Archives) -> (Mac, Ticked) {
-        let chosen =
-            archives.given.clone().unwrap_or_else(|| std::fs::read(data.join("last-good.dsnpkg")).unwrap());
+        let chosen = archives.given.clone().unwrap_or_else(|| {
+            let folder = DataDir::new(data.to_path_buf());
+            std::fs::read(folder.last_good_archive().expect("a last-good record")).unwrap()
+        });
         let bindings = cloud::bindings(&chosen);
         let cloud = bindings.as_ref().map(|_| cloud::Cloud::new());
         let engine = Rc::new(RefCell::new(Engine::new()));
@@ -316,7 +321,8 @@ impl Mac {
 fn the_playground_loads_from_its_folder_launches_and_draws() {
     let data = TempDir::new("first-frame");
     let archive = archive();
-    let (mac, first) = Mac::open(&data.0, Archives { given: Some(archive.clone()), bundled: None });
+    let (mac, first) =
+        Mac::open(&data.0, Archives { given: Some(archive.clone()), bundled: None, build: None, app: None });
     assert_eq!(mac.session.source(), Some(Source::Given));
     let frame = first.frame.expect("the first frame");
     assert_eq!((frame.width, frame.height), (W, H));
@@ -327,7 +333,8 @@ fn the_playground_loads_from_its_folder_launches_and_draws() {
     assert!(mac.ink(16, 20, 300, 90, 0xB0) > 20, "the project list's authored title is drawn");
     let environment = mac.session.environment().unwrap();
     assert_eq!((environment.os, environment.shell), (desen_frame::Os::Macos, desen_frame::ShellKind::Native));
-    assert_eq!(std::fs::read(data.0.join("last-good.dsnpkg")).unwrap(), archive, "last-good is written");
+    let folder = DataDir::new(data.0.clone());
+    assert_eq!(std::fs::read(folder.last_good_archive().unwrap()).unwrap(), archive, "last-good is written");
     assert!(data.0.join("storage").is_dir());
 }
 
@@ -337,7 +344,8 @@ fn the_playground_loads_from_its_folder_launches_and_draws() {
 #[test]
 fn the_viewer_selects_stores_nothing_and_relaunches_from_the_data_folder() {
     let data = TempDir::new("relaunch");
-    let (mut mac, _) = Mac::open(&data.0, Archives { given: Some(archive()), bundled: None });
+    let (mut mac, _) =
+        Mac::open(&data.0, Archives { given: Some(archive()), bundled: None, build: None, app: None });
     mac.open_project(&archive());
     let title = if mac.shared_editor() {
         "templates%2Feditor-workspace.dsn%23editor-workspace%2Fsidebar%2Fpages-panel%2Fheader%2Ftitle"
@@ -383,7 +391,8 @@ fn the_viewer_selects_stores_nothing_and_relaunches_from_the_data_folder() {
 #[test]
 fn inputs_come_back_with_their_ids() {
     let data = TempDir::new("ids");
-    let (mut mac, _) = Mac::open(&data.0, Archives { given: Some(archive()), bundled: None });
+    let (mut mac, _) =
+        Mac::open(&data.0, Archives { given: Some(archive()), bundled: None, build: None, app: None });
     mac.open_project(&archive());
     let moved = mac.pointer(PointerPhase::Move, 600.0, 400.0);
     let wheeled = mac.input(InputKind::Wheel(WheelInput {

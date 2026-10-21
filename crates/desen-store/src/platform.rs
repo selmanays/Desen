@@ -75,7 +75,7 @@ impl Creation {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(target_vendor = "apple")]
 mod flags {
     pub const DIRECTORY: i32 = 0x00100000;
     pub const NOFOLLOW: i32 = 0x00000100;
@@ -102,7 +102,7 @@ struct DirectoryStream {
     _private: [u8; 0],
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(target_vendor = "apple")]
 #[repr(C)]
 struct DirectoryEntry {
     inode: u64,
@@ -134,7 +134,7 @@ unsafe extern "C" {
     #[cfg_attr(all(target_os = "macos", target_arch = "x86_64"), link_name = "readdir$INODE64")]
     fn readdir(stream: *mut DirectoryStream) -> *mut DirectoryEntry;
     fn closedir(stream: *mut DirectoryStream) -> i32;
-    #[cfg(target_os = "macos")]
+    #[cfg(target_vendor = "apple")]
     fn __error() -> *mut i32;
     #[cfg(target_os = "linux")]
     fn __errno_location() -> *mut i32;
@@ -332,7 +332,7 @@ impl Directory {
         loop {
             // SAFETY: errno is thread-local and the stream owns each entry.
             let entry = unsafe {
-                #[cfg(target_os = "macos")]
+                #[cfg(target_vendor = "apple")]
                 {
                     *__error() = 0;
                 }

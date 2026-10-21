@@ -2,6 +2,7 @@
 import { deepStrictEqual, strictEqual, ok } from 'node:assert/strict';
 import { Worker as NodeWorker } from 'node:worker_threads';
 import { readFile } from 'node:fs/promises';
+import { pathToFileURL } from 'node:url';
 
 globalThis.window = globalThis;
 globalThis.innerWidth = 640;
@@ -128,7 +129,7 @@ class BrowserWorker {
             requests: [{ type: 'cursor', kind: 'custom', image: {
               width: 1, height: 1, hotspot: { x: 0, y: 0 }, pixels: Uint8Array.of(1, 2, 3, 255),
             } }],
-            inputs: [{ id: 2n, consumed: true }], schedule: { due: null, vsync: false }, diagnostics: [],
+            inputs: [{ id: 2n, consumed: true, textInput: false }], schedule: { due: null, vsync: false }, diagnostics: [],
           });
         },
         desen_pixels_ptr: () => 4096, desen_pixels_len: () => 48,
@@ -168,7 +169,7 @@ try {
   deepStrictEqual(BrowserWorker.last.messages.map(({ type, t }) => [type, t]), [['load', 1], ['input', 2], ['environment', 4]]);
   deepStrictEqual([...out.frame.tiles[0].pixels], [20, 21, 22, 23, 24, 25, 26, 27, 36, 37, 38, 39, 40, 41, 42, 43]);
   deepStrictEqual([...out.requests[0].image.pixels], [1, 2, 3, 255]);
-  deepStrictEqual(out.inputs, [{ id: 2n, consumed: true }]);
+  deepStrictEqual(out.inputs, [{ id: 2n, consumed: true, textInput: false }]);
   const painted = [];
   globalThis.ImageData = class { constructor(pixels, width, height) { Object.assign(this, { pixels, width, height }); } };
   WebShell.prototype.present.call({
@@ -206,7 +207,11 @@ class WasmWorker {
   postMessage(data) { this.thread.postMessage(data); }
   terminate() { this.thread.terminate(); }
 }
-const wasm = new URL('../../../../target/wasm32-unknown-unknown/release/desen_shell_web.wasm', import.meta.url);
+// Cargo writes its outputs where CARGO_TARGET_DIR points, as for the build named below.
+const built = process.env.CARGO_TARGET_DIR
+  ? pathToFileURL(`${process.env.CARGO_TARGET_DIR}/`)
+  : new URL('../../../../target/', import.meta.url);
+const wasm = new URL('wasm32-unknown-unknown/release/desen_shell_web.wasm', built);
 const wasmBytes = await readFile(wasm).catch((error) => {
   throw new Error('Build the worker oracle module first: cargo build -p desen-shell-web --target wasm32-unknown-unknown --release', { cause: error });
 });

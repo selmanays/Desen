@@ -262,7 +262,9 @@ pub fn messages() -> Vec<(&'static str, Message)> {
                 }),
             ),
         ),
-        ("select-all", input(10, InputKind::SelectAll)),
+        ("select-all", input(10, InputKind::SelectAll { token: None })),
+        // A menu's token past 2^53 stays exact (a JavaScript BigInt).
+        ("select-all-menu", input(10, InputKind::SelectAll { token: Some((1 << 53) + 1) })),
         (
             "drop",
             input(
@@ -484,6 +486,7 @@ pub fn outputs() -> Vec<(&'static str, Output)> {
                         position: Point { x: 3.0, y: 4.0 },
                         anchor: Rect { x: 1.0, y: 2.0, width: 3.0, height: 4.0 },
                         commands: vec![EditCommand::Copy, EditCommand::SelectAll],
+                        token: u64::MAX,
                     },
                     ShellRequest::EditMenuClose,
                     ShellRequest::TextInput(session()),
@@ -504,7 +507,10 @@ pub fn outputs() -> Vec<(&'static str, Output)> {
                     ShellRequest::HttpCancel { id: 7 },
                     ShellRequest::ImageFetch { id: 8, url: "https://example.com/a.png".into() },
                 ],
-                inputs: vec![InputResult { id: 1, consumed: true }, InputResult { id: 2, consumed: false }],
+                inputs: vec![
+                    InputResult { id: 1, consumed: true, text_input: true },
+                    InputResult { id: 2, consumed: false, text_input: false },
+                ],
                 schedule: Schedule { due: Some(1_700_000_000_123.5), vsync: true },
                 diagnostics: vec![diagnostic],
             }),

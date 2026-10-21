@@ -85,9 +85,18 @@ fn unknown_tags_and_bits_are_rejected() {
     bad[9] = 42;
     assert_eq!(decode_message(&bad), Err(WireError::Tag { what: "message", tag: 42 }));
 
-    let mut version = tick;
+    let mut version = tick.clone();
     version[0] = 9;
     assert_eq!(decode_message(&version), Err(WireError::Version(9)));
+
+    // Version 3 had no edit-menu or select-all token: its buffers are
+    // refused whole, both ways.
+    let mut old = tick;
+    old[0] = 3;
+    assert_eq!(decode_message(&old), Err(WireError::Version(3)));
+    let mut old = encode_output(&Output::Tick(TickReport::default()));
+    old[0] = 3;
+    assert_eq!(decode_output(&old), Err(WireError::Version(3)));
 
     // Input 1, pointer, phase down, pointer 1, mouse, no button, buttons 0x20.
     let mut bytes = vec![WIRE_VERSION];

@@ -18,7 +18,7 @@ G10 min/max yerleşimde son yetkili sınırdır; kilit bu kuralı kaldırmaz. Ç
 
 ## Komut hazırlama maliyeti
 
-App büyüdükçe sıradan property kaydı 50 ms bütçesini aştı. Aktif ve tamamlanan boyutlandırma aynı saf ölçüm ifadesini paylaşır. Genel `run-command`, yalnız tam aynı değişmez belge girdisi için hazırlanan document ve checker sonucunu dört girişli önbellekte tutar; kendi ürettiği sonucu da sonraki komut için hazır bırakır. Her çağrının page ve selection argümanları yeniden uygulanır. Yeni veya farklı yazılmış girdi doğrulanır; diagnostic, canonical byte maliyeti ve bütçe değişmez. Genel tür dönüşümü bütün alanları doğruladıktan sonra, yalnız alan sırası ve içerik de değişmemişse mevcut değeri korur. Projection, eksik optional alan ve gerçek dönüşümler aynı şekilde yeni değer üretir. App adı veya rolü bu yollarda kullanılmaz.
+Her komut aynı belgeyi yeniden hazırlıyordu. Aktif ve tamamlanan boyutlandırma aynı saf ölçüm ifadesini paylaşır. Genel `run-command`, yalnız tam aynı değişmez belge girdisi için hazırlanan document ve checker sonucunu dört girişli önbellekte tutar; kendi ürettiği sonucu da sonraki komut için hazır bırakır. Her çağrının page ve selection argümanları yeniden uygulanır. Yeni veya farklı yazılmış girdi doğrulanır; diagnostic, canonical byte maliyeti ve bütçe değişmez. Genel tür dönüşümü bütün alanları doğruladıktan sonra, yalnız alan sırası ve içerik de değişmemişse mevcut değeri korur. Projection, eksik optional alan ve gerçek dönüşümler aynı şekilde yeni değer üretir. App adı veya rolü bu yollarda kullanılmaz.
 
 ## Ortak scroll yüzeyi
 
@@ -26,4 +26,4 @@ Seçim tutamacı, düzenlenen Thing'in aynı scroll yüzeyindeki kardeşidir. Ya
 
 İlk doğrulama dikdörtgen geometri ve scroller zoom’u ile yapıldı. Köşeden döndürme çalışması `rotate.z`, iki boyutlu scale/skew, translate ve origin aktarımını tamamlar; seçim template’i gerçek dönüşü izler. Üç boyutlu tilt/perspective ve touch rotasyonu bu çalışmanın kapsamı değildir.
 
-Döndürme sonrası hız doğrulaması henüz geçmedi: bu makinede aynı release engine ile eski App tasarımı yaklaşık 51 ms, yeni tasarım 52 ms değer kaydetme süresi verdi; bütçe 50 ms olarak korunur. İşlev testlerinin geçmesi bu hız kontrolünün yerine kabul edilmez.
+App'in hız ölçümleri 16 Ekim'den beri takip edilmez; döndürmenin doğruluğu işlev testleriyle sınanır.

@@ -1,0 +1,30 @@
+page close
+
+// A general check of a shell's close: a text field to take the focus, and a read the screen asks for
+// when it appears, so a request is in flight from the launch on.
+thing close
+  geometry.size.width: self.responsive.viewport.width
+  geometry.size.height: self.responsive.viewport.height
+  layout.flow: vertical
+  layout.distribution.padding: 16
+  appearance.fill.color: #FFFFFF
+  state.local: { $note: text = "", $reading: handle<User?>? }
+  network.response($reading): set $reading = none
+  lifecycle.appear: set $reading = invoke current-user()
+  structure.screen: true
+
+  thing field
+    geometry.size.width: fill
+    appearance.fill.color: #FFF6D6
+    appearance.border.width: 2
+    appearance.border.color: #C08A00
+    appearance.border.radius: 6
+
+    thing text
+      geometry.size.width: fill
+      layout.distribution.padding: 12
+      content.text.size: 18
+      content.text.fill: #1E1E1E
+      input.value: $note
+      input.type: line
+      accessibility.label: "Note"

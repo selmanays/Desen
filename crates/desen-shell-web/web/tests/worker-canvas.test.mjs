@@ -1,5 +1,6 @@
 // Run: node crates/desen-shell-web/web/tests/worker-canvas.test.mjs
 import { deepStrictEqual, strictEqual, rejects } from 'node:assert/strict';
+import { Worker as NodeWorker } from 'node:worker_threads';
 import { encodeOutput } from '../wire.js';
 
 globalThis.window = globalThis;
@@ -80,7 +81,7 @@ try {
   const tick = async (width, height, damage, pixels) => {
     new Uint8Array(memory.buffer).set(pixels, 4096);
     current = { type: 'tick', frame: { width, height, damage }, requests: [],
-      inputs: [{ id: 7n, consumed: true }], schedule: { due: null, vsync: false }, diagnostics: [] };
+      inputs: [{ id: 7n, consumed: true, textInput: false }], schedule: { due: null, vsync: false }, diagnostics: [] };
     return engine.tick(1);
   };
   const pixels = Uint8ClampedArray.from({ length: 24 }, (_, i) => i % 4 === 3 ? 127 : i);
@@ -137,4 +138,115 @@ main.close();
 const invalid = { transferControlToOffscreen: () => ({ getContext: () => null }) };
 await rejects(WorkerEngine.create('https://test.example/core.wasm', invalid), /worker canvas has no 2D context/);
 strictEqual(Worker.last.terminated, true, 'an unusable transferred context fails explicitly and closes');
-console.log('worker canvas: ownership, direct RGBA, damage, resize, output order, fallback and failure passed');
+
+// Block a real worker's canvas upload. The page must receive actual core
+// decisions while it is blocked, without allowing a later command to overtake it.
+{
+  const gate = new Int32Array(new SharedArrayBuffer(8));
+  const events = [];
+  let firstUpload;
+  let secondUpload;
+  const uploading = new Promise((resolve) => { firstUpload = resolve; });
+  const uploaded = new Promise((resolve) => { secondUpload = resolve; });
+  const thread = new NodeWorker(`
+    const { parentPort, workerData } = await import('node:worker_threads');
+    const { encodeOutput } = await import(${JSON.stringify(new URL('../wire.js', import.meta.url).href)});
+    const gate = new Int32Array(workerData);
+    const memory = { buffer: new ArrayBuffer(8192) };
+    let time = 0;
+    const output = (value) => {
+      const bytes = encodeOutput(value);
+      new Uint8Array(memory.buffer).set(bytes, 1024);
+      return bytes.length;
+    };
+    const exports = {
+      memory, desen_create: () => 1, desen_alloc: () => 2048, desen_output_ptr: () => 1024,
+      desen_send: () => {
+        parentPort.postMessage({ test: 'send' });
+        return output({ type: 'none' });
+      },
+      desen_tick: (handle, t) => {
+        time = t;
+        parentPort.postMessage({ test: 'tick', t });
+        new Uint8Array(memory.buffer).set([1, 2, 3, 255], 4096);
+        return output({
+          type: 'tick', frame: { width: 1, height: 1, damage: [{ x: 0, y: 0, width: 1, height: 1 }] },
+          requests: [{ type: 'text-input', phase: 'open', caret: { x: 0, y: 0, width: 1, height: 16 },
+            value: '', selection: { start: 0, end: 0 }, preedit: null, inputType: 'line',
+            keyboardType: 'text', autocomplete: 'off', secure: false, readonly: false, editable: true, reset: false }],
+          inputs: [{ id: 7n, consumed: true, textInput: true }],
+          schedule: { due: null, vsync: false }, diagnostics: [],
+        });
+      },
+      desen_pixels_ptr: () => 4096, desen_pixels_len: () => 4,
+    };
+    WebAssembly.instantiateStreaming = async () => ({ instance: { exports } });
+    globalThis.fetch = async () => new Response(null, { headers: { 'Content-Type': 'application/wasm' } });
+    globalThis.ImageData = class {
+      constructor(pixels, width, height) { Object.assign(this, { pixels, width, height }); }
+    };
+    const canvas = { width: 1, height: 1, getContext: () => ({ putImageData: (image) => {
+      parentPort.postMessage({ test: 'upload-start', t: time });
+      Atomics.wait(gate, 0, 0);
+      if (time === 3) throw new Error('canvas upload failed');
+      parentPort.postMessage({ test: 'upload-done', t: time, pixels: [...image.pixels] });
+      Atomics.add(gate, 1, 1);
+    } }) };
+    globalThis.self = { postMessage: (data, transfer) => parentPort.postMessage(data, transfer) };
+    await import(${JSON.stringify(new URL('../worker.js', import.meta.url).href)});
+    parentPort.on('message', (data) => {
+      if (data.type === 'init') data.canvas = canvas;
+      self.onmessage({ data });
+    });
+  `, { eval: true, type: 'module', workerData: gate.buffer });
+  const endpoint = {
+    postMessage: (data, transfer) => thread.postMessage(data, transfer),
+    terminate() { this.terminated = true; return thread.terminate(); },
+  };
+  thread.on('message', (data) => {
+    if (data.test) {
+      events.push(data);
+      if (data.test === 'upload-start' && data.t === 1) firstUpload();
+      if (data.test === 'upload-done' && data.t === 2) secondUpload();
+    } else endpoint.onmessage({ data });
+  });
+  thread.on('error', (error) => endpoint.onerror({ message: String(error) }));
+  const concurrent = new WorkerEngine(endpoint);
+  try {
+    await concurrent.command({ type: 'init', wasm: 'https://test.example/core.wasm' });
+    let output;
+    concurrent.tick(1).then((value) => { output = value; }, () => {});
+    await Promise.race([
+      uploading,
+      concurrent.closed.then((error) => { throw error; }),
+    ]);
+    strictEqual(output?.type, 'tick', 'completed core decisions reach the page before a blocked canvas upload finishes');
+    strictEqual(output.requests[0].phase, 'open');
+    deepStrictEqual(output.inputs, [{ id: 7n, consumed: true, textInput: true }]);
+    strictEqual(Atomics.load(gate, 1), 0, 'the receipt did not wait for presentation');
+    const later = concurrent.send({ t: 2, type: 'environment', update: { windowFocused: false } });
+    const next = concurrent.tick(2);
+    Atomics.store(gate, 0, 1);
+    Atomics.notify(gate, 0);
+    await Promise.all([later, next, uploaded]);
+    deepStrictEqual(events.map(({ test, t }) => [test, t]), [
+      ['tick', 1], ['upload-start', 1], ['upload-done', 1], ['send', undefined],
+      ['tick', 2], ['upload-start', 2], ['upload-done', 2],
+    ], 'a reply releases the page while the owning worker finishes its frame before the next command');
+    deepStrictEqual(events.filter(({ test }) => test === 'upload-done').map(({ pixels }) => pixels), [
+      [1, 2, 3, 255], [1, 2, 3, 255],
+    ]);
+    const failedFrame = await concurrent.tick(3);
+    deepStrictEqual(failedFrame.inputs, output.inputs, 'a completed core reply precedes a later presentation failure');
+    const failure = await concurrent.closed;
+    strictEqual(failure.message, 'Error: canvas upload failed');
+    strictEqual(endpoint.terminated, true, 'an error after the reply still closes the real WorkerEngine endpoint');
+    strictEqual(concurrent.pending.size, 0);
+    await rejects(concurrent.tick(4), /canvas upload failed/);
+  } finally {
+    Atomics.store(gate, 0, 1);
+    Atomics.notify(gate, 0);
+    concurrent.close();
+  }
+}
+console.log('worker canvas: ownership, direct RGBA, damage, resize, early decisions, command order, fallback and failure passed');

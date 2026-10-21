@@ -1,0 +1,6 @@
+type User
+  id: text
+  email: text
+  name: text
+
+action current-user(): User?

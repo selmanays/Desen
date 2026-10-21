@@ -10,11 +10,12 @@ default = []
 app-tests = []
 
 [dependencies]
-desen-store.workspace = true
 desen-frame.workspace = true
 desen-core.workspace = true
 desen-render-cpu.workspace = true
 desen-shell.workspace = true
+desen-shell-native.workspace = true
+desen-shell-apple.workspace = true
 
 # AppKit needs the process's main thread: these tests bring their own main.
 [[test]]

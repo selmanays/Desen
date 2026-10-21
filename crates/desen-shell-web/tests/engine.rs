@@ -9,7 +9,6 @@ mod support;
 
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::time::Instant;
 
 use desen_core::engine::Engine;
 use desen_frame::{
@@ -173,47 +172,4 @@ fn pointer(t: f64, id: u64, kind: PointerPhase, x: f32, y: f32) -> Message {
         modifiers: Modifiers::default(),
     };
     Message { t, body: MessageBody::Input(Input { id, kind: InputKind::Pointer(pointer) }) }
-}
-
-/// Frame times of a playground-sized scene: a row for every leaf of the
-/// schema in the Properties panel. Run in release mode with
-/// `--release -p desen-shell-web --test engine playground_frame_times -- --ignored --nocapture`.
-#[test]
-#[ignore]
-fn playground_frame_times() {
-    let (w, h) = (1280, 800);
-    let playground = playground(usize::MAX);
-    let things = playground.scene.len();
-    let panel = playground.panel;
-    let field = playground.first_field.expect("a field");
-    let shared = Shared(Rc::new(RefCell::new(playground.scene)));
-    let engine = Engine::with_scene(shared.clone());
-    let mut shell = Shell::new(Box::new(engine), Box::new(Renderer::new()), Box::new(Renderer::new()));
-    shell.send(launch(f64::from(w), f64::from(h), 1.0));
-    let mut t = 2.0;
-    let mut time = |shell: &mut Shell, label: &str| {
-        let reads = shared.0.borrow().reads;
-        let start = Instant::now();
-        let out = report(shell.tick(t));
-        let ms = start.elapsed().as_secs_f64() * 1000.0;
-        let reads = shared.0.borrow().reads - reads;
-        let damage = out.frame.as_ref().map_or(0, |f| f.damage.len());
-        println!("{label:<24} {ms:8.2} ms {reads:8} leaf reads  {damage} damage rects");
-        t += 16.0;
-        t
-    };
-    println!("{things} things");
-    let mut now = time(&mut shell, "first frame");
-    now = time(&mut shell, "quiet frame").max(now);
-    shell.send(pointer(now, 1, PointerPhase::Move, 600.0, 300.0));
-    now = time(&mut shell, "pointer move");
-    shared.0.borrow_mut().set(field, "input.value", support::scene::text("#F24822"));
-    shell.send(pointer(now, 2, PointerPhase::Move, 601.0, 300.0));
-    now = time(&mut shell, "one input value");
-    for step in 1..=3u32 {
-        shared.0.borrow_mut().set(panel, "scroll.offset", point(0.0, 300.0 * f64::from(step)));
-        shell.send(pointer(now, 3 + u64::from(step), PointerPhase::Move, 600.0, 300.0));
-        now = time(&mut shell, "panel scrolled 300 px");
-    }
-    assert!(now > 0.0);
 }

@@ -31,6 +31,31 @@ pub use release::Registration;
 
 pub const MAX_PUBLICATION_BYTES: usize = 16 * 1024 * 1024;
 
+/// The platforms an app build runs on, as a release lookup names them.
+pub const PLATFORMS: [&str; 3] = ["web", "macos", "ios"];
+
+/// The platforms in `value`: a list of distinct [`PLATFORMS`].
+pub fn platforms(value: &Json) -> Result<Vec<String>, Error> {
+    let Json::Array(items) = value else {
+        return Err(Error::Invalid("targets must be a list of platforms".into()));
+    };
+    let mut targets = Vec::new();
+    for item in items {
+        match item {
+            Json::String(name) if PLATFORMS.contains(&name.as_str()) && !targets.contains(name) => {
+                targets.push(name.clone());
+            }
+            _ => {
+                return Err(Error::Invalid(format!(
+                    "targets name each of {} at most once",
+                    PLATFORMS.join(", ")
+                )));
+            }
+        }
+    }
+    Ok(targets)
+}
+
 #[derive(Debug)]
 pub enum Error {
     Invalid(String),
@@ -68,16 +93,30 @@ pub struct Publication {
     pub engine: String,
     pub hash: String,
     pub archive: Vec<u8>,
+    /// The platforms its release reaches, chosen when it was published;
+    /// `None` for a publication that chose none (one made before targets,
+    /// or by an operator), which reaches every platform as before.
+    pub targets: Option<Vec<String>>,
 }
 
 impl Publication {
     pub fn metadata(&self) -> Json {
-        Json::Object(vec![
+        let mut members = vec![
             ("identity".into(), Json::String(self.identity.clone())),
             ("version".into(), Json::String(self.version.clone())),
             ("engine".into(), Json::String(self.engine.clone())),
             ("hash".into(), Json::String(self.hash.clone())),
-        ])
+        ];
+        if let Some(targets) = &self.targets {
+            members
+                .push(("targets".into(), Json::Array(targets.iter().cloned().map(Json::String).collect())));
+        }
+        Json::Object(members)
+    }
+
+    /// Whether its release reaches an app build on `platform`.
+    pub fn reaches(&self, platform: &str) -> bool {
+        self.targets.as_ref().is_none_or(|targets| targets.iter().any(|target| target == platform))
     }
 
     fn from_files(files: &Files) -> Result<Self, Error> {
@@ -93,12 +132,18 @@ impl Publication {
             Some(Json::String(text)) => Ok(text.clone()),
             _ => Err(Error::Corrupt(format!("publication {key} is not text"))),
         };
+        let targets = metadata
+            .get("targets")
+            .map(platforms)
+            .transpose()
+            .map_err(|_| Error::Corrupt("publication targets are invalid".into()))?;
         let result = Self {
             identity: get("identity")?,
             version: get("version")?,
             engine: get("engine")?,
             hash: get("hash")?,
             archive,
+            targets,
         };
         if hash(&result.archive) != result.hash {
             return Err(Error::Corrupt("published archive failed its hash check".into()));
@@ -186,14 +231,29 @@ impl Registry {
         self.publish_if(source, |_| Ok(()))
     }
 
-    /// Checks the final immutable payload against the caller's delivery
-    /// boundary before making a publication durable. The current publication,
-    /// callback and commit share an identity lock across instances and processes.
+    /// [`Registry::publish_for`] with no chosen targets: its release
+    /// reaches every platform.
     pub fn publish_if(
         &self,
         source: &Files,
         accept: impl FnOnce(&Publication) -> Result<(), Error>,
     ) -> Result<Publication, Error> {
+        self.publish_for(source, None, accept)
+    }
+
+    /// Checks the final immutable payload against the caller's delivery
+    /// boundary before making a publication durable. The current publication,
+    /// callback and commit share an identity lock across instances and processes.
+    /// `targets`, when given, are the platforms its release reaches.
+    pub fn publish_for(
+        &self,
+        source: &Files,
+        targets: Option<&[String]>,
+        accept: impl FnOnce(&Publication) -> Result<(), Error>,
+    ) -> Result<Publication, Error> {
+        if let Some(targets) = targets {
+            platforms(&Json::Array(targets.iter().cloned().map(Json::String).collect()))?;
+        }
         validate_source(source)?;
         let mut files = source.clone();
         let mut package = parse(&files)?;
@@ -252,6 +312,7 @@ impl Registry {
             engine: option(&package, "engine").unwrap_or_default().into(),
             hash: hash(&archive),
             archive,
+            targets: targets.map(<[String]>::to_vec),
         };
         accept(&publication)?;
         let snapshot = publication.stored_files();

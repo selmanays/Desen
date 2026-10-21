@@ -13,15 +13,15 @@ use std::rc::Rc;
 
 use desen_frame::{
     AssistAction, AssistInput, ClipboardCommand, ClipboardInput, Cursor, EditCommand, EditMenuKind,
-    EnvironmentUpdate, EnvironmentValues, GestureInput, GestureKind, GesturePhase, InputKind, KeyInput,
-    KeyPhase, Modality, Modifiers, Os, Point, PointerButton, PointerInput, PointerPhase, PointerType,
-    Request, TextEvent, TextInputPhase, TextInputSession, TextRange, WheelInput,
+    EnvironmentUpdate, EnvironmentValues, GestureInput, GestureKind, GesturePhase, InputKind, InputResult,
+    KeyInput, KeyPhase, Modality, Modifiers, Os, Point, PointerButton, PointerInput, PointerPhase,
+    PointerType, Request, TextEvent, TextInputPhase, TextInputSession, TextRange, WheelInput,
 };
 
 use crate::base::hash::WordMap;
 use crate::diag::Diagnostic;
 use crate::interaction::constants::{
-    MOVE_KEY_STEP_PX, MOVE_KEY_STEP_SHIFT_PX, ROTATE_SHIFT_SNAP_DEG, TYPEAHEAD_RESET_MS,
+    MOVE_KEY_STEP_PX, MOVE_KEY_STEP_SHIFT_PX, ROTATE_SHIFT_SNAP_DEG, SLOP_TOUCH_SCREEN_PX, TYPEAHEAD_RESET_MS,
 };
 use crate::interaction::focus::{
     ClosedScope, Focus, FocusScope, FocusTarget, FocusTree, TaskModality, contains, nav_key, press_focus,
@@ -70,11 +70,35 @@ const UNICODE: EngineUnicode = EngineUnicode;
 enum Next {
     Pointer(FollowUp<ThingId>),
     DoubleClick(PointerEvent<ThingId>),
+    Context {
+        position: Point,
+        button: PointerButton,
+        pointer_type: PointerType,
+        modifiers: Modifiers,
+        kind: EditMenuKind,
+        /// The target of the touch gesture this context follows (a
+        /// `long-press`, or a `tap` on the selected range): the context goes
+        /// to it, not hit-tested again (06 §5.2). None for a secondary
+        /// press, whose context is hit-tested again (06 §5.1 item 5).
+        origin: Option<ThingId>,
+    },
     /// Enter or Space activation: a keyboard `click` (06 §6.7, P1).
     KeyClick {
         target: ThingId,
         modifiers: Modifiers,
     },
+}
+
+/// The edit menu the shell was last asked to show (09 §5.10). A Select All
+/// chosen from it names its token, which holds while its input keeps the
+/// focus it had when the menu was asked for.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct ShownMenu {
+    target: ThingId,
+    token: u64,
+    kind: EditMenuKind,
+    position: Point,
+    focus_revision: u64,
 }
 
 /// A point on a scroller's scrollbar hit strip (06 §4.12 item 2, S12).
@@ -165,12 +189,45 @@ impl PointerTree for Claims<'_> {
         offer.resizable = self.resizable.get(&id).copied().unwrap_or(offer.resizable);
         offer
     }
+    fn touch_pan(&self, from: ThingId, direction: Point) -> Option<ThingId> {
+        self.tree.touch_pan(from, direction)
+    }
+}
+
+/// The real pointer activation that issued a deferred focus action.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum FocusActivation {
+    Input { id: u64, window: u64 },
+    TouchPress(u64),
+}
+
+#[derive(Debug)]
+struct TextPress {
+    pointer: u64,
+    input: u64,
+    focus: Option<(ThingId, u64)>,
+}
+
+/// One endpoint captured by the pointer machine's text-selection claim.
+#[derive(Debug)]
+struct TextHandleDrag {
+    thing: ThingId,
+    anchor: Option<usize>,
+    offset: Point,
+    pointer: PointerInput,
+}
+
+#[derive(Debug)]
+pub(super) struct PendingFocus {
+    request: crate::runtime::FocusRequest,
+    activation: Option<FocusActivation>,
 }
 
 /// What a task hands back to the engine besides the program's own work.
 #[derive(Debug, Default)]
 pub(super) struct TaskOut {
     pub focus: Vec<crate::runtime::FocusRequest>,
+    pub focus_activation: Option<FocusActivation>,
     pub requests: Vec<Request>,
     /// New engine-held scroll offsets and zooms (S4, S6).
     pub scrolls: Vec<Scrolled>,
@@ -181,6 +238,8 @@ pub(super) struct TaskOut {
     pub strip: Option<Option<ThingId>>,
     /// A handler, `prevent` or a built-in used the input (06 §9.5).
     pub consumed: bool,
+    /// A text press/tap, with the focus revision at its real activation.
+    pub text_input: Option<(ThingId, u64)>,
     pub diagnostics: Vec<Diagnostic>,
 }
 
@@ -214,13 +273,21 @@ pub(super) struct InputState {
     hover: HoverTracker<ThingId>,
     keys: KeyTracker<ThingId>,
     pub focus: Focus<ThingId>,
+    focus_revision: u64,
     focus_chain: Vec<(ThingId, Option<FocusScope<ThingId>>)>,
     destination_root: Option<ThingId>,
     destination_focus: BTreeMap<ThingId, Option<FocusTarget<ThingId>>>,
     focus_shown: WordMap<ThingId, bool>,
     focus_values: BTreeMap<ThingId, bool>,
     focus_observed: Option<u64>,
-    pub(super) focus_requests: Vec<crate::runtime::FocusRequest>,
+    pub(super) focus_requests: Vec<PendingFocus>,
+    /// A touch press's resolved focus, until its unclaimed tap or cancellation.
+    text_press: Option<TextPress>,
+    /// Completed contacts in this tick: press id → (release id, window epoch).
+    text_releases: WordMap<u64, (u64, u64)>,
+    window_revision: u64,
+    /// Actual activations completed in this tick, checked after its frame.
+    text_activations: WordMap<u64, (ThingId, u64)>,
     typeahead: BTreeMap<ThingId, (String, f64)>,
     focus_modality: TaskModality,
     wheel: WheelRouter<ThingId>,
@@ -230,6 +297,8 @@ pub(super) struct InputState {
     texts: BTreeMap<ThingId, TextInput>,
     /// The focused input's own scroll (I9), in its content px.
     text_scroll: Point64,
+    touch_handles: Option<ThingId>,
+    text_handle_drag: Option<TextHandleDrag>,
     /// Space activation is armed on this thing (06 §6.7 item 3).
     space_armed: Option<ThingId>,
     /// The pointer's position in viewport px while it is in the window.
@@ -245,6 +314,12 @@ pub(super) struct InputState {
     /// The press whose leave commit already ran before its dispatch
     /// (06 §9.3 item 4): its focus move commits nothing again.
     committed: Option<ThingId>,
+    /// The touch contacts down, in the order they began, at their last
+    /// positions (06 §5.8 item 4).
+    touches: Vec<(u64, Point)>,
+    /// The first two contacts' reference distance, and whether their pinch
+    /// has started: the distance when the second began, then at `start`.
+    touch_pinch: Option<(f32, bool)>,
     bar_drag: Option<BarDrag>,
     moving: Option<Moving>,
     resizing: Option<Resizing>,
@@ -259,8 +334,10 @@ pub(super) struct InputState {
     pointer_input: Option<PointerInput>,
     /// When the text autoscroll last ran.
     autoscroll_at: Option<f64>,
-    /// The input whose edit menu the shell shows (09 §5.10).
-    menu: Option<ThingId>,
+    /// The edit menu the shell shows (09 §5.10).
+    menu: Option<ShownMenu>,
+    /// The last edit menu's token; each request takes the next one.
+    menu_token: u64,
     /// The menu's input held focus when the menu was last checked.
     focused_at_menu: Option<ThingId>,
     written: Written,
@@ -275,6 +352,7 @@ impl InputState {
             hover: HoverTracker::new(),
             keys: KeyTracker::new(),
             focus: Focus::new(),
+            focus_revision: 0,
             focus_chain: Vec::new(),
             destination_root: None,
             destination_focus: BTreeMap::new(),
@@ -282,12 +360,18 @@ impl InputState {
             focus_values: BTreeMap::new(),
             focus_observed: None,
             focus_requests: Vec::new(),
+            text_press: None,
+            text_releases: WordMap::default(),
+            window_revision: 0,
+            text_activations: WordMap::default(),
             typeahead: BTreeMap::new(),
             focus_modality: task_modality(env.modality),
             wheel: WheelRouter::new(),
             pinch: PinchRouter::new(),
             texts: BTreeMap::new(),
             text_scroll: Point64::default(),
+            touch_handles: None,
+            text_handle_drag: None,
             space_armed: None,
             position: None,
             last_position: None,
@@ -295,6 +379,8 @@ impl InputState {
             hit: None,
             queue: VecDeque::new(),
             committed: None,
+            touches: Vec::new(),
+            touch_pinch: None,
             bar_drag: None,
             moving: None,
             resizing: None,
@@ -306,6 +392,7 @@ impl InputState {
             pointer_input: None,
             autoscroll_at: None,
             menu: None,
+            menu_token: 0,
             focused_at_menu: None,
             written: Written::default(),
             session: None,
@@ -732,6 +819,16 @@ fn pointer_event(e: &PointerEvent<ThingId>, os: Os) -> (Event, Payload) {
                 .field("button", sym("primary"))
                 .field("count", number(f64::from(e.count))),
         ),
+        PointerEventKind::Tap => (
+            Event::new("interaction.gesture.tap"),
+            Payload::default()
+                .call("position", point_call(e.position))
+                .field("type", sym(type_name(e.pointer_type)))
+                .field("count", number(f64::from(e.count)))
+                .field("modifiers", modifiers_value(e.modifiers, os))
+                .thing("target", Some(e.target)),
+        ),
+        PointerEventKind::LongPress => (Event::new("interaction.gesture.long-press"), base),
     }
 }
 
@@ -775,22 +872,73 @@ impl InputState {
         }
     }
 
-    /// A mouse or pen input (06 §5). Touch is not part of the first engine.
-    pub fn pointer_input(&mut self, cx: &mut Cx<'_>, input: &PointerInput) {
-        if input.pointer_type == PointerType::Touch {
-            return;
+    /// A mouse, pen or touch input (06 §5). A touch contact hit-tests where
+    /// it is but never becomes the hover position (06 §5.8 item 1).
+    pub fn pointer_input(&mut self, cx: &mut Cx<'_>, input: &PointerInput, id: u64) {
+        let touch = input.pointer_type == PointerType::Touch;
+        if input.kind == PointerPhase::Down && self.pointer.sequence_pointer().is_none() {
+            self.text_handle_drag = None;
         }
-        let (hit, zone) = self.position.map_or((None, None), |p| {
+        if let Some(drag) = self.text_handle_drag.as_mut().filter(|h| h.pointer.pointer == input.pointer) {
+            drag.pointer = input.clone();
+        }
+        let owns_press = self.pointer.sequence_pointer() == Some(input.pointer);
+        let at = if touch { Some(input.position) } else { self.position };
+        let pinch = if touch { self.touch_pinch(input, cx.env.density) } else { None };
+        let (mut hit, zone) = at.map_or((None, None), |p| {
             resizing::hit(cx.pipeline, layout::Point::new(f64::from(p.x), f64::from(p.y)), cx.env.density)
         });
+        let handle = (touch && input.kind == PointerPhase::Down && self.pointer.capture_target().is_none())
+            .then(|| {
+                super::text_handles::hit(
+                    cx.pipeline,
+                    layout::Point::new(f64::from(input.position.x), f64::from(input.position.y)),
+                )
+            })
+            .flatten()
+            .filter(|h| self.touch_handles == Some(h.thing) && self.focus.focused_thing() == Some(h.thing));
+        let caret = (touch
+            && input.kind == PointerPhase::Down
+            && handle.is_none()
+            && self.pointer.capture_target().is_none())
+        .then(|| {
+            super::text_handles::caret_hit(
+                cx.pipeline,
+                layout::Point::new(f64::from(input.position.x), f64::from(input.position.y)),
+            )
+        })
+        .flatten()
+        .filter(|h| self.touch_handles == Some(h.thing) && self.focus.focused_thing() == Some(h.thing));
+        if let Some(handle) = handle.or(caret) {
+            hit = Some(handle.thing);
+            if let Some(model) = self.texts.get(&handle.thing) {
+                let (start, end) = model.selection_range();
+                self.text_handle_drag = Some(TextHandleDrag {
+                    thing: handle.thing,
+                    anchor: (start != end).then_some(if handle.end { start } else { end }),
+                    offset: Point {
+                        x: input.position.x - handle.caret.x as f32,
+                        y: input.position.y - handle.caret.y as f32,
+                    },
+                    pointer: input.clone(),
+                });
+            }
+        }
         if input.kind == PointerPhase::Down && self.pointer.capture_target().is_none() {
             self.press_zone = hit.zip(zone);
             self.press_position = Some(input.position);
         }
-        let bar = self.position.and_then(|p| scrollbar_at(cx, hit, p));
-        cx.out.strip = Some(bar.map(|b| b.scroller));
-        let activation = matches!(input.kind, PointerPhase::Down | PointerPhase::Up);
-        cx.modality(Modality::Pointer);
+        let bar = at.and_then(|p| scrollbar_at(cx, hit, p));
+        if !touch {
+            cx.out.strip = Some(bar.map(|b| b.scroller));
+        }
+        // Only a touch contact's end is an activation (06 §4.9 item 1).
+        let activation = if touch {
+            input.kind == PointerPhase::Up
+        } else {
+            matches!(input.kind, PointerPhase::Down | PointerPhase::Up)
+        };
+        cx.modality(if touch { Modality::Touch } else { Modality::Pointer });
         cx.begin(TaskKind::Input { activation });
         match input.kind {
             PointerPhase::Down
@@ -830,9 +978,11 @@ impl InputState {
             }
         }
         // A primary press that takes focus from an editing input commits
-        // first, with the emits of the commit drained (06 §9.3 item 4).
+        // first, with the emits of the commit drained (06 §9.3 item 4); a
+        // touch commits at its tap.
         self.committed = None;
         if primary_down
+            && !touch
             && press_bar.is_none()
             && let Some(target) = hit
             && self.pointer.capture_target().is_none()
@@ -884,20 +1034,140 @@ impl InputState {
                 Some(b) => PressHit { target: Some(b.scroller), zone: None, scrollbar: true },
                 None => PressHit {
                     target: hit,
-                    zone: zone.map(|z| match z {
-                        HandleZone::Resize(_) => Zone::Resize,
-                        HandleZone::Rotate => Zone::Rotate,
-                    }),
+                    zone: if handle.is_some() {
+                        Some(Zone::TextSelection)
+                    } else if caret.is_some() {
+                        Some(Zone::TextCaret)
+                    } else {
+                        zone.map(|z| match z {
+                            HandleZone::Resize(_) => Zone::Resize,
+                            HandleZone::Rotate => Zone::Rotate,
+                        })
+                    },
                     scrollbar: false,
                 },
             };
             self.pointer.input(input, cx.t, press, &tree, space, &mut steps);
         }
         self.run_steps(cx, &mut steps, input.modifiers.shift);
-        self.update_hover(cx, hit);
+        let pressed = steps.iter().any(|step| {
+            matches!(step,
+            PointerStep::Dispatch(event) if event.kind == PointerEventKind::Press
+                && event.button == Some(PointerButton::Primary))
+        });
+        let tapped = steps.iter().any(|step| matches!(step, PointerStep::FollowUp(FollowUp::Tap { .. })));
+        if touch {
+            let cancelled = self.touches.len() > 1
+                || input.kind == PointerPhase::Cancel && owns_press
+                || steps.iter().any(|step| {
+                    matches!(
+                        step,
+                        PointerStep::ClaimStart(_)
+                            | PointerStep::Dispatch(PointerEvent { cancelled: true, .. })
+                    )
+                });
+            if cancelled {
+                self.text_press = None;
+            }
+            if input.kind == PointerPhase::Up {
+                if tapped {
+                    if let Some(press) = self.text_press.take().filter(|press| press.pointer == input.pointer)
+                    {
+                        self.text_releases.insert(press.input, (id, self.window_revision));
+                        if let Some((target, revision)) = press.focus {
+                            self.text_activations.insert(id, (target, revision));
+                        }
+                    }
+                    cx.out.focus_activation =
+                        Some(FocusActivation::Input { id, window: self.window_revision });
+                } else if owns_press {
+                    self.text_press = None;
+                }
+            } else if input.kind == PointerPhase::Down && pressed && !cancelled {
+                self.text_press = Some(TextPress { pointer: input.pointer, input: id, focus: None });
+                cx.out.focus_activation = Some(FocusActivation::TouchPress(id));
+            }
+        } else if pressed
+            || steps.iter().any(|step| matches!(step, PointerStep::FollowUp(FollowUp::Click { .. })))
+        {
+            cx.out.focus_activation = Some(FocusActivation::Input { id, window: self.window_revision });
+        }
+        if !touch {
+            self.update_hover(cx, hit);
+        }
         self.update_capture(cx, hit);
         self.end_task(cx);
         self.follow_ups(cx);
+        if matches!(input.kind, PointerPhase::Up | PointerPhase::Cancel)
+            && self.text_handle_drag.as_ref().is_some_and(|h| h.pointer.pointer == input.pointer)
+        {
+            self.text_handle_drag = None;
+        }
+        if let Some(gesture) = pinch {
+            self.pinch(cx, &gesture, true);
+        }
+    }
+
+    /// Keeps the touch contacts and turns the first two into a pinch once
+    /// their distance changes by more than the touch SLOP (06 §5.8 item 4):
+    /// `start`, `change` as they move, `end` when either lifts. Its scale is
+    /// 1 at `start` and then the distance over the distance at `start`
+    /// (schema/03); a third contact is ignored.
+    fn touch_pinch(&mut self, input: &PointerInput, density: f64) -> Option<GestureInput> {
+        fn pair(touches: &[(u64, Point)]) -> (f32, Point) {
+            let (a, b) = (touches[0].1, touches[1].1);
+            ((a.x - b.x).hypot(a.y - b.y), Point { x: (a.x + b.x) / 2.0, y: (a.y + b.y) / 2.0 })
+        }
+        let index = self.touches.iter().position(|&(id, _)| id == input.pointer);
+        let gesture = |phase, scale, position| GestureInput {
+            kind: GestureKind::Pinch,
+            phase,
+            scale,
+            angle: 0.0,
+            position,
+        };
+        match input.kind {
+            PointerPhase::Down => {
+                if index.is_none() {
+                    self.touches.push((input.pointer, input.position));
+                }
+                if self.touches.len() == 2 {
+                    self.touch_pinch = Some((pair(&self.touches).0, false));
+                }
+                None
+            }
+            PointerPhase::Move => {
+                let i = index.filter(|&i| i < 2)?;
+                self.touches[i].1 = input.position;
+                let (reference, started) = self.touch_pinch?;
+                let (distance, middle) = pair(&self.touches);
+                let slop = SLOP_TOUCH_SCREEN_PX / if density > 0.0 { density as f32 } else { 1.0 };
+                if !started {
+                    if (distance - reference).abs() <= slop || distance <= 0.0 {
+                        return None;
+                    }
+                    self.touch_pinch = Some((distance, true));
+                    return Some(gesture(GesturePhase::Begin, 1.0, middle));
+                }
+                (reference > 0.0).then(|| gesture(GesturePhase::Change, distance / reference, middle))
+            }
+            PointerPhase::Up | PointerPhase::Cancel => {
+                let i = index?;
+                let mut ended = None;
+                if i < 2 {
+                    if let Some((reference, true)) = self.touch_pinch
+                        && reference > 0.0
+                    {
+                        let (distance, middle) = pair(&self.touches);
+                        ended = Some(gesture(GesturePhase::End, distance / reference, middle));
+                    }
+                    self.touch_pinch = None;
+                }
+                self.touches.remove(i);
+                ended
+            }
+            PointerPhase::Leave => None,
+        }
     }
 
     fn run_steps(&mut self, cx: &mut Cx<'_>, steps: &mut Vec<PointerStep<ThingId>>, shift: bool) {
@@ -909,6 +1179,9 @@ impl InputState {
             index += 1;
             match step {
                 PointerStep::Dispatch(event) => {
+                    if event.kind == PointerEventKind::Release && event.cancelled {
+                        self.text_handle_drag = None;
+                    }
                     let (name, payload) = pointer_event(&event, cx.os());
                     let outcome = cx.dispatch(event.target, &name, &payload);
                     if event.kind == PointerEventKind::Press {
@@ -923,10 +1196,13 @@ impl InputState {
                             _ => None,
                         })
                         .unwrap_or(1);
-                    self.press_builtins(cx, target, count, shift);
+                    self.press_builtins(cx, target, count, shift, self.position, TaskModality::Pointer);
                 }
                 PointerStep::FollowUp(next) => self.queue.push_back(Next::Pointer(next)),
                 PointerStep::ClaimStart(claim) => {
+                    if claim.kind != ClaimKind::TextSelection {
+                        self.text_handle_drag = None;
+                    }
                     cx.out.consumed = true;
                     if claim.kind == ClaimKind::Move {
                         self.start_move(cx, claim.thing, None);
@@ -954,10 +1230,11 @@ impl InputState {
                     } else if claim.kind == ClaimKind::Rotate {
                         self.end_rotate(cx, cancelled);
                     }
-                    if claim.kind == ClaimKind::TextSelection
-                        && let Some(model) = self.texts.get_mut(&claim.thing)
-                    {
-                        model.pointer_release();
+                    if claim.kind == ClaimKind::TextSelection {
+                        if let Some(model) = self.texts.get_mut(&claim.thing) {
+                            model.pointer_release();
+                        }
+                        self.text_handle_drag = None;
                     }
                     if claim.kind == ClaimKind::Scrollbar {
                         self.bar_drag = None;
@@ -1326,23 +1603,93 @@ impl InputState {
     /// The primary press built-ins (06 §7.4, schema/03 I3 Pointer): focus
     /// moves to the innermost focusable ancestor-or-self, and a text input
     /// puts its caret at the pointer.
-    fn press_builtins(&mut self, cx: &mut Cx<'_>, target: ThingId, count: u32, shift: bool) {
+    /// A touch runs them at its tap, at the tap's position (06 §5.8 item 2).
+    fn press_builtins(
+        &mut self,
+        cx: &mut Cx<'_>,
+        target: ThingId,
+        count: u32,
+        shift: bool,
+        at: Option<Point>,
+        modality: TaskModality,
+    ) {
         let lands = press_focus(&cx.tree(), target);
-        self.set_focus(cx, lands, TaskModality::Pointer, true);
+        self.set_focus(cx, lands, modality, true);
         let Some(input) = lands.filter(|&f| cx.tree().chain(target).any(|t| t == f)) else { return };
-        let Some(point) = self.position.and_then(|p| cx.tree().to_local(input, p)) else { return };
+        let Some(point) = at.and_then(|p| cx.tree().to_local(input, p)) else { return };
         let Some(outcome) = self.with_layout(cx, input, |model, layout, t| {
-            model.pointer_press(point, count, shift, t, &UNICODE, layout)
+            if modality == TaskModality::Touch {
+                model.pointer_tap(point, count, shift, t, &UNICODE, layout)
+            } else {
+                model.pointer_press(point, count, shift, t, &UNICODE, layout)
+            }
         }) else {
             return;
         };
         self.apply(cx, input, outcome, false);
+        self.touched(cx, input, modality);
+    }
+
+    /// A press built-in ran on `input`: a touch shows its selection
+    /// handles, and the input's text session goes to the shell (09 §6.1).
+    fn touched(&mut self, cx: &mut Cx<'_>, input: ThingId, modality: TaskModality) {
+        self.touch_handles = (modality == TaskModality::Touch).then_some(input);
+        cx.out.text_input = Some((input, self.focus_revision));
+    }
+
+    /// A touch on the focused input's selected range: the activation of
+    /// [`Self::press_builtins`] without moving the range (06 §5.8). The
+    /// built-in did its work, so the input is consumed (06 §9.5).
+    fn keep_builtins(&mut self, cx: &mut Cx<'_>, input: ThingId) {
+        self.set_focus(cx, Some(input), TaskModality::Touch, true);
+        cx.out.consumed = true;
+        self.touched(cx, input, TaskModality::Touch);
+    }
+
+    /// The focused text input whose selected range a touch at `at` lands
+    /// on (06 §5.8 item 2): the point, in the input's local px, is inside
+    /// its content box and one of the line rectangles the range is painted
+    /// with. It only reads the painted layout; nothing scrolls.
+    fn on_selection(&self, cx: &Cx<'_>, target: ThingId, at: Point) -> Option<ThingId> {
+        let tree = cx.tree();
+        let input = press_focus(&tree, target)
+            .filter(|&f| self.focus.focused_thing() == Some(f) && tree.chain(target).any(|t| t == f))?;
+        if !self.is_text_input(cx, input) {
+            return None;
+        }
+        let model = self.texts.get(&input).filter(|m| m.preedit().is_none())?;
+        let (start, end) = model.selection_range();
+        let point = tree.to_local(input, at).filter(|_| start != end)?;
+        let (x, y) = (f64::from(point.x), f64::from(point.y));
+        let entry = cx.pipeline.entry_of(input)?;
+        let content = cx.pipeline.layout.node(entry.node)?.content_box;
+        if x < content.x || y < content.y || x >= content.x + content.width || y >= content.y + content.height
+        {
+            return None;
+        }
+        let paragraph = cx.pipeline.measurer.as_ref()?.paragraph(entry.node)?;
+        let mut display = String::new();
+        model.display(&mut display);
+        if paragraph.text() != display {
+            return None;
+        }
+        let caret_width = entry.facts.input.as_ref().map_or(2.0, |i| i.caret_width);
+        let origin = Point64::new(content.x, content.y);
+        let geometry = InputGeometry::new(paragraph, origin, self.text_scroll, caret_width);
+        geometry.range_contains(start, end, Point64::new(x, y)).then_some(input)
     }
 
     /// The text drag-selection moved: the selection extends to the text
     /// under the pointer, taken inside the input's content box; beyond it
     /// the autoscroll moves the text (06 §5.6).
     fn drag_select(&mut self, cx: &mut Cx<'_>, input: ThingId, position: Point) {
+        if self.focus.focused_thing() != Some(input) {
+            return;
+        }
+        let handle =
+            self.text_handle_drag.as_ref().filter(|h| h.thing == input).map(|h| (h.anchor, h.offset));
+        let position = handle
+            .map_or(position, |(_, offset)| Point { x: position.x - offset.x, y: position.y - offset.y });
         let Some(point) = cx.tree().to_local(input, position) else { return };
         let point = match content_box(cx, input) {
             Some(b) => Point {
@@ -1351,9 +1698,10 @@ impl InputState {
             },
             None => point,
         };
-        if let Some(outcome) =
-            self.with_layout(cx, input, |model, layout, t| model.pointer_drag(point, t, &UNICODE, layout))
-        {
+        if let Some(outcome) = self.with_layout(cx, input, |model, layout, t| match handle {
+            Some((anchor, _)) => model.pointer_handle(point, anchor, t, &UNICODE, layout),
+            None => model.pointer_drag(point, t, &UNICODE, layout),
+        }) {
             self.apply(cx, input, outcome, false);
         }
     }
@@ -1433,11 +1781,17 @@ impl InputState {
     /// built-in runs unless it was prevented. A rotate has no built-in here:
     /// trackpad rotation is not yet connected to direct manipulation.
     pub fn gesture_input(&mut self, cx: &mut Cx<'_>, input: &GestureInput) {
+        self.pinch(cx, input, false);
+    }
+
+    /// A pinch: the shell's trackpad gesture, or two touch contacts (06 §5.8
+    /// item 4), which never hover.
+    fn pinch(&mut self, cx: &mut Cx<'_>, input: &GestureInput, touch: bool) {
         if input.kind != GestureKind::Pinch {
             return;
         }
         let hit = hit_at(cx.pipeline, input.position);
-        cx.modality(Modality::Pointer);
+        cx.modality(if touch { Modality::Touch } else { Modality::Pointer });
         cx.begin(TaskKind::Input { activation: false });
         if input.phase == GesturePhase::Begin {
             let target = hit.and_then(|h| cx.tree().chain(h).find(|&t| cx.tree().active(t)));
@@ -1465,7 +1819,9 @@ impl InputState {
         if let PinchOutcome::Zoom { scroller, zoom, offset } = outcome {
             self.scroll_to(cx, scroller, offset, Some(zoom));
         }
-        self.update_hover(cx, hit);
+        if !touch {
+            self.update_hover(cx, hit);
+        }
         self.end_task(cx);
         self.follow_ups(cx);
     }
@@ -1840,11 +2196,27 @@ impl InputState {
         self.follow_ups(cx);
     }
 
-    /// The `select-all` command (09 §4.4 item 7): the focused text input's
-    /// whole value.
-    pub fn select_all_input(&mut self, cx: &mut Cx<'_>) {
+    /// The `select-all` command (09 §4.4 item 7). Without a token it
+    /// selects the focused text input's whole value. One chosen from the
+    /// shown edit menu names that menu's token and runs on the menu's target,
+    /// which takes the focus first: once, and only while the menu still
+    /// stands. A callout then shows again for the new range with a new token
+    /// (09 §5.10 item 4). Any other token selects nothing.
+    pub fn select_all_input(&mut self, cx: &mut Cx<'_>, token: Option<u64>) {
         cx.begin(TaskKind::Input { activation: false });
-        if let Some(thing) = self.focused(cx).filter(|&f| self.is_text_input(cx, f))
+        let (target, chosen) = match token {
+            None => (self.focused(cx).filter(|&f| self.is_text_input(cx, f)), None),
+            Some(token) => {
+                let menu = self.menu.take_if(|m| m.token == token);
+                let Some(menu) = menu.filter(|m| self.menu_holds(cx, m)) else {
+                    self.end_task(cx);
+                    return;
+                };
+                self.set_focus(cx, Some(menu.target), self.focus_modality, false);
+                (self.focused(cx).filter(|&f| f == menu.target), Some(menu))
+            }
+        };
+        if let Some(thing) = target
             && let Some(model) = self.texts.get_mut(&thing)
         {
             let outcome = model.select_all(cx.t);
@@ -1852,8 +2224,23 @@ impl InputState {
                 self.reveal_caret(cx, thing);
             }
             self.apply(cx, thing, outcome, false);
+            if let Some(menu) = chosen.filter(|m| m.kind == EditMenuKind::Callout) {
+                self.edit_menu(cx, thing, menu.position, EditMenuKind::Callout);
+            }
         }
         self.end_task(cx);
+    }
+
+    /// Whether the shown edit menu still stands for its target: no focus
+    /// change since it was asked for (also one that came back, or a window
+    /// blur), and the target is still a mounted, focusable, editable text
+    /// input by its current rows (I1, 09 §5.10). A readonly or secure one
+    /// still selects.
+    fn menu_holds(&self, cx: &mut Cx<'_>, menu: &ShownMenu) -> bool {
+        menu.focus_revision == self.focus_revision
+            && cx.program.mounted(menu.target).unwrap_or_else(|| cx.pipeline.entry_of(menu.target).is_some())
+            && cx.tree().focusable(menu.target)
+            && config_of(cx, menu.target).is_some_and(|c| c.editable)
     }
 
     /// A shell text event (09 §6.2): it edits the focused input, with the
@@ -1965,6 +2352,93 @@ impl InputState {
                         self.queue.push_back(Next::DoubleClick(event));
                     }
                 }
+                Next::Pointer(FollowUp::Tap { event, builtins }) => {
+                    let Some(target) = cx.tree().chain(event.target).find(|&t| cx.tree().can_receive(t))
+                    else {
+                        continue;
+                    };
+                    let event = PointerEvent { target, ..event };
+                    cx.begin(TaskKind::FollowUp { activation: true });
+                    // A tap that takes focus from an editing input commits
+                    // after the press and before the tap (06 §9.3 item 4).
+                    self.committed = None;
+                    if builtins && let Some(editing) = self.editing_thing(cx) {
+                        let tree = cx.tree();
+                        let lands = if tree.active(target) { press_focus(&tree, target) } else { None };
+                        if lands != Some(editing) {
+                            self.commit_leave(cx, editing);
+                            self.committed = Some(editing);
+                        }
+                    }
+                    let (name, payload) = pointer_event(&event, cx.os());
+                    let prevented = cx.dispatch(target, &name, &payload).prevented;
+                    if builtins && !prevented {
+                        // One tap on the focused input's selected range keeps
+                        // it and asks for its callout (06 §5.8 item 2).
+                        let single = event.count == 1 && !event.modifiers.shift;
+                        match single.then(|| self.on_selection(cx, target, event.position)).flatten() {
+                            Some(input) => {
+                                self.keep_builtins(cx, input);
+                                self.queue.push_back(Next::Context {
+                                    position: event.position,
+                                    button: PointerButton::Primary,
+                                    pointer_type: event.pointer_type,
+                                    modifiers: event.modifiers,
+                                    kind: EditMenuKind::Callout,
+                                    origin: Some(target),
+                                });
+                            }
+                            None => self.press_builtins(
+                                cx,
+                                target,
+                                event.count,
+                                event.modifiers.shift,
+                                Some(event.position),
+                                TaskModality::Touch,
+                            ),
+                        }
+                    }
+                    self.end_task(cx);
+                }
+                Next::Pointer(FollowUp::LongPress { event, builtins }) => {
+                    self.text_handle_drag = None;
+                    let Some(target) = cx.tree().chain(event.target).find(|&t| cx.tree().can_receive(t))
+                    else {
+                        continue;
+                    };
+                    let event = PointerEvent { target, ..event };
+                    cx.begin(TaskKind::FollowUp { activation: true });
+                    // On the focused input's selected range a long press keeps
+                    // the range; elsewhere it selects the word (06 §5.8 item 3.2).
+                    if builtins
+                        && press_focus(&cx.tree(), target).is_some_and(|input| self.is_text_input(cx, input))
+                    {
+                        match self.on_selection(cx, target, event.position) {
+                            Some(input) => self.keep_builtins(cx, input),
+                            None => self.press_builtins(
+                                cx,
+                                target,
+                                2,
+                                false,
+                                Some(event.position),
+                                TaskModality::Touch,
+                            ),
+                        }
+                    }
+                    let (name, payload) = pointer_event(&event, cx.os());
+                    let prevented = cx.dispatch(target, &name, &payload).prevented;
+                    if builtins && !prevented {
+                        self.queue.push_back(Next::Context {
+                            position: event.position,
+                            button: PointerButton::Primary,
+                            pointer_type: event.pointer_type,
+                            modifiers: event.modifiers,
+                            kind: EditMenuKind::Callout,
+                            origin: Some(target),
+                        });
+                    }
+                    self.end_task(cx);
+                }
                 Next::DoubleClick(event) => {
                     if !cx.tree().can_receive(event.target) {
                         continue;
@@ -1975,7 +2449,29 @@ impl InputState {
                     self.end_task(cx);
                 }
                 Next::Pointer(FollowUp::Context { position, button, pointer_type, modifiers }) => {
-                    let Some(target) = hit_at(cx.pipeline, position) else { continue };
+                    self.queue.push_front(Next::Context {
+                        position,
+                        button,
+                        pointer_type,
+                        modifiers,
+                        kind: EditMenuKind::Menu,
+                        origin: None,
+                    });
+                }
+                Next::Context { position, button, pointer_type, modifiers, kind, origin } => {
+                    // `over` is the thing under the position now. A touch
+                    // gesture's context still goes to that gesture's target,
+                    // and drops once it no longer receives events; a
+                    // secondary press's goes to `over` (06 §5.1 item 5, §5.2).
+                    let over = hit_at(cx.pipeline, position);
+                    let target = match origin {
+                        Some(origin) if cx.tree().can_receive(origin) => origin,
+                        Some(_) => continue,
+                        None => match over {
+                            Some(over) => over,
+                            None => continue,
+                        },
+                    };
                     cx.begin(TaskKind::FollowUp { activation: true });
                     let payload = Payload::default()
                         .call("position", point_call(position))
@@ -1983,10 +2479,10 @@ impl InputState {
                         .field("type", sym(type_name(pointer_type)))
                         .field("modifiers", modifiers_value(modifiers, cx.os()))
                         .thing("target", Some(target))
-                        .thing("over", Some(target));
+                        .thing("over", over);
                     let outcome = cx.dispatch(target, &Event::new("interaction.pointer.context"), &payload);
                     if !outcome.prevented {
-                        self.edit_menu(cx, target, position);
+                        self.edit_menu(cx, target, position, kind);
                     }
                     self.end_task(cx);
                 }
@@ -2254,6 +2750,7 @@ impl InputState {
         by_pointer: bool,
     ) {
         let next = target.map(FocusTarget::thing);
+        let old_target = self.focus.focused();
         let old = self.focus.focused_thing();
         {
             let tree = cx.tree();
@@ -2263,11 +2760,16 @@ impl InputState {
                 self.focus_chain = tree.chain(next).map(|id| (id, tree.scope(id))).collect();
             }
         }
+        if old_target != self.focus.focused() {
+            self.focus_revision = self.focus_revision.wrapping_add(1);
+        }
         // Every focus move but a press's own shows the thing (06 §7.8).
         if !by_pointer && next.is_some() {
             self.reveal = self.focus.focused();
         }
         if old != next {
+            self.touch_handles = None;
+            self.text_handle_drag = None;
             cx.program.history_input(HistoryInput::Boundary);
             if let Some(old) = old
                 && let Some(commit) = self.leave_session(cx, old)
@@ -2425,7 +2927,8 @@ impl InputState {
                 }
             }
         }
-        for request in std::mem::take(&mut self.focus_requests) {
+        for pending in std::mem::take(&mut self.focus_requests) {
+            let request = pending.request;
             if request.clears() {
                 self.set_focus(cx, None, modality, false);
             } else {
@@ -2435,6 +2938,22 @@ impl InputState {
                     .and_then(|id| self.focus.resolve_request(&cx.tree(), id));
                 if let Some(target) = target {
                     self.set_focus(cx, Some(target), modality, false);
+                    match pending.activation {
+                        Some(FocusActivation::Input { id, window }) if window == self.window_revision => {
+                            self.text_activations.insert(id, (target, self.focus_revision));
+                        }
+                        Some(FocusActivation::TouchPress(input)) => {
+                            if let Some(press) = self.text_press.as_mut().filter(|press| press.input == input)
+                            {
+                                press.focus = Some((target, self.focus_revision));
+                            } else if let Some(&(id, window)) = self.text_releases.get(&input)
+                                && window == self.window_revision
+                            {
+                                self.text_activations.insert(id, (target, self.focus_revision));
+                            }
+                        }
+                        _ => {}
+                    }
                 } else {
                     cx.program.focus_failed(&request);
                 }
@@ -2567,7 +3086,8 @@ impl InputState {
     }
 
     /// Applies an edit's outcome: the value and selection writes (bind
-    /// leaves, I3), the readouts, a commit and a clipboard write.
+    /// leaves, I3), the readouts, a commit and a clipboard write. A changed
+    /// value closes the edit menu shown for the input.
     fn apply(&mut self, cx: &mut Cx<'_>, input: ThingId, outcome: EditOutcome, typing: bool) {
         if outcome.consumed || outcome.value_changed || outcome.selection_changed {
             cx.out.consumed |= outcome.consumed;
@@ -2580,6 +3100,13 @@ impl InputState {
             cx.program.history_input(HistoryInput::Typing { thing: input });
         }
         if outcome.value_changed {
+            // The menu's commands and token were for the value before; a
+            // selection change alone keeps them (09 §5.10 item 4).
+            if self.menu.is_some_and(|m| m.target == input) {
+                self.menu = None;
+                self.focused_at_menu = None;
+                cx.out.requests.push(Request::EditMenuClose);
+            }
             let value = text(model.value());
             cx.bind(input, leaf!("input.value"), value);
         }
@@ -2615,6 +3142,7 @@ impl InputState {
             // An unmounted input dispatches nothing (I4).
             cx.program.history_input(HistoryInput::Boundary);
             self.focus.forget(focused);
+            self.focus_revision = self.focus_revision.wrapping_add(1);
         }
         let focused = self.focused(cx).filter(|&f| self.is_text_input(cx, f));
         self.sync_resting(cx, focused);
@@ -2637,6 +3165,7 @@ impl InputState {
         }
         self.apply(cx, thing, outcome, false);
         if let Some(commit) = commit {
+            self.focus_revision = self.focus_revision.wrapping_add(1);
             // The session stopped editing in this task: its commit runs
             // before the task ends (06 §9.3 items 3 and 5).
             queue_commit(cx, thing, &commit, true);
@@ -2696,7 +3225,13 @@ impl InputState {
             resizing::hit(cx.pipeline, layout::Point::new(f64::from(p.x), f64::from(p.y)), cx.env.density).0
         });
         let lost = self.focus.focused_thing().filter(|_| !self.focus_valid(cx));
-        let capture_lost = self.pointer.capture_target().is_some_and(|t| !cx.tree().can_receive(t));
+        let handle_lost = self.pointer.active_claim().is_some_and(|claim| {
+            claim.kind == ClaimKind::TextSelection
+                && (self.focus.focused_thing() != Some(claim.thing)
+                    || self.texts.get(&claim.thing).is_none_or(|m| !m.config().editable))
+        });
+        let capture_lost =
+            handle_lost || self.pointer.capture_target().is_some_and(|t| !cx.tree().can_receive(t));
         let move_lost = self.moving.as_ref().is_some_and(|m| !cx.tree().can_receive(m.thing));
         let rotate_lost = self.rotating.as_ref().is_some_and(|r| !cx.tree().can_receive(r.thing));
         let resize_lost = self.resizing.as_ref().is_some_and(|r| !cx.tree().can_receive(r.thing));
@@ -2712,6 +3247,7 @@ impl InputState {
         }
         cx.begin(TaskKind::Layout);
         if capture_lost {
+            self.text_handle_drag = None;
             cx.program.history_input(HistoryInput::PointerCancelAll);
             let mut steps = Vec::new();
             self.pointer.cancel(CancelCause::CaptureLost, &cx.tree(), &mut steps);
@@ -2735,6 +3271,7 @@ impl InputState {
             self.run_steps(cx, &mut steps, false);
         }
         if let Some(lost) = lost {
+            self.focus_revision = self.focus_revision.wrapping_add(1);
             cx.program.history_input(HistoryInput::Boundary);
             // 06 §7.5 item 3: the nearest focusable ancestor, or nothing. A
             // mounted input that stopped editing takes its composition into
@@ -2772,6 +3309,10 @@ impl InputState {
     /// cancelled, held keys and modifiers clear without releases, wheel
     /// sequences end and Space activation disarms. Focus stays.
     pub fn window_blur(&mut self, cx: &mut Cx<'_>) {
+        self.text_press = None;
+        self.text_handle_drag = None;
+        self.window_revision = self.window_revision.wrapping_add(1);
+        self.focus_revision = self.focus_revision.wrapping_add(1);
         cx.begin(TaskKind::FollowUp { activation: false });
         cx.program.history_input(HistoryInput::PointerCancelAll);
         let mut steps = Vec::new();
@@ -2798,8 +3339,9 @@ impl InputState {
 
     /// The built-in of `context` on a text input: the platform's edit menu
     /// with the commands the input can run now (schema/03 P7, 09 §5.10).
-    fn edit_menu(&mut self, cx: &mut Cx<'_>, target: ThingId, position: Point) {
-        let Some(facts) = cx.pipeline.entry_of(target).and_then(|e| e.facts.input.clone()) else { return };
+    fn edit_menu(&mut self, cx: &mut Cx<'_>, target: ThingId, position: Point, kind: EditMenuKind) {
+        // The current rows, also when a handler of this task changed them (I1).
+        let Some(facts) = config_of(cx, target) else { return };
         if !facts.editable {
             return;
         }
@@ -2822,21 +3364,24 @@ impl InputState {
         commands.push(EditCommand::SelectAll);
         let anchor = if focused { self.caret_rect(cx.pipeline, target) } else { None };
         let anchor = anchor.or_else(|| cx.tree().bounds_of(target)).unwrap_or_default();
-        cx.out.requests.push(Request::EditMenu { kind: EditMenuKind::Menu, position, anchor, commands });
-        self.menu = Some(target);
+        self.menu_token += 1;
+        let token = self.menu_token;
+        cx.out.requests.push(Request::EditMenu { kind, position, anchor, commands, token });
+        self.menu = Some(ShownMenu { target, token, kind, position, focus_revision: self.focus_revision });
     }
 
     /// The edit menu closes when its input unmounts or loses focus (09
     /// §5.10).
     pub fn close_menu(&mut self, pipeline: &Pipeline, out: &mut Vec<Request>) {
-        let Some(target) = self.menu else { return };
+        let Some(target) = self.menu.map(|m| m.target) else { return };
         let gone = pipeline.entry_of(target).is_none();
         let unfocused = self.focus.focused_thing() != Some(target) && self.focused_at_menu == Some(target);
         if gone || unfocused {
             out.push(Request::EditMenuClose);
             self.menu = None;
         }
-        self.focused_at_menu = self.focus.focused_thing().filter(|&f| Some(f) == self.menu);
+        let shown = self.menu.map(|m| m.target);
+        self.focused_at_menu = self.focus.focused_thing().filter(|&f| Some(f) == shown);
     }
 
     /// The core gesture timer of text drag-selection (06 §5.6 Autoscroll,
@@ -2850,9 +3395,16 @@ impl InputState {
         {
             return self.move_autoscroll(cx);
         }
-        let claim = self.pointer.active_claim().filter(|c| c.kind == ClaimKind::TextSelection);
-        let (Some(claim), Some(position), Some(pointer)) = (claim, self.position, self.pointer_input.clone())
-        else {
+        let claim = self
+            .pointer
+            .active_claim()
+            .filter(|c| c.kind == ClaimKind::TextSelection && self.focus.focused_thing() == Some(c.thing));
+        let position = self.text_handle_drag.as_ref().map_or(self.position, |h| {
+            Some(Point { x: h.pointer.position.x - h.offset.x, y: h.pointer.position.y - h.offset.y })
+        });
+        let pointer =
+            self.text_handle_drag.as_ref().map(|h| h.pointer.clone()).or_else(|| self.pointer_input.clone());
+        let (Some(claim), Some(position), Some(pointer)) = (claim, position, pointer) else {
             self.autoscroll_at = None;
             return false;
         };
@@ -2899,6 +3451,33 @@ impl InputState {
         self.run_steps(cx, &mut steps, false);
         self.end_task(cx);
         true
+    }
+
+    /// A stationary contact matures on the core clock, without a shell timer.
+    pub fn advance_long_press(&mut self, cx: &mut Cx<'_>) -> bool {
+        if self.pointer.long_press_due().is_none_or(|due| due > cx.t) {
+            return false;
+        }
+        let mut steps = Vec::new();
+        self.pointer.advance_long_press(cx.t, &cx.tree(), &mut steps);
+        let changed = !steps.is_empty();
+        if changed {
+            cx.modality(Modality::Touch);
+            self.run_steps(cx, &mut steps, false);
+            self.follow_ups(cx);
+        }
+        changed
+    }
+
+    pub fn long_press_due(&self) -> Option<f64> {
+        self.pointer.long_press_due()
+    }
+
+    pub fn long_press_timer(&self) -> Option<(u64, f64)> {
+        let press = self.text_press.as_ref()?;
+        (self.pointer.sequence_pointer() == Some(press.pointer))
+            .then(|| self.pointer.long_press_due().map(|due| (press.input, due)))
+            .flatten()
     }
 
     fn move_autoscroll(&mut self, cx: &mut Cx<'_>) -> bool {
@@ -2987,6 +3566,13 @@ impl InputState {
             caret_lit: model.config().editable && model.caret_visible(t, caret_blink),
             preedit,
             scroll: self.text_scroll,
+            touch_handles: self.touch_handles == Some(thing) && model.config().editable && preedit.is_none(),
+            selection_handle_drag: preedit.is_none()
+                && self.text_handle_drag.as_ref().is_some_and(|h| h.thing == thing && h.anchor.is_some())
+                && self
+                    .pointer
+                    .active_claim()
+                    .is_some_and(|c| c.thing == thing && c.kind == ClaimKind::TextSelection),
         })
     }
 
@@ -2994,6 +3580,60 @@ impl InputState {
     pub fn caret_due(&self, t: f64, caret_blink: Option<f64>) -> Option<f64> {
         let thing = self.focus.focused_thing()?;
         self.texts.get(&thing)?.caret_next_toggle(t, caret_blink)
+    }
+
+    pub(super) fn queue_focus(
+        &mut self,
+        requests: Vec<crate::runtime::FocusRequest>,
+        activation: Option<FocusActivation>,
+    ) {
+        self.focus_requests.extend(requests.into_iter().map(|request| PendingFocus { request, activation }));
+    }
+
+    pub(super) fn record_text_input(&mut self, id: u64, target: ThingId, revision: u64) {
+        self.text_activations.insert(id, (target, revision));
+    }
+
+    pub(super) fn settle_text_inputs(
+        &mut self,
+        pipeline: &Pipeline,
+        program: &dyn Program,
+        results: &mut [InputResult],
+    ) {
+        self.text_releases.clear();
+        if self.text_activations.is_empty() {
+            return;
+        }
+        for result in results {
+            if let Some(&(target, revision)) = self.text_activations.get(&result.id) {
+                result.text_input = self.confirms_text_input(pipeline, program, target, revision);
+            }
+        }
+        self.text_activations.clear();
+    }
+
+    /// A real text activation still owns the frame's editable session.
+    pub(super) fn confirms_text_input(
+        &self,
+        pipeline: &Pipeline,
+        program: &dyn Program,
+        target: ThingId,
+        revision: u64,
+    ) -> bool {
+        self.focus_revision == revision
+            && self.focus_requests.is_empty()
+            && self.focus.focused() == Some(FocusTarget::Thing(target))
+            && Tree::new(pipeline).focusable(target)
+            && program.mounted(target) != Some(false)
+            && program.navigation_target(Some(target)) == Some(target)
+            && pipeline
+                .entry_of(target)
+                .and_then(|entry| entry.facts.input.as_ref())
+                .is_some_and(|input| input.editable && !input.readonly && input.manipulation_editable)
+            && self
+                .texts
+                .get(&target)
+                .is_some_and(|model| model.config().editable && !model.config().readonly)
     }
 
     /// The text-input session requests when the focused input's session

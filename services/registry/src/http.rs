@@ -33,6 +33,9 @@ pub struct Options {
     pub token_file: PathBuf,
     pub port: u16,
     pub public_url: Option<String>,
+    /// The origin of the pages a reverse proxy serves together with the
+    /// registry: browser requests may carry it as their `Origin`.
+    pub origin: Option<String>,
 }
 
 impl Options {
@@ -49,6 +52,7 @@ impl Options {
                     | "--token-file"
                     | "--port"
                     | "--public-url"
+                    | "--origin"
             ) {
                 return Err(format!("unknown option {flag}"));
             }
@@ -71,8 +75,58 @@ impl Options {
                 port.parse::<u16>().map_err(|_| "--port must be an integer from 0 to 65535".to_owned())
             })?,
             public_url: values.get("--public-url").map(|value| public_url(value)).transpose()?,
+            origin: values.get("--origin").map(|value| origin(value)).transpose()?,
         })
     }
+}
+
+/// An origin exactly as a browser sends it: `https://` and a lowercase
+/// host, or `http://` and a loopback host, with a port only when it is not
+/// the scheme's default, and nothing after it.
+fn origin(value: &str) -> Result<String, String> {
+    let invalid = || {
+        "--origin must be an HTTPS origin, or an HTTP one on localhost, 127.0.0.1 or [::1], written as browsers send it: lowercase, without a path, query, fragment, user info or default port"
+            .to_owned()
+    };
+    let (scheme, authority) = value.split_once("://").ok_or_else(invalid)?;
+    let (host, port) = match authority.strip_prefix('[') {
+        Some(rest) => {
+            let (address, port) = rest.split_once(']').ok_or_else(invalid)?;
+            (&authority[..address.len() + 2], port)
+        }
+        None => {
+            authority.split_once(':').map_or((authority, ""), |(host, _)| (host, &authority[host.len()..]))
+        }
+    };
+    let default = match scheme {
+        "https" => 443,
+        "http" if matches!(host, "localhost" | "127.0.0.1" | "[::1]") => 80,
+        _ => return Err(invalid()),
+    };
+    let domain = host.strip_suffix('.').unwrap_or(host);
+    if host != "[::1]"
+        && (domain.len() > 253
+            || domain.split('.').any(|label| {
+                label.is_empty()
+                    || label.len() > 63
+                    || label.starts_with('-')
+                    || label.ends_with('-')
+                    || !label
+                        .bytes()
+                        .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+            }))
+    {
+        return Err(invalid());
+    }
+    if let Some(digits) = port.strip_prefix(':') {
+        let number = digits.parse::<u16>().map_err(|_| invalid())?;
+        if digits.starts_with('0') || !digits.bytes().all(|byte| byte.is_ascii_digit()) || number == default {
+            return Err(invalid());
+        }
+    } else if !port.is_empty() {
+        return Err(invalid());
+    }
+    Ok(value.into())
 }
 
 fn public_url(value: &str) -> Result<String, String> {
@@ -135,12 +189,14 @@ struct State {
     token: String,
     address: SocketAddr,
     registry_url: String,
+    origin: Option<String>,
 }
 
 impl Server {
     pub fn bind(options: &Options) -> Result<Self, Error> {
         let configured_url =
             options.public_url.as_deref().map(public_url).transpose().map_err(Error::Invalid)?;
+        let configured_origin = options.origin.as_deref().map(origin).transpose().map_err(Error::Invalid)?;
         let token = fs::read_to_string(&options.token_file)?;
         let token = token.trim().to_owned();
         if token.len() < 32 || token.len() > 4096 || token.bytes().any(|byte| byte <= 0x20 || byte >= 0x7f) {
@@ -158,6 +214,7 @@ impl Server {
             token,
             address,
             registry_url: configured_url.unwrap_or_else(|| format!("http://{address}/")),
+            origin: configured_origin,
         });
         Ok(Self { listener, state })
     }
@@ -281,7 +338,9 @@ impl State {
         let local = format!("localhost:{}", self.address.port());
         if request.headers.get("host").is_some_and(|value| value != &host && value != &local)
             || request.headers.get("origin").is_some_and(|value| {
-                value != &format!("http://{host}") && value != &format!("http://{local}")
+                value != &format!("http://{host}")
+                    && value != &format!("http://{local}")
+                    && self.origin.as_ref() != Some(value)
             })
         {
             return response(
@@ -325,9 +384,34 @@ impl State {
                 return Err((405, "release lookup uses POST".into()));
             }
             let body = json::parse_bytes(&request.body).map_err(|error| (400, error.to_string()))?;
+            // An installed app asks for the metadata only (`"archive":
+            // false`, 09 §7.4) and fetches an archive it does not have yet
+            // from its immutable address; `desen pull` takes it inline. An
+            // installed app names its `platform`: a publication that does
+            // not reach it is no release for it.
+            let Json::Object(mut members) = body else {
+                return Err((400, "app build needs exactly identity, engine and bindings metadata".into()));
+            };
+            let mut take =
+                |key: &str| members.iter().position(|(name, _)| name == key).map(|at| members.remove(at).1);
+            let inline = match take("archive") {
+                None => true,
+                Some(Json::Bool(false)) => false,
+                Some(_) => return Err((400, "archive is false when given".into())),
+            };
+            let platform = match take("platform") {
+                None => None,
+                Some(Json::String(platform)) => Some(platform),
+                Some(_) => return Err((400, "platform is text when given".into())),
+            };
+            let body = Json::Object(members);
             let (identity, engine, bindings_hash) = build_fields(&body, "bindingsHash")?;
-            let publication = self.registry.released(identity, engine, bindings_hash).map_err(http_error)?;
-            return Ok((200, "application/json", distribution(&publication).to_text().into_bytes()));
+            let publication = self
+                .registry
+                .released(identity, engine, bindings_hash, platform.as_deref())
+                .map_err(http_error)?;
+            let answer = if inline { distribution(&publication) } else { publication.metadata() };
+            return Ok((200, "application/json", answer.to_text().into_bytes()));
         }
         if request.target == "/v1/publications" {
             if request.method != "POST" {
@@ -348,10 +432,11 @@ impl State {
             {
                 return Err((415, "publication content type must be application/json".into()));
             }
-            let files = decode_files(&request.body).map_err(|error| (400, error.to_string()))?;
+            let (files, targets) =
+                decode_publication(&request.body).map_err(|error| (400, error.to_string()))?;
             let mut receipt = Vec::new();
             self.registry
-                .publish_if(&files, |publication| {
+                .publish_for(&files, targets.as_deref(), |publication| {
                     receipt = publication_receipt(publication, &self.registry_url)?;
                     if receipt.len() > MAX_PUBLICATION_BYTES {
                         return Err(Error::Invalid(
@@ -366,6 +451,19 @@ impl State {
         if let Some(target) = request.target.strip_prefix("/v1/packages/") {
             if request.method != "GET" && request.method != "HEAD" {
                 return Err((405, "distribution uses GET".into()));
+            }
+            // `owner/name/archive`: one version's archive bytes, which never
+            // change; an app checks them against the hash its release lookup
+            // gave (09 §12.8). An identity is two path components, so a
+            // package named `archive` stays `owner/archive`.
+            let (path, query) = target.split_once('?').map_or((target, None), |(p, q)| (p, Some(q)));
+            if let [owner, name, "archive"] = path.split('/').collect::<Vec<_>>()[..] {
+                let version = query
+                    .and_then(|q| q.strip_prefix("version="))
+                    .ok_or_else(|| (400, "an archive needs its version query".into()))?;
+                let publication =
+                    self.registry.get(&format!("{owner}/{name}"), Some(version)).map_err(http_error)?;
+                return Ok((200, "application/octet-stream", publication.archive.clone()));
             }
             let (identity, version) = if let Some((identity, query)) = target.split_once('?') {
                 let version = query
@@ -624,9 +722,26 @@ fn response(
     stream.flush()
 }
 
-pub fn decode_files(bytes: &[u8]) -> Result<Files, Error> {
+/// A publication request: its files, and the platforms its release
+/// reaches when it names them (`targets`).
+pub fn decode_publication(bytes: &[u8]) -> Result<(Files, Option<Vec<String>>), Error> {
     let root = json::parse_bytes(bytes).map_err(|error| Error::Invalid(error.to_string()))?;
-    if !matches!(&root, Json::Object(members) if members.len() == 1 && members[0].0 == "files") {
+    let Json::Object(mut members) = root else {
+        return Err(Error::Invalid("publication body needs one files member".into()));
+    };
+    let targets = match members.iter().position(|(name, _)| name == "targets") {
+        Some(at) => Some(crate::platforms(&members.remove(at).1)?),
+        None => None,
+    };
+    Ok((files_of(&Json::Object(members))?, targets))
+}
+
+pub fn decode_files(bytes: &[u8]) -> Result<Files, Error> {
+    files_of(&json::parse_bytes(bytes).map_err(|error| Error::Invalid(error.to_string()))?)
+}
+
+fn files_of(root: &Json) -> Result<Files, Error> {
+    if !matches!(root, Json::Object(members) if members.len() == 1 && members[0].0 == "files") {
         return Err(Error::Invalid("publication body needs one files member".into()));
     }
     let Some(Json::Object(entries)) = root.get("files") else {

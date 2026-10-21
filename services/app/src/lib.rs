@@ -7,6 +7,7 @@ mod auth;
 pub mod http;
 mod publication;
 mod storage;
+mod targets;
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -19,6 +20,7 @@ use desen_store::{Files, Revision, Store};
 
 use auth::{Account, Auth, SessionPolicy};
 use http::{Reply, Request};
+use targets::Targets;
 
 pub const API_PREFIX: &str = "/app/v1";
 pub const MAX_PROJECT_BYTES: usize = 16 * 1024 * 1024;
@@ -309,6 +311,20 @@ impl App {
                 _ => Err(Reply::error(405, "projects use GET or POST")),
             };
         }
+        // A published version's archive, for the account that owns its
+        // identity: what the developer builds the native outputs from.
+        if let Some(publication) = path.strip_prefix("/publications/") {
+            let [owner, name, version, "archive-file"] = publication.split('/').collect::<Vec<_>>()[..]
+            else {
+                return Err(Reply::error(404, "unknown App endpoint"));
+            };
+            method(request, "GET")?;
+            let publisher =
+                self.publisher.as_ref().ok_or_else(|| Reply::error(503, "publication is not configured"))?;
+            return publisher
+                .archive_file(&account.id, &format!("{owner}/{name}"), version)
+                .map(|file| Reply::json(200, file));
+        }
         let parts = path
             .strip_prefix("/projects/")
             .ok_or_else(|| Reply::error(404, "unknown App endpoint"))?
@@ -402,6 +418,18 @@ impl App {
                         format!("attachment; filename=\"{ascii}\"; filename*=UTF-8''{encoded}"),
                     ))
             }
+            [_, "targets"] if request.method == "GET" => {
+                let (_, record) = self.record(&account, id).map_err(http_error)?;
+                let targets = Targets::of_record(&record)
+                    .map_err(|()| Reply::error(500, "invalid stored project metadata"))?;
+                Ok(Reply::json(200, targets.to_json()))
+            }
+            [_, "targets"] if request.method == "PUT" => {
+                let body = body(request, &["targets"], &[])?;
+                let targets = Targets::from_json(body.get("targets").unwrap_or(&Json::Null))?;
+                self.update_record(&account, id, "targets", targets.to_json()).map_err(http_error)?;
+                Ok(Reply::json(200, targets.to_json()))
+            }
             [_, "publish"] if request.method == "POST" => {
                 let body = body(request, &["revision"], &[])?;
                 let expected = text(&body, "revision")?;
@@ -418,11 +446,26 @@ impl App {
                     .publisher
                     .as_ref()
                     .ok_or_else(|| Reply::error(503, "publication is not configured"))?;
+                let (_, record) = self.record(&account, id).map_err(http_error)?;
+                let targets = Targets::of_record(&record)
+                    .map_err(|()| Reply::error(500, "invalid stored project metadata"))?;
+                let platforms = targets.platforms();
+                if platforms.is_empty() {
+                    return Err(Reply::error(422, "choose at least one publish target"));
+                }
                 let files = store.read(Some(expected)).map_err(|error| http_error(error.into()))?;
-                publisher.publish(&account.id, &files).map(|receipt| Reply::json(201, receipt))
+                // The receipt names the outputs this publication was made for,
+                // which its platforms alone do not tell apart (macOS app and package).
+                let outputs = [("outputs".to_string(), targets.to_json())];
+                publisher
+                    .publish(&account.id, &files, &platforms, &outputs)
+                    .map(|receipt| Reply::json(201, receipt))
             }
             [_]
-            | [_, "history" | "export" | "export-link" | "export.zip" | "export-file" | "publish"]
+            | [
+                _,
+                "history" | "export" | "export-link" | "export.zip" | "export-file" | "publish" | "targets",
+            ]
             | [_, "revisions", _] => Err(Reply::error(405, "unsupported project method")),
             _ => Err(Reply::error(404, "unknown App endpoint")),
         }
@@ -511,6 +554,29 @@ impl App {
         let location = root.join("projects").join(id);
         storage::existing_directory(&location)?;
         Ok((name, location))
+    }
+
+    /// The project's record: its name, and the deployment data kept with it
+    /// (its publish targets).
+    fn record(&self, account: &Account, id: &str) -> Result<(PathBuf, Json), Error> {
+        self.project(account, id)?;
+        let path = self.account_root(account)?.join("metadata").join(format!("{id}.json"));
+        let record = storage::parse(&storage::read(&path, 4096)?)?;
+        Ok((path, record))
+    }
+
+    /// Replaces one member of the project's record; the caller holds the
+    /// project lock.
+    fn update_record(&self, account: &Account, id: &str, key: &str, value: Json) -> Result<(), Error> {
+        let (path, record) = self.record(account, id)?;
+        let Json::Object(mut members) = record else {
+            return Err(Error::Invalid("invalid stored project metadata".into()));
+        };
+        match members.iter_mut().find(|(name, _)| name == key) {
+            Some((_, slot)) => *slot = value,
+            None => members.push((key.into(), value)),
+        }
+        storage::replace_file(&path, Json::Object(members).to_text().as_bytes())
     }
 
     fn projects(&self, account: &Account) -> Result<Vec<Json>, Error> {

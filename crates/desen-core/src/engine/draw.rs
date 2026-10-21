@@ -35,6 +35,10 @@ pub struct Editing {
     pub caret: usize,
     /// The caret is lit in this frame (CARET_BLINK, 07 §17).
     pub caret_lit: bool,
+    /// The focused touch editing session shows its selection handles.
+    pub touch_handles: bool,
+    /// A touch selection endpoint is held by the active drag claim.
+    pub selection_handle_drag: bool,
     /// The preedit's byte range in `display` (I3).
     pub preedit: Option<(usize, usize)>,
     /// The input's own scroll offset (I9), in its content px.
@@ -193,6 +197,8 @@ impl Pipeline {
         self.hits.clear();
         self.painted.clear();
         self.live.caret = None;
+        self.live.text_handles = [None; 2];
+        self.live.text_caret = None;
         // A paint reuses the leaf values of a thing the scene does not
         // report since its last paint (`DrawRead`).
         let tracker = scene.take_touched(&self.draw_reports, &mut self.touched);
@@ -352,6 +358,7 @@ impl Pipeline {
         let mut text_origin = Point64::default();
         let mut selection_color = Rgba8::new(13, 153, 255, 64);
         let mut cursor_text = false;
+        let mut handle_carets = [None; 2];
         if let (Some(shown), Some(measurer)) = (shown, self.measurer.as_mut())
             && let Some(paragraph) =
                 measurer.place(node_id, TextBox::new(Some(content.width), Some(content.height)))
@@ -437,7 +444,17 @@ impl Pipeline {
                 }
                 let rect = input.caret_bounds(e.caret, Affinity::Downstream);
                 self.live.caret = Some((thing, layout::Rect::new(rect.x, rect.y, rect.width, rect.height)));
-                if e.caret_lit {
+                if e.touch_handles {
+                    handle_carets = if start == end {
+                        [None, Some((true, rect))]
+                    } else {
+                        [
+                            Some((false, input.caret_bounds(start, Affinity::Downstream))),
+                            Some((true, input.caret_bounds(end, Affinity::Upstream))),
+                        ]
+                    };
+                }
+                if e.caret_lit && start == end && !e.selection_handle_drag {
                     let caret_color = color(&leaves.leaf(leaf!("input.caret.color"))).unwrap_or(ink);
                     caret = Some(Highlight { rect, color: caret_color });
                 }
@@ -523,18 +540,6 @@ impl Pipeline {
                 decorations: underline,
             })
             .collect();
-        if shown.is_some() {
-            node.text = Some(Text {
-                clip: text_clip,
-                backgrounds: &backgrounds,
-                selection: &selection,
-                selection_color,
-                runs: &runs,
-                caret,
-            });
-        }
-        let Ok(paint_id) = self.paint.push(paint_parent, node) else { return };
-
         // The hit node: the painted border box in viewport px.
         let local = layout::Rect::new(0.0, 0.0, frame.width, frame.height);
         let Ok(matrix) = self.layout.local_to_viewport(&self.tree, node_id) else { return };
@@ -558,6 +563,67 @@ impl Pipeline {
         };
         let hit_index = self.hits.len();
         self.hits.push(hit);
+
+        let mut handles = [None; 2];
+        let mut touch_handles = [None; 2];
+        let mut touch_carets = [None; 2];
+        if let Some(clip) = text_clip {
+            for (i, endpoint) in handle_carets.into_iter().enumerate() {
+                if editing.is_some_and(|e| e.selection.0 == e.selection.1) {
+                    if let Some((_, caret)) = endpoint {
+                        self.live.text_caret =
+                            super::text_handles::TextCaret::new(thing, caret, matrix, clip, hit_index);
+                        if editing.is_some_and(|e| e.thing == thing && e.selection_handle_drag) {
+                            touch_carets[i] =
+                                Some(Highlight { rect: caret, color: Rgba8 { a: 255, ..selection_color } });
+                        }
+                    }
+                    continue;
+                }
+                if let Some((end, caret)) = endpoint
+                    && let Some(mut handle) = super::text_handles::TextHandle::new(
+                        thing,
+                        end,
+                        caret,
+                        matrix,
+                        self.layout.environment().density,
+                        clip,
+                    )
+                {
+                    handle.hit_index = hit_index;
+                    handle.text_origin = layout::Point::new(text_origin.x, text_origin.y);
+                    if handle.survives_clips(&self.hits, handle.caret) {
+                        let bounds = handle.bounds;
+                        touch_handles[i] = Some(Highlight {
+                            rect: Rect64::new(bounds.x, bounds.y, bounds.width, bounds.height),
+                            color: Rgba8 { a: 255, ..selection_color },
+                        });
+                        touch_carets[i] =
+                            Some(Highlight { rect: caret, color: Rgba8 { a: 255, ..selection_color } });
+                        handles[i] = Some(handle);
+                    }
+                }
+            }
+        }
+        if shown.is_some() {
+            node.text = Some(Text {
+                clip: text_clip,
+                backgrounds: &backgrounds,
+                selection: &selection,
+                selection_color,
+                runs: &runs,
+                caret,
+                touch_handles,
+                touch_carets,
+            });
+        }
+        let Ok(paint_id) = self.paint.push(paint_parent, node) else {
+            self.hits.pop();
+            return;
+        };
+        if handles.iter().any(Option::is_some) {
+            self.live.text_handles = handles;
+        }
         self.painted.push(Painted { thing, cursor });
         if let Some(slot) = placed.get_mut(index) {
             slot.paint = Some(paint_id);

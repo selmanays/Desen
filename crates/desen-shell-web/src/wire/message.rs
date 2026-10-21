@@ -640,7 +640,10 @@ fn write_input(w: &mut Writer, kind: &InputKind) {
             w.option(c.text.as_deref(), Writer::str);
             w.list(&c.files, write_file);
         }
-        InputKind::SelectAll => w.u8(INPUT_SELECT_ALL),
+        InputKind::SelectAll { token } => {
+            w.u8(INPUT_SELECT_ALL);
+            w.option(*token, Writer::varint);
+        }
         InputKind::Drop(d) => {
             w.u8(INPUT_DROP);
             w.code(d.phase);
@@ -710,7 +713,7 @@ fn read_input(r: &mut Reader<'_>) -> WireResult<InputKind> {
             text: r.option(Reader::string)?,
             files: r.list(read_file)?,
         }),
-        INPUT_SELECT_ALL => InputKind::SelectAll,
+        INPUT_SELECT_ALL => InputKind::SelectAll { token: r.option(Reader::varint)? },
         INPUT_DROP => InputKind::Drop(DropInput {
             phase: r.code()?,
             position: read_point(r)?,

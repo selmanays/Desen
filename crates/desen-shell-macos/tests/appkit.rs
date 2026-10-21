@@ -29,6 +29,7 @@ fn main() {
     use desen_shell_macos::runtime::load::Archives;
     use desen_shell_macos::runtime::session::Session;
     use desen_shell_macos::runtime::storage::DataDir;
+    use desen_shell_macos::runtime::{DEVICE, TEXT_SCALE};
 
     /// Loads anything, records the inputs it gets, counts its own drops.
     struct Counted {
@@ -79,6 +80,7 @@ fn main() {
     }
 
     let readings = Readings {
+        device: DEVICE,
         viewport: Viewport {
             width: 320.0,
             height: 200.0,
@@ -89,6 +91,7 @@ fn main() {
         locale: "en-US".into(),
         direction: Direction::Ltr,
         time_zone: "UTC".into(),
+        text_scale: TEXT_SCALE,
         reduced_motion: false,
         reduced_transparency: false,
         contrast: Contrast::Standard,
@@ -113,7 +116,7 @@ fn main() {
             responses: responses.clone(),
         };
         let host = Host::new(Box::new(core), Box::new(NoRaster), Box::new(NoRaster));
-        let archives = Archives { given: Some(b"archive".to_vec()), bundled: None };
+        let archives = Archives { given: Some(b"archive".to_vec()), bundled: None, build: None, app: None };
         let session = Session::with_host(host, 1.0, archives, DataDir::new(data.clone()));
         let frame = NSRect::new(0.0, 0.0, 320.0, 200.0);
         let view = DesenView::new(mt, frame, ViewState::new(session, Clock::new(), None)).unwrap();
@@ -136,7 +139,7 @@ fn main() {
         view.with_state(|s| {
             s.with_session(|_| {
                 view.send_input(InputKind::Back);
-                view.send_input(InputKind::SelectAll);
+                view.send_input(InputKind::SelectAll { token: None });
             })
         });
         assert_eq!(*inputs.borrow(), [1], "nothing reached the core while it was borrowed");
@@ -382,7 +385,7 @@ fn edit_menu(mt: desen_shell_macos::platform::objc::MainThread) {
         context,
         [
             ("Copy".to_string(), "copy:".to_string(), String::new()),
-            ("Select All".to_string(), "selectAll:".to_string(), String::new())
+            ("Select All".to_string(), "desenMenuSelectAll:".to_string(), String::new())
         ]
     );
 }

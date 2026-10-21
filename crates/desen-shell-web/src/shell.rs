@@ -79,6 +79,13 @@ impl Shell {
         self.send(Message { t, body: MessageBody::Tick })
     }
 
+    /// The release check's answer to `request` about `bytes`, as JSON
+    /// text ([`crate::update`]); it is the output until the next call.
+    pub fn update(&mut self, request: &[u8], bytes: &[u8]) -> &[u8] {
+        self.output = crate::update::call(request, bytes);
+        &self.output
+    }
+
     /// The last encoded output.
     pub fn output(&self) -> &[u8] {
         &self.output
@@ -215,7 +222,7 @@ mod tests {
         Reply::Tick(Box::new(TickOutput {
             frame,
             requests,
-            inputs: vec![InputResult { id: 4, consumed: true }],
+            inputs: vec![InputResult { id: 4, consumed: true, text_input: false }],
             schedule: Schedule { due: Some(10.0), vsync: false },
             ..TickOutput::default()
         }))
@@ -276,7 +283,7 @@ mod tests {
         let frame_report = report.frame.unwrap();
         assert_eq!(frame_report.damage, [PixelRect { x: 0, y: 0, width: 4, height: 2 }]);
         assert_eq!(&h.shell.pixels()[0..4], [128, 64, 0, 128]);
-        assert_eq!(report.inputs, [InputResult { id: 4, consumed: true }]);
+        assert_eq!(report.inputs, [InputResult { id: 4, consumed: true, text_input: false }]);
         assert_eq!(report.schedule, Schedule { due: Some(10.0), vsync: false });
 
         let report = tick_report(h.shell.tick(2.0));
@@ -423,7 +430,7 @@ mod tests {
                 output.frame,
                 Some(FrameReport { width: frame.size.width, height: frame.size.height, damage })
             );
-            assert_eq!(output.inputs, [InputResult { id: 4, consumed: true }]);
+            assert_eq!(output.inputs, [InputResult { id: 4, consumed: true, text_input: false }]);
             assert_eq!(output.schedule, Schedule { due: Some(10.0), vsync: false });
             assert!(output.requests.is_empty() && output.diagnostics.is_empty());
             assert_eq!(shell.size(), frame.size);

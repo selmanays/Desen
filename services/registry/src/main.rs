@@ -10,7 +10,7 @@ fn main() -> ExitCode {
         Ok(options) => options,
         Err(message) => {
             eprintln!(
-                "desen-registry: {message}\nusage: desen-registry --root DIR --token-file FILE [--web DIR] [--cli-releases DIR] [--package DIR] [--port N] [--public-url HTTPS_URL]"
+                "desen-registry: {message}\nusage: desen-registry --root DIR --token-file FILE [--web DIR] [--cli-releases DIR] [--package DIR] [--port N] [--public-url HTTPS_URL] [--origin ORIGIN]"
             );
             return ExitCode::from(2);
         }

@@ -13,7 +13,7 @@ use std::sync::OnceLock;
 use super::appkit::{
     ACTIVATION_POLICY_PROHIBITED, ACTIVATION_POLICY_REGULAR, NSApplication, NSEvent, NSWindow, TERMINATE_NOW,
 };
-use super::ffi::{self, BOOL, NO, Object};
+use super::ffi::{BOOL, NO, Object};
 use super::foundation::NSBundle;
 use super::menu;
 use super::objc::{
@@ -31,6 +31,8 @@ use crate::runtime::load::Archives;
 use crate::runtime::report;
 use crate::runtime::session::Session;
 use crate::runtime::storage::DataDir;
+use desen_shell::update::Build;
+use desen_shell_native::app_package::AppPackage;
 
 object_type!(DesenAppDelegate);
 
@@ -199,27 +201,73 @@ fn start(mt: MainThread, options: &Options) -> Result<(ExitCode, Option<Weak<Tra
     let given = options.source.as_ref().and_then(|source| source.archive().map_err(|e| report(&e)).ok());
     let bundle = NSBundle::main()?;
     let home = std::env::var_os("HOME").map(PathBuf::from);
+    // An opened app package is its own app: its archive, bindings,
+    // registry and data folder, never this runner bundle's.
+    let opened = match options.app.as_deref().map(AppPackage::open).transpose() {
+        Ok(opened) => opened,
+        Err(problem) => {
+            report(&problem.0);
+            return Ok((ExitCode::FAILURE, None));
+        }
+    };
     let source_path = options.source.as_ref().map(|s| s.path());
-    let data = match DataDir::resolve(
-        options.data.as_deref(),
-        home.as_deref(),
-        bundle.identifier().as_deref(),
-        source_path,
-    ) {
+    let data = match (&opened, options.data.as_deref(), home.as_deref()) {
+        (Some(package), None, Some(home)) => Ok(package.data(home)),
+        _ => DataDir::resolve(
+            options.data.as_deref(),
+            home.as_deref(),
+            bundle.identifier().as_deref().filter(|_| opened.is_none()),
+            source_path,
+        ),
+    };
+    let data = match data {
         Ok(data) => data,
         Err(problem) => {
             report(&problem.0);
             return Ok((ExitCode::FAILURE, None));
         }
     };
-    let bindings = match options.bindings.as_deref().map(std::fs::read).transpose() {
-        Ok(bindings) => bindings,
-        Err(error) => {
-            report(&format!("cannot read the supplied bindings: {error}"));
-            return Ok((ExitCode::FAILURE, None));
+    // The package's bindings; else the supplied ones, else the developer's
+    // file in the bundle, beside the archive and outside the design.
+    let bindings = match &opened {
+        Some(package) => package.bindings.clone(),
+        None => {
+            let supplied =
+                options.bindings.clone().or_else(|| bundle.resource("bindings", "json").map(PathBuf::from));
+            match supplied.as_deref().map(std::fs::read).transpose() {
+                Ok(bindings) => bindings,
+                Err(error) => {
+                    report(&format!("cannot read the supplied bindings: {error}"));
+                    return Ok((ExitCode::FAILURE, None));
+                }
+            }
         }
     };
-    let archives = Archives { given, bundled: bundle.resource("app", "dsnpkg").map(PathBuf::from) };
+    // A bundle or package that names its registry checks for its release
+    // (09 §7.4); a given archive is a development run and runs as it is.
+    let platform = desen_shell::update::Platform::Macos;
+    let build = match &opened {
+        Some(package) => package
+            .registry
+            .as_deref()
+            .zip(bindings.as_deref())
+            .map(|(registry, bindings)| Build::new(registry, bindings.to_vec(), platform))
+            .transpose(),
+        None => desen_shell_apple::platform::release::build(&bundle, bindings.as_deref(), platform),
+    };
+    let build = match build {
+        Ok(build) => build.filter(|_| options.runs_bundled()),
+        Err(problem) => {
+            report(&format!("release check: {problem}"));
+            None
+        }
+    };
+    let bundled = match &opened {
+        Some(package) => Some(package.archive.clone()),
+        None => bundle.resource("app", "dsnpkg").map(PathBuf::from),
+    };
+    let app = opened.as_ref().map(|package| package.identity.clone());
+    let archives = Archives { given, bundled, build, app };
     let mut clock = Clock::new();
     let frame_name = data.frame_name();
     let mut session = Session::open_with_bindings(clock.now(), archives, data, bindings);
@@ -231,6 +279,7 @@ fn start(mt: MainThread, options: &Options) -> Result<(ExitCode, Option<Weak<Tra
     for problem in session.take_problems() {
         report(&problem.0);
     }
+    report(&session.running());
 
     // Before anything else asks for NSApp, so NSApp is ours.
     let app = application(mt)?;
@@ -288,7 +337,7 @@ fn start(mt: MainThread, options: &Options) -> Result<(ExitCode, Option<Weak<Tra
 
     let seed = match options.seed {
         Some(seed) => seed,
-        None => fresh_seed()?,
+        None => desen_shell_apple::platform::system::fresh_seed()?,
     };
     // The window is key once shown exactly when the app takes focus; the
     // first frame is made for the shown window, not the unshown one.
@@ -329,19 +378,9 @@ fn title(options: &Options) -> String {
     options
         .source
         .as_ref()
-        .and_then(|s| s.path().file_stem())
+        .map(|s| s.path())
+        .or(options.app.as_deref())
+        .and_then(|path| path.file_stem())
         .map(|stem| stem.to_string_lossy().into_owned())
         .unwrap_or_else(|| "Desen".into())
-}
-
-/// A launch seed from the kernel's random source (09 §4.3 item 1).
-fn fresh_seed() -> Result<u64, Error> {
-    let mut bytes = [0u8; 8];
-    // SAFETY: `getentropy` writes exactly `bytes.len()` ≤ 256 bytes into
-    // the buffer.
-    let status = unsafe { ffi::getentropy(bytes.as_mut_ptr().cast(), bytes.len()) };
-    if status != 0 {
-        return Err(Error::Unavailable("getentropy"));
-    }
-    Ok(u64::from_le_bytes(bytes))
 }

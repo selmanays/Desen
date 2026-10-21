@@ -366,7 +366,10 @@ fn select_all_scrolls_the_input_to_its_caret() {
     let (mut engine, _) = long_input();
     engine.send(key(4.0, 1, "Home", false));
     tick(&mut engine, 4.5);
-    engine.send(Message { t: 5.0, body: MessageBody::Input(Input { id: 2, kind: InputKind::SelectAll }) });
+    engine.send(Message {
+        t: 5.0,
+        body: MessageBody::Input(Input { id: 2, kind: InputKind::SelectAll { token: None } }),
+    });
     let out = tick(&mut engine, 5.5);
     let caret = session_caret(&out).expect("the session follows the selection");
     assert!(shows_caret(&engine, caret), "{caret:?} in {:?}", bounds(&engine, 5));

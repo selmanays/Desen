@@ -137,6 +137,9 @@ pub(crate) fn end(cx: &mut Cx<'_>, g: &mut G) -> TaskResult {
         let follow_up = end_one(cx, g);
         result.effects.extend(follow_up.effects);
     }
+    // A kept drawing holds no handle the task's states let go when the
+    // ledger collects.
+    cx.w.let_go_unheld_drawings();
     super::requests::collect(cx, g);
     // Kept drawings fit the engine as the task leaves it, even when no
     // `expand` follows.

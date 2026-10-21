@@ -1,0 +1,17 @@
+[package]
+name = "desen-bundle"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "Development tool: a Desen package as a native macOS or iOS app bundle, or as an app package for an installed runner"
+
+[dependencies]
+desen-core.workspace = true
+desen-frame.workspace = true
+# The app package an installed runner opens: one format for its writer and reader.
+desen-shell.workspace = true
+desen-shell-native.workspace = true
+
+[lints]
+workspace = true

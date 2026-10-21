@@ -1,17 +1,6 @@
 //! C1': the package a run leaves against K, byte for byte, notes aside.
 
-use desen_core::syntax::document::Content;
-
-use super::notes::Stripped;
-use super::oracle::{self, Files};
-
-/// `format-package(document).files`, given as `files`, against
-/// `format-package(strip-notes(parse-package(K).document)).files`: the
-/// same paths, each with the same bytes. Also gives the notes stripped.
-pub fn c1(files: &Files, key: Vec<(String, Content)>) -> (Result<(), String>, Vec<Stripped>) {
-    let (expected, stripped) = oracle::expected(key);
-    (same(files, &expected), stripped)
-}
+use super::oracle::Files;
 
 /// Whether two packages' files are the same, else where they first differ.
 pub fn same(actual: &Files, expected: &Files) -> Result<(), String> {

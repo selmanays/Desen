@@ -19,6 +19,6 @@ Genel engine kararı: manipulation jesti boyunca ve son hareketi/iptali göstere
 
 Engine ve shell'ler App'in kimliğini, tuvalini veya belge komutlarını tanımaz. App yeni bir taşınabilir nesne davranışı icat etmez; dilde tanımlı genel hareket desteğini kullanır. Resize desteği sonraki [boyutlandırma aşamasında](thing-resizing.md) tamamlanır; rotate, drag-and-drop ve history bu işin tamamlanmış parçaları sayılmaz.
 
-## Kaydetme bütçesi
+## Kaydetmede belge önbelleği
 
-İlk property kaydı ölçümleri 50 ms sınırını aştı. Profil, aynı değişmez belgeyle yapılan `examples` ve `expand` çağrılarının önbelleğe bakmak için belgeyi yeniden dönüştürüp yazdırdığını gösterdi. Genel sekiz belgeli önbellek artık aynı record referansını doğrudan tanır; yeni referans eski içerik doğrulamasından geçer. Değerler değişmezdir ve önbellek referansı tuttuğu için yerinde değiştirilemez. Yeni belge, diagnostic ve kaynak eşitliği kuralları korunur; App'e özel yol veya gevşetilmiş bütçe yoktur.
+Profil, aynı değişmez belgeyle yapılan `examples` ve `expand` çağrılarının önbelleğe bakmak için belgeyi yeniden dönüştürüp yazdırdığını gösterdi. Genel sekiz belgeli önbellek artık aynı record referansını doğrudan tanır; yeni referans eski içerik doğrulamasından geçer. Değerler değişmezdir ve önbellek referansı tuttuğu için yerinde değiştirilemez. Yeni belge, diagnostic ve kaynak eşitliği kuralları korunur; App'e özel yol yoktur.

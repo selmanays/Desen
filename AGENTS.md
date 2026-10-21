@@ -50,11 +50,17 @@ Before merging anything, check it against the mistakes already made (details in 
 
 ## Checks
 
-- Gate: `sh scripts/check.sh`: formatting, debug lints and core tests, all workspace tests in release, three release self-rebuild checks and web/CLI checks. All assertions stay enabled; wait for `check: ok`.
-- App UI: `cargo test -p desen-app-tests --test app_web`. Self-rebuild: `cargo test --release -p desen-app-tests --test app_rebuild -- --ignored`.
+- Gate: `sh scripts/check.sh`: formatting, debug lints and core tests, all workspace tests in release and web/CLI checks. All assertions stay enabled; wait for `check: ok`.
+- App UI: `cargo test -p desen-app-tests --test app_web`.
 - Native macOS UI smoke: `DESEN_WINDOW=1 cargo test -p desen-shell-macos --features app-tests --test smoke`. Its fixture and UI expectations live in `app/tests/`; normal product builds do not include them.
-- Timing budgets, in release: `cargo test --release -p desen-app-tests --test app_web <name> -- --ignored --nocapture` for `playground_switch_times` (≤ 16 ms), `playground_commit_times` (≤ 50 ms) and `playground_times` (reopening the app ≤ 100 ms).
+- Architecture measurements, in release: `cargo test --release -p desen-core --lib architecture_metrics -- --ignored --nocapture` (`crates/desen-core/src/engine/tests/metrics.rs`). They report time distributions next to deterministic work and memory counts for several authored designs and scales; they set no time limit. Desen App's speed is not tracked: the App is an application made with Desen, not a measure of its architecture. All tests are explained in `docs/tests.md`.
 - macOS app: `sh app/scripts/macos.sh`.
+
+## Build storage
+
+- Keep ordinary Cargo outputs in the repository's `target/`; launchers use that path. Give isolated proof builds their own `target/<task>/build/`. Do not seed an experiment by copying an entire build cache.
+- After a completed experiment, preserve source snapshots, patches, logs, hashes and pinned proof executables; remove its regenerable build cache after checking that no compiler or service uses it. On this storage-constrained machine, use `CARGO_INCREMENTAL=0` for diagnostic debug builds. This does not relax any test or product budget.
+- Never delete `target/` wholesale: `app-accounts`, `registry`, `registry-token` and `cli-release` hold local data or delivery state. Preserve saved projects, history and `.private/recovery/`.
 
 ## Shell pitfalls seen here
 

@@ -130,6 +130,10 @@ fn lowers_the_playground() {
             "publicationSource",
             "published",
             "publishError",
+            "publishTargets",
+            "targeting",
+            "archiveFile",
+            "archiving",
         ]
     );
     assert!(root.layer.locals.iter().all(|l| l.persist.is_none()));
@@ -176,6 +180,7 @@ fn lowers_the_playground() {
             &HandlerKind::When { test: crate::syntax::parse_expr("$saveSource").unwrap(), changes: true },
             &HandlerKind::On { name: Rc::from("project-files"), event: event(root, "project-files") },
             &HandlerKind::On { name: Rc::from("session-ended"), event: event(root, "session-ended") },
+            &HandlerKind::Handle { path: "network.response", name: Rc::from("archiving") },
             &HandlerKind::Handle { path: "network.response", name: Rc::from("checking") },
             &HandlerKind::Handle { path: "network.response", name: Rc::from("cloudReading") },
             &HandlerKind::Handle { path: "network.response", name: Rc::from("creating") },
@@ -183,6 +188,7 @@ fn lowers_the_playground() {
             &HandlerKind::Handle { path: "network.response", name: Rc::from("listing") },
             &HandlerKind::Handle { path: "network.response", name: Rc::from("publishing") },
             &HandlerKind::Handle { path: "network.response", name: Rc::from("reading") },
+            &HandlerKind::Handle { path: "network.response", name: Rc::from("targeting") },
             &HandlerKind::Handle { path: "network.response", name: Rc::from("writing") },
             &HandlerKind::Event { path: "lifecycle.appear", filters: Vec::new() },
             &HandlerKind::Event { path: "lifecycle.disappear", filters: Vec::new() },

@@ -1,0 +1,201 @@
+type ExportFile
+  name: text
+  content: file
+
+type PackageFiles
+  source: map<text?>
+  assets: map<file?>
+
+type Project
+  id: text
+  name: text
+  revision: text
+  time_ms: number
+
+type ProjectRevision
+  id: text
+  parent: text?
+  time_ms: number
+  label: text?
+
+type ProjectSnapshot
+  id: text
+  name: text
+  revision: text
+  time_ms: number
+  files: map<file>
+
+type Publication
+  identity: text
+  version: text
+  engine: text
+  hash: text
+  registry: text
+  files: map<file>
+  targets: list<text>?
+  outputs: PublishTargets?
+
+type PublishTargets
+  web: boolean
+  macos_app: boolean
+  macos_package: boolean
+  ios: boolean
+
+type User
+  id: text
+  email: text
+  name: text
+
+action create-project(name: text, files: PackageFiles): Project
+  errors: [
+    invalid-input,
+    unauthorized,
+    forbidden,
+    not-found,
+    too-large,
+    rate-limited,
+    unavailable,
+  ]
+
+action current-user(): User?
+  errors: [
+    invalid-input,
+    unauthorized,
+    forbidden,
+    not-found,
+    too-large,
+    rate-limited,
+    unavailable,
+  ]
+
+action export-project(project: text): ExportFile
+  errors: [
+    invalid-input,
+    unauthorized,
+    forbidden,
+    not-found,
+    too-large,
+    rate-limited,
+    unavailable,
+  ]
+
+action login(email: text, password: text): User
+  errors: [
+    invalid-input,
+    unauthorized,
+    forbidden,
+    not-found,
+    too-large,
+    rate-limited,
+    unavailable,
+  ]
+
+action logout(): none
+  errors: [
+    invalid-input,
+    unauthorized,
+    forbidden,
+    not-found,
+    too-large,
+    rate-limited,
+    unavailable,
+  ]
+
+action open-project(project: text): ProjectSnapshot
+  errors: [
+    invalid-input,
+    unauthorized,
+    forbidden,
+    not-found,
+    too-large,
+    rate-limited,
+    unavailable,
+  ]
+
+action project-history(project: text): list<ProjectRevision>
+  errors: [
+    invalid-input,
+    unauthorized,
+    forbidden,
+    not-found,
+    too-large,
+    rate-limited,
+    unavailable,
+  ]
+
+action projects(): list<Project>
+  errors: [
+    invalid-input,
+    unauthorized,
+    forbidden,
+    not-found,
+    too-large,
+    rate-limited,
+    unavailable,
+  ]
+
+action publication-archive(owner: text, name: text, version: text): ExportFile
+  errors: [
+    invalid-input,
+    unauthorized,
+    forbidden,
+    not-found,
+    too-large,
+    rate-limited,
+    unavailable,
+  ]
+
+action publish(project: text, revision: text): Publication
+  errors: [
+    invalid-input,
+    unauthorized,
+    forbidden,
+    not-found,
+    too-large,
+    rate-limited,
+    unavailable,
+  ]
+
+action publish-targets(project: text): PublishTargets
+  errors: [
+    invalid-input,
+    unauthorized,
+    forbidden,
+    not-found,
+    too-large,
+    rate-limited,
+    unavailable,
+  ]
+
+action read-revision(project: text, revision: text): ProjectSnapshot
+  errors: [
+    invalid-input,
+    unauthorized,
+    forbidden,
+    not-found,
+    too-large,
+    rate-limited,
+    unavailable,
+  ]
+
+action save-project(project: text, revision: text, files: PackageFiles, label: text?): ProjectSnapshot
+  errors: [
+    invalid-input,
+    unauthorized,
+    forbidden,
+    not-found,
+    too-large,
+    rate-limited,
+    unavailable,
+  ]
+
+action set-publish-targets(project: text, targets: PublishTargets): PublishTargets
+  errors: [
+    invalid-input,
+    unauthorized,
+    forbidden,
+    not-found,
+    too-large,
+    rate-limited,
+    unavailable,
+  ]

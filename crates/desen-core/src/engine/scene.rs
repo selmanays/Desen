@@ -232,6 +232,10 @@ pub struct Live {
     pub pointer_delta: Point,
     /// The focused input's caret box in its local px.
     pub caret: Option<(ThingId, Rect)>,
+    /// At most two touch selection circles from the last paint.
+    pub(super) text_handles: [Option<super::text_handles::TextHandle>; 2],
+    /// The touch caret's last painted vertical segment; it has no circle.
+    pub(super) text_caret: Option<super::text_handles::TextCaret>,
 }
 
 /// The settled geometry of the last layout pass (07 §7.2).

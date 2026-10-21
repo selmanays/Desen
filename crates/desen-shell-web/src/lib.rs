@@ -4,6 +4,7 @@
 //! - [`shell`]: one engine instance behind the page: it decodes messages,
 //!   drives a [`shell::Core`], renders frames with a [`shell::Raster`] and
 //!   encodes the outputs.
+//! - [`update`]: the release check's shared decisions as JSON for the page.
 //! - [`platform`]: the C ABI the page calls.
 //!
 //! `unsafe` is allowed only in the `platform` module, each block with a
@@ -14,6 +15,7 @@
 pub mod pixels;
 pub mod raster;
 pub mod shell;
+pub mod update;
 pub mod wire;
 
 #[allow(unsafe_code)]

@@ -11,3 +11,8 @@ workspace = true
 [dependencies]
 desen-core.workspace = true
 desen-store.workspace = true
+
+[dev-dependencies]
+# The installed apps' side of the release lookup, checked against the
+# real registry.
+desen-shell.workspace = true

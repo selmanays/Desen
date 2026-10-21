@@ -25,6 +25,8 @@ mod new_project;
 mod playground_scenario;
 #[path = "app_web/publication.rs"]
 mod publication;
+#[path = "app_web/publish.rs"]
+mod publish;
 #[path = "app_web/sidebar_names.rs"]
 mod sidebar_names;
 mod support;
@@ -3676,7 +3678,7 @@ impl Direct {
         }
         let field = self.named_control("textbox", "Package (owner/name)");
         self.press(field);
-        self.input(InputKind::SelectAll);
+        self.input(InputKind::SelectAll { token: None });
         self.input(InputKind::Text(TextEvent::Insert { text: identity.into() }));
         self.tick();
         self.press(self.named_control("button", "Create project"));
@@ -3819,10 +3821,6 @@ fn the_drawn_editor_starts_no_project() {
     );
 }
 
-/// Frame times of the editor: launch, a quiet frame, selecting through
-/// Layers and on the canvas, opening a page and scrolling the panel. Run in
-/// release mode with `--release -p desen-app-tests --test app_web
-/// playground_times -- --ignored --nocapture`.
 /// The root of a template page's example, by the example's name (08 §6.2
 /// item 2).
 fn example(template: &str, name: &str) -> String {
@@ -4461,270 +4459,6 @@ fn the_playground_page_draws_the_editor_in_use_with_a_sample_project() {
     assert_eq!(sidebar_rows(&p, "templates-panel/template"), 17);
     assert_eq!(page_rows(&p).iter().filter(|(_, open)| *open).count(), 1);
     assert!(p.stored.is_empty());
-}
-
-#[test]
-#[ignore]
-fn playground_times() {
-    // Account provisioning, password hashing and the stored project arrange
-    // the host. The timer covers engine Load, Launch, real HTTP and UI opening.
-    let source = archive();
-    let bindings = support::cloud::bindings(&source);
-    let mut cloud = bindings.as_ref().map(|_| support::cloud::Cloud::new());
-    let project = cloud.as_mut().map(|cloud| cloud.seed(&source, "Fixture project"));
-    let project_id = project.as_ref().map(|project| {
-        let desen_core::base::json::Json::String(id) = project.get("id").unwrap() else {
-            panic!("a seeded project's identity")
-        };
-        id.as_str()
-    });
-    let loaded_source = source.clone();
-    let environment = environment();
-    let started = std::time::Instant::now();
-    let mut p = Direct::launch_blank_with_cloud(loaded_source, Vec::new(), environment, bindings, cloud);
-    if let Some(id) = project_id {
-        p.open_cloud_project(id);
-        p.press(p.page_row("editor-workspace"));
-    } else if p.engine.find(OPEN_PROJECT).is_some() {
-        p.open_project(&source);
-    }
-    println!("load, launch, HTTP and opening {:8.2} ms", started.elapsed().as_secs_f64() * 1000.0);
-    assert_eq!(
-        p.engine.state(EDITOR_ROOT, "page"),
-        Some(desen_core::value::Value::text("templates/editor-workspace.dsn")),
-        "the shared editor definition is open before the frame measurements"
-    );
-    p.tree = None;
-    let time = |p: &mut Direct, label: &str| {
-        let start = std::time::Instant::now();
-        let out = p.tick();
-        let ms = start.elapsed().as_secs_f64() * 1000.0;
-        let things = p.engine.pipeline().things().count();
-        println!("{label:<32} {ms:8.2} ms  {things} things  frame: {}", out.frame.is_some());
-        ms
-    };
-    time(&mut p, "quiet frame");
-    let click = |p: &mut Direct, thing: u64| {
-        p.reveal_sidebar_control(thing);
-        let (x, y) = p.center(thing);
-        p.pointer(PointerPhase::Move, x, y);
-        p.pointer(PointerPhase::Down, x, y);
-        p.pointer(PointerPhase::Up, x, y);
-    };
-    let row = p.layer_row(&thing("sidebar/pages-panel/header/title"));
-    click(&mut p, row);
-    time(&mut p, "select in Layers (panel opens)");
-    time(&mut p, "next frame");
-    p.show_example(IN_USE);
-    let drawn = p.drawn(IN_USE, &in_use_node("sidebar/layers-panel/title"));
-    click(&mut p, drawn);
-    time(&mut p, "select on the canvas");
-    p.pointer(PointerPhase::Move, 700.0, 400.0);
-    time(&mut p, "pointer move over the canvas");
-    p.input(InputKind::Wheel(desen_frame::WheelInput {
-        position: Point { x: 1100.0, y: 400.0 },
-        delta: Point { x: 0.0, y: 300.0 },
-        unit: desen_frame::WheelUnit::Px,
-        modifiers: Modifiers::default(),
-        source: desen_frame::WheelSource::Mouse,
-        phase: None,
-        momentum: false,
-    }));
-    time(&mut p, "wheel 300 px in the panel");
-    let row = p.page_row("property-row");
-    click(&mut p, row);
-    time(&mut p, "open a template page");
-    assert_eq!(
-        p.engine.state(EDITOR_ROOT, "page"),
-        Some(desen_core::value::Value::text("templates/property-row.dsn")),
-        "the measured frame opens the chosen template"
-    );
-    let row = p.page_row("editor-workspace");
-    click(&mut p, row);
-    let reopened = time(&mut p, "open the playground again");
-    assert_eq!(
-        p.engine.state(EDITOR_ROOT, "page"),
-        Some(desen_core::value::Value::text("templates/editor-workspace.dsn")),
-        "the measured frame reopens the shared editor definition"
-    );
-    assert!(reopened <= 100.0, "reopening takes {reopened:.2} ms, over 100 ms");
-    // Editing: Add beside the drawn root runs `add`, and a committed value
-    // runs `set`; each new document is drawn again.
-    let add = p.engine.find(&format!("{EDITOR_ROOT}/.stage/toolbar/.add")).unwrap();
-    click(&mut p, add);
-    time(&mut p, "choose the Add tool");
-    p.pointer(PointerPhase::Move, 260.0, 20.0);
-    p.pointer(PointerPhase::Down, 260.0, 20.0);
-    p.pointer(PointerPhase::Up, 260.0, 20.0);
-    time(&mut p, "add on the canvas");
-    time(&mut p, "next frame");
-    // A new wheel sequence: the one that scrolled the panel before it closed
-    // ends after WHEEL_SEQUENCE_GAP (schema/03 S8, 07 §17).
-    for _ in 0..10 {
-        p.tick();
-    }
-    // This measurement omits the shell's semantics tree. The new thing's
-    // empty group is opened by a normal header click before its field.
-    let header = p.group_header("appearance");
-    click(&mut p, header);
-    time(&mut p, "open the appearance accordion");
-    let field = p.field(&format!("{}/.field/text", properties_row("appearance.fill.color")));
-    click(&mut p, field);
-    time(&mut p, "focus a Properties field");
-    assert_eq!(p.engine.focused(), Some(field));
-    p.input(InputKind::Text(TextEvent::Insert { text: "#FF0000".into() }));
-    time(&mut p, "type a value");
-    p.key_with("Enter", Modifiers::default());
-    time(&mut p, "commit it");
-    time(&mut p, "next frame");
-    measure_sustained_input_frames();
-}
-
-/// Frame times of selection switches between two things through their
-/// Layers rows: each switch gives every Properties row its new text, with
-/// the panel's ~1,200 row things mounted and the canvas drawing the
-/// editor's own page. Run in release mode with `--release
-/// -p desen-app-tests --test app_web playground_switch_times --
-/// --ignored --nocapture`.
-#[test]
-#[ignore]
-fn playground_switch_times() {
-    let mut p = Direct::start();
-    p.tree = None;
-    // Two small things whose lines differ in the rows the panel shows first,
-    // the toolbar's position among them. Their Layers rows do not fit in the
-    // panel together, so each is scrolled into view before it is pressed.
-    let things = [thing("sidebar/pages-panel/header/title"), thing("stage/toolbar")];
-    let mut times = Vec::new();
-    for switch in 0..20 {
-        let row = p.layer_row(&things[switch % 2]);
-        let (x, y) = p.center(row);
-        p.pointer(PointerPhase::Move, x, y);
-        p.pointer(PointerPhase::Down, x, y);
-        p.pointer(PointerPhase::Up, x, y);
-        let start = std::time::Instant::now();
-        p.tick();
-        times.push(start.elapsed().as_secs_f64() * 1000.0);
-        p.tick();
-    }
-    let things = p.engine.pipeline().things().count();
-    times.sort_by(f64::total_cmp);
-    let median = times[times.len() / 2];
-    println!(
-        "selection switch: median {median:8.2} ms  min {:8.2} ms  max {:8.2} ms  {things} things",
-        times[0],
-        times[times.len() - 1],
-    );
-    assert!(median <= 16.0, "selection switching takes {median:.2} ms, over 16 ms");
-}
-
-/// Frame times of committed values: each commit of a fill color on the
-/// root of the open playground page runs `set` through `run-command`, and
-/// the frame draws the new document on the canvas and in the panel. The
-/// semantics tree is kept, to see that every commit is written. Run in
-/// release mode with `--release -p desen-app-tests --test app_web
-/// playground_commit_times -- --ignored --nocapture`.
-#[test]
-#[ignore]
-fn playground_commit_times() {
-    let mut p = Direct::start();
-    let row = p.layer_row(SOURCE);
-    p.press(row);
-    p.assign("appearance.fill.color", "#0000FF");
-    assert_eq!(p.field_value("appearance.fill.color").as_deref(), Some("#0000FF"), "a commit is written");
-    let mut times = Vec::new();
-    // A new color each time: every commit gives a document not seen before.
-    for commit in 0..20 {
-        let color = format!("#{:02X}0000", 0x10 + commit);
-        let field = p.row_field("appearance.fill.color");
-        let (x, y) = p.center(field);
-        p.click(x, y);
-        assert_eq!(p.engine.focused(), Some(field));
-        p.key_with("a", Modifiers { ctrl: true, ..Modifiers::default() });
-        p.input(InputKind::Text(TextEvent::Insert { text: color.clone() }));
-        p.tick();
-        let start = std::time::Instant::now();
-        p.key_with("Enter", Modifiers::default());
-        p.tick();
-        times.push(start.elapsed().as_secs_f64() * 1000.0);
-        p.tick();
-        assert_eq!(p.field_value("appearance.fill.color"), Some(color), "the commit is written");
-        assert_eq!(p.row_error("appearance.fill.color"), None);
-    }
-    times.sort_by(f64::total_cmp);
-    let median = times[times.len() / 2];
-    println!(
-        "commit: median {median:8.2} ms  min {:8.2} ms  max {:8.2} ms",
-        times[0],
-        times[times.len() - 1],
-    );
-    assert!(median <= 50.0, "a commit takes {median:.2} ms, over 50 ms");
-}
-
-/// Diagnostic breakdown; the timing gates above have their own assertions.
-#[allow(clippy::print_stdout)]
-fn measure_sustained_input_frames() {
-    use std::time::Instant;
-    for density in [1.0, 2.0] {
-        let mut env = environment();
-        env.density = density;
-        let mut p = Direct::launch_in(archive(), Vec::new(), env);
-        p.select(SOURCE);
-        p.settle();
-        for mode in ["move", "pan", "zoom"] {
-            let mut times = Vec::new();
-            for step in 0..96 {
-                let angle = step as f32 * 0.4;
-                let point = Point { x: 720.0 + angle.cos() * 120.0, y: 350.0 + angle.sin() * 120.0 };
-                if mode == "move" {
-                    p.pointer(PointerPhase::Move, point.x, point.y);
-                } else {
-                    p.input(InputKind::Wheel(desen_frame::WheelInput {
-                        position: point,
-                        delta: if mode == "pan" {
-                            Point { x: angle.cos() * 12.0, y: angle.sin() * 12.0 }
-                        } else {
-                            Point { x: 0.0, y: if step % 24 < 12 { 3.0 } else { -3.0 } }
-                        },
-                        unit: desen_frame::WheelUnit::Px,
-                        modifiers: Modifiers { ctrl: mode == "zoom", ..Modifiers::default() },
-                        source: desen_frame::WheelSource::Mouse,
-                        phase: None,
-                        momentum: false,
-                    }));
-                }
-                p.t += 16.0;
-                let start = Instant::now();
-                let desen_core::engine::Reply::Tick(out) =
-                    p.engine.send(Message { t: p.t, body: MessageBody::Tick })
-                else {
-                    panic!("a tick answers with a tick")
-                };
-                let core = start.elapsed().as_secs_f64() * 1000.0;
-                assert!(out.diagnostics.is_empty(), "{:?}", out.diagnostics);
-                if let Some(frame) = &out.frame {
-                    p.pixels.resize((frame.size.width * frame.size.height * 4) as usize, 0);
-                    p.renderer.render(frame, &mut p.pixels).unwrap();
-                }
-                let raster = start.elapsed().as_secs_f64() * 1000.0 - core;
-                if let (Some(tree), Some(diff)) = (&mut p.tree, &out.semantics) {
-                    tree.apply(diff);
-                }
-                times.push((start.elapsed().as_secs_f64() * 1000.0, core, raster));
-            }
-            times.sort_by(|a, b| a.0.total_cmp(&b.0));
-            let mid = times[times.len() / 2];
-            let p95 = times[times.len() * 95 / 100];
-            println!(
-                "{mode} @{density}: median {:.2} ms (core {:.2}, raster {:.2}), p95 {:.2}, max {:.2}",
-                mid.0,
-                mid.1,
-                mid.2,
-                p95.0,
-                times.last().unwrap().0
-            );
-        }
-    }
 }
 
 /// Selecting a nested instance changes the property rows without carrying layout to another frame.

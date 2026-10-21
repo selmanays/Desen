@@ -163,7 +163,7 @@ fn link_runs_activate_after_click_handlers_and_support_keyboard_and_semantics() 
         }),
     });
     let assist = tick(&mut engine, 13.1);
-    assert_eq!(assist.inputs, [InputResult { id: 10, consumed: true }]);
+    assert_eq!(assist.inputs, [InputResult { id: 10, consumed: true, text_input: false }]);
     assert!(assist.requests.iter().any(|request| matches!(request, Request::OpenUrl { .. })));
     let links_before = engine.state("screens/app.dsn#app", "links");
     engine.send(press(14.0, 11, PointerPhase::Down, x, y));

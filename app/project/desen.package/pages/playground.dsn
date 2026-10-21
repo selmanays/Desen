@@ -72,6 +72,10 @@ thing playground
     $publicationSource: desen::Package?,
     $published: Publication?,
     $publishError: text?,
+    $publishTargets: PublishTargets?,
+    $targeting: handle<PublishTargets>?,
+    $archiveFile: ExportFile?,
+    $archiving: handle<ExportFile>?,
   }
   // The canvas is an unbounded workspace: its visible box is a camera, not a sizing reference for drawings.
   // Each root keeps its authored dimensions and reads its own settled local bounds as its viewport. At launch
@@ -98,6 +102,7 @@ thing playground
     $saveSource = $cloud != none and $dirty and $saveError == none and not $projectBusy ? $document : none,
     $saveStatus: text = $writing != none ? "Saving…" : $saveError != none ? "Save failed" : $cloud == none ? "Not saved yet" : $dirty ? "Unsaved changes" : "Saved",
     $launch = $document.manifest.options.entry.value,
+    $archiveName: text = $published == none ? "" : join([replace($published.identity, "/", "-"), $published.version], "-"),
   }
   logic.when($cloud.revision, changes): [
     if $exporting != none then cancel $exporting,
@@ -130,12 +135,18 @@ thing playground
       if not $restoring then [
         if $listing != none then cancel $listing,
         if $exporting != none then cancel $exporting,
+        if $targeting != none then cancel $targeting,
+        if $archiving != none then cancel $archiving,
         set $listing = none,
         set $exporting = none,
+        set $targeting = none,
+        set $archiving = none,
         set $cloud = event.result.id != none ? { id: event.result.id, name: event.result.name, revision: event.result.revision, time_ms: event.result.time_ms } : none,
         set $savedDocument = event.result.id != none ? $read.document : none,
         set $historyRows = [],
         set $published = none,
+        set $archiveFile = none,
+        set $publishTargets = none,
         set $publishOpen = false,
         set $historyOpen = false,
         set $exportFile = none,
@@ -160,6 +171,8 @@ thing playground
     if $listing != none then cancel $listing,
     if $exporting != none then cancel $exporting,
     if $publishing != none then cancel $publishing,
+    if $targeting != none then cancel $targeting,
+    if $archiving != none then cancel $archiving,
     set $checking = none,
     set $creating = none,
     set $writing = none,
@@ -168,6 +181,8 @@ thing playground
     set $listing = none,
     set $exporting = none,
     set $publishing = none,
+    set $targeting = none,
+    set $archiving = none,
     set $importing = false,
     set $restoring = false,
     set $account = none,
@@ -192,6 +207,8 @@ thing playground
     set $writingDocument = none,
     set $published = none,
     set $exportFile = none,
+    set $archiveFile = none,
+    set $publishTargets = none,
     set $publicationSource = none,
     set $historyRows = [],
     set $newProjectOpen = false,
@@ -201,6 +218,14 @@ thing playground
     navigate login replace,
   ]
   events.custom: [session-ended, project-files: { result: any }]
+  network.response($archiving): [
+    if event.status == success then set $archiveFile = event.result,
+    if event.status == error then [
+      set $publishError = event.error.message,
+      if event.error.kind == unauthorized then emit session-ended,
+    ],
+    set $archiving = none,
+  ]
   network.response($checking): [
     if event.status == success then [
       if $account != none and event.result != none and $account.id != event.result.id then emit session-ended else [
@@ -259,6 +284,7 @@ thing playground
   network.response($publishing): [
     if event.status == success and event.result != none then [
       set $published = event.result,
+      set $archiveFile = none,
       let $packaged = parse-package(event.result.files).document,
       if "{$document.manifest.owner}/{$document.manifest.name}" == event.result.identity then [
         if $publicationSource != none and $document.manifest.uses == $publicationSource.manifest.uses then set $document = put($document, ["dependencies"], $packaged.dependencies),
@@ -287,6 +313,14 @@ thing playground
       if event.error.kind == unauthorized then emit session-ended,
     ],
     set $reading = none,
+  ]
+  network.response($targeting): [
+    if event.status == success and event.result != none then set $publishTargets = event.result,
+    if event.status == error then [
+      set $publishError = event.error.message,
+      if event.error.kind == unauthorized then emit session-ended,
+    ],
+    set $targeting = none,
   ]
   network.response($writing): [
     if event.status == success and event.result != none then [
@@ -355,8 +389,12 @@ thing playground
       if count($errors) == 0 and $read == event.identity then [
         if $listing != none then cancel $listing,
         if $exporting != none then cancel $exporting,
+        if $targeting != none then cancel $targeting,
+        if $archiving != none then cancel $archiving,
         set $listing = none,
         set $exporting = none,
+        set $targeting = none,
+        set $archiving = none,
         set $exportFile = none,
         set $identity = event.identity,
         set $resetWorkspace = true,
@@ -370,6 +408,8 @@ thing playground
         set $savedDocument = none,
         set $historyRows = [],
         set $published = none,
+        set $archiveFile = none,
+        set $publishTargets = none,
         set $publishOpen = false,
         set $historyOpen = false,
         set $saveError = none,
@@ -401,23 +441,28 @@ thing playground
     structure.instance: project-history
 
   thing project-publish
-    busy: $publishing != none or $listing != none
+    archive: $published == none ? "" : $archiveFile != none ? "Download {$archiveFile.name}" : "Get the archive for native outputs"
+    busy: $publishing != none or $listing != none or $targeting != none or $archiving != none
     command: $published == none ? "" : $published.registry == "https://desen.run/" ? "desen pull {$published.identity}" : "desen pull {$published.identity} --registry \"{$published.registry}\""
     error: $publishError
+    outputs: $published == none ? [] : map(filter([{ on: $published.outputs.macos_app ?? false, target: "macOS app", command: "desen-bundle --platform macos --archive {$archiveName}.dsnpkg --bindings bindings.json --registry {$published.registry} --shell desen-shell-macos --id <bundle id> --name {$document.manifest.name} --out {$document.manifest.name}.app" }, { on: $published.outputs.macos_package ?? false, target: "macOS package", command: "desen-bundle --platform macos-package --archive {$archiveName}.dsnpkg --bindings bindings.json --registry {$published.registry} --out {$document.manifest.name}.desen" }, { on: $published.outputs.ios ?? false, target: "iOS app", command: "desen-bundle --platform ios --archive {$archiveName}.dsnpkg --bindings bindings.json --registry {$published.registry} --shell desen-shell-ios --id <bundle id> --name {$document.manifest.name} --sign <identity> --profile <profile> --out {$document.manifest.name}.app" }], $output -> $output.on), $output -> { target: $output.target, command: $output.command })
     result: $published == none ? "" : "Published {$published.identity}@{$published.version}"
     revision: $publishRevision
     rows: $historyRows
+    targets: $publishTargets
     existence.enabled: not $newProjectOpen
     existence.mounted: $account != none and $publishOpen
     geometry.position: absolute
     geometry.position.z: 11
     geometry.position.alignment: center
+    events.on.archive: if $published != none then [if $archiveFile == none then set $archiving = invoke publication-archive(owner: first(split($published.identity, "/")) ?? "", name: last(split($published.identity, "/")) ?? "", version: $published.version) else invoke system.file.save(name: $archiveFile.name, content: $archiveFile.content)]
     events.on.close: set $publishOpen = false
     events.on.publish: if $cloud != none and not $projectBusy then [
       set $publishError = none,
       set $publicationSource = $document,
       set $publishing = invoke publish(project: $cloud.id, revision: event.revision),
     ]
+    events.on.targets: if $cloud != none and $targeting == none then set $targeting = invoke set-publish-targets(project: $cloud.id, targets: event.targets)
     structure.instance: project-publish
 
   thing session-status
@@ -540,6 +585,8 @@ thing playground
           set $publishRevision = $cloud.revision,
           set $publishError = none,
           set $listing = invoke project-history(project: $cloud.id),
+          if $targeting != none then cancel $targeting,
+          set $targeting = invoke publish-targets(project: $cloud.id),
         ]
         structure.instance: tool-button
 

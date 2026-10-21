@@ -9,8 +9,11 @@
 
 #![forbid(unsafe_code)]
 
-use desen_core::unicode::{GeneralCategory, general_category, grapheme_count, simple_lowercase};
+use desen_core::unicode::{grapheme_count, simple_lowercase};
 use desen_frame::{KeyInput, KeyPhase, Modifiers};
+
+use desen_shell_apple::text_input::is_typed;
+pub use desen_shell_apple::text_input::types_text;
 
 use crate::events::{FLAG_COMMAND, FLAG_CONTROL, FLAG_OPTION, FLAG_SHIFT, modifiers};
 
@@ -201,24 +204,6 @@ pub fn physical_name(key_code: u16) -> Option<&'static str> {
         0x5F => ",",
         _ => return None,
     })
-}
-
-/// AppKit's function-key characters (`NSUpArrowFunctionKey` and the rest):
-/// Unicode's private use area from U+F700.
-fn is_function_key_char(c: char) -> bool {
-    ('\u{F700}'..='\u{F8FF}').contains(&c)
-}
-
-/// A character a key press types: not a control character and not one of
-/// AppKit's function-key characters.
-fn is_typed(c: char) -> bool {
-    general_category(c) != GeneralCategory::Cc && !is_function_key_char(c)
-}
-
-/// Text a key press types: at least one character, none a control or
-/// function-key character.
-pub fn types_text(text: &str) -> bool {
-    !text.is_empty() && text.chars().all(is_typed)
 }
 
 /// The key name of a character: exactly one grapheme, not whitespace,

@@ -92,6 +92,7 @@ pub enum ShellRequest {
         position: Point,
         anchor: Rect,
         commands: Vec<EditCommand>,
+        token: u64,
     },
     EditMenuClose,
     TextInput(TextInputSession),
@@ -157,8 +158,8 @@ impl ShellRequest {
             Request::Cursor { kind, image } => {
                 ShellRequest::Cursor { kind, image: image.and_then(|image| rasterize(&image)) }
             }
-            Request::EditMenu { kind, position, anchor, commands } => {
-                ShellRequest::EditMenu { kind, position, anchor, commands }
+            Request::EditMenu { kind, position, anchor, commands, token } => {
+                ShellRequest::EditMenu { kind, position, anchor, commands, token }
             }
             Request::EditMenuClose => ShellRequest::EditMenuClose,
             Request::TextInput(session) => ShellRequest::TextInput(session),
@@ -417,7 +418,7 @@ mod tests {
         Reply::Tick(Box::new(TickOutput {
             frame,
             requests,
-            inputs: vec![InputResult { id: 4, consumed: true }],
+            inputs: vec![InputResult { id: 4, consumed: true, text_input: false }],
             schedule: Schedule { due: Some(10.0), vsync: false },
             ..TickOutput::default()
         }))
@@ -464,7 +465,7 @@ mod tests {
         // The host keeps the renderer's premultiplied pixels.
         assert_eq!(&h.host.pixels()[0..4], [64, 32, 0, 128]);
         assert_eq!(h.host.pixels().len(), 4 * 2 * 4);
-        assert_eq!(report.inputs, [InputResult { id: 4, consumed: true }]);
+        assert_eq!(report.inputs, [InputResult { id: 4, consumed: true, text_input: false }]);
         assert_eq!(report.schedule, Schedule { due: Some(10.0), vsync: false });
 
         let report = tick(&mut h.host, 2.0);

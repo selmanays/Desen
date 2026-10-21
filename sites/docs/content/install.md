@@ -1,6 +1,6 @@
 # Install Desen
 
-The standalone **Rust CLI** includes the command and its browser runtime. Release **1.0.0-beta.13** is verified on Apple Silicon macOS and x64 GNU/Linux. Using it requires no Node, npm, Python or Rust toolchain.
+The standalone **Rust CLI** includes the command and its browser runtime. Release **1.0.0-beta.17** is verified on Apple Silicon macOS and x64 GNU/Linux. Using it requires no Node, npm, Python or Rust toolchain.
 
 ## Standalone installer
 
@@ -8,7 +8,7 @@ Download the installer, then select the release explicitly:
 
 ```sh
 curl --fail --show-error --silent https://desen.run/install.sh -o /tmp/desen-install.sh
-sh /tmp/desen-install.sh --version 1.0.0-beta.13
+sh /tmp/desen-install.sh --version 1.0.0-beta.17
 ```
 
 The installer verifies the archive checksum, installs the CLI and runtime under `~/.local`, and links `~/.local/bin/desen`. If that directory is outside your shell's PATH, add it for the current terminal:
@@ -51,6 +51,6 @@ For a development environment that already has Node 22 or newer:
 npm install --global desen@beta
 ```
 
-The npm beta channel is currently **1.0.0-beta.7** and contains an older runtime. The current standalone runtime is beta12. npm is optional; its package also provides a browser SDK for embedding a design in a JavaScript application.
+npm is an optional adapter and browser SDK; the Rust CLI also runs without Node or npm. Select a published npm version explicitly when you need a matching browser runtime. The standalone release above and the npm channel are published separately.
 
 Continue with [Workflow](https://desen.run/docs/workflow) to connect a build and receive design updates.

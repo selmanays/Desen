@@ -1024,6 +1024,15 @@ impl World {
             .and_then(|e| e.rec.as_mut())
     }
 
+    /// Lets go of each kept drawing that holds a handle no state holds:
+    /// what else holds the handle decides when it goes, as in an engine
+    /// that keeps no drawing (08 §9.1). A key that comes back opens its
+    /// tree again.
+    pub(crate) fn let_go_unheld_drawings(&mut self) {
+        let requests = &self.requests;
+        self.drawings.let_go_holding(|id| requests.unheld(id));
+    }
+
     /// Fits the kept drawings to the room the engine gives them (08 §9.1):
     /// the most recently used are kept first; one that does not fit goes.
     pub(crate) fn fit_drawings(&mut self, g: &mut G) {

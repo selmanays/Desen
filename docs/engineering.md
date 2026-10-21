@@ -28,18 +28,27 @@ crates/
   desen-render-cpu   turns a Frame into pixels
   desen-shell        the shells' shared part: drives the core, rasterizes Frames, turns damage into pixel rects
   desen-shell-web    web shell: WebAssembly + a small JavaScript glue
-  desen-shell-macos  macOS shell
+  desen-shell-native the native shells' shared platform-free part: load policy, session, environment, storage, ticks
+  desen-shell-apple  the Apple shells' shared framework bridges: Objective-C runtime, IOSurface/Quartz, NSURLSession, text input
+  desen-shell-macos  macOS shell: the AppKit bridge over desen-shell-apple
+  desen-shell-ios    iOS shell: the UIKit bridge over desen-shell-apple
+  desen-store        versioned file store and safe native file access
   desen-cli          desen check, desen fmt and the other commands of the CLI
 ```
 
 Bağımlılık yönü:
 
 ```
-desen-shell-* ──▶ desen-shell ──▶ desen-core ──▶ desen-frame
-                      │                               ▲
-                      └──────▶ desen-render-cpu ──────┘
+desen-shell-macos ─┐
+desen-shell-ios ───┴▶ desen-shell-apple ──▶ desen-shell-native ──▶ desen-shell
+                                                   └─────────▶ desen-store ──▶ desen-core
+desen-shell-web ─────────────────────────▶ desen-shell
+desen-shell ──▶ desen-core ──▶ desen-frame
+desen-shell ──▶ desen-render-cpu ──▶ desen-frame
 desen-cli ──▶ desen-core
 ```
+
+- Native shell'ler (`desen-shell-macos`, `desen-shell-ios`) platformdan bağımsız yarıyı `desen-shell-native`'den, ortak Apple çerçeve köprülerini `desen-shell-apple`'dan alır; kendi crate'lerinde yalnız AppKit/UIKit köprüsü kalır. `desen-shell-native` ve `desen-shell-apple` App paketini bilmez ve web shell'e girmez. Sürüm denetiminin kararları `desen-shell`'dedir (`update`); web shell onları WebAssembly üzerinden kullanır.
 
 - `desen-render-cpu` sadece `desen-frame`'e bağlıdır, `desen-core`'u hiç görmez. "Renderer dili bilmez" kuralını böylece derleyici garanti eder.
 - `desen-frame` hiçbir crate'e bağlı değildir. İçinde sadece veri tipleri vardır.
@@ -83,9 +92,8 @@ desen-cli ──▶ desen-core
 ## Performans
 
 - Değişen ve görünen şey kadar iş yapılır: sadece etkilenen property'ler yeniden hesaplanır, sadece değişen bölge yeniden çizilir, ekranda olmayan içerik maddeleşmez. Mimarisi ve yol haritası [performance.md](performance.md)'dedir.
-- Web'de app için hedef, kare başına 16 ms'nin altında kalmaktır.
 - Ölçümü kendi yazdığımız küçük bir benchmark aracı yapar. Performans kararları tahminle değil, ölçerek verilir.
-- Ölçüm kapıları: 10.000 ve 100.000 öğelik listeler ve app'in seçim karesi, native ve WebAssembly'de.
+- Mimari ölçümler farklı tasarım biçimleri ve ölçeklerde yapılır (`crates/desen-core/src/engine/tests/metrics.rs`, [testler rehberi](tests.md)): yükleme, denetim, derleme, mount, tek değişikliğin işi, kare ve tutulan/bırakılan bellek. Sayaçlar deterministiktir; süreler dağılım olarak verilir, eşik konmaz. 10.000 ve 100.000 öğelik listeler, native ve WebAssembly'de, bu ölçümlerin hedef ölçekleridir. Desen App'in hızı takip edilmez.
 - Boyut kapısı: web'de engine kodu brotli ile sıkıştırılmış halde en çok 1,5 MB'tır; font'lar wasm'ın içinde değil, ayrı dosyalar olarak bir kez yüklenir ([web.md](web.md)). Bugün wasm 13,3 MB, sıkıştırılmış 4,1 MB; bunun 9,6 MB'ı font'tur.
 
 ## Çalışma şekli

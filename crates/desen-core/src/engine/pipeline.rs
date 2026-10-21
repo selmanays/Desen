@@ -477,6 +477,8 @@ pub struct Pipeline {
     pending: bool,
     /// The scene's version after the last layout phase.
     version: Option<u64>,
+    /// The engine-owned text source used by the last layout phase.
+    layout_editing: Option<ThingId>,
     /// Changes to the tree or effective facts focus observation needs.
     focus_revision: u64,
     pub(super) paint: PaintTree,
@@ -543,6 +545,7 @@ impl Pipeline {
             visibility_updates: 0,
             pending: false,
             version: None,
+            layout_editing: None,
             focus_revision: 0,
             paint: PaintTree::new(),
             builder: FrameBuilder::new(),
@@ -1637,7 +1640,22 @@ impl Pipeline {
         let mut completion_pass = None;
         // The version says nothing about a scene that reads another runtime.
         let same = super::scene::same_scene(scene.as_scene().read_tracker().as_ref(), self.tracker.as_ref());
-        if same && version.is_some() && version == self.version && !self.pending {
+        // A preedit changes the engine's display without writing the authored
+        // value. Reuse the version only while that display is already shaped.
+        let editing_same = self.layout_editing == editing.map(|editing| editing.thing)
+            && editing.is_none_or(|editing| {
+                self.entry_of(editing.thing)
+                    .and_then(|entry| {
+                        let paragraph = self.measurer.as_ref()?.paragraph(entry.node)?;
+                        let placeholder = entry.text?.placeholder;
+                        Some(
+                            placeholder == editing.display.is_empty()
+                                && (placeholder || paragraph.text() == editing.display),
+                        )
+                    })
+                    .unwrap_or(false)
+            });
+        if same && version.is_some() && version == self.version && !self.pending && editing_same {
             layout_task(scene, self, LayoutTask::Completed);
             completion_pass = Some(0);
             if scene.as_scene().version() == version && !self.pending {
@@ -1650,6 +1668,7 @@ impl Pipeline {
             self.anchoring_skips.clear();
         }
         self.version = scene.as_scene().version();
+        self.layout_editing = editing.map(|editing| editing.thing);
         report
     }
 

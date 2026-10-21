@@ -3,7 +3,8 @@
 //! clipboard's text and files read at that moment, and Select All is
 //! `select-all`. The Edit menu's items send the standard actions along
 //! the responder chain to the view; the edit menu of a text input sends
-//! them to the view straight.
+//! them to the view straight, and its Select All names the menu's token
+//! (09 §4.4 item 7). The Edit menu's Select All and ⌘A name none.
 //!
 //! The edit menu opens on an `edit-menu` request and closes on
 //! `edit-menu-close`, or when a new request takes its place. AppKit shows
@@ -32,17 +33,19 @@ pub fn methods() -> Vec<Method> {
         method(c"copy:", copy as Action),
         method(c"paste:", paste as Action),
         method(c"selectAll:", select_all as Action),
+        method(c"desenMenuSelectAll:", menu_select_all as Action),
         method(c"validateMenuItem:", validate_menu_item as extern "C" fn(Id_, Sel, Id_) -> BOOL),
         method(c"desenShowEditMenu:", show_edit_menu as Action),
     ]
 }
 
-/// The text's edit menu: the request waiting to be shown and the menu
-/// that shows.
+/// The text's edit menu: the request waiting to be shown, the menu that
+/// shows and that menu's core token.
 #[derive(Default)]
 pub struct EditMenu {
-    request: Option<(Point, Vec<EditCommand>)>,
+    request: Option<(Point, Vec<EditCommand>, u64)>,
     open: Option<Id<NSMenu>>,
+    token: Option<u64>,
 }
 
 /// What the edit menu did, for a smoke run.
@@ -61,10 +64,10 @@ impl EditMenu {
 
 /// An `edit-menu` request: it replaces a menu that shows, and shows from
 /// the run loop.
-pub fn request(state: &ViewState, position: Point, commands: Vec<EditCommand>) {
+pub fn request(state: &ViewState, position: Point, commands: Vec<EditCommand>, token: u64) {
     let open = {
         let mut menu = state.edit_menu.borrow_mut();
-        menu.request = Some((position, commands));
+        menu.request = Some((position, commands, token));
         menu.open.clone()
     };
     if let Some(open) = open {
@@ -78,6 +81,7 @@ pub fn close(state: &ViewState) {
     let open = {
         let mut menu = state.edit_menu.borrow_mut();
         menu.request = None;
+        menu.token = None;
         menu.open.clone()
     };
     cancel_scheduled(state.view);
@@ -127,19 +131,28 @@ extern "C" fn show_edit_menu(this: Id_, _cmd: Sel, _object: Id_) {
             schedule(this);
             return;
         }
-        let Some((position, commands)) = state.edit_menu.borrow_mut().request.take() else { return };
+        let Some((position, commands, token)) = state.edit_menu.borrow_mut().request.take() else { return };
         let Ok(mt) = MainThread::get() else { return };
         let shown = match menu::edit_menu_for(mt, &commands, this) {
             Ok(shown) => shown,
             Err(e) => return report(&format!("cannot make the edit menu: {e}")),
         };
-        state.edit_menu.borrow_mut().open = Some(shown.clone());
+        {
+            let mut menu = state.edit_menu.borrow_mut();
+            menu.open = Some(shown.clone());
+            menu.token = Some(token);
+        }
         state.trace_menu(MenuEvent::Shown(commands));
         let at = NSPoint { x: f64::from(position.x), y: f64::from(position.y) };
         // SAFETY: `this` is a live view in a window; main thread. No
         // borrow is held: AppKit runs its loop inside.
         let chosen = unsafe { shown.pop_up(at, this) };
-        state.edit_menu.borrow_mut().open = None;
+        {
+            // Its items act while it shows; after that none names it.
+            let mut menu = state.edit_menu.borrow_mut();
+            menu.open = None;
+            menu.token = None;
+        }
         state.trace_menu(MenuEvent::Closed(chosen));
     })
 }
@@ -178,7 +191,28 @@ extern "C" fn paste(this: Id_, _cmd: Sel, _sender: Id_) {
 }
 
 extern "C" fn select_all(this: Id_, _cmd: Sel, _sender: Id_) {
-    command(this, |_| InputKind::SelectAll);
+    command(this, |_| InputKind::SelectAll { token: None });
+}
+
+/// The edit menu's Select All: the token of the menu its item is in, only
+/// while that exact menu shows. An item of a closed or replaced menu, or
+/// one sent without its item, sends nothing.
+extern "C" fn menu_select_all(this: Id_, _cmd: Sel, sender: Id_) {
+    autoreleasepool(|| {
+        let Some(state) = state_of(this) else { return };
+        // SAFETY: `sender` is the chosen NSMenuItem or nil; `-menu` returns
+        // its menu (+0) or nil, and nil answers nil.
+        let menu: Id_ = unsafe { send(sender, sel!(c"menu"), ()) };
+        let token = {
+            let edit = state.edit_menu.borrow();
+            let shows =
+                edit.open.as_ref().is_some_and(|open| !menu.is_null() && open.as_ptr().cast() == menu);
+            edit.token.filter(|_| shows)
+        };
+        let Some(token) = token else { return };
+        state.deliver(Pending::Input(InputKind::SelectAll { token: Some(token) }));
+        after_messages(state);
+    })
 }
 
 /// The commands are enabled while a package runs. Which of them has

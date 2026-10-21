@@ -16,6 +16,8 @@
 //!     scrollbar thumbs
 //!   border part                                                          unclipped
 //! ```
+//! Touch selection circles follow the authored scene in one interaction
+//! layer, replaying their owner's transform, effect and scene-clip chain.
 
 use desen_frame::{
     self as frame, Borders, Clip, Command, FillRule, Frame, Layer, Part, PartKind, PathPart, PositionedGlyph,
@@ -27,13 +29,13 @@ use crate::base::hash::WordMap;
 use super::damage::{Damage, IRect, LayerProps, LayerRecord, Leaf, PartRecord, Records, diff};
 use super::geom::{
     Aabb, IDENTITY, Matrix, Point64, Rect64, Snap, as_sent, f32_of, fit_radii, frame_matrix, frame_point,
-    frame_radii, frame_rect, multiply, round_half_up, sent_matrix, translation,
+    frame_radii, frame_rect, inverse, multiply, round_half_up, sent_matrix, translation,
 };
 use super::glyphs::{GlyphCache, GlyphSource, Use};
 use super::scrollbar::{Scrollbars, scrollbar_geometry};
 use super::tree::{
     Backdrop, Border, BorderPlacement, Decoration, Gradient, GradientKind, NONE, NodeData, Paint, PaintTree,
-    RunData, Shadow, TextData,
+    RunData, Shadow, Span, TextData,
 };
 
 /// The window a frame is painted for.
@@ -60,6 +62,8 @@ pub struct FrameBuilder {
     stack: Vec<Open>,
     open: Vec<OpenNode>,
     steps: Vec<Step>,
+    interaction: LayerIds,
+    interactions: Vec<Interaction>,
 }
 
 impl Default for FrameBuilder {
@@ -82,6 +86,8 @@ impl FrameBuilder {
             stack: Vec::new(),
             open: Vec::new(),
             steps: Vec::new(),
+            interaction: LayerIds::default(),
+            interactions: Vec::new(),
         }
     }
 
@@ -107,6 +113,9 @@ impl FrameBuilder {
             stack: &mut self.stack,
             open: &mut self.open,
             steps: &mut self.steps,
+            interaction: &mut self.interaction,
+            interactions: &mut self.interactions,
+            interaction_count: 0,
             records: &mut records,
             added: Vec::new(),
             serial: self.serial,
@@ -157,6 +166,14 @@ struct LayerIds {
     part: u64,
 }
 
+#[derive(Debug, Default)]
+struct TouchHandleSlots {
+    layer: LayerIds,
+    caret_clip: LayerIds,
+    scopes: Vec<LayerIds>,
+    parts: [u64; 4],
+}
+
 /// The ids of one thing's layers and parts, assigned on first use.
 #[derive(Debug, Default)]
 struct NodeSlots {
@@ -165,6 +182,7 @@ struct NodeSlots {
     effect: LayerIds,
     clip: LayerIds,
     text_clip: LayerIds,
+    touch_handles: Option<Box<TouchHandleSlots>>,
     scroll: Vec<LayerIds>,
     fill: u64,
     gradient: u64,
@@ -184,6 +202,8 @@ enum PartSlot {
     Gradient,
     Border,
     Caret,
+    TouchHandle(usize),
+    TouchCaret(usize),
     VerticalBar,
     HorizontalBar,
     Background(usize),
@@ -197,6 +217,9 @@ enum LayerSlot {
     Effect,
     Clip,
     TextClip,
+    TouchHandles,
+    TouchCaretClip,
+    TouchScope(usize),
     Scroll(usize),
 }
 
@@ -207,6 +230,8 @@ impl NodeSlots {
             PartSlot::Gradient => &mut self.gradient,
             PartSlot::Border => &mut self.border,
             PartSlot::Caret => &mut self.caret,
+            PartSlot::TouchHandle(i) => &mut self.touch_handles.get_or_insert_with(Box::default).parts[i],
+            PartSlot::TouchCaret(i) => &mut self.touch_handles.get_or_insert_with(Box::default).parts[i + 2],
             PartSlot::VerticalBar => &mut self.vertical_bar,
             PartSlot::HorizontalBar => &mut self.horizontal_bar,
             PartSlot::Background(i) => at(&mut self.backgrounds, i),
@@ -225,6 +250,15 @@ impl NodeSlots {
             LayerSlot::Effect => &mut self.effect,
             LayerSlot::Clip => &mut self.clip,
             LayerSlot::TextClip => &mut self.text_clip,
+            LayerSlot::TouchHandles => &mut self.touch_handles.get_or_insert_with(Box::default).layer,
+            LayerSlot::TouchCaretClip => &mut self.touch_handles.get_or_insert_with(Box::default).caret_clip,
+            LayerSlot::TouchScope(i) => {
+                let scopes = &mut self.touch_handles.get_or_insert_with(Box::default).scopes;
+                if scopes.len() <= i {
+                    scopes.resize(i + 1, LayerIds::default());
+                }
+                &mut scopes[i]
+            }
             LayerSlot::Scroll(i) => {
                 if self.scroll.len() <= i {
                     self.scroll.resize(i + 1, LayerIds::default());
@@ -258,6 +292,45 @@ struct Open {
     clip: Option<Aabb>,
     blur: f64,
     record: usize,
+}
+
+/// Only inherited drawing state is replayed, never authored parts or a
+/// backdrop. The interaction plane is separate from authored opacity groups.
+#[derive(Debug)]
+struct InteractionScope {
+    matrix: Matrix,
+    snap: Option<Snap>,
+    clip: Option<Aabb>,
+    opacity: f32,
+    blend: frame::Blend,
+    blur: f32,
+    filters: Vec<frame::Filter>,
+    shape: Option<Clip>,
+}
+
+impl Default for InteractionScope {
+    fn default() -> Self {
+        Self {
+            matrix: IDENTITY,
+            snap: None,
+            clip: None,
+            opacity: 1.0,
+            blend: frame::Blend::Normal,
+            blur: 0.0,
+            filters: Vec::new(),
+            shape: None,
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+struct Interaction {
+    key: u64,
+    handles: Span,
+    carets: Span,
+    origin: Point64,
+    caret_clip: Option<Rect64>,
+    scopes: Vec<InteractionScope>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -313,6 +386,9 @@ struct Walk<'b> {
     stack: &'b mut Vec<Open>,
     open: &'b mut Vec<OpenNode>,
     steps: &'b mut Vec<Step>,
+    interaction: &'b mut LayerIds,
+    interactions: &'b mut Vec<Interaction>,
+    interaction_count: usize,
     records: &'b mut Records,
     added: Vec<Resource>,
     serial: u64,
@@ -354,6 +430,7 @@ impl Walk<'_> {
         while self.stack.len() > 1 {
             self.pop_layer();
         }
+        self.emit_interactions();
         match self.stack.pop() {
             Some(root) => {
                 if let Some(record) = self.records.layers.get_mut(root.record) {
@@ -824,6 +901,129 @@ impl Walk<'_> {
         if clipped {
             self.pop_layer();
         }
+        self.queue_touch_handles(key, text.touch_handles, text.touch_carets, origin, text.clip);
+    }
+
+    fn queue_touch_handles(
+        &mut self,
+        key: u64,
+        handles: Span,
+        carets: Span,
+        origin: Point64,
+        caret_clip: Option<Rect64>,
+    ) {
+        if [handles, carets]
+            .into_iter()
+            .all(|marks| self.tree.highlights(marks).iter().all(|h| h.color.a == 0 || !h.rect.has_area()))
+        {
+            return;
+        }
+        let index = self.interaction_count;
+        self.interaction_count += 1;
+        if self.interactions.len() <= index {
+            self.interactions.push(Interaction::default());
+        }
+        let interaction = &mut self.interactions[index];
+        interaction.key = key;
+        interaction.handles = handles;
+        interaction.carets = carets;
+        interaction.origin = origin;
+        interaction.caret_clip = caret_clip;
+        interaction.scopes.resize_with(self.stack.len().saturating_sub(1), InteractionScope::default);
+        for (scope, open) in interaction.scopes.iter_mut().zip(self.stack.iter().skip(1)) {
+            scope.matrix = open.matrix;
+            scope.snap = open.snap;
+            scope.clip = open.clip;
+            scope.opacity = open.layer.opacity;
+            scope.blend = open.layer.blend;
+            scope.blur = open.layer.blur;
+            scope.filters.clone_from(&open.layer.filters);
+            scope.shape = open.layer.clip;
+        }
+    }
+
+    fn emit_interactions(&mut self) {
+        if self.interaction_count == 0 {
+            return;
+        }
+        if self.interaction.layer == 0 {
+            self.interaction.layer = next(self.next_id);
+            self.interaction.part = next(self.next_id);
+        }
+        let tree = self.tree;
+        self.push_layer(*self.interaction, &IDENTITY, false);
+        for index in 0..self.interaction_count {
+            let interaction = &self.interactions[index];
+            let (key, handles, carets, origin, caret_clip, depth) = (
+                interaction.key,
+                interaction.handles,
+                interaction.carets,
+                interaction.origin,
+                interaction.caret_clip,
+                interaction.scopes.len(),
+            );
+            for slot in 0..depth {
+                let ids = self.layer_ids(key, LayerSlot::TouchScope(slot));
+                let matrix = self.interactions[index].scopes[slot].matrix;
+                self.push_layer(ids, &matrix, false);
+                let scope = &self.interactions[index].scopes[slot];
+                if let Some(top) = self.stack.last_mut() {
+                    top.snap = scope.snap;
+                    top.clip = scope.clip;
+                    top.blur = f64::from(scope.blur);
+                    top.layer.opacity = scope.opacity;
+                    top.layer.blend = scope.blend;
+                    top.layer.blur = scope.blur;
+                    top.layer.filters.clone_from(&scope.filters);
+                    top.layer.clip = scope.shape;
+                }
+            }
+            if !carets.is_empty() {
+                if let Some(clip) = caret_clip {
+                    let ids = self.layer_ids(key, LayerSlot::TouchCaretClip);
+                    self.push_layer(ids, &IDENTITY, false);
+                    let rect = self.snap_rect(clip.offset(origin));
+                    self.set_clip(rect, [(0.0, 0.0); 4]);
+                }
+                for (i, caret) in tree.highlights(carets).iter().enumerate() {
+                    self.emit_highlight(
+                        key,
+                        PartSlot::TouchCaret(i),
+                        caret.rect.offset(origin),
+                        caret.color,
+                        [(0.0, 0.0); 4],
+                    );
+                }
+                if caret_clip.is_some() {
+                    self.pop_layer();
+                }
+            }
+            self.emit_touch_handles(key, tree.highlights(handles));
+            for _ in 0..depth {
+                self.pop_layer();
+            }
+        }
+        self.pop_layer();
+    }
+
+    fn emit_touch_handles(&mut self, key: u64, handles: &[super::tree::Highlight]) {
+        if handles.iter().all(|h| h.color.a == 0 || !h.rect.has_area()) {
+            return;
+        }
+        let Some(root) = self.stack.first() else { return };
+        let (viewport, snap) = (root.matrix, root.snap);
+        let local = self.stack.iter().fold(IDENTITY, |m, open| multiply(&m, &open.matrix));
+        let Some(into) = inverse(&local) else { return };
+        let ids = self.layer_ids(key, LayerSlot::TouchHandles);
+        self.push_layer(ids, &multiply(&into, &viewport), false);
+        if let Some(top) = self.stack.last_mut() {
+            top.snap = snap;
+        }
+        for (i, handle) in handles.iter().enumerate() {
+            let r = handle.rect.width / 2.0;
+            self.emit_highlight(key, PartSlot::TouchHandle(i), handle.rect, handle.color, [(r, r); 4]);
+        }
+        self.pop_layer();
     }
 
     fn emit_run(&mut self, key: u64, index: usize, run: &RunData, origin: Point64) {

@@ -6,11 +6,23 @@
 
 /// SLOP for mouse and pen, in screen (device) px.
 pub const SLOP_MOUSE_SCREEN_PX: f32 = 3.0;
+/// SLOP for touch, in screen (device) px.
+pub const SLOP_TOUCH_SCREEN_PX: f32 = 10.0;
+/// A pending touch caret drag tolerates this movement in logical viewport px.
+pub const SLOP_TEXT_CARET_VIEWPORT_PX: f32 = 10.0;
 /// ROTATE_SHIFT_SNAP: angular step when Shift enables snapping.
 pub const ROTATE_SHIFT_SNAP_DEG: f64 = 15.0;
 /// MULTI_CLICK: the longest gap between a press and the previous one that
 /// still counts toward the click count; fallback of `multi-click`.
 pub const MULTI_CLICK_MS: f64 = 500.0;
+/// Successive touch presses stay in one tap count within this viewport distance.
+pub const MULTI_TAP_TOUCH_VIEWPORT_PX: f32 = 22.0;
+/// LONG_PRESS: a stationary touch contact held within SLOP.
+pub const LONG_PRESS_MS: f64 = 500.0;
+/// TOUCH_SELECTION_HANDLE: visible diameter in logical viewport px.
+pub const TOUCH_SELECTION_HANDLE_VIEWPORT_PX: f64 = 12.0;
+/// TOUCH_SELECTION_TARGET: finger target diameter, independent of density and content zoom.
+pub const TOUCH_SELECTION_TARGET_VIEWPORT_PX: f64 = 44.0;
 /// CARET_BLINK: one on or off phase; fallback of `caret-blink`.
 pub const CARET_BLINK_MS: f64 = 500.0;
 /// TYPEAHEAD_RESET: idle time after which a scope's search buffer clears.

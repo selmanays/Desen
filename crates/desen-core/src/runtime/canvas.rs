@@ -269,6 +269,7 @@ pub(crate) fn expand(
         rt.w.exact = true;
         let mut anchors = WordSet::default();
         key.scope.heap_bytes(&mut anchors);
+        let handles = scope_handles(&key.scope);
         let document_bytes = kept
             .document_bytes(document)
             .unwrap_or_else(|| Bound::whole(document.heap_bytes(&mut WordSet::default())));
@@ -287,6 +288,7 @@ pub(crate) fn expand(
             released_tops: WordSet::default(),
             released_capacity: 0,
             anchors,
+            handles,
         };
         drawing.own = Bound::whole(drawing.own_bytes());
         kept.keep(drawing);
@@ -376,6 +378,19 @@ pub(crate) struct Drawing {
     /// The scope's allocations: values an update draws from the scope hold
     /// nothing new.
     anchors: WordSet<usize>,
+    /// The request ids of the handles its scopes gave it, in order, each
+    /// once. A canvas runs no action (08 §9.1 item 3), so it makes no
+    /// handle of its own: these are all it holds.
+    handles: Vec<u64>,
+}
+
+/// The request ids of the handles a scope holds, in order, each once.
+fn scope_handles(scope: &Value) -> Vec<u64> {
+    let mut handles = Vec::new();
+    scope.handle_ids(&mut WordSet::default(), &mut handles);
+    handles.sort_unstable();
+    handles.dedup();
+    handles
 }
 
 /// The bytes a projected field's key holds, counted for each reader.
@@ -439,6 +454,7 @@ impl Drawing {
             released_tops: _,
             released_capacity: _,
             anchors: _,
+            handles,
         } = self;
         let Key { root, scope, environment, depth: _ } = key;
         let Runtime { g, w, layout_notified_mount_seq: _, visibility_listeners: _, read_owner: _, reports } =
@@ -466,6 +482,7 @@ impl Drawing {
         part("mounted", Count::Most.set(mounted.len(), size_of::<NodeId>()));
         part("reads", reads.capacity() * size_of::<&'static str>());
         part("lists", self.lists_bytes());
+        part("handles", handles.capacity() * size_of::<u64>());
         part("released", released.iter().map(|value| value.heap_bytes(&mut seen)).sum::<usize>());
     }
 
@@ -551,6 +568,13 @@ impl Drawing {
             // Each copy finds its root's environment in the new scope.
             canvas.contexts.clear();
         }
+        let handles = self.handles.capacity();
+        for id in scope_handles(&key.scope) {
+            if let Err(at) = self.handles.binary_search(&id) {
+                self.handles.insert(at, id);
+            }
+        }
+        made += (self.handles.capacity() - handles) * std::mem::size_of::<u64>();
         let scope = std::mem::replace(&mut self.key.scope, key.scope.clone());
         self.anchors = anchors;
         self.release(scope);
@@ -613,6 +637,12 @@ impl Drawings {
         // A slot left empty is a drawing's size held for none.
         self.kept.shrink_to_fit();
         self
+    }
+
+    /// Lets go of each kept drawing that holds a handle `unheld` names,
+    /// keeping the order of the others.
+    pub(crate) fn let_go_holding(&mut self, unheld: impl Fn(u64) -> bool) {
+        self.kept.retain(|drawing| !drawing.handles.iter().any(|&id| unheld(id)));
     }
 
     /// The bytes the kept drawings hold at most.
@@ -1031,7 +1061,7 @@ fn follow(
 }
 
 /// A property member that differs between two documents: its file, the
-/// path of its thing in the file (`playground/sidebar`) and its key.
+/// path of its thing in the file (`card/title`) and its key.
 struct Changed {
     file: String,
     path: String,
@@ -1478,6 +1508,7 @@ impl Drawing {
             }
             "mounted" => let_go(&mut self.mounted, BTreeSet::new()),
             "reads" => let_go(&mut self.reads, Vec::new()),
+            "handles" => let_go(&mut self.handles, Vec::new()),
             "lists" => {
                 let_go(&mut self.released, Vec::new())
                     + let_go(&mut self.released_tops, WordSet::default())

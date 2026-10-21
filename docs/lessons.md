@@ -2,6 +2,265 @@
 
 Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğrusunu söyleyen kaynak. En yeni ders en üsttedir.
 
+## 2026-10-21 — Test koordinatını ölçüldüğü viewport ile bağla
+
+Root normal giriş ekranından ölçülen iki alan noktasını klavye açıldıktan sonra da kullandırdı. Gerçek tanılama ilk paste’in geçtiğini, klavyenin viewport’u874×402’den874×222’ye indirdiğini ve OTHERy250.3333 dokunuşunun odağı kapattığını gösterdi. Tek “paste dropped” satırından hangi test aşamasının çalıştığı da çıkarılamaz. İlk focus konumunu ve düzenleme konumlarını ayrı, gerçek settled alan sınırları ve viewport ile doğrula; menüde aynı noktaların yeniden kullanımını da tara. App’in ortalamasını varsayan sabit fark ekleme; test hatası için ürünün ticket korumasını değiştirme. Yarışın Down/Up→LATE sırası, assertion ve süreleri aynı kalmalı. Kaynak: M480/M488 ham logları ve `supervisor-M488-paste-diagnostic-cause.json`.
+
+Devam eden ölçüm, parola klavyesinde874×178 üçüncü viewport’u da gösterdi. “Klavye açık” tek ölçü demek değildir; alanı yeniden odaklamak yeni klavye yerleşimi başlatabilir. Uzun basmadan önce hedef oturum ve gerçek klavye yerleşimi hazır olmalı. Hazırlık tap’inin seçimi önceden genişletmesi regresyonu gizlemesin: asıl hold öncesi collapsed seçim Core’dan doğrulansın. Kaynak: M498–M501 ham kayıtları.
+
+## 2026-10-21 — Ortak Cargo alanında kaynağın tazeliğini varsayma
+
+Root C2 ve X çalışma ağaçlarını aynı Cargo alanında seri derletti, fakat farklı kaynakların ortak paket parmak izleri ve eski mtimeları yüzünden C2 rlib’leri X build’inde fresh sayıldı. Clippy ayrı metadata profiliyle geçti; çalıştırılabilir derleme kaynakta bulunan token alanlarını göremedi. Aynı hedef alanını kullanırken önceki ağacın daha yeni çıktısını kaynak hash’iyle eşleştir; uyuşmazlıkta kaynağı/API’yi değiştirmek yerine yalnız ilgili paket/hedef/profilin yeniden üretilebilir çıktısını standart Cargo komutuyla geçersiz kıl. Bütün target’ı silme veya yeni cache kopyası açma; kanıt paketlerini dışarıda koru. Başlatma komutunda ayrıca zsh’nin komut dizesini ayrı argümanlara bölmediğini gözden kaçırdım; ortamı komut dizesinde taşımak yerine gerçek `env` argümanları kullan. Kaynak: M473–M475, X2/X3 ham logları ve gerçek sim dev fingerprint’leri.
+
+## 2026-10-21 — Test kaynağının Git kökenini çalışma dizininden doğrula
+
+Root, C2 regresyonunu görev klasöründeki düz kaynak kopyasında çalıştırmayı önerdi. Test sarmalayıcısı kimliği Git'ten aldığı için bu kopya üstteki Main deposunun HEAD'ini kaydedecekti. Koşudan önce fark edildi; C2 commitinden temiz, ayrı bir Git worktree hazırlandı. Kanıt üretmeden önce `git --show-toplevel`, HEAD, tree ve yalnız test değişikliğini doğrula; alt klasördeki `git apply --check` başarısını kaynak kökeni kanıtı sayma. Kaynak: M456–M457 ve `ios-smoke-accept.sh`.
+
+## 2026-10-21 — Dokunma sayacına hareket türü varsayma
+
+Root, bir Down/Up artışını araç çağrısını görmeden hazırlık tap’i saydı; ardından olmayan ikinci artışı hold kabulü için şart koştu. Ham sayaç hareket türünü veya araçtaki çağrı sırasını tek başına kanıtlamaz. Ekran, gerçek kontrol çağrısı ve olay aralığı birlikte bağlanmalı; kanıtlanmamış hazırlık dokunuşu varsayımı geri çekilmeli. Kaynak: M437–M442 ve `supervisor-M442-ui-mapping-correction.json`. İlk ayrı menü kaybolması bulgusu bu düzeltmeyle kapanmaz.
+
+## 2026-10-21 — Geçmiş tam UI grubunu gerekçesiz tekrar koşma
+
+Root, tam kapıda ürün profilinde zaten çalışan14 App script testini ayrı zincire debug olarak yeniden ekledi. Yeni kaynak değişikliği veya hata yokken ikinci PageReview aynı uzun kabulü tekrarladı. `docs/tests.md` ve `scripts/check.sh` tam UI gezisini ürün profilinde, Core kapsamını ayrıca debug'da tanımlar. Gerekli ayrı App web ve gerçek macOS pencere kontrolünü koru; yinelenen koşuyu yeni kapsam diye sunma. Durdurulan tekrarın gerçek kısmi sonucu ve çıkışı saklanmalı, geçmiş release14/14 makbuzu profil ve kaynak piniyle ayrı bağlanmalı; test/assertion/ignore değişmemeli. Kaynak: M428 ve bağımsız gereklilik incelemesi.
+
+## 2026-10-21 — Ortak mesaj değişikliğinde platform testlerini de tara
+
+Root token değişikliğinin ana tüketicilerini kontrol etti, fakat macOS exact selector listesi ile feature üzerinden eklenen iOS teardown çağrısını ilk taramada kaçırdı. Tam kapıdan önce yalnız ürün çağrılarını değil platformun test/include kaynaklarını ve güncel wire belgelerini de aynı sözleşmeye göre tara. Eksik assertion veya çağrıyı kaldırma; gerçek yeni selector/argümanla hizala. Kaynak: M417–M418 bağımsız taraması, `platform/tests.rs::view_methods_match_appkit` ve `app/tests/native/ios_smoke.rs::menu_teardown`.
+
+## 2026-10-21 — Değişmeyen oturum için yeni mesaj bekleme
+
+Root, aynı toplu işte A→B→A sonrasında seçimi yeni bir TextInput request’inden okumayı kabul etti. Gerçek koşuda24test geçti, bu beklenti başarısız oldu: son A oturumu öncekiyle aynıysa motor gereksiz Update üretmez. Davranış regresyonu gerçek input.selection readout’undan ölçülmeli; mesaj gelmesini zorlamak için ürün davranışı değiştirilmemeli veya assertion atlanmamalı. Düzeltilen ölçüm de tabanda yanlış tam seçimi yakalamalı.
+
+## 2026-10-21 — Menü komutunu oturum ömründen ayrı değerlendirme
+
+**Hata.** Aynı batch’te readonly açılınca eski menü tokenıyla yeniden seçim/callout bekleyen testi yönlendirdim. Mevcut `TextInput::set_config` bu geçişte Leave commit üretip düzenleme oturumunu bitiriyor; `sync_editing` oturum revizyonunu artırıyor. Tokenın oturum bağı gözden kaçtı.
+
+**Kural.** Yeni komut beklentisini güncel alan bayraklarıyla birlikte odak ve oturum ömrüne göre kur. Eski tokenı geçerli yapmak için epoch korumasını gevşetme. Baştan readonly alan ve sonradan biten oturum farklı test koşullarıdır. Kaynak: M407, `interaction/text_edit.rs::set_config` ve `engine/input.rs::sync_editing`.
+
+## 2026-10-21 — İzin kısayolunun kapsamını varsayma
+
+**Hata.** CUA izin kartlarında Command–Return kısayolunu tek seferlik izin saydım. Sonraki gözlemde Claude modu `Accept edits` olmuştu; tam geçiş anı ölçülmedi. Modu hemen `Manual` yaptım ve doğruladım.
+
+**Kural.** Kartın kısayolundan izin kapsamı çıkarma; açık `Allow once` seçeneğini kullan, ardından modu doğrula. Genel düzenleme/Auto/Bypass izni verme. Kaynak: M395 CUA izin kartları ve düzeltici Manual gözlemi.
+
+## 2026-10-20 — Ajanın ürettiği disk yükünü kullanıcıya devretme
+
+**Hata.** Kendi çalışma alanları ve Xcode cihaz sembol önbellekleri ölçülmeden kullanıcıdan kişisel dosyalarını silerek yer açmasını istedim. İki dar temizlik adımında22GB ajan/geliştirme önbelleği bulundu.
+
+**Kural.** Önce kendi geçici/cache alanlarını, aktif süreçleri ve gerçek disk kullanımını ölç; gerekli kaynak, kayıt ve kanıtları koruyarak temizliği üstlen. İş bitince araçları ve regenerable build cache’lerini açık/birikmiş bırakma. Kaynak: kurucunun20Ekim disk uyarısı ve M374 gerçek temizlik makbuzları.
+
+## 2026-10-20 — Kaynak koruması yalnız bildirim vermemeli
+
+**Hata.** İzole normal build başlarken disk alanına baktım; 8 GB RAM'li makinede swap baskısını yeterince hesaba katmadım. Alan 1 GB'ın altına düşünce gözlem yalnız bildirdi; 350 MB'a kadar build sürdü ve UI denetimi geçici olarak çalışmadı.
+
+**Kural.** Ağır build öncesi disk, RAM/swap ve diğer compiler süreçlerini birlikte ölç. Tehlikeli alan sınırında yalnız kendi build'ini doğrudan durduran koruma kullan; geç uyarı için insan veya ajan yanıtını bekleme. Test ve ürün ayarlarını gevşetme. Kaynak: M363–M366 ham build, disk ve kesinti kayıtları.
+
+## 2026-10-20 — İnsan devri, yanıt gözleminin sürekliliğini kanıtlamaz
+
+**Hata.** Gerçek gövde önkontrolü geçince gözlemin insanın tıklamasına kadar turlar arasında süreceğini varsaydım. Yayın gerçekleşti; sonraki okumada tampon kesilmişti ve ham yanıt yoktu. Kesilmenin tam nedeni kanıtlanmadı.
+
+**Kural.** Geri alınamayan eylemde gözlem ve insan tıklaması aynı kesintisiz gözlem aralığında tutulmalı veya süreklilik ayrıca doğrulanmalı. Eksik makbuz için yayın tekrarlanmaz. Kaynak: M358 önkontrolü ve M361 gerçek gözlem kaydı.
+
+## 2026-10-20 — Yayın sonrası kayıt davranışını autosave ile birlikte oku
+
+**Hata.** Yayın onay notuna hesabın r1'de kalacağını yazdım; yayın yanıtının belge sürümünü değiştirerek genel autosave'i tetikleyebildiğini atladım. Gerçek ekranda r2 ve Saved göründü; elle Save yapılmadı.
+
+**Kural.** Bellekteki değişikliğin kayıt etkisini bütün authored akış boyunca izle. Kaynak olası mekanizmayı açıklar; ölçülmeyen revizyon gövdesi veya nedensellik için kesinlik iddiası kurma. Kaynak: C2 playground.dsn 100–124, 284–304, 325–331; M361 bağımsız inceleme.
+
+## 2026-10-20 — Sözdizimi kontrolü isim çakışmasını yakalamaz
+
+**Hata.** R2 preflight’ta `meta(path)` fonksiyonu daha sonra aynı isimli metadata sözlüğüyle ezildi. Üç statik inceleme ve AST ayrıştırması bunu kaçırdı; giriş dosyaları yazıldıktan sonra `TypeError` verdi. Asıl R2 başlamadı.
+
+**Kural.** Çalıştırma betiklerinde modül düzeyindeki fonksiyon adlarını veri atamalarıyla paylaşma; AST sözdizimi kontrolüne ad bağlama çakışmasını da kat. Kısmi durumu ölçmeden başarısız denemeyi tekrar etme. Kaynak: M339 gerçek preflight stderr ve M340.
+
+## 2026-10-20 — Denetimi somut teslim adımları etrafında tut
+
+**Hata.** Yayın denetimini çok sayıda küçük yönerge ve kayıt adımına böldüm; hazırlık, gerçek teslim ilerlemesinden daha görünür oldu.
+
+**Kural.** Geçmiş başarılı kapıları yeni gerekçe olmadan tekrarlama. Aktif adımın somut paketini bitir, eksik gerçek korumaları kapat ve tek final incelemeyle ilerle. Testleri veya kabul şartlarını azaltma. Kaynak: kurucunun 20 Ekim süre sorusu ve M337.
+
+## 2026-10-20 — Geri alınamayan adımdan önce kanıtın gövdesini de doğrula
+
+**Hata.** Tek Publish yanıtını yakalama yolunu yalnız Network response olayının görünmesiyle hazır saydım. Gerçek 201 yanıtı ve yayın başarıyla görüldü; fakat tamamlanmış istek abort ile kapanınca CDP gövdeyi vermedi. Sonradan gereken `outputs` alanı eksik kaldı.
+
+**Kural.** Geri alınamayan adım öncesinde aynı taşıma akışında gövdenin saklanıp dar alanlarla okunabildiğini doğrula; yalnız durum kodu yetmez. Eksik kanıtı ikinci yazma işlemiyle üretme veya koddan varsayarak gerçek makbuz diye sunma. Başarılı yayını, eksik makbuz kanıtından ayrı kaydet. Kaynak: M330 gerçek olay ve public N kontrolü.
+
+## 2026-10-20 — Klasör seçiminin gerçek yol dönüşümünü doğrula
+
+**Hata.** N yayın handoff’unda dış proje klasörünü seçilecek kök olarak kabul ettim. Canlı eski App dosyaları doğrudan parse ederken web runtime yalnız seçilen klasör adını çıkarıyor; paket yolları `desen.package/` önekiyle kaldı ve import durdu.
+
+**Kural.** Dosya seçicinin gerçek göreli yol dönüşümünü çalışan UI’ın parse sözleşmesiyle birlikte oku. Bu akışta iç `desen.package` klasörü seçilir. İlk başarısız kanıt ve frozen handoff korunur; prosedür ayrı kayıtta düzeltilir. Kaynak: M327 hata kaydı ve M328 prosedür düzeltmesi.
+
+## 2026-10-20 — Denetim betiğinde gerçek kayıt biçimini kullan
+
+**Hata.** Bağımsız denetimde dış komut çıktısını tek JSON, preflight config değerini düz hash ve paket kimliğini dosyanın ilk satırı sandım. Gerçek kayıtta JSON sonrası çıkış satırı, config nesnesi ve `desen 1` başlığı vardı; doğru sonuçlara yanlış başarısızlık yazdım.
+
+**Kural.** Önce dar ham örneği ve üreticinin biçimini oku; sonra gerçek alanı, türü ve değeri karşılaştır. Denetim beklentisi hatasını ürün hatasından ayır; ilk notu koru, düzeltmenin nedenini ve ham verinin değişmediğini son makbuzda yaz. M372’de de profilin geniş keychain grubunu somut bundle kimliğine daraltan sözleşmeyi atladım ve Mach-O platformunu metin IOS bekledim; gerçek değer2 idi. Ürün değişmeden denetim düzeltildi. Kaynaklar: M323, M325 ve M372 ilk/son root denetim makbuzları; bundle/preflight.rs daraltma kuralı.
+
+## 2026-10-20 — Uyumluluk testinde iki sürümün gerçek API sözleşmesini oku
+
+**Hata.** Test sürücüsünde düz hedef yanıtını `targets` zarfı içinde bekledim; boş kaydedilen iki değerin eşitliği hedeflerin korunduğu izlenimini verdi. Eski registry'den de yalnız yeni sürümde bulunan ayrı arşiv yolunu istedim; 422 yanıtı gerçek arşiv okunabilirliğini ölçmedi.
+
+**Kural.** Yanıt biçimi çalıştırılan sürümün sözleşmesinden doğrulanır. Başarılı HTTP yanıtı, gerçek değer, tür ve anahtarlar birlikte karşılaştırılır; iki eksik değer kanıt sayılmaz. Eski ve yeni taşıma yolları açıkça ayrılır; gerçek arşiv baytları metadata hash'iyle doğrulanır. Kaynak referansı binary kökenini kanıtlamıyorsa bu sınır yazılır; başarısız kayıt korunur.
+
+## 2026-10-20 — Public URL ile yerel bağlantı adresini ayır
+
+**Hata.** Sentetik uyumluluk sürücüsünde HTTP loopback adresini yalnız HTTPS kabul eden `--public-url` seçeneğine verdim. Registry veri testleri başlamadan çıkış 2 ile durdu.
+
+**Kural.** Public adres yapılandırması yerel taşıma adresi değildir. Yerel test, registry'nin var olan gerçek dinleme adresi varsayılanını kullanır; HTTPS denetimi gevşetilmez, uydurma bir public adres verilmez. Yardımcı betik argümanları da çalıştırılan sürümün sözleşmesine göre doğrulanır; başarısız ilk koşu korunur.
+
+## 2026-10-19 — Shell kontrolü çağıranın durumunu değiştirmemeli
+
+**Hata.** `free_port` içindeki `for port` değişkenini yerel sandım. POSIX shell işlevi çağıranın `port` değerini 8084 yaptı; aday için ayrılan 18180–18182 yerine mevcut Docs yanıtı okundu. Host düzeltmesi tek başına sorunu çözmedi.
+
+**Kural.** Yalnız doğrulama yapan shell işlevi çağıranın değişkenlerine dokunmaz; subshell ile yalıtılır. İsteği ve süreci başlatmadan önce gerçek test portu açıkça denetlenir ve makbuza yazılır. Başarısız kayıtlar korunur; ürün kodu veya kabul beklentisi gevşetilmez.
+
+## 2026-10-19 — Loopback kontrolünde yapılandırılmış Host'u koru
+
+**Hata.** Public origin ile açılan çalıştırıcıyı loopback URL'sine otomatik `Host: 127.0.0.1:port` yollayarak yokladım. Doğru çalışan Host kontrolü 403 verdi; aday hazırlığı durdu.
+
+**Kural.** Bağlanılan adres ile yapılandırılmış HTTP otoritesi ayrıdır. Yerel kontrolde gerçek origin'den türetilen Host gönderilir; origin denetimi gevşetilmez. Başarısız hazırlığın kayıtları korunur, aynı sonuç başarı diye yeniden yazılmaz.
+
+## 2026-10-19 — Tam test komutunun yardımcı araçlarını da doğrula
+
+**Hata.** Yalıtılmış Rust ortamında `cargo` ve `rustc` çalışmasını yeterli saydım. Toolchain içinde `rustdoc` kopyalanmış olsa da temiz PATH'te çağrı yolu yoktu; 174 testten sonra belge testleri başlamadan komut durdu.
+
+**Kural.** Önkontrol, tam test komutunun çağırdığı yardımcı araçların aynı temiz ortamda bulunup çalıştığını da doğrular. Bir dosyanın kopyada bulunması çağrılabildiğini kanıtlamaz. Eksik çağrı yolu mevcut araca bağlanır; belge testleri atlanmaz, başarısız koşunun kayıtları korunur.
+
+## 2026-10-19 — Yalıtımı ölçerken işin gerektirdiği erişimi de ölç
+
+**Hata.** Yeni derleme hesabının özel verilere erişemediğini doğruladım; üst dizin zincirinin kendi HOME'una ve onaylı kaynaklara geçiş verdiğini önceden ölçmedim. Hesap kurulsa da ilk derleme önkontrolü bu nedenle durdu.
+
+**Kural.** Bir yalıtılmış hesabı hazırlamadan önce hem yasak erişim hem gerekli okuma/geçiş zinciri denetlenir. İşini yapamayan hesap hazır ortam sayılmaz. Mevcut izinleri genişletmek önceki onayın dışındaysa izinler sessizce değiştirilmez; en dar değişiklik somut olarak sunulur.
+
+## 2026-10-19 — Seçenek adını görmek, argümanını doğrulamaz
+
+**Hata.** Yeni derleme hesabının kurulumunda `useradd --key CREATE_MAIL_SPOOL=no` argümanını, `--help` içinde `--key` bulunduğu için uygun saydım. Sunucu anahtarı reddetti; kurulum durdu.
+
+**Kural.** Bir seçeneğin varlığı değerinin geçerli olduğunu kanıtlamaz. Mutasyondan önce kurulu aracın kendi belgesindeki anlam ve desteklenen değerler doğrulanır. Başarısız komutun kısmi durumu ölçülmeden yeniden denenmez; statik inceleme gerçek uygulama sonucu sayılmaz.
+
+## 2026-10-19 — Yönetim mesajını göndermeden önce metnini doğrula
+
+**Hata.** Claude'a hazırladığım yönlendirmeyi yapıştırıp giriş alanını tekrar okumadan gönderdim. Karşıya ilgisiz bir metin ulaştı; yapıştırma çağrısının tamamlanması doğru metnin gönderildiğini kanıtlamıyordu. Farkın nedeni doğrulanmadı.
+
+**Kural.** Düzenlenebilir giriş alanına metni doğrudan yazabiliyorsam bunu kullanırım. Göndermeden hemen önce alanın tam metnini hazırladığım mesajla karşılaştırırım; eşit değilse göndermem. Gönderimden sonra doğru oturumda aynı mesajın alındığını da kontrol ederim.
+
+## 2026-10-19 — Platformun ömrünü kapanışın kabul şartı sanma
+
+**Hata.** iOS menü teardown testinde, menü göstermiş her görünümün 5 saniyede serbest kalmasını kabul şartı saydık ve onu geçirmek için birçok teşhis koşusu yaptık. 09 §5.10 madde 4 bunu istemez. Düz UIKit de son menüyü gösteren görünümü bir sonraki menüye kadar tutuyordu.
+
+**Kural.** Kabul şartı normatif metinden ve shell'in sahip olduğu kaynaklardan çıkarılır. Kapanış, test görünümü hâlâ tutarken sınanır: model bitmiş, link boş, köprü ve interaction çıkmış, odak bırakılmış olmalı; eski eylem hiçbir yere ulaşmamalı; HTTP, sürüm sorgusu ve metin oturumu kapanmış olmalı. Platformun görünümü ne zaman bıraktığı ayrıca yazılır, şart sayılmaz. Gözlemle doğrulanmayan bir şart koyduğumu fark edince önce normu okurum.
+
+## 2026-10-19 — Gizli alanın değerini hash'lemek onu gizlemez
+
+**Hata.** iOS gözlem satırına açık metin oturumunun kod noktası sayısını, seçimini ve değerin tuzsuz sha256 önekini ekledim. Bunu parola alanı için ayırmadım. Gözlem açıkken parola alanında uzunluk ve kısa bir değerin kolayca çözülebilen hash'i loglanabilirdi.
+
+**Kural.** Gizli (`secure`) bir oturumda hiçbir şey okunmaz ya da hesaplanmaz; gözlem `none` yazar. Hash, uzunluk ve seçim de değerden sızan bilgidir. Gözlem kapalıyken bu alanlar hesaplanmaz. Testler yalnız zararsız fixture metniyle yapılır; gerçek kimlik bilgisiyle test yapılmaz.
+
+## 2026-10-18 — iOS dağıtım kuralından bütün tasarım güncellemelerine yasak çıkarma
+
+**Hata.** App Review §2.5.2'den hareketle ilk native iOS dağıtımında güncellemeleri bütünüyle mağazadan yapmayı önerdim. Bu, Desen'in normatif kaynak yayını ve sonraki açılışta yükleme modelini gereksiz daralttı; yorumlanan kod indirilmesine koşullu izin veren güncel Apple sözleşmesi §3.3.1(B)'yi kontrol etmedim.
+
+**Kural.** Platformun teknik olanaklarını, sözleşme koşullarını ve somut inceleme sonucunu ayrı söyleyeceğim. [Desen §7.4](language/09-engine-publish-security.md) korunur; native motor/shell değişikliği ile uyumlu paket yayını ayrılır. [Apple sözleşmesi](https://developer.apple.com/support/terms/apple-developer-program-license-agreement/) ve inceleme kuralları birlikte değerlendirilir. Her arayüz güncellemesi yasak veya her Desen paketi serbest denmez; henüz denenmemiş iOS akışına kabul garantisi verilmez.
+
+## 2026-10-18 — Caret geometrisini caret boyamasıyla karıştırma
+
+**Hata.** Aralık seçiminin hareket eden ucunda caret geometrisi gerekli olduğu için siyah caret'i de boyamaya devam ettim. Kurucu tutamaç sürüklemesinde bu çizgiyi gördü.
+
+**Kural.** Aralık varken caret geometrisi uç ve oturum hesaplarına hizmet eder; boyama izni vermez. Ortak çekirdek yalnız seçim tek konumken dikey caret boyar. Seçim rengi, iki tutamaç ve tek caret'e geri dönüş ayrı doğrulanır.
+
+## 2026-10-18 — Aynı piksele dokunan test parmak toleransını kanıtlamaz
+
+**Hata.** Çift ve üç dokunuşu otomatik testte hep aynı noktaya gönderdim. Sayımın 10 device px sınırı, yoğunluğu 3 olan telefonda ayrı dokunuşlar arasında yalnız 3,33 viewport px bırakıyordu. Dikey caret yakınındaki aynı küçük hareket de sürükleme claim'ine dönüşebiliyordu. Kurucu telefonda çift dokunuşun kararsız, üçünün etkisiz olduğunu bildirdi.
+
+**Kural.** Ardışık dokunuşların konum toleransını, tek temasın sürükleme eşiğinden ayrı sınayacağım. Farklı temas kimlikleri, yoğunluklar, kaymış basışlar ve temas içi küçük hareketler testte bulunmalı. Motor regresyonu, yeni telefon sonucunun yerine geçmez.
+
+## 2026-10-18 — Seçim yardımcılarını normal içerik sırasına gömme
+
+**Hata.** Seçim dairelerini metinle birlikte boyadım. Üst Thing'in daha sonra çizilen border'ı dairelerin üzerinden geçti; motorun seçim kontrolleri bu görsel kusuru kapatmadı.
+
+**Kural.** Kurucunun onayladığı iki seçim dairesi normal tasarımın üstündeki ortak etkileşim katmanında çizilir. Metin, seçim rengi ve dikey caret normal sırasında kalır. Gerçek owner/ancestor clip ve efekt zinciri ile sahne layer önceliği korunur; ayrı yardımcı katmanın tek bir opacity grubuyla aynı sonucu verdiği söylenmez. Görüntü ve isabet aynı kurala dayanır; border, kırpma ve üst layer ayrıca sınanır. Önceki cihazın genel başarı yanıtı sonraki UI değişikliğinin kabulü değildir.
+
+## 2026-10-18 — Tutamaç alanını büyütürken metin dokunuşunu koru
+
+**Hata.** Büyüyen parmak hedefi, caret satırındaki olağan dokunuşu tutamaç sürüklemesi sanıyordu. Mevcut klavye etkinleştirme testi bunu yakaladı.
+
+**Kural.** Görünür daire tutulabilir kalır; yalnız genişletilmiş alan gerçek metin satırına gelirse normal dokunuşa öncelik verir. Karar aynı boyanmış origin, scroll ve dönüşümden alınır; boş satırlar da metin satırıdır. Sonraki dikey caret kararı da olağan tap'i korur: press yalnız aday kurar, SLOP aşılınca sürükleme claim edilir; tek caret için mavi daire çizilmez.
+
+## 2026-10-18 — Metin kaydırmasını isabetten önce sınırla
+
+**Hata.** Autoscroll, kısa metnin sol kenarında geçici olarak negatif offset üretiyordu. İsabet bu geçersiz offset ile yapılıyor, sınırlandırma sonra geliyordu; yakındaki seçim ucu yanlış karaktere sıçrıyordu. Yeni daraltma ve uç geçişi testi bunu ortaya çıkardı.
+
+**Kural.** Metin geometrisi oluşturulurken offset gerçek içerik sınırlarına alınır. Sıfır offset zaten geçerlidir; kaydırılmayan metnin bütün satırları her çizimde yeniden taranmaz. İsabet, caret ve çizim aynı geçerli geometriyi kullanır; testte metni kenardan uzaklaştırarak kusur gizlenmez.
+
+## 2026-10-18 — Reddedilen native seçimi tamamlanmış sayma
+
+**Hata.** Dar model/geometri testleri ve tek başarılı masaüstü hareketi, native seçim adayının telefonda kullanılabildiğini göstermedi. İlk dokunuş, tutamaç sürükleme ve seçim sunumu için tekrarlanan cihaz retlerine rağmen çalışma yeni adaylarla uzadı. V4 de fiziksel kabul almadı; kurucu native seçim çalışmasını iptal etti.
+
+**Kural.** İnsan reddini test başarısıyla kapatma. İptal edilen adayın kaynak ve kanıtlarını koru; geçerli sözleşmeyi açıkça son seçilen tabana döndür. Native seçim denemesini geri alırken önceden çalışan OS klavyesi, IME ve edit menüsünü de kaldırma. Aşağıdaki native deney dersleri tarihsel bulgulardır; güncel ürün kararı [kurucu kaydındadır](founder-questions.md).
+
+## 2026-10-18 — Native seçimin yalnız görünmesini sınamak yetmez
+
+**Hata.** Tutamaç clipping'i giderilen adayda Core seçim rengini boyamaya devam ediyordu. C17 native aralık yönünü sıralıyor, salt seçim cevabı da native hit yetkisini kapatıp açıyordu. İlk async oturum mevcut klavye adaptörünü atlayıp yeni projection'ı doğrudan odaklıyordu. Kurucu çift seçim rengi, kararsız tutamaç ve ikinci dokunuşta açılan klavye bildirdi.
+
+**Kural.** Sunum devri caret ve seçim boyamasını birlikte kapsamalı; model/geometri korunmalı. Kabul edilen native seçimin yönü ve eşdeğer DOM uçları gereksiz değiştirilmemeli. Seçim cevabı bir metin mutasyonu değildir. İlk touch, Core kararıyla hazırlanmış mevcut klavye hostunda kalmalı; projection ancak doğrulanmış kullanıcı hareketinde devralmalı. Core press veya uzun basma sırasında da oturum açabilir; yalnız bırakma sonrasını sınamak yetmez. Odak kaybından kalan temas yeni hareket izni üretemez. Tek başarılı masaüstü hareketi, ardışık native sürükleme veya ilk iOS dokunuşunun kabulü değildir.
+
+## 2026-10-18 — Native metin hedefini gerçek tarayıcıda doğrula
+
+**Hata.** Metin span'larını pointer hedefi dışında bırakıp yalnız boş üst kutuyu etkinleştirdim. DOM/model kontrolleri geçtiği halde gerçek Chromium çift tıklaması kelime seçmiyordu. Aynı sekmede geçici span hedeflemesi `beta` kelimesini seçti; bu karşılaştırma ürün düzeltmesi değildir.
+
+**Kural.** Native hareket gerçek metne ulaşmalıdır. DOM hedef kutularını Core'un verdiği hit geometrisine karşı doğrula; taşan veya ölçülemeyen projection'a native yetki verme. Yardımcıları kesen yeni clip veya ikinci hedef kararı ekleme. Native yetki kapanınca alt span'ların pointer yetkisini de kaldır; üst kutunun `none` olması yetmez. Gerçek kelime seçimini ve telefon tutamaçlarını ayrıca doğrula.
+
+## 2026-10-18 — Metin viewport'u native yardımcıların sınırı değildir
+
+**Hata.** Core metnini content box içinde tutan otomatik clip'i native yardımcıların DOM atalarına da uyguladım. Telefonda seçim uçları satırda kesildi. Geometri sonradan hazır olduğunda düzenleme öğesini asenkron değiştiren yol da ilk dokunuş ve IME sürekliliğini korumuyordu.
+
+**Kural.** Otomatik metin viewport'u ile gerçek sahne clipping'ini protokolde ayır. Native yardımcılar ilkinden taşabilir; gerçek sahne clipping'i ve hit kararı korunur. Geometri güncellemesi sürmekte olan düzenleme öğesini değiştiremez; geçiş güncel core oturumu ve gerçek kullanıcı hareketiyle doğrulanır. Model testi, fiziksel platform kabulünün yerini tutmaz.
+
+## 2026-10-17 — Canvas çizimi platform metin yardımcılarını dışlamaz
+
+**Hata.** Native metin düzenleme köprüsünü yeterince değerlendirmeden özel dokunmatik seçim tutamaçlarını çözüm seçtim. Anlatımda da `input` sözcüğünü hazır bir bileşen varmış gibi kullandım. Telefonda kelime seçilse de uçlar tutulup sürüklenemedi; core testleri platform kabulünü göstermedi.
+
+**Kural.** Yapı taşı Thing, davranış ise yeteneklerinin bileşimidir. Core metin modelini korumak işletim sisteminin menü ve seçim yardımcılarını yeniden yazmayı gerektirmez. Platform köprüsü değerlendirilirken tasarımcının davranışı ve gerçek cihaz sınırları birlikte ele alınır. Canvas çizimi, gizli DOM klavye elemanı veya `TextInput` adlı bir iç model bu köprünün tamamlandığına kanıt değildir. Native seçim varsayılanı 18 Ekim'de iptal edildi.
+
+## 2026-10-17 — Paket README’sine geçici yayın durumu yazma
+
+**Hata.** Beta16 arşivindeki README, paket hazırlanırken hâlâ beta14’ün yayında olduğunu ve cihaz kabulünün beklediğini söylüyordu. Arşiv onaylandıktan sonra yayın ve fiziksel kabul tamamlandı; npm sayfasında eski açıklama kaldı.
+
+**Kural.** Paket README’si kalıcı yetenek ve kurulum bilgisini anlatsın; değişen yayın/kabul durumu makbuzda tutulsun. Kaynak README düzeltildi. Yayımlanmış beta16 arşivi, onaylı hash’iyle korunur; belge düzeltmesi sonraki pakete girer.
+
+## 2026-10-17 — İnsan kontrolünün adresini doğrula
+
+**Hata.** Ana `desen.app` adresindeki kapanma bildirimi, geçici adayın adresi doğrulanmadan yeni adaya atfedildi. Kullanıcı özel tanı adresini açınca aynı aday iki mobil tarayıcıda çalıştı; gözlem kodu olmayan sürümde de doğrulandı.
+
+**Kural.** İnsan kontrolünü sürüme bağlamadan önce adresi veya görünür sürüm işaretini doğrula. Tanı gözlemcisinin zamanlama etkisini ayrıca ayır; son kabulü gözlem kodu olmayan dosyalarla yap.
+
+## 2026-10-17 — Eski ve yeni kaynak kıyasının derleme çıktıları ayrılmalı
+
+**Hata.** Aynı Cargo alanında eski ve yeni kaynak için oluşturulan test ikilileri aynı adı kullandı. Tam kapı eski davranışı çalıştırdı; bağımlılık dosyası eski kaynak yolunu, ikili hash'i de farklı çıktıyı gösterdi. Kaynak değişmemişti.
+
+**Kural.** Farklı kaynak kıyaslarını ayrı derleme alanlarında tut. Sabit kanıt ikilisini, kaynak ve bağımlılık kaydını koru; tam kontrolde çalıştırılan çıktının gerçekten adaydan geldiğini doğrula. Eski çıktı ve fingerprint bu kez silinmeden kanıt alanına taşındı; yalnız aday testi yeniden derlenecek.
+
+## 2026-10-17 — Odak almak, telefon klavyesinin açıldığını kanıtlamaz
+
+**Hata.** Worker cevabından sonra gelen DOM odağını, gerçek iOS denemesi olmadan kesin ilk dokunuş kusuru gibi anlattık. Tahmin kullanan bir önerinin ödününü de başka yol kalmadığını göstermeden kurucu onayına sunduk.
+
+**Kural.** Dokunmanın core'a ulaşması, DOM odağı ve yazılım klavyesinin görünmesi ayrı kanıtlardır. Chromium dokunma emülasyonu ile masaüstü yazı yazılması iOS klavyesini sınamaz. Önce gerçek platformda kusuru göster; ölçülmemiş sıklığa "nadir", incelenmemiş seçeneklere "imkânsız" deme. Safari web sayfasını native WKWebView uygulamasıyla karıştırma. Ağır tanı kaydı olay sırasını değiştirip kusuru gizleyebilir; son kabulü aynı ürün dosyaları ve gözlem kodu olmayan sayfayla yap.
+
+
+## 2026-10-17 — Paylaşılan depoda `git stash` kullanılmaz
+
+**Hata.** Dokunma testinin tabanda düştüğünü göstermek için kaynak değişikliklerini `git stash push` ile ayırmak istedim. zsh, dosya listesini tutan değişkeni bölmediği için stash boş kaldı. Ardından çalıştırdığım `git stash pop`, bütün worktree'lerin paylaştığı stash listesindeki başkasına ait bir kaydı ("zoom investigation tests preserved…") benim ağacıma uygulamaya çalıştı. Kayıt silinmedi; sızan iki dosyayı yalnız kendi ağacımda geri aldım.
+
+**Kural.** Paylaşılan depoda geçici ayırma için stash kullanılmaz. Değişiklik bir yama dosyasına yazılır, boş olmadığı ve geri alındığı denetlenir (`git apply --check -R`), test sonrası aynı yama geri uygulanır ve diff hash'i karşılaştırılır. zsh'te dosya listeleri değişkene konmaz, komuta açıkça yazılır.
+
+## 2026-10-16 — Bir uygulamanın skoru mimarinin kabul ölçüsü değildir
+
+**Hata.** Aşama kazançlarını genel tasarımlarda ve farklı ölçeklerde yeterince doğrulamadan, Desen App'in editöre dönüş, seçim ve kayıt sürelerini ana başarı ölçüsü yaptım. Kurucu bu sürelerin mimarinin değil, Desen ile yapılmış bir uygulamanın kendi testine ait olduğunu sonra öğrendi. İş tek bir uygulamanın senaryosuna göre önceliklendi.
+
+**Kural.** Mimari, tek bir uygulamadan bağımsız ve farklı biçimde yazılmış tasarımlarla, birden çok ölçekte ölçülür (`crates/desen-core/src/engine/tests/metrics.rs`). Bir uygulamanın süresi, ancak açıkça o uygulamanın kabulü olarak ve kurucunun kararıyla izlenir. Bir sayının neyi ölçtüğü, hedef yapılmadan önce kurucuya söylenir.
+
 ## 2026-10-16 — Test fixture'ı da geçerli bir Desen olmalı
 
 **Hata.** Çizim anahtarı testinin fixture'larında iki dil kuralını çiğnedim:
@@ -114,6 +373,10 @@ Ayrıca dokümana kayıtlı koşusu olmayan bir sayı ve tek örnekli bir ayak i
 ## 2026-10-13 — Kod okumasından çıkan eşdeğerliği kanıt diye yazma
 
 Font notunda, engine sıfır ağırlıklı varyasyonları atladığı için `opsz`/`GRAD` verisini çıkarmanın çıktıyı "bit bit değiştirmeyeceğini" kesin bir sonuç gibi yazdım. Codex bunun yalnız kod okumasından çıkan bir çıkarım olduğunu, somut dönüşüm ve eşdeğer çıktı doğrulaması bulunmadığını gösterdi. Bir dönüşümün çıktıyı değiştirmediği ancak dönüşüm gerçekten yapılıp bütün girdilerde eskiyle karşılaştırılınca söylenir. O zamana kadar "beklenir" yazılır, neyin doğrulanmadığı da belirtilir. Tahmini sayılar tahmin diye işaretlenir.
+
+## 2026-10-13 — Derleme önbelleğini ölçüm kanıtından ayır
+
+Eski deney derlemelerini ve büyüyen debug önbelleğini biriktirdik; disk dolunca Claude'nin araçları da durdu. Yalıtılmış derleme, doğru karşılaştırma için gereklidir; bütün Cargo önbelleğini kopyalamak ve çalışma bitince saklamak değildir. Kaynak, log, hash ve sabitlenmiş kanıt programlarını koru; kullanılmayan derleme çıktılarını çalışma sonunda temizle. `target/` yerel hesap ve yayın verisi de içerir, bütünü silinmez.
 
 ## 2026-10-13 — Yüzeyi devretmeden gerçek worker desteğini ve ölçüyü doğrula
 
@@ -241,7 +504,7 @@ Kısayol turunda native shell testini çalıştırdım ama App'in release dosyas
 
 ## 2026-10-08 — Farklı işlemlerin bütçelerini karıştırma
 
-Deneme raporunda ilk panel için 16 ms, ilk Add için 50 ms hedefi yazıldı; mevcut kapılar bunları tanımlamıyor. Kaydı düzelttim. Seçim ve property kaydının ortanca bütçelerini ilk kurulumun bütçesi veya kurucunun kararı gibi sunma.
+Deneme raporunda ilk panel ve ilk Add için kapıların tanımlamadığı hız hedefleri yazıldı. Kaydı düzelttim. Seçim ve property kaydının ortanca bütçelerini ilk kurulumun bütçesi veya kurucunun kararı gibi sunma.
 
 ## 2026-10-08 — Test düzeneğinin erişim yolunu önce doğrula
 
@@ -255,7 +518,7 @@ Node tanı izinde Performance API işaretlerinin dışa aktarıldığı varsayı
 
 ## 2026-10-08 — Ölçüm sayısını ham kayıttan aktar
 
-`a85f76e` commit notunda eski kaydırma p95 aralığının altını 16,11 ms yazdım; ham sonuç 15,90 ms idi. Belge ve sonraki commit notu düzeltildi. Sayıları doğrudan saklanan sonuçtan aktar; uç değerleri veya yoğun yükteki koşuları çıkarmadan raporla.
+`a85f76e` commit notunda eski kaydırma p95 aralığının alt değerini ham sonuçtan farklı yazdım. Belge ve sonraki commit notu düzeltildi. Sayıları doğrudan saklanan sonuçtan aktar; uç değerleri veya yoğun yükteki koşuları çıkarmadan raporla.
 
 ## 2026-10-08 — Karşılaştırmanın temel kaynağı sabit olmalı
 
@@ -335,7 +598,7 @@ Döndürme testinde `rotate` isteği kontrol edildi; web’de yerleşik karşıl
 
 ## 2026-10-05 — Önbelleğin gerçek çağrı yolunu ölç
 
-Komut hazırlama önbelleğinin birim testte çalışması, App'in kaydetme yolunda kullanılacağını göstermedi. Typed state dönüşümü aynı belgeyi yeniden oluşturduğu için kimlik değişiyor, süre hâlâ bütçeyi aşıyordu. Bütün alanlar doğrulandıktan sonra değişmeyen değer korununca gerçek release ölçümü 50,67 ms'den 45,89 ms'ye indi. Performans sonucunu çağrı yolunda ölç; bütçeyi veya doğrulamayı değiştirme.
+Komut hazırlama önbelleğinin birim testte çalışması, App'in kaydetme yolunda kullanılacağını göstermedi. Typed state dönüşümü aynı belgeyi yeniden oluşturduğu için kimlik değişiyor, önbellek bulunmuyordu. Bütün alanlar doğrulandıktan sonra değişmeyen değer korununca önbellek çağrı yolunda da bulundu. Performans sonucunu çağrı yolunda ölç; doğrulamayı değiştirme.
 
 ## 2026-10-05 — Son hareketin ölçüm sırası
 

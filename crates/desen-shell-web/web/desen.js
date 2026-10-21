@@ -10,12 +10,14 @@ import { FileSaver } from './file-save.js';
 import { StoreAdapter, archiveOwner } from './store.js';
 import { BrowserNavigation } from './navigation.js';
 import { altGraphOf, keyName, keyText, modifiersOf, physicalName } from './keys.js';
+import { checkRelease, loadArchives } from './release.js';
 
 // Spec 07 §16 RESPONSE_SIZE: larger files cross without their bytes.
 const RESPONSE_SIZE = 16 * 1024 * 1024;
+// SLOP for touch, in device px (spec 07 §17).
+const TOUCH_SLOP = 10;
 const ZOOM_LEVELS = [0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4, 5];
 const STORAGE_PREFIX = 'desen:';
-const LAST_GOOD_CACHE = 'desen-archives';
 const MAX_PANEL_ROWS = 200;
 const MAX_TIMEOUT_MS = 0x7fffffff;
 
@@ -221,6 +223,13 @@ export class WebShell {
     this.pendingAsync = 0;
     this.outbox = Promise.resolve();
     this.gestureScale = 1;
+    // The touch contacts down, by pointer id, at their last positions, and
+    // the pinch of the first two.
+    this.touches = new Map();
+    this.capturedPointers = new Map();
+    this.touchPinch = null;
+    this.touchRelease = null;
+    this.textActivation = null;
     this.text = null;
     this.environment = null;
     this.basePath = basePath;
@@ -372,7 +381,7 @@ export class WebShell {
       case 'tick':
         if (out.frame) this.present(out.frame, pixelRatio);
         for (const request of out.requests) this.request(request);
-        for (const { id, consumed } of out.inputs) this.settleInput(Number(id), consumed);
+        for (const { id, consumed, textInput } of out.inputs) this.settleInput(Number(id), consumed, textInput);
         this.panel.add('runtime', out.diagnostics);
         this.schedule = out.schedule;
         this.planTick();
@@ -691,7 +700,10 @@ export class WebShell {
 
   // Consumed inputs (spec 09 §5.10): the only default the web shell applies
   // to an unconsumed input is page zoom, which it performs itself.
-  settleInput(id, consumed) {
+  settleInput(id, consumed, textInput = false) {
+    if (textInput && this.touchRelease?.id === id && this.text && !this.text.element.readOnly) {
+      this.textActivation = { release: this.touchRelease, element: this.text.element };
+    }
     this.navigation?.settle(id, consumed);
     const zoom = this.zoomCandidates.get(id);
     this.zoomCandidates.delete(id);
@@ -765,6 +777,7 @@ export class WebShell {
   refreshEnvironment() {
     if (!this.environment) return;
     const next = this.readEnvironment();
+    if (!next.windowFocused || next.suspended) this.cancelPointers();
     const update = {};
     for (const key of Object.keys(next)) {
       if (key === 'modality') continue;
@@ -842,21 +855,58 @@ export class WebShell {
 
   pointer(event, phase, button) {
     const buttons = BUTTON_BITS.filter(([, bit]) => event.buttons & bit).map(([name]) => name);
-    this.input({
+    const input = {
       type: 'pointer',
       phase,
-      pointer: BigInt(Math.max(0, event.pointerId)),
+      pointer: BigInt(event.pointerId >>> 0),
       pointerType: event.pointerType === 'pen' ? 'pen' : event.pointerType === 'touch' ? 'touch' : 'mouse',
       button,
       buttons,
       position: this.position(event),
       pressure: event.pressure,
       modifiers: modifiersOf(event),
-    });
+    };
+    if (phase === 'cancel' || (phase === 'up' && buttons.length === 0)) {
+      this.capturedPointers.delete(event.pointerId);
+    } else if (phase === 'down' || this.capturedPointers.has(event.pointerId)) {
+      this.capturedPointers.set(event.pointerId, input);
+    }
+    return this.input(input);
+  }
+
+  // Capture and window loss end a press without a release (06 §5.5).
+  cancelPointer(pointerId) {
+    const pointer = this.capturedPointers.get(pointerId);
+    if (!pointer) return;
+    this.capturedPointers.delete(pointerId);
+    this.touchUp({ pointerId });
+    this.touchRelease = null;
+    this.textActivation = null;
+    this.input({ ...pointer, phase: 'cancel', button: null, buttons: [], pressure: 0 });
+  }
+
+  cancelPointers() {
+    for (const pointerId of this.capturedPointers.keys()) this.cancelPointer(pointerId);
+    this.touches.clear();
+    this.touchPinch = null;
+    this.touchRelease = null;
+    this.textActivation = null;
   }
 
   onPointer(event) {
     event.preventDefault();
+    // The normal implicit loss follows pointerup; it must preserve that
+    // release's one-shot permission to open the software keyboard.
+    if (event.type === 'lostpointercapture') {
+      this.cancelPointer(event.pointerId);
+      return;
+    }
+    if (event.type !== 'pointerleave') {
+      this.touchRelease = null;
+      this.textActivation = null;
+    }
+    const touch = event.pointerType === 'touch';
+    if (touch && event.type === 'pointerdown') this.touchDown(event);
     const button = event.button >= 0 ? BUTTONS[event.button] ?? null : null;
     switch (event.type) {
       case 'pointerdown':
@@ -871,19 +921,59 @@ export class WebShell {
           const bit = BUTTON_BITS.find(([name]) => name === button)?.[1] ?? 0;
           this.pointer(event, event.buttons & bit ? 'down' : 'up', button);
         } else {
-          this.pointer(event, 'move', null);
+          const id = this.pointer(event, 'move', null);
+          if (touch) this.touchMoved(event, id);
         }
         break;
-      case 'pointerup':
-        this.pointer(event, 'up', button);
+      case 'pointerup': {
+        const id = this.pointer(event, 'up', button);
+        if (touch) {
+          this.touchRelease = { id };
+          this.touchUp(event);
+        }
         break;
+      }
       case 'pointercancel':
         this.pointer(event, 'cancel', null);
+        if (touch) this.touchUp(event);
         break;
       case 'pointerleave':
         if (!this.canvas.hasPointerCapture?.(event.pointerId)) this.pointer(event, 'leave', null);
         break;
     }
+  }
+
+  // Touch contacts (spec 06 §5.8 item 4). The core pinches with the first
+  // two once their distance changes by more than the touch SLOP; a move it
+  // leaves unconsumed zooms the page here, as an unconsumed ctrl+wheel does.
+  touchDown(event) {
+    this.touches.set(event.pointerId, this.position(event));
+    if (this.touches.size === 2) {
+      const distance = this.touchDistance();
+      this.touchPinch = { start: distance, last: distance, pinching: false };
+    }
+  }
+
+  touchMoved(event, id) {
+    if (!this.touches.has(event.pointerId)) return;
+    this.touches.set(event.pointerId, this.position(event));
+    const pinch = this.touchPinch;
+    if (!pinch || ![...this.touches.keys()].slice(0, 2).includes(event.pointerId)) return;
+    const distance = this.touchDistance();
+    if (!pinch.pinching && Math.abs(distance - pinch.start) * this.zoom * this.pixelRatio <= TOUCH_SLOP) return;
+    pinch.pinching = true;
+    if (distance > 0 && pinch.last > 0) this.zoomCandidates.set(id, { factor: distance / pinch.last });
+    pinch.last = distance;
+  }
+
+  touchUp(event) {
+    if ([...this.touches.keys()].slice(0, 2).includes(event.pointerId)) this.touchPinch = null;
+    this.touches.delete(event.pointerId);
+  }
+
+  touchDistance() {
+    const [a, b] = [...this.touches.values()];
+    return Math.hypot(a.x - b.x, a.y - b.y);
   }
 
   // Browsers expose neither the device nor inertia, so every wheel input is
@@ -912,8 +1002,11 @@ export class WebShell {
   // Safari reports trackpad pinch as gesture events, not ctrl+wheel; they
   // are sent as the ctrl+wheel other browsers produce (spec 09 §4.4 item 4),
   // with the delta that zooms by the same ratio (spec 07 §17 WHEEL_ZOOM).
+  // On a touch screen Safari reports a two-finger pinch the same way; those
+  // contacts already reach the core as touch pointers (spec 06 §5.8 item 4).
   onGesture(event) {
     event.preventDefault();
+    if (this.touches.size) return;
     if (event.type === 'gesturestart') {
       this.gestureScale = 1;
       return;
@@ -1047,6 +1140,7 @@ export class WebShell {
   }
 
   session(s) {
+    this.textActivation = null;
     if (s.phase === 'close') {
       if (this.text) {
         const { element } = this.text;
@@ -1188,7 +1282,7 @@ export class WebShell {
 
   // Selection gestures of the platform (spec 09 §6.2 `select`).
   onSelect() {
-    if (!this.text || this.text.composing) return;
+    if (!this.text || this.text.composing || document.activeElement !== this.text.element) return;
     const range = this.selectionOf(this.text.element);
     const s = this.text.session.selection;
     const lo = Math.min(s.start, s.end);
@@ -1233,9 +1327,23 @@ export class WebShell {
     this.navigation = new BrowserNavigation({ basePath: this.basePath, input: (kind) => this.input(kind) });
     this.navigation.listen();
     const canvas = this.canvas;
-    for (const type of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'pointerleave']) {
+    for (const type of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'pointerleave', 'lostpointercapture']) {
       canvas.addEventListener(type, (e) => this.onPointer(e));
     }
+    // Safari can synthesize a mouse down after the text session opens.
+    // The core owns focus. A confirmed touch can request the native keyboard
+    // here without predicting a target or letting the DOM steal the sink.
+    canvas.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+      const release = this.touchRelease;
+      this.touchRelease = null;
+      const activation = this.textActivation;
+      this.textActivation = null;
+      if (activation && activation.release === release && this.text?.element === activation.element
+          && document.activeElement === activation.element) {
+        activation.element.focus({ preventScroll: true });
+      }
+    });
     canvas.addEventListener('wheel', (e) => this.onWheel(e), { passive: false });
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
     for (const type of ['gesturestart', 'gesturechange', 'gestureend']) {
@@ -1244,11 +1352,15 @@ export class WebShell {
     window.addEventListener('keydown', (e) => this.onKey(e), true);
     window.addEventListener('keyup', (e) => this.onKey(e), true);
     for (const type of ['copy', 'cut', 'paste']) document.addEventListener(type, (e) => this.onClipboard(e));
+    // Software keyboards can move a collapsed caret without a select event.
+    document.addEventListener('selectionchange', () => this.onSelect());
 
     const refresh = () => this.refreshEnvironment();
     window.addEventListener('focus', refresh);
     window.addEventListener('blur', () => {
       this.keysDown.clear();
+      this.touchRelease = null;
+      this.textActivation = null;
       refresh();
     });
     document.addEventListener('visibilitychange', refresh);
@@ -1315,35 +1427,30 @@ export function bindingsAddress(options, params, page) {
   return Object.hasOwn(options, 'bindings') ? options.bindings : queryAddress(params, 'bindings', page);
 }
 
-// Spec 09 §7.3: when the archive cannot be fetched or does not load, the
-// shell tries the archive that last loaded on this device, unless the
-// fallback is off. The app's bindings go with either archive.
-export async function loadPackage(shell, archive, { fallback = true, bindings = null } = {}) {
-  const cache = 'caches' in window ? await caches.open(LAST_GOOD_CACHE).catch(() => null) : null;
-  if (archive) {
-    const loaded = await shell.engine.load(now(), archive, bindings);
-    shell.panel.add('load', loaded.diagnostics);
-    if (loaded.ok) {
-      shell.stores?.reset(archiveOwner(archive));
-      await cache?.put('last-good', new Response(archive)).catch(() => {});
-      return true;
-    }
-    shell.panel.note(`package failed to load (${loaded.reason})`);
-  }
-  if (!fallback) {
-    shell.panel.note('not running the last archive that loaded on this device: the fallback is off');
-    return false;
-  }
-  const previous = await cache?.match('last-good').catch(() => null);
-  if (!previous) return false;
-  const previousArchive = new Uint8Array(await previous.arrayBuffer());
-  const retry = await shell.engine.load(now(), previousArchive, bindings);
-  shell.panel.add('load', retry.diagnostics);
-  if (retry.ok) {
-    shell.stores?.reset(archiveOwner(previousArchive));
-    shell.panel.note('running the last archive that loaded on this device');
-  }
-  return retry.ok;
+/**
+ * The registry the page's release check asks (spec 09 §7.4): `?registry=<url>`
+ * or `start({ registry })`, resolved against the page; null when the page
+ * names none, and then there is no check.
+ */
+export function registryAddress(options, params, page) {
+  const value = Object.hasOwn(options, 'registry') ? options.registry : queryAddress(params, 'registry', page);
+  return value ? new URL(value, page).href : null;
+}
+
+/** Where the shell writes what the release check finds, for the developer. */
+export const report = (line) => console.info(`desen: ${line}`);
+
+// Spec 09 §7.3, §7.4: the current archive — the release fetched for this
+// build, else the page's — then the archive that last loaded on this
+// device, unless the fallback is off (`release.js`). The app is the one
+// whose archive is at `source` (default `app.dsnpkg` beside the page). The
+// app's bindings go with every archive. What runs is `shell.running`.
+export async function loadPackage(shell, archive, { source, fallback = true, bindings = null, registry = null } = {}) {
+  const running = await loadArchives(shell, archive, { source, fallback, bindings, registry, report: shell.report ?? report });
+  if (!running) return false;
+  shell.stores?.reset(archiveOwner(running.bytes));
+  shell.running = running;
+  return true;
 }
 
 /**
@@ -1351,10 +1458,12 @@ export async function loadPackage(shell, archive, { fallback = true, bindings = 
  * `?wasm=<url>` (default desen_shell_web.wasm), `?package=<url>`
  * (default app.dsnpkg, a DSNPKG1 archive), `?bindings=<url>` (the app's
  * bindings.json; none by default, see `bindingsAddress`) and `?fallback=0`
- * (no fallback to the last-good archive; see `fallbackEnabled`). Bindings
- * the page names but the shell cannot read stop the start: the app would
- * run without the backend the page asked for. The query string may only
- * name the page's own origin (see `queryAddress`).
+ * (no fallback to the last-good archive; see `fallbackEnabled`) and
+ * `?registry=<url>` (the release check's registry; none by default, see
+ * `registryAddress`). Bindings the page names but the shell cannot read
+ * stop the start: the app would run without the backend the page asked
+ * for. The query string may only name the page's own origin (see
+ * `queryAddress`).
  */
 export async function start(options = {}) {
   performance.mark?.('desen:startup-start');
@@ -1365,6 +1474,7 @@ export async function start(options = {}) {
   let enginePromise = null;
   try {
     const bindingsUrl = bindingsAddress(options, params, page);
+    const registry = registryAddress(options, params, page);
     const wasmUrl = options.wasm ?? queryAddress(params, 'wasm', page) ?? 'desen_shell_web.wasm';
     const packageUrl = options.package ?? queryAddress(params, 'package', page) ?? 'app.dsnpkg';
     const module = compileModule(new URL(wasmUrl, page).href);
@@ -1387,13 +1497,19 @@ export async function start(options = {}) {
     await Promise.all([shell.readLayout(), shell.readPermissions()]);
     performance.mark?.('desen:environment-ready');
     const fallback = fallbackEnabled(options, params);
-    if (!(await loadPackage(shell, archive, { fallback, bindings }))) {
+    const source = new URL(packageUrl, page).href;
+    if (!(await loadPackage(shell, archive, { source, fallback, bindings, registry }))) {
       engine.close();
       return null;
     }
     performance.mark?.('desen:package-ready');
     shell.listen();
     shell.launch();
+    // The check never changes what runs; what it keeps runs from the next open.
+    if (shell.running.checks) {
+      shell.releaseCheck = checkRelease(engine, shell.running.kept, { registry, bindings, running: shell.running }, report)
+        .catch((error) => report(`release check: ${error}`));
+    }
     canvas.focus({ preventScroll: true });
     return shell;
   } catch (error) {

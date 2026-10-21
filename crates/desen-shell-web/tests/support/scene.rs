@@ -45,8 +45,6 @@ struct Thing {
 pub struct Fixed {
     things: Vec<Thing>,
     defaults: RefCell<BTreeMap<String, Value>>,
-    /// Leaf reads so far.
-    pub reads: usize,
 }
 
 impl Fixed {
@@ -71,10 +69,6 @@ impl Fixed {
         }
     }
 
-    pub fn len(&self) -> usize {
-        self.things.len()
-    }
-
     fn default_of(&self, path: &str) -> Value {
         if let Some(value) = self.defaults.borrow().get(path) {
             return value.clone();
@@ -97,7 +91,6 @@ impl Scene for Fixed {
     }
 
     fn leaf(&mut self, _geometry: &Geometry<'_>, thing: ThingId, leaf: Leaf) -> Value {
-        self.reads += 1;
         let path = leaf.path();
         let found = self.things.get(thing as usize - 1).and_then(|t| t.leaves.get(path)).cloned();
         found.unwrap_or_else(|| self.default_of(path))
@@ -184,7 +177,6 @@ pub struct Playground {
     pub scene: Fixed,
     pub canvas: ThingId,
     pub panel: ThingId,
-    pub first_field: Option<ThingId>,
 }
 
 fn title(label: &str) -> Leaves {
@@ -347,7 +339,6 @@ pub fn playground(rows: usize) -> Playground {
     );
     s.add(Some(panel), &with(&title("Properties"), &[vec![("layout.distribution.padding.start", n(0.0))]]));
     let paths = desen_core::schema::entries().iter().filter(|e| e.class == desen_core::schema::Class::Leaf);
-    let mut first_field = None;
     for (index, entry) in paths.take(rows).enumerate() {
         let row = s.add_copy(
             Some(panel),
@@ -367,7 +358,7 @@ pub fn playground(rows: usize) -> Playground {
             ],
         );
         let value = if index == 0 { text("#0D99FF") } else { text("") };
-        let field = s.add(
+        s.add(
             Some(row),
             &with(
                 &[
@@ -381,7 +372,6 @@ pub fn playground(rows: usize) -> Playground {
                 &[padding2(6.0, 4.0), border(1.0, 0xD0D0D0), radius(4.0)],
             ),
         );
-        first_field.get_or_insert(field);
     }
-    Playground { scene: s, canvas, panel, first_field }
+    Playground { scene: s, canvas, panel }
 }

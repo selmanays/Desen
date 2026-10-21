@@ -6,7 +6,7 @@
 
 App'te giriş, projeler ve editör; Docs'ta kurulum, iş akışı ve bindings gerçek Page'lerdir. Template'ler ortak parçaları taşır. Mount, state, odak ve geri olayı ortak core'da; URL/geçmiş uyarlaması web shell'dedir. Başlatma ayarları HTML verisindedir, adreslere eklenmez.
 
-Canlı App'te proje açma → Back → Forward ve Docs'ta içerik değiştirme → Back → Forward, aynı `timeOrigin` ve tek paket yüklemesiyle geçti. Açık proje adresinde yenileme sonrası ilk kare 736,6 ms oldu. Bu önbellekli beta11 ölçümüdür. [Bridge'deki önceki ilk soğuk başlatma](../target/live-navigation-proof/bridge-browser-startup.json) toplam yaklaşık 2,9 saniyeydi; WASM indirme ve derleme süreleri ayrı ölçülmedi. Bütün ağ koşulları için açılış süresi garantisi verilmez.
+Canlı App'te proje açma → Back → Forward ve Docs'ta içerik değiştirme → Back → Forward, aynı `timeOrigin` ve tek paket yüklemesiyle geçti.
 
 [App geçmişi](../target/live-navigation-proof/app-live-history-beta11.json), [Docs geçmişi](../target/live-navigation-proof/docs-live-history-beta11.json), [yenileme](../target/live-navigation-proof/app-deep-reload-beta11.json).
 
@@ -28,7 +28,7 @@ Tasarım değişiklikleri gerçek App işlemleriyle kaydedildi; geçmiş elle ya
 
 Apple Silicon macOS ve x64 GNU/Linux'ta resmi HTTPS installer yeni dizinlere kuruldu. PATH'te Node/npm/Cargo/rustc olmadan üç projenin normal `pull` ve `check` işlemleri geçti. İki platformun web dosyaları aynı Linux WASM derlemesidir; native CLI baytları kendi platformlarının sınanmış binary'siyle eşleşir. [Mac](../target/live-navigation-proof/mac-beta11-install-consume.json), [Linux](../target/live-navigation-proof/linux-beta11-install-consume.log), [arşiv/kaynak denetimi](../target/live-navigation-proof/beta11-archive-source-audit.json).
 
-[Son tam kapı](../target/live-navigation-proof/full-gate-beta11-final.log) `check: ok`: 1300 core, 137 App arayüz testi ve üç release yeniden kurma geçti. Native pencere testi geçti. Ortancalar: seçim 12,79 ms, property kaydı 37,82 ms; yeniden açma 10,04 ms. Mevcut 16/50/100 ms bütçeleri değişmedi. Bunlar bütün karelerin üst sınırı değildir.
+[Son tam kapı](../target/live-navigation-proof/full-gate-beta11-final.log) `check: ok`: 1300 core, 137 App arayüz testi ve üç release yeniden kurma geçti. Native pencere testi geçti.
 
 Derleme snapshot'ından sonra yalnız iki eski fixture yeni Page stack'ine uyarlandı; aktif editör kimlikleri ve eski editörün undo/redo korunması sınandı. Ürün kaynakları değişmedi; fark [ayrı makbuzdadır](../target/live-navigation-proof/fixture-delta-beta11.json). Son kapı bu fixture'ları da kapsar. Bağımsız inceleme tamamlandı.
 

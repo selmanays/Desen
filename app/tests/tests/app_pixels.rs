@@ -22,6 +22,7 @@ use desen_shell_macos::runtime::environment::Readings;
 use desen_shell_macos::runtime::load::Archives;
 use desen_shell_macos::runtime::session::Session;
 use desen_shell_macos::runtime::storage::DataDir;
+use desen_shell_macos::runtime::{DEVICE, TEXT_SCALE};
 use desen_shell_web::shell::Shell;
 use desen_shell_web::wire::{Output, decode_output};
 #[path = "support/cloud.rs"]
@@ -38,6 +39,7 @@ fn archive() -> Vec<u8> {
 
 fn readings(density: f64) -> Readings {
     Readings {
+        device: DEVICE,
         viewport: Viewport {
             width: 640.0,
             height: 400.0,
@@ -48,6 +50,7 @@ fn readings(density: f64) -> Readings {
         locale: "en-US".into(),
         direction: Direction::Ltr,
         time_zone: "Europe/Istanbul".into(),
+        text_scale: TEXT_SCALE,
         reduced_motion: false,
         reduced_transparency: false,
         contrast: Contrast::Standard,
@@ -72,7 +75,7 @@ fn mac_image(density: f64) -> FrameImage {
     let chosen = archive();
     let bindings = cloud::bindings(&chosen);
     let mut cloud = bindings.as_ref().map(|_| cloud::Cloud::anonymous());
-    let archives = Archives { given: Some(chosen), bundled: None };
+    let archives = Archives { given: Some(chosen), bundled: None, build: None, app: None };
     let mut session = Session::open_with_bindings(1.0, archives, DataDir::new(data.0.clone()), bindings);
     session.set_readings(2.0, readings(density));
     assert!(session.launch(2.0, SEED));

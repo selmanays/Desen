@@ -298,6 +298,8 @@ fn text_parts_carry_glyph_resources_and_editing_marks_in_order() {
         backgrounds: &backgrounds,
         selection: &selection,
         selection_color: BLUE,
+        touch_handles: [None; 2],
+        touch_carets: [None; 2],
         runs: &runs,
         caret: Some(Highlight { rect: r(14.0, 0.0, 2.0, 14.0), color: RED }),
     };
@@ -317,6 +319,166 @@ fn text_parts_carry_glyph_resources_and_editing_marks_in_order() {
     assert_eq!(line.commands[0], Command::Move(Point { x: 102.0, y: 61.0 }));
     assert_eq!(line.commands[2], Command::Line(Point { x: 114.0, y: 62.0 }));
     assert_eq!(rect_part(&clip.parts[4]).bounds, frect(114.0, 50.0, 2.0, 14.0));
+}
+
+#[test]
+fn touch_selection_circles_follow_ancestor_borders_children_and_later_roots() {
+    let tree_at = |x, visible| {
+        let mut tree = PaintTree::new();
+        let parent = tree
+            .push(
+                None,
+                Node {
+                    border: Some(border(1.0, BorderPlacement::Inside)),
+                    ..filled(1, r(10.0, 10.0, 80.0, 32.0), GREEN)
+                },
+            )
+            .unwrap();
+        let owner = tree
+            .push(
+                Some(parent),
+                Node {
+                    text: Some(Text {
+                        clip: Some(r(0.0, 0.0, 80.0, 20.0)),
+                        touch_handles: if visible {
+                            [
+                                Some(Highlight { rect: r(x, 35.0, 12.0, 12.0), color: BLUE }),
+                                Some(Highlight { rect: r(70.0, 35.0, 12.0, 12.0), color: BLUE }),
+                            ]
+                        } else {
+                            [None; 2]
+                        },
+                        ..Text::default()
+                    }),
+                    ..Node::new(2, r(0.0, 0.0, 80.0, 30.0))
+                },
+            )
+            .unwrap();
+        tree.push(Some(owner), filled(3, r(25.0, 20.0, 40.0, 20.0), RED)).unwrap();
+        tree.push(None, filled(4, r(40.0, 35.0, 42.0, 12.0), RED)).unwrap();
+        tree
+    };
+    let mut builder = FrameBuilder::new();
+    let w = window(100, 100, 1.0);
+    let tree = tree_at(40.0, true);
+    let first = build(&mut builder, &tree, w).unwrap();
+    assert_eq!(kinds(&first.root), ["rect", "rect", "rect", "rect", "layer"]);
+    let interaction = layer_part(&first.root.parts[4]);
+    let circles = layer_part(&interaction.parts[0]);
+    assert_eq!(circles.parts.len(), 2);
+    for (part, x) in circles.parts.iter().zip([40.0, 70.0]) {
+        let circle = rect_part(part);
+        assert_eq!(circle.bounds, frect(x, 35.0, 12.0, 12.0));
+        assert_eq!(circle.radii, [Point { x: 6.0, y: 6.0 }; 4]);
+    }
+    assert!(build(&mut builder, &tree, w).is_none());
+
+    let moved = build(&mut builder, &tree_at(43.0, true), w).unwrap();
+    let moved_interaction = layer_part(&moved.root.parts[4]);
+    let moved_circles = layer_part(&moved_interaction.parts[0]);
+    assert_eq!(interaction.id, moved_interaction.id);
+    assert_eq!(circles.id, moved_circles.id);
+    assert_eq!(circles.parts[0].id, moved_circles.parts[0].id);
+    assert_eq!(circles.parts[1].id, moved_circles.parts[1].id);
+    assert_eq!(moved.damage, [frect(40.0, 35.0, 15.0, 12.0)]);
+
+    let hidden = build(&mut builder, &tree_at(43.0, false), w).unwrap();
+    assert_eq!(kinds(&hidden.root), ["rect", "rect", "rect", "rect"]);
+    assert_eq!(hidden.damage, [frect(43.0, 35.0, 12.0, 12.0), frect(70.0, 35.0, 12.0, 12.0)]);
+}
+
+#[test]
+fn interaction_circles_replay_scene_clips_and_effects_without_repainting_the_backdrop() {
+    let filters = [Filter { kind: desen_frame::FilterKind::Grayscale, amount: 0.5 }];
+    let mut tree = PaintTree::new();
+    let parent = tree
+        .push(
+            None,
+            Node {
+                transform: Some([2.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 1.0]),
+                transform_in_motion: true,
+                clipping: true,
+                radii: [8.0; 4],
+                opacity: 0.5,
+                blur: 2.0,
+                blend: Blend::Multiply,
+                filters: &filters,
+                backdrop: Some(Backdrop { blur: 3.0, saturation: 1.2 }),
+                ..filled(1, r(10.0, 20.0, 100.0, 100.0), GREEN)
+            },
+        )
+        .unwrap();
+    tree.push(
+        Some(parent),
+        Node {
+            clipping: true,
+            radii: [3.0; 4],
+            opacity: 0.75,
+            blend: Blend::Screen,
+            text: Some(Text {
+                clip: Some(r(0.0, 0.0, 10.0, 5.0)),
+                touch_handles: [
+                    Some(Highlight { rect: r(25.0, 35.0, 12.0, 12.0), color: BLUE }),
+                    Some(Highlight { rect: r(65.0, 35.0, 12.0, 12.0), color: BLUE }),
+                ],
+                touch_carets: [
+                    Some(Highlight { rect: r(2.0, 1.0, 2.0, 8.0), color: BLUE }),
+                    Some(Highlight { rect: r(8.0, 1.0, 2.0, 8.0), color: BLUE }),
+                ],
+                ..Text::default()
+            }),
+            ..Node::new(2, r(5.0, 5.0, 40.0, 20.0))
+        },
+    )
+    .unwrap();
+    tree.push(None, filled(3, r(0.0, 0.0, 100.0, 100.0), RED)).unwrap();
+
+    for density in [1.0, 2.0, 3.0] {
+        let frame = build(&mut FrameBuilder::new(), &tree, window(600, 600, density)).unwrap();
+        assert_eq!(kinds(&frame.root), ["layer", "rect", "layer"]);
+        assert!(layer_part(&frame.root.parts[0]).backdrop.is_some());
+        let interaction = layer_part(&frame.root.parts[2]);
+        let effect = layer_part(&interaction.parts[0]);
+        assert_eq!((effect.opacity, effect.blend, effect.blur), (0.5, Blend::Multiply, 2.0));
+        assert_eq!(
+            effect.filters,
+            [desen_frame::Filter { kind: desen_frame::FilterKind::Grayscale, amount: 0.5 }]
+        );
+        let parent_clip = layer_part(&effect.parts[0]);
+        assert_eq!(parent_clip.clip.unwrap().rect, frect(0.0, 0.0, 100.0, 100.0));
+        assert_eq!(parent_clip.clip.unwrap().radii, [Point { x: 8.0, y: 8.0 }; 4]);
+        let owner_effect = layer_part(&parent_clip.parts[0]);
+        assert_eq!((owner_effect.opacity, owner_effect.blend), (0.75, Blend::Screen));
+        let owner_clip = layer_part(&owner_effect.parts[0]);
+        assert_eq!(owner_clip.clip.unwrap().rect, frect(5.0, 5.0, 40.0, 20.0));
+        assert_eq!(owner_clip.clip.unwrap().radii, [Point { x: 3.0, y: 3.0 }; 4]);
+        let bars = layer_part(&owner_clip.parts[0]);
+        assert_eq!(bars.clip.unwrap().rect, frect(5.0, 5.0, 10.0, 5.0));
+        assert_eq!(rect_part(&bars.parts[0]).bounds, frect(7.0, 6.0, 2.0, 8.0));
+        assert_eq!(rect_part(&bars.parts[1]).bounds, frect(13.0, 6.0, 2.0, 8.0));
+        let mut bar_matrix = frame.root.transform.map(f64::from);
+        for layer in [interaction, effect, parent_clip, owner_effect, owner_clip, bars] {
+            assert!(layer.backdrop.is_none());
+            bar_matrix = super::geom::multiply(&bar_matrix, &layer.transform.map(f64::from));
+        }
+        let normal_matrix = super::geom::multiply(
+            &frame.root.transform.map(f64::from),
+            &layer_part(&frame.root.parts[0]).transform.map(f64::from),
+        );
+        assert_eq!(bar_matrix[0], 2.0 * density, "bar geometry keeps the owner's scale");
+        assert_eq!(bar_matrix[4], 2.0 * density);
+        assert_eq!(bar_matrix, normal_matrix);
+        let circles = layer_part(&owner_clip.parts[1]);
+        let mut matrix = frame.root.transform.map(f64::from);
+        for layer in [interaction, effect, parent_clip, owner_effect, owner_clip, circles] {
+            assert!(layer.backdrop.is_none(), "a helper cannot repaint an authored backdrop");
+            matrix = super::geom::multiply(&matrix, &layer.transform.map(f64::from));
+        }
+        assert_eq!(matrix, [density, 0.0, 0.0, 0.0, density, 0.0, 0.0, 0.0, 1.0]);
+        assert_eq!(rect_part(&circles.parts[0]).bounds, frect(25.0, 35.0, 12.0, 12.0));
+        assert_eq!(rect_part(&circles.parts[1]).bounds, frect(65.0, 35.0, 12.0, 12.0));
+        assert!(circles.clip.is_none(), "the text content clip must not cut the circles");
+    }
 }
 
 // ---- scrolling ----

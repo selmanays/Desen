@@ -20,6 +20,12 @@ fn looks_up_classes_and_selectors() {
 }
 
 #[test]
+fn delegate_method_encodings_match_foundation() {
+    // AppKit is loaded: it makes the download delegate's protocol known.
+    assert_eq!(super::http::check_delegate(), Ok(()));
+}
+
+#[test]
 fn tests_run_off_the_main_thread() {
     assert_eq!(MainThread::get().err(), Some(Error::NotMainThread));
 }
@@ -207,7 +213,14 @@ fn view_methods_match_appkit() {
     }
     assert_eq!(
         own,
-        ["desenFrame:", "desenTimer:", "desenSettingsChanged:", "desenWillTerminate:", "desenShowEditMenu:"],
+        [
+            "desenFrame:",
+            "desenTimer:",
+            "desenSettingsChanged:",
+            "desenWillTerminate:",
+            "desenMenuSelectAll:",
+            "desenShowEditMenu:"
+        ],
         "every other method is AppKit's"
     );
 }

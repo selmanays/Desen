@@ -32,6 +32,14 @@ type Publication
   hash: text
   registry: text
   files: map<file>
+  targets: list<text>?
+  outputs: PublishTargets?
+
+type PublishTargets
+  web: boolean
+  macos_app: boolean
+  macos_package: boolean
+  ios: boolean
 
 type User
   id: text
@@ -126,7 +134,29 @@ action projects(): list<Project>
     unavailable,
   ]
 
+action publication-archive(owner: text, name: text, version: text): ExportFile
+  errors: [
+    invalid-input,
+    unauthorized,
+    forbidden,
+    not-found,
+    too-large,
+    rate-limited,
+    unavailable,
+  ]
+
 action publish(project: text, revision: text): Publication
+  errors: [
+    invalid-input,
+    unauthorized,
+    forbidden,
+    not-found,
+    too-large,
+    rate-limited,
+    unavailable,
+  ]
+
+action publish-targets(project: text): PublishTargets
   errors: [
     invalid-input,
     unauthorized,
@@ -149,6 +179,17 @@ action read-revision(project: text, revision: text): ProjectSnapshot
   ]
 
 action save-project(project: text, revision: text, files: PackageFiles, label: text?): ProjectSnapshot
+  errors: [
+    invalid-input,
+    unauthorized,
+    forbidden,
+    not-found,
+    too-large,
+    rate-limited,
+    unavailable,
+  ]
+
+action set-publish-targets(project: text, targets: PublishTargets): PublishTargets
   errors: [
     invalid-input,
     unauthorized,

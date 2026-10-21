@@ -152,6 +152,8 @@ pub fn edit_menu_for(
     menu.set_autoenables_items(false);
     for &command in commands {
         let (title, action, _) = edit_item(command);
+        // Its Select All names its menu (09 §4.4 item 7); the Edit menu's does not.
+        let action = if command == EditCommand::SelectAll { sel!(c"desenMenuSelectAll:") } else { action };
         let item = NSMenuItem::new(mt, title, Some(action), "")?;
         item.set_target(target);
         menu.add(&item);

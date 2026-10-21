@@ -7,10 +7,10 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use desen_core::base::json::{self, Json};
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_vendor = "apple", target_os = "linux"))]
 use desen_core::base::sha256;
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_vendor = "apple", target_os = "linux"))]
 mod platform;
 mod zip;
 pub use zip::zip_limited;
@@ -58,7 +58,7 @@ impl From<io::Error> for Error {
 
 /// An exclusive advisory lock held until this value is dropped.
 pub struct DirectoryLock {
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(any(target_vendor = "apple", target_os = "linux"))]
     _lock: platform::Lock,
 }
 
@@ -66,11 +66,11 @@ pub struct DirectoryLock {
 /// following symlinks. Use a separate directory when coordinating Store calls.
 pub fn lock_directory(root: impl AsRef<Path>, path: &str) -> Result<DirectoryLock, Error> {
     validate_path(path)?;
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(any(target_vendor = "apple", target_os = "linux"))]
     {
         Ok(DirectoryLock { _lock: platform::lock_directory(root.as_ref(), path)? })
     }
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    #[cfg(not(any(target_vendor = "apple", target_os = "linux")))]
     {
         let _ = root;
         Err(Error::Unsupported)
@@ -324,7 +324,7 @@ fn validate_label(label: Option<&str>) -> Result<(), Error> {
     Ok(())
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_vendor = "apple", target_os = "linux"))]
 fn digest(bytes: &[u8]) -> String {
     sha256::to_hex(&sha256::sha256(bytes))
 }
@@ -332,7 +332,7 @@ fn digest(bytes: &[u8]) -> String {
 pub struct Store {
     root: PathBuf,
     head: Revision,
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(any(target_vendor = "apple", target_os = "linux"))]
     directory: platform::Directory,
 }
 
@@ -348,11 +348,11 @@ impl Store {
     pub fn create(root: impl AsRef<Path>, prefix: &str, files: &Files, time_ms: u64) -> Result<Self, Error> {
         validate_prefix(prefix)?;
         validate_files(files)?;
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        #[cfg(any(target_vendor = "apple", target_os = "linux"))]
         {
             platform::create(root.as_ref(), prefix, files, None, time_ms)
         }
-        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        #[cfg(not(any(target_vendor = "apple", target_os = "linux")))]
         {
             let _ = (root, time_ms);
             Err(Error::Unsupported)
@@ -370,11 +370,11 @@ impl Store {
         validate_prefix(prefix)?;
         validate_files(files)?;
         validate_label(Some(label))?;
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        #[cfg(any(target_vendor = "apple", target_os = "linux"))]
         {
             platform::create(root.as_ref(), prefix, files, Some(label), time_ms)
         }
-        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        #[cfg(not(any(target_vendor = "apple", target_os = "linux")))]
         {
             let _ = (root, time_ms);
             Err(Error::Unsupported)
@@ -382,11 +382,11 @@ impl Store {
     }
 
     pub fn open(root: impl AsRef<Path>) -> Result<Self, Error> {
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        #[cfg(any(target_vendor = "apple", target_os = "linux"))]
         {
             platform::open(root.as_ref())
         }
-        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        #[cfg(not(any(target_vendor = "apple", target_os = "linux")))]
         {
             let _ = root;
             Err(Error::Unsupported)
@@ -396,11 +396,11 @@ impl Store {
     /// Absence of both history and its creation marker means an ordinary
     /// directory. Existing incomplete, unreadable or corrupt history fails.
     pub fn open_if_present(root: impl AsRef<Path>) -> Result<Option<Self>, Error> {
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        #[cfg(any(target_vendor = "apple", target_os = "linux"))]
         {
             platform::open_if_present(root.as_ref())
         }
-        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        #[cfg(not(any(target_vendor = "apple", target_os = "linux")))]
         {
             let _ = root;
             Err(Error::Unsupported)
@@ -408,11 +408,11 @@ impl Store {
     }
 
     pub fn read(&self, revision: Option<&str>) -> Result<Files, Error> {
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        #[cfg(any(target_vendor = "apple", target_os = "linux"))]
         {
             platform::read(self, revision)
         }
-        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        #[cfg(not(any(target_vendor = "apple", target_os = "linux")))]
         {
             let _ = revision;
             Err(Error::Unsupported)
@@ -428,11 +428,11 @@ impl Store {
     ) -> Result<Revision, Error> {
         validate_files(files)?;
         validate_label(label)?;
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        #[cfg(any(target_vendor = "apple", target_os = "linux"))]
         {
             platform::write(self, expected_revision, files, label, time_ms)
         }
-        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        #[cfg(not(any(target_vendor = "apple", target_os = "linux")))]
         {
             let _ = (expected_revision, time_ms);
             Err(Error::Unsupported)
@@ -441,11 +441,11 @@ impl Store {
 
     /// Newest first, including unnamed automatic revisions.
     pub fn history(&self) -> Result<Vec<Revision>, Error> {
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        #[cfg(any(target_vendor = "apple", target_os = "linux"))]
         {
             platform::history(self)
         }
-        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        #[cfg(not(any(target_vendor = "apple", target_os = "linux")))]
         {
             Err(Error::Unsupported)
         }
@@ -458,11 +458,11 @@ impl Store {
         max_revisions: usize,
         max_metadata_bytes: usize,
     ) -> Result<Vec<Revision>, Error> {
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        #[cfg(any(target_vendor = "apple", target_os = "linux"))]
         {
             platform::history_limited(self, max_revisions, max_metadata_bytes)
         }
-        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        #[cfg(not(any(target_vendor = "apple", target_os = "linux")))]
         {
             let _ = (max_revisions, max_metadata_bytes);
             Err(Error::Unsupported)
@@ -472,11 +472,11 @@ impl Store {
     /// The ordinary current files and the complete committed history.
     /// Interrupted writes and unreferenced objects are excluded.
     pub fn export(&self) -> Result<Files, Error> {
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        #[cfg(any(target_vendor = "apple", target_os = "linux"))]
         {
             platform::export(self)
         }
-        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        #[cfg(not(any(target_vendor = "apple", target_os = "linux")))]
         {
             Err(Error::Unsupported)
         }
@@ -485,11 +485,11 @@ impl Store {
     /// Bounds each read before allocating its bytes, including committed
     /// history metadata. The byte budget includes relative file paths.
     pub fn export_limited(&self, max_bytes: usize, max_entries: usize) -> Result<Files, Error> {
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        #[cfg(any(target_vendor = "apple", target_os = "linux"))]
         {
             platform::export_limited(self, max_bytes, max_entries)
         }
-        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        #[cfg(not(any(target_vendor = "apple", target_os = "linux")))]
         {
             let _ = (max_bytes, max_entries);
             Err(Error::Unsupported)

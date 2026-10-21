@@ -305,7 +305,7 @@ pub struct Def {
     pub name: Rc<str>,
     pub parent: Option<DefId>,
     pub children: Vec<DefId>,
-    /// The thing's path inside its file: `playground/sidebar/pages-panel`.
+    /// The thing's path inside its file: `card/header/title`.
     pub path: Rc<str>,
     /// The template name written in `structure.instance`.
     pub instance: Option<Rc<str>>,

@@ -127,7 +127,8 @@ const MESSAGES = {
   select: text({ type: 'select', range: { start: 0, end: 5 } }),
   'clipboard-paste': input(8, { type: 'clipboard', command: 'paste', text: 'pasted', files: [FILE] }),
   'clipboard-copy': input(9, { type: 'clipboard', command: 'copy', text: null, files: [] }),
-  'select-all': input(10, { type: 'select-all' }),
+  'select-all': input(10, { type: 'select-all', token: null }),
+  'select-all-menu': input(10, { type: 'select-all', token: 9007199254740993n }),
   drop: input(11, { type: 'drop', phase: 'drop', position: P, files: [{ ...FILE, bytes: null }], text: 't' }),
   'assist-invoke': input(12, { type: 'assist', node: '/a/b', action: { invoke: 'expand' } }),
   'assist-activate': input(13, { type: 'assist', node: 'n', action: 'activate' }),
@@ -240,7 +241,7 @@ const OUTPUTS = {
       },
       {
         type: 'edit-menu', kind: 'callout', position: { x: 3, y: 4 }, anchor: { x: 1, y: 2, width: 3, height: 4 },
-        commands: ['copy', 'select-all'],
+        commands: ['copy', 'select-all'], token: 18446744073709551615n,
       },
       { type: 'edit-menu-close' },
       SESSION,
@@ -252,7 +253,7 @@ const OUTPUTS = {
       { type: 'http-cancel', id: 7n },
       { type: 'image-fetch', id: 8n, url: 'https://example.com/a.png' },
     ],
-    inputs: [{ id: 1n, consumed: true }, { id: 2n, consumed: false }],
+    inputs: [{ id: 1n, consumed: true, textInput: true }, { id: 2n, consumed: false, textInput: false }],
     schedule: { due: 1700000000123.5, vsync: true },
     diagnostics: [{ code: 'R7207', severity: 'warning', message: 'quota', subject: '/playground' }],
   },
@@ -343,6 +344,10 @@ test('trailing bytes and bad versions throw', () => {
   const tick = hexToBytes(fixtures.messages.find((f) => f.name === 'tick').hex);
   throws(() => decodeMessage(Uint8Array.of(...tick, 0)), WireError);
   throws(() => decodeMessage(Uint8Array.of(WIRE_VERSION + 1, ...tick.subarray(1))), WireError);
+  // Version 3 had no edit-menu or select-all token: refused whole, both ways.
+  throws(() => decodeMessage(Uint8Array.of(3, ...tick.subarray(1))), WireError);
+  const empty = hexToBytes(fixtures.outputs.find((f) => f.name === 'tick-empty').hex);
+  throws(() => decodeOutput(Uint8Array.of(3, ...empty.subarray(1))), WireError);
 });
 
 console.log(`wire: ${passed} passed`);

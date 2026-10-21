@@ -473,6 +473,8 @@ fn identical_scene_lists_keep_topology_with_current_frame_facts_and_readouts() {
         selection: (0, 3),
         caret: 3,
         caret_lit: true,
+        touch_handles: false,
+        selection_handle_drag: false,
         preedit: Some((3, 6)),
         scroll: crate::paint::Point64::default(),
     };

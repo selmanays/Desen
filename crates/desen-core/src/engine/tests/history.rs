@@ -173,7 +173,7 @@ thing app
     command(&mut engine, 12.0, 9, "z", true);
     state(&mut engine, ROOT, "outer", n(1.0));
     let empty = command(&mut engine, 13.0, 10, "z", true);
-    assert_eq!(empty.inputs, [InputResult { id: 10, consumed: false }]);
+    assert_eq!(empty.inputs, [InputResult { id: 10, consumed: false, text_input: false }]);
 }
 
 #[test]

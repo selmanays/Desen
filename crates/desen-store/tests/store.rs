@@ -1,4 +1,4 @@
-#![cfg(any(target_os = "macos", target_os = "linux"))]
+#![cfg(any(target_vendor = "apple", target_os = "linux"))]
 #![allow(clippy::unwrap_used)]
 
 use std::collections::BTreeMap;

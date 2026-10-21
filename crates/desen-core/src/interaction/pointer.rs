@@ -1,5 +1,5 @@
-//! The primary-pointer gesture machine for mouse and pen (spec 06 §5.1–
-//! §5.7, §5.11) and hover transitions (§4.13).
+//! The primary-pointer gesture machine for mouse, pen and touch (spec 06
+//! §5.1–§5.8, §5.11) and hover transitions (§4.13).
 //!
 //! The runtime hit-tests, dispatches and runs built-ins; the machine decides
 //! targets, payloads, capture, SLOP, claims, cancellation and the follow-up
@@ -7,12 +7,14 @@
 //! the returned `PointerStep`s in order. After dispatching a new sequence's
 //! press it calls `press_dispatched` with whether a handler ran `prevent`.
 //!
-//! Positions and deltas are viewport space (logical window px). Touch is
-//! not handled here: `down`, `moved`, `up` ignore touch inputs.
+//! Positions and deltas are viewport space (logical window px).
 
 use desen_frame::{Modifiers, Point, PointerButton, PointerInput, PointerPhase, PointerType};
 
-use super::constants::{SLOP_MOUSE_SCREEN_PX, effective_multi_click};
+use super::constants::{
+    LONG_PRESS_MS, MULTI_TAP_TOUCH_VIEWPORT_PX, SLOP_MOUSE_SCREEN_PX, SLOP_TEXT_CARET_VIEWPORT_PX,
+    SLOP_TOUCH_SCREEN_PX, effective_multi_click,
+};
 
 /// What the machine asks about things.
 pub trait PointerTree {
@@ -28,6 +30,9 @@ pub trait PointerTree {
     /// What the thing offers to claim a drag (06 §5.6), already folded with
     /// its effective `manipulation.editable` (M1).
     fn claims(&self, id: Self::Id) -> ClaimOffer;
+    /// The scroller a wheel scrolling toward `direction` from `from` would
+    /// take; a touch scroll pan takes it (06 §5.6 item 2).
+    fn touch_pan(&self, from: Self::Id, direction: Point) -> Option<Self::Id>;
 }
 
 /// The `scroll.pan.drag` entries of a scroller.
@@ -49,6 +54,9 @@ impl PanDrag {
 pub struct ClaimOffer {
     /// `manipulation.movable.axis` is set.
     pub movable: bool,
+    /// The axes the movable moves along, `(x, y)`: a touch claims a
+    /// single-axis movable only along its axis (06 §5.6 item 2).
+    pub movable_axes: (bool, bool),
     /// `manipulation.resizable.axis` is set and the subtree is editable.
     pub resizable: bool,
     /// `manipulation.draggable.effect` is set.
@@ -61,11 +69,15 @@ pub struct ClaimOffer {
     pub pan: PanDrag,
 }
 
-/// A resize or rotate zone hit at press time (schema/03 M1).
+/// An interaction zone hit at press time (schema/03 M1, I3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Zone {
     Resize,
     Rotate,
+    /// A touch text-selection handle, claimed without another press or tap.
+    TextSelection,
+    /// A vertical touch caret: a short press is still an ordinary tap.
+    TextCaret,
 }
 
 /// The hit-test result of a press.
@@ -73,7 +85,7 @@ pub enum Zone {
 pub struct PressHit<I> {
     /// The hit target; `None` when nothing is hit.
     pub target: Option<I>,
-    /// The target's resize or rotate zone under the pointer.
+    /// The target's interaction zone under the pointer.
     pub zone: Option<Zone>,
     /// The press is on a scrollbar of `target` (a scroller).
     pub scrollbar: bool,
@@ -111,6 +123,11 @@ pub enum PointerEventKind {
     Release,
     Move,
     Click,
+    /// `interaction.gesture.tap`: a touch contact that ended without a
+    /// claim, right before its `click` (06 §5.8 item 2).
+    Tap,
+    /// `interaction.gesture.long-press`: a held touch within SLOP.
+    LongPress,
 }
 
 /// A pointer event to dispatch, with its payload (schema/03 rows).
@@ -142,6 +159,13 @@ pub enum FollowUp<I> {
     /// `double_click` is true and the click was dispatched, queue a
     /// `double-click` with the same payload as the click task's follow-up.
     Click { event: PointerEvent<I>, builtins: bool, double_click: bool },
+    /// Dispatch `tap`; unless `builtins` is false (the press was
+    /// prevented) or a handler prevents it, run the primary press built-ins
+    /// at its target, which touch runs at the tap (06 §5.8 item 2).
+    Tap { event: PointerEvent<I>, builtins: bool },
+    /// Select the word when applicable, then dispatch `long-press` and its
+    /// unprevented context follow-up (06 §5.8 item 3).
+    LongPress { event: PointerEvent<I>, builtins: bool },
     /// Hit-test `position` again once the press task has settled and
     /// dispatch `context` to the deepest hit thing (06 §5.1 item 5).
     Context { position: Point, button: PointerButton, pointer_type: PointerType, modifiers: Modifiers },
@@ -181,6 +205,9 @@ pub enum CancelCause {
     WindowBlur,
     /// The capture target unmounted, hid, became disabled or began exiting.
     CaptureLost,
+    /// A second touch contact arrived while the first was down (06 §5.8
+    /// item 4).
+    SecondContact,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -205,10 +232,13 @@ struct Sequence<I> {
     pointer_type: PointerType,
     button: PointerButton,
     press_point: Point,
+    press_at: f64,
     press_target: Option<I>,
     /// The capture target; `None` for a dropped sequence.
     capture: Option<I>,
     last_move_point: Point,
+    last_hit: Option<I>,
+    pressure: f32,
     last_claim_point: Point,
     count: u32,
     modifiers: Modifiers,
@@ -219,6 +249,10 @@ struct Sequence<I> {
     immediate: bool,
     /// The sequence crossed SLOP.
     moved: bool,
+    /// The long-press timer fired; this contact cannot tap or click.
+    long_pressed: bool,
+    /// A touch drag or reorder lifted by its long-press timer.
+    lifted: Option<Claim<I>>,
     claim: Option<Claim<I>>,
     claim_ended: bool,
     /// Other buttons pressed during the sequence, as a bit set.
@@ -272,7 +306,8 @@ fn nearest<T: PointerTree>(tree: &T, from: T::Id, accept: impl Fn(T::Id) -> bool
     None
 }
 
-/// The mouse and pen gesture machine.
+/// The pointer gesture machine: mouse, pen and a touch sequence's first
+/// contact.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PointerMachine<I> {
     density: f32,
@@ -283,6 +318,8 @@ pub struct PointerMachine<I> {
     position: Option<Point>,
     /// The press awaiting `press_dispatched`.
     pending_press: Option<PendingPress>,
+    /// The touch contacts down, in the order they began.
+    touches: Vec<u64>,
 }
 
 impl<I: Copy + PartialEq> PointerMachine<I> {
@@ -297,6 +334,7 @@ impl<I: Copy + PartialEq> PointerMachine<I> {
             last_hover_point: None,
             position: None,
             pending_press: None,
+            touches: Vec::new(),
         };
         machine.set_density(density);
         machine
@@ -319,7 +357,13 @@ impl<I: Copy + PartialEq> PointerMachine<I> {
 
     /// The capture target, for `captured` and `pressed` (schema/03).
     pub fn capture_target(&self) -> Option<I> {
-        self.sequence.as_ref().and_then(|s| if s.immediate { None } else { s.capture })
+        self.sequence.as_ref().and_then(|s| {
+            if s.immediate && s.claim.is_none_or(|c| c.kind != ClaimKind::TextSelection) {
+                None
+            } else {
+                s.capture
+            }
+        })
     }
 
     /// The running claimed gesture, if any.
@@ -337,8 +381,86 @@ impl<I: Copy + PartialEq> PointerMachine<I> {
         self.sequence.as_ref().map(|s| s.button)
     }
 
-    fn slop_squared(&self) -> f32 {
-        let slop = SLOP_MOUSE_SCREEN_PX / self.density;
+    /// The first touch's long-press deadline (06 §5.8 item 3). A press
+    /// must finish dispatch before its timer can become eligible.
+    pub fn long_press_due(&self) -> Option<f64> {
+        let seq = self.sequence.as_ref()?;
+        if seq.pointer_type != PointerType::Touch
+            || seq.button != PointerButton::Primary
+            || seq.capture.is_none()
+            || seq.moved
+            || seq.long_pressed
+            || seq.claim.is_some()
+            || self.pending_press.is_some()
+        {
+            return None;
+        }
+        Some(seq.press_at + LONG_PRESS_MS)
+    }
+
+    /// Runs a due long-press once. Drag and reorder sources lift instead
+    /// of dispatching; a later SLOP crossing uses the ordinary claim order.
+    pub fn advance_long_press<T: PointerTree<Id = I>>(
+        &mut self,
+        t: f64,
+        tree: &T,
+        out: &mut Vec<PointerStep<I>>,
+    ) {
+        let Some(due) = self.long_press_due() else { return };
+        if t < due {
+            return;
+        }
+        let Some(capture) = self.sequence.as_ref().and_then(|s| s.capture) else { return };
+        if !tree.can_receive(capture) {
+            self.cancel(CancelCause::CaptureLost, tree, out);
+            return;
+        }
+        let Some(seq) = self.sequence.as_mut() else { return };
+        seq.long_pressed = true;
+        if seq.zone == Some(Zone::TextCaret) {
+            seq.zone = None;
+        }
+        let mut at = seq.press_target.filter(|_| !seq.prevented);
+        while let Some(id) = at {
+            if tree.enabled(id) {
+                let offer = tree.claims(id);
+                let kind = if offer.draggable {
+                    Some(ClaimKind::Drag)
+                } else if offer.reorder_child {
+                    Some(ClaimKind::Reorder)
+                } else {
+                    None
+                };
+                if let Some(kind) = kind {
+                    seq.lifted = Some(Claim { kind, thing: id });
+                    return;
+                }
+            }
+            at = tree.parent(id);
+        }
+        out.push(PointerStep::FollowUp(FollowUp::LongPress {
+            event: PointerEvent {
+                kind: PointerEventKind::LongPress,
+                target: capture,
+                over: seq.last_hit,
+                position: seq.last_move_point,
+                delta: sub(seq.last_move_point, seq.press_point),
+                button: Some(seq.button),
+                pointer_type: seq.pointer_type,
+                pressure: seq.pressure,
+                modifiers: seq.modifiers,
+                count: 1,
+                cancelled: false,
+                moved: false,
+            },
+            builtins: !seq.prevented,
+        }));
+    }
+
+    fn slop_squared(&self, pointer_type: PointerType) -> f32 {
+        let screen =
+            if pointer_type == PointerType::Touch { SLOP_TOUCH_SCREEN_PX } else { SLOP_MOUSE_SCREEN_PX };
+        let slop = screen / self.density;
         slop * slop
     }
 
@@ -388,6 +510,7 @@ impl<I: Copy + PartialEq> PointerMachine<I> {
             PointerPhase::Move => self.moved(input, hit.target, tree, space_held, out),
             PointerPhase::Up => self.up(input, hit.target, tree, out),
             PointerPhase::Cancel => {
+                self.touches.retain(|&p| p != input.pointer);
                 if self.sequence.as_ref().is_some_and(|s| s.pointer == input.pointer) {
                     self.cancel(CancelCause::Shell, tree, out);
                 }
@@ -407,9 +530,22 @@ impl<I: Copy + PartialEq> PointerMachine<I> {
         out: &mut Vec<PointerStep<I>>,
     ) {
         if input.pointer_type == PointerType::Touch {
-            return;
+            if !self.touches.contains(&input.pointer) {
+                self.touches.push(input.pointer);
+            }
+            // A second contact cancels the first's press and claim; any
+            // other contact, and a touch during a mouse or pen sequence,
+            // is ignored (06 §5.8 item 4).
+            if self.touches.len() == 2 && self.sequence.as_ref().is_some_and(|s| s.pointer == self.touches[0])
+            {
+                self.cancel(CancelCause::SecondContact, tree, out);
+            }
+            if self.touches.len() > 1 || self.sequence.is_some() {
+                return;
+            }
+        } else {
+            self.position = Some(input.position);
         }
-        self.position = Some(input.position);
         let button = input.button.unwrap_or(PointerButton::Primary);
         if let Some(seq) = self.sequence.as_mut() {
             if seq.pointer != input.pointer || seq.button == button {
@@ -437,9 +573,12 @@ impl<I: Copy + PartialEq> PointerMachine<I> {
             pointer_type: input.pointer_type,
             button,
             press_point: input.position,
+            press_at: t,
             press_target: Some(target),
             capture: None,
             last_move_point: input.position,
+            last_hit: hit.target,
+            pressure: Self::pressure(input),
             last_claim_point: input.position,
             count,
             modifiers: input.modifiers,
@@ -448,13 +587,17 @@ impl<I: Copy + PartialEq> PointerMachine<I> {
             prevented: false,
             immediate: false,
             moved: false,
+            long_pressed: false,
+            lifted: None,
             claim: None,
             claim_ended: false,
             extra_buttons: 0,
         };
         let immediate_entry: Option<fn(PanDrag) -> bool> = match button {
             PointerButton::Middle => Some(|pan| pan.middle),
-            PointerButton::Primary if space_held => Some(|pan| pan.space),
+            PointerButton::Primary if space_held && input.pointer_type != PointerType::Touch => {
+                Some(|pan| pan.space)
+            }
             _ => None,
         };
         if let Some(entry) = immediate_entry
@@ -476,6 +619,18 @@ impl<I: Copy + PartialEq> PointerMachine<I> {
             return;
         }
         seq.capture = Some(target);
+        if input.pointer_type == PointerType::Touch
+            && button == PointerButton::Primary
+            && hit.zone == Some(Zone::TextSelection)
+            && tree.claims(target).text_selection
+        {
+            let claim = Claim { kind: ClaimKind::TextSelection, thing: target };
+            seq.immediate = true;
+            seq.claim = Some(claim);
+            self.sequence = Some(seq);
+            out.push(PointerStep::ClaimStart(claim));
+            return;
+        }
         self.sequence = Some(seq);
         let mut event = Self::event(input, PointerEventKind::Press, target, Some(target));
         event.button = Some(button);
@@ -503,12 +658,17 @@ impl<I: Copy + PartialEq> PointerMachine<I> {
 
     fn count_press(&mut self, input: &PointerInput, t: f64) -> u32 {
         let interval = effective_multi_click(self.multi_click);
+        let max_distance_squared = if input.pointer_type == PointerType::Touch {
+            MULTI_TAP_TOUCH_VIEWPORT_PX * MULTI_TAP_TOUCH_VIEWPORT_PX
+        } else {
+            self.slop_squared(input.pointer_type)
+        };
         let count = match self.last_press {
             Some(last)
                 if last.pointer_type == input.pointer_type
                     && t - last.t <= interval
                     && t >= last.t
-                    && distance_squared(last.position, input.position) <= self.slop_squared() =>
+                    && distance_squared(last.position, input.position) <= max_distance_squared =>
             {
                 last.count.saturating_add(1)
             }
@@ -537,7 +697,7 @@ impl<I: Copy + PartialEq> PointerMachine<I> {
                     let claim = Claim { kind: ClaimKind::Scrollbar, thing: target };
                     seq.claim = Some(claim);
                     out.push(PointerStep::ClaimStart(claim));
-                } else {
+                } else if seq.pointer_type != PointerType::Touch {
                     out.push(PointerStep::PressBuiltins { target });
                 }
             }
@@ -562,11 +722,22 @@ impl<I: Copy + PartialEq> PointerMachine<I> {
         space_held: bool,
         out: &mut Vec<PointerStep<I>>,
     ) {
-        if input.pointer_type == PointerType::Touch {
+        let touch = input.pointer_type == PointerType::Touch;
+        // Touch never hovers (06 §5.8 item 1).
+        if touch && self.sequence.as_ref().is_none_or(|s| s.pointer != input.pointer) {
             return;
         }
-        self.position = Some(input.position);
-        let slop_squared = self.slop_squared();
+        if !touch {
+            self.position = Some(input.position);
+        }
+        // A finger can settle on a caret before choosing to drag it. This
+        // same movement decision also keeps its long-press timer eligible.
+        let slop_squared = if touch && self.sequence.as_ref().is_some_and(|s| s.zone == Some(Zone::TextCaret))
+        {
+            SLOP_TEXT_CARET_VIEWPORT_PX * SLOP_TEXT_CARET_VIEWPORT_PX
+        } else {
+            self.slop_squared(input.pointer_type)
+        };
         let Some(seq) = self.sequence.as_mut() else {
             let Some(target) = hit.and_then(|hit| nearest(tree, hit, |id| tree.enabled(id))) else {
                 self.last_hover_point = Some(input.position);
@@ -581,12 +752,36 @@ impl<I: Copy + PartialEq> PointerMachine<I> {
         if seq.pointer != input.pointer {
             return;
         }
+        seq.last_hit = hit;
+        seq.pressure = Self::pressure(input);
         if !seq.moved && distance_squared(input.position, seq.press_point) > slop_squared {
             seq.moved = true;
             if seq.claim.is_none() && !seq.prevented {
-                seq.claim = decide_claim(tree, seq, space_held);
+                seq.claim = decide_claim(tree, seq, space_held, sub(input.position, seq.press_point));
                 if let Some(claim) = seq.claim {
                     out.push(PointerStep::ClaimStart(claim));
+                    // A touch scroll pan cancels the press; the contact
+                    // dispatches no other pointer event (06 §5.6 item 5).
+                    if touch
+                        && claim.kind == ClaimKind::ScrollPan
+                        && let Some(capture) = seq.capture.take()
+                        && let Some(target) = nearest(tree, capture, |id| tree.can_receive(id))
+                    {
+                        out.push(PointerStep::Dispatch(PointerEvent {
+                            kind: PointerEventKind::Release,
+                            target,
+                            over: None,
+                            position: input.position,
+                            delta: sub(input.position, seq.press_point),
+                            button: Some(seq.button),
+                            pointer_type: seq.pointer_type,
+                            pressure: 0.0,
+                            modifiers: seq.modifiers,
+                            count: 1,
+                            cancelled: true,
+                            moved: true,
+                        }));
+                    }
                 }
             }
         }
@@ -599,7 +794,9 @@ impl<I: Copy + PartialEq> PointerMachine<I> {
             });
             seq.last_claim_point = input.position;
         }
-        self.last_hover_point = Some(input.position);
+        if !touch {
+            self.last_hover_point = Some(input.position);
+        }
         if seq.immediate {
             return;
         }
@@ -619,11 +816,13 @@ impl<I: Copy + PartialEq> PointerMachine<I> {
         tree: &T,
         out: &mut Vec<PointerStep<I>>,
     ) {
-        if input.pointer_type == PointerType::Touch {
-            return;
+        let touch = input.pointer_type == PointerType::Touch;
+        if touch {
+            self.touches.retain(|&p| p != input.pointer);
+        } else {
+            self.position = Some(input.position);
+            self.last_hover_point = Some(input.position);
         }
-        self.position = Some(input.position);
-        self.last_hover_point = Some(input.position);
         let Some(seq) = self.sequence.as_mut() else { return };
         if seq.pointer != input.pointer {
             return;
@@ -657,7 +856,12 @@ impl<I: Copy + PartialEq> PointerMachine<I> {
         if let (Some(claim), false) = (seq.claim, seq.claim_ended) {
             out.push(PointerStep::ClaimEnd { claim, cancelled: false });
         }
-        if seq.immediate || seq.claim.is_some() || button != PointerButton::Primary || seq.capture.is_none() {
+        if seq.immediate
+            || seq.claim.is_some()
+            || seq.long_pressed
+            || button != PointerButton::Primary
+            || seq.capture.is_none()
+        {
             return;
         }
         let (Some(press_target), Some(hit)) = (seq.press_target, hit) else { return };
@@ -671,6 +875,11 @@ impl<I: Copy + PartialEq> PointerMachine<I> {
         event.delta = sub(input.position, seq.press_point);
         event.count = seq.count;
         event.moved = seq.moved;
+        // Touch: `release`, `tap`, `click` (06 §5.8 item 2).
+        if touch {
+            let tap = PointerEvent { kind: PointerEventKind::Tap, ..event };
+            out.push(PointerStep::FollowUp(FollowUp::Tap { event: tap, builtins: !seq.prevented }));
+        }
         out.push(PointerStep::FollowUp(FollowUp::Click {
             event,
             builtins: !seq.prevented,
@@ -688,6 +897,9 @@ impl<I: Copy + PartialEq> PointerMachine<I> {
         tree: &T,
         out: &mut Vec<PointerStep<I>>,
     ) {
+        if cause == CancelCause::WindowBlur {
+            self.touches.clear();
+        }
         let Some(seq) = self.sequence.take() else { return };
         if cause == CancelCause::WindowBlur {
             self.position = None;
@@ -744,13 +956,29 @@ impl<I: Copy + PartialEq> PointerMachine<I> {
 /// The claim decision at the first SLOP crossing (06 §5.6 item 2), walking
 /// up from the press target. Only enabled things claim; a dropped sequence
 /// (disabled press target) can still be claimed for a scroll pan.
-fn decide_claim<T: PointerTree>(tree: &T, seq: &Sequence<T::Id>, space_held: bool) -> Option<Claim<T::Id>> {
+fn decide_claim<T: PointerTree>(
+    tree: &T,
+    seq: &Sequence<T::Id>,
+    space_held: bool,
+    movement: Point,
+) -> Option<Claim<T::Id>> {
     let primary = match seq.button {
         PointerButton::Primary => true,
         PointerButton::Middle => false,
         _ => return None,
     };
     let dropped = seq.capture.is_none();
+    // Touch decides by the movement's dominant axis: a single-axis movable
+    // only along it, and the scroll pan the wheel would take, scrolling
+    // against the finger. Drags, reorders and text selection need a lift
+    // or handles on touch (06 §5.6 item 2, §5.8).
+    let touch = seq.pointer_type == PointerType::Touch;
+    let along_x = movement.x.abs() >= movement.y.abs();
+    let touch_pan = seq.press_target.filter(|_| touch).and_then(|from| {
+        let direction =
+            if along_x { Point { x: -movement.x, y: 0.0 } } else { Point { x: 0.0, y: -movement.y } };
+        tree.touch_pan(from, direction)
+    });
     let mut at = seq.press_target;
     while let Some(id) = at {
         if tree.enabled(id) {
@@ -762,24 +990,39 @@ fn decide_claim<T: PointerTree>(tree: &T, seq: &Sequence<T::Id>, space_held: boo
                         Some(Zone::Resize) if offer.resizable => return claim(ClaimKind::Resize),
                         Some(Zone::Resize) => {}
                         Some(Zone::Rotate) => return claim(ClaimKind::Rotate),
+                        Some(Zone::TextSelection) => {}
+                        Some(Zone::TextCaret) if touch && offer.text_selection => {
+                            return claim(ClaimKind::TextSelection);
+                        }
+                        Some(Zone::TextCaret) => {}
                         None => {}
                     }
                 }
-                if offer.movable {
+                let (x, y) = offer.movable_axes;
+                if offer.movable && (!touch || if along_x { x } else { y }) {
                     return claim(ClaimKind::Move);
                 }
-                if offer.draggable {
-                    return claim(ClaimKind::Drag);
-                }
-                if offer.reorder_child {
-                    return claim(ClaimKind::Reorder);
-                }
-                if offer.text_selection {
-                    return claim(ClaimKind::TextSelection);
+                if !touch || seq.lifted.is_some_and(|c| c.thing == id) {
+                    if offer.draggable && (!touch || seq.lifted.is_some_and(|c| c.kind == ClaimKind::Drag)) {
+                        return claim(ClaimKind::Drag);
+                    }
+                    if offer.reorder_child
+                        && (!touch || seq.lifted.is_some_and(|c| c.kind == ClaimKind::Reorder))
+                    {
+                        return claim(ClaimKind::Reorder);
+                    }
+                    if !touch && offer.text_selection {
+                        return claim(ClaimKind::TextSelection);
+                    }
                 }
             }
-            let pans =
-                if primary { offer.pan.primary || (space_held && offer.pan.space) } else { offer.pan.middle };
+            let pans = if touch {
+                touch_pan == Some(id)
+            } else if primary {
+                offer.pan.primary || (space_held && offer.pan.space)
+            } else {
+                offer.pan.middle
+            };
             if pans {
                 return claim(ClaimKind::ScrollPan);
             }
@@ -844,6 +1087,8 @@ mod tests {
         enabled: bool,
         mounted: bool,
         claims: ClaimOffer,
+        /// The axes a wheel would scroll this thing along, `(x, y)`.
+        scrolls: (bool, bool),
     }
 
     /// 0 root; 1 panel (in 0); 2 button (in 1); 3 other (in 0);
@@ -854,7 +1099,13 @@ mod tests {
 
     impl Tree {
         fn new() -> Self {
-            let node = |parent| Node { parent, enabled: true, mounted: true, claims: ClaimOffer::default() };
+            let node = |parent| Node {
+                parent,
+                enabled: true,
+                mounted: true,
+                claims: ClaimOffer::default(),
+                scrolls: (false, false),
+            };
             let mut nodes =
                 vec![node(None), node(Some(0)), node(Some(1)), node(Some(0)), node(Some(1)), node(Some(2))];
             nodes[4].enabled = false;
@@ -863,6 +1114,11 @@ mod tests {
 
         fn claims(mut self, id: u32, claims: ClaimOffer) -> Self {
             self.nodes[id as usize].claims = claims;
+            self
+        }
+
+        fn scrolls(mut self, id: u32, x: bool, y: bool) -> Self {
+            self.nodes[id as usize].scrolls = (x, y);
             self
         }
     }
@@ -883,6 +1139,17 @@ mod tests {
         }
         fn claims(&self, id: u32) -> ClaimOffer {
             self.nodes.get(id as usize).map(|n| n.claims).unwrap_or_default()
+        }
+        fn touch_pan(&self, from: u32, direction: Point) -> Option<u32> {
+            let mut at = Some(from);
+            while let Some(id) = at {
+                let (x, y) = self.nodes.get(id as usize)?.scrolls;
+                if (direction.x != 0.0 && x) || (direction.y != 0.0 && y) {
+                    return Some(id);
+                }
+                at = self.parent(id);
+            }
+            None
         }
     }
 
@@ -1097,6 +1364,7 @@ mod tests {
     fn claims_follow_the_per_thing_order() {
         let all = ClaimOffer {
             movable: true,
+            movable_axes: (true, true),
             resizable: true,
             draggable: true,
             reorder_child: true,
@@ -1342,13 +1610,15 @@ mod tests {
     }
 
     #[test]
-    fn touch_and_foreign_pointers_are_ignored() {
+    fn a_touch_during_a_mouse_press_and_foreign_pointers_are_ignored() {
         let mut h = Harness::new(Tree::new());
+        h.down(0.0, PointerButton::Primary, 0.0, Some(2));
         let mut touch = input(PointerPhase::Down, PointerButton::Primary, 0.0, 0.0);
         touch.pointer_type = PointerType::Touch;
-        h.machine.down(&touch, 0.0, PressHit::thing(Some(2)), &h.tree, false, &mut h.out);
+        touch.pointer = 5;
+        h.out.clear();
+        h.machine.down(&touch, 0.0, PressHit::thing(Some(3)), &h.tree, false, &mut h.out);
         assert!(h.out.is_empty());
-        h.down(0.0, PointerButton::Primary, 0.0, Some(2));
         let mut other = mv(50.0, 0.0);
         other.pointer = 9;
         h.out.clear();
@@ -1380,9 +1650,139 @@ mod tests {
     #[test]
     fn common_ancestor_needs_a_shared_layer() {
         let mut tree = Tree::new();
-        tree.nodes.push(Node { parent: None, enabled: true, mounted: true, claims: ClaimOffer::default() });
+        tree.nodes.push(Node {
+            parent: None,
+            enabled: true,
+            mounted: true,
+            claims: ClaimOffer::default(),
+            scrolls: (false, false),
+        });
         assert_eq!(common_ancestor(&tree, 5, 4), Some(1));
         assert_eq!(common_ancestor(&tree, 2, 5), Some(2));
         assert_eq!(common_ancestor(&tree, 5, 6), None);
+    }
+
+    fn touch(kind: PointerPhase, pointer: u64, x: f32, y: f32) -> PointerInput {
+        PointerInput {
+            kind,
+            pointer,
+            pointer_type: PointerType::Touch,
+            button: Some(PointerButton::Primary),
+            buttons: if kind == PointerPhase::Up { Vec::new() } else { vec![PointerButton::Primary] },
+            position: Point { x, y },
+            pressure: 1.0,
+            modifiers: Modifiers::default(),
+        }
+    }
+
+    impl Harness {
+        fn touch(
+            &mut self,
+            kind: PointerPhase,
+            pointer: u64,
+            x: f32,
+            y: f32,
+            hit: Option<u32>,
+        ) -> Vec<PointerStep<u32>> {
+            self.out.clear();
+            let i = touch(kind, pointer, x, y);
+            self.machine.input(&i, 0.0, PressHit::thing(hit), &self.tree, false, &mut self.out);
+            if kind == PointerPhase::Down {
+                self.machine.press_dispatched(false, &mut self.out);
+            }
+            self.out.clone()
+        }
+    }
+
+    fn kinds(steps: &[PointerStep<u32>]) -> Vec<String> {
+        steps
+            .iter()
+            .map(|s| match s {
+                PointerStep::Dispatch(e) => {
+                    format!("{:?}{}", e.kind, if e.cancelled { " cancelled" } else { "" })
+                }
+                PointerStep::PressBuiltins { .. } => "PressBuiltins".into(),
+                PointerStep::FollowUp(FollowUp::Tap { builtins, .. }) => {
+                    format!("FollowUp Tap builtins {builtins}")
+                }
+                PointerStep::FollowUp(FollowUp::Click { .. }) => "FollowUp Click".into(),
+                PointerStep::FollowUp(other) => format!("FollowUp {other:?}"),
+                PointerStep::ClaimStart(c) => format!("ClaimStart {:?} {}", c.kind, c.thing),
+                PointerStep::ClaimMove { .. } => "ClaimMove".into(),
+                PointerStep::ClaimEnd { claim, cancelled } => {
+                    format!("ClaimEnd {:?} {cancelled}", claim.kind)
+                }
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_touch_contact_presses_at_once_and_ends_with_release_tap_and_click() {
+        let mut h = Harness::new(Tree::new());
+        assert_eq!(
+            kinds(&h.touch(PointerPhase::Down, 7, 1.0, 1.0, Some(2))),
+            ["Press"],
+            "no built-ins at the press"
+        );
+        assert_eq!(
+            kinds(&h.touch(PointerPhase::Move, 7, 6.0, 1.0, Some(2))),
+            ["Move"],
+            "within the touch SLOP"
+        );
+        assert_eq!(
+            kinds(&h.touch(PointerPhase::Up, 7, 6.0, 1.0, Some(2))),
+            ["Release", "FollowUp Tap builtins true", "FollowUp Click"]
+        );
+        assert!(h.touch(PointerPhase::Move, 8, 9.0, 9.0, Some(3)).is_empty(), "touch never hovers");
+    }
+
+    #[test]
+    fn a_touch_drag_pans_the_scroller_the_wheel_would_take_and_cancels_the_press() {
+        let mut h = Harness::new(Tree::new().scrolls(1, false, true));
+        h.touch(PointerPhase::Down, 7, 1.0, 30.0, Some(2));
+        assert_eq!(
+            kinds(&h.touch(PointerPhase::Move, 7, 2.0, 18.0, Some(2))),
+            ["ClaimStart ScrollPan 1", "Release cancelled", "ClaimMove"]
+        );
+        assert_eq!(
+            kinds(&h.touch(PointerPhase::Move, 7, 2.0, 10.0, Some(2))),
+            ["ClaimMove"],
+            "no more pointer events"
+        );
+        assert_eq!(kinds(&h.touch(PointerPhase::Up, 7, 2.0, 10.0, Some(2))), ["ClaimEnd ScrollPan false"]);
+        // Sideways, nothing scrolls that way: no claim, and the contact still taps.
+        h.touch(PointerPhase::Down, 9, 1.0, 30.0, Some(2));
+        assert_eq!(kinds(&h.touch(PointerPhase::Move, 9, 20.0, 31.0, Some(2))), ["Move"]);
+    }
+
+    #[test]
+    fn a_second_touch_contact_cancels_the_first_press() {
+        let mut h = Harness::new(Tree::new().scrolls(1, false, true));
+        h.touch(PointerPhase::Down, 7, 1.0, 30.0, Some(2));
+        assert_eq!(kinds(&h.touch(PointerPhase::Down, 8, 40.0, 30.0, Some(2))), ["Release cancelled"]);
+        assert!(h.touch(PointerPhase::Down, 9, 60.0, 30.0, Some(2)).is_empty(), "a third contact is ignored");
+        assert!(h.touch(PointerPhase::Move, 7, 1.0, 5.0, Some(2)).is_empty());
+        assert!(h.touch(PointerPhase::Up, 7, 1.0, 5.0, Some(2)).is_empty(), "no tap or click");
+        h.touch(PointerPhase::Up, 8, 40.0, 30.0, Some(2));
+        h.touch(PointerPhase::Up, 9, 60.0, 30.0, Some(2));
+        assert_eq!(
+            kinds(&h.touch(PointerPhase::Down, 10, 1.0, 1.0, Some(2))),
+            ["Press"],
+            "a new sequence starts"
+        );
+    }
+
+    #[test]
+    fn a_touch_claims_a_single_axis_movable_only_along_its_axis() {
+        let sideways = ClaimOffer { movable: true, movable_axes: (true, false), ..ClaimOffer::default() };
+        let mut h = Harness::new(Tree::new().claims(2, sideways));
+        h.touch(PointerPhase::Down, 7, 1.0, 1.0, Some(2));
+        assert_eq!(kinds(&h.touch(PointerPhase::Move, 7, 2.0, 20.0, Some(2))), ["Move"], "a vertical drag");
+        h.touch(PointerPhase::Up, 7, 2.0, 20.0, Some(2));
+        h.touch(PointerPhase::Down, 8, 1.0, 1.0, Some(2));
+        assert_eq!(
+            kinds(&h.touch(PointerPhase::Move, 8, 20.0, 2.0, Some(2))),
+            ["ClaimStart Move 2", "ClaimMove", "Move"]
+        );
     }
 }

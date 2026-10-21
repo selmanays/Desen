@@ -5,7 +5,7 @@
 // u32 fields are Numbers, byte strings are Uint8Array, enums are the spec's
 // kebab-case names, optional values are null.
 
-export const WIRE_VERSION = 2;
+export const WIRE_VERSION = 4;
 export const MAX_NESTING = 256;
 
 export const POINTER_PHASE = ['down', 'move', 'up', 'cancel', 'leave'];
@@ -629,6 +629,8 @@ function writeInput(w, input) {
       w.str(input.url);
       break;
     case 'select-all':
+      w.option(input.token ?? null, (token) => w.varint(token));
+      break;
     case 'back':
       break;
   }
@@ -707,6 +709,8 @@ function readInput(r) {
     case 'deep-link':
     case 'history-back':
       return { type, url: r.str() };
+    case 'select-all':
+      return { type, token: r.option(() => r.varint()) };
     default:
       return { type };
   }
@@ -908,7 +912,7 @@ export function decodeOutput(bytes) {
           damage: r.list(() => ({ x: r.u32(), y: r.u32(), width: r.u32(), height: r.u32() })),
         })),
         requests: r.list(() => readRequest(r)),
-        inputs: r.list(() => ({ id: r.varint(), consumed: r.bool() })),
+        inputs: r.list(() => ({ id: r.varint(), consumed: r.bool(), textInput: r.bool() })),
         schedule: { due: r.option(r.f64), vsync: r.bool() },
         diagnostics: r.list(() => readDiagnostic(r)),
       };
@@ -947,6 +951,7 @@ export function encodeOutput(out) {
       w.list(out.inputs, (i) => {
         w.varint(i.id);
         w.bool(i.consumed);
+        w.bool(i.textInput);
       });
       w.option(out.schedule.due, w.f64);
       w.bool(out.schedule.vsync);
@@ -1054,6 +1059,7 @@ function readRequest(r) {
         position: readPoint(r),
         anchor: readRect(r),
         commands: r.list(() => r.code(EDIT_COMMAND)),
+        token: r.varint(),
       };
     case 'text-input':
       return { type, ...readSession(r) };
@@ -1183,6 +1189,7 @@ function writeRequest(w, q) {
       writePoint(w, q.position);
       writeRect(w, q.anchor);
       w.list(q.commands, (c) => w.code(EDIT_COMMAND, c));
+      w.varint(q.token);
       break;
     case 'text-input':
       writeSession(w, q);

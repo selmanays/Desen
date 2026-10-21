@@ -9,7 +9,7 @@ const PROJECTS_ROOT: &str = "screens/projects.dsn#projects";
 
 fn type_value(p: &mut Direct, path: &str, text: &str) {
     p.press(p.engine.find(path).expect("the visible account input"));
-    p.input(InputKind::SelectAll);
+    p.input(InputKind::SelectAll { token: None });
     p.input(InputKind::Text(TextEvent::Insert { text: text.into() }));
     p.tick();
 }

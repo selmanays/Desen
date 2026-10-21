@@ -1,0 +1,71 @@
+page input
+
+// A general check of a shell's real input: a text field, an area that pans and zooms with contrasting marks
+// on it, and a list that overflows its scroller and only scrolls. Each reads its own settled bounds.
+thing input
+  geometry.size.width: self.responsive.viewport.width
+  geometry.size.height: self.responsive.viewport.height
+  layout.flow: vertical
+  layout.distribution.gap: 12
+  layout.distribution.padding: 16
+  appearance.fill.color: #FFFFFF
+  state.local: { $note: text = "" }
+  structure.screen: true
+
+  thing field
+    geometry.size.width: fill
+    appearance.fill.color: #FFF6D6
+    appearance.border.width: 2
+    appearance.border.color: #C08A00
+    appearance.border.radius: 6
+
+    thing text
+      geometry.size.width: fill
+      layout.distribution.padding: 12
+      content.text.size: 18
+      content.text.fill: #1E1E1E
+      input.value: $note
+      input.type: line
+      accessibility.label: "Note"
+
+  // pans with a drag and zooms with a pinch: its marks are what moves
+  thing canvas
+    geometry.size.width: fill
+    geometry.size.height: fill
+    layout.flow: free
+    appearance.fill.color: #20232A
+    appearance.clipping: true
+    scroll.scrollable: true
+    scroll.axis: both
+    scroll.zoom.min: 0.5
+    scroll.zoom.max: 4
+    scroll.pan.bounds: unbounded
+
+    thing mark
+      geometry.position.x: 24 + mod($index, 4) * 72
+      geometry.position.y: 24 + floor($index / 4) * 72
+      geometry.size: 56
+      appearance.fill.color: mod($index, 2) == 0 ? #FFD400 : #00B3FF
+      appearance.border.radius: 4
+      structure.each: range(16) as $mark, $index
+
+  // overflows its height and only scrolls: no zoom
+  thing list
+    geometry.size.width: fill
+    geometry.size.height: 180
+    layout.flow: vertical
+    appearance.fill.color: #EEF4FF
+    appearance.clipping: true
+    scroll.scrollable: true
+    scroll.axis: vertical
+
+    thing row
+      geometry.size.width: fill
+      geometry.size.height: 40
+      layout.distribution.padding.horizontal: 12
+      layout.distribution.alignment: center
+      appearance.fill.color: mod($index, 2) == 0 ? #FFFFFF : #D9E6FF
+      content.text.value: "Row {$index + 1}"
+      content.text.size: 16
+      content.text.fill: #1E1E1E
+      structure.each: range(30) as $row, $index

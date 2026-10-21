@@ -6,6 +6,7 @@
 //!   [`host::Core`] and rendered through [`raster::Raster`].
 //! - [`pixels`]: pixel buffers and damage in whole pixels.
 //! - [`raster`]: the renderer boundary and the CPU renderer behind it.
+//! - [`update`]: which release an installed app runs (09 §7.4).
 //!
 //! Platform code lives in the shell crates (`desen-shell-web`,
 //! `desen-shell-macos`); this crate has none and no `unsafe`.
@@ -15,3 +16,4 @@
 pub mod host;
 pub mod pixels;
 pub mod raster;
+pub mod update;

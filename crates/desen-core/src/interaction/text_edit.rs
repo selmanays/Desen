@@ -9,8 +9,7 @@
 //! write, dispatch or request.
 //!
 //! The pipeline (I5) applies newlines, case, max-length and NFC; it does
-//! not apply `input.formatting.mask`. Touch selection handles are not
-//! modelled.
+//! not apply `input.formatting.mask`.
 
 use desen_frame::{
     ClipboardCommand, DeleteDirection, DeleteUnit, KeyInput, KeyPhase, Os, Point, Rect, TextEvent,
@@ -158,6 +157,7 @@ enum Unit {
     Grapheme,
     Word,
     Paragraph,
+    Document,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -868,7 +868,9 @@ impl TextInput {
         u: &(impl Segmenter + CharData),
         layout: &impl TextLayoutQuery,
     ) -> EditOutcome {
-        if !self.editing() {
+        if !(self.editing()
+            || matches!(event, TextEvent::Select { .. }) && self.focused && self.config.editable)
+        {
             return EditOutcome::default();
         }
         match event {
@@ -902,6 +904,9 @@ impl TextInput {
                 EditOutcome { selection_changed: true, ..EditOutcome::used() }
             }
             TextEvent::ComposeEnd { text } => {
+                if self.config.secure {
+                    return EditOutcome::default();
+                }
                 let (start, end) = match self.composition.take() {
                     Some(c) => (c.start, c.end),
                     None => self.selection_range(),
@@ -1021,12 +1026,49 @@ impl TextInput {
         outcome
     }
 
-    /// A primary mouse or pen press inside the input (I3 Pointer), or a
-    /// touch tap with `count` 1. `point` is in the input's local px.
+    /// A primary mouse or pen press inside the input (I3 Pointer).
+    /// `point` is in the input's local px.
     pub fn pointer_press(
         &mut self,
         point: Point,
         count: u32,
+        shift: bool,
+        t: f64,
+        u: &(impl Segmenter + CharData),
+        layout: &impl TextLayoutQuery,
+    ) -> EditOutcome {
+        let unit = match count {
+            0 | 1 => Unit::Grapheme,
+            2 => Unit::Word,
+            _ => Unit::Paragraph,
+        };
+        self.pointer_select(point, unit, shift, t, u, layout)
+    }
+
+    /// A touch tap: two taps select a word; three or more select the
+    /// whole value. Composition and selection use the same edit path as
+    /// an ordinary pointer press.
+    pub fn pointer_tap(
+        &mut self,
+        point: Point,
+        count: u32,
+        shift: bool,
+        t: f64,
+        u: &(impl Segmenter + CharData),
+        layout: &impl TextLayoutQuery,
+    ) -> EditOutcome {
+        let unit = match count {
+            0 | 1 => Unit::Grapheme,
+            2 => Unit::Word,
+            _ => Unit::Document,
+        };
+        self.pointer_select(point, unit, shift, t, u, layout)
+    }
+
+    fn pointer_select(
+        &mut self,
+        point: Point,
+        unit: Unit,
         shift: bool,
         t: f64,
         u: &(impl Segmenter + CharData),
@@ -1037,11 +1079,6 @@ impl TextInput {
         }
         let mut outcome = self.finish_composition(t, u);
         let at = self.snap(u, layout.offset_at_point(point));
-        let unit = match count {
-            0 | 1 => Unit::Grapheme,
-            2 => Unit::Word,
-            _ => Unit::Paragraph,
-        };
         let (start, end) = self.unit_at(u, at, unit);
         self.merge_from = None;
         self.goal_x = None;
@@ -1078,14 +1115,40 @@ impl TextInput {
         }
     }
 
+    /// A touch handle moves one endpoint, or the whole collapsed caret.
+    /// The opposite endpoint stays on the grapheme boundary captured when
+    /// the handle was pressed; crossing it reverses the selection.
+    pub fn pointer_handle(
+        &mut self,
+        point: Point,
+        anchor: Option<usize>,
+        t: f64,
+        u: &(impl Segmenter + CharData),
+        layout: &impl TextLayoutQuery,
+    ) -> EditOutcome {
+        if !self.config.editable {
+            return EditOutcome::default();
+        }
+        let mut outcome = self.finish_composition(t, u);
+        let at = self.snap(u, layout.offset_at_point(point));
+        let anchor = anchor.map_or(at, |a| self.snap(u, a));
+        self.drag = None;
+        self.merge_from = None;
+        self.goal_x = None;
+        self.touch_caret(t);
+        outcome.selection_changed |= self.set_selection(anchor, at).selection_changed;
+        outcome.consumed = true;
+        outcome
+    }
+
     /// The press sequence ended.
     pub fn pointer_release(&mut self) {
         self.drag = None;
     }
 
     /// The range of `unit` around `at`: a caret, a UAX #29 word segment,
-    /// or the paragraph between two newlines (the whole value of a `line`
-    /// input).
+    /// the paragraph between two newlines (the whole value of a `line`
+    /// input), or the whole value.
     fn unit_at(&self, seg: &impl Segmenter, at: usize, unit: Unit) -> (usize, usize) {
         let text = self.value.as_str();
         match unit {
@@ -1108,6 +1171,7 @@ impl TextInput {
                 let end = text[at..].find('\n').map_or(text.len(), |i| at + i);
                 (start, end)
             }
+            Unit::Document => (0, text.len()),
         }
     }
 
@@ -1717,6 +1781,12 @@ mod tests {
         let outcome =
             secure.text_event(&TextEvent::Compose { text: "x".into(), cursor: 1 }, 0.0, &U, &layout);
         assert!(!outcome.consumed);
+        let outcome = secure.text_event(&TextEvent::ComposeEnd { text: "x".into() }, 1.0, &U, &layout);
+        assert!(!outcome.consumed && !outcome.value_changed && !outcome.selection_changed);
+        assert_eq!((secure.value(), secure.preedit()), ("", None), "secure IME stays disabled");
+        let outcome = secure.text_event(&TextEvent::Insert { text: "x".into() }, 2.0, &U, &layout);
+        assert!(outcome.consumed && outcome.value_changed, "secure ordinary typing remains enabled");
+        assert_eq!(secure.value(), "x");
     }
 
     #[test]

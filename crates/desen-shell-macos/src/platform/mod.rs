@@ -1,12 +1,16 @@
 //! Everything that touches the Objective-C runtime and the frameworks.
-//! `unsafe` lives only here; every block states why it is sound.
+//! `unsafe` lives only here; every block states why it is sound. The
+//! runtime, Foundation, Quartz, IOSurface and `NSURLSession` halves are the
+//! shared Apple layer's (`desen_shell_apple::platform`), named here as the
+//! shell uses them.
 //!
-//! - [`ffi`]: the raw foreign declarations, the whole foreign surface.
+//! - [`ffi`]: AppKit's raw declarations, and the shared ones.
 //! - [`objc`]: typed message sends, owned references, run-time classes.
 //! - [`foundation`]: strings, arrays, bundles, run loops and timers.
 //! - [`appkit`]: the application, menus, the window, events, settings.
 //! - [`quartz`]: the hosted layer, images, read-backs.
 //! - [`surface`]: frames on screen through reused IOSurfaces.
+//! - [`http`]: binding requests and downloads through `NSURLSession`.
 //! - [`view`]: `DesenView`, which owns the session and shows its frames.
 //! - [`keyboard`]: the view's key presses, releases and modifier keys.
 //! - [`text`]: the view as a text input client of the input methods.
@@ -23,7 +27,6 @@ pub mod appkit;
 pub mod cursor;
 pub mod edit;
 pub mod ffi;
-pub mod file_access;
 pub mod foundation;
 pub mod http;
 pub mod keyboard;

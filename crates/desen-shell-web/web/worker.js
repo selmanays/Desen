@@ -61,7 +61,10 @@ self.onmessage = async ({ data }) => {
         output = null;
         break;
       case 'load':
-        output = engine.load(data.t, data.archive, data.bindings);
+        output = engine.load(data.t, data.archive, data.bindings, data.hash ?? null);
+        break;
+      case 'update':
+        output = engine.update(data.request, data.bytes);
         break;
       case 'send':
         output = engine.send(data.message);
@@ -73,7 +76,10 @@ self.onmessage = async ({ data }) => {
     const transfer = [];
     if (output?.type === 'tick' && output.frame) {
       if (presentation) {
+        // Deliver completed core decisions before uploading the pixels.
+        self.postMessage({ id: data.id, output }, transfer);
         present(output.frame);
+        return;
       } else {
         output.frame.tiles = tiles(output.frame);
         for (const tile of output.frame.tiles) transfer.push(tile.pixels.buffer);

@@ -8061,7 +8061,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 8,
-        meaning: "A context menu request: a secondary press (as a follow-up task, hit-tested again), a touch or pen `long-press` that is not `prevent`ed, or the context key, Menu or shift+F10; the context key targets the focused thing at its bottom-start corner with `type: keyboard` ([06-behavior](../06-behavior.md) §5.9).",
+        meaning: "A context menu request: a secondary press (as a follow-up task, hit-tested again), a touch or pen `long-press` that is not `prevent`ed, a touch `tap` on the focused text input's selected range that is not `prevent`ed (I3), or the context key, Menu or shift+F10; the context of such a `long-press` or `tap` goes to that event's own target, not hit-tested again, with `over` the thing under the position now, and drops when that target no longer receives events; the context key targets the focused thing at its bottom-start corner with `type: keyboard` ([06-behavior](../06-behavior.md) §5.9).",
     },
     SchemaEntry {
         path: "interaction.pointer.position",
@@ -8458,7 +8458,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         arguments: &[],
         payload: Some("{ position: (space: SpaceRef) → Point, type: PointerType, count: number, modifiers: Modifiers, target: thing }"),
         bubbles: true,
-        builtins: &["only on touch: focus (C1), pointer selection (M3), caret placement (I3)"],
+        builtins: &["only on touch: focus (C1), pointer selection (M3), caret placement (I3)", "on the focused text input's selected range the range stays and a `context` follow-up comes instead of the caret placement (I3, P7)"],
         activation: Activation::Yes,
         conventions: &[],
         gesture: false,
@@ -8503,7 +8503,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 2,
-        meaning: "A touch or pen contact held for LONG_PRESS within SLOP. On selectable text the word is selected first. On a drag source or a child of a reorderable the contact lifts the drag instead and `long-press` is not dispatched ([06-behavior](../06-behavior.md) §5.8). The contact then produces no tap or click.",
+        meaning: "A touch or pen contact held for LONG_PRESS within its movement threshold (SLOP_TEXT_CARET for a pending touch caret drag, otherwise SLOP). On selectable text the word is selected first; on the focused text input's selected range the range stays (I3). On a drag source or a child of a reorderable the contact lifts the drag instead and `long-press` is not dispatched ([06-behavior](../06-behavior.md) §5.8). The contact then produces no tap or click.",
     },
     SchemaEntry {
         path: "interaction.gesture.swipe",

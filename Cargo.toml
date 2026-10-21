@@ -6,13 +6,17 @@ members = [
     "crates/desen-render-cpu",
     "crates/desen-shell",
     "crates/desen-shell-web",
+    "crates/desen-shell-native",
+    "crates/desen-shell-apple",
     "crates/desen-shell-macos",
+    "crates/desen-shell-ios",
     "crates/desen-cli",
     "crates/desen-store",
     "services/registry",
     "services/app",
     "app/tests",
     "tools/counting-allocator",
+    "tools/distribution/bundle",
 ]
 
 [workspace.package]
@@ -28,6 +32,8 @@ desen-core = { path = "crates/desen-core" }
 desen-render-cpu = { path = "crates/desen-render-cpu" }
 desen-shell = { path = "crates/desen-shell" }
 desen-shell-web = { path = "crates/desen-shell-web" }
+desen-shell-native = { path = "crates/desen-shell-native" }
+desen-shell-apple = { path = "crates/desen-shell-apple" }
 desen-shell-macos = { path = "crates/desen-shell-macos" }
 
 [workspace.lints.rust]

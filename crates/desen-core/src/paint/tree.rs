@@ -208,6 +208,14 @@ pub struct Text<'a> {
     pub runs: &'a [TextRun<'a>],
     /// The caret while it is lit.
     pub caret: Option<Highlight>,
+    /// Touch selection circles in viewport logical px. Their diameter is
+    /// fixed in viewport px by the engine; ancestor transforms do not scale it.
+    /// They follow authored content in the interaction plane, outside the
+    /// text clip but inside the thing's normal scene clips and effects.
+    pub touch_handles: [Option<Highlight>; 2],
+    /// Endpoint bars in node-local px, with the ordinary caret's dimensions.
+    /// They share the circles' interaction plane and real scene clips/effects.
+    pub touch_carets: [Option<Highlight>; 2],
 }
 
 /// One painted thing. Fields left at their defaults paint nothing.
@@ -301,6 +309,8 @@ pub(crate) struct TextData {
     pub selection_color: Rgba8,
     pub runs: Span,
     pub caret: Option<Highlight>,
+    pub touch_handles: Span,
+    pub touch_carets: Span,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -508,6 +518,23 @@ impl PaintTree {
             });
         }
         let runs = extend(&mut self.runs, runs.into_iter())?;
+        let mut touch_marks = |marks: &[Option<Highlight>; 2]| {
+            if marks.iter().all(Option::is_none) {
+                Ok(Span::default())
+            } else {
+                // Keep both endpoint slots, including an absent endpoint,
+                // so each retains its part id when the range changes.
+                extend(
+                    &mut self.highlights,
+                    marks.iter().map(|h| match h {
+                        Some(h) => Highlight { rect: sanitize_box(h.rect), color: h.color },
+                        None => Highlight { rect: Rect64::default(), color: Rgba8::new(0, 0, 0, 0) },
+                    }),
+                )
+            }
+        };
+        let touch_handles = touch_marks(&text.touch_handles)?;
+        let touch_carets = touch_marks(&text.touch_carets)?;
         Ok(TextData {
             clip: text.clip.map(sanitize_box),
             backgrounds,
@@ -515,6 +542,8 @@ impl PaintTree {
             selection_color: text.selection_color,
             runs,
             caret: text.caret.map(|h| Highlight { rect: sanitize_box(h.rect), color: h.color }),
+            touch_handles,
+            touch_carets,
         })
     }
 

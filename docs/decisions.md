@@ -1,6 +1,6 @@
 # Desen Decisions
 
-Son güncelleme: 2026-10-10
+Son güncelleme: 2026-10-18
 
 ## Amaç
 
@@ -32,6 +32,7 @@ Adım adım akışlar: [flows.md](flows.md).
 10. **Design package Desen diliyle yazılır.** `desen.package/` klasöründe `.dsn` dosyaları bulunur: `package.dsn`, `contract.dsn`, `types.dsn`, `variables/`, `pages/`, `templates/`, `samples/`, ayrıca `assets/`. Kurallar [language.md](language.md)'dedir.
 11. **Binding, data ve action'lardan oluşur; ilk bağlantı türü HTTP.** Contract "ne lazım" der, `bindings.json` "nereden gelir". Sol tarafı Desen yazar, sağ tarafı geliştirici doldurur. Tasarımcı status'leri tasarlar; engine status'ü HTTP cevabından çıkarır.
 12. **Uygulama kendine uyan en son tasarımı alır.** Her açılışta kendi binding'leri ve engine'iyle çalışan en son sürümü Desen'den ister; repodaki kopya ilk açılış ve offline durum içindir.
+    Native uygulamada yeni binding yapılandırması veya engine gerektiren build platformun dağıtım kanalından verilir; iOS App Store dağıtımında kullanıcı yeni uygulama sürümünü kurar. Bu olana kadar eski kurulum kendi uyumlu tasarım sürümlerini alır. Yeni build'in kaydı eski build'in binding'lerini değiştirmez ([release](language/09-engine-publish-security.md) §10.3).
 13. **İlk renderer CPU'da çizer.** Core her thing'i beş draw part'a indirir: rect, text, image, path, layer. Saf Rust bir CPU renderer bunları çizer; her platformda ince bir shell onu ekrana bağlar. İlk shell web'dir; web'de çalıştığı onaylanınca macOS gelir ve testler tüm ortamlarda paralel çalışır. GPU renderer aynı part'larla eklenir ve ticari bir mobil yayından önce şarttır, çünkü telefonda sınırı piksel boyamak koyar. Web'de core ile renderer tarayıcının ana thread'ini bırakıp bir Worker'da çalışır.
 14. **Desen dilinde her şey bir property'dir.** Tek node keyword'ü `thing`'dir. Bir thing'in görünümü, davranışı, state'i ve template ya da instance oluşu birer property satırıdır; ayrı bloklar yoktur. Property adları ontology path'leridir. Dili sadece core okur.
 15. **Evrensel etkileşimleri engine sağlar.** Enter ile onaylamak, Tab ile focus değiştirmek, metin seçmek, kopyala-yapıştır, scroll ve zoom gibi bilgisayar kullanmanın evrensel yolları capability'lerin yerleşik davranışıdır. Tasarımcı bunları tasarlamaz; bir thing'e ilgili capability verildiğinde kendiliğinden gelir. Davranışlar platformu izler: web shell tarayıcıyı, native shell'ler işletim sistemini; işletim sisteminin kullanıcı ayarları (çift tıklama süresi, tuş tekrarı gibi) engine'e iletilir. Input'larda ve seçilebilir metinde platformun kendi edit menüsü gelir. Platform hissini değiştiren ayarlar (imleç yanıp sönmesi, scroll ivmesi, sınırda sekme) tasarımcıya açık değildir.
@@ -46,3 +47,5 @@ Adım adım akışlar: [flows.md](flows.md).
 [Page ile Thing ayrımı](decisions/page-workspaces.md): boş çalışma alanı Thing oluşturmaz; screen rolü tasarımcıya aittir.
 
 [Desen App kaynak sınırı](decisions/app-source-boundary.md): tasarımcı uygulaması `app/` alanında, genel motor ve geliştirici sistemleri ayrı kaynak alanlarında geliştirilir.
+
+[Native shell ve platform yayını](decisions/native-shell-publication.md): ortak iOS shell, build başına uyumlu Desen güncellemesi ve App'in Publish hedefleri için 18 Ekim kapsamı ve kabulü.

@@ -84,6 +84,12 @@ pub(crate) struct Checkpoint {
 }
 
 impl Requests {
+    /// Whether the handle of request `id` is in the ledger and no state
+    /// holds it as the last transaction committed.
+    pub(crate) fn unheld(&self, id: u64) -> bool {
+        self.handles.get(&id).is_some_and(|handle| handle.references == 0)
+    }
+
     /// About how many heap bytes the requests' tables hold, each at its
     /// element size, and the two release sets they share with handles. A
     /// canvas runs no task, so it opens no request: the tables' entries are

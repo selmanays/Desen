@@ -351,17 +351,23 @@ fn select<T: ScrollTree>(input: &WheelInput, raw: Point, hit: Option<T::Id>, tre
     if input.modifiers.ctrl || input.modifiers.cmd {
         return zoom_target(hit, tree).map_or(Latch::Nothing, Latch::Zoom);
     }
-    let direction = shifted(input, raw);
+    pan_target(shifted(input, raw), hit, tree).map_or(Latch::Nothing, Latch::Scroll)
+}
+
+/// The scroller that takes a scroll in `direction` from `hit`: the
+/// innermost one that can move that way or does not chain (S8). A touch
+/// scroll pan takes the scroller the wheel would (06 §5.6 item 2).
+pub fn pan_target<T: ScrollTree>(direction: Point, hit: Option<T::Id>, tree: &T) -> Option<T::Id> {
     let mut at = hit;
     while let Some(id) = at {
         if let Some(scroller) = tree.scroller(id)
             && (scroller.can_move(direction) || !scroller.chain)
         {
-            return Latch::Scroll(id);
+            return Some(id);
         }
         at = tree.parent(id);
     }
-    Latch::Nothing
+    None
 }
 
 /// The innermost ancestor-or-self of `hit` whose zoom the user may change

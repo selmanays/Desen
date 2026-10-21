@@ -66,8 +66,12 @@ export class WorkerEngine {
     });
   }
 
-  load(t, archive, bindings = null) {
-    return this.command({ type: 'load', t, archive, bindings });
+  load(t, archive, bindings = null, hash = null) {
+    return this.command({ type: 'load', t, archive, bindings, hash });
+  }
+
+  update(request, bytes = new Uint8Array(0)) {
+    return this.command({ type: 'update', request, bytes });
   }
 
   send(message) {

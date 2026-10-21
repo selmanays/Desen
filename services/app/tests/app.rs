@@ -1111,3 +1111,173 @@ fn symbolic_project_parent_and_metadata_links_are_refused() {
         200
     );
 }
+
+fn app_publication_files(identity: &str) -> Files {
+    let files = BTreeMap::from([
+        (
+            "package.dsn".into(),
+            format!(
+                "desen 1\n\npackage {identity}\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: home\n"
+            )
+            .into_bytes(),
+        ),
+        (
+            "pages/home.dsn".into(),
+            b"page home\n\nthing home\n  geometry.size: 100\n  structure.screen: true\n".to_vec(),
+        ),
+    ]);
+    let pairs = files.into_iter().collect::<Vec<_>>();
+    let (package, diagnostics) = desen_core::syntax::parse_package(&pairs);
+    assert!(!diagnostics.iter().any(|d| d.severity == desen_core::diag::Severity::Error), "{diagnostics:?}");
+    desen_core::syntax::format_package(&package.unwrap())
+        .into_iter()
+        .map(|(path, text)| (path, text.into_bytes()))
+        .collect()
+}
+
+#[test]
+fn publish_targets_persist_with_the_project_and_reach_only_their_platforms() {
+    let fixture = Fixture::configured(true);
+    let (_, ada) = fixture.login("ada@example.test", None);
+    let (_, lin) = fixture.login("lin@example.test", None);
+    let project = fixture.create_files(&ada, &app_publication_files("ada/notes"));
+    let id = text(&project, "id");
+    let targets = format!("/app/v1/projects/{id}/targets");
+    let choose = |cookie: &str, chosen: &str| {
+        let body = Json::Object(vec![("targets".into(), json::parse(chosen).unwrap())]);
+        fixture.app.handle(&request("PUT", &targets, Some(cookie), body))
+    };
+    let read = |cookie: &str| fixture.app.handle(&request("GET", &targets, Some(cookie), Json::Null));
+    // Until the designer chooses, a project publishes for the web.
+    assert_eq!(
+        value(&read(&ada)),
+        json::parse(r#"{"web":true,"macos_app":false,"macos_package":false,"ios":false}"#).unwrap()
+    );
+    assert_eq!(read(&lin).status, 404, "another account's project");
+    assert_eq!(choose(&lin, r#"{"web":true,"macos_app":true,"macos_package":true,"ios":true}"#).status, 404);
+    assert_eq!(choose(&ada, r#"{"web":true}"#).status, 422);
+    assert_eq!(choose(&ada, r#"{"web":true,"macos_app":1,"macos_package":true,"ios":true}"#).status, 422);
+    assert_eq!(fixture.app.handle(&request("POST", &targets, Some(&ada), Json::Null)).status, 405);
+    let publish = |cookie: &str, revision: &Json| {
+        let body = Json::Object(vec![("revision".into(), revision.clone())]);
+        fixture.app.handle(&request("POST", &format!("/app/v1/projects/{id}/publish"), Some(cookie), body))
+    };
+    let revision = project.get("revision").unwrap().clone();
+    let none = choose(&ada, r#"{"web":false,"macos_app":false,"macos_package":false,"ios":false}"#);
+    assert_eq!(none.status, 200);
+    assert_eq!(publish(&ada, &revision).status, 422, "nothing to publish for");
+    let chosen = r#"{"web":false,"macos_app":false,"macos_package":true,"ios":true}"#;
+    assert_eq!(value(&choose(&ada, chosen)), json::parse(chosen).unwrap());
+    // The choice is kept with the project, beside its name: the service
+    // opened again from its folder reads it for a new session.
+    let reopened = App::open(&fixture.path, Config::new(ORIGIN)).unwrap();
+    let (_, later) = login_at(&reopened, "ada@example.test");
+    let again = reopened.handle(&request("GET", &targets, Some(&later), Json::Null));
+    assert_eq!(value(&again), json::parse(chosen).unwrap());
+    let listed = value(&reopened.handle(&request("GET", "/app/v1/projects", Some(&later), Json::Null)));
+    let Json::Array(listed) = listed else { panic!("projects are a list") };
+    assert_eq!(listed[0].get("name"), Some(&Json::String("Design".into())), "the name stays");
+
+    // Publishing reads the targets and writes nothing to the project record.
+    let record_path = fixture
+        .path
+        .join("accounts")
+        .join(account_id(&fixture, &ada))
+        .join("metadata")
+        .join(format!("{id}.json"));
+    let record = fs::read(&record_path).unwrap();
+    let first = publish(&ada, &revision);
+    assert_eq!(first.status, 201, "{}", String::from_utf8_lossy(&first.body));
+    assert_eq!(fs::read(&record_path).unwrap(), record);
+    let receipt = value(&first);
+    assert_eq!(
+        receipt.get("targets"),
+        Some(&Json::Array(vec![Json::String("macos".into()), Json::String("ios".into())]))
+    );
+    assert_eq!(
+        receipt.get("outputs"),
+        Some(&json::parse(chosen).unwrap()),
+        "the outputs it was published for"
+    );
+    let registry = desen_registry::Registry::open(fixture.path.join("registry")).unwrap();
+    let bindings = br#"{"desen":1,"package":"ada/notes"}"#;
+    let build = registry.register("ada/notes", "1.0.0", bindings).unwrap();
+    let released = |platform| registry.released("ada/notes", "1.0.0", &build.bindings_hash, Some(platform));
+    assert_eq!(released("ios").unwrap().version, text(&receipt, "version"));
+    assert_eq!(released("macos").unwrap().version, text(&receipt, "version"));
+    assert!(released("web").is_err(), "the web was not chosen");
+
+    // A record the service cannot read publishes nothing.
+    fs::write(&record_path, br#"{"name":"Design","targets":{"web":"yes"}}"#).unwrap();
+    assert_eq!(publish(&ada, &revision).status, 500);
+    assert_eq!(registry.get("ada/notes", None).unwrap().version, text(&receipt, "version"), "no new version");
+    fs::write(&record_path, &record).unwrap();
+
+    // The published archive is the account's real output to download, by its identity and version.
+    let archive = |cookie: &str, identity: &str, version: &str| {
+        let target = format!("/app/v1/publications/{identity}/{version}/archive-file");
+        fixture.app.handle(&request("GET", &target, Some(cookie), Json::Null))
+    };
+    let downloaded = archive(&ada, "ada/notes", text(&receipt, "version"));
+    assert_eq!(downloaded.status, 200, "{}", String::from_utf8_lossy(&downloaded.body));
+    let downloaded = value(&downloaded);
+    assert_eq!(text(&downloaded, "name"), format!("ada-notes-{}.dsnpkg", text(&receipt, "version")));
+    let bytes =
+        |file: &Json| desen_core::base::base64::decode(text(file.get("content").unwrap(), "data")).unwrap();
+    let first_archive = registry.get("ada/notes", Some(text(&receipt, "version"))).unwrap().archive;
+    assert_eq!(bytes(&downloaded), first_archive);
+    assert_eq!(archive(&lin, "ada/notes", text(&receipt, "version")).status, 404, "another account");
+    assert_eq!(archive(&ada, "ada/notes", "9.9.9").status, 404, "a version that is not there");
+    assert_eq!(archive(&ada, "ada/missing", "1.0.0").status, 404);
+    assert_eq!(
+        fixture
+            .app
+            .handle(&request("GET", "/app/v1/publications/ada/notes/1.0.0", Some(&ada), Json::Null))
+            .status,
+        404
+    );
+    let post = request(
+        "POST",
+        &format!("/app/v1/publications/ada/notes/{}/archive-file", text(&receipt, "version")),
+        Some(&ada),
+        Json::Null,
+    );
+    assert_eq!(fixture.app.handle(&post).status, 405);
+
+    // The project then publishes as another package: the first one's archive stays its own.
+    let renamed = app_publication_files("ada/other");
+    let body =
+        Json::Object(vec![("revision".into(), revision.clone()), ("files".into(), encode_files(&renamed))]);
+    let saved = fixture.app.handle(&request("PUT", &format!("/app/v1/projects/{id}"), Some(&ada), body));
+    assert_eq!(saved.status, 200, "{}", String::from_utf8_lossy(&saved.body));
+    let other = publish(&ada, value(&saved).get("revision").unwrap());
+    assert_eq!(other.status, 201, "{}", String::from_utf8_lossy(&other.body));
+    assert_eq!(text(&value(&other), "identity"), "ada/other");
+    assert_eq!(text(&value(&other), "version"), text(&receipt, "version"), "both start at the same version");
+    assert_eq!(bytes(&value(&archive(&ada, "ada/notes", text(&receipt, "version")))), first_archive);
+    let other_archive = registry.get("ada/other", Some(text(&value(&other), "version"))).unwrap().archive;
+    assert_eq!(bytes(&value(&archive(&ada, "ada/other", text(&value(&other), "version")))), other_archive);
+    assert_ne!(first_archive, other_archive);
+}
+
+/// Signs in to `app` (a service opened again from the same folder).
+fn login_at(app: &App, email: &str) -> (Json, String) {
+    let reply = app.handle(&request(
+        "POST",
+        "/app/v1/login",
+        None,
+        Json::Object(vec![
+            ("email".into(), Json::String(email.into())),
+            ("password".into(), Json::String(PASSWORD.into())),
+        ]),
+    ));
+    assert_eq!(reply.status, 200, "{}", String::from_utf8_lossy(&reply.body));
+    let cookie =
+        reply.headers.iter().find(|(name, _)| name == "Set-Cookie").unwrap().1.split(';').next().unwrap();
+    (value(&reply), cookie.to_owned())
+}
+
+fn account_id(fixture: &Fixture, cookie: &str) -> String {
+    let user = value(&fixture.app.handle(&request("GET", "/app/v1/current-user", Some(cookie), Json::Null)));
+    text(&user, "id").to_owned()
+}

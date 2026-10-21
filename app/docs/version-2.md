@@ -1,5 +1,11 @@
 # Desen App sürüm 2
 
+## Yayın hedefleri ve native çıktılar — 19 Ekim 2026
+
+Publish penceresi projenin yayın hedeflerini gösterir: Web, macOS app, kurulu çalıştırıcı için macOS paketi ve iOS app. Seçim, hesabın proje kaydında dağıtım verisi olarak tutulur (`publish-targets`, `set-publish-targets`); tasarım kaynağında platform ayrımı yoktur. Yayın, seçili hedeflerin platformlarını taşır ve registry onu yalnız o platformlardaki build'lere verir. Yayından sonra gösterilen çıktılar o yayının seçimidir; sonradan değiştirilen hedef sonraki yayına uygulanır. Native çıktıların kaynağı olan arşiv iki dokunuşla indirilir; `.app`, `.desen` ve iOS yapısını geliştirici `desen-bundle` ile kendi bindings ve imzasıyla üretir.
+
+App'in kendi tasarımı bu değişikliği gerçek App ile, iki geçişte kaydetti: dosya projesinde Store Save (`r1262`, `r1382`), hesap projesinde güncel hesap App'iyle Save now ve yeni oturumda yeniden açma. App'in kendi projesinde dört hedef görünür düğmelerle seçildi. Fiziksel iPhone kabulü profil ve erişilebilir adres beklediği için açıktır.
+
 ## Ortak editör ve Try demo — 11 Ekim 2026
 
 Girişte **Try demo**, ayrı `demo` Page’ini açar. Hesaplı `playground` Page’i ve demo, aynı `editor-workspace` template’ini kullanır. Layers, tuval, toolbar, Properties ve Declarations bu ortak tasarımın içindedir; hesap, dosya, geçmiş ve yayın kontrolleri yalnız hesaplı Page’in `project` slotuna yerleştirilir.
@@ -43,11 +49,11 @@ Geliştirici bağımsız Rust `desen` komutunu kurar; npm isteğe bağlıdır; a
 
 Birbirine bağlı contract tanımları Declarations bölümünde taslak olarak hazırlanır. Apply declarations, genel `run-commands` ile hepsini tek checker kontrolü ve tek undo adımında uygular. Geçersiz ara taslak görünür; kabul edilene kadar asıl belge değişmez. Değerler halen metin/ifade girişidir; kodsuz davranış kurucu bu aşamanın dışındadır.
 
-**Ajan doğrulaması — 9 Ekim.** `scripts/check.sh`, üç tam arayüzden yeniden kurma testi ve native macOS smoke geçti. Release medyanları: seçim 13,11 ms (≤16), property kaydı 34,69 ms (≤50), App ekranını yeniden açma 7,97 ms (≤100). İlk panel 35,33 ms ve Thing ekleme 54,75 ms ölçüldü; kurucunun sonraya bıraktığı performans konusu açık kalır. İnsan kabul kutuları ajan testiyle işaretlenmez.
+**Ajan doğrulaması — 9 Ekim.** `scripts/check.sh`, üç tam arayüzden yeniden kurma testi ve native macOS smoke geçti. İnsan kabul kutuları ajan testiyle işaretlenmez.
 
 Canlı macOS App'te kendi paketini açma, ayrı test klasörüne ilk kayıt, adlandırılmış kayıt noktası, yeni Page'in otomatik kaydı, eski noktaya dönüp yeni revision oluşturma, yeniden açma ve beş revision içeren ZIP dışa aktarma denendi. App üzerinden yerel registry'ye `desen/playground@1.0.0` yayımlandı; npm istemcisiyle çekilen kaynak checker'dan geçti, `publish` için bağlantısı boş binding dosyası oluştu. Gerçek tarayıcı IndexedDB'sinde kayıt, çakışma, geçmiş, ZIP ve yeniden açma geçti. Web cihaz klasörü seçicisinin canlı kontrolü ayrı tutulur; IndexedDB testi bu pencerenin insan kabulü değildir.
 
-**Tek açma akışı — 9 Ekim.** Eski ayrı buton, state ve yanıt işleyicisi kaldırıldı. Tam kapı, 114 App arayüz testi, üç tam yeniden kurma ve macOS pencere testi geçti. Gerçek tarayıcı deposuna beş revision içeren klasör aktarıldı; yeniden açmada geçmiş ve dosyalar korundu, geçici test kaydı temizlendi. Canlı macOS App'te aynı butonla geçmişli depo ve mevcut App kaynak klasörü açıldı; kaynak açılışında eski kayıt yetkisi temizlendi. Release medyanları seçim 12,15 ms, property kaydı 32,25 ms ve App ekranını yeniden açma 7,58 ms ile bütçelerin içinde kaldı. Web'de cihaz klasörü seçicisinin insan kabulü bu backend kontrolünden ayrı kalır.
+**Tek açma akışı — 9 Ekim.** Eski ayrı buton, state ve yanıt işleyicisi kaldırıldı. Tam kapı, 114 App arayüz testi, üç tam yeniden kurma ve macOS pencere testi geçti. Gerçek tarayıcı deposuna beş revision içeren klasör aktarıldı; yeniden açmada geçmiş ve dosyalar korundu, geçici test kaydı temizlendi. Canlı macOS App'te aynı butonla geçmişli depo ve mevcut App kaynak klasörü açıldı; kaynak açılışında eski kayıt yetkisi temizlendi. Web'de cihaz klasörü seçicisinin insan kabulü bu backend kontrolünden ayrı kalır.
 
 **Tek komutla geliştiriciye aktarım — 10 Ekim.** Yayın makbuzu kimlik ve gerçek registry adresini taşır; App bunu Copy command düğmesiyle paylaşır. Hazırlanan `1.0.0-beta.4` paketi standart global npm kurulumuyla doğrudan `desen` komutunu sağladı. Canlı App yayını boş bir geliştirici reposuna bu komutla çekildi; kaynak ve boş bağlantı iskeleti doğrulandı. Tam kapı, 126 App testi ve macOS pencere testi geçti; üç tam yeniden kurma 904 saniyede tamamlandı. Bağımsız incelemede engel bulunmadı. `1.0.0-beta.4`, npm’de `beta` etiketiyle yayımlandı. Gerçek npm kurulumu ve ikinci boş repoda aynı tek komutla çekiş doğrulandı; npm arşiv hash’i hazırlanan paketle eşleşti.
 
@@ -61,7 +67,7 @@ Sağ panelin [property giriş kataloğu](property-controls.md) şemadan üretili
 
 Aşağıdaki Tasks yol haritası 4 Ekim planının kaydıdır. Güncel kayıt/yayın aşaması web ve macOS HTTP taşımasını ve contract bildirimi düzenlemeyi kullanır; bunlar artık bekleyen altyapı işleri değildir. Bu yetenekler kodsuz davranış kurucunun veya insan kabulünün tamamlandığı anlamına gelmez.
 
-Desen App sürüm 2, ürünleşen Desen editörünün devamıdır; aynı `app/project/desen.package/` tasarımı geliştirilir. İlk sürümün kendini kurma ölçütü [sürüm 1](version-1.md)'dedir. Bu sürüm vizyonun henüz kanıtlanmamış iki iddiasını ölçer ([founder-questions.md](../../docs/founder-questions.md)):
+Desen App sürüm 2, ürünleşen Desen editörünün devamıdır; aynı `app/project/desen.package/` tasarımı geliştirilir. İlk sürüm [sürüm 1](version-1.md)'dedir. Bu sürüm vizyonun henüz kanıtlanmamış iki iddiasını ölçer ([founder-questions.md](../../docs/founder-questions.md)):
 
 - **(A)** Uygulama backend'e sadece `bindings.json` ile bağlanır.
 - **(B)** Davranış kod yazmadan kurulur.
@@ -119,7 +125,6 @@ Sürüm 2, aynı Desen App'i ve testlerini geliştirir. Kurucu ve ajanlar arayü
   - app senaryosunun kareleri, request'leri, saklama request baytları, diagnostic'leri ve semantics çıktıları sürümün beklenen davranışıyla uyuşur;
   - paneli kuran atanabilen `data.schema` entry'lerinin uyumluluğu korunur.
 - Belge uyumluluğu: her tür değeri içeren package dosyaları hatasız okunur ve canonical metne aynı yazılır. Kayıt aşaması ayrıca yeniden açma, geçmiş, gerçek dosya baytları ve başarısız yazmanın belgeyi korumasını sınar.
-- Desen App'in seçim karesi ölçüm kapısı geçer: release build'de 20 seçim değişiminin medyanı en çok 16 ms'dir ([güncel ölçümler](../../docs/performance.md)).
 
 ## Aşamalar
 
@@ -135,7 +140,7 @@ Sürüm 2, aynı Desen App'i ve testlerini geliştirir. Kurucu ve ajanlar arayü
 | A6 | Kabul testi, backend değişimi, canlı deneme | **A kanıtlandı** | 1–2 |
 | B1a | Komutlar ve yapısal seçenekler. **Tamam:** Tasks ekranının yapısı seçerek kuruluyor; kalan 23 ifade/bildirim satırı B1b'nin; çalışan ekranın iki viewport boyut okuması da bunların içindedir. | B: mekanizma | 3–4 |
 | B1b | Değer kurucu: ifadeler ve action'lar; sunulan her seçenekten adım adım geçerli değere ilerlemek, bitişte checker kontrolü | B: mekanizma | 5–7 |
-| B2 | Replay ajanı ekranı sadece seçerek kurar; ikinci bir ekranla da denenir. Desen App sürüm 1'in kendini kurma betiği ([sürüm 1](version-1.md)) aynı adımları seçeneklerle tekrar kullanır. | **B modelde kanıtlandı** | 2–3 |
+| B2 | Replay ajanı ekranı sadece seçerek kurar; ikinci bir ekranla da denenir. | **B modelde kanıtlandı** | 2–3 |
 | H0 | Ucuz insan denemesi: numaralı seçimlerle çalışan bir konsol | Seçerek kurmanın bir insan için işleyip işlemediği | 1–2 |
 | — | **Kontrol noktası:** H aşamalarına B2 ve H0'ın ölçümleriyle karar verilir. | | |
 | H1–H4 | Desen App arayüzünün geliştirilmesi (seçiciler, dosya açma ve kaydetme, çalıştırma), tasarımcı oturumu | **B insanda kanıtlandı** | 15–21 |

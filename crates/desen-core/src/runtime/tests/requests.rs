@@ -678,3 +678,80 @@ fn contract_file_results_keep_binary_bytes_and_reject_bad_base64() {
     assert_eq!(h.state(s, "received"), Value::File(file));
     assert!(h.diagnostics().iter().any(|d| d.starts_with("R7301")));
 }
+
+/// A page that keeps a directory handle in a state and gives it to a
+/// drawing through `expand`'s scope; it also reads the handle's result.
+/// The large list leaves the drawing room to be kept.
+const HANDLE_PAGE: &str = r##"page app
+
+thing app
+  structure.screen: true
+  layout.flow: vertical
+  state.local: { $h: handle<map<file>>? }
+  state.derived: {
+    $parsed = parse-package({ package.dsn: "desen 1\n\npackage test/inner\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: inner\n", "pages/inner.dsn": "page inner\n\nthing inner\n  structure.screen: true\n  state.local: \{ $h: handle<map<file>>? \}\n  state.derived: \{ $held = $h == none ? \"none\" : \"held\" \}\n  content.text.value: $held\n" }),
+    $problems = count($parsed.diagnostics) + count(check($parsed.document).diagnostics),
+    $drawn = expand($parsed.document, "pages/inner.dsn#inner", { environment: {}, modes: {}, arguments: {}, states: { "pages/inner.dsn#inner@state.local:$h": $h }, data: {}, statuses: {}, forced: {}, now: time("2026-01-01T00:00:00Z"), seed: 0 }),
+    $innerShows = $drawn[0].properties["content.text.value"],
+    $files = $h.result,
+    $ballast = range(100000),
+  }
+
+  thing open
+    interaction.pointer.click: set $h = invoke system.directory.open()
+
+  thing drop
+    interaction.pointer.click: set $h = none
+"##;
+
+/// A file a request delivered lives as long as something holds it: when the
+/// page lets the handle go, a drawing that `expand` keeps for the old scope
+/// does not keep the request, its result or the files' bytes (08 §9.1: a
+/// kept drawing changes no result). The drawing itself may come back only
+/// by opening its tree again.
+#[test]
+fn a_kept_drawing_does_not_keep_the_files_of_a_handle_the_page_let_go() {
+    let mut h = Harness::launch(&package("app", &[("pages/app.dsn", HANDLE_PAGE)]));
+    let root = h.find("screens/app.dsn#app");
+    let (open, drop_handle) = (h.find("screens/app.dsn#app/open"), h.find("screens/app.dsn#app/drop"));
+    let read = |h: &mut Harness| {
+        h.state(root, "ballast");
+        h.state(root, "innerShows")
+    };
+    assert_eq!(h.state(root, "problems"), Value::Number(0.0), "the inner package checks clean");
+    assert_eq!(read(&mut h), Value::text("none"));
+    h.click(open);
+    assert_eq!(read(&mut h), Value::text("held"));
+    let delivered = |reference: u64, name: &str, bytes: &[u8]| {
+        let file = ReplyValue::File(File {
+            reference,
+            name: name.to_string(),
+            mime_type: "application/octet-stream".to_string(),
+            size: bytes.len() as u64,
+            bytes: Some(bytes.to_vec()),
+        });
+        (name.to_string(), file)
+    };
+    let files =
+        ReplyValue::Record(vec![delivered(11, "a.bin", &[1, 2, 3]), delivered(12, "b.bin", &[4, 5, 6])]);
+    reply(&mut h, 1, DataPart::End { value: files });
+    assert_eq!(read(&mut h), Value::text("held"), "the drawing holds the handle");
+    // Only weak references to the delivered files stay with the test.
+    let weak: Vec<crate::value::WeakFileRef> = match h.state(root, "files") {
+        Value::Record(record) => record
+            .iter()
+            .map(|(_, value)| match value {
+                Value::File(file) => file.downgrade(),
+                other => panic!("a file, got {other:?}"),
+            })
+            .collect(),
+        other => panic!("the handle's files, got {other:?}"),
+    };
+    assert_eq!(weak.len(), 2);
+    assert!(weak.iter().all(|w| w.upgrade().is_some()), "the page holds its files");
+    h.click(drop_handle);
+    assert_eq!(h.state(root, "files"), Value::None);
+    assert_eq!(read(&mut h), Value::text("none"));
+    assert!(weak.iter().all(|w| w.upgrade().is_none()), "a file outlived the handle the page let go");
+    assert!(h.diagnostics().is_empty(), "{:#?}", h.diagnostics());
+}

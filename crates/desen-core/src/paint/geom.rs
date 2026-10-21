@@ -69,6 +69,28 @@ pub(crate) fn multiply(a: &Matrix, b: &Matrix) -> Matrix {
     m
 }
 
+pub(crate) fn inverse(m: &Matrix) -> Option<Matrix> {
+    let c00 = m[4] * m[8] - m[5] * m[7];
+    let c01 = m[5] * m[6] - m[3] * m[8];
+    let c02 = m[3] * m[7] - m[4] * m[6];
+    let det = m[0] * c00 + m[1] * c01 + m[2] * c02;
+    if det == 0.0 || !det.is_finite() {
+        return None;
+    }
+    let out = [
+        c00 / det,
+        (m[2] * m[7] - m[1] * m[8]) / det,
+        (m[1] * m[5] - m[2] * m[4]) / det,
+        c01 / det,
+        (m[0] * m[8] - m[2] * m[6]) / det,
+        (m[2] * m[3] - m[0] * m[5]) / det,
+        c02 / det,
+        (m[1] * m[6] - m[0] * m[7]) / det,
+        (m[0] * m[4] - m[1] * m[3]) / det,
+    ];
+    out.iter().all(|x| x.is_finite()).then_some(out)
+}
+
 /// f64 → f32, round to nearest, ties to even (Rust's `as` conversion). NaN
 /// becomes 0 and values beyond the f32 range saturate, so a Frame never
 /// carries a non-finite number.

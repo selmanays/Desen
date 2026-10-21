@@ -8,7 +8,7 @@ use desen_frame::{Point, Rect};
 
 use crate::interaction::focus::{FocusScope, FocusTree};
 use crate::interaction::pointer::{ClaimOffer, PointerTree};
-use crate::interaction::scroll::{ScrollTree, Scroller};
+use crate::interaction::scroll::{ScrollAxis, ScrollTree, Scroller, pan_target};
 use crate::layout::{self, Direction, SpaceRef};
 
 use super::facts::ScrollSources;
@@ -108,12 +108,22 @@ impl PointerTree for Tree<'_> {
         let selectable = facts.selectable && entry.text.is_some_and(|s| !s.kind.is_input());
         ClaimOffer {
             movable: facts.editable_subtree && facts.movable.is_some(),
+            movable_axes: match facts.movable {
+                Some(ScrollAxis::Horizontal) => (true, false),
+                Some(ScrollAxis::Vertical) => (false, true),
+                Some(ScrollAxis::Both) => (true, true),
+                None => (false, false),
+            },
             resizable: facts.editable_subtree && facts.resizable.is_some(),
             draggable: false,
             reorder_child: false,
             text_selection: text_input || selectable,
             pan: facts.scroll.map(|s| s.pan).unwrap_or_default(),
         }
+    }
+
+    fn touch_pan(&self, from: ThingId, direction: Point) -> Option<ThingId> {
+        pan_target(layout::Point::new(f64::from(direction.x), f64::from(direction.y)), Some(from), self)
     }
 }
 

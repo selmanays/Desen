@@ -29,6 +29,10 @@ pub struct Cloud {
     pub project: Option<Json>,
     pub requests: Vec<HttpRequest>,
     pub downloads: Vec<(String, Vec<u8>)>,
+    /// Requests whose URL ends with one of these wait unanswered until
+    /// released, as a slow network keeps them.
+    pub hold: Vec<String>,
+    held: Vec<HttpRequest>,
     trace_accounts: Vec<String>,
     trace_projects: Vec<String>,
     trace_times: BTreeSet<String>,
@@ -84,6 +88,8 @@ impl Cloud {
             project: None,
             requests: Vec::new(),
             downloads: Vec::new(),
+            hold: Vec::new(),
+            held: Vec::new(),
             trace_accounts: Vec::new(),
             trace_projects: Vec::new(),
             trace_times: BTreeSet::new(),
@@ -188,6 +194,12 @@ impl Cloud {
 
     pub fn respond_request(&mut self, request: &FrameRequest) -> Vec<MessageBody> {
         match request {
+            FrameRequest::Http(request)
+                if self.hold.iter().any(|end| request.url.ends_with(end.as_str())) =>
+            {
+                self.held.push(request.clone());
+                Vec::new()
+            }
             FrameRequest::Http(request) if request.url.starts_with(&format!("{ORIGIN}/")) => {
                 self.respond(request).into_iter().map(MessageBody::Response).collect()
             }
@@ -200,6 +212,20 @@ impl Cloud {
             }
             _ => Vec::new(),
         }
+    }
+
+    /// The answers of the held requests, as the backend gives them now.
+    pub fn release(&mut self) -> Vec<MessageBody> {
+        self.release_ending("")
+    }
+
+    /// The answers of the held requests whose URL ends with `end`; the
+    /// others stay held.
+    pub fn release_ending(&mut self, end: &str) -> Vec<MessageBody> {
+        let (now, later) =
+            std::mem::take(&mut self.held).into_iter().partition::<Vec<_>, _>(|r| r.url.ends_with(end));
+        self.held = later;
+        now.iter().flat_map(|request| self.respond(request)).map(MessageBody::Response).collect()
     }
 
     /// Only the trace substitutes observed backend metadata. Responses and
@@ -345,6 +371,9 @@ pub fn bindings(archive: &[u8]) -> Option<Vec<u8>> {
         ("read-revision", "get", "/app/v1/projects/{project}/revisions/{revision}"),
         ("export-project", "get", "/app/v1/projects/{project}/export-file"),
         ("publish", "post", "/app/v1/projects/{project}/publish"),
+        ("publish-targets", "get", "/app/v1/projects/{project}/targets"),
+        ("set-publish-targets", "put", "/app/v1/projects/{project}/targets"),
+        ("publication-archive", "get", "/app/v1/publications/{owner}/{name}/{version}/archive-file"),
     ];
     let actions = routes
         .into_iter()

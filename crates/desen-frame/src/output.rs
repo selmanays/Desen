@@ -19,6 +19,8 @@ pub struct TickOutput {
 pub struct InputResult {
     pub id: u64,
     pub consumed: bool,
+    /// This input's real text activation still owns the editable session.
+    pub text_input: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -217,6 +219,9 @@ pub enum Request {
         position: Point,
         anchor: Rect,
         commands: Vec<EditCommand>,
+        /// The menu's token: a Select All chosen from it carries it back
+        /// (09 §5.10 item 4).
+        token: u64,
     },
     EditMenuClose,
     TextInput(TextInputSession),

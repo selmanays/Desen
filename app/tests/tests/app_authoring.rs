@@ -152,14 +152,16 @@ fn apply_target_to_existing_account_project_through_real_app() {
     let jar = input_path(std::env::var_os("DESEN_AUTHORING_COOKIE_JAR").expect("DESEN_AUTHORING_COOKIE_JAR"));
     let origin = std::env::var("DESEN_AUTHORING_ORIGIN").expect("DESEN_AUTHORING_ORIGIN");
     let id = std::env::var("DESEN_AUTHORING_PROJECT_ID").expect("DESEN_AUTHORING_PROJECT_ID");
-    let mut driver = driver::Driver::start_with_http(
-        archive_folder(&editor).unwrap().to_bytes(),
-        &origin,
-        std::fs::read(bindings).expect("read ordinary bindings"),
-        &jar,
-        &id,
-    )
-    .expect("open the selected account project through its visible row");
+    let open = || {
+        driver::Driver::start_with_http(
+            archive_folder(&editor).unwrap().to_bytes(),
+            &origin,
+            std::fs::read(&bindings).expect("read ordinary bindings"),
+            &jar,
+            &id,
+        )
+    };
+    let mut driver = open().expect("open the selected account project through its visible row");
     let actual = script::canonical_files(&driver.document()).unwrap();
     let before = AnswerKey::new(
         actual
@@ -189,18 +191,58 @@ fn apply_target_to_existing_account_project_through_real_app() {
     driver.save_project().expect("press actual Save now and finish its authenticated HTTP response");
     assert_eq!(script::canonical_files(&driver.document()).unwrap(), expected);
     let snapshot = driver.saved_snapshot().expect("the actual server returned its saved snapshot");
-    assert_eq!(snapshot.get("id"), Some(&desen_core::base::json::Json::String(id)));
+    assert_eq!(snapshot.get("id"), Some(&desen_core::base::json::Json::String(id.clone())));
     assert_eq!(desen_app_server::decode_files(snapshot.get("files").unwrap()).unwrap(), expected);
     if let Some(path) = std::env::var_os("DESEN_AUTHORING_RECEIPT") {
         std::fs::write(input_path(path), snapshot.to_text())
             .expect("write the non-credential saved snapshot");
     }
+    // A fresh session of the real App opens the saved project and shows the saved design.
+    let mut reopened = open().expect("a fresh session opens the saved project through its visible row");
+    assert_eq!(
+        script::canonical_files(&reopened.document()).unwrap(),
+        expected,
+        "the fresh session shows it"
+    );
+    drop(reopened);
+    println!("Saved revision {:?}; a fresh session reopened it equal", snapshot.get("revision"));
     if std::env::var("DESEN_AUTHORING_PUBLISH").as_deref() == Ok("1") {
         let receipt = driver.publish_saved_project().expect("press Publish selected revision and Save now");
         for key in ["identity", "version", "hash"] {
             println!("{key}: {:?}", receipt.get(key));
         }
     }
+}
+
+/// Chooses the account project's publish targets with the visible toggles
+/// (DESEN_AUTHORING_PUBLISH_TARGETS, comma-separated: web, macos_app,
+/// macos_package, ios); a fresh session then reads the same choice.
+#[test]
+#[ignore]
+fn choose_publish_targets_of_existing_account_project_through_real_app() {
+    let editor = input_path(std::env::var_os("DESEN_AUTHORING_EDITOR").expect("DESEN_AUTHORING_EDITOR"));
+    let bindings =
+        input_path(std::env::var_os("DESEN_AUTHORING_BINDINGS").expect("DESEN_AUTHORING_BINDINGS"));
+    let jar = input_path(std::env::var_os("DESEN_AUTHORING_COOKIE_JAR").expect("DESEN_AUTHORING_COOKIE_JAR"));
+    let origin = std::env::var("DESEN_AUTHORING_ORIGIN").expect("DESEN_AUTHORING_ORIGIN");
+    let id = std::env::var("DESEN_AUTHORING_PROJECT_ID").expect("DESEN_AUTHORING_PROJECT_ID");
+    let wanted = std::env::var("DESEN_AUTHORING_PUBLISH_TARGETS").expect("DESEN_AUTHORING_PUBLISH_TARGETS");
+    let wanted = wanted.split(',').filter(|name| !name.is_empty()).collect::<Vec<_>>();
+    let open = || {
+        driver::Driver::start_with_http(
+            archive_folder(&editor).unwrap().to_bytes(),
+            &origin,
+            std::fs::read(&bindings).expect("read ordinary bindings"),
+            &jar,
+            &id,
+        )
+        .expect("open the selected account project through its visible row")
+    };
+    let chosen = open().choose_publish_targets(&wanted).expect("choose the targets with the visible toggles");
+    // A fresh session only opens Publish and reads; it toggles nothing.
+    let read = open().read_publish_targets().expect("a fresh session opens Publish");
+    assert_eq!(read, chosen, "a fresh session reads the kept targets");
+    println!("Publish targets kept for {id}: {read:?}");
 }
 
 #[test]

@@ -206,7 +206,7 @@ fn destinations_preserve_covered_state_watchers_and_mount_identity() {
     assert!(quiet.diagnostics.is_empty(), "{:?}", quiet.diagnostics);
     let popped = input(&mut engine, 110.0, 2, InputKind::Back);
     assert_eq!(navigation(&popped), [(desen_frame::NavigationOperation::Back, Some("/"), Some(2))]);
-    assert_eq!(popped.inputs, [InputResult { id: 2, consumed: true }]);
+    assert_eq!(popped.inputs, [InputResult { id: 2, consumed: true, text_input: false }]);
     assert_eq!(engine.find("screens/home.dsn#home"), Some(home_id));
     assert_eq!(
         engine.state("screens/home.dsn#home", "width"),
@@ -219,7 +219,7 @@ fn destinations_preserve_covered_state_watchers_and_mount_identity() {
         "covered watcher kept its clock dependency and state"
     );
     let bottom = input(&mut engine, 120.0, 3, InputKind::Back);
-    assert_eq!(bottom.inputs, [InputResult { id: 3, consumed: false }]);
+    assert_eq!(bottom.inputs, [InputResult { id: 3, consumed: false, text_input: false }]);
     assert!(navigation(&bottom).is_empty());
 }
 
@@ -276,7 +276,7 @@ fn back_prevention_forward_mounts_and_replace_follow_real_destinations() {
         routed(&[("pages/home.dsn", HOME), ("pages/detail.dsn", &detail)], Some("/items/first"));
     let old = engine.find("screens/detail.dsn#detail").unwrap();
     let stopped = input(&mut engine, 10.0, 10, InputKind::Back);
-    assert_eq!(stopped.inputs, [InputResult { id: 10, consumed: true }]);
+    assert_eq!(stopped.inputs, [InputResult { id: 10, consumed: true, text_input: false }]);
     assert!(navigation(&stopped).is_empty());
     let forward = input(&mut engine, 20.0, 11, InputKind::DeepLink { url: "/items/second".into() });
     assert_eq!(
@@ -292,7 +292,7 @@ fn back_prevention_forward_mounts_and_replace_follow_real_destinations() {
     let replaced = tick(&mut engine, 31.0);
     assert_eq!(navigation(&replaced), [(desen_frame::NavigationOperation::Replace, Some("/"), Some(12))]);
     let unmatched = input(&mut engine, 40.0, 13, InputKind::DeepLink { url: "/missing".into() });
-    assert_eq!(unmatched.inputs, [InputResult { id: 13, consumed: false }]);
+    assert_eq!(unmatched.inputs, [InputResult { id: 13, consumed: false, text_input: false }]);
     assert!(unmatched.diagnostics.iter().any(|d| d.code == "R7101"));
 }
 
@@ -359,7 +359,7 @@ fn destination_limit_evicts_only_the_bottom_and_preserves_the_next_mount() {
     }
     assert_eq!(engine.find("screens/detail.dsn#detail"), Some(first));
     let bottom = input(&mut engine, 170.0, 300, InputKind::Back);
-    assert_eq!(bottom.inputs, [InputResult { id: 300, consumed: false }]);
+    assert_eq!(bottom.inputs, [InputResult { id: 300, consumed: false, text_input: false }]);
 }
 
 #[test]
@@ -439,7 +439,13 @@ fn queued_back_dispatches_to_the_current_destination_before_layout() {
     });
     engine.send(Message { t: 11.0, body: MessageBody::Input(Input { id: 2, kind: InputKind::Back }) });
     let out = tick(&mut engine, 12.0);
-    assert_eq!(out.inputs, [InputResult { id: 1, consumed: true }, InputResult { id: 2, consumed: true }]);
+    assert_eq!(
+        out.inputs,
+        [
+            InputResult { id: 1, consumed: true, text_input: false },
+            InputResult { id: 2, consumed: true, text_input: false }
+        ]
+    );
     assert_eq!(navigation(&out), [(desen_frame::NavigationOperation::Push, Some("/items/first"), Some(1))]);
     assert!(
         engine.find("screens/detail.dsn#detail").is_some(),
@@ -476,7 +482,13 @@ fn queued_physical_inputs_use_the_current_destination_and_its_real_geometry() {
     engine.send(key(10.0, 1, "n", false));
     engine.send(pointer(11.0, 2, PointerPhase::Down, 50.0, 50.0));
     let out = tick(&mut engine, 12.0);
-    assert_eq!(out.inputs, [InputResult { id: 1, consumed: true }, InputResult { id: 2, consumed: false }]);
+    assert_eq!(
+        out.inputs,
+        [
+            InputResult { id: 1, consumed: true, text_input: false },
+            InputResult { id: 2, consumed: false, text_input: false }
+        ]
+    );
     input(&mut engine, 20.0, 3, InputKind::Back);
     assert_eq!(engine.find("screens/home.dsn#home"), Some(home_id));
     assert_eq!(
@@ -518,7 +530,7 @@ fn browser_back_targets_restore_existing_mounts_or_reconstruct_after_reload() {
     let (mut prevented, _) =
         routed(&[("pages/home.dsn", HOME), ("pages/detail.dsn", &detail)], Some("/items/third"));
     let denied = input(&mut prevented, 10.0, 5, InputKind::HistoryBack { url: "/".into() });
-    assert_eq!(denied.inputs, [InputResult { id: 5, consumed: true }]);
+    assert_eq!(denied.inputs, [InputResult { id: 5, consumed: true, text_input: false }]);
     assert!(navigation(&denied).is_empty());
 }
 

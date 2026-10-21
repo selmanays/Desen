@@ -57,7 +57,12 @@ pub enum InputKind {
     Key(KeyInput),
     Text(TextEvent),
     Clipboard(ClipboardInput),
-    SelectAll,
+    /// Select All (09 §4.4 item 7). `token` is the `edit-menu` request's
+    /// token when the item of a shown edit menu was chosen; the platform's
+    /// Edit menu and key chords send none.
+    SelectAll {
+        token: Option<u64>,
+    },
     Drop(DropInput),
     Assist(AssistInput),
     Back,

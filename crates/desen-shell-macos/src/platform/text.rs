@@ -82,9 +82,16 @@ unsafe fn text_of(object: Id_) -> String {
     }
 }
 
-/// Sends what a call made and plans the next tick.
+/// The view's state while the view is open: once it closed, nothing the
+/// input method calls changes its text input.
+pub(super) fn open(this: Id_) -> Option<&'static ViewState> {
+    state_of(this).filter(|state| !state.closing())
+}
+
+/// Sends what a call made and plans the next tick; nothing once the view
+/// closed.
 fn send_inputs(state: &ViewState, inputs: Vec<InputKind>) {
-    if inputs.is_empty() {
+    if inputs.is_empty() || state.closing() {
         return;
     }
     for input in inputs {
@@ -95,7 +102,7 @@ fn send_inputs(state: &ViewState, inputs: Vec<InputKind>) {
 
 extern "C" fn insert_text(this: Id_, _cmd: Sel, string: Id_, replacement: NSRange) {
     autoreleasepool(|| {
-        let Some(state) = state_of(this) else { return };
+        let Some(state) = open(this) else { return };
         // SAFETY: AppKit passes an NSString or NSAttributedString.
         let text = unsafe { text_of(string) };
         let inputs = state.text.borrow_mut().insert_text(&text, range_of(replacement));
@@ -106,14 +113,14 @@ extern "C" fn insert_text(this: Id_, _cmd: Sel, string: Id_, replacement: NSRang
 /// A command goes as the press's `key` input once the press ends
 /// ([`crate::text_input::TextInputClient::do_command`]).
 extern "C" fn do_command(this: Id_, _cmd: Sel, _selector: Sel) {
-    if let Some(state) = state_of(this) {
+    if let Some(state) = open(this) {
         state.text.borrow_mut().do_command();
     }
 }
 
 extern "C" fn set_marked_text(this: Id_, _cmd: Sel, string: Id_, selected: NSRange, replacement: NSRange) {
     autoreleasepool(|| {
-        let Some(state) = state_of(this) else { return };
+        let Some(state) = open(this) else { return };
         // SAFETY: AppKit passes an NSString or NSAttributedString.
         let text = unsafe { text_of(string) };
         let selected = range_of(selected).unwrap_or_default();
@@ -123,7 +130,7 @@ extern "C" fn set_marked_text(this: Id_, _cmd: Sel, string: Id_, selected: NSRan
 }
 
 extern "C" fn unmark_text(this: Id_, _cmd: Sel) {
-    let Some(state) = state_of(this) else { return };
+    let Some(state) = open(this) else { return };
     let inputs = state.text.borrow_mut().unmark_text();
     send_inputs(state, inputs);
 }
@@ -197,7 +204,7 @@ extern "C" fn character_index(_this: Id_, _cmd: Sel, _point: NSPoint) -> usize {
 /// The view's input context while the input method takes part, else nil:
 /// keys then go straight to the core.
 extern "C" fn input_context(this: Id_, _cmd: Sel) -> Id_ {
-    if !state_of(this).is_some_and(|s| s.text.borrow().uses_input_method()) {
+    if !open(this).is_some_and(|s| s.text.borrow().uses_input_method()) {
         return nil();
     }
     own_input_context(this)
@@ -221,6 +228,18 @@ pub unsafe fn interpret(this: Id_, event: Id_) {
     let Ok(events) = NSArray::of(&[event]) else { return };
     // SAFETY: `-interpretKeyEvents:` takes an NSArray of NSEvents.
     unsafe { send::<_, ()>(this, sel!(c"interpretKeyEvents:"), (events.as_object(),)) }
+}
+
+/// The window closes: the session ends as at the core's `Close`, and
+/// AppKit hears of it the same way. False while the text input is
+/// borrowed: then nothing is closed, and the caller reports that as a
+/// failure.
+pub fn closed(state: &ViewState) -> bool {
+    let Ok(mut text) = state.text.try_borrow_mut() else { return false };
+    let closed = text.end();
+    drop(text);
+    applied(state, closed);
+    true
 }
 
 /// Tells AppKit what applying a session changed.

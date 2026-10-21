@@ -69,6 +69,8 @@ pub enum SmokeEnd {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Options {
     pub source: Option<SourceArg>,
+    /// An app package (`<Name>.desen`) this runner opens as its own app.
+    pub app: Option<PathBuf>,
     pub data: Option<PathBuf>,
     pub bindings: Option<PathBuf>,
     /// The content size in points, when given.
@@ -85,6 +87,14 @@ impl Options {
     /// focused exactly then.
     pub fn takes_focus(&self) -> bool {
         self.smoke.is_none()
+    }
+
+    /// Whether the app runs its bundled archive — the bundle's, or an
+    /// opened app package's — which may check for its release (09 §7.4):
+    /// no `--package` or `--archive` is given. One that is given and cannot
+    /// be read is still a development run.
+    pub fn runs_bundled(&self) -> bool {
+        self.source.is_none()
     }
 }
 
@@ -127,6 +137,10 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, ArgErr
                 once(&options.bindings, flag)?;
                 options.bindings = Some(PathBuf::from(value(flag)?));
             }
+            "--app" => {
+                once(&options.app, flag)?;
+                options.app = Some(PathBuf::from(value(flag)?));
+            }
             "--data" => {
                 once(&options.data, flag)?;
                 options.data = Some(PathBuf::from(value(flag)?));
@@ -155,6 +169,12 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, ArgErr
             }
             _ => return Err(ArgError(format!("unknown argument {flag}"))),
         }
+    }
+    // An app package is its own app: its archive, bindings and registry.
+    if options.app.is_some() && (options.source.is_some() || options.bindings.is_some()) {
+        return Err(ArgError(
+            "--app opens a package as its own app: give no --package, --archive or --bindings".into(),
+        ));
     }
     if options.seed.is_some() && options.smoke.is_none() {
         return Err(ArgError("--seed is only for --smoke; a normal launch draws a fresh seed".into()));
@@ -265,5 +285,35 @@ mod tests {
         assert!(missing.archive().unwrap_err().starts_with("cannot archive"));
         let missing = SourceArg::Archive(std::env::temp_dir().join("desen-no-such-archive.dsnpkg"));
         assert!(missing.archive().unwrap_err().starts_with("cannot read"));
+    }
+
+    #[test]
+    fn an_app_package_is_opened_alone_as_its_own_app() {
+        let opened = run(&["--app", "Notes.desen", "--data", "/tmp/d"]).unwrap();
+        assert_eq!(opened.app, Some(PathBuf::from("Notes.desen")));
+        assert!(opened.runs_bundled(), "an opened package checks for its release");
+        for args in [
+            &["--app", "Notes.desen", "--archive", "a.dsnpkg"][..],
+            &["--package", "p", "--app", "Notes.desen"],
+            &["--app", "Notes.desen", "--bindings", "b.json"],
+            &["--app", "A.desen", "--app", "B.desen"],
+            &["--app"],
+        ] {
+            assert!(run(args).is_err(), "{args:?}");
+        }
+    }
+
+    #[test]
+    fn a_given_source_that_cannot_be_read_is_still_no_bundled_run() {
+        let args = |list: &[&str]| list.iter().map(OsString::from).collect::<Vec<_>>();
+        let Ok(Command::Run(plain)) = parse(args(&[])) else { panic!("a plain run") };
+        assert!(plain.runs_bundled());
+        let missing = std::env::temp_dir().join("desen-no-such-package.desen");
+        let missing = missing.to_str().unwrap();
+        for flag in ["--package", "--archive"] {
+            let Ok(Command::Run(given)) = parse(args(&[flag, missing])) else { panic!("{flag}") };
+            assert!(given.source.as_ref().is_some_and(|s| s.archive().is_err()), "{flag}: unreadable");
+            assert!(!given.runs_bundled(), "{flag}: a development run never checks for a release");
+        }
     }
 }

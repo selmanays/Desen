@@ -23,12 +23,21 @@ impl Publisher {
         Ok(Self { registry, registry_url: registry_url.into(), owners })
     }
 
-    pub fn publish(&self, account: &str, files: &Files) -> Result<Json, Reply> {
+    /// Publishes `files` for `platforms` (the project's publish targets).
+    /// The receipt, `extra` members included, is made and held to the
+    /// response budget before anything is published.
+    pub fn publish(
+        &self,
+        account: &str,
+        files: &Files,
+        platforms: &[String],
+        extra: &[(String, Json)],
+    ) -> Result<Json, Reply> {
         let mut receipt = Json::Null;
         let mut ownership_refused = false;
         self.registry
-            .publish_if(files, |publication| {
-                receipt = self.receipt(publication)?;
+            .publish_for(files, Some(platforms), |publication| {
+                receipt = self.receipt(publication, extra)?;
                 storage::existing_directory(&self.owners).map_err(as_registry)?;
                 let path =
                     self.owners.join(format!("{}.json", storage::digest(publication.identity.as_bytes())));
@@ -86,6 +95,30 @@ impl Publisher {
         Ok(receipt)
     }
 
+    /// One published version's archive, as a file to save, for the account
+    /// that owns its identity.
+    pub fn archive_file(&self, account: &str, identity: &str, version: &str) -> Result<Json, Reply> {
+        let path = self.owners.join(format!("{}.json", storage::digest(identity.as_bytes())));
+        match owner(&path, identity) {
+            Ok(Some(owner)) if owner == account => {}
+            Ok(_) => return Err(Reply::error(404, "publication was not found")),
+            Err(_) => return Err(Reply::error(503, "publication ownership storage is unavailable")),
+        }
+        let publication = self.registry.get(identity, Some(version)).map_err(|error| match error {
+            desen_registry::Error::Missing(_) | desen_registry::Error::Invalid(_) => {
+                Reply::error(404, "publication was not found")
+            }
+            _ => Reply::error(503, "publication storage is unavailable"),
+        })?;
+        let name = format!("{}-{}.dsnpkg", identity.replace('/', "-"), publication.version);
+        let file = Json::Object(vec![
+            ("name".into(), Json::String(name.clone())),
+            ("type".into(), Json::String("application/octet-stream".into())),
+            ("data".into(), Json::String(desen_core::base::base64::encode(&publication.archive))),
+        ]);
+        Ok(Json::Object(vec![("name".into(), Json::String(name)), ("content".into(), file)]))
+    }
+
     /// Offline operator provisioning may adopt an existing public identity.
     /// Exclusive creation preserves every earlier account ownership decision.
     pub fn assign_owner(&self, account: &str, identity: &str) -> Result<Json, Error> {
@@ -113,13 +146,18 @@ impl Publisher {
         }
     }
 
-    fn receipt(&self, publication: &Publication) -> Result<Json, desen_registry::Error> {
+    fn receipt(
+        &self,
+        publication: &Publication,
+        extra: &[(String, Json)],
+    ) -> Result<Json, desen_registry::Error> {
         let files = desen_registry::archive_files(&publication.archive)?;
         let Json::Object(mut fields) = publication.metadata() else {
             return Err(desen_registry::Error::Corrupt("publication metadata is not an object".into()));
         };
         fields.push(("registry".into(), Json::String(self.registry_url.clone())));
         fields.push(("files".into(), encode_files(&files)));
+        fields.extend(extra.iter().cloned());
         let receipt = Json::Object(fields);
         if receipt.to_text().len() > MAX_RESPONSE_BYTES {
             return Err(desen_registry::Error::Invalid(
@@ -151,5 +189,56 @@ fn as_registry(error: Error) -> desen_registry::Error {
     match error {
         Error::Io(error) => desen_registry::Error::Io(error),
         _ => desen_registry::Error::Corrupt("publication ownership storage is unavailable".into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use super::*;
+
+    fn app(identity: &str) -> Files {
+        let files = BTreeMap::from([
+            (
+                "package.dsn".to_string(),
+                format!(
+                    "desen 1\n\npackage {identity}\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: home\n"
+                )
+                .into_bytes(),
+            ),
+            (
+                "pages/home.dsn".to_string(),
+                b"page home\n\nthing home\n  geometry.size: 100\n  structure.screen: true\n".to_vec(),
+            ),
+        ]);
+        let pairs = files.into_iter().collect::<Vec<_>>();
+        let (package, _) = desen_core::syntax::parse_package(&pairs);
+        desen_core::syntax::format_package(&package.unwrap())
+            .into_iter()
+            .map(|(path, text)| (path, text.into_bytes()))
+            .collect()
+    }
+
+    #[test]
+    fn the_whole_receipt_is_held_to_the_response_budget_before_anything_is_published() {
+        let root = std::env::temp_dir().join(format!("desen-app-receipt-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let registry = desen_registry::Registry::open(root.join("registry")).unwrap();
+        let publisher = Publisher::new(&root, registry, "https://registry.example/").unwrap();
+        let account = "0".repeat(32);
+        let platforms = ["web".to_string()];
+        // A receipt that fits only without its outputs is refused, and nothing is published.
+        let large = [("outputs".to_string(), Json::String("x".repeat(MAX_RESPONSE_BYTES)))];
+        let refused = publisher.publish(&account, &app("acme/notes"), &platforms, &large).unwrap_err();
+        assert_eq!(refused.status, 422);
+        let registry = desen_registry::Registry::open(root.join("registry")).unwrap();
+        assert!(!registry.contains("acme/notes").unwrap(), "no version was made");
+        let outputs = [("outputs".to_string(), Json::Bool(true))];
+        let receipt = publisher.publish(&account, &app("acme/notes"), &platforms, &outputs).unwrap();
+        assert_eq!(receipt.get("outputs"), Some(&Json::Bool(true)));
+        assert_eq!(receipt.get("version"), Some(&Json::String("1.0.0".into())), "the first version");
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }

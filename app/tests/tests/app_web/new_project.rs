@@ -13,7 +13,7 @@ fn package(p: &Direct) -> u64 {
 fn type_identity(p: &mut Direct, identity: &str) {
     let field = package(p);
     p.press(field);
-    p.input(InputKind::SelectAll);
+    p.input(InputKind::SelectAll { token: None });
     p.input(InputKind::Text(TextEvent::Insert { text: identity.into() }));
     p.tick();
 }

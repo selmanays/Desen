@@ -532,7 +532,7 @@ thing todos
 
 ### 10.2 Boyama ve input
 
-1. Layer'lar alttan üste şu sırayla boyanır: en üst destination, sonra her overlay layer açılış sırasıyla. Bir layer içindeki sıra [schema/01](schema/01-geometry-layout.md)'dedir.
+1. Layer'lar alttan üste şu sırayla boyanır: en üst destination, sonra her overlay layer açılış sırasıyla. Bir layer içindeki normal Thing sırası [schema/01](schema/01-geometry-layout.md)'dedir. I3'ün iki touch seçim tutamacı kendi sahne layer'ının normal içeriğinden sonra ortak etkileşim katmanında boyanır; üst destination/overlay layer'ının önüne geçmez. Bu yardımcı katman yeni bir destination, mount veya tasarlanmış Thing değildir ([schema/02](schema/02-appearance-content.md) PA9–PA10).
 2. Bir navigation geçişi süresince iki destination da boyanır. Push ve replace'te gelen, çıkanın üstünde; pop'ta çıkan, gelenin üstünde boyanır. Replace'te ve pop'ta çıkan screen unmount olduğu için bir ghost olarak boyanır. Sadece gelen input alır. Geçişin ne zaman ve nasıl oynadığı [schema/04](schema/04-state-logic-data.md) N4–N6'dadır.
 3. Pointer ve keyboard input'u sadece en üst layer'a gider. Hit-testing ve key routing [06](06-behavior.md)'dadır.
 
@@ -750,7 +750,7 @@ Bu sınırlar engine sabitleridir (§17); language major 1 içinde değişmez. H
 ## 17. Engine sabitleri
 
 1. Aşağıdaki `Sabit | Değer` tablosu language major 1'in tek sabit tablosudur; §16'daki sınırlar da ona dahildir. Diğer bölümler sabitleri adıyla anar.
-2. Sabitler major içinde değişmez. Madde 3'teki fallback'ler dışında hiçbir sabitin yerini bir shell ya da platform ayarı almaz.
+2. Sabitler major içinde değişmez. Tekil düzeltme: [18 Ekim 2026 metin seçimi kararı ve cihaz geri bildirimi](../founder-questions.md) kapsamında `TOUCH_SELECTION_HANDLE` 12, `TOUCH_SELECTION_TARGET` 44 viewport px'tir; MULTI_CLICK'in touch konum toleransı 22 viewport px olarak ayrılmış, `SLOP_TEXT_CARET` 10 viewport px olarak eklenmiştir. Bu kapalı liste diğer sabitler veya sonraki değişiklikler için istisna oluşturmaz. Madde 3'teki fallback'ler dışında hiçbir sabitin yerini bir shell ya da platform ayarı almaz.
 3. **Fallback'ler.** MULTI_CLICK'in süresi, CARET_BLINK ve WHEEL_LINE, işletim sisteminin kullanıcı ayarlarının sadece fallback'idir. Environment bir ayarı taşıyorsa engine onu, taşımıyorsa sabiti kullanır. Diğer bölümlerde bu sabitlerin adı, ayar geldiyse ayarın değeri demektir.
 4. **Platform ayarları.** Environment message'ı `desen::Environment`'ın alanlarına ek olarak şu alanları taşır ([09](09-engine-publish-security.md) §4.5). Web shell tarayıcının, native shell'ler işletim sisteminin açtığı değerleri gönderir; shell'in okuyamadığı bir ayar `none`'dır.
 
@@ -774,8 +774,9 @@ Bu sınırlar engine sabitleridir (§17); language major 1 içinde değişmez. H
 | Sabit | Değer |
 |---|---|
 | SLOP | mouse ve pen için 3 screen px; touch için 10 screen px |
-| MULTI_CLICK | sonraki press, öncekinden en çok 500 ms sonra ve onun konumunun SLOP'u içinde gelir; 500 ms `multi-click`'in fallback'idir (madde 4) |
-| LONG_PRESS | SLOP'u geçmeden 500 ms |
+| MULTI_CLICK | sonraki press, öncekinden en çok 500 ms sonra gelir; touch'ta önceki konumdan en çok 22 viewport px, mouse ve pen'de SLOP uzaklığındadır. 500 ms `multi-click`'in fallback'idir (madde 4). Ardışık touch temasları aynı pointer kimliğini taşımak zorunda değildir. |
+| SLOP_TEXT_CARET | Touch'ta dikey metin caret'i sürükleme adayı için 10 viewport px hareket sınırı. Yoğunluktan bağımsızdır; diğer claim'lerin SLOP'unu değiştirmez. |
+| LONG_PRESS | Kendi hareket eşiğini (touch dikey caret adayında SLOP_TEXT_CARET, diğerlerinde SLOP) geçmeden 500 ms |
 | ROTATE_START | 5°: iki temaslı bir rotation'ı başlatan açı değişimi |
 | SWIPE | baskın eksende en az 30 screen px; baskın eksen diğerinin en az 2 katı; release'te en az 300 screen px/s |
 | APPROACH_WINDOW | 100 ms |
@@ -798,7 +799,8 @@ Bu sınırlar engine sabitleridir (§17); language major 1 içinde değişmez. H
 | MOVE_KEY_STEP | 1 px |
 | MOVE_KEY_STEP_SHIFT | 10 px |
 | DRAG_PREVIEW_OPACITY | 0.6 |
-| TOUCH_SELECTION_HANDLE | 12 screen px çaplı daireler, thing'in selection renginde ve tam alfa ile |
+| TOUCH_SELECTION_HANDLE | Aralık seçiminin başlangıcında üstte, bitişinde altta 12 viewport px çaplı daireler; thing'in selection renginde ve tam alfa ile. Daireler yoğunluk ve içerik zoom'undan bağımsızdır. Aynı renkteki uç çubukları normal caret'in gerçek ölçülerini ve transform'unu izler. Tutamaç sürüklenirken uçlar birleşince yalnız tek sabit seçim caret'i görünür; tek konumlu seçimde daire yoktur (I3). |
+| TOUCH_SELECTION_TARGET | Daire merkezinde 44 viewport px çaplı dokunma alanı. Tek dikey caret için gerçek caret dikdörtgenine yarısı kadar erişim payı; yalnız normal isabet aynı input'u verirse, SLOP_TEXT_CARET'ten sonra sürükleme claim'i (I3). Gerçek owner/ancestor clip'leri ve sahne layer önceliği korunur. Daire dışında metin satırının normal tap'i önceliklidir; kalan kesişmelerde merkeze en yakın uygun uç seçilir. |
 | VIRTUALIZATION_MARGIN | her scroll ekseninin iki yanında birer viewport uzunluğu |
 | COPY_WAIT | 5 s: bir handle `copy`'sinin handle'ın başarısını bekleyebileceği süre ([06](06-behavior.md)) |
 | TYPING_MERGE | 1000 ms: history'de ardışık yazmanın tek step'te birleştiği boşluk ([04](04-state-data-contract.md)) |

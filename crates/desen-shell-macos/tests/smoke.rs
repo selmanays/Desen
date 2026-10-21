@@ -60,6 +60,12 @@ fn stored(data: &Path) -> Vec<(String, Vec<u8>)> {
     files
 }
 
+/// The last-good archive's bytes, as the folder's record names them.
+fn last_good(data: &Path) -> Vec<u8> {
+    let folder = desen_shell_macos::runtime::storage::DataDir::new(data.to_path_buf());
+    std::fs::read(folder.last_good_archive().expect("a last-good record")).unwrap()
+}
+
 fn main() {
     if std::env::var_os("DESEN_WINDOW").is_none_or(|v| v != "1") {
         println!("smoke: skipped (set DESEN_WINDOW=1 to open a window)");
@@ -79,7 +85,7 @@ fn main() {
     println!("smoke close: {status} in {took:?}");
     assert!(status.success(), "the close run failed: {status}");
     let archive = desen_core::base::archive::archive_folder(Path::new(package)).unwrap().to_bytes();
-    assert_eq!(std::fs::read(data.join("last-good.dsnpkg")).unwrap(), archive, "last-good is the package");
+    assert_eq!(last_good(&data), archive, "last-good is the package");
 
     let (status, took, reported) = run(&[
         "--package",
@@ -101,7 +107,7 @@ fn main() {
         reported.contains("smoke: quit: the stored values are on disk"),
         "no writer thread was flushed before quitting"
     );
-    assert_eq!(std::fs::read(data.join("last-good.dsnpkg")).unwrap(), archive);
+    assert_eq!(last_good(&data), archive);
     assert!(data.join("storage").is_dir(), "the storage folder is there");
     let files = stored(&data);
     for (name, bytes) in &files {

@@ -30,6 +30,7 @@ pub mod semantics;
 pub mod stream;
 pub mod style;
 pub mod text;
+mod text_handles;
 pub mod tree;
 
 use desen_frame::{
@@ -312,16 +313,22 @@ impl Engine {
     fn tick(&mut self, t: f64) -> TickOutput {
         let mut out = TickOutput::default();
         let mut clocks = self.program.clock_timers();
+        let mut long_press = self.input.long_press_timer();
         for queued in self.stream.take() {
-            self.clock_tasks(&mut clocks, queued.message.t, false, &mut out);
+            self.clock_tasks(&mut clocks, &mut long_press, queued.message.t, false, &mut out);
             self.scroll_activity_task(queued.message.t, &mut out);
             self.task(queued, &mut out);
         }
-        out.inputs.extend(self.dropped.drain(..).map(|id| InputResult { id, consumed: false }));
+        out.inputs.extend(self.dropped.drain(..).map(|id| InputResult {
+            id,
+            consumed: false,
+            text_input: false,
+        }));
         if self.phase == Phase::Launched {
-            self.clock_tasks(&mut clocks, t, true, &mut out);
+            self.clock_tasks(&mut clocks, &mut long_press, t, true, &mut out);
             self.frame(t, &mut out);
         }
+        self.input.settle_text_inputs(&self.pipeline, &*self.program, &mut out.inputs);
         if let Some(due) = self.program.clock_due() {
             out.schedule.due = Some(out.schedule.due.map_or(due, |other| other.min(due)));
         }
@@ -333,6 +340,34 @@ impl Engine {
     /// Coalesces unobserved clock buckets between messages, preserving
     /// each message's view of time and the same-time message-first rule.
     fn clock_tasks(
+        &mut self,
+        clocks: &mut [crate::runtime::ClockTimer],
+        long_press: &mut Option<(u64, f64)>,
+        t: f64,
+        inclusive: bool,
+        out: &mut TickOutput,
+    ) {
+        // Only a timer captured at frame start can run in this frame. A
+        // cancelled contact cannot lend its deadline to a later contact.
+        if long_press.is_some_and(|timer| self.input.long_press_timer() != Some(timer)) {
+            *long_press = None;
+        }
+        if let Some((token, due)) = *long_press
+            && (due < t || inclusive && due <= t)
+        {
+            *long_press = None;
+            // The gesture observes stepped clocks at its own deadline,
+            // so clock coalescing must stop there before it continues.
+            self.clock_epochs(clocks, due, true, out);
+            self.scroll_activity_task(due, out);
+            if self.input.long_press_timer() == Some((token, due)) {
+                self.long_press_task(due, out);
+            }
+        }
+        self.clock_epochs(clocks, t, inclusive, out);
+    }
+
+    fn clock_epochs(
         &mut self,
         clocks: &mut [crate::runtime::ClockTimer],
         t: f64,
@@ -372,6 +407,22 @@ impl Engine {
             self.finish_task(task, time, out);
             self.dirty = true;
         }
+    }
+
+    fn long_press_task(&mut self, due: f64, out: &mut TickOutput) {
+        let mut task = TaskOut::default();
+        let held = {
+            let mut cx = Cx {
+                program: &mut *self.program,
+                pipeline: &self.pipeline,
+                env: &self.environment,
+                t: due,
+                out: &mut task,
+            };
+            self.input.advance_long_press(&mut cx)
+        };
+        self.finish_task(task, due, out);
+        self.dirty |= held;
     }
 
     fn scroll_activity_task(&mut self, t: f64, out: &mut TickOutput) {
@@ -449,6 +500,9 @@ impl Engine {
             out.schedule.due = Some(out.schedule.due.map_or(due, |d| d.min(due)));
         }
         if let Some(due) = self.input.scroll_activity_due(t) {
+            out.schedule.due = Some(out.schedule.due.map_or(due, |d| d.min(due)));
+        }
+        if let Some(due) = self.input.long_press_due() {
             out.schedule.due = Some(out.schedule.due.map_or(due, |d| d.min(due)));
         }
         // Paint when something shown may have changed: layout ran, the
@@ -589,7 +643,7 @@ impl Engine {
                 self.phase = Phase::Launched;
                 let effects = self.program.launch(&self.pipeline.geometry(), &launch, t);
                 out.requests.extend(effects.requests);
-                self.input.focus_requests.extend(effects.focus);
+                self.input.queue_focus(effects.focus, None);
                 self.diagnostics.extend(self.program.take_diagnostics());
                 self.pipeline.invalidate();
                 self.dirty = true;
@@ -648,7 +702,11 @@ impl Engine {
                             | InputKind::DeepLink { .. }
                     )
                 {
-                    out.inputs.extend(queued.input_ids.iter().map(|&id| InputResult { id, consumed: false }));
+                    out.inputs.extend(queued.input_ids.iter().map(|&id| InputResult {
+                        id,
+                        consumed: false,
+                        text_input: false,
+                    }));
                     return;
                 }
                 let mut task = TaskOut::default();
@@ -661,12 +719,12 @@ impl Engine {
                         out: &mut task,
                     };
                     match &input.kind {
-                        InputKind::Pointer(pointer) => self.input.pointer_input(&mut cx, pointer),
+                        InputKind::Pointer(pointer) => self.input.pointer_input(&mut cx, pointer, input.id),
                         InputKind::Wheel(wheel) => self.input.wheel_input(&mut cx, wheel),
                         InputKind::Key(key) => self.input.key_input(&mut cx, key),
                         InputKind::Text(event) => self.input.text_input(&mut cx, event),
                         InputKind::Clipboard(clipboard) => self.input.clipboard_input(&mut cx, clipboard),
-                        InputKind::SelectAll => self.input.select_all_input(&mut cx),
+                        InputKind::SelectAll { token } => self.input.select_all_input(&mut cx, *token),
                         InputKind::Gesture(gesture) => self.input.gesture_input(&mut cx, gesture),
                         InputKind::Assist(assist) => {
                             self.input.assist_link(&mut cx, assist, self.semantics.link_target(&assist.node))
@@ -678,13 +736,20 @@ impl Engine {
                     }
                 }
                 let consumed = task.consumed;
+                if let Some((target, revision)) = task.text_input {
+                    self.input.record_text_input(input.id, target, revision);
+                }
                 for request in &mut task.requests {
                     if let Request::Navigation { input: owner, .. } = request {
                         *owner = Some(input.id);
                     }
                 }
                 self.finish_task(task, t, out);
-                out.inputs.extend(queued.input_ids.iter().map(|&id| InputResult { id, consumed }));
+                out.inputs.extend(queued.input_ids.iter().map(|&id| InputResult {
+                    id,
+                    consumed,
+                    text_input: false,
+                }));
             }
             MessageBody::Data(reply) => {
                 let effects = self.program.data(&self.pipeline.geometry(), &reply, t);
@@ -716,7 +781,7 @@ impl Engine {
 
     /// Takes a task's requests, diagnostics and scroll changes.
     fn finish_task(&mut self, task: TaskOut, t: f64, out: &mut TickOutput) {
-        self.input.focus_requests.extend(task.focus);
+        self.input.queue_focus(task.focus, task.focus_activation);
         self.sync_pointer_readouts();
         out.requests.extend(task.requests);
         self.diagnostics.extend(task.diagnostics);

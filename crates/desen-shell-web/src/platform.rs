@@ -10,7 +10,9 @@
 //!    of the buffer; `desen_free` releases a buffer the page did not pass on.
 //! 3. `desen_send`, `desen_load` and `desen_tick` return the length of the
 //!    encoded output; `desen_output_ptr` points at it. It stays valid until
-//!    the next call on the same handle.
+//!    the next call on the same handle. `desen_update` takes a JSON request
+//!    and a buffer of bytes it is about, and its output is the JSON answer
+//!    ([`crate::update`]).
 //! 4. After a tick that reports a frame, `desen_pixels_ptr` and
 //!    `desen_pixels_len` describe the straight-alpha RGBA8 pixels the page
 //!    copies into its canvas.
@@ -139,6 +141,28 @@ pub unsafe extern "C" fn desen_load(handle: *mut Shell, t: f64, ptr: *mut u8, le
     // SAFETY: the caller passes a live handle.
     match unsafe { instance(handle) } {
         Some(shell) => shell.load(t, archive).len(),
+        None => 0,
+    }
+}
+
+/// Answers one release-check request (JSON) about the bytes in the
+/// second buffer, which may be empty; returns the output length.
+///
+/// # Safety
+/// As for [`desen_send`], for both buffers.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn desen_update(
+    handle: *mut Shell,
+    ptr: *mut u8,
+    len: usize,
+    bytes_ptr: *mut u8,
+    bytes_len: usize,
+) -> usize {
+    // SAFETY: the caller passes two buffers from `desen_alloc`, each once.
+    let (request, bytes) = unsafe { (take_buffer(ptr, len), take_buffer(bytes_ptr, bytes_len)) };
+    // SAFETY: the caller passes a live handle.
+    match unsafe { instance(handle) } {
+        Some(shell) => shell.update(&request, &bytes).len(),
         None => 0,
     }
 }

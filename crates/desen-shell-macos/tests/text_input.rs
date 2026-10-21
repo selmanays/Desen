@@ -23,6 +23,7 @@ use desen_shell_macos::runtime::environment::Readings;
 use desen_shell_macos::runtime::load::Archives;
 use desen_shell_macos::runtime::session::Session;
 use desen_shell_macos::runtime::storage::DataDir;
+use desen_shell_macos::runtime::{DEVICE, TEXT_SCALE};
 use desen_shell_macos::text_input::{Range16, TextInputClient};
 
 /// A package with one line input at the top left of the window.
@@ -82,11 +83,12 @@ impl App {
         let archive = Archive::from_entries(entries.to_vec()).unwrap().to_bytes();
         let engine = Rc::new(RefCell::new(Engine::new()));
         let host = Host::new(Box::new(Shared(engine)), Box::new(Renderer::new()), Box::new(Renderer::new()));
-        let archives = Archives { given: Some(archive), bundled: None };
+        let archives = Archives { given: Some(archive), bundled: None, build: None, app: None };
         let mut session = Session::with_host(host, 1.0, archives, DataDir::new(data.0.clone()));
         session.set_readings(
             2.0,
             Readings {
+                device: DEVICE,
                 viewport: Viewport {
                     width: 1280.0,
                     height: 800.0,
@@ -97,6 +99,7 @@ impl App {
                 locale: "en-US".into(),
                 direction: Direction::Ltr,
                 time_zone: "UTC".into(),
+                text_scale: TEXT_SCALE,
                 reduced_motion: false,
                 reduced_transparency: false,
                 contrast: Contrast::Standard,

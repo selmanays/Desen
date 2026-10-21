@@ -24,6 +24,9 @@ def app(origin):
         "read-revision": ("get", "/app/v1/projects/{project}/revisions/{revision}"),
         "export-project": ("get", "/app/v1/projects/{project}/export-file"),
         "publish": ("post", "/app/v1/projects/{project}/publish"),
+        "publish-targets": ("get", "/app/v1/projects/{project}/targets"),
+        "set-publish-targets": ("put", "/app/v1/projects/{project}/targets"),
+        "publication-archive": ("get", "/app/v1/publications/{owner}/{name}/{version}/archive-file"),
     }
     return {
         "desen": 1, "package": "desen/playground", "api": origin,

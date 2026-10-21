@@ -29,12 +29,15 @@ package archive ─verify hash→ files ─parse→ desen::Package ◀── the
 | `desen-render-cpu` | bir Frame'i piksele çevirir | `desen-frame` |
 | `desen-shell` | shell'lerin ortak parçası: core'u mesaj akışıyla sürer, Frame'leri piksel buffer'ına çizer, damage'ı piksel dikdörtgenlerine çevirir | `desen-core`, `desen-render-cpu` |
 | `desen-shell-web` | web shell: WebAssembly ve küçük bir JavaScript katmanı | `desen-shell` |
-| `desen-shell-macos` | macOS shell | `desen-shell` |
+| `desen-shell-native` | native shell'lerin platformdan bağımsız ortak parçası: yükleme politikası, oturum, environment okumaları, saklanan değerler, tick planı, dosya deposu | `desen-shell`, `desen-store` |
+| `desen-shell-apple` | Apple shell'lerinin ortak çerçeve köprüleri: Objective-C çalışma zamanı, IOSurface/Quartz sunumu, `NSURLSession` HTTP, text input istemcisi, sürüm denetiminin bundle ayarı | `desen-shell-native` |
+| `desen-shell-macos` | macOS shell: AppKit köprüsü | `desen-shell-apple` |
+| `desen-shell-ios` | iOS shell: UIKit köprüsü | `desen-shell-apple` |
 | `desen-cli` | `desen` komutları (§11) | `desen-core` |
 | `desen-store` | Genel sürümlü dosya deposu ve güvenli native dosya erişimi | `desen-core` |
 
 1. Renderer crate'leri sadece `desen-frame`'e bağlıdır. Renderer'ın dili görmediğini böylece derleyici garanti eder.
-2. `desen-frame`, `desen-core`, `desen-render-cpu` ve `desen-shell` `#![forbid(unsafe_code)]` taşır. CLI dosya işlemleri ve kayıt modeli güvenli Rust'tır. `unsafe` yalnız platform köprülerinde bulunur: shell işletim sistemi/bellek sınırı, CLI WebAssembly byte aktarımı, CLI işletim sistemi ağ/atomik klasör erişimi ve `desen-store` dosya descriptor erişimi. Ürün derlemelerine girmeyen geliştirme crate'i `desen-counting-allocator` da testlerde sistem ayırıcısını sarar. Her blok güvenlik gerekçesini taşır ([mühendislik kuralları](../engineering.md)).
+2. `desen-frame`, `desen-core`, `desen-render-cpu` ve `desen-shell` `#![forbid(unsafe_code)]` taşır. `desen-shell-native`'de `unsafe` yalnız `platform` modülündeki C kütüphanesi çağrılarındadır. CLI dosya işlemleri ve kayıt modeli güvenli Rust'tır. `unsafe` yalnız platform köprülerinde bulunur: shell işletim sistemi/bellek sınırı, CLI WebAssembly byte aktarımı, CLI işletim sistemi ağ/atomik klasör erişimi ve `desen-store` dosya descriptor erişimi. Ürün derlemelerine girmeyen geliştirme crate'i `desen-counting-allocator` da testlerde sistem ayırıcısını sarar. Her blok güvenlik gerekçesini taşır ([mühendislik kuralları](../engineering.md)).
 3. Bu bölümdeki Frame, mesaj ve request type'ları `desen-frame`'in Rust type'larıdır. Dilde görünmezler ve `desen::` namespace'inde değildirler. Aşağıdaki type gösterimleri Desen kodu değil, bu verinin şemasıdır. Alanlarda geçen `Blend`, `Filter`, `Cursor`, `Environment`, `PointerButton` ve `Permission` dilin `desen::` type'larıdır ve aynı üyeleri taşır ([05](05-expressions-types-functions.md)).
 
 ## 2. Sınır kuralı
@@ -119,13 +122,14 @@ Gradient = { stops: list<{ at: f32, color: RGBA8 }> } and one of:
 13. **Gradient'ler.** Geometrisi layer px'indedir. Core `offset`'i stop'lara işler. `linear` ve `radial`'de `at` 0..1 dışında olabilir; ilk stop'tan önce ilk rengin, son stop'tan sonra son rengin kullanılır. `angular`'da core stop'ları [0, 1) aralığına sarar.
 14. **Ne zaman.** Bir frame'de bir layer ya da part değiştiyse core tam olarak bir Frame, bir semantics node ya da focus'taki node değiştiyse tam olarak bir semantics diff üretir. Değişmeyen için hiçbir şey üretmez ([07](07-runtime.md)).
 15. Bir thing'in hangi durumda kendi layer'ı olduğu ve bir thing'in kendi içindeki boya sırası [schema/02](schema/02-appearance-content.md)'dedir.
+16. **Metin etkileşim katmanı.** I3'ün iki touch seçim tutamacı mevcut `layer` ve yuvarlak `rect` part'larıyla, kendi sahne layer'ının normal içeriğinden sonra boyanır. Core owner/ancestor transform ve gerçek clip zincirini, opacity, blur, filter ve blend'i bu ayrı katmana taşır; backdrop'u tekrar üretmez. Normal metin, seçim vurgusu ve dikey caret yerinde kalır. Renderer yardımcı türü, hit alanı veya yeni input kuralı bilmez. Yardımcı katman da sabit id, gerçek damage ve üst sahne layer önceliğine uyar; normal içerikle aynı isolated group'taymış gibi birleştirilmez ([schema/02](schema/02-appearance-content.md) PA9–PA10).
 
 ### 3.3 Core'un part'lara indirdikleri
 
 Renderer sadece beş part türü bilir. Görünen her şeyi core bunlara indirir:
-1. **Rect part'ları:** fill'ler, border'lar, shadow'lar, run arka planları, selection vurguları, caret'ler, scrollbar'lar.
+1. **Rect part'ları:** fill'ler, border'lar, shadow'lar, run arka planları, selection vurguları, caret'ler, scrollbar'lar ve touch aralık seçiminin iki yuvarlak tutamacı. Tek caret için ek daire part'ı yoktur.
 2. **`center` ve `outside` border'lar** ayrı bir rect part'ıdır. Bounds'u border bandının dış konturudur.
-3. **Path part'ları:** vector'ler (SVG altkümesi core'da parse edilir), canvas shape'leri, text dekorasyonları (underline, strikethrough) ve touch selection handle'ları.
+3. **Path part'ları:** vector'ler (SVG altkümesi core'da parse edilir), canvas shape'leri ve text dekorasyonları (underline, strikethrough).
 4. **Text part'ları:** core'da shape edilmiş glyph run'ları. Text stroke part'ın `stroke`'udur.
 5. **Image part'ları:** image içerikleri, `appearance.fill.image` katmanları ve video'lar. Bir video, `media` resource'una başvuran bir `image` part'ıdır (§5.7).
 6. **Material'ler ve backdrop blur** layer'ın `backdrop`'udur. Focus ring'ler shadow'dur.
@@ -208,7 +212,7 @@ Her input bir task'tır. Hangi input'ların gesture chain başlattığı ve disp
 | `key` | `kind: down \| up`, `key` (key adı), `physical` (US-QWERTY adı), `text: text?`, `repeat: boolean`, `modifiers`, `clipboard: { text: text?, files: list<File> }?` |
 | text olayları | `insert`, `delete`, `compose`, `compose-end`, `compose-cancel`, `replace`, `select` (§6.2) |
 | `clipboard` | `command: copy \| cut \| paste`; paste için `text: text?` ve `files: list<File>` |
-| `select-all` | alan yok |
+| `select-all` | `token: u64?` (§5.10) |
 | `drop` | `phase: enter \| over \| leave \| drop`, `position`, `files: list<File>`, `text: text?` |
 | `assist` | `node` (semantics node id'si), `action: activate \| focus \| increment \| decrement \| dismiss \| scroll-forward \| scroll-backward \| scroll-into-view \| invoke(name)` |
 | `back` | alan yok |
@@ -226,7 +230,8 @@ Her input bir task'tır. Hangi input'ların gesture chain başlattığı ve disp
    - **Web.** Web shell mod+v'nin keydown'ında input göndermez ve varsayılanını engellemez. Tarayıcının hemen ardından verdiği `paste` olayında `key` input'unu olayın taşıdığı metin ve dosyalarla gönderir ve `paste` olayının varsayılanını engeller. Native shell'ler clipboard'u basış anında platform API'siyle okur.
    - **macOS.** Shell ⌘V'nin her `down` input'unda düz metni ve dosyaları `NSPasteboard`'dan o an okur; dosyalar §5.6'ya göre `File` olur.
    - Shell yapıştırılan metni hiçbir zaman text olayı (`insert`, `replace`) olarak göndermez (§6.2).
-7. **`select-all`**, platformun Edit menüsünden ya da text'in edit menüsünden (§5.10) gelen tümünü seç komutudur. Core onu açık edit menüsünün hedefinde çalıştırır: bir text input'un bütün değerini, seçilebilir metinde thing'in selection scope'unu, scope yoksa thing'in metnini seçer. Menü yoksa mod+a gibi odaktaki text input'ta, yoksa pencerenin text seçiminde çalışır ([schema/03](schema/03-interaction-input.md) I3, [schema/02](schema/02-appearance-content.md) TX13). mod+a `key` input'u olarak gelir.
+7. **`select-all`**, platformun Edit menüsünden ya da text'in edit menüsünden (§5.10) gelen tümünü seç komutudur. `token` taşımayan bir `select-all` (platformun Edit menüsü ya da bir shell komutu) mod+a gibi odaktaki text input'ta, yoksa pencerenin text seçiminde çalışır ([schema/03](schema/03-interaction-input.md) I3, [schema/02](schema/02-appearance-content.md) TX13). Bir edit menüsünün öğesinden gelen `select-all` o menünün `edit-menu` request'indeki `token`'ı taşır ve yalnız o menünün hedefinde çalışır: bir text input'un bütün değerini, seçilebilir metinde thing'in selection scope'unu, scope yoksa thing'in metnini seçer. mod+a `key` input'u olarak gelir.
+   - Bir text input'un menüsünden gelen token'lı `select-all` yalnız core'un en son gönderdiği menünün token'ıyla ve o menüden beri focus ile düzenleme oturumu değişmediyse bir kez çalışır: geri dönen bir focus, pencere blur'u ve bir commit'le biten oturum (örneğin input'un readonly'ye geçmesi) değişikliktir. Hedef güncel satırlarıyla hâlâ mount edilmiş, focusable ve editable bir text input olmalıdır; baştan readonly ya da secure-entry bir input da seçer. Hedef olağan focus yoluyla focus alır ve bütün değeri seçilir. Başka her token hiçbir şey seçmez.
 8. **`drop`**, başka bir uygulamadan sürükleme ve bırakmadır.
 9. **`assist`**, assistive technology'nin bir semantics node'u üzerindeki action'ıdır. Önce eşleşen `accessibility.actions.*` event'i dispatch edilir, `prevent` edilmezse varsayılanı çalışır ([06](06-behavior.md)).
 10. **`back`**, adres taşımayan platform geri isteğidir: Android'in geri tuşu ve geri hareketi, native iOS shell'inde leading kenardan kaydırma ([schema/04](schema/04-state-logic-data.md)). Tarayıcı geri işlemi `history-back` taşır; aynı iptal edilebilir `navigation.back` olayını üretir. Varsayılanı URL'nin eşleşen screen ve argument'larına stack'te geri döner; bu mount yoksa URL'nin hedefini en üst destination'ın yerine kurar. Böylece yenilemeden sonra da gerçek tarayıcı adresi uygulanır. Eşleşmeyen URL R7101 verir ve input tüketilmez.
@@ -305,7 +310,7 @@ Core her tick'ten sonra şunları üretir:
 | `frame` | renderer | bir Frame ya da hiçbir şey (§3) |
 | `semantics` | shell | bir semantics diff ya da hiçbir şey (§5.9) |
 | `requests` | shell | bu frame'in request'leri, sırasıyla (§5.3) |
-| `inputs` | shell | bu frame'deki her input için `{ id, consumed: boolean }` (§5.10) |
+| `inputs` | shell | bu frame'deki her input için `{ id, consumed: boolean, text-input: boolean }` (§5.10) |
 | `schedule` | shell | `{ due: time?, vsync: boolean }` (§5.11) |
 | `diagnostics` | shell | runtime diagnostic'leri ([10](10-diagnostics.md)) |
 
@@ -341,7 +346,7 @@ Her request type'lı veridir. `id` taşıyan request'lerin cevabı o id ile geli
 | `media-open`, `media-update`, `media-close` | `id`, `kind: video \| audio`, `source: text \| File`, `playing`, `time: f64?`, `loop`, `muted`, `volume`, `rate` | `update { status, time, duration, natural-size }` |
 | `embed-show`, `embed-hide` | `id`, `url`, `rect` (device px), `radii` | `update { status }` |
 | `cursor` | §5.8 | — |
-| `edit-menu` | `kind: menu \| callout`, `position`, `anchor: Rect`, `commands: list<cut \| copy \| paste \| select-all>` (§5.10) | — |
+| `edit-menu` | `kind: menu \| callout`, `position`, `anchor: Rect`, `commands: list<cut \| copy \| paste \| select-all>`, `token: u64` (§5.10) | — |
 | `edit-menu-close` | alan yok | — |
 | `text-input` | §6.1 | — |
 | `window` | `id`, `title: text?`, `fullscreen: boolean?` | `end none` |
@@ -453,21 +458,26 @@ SemanticsNode = { id: text, parent: text?, index: u32, role: symbol, name: text,
 4. `protected` bir `secure-entry` input'udur: node değer taşımaz.
 5. Hangi thing'in node olduğu, rolü, adı ve duyuruların kuralları [schema/05](schema/05-motion-responsive-system-structure.md)'tedir. Shell diff'i platformun accessibility API'sine çevirir.
 
-### 5.10 Tüketilen input'lar
+### 5.10 Input sonuçları
 
 1. Core her input için `consumed` bildirir. Bir input'un ne zaman tüketildiği [06](06-behavior.md) §9.5'tedir. Birleştirilmiş (coalesced) move'larda sonuç gruptaki her id için geçerlidir.
+   `text-input`, bu input'un gerçekten çalışmış metin etkinleştirmesini bildirir; `consumed`'dan çıkarılmaz. İzin verilmiş yerleşik primary press/tap ya da o pointer dizisinin başarıyla çözülmüş açık `focus` eylemi, frame sonunda aynı canlı, düzenlenebilir ve readonly olmayan text input'u focus'ta tutuyorsa true'dur. Arada başka bir yere gidip geri gelen focus ya da bitip yeniden başlayan düzenleme oturumu eski sonucu canlandırmaz. Aynı oturuma yeniden tap true olabilir; yeni bir `text-input` request'i gerektirmez.
+   - Touch press'indeki açık focus eylemi ancak aynı temasın claim edilmemiş gerçek tap'inde, release input'unun sonucu olur. İptal, claim, ikinci temas ve pencerenin focus kaybı bu bağı keser. Önlenen yerleşik davranış kendi başına true üretmez; tasarımın gerçekten çalışmış açık focus eylemi ayrıca değerlendirilir.
+   - Bu sonuç gelecekteki hedef tahmini değildir. Shell önce frame'in `requests`'lerini, sonra input sonuçlarını uygular. Web shell, aynı tamamlanmış touch release'inin platform mouse olayında yalnız doğrulanan mevcut metin oturumunu yeniden odaklayarak yazılım klavyesini isteyebilir; yeni pointer olayı, oturum değişikliği veya kapanması bu izni iptal eder. Shell hedef seçmez ve core'un focus kararını değiştirmez. Bu platform olayı, sonuç henüz ulaşmamış olsa da release iznini tek kez tüketir; geç gelen sonuç sonraki bir olayı yetkilendiremez.
 2. Tüketilmeyen bir input için shell sadece şu platform varsayılanlarını uygulayabilir:
    - **web shell'de page zoom:** ctrl ya da cmd ile wheel, ve ctrl ya da cmd ile `=`, `-`, `plus` ya da `0`. Web shell zoom'u kendisi uygular: zoom çarpanını bildirdiği `density`'ye katar ve `viewport`'u buna göre değiştirir;
    - **her shell'de geri isteğinin platform karşılığı:** tüketilmeyen bir `back`, sayfadan ya da uygulamadan çıkar ([schema/04](schema/04-state-logic-data.md)).
 3. Web shell ilettiği her input'un diğer bütün tarayıcı varsayılanlarını engeller. Tek istisna mod+v'nin keydown'ıdır: onun varsayılanı, paste içeriğini getiren tarayıcı `paste` olayıdır (§4.4 madde 6).
-4. **Edit menüsü.** Text input'larda ve seçilebilir metinde `interaction.pointer.context`'in yerleşik davranışı platformun native edit menüsüdür: secondary press'te ve context tuşunda bir context menüsü, touch long-press'te bir selection callout. Tasarımın `prevent`'i onu o event için iptal eder ([schema/03](schema/03-interaction-input.md) P7, [06](06-behavior.md)).
-   - Built-in çalışınca core bir `edit-menu` request'i gönderir. `kind` event bir long-press'ten geldiyse `callout`, aksi halde `menu`'dür. `position` event'in konumu, `anchor` hedefin seçiminin ya da caret'inin kutusudur; ikisi de mantıksal pencere px'idir.
+4. **Edit menüsü.** Text input'larda ve seçilebilir metinde `interaction.pointer.context`'in yerleşik davranışı platformun native edit menüsüdür: secondary press'te ve context tuşunda bir context menüsü, touch long-press'te ve [schema/03](schema/03-interaction-input.md) I3'teki odaktaki text input'un seçili aralığına düşen tek touch tap'te bir selection callout. Tasarımın `prevent`'i onu o event için iptal eder ([schema/03](schema/03-interaction-input.md) P7, [06](06-behavior.md)).
+   - Built-in çalışınca core bir `edit-menu` request'i gönderir. `kind` event bir long-press'ten ya da I3'teki odaktaki text input'un seçili aralığına düşen tek touch tap'inden geldiyse `callout`, aksi halde `menu`'dür. `position` event'in konumu, `anchor` hedefin seçiminin ya da caret'inin kutusudur; ikisi de mantıksal pencere px'idir.
    - `commands` hedefin o anda çalıştırabildiği komutlardır: seçim boşken `cut` ve `copy`, readonly bir input'ta ve seçilebilir metinde `cut` ve `paste`, `secure-entry`'de `copy` ve `cut` yoktur (§12.6).
    - Shell menüyü sadece platform API'leriyle gösterir; zero-dependency kuralı buna izin verir ([decisions.md](../decisions.md) #6). Engine menü çizmez. Menü `commands`'ı gösterir; platformun menüye kendiliğinden eklediği öğeler shell'in işidir ve core'a input göndermez.
    - Seçilen komut bir input olarak gelir: `cut`, `copy` ve `paste` bir `clipboard` input'u, `select-all` bir `select-all` input'u (§4.4).
-   - Hedef unmount olduğunda ya da hedef bir text input iken focus'u kaybettiğinde core `edit-menu-close` gönderir. Menü açıkken gelen yeni bir `edit-menu` öncekinin yerini alır.
+   - Her `edit-menu` core'un verdiği yeni bir `token` taşır. Menünün tümünü seç öğesi onu `select-all` ile geri gönderir (§4.4 madde 7). Bir text input'un `callout`'unun tümünü seç'i çalışınca core, seçim zaten bütün değer olsa da, aynı `position`'da güncel satırlardan `commands` ve `anchor`'la ve yeni bir `token`'la yeni bir `callout` gönderir. Bir `menu` yeniden açılmaz.
+   - Hedef unmount olduğunda, hedef bir text input iken focus'u kaybettiğinde ya da input'un kendi düzenlemesiyle gerçek değeri değiştiğinde core `edit-menu-close` gönderir; kapanan menünün `token`'ı geçersizdir. Yalnız seçimin değişmesi menüyü kapatmaz. Menü açıkken gelen yeni bir `edit-menu` öncekinin yerini alır ve onun `token`'ını geçersiz kılar.
    - Platform menüyü istek üzerine açamıyorsa shell request'i yok sayar; komutlar tuş chord'larıyla ve platformun Edit menüsüyle çalışmaya devam eder.
-   - **macOS.** Shell menüyü `NSMenu` ile `position`'da, run loop'un bir sonraki turunda açar. Öğeler `commands` sırasıyladır ve her zaman açıktır. Platformun Edit menüsünde Undo ve Redo yoktur, çünkü onlar için bir input tanımlı değildir.
+   - **macOS.** Shell menüyü `NSMenu` ile `position`'da, run loop'un bir sonraki turunda açar. Öğeler `commands` sırasıyladır ve her zaman açıktır. Platformun Edit menüsünde Undo ve Redo yoktur, çünkü onlar için bir input tanımlı değildir. Menünün tümünü seç öğesi yalnız gösterilen menünün kendisinden geldiğinde o menünün `token`'ını taşır; platformun Edit menüsü ve ⌘A taşımaz.
+   - **iOS.** Shell menüyü görünümün `UIEditMenuInteraction`'ıyla, tick'in diğer request'leri uygulandıktan sonra açar; aynı tick'te sonra gelen `edit-menu-close` onu iptal eder. `callout` `anchor`'u, `menu` `position`'ı gösterir. Shell, UIKit'in önerdiği öğeleri kullanmadan `commands` sırasıyla kendi öğelerini verir; platformun eklediği öğeler için yukarıdaki genel kural geçerlidir. Kapanmış ya da yerini yenisine bırakmış bir menünün öğesi input göndermez. Tümünü seç öğesi canlı menünün `token`'ıyla `select-all` gönderir; kapanışı tamamlanmış bir menü eski `commands` ve `anchor`'la yeniden gösterilmez.
 
    Bunun dışında hiçbir shell platformun context menüsünü göstermez; diğer menüler tasarlanır ([06](06-behavior.md)).
 
@@ -490,6 +500,7 @@ text-input = { phase: open | update | close, caret: Rect, value: text,
 
 1. Bir text input focus aldığında core bir session açar (`open`). Alanlardan biri değiştiğinde `update`, focus input'tan çıktığında `close` gönderir.
 2. `caret` mantıksal pencere px'indedir. Shell onu IME penceresinin ve yazılım klavyesinin konumu için kullanır.
+   Dikey caret, seçim vurgusu ve touch seçim tutamaçlarını core boyar; shell bunların yerine ikinci bir caret veya native seçim yüzeyi çizmez. Caret'i sürükleme adayını, SLOP claim'ini ve iki tutamacın isabetini de core yönetir (I3). Bu, OS klavyesini, IME'yi ve mevcut platform edit menüsü/pano köprüsünü kaldırmaz.
 3. **Aralıklar.** `selection`, `preedit`, `replace` ve `select` offset'leri `value` içindeki Unicode scalar value (code point) offset'leridir. Shell onları platformun birimine çevirir.
 4. `keyboard-type` ve `autocomplete` input'un satırlarından gelir ([schema/03](schema/03-interaction-input.md)).
 5. `reset: true`, değerin input'un kendi edit'i dışında değiştiğini ya da core'un sürmekte olan composition'ı kendisinin bitirdiğini söyler (örneğin input readonly ya da düzenlenemez olunca). Shell sürmekte olan composition'ı ve kendi IME durumunu atar; IME'nin bu sırada yaptığı eklemeleri ve komutları core'a göndermez. Shell'in `compose-end` ya da `compose-cancel` ile bitirdiği composition reset istemez.
@@ -551,10 +562,12 @@ Shell bu denemelerde de aynı `bindings`'i verir. Hiçbiri yüklenemezse shell b
 
 ### 7.4 App açılışı
 
-1. App açılışta Desen servisine üç şey gönderir: `owner/name`, engine version'ı ve `bindings.json`'ının SHA-256'sı.
-2. Desen, deploy check'i o `bindings.json`'a karşı geçmiş (§10.3) ve required engine'ini app'in engine'i karşılayan en yeni released version'ı döner.
+1. App açılışta Desen servisine dört şey gönderir: `owner/name`, engine version'ı, `bindings.json`'ının SHA-256'sı ve çalıştığı platform (`web`, `macos`, `ios`).
+2. Desen, deploy check'i o `bindings.json`'a karşı geçmiş (§10.3), required engine'ini app'in engine'i karşılayan ve o platforma ulaşan (§10.3 madde 6) en yeni released version'ı döner. Platform belirtmeyen sorgu (`desen pull`) her yayını değerlendirir.
 3. Shell bir **güncel archive** tutar ve açılışta cevabı beklemeden onu yükler (§7.3). Desen'in döndürdüğü version güncel archive'dan farklıysa shell onu indirir, hash'ini doğrular ve güncel archive yapar; o version bir sonraki açılışta çalışır. İlk açılışta ve hiç cevap alınamadığında güncel archive repodaki kopyadır.
 4. Rollback ayrı bir yol değildir: yeniden yayınlanan eski içerik yeni bir version'dır (§10.4).
+5. Shell, indirdiği archive'ı registry'nin hash'i, package kimliği, version'ı, engine'i ve build'in bindings'ine karşı deploy check ile denetler; arşivleri hash'leriyle, kayıtlarını (`current`, `last-good`) arşivden sonra tek değiştirmeyle tutar. Kayıtlı bir arşiv yalnız kendi manifest'i app'in bilinen package kimliğini taşıyorsa çalışır. Kimliği, sırayla, app paketinin dağıtım verisi, bindings'in geçerli `package`'ı ya da verilen veya gömülü archive söyler; bunların hiçbiri söylemiyorsa o adresin ya da klasörün kendi son-iyisi çalışır. Web shell her app için ayrı önbellek ve kilit kullanır.
+6. **App paketi.** Kurulu bir Desen çalıştırıcısının açtığı paket bir klasördür: `app.dsnpkg`, `desen.json` (`{"desen": 1, "package": "owner/name", "registry"?}`) ve isteğe bağlı olarak geliştiricinin `bindings.json`'ı; `registry` verildiyse `bindings.json` gerekir. Çalıştırıcı onu kendi bundle'ının değil paketin arşivi, bindings'i, registry'si ve paketin kimliğine bağlı veri klasörüyle çalıştırır; paketin bildirdiği kimlikte olmayan bir arşivi çalıştırmaz.
 
 ## 8. Version'lar
 
@@ -680,6 +693,8 @@ Release, [decisions.md](../decisions.md)'deki temel kuralın app başına uygula
    - `data` ve `action` rename'leri için anahtar taşımaları;
    - engine karşılanmıyorsa kullanılan Desen runtime'ının version artışı; dağıtım kanalı npm olmak zorunda değildir.
 4. Tasarımcı editor'de o app için "geliştirici bekleniyor" durumunu görür. PR merge edilip yeni `bindings.json` kaydedilince version o app'e release edilir.
+5. **Native dağıtım.** Release, kurulu build'in kaydettiği binding ve engine içindir; repodaki dosyanın değişmesi eski kurulumun yeteneklerini değiştirmez. Yeni binding yapılandırması veya engine gerektiren native build, geliştirici tarafından hazırlanıp platformun dağıtım kanalından verilir; iOS App Store dağıtımında yeni uygulama sürümü gerekir. Kullanıcı bu build'i kurana kadar kendi binding ve engine'iyle uyumlu en yeni tasarımda kalır; başka build'e yapılan release ona verilmez. Eski build'le uyumlu sonraki tasarım yayınlarını almaya devam edebilir. Binding ve engine uyumluluğu platformun yayın kurallarına uygunluğun tek başına kanıtı değildir.
+6. **Yayın hedefleri.** Yayın, ulaştığı platformları (`targets`: `web`, `macos`, `ios`) yayınlandığında taşır; Desen bir app build'ine yalnız onun platformuna ulaşan yayını verir ve hedef dışı platformda eski uyumlu yayın kalır. Hedef taşımayan yayın (hedeflerden önceki ya da operatör yayını) her platforma ulaşır. Tasarımcı hedefleri projenin dağıtım verisi olarak seçer; seçim sonraki yayına uygulanır.
 
 ### 10.4 Rollback
 

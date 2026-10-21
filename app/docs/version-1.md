@@ -160,10 +160,10 @@ Desen App sürüm 1 iki koşulla başarılıdır:
 2. **Okunur.** Editor'ün arayüzü editor'de açıldığında Figma canvas'ında çizilmiş bir tasarım kadar kolay okunur: durumları olan her template çalışma alanı onları adlarıyla yan yana gösterir, seçim çerçevesi dahil tekrar eden her parça bir template'tir ve Layers her instance'ın template'ini gösterir, hiçbir örneğin çizmediğini soluk gösterir.
 
 Durum:
-- (1)'in arayüzle kurulumu testle kanıtlandı. `the_playground_rebuilds_itself_through_its_own_ui` betiği çalışan app'te sadece girdilerle oynatır; `the_rebuilt_playground_browses_like_the_original` kurulan editor'ün aynı gezindiğini, `the_rebuilt_playground_rebuilds_itself` kendini aynı karelerle yeniden kurduğunu gösterir.
-- Zamanlama kapıları `scripts/check.sh`’ta değildir. Hedefler: seçim ortancası ≤ 16 ms, commit ortancası ≤ 50 ms, App’i yeniden açmak ≤ 100 ms. 8 Ekim son iki ters sıralı release ölçümünde üç kapı geçti: seçim 10,68–11,01 ms, commit 23,87–23,98 ms, yeniden açma 6,77–7,56 ms. İlk panel/ekleme maliyeti, pahalı ilk geçişler ve büyük liste yol haritası [ölçüm kaydında](../../docs/performance.md) ayrı izlenir; otomatik kapılar insan kabulü değildir.
+- (1)'i kanıtlayan, App'in kendi arayüzüyle kendini baştan kurduğu test hattı 16 Ekim'de kurucu kararıyla kaldırıldı.
+- App'in hız ölçümleri 16 Ekim'den beri takip edilmez: App, Desen ile yapılmış bir uygulamadır, Desen mimarisinin ölçüsü değildir. Mimari ölçümler [testler rehberinde](../../docs/tests.md) anlatılır.
 - Ortak `editor-workspace` template'inin `in-use` örneği seçim çerçevesini ve seçili Thing'in Properties panelini de gösterir.
-- Canlı ajan koşusu, insan koşusu ve (2) kurucunun gözden geçirmesini bekler: [insan kontrolü](human-run.md).
+- (2) kurucunun gözden geçirmesini bekler.
 
 ## Neyi kanıtlar
 
@@ -193,7 +193,7 @@ Durum:
 - `data.schema` eksiksiz olmalı; panel ondan üretiliyor.
 - Desen'in function library'si şunları içermeli: bir değerin metnini parse etmek, bir değeri canonical metne çevirmek ve bir değeri bir property'nin type'ına göre kontrol etmek.
 - `uid()` her açılışta farklı bir başlangıç değeri almalı; yeni thing'ler açılan package'ın mevcut thing'leriyle aynı kimliği almamalıdır.
-- Sağ panelde yüzlerce satır var. Seçim değişince satırlar mount'lu kalır; seçim değişikliğinin süresi `playground_switch_times`, bir değeri commit etmenin süresi `playground_commit_times` ile ölçülür.
+- Sağ panelde yüzlerce satır var. Seçim değişince satırlar mount'lu kalır.
 - Tasarımın kendi belgesini okuması (`data.package.files`, `parse-package`), bir page'i hiç davranış çalıştırmadan açması (`expand`, `examples`), belgeyi editor komutlarıyla düzenlemesi (`run-command`, `escape-identity`) ve yeni bir projeyi kontrol etmesi (`check`).
 - Sıfır dependency ile text input (caret, selection, IME) yazmak Desen App’in en büyük mühendislik parçası.
 
@@ -236,7 +236,5 @@ Diğer komutlar:
 - `cargo run -p desen-cli -- fmt app/project/desen.package` dosyaları canonical metne yazar.
 - `scripts/check.sh` yerel kapıdır: generator kontrolleri, fmt, clippy, bütün testler ve wasm build'i.
 - Desen App'in ekransız senaryosu `cargo test -p desen-app-tests --test app_web` ile çalışır. Açılış, yeni proje, page'ler, canvas'ın çizimi, örneklerin yan yana çizimi ve adları, her template'in örnekleri, Layers'ta template adları ve soluk satırlar, seçim, seçim çerçevesi, Add, page eklemek ve silmek, yeniden adlandırmak, Delete, Properties'ten yazmak ve silmek, argument satırları, key satırları ve bekleyen satırlar, reddedilen komutlar ve yeniden açılış burada test edilir.
-- Komut düzeyindeki yeniden kurma testi `cargo test -p desen-app-tests --test app_rebuild` ile çalışır. Desen App'in kendi package'ından, yeni bir projeden başlayıp onu UI'ın eylemleriyle (New project, + Page, listede page adına çift tıklama, + Thing, Pages, Layers, Add, Name, rol satırları, Canvas X/Y, Entry ve Properties satırları) yeniden kuran betiği üretir, betiği app'in durumunda oynatır (belgeyi değiştiren her eylem `run-command`'dır, New project hariç) ve sonucu, yorumlar hariç, package'ın yeni taslağıyla byte byte karşılaştırır. Yalnız araçların yazdığı yayın `version`'ı New project'in `0.0.0` değeri olur; kimlik, required engine ve bütün tasarım dosyaları aynen korunur. Gerçek yayın sürümü ayrıca yayın makbuzu testinde doğrulanır. Hiçbir eylemin kuramadığı bir node'u adıyla söyler. `DESEN_REBUILD_SCRIPT=<dosya>` betiği bir insanın izleyebileceği numaralı bir liste olarak yazar.
-- Aynı betiği çalışan app'in arayüzünde oynatan test ve kurulan editor'ün testleri (gezinme ve kendini yeniden kurma) release'te çalışır: `cargo test --release -p desen-app-tests --test app_rebuild -- --ignored`. Görsel kontrolün kareleri `target/engine-tests/rebuild-*.png`'ye yazılır. Kurucunun kısa koşusu ve görsel kontrol listesi [insan kontrolü](human-run.md)'dedir.
 - macOS'ta: `sh app/scripts/macos.sh`. Pencere açıldığı ekranın kullanılabilir alanıyla açılır; `--size` testler içindir. `--release` olmadan derlenen sürüm çok daha yavaş çalışır. Uygulamanın verisi `~/Library/Application Support/desen-dev/` altındadır; `--data` başka bir klasör seçer. `cargo test -p desen-app-tests --test app_macos`, App paketini macOS shell oturumuyla ekransız çalıştırır; canlı pencere testi değildir. Platformun pencere, IME ve pano kontrolleri shell testlerinde ayrıca sınanır.
 - Canlı macOS pencere koşusu `DESEN_WINDOW=1 cargo test -p desen-shell-macos --features app-tests --test smoke` ile çalışır. App’e ait bu koşunun tasarımı `app/tests/fixtures/smoke.desen/`, arayüz beklentilerini taşıyan test kodu `app/tests/native/smoke.rs` içindedir. Shell’deki test sürücüsü platform oturumunu başlatır; `app-tests` kapalıyken normal ürün derlemesi bu kodu almaz.

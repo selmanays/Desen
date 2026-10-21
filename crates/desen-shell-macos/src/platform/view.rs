@@ -4,12 +4,13 @@
 //! from a display link and a timer, and is the window's delegate.
 //!
 //! Reentrancy: AppKit may call back into the view while the view is inside
-//! a call into AppKit. No `RefCell` borrow is held across an Objective-C
-//! send; a message that finds the session borrowed is queued and delivered
-//! when it is free, never a panic.
+//! a call into AppKit. The session is the shared [`Driver`]'s: no
+//! `RefCell` borrow is held across an Objective-C send, and a message that
+//! finds the session borrowed is queued and delivered when it is free,
+//! never a panic.
 
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::BTreeMap;
 use std::ffi::{CStr, c_void};
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -17,21 +18,22 @@ use std::sync::OnceLock;
 
 use desen_frame::{
     Cursor, DataErrorKind, DataPart, DataReply, EnvironmentValues, InputKind, InputResult, Insets,
-    PastedContent, Point, ReplyValue, Response, Viewport,
+    PastedContent, Point, ReplyValue, Viewport,
 };
 use desen_shell::host::{CursorBitmap, ShellRequest};
 use desen_shell::pixels::PixelRect;
+use desen_shell_apple::platform::frames::Frames;
+use desen_shell_apple::platform::release::Updates;
 
 use super::appkit::{self, NSApplication, NSEvent, NSWindow};
 use super::edit::{EditMenu, MenuEvent};
-use super::ffi::{BOOL, Object, YES};
-use super::foundation::{NSDate, NSRunLoop, NSTimer, current_locale, time_zone_name};
+use super::ffi::{BOOL, NO, Object, YES};
+use super::foundation::{current_locale, time_zone_name};
 use super::objc::{
     ClassBuilder, ClassRef, Error, Id, MainThread, Message, Method, NSRect, NSSize, Sel, autoreleasepool,
-    bool_of, ivar_offset, method, nil, object_type, sel, send, send_super, to_bool,
+    bool_of, ivar_offset, method, nil, object_type, sel, send, send_super,
 };
 use super::pasteboard::Pasteboard;
-use super::surface::{self, Presenter};
 use super::{cursor, edit, keyboard, picker, quartz, settings, text};
 use crate::cursors::{self, Native, Shown};
 use crate::events::{
@@ -42,12 +44,12 @@ use crate::files::{Directory, Files};
 use crate::frame_bytes::FrameImage;
 use crate::keys::KeysDown;
 use crate::runtime::clock::Clock;
-use crate::runtime::environment::{PlatformSettings, Readings};
+use crate::runtime::driver::Driver;
+use crate::runtime::environment::Readings;
 use crate::runtime::file_save::{FileSaveWorker, Source as SaveSource};
 use crate::runtime::file_store::{FileStoreWorker, Job as StoreJob};
 use crate::runtime::session::Session;
-use crate::runtime::ticks::Wake;
-use crate::runtime::{report, report_diagnostics};
+use crate::runtime::{DEVICE, TEXT_SCALE, report, report_diagnostics};
 use crate::text_input::{SecureInput, TextInputClient};
 
 object_type!(DesenView);
@@ -60,19 +62,7 @@ const STATE_IVAR: &CStr = c"desenState";
 const HOVER_TRACKING_OPTIONS: usize = 0x01 | 0x02 | 0x80 | 0x200;
 const CURSOR_TRACKING_OPTIONS: usize = 0x04 | 0x20 | 0x200;
 
-/// A repeating timer whose fire date the view sets; the interval only
-/// matters if nothing resets it.
-const TIMER_INTERVAL_S: f64 = 3600.0;
-
-/// What arrives while the session is borrowed further up the stack.
-#[derive(Debug, Clone, PartialEq)]
-pub(super) enum Pending {
-    Input(InputKind),
-    Readings(Readings),
-    Settings(PlatformSettings),
-    Data(DataReply),
-    Response(Response),
-}
+pub(super) use crate::runtime::driver::Pending;
 
 /// Which callback ran.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -124,10 +114,8 @@ struct PointerCursor {
 
 /// The Rust side of one view.
 pub struct ViewState {
-    /// `None` once the window has closed: the engine is gone.
-    session: RefCell<Option<Session>>,
-    clock: RefCell<Clock>,
-    pending: RefCell<VecDeque<Pending>>,
+    /// The session, its clock and what waits for it.
+    driver: Driver,
     pointer: RefCell<PointerTracker>,
     wheel: RefCell<WheelTracker>,
     magnify: RefCell<MagnifyTracker>,
@@ -148,6 +136,8 @@ pub struct ViewState {
     save_picker: Cell<Option<u64>>,
     downloads: RefCell<super::http::HttpClient>,
     http: RefCell<super::http::HttpClient>,
+    /// The release check's own requests (09 §7.4).
+    updates: Updates,
     cursor: RefCell<PointerCursor>,
     /// The text's edit menu.
     pub(super) edit_menu: RefCell<EditMenu>,
@@ -162,10 +152,9 @@ pub struct ViewState {
     /// The hosted layer, retained here as well as by the view; set once,
     /// before the state goes into the view.
     layer: Option<Id<Object>>,
-    /// The buffers the layer shows the frames in.
-    presenter: RefCell<Presenter>,
-    link: RefCell<Option<Id<Object>>>,
-    timer: RefCell<Option<Id<NSTimer>>>,
+    /// The display link, the timer and the buffers the layer shows the
+    /// frames in.
+    frames: Frames,
     tracking: RefCell<Option<(Id<Object>, Id<Object>)>>,
     trace: Option<Rc<Trace>>,
 }
@@ -175,9 +164,7 @@ impl ViewState {
     /// read, so the messages that follow never go back from it.
     pub fn new(session: Session, clock: Clock, trace: Option<Rc<Trace>>) -> ViewState {
         ViewState {
-            session: RefCell::new(Some(session)),
-            clock: RefCell::new(clock),
-            pending: RefCell::new(VecDeque::new()),
+            driver: Driver::new(session, clock),
             pointer: RefCell::new(PointerTracker::new()),
             wheel: RefCell::new(WheelTracker::new()),
             magnify: RefCell::new(MagnifyTracker::new()),
@@ -193,15 +180,14 @@ impl ViewState {
             save_picker: Cell::new(None),
             downloads: RefCell::new(super::http::HttpClient::default()),
             http: RefCell::new(super::http::HttpClient::default()),
+            updates: Updates::default(),
             cursor: RefCell::new(PointerCursor::default()),
             edit_menu: RefCell::new(EditMenu::default()),
             macos15: cursor::has_macos15_cursors(),
             follows_pointer: true,
             view: nil(),
             layer: None,
-            presenter: RefCell::new(Presenter::new()),
-            link: RefCell::new(None),
-            timer: RefCell::new(None),
+            frames: Frames::new(),
             tracking: RefCell::new(None),
             trace,
         }
@@ -220,7 +206,7 @@ impl ViewState {
     }
 
     fn now(&self) -> f64 {
-        self.clock.borrow_mut().now()
+        self.driver.now()
     }
 
     /// What a paste carries, read from the clipboard now (09 §4.4 item 6).
@@ -260,8 +246,7 @@ impl ViewState {
     /// Runs `f` with the session unless it is borrowed further up the
     /// stack or gone.
     pub fn with_session<R>(&self, f: impl FnOnce(&mut Session) -> R) -> Option<R> {
-        let mut slot = self.session.try_borrow_mut().ok()?;
-        slot.as_mut().map(f)
+        self.driver.with_session(f)
     }
 
     /// The text-input session the shell has from the core.
@@ -287,41 +272,27 @@ impl ViewState {
 
     /// Hands a message to the session behind any queued before it; while
     /// the session is borrowed it waits in the queue.
+    /// Whether the window closed: the view takes no more input.
+    pub(super) fn closing(&self) -> bool {
+        self.driver.is_closing()
+    }
+
     pub(super) fn deliver(&self, pending: Pending) {
-        self.pending.borrow_mut().push_back(pending);
+        self.driver.push(pending);
         self.drain();
     }
 
-    /// Delivers what was queued, in order, while the session is free.
-    /// After the window closed there is no session and the queue empties.
+    /// Delivers what was queued, in order, while the session is free; a
+    /// smoke run's trace records it.
     fn drain(&self) {
-        loop {
-            let Ok(mut slot) = self.session.try_borrow_mut() else { return };
-            let Some(pending) = self.pending.borrow_mut().pop_front() else { return };
-            let now = self.now();
-            if let Some(session) = slot.as_mut() {
-                self.apply(session, now, &pending);
+        self.driver.drain(|now, pending, id| {
+            let Some(trace) = &self.trace else { return };
+            match (pending, id) {
+                (Pending::Input(kind), Some(id)) => trace.sent.borrow_mut().push((id, kind.clone())),
+                (Pending::Readings(readings), _) => trace.readings.borrow_mut().push((now, readings.clone())),
+                _ => {}
             }
-        }
-    }
-
-    fn apply(&self, session: &mut Session, now: f64, pending: &Pending) {
-        match pending {
-            Pending::Input(kind) => {
-                if let (Some(id), Some(trace)) = (session.input(now, kind.clone()), &self.trace) {
-                    trace.sent.borrow_mut().push((id, kind.clone()));
-                }
-            }
-            Pending::Readings(readings) => {
-                if let Some(trace) = &self.trace {
-                    trace.readings.borrow_mut().push((now, readings.clone()));
-                }
-                session.set_readings(now, readings.clone());
-            }
-            Pending::Settings(settings) => session.set_settings(now, *settings),
-            Pending::Data(reply) => session.reply(now, reply.clone()),
-            Pending::Response(response) => session.response(now, response.clone()),
-        }
+        });
     }
 
     /// The readings with one change, delivered. Changes come from AppKit's
@@ -365,7 +336,7 @@ pub fn methods() -> Vec<Method> {
     type Plain = extern "C" fn(Id_, Sel);
     let mut methods = vec![
         method(c"isFlipped", yes as extern "C" fn(Id_, Sel) -> BOOL),
-        method(c"acceptsFirstResponder", yes as extern "C" fn(Id_, Sel) -> BOOL),
+        method(c"acceptsFirstResponder", accepts_first_responder as extern "C" fn(Id_, Sel) -> BOOL),
         method(c"mouseDown:", mouse_down as Event),
         method(c"mouseUp:", mouse_up as Event),
         method(c"mouseDragged:", mouse_dragged as Event),
@@ -463,26 +434,16 @@ impl DesenView {
         }
         // SAFETY: `-displayLinkWithTarget:selector:` takes (id, SEL) and
         // returns a +0 CADisplayLink that retains the target until
-        // invalidated; `-setPaused:` takes BOOL; `-addToRunLoop:forMode:`
-        // takes (NSRunLoop *, NSRunLoopMode). Our `desenFrame:` takes one
-        // object.
+        // invalidated. Our `desenFrame:` takes one object.
         let link = unsafe {
             let link: Id_ =
                 send(this, sel!(c"displayLinkWithTarget:selector:"), (this, sel!(c"desenFrame:")));
-            let link = Id::retain(link).ok_or(Error::Nil("-[NSView displayLinkWithTarget:selector:]"))?;
-            send::<_, ()>(link.as_ptr(), sel!(c"setPaused:"), (to_bool(true),));
-            let main = NSRunLoop::main()?;
-            send::<_, ()>(
-                link.as_ptr(),
-                sel!(c"addToRunLoop:forMode:"),
-                (main.as_object(), super::ffi::NSRunLoopCommonModes),
-            );
-            link
+            Id::retain(link).ok_or(Error::Nil("-[NSView displayLinkWithTarget:selector:]"))?
         };
-        // SAFETY: the view is live and `desenTimer:` takes one object.
-        let timer = unsafe { NSTimer::repeating(TIMER_INTERVAL_S, this, sel!(c"desenTimer:"))? };
-        timer.set_fire_date(&*NSDate::distant_future()?);
-        NSRunLoop::main()?.add_common(&timer);
+        let state = state_of(this).ok_or(Error::Nil("the view's state"))?;
+        // SAFETY: the link is a CADisplayLink; the view is live and its
+        // `desenTimer:` takes one object.
+        unsafe { state.frames.start(link, this, sel!(c"desenTimer:"))? };
         // SAFETY: the view's `desenSettingsChanged:` and
         // `desenWillTerminate:` take one object; the view stops observing
         // when its window closes and in `dealloc`.
@@ -490,10 +451,6 @@ impl DesenView {
             settings::observe(this);
             settings::observe_termination(this);
         }
-        self.with_state(|s| {
-            *s.link.borrow_mut() = Some(link);
-            *s.timer.borrow_mut() = Some(timer);
-        });
         Ok(())
     }
 
@@ -520,6 +477,7 @@ impl DesenView {
         if launched {
             self.with_state(|s| {
                 tick_now(s);
+                s.updates.start(&s.driver, &report);
                 schedule(s);
             });
         }
@@ -537,33 +495,30 @@ impl DesenView {
     /// Whether the view still has a display link, a timer and an engine.
     pub fn alive_parts(&self) -> (bool, bool, bool) {
         self.with_state(|s| {
-            let engine = s.session.try_borrow().map(|slot| slot.is_some()).unwrap_or(true);
-            (s.link.borrow().is_some(), s.timer.borrow().is_some(), engine)
+            let (link, timer) = s.frames.running();
+            (link, timer, s.driver.has_engine())
         })
         .unwrap_or((false, false, false))
     }
 
-    /// Presents the last frame again as a frame with `damage`, for
-    /// measuring: how long until the present returned, and until Core
-    /// Animation had also committed it. The layer keeps showing the same
-    /// frame.
-    pub fn present_again(&self, damage: &[PixelRect]) -> Option<(f64, f64)> {
+    /// Presents the last frame again as a frame with `damage` and has Core
+    /// Animation commit it; `None` when nothing could be presented. The
+    /// layer keeps showing the same frame.
+    pub fn present_again(&self, damage: &[PixelRect]) -> Option<()> {
         self.with_state(|s| {
-            let started = std::time::Instant::now();
-            let prepared = s.with_session(|session| {
-                s.presenter.borrow_mut().prepare(session.pixels(), session.frame_size(), damage)
-            })?;
-            show_buffer(s, prepared.ok()?, s.with_session(|session| session.frame_density())?);
-            let presented = started.elapsed().as_secs_f64() * 1000.0;
+            // SAFETY: the layer is the view's own, retained by its state,
+            // which lives while the view does; AppKit calls on the main
+            // thread.
+            unsafe { s.frames.present_again(&s.driver, s.layer(), damage, &report)? };
             quartz::flush();
-            Some((presented, started.elapsed().as_secs_f64() * 1000.0))
+            Some(())
         })
         .flatten()
     }
 
     /// Whether the display link is paused; `None` without one.
     pub fn link_paused(&self) -> Option<bool> {
-        let link = self.with_state(|s| s.link.borrow().clone()).flatten()?;
+        let link = self.with_state(|s| s.frames.link()).flatten()?;
         // SAFETY: `-isPaused` returns BOOL.
         Some(bool_of(unsafe { send::<_, BOOL>(link.as_ptr(), sel!(c"isPaused"), ()) }))
     }
@@ -579,6 +534,7 @@ fn read_environment(this: Id_, window: &NSWindow, focused: bool) -> Option<Readi
     let app = NSApplication::shared(mt).ok()?;
     let (reduced_motion, reduced_transparency, contrast) = appkit::accessibility();
     Some(Readings {
+        device: DEVICE,
         viewport: viewport_of(this),
         density: window.backing_scale(),
         // SAFETY: `this` is a live view; main thread.
@@ -586,6 +542,7 @@ fn read_environment(this: Id_, window: &NSWindow, focused: bool) -> Option<Readi
         locale: current_locale().and_then(|codes| codes.tag()).unwrap_or_else(|| "en".into()),
         direction: app.layout_direction(),
         time_zone: time_zone_name().unwrap_or_else(|| "UTC".into()),
+        text_scale: TEXT_SCALE,
         reduced_motion,
         reduced_transparency,
         contrast,
@@ -618,23 +575,12 @@ fn tick_now(state: &ViewState) {
     take_store_replies(state);
     take_save_replies(state);
     take_http_replies(state);
+    state.updates.pump(&state.driver, &report);
     state.drain();
     let now = state.now();
-    let Some((ticked, buffer, problems)) = state.with_session(|session| {
-        let ticked = session.tick(now);
-        // The damage goes into a buffer now, while the pixels are at hand;
-        // Quartz sees it once the session is free.
-        let buffer =
-            ticked.frame.as_ref().filter(|f| !f.damage.is_empty()).map(|f| {
-                state.presenter.borrow_mut().prepare(session.pixels(), session.frame_size(), &f.damage)
-            });
-        (ticked, buffer, session.take_problems())
-    }) else {
-        return;
-    };
-    for problem in problems {
-        report(&problem.0);
-    }
+    // SAFETY: the layer is the view's own, retained by its state, which
+    // lives while the view does; every tick runs in a main-thread callback.
+    let Some(ticked) = (unsafe { state.frames.tick(&state.driver, state.layer(), &report) }) else { return };
     report_diagnostics(&ticked.diagnostics);
     if let Some(trace) = &state.trace {
         trace.results.borrow_mut().extend(ticked.inputs.iter().copied());
@@ -651,30 +597,15 @@ fn tick_now(state: &ViewState) {
             });
         }
     }
-    match buffer {
-        Some(Ok(index)) => show_buffer(state, index, ticked.density),
-        Some(Err(e)) => report(&format!("cannot show the frame: {e}")),
-        None => {}
-    }
     apply_requests(state, ticked.requests);
-}
-
-/// Shows a prepared buffer in the layer. No borrow is held across Quartz.
-fn show_buffer(state: &ViewState, index: usize, density: f64) {
-    let (Some(layer), Some(surface)) = (&state.layer, state.presenter.borrow_mut().take_shown(index)) else {
-        return;
-    };
-    // SAFETY: the layer is the view's own, retained by the state; the
-    // surface is retained for the call.
-    if let Err(e) = unsafe { surface::show(layer.as_ptr(), &surface, density) } {
-        report(&format!("cannot show the frame: {e}"));
-    }
 }
 
 /// Carries out the tick's requests, in order (09 §5.2); stored values are
 /// already written.
 fn apply_requests(state: &ViewState, requests: Vec<ShellRequest>) {
-    for request in requests {
+    // A close, also one a request's own platform call brings in, leaves
+    // the rest unapplied.
+    state.driver.apply(requests, |request| {
         if let Some(trace) = &state.trace {
             trace.requests.borrow_mut().push(request.clone());
         }
@@ -697,7 +628,9 @@ fn apply_requests(state: &ViewState, requests: Vec<ShellRequest>) {
             ShellRequest::Cursor { kind, image } => show_cursor(state, kind, image.as_ref()),
             // A touch callout (`kind`) is a menu on the Mac; the anchor
             // is for callouts.
-            ShellRequest::EditMenu { position, commands, .. } => edit::request(state, position, commands),
+            ShellRequest::EditMenu { position, commands, token, .. } => {
+                edit::request(state, position, commands, token)
+            }
             ShellRequest::EditMenuClose => edit::close(state),
             ShellRequest::FileOpen { id, multiple, accept } => {
                 open_files(state, id, false, multiple, &accept)
@@ -711,11 +644,15 @@ fn apply_requests(state: &ViewState, requests: Vec<ShellRequest>) {
                     StoreJob { id, operation, token: store, path: None, prefix, revision, label, files },
                 );
             }
-            ShellRequest::Http(request) => state.http.borrow_mut().send(request),
+            ShellRequest::Http(request) => {
+                if let Err(error) = state.http.borrow_mut().send(request) {
+                    report(&format!("HTTP request failed: {error}"));
+                }
+            }
             ShellRequest::HttpCancel { id } => state.http.borrow_mut().cancel(id),
             _ => {}
         }
-    }
+    });
 }
 
 fn take_http_replies(state: &ViewState) {
@@ -772,7 +709,10 @@ fn file_save(state: &ViewState, id: u64, name: &str, content: Option<Vec<u8>>, u
             save_error(state, id, DataErrorKind::Network, message);
         }
     } else if let Some(url) = url {
-        state.downloads.borrow_mut().download(id, url);
+        let result = state.downloads.borrow_mut().download(id, url);
+        if let Err(error) = result {
+            save_error(state, id, DataErrorKind::Network, error.to_string());
+        }
     }
 }
 
@@ -1012,40 +952,12 @@ fn secure_input_follows(state: &ViewState) {
 
 /// Arms the display link or the timer for the next owed tick (07 §2.3).
 fn schedule(state: &ViewState) {
-    let now = state.now();
-    let Some(mut wake) = state.with_session(|s| s.wake(now)) else {
-        // Borrowed further up the stack: that caller schedules; closed:
-        // nothing ticks any more.
-        return;
-    };
-    if state.file_stores.borrow().pending()
+    let busy = state.file_stores.borrow().pending()
         || state.file_saves.borrow().pending()
         || state.downloads.borrow().pending()
         || state.http.borrow().pending()
-    {
-        let poll = now + 8.0;
-        wake = match wake {
-            Wake::Idle => Wake::At(poll),
-            Wake::At(due) => Wake::At(due.min(poll)),
-            other => other,
-        };
-    }
-    let link = state.link.borrow().clone();
-    let timer = state.timer.borrow().clone();
-    if let Some(link) = link {
-        // SAFETY: `-setPaused:` takes BOOL.
-        unsafe { send::<_, ()>(link.as_ptr(), sel!(c"setPaused:"), (to_bool(wake != Wake::Vsync),)) };
-    }
-    if let Some(timer) = timer {
-        let date = match wake {
-            Wake::At(t) => NSDate::from_now(((t - now) / 1000.0).max(0.0)),
-            Wake::Vsync | Wake::Idle => NSDate::distant_future(),
-        };
-        match date {
-            Ok(date) => timer.set_fire_date(&date),
-            Err(e) => report(&format!("cannot arm the tick timer: {e}")),
-        }
-    }
+        || state.updates.pending();
+    state.frames.schedule(&state.driver, busy, &report);
 }
 
 /// Ticks when the planner says so: at a vsync that a tick is owed at, or
@@ -1055,6 +967,7 @@ fn tick_if_owed(state: &ViewState, vsync: bool) {
     take_store_replies(state);
     take_save_replies(state);
     take_http_replies(state);
+    state.updates.pump(&state.driver, &report);
     let now = state.now();
     if state.with_session(|s| s.ticks(now, vsync)) == Some(true) {
         tick_now(state);
@@ -1070,6 +983,11 @@ fn record(state: &ViewState, callback: Callback) {
 
 extern "C" fn yes(_this: Id_, _cmd: Sel) -> BOOL {
     YES
+}
+
+/// A view takes the focus until its window closes.
+extern "C" fn accepts_first_responder(this: Id_, _cmd: Sel) -> BOOL {
+    if state_of(this).is_some_and(|state| !state.closing()) { YES } else { NO }
 }
 
 /// A mouse event handler: the event's fields, the tracker, the inputs.
@@ -1311,24 +1229,35 @@ extern "C" fn desen_timer(this: Id_, _cmd: Sel, _timer: Id_) {
 extern "C" fn window_will_close(this: Id_, _cmd: Sel, _notification: Id_) {
     autoreleasepool(|| {
         let Some(state) = state_of(this) else { return };
-        // The link and the timer retain the view: invalidating them lets
-        // it go. Then the engine goes.
-        let link = state.link.borrow_mut().take();
-        let timer = state.timer.borrow_mut().take();
-        if let Some(link) = link {
-            // SAFETY: `-[CADisplayLink invalidate]` takes nothing.
-            unsafe { send::<_, ()>(link.as_ptr(), sel!(c"invalidate"), ()) };
-        }
-        if let Some(timer) = timer {
-            timer.invalidate();
-        }
-        text::secure_input(state, false);
+        // The engine's close comes first, so nothing that an AppKit call
+        // below brings in reaches it; the engine ends now or as soon as its
+        // session is free. Then the edit menu and the text session end, the
+        // link and the timer (which retain the view) stop, and the HTTP
+        // clients end.
+        state.driver.close(|mut session| {
+            session.flush_storage();
+            for problem in session.take_problems() {
+                report(&problem.0);
+            }
+        });
         edit::close(state);
+        if !text::closed(state) {
+            report("close: the text input was busy and is not closed");
+        }
+        // The keys still down go up with the view: none is sent after it.
+        *state.keys.borrow_mut() = KeysDown::new();
+        text::secure_input(state, false);
+        state.frames.stop();
+        for (client, name) in [(&state.http, "the HTTP client"), (&state.downloads, "the download client")] {
+            if !super::http::close_cell(client) {
+                report(&format!("close: {name} was busy and is not closed"));
+            }
+        }
+        if !state.updates.close() {
+            report("close: the release check was busy and is not closed");
+        }
         // SAFETY: `this` is live.
         unsafe { settings::stop_observing(this) };
-        let session = state.session.try_borrow_mut().ok().and_then(|mut slot| slot.take());
-        drop(session);
-        state.pending.borrow_mut().clear();
         // The window was the app's only one: `run` returns and the app
         // exits.
         if let Ok(mt) = MainThread::get()

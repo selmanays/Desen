@@ -67,6 +67,7 @@ pub fn encode_output_into(output: &Output, buf: Vec<u8>) -> Vec<u8> {
             w.list(&tick.inputs, |w, input| {
                 w.varint(input.id);
                 w.bool(input.consumed);
+                w.bool(input.text_input);
             });
             w.option(tick.schedule.due, Writer::f64);
             w.bool(tick.schedule.vsync);
@@ -97,7 +98,8 @@ pub fn decode_output(bytes: &[u8]) -> WireResult<Output> {
         OUTPUT_TICK => Output::Tick(TickReport {
             frame: r.option(read_frame_report)?,
             requests: r.list(read_request)?,
-            inputs: r.list(|r| Ok(InputResult { id: r.varint()?, consumed: r.bool()? }))?,
+            inputs: r
+                .list(|r| Ok(InputResult { id: r.varint()?, consumed: r.bool()?, text_input: r.bool()? }))?,
             schedule: Schedule { due: r.option(Reader::f64)?, vsync: r.bool()? },
             diagnostics: r.list(read_diagnostic)?,
         }),
@@ -244,12 +246,13 @@ fn write_request(w: &mut Writer, request: &ShellRequest) {
                 w.bytes(&image.bitmap.pixels);
             });
         }
-        ShellRequest::EditMenu { kind, position, anchor, commands } => {
+        ShellRequest::EditMenu { kind, position, anchor, commands, token } => {
             w.u8(6);
             w.code(*kind);
             write_point(w, *position);
             write_rect(w, *anchor);
             w.list(commands, |w, c| w.code(*c));
+            w.varint(*token);
         }
         ShellRequest::EditMenuClose => w.u8(7),
         ShellRequest::TextInput(session) => {
@@ -420,6 +423,7 @@ fn read_request(r: &mut Reader<'_>) -> WireResult<ShellRequest> {
             position: read_point(r)?,
             anchor: read_rect(r)?,
             commands: r.list(Reader::code)?,
+            token: r.varint()?,
         },
         7 => ShellRequest::EditMenuClose,
         8 => ShellRequest::TextInput(read_session(r)?),

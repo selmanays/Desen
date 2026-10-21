@@ -337,7 +337,7 @@ Her ontology event'in bubble edip etmediği, `prevent`'in iptal ettiği built-in
 | `interaction.pointer.wheel` | evet | scroll, zoom | hayır |
 | `interaction.pointer.context` | evet | text input'ta ve seçilebilir text'te platformun native edit menüsü ya da selection callout'u (§5.9) | evet |
 | `interaction.pointer.hover` | hayır | — | hayır |
-| `interaction.gesture.tap` | evet | focus, item seçimi, caret yerleştirme | evet |
+| `interaction.gesture.tap` | evet | focus, item seçimi, caret yerleştirme; odaktaki text input'un seçili aralığında aralığı koruyan bir `context` follow-up'ı (§5.8) | evet |
 | `interaction.gesture.long-press` | evet | `context` follow-up'ı; text input'ta ve seçilebilir text'te onunla gelen edit menüsü (§5.9) | evet |
 | `interaction.gesture.swipe` | evet | — | hayır |
 | `interaction.gesture.pinch` | evet | zoom | hayır |
@@ -497,6 +497,7 @@ Her ontology event'in bubble edip etmediği, `prevent`'in iptal ettiği built-in
    | `count`'u 2 olan `click` | `double-click` | §5.7 |
    | secondary `press` | `context` | §5.1 |
    | `prevent` edilmemiş `long-press` | `context` | §5.8 |
+   | odaktaki text input'un seçili aralığına düşen, `prevent` edilmemiş tek touch `tap`'i | `context` | §5.8 |
    | `prevent` edilmemiş back button `press`'i | `navigation.back` | §5.1 |
    | activation tuşu olarak Enter press'i | `type: keyboard` ile `click` | §6.7 |
    | activation tuşu olarak Space release'i | `type: keyboard` ile `click` | §6.7 |
@@ -539,13 +540,13 @@ Layer stack, top layer, örtülmüş (covered) destination'lar, layer'ların pai
 
 **Hit-testing**
 1. Sadece top layer test edilir; p noktası viewport space'indedir.
-2. Adaylar ters paint sırasıyla test edilir: önce overlay stack'in en üst girişinden başlayarak, sonra ana ağaç. Ana ağaçta bir thing'in child'ları, ters paint sırasıyla, thing'in kendisinden önce gelir. Bir thing'in adımında resize ve rotate zone'ları child'larından önce gelir ([schema/03](schema/03-interaction-input.md)). Bir scroller'ın scrollbar'ları child'larının üstünde, hit şeritleri içinde test edilir.
+2. I3'ün iki touch seçim tutamacı kendi sahne layer'ındaki normal içeriğin üstündeki ortak etkileşim katmanında, gerçek owner/ancestor clip'leri korunarak önce test edilir. Normal adaylar ters paint sırasıyla test edilir: önce overlay stack'in en üst girişinden başlayarak, sonra ana ağaç. Ana ağaçta bir thing'in child'ları, ters paint sırasıyla, thing'in kendisinden önce gelir. Bir thing'in adımında resize ve rotate zone'ları child'larından önce gelir ([schema/03](schema/03-interaction-input.md)). Bir scroller'ın scrollbar'ları child'larının üstünde, hit şeritleri içinde test edilir. Hiçbir yardımcı üst sahne layer'ının input önceliğini aşmaz.
 3. T şu durumda hit olur:
    - mount'lu, exit etmiyor, etkin olarak görünür, son üretilen frame'de boyanmış ve cull edilmemiş bir virtual item değil;
    - p, T'nin transform'larından sonraki border box'ının içinde; `appearance.border.radius`'un kestiği köşeler hariç;
    - p, kırpan her atanın (`appearance.clipping` ve scroller'lar) clip'inin içinde. `fixed` bir thing mantıksal atalarının clip'lerini yok sayar;
    - T'nin olağan border box'ı için `interaction.pointer.passthrough` false. Passthrough miras alınmaz; T'nin descendant'ları ve açık resize/rotate zone'ları yine test edilir. Zone hit'i için border box içinde olma şartı yerine zone alanı kullanılır; diğer görünürlük ve clipping şartları korunur ([schema/03](schema/03-interaction-input.md) M1).
-4. Fill, opacity, content, `content.canvas` şekilleri ve vector'ler hiç rol oynamaz; kutu sayılır. `existence.opacity: 0` ve saydam fill'ler hit olur. Büyütülmüş bir touch alanı yoktur.
+4. Normal Thing isabetinde fill, opacity, content, `content.canvas` şekilleri ve vector'ler hiç rol oynamaz; kutu sayılır. `existence.opacity: 0` ve saydam fill'ler hit olur. Normal Thing kutusunun büyütülmüş touch alanı yoktur. I3'ün seçim tutamaçları ve normal isabet aynı input'u verince kurulabilen dikey caret sürükleme adayı kendi açık TOUCH_SELECTION_TARGET kuralını kullanır.
 5. İlk hit olan thing **hit target**'tır.
 6. **Hiçbir şey hit olmazsa:** bir overlay layer'ında o layer'ın root'u hit olur, alttaki layer'lar hiçbir şey almaz; destination layer'ında pointer input'u düşer ve hiçbir thing hovered olmaz.
 7. Hit olan bir `structure.package` kutusu input'u kendi sub-engine'ine iletir ([08](08-document-editor.md)). Bir `content.embedded` alanı shell'e aittir.
@@ -574,7 +575,7 @@ Layer stack, top layer, örtülmüş (covered) destination'lar, layer'ların pai
 
 | Event | Nereye dispatch edilir |
 |---|---|
-| `press`, pointer'dan gelen `wheel` ve `context` | event alabilen en derin hit-test edilmiş thing |
+| `press`, pointer'dan gelen `wheel` ve `context` | event alabilen en derin hit-test edilmiş thing; touch `long-press`'in ve seçili aralığa düşen `tap`'in `context`'i ise o event'in target'ına (§5.9) |
 | `move`, `release` | capture sürerken capture target'ı; aksi halde `move` en derin hit thing'e |
 | `click`, `double-click` | §5.7 |
 | `hover` | `hovered`'ı değişen her thing (§4.13) |
@@ -615,9 +616,9 @@ Layer stack, top layer, örtülmüş (covered) destination'lar, layer'ların pai
 
 ### 5.6 SLOP ve claim'ler
 
-1. SLOP, press noktasından olan en büyük uzaklıkla ölçülür.
+1. SLOP, press noktasından olan en büyük uzaklıkla ölçülür. Touch'ta dikey metin caret'i sürükleme adayı olan sequence, yoğunluktan bağımsız SLOP_TEXT_CARET sınırını kullanır; diğer sequence'ler normal SLOP'u kullanır ([07](07-runtime.md) §17).
 2. Claim'lere bir kez karar verilir: press ilk kez SLOP'u geçtiğinde. Claim edenler press'in dispatch target'ından yukarı doğru denenir. Disabled thing'ler atlanır; scroll pan'lar hariç. Her thing'de sıra şudur:
-   1. o thing'in press anında belirlenmiş resize ya da rotate zone'u;
+   1. o thing'in press anında belirlenmiş resize ya da rotate zone'u; touch'ta I3'e göre kurulmuş dikey caret sürükleme adayı;
    2. `manipulation.movable`. Touch'ta tek eksenli bir movable sadece hareketin baskın ekseni onun eksenine uyuyorsa claim eder; mouse ve pen'de her zaman claim eder;
    3. `manipulation.draggable`. Touch'ta bir kaldırma ister (§5.8);
    4. bir `manipulation.reorderable`'ın child'ı olmak. Touch'ta bir kaldırma ister;
@@ -626,6 +627,7 @@ Layer stack, top layer, örtülmüş (covered) destination'lar, layer'ların pai
 3. **Anında claim'ler**, SLOP beklemeden, press'in kendisinde olur:
    - innermost `scroll.pan.drag`'i `middle` içeren bir thing üzerinde `middle` press;
    - Space basılıyken, innermost `scroll.pan.drag`'i `space` içeren bir thing üzerinde `primary` press. Space'in basılı olduğu `interaction.keyboard.held`'dan okunur; herhangi bir `prevent` ne yapmış olursa olsun.
+   - touch'ta I3'ün iki aralık seçimi tutamacından birini tutan primary press. Tek dikey caret bu kurala girmez; yalnız SLOP_TEXT_CARET aşılınca claim edilir.
 
    Anında claim edilen bir press dispatch edilmez, built-in çalıştırmaz ve bütün sequence'i için pointer event'i dispatch etmez.
 4. **Claim'den sonra** click, tap, long-press ve pointer seçimi gelmez. Capture target `move` ve `release` almaya ve onları bubble etmeye devam eder; touch scroll pan hariç.
@@ -669,10 +671,12 @@ Layer stack, top layer, örtülmüş (covered) destination'lar, layer'ların pai
 ### 5.8 Touch
 
 1. Hiçbir şey hover etmez. Press temas anında dispatch edilir.
-2. Claim ve long-press olmadan biten bir temas, follow-up'lar olarak sırasıyla `release`, `tap` ve `click` üretir. Touch'ta focus ve seçim `tap`'te olur (§7.4).
-3. **Long-press** bir core gesture timer'ıdır; press'ten LONG_PRESS sonra vadesi gelir. Temas bitmemiş ve SLOP'u geçmemişse bir input task'ı olarak çalışır. İlk uyan durum uygulanır:
+2. Claim ve long-press olmadan biten bir temas, follow-up'lar olarak sırasıyla `release`, `tap` ve `click` üretir. Touch'ta olağan focus ve seçim `tap`'te olur (§7.4); text input'ta long-press ile kelime seçme de input'u odaklar (I3).
+   Text input'un olağan tap'inde `count` 2 kelimeyi, 3 ve üzeri bütün input değerini seçer (I3); mouse ve pen'in üç tıkla paragraf seçimi değişmez. Tek dikey caret üzerinde kurulmuş sürükleme adayı SLOP_TEXT_CARET'i geçmezse bu olağan tap ve klavye etkinleştirmesi korunur. Ardışık touch press'lerinin konum toleransı, tek temasın hareket eşiğinden ayrıdır (MULTI_CLICK).
+   Odaktaki text input'ta seçili bir aralık varken `count`'u 1 olan shift'siz bir tap, input'un içerik kutusunda ve aralığın boyandığı satır dikdörtgenlerinden birindeyse aralığı korur ve caret'i taşımaz. Focus, metin oturumu ve tutamaçlar olağan tap'teki gibidir ve tap tüketilir; ardından bir `context` follow-up'ı gelir (§5.9). Aralığın dışındaki tap ile iki ve üç dokunuş olağandır.
+3. **Long-press** bir core gesture timer'ıdır; press'ten LONG_PRESS sonra vadesi gelir. Temas bitmemiş ve kendi hareket eşiğini (dikey caret adayında SLOP_TEXT_CARET, diğerlerinde SLOP) geçmemişse bir input task'ı olarak çalışır. İlk uyan durum uygulanır:
    1. bir `draggable` üzerinde ya da içinde, veya bir `reorderable`'ın child'ında: sürükleme **kaldırılır**, yani kurulur. `long-press` ve `context` dispatch edilmez. Temas SLOP'u geçer geçmez sürükleme claim eder. Hareket etmeden bırakılan temas hiçbir şey üretmez;
-   2. seçilebilir text üzerinde: kelime seçilir ([schema/02](schema/02-appearance-content.md)), sonra `long-press`, sonra `prevent` edilmediyse `context`;
+   2. seçilebilir text üzerinde: kelime seçilir ([schema/02](schema/02-appearance-content.md)); temas odaktaki text input'un seçili aralığındaysa (madde 2) aralık korunur. Sonra `long-press`, sonra `prevent` edilmediyse `context`;
    3. aksi halde: `long-press`, sonra `prevent` edilmediyse `context`.
 
    Bundan sonra temas tap ve click üretmez.
@@ -684,11 +688,11 @@ Layer stack, top layer, örtülmüş (covered) destination'lar, layer'ların pai
 
 ### 5.9 Context ve edit menüsü
 
-1. `interaction.pointer.context`'in kaynakları: bir secondary press (§5.1); `prevent` edilmemiş bir long-press (§5.8); Menu tuşu ya da shift+F10 (§6.6, adım 11).
+1. `interaction.pointer.context`'in kaynakları: bir secondary press (§5.1); `prevent` edilmemiş bir long-press (§5.8); odaktaki text input'un seçili aralığına düşen, `prevent` edilmemiş tek touch tap'i (§5.8 madde 2); Menu tuşu ya da shift+F10 (§6.6, adım 11).
 2. **Keyboard'dan context:** target odaklı thing, yoksa top layer'ın root'udur. Konum, target'ın alt-başlangıç köşesidir ve RTL'de aynalanır; target root ise root'un üst-başlangıç köşesidir. `event.type` `keyboard`'dır.
 3. **Edit menüsü.** `context`'in target'ı bir text input (C17) ya da seçilebilir text'i olan bir thing (C18) ise, `context`'in tek built-in'i platformun native edit menüsünü göstermektir ([decisions.md](../decisions.md) #15, [schema/03](schema/03-interaction-input.md) P7):
-   - Touch'ta menüyü long-press açar: long-press'in built-in'i olan `context` follow-up'ı onu platformun selection callout'u olarak gösterir (§5.8). Secondary press ve context tuşu onu bir context menüsü olarak gösterir.
-   - `context`'te ya da touch `long-press`'te `prevent` menüyü o event için iptal eder.
+   - Touch'ta menüyü long-press ve seçili aralığa düşen tap açar: ikisinin built-in'i olan `context` follow-up'ı onu platformun selection callout'u olarak gösterir (§5.8). Bu `context` yeniden hit-test edilmez: arada geometri değişse de long-press'in ya da tap'in target'ına gider ve `over`'ı konumdaki şimdiki thing'dir; o target artık event alamıyorsa `context` düşer. Secondary press ve context tuşu onu bir context menüsü olarak gösterir; secondary press'in `context`'i yeniden hit-test edilir (§5.1 madde 5).
+   - `context`'te, touch `long-press`'te ya da seçili aralığa düşen `tap`'te `prevent` menüyü o event için iptal eder.
    - Menüyü shell sadece platform API'leriyle gösterir; engine menü çizmez. Sıfır dependency kuralı buna izin verir ([decisions.md](../decisions.md) #6). Request, komutların listesi ve shell tarafı [09](09-engine-publish-security.md) §5.10'dadır.
    - Menüden seçilen kes, kopyala ve yapıştır birer clipboard komutu olarak gelir ve `manipulation.clipboard.*` event'lerini dispatch eder; tümünü seç text seçimini yapar ([schema/03](schema/03-interaction-input.md) M4, P7).
 4. **Başka menü yoktur.** Engine ve shell başka hiçbir context menüsü göstermez. Başka her menü tasarlanır: tasarım onu bir `interaction.pointer.context` satırıyla açar; text'in üstünde kendi menüsünü açan bir tasarım aynı değerde `prevent` de yazar.
@@ -851,8 +855,8 @@ Autofocus, `focus` action'ları, `focused` değişiklikleri ve assistive focus i
 
 ### 7.4 Pointer press'in focus'u
 
-1. Primary bir mouse ya da pen press'i, dispatch target'ının innermost focusable ancestor-or-self'ini odaklar; hiçbiri yoksa focus'u temizler. Touch'ta bu `tap`'te olur.
-2. Press'te ya da tap'te `prevent` bunu durdurur.
+1. Primary bir mouse ya da pen press'i, dispatch target'ının innermost focusable ancestor-or-self'ini odaklar; hiçbiri yoksa focus'u temizler. Touch'ta bu `tap`'te olur. Text input'ta kelime seçen ya da odaktaki input'un seçili aralığını koruyan long-press de o input'u odaklar (§5.8.3, I3); diğer long-press'ler focus'u değiştirmez.
+2. Press'te ya da tap'te `prevent` bunu durdurur; press'in `prevent` edilmesi long-press'in yerleşik focus ve kelime seçimini de durdurur.
 3. Scrollbar press'leri focus'u hiç değiştirmez. Bir press hiçbir zaman bir link run'ını odaklamaz.
 4. Odaklı bir text input'tan ayrılan press'lerde commit önce gelir (§9.3).
 

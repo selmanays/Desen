@@ -23,7 +23,7 @@ use std::collections::BTreeMap;
 
 use desen_core::check::check_value;
 use desen_core::engine::{Engine, Reply};
-use desen_core::syntax::document::{Package, Thing};
+use desen_core::syntax::document::Thing;
 use desen_core::syntax::parse_key;
 use desen_core::value::Value;
 use desen_frame::{
@@ -192,11 +192,6 @@ impl Driver {
     /// settle.
     pub fn launch(archive: Vec<u8>) -> Driver {
         Driver::start(archive, false)
-    }
-
-    /// As [`Driver::launch`], keeping a line per tick output.
-    pub fn launch_traced(archive: Vec<u8>) -> Driver {
-        Driver::start(archive, true)
     }
 
     fn start(archive: Vec<u8>, traced: bool) -> Driver {
@@ -399,11 +394,6 @@ impl Driver {
         if let Some(trace) = &mut self.trace {
             trace.step = step.to_string();
         }
-    }
-
-    /// The trace's lines so far: none unless launched traced.
-    pub fn trace(&self) -> &[String] {
-        self.trace.as_ref().map_or(&[], |t| &t.lines)
     }
 
     /// One frame; whether it changed no semantics and asks for no next
@@ -995,7 +985,7 @@ impl Driver {
         if self.focus.as_deref() != Some(field.id.as_str()) {
             return Err(format!("pressing the field `{}` does not focus it", field.name));
         }
-        self.input(InputKind::SelectAll);
+        self.input(InputKind::SelectAll { token: None });
         self.input(InputKind::Text(TextEvent::Insert { text: text.into() }));
         self.key_press("Enter");
         self.settle();
@@ -1211,6 +1201,54 @@ impl Driver {
         Ok(receipt)
     }
 
+    /// Opens Publish and leaves exactly `wanted` of its targets chosen with
+    /// the visible toggles; returns the targets the App then holds.
+    #[allow(dead_code)]
+    pub fn choose_publish_targets(&mut self, wanted: &[&str]) -> Result<Value, String> {
+        let button = self.control("button", "Publish")?;
+        self.press(&button)?;
+        self.check_faults()?;
+        for (field, label) in [
+            ("web", "Web"),
+            ("macos_app", "macOS app"),
+            ("macos_package", "macOS package for an installed runner"),
+            ("ios", "iOS app"),
+        ] {
+            if self.publish_target(field)? != wanted.contains(&field) {
+                let toggle = self.control("button", label)?;
+                self.press(&toggle)?;
+                self.check_faults()?;
+            }
+            if self.publish_target(field)? != wanted.contains(&field) {
+                return Err(format!("the {label} target did not change"));
+            }
+        }
+        self.engine.state(ROOT, "publishTargets").ok_or_else(|| "the App holds no publish targets".into())
+    }
+
+    /// Opens Publish and reads the targets it shows, changing nothing.
+    #[allow(dead_code)]
+    pub fn read_publish_targets(&mut self) -> Result<Value, String> {
+        let button = self.control("button", "Publish")?;
+        self.press(&button)?;
+        self.check_faults()?;
+        for field in ["web", "macos_app", "macos_package", "ios"] {
+            self.publish_target(field)?;
+        }
+        self.engine.state(ROOT, "publishTargets").ok_or_else(|| "the App holds no publish targets".into())
+    }
+
+    /// Whether the open Publish holds `field` as a chosen target.
+    fn publish_target(&mut self, field: &str) -> Result<bool, String> {
+        match self.engine.state(ROOT, "publishTargets") {
+            Some(Value::Record(fields)) => match fields.get(field) {
+                Some(Value::Boolean(on)) => Ok(*on),
+                _ => Err(format!("the publish targets have no {field}")),
+            },
+            _ => Err("the App read no publish targets".into()),
+        }
+    }
+
     fn new_project(&mut self, identity: &str) -> Result<(), String> {
         let new = self.control("button", "New project")?;
         self.press(&new)?;
@@ -1219,7 +1257,7 @@ impl Driver {
         if self.focus.as_deref() != Some(package.id.as_str()) {
             return Err("the creation dialog's Package input is not focused".into());
         }
-        self.input(InputKind::SelectAll);
+        self.input(InputKind::SelectAll { token: None });
         self.input(InputKind::Text(TextEvent::Insert { text: identity.into() }));
         self.settle();
         let shown = self.control("textbox", "Package (owner/name)")?.value.unwrap_or_default();
@@ -1578,28 +1616,6 @@ impl Driver {
             return Err(format!("no empty pending row `{pending}`: {shown:?}"));
         }
         self.check_selected(&edited)
-    }
-
-    /// When the script leaves a page of K: its Layers names so far are K's
-    /// names of the page in their order, some perhaps still to come (the
-    /// things are added in pre-order). Runtime copies are checked against
-    /// the completed package by `check_pages`.
-    pub fn check_layers_so_far(&self, k: &Package) -> Result<(), String> {
-        let Some(file) = self.current_page() else { return Ok(()) };
-        let names: Vec<String> =
-            ui::page_things(k, &file).into_iter().map(|(_, _, t)| t.name.clone()).collect();
-        let shown: Vec<String> = self
-            .layer_rows()
-            .into_iter()
-            .filter(|(id, _)| !id.contains("/.") && !id.contains('['))
-            .map(|(_, node)| node.name)
-            .collect();
-        let mut left = names.iter();
-        if shown.iter().all(|n| left.any(|k| k == n)) {
-            Ok(())
-        } else {
-            Err(format!("leaving `{file}`: Layers shows {shown:?}, K has {names:?}"))
-        }
     }
 
     /// Opens every page of K and checks all source and runtime Layers rows,

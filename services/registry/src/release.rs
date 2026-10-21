@@ -79,8 +79,19 @@ impl Registry {
     }
 
     /// Returns the latest version deployable by this previously registered
-    /// build. A newer incompatible publication does not replace its release.
-    pub fn released(&self, identity: &str, engine: &str, bindings_hash: &str) -> Result<Publication, Error> {
+    /// build. A newer incompatible publication does not replace its release,
+    /// nor one that does not reach the build's `platform` (a release lookup
+    /// without a platform, as `desen pull` makes, takes every publication).
+    pub fn released(
+        &self,
+        identity: &str,
+        engine: &str,
+        bindings_hash: &str,
+        platform: Option<&str>,
+    ) -> Result<Publication, Error> {
+        if platform.is_some_and(|platform| !super::PLATFORMS.contains(&platform)) {
+            return Err(Error::Invalid(format!("platform must be one of {}", super::PLATFORMS.join(", "))));
+        }
         super::validate_identity(identity)?;
         let engine_version = parse_version(engine)?;
         let engine_version = (
@@ -121,7 +132,9 @@ impl Registry {
                 return Err(Error::Corrupt("registered release identity does not match its archive".into()));
             }
             let package = parse(&archive_files(&publication.archive)?)?;
-            if option(&package, "entry").is_none() {
+            if option(&package, "entry").is_none()
+                || platform.is_some_and(|platform| !publication.reaches(platform))
+            {
                 continue;
             }
             let required = publication

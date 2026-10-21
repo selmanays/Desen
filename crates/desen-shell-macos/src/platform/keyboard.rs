@@ -19,7 +19,7 @@ use super::appkit::{self, NSEvent};
 use super::ffi::{BOOL, NO, Object, YES};
 use super::objc::{ClassRef, Message, Method, Sel, autoreleasepool, method, sel, send, send_super};
 use super::text;
-use super::view::{Pending, ViewState, after_messages, state_of};
+use super::view::{Pending, ViewState, after_messages};
 use crate::events::modifiers;
 use crate::keys::{self, KeyFields};
 
@@ -62,6 +62,11 @@ unsafe fn press(state: &ViewState, this: Id_, event: Id_, fields: &KeyFields) {
     state.text.borrow_mut().begin_press(input);
     // SAFETY: forwarded to the caller.
     unsafe { text::interpret(this, event) };
+    // The input method may have closed the view: its press then came to
+    // nothing, and nothing of it goes.
+    if state.closing() {
+        return;
+    }
     let pressed = state.text.borrow_mut().end_press();
     if let Some(sent) = &pressed.sent {
         state.keys.borrow_mut().pressed(fields.key_code, sent);
@@ -74,7 +79,7 @@ unsafe fn press(state: &ViewState, this: Id_, event: Id_, fields: &KeyFields) {
 
 extern "C" fn key_down(this: Id_, _cmd: Sel, event: Id_) {
     autoreleasepool(|| {
-        let Some(state) = state_of(this) else { return };
+        let Some(state) = text::open(this) else { return };
         // SAFETY: AppKit passes a live NSEvent for the handler's duration.
         let Some(e) = (unsafe { NSEvent::from_ptr(event) }) else { return };
         let fields = e.key_fields();
@@ -94,7 +99,7 @@ extern "C" fn key_down(this: Id_, _cmd: Sel, event: Id_) {
 
 extern "C" fn key_up(this: Id_, _cmd: Sel, event: Id_) {
     autoreleasepool(|| {
-        let Some(state) = state_of(this) else { return };
+        let Some(state) = text::open(this) else { return };
         // SAFETY: AppKit passes a live NSEvent for the handler's duration.
         let Some(e) = (unsafe { NSEvent::from_ptr(event) }) else { return };
         let released = state.keys.borrow_mut().released(e.key_code(), modifiers(e.modifier_flags()));
@@ -107,7 +112,7 @@ extern "C" fn key_up(this: Id_, _cmd: Sel, event: Id_) {
 
 extern "C" fn flags_changed(this: Id_, _cmd: Sel, event: Id_) {
     autoreleasepool(|| {
-        let Some(state) = state_of(this) else { return };
+        let Some(state) = text::open(this) else { return };
         // SAFETY: AppKit passes a live NSEvent for the handler's duration.
         let Some(e) = (unsafe { NSEvent::from_ptr(event) }) else { return };
         let code = e.key_code();
@@ -134,7 +139,7 @@ extern "C" fn flags_changed(this: Id_, _cmd: Sel, event: Id_) {
 /// responder takes every one the system does not keep.
 extern "C" fn perform_key_equivalent(this: Id_, _cmd: Sel, event: Id_) -> BOOL {
     autoreleasepool(|| {
-        let Some(state) = state_of(this) else { return NO };
+        let Some(state) = text::open(this) else { return NO };
         // SAFETY: AppKit passes a live NSEvent for the call's duration.
         let Some(e) = (unsafe { NSEvent::from_ptr(event) }) else { return NO };
         // SAFETY: `this` is a live view; main thread.

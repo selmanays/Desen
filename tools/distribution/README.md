@@ -18,10 +18,9 @@ sh tools/distribution/build.sh
 native `bin/desen`, its `web/` runtime and release metadata. Build tools belong to
 the source repository; developers installing the archive do not need them.
 
-The public standalone release is `1.0.0-beta.12`. It is a controlled beta:
-App timing budgets and human acceptance remain open. Deployment does not
-imply those checks passed. This source prepares beta13; its delivery is being
-validated separately. The distribution contains
+The public standalone release is `1.0.0-beta.13`. It is a controlled beta:
+human acceptance remains open. Deployment does not imply that check passed.
+This source prepares beta15; its delivery is being validated separately. The distribution contains
 `aarch64-apple-darwin` and `x86_64-unknown-linux-gnu` archives in one manifest. Each archive is packaged on
 its native platform and contains the same browser runtime. HTTPS commands use
 the operating system's libcurl provider. Other targets need their own verified
@@ -35,7 +34,7 @@ serves the installer and versioned files through the registry's existing routes.
 
 ```sh
 curl --fail --show-error --silent https://desen.run/install.sh -o /tmp/desen-install.sh
-sh /tmp/desen-install.sh --version 1.0.0-beta.12
+sh /tmp/desen-install.sh --version 1.0.0-beta.13
 ```
 
 The installer verifies the selected target and checksum, installs under
@@ -86,8 +85,8 @@ configuration and must not contain operator secrets.
 With an explicit origin, ordinary top-level GET navigation from another site
 is allowed; cross-site iframe and subresource requests remain denied.
 
-The [optional npm package source](../../npm/desen/README.md) prepares a beta13
+The [optional npm package source](../../npm/desen/README.md) prepares a beta15
 adapter for these same native commands and separately exports the browser SDK.
-The published npm release remains `1.0.0-beta.7`; this stage does not upload a
+The published npm release is `1.0.0-beta.14`; this stage does not upload a
 new npm package. The source adapter contains no second implementation of
 pulling, registration or serving.

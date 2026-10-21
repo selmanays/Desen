@@ -1211,8 +1211,9 @@ impl<'a> Lexer<'a> {
     }
 }
 
-/// `owner/name`: each part `[a-z0-9]+(-[a-z0-9]+)*`, at most 64 characters.
-pub(crate) fn is_pkgref(text: &str) -> bool {
+/// `owner/name`: each part `[a-z0-9]+(-[a-z0-9]+)*`, at most 64 characters
+/// (PKGREF, 01 §5).
+pub fn is_pkgref(text: &str) -> bool {
     let Some((owner, name)) = text.split_once('/') else {
         return false;
     };

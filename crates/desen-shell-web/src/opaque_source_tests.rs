@@ -181,7 +181,7 @@ fn whole_frame_opaque_source_preserves_straight_pixels_without_copy() {
             output.frame,
             Some(FrameReport { width: frame.size.width, height: frame.size.height, damage })
         );
-        assert_eq!(output.inputs, [InputResult { id: 4, consumed: true }]);
+        assert_eq!(output.inputs, [InputResult { id: 4, consumed: true, text_input: false }]);
         assert_eq!(output.schedule, Schedule { due: Some(10.0), vsync: false });
         assert!(output.requests.is_empty() && output.diagnostics.is_empty());
         assert_eq!(shell.size(), frame.size);

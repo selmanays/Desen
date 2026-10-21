@@ -21,7 +21,12 @@ and keep the backend unavailable from the internet. The proxy supplies the
 loopback Host header and removes Origin because the public host boundary belongs
 to that proxy. Publication and app-build registration still require the bearer
 token. This example supports CLI distribution; browser cross-origin release
-polling needs a separately configured CORS policy.
+polling needs a separately configured CORS policy. When the proxy serves the
+registry together with the app pages on one origin and forwards `Origin`, start
+the registry with `--origin <that origin>` (written as browsers send it); requests
+with that exact `Origin` pass the host guard, every other one is still refused,
+and publication still requires the token. The local launcher does this for
+`http://127.0.0.1:8000`.
 
 Installation requires a target host, DNS name, persistent disk, TLS certificate,
 service account, token and an approved deployment. Those resources are not

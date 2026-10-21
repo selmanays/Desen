@@ -1,38 +1,29 @@
 // The last-good archive fallback of web/desen.js (spec 09 §7.3), the
 // development option that turns it off (`?fallback=0`) and the app's
 // bindings that go with a load (`?bindings=`), the query string's own-origin
-// rule, with a fake engine, panel and Cache Storage, and a fake module for the
-// load's two ways in.
-// Run: node crates/desen-shell-web/web/tests/fallback.test.mjs
+// rule, with a fake engine that takes its decisions from the real module, a
+// fake panel and Cache Storage, and a fake module for the load's two ways in.
+// The last-good archive is kept, in the app's own cache, under its hash
+// with a record naming it (release.test.mjs covers the earlier layout).
+// Run (after the module's wasm build): node crates/desen-shell-web/web/tests/fallback.test.mjs
 
 import { deepStrictEqual, strictEqual, throws } from 'node:assert/strict';
 
 import { decodeMessage, encodeOutput } from '../wire.js';
-
-// desen.js reads Cache Storage through the page's globals.
-globalThis.window = globalThis;
+import { decisions, installCaches, lastGood, seedLastGood } from './kept.mjs';
 
 const { Engine, bindingsAddress, fallbackEnabled, loadPackage, queryAddress } = await import('../desen.js');
+const module = await decisions();
 
 const GOOD = Uint8Array.of(1, 2, 3);
 const OLD = Uint8Array.of(7, 7);
 const BAD = Uint8Array.of(9);
 const FAILURE = { code: 'D6001', severity: 'error', message: 'broken', subject: null };
 
-/** Cache Storage holding one cache, optionally with a last-good archive. */
-function installCaches(lastGood) {
-  const entries = new Map();
-  if (lastGood) entries.set('last-good', lastGood);
-  const cache = {
-    entries,
-    async put(key, response) {
-      entries.set(key, new Uint8Array(await response.arrayBuffer()));
-    },
-    async match(key) {
-      return entries.has(key) ? new Response(entries.get(key)) : undefined;
-    },
-  };
-  globalThis.caches = { open: async (name) => (name === 'desen-archives' ? cache : null) };
+/** The app's cache, its last good archive `previous` when given. */
+function kept(previous) {
+  const cache = installCaches().app();
+  if (previous) seedLastGood(cache, previous);
   return cache;
 }
 
@@ -51,7 +42,9 @@ function fakeShell() {
         const ok = archive !== BAD;
         return { type: 'load', ok, reason: ok ? null : 'check', diagnostics: ok ? [] : [FAILURE] };
       },
+      update: (request, bytes) => module.update(request, bytes),
     },
+    report: () => {},
     panel: {
       add: (source, list) => shell.diagnostics.push(...list.map((d) => [source, d.code])),
       note: (message) => shell.notes.push(message),
@@ -72,40 +65,40 @@ async function test(name, body) {
 }
 
 await test('a loaded archive becomes the last good one', async () => {
-  const cache = installCaches(OLD);
+  const cache = kept(OLD);
   const shell = fakeShell();
   strictEqual(await loadPackage(shell, GOOD), true);
   deepStrictEqual(shell.loads, [[1, 2, 3]]);
-  deepStrictEqual(cache.entries.get('last-good'), GOOD);
+  deepStrictEqual(lastGood(cache), GOOD);
   deepStrictEqual(shell.notes, []);
 });
 
 await test('by default a failed load runs the last good archive', async () => {
-  const cache = installCaches(OLD);
+  const cache = kept(OLD);
   const shell = fakeShell();
   strictEqual(await loadPackage(shell, BAD), true);
   deepStrictEqual(shell.loads, [[9], [7, 7]]);
   deepStrictEqual(shell.diagnostics, [['load', 'D6001']]);
   deepStrictEqual(shell.notes, ['package failed to load (check)', 'running the last archive that loaded on this device']);
-  deepStrictEqual(cache.entries.get('last-good'), OLD);
+  deepStrictEqual(lastGood(cache), OLD);
 });
 
 await test('by default a missing archive runs the last good one', async () => {
-  installCaches(OLD);
+  kept(OLD);
   const shell = fakeShell();
   strictEqual(await loadPackage(shell, null), true);
   deepStrictEqual(shell.loads, [[7, 7]]);
 });
 
 await test('with nothing cached a failed load fails', async () => {
-  installCaches(null);
+  kept(null);
   const shell = fakeShell();
   strictEqual(await loadPackage(shell, BAD), false);
   deepStrictEqual(shell.loads, [[9]]);
 });
 
 await test('with the fallback off a failed load shows its diagnostics and stops', async () => {
-  const cache = installCaches(OLD);
+  const cache = kept(OLD);
   const shell = fakeShell();
   strictEqual(await loadPackage(shell, BAD, { fallback: false }), false);
   deepStrictEqual(shell.loads, [[9]], 'the cached archive is never loaded');
@@ -113,21 +106,21 @@ await test('with the fallback off a failed load shows its diagnostics and stops'
   strictEqual(shell.notes.length, 2);
   strictEqual(shell.notes[0], 'package failed to load (check)');
   strictEqual(shell.notes.some((n) => n.startsWith('running the last archive')), false);
-  deepStrictEqual(cache.entries.get('last-good'), OLD);
+  deepStrictEqual(lastGood(cache), OLD);
 });
 
 await test('with the fallback off a missing archive stops', async () => {
-  installCaches(OLD);
+  kept(OLD);
   const shell = fakeShell();
   strictEqual(await loadPackage(shell, null, { fallback: false }), false);
   deepStrictEqual(shell.loads, []);
 });
 
 await test('with the fallback off a loaded archive still becomes the last good one', async () => {
-  const cache = installCaches(OLD);
+  const cache = kept(OLD);
   const shell = fakeShell();
   strictEqual(await loadPackage(shell, GOOD, { fallback: false }), true);
-  deepStrictEqual(cache.entries.get('last-good'), GOOD);
+  deepStrictEqual(lastGood(cache), GOOD);
 });
 
 await test('?fallback=0 turns the fallback off; an explicit option wins', () => {
@@ -144,18 +137,18 @@ await test('?fallback=0 turns the fallback off; an explicit option wins', () => 
 const BINDINGS = new TextEncoder().encode('{"desen":1}');
 
 await test('without bindings every load has none', async () => {
-  installCaches(OLD);
+  kept(OLD);
   const shell = fakeShell();
   strictEqual(await loadPackage(shell, BAD), true);
   deepStrictEqual(shell.bindings, [null, null]);
 });
 
 await test('the app bindings go with the load and with the last good archive', async () => {
-  installCaches(OLD);
+  kept(OLD);
   const shell = fakeShell();
   strictEqual(await loadPackage(shell, GOOD, { bindings: BINDINGS }), true);
   deepStrictEqual(shell.bindings, [BINDINGS]);
-  installCaches(OLD);
+  kept(OLD);
   const again = fakeShell();
   strictEqual(await loadPackage(again, BAD, { bindings: BINDINGS }), true);
   deepStrictEqual(again.loads, [[9], [7, 7]]);

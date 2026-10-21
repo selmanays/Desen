@@ -590,6 +590,37 @@ impl Value {
         if seen.insert(text.as_ptr() as usize) { crate::base::bytes::text(text.len()) } else { 0 }
     }
 
+    /// Adds to `out` the request ids of the handles the value holds. Each
+    /// shared part is walked once across the calls that share `seen`, and
+    /// only a part that can hold a runtime reference is walked at all.
+    pub(crate) fn handle_ids(&self, seen: &mut crate::base::hash::WordSet<usize>, out: &mut Vec<u64>) {
+        let mut stack = vec![self];
+        while let Some(value) = stack.pop() {
+            if !value.has_runtime_references() {
+                continue;
+            }
+            match value {
+                Value::Handle(handle) => out.push(handle.id()),
+                Value::List(list) => {
+                    if seen.insert(Rc::as_ptr(&list.0) as *const u8 as usize) {
+                        stack.extend(list.0.value.iter());
+                    }
+                }
+                Value::Record(record) => {
+                    if seen.insert(Rc::as_ptr(record) as *const u8 as usize) {
+                        stack.extend(record.entries.iter().map(|(_, value)| value));
+                    }
+                }
+                Value::Expr(expr) => {
+                    if seen.insert(Rc::as_ptr(&expr.0) as *const u8 as usize) {
+                        for_each_child(expr, &mut |child| child.handle_ids(seen, out));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
     /// About how many heap bytes the value holds, each shared part counted
     /// once across the calls that share `seen`: what keeping it costs.
     pub(crate) fn heap_bytes(&self, seen: &mut crate::base::hash::WordSet<usize>) -> usize {

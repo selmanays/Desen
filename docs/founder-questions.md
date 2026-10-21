@@ -4,6 +4,170 @@ Kurucunun sorgulamasıyla ortaya çıkan önemli konular. Her soru neyi açığa
 
 Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **uygulanıyor**, **kapandı**.
 
+## 2026-10-21 — Oturumun sonunda main, uzak Git ve VPS aynı sürüme gelecek mi?
+
+**İstek.** Kurucu, bu oturum tamamlanınca değişikliklerin main ile birleştirilip uzak Git'e gönderilmesinin ve VPS'te çalışan kodun da güncellenmesinin hedef olduğunu netleştirdi.
+
+**Uygulama sınırı.** Önce bu oturumun değişiklikleri eski veya başka kirli çalışmalardan ayrılacak ve gerekli kontroller tamamlanacak. Ardından main birleştirmesi, uzak Git gönderimi ve ilgili web/servislerin VPS dağıtımı ayrı sonuçlarla doğrulanacak. Yerel kaynak aktarımı veya push, canlı dağıtımın tamamlandığı anlamına gelmez. Yeni yetki, credential, kurulum, ödeme ve sözleşme sınırları korunur.
+
+**Durum: uygulanıyor.** Son genel kapı `check: ok`, ayrı App web/authoring ve gerçek macOS smoke geçti. Seçim/menü ve gerçek IME aday seçimi iPhone 12 Pro'da kurucu tarafından kabul edildi. Son 41 dosya ana çalışma klasörüne korumalı aktarıldı; main/uzak Git ve VPS teslimi henüz tamamlanmadı.
+
+## 2026-10-21 — Basit seçim sorunu neden 8–9 saat sürdü?
+
+**Soru.** Kurucu aynı seçme/menü sorununun uzamasını ve başka iş yapılıp yapılmadığını sordu; açıklamadan sonra mola istedi.
+
+**Açıklama.** Son çalışma aynı iOS metin seçimi üzerindeydi. UIKit’e değişim bildirirken yeni seçimin erken görünmesi geri bildirimle seçimi çökertiyordu; genel düzeltme yazıldı. Kabulü uzatan kendi araç hatalarımız da var: taban/aday derlemelerinde eski Cargo parçaları karıştı; klavye açılınca viewport402’den222’ye inerken eski noktalarla dokunan smoke, menüye ulaşmadan takıldı. Ek denetim ve yardımcı betik döngüsü de gereğinden fazla büyüdü. Sürenin tamamı platformun zorunlu maliyeti sayılmaz.
+
+**Durum: kapandı.** Kurucu daha sonra devam istedi. Simülatörün on adımı ve son genel kapı geçti; iPhone 12 Pro'da seçim, Kopyala/Yapıştır ve yazmaya başlayınca eski menünün kapanması kurucu tarafından doğrulandı. Git/VPS teslimi ayrı üst kayıtta izleniyor.
+
+## 2026-10-20 — iPhone'da Tümünü seç sonrası Kopyala'ya ulaşamama
+
+**Gözlem.** Gerçek yapıştırma kontrolünde kurucu, Tümünü seç komutundan sonra menünün kapandığını; seçili metne tekrar dokununca seçimin kaybolup menünün açılmadığını bildirdi. Üç dokunuşla bütün metni seçip uzun basınca menü açılıyor, fakat seçim yalnız basılan kelimeye daralıyor. Bu yüzden Kopyala/Yapıştır kontrolü tamamlanamadı; provider sonucuna ilişkin kabul yok.
+
+**Tanı ve karar.** Tümünü seç sonrasında Core güncel seçim ve komutlarla yeni callout istemiyor. Kurucu ayrıca seçili metnin içine tek dokunma veya uzun basmada mevcut seçimin korunup menünün açılmasını; dışına dokunmada imlecin taşınmasını seçti. Ortak metin normu, genel Core davranışı ve regresyonlar birlikte güncelleniyor. C2 tabanlı ayrı çalışma alanı kullanılıyor; yeni regresyon önce tabanda başarısız olmalı. Bu konu ertelenmiş canvas seçim zamanı araştırması değildir.
+
+**Durum: kapandı.** Ortak Rust düzeltmesi 27 odaklı seçim/menü testini ve son genel kapıyı geçti. Yeni regresyonların tabandaki davranış hataları ayrıca doğrulandı. Normal imzalı paket iPhone 12 Pro'ya kuruldu; kurucu seçim içi dokunma/uzun basma, Tümünü seç sonrası Kopyala ve Kopyala→sil→Yapıştır akışını kabul etti. Ek eski-menü sorunu da giderildi; yazınca menünün kapandığını doğruladı.
+
+## 2026-10-20 — iOS shell Rust iken Python ve JSON dosyaları neden var?
+
+**Soru.** Kurucu, Claude sohbetinde sürekli Python ve JSON görüp iOS shell işinde Rust ile neden ilerlenmediğini sordu.
+
+**Açıklama.** iOS shell, ortak native/Apple katmanı, güncelleme ve paketleyici Rust. Geçici Python dosyaları Rust binary’lerini çalıştıran test/yayın denetimini, hash ve uzak işlem kayıtlarını yönetiyor; cihazdaki uygulamanın Python çalışma zamanı yok. Geliştirme başlatıcısı yerel bindings ayarlarını mevcut Python aracıyla hazırlayabiliyor. JSON bir veri biçimi; bazı dosyalar gerçek bindings/güncelleme kaydı, bazıları yalnız denetim makbuzu. Rust bunları okuyor/yazıyor.
+
+**Sınır.** Bu doğrulama işleri gerekli; Python tercihi zorunlu değil. Geçici denetim betikleri bu görevde gereğinden fazla büyüdü. Ürün mantığı Rust’ta kalır; bu soru bütün yardımcı araçları yeniden yazma veya mevcut kanıtları silme yetkisi sayılmaz.
+
+## 2026-10-19 — Canvas seçim zamanını ileride değerlendirme
+
+**Gözlem ve düzeltme.** Kurucu native iPhone'da hesabına başarıyla girdi. Önce canvas seçiminin web'den farklı olarak temas başında oluştuğunu bildirdi; tekrar kontrol edince web'de de temas başında seçildiğini doğruladı.
+
+**Karar.** Mevcut davranış korundu; ilk gözleme bağlı seçim değişiklikleri ve yeni regresyonlar geri alındı. App tasarımı gerçek kayıt akışıyla eski haline döndü; kayıt geçmişi korundu. Kurucu seçim zamanına ileride yeniden bakılmasını, şimdilik bu konunun bırakılmasını istedi.
+
+**Durum: açık — ertelendi.** Bu kayıt yeni bir dil, engine, shell veya App davranış şartı getirmez.
+
+## 2026-10-19 — Web ve native iOS giriş ekranında yakınlaştırma farkı
+
+**Gözlem.** Kurucu iPhone’daki native App giriş ekranını iki parmakla yakınlaştıramadı; web shell’in masaüstü ve mobil kullanımında yakınlaştırma gördüğünü bildirdi. Web’dekinin tarayıcının sayfa yakınlaştırması mı, Desen’in kendi tasarım davranışı mı olduğundan emin değil.
+
+**İstek.** Önce bu ayrım kanıtlanacak. Yalnız tarayıcı sayfa yakınlaştırmasıysa yeni özellik istenmiyor. Desen’in kendi davranışında ortamlar arası fark varsa kök nedeni ortak mimaride giderilecek; App/giriş ekranına özel yama veya yeni yakınlaştırma kısıtlaması eklenmeyecek.
+
+**Durum: uygulanıyor.** Normatif zoom hedefi, authored tasarımlar, web shell’in tüketilmeyen girdiye verdiği sayfa yakınlaştırma karşılığı ve iOS çoklu dokunma yolu karşılaştırılıyor. Kaynak incelemesi, gerçek web ve simülatör gözleminden ayrı kaydedilecek; henüz iOS arızası veya yeni özellik gereği kararı verilmedi.
+
+## 2026-10-18 — Native iOS shell ve Publish ortamları
+
+**İstek.** Kurucu iOS shell'in Claude Code ortamında geliştirilmesini, Codex'in süreci yönetip on dakikalık aralıklarla denetlemesini istedi. Ortak web/macOS mimarisi ve Desen yayınına bağlantı korunacak; bağlı iPhone'a geliştirme kurulumu veya TestFlight ile gerçek uygulama aktarımı kanıtlanacak.
+
+**Publish.** Desen App'te web, macOS ve iOS hedefleri seçilecek; kendi projesinde hepsi açık olacak. macOS için bağımsız çalıştırıcı dahil uygulama ve kurulu Desen çalıştırıcısına tasarım paketi seçenekleri bulunacak. iOS native çıktı kullanacak. Responsive tasarım eklenmeyecek. App'in kendi içinde düzenlenebilmesi, gerçek Save akışı ve ilgili testler korunacak.
+
+**Başlangıç incelemesi.** Registry'nin binding/engine uyumlu release seçimi var; shell açılışında yayın sorgulama henüz bağlanmamış. Bu eksik ortak katmanda tamamlanacak. Hazır Xcode/simülatör, bağlı iPhone ve geliştirme imzası görüldü; TestFlight dağıtımı doğrulanmadı. Kurucu eksik `aarch64-apple-ios-sim` Rust hedefinin kurulumunu ayrıca onayladı.
+
+**Apple katmanı adı.** Kurucu geliştirmede görünen `desen-shell-apple` adının macOS shell'inin yerine geçip geçmediğini sordu. Kaynakta `desen-shell-macos` adı korunuyor; yeni Apple katmanına ortak Objective-C, Foundation, ağ ve çizim köprüleri taşınıyor. Bu bir ortak yardımcı katmandır; macOS'un AppKit ve iOS'un UIKit shell'leri ayrı kalır. Ortak katman, platformların farklı uygulama yaşam döngülerini tek davranışa indirgeme gerekçesi değildir. Açıklamadan sonra kurucu bu ayrımla devam edilmesini, shell uyumunun ve App'in kendi içinde tasarlanabilmesinin testlerle korunmasını açıkça istedi.
+
+**Durum: uygulanıyor — son teslim.** [Kapsam ve kabul](decisions/native-shell-publication.md) içindeki geliştirme, gerçek Save/Publish, paketleme ve cihaz kanıtları toplandı; son kapı geçti. Main/uzak Git ve son VPS güncellemesi üst kayıtta izleniyor. Eksik ham yayın yanıtı, ortak CJK/emoji fontları ve ticari GPU önkoşulu açık sınırlar olarak korunur.
+
+**Kurucuya iki ürün sorusu (19 Ekim).**
+- Hedef seçmemiş bir proje yalnız Web için yayınlanır; hedeflerden önceki tek çıktı buydu. Öneri: bu varsayılan kalsın, native hedefler tasarımcının seçimiyle açılsın. **Durum: açık.**
+- App'te Layers'ta kardeş sırasını değiştiren bir kontrol yok; yeni Publish düzeni bu yüzden mevcut kontrollerle iki geçişte (sil ve yeniden ekle) kaydedildi. Öneri: Layers'a genel "yukarı/aşağı taşı" kontrolü (motorun `move` komutuyla) eklensin. **Durum: açık.**
+
+## 2026-10-18 — Tasarlanan uygulamayı başka bilgisayarda kolayca çalıştırma
+
+**Soru.** Kurucu, Desen'de tasarlanan uygulama başka kullanıcıya dosya olarak verildiğinde nasıl kolayca çalışacağını ve bu dağıtımın mimaride düşünülüp düşünülmediğini sordu.
+
+**Mevcut temel.** Paket kaynak olarak dağıtılır; engine yüklerken derler. macOS shell'i verilen `.dsnpkg` arşivini veya uygulama bundle'ındaki `app.dsnpkg` kaynağını açabilir. Bağımsız CLI'ın `run` komutu tarayıcıda çalıştırır. Bunlar son kullanıcı için tamamlanmış çift tıkla açma ve uygulama dışa aktarma akışı değildir.
+
+**Öneri.** Son kullanıcıya dağıtımda önceden derlenmiş platform çalıştırıcısı ve tasarımı birleştiren bağımsız uygulama çıktısı sunmak; macOS'ta kullanıcı bu `.app` çıktısını açar. Ham paket dosyasını çift tıkla açacak ortak Desen çalıştırıcısı ayrı bir seçenek olabilir. Bunlar kurucunun onayladığı ürün kararları değildir.
+
+**iOS sorusu.** Kurucu aynı modelin iOS'ta farklı bir yaklaşım gerektirip gerektirmediğini sordu. Mevcut iPhone desteği web shell üzerinden; ayrı native iOS shell'i henüz yok. Native yol ortak Core ve renderer'ın iOS için derlenmesi, iOS giriş/çizim/yaşam döngüsü köprüsü ve tasarımın imzalı uygulamaya gömülmesidir. Kullanıcı Rust kurmaz. App Store dağıtımı ve sonradan işlev değiştiren paket indirme ayrı konulardır: [Apple §2.5.2 ve §4.7](https://developer.apple.com/app-store/review/guidelines/) uyarınca kaynak veya iç program olarak çalışması tek başına serbest güncelleme hakkı vermez. Bu yol henüz uygulanmış veya Apple tarafından kabul edilmiş değildir.
+
+**Kurucunun itirazı ve düzeltme.** Her tasarım güncellemesini mağazaya yönlendirme önerisi, Desen'in [§7.4 yayın modelini](language/09-engine-publish-security.md) gereksiz daralttı. Kurucu oyunların uygulama içi güncellemelerini örnek göstererek arayüzün neden yayımlanamayacağını sordu. [Güncel Apple sözleşmesi §3.3.1(B)](https://developer.apple.com/support/terms/apple-developer-program-license-agreement/) yorumlanan kodun indirilmesini koşullu olarak kabul eder; uygulamanın temel amacını değiştirmeme, OS güvenliğini aşmama ve başka uygulamalara mağaza oluşturmama şartları vardır. §3.3.1(C) ve App Review kuralları da ayrıca geçerlidir. Hedef, motor/shell güncellemesini native dağıtımla, uyumlu Desen paketi güncellemesini mevcut yayın modeliyle yürütmektir. Desen davranış da taşıdığı için bütün paket değişikliklerinin yalnız veri olduğu veya otomatik kabul edileceği söylenemez. Native iOS uygulaması ve somut güncelleme akışının kabulü henüz doğrulanmadı.
+
+**Kurucunun önerdiği entegrasyon.** Yeni binding veya binding yapılandırması gerekiyorsa geliştirici repoyu günceller ve yeni iOS build'ini App Store'dan dağıtır. Eski kurulum uyumsuz tasarıma geçmez; kendi son uyumlu sürümünde çalışır. Mevcut registry kaydı `owner/name`, engine version'ı ve gerçek binding byte'larının hash'ine bağlıdır; yeni build kaydı eskisini değiştirmez. `Registry::released` uyumsuz yeni yayınları atlayıp en yeni uyumlu yayını seçer; mevcut `registered_builds_keep_the_latest_compatible_release_across_restart` regresyonu bu ayrımı kapsar. Native dağıtım kuralı §10.3'e açıkça yazıldı. Binding uyumu platform kabul garantisi sayılmadı.
+
+**Durum: kısmen karara bağlandı.** Build başına uyumlu yayın seçimi korunacak; native iOS uygulaması, dağıtım ve dışa aktarma akışı henüz uygulanmadı. Ortak dosya açıcı ve dışa aktarma ürün ayrıntıları açık.
+
+## 2026-10-18 — Desen'in metin tutamaçlarını bütün shell'lerde geliştirme
+
+**Karar.** Native metin seçimine dönülmeyecek. Thing'in metin düzenleme yeteneklerinin Desen'e ait seçim ve caret tutamaçları mobilde kolay tutulup sürüklenebilmeli; iki uçla seçim genişletilip daraltılmalı. Davranış mevcut bütün shell'lerde ortak Core'dan gelmeli.
+
+**Uygulama.** Görünen daire ile parmağın tutma alanı ayrılıyor; piksel yoğunluğu hedefi küçültmüyor. Yakın uçlardan parmağa en yakın olanı seçiliyor; ilk tutuşta caret sıçramıyor. Gerçek owner/ancestor kırpması, üst sahne layer'ının önceliği, sabit seçim ucu ve iptal kuralları korunuyor.
+
+**Cihaz geri bildirimi.** `cc2d7b2f` önizlemesinde tutma, seçim ve klavye çalıştı. Sonraki görüntüde metni saran üst Thing'in border'ı seçim noktalarının üzerinden geçiyordu. Kurucu seçim yokken mavi nokta istemedi; çift dokunmanın kelimeyi, üç dokunmanın bütün metni seçmesini istedi. Bu ek kapsam için eski tam kontrol kaynak değişmeden iptal edildi; geçmiş sayılmıyor.
+
+**Ek UI kararı.** Kurucu seçim yokken mavi nokta olmayacağını ve doğrudan dikey imleçten sürükleneceğini onayladı. Bu tutuş hareket SLOP_TEXT_CARET'i aşınca sürükleme olur; kısa dokunuş olağan focus ve klavye etkinleştirmesini korur. İki seçim dairesi, normal tasarımın üstündeki ortak etkileşim katmanında kalır; metin kutusunun içine taşınmaz. Yardımcılar ayrı katmandadır; metin, seçim rengi ve normal yanıp sönen caret normal sırasında boyanır. Gerçek clip ve üst sahne layer önceliği korunur. Çift dokunuş kelimeyi, üç dokunuş bütün input metnini seçer; mouse/pen'in üç tıkla paragraf seçimi değişmez. Native seçim kapsam dışı kalıyor.
+
+**Sonraki cihaz sonucu.** `e849d547` kaynağında noktaların tam görünmesi, sürüklenmesi ve seçim yokken dikey imleçten sürükleme doğrulandı. Çift dokunuş kararsızdı; üç dokunuş bütün metni seçmedi. Yeni teknik düzeltme ardışık touch konumlarını 22 viewport px içinde sayar; dikey caret adayında 10 viewport px hareket payı bırakır. Bunlar metin seçimi isteğinin uygulanmasıdır; sayılar kurucunun ayrıca söylediği değerler değildir. Yeni regresyonlar kaymış temasları ve yoğunluk 1/2/3'ü kapsar; fiziksel kabul açık kalır.
+
+**227b0e2a cihaz sonucu.** Kurucu bütün önceki davranışların düzgün ve akıcı çalıştığını bildirdi. Tek ek isteği, seçim aralıkken veya tutamacı sürüklenirken kenarda görünen siyah caret'in gizlenmesi. Ortak Core çizimi yalnız tek konumlu seçimde caret boyayacak; oturum ve uç geometrisi korunacak. Bu son görsel düzeltme `4746b0d1` önizlemesinde kurucu tarafından kabul edildi.
+
+**Üst/alt uç kararı.** Kurucu yeni örneğinde başlangıç dairesinin üstte, bitiş dairesinin altta olmasını; aynı renkteki uç çubuklarının normal caret ile aynı ölçüde çizilmesini istedi. Tutamaç sürüklenirken uçlar eşitlenirse yalnız mavi caret kalacak. Bu geçici görünüm gerçek tutamaç claim'ine bağlıdır; bırakma/iptal normal caret'i geri getirir. Tek caret'i doğrudan sürükleme ve native seçimden vazgeçme kararı korunur.
+
+**Durum: uygulanıyor.** Önceki native deneyin reddi geçerli. Bu ek UI kararını içeren yeni kaynağın motor, shell, tam kapı ve fiziksel telefon kabulü henüz tamamlanmadı. Önceki `cc2d7b2f` cihaz yanıtı yeni kaynak için kabul sayılmayacak.
+
+## 2026-10-18 — Native seçimden vazgeçme ve özel Desen seçimine dönme
+
+**Karar.** Kurucu native metin seçimi ve imleç yardımcıları çalışmasını iptal etti. Native deneyinden önceki son commit'teki özel Desen dokunmatik seçim/imleç yapısı, `79f65361a1b6b9b1e52525e936d1aff5881dbc0a`, geri getirildi; şimdilik geliştirilmeyecek. Sonradan commitsiz denenen geniş tutma alanı bu tabana eklenmedi.
+
+**Cihaz sonucu.** V4 native önizlemesi fiziksel telefonda tamamen reddedildi. Önceki dar testler ve masaüstü kontrolleri bu insan kabulünün yerine geçmez. Native adaylar teslim edilmiş veya kabul edilmiş sayılmıyor; deneyin kaynakları ve kanıtları korunur.
+
+**Sınır.** Bu geri dönüş OS klavyesini, IME'yi, mevcut metin giriş istemcisini veya önceden var olan edit menüsü/pano köprüsünü kaldırmaz. Native seçim devri, `platform`/`custom` politikası ve ona bağlı yeni authored sözleşme geri alınır. Geçerli sözleşme, seçilen tabanın [uzun basma ve seçim kuralları](language/06-behavior.md) (§5.8–5.9), [I3 metin düzenlemesi](language/schema/03-interaction-input.md) ve [shell metin giriş protokolüdür](language/09-engine-publish-security.md) (§5.10–6.2).
+
+**Durum: kapandı.** Kaynak ve belgeler bu tabana döndürüldü. Tam depo kontrolü `check: ok` ve gerçek macOS pencere kontrolü geçti. Native seçimden bağımsız IME çizim önbelleği ve güvenli composition düzeltmeleri korundu. Özel yapının geri gelmesi, telefondaki önceki kullanım kusurlarının çözüldüğü veya yeni bir fiziksel kabul alındığı anlamına gelmez. Bu yapının geliştirilmesi sonraya bırakıldı.
+
+## 2026-10-17 — Thing metni ile platformun düzenleme yardımcıları
+
+**Tarihsel karar; 18 Ekim'de iptal edildi.** Metin düzenleme ve seçim Desen'in genel yetenekleri olarak kalacaktı. Shell'ler platformun kopyala/yapıştır menüsüne ve metin düzenleme/seçim yardımcılarına varsayılan köprü sunacaktı; tasarımcı native yardımcıları kullanmamayı seçebilecekti. Ayrı bir Input bileşeni bulunmaması ve `input.*` grubunun Thing yeteneği olması bu deneyden bağımsızdır.
+
+**Deneyin bulguları.** Önceki adayda macOS aralık/karakter geometrisi ve native menü için dar kontroller geçti; ortak kaynak ve gerçek platform kabulü tamamlanmadı. Web adayında ilk dokunuşta klavyenin açılmaması, çift caret, tutulup sürüklenemeyen seçim uçları ve dışarı dokununca kapanmayan menü fiziksel cihazda açık kaldı; aday teslim sayılmadı. Kurucu deney sırasında etkin `platform` metninin native yardımcı hareketlerini tarayıcının yönetmesini onaylamıştı: asenkron `context`/`long-press.prevent` native UI'ı sonradan iptal edemiyordu. Bu istisna ve native varsayılan artık geçerli sözleşme değildir; güncel karar üstteki 18 Ekim kaydıdır.
+
+**18 Ekim ek kanıt.** Kurucunun iPhone görüntüsünde seçim uçları metin satırında kesiliyordu. Otomatik metin viewport'u ile sahne clipping'i ayrıldı; ilk düzenleme öğesinin sonradan değiştirilmesi engellendi. Sonraki masaüstü kontrolünde native metnin pointer hedefi olmaması da görüldü. Bu adayların dar kontrolleri telefon kabulü sayılmadı; seçim uçları, ilk dokunuş ve güvenli metin yardımcıları bu adaylarda açık kaldı.
+
+**Ara cihaz sonucu: teslim reddedildi.** `3d4e5a53` önizlemesinde tutamaçlar tam görünüyordu; fakat hareketleri tutarsızdı, ikinci seçim rengi görünüyordu ve klavye hâlâ ikinci dokunuşta açılıyordu. Aday canlıya alınmadı, kendi geçici önizlemesi kapatıldı. Kendi tam kontrolü kaynak değişmeden durdurulup log'u korundu; geçmiş sayılmıyor. Sonraki düzeltmeler ve V4 de kabul almadı; çalışma 18 Ekim'de iptal edildi.
+
+## 2026-10-17 — Telefonda metin seçimi ve imleci sürükleme
+
+**İstek.** Kurucu mobil tarayıcılarda metni seçemediğini ve imleci harfler arasında sürükleyemediğini bildirdi.
+
+**İlk yaklaşım ve karar.** Genel uzun basma ve özel dokunmatik seçim tutamaçları aday olarak denendi. Telefonda kelime seçilse de uçlar rahat tutulup sürüklenemedi. Sonra native platform köprüsü denendi; kurucu 18 Ekim'de bu çalışmadan vazgeçip özel Desen yapısının geri getirilmesini istedi. Her iki deneyin kaynak ve kanıtları korunur.
+
+**Durum: sonraya bırakıldı.** Özel Desen yapısı seçilen tabandan geri getirildi; metin seçimi ve imleç kullanımının geliştirilmesi şimdilik sürdürülmeyecek. Güncel kapsam üstteki 18 Ekim kaydıdır.
+
+## 2026-10-17 — Telefonda klavye için tahmin gerekiyor mu?
+
+**Soru.** Kurucu, önerilen önbildirimin neden klavyeyi yanlışlıkla açabileceğini ve bunu yapmayan bir yol olup olmadığını sordu. Riskli öneriyi onaylamadı; Claude'nin kotası dolunca işi Codex'e devretti.
+
+**Doğrulanan.** Touch odağı gerçek tap'te core'da belirlenir; web shell metin oturumunu Worker cevabından sonra alır. Mevcut testler bu oturumu ve metin iletimini doğrular, iOS yazılım klavyesini doğrulamaz. Kurucu iPhone'da iOS 27 Safari ile canlı giriş sayfasında ilk dokunuşun klavyeyi açtığını, ardından klavyenin hemen kapandığını ve çizilen metin imlecinin kaldığını bildirdi. Bu gözlem, ilk açılmanın engellendiği varsayımını desteklemez; kapanma nedeni ayrı bulunmalıdır.
+
+**Önerinin sınırı.** Sonraki tap'in hedefini önceden bildirmek, gerçek tap kararını beklemeden platform odağı açar. Arada alan kapanır veya tap engellenirse bu tahmin yanlış olabilir. Sıklığı ölçülmedi; başka yolun imkânsız olduğu da kanıtlanmadı. Semantics sınırları core'un örtülme, clipping ve prevent kurallarının yerine geçmez.
+
+**Ek cihaz gözlemi.** Aynı iPhone'da Chrome da aynı açılıp kapanmayı gösteriyor. Bu insan gözlemidir; simülatörde Chrome denendiği veya motorunun ayrıca doğrulandığı anlamına gelmez.
+
+**Sıra.** Normal HTML input'u ile gerçek Worker/text-input akışını aynı iOS ortamında ayır; doğrulanan kusura genel bir düzeltme ve eski sürümde başarısız regresyon ekle. Tahmine dayalı odak veya motoru ana thread'e taşıma uygulanmış değildir.
+
+**Durum: fiziksel cihazda doğrulandı ve webde yayımlandı (17 Ekim 2026).** Genel düzeltme, geciken native mouse olayının DOM odağını canvas'a taşımasını engeller. Yalnız core'un tamamlanmış gerçek metin etkinleştirme sonucu aynı oturumu yeniden odaklayabilir; tahmin, ek tick veya ana thread'de ikinci motor yoktur. Bitmiş core yanıtı OffscreenCanvas piksel aktarımından önce iletilir; sonraki Worker komutları aktarımı geçemez. `6a9479c0` tam kapısı `check: ok` ile, macOS native kontrolleri de başarıyla bitti. Kurucu kendi iPhone/iOS 27 cihazında Safari ve Chrome ile gözlem kodu olmayan aynı adayın e-posta ve şifre alanlarında ilk dokunuş, açık kalan yazılım klavyesi ve yazmayı doğruladı. App, Run ve Docs beta16'ya geçti; 33 public dosya hash'i aynı adayla eşleşti. Kullanıcı değişiklikleri ve history korundu. Npm beta16, kurucunun açık onayıyla beta etiketi altında yayımlandı; indirilen public arşiv onaylı SHA256 `dea41da8…60581e391` ile birebir aynı.
+
+**Açık sınır.** Küçük genel simülatör senaryoları geçti; ağır/yavaş yerel simülatörde gerçek giriş sayfasının motor cevabı bütün native olaylardan sonraya kaldığında ilk dokunuşta klavye açılmadı. Bu sonuç kapandı veya her yükte/cihazda kabul sağlandı sayılmıyor. Fiziksel cihaz kabulü ile bu simülatör koşulu ayrı makbuzlarda tutuluyor.
+
+## 2026-10-16 — Mimari ölçümü ve App'in yeri
+
+**Karar.** Kurucu, Desen App'in süre ölçümlerinin Desen mimarisinin ölçüsü olmadığını söyledi. App, Desen ile yapılmış bir uygulamadır.
+- App'in hız takibi ve App'in kendi arayüzüyle kendini baştan kurduğu test hattı kaldırıldı.
+- Yerine farklı tasarımlarda ve ölçeklerde mimari ölçümler geldi.
+- Testler sade Türkçeyle [testler rehberinde](tests.md) açıklandı.
+
+Layers panelinde derin dalların kapalı başlaması App için onaylandı. Bu yalnız App kararıdır, öncelikli değildir. Kaydedilmemiş öneri olarak bekliyor.
+
+**Durum: uygulanıyor.**
+- Tutulan çizimin, sayfanın bıraktığı handle'ın dosyalarını önbellek boşalana kadar tutması genel bir bellek kusuruydu; düzeltildi ve testle sınandı.
+- Bir çizime doğrudan verilen dosya referansları bu düzeltmenin kapsamı dışındadır ve ayrıca doğrulanmadı.
+- Genel maddeleşme yol haritası (adım 3–5, 7) kurucu onayı bekler.
+
+## 2026-10-13 — Çizim önbelleği, hızlı geri dönüş ve bellek
+
+**Soru.** Tasarımı hazır tutarken belleğin sürekli büyümesi nasıl önlenecek? Neden dört sonuç tutuluyor; adet yerine bellek kullanımına göre yönetmek daha doğru değil mi ve bu App'in mi engine'in mi işi?
+
+**Bulgu.** Ölçüm, `property-row` template'inden `editor-workspace` template'ine dönüldükten sonraki motor ve CPU çizimi işlemidir; uygulama yeniden başlatma veya WASM indirme süresi değildir. Ölçülen sürüm derlenmiş kaynağı paylaşır, fakat `expand` çizimin çalışan ağacını yeniden kurar. Claude'nin ilk taslağı engine düzeyinde en son dört `expand` sonucunun çalışma durumunu tutuyordu. 14 Ekim'deki ayrı çalışma ağacında bu adet sınırı kaldırıldı; kayıtlar engine'in hesaplanan canlı bellek bütçesine göre tutuluyor. Bayt hesabının doğruluğu ve gerçek App'teki hız/bellek dengesi hâlâ inceleniyor. İç `Drawing` kaydı, seçilen bir Page içindeki üst düzey Thing veya bağımsız Template için hesaplanan sonucu ve çalışma durumunu kapsar; Page'in kendisi değildir. `structure.each` kökü çoğaltırsa tek kayıt bütün kopyaları ve alt ağaçlarını taşır. Anahtarı kök, scope, environment ve iç içe açılma derinliğidir; aynı template farklı girdilerle birden fazla kayıt oluşturabilir. "Dört tasarım" bu iç kaydı doğru açıklamaz; Desen'in kullanıcıya açık yeni bir kavramı veya proje sınırı değildir. İlk taslaktaki dört sayısının ölçümle seçildiğini gösteren gerekçe incelenen kaynak ve commit'te bulunmadı; adet sınırı toplam bayt sınırını kanıtlamaz.
+
+**Beklenti ve durum.** Kurucu hem hızlı geçiş hem sürekli büyümeyen bellek istiyor; sabit dört kayıt yerine bellek kullanımına göre otomatik yönetim yapılmasını açıkça istedi ve talimat Claude'ye iletildi. Desen App'in ve kullanıcıların Desen içinde kuracağı daha gelişmiş ürünlerin aynı genel mekanizmadan otomatik yararlanması gerekir. App zaten sıradan `expand` çağrısını kullanır; önbelleği bilmesi veya özel bir ayarı etkinleştirmesi gerekmez. Tasarımcıdan Engine kapasitesini, önbellek ayarını veya sınırını bilmesi beklenmez. App dışındaki genel kullanım ve uzun oturum bellek dengesi somut testlerle doğrulanmalıdır. Değişmeyen işin yeniden kullanımı, görünmeyen içeriğin gerektiğinde hazırlanması ve yeniden üretilebilir önbelleğin bırakılması mevcut [performans yol haritasında](performance.md) yer alır. Geçiş hızı, uzun oturum bellek dengesi ve çıktı doğruluğu birlikte henüz doğrulanmadı. **Durum: uygulanıyor.**
+
 ## 2026-10-13 — Soğuk açılışta font baytları ve spec kapsamı
 
 **Açığa çıkardığı.** İlk ziyaretin ~6,1 MB sıkıştırılmış indirmesinin ~%73'ü wasm'a gömülü üç font dosyası. Gömülü Google Sans Latin, Yunan ve Kiril dışında ~20 yazı sistemi daha taşıyor (Etiyopik, İbranice, Devanagari ve diğer Hint yazıları, Tay, Khmer, Gürcü, Ermeni…). Spec ise bunların bundle edilmediğini söyler ([02](language/02-package.md) §7.6 madde 3, [07](language/07-runtime.md) §17); engine'in shaper'ı da yalnız `latn`, `grek` ve `cyrl` yazılarını tanır; diğerlerini yazıya özgü şekillendirme olmadan `DFLT` ile çizer. 7.536 glyph'ten yaklaşık 1.200'ü Latin, Yunan, Kiril ve sembollere doğrudan bağlı. Ayrıca `gvar` verisinin ~%60'ı (dosyanın ~%30'u) `opsz` ya da `GRAD` tepesi olan varyasyonlardır. Engine bu eksenleri default'ta bırakır; iki dosyanın `avar`'ı default'u 0'a eşler, `axis_scalar` orada bu varyasyonlara tam 0 verir, engine de bunları verilerini okumadan atlar. Bu yüzden yalnız bunları çıkaran bir dönüşümün engine çıktısını değiştirmemesi **beklenir**, ama bu bir çıkarımdır, kanıt değil. Somut dönüşüm yazılmadı. Bütün glyph'lerin dört ağırlıkta outline ve advance karşılaştırması, piksel testleri ve font'u tarayıcıda kullanacak DOM katmanının (`opsz` otomatik seçimi) etkisi henüz doğrulanmadı. Codex'in 13 Ekim notu doğru: yalnız 07 §17'nin blok listesine indirmek, combining işaretleri (U+0301) ve politonik Yunanca (U+1F04) gibi bugün çizilen karakterleri düşürür. Liste Latin, Yunan ve Kiril yazı sistemlerinin tamamını söylemiyor.
@@ -20,13 +184,13 @@ Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **u
 
 **Tanı ve uygulama.** Boşta sürekli çizim bulunmadı. Genel web shell, destekleyen worker'a görünür yüzeyi devreder; aynı piksellerin sayfa tarafında yeniden taşınması kalkar. Gerçek worker desteği devirden önce sınanır. Pencere değişimi eski rasterı esnetmez. CLI bütün runtime dosyalarını tek içerik hash'i altında önbellekler; Wasm derlemesi worker yüklemesiyle paraleldir. Genel CPU çizicide sabit renk hesabı span başına yapılır. [Ölçümler ve sınırlar](performance.md).
 
-**Durum: uygulanıyor.** Kaydırma kıyası aynı bütün pikselleri ve olay sonuçlarını üretti. İlk ziyaretin yaklaşık 6,5 MB sıkıştırılmış ağ maliyeti, font teslimi ve sunucu HTML'i ayrı açık mimari işlerdir; bu bakım üç App hız bütçesinin kabulü değildir.
+**Durum: uygulanıyor.** Kaydırma kıyası aynı bütün pikselleri ve olay sonuçlarını üretti. İlk ziyaretin yaklaşık 6,5 MB sıkıştırılmış ağ maliyeti, font teslimi ve sunucu HTML'i ayrı açık mimari işlerdir.
 
 ## 2026-10-12 — Kaydırırken hover işaretinin durması
 
 **İstek.** Kurucu, tuval kaydırılırken ve kaydırma sürerken imlecin altından geçen Thing’lerde hover işareti istemedi. Kaydırmanın bitmesi işareti geri getirmeyecek; sonraki gerçek imleç hareketi yeniden başlatacak. Mevcut seçim korunacak.
 
-**Uygulama.** Genel `scroll.active` readout’u mevcut wheel dizisi, momentum girdileri, pan, pinch ve scrollbar sahipliğini bildirir. App’in ortak editör tasarımı bununla hover aramasını durdurur ve yeniden başlamayı gerçek pointer hareketine bağlar. Genel engine hover kuralı değişmez; App’e özel motor davranışı veya yeni bekleme süresi eklenmez. Bu değişiklik açık hız bütçelerinin kapandığı anlamına gelmez.
+**Uygulama.** Genel `scroll.active` readout’u mevcut wheel dizisi, momentum girdileri, pan, pinch ve scrollbar sahipliğini bildirir. App’in ortak editör tasarımı bununla hover aramasını durdurur ve yeniden başlamayı gerçek pointer hareketine bağlar. Genel engine hover kuralı değişmez; App’e özel motor davranışı veya yeni bekleme süresi eklenmez.
 
 **Doğrulama.** Yeni App regresyonu önce eski tasarımda başarısız oldu. Core’da 97 kaydırma testi ve App’te 29 tuval testi geçti. Gerçek App Kaydet akışı yerel `r1183` kaydını, hesap Kaydet/Yayınla akışı App `2.2.2` yayınını oluşturdu; diğer üç hesap projesi korundu. Yerel web ve canlı demoda hover’ın kaydırma boyunca ve durduktan sonra kapalı kaldığı, sonraki hareketle döndüğü görüldü; seçim korundu. Yeni WASM ile App `2.2.2` canlıda doğrulandı; macOS shell de yeniden derlendi. Bağımsız inceleme sekiz hata türüne göre yeni bir ihlal bulmadı. Kanıtlar `target/scroll-hover-20261012/` altında. Tam kapı ve genel hız kabulü bu dar değişiklikle kapanmış sayılmaz.
 
@@ -38,13 +202,13 @@ Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **u
 
 **12 Ekim teslimi.** App 2.2.1, Run 1.1.1 ve Docs 2.0.0 gerçek kayıt/yayın kaynaklarıyla eşleşir; normal CLI çekişi, denetim ve build kaydıyla beta12 çalıştırıcısında canlıdır. Try demo, Thing/Properties düzenleme, undo, Page/Template oluşturma ve dolu belgenin yenilemede sıfırlanması gerçek tarayıcıda doğrulandı. Run/Docs'un İngilizce giriş, kurulum, iş akışı ve bindings içerikleri geliştirildi; sayfa adresleri ve geri/ileri çalıştı. Bağımsız denetim yeni kaynak sınırı veya sekiz hata türü ihlali bulmadı; engine bağımlılıksızdır. Native pencere testi geçti. Linux'ta public kurulum ve üç yayının pull/check/register/run akışı Node/npm/Rust araçları olmadan geçti. Beş servis, paket kaynakları ve korunan hesap kayıtları doğrulandı. Git push/merge ve npm yüklemesi yapılmadı.
 
-**Eksik kabul.** Seçim/kayıt/yeniden açma hız bütçeleri başarısızdır. Güncel tam kapı sayfa testinde 20:29 boyunca çıktı alamayınca durduruldu; üç tam yeniden kurma testi çalışmadı. Kurucu kalan işi bitirip raporlamamızı istedi; ajan tanı denemelerini sonlandırarak işlevsel teslimi yaptı. Bu, kurucunun eksik kabulü onayladığı anlamına gelmez. [Güncel ölçümler ve açık nedenler](performance.md). Kanıtlar: `target/final-validation-20261012/`, `target/current-release-delivery/`, `target/final-app-publication/`.
+Güncel tam kapı sayfa testinde 20:29 boyunca çıktı alamayınca durduruldu; üç tam yeniden kurma testi çalışmadı. Kurucu kalan işi bitirip raporlamamızı istedi; ajan tanı denemelerini sonlandırarak işlevsel teslimi yaptı. Bu, kurucunun eksik kabulü onayladığı anlamına gelmez. [Güncel ölçümler ve açık nedenler](performance.md). Kanıtlar: `target/final-validation-20261012/`, `target/current-release-delivery/`, `target/final-app-publication/`.
 
 ## 2026-10-11 — Gerçek sayfalar, tarayıcı geçmişi ve proje sahipliği
 
 **İstek.** Geri/ileri ve yenilemede siyah bekleme, URL'deki başlatma ayarları ve hesapta görünmeyen ürün kaynakları düzeltilecek. Kurucu `selmanaycom@gmail.com` hesabını süper admin seçti; App, Run ve Run Docs için üç ayrı proje istedi. Farklı ekranlar gerçek Page olmalı; template yalnız ortak parçaları taşımalı.
 
-**Uygulama: kapandı.** Giriş, projeler ve editör; docs kurulum, iş akışı ve bindings içerikleri ayrı Page'lerdir. Genel destination yaşamı core'da, tarayıcı geçmişi web shell'dedir. Canlı App ve Docs'ta Back/Forward aynı motor oturumunda, temiz URL'lerle çalıştı; açık proje URL'sini yenilemek de geçti. Üç tasarım süper admin hesabından gerçek Save/Publish ile yayımlandı; hesap kaydı, sabit yayın, normal geliştirici çekişi ve aktif sunucu kaynakları birebir eşit. Tam kapı, üç arayüzden yeniden kurma, native pencere testi, hız kapıları ve bağımsız inceleme geçti. İnsan kabul kutuları işaretlenmedi; npm yüklemesi ve Git push/merge yapılmadı. Kanıtlar ve sınırlar [beta11 makbuzunda](deployment-beta11.md).
+**Uygulama: kapandı.** Giriş, projeler ve editör; docs kurulum, iş akışı ve bindings içerikleri ayrı Page'lerdir. Genel destination yaşamı core'da, tarayıcı geçmişi web shell'dedir. Canlı App ve Docs'ta Back/Forward aynı motor oturumunda, temiz URL'lerle çalıştı; açık proje URL'sini yenilemek de geçti. Üç tasarım süper admin hesabından gerçek Save/Publish ile yayımlandı; hesap kaydı, sabit yayın, normal geliştirici çekişi ve aktif sunucu kaynakları birebir eşit. Tam kapı, native pencere testi ve bağımsız inceleme geçti. İnsan kabul kutuları işaretlenmedi; npm yüklemesi ve Git push/merge yapılmadı. Kanıtlar ve sınırlar [beta11 makbuzunda](deployment-beta11.md).
 
 ## 2026-10-10 — Normal IME oluşumunda caret kaydırması
 
@@ -170,7 +334,7 @@ Canlı kontrol, mevcut `input.selection` bind’inin metin modeline uygulanmadı
 
 **Karşılığı: kapandı.** Genel `system.directory.open()` seçilen klasörü göreli yollarla `map<file>` olarak verir. App dosyaları mevcut `parse-package` ve checker ile denetler. Başarılı yeni/açma genel `clear-history` ile oturum sınırı kurar; iptal/hata önceki belgeyi korur. Aşağıdaki önceki “Yeni proje: sonraya bırakıldı” kaydı bu açık talimatla sonlanmıştır.
 
-**Doğrulama.** Tam kapı, 105 App arayüz testi, üç arayüzden yeniden kurma ve macOS pencere testi geçti. Gerçek `app/app.desen` klasörü web ve macOS seçicilerinden açıldı; iki ortamda New project boş page verdi, macOS seçicisi iptal edilince mevcut belge korundu. Release kapıları geçti: seçim medyanı 12,72 ms, property kaydı 26,31 ms, açılış 64,63 ms. Bağımsız kaynak incelemesi tamamlandı. İnsan kontrolü ayrı listededir; henüz kabul sayılmadı. Birleştirme ve push yapılmadı.
+**Doğrulama.** Tam kapı, 105 App arayüz testi, üç arayüzden yeniden kurma ve macOS pencere testi geçti. Gerçek `app/app.desen` klasörü web ve macOS seçicilerinden açıldı; iki ortamda New project boş page verdi, macOS seçicisi iptal edilince mevcut belge korundu. Bağımsız kaynak incelemesi tamamlandı. İnsan kontrolü ayrı listededir; henüz kabul sayılmadı. Birleştirme ve push yapılmadı.
 
 ## 2026-10-08 — Tasarımda klavye kısayolları
 
@@ -178,7 +342,7 @@ Canlı kontrol, mevcut `input.selection` bind’inin metin modeline uygulanmadı
 
 **Uygulama.** Kurucu “tamam hadi yap bunu” diyerek uygulamaya geçilmesini istedi. Kapsam, kuralın yazıldığı Thing ve klavye odağıdır. Tuş kombinasyonları ve çağırdıkları işlemler App tasarımında; eşleştirme, yönlendirme ve genel `state.history` engine'dedir. Input'un kendi metin undo'su korunur. `run-command` undo/redo desteği ayrı ve henüz yoktur.
 
-**Son kontrol.** Tam kapı geçti: 1186 core, 103 App arayüz testi ve üç arayüzden yeniden kurma dahil. Güncel macOS pencere testi geçti. Son release koşusunda ortancalar seçim 12,28 ms, kayıt 29,42 ms, yeniden açma 7,01 ms ile mevcut kapıları geçti; bu bütün karelerin süre garantisi değildir. Güncel web ve macOS release pencerelerinde açılışın geri alınmaması, boyutlandırmanın tek geri ve ileri alınması denendi. İlk panel ve nadir sıçrama aşağıdaki bekleyen konulardır. İnsan kabulü ayrı; birleştirme ve push yapılmadı.
+**Son kontrol.** Tam kapı geçti: 1186 core, 103 App arayüz testi ve üç arayüzden yeniden kurma dahil. Güncel macOS pencere testi geçti. Güncel web ve macOS release pencerelerinde açılışın geri alınmaması, boyutlandırmanın tek geri ve ileri alınması denendi. İlk panel ve nadir sıçrama aşağıdaki bekleyen konulardır. İnsan kabulü ayrı; birleştirme ve push yapılmadı.
 
 ## 2026-10-08 — History başlangıcı ve yeni proje sınırı
 
@@ -198,7 +362,7 @@ Canlı kontrol, mevcut `input.selection` bind’inin metin modeline uygulanmadı
 
 **Kurucunun talimatı.** İlk Properties panelinin kalan kurulum maliyetini ve geçmişteki nadir hareket sıçramasının açıklanmamış nedenini kaydet; bunlara sonra bakılacak.
 
-**Durum: 10 Ekim bakımı yapıldı; kalan maliyet ve sıçrama nedeni açık.** Değişmeyen kaynak, bağımlılık ve odak verilerindeki tekrarlar kaldırıldı. Son ilk panel ölçümü 36,98 ms; mevcut üç hız kapısı geçti. İlk kurulum maliyeti sürüyor; nadir hareket sıçramasının nedeni kanıtlanmadı. Bu kayıt konuları çözülmüş veya kabul edilmiş saymaz. Ölçümler [performans kaydındadır](performance.md).
+**Durum: 10 Ekim bakımı yapıldı; kalan maliyet ve sıçrama nedeni açık.** Değişmeyen kaynak, bağımlılık ve odak verilerindeki tekrarlar kaldırıldı. İlk kurulum maliyeti sürüyor; nadir hareket sıçramasının nedeni kanıtlanmadı. Bu kayıt konuları çözülmüş veya kabul edilmiş saymaz. Ölçümler [performans kaydındadır](performance.md).
 
 ## 2026-10-08 — Properties içindeki logic kuralları
 
@@ -210,11 +374,11 @@ Canlı kontrol, mevcut `input.selection` bind’inin metin modeline uygulanmadı
 
 ## 2026-10-07 — İlk panel, Thing ekleme ve Rust kullanımı
 
-**İstek.** Kurucu ilk panel açılışının 47 ms ve Thing eklemenin 92 ms kalmasını sorguladı; ortak mimaride çözüm ve Rust kullanımının denetlenmesini istedi. 8 Ekim’de açık işleri yama, hile veya kısayol kullanmadan tamamlamamızı istedi.
+**İstek.** Kurucu ilk panel açılışı ve Thing ekleme maliyetini sorguladı; ortak mimaride çözüm ve Rust kullanımının denetlenmesini istedi. 8 Ekim’de açık işleri yama, hile veya kısayol kullanmadan tamamlamamızı istedi.
 
 **Karşılığı.** Değişmeyen belge ve sabit şema bilgileri paylaşılır; Scene gereksiz reaktif hücre kurmaz. Görünmez ancestor altındaki görsel yerleşim/metin hazırlığı ertelenir; mount davranışları ve son ölçümler korunur. Genel `add`, mevcut `x/y` alanlarıyla bağımsız page root'unu tek belge düzenlemesinde kurar; App iki komut yerine bunu kullanır. Görünüm ve eklenen sonuç değişmez.
 
-**Durum: ortak bakım uygulandı; ilk panelin kalan maliyeti ve büyük ölçek açık.** Yerel `f55880c` derlemesinin iki ters sıralı native kıyasında ilk panel 33,35–36,16 ms, ekleme 43,22–47,20 ms, kayıt ortancası 23,87–23,98 ms oldu. Son referans aramasının yeniden kullanımı ilk panelde de kazanç verdi. Son WASM kıyasında pahalı ilk pan karesi 19,97–20,44 → 14,13–15,20 ms; bütün çıktı ve pikseller temel sürümle eşit. Önceki 19,86 ms sıçrama, 576 karede gerçek thread CPU süresini de kaydeden tanıda tekrarlanmadı; nedeni hâlâ kanıtlanmadı. Tam kapı, gerçek macOS pencere testi ve mevcut üç hız kapısı geçti. Worker aktarımı/tarayıcı sunumu ve FPS ölçülmedi; insan kabulü ayrı. App’e özel koşul, yeni bağımlılık veya gevşetilmiş bütçe yok. Birleştirme veya push yapılmadı. [Ölçümler ve Rust denetimi](performance.md).
+**Durum: ortak bakım uygulandı; ilk panelin kalan maliyeti ve büyük ölçek açık.** Son referans aramasının yeniden kullanımı ilk panelde de kazanç verdi. Son WASM kıyasında bütün çıktı ve pikseller temel sürümle eşit. Tam kapı ve gerçek macOS pencere testi geçti. Worker aktarımı/tarayıcı sunumu ve FPS ölçülmedi; insan kabulü ayrı. App’e özel koşul veya yeni bağımlılık yok. Birleştirme veya push yapılmadı. [Ölçümler ve Rust denetimi](performance.md).
 
 ## 2026-10-06 — Performans iyileştirmelerinin kapsamı
 
@@ -222,15 +386,15 @@ Canlı kontrol, mevcut `input.selection` bind’inin metin modeline uygulanmadı
 
 **Karşılığı.** Profilde bulunan gereksiz ağaç dolaşımı, yerleşim girdisi kopyaları ve child indekslerinin yeniden kurulması ortak engine'de giderilir. Tekrar kullanım gerçek yapı ve property değişimlerine dayanır. App'e özel bir koşul, ayar veya bütçe değişikliği eklenmez.
 
-**Durum: bu ortak bakım uygulandı; ilk kurulum ve pahalı geçişler açık.** Tam kontrol, üç yeniden kurma, gerçek macOS pencere testi ve canlı web kontrolü geçti. Yoğun başlangıç yükündeki ölçümler kabul sayılmadı. Yük azaldığında ardışık üç karşılaştırmada seçim 13,23–13,29 ms, kayıt 40,35–40,72 ms ile mevcut kapılar geçti. Yoğunluk 2'de kaydırma/zoom ortancaları 13,97/14,14 ms oldu. İlk panel açılışı ve ekleme maliyetleri sürer; insan kabulü ayrı kalır. [Kontroller ve sınırlar](performance.md).
+**Durum: bu ortak bakım uygulandı; ilk kurulum ve pahalı geçişler açık.** Tam kontrol, üç yeniden kurma, gerçek macOS pencere testi ve canlı web kontrolü geçti. Yoğun başlangıç yükündeki ölçümler kabul sayılmadı. İlk panel açılışı ve ekleme maliyetleri sürer; insan kabulü ayrı kalır. [Kontroller ve sınırlar](performance.md).
 
 ## 2026-10-06 — Seçim, property kaydı ve R7205 bakımı
 
-**İstek.** Kurucu açık hız bütçesi aşımlarının ve seçim geçişindeki `R7205`'in vizyona sadık, evrensel mimariyle çözülmesini istedi. Hedef büyük ekiplerin de kullanabileceği Desen'dir.
+**İstek.** Kurucu seçim geçişindeki `R7205`'in vizyona sadık, evrensel mimariyle çözülmesini istedi. Hedef büyük ekiplerin de kullanabileceği Desen'dir.
 
 **Karşılığı.** Ortak engine'de eski sanal alt ağaç ölçümü geçersiz kılınır; yerleşim önbelleği kendi okuduğu property sonuçlarını izler; hatasız belgenin checker tür bilgisi aynı düğümlerin derlenmesinde tekrar kullanılır. App'e özel yol, tasarım değişikliği veya bütçe gevşetmesi yoktur. Ölçüm geçerliliği schema/03 S7'de netleştirilir.
 
-**Durum: bu bakımın otomatik ve canlı kontrolleri kapandı; insan kabulü ayrı.** Eski commit'te hatayı yakalayan iki regresyon testi güncel kodda geçer. Tam kontrol seti, üç arayüzden yeniden kurma ve gerçek macOS pencere testi geçti. Canlı web'de seçim geçişi ve Properties kaydırması diagnostic üretmedi. Üç release koşusunda seçim ortancaları 14,67–14,86 ms, kayıt 40,79–41,23 ms; yeniden açma 9,06 ms ile değişmeyen kapılar geçti. İlk panel açılışı, ekleme, pahalı tek kareler ve yoğunluk 2'de hareket hedefi açık kalır; büyük liste yol haritası da sürer. [Ölçümler ve sınırlar](performance.md).
+**Durum: bu bakımın otomatik ve canlı kontrolleri kapandı; insan kabulü ayrı.** Eski commit'te hatayı yakalayan iki regresyon testi güncel kodda geçer. Tam kontrol seti, üç arayüzden yeniden kurma ve gerçek macOS pencere testi geçti. Canlı web'de seçim geçişi ve Properties kaydırması diagnostic üretmedi. İlk panel açılışı, ekleme, pahalı tek kareler ve yoğunluk 2'de hareket hedefi açık kalır; büyük liste yol haritası da sürer. [Ölçümler ve sınırlar](performance.md).
 
 ## 2026-10-06 — Dünden beri vizyon ve mimari sınırı
 
@@ -238,7 +402,7 @@ Canlı kontrol, mevcut `input.selection` bind’inin metin modeline uygulanmadı
 
 **İnceleme.** `2fa36e1`–`466e9d6` değişikliklerinde App'e özel engine koşulu veya ürün koduna App paketi bağımlılığı saptanmadı. App görünüm ve akışı kendi `.dsn` tasarımında; engine hareket/boyut/açı olaylarını, genel yerleşimi ve çizimi sağlar. Resize/rotate isabet ölçüleri App'te yazılıdır. `AGENTS.md` ilkeleri ve ürün bağımlılıkları bu aralıkta değiştirilmemiştir. Bu kod incelemesi yeni bir tam test koşusu değildir; bütün olası tasarımlar için kusursuzluk garantisi vermez.
 
-**O sıradaki açık işler.** Seçim 19,79 ms ve kayıt 56,07 ms bütçeleri aşmıştı; bu ölçümler `4844003` aşamasına aittir. Seçim geçişindeki `R7205` ve hız kapılarının sonraki bakımı üstte kaydedilmiştir. İnsan kontrolleri ve büyük ölçekli performans işleri açıktır; sınır incelemesi bunların kabulü değildir.
+Seçim geçişindeki `R7205`'in sonraki bakımı üstte kaydedilmiştir. İnsan kontrolleri ve büyük ölçekli performans işleri açıktır; sınır incelemesi bunların kabulü değildir.
 
 ## 2026-10-06 — Hover çizgisi ve instance içinde çift tıklama
 
@@ -256,7 +420,7 @@ Canlı kontrol, mevcut `input.selection` bind’inin metin modeline uygulanmadı
 
 **Karşılığı.** Instance ancestor'ı bulunmayan instance kökü mevcut seçim jestlerini kullanır; genel `set` komutları instance'ın boyut/açı override'larını yazar. İç Thing'ler, slot fill'ler ve iç içe instance'lar tutamaçsız ve sürüklenemez kalır. İç işaretler `dashed`, 1 px kalınlık, 3 px çizgi, 2 px boşluk ve 1 px köşe radius'u kullanır. Layers kaynak ağacına instance'ların bütün örnek ve kopyalardaki runtime içlerini ekler; özel satır tam kendi node'unu seçer, Properties `source`'u düzenler. Slot fill her runtime kopyasında bir kez gösterilir; kapalı üst dallar canvas seçimiyle açılır. Engine veya komut modeli değişmez.
 
-**Kontrol.** Tam kontrol seti ve üç arayüzden yeniden kurma koşusu geçti. Dört yeni Layers testi eski pakette başarısızdır. Web'de instance kökünün tutamaçları ve Layers'tan iç metin seçimi görüldü; gerçek macOS pencere testi geçti. Bağımsız inceleme tamamlandı. Seçim 19,79 ms, kayıt 56,07 ms: hız kapıları geçmedi; karşılaştırma [performans belgesinde](performance.md). Yeniden açma 9,58 ms ile geçti.
+**Kontrol.** Tam kontrol seti ve üç arayüzden yeniden kurma koşusu geçti. Dört yeni Layers testi eski pakette başarısızdır. Web'de instance kökünün tutamaçları ve Layers'tan iç metin seçimi görüldü; gerçek macOS pencere testi geçti. Bağımsız inceleme tamamlandı.
 
 **Durum: uygulandı; performans ve insan kontrolü açık.** İnsan adımları [koşu listesinde](../app/docs/human-run.md). Önceki `R7205` bulgusu bu turda kapandı sayılmaz.
 
@@ -270,7 +434,7 @@ Canlı kontrol, mevcut `input.selection` bind’inin metin modeline uygulanmadı
 
 **İstek.** Kurucu, görünür tutamaçları olmayan instance’larda resize/rotate imleçlerinin ve jestlerinin hâlâ çalıştığını; ikinci tıklamada Properties açık kalırken seçim çizgisinin kaybolduğunu bildirdi. Bağımsız köklerin gövdeden yeni seçilmemesini veya hover işareti almamasını; yalnız ad hover’ının kök hover’ını ve ad rengini, ad tıklamasının kök seçimini üretmesini istedi.
 
-**Karşılığı.** App instance ve instance içi seçimlerde işaretin eksenini `none` yapar. Bağımsız kök gövdesi yeni kök seçimi ve hover üretmez; önceden seçili kök gövdesinden taşınabilir, seçili instance’a hareketsiz ikinci tıklama içine girebilir. Her bağımsız kökün adı vardır: örnek adı yoksa kaynak Thing’in adı gösterilir. Ad yalnız kendi hover’ında veya kök seçiliyken renklidir. Kesik çizginin ikinci tıklamada görünmemesi web’de eski renderer derlemesiyle tekrarlandı; yeni derlemede çizgi görünür. Tam kontrol seti, üç arayüzden yeniden kurma ve native pencere testi geçti. İnsan adımları işaretsizdir. Seçim hız bütçesi açık; ölçümler [performans belgesinde](performance.md).
+**Karşılığı.** App instance ve instance içi seçimlerde işaretin eksenini `none` yapar. Bağımsız kök gövdesi yeni kök seçimi ve hover üretmez; önceden seçili kök gövdesinden taşınabilir, seçili instance’a hareketsiz ikinci tıklama içine girebilir. Her bağımsız kökün adı vardır: örnek adı yoksa kaynak Thing’in adı gösterilir. Ad yalnız kendi hover’ında veya kök seçiliyken renklidir. Kesik çizginin ikinci tıklamada görünmemesi web’de eski renderer derlemesiyle tekrarlandı; yeni derlemede çizgi görünür. Tam kontrol seti, üç arayüzden yeniden kurma ve native pencere testi geçti. İnsan adımları işaretsizdir.
 
 **Sonraki istek.** Yukarıdaki yeni karar instance kökünde tutamaçları ve jestleri geri açar; instance içindeki Thing'ler pasif kalır. Kök adıyla seçim kuralı sürer.
 
@@ -294,9 +458,9 @@ Canlı kontrol, mevcut `input.selection` bind’inin metin modeline uygulanmadı
 
 **İstek.** Kurucu bakımın App’e özel yama olmadan yapılmasını istedi; `toolbar` kökü seçiliyken Properties kaydırmasında `R7205` gördü. macOS imlecinin son derlemeyle düzeldiğini ayrıca bildirdi.
 
-**Neden ve karşılığı.** İç içe sanal listelerde dış öğenin gerçek `fit` ölçümü, alt öğelerin tahminlerini içeriyordu; kaydırınca ölçüm tekrar değişiyordu. Gerçek ölçüm aynı alandaki içeriği ölçer, pencere dışındaki öğeleri dizmez veya çizmez. Ayrı scroller bağımsız kalır. Hız profilinde değişmeyen dil şeması tekrar çözülüyor ve paylaşılan tür dalları tekrar denetleniyordu. Şema türleri/imzaları paylaşılır; yerel state türünün aynı derinlikteki denetimi tekrar yapılmaz. Hücre sayacı da değişen ifade düğümünün ortak alt ağaçlarını baştan saymaz. Belge doğrulaması, hücre sınırı, üç geçiş sınırı ve hız bütçeleri korunur. Seçim ve yeniden açma testleri artık süreyi yalnız yazdırmaz, sınırı da doğrular. İmleç için mevcut AppKit tracking ve görünür imleci yeniden uygulama testleri korunur.
+**Neden ve karşılığı.** İç içe sanal listelerde dış öğenin gerçek `fit` ölçümü, alt öğelerin tahminlerini içeriyordu; kaydırınca ölçüm tekrar değişiyordu. Gerçek ölçüm aynı alandaki içeriği ölçer, pencere dışındaki öğeleri dizmez veya çizmez. Ayrı scroller bağımsız kalır. Hız profilinde değişmeyen dil şeması tekrar çözülüyor ve paylaşılan tür dalları tekrar denetleniyordu. Şema türleri/imzaları paylaşılır; yerel state türünün aynı derinlikteki denetimi tekrar yapılmaz. Hücre sayacı da değişen ifade düğümünün ortak alt ağaçlarını baştan saymaz. Belge doğrulaması, hücre sınırı, üç geçiş sınırı korunur. Seçim ve yeniden açma testleri artık süreyi yalnız yazdırmaz, sınırı da doğrular. İmleç için mevcut AppKit tracking ve görünür imleci yeniden uygulama testleri korunur.
 
-**Kontrol.** Yeni regresyonlar eski davranışta başarısızdır. Tam kontrol, üç arayüzden yeniden kurma ve gerçek macOS pencere koşusu geçti. Üç boyutta 252 Properties kaydırması ve canlı web’de aşağı/yukarı kaydırma `R7205` üretmedi. Son release kapıları: seçim 14,7 ms, commit 48,0 ms, yeniden açma 10,3 ms. Web 8000 ve macOS son kaynakla açık. **Durum: uygulandı; insan koşusu listede bekliyor.**
+**Kontrol.** Yeni regresyonlar eski davranışta başarısızdır. Tam kontrol, üç arayüzden yeniden kurma ve gerçek macOS pencere koşusu geçti. Üç boyutta 252 Properties kaydırması ve canlı web’de aşağı/yukarı kaydırma `R7205` üretmedi. Web 8000 ve macOS son kaynakla açık. **Durum: uygulandı; insan koşusu listede bekliyor.**
 
 ## 2026-10-05 — Dış kenarlık ve aynı şablonda hover çeşidi
 
@@ -310,7 +474,7 @@ Canlı kontrol, mevcut `input.selection` bind’inin metin modeline uygulanmadı
 
 **Karşılığı.** Buton, liste kontrolü, seçim oku ve input çerçevesi child metinden ayrıldı. Toolbar kendi Add/Select seçimini `bind` ile host’a iletir; Delete özel olaydır. Screen yalnız instance ve belge komutu bağlantısını taşır. Engine veya backend geliştirmesi gerekmedi. İnsan kontrolü ayrı listede bekliyor.
 
-**Kontrol.** Tam kontrol seti, arayüzden yeniden kurulum ve gerçek macOS pencere testi geçti. Son release ölçümünde seçim 20,9 ms ve commit 66,8 ms ile bütçeleri aştı; performans işi sürüm belgesinde açık tutuldu.
+**Kontrol.** Tam kontrol seti, arayüzden yeniden kurulum ve gerçek macOS pencere testi geçti.
 
 ## 2026-10-05 — Bütün katmanları açma/kapama ve macOS imleci
 
@@ -324,7 +488,6 @@ Canlı kontrol, mevcut `input.selection` bind’inin metin modeline uygulanmadı
 
 **Uygulama.** Mevcut `structure.example` argument/state/forced alanları ortak tanımdan ayrı düzenlenir. Her dal aynı kaynak ağacını gösterir. `+ Variant` seçili örneği kopyalar; genel `set` ve checker ile yazılır. Çeşit adı runtime davranışı seçmez; davranışın mevcut parametre/state/readout bağı korunur. **Doğrulama.** Beş yeni App testi eski pakette başarısızdır; güncel 83 App testi, tam kontrol seti ve üç yeniden kurma testi geçti. Canlı web’de hiyerarşi, çeşit seçimi ve inspector doğrulandı. **Durum: uygulandı; insan kontrolü bekliyor.**
 
-**Hız kontrolü.** Tek başına release ölçümünde commit 59,1 ms çıktı; önceki paket aynı engine ile 51,3 ms. İlk başlatma 101,1 ms; önceki paket 89,8 ms. 50/100 ms bütçeleri değiştirilmedi; bu aşama bu iki sınırı karşılamıyor.
 
 ## 2026-10-05 — İsimlerin eski yeri ve görünür seçim ölçüleri
 
@@ -338,7 +501,7 @@ Canlı kontrol, mevcut `input.selection` bind’inin metin modeline uygulanmadı
 
 **Tanı ve çözüm.** İsim etiketi üst köşenin girdisini örtüyordu. İlk düzeltmede App seçim katmanı üste alındı ve etiket uzaklaştırıldı; kurucu bunu istemedi. Güncel yerleşim üstteki kayıttadır. Ayrıca genel `pointer.position(local)` okuması pointer değişimini bağımlılık olarak izlemiyordu. Engine güncel koordinatı handler’dan önce yayımlar; yalnız bu okumaya bağımlı ifadeler yenilenir. Dört köşe ve iki ekran yoğunluğu gerçek pointer girdisiyle sınanır.
 
-**Doğrulama.** Tam kontrol seti, üç arayüzden yeniden kurma testi, dört köşede canlı web kontrolü ve iki native smoke koşusu geçti. Ayrı hız kontrolünde 50 ms bütçesi kararlı geçmedi: aynı koşullarda eski commit’in üç medyanı 51,64 / 58,79 / 52,17 ms; yeni sürümün 54,27 / 54,92 / 49,63 ms. Hız sorunu kapanmış sayılmadı.
+**Doğrulama.** Tam kontrol seti, üç arayüzden yeniden kurma testi, dört köşede canlı web kontrolü ve iki native smoke koşusu geçti. Hız sorunu kapanmış sayılmadı.
 
 **Şimdilik korunan tercih.** `structure.each` dört gerçek template instance’ı üretir; tek yerleşim ifadesi ve sabit köşe anahtarları için seçildi. Zorunlu bir App pratiği değildir. Dört sabit köşeyi ayrı instance olarak kurmak mevcut Layers arayüzünde daha kolay incelenebilir; görünüm paylaşımı zaten template tarafından sağlanır. Kurucu bu tur çoğaltmayı değiştirmemeyi istedi. **Durum: uygulandı; insan kontrolü bekliyor.**
 
@@ -380,7 +543,7 @@ Canlı kontrol, mevcut `input.selection` bind’inin metin modeline uygulanmadı
 
 **İstek.** Sağ paneldeki property'lerle sürükleme davranışı tasarlanabilsin. App'e özel backend yapılmasın; gereken eksik genel engine desteği tamamlansın. App'in sonsuz tuvalinde Thing'e basınca seçim başlasın, önceden seçmek gerekmesin ve bırakınca seçim kalsın.
 
-**Karşılığı.** Genel `manipulation.movable` olayları ve App'in kendi `.dsn` tasarımındaki belge komutları kullanılır. Engine Thing konumunu kendisi değiştirmez. Page kökü, iç Thing ve template sunumu kendi veri modellerinde taşınır; iptal başlangıç belgesini korur. [Sınır ve gerekçe](decisions/thing-movement.md). **Durum: kapandı (uygulama).** Tam kapı, yeniden kurma, hız bütçeleri ve native pencere smoke testi geçti; canlı web sürükleme doğrulandı. macOS canlı sürükleme ve yeni insan adımları kabul bekler. Otomatik test ve canlı kontrol insan kabulü sayılmaz.
+**Karşılığı.** Genel `manipulation.movable` olayları ve App'in kendi `.dsn` tasarımındaki belge komutları kullanılır. Engine Thing konumunu kendisi değiştirmez. Page kökü, iç Thing ve template sunumu kendi veri modellerinde taşınır; iptal başlangıç belgesini korur. [Sınır ve gerekçe](decisions/thing-movement.md). **Durum: kapandı (uygulama).** Tam kapı ve native pencere smoke testi geçti; canlı web sürükleme doğrulandı. macOS canlı sürükleme ve yeni insan adımları kabul bekler. Otomatik test ve canlı kontrol insan kabulü sayılmaz.
 
 ## 2026-10-04 — Desen App ve genel sistemlerin kaynak ayrımı
 
@@ -466,7 +629,7 @@ Canlı kontrol, mevcut `input.selection` bind’inin metin modeline uygulanmadı
 - Önerilen sıra: bellekte düzenleme (E1, sürüyor) → `create` (sayfa ve template) → template örnekleri → B1b. Kabul testi: bir ajan editörün kendi ekranını dosyalara dokunmadan, sadece komutlar ve seçeneklerle yeniden kurar.
 
 **Durum.** Uygulanıyor; kalanlar kurucuyla yapılacak: canlı ajan koşusu, insan kısa koşusu ve görsel gözden geçirme. Soru Playground sürüm 1'in iki başarı ölçütü oldu ([playground-v1.md](../app/docs/version-1.md), Başarı ölçütü).
-- (a) Kendini kurma, zamanlama kapıları dışında, testle kanıtlandı ([playground-v1.md](../app/docs/version-1.md), Başarı ölçütü): betik yeni bir projeden, çalışan playground'da sadece girdilerle, editor'ün kendi package'ını yorumlar hariç byte byte kuruyor; kurulan editor aynı gezinip kendini aynı karelerle yeniden kuruyor. Değerler Desen metni olarak yazılıyor; seçerek kurma (B1b) Playground sürüm 2'de.
+Değerler Desen metni olarak yazılıyor; seçerek kurma (B1b) Playground sürüm 2'de.
 - (b) Template'ler isimli örneklerini yan yana gösteriyor, seçim çerçevesi bir template, Layers template'leri adlandırıyor ve çizilmeyeni soluk gösteriyor. Görsel liste [playground-v1-human-run.md](../app/docs/human-run.md)'dedir.
 
 ## 2026-09-28 — Canvas'a eklenenlerin durağan olduğunu sistem nereden biliyor?
@@ -585,7 +748,7 @@ Canlı kontrol, mevcut `input.selection` bind’inin metin modeline uygulanmadı
 **Soru.** Web'de ve macOS'ta arayüz, React ile yazılmış arayüzlerden daha hızlı, sağlam ve tutarlı hissettiriyor; bu normal mi, yanılsama mı?
 
 **Açığa çıkardığı.**
-- **Gerçek olan:** girdi, hesaplama, yerleşim, metin ve piksel tek bir motorda, tek bir akışta; sadece değişen hesaplanıyor (seçim 2,5 ms, yazma 2,4 ms). Belirlenimlilik yüzünden yerleşim kayması ya da yarım kare yok; iki platformda pikseller baytı baytına aynı.
+- **Gerçek olan:** girdi, hesaplama, yerleşim, metin ve piksel tek bir motorda, tek bir akışta; sadece değişen hesaplanıyor. Belirlenimlilik yüzünden yerleşim kayması ya da yarım kare yok; iki platformda pikseller baytı baytına aynı.
 - **Yanılsama olabilecek:** arayüz henüz küçük; 10.000 öğede kaydırma bugün 133 ms ve iyi sanallaştırılmış bir React listesinin gerisinde olabilir; ölçümler güçlü bir Mac'te; ilk yükleme ve tarayıcı özellikleri (erişilebilirlik, sayfada arama) henüz eksik.
 - "React'ten hızlı" iddiası ölçülmedi.
 
@@ -673,11 +836,11 @@ Yerelleştirmeye bağlı URL biçimi, yerelleştirme kararıyla birlikte açık 
 
 **Karar.** Satırlar sadece path'e göre anahtarlanır ve satır state'i seçim değişince açıkça sıfırlanır. Tuzağın kendisini tembel maddeleşme ve ucuz mount kapatır.
 
-**Durum.** Kapandı. Seçim değişimi 70–80 ms'den 2,5 ms'ye indi; tuzağın mimari çözümü [performance.md](performance.md) yol haritasında.
+**Durum.** Kapandı. Tuzağın mimari çözümü [performance.md](performance.md) yol haritasında.
 
 ## 2026-09-27 — 57 ms'lik kare mimaride çözülmesi gereken bir sorun mu?
 
-**Soru.** Seçim karesinin 57 ms sürmesi, Trendyol ve Amazon gibi müşterileri hedeflememize engel mi?
+**Soru.** Seçim karesinin yavaş olması, Trendyol ve Amazon gibi müşterileri hedeflememize engel mi?
 
 **Açığa çıkardığı.**
 - Ölçüm, profil ve 100–10.000 öğelik liste testleri yapıldı ([build-log.md](build-log.md), 27 Eylül 11:24).
@@ -696,4 +859,20 @@ Yerelleştirmeye bağlı URL biçimi, yerelleştirme kararıyla birlikte açık 
 
 Tasarım [performance.md](performance.md)'dedir.
 
-**Durum.** Uygulanıyor. Yol haritasının 1. adımından sonra panel açılışı 31 ms, seçim değişimi 2,5 ms; 10.000 öğede kaydırma hâlâ O(N) ve sonraki adımları bekliyor.
+**Durum.** Uygulanıyor. Yol haritasının 1. adımından sonra 10.000 öğede kaydırma hâlâ O(N) ve sonraki adımları bekliyor.
+
+## 2026-10-20 — iOS shell neden uzadı, ne kadar kaldı?
+
+**Soru.** “Ne kadar kaldı bu işin bitmesine, iOS shell işi neden bu kadar uzun sürdü?”
+
+**Durum.** Shell simülatör ve iPhone’da açıldı; tam test kapısı geçti. Canlı yayın/güncelleme zinciri, yeni Publish arayüzünün geçişi ve fiziksel uyumlu güncelleme/son-iyi kabulü tamam değil. IME/emoji açık; GPU ticari mobil yayın önkoşulu.
+
+**Yönetim.** Codex denetimi fazla parçaladı; tek yayın yanıtının gövdesini önceden doğrulamaması da eksik outputs kanıtı ve ek hazırlık doğurdu. Geçmiş başarılı kontroller tekrarlanmadan mevcut somut R2 paketi tamamlanacak; eksik kanıtlar tamamlandı sayılmayacak. Süre tahmini garanti değildir.
+
+## 2026-10-21 — Onay döngüsü neden işi uzattı?
+
+**Soru.** Kurucu işin uzamasını ve Claude’un sürekli manuel onay beklemesini sordu.
+
+**Karar.** Önceki genel bypass yasağını bu oturum için açıkça değiştirdi; “bypass moduna al” isteğiyle doğru Claude oturumunda Bypass permissions seçildi. Yayın/push/npm, indirme/kurulum, sudo ve yeni hesap/yetki onayları aynı kaldı. Küçük rutin komutları gereğinden fazla parçalama yönetim hatasıdır.
+
+**Durum.** Uzun basma hedefinden menüye geçerken kaynak yerine yeni hit kullanılması ham kayıtta bulundu; genel düzeltme ve taban/adayı karşılaştıran regresyon çalışıyor. Önceki süre tahmini tüm iOS kabulünün bitiş sözü değildir.
