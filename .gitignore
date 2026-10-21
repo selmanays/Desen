@@ -1,8 +1,17 @@
 .DS_Store
 /target/
+/storage/
+/artifacts/
 /.work/
 /.claude/
+/.playwright-mcp/
 /npm/desen/dist/
 /npm/desen/web/
+**/.obsidian/workspace.json
+**/.obsidian/workspaces.json
+**/.obsidian/cache/
 /.private/
 __pycache__/
+
+# Per-machine cross-vault navigation uses registered vault identities.
+**/.obsidian/bookmarks.json

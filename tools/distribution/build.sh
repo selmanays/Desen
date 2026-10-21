@@ -4,7 +4,10 @@ set -eu
 cd "$(dirname "$0")/../.."
 version=${1:-$(cat tools/distribution/VERSION)}
 test "$#" -le 2 || { echo 'usage: sh tools/distribution/build.sh [VERSION [OUTPUT_DIR]]' >&2; exit 2; }
-output=${2:-target/cli-release}
+python3 -B scripts/check-versions.py
+python3 -B scripts/check-versions.py --value "$version"
+distribution_storage_root=${DESEN_DISTRIBUTION_STORAGE_ROOT:-tools/distribution/storage}
+output=${2:-$distribution_storage_root}
 # Cargo writes its outputs where CARGO_TARGET_DIR points; the web staging stays in target/.
 built=${CARGO_TARGET_DIR:-target}
 cargo build --release -p desen-cli --bin desen

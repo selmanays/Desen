@@ -1,0 +1,1115 @@
+{
+  "format": 1,
+  "recorded_at": "2026-10-21T22:52:21.875924+00:00",
+  "authorization": "Founder explicitly requested that historical Desen product version records also use development major zero.",
+  "scope": "Durable provenance index for the explicitly authorized 2026-10-21 migration. Original project/account stores, credentials, delivery binaries and raw evidence remain outside Git. Document hashes identify the captured migration state, not later edits or tests of new source.",
+  "source_catalog": {
+    "local_path": "artifacts/20261021-development-versioning/history-document-originals/catalog.json",
+    "sha256": "d9b44d472888863afec2f4c36ac6dd0ca13e35007baa76c68008dd7db31f2657"
+  },
+  "mapping_inputs": {
+    "current": {
+      "source": "artifacts/20261021-development-versioning/historical-version-map.json",
+      "snapshot": "current.json",
+      "sha256": "2437dc6bb4e92ab2ffc72ecbdf07e79e58853b4743e3ba50ae9d7ce90851dbe1"
+    },
+    "applied_subset": {
+      "snapshot": "applied_subset.json",
+      "sha256": "ed2b0c43e0356f038e717d6d6442ee0233284d9ed38b0b3751d4dcc03fe3d8d6",
+      "capture_note": "The original observed mapping hash was recorded before document edits. After the global map was extended, these exact original bytes were recovered from the unchanged five-identity subset and original inventory metadata; SHA-256 matches the recorded input."
+    }
+  },
+  "documents": [
+    {
+      "source": "docs/build-log.md",
+      "original": "artifacts/20261021-development-versioning/history-document-originals/docs/build-log.md",
+      "original_sha256": "8a6eb271c1e688c577fdedfd64630f2752375287bc82f0d3ae211d5e754c9a97",
+      "normalizations": [
+        {
+          "kind": "distribution-development-labels",
+          "at": "2026-10-21T23:43:10.722265+03:00",
+          "replacements": {
+            "1.0.0-beta.0/1/2": {
+              "to": "`0.1.0-dev.0`, `0.1.0-dev.1` ve `0.1.0-dev.2`",
+              "count": 1
+            },
+            "1.0.0-beta.3": {
+              "to": "0.1.0-dev.3",
+              "count": 1
+            }
+          }
+        },
+        {
+          "kind": "distribution-short-labels",
+          "at": "2026-10-21T23:48:18.106869+03:00",
+          "input_sha256": "eeb9a2461b9aaf94da86995fcfb8c7fe42e67db8ce9872b3758ec6505b53f870",
+          "replacements": {
+            "beta13": {
+              "to": "0.1.0-dev.13",
+              "count": 1
+            },
+            "beta12": {
+              "to": "0.1.0-dev.12",
+              "count": 1
+            },
+            "Beta13": {
+              "to": "0.1.0-dev.13",
+              "count": 1
+            },
+            "beta.3": {
+              "to": "0.1.0-dev.3",
+              "count": 1
+            }
+          },
+          "preserved": "All artifact paths, endpoints, hashes and filenames remain unchanged."
+        },
+        {
+          "kind": "application-development-labels",
+          "at": "2026-10-21T23:50:18.611045+03:00",
+          "mapping_source": "artifacts/20261021-development-versioning/historical-version-map.json",
+          "mapping_sha256": "ed2b0c43e0356f038e717d6d6442ee0233284d9ed38b0b3751d4dcc03fe3d8d6",
+          "input_sha256": "1b7b58ee555cd789afac83c0a9ceffb874e38767a760b7798930d714877037c0",
+          "replacements": [
+            {
+              "from": "2.3.1",
+              "to": "0.0.9",
+              "identity": "desen/playground",
+              "count": 2,
+              "reason": "App-only native/public delivery receipt"
+            }
+          ],
+          "mapping_snapshot": "artifacts/20261021-development-versioning/history-document-originals/mapping-inputs/ed2b0c43e0356f038e717d6d6442ee0233284d9ed38b0b3751d4dcc03fe3d8d6.json"
+        },
+        {
+          "kind": "provenance-note-after-plain-summary",
+          "at": "2026-10-21T23:50:55.815904+03:00",
+          "input_sha256": "2745d6f44737bf79dd3b328d02bec37339a7845a64d1ed51bb3632ea62cdd11a",
+          "description": "Keeps the document purpose first, then the explicit historical version conversion boundary."
+        }
+      ],
+      "normalized_sha256": "d29501ee96c82af73ea0d34fac6af2c45025108b5ccec5b8941e6f5edee58565",
+      "original_preserved": true
+    },
+    {
+      "source": "docs/founder-questions.md",
+      "original": "artifacts/20261021-development-versioning/history-document-originals/docs/founder-questions.md",
+      "original_sha256": "1ac8e0a86ba3ca166a7cce64d09cc074f8df7828e120a15f9c6b65f8b131abcf",
+      "normalizations": [
+        {
+          "kind": "distribution-development-labels",
+          "at": "2026-10-21T23:43:10.724498+03:00",
+          "replacements": {
+            "1.0.0-beta.5": {
+              "to": "0.1.0-dev.5",
+              "count": 1
+            },
+            "1.0.0-beta.3": {
+              "to": "0.1.0-dev.3",
+              "count": 2
+            }
+          }
+        },
+        {
+          "kind": "explicit-founder-history-migration-exception",
+          "description": "Records the later explicit historical version conversion instruction; preserves the captured original."
+        },
+        {
+          "kind": "distribution-short-labels",
+          "at": "2026-10-21T23:48:18.113643+03:00",
+          "input_sha256": "73ddd2b99408f9942bf0d6256d2a3986e26c965a72167480e34cdd0724b42eb9",
+          "replacements": {
+            "beta16": {
+              "to": "0.1.0-dev.16",
+              "count": 2
+            },
+            "beta12": {
+              "to": "0.1.0-dev.12",
+              "count": 1
+            },
+            "beta11": {
+              "to": "0.1.0-dev.11",
+              "count": 1
+            },
+            "Beta9": {
+              "to": "0.1.0-dev.9",
+              "count": 1
+            },
+            "beta.8": {
+              "to": "0.1.0-dev.8",
+              "count": 1
+            },
+            "beta.7": {
+              "to": "0.1.0-dev.7",
+              "count": 1
+            },
+            "Beta.7": {
+              "to": "0.1.0-dev.7",
+              "count": 1
+            },
+            "beta.6": {
+              "to": "0.1.0-dev.6",
+              "count": 1
+            }
+          },
+          "preserved": "All artifact paths, endpoints, hashes and filenames remain unchanged."
+        },
+        {
+          "kind": "application-development-labels",
+          "at": "2026-10-21T23:50:18.615390+03:00",
+          "mapping_source": "artifacts/20261021-development-versioning/historical-version-map.json",
+          "mapping_sha256": "ed2b0c43e0356f038e717d6d6442ee0233284d9ed38b0b3751d4dcc03fe3d8d6",
+          "input_sha256": "2e68f346300e13fe81276657046629d60f38df19c3e2c35f7c1f5f67835c79f4",
+          "replacements": [
+            {
+              "from": "`3.0.1`",
+              "to": "`0.1.0`",
+              "identity": "desen/playground",
+              "count": 1,
+              "reason": "App source-architecture receipt"
+            },
+            {
+              "from": "App 2.2.1",
+              "to": "App 0.0.6",
+              "identity": "desen/playground",
+              "count": 1,
+              "reason": "explicit App label"
+            },
+            {
+              "from": "App `2.2.2",
+              "to": "App `0.0.7",
+              "identity": "desen/playground",
+              "count": 2,
+              "reason": "explicit App label"
+            },
+            {
+              "from": "App 2.0.1",
+              "to": "App 0.0.3",
+              "identity": "desen/playground",
+              "count": 1,
+              "reason": "explicit App label"
+            },
+            {
+              "from": "Run 1.0.0",
+              "to": "Run 0.0.1",
+              "identity": "desen/run-site",
+              "count": 1,
+              "reason": "explicit application label"
+            },
+            {
+              "from": "Run 1.1.1",
+              "to": "Run 0.1.0",
+              "identity": "desen/run-site",
+              "count": 1,
+              "reason": "explicit application label"
+            },
+            {
+              "from": "Docs 2.0.0",
+              "to": "Docs 0.0.1",
+              "identity": "desen/run-docs",
+              "count": 1,
+              "reason": "explicit application label"
+            },
+            {
+              "from": "`1.0.2` yayını",
+              "to": "`0.1.0` yayını",
+              "identity": "desen/release-card",
+              "count": 1,
+              "reason": "Release-card Save/publication paragraph"
+            }
+          ],
+          "mapping_snapshot": "artifacts/20261021-development-versioning/history-document-originals/mapping-inputs/ed2b0c43e0356f038e717d6d6442ee0233284d9ed38b0b3751d4dcc03fe3d8d6.json"
+        },
+        {
+          "kind": "provenance-note-after-plain-summary",
+          "at": "2026-10-21T23:50:55.837228+03:00",
+          "input_sha256": "f11c7b37ce74a175635ea5ba794674cdf646fe30e09874eb9577a786c61ddbe8",
+          "description": "Keeps the document purpose first, then the explicit historical version conversion boundary."
+        },
+        {
+          "kind": "local-source-and-history-complete-global-install-pending",
+          "description": "Records actual eleven-store activation and four current 0.1.1 API/CLI flows; global PATH installation still awaits explicit approval; late docs are not claimed as part of the earlier SDK snapshot.",
+          "at": "2026-10-22T00:03:20.598795+03:00",
+          "input_sha256": "cade4be6d32b1a3be081849e43ce7d6b9a2cffafb58e9762a22f1a3e8c5daf28"
+        },
+        {
+          "kind": "final-local-verification-global-install-pending",
+          "at": "2026-10-22T00:33:17.743278+03:00",
+          "input_sha256": "be0398e9015a39849506c1175bf648b532b5a4dfe1d941251fce0f34472addb6",
+          "description": "Records actual final framework gate exit 0, focused App checks, live closure and historical audit; preserves first failed gate and the unresolved global installation approval."
+        },
+        {
+          "kind": "explicitly-approved-global-installation-verified",
+          "at": "2026-10-21T22:36:10.588584+00:00",
+          "input_sha256": "9052ae65aae1d05cc6489be6e83a5af623475adcddea3a29d1ae3c04fcf3c754",
+          "verification_receipt": "artifacts/20261021-development-versioning/global-install-result.json",
+          "verification_receipt_sha256": "b2f4cf70b2f72c8846a8ad129e840b8d69e5e3dd7d990dadc665fe2ab03b4026",
+          "description": "Closes the current founder record after the user-approved offline global installation and actual PATH/34-file/bindings checks; earlier pending-approval events retain their original historical meaning."
+        }
+      ],
+      "normalized_sha256": "e7a5a99d78e359f0579dc5bc84fb3aa91f022d456a8f0086c0b0118109fb7f06",
+      "original_preserved": true
+    },
+    {
+      "source": "apps/desen-app/docs/archive/version-2-stages.md",
+      "original": "artifacts/20261021-development-versioning/history-document-originals/apps/desen-app/docs/archive/version-2-stages.md",
+      "original_sha256": "c94fe290f40214b710a72828ddd1950c4542ff6e0cf05dabeea61f7f34738b62",
+      "normalizations": [
+        {
+          "kind": "distribution-development-labels",
+          "at": "2026-10-21T23:43:10.727481+03:00",
+          "replacements": {
+            "1.0.0-beta.3": {
+              "to": "0.1.0-dev.3",
+              "count": 1
+            },
+            "1.0.0-beta.4": {
+              "to": "0.1.0-dev.4",
+              "count": 2
+            },
+            "1.0.0-beta.5": {
+              "to": "0.1.0-dev.5",
+              "count": 1
+            },
+            "1.0.0-beta.8": {
+              "to": "0.1.0-dev.8",
+              "count": 1
+            }
+          }
+        },
+        {
+          "kind": "distribution-short-labels",
+          "at": "2026-10-21T23:48:18.140302+03:00",
+          "input_sha256": "1265f0debe8d134abaee69710a62360f5a1231ba4b38eebb63bd5aa03504183a",
+          "replacements": {
+            "beta12": {
+              "to": "0.1.0-dev.12",
+              "count": 1
+            },
+            "beta.7": {
+              "to": "0.1.0-dev.7",
+              "count": 1
+            }
+          },
+          "preserved": "All artifact paths, endpoints, hashes and filenames remain unchanged."
+        },
+        {
+          "kind": "application-development-labels",
+          "at": "2026-10-21T23:50:18.620840+03:00",
+          "mapping_source": "artifacts/20261021-development-versioning/historical-version-map.json",
+          "mapping_sha256": "ed2b0c43e0356f038e717d6d6442ee0233284d9ed38b0b3751d4dcc03fe3d8d6",
+          "input_sha256": "8443493e32ca06631b244583c74ede042d85363cc1a0ed3198d3cd86304a280f",
+          "replacements": [
+            {
+              "from": "desen/playground@1.0.0",
+              "to": "desen/playground@0.0.1",
+              "identity": "desen/playground",
+              "count": 1,
+              "reason": "explicit package identity"
+            },
+            {
+              "from": "App 2.2.1",
+              "to": "App 0.0.6",
+              "identity": "desen/playground",
+              "count": 1,
+              "reason": "explicit App receipt"
+            }
+          ],
+          "mapping_snapshot": "artifacts/20261021-development-versioning/history-document-originals/mapping-inputs/ed2b0c43e0356f038e717d6d6442ee0233284d9ed38b0b3751d4dcc03fe3d8d6.json"
+        },
+        {
+          "kind": "provenance-note-after-plain-summary",
+          "at": "2026-10-21T23:50:55.872112+03:00",
+          "input_sha256": "67fa4af9309f63d9fec19a9079b9244df0912be4f495b7853b77da0b2683760a",
+          "description": "Keeps the document purpose first, then the explicit historical version conversion boundary."
+        }
+      ],
+      "normalized_sha256": "0e85c9f9a5600f7173baff90291889500824a92fb935e59cee54606f80521c37",
+      "original_preserved": true
+    },
+    {
+      "source": "apps/desen-app/docs/releases/beta9.md",
+      "original": "artifacts/20261021-development-versioning/history-document-originals/apps/desen-app/docs/releases/beta9.md",
+      "original_sha256": "07c4d7fd060e02630d8844820ff244e3bb22dc1181aa9c0469f05cdf099364a0",
+      "normalizations": [
+        {
+          "kind": "distribution-development-labels",
+          "at": "2026-10-21T23:43:10.728829+03:00",
+          "replacements": {
+            "1.0.0-beta.9": {
+              "to": "0.1.0-dev.9",
+              "count": 1
+            },
+            "1.0.0-beta.7": {
+              "to": "0.1.0-dev.7",
+              "count": 1
+            }
+          }
+        },
+        {
+          "kind": "catalog-display-name-and-language-compatibility",
+          "description": "Names the development delivery explicitly and distinguishes unchanged runtime compatibility revision from product versions; original operational paths remain provenance."
+        },
+        {
+          "kind": "distribution-short-labels",
+          "at": "2026-10-21T23:48:18.141252+03:00",
+          "input_sha256": "eb25eb587b861cc892121f48aa319857c302abd72050451e2155a67f0a5b0df3",
+          "replacements": {
+            "beta8": {
+              "to": "0.1.0-dev.8",
+              "count": 1
+            },
+            "beta9": {
+              "to": "0.1.0-dev.9",
+              "count": 1
+            },
+            "Beta9": {
+              "to": "0.1.0-dev.9",
+              "count": 1
+            }
+          },
+          "preserved": "All artifact paths, endpoints, hashes and filenames remain unchanged."
+        },
+        {
+          "kind": "application-development-labels",
+          "at": "2026-10-21T23:50:18.623282+03:00",
+          "mapping_source": "artifacts/20261021-development-versioning/historical-version-map.json",
+          "mapping_sha256": "ed2b0c43e0356f038e717d6d6442ee0233284d9ed38b0b3751d4dcc03fe3d8d6",
+          "input_sha256": "71177be9f11c60cb57132a8015b1a7e708488296d38f8afc134da6903ee2758f",
+          "replacements": [
+            {
+              "from": "desen/run-site@1.0.0",
+              "to": "desen/run-site@0.0.1",
+              "identity": "desen/run-site",
+              "count": 1,
+              "reason": "explicit package identity"
+            },
+            {
+              "from": "desen/playground@2.0.1",
+              "to": "desen/playground@0.0.3",
+              "identity": "desen/playground",
+              "count": 1,
+              "reason": "explicit package identity"
+            },
+            {
+              "from": "desen/live-verification@1.0.0",
+              "to": "desen/live-verification@0.0.1",
+              "identity": "desen/live-verification",
+              "count": 2,
+              "reason": "explicit package identity"
+            },
+            {
+              "from": "App `2.0.1`",
+              "to": "App `0.0.3`",
+              "identity": "desen/playground",
+              "count": 1,
+              "reason": "explicit App receipt"
+            },
+            {
+              "from": "Run `1.0.0`",
+              "to": "Run `0.0.1`",
+              "identity": "desen/run-site",
+              "count": 1,
+              "reason": "explicit Run receipt"
+            },
+            {
+              "from": "Yayımlanmış `1.0.0` kaynağı",
+              "to": "Yayımlanmış `0.0.1` kaynağı",
+              "identity": "desen/live-verification",
+              "count": 1,
+              "reason": "same live-verification source paragraph"
+            }
+          ],
+          "mapping_snapshot": "artifacts/20261021-development-versioning/history-document-originals/mapping-inputs/ed2b0c43e0356f038e717d6d6442ee0233284d9ed38b0b3751d4dcc03fe3d8d6.json"
+        },
+        {
+          "kind": "provenance-note-after-plain-summary",
+          "at": "2026-10-21T23:50:55.886486+03:00",
+          "input_sha256": "f7247f7d3fee316cdea2b3cd77c763fc7e83ff55a56a3895d57d1c5296f3d7a8",
+          "description": "Keeps the document purpose first, then the explicit historical version conversion boundary."
+        }
+      ],
+      "normalized_sha256": "df5e9cb215b40e135fb467e13f08cb642c3c28eedd07a7f961ce2e5caf342e58",
+      "original_preserved": true
+    },
+    {
+      "source": "apps/desen-app/docs/releases/beta11.md",
+      "original": "artifacts/20261021-development-versioning/history-document-originals/apps/desen-app/docs/releases/beta11.md",
+      "original_sha256": "5c948fab686bd0f9e71d1fedc8a80a10a5fcb42fc305dfa633458fc2a583852a",
+      "normalizations": [
+        {
+          "kind": "distribution-development-labels",
+          "at": "2026-10-21T23:43:10.730074+03:00",
+          "replacements": {
+            "1.0.0-beta.11": {
+              "to": "0.1.0-dev.11",
+              "count": 1
+            },
+            "1.0.0-beta.7": {
+              "to": "0.1.0-dev.7",
+              "count": 1
+            }
+          }
+        },
+        {
+          "kind": "catalog-display-name-and-language-compatibility",
+          "description": "Names the development delivery explicitly and distinguishes unchanged runtime compatibility revision from product versions; original operational paths remain provenance."
+        },
+        {
+          "kind": "distribution-short-labels",
+          "at": "2026-10-21T23:48:18.142737+03:00",
+          "input_sha256": "d26fb0021ae1b9d16166dbcdbd4fa5a804cc331022005822a06c948ed711722e",
+          "replacements": {
+            "beta11": {
+              "to": "0.1.0-dev.11",
+              "count": 1
+            }
+          },
+          "preserved": "All artifact paths, endpoints, hashes and filenames remain unchanged."
+        },
+        {
+          "kind": "application-development-labels",
+          "at": "2026-10-21T23:50:18.624363+03:00",
+          "mapping_source": "artifacts/20261021-development-versioning/historical-version-map.json",
+          "mapping_sha256": "ed2b0c43e0356f038e717d6d6442ee0233284d9ed38b0b3751d4dcc03fe3d8d6",
+          "input_sha256": "353444ac3e91c903de7dbcc592471862919ae50be359e565e54e711fc9066414",
+          "replacements": [
+            {
+              "from": "desen/run-docs@1.0.0",
+              "to": "desen/run-docs@0.1.0",
+              "identity": "desen/run-docs",
+              "count": 1,
+              "reason": "explicit package identity"
+            },
+            {
+              "from": "desen/run-site@1.1.0",
+              "to": "desen/run-site@0.0.2",
+              "identity": "desen/run-site",
+              "count": 1,
+              "reason": "explicit package identity"
+            },
+            {
+              "from": "desen/playground@2.1.1",
+              "to": "desen/playground@0.0.5",
+              "identity": "desen/playground",
+              "count": 1,
+              "reason": "explicit package identity"
+            }
+          ],
+          "mapping_snapshot": "artifacts/20261021-development-versioning/history-document-originals/mapping-inputs/ed2b0c43e0356f038e717d6d6442ee0233284d9ed38b0b3751d4dcc03fe3d8d6.json"
+        },
+        {
+          "kind": "provenance-note-after-plain-summary",
+          "at": "2026-10-21T23:50:55.887715+03:00",
+          "input_sha256": "91a8760048d5b6b81036a4c8df961b6cff023919bf8abb042b71865a771416f1",
+          "description": "Keeps the document purpose first, then the explicit historical version conversion boundary."
+        }
+      ],
+      "normalized_sha256": "136851a57111b97913c08677241f117ae2dd2f3dac9648f95529268a7933ba77",
+      "original_preserved": true
+    },
+    {
+      "source": "docs/engine-scope.md",
+      "original": "artifacts/20261021-development-versioning/history-document-originals/docs/engine-scope.md",
+      "original_sha256": "2d220fc68abc4609945e602b0c9bbf850567acf2877e66fef6fdd2db1cf397a9",
+      "normalizations": [
+        {
+          "kind": "distribution-short-labels",
+          "at": "2026-10-21T23:48:18.102351+03:00",
+          "input_sha256": "2d220fc68abc4609945e602b0c9bbf850567acf2877e66fef6fdd2db1cf397a9",
+          "replacements": {
+            "beta9": {
+              "to": "0.1.0-dev.9",
+              "count": 1
+            },
+            "beta16": {
+              "to": "0.1.0-dev.16",
+              "count": 1
+            }
+          },
+          "preserved": "All artifact paths, endpoints, hashes and filenames remain unchanged."
+        },
+        {
+          "kind": "provenance-note-after-plain-summary",
+          "at": "2026-10-21T23:50:55.890114+03:00",
+          "input_sha256": "522f7aeb6c641fa47e041bed6c2ae5cf89b6a3dc192fb165125df0857a00733c",
+          "description": "Keeps the document purpose first, then the explicit historical version conversion boundary."
+        }
+      ],
+      "normalized_sha256": "2ccd759a589e86d40eb2e7f47aebd6ba9b080c000fde3bc3b4f11431b7c423bd",
+      "original_preserved": true
+    },
+    {
+      "source": "docs/lessons.md",
+      "original": "artifacts/20261021-development-versioning/history-document-originals/docs/lessons.md",
+      "original_sha256": "c32ce3c149b6f90fabdab85af7538bda8d53fe0d712a9f0a087fbef4f2ed3383",
+      "normalizations": [
+        {
+          "kind": "distribution-short-labels",
+          "at": "2026-10-21T23:48:18.122054+03:00",
+          "input_sha256": "c32ce3c149b6f90fabdab85af7538bda8d53fe0d712a9f0a087fbef4f2ed3383",
+          "replacements": {
+            "Beta16": {
+              "to": "0.1.0-dev.16",
+              "count": 1
+            },
+            "beta14": {
+              "to": "0.1.0-dev.14",
+              "count": 1
+            },
+            "beta16": {
+              "to": "0.1.0-dev.16",
+              "count": 1
+            }
+          },
+          "preserved": "All artifact paths, endpoints, hashes and filenames remain unchanged."
+        },
+        {
+          "kind": "provenance-note-after-plain-summary",
+          "at": "2026-10-21T23:50:55.912170+03:00",
+          "input_sha256": "e0b92a1699a7734c03fa2ebd844805aca2371e6c5affcf73afd3bb2f23f46bf5",
+          "description": "Keeps the document purpose first, then the explicit historical version conversion boundary."
+        },
+        {
+          "kind": "mapping-input-snapshot-lesson",
+          "input_sha256": "47b24b5b396bf2a2540813988e47f313ceb537e1b93a649d7b4bca50827fa181",
+          "description": "Records the mapping-snapshot omission and the exact-hash verified recovery; no past verification claim changes."
+        },
+        {
+          "kind": "historical-migration-exception-and-separate-lesson-heading",
+          "input_sha256": "05a70cc42e3dff79dd123f859e3aaccbff6e0090bf1d45dd62e24031ce1de461",
+          "description": "Separates the mapping-input lesson and states the later explicit founder migration exception; original labels remain only in preserved provenance."
+        },
+        {
+          "kind": "failed-api-request-contract-lesson",
+          "description": "Consolidates the request-field error and preserved failed attempt; the failed HTTP 400 request is not counted as a successful Save or a mutation.",
+          "at": "2026-10-22T00:03:20.599651+03:00",
+          "input_sha256": "92850e5fe46aab65638dc5dbcbb43c42899d3a50a854ab0d999155ae7b52599a"
+        },
+        {
+          "kind": "generated-npm-output-permission-lesson",
+          "at": "2026-10-22T00:29:11.949856+03:00",
+          "input_sha256": "161a0bb63cc7698ab602bc07f0ad94ca473e666656383ac4d49a1723fd7a3915",
+          "description": "Records read-only mode copied into generated npm outputs, unchanged bytes after owner-write correction, and the separate preserved failed gate; does not claim the repeated gate has passed."
+        }
+      ],
+      "normalized_sha256": "e407febc486910f652437ce970506384be2e3d45d0def50b098015626f70dd3c",
+      "original_preserved": true
+    },
+    {
+      "source": "apps/desen-app/docs/human-run.md",
+      "original": "artifacts/20261021-development-versioning/history-document-originals/apps/desen-app/docs/human-run.md",
+      "original_sha256": "42ccd802026d3f3f42daee65cd3c92bd4a9499f1da33e5be8c3eef55551e4438",
+      "normalizations": [
+        {
+          "kind": "distribution-short-labels",
+          "at": "2026-10-21T23:48:18.129311+03:00",
+          "input_sha256": "42ccd802026d3f3f42daee65cd3c92bd4a9499f1da33e5be8c3eef55551e4438",
+          "replacements": {
+            "beta12": {
+              "to": "0.1.0-dev.12",
+              "count": 1
+            }
+          },
+          "preserved": "All artifact paths, endpoints, hashes and filenames remain unchanged."
+        },
+        {
+          "kind": "provenance-note-after-plain-summary",
+          "at": "2026-10-21T23:50:55.934042+03:00",
+          "input_sha256": "972109add178e31e49500f1c99647c324efb0b7cf3604fb81e655c24c35ac533",
+          "description": "Keeps the document purpose first, then the explicit historical version conversion boundary."
+        }
+      ],
+      "normalized_sha256": "962cd4cf8eb30dc7d8ec8e8b15d97e0c5ece51fb0658b378b3f5a5bf2180e45d",
+      "original_preserved": true
+    },
+    {
+      "source": "apps/desen-app/docs/deployment.md",
+      "original": "artifacts/20261021-development-versioning/history-document-originals/apps/desen-app/docs/deployment.md",
+      "original_sha256": "b36df50de596036c379cbe1c2bf4e03359833c8230e5c2147c5af7d3271b390e",
+      "normalizations": [
+        {
+          "kind": "distribution-short-labels",
+          "at": "2026-10-21T23:48:18.134962+03:00",
+          "input_sha256": "b36df50de596036c379cbe1c2bf4e03359833c8230e5c2147c5af7d3271b390e",
+          "replacements": {
+            "beta9": {
+              "to": "0.1.0-dev.9",
+              "count": 1
+            },
+            "beta11": {
+              "to": "0.1.0-dev.11",
+              "count": 1
+            }
+          },
+          "preserved": "All artifact paths, endpoints, hashes and filenames remain unchanged."
+        },
+        {
+          "kind": "application-development-labels",
+          "at": "2026-10-21T23:50:18.619153+03:00",
+          "mapping_source": "artifacts/20261021-development-versioning/historical-version-map.json",
+          "mapping_sha256": "ed2b0c43e0356f038e717d6d6442ee0233284d9ed38b0b3751d4dcc03fe3d8d6",
+          "input_sha256": "94481f9c60b4c65110bd458bab9dd15a46ae11d7e697900d2e64e797e4535192",
+          "replacements": [
+            {
+              "from": "`3.0.0`",
+              "to": "`0.0.10`",
+              "identity": "desen/playground",
+              "count": 1,
+              "reason": "App source-architecture receipt"
+            },
+            {
+              "from": "`3.0.1`",
+              "to": "`0.1.0`",
+              "identity": "desen/playground",
+              "count": 1,
+              "reason": "App source-architecture receipt"
+            }
+          ],
+          "mapping_snapshot": "artifacts/20261021-development-versioning/history-document-originals/mapping-inputs/ed2b0c43e0356f038e717d6d6442ee0233284d9ed38b0b3751d4dcc03fe3d8d6.json"
+        },
+        {
+          "kind": "provenance-note-after-plain-summary",
+          "at": "2026-10-21T23:50:55.935191+03:00",
+          "input_sha256": "25476e494867ccab90516e7751087a6bfb285694158bb66ed1df09fb02642f12",
+          "description": "Keeps the document purpose first, then the explicit historical version conversion boundary."
+        }
+      ],
+      "normalized_sha256": "4d838146b16fa358a4ffedc4f13eb84788a33bb72c874514f2f6a0a685594b60",
+      "original_preserved": true
+    },
+    {
+      "source": "apps/desen-app/docs/README.md",
+      "original": "artifacts/20261021-development-versioning/history-document-originals/apps/desen-app/docs/README.md",
+      "original_sha256": "39ff894a5c5420bc60c210aed615e6668ea1f268035931669e0ee105dd461f51",
+      "normalizations": [
+        {
+          "kind": "distribution-short-labels",
+          "at": "2026-10-21T23:48:18.137171+03:00",
+          "input_sha256": "39ff894a5c5420bc60c210aed615e6668ea1f268035931669e0ee105dd461f51",
+          "replacements": {
+            "beta9": {
+              "to": "0.1.0-dev.9",
+              "count": 1
+            },
+            "beta11": {
+              "to": "0.1.0-dev.11",
+              "count": 1
+            }
+          },
+          "preserved": "All artifact paths, endpoints, hashes and filenames remain unchanged."
+        },
+        {
+          "kind": "provenance-note-after-plain-summary",
+          "at": "2026-10-21T23:50:55.941904+03:00",
+          "input_sha256": "07b2e3f451517657bede0b3b2c22952082cde1246184bff8f0ffb768fc9bab89",
+          "description": "Keeps the document purpose first, then the explicit historical version conversion boundary."
+        }
+      ],
+      "normalized_sha256": "835c43ab044458bb164c245a079b399375782fda1c951002d41ef5646a4efd6d",
+      "original_preserved": true
+    },
+    {
+      "source": "apps/trials/release-card/docs/archive/authoring-and-publication-2026-10-21.md",
+      "original": "artifacts/20261021-development-versioning/history-document-originals/apps/trials/release-card/docs/archive/authoring-and-publication-2026-10-21.md",
+      "original_sha256": "664a572e71d8dfed7fda88b000193f6b4f388ebf7551fd62861863f498469aab",
+      "normalizations": [
+        {
+          "kind": "distribution-short-labels",
+          "at": "2026-10-21T23:48:18.145961+03:00",
+          "input_sha256": "664a572e71d8dfed7fda88b000193f6b4f388ebf7551fd62861863f498469aab",
+          "replacements": {
+            "beta.6": {
+              "to": "0.1.0-dev.6",
+              "count": 1
+            },
+            "Beta.6": {
+              "to": "0.1.0-dev.6",
+              "count": 1
+            },
+            "beta.7": {
+              "to": "0.1.0-dev.7",
+              "count": 1
+            },
+            "Beta.7": {
+              "to": "0.1.0-dev.7",
+              "count": 1
+            }
+          },
+          "preserved": "All artifact paths, endpoints, hashes and filenames remain unchanged."
+        },
+        {
+          "kind": "application-development-labels",
+          "at": "2026-10-21T23:50:18.625358+03:00",
+          "mapping_source": "artifacts/20261021-development-versioning/historical-version-map.json",
+          "mapping_sha256": "ed2b0c43e0356f038e717d6d6442ee0233284d9ed38b0b3751d4dcc03fe3d8d6",
+          "input_sha256": "7dc2b618805a63dacd30705063985f4b4b0ad8f2419980e217a1cde0acd70da7",
+          "replacements": [
+            {
+              "from": "desen/release-card@1.0.0",
+              "to": "desen/release-card@0.0.1",
+              "identity": "desen/release-card",
+              "count": 1,
+              "reason": "explicit package identity"
+            },
+            {
+              "from": "release-card@1.0.1",
+              "to": "release-card@0.0.2",
+              "identity": "desen/release-card",
+              "count": 1,
+              "reason": "unambiguous trial identity"
+            }
+          ],
+          "mapping_snapshot": "artifacts/20261021-development-versioning/history-document-originals/mapping-inputs/ed2b0c43e0356f038e717d6d6442ee0233284d9ed38b0b3751d4dcc03fe3d8d6.json"
+        },
+        {
+          "kind": "provenance-note-after-plain-summary",
+          "at": "2026-10-21T23:50:55.954551+03:00",
+          "input_sha256": "0cec67e90e30ee94d31c457101c888502988dbf0367fc8d26df8c7c315673c49",
+          "description": "Keeps the document purpose first, then the explicit historical version conversion boundary."
+        }
+      ],
+      "normalized_sha256": "eee0afa687727f4e1b9f4bb0f9a2a9e6eed83e20fef9b9d3bf5a425d47b4c15e",
+      "original_preserved": true
+    },
+    {
+      "source": "docs/decisions/native-shell-publication.md",
+      "original": "artifacts/20261021-development-versioning/history-document-originals/docs/decisions/native-shell-publication.md",
+      "original_sha256": "bf212b183d13081fd3738ec708a79d687e2f24af9e7795f6d99ba00c45aa8838",
+      "normalizations": [
+        {
+          "kind": "application-development-labels",
+          "at": "2026-10-21T23:50:18.616963+03:00",
+          "mapping_source": "artifacts/20261021-development-versioning/historical-version-map.json",
+          "mapping_sha256": "ed2b0c43e0356f038e717d6d6442ee0233284d9ed38b0b3751d4dcc03fe3d8d6",
+          "input_sha256": "bf212b183d13081fd3738ec708a79d687e2f24af9e7795f6d99ba00c45aa8838",
+          "replacements": [
+            {
+              "from": "2.2.2",
+              "to": "0.0.7",
+              "identity": "desen/playground",
+              "count": 1,
+              "reason": "App-only native/public delivery receipt"
+            },
+            {
+              "from": "2.3.0",
+              "to": "0.0.8",
+              "identity": "desen/playground",
+              "count": 1,
+              "reason": "App-only native/public delivery receipt"
+            },
+            {
+              "from": "2.3.1",
+              "to": "0.0.9",
+              "identity": "desen/playground",
+              "count": 4,
+              "reason": "App-only native/public delivery receipt"
+            }
+          ],
+          "mapping_snapshot": "artifacts/20261021-development-versioning/history-document-originals/mapping-inputs/ed2b0c43e0356f038e717d6d6442ee0233284d9ed38b0b3751d4dcc03fe3d8d6.json"
+        },
+        {
+          "kind": "provenance-note-after-plain-summary",
+          "at": "2026-10-21T23:50:55.964850+03:00",
+          "input_sha256": "f8a5408a4bdffcd24f6eb28b70e0277f3bf9543781303b8c70f2038a6ab3f140",
+          "description": "Keeps the document purpose first, then the explicit historical version conversion boundary."
+        }
+      ],
+      "normalized_sha256": "0609b926cfdc854273fd5da000cef5260af12a74eeefab5e02747b60bd7dc1a5",
+      "original_preserved": true
+    },
+    {
+      "source": "docs/decisions/source-and-knowledge-architecture.md",
+      "original": "artifacts/20261021-development-versioning/history-document-originals/docs/decisions/source-and-knowledge-architecture.md",
+      "original_sha256": "58365abeaeb9ada5aa92797e387655e873ad9467fbb6af5f8cc97fd6e51bd1ed",
+      "normalizations": [
+        {
+          "kind": "application-development-labels",
+          "at": "2026-10-21T23:50:18.618225+03:00",
+          "mapping_source": "artifacts/20261021-development-versioning/historical-version-map.json",
+          "mapping_sha256": "ed2b0c43e0356f038e717d6d6442ee0233284d9ed38b0b3751d4dcc03fe3d8d6",
+          "input_sha256": "58365abeaeb9ada5aa92797e387655e873ad9467fbb6af5f8cc97fd6e51bd1ed",
+          "replacements": [
+            {
+              "from": "`3.0.1`",
+              "to": "`0.1.0`",
+              "identity": "desen/playground",
+              "count": 1,
+              "reason": "App source-architecture receipt"
+            }
+          ],
+          "mapping_snapshot": "artifacts/20261021-development-versioning/history-document-originals/mapping-inputs/ed2b0c43e0356f038e717d6d6442ee0233284d9ed38b0b3751d4dcc03fe3d8d6.json"
+        },
+        {
+          "kind": "provenance-note-after-plain-summary",
+          "at": "2026-10-21T23:50:55.968823+03:00",
+          "input_sha256": "755eff2cbd21d1b0370d8e49cb6eb5be389ec9aa157796c8351a6d6d79e49047",
+          "description": "Keeps the document purpose first, then the explicit historical version conversion boundary."
+        }
+      ],
+      "normalized_sha256": "9e2aafe96e4b1e19d3d94fef7ac3f56755b43a6c30044e286afae4370cc0bda6",
+      "original_preserved": true
+    },
+    {
+      "source": "apps/desen-app/docs/archive/source-architecture-2026-10-21.md",
+      "original": "artifacts/20261021-development-versioning/history-document-originals/apps/desen-app/docs/archive/source-architecture-2026-10-21.md",
+      "original_sha256": "b33dd88835120e001c3af8004b9574d713ab597d6e1e24a38cd19039bbc13255",
+      "normalizations": [
+        {
+          "kind": "application-development-labels",
+          "at": "2026-10-21T23:50:18.622233+03:00",
+          "mapping_source": "artifacts/20261021-development-versioning/historical-version-map.json",
+          "mapping_sha256": "ed2b0c43e0356f038e717d6d6442ee0233284d9ed38b0b3751d4dcc03fe3d8d6",
+          "input_sha256": "b33dd88835120e001c3af8004b9574d713ab597d6e1e24a38cd19039bbc13255",
+          "replacements": [
+            {
+              "from": "desen/release-card@1.0.2",
+              "to": "desen/release-card@0.1.0",
+              "identity": "desen/release-card",
+              "count": 1,
+              "reason": "explicit package identity"
+            },
+            {
+              "from": "desen/playground@3.0.0",
+              "to": "desen/playground@0.0.10",
+              "identity": "desen/playground",
+              "count": 1,
+              "reason": "explicit package identity"
+            },
+            {
+              "from": "`3.0.1`",
+              "to": "`0.1.0`",
+              "identity": "desen/playground",
+              "count": 3,
+              "reason": "App source-architecture receipt"
+            }
+          ],
+          "mapping_snapshot": "artifacts/20261021-development-versioning/history-document-originals/mapping-inputs/ed2b0c43e0356f038e717d6d6442ee0233284d9ed38b0b3751d4dcc03fe3d8d6.json"
+        },
+        {
+          "kind": "provenance-note-after-plain-summary",
+          "at": "2026-10-21T23:50:55.969616+03:00",
+          "input_sha256": "8fd4fb2ab06d5f2355338ad050abaddb305e47dac2de1f45f1eefee516db3897",
+          "description": "Keeps the document purpose first, then the explicit historical version conversion boundary."
+        }
+      ],
+      "normalized_sha256": "0693ee6f48395ad8ea5983d948cb6c596b98f51c6411b8d974cf715ba11c511e",
+      "original_preserved": true
+    },
+    {
+      "source": "apps/trials/release-card/docs/README.md",
+      "original": "artifacts/20261021-development-versioning/history-document-originals/apps/trials/release-card/docs/README.md",
+      "original_sha256": "a67a3dcbfe67fa6aff111ab89df6d541452f46c689b2ca5c3e7c98283c247a29",
+      "normalizations": [
+        {
+          "kind": "current-guide-after-real-publish-and-pull",
+          "description": "Removes unsupported @version command selector; records actual current 0.1.1 proof separately from historical label 1.0.2 mapped to 0.1.0; original source is preserved.",
+          "historical_replacements": {
+            "1.0.2": "0.1.0"
+          },
+          "current_proof": "artifacts/20261021-development-versioning/project-version-migration.json",
+          "at": "2026-10-22T00:03:20.600172+03:00",
+          "input_sha256": "a67a3dcbfe67fa6aff111ab89df6d541452f46c689b2ca5c3e7c98283c247a29"
+        }
+      ],
+      "normalized_sha256": "0eb5cc41b785c40770d6603d53236ac2012fd863cf2f57e547d66e0ccfc97926",
+      "original_preserved": true
+    }
+  ],
+  "historical_verification": {
+    "finished_utc": "2026-10-21T21:02:53.765685+00:00",
+    "status": "passed",
+    "original_revisions_preserved": 1946,
+    "current_revisions": 1963,
+    "migration_checkpoints": 6,
+    "all_historical_owned_versions_zero": true,
+    "receipt_sha256": "74ad4616a255437e847c9b7d0fe97201ed99516f321aa4c717b93ae17ed0fa94",
+    "scope": "read-only live history, original backups, retained original live trees, and public GET distribution checks; no Store::open or data writes",
+    "published_packages": [
+      {
+        "identity": "desen/release-card",
+        "legacy_version": "1.0.0",
+        "normalized_version": "0.0.1",
+        "legacy_metadata_status": 404,
+        "legacy_archive_status": 404,
+        "normalized_status": 200,
+        "archive_sha256": "c2f4854376f2887215d38017c7f7d6d29cd388f58e44ec811f55bee925711956",
+        "engine_preserved": true
+      },
+      {
+        "identity": "desen/release-card",
+        "legacy_version": "1.0.1",
+        "normalized_version": "0.0.2",
+        "legacy_metadata_status": 404,
+        "legacy_archive_status": 404,
+        "normalized_status": 200,
+        "archive_sha256": "5b45d9cfecedd9b67de509ffa05111fc17e37efbf2d48e8ceb597ba8e9b29558",
+        "engine_preserved": true
+      },
+      {
+        "identity": "desen/release-card",
+        "legacy_version": "1.0.2",
+        "normalized_version": "0.1.0",
+        "legacy_metadata_status": 404,
+        "legacy_archive_status": 404,
+        "normalized_status": 200,
+        "archive_sha256": "d89552744cf63f116c16422cef44e523822716e7cf0ae675fcc62415689e5ca8",
+        "engine_preserved": true
+      },
+      {
+        "identity": "desen/run-site",
+        "legacy_version": "1.0.0",
+        "normalized_version": "0.0.1",
+        "legacy_metadata_status": 404,
+        "legacy_archive_status": 404,
+        "normalized_status": 200,
+        "archive_sha256": "17f71121eaf7ab085922702f21a68ef5d48cd9e8027c7103f847b5c6a6f0c36c",
+        "engine_preserved": true
+      },
+      {
+        "identity": "desen/run-site",
+        "legacy_version": "1.1.0",
+        "normalized_version": "0.0.2",
+        "legacy_metadata_status": 404,
+        "legacy_archive_status": 404,
+        "normalized_status": 200,
+        "archive_sha256": "bc5fa86f45ee9ab474ee7e32323fdb7632ffdd7b3d1792bd1b779cf8229da492",
+        "engine_preserved": true
+      },
+      {
+        "identity": "desen/run-site",
+        "legacy_version": "1.1.1",
+        "normalized_version": "0.1.0",
+        "legacy_metadata_status": 404,
+        "legacy_archive_status": 404,
+        "normalized_status": 200,
+        "archive_sha256": "b5dab9c5f81787786b8ea2b5324f6f7055d75168062cc6c47d748544b2ed8aeb",
+        "engine_preserved": true
+      },
+      {
+        "identity": "desen/run-docs",
+        "legacy_version": "1.0.0",
+        "normalized_version": "0.1.0",
+        "legacy_metadata_status": 404,
+        "legacy_archive_status": 404,
+        "normalized_status": 200,
+        "archive_sha256": "21755279c107c44badd8029e309b39da746ea7d81098cd3101e1973fa74914a1",
+        "engine_preserved": true
+      },
+      {
+        "identity": "desen/playground",
+        "legacy_version": "1.0.0",
+        "normalized_version": "0.0.1",
+        "legacy_metadata_status": 404,
+        "legacy_archive_status": 404,
+        "normalized_status": 200,
+        "archive_sha256": "32175605826277e483b486d72b60ca8f4e7b4f76c1676b98b7716de186edafc1",
+        "engine_preserved": true
+      },
+      {
+        "identity": "desen/playground",
+        "legacy_version": "2.0.0",
+        "normalized_version": "0.0.2",
+        "legacy_metadata_status": 404,
+        "legacy_archive_status": 404,
+        "normalized_status": 200,
+        "archive_sha256": "270eb063dedf0087da187c9b4f425d40181609eea25ed321f43c9cd885a8972e",
+        "engine_preserved": true
+      },
+      {
+        "identity": "desen/playground",
+        "legacy_version": "2.0.1",
+        "normalized_version": "0.0.3",
+        "legacy_metadata_status": 404,
+        "legacy_archive_status": 404,
+        "normalized_status": 200,
+        "archive_sha256": "dcc641c9ecf26be6c3030a2a095d281623d5a0498f5a6ccb532d419cfd1974ec",
+        "engine_preserved": true
+      },
+      {
+        "identity": "desen/playground",
+        "legacy_version": "2.1.0",
+        "normalized_version": "0.0.4",
+        "legacy_metadata_status": 404,
+        "legacy_archive_status": 404,
+        "normalized_status": 200,
+        "archive_sha256": "c2318d8599f9155d399d65db78dc0571e6256359899ae4f26e343894086f64cb",
+        "engine_preserved": true
+      },
+      {
+        "identity": "desen/playground",
+        "legacy_version": "2.1.1",
+        "normalized_version": "0.0.5",
+        "legacy_metadata_status": 404,
+        "legacy_archive_status": 404,
+        "normalized_status": 200,
+        "archive_sha256": "db2830868bde09f7f3bce86daec87c4d43c6259d69646613a87ef85f622e848d",
+        "engine_preserved": true
+      },
+      {
+        "identity": "desen/playground",
+        "legacy_version": "3.0.0",
+        "normalized_version": "0.0.10",
+        "legacy_metadata_status": 404,
+        "legacy_archive_status": 404,
+        "normalized_status": 200,
+        "archive_sha256": "58cc7a97cbc1be2ee1ed592ca592fd2e06a6aa8927ca8c605ba6bb67da78595e",
+        "engine_preserved": true
+      },
+      {
+        "identity": "desen/playground",
+        "legacy_version": "3.0.1",
+        "normalized_version": "0.1.0",
+        "legacy_metadata_status": 404,
+        "legacy_archive_status": 404,
+        "normalized_status": 200,
+        "archive_sha256": "f6264b03673b3383c33234256333978a560f25664f2dbb21afaafe942250b5b8",
+        "engine_preserved": true
+      },
+      {
+        "identity": "desen/npm-release-trial",
+        "legacy_version": "1.0.0",
+        "normalized_version": "0.0.1",
+        "legacy_metadata_status": 404,
+        "legacy_archive_status": 404,
+        "normalized_status": 200,
+        "archive_sha256": "57bcaa28735d14c35de1e0c04599cf5416e2727b9efed82ad99d7215298f7c08",
+        "engine_preserved": true
+      },
+      {
+        "identity": "desen/npm-release-trial",
+        "legacy_version": "1.0.1",
+        "normalized_version": "0.0.2",
+        "legacy_metadata_status": 404,
+        "legacy_archive_status": 404,
+        "normalized_status": 200,
+        "archive_sha256": "ad5d54b59fcb35d460220ec7c11dccfa8cc02138e82d5727fc124fafa9b529ec",
+        "engine_preserved": true
+      },
+      {
+        "identity": "desen/npm-release-trial",
+        "legacy_version": "1.0.2",
+        "normalized_version": "0.0.3",
+        "legacy_metadata_status": 404,
+        "legacy_archive_status": 404,
+        "normalized_status": 200,
+        "archive_sha256": "85974351fc5d95b7894b439c16998d5b3d61f9dcd97dc2c7751cc21c919e35fe",
+        "engine_preserved": true
+      },
+      {
+        "identity": "desen/npm-release-trial",
+        "legacy_version": "1.0.3",
+        "normalized_version": "0.1.0",
+        "legacy_metadata_status": 404,
+        "legacy_archive_status": 404,
+        "normalized_status": 200,
+        "archive_sha256": "87c6d4efbb5a316209f2957be7420e0ec05448d483673ec78b8b20c527b269a2",
+        "engine_preserved": true
+      }
+    ]
+  },
+  "limitations": [
+    "Historical verification describes only its recorded source and execution time.",
+    "Full original bytes and private revision/object relationships require the separately retained owner backups; this source index does not replace those backups.",
+    "The applied document mapping subset and later expanded inventory have distinct hashes; neither is rewritten to imply it was the other input."
+  ]
+}

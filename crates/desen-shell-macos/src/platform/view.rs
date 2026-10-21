@@ -672,8 +672,8 @@ fn file_save(state: &ViewState, id: u64, name: &str, content: Option<Vec<u8>>, u
         save_error(state, id, DataErrorKind::Network, "file save requires one source".into());
         return;
     }
-    if url.as_ref().is_some_and(|url| !super::http::https_download(url)) {
-        save_error(state, id, DataErrorKind::Denied, "file downloads require HTTPS".into());
+    if url.as_ref().is_some_and(|url| !super::http::downloadable_url(url)) {
+        save_error(state, id, DataErrorKind::Denied, "file downloads require HTTPS or loopback HTTP".into());
         return;
     }
     if state.picking.replace(true) {

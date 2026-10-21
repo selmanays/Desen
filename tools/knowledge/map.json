@@ -1,0 +1,245 @@
+{
+  "format": 1,
+  "topics": [
+    {
+      "topic": "Dil ve canonical metin",
+      "document": "docs/language/01-syntax.md",
+      "sources": [
+        "crates/desen-core/src/syntax"
+      ],
+      "checks": [
+        "crates/desen-core/tests/syntax.rs",
+        "crates/desen-core/tests/roundtrip.rs"
+      ]
+    },
+    {
+      "topic": "Paket, Page ve bağımsız template",
+      "document": "docs/language/03-things.md",
+      "sources": [
+        "crates/desen-core/src/check",
+        "crates/desen-core/src/editor"
+      ],
+      "checks": [
+        "crates/desen-core/tests/pages.rs",
+        "crates/desen-core/src/check/tests.rs"
+      ]
+    },
+    {
+      "topic": "Schema ve property modeli",
+      "document": "docs/language/schema/00-model.md",
+      "sources": [
+        "tools/gen_schema.py",
+        "crates/desen-core/src/schema"
+      ],
+      "checks": [
+        "scripts/check.sh",
+        "apps/desen-app/scripts/gen-property-controls.py"
+      ]
+    },
+    {
+      "topic": "Genel editor komutları",
+      "document": "docs/language/08-document-editor.md",
+      "sources": [
+        "crates/desen-core/src/editor",
+        "crates/desen-core/src/eval"
+      ],
+      "checks": [
+        "crates/desen-core/src/editor/tests.rs",
+        "apps/trials/tasks/tests/tests/editor_tasks.rs"
+      ]
+    },
+    {
+      "topic": "Runtime, canvas ve handle ömrü",
+      "document": "docs/engine-scope.md",
+      "sources": [
+        "crates/desen-core/src/runtime",
+        "crates/desen-core/src/reactive"
+      ],
+      "checks": [
+        "crates/desen-core/src/runtime/tests",
+        "crates/desen-core/src/engine/tests"
+      ]
+    },
+    {
+      "topic": "Girdi, touch, metin ve jest",
+      "document": "docs/language/06-behavior.md",
+      "sources": [
+        "crates/desen-core/src/interaction",
+        "crates/desen-core/src/engine"
+      ],
+      "checks": [
+        "crates/desen-core/src/engine/tests/touch_selection.rs",
+        "crates/desen-core/src/engine/tests/resizable.rs"
+      ]
+    },
+    {
+      "topic": "Renderer ve platform sınırı",
+      "document": "docs/language/09-engine-publish-security.md",
+      "sources": [
+        "crates/desen-frame",
+        "crates/desen-render-cpu",
+        "crates/desen-shell"
+      ],
+      "checks": [
+        "crates/desen-render-cpu/tests",
+        "crates/desen-shell-web/web/tests"
+      ]
+    },
+    {
+      "topic": "Native shell ve uyumlu güncelleme",
+      "document": "docs/decisions/native-shell-publication.md",
+      "sources": [
+        "crates/desen-shell/src/update.rs",
+        "crates/desen-shell-native",
+        "crates/desen-shell-apple",
+        "crates/desen-shell-ios"
+      ],
+      "checks": [
+        "crates/desen-shell/src/update.rs",
+        "crates/desen-shell-native/src/load.rs",
+        "crates/desen-shell-macos/tests",
+        "crates/desen-shell-ios/tests"
+      ]
+    },
+    {
+      "topic": "Genel kalıcı store",
+      "document": "docs/language/09-engine-publish-security.md",
+      "sources": [
+        "crates/desen-store"
+      ],
+      "checks": [
+        "crates/desen-store/tests"
+      ]
+    },
+    {
+      "topic": "CLI, registry ve dağıtım",
+      "document": "docs/decisions/native-cli-distribution.md",
+      "sources": [
+        "crates/desen-cli",
+        "services/registry",
+        "tools/distribution"
+      ],
+      "checks": [
+        "crates/desen-cli/tests",
+        "services/registry/tests",
+        "tools/distribution/tests"
+      ]
+    },
+    {
+      "topic": "App hesabı, kayıt ve storage aktarımı",
+      "document": "apps/desen-app/docs/accounts.md",
+      "sources": [
+        "apps/desen-app/src"
+      ],
+      "checks": [
+        "apps/desen-app/tests/app.rs",
+        "apps/desen-app/tests/adoption.rs"
+      ]
+    },
+    {
+      "topic": "Yerel kalıcı veri taşıması",
+      "document": "docs/decisions/source-and-knowledge-architecture.md",
+      "sources": [
+        "tools/storage"
+      ],
+      "checks": [
+        "tools/storage/tests"
+      ]
+    },
+    {
+      "topic": "App arayüzü ve Publish",
+      "document": "apps/desen-app/docs/README.md",
+      "sources": [
+        "apps/desen-app/desen.package",
+        "apps/desen-app/bindings.json"
+      ],
+      "checks": [
+        "apps/desen-app/tests/acceptance/tests/app_web.rs",
+        "apps/desen-app/tests/acceptance/tests/app_model.rs",
+        "apps/desen-app/tests/acceptance/tests/app_source.rs",
+        "apps/desen-app/docs/tests.md"
+      ]
+    },
+    {
+      "topic": "Docs içeriği ve HTTP sözleşmesi",
+      "document": "apps/desen-docs/docs/README.md",
+      "sources": [
+        "apps/desen-docs/content",
+        "apps/desen-docs/scripts/content.py",
+        "apps/desen-docs/bindings.json"
+      ],
+      "checks": [
+        "apps/desen-docs/tests/test_content.py"
+      ]
+    },
+    {
+      "topic": "Run uygulaması",
+      "document": "apps/desen-run/docs/README.md",
+      "sources": [
+        "apps/desen-run/desen.package",
+        "apps/desen-run/deployment.json"
+      ],
+      "checks": [
+        "apps/desen-run/tests",
+        "tools/workspace/tests/test_sdk.py"
+      ]
+    },
+    {
+      "topic": "Denemeler ve Tasks API",
+      "document": "apps/trials/release-card/docs/README.md",
+      "sources": [
+        "apps/trials/tasks",
+        "apps/trials/release-card"
+      ],
+      "checks": [
+        "apps/trials/tasks/api/test_server.py",
+        "apps/trials/tasks/tests/tests/trial_binding.rs"
+      ]
+    },
+    {
+      "topic": "Mimari ölçüm",
+      "document": "docs/performance.md",
+      "sources": [
+        "crates/desen-core/src/engine/tests/metrics.rs"
+      ],
+      "checks": [
+        "crates/desen-core/src/engine/tests/metrics.rs"
+      ]
+    },
+    {
+      "topic": "Belge, kaynak haritası ve bağımsız repo",
+      "document": "docs/documentation.md",
+      "sources": [
+        "tools/knowledge",
+        "tools/workspace"
+      ],
+      "checks": [
+        "tools/knowledge/tests",
+        "tools/workspace/tests"
+      ]
+    },
+    {
+      "topic": "Sabitlenmiş SDK ve doğrudan bağımsız uygulama",
+      "document": "docs/decisions/source-and-knowledge-architecture.md",
+      "sources": [
+        "tools/workspace/build_sdk.py",
+        "tools/workspace/bootstrap_sdk.py"
+      ],
+      "checks": [
+        "tools/workspace/tests/test_sdk.py"
+      ]
+    },
+    {
+      "topic": "Geliştirme ürün sürümleri ve resmî çıkış sınırı",
+      "document": "docs/versioning.md",
+      "sources": [
+        "version-policy.json",
+        "scripts/check-versions.py"
+      ],
+      "checks": [
+        "tools/development/tests/test_versions.py",
+        "tools/development/check_versions.py"
+      ]
+    }
+  ]
+}

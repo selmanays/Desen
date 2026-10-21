@@ -1,0 +1,43 @@
+---
+type: index
+status: current
+scope: core
+---
+
+# Desen bilgi haritası
+
+Bu kasa Desen altyapısının kurallarını, bugünkü sınırlarını ve karar gerekçelerini toplar. Desen App, Run ve Docs kendi belgelerini kendi uygulama alanlarında tutar. Önce ihtiyacına uyan bağlantıyı aç; tarihçeyi yalnız gerekçe veya kanıt gerektiğinde oku.
+
+## Nereden başlamalı?
+
+| İhtiyaç | İlk kaynak |
+| --- | --- |
+| Desen neyi hedefliyor? | [Ürün ilkeleri](decisions.md) |
+| Dilin temel modeli nedir? | [Dil özeti](language.md), ardından [ayrıntılı spec](language/README.md) |
+| Bugün ne çalışıyor, ne eksik? | [Uygulanan kapsam](engine-scope.md) |
+| Bir iş için hangi kod ve testi okumalıyım? | [Kaynak haritası](source-map.md) |
+| Nasıl geliştirme ve doğrulama yapıyoruz? | [Mühendislik](engineering.md), [testler](tests.md) |
+| Ürün sürümünü ne zaman ve nasıl değiştiriyoruz? | [Geliştirme sürümleme standardı](versioning.md) |
+| Bir karar neden alındı? | [Kararlar dizini](decisions/README.md) |
+| Kurucunun açık veya ertelenmiş konusu var mı? | [Kurucu soruları](founder-questions.md) |
+| Önceki hatayı tekrarlamamak için neye bakmalı? | [Dersler](lessons.md) |
+| Daha önce hangi aşama teslim edildi? | [Build-log](build-log.md) |
+
+## Uygulama kasaları
+
+| Uygulama | Sorumluluk |
+| --- | --- |
+| [Desen App](../apps/desen-app/docs/README.md) | Hesaplar, projeler, editör arayüzü, App kabulü ve operasyon |
+| [Desen Docs](../apps/desen-docs/docs/README.md) | Geliştirici sitesinin tasarımı ve İngilizce yayın içeriği |
+| [Desen Run](../apps/desen-run/docs/README.md) | Yayın sitesinin tasarımı ve uygulama yapılandırması |
+| [Denemeler](../apps/trials/README.md) | Belirli iddiaları sınayan bağımsız tüketici projeleri |
+
+## Hedef ile bugünkü durum
+
+Spec bir davranışın kuralını tanımlar; bir özelliğin uygulanmış olduğunu tek başına söylemez. [Kapsam](engine-scope.md) bugünkü desteği, test makbuzu çalıştırılmış doğrulamayı, App'in [insan koşusu](../apps/desen-app/docs/human-run.md) gerçek insan kabulünü gösterir. Tarihli kayıtlar kendi kaynak sürümlerini anlatır.
+
+[Performans](performance.md), [web içeriği](web.md), [agent](agent.md), [token](tokens.md) ve [örnekler](samples/README.md) ileri tasarım ve kapsam ayrımını açıkça taşır. Yeni iş seçerken bu belgeleri tamamlanma kanıtı sayma.
+
+Bu düzenin nasıl korunacağı [belge standardında](documentation.md), klasör ve storage sahipliği [21 Ekim kararında](decisions/source-and-knowledge-architecture.md) tanımlıdır. Obsidian görünümleri `.obsidian/` içindedir; Markdown ve standart bağlantılar Obsidian kapalıyken de okunur.
+
+Obsidian'da [bilgi görünümü](knowledge.base) belge türü, durum ve sahipliğe göre listeler. Grafik başlangıçta yalnız kasada bulunan notları gösterir, arşivi dışarıda tutar; kod ve diğer kasalar için kaynak haritasını kullan. Agent erişimi ve CLI örnekleri [belge standardındadır](documentation.md#agent-erişimi).

@@ -7,7 +7,8 @@ publish.workspace = true
 
 [features]
 default = []
-app-tests = []
+native-tests = []
+app-tests = ["native-tests"]
 
 [dependencies]
 desen-frame.workspace = true
@@ -25,7 +26,7 @@ harness = false
 [[test]]
 name = "smoke"
 harness = false
-required-features = ["app-tests"]
+required-features = ["native-tests"]
 
 [lints]
 workspace = true

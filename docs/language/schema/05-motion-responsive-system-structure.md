@@ -1,4 +1,12 @@
+---
+type: specification
+status: current
+scope: core
+---
+
 # data.schema: motion, responsiveness, accessibility, system, lifecycle and structure
+
+Bu belge property’lerin yetkili dil tanımıdır; arayüz kontrolü ve engine şeması buradan beslenir. Tablodaki bir yeteneğin tanımlı olması, bugünkü runtime’da tamamlandığını göstermez.
 
 Bu dosya ontology'nin 18 TIME & MOTION, 19 RESPONSIVENESS, 20 ACCESSIBILITY, 21 SYSTEM, 22 LIFECYCLE ve 23 STRUCTURE alanlarının bütün `data.schema` satırlarını, motion ile accessibility'nin alan kurallarını verir. Entry kaydı, class'lar, `none` kuralı, default'lar, shorthand ve coverage, activation, static leaf'ler, path map'ler ve value range'ler [00-model](00-model.md)'dedir. Template, instance, slot, `structure.each` ve `structure.spread` kuralları [03-things](../03-things.md)'te, handler ve action'lar [06-behavior](../06-behavior.md)'de, sıra ve zamanlama [07-runtime](../07-runtime.md)'dedir; burada tekrarlanmazlar.
 
@@ -362,7 +370,7 @@ Typeahead aynı adı kullanır ([06-behavior](../06-behavior.md)).
 | `system.clipboard.read` | request | `() → { text: text?, files: list<file> }` | — | params — | `gesture`. Reads the clipboard's text and files. Never returns the package's private payload. |
 | `system.file` | group | — | — | — | Files the user picked, dropped or pasted (S4). |
 | `system.file.open` | request | `(multiple: boolean = false, accept: list<text> = []) → list<file>` | — | params multiple: bool; accept: list of text | `gesture`. Opens the file picker. `accept` holds MIME types (`"image/*"`) or extensions (`".pdf"`); `[]` accepts every file. Dismissing it is `cancelled`. |
-| `system.file.save` | request | `(name: text, content: (text \| file)?, url: text?) → none` | — | params name: text; content: text or file; url: text | `gesture`. Dosyayı kullanıcının seçtiği yere kaydeder. `content` ve `url`'den tam olarak birini alır; aksi R7005'tir. `content` bir metin ise UTF-8 byte'larını, bir `file` ise dosyanın byte'larını değiştirmeden kaydeder. `url`, shell'in indirdiği bir `https` URL'sidir; handle'ın `progress` alanı indirmeyi izler. Kullanıcının kaydetme isteminden vazgeçmesi `cancelled` verir. |
+| `system.file.save` | request | `(name: text, content: (text \| file)?, url: text?) → none` | — | params name: text; content: text or file; url: text | `gesture`. Dosyayı kullanıcının seçtiği yere kaydeder. `content` ve `url`'den tam olarak birini alır; aksi R7005'tir. `content` bir metin ise UTF-8 byte'larını, bir `file` ise dosyanın byte'larını değiştirmeden kaydeder. `url`, shell'in indirdiği bir `https` URL'sidir; yerel geliştirmede yalnız `localhost`, `127.0.0.1` veya `[::1]` host'lu `http` de kabul edilir. Kullanıcı bilgisi taşımaz ve tam origin'i media izin listesine uyar; cookie, kimlik bilgisi, referrer ve redirect yoktur ([09] §12.3). Handle'ın `progress` alanı indirmeyi izler. Kullanıcının kaydetme isteminden vazgeçmesi `cancelled` verir. |
 | `system.directory` | group | — | — | — | Files in a directory the user picked. |
 | `system.directory.open` | request | `() → map<file>` | — | params — | `gesture`. Opens the directory picker and reads the files the platform grants in the chosen directory and its descendants, ordered by their NFC `/`-separated relative paths, excluding the chosen directory's name. Empty directories produce no entries. The native shell never follows symbolic links; the web shell reads the browser's granted file list. Unreadable entries, paths that repeat after normalization or a total of file content bytes and relative path UTF-8 bytes above RESPONSE_SIZE ([L07] §16) fail with `network`; no partial map succeeds. Dismissing it is `cancelled`. |
 | `system.store` | group | — | — | — | Kullanıcının izin verdiği, sürümlü dosya depoları. S7. |

@@ -1,4 +1,12 @@
+---
+type: decision
+status: current
+scope: core
+---
+
 # Thing'leri sürükleyerek taşıma
+
+Thing taşıma genel dil yeteneğidir; App onu kendi tasarımıyla kullanır. Bu karar hareket ve scroll sınırının gerekçesini korur; sonraki resize, rotate ve geri alma desteğinin güncel durumu [kapsamda](../engine-scope.md) bulunur.
 
 ## Amaç
 

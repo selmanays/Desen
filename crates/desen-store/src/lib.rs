@@ -10,6 +10,7 @@ use desen_core::base::json::{self, Json};
 #[cfg(any(target_vendor = "apple", target_os = "linux"))]
 use desen_core::base::sha256;
 
+mod deflate;
 #[cfg(any(target_vendor = "apple", target_os = "linux"))]
 mod platform;
 mod zip;
@@ -488,6 +489,21 @@ impl Store {
         #[cfg(any(target_vendor = "apple", target_os = "linux"))]
         {
             platform::export_limited(self, max_bytes, max_entries)
+        }
+        #[cfg(not(any(target_vendor = "apple", target_os = "linux")))]
+        {
+            let _ = (max_bytes, max_entries);
+            Err(Error::Unsupported)
+        }
+    }
+
+    /// Encodes committed source and history one file at a time, with a bounded
+    /// ZIP result. Stored input limits and object hash checks remain in force;
+    /// the complete uncompressed export is never retained in memory.
+    pub fn export_zip_limited(&self, max_bytes: usize, max_entries: usize) -> Result<Vec<u8>, Error> {
+        #[cfg(any(target_vendor = "apple", target_os = "linux"))]
+        {
+            platform::export_zip_limited(self, max_bytes, max_entries)
         }
         #[cfg(not(any(target_vendor = "apple", target_os = "linux")))]
         {

@@ -21,7 +21,7 @@ use super::objc::{
     nil, object_type, sel, send, send_super,
 };
 use super::pasteboard::Pasteboard;
-#[cfg(feature = "app-tests")]
+#[cfg(feature = "native-tests")]
 use super::smoke;
 use super::view::{DesenView, Trace, ViewState};
 use crate::args::{self, Command, Options, USAGE};
@@ -166,9 +166,9 @@ pub fn main() -> ExitCode {
 
 /// Runs the app until its window closes or it quits.
 pub fn run(options: &Options) -> ExitCode {
-    #[cfg(not(feature = "app-tests"))]
+    #[cfg(not(feature = "native-tests"))]
     if options.smoke.is_some() {
-        report("--smoke requires the app-tests feature");
+        report("--smoke requires the native-tests feature");
         return ExitCode::FAILURE;
     }
     let Ok(mt) = MainThread::get() else {
@@ -321,7 +321,7 @@ fn start(mt: MainThread, options: &Options) -> Result<(ExitCode, Option<Weak<Tra
     // The display link comes autoreleased: its pool ends before the run.
     autoreleasepool(|| view.attach(&window))?;
     // A development check's window keeps no frame between runs.
-    #[cfg(feature = "app-tests")]
+    #[cfg(feature = "native-tests")]
     if smoke.is_some() {
         smoke::place(&window);
     }
@@ -350,7 +350,7 @@ fn start(mt: MainThread, options: &Options) -> Result<(ExitCode, Option<Weak<Tra
         window.order_front_regardless();
     }
 
-    #[cfg(feature = "app-tests")]
+    #[cfg(feature = "native-tests")]
     let harness = match smoke {
         None => None,
         Some(end) => {
@@ -362,7 +362,7 @@ fn start(mt: MainThread, options: &Options) -> Result<(ExitCode, Option<Weak<Tra
 
     // The window closed. AppKit keeps a closed window alive for a while,
     // so the view leaves it now and goes with the last reference.
-    #[cfg(feature = "app-tests")]
+    #[cfg(feature = "native-tests")]
     drop(harness);
     window.remove_content_view();
     drop(view);

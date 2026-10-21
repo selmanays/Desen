@@ -1,32 +1,9 @@
 //! Package documents as values (spec 08 §1–§2): `parse-package`,
 //! `format-package` (05 §15.9) and the `file` values they carry.
 
-use std::path::{Path, PathBuf};
-
 use super::*;
-use crate::base::archive::archive_folder;
-use crate::eval::package_map::files_value;
-use crate::syntax::document::Content;
 use crate::syntax::node::{Node, expr};
 use crate::value::FileRef;
-
-fn repo(path: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(path)
-}
-
-/// A package folder's archive entries (09 §7.1) as `map<text | file>`.
-fn folder_files(path: &str) -> Value {
-    let archive = archive_folder(&repo(path)).unwrap_or_else(|e| panic!("{path}: {e}"));
-    let contents: Vec<(String, Content)> = archive
-        .into_entries()
-        .into_iter()
-        .map(|entry| {
-            let content = Content::from_bytes(&entry.path, entry.bytes);
-            (entry.path, content)
-        })
-        .collect();
-    files_value(&contents)
-}
 
 /// `.dsn` texts by path as `map<text | file>`.
 fn text_files(files: &[(&str, &str)]) -> Value {
@@ -190,28 +167,6 @@ fn check_lines(files: &Value, lines: &Value) {
         let written = String::from_utf8_lossy(bytes(content)).to_string();
         let thing_lines = written.lines().filter(|l| l.trim_start().starts_with("thing ")).count();
         assert_eq!(things.get(&**path).copied().unwrap_or(0), thing_lines, "{path}: every thing has a line");
-    }
-}
-
-/// 05 §15.9, 08 §5.3 item 2: both packages are canonical, so their files
-/// come back byte for byte, and the line map points at each node.
-#[test]
-fn own_packages_come_back_byte_for_byte() {
-    for folder in ["app/project/desen.package", "trials/tasks/tasks.desen"] {
-        let files = folder_files(folder);
-        let parsed = parse_package(&files);
-        assert_eq!(field(&parsed, "diagnostics"), list(vec![]), "{folder}");
-        assert_eq!(field(&parsed, "unparsed"), list(vec![]), "{folder}");
-        let formatted = format_package(&field(&parsed, "document"));
-        let written = field(&formatted, "files");
-        assert_eq!(keys(&written), keys(&files), "{folder}: the same paths in the archive's order");
-        for path in keys(&files) {
-            assert_eq!(bytes(&field(&written, &path)), bytes(&field(&files, &path)), "{folder}/{path}");
-        }
-        assert_eq!(written, files, "{folder}");
-        let lines = field(&formatted, "lines");
-        assert!(keys(&lines).len() > 20, "{folder}");
-        check_lines(&written, &lines);
     }
 }
 

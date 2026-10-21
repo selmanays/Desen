@@ -1,9 +1,17 @@
+---
+type: decision
+status: current
+scope: core
+---
+
 # Paket klasörü ve yayın adresi
 
-10 Ekim 2026. Kurucu, değişken `.desen` klasör adları yerine evrensel `desen.package` adını istedi.
+10 Ekim 2026'da kurucu evrensel `desen.package/` adını ve geliştirici repo kökünde kardeş `bindings.json` düzenini seçti. Tasarımcı projesi, geliştirici tüketicisi ve yayın servisi ayrı yaşam döngüleridir; [21 Ekim storage kararı](source-and-knowledge-architecture.md) bu düzeni App dahil bütün uygulamalara uygular.
 
-- Kaynak klasörü `desen.package`; dil dosyaları `.dsn` olarak kalır. Bütün kayıtlı tasarımcı projeleri `<proje>/desen.package/` ve kardeş `history/` kullanır. App’in kendi projesi `app/project/`, kart örneği `trials/release-card/project/` altındadır. `project` uygulamaya özel bir kural değil, seçilen depo klasörünün adıdır. Genel dosya deposu bu düzeni kaynak ve geçmişle açabilir. Güncel App'in Open project işlemi klasörün kaynaklarını yeni hesap projesine aktarır; eski klasör geçmişi taşınmaz. Hesap projesinin kendi geçmişi sunucudaki ilk kaydıyla başlar ([hesaplar](../../app/docs/accounts.md)).
-- Yayın kimliği klasör adı değildir: tasarımcı New project'te `owner/name` verir, `package.dsn` bunu saklar. Kurucu, iç içe `desen` klasörleri yerine repo kökünde `desen.package/` ve kardeşi `bindings.json` düzenini seçti. Geliştirici çekişi tasarımcı geçmişini içermez. Çoklu tasarım için `--package` ile ayrı kaynak hedefi verilir; başka kimliğin dosyaları ezilmez. Önceki `desen/<owner>/<name>/desen.package/` çekişleri yerinde kullanılabilir.
-- Engine kaynak yollarını paket köküne göre okur; klasör adına yeni bir kontrol eklenmez. Genel store verilen prefix'i kullanır. Eski kayıtların index prefix'i ve eski geliştirici klasörleri açılabilir; otomatik taşıma kullanıcı dosyalarına dokunmaz.
-- `desen.app` editörün, `desen.run` yayın servisinin adresidir. npm yayın servisini varsayılan olarak kullanır; App'in nerede açıldığını bilmesi gerekmez. Public makbuz kısa `desen pull owner/name` komutu verir. Yerel servis için gerçek adres `--registry` ile taşınır; public sunucu kurulmadan yerel yayın uzaktaki makineden çekilemez.
-- Eski `/npm-trial/` statik kopyası yeni çalıştırma yolu değildir. Demo, App'te boş projeden oluşturulup kaydedilip yayımlanarak; geliştirici tarafı gerçek npm `pull` ve `run` ile doğrulanır. Test kodu ve geliştirici binding'leri tasarım paketinin dışında kalır.
+- Kaynaklar `.dsn` dosyalarıyla `desen.package/` içindedir. Kayıtlı tasarımcı projesinin kalıcı `history/` klasörü kaynakla kardeştir. Genel store kaynak ve geçmişi birlikte açabilir. Güncel App'in Open project eylemi kaynakları yeni hesap projesine aktarır; eski folder history'sini taşımaz. Geçmişi koruyan operatör taşıması ayrı işlemdir.
+- Yayın kimliği klasör adı değildir; `package.dsn` içindeki `owner/name` değeridir. Geliştirici çekişi `desen.package/` ve ayrı `bindings.json` yazar, designer history içermez. Çoklu tasarımda `--package` açık kaynak hedefini seçer; başka kimliğin dosyaları ezilmez.
+- Engine verilen köke göre okur; klasör adına özel kontrol eklenmez. Önceden oluşturulmuş kaynak/depo düzenleri kullanıcı dosyaları kendiliğinden taşınmadan okunabilir.
+- `desen.app` editörün, `desen.run` yayın hizmetinin adresidir. CLI varsayılan public registry'yi kullanır; özel veya yerel yayın makbuzu gerçek adresi `--registry` ile taşır. Yerel loopback başka bilgisayardan erişilebilir yayın adresi değildir.
+- Çalışan runtime normal yayımlanmış kaynağı tüketir. Eski statik `/npm-trial/` kopyası normal geliştirici yolu değildir. App adresi, test kodu, geliştirici backend'i ve bağlantı dosyası tasarım paketine gömülmez.
+
+Normatif dosya kuralları [02 Packages](../language/02-package.md)'dedir; CLI akışı [dağıtım rehberinde](../../tools/distribution/README.md), App'in içe aktarma/kayıt davranışı [hesaplar belgesindedir](../../apps/desen-app/docs/accounts.md).

@@ -167,18 +167,32 @@ impl Publication {
     }
 }
 
+/// Publication lifecycle is an operator choice, never inferred from an old release.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PublicationStage {
+    Development,
+    Stable,
+}
+
 pub struct Registry {
     root: PathBuf,
     locks: Mutex<BTreeMap<String, Arc<Mutex<()>>>>,
+    stage: PublicationStage,
 }
 
 impl Registry {
     pub fn open(root: impl AsRef<Path>) -> Result<Self, Error> {
+        Self::open_with_stage(root, PublicationStage::Development)
+    }
+
+    /// Stable publication is an explicit operator decision. Ordinary publication
+    /// stays below 1.0.0, including when the store contains legacy stable labels.
+    pub fn open_with_stage(root: impl AsRef<Path>, stage: PublicationStage) -> Result<Self, Error> {
         fs::create_dir_all(root.as_ref())?;
         if fs::symlink_metadata(root.as_ref())?.file_type().is_symlink() {
             return Err(Error::Invalid("registry root must be an ordinary directory".into()));
         }
-        Ok(Self { root: root.as_ref().to_owned(), locks: Mutex::new(BTreeMap::new()) })
+        Ok(Self { root: root.as_ref().to_owned(), locks: Mutex::new(BTreeMap::new()), stage })
     }
 
     fn location(&self, name: &str) -> Result<PathBuf, Error> {
@@ -291,14 +305,35 @@ impl Registry {
         let mut store =
             if location.join("history/index.json").exists() { Some(Store::open(&location)?) } else { None };
         let latest = store.as_ref().map(|store| Publication::from_files(&store.read(None)?)).transpose()?;
-        let version = if let Some(latest) = &latest {
-            let previous_files = archive_files(&latest.archive)?;
-            let previous = parse(&previous_files)?;
-            let bump = interface::compare(&previous, &previous_files, &package, &files)?;
-            next_version(&latest.version, bump)?
-        } else {
-            "1.0.0".into()
-        };
+        let mut previous_version = None;
+        if let Some(store) = &store {
+            for revision in store.history()? {
+                let Some(version) = revision.label.as_deref() else { continue };
+                let parsed = parse_version(version)?;
+                let belongs = (parsed.0 == 0) == (self.stage == PublicationStage::Development);
+                if belongs && previous_version.as_ref().is_none_or(|(_, best, _)| parsed > *best) {
+                    previous_version = Some((version.to_owned(), parsed, revision.id.clone()));
+                }
+            }
+        }
+        let version =
+            if let (Some(latest), Some((previous_version, _, revision))) = (&latest, previous_version) {
+                let selected = store
+                    .as_ref()
+                    .filter(|store| store.receipt().id != revision)
+                    .map(|store| Publication::from_files(&store.read(Some(&revision))?))
+                    .transpose()?;
+                let previous_files = archive_files(&selected.as_ref().unwrap_or(latest).archive)?;
+                let previous = parse(&previous_files)?;
+                let bump = interface::compare(&previous, &previous_files, &package, &files)?;
+                next_version(&previous_version, bump)?
+            } else {
+                match self.stage {
+                    PublicationStage::Development => "0.1.0",
+                    PublicationStage::Stable => "1.0.0",
+                }
+                .into()
+            };
         set_option(&mut package, "version", &version);
         update_sources(&package, &mut files);
         validate_source(&files)?;
@@ -533,6 +568,9 @@ fn next_version(text: &str, bump: interface::Bump) -> Result<String, Error> {
     let (major, minor, patch) = parse_version(text)?;
     let overflow = || Error::Invalid("package version is exhausted".into());
     Ok(match bump {
+        interface::Bump::Major if major == 0 => {
+            format!("0.{}.0", minor.checked_add(1).ok_or_else(overflow)?)
+        }
         interface::Bump::Major => format!("{}.0.0", major.checked_add(1).ok_or_else(overflow)?),
         interface::Bump::Minor => format!("{major}.{}.0", minor.checked_add(1).ok_or_else(overflow)?),
         interface::Bump::Patch => format!("{major}.{minor}.{}", patch.checked_add(1).ok_or_else(overflow)?),

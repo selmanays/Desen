@@ -1,10 +1,18 @@
+---
+type: specification
+status: current
+scope: core
+---
+
 # Packages
+
+Bir tasarım paketinde hangi dosyanın nerede duracağını belirler. Kaynak, geliştirici bağlantısı ve tasarımcı geçmişi farklı sorumluluklardır. Bu bölüm normatiftir.
 
 Bu bölüm bir design package'ın diskteki biçimini tanımlar: klasör düzeni ve dosya kuralları, dosya türleri ve language header, namespace'ler, manifest, dependency'ler ve vendoring, asset'ler ve font'lar, ve token'a hazır biçim olan variables dosyaları. Dosyaların satır grameri [01-syntax](01-syntax.md)'tedir. Thing'lerin, state'in, contract'ın, ifadelerin ve type'ların anlamı kendi bölümlerindedir; bu bölüm onlara bağlantı verir.
 
 ## 1. Package klasörü
 
-1. Package bir klasördür. Araçların yeni kaynak klasörü adı `desen.package`'tır; içindeki Desen dosyalarının uzantısı `.dsn`'dir. App kaynakları `app/project/desen.package/`, kayıtlı projenin kaynakları `<proje>/desen.package/`, geliştirici ilk çekişi repo kökündeki `desen.package/` altında durur. Birden fazla tasarım için geliştirici `--package` ile kaynak hedefini açıkça seçer ([09](09-engine-publish-security.md) §11). Engine klasörün adına bakmaz; package'ı manifest'teki `owner/name` tanımlar (§5.2). Önceden oluşturulmuş `<name>.desen` klasörleri okunabilir; araçlar kullanıcının mevcut dosyalarını kendiliğinden taşımaz.
+1. Package bir klasördür. Araçların yeni kaynak klasörü adı `desen.package`'tır; içindeki Desen dosyalarının uzantısı `.dsn`'dir. Kayıtlı tasarımcı projesinin kaynakları `<proje>/desen.package/`, geliştirici ilk çekişi repo kökündeki `desen.package/` altında durur. Tasarımcı geçmişi kaynakla kardeştir; geliştirici çekişine girmez. Birden fazla tasarım için geliştirici `--package` ile kaynak hedefini açıkça seçer ([09](09-engine-publish-security.md) §11). Engine klasörün adına bakmaz; package'ı manifest'teki `owner/name` tanımlar (§5.2). Önceden oluşturulmuş `<name>.desen` klasörleri okunabilir; araçlar kullanıcının mevcut dosyalarını kendiliğinden taşımaz.
 2. Klasörde sadece şu girişler bulunur:
 
 | Path | İçerik | Var olması |

@@ -8,17 +8,15 @@
 //! - [`text`]: the view as UIKit's text input client.
 //! - [`menu`]: the core's edit menu as a `UIEditMenuInteraction`.
 //! - [`app`]: the application's and the scene's delegates and the run.
-//! - `smoke` (`app-tests` feature): the development checks.
-//! - `observation` (`app-tests` feature): counts of what UIKit delivered.
+//! - `smoke` (`native-tests` feature): the development checks.
+//! - `observation` (`native-tests` feature): counts of what UIKit delivered.
 
 pub mod app;
 pub mod ffi;
 pub mod menu;
-#[cfg(feature = "app-tests")]
-#[path = "../../../../app/tests/native/ios_observation.rs"]
+#[cfg(feature = "native-tests")]
 pub mod observation;
-#[cfg(feature = "app-tests")]
-#[path = "../../../../app/tests/native/ios_smoke.rs"]
+#[cfg(feature = "native-tests")]
 pub mod smoke;
 pub mod text;
 pub mod view;

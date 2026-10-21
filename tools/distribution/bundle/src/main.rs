@@ -114,7 +114,7 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Made, String> {
         identity: Identity {
             id: id.ok_or_else(|| missing("--id"))?,
             name: name.ok_or_else(|| missing("--name"))?,
-            version: version.unwrap_or_else(|| "1.0.0".into()),
+            version: version.unwrap_or_else(|| env!("CARGO_PKG_VERSION").into()),
             executable,
         },
         shell,

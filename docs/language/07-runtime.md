@@ -1,4 +1,12 @@
+---
+type: specification
+status: current
+scope: core
+---
+
 # Runtime
+
+Çalışan tasarımın bir girdiyi hangi sırayla işleyeceğini ve nasıl tutarlı kalacağını belirler. Motorun davranış sözleşmesidir; uygulanan alt küme kapsam belgesindedir.
 
 Bu bölüm çalışan bir package'ın zaman içindeki davranışını anlatır: shell'den gelen message akışı ve frame'ler, task'lar, transaction'lar ve savepoint'ler, effect'lerin ne zaman uygulandığı, reaktivite, `logic.when` watcher'ları, layout phase ve sync step, mount ve unmount, keyed `structure.each` reconciliation, layer stack ve navigation, launch ve environment task'ları, embedded package'ların frame'deki yeri, determinizm, runtime hataları, sınırlar ve engine sabitleri. Action'ların ve event'lerin anlamı [06](06-behavior.md)'da, message ve request'lerin alanları [09](09-engine-publish-security.md)'da, state, data ve contract'ın kendi kuralları [04](04-state-data-contract.md)'te, kodların metni [10](10-diagnostics.md)'dadır.
 

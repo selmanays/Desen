@@ -13,28 +13,49 @@ sh tools/distribution/build.sh
 ```
 
 `tools/distribution/VERSION` selects the distribution release. The prepared
-`target/cli-release/` contains `install.sh` and immutable
+`tools/distribution/storage/` (or `$DESEN_DISTRIBUTION_STORAGE_ROOT`, with an optional explicit output argument) contains `install.sh` and immutable
 `releases/<version>/` archives, manifests and checksums. A release contains the
 native `bin/desen`, its `web/` runtime and release metadata. Build tools belong to
 the source repository; developers installing the archive do not need them.
 
-The public standalone release is `1.0.0-beta.13`. It is a controlled beta:
-human acceptance remains open. Deployment does not imply that check passed.
-This source prepares beta15; its delivery is being validated separately. The distribution contains
-`aarch64-apple-darwin` and `x86_64-unknown-linux-gnu` archives in one manifest. Each archive is packaged on
-its native platform and contains the same browser runtime. HTTPS commands use
-the operating system's libcurl provider. Other targets need their own verified
-archive before they are available.
+Desen remains in development: product versions start with `0.` until the founder
+explicitly authorizes a stable release. The source distribution is
+`0.1.0-dev.17`; it is a local preparation target, not a claim of public availability.
+`desen --version` reports the Cargo product version (`0.1.0`), while
+`desen --engine-version` reports the independent language/runtime compatibility
+revision. Compatibility, archive-format and protocol revisions do not announce
+a stable product release. Older locally prepared archives retain their original
+identity and do not verify this new development release.
+
+The [versioning standard](../../docs/versioning.md) governs all agents and active
+Desen-owned product metadata. Original evidence remains preserved by hash;
+human-facing historical labels may be normalized only through the explicitly
+authorized operator migration and its provenance catalog.
+
+The [historical development-delivery catalog](release-records/0.1.0-dev.8.json)
+records the normalized `0.1.0-dev.8` label and the original verified hashes. Its
+original files remain in the distribution owner's private recovery backup. This
+catalog entry is not a new build or an installable reissue.
+
+The source release is selected by `tools/distribution/VERSION`. Public activation
+and human acceptance require their own dated receipts; a prepared source archive
+does not prove either. Archives are prepared and verified per target. The current
+local `0.1.0-dev.17` preparation covers this machine's `aarch64-apple-darwin`
+target. A `x86_64-unknown-linux-gnu` archive needs its own build, checksum and
+verification receipt for this exact delivery before it may appear in its manifest.
+Older Linux verification does not verify these new bytes. Each target contains
+the matching browser runtime. HTTPS commands use the operating system's libcurl
+provider. Other targets likewise require their own verified archive.
 
 ## Serve and install
 
 Give the registry `--cli-releases /path/to/cli-release`. The HTTPS reverse proxy
 serves the installer and versioned files through the registry's existing routes.
-`desen.run` serves the public distribution over HTTPS:
+After separately approved public activation, the installation command is:
 
 ```sh
 curl --fail --show-error --silent https://desen.run/install.sh -o /tmp/desen-install.sh
-sh /tmp/desen-install.sh --version 1.0.0-beta.13
+sh /tmp/desen-install.sh --version 0.1.0-dev.17
 ```
 
 The installer verifies the selected target and checksum, installs under
@@ -85,8 +106,8 @@ configuration and must not contain operator secrets.
 With an explicit origin, ordinary top-level GET navigation from another site
 is allowed; cross-site iframe and subresource requests remain denied.
 
-The [optional npm package source](../../npm/desen/README.md) prepares a beta15
-adapter for these same native commands and separately exports the browser SDK.
-The published npm release is `1.0.0-beta.14`; this stage does not upload a
-new npm package. The source adapter contains no second implementation of
+The example selects an explicit distribution release; verify its published
+manifest before installation. The [optional npm package source](../../npm/desen/README.md)
+uses its own `package.json` version for the adapter and browser SDK. Source,
+prepared archives and published channels have separate states. The source adapter contains no second implementation of
 pulling, registration or serving.

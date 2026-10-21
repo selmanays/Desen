@@ -1,0 +1,96 @@
+---
+type: guide
+status: current
+scope: core
+---
+
+# Belge ve kanıt standardı
+
+Bir konu için tek yetkili kaynak bulunur; özetler o kaynağa bağlanır. Belgeler herkesin anlayacağı kısa bir girişle başlar, teknik ayrıntı ardından gelir. Klasör taşımak veya Obsidian kullanmak doğruluğu kendiliğinden sağlamaz; değişiklik ve doğrulama aynı aşamada yapılır.
+
+## Sahiplik
+
+Desen dili, genel motor, shell, CLI ve platform kararları kök `docs/` kasasındadır. Uygulamaya ait arayüz, backend, operasyon, manuel kabul ve yol haritası `apps/<uygulama>/docs/` içindedir. Run Docs'un İngilizce public içeriği `apps/desen-docs/content/` altında kalır; geliştirme belgesi değildir. README ve AGENTS dosyaları kendi alanının girişidir, spec'in ikinci kopyası olmaz.
+
+[Kaynak haritası](source-map.md) işten yetkili belgeye, kod alanına ve uygun teste götürür. Haritanın makine girdisi [map.json](../tools/knowledge/map.json)'dır; yeni bir sahiplik sınırı değişince ikisi birlikte güncellenir.
+
+Uygulamanın kaynak belgesi üst checkout'a ihtiyaç duymadan okunmalıdır. Uygulama içinden genel kurala giden bağlantılar, kurulumun yönettiği `.desen/sdk` referansına gider. SDK içindeki belgeler sürüm/hash ile sabitlenmiş upstream referanslarıdır; kopya bir otorite veya düzenlenecek ikinci spec değildir. Uygulama kendi kilidini ve kurulum makbuzunu taşır; belge alias'ı gerçek content-addressed Cargo pin'inin yerine geçmez.
+
+Temiz klonda SDK henüz kurulmamışsa bakım denetimi dosya/klasör hedefini sahibinin `desen-source.lock.json` envanterinden doğrular; olmayan hedef, eski pin veya yol kaçışı hata kalır. İçerik gerektiren SDK başlık/satır bağlantıları `unverified_sdk_fragments` olarak ayrıca bildirilir, doğrulanmış sayılmaz. Kurulu SDK'da hash ve gerçek fragment denetimi yapılır; bakım için kurulum/indirme gerekmez.
+
+## Belge biçimi
+
+Her kasa belgesinde üç YAML alanı vardır:
+
+```yaml
+type: guide
+status: current
+scope: core
+```
+
+| Alan | Değerler ve anlamı |
+| --- | --- |
+| `type` | `index`: yönlendirme; `specification`: kural; `decision`: seçim/gerekçe; `implementation`: uygulanan kapsam; `guide`: çalışma tarifi; `plan`: hedef; `record`: tarihli kayıt; `generated`: araç çıktısı |
+| `status` | `current`: geçerli başvuru; `planned`: hedef, tamamlanma kanıtı değil; `historical`: yalnız kendi tarihindeki durum |
+| `scope` | `core`, `desen-app`, `desen-docs`, `desen-run`, `trials` |
+
+H1 başlığının ardından sade bir özet gelir. Giriş, belgenin hangi soruyu cevapladığını ve yetki sınırını söyler. Üretilmiş belgeler üreticilerinden değiştirilir; şema tabloları veya property kataloğu elle yamalanmaz. Yalnız metadata değişti diye teknik onay tarihi yenilenmez.
+
+Teknik belgede uygulanmış destek ve ileri tasarım ayrılır. Aynı sayfada bulunmaları gerekiyorsa bölüm başlığı ve durum tablosu açık olur. Kodun varlığı çalıştırılmış test, testin başarısı insan kabulü değildir. Bir kontrol çalıştırılmadıysa sonuç “çalıştırılmadı”dır.
+
+## Değişiklikle birlikte bakım
+
+1. Önce ilgili spec ve kararı oku; bugünkü destek sınırını kontrol et.
+2. Davranış değişirse yetkili kuralı, kapsamı ve ilgili uygulama rehberini aynı değişiklikte düzelt. Geçici hedefi uygulanmış gibi yazma.
+3. Komut veya yol değişirse README, AGENTS, kaynak haritası, test rehberi ve bağlı üreticileri tara.
+4. Gerekli kontrollerin gerçek sonucunu kaydet; yeni regresyonun taban sürümde başarısızlığını göster. Açık insan kutularını agent çalışmasıyla işaretleme.
+5. Birleşen aşama için build-log'a İstanbul saatiyle tek kısa Türkçe kayıt ekle. Henüz birleşmemiş işi birleşmiş diye yazma.
+
+Belge, kaynak sahipliği veya ortak bakım aracı değişince `sh tools/development/check.sh` ayrı monorepo bakım kapısı olarak çalıştırılır. Metadata, bağlantı ve kaynak haritası denetimi bu kapınındır; core ürün kapısına veya App'in kendi kapısına başka uygulama kaynaklarını gerektirtmez. Değişen uygulama kendi kontrolünü, değişen genel ürün kendi kontrolünü ayrıca tamamlar. Bu yerel kapılar kurulmuş global CI veya telemetry sistemi değildir.
+
+Bağlantılar repo içinde göreli standart Markdown'dır; kişisel mutlak yol temel bilgi kaynağı olamaz. Başlık bağlantısı kullan; kayan satır numaralarını Markdown'a sabitleme. Kod satırı gerektiğinde kaynak sürümünü de belirt. Obsidian'a özel sorgu veya görünüm olmadan da her karar bulunabilmeli.
+
+## Agent erişimi
+
+Temel kaynak Git içindeki Markdown'dır. `rg` ile ilgili dosyayı bulup doğrudan okumak Obsidian'ın açık olmasını gerektirmez. Resmî Obsidian CLI, kasa açıkken aynı dosyalar üzerinde arama, okuma ve bağlantı sorgusu yapar. Kasa kimliğini doğrulayan yerel sarmalayıcı kullanılır:
+
+```sh
+python3 -B tools/knowledge/obsidian.py core search query=template
+python3 -B tools/knowledge/obsidian.py app read file=README
+python3 -B tools/knowledge/obsidian.py docs search query=bindings
+python3 -B tools/knowledge/obsidian.py run read file=README
+```
+
+Sarmalayıcı `core`, `app`, `docs`, `run` adlarını ilgili gerçek kasa yoluna ve Obsidian'ın kurulu CLI'ına bağlar; yanlış kasada sessizce çalışmaz. `~/.zshrc` veya global PATH değişikliği gerekmez. MCP temel Markdown erişimi için şart değildir; ek bir sunucu veya eklenti kurmak mevcut indirme/kurulum yetkisinden ayrı değerlendirilir.
+
+Obsidian yalnız açık kasanın içini çözümler. Başka kasaya veya kod klasörüne giden geçerli göreli repo bağlantısı onun `unresolved` listesinde görünebilir; bu sayı repo link denetiminin kırık bağlantı sayısı değildir. Dış belge için kasa seçiciden ilgili kasayı açıp README/kaynak haritasını kullan veya sarmalayıcıda scope seçerek oku. Kod ve klasör hedeflerini repo araçlarıyla aç. Taşınabilir Markdown bağlantısını kişisel mutlak yola veya makineye bağlı `obsidian://` adresine çevirmek çözüm değildir. Kasa içi gerçek eksikler düzeltilir; denetim çıktıları bu iki sınıfı ayrı tutar.
+
+Yeni bilgisayarda dört klasörü önce Obsidian kasası olarak aç. `python3 -B tools/knowledge/obsidian.py core navigation` seçilen kasanın Bookmarks görünümüne dört kasanın yerel README bağlantısını resmî CLI ile ekler; aynı URL'yi çoğaltmaz. Diğer kasalarda `app`, `docs`, `run` scope'uyla tekrarlanır. Bu bağlantılar makineye ait mutlak yollar içerir; yalnız Git dışı yerel `bookmarks.json` içinde kalır. Kaynak Markdown'a, paylaşılan ayara veya yayımlanan kanıta kişisel yol kopyalanmaz.
+
+Kasadaki `knowledge.base` bu üç metadata alanını listeler. `.obsidian/` içindeki paylaşılan ayarlar ve şablonlar Git'te tutulabilir; kişisel pencere düzeni, cache ve kullanıcıya özgü state tutulmaz. Kasa dışı kaynak bağlantısında standart Markdown hedefi vardır; grafik görünümü tek erişim yolu değildir.
+
+## Log, açık iş ve tarihçe
+
+| Kaynak | İçeriği |
+| --- | --- |
+| Build-log | Birleşmiş aşamanın problemi, sonucu, doğrulaması ve sınırı; güncel backlog taşımaz |
+| Kapsam ve uygulama planı | Bugünkü açık teknik işler; uygulama işleri kendi kasasında |
+| Kurucu soruları | Ürün sorusu, karar ve özellikle ertelenmiş konular; park edilmiş konu başka bir backlog'a kopyalanmaz |
+| Dersler | Gerçek hata, nedeni, tekrarını önleyen kural ve kaynağı |
+| Tarihsel makbuz | Kaynak kimliği ve kendi tarihindeki sonuç; sonraki teslimi doğruladığı varsayılmaz |
+
+Eski bir iddia geçersizleştiğinde güncel giriş düzeltilir, kayıt yerine geçen karara bağlanır. Gerekli tam eski metin Git geçmişinde ve sabitlenmiş kanıt paketinde korunur. Devam eden işler tarihsel logdan çıkarılarak güncel yetkili kaynağına yönlendirilir; ürün hedefi sessizce silinmez.
+
+Derleme/test logu ham çıktıyı, sonuç makbuzu kaynak commit/tree ve çalışma farkı hash'ini, komutu, profili/hedefi, başlangıç/bitiş zamanını, çıkış kodunu ve kanıt dosyalarını bağlar. Zaman dilimi yazılır; okunabilir build-log kaydı İstanbul saatidir. Beklenen başarısız taban kontrolü, yarıda kesilmiş koşu ve başarı ayrı sonuçtur; yalnız son satırı alıp koşunun tamamını başarılı sayma.
+
+Servis çalışma logu test kanıtı veya tasarım geçmişi değildir. Bugün App/registry süreçleri yaşam döngüsü ve hata çıktısını stdout/stderr'a verir; ortak yapılandırılmış telemetry sistemi uygulanmış değildir. Yeni servis tanısında olay adı, zaman, seviye ve gerekiyorsa kişisel veri taşımayan ilişki kimliği kullanılır. Parola, oturum/cookie, token, özel dosya gövdesi ve kısa ömürlü indirme grant'ı yazılmaz; tam URL yerine route şablonu kullanılır. Ortak bir logging bağımlılığı eklemek bu belge düzenlemesinin parçası değildir.
+
+## Kanıt ve derleme alanı
+
+Kalıcı veri [sahiplik kararındaki](decisions/source-and-knowledge-architecture.md#kalıcı-veri-sınırı) uygulama/servis kökünde saklanır; repo kökünde ortak `storage/` kurulmaz. Sırlar sahibinin Git dışı `.private/` alanındadır. `target/` yeniden üretilebilir derleme alanıdır. Deneyin kaynak snapshot'ı, patch'i, hash'leri, gerekli logları ve sabitlenmiş kanıt programı `artifacts/` altında manifestle korunur. Manifest kaynak commit/tree/farkını, komutu, profili, ortamı, sonucu ve dosya hash'lerini taşır. Kimlik bilgileri ve açık kullanıcı verileri makbuza kopyalanmaz.
+
+Kaynak sabitlendikten sonra yazılan sonuç özeti ayrı bir kayıttır; önceki derlenmiş kaynak hash'ini veya çalıştırılmış kanıtı geriye dönük değiştirmez. Sonradan değişen belge durumunu yeni tarihli notla bağla; bütün son dosyalar eski kaynak makbuzuyla test edilmiş gibi gösterilmez.
+
+Başka makinede bulunmayan yerel kanıt bağlantısı doğrulanmış yeni sonuç sayılmaz. Kontrol aracı onu ayrı “yerel kanıt” listesinde bildirir; normal doküman/kod bağlantıları yine zorunludur. Tarihsel dış dosya gerekiyorsa adı ve kökeni yazılır, kişisel yol güncel talimata dönüşmez.
+
+Kontroller [tools/knowledge/README.md](../tools/knowledge/README.md)'de, test türleri [testler rehberinde](tests.md) tanımlıdır. Anlam bakımından incelemenin yerini bağlantı kontrolü alamaz.

@@ -1,0 +1,15 @@
+{
+  "name": "docs",
+  "package": "desen/run-docs",
+  "origin": "https://desen.run",
+  "port": 8084,
+  "base_path": "/docs/",
+  "local_base_path": "/docs/",
+  "bindings": "bindings.json",
+  "content": {
+    "source": "content",
+    "builder": "scripts/content.py",
+    "mount": "/content/",
+    "port": 8085
+  }
+}

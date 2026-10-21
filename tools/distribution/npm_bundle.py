@@ -15,10 +15,11 @@ from release import TARGETS, regular, version
 def bundle(releases, package, targets):
     manifest = json.loads(regular(package / "package.json"))
     release = manifest["version"]
-    engine = version(release)
+    version(release)
     directory = releases / "releases" / release
     artifacts = json.loads(regular(directory / "manifest.json"))
-    if artifacts.get("format") != 1 or artifacts.get("version") != release or artifacts.get("engine") != engine:
+    engine = artifacts.get("engine", "")
+    if artifacts.get("format") != 1 or artifacts.get("version") != release or version(engine) != engine:
         raise ValueError("npm and standalone release metadata differ")
     prepared = []
     for target in targets:

@@ -9,7 +9,8 @@ publish.workspace = true
 default = []
 # The development checks' reads of a client's started requests
 # (`HttpClient::started`); product builds do not have them.
-app-tests = []
+native-tests = []
+app-tests = ["native-tests"]
 
 [dependencies]
 desen-core.workspace = true

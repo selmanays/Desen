@@ -1,25 +1,34 @@
+---
+type: guide
+status: current
+scope: core
+---
+
 # Engineering
 
 Son güncelleme: 2026-10-10
 
-Desen'in Rust kodunun nasıl yazılacağı. Bundan sonra yazılan her kod bu kurallara uyar.
+Desen'in genel kodu bu kurallarla geliştirilir. Belge, nasıl kod yazıp doğrulayacağımızı anlatır; ürün desteğinin güncel sınırı [kapsamda](engine-scope.md), kaynak sahipliği [kaynak haritasında](source-map.md) bulunur.
+
+Ürün sürümleri kurucu açıkça resmî sürüm istemedikçe `0.MINOR.PATCH` biçimindedir. Her agent [sürümleme standardını](versioning.md) uygular; agent çalışması veya optimize `--release` derlemesi kendiliğinden sürüm artırmaz.
 
 ## Toolchain
 
-- Rust stable, 2024 edition. Sürüm workspace kurulurken `rust-toolchain.toml` ile sabitlenir ve bilinçli olarak yükseltilir.
+- Rust 2024 edition; sürüm, component ve hedefler `rust-toolchain.toml` ile sabitlenir ve bilinçli olarak yükseltilir. Tam kapı Python 3.11+, Node.js 22+ ve kilitteki WebAssembly/iOS hedeflerini ister. Kurulu Rust komutları PATH'te olmalıdır; varsayılan Rustup kurulumunda `. "$HOME/.cargo/env"` yalnız açık oturumu hazırlar.
+- `python3 -B scripts/preflight.py` kurulum veya derleme yapmadan önkoşulları denetler. Tam kapı eksikte erken durur ve `RUSTUP_AUTO_INSTALL=0` ile kendiliğinden indirme yapmaz. Hazırlık ve platform sınırları [test rehberindedir](tests.md#kurulum-sözleşmesi).
 - `rustfmt` varsayılan ayarlarla çalışır.
 - `clippy` uyarıları hata sayılır.
-- Türkçe sadece `docs/` klasörlerinde kullanılır; `app/docs/` buna dahildir. Kod, identifier'lar, yorum satırları, test adları, hata mesajları, commit mesajları ve bu klasörlerin dışındaki her dosya İngilizcedir. Yorumlar az olur ve "neden"i anlatır.
+- Türkçe sadece `docs/` klasörlerinde kullanılır; `apps/desen-app/docs/` buna dahildir. Kod, identifier'lar, yorum satırları, test adları, hata mesajları, commit mesajları ve bu klasörlerin dışındaki her dosya İngilizcedir. Yorumlar az olur ve "neden"i anlatır.
 
 ## Dependency kuralı
 
-- Engine, runtime ve CLI ürün crate'leri sıfır dış dependency'dir: sadece `core`, `alloc` ve `std` kullanılır. Kurucunun açık onayıyla yalnız `services/app/` backend'inde güvenilir auth kütüphaneleri kullanılabilir; bu izin diğer backend bağımlılıklarını kapsamaz.
+- Engine, runtime ve CLI ürün crate'leri sıfır dış dependency'dir: sadece `core`, `alloc` ve `std` kullanılır. Kurucunun açık onayıyla yalnız `apps/desen-app/` backend'inde güvenilir auth kütüphaneleri kullanılabilir; bu izin diğer backend bağımlılıklarını kapsamaz.
 - Test ve geliştirme tarafında da önce kendimiz yazarız. Bir araç gerçekten gerekirse onay alınarak eklenir; hiçbiri ürün crate'lerine girmez.
 - Platformla konuşmak için gereken bağlantıları kendimiz yazarız: web için WebAssembly import'ları ve küçük bir JavaScript katmanı, macOS için Objective-C runtime çağrıları.
 
 ## Workspace
 
-Desen App’in tasarımı, belgeleri, başlatıcıları ve kabul testleri `app/` alanındadır. `app/tests/` içindeki `desen-app-tests` yalnız geliştirme crate’idir; ürün crate’leri ona veya App paketine bağlı değildir. Genel belge düzenleme modeli core’un `editor` modülüdür. Kaynak sahipliği [karar belgesinde](decisions/app-source-boundary.md) tanımlanır.
+Desen App’in tüketici paketi, backend'i, belgeleri, başlatıcıları ve kabul testleri `apps/desen-app/` alanındadır. Düzenlenebilir tasarım ve history backend storage'ında kalır. `tests/acceptance/` içindeki `desen-app-tests` yalnız geliştirme crate’idir; ürün crate’leri ona veya App paketine bağlı değildir. Genel belge düzenleme modeli core’un `editor` modülüdür. Kaynak sahipliği [karar belgesinde](decisions/app-source-boundary.md) tanımlanır.
 
 ```
 crates/
@@ -53,7 +62,7 @@ desen-cli ──▶ desen-core
 - `desen-render-cpu` sadece `desen-frame`'e bağlıdır, `desen-core`'u hiç görmez. "Renderer dili bilmez" kuralını böylece derleyici garanti eder.
 - `desen-frame` hiçbir crate'e bağlı değildir. İçinde sadece veri tipleri vardır.
 - App kabul testleri engine ve shell’leri kullanır; bağımlılık yönü App testlerinden genel sisteme doğrudur. Genel motor, herhangi bir tasarımı çalıştırdığı gibi App’i de çalıştırır.
-- macOS’un App arayüzüyle yapılan canlı smoke koşusu, açıkça verilen `app-tests` test feature’ıyla kurulur. Tasarım ve arayüz beklentileri `app/tests/` içindedir; shell test sürücüsü platform bağlamını sağlar. Normal ürün derlemesi bu test kodunu içermez.
+- macOS’un canlı smoke koşusu `native-tests` geliştirme feature’ını ve shell'in kendi `crates/desen-shell-macos/tests/fixtures/` tasarımını kullanır. `app-tests` eski çağrılar için uyumluluk alias'ıdır. App arayüzü kabulü ayrı App workspace'indedir; normal shell ürünü bu kabul kaynaklarını içermez.
 
 ## `unsafe`
 
@@ -83,22 +92,22 @@ desen-cli ──▶ desen-core
 ## Testler
 
 - **Unit test:** her modülün kendi testleri.
-- **Round-trip:** her `.dsn` dosyası okunup geri yazıldığında birebir aynı çıkar. Sample'lar ve app bu testin içindedir.
+- **Round-trip:** kapsamdaki `.dsn` dosyaları okunup geri yazıldığında birebir aynı çıkar. Genel sample'lar altyapıda, uygulama paketleri kendi sahiplerinin kontrollerinde sınanır.
 - **Rastgele girdi:** kendi yazdığımız küçük bir üreteç rastgele belgeler oluşturur, round-trip ve parser'ın panic olmadığı kontrol edilir.
 - **Headless senaryo:** ekran olmadan tıklama ve girdi verilir, sonuç kontrol edilir. Senaryo kaydedilmiş bir shell → core mesaj stream'idir; Rust testi onu yeniden oynatır ([09](language/09-engine-publish-security.md) §4.1). CLI'ın test komutu yoktur; package test dosyaları language 1'in dışındadır ([09](language/09-engine-publish-security.md) §11 madde 7).
 - **Piksel:** renderer çıktısı referans görüntüyle karşılaştırılır.
-- **Ortak komut:** hepsi `cargo test` ile çalışır. macOS eklendikten sonra testler tüm ortamlarda paralel çalışır.
+- **Komut ve sahiplik:** Rust testleri sahiplerinin Cargo workspace'inde çalışır; JavaScript/Python ve platform kontrolleri ilgili kapılardadır. Altyapı, uygulama ve bakım kapıları ayrıdır; tek bir kök `cargo test` hepsini çalıştırmaz. Yetkili komutlar [test rehberindedir](tests.md).
 
 ## Performans
 
 - Değişen ve görünen şey kadar iş yapılır: sadece etkilenen property'ler yeniden hesaplanır, sadece değişen bölge yeniden çizilir, ekranda olmayan içerik maddeleşmez. Mimarisi ve yol haritası [performance.md](performance.md)'dedir.
 - Ölçümü kendi yazdığımız küçük bir benchmark aracı yapar. Performans kararları tahminle değil, ölçerek verilir.
 - Mimari ölçümler farklı tasarım biçimleri ve ölçeklerde yapılır (`crates/desen-core/src/engine/tests/metrics.rs`, [testler rehberi](tests.md)): yükleme, denetim, derleme, mount, tek değişikliğin işi, kare ve tutulan/bırakılan bellek. Sayaçlar deterministiktir; süreler dağılım olarak verilir, eşik konmaz. 10.000 ve 100.000 öğelik listeler, native ve WebAssembly'de, bu ölçümlerin hedef ölçekleridir. Desen App'in hızı takip edilmez.
-- Boyut kapısı: web'de engine kodu brotli ile sıkıştırılmış halde en çok 1,5 MB'tır; font'lar wasm'ın içinde değil, ayrı dosyalar olarak bir kez yüklenir ([web.md](web.md)). Bugün wasm 13,3 MB, sıkıştırılmış 4,1 MB; bunun 9,6 MB'ı font'tur.
+- Web hedefi: engine kodu brotli ile sıkıştırılmış halde en çok 1,5 MB olmalı; font'ların ayrı dosyalar olarak bir kez yüklenmesi [web planındadır](web.md). Mevcut build font'ları hâlâ içerir. Tarihli ölçüm hedefin gerçekleştiği anlamına gelmez; yeni sayı yalnız kaynak kimliği, ortam ve makbuzla raporlanır.
 
 ## Çalışma şekli
 
-- Her adım aynı sırayla ilerler: önce spec'teki ilgili kural, sonra test, sonra kod, sonra spec'e karşı kontrol, sonra commit.
+- Her adım aynı sırayla ilerler: önce spec'teki ilgili kural ve bugünkü kapsam, gerekli regresyon, kod, spec'e karşı kontrol ve ilgili belge, sonra doğrulama ve commit. Yeni test taban sürümde gerçek davranış nedeniyle başarısız olmalıdır. Düşük etkili geri alınabilir belge/klasör değişikliği için davranışı taklit eden test eklenmez.
 - Her commit derlenir ve bütün testlerden geçer. Commit mesajları İngilizcedir.
 - Adımlar şu sırayı izler:
   1. parser ve formatter

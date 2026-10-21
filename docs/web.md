@@ -1,3 +1,9 @@
+---
+type: plan
+status: planned
+scope: core
+---
+
 # Web'de içerik
 
 Son güncelleme: 2026-10-13

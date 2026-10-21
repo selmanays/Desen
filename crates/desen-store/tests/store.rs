@@ -8,6 +8,20 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use desen_store::{Error, Files, Index, Revision, Store};
 
+// The same regression can run against the previous Store API: its fallback is
+// exactly the old service's bounded export followed by stored ZIP encoding.
+#[allow(dead_code)]
+trait LegacyZipExport {
+    fn export_zip_limited(&self, max_bytes: usize, max_entries: usize) -> Result<Vec<u8>, Error>;
+}
+
+impl LegacyZipExport for Store {
+    fn export_zip_limited(&self, max_bytes: usize, max_entries: usize) -> Result<Vec<u8>, Error> {
+        let files = self.export_limited(max_bytes, max_entries)?;
+        desen_store::zip_limited(&files, max_bytes)
+    }
+}
+
 struct Temp(PathBuf);
 
 impl Temp {
@@ -475,4 +489,70 @@ fn bounded_export_preserves_valid_metadata_without_expanding_it_after_the_read()
     assert_eq!(bounded, exported);
     assert_eq!(bounded.iter().map(|(path, bytes)| path.len() + bytes.len()).sum::<usize>(), total);
     assert!(matches!(store.export_limited(total - 1, exported.len()), Err(Error::Limit)));
+}
+
+#[test]
+fn compressed_zip_preserves_complete_history_with_bounded_output_and_standard_decoding() {
+    let temp = Temp::new();
+    let mut random = 0x123456789abcdef0_u64;
+    let mut window = vec![0; 32768];
+    for byte in &mut window {
+        random ^= random << 13;
+        random ^= random >> 7;
+        random ^= random << 17;
+        *byte = random as u8;
+    }
+    window.extend(window.clone());
+    let mut snapshot = Files::from([
+        ("source.txt".into(), vec![b'a'; 32768]),
+        ("assets/window.bin".into(), window),
+        ("assets/binary.bin".into(), (0..=255).cycle().take(4096).collect()),
+        ("notes/çizim.txt".into(), "Türkçe çizim\n".repeat(128).into_bytes()),
+        ("empty.txt".into(), Vec::new()),
+    ]);
+    let mut store = Store::create_named(&temp.0, "document", &snapshot, "First", 123).unwrap();
+    for version in 1..=5 {
+        snapshot.get_mut("source.txt").unwrap()[0] = version;
+        let expected = store.receipt().id.clone();
+        store.write(&expected, &snapshot, Some("Preserved"), 123 + u64::from(version)).unwrap();
+    }
+    let expected = store.export().unwrap();
+    let limit = 192 * 1024;
+    assert!(expected.iter().map(|(name, bytes)| name.len() + bytes.len()).sum::<usize>() > limit);
+    let zip = store.export_zip_limited(limit, expected.len()).unwrap();
+    assert!(zip.len() < limit);
+    assert_eq!(store.export_zip_limited(zip.len(), expected.len()).unwrap(), zip);
+    assert!(matches!(store.export_zip_limited(zip.len() - 1, expected.len()), Err(Error::Limit)));
+    assert!(matches!(store.export_zip_limited(limit, expected.len() - 1), Err(Error::Limit)));
+    let archive_path = temp.0.join("archive.zip");
+    fs::write(&archive_path, &zip).unwrap();
+    let names = desen_core::base::json::Json::Array(
+        expected.keys().map(|name| desen_core::base::json::Json::String(name.clone())).collect(),
+    );
+    let names_path = temp.0.join("names.json");
+    fs::write(&names_path, names.to_text()).unwrap();
+    let output = std::process::Command::new("python3")
+        .args([
+            "-c",
+            r#"
+import json,pathlib,sys,zipfile
+root=pathlib.Path(sys.argv[1])
+expected=json.loads((root/'names.json').read_bytes())
+with zipfile.ZipFile(root/'archive.zip') as archive:
+    assert archive.testzip() is None
+    assert sorted(archive.namelist())==sorted(expected)
+    assert any(entry.compress_type==zipfile.ZIP_DEFLATED for entry in archive.infolist())
+    for name in expected:
+        assert archive.read(name)==(root/name).read_bytes(),name
+"#,
+        ])
+        .arg(&temp.0)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let history = store.history().unwrap();
+    let oldest = history.last().unwrap();
+    let hash = &oldest.files["source.txt"];
+    fs::write(temp.0.join("history/objects").join(hash), b"corrupt").unwrap();
+    assert!(matches!(store.export_zip_limited(limit, expected.len()), Err(Error::Corrupt(_))));
 }

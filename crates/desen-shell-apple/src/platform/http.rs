@@ -184,7 +184,7 @@ impl HttpClient {
         }
         result
     }
-    /// A credential-free HTTPS download. Foundation streams to disk; its file
+    /// A credential-free download. Foundation streams to disk; its file
     /// bypasses the core's bounded unary-response buffers. A download that
     /// cannot start is answered with a network error; a closed client
     /// answers nothing, starts nothing and says so.
@@ -225,9 +225,6 @@ impl HttpClient {
         }
         self.ensure_session()?;
         let url = checked_url(&request.url)?;
-        if download && !https_download(&request.url) {
-            return Err(Error::Nil("file downloads require HTTPS"));
-        }
         let request_cls = ClassRef::get(c"NSMutableURLRequest")?;
         // SAFETY: requestWithURL returns a live autoreleased NSMutableURLRequest.
         let raw: Obj = unsafe { send(request_cls.as_object(), sel!(c"requestWithURL:"), (url.as_object(),)) };
@@ -421,7 +418,7 @@ impl Drop for HttpClient {
 }
 
 /// A started request as Foundation holds it, for the development checks.
-#[cfg(feature = "app-tests")]
+#[cfg(feature = "native-tests")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Started {
     pub request: u64,
@@ -433,7 +430,7 @@ pub struct Started {
     pub received: i64,
 }
 
-#[cfg(feature = "app-tests")]
+#[cfg(feature = "native-tests")]
 impl HttpClient {
     /// Every started request's task; Foundation is asked with no lock held.
     pub fn started(&self) -> Vec<Started> {
@@ -462,12 +459,8 @@ impl HttpClient {
     }
 }
 
-pub fn https_download(source: &str) -> bool {
-    checked_url(source).is_ok_and(|url| {
-        // SAFETY: a checked NSURL's scheme getter returns NSString or nil.
-        unsafe { NSString::retained(send::<_, Obj>(url.as_object(), sel!(c"scheme"), ())) }
-            .is_some_and(|scheme| scheme.to_string_lossy().eq_ignore_ascii_case("https"))
-    })
+pub fn downloadable_url(source: &str) -> bool {
+    checked_url(source).is_ok()
 }
 
 fn checked_url(source: &str) -> Result<Id<Object>, Error> {
@@ -915,12 +908,27 @@ mod tests {
         assert!(!active.accept_chunk(usize::MAX), "byte counting cannot wrap around");
     }
     #[test]
-    fn downloads_require_https_and_cancellation_releases_retained_files() {
+    fn downloads_follow_the_transport_policy_and_cancellation_releases_retained_files() {
         autoreleasepool(|| {
-            for url in ["http://127.0.0.1:8000/file", "file:///tmp/file", "https://user@example.com/file"] {
-                assert!(!https_download(url));
+            for url in [
+                "http://example.com/file",
+                "http://localhost.evil/file",
+                "http://127.0.0.1.evil/file",
+                "file:///tmp/file",
+                "https://user@example.com/file",
+                "http://user@127.0.0.1/file",
+                "http://@127.0.0.1/file",
+            ] {
+                assert!(!downloadable_url(url));
             }
-            assert!(https_download("https://example.com/file.zip"));
+            for url in [
+                "https://example.com/file.zip",
+                "http://127.0.0.1:8000/file",
+                "http://localhost:8000/file",
+                "http://[::1]:8000/file",
+            ] {
+                assert!(downloadable_url(url));
+            }
         });
         let path = std::env::temp_dir().join(format!("desen-cancel-download-{}", std::process::id()));
         std::fs::write(&path, b"bytes").unwrap();

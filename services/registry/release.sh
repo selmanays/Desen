@@ -2,6 +2,7 @@
 # Prepare a host-native deployment bundle without installing or deploying it.
 set -eu
 cd "$(dirname "$0")/../.."
+python3 -B scripts/check-versions.py
 cargo test -p desen-registry --test registry
 cargo build --release -p desen-registry
 host_triple=$(rustc -vV | sed -n 's/^host: //p')

@@ -1,5 +1,5 @@
-//! The structure of `app/project/desen.package/pages/playground.dsn` (app/docs/version-1.md),
-//! with the layout rows of its templates.
+//! An independently authored layout with side panels, scrolling rows, a stage
+//! and an overlay. It has no consumer package or source dependency.
 
 use super::*;
 

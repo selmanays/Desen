@@ -452,11 +452,11 @@ mod tests {
         assert!(args(&["--verbose"]).is_err());
         assert!(args(&["a", "b"]).is_err());
         assert_eq!(
-            args(&["--package", "app/project/desen.package", "web"]),
+            args(&["--package", "examples/sample.desen", "web"]),
             Ok(Options {
                 port: DEFAULT_PORT,
                 root: "web".into(),
-                package: Some("app/project/desen.package".into())
+                package: Some("examples/sample.desen".into())
             })
         );
         assert!(args(&["--package"]).is_err());

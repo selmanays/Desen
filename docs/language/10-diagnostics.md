@@ -1,4 +1,12 @@
+---
+type: specification
+status: current
+scope: core
+---
+
 # Diagnostics
+
+Hataların ortak kimliğini ve nasıl bildirileceğini tanımlar. Bir kodun anlamı bu tek kaynaktan gelir; engine hangi kodu uyguluyorsa kapsam ve testleri ayrıca doğrular.
 
 Bu bölüm engine'in bir package, tek bir değer ya da çalışan bir tasarım hakkında bildirdiği her şeyin biçimini tanımlar: diagnostic kaydı (`desen::Diagnostic`), fix-it'ler ve düzenlemeleri (`desen::Edit`), hangi aşamanın hangi kodu ürettiği, runtime diagnostic'lerinin teslimi ve language 1'in bütün kodlarının tek registry'si. Bir kodun hangi durumda verildiğini kuralın sahibi olan bölüm söyler; kodun anlamı, seviyesi ve aşaması sadece buradadır.
 

@@ -1,4 +1,12 @@
+---
+type: plan
+status: planned
+scope: core
+---
+
 # Sample: Button
+
+Bu örnek dilin hedef yeteneklerini açıklar; çalışan engine’in veya App’in bütün örneği desteklediği iddiası değildir. Uygulanan sınır [kapsamda](../engine-scope.md), yetkili kurallar [spec’tedir](../language/README.md).
 
 Tek bir button template'i ve tüm variant'ları: 3 size, 4 variant, 4 content biçimi ve 6 status. Toplam 288 görünüm, hepsi aynı template'in parameter'ları. Renkler design variable'lardan gelir ve light ya da dark mode'a göre değişir. Button kendisi bir iş yapmaz: basılınca `press` custom event'ini emit eder, ne olacağına instance `events.on.press` ile karar verir.
 

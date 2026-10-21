@@ -32,3 +32,17 @@ fn other_usage_errors_exit_with_2() {
     }
     assert_eq!(exit_code(&["--version"]), Some(0));
 }
+
+#[test]
+fn product_version_is_separate_from_language_compatibility() {
+    let product = Command::new(env!("CARGO_BIN_EXE_desen")).arg("--version").output().unwrap();
+    assert!(product.status.success());
+    assert_eq!(String::from_utf8(product.stdout).unwrap(), format!("desen {}\n", env!("CARGO_PKG_VERSION")));
+    let compatibility = Command::new(env!("CARGO_BIN_EXE_desen")).arg("--engine-version").output().unwrap();
+    assert!(compatibility.status.success());
+    let (major, minor, patch) = desen_core::engine::load::ENGINE_VERSION;
+    assert_eq!(
+        String::from_utf8(compatibility.stdout).unwrap(),
+        format!("desen-engine {major}.{minor}.{patch}\n")
+    );
+}

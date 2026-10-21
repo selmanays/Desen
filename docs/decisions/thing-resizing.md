@@ -1,4 +1,12 @@
+---
+type: decision
+status: current
+scope: core
+---
+
 # Thing yeniden boyutlandırma
+
+Boyutlandırma gerçek yerleşmiş geometriyi kullanır; görünür kontrolleri tasarım üretir. Bu karar oran, iptal ve scroll sınırını açıklar. Sonraki platform ve rotate desteği için [güncel kapsamı](../engine-scope.md) oku.
 
 ## Kurucunun isteği
 

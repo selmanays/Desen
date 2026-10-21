@@ -1,0 +1,30 @@
+---
+type: index
+status: current
+scope: desen-app
+---
+
+# Desen App bilgi haritası
+
+Bu kasa tasarımcı ürününü anlatır: editör arayüzü, hesap projeleri, kayıt/yayın, operasyon ve kabul. Dil ve genel motor kuralları [Desen kasasındadır](../.desen/sdk/docs/README.md). App aynı genel altyapının sıradan tüketicisidir.
+
+**21 Ekim sürüm kimliği dönüşümü.** Bu belgedeki tarihli Desen ürün numaraları kurucunun açık isteğiyle `0.x` geliştirme kataloğuna eşlendi. Bu yeni kimliklerle yeniden test veya public yayın yapılmış sayılmaz; hash, tarih ve ham kanıtlar özgün baytları anlatır. [Dönüşüm kaydı ve özgün belge hash’leri](../../../artifacts/20261021-development-versioning/history-document-originals/catalog.json) eski kimlikleri korur.
+
+Etkin ürün sürümleri kurucu ilgili ürün için açıkça istemedikçe `0.` ile başlar. [Yerel agent kuralı](../AGENTS.md) üst checkout gerektirmez; aşağıdaki “sürüm 1/2” adları tasarım aşamasıdır, resmî ürün dağıtımı değildir.
+
+| İhtiyaç | Yetkili belge |
+| --- | --- |
+| Başlatma ve repo yapısı | [Uygulama README](../README.md) |
+| Bugünkü düzenleme arayüzü | [UI kapsamı](version-1.md) |
+| Hesap, proje, Save/history ve import | [Hesaplar](accounts.md) |
+| Publish hedefleri ve geliştiriciye aktarım | [Yayınlama](publishing.md) |
+| Kalan kodsuz davranış hedefi | [Sürüm 2 planı](version-2.md) |
+| Hangi test neyi kanıtlar? | [App testleri](tests.md) |
+| Kurucunun manuel denemesi | [İnsan koşusu](human-run.md) |
+| Yerel ve canlı servis işlemleri | [Dağıtım/storage](deployment.md) |
+| Property kontrol biçimleri | [Üretilen katalog](property-controls.md) |
+| Eski aşamalar | [Sürüm 2 aşama arşivi](archive/version-2-stages.md), [0.1.0-dev.9](releases/beta9.md), [0.1.0-dev.11](releases/beta11.md) |
+
+Düzenlenebilir proje backend storage'ındadır. Repo kökündeki [desen.package/](../desen.package/) normal Publish → pull ile alınmış yayımlanmış tüketici kaynağıdır; designer history içermez. Esas tasarım gerçek App Save akışıyla değiştirilir. [Sahiplik kararı](../.desen/sdk/docs/decisions/source-and-knowledge-architecture.md) bu ilişkiyi tanımlar.
+
+[Bilgi görünümü](knowledge.base) tür ve duruma göre listeler. [Belge standardı](../.desen/sdk/docs/documentation.md) ile metadata, bağlantı ve kanıt kuralları ortaktır. Agent bu kasanın Markdown'ını doğrudan okur; monorepo Obsidian sarmalayıcısı bağımsız App'in zorunlu bağımlılığı değildir.

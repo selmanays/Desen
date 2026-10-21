@@ -8,16 +8,10 @@
 //! The core never makes these requests: only the binding adapter builds
 //! the core's HTTP (09 §5.4 item 1). They are the shell's own.
 
-use desen_core::base::archive::Archive as PackageArchive;
 use desen_core::base::json::{self, Json};
 use desen_core::base::sha256::{Digest, sha256, to_hex};
-use desen_core::binding::deploy_check;
-use desen_core::diag::Diagnostic;
-use desen_core::engine::load::{ENGINE_VERSION, load_document};
-use desen_core::syntax::document::File;
-use desen_core::syntax::{is_pkgref, parse_file};
-use desen_core::value::Value;
-use desen_frame::Load;
+use desen_core::engine::load::ENGINE_VERSION;
+use desen_core::engine::package::{self, Publication};
 
 /// The platform an installed app runs on: the registry gives it only a
 /// publication that reaches that platform (the targets chosen when it was
@@ -78,8 +72,9 @@ impl Build {
         {
             return Err(format!("{registry:?} is no registry address: HTTPS, or HTTP to this machine"));
         }
-        json::parse_bytes(&bindings).map_err(|e| format!("the bindings are not JSON: {e}"))?;
-        let identity = bindings_package(&bindings).ok_or("the bindings name no package")?;
+        let identity = package::bindings_identity(&bindings)
+            .map_err(|error| format!("the bindings are not JSON: {error}"))?
+            .ok_or("the bindings name no package")?;
         let (major, minor, patch) = ENGINE_VERSION;
         let bindings_hash = to_hex(&sha256(&bindings));
         Ok(Build {
@@ -267,30 +262,16 @@ pub fn check_archive(build: &Build, release: &Release, status: u16, archive: &[u
         return Err(format!("the registry answered {status} for the archive"));
     }
     let digest = release.digest().ok_or("the release has no SHA-256")?;
-    if sha256(archive) != digest {
-        return Err("the archive does not match the released hash".into());
-    }
-    let document = load_document(&Load { archive: archive.to_vec(), hash: Some(digest), bindings: None })
-        .map_err(|e| format!("the archive does not load: {:?}", e.reason))?;
-    let manifest = &document.package.manifest;
-    let option = |name: &str| {
-        manifest.options.iter().find(|(key, _)| key == name).and_then(|(_, member)| match &member.value {
-            Value::Text(text) => Some(text.to_string()),
-            _ => None,
-        })
-    };
-    if format!("{}/{}", manifest.owner, manifest.name) != release.identity {
-        return Err("the archive is another package".into());
-    }
-    if option("version").as_deref() != Some(release.version.as_str())
-        || option("engine").as_deref() != Some(release.engine.as_str())
-    {
-        return Err("the archive is not the released version".into());
-    }
-    if deploy_check(&build.bindings, &document.package).iter().any(Diagnostic::is_error) {
-        return Err("the archive does not pass the build's bindings".into());
-    }
-    Ok(())
+    package::check_publication(
+        archive,
+        &build.bindings,
+        Publication {
+            identity: &release.identity,
+            version: &release.version,
+            engine: &release.engine,
+            hash: digest,
+        },
+    )
 }
 
 /// Where a loaded archive came from (09 §7.3, §7.4).
@@ -322,20 +303,13 @@ impl Source {
 
 /// The package `bindings` are for: their `package`, a PKGREF (01 §5).
 fn bindings_package(bindings: &[u8]) -> Option<String> {
-    match json::parse_bytes(bindings).ok()?.get("package") {
-        Some(Json::String(identity)) if is_pkgref(identity) => Some(identity.clone()),
-        _ => None,
-    }
+    package::bindings_identity(bindings).ok().flatten()
 }
 
 /// The package an archive is: `owner/name` from its manifest, when it
 /// reads.
 pub fn package_of(archive: &[u8]) -> Option<String> {
-    let archive = PackageArchive::read(archive).ok()?;
-    match parse_file("package.dsn", archive.get("package.dsn")?).0? {
-        File::Package { manifest, .. } => Some(format!("{}/{}", manifest.owner, manifest.name)),
-        _ => None,
-    }
+    package::archive_identity(archive)
 }
 
 /// The package the app is, when the shell can tell: the one its bindings

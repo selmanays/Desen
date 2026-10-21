@@ -1,0 +1,9 @@
+{
+  "name": "app",
+  "package": "desen/playground",
+  "origin": "https://desen.app",
+  "port": 8080,
+  "base_path": "/",
+  "local_base_path": "/",
+  "bindings": "bindings.json"
+}

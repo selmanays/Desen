@@ -260,9 +260,9 @@ fn file_save_requires_one_text_source_and_a_text_name() {
 }
 
 #[test]
-fn file_save_denies_non_https_urls_and_missing_gestures_in_a_follow_up() {
+fn file_save_denies_insecure_urls_and_missing_gestures_in_a_follow_up() {
     for url in [
-        "http://localhost/archive.zip",
+        "http://example.test/archive.zip",
         "ftp://example.test/archive.zip",
         "https://",
         "https://user@example.test/archive.zip",
@@ -286,6 +286,56 @@ fn file_save_denies_non_https_urls_and_missing_gestures_in_a_follow_up() {
     assert_eq!(h.state(s, "before"), Value::symbol("pending"));
     assert_eq!(h.state(s, "error"), Value::symbol("denied"));
     assert!(h.diagnostics().iter().any(|d| d.starts_with("R7102")));
+}
+
+#[test]
+fn file_save_loopback_downloads_require_the_matching_media_origin() {
+    for (url, media, allowed) in [
+        ("http://127.0.0.1:8000/export", None, true),
+        ("http://localhost:8000/export", None, true),
+        ("http://[::1]:8000/export", None, true),
+        ("http://127.0.0.1:8000/export", Some(r#"["http://127.0.0.1:8000"]"#), true),
+        ("http://localhost/export", Some(r#"["http://LOCALHOST:80"]"#), true),
+        ("http://127.0.0.1:8000/export", Some("[]"), false),
+        ("http://127.0.0.1:8000/export", Some(r#"["https://127.0.0.1:8000"]"#), false),
+        ("http://127.0.0.1:8000/export", Some(r#"["http://127.0.0.1:8001"]"#), false),
+        ("http://localhost.evil:8000/export", None, false),
+        ("http://user@127.0.0.1:8000/export", None, false),
+        ("http://@127.0.0.1:8000/export", None, false),
+        ("http://example.test/export", None, false),
+    ] {
+        let package = package(
+            "s",
+            &[(
+                "screens/s.dsn",
+                &format!(
+                    "thing s\n  interaction.pointer.click: set $h = invoke system.file.save(name: \"archive.zip\", url: \"{url}\")\n  network.response($h): set $error = event.error.kind ?? \"\"\n  state.local: {{ $h: handle<none>?, $error: symbol | text = \"\" }}\n"
+                ),
+            )],
+        );
+        let mut h = Harness::launch(&package);
+        let bindings = media.map(|media| format!(r#"{{"desen":1,"package":"test/app","media":{media}}}"#));
+        h.rt.set_bindings(&package, bindings.as_deref().map(str::as_bytes));
+        let s = h.find("screens/s.dsn#s");
+        let (_, task) = h.click(s);
+        if allowed {
+            assert_eq!(
+                task.effects,
+                [Effect::Request(Request::FileSave {
+                    id: 1,
+                    name: "archive.zip".into(),
+                    content: None,
+                    url: Some(url.into())
+                })],
+                "{url} {media:?}"
+            );
+            assert!(h.diagnostics().is_empty());
+        } else {
+            assert!(task.effects.is_empty(), "{url} {media:?}");
+            assert_eq!(h.state(s, "error"), Value::symbol("denied"));
+            assert!(h.diagnostics().iter().any(|diagnostic| diagnostic.starts_with("R7102")));
+        }
+    }
 }
 
 #[test]

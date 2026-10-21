@@ -1,3 +1,9 @@
+---
+type: plan
+status: planned
+scope: core
+---
+
 # Performans mimarisi
 
 Son güncelleme: 2026-10-16

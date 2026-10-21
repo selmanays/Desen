@@ -110,7 +110,33 @@ test('cancel aborts an in-flight save and HTTP failures never report success', a
   strictEqual(failed.replies.length, 1);
   strictEqual(failed.replies[0].part.type, 'error');
   strictEqual(failed.replies[0].part.kind, 'network');
-  failed.value.request({ type: 'file-save', id: 6n, name: 'project.zip', content: null, url: 'http://localhost/export' });
+  failed.value.request({ type: 'file-save', id: 6n, name: 'project.zip', content: null, url: 'http://example.test/export' });
   await settle();
   strictEqual(failed.replies.at(-1).part.kind, 'denied');
+});
+
+test('loopback downloads use the same credential-free policy while public HTTP stays denied', async () => {
+  delete globalThis.showSaveFilePicker;
+  for (const url of ['http://127.0.0.1:8000/export', 'http://localhost:8000/export', 'http://[::1]:8000/export']) {
+    let call;
+    const { value, replies } = shell({ fetch: async (source, options) => {
+      call = { source, options };
+      return new Response(new Uint8Array([80, 75]));
+    } });
+    value.request({ type: 'file-save', id: 7n, name: 'project.zip', content: null, url });
+    await settle();
+    strictEqual(call?.source, url);
+    strictEqual(call.options.credentials, 'omit');
+    strictEqual(call.options.referrerPolicy, 'no-referrer');
+    strictEqual(call.options.redirect, 'error');
+    deepStrictEqual(replies.at(-1), { request: 7n, part: { type: 'end', value: null } });
+  }
+  for (const url of ['http://example.test/export', 'http://localhost.evil/export', 'http://127.0.0.1.evil/export', 'http://user@localhost/export', 'http://@localhost/export', 'https://user@example.test/export', 'https://@example.test/export', 'file:///tmp/export']) {
+    let fetched = false;
+    const { value, replies } = shell({ fetch: async () => { fetched = true; return new Response('unexpected'); } });
+    value.request({ type: 'file-save', id: 8n, name: 'project.zip', content: null, url });
+    await settle();
+    strictEqual(fetched, false, url);
+    strictEqual(replies.at(-1).part.kind, 'denied', url);
+  }
 });

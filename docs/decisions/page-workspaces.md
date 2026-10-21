@@ -1,3 +1,9 @@
+---
+type: decision
+status: current
+scope: core
+---
+
 # Page ile Thing ayrımı
 
 Tarih: 2026-10-03

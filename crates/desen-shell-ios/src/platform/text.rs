@@ -288,7 +288,7 @@ extern "C" fn paste_items(this: Id_, _cmd: Sel, items: Id_) {
         if closing(this) {
             return;
         }
-        #[cfg(feature = "app-tests")]
+        #[cfg(feature = "native-tests")]
         super::observation::paste(this, super::observation::Paste::Requested);
         let Ok(string) = ClassRef::get(c"NSString") else { return };
         // 0 is no text input; a focus is its ticket plus one.
@@ -313,7 +313,7 @@ extern "C" fn paste_items(this: Id_, _cmd: Sel, items: Id_) {
                 }
             }
         }
-        #[cfg(feature = "app-tests")]
+        #[cfg(feature = "native-tests")]
         super::observation::paste(this, super::observation::Paste::Empty);
         send_inputs(this, vec![clipboard(ClipboardCommand::Paste, None)]);
     })
@@ -350,7 +350,7 @@ extern "C" fn desen_pasted(this: Id_, _cmd: Sel, message: Id_) {
         if closing(this) {
             return;
         }
-        #[cfg(feature = "app-tests")]
+        #[cfg(feature = "native-tests")]
         super::observation::paste(this, super::observation::Paste::Arrived);
         if let Some(state) = state_of(this) {
             super::view::tick_now(state);
@@ -374,11 +374,11 @@ extern "C" fn desen_pasted(this: Id_, _cmd: Sel, message: Id_) {
             _ => false,
         };
         if still {
-            #[cfg(feature = "app-tests")]
+            #[cfg(feature = "native-tests")]
             super::observation::paste(this, super::observation::Paste::Accepted);
             send_inputs(this, vec![clipboard(ClipboardCommand::Paste, text)]);
         } else {
-            #[cfg(feature = "app-tests")]
+            #[cfg(feature = "native-tests")]
             super::observation::paste(this, super::observation::Paste::Refused);
             report("a paste for a focus that has gone is dropped");
         }

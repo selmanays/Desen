@@ -24,7 +24,7 @@
 use std::path::{Path, PathBuf};
 
 use desen_core::base::json::{self, Json};
-use desen_core::syntax::is_pkgref;
+use desen_core::engine::package::valid_identity;
 
 use crate::Problem;
 use crate::storage::DataDir;
@@ -93,7 +93,7 @@ impl AppPackage {
             )));
         }
         let identity = match value.get("package") {
-            Some(Json::String(identity)) if is_pkgref(identity) => identity.clone(),
+            Some(Json::String(identity)) if valid_identity(identity) => identity.clone(),
             _ => return Err(Problem(format!("{name}/{CONFIG} names no package (owner/name)"))),
         };
         let registry = match value.get("registry") {

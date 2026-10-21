@@ -31,8 +31,9 @@ export function validateBundle(directory, { version, target }) {
     if (!metadata.isDirectory() || metadata.isSymbolicLink()) throw new Error('native bundle requires regular runtime directories');
   }
   const release = JSON.parse(regular(join(directory, 'release.json')));
-  const engine = releaseVersion(version);
-  if (release.format !== 1 || release.version !== version || release.engine !== engine || release.target !== target || !supported.has(target)) throw new Error('native bundle release metadata differs');
+  releaseVersion(version);
+  const engine = release.engine;
+  if (release.format !== 1 || release.version !== version || typeof engine !== 'string' || releaseVersion(engine) !== engine || release.target !== target || !supported.has(target)) throw new Error('native bundle release metadata differs');
   if (!release.files || typeof release.files !== 'object' || Array.isArray(release.files)) throw new Error('native bundle lacks file integrity metadata');
   const paths = Object.keys(release.files);
   for (const path of paths) {
@@ -50,30 +51,38 @@ export function validateBundle(directory, { version, target }) {
   return { binary, engine };
 }
 
-function engineVersion(binary, engine, env) {
+function productVersion(binary, product, env, engine) {
   const actual = execFileSync(binary, ['--version'], { encoding: 'utf8', env: { ...env, DESEN_NPM_ADAPTER: '1' }, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
-  if (actual !== `desen ${engine}`) throw new Error('npm base version must equal the native engine version');
+  if (actual !== `desen ${product}`) throw new Error('npm base version must equal the native product version');
+  if (engine !== undefined) {
+    const compatibility = execFileSync(binary, ['--engine-version'], { encoding: 'utf8', env: { ...env, DESEN_NPM_ADAPTER: '1' }, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+    if (compatibility !== `desen-engine ${engine}`) throw new Error('native bundle engine compatibility metadata differs');
+  }
 }
 
 export function resolveNative({ root = packageRoot, env = process.env, cwd = process.cwd(), platform = process.platform, arch = process.arch } = {}) {
   if (env.DESEN_NPM_ADAPTER === '1') throw new Error('native CLI resolution reached another npm adapter; install the standalone CLI or set DESEN_BINARY');
   const manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
-  const engine = releaseVersion(manifest.version);
+  const product = releaseVersion(manifest.version);
   if (env.DESEN_BINARY) {
     const binary = resolve(cwd, env.DESEN_BINARY);
     accessSync(binary, constants.X_OK);
-    engineVersion(binary, engine, env);
+    productVersion(binary, product, env);
     return binary;
   }
   const target = nativeTarget(platform, arch);
   const directory = target && join(root, 'dist/native', target);
-  if (directory && existsSync(directory)) return validateBundle(directory, { version: manifest.version, target }).binary;
+  if (directory && existsSync(directory)) {
+    const { binary, engine } = validateBundle(directory, { version: manifest.version, target });
+    productVersion(binary, product, env, engine);
+    return binary;
+  }
   const launcher = realpathSync(join(root, 'bin/desen.mjs'));
   for (const path of (env.PATH ?? '').split(delimiter)) {
     const binary = resolve(cwd, path || '.', 'desen');
     try { accessSync(binary, constants.X_OK); if (realpathSync(binary) === launcher) continue; }
     catch { continue; }
-    engineVersion(binary, engine, env);
+    productVersion(binary, product, env);
     return binary;
   }
   throw new Error('native Desen CLI is unavailable for this platform; install a verified standalone release or set DESEN_BINARY');

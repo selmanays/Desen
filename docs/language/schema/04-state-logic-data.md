@@ -1,4 +1,12 @@
+---
+type: specification
+status: current
+scope: core
+---
+
 # data.schema: state, logic, events, actions, data, network and navigation
+
+Bu belge property’lerin yetkili dil tanımıdır; arayüz kontrolü ve engine şeması buradan beslenir. Tablodaki bir yeteneğin tanımlı olması, bugünkü runtime’da tamamlandığını göstermez.
 
 Bu dosya ontology'nin 11 STATE, 12 LOGIC, 13 EVENTS, 14 ACTIONS, 15 DATA, 16 NETWORK / EXTERNAL ve 17 NAVIGATION alanlarının bütün `data.schema` satırlarını ve bu satırlara ait kuralları verir. Construct, declaration ve handler satırları kuralın sahibi olan dil bölümüne bağlanır; leaf, readout ve bu alanlara ait event'lerin kuralları burada, entry modeli [00-model][S00]'dedir.
 

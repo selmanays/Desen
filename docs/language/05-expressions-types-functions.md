@@ -1,4 +1,12 @@
+---
+type: specification
+status: current
+scope: core
+---
+
 # Expressions, types and functions
+
+Değerlerin, hesapların ve tiplerin hangi kurallarla anlam kazandığını tanımlar. Teknik tablolar dilin sözleşmesidir; bugünkü runtime’ın bütün fonksiyonları uyguladığı anlamına gelmez.
 
 Bu bölüm Desen ifadelerinin anlamını tanımlar: değerler, tip sistemi ve atanabilirlik, token'ların tipleri, `desen::` engine tipleri, bir ifadenin nasıl tiplendiği ve hangi adları gördüğü, operatörler, optional'lar ve narrowing, indeksleme, `match`, text interpolation, `any`, değerlendirme sırası ve `logic.functions` kütüphanesinin tamamı. Üretimler ve operatör önceliği [01-syntax](01-syntax.md)'tedir. Action'lar [06-behavior](06-behavior.md)'da; reaktivite, bir hatanın etkisi ve limitler [07-runtime](07-runtime.md)'da; değerlerin belgede saklanışı [08-document-editor](08-document-editor.md)'dadır. Kodlar numarayla anılır, metinleri [10-diagnostics](10-diagnostics.md)'tedir.
 
@@ -1210,7 +1218,7 @@ Space dönüşümü bir function değil, `geometry.space.convert` readout'udur (
 
 ### 15.9 document
 
-Bu function'lar package belgelerini ve tek değerleri işler. Editor, app ve agent onları kullanır ([08-document-editor](08-document-editor.md), [sürüm 1](../../app/docs/version-1.md)). Hiçbiri text'i kod olarak çalıştırmaz. Belge tipleri [08-document-editor](08-document-editor.md)'de, `desen::Diagnostic` [10-diagnostics](10-diagnostics.md)'tedir.
+Bu function'lar package belgelerini ve tek değerleri işler. Editor, app ve agent onları kullanır ([08-document-editor](08-document-editor.md), [sürüm 1](../../apps/desen-app/docs/version-1.md)). Hiçbiri text'i kod olarak çalıştırmaz. Belge tipleri [08-document-editor](08-document-editor.md)'de, `desen::Diagnostic` [10-diagnostics](10-diagnostics.md)'tedir.
 
 - `parse-package(files: map<text | file>) → { document: desen::Package, unparsed: list<text>, diagnostics: list<desen::Diagnostic> }`:
   - key'ler package'a göreli, `/` ayırıcılı path'lerdir; `packages/…` ve `embedded/…` dahil;
@@ -1240,7 +1248,7 @@ Bu function'lar package belgelerini ve tek değerleri işler. Editor, app ve age
 - `parse-value(key: text, source: text) → { value: any, diagnostics: list<desen::Diagnostic> }`: bir üye değerini o key'li bir satırın değeri gibi okur ([01-syntax](01-syntax.md) §7.4, §7.5, §7.17). Tek segmentli bir key bir argument değeri okur.
 - `format-value(key: text, value: any, inline: boolean) → text`: bir üye değerini o key'in değeri olarak canonical biçimde yazar. `inline: false` iken değer, satır genişliğine bakılmadan yapısına göre kırılır ([08-document-editor](08-document-editor.md) §4.5). `inline: true` satır kırmayı kapatır ve tek satırlık metni verir: panel input'ları bunu gösterir ve kabul eder ([08-document-editor](08-document-editor.md)).
 - `parse-key(source: text) → { key: text, diagnostics: list<desen::Diagnostic> }`: bir key'i okur ve canonical key metnini döndürür ([01-syntax](01-syntax.md) §7.13). Key'i `data.schema`'ya karşı kontrol etmez.
-- `check-value(key: text, source: text) → { value: any, diagnostics: list<desen::Diagnostic> }`: `parse-value` gibi okur, sonra değeri tek başına, bir package olmadan kontrol eder. Desen App'in paneli bir değeri bununla property'nin ya da argument'ın tipine göre kontrol eder ([sürüm 1](../../app/docs/version-1.md)).
+- `check-value(key: text, source: text) → { value: any, diagnostics: list<desen::Diagnostic> }`: `parse-value` gibi okur, sonra değeri tek başına, bir package olmadan kontrol eder. Desen App'in paneli bir değeri bununla property'nin ya da argument'ın tipine göre kontrol eder ([sürüm 1](../../apps/desen-app/docs/version-1.md)).
   - Key'in biçimini ve class'ını `check` gibi kontrol eder: D2102, D2104, D2101, D2701.
   - Tek segmentli bir key bir argument'tır: değer bir argument değeri olarak okunur ve türü kontrol edilir; argument'ın type'ı bir package olmadan bilinmediği için type'ı `any` sayılır ve key için D2102 verilmez. Type'ı `check`, editor'de `run-command` kontrol eder.
   - Değerin türünü (ifade, action değeri, declaration değeri) ve tipini key'in tipine karşı `check` gibi kontrol eder: literal'ler, symbol member'ları, operatörler, function çağrıları, `self` üzerinden capability okumaları ve atanabilirlik.

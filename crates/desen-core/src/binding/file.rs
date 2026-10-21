@@ -143,19 +143,21 @@ pub(crate) struct Bindings {
 const TIMEOUT: u32 = 30_000;
 
 impl Bindings {
-    /// Remote downloads use the host's media origins (09 §12.4).
-    pub fn allows_media(&self, source: &str) -> bool {
-        let Some((host, port)) = https_origin(source) else { return false };
+    /// File saves also accept the transport's loopback HTTP development origins.
+    pub fn allows_download(&self, source: &str) -> bool {
+        let Some((scheme, host, port)) = download_origin(source) else { return false };
         if !self.findings.is_empty() {
             return false;
         }
         let Some(media) = self.root.as_ref().and_then(|root| root.get("media")) else { return true };
         media.items().is_some_and(|items| {
-            items
-                .iter()
-                .filter_map(JsonNode::as_str)
-                .filter_map(https_origin)
-                .any(|(allowed, allowed_port)| host.eq_ignore_ascii_case(allowed) && port == allowed_port)
+            items.iter().filter_map(JsonNode::as_str).filter_map(download_origin).any(
+                |(allowed_scheme, allowed, allowed_port)| {
+                    scheme.eq_ignore_ascii_case(allowed_scheme)
+                        && host.eq_ignore_ascii_case(allowed)
+                        && port == allowed_port
+                },
+            )
         })
     }
 
@@ -324,16 +326,20 @@ impl Bindings {
     }
 }
 
-fn https_origin(source: &str) -> Option<(&str, u16)> {
+fn download_origin(source: &str) -> Option<(&str, &str, u16)> {
     let source = source.split_once('#').map_or(source, |(url, _)| url);
     let absolute = url::absolute(source)?;
-    if !absolute.scheme.eq_ignore_ascii_case("https") {
+    if !url::secure(&absolute) {
         return None;
     }
     let authority_start = absolute.scheme.len() + 3;
     let port = source.get(authority_start + absolute.host.len()..absolute.authority_end)?;
-    let port = if port.is_empty() { 443 } else { port.strip_prefix(':')?.parse().ok()? };
-    Some((absolute.host, port))
+    let port = if port.is_empty() {
+        if absolute.scheme.eq_ignore_ascii_case("https") { 443 } else { 80 }
+    } else {
+        port.strip_prefix(':')?.parse().ok()?
+    };
+    Some((absolute.scheme, absolute.host, port))
 }
 
 // ---- The file's format (D4501) -----------------------------------------------------------

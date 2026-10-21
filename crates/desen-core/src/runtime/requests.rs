@@ -435,9 +435,9 @@ pub(crate) fn invoke(
             return Err(EvalError::new("R7005", "File save requires exactly one of `content` and `url`."));
         }
         if let Some(url) = &url
-            && !cx.w.requests.adapter.as_ref().is_some_and(|adapter| adapter.allows_media(url))
+            && !cx.w.requests.adapter.as_ref().is_some_and(|adapter| adapter.allows_download(url))
         {
-            denial = Some("File save requires an HTTPS URL allowed by the media origins.");
+            denial = Some("File save requires HTTPS or loopback HTTP allowed by the media origins.");
         }
         let content = content.map(<[u8]>::to_vec);
         (Type::None, Some(Request::FileSave { id: 0, name, content, url }), true)

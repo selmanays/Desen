@@ -6,7 +6,7 @@
 use std::path::{Path, PathBuf};
 
 use desen_core::syntax::document::File;
-use desen_core::syntax::{format_file, parse_file, parse_package};
+use desen_core::syntax::{format_file, parse_file};
 
 fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -45,54 +45,6 @@ fn first_difference(expected: &str, actual: &str) -> String {
         actual.lines().count(),
         actual.lines().rev().take(5).collect::<Vec<_>>().join("\n")
     )
-}
-
-fn playground_files() -> Vec<(String, String)> {
-    let root = repo().join("app/project/desen.package");
-    let mut files = Vec::new();
-    let mut stack = vec![root.clone()];
-    while let Some(dir) = stack.pop() {
-        for entry in std::fs::read_dir(&dir).unwrap() {
-            let path = entry.unwrap().path();
-            if path.is_dir() {
-                stack.push(path);
-            } else if path.extension().is_some_and(|e| e == "dsn") {
-                let relative = path.strip_prefix(&root).unwrap().to_string_lossy().replace('\\', "/");
-                files.push((relative, std::fs::read_to_string(&path).unwrap()));
-            }
-        }
-    }
-    files.sort();
-    files
-}
-
-#[test]
-fn playground_is_canonical() {
-    let files = playground_files();
-    assert!(files.len() >= 7);
-    let failures: Vec<String> =
-        files.iter().filter_map(|(path, text)| check_canonical(path, text).err()).collect();
-    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
-}
-
-#[test]
-fn playground_parses_as_a_package() {
-    let files: Vec<(String, Vec<u8>)> =
-        playground_files().into_iter().map(|(p, t)| (p, t.into_bytes())).collect();
-    let (package, diagnostics) = parse_package(&files);
-    assert!(diagnostics.is_empty(), "{diagnostics:#?}");
-    let package = package.unwrap();
-    assert_eq!(package.manifest.owner, "desen");
-    assert_eq!(package.pages.len(), 4);
-    assert_eq!(package.templates.len(), 17);
-    assert_eq!(package.screens().count(), 4);
-    assert_eq!(package.templates().count(), 17);
-    let printed = desen_core::syntax::format_package(&package);
-    assert_eq!(printed.len(), files.len());
-    for ((path, text), (source_path, source)) in printed.iter().zip(&files) {
-        assert_eq!(path, source_path);
-        assert_eq!(text.as_bytes(), source.as_slice(), "{path}");
-    }
 }
 
 /// A complete `.dsn` block of a sample page, with the file it names.

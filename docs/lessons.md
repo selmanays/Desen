@@ -1,6 +1,70 @@
+---
+type: record
+status: current
+scope: core
+---
+
 # Lessons
 
 Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğrusunu söyleyen kaynak. En yeni ders en üsttedir.
+
+**21 Ekim sürüm kimliği dönüşümü.** Bu belgedeki tarihli Desen ürün numaraları kurucunun açık isteğiyle `0.x` geliştirme kataloğuna eşlendi. Bu yeni kimliklerle yeniden test veya public yayın yapılmış sayılmaz; hash, tarih ve ham kanıtlar özgün baytları anlatır. [Dönüşüm kaydı ve özgün belge hash’leri](../artifacts/20261021-development-versioning/history-document-originals/catalog.json) eski kimlikleri korur.
+
+## 2026-10-22 — Klasör düzeni çalışma ve hata sınırlarını tek başına kanıtlamaz
+
+Son kaynak incelemesi Shell'in hâlâ AST yorumladığını, SDK pin aracının kurulumdan önce etkin dosyaları değiştirdiğini ve salt okunur doğrulamanın alias onardığını gösterdi. Ayrı ürün klasörleri bu davranışları güvenli yapmaz. Sınır, gerçek çağrı yolu ve başarısız işlemde kalan durum üzerinden doğrulanmalı. Özel veriyi sahibine taşırken o sahibin Git dışlama kuralını da gerçek Git dosya keşfiyle kontrol et; önemli eşleme kayıtlarının yalnız yerel ignored kanıtta kalmadığını temiz klondan doğrula.
+
+## 2026-10-22 — Üretilen çıktıya SDK'nın salt okunur iznini taşıma
+
+Yerel teslim yardımcısındaki `shutil.copy2`, SDK'nın `0444` iznini npm'in üretilen web dosyalarına taşıdı; sonraki npm build yazamayınca tam kapı başarısız oldu. On iki çıktı dosyasına yalnız sahibinin yazma izni verildi, SHA'ları korundu; yardımcı `copyfile` ve `0644` kullanıp symlink hedefini reddedecek şekilde düzeltildi. Üretilen çıktıların izinlerini kendi yaşam döngülerine göre kur; kurulu SDK'nın salt okunurluğunu koru. [İzin makbuzu](../artifacts/20261021-development-versioning/generated-npm-output-permissions.json) ve [ilk başarısız kapı](../artifacts/20261021-development-versioning/framework-gate-attempt-1/framework-gate.log) ayrı tutulur; yeniden koşunun başarısı eski sonucu değiştirmez.
+
+## 2026-10-21 — Eşleme girdisini hash'li kopyayla koru
+
+Sürüm göçünün ilk belge adımında eşleme dosyasının hash'i kaydedildi, ayrı kopyası alınmadı. Envanter sonradan genişleyince uygulanan eski girdi değişmez kaynağından okunamaz oldu; sabit beş kimlik ve özgün envanter bilgisiyle aynı baytlar geri kuruldu, kaydedilmiş SHA-256 birebir eşleşti ve iki girdi de hash'li kopyayla korundu. Her dönüşümden önce girdinin dosya kopyasını da sabitle. [Katalog](../artifacts/20261021-development-versioning/history-document-originals/catalog.json) geri kurmanın zamanını ve sınırını açıkça kaydeder.
+
+## 2026-10-21 — Yerel yayın numarasını resmî ürün sürümü sanma
+
+Desen ve referans uygulamalar geliştirme aşamasındayken yerel paketlere resmî ürün çıkışını çağrıştıran major numaraları verildi. Yerel Publish veya optimize build, resmî ürün çıkışı değildir. Kurucu ilgili ürün için açıkça istemedikçe bütün etkin ürün kimlikleri `0.MINOR.PATCH` kalır; agent her işlemde otomatik bump yapmaz. Normal geliştirme geçmişi yeniden numaralamaz; kurucunun ayrıca istediği tarihçe göçü özgün yedek, kimlik/hash eşlemesi ve ayrı doğrulama gerektirir. Kaynak: [sürümleme standardı](versioning.md).
+
+## 2026-10-21 — Doğrulama yardımcısında sözleşmeyi varsayma
+
+Docs JSON yanıtını nesne sandım; `read-document` sözleşmesi metin döndürüyordu. Yeni pull'un boş binding şablonunu da hazır backend bağlantısı saydım. İki doğrulama varsayımı sözleşmeye göre düzeltildi: metin yanıtı denetlendi, boş şablon ayrıca korunup sahibinin gerçek bindings'iyle kaynak/bağlantı kontrolleri ayrıldı. Ürün kaynağı değişmedi; [ilk HTTP](../artifacts/20261021-source-architecture/direct-independence/normal-runtime-http-attempt-1.json) ve [ilk pull](../artifacts/20261021-source-architecture/direct-independence/production-pulls-attempt-1.json) başarısız kayıtları saklandı. Yardımcıyı yazmadan önce dönüş tipini ve üretilen dosyanın rolünü oku.
+
+Sürüm geçişinin ilk API yardımcısı dosya alanlarını sözleşmeye aykırı gönderdi; istek `400` ile kayıt başlamadan reddedildi. Alanlar düzeltilip ayrı deneme yapıldı; [başarısız ilk kayıt](../artifacts/20261021-development-versioning/project-migration-attempt-1/project-version-migration.json) mutasyon veya başarılı Save diye gösterilmez.
+
+## 2026-10-21 — Veriyi kaynak sahibinden ayırma
+
+Kurucu App'i kendi reposu ve backend'iyle birlikte konumlandırmışken kalıcı hesap/proje verisini repo kökünde ortak `storage/` içine taşıdım. Derleme çıktısından çıkarmak yetmedi; App'in kendi verisini başka kaynak alanına sızdırarak asıl sahiplik kararını ihlal ettim. App, registry ve CLI teslimi kendi sahiplerinin storage alanını ve ayrı yapılandırma kökünü kullanır; sırlar sahibinin `.private/` dizinindedir, sabitlenmiş SDK'ya yazılmaz. Testlerin geçmesi bu mimari kararı değiştirmez veya yanlış klasörlemeyi onaylamaz. Fiziksel taşıma tamamlanmadan olmuş gibi belge yazma. Kaynak: [düzeltilmiş sahiplik kararı](decisions/source-and-knowledge-architecture.md#kalıcı-veri-sınırı).
+
+## 2026-10-21 — Yeniden denemeden önce önceki koşunun sonucunu oku
+
+Asenkron authoring derlemesi bekliyor sanılarak aynı işlem yeniden çalıştırıldı. İlk koşu Save/Publish ile tamamlanmıştı; ikinci koşu yayımlanan manifest sürümü değiştiği için düzenleme başlamadan reddedildi. Başarılı ilk koşunun stdout logu aynı dosya adına yönlendirilerek yanlışlıkla değiştirildi; tool çıkışı, gerçek Save snapshot'ı ve yayın/pull kayıtları korundu. Önce önceki işlemin tamamlanma durumunu ve logunu oku. Her denemeye ayrı log adı ver; bitmiş veri işlemini gözlem yapmadan tekrarlama. [Gerçek sonuç ve log sınırı](../artifacts/20261021-source-architecture/export-url-real-save-publish.json) ayrı kaydedildi.
+
+## 2026-10-21 — Yeni fixture'ı derlemeden önce dil denetiminden geçir
+
+App'e bağımlı mimari ölçümler genel fixture'a ayrılırken kaynak normal `desen check` ile doğrulanmadan pahalı test derlemesi başlatıldı. Yasak template adı `handle` dört ölçümü hataya düşürdü; ad `grip` yapıldı. Fixture değişince önce dil/checker doğrulaması yap. Geçersiz kaynak yüzünden ölçüm veya cache assertion'ını gevşetme; eksilen geometri readout kapsamını genel fixture'da koru. Kaynak: 21 Ekim test sahipliği aktarımı ve metrics fixture düzeltmesi.
+
+## 2026-10-21 — Dizin dışlamasını konumuna bağla
+
+Belge tarayıcısında ilk geçişteki eski kök `storage/` alanını dışlamak için her derinlikte aynı adlı klasörü atladım; `tools/storage/README.md` de taranmıyordu. Yeni rehber sayıya eklenmeyince fark edildi. Veri/cache sahipliğini tam konumla ayır; aynı adın farklı kaynak alanındaki anlamını varsayma. Tarama düzeltildi, storage aracının rehberi normal link denetimine girdi.
+
+## 2026-10-21 — Taşıma önkoşulunu ayrı çağrıyla doğrula
+
+**Hata.** Servis durdurma kontrolü “still listens” ile başarısız oldu; aynı shell komutunda `set -e` olmadığı için sonraki satırdaki storage taşıması yine ilerledi. Eski PID'ye güvenildi; gerçek yerel supervisor farklıydı. Sonradan gerçek supervisor durduruldu. Dört hedefin ve yedeğin dosyaları taşıma makbuzuyla eşit, eski kökler yok ve bekleyen transaction bulunmadığı doğrulandı; tam revision/object/source anlam denetimi de 14 store, 1935 revision ve 55375 object referansında tamamlandı.
+
+**Kural.** Veri taşıma önkoşulu ve mutation ayrı araç çağrıları olsun; gerçek dönüş kodu ve dinleyici/süreç durumu doğrulanmadan sonraki adım başlamasın. Eski PID'yi aktif süreç sayma. Tutarlı byte yedeği, dosya/hash manifesti ve aktarım makbuzu veri hareketinden önce zorunludur. Kaynak: 21 Ekim storage aktarımı ve root doğrulama makbuzları.
+
+## 2026-10-21 — Manifest anahtarını tam adıyla düzenle
+
+**Hata.** `version.workspace` için metin değiştirme `rust-version.workspace` alt dizisini de eşledi; App manifestinin MSRV alanına paket sürümü `0.1.0` yazıldı. Derlemeden önce kaynak okumada yakalanıp gerçek Rust alt sürümüyle düzeltildi.
+
+**Kural.** Manifest değişikliğini anahtar/değer olarak veya tam satır sınırıyla yap; benzer anahtar alt dizilerini küresel değiştirme. Çıkan manifesti Cargo metadata ile doğrula. Kaynak: 21 Ekim uygulama manifestlerini bağımsızlaştırma.
+
+## 2026-10-21 — Tasarımcı kaydı ile geliştirici tüketicisini ayır
+
+**Hata.** App'in tasarımı eski `app/project/`, backend'i eski `services/app/` ve siteler ayrı köklerde büyüdü. İlk yeniden düzenleme önerisinde `project/` ile tüketici paketin farkı ve `deploy/` sorumluluğu açık anlatılmadı. README/spec özetleri de güncel Page/template kuralını ve son kayıt/yayın kapsamını tekrar ederken eski ifadeler taşıdı.
+
+**Kural.** Önce ürün sahipliğini ve yaşam döngüsünü yaz: backend storage'ındaki düzenlenebilir proje → gerçek Save/Publish → geliştirici reposundaki normal pull. Uygulama kendi backend/test/belgesini yanında taşır; genel motor yalnız genel sözleşmeleri bilir. Bir özet ikinci yetkili kurala dönüşmez; spec, uygulanan kapsam, plan ve tarihçe ayrı işaretlenir. Kaynak: kurucunun 21 Ekim repo/Obsidian/storage kararları ve [sahiplik kararı](decisions/source-and-knowledge-architecture.md).
 
 ## 2026-10-21 — Test koordinatını ölçüldüğü viewport ile bağla
 
@@ -24,9 +88,11 @@ Root, bir Down/Up artışını araç çağrısını görmeden hazırlık tap’i
 
 Root, tam kapıda ürün profilinde zaten çalışan14 App script testini ayrı zincire debug olarak yeniden ekledi. Yeni kaynak değişikliği veya hata yokken ikinci PageReview aynı uzun kabulü tekrarladı. `docs/tests.md` ve `scripts/check.sh` tam UI gezisini ürün profilinde, Core kapsamını ayrıca debug'da tanımlar. Gerekli ayrı App web ve gerçek macOS pencere kontrolünü koru; yinelenen koşuyu yeni kapsam diye sunma. Durdurulan tekrarın gerçek kısmi sonucu ve çıkışı saklanmalı, geçmiş release14/14 makbuzu profil ve kaynak piniyle ayrı bağlanmalı; test/assertion/ignore değişmemeli. Kaynak: M428 ve bağımsız gereklilik incelemesi.
 
+Kaynak sınırı çalışmasında aynı hata bağımsız App `debug --all-targets` koşusunda tekrarlandı: geniş review yaklaşık 35 dakika gereksiz yinelendi. Ek debug turu 13/14 ve `interrupted` sonucu korunarak durduruldu; kök kapının asıl release UI kapsamı kesilmedi. Bağımsız kanıt, tam web grubunun 143 testi, PNG üreten yollar ve gerçek demo akışı üzerinden doğrulanıyor; yarım tekrar başarılı tam koşu sayılmıyor.
+
 ## 2026-10-21 — Ortak mesaj değişikliğinde platform testlerini de tara
 
-Root token değişikliğinin ana tüketicilerini kontrol etti, fakat macOS exact selector listesi ile feature üzerinden eklenen iOS teardown çağrısını ilk taramada kaçırdı. Tam kapıdan önce yalnız ürün çağrılarını değil platformun test/include kaynaklarını ve güncel wire belgelerini de aynı sözleşmeye göre tara. Eksik assertion veya çağrıyı kaldırma; gerçek yeni selector/argümanla hizala. Kaynak: M417–M418 bağımsız taraması, `platform/tests.rs::view_methods_match_appkit` ve `app/tests/native/ios_smoke.rs::menu_teardown`.
+Root token değişikliğinin ana tüketicilerini kontrol etti, fakat macOS exact selector listesi ile feature üzerinden eklenen iOS teardown çağrısını ilk taramada kaçırdı. Tam kapıdan önce yalnız ürün çağrılarını değil platformun test/include kaynaklarını ve güncel wire belgelerini de aynı sözleşmeye göre tara. Eksik assertion veya çağrıyı kaldırma; gerçek yeni selector/argümanla hizala. Kaynak: M417–M418 bağımsız taraması, `platform/tests.rs::view_methods_match_appkit` ve `apps/desen-app/tests/acceptance/native/ios_smoke.rs::menu_teardown`.
 
 ## 2026-10-21 — Değişmeyen oturum için yeni mesaj bekleme
 
@@ -79,6 +145,8 @@ Root, aynı toplu işte A→B→A sonrasında seçimi yeni bir TextInput request
 **Hata.** Yayın denetimini çok sayıda küçük yönerge ve kayıt adımına böldüm; hazırlık, gerçek teslim ilerlemesinden daha görünür oldu.
 
 **Kural.** Geçmiş başarılı kapıları yeni gerekçe olmadan tekrarlama. Aktif adımın somut paketini bitir, eksik gerçek korumaları kapat ve tek final incelemeyle ilerle. Testleri veya kabul şartlarını azaltma. Kaynak: kurucunun 20 Ekim süre sorusu ve M337.
+
+Kaynak sınırı işinde kurucunun ilerleyen çalışmayı yönlendiren sorusuna yanıt verirken turu bitirip asıl işi bıraktım. Durum veya açıklama sorusunu kısa ara yanıtla karşıla; kullanıcı açıkça durdurmadıkça yetkilendirilmiş işi sürdür. Soruyu cevaplamak teslimin tamamlanması değildir.
 
 ## 2026-10-20 — Geri alınamayan adımdan önce kanıtın gövdesini de doğrula
 
@@ -226,9 +294,9 @@ Root, aynı toplu işte A→B→A sonrasında seçimi yeni bir TextInput request
 
 ## 2026-10-17 — Paket README’sine geçici yayın durumu yazma
 
-**Hata.** Beta16 arşivindeki README, paket hazırlanırken hâlâ beta14’ün yayında olduğunu ve cihaz kabulünün beklediğini söylüyordu. Arşiv onaylandıktan sonra yayın ve fiziksel kabul tamamlandı; npm sayfasında eski açıklama kaldı.
+**Hata.** 0.1.0-dev.16 arşivindeki README, paket hazırlanırken hâlâ 0.1.0-dev.14’ün yayında olduğunu ve cihaz kabulünün beklediğini söylüyordu. Arşiv onaylandıktan sonra yayın ve fiziksel kabul tamamlandı; npm sayfasında eski açıklama kaldı.
 
-**Kural.** Paket README’si kalıcı yetenek ve kurulum bilgisini anlatsın; değişen yayın/kabul durumu makbuzda tutulsun. Kaynak README düzeltildi. Yayımlanmış beta16 arşivi, onaylı hash’iyle korunur; belge düzeltmesi sonraki pakete girer.
+**Kural.** Paket README’si kalıcı yetenek ve kurulum bilgisini anlatsın; değişen yayın/kabul durumu makbuzda tutulsun. Kaynak README düzeltildi. Yayımlanmış 0.1.0-dev.16 arşivi, onaylı hash’iyle korunur; belge düzeltmesi sonraki pakete girer.
 
 ## 2026-10-17 — İnsan kontrolünün adresini doğrula
 
@@ -678,7 +746,7 @@ Property satırlarına koşulsuz seçim izleyicisi eklemek, Thing değişince y�
 
 **Ne oldu.** Kurucu, playground'da "+ Page"e basınca yeni bir thing eklenmiş gibi hissedildiğini fark etti: yeni page seçiliyor, Properties paneli açılıyor ve köşede yeni thing'lere çizilen küçük kare çıkıyordu. İlk açıklamamda bunların çoğunu "bilinçli" saydım ve sadece kareyi gizlemeyi önerdim. Kurucu öneriyi doğru bulmadı.
 
-**Neyi neden yanlış anladım.** Page'i bir thing sandım. Playground page'i belgenin en üstündeki bir thing olarak saklıyor; [playground-v1.md](../app/docs/version-1.md) de "Page'ler de thing'dir ve aynı kurala uyar" diyordu. Davranışı açıklarken sadece bu ikisine baktım. İkisi aynı kısa yolu tarif ettiği için birbirini doğruladı ve ben de davranışı tasarımın gereği sandım.
+**Neyi neden yanlış anladım.** Page'i bir thing sandım. Playground page'i belgenin en üstündeki bir thing olarak saklıyor; [playground-v1.md](../apps/desen-app/docs/version-1.md) de "Page'ler de thing'dir ve aynı kurala uyar" diyordu. Davranışı açıklarken sadece bu ikisine baktım. İkisi aynı kısa yolu tarif ettiği için birbirini doğruladı ve ben de davranışı tasarımın gereği sandım.
 
 **Doğrusunu söyleyen doküman vardı.** Editör spec'i ([language/08](language/08-document-editor.md) §8.2–§8.3) page'i bir thing olarak değil, projenin bir birimi olarak tanımlar:
 - her screen ve template kendi page'idir;
@@ -695,4 +763,4 @@ Page'in bir root thing'i vardır, ama page o thing değildir. Bu komut seti norm
 - Bir uygulama dokümanı spec'ten bilerek ayrılıyorsa, ayrıldığı yerde bunu ve nedenini yazar.
 - Bir şeyin bir thing'den oluşması, onun canvas'a eklenen bir thing gibi davranacağı anlamına gelmez.
 
-**Düzeltme.** "+ Page" artık 08'deki `create` gibi çalışıyor: page adıyla doğuyor, açılıyor ve hiçbir şey seçilmiyor. Page yaşam kuralına uymuyor ve açık bir komutla siliniyor. Page canvas'ın kendisi: seçilmiyor ve Layers'ta görünmüyor ([playground-v1.md](../app/docs/version-1.md), Pages panel).
+**Düzeltme.** "+ Page" artık 08'deki `create` gibi çalışıyor: page adıyla doğuyor, açılıyor ve hiçbir şey seçilmiyor. Page yaşam kuralına uymuyor ve açık bir komutla siliniyor. Page canvas'ın kendisi: seçilmiyor ve Layers'ta görünmüyor ([playground-v1.md](../apps/desen-app/docs/version-1.md), Pages panel).

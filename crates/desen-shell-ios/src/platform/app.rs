@@ -142,7 +142,7 @@ fn take_scene(this: Id_) -> Option<Box<Scene>> {
 /// bundle, beside the archive and outside the design.
 fn open_session(
     clock: &mut Clock,
-    #[cfg(feature = "app-tests")] observed: &super::observation::Observed,
+    #[cfg(feature = "native-tests")] observed: &super::observation::Observed,
 ) -> Result<Session, String> {
     let bundle = NSBundle::main().map_err(|e| e.to_string())?;
     let home = std::env::var_os("HOME").map(PathBuf::from);
@@ -167,9 +167,9 @@ fn open_session(
         build,
         app: None,
     };
-    #[cfg(not(feature = "app-tests"))]
+    #[cfg(not(feature = "native-tests"))]
     let mut session = Session::open_with_bindings(clock.now(), archives, data, bindings);
-    #[cfg(feature = "app-tests")]
+    #[cfg(feature = "native-tests")]
     let mut session = observed.open(clock.now(), archives, data, bindings);
     if !session.write_in_background() {
         report("stored values are written on the main thread: no thread could be made for them");
@@ -193,11 +193,11 @@ extern "C" fn will_connect(this: Id_, _cmd: Sel, scene: Id_, _session: Id_, _opt
 fn connect(this: Id_, scene: Id_) -> Result<(), String> {
     let mt = MainThread::get().map_err(|e| e.to_string())?;
     let mut clock = Clock::new();
-    #[cfg(not(feature = "app-tests"))]
+    #[cfg(not(feature = "native-tests"))]
     let session = open_session(&mut clock)?;
-    #[cfg(feature = "app-tests")]
+    #[cfg(feature = "native-tests")]
     let observed = super::observation::Observed::start();
-    #[cfg(feature = "app-tests")]
+    #[cfg(feature = "native-tests")]
     let session = open_session(&mut clock, &observed)?;
     let window_cls = ClassRef::get(c"UIWindow").map_err(|e| e.to_string())?;
     // SAFETY: `+alloc` is +1; `-initWithWindowScene:` takes a UIWindowScene
@@ -210,9 +210,9 @@ fn connect(this: Id_, scene: Id_) -> Result<(), String> {
         let bounds: NSRect = send(window.as_ptr(), sel!(c"bounds"), ());
         (window, bounds)
     };
-    #[cfg(not(feature = "app-tests"))]
+    #[cfg(not(feature = "native-tests"))]
     let state = ViewState::new(session, clock);
-    #[cfg(feature = "app-tests")]
+    #[cfg(feature = "native-tests")]
     let state = ViewState::new(session, clock, observed);
     let view = DesenView::new(mt, bounds, state).map_err(|e| e.to_string())?;
     // SAFETY: UIViewController's plain `-init` is its designated
@@ -226,7 +226,7 @@ fn connect(this: Id_, scene: Id_) -> Result<(), String> {
         send::<_, ()>(window.as_ptr(), sel!(c"makeKeyAndVisible"), ());
     }
     view.attach().map_err(|e| e.to_string())?;
-    #[cfg(feature = "app-tests")]
+    #[cfg(feature = "native-tests")]
     super::smoke::start(&view).map_err(|e| e.to_string())?;
     let boxed = Box::into_raw(Box::new(Scene { window, _controller: controller, view }));
     let slot = slot(this).ok_or("the scene delegate has no slot")?;
@@ -240,7 +240,7 @@ extern "C" fn did_become_active(this: Id_, _cmd: Sel, _scene: Id_) {
     autoreleasepool(|| {
         if let Some(scene) = scene_of(this) {
             scene.view.set_active(true);
-            #[cfg(feature = "app-tests")]
+            #[cfg(feature = "native-tests")]
             super::observation::scene("sceneDidBecomeActive", &scene.view);
         }
     })
@@ -250,7 +250,7 @@ extern "C" fn will_resign_active(this: Id_, _cmd: Sel, _scene: Id_) {
     autoreleasepool(|| {
         if let Some(scene) = scene_of(this) {
             scene.view.set_active(false);
-            #[cfg(feature = "app-tests")]
+            #[cfg(feature = "native-tests")]
             super::observation::scene("sceneWillResignActive", &scene.view);
         }
     })
@@ -260,7 +260,7 @@ extern "C" fn did_enter_background(this: Id_, _cmd: Sel, _scene: Id_) {
     autoreleasepool(|| {
         if let Some(scene) = scene_of(this) {
             scene.view.set_background(true);
-            #[cfg(feature = "app-tests")]
+            #[cfg(feature = "native-tests")]
             super::observation::scene("sceneDidEnterBackground", &scene.view);
         }
     })
@@ -270,7 +270,7 @@ extern "C" fn will_enter_foreground(this: Id_, _cmd: Sel, _scene: Id_) {
     autoreleasepool(|| {
         if let Some(scene) = scene_of(this) {
             scene.view.set_background(false);
-            #[cfg(feature = "app-tests")]
+            #[cfg(feature = "native-tests")]
             super::observation::scene("sceneWillEnterForeground", &scene.view);
         }
     })

@@ -1,4 +1,12 @@
+---
+type: specification
+status: current
+scope: core
+---
+
 # data.schema: interaction, manipulation, scroll and input
+
+Bu belge property’lerin yetkili dil tanımıdır; arayüz kontrolü ve engine şeması buradan beslenir. Tablodaki bir yeteneğin tanımlı olması, bugünkü runtime’da tamamlandığını göstermez.
 
 Bu dosya ontology'nin 07 INTERACTION, 08 MANIPULATION, 09 SCROLL & VIEWPORT ve 10 INPUT alanlarının bütün `data.schema` satırlarını, evrensel convention'ların kataloğunu ([00-model](00-model.md) §16) ve bu dört alana ait kuralları verir: pointer, jest, klavye, focus ve cursor satırları ile payload'ları; selection scope'ları, doğrudan manipülasyon, sürükle-bırak ve clipboard; scroller'lar, zoom, pan, virtualization ve snapping; text input'lar, düzenleme ve commit. Entry kaydı, class'lar, `none` kuralı, default'lar, shorthand'ler, activation, bind leaf'ler, readout'lar ve options facet'i [00-model](00-model.md)'dedir. Pointer dizileri, key zinciri, focus istekleri ve dispatch gibi alanlar arası davranışlar [06-behavior](../06-behavior.md)'dadır; burada tekrarlanmaz, bağlantı verilir.
 

@@ -1,0 +1,19 @@
+{
+  "version": "0.1.0-dev.8",
+  "status": "historical",
+  "kind": "normalized-development-delivery-record",
+  "meaning": "The historical release label is normalized. This is not a new build, an installable reissue, or evidence that the old binary reports the new product version.",
+  "provenance": {
+    "original_label": "1.0.0-beta.8",
+    "original_engine_compatibility": "1.0.0",
+    "original_manifest_sha256": "51a161c2bed14c8c07377910a9ed56d31382d508c23ade7d9aa834d029a7777f",
+    "original_files": {
+      "SHA256SUMS": "27d652683da861d510c7906019b960624b06213cf3ed32bfba3c78b2c63c99f9",
+      "desen-1.0.0-beta.8-aarch64-apple-darwin.tar.gz": "9197ceeffd5eaa30530085e3929daeef1e258d3575051532a8e2b1994a9bc109",
+      "manifest.json": "51a161c2bed14c8c07377910a9ed56d31382d508c23ade7d9aa834d029a7777f"
+    },
+    "recovery_relative_to_owner": ".private/recovery/development-versioning/original-release-1.0.0-beta.8"
+  },
+  "current_development_delivery": "0.1.0-dev.17",
+  "migration_utc": "2026-10-21T20:58:14.451351+00:00"
+}

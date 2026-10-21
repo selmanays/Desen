@@ -1,0 +1,22 @@
+[
+  {
+    "source": "storage/app",
+    "destination": "apps/desen-app/storage"
+  },
+  {
+    "source": "storage/registry",
+    "destination": "services/registry/storage"
+  },
+  {
+    "source": "storage/private/registry-token",
+    "destination": "services/registry/.private/registry-token"
+  },
+  {
+    "source": "storage/private/authoring-cookie.jar",
+    "destination": "apps/desen-app/.private/authoring-cookie.jar"
+  },
+  {
+    "source": "storage/distribution",
+    "destination": "tools/distribution/storage"
+  }
+]

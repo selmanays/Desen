@@ -1,4 +1,12 @@
+---
+type: plan
+status: planned
+scope: core
+---
+
 # Sample: Chat
+
+Bu örnek dilin hedef yeteneklerini açıklar; çalışan engine’in veya App’in bütün örneği desteklediği iddiası değildir. Uygulanan sınır [kapsamda](../engine-scope.md), yetkili kurallar [spec’tedir](../language/README.md).
 
 Bir AI chat arayüzü. Solda session listesi ve üstünde New chat button'ı; sağda user ve assistant message'larının olduğu thread; altta composer: text input, file picker, model dropdown'ı, effort slider'ı ve send button'ı. Message gönderilince assistant cevabı stream olarak gelir; cevap bitene kadar send button'ı stop button'ına dönüşür. Backend binding'lerinin tanımlı olduğu varsayılır.
 

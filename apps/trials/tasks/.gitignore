@@ -1,0 +1,9 @@
+
+/.desen/
+
+/target/
+/storage/
+/.private/
+/artifacts/
+__pycache__/
+.DS_Store

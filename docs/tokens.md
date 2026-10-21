@@ -1,8 +1,14 @@
+---
+type: plan
+status: planned
+scope: core
+---
+
 # Design Tokens
 
 Son güncelleme: 2026-10-04 · Durum: mimari hazır, token sistemi henüz geliştirilmiyor
 
-Bir thing property'si değerini doğrudan alabildiği gibi bir token'a da bağlanabilir: renk, boyut, kenarlık, kalınlık, font gibi. Bu doküman mimarinin token'a nasıl hazır olduğunu anlatır. Token sistemi, yani token'ları tanımlama ve yönetme arayüzü, mode'lar ve library'ler arası paylaşım, sonra gelecek. DTCG gibi hazır bir standart kullanılmaz; format Desen'in kendi dilidir.
+Bir tasarım değeri adı olan bir değişkene bağlanabilir: renk, boyut, kenarlık veya font gibi. Bu belge dilin token'a hazır modelini anlatır; çalışan runtime'da token/mode desteğinin tamamlandığını söylemez ([kapsam](engine-scope.md)). Tanımlama/yönetme arayüzü ve library'ler arası paylaşım sonraki iştir. DTCG yerine Desen'in kendi formatı kullanılır.
 
 ## Token nedir
 
@@ -45,4 +51,4 @@ Aynı property literal bir değeri de bir token'ı da kabul eder; hangisinin kul
 - Token tanımlama ve yönetme arayüzü.
 - Mode'ların yönetimi ve temalar.
 - Library'ler arası token paylaşımı ve override'lar.
-- Desen App'in ilk sürümünde token yoktur; değerler literal olarak girilir ([sürüm 1](../app/docs/version-1.md)).
+- Desen App'in ilk sürümünde token yoktur; değerler literal olarak girilir ([sürüm 1](../apps/desen-app/docs/version-1.md)).

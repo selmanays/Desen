@@ -8,8 +8,6 @@ mod expressions;
 mod library;
 mod markdown;
 mod package;
-#[path = "../../../../../app/tests/core/eval.rs"]
-mod playground;
 mod properties;
 mod select;
 

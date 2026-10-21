@@ -1,4 +1,12 @@
+---
+type: specification
+status: current
+scope: core
+---
+
 # Behavior: actions, handlers, events and input
+
+Kullanıcı girdisinin nasıl olaya ve eyleme dönüştüğünü belirler. Ortak bilgisayar etkileşimleri capability’den gelir; her tasarım için yeniden yazılmaz. Bu bölüm normatiftir.
 
 Bu bölüm bir thing'in davranışını tanımlar: action değerlerinin her biçimi, handler, trigger ve handle key'li property satırları, event sınıfları ve dispatch, capture ve bubble, `stop` ve `prevent`, listener'lar, custom event'ler, lifecycle event'leri, pointer, keyboard ve focus input'u, assistive action'lar ve her capability'nin getirdiği evrensel etkileşim kuralları. Satırların ve action'ların sözdizimi [01](01-syntax.md)'de, task, transaction, savepoint, watcher ve mount modeli [07](07-runtime.md)'de, ifadelerin ve type'ların anlamı [05](05-expressions-types-functions.md)'te, template ile instance arasındaki handler birleşimi [03](03-things.md)'te, `data.schema` row'ları [schema/](schema/00-model.md) altındadır. Bu bölüm onları tekrar etmez, onlara bağlanır. Sabitler (SLOP, LONG_PRESS …) [07](07-runtime.md)'nin sabitler tablosundadır; kodların metni [10](10-diagnostics.md)'dadır.
 

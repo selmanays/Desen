@@ -1,0 +1,6 @@
+{
+  "format": 1,
+  "cargo": ["tests/Cargo.toml"],
+  "sdk": ["desen-source.lock.json"],
+  "packages": ["tasks.desen/package.dsn"]
+}

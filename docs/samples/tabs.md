@@ -1,4 +1,12 @@
+---
+type: plan
+status: planned
+scope: core
+---
+
 # Sample: Tabs
+
+Bu örnek dilin hedef yeteneklerini açıklar; çalışan engine’in veya App’in bütün örneği desteklediği iddiası değildir. Uygulanan sınır [kapsamda](../engine-scope.md), yetkili kurallar [spec’tedir](../language/README.md).
 
 Dört tab: üçü çalışır, biri disabled. Bir tab'a tıklanınca altındaki alanda o tab'ın panel'i görünür.
 

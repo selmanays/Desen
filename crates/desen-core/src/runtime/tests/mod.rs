@@ -1,4 +1,4 @@
-//! Headless runtime tests on small packages and on the playground.
+//! Headless runtime tests on independent language fixtures.
 
 mod basics;
 mod canvas;
@@ -9,8 +9,6 @@ mod lists;
 mod lookup;
 mod ordering;
 mod package;
-#[path = "../../../../../app/tests/core/runtime.rs"]
-mod playground;
 mod requests;
 mod rules;
 mod scope_lookup;

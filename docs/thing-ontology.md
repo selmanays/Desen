@@ -1,3 +1,9 @@
+---
+type: specification
+status: current
+scope: core
+---
+
 # Thing Capability Ontology
 
 Desen'de her şey bir **thing** ile başlar. Thing, Desen'in en küçük ve tek yapı taşıdır; aldığı property'lerle her şeye dönüşebilir. Görünümü, davranışı ve state'i tamamen property'leriyle belirlenir.

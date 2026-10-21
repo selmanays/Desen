@@ -1,4 +1,12 @@
+---
+type: plan
+status: planned
+scope: core
+---
+
 # Sample: Dropdown
+
+Bu örnek dilin hedef yeteneklerini açıklar; çalışan engine’in veya App’in bütün örneği desteklediği iddiası değildir. Uygulanan sınır [kapsamda](../engine-scope.md), yetkili kurallar [spec’tedir](../language/README.md).
 
 Bir trigger ve altında açılan option listesi. Option'lar bir parameter'dan gelir, biri disabled. Klavyeyle tamamen kullanılabilir; dışarı tıklanınca ya da Escape ile kapanır.
 

@@ -17,10 +17,14 @@ fn main() -> ExitCode {
             print_usage();
             ExitCode::SUCCESS
         }
-        // The CLI's engine version (09 §11 item 6).
+        // Product delivery and language compatibility have separate versions.
         Some("--version") => {
+            println!("desen {}", env!("CARGO_PKG_VERSION"));
+            ExitCode::SUCCESS
+        }
+        Some("--engine-version") => {
             let (major, minor, patch) = desen_core::engine::load::ENGINE_VERSION;
-            println!("desen {major}.{minor}.{patch}");
+            println!("desen-engine {major}.{minor}.{patch}");
             ExitCode::SUCCESS
         }
         Some(command @ ("check" | "fmt")) => package_command(command, &args[1..]),
@@ -138,6 +142,7 @@ fn package_command(command: &str, args: &[String]) -> ExitCode {
 
 fn print_usage() {
     println!("usage: desen <command>");
+    println!("  --version (product), --engine-version (language compatibility)");
     println!("  {}", package::CHECK_USAGE);
     println!("  {}", package::FMT_USAGE);
     println!("  {}", desen_cli::distribution::PULL_USAGE);

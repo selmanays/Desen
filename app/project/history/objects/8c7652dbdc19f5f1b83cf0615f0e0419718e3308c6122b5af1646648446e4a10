@@ -1,5 +1,0 @@
-thing account-projects
-  structure.template: true
-
-  thing header
-    thing thing-1

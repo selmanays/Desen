@@ -1,0 +1,31 @@
+filters:
+  and:
+    - file.ext == "md"
+    - '!file.inFolder("templates")'
+views:
+  - type: table
+    name: Güncel belgeler
+    filters:
+      and:
+        - status == "current"
+    order:
+      - file.name
+      - type
+      - scope
+  - type: table
+    name: Planlananlar
+    filters:
+      and:
+        - status == "planned"
+    order:
+      - file.name
+      - type
+      - scope
+  - type: table
+    name: Tarihsel kayıtlar
+    filters:
+      and:
+        - status == "historical"
+    order:
+      - file.name
+      - scope

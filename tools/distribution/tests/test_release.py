@@ -15,7 +15,7 @@ SOURCE = ROOT / "tools/distribution/release.py"
 SPEC = importlib.util.spec_from_file_location("desen_release", SOURCE)
 RELEASE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(RELEASE)
-VERSION = "1.0.0-beta.8"
+VERSION = "0.1.0-dev.8"
 TARGET = "aarch64-apple-darwin"
 
 
@@ -25,7 +25,7 @@ class DistributionTests(unittest.TestCase):
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name).resolve()
         self.binary = self.root / "desen"
-        self.binary.write_text('#!/bin/sh\nprintf "desen 1.0.0\\n"\n')
+        self.binary.write_text('#!/bin/sh\ncase "$1" in --version) printf "desen 0.1.0\\n";; --engine-version) printf "desen-engine 1.0.0\\n";; *) exit 2;; esac\n')
         self.binary.chmod(0o755)
         self.web = self.root / "web"
         self.web.mkdir()
@@ -91,6 +91,8 @@ cp "$TEST_SERVER/$path" "$destination"
         self.assertEqual(RELEASE.build(self.binary, self.web, self.output, VERSION, TARGET).read_bytes(), before)
         with tarfile.open(self.archive, "r:gz") as archive:
             metadata = json.loads(archive.extractfile("release.json").read())
+            self.assertEqual(metadata["version"], VERSION)
+            self.assertEqual(metadata["engine"], "1.0.0")
             self.assertEqual(metadata["files"]["bin/desen"], hashlib.sha256(self.binary.read_bytes()).hexdigest())
         (self.web / "desen.js").write_text("changed")
         with self.assertRaisesRegex(ValueError, "immutable"):
@@ -106,7 +108,8 @@ cp "$TEST_SERVER/$path" "$destination"
         self.assertEqual(result.returncode, 0, result.stderr)
         binary = self.prefix / "bin/desen"
         self.assertTrue(binary.is_symlink())
-        self.assertEqual(subprocess.check_output([str(binary), "--version"], text=True), "desen 1.0.0\n")
+        self.assertEqual(subprocess.check_output([str(binary), "--version"], text=True), "desen 0.1.0\n")
+        self.assertEqual(subprocess.check_output([str(binary), "--engine-version"], text=True), "desen-engine 1.0.0\n")
         self.assertEqual((binary.resolve().parent.parent / "web/desen.js").read_text(), "desen.js")
         self.assertEqual(profile.read_text(), "preserve this shell configuration\n")
         self.assertEqual(self.requests.read_text().splitlines(), [
@@ -152,7 +155,7 @@ cp "$TEST_SERVER/$path" "$destination"
         def change(entries):
             for index, (entry, data) in enumerate(entries):
                 if entry.name == "release.txt":
-                    data = data.replace(VERSION.encode(), b"1.0.0-beta.9")
+                    data = data.replace(VERSION.encode(), b"0.1.0-dev.9")
                     entry.size = len(data)
                     entries[index] = (entry, data)
         self.rewrite_archive(change)
@@ -164,7 +167,7 @@ cp "$TEST_SERVER/$path" "$destination"
     def test_manifest_identity_errors_stop_before_downloading_the_archive(self):
         path = self.archive.parent / "manifest.json"
         original = json.loads(path.read_text())
-        for changed in [{"format": 2}, {"version": "1.0.0-beta.9"}, {"engine": "1.0.1"}]:
+        for changed in [{"format": 2}, {"version": "0.1.0-dev.9"}, {"engine": "01.0.0"}]:
             path.write_text(json.dumps({**original, **changed}, indent=2) + "\n")
             result = self.install("--version", VERSION)
             self.assertNotEqual(result.returncode, 0)

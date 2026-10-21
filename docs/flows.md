@@ -1,8 +1,26 @@
+---
+type: plan
+status: planned
+scope: core
+---
+
 # Desen Flows
 
 Son güncelleme: 2026-10-10
 
-Desen'in uçtan uca nasıl çalıştığı. Örnek olarak "Store" adlı bir uygulama kullanılıyor. Kararlar: [decisions.md](decisions.md).
+Bu belge Desen'in hedef uçtan uca akışını anlatır; örnek uygulama Store'dur. GitHub bağlantısı, otomatik binding PR'ları, geliştirici contract'ını App'e getirme ve kodsuz tam davranış kurma henüz uygulanmış değildir. Bugünkü CLI yolu [geliştirici rehberinde](../apps/desen-docs/content/workflow.md), destek sınırı [kapsamda](engine-scope.md), ilkeler [kararlardadır](decisions.md).
+
+## Bugünkü destek
+
+| Parça | Durum |
+| --- | --- |
+| Gerçek Save/Publish, normal pull, bindings ve build kaydı | Uygulandı; App ve CLI testleri ayrı doğrular |
+| Build'in binding/engine/platform bilgisine uyan yayının shell açılışında sorgulanması, doğrulama ve son iyi kaynak | Ortak shell politikasında uygulandı; [platform kararı](decisions/native-shell-publication.md) kabul sınırını anlatır |
+| GitHub bağlama ve uyumsuz tasarım için otomatik PR | Hedef; uygulanmadı |
+| Reactive data, streaming ve bütün örneklerdeki davranışlar | Dil hedefi; [kapsam sınırları](engine-scope.md) geçerli |
+| App'te canlı preview ve kodsuz bileşik davranış kurucu | App yol haritası; tamamlanmadı |
+
+Aşağıdaki PR'lı şemalar hedefi gösterir. Uyumsuz yayında bugünkü sistem son uyumlu sürümü korur; kendiliğinden GitHub PR'ı oluşturmaz.
 
 ## Kimler var
 

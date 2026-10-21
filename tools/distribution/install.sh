@@ -30,7 +30,7 @@ printf '%s\n' "$version" | LC_ALL=C awk '
     for (i = 1; i <= n; i++) if (parts[i] ~ /^0[0-9]+$/) exit 1;
     good = 1; }
   END { if (!good) exit 1; }' || fail 'invalid release version'
-engine=${version%%-*}
+product=${version%%-*}
 server=${server%/}
 printf '%s\n' "$server" | LC_ALL=C awk '
   /^https:\/\/[A-Za-z0-9.-]+(:[0-9]+)?(\/[A-Za-z0-9._~-]+)*$/ { good = 1 }
@@ -82,14 +82,22 @@ download() {
 }
 name=desen-$version-$target.tar.gz
 download "$server/releases/$version/manifest.json" "$temporary/manifest.json" 262144 || fail 'cannot download release manifest'
-awk -v release="$version" -v engine="$engine" -v target="$target" '
+awk -v release="$version" -v target="$target" '
   { line = $0; sub(/^[[:space:]]+/, "", line); sub(/,$/, "", line);
     if (line == "\"format\": 1") formats++;
     if (line == "\"version\": \"" release "\"") versions++;
-    if (line == "\"engine\": \"" engine "\"") engines++;
     if (line == "\"" target "\": {") targets++;
   }
-  END { if (formats != 1 || versions != 1 || engines != 1 || targets != 1) exit 1 }' "$temporary/manifest.json" || fail 'release manifest differs or does not include this operating system and architecture'
+  END { if (formats != 1 || versions != 1 || targets != 1) exit 1 }' "$temporary/manifest.json" || fail 'release manifest differs or does not include this operating system and architecture'
+engine=$(LC_ALL=C awk '
+  { line = $0; sub(/^[[:space:]]+/, "", line); sub(/,$/, "", line);
+    if (line ~ /^"engine": "[0-9]+\.[0-9]+\.[0-9]+"$/) {
+      value = substr(line, 12, length(line) - 12); count++;
+      split(value, numbers, ".");
+      for (i = 1; i <= 3; i++) if (numbers[i] ~ /^0[0-9]/) exit 1;
+    }
+  }
+  END { if (count != 1) exit 1; print value }' "$temporary/manifest.json") || fail 'release manifest differs: invalid engine compatibility'
 artifact=$(awk -v target="$target" -v filename="$name" '
   $0 == "    \"" target "\": {" { selected = 1; next }
   selected && /^    }[,]?$/ { selected = 0; next }
@@ -127,7 +135,8 @@ mkdir "$temporary/payload"
 tar -xzf "$temporary/release.tar.gz" -C "$temporary/payload" || fail 'cannot extract release'
 printf 'desen-release 1\nversion %s\nengine %s\ntarget %s\n' "$version" "$engine" "$target" > "$temporary/expected-release"
 cmp -s "$temporary/expected-release" "$temporary/payload/release.txt" || fail 'archive release metadata differs'
-[ "$("$temporary/payload/bin/desen" --version)" = "desen $engine" ] || fail 'native engine version differs'
+[ "$("$temporary/payload/bin/desen" --version)" = "desen $product" ] || fail 'native product version differs'
+[ "$("$temporary/payload/bin/desen" --engine-version)" = "desen-engine $engine" ] || fail 'native engine compatibility differs'
 destination=$prefix/lib/desen/$version/$target
 for directory in "$prefix/bin" "$prefix/lib" "$prefix/lib/desen" "$prefix/lib/desen/$version" "$destination"; do
   [ ! -L "$directory" ] || fail "installation directory is a symbolic link: $directory"

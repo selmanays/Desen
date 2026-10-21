@@ -21,6 +21,7 @@ pub mod hit;
 pub mod input;
 mod links;
 pub mod load;
+pub mod package;
 pub mod pipeline;
 pub mod program;
 mod resizing;

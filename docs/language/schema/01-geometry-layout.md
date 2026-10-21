@@ -1,4 +1,12 @@
+---
+type: specification
+status: current
+scope: core
+---
+
 # data.schema: identity, existence, geometry, layout
+
+Bu belge property’lerin yetkili dil tanımıdır; arayüz kontrolü ve engine şeması buradan beslenir. Tablodaki bir yeteneğin tanımlı olması, bugünkü runtime’da tamamlandığını göstermez.
 
 Bu dosya ontology'nin 01 IDENTITY, 02 EXISTENCE, 03 GEOMETRY ve 04 LAYOUT alanlarının bütün `data.schema` satırlarını ve bu satırlara ait kuralları verir: kimlik, var olma ve görünürlük, konum ve anchor, boyut, transform, coordinate space'ler, flow'lar ve box model. Entry kaydı, class'lar, `none` kuralı, default'lar, shorthand ve coverage, activation, bind leaf'ler, readout'lar, path map'ler ve value range'ler [00-model](00-model.md)'dedir; burada tekrarlanmaz, sadece bu alanlardaki sonuçlar yazılır.
 

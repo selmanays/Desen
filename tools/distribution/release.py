@@ -33,13 +33,21 @@ def regular(path):
 
 
 def build(binary, web, output, release, target):
-    engine = version(release)
+    product = version(release)
+    if product.split(".")[0] != "0":
+        raise ValueError("Desen development releases must use version 0.x.y; stable requires explicit founder authorization")
     if target not in TARGETS:
         raise ValueError("unsupported release target")
     binary_bytes = regular(binary)
     actual = subprocess.check_output([str(binary.resolve()), "--version"], text=True).strip()
-    if actual != f"desen {engine}":
-        raise ValueError("release base version must equal the native engine version")
+    if actual != f"desen {product}":
+        raise ValueError("release base version must equal the native product version")
+    compatibility = subprocess.check_output([str(binary.resolve()), "--engine-version"], text=True).strip()
+    if not compatibility.startswith("desen-engine "):
+        raise ValueError("native engine compatibility version is missing")
+    engine = compatibility.removeprefix("desen-engine ")
+    if version(engine) != engine:
+        raise ValueError("native engine compatibility version must be canonical")
     payload = {"bin/desen": binary_bytes}
     for path in sorted(web.iterdir()):
         if path.name in {"index.html", "desen_shell_web.wasm"} or re.fullmatch(r"[A-Za-z0-9_-]+\.js", path.name):

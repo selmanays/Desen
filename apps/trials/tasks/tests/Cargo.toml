@@ -1,0 +1,45 @@
+["package"]
+"name" = "desen-trial-tests"
+"version" = "0.1.0"
+"edition" = "2024"
+"rust-version" = "1.90"
+"publish" = false
+
+["dev-dependencies"]
+
+["dev-dependencies"."desen-core"]
+"path" = "../.desen/dependencies/source-70d3f170fa9cc8d4/crates/desen-core"
+
+["lints"]
+
+["lints"."rust"]
+"unused_must_use" = "deny"
+
+["lints"."rust"."rust_2018_idioms"]
+"level" = "warn"
+"priority" = -1
+
+["lints"."clippy"]
+"unwrap_used" = "deny"
+"expect_used" = "deny"
+"panic" = "deny"
+"todo" = "deny"
+"unimplemented" = "deny"
+"dbg_macro" = "deny"
+"print_stdout" = "warn"
+"print_stderr" = "warn"
+
+["workspace"]
+"resolver" = "3"
+
+["profile"]
+
+["profile"."dev"]
+"opt-level" = 1
+"debug" = "line-tables-only"
+
+["profile"."release"]
+"opt-level" = 3
+"lto" = true
+"codegen-units" = 1
+"panic" = "abort"

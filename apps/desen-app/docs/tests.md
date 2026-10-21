@@ -1,0 +1,57 @@
+---
+type: guide
+status: current
+scope: desen-app
+---
+
+# App testleri
+
+Bu testler Desen ile yapılmış App'in doğru çalışmasını sınar; App hız hedefi veya genel motorun performans ölçüsü değildir. Komut, kaynak kimliği, profil ve gerçek sonuç birlikte kaydedilir. Genel kapı ve platform/insan kanıt ayrımı [Desen test rehberinde](../.desen/sdk/docs/tests.md) tanımlıdır.
+
+## Girişler
+
+App kökünden, kilitli SDK kurulduktan sonra:
+
+```sh
+sh scripts/check.sh
+```
+
+Dar UI kontrolü aynı App workspace'inde çalışır:
+
+```sh
+CARGO_PROFILE_RELEASE_PANIC=unwind cargo test --offline --locked --release -p desen-app-tests --test app_web
+```
+
+Genel macOS shell kontrolü SDK'ya aittir; çıktı yine App'in kendi target alanına gider:
+
+```sh
+CARGO_TARGET_DIR="$PWD/target" DESEN_WINDOW=1 cargo test --offline --locked --manifest-path .desen/sdk/Cargo.toml -p desen-shell-macos --features native-tests --test smoke
+```
+
+App workspace testleri kendi kapısında release profilde çalışır; aynı uzun başarılı senaryo yeni gerekçe olmadan ikinci kez debug'da koşulmaz. `#[ignore]` authoring/digest veya `DESEN_WINDOW=1` olmadan skipped smoke çalışmış kabul edilmez. Normal ürün build'ine App fixture'ı eklenmez.
+
+| Kaynak | Kapsam |
+| --- | --- |
+| [Backend entegrasyonu](../tests/app.rs) | Hesap/oturum yetkisi, proje kaydı, çatışma, history, export, yayın sahibi ve hedefler |
+| [Adoption](../tests/adoption.rs) | Bütün store/revision/object baytları, metadata, tekrar ve çatışma; UI importundan ayrı migration |
+| [app_web](../tests/acceptance/tests/app_web.rs) | Yeni/açık proje, demo, Page/Template/Layers, seçim, Properties, jestler, undo, Save/history ve Publish |
+| [app_authoring](../tests/acceptance/tests/app_authoring.rs) | Görünür editör kontrollerinden tasarım değişikliği ve gerçek Save; elle çalışan koşucular açık ortam/hesap ister |
+| [app_script](../tests/acceptance/tests/app_script.rs) | Küçük tasarımları aynı editor komutları ve görünür kontrollerle kuran sürücü; ret ve kapsam koruması |
+| [app_digest](../tests/acceptance/tests/app_digest.rs) | Aynı kaynak için belirlenimli senaryo/şema özetleri; tanı amacıyla açık koşu |
+| [app_model](../tests/acceptance/tests/app_model.rs), [app_source](../tests/acceptance/tests/app_source.rs) | App'in genel model üzerindeki compile/eval/runtime/canvas/package beklentileri ve kaynak corpus round-trip/check doğrulamaları |
+| [app_macos](../tests/acceptance/tests/app_macos.rs) | Native ortak oturumla ekransız açılış ve yüklenen kaynak saklama |
+| [app_pixels](../tests/acceptance/tests/app_pixels.rs) | Web/macOS yollarının aynı yoğunluklarda pikselleri |
+| [native smoke](../.desen/sdk/crates/desen-shell-macos/tests/smoke.rs) | Genel shell sürücüsünün gerçek macOS pencere yolu; ayrı küçük fixture ile açılış, IME/pano, çizim, zamanlayıcı, kapanış |
+| [iOS geliştirme fixture'ları](../.desen/sdk/crates/desen-shell-ios/tests/fixtures/native-input.desen) | Gerçek platform girdi/menü/lifecycle gözlemi; otomatik simülatör ve fiziksel insan kabulü ayrı |
+
+`tests/acceptance/tests/model/` ve diğer App'e özel kaynaklar uygulamanın sahibindedir. CLI subprocess beklentileri `tests/acceptance/cli/` altındaki `cli_check` ve `cli_deployment_bindings` hedeflerinde doğrudan çalışır; `DESEN_CLI` test edilecek gerçek çalıştırıcıdır. App kapısı bunu kendi `target/release/desen` çıktısına bağlar. Kök CLI bu dosyaları feature veya `#[path]` ile içermez. Genel native smoke ve fixture'lar shell sahibindedir; `native-tests` kanonik feature, `app-tests` yalnız uyumluluk alias'ıdır. Test sahipliğini düzeltmek assertion, beklenti, süre veya kapsam kaldırma gerekçesi değildir.
+
+Kilit için `python3 -B scripts/bootstrap-sdk.py --verify` kullanılır; büyük JSON dosyasının tamamı agent bağlamına alınmaz. 21 Ekim'de kendi tam kapısı çıkış `0` ve `check: ok` ile bitti; release kabulünde 14 script, 6 source ve 143 web testi geçti. [Tarihli sonuç](archive/source-architecture-2026-10-21.md#son-bağımsız-kapı-ve-normal-ürün-runtimeı) kabul testinin CLI'ını, ayrı normal ürün build'ini ve gerçek runtime denemesini ayırır; önceki export veya eski kök kapı sonuçları bu başarıya taşınmaz.
+
+## Doğruluk ve kabul
+
+Yeni regresyon taban kaynakta gerçek davranış hatasıyla düşmeli. Store/history testlerinde sadece son dosyayı karşılaştırmak yetmez: revision zinciri, object hash/baytları, metadata ve sahiplik de korunur. UI Save ile kaynak/paket eşitliği, dosyayı elle yazıp history ekleyerek taklit edilmez.
+
+Agentın geçti dediği kontrol kurucunun [insan kutularını](human-run.md) işaretlemez. Simülatör sonucu fiziksel iPhone sonucu değildir. Pencere koşusunun süreleri tanı içindir; App hız ölçümü olarak değerlendirilmez. Açık iOS/IME/font ve ticari mobil sınırlar [platform kararında](../.desen/sdk/docs/decisions/native-shell-publication.md) kalır.
+
+16 Ekim'de kaldırılan tam kendi-arayüzünden self-rebuild hattı ve App hız kapıları geri getirilmez. App'in kendi içinde yapılabilirliği hedefi korunur; mevcut authoring ve küçük paket testleri tam self-rebuild kanıtı diye sunulmaz.

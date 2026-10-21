@@ -1,33 +1,9 @@
-//! `expand` (spec 08 §9.1–§9.2): the canvas tree of the playground's and
-//! the Tasks trial's pages, and what each field of the scope changes.
-
-use std::path::{Path, PathBuf};
+//! `expand` (spec 08 §9.1–§9.2): independent authored fixtures and each scope field.
 
 use super::*;
-use crate::base::archive::archive_folder;
 use crate::eval::package_map::package_value;
 use crate::syntax::document::Content;
 use crate::value::Record;
-
-fn repo(path: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(path)
-}
-
-/// The `desen::Package` of a package folder, as `parse-package` reads it.
-fn document(path: &str) -> Value {
-    let archive = archive_folder(&repo(path)).unwrap_or_else(|e| panic!("{path}: {e}"));
-    let files: Vec<(String, Content)> = archive
-        .into_entries()
-        .into_iter()
-        .map(|entry| {
-            let content = Content::from_bytes(&entry.path, entry.bytes);
-            (entry.path, content)
-        })
-        .collect();
-    let folder = crate::syntax::read_folder(files, &[]);
-    assert!(folder.diagnostics.is_empty(), "{:?}", folder.diagnostics);
-    package_value(&folder)
-}
 
 const MANIFEST: &str =
     "desen 1\n\npackage test/app\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: home\n";
@@ -40,14 +16,6 @@ fn texts(files: &[(&str, &str)]) -> Value {
     let folder = crate::syntax::read_folder(all, &[]);
     assert!(folder.diagnostics.is_empty(), "{:?}", folder.diagnostics);
     package_value(&folder)
-}
-
-fn playground() -> Value {
-    document("app/project/desen.package")
-}
-
-fn tasks() -> Value {
-    document("trials/tasks/tasks.desen")
 }
 
 /// A scope with every field empty, the clock at 1000 and the seed 7: the
@@ -181,394 +149,11 @@ fn every_diagnostic(root: &Value) -> Vec<String> {
     all(root).iter().flat_map(|n| diagnostics(n).into_iter().map(move |d| format!("{} {d}", id(n)))).collect()
 }
 
-const PLAYGROUND: &str = "pages/playground.dsn#playground";
-const WORKSPACE: &str = "templates/editor-workspace.dsn#editor-workspace";
-
-/// The playground's root as a canvas draws its main example, `empty`: its
-/// identity carries the example's name (08 §6.2 item 2).
-const EMPTY: &str = "pages/playground.dsn#playground[empty]";
-const EDITOR: &str = "pages/playground.dsn#playground[in-use]";
-
-fn editor_path(root: &str, path: &str) -> String {
-    format!("{root}/editor/.{path}")
-}
-
 fn text(value: &str) -> Value {
     Value::text(value)
 }
 
-/// The nodes whose id starts with `prefix` and has no further `/`.
-fn copies(root: &Value, prefix: &str) -> Vec<Value> {
-    all(root)
-        .into_iter()
-        .filter(|n| id(n).strip_prefix(prefix).is_some_and(|rest| !rest.contains('/')))
-        .collect()
-}
-
-/// The scope with the playground's own document in its `$document`: no
-/// canvas opens a project itself (08 §9.1 item 3), so a test gives it one.
-fn opened() -> Scope {
-    Scope {
-        example: Some("in-use"),
-        states: vec![
-            (format!("{EDITOR}@state.local:$document"), playground()),
-            (format!("{EDITOR}/editor@state.local:$page"), text("templates/editor-workspace.dsn")),
-        ],
-        ..scope()
-    }
-}
-
-/// Opening a project is an act of the running editor (08 §8.11), and
-/// nothing runs on a canvas (08 §9.1 item 3): the playground screen opened
-/// with its defaults, as the viewer's canvas opens it, has the empty
-/// document. Its Pages and Layers list nothing and its board draws
-/// nothing, so it nests no canvas and no node reports R7213
-/// (07 §16 EMBED_DEPTH); its own design still draws.
-#[test]
-fn the_playground_on_a_canvas_opens_no_project() {
-    let root = expand(&playground(), "playground", &scope());
-    assert_eq!(every_diagnostic(&root), Vec::<String>::new());
-    for rows in ["sidebar/pages-panel/page[", "sidebar/layers-panel/layer[", "stage/workspace/board["] {
-        assert!(copies(&root, &editor_path(EMPTY, rows)).is_empty(), "no {rows}…]");
-    }
-    let no_account = Scope {
-        example: Some("empty"),
-        states: vec![(format!("{EMPTY}@state.local:$account"), Value::None)],
-        ..scope()
-    };
-    let root = expand(&playground(), "playground", &no_account);
-    assert_eq!(
-        property(&node(&root, &format!("{EMPTY}/session-status/message")), "content.text.value"),
-        Some(text("Open a project from your account."))
-    );
-}
-
-/// 08 §8.2 item 1: the playground screen, opened with its own document in
-/// its state, has every value its expressions, instances and `each` lines
-/// give, and no diagnostic.
-#[test]
-fn the_playground_screen_expands() {
-    let root = expand(&playground(), "playground", &opened());
-    assert_eq!(every_diagnostic(&root), Vec::<String>::new());
-    assert_eq!(field(&root, "source"), text(PLAYGROUND));
-    assert_eq!(field(&root, "template"), Value::None);
-    // The toolbar's `tool-button` instance.
-    let select = node(&root, &editor_path(EDITOR, "stage/toolbar/.select"));
-    assert_eq!(field(&select, "template"), text("tool-button"));
-    assert_eq!(
-        property(&node(&root, &editor_path(EDITOR, "stage/toolbar/.select/.label")), "content.text.value"),
-        Some(text("Select"))
-    );
-    assert_eq!(property(&select, "accessibility.state.pressed"), Some(Value::Boolean(true)));
-    // Authoring pages and reusable definitions have separate lists; the
-    // explicitly selected shared editor definition is open.
-    let pages = copies(&root, &editor_path(EDITOR, "sidebar/pages-panel/page["));
-    let names: Vec<Value> = pages.iter().map(|n| node(&root, &format!("{}/.body/name", id(n)))).collect();
-    let labels: Vec<Option<Value>> = names.iter().map(|n| property(n, "accessibility.label")).collect();
-    assert_eq!(labels, ["demo", "login", "playground", "projects"].map(|name| Some(text(name))));
-    assert_eq!(field(&pages[0], "source"), text(&format!("{WORKSPACE}/sidebar/pages-panel/page")));
-    assert_eq!(field(&names[0], "source"), text("templates/page-item.dsn#page-item/body/name"));
-    for name in &names {
-        assert_eq!(property(name, "accessibility.state.current"), Some(Value::Boolean(false)));
-    }
-    let templates = copies(&root, &editor_path(EDITOR, "sidebar/templates-panel/template["));
-    assert_eq!(templates.len(), 17);
-    for template in templates {
-        let name = node(&root, &format!("{}/.body/name", id(&template)));
-        assert_eq!(
-            property(&name, "accessibility.state.current"),
-            Some(Value::Boolean(id(&template).ends_with("[\"editor-workspace\"]")))
-        );
-    }
-    // Nothing is selected: the Properties panel is not mounted and has
-    // neither properties nor children.
-    let panel = node(&root, &editor_path(EDITOR, "properties-panel"));
-    assert_eq!(field(&panel, "mounted"), Value::Boolean(false));
-    assert!(children(&panel).is_empty());
-    assert_eq!(field(&panel, "properties"), Value::record(Record::new()));
-    // The board draws the shared editor definition from a nested
-    // `expand` for each of its examples: each id is that canvas's root,
-    // with the width and height authored in the example's arguments.
-    let boards = copies(&root, &editor_path(EDITOR, "stage/workspace/board["));
-    let ids: Vec<Option<Value>> = boards.iter().map(|b| property(b, "identity.id")).collect();
-    assert_eq!(
-        ids,
-        [Some(text(&format!("{WORKSPACE}[empty]"))), Some(text(&format!("{WORKSPACE}[in-use]")))]
-    );
-    for board in &boards {
-        assert_eq!(field(board, "template"), text("node-view"));
-        assert_eq!(property(board, "geometry.size.width"), Some(Value::Number(1440.0)));
-        assert_eq!(property(board, "geometry.size.height"), Some(Value::Number(900.0)));
-    }
-    // Groups open into their leaves.
-    let sidebar = node(&root, &editor_path(EDITOR, "sidebar/pages-panel"));
-    assert_eq!(property(&sidebar, "layout.distribution.padding.start"), Some(Value::Number(8.0)));
-    assert_eq!(property(&sidebar, "layout.distribution.padding"), None);
-}
-
-/// 08 §8.2 item 1, 03 §6: each template opens alone, from its main
-/// example, whose name is its root's step (08 §6.2 item 2).
-#[test]
-fn each_playground_template_expands_from_its_example() {
-    let document = playground();
-    for (template, step, child, path, value) in [
-        ("page-item", "[page]", Some("body/name/label"), "input.value", text("home")),
-        ("layer-row", "[thing]", Some("name"), "input.value", text("sidebar")),
-        ("property-row", "[written]", Some("name"), "content.text.value", text("appearance.fill.color")),
-        ("properties-panel", "[selected]", Some("title"), "content.text.value", text("Properties")),
-        ("tool-button", "[inactive]", Some("label"), "content.text.value", text("Button")),
-        ("node-view", "", None, "identity.id", text("example")),
-    ] {
-        let root = expand(&document, template, &scope());
-        assert_eq!(every_diagnostic(&root), Vec::<String>::new(), "{template}");
-        let identity = format!("templates/{template}.dsn#{template}{step}");
-        assert_eq!(id(&root), identity);
-        assert_eq!(field(&root, "mounted"), Value::Boolean(true), "{template}");
-        let at = match child {
-            Some(child) => node(&root, &format!("{identity}/{child}")),
-            None => root.clone(),
-        };
-        assert_eq!(property(&at, path), Some(value), "{template}");
-    }
-    let view = expand(&document, "node-view", &scope());
-    assert_eq!(property(&view, "geometry.size.width"), Some(Value::Number(100.0)));
-    assert_eq!(
-        property(&view, "appearance.fill.color"),
-        Some(Value::Color(crate::value::Color { r: 0xD9, g: 0xD9, b: 0xD9, a: 255 }))
-    );
-}
-
-/// 03 §6, 08 §9.5: every page of the playground names the states a
-/// designer needs to see as examples, in this order, and each one draws
-/// without a diagnostic. The node-view keeps its one unnamed example: its
-/// recursive instance draws each node once.
-#[test]
-fn every_playground_page_draws_each_of_its_examples() {
-    let document = playground();
-    for (page, names) in [
-        ("layer-row", &["thing", "selected", "nested", "instance", "undrawn", "collapsed", "expanded"][..]),
-        ("node-view", &[][..]),
-        ("example-editor", &["parameters", "hover"][..]),
-        ("page-item", &["page", "current", "deleting"][..]),
-        ("playground", &["empty", "in-use"][..]),
-        ("editor-workspace", &["empty", "in-use"][..]),
-        ("properties-panel", &["selected"][..]),
-        ("property-group", &["closed", "open"][..]),
-        (
-            "property-row",
-            &[
-                "written",
-                "empty",
-                "read-only",
-                "invalid",
-                "refused",
-                "name",
-                "key",
-                "boolean",
-                "options",
-                "options-hover",
-                "color",
-                "color-empty",
-            ][..],
-        ),
-        (
-            "selection-mark",
-            &["frame", "hover", "point", "template", "instance", "instance-child", "instance-child-hover"][..],
-        ),
-        ("tool-button", &["inactive", "active", "disabled"][..]),
-        ("toolbar", &["select", "add", "deletable"][..]),
-    ] {
-        let (examples, _) = crate::runtime::canvas::examples(&document, &target(&document, page)).unwrap();
-        let expected: Vec<Value> = if names.is_empty() {
-            vec![Value::None]
-        } else {
-            names.iter().map(|n| Value::symbol(n)).collect()
-        };
-        assert_eq!(examples, Value::list(expected), "{page}");
-        for name in names {
-            let root = expand(&document, page, &Scope { example: Some(name), ..scope() });
-            assert_eq!(every_diagnostic(&root), Vec::<String>::new(), "{page}[{name}]");
-            assert!(id(&root).ends_with(&format!("#{page}[{name}]")), "{}", id(&root));
-        }
-    }
-}
-
-/// 03 §6 item 5: the property-row page shows what the editor says, not
-/// made-up text. `invalid` holds its text and the first error `check-value`
-/// gives for it; `refused` holds its text and the reason `run-command`
-/// gives for it on a thing that is not a template file's root, as the
-/// playground shows it (its first diagnostic's message). Both show it in
-/// red under a red field.
-#[test]
-fn the_property_row_examples_hold_the_editors_own_messages() {
-    let document = playground();
-    let checked = crate::check::check_value("appearance.fill.color", "#0D99FZ");
-    let error = checked.diagnostics.iter().find(|d| d.is_error()).unwrap().message.clone();
-    let command = record(&[
-        ("op", Value::symbol("set")),
-        ("target", text(&format!("{WORKSPACE}/sidebar@structure.template"))),
-        ("value", Value::Boolean(true)),
-    ]);
-    let (done, _) = crate::editor::run_command(&document, &command, None, None).unwrap();
-    assert_ne!(field(&done, "refusal"), Value::None);
-    let refusal = field(&items(&field(&done, "diagnostics"))[0], "message");
-    let red = Value::Color(crate::value::Color { r: 0xF2, g: 0x48, b: 0x22, a: 255 });
-    for (name, shown, message) in [("invalid", "#0D99FZ", text(&error)), ("refused", "true", refusal)] {
-        let root = expand(&document, "property-row", &Scope { example: Some(name), ..scope() });
-        let at =
-            |child: &str| node(&root, &format!("templates/property-row.dsn#property-row[{name}]/{child}"));
-        assert_eq!(property(&at("field/text"), "input.value"), Some(text(shown)), "{name}");
-        assert_eq!(property(&at("field"), "appearance.border.color"), Some(red.clone()), "{name}");
-        assert_eq!(field(&at("error"), "mounted"), Value::Boolean(true), "{name}");
-        assert_eq!(property(&at("error"), "content.text.value"), Some(message), "{name}");
-    }
-}
-
-/// 03 §6: the tool-button page shows a disabled button as the toolbar's
-/// Delete is with nothing to delete: not enabled, and its text muted,
-/// beside the dark text of an enabled one.
-#[test]
-fn the_disabled_tool_button_example_is_muted() {
-    let document = playground();
-    let color = |r: u8, g: u8, b: u8| Value::Color(crate::value::Color { r, g, b, a: 255 });
-    for (name, label, enabled, fill) in [
-        ("inactive", "Button", true, color(0x1E, 0x1E, 0x1E)),
-        ("active", "Button", true, color(0xFF, 0xFF, 0xFF)),
-        ("disabled", "Button", false, color(0xB3, 0xB3, 0xB3)),
-    ] {
-        let root = expand(&document, "tool-button", &Scope { example: Some(name), ..scope() });
-        let text_node = node(&root, &format!("{}/label", id(&root)));
-        assert_eq!(property(&text_node, "content.text.value"), Some(text(label)), "{name}");
-        assert_eq!(property(&root, "existence.enabled"), Some(Value::Boolean(enabled)), "{name}");
-        assert_eq!(property(&text_node, "content.text.fill"), Some(fill), "{name}");
-    }
-}
-
-/// 03 §6: the properties-panel page draws its one example, `selected`: the
-/// title, the Name row with the thing's name, then its rows in order, each
-/// a property-row showing its text; the refused row shows the reason
-/// `run-command` gives for making a thing that is not a template file's
-/// root a template, in red under a red field, and no other row shows one.
-#[test]
-fn the_properties_panel_example_shows_a_selected_things_rows() {
-    let document = playground();
-    let command = record(&[
-        ("op", Value::symbol("set")),
-        ("target", text(&format!("{WORKSPACE}/sidebar@structure.template"))),
-        ("value", Value::Boolean(true)),
-    ]);
-    let (done, _) = crate::editor::run_command(&document, &command, None, None).unwrap();
-    let refusal = field(&items(&field(&done, "diagnostics"))[0], "message");
-    let root = expand(&document, "properties-panel", &Scope { example: Some("selected"), ..scope() });
-    assert_eq!(every_diagnostic(&root), Vec::<String>::new());
-    let panel = "templates/properties-panel.dsn#properties-panel[selected]";
-    assert_eq!(property(&root, "geometry.size.width"), Some(Value::Number(320.0)));
-    let name = node(&root, &format!("{panel}/name/.field/text"));
-    assert_eq!(property(&name, "input.value"), Some(text("featured")));
-    let groups = copies(&root, &format!("{panel}/group["));
-    assert_eq!(
-        groups.iter().map(id).collect::<Vec<_>>(),
-        [
-            format!("{panel}/group[\"arguments\"]"),
-            format!("{panel}/group[\"geometry\"]"),
-            format!("{panel}/group[\"appearance\"]"),
-            format!("{panel}/group[\"events\"]"),
-            format!("{panel}/group[\"structure\"]"),
-        ]
-    );
-    let mut rows = Vec::new();
-    for group in &groups {
-        let expanded = id(group).ends_with("[\"arguments\"]") || id(group).ends_with("[\"structure\"]");
-        assert_eq!(
-            property(&node(&root, &format!("{}/.header", id(group))), "accessibility.state.expanded"),
-            Some(Value::Boolean(expanded))
-        );
-        rows.extend(
-            copies(&root, &format!("{}/.row[", id(group)))
-                .into_iter()
-                .filter(|r| property(r, "existence.visible") == Some(Value::Boolean(true))),
-        );
-    }
-    let labels: Vec<Option<Value>> = rows
-        .iter()
-        .map(|r| property(&node(&root, &format!("{}/.name", id(r))), "content.text.value"))
-        .collect();
-    let expected = ["title", "structure.template", "structure.instance"];
-    assert_eq!(labels, expected.map(|l| Some(text(l))));
-    let shown: Vec<Option<Value>> = rows
-        .iter()
-        .map(|r| property(&node(&root, &format!("{}/.field/text", id(r))), "input.value"))
-        .collect();
-    let values = ["\"Featured\"", "true", "card"];
-    assert_eq!(shown, values.map(|v| Some(text(v))));
-    let red = Value::Color(crate::value::Color { r: 0xF2, g: 0x48, b: 0x22, a: 255 });
-    for row in &rows {
-        let refused = id(row).ends_with("[\"structure.template\"]");
-        let error = node(&root, &format!("{}/.error", id(row)));
-        assert_eq!(field(&error, "mounted"), Value::Boolean(refused), "{}", id(row));
-        let border = property(&node(&root, &format!("{}/.field", id(row))), "appearance.border.color");
-        assert_eq!(border == Some(red.clone()), refused, "{}", id(row));
-        if refused {
-            assert_eq!(property(&error, "content.text.value"), Some(refusal.clone()));
-        }
-    }
-}
-
-/// 08 §6.2, §9.2: node ids are the runtime identities the engine gives the
-/// same things when it runs the package, the drawn root's example step
-/// aside. The running app explicitly chooses its package through Open
-/// project, which a canvas never does; given that document in its state, the canvas
-/// mounts the same things, down to the editor its board draws once for
-/// each example.
-#[test]
-fn node_ids_are_the_runtime_identities() {
-    let mut h = super::playground::launch();
-    let owner = h.rt.root().expect("the active Editor destination");
-    assert_eq!(h.rt.identity(owner).as_deref(), Some("screens/playground.dsn#playground"));
-    let under_owner = |mut thing| loop {
-        if thing == owner {
-            return true;
-        }
-        let Some(parent) = h.rt.parent(thing) else { return false };
-        thing = parent;
-    };
-    let things = h.rt.things();
-    assert!(
-        things.iter().any(|thing| {
-            thing.parent.is_none()
-                && thing.identity.as_ref() == "screens/projects.dsn#projects"
-                && !under_owner(thing.thing)
-        }),
-        "the project list remains mounted below the Editor"
-    );
-    let running: Vec<String> = things
-        .iter()
-        .filter(|thing| under_owner(thing.thing))
-        .map(|thing| thing.identity.to_string())
-        .collect();
-    let mut preview = opened();
-    preview.states.push((format!("{EDITOR}@state.local:$cloud"), h.state(owner, "cloud")));
-    let root = expand(&playground(), "playground", &preview);
-    let mounted: Vec<String> =
-        all(&root).iter().filter(|n| field(n, "mounted") == Value::Boolean(true)).map(id).collect();
-    let stepless: Vec<String> = mounted
-        .iter()
-        .map(|id| format!("screens/playground.dsn#playground{}", id.strip_prefix(EDITOR).unwrap()))
-        .collect();
-    assert_eq!(stepless, running);
-    // Each of the board's copies draws the root of one example and a thing
-    // under it each other mounted node of that example as a canvas opens
-    // it.
-    for example in ["empty", "in-use"] {
-        let key = format!("[\"templates%2Feditor-workspace.dsn%23editor-workspace%5B{example}%5D\"]");
-        let board = format!("{}{key}/", editor_path(EDITOR, "stage/workspace/board"));
-        let drawn = mounted.iter().filter(|id| id.starts_with(&board)).count();
-        let page = expand(&playground(), "editor-workspace", &Scope { example: Some(example), ..scope() });
-        let nodes = all(&page).iter().filter(|n| field(n, "mounted") == Value::Boolean(true)).count();
-        assert_eq!(drawn + 1, nodes, "{example}");
-    }
-}
-
+/// Borrowed enumeration preserves every authored occurrence without copying trees.
 #[test]
 fn borrowed_canvas_enumeration_keeps_every_occurrence_without_traversal_copies() {
     use crate::runtime::canvas::{take_tree_clones, with_owned_tree};
@@ -980,57 +565,6 @@ fn canvas_cache_keeps_dependency_inputs() {
     assert_eq!(crate::runtime::canvas::COMPILE_PRINTS.with(std::cell::Cell::get), before + 1);
 }
 
-const TASKS: &str = "pages/tasks-app.dsn#tasks-app";
-
-fn mounted_state(root: &Value) -> Vec<(&'static str, bool)> {
-    ["loading", "empty", "failed", "list"]
-        .into_iter()
-        .map(|name| (name, field(&node(root, &format!("{TASKS}/{name}")), "mounted") == Value::Boolean(true)))
-        .collect()
-}
-
-fn task(id: &str, title: &str) -> Value {
-    record(&[("id", text(id)), ("title", text(title))])
-}
-
-/// 08 §9.1 item 3: a data source's value and status come from the scope,
-/// and `scope.statuses` switches the Tasks list between its four states.
-#[test]
-fn scope_statuses_switch_the_tasks_list() {
-    let document = tasks();
-    let only = |name: &str, root: &Value| {
-        mounted_state(root).into_iter().filter(|(_, m)| *m).map(|(n, _)| n).collect::<Vec<_>>() == [name]
-    };
-    // No sample and no data: the empty value, so `empty`.
-    let root = expand(&document, "tasks-app", &scope());
-    assert_eq!(every_diagnostic(&root), Vec::<String>::new());
-    assert!(only("empty", &root), "{:?}", mounted_state(&root));
-    let status = |s: &str| Scope { statuses: vec![("tasks", Value::symbol(s))], ..scope() };
-    assert!(only("loading", &expand(&document, "tasks-app", &status("loading"))));
-    let failed = expand(&document, "tasks-app", &status("error"));
-    assert!(only("failed", &failed));
-    // Without a sample the error is the sample's default, kind `unknown`.
-    let reason = node(&failed, &format!("{TASKS}/failed/reason"));
-    assert_eq!(property(&reason, "content.text.value"), Some(text("Tasks could not be loaded.")));
-    // Data makes the source `ready`; each task is a row.
-    let data = Scope {
-        data: vec![("tasks", Value::list(vec![task("t1", "Milk"), task("t2", "Bread")]))],
-        ..scope()
-    };
-    let ready = expand(&document, "tasks-app", &data);
-    assert!(only("list", &ready));
-    let rows = copies(&ready, &format!("{TASKS}/list/row["));
-    let titles: Vec<Option<Value>> = rows.iter().map(|n| property(n, "content.text.value")).collect();
-    assert_eq!(titles, [Some(text("Milk")), Some(text("Bread"))]);
-    assert_eq!(id(&rows[0]), format!("{TASKS}/list/row[\"t1\"]"));
-    // A forced status wins over the value.
-    let forced = Scope { statuses: vec![("tasks", Value::symbol("empty"))], ..data };
-    assert!(only("empty", &expand(&document, "tasks-app", &forced)));
-    // Handle states are `none`: the Add button reads "Add".
-    let add = node(&ready, &format!("{TASKS}/form/add"));
-    assert_eq!(property(&add, "content.text.value"), Some(text("Add")));
-}
-
 const SOURCED: &[(&str, &str)] = &[
     (
         "contract.dsn",
@@ -1085,16 +619,6 @@ fn sources_take_their_samples() {
     let root = expand(&document, "home", &data);
     assert_eq!(value(&root, "first", "content.text.value"), Some(text("none")));
     assert_eq!(value(&root, "status", "content.text.value"), Some(text("empty")));
-}
-
-/// 08 §9.1 item 1: `scope.arguments` gives the root's parameters before
-/// `structure.example`.
-#[test]
-fn scope_arguments_come_before_the_example() {
-    let arguments = Scope { arguments: vec![("label", text("Drafts"))], ..scope() };
-    let root = expand(&playground(), "page-item", &arguments);
-    let name = node(&root, "templates/page-item.dsn#page-item[page]/body/name/label");
-    assert_eq!(property(&name, "input.value"), Some(text("Drafts")));
 }
 
 /// A tab template with two named examples: `inactive`, the main one, and
@@ -1383,48 +907,6 @@ fn a_required_parameter_without_a_value_leaves_the_root_empty() {
     assert!(diagnostics(&root).iter().any(|d| d.starts_with("D3804")), "{:?}", diagnostics(&root));
     // The default still gives `$title`.
     assert_eq!(property(&root, "content.text.value"), Some(text("Card")));
-}
-
-/// 08 §9.1 item 3: `scope.states` gives a local its value by runtime
-/// identity; a Properties panel opens once something is selected.
-#[test]
-fn scope_states_give_locals_their_values() {
-    let selected =
-        record(&[("id", text(&format!("{WORKSPACE}/sidebar"))), ("canvas", Value::Boolean(false))]);
-    let mut states = opened();
-    states.states.extend([
-        (format!("{EDITOR}/editor@state.local:$page"), text("templates/tool-button.dsn")),
-        (format!("{EDITOR}/editor@state.local:$selection"), selected),
-    ]);
-    let root = expand(&playground(), "playground", &states);
-    assert_eq!(every_diagnostic(&root), Vec::<String>::new());
-    let page =
-        node(&root, &editor_path(EDITOR, "sidebar/templates-panel/template[\"tool-button\"]/.body/name"));
-    assert_eq!(property(&page, "accessibility.state.current"), Some(Value::Boolean(true)));
-    let board = node(
-        &root,
-        &editor_path(
-            EDITOR,
-            "stage/workspace/board[\"templates%2Ftool-button.dsn%23tool-button%5Binactive%5D\"]",
-        ),
-    );
-    assert_eq!(property(&board, "accessibility.label"), Some(text("Button")));
-    let panel = node(&root, &editor_path(EDITOR, "properties-panel"));
-    assert_eq!(field(&panel, "mounted"), Value::Boolean(true));
-    // One row per assignable entry of the engine's `data.schema`.
-    let groups = copies(&root, &editor_path(EDITOR, "properties-panel/.group["));
-    assert!(groups.len() > 10);
-    let rows: Vec<_> = groups.iter().flat_map(|g| copies(&root, &format!("{}/.row[", id(g)))).collect();
-    assert!(rows.len() > 100);
-    // A value that does not fit the local's type is reported and the
-    // default is used.
-    let mut wrong = opened();
-    wrong.states.push((format!("{EDITOR}/editor@state.local:$page"), Value::Number(3.0)));
-    let root = expand(&playground(), "playground", &wrong);
-    let editor = node(&root, &format!("{EDITOR}/editor"));
-    assert!(diagnostics(&editor).iter().any(|d| d.starts_with("R7006")), "{:?}", diagnostics(&editor));
-    let page = node(&root, &editor_path(EDITOR, "sidebar/pages-panel/page[\"login\"]/.body/name"));
-    assert_eq!(property(&page, "accessibility.state.current"), Some(Value::Boolean(true)));
 }
 
 /// 08 §9.1 item 7, 07 §16 EMBED_DEPTH: an `expand` evaluated on a canvas
@@ -2338,22 +1820,7 @@ fn a_missing_argument_takes_the_zero_value() {
 /// 08 §9.1 item 3, 05 §3.5: a handle state comes from `scope.states`, and a
 /// source reaches a template through a `source<T>` parameter.
 #[test]
-fn handles_and_sources_are_values_of_their_fields() {
-    let pending = record(&[
-        ("id", text("h1")),
-        ("status", Value::symbol("pending")),
-        ("progress", Value::None),
-        ("result", Value::None),
-        ("last", Value::None),
-        ("error", Value::None),
-    ]);
-    let states = Scope { states: vec![(format!("{TASKS}@state.local:$saving"), pending)], ..scope() };
-    let root = expand(&tasks(), "tasks-app", &states);
-    assert_eq!(every_diagnostic(&root), Vec::<String>::new());
-    let add = node(&root, &format!("{TASKS}/form/add"));
-    assert_eq!(property(&add, "content.text.value"), Some(text("Adding…")));
-    assert_eq!(property(&add, "existence.enabled"), Some(Value::Boolean(false)));
-
+fn sources_reach_template_parameters() {
     let mut files = SOURCED.to_vec();
     files.push((
         "templates/list-count.dsn",
@@ -2528,21 +1995,55 @@ fn a_kept_drawing_follows_edits_as_opening_them_would() {
     assert_eq!(crate::runtime::canvas::UNFOLLOWED.with(|why| why.take()), [Mount, Mount, Document]);
 }
 
-/// The App's Properties panel drawn while property-row's own lines change:
+/// Several independent reusable templates, repeated instances and examples.
+/// The private work/memory checks use this fixture without a consumer package.
+fn editable_document() -> Value {
+    let mut files = vec![(
+        "screens/home.dsn".to_string(),
+        "thing home\n\n  thing workspace\n    structure.instance: workspace\n".to_string(),
+    )];
+    for name in ["workspace", "panel", "group", "row", "toolbar", "button", "layer", "mark", "grip"] {
+        let mut source = format!(
+            "thing {name}\n  structure.template: true\n  structure.example: [{{ name: empty }}, {{ name: in-use }}]\n  layout.distribution.gap: 2\n  layout.distribution.padding.vertical: 4\n  appearance.fill.color: #F0F0F0\n  accessibility.label: \"{{self.geometry.space.bounds(viewport).width}}\"\n"
+        );
+        for index in 0..8 {
+            source.push_str(&format!("\n  thing cell{index}\n    geometry.size.width: {}\n    geometry.size.height: {}\n    layout.distribution.gap: {}\n    layout.distribution.padding.vertical: {}\n    appearance.fill.color: #00FF00\n    content.text.value: \"cell{index}\"\n", 30 + index, 20 + index, 1 + index, 2 + index));
+        }
+        source.push_str("\n  thing conditional\n    existence.mounted: @cell0.content.text.value != \"\"\n    content.text.value: \"Visible\"\n");
+        for (parent, children) in [
+            ("panel", &["group", "row"][..]),
+            ("group", &["row"]),
+            ("toolbar", &["button"]),
+            ("mark", &["grip"]),
+            ("workspace", &["panel", "toolbar", "layer", "mark"]),
+        ] {
+            if name == parent {
+                for (index, child) in children.iter().enumerate() {
+                    source.push_str(&format!("\n  thing instance{index}\n    structure.instance: {child}\n"));
+                }
+            }
+        }
+        files.push((format!("templates/{name}.dsn"), source));
+    }
+    let borrowed: Vec<_> = files.iter().map(|(path, source)| (path.as_str(), source.as_str())).collect();
+    let document = texts(&borrowed);
+    let written = crate::eval::package_map::written_value(&document).unwrap();
+    let normal = crate::syntax::normal::normalize_package(&written.package);
+    let Value::Record(original) = document else { panic!("a document") };
+    crate::eval::package_map::with_package(&original, &normal)
+}
+
+/// A panel drawn while its reusable row's own lines change:
 /// every row is an instance, and each edit updates the kept drawing.
 #[test]
 fn the_properties_panel_follows_edits_to_its_rows_template() {
     let edits = [
-        ("templates/property-row.dsn#property-row@layout.distribution.gap", Value::Number(3.0)),
-        ("templates/property-row.dsn#property-row@layout.distribution.padding.vertical", Value::Number(6.0)),
+        ("templates/row.dsn#row@layout.distribution.gap", Value::Number(3.0)),
+        ("templates/row.dsn#row@layout.distribution.padding.vertical", Value::Number(6.0)),
     ]
     .map(|(line, value)| (line.to_string(), value));
-    let opened = follow_edits(
-        playground(),
-        "properties-panel",
-        &Scope { example: Some("selected"), ..scope() },
-        &edits,
-    );
+    let opened =
+        follow_edits(editable_document(), "panel", &Scope { example: Some("in-use"), ..scope() }, &edits);
     assert_eq!(opened, [false, false], "an edited value opened the panel's tree again");
 }
 
@@ -2867,23 +2368,23 @@ fn changed_constants(document: &Value, file: &str) -> Vec<(String, Value)> {
     out
 }
 
-/// 08 §9.1, the App's own templates: every simple constant value of a
+/// 08 §9.1, reusable templates: every simple constant value of a
 /// drawn template and of the templates it instantiates, changed one by
 /// one through the editor's `set`, gives the kept drawing what opening
 /// the new document gives. Refused edits are left out; value changes that
 /// no mount read update in place, and the others open the tree again only
 /// for a mount read or a line lowered elsewhere.
 #[test]
-fn the_apps_templates_follow_every_constant_edit_as_opening_them_would() {
+fn reusable_templates_follow_every_constant_edit_as_opening_them_would() {
     let pairs: [(&str, &[&str]); 4] = [
-        ("properties-panel", &["properties-panel", "property-group", "property-row"]),
-        ("toolbar", &["toolbar", "tool-button"]),
-        ("layer-row", &["layer-row"]),
-        ("selection-mark", &["selection-mark", "selection-handle"]),
+        ("panel", &["panel", "group", "row"]),
+        ("toolbar", &["toolbar", "button"]),
+        ("layer", &["layer"]),
+        ("mark", &["mark", "grip"]),
     ];
     let mut in_place = 0;
     for (root, files) in pairs {
-        let mut document = playground();
+        let mut document = editable_document();
         let edits: Vec<(String, Value)> =
             files.iter().flat_map(|file| changed_constants(&document, file)).collect();
         let accepted: Vec<(String, Value)> = edits
@@ -2900,7 +2401,7 @@ fn the_apps_templates_follow_every_constant_edit_as_opening_them_would() {
             })
             .collect();
         crate::runtime::canvas::UNFOLLOWED.with(|why| why.borrow_mut().clear());
-        let opened = follow_edits(playground(), root, &scope(), &accepted);
+        let opened = follow_edits(editable_document(), root, &scope(), &accepted);
         in_place += opened.iter().filter(|opened| !**opened).count();
         // Each edit that opened the tree again did so because a mount read
         // it or its line is lowered elsewhere, never for another reason.
@@ -2919,17 +2420,23 @@ fn the_apps_templates_follow_every_constant_edit_as_opening_them_would() {
 /// result, so the next command starts from it.
 #[test]
 fn a_check_after_an_edit_prepares_only_the_file_it_changed() {
-    let mut document = playground();
+    let mut document = editable_document();
     let prepared = || crate::check::PREPARED_FILES.with(std::cell::Cell::get);
     crate::check::clear_cache();
     crate::editor::clear_cache();
+    // Opening the editor validates its initial document. Measure the edits
+    // after that preparation, just as commands on a running editor do.
+    let select = record(&[("op", Value::symbol("select"))]);
+    let (opened, _) = crate::editor::run_command(&document, &select, None, None).unwrap();
+    assert_eq!(field(&opened, "refusal"), Value::None);
+    assert!(field(&opened, "document").same(&document));
     // The constant edits that change the document: a gray color, for one,
     // turns into itself. Each starts from the result of the one before.
     let mut counts = Vec::new();
     let mut walks = Vec::new();
     let mut hashes = Vec::new();
     let hashed = || crate::check::HASHED_TEXT.with(std::cell::Cell::get);
-    for (line, value) in changed_constants(&document, "editor-workspace") {
+    for (line, value) in changed_constants(&document, "workspace") {
         let command = record(&[("op", Value::symbol("set")), ("target", text(&line)), ("value", value)]);
         let before = prepared();
         let walked = crate::check::WALKED_FILES.with(std::cell::Cell::get);
@@ -2970,18 +2477,18 @@ fn a_check_after_an_edit_prepares_only_the_file_it_changed() {
 
 /// 08 §8.1 item 3: a check that reuses the files of the check before gives
 /// what a whole check gives, and its files what the whole document gave,
-/// for every constant edit of some of the App's own files and for an
+/// for every constant edit of several independent template files and for an
 /// edit that adds a thing.
 #[test]
-fn checks_after_the_apps_edits_give_what_whole_checks_give() {
+fn checks_after_constant_edits_give_what_whole_checks_give() {
     crate::check::VERIFY_CHECKS.with(|on| on.set(true));
     crate::check::clear_cache();
     crate::editor::clear_cache();
     let verified = || crate::check::VERIFIED.with(std::cell::Cell::get);
     let before = verified();
-    let mut document = playground();
+    let mut document = editable_document();
     let mut accepted = 0;
-    for file in ["editor-workspace", "layer-row", "property-row"] {
+    for file in ["workspace", "layer", "row"] {
         for (line, value) in changed_constants(&document, file) {
             let command = record(&[("op", Value::symbol("set")), ("target", text(&line)), ("value", value)]);
             let (done, _) = crate::editor::run_command(&document, &command, None, None).unwrap();
@@ -2992,8 +2499,7 @@ fn checks_after_the_apps_edits_give_what_whole_checks_give() {
             }
         }
     }
-    let placement =
-        record(&[("at", Value::symbol("inside")), ("target", text("templates/layer-row.dsn#layer-row"))]);
+    let placement = record(&[("at", Value::symbol("inside")), ("target", text("templates/layer.dsn#layer"))]);
     let command = record(&[("op", Value::symbol("add")), ("placement", placement)]);
     let (done, _) = crate::editor::run_command(&document, &command, None, None).unwrap();
     assert_eq!(field(&done, "refusal"), Value::None);
@@ -3929,14 +3435,14 @@ fn weighing_cases() -> Vec<Case> {
             }),
         ),
         (
-            "the app's workspace examples followed through edits",
+            "workspace examples followed through edits",
             Box::new(|drawings: &mut Drawings| {
-                let mut document = playground();
-                let edits = changed_constants(&document, "editor-workspace");
+                let mut document = editable_document();
+                let edits = changed_constants(&document, "workspace");
                 for example in ["in-use", "empty"] {
                     open(
                         &document,
-                        "editor-workspace",
+                        "workspace",
                         &Scope { example: Some(example), ..scope() }.value(),
                         drawings,
                     );
@@ -3951,7 +3457,7 @@ fn weighing_cases() -> Vec<Case> {
                     document = field(&done, "document");
                     for example in ["in-use", "empty"] {
                         let scope = Scope { example: Some(example), ..scope() }.value();
-                        open(&document, "editor-workspace", &scope, drawings);
+                        open(&document, "workspace", &scope, drawings);
                     }
                 }
             }),

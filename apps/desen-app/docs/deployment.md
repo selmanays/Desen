@@ -1,0 +1,78 @@
+---
+type: guide
+status: current
+scope: desen-app
+---
+
+# App operasyonu ve kalıcı storage
+
+Bu rehber App'in yerel servislerini, kalıcı verinin sınırını ve güvenli geçiş yolunu anlatır. Tasarım kaydı gerçek App Save akışından gelir; servis taşıması geçmişi yeniden üretmez. Public dağıtım, npm yükleme ve Git push yerel düzenleme izninden ayrı adımlardır.
+
+**21 Ekim sürüm kimliği dönüşümü.** Bu belgedeki tarihli Desen ürün numaraları kurucunun açık isteğiyle `0.x` geliştirme kataloğuna eşlendi. Bu yeni kimliklerle yeniden test veya public yayın yapılmış sayılmaz; hash, tarih ve ham kanıtlar özgün baytları anlatır. [Dönüşüm kaydı ve özgün belge hash’leri](../../../artifacts/20261021-development-versioning/history-document-originals/catalog.json) eski kimlikleri korur.
+
+## Yerel çalışma
+
+App kökünden `sh scripts/web.sh` arayüzü ve kendi geliştirme hesap/registry API'lerini 8000 adresinde sunar. Başlatıcı yalnız kilitli kendi SDK kurulumunu ve kendi `target/` alanını kullanır; üst checkout veya komşu uygulama aramaz. Agent ve kurucu aynı etkin sunucuyu kullanır; yeni UI portu açılmaz. Native macOS/iOS başlatıcıları hesap işlemleri için bu servisleri kullanır.
+
+Bu rehberdeki `storage/`, `.private/`, `.local/`, `target/` ve `artifacts/` yolları App reposunun köküne göredir. App başka bir dizine taşındığında bu yollar da onunla birlikte kalır; aşağıdaki adlardan iç içe bir `apps/desen-app/` dizini oluşturulmaz.
+
+| App içindeki göreli alan | İçerik / bağımsız yapılandırma |
+| --- | --- |
+| `storage/` | Hesaplar, projeler ve designer history; `DESEN_APP_STORAGE_ROOT` |
+| `.local/registry/storage/` | Varsayılan geliştirme registry'sinin değişmez yayın, sahiplik ve build kayıtları; `DESEN_REGISTRY_STORAGE_ROOT` |
+| `.local/registry/.private/registry-token` | Varsayılan geliştirme registry'sinin özel token'ı; `DESEN_REGISTRY_TOKEN_FILE` |
+| `.local/distribution/storage/` | Varsayılan geliştirme CLI teslimleri; `DESEN_DISTRIBUTION_STORAGE_ROOT` |
+| `.private/authoring-cookie.jar` | Yerel authoring aracının özel cookie jar'ı |
+| `artifacts/` | App'e ait korunacak kaynak/kanıt manifestleri ve sabitlenmiş programlar |
+| `target/` | App'in yeniden üretilebilir build ve hazırlık cache'i |
+
+Tek `DESEN_STORAGE_ROOT` kullanılmaz; App, registry ve teslim kökleri bağımsız seçilir. Dış portföy ayrı servisleri açıkça bağlayabilir: `DESEN_REGISTRY_STORAGE_ROOT=<registry-repo>/storage/`, `DESEN_REGISTRY_TOKEN_FILE=<registry-repo>/.private/registry-token` ve `DESEN_DISTRIBUTION_STORAGE_ROOT=<distribution-repo>/storage/`. Buradaki `<registry-repo>` ve `<distribution-repo>` operatörün seçtiği mutlak repo yollarıdır; App bunları keşfetmez. `DESEN_APP_STORAGE_ROOT` verilirse o da seçilen App veri dizinini doğrudan gösterir. Sabitlenmiş SDK kaynakları runtime verisi tutmaz ve bu amaçla değiştirilmez. Kod bağımsızlığı için kullanıcı verisi yeniden taşınmaz.
+
+Hesap oturumları ve indirme grant'ları sunucu belleğindedir; kalıcı session dosyası yoktur. Çıkış oturumu iptal eder; sunucu yeniden başlayınca yeniden giriş gerekir. Kalıcı hesap kaydı oturumla aynı şey değildir.
+
+## Hesap projesinin göreli düzeni
+
+Varsayılan App veri kökü, bu repo içindeki `storage/` dizinidir. `DESEN_APP_STORAGE_ROOT` seçilirse aynı alt düzen doğrudan seçilen dizinde bulunur.
+
+```text
+storage/
+  auth/accounts/<email-sha256>.json
+  accounts/<account-id>/
+    projects/<project-id>/
+      desen.package/
+      history/
+    metadata/<project-id>.json
+    adoptions/<project-id>.json
+```
+
+Metadata name ve varsa publish targets taşır. Adoption makbuzu kaynağın ve metadata'nın hash'ini, aktarılan revision'ı saklar. Bunlar tasarım paketine veya geliştirici pull'una girmez. Hesap/proje kimlikleri fiziksel kökten bağımsızdır; backend genel `desen-store` kullanır. Dizin/dosya özel izinleri korunur.
+
+Uzak veya soğuk depolama sağlayıcısı bugün uygulanmış değildir. Mevcut sınır, kimliği yola bağlamamak ve fiziksel kökü yapılandırılabilir tutmaktır. History saklama/budama politikası bu geçişle değişmez.
+
+## Taşıma ve geri dönüş
+
+1. Yazmaları yapan servisleri kontrollü durdur ve hesap/registry/sahiplik verisinin tutarlı özel kopyasını koru. Kaynak/HEAD/fark kimliği ve dosya hash manifesti kaydet; sırları loglama.
+2. Store açılışının kurtarma yazması yapabileceğini hesaba kat; ilk denetimi aktif veride değil kopyada yap.
+3. Mevcut servis verisini sahibinin yeni köküne dosya/hash, özel izinler, hesap/proje kimlikleri ve metadata korunarak taşı; bu işlem hesap projelerini yeniden oluşturmaz. Tam revision zinciri ve object/source byte'larını da doğrula. Ayrı bir kayıtlı projeyi ilk kez hesaba almak gerekiyorsa [adopt-project](accounts.md#geçmişi-koruyan-operatör-aktarımı) kullanılır; mevcut hesap kökünü fiziksel taşımak onunla karıştırılmaz.
+4. Tamamlanmış hedefi doğrulamadan etkin yapılandırmayı değiştirme. UI kaynak importunu history migration yerine kullanma. Çatışan hedef üstüne yazılmaz; makbuz aynı veriyle tekrar doğrulanabilir olmalıdır.
+5. Yeni kökten açma/history/Save ve yayın-pull uyumunu dene. Kaynak store ve kurtarma yedeği kabul kapanana kadar korunur. Pinned SDK'nın ve ilgisiz kaynakların değişmediğini ayrıca doğrula.
+
+Yeni kayıt geldikten sonra rollback eski veri yedeğini etkinleştirmez. Son storage korunur; yalnız kod/yapılandırma geri alınır. `target/` toptan silinmez; eski klasörün taşındığı ve hiçbir servis/derleyicinin kullanmadığı doğrulanmadan temizlik yapılmaz. `.private/recovery/` korunur.
+
+## 21 Ekim yerel geçiş kaydı
+
+Dört proje history korunarak hesap backend'ine alındı. App'in gerçek Save/Publish ile `0.0.10`, ardından `0.1.0`/`r0000000000001395` akışları; tüketici pull'ları ve geçmiş ZIP eşliği [tarihli kanıt kaydında](archive/source-architecture-2026-10-21.md) korunur. İlk stdout logunun yanlış replay ile değiştirilmiş olması aynı kayıtta açıkça belirtilir. Ardından kendi tam App kapısı ve normal release runtime doğrulaması [ayrı son aşamada](archive/source-architecture-2026-10-21.md#son-bağımsız-kapı-ve-normal-ürün-runtimeı) tamamlandı; eski koşular geriye dönük başarılı sayılmadı.
+
+### Sahiplik düzeltmesinin tamamlanması
+
+Beş veri/sır konumu kendi sahiplerine taşındı; kaynak/yedek/hedef byte eşliği ve yeni App kökünden dört projenin işlemleri doğrulandı. Eski root storage kaldırıldı, özel kurtarma kopyası korundu. Taşıma sırasında yeni Save veya kaynak değişikliği yapılmadı. Makbuzlar ve önceki native kontrolün kapsamı [ayrı kanıt bölümündedir](archive/source-architecture-2026-10-21.md#sahiplik-düzeltmesinin-tamamlanması).
+
+## Public çalışma
+
+Remote release `/srv/desen/releases/<release>/` altında çalıştırıcıları, normal CLI ile çekilen tüketici paketlerini, ayrı bindings ve teslim dosyalarını taşır. `current` etkin sürümü seçer. Özel hesap verisi ve registry release kökünden ayrıdır. HTTPS proxy'nin public origin sözleşmesi [genel kararda](../.desen/sdk/docs/decisions/live-app-deployment.md), uygulamaya ait dağıtım tarifleri ilgili uygulama alanındadır.
+
+Download capability URL'leri erişim loglarına yazılmaz; reverse proxy `/app/v1/downloads/` yolunda access log'unu kapatır. Bağlantı yalnız tek proje/revision için beş dakika geçerlidir; oturum kapanınca veya hesap kimliği değişince geçersizleşir. İndirme isteği cookie, referrer veya redirect taşımaz.
+
+Remote etkin sürümü bu rehberden varsayma; gerçek servis dosyası, çalışan program hash'i, metadata/response ve tarihli makbuzla doğrula. HTML/runtime hash'lerinin eşleşmesi kullanıcı Save veya insan kabulünün yerine geçmez. Bir arşivin yerelde hazırlanmış olması public upload değildir.
+
+Tarihli sonuçlar: [0.1.0-dev.9](releases/beta9.md), [0.1.0-dev.11](releases/beta11.md), [18–21 Ekim platform kabulü](../.desen/sdk/docs/decisions/native-shell-publication.md). Eski canlı düzen tasarımı [arşivde](archive/live-deployment-design.md) korunur. Yeni taşımanın sonucu kendi kaynak ve kanıt manifestiyle ayrıca kaydedilir.

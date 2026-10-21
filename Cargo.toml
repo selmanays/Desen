@@ -1,5 +1,6 @@
 [workspace]
 resolver = "3"
+exclude = ["apps"]
 members = [
     "crates/desen-frame",
     "crates/desen-core",
@@ -13,8 +14,6 @@ members = [
     "crates/desen-cli",
     "crates/desen-store",
     "services/registry",
-    "services/app",
-    "app/tests",
     "tools/counting-allocator",
     "tools/distribution/bundle",
 ]

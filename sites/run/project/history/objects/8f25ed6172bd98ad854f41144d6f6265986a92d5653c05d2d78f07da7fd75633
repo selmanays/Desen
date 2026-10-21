@@ -1,1 +1,0 @@
-action read-document(document: text): text

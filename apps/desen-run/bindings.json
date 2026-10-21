@@ -1,0 +1,7 @@
+{
+  "desen": 1,
+  "package": "desen/run-site",
+  "api": "http://127.0.0.1:8000",
+  "data": {},
+  "actions": {}
+}

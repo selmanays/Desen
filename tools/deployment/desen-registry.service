@@ -6,14 +6,14 @@ After=network.target
 User=desen
 Group=desen
 UMask=0077
-ExecStart=/srv/desen/current/bin/desen-registry --root /srv/desen/registry --token-file /srv/desen/private/registry-token --public-url https://desen.run/ --port 8083 --cli-releases /srv/desen/current/distribution
+ExecStart=/srv/desen/current/bin/desen-registry --root /srv/desen/services/registry/storage --token-file /srv/desen/services/registry/.private/registry-token --public-url https://desen.run/ --port 8083 --cli-releases /srv/desen/tools/distribution/storage
 Restart=on-failure
 RestartSec=3
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=true
-ReadWritePaths=/srv/desen/registry
+ReadWritePaths=/srv/desen/services/registry/storage
 
 [Install]
 WantedBy=multi-user.target

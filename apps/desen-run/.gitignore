@@ -1,0 +1,14 @@
+# Local runtime data and reproducible build outputs stay outside source control.
+/target/
+/storage/
+/artifacts/
+/.private/
+.DS_Store
+__pycache__/
+/docs/.obsidian/workspace.json
+/docs/.obsidian/workspace-mobile.json
+/docs/.obsidian/workspaces.json
+/docs/.obsidian/bookmarks.json
+/docs/.obsidian/cache/
+
+/.desen/

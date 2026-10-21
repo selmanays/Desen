@@ -1,4 +1,12 @@
+---
+type: specification
+status: current
+scope: core
+---
+
 # data.schema: appearance and content
+
+Bu belge property’lerin yetkili dil tanımıdır; arayüz kontrolü ve engine şeması buradan beslenir. Tablodaki bir yeteneğin tanımlı olması, bugünkü runtime’da tamamlandığını göstermez.
 
 Bu dosya ontology'nin 05 APPEARANCE ve 06 CONTENT alanlarının bütün `data.schema` satırlarını ve bu satırlara ait kuralları verir: bir thing'in kutusunun nasıl boyandığı (fill, border, effect, clipping, overflow) ve thing'in ne gösterdiği (text, image, vector, video, audio, canvas, embedded content). Entry kaydı, class'lar, `none` kuralı, default'lar, shorthand, composite ve coverage, activation, bind leaf'ler, readout'lar, path map'ler, value range'ler ve options facet'i [00-model](00-model.md)'dedir; burada tekrarlanmaz, sadece bu alanlardaki sonuçlar yazılır.
 

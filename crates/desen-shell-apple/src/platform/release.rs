@@ -67,7 +67,7 @@ impl Updates {
     }
 
     /// Its client, for the development checks.
-    #[cfg(feature = "app-tests")]
+    #[cfg(feature = "native-tests")]
     pub fn client(&self) -> &RefCell<HttpClient> {
         &self.client
     }

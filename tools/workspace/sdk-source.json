@@ -1,0 +1,18 @@
+{
+  "cargo": [
+    "services/registry",
+    "crates/desen-cli",
+    "crates/desen-shell-web",
+    "crates/desen-shell-macos",
+    "crates/desen-shell-ios",
+    "tools/distribution/bundle"
+  ],
+  "files": [
+    "tools/deployment/dev.py",
+    "tools/deployment/bindings.py",
+    "tools/gen_schema.py",
+    "rust-toolchain.toml",
+    "rustfmt.toml",
+    "clippy.toml"
+  ]
+}

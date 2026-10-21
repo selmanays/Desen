@@ -1,0 +1,6 @@
+{
+  "format": 1,
+  "sdk": ["desen-source.lock.json"],
+  "packages": ["desen.package/package.dsn"],
+  "profiles": ["deployment.json"]
+}

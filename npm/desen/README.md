@@ -6,14 +6,23 @@ It supports `pull`, `register`, `run`, `check` and `fmt` without Node or npm.
 This npm package remains an optional installation channel and browser SDK:
 
 ```sh
-npm install --global desen@beta
+npm install --global desen@dev
 # or, for the browser SDK in an application:
-npm install desen@beta
+npm install desen@dev
 ```
 
 The package includes the native adapter and browser SDK from the same distribution
 release. Touch input supports tap, pan and pinch; text entry uses the engine's
 confirmed text session.
+
+These are preparation examples for the development channel; this repository has
+not announced an official public release. Product versions remain `0.x.y` until
+the founder explicitly authorizes a stable release. The current source package
+is `0.1.0-dev.17`; older local package receipts do not verify these new bytes.
+
+All agents follow the [versioning standard](../../docs/versioning.md). The examples
+above apply only after a separately authorized upload has made this development
+channel available; a locally prepared tarball does not update npm.
 
 ## Text editing
 
@@ -62,7 +71,8 @@ The editor's hosting address is independent of the publication service.
 
 The browser shell is exported from `desen`, and the headless web engine from
 `desen/engine`. The npm prerelease suffix identifies the distribution release;
-`desen --version` reports the actual engine version.
+`desen --version` reports the Cargo product version. `desen --engine-version`
+reports the separate language/runtime compatibility revision.
 
 The canonical browser runtime contains `index.html`, `desen.js`,
 `engine.js`, `worker-engine.js`, `worker.js`, `keys.js`,
@@ -74,5 +84,5 @@ and the C ABI export names.
 
 From the source repository, `sh npm/desen/release.sh` builds, tests and writes a
 local tarball under `target/npm-release/`. It also prepares the standalone release
-under `target/cli-release/`. Uploading to npm or deploying the public server is a
+under `tools/distribution/storage/`. Uploading to npm or deploying the public server is a
 separate step. A package prepared locally is not a published npm release.

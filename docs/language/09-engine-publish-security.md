@@ -1,4 +1,12 @@
+---
+type: specification
+status: current
+scope: core
+---
+
 # Engine boundary, publishing and security
+
+Desen’in platform, yayın ve güvenlik sınırlarını belirler. Core dili bilir; renderer çizim verisini, shell platform işlemlerini taşır. Bu bölüm normatiftir.
 
 Bu bölüm engine'in dış dünyayla sınırını ve bir package'ın yayından cihaza yolunu tanımlar: pipeline ve sınır kuralı, renderer'a giden Frame ve draw part'lar, shell ile core arasındaki mesajlar ve request'ler, text-input protokolü, package archive'ı, hash ve yükleme, language major'leri ve required engine, package semver, publish kontrolleri ve adımları, release, CLI ve package'ın sandbox'ı. Mesajların core içinde nasıl işlendiği (frame, task, transaction) [07](07-runtime.md)'de, `bindings.json` ve binding adapter [04](04-state-data-contract.md)'te, `data.schema` satırları [schema/](schema/00-model.md) altındadır. Kodların metni [10](10-diagnostics.md)'dadır.
 
@@ -44,7 +52,7 @@ package archive ─verify hash→ files ─parse→ desen::Package ◀── the
 
 1. **Dili sadece core okur.** Desen metni, belgeler, adlar, path'ler, ifadeler ve ontology sadece `desen-core`'un içindedir.
 2. **Renderer** sadece Frame alır (§3). Başka hiçbir şey almaz ve core'a hiçbir şey göndermez.
-3. **Shell** core'a sadece §4'teki mesajları gönderir ve core'dan sadece §5'teki çıktıları alır.
+3. **Shell** çalışan engine örneğini sadece §4'teki mesajlarla sürer ve ondan sadece §5'teki çıktıları alır. Yükleme/güncelleme öncesinde arşiv ve bindings incelemesi Core'un saf byte API'sidir (`engine::package`): byte'ları ve beklenen yayın kimliği/version/engine/hash verisini alır; yalnız opak paket kimliği veya doğrulama sonucu verir. Syntax, belge ve binding modeli Core'da kalır; bu inceleme I/O yapmaz, bir engine örneği açmaz ve çalışma state'ini değiştirmez.
 4. **Opak veri.** Bazı veriler sınırdan sadece opak byte'lar ya da type'lı request alanları olarak geçer. Shell bunları yorumlamaz:
    - package archive'ları ve `bindings.json`'ın byte'ları: shell saklar ve yükler;
    - saklanan değerler: hash'lenmiş adresler altındaki blob'lar (§5.5);
@@ -588,7 +596,7 @@ Shell bu denemelerde de aynı `bindings`'i verir. Hiçbiri yüklenemezse shell b
 ### 8.3 Engine version'ı
 
 1. Engine version'ı `MAJOR.MINOR.PATCH`'tir. MAJOR language major'üdür. MINOR `since` taşıyan yüzeyi büyütür. PATCH hata düzeltir ve `since` taşıyan hiçbir şeyi eklemez ya da kaldırmaz.
-2. Bağımsız CLI dağıtımının ve isteğe bağlı npm `desen` package'ının `MAJOR.MINOR.PATCH` kısmı, taşıdığı engine'in version'ıdır. Ön sürümlerdeki ek (`1.0.0-beta.8` gibi) dağıtım yayın sırasını belirtir; engine version'ı yine `1.0.0`'dır. Bir app'in engine version'ı, kullandığı runtime'ın taşıdığı engine'in version'ıdır; kayıt, karşılama ve compile cache bunu kullanır. npm ön sürüm yayını `beta` etiketiyle yapılır.
+2. Bu engine version'ı **dil uyumluluk kimliğidir**; ürünün dağıtım sürümü değildir. `desen 1`, manifest'teki `engine: "1.0"` ve runtime'ın `1.0.0` uyumluluk değeri language 1'i anlatır; ürünün resmî `1.0.0` çıkışını söylemez. CLI, kaynak SDK, npm adapter ve servislerin dağıtım sürümleri bundan bağımsızdır. Desen'e ait etkin ürün kimlikleri kurucu ilgili ürün için açıkça istemedikçe `0.` ile başlar ([sürümleme standardı](../versioning.md)); örneğin CLI ürünü `0.1.0`, npm geliştirme teslimi `0.1.0-dev.17` olabilir. Bir app'in engine uyumluluğu, kullandığı runtime'ın taşıdığı engine version'ıdır; kayıt, karşılama ve compile cache ürün dağıtım numarasını değil bunu kullanır.
 3. **Karşılama.** E engine'i R requirement'ını (`"MAJOR.MINOR"`) şu durumlardan birinde karşılar:
    - `E.major == R.major` ve `E.minor ≥ R.minor`;
    - `E.major == R.major + 1`.
@@ -609,10 +617,10 @@ Shell bu denemelerde de aynı `bindings`'i verir. Hiçbiri yüklenemezse shell b
 
 ### 9.1 Temel
 
-1. Version'ı publish hesaplar: aynı `owner/name`'in en yüksek yayınlanmış version'ına karşı, interface farkından.
-2. İlk publish `1.0.0`'dır.
-3. Tasarımcı hesaplanandan büyük bir artış isteyebilir, küçüğünü isteyemez.
-4. Bir rollback eski içeriği yeni bir version olarak yayınlar; version en son version'a karşı hesaplanır.
+1. Version'ı publish hesaplar: aynı `owner/name`'in etkin yayın hattındaki en yüksek yayınlanmış version'ına karşı, interface farkından.
+2. Registry'nin varsayılan `Development` yayın aşamasında yeni package'ın ilk publish'i `0.1.0`'dır. Major `0` hattında yeni yetenek ve aşağıdaki tablolarda `major` sayılan uyumsuz değişiklik minor artırır; interface'e dokunmayan değişiklik patch artırır. Otomatik hesap `0.x` hattını `1.0.0` yapmaz. Uyumsuzluk package'ın değişiklik kaydında açıklanır. Eski değişmez `1.x` yayınlar development aşamasında ilk `0.1.0` hattını engellemez; geçmişleri yeniden yazılmaz. Genel registry API'sinde açık `Stable` aşaması bağımsız sahiplerin kararlı semver yayınlarını desteklemeyi sürdürür; varsayılan App/CLI akışı bu aşamayı açmaz.
+3. Tasarımcı hesaplanandan büyük bir artış isteyebilir, küçüğünü isteyemez. Desen'e ait geliştirme ürününü major `0` hattından çıkarmak, kurucunun o ürün için açık isteğini gerektirir; bu ürün yönetişim kuralıdır, genel dilin başka sahiplerin sürümlerini yasaklaması değildir.
+4. Bir rollback eski içeriği yeni bir version olarak yayınlar; version etkin yayın hattının en son version'ına karşı hesaplanır.
 5. Interface'e dokunmayan her değişiklik patch'tir.
 
 ### 9.2 App package'ları
@@ -726,7 +734,7 @@ Release, [decisions.md](../decisions.md)'deki temel kuralın app başına uygula
    Kaynak güncellemesi klasörü atomik olarak değiştirir; terminalin çalışma dizini kaynak klasörünün kendisi veya altındaysa güncelleme dosyalara dokunmadan reddedilir. Repo kökünden `--package <path>` ile çalıştırılır; değişiklik gerektirmeyen çekiş ve kaynak okuma komutları bu sınıra tabi değildir.
 4. **Çıktı.** `text` biçiminde her diagnostic bir satırdır: `<path>:<line>:<col>: <E|W> <code> <message>`. Path'ler bulunulan dizine görelidir. `json` biçimi `list<desen::Diagnostic>`'in JSON'udur ([10](10-diagnostics.md)).
 5. **Exit kodları.** `0` başarı, warning'ler olsa da. `1` bir error diagnostic'i, `fmt`'nin yazamadığı bir dosya, bir merge conflict'i ya da başarısız bir registry işlemi. `2` kullanım hatası.
-6. `desen --version` CLI'ın engine version'ını yazar.
+6. `desen --version` CLI ürününün dağıtım sürümünü, `desen --engine-version` dil uyumluluğu ve kayıt için kullanılan ayrı engine version'ını (§8.3) yazar.
 7. Package test dosyaları language 1'in dışındadır, bu yüzden test komutu yoktur. Engine testleri Rust test suite'indedir ve `cargo test` ile çalışır.
 8. Bağımsız kurulum Desen sunucusundan açıkça seçilmiş sürümün hedef arşivini indirir; hash, engine ve platform bilgilerini doğrular. `desen` binary'si ve kendi web runtime'ı birlikte kurulur. npm bu kurulumun koşulu değildir. Dağıtım ayrıntıları [bağımsız CLI kararında](../decisions/native-cli-distribution.md) yer alır.
 
@@ -767,7 +775,7 @@ Gesture chain'in tanımı ve activation input'ları [06](06-behavior.md)'dadır.
 | sesli media oynatma | status `blocked` olur (§5.7) |
 
 1. `open url`'nin scheme'i `https`, `mailto` ya da `tel`'dir. Başka bir scheme açılmaz (R7102).
-2. `system.file.save(url: …)` sadece `https` indirir ve URL'nin origin'i remote media kuralına uyar (§12.4). Uymayan bir URL `denied` ile biter (R7102).
+2. `system.file.save(url: …)` public URL için `https` indirir; yerel geliştirmede yalnız `localhost`, `127.0.0.1` veya `[::1]` host'lu `http` de kabul edilir. URL kullanıcı bilgisi taşımaz; scheme, host ve port'u dahil origin'i `media` izin listesine uyar (§12.4). `media` anahtarı yoksa bu kurala uyan URL'lere, `[]` ise hiçbirine izin verilir. Cookie, kimlik bilgisi ve referrer gönderilmez; redirect izlenmez. Uymayan bir URL `denied` ile biter (R7102). Bu yerel istisna sıradan remote media GET'inin HTTPS kuralını değiştirmez.
 3. Bir text run'daki link sadece bir tıklamayla, `content.text.link`'in yerleşik davranışıyla açılır. Tasarım onu `prevent` ile iptal edebilir ([schema/02](schema/02-appearance-content.md)).
 4. Hiçbir zaman gesture chain'de çalışmayan bir handler'daki gated effect D3603 uyarısıdır.
 

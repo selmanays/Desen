@@ -1,6 +1,12 @@
+---
+type: plan
+status: planned
+scope: core
+---
+
 # Samples
 
-Bu sample'lar, ontology'nin ve Desen dilinin gerçek arayüzleri yeni bir tür ya da bir component'e özel capability icat etmeden kurup kuramadığını test eder. Ortaya çıkan eksikler ontology'ye evrensel capability olarak eklendi: [thing-ontology.md](../thing-ontology.md).
+Bu örnekler dilin hedef yeteneklerini gerçek arayüzler üzerinden anlatır; bugünkü engine'in hepsini çalıştırdığını göstermez. Uygulanan alt küme [kapsamda](../engine-scope.md), kurallar [spec'tedir](../language/README.md). Tasarımın yeni tür veya bileşene özel yetenek istememesi ontology'yi sınar: [thing-ontology.md](../thing-ontology.md).
 
 1. [Canvas](canvas.md)
 2. [Tabs](tabs.md)

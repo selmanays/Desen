@@ -1,5 +1,4 @@
-//! The checker over the repository's packages: the playground checks with
-//! no error, and every docs/samples package is checked (spec 10, mvp.md).
+//! The checker over shared language examples in docs/samples (spec 10, mvp.md).
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::print_stdout)]
 
@@ -15,24 +14,6 @@ fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-fn package_files(root: &Path) -> Vec<(String, Vec<u8>)> {
-    let mut files = Vec::new();
-    let mut stack = vec![root.to_path_buf()];
-    while let Some(dir) = stack.pop() {
-        for entry in std::fs::read_dir(&dir).unwrap() {
-            let path = entry.unwrap().path();
-            if path.is_dir() {
-                stack.push(path);
-            } else if path.extension().is_some_and(|e| e == "dsn") {
-                let relative = path.strip_prefix(root).unwrap().to_string_lossy().replace('\\', "/");
-                files.push((relative, std::fs::read(&path).unwrap()));
-            }
-        }
-    }
-    files.sort();
-    files
-}
-
 fn show(diagnostics: &[Diagnostic]) -> String {
     diagnostics
         .iter()
@@ -44,86 +25,18 @@ fn show(diagnostics: &[Diagnostic]) -> String {
         .join("\n")
 }
 
-#[test]
-fn the_playground_checks_without_errors() {
-    let files = package_files(&repo().join("app/project/desen.package"));
-    let (package, diagnostics) = check_files(&files);
-    assert!(package.is_some(), "{}", show(&diagnostics));
-    let errors: Vec<Diagnostic> = diagnostics.iter().filter(|d| d.is_error()).cloned().collect();
-    assert!(errors.is_empty(), "{}", show(&errors));
-    // Warnings are allowed, but the playground has none.
-    assert!(diagnostics.is_empty(), "{}", show(&diagnostics));
-}
-
-/// Odd values in every line of the playground never make the checker
-/// panic, and check-value takes every one of them for every key.
-#[test]
-fn odd_values_never_panic() {
-    let files = package_files(&repo().join("app/project/desen.package"));
-    let odd = [
-        "none",
-        "?",
-        "$x",
-        "1",
-        "\"a\"",
-        "[a]",
-        "{}",
-        "@x",
-        "event",
-        "self",
-        "{ $a = 1 }",
-        "[set $a = 1]",
-        "match $x { _: 1 }",
-        "$x.y.z(1)",
-        "emit x",
-        "-1%",
-        "#FFFFFF",
-        "a.b.c",
-        "count()",
-    ];
-    let mut checked = 0;
-    for (index, (path, bytes)) in files.iter().enumerate() {
-        let text = String::from_utf8(bytes.clone()).unwrap();
-        let lines: Vec<&str> = text.lines().collect();
-        for (at, line) in lines.iter().enumerate() {
-            let Some((head, _)) = line.split_once(": ") else { continue };
-            if !head.starts_with("  ") || head.trim_start().starts_with("//") {
-                continue;
-            }
-            // A rotating few values per line keep the test fast.
-            for value in (0..4).map(|j| odd[(at + j * 5) % odd.len()]) {
-                let mut changed: Vec<String> = lines.iter().map(|l| l.to_string()).collect();
-                changed[at] = format!("{head}: {value}");
-                let mut all = files.clone();
-                all[index] = (path.clone(), (changed.join("\n") + "\n").into_bytes());
-                let _ = check_files(&all);
-                let _ = desen_core::check::check_value(head.trim(), value);
-                checked += 1;
-            }
-        }
-    }
-    assert!(checked > 800, "{checked}");
-}
-
 /// `check-value` defers only what depends on a name (05 §15.9): every
-/// line of a package that checks without errors, the playground, the
-/// trial and every such sample, checks with no error as its own value.
+/// line of every clean language sample checks with no error as its own value.
 #[test]
 fn every_line_of_a_valid_package_passes_check_value() {
-    let mut packages = vec![
-        ("playground".to_string(), package_files(&repo().join("app/project/desen.package"))),
-        ("tasks".to_string(), package_files(&repo().join("trials/tasks/tasks.desen"))),
-    ];
-    let mut samples = sample_packages(&repo().join("docs/samples"));
-    complete(&mut samples);
-    packages.extend(samples);
+    let mut packages = sample_packages(&repo().join("docs/samples"));
+    complete(&mut packages);
     let mut lines = 0;
     let mut failures = Vec::new();
-    for (index, (name, files)) in packages.into_iter().enumerate() {
+    for (name, files) in packages {
         let (package, diagnostics) = check_files(&files);
         let clean = !diagnostics.iter().any(Diagnostic::is_error);
-        // The playground and the trial check clean; a sample may not.
-        assert!(index > 1 || clean, "{name}:\n{}", show(&diagnostics));
+        // Some language examples intentionally contain errors.
         let Some(package) = package.filter(|_| clean) else { continue };
         for (file, tree) in package.source_trees() {
             for thing in &tree.things {
@@ -143,7 +56,7 @@ fn every_line_of_a_valid_package_passes_check_value() {
             }
         }
     }
-    assert!(lines > 1000, "{lines}");
+    assert!(lines > 100, "{lines}");
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 

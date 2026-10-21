@@ -1,5 +1,7 @@
 // File saves (09 §5.3, §12.3–§12.4): binary contents or a credential-free
-// HTTPS download, committed to a chosen file where the browser supports it.
+// secure download, committed to a chosen file where the browser supports it.
+
+import { sendable } from './http.js';
 
 function saveBlob(blob, name) {
   const link = document.createElement('a');
@@ -16,7 +18,9 @@ function saveBlob(blob, name) {
 function downloadable(source) {
   try {
     const url = new URL(source);
-    return url.protocol === 'https:' && !url.username && !url.password;
+    const authority = /^[a-z][a-z0-9+.-]*:\/\/([^/?#]*)/i.exec(source)?.[1];
+    return authority !== undefined && !authority.includes('@')
+      && sendable(source) && !url.username && !url.password;
   } catch {
     return false;
   }
@@ -63,7 +67,7 @@ export class FileSaver {
         throw new Error('file save needs exactly one content source');
       }
       if (request.url !== null && !downloadable(request.url)) {
-        finish({ type: 'error', kind: 'denied', message: 'file downloads require HTTPS' });
+        finish({ type: 'error', kind: 'denied', message: 'file downloads require HTTPS or loopback HTTP' });
         return;
       }
       // Open the platform picker in the gesture before awaiting network work.

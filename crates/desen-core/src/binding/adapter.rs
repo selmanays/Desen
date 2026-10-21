@@ -124,8 +124,8 @@ impl Adapter {
         &self.contract
     }
 
-    pub(crate) fn allows_media(&self, source: &str) -> bool {
-        self.file.allows_media(source)
+    pub(crate) fn allows_download(&self, source: &str) -> bool {
+        self.file.allows_download(source)
     }
 
     fn find(&self, member: &str) -> Option<(&ContractMember, &Binding)> {

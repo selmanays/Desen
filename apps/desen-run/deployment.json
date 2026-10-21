@@ -1,0 +1,9 @@
+{
+  "name": "run",
+  "package": "desen/run-site",
+  "origin": "https://desen.run",
+  "port": 8082,
+  "base_path": "/",
+  "local_base_path": "/run/",
+  "bindings": "bindings.json"
+}

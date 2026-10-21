@@ -1,8 +1,16 @@
+---
+type: specification
+status: current
+scope: core
+---
+
 # Desen Language 1
 
 Son güncelleme: 2026-10-04 · Durum: detaylı spec
 
-Bu klasör Desen dilinin ilk major'ünü, yani language 1'i (`desen 1`) ayrıntılı olarak tanımlar: bir `.dsn` metninin nasıl okunduğunu, bir package'ın nasıl kontrol edildiğini, bir tasarımın engine'de nasıl çalıştığını, editor'ün belgeyi nasıl değiştirdiğini ve engine'in dış dünyayla sınırını. Dilin onaylanmış çekirdeği [language.md](../language.md)'dir ve temel kuralları özetler. Bu spec o çekirdeği ayrıntılandırır ve onunla çelişemez; bir çelişki bu spec'in hatasıdır ve çekirdeğe göre düzeltilir. Ürün kararları [decisions.md](../decisions.md)'de, capability'ler [thing-ontology.md](../thing-ontology.md)'de, agent modeli [agent.md](../agent.md)'de, token mimarisi [tokens.md](../tokens.md)'de, ilk Desen App sürümü [sürüm 1](../../app/docs/version-1.md)'dedir; spec bunlara da uyar. Tasarımcı bu dili görmez; dili core okur, editor yazar.
+Bu klasör Desen dilinin ilk major'ünü, yani language 1'i (`desen 1`) ayrıntılı olarak tanımlar: bir `.dsn` metninin nasıl okunduğunu, bir package'ın nasıl kontrol edildiğini, bir tasarımın engine'de nasıl çalıştığını, editor'ün belgeyi nasıl değiştirdiğini ve engine'in dış dünyayla sınırını. Dilin onaylanmış çekirdeği [language.md](../language.md)'dir ve temel kuralları özetler. Bu spec o çekirdeği ayrıntılandırır ve onunla çelişemez; bir çelişki bu spec'in hatasıdır ve çekirdeğe göre düzeltilir. Genel ürün kararları [decisions.md](../decisions.md)'de, capability'ler [thing-ontology.md](../thing-ontology.md)'de, agent modeli [agent.md](../agent.md)'de, token mimarisi [tokens.md](../tokens.md)'dedir; spec bu genel kurallara da uyar. Tasarımcı bu dili görmez; dili core okur, editor yazar.
+
+Desen App bu dili kullanan sıradan bir uygulamadır. [Sürüm 1](../../apps/desen-app/docs/version-1.md) belgesi App'in ürün kapsamını ve arayüz kararlarını anlatır; dilin normatif kaynağı değildir.
 
 ## Chapter'lar
 
@@ -39,7 +47,7 @@ Bu klasör Desen dilinin ilk major'ünü, yani language 1'i (`desen 1`) ayrınt�
    - `> Açık soru:` kullanıcının bilerek açık bıraktığı bir soruyu işaretler. Spec onu karara bağlamaz; yanındaki değerler, örneğin options'taki `steps …` listeleri, geçici yer tutuculardır ve normatif değildir.
    - `> Geçici:` Desen App arayüzü olgunlaşana kadar geçici olan bir editor UX kuralını işaretler ([08](08-document-editor.md) §8.1 madde 6).
 6. **Version.** Language 1'in her şeyi `since: "1.0"`'dır. Bir major içinde dil sadece büyür ([01](01-syntax.md) §9, [09](09-engine-publish-security.md) §8).
-7. **Desen App.** Desen App'e ait kurallar (açılış, komutlar, Properties satırları) dil kuralı değildir; [sürüm 1](../../app/docs/version-1.md)'dedir.
+7. **Desen App.** Desen App'e ait kurallar (açılış, komutlar, Properties satırları) dil kuralı değildir; [sürüm 1](../../apps/desen-app/docs/version-1.md)'dedir.
 
 ## Sözlük
 
@@ -47,7 +55,7 @@ Bu klasör Desen dilinin ilk major'ünü, yani language 1'i (`desen 1`) ayrınt�
 |---|---|
 | thing | Desen'in tek node'u. Adı, argument'ları, property'leri, child'ları ve note'u vardır. Rolü property'lerinden ve dosyasının yerinden çıkar ([03](03-things.md) §1). |
 | things | Child'ı olan bir thing'e verilen ad; ayrı bir tür değildir ([thing-ontology.md](../thing-ontology.md)). schema/00'ın options notasyonunda satırın adlandırabildiği thing'lerin kümesidir (§15.2). |
-| template | `structure.template: true` taşıyan thing. Sadece bir page’in üst düzey thing’i olabilir. Tanımlandığı yerde çizilmez, sadece instance'larıyla var olur ([03](03-things.md) §2). |
+| template | `templates/<name>.dsn` içinde `structure.template: true` taşıyan bağımsız root. Page'e ait değildir. Tanımlandığı yerde çizilmez, sadece instance'larıyla var olur ([03](03-things.md) §2). |
 | instance | `structure.instance: button` ya da `ui::button` taşıyan thing. Argument satırları sadece instance'ta yazılır. Template'in davranışına ekler, onu değiştiremez ([03](03-things.md) §3, §5). |
 | screen | Bir page’in `structure.screen: true` taşıyan üst düzey thing’i. Instance edilemez; `navigate` ve `open` ile mount edilir. Bir app'in `entry`'si bir screen'dir ([03](03-things.md) §12–§14). |
 | package | Tasarımcının yayınladığı birim: `.dsn` dosyaları ve asset'lerden oluşan bir klasör. Manifest'teki `owner/name` ile tanımlanır. `entry`'si varsa app'tir ([02](02-package.md)). |

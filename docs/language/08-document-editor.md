@@ -1,4 +1,12 @@
+---
+type: specification
+status: current
+scope: core
+---
+
 # Document model, canonical form and editor
+
+Editörün tasarım belgesini nasıl açıp düzenleyeceğini belirler. İnsan ve agent aynı genel komut ve belge modelini kullanır. App’in görünümü bu normatif modelin ayrı bir tüketicisidir.
 
 Bu bölüm bir package'ın belgesini ve belge üzerinde çalışan araçları tanımlar: `desen::Package` belge modeli (thing = ad, argument'lar, property'ler, child'lar ve note), değerlerin belgede saklanması ve op tablosu, note'lar, canonical sıra ve satır kırma, normal form ve yasalar, node identity'si ve `desen merge`; editor tarafında typed komutlar ve option set'leri, history, properties panel, canvas (`expand`) ve preview (`structure.package`) modeli, ve hatalı belgelerle çalışma. Metnin nasıl okunduğu [01](01-syntax.md)'de, dosya düzeni [02](02-package.md)'de, burada adı geçen function'ların imzaları [05](05-expressions-types-functions.md)'te, `data.schema`'nın options facet'i ve panel satırları [schema/00](schema/00-model.md)'dadır. Kodların metni [10](10-diagnostics.md)'dadır.
 
@@ -654,7 +662,7 @@ Mount edilmiş bir thing'in runtime identity'si belge identity'sini genişletir.
 2. İnsan tasarımcının arayüzü ve AI agent aynı komutları ve aynı option set'lerini kullanır. Agent'ın arayüzü "typed soru, typed cevap"tır ve modelden bağımsızdır; sağlayıcılar değişse de komutlar ve option set'ler değişmez ([agent.md](../agent.md)).
 3. Her komutun veya atomik komut transaction'ının son adayında checker çalışır; transaction'ın ara adayları kabul edilen belge değildir. Checker dosya başına, bir interface graph'ının arkasında önbellekler; bir tuş vuruşu hiçbir zaman yeniden parse'a yol açmaz.
 4. Editor vendor edilmiş içeriği salt okunur gösterir ve hiç değiştirmez.
-5. Desen App bir `desen::Package`'ı bu bölümün komutlarıyla, `run-command` veya atomik `run-commands` üzerinden düzenler ([05](05-expressions-types-functions.md) §15.9). Metin girişli satırlar, araçlar ve panellerin yerleşimi gibi arayüz kararları sadece app'e aittir ve dil kuralı değildir ([sürüm 1](../../app/docs/version-1.md)). Bu bölüm genel belge düzenleme modelini tanımlar.
+5. Desen App bir `desen::Package`'ı bu bölümün komutlarıyla, `run-command` veya atomik `run-commands` üzerinden düzenler ([05](05-expressions-types-functions.md) §15.9). Metin girişli satırlar, araçlar ve panellerin yerleşimi gibi arayüz kararları sadece app'e aittir ve dil kuralı değildir ([sürüm 1](../../apps/desen-app/docs/version-1.md)). Bu bölüm genel belge düzenleme modelini tanımlar.
 6. **Normatif ve geçici kurallar.** Komut seti (§8.3), option set'leri (§8.5, §8.6), geçerlilik (§8.4), history (§8.8) ve canvas yalıtımı (§9.1–§9.3) normatiftir. Desen App'in UX davranışları Desen App arayüzü olgunlaşana kadar geçicidir (provisional): açılış page'i (§8.2), etiket slug'ları (§8.7 madde 3), canvas'ta isabet ve çift tıklamayla instance'ın içine girme (§9.4) ve benzerleri. Geçici kurallar `> Geçici` notuyla işaretlidir.
 7. **Açık satırlar.** Editor tasarımcının açıkça yazdığı bir satırı hiçbir zaman kendiliğinden silmez; özellikle bir instance override'ını ([03](03-things.md) §11). Bu kural normatiftir; ayrıntısı §8.10 madde 3'tedir.
 
@@ -886,13 +894,13 @@ Her komut parametresinin değeri, engine'in o anki belgeden ve `data.schema`'dan
 2. Bir adım, komutun editor'e yazdırdığı her şeyi içerir: normal form fix-it'leri, bir rename'in yeniden yazdığı referanslar ve rename satırı, iskeletler, `set(structure.instance, T)`'nin argument'ları.
 3. `undo()` son adımı geri alır: belgeyi, seçimi ve açık page'i adımdan önceki hâline getirir. `redo()` geri alınan son adımı yeniden uygular. Yeni bir adım redo'ları siler.
 4. History editing oturumu boyunca bellekte yaşar ve package'a yazılmaz.
-5. Desen App belgeyi ortak `state.history` ve `undo $document` / `redo $document` action’larıyla geri alır ([sürüm 1](../../app/docs/version-1.md)). Buradaki `run-command` undo/redo komutlarının desteği ayrıdır; App’in mevcut history bloğu belgeyi ve template çizim konumlarını izler, seçimi ve açık page’i izlemez.
+5. Desen App belgeyi ortak `state.history` ve `undo $document` / `redo $document` action’larıyla geri alır ([sürüm 1](../../apps/desen-app/docs/version-1.md)). Buradaki `run-command` undo/redo komutlarının desteği ayrıdır; App’in mevcut history bloğu belgeyi ve template çizim konumlarını izler, seçimi ve açık page’i izlemez.
 
 ### 8.9 Properties panel
 
 1. Panel düzenlenen node'un satırlarını gösterir. Satırlar, key satırları ve bekleyen satırlar [schema/00](schema/00-model.md) §17'dedir. Declaration node'larının panelleri aynı biçimdedir: değer tutan her node için bir satır.
 2. **Seçiciler.** Tasarımcı Desen dilini görmez. Desen App'de bir satırın değeri §8.5–§8.6'nın option set'lerinden kurulan seçicilerle girilir ([agent.md](../agent.md) madde 10).
-3. **Property girişleri.** Desen App'in giriş kontrolleri kendi `.dsn` tasarımındadır ([sürüm 1](../../app/docs/version-1.md)). Boolean ve sonlu seçenekler `value-controls` metadata'sından açılır seçicide gösterilebilir; seçmek mevcut `set`, temizlemek `remove` komutudur. Canonical Desen metni gösteren text input, sayı/birim, renk, metin, ifade ve bileşik değerler için korunur. Satırın input'u değerin tek satırlık canonical metnini gösterir: `format-value(key, value, true)`. Atanmamış bir satırın input'u boştur. Satır, input'un `input.commit` event'iyle değer atar ([06](06-behavior.md) §9.3):
+3. **Property girişleri.** Desen App'in giriş kontrolleri kendi `.dsn` tasarımındadır ([sürüm 1](../../apps/desen-app/docs/version-1.md)). Boolean ve sonlu seçenekler `value-controls` metadata'sından açılır seçicide gösterilebilir; seçmek mevcut `set`, temizlemek `remove` komutudur. Canonical Desen metni gösteren text input, sayı/birim, renk, metin, ifade ve bileşik değerler için korunur. Satırın input'u değerin tek satırlık canonical metnini gösterir: `format-value(key, value, true)`. Atanmamış bir satırın input'u boştur. Satır, input'un `input.commit` event'iyle değer atar ([06](06-behavior.md) §9.3):
    - boş metin ya da `none`: `remove`;
    - aksi halde metin `check-value(key, text)` ile okunur ve kontrol edilir ([05](05-expressions-types-functions.md) §15.9); hata yoksa `set` edilir;
    - `check-value`'nun hataları ya da reddedilen komutun diagnostic'leri (§8.4 madde 1) satırın altında görünür ve hiçbir şey yazılmaz.

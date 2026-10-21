@@ -5,7 +5,7 @@ After=network.target
 [Service]
 User=desen-registry
 Group=desen-registry
-ExecStart=/opt/desen-registry/desen-registry --port 8000 --root /var/lib/desen-registry --token-file /etc/desen-registry/token --public-url https://REGISTRY_DOMAIN/ --cli-releases /opt/desen-registry/cli-release
+ExecStart=/opt/desen-registry/desen-registry --port 8000 --root /var/lib/desen-registry --token-file /etc/desen-registry/token --public-url https://REGISTRY_DOMAIN/ --cli-releases /opt/desen-distribution/storage
 Restart=on-failure
 UMask=0077
 NoNewPrivileges=true

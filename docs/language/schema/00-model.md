@@ -1,4 +1,12 @@
+---
+type: specification
+status: current
+scope: core
+---
+
 # data.schema: the model
+
+Bu belge property’lerin yetkili dil tanımıdır; arayüz kontrolü ve engine şeması buradan beslenir. Tablodaki bir yeteneğin tanımlı olması, bugünkü runtime’da tamamlandığını göstermez.
 
 `data.schema`, thing ontology'sinin engine'deki karşılığıdır: her ontology path'i için tek bir entry. Checker path'leri, type'ları ve default'ları buradan doğrular; editor'ün property panelleri ile AI agent'ın seçenek kümeleri buradan üretilir; bir tasarım da aynı veriyi `self.data.schema.entries` ile okur. Bu dosya entry kaydını, class'ları ve bütün domain'lerde geçerli kuralları tanımlar. Satırlar domain dosyalarındadır ve bu kuralları tekrar etmez; dilin kuralları language chapter'larındadır ([01-syntax](../01-syntax.md) … [10-diagnostics](../10-diagnostics.md)).
 
@@ -630,7 +638,7 @@ Desen App’in kendi tasarımı bu satırları ana parent accordion’larında s
    3. Üye ancak bekleyen satırın değeri boş ya da `none` olmayan bir değer commit ettiğinde yazılır. Seçim thing'den ayrılınca bekleyen satır düşer.
    4. Keyed bir path'in var olan bir üyesi canonical key'iyle etiketli sıradan bir satırdır. Key'i düzenlenemez: argument'larını değiştirmek o satırı temizleyip yeni key'i key satırından eklemektir.
 4. **Değerler ve template katmanı.** Bir değerin commit'i ve instance satırında template katmanının gösterilmesi [08-document-editor](../08-document-editor.md) §8.9 madde 3–4'tedir. Bir instance satırı template'in değerine eşit olsa bile override olarak kalır; editor onu kendiliğinden silmez (§6.2).
-5. **Desen App.** Desen App'in paneli bu bölümün bütün satırlarını gösterir: sabit satırlar, argument satırları, key satırları ve bekleyen satırlar. Panelin başındaki ad satırı ve hangi satırların salt okunur olduğu [sürüm 1](../../../app/docs/version-1.md)'nin kararıdır.
+5. **Desen App.** Desen App'in paneli bu bölümün bütün satırlarını gösterir: sabit satırlar, argument satırları, key satırları ve bekleyen satırlar. Panelin başındaki ad satırı ve hangi satırların salt okunur olduğu [sürüm 1](../../../apps/desen-app/docs/version-1.md)'nin kararıdır.
 
 ---
 

@@ -16,7 +16,7 @@ use desen_core::base::{
     sha256,
 };
 use desen_registry::{
-    Registry, archive_files,
+    PublicationStage, Registry, archive_files,
     http::{Options, Server},
 };
 use desen_store::Files;
@@ -81,7 +81,7 @@ fn library(size: u32) -> Files {
 #[test]
 fn publication_is_canonical_source_and_versions_are_immutable() {
     let temp = Temp::new();
-    let registry = Registry::open(&temp.0).unwrap();
+    let registry = Registry::open_with_stage(&temp.0, PublicationStage::Stable).unwrap();
     let source = library(100);
     let first = registry.publish(&source).unwrap();
     assert_eq!(first.version, "1.0.0");
@@ -103,7 +103,7 @@ fn publication_is_canonical_source_and_versions_are_immutable() {
 #[test]
 fn rejected_delivery_boundaries_cannot_commit_first_or_later_publications() {
     let temp = Temp::new();
-    let registry = Registry::open(&temp.0).unwrap();
+    let registry = Registry::open_with_stage(&temp.0, PublicationStage::Stable).unwrap();
     let reject = |_: &desen_registry::Publication| {
         Err(desen_registry::Error::Invalid("receipt exceeds delivery boundary".into()))
     };
@@ -118,7 +118,7 @@ fn rejected_delivery_boundaries_cannot_commit_first_or_later_publications() {
 #[test]
 fn template_additions_are_minor_and_removals_are_major() {
     let temp = Temp::new();
-    let registry = Registry::open(&temp.0).unwrap();
+    let registry = Registry::open_with_stage(&temp.0, PublicationStage::Stable).unwrap();
     registry.publish(&library(100)).unwrap();
     let extra = source(
         false,
@@ -134,7 +134,7 @@ fn template_additions_are_minor_and_removals_are_major() {
 #[test]
 fn template_parameter_widening_is_minor_and_bind_or_required_changes_are_major() {
     let temp = Temp::new();
-    let registry = Registry::open(&temp.0).unwrap();
+    let registry = Registry::open_with_stage(&temp.0, PublicationStage::Stable).unwrap();
     let parameter = |ty: &str| {
         source(
             false,
@@ -155,7 +155,7 @@ fn template_parameter_widening_is_minor_and_bind_or_required_changes_are_major()
 #[test]
 fn contract_request_and_response_variance_follow_their_opposite_directions() {
     let temp = Temp::new();
-    let registry = Registry::open(&temp.0).unwrap();
+    let registry = Registry::open_with_stage(&temp.0, PublicationStage::Stable).unwrap();
     let contract = |request: &str, response: &str| {
         source(true, &[("contract.dsn", &format!("data read(kind: {request}): {response}\n"))])
     };
@@ -168,7 +168,7 @@ fn contract_request_and_response_variance_follow_their_opposite_directions() {
 #[test]
 fn named_recursive_contract_types_are_compared_in_their_own_package_environments() {
     let temp = Temp::new();
-    let registry = Registry::open(&temp.0).unwrap();
+    let registry = Registry::open_with_stage(&temp.0, PublicationStage::Stable).unwrap();
     let contract = |field: &str| {
         source(true, &[("contract.dsn", &format!("type Result\n  value: {field}\n\ndata read(): Result\n"))])
     };
@@ -180,7 +180,7 @@ fn named_recursive_contract_types_are_compared_in_their_own_package_environments
 #[test]
 fn public_type_optional_fields_are_minor_and_required_fields_are_major() {
     let temp = Temp::new();
-    let registry = Registry::open(&temp.0).unwrap();
+    let registry = Registry::open_with_stage(&temp.0, PublicationStage::Stable).unwrap();
     let typed = |extra: &str| source(false, &[("types.dsn", &format!("type Item\n  label: text\n{extra}"))]);
     registry.publish(&typed("")).unwrap();
     assert_eq!(registry.publish(&typed("  note: text?\n")).unwrap().version, "1.1.0");
@@ -190,7 +190,7 @@ fn public_type_optional_fields_are_minor_and_required_fields_are_major() {
 #[test]
 fn publication_rejects_invalid_noncanonical_and_entryless_app_drafts() {
     let temp = Temp::new();
-    let registry = Registry::open(&temp.0).unwrap();
+    let registry = Registry::open_with_stage(&temp.0, PublicationStage::Stable).unwrap();
     let mut invalid = library(100);
     invalid.insert(
         "templates/card.dsn".into(),
@@ -209,7 +209,7 @@ fn publication_rejects_invalid_noncanonical_and_entryless_app_drafts() {
 #[test]
 fn pins_are_vendored_from_verified_immutable_publications() {
     let temp = Temp::new();
-    let registry = Registry::open(&temp.0).unwrap();
+    let registry = Registry::open_with_stage(&temp.0, PublicationStage::Stable).unwrap();
     let child = registry.publish(&library(100)).unwrap();
     let mut host = source(false, &[]);
     host.insert("package.dsn".into(), b"desen 1\n\npackage acme/host\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  uses\n    product: \"acme/product@1.0.0\"\n".to_vec());
@@ -232,7 +232,7 @@ fn pins_are_vendored_from_verified_immutable_publications() {
 #[test]
 fn concurrent_publications_receive_distinct_versions_and_hashes() {
     let temp = Temp::new();
-    let registry = Arc::new(Registry::open(&temp.0).unwrap());
+    let registry = Arc::new(Registry::open_with_stage(&temp.0, PublicationStage::Stable).unwrap());
     let tasks = (0..4)
         .map(|_| {
             let registry = registry.clone();
@@ -255,8 +255,8 @@ fn separate_registry_instances_hold_the_publication_boundary_through_commit() {
     use std::time::Duration;
 
     let temp = Temp::new();
-    let first_registry = Registry::open(&temp.0).unwrap();
-    let operator_registry = Registry::open(&temp.0).unwrap();
+    let first_registry = Registry::open_with_stage(&temp.0, PublicationStage::Stable).unwrap();
+    let operator_registry = Registry::open_with_stage(&temp.0, PublicationStage::Stable).unwrap();
     let (entered, wait_entered) = mpsc::channel();
     let (release, wait_release) = mpsc::channel();
     let first = std::thread::spawn(move || {
@@ -287,7 +287,7 @@ fn separate_registry_instances_hold_the_publication_boundary_through_commit() {
     let operator = operator.unwrap();
     assert_eq!(first.version, "1.0.0");
     assert_eq!(operator.version, "1.0.1");
-    let registry = Registry::open(&temp.0).unwrap();
+    let registry = Registry::open_with_stage(&temp.0, PublicationStage::Stable).unwrap();
     assert_eq!(registry.get("acme/product", Some("1.0.0")).unwrap(), first);
     assert_eq!(registry.get("acme/product", None).unwrap(), operator);
 }
@@ -295,7 +295,7 @@ fn separate_registry_instances_hold_the_publication_boundary_through_commit() {
 #[test]
 fn failed_storage_commit_does_not_replace_the_last_published_version() {
     let temp = Temp::new();
-    let registry = Registry::open(&temp.0).unwrap();
+    let registry = Registry::open_with_stage(&temp.0, PublicationStage::Stable).unwrap();
     let first = registry.publish(&library(100)).unwrap();
     let location = temp.0.join(sha256::to_hex(&sha256::sha256(b"acme/product")));
     let index = fs::read(location.join("history/index.json")).unwrap();
@@ -309,7 +309,7 @@ fn failed_storage_commit_does_not_replace_the_last_published_version() {
 #[test]
 fn corrupted_publications_fail_integrity_checks() {
     let temp = Temp::new();
-    let registry = Registry::open(&temp.0).unwrap();
+    let registry = Registry::open_with_stage(&temp.0, PublicationStage::Stable).unwrap();
     let publication = registry.publish(&library(100)).unwrap();
     let location = temp.0.join(sha256::to_hex(&sha256::sha256(b"acme/product")));
     fs::write(location.join("history/objects").join(publication.hash), b"corrupt").unwrap();
@@ -449,7 +449,7 @@ fn publication_receipt_returns_the_bound_registry_without_changing_immutable_met
     assert_ne!(address.port(), 0);
     let receipt = json::parse_bytes(&receipt).unwrap();
     assert_eq!(receipt.get("registry"), Some(&Json::String(format!("http://{address}/"))));
-    let stored = Registry::open(&options.root).unwrap().get("acme/product", Some("1.0.0")).unwrap();
+    let stored = Registry::open(&options.root).unwrap().get("acme/product", Some("0.1.0")).unwrap();
     assert!(stored.metadata().get("registry").is_none(), "the service address is a transport receipt");
 }
 
@@ -633,7 +633,7 @@ fn real_http_publication_authorizes_and_distribution_returns_a_verified_archive(
     let (status, receipt) = exchange(&options, "POST", "/v1/publications", true, &body, "");
     assert_eq!(status, 201, "{}", String::from_utf8_lossy(&receipt));
     let receipt = json::parse_bytes(&receipt).unwrap();
-    assert_eq!(receipt.get("version"), Some(&Json::String("1.0.0".into())));
+    assert_eq!(receipt.get("version"), Some(&Json::String("0.1.0".into())));
     let (status, payload) = exchange(&options, "GET", "/v1/packages/acme/product", false, &[], "");
     assert_eq!(status, 200);
     let payload = json::parse_bytes(&payload).unwrap();
@@ -684,7 +684,7 @@ fn app_with_actions(second: bool) -> Files {
 #[test]
 fn registered_builds_keep_the_latest_compatible_release_across_restart() {
     let temp = Temp::new();
-    let registry = Registry::open(&temp.0).unwrap();
+    let registry = Registry::open_with_stage(&temp.0, PublicationStage::Stable).unwrap();
     let first = registry.publish(&app_with_actions(false)).unwrap();
     let bindings = br#"{"desen":1,"package":"acme/product","api":"https://api.example","actions":{"submit":{"post":"/orders"}}}"#;
     let registered = registry.register("acme/product", "1.0.0", bindings).unwrap();
@@ -698,7 +698,7 @@ fn registered_builds_keep_the_latest_compatible_release_across_restart() {
         compatible
     );
     drop(registry);
-    let registry = Registry::open(&temp.0).unwrap();
+    let registry = Registry::open_with_stage(&temp.0, PublicationStage::Stable).unwrap();
     assert_eq!(
         registry.released("acme/product", "1.0.0", &registered.bindings_hash, None).unwrap(),
         compatible
@@ -729,7 +729,7 @@ fn a_publication_reaches_only_the_platforms_it_was_published_for() {
     use desen_shell::update::{Build, Lookup, Platform, lookup_answer};
 
     let temp = Temp::new();
-    let registry = Registry::open(&temp.0).unwrap();
+    let registry = Registry::open_with_stage(&temp.0, PublicationStage::Stable).unwrap();
     let bindings = br#"{"desen":1,"package":"acme/product","api":"https://api.example","actions":{"submit":{"post":"/orders"}}}"#;
     let targets = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect::<Vec<_>>();
     let web = registry.publish_for(&app_with_actions(false), Some(&targets(&["web"])), |_| Ok(())).unwrap();
@@ -754,7 +754,7 @@ fn a_publication_reaches_only_the_platforms_it_was_published_for() {
     assert_eq!((every.targets.clone(), released(Some("macos")).unwrap()), (None, every.clone()));
     // Targets are kept with the publication.
     drop(registry);
-    let registry = Registry::open(&temp.0).unwrap();
+    let registry = Registry::open_with_stage(&temp.0, PublicationStage::Stable).unwrap();
     assert_eq!(registry.get("acme/product", Some(&newer.version)).unwrap().targets, Some(targets(&["web"])));
     assert!(registry.released("acme/product", "1.0.0", &build.bindings_hash, Some("android")).is_err());
     for invalid in [targets(&["android"]), targets(&["web", "web"]), targets(&["Web"])] {
@@ -817,7 +817,10 @@ fn http_build_registration_requires_auth_and_release_lookup_uses_exact_bindings(
         public_url: None,
         origin: None,
     };
-    Registry::open(&options.root).unwrap().publish(&app_with_actions(false)).unwrap();
+    Registry::open_with_stage(&options.root, PublicationStage::Stable)
+        .unwrap()
+        .publish(&app_with_actions(false))
+        .unwrap();
     let bindings = "{\"desen\":1,\"package\":\"acme/product\",\"api\":\"https://api.example\",\"actions\":{\"submit\":{\"post\":\"/orders\"}}}";
     let body = Json::Object(vec![
         ("identity".into(), Json::String("acme/product".into())),
@@ -858,7 +861,7 @@ fn an_installed_app_looks_up_metadata_and_fetches_the_immutable_archive() {
         public_url: None,
         origin: None,
     };
-    let registry = Registry::open(&options.root).unwrap();
+    let registry = Registry::open_with_stage(&options.root, PublicationStage::Stable).unwrap();
     let published = registry.publish(&app_with_actions(false)).unwrap();
     let bindings = "{\"desen\":1,\"package\":\"acme/product\",\"api\":\"https://api.example\",\"actions\":{\"submit\":{\"post\":\"/orders\"}}}";
     let registration = registry.register("acme/product", "1.0.0", bindings.as_bytes()).unwrap();
@@ -944,7 +947,7 @@ fn an_installed_build_gets_its_immutable_compatible_release_from_the_real_regist
         public_url: None,
         origin: None,
     };
-    let registry = Registry::open(&options.root).unwrap();
+    let registry = Registry::open_with_stage(&options.root, PublicationStage::Stable).unwrap();
     // The request's address: each exchange binds a server of its own.
     const AT: &str = "http://127.0.0.1:1/";
     let send = |request: desen_shell::update::Request| {

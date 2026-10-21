@@ -1,4 +1,12 @@
+---
+type: specification
+status: current
+scope: core
+---
+
 # State, data and contract
+
+Tasarımın tuttuğu veriyi ve backend’den istediği veri/işlemleri tanımlar. Contract ihtiyacı, geliştirici binding’i gerçek bağlantıyı söyler. Bu bölüm hedef dil kuralıdır; çalışan desteğin sınırı ayrıca kapsamdadır.
 
 Bu bölüm bir thing'in bildirdiği değerleri ve package'ın backend ile sözleşmesini tanımlar: declaration property'lerinin entry biçimleri, local ve derived state, persistence, history, data source'lar ve optimistic synchronization, token referanslarının çözümlenmesi ve mode'lar, contract, sample'lar, contract JSON eşlemesi, `bindings.json`, binding adapter ve deploy check. Satırların grameri [01](01-syntax.md)'de, dosya yerleşimi ve variables dosyalarının biçimi [02](02-package.md)'de, parameter'ların ve `bind`'ın anlamı [03](03-things.md)'te, type'lar ve ifadeler [05](05-expressions-types-functions.md)'te, action'lar [06](06-behavior.md)'da, mount sırası, reactivity ve limitler [07](07-runtime.md)'de, `data.schema` satırları [schema/04](schema/04-state-logic-data.md)'tedir. Kodların metni [10](10-diagnostics.md)'dadır.
 
@@ -644,7 +652,7 @@ sample summarize
 | `cookies` | default `false`. `true` iken request'ler cookie gönderir ve saklar: web'de tarayıcının credential modu, native shell'lerde API origin'leri için app başına bir cookie jar. |
 | `timeout` | cevap header'ları gelene kadar ms; default `30000`; pozitif bir tamsayıdır (D4501). Stream'lerin toplam timeout'u yoktur. |
 | `fields` | genel alan yeniden adlandırmaları (§11.3) |
-| `media` | uzak media için izinli origin'ler, `scheme://host[:port]` biçiminde (D4501). Yoksa her `https` origin'i, `[]` ise hiçbiri ([09](09-engine-publish-security.md)). |
+| `media` | uzak media için izinli origin'ler, `scheme://host[:port]` biçiminde (D4501). Yoksa her `https` origin'i, `[]` ise hiçbiri; `system.file.save(url: …)` için aynı listenin yerel geliştirme istisnası [09](09-engine-publish-security.md) §12.3'tedir. |
 | `data`, `actions` | üye adıyla anahtarlanmış entry'ler, üyenin türüne uyan bölümde (D4504) |
 
 ### 11.2 Entry key'leri

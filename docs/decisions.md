@@ -1,10 +1,18 @@
+---
+type: decision
+status: current
+scope: core
+---
+
 # Desen Decisions
+
+Bu belge Desen’in onaylı yönünü ve temel ilkelerini toplar. Uygulanan desteğin veya bir testin geçtiğinin kanıtı değildir; güncel kaynaklar [bilgi haritasındadır](README.md).
 
 Son güncelleme: 2026-10-18
 
 ## Amaç
 
-Desen geleneksel frontend'i ortadan kaldırır. Tasarımcı Desen App'de tasarlar ve tasarladığı şey, hiç backend yokken bile çalışan bir arayüzdür. Geliştirici arayüzü kodlamaz, sadece binding yapar. Tasarım koda, kod da tasarıma dönüştürülmez; tasarımın sahibi her zaman tasarımcıdır.
+Desen'in hedefi tasarımı doğrudan çalışan arayüz kaynağı yapmaktır. Tasarımcı deneyimi kurar; geliştirici kendi backend'ini contract'a binding ile bağlar. Bu belge onaylı yönü tanımlar. Bir maddenin burada bulunması uygulanmış olduğunu göstermez; bugünkü destek [kapsamda](engine-scope.md), hedef/gerçek akış ayrımı [flows.md](flows.md)'dedir.
 
 ## Nasıl çalışır
 
@@ -46,6 +54,6 @@ Adım adım akışlar: [flows.md](flows.md).
 
 [Page ile Thing ayrımı](decisions/page-workspaces.md): boş çalışma alanı Thing oluşturmaz; screen rolü tasarımcıya aittir.
 
-[Desen App kaynak sınırı](decisions/app-source-boundary.md): tasarımcı uygulaması `app/` alanında, genel motor ve geliştirici sistemleri ayrı kaynak alanlarında geliştirilir.
+[Kaynak ve bilgi sahipliği](decisions/source-and-knowledge-architecture.md): Desen ile yapılan ürünler `apps/` altında tüketici repo düzenini kullanır; düzenlenebilir tasarımlar backend storage'ında, genel Desen motoru ve belgeleri ayrı alanlarda kalır. [App kaynak sınırının](decisions/app-source-boundary.md) sıradan tasarım ilkesi korunur.
 
 [Native shell ve platform yayını](decisions/native-shell-publication.md): ortak iOS shell, build başına uyumlu Desen güncellemesi ve App'in Publish hedefleri için 18 Ekim kapsamı ve kabulü.

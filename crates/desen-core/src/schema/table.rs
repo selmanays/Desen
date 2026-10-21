@@ -25367,7 +25367,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 2,
-        meaning: "Dosyayı kullanıcının seçtiği yere kaydeder. `content` ve `url`'den tam olarak birini alır; aksi R7005'tir. `content` bir metin ise UTF-8 byte'larını, bir `file` ise dosyanın byte'larını değiştirmeden kaydeder. `url`, shell'in indirdiği bir `https` URL'sidir; handle'ın `progress` alanı indirmeyi izler. Kullanıcının kaydetme isteminden vazgeçmesi `cancelled` verir.",
+        meaning: "Dosyayı kullanıcının seçtiği yere kaydeder. `content` ve `url`'den tam olarak birini alır; aksi R7005'tir. `content` bir metin ise UTF-8 byte'larını, bir `file` ise dosyanın byte'larını değiştirmeden kaydeder. `url`, shell'in indirdiği bir `https` URL'sidir; yerel geliştirmede yalnız `localhost`, `127.0.0.1` veya `[::1]` host'lu `http` de kabul edilir. Kullanıcı bilgisi taşımaz ve tam origin'i media izin listesine uyar; cookie, kimlik bilgisi, referrer ve redirect yoktur ([09] §12.3). Handle'ın `progress` alanı indirmeyi izler. Kullanıcının kaydetme isteminden vazgeçmesi `cancelled` verir.",
     },
     SchemaEntry {
         path: "system.directory",

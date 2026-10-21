@@ -1,0 +1,14 @@
+{
+  "format": 2,
+  "kind": "installed-sdk",
+  "lock": "desen-source.lock.json",
+  "dependency_bundle": ".desen/dependencies/source-70d3f170fa9cc8d4",
+  "source_sha256": "70d3f170fa9cc8d40403e08b824419ec2b30e59dc6d38fabac6874be4a0661d3",
+  "installed_sha256": "26e9957c0076d841483915b113eea0d507d976ef5b01892cbfd41c9f45675c3d",
+  "archive": {
+    "file": "desen-source-sdk-26e9957c0076d841483915b113eea0d507d976ef5b01892cbfd41c9f45675c3d.tar.gz",
+    "sha256": "981c6fa36743b647d902313bd05ab3ded65591d06ed40c6210d9f1e1b86f9375",
+    "bytes": 8298419
+  },
+  "provenance": ".desen/dependencies/source-70d3f170fa9cc8d4/desen-sdk.json"
+}

@@ -295,7 +295,7 @@ extern "C" fn menu_for(link: Id_, _cmd: Sel, _interaction: Id_, configuration: I
     // SAFETY: `+menuWithChildren:` takes the NSArray and returns +0.
     let menu: Id_ =
         unsafe { send(menu_cls.as_object(), sel!(c"menuWithChildren:"), (children.as_object(),)) };
-    #[cfg(feature = "app-tests")]
+    #[cfg(feature = "native-tests")]
     super::observation::menu_given(state, generation, menu);
     menu
 }
@@ -324,7 +324,7 @@ extern "C" fn will_present(link: Id_, _cmd: Sel, _interaction: Id_, configuratio
     if let Ok(mut menu) = state.menu.try_borrow_mut() {
         menu.presented(generation);
     }
-    #[cfg(feature = "app-tests")]
+    #[cfg(feature = "native-tests")]
     super::observation::menu(state, super::observation::MenuEvent::Presented(generation));
 }
 
@@ -340,7 +340,7 @@ extern "C" fn will_dismiss(link: Id_, _cmd: Sel, _interaction: Id_, configuratio
         if let Ok(mut menu) = state.menu.try_borrow_mut() {
             menu.dismissed(generation);
         }
-        #[cfg(feature = "app-tests")]
+        #[cfg(feature = "native-tests")]
         super::observation::menu(state, super::observation::MenuEvent::Dismissed(generation));
         if animator.is_null() {
             complete(state, generation);
@@ -387,7 +387,7 @@ extern "C" fn act(link: *mut Object, context: usize, action: *mut Object) {
         let Some(state) = state_of(view.as_ptr()) else { return };
         let (generation, command) = uncontext(context);
         let chosen = state.menu.try_borrow().ok().and_then(|m| m.chosen(generation));
-        #[cfg(feature = "app-tests")]
+        #[cfg(feature = "native-tests")]
         super::observation::menu(
             state,
             super::observation::MenuEvent::Chose { generation, accepted: chosen.is_some() },
@@ -406,14 +406,14 @@ extern "C" fn act(link: *mut Object, context: usize, action: *mut Object) {
 }
 
 /// Whether `link` still points at a view, for the development checks.
-#[cfg(feature = "app-tests")]
+#[cfg(feature = "native-tests")]
 pub fn link_has_view(link: Id_) -> bool {
     // SAFETY: `link` is a live link kept by the caller; main thread.
     slot(link).is_some_and(|slot| unsafe { !slot.read().is_null() })
 }
 
 /// The view's link and interaction, for the development checks.
-#[cfg(feature = "app-tests")]
+#[cfg(feature = "native-tests")]
 pub fn parts_of(state: &ViewState) -> Option<(Id_, Id_)> {
     state.menu_bridge.try_borrow().ok()?.as_ref().map(|b| (b.link.as_ptr(), b.interaction.as_ptr()))
 }

@@ -153,7 +153,7 @@ fn main() {
             id: 51,
             name: "archive.zip".into(),
             content: None,
-            url: Some("http://127.0.0.1:8000/archive.zip".into()),
+            url: Some("http://example.com/archive.zip".into()),
         });
         view.send_input(InputKind::Back);
         // SAFETY: this is the registered display callback of the live view.

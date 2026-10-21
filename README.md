@@ -1,18 +1,34 @@
 # Desen
 
-Desen lets designers build working interfaces as `.dsn` design packages. **Desen App** is the editor and an ordinary design that proves this architecture by opening and editing its own package.
+Desen is an executable interface design system. Designers own the interface source; developers connect its contracts to a backend. **Desen App**, the editor, is itself an ordinary Desen application and uses the same published package/bindings workflow offered to developers.
 
 | Source | Responsibility |
 | --- | --- |
-| [`app/`](app/README.md) | App design, launchers, product docs and acceptance tests |
-| `crates/` | Reusable language, engine, rendering, platform shells and CLI |
-| [`docs/`](docs/language/README.md) | Language spec and shared system architecture |
-| `tools/`, `scripts/`, `trials/` | Development tools, shared checks and integration trials |
+| [`apps/desen-app/`](apps/desen-app/README.md) | Editor consumer package, account/project server, launchers and App tests |
+| [`apps/desen-docs/`](apps/desen-docs/README.md), [`apps/desen-run/`](apps/desen-run/README.md) | Developer documentation and publication site consumers |
+| [`apps/trials/`](apps/trials/README.md) | Independent integration/proof applications |
+| `crates/` | Reusable language, engine, rendering, platform shells, CLI and store |
+| [`docs/`](docs/README.md) | Core knowledge vault: rules, scope, decisions and task/source/test map |
+| `services/registry/` | Shared package publication and distribution |
+| `tools/`, `scripts/`, `npm/desen/` | Shared tools, gate and optional adapter/browser SDK |
 
-This remains one Git repository. The app uses the general engine model; normal product builds do not include the app's source or tests. Commercial services and licensing are separate decisions.
+Editable account projects and durable designer history belong to the App backend's `apps/desen-app/storage/`. Shared registry data belongs to `services/registry/storage/`; CLI deliveries belong to `tools/distribution/storage/`. A saved project has `desen.package/` beside `history/`; Publish and normal pull produce the application repo's `desen.package/` and separate `bindings.json`, without designer history. Each service owns its data beside its source. `target/` holds regenerable builds and `artifacts/` preserves proof. The data has been moved from the earlier temporary root `storage/` layout and verified; see [ownership](docs/decisions/source-and-knowledge-architecture.md) and [migration evidence](apps/desen-app/docs/deployment.md).
 
-The developer commands `desen pull`, `register` and `run` are native Rust operations. Standalone installation needs neither Node nor npm; the npm package remains an optional adapter and browser SDK. See [CLI distribution](tools/distribution/README.md).
+Standalone `desen pull`, `register` and `run` are native Rust commands and need neither Node nor npm. See [CLI distribution](tools/distribution/README.md). This remains one Git repository; licensing and repository extraction are separate decisions.
 
-Saved designer projects contain `desen.package/` and sibling `history/`. The app’s own saved project is `app/project/`; select that folder through Open project. Developer pulls contain source and bindings, without designer history.
+Applications own their workspaces, dependency locks and build output. They install a pinned SDK where source development needs it; ordinary Desen package consumers use the installed CLI. An application must work without its parent checkout. See the [App's own setup and checks](apps/desen-app/README.md). Optional [portfolio development](tools/development/README.md) is an external tool given explicit application roots, rather than an App startup mode.
 
-Run from the repository root: `sh app/scripts/web.sh` (port 8000), or `sh app/scripts/macos.sh`. Shared gate: `sh scripts/check.sh`. Read [AGENTS.md](AGENTS.md) before changing the project.
+## Development prerequisites and checks
+
+The full framework gate requires Python 3.11+, Node.js 22+, and Rustup with the Rust version, `rustfmt`, `clippy` and all three targets declared in [`rust-toolchain.toml`](rust-toolchain.toml): WebAssembly, iOS simulator and iOS device. These are development requirements; the standalone native CLI does not need them. Provision missing tools separately before running the gate. Native Apple applications and live platform checks also require the appropriate Xcode developer tools and accepted license.
+
+Rust's commands must be on the current shell's PATH. If Rustup is already installed in its default location, `. "$HOME/.cargo/env"` activates that installation for this shell without editing its profile. From this repository root:
+
+```sh
+python3 -B scripts/preflight.py
+sh scripts/check.sh
+```
+
+Preflight only inspects installed tools, components and targets. The gate sets `RUSTUP_AUTO_INSTALL=0` and stops before generators or builds if prerequisites are missing; it never installs them. See [the test guide](docs/tests.md) for scope and platform evidence limits.
+
+Application checks belong to each application. Documentation, ownership and shared maintenance changes also require `sh tools/development/check.sh`, a separate monorepo maintenance gate. Its Python/link checks need Python 3.11+ but no installed application SDK; SDK file links are checked against their versioned lock inventories, with unavailable heading/line checks reported separately. Read [AGENTS.md](AGENTS.md) before changing the project; use [the source map](docs/source-map.md) to find the relevant rule, code and check. Direct independence, separate gates and normal release runtime were verified locally on 21 October 2026; [the dated result](docs/decisions/source-and-knowledge-architecture.md#21-ekim-2026-yerel-doğrulama) records their evidence and limits.

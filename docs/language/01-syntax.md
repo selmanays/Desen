@@ -1,4 +1,12 @@
+---
+type: specification
+status: current
+scope: core
+---
+
 # Syntax
+
+Desen metninin nasıl yazılıp okunduğunu belirler. Bu normatif bölümdür; bir sözdiziminin bugünkü engine desteği ayrıca kapsam belgesinde gösterilir.
 
 Bu chapter bir `.dsn` dosyasının nasıl okunduğunu tanımlar: kaynak metnin karakterleri, satırlar ve girinti, yorumlar ve note'lara bağlanmaları, adlar ve contextual keyword'ler, literal'ler, her dosya türünün tam EBNF grameri, parser kuralları ve her construct'ın ontology path'i. Bir metnin parse edilip edilmediğine ve hangi belgeye dönüştüğüne bu chapter karar verir. Formatter'ın ne yazdığı [08-document-editor.md](08-document-editor.md)'de, checker'ın anlam kontrolleri ilgili chapter'lardadır. Diagnostic metinleri [10-diagnostics.md](10-diagnostics.md)'dedir; burada sadece numaralarıyla anılır.
 

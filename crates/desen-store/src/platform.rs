@@ -880,3 +880,54 @@ pub(super) fn export_limited(store: &Store, max_bytes: usize, max_entries: usize
     super::validate_files(&export)?;
     Ok(export)
 }
+
+pub(super) fn export_zip_limited(
+    store: &Store,
+    max_bytes: usize,
+    max_entries: usize,
+) -> Result<Vec<u8>, Error> {
+    let _lock = store.directory.lock()?;
+    let directory = store.directory.child("history", false)?;
+    let mut budget = ExportBudget { bytes: super::MAX_TOTAL_BYTES, entries: max_entries.min(1_000_000) };
+    let mut archive = super::zip::Encoder::new(max_bytes, max_entries)?;
+    let index_bytes = budget.read("history/index.json", &directory, "index.json", MAX_METADATA_BYTES)?;
+    let index = Index::from_json(&index_bytes)?;
+    archive.add("history/index.json", &index_bytes)?;
+    drop(index_bytes);
+    let revisions = directory.child("revisions", false)?;
+    let objects = directory.child("objects", false)?;
+    let mut seen_objects = BTreeSet::new();
+    let mut id = Some(index.head.clone());
+    while let Some(current) = id {
+        sequence(&current)?;
+        let name = format!("{current}.json");
+        let path = format!("history/revisions/{name}");
+        let bytes = budget.read(&path, &revisions, &name, MAX_METADATA_BYTES)?;
+        let revision = revision_from_bytes(&bytes, &current, &index.prefix)?;
+        archive.add(&path, &bytes)?;
+        drop(bytes);
+        if current == index.head {
+            for (path, hash) in &revision.files {
+                let path = format!("{}/{path}", index.prefix);
+                let bytes = budget.read(&path, &objects, hash, MAX_FILE_BYTES)?;
+                if digest(&bytes) != *hash {
+                    return Err(Error::Corrupt(format!("object {hash} failed its hash check")));
+                }
+                archive.add(&path, &bytes)?;
+            }
+        }
+        for hash in revision.files.values() {
+            if !seen_objects.insert(hash.clone()) {
+                continue;
+            }
+            let path = format!("history/objects/{hash}");
+            let bytes = budget.read(&path, &objects, hash, MAX_FILE_BYTES)?;
+            if digest(&bytes) != *hash {
+                return Err(Error::Corrupt(format!("object {hash} failed its hash check")));
+            }
+            archive.add(&path, &bytes)?;
+        }
+        id = revision.parent;
+    }
+    archive.finish()
+}

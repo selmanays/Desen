@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { nativeTarget, releaseVersion, resolveNative, validateBundle } from '../src/native.mjs';
 
-const version = '1.0.0-beta.8', target = 'aarch64-apple-darwin';
+const version = '0.1.0-dev.8', target = 'aarch64-apple-darwin';
 const launcher = new URL('../bin/desen.mjs', import.meta.url);
 const sourceRoot = new URL('../', import.meta.url);
 
@@ -21,7 +21,7 @@ async function fixture(t) {
   await mkdir(join(directory, 'bin'), { recursive: true });
   await mkdir(join(directory, 'web'));
   const files = {
-    'bin/desen': '#!/bin/sh\nif [ "$1" = --version ]; then echo "desen 1.0.0"; exit 0; fi\nprintf "%s\\n" "$@"\nexit "${TEST_EXIT:-0}"\n',
+    'bin/desen': '#!/bin/sh\nif [ "$1" = --version ]; then echo "desen 0.1.0"; exit 0; fi\nif [ "$1" = --engine-version ]; then echo "desen-engine 1.0.0"; exit 0; fi\nprintf "%s\\n" "$@"\nexit "${TEST_EXIT:-0}"\n',
     'web/index.html': '<!doctype html>',
     'web/desen.js': 'export const shell = true;',
     'web/engine.js': 'export const engine = true;',
@@ -67,7 +67,7 @@ test('native bundle hash version target and symlink failures cannot fall back to
   await writeFile(join(f.directory, 'web/desen.js'), 'modified runtime');
   assert.throws(() => resolveNative(options), /checksum differs/u);
   await writeFile(join(f.directory, 'web/desen.js'), f.files['web/desen.js']);
-  for (const change of [{ version: '1.0.0-beta.9' }, { target: 'x86_64-apple-darwin' }, { engine: '1.0.1' }]) {
+  for (const change of [{ version: '0.1.0-dev.9' }, { target: 'x86_64-apple-darwin' }, { engine: '1.0.1' }]) {
     await writeFile(join(f.directory, 'release.json'), JSON.stringify({ ...f.metadata, ...change }));
     assert.throws(() => resolveNative(options), /metadata differs/u);
   }
@@ -78,11 +78,11 @@ test('native bundle hash version target and symlink failures cannot fall back to
   assert.throws(() => validateBundle(f.directory, { version, target }), /regular file/u);
 });
 
-test('native resolver checks the selected external engine and rejects malformed release versions', async (t) => {
+test('native resolver checks the selected external product and rejects malformed release versions', async (t) => {
   const f = await fixture(t);
   const binary = join(f.root, 'external');
   await writeFile(binary, '#!/bin/sh\necho "desen 2.0.0"\n', { mode: 0o755 });
-  assert.throws(() => resolveNative({ root: f.root, env: { DESEN_BINARY: binary } }), /native engine version/u);
+  assert.throws(() => resolveNative({ root: f.root, env: { DESEN_BINARY: binary } }), /native product version/u);
   for (const release of ['1.0.0', '1.0.0-beta.8', '1.0.0-preview.0']) assert.equal(releaseVersion(release), '1.0.0');
   for (const release of ['01.0.0', '1.0.0-beta.03', '1.0.0-']) assert.throws(() => releaseVersion(release), /canonical semantic/u);
   assert.equal(nativeTarget('linux', 'x64'), undefined);

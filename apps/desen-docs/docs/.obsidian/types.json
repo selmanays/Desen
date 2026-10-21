@@ -1,0 +1,7 @@
+{
+  "types": {
+    "type": "text",
+    "status": "text",
+    "scope": "text"
+  }
+}

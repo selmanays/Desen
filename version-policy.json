@@ -1,0 +1,15 @@
+{
+  "format": 1,
+  "cargo": [
+    "Cargo.toml"
+  ],
+  "npm": [
+    "npm/desen/package.json"
+  ],
+  "versions": [
+    "tools/distribution/VERSION"
+  ],
+  "profiles": [
+    "tools/distribution/release-records/0.1.0-dev.8.json"
+  ]
+}

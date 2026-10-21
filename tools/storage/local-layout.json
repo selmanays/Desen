@@ -1,0 +1,18 @@
+[
+  {
+    "source": "target/app-accounts",
+    "destination": "apps/desen-app/storage"
+  },
+  {
+    "source": "target/registry",
+    "destination": "services/registry/storage"
+  },
+  {
+    "source": "target/registry-token",
+    "destination": "services/registry/.private/registry-token"
+  },
+  {
+    "source": "target/cli-release",
+    "destination": "tools/distribution/storage"
+  }
+]

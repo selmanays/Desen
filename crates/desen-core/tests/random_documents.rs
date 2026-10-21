@@ -7,7 +7,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::collections::BTreeMap;
-use std::path::Path;
 use std::rc::Rc;
 
 use desen_core::syntax::document::{
@@ -704,79 +703,6 @@ fn random_documents_round_trip() {
     }
     eprintln!("{printed_count} of {total} printable");
     assert!(printed_count * 10 >= total * 9, "only {printed_count} of {total} documents were printable");
-}
-
-fn corpus() -> Vec<(String, String)> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app/project/desen.package");
-    let mut files = Vec::new();
-    let mut stack = vec![root.clone()];
-    while let Some(dir) = stack.pop() {
-        for entry in std::fs::read_dir(&dir).unwrap() {
-            let path = entry.unwrap().path();
-            if path.is_dir() {
-                stack.push(path);
-            } else if path.extension().is_some_and(|e| e == "dsn") {
-                let relative = path.strip_prefix(&root).unwrap().to_string_lossy().replace('\\', "/");
-                files.push((relative, std::fs::read_to_string(&path).unwrap()));
-            }
-        }
-    }
-    files.sort();
-    files
-}
-
-#[test]
-fn mutated_texts_never_panic_and_round_trip() {
-    let corpus = corpus();
-    let seed = std::env::var("DESEN_SEED").ok().and_then(|s| s.parse().ok()).unwrap_or(0x0BAD_5EED);
-    let mut rng = Rng(seed);
-    const INSERTS: [&[u8]; 16] = [
-        b" ", b"\n", b"  ", b"-", b"//", b"\"", b"{", b"}", b"[", b"]", b"(", b")", b"$", b"?", b"\t",
-        b"\xFF",
-    ];
-    let mut parsed_count = 0;
-    let count = std::env::var("DESEN_COUNT").ok().and_then(|s| s.parse().ok()).unwrap_or(3000);
-    for n in 0..count {
-        let (path, text) = &corpus[n % corpus.len()];
-        let mut bytes = text.as_bytes().to_vec();
-        for _ in 0..1 + rng.below(3) {
-            if bytes.is_empty() {
-                break;
-            }
-            let at = rng.below(bytes.len());
-            match rng.below(4) {
-                0 => {
-                    bytes.remove(at);
-                }
-                1 => {
-                    let insert = rng.pick(&INSERTS);
-                    bytes.splice(at..at, insert.iter().copied());
-                }
-                2 => bytes[at] = rng.next() as u8,
-                _ => {
-                    let end = (at + rng.below(40)).min(bytes.len());
-                    let chunk: Vec<u8> = bytes[at..end].to_vec();
-                    let to = rng.below(bytes.len());
-                    bytes.splice(to..to, chunk);
-                }
-            }
-        }
-        let (file, diagnostics) = parse_file(path, &bytes);
-        match file {
-            None => assert_eq!(diagnostics.len(), 1),
-            Some(file) => {
-                parsed_count += 1;
-                let text = format_file(&file)
-                    .unwrap_or_else(|| panic!("mutant {n} of {path} parses but has no text"));
-                let (again, d) = parse_file(path, text.as_bytes());
-                let again = again
-                    .unwrap_or_else(|| panic!("mutant {n}: printed text does not parse\n{text}\n{d:#?}"));
-                assert!(again == file, "mutant {n} of {path}: parse(fmt(t)) != parse(t)\n{text}");
-                assert_eq!(format_file(&again).as_deref(), Some(text.as_str()));
-            }
-        }
-    }
-    assert!(parsed_count > 100, "only {parsed_count} mutants parsed");
 }
 
 #[test]

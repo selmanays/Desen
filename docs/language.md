@@ -1,12 +1,18 @@
+---
+type: specification
+status: current
+scope: core
+---
+
 # Desen Language
 
 Son güncelleme: 2026-10-04 · Durum: çekirdek kurallar onaylandı
 
-Design package'ın içeriği Desen diliyle yazılır. Bu doküman dilin onaylanmış çekirdek kurallarını anlatır; detaylı spec bu çekirdeğe göre yazılır ve onunla çelişemez. Tasarımcı bu dili görmez, editor'de görsel olarak çalışır; Desen App’in ilk sürümünde değerlerin Desen yazımıyla girilmesi geçicidir ([sürüm 1](../app/docs/version-1.md)). Editor'ün diske yazdığı ve PR'larda görünen şey bu dosyadır.
+Design package'ın içeriği Desen diliyle yazılır. Bu doküman dilin onaylanmış çekirdek kurallarını anlatır; detaylı spec bu çekirdeğe göre yazılır ve onunla çelişemez. Tasarımcı bu dili görmez, editor'de görsel olarak çalışır; Desen App’in ilk sürümünde değerlerin Desen yazımıyla girilmesi geçicidir ([sürüm 1](../apps/desen-app/docs/version-1.md)). Editor'ün diske yazdığı ve PR'larda görünen şey bu dosyadır.
 
 ## Temel ilkeler
 
-1. **Tek node keyword'ü `thing`.** Her tasarım bir thing ile başlar.
+1. **Tek node keyword'ü `thing`.** Bir çizim thing'lerden oluşur. Page boş veya birden çok bağımsız kök taşıyan çalışma alanıdır; template bağımsız tanımdır.
 2. **Bir thing'in gövdesinde sadece üç tür satır olur:**
    - property satırları: `path: value`
    - child `thing` satırları
@@ -25,11 +31,12 @@ desen.package/
   types.dsn          types used by the package
   variables/*.dsn    design variables and modes
   pages/*.dsn      one page with zero or more independent top-level things
+  templates/*.dsn   independent reusable thing definitions
   samples/*.dsn      sample content for contract members
   assets/            images, vectors, fonts
 ```
 
-Screen ve template dosyaları bir thing ile başlar. `bindings.json` package'ın içinde değil, geliştiricinin reposundadır.
+Page dosyası `page` başlığı ve sıfır veya daha çok bağımsız thing taşır. Screen, bu köklerden birine verilen roldür. Template dosyası tek bir `thing` ile başlar. `bindings.json` package'ın içinde değil, geliştiricinin reposundadır.
 
 ## Bir thing
 
@@ -131,11 +138,9 @@ Action'lar:
 
 ## Template ve instance
 
-`pages/button.dsn`:
+`templates/button.dsn`:
 
 ```
-page button
-
 thing button
   appearance.fill.color: $variant == primary ? var(color.primary) : var(color.surface)
   interaction.pointer.click: emit press

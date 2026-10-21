@@ -1,0 +1,393 @@
+{
+  "desen": 1,
+  "package": "desen/playground",
+  "api": "http://127.0.0.1:8000",
+  "cookies": true,
+  "headers": {
+    "X-Desen-Client": "native"
+  },
+  "data": {},
+  "actions": {
+    "current-user": {
+      "get": "/app/v1/current-user",
+      "errors": {
+        "invalid-input": [
+          400,
+          422
+        ],
+        "unauthorized": [
+          401
+        ],
+        "forbidden": [
+          403
+        ],
+        "not-found": [
+          404
+        ],
+        "too-large": [
+          413
+        ],
+        "rate-limited": [
+          429
+        ],
+        "unavailable": [
+          503
+        ]
+      }
+    },
+    "login": {
+      "post": "/app/v1/login",
+      "errors": {
+        "invalid-input": [
+          400,
+          422
+        ],
+        "unauthorized": [
+          401
+        ],
+        "forbidden": [
+          403
+        ],
+        "not-found": [
+          404
+        ],
+        "too-large": [
+          413
+        ],
+        "rate-limited": [
+          429
+        ],
+        "unavailable": [
+          503
+        ]
+      }
+    },
+    "logout": {
+      "post": "/app/v1/logout",
+      "errors": {
+        "invalid-input": [
+          400,
+          422
+        ],
+        "unauthorized": [
+          401
+        ],
+        "forbidden": [
+          403
+        ],
+        "not-found": [
+          404
+        ],
+        "too-large": [
+          413
+        ],
+        "rate-limited": [
+          429
+        ],
+        "unavailable": [
+          503
+        ]
+      }
+    },
+    "projects": {
+      "get": "/app/v1/projects",
+      "errors": {
+        "invalid-input": [
+          400,
+          422
+        ],
+        "unauthorized": [
+          401
+        ],
+        "forbidden": [
+          403
+        ],
+        "not-found": [
+          404
+        ],
+        "too-large": [
+          413
+        ],
+        "rate-limited": [
+          429
+        ],
+        "unavailable": [
+          503
+        ]
+      }
+    },
+    "create-project": {
+      "post": "/app/v1/projects",
+      "errors": {
+        "invalid-input": [
+          400,
+          422
+        ],
+        "unauthorized": [
+          401
+        ],
+        "forbidden": [
+          403
+        ],
+        "not-found": [
+          404
+        ],
+        "too-large": [
+          413
+        ],
+        "rate-limited": [
+          429
+        ],
+        "unavailable": [
+          503
+        ]
+      }
+    },
+    "open-project": {
+      "get": "/app/v1/projects/{project}",
+      "errors": {
+        "invalid-input": [
+          400,
+          422
+        ],
+        "unauthorized": [
+          401
+        ],
+        "forbidden": [
+          403
+        ],
+        "not-found": [
+          404
+        ],
+        "too-large": [
+          413
+        ],
+        "rate-limited": [
+          429
+        ],
+        "unavailable": [
+          503
+        ]
+      }
+    },
+    "save-project": {
+      "put": "/app/v1/projects/{project}",
+      "errors": {
+        "invalid-input": [
+          400,
+          422
+        ],
+        "unauthorized": [
+          401
+        ],
+        "forbidden": [
+          403
+        ],
+        "not-found": [
+          404
+        ],
+        "too-large": [
+          413
+        ],
+        "rate-limited": [
+          429
+        ],
+        "unavailable": [
+          503
+        ]
+      }
+    },
+    "project-history": {
+      "get": "/app/v1/projects/{project}/history",
+      "errors": {
+        "invalid-input": [
+          400,
+          422
+        ],
+        "unauthorized": [
+          401
+        ],
+        "forbidden": [
+          403
+        ],
+        "not-found": [
+          404
+        ],
+        "too-large": [
+          413
+        ],
+        "rate-limited": [
+          429
+        ],
+        "unavailable": [
+          503
+        ]
+      }
+    },
+    "read-revision": {
+      "get": "/app/v1/projects/{project}/revisions/{revision}",
+      "errors": {
+        "invalid-input": [
+          400,
+          422
+        ],
+        "unauthorized": [
+          401
+        ],
+        "forbidden": [
+          403
+        ],
+        "not-found": [
+          404
+        ],
+        "too-large": [
+          413
+        ],
+        "rate-limited": [
+          429
+        ],
+        "unavailable": [
+          503
+        ]
+      }
+    },
+    "export-project": {
+      "get": "/app/v1/projects/{project}/export-link",
+      "errors": {
+        "invalid-input": [
+          400,
+          422
+        ],
+        "unauthorized": [
+          401
+        ],
+        "forbidden": [
+          403
+        ],
+        "not-found": [
+          404
+        ],
+        "too-large": [
+          413
+        ],
+        "rate-limited": [
+          429
+        ],
+        "unavailable": [
+          503
+        ]
+      }
+    },
+    "publish": {
+      "post": "/app/v1/projects/{project}/publish",
+      "errors": {
+        "invalid-input": [
+          400,
+          422
+        ],
+        "unauthorized": [
+          401
+        ],
+        "forbidden": [
+          403
+        ],
+        "not-found": [
+          404
+        ],
+        "too-large": [
+          413
+        ],
+        "rate-limited": [
+          429
+        ],
+        "unavailable": [
+          503
+        ]
+      }
+    },
+    "publish-targets": {
+      "get": "/app/v1/projects/{project}/targets",
+      "errors": {
+        "invalid-input": [
+          400,
+          422
+        ],
+        "unauthorized": [
+          401
+        ],
+        "forbidden": [
+          403
+        ],
+        "not-found": [
+          404
+        ],
+        "too-large": [
+          413
+        ],
+        "rate-limited": [
+          429
+        ],
+        "unavailable": [
+          503
+        ]
+      }
+    },
+    "set-publish-targets": {
+      "put": "/app/v1/projects/{project}/targets",
+      "errors": {
+        "invalid-input": [
+          400,
+          422
+        ],
+        "unauthorized": [
+          401
+        ],
+        "forbidden": [
+          403
+        ],
+        "not-found": [
+          404
+        ],
+        "too-large": [
+          413
+        ],
+        "rate-limited": [
+          429
+        ],
+        "unavailable": [
+          503
+        ]
+      }
+    },
+    "publication-archive": {
+      "get": "/app/v1/publications/{owner}/{name}/{version}/archive-file",
+      "errors": {
+        "invalid-input": [
+          400,
+          422
+        ],
+        "unauthorized": [
+          401
+        ],
+        "forbidden": [
+          403
+        ],
+        "not-found": [
+          404
+        ],
+        "too-large": [
+          413
+        ],
+        "rate-limited": [
+          429
+        ],
+        "unavailable": [
+          503
+        ]
+      }
+    }
+  },
+  "media": [
+    "http://127.0.0.1:8000"
+  ]
+}

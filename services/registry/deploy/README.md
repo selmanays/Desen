@@ -34,8 +34,10 @@ created by this bundle. The service and nginx examples are reviewable templates;
 validate their paths and permissions on the selected host before enabling them.
 
 Standalone CLI files are built separately with `sh tools/distribution/build.sh`.
-Copy the prepared `target/cli-release/` to `/opt/desen-registry/cli-release/`
-and add `--cli-releases /opt/desen-registry/cli-release` to the service command.
+The local output belongs to `tools/distribution/storage/`, separately from
+`services/registry/storage/` and `services/registry/.private/registry-token`.
+Copy the prepared CLI files to `/opt/desen-distribution/storage/`
+and add `--cli-releases /opt/desen-distribution/storage` to the service command.
 The example unit contains this flag. Keep the versioned artifacts immutable and
 read-only; they are separate from live publication data and credentials. Only
 explicit installer, manifest, checksum and archive paths are served.

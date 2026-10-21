@@ -1,4 +1,12 @@
+---
+type: plan
+status: planned
+scope: core
+---
+
 # Sample: Context Menu
+
+Bu örnek dilin hedef yeteneklerini açıklar; çalışan engine’in veya App’in bütün örneği desteklediği iddiası değildir. Uygulanan sınır [kapsamda](../engine-scope.md), yetkili kurallar [spec’tedir](../language/README.md).
 
 Bir alana sağ tıklanınca pointer'ın olduğu yerde açılan menu. Row'larda icon, shortcut ve separator var; bazı row'lar submenu açar ve submenu'ler iç içe gidebilir. Menu kendisi bir iş yapmaz: seçilen row'un id'siyle `choose` custom event'ini emit eder, ne olacağına host `events.on.choose` ile karar verir.
 

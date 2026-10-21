@@ -1,14 +1,22 @@
+---
+type: record
+status: historical
+scope: core
+---
+
 # Build log
 
-Desen'in geliştirilmesinde yapılanların kısa kaydı. En yeni kayıt en üsttedir.
+Birleşmiş geliştirme aşamalarının tarihli kaydıdır; en yeni kayıt üsttedir. Her sonuç yalnız kendi kaynak sürümüne aittir. Güncel işler [kapsam](engine-scope.md), uygulama planları ve [kurucu sorularından](founder-questions.md) seçilir; bu kayıt backlog değildir.
+
+**21 Ekim sürüm kimliği dönüşümü.** Bu kayıttaki Desen ürün numaraları kurucunun açık isteğiyle `0.x` geliştirme kataloğuna eşlendi. Bu yeni kimliklerle yeniden test veya public yayın yapılmış sayılmaz; hash, tarih ve ham kanıtlar özgün baytları anlatır. [Dönüşüm kaydı ve özgün belge hash’leri](../artifacts/20261021-development-versioning/history-document-originals/catalog.json) eski kimlikleri korur.
 
 ## 2026-10-21
 
-**16:55 — Native iOS shell, ortak güncelleme, Publish ve metin menüsü kabulü; main ve VPS teslimi.** Genel UIKit shell'i ortak native/Apple katmanlarıyla çalışır. Üç shell aynı binding+engine+platform uyumlu güncelleme ve son çalışan kaynak politikasını kullanır. App'in dört Publish hedefi gerçek Save/Export/yeniden açmayla doğrulandı; macOS `.app`, ham `.desen` ve geliştirme imzalı iOS `.app` üretildi. Public 2.3.1 kaynak indirmesi, uyumlu eski/yeni build seçimi ve fiziksel çevrimdışı açılış ayrı kaydedildi. İki ham yayın yanıtındaki `outputs` kanıtı eksik kalır.
+**16:55 — Native iOS shell, ortak güncelleme, Publish ve metin menüsü kabulü; main ve VPS teslimi.** Genel UIKit shell'i ortak native/Apple katmanlarıyla çalışır. Üç shell aynı binding+engine+platform uyumlu güncelleme ve son çalışan kaynak politikasını kullanır. App'in dört Publish hedefi gerçek Save/Export/yeniden açmayla doğrulandı; macOS `.app`, ham `.desen` ve geliştirme imzalı iOS `.app` üretildi. Public 0.0.9 kaynak indirmesi, uyumlu eski/yeni build seçimi ve fiziksel çevrimdışı açılış ayrı kaydedildi. İki ham yayın yanıtındaki `outputs` kanıtı eksik kalır.
 
 Seçili metne dokunma/uzun basma seçimi korur; Tümünü seç güncel menüyü yeniden açar. UIKit değişim bildirimi ve menü değiştirme sırası genel köprüde düzeltildi; input'un kendi gerçek yazısı eski menüyü/token'ı kapatır. Yeni regresyonlar tabanda düşer; seçim grubu 27/27, gerçek iOS simülatör smoke'u 10/10. Kurucu iPhone 12 Pro'da seçim/Kopyala→sil→Yapıştır, yazınca menü kapanışı ve gerçek Romaji aday seçimiyle İngilizce yazmaya devam etmeyi kabul etti.
 
-Son kaynak farkı `61fbe70f…` üzerinde `check: ok`, release App script 14/14, ayrı App web 143/143, authoring 7 ve gerçek macOS pencere smoke'u 41 adım geçti. Mevcut manuel testler çalıştırılmış gibi işaretlenmedi. Önceki ürün/test/norm temeli açık provenansla korunur; ilgisiz kirli işler teslim kapsamına alınmaz. Ortak CJK/renkli emoji font eksikleri ve ticari mobil GPU önkoşulu kapanmış sayılmaz. Ürün kaynağı `1dd67a17` main ve origin/main'e taşındı; aynı commit'in Linux derlemesi, 174 testi ve canlı VPS geçişi tamamlandı. Beş çalışan süreç ve üç sayfanın 36 runtime dosyası gerçek hashleriyle; dış HTTPS üzerinden sayfalar, wire/WASM ve anonim hesap yanıtları doğrulandı. App 2.3.1/bindings, hesap depoları ve mevcut dağıtım arşivleri korundu. Kapanış belge commit'i ürün kodunu değiştirmez. Ham makbuzlar `target/codex-ios-shell-supervision-20261018/` altında korunur.
+Son kaynak farkı `61fbe70f…` üzerinde `check: ok`, release App script 14/14, ayrı App web 143/143, authoring 7 ve gerçek macOS pencere smoke'u 41 adım geçti. Mevcut manuel testler çalıştırılmış gibi işaretlenmedi. Önceki ürün/test/norm temeli açık provenansla korunur; ilgisiz kirli işler teslim kapsamına alınmaz. Ortak CJK/renkli emoji font eksikleri ve ticari mobil GPU önkoşulu kapanmış sayılmaz. Ürün kaynağı `1dd67a17` main ve origin/main'e taşındı; aynı commit'in Linux derlemesi, 174 testi ve canlı VPS geçişi tamamlandı. Beş çalışan süreç ve üç sayfanın 36 runtime dosyası gerçek hashleriyle; dış HTTPS üzerinden sayfalar, wire/WASM ve anonim hesap yanıtları doğrulandı. App 0.0.9/bindings, hesap depoları ve mevcut dağıtım arşivleri korundu. Kapanış belge commit'i ürün kodunu değiştirmez. Ham makbuzlar `target/codex-ios-shell-supervision-20261018/` altında korunur.
 
 ## 2026-10-18
 
@@ -69,7 +77,7 @@ Yeni 31 testin hepsi uyarlanmış tabanda (1710a1ae + testler + eksik API stub'l
 
 **15:45 — Kare işi değişenle orantılı.** Reaktif graph, tüketicilerin okuduğu node'lar değişince sahip Thing'i bildirir; layout ve semantics yalnız bildirilenleri kontrol eder, aynı listelemede yalnız bunları ve etkilenen alt ağaçları okur. `lifecycle.layout`, listen yoksa yalnız handler'ı olanlara gider; girdiler küçüldü. İki pipeline'ın bütün sonuçları her adımda eşit; sekiz yeni test temel sürümde kaynak assertion'ında başarısız. 1.327 core, 141 release App UI testi ve Clippy geçti. Codex incelemesinin altı bulgusu testle kapandı.
 
-**10:45 — Tam kabul ve beta13 canlı teslim.** `d42f2a08` için tam kapı `check: ok` ile bitti; bütün release workspace, üç self-rebuild ve gerçek macOS smoke geçti. Aynı kaynak/derleme makbuzlarıyla Mac ve Linux CLI, App/Run/Docs runtime'ı canlıya verildi; beta12 geri dönüş için kaldı. Public byte/cache kontrolleri geçti ve hesaptaki dört proje değişmedi. Run'da 80 gerçek wheel inputu, sıfır diagnostic ve aynı hasar miktarı doğrulandı. İlk ziyaretin 6,5 MB runtime indirmesi de açık. Eski kabul edilmemiş core denemeleri birleşmeye dahil değildir. Bu kayıt doğruluk/teslimat kabulüdür; hızın tamamlandığı iddiası değildir.
+**10:45 — Tam kabul ve 0.1.0-dev.13 canlı teslim.** `d42f2a08` için tam kapı `check: ok` ile bitti; bütün release workspace, üç self-rebuild ve gerçek macOS smoke geçti. Aynı kaynak/derleme makbuzlarıyla Mac ve Linux CLI, App/Run/Docs runtime'ı canlıya verildi; 0.1.0-dev.12 geri dönüş için kaldı. Public byte/cache kontrolleri geçti ve hesaptaki dört proje değişmedi. Run'da 80 gerçek wheel inputu, sıfır diagnostic ve aynı hasar miktarı doğrulandı. İlk ziyaretin 6,5 MB runtime indirmesi de açık. Eski kabul edilmemiş core denemeleri birleşmeye dahil değildir. Bu kayıt doğruluk/teslimat kabulüdür; hızın tamamlandığı iddiası değildir.
 
 **05:55 — Tam UI denetiminde panel sırasını izleme.** Test sürücüsü aynı bütün argüman ve property’leri panel sırasıyla okur; her gerçek seçim, reveal ve değer assertion’ı korunur. İki eş App oturumuyla kapsam/değer eşitliği, sonra Input/Tick azalması doğrulanır. Gerçek temel sürüm iş sınırında başarısız, adayda başarılı; ilk derleme hatası kanıt sayılmadı. Bağımsız `delivery_audit` sekiz hata türünde engelleyici bulgu bırakmadı. Bu test iyileştirmesi ürün hızının kabulü değildir.
 
@@ -83,7 +91,7 @@ Yeni 31 testin hepsi uyarlanmış tabanda (1710a1ae + testler + eksik API stub'l
 
 **03:26 — Genel web worker yaşamı ve piksel sunumu.** Wasm indirme/derlemesi worker yüklemesiyle paralel başlar; bağımsız permission sorguları beraber yürür. Görünür yüzey, gerçek worker desteği doğrulandıktan sonra devredilir; destek yoksa eski parça yolu çalışır. Aynı sıralı mesajlar ve hasarlı RGBA doğrudan worker'da sunulur. Eski raster yeni pencere ölçüsüne esnetilmez; gözlenen CSS ölçüsü aynı kareye ait DPR ile kullanılır. Odak Node kontrolleri, gerçek Wasm oracle ve tarayıcıdaki pencere/DPR geçişi geçti. Aynı 80 adımın bütün piksel ve çıktı hash'leri eşit; iki ters sırada ortanca 17,2/17,2 → 11,0/15,3 ms. Fiziksel FPS veya App bütçesi kabulü değildir. Gerçek temel sürüm regresyonları ve bağımsız `web_scheduler`/`renderer_audit` incelemesi hazır; tam kapı ve canlı teslim ayrıca kaydedilecek.
 
-**03:25 — Genel web runtime'ının değişmez teslimi.** CLI, JS ve Wasm'ı tek içerik hash'i altında sunar; HTML erken preload taşır. Runtime bir yıl değişmez önbellekte kalır; kaynak ve binding güncelliği korunur. Mounted yol, eski hash'in 404'ü, özel/veri cache sınırları ve typed route çakışması denetlenir. `*` korunur ve ayrılmış alan için warning verir. Değişen normatif cümle: **09 §11**, `run` barındırıcısının runtime alanı; dilin N1 route türleri değişmedi. Altı yeni CLI regresyonu gerçek temel sürümde assertion ile başarısız; odak CLI/npm kontrolleri geçti. Bağımsız `delivery_audit` engelleyici bulgu bırakmadı. Beta13 Mac/Linux teslimi hazırlanıyor; npm yayını yapılmadı.
+**03:25 — Genel web runtime'ının değişmez teslimi.** CLI, JS ve Wasm'ı tek içerik hash'i altında sunar; HTML erken preload taşır. Runtime bir yıl değişmez önbellekte kalır; kaynak ve binding güncelliği korunur. Mounted yol, eski hash'in 404'ü, özel/veri cache sınırları ve typed route çakışması denetlenir. `*` korunur ve ayrılmış alan için warning verir. Değişen normatif cümle: **09 §11**, `run` barındırıcısının runtime alanı; dilin N1 route türleri değişmedi. Altı yeni CLI regresyonu gerçek temel sürümde assertion ile başarısız; odak CLI/npm kontrolleri geçti. Bağımsız `delivery_audit` engelleyici bulgu bırakmadı. 0.1.0-dev.13 Mac/Linux teslimi hazırlanıyor; npm yayını yapılmadı.
 
 **03:24 — Sabit renk span'ında tekrar hesabını kaldırma.** CPU çizici sabit coverage aralığında kaynak alfa ve renk ölçeklemesini piksel başına tekrarlamaz. Yuvarlama, saydamlık, blend ve RGBA aynı kalır. 86 çizici testi geçti; bütün 65.536 alfa/coverage çifti scalar oracle ile karşılaştırıldı. Gerçek temel sürümde pikseller eşitken iş sayımı 83 → beklenen 3 kontrolünde başarısızdır. Bağımsız `renderer_audit` sekiz hata türünde engelleyici bulgu bırakmadı; yeni bağımlılık veya tasarımcı ayarı eklenmedi.
 
@@ -91,9 +99,9 @@ Yeni 31 testin hepsi uyarlanmış tabanda (1710a1ae + testler + eksik API stub'l
 
 ## 2026-10-10
 
-**09:23 — Onaylı npm ön sürüm yayını.** [PR #3](https://github.com/selmanays/Desen/pull/3), kurucunun açık onayıyla `desen@1.0.0-beta.3` yayınını kaydeder. Ön sürüm eki npm yayın sırasıdır; engine `1.0.0` ve uyumluluk kimliği korunur. 09 §8.3, prepack ve README aynı ayrımı taşır. Ürün engine'i ve App tasarımı değişmedi.
+**09:23 — Onaylı npm ön sürüm yayını.** [PR #3](https://github.com/selmanays/Desen/pull/3), kurucunun açık onayıyla `desen@0.1.0-dev.3` yayınını kaydeder. Ön sürüm eki npm yayın sırasıdır; engine `1.0.0` ve uyumluluk kimliği korunur. 09 §8.3, prepack ve README aynı ayrımı taşır. Ürün engine'i ve App tasarımı değişmedi.
 - 16 npm testi geçti; yeni gerçek prepack regresyonu `7c103da` doğrulayıcısında beklenen nedenle başarısız. 15 dosyalık tarball bağımsız incelendi; public paket checksum'u yerel paketle aynı. Temiz `desen@beta` kurulumu, CLI sürümü, gerçek Rust check/D2102, canonical fmt, browser export'ları ve WASM eşitliği doğrulandı.
-- `0.0.1` ve `1.0.0-beta.0/1/2` tek tek kalıcı kaldırıldı; metadata ve tarball adresleri 404. npm'in otomatik eklediği `latest` etiketi E400 nedeniyle kaldı; iki etiket de `beta.3`'e işaret ediyor. Public Desen registry kurulumu `desen.run` için sunucu sağlanmasını bekler. Bağımsız inceleme: `integration_review`, sekiz hata türünde engelleyici bulgu yok.
+- `0.0.1` ve `0.1.0-dev.0`, `0.1.0-dev.1` ve `0.1.0-dev.2` tek tek kalıcı kaldırıldı; metadata ve tarball adresleri 404. npm'in otomatik eklediği `latest` etiketi E400 nedeniyle kaldı; iki etiket de `0.1.0-dev.3`'e işaret ediyor. Public Desen registry kurulumu `desen.run` için sunucu sağlanmasını bekler. Bağımsız inceleme: `integration_review`, sekiz hata türünde engelleyici bulgu yok.
 
 **01:59 — Desen App ve ortak altyapının main'e integrasyonu.** Kurucunun onayıyla önceki App aşamaları ve bu bakım [PR #2](https://github.com/selmanays/Desen/pull/2) üzerinden aynı geçmişte toplanır. Boş/multi-root Page, bağımsız template ve varyantlar, tasarlanmış property/layer/mark akışları, hareket/boyutlandırma, proje açma/oluşturma ve kayıt/geçmiş/yerel yayın korunur. App paketi ortak ürün crate'lerine veya npm paketine gömülmez.
 
@@ -153,7 +161,7 @@ Genel komut hazırlığı tam aynı değişmez belge için dört girişli önbel
 
 ## 2026-10-03
 
-**23:26 — Property giriş kataloğu ve `.dsn` seçicileri (yerel dal).** 333 değer property’si parent/child sırasıyla sınıflandırıldı: 54 boolean, 66 sonlu seçenek, 105 sayı/birim, 5 renk, 18 metin, 33 karma ve 52 ham input. [Katalog](../app/docs/property-controls.md) şemadan üretilir; davranış/bildirim satırları ve ham kalan dallar ayrıca listelenir. Hiçbir property kaldırılmadı.
+**23:26 — Property giriş kataloğu ve `.dsn` seçicileri (yerel dal).** 333 değer property’si parent/child sırasıyla sınıflandırıldı: 54 boolean, 66 sonlu seçenek, 105 sayı/birim, 5 renk, 18 metin, 33 karma ve 52 ham input. [Katalog](../apps/desen-app/docs/property-controls.md) şemadan üretilir; davranış/bildirim satırları ve ham kalan dallar ayrıca listelenir. Hiçbir property kaldırılmadı.
 - `property-row` ve `properties-panel` sıradan Desen template’leridir. Boolean ve sonlu değerler açılır listeden seçilir; sayı/birim ipuçları ve renk örneği eklenir. İfade, metin ve bileşik değer girişi korunur. Açmak değer yazmaz; temizlemek satırı kaldırır. Genel `value-controls` yalnız açılan satırın şema/parameter giriş bilgisini okur; komut veya tamamlanabilirlik araması yapmaz. Seçim mevcut checker ve `run-command` yolunu kullanır.
 - Doğrulama: üç yeni metadata testi ve arayüz seçim regresyonu ayrı `607626f` kaynaklarında başarısız, güncel sürümde geçti. Son `sh scripts/check.sh` bütünüyle geçti; üç arayüzden yeniden kurma testi de geçti (458,64 s). Bütçeler ve yeniden kurma eşitliği korunur.
 - Canlı web kontrolünde `property-row` template’i kanvasta açıldı; boolean ve açık dropdown örnekleri kendi Layers ağacında görüldü. Güncel WASM/CLI ile yalnız 8000 portu çalışıyor; macOS release binary’si başlatıldı. Yedi yeni insan kontrolü ayrı kabul bekler.
@@ -190,7 +198,7 @@ Genel komut hazırlığı tam aynı değişmez belge için dört girişli önbel
 - `the_rebuilt_playground_rebuilds_itself`: X'te başlatılan playground'da betik X'i byte byte yeniden kuruyor (X2 = X). K'daki ve X'teki kurulum 13.760 tick çıktısında aynı: kare, CPU renderer'ın pikselleri, semantics, request, girdi sonucu, schedule ve diagnostic. Plan schedule'ı ve maliyet diagnostic'lerini dışarıda bırakmaya izin veriyordu; gerek kalmadı.
 - Sürücü her tick'i bir satırla izliyor ve her kareyi çiziyor; K'daki koşu 80 s'den yaklaşık 290 s'ye çıktı. Üç test K'daki koşuyu paylaşıyor; X'in kurulumu onun yanında başlıyor (X, K'nın yorumsuz hali; sonda K'daki koşunun tam onu bıraktığı kontrol ediliyor). check.sh üçünü release'te tek satırda çalıştırıyor: bu container'da 305 s.
 - Görsel kareler (`target/engine-tests/`): `rebuild-launch.png`, sekiz `rebuild-page-<ad>.png`, `rebuild-selected-selection.png` (Layers'tan seçilen çizili `select`'in çerçevesi) ve `rebuild-entered-instance.png` (`in-use`'daki Pages satırına ikinci tıklama içindeki `name`'e giriyor). Açılan page ve çerçevenin yeri kontrol ediliyor.
-- Yeni [playground-v1-human-run.md](../app/docs/human-run.md): kurucunun kısa koşusu ve görsel kontrol listesi. Kısa koşu (55 adım) tam betikten kesiliyor (`short_run.rs`): New project, `tool-button` ve toolbar'ın alt ağacı; editor'ün state'ini okuyan altı satır (`$tool`, `$picked`, …) yazılmıyor ve listede adlandırılıyor. Bir test onu ekransız editörde oynatıp sonucu K'yla karşılaştırıyor ve dokümandaki listenin güncel olduğunu kontrol ediyor (dev'de 10 s); öbürü çalışan playground'un arayüzünde oynatıyor (17 s).
+- Yeni [playground-v1-human-run.md](../apps/desen-app/docs/human-run.md): kurucunun kısa koşusu ve görsel kontrol listesi. Kısa koşu (55 adım) tam betikten kesiliyor (`short_run.rs`): New project, `tool-button` ve toolbar'ın alt ağacı; editor'ün state'ini okuyan altı satır (`$tool`, `$picked`, …) yazılmıyor ve listede adlandırılıyor. Bir test onu ekransız editörde oynatıp sonucu K'yla karşılaştırıyor ve dokümandaki listenin güncel olduğunu kontrol ediyor (dev'de 10 s); öbürü çalışan playground'un arayüzünde oynatıyor (17 s).
 - Dokümanlar: playground-v1.md'ye Başarı ölçütü ve durumu; sürümün dışında kalanlar birleşen işe göre (page silmek Playground sürüm 1'de); Delete butonu sezgisel arayüzde Delete/Backspace'e taşınacak; `check-value` adın type'ını `run-command`'a bırakıyor; bu aşamada salt okunur satır yok. playground-v2.md Playground sürüm 1'i bekliyor. founder-questions: "Desen arayüzü…" sonucunu yazıyor, Delete sorusu karara bağlandı. language/README, agent.md ve engine-scope.md'deki eski cümleler düzeldi.
 - Plandan sapmalar: insan koşusu :8004 değil, script'in varsayılanı :8000 (lead'in talimatı); `selected` örneği olmadığı için seçim karesi toolbar düğmesinde; fazladan `rebuild-entered-instance.png`. Canlı ajan koşusu lead'in.
 Çizilen editor'ün seçili hali kurucunun onayını bekliyor.
@@ -410,7 +418,7 @@ Kapı yeşil. Hataların dersi [lessons.md](lessons.md)'de.
 - **Doğrulama:** Her dalda çıktıların birebir aynı kaldığı, kare, piksel ve semantics özetleriyle doğrulandı.
 - **Kalan:** 10.000 öğede kaydırma hâlâ O(N). Engine her karede bütün thing'leri yokluyor. Bunu yol haritasının 4–6. adımları çözer.
 
-**13:40 — Playground sürüm 2 onaylandı, S0 başladı** ([playground-v2.md](../app/docs/version-2.md)). Kurucu küçük uygulama denemesini onayladı. Uygulama içi tarayıcıdaki playground kaydı `.work/backup/`'a yedeklendi. S0; iskeleti, yerel API'yi, deneme scriptini ve playground'u koruyan kapıları kuruyor. Ardından ikinci bir ajan, playground'u bilerek bozarak kapıların bunu yakaladığını kanıtlayacak. A1, macOS shell'in temeli birleşince; A4, performans dalgasının son ajanı birleşince başlayacak.
+**13:40 — Playground sürüm 2 onaylandı, S0 başladı** ([playground-v2.md](../apps/desen-app/docs/version-2.md)). Kurucu küçük uygulama denemesini onayladı. Uygulama içi tarayıcıdaki playground kaydı `.work/backup/`'a yedeklendi. S0; iskeleti, yerel API'yi, deneme scriptini ve playground'u koruyan kapıları kuruyor. Ardından ikinci bir ajan, playground'u bilerek bozarak kapıların bunu yakaladığını kanıtlayacak. A1, macOS shell'in temeli birleşince; A4, performans dalgasının son ajanı birleşince başlayacak.
 
 **13:27 — macOS shell başladı.** Kurucu onayladı. İkinci bir shell, core'un web'e özgü varsayım taşımadığını sürekli kanıtlayacak. AppKit'e hiçbir kütüphane olmadan, doğrudan Objective-C runtime'ı üzerinden bağlanılıyor (decisions.md #6). İlk parti temeli kuruyor: pencere, piksellerin ekrana basılması, ekranın yenilenme hızında tick, package yükleme ve launch, mouse ve trackpad (web'in veremediği kaydırma fazları ve momentum dahil), boyut ve Retina ölçeği, diskte kalıcılık. İkinci parti klavyeyi, IME ile metin girişini, panoyu, imleci, menüleri ve platform ayarlarını ekleyecek.
 
@@ -555,47 +563,4 @@ Bu dalganın ortak arayüzleri önce yazıldı:
 
 **02:20 — Doküman düzeltmeleri başladı.** Sample ve playground incelemesinin bulduğu çelişkiler üç kümede düzeltiliyor (editor komutları, dil anlamı, Playground ve engine sınırı), ardından bütün dokümanlarda çelişki taraması yapılıyor.
 
-## Sıradaki işler
-
-Bir sonraki oturumda ilk bakılacaklar. Yapılanlar buradan silinir.
-- **React karşılaştırması.** Aynı playground React'le yazılır ve aynı ölçümlerle karşılaştırılır ([founder-questions.md](founder-questions.md), 2026-09-28).
-- **iOS planı.** Önce core'a dokunmatik girdi, sonra iOS shell'i. Rust'ın iOS target'larını indirmek onay ister.
-- **Playground sürüm 1'in kapanışı:** canlı ajan koşusu, kurucunun kısa koşusu ve görsel kontrolü ([playground-v1-human-run.md](../app/docs/human-run.md)).
-- **"Devam" denince, Playground sürüm 1 kapandıktan sonra:** Playground sürüm 2'de A4 ve sonrası ([playground-v2.md](../app/docs/version-2.md)), performans yol haritasının 0. ve 2–6. adımları ([performance.md](performance.md)).
-- **İndirme onayları:** font'lar ve Unicode `LineBreak.txt` (aşağıda, Açık kararlar).
-
-## Bilinen eksikler
-
-Spec'e göre engine'in henüz yapmadığı ya da geç yaptığı şeyler. Her biri düzeltilecek; kapananlar buradan silinir.
-- **Metin girişi.** Bir task'ın watcher'larının odaktaki input'a yazdıkları ancak sonraki task'ta modele ulaşıyor; eşitleme settle'dan önce çalışıyor. Bir handler'ın yazdığı satırlar, aynı task'ın built-in düzenlemesine henüz yansımıyor. Pencere focus kaybının etkileri environment task'ında değil, hemen ardındaki task'ta çalışıyor (06 §5.11 madde 2).
-- **Bind leaf'ler.** Bir satırın bıraktığı `scroll.offset`'e scroll tuşları (S9), pinch'in başladığı andaki scroller seçimi ve sürükleyerek kaydırma hâlâ son layout'taki kaynağa göre davranıyor; wheel doğru. Engine tasarımın offset yazımını değerin değişmesinden anlıyor: offset'i ve zoom'u ayrı task'larda ama aynı layout'tan önce yazmak "aynı task'ta" sayılıyor, offset'i aynı değere yazmak ise görülmüyor (S6). Hiçbiri playground'da oluşmuyor.
-- **macOS IME.** Tek bir tuş basışında yazma, composition ve yeniden yazma arka arkaya gelirse shell hem bir `key` hem bir `insert` gönderebiliyor (09 §6.3 madde 1). Nadir.
-- **Gösterme.** Bir layout task'ının içinde yapılan bir focus hareketi bir frame geç gösterilir (06 §7.8). Bugün bunu yapan bir kod yolu yok.
-- **Optional'ı adlandıran type'lar.** `type Maybe = text?` ile yazılan bir alan ya da parameter contract'ta ve binding adapter'da optional. Record literal'lerinin checker'ı, runtime cast'i ve template parameter'ları onu henüz required sayıyor (05 §3.3 madde 1).
-
-## Açık kararlar (sabah onayın gereken)
-
-- **THING_DEPTH (07 §8.7).** Layout 256'dan derin thing'leri spec'te karşılığı olmadan sessizce atlıyordu. Yerine bir sınır kondu: 256'dan derine düşecek bir thing mount edilmez ve R7214 verilir. RECURSION_DEPTH ve EMBED_DEPTH ile aynı kalıptır.
-- **R7403 (09 §7.3).** Language 1'in bir kısmını gerçekleyen bir engine build'i, gerçeklemediği bir yapıyı kullanan package'ı load'da reddeder ve her kullanımı konumuyla bildirir; `desen check` de aynı kullanımları gösterir. Liste engine-scope.md'dedir. Bu yüzden `docs/samples` örnekleri ilk engine'de açılmaz.
-- **Overload seçimi (05 §14.2).** Seçim statiktir ve runtime checker'ın seçtiği overload'u çalıştırır. Bir overload argument'larını kendi çağrısıymış gibi kontrol eder. `inside`'ın Rect formu artık önce gelir; önceki sırada hiç seçilemiyordu, çünkü her Rect aynı zamanda bir Point'tir.
-- **Spec netleştirmeleri.** Engine yazılırken spec'in sustuğu yerler, uygulamanın okumasıyla dolduruldu: R7206'nın neyi geri aldığı (built-in yazımları dahil), listener'ların ne zaman bağlanıp ayrıldığı, cell sayımı, semantics diff'inin uygulanma sırası ve sadece focus değişince de gittiği, adlandırılmış type'lı union'lar, `0% + 5`. A1 ile A4 çelişiyordu: artık presentational bir node descendant'larının metniyle sadece role'ü içerikle adlandırılıyorsa adlanır (ARIA'daki gibi).
-- **Semantics'te iki boşluk (ilk sürümün dışında, sonra karar).** Bir node'un hangi assist action'larını listelediği ve custom action'ların etiketiyle nasıl taşınacağı tanımsız. `level`, `position`, `set-size`, `orientation`, `shortcut`, `language` ve `value.*` satırlarının SemanticsNode'da nerede taşınacağı da tanımsız. Önerim: action'lar capability'ye göre listelensin ve custom'lar için `{ name, label }` alanı eklensin; satırlar `states` içinde, satır adıyla taşınsın.
-- **`any ?? []` tuzağı (05 §12 madde 3).** `a ?? b`'de `a` `any` ise `a`'nın değeri `b`'nin tipine cast edilir. Beklenen tip yoksa `[]`'in tipi `list<never>`'dır, bu yüzden `let $x = $any ?? []` dolu her list'te R7006 verir. Spec şimdi bunu açıkça yazıyor. Önerim: bu konumda `never` elemanlı bir literal'in hedefi `list<any>` ve `map<any>` olsun.
-- **Referans biçimi.** `§` sadece başlık numarasıdır; bir madde `§8.7 madde 3`, İngilizce metinde `§8.7 item 3` diye anılır (language/README.md). Mevcut 33 referans bu biçime getirildi.
-
-- **Web'de native edit menüsü (U9.4).** Tarayıcı kendi context menüsünü istek üzerine açamıyor. 09 §5.10'a göre web shell `edit-menu` isteğini yok sayıyor; kopyala, kes ve yapıştır tuş chord'larıyla ve tarayıcının Edit menüsüyle çalışıyor. İki yol var:
-  - Tarayıcının menüsünü odaktaki metin alanında kendiliğinden açmasına izin vermek. Bu durumda tasarımın `prevent`'i web'de menüyü iptal edemez.
-  - Kısıtı decisions.md #15'e not olarak eklemek.
-- **Shadow token'ı.** tokens.md artık shadow token'ını `list<Shadow>` type'lı bir leaf token'ı olarak tanımlıyor. `appearance.effect.shadow` birden çok gölge taşıyan bir leaf olduğu için bu seçildi. Tek bir `Shadow` token'ı da listenin elemanı olabiliyor. U7.2 "composite token bir group'a verilir" diyordu; shadow bu açıdan istisna oldu. Onayın gerekiyor.
-- **playground-v1.md örneği.** Properties panel örneğindeki `manipulation.draggable [true]` satırı `[move]` oldu. Bu satırın type'ı `move | copy | link` olduğu için `true` geçersizdi.
-- **language.md'de iki netleştirme.** Anlam değişmedi, onaylanmış metin daha kesin hale geldi:
-  - Satır kırma eşikleri açıkça yazıldı: 4'ten fazla eleman ya da 2 seviyeden derin iç içelik. U10'daki kuralın aynısı.
-  - `none` bir satırı atanmamış bıraktığında önce daha zayıf kaynağın (template satırı ya da spread), o da yoksa schema default'unun geçerli olduğu yazıldı. 03 §11 ile uyum için.
-
-- **Font'lar.** İnternetten indirmeden, diskteki açık lisanslı dosyalar kullanıldı. `sans` için Google Sans variable font'ları seçildi (SIL OFL 1.1): ağırlıklar 400–700, düz ve italic. `mono` için Liberation Mono 1.04 kullanıldı; lisansı Liberation 1.x lisansıdır ve 700 ağırlığı yoktur. Tam OFL metni ve daha iyi bir mono font için indirme onayı gerekiyor.
-- **Unicode verisi.** Spec Unicode 16.0.0'ı sabitliyor. Resmî UCD dosyaları diskte yok, bu yüzden veriler şöyle toplandı:
-  - Normalizasyon: Python 3.14'ün `unicodedata`'sı. Bu doğrudan 16.0.0'dır.
-  - Grapheme ve kelime sınırları: macOS ICU'sundan alındı ve Node 24'ün ICU 77'siyle (Unicode 16.0) birebir karşılaştırılıyor.
-  - Satır kırma (`Line_Break`): macOS ICU'sundan, 16.0'da atanmış karakterlerle sınırlı olarak alındı. Ancak macOS ICU'su Unicode 17.0'dır ve bu veri 16.0 karşılığıyla doğrulanamıyor.
-
-  Resmî `LineBreak.txt` ve test dosyalarını indirme onayı gerekiyor. Generator ara dosyaları UCD biçiminde yazıyor, bu yüzden resmî dosyalar geldiğinde kod değişmez.
+İlk engine aşamasının sonunda kalmış görev/karar listesi [tarihsel kayda](archive/initial-engine-status.md) ayrıldı. Güncel iş kaynağı değildir.

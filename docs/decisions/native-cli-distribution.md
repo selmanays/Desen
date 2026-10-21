@@ -1,3 +1,9 @@
+---
+type: decision
+status: current
+scope: core
+---
+
 # Bağımsız geliştirici komutu
 
 Kurucu 10 Ekim 2026'da `pull`, `register` ve `run` işlemlerinin genel Rust CLI'a taşınmasını, Desen'in kendi sunucusundan Node/npm gerektirmeden kurulmasını ve npm'in isteğe bağlı kalmasını istedi.
@@ -17,6 +23,6 @@ Kurulum açık sürüm seçer, checksum ve hedef bilgilerini doğrular; kullanı
 
 Engine, runtime ve CLI'a dış Rust bağımlılığı eklenmez. HTTPS macOS ve Linux'un sistem libcurl'ü üzerinden sertifika ve hostname doğrulamasıyla yürür; bulunamazsa işlem açık hata verir. Apple Silicon macOS ve x86_64 Linux arşivleri kendi platformlarında derlenip sınanır. Diğer hedefler doğrulanmadan manifest'e eklenmez.
 
-Bağımsız `1.0.0-beta.11` arşivi engine `1.0.0` taşır. Ön sürüm eki dağıtım sürümünü gösterir; kayıt ve uyumluluk gerçek engine sürümünü kullanır. npm'deki son yüklenmiş sürüm `beta.7`'dir; yeni native adapter kaynakta hazırdır ve ayrıca npm yayını gerektirir.
+Dağıtım ve npm adapter kimlikleri dil/engine uyumluluğundan bağımsız ürün sürümleridir; kayıt ve karşılama engine uyumluluğunu kullanır. Kurucu ilgili ürün için açıkça istemedikçe etkin ürün kimlikleri `0.` ile başlar ([sürümleme standardı](../versioning.md)). Kaynağın hazırladığı dağıtım sürümü `tools/distribution/VERSION`, isteğe bağlı adapter sürümü `npm/desen/package.json` içindedir. Public kanalın etkin sürümü tarihli dağıtım makbuzundan doğrulanır; kaynak sürümünün değişmesi npm yüklemesi veya canlı teslim sayılmaz.
 
 Kurucu aynı gün VPS ve `desen.run` kurulumunu onayladı; genel dağıtım bu sunucuda yürütülür. npm yüklemesi ayrı bir yayın adımıdır.

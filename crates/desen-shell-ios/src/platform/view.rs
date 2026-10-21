@@ -76,10 +76,10 @@ pub struct ViewState {
     /// The edit-menu interaction and its delegate, made with the view.
     pub(super) menu_bridge: RefCell<Option<super::menu::Bridge>>,
     /// What UIKit did with the edit menu, for the development checks.
-    #[cfg(feature = "app-tests")]
+    #[cfg(feature = "native-tests")]
     pub(super) menu_seen: super::observation::MenuSeen,
     /// What UIKit delivered to this view, when observed.
-    #[cfg(feature = "app-tests")]
+    #[cfg(feature = "native-tests")]
     pub(super) observed: super::observation::Observed,
 }
 
@@ -89,7 +89,7 @@ impl ViewState {
     pub fn new(
         session: Session,
         clock: Clock,
-        #[cfg(feature = "app-tests")] observed: super::observation::Observed,
+        #[cfg(feature = "native-tests")] observed: super::observation::Observed,
     ) -> ViewState {
         ViewState {
             driver: Driver::new(session, clock),
@@ -107,23 +107,23 @@ impl ViewState {
             traits: Cell::new(None),
             menu: RefCell::new(EditMenu::new()),
             menu_bridge: RefCell::new(None),
-            #[cfg(feature = "app-tests")]
+            #[cfg(feature = "native-tests")]
             menu_seen: super::observation::MenuSeen::default(),
-            #[cfg(feature = "app-tests")]
+            #[cfg(feature = "native-tests")]
             observed,
         }
     }
 
     /// Whether the display link and the timer are there, for the
     /// development checks.
-    #[cfg(feature = "app-tests")]
+    #[cfg(feature = "native-tests")]
     pub(super) fn frames_running(&self) -> (bool, bool) {
         self.frames.running()
     }
 
     /// The core's HTTP client and the release check, for the development
     /// checks.
-    #[cfg(feature = "app-tests")]
+    #[cfg(feature = "native-tests")]
     pub(super) fn clients(&self) -> (&RefCell<HttpClient>, &Updates) {
         (&self.http, &self.updates)
     }
@@ -543,11 +543,11 @@ pub(super) fn tick_now(state: &ViewState) {
     // SAFETY: the layer is the view's own, retained by its state, which
     // lives while the view does; every tick runs in a main-thread callback.
     let Some(ticked) = (unsafe { state.frames.tick(&state.driver, state.layer(), &report) }) else { return };
-    #[cfg(feature = "app-tests")]
+    #[cfg(feature = "native-tests")]
     state.observed.ticked(&state.driver, &ticked);
     report_diagnostics(&ticked.diagnostics);
     apply_requests(state, ticked.requests);
-    #[cfg(feature = "app-tests")]
+    #[cfg(feature = "native-tests")]
     super::observation::text(state);
 }
 
@@ -573,7 +573,7 @@ fn tick_if_owed(state: &ViewState, vsync: bool) {
 fn schedule(state: &ViewState) {
     let busy = state.http.borrow().pending() || state.updates.pending();
     state.frames.schedule(&state.driver, busy, &report);
-    #[cfg(feature = "app-tests")]
+    #[cfg(feature = "native-tests")]
     state.observed.scheduled(&state.frames);
 }
 
@@ -665,7 +665,7 @@ fn apply_requests(state: &ViewState, requests: Vec<ShellRequest>) {
             // The edit menu opens once the tick's other requests are
             // applied (09 §5.10 item 4).
             ShellRequest::EditMenu { kind, position, anchor, commands, token } => {
-                #[cfg(feature = "app-tests")]
+                #[cfg(feature = "native-tests")]
                 super::observation::menu_request(state, Some((kind, &commands)));
                 match state.menu.try_borrow_mut() {
                     Ok(mut menu) => menu.request(kind, position, anchor, commands, token),
@@ -673,7 +673,7 @@ fn apply_requests(state: &ViewState, requests: Vec<ShellRequest>) {
                 }
             }
             ShellRequest::EditMenuClose => {
-                #[cfg(feature = "app-tests")]
+                #[cfg(feature = "native-tests")]
                 super::observation::menu_request(state, None);
                 match state.menu.try_borrow_mut() {
                     Ok(mut menu) => menu.close(),
@@ -783,7 +783,7 @@ fn touched(this: Id_, set: Id_, event: Id_, phase: Phase) {
                     modifiers: touches::modifiers(flags),
                 };
                 if let Some(input) = state.touches.borrow_mut().input(fields) {
-                    #[cfg(feature = "app-tests")]
+                    #[cfg(feature = "native-tests")]
                     state.observed.touched(input.kind);
                     state.driver.push(Pending::Input(InputKind::Pointer(input)));
                 }
@@ -812,7 +812,7 @@ extern "C" fn touches_cancelled(this: Id_, _cmd: Sel, set: Id_, event: Id_) {
 extern "C" fn desen_frame(this: Id_, _cmd: Sel, _link: Id_) {
     autoreleasepool(|| {
         if let Some(state) = state_of(this) {
-            #[cfg(feature = "app-tests")]
+            #[cfg(feature = "native-tests")]
             state.observed.fired(true);
             tick_if_owed(state, true);
         }
@@ -822,7 +822,7 @@ extern "C" fn desen_frame(this: Id_, _cmd: Sel, _link: Id_) {
 extern "C" fn desen_timer(this: Id_, _cmd: Sel, _timer: Id_) {
     autoreleasepool(|| {
         if let Some(state) = state_of(this) {
-            #[cfg(feature = "app-tests")]
+            #[cfg(feature = "native-tests")]
             state.observed.fired(false);
             tick_if_owed(state, false);
         }

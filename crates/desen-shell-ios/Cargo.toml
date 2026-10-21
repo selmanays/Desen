@@ -7,9 +7,9 @@ publish.workspace = true
 
 [features]
 default = []
-# The development checks and observation (`app/tests/native/ios_smoke.rs`,
-# `app/tests/native/ios_observation.rs`); product builds do not have them.
-app-tests = ["desen-shell-apple/app-tests"]
+# Generic platform checks and observation; excluded from product builds.
+native-tests = ["desen-shell-apple/native-tests"]
+app-tests = ["native-tests"]
 
 [dependencies]
 desen-frame.workspace = true

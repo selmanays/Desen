@@ -1,4 +1,12 @@
+---
+type: specification
+status: current
+scope: core
+---
+
 # Things, templates and instances
+
+Tasarımın tek yapı taşı Thing’dir. Page boş veya çok köklü çalışma alanı, template ise bağımsız tekrar kullanım tanımıdır. Aşağıdaki kurallar normatiftir.
 
 Bu bölüm bir tasarımın yapısını anlatır: thing'ler ve rolleri, template'ler (`structure.template`) ve instance'lar (`structure.instance`), parameter'lar, argument'lar ve `bind`, template ile instance arasındaki handler birleşimi, `structure.example`, slot'lar, `structure.each`, `structure.spread`, recursion, property önceliği, screen'ler, entry ve route'lar. Satırların sözdizimi [01](01-syntax.md)'de, dosya yerleşimi [02](02-package.md)'de, declaration entry biçimleri [04](04-state-data-contract.md)'te, `data.schema` satırları [schema/](schema/00-model.md) altındadır. Kodların metni [10](10-diagnostics.md)'dadır.
 

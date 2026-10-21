@@ -1,0 +1,40 @@
+[package]
+name = "desen-app-tests"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.90"
+publish = false
+
+[dev-dependencies]
+desen-frame = { path = "../../.desen/dependencies/source-70d3f170fa9cc8d4/crates/desen-frame" }
+desen-core = { path = "../../.desen/dependencies/source-70d3f170fa9cc8d4/crates/desen-core" }
+desen-render-cpu = { path = "../../.desen/dependencies/source-70d3f170fa9cc8d4/crates/desen-render-cpu" }
+desen-shell = { path = "../../.desen/dependencies/source-70d3f170fa9cc8d4/crates/desen-shell" }
+desen-shell-web = { path = "../../.desen/dependencies/source-70d3f170fa9cc8d4/crates/desen-shell-web" }
+desen-store = { path = "../../.desen/dependencies/source-70d3f170fa9cc8d4/crates/desen-store" }
+desen-shell-macos = { path = "../../.desen/dependencies/source-70d3f170fa9cc8d4/crates/desen-shell-macos", features = ["app-tests"] }
+desen-app-server = { path = "../.." }
+desen-registry = { path = "../../.desen/dependencies/source-70d3f170fa9cc8d4/services/registry" }
+
+[lints.rust]
+unused_must_use = "deny"
+rust_2018_idioms = { level = "warn", priority = -1 }
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+dbg_macro = "deny"
+print_stdout = "warn"
+print_stderr = "warn"
+
+
+[[test]]
+name = "cli_check"
+path = "cli/check.rs"
+
+[[test]]
+name = "cli_deployment_bindings"
+path = "cli/deployment_bindings.rs"
