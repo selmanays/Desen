@@ -10,7 +10,7 @@ Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **u
 
 **Uygulama sınırı.** Önce bu oturumun değişiklikleri eski veya başka kirli çalışmalardan ayrılacak ve gerekli kontroller tamamlanacak. Ardından main birleştirmesi, uzak Git gönderimi ve ilgili web/servislerin VPS dağıtımı ayrı sonuçlarla doğrulanacak. Yerel kaynak aktarımı veya push, canlı dağıtımın tamamlandığı anlamına gelmez. Yeni yetki, credential, kurulum, ödeme ve sözleşme sınırları korunur.
 
-**Durum: uygulanıyor.** Son genel kapı `check: ok`, ayrı App web/authoring ve gerçek macOS smoke geçti. Seçim/menü ve gerçek IME aday seçimi iPhone 12 Pro'da kurucu tarafından kabul edildi. Son 41 dosya ana çalışma klasörüne korumalı aktarıldı; main/uzak Git ve VPS teslimi henüz tamamlanmadı.
+**Durum: kapandı — 21 Ekim 2026, 16:55 İstanbul.** Son genel kapı `check: ok`, ayrı App web/authoring ve gerçek macOS smoke geçti; seçim/menü ve gerçek IME aday seçimi iPhone 12 Pro'da kurucu tarafından kabul edildi. Ürün kaynağı `1dd67a17` main ve origin/main'e taşındı. Aynı kaynağın Linux derlemesi/174 testi ve gerçek VPS geçişi tamamlandı; beş süreç, 36 runtime dosyası ve dış HTTPS yanıtları doğrulandı. Son belge commit'i ürün kodunu değiştirmez. Eski ilgisiz işler ve kullanıcı verileri korundu. CJK/renkli emoji font açığı, ticari GPU önkoşulu ve ham outputs kanıt sınırı sürer.
 
 ## 2026-10-21 — Basit seçim sorunu neden 8–9 saat sürdü?
 
@@ -865,7 +865,7 @@ Tasarım [performance.md](performance.md)'dedir.
 
 **Soru.** “Ne kadar kaldı bu işin bitmesine, iOS shell işi neden bu kadar uzun sürdü?”
 
-**Durum.** Shell simülatör ve iPhone’da açıldı; tam test kapısı geçti. Canlı yayın/güncelleme zinciri, yeni Publish arayüzünün geçişi ve fiziksel uyumlu güncelleme/son-iyi kabulü tamam değil. IME/emoji açık; GPU ticari mobil yayın önkoşulu.
+**Durum: kapandı — 21 Ekim.** Native geliştirme kabulü, gerçek yayın/güncelleme zinciri ve son main/uzak Git/VPS teslimi tamamlandı. Kurucu fiziksel seçim/menü ve gerçek Romaji aday seçimini kabul etti. Çevrimdışı Current açılışı doğrulandı; fiziksel bozuk-Current/LastGood dalı ayrıca ölçülmüş sayılmaz. CJK/renkli emoji çizimi ve ticari mobil GPU önkoşulu açık sınırdır.
 
 **Yönetim.** Codex denetimi fazla parçaladı; tek yayın yanıtının gövdesini önceden doğrulamaması da eksik outputs kanıtı ve ek hazırlık doğurdu. Geçmiş başarılı kontroller tekrarlanmadan mevcut somut R2 paketi tamamlanacak; eksik kanıtlar tamamlandı sayılmayacak. Süre tahmini garanti değildir.
 
@@ -875,4 +875,4 @@ Tasarım [performance.md](performance.md)'dedir.
 
 **Karar.** Önceki genel bypass yasağını bu oturum için açıkça değiştirdi; “bypass moduna al” isteğiyle doğru Claude oturumunda Bypass permissions seçildi. Yayın/push/npm, indirme/kurulum, sudo ve yeni hesap/yetki onayları aynı kaldı. Küçük rutin komutları gereğinden fazla parçalama yönetim hatasıdır.
 
-**Durum.** Uzun basma hedefinden menüye geçerken kaynak yerine yeni hit kullanılması ham kayıtta bulundu; genel düzeltme ve taban/adayı karşılaştıran regresyon çalışıyor. Önceki süre tahmini tüm iOS kabulünün bitiş sözü değildir.
+**Durum: kapandı — 21 Ekim.** Genel düzeltmeler ve taban regresyonları tamamlandı; kurucu fiziksel seçim/menü akışını kabul etti. Son kaynak main/uzak Git ve VPS'ye teslim edildi. Yeni test veya yardımcı betik kampanyası başlatılmaz.
