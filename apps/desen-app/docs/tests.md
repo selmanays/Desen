@@ -48,6 +48,12 @@ App workspace testleri kendi kapısında release profilde çalışır; aynı uzu
 
 Kilit için `python3 -B scripts/bootstrap-sdk.py --verify` kullanılır; büyük JSON dosyasının tamamı agent bağlamına alınmaz. 21 Ekim'de kendi tam kapısı çıkış `0` ve `check: ok` ile bitti; release kabulünde 14 script, 6 source ve 143 web testi geçti. [Tarihli sonuç](archive/source-architecture-2026-10-21.md#son-bağımsız-kapı-ve-normal-ürün-runtimeı) kabul testinin CLI'ını, ayrı normal ürün build'ini ve gerçek runtime denemesini ayırır; önceki export veya eski kök kapı sonuçları bu başarıya taşınmaz.
 
+## 22 Ekim yazarlık/AI taşıması
+
+SDK 0.2.0 ile bağımsız tam kapı üçüncü koşuda çıkış 0 ve check: ok verdi: 347 Rust testi geçti, 10 test ignored kaldı; ayrıca dokuz Python testi geçti. Model 39, script 14, source 6 ve web 156 testi kapsanır. [Kabul manifesti](../artifacts/ai-design-migration/acceptance/manifest.json), ham logları, ilk iki başarısız koşuyu, değişmeyen 155 kaynak dosyasını ve çalıştırıcıları App’in kendi artifacts alanında korur.
+
+Yeni 13 AI UI testi gerçek eski 37 dosyayla aynı test programında assertion hatası verdi; bir Python regresyonu da tabanda düştü. 84 backend tanımı için ortak eksik-API derleme kanıtı vardır; bu exact base App kaynağını güncel SDK bağımlılıklarıyla sınar, 84 runtime hatası değildir. Testler canlı model, normal panic=abort runtime, gerçek Cursor veya insan kabulü sayılmaz; [AI kapsamı](ai-design.md) açık işleri taşır.
+
 ## Doğruluk ve kabul
 
 Yeni regresyon taban kaynakta gerçek davranış hatasıyla düşmeli. Store/history testlerinde sadece son dosyayı karşılaştırmak yetmez: revision zinciri, object hash/baytları, metadata ve sahiplik de korunur. UI Save ile kaynak/paket eşitliği, dosyayı elle yazıp history ekleyerek taklit edilmez.
