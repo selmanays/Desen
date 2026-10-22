@@ -1,5 +1,5 @@
 use std::collections::{BTreeSet, VecDeque};
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, Cursor, Read, Write};
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
@@ -151,10 +151,31 @@ impl Stream {
             ));
         }
         if !response.content_type.eq_ignore_ascii_case("text/event-stream") {
-            let (body_class, code) = unexpected_body(&mut response, self.owner.0.config.limits.body_bytes);
-            report_unexpected_media(&response.content_type, &response.content_type_state, body_class);
+            let absent = matches!(&response.content_type_state, network::ContentTypeState::Absent);
+            let mut limit = self.owner.0.config.limits.body_bytes;
+            if absent {
+                let remaining = self
+                    .owner
+                    .0
+                    .config
+                    .limits
+                    .stream_bytes
+                    .checked_sub(self.total_bytes)
+                    .filter(|left| *left != 0)
+                    .ok_or_else(|| self.with_response_head(fail(FailureKind::ResourceLimit)))?;
+                limit = limit.min(remaining);
+            }
+            let prefix = unexpected_body(&mut response, limit, || self.active())
+                .map_err(|failure| self.with_response_head(failure))?;
+            self.active().map_err(|failure| self.with_response_head(failure))?;
+            if absent && matches!(sse_prefix(&prefix.bytes), PrefixKind::Sse) {
+                // Replay every sniffed byte through the same parser and budgets.
+                self.reader = Some(Sse::new(Box::new(Cursor::new(prefix.bytes).chain(response.body))));
+                return Ok(());
+            }
+            report_unexpected_media(&response.content_type, &response.content_type_state, prefix.class);
             let mut failure = fail(FailureKind::UnexpectedContentType);
-            failure.provider_code = code;
+            failure.provider_code = prefix.code;
             return Err(self.with_response_head(failure));
         }
         self.reader = Some(Sse::new(response.body));
@@ -223,25 +244,83 @@ impl Stream {
     }
 }
 
-fn unexpected_body(response: &mut network::Response, limit: usize) -> (&'static str, Option<String>) {
+struct BodyPrefix {
+    bytes: Vec<u8>,
+    class: &'static str,
+    code: Option<String>,
+}
+
+enum PrefixKind {
+    Sse,
+    Pending,
+    Other,
+}
+
+fn sse_prefix(bytes: &[u8]) -> PrefixKind {
+    const BOM: &[u8] = b"\xef\xbb\xbf";
+    if !bytes.is_empty() && bytes.len() < BOM.len() && BOM.starts_with(bytes) {
+        return PrefixKind::Pending;
+    }
+    let bytes = bytes.strip_prefix(BOM).unwrap_or(bytes).trim_ascii_start();
+    if bytes.is_empty() {
+        return PrefixKind::Pending;
+    }
+    for field in [b":".as_slice(), b"data:", b"event:", b"id:", b"retry:"] {
+        if bytes.starts_with(field) {
+            return PrefixKind::Sse;
+        }
+        if field.starts_with(bytes) {
+            return PrefixKind::Pending;
+        }
+    }
+    PrefixKind::Other
+}
+
+fn unexpected_body(
+    response: &mut network::Response,
+    limit: usize,
+    mut active: impl FnMut() -> Result<(), Failure>,
+) -> Result<BodyPrefix, Failure> {
     let mut prefix = [0; 4096];
-    let count = match response.body.read(&mut prefix[..limit.min(4096)]) {
-        Ok(count) => count,
-        Err(_) => return ("read-error", None),
-    };
+    let limit = limit.min(prefix.len());
+    let mut count = 0;
+    loop {
+        active()?;
+        let read = match response.body.read(&mut prefix[count..limit]) {
+            Ok(read) => read,
+            Err(_) => {
+                return Ok(BodyPrefix { bytes: Vec::new(), class: "read-error", code: None });
+            }
+        };
+        count += read;
+        if read == 0
+            || count == limit
+            || !matches!(&response.content_type_state, network::ContentTypeState::Absent)
+            || !matches!(sse_prefix(&prefix[..count]), PrefixKind::Pending)
+        {
+            break;
+        }
+    }
+    let bytes = prefix[..count].to_vec();
+    let (class, code) = classify_prefix(&bytes, response.status);
+    Ok(BodyPrefix { bytes, class, code })
+}
+
+fn classify_prefix(prefix: &[u8], status: u16) -> (&'static str, Option<String>) {
+    let count = prefix.len();
     if count == 0 {
         return ("empty", None);
     }
-    let bytes = prefix[..count].trim_ascii_start();
+    let bytes = prefix.trim_ascii_start();
     if let Ok(value) = parse(bytes) {
         // Only a complete JSON value in this one prefix can supply a code.
         // Keep the protocol failure even when its code has a known meaning.
-        return ("json", network::provider_error(response.status, None, Some(&value)).provider_code);
+        return ("json", network::provider_error(status, None, Some(&value)).provider_code);
     }
     let class = if matches!(bytes.first(), Some(b'{' | b'[' | b'"' | b't' | b'f' | b'n' | b'-' | b'0'..=b'9'))
     {
         "json-prefix"
-    } else if bytes.starts_with(b"data:") || bytes.starts_with(b"event:") || bytes.starts_with(b":") {
+    } else if matches!(sse_prefix(prefix), PrefixKind::Sse) {
         "sse-like"
     } else if bytes.get(..5).is_some_and(|value| value.eq_ignore_ascii_case(b"<html"))
         || bytes.get(..14).is_some_and(|value| value.eq_ignore_ascii_case(b"<!doctype html"))
@@ -398,6 +477,7 @@ impl Sse {
         let start = self.bytes;
         let mut data = Vec::new();
         loop {
+            let first = self.bytes == 0;
             let left = remaining
                 .checked_sub(self.bytes.saturating_sub(start))
                 .ok_or_else(|| fail(FailureKind::ResourceLimit))?;
@@ -420,6 +500,9 @@ impl Sse {
             }
             if line.last() == Some(&b'\r') {
                 line.pop();
+            }
+            if first && line.starts_with(b"\xef\xbb\xbf") {
+                line.drain(..3);
             }
             if line.is_empty() {
                 if data.is_empty() {

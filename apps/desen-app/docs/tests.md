@@ -72,6 +72,12 @@ Yeni iki regresyon 344bd95c taban üretim kodunda gerçek assertion hatası verd
 
 ChatGPT akış dışı HTTP200'de bilinen kodu korur, fakat UnexpectedContentType ret türünü değiştirmez. Tek bounded okuma, bilinmeyen kod/metin gizliliği, eksik/yarım/SSE benzeri/HTML/okuma hatası durumları sınanır. Worker sabit ret aşaması logları mevcut kontrolleri ve Failure sonuçlarını değiştirmez; bunun için aynı ifadeyi yineleyen yeni test eklenmedi. Ayrı normal panic=abort derlemede SDK verify önce/sonra geçti ve 84 girdi değişmedi ([build manifesti](../artifacts/ai-design-migration/provider-failures/unexpected-content-diagnostics/runtime/manifest.json)); sonraki [yerel etkinleştirme](../artifacts/ai-design-migration/provider-failures/diagnostics-activation-1/activation.json) ayrı makbuzdur.
 
+## 22 Ekim başlıksız SSE uyumu
+
+İki yeni regresyon ac0337c2 tabanında gerçek runtime hatası verdi: başlıksız stream UnexpectedContentType, ilk BOM taşıyan normal stream InterruptedStream oldu. Düzeltmeyle 75 unit + 51 backend entegrasyon testi (126 toplam) ve clippy geçti. [Kaynak ve test kanıtları](../artifacts/ai-design-migration/provider-failures/absent-content-type-stream/README.md) red/green logları ve pinli test programlarını korur.
+
+Tek byte fragmentler, boş satır/comment/id/retry/BOM başlangıçları, tool sonucu sonrası stateless devam ve Completed aynı adapter akışında sınanır; tam stream byte bütçesi ve bir byte taşma denetlenir. Bunlar sentetik provider fixture'larıdır. Açık yanlış/boş/geçersiz başlık aynı ret kontrollerini korur. Önceki başlıksız bozuk SSE kontrolü framing sonrası parser-next reddiyle sürer; başarıya çevrilmedi. Gerçek ChatGPT üretimi bu testlerden ayrı doğrulanır.
+
 ## Doğruluk ve kabul
 
 Yeni regresyon taban kaynakta gerçek davranış hatasıyla düşmeli. Store/history testlerinde sadece son dosyayı karşılaştırmak yetmez: revision zinciri, object hash/baytları, metadata ve sahiplik de korunur. UI Save ile kaynak/paket eşitliği, dosyayı elle yazıp history ekleyerek taklit edilmez.

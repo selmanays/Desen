@@ -76,6 +76,7 @@ struct Script {
     streams: Mutex<VecDeque<String>>,
     stream_request_id: Mutex<Option<String>>,
     stream_content_type: Mutex<Option<String>>,
+    stream_content_type_state: Mutex<Option<network::ContentTypeState>>,
     stream_body: Mutex<Option<Box<dyn Read + Send>>>,
     block: Mutex<Option<Block>>,
     fail_token: AtomicBool,
@@ -179,10 +180,15 @@ impl Network for Script {
         } else {
             content_type.into()
         };
-        let content_type_state = if content_type.is_empty() {
+        let default_state = if content_type.is_empty() {
             network::ContentTypeState::Absent
         } else {
             network::ContentTypeState::Present
+        };
+        let content_type_state = if url == network::RESPONSES {
+            self.stream_content_type_state.lock().unwrap().take().unwrap_or(default_state)
+        } else {
+            default_state
         };
         Ok(network::Response {
             status: 200,
@@ -205,13 +211,18 @@ struct Fixture {
 }
 impl Fixture {
     fn new() -> Self {
+        Self::with_limits(limits())
+    }
+    fn with_limits(limits: Limits) -> Self {
         let root = std::env::temp_dir().join(format!(
             "desen-siwc-{}-{}",
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
         let script = Arc::new(Script::default());
-        let adapter = ChatGpt::with_network(config(root.clone()), script.clone()).unwrap();
+        let mut config = config(root.clone());
+        config.limits = limits;
+        let adapter = ChatGpt::with_network(config, script.clone()).unwrap();
         Self { adapter, script, root }
     }
     fn begin(&self) -> Login {
@@ -536,6 +547,79 @@ fn terminal(output: Vec<Json>) -> String {
         .to_text()
     )
 }
+
+struct Bytewise(Cursor<Vec<u8>>);
+impl Read for Bytewise {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        let count = buffer.len().min(1);
+        self.0.read(&mut buffer[..count])
+    }
+}
+
+#[test]
+fn missing_content_type_stream_replays_fragmented_prefix_through_complete_tool_rounds() {
+    let request = object(vec![("api", number(1)), ("method", text("inspect"))]);
+    let args = object(vec![("request", text(&request.to_text()))]);
+    let call = object(vec![
+        ("type", text("function_call")),
+        ("namespace", text("desen")),
+        ("name", text("desen_authoring")),
+        ("call_id", text("sniff-call")),
+        ("arguments", text(&args.to_text())),
+    ]);
+    for prefix in
+        ["", "\n\r\n", ": heartbeat\n", "event: response.completed\n", "id: fixture\nretry: 1\n", "\u{feff}"]
+    {
+        for overflow in [false, true] {
+            let first = format!("{prefix}{}", terminal(vec![call.clone()]));
+            let second = terminal(Vec::new());
+            let mut limits = limits();
+            // Exact wire length: losing or counting the sniffed prefix twice fails.
+            limits.stream_bytes = first.len() + second.len() - usize::from(overflow);
+            let fixture = Fixture::with_limits(limits);
+            let connection = fixture.connected();
+            *fixture.script.stream_content_type.lock().unwrap() = Some(String::new());
+            *fixture.script.stream_body.lock().unwrap() =
+                Some(Box::new(Bytewise(Cursor::new(first.into_bytes()))));
+            fixture.script.streams.lock().unwrap().extend([String::new(), second]);
+            let mut transport = begin_stream(&fixture, &connection);
+            let event = transport.next().unwrap().unwrap();
+            let ProviderEvent::ToolCall { id, request: actual } = event else { panic!("tool event") };
+            assert_eq!(id, "sniff-call");
+            assert_eq!(actual, request);
+            let reply = object(vec![("ok", Json::Bool(true))]);
+            transport.tool_result(&id, &reply).unwrap();
+            if overflow {
+                assert_eq!(transport.next().unwrap_err().kind, FailureKind::ResourceLimit);
+            } else {
+                assert!(matches!(transport.next().unwrap(), Some(ProviderEvent::Completed)));
+            }
+            let requests = fixture.script.calls.lock().unwrap();
+            let inference =
+                requests.iter().filter(|request| request.url == network::RESPONSES).collect::<Vec<_>>();
+            assert_eq!(inference.len(), 2);
+            let Json::Array(input) = inference[1].json.as_ref().unwrap().get("input").unwrap() else {
+                panic!("stateless input")
+            };
+            assert_eq!(input.get(1), Some(&call));
+            let output = input.get(2).unwrap();
+            assert_eq!(output.get("namespace"), Some(&text("desen")));
+            assert_eq!(output.get("name"), Some(&text("desen_authoring")));
+            assert_eq!(output.get("call_id"), Some(&text("sniff-call")));
+            assert_eq!(output.get("output"), Some(&text(&reply.to_text())));
+        }
+    }
+}
+
+#[test]
+fn missing_content_type_stream_bom_is_decoded_without_losing_the_first_event() {
+    let input = format!("\u{feff}{}", terminal(Vec::new()));
+    let mut sse = responses::Sse::new(Box::new(Bytewise(Cursor::new(input.as_bytes().to_vec()))));
+    let event = sse.next(input.len(), input.len()).unwrap();
+    assert_eq!(event.get("type"), Some(&text("response.completed")));
+    assert_eq!(sse.bytes, input.len());
+}
+
 #[test]
 fn real_adapter_uses_catalog_and_continues_stateless_tool_rounds_until_positive_completion() {
     let fixture = Fixture::new();
@@ -846,6 +930,24 @@ fn a_successful_http_head_with_non_stream_content_is_an_unexpected_content_type(
         assert_eq!(failure.provider_code, None, "local protocol classification is not a provider code");
         assert!(!format!("{failure:?}").contains("private-unexpected-content"));
     }
+    for (content_type, state) in [
+        ("application/json", network::ContentTypeState::Present),
+        ("text/plain", network::ContentTypeState::Present),
+        ("", network::ContentTypeState::Empty),
+        ("", network::ContentTypeState::InvalidText),
+    ] {
+        *fixture.script.stream_content_type.lock().unwrap() = Some(content_type.into());
+        fixture.script.streams.lock().unwrap().push_back(terminal(Vec::new()));
+        // An explicit wrong/empty/invalid header cannot be overridden by SSE bytes.
+        *fixture.script.stream_content_type_state.lock().unwrap() = Some(state);
+        let failure = match try_begin_stream(&fixture, &connection) {
+            Ok(_) => panic!("an explicit non-SSE header must be rejected"),
+            Err(failure) => failure,
+        };
+        assert_eq!(failure.kind, FailureKind::UnexpectedContentType);
+        assert_eq!(failure.http_status, Some(200));
+        assert_eq!(failure.request_id.as_deref(), Some("req_fixture_content_type"));
+    }
 }
 
 #[test]
@@ -901,21 +1003,28 @@ fn unexpected_content_reads_at_most_one_bounded_prefix_and_keeps_protocol_failur
     *fixture.script.stream_content_type.lock().unwrap() = Some(String::new());
     for (bytes, chunk, failed) in [
         (vec![b'x'; 8192], usize::MAX, false),
+        (vec![b' '; 8192], usize::MAX, false),
         (b"{\"error\":{\"code\":\"server_error\"}}".to_vec(), 12, false),
         (b"data: private-sse-body\n\n".to_vec(), usize::MAX, false),
         (b"<html>private-html-body</html>".to_vec(), usize::MAX, false),
         (Vec::new(), usize::MAX, false),
         (Vec::new(), usize::MAX, true),
     ] {
+        let malformed_sse = bytes.starts_with(b"data:");
         let reads = Arc::new(Mutex::new(Vec::new()));
         fixture.script.streams.lock().unwrap().push_back(String::new());
         *fixture.script.stream_body.lock().unwrap() =
             Some(Box::new(Body { bytes, chunk, failed, reads: reads.clone() }));
         let failure = match try_begin_stream(&fixture, &connection) {
-            Ok(_) => panic!("body sniffing must not accept a missing media type"),
+            // Recognizing SSE framing never accepts its malformed JSON payload.
+            Ok(mut stream) if malformed_sse => stream.next().unwrap_err(),
+            Ok(_) => panic!("non-SSE body sniffing must not accept a missing media type"),
             Err(failure) => failure,
         };
-        assert_eq!(failure.kind, FailureKind::UnexpectedContentType);
+        assert_eq!(
+            failure.kind,
+            if malformed_sse { FailureKind::Network } else { FailureKind::UnexpectedContentType }
+        );
         assert_eq!(failure.http_status, Some(200));
         assert_eq!(failure.provider_code, None);
         assert_eq!(*reads.lock().unwrap(), vec![4096]);
