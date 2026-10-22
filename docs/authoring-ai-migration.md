@@ -7,7 +7,7 @@ work: open
 
 # Yazarlık API’sinin yeni kaynak düzenine taşınması
 
-22 Ekim 2026 kurucu isteğiyle eski çalışma seçici olarak codex/authoring-ai-new-architecture dalına taşındı. Temel commit 8fdf227b08845fc88ad4f8adc148901e2723d575; güncel mimari main f9f5f813 bu dala 203930f8 ile alındı. Eski dal topluca merge edilmedi. Yeni dal henüz main’e birleştirilmedi ve push yapılmadı.
+22 Ekim 2026 kurucu isteğiyle eski çalışma seçici olarak codex/authoring-ai-new-architecture dalına taşındı. Temel commit 8fdf227b08845fc88ad4f8adc148901e2723d575; mimari main f9f5f813 bu dala 203930f8, son script/tools düzeni fc6a2629 ise 558d37b6 ile alındı. Eski dal topluca merge edilmedi. Yeni dal henüz main’e birleştirilmedi ve push yapılmadı.
 
 Genel Session, kısmi typed builder, atomik/revision korumalı işlemler ve CLI API/MCP altyapıya aittir; [uygulanan sözleşme](authoring-api.md) tam dil kapsamından ayrılır. Framework/SDK/CLI 0.2.0 yerel teslimi hazırlandı. Dil, engine uyumluluğu ve API protokol numarası korunur. npm/dağıtım metadata’sı 0.2.0-dev.1 tabanına uyarlandı; public upload yapılmadı.
 

@@ -51,4 +51,4 @@ Kurulu SDK’dan gelen CLI 0.2.0 ile ajan tarafından yazılan stdio istemcisi 2
 
 ## Koşu sınırı
 
-Framework kökünden `sh scripts/check.sh`, belge/harita bakımı için ayrı `sh tools/development/check.sh` çalıştırılır. Uygulama kendi workspace'i ve pinli SDK'sıyla sınanır; framework kapısına bağlanmaz. Gerçek MCP istemcisi kabulü stdio testlerinden ayrıdır. Provider oturumu, hesap kotası ve canlı model sonucu bu core testlerinin kanıtı değildir.
+Framework kökünden `sh scripts/check.sh`, belge/harita bakımı için ayrı `sh scripts/check-maintenance.sh` çalıştırılır. Uygulama kendi workspace'i ve pinli SDK'sıyla sınanır; framework kapısına bağlanmaz. Gerçek MCP istemcisi kabulü stdio testlerinden ayrıdır. Provider oturumu, hesap kotası ve canlı model sonucu bu core testlerinin kanıtı değildir.

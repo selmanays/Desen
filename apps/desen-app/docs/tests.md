@@ -54,6 +54,8 @@ SDK 0.2.0 ile bağımsız tam kapı üçüncü koşuda çıkış 0 ve check: ok 
 
 Yeni 13 AI UI testi gerçek eski 37 dosyayla aynı test programında assertion hatası verdi; bir Python regresyonu da tabanda düştü. 84 backend tanımı için ortak eksik-API derleme kanıtı vardır; bu exact base App kaynağını güncel SDK bağımlılıklarıyla sınar, 84 runtime hatası değildir. Testler canlı model, normal panic=abort runtime, gerçek Cursor veya insan kabulü sayılmaz; [AI kapsamı](ai-design.md) açık işleri taşır.
 
+Main fc6a2629 sonrasında generator tools/ altına taşındı. [Ayrı yol/kaynak makbuzu](../artifacts/ai-design-migration/workflow-placement.json) mevcut 156 girdinin 153’ünün, bütün 144 Rust/test/DSN/Cargo/binding/SDK girdisinin ve 631 SDK dosyasının değişmediğini doğrular. Yeni generator --check ve dokuz Python testi geçti. Yukarıdaki 347-test kapısı ve normal build kendi önceki 155 girdisinin tarihli kanıtıdır; yeni dosya yollarında tam Rust kapısı tekrar koşmuş sayılmaz.
+
 ## Doğruluk ve kabul
 
 Yeni regresyon taban kaynakta gerçek davranış hatasıyla düşmeli. Store/history testlerinde sadece son dosyayı karşılaştırmak yetmez: revision zinciri, object hash/baytları, metadata ve sahiplik de korunur. UI Save ile kaynak/paket eşitliği, dosyayı elle yazıp history ekleyerek taklit edilmez.
