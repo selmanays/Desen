@@ -76,6 +76,7 @@ struct Script {
     streams: Mutex<VecDeque<String>>,
     stream_request_id: Mutex<Option<String>>,
     stream_content_type: Mutex<Option<String>>,
+    stream_body: Mutex<Option<Box<dyn Read + Send>>>,
     block: Mutex<Option<Block>>,
     fail_token: AtomicBool,
 }
@@ -164,6 +165,25 @@ impl Network for Script {
             _ => return Err(fail(FailureKind::Permission)),
         };
         self.calls.lock().unwrap().push(request);
+        let body: Box<dyn Read + Send> = if url == network::RESPONSES {
+            self.stream_body
+                .lock()
+                .unwrap()
+                .take()
+                .unwrap_or_else(|| Box::new(Cursor::new(body.into_bytes())))
+        } else {
+            Box::new(Cursor::new(body.into_bytes()))
+        };
+        let content_type = if url == network::RESPONSES {
+            self.stream_content_type.lock().unwrap().clone().unwrap_or_else(|| content_type.into())
+        } else {
+            content_type.into()
+        };
+        let content_type_state = if content_type.is_empty() {
+            network::ContentTypeState::Absent
+        } else {
+            network::ContentTypeState::Present
+        };
         Ok(network::Response {
             status: 200,
             request_id: if url == network::RESPONSES {
@@ -171,12 +191,9 @@ impl Network for Script {
             } else {
                 None
             },
-            content_type: if url == network::RESPONSES {
-                self.stream_content_type.lock().unwrap().clone().unwrap_or_else(|| content_type.into())
-            } else {
-                content_type.into()
-            },
-            body: Box::new(Cursor::new(body.into_bytes())),
+            content_type,
+            content_type_state,
+            body,
         })
     }
 }
@@ -828,6 +845,81 @@ fn a_successful_http_head_with_non_stream_content_is_an_unexpected_content_type(
         assert_eq!(failure.request_id.as_deref(), Some("req_fixture_content_type"));
         assert_eq!(failure.provider_code, None, "local protocol classification is not a provider code");
         assert!(!format!("{failure:?}").contains("private-unexpected-content"));
+    }
+}
+
+#[test]
+fn unexpected_content_retains_only_known_codes_without_private_response_details() {
+    let fixture = Fixture::new();
+    let connection = fixture.connected();
+    *fixture.script.stream_request_id.lock().unwrap() = Some("req_fixture_unexpected_code".into());
+    *fixture.script.stream_content_type.lock().unwrap() = Some(String::new());
+    for code in ["server_error", "subscription_sharing_usage_limit_exceeded", "private-unknown-code"] {
+        fixture.script.streams.lock().unwrap().push_back(
+            object(vec![(
+                "error",
+                object(vec![("code", text(code)), ("message", text("private-error-message"))]),
+            )])
+            .to_text(),
+        );
+        let failure = match try_begin_stream(&fixture, &connection) {
+            Ok(_) => panic!("a missing media type must not begin a generation"),
+            Err(failure) => failure,
+        };
+        assert_eq!(failure.kind, FailureKind::UnexpectedContentType);
+        assert_eq!(failure.http_status, Some(200));
+        assert_eq!(failure.request_id.as_deref(), Some("req_fixture_unexpected_code"));
+        assert_eq!(failure.provider_code.as_deref(), (code != "private-unknown-code").then_some(code));
+        let safe = format!("{failure:?}");
+        assert!(!safe.contains("private-error-message"));
+        assert!(!safe.contains("private-unknown-code"));
+    }
+}
+
+#[test]
+fn unexpected_content_reads_at_most_one_bounded_prefix_and_keeps_protocol_failure() {
+    struct Body {
+        bytes: Vec<u8>,
+        chunk: usize,
+        failed: bool,
+        reads: Arc<Mutex<Vec<usize>>>,
+    }
+    impl Read for Body {
+        fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+            self.reads.lock().unwrap().push(buffer.len());
+            if self.failed {
+                return Err(std::io::Error::other("private-read-error"));
+            }
+            let count = buffer.len().min(self.chunk).min(self.bytes.len());
+            buffer[..count].copy_from_slice(&self.bytes[..count]);
+            self.bytes.drain(..count);
+            Ok(count)
+        }
+    }
+    let fixture = Fixture::new();
+    let connection = fixture.connected();
+    *fixture.script.stream_content_type.lock().unwrap() = Some(String::new());
+    for (bytes, chunk, failed) in [
+        (vec![b'x'; 8192], usize::MAX, false),
+        (b"{\"error\":{\"code\":\"server_error\"}}".to_vec(), 12, false),
+        (b"data: private-sse-body\n\n".to_vec(), usize::MAX, false),
+        (b"<html>private-html-body</html>".to_vec(), usize::MAX, false),
+        (Vec::new(), usize::MAX, false),
+        (Vec::new(), usize::MAX, true),
+    ] {
+        let reads = Arc::new(Mutex::new(Vec::new()));
+        fixture.script.streams.lock().unwrap().push_back(String::new());
+        *fixture.script.stream_body.lock().unwrap() =
+            Some(Box::new(Body { bytes, chunk, failed, reads: reads.clone() }));
+        let failure = match try_begin_stream(&fixture, &connection) {
+            Ok(_) => panic!("body sniffing must not accept a missing media type"),
+            Err(failure) => failure,
+        };
+        assert_eq!(failure.kind, FailureKind::UnexpectedContentType);
+        assert_eq!(failure.http_status, Some(200));
+        assert_eq!(failure.provider_code, None);
+        assert_eq!(*reads.lock().unwrap(), vec![4096]);
+        assert!(!format!("{failure:?}").contains("private-"));
     }
 }
 

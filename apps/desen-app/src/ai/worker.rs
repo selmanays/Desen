@@ -171,69 +171,96 @@ fn proposal(
     transactions: &[CommandTransaction],
     budget: usize,
 ) -> Result<Proposal, Failure> {
-    let candidate = call(generated, "inspect", Vec::new())?;
-    if transactions.is_empty() || candidate.get("files") == initial.get("files") {
-        return Err(Failure::new(FailureKind::InvalidProposal));
+    let candidate = proposal_stage("inspect", call(generated, "inspect", Vec::new()))?;
+    if transactions.is_empty() {
+        return proposal_stage("no-accepted-apply", Err(Failure::new(FailureKind::InvalidProposal)));
     }
-    let checked = call(generated, "check", Vec::new())?;
+    if candidate.get("files") == initial.get("files") {
+        return proposal_stage("unchanged-source", Err(Failure::new(FailureKind::InvalidProposal)));
+    }
+    let checked = proposal_stage("check", call(generated, "check", Vec::new()))?;
     if checked.get("runnable") != Some(&Json::Bool(true)) {
-        return Err(Failure::new(FailureKind::InvalidProposal));
+        return proposal_stage("not-runnable", Err(Failure::new(FailureKind::InvalidProposal)));
     }
-    let mut replay = open(request)?;
+    let mut replay = proposal_stage("transaction-open", open(request))?;
     let mut commands = Vec::new();
     for transaction in transactions {
-        let encoded = transaction.to_json().map_err(|_| Failure::new(FailureKind::InvalidProposal))?;
-        let revision = replay.revision().ok_or_else(|| Failure::new(FailureKind::InvalidProposal))?;
+        let encoded = proposal_stage(
+            "transaction-codec",
+            transaction.to_json().map_err(|_| Failure::new(FailureKind::InvalidProposal)),
+        )?;
+        let revision = proposal_stage(
+            "transaction-revision",
+            replay.revision().ok_or_else(|| Failure::new(FailureKind::InvalidProposal)),
+        )?;
         // Read the existing editor's effective context, including its launch-page
         // fallback, rather than inventing a second rule for null/unknown pages.
-        let context = call(
-            &mut replay,
-            "apply",
-            vec![
-                ("expected_revision", text(&revision)),
-                ("commands", Json::Array(Vec::new())),
-                ("page", optional(&transaction.page)),
-                ("selection", optional(&transaction.selection)),
-            ],
+        let context = proposal_stage(
+            "transaction-context",
+            call(
+                &mut replay,
+                "apply",
+                vec![
+                    ("expected_revision", text(&revision)),
+                    ("commands", Json::Array(Vec::new())),
+                    ("page", optional(&transaction.page)),
+                    ("selection", optional(&transaction.selection)),
+                ],
+            ),
         )?;
         if let Some(Json::String(page)) = context.get("page") {
-            let page = Page::from_file(page).ok_or_else(|| Failure::new(FailureKind::InvalidProposal))?;
+            let page = proposal_stage(
+                "transaction-context",
+                Page::from_file(page).ok_or_else(|| Failure::new(FailureKind::InvalidProposal)),
+            )?;
             commands.push(editor::command_value(&Command::Open(page)));
         }
         let selection = match context.get("selection") {
-            Some(Json::String(selection)) => Some(
-                ThingRef::from_identity(selection)
-                    .ok_or_else(|| Failure::new(FailureKind::InvalidProposal))?,
-            ),
+            Some(Json::String(selection)) => Some(proposal_stage(
+                "transaction-context",
+                ThingRef::from_identity(selection).ok_or_else(|| Failure::new(FailureKind::InvalidProposal)),
+            )?),
             _ => None,
         };
         commands.push(editor::command_value(&Command::Select(selection)));
         let Value::List(items) = &transaction.commands else {
-            return Err(Failure::new(FailureKind::InvalidProposal));
+            return proposal_stage("transaction-codec", Err(Failure::new(FailureKind::InvalidProposal)));
         };
         commands.extend(items.iter().cloned());
-        let revision = replay.revision().ok_or_else(|| Failure::new(FailureKind::InvalidProposal))?;
-        call(
-            &mut replay,
-            "apply",
-            vec![
-                ("expected_revision", text(&revision)),
-                (
-                    "commands",
-                    encoded
-                        .get("commands")
-                        .cloned()
-                        .ok_or_else(|| Failure::new(FailureKind::InvalidProposal))?,
-                ),
-                ("atomic", Json::Bool(transaction.atomic)),
-                ("page", optional(&transaction.page)),
-                ("selection", optional(&transaction.selection)),
-            ],
+        let revision = proposal_stage(
+            "transaction-revision",
+            replay.revision().ok_or_else(|| Failure::new(FailureKind::InvalidProposal)),
+        )?;
+        proposal_stage(
+            "transaction-replay",
+            call(
+                &mut replay,
+                "apply",
+                vec![
+                    ("expected_revision", text(&revision)),
+                    (
+                        "commands",
+                        proposal_stage(
+                            "transaction-codec",
+                            encoded
+                                .get("commands")
+                                .cloned()
+                                .ok_or_else(|| Failure::new(FailureKind::InvalidProposal)),
+                        )?,
+                    ),
+                    ("atomic", Json::Bool(transaction.atomic)),
+                    ("page", optional(&transaction.page)),
+                    ("selection", optional(&transaction.selection)),
+                ],
+            ),
         )?;
         replay.take_applied_transaction();
     }
-    if !same_snapshot(&call(&mut replay, "inspect", Vec::new())?, &candidate) {
-        return Err(Failure::new(FailureKind::InvalidProposal));
+    if !same_snapshot(
+        &proposal_stage("transaction-inspect", call(&mut replay, "inspect", Vec::new()))?,
+        &candidate,
+    ) {
+        return proposal_stage("transaction-mismatch", Err(Failure::new(FailureKind::InvalidProposal)));
     }
     let transaction = CommandTransaction {
         commands: Value::list(commands),
@@ -241,24 +268,39 @@ fn proposal(
         selection: request.selection.clone(),
         atomic: true,
     };
-    let encoded = transaction.to_json().map_err(|_| Failure::new(FailureKind::InvalidProposal))?;
-    let mut atomic = open(request)?;
-    let revision = atomic.revision().ok_or_else(|| Failure::new(FailureKind::InvalidProposal))?;
-    let applied = call(
-        &mut atomic,
-        "apply",
-        vec![
-            ("expected_revision", text(&revision)),
-            (
-                "commands",
-                encoded.get("commands").cloned().ok_or_else(|| Failure::new(FailureKind::InvalidProposal))?,
-            ),
-            ("page", optional(&request.page)),
-            ("selection", optional(&request.selection)),
-        ],
+    let encoded = proposal_stage(
+        "atomic-codec",
+        transaction.to_json().map_err(|_| Failure::new(FailureKind::InvalidProposal)),
+    )?;
+    let mut atomic = proposal_stage("atomic-open", open(request))?;
+    let revision = proposal_stage(
+        "atomic-revision",
+        atomic.revision().ok_or_else(|| Failure::new(FailureKind::InvalidProposal)),
+    )?;
+    let applied = proposal_stage(
+        "atomic-replay",
+        call(
+            &mut atomic,
+            "apply",
+            vec![
+                ("expected_revision", text(&revision)),
+                (
+                    "commands",
+                    proposal_stage(
+                        "atomic-codec",
+                        encoded
+                            .get("commands")
+                            .cloned()
+                            .ok_or_else(|| Failure::new(FailureKind::InvalidProposal)),
+                    )?,
+                ),
+                ("page", optional(&request.page)),
+                ("selection", optional(&request.selection)),
+            ],
+        ),
     )?;
     if !same_snapshot(&applied, &candidate) {
-        return Err(Failure::new(FailureKind::InvalidProposal));
+        return proposal_stage("atomic-mismatch", Err(Failure::new(FailureKind::InvalidProposal)));
     }
     // Files are references: separately opening identical bytes creates another
     // file. Compare the authored values on an atomic replay of the same origin,
@@ -266,10 +308,14 @@ fn proposal(
     // verifies canonical bytes, MIME metadata and effective editor context.
     let selection = request.selection.as_deref().map(Value::text);
     let page = request.page.as_deref().map(Value::text);
-    let (typed, _) =
+    let (typed, _) = proposal_stage(
+        "same-origin-typed-replay",
         editor::run_commands(initial_document, &transaction.commands, selection.as_ref(), page.as_ref())
-            .map_err(|_| Failure::new(FailureKind::InvalidProposal))?;
-    let Value::Record(typed) = typed else { return Err(Failure::new(FailureKind::InvalidProposal)) };
+            .map_err(|_| Failure::new(FailureKind::InvalidProposal)),
+    )?;
+    let Value::Record(typed) = typed else {
+        return proposal_stage("same-origin-typed-outcome", Err(Failure::new(FailureKind::InvalidProposal)));
+    };
     let same_context =
         ["page", "selection"].iter().all(|field| match (typed.get(field), candidate.get(field)) {
             (Some(Value::Text(a)), Some(Json::String(b))) => a.as_ref() == b.as_str(),
@@ -280,14 +326,14 @@ fn proposal(
         || !same_context
         || !typed.get("document").zip(generated.document()).is_some_and(|(a, b)| a.same(b))
     {
-        return Err(Failure::new(FailureKind::InvalidProposal));
+        return proposal_stage("same-origin-typed-mismatch", Err(Failure::new(FailureKind::InvalidProposal)));
     }
     let mut result = Proposal {
         expected_live_revision: request.live_revision.clone(),
-        commands: encoded
-            .get("commands")
-            .cloned()
-            .ok_or_else(|| Failure::new(FailureKind::InvalidProposal))?,
+        commands: proposal_stage(
+            "proposal-codec",
+            encoded.get("commands").cloned().ok_or_else(|| Failure::new(FailureKind::InvalidProposal)),
+        )?,
         command_inputs: Json::Array(Vec::new()),
         page: request.page.clone(),
         selection: request.selection.clone(),
@@ -297,11 +343,20 @@ fn proposal(
         .checked_sub(result.retained_bytes())
         .and_then(|left| left.checked_add(2))
         .ok_or_else(|| Failure::new(FailureKind::ResourceLimit))?;
-    result.command_inputs = command_inputs_limited(&transaction, input_budget)?;
+    result.command_inputs =
+        proposal_stage("command-inputs", command_inputs_limited(&transaction, input_budget))?;
     if result.retained_bytes() > budget {
         return Err(Failure::new(FailureKind::ResourceLimit));
     }
     Ok(result)
+}
+
+fn proposal_stage<T>(stage: &'static str, result: Result<T, Failure>) -> Result<T, Failure> {
+    if result.as_ref().is_err_and(|error| error.kind == FailureKind::InvalidProposal) {
+        use std::io::Write;
+        let _ = writeln!(std::io::stderr().lock(), "Desen AI proposal rejected: {stage}");
+    }
+    result
 }
 
 #[cfg(test)]

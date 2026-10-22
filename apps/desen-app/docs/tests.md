@@ -66,6 +66,12 @@ Claude stdin yazılırken stdout drenajı aynı toplam byte sınırı içinde s�
 
 İki sağlayıcının model rehberi aynı kilitli SDK API belgesi ve identity/command bölümlerinden derlenir; SDK düzenlenmez. Normal panic=abort backend aynı kaynakla ayrıca derlendi ve aynı 8000 sunucusunda etkinleşti ([runtime manifesti](../artifacts/ai-design-migration/provider-failures/guidance/runtime/manifest.json), [etkinleştirme](../artifacts/ai-design-migration/provider-failures/guidance/runtime/activation.json)). Tarihli tam App kapısı yeniden koşmuş sayılmaz; canlı tasarım sonucu ve insan kabulü [AI kapsamından](ai-design.md) ayrı izlenir.
 
+## 22 Ekim güvenli ret tanısı
+
+Yeni iki regresyon 344bd95c taban üretim kodunda gerçek assertion hatası verdi; önceki akış dışı içerik testi aynı koşuda geçti. Düzeltme sonrasında 73 unit + 51 backend entegrasyon testi (124 toplam), clippy ve format kontrolü geçti; 169 kaynak girdisi koşu öncesi/sonrası byte eşittir. [Tanı kanıtı](../artifacts/ai-design-migration/provider-failures/unexpected-content-diagnostics/README.md) taban/green loglarını, kaynak farklarını ve çalıştırıcıları korur. Sonuç canlı başarı veya tarihli tam App/UI kapısının yeni koşusu değildir.
+
+ChatGPT akış dışı HTTP200'de bilinen kodu korur, fakat UnexpectedContentType ret türünü değiştirmez. Tek bounded okuma, bilinmeyen kod/metin gizliliği, eksik/yarım/SSE benzeri/HTML/okuma hatası durumları sınanır. Worker sabit ret aşaması logları mevcut kontrolleri ve Failure sonuçlarını değiştirmez; bunun için aynı ifadeyi yineleyen yeni test eklenmedi. Ayrı normal panic=abort derlemede SDK verify önce/sonra geçti ve 84 girdi değişmedi ([build manifesti](../artifacts/ai-design-migration/provider-failures/unexpected-content-diagnostics/runtime/manifest.json)); sonraki [yerel etkinleştirme](../artifacts/ai-design-migration/provider-failures/diagnostics-activation-1/activation.json) ayrı makbuzdur.
+
 ## Doğruluk ve kabul
 
 Yeni regresyon taban kaynakta gerçek davranış hatasıyla düşmeli. Store/history testlerinde sadece son dosyayı karşılaştırmak yetmez: revision zinciri, object hash/baytları, metadata ve sahiplik de korunur. UI Save ile kaynak/paket eşitliği, dosyayı elle yazıp history ekleyerek taklit edilmez.

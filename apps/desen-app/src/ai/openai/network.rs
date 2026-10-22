@@ -1,7 +1,7 @@
 use std::io::Read;
 use std::sync::Arc;
 
-use openidconnect::reqwest::{blocking::Client, redirect::Policy};
+use openidconnect::reqwest::{blocking::Client, header::HeaderMap, redirect::Policy};
 
 use super::{Failure, FailureKind, Json, Limits, fail, parse, text_at};
 
@@ -31,7 +31,37 @@ pub(super) struct Response {
     pub status: u16,
     pub request_id: Option<String>,
     pub content_type: String,
+    pub content_type_state: ContentTypeState,
     pub body: Box<dyn Read + Send>,
+}
+
+pub(super) enum ContentTypeState {
+    Absent,
+    Empty,
+    InvalidText,
+    Present,
+}
+
+impl ContentTypeState {
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::Absent => "absent",
+            Self::Empty => "empty",
+            Self::InvalidText => "invalid-text",
+            Self::Present => "present",
+        }
+    }
+}
+
+fn content_type(headers: &HeaderMap) -> (ContentTypeState, String) {
+    let Some(value) = headers.get("content-type") else {
+        return (ContentTypeState::Absent, String::new());
+    };
+    let Ok(value) = value.to_str() else {
+        return (ContentTypeState::InvalidText, String::new());
+    };
+    let state = if value.trim().is_empty() { ContentTypeState::Empty } else { ContentTypeState::Present };
+    (state, value.split(';').next().unwrap_or("").trim().to_owned())
 }
 
 pub(super) trait Network: Send + Sync {
@@ -104,20 +134,12 @@ impl Network for Http {
                     && value.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
             })
             .map(str::to_owned);
-        let content_type = response
-            .headers()
-            .get("content-type")
-            .and_then(|value| value.to_str().ok())
-            .unwrap_or("")
-            .split(';')
-            .next()
-            .unwrap_or("")
-            .trim()
-            .to_owned();
+        let (content_type_state, content_type) = content_type(response.headers());
         Ok(Response {
             status: response.status().as_u16(),
             request_id,
             content_type,
+            content_type_state,
             body: Box::new(response),
         })
     }

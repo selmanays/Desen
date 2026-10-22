@@ -151,8 +151,11 @@ impl Stream {
             ));
         }
         if !response.content_type.eq_ignore_ascii_case("text/event-stream") {
-            report_unexpected_media(&response.content_type);
-            return Err(self.with_response_head(fail(FailureKind::UnexpectedContentType)));
+            let (body_class, code) = unexpected_body(&mut response, self.owner.0.config.limits.body_bytes);
+            report_unexpected_media(&response.content_type, &response.content_type_state, body_class);
+            let mut failure = fail(FailureKind::UnexpectedContentType);
+            failure.provider_code = code;
+            return Err(self.with_response_head(failure));
         }
         self.reader = Some(Sse::new(response.body));
         Ok(())
@@ -220,7 +223,37 @@ impl Stream {
     }
 }
 
-fn report_unexpected_media(content_type: &str) {
+fn unexpected_body(response: &mut network::Response, limit: usize) -> (&'static str, Option<String>) {
+    let mut prefix = [0; 4096];
+    let count = match response.body.read(&mut prefix[..limit.min(4096)]) {
+        Ok(count) => count,
+        Err(_) => return ("read-error", None),
+    };
+    if count == 0 {
+        return ("empty", None);
+    }
+    let bytes = prefix[..count].trim_ascii_start();
+    if let Ok(value) = parse(bytes) {
+        // Only a complete JSON value in this one prefix can supply a code.
+        // Keep the protocol failure even when its code has a known meaning.
+        return ("json", network::provider_error(response.status, None, Some(&value)).provider_code);
+    }
+    let class = if matches!(bytes.first(), Some(b'{' | b'[' | b'"' | b't' | b'f' | b'n' | b'-' | b'0'..=b'9'))
+    {
+        "json-prefix"
+    } else if bytes.starts_with(b"data:") || bytes.starts_with(b"event:") || bytes.starts_with(b":") {
+        "sse-like"
+    } else if bytes.get(..5).is_some_and(|value| value.eq_ignore_ascii_case(b"<html"))
+        || bytes.get(..14).is_some_and(|value| value.eq_ignore_ascii_case(b"<!doctype html"))
+    {
+        "html"
+    } else {
+        "other"
+    };
+    (class, None)
+}
+
+fn report_unexpected_media(content_type: &str, state: &network::ContentTypeState, body_class: &'static str) {
     // Log only a fixed media class, never a header value or response body.
     let class = if content_type.eq_ignore_ascii_case("application/json") {
         "json"
@@ -233,7 +266,11 @@ fn report_unexpected_media(content_type: &str) {
     } else {
         "other"
     };
-    let _ = writeln!(std::io::stderr().lock(), "chatgpt-inference unexpected-content-type media={class}");
+    let _ = writeln!(
+        std::io::stderr().lock(),
+        "chatgpt-inference unexpected-content-type media={class} content-type-state={} body={body_class}",
+        state.label()
+    );
 }
 
 impl Transport for Stream {
