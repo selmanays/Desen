@@ -54,6 +54,7 @@ struct ResponseShape {
     terminal_content: [usize; SHAPE_CONTENT.len()],
     terminal_refusal: bool,
     terminal_choice: &'static str,
+    resource_limit: Option<Json>,
     logged: bool,
 }
 
@@ -68,6 +69,7 @@ impl Default for ResponseShape {
             terminal_content: [0; SHAPE_CONTENT.len()],
             terminal_refusal: false,
             terminal_choice: "missing",
+            resource_limit: None,
             logged: false,
         }
     }
@@ -136,7 +138,7 @@ impl ResponseShape {
             return;
         }
         self.logged = true;
-        let summary = object(vec![
+        let mut fields = vec![
             ("reason", text(reason)),
             ("events", shape_counts(&SHAPE_EVENTS, &self.events)),
             ("done_items", shape_counts(&SHAPE_ITEMS, &self.done_items)),
@@ -146,7 +148,11 @@ impl ResponseShape {
             ("terminal_content", shape_counts(&SHAPE_CONTENT, &self.terminal_content)),
             ("terminal_refusal", Json::Bool(self.terminal_refusal)),
             ("terminal_choice", text(self.terminal_choice)),
-        ]);
+        ];
+        if let Some(limit) = &self.resource_limit {
+            fields.push(("resource_limit", limit.clone()));
+        }
+        let summary = object(fields);
         let _ = writeln!(std::io::stderr().lock(), "chatgpt-inference shape={}", summary.to_text());
     }
 }
@@ -504,6 +510,20 @@ impl Stream {
         }
         failure
     }
+    fn resource_limit(&mut self, stage: &'static str, wire_bytes: usize, event_bytes: Option<usize>) {
+        self.shape.resource_limit = Some(object(vec![
+            ("stage", text(stage)),
+            ("total_events", Json::Number(self.total_events as f64)),
+            ("wire_bytes", Json::Number(wire_bytes as f64)),
+            (
+                "event_data_budget_bytes",
+                event_bytes.map(|bytes| Json::Number(bytes as f64)).unwrap_or(Json::Null),
+            ),
+            ("wire_limit", Json::Number(self.owner.0.config.limits.stream_bytes as f64)),
+            ("event_limit", Json::Number(self.owner.0.config.limits.body_bytes as f64)),
+            ("events_limit", Json::Number(self.owner.0.config.limits.events as f64)),
+        ]));
+    }
     fn budget(&self) -> Result<(), Failure> {
         if Json::Array(self.input.clone()).to_text().len().saturating_add(self.streamed_bytes)
             > self.owner.0.config.limits.body_bytes
@@ -666,6 +686,9 @@ impl Transport for Stream {
             object(vec![("prompt", text(generation.prompt)), ("snapshot", generation.snapshot.clone())]);
         self.input.push(object(vec![("role", text("user")), ("content", text(&context.to_text()))]));
         let result = self.send();
+        if result.as_ref().is_err_and(|failure| failure.kind == FailureKind::ResourceLimit) {
+            self.resource_limit("other", self.total_bytes, None);
+        }
         if result.is_err() {
             self.shape.report("failure");
         }
@@ -697,12 +720,24 @@ impl Transport for Stream {
                     .ok_or_else(|| fail(FailureKind::ResourceLimit))?;
                 let reader = self.reader.as_mut().ok_or_else(|| fail(FailureKind::InterruptedStream))?;
                 let before = reader.bytes;
-                let event = reader.next(remaining, self.owner.0.config.limits.body_bytes)?;
+                let event = reader.next(remaining, self.owner.0.config.limits.body_bytes);
+                let after = reader.bytes;
+                let limit_stage = reader.limit_stage;
+                let limit_event_bytes = reader.limit_event_bytes;
+                if event.as_ref().is_err_and(|failure| failure.kind == FailureKind::ResourceLimit) {
+                    self.resource_limit(
+                        limit_stage,
+                        self.total_bytes.saturating_add(after.saturating_sub(before)),
+                        limit_event_bytes,
+                    );
+                }
+                let event = event?;
                 self.shape.observe(&event);
-                self.total_bytes = self.total_bytes.saturating_add(reader.bytes.saturating_sub(before));
+                self.total_bytes = self.total_bytes.saturating_add(after.saturating_sub(before));
                 self.total_events = self.total_events.saturating_add(1);
                 self.active()?;
                 if self.total_events > self.owner.0.config.limits.events {
+                    self.resource_limit("sse-events", self.total_bytes, None);
                     return Err(fail(FailureKind::ResourceLimit));
                 }
                 match text_at(&event, "type")? {
@@ -719,6 +754,9 @@ impl Transport for Stream {
             }
         })();
         result.map_err(|failure| {
+            if failure.kind == FailureKind::ResourceLimit && self.shape.resource_limit.is_none() {
+                self.resource_limit("other", self.total_bytes, None);
+            }
             self.shape.report("failure");
             self.with_response_head(failure)
         })
@@ -751,20 +789,25 @@ impl Transport for Stream {
 pub(super) struct Sse {
     reader: BufReader<Box<dyn Read + Send>>,
     pub bytes: usize,
+    limit_stage: &'static str,
+    limit_event_bytes: Option<usize>,
 }
 
 impl Sse {
     pub fn new(reader: Box<dyn Read + Send>) -> Self {
-        Self { reader: BufReader::new(reader), bytes: 0 }
+        Self { reader: BufReader::new(reader), bytes: 0, limit_stage: "other", limit_event_bytes: None }
     }
     pub fn next(&mut self, remaining: usize, event_limit: usize) -> Result<Json, Failure> {
+        self.limit_stage = "other";
+        self.limit_event_bytes = None;
         let start = self.bytes;
         let mut data = Vec::new();
         loop {
             let first = self.bytes == 0;
-            let left = remaining
-                .checked_sub(self.bytes.saturating_sub(start))
-                .ok_or_else(|| fail(FailureKind::ResourceLimit))?;
+            let left = remaining.checked_sub(self.bytes.saturating_sub(start)).ok_or_else(|| {
+                self.limit_stage = "stream-bytes";
+                fail(FailureKind::ResourceLimit)
+            })?;
             let mut line = Vec::new();
             let read = self
                 .reader
@@ -774,6 +817,7 @@ impl Sse {
                 .map_err(|_| fail(FailureKind::Network))?;
             self.bytes = self.bytes.saturating_add(read);
             if read > left {
+                self.limit_stage = "stream-bytes";
                 return Err(fail(FailureKind::ResourceLimit));
             }
             if read == 0 {
@@ -798,7 +842,10 @@ impl Sse {
                 if value.first() == Some(&b' ') {
                     value = &value[1..];
                 }
-                if data.len().saturating_add(value.len()).saturating_add(1) > event_limit {
+                let next = data.len().saturating_add(value.len()).saturating_add(1);
+                if next > event_limit {
+                    self.limit_stage = "sse-event-bytes";
+                    self.limit_event_bytes = Some(next);
                     return Err(fail(FailureKind::ResourceLimit));
                 }
                 if !data.is_empty() {

@@ -1068,6 +1068,105 @@ fn shape_summary(stderr: &str) -> Json {
     parse(line.as_bytes()).unwrap()
 }
 
+fn resource_limit_scenario(case: &str) {
+    let mut limits = limits();
+    let created =
+        event_stream(object(vec![("type", text("response.created")), ("id", text("private-response-id"))]));
+    let wire = match case {
+        "wire" => {
+            limits.stream_bytes = created.len() + 7;
+            format!("{created}{}", event_stream(object(vec![("type", text("private-event-type"))])))
+        }
+        "event" => format!(
+            "{created}{}",
+            event_stream(object(vec![
+                ("type", text("response.function_call_arguments.done")),
+                ("arguments", text(&format!("private-{}", "x".repeat(limits.body_bytes)))),
+            ]))
+        ),
+        "events" => {
+            limits.events = 4;
+            format!(
+                "{created}{}{}",
+                event_stream(object(vec![("type", text("response.in_progress"))])),
+                event_stream(object(vec![
+                    ("type", text("response.function_call_arguments.delta")),
+                    ("delta", text("private-arguments")),
+                ]))
+            )
+        }
+        _ => panic!("known resource limit case"),
+    };
+    let fixture = Fixture::with_limits(limits);
+    let connection = fixture.connected();
+    if case == "events" {
+        fixture
+            .script
+            .streams
+            .lock()
+            .unwrap()
+            .push_back(format!("{created}{}", terminal(vec![streamed_call("private-first-call")])));
+    }
+    fixture.script.streams.lock().unwrap().push_back(wire);
+    let mut transport = begin_stream(&fixture, &connection);
+    if case == "events" {
+        let Some(ProviderEvent::ToolCall { id, .. }) = transport.next().unwrap() else {
+            panic!("first inference must yield its genuine tool")
+        };
+        transport.tool_result(&id, &object(vec![("text", text("private-tool-result"))])).unwrap();
+    }
+    let failure = transport.next().unwrap_err();
+    assert_eq!(failure.kind, FailureKind::ResourceLimit);
+    assert_eq!(failure.http_status, Some(200));
+}
+
+#[test]
+fn resource_limit_diagnostics_separate_wire_frame_and_global_events_without_private_values() {
+    const NAME: &str = "ai::openai::tests::resource_limit_diagnostics_separate_wire_frame_and_global_events_without_private_values";
+    if let Ok(case) = std::env::var("DESEN_TEST_RESPONSE_SHAPE") {
+        resource_limit_scenario(&case);
+        return;
+    }
+    for (case, stage) in [("wire", "stream-bytes"), ("event", "sse-event-bytes"), ("events", "sse-events")] {
+        let summary = shape_summary(&shape_child(NAME, case));
+        assert_eq!(summary.get("reason"), Some(&text("failure")));
+        let diagnostic =
+            summary.get("resource_limit").expect("the exact local ResourceLimit guard must be measured");
+        assert_eq!(diagnostic.get("stage"), Some(&text(stage)));
+        let measured = |key| match diagnostic.get(key) {
+            Some(Json::Number(value)) => *value,
+            _ => panic!("numeric limit diagnostic"),
+        };
+        match case {
+            "wire" => {
+                assert_eq!(measured("wire_bytes"), measured("wire_limit") + 1.);
+                assert_eq!(measured("total_events"), 1.);
+                assert_eq!(diagnostic.get("event_data_budget_bytes"), Some(&Json::Null));
+            }
+            "event" => {
+                assert!(measured("event_data_budget_bytes") > measured("event_limit"));
+                assert!(measured("wire_bytes") > measured("event_limit"));
+                assert!(measured("wire_bytes") <= measured("wire_limit"));
+                assert_eq!(measured("total_events"), 1.);
+            }
+            "events" => {
+                assert_eq!(measured("total_events"), 5.);
+                assert_eq!(measured("events_limit"), 4.);
+                assert_eq!(
+                    summary.get("events").unwrap(),
+                    &object(vec![
+                        ("response.created", number(1)),
+                        ("response.in_progress", number(1)),
+                        ("response.function_call_arguments.delta", number(1)),
+                    ])
+                );
+                assert_eq!(diagnostic.get("event_data_budget_bytes"), Some(&Json::Null));
+            }
+            _ => unreachable!(),
+        }
+    }
+}
+
 fn shape_scenario(case: &str) {
     let fixture = Fixture::new();
     let connection = fixture.connected();
