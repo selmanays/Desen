@@ -83,6 +83,7 @@ impl Stream {
             ("model", text(self.model.as_deref().ok_or_else(|| fail(FailureKind::InvalidState))?)),
             ("store", Json::Bool(false)),
             ("stream", Json::Bool(true)),
+            ("tool_choice", text(if self.seen.is_empty() { "required" } else { "auto" })),
             ("instructions", text(&self.instructions)),
             ("input", Json::Array(self.input.clone())),
             ("include", Json::Array(vec![text("reasoning.encrypted_content")])),

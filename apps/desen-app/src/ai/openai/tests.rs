@@ -674,6 +674,68 @@ fn real_adapter_uses_catalog_and_continues_stateless_tool_rounds_until_positive_
 }
 
 #[test]
+fn initial_authoring_requires_a_tool_and_continuations_allow_completion() {
+    let fixture = Fixture::new();
+    let connection = fixture.connected();
+    let requests =
+        ["capabilities", "inspect"].map(|method| object(vec![("api", number(1)), ("method", text(method))]));
+    let calls = requests
+        .iter()
+        .enumerate()
+        .map(|(index, request)| {
+            object(vec![
+                ("type", text("function_call")),
+                ("namespace", text("desen")),
+                ("name", text("desen_authoring")),
+                ("call_id", text(&format!("required-call-{index}"))),
+                ("arguments", text(&object(vec![("request", text(&request.to_text()))]).to_text())),
+            ])
+        })
+        .collect::<Vec<_>>();
+    let reply = object(vec![("ok", Json::Bool(true))]);
+    // A fresh generation must require its own first call, regardless of earlier streams.
+    for _ in 0..2 {
+        fixture.script.streams.lock().unwrap().extend([
+            terminal(vec![calls[0].clone()]),
+            terminal(vec![calls[1].clone()]),
+            terminal(Vec::new()),
+        ]);
+        let mut transport = begin_stream(&fixture, &connection);
+        for (expected, call) in requests.iter().zip(&calls) {
+            let Some(ProviderEvent::ToolCall { id, request }) = transport.next().unwrap() else {
+                panic!("the provider's genuine authoring call must reach the worker")
+            };
+            assert_eq!(&request, expected);
+            assert_eq!(Some(&text(&id)), call.get("call_id"));
+            transport.tool_result(&id, &reply).unwrap();
+        }
+        assert!(matches!(transport.next().unwrap(), Some(ProviderEvent::Completed)));
+    }
+    let requests = fixture.script.calls.lock().unwrap();
+    let inference = requests.iter().filter(|request| request.url == network::RESPONSES).collect::<Vec<_>>();
+    assert_eq!(inference.len(), 6, "one initial request and two continuations per generation; no retry");
+    for generation in inference.chunks_exact(3) {
+        assert_eq!(generation[0].json.as_ref().unwrap().get("tool_choice"), Some(&text("required")));
+        for request in &generation[1..] {
+            assert_eq!(request.json.as_ref().unwrap().get("tool_choice"), Some(&text("auto")));
+        }
+        let Some(Json::Array(input)) = generation[2].json.as_ref().unwrap().get("input") else {
+            panic!("stateless continuation input")
+        };
+        assert_eq!(input.len(), 5);
+        for (index, call) in calls.iter().enumerate() {
+            assert_eq!(input.get(1 + index * 2), Some(call));
+            let output = input.get(2 + index * 2).unwrap();
+            assert_eq!(output.get("type"), Some(&text("function_call_output")));
+            assert_eq!(output.get("namespace"), Some(&text("desen")));
+            assert_eq!(output.get("name"), Some(&text("desen_authoring")));
+            assert_eq!(output.get("call_id"), call.get("call_id"));
+            assert_eq!(output.get("output"), Some(&text(&reply.to_text())));
+        }
+    }
+}
+
+#[test]
 fn streamed_tool_requests_reject_lossy_numeric_ids_before_the_worker_can_execute_them() {
     let fixture = Fixture::new();
     let connection = fixture.connected();

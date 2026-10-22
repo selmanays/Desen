@@ -84,6 +84,10 @@ Tek byte fragmentler, boş satır/comment/id/retry/BOM başlangıçları, tool s
 
 Gerçek Jobs akışında sıfır araç çağrısı, reddedilen apply ve kabul edilmiş fakat kaynağı değiştirmeyen apply ayrılır; başarılı üretim log yazmaz. Keyfi method, çağrı/revision kimliği, prompt ve kaynak metninin stderr’e taşınmadığı denetlenir. Bunlar gerçek sağlayıcı başarısı değildir; App’in önceki UI/tam kapısı yeniden koşmuş sayılmaz.
 
+## 22 Ekim ilk araç çağrısı politikası
+
+Yeni regresyon 90b22a67 tabanında gerçek assertion ile düştü; güncel 79 lib unit testi, clippy ve format geçti ([pinli kanıt](../artifacts/ai-design-migration/provider-failures/initial-authoring-tool-choice/green.json)). İki ayrı üretimde required → auto → auto, gerçek tool sonuçlarının stateless korunması, Completed ve tam altı istek/no-retry denetlenir. Önceki 51 backend entegrasyon testi bu aşamada yeniden koşulmadı; yeni tam App/UI kapısı veya canlı başarı iddiası yoktur.
+
 ## Doğruluk ve kabul
 
 Yeni regresyon taban kaynakta gerçek davranış hatasıyla düşmeli. Store/history testlerinde sadece son dosyayı karşılaştırmak yetmez: revision zinciri, object hash/baytları, metadata ve sahiplik de korunur. UI Save ile kaynak/paket eşitliği, dosyayı elle yazıp history ekleyerek taklit edilmez.
