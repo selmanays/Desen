@@ -14,6 +14,12 @@ Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **u
 
 Tarihli alt kayıtlar o anki durumu korur; sonraki karar eski kaydın ürün hedefini sessizce kaldırmaz. Güncel platform tesliminin yetkili özeti [native shell kararında](decisions/native-shell-publication.md), App'in insan kabulü [kendi kasasındadır](../apps/desen-app/docs/human-run.md). Özellikle 18 Ekim'deki “iOS henüz yok” incelemesi başlangıç durumudur; 21 Ekim geliştirme teslimini geçersiz kılmaz. Park edilmiş konular yalnız bu kayıtta yaşar.
 
+## 2026-10-22 — Kalan Nginx/TLS ve Claude doğrulamaları
+
+**İstek ve izin.** Kurucu kalan iki gerçek doğrulamanın tamamlanmasını, gerektiğinde giriş/izin ihtiyacının söylenmesini istedi. Nginx'in gerekli Homebrew bağımlılıklarıyla kurulmasına ayrıca açıkça izin verdi; servis başlatılmadı. Claude'un resmî girişinde mevcut tarayıcı oturumu yeterli oldu.
+
+**Durum: kapandı — 22 Ekim 2026, yerel doğrulama.** Nginx 23/23 native TLS/proxy kontrolü geçti. Claude altı kapsamda gerçek okuma ve kökte yazma/geri okuma yaptı; başlangıçtaki eksik içerik okumaları talimatta açıklaştırılıp yeniden sınandı. Başarısız denemeler korunur. [Ayrı doğrulama kaydı](records/nginx-and-agent-verification.md) model örneklerini, fixture sınırını ve kanıtları bağlar. Public deployment veya gelecekteki her model çağrısı garantisi verilmez.
+
 ## 2026-10-22 — İlk planın tamamı gerçekten uygulandı mı?
 
 **İstek.** Kurucu ilk onaylanan planın bütün maddelerinin tekrar denetlenmesini, tamamlandı denip eksik kalan her şeyin düzeltilmesini ve gerçekten sınanmadan kapanış yapılmamasını istedi.

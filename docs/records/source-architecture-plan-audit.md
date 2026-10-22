@@ -35,8 +35,8 @@ App rehber komutları, gizli web ayrıntıları, template örnekleri, üç Bases
 ## Kapsam ve açık çevre sınırları
 
 - Core/App ürün kodu ve tasarım paketi bu aşamada değişmedi; tam Rust/platform kapılarını yeniden çalışmış gibi bildirmiyoruz.
-- Nginx şablonu düzeltildi; 8000 origin'inde installer ve manifest HTTP 200 verdi. Bu makinede nginx yok; native `nginx -t`, gerçek TLS/proxy koşusu veya public deployment yapılmadı. Örnek yapılandırma seçilen host'ta etkinleştirilmeden önce sınanmalıdır.
-- Claude'un yerel `/context` raporu giriş yüklemesini doğrular. Model yanıtı denemesi OAuth nedeniyle doğrulanamadı; açık eski sohbet AGENTS'i yeniden okumalıdır.
+- İlk denetimde Nginx yoktu. Kurucunun sonraki kurulum izniyle [gerçek Nginx/TLS koşusu](nginx-and-agent-verification.md#nginxtls) 23/23 geçti. Yerel fixture TLS/proxy doğrulandı; public alan adı/sertifika veya deployment kapsam dışıdır.
+- İlk `/context` kontrolünden sonra OAuth yenilendi. [Gerçek Claude model denemeleri](nginx-and-agent-verification.md#claude-araç-kurulumu-yerine-gerçek-davranış) altı kapsamda keşif/okumayı, takip mesajını ve CLI yazma/geri okumayı sınadı. İlk eksik davranışlar korunur; açık eski sohbet yeni AGENTS'i yeniden okumalıdır.
 - Kurucunun harici diski yoktur. Seçilen repo dışı yerel yedek aynı SSD'dedir; disk kaybına karşı koruma, Time Machine/cloud veya zamanlanmış iş kurulmuş sayılmaz.
 - İnsan kontrol kutuları ve mevcut ürünün ileri özellikleri bu depo düzenleme planının kapanışıyla tamamlanmış olmaz.
 
@@ -46,4 +46,4 @@ Sekiz eksik alan düzeltildi. [Bakım ve deployment kapıları](../../artifacts/
 
 [Tam yedek makbuzu](../../artifacts/20261022-plan-reaudit/full-evidence-backup/result.json) b4061b63 kaynak aşamasındaki artifacts kesimini, 186774 girdiyi ve bağımsız verify sonucunu bağlar; manifest SHA-256 `4a6e0a1d8db9abb99040834875dad8c4986c7315cfcd8c6e9c45fe171daffc87`'dir. Yedek dosyaları değiştirilmeden, daha sonra gelen giriş/kapanış kanıtı ayrı tutulur. İşlem sırasındaki gözlenen boş alan farkı yaklaşık −985 MB'dir; bu, her APFS bloğunun kesin fiziksel maliyet hesabı değildir.
 
-Sonradan güncellenen kapanış notlarının bakım ve temiz kaynak sonucu [son kapı makbuzunda](../../artifacts/20261022-plan-reaudit/final-maintenance/result.json) kendi tree kimliğiyle tutulur. Nginx native/TLS, Claude model yanıtı ve fiziksel disk kaybı koruması yukarıda sınanmamış veya sağlanmamış olarak kalır; bu sonuçlara dahil edilmez.
+Sonradan güncellenen kapanış notlarının bakım ve temiz kaynak sonucu [son kapı makbuzunda](../../artifacts/20261022-plan-reaudit/final-maintenance/result.json) kendi tree kimliğiyle tutulur. Nginx native/TLS ve Claude model yanıtı daha sonraki [ayrı gerçek doğrulamada](nginx-and-agent-verification.md) tamamlandı; önceki makbuzun kapsamına geriye dönük eklenmez. Public deployment ve fiziksel disk kaybı koruması sağlanmış sayılmaz.
