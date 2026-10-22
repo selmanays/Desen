@@ -59,6 +59,14 @@ Uzak veya soğuk depolama sağlayıcısı bugün uygulanmış değildir. Mevcut 
 
 Yeni kayıt geldikten sonra rollback eski veri yedeğini etkinleştirmez. Son storage korunur; yalnız kod/yapılandırma geri alınır. `target/` toptan silinmez; eski klasörün taşındığı ve hiçbir servis/derleyicinin kullanmadığı doğrulanmadan temizlik yapılmaz. `.private/recovery/` korunur.
 
+## 22 Ekim yazarlık/AI runtime’ı
+
+SDK ve App 0.2.0 normal release derlemeleri panic=abort ile tamamlandı; [16 pin’in manifesti](../artifacts/authoring-ai-runtime/manifest.json) beş başarılı build/verify komutunu ve değişmeyen 155 girdiyi kaydeder. Test kapısı ayrı olarak 347 Rust testiyle check: ok verdi.
+
+Dış portföy aynı 8000’de yeni normal programlara geçti. [App HTTP kontrolü](../artifacts/ai-design-migration/normal-runtime-http.json) gerçek 0.2.0 yayınının 51 dosyasını, 27 binding’i ve web pinlerini doğrular. App/Docs/Run için 46 public GET ve 36 runtime varlığı geçti; Docs/Run paketleri, binding’leri ve seçili Docs içeriği önceki baytları korudu. Bu HTTP kanıtı tarayıcı veya insan kabulü değildir.
+
+Geçişten önce yazan altı servis durduruldu; App ve registry ayrı repo dışı snapshot’lara alınıp bağımsız verify edildi. Yeni açılıştan sonra App’in 5020, registry’nin 198 envanter girdisi yedekle tamamen eşit kaldı. Mevcut üç veri kökü, kimlikler ve history yerinde kaldı; bu byte/izin/yol eşliği bütün eski revision’ların yeni anlamsal denetimi değildir. Yedek aynı SSD’dedir. Sunucu belleğindeki oturum sıfırlandığı için normal Desen girişi yeniden gerekir.
+
 ## 22 Ekim mimari denetim kapanışı
 
 App'in kendi `sh scripts/check.sh` kapısı 250 Rust testiyle tamamlandı; ilk denemenin biçim hatası düzeltilip başarısız makbuz ayrıca korundu. SDK kaynağı `70d3f170…`, kurulan envanter `26e9957c…` ile sabittir. Üç normal release derlemesi geçtikten sonra CLI, registry, App sunucusu ve web runtime'ı bu App'in `target/architecture-reviewed-normal/` alanına sabitlendi; [manifest](../target/architecture-reviewed-normal/manifest.json) dosya hash'lerini ve gerçek profili taşır.

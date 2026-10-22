@@ -10,6 +10,10 @@ Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğ
 
 **21 Ekim sürüm kimliği dönüşümü.** Bu belgedeki tarihli Desen ürün numaraları kurucunun açık isteğiyle `0.x` geliştirme kataloğuna eşlendi. Bu yeni kimliklerle yeniden test veya public yayın yapılmış sayılmaz; hash, tarih ve ham kanıtlar özgün baytları anlatır. [Dönüşüm kaydı ve özgün belge hash’leri](records/development-version-migration/README.md) eski kimlikleri korur.
 
+## 2026-10-22 — CLI çıkış kodunu yazma kanıtı sayma
+
+Obsidian eval içinde üst düzey await kullandım; CLI exit0 ile JavaScript hatası döndürdü ve not değişmedi. Tam geri okuma eşitlik kontrolü bunu yakaladı. Async işlem desteklenen fonksiyon içinde çalıştırılır; komut metni ve gerçek geri okuma birlikte denetlenir, exit0 tek başına yazma kanıtı değildir. Süreç kontrolünde de unresolved argv0 eşitliği macOS Python launcher’ını yanlış reddetti; wrapper’ın gerçek gömülü native yolu ve kalan argümanların tam eşliği ayrıca doğrulandı. Yanlış kontrol sonucu ürün veya test hatası sayılmaz.
+
 ## 2026-10-22 — Aynı teslimin sürüm bilgilerini birlikte kontrol et
 
 Authoring için Cargo/SDK/CLI ürününü `0.2.0` yaptım; aynı native binary’yi paketleyen etkin npm/distribution metadatasını eski `0.1.0` hattında bıraktım. Rust testleri geçse de gerçek paketleme kapısı base version eşitliğinde durdu. Bağımsız ürünler aynı numarayı taşımak zorunda değildir; aynı teslimin native sürümü ile paketleme base sürümü tutarlı olmalıdır. Etkin metadata `0.2.0-dev.1` hazırlanırken eski değişmez release kayıtları korunur. Kaynak: [sürümleme standardı](versioning.md).

@@ -11,6 +11,8 @@ work: open
 
 Gerçek authoring/Save/Publish uyumlu primary `0.1` araçlarıyla yapıldı. Ayrı olarak SDK `0.2.0` yeni pin'den kuruldu ve bootstrap verify geçti (source `6c87ff8c…`, installed `cef6208f…`); 51 dosyalı [aday](../artifacts/ai-design-migration/README.md) ve 27 binding yeni CLI `0.2.0` ile [sıfır diagnostic](../artifacts/ai-design-migration/proposal-check/result.json) verdi. Yeni SDK ile ayrı AI UI koşusu 13/13, kendi tam App kapısı üçüncü koşusunda 347 Rust testiyle geçti (10 ignored, hata yok, check: ok). [App’e ait kabul manifesti](../artifacts/ai-design-migration/acceptance/manifest.json) logları, 155 kaynak kimliğini ve test programlarını korur. Bunlar normal ürün runtime’ı veya canlı sağlayıcı kabulü değildir. Adayın `0.1.1` manifest'i tarihli hazırlık girdisi olarak korunur; normal pull ile gelen tüketici `0.2.0`'dır.
 
+Normal panic=abort ürün derlemesi de ayrıca tamamlandı; yeni App 8000’de açıldı. [App HTTP makbuzu](../artifacts/ai-design-migration/normal-runtime-http.json) 51 yayımlanmış dosya, 27 binding ve pinli runtime eşliğini doğrular; portföyün 46 public HTTP kontrolü geçti. Bu, gerçek tarayıcı/model veya insan kabulü değildir. Yeniden başlatma sonrası ayrı yazarlık oturumu 401 verdi; normal Desen girişi yenilenmeden canlı sağlayıcı denemesi başlamaz.
+
 Yetkili yerel authoring oturumu normal App hesabını kullanır. [Yerel giriş yardımcısı](../artifacts/ai-design-migration/authoring-login.py) kullanıcının kendi Terminal'inde görünmez parola girişiyle 8000 App API'sine bağlanır; seçilen projeye erişim doğrulanmadan private jar'ı değiştirmez. Tarayıcı girişi ayrı oturumdur; parola veya tarayıcı cookie'si sohbete alınmaz.
 
 ## Sıradan App arayüzü

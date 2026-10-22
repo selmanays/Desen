@@ -6,7 +6,7 @@ scope: desen-app
 
 # AI hesapları ve tasarım işleri
 
-AI backend'i bu App'in [src/ai/](../src/ai/) alanındadır; genel authoring API kilitli SDK'dan gelir. Engine, CLI ve SDK ürünlerine sağlayıcı/auth bağımlılığı eklenmez. Yeni SDK pin'i ve App Cargo kilidinin [bağımlılık eşliği](decisions/ai-auth-dependencies.md) doğrulandı; yeni App kapısı henüz geçmedi. Önceki dalın testleri bu kaynak için sonuç değildir. Arayüz ve gerçek Save/Publish/pull durumu [ayrı nottadır](ai-design.md). Yeni kaynak SDK pininin [arşiv ve kurulum kararı](decisions/authoring-sdk-migration.md) ayrı kayıtlıdır.
+AI backend'i bu App'in [src/ai/](../src/ai/) alanındadır; genel authoring API kilitli SDK'dan gelir. Engine, CLI ve SDK ürünlerine sağlayıcı/auth bağımlılığı eklenmez. Yeni SDK pin'i ve App Cargo kilidinin [bağımlılık eşliği](decisions/ai-auth-dependencies.md) doğrulandı; yeni App kapısı 347 Rust testiyle check: ok verdi. Önceki dalın testleri bu kaynak için sonuç değildir. Arayüz ve gerçek Save/Publish/pull durumu [ayrı nottadır](ai-design.md). Yeni kaynak SDK pininin [arşiv ve kurulum kararı](decisions/authoring-sdk-migration.md) ayrı kayıtlıdır.
 
 ## Açık yerel yapılandırma
 
@@ -43,7 +43,7 @@ Worker gerçek Session üzerinden typed command trace üretir. Öneri `parse-val
 
 Hatalar sabit kind ile döner. Güvenli provider code, gerçek HTTP status/request ID varsa tutulur; raw message/body tutulmaz. Yerel süre sınırı `timeout` (doğrudan HTTP504), auth bitişi `reauthentication`, incomplete ve gerçek EOF farklıdır. Timeout otomatik yeniden model çağrısı veya faturalama değişimi başlatmaz.
 
-Tanımlar: [AI HTTP](../tests/ai_http.rs), [auth ve native grant birleşimi](../tests/ai_auth_http.rs), [backend unit testleri](../src/ai/tests.rs). Bu aktarımda henüz çalıştırılmadılar. Genel test ve insan kabulü [test rehberinde](tests.md) ayrıdır. Auth kitaplığı kararı [buradadır](decisions/ai-auth-dependencies.md).
+Tanımlar: [AI HTTP](../tests/ai_http.rs), [auth ve native grant birleşimi](../tests/ai_auth_http.rs), [backend unit testleri](../src/ai/tests.rs). Bu aktarımda kendi App kapısında çalıştırılıp geçtiler; [App’e ait makbuz](../artifacts/ai-design-migration/acceptance/manifest.json) kaynak ve çalıştırıcı kimliğini korur. Genel test ve insan kabulü [test rehberinde](tests.md) ayrıdır. Auth kitaplığı kararı [buradadır](decisions/ai-auth-dependencies.md).
 
 
 ## 22 Ekim yapılandırma kabulü
