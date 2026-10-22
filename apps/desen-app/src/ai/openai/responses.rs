@@ -222,6 +222,7 @@ pub(super) struct Stream {
     response_head: Option<(u16, Option<String>)>,
     total_bytes: usize,
     total_events: usize,
+    total_output_items: usize,
     shape: ResponseShape,
     streamed: BTreeMap<usize, StreamedItem>,
     streamed_bytes: usize,
@@ -245,6 +246,7 @@ impl Stream {
             response_head: None,
             total_bytes: 0,
             total_events: 0,
+            total_output_items: 0,
             shape: ResponseShape::default(),
             streamed: BTreeMap::new(),
             streamed_bytes: 0,
@@ -361,7 +363,7 @@ impl Stream {
                 if index.is_finite()
                     && *index >= 0.
                     && index.fract() == 0.
-                    && *index < self.owner.0.config.limits.events as f64 =>
+                    && *index < self.owner.0.config.limits.output_items as f64 =>
             {
                 *index as usize
             }
@@ -389,6 +391,9 @@ impl Stream {
         {
             return Err(fail(FailureKind::InvalidProposal));
         }
+        if !self.streamed.contains_key(&index) {
+            self.reserve_output_items(1)?;
+        }
         let retained = self.streamed.entry(index).or_default();
         if retained.done.is_some() || (!done && retained.identity.is_some()) {
             return Err(fail(FailureKind::InvalidProposal));
@@ -407,8 +412,17 @@ impl Stream {
         }
         self.budget()
     }
+    fn reserve_output_items(&mut self, count: usize) -> Result<(), Failure> {
+        self.total_output_items = self.total_output_items.saturating_add(count);
+        if self.total_output_items > self.owner.0.config.limits.output_items {
+            self.resource_limit("output-items", self.total_bytes, None);
+            return Err(fail(FailureKind::ResourceLimit));
+        }
+        Ok(())
+    }
     fn completed_output(&mut self, output: &[Json]) -> Result<Vec<Json>, Failure> {
         if self.streamed.is_empty() {
+            self.reserve_output_items(output.len())?;
             return Ok(output.to_vec());
         }
         for (expected, (index, item)) in self.streamed.iter().enumerate() {
@@ -494,13 +508,13 @@ impl Stream {
             ),
             ("wire_limit", Json::Number(self.owner.0.config.limits.stream_bytes as f64)),
             ("event_limit", Json::Number(self.owner.0.config.limits.body_bytes as f64)),
-            ("events_limit", Json::Number(self.owner.0.config.limits.events as f64)),
+            ("output_items", Json::Number(self.total_output_items as f64)),
+            ("output_items_limit", Json::Number(self.owner.0.config.limits.output_items as f64)),
         ]));
     }
     fn budget(&self) -> Result<(), Failure> {
         if Json::Array(self.input.clone()).to_text().len().saturating_add(self.streamed_bytes)
             > self.owner.0.config.limits.body_bytes
-            || self.seen.len() > self.owner.0.config.limits.events
         {
             Err(fail(FailureKind::ResourceLimit))
         } else {
@@ -709,10 +723,6 @@ impl Transport for Stream {
                 self.total_bytes = self.total_bytes.saturating_add(after.saturating_sub(before));
                 self.total_events = self.total_events.saturating_add(1);
                 self.active()?;
-                if self.total_events > self.owner.0.config.limits.events {
-                    self.resource_limit("sse-events", self.total_bytes, None);
-                    return Err(fail(FailureKind::ResourceLimit));
-                }
                 match text_at(&event, "type")? {
                     "response.output_item.added" => self.output_item(&event, false)?,
                     "response.output_item.done" => self.output_item(&event, true)?,

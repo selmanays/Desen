@@ -181,7 +181,7 @@ Root, aynı toplu işte A→B→A sonrasında seçimi yeni bir TextInput request
 
 **Hata.** Yayın onay notuna hesabın r1'de kalacağını yazdım; yayın yanıtının belge sürümünü değiştirerek genel autosave'i tetikleyebildiğini atladım. Gerçek ekranda r2 ve Saved göründü; elle Save yapılmadı.
 
-**Kural.** Bellekteki değişikliğin kayıt etkisini bütün authored akış boyunca izle. Kaynak olası mekanizmayı açıklar; ölçülmeyen revizyon gövdesi veya nedensellik için kesinlik iddiası kurma. Kaynak: C2 playground.dsn 100–124, 284–304, 325–331; M361 bağımsız inceleme.
+**Kural.** Elle Save yapılmaması, kaydın veya kalıcı geçmişin oluşmadığını kanıtlamaz. Böyle bir iddiadan önce bütün authored akıştaki otomatik kaydı ve gerçek kalıcı revizyonları doğrula; doğrulamadıysan yalnız elle Save yapılmadığını söyle. Kaynak olası mekanizmayı açıklar; ölçülmeyen revizyon gövdesi veya nedensellik için kesinlik iddiası kurma. Kaynak: C2 playground.dsn 100–124, 284–304, 325–331; M361 bağımsız inceleme.
 
 ## 2026-10-20 — Sözdizimi kontrolü isim çakışmasını yakalamaz
 

@@ -34,7 +34,8 @@ pub struct Limits {
     pub request_timeout: Duration,
     pub body_bytes: usize,
     pub stream_bytes: usize,
-    pub events: usize,
+    /// All output items reserved across HTTP rounds, including unfinished items.
+    pub output_items: usize,
 }
 
 pub struct Config {
@@ -558,7 +559,7 @@ fn validate(config: &Config) -> Result<(), Failure> {
         || config.redirect_uri != "http://127.0.0.1:8000/app/v1/ai/auth/chatgpt/callback"
         || limits.attempts == 0
         || limits.connections == 0
-        || limits.events == 0
+        || limits.output_items == 0
         || limits.body_bytes == 0
         || limits.stream_bytes == 0
         || limits.body_bytes > desen_core::authoring::MAX_REQUEST_BYTES

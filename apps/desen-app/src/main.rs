@@ -246,7 +246,7 @@ fn personal_ai(
                     request_timeout: Duration::from_secs(30),
                     body_bytes: 1024 * 1024,
                     stream_bytes: 16 * 1024 * 1024,
-                    events: 4096,
+                    output_items: 4096,
                 },
             })
             .map_err(|_| "ChatGPT personal connection configuration is unavailable")?,

@@ -261,7 +261,7 @@ fn limits() -> Limits {
         request_timeout: Duration::from_secs(5),
         body_bytes: 2 << 20,
         stream_bytes: 4 << 20,
-        events: 100,
+        output_items: 100,
     }
 }
 fn config(root: PathBuf) -> Config {
@@ -940,6 +940,199 @@ fn custom_raw_authoring_calls_apply_through_the_sdk_and_replay_exact_stateless_i
 }
 
 #[test]
+fn output_accounting_is_invariant_under_nonempty_input_delta_partitions() {
+    let files = object(vec![
+        (
+            "package.dsn",
+            text("desen 1\n\npackage fixture/partitions\n  version: \"0.0.0\"\n  engine: \"1.0\"\n"),
+        ),
+        ("pages/work.dsn", text("page work\n\nthing card\n")),
+    ]);
+    let mut accepted = None;
+    for fragmented in [false, true] {
+        let mut session = desen_core::authoring::Session::new();
+        let opened = session.handle(&object(vec![
+            ("api", number(1)),
+            ("method", text("open")),
+            ("files", files.clone()),
+        ]));
+        assert_eq!(opened.get("ok"), Some(&Json::Bool(true)));
+        let request = object(vec![
+            ("api", number(1)),
+            ("id", number(9_007_199_254_740_991)),
+            ("method", text("apply")),
+            ("expected_revision", opened.get("revision").unwrap().clone()),
+            (
+                "commands",
+                Json::Array(vec![object(vec![
+                    ("op", text("set")),
+                    ("target", text("pages/work.dsn#card@content.text.value")),
+                    ("value", text(&format!("{}😀", "a".repeat(5000)))),
+                ])]),
+            ),
+        ]);
+        let raw = request.to_text();
+        let call = custom_raw_call("partition-call", &raw);
+        let mut wire =
+            streamed_item("response.output_item.added", number(0), item_field(&call, "input", text("")));
+        let parts = if fragmented {
+            raw.chars().map(|character| character.to_string()).collect::<Vec<_>>()
+        } else {
+            vec![raw.clone()]
+        };
+        assert!(!fragmented || parts.len() > 4096);
+        for part in parts {
+            wire.push_str(&event_stream(object(vec![
+                ("type", text("response.custom_tool_call_input.delta")),
+                ("output_index", number(0)),
+                ("delta", text(&part)),
+            ])));
+        }
+        wire.push_str(&streamed_item("response.output_item.done", number(0), call.clone()));
+        wire.push_str(&terminal(Vec::new()));
+        let mut budget = limits();
+        budget.output_items = 4096;
+        let fixture = Fixture::with_limits(budget);
+        let connection = fixture.connected();
+        fixture.script.streams.lock().unwrap().extend([wire, terminal(Vec::new())]);
+        let mut transport = begin_stream(&fixture, &connection);
+        let Some(ProviderEvent::ToolCall { id, request: actual }) = transport.next().unwrap() else {
+            panic!("partitioning one completed input must preserve its authoring call")
+        };
+        assert_eq!(actual, request);
+        let reply = session.handle(&actual);
+        assert_eq!(reply.get("ok"), Some(&Json::Bool(true)));
+        let trace = session.take_applied_transaction().unwrap().to_json().unwrap();
+        let inspected = session.handle(&object(vec![("api", number(1)), ("method", text("inspect"))]));
+        let canonical = inspected.get("result").unwrap().get("files").unwrap().clone();
+        let mut replay = desen_core::authoring::Session::new();
+        let reopened = replay.handle(&object(vec![
+            ("api", number(1)),
+            ("method", text("open")),
+            ("files", files.clone()),
+        ]));
+        let Json::Object(mut fields) = trace.clone() else { panic!("transaction") };
+        fields.extend([
+            ("api".into(), number(1)),
+            ("method".into(), text("apply")),
+            ("expected_revision".into(), reopened.get("revision").unwrap().clone()),
+        ]);
+        let replayed = replay.handle(&Json::Object(fields));
+        assert_eq!(replayed.get("ok"), Some(&Json::Bool(true)));
+        assert_eq!(replayed.get("result").unwrap().get("files"), Some(&canonical));
+        if let Some((expected_files, expected_trace)) = &accepted {
+            assert_eq!(&canonical, expected_files);
+            assert_eq!(&trace, expected_trace);
+        } else {
+            accepted = Some((canonical, trace));
+        }
+        transport.tool_result(&id, &reply).unwrap();
+        assert!(matches!(transport.next().unwrap(), Some(ProviderEvent::Completed)));
+        let requests = fixture.script.calls.lock().unwrap();
+        let inference =
+            requests.iter().filter(|request| request.url == network::RESPONSES).collect::<Vec<_>>();
+        assert_eq!(inference.len(), 2);
+        let Json::Array(input) = inference[1].json.as_ref().unwrap().get("input").unwrap() else {
+            panic!("history")
+        };
+        assert_eq!(input[1], call);
+        assert_eq!(input[2].get("output"), Some(&text(&reply.to_text())));
+    }
+}
+
+#[test]
+fn output_accounting_counts_all_items_once_and_across_http_rounds() {
+    for framing in ["terminal", "done", "added-done"] {
+        for excess in [false, true] {
+            let mut budget = limits();
+            budget.output_items = 4;
+            let fixture = Fixture::with_limits(budget);
+            let connection = fixture.connected();
+            let first = vec![
+                object(vec![("type", text("reasoning")), ("id", text("reason"))]),
+                object(vec![("type", text("future-item-type")), ("id", text("unknown"))]),
+                streamed_call("first-call"),
+            ];
+            let mut second = vec![streamed_call("second-call")];
+            if excess {
+                second.push(object(vec![("type", text("message")), ("content", Json::Array(Vec::new()))]));
+            }
+            let frame = |items: &[Json]| {
+                let mut wire = String::new();
+                if framing != "terminal" {
+                    for (index, item) in items.iter().enumerate() {
+                        if framing == "added-done" {
+                            wire.push_str(&streamed_item(
+                                "response.output_item.added",
+                                number(index as u64),
+                                item.clone(),
+                            ));
+                        }
+                        wire.push_str(&streamed_item(
+                            "response.output_item.done",
+                            number(index as u64),
+                            item.clone(),
+                        ));
+                    }
+                }
+                wire.push_str(&terminal(if framing == "done" { Vec::new() } else { items.to_vec() }));
+                wire
+            };
+            fixture.script.streams.lock().unwrap().extend([
+                frame(&first),
+                frame(&second),
+                terminal(Vec::new()),
+            ]);
+            let mut transport = begin_stream(&fixture, &connection);
+            let Some(ProviderEvent::ToolCall { id, .. }) = transport.next().unwrap() else {
+                panic!("first tool")
+            };
+            transport.tool_result(&id, &object(vec![("ok", Json::Bool(true))])).unwrap();
+            if excess {
+                assert_eq!(
+                    transport.next().unwrap_err().kind,
+                    FailureKind::ResourceLimit,
+                    "{framing}: the fifth item must not yield any tool"
+                );
+            } else {
+                let Some(ProviderEvent::ToolCall { id, .. }) = transport.next().unwrap() else {
+                    panic!("fourth item")
+                };
+                transport.tool_result(&id, &object(vec![("ok", Json::Bool(true))])).unwrap();
+                assert!(
+                    matches!(transport.next().unwrap(), Some(ProviderEvent::Completed)),
+                    "{framing}: added/done/terminal must share one reservation"
+                );
+            }
+        }
+    }
+    let mut budget = limits();
+    budget.output_items = 4;
+    let fixture = Fixture::with_limits(budget);
+    let connection = fixture.connected();
+    fixture.script.streams.lock().unwrap().extend([
+        terminal(vec![
+            object(vec![("type", text("reasoning"))]),
+            object(vec![("type", text("message"))]),
+            streamed_call("first-call"),
+        ]),
+        format!(
+            "{}{}",
+            streamed_item("response.output_item.added", number(0), streamed_call("pending-fourth")),
+            streamed_item("response.output_item.added", number(1), streamed_call("pending-fifth"))
+        ),
+    ]);
+    let mut transport = begin_stream(&fixture, &connection);
+    let Some(ProviderEvent::ToolCall { id, .. }) = transport.next().unwrap() else { panic!("first tool") };
+    transport.tool_result(&id, &object(vec![("ok", Json::Bool(true))])).unwrap();
+    assert_eq!(
+        transport.next().unwrap_err().kind,
+        FailureKind::ResourceLimit,
+        "unfinished items must reserve capacity without a done or terminal event"
+    );
+}
+
+#[test]
 fn custom_raw_authoring_input_rejects_lossy_ids_and_non_request_text_before_execution() {
     let fixture = Fixture::new();
     let connection = fixture.connected();
@@ -1234,22 +1427,39 @@ fn resource_limit_scenario(case: &str) {
                 ("input", text(&format!("private-{}", "x".repeat(limits.body_bytes)))),
             ]))
         ),
-        "events" => {
-            limits.events = 4;
+        "items" => {
+            limits.output_items = 4;
             format!(
-                "{created}{}{}",
-                event_stream(object(vec![("type", text("response.in_progress"))])),
-                event_stream(object(vec![
-                    ("type", text("response.custom_tool_call_input.delta")),
-                    ("delta", text("private-input")),
-                ]))
+                "{created}{}",
+                terminal(vec![
+                    object(vec![("type", text("reasoning"))]),
+                    object(vec![("type", text("message"))]),
+                    object(vec![("type", text("private-future-item"))]),
+                    streamed_call("private-second-call"),
+                ])
             )
+        }
+        "retained" => terminal(vec![object(vec![
+            ("type", text("reasoning")),
+            ("encrypted_content", text(&format!("private-{}", "x".repeat(limits.body_bytes / 2)))),
+        ])]),
+        "unknown" | "empty-delta" | "comments" => {
+            let unit = match case {
+                "unknown" => event_stream(object(vec![("type", text("private-event-type"))])),
+                "empty-delta" => event_stream(object(vec![
+                    ("type", text("response.custom_tool_call_input.delta")),
+                    ("delta", text("")),
+                ])),
+                _ => ": private-comment\n\n".into(),
+            };
+            limits.stream_bytes = created.len() + unit.len() * 5000 + 7;
+            format!("{created}{}", unit.repeat(5001))
         }
         _ => panic!("known resource limit case"),
     };
     let fixture = Fixture::with_limits(limits);
     let connection = fixture.connected();
-    if case == "events" {
+    if case == "items" {
         fixture
             .script
             .streams
@@ -1257,9 +1467,18 @@ fn resource_limit_scenario(case: &str) {
             .unwrap()
             .push_back(format!("{created}{}", terminal(vec![streamed_call("private-first-call")])));
     }
+    if case == "retained" {
+        fixture.script.streams.lock().unwrap().push_back(terminal(vec![
+            object(vec![
+                ("type", text("reasoning")),
+                ("encrypted_content", text(&format!("private-{}", "x".repeat(limits.body_bytes / 2)))),
+            ]),
+            streamed_call("private-first-call"),
+        ]));
+    }
     fixture.script.streams.lock().unwrap().push_back(wire);
     let mut transport = begin_stream(&fixture, &connection);
-    if case == "events" {
+    if matches!(case, "items" | "retained") {
         let Some(ProviderEvent::ToolCall { id, .. }) = transport.next().unwrap() else {
             panic!("first inference must yield its genuine tool")
         };
@@ -1271,13 +1490,21 @@ fn resource_limit_scenario(case: &str) {
 }
 
 #[test]
-fn resource_limit_diagnostics_separate_wire_frame_and_global_events_without_private_values() {
-    const NAME: &str = "ai::openai::tests::resource_limit_diagnostics_separate_wire_frame_and_global_events_without_private_values";
+fn resource_limit_diagnostics_separate_wire_frame_and_global_items_without_private_values() {
+    const NAME: &str = "ai::openai::tests::resource_limit_diagnostics_separate_wire_frame_and_global_items_without_private_values";
     if let Ok(case) = std::env::var("DESEN_TEST_RESPONSE_SHAPE") {
         resource_limit_scenario(&case);
         return;
     }
-    for (case, stage) in [("wire", "stream-bytes"), ("event", "sse-event-bytes"), ("events", "sse-events")] {
+    for (case, stage) in [
+        ("wire", "stream-bytes"),
+        ("event", "sse-event-bytes"),
+        ("items", "output-items"),
+        ("retained", "other"),
+        ("unknown", "stream-bytes"),
+        ("empty-delta", "stream-bytes"),
+        ("comments", "stream-bytes"),
+    ] {
         let summary = shape_summary(&shape_child(NAME, case));
         assert_eq!(summary.get("reason"), Some(&text("failure")));
         let diagnostic =
@@ -1299,17 +1526,26 @@ fn resource_limit_diagnostics_separate_wire_frame_and_global_events_without_priv
                 assert!(measured("wire_bytes") <= measured("wire_limit"));
                 assert_eq!(measured("total_events"), 1.);
             }
-            "events" => {
-                assert_eq!(measured("total_events"), 5.);
-                assert_eq!(measured("events_limit"), 4.);
+            "items" => {
+                assert_eq!(measured("total_events"), 4.);
+                assert_eq!(measured("output_items"), 5.);
+                assert_eq!(measured("output_items_limit"), 4.);
                 assert_eq!(
                     summary.get("events").unwrap(),
-                    &object(vec![
-                        ("response.created", number(1)),
-                        ("response.in_progress", number(1)),
-                        ("response.custom_tool_call_input.delta", number(1)),
-                    ])
+                    &object(vec![("response.created", number(1)), ("response.completed", number(1)),])
                 );
+                assert_eq!(diagnostic.get("event_data_budget_bytes"), Some(&Json::Null));
+            }
+            "retained" => {
+                assert_eq!(measured("output_items"), 3.);
+                assert!(measured("wire_bytes") > measured("event_limit"));
+                assert!(measured("wire_bytes") < measured("wire_limit"));
+                assert_eq!(diagnostic.get("event_data_budget_bytes"), Some(&Json::Null));
+            }
+            "unknown" | "empty-delta" | "comments" => {
+                assert_eq!(measured("wire_bytes"), measured("wire_limit") + 1.);
+                assert_eq!(measured("output_items"), 0.);
+                assert_eq!(measured("total_events"), if case == "comments" { 1. } else { 5001. });
                 assert_eq!(diagnostic.get("event_data_budget_bytes"), Some(&Json::Null));
             }
             _ => unreachable!(),
