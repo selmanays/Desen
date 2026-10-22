@@ -20,7 +20,7 @@ Tarihli alt kayıtlar o anki durumu korur; sonraki karar eski kaydın ürün hed
 
 **Düzeltme.** [Zorunlu iş akışı](documentation.md#zorunlu-agent-iş-akışı) her yeni kullanıcı mesajını, değişiklikle birlikte bakım/geri okumayı ve gerçek erişim makbuzunu tanımlar. Kök ve bağımsız uygulama girişleri aynı şartı taşır; Claude girişleri yerel AGENTS'i import eder. Denemeler de kendi kasasını kullanır. Kapalı uygulama, açık fakat erişilemeyen uygulama ve doğrulanmış CLI erişimi ayrılır; sessiz yedek veya geçmiş başarı kullanım kanıtı sayılmaz.
 
-**Durum: uygulanıyor.** Kural dosyaları ve altı kasa hazırlanıyor; gerçek arama/okuma/yazma/geri okuma ve son bakım kapısı tamamlanmadan kapanmış sayılmayacak. Açık eski sohbetin yeni kuralı yüklediği varsayılmaz.
+**Durum: kapandı — 22 Ekim 2026, zorunlu girişler ve gerçek CLI erişimi.** Altı AGENTS/CLAUDE girişi tamamlandı ve main ile birleştirildi. Altı kasada gerçek kimlik, arama, okuma, not yazma/geri okuma ve tekrarsız gezinme doğrulandı; bakım kapısının 97 testi geçti. Claude'un yerel `/context` çıktısı kök/beş tüketicide girişleri yüklediğini, üst checkout bulunmayan kopyada yerel kuralların bağımsızlığını doğruladı. Model yanıtı denemesi süresi dolmuş OAuth oturumu nedeniyle tamamlanamadı; modelin her gelecekteki çağrıya uyduğu iddia edilmiyor. Açık eski sohbet ilgili AGENTS'i açıkça yeniden okumalıdır. [Aşama kaydı](build-log.md#2026-10-22) ve [yerel CLI makbuzu](../artifacts/20261022-obsidian-workflow/final-native-attempt-2/result.json) doğrulanmış sınırı korur.
 
 ## 2026-10-22 — Son mimari denetimdeki bütün bulgular düzeltilecek
 
