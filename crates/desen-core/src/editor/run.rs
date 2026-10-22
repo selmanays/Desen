@@ -222,7 +222,7 @@ pub fn run_commands(
         }
     }
     let (next_document, next) = if refusal.is_none() {
-        if candidate.document() == editor.document() {
+        if Rc::ptr_eq(&candidate.document, &editor.document) {
             (document.clone(), &candidate)
         } else {
             let document = with_package_from(original, source.as_deref(), candidate.document());

@@ -41,6 +41,139 @@ fn replay(h: &mut Harness, thing: ThingRef, redo: bool) -> bool {
 }
 
 #[test]
+fn map_order_changes_flow_through_state_memos_copies_watchers_storage_and_history() {
+    let mut h = launch(&[
+        (
+            "screens/s.dsn",
+            r#"thing s
+  state.local: {
+    $data: { values: map<number> } = { values: { a: 1, b: 2 } },
+    $baseline: { values: map<number> } = $data,
+    $observed: list<text> = [],
+    $changes = 0,
+  }
+  state.derived: {
+    $alias = $data,
+    $keys = keys($alias.values),
+    $equal = $data == $baseline,
+  }
+  state.history: { $data }
+  state.persistence: { $data key "ordered.data" }
+  logic.when($alias, changes): [increment $changes, set $observed = keys(event.value.values)]
+  interaction.pointer.click: set $data = { values: { b: 2, a: 1 } }
+
+  thing item
+    structure.each: [$alias.values] as $item key "one"
+    content.text.value: join(keys($item), ",")
+
+  thing unit
+    values: $alias.values
+    structure.instance: unit
+"#,
+        ),
+        (
+            "templates/unit.dsn",
+            r#"thing unit
+  structure.template: true
+  structure.parameters: { $values: map<number> }
+  state.derived: { $alias = { values: $values } }
+  content.text.value: join(keys($alias.values), ",")
+"#,
+        ),
+    ]);
+    let s = h.find("screens/s.dsn#s");
+    let item = h.find("screens/s.dsn#s/item[\"one\"]");
+    let unit = h.find("screens/s.dsn#s/unit");
+    let before = h.state(s, "data");
+    assert_eq!(h.state(s, "keys"), texts(&["a", "b"]));
+    assert_eq!(h.leaf(item, "content.text.value"), Value::text("a,b"));
+    assert_eq!(h.leaf(unit, "content.text.value"), Value::text("a,b"));
+
+    let (_, task) = h.click(s);
+    let after = h.state(s, "data");
+    assert_eq!(before, after, "language equality remains independent of map order");
+    assert!(!before.same(&after), "the state keeps its new observable representation");
+    assert_eq!(h.state(s, "equal"), Value::Boolean(true));
+    assert_eq!(h.state(s, "keys"), texts(&["b", "a"]));
+    assert_eq!(h.state(s, "observed"), texts(&["b", "a"]));
+    assert_eq!(h.state(s, "changes"), Value::Number(1.0));
+    assert_eq!(h.leaf(item, "content.text.value"), Value::text("b,a"));
+    assert_eq!(h.leaf(unit, "content.text.value"), Value::text("b,a"));
+    let address = persist::address("test", "app", "ordered.data", &[]);
+    let blob = h.rt.store().get(&address).unwrap();
+    assert!(persist::decode(blob).unwrap().same(&after));
+    assert_eq!(task.effects, vec![Effect::StorageWrite { address, blob: blob.clone() }]);
+
+    assert!(replay(&mut h, s, false));
+    assert!(h.state(s, "data").same(&before));
+    assert_eq!(h.state(s, "keys"), texts(&["a", "b"]));
+    assert_eq!(h.state(s, "observed"), texts(&["a", "b"]));
+    assert_eq!(h.leaf(item, "content.text.value"), Value::text("a,b"));
+    assert_eq!(h.leaf(unit, "content.text.value"), Value::text("a,b"));
+    assert_eq!(h.state(s, "changes"), Value::Number(2.0));
+    assert!(replay(&mut h, s, true));
+    assert!(h.state(s, "data").same(&after));
+    assert_eq!(h.state(s, "keys"), texts(&["b", "a"]));
+    assert_eq!(h.leaf(item, "content.text.value"), Value::text("b,a"));
+    assert_eq!(h.leaf(unit, "content.text.value"), Value::text("b,a"));
+    assert_eq!(h.state(s, "changes"), Value::Number(3.0));
+
+    // The same representation is still a no-op and does not erase redo.
+    assert!(replay(&mut h, s, false));
+    change(&mut h, s, None, "set $data = { values: { a: 1, b: 2 } }");
+    assert_eq!(h.state(s, "changes"), Value::Number(4.0));
+    assert!(replay(&mut h, s, true));
+    assert!(h.state(s, "data").same(&after));
+    assert!(h.diagnostics().is_empty());
+}
+
+#[test]
+fn authored_map_order_command_apply_and_undo_keep_the_exact_document() {
+    let mut h = launch(&[(
+        "screens/s.dsn",
+        r#"thing s
+  state.local: {
+    $document: desen::Package = parse-package({
+      "package.dsn": "desen 1\n\npackage test/authored\n  version: \"0.0.0\"\n  engine: \"1.0\"\n",
+      "pages/home.dsn": "page home\n\nthing home\n  settings: \{ a: 1, b: 2 \}\n  structure.instance: unit\n",
+      "templates/unit.dsn": "thing unit\n  structure.template: true\n  structure.parameters: \{ $settings: map<number> \}\n",
+    }).document,
+    $published: desen::Package = $document,
+    $refusal: text?,
+  }
+  state.history: { $document }
+  state.derived: { $files = format-package($document).files }
+  logic.when($document, changes): set $published = event.value
+  interaction.pointer.click: [
+    let $done = run-commands($document, [{ op: set, target: "pages/home.dsn#home@settings", value: { b: 2, a: 1 } }]),
+    set $refusal = $done.refusal,
+    if $done.refusal == none then set $document = $done.document,
+  ]
+"#,
+    )]);
+    let s = h.find("screens/s.dsn#s");
+    let before = h.state(s, "document");
+    let before_files = h.state(s, "files");
+    h.click(s);
+    assert_eq!(h.state(s, "refusal"), Value::None);
+    let after = h.state(s, "document");
+    let after_files = h.state(s, "files");
+    assert_eq!(before, after);
+    assert!(!before.same(&after), "the accepted authored order must reach the state cell");
+    assert_ne!(before_files, after_files, "canonical source observes the reordered map");
+    assert!(h.state(s, "published").same(&after), "a document watcher forwards the exact edit");
+    assert!(replay(&mut h, s, false));
+    assert!(h.state(s, "document").same(&before));
+    assert_eq!(h.state(s, "files"), before_files);
+    assert!(h.state(s, "published").same(&before));
+    assert!(replay(&mut h, s, true));
+    assert!(h.state(s, "document").same(&after));
+    assert_eq!(h.state(s, "files"), after_files);
+    assert!(h.state(s, "published").same(&after));
+    assert!(h.diagnostics().is_empty());
+}
+
+#[test]
 fn mount_and_initial_layout_seed_empty_history_before_later_layout_writes() {
     let mut h = launch(&[(
         "screens/s.dsn",

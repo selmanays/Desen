@@ -3,11 +3,18 @@
 
 import argparse
 import json
+import os
+from pathlib import Path
 from paths import APP, APP_STORAGE, DISTRIBUTION_STORAGE, REGISTRY_STORAGE, REGISTRY_TOKEN, TARGET
 
 origin = "http://127.0.0.1:8000"
 parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--personal-ai-owner", default=os.environ.get("DESEN_PERSONAL_AI_OWNER"))
+parser.add_argument("--chatgpt-local", action="store_true", default=os.environ.get("DESEN_CHATGPT_LOCAL") == "1")
+parser.add_argument("--claude-code", type=Path, default=os.environ.get("DESEN_CLAUDE_CODE"))
 args = parser.parse_args()
+if bool(args.personal_ai_owner) != bool(args.chatgpt_local or args.claude_code):
+    parser.error("personal AI requires an existing owner and at least one explicit provider")
 output = TARGET / "desen-app"
 output.mkdir(parents=True, exist_ok=True)
 bindings = json.loads((APP / "bindings.json").read_text())
@@ -24,6 +31,12 @@ processes = [
     [str(TARGET / "release/desen"), "run", "--package", str(APP / "desen.package"),
      "--bindings", str(local_bindings), "--port", "8080", "--origin", origin],
 ]
+if args.personal_ai_owner:
+    processes[0].extend(["--personal-ai-owner", args.personal_ai_owner])
+    if args.chatgpt_local:
+        processes[0].append("--chatgpt-local")
+    if args.claude_code:
+        processes[0].extend(["--claude-code", str(args.claude_code.resolve())])
 routes = [
     {"prefix": "/app/v1/", "upstream": "http://127.0.0.1:8081", "preserve_host": True},
     {"prefix": "/v1/", "upstream": "http://127.0.0.1:8083"},

@@ -4,8 +4,9 @@
 //! dependencies. A write marks every transitive dependent stale at once
 //! (§5.3 item 2); reading a stale node re-validates it by pulling the
 //! dependencies it read last time and recomputes only if one of them
-//! changed (§5.3 items 3–4). An equal result keeps the node's version, so
-//! its readers stay valid. Savepoints undo cell writes (§4.1, §4.3).
+//! changed (§5.3 items 3–4). An equivalent result keeps the node's version,
+//! so its readers stay valid. One graph-wide comparison covers cells,
+//! recomputation and projections. Savepoints undo cell writes (§4.1, §4.3).
 //!
 //! The graph is generic over the value `V` and the failure `E`, and knows
 //! nothing about the language: the runtime supplies computations through
@@ -80,14 +81,6 @@ pub trait Compute<V, E, P = ()> {
     /// A borrowed, safe-to-retain projection; unsupported values stay whole.
     fn project<'v>(&self, _value: &'v V, _key: &P) -> Option<&'v V> {
         None
-    }
-
-    /// Whether a recomputed value is no change from the kept one.
-    fn same(&self, kept: &V, new: &V) -> bool
-    where
-        V: PartialEq,
-    {
-        kept == new
     }
 
     /// Takes the result a recomputed node gave before, which the graph no
@@ -252,11 +245,13 @@ impl<V, P: Clone + Eq + Hash> Fields<V, P> {
         }
     }
 
-    fn unchanged<E, C: Compute<V, E, P> + ?Sized>(&self, value: &V, compute: &C) -> bool
-    where
-        V: PartialEq,
-    {
-        let same = |key: &P, old: &V| compute.project(value, key).is_some_and(|new| compute.same(old, new));
+    fn unchanged<E, C: Compute<V, E, P> + ?Sized>(
+        &self,
+        value: &V,
+        compute: &C,
+        equivalent: fn(&V, &V) -> bool,
+    ) -> bool {
+        let same = |key: &P, old: &V| compute.project(value, key).is_some_and(|new| equivalent(old, new));
         match self {
             Self::Empty => false,
             Self::One(key, old) => same(key, old),
@@ -274,6 +269,8 @@ struct UndoEntry<V, E> {
 /// The graph of one running package.
 #[derive(Debug)]
 pub struct Graph<V, E, P = ()> {
+    /// Whether one value can stand in for another everywhere in this graph.
+    equivalent: fn(&V, &V) -> bool,
     slots: Vec<Slot<V, E>>,
     /// Parallel to `slots`.
     marks: Vec<Marks>,
@@ -327,7 +324,14 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq, P: Clone + Eq + Hash> Default f
 
 impl<V: Clone + PartialEq, E: Clone + PartialEq, P: Clone + Eq + Hash> Graph<V, E, P> {
     pub fn new() -> Self {
+        Self::with_same(V::eq)
+    }
+
+    /// Uses one value comparison for cells, recomputation and projected reads.
+    /// It must preserve every distinction a computation can observe.
+    pub fn with_same(equivalent: fn(&V, &V) -> bool) -> Self {
         Graph {
+            equivalent,
             slots: Vec::new(),
             marks: Vec::new(),
             free: Vec::new(),
@@ -611,6 +615,7 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq, P: Clone + Eq + Hash> Graph<V, 
     pub fn table_bytes(&self) -> usize {
         use std::mem::size_of;
         let Graph {
+            equivalent: _,
             slots,
             marks: _,
             free,
@@ -1026,7 +1031,7 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq, P: Clone + Eq + Hash> Graph<V, 
                     .and_then(|observed| observed.iter().find(|observed| observed.at == at))
                     .is_some_and(|observed| {
                         self.slot(dep).and_then(|slot| slot.result.as_ref()).is_some_and(
-                            |result| matches!(result, Ok(value) if observed.fields.unchanged(value, compute)),
+                            |result| matches!(result, Ok(value) if observed.fields.unchanged(value, compute, self.equivalent)),
                         )
                     });
                 if !unchanged {
@@ -1119,9 +1124,10 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq, P: Clone + Eq + Hash> Graph<V, 
         self.clock += 1;
         let clock = self.clock;
         let mut replaced = None;
+        let equivalent = self.equivalent;
         if let Some(slot) = self.slot_mut(id) {
             let same = match (slot.result.as_ref(), &result) {
-                (Some(Ok(kept)), Ok(new)) => compute.same(kept, new),
+                (Some(Ok(kept)), Ok(new)) => equivalent(kept, new),
                 (kept, new) => kept == Some(new),
             };
             if !same {
@@ -1192,14 +1198,14 @@ impl<V: Clone + PartialEq, E: Clone + PartialEq, P: Clone + Eq + Hash> Graph<V, 
         deps
     }
 
-    /// Writes a cell. Returns whether the value changed; an equal value is
-    /// not a change (07 §5.3 item 4). Writing a non-cell is ignored.
+    /// Writes a cell. Returns whether the value changed according to this
+    /// graph's comparison (07 §5.3 item 4). Writing a non-cell is ignored.
     pub fn write(&mut self, id: NodeId, value: V) -> bool {
         let Some(slot) = self.slot(id) else { return false };
         if slot.kind != Kind::Cell {
             return false;
         }
-        if matches!(&slot.result, Some(Ok(current)) if *current == value) {
+        if matches!(&slot.result, Some(Ok(current)) if (self.equivalent)(current, &value)) {
             return false;
         }
         let previous = slot.result.clone();

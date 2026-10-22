@@ -711,11 +711,13 @@ Release, [decisions.md](../decisions.md)'deki temel kuralın app başına uygula
 
 ## 11. CLI
 
-1. `check`, `fmt`, `pull`, `register` ve `run` genel Rust `desen-cli` komutlarıdır. Bağımsız kurulum Node veya npm gerektirmez. İsteğe bağlı npm `desen` package'ı komutları aynı native binary'ye yönlendirir; web SDK'sını ayrıca taşır. Mevcut platform desteği [engine-scope](../engine-scope.md)'ta belirtilir.
+1. `check`, `fmt`, `pull`, `register`, `run` ve yerel yazarlık bağlantıları `api`/`mcp` genel Rust `desen-cli` komutlarıdır. Bağımsız kurulum Node veya npm gerektirmez. İsteğe bağlı npm `desen` package'ı komutları aynı native binary'ye yönlendirir; web SDK'sını ayrıca taşır. Mevcut platform desteği [engine-scope](../engine-scope.md)'ta belirtilir.
 2. **Package klasörü.** Mevcut kaynağı okuyan komutlarda klasörü `--package <path>` verir. `pull`, ilk çekişte yeni kaynak klasörünü oluşturabilir; hedef kuralı aşağıdaki komut tablosundadır. `merge` kendi kaynak yollarını, `serve` ise yalnız açık `--package` seçimini kullanır. Verilmezse: bulunulan dizin `package.dsn` içeriyorsa odur; yoksa `desen.package/` altındaki kaynaktır; o da yoksa önceki çekiş düzenlerinden `desen/<owner>/<name>/desen.package/` ve `desen/*.desen` altındaki tek pakettir. Bu eski konumlar yalnız mevcut kaynakları keşfetmek içindir; yeni çekişler bunları üretmez. Hiç aday yoksa veya birden çok aday varsa kullanım hatasıdır.
 
 | Komut | Yaptığı |
 |---|---|
+| `desen api` | stdin/stdout üzerinde satır başına bir JSON isteği/cevabıyla genel belge/editor işlemlerini sunar. Tek süreç bir bellek oturumu tutar; dosya, hesap, ağ ve kalıcı history işlemi yapmaz. Ayrı sürümlenen protokol, seçeneklerin kapsamı ve revision/öneri kuralları [yazarlık API sözleşmesindedir](../authoring-api.md). |
+| `desen mcp` | Aynı yazarlık oturumunu MCP 2025-11-25 stdin/stdout araç bağlantısıyla sunar. Host dosyaları açıkça verir; süreç diske veya hesaba erişmez. [MCP kapsamı](../authoring-api.md#mcp-istemcisine-bağlanma). |
 | `desen check [--bindings <file>] [--format text \| json]` | Package'ı kontrol eder ve diagnostic'leri yazar. CLI'ın engine build'inin gerçeklemediği yapıları, check error'ları olsa bile, bildirir (R7403, §7.3). `--bindings` verilirse o dosyaya karşı deploy check'i de çalıştırır. |
 | `desen fmt` | Vendor edilmemiş her `.dsn` dosyasını canonical metne yazar. Parser diagnostic'i olan dosyalara ([01](01-syntax.md)) ve D6204 veren belgeye dokunmaz. `engine`'i değiştirmez. |
 | `desen merge <base> <ours> <theirs> <path>` | Git merge driver'ı. Sonucu `<ours>`'a yazar. Node düzeyindeki algoritma ve conflict biçimi [08](08-document-editor.md)'dedir. |
@@ -737,6 +739,8 @@ Release, [decisions.md](../decisions.md)'deki temel kuralın app başına uygula
 6. `desen --version` CLI ürününün dağıtım sürümünü, `desen --engine-version` dil uyumluluğu ve kayıt için kullanılan ayrı engine version'ını (§8.3) yazar.
 7. Package test dosyaları language 1'in dışındadır, bu yüzden test komutu yoktur. Engine testleri Rust test suite'indedir ve `cargo test` ile çalışır.
 8. Bağımsız kurulum Desen sunucusundan açıkça seçilmiş sürümün hedef arşivini indirir; hash, engine ve platform bilgilerini doğrular. `desen` binary'si ve kendi web runtime'ı birlikte kurulur. npm bu kurulumun koşulu değildir. Dağıtım ayrıntıları [bağımsız CLI kararında](../decisions/native-cli-distribution.md) yer alır.
+
+9. `api`/`mcp` bir sunucu başlatmaz ve package klasörü aramaz; kaynaklar istekle verilir. İstek hataları ilgili JSON protokolünde cevaplanır; sonraki satır işlenmeye devam eder. stdin sonu normal çıkıştır (`0`), taşıma I/O hatası `1`, beklenmeyen argüman `2`'dir. stdout yalnız protokol cevapları taşır; taşıma hataları stderr'e gider. İnsan ve ajan aynı açık belgeyi değiştiriyorsa host ikisini aynı belge sahibine yönlendirir; ayrı CLI oturumu başka bir editor'ün kaydedilmemiş state'ini koruduğunu iddia edemez.
 
 ## 12. Güvenlik ve sandbox
 

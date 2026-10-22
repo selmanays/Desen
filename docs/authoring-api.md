@@ -1,0 +1,105 @@
+---
+type: implementation
+status: current
+scope: core
+---
+
+# Desen yazarlık API sözleşmesi
+
+Protokol sürümü: `1`. Bu sınır mevcut core belge/editor işlemlerini dış araçlara açar. Provider hesabı veya çalışan Desen App oturumuyla bağlantı bu protokolün kendisi değildir.
+
+Bu yetenek SDK/CLI ürün teslimi `0.2.0` ile eklenir; önceki `0.1.0` SDK'da authoring API bulunmaz. Ürün sürümü, API protokolünden ve dil/engine uyumluluk sayılarından ayrıdır. Teslimin doğrulaması [test durumunda](authoring-api-tests.md) izlenir.
+
+Rust kullanımı `desen_core::authoring::Session` üzerinden, yerel süreç bağlantısı `desen api` ile yapılır. Node gerekmez. CLI her stdin satırına tek stdout JSON satırı verir; sonraki istek aynı oturumu kullanır. EOF öncesindeki son satır newline olmadan da işlenir. `--help` dışında argüman alınmaz; klasör, sunucu ve ağ erişimi yoktur.
+
+Metin taşımasını Rust `Json` değerine dönüştüren adapter, `authoring::parse_request(bytes)` ile ortak byte ve sayısal kimlik yazımı denetimini kullanır; sonra aynı oturumun `Session::handle` metoduna geçer. Böylece örneğin `1.0000000000000001` kimliği `f64` dönüşümünde `1` gibi kabul edilmez. `handle_bytes` aynı okuyucuyu kullanır; adapter kendi düzenleme oturumunu veya ikinci kimlik kuralını kurmaz.
+
+## MCP istemcisine bağlanma
+
+Cursor benzeri bir MCP istemcisi `desen mcp` sürecini başlatabilir. Bu ilk köprü MCP `2025-11-25` lifecycle'ını uygular; `initialize`, `notifications/initialized`, `tools/list`, `tools/call` kullanılır. `desen_authoring` aracı aşağıdaki ortak API isteğini alır. Method listesi core'un gerçek yeteneklerinden gelir. Yeni `2026-07-28` stateless/discovery sürümü destekleniyor diye ilan edilmez. [Resmî lifecycle](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle), [stdio taşıması](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports), [sürüm geçişi](https://ts.sdk.modelcontextprotocol.io/v2/protocol-versions).
+
+İstemcinin MCP yapılandırmasında derlediği veya kurduğu gerçek `desen` binary'sinin tam yolu kullanılır:
+
+```json
+{"mcpServers":{"desen":{"command":"/ABSOLUTE/PATH/TO/desen","args":["mcp"]}}}
+```
+
+İlk araç girdisi `{"request":{"api":1,"method":"capabilities"}}` olur. Core retleri `isError` ve `structuredContent` ile, JSON-RPC zarf hataları RPC error olarak döner. Notification mutasyon isteği sayılmaz ve belgeyi değiştirmez. [Resmî araç sözleşmesi](https://modelcontextprotocol.io/specification/2025-11-25/server/tools).
+
+MCP zarfının sayısal `id`'si de aşağıdaki güvenli ondalık tamsayı kuralını kullanır; zarf ayrıca string kimlik kabul eder. İç `request` özgün JSON byte'larıyla core'a geçer; kimliği yeniden serileştirme sırasında yuvarlanmaz.
+
+MCP istek kimliği metin veya `-9007199254740991` ile `9007199254740991` arasında ondalık tamsayıdır. Kesir, exponent veya bu aralığın dışındaki numeric kimlik, yuvarlanmış bir kimlikle cevaplanmadan `-32600` ve `id: null` ile reddedilir. Metin kimlikleri Unicode normalizasyonu yapılmadan korunur.
+
+İstemci dosyaları verir ve sonucu kendi yetkili kaydetme yoluyla kullanır; bu bağlantı ayrı çalışan App'in açık editor'üne veya ChatGPT/Claude hesap kotasına erişim sağlamaz. Gerçek Cursor istemcisinde kabul, stdio protokol testinden ayrı kaydedilir.
+
+## İstek ve cevap
+
+```json
+{"api":1,"id":"request-1","method":"capabilities"}
+```
+
+`api` zorunlu protokol sürümüdür; dil major'ü, engine sürümü ve shell wire sürümünden ayrıdır. `id` isteğe bağlı string, null, boolean veya güvenli tamsayıdır; yoksa cevapta `null` olur. Sayısal kimlik ondalık tamsayı yazımıyla ve ±9007199254740991 aralığında olmalıdır; kesir, üs ve `-0` kabul edilmez. Böylece kimlik yuvarlanarak geri dönmez; desteklenmeyen kimlik `invalid-request` ve `id: null` verir. Bu protokol sınırı JSON motorunun ordinary sayı değerlerini değiştirmez. Bilinmeyen veya yinelenen alanlar reddedilir. Her cevap `api`, `id`, `revision`, `ok` taşır. Başarıda `result`; rette `error: {code,message,diagnostics}` bulunur. Varsa ayrı `error.draft` reddedilen adayı gösterir; kabul edilmiş belge değildir.
+
+Bir isteğin byte bütçesi `capabilities.max_request_bytes` ile bildirilir; mevcut engine'in tek text değerinin en büyük UTF-8 byte boyutundan türetilir. Package, değer derinliği ve koleksiyon sınırları ayrıca geçerlidir. Aşırı uzun satırın kalanı tüketilir; sonraki istek ayrı işlenir. Geçersiz UTF-8 veya JSON oturumu değiştirmez.
+
+## İşlemler
+
+| Method | Girdi ve anlamı |
+|---|---|
+| `capabilities` | API/dil/engine sürümleri, uygulanan method'lar ve komut kind'ları, byte sınırı ve mevcut seçenek kapsamı |
+| `open` | `files` ile package açar; mevcut belgenin yerine geçiyorsa `expected_revision` gerekir |
+| `inspect` | Kabul edilmiş belgenin canonical dosyaları, node→satır eşlemesi, page ve seçimi |
+| `format` | Aynı snapshot; oturumu veya diski değiştirmez |
+| `check` | Dil tanıları ile gerçek compiler'ın desteklemediği kullanımları ayrı verir; `valid` ile `runnable` ayrıdır |
+| `options` | `query` için mevcut `Editor::options` seçenekleri; yalnız uygulanan yapısal kapsam |
+| `complete` | `expected_revision`, aynı `query`, seçilmiş `input` label'ı ve literal `text`; `Editor::complete` ile global doğrulanmış önizleme önerisi |
+| `value-controls` | `target` satırının tür/aday bilgisi; global geçerlilik garantisi vermez |
+| `builder-start` | `expected_revision` ve satır identity'si `target`; ortak kısmi tipli değer kurucusunu başlatır |
+| `builder-answer` | `expected_revision`, `builder` token'ı ve `choice` kimliği; literal seçenek için ayrıca `text` |
+| `builder-finish` | `expected_revision` ve `builder`; tamamlanmış değeri aynı önizleme/Apply akışına verir |
+| `preview` | Sürüm korumalı komutların aday snapshot'ını ve tek kullanımlık son öneri token'ını üretir |
+| `apply` | Sürüm korumalı komutları veya önizlenen önerinin tam adayını kabul eder |
+
+İşlemler yalnız `capabilities.methods` içinde ilan edildiklerinde kullanılabilir. `value_builder: "typed-partial"`, tam §8.6 desteği değildir. Dilde veya schema'da bir yapının bulunması, bu engine'de çalıştığını ya da API'da oluşturulabildiğini göstermez.
+
+`builder-start` ve `builder-answer` cevabı `builder`, `target`, `draft` ve `question` taşır. Soru beklenen type ve `id`, `label`, `input` alanları olan seçenekleri verir; literal olmayan seçenekte `input` null'dır. Tamamlandığında soru null olur. Her başarılı `builder-answer` yeni kurucu token'ı verir; eski soruya verilen cevap reddedilir. Başarılı belge veya bağlam değişikliği kurucuyu geçersizleştirir; bellekte yalnız son kurucu tutulur. `builder-finish` bir öneri token'ı üretir; kabul için ayrıca `apply` gerekir.
+
+İlk kurucu dilimi şunları taşır:
+
+- Skaler literal'ler; checker'ın hedef konumda çözdüğü uygun scope, token ve thing referansları; doğrudan ontology handler'larının `event` alanları.
+- Boolean koşullar; `not`, eksi işareti, `and`, `or`, `==`, `!=`, toplama ve çıkarma; desteklenen türlerde list ve action listesi.
+- Mevcut kayıtları koruyarak `state.local`'e boolean, number, text, length, duration, angle veya color entry'si ekleme; yazılabilir `$…` hedeflerine `set`, boolean için `toggle`, number için `increment`; checker'ın izin verdiği yerde unary contract action çağrısı ve tipli argument'ları.
+
+Record, match, lambda, genel function kurma, bind argument'ları ve diğer declaration biçimleri yoktur. Optional değerle test, dala özgü type daraltması, runtime readout keşfi, custom/capture/listen handler scope'ları ve `logic.when(..., changes)` payload'ı tamamlanmadı. Bu dilim bütün tamamlanabilir seçenekleri listelediğini iddia etmez; sunduğu her adımın gerçek tamamlama adayı aynı global checker ile doğrulanır. Literal dışındaki cevaplara Desen kaynak metni verilmez; istemci bilinmeyen bir choice uyduramaz. Değer veya action hedefinin adı hole ise sonuç uygulanamaz; taslak kabul edilmiş belgeden ayrıdır.
+
+## Kaynak ve değerler
+
+`files`, package'a göreli path→içerik nesnesidir. Metin dosyası JSON string; binary dosya `{ "base64": "...", "mime": "..." }` biçimindedir. Path'ler göreli, benzersiz ve traversal içermeyen yollardır; base64 canonical ve padded olmalıdır. Kaynak açma parse edilmemiş dosya kaybına yol açacaksa bütünüyle reddedilir; checker hatalı belgeler mevcut editor sözleşmesiyle açılabilir. Asset ve vendor içerikleri bu engine onları çalıştırmasa da snapshot'ta korunur.
+
+Komutlar [editor komut record'larıdır](language/08-document-editor.md). JSON primitive/list/record değerleri tipli komut sınırına çevrilir; `op`, `kind`, placement ve benzeri symbol alanları JSON string ile taşınır. Düşük seviyeli kaynak girdisi `{"$desen":"..."}` mevcut value parser'ını kullanır. `{"$type":"..."}` type parser'ını seçer; declaration alanına type yazarken de kullanılır. Komutun gerçek `type` alanında `$desen` girdisi de type parser'ına gider; ordinary veri record'unda `type` adlı alan bu anlamı kazanmaz. Bu kaynak girdileri tam tipli ajan kurucusu değildir.
+
+```json
+{"api":1,"method":"open","files":{"package.dsn":"desen 1\n\npackage acme/example\n  version: \"0.0.0\"\n  engine: \"1.0\"\n","pages/work.dsn":"page work\n\nthing card\n"}}
+```
+
+## Sürüm ve atomik uygulama
+
+`revision`, yalnız bu oturumda anlamlı opak metindir. İstemci okuduğu değeri kopyalar; kendisi üretmez. Kabul edilmiş belge, authored map sırası, page veya seçim değişirse yeni revision gelir. Başarılı yeniden açma da yeni revision üretir. `preview` ve salt okumalar revision'ı değiştirmez.
+
+`preview`/`apply`, `expected_revision` ve `commands` listesi alır. `atomic` varsayılan `true`'dur ve mevcut `run-commands` kullanılır. `false` tam bir komut ister ve `run-command` kullanır. İsteğe bağlı `page`/`selection` komut bağlamını adayda değiştirir; ret durumunda kabul edilmiş bağlam korunur. Yerel komut geçerliliği ile global seçenek geçerliliği [§8.4](language/08-document-editor.md)'teki ayrımı korur.
+
+`preview` cevabındaki `proposal` token'ı aynı revision ile `apply`'a verilebilir. Bu istekte commands/bağlam alanları tekrar gönderilmez; gösterilen tam aday kabul edilir. Bellekte yalnız son öneri tutulur; yeni preview öncekinin yerini alır, başarılı `apply` öneriyi tüketir. Eski revision hiçbir şeyi yazmaz. Ret, bozuk istek veya başarısız yeniden açma mevcut belgeyi ve geçerli öneriyi korur.
+
+Oturum diske Save veya kalıcı history yazmaz. Aktif editor'e bağlayan host, insan ve AI yazımlarını aynı belge sahibinde karşılaştırmalıdır. Ayrı CLI oturumunu güncel olmayan kaydedilmiş dosyalardan açmak, canlı tasarımcı düzenlemelerini koruma kanıtı değildir. Tasarımın kalıcı kaydı, sahibinin gerçek store/Save akışıdır.
+
+Rust host, son kabul edilmiş komut işlemini `Session::take_applied_transaction()` ile bir kez alabilir. `CommandTransaction`, tam `commands` listesi, komuta verilen `page`/`selection` bağlamı ve `atomic` değerini taşır; bu bir JSON method'u veya kalıcı history değildir. `complete` ve `builder-finish` önerilerinin kaydı yalnız gerçek `apply` sonrasında alınır. Başarılı no-op veya yalnız bağlam işlemi de kaydedilir; preview ve retler son kaydı değiştirmez, başarılı `open` temizler. Bellekte yalnız son kayıt tutulur.
+
+`editor::command_value` Rust komutunu ortak komut record'una çevirir. `CommandTransaction::to_json()` değer kaynaklarını `$desen`, gerçek type node'larını `$type` etiketiyle taşır; böylece symbol/text ve type ayrımı tekrar girişte korunur. Runner'ın kullanmadığı düz `type` verisi JSON verisi olarak kalır ve tekrar type olarak parse edilmez. Bu kayıt, revision kontrolünün veya açık belge sahibinin yerine geçmez.
+
+## Yapısal seçenek sorguları
+
+`query.name`, `command`, `open-page`, `select-target`, `add-placement`, `set-target`, `set-value`, `remove-target`, `move-target`, `move-placement`, `delete-target`, `rename-target`, `rename-name`, `create-kind`, `create-name`, `place-target`, `place-x`, `place-y` veya `set-entry-target` olur. Gereken `target`, `kind` ve `level` alanları core'un ilgili `Query` türüyle aynı anlamdadır. Seçenekler kabul edilmiş oturumun page/seçim bağlamını okur.
+
+Cevap her choice'un label, kind ve değerini verir. Sonlu tam seçenekler mevcut editor'ün global geçerlilik kontrolünden gelir; serbest input etiketi henüz yazılacak bir değer değildir. Global tamamlanabilirlik, `Editor::complete` yoluyla tamamlandığında korunur; düşük seviyeli `apply`'ın yerel komut kontrolü bunun yerine geçmez. İstemci eksik kapsamı yetenek olarak uydurmaz.
+
+Kaynak testleri ve yeni mimari doğrulamasının durumu: [yazarlık API testleri](authoring-api-tests.md).

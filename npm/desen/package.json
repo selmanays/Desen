@@ -1,6 +1,6 @@
 {
   "name": "desen",
-  "version": "0.1.0-dev.17",
+  "version": "0.2.0-dev.1",
   "type": "module",
   "description": "The Desen browser SDK and optional native CLI adapter",
   "bin": {

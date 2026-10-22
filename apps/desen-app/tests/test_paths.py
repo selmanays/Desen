@@ -74,6 +74,61 @@ class RuntimePathTests(unittest.TestCase):
         self.assertEqual(paths["REGISTRY_STORAGE"], str(self.app / ".local/registry/storage"))
         self.assertEqual(paths["DISTRIBUTION_STORAGE"], str(self.app / ".local/distribution/storage"))
 
+    def test_personal_ai_configuration_stays_in_the_detached_application_backend(self):
+        app = self.root / "detached-editor"
+        self.prepare(app)
+        owner = "designer@example.test"
+        claude = self.root / "provider tools/claude"
+        claude.parent.mkdir()
+        claude.write_text("test fixture; never executed\n")
+        projects = self.root / "owner-data/projects"
+        publications = self.root / "owner-data/publications"
+        deliveries = self.root / "owner-data/deliveries"
+        obsolete = self.root / "obsolete-shared-root"
+        overrides = {
+            "DESEN_APP_STORAGE_ROOT": str(projects),
+            "DESEN_REGISTRY_STORAGE_ROOT": str(publications),
+            "DESEN_DISTRIBUTION_STORAGE_ROOT": str(deliveries),
+            "DESEN_STORAGE_ROOT": str(obsolete),
+        }
+        result = subprocess.run(
+            [sys.executable, "-B", str(app / "scripts/dev-config.py"),
+             "--personal-ai-owner", owner, "--chatgpt-local", "--claude-code", str(claude)],
+            cwd=self.root, env=self.environment | overrides, capture_output=True, text=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        config = json.loads((app / "target/desen-app/dev.json").read_text())
+        self.assertEqual(config["port"], 8000)
+        processes = {Path(command[0]).name: command for command in config["processes"]}
+        self.assertEqual(set(processes), {"desen-app-server", "desen-registry", "desen"})
+        backend, registry, editor = (processes[name] for name in ["desen-app-server", "desen-registry", "desen"])
+
+        def option(command, name):
+            self.assertEqual(command.count(name), 1)
+            return command[command.index(name) + 1]
+
+        self.assertEqual(option(backend, "--personal-ai-owner"), owner)
+        self.assertEqual(backend.count("--chatgpt-local"), 1)
+        self.assertEqual(option(backend, "--claude-code"), str(claude.resolve()))
+        self.assertEqual(option(backend, "--root"), str(projects))
+        self.assertEqual(option(backend, "--registry-root"), str(publications))
+        self.assertEqual(option(registry, "--root"), str(publications))
+        self.assertEqual(option(registry, "--cli-releases"), str(deliveries))
+        self.assertEqual(option(editor, "--package"), str(app / "desen.package"))
+        self.assertEqual(option(backend, "--origin"), "http://127.0.0.1:8000")
+        self.assertEqual(option(editor, "--origin"), "http://127.0.0.1:8000")
+        for command in [registry, editor]:
+            for value in ["--personal-ai-owner", owner, "--chatgpt-local", "--claude-code", str(claude)]:
+                self.assertNotIn(value, command)
+        for command in config["processes"]:
+            self.assertTrue(Path(command[0]).is_relative_to(app / "target"))
+        binding = json.loads(Path(option(editor, "--bindings")).read_text())
+        self.assertEqual(binding["api"], "http://127.0.0.1:8000")
+        self.assertEqual(config["routes"][-1], {"prefix": "/", "upstream": "http://127.0.0.1:8080", "preserve_host": True})
+        for path in [projects, publications, deliveries, obsolete]:
+            self.assertFalse(path.exists(), "configuration must not provision owner data")
+        self.assertEqual(claude.read_text(), "test fixture; never executed\n")
+
     def test_standalone_configuration_and_token_do_not_mutate_the_pinned_sdk(self):
         app = self.root / "standalone"
         self.prepare(app)

@@ -1,0 +1,1200 @@
+//! Authenticated App HTTP bindings with an explicitly test-only provider.
+
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use std::collections::{BTreeMap, VecDeque};
+use std::fs;
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex, mpsc};
+use std::time::{Duration, Instant};
+
+use desen_app_server::ai::http::{
+    Availability, Backend, Connection, EditorLimits, Factory, Model, ProviderStatus,
+};
+use desen_app_server::ai::{
+    EditorLease, Failure, FailureKind, Generation, Limits, Provider, ProviderEvent, Transport,
+};
+use desen_app_server::http::{Reply, Request};
+use desen_app_server::{App, Config};
+use desen_core::base::{
+    base64,
+    json::{self, Json},
+};
+use desen_core::binding::{Adapter, Method};
+use desen_core::eval::package_map::{package_value, written_value};
+use desen_core::syntax::{document::Content, read_folder};
+use desen_core::value::Value;
+
+static NEXT: AtomicU64 = AtomicU64::new(1);
+const PASSWORD: &str = "fixture password with spaces";
+const ORIGIN: &str = "https://app.example.test";
+const REVISION: &str = "live-editor-17";
+const MANIFEST: &str =
+    "desen 1\n\npackage acme/ai-http\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: home\n";
+const PAGE: &str = "page home\n\nthing home\n  geometry.size.width: 320\n  geometry.size.height: 240\n  state.local: { $count = 0 }\n  structure.screen: true\n\n  // Keep the human note.\n  thing label\n    content.text.value: \"Before\"\n";
+
+#[derive(Default)]
+struct Control {
+    factory_calls: AtomicUsize,
+    cancelled: AtomicUsize,
+    observe_cancellation: AtomicBool,
+    observed_cancellation: AtomicUsize,
+    entered_count: AtomicUsize,
+    block_next_authorization: AtomicBool,
+    block_next_factory: AtomicBool,
+    factory_entered: AtomicBool,
+    authorization_entered: AtomicBool,
+    authorization_released: Mutex<bool>,
+    authorization_wake: Condvar,
+    entered: Mutex<bool>,
+    released: Mutex<bool>,
+    wake: Condvar,
+    snapshots: Mutex<Vec<Json>>,
+    catalog: Mutex<Option<Vec<Connection>>>,
+    results: Mutex<Vec<Json>>,
+}
+
+impl Control {
+    fn release(&self) {
+        *self.released.lock().unwrap() = true;
+        self.release_authorization();
+        self.wake.notify_all();
+    }
+
+    fn release_authorization(&self) {
+        *self.authorization_released.lock().unwrap() = true;
+        self.authorization_wake.notify_all();
+    }
+
+    fn release_for_cleanup(&self) {
+        // Cleanup must still wake every worker when an assertion or a worker
+        // has poisoned a lock, without masking the original test failure.
+        *self.released.lock().unwrap_or_else(|error| error.into_inner()) = true;
+        *self.authorization_released.lock().unwrap_or_else(|error| error.into_inner()) = true;
+        self.wake.notify_all();
+        self.authorization_wake.notify_all();
+    }
+
+    fn wait_until(&self, condition: impl Fn() -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !condition() {
+            assert!(Instant::now() < deadline, "AI worker did not reach the expected state");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+}
+
+struct TestFactory {
+    accounts: Vec<String>,
+    blocked: bool,
+    control: Arc<Control>,
+}
+
+impl Factory for TestFactory {
+    fn providers(&self, account: &str) -> Result<Vec<ProviderStatus>, Failure> {
+        self.control.factory_calls.fetch_add(1, Ordering::Relaxed);
+        if !self.accounts.iter().any(|id| id == account) {
+            return Err(Failure::new(FailureKind::Permission));
+        }
+        Ok(vec![ProviderStatus { provider: Provider::ChatGpt, availability: Availability::Ready }])
+    }
+
+    fn connections(&self, account: &str) -> Result<Vec<Connection>, Failure> {
+        self.control.factory_calls.fetch_add(1, Ordering::Relaxed);
+        if !self.accounts.iter().any(|id| id == account) {
+            return Err(Failure::new(FailureKind::Permission));
+        }
+        if let Some(catalog) = self.control.catalog.lock().unwrap().as_ref() {
+            return Ok(catalog.clone());
+        }
+        Ok(vec![Connection {
+            id: connection_for(account),
+            label: "Fixture subscription".into(),
+            provider: Provider::ChatGpt,
+            models: vec![Model { id: "test-model".into(), label: "Fixture model".into() }],
+        }])
+    }
+
+    fn transport(&self, account: &str, connection: &str) -> Result<Box<dyn Transport + Send>, Failure> {
+        self.control.factory_calls.fetch_add(1, Ordering::Relaxed);
+        if !self.accounts.iter().any(|id| id == account) || connection != connection_for(account) {
+            return Err(Failure::new(FailureKind::Permission));
+        }
+        if self.control.block_next_factory.swap(false, Ordering::AcqRel) {
+            self.control.factory_entered.store(true, Ordering::Release);
+            let mut released = self.control.authorization_released.lock().unwrap();
+            while !*released {
+                released = self.control.authorization_wake.wait(released).unwrap();
+            }
+        }
+        Ok(Box::new(ScriptedTransport {
+            account: account.into(),
+            blocked: self.blocked,
+            control: self.control.clone(),
+            events: VecDeque::from([edit_event(), ProviderEvent::Completed]),
+            generation: None,
+        }))
+    }
+}
+
+struct DefaultCatalogFactory(TestFactory);
+impl Factory for DefaultCatalogFactory {
+    fn providers(&self, account: &str) -> Result<Vec<ProviderStatus>, Failure> {
+        self.0.providers(account)
+    }
+    fn transport(&self, account: &str, connection: &str) -> Result<Box<dyn Transport + Send>, Failure> {
+        self.0.transport(account, connection)
+    }
+}
+
+struct ScriptedTransport {
+    account: String,
+    blocked: bool,
+    control: Arc<Control>,
+    events: VecDeque<ProviderEvent>,
+    generation: Option<CapturedGeneration>,
+}
+
+/// Own the actual begin inputs so the blocked test adapter can inspect the
+/// public cancellation view after the borrowed begin call has returned.
+struct CapturedGeneration {
+    account: String,
+    connection: String,
+    model: String,
+    prompt: String,
+    snapshot: Json,
+    authoring_revision: String,
+    cancelled: Arc<AtomicBool>,
+    auth_cancelled: Arc<AtomicBool>,
+    auth_deadline: Instant,
+    editor_lease: EditorLease,
+}
+
+impl CapturedGeneration {
+    fn capture(generation: Generation<'_>) -> Self {
+        Self {
+            account: generation.account.into(),
+            connection: generation.connection.into(),
+            model: generation.model.into(),
+            prompt: generation.prompt.into(),
+            snapshot: generation.snapshot.clone(),
+            authoring_revision: generation.authoring_revision.into(),
+            cancelled: generation.cancelled,
+            auth_cancelled: generation.auth_cancelled,
+            auth_deadline: generation.auth_deadline,
+            editor_lease: generation.editor_lease,
+        }
+    }
+
+    fn is_cancelled(&self) -> bool {
+        Generation {
+            account: &self.account,
+            connection: &self.connection,
+            model: &self.model,
+            prompt: &self.prompt,
+            snapshot: &self.snapshot,
+            authoring_revision: &self.authoring_revision,
+            cancelled: self.cancelled.clone(),
+            auth_cancelled: self.auth_cancelled.clone(),
+            auth_deadline: self.auth_deadline,
+            editor_lease: self.editor_lease.clone(),
+        }
+        .is_cancelled()
+    }
+}
+
+impl Transport for ScriptedTransport {
+    fn authorize(&mut self, account: &str, connection: &str, model: &str) -> Result<Provider, Failure> {
+        if account != self.account || connection != connection_for(account) || model != "test-model" {
+            return Err(Failure::new(FailureKind::Permission));
+        }
+        if self.control.block_next_authorization.swap(false, Ordering::AcqRel) {
+            self.control.authorization_entered.store(true, Ordering::Release);
+            let mut released = self.control.authorization_released.lock().unwrap();
+            while !*released {
+                released = self.control.authorization_wake.wait(released).unwrap();
+            }
+        }
+        Ok(Provider::ChatGpt)
+    }
+
+    fn begin(&mut self, generation: Generation<'_>) -> Result<(), Failure> {
+        assert_eq!(generation.account, self.account);
+        assert_eq!(generation.connection, connection_for(&self.account));
+        assert_eq!(generation.model, "test-model");
+        self.control.snapshots.lock().unwrap().push(generation.snapshot.clone());
+        self.generation = Some(CapturedGeneration::capture(generation));
+        Ok(())
+    }
+
+    fn next(&mut self) -> Result<Option<ProviderEvent>, Failure> {
+        if self.blocked && matches!(self.events.front(), Some(ProviderEvent::Completed)) {
+            *self.control.entered.lock().unwrap() = true;
+            self.control.entered_count.fetch_add(1, Ordering::Release);
+            let mut released = self.control.released.lock().unwrap();
+            while !*released {
+                if self.control.observe_cancellation.load(Ordering::Acquire)
+                    && self.generation.as_ref().is_some_and(CapturedGeneration::is_cancelled)
+                {
+                    self.control.observed_cancellation.fetch_add(1, Ordering::Release);
+                    // A late terminal event must still be discarded by Jobs.
+                    return Ok(Some(ProviderEvent::Completed));
+                }
+                released = self.control.wake.wait_timeout(released, Duration::from_millis(5)).unwrap().0;
+            }
+        }
+        Ok(self.events.pop_front())
+    }
+
+    fn tool_result(&mut self, _: &str, response: &Json) -> Result<(), Failure> {
+        self.control.results.lock().unwrap().push(response.clone());
+        Ok(())
+    }
+
+    fn cancel(&mut self) -> Result<(), Failure> {
+        self.control.cancelled.fetch_add(1, Ordering::Release);
+        Ok(())
+    }
+}
+
+struct Fixture {
+    path: PathBuf,
+    app: Arc<App>,
+    account: String,
+    cookie: String,
+    other_cookie: String,
+    editor: String,
+    other_editor: String,
+    control: Arc<Control>,
+}
+
+impl Fixture {
+    fn new(blocked: bool) -> Self {
+        Self::configured(blocked, false, 2 << 20)
+    }
+
+    fn configured(blocked: bool, default_catalog: bool, bytes: usize) -> Self {
+        let path = std::env::temp_dir().join(format!(
+            "desen-ai-http-test-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed),
+        ));
+        let app = App::open(&path, Config::new(ORIGIN)).unwrap();
+        let a = App::create_account(&path, "ada@example.test", "Ada", PASSWORD).unwrap();
+        let b = App::create_account(&path, "lin@example.test", "Lin", PASSWORD).unwrap();
+        let account = field(&a, "id").to_string();
+        let control = Arc::new(Control::default());
+        let factory = TestFactory {
+            accounts: vec![account.clone(), field(&b, "id").into()],
+            blocked,
+            control: control.clone(),
+        };
+        let factory: Arc<dyn Factory> =
+            if default_catalog { Arc::new(DefaultCatalogFactory(factory)) } else { Arc::new(factory) };
+        let backend = Backend::new(
+            Limits { jobs: 4, jobs_per_scope: 2, steps: 32, bytes },
+            EditorLimits { contexts: 8, contexts_per_session: 4, lease: Duration::from_secs(60) },
+            factory,
+        )
+        .unwrap();
+        let app = Arc::new(app.with_ai_backend(backend));
+        let cookie = login(&app, "ada@example.test");
+        let other_cookie = login(&app, "lin@example.test");
+        let editor = open_editor(&app, &cookie);
+        let other_editor = open_editor(&app, &other_cookie);
+        Self { path, app, account, cookie, other_cookie, editor, other_editor, control }
+    }
+
+    fn start(&self) -> Json {
+        let reply = self.app.handle(&request(
+            "POST",
+            "/app/v1/ai/designs",
+            Some(&self.cookie),
+            start(&self.account, &self.editor),
+        ));
+        assert_eq!(reply.status, 201, "{}", String::from_utf8_lossy(&reply.body));
+        value(&reply)
+    }
+
+    fn status(&self, id: &str, cookie: &str, editor: &str, revision: &str) -> Reply {
+        self.app.handle(&request(
+            "POST",
+            &format!("/app/v1/ai/designs/{id}/status"),
+            Some(cookie),
+            object(vec![("editor", text(editor)), ("revision", text(revision))]),
+        ))
+    }
+
+    fn completed(&self, id: &str) -> Json {
+        self.completed_as(id, &self.cookie, &self.editor)
+    }
+
+    fn completed_as(&self, id: &str, cookie: &str, editor: &str) -> Json {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let reply = self.status(id, cookie, editor, REVISION);
+            assert_eq!(reply.status, 200);
+            let status = value(&reply);
+            match field(&status, "phase") {
+                "completed" => return status,
+                "queued" | "running" => {}
+                _ => panic!("{}", status.to_text()),
+            }
+            assert!(Instant::now() < deadline, "AI HTTP job did not complete");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        self.control.release_for_cleanup();
+        let _ = fs::remove_dir_all(&self.path);
+    }
+}
+
+fn open_editor(app: &App, cookie: &str) -> String {
+    let reply = app.handle(&request("POST", "/app/v1/ai/editors", Some(cookie), object(Vec::new())));
+    assert_eq!(reply.status, 201, "{}", String::from_utf8_lossy(&reply.body));
+    let lease = value(&reply);
+    assert!(matches!(lease.get("lease-ms"), Some(Json::Number(ms)) if *ms > 0.0));
+    field(&lease, "id").into()
+}
+
+fn login(app: &App, email: &str) -> String {
+    let reply = app.handle(&request(
+        "POST",
+        "/app/v1/login",
+        None,
+        object(vec![("email", text(email)), ("password", text(PASSWORD))]),
+    ));
+    assert_eq!(reply.status, 200);
+    reply
+        .headers
+        .iter()
+        .find(|(name, _)| name == "Set-Cookie")
+        .unwrap()
+        .1
+        .split(';')
+        .next()
+        .unwrap()
+        .to_string()
+}
+
+fn request(method: &str, target: &str, cookie: Option<&str>, body: Json) -> Request {
+    let mut headers =
+        BTreeMap::from([("host".into(), "app.example.test".into()), ("origin".into(), ORIGIN.into())]);
+    if let Some(cookie) = cookie {
+        headers.insert("cookie".into(), cookie.into());
+    }
+    let body = if body == Json::Null {
+        Vec::new()
+    } else {
+        headers.insert("content-type".into(), "application/json".into());
+        body.to_text().into_bytes()
+    };
+    Request {
+        method: method.into(),
+        target: target.into(),
+        headers,
+        body,
+        peer: Some(std::net::Ipv4Addr::LOCALHOST.into()),
+    }
+}
+
+fn connection_for(account: &str) -> String {
+    format!("connection-{account}")
+}
+fn value(reply: &Reply) -> Json {
+    json::parse_bytes(&reply.body).unwrap()
+}
+fn field<'a>(value: &'a Json, key: &str) -> &'a str {
+    match value.get(key).unwrap() {
+        Json::String(value) => value,
+        _ => panic!("`{key}` is not text"),
+    }
+}
+fn text(value: &str) -> Json {
+    Json::String(value.into())
+}
+fn object(fields: Vec<(&str, Json)>) -> Json {
+    Json::Object(fields.into_iter().map(|(name, value)| (name.into(), value)).collect())
+}
+
+fn files() -> Json {
+    object(vec![
+        (
+            "source",
+            object(vec![
+                ("package.dsn", text(MANIFEST)),
+                ("pages/home.dsn", text(PAGE)),
+                (".private/note", text("never-send-to-provider")),
+            ]),
+        ),
+        (
+            "assets",
+            object(vec![(
+                "assets/images/mark.png",
+                object(vec![
+                    ("name", text("mark.png")),
+                    ("type", text("image/png")),
+                    ("data", text("AP8AgA==")),
+                ]),
+            )]),
+        ),
+    ])
+}
+
+fn start(account: &str, editor: &str) -> Json {
+    object(vec![
+        ("editor", text(editor)),
+        ("connection", text(&connection_for(account))),
+        ("model", text("test-model")),
+        ("prompt", text("Update this design")),
+        ("revision", text(REVISION)),
+        ("files", files()),
+        ("page", text("pages/home.dsn")),
+        ("selection", text("pages/home.dsn#home/label")),
+    ])
+}
+
+fn set(target: &str, source: &str) -> Json {
+    object(vec![
+        ("op", text("set")),
+        ("target", text(target)),
+        ("value", object(vec![("$desen", text(source))])),
+    ])
+}
+
+fn edit_event() -> ProviderEvent {
+    ProviderEvent::ToolCall {
+        id: "generated-edit".into(),
+        request: object(vec![
+            ("api", Json::Number(1.0)),
+            ("method", text("apply")),
+            ("expected_revision", text("2")),
+            (
+                "commands",
+                Json::Array(vec![
+                    set("pages/home.dsn#home@layout.flow", "vertical"),
+                    set("pages/home.dsn#home@state.local", "{ $count = 2 }"),
+                    set("pages/home.dsn#home/label@content.text.value", "\"After\""),
+                    set("pages/home.dsn#home/label@interaction.pointer.click", "increment $count"),
+                ]),
+            ),
+        ]),
+    }
+}
+
+#[test]
+fn ai_http_authentication_and_origin_checks_run_before_the_provider_factory() {
+    let fixture = Fixture::new(false);
+    for (method, path, body) in [
+        ("GET", "/app/v1/ai/providers", Json::Null),
+        ("POST", "/app/v1/ai/designs", start(&fixture.account, &fixture.editor)),
+    ] {
+        assert_eq!(fixture.app.handle(&request(method, path, None, body)).status, 401);
+    }
+    let mut foreign = request("GET", "/app/v1/ai/providers", Some(&fixture.cookie), Json::Null);
+    foreign.headers.insert("origin".into(), "https://foreign.example.test".into());
+    assert_eq!(fixture.app.handle(&foreign).status, 403);
+    let mut foreign = request(
+        "POST",
+        "/app/v1/ai/designs",
+        Some(&fixture.cookie),
+        start(&fixture.account, &fixture.editor),
+    );
+    foreign.headers.insert("host".into(), "foreign.example.test".into());
+    assert_eq!(fixture.app.handle(&foreign).status, 403);
+    assert_eq!(fixture.control.factory_calls.load(Ordering::Relaxed), 0);
+    let providers =
+        fixture.app.handle(&request("GET", "/app/v1/ai/providers", Some(&fixture.cookie), Json::Null));
+    assert_eq!(providers.status, 200);
+    assert!(providers.body.windows(b"ready".len()).any(|bytes| bytes == b"ready"));
+}
+
+#[test]
+fn ai_http_status_and_cancellation_hide_other_account_and_editor_jobs() {
+    let fixture = Fixture::new(false);
+    let started = fixture.start();
+    let id = field(&started, "id");
+    for (cookie, editor) in [(&fixture.other_cookie, fixture.editor.as_str()), (&fixture.cookie, "editor-b")]
+    {
+        assert_eq!(fixture.status(id, cookie, editor, REVISION).status, 404);
+        let cancelled = fixture.app.handle(&request(
+            "POST",
+            &format!("/app/v1/ai/designs/{id}/cancel"),
+            Some(cookie),
+            object(vec![("editor", text(editor))]),
+        ));
+        assert_eq!(cancelled.status, 404);
+    }
+    let stolen_connection = fixture.app.handle(&request(
+        "POST",
+        "/app/v1/ai/designs",
+        Some(&fixture.other_cookie),
+        start(&fixture.account, &fixture.other_editor),
+    ));
+    assert_eq!(stolen_connection.status, 403);
+    let completed = fixture.completed(id);
+    assert_eq!(field(&completed, "phase"), "completed");
+    let stale = fixture.status(id, &fixture.cookie, &fixture.editor, "live-editor-18");
+    assert_eq!(stale.status, 200);
+    assert_eq!(field(&value(&stale), "phase"), "stale");
+    assert_eq!(value(&stale).get("proposal"), Some(&Json::Null));
+}
+
+#[test]
+fn ai_http_completion_returns_typed_command_inputs_and_preserves_designer_source() {
+    let fixture = Fixture::new(false);
+    let started = fixture.start();
+    let status = fixture.completed(field(&started, "id"));
+    let proposal = status.get("proposal").unwrap();
+    assert_eq!(field(proposal, "revision"), REVISION);
+    let Json::Array(commands) = proposal.get("commands").unwrap() else { panic!("no command inputs") };
+    for (target, expected) in [
+        ("pages/home.dsn#home@layout.flow", "vertical"),
+        ("pages/home.dsn#home/label@interaction.pointer.click", "increment $count"),
+    ] {
+        let command = commands.iter().find(|command| command.get("target") == Some(&text(target))).unwrap();
+        assert_eq!(field(command, "op"), "set");
+        assert_eq!(field(command, "value-kind"), "value");
+        assert_eq!(field(command, "value-source"), expected);
+        assert!(!field(command, "value-key").is_empty());
+    }
+    let preview = proposal.get("preview").unwrap().get("files").unwrap();
+    let page = field(preview, "pages/home.dsn");
+    assert!(page.contains("// Keep the human note."));
+    assert!(page.contains("\"After\""));
+    assert!(page.contains("increment $count"));
+    assert_eq!(field(preview, ".private/note"), "never-send-to-provider");
+    let image = preview.get("assets/images/mark.png").unwrap();
+    assert_eq!(base64::decode(field(image, "base64")).unwrap(), [0, 255, 0, 128]);
+    assert_eq!(field(image, "mime"), "image/png");
+    for sent in
+        fixture.control.snapshots.lock().unwrap().iter().chain(fixture.control.results.lock().unwrap().iter())
+    {
+        assert!(!sent.to_text().contains("never-send-to-provider"));
+        assert!(!sent.to_text().contains(".private/note"));
+    }
+    let projects = fixture.app.handle(&request("GET", "/app/v1/projects", Some(&fixture.cookie), Json::Null));
+    assert_eq!(projects.status, 200);
+    assert_eq!(value(&projects), Json::Array(Vec::new()));
+
+    // Terminal jobs retain their slot until the authenticated owner releases
+    // them. Release must make that exact ID disappear and permit another job.
+    let second = fixture.start();
+    fixture.completed(field(&second, "id"));
+    let full = fixture.app.handle(&request(
+        "POST",
+        "/app/v1/ai/designs",
+        Some(&fixture.cookie),
+        start(&fixture.account, &fixture.editor),
+    ));
+    assert_eq!(full.status, 413);
+    let released = fixture.app.handle(&request(
+        "POST",
+        &format!("/app/v1/ai/designs/{}/release", field(&started, "id")),
+        Some(&fixture.cookie),
+        object(vec![("editor", text(&fixture.editor))]),
+    ));
+    assert_eq!(released.status, 204);
+    assert_eq!(fixture.status(field(&started, "id"), &fixture.cookie, &fixture.editor, REVISION).status, 404);
+    let next = fixture.start();
+    fixture.completed(field(&next, "id"));
+}
+
+#[test]
+fn ai_http_cancellation_and_project_routes_work_while_provider_io_is_blocked() {
+    let fixture = Fixture::new(true);
+    let started = fixture.start();
+    let id = field(&started, "id").to_string();
+    fixture.control.wait_until(|| *fixture.control.entered.lock().unwrap());
+    let app = fixture.app.clone();
+    let cookie = fixture.cookie.clone();
+    let worker_id = id.clone();
+    let editor = fixture.editor.clone();
+    let (sent, received) = mpsc::channel();
+    let reader = std::thread::spawn(move || {
+        let cancelled = app.handle(&request(
+            "POST",
+            &format!("/app/v1/ai/designs/{worker_id}/cancel"),
+            Some(&cookie),
+            object(vec![("editor", text(&editor))]),
+        ));
+        let listed = app.handle(&request("GET", "/app/v1/projects", Some(&cookie), Json::Null));
+        let created = app.handle(&request(
+            "POST",
+            "/app/v1/projects",
+            Some(&cookie),
+            object(vec![("name", text("Saved while AI waits")), ("files", files())]),
+        ));
+        sent.send((cancelled, listed.status, created.status)).unwrap();
+    });
+    let during_wait = received.recv_timeout(Duration::from_secs(5));
+    fixture.control.release();
+    let (cancelled, listed, created) = during_wait.expect("AI I/O blocked account/project routes");
+    reader.join().unwrap();
+    assert_eq!(cancelled.status, 200);
+    assert_eq!(field(&value(&cancelled), "phase"), "cancelled");
+    assert_eq!(listed, 200);
+    assert_eq!(created, 201);
+    fixture.control.wait_until(|| fixture.control.cancelled.load(Ordering::Acquire) > 0);
+    let late = fixture.status(&id, &fixture.cookie, &fixture.editor, REVISION);
+    assert_eq!(late.status, 200);
+    assert_eq!(field(&value(&late), "phase"), "cancelled");
+    assert_eq!(value(&late).get("proposal"), Some(&Json::Null));
+}
+
+#[test]
+fn ai_http_logout_cancels_only_the_current_authenticated_session() {
+    let fixture = Fixture::new(true);
+    fixture.control.observe_cancellation.store(true, Ordering::Release);
+    let current_job = fixture.start();
+    let current_id = field(&current_job, "id");
+    let other_device = login(&fixture.app, "ada@example.test");
+    let other_editor = open_editor(&fixture.app, &other_device);
+    let other_job = fixture.app.handle(&request(
+        "POST",
+        "/app/v1/ai/designs",
+        Some(&other_device),
+        start(&fixture.account, &other_editor),
+    ));
+    assert_eq!(other_job.status, 201);
+    let other_job = value(&other_job);
+    let other_id = field(&other_job, "id");
+    fixture.control.wait_until(|| fixture.control.entered_count.load(Ordering::Acquire) == 2);
+
+    // Same account and editor labels still do not authorize another device's
+    // generation context; the real authenticated session owns each job.
+    assert_eq!(fixture.status(current_id, &other_device, &fixture.editor, REVISION).status, 404);
+    assert_eq!(fixture.status(other_id, &fixture.cookie, &fixture.editor, REVISION).status, 404);
+    // Admit a third HTTP request through authentication, then pause its provider
+    // authorization. Logout must invalidate this in-flight start before insert.
+    fixture.control.block_next_authorization.store(true, Ordering::Release);
+    let app = fixture.app.clone();
+    let cookie = fixture.cookie.clone();
+    let input = start(&fixture.account, &fixture.editor);
+    let (sent, received) = mpsc::channel();
+    let racing_start = std::thread::spawn(move || {
+        let reply = app.handle(&request("POST", "/app/v1/ai/designs", Some(&cookie), input));
+        sent.send(reply.status).unwrap();
+    });
+    fixture.control.wait_until(|| fixture.control.authorization_entered.load(Ordering::Acquire));
+    let logout = fixture.app.handle(&request("POST", "/app/v1/logout", Some(&fixture.cookie), Json::Null));
+    assert_eq!(logout.status, 204);
+    fixture.control.release_authorization();
+    assert_eq!(received.recv_timeout(Duration::from_secs(5)).unwrap(), 401);
+    racing_start.join().unwrap();
+    fixture.control.wait_until(|| fixture.control.observed_cancellation.load(Ordering::Acquire) == 1);
+    fixture.control.wait_until(|| fixture.control.cancelled.load(Ordering::Acquire) == 1);
+    assert_eq!(fixture.status(current_id, &fixture.cookie, &fixture.editor, REVISION).status, 401);
+    let other_status = fixture.status(other_id, &other_device, &other_editor, REVISION);
+    assert_eq!(other_status.status, 200);
+    assert_eq!(field(&value(&other_status), "phase"), "running");
+    let providers =
+        fixture.app.handle(&request("GET", "/app/v1/ai/providers", Some(&other_device), Json::Null));
+    assert_eq!(providers.status, 200);
+
+    fixture.control.release();
+    let completed = fixture.completed_as(other_id, &other_device, &other_editor);
+    assert_eq!(field(&completed, "phase"), "completed");
+    assert_eq!(fixture.control.observed_cancellation.load(Ordering::Acquire), 1);
+    assert_eq!(fixture.control.cancelled.load(Ordering::Acquire), 1);
+}
+
+fn client() -> (Value, Adapter) {
+    let folder = read_folder(
+        [
+            ("package.dsn", include_str!("fixtures/ai-client/package.dsn")),
+            ("contract.dsn", include_str!("fixtures/ai-client/contract.dsn")),
+            ("pages/client.dsn", include_str!("fixtures/ai-client/pages/client.dsn")),
+        ]
+        .into_iter()
+        .map(|(name, source)| (name.into(), Content::Text(Rc::from(source))))
+        .collect(),
+        &[],
+    );
+    assert!(folder.diagnostics.is_empty(), "{:#?}", folder.diagnostics);
+    let diagnostics = desen_core::check::check_package(&folder.package);
+    assert!(!diagnostics.iter().any(|d| d.is_error()), "{diagnostics:#?}");
+    let bindings = include_bytes!("fixtures/ai-client.bindings.json");
+    let diagnostics = desen_core::binding::deploy_check(bindings, &folder.package);
+    assert!(diagnostics.is_empty(), "{diagnostics:#?}");
+    let adapter = Adapter::new(&folder.package, Some(bindings));
+    (package_value(&folder), adapter)
+}
+
+fn record(value: &Value, key: &str) -> Value {
+    let Value::Record(record) = value else { panic!("record field {key}") };
+    record.get(key).unwrap_or_else(|| panic!("missing record field {key}")).clone()
+}
+
+fn client_result(client: &Value, document: &Value, proposal: &Value, revision: &str) -> Value {
+    let arguments = Value::record(
+        [
+            (Rc::from("document"), document.clone()),
+            (Rc::from("proposal"), proposal.clone()),
+            (Rc::from("revision"), Value::text(revision)),
+        ]
+        .into_iter()
+        .collect(),
+    );
+    let scope = Value::record(
+        [
+            (Rc::from("environment"), Value::record(Default::default())),
+            (Rc::from("modes"), Value::record(Default::default())),
+            (Rc::from("arguments"), arguments),
+            (Rc::from("states"), Value::record(Default::default())),
+            (Rc::from("data"), Value::record(Default::default())),
+            (Rc::from("statuses"), Value::record(Default::default())),
+            (Rc::from("forced"), Value::record(Default::default())),
+            (Rc::from("now"), Value::Time(0.0)),
+            (Rc::from("seed"), Value::Number(7.0)),
+        ]
+        .into_iter()
+        .collect(),
+    );
+    let (nodes, _) = desen_core::runtime::expand(client, "pages/client.dsn#client", &scope).unwrap();
+    let Value::List(nodes) = nodes else { panic!("expanded client roots") };
+    assert_eq!(record(&nodes[0], "diagnostics"), Value::list(Vec::new()));
+    record(&record(&nodes[0], "properties"), "identity.metadata")
+}
+
+#[test]
+fn ai_binding_response_drives_ordinary_designed_command_parsing_and_atomic_apply() {
+    let fixture = Fixture::new(false);
+    let started = fixture.start();
+    let id = field(&started, "id");
+    fixture.completed(id);
+    let (client, adapter) = client();
+    let bound = adapter
+        .request(
+            "ai-status",
+            &[
+                (Rc::from("job"), Value::text(id)),
+                (Rc::from("editor"), Value::text(&fixture.editor)),
+                (Rc::from("revision"), Value::text(REVISION)),
+            ],
+        )
+        .unwrap();
+    assert_eq!(bound.method, Method::Post);
+    assert!(bound.cookies);
+    assert!(bound.credentials.is_empty());
+    let target = bound.url.strip_prefix(ORIGIN).unwrap();
+    let reply = fixture.app.handle(&request(
+        "POST",
+        target,
+        Some(&fixture.cookie),
+        json::parse_bytes(bound.body.as_deref().unwrap()).unwrap(),
+    ));
+    assert_eq!(reply.status, 200);
+    let status = adapter.respond("ai-status", reply.status, &reply.body).unwrap();
+    assert_eq!(record(&status, "phase"), Value::symbol("completed"));
+    assert_eq!(record(&status, "editor"), Value::text(&fixture.editor));
+    let proposal = record(&status, "proposal");
+    let folder = read_folder(
+        vec![
+            ("package.dsn".into(), Content::Text(Rc::from(MANIFEST))),
+            ("pages/home.dsn".into(), Content::Text(Rc::from(PAGE))),
+            (".private/note".into(), Content::Text(Rc::from("never-send-to-provider"))),
+            (
+                "assets/images/mark.png".into(),
+                Content::from_bytes("assets/images/mark.png", vec![0, 255, 0, 128]),
+            ),
+        ],
+        &[],
+    );
+    assert!(folder.diagnostics.is_empty(), "{:#?}", folder.diagnostics);
+    let document = package_value(&folder);
+    let result = client_result(&client, &document, &proposal, REVISION);
+    assert_eq!(record(&result, "diagnostics"), Value::list(Vec::new()));
+    let applied = record(&result, "result");
+    assert_eq!(record(&applied, "refusal"), Value::None);
+    assert_eq!(record(&applied, "selection"), record(&proposal, "selection"));
+    assert_eq!(record(&applied, "page"), record(&proposal, "page"));
+    let Value::Record(files) = record(&applied, "files") else { panic!("canonical result files") };
+    let after_folder = read_folder(
+        files
+            .iter()
+            .map(|(path, value)| {
+                let content = match value {
+                    Value::Text(text) => Content::Text(text.clone()),
+                    Value::File(file) => Content::File(file.clone()),
+                    _ => panic!("canonical file content at {path}"),
+                };
+                (path.to_string(), content)
+            })
+            .collect(),
+        &[],
+    );
+    assert!(after_folder.diagnostics.is_empty(), "{:#?}", after_folder.diagnostics);
+    let after = package_value(&after_folder);
+    assert!(!after.same(&document));
+    let written = written_value(&after).unwrap();
+    let original = written_value(&document).unwrap();
+    assert_eq!(
+        written.files.iter().find(|(path, _)| path == "assets/images/mark.png").unwrap(),
+        original.files.iter().find(|(path, _)| path == "assets/images/mark.png").unwrap()
+    );
+    let sources = desen_core::syntax::format_package(&written.package);
+    let page = &sources.iter().find(|(path, _)| path == "pages/home.dsn").unwrap().1;
+    assert!(page.contains("increment $count"), "{page}");
+    assert!(page.contains("// Keep the human note."), "{page}");
+    assert!(page.contains("content.text.value: \"After\""), "{page}");
+    let stale = client_result(&client, &document, &proposal, "human-edited-revision");
+    assert_eq!(record(&stale, "stale"), Value::Boolean(true));
+    assert_eq!(record(&stale, "result"), Value::None);
+
+    // A binding can carry source that the property parser rejects. The
+    // designed decoder must keep the entire transaction unapplied.
+    let Value::Record(mut malformed) = proposal.clone() else { panic!("proposal record") };
+    let Value::List(commands) = record(&proposal, "commands") else { panic!("commands list") };
+    let mut commands = commands.to_vec();
+    let Value::Record(command) = commands.last_mut().unwrap() else { panic!("last command") };
+    Rc::make_mut(command).insert(Rc::from("value-source"), Value::text("[broken"));
+    Rc::make_mut(&mut malformed).insert(Rc::from("commands"), Value::list(commands));
+    let rejected = client_result(&client, &document, &Value::Record(malformed), REVISION);
+    assert_eq!(record(&rejected, "result"), Value::None);
+    let Value::List(errors) = record(&rejected, "diagnostics") else { panic!("parse diagnostics") };
+    assert!(!errors.is_empty());
+}
+
+#[test]
+fn ai_http_flat_package_files_preserve_source_bytes_and_asset_mime() {
+    let fixture = Fixture::new(false);
+    let flat = object(vec![
+        ("package.dsn", text(MANIFEST)),
+        ("pages/home.dsn", text(PAGE)),
+        (
+            "assets/images/mark.png",
+            object(vec![("name", text("mark.png")), ("type", text("image/png")), ("data", text("AP8AgA=="))]),
+        ),
+    ]);
+    let Json::Object(mut input) = start(&fixture.account, &fixture.editor) else { panic!("start fields") };
+    input.iter_mut().find(|(name, _)| name == "files").unwrap().1 = flat;
+    let started = fixture.app.handle(&request(
+        "POST",
+        "/app/v1/ai/designs",
+        Some(&fixture.cookie),
+        Json::Object(input),
+    ));
+    assert_eq!(started.status, 201, "{}", String::from_utf8_lossy(&started.body));
+    let started = value(&started);
+    let completed = fixture.completed(field(&started, "id"));
+    let preview = completed.get("proposal").unwrap().get("preview").unwrap().get("files").unwrap();
+    let snapshots = fixture.control.snapshots.lock().unwrap();
+    let model = snapshots.first().unwrap().get("files").unwrap();
+    assert_eq!(field(model, "package.dsn"), MANIFEST);
+    assert_eq!(field(model, "pages/home.dsn"), PAGE);
+    assert_eq!(field(preview, "package.dsn"), MANIFEST);
+    let page = field(preview, "pages/home.dsn");
+    assert!(page.contains("// Keep the human note."));
+    assert!(page.contains("content.text.value: \"After\""));
+    for files in [model, preview] {
+        let image = files.get("assets/images/mark.png").unwrap();
+        assert_eq!(field(image, "mime"), "image/png");
+        assert_eq!(base64::decode(field(image, "base64")).unwrap(), [0, 255, 0, 128]);
+    }
+}
+
+fn editor_action(fixture: &Fixture, cookie: &str, id: &str, action: &str) -> Reply {
+    fixture.app.handle(&request(
+        "POST",
+        &format!("/app/v1/ai/editors/{id}/{action}"),
+        Some(cookie),
+        object(Vec::new()),
+    ))
+}
+
+#[test]
+fn ai_http_editors_are_server_minted_and_closing_is_idempotent_without_existence_leaks() {
+    let fixture = Fixture::new(false);
+    let unknown = fixture.app.handle(&request(
+        "POST",
+        "/app/v1/ai/designs",
+        Some(&fixture.cookie),
+        start(&fixture.account, "unregistered-editor"),
+    ));
+    assert_eq!(unknown.status, 404);
+    assert_eq!(fixture.control.factory_calls.load(Ordering::Acquire), 0);
+    let other_device = login(&fixture.app, "ada@example.test");
+    for cookie in [&fixture.other_cookie, &other_device] {
+        assert_eq!(editor_action(&fixture, cookie, &fixture.editor, "close").status, 204);
+        assert_eq!(editor_action(&fixture, cookie, &fixture.editor, "renew").status, 404);
+    }
+    let renewed = editor_action(&fixture, &fixture.cookie, &fixture.editor, "renew");
+    assert_eq!(renewed.status, 200);
+    assert_eq!(field(&value(&renewed), "id"), fixture.editor);
+    for id in [fixture.editor.as_str(), fixture.editor.as_str(), "unknown"] {
+        assert_eq!(editor_action(&fixture, &fixture.cookie, id, "close").status, 204);
+    }
+    assert_eq!(editor_action(&fixture, &fixture.cookie, &fixture.editor, "renew").status, 404);
+    let stale = fixture.app.handle(&request(
+        "POST",
+        "/app/v1/ai/designs",
+        Some(&fixture.cookie),
+        start(&fixture.account, &fixture.editor),
+    ));
+    assert_eq!(stale.status, 404);
+    assert_eq!(fixture.control.factory_calls.load(Ordering::Acquire), 0);
+    let next = open_editor(&fixture.app, &fixture.cookie);
+    assert_ne!(next, fixture.editor);
+    let started = fixture.app.handle(&request(
+        "POST",
+        "/app/v1/ai/designs",
+        Some(&fixture.cookie),
+        start(&fixture.account, &next),
+    ));
+    assert_eq!(started.status, 201);
+    assert_eq!(field(&value(&started), "editor"), next);
+    let completed = fixture.completed_as(field(&value(&started), "id"), &fixture.cookie, &next);
+    assert_eq!(field(&completed, "editor"), next);
+}
+
+#[test]
+fn ai_http_close_covers_a_start_whose_authorization_has_not_returned_a_job_id() {
+    let fixture = Fixture::new(false);
+    fixture.control.block_next_authorization.store(true, Ordering::Release);
+    let app = fixture.app.clone();
+    let cookie = fixture.cookie.clone();
+    let input = start(&fixture.account, &fixture.editor);
+    let worker =
+        std::thread::spawn(move || app.handle(&request("POST", "/app/v1/ai/designs", Some(&cookie), input)));
+    fixture.control.wait_until(|| fixture.control.authorization_entered.load(Ordering::Acquire));
+    assert_eq!(editor_action(&fixture, &fixture.cookie, &fixture.editor, "close").status, 204);
+    fixture.control.release_authorization();
+    assert_eq!(worker.join().unwrap().status, 404);
+    assert!(fixture.control.snapshots.lock().unwrap().is_empty());
+    let next = open_editor(&fixture.app, &fixture.cookie);
+    let started = fixture.app.handle(&request(
+        "POST",
+        "/app/v1/ai/designs",
+        Some(&fixture.cookie),
+        start(&fixture.account, &next),
+    ));
+    assert_eq!(started.status, 201);
+    fixture.completed_as(field(&value(&started), "id"), &fixture.cookie, &next);
+}
+
+#[test]
+fn ai_http_adapter_construction_owns_an_admission_slot_and_close_reclaims_it_after_return() {
+    let fixture = Fixture::new(false);
+    fixture.control.block_next_factory.store(true, Ordering::Release);
+    let app = fixture.app.clone();
+    let cookie = fixture.cookie.clone();
+    let input = start(&fixture.account, &fixture.editor);
+    let worker =
+        std::thread::spawn(move || app.handle(&request("POST", "/app/v1/ai/designs", Some(&cookie), input)));
+    fixture.control.wait_until(|| fixture.control.factory_entered.load(Ordering::Acquire));
+    let second = fixture.start();
+    fixture.completed(field(&second, "id"));
+    let calls = fixture.control.factory_calls.load(Ordering::Acquire);
+    let full = fixture.app.handle(&request(
+        "POST",
+        "/app/v1/ai/designs",
+        Some(&fixture.cookie),
+        start(&fixture.account, &fixture.editor),
+    ));
+    assert_eq!(full.status, 413);
+    assert_eq!(
+        fixture.control.factory_calls.load(Ordering::Acquire),
+        calls,
+        "full admission cannot enter the factory"
+    );
+    assert_eq!(editor_action(&fixture, &fixture.cookie, &fixture.editor, "close").status, 204);
+    fixture.control.release_authorization();
+    assert_eq!(worker.join().unwrap().status, 404);
+    let next = open_editor(&fixture.app, &fixture.cookie);
+    let started = fixture.app.handle(&request(
+        "POST",
+        "/app/v1/ai/designs",
+        Some(&fixture.cookie),
+        start(&fixture.account, &next),
+    ));
+    assert_eq!(started.status, 201);
+    fixture.completed_as(field(&value(&started), "id"), &fixture.cookie, &next);
+}
+
+#[test]
+fn ai_http_context_close_finishes_cleanup_after_cancel_release_and_unmount_race() {
+    let fixture = Fixture::new(true);
+    let started = fixture.start();
+    let id = field(&started, "id");
+    fixture.control.wait_until(|| fixture.control.entered_count.load(Ordering::Acquire) == 1);
+    let cancelled = fixture.app.handle(&request(
+        "POST",
+        &format!("/app/v1/ai/designs/{id}/cancel"),
+        Some(&fixture.cookie),
+        object(vec![("editor", text(&fixture.editor))]),
+    ));
+    assert_eq!(cancelled.status, 200);
+    let premature = fixture.app.handle(&request(
+        "POST",
+        &format!("/app/v1/ai/designs/{id}/release"),
+        Some(&fixture.cookie),
+        object(vec![("editor", text(&fixture.editor))]),
+    ));
+    assert_eq!(premature.status, 409);
+    // Closing is valid even when the transport is still running and the screen
+    // will no longer poll or retry a job-specific release.
+    assert_eq!(editor_action(&fixture, &fixture.cookie, &fixture.editor, "close").status, 204);
+    fixture.control.observe_cancellation.store(true, Ordering::Release);
+    fixture.control.wake.notify_all();
+    fixture.control.wait_until(|| fixture.control.cancelled.load(Ordering::Acquire) == 1);
+    assert_eq!(fixture.status(id, &fixture.cookie, &fixture.editor, REVISION).status, 404);
+    let next = open_editor(&fixture.app, &fixture.cookie);
+    fixture.control.release();
+    let restarted = fixture.app.handle(&request(
+        "POST",
+        "/app/v1/ai/designs",
+        Some(&fixture.cookie),
+        start(&fixture.account, &next),
+    ));
+    assert_eq!(restarted.status, 201);
+    fixture.completed_as(field(&value(&restarted), "id"), &fixture.cookie, &next);
+}
+
+#[test]
+fn ai_editor_lease_actions_use_real_empty_body_contract_bindings() {
+    let fixture = Fixture::new(false);
+    let (_, adapter) = client();
+    let opened = adapter.request("ai-editor-open", &[]).unwrap();
+    assert!(opened.body.is_none());
+    let reply = fixture.app.handle(&request(
+        "POST",
+        opened.url.strip_prefix(ORIGIN).unwrap(),
+        Some(&fixture.cookie),
+        Json::Null,
+    ));
+    assert_eq!(reply.status, 201);
+    let lease = adapter.respond("ai-editor-open", reply.status, &reply.body).unwrap();
+    let id = record(&lease, "id");
+    let arguments = [(Rc::from("editor"), id.clone())];
+    for (action, expected) in [("ai-editor-renew", 200), ("ai-editor-close", 204)] {
+        let bound = adapter.request(action, &arguments).unwrap();
+        assert!(bound.body.is_none());
+        let reply = fixture.app.handle(&request(
+            "POST",
+            bound.url.strip_prefix(ORIGIN).unwrap(),
+            Some(&fixture.cookie),
+            Json::Null,
+        ));
+        assert_eq!(reply.status, expected);
+        let result = adapter.respond(action, reply.status, &reply.body).unwrap();
+        if action == "ai-editor-renew" {
+            assert_eq!(record(&result, "id"), id);
+        } else {
+            assert_eq!(result, Value::None);
+        }
+    }
+}
+
+#[test]
+fn ai_connections_use_authenticated_account_catalogs_and_the_real_typed_binding() {
+    let fixture = Fixture::new(false);
+    let anonymous = fixture.app.handle(&request("GET", "/app/v1/ai/connections", None, Json::Null));
+    assert_eq!(anonymous.status, 401);
+    let mut foreign = request("GET", "/app/v1/ai/connections", Some(&fixture.cookie), Json::Null);
+    foreign.headers.insert("origin".into(), "https://foreign.example.test".into());
+    assert_eq!(fixture.app.handle(&foreign).status, 403);
+    assert_eq!(fixture.control.factory_calls.load(Ordering::Acquire), 0);
+    let (_, adapter) = client();
+    let bound = adapter.request("ai-connections", &[]).unwrap();
+    assert_eq!(bound.method, Method::Get);
+    assert!(bound.cookies);
+    assert!(bound.credentials.is_empty());
+    let reply = fixture.app.handle(&request(
+        "GET",
+        bound.url.strip_prefix(ORIGIN).unwrap(),
+        Some(&fixture.cookie),
+        Json::Null,
+    ));
+    assert_eq!(reply.status, 200);
+    let catalog = adapter.respond("ai-connections", reply.status, &reply.body).unwrap();
+    let Value::List(connections) = catalog else { panic!("typed connections list") };
+    assert_eq!(connections.len(), 1);
+    assert_eq!(record(&connections[0], "id"), Value::text(&connection_for(&fixture.account)));
+    assert_eq!(record(&connections[0], "provider"), Value::symbol("chatgpt"));
+    assert_eq!(record(&connections[0], "label"), Value::text("Fixture subscription"));
+    let Value::List(models) = record(&connections[0], "models") else { panic!("typed model list") };
+    assert_eq!(record(&models[0], "id"), Value::text("test-model"));
+    assert_eq!(record(&models[0], "label"), Value::text("Fixture model"));
+    let other = fixture.app.handle(&request(
+        "GET",
+        "/app/v1/ai/connections",
+        Some(&fixture.other_cookie),
+        Json::Null,
+    ));
+    assert_eq!(other.status, 200);
+    assert!(!value(&other).to_text().contains(&connection_for(&fixture.account)));
+    assert_ne!(value(&other), value(&reply));
+}
+
+#[test]
+fn ai_connections_unconfigured_and_malformed_host_catalogs_are_explicit_failures() {
+    let unconfigured = Fixture::configured(false, true, 2 << 20);
+    let reply = unconfigured.app.handle(&request(
+        "GET",
+        "/app/v1/ai/connections",
+        Some(&unconfigured.cookie),
+        Json::Null,
+    ));
+    assert_eq!(reply.status, 503);
+    assert_eq!(field(&value(&reply), "kind"), "unconfigured");
+    let fixture = Fixture::new(false);
+    let connection = Connection {
+        id: connection_for(&fixture.account),
+        label: "do-not-echo-host-response".into(),
+        provider: Provider::ChatGpt,
+        models: Vec::new(),
+    };
+    *fixture.control.catalog.lock().unwrap() = Some(vec![connection.clone(), connection]);
+    let reply =
+        fixture.app.handle(&request("GET", "/app/v1/ai/connections", Some(&fixture.cookie), Json::Null));
+    assert_eq!(reply.status, 503);
+    assert_eq!(field(&value(&reply), "kind"), "unavailable");
+    assert!(!String::from_utf8_lossy(&reply.body).contains("do-not-echo-host-response"));
+    *fixture.control.catalog.lock().unwrap() = Some(Vec::new());
+    let empty =
+        fixture.app.handle(&request("GET", "/app/v1/ai/connections", Some(&fixture.cookie), Json::Null));
+    assert_eq!(empty.status, 200);
+    assert_eq!(value(&empty), Json::Array(Vec::new()));
+}
+
+#[test]
+fn ai_catalog_encoded_budget_and_generation_authorization_are_independent() {
+    let fixture = Fixture::configured(false, false, 512);
+    *fixture.control.catalog.lock().unwrap() = Some(vec![Connection {
+        id: "connection".into(),
+        label: "\"".repeat(512),
+        provider: Provider::Claude,
+        models: Vec::new(),
+    }]);
+    let reply =
+        fixture.app.handle(&request("GET", "/app/v1/ai/connections", Some(&fixture.cookie), Json::Null));
+    assert_eq!(reply.status, 413);
+    assert_eq!(field(&value(&reply), "kind"), "resource-limit");
+    let fixture = Fixture::new(false);
+    *fixture.control.catalog.lock().unwrap() = Some(vec![Connection {
+        id: connection_for(&fixture.account),
+        label: "Fixture subscription".into(),
+        provider: Provider::ChatGpt,
+        models: vec![Model { id: "no-longer-authorized".into(), label: "Former model".into() }],
+    }]);
+    let catalog =
+        fixture.app.handle(&request("GET", "/app/v1/ai/connections", Some(&fixture.cookie), Json::Null));
+    assert_eq!(catalog.status, 200);
+    let Json::Object(mut input) = start(&fixture.account, &fixture.editor) else { panic!("start fields") };
+    input.iter_mut().find(|(name, _)| name == "model").unwrap().1 = text("no-longer-authorized");
+    let reply = fixture.app.handle(&request(
+        "POST",
+        "/app/v1/ai/designs",
+        Some(&fixture.cookie),
+        Json::Object(input),
+    ));
+    assert_eq!(reply.status, 403, "discovery cannot grant generation permission");
+    assert!(fixture.control.snapshots.lock().unwrap().is_empty());
+}

@@ -19,6 +19,8 @@ Etkin ürün sürümleri kurucu ilgili ürün için açıkça istemedikçe `0.` 
 | Başlatma ve repo yapısı | [Uygulama README](../README.md) |
 | Bugünkü düzenleme arayüzü | [UI kapsamı](version-1.md) |
 | Hesap, proje, Save/history ve import | [Hesaplar](accounts.md) |
+| AI hesapları ve backend sözleşmesi | [AI sağlayıcıları](ai-providers.md) |
+| AI tasarım arayüzü ve Save/Publish/pull | [AI tasarımı](ai-design.md) |
 | Publish hedefleri ve geliştiriciye aktarım | [Yayınlama](publishing.md) |
 | Kalan kodsuz davranış hedefi | [Sürüm 2 planı](version-2.md) |
 | Hangi test neyi kanıtlar? | [App testleri](tests.md) |

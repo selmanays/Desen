@@ -41,10 +41,6 @@ impl Compute<Value, EvalError, Rc<str>> for Cx<'_> {
         (!selected.has_runtime_references()).then_some(selected)
     }
 
-    fn same(&self, kept: &Value, new: &Value) -> bool {
-        if self.w.exact { kept.same(new) } else { kept == new }
-    }
-
     fn replaced(&mut self, old: Value) {
         if self.w.exact {
             self.w.replaced.push(old);
@@ -636,7 +632,7 @@ pub(crate) fn release(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, leaf: Leaf) {
     // last effective value in the engine's cell already.
     if now.is_none()
         && !last.is_none()
-        && moved_against(cx, g, thing, leaf) != last
+        && !moved_against(cx, g, thing, leaf).same(&last)
         && let Some(cell) = bind_cell(cx, g, thing, leaf)
     {
         super::transaction::write_kept(cx.w, g, cell, last);
@@ -677,7 +673,8 @@ pub(crate) fn move_edge(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, leaf: Leaf,
 /// source still gives `value`, the value it gave then.
 fn moved(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, leaf: Leaf, value: &Value) -> Option<Value> {
     let mark = move_cell(cx, g, thing, leaf)?;
-    if cx.read(g, mark).ok().as_ref() != Some(value) || source_kind(cx, g, thing, leaf) != BindSource::OneWay
+    if cx.read(g, mark).ok().is_none_or(|current| !current.same(value))
+        || source_kind(cx, g, thing, leaf) != BindSource::OneWay
     {
         return None;
     }
@@ -703,7 +700,7 @@ pub(crate) fn end_moves(cx: &mut Cx<'_>, g: &mut G) {
             BindSource::OneWay => assigned(cx, g, thing, leaf, false),
             _ => None,
         };
-        if now.as_ref() == Some(&against) {
+        if now.as_ref().is_some_and(|now| now.same(&against)) {
             cx.w.moves.push((thing, leaf));
         } else {
             super::transaction::write_kept(cx.w, g, mark, Value::None);

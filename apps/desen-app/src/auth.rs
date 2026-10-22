@@ -1,9 +1,10 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{
-    Mutex,
-    atomic::{AtomicUsize, Ordering},
+    Arc, Mutex,
+    atomic::{AtomicBool, AtomicUsize, Ordering},
 };
+use std::time::{Duration, Instant};
 
 use argon2::{
     Algorithm, Argon2, Params, PasswordHash, PasswordHasher, PasswordVerifier, Version,
@@ -78,6 +79,23 @@ impl Account {
 struct Session {
     account: Account,
     expires_ms: u64,
+    deadline: Instant,
+    cancelled: Arc<AtomicBool>,
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        self.cancelled.store(true, Ordering::Release);
+    }
+}
+
+/// Verified request ownership for background work. This contains a one-way
+/// session identifier and revocation signal, never the session cookie itself.
+pub(crate) struct Access {
+    pub account: Account,
+    pub identity: String,
+    pub cancelled: Arc<AtomicBool>,
+    pub deadline: Instant,
 }
 
 struct Attempt {
@@ -142,7 +160,8 @@ impl Auth {
         let key = storage::digest(token.as_bytes());
         let previous = cookie(request, policy.cookie_name)?;
         let mut sessions = self.sessions.lock().map_err(|_| Reply::error(503, "session storage is busy"))?;
-        sessions.retain(|_, session| session.expires_ms > time_ms);
+        let now = Instant::now();
+        sessions.retain(|_, session| session.expires_ms > time_ms && session.deadline > now);
         if let Some(previous) = previous {
             sessions.remove(&storage::digest(previous.as_bytes()));
         }
@@ -153,7 +172,15 @@ impl Auth {
             return Err(Reply::error(429, "session limit reached"));
         }
         let user = account.user();
-        sessions.insert(key, Session { account, expires_ms: time_ms.saturating_add(policy.lifetime_ms) });
+        sessions.insert(
+            key,
+            Session {
+                account,
+                expires_ms: time_ms.saturating_add(policy.lifetime_ms),
+                deadline: Instant::now() + Duration::from_millis(policy.lifetime_ms),
+                cancelled: Arc::new(AtomicBool::new(false)),
+            },
+        );
         Ok((user, token))
     }
 
@@ -163,10 +190,19 @@ impl Auth {
         time_ms: u64,
         cookie_name: &str,
     ) -> Result<Option<Account>, Reply> {
+        self.access(request, time_ms, cookie_name).map(|access| access.map(|access| access.account))
+    }
+
+    pub fn access(
+        &self,
+        request: &Request,
+        time_ms: u64,
+        cookie_name: &str,
+    ) -> Result<Option<Access>, Reply> {
         let Some(token) = cookie(request, cookie_name)? else {
             return Ok(None);
         };
-        self.account_for_session(&storage::digest(token.as_bytes()), time_ms)
+        self.access_for_session(&storage::digest(token.as_bytes()), time_ms)
     }
 
     pub(crate) fn session_key(request: &Request, cookie_name: &str) -> Result<String, Reply> {
@@ -176,11 +212,15 @@ impl Auth {
     }
 
     pub(crate) fn account_for_session(&self, key: &str, time_ms: u64) -> Result<Option<Account>, Reply> {
+        self.access_for_session(key, time_ms).map(|access| access.map(|access| access.account))
+    }
+
+    fn access_for_session(&self, key: &str, time_ms: u64) -> Result<Option<Access>, Reply> {
         let mut sessions = self.sessions.lock().map_err(|_| Reply::error(503, "session storage is busy"))?;
         let Some(session) = sessions.get(key) else {
             return Ok(None);
         };
-        if session.expires_ms <= time_ms {
+        if session.expires_ms <= time_ms || Instant::now() >= session.deadline {
             sessions.remove(key);
             return Ok(None);
         }
@@ -194,7 +234,12 @@ impl Auth {
             sessions.remove(key);
             return Ok(None);
         }
-        Ok(current)
+        Ok(current.map(|account| Access {
+            account,
+            identity: key.into(),
+            cancelled: session.cancelled.clone(),
+            deadline: session.deadline,
+        }))
     }
 
     pub fn logout(&self, request: &Request, cookie_name: &str) -> Result<(), Reply> {

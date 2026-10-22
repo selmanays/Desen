@@ -10,6 +10,8 @@
 
 #[path = "app_web/account.rs"]
 mod account;
+#[path = "app_web/ai.rs"]
+mod ai;
 #[path = "app_web/demo.rs"]
 mod demo;
 #[path = "app_web/file_store.rs"]

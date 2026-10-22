@@ -115,7 +115,7 @@ fn record_keys(value: &Value) -> Vec<Rc<str>> {
 }
 
 impl Checker<'_> {
-    fn property_type(&self, entry: &SchemaEntry, site: Option<Site>) -> Option<Type> {
+    pub(crate) fn property_type(&self, entry: &SchemaEntry, site: Option<Site>) -> Option<Type> {
         let screen_root = site
             .and_then(|site| self.model?.tree(site.tree).map(|tree| (site, tree)))
             .is_some_and(|(site, tree)| tree.kind == FileKind::Screen && site.thing == tree.root());

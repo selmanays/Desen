@@ -39,7 +39,7 @@ fn generated_deployment_bindings_satisfy_the_real_app_and_run_contracts() {
         let bindings = scratch.0.join(format!("{kind}.json"));
         let generated = Command::new("python3")
             .arg(root.join("scripts/bindings.py"))
-            .arg(&root)
+            .arg(kind)
             .arg(&bindings)
             .output()
             .unwrap();

@@ -25,6 +25,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod authoring;
 pub mod base;
 pub mod binding;
 pub mod check;

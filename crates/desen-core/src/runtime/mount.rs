@@ -1166,9 +1166,12 @@ pub(crate) fn input_changed(cx: &mut Cx<'_>, g: &mut G, kind: NodeKind) -> bool 
                 };
                 let current_item = item_cell.and_then(|id| cx.read(g, id).ok());
                 let current_index = index_cell.and_then(|id| cx.read(g, id).ok());
-                changed = !same_key
-                    || current_item != *item
-                    || (current_index.is_some() && current_index != *index);
+                let same_item = match (&current_item, item) {
+                    (Some(current), Some(item)) => current.same(item),
+                    (None, None) => true,
+                    _ => false,
+                };
+                changed = !same_key || !same_item || (current_index.is_some() && current_index != *index);
             }
             if changed {
                 cx.w.set_slot_dirty(slot);
@@ -1207,7 +1210,7 @@ fn source_difference(cx: &mut Cx<'_>, g: &mut G, slot: SlotId) -> Option<bool> {
         let current_item = item_cell.and_then(|id| cx.read(g, id).ok());
         let current_index = index_cell.and_then(|id| cx.read(g, id).ok());
         if !same_key
-            || current_item.as_ref() != Some(item)
+            || current_item.as_ref().is_none_or(|current| !current.same(item))
             || current_index.as_ref().is_some_and(|current| current != index)
         {
             return Some(true);

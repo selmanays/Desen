@@ -159,7 +159,7 @@ fn end_one(cx: &mut Cx<'_>, g: &mut G) -> TaskResult {
     }
 }
 
-/// Writes every persisted state whose value changed (deep comparison)
+/// Writes every persisted state whose stored representation changed
 /// since it was last stored or read (04 §3.4), in commit order: before a
 /// maintenance transaction and at the task's end.
 fn commit_persistence(cx: &mut Cx<'_>, g: &mut G) {
@@ -169,7 +169,7 @@ fn commit_persistence(cx: &mut Cx<'_>, g: &mut G) {
             continue;
         }
         let Ok(value) = cx.read(g, p.cell) else { continue };
-        if value == p.stored {
+        if value.same(&p.stored) {
             continue;
         }
         if let Some(entry) = cx.w.persisted.get_mut(i) {

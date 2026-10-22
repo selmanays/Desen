@@ -247,7 +247,7 @@ Parametreli readout çağrısı da okuduğu kaynağa bağlıdır. Örneğin `int
 1. Bağımlılıklar dinamiktir: bir node son değerlendirmesinin okuduğu şeylere bağlıdır. `? :` sadece seçtiği dala, `match` sadece test ettiği kollara ve seçtiği kolun değerine bağlıdır.
 2. Bir yazım bağımlılarını transitive olarak ve hemen kirletir.
 3. Kirli bir node'u okumak onu yeniden değerlendirir. Bir node, girdilerinin her versiyonu için en çok bir kez değerlendirilir.
-4. Eskisine eşit bir sonuç okuyucularını kirletmez. Data derin karşılaştırılır; thing'ler ve handle'lar identity ile karşılaştırılır.
+4. Bir cell yazımı ya da yeniden hesaplanan sonuç, eskisi yerine her okumada tutulabiliyorsa değişiklik sayılmaz. Data derin karşılaştırılır ve iç içe map/record entry sırası korunur; thing'ler ve handle'lar identity ile karşılaştırılır. Bu, dilin `==` karşılaştırması değildir ([05](05-expressions-types-functions.md) §7.2): aynı key ve değerleri farklı sırayla taşıyan map'ler `==` ile eşittir, fakat `keys`, `values` ve `entries` farklı sonucu gözler. Böyle bir yazım cell'i ve bağımlılarını günceller. Aynı kural state, derived node, parameter ve copy item'ları için ortaktır.
 5. Bir node onu bir okuyucu çekmedikçe değerlendirilmez. Kendiliğinden değerlendirilenler §5.4'tekilerdir.
 
 ### 5.4 Eager tüketiciler
@@ -300,7 +300,7 @@ Her watcher W'nin bir baseline'ı b ve bir pending flag'i vardır. W'nin thing'i
 
 Her check point'te, test'i kirli ya da yeni olan her W değerlendirilir; sonuç v olsun:
 1. **Rising edge.** v tutuyorsa ve b tutmuyorsa W pending olur. Sonra b := v.
-2. **Changes.** v, b'ye derin eşit değilse ve W pending değilse, W `previous := b` ile pending olur. Sonra b := v.
+2. **Changes.** v, b'den §5.3 madde 4'teki karşılaştırmayla farklıysa ve W pending değilse, W `previous := b` ile pending olur. Sonra b := v.
 3. **Hata.** Değerlendirilemeyen bir test W'yi değiştirmez; neden bildirilir.
 
 ### 6.4 Round
@@ -313,7 +313,7 @@ Bir round, check point'te pending olan watcher'ları alır ve şu sırayla dizer
 Her W için sırayla:
 1. W'nin thing'i unmount olduysa W atılır.
 2. Pending flag'i temizlenir.
-3. `changes` için c, test'in şimdiki değeridir. c `previous`'a derin eşitse W atlanır. c değerlendirilemezse W atlanır ve neden bildirilir.
+3. `changes` için c, test'in şimdiki değeridir. c, `previous` yerine §5.3 madde 4'e göre tutulabiliyorsa W atlanır. c değerlendirilemezse W atlanır ve neden bildirilir.
 4. Aksi halde W'nin değeri kendi transaction'ında çalışır. `changes` için `event = { value: c, previous }`'dır.
 
 Kurallar:

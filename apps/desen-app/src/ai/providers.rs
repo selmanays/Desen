@@ -1,0 +1,92 @@
+//! Compose host-selected provider adapters without granting cross-account access.
+
+use std::sync::Arc;
+
+use super::accounts::{AuthContext, Disconnection, Login};
+use super::http::{Availability, Connection, Factory, ProviderStatus};
+use super::{Failure, FailureKind, Provider, Transport};
+
+pub struct Providers {
+    chatgpt: Option<Arc<dyn Factory>>,
+    claude: Option<Arc<dyn Factory>>,
+}
+
+impl Providers {
+    pub fn new(chatgpt: Option<Arc<dyn Factory>>, claude: Option<Arc<dyn Factory>>) -> Self {
+        Self { chatgpt, claude }
+    }
+
+    fn provider(&self, provider: Provider) -> Result<&dyn Factory, Failure> {
+        let adapter = match provider {
+            Provider::ChatGpt => &self.chatgpt,
+            Provider::Claude => &self.claude,
+        };
+        adapter.as_deref().ok_or_else(|| Failure::new(FailureKind::Unconfigured))
+    }
+
+    fn route(&self, id: &str) -> Result<&dyn Factory, Failure> {
+        if id.strip_prefix("chatgpt-").is_some_and(identifier) {
+            self.provider(Provider::ChatGpt)
+        } else if id.strip_prefix("claude-").is_some_and(identifier) {
+            self.provider(Provider::Claude)
+        } else {
+            Err(Failure::new(FailureKind::Missing))
+        }
+    }
+}
+
+fn identifier(value: &str) -> bool {
+    value.len() == 32 && value.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+}
+
+impl Factory for Providers {
+    fn providers(&self, account: &str) -> Result<Vec<ProviderStatus>, Failure> {
+        let mut result = Vec::new();
+        for provider in [Provider::ChatGpt, Provider::Claude] {
+            match self.provider(provider) {
+                Ok(adapter) => result.extend(adapter.providers(account)?),
+                Err(_) => result.push(ProviderStatus { provider, availability: Availability::Unconfigured }),
+            }
+        }
+        Ok(result)
+    }
+
+    fn connections(&self, account: &str) -> Result<Vec<Connection>, Failure> {
+        let mut result = Vec::new();
+        for adapter in [&self.chatgpt, &self.claude].into_iter().flatten() {
+            result.extend(adapter.connections(account)?);
+        }
+        Ok(result)
+    }
+
+    fn transport(&self, account: &str, connection: &str) -> Result<Box<dyn Transport + Send>, Failure> {
+        self.route(connection)?.transport(account, connection)
+    }
+
+    fn begin_login(&self, context: AuthContext, provider: Provider) -> Result<Login, Failure> {
+        context.require_active()?;
+        self.provider(provider)?.begin_login(context, provider)
+    }
+
+    fn login_status(&self, context: &AuthContext, id: &str) -> Result<Login, Failure> {
+        context.require_active()?;
+        self.route(id)?.login_status(context, id)
+    }
+
+    fn cancel_login(&self, context: &AuthContext, id: &str) -> Result<(), Failure> {
+        context.require_active()?;
+        self.route(id)?.cancel_login(context, id)
+    }
+
+    fn disconnect(&self, account: &str, connection: &str) -> Result<Disconnection, Failure> {
+        self.route(connection)?.disconnect(account, connection)
+    }
+
+    fn callback_path(&self) -> Option<String> {
+        self.chatgpt.as_ref().and_then(|adapter| adapter.callback_path())
+    }
+
+    fn complete_login(&self, query: &str) -> Result<(), Failure> {
+        self.provider(Provider::ChatGpt)?.complete_login(query)
+    }
+}

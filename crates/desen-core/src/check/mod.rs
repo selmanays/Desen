@@ -55,7 +55,10 @@ use std::rc::Rc;
 
 pub use crate::eval::diagnostic_value;
 pub use env::{PackageTypes, engine_types};
+pub(crate) use keys::{KeyForm, classify};
+pub(crate) use members::payload_of;
 pub(crate) use members::{list_items, record_entries};
+pub(crate) use model::{Model, unprinted_file_docs};
 pub use package::required_engine;
 pub use package::{check_files, check_folder, package_types, type_package};
 pub(crate) use types::screen_size_type;
@@ -72,7 +75,6 @@ use crate::syntax::node::{DeclEntry, EventDecl};
 use crate::types::Type;
 use crate::value::{Record, Value};
 use locate::TextMap;
-use model::Model;
 use sig::PayloadField;
 
 /// Checks a package document (`check` of 05 §15.9 without bindings).

@@ -4,6 +4,7 @@
 #![forbid(unsafe_code)]
 
 mod adoption;
+pub mod ai;
 mod auth;
 mod download;
 pub mod http;
@@ -160,6 +161,7 @@ pub struct App {
     project_access: Mutex<()>,
     publisher: Option<publication::Publisher>,
     downloads: download::Downloads,
+    ai: Option<ai::http::Backend>,
 }
 
 impl App {
@@ -176,7 +178,26 @@ impl App {
             project_access: Mutex::new(()),
             publisher: None,
             downloads: download::Downloads::default(),
+            ai: None,
         })
+    }
+
+    /// Adds explicitly configured, account-authorized AI provider adapters.
+    pub fn with_ai_backend(mut self, backend: ai::http::Backend) -> Self {
+        self.ai = Some(backend);
+        self
+    }
+
+    /// Resolve an existing owner for an explicitly local, personal provider
+    /// configuration. HTTP clients cannot select or provision this identity.
+    pub fn local_ai_configuration(&self, email: &str) -> Result<(String, PathBuf), Error> {
+        if self.config.origin != "http://127.0.0.1:8000" {
+            return Err(Error::Invalid("personal AI connections require http://127.0.0.1:8000".into()));
+        }
+        let owner = auth::existing_account(&self.root, email)?.id;
+        let root = self.root.join("ai");
+        storage::directory(&root)?;
+        Ok((owner, root))
     }
 
     pub fn with_registry(
@@ -259,6 +280,9 @@ impl App {
 
     /// The HTTP host can reject an unauthorized upload before allocating its body.
     pub fn preflight(&self, request: &Request) -> Result<(), Reply> {
+        if self.ai_callback(request).is_some() {
+            return self.check_ai_callback(request);
+        }
         self.check_request(request)?;
         if request.target.starts_with("/app/v1/downloads/") {
             method(request, "GET")?;
@@ -288,6 +312,23 @@ impl App {
     }
 
     fn api(&self, request: &Request, time_ms: u64) -> Result<Reply, Reply> {
+        if let Some((backend, query)) = self.ai_callback(request) {
+            self.check_ai_callback(request)?;
+            let connected = backend.complete_login(query).is_ok();
+            // This navigation intentionally needs no App cookie: SameSite
+            // cookies need not accompany a provider redirect. The provider
+            // adapter consumes the one-use state bound to the initiating,
+            // still-active App session before accepting any credential.
+            return Ok(Reply {
+                status: if connected { 200 } else { 400 },
+                headers: vec![("Content-Type".into(), "text/plain; charset=utf-8".into())],
+                body: if connected {
+                    b"Sign-in received. Return to Desen and choose Check connection.".to_vec()
+                } else {
+                    b"Sign-in could not be completed. Return to Desen and try again.".to_vec()
+                },
+            });
+        }
         self.check_request(request)?;
         let path = request
             .target
@@ -330,14 +371,25 @@ impl App {
             }
             return zip_reply(&store, &export_filename(&name, &grant.project));
         }
-        let account = self
+        let access = self
             .auth
-            .account(request, time_ms, self.cookie_name())?
+            .access(request, time_ms, self.cookie_name())?
             .ok_or_else(|| Reply::error(401, "sign in is required"))?;
+        let account = access.account;
         if path == "/logout" {
             method(request, "POST")?;
             self.auth.logout(request, self.cookie_name())?;
+            if let Some(backend) = &self.ai {
+                backend.cancel_session(&account.id, &access.identity);
+            }
             return Ok(Reply::empty(204).with_header("Set-Cookie", self.cookie("", true)));
+        }
+        if path == "/ai" || path.starts_with("/ai/") {
+            return self
+                .ai
+                .as_ref()
+                .ok_or_else(|| Reply::error(503, "AI providers are not configured"))?
+                .handle(&account.id, &access.identity, access.cancelled, access.deadline, request, path);
         }
         let _guard = self.project_access.lock().map_err(|_| Reply::error(503, "project storage is busy"))?;
         if path == "/projects" {
@@ -546,6 +598,36 @@ impl App {
         let limit = if request.target.ends_with("/login") { MAX_AUTH_BODY_BYTES } else { MAX_BODY_BYTES };
         if request.body.len() > limit {
             return Err(Reply::error(413, "App request body is too large"));
+        }
+        Ok(())
+    }
+
+    fn ai_callback<'a>(&'a self, request: &'a Request) -> Option<(&'a ai::http::Backend, &'a str)> {
+        let backend = self.ai.as_ref()?;
+        let path = backend.callback_path()?;
+        let (target, query) = request.target.split_once('?').unwrap_or((&request.target, ""));
+        (path.starts_with("/app/v1/ai/") && target == path).then_some((backend, query))
+    }
+
+    fn check_ai_callback(&self, request: &Request) -> Result<(), Reply> {
+        if self.config.origin != "http://127.0.0.1:8000"
+            || request.headers.get("host") != Some(&self.authority)
+            || request.peer.is_some_and(|peer| !peer.is_loopback())
+        {
+            return Err(Reply::error(403, "loopback callback required"));
+        }
+        method(request, "GET")?;
+        if request.target.len() > MAX_AUTH_BODY_BYTES {
+            return Err(Reply::error(413, "sign-in callback is too large"));
+        }
+        if !request.body.is_empty()
+            || request.headers.get("content-length").is_some_and(|value| value != "0")
+            || request.target.contains(['#', '\\'])
+            || request.target.bytes().any(|byte| byte <= 0x20 || byte >= 0x7f)
+            || request.headers.get("sec-fetch-mode").is_some_and(|mode| mode != "navigate")
+            || request.headers.get("sec-fetch-dest").is_some_and(|dest| dest != "document")
+        {
+            return Err(Reply::error(400, "invalid sign-in callback"));
         }
         Ok(())
     }

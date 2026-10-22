@@ -1,3 +1,67 @@
+type AiCommandInput
+  op: open | select | add | set | remove | move | delete | rename | create | place | set-entry
+  target: text?
+  placement: { at: area | inside | before | after, target: text }?
+  kind: (page | template | type | contract-type | data-member | action-member)?
+  name: text?
+  x: number?
+  y: number?
+  value-source: text?
+  value-kind: (value | type)?
+  value-key: text?
+  type-source: text?
+
+type AiConnection
+  id: text
+  label: text
+  provider: chatgpt | claude
+  models: list<AiModel>
+
+type AiDisconnectResult
+  remote-confirmed: boolean
+
+type AiEditorLease
+  id: text
+  lease-ms: number
+
+type AiFailure
+  kind: symbol
+  http-status: number?
+  provider-code: text?
+  request-id: text?
+
+type AiLogin
+  id: text
+  provider: symbol
+  phase: pending | connected | cancelled | failed
+  authorization-url: text?
+  user-code: text?
+  connection: text?
+  failure: AiFailure?
+
+type AiModel
+  id: text
+  label: text
+
+type AiProposal
+  revision: text
+  commands: list<AiCommandInput>
+  page: text?
+  selection: text?
+  preview: any
+
+type AiProviderStatus
+  id: chatgpt | claude
+  availability: ready | unconfigured | provider-approval-required
+
+type AiStatus
+  id: text
+  editor: text
+  phase: queued | running | completed | cancelled | stale | failed
+  progress: text?
+  proposal: AiProposal?
+  failure: AiFailure?
+
 type ExportFile
   name: text
   content: file
@@ -49,6 +113,158 @@ type User
   id: text
   email: text
   name: text
+
+action ai-auth-cancel(login: text): none
+  errors: [
+    invalid-input,
+    unauthorized,
+    forbidden,
+    not-found,
+    too-large,
+    rate-limited,
+    unavailable,
+  ]
+
+action ai-auth-start(provider: chatgpt | claude): AiLogin
+  errors: [
+    invalid-input,
+    unauthorized,
+    forbidden,
+    not-found,
+    too-large,
+    rate-limited,
+    unavailable,
+  ]
+
+action ai-auth-status(login: text): AiLogin
+  errors: [
+    invalid-input,
+    unauthorized,
+    forbidden,
+    not-found,
+    too-large,
+    rate-limited,
+    unavailable,
+  ]
+
+action ai-cancel(job: text, editor: text): AiStatus
+  errors: [
+    invalid-input,
+    unauthorized,
+    forbidden,
+    not-found,
+    too-large,
+    rate-limited,
+    unavailable,
+  ]
+
+action ai-connections(): list<AiConnection>
+  errors: [
+    invalid-input,
+    unauthorized,
+    forbidden,
+    not-found,
+    too-large,
+    rate-limited,
+    unavailable,
+  ]
+
+action ai-disconnect(connection: text): AiDisconnectResult
+  errors: [
+    invalid-input,
+    unauthorized,
+    forbidden,
+    not-found,
+    too-large,
+    rate-limited,
+    unavailable,
+  ]
+
+action ai-editor-close(editor: text): none
+  errors: [
+    invalid-input,
+    unauthorized,
+    forbidden,
+    not-found,
+    too-large,
+    rate-limited,
+    unavailable,
+  ]
+
+action ai-editor-open(): AiEditorLease
+  errors: [
+    invalid-input,
+    unauthorized,
+    forbidden,
+    not-found,
+    too-large,
+    rate-limited,
+    unavailable,
+  ]
+
+action ai-editor-renew(editor: text): AiEditorLease
+  errors: [
+    invalid-input,
+    unauthorized,
+    forbidden,
+    not-found,
+    too-large,
+    rate-limited,
+    unavailable,
+  ]
+
+action ai-providers(): list<AiProviderStatus>
+  errors: [
+    invalid-input,
+    unauthorized,
+    forbidden,
+    not-found,
+    too-large,
+    rate-limited,
+    unavailable,
+  ]
+
+action ai-release(job: text, editor: text): none
+  errors: [
+    invalid-input,
+    unauthorized,
+    forbidden,
+    not-found,
+    too-large,
+    rate-limited,
+    unavailable,
+  ]
+
+action ai-start(
+  editor: text,
+  connection: text,
+  model: text,
+  prompt: text,
+  revision: text,
+  files: PackageFiles,
+  page: text?,
+  selection: text?,
+): AiStatus
+  errors: [
+    invalid-input,
+    unauthorized,
+    forbidden,
+    not-found,
+    too-large,
+    rate-limited,
+    unavailable,
+  ]
+
+action ai-status(job: text, editor: text, revision: text): AiStatus
+  errors: [
+    invalid-input,
+    unauthorized,
+    forbidden,
+    not-found,
+    too-large,
+    rate-limited,
+    unavailable,
+  ]
 
 action create-project(name: text, files: PackageFiles): Project
   errors: [

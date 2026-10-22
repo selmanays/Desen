@@ -1,0 +1,49 @@
+---
+type: implementation
+status: current
+scope: desen-app
+---
+
+# AI hesapları ve tasarım işleri
+
+AI backend'i bu App'in [src/ai/](../src/ai/) alanındadır; genel authoring API kilitli SDK'dan gelir. Engine, CLI ve SDK ürünlerine sağlayıcı/auth bağımlılığı eklenmez. Bu aktarımın yeni SDK pin'i, Cargo kilidi ve App kapısı henüz doğrulanmadı; önceki dalın testleri bu kaynak için sonuç değildir. Arayüz ve gerçek Save/Publish/pull durumu [ayrı nottadır](ai-design.md). Yeni kaynak SDK pininin [arşiv ve kurulum kararı](decisions/authoring-sdk-migration.md) ayrı kayıtlıdır.
+
+## Açık yerel yapılandırma
+
+Varsayılan backend bağlı hesap veya model varmış gibi davranmaz. `scripts/dev-config.py --personal-ai-owner OWNER_EMAIL --chatgpt-local --claude-code /absolute/path/claude` yalnız mevcut hesabı seçer; hesap oluşturmaz. Aynı seçenekler `DESEN_PERSONAL_AI_OWNER`, `DESEN_CHATGPT_LOCAL=1`, `DESEN_CLAUDE_CODE` ile yerel başlatıcıya verilebilir. En az bir sağlayıcı açıkça seçilmelidir; Claude yolu verilmesi programı kurmaz veya güncellemez. Bağımsız App'in mevcut storage/registry/teslim kökleri [operasyon rehberindeki](deployment.md) gibi kalır; üst checkout veya komşu uygulama aranmaz.
+
+Bu yerel host yalnız `http://127.0.0.1:8000` ve gerçek Desen hesap kimliğiyle çalışır. Desen girişi ile sağlayıcı izni ayrı işlemlerdir. Mevcut özel `storage/ai/{chatgpt,claude}` düzeni seçili App storage kökü altında korunur; kod taşıması hesap/profil verisini taşımaz, kopyalamaz veya yeniden oluşturmaz. Dizinler özel izinlidir. Mutlak Claude config yolu değişirse macOS Keychain erişimi etkilenebilir; bu nedenle bağımsızlık gerekçesiyle profil yolu değiştirilmez. Sırlar .dsn, history, export, model context veya log'a girmez.
+
+## Sağlayıcı sınırları
+
+ChatGPT bağlantısı resmî Sign in with ChatGPT akışını, state/nonce/PKCE, OIDC imza/JWKS/issuer/audience kontrolünü ve izinli HTTPS uçlarını kullanır. Model kataloğu gerçek bağlantıdan okunur; Responses function tool `desen` namespace'i içindedir. Stateless devamda bütün önceki output öğeleri korunur. Gerçek provider kapsamı/uygunluğu veya ticari izin bu kodla verilmiş sayılmaz. [Resmî akış](https://developers.openai.com/siwc/quickstart), [namespace sınırı](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations).
+
+Claude bağlantısı kurulu, değiştirilmemiş resmî Claude Code programının `auth login/status/logout` ve stream-json/SDK MCP protokolünü kullanır. Kendi HOME/CLAUDE_CONFIG_DIR ve çalışma dizini vardır; token dosyaları okunmaz veya başka CLI oturumundan kopyalanmaz. `claude.ai`, first-party ve API-key kaynağı taşımayan gerçek durum doğrulanır; Console/üçüncü taraf faturası sessiz fallback değildir. Model adları SDK katalog yanıtından gelir. MCP çağrıları worker'ın aynı private authoring Session'ına gider. [CLI](https://code.claude.com/docs/en/cli-reference), [resmî SDK](https://code.claude.com/docs/en/agent-sdk/custom-tools).
+
+Bağlantı/model kullanıcı tarafından seçilir; sabit model, otomatik hesap seçimi veya uydurulmuş kota yoktur. Canlı abonelikle başarılı tasarım pilotu ve güncel ürün kabulü henüz kanıtlanmış değildir.
+
+## HTTP ve iş yaşam döngüsü
+
+`/app/v1/ai` yolları normal contract/binding eylemleridir:
+
+| İşlem | Yol |
+| --- | --- |
+| Sağlayıcı/katalog | GET `/providers`, GET `/connections` |
+| Bağlama | POST `/auth`, `/auth/{login}/status`, `/auth/{login}/cancel`, `/connections/{connection}/disconnect` |
+| Editör lease | POST `/editors`, `/editors/{editor}/renew`, `/editors/{editor}/close` |
+| Tasarım işi | POST `/designs`, `/designs/{job}/status`, `/designs/{job}/cancel`, `/designs/{job}/release` |
+
+İşler hesap + gerçek auth oturumu + sunucunun ürettiği editor lease ile sınırlıdır. Süre, adım, süreç, katalog ve byte sınırları açıktır. Lease yenileme sona ermiş editörü diriltmez; release terminal işi bırakır. Çıkış yalnız ilgili oturumun bekleyen auth/işlerini iptal eder; diğer cihaz korunur. Sağlayıcı I/O'su proje/metadata kilidini tutmaz. Geç tamamlanma iptal edilmiş işi diriltmez.
+
+OAuth callback yalnız dar loopback navigation kontrolünden sonra cookie olmadan state tüketir. Normal hesap yetkisi, native download grant'ları, revision kontrolü, sıkıştırılmış ZIP ve history-preserving adoption korunur. İndirme ve AI aynı oturum revokasyonunu kullanır.
+
+Worker gerçek Session üzerinden typed command trace üretir. Öneri `parse-value`/`parse-type` command-inputs ile atomik `run-commands`'a hazırlanır; gerçek Apply ve tek Undo normal editör işlemleridir. Aradaki kaynak/page/selection değişimi Apply'ı engeller; üç yönlü merge yoktur. Typed builder tam dil kapsamı vaat etmez.
+
+Hatalar sabit kind ile döner. Güvenli provider code, gerçek HTTP status/request ID varsa tutulur; raw message/body tutulmaz. Yerel süre sınırı `timeout` (doğrudan HTTP504), auth bitişi `reauthentication`, incomplete ve gerçek EOF farklıdır. Timeout otomatik yeniden model çağrısı veya faturalama değişimi başlatmaz.
+
+Tanımlar: [AI HTTP](../tests/ai_http.rs), [auth ve native grant birleşimi](../tests/ai_auth_http.rs), [backend unit testleri](../src/ai/tests.rs). Bu aktarımda henüz çalıştırılmadılar. Genel test ve insan kabulü [test rehberinde](tests.md) ayrıdır. Auth kitaplığı kararı [buradadır](decisions/ai-auth-dependencies.md).
+
+
+## 22 Ekim yapılandırma kabulü
+
+[Bağımsız Python kabulü](../tests/test_paths.py) ayrı geçici App'te gerçek paths/dev-config kaynaklarını çalıştırdı: owner + ChatGPT + mutlak Claude yolu yalnız backend argv'sine geçti; açık üç veri kökü ve 8000 origin'i korundu, komşu checkout veya gerçek veri gerekmedi. Aynı tek test güncel kaynakta geçti; `8fdf227b` snapshot'ında desteklenmeyen AI argümanları nedeniyle beklenen biçimde düştü. [Kaynak/hash ve iki ham sonuç](../artifacts/ai-design-migration/config-acceptance/result.json) korunur. Bu sonuç Cargo/SDK/App kapısı veya canlı giriş/model kabulü değildir; sağlayıcı programı çalıştırılmadı, gerçek credential okunmadı.

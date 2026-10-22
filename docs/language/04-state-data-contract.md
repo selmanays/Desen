@@ -119,7 +119,7 @@ thing inbox
 
 ### 3.4 Yazma
 
-1. Değeri derin karşılaştırmayla değişmiş her task'ın commit'inde core yeni blob'u store'a yazar ve shell'e bir `storage-write` request'i gönderir ([09](09-engine-publish-security.md)).
+1. Değeri, map/record entry sırası dahil runtime karşılaştırmasıyla ([07](07-runtime.md) §5.3 madde 4) değişmiş her task'ın commit'inde core yeni blob'u store'a yazar ve shell'e bir `storage-write` request'i gönderir ([09](09-engine-publish-security.md)).
 2. **Quota.** Her package'ın cihaz başına quota'sı PERSISTENCE_QUOTA'dır ([07](07-runtime.md) §16). Quota'yı aşacak bir yazma yapılmaz: kayıtlı değer eskisi kalır, bellekteki cell yeni değeri tutar ve R7207 bildirilir.
 3. Runtime'da saklanamayan bir değer, örneğin bir `any` içindeki bir handle, yazılmaz; R7014 bildirilir.
 4. Engine kayıtlı bir entry'yi hiçbir zaman silmez.
@@ -169,7 +169,7 @@ Blob boşluksuz UTF-8 JSON'dur: `{"desen":1,"v":E(v)}`. E(v) türe göre şöyle
 
 1. Bir step, bir task'ın follow-up transaction'ları dahil ([07](07-runtime.md)) listelenen state'lere commit ettiği değişikliklerdir. Değişen her state'in öncesi ve sonrası snapshot olarak tutulur.
 2. **Kayıt.** Yazmalar açık step'e kaydedilir: bir state'e step içinde ilk yazıldığında onun öncesi alınır. Geri alınan bir savepoint'in yazmaları kaydedilmez.
-3. **Kapanış.** Açık step task'ın sonunda kapanır; §4.3'teki birleştirmeler onu açık tutabilir. Kapanan step'te derin karşılaştırmayla net bir değişiklik yoksa step atılır.
+3. **Kapanış.** Açık step task'ın sonunda kapanır; §4.3'teki birleştirmeler onu açık tutabilir. Kapanan step'te runtime karşılaştırmasıyla ([07](07-runtime.md) §5.3 madde 4) net bir değişiklik yoksa step atılır. Yalnız map/record entry sırası değişen bir yazım da snapshot'ı ve geri alma sırasını korur.
 4. Yeni bir step redo stack'ini boşaltır.
 5. En çok HISTORY_STEPS kadar step tutulur ([07](07-runtime.md) §16); fazlasında en eski step atılır.
 6. Layout'un sync step'inin iki yönlü lvalue'lara yazdıkları, değişikliğe yol açan task'ın step'ine katılır ([07](07-runtime.md)).

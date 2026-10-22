@@ -1,0 +1,152 @@
+use std::rc::Rc;
+
+use crate::syntax::node::{BinaryOp, DeclEntry, NameOrHole, Node, UnaryOp, expr};
+use crate::types::Type;
+use crate::value::Value;
+
+#[derive(Debug, Clone)]
+pub(super) enum Draft {
+    Hole { expected: Type, seed: Value, constant: bool, root: bool, test: bool },
+    Value(Value),
+    Unary(UnaryOp, Box<Draft>),
+    Binary(BinaryOp, Box<Draft>, Box<Draft>),
+    Conditional { test: Box<Draft>, then: Box<Draft>, otherwise: Box<Draft>, action: bool },
+    Set(Value, Box<Draft>),
+    Invoke(String, Vec<(Rc<str>, Draft)>),
+    List { items: Vec<Draft>, element: Type, constant: bool, open: bool },
+    Declarations { entries: Vec<DeclEntry>, additions: Vec<(String, Type, Draft)>, open: bool },
+}
+
+pub(super) struct Cursor {
+    pub path: Vec<usize>,
+}
+
+impl Draft {
+    pub fn nesting(&self) -> usize {
+        match self {
+            Self::Hole { seed, .. } => seed.nesting().max(1),
+            Self::Value(value) => value.nesting(),
+            Self::Set(target, value) => 1 + target.nesting().max(value.nesting()),
+            Self::Declarations { entries, additions, .. } => {
+                1 + entries
+                    .iter()
+                    .flat_map(|entry| entry.ty.iter().chain(entry.value.iter()))
+                    .map(Value::nesting)
+                    .chain(additions.iter().map(|(_, _, value)| value.nesting().max(1)))
+                    .max()
+                    .unwrap_or(0)
+            }
+            _ => 1 + self.children().into_iter().map(Self::nesting).max().unwrap_or(0),
+        }
+    }
+
+    pub fn hole(expected: Type, seed: Value, constant: bool, root: bool) -> Self {
+        Self::Hole { expected, seed, constant, root, test: false }
+    }
+
+    pub fn test(mut self) -> Self {
+        if let Self::Hole { test, .. } = &mut self {
+            *test = true;
+        }
+        self
+    }
+
+    pub fn value(&self, complete: bool) -> Value {
+        match self {
+            Self::Hole { seed, .. } => {
+                if complete {
+                    seed.clone()
+                } else {
+                    expr(Node::Hole)
+                }
+            }
+            Self::Value(value) => value.clone(),
+            Self::Unary(op, operand) => expr(Node::Unary { operator: *op, operand: operand.value(complete) }),
+            Self::Binary(op, left, right) => {
+                expr(Node::Binary { operator: *op, left: left.value(complete), right: right.value(complete) })
+            }
+            Self::Conditional { test, then, otherwise, action: false } => expr(Node::Cond {
+                test: test.value(complete),
+                then: then.value(complete),
+                otherwise: otherwise.value(complete),
+            }),
+            Self::Conditional { test, then, otherwise, action: true } => expr(Node::If {
+                test: test.value(complete),
+                then: then.value(complete),
+                otherwise: Some(otherwise.value(complete)),
+            }),
+            Self::Set(target, value) => {
+                expr(Node::Set { target: target.clone(), value: value.value(complete) })
+            }
+            Self::Invoke(name, arguments) => expr(Node::Invoke {
+                target: NameOrHole::Name(Rc::from(name.as_str())),
+                arguments: arguments
+                    .iter()
+                    .map(|(name, value)| (name.clone(), value.value(complete)))
+                    .collect(),
+            }),
+            Self::List { items, .. } => Value::list(items.iter().map(|item| item.value(complete)).collect()),
+            Self::Declarations { entries, additions, .. } => {
+                let mut entries = entries.clone();
+                for (name, ty, draft) in additions {
+                    let ty = expr(Node::TBuiltin { name: Rc::from(ty.to_string()), args: Vec::new() });
+                    entries.push(DeclEntry {
+                        name: Rc::from(name.as_str()),
+                        ty: Some(ty),
+                        value: Some(draft.value(complete)),
+                        key: None,
+                    });
+                }
+                expr(Node::Declarations { entries })
+            }
+        }
+    }
+
+    pub fn cursor(&self) -> Option<Cursor> {
+        for (index, child) in self.children().into_iter().enumerate() {
+            if let Some(mut cursor) = child.cursor() {
+                cursor.path.insert(0, index);
+                return Some(cursor);
+            }
+        }
+        matches!(
+            self,
+            Self::Hole { .. } | Self::List { open: true, .. } | Self::Declarations { open: true, .. }
+        )
+        .then(|| Cursor { path: Vec::new() })
+    }
+
+    fn children(&self) -> Vec<&Self> {
+        match self {
+            Self::Unary(_, operand) | Self::Set(_, operand) => vec![operand],
+            Self::Binary(_, left, right) => vec![left, right],
+            Self::Conditional { test, then, otherwise, .. } => vec![test, then, otherwise],
+            Self::List { items, .. } => items.iter().collect(),
+            Self::Invoke(_, arguments) => arguments.iter().map(|(_, value)| value).collect(),
+            Self::Declarations { additions, .. } => additions.iter().map(|(_, _, value)| value).collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    pub fn at(&self, path: &[usize]) -> Option<&Self> {
+        let Some((index, rest)) = path.split_first() else { return Some(self) };
+        self.children().get(*index)?.at(rest)
+    }
+
+    pub fn at_mut(&mut self, path: &[usize]) -> Option<&mut Self> {
+        let Some((index, rest)) = path.split_first() else { return Some(self) };
+        let child = match self {
+            Self::Unary(_, operand) | Self::Set(_, operand) if *index == 0 => Some(&mut **operand),
+            Self::Binary(_, left, _) if *index == 0 => Some(&mut **left),
+            Self::Binary(_, _, right) if *index == 1 => Some(&mut **right),
+            Self::Conditional { test, .. } if *index == 0 => Some(&mut **test),
+            Self::Conditional { then, .. } if *index == 1 => Some(&mut **then),
+            Self::Conditional { otherwise, .. } if *index == 2 => Some(&mut **otherwise),
+            Self::List { items, .. } => items.get_mut(*index),
+            Self::Invoke(_, arguments) => arguments.get_mut(*index).map(|(_, value)| value),
+            Self::Declarations { additions, .. } => additions.get_mut(*index).map(|(_, _, value)| value),
+            _ => None,
+        }?;
+        child.at_mut(rest)
+    }
+}

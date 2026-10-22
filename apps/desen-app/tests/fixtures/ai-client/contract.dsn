@@ -1,0 +1,77 @@
+type AiCommandInput
+  op: open | select | add | set | remove | move | delete | rename | create | place | set-entry
+  target: text?
+  placement: { at: area | inside | before | after, target: text }?
+  kind: (page | template | type | contract-type | data-member | action-member)?
+  name: text?
+  x: number?
+  y: number?
+  value-source: text?
+  value-kind: (value | type)?
+  value-key: text?
+  type-source: text?
+
+type AiConnection
+  id: text
+  label: text
+  provider: chatgpt | claude
+  models: list<AiModel>
+
+type AiEditorLease
+  id: text
+  lease-ms: number
+
+type AiFailure
+  kind: symbol
+  http-status: number?
+  provider-code: text?
+  request-id: text?
+
+type AiModel
+  id: text
+  label: text
+
+type AiProposal
+  revision: text
+  commands: list<AiCommandInput>
+  page: text?
+  selection: text?
+  preview: any
+
+type AiStatus
+  id: text
+  editor: text
+  phase: queued | running | completed | cancelled | stale | failed
+  progress: text?
+  proposal: AiProposal?
+  failure: AiFailure?
+
+action ai-connections(): list<AiConnection>
+  errors: [
+    invalid-input,
+    unauthorized,
+    forbidden,
+    too-large,
+    rate-limited,
+    unavailable,
+  ]
+
+action ai-editor-close(editor: text): none
+  errors: [invalid-input, unauthorized, unavailable]
+
+action ai-editor-open(): AiEditorLease
+  errors: [invalid-input, unauthorized, too-large, unavailable]
+
+action ai-editor-renew(editor: text): AiEditorLease
+  errors: [invalid-input, unauthorized, not-found, unavailable]
+
+action ai-status(job: text, editor: text, revision: text): AiStatus
+  errors: [
+    invalid-input,
+    unauthorized,
+    forbidden,
+    not-found,
+    too-large,
+    rate-limited,
+    unavailable,
+  ]

@@ -536,7 +536,7 @@ pub(crate) fn write_lvalue(
         None => Ok(value.clone()),
     })?;
     let after = cx.read(g, target.cell)?;
-    Ok(before != after)
+    Ok(!before.same(&after))
 }
 
 /// The final state cell behind a two-way lvalue, including bind parameters.

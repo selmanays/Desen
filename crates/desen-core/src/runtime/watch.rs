@@ -66,7 +66,7 @@ pub(crate) fn check(cx: &mut Cx<'_>, g: &mut G) -> bool {
             if w.fresh {
                 w.baseline = value;
             } else {
-                if value != w.baseline && !w.pending {
+                if !value.same(&w.baseline) && !w.pending {
                     w.pending = true;
                     w.previous = w.baseline.clone();
                 }
@@ -129,7 +129,7 @@ pub(crate) fn round(cx: &mut Cx<'_>, g: &mut G) -> bool {
                     continue;
                 }
             };
-            if current == w.previous {
+            if current.same(&w.previous) {
                 continue;
             }
             let fields: Record = [(Rc::from("value"), current), (Rc::from("previous"), w.previous.clone())]

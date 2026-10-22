@@ -12,17 +12,19 @@
 //! is completed with [`Editor::complete`], which holds the typed value to
 //! the same rule.
 //!
-//! This is the structural part of the model (Playground version 2 stage B1a). A value is a
-//! single choice here: a constant, a symbol, a token or a free literal
-//! (text, number, length, color, …). A line whose value needs the value
-//! builder of 08 §8.6 (expressions, actions, declarations, `structure.each`)
-//! has no complete option yet, so it is not offered; the value builder adds
-//! those options. The selection is a document thing: canvas nodes come with
-//! `expand` (08 §9).
+//! [`Editor::options`] exposes the structural command questions and atomic
+//! value choices. [`Editor::value_builder`] additionally builds typed
+//! scalar expressions, local states, state actions, unary contract calls
+//! and lists in a separate draft. It is a partial implementation of 08
+//! §8.6; match, general calls, records, bind arguments and the remaining
+//! declaration forms are not yet offered by that builder. The selection
+//! is a document thing: canvas nodes come with `expand` (08 §9).
 //!
 //! A design that is an editor runs these commands through the language's
 //! `run-command` ([`run_command`], 05 §15.9, 08 §8.1 item 1).
 
+mod builder;
+mod command;
 mod controls;
 mod cover;
 mod declaration;
@@ -47,6 +49,8 @@ use crate::syntax::document::Package;
 use crate::syntax::normal::normalize_package;
 use crate::value::Value;
 
+pub use builder::{BuilderBinding, BuilderChoice, BuilderPick, BuilderQuestion, ValueBuilder};
+pub use command::command_value;
 pub use controls::value_controls;
 pub use cover::constant as cover_constant;
 pub use facet::{Input, InputKind};

@@ -1,0 +1,559 @@
+//! Typed value drafts (08 §8.6). A draft owns no accepted document edits.
+//! Each offered step has a concrete completion checked by `Editor::judge`;
+//! the builder uses one completion per open part, not a search over trees.
+//! This first slice covers scalar values, scope references, conditionals,
+//! basic operators, local states, state writes and unary contract actions.
+//! Function calls, match, record construction and bind arguments remain
+//! outside this builder's supported surface.
+
+mod context;
+mod draft;
+#[cfg(test)]
+mod tests;
+
+use std::rc::Rc;
+
+use crate::editor::{Command, Editor, Input, InputKind, LineRef, Pick, Rejection, facet, tree};
+use crate::syntax::node::{BinaryOp, Node, UnaryOp, expr};
+use crate::types::{Type, assignable};
+use crate::value::Value;
+use context::Context;
+use draft::{Cursor, Draft};
+
+/// A reference resolved and typed by the package checker at the draft site.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BuilderBinding {
+    pub label: String,
+    pub value: Value,
+    pub ty: Type,
+}
+
+/// A typed answer to one builder question. Callers choose an offered
+/// answer; constructing a different answer does not bypass validation.
+#[derive(Debug, Clone, PartialEq)]
+pub enum BuilderPick {
+    Value(Value),
+    Input(InputKind),
+    Unary(UnaryOp),
+    Binary(BinaryOp, Type),
+    Conditional,
+    SetState(String),
+    ToggleState(String),
+    IncrementState(String),
+    Invoke(String),
+    List,
+    AddItem,
+    AddState(Type),
+    Done,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct BuilderChoice {
+    pub label: String,
+    pub pick: BuilderPick,
+}
+
+/// The next unfinished part. `expected` is absent only at a collection's
+/// add-or-finish question. Every choice has a globally valid completion.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BuilderQuestion {
+    pub expected: Option<Type>,
+    pub choices: Vec<BuilderChoice>,
+}
+
+/// An immutable value draft bound to the editor document it read. Human
+/// and agent clients use the same questions and answers. Holes stay here;
+/// `finish` produces a normal command only after every part is complete.
+#[derive(Debug, Clone)]
+pub struct ValueBuilder {
+    editor: Editor,
+    line: LineRef,
+    context: Context,
+    draft: Draft,
+}
+
+impl Editor {
+    /// Starts a supported value draft without changing this editor. An
+    /// unsupported site or a site with no proven completion is refused.
+    pub fn value_builder(&self, line: &LineRef) -> Result<ValueBuilder, Rejection> {
+        let context = Context::of(self, line)?;
+        let mut builder = ValueBuilder {
+            editor: self.clone(),
+            line: line.clone(),
+            context,
+            draft: Draft::Value(Value::None),
+        };
+        if builder.context.declarations {
+            let entries = tree::thing(self.document(), &line.thing)
+                .and_then(|thing| thing.property(&line.key))
+                .and_then(|m| m.value.as_node())
+                .and_then(|node| match node {
+                    Node::Declarations { entries } => Some(entries.clone()),
+                    _ => None,
+                })
+                .unwrap_or_default();
+            builder.draft = Draft::Declarations { entries, additions: Vec::new(), open: true };
+            if crate::syntax::normal::has_hole(&builder.draft.value(false)) {
+                return Err(Rejection::new(
+                    "Complete the existing state holes before adding states with this builder.",
+                ));
+            }
+        } else {
+            let mut seeds = builder.seeds(&builder.context.expected, builder.context.constant, true);
+            if builder.context.expected == Type::Action {
+                seeds.push(expr(Node::Focus { thing: Value::None }));
+            }
+            let seed = seeds
+                .into_iter()
+                .find(|value| self.offered(&Command::Set(line.clone(), value.clone())))
+                .or_else(|| {
+                    tree::thing(self.document(), &line.thing)
+                        .and_then(|thing| {
+                            if line.is_argument() {
+                                thing.arguments.get(&line.key)
+                            } else {
+                                thing.property(&line.key)
+                            }
+                        })
+                        .map(|member| member.value.clone())
+                        .filter(|value| !crate::syntax::normal::has_hole(value))
+                })
+                .ok_or_else(|| Rejection::new("This value builder has no proven completion for the line."))?;
+            builder.draft =
+                Draft::hole(builder.context.expected.clone(), seed, builder.context.constant, true);
+        }
+        if builder.question().is_some_and(|q| q.choices.is_empty()) {
+            return Err(Rejection::new("This value builder has no proven completion for the line."));
+        }
+        Ok(builder)
+    }
+}
+
+impl ValueBuilder {
+    pub fn target(&self) -> &LineRef {
+        &self.line
+    }
+
+    /// Names and types at the authored site. A reference is still offered
+    /// only when it also fits the current hole and its whole completion.
+    pub fn scope(&self) -> &[BuilderBinding] {
+        &self.context.bindings
+    }
+
+    /// A document value with visible holes, for presenting the draft.
+    pub fn draft(&self) -> Value {
+        self.draft.value(false)
+    }
+
+    pub fn question(&self) -> Option<BuilderQuestion> {
+        let cursor = self.draft.cursor()?;
+        let node = self.draft.at(&cursor.path)?;
+        let expected = match node {
+            Draft::Hole { expected, .. } => Some(expected.clone()),
+            _ => None,
+        };
+        let choices = self
+            .candidates(node)
+            .into_iter()
+            .filter(|choice| {
+                if let BuilderPick::Input(kind) = choice.pick {
+                    let input = self.input(kind);
+                    return facet::samples(&input)
+                        .into_iter()
+                        .any(|value| self.replaced(&cursor, Draft::Value(value)).is_ok());
+                }
+                self.replacement(node, &choice.pick)
+                    .and_then(|replacement| self.replaced(&cursor, replacement))
+                    .is_ok()
+            })
+            .collect();
+        Some(BuilderQuestion { expected, choices })
+    }
+
+    /// Chooses one of the current answers. Literal input answers are
+    /// completed with `enter` so their text is read by the existing input
+    /// parser rather than accepted as Desen source.
+    pub fn choose(&self, choice: &BuilderChoice) -> Result<Self, Rejection> {
+        self.require_choice(choice)?;
+        if matches!(choice.pick, BuilderPick::Input(_)) {
+            return Err(Rejection::new("Complete a literal input with enter."));
+        }
+        let cursor = self.draft.cursor().ok_or_else(|| Rejection::new("The draft is already complete."))?;
+        let node =
+            self.draft.at(&cursor.path).ok_or_else(|| Rejection::new("The draft has no current part."))?;
+        self.replaced(&cursor, self.replacement(node, &choice.pick)?)
+    }
+
+    pub fn enter(&self, choice: &BuilderChoice, text: &str) -> Result<Self, Rejection> {
+        self.require_choice(choice)?;
+        let BuilderPick::Input(kind) = choice.pick else {
+            return Err(Rejection::new("This answer is not a literal input."));
+        };
+        let Pick::Value(value) = self.input(kind).read(text)? else {
+            return Err(Rejection::new("The input did not produce a value."));
+        };
+        let cursor = self.draft.cursor().ok_or_else(|| Rejection::new("The draft is already complete."))?;
+        self.replaced(&cursor, Draft::Value(value))
+    }
+
+    /// Returns the globally valid command. A draft read from an older
+    /// document must be rebuilt; it cannot overwrite intervening edits.
+    pub fn finish(&self, editor: &Editor) -> Result<Command, Rejection> {
+        if !Rc::ptr_eq(&editor.document, &self.editor.document) {
+            return Err(Rejection::new("The document changed while the value was being built."));
+        }
+        if self.draft.cursor().is_some() {
+            return Err(Rejection::new("Complete every part of the value before applying it."));
+        }
+        let value = self.draft.value(false);
+        if crate::syntax::normal::has_hole(&value) {
+            return Err(Rejection::new("Complete every hole before applying the value."));
+        }
+        let command = Command::Set(self.line.clone(), value);
+        editor.judge(&command)?;
+        Ok(command)
+    }
+
+    fn require_choice(&self, choice: &BuilderChoice) -> Result<(), Rejection> {
+        if self.question().is_some_and(|q| q.choices.contains(choice)) {
+            Ok(())
+        } else {
+            Err(Rejection::new("This answer is not one of the current builder choices."))
+        }
+    }
+
+    fn input(&self, kind: InputKind) -> Input {
+        // A nested literal is an expression, even inside an action or a
+        // declaration line. The destination line's grammar and ranges
+        // apply to the completed value through the package checker.
+        Input { kind, key: "value".to_string(), range: None }
+    }
+
+    fn replaced(&self, cursor: &Cursor, replacement: Draft) -> Result<Self, Rejection> {
+        let mut next = self.clone();
+        let target = next
+            .draft
+            .at_mut(&cursor.path)
+            .ok_or_else(|| Rejection::new("The draft has no current part."))?;
+        *target = replacement;
+        if next.draft.nesting() > crate::syntax::lexer::MAX_NESTING {
+            return Err(Rejection::new("The value exceeds the language's source nesting limit."));
+        }
+        next.editor.judge(&Command::Set(next.line.clone(), next.draft.value(true)))?;
+        Ok(next)
+    }
+
+    fn candidates(&self, node: &Draft) -> Vec<BuilderChoice> {
+        let mut out = Vec::new();
+        let mut add = |label: String, pick| {
+            if out.iter().any(|choice: &BuilderChoice| choice.pick == pick) {
+                return;
+            }
+            let mut label = label;
+            while out.iter().any(|choice| choice.label == label) {
+                label = format!("<{label}>");
+            }
+            let choice = BuilderChoice { label, pick };
+            out.push(choice);
+        };
+        match node {
+            Draft::Hole { expected, constant, root, test, .. } => {
+                for value in self.atoms(expected, *constant, *root) {
+                    if *test && matches!(value, Value::Boolean(_)) {
+                        continue;
+                    }
+                    if let Some(label) = crate::syntax::format_value(&self.line.key, &value, true) {
+                        add(label, BuilderPick::Value(value));
+                    }
+                }
+                for kind in self.kinds(expected, 0) {
+                    add(kind.label(), BuilderPick::Input(kind));
+                }
+                if !constant {
+                    if *expected == Type::Boolean {
+                        add("not".to_string(), BuilderPick::Unary(UnaryOp::Not));
+                        for op in [BinaryOp::And, BinaryOp::Or] {
+                            add(op.text().to_string(), BuilderPick::Binary(op, Type::Boolean));
+                        }
+                        let mut types = vec![Type::Boolean, Type::Number, Type::Text];
+                        for binding in &self.context.bindings {
+                            if !types.contains(&binding.ty) {
+                                types.push(binding.ty.clone());
+                            }
+                        }
+                        for ty in types {
+                            for op in [BinaryOp::Eq, BinaryOp::Ne] {
+                                add(format!("{} ({ty})", op.text()), BuilderPick::Binary(op, ty.clone()));
+                            }
+                        }
+                    }
+                    if matches!(expected, Type::Number | Type::Length | Type::Duration | Type::Angle) {
+                        add("negate".to_string(), BuilderPick::Unary(UnaryOp::Minus));
+                        for op in [BinaryOp::Add, BinaryOp::Sub] {
+                            add(op.text().to_string(), BuilderPick::Binary(op, expected.clone()));
+                        }
+                    }
+                    if *expected != Type::Action {
+                        add("conditional".to_string(), BuilderPick::Conditional);
+                    }
+                    if *expected == Type::Action {
+                        add("if".to_string(), BuilderPick::Conditional);
+                        for binding in &self.context.bindings {
+                            if let Some(Node::Var { name }) = binding.value.as_node() {
+                                add(format!("set ${name}"), BuilderPick::SetState(name.to_string()));
+                                if binding.ty == Type::Boolean {
+                                    add(
+                                        format!("toggle ${name}"),
+                                        BuilderPick::ToggleState(name.to_string()),
+                                    );
+                                }
+                                if binding.ty == Type::Number {
+                                    add(
+                                        format!("increment ${name}"),
+                                        BuilderPick::IncrementState(name.to_string()),
+                                    );
+                                }
+                            }
+                        }
+                        for action in
+                            self.editor.document().contract.iter().flat_map(|contract| &contract.actions)
+                        {
+                            add(format!("invoke {}", action.name), BuilderPick::Invoke(action.name.clone()));
+                        }
+                    }
+                }
+                if matches!(self.context.expand(expected, 0), Type::List(_)) || *expected == Type::Action {
+                    add("list".to_string(), BuilderPick::List);
+                }
+            }
+            Draft::List { open: true, .. } => {
+                add("add item".to_string(), BuilderPick::AddItem);
+                add("finish".to_string(), BuilderPick::Done);
+            }
+            Draft::Declarations { open: true, .. } => {
+                for ty in [
+                    Type::Boolean,
+                    Type::Number,
+                    Type::Text,
+                    Type::Length,
+                    Type::Duration,
+                    Type::Angle,
+                    Type::Color,
+                ] {
+                    add(format!("add {ty} state"), BuilderPick::AddState(ty));
+                }
+                add("finish".to_string(), BuilderPick::Done);
+            }
+            _ => {}
+        }
+        out
+    }
+
+    fn seed(&self, expected: &Type, constant: bool) -> Result<Value, Rejection> {
+        self.seeds(expected, constant, false)
+            .into_iter()
+            .next()
+            .ok_or_else(|| Rejection::new("This part has no supported completion."))
+    }
+
+    fn seeds(&self, expected: &Type, constant: bool, root: bool) -> Vec<Value> {
+        let mut out = self.atoms(expected, constant, root);
+        for kind in self.kinds(expected, 0) {
+            out.extend(facet::samples(&self.input(kind)));
+        }
+        out
+    }
+
+    fn atoms(&self, expected: &Type, constant: bool, root: bool) -> Vec<Value> {
+        let mut out = Vec::new();
+        if root {
+            for candidate in facet::candidates(&self.editor, &self.line) {
+                match candidate {
+                    facet::Candidate::Value(value) => out.push(value),
+                    facet::Candidate::Input(_) => {}
+                }
+            }
+        }
+        self.type_atoms(expected, &mut out, 0);
+        for binding in &self.context.bindings {
+            let token = matches!(binding.value.as_node(), Some(Node::Variable { .. }));
+            if (!constant || token) && assignable(&binding.ty, expected, &self.context.types) {
+                out.push(binding.value.clone());
+            }
+        }
+        if root {
+            out.retain(|value| !value.is_none());
+        }
+        let mut unique = Vec::new();
+        for value in out {
+            if !unique.contains(&value) {
+                unique.push(value);
+            }
+        }
+        unique
+    }
+
+    fn type_atoms(&self, ty: &Type, out: &mut Vec<Value>, depth: u32) {
+        if depth > 32 {
+            return;
+        }
+        match self.context.expand(ty, depth) {
+            Type::Boolean => out.extend([Value::Boolean(true), Value::Boolean(false)]),
+            Type::Symbols(members) => out.extend(members.iter().cloned().map(Value::Symbol)),
+            Type::Optional(inner) => {
+                self.type_atoms(&inner, out, depth + 1);
+                out.push(Value::None);
+            }
+            Type::Union(members) => {
+                for member in members.iter() {
+                    self.type_atoms(member, out, depth + 1);
+                }
+            }
+            Type::List(_) => out.push(Value::list(Vec::new())),
+            Type::Action => out.push(expr(Node::Focus { thing: Value::None })),
+            _ => {}
+        }
+    }
+
+    fn kinds(&self, ty: &Type, depth: u32) -> Vec<InputKind> {
+        if depth > 32 {
+            return Vec::new();
+        }
+        let kind = match self.context.expand(ty, depth) {
+            Type::Text => InputKind::Text,
+            Type::Number => InputKind::Number,
+            Type::Length => InputKind::Length,
+            Type::Duration => InputKind::Duration,
+            Type::Angle => InputKind::Angle,
+            Type::Color => InputKind::Color,
+            Type::Flex => InputKind::Fraction,
+            Type::Optional(inner) => return self.kinds(&inner, depth + 1),
+            Type::Union(members) => {
+                let mut out = Vec::new();
+                for member in members.iter() {
+                    for kind in self.kinds(member, depth + 1) {
+                        if !out.contains(&kind) {
+                            out.push(kind);
+                        }
+                    }
+                }
+                return out;
+            }
+            _ => return Vec::new(),
+        };
+        vec![kind]
+    }
+
+    fn replacement(&self, node: &Draft, pick: &BuilderPick) -> Result<Draft, Rejection> {
+        let unsupported = || Rejection::new("This answer cannot complete the current part.");
+        if let Draft::Hole { expected, seed, constant, test, .. } = node {
+            let hole =
+                |ty: Type| self.seed(&ty, *constant).map(|seed| Draft::hole(ty, seed, *constant, false));
+            return Ok(match pick {
+                BuilderPick::Value(value) => Draft::Value(value.clone()),
+                BuilderPick::Unary(op) => {
+                    let operand = hole(expected.clone())?;
+                    Draft::Unary(*op, Box::new(if *test { operand.test() } else { operand }))
+                }
+                BuilderPick::Binary(op, ty) => {
+                    let (left, right) = (hole(ty.clone())?, hole(ty.clone())?);
+                    let tests = *test && matches!(op, BinaryOp::And | BinaryOp::Or);
+                    Draft::Binary(
+                        *op,
+                        Box::new(if tests { left.test() } else { left }),
+                        Box::new(if tests { right.test() } else { right }),
+                    )
+                }
+                BuilderPick::Conditional => Draft::Conditional {
+                    test: Box::new(hole(Type::Boolean)?.test()),
+                    then: Box::new(Draft::hole(expected.clone(), seed.clone(), *constant, false)),
+                    otherwise: Box::new(Draft::hole(expected.clone(), seed.clone(), *constant, false)),
+                    action: *expected == Type::Action,
+                },
+                BuilderPick::SetState(name) => {
+                    let binding = self.binding(name)?;
+                    Draft::Set(binding.value.clone(), Box::new(hole(binding.ty.clone())?))
+                }
+                BuilderPick::ToggleState(name) => {
+                    Draft::Value(expr(Node::Toggle { target: self.binding(name)?.value.clone(), item: None }))
+                }
+                BuilderPick::IncrementState(name) => Draft::Value(expr(Node::Increment {
+                    target: self.binding(name)?.value.clone(),
+                    by: None,
+                })),
+                BuilderPick::Invoke(name) => {
+                    let member = self
+                        .editor
+                        .document()
+                        .contract
+                        .iter()
+                        .flat_map(|c| &c.actions)
+                        .find(|member| member.name == *name)
+                        .ok_or_else(unsupported)?;
+                    let mut arguments = Vec::new();
+                    for parameter in &member.params {
+                        let ty = crate::types::lower::lower(
+                            &parameter.ty,
+                            crate::types::lower::NameContext::Package,
+                        )
+                        .map_err(|_| unsupported())?;
+                        arguments.push((Rc::from(parameter.name.as_str()), hole(ty)?));
+                    }
+                    Draft::Invoke(name.clone(), arguments)
+                }
+                BuilderPick::List => {
+                    let element = if *expected == Type::Action {
+                        Type::Action
+                    } else if let Type::List(inner) = self.context.expand(expected, 0) {
+                        *inner
+                    } else {
+                        return Err(unsupported());
+                    };
+                    let first =
+                        Draft::hole(element.clone(), self.seed(&element, *constant)?, *constant, false);
+                    Draft::List { items: vec![first], element, constant: *constant, open: true }
+                }
+                _ => return Err(unsupported()),
+            });
+        }
+        match (node, pick) {
+            (Draft::List { items, element, constant, .. }, BuilderPick::AddItem) => {
+                let mut items = items.clone();
+                items.push(Draft::hole(element.clone(), self.seed(element, *constant)?, *constant, false));
+                Ok(Draft::List { items, element: element.clone(), constant: *constant, open: true })
+            }
+            (Draft::List { items, element, constant, .. }, BuilderPick::Done) => Ok(Draft::List {
+                items: items.clone(),
+                element: element.clone(),
+                constant: *constant,
+                open: false,
+            }),
+            (Draft::Declarations { entries, additions, .. }, BuilderPick::AddState(ty)) => {
+                let mut additions = additions.clone();
+                let mut n = 1;
+                while self.context.used_names.contains(&format!("state{n}"))
+                    || additions.iter().any(|(name, _, _)| *name == format!("state{n}"))
+                {
+                    n += 1;
+                }
+                additions.push((
+                    format!("state{n}"),
+                    ty.clone(),
+                    Draft::hole(ty.clone(), self.seed(ty, true)?, true, false),
+                ));
+                Ok(Draft::Declarations { entries: entries.clone(), additions, open: true })
+            }
+            (Draft::Declarations { entries, additions, .. }, BuilderPick::Done) => Ok(Draft::Declarations {
+                entries: entries.clone(),
+                additions: additions.clone(),
+                open: false,
+            }),
+            _ => Err(unsupported()),
+        }
+    }
+
+    fn binding(&self, name: &str) -> Result<&BuilderBinding, Rejection> {
+        self.context.bindings.iter().find(|binding| matches!(binding.value.as_node(), Some(Node::Var { name: found }) if &**found == name))
+            .ok_or_else(|| Rejection::new("The state is not visible here."))
+    }
+}

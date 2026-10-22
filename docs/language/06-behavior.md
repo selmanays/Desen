@@ -308,7 +308,7 @@ Parser bir key'i path ve isteğe bağlı bir argument list'i olarak okur. Checke
 ### 3.5 `logic.when`
 
 1. `logic.when(c): v` koşulun yükselen kenarında çalışır: `c` true olduğunda, mount'ta zaten true ise de. `c` bir test konumudur ([05](05-expressions-types-functions.md) §8.4): `boolean`, boolean'a cast edilen `any` ya da presence test (D2303).
-2. `logic.when(e, changes): v`, `e`'nin her commit edilmiş değişikliğinden sonra, derin karşılaştırmayla çalışır. `event`, `{ value: T, previous: T }`'dir. Mount'ta çalışmaz.
+2. `logic.when(e, changes): v`, `e`'nin her commit edilmiş değişikliğinden sonra, map/record entry sırasını da koruyan runtime karşılaştırmasıyla ([07](07-runtime.md) §5.3 madde 4) çalışır. `event`, `{ value: T, previous: T }`'dir. Mount'ta çalışmaz.
 3. Key'deki koşul thing'in site'ında değerlendirilir ve reaktif bir konumdur: `uid()` ve adımsız `now()` D2508'dir. Koşul `event` okuyamaz (D2309). `changes`'siz bir key'in değeri de `event` okuyamaz.
 4. Değerdeki guard, yani baştaki `if`, watcher'ın kendi transaction'ında çalışır; `changes` için `event` bağlıdır.
 5. Değerde `stop` ve `prevent` D3701 ve D3702'dir.

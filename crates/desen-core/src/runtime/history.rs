@@ -507,7 +507,7 @@ pub(crate) fn end(w: &mut World, g: &mut G) {
 
 fn update(step: &mut Step, cell: NodeId, before: Value, after: Value) {
     let first = step.values.get(&cell).map_or(before, |(value, _)| value.clone());
-    if first == after {
+    if first.same(&after) {
         step.values.remove(&cell);
     } else {
         step.values.insert(cell, (first, after));
@@ -543,7 +543,7 @@ fn accept_typing(w: &mut World, g: &mut G) {
 
 pub(crate) fn record(w: &mut World, g: &mut G, cell: NodeId, before: Value, after: Value) {
     let Some(owner) = w.history.cells.get(&cell).copied() else { return };
-    if before == after {
+    if before.same(&after) {
         return;
     }
     if stack(w, owner).is_some_and(|s| s.mounting || s.pending_layout && w.history.context.initial_layout) {

@@ -49,6 +49,25 @@
       ]
     },
     {
+      "topic": "Genel yazarlık API, tipli kurucu ve stdio/MCP",
+      "document": "docs/authoring-api.md",
+      "sources": [
+        "crates/desen-core/src/authoring",
+        "crates/desen-core/src/editor/builder",
+        "crates/desen-core/src/editor/command.rs",
+        "crates/desen-cli/src/api.rs",
+        "crates/desen-cli/src/mcp.rs"
+      ],
+      "checks": [
+        "crates/desen-core/src/authoring/tests.rs",
+        "crates/desen-core/src/editor/builder/tests.rs",
+        "crates/desen-core/tests/authored_transactions.rs",
+        "crates/desen-cli/tests/authoring_api.rs",
+        "crates/desen-cli/tests/authoring_mcp.rs",
+        "docs/authoring-api-tests.md"
+      ]
+    },
+    {
       "topic": "Runtime, canvas ve handle ömrü",
       "document": "docs/engine-scope.md",
       "sources": [

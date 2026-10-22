@@ -143,7 +143,17 @@ pub(crate) fn has_hole(value: &Value) -> bool {
         Value::List(items) => items.iter().any(has_hole),
         Value::Record(record) => record.iter().any(|(_, item)| has_hole(item)),
         Value::Expr(node) => {
-            if matches!(&**node, Node::Hole) {
+            if matches!(
+                &**node,
+                Node::Hole
+                    | Node::Navigate { screen: Some(NameOrHole::Hole), .. }
+                    | Node::Invoke { target: NameOrHole::Hole, .. }
+                    | Node::Reload { source: NameOrHole::Hole }
+                    | Node::Emit { event: NameOrHole::Hole, .. }
+                    | Node::Undo { state: NameOrHole::Hole }
+                    | Node::Redo { state: NameOrHole::Hole }
+                    | Node::ClearHistory { state: NameOrHole::Hole }
+            ) {
                 return true;
             }
             let mut found = false;
@@ -865,6 +875,29 @@ pub(crate) fn normalize_edited(mut package: Package, previous: &Package) -> Pack
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn name_holes_are_unfinished_values_even_when_nested_in_another_value() {
+        for node in [
+            Node::Navigate { screen: Some(NameOrHole::Hole), arguments: None, replace: false, back: false },
+            Node::Invoke { target: NameOrHole::Hole, arguments: Vec::new() },
+            Node::Reload { source: NameOrHole::Hole },
+            Node::Emit { event: NameOrHole::Hole, payload: None },
+            Node::Undo { state: NameOrHole::Hole },
+            Node::Redo { state: NameOrHole::Hole },
+            Node::ClearHistory { state: NameOrHole::Hole },
+        ] {
+            let value = expr(node);
+            assert!(has_hole(&value), "{value:?}");
+            let nested =
+                Value::record([(Rc::from("actions"), Value::list(vec![value]))].into_iter().collect());
+            assert!(has_hole(&nested));
+        }
+        assert!(!has_hole(&expr(Node::Invoke {
+            target: NameOrHole::Name(Rc::from("submit")),
+            arguments: Vec::new()
+        })));
+    }
 
     #[test]
     fn cached_depth_skips_walks() {

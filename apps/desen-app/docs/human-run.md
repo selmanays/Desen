@@ -248,3 +248,18 @@ Bu adımlar önceki kabulün devamı sayılmaz; tasarımcı yeniden deneyerek i�
 - [ ] Seçili olmayan instance hover'ında doğrudan altındaki bütün Thing'ler tutamaçsız 1 px kesikli mor olsun (3 px çizgi, 2 px boşluk, 1 px radius). Seçili instance'ın pasif child çizgileri olmasın; daha derin çocuklar topluca işaretlenmesin.
 - [ ] Parent seçiliyken iç Thing'e tek tıkla: parent seçimi korunsun. Çift tıkla: ilk runtime child seçilsin; iç içe instance ve slot fill'de her çift tıklama bir adım olsun. İç seçim düz mor, hover kesikli mor olsun; seçili iç Thing'e hover kesikli çizgi eklemesin. İç seçimde tutamaç/resize/rotate olmasın ve sürükleme belgeyi değiştirmesin. Layers'tan doğrudan iç seçim çalışsın. Bağımsız template child'ı doğrudan seçilip taşınabilsin ve seçimi düz mor olsun.
 - [ ] `selection-mark` çeşitleri ve `color`, `strokeStyle`, `strokeRadius`, `handles` parametreleri sağ panelden düzenlenebilsin. Pan, zoom ve dönüş sonrasında bütün çizgiler hedeflerini izlesin.
+
+
+## AI hesap ve tasarım — 22 Ekim taşıması
+
+Kaynak önerisi henüz gerçek Save → Publish → pull ile tüketiciye geçirilmedi. [AI akışı](ai-design.md) ve [sağlayıcı sınırları](ai-providers.md) uygulanınca aşağıdaki kutular insan tarafından denenir; eski agent/test sonucu bunları işaretlemez.
+
+- [ ] Mevcut 8000 App'inde giriş yap; New project veya kayıtlı projeyi aç. AI design görünsün; Try demo'da hesap/AI kontrolleri bulunmasın.
+- [ ] ChatGPT ile giriş başlat; Continue in browser yalnız gerçek kullanıcı basışıyla açılsın. Gerçek hesabı bağla, Check connection ile sonucu gör. Claude'un resmi tarayıcı akışını da dene; URL yokken sahte bağlantı bulunmasın.
+- [ ] 1. Account'ta gerçek ChatGPT/Claude etiketini ve 2. Model'de o hesabın gerçek modellerini ayrı seç. Hesap değişince önceki model temizlensin; eksik seçim/bekleme nedeni prompt yanında yazsın.
+- [ ] Cancel sign-in yanıt gelmeden başarı demesin. Bağlanma yarışı varsa iptal doğrulanamadı bilgisi ve yenilenen gerçek hesap listesi görünsün. Disconnect uzak revoke doğrulanmadığında bunu saklamasın.
+- [ ] Prompt gir, Generate proposal'a bas. Queued/running durum Refresh status'a basmadan ilerlesin; elle Refresh status da çalışsın. Hata gerçek nedeni göstersin, olmayan hesap/model/kota üretilmesin.
+- [ ] Öneri gelmeden belge değişmesin. Apply proposal uygulasın; tek Undo önceki belgeyi, Redo öneriyi getirsin. Save now ve tekrar açma aynı kaynağı göstersin.
+- [ ] Öneri beklerken property/page/seçimi değiştir; Undo ile geri dönsen de eski Apply engellensin. Generation sırasında paneli kapat/projeden ayrıl; geç yanıt belgeyi değiştirmesin ve sorgulama dursun.
+- [ ] Gerçek hesapla iki farklı modeli ayrı dene; hata/izin/kota sonucunu olduğu gibi kaydet. Aboneliğin her model, bulut veya ticari kullanım hakkını garanti ettiği varsayılmasın.
+- [ ] Export → Download ZIP URL indirmesi ve Web/macOS/iOS yayın seçimleri AI eklenmesinden sonra korunsun.

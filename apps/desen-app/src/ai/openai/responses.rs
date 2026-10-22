@@ -1,0 +1,389 @@
+use std::collections::{BTreeSet, VecDeque};
+use std::io::{BufRead, BufReader, Read};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
+use std::time::Instant;
+
+use super::network::{self, Request};
+use super::{ChatGpt, Failure, FailureKind, Json, Provider, Transport, fail, object, parse, text, text_at};
+use crate::ai::{EditorLease, Generation, ProviderEvent};
+
+const NAMESPACE: &str = "desen";
+const TOOL: &str = "desen_authoring";
+
+struct Cancellation {
+    job: Arc<AtomicBool>,
+    auth: Arc<AtomicBool>,
+    auth_deadline: Instant,
+    editor: EditorLease,
+}
+
+pub(super) struct Stream {
+    owner: ChatGpt,
+    connection: String,
+    connection_cancelled: Arc<AtomicBool>,
+    model: Option<String>,
+    cancellation: Option<Cancellation>,
+    input: Vec<Json>,
+    instructions: String,
+    events: VecDeque<ProviderEvent>,
+    outstanding: BTreeSet<String>,
+    seen: BTreeSet<String>,
+    reader: Option<Sse>,
+    response_head: Option<(u16, Option<String>)>,
+    total_bytes: usize,
+    total_events: usize,
+    finished: bool,
+}
+
+impl Stream {
+    pub fn new(owner: ChatGpt, connection: String, connection_cancelled: Arc<AtomicBool>) -> Self {
+        Self {
+            owner,
+            connection,
+            connection_cancelled,
+            model: None,
+            cancellation: None,
+            input: Vec::new(),
+            instructions: String::new(),
+            events: VecDeque::new(),
+            outstanding: BTreeSet::new(),
+            seen: BTreeSet::new(),
+            reader: None,
+            response_head: None,
+            total_bytes: 0,
+            total_events: 0,
+            finished: false,
+        }
+    }
+    fn active(&self) -> Result<(), Failure> {
+        if self.finished
+            || self.connection_cancelled.load(Ordering::Acquire)
+            || self.cancellation.as_ref().is_some_and(|cancel| {
+                cancel.job.load(Ordering::Acquire)
+                    || cancel.auth.load(Ordering::Acquire)
+                    || Instant::now() >= cancel.auth_deadline
+                    || cancel.editor.is_cancelled()
+            })
+        {
+            Err(fail(FailureKind::InvalidState))
+        } else {
+            Ok(())
+        }
+    }
+    fn send(&mut self) -> Result<(), Failure> {
+        self.active()?;
+        self.response_head = None;
+        let record = self.owner.access(&self.connection)?;
+        self.active()?;
+        let token = record.tokens.as_ref().ok_or_else(|| fail(FailureKind::Reauthentication))?;
+        let body = object(vec![
+            ("model", text(self.model.as_deref().ok_or_else(|| fail(FailureKind::InvalidState))?)),
+            ("store", Json::Bool(false)),
+            ("stream", Json::Bool(true)),
+            ("instructions", text(&self.instructions)),
+            ("input", Json::Array(self.input.clone())),
+            ("include", Json::Array(vec![text("reasoning.encrypted_content")])),
+            (
+                "tools",
+                Json::Array(vec![object(vec![
+                    ("type", text("namespace")),
+                    ("name", text(NAMESPACE)),
+                    ("description", text("Inspect and edit the current Desen document.")),
+                    (
+                        "tools",
+                        Json::Array(vec![object(vec![
+                            ("type", text("function")),
+                            ("name", text(TOOL)),
+                            (
+                                "description",
+                                text(
+                                    "Call the already-open Desen authoring Session with one API v1 JSON request. Read capabilities and inspect; edit through existing commands or typed builders and apply the resulting proposal.",
+                                ),
+                            ),
+                            ("strict", Json::Bool(true)),
+                            (
+                                "parameters",
+                                object(vec![
+                                    ("type", text("object")),
+                                    (
+                                        "properties",
+                                        object(vec![(
+                                            "request",
+                                            object(vec![
+                                                ("type", text("string")),
+                                                (
+                                                    "description",
+                                                    text(
+                                                        "A complete JSON request object for Desen authoring API version 1.",
+                                                    ),
+                                                ),
+                                            ]),
+                                        )]),
+                                    ),
+                                    ("required", Json::Array(vec![text("request")])),
+                                    ("additionalProperties", Json::Bool(false)),
+                                ]),
+                            ),
+                        ])]),
+                    ),
+                ])]),
+            ),
+        ]);
+        if body.to_text().len() > self.owner.0.config.limits.body_bytes {
+            return Err(fail(FailureKind::ResourceLimit));
+        }
+        let mut request = Request::get(network::RESPONSES);
+        request.bearer = Some(token.access.clone());
+        request.json = Some(body);
+        let mut response = self.owner.0.network.send(request)?;
+        self.response_head = Some((response.status, response.request_id.clone()));
+        self.active().map_err(|failure| self.with_response_head(failure))?;
+        if response.status != 200 {
+            let bytes = network::bytes(&mut response, self.owner.0.config.limits.body_bytes)
+                .map_err(|failure| self.with_response_head(failure))?;
+            return Err(network::provider_error(
+                response.status,
+                response.request_id,
+                parse(&bytes).ok().as_ref(),
+            ));
+        }
+        if !response.content_type.eq_ignore_ascii_case("text/event-stream") {
+            return Err(self.with_response_head(fail(FailureKind::ProviderFailure)));
+        }
+        self.reader = Some(Sse::new(response.body));
+        Ok(())
+    }
+    fn completed(&mut self, event: &Json) -> Result<(), Failure> {
+        let response = event.get("response").ok_or_else(|| fail(FailureKind::ProviderFailure))?;
+        if response.get("status") != Some(&text("completed")) {
+            return Err(fail(FailureKind::ProviderFailure));
+        }
+        let Some(Json::Array(output)) = response.get("output") else {
+            return Err(fail(FailureKind::ProviderFailure));
+        };
+        let mut queued = VecDeque::new();
+        for item in output {
+            if item.get("type") == Some(&text("function_call")) {
+                if item.get("namespace") != Some(&text(NAMESPACE)) || item.get("name") != Some(&text(TOOL)) {
+                    return Err(fail(FailureKind::InvalidProposal));
+                }
+                let id = text_at(item, "call_id")?.to_owned();
+                if !self.seen.insert(id.clone()) {
+                    return Err(fail(FailureKind::InvalidProposal));
+                }
+                let args = parse(text_at(item, "arguments")?.as_bytes())?;
+                let Json::Object(fields) = &args else {
+                    return Err(fail(FailureKind::InvalidProposal));
+                };
+                if fields.len() != 1 {
+                    return Err(fail(FailureKind::InvalidProposal));
+                }
+                let request = desen_core::authoring::parse_request(text_at(&args, "request")?.as_bytes())
+                    .map_err(|_| fail(FailureKind::InvalidProposal))?;
+                if !matches!(request, Json::Object(_)) {
+                    return Err(fail(FailureKind::InvalidProposal));
+                }
+                self.outstanding.insert(id.clone());
+                queued.push_back(ProviderEvent::ToolCall { id, request });
+            }
+        }
+        self.input.extend(output.iter().cloned());
+        self.budget()?;
+        if queued.is_empty() {
+            queued.push_back(ProviderEvent::Completed);
+        }
+        self.events = queued;
+        self.reader = None;
+        Ok(())
+    }
+    fn with_response_head(&self, mut failure: Failure) -> Failure {
+        if let Some((status, request_id)) = &self.response_head {
+            failure.http_status.get_or_insert(*status);
+            if failure.request_id.is_none() {
+                failure.request_id = request_id.clone();
+            }
+        }
+        failure
+    }
+    fn budget(&self) -> Result<(), Failure> {
+        if Json::Array(self.input.clone()).to_text().len() > self.owner.0.config.limits.body_bytes
+            || self.seen.len() > self.owner.0.config.limits.events
+        {
+            Err(fail(FailureKind::ResourceLimit))
+        } else {
+            Ok(())
+        }
+    }
+}
+
+impl Transport for Stream {
+    fn authorize(&mut self, account: &str, connection: &str, model: &str) -> Result<Provider, Failure> {
+        self.active()?;
+        self.owner.owner(account)?;
+        if connection != self.connection {
+            return Err(fail(FailureKind::Missing));
+        }
+        let (_, models) = self.owner.catalog(connection)?;
+        self.active()?;
+        if !models.iter().any(|candidate| candidate.id == model) {
+            return Err(fail(FailureKind::ModelUnavailable));
+        }
+        if self.model.as_ref().is_some_and(|previous| previous != model) {
+            return Err(fail(FailureKind::Permission));
+        }
+        self.model = Some(model.into());
+        Ok(Provider::ChatGpt)
+    }
+    fn begin(&mut self, generation: Generation<'_>) -> Result<(), Failure> {
+        self.owner.owner(generation.account)?;
+        if self.cancellation.is_some()
+            || generation.connection != self.connection
+            || self.model.as_deref() != Some(generation.model)
+            || generation.is_cancelled()
+        {
+            return Err(fail(FailureKind::InvalidState));
+        }
+        self.cancellation = Some(Cancellation {
+            job: generation.cancelled,
+            auth: generation.auth_cancelled,
+            auth_deadline: generation.auth_deadline,
+            editor: generation.editor_lease,
+        });
+        self.instructions = format!(
+            "You edit a Desen design using only the desen namespace's desen_authoring tool. The document is already open; never open or replace it. Call capabilities to discover supported operations and inspect for current context. The starting authoring revision is {}. Use expected_revision on edits. Apply accepted changes inside the private authoring Session; the human will receive and approve the resulting typed command proposal. Preserve the user's source, assets and notes. Finish only when the requested design is complete. Final prose alone does not edit the design.",
+            generation.authoring_revision
+        );
+        let context =
+            object(vec![("prompt", text(generation.prompt)), ("snapshot", generation.snapshot.clone())]);
+        self.input.push(object(vec![("role", text("user")), ("content", text(&context.to_text()))]));
+        self.send()
+    }
+    fn next(&mut self) -> Result<Option<ProviderEvent>, Failure> {
+        let result = (|| {
+            loop {
+                self.active()?;
+                if let Some(event) = self.events.pop_front() {
+                    if matches!(event, ProviderEvent::Completed) {
+                        self.finished = true;
+                    }
+                    return Ok(Some(event));
+                }
+                if self.reader.is_none() {
+                    if self.cancellation.is_none() || !self.outstanding.is_empty() {
+                        return Err(fail(FailureKind::InvalidState));
+                    }
+                    self.send()?;
+                }
+                let remaining = self
+                    .owner
+                    .0
+                    .config
+                    .limits
+                    .stream_bytes
+                    .checked_sub(self.total_bytes)
+                    .ok_or_else(|| fail(FailureKind::ResourceLimit))?;
+                let reader = self.reader.as_mut().ok_or_else(|| fail(FailureKind::InterruptedStream))?;
+                let before = reader.bytes;
+                let event = reader.next(remaining, self.owner.0.config.limits.body_bytes)?;
+                self.total_bytes = self.total_bytes.saturating_add(reader.bytes.saturating_sub(before));
+                self.total_events = self.total_events.saturating_add(1);
+                self.active()?;
+                if self.total_events > self.owner.0.config.limits.events {
+                    return Err(fail(FailureKind::ResourceLimit));
+                }
+                match text_at(&event, "type")? {
+                    "response.completed" => self.completed(&event)?,
+                    "response.failed" | "error" => {
+                        let error = event.get("response").unwrap_or(&event);
+                        return Err(network::provider_error(200, None, Some(error)));
+                    }
+                    "response.incomplete" => return Err(fail(FailureKind::IncompleteResponse)),
+                    _ => {}
+                }
+            }
+        })();
+        result.map_err(|failure| self.with_response_head(failure))
+    }
+    fn tool_result(&mut self, id: &str, response: &Json) -> Result<(), Failure> {
+        self.active()?;
+        if !self.outstanding.remove(id) {
+            return Err(fail(FailureKind::InvalidState));
+        }
+        self.input.push(object(vec![
+            ("type", text("function_call_output")),
+            ("name", text(TOOL)),
+            ("namespace", text(NAMESPACE)),
+            ("call_id", text(id)),
+            ("output", text(&response.to_text())),
+        ]));
+        self.budget()
+    }
+    fn cancel(&mut self) -> Result<(), Failure> {
+        self.finished = true;
+        self.reader = None;
+        self.events.clear();
+        self.input.clear();
+        Ok(())
+    }
+}
+
+pub(super) struct Sse {
+    reader: BufReader<Box<dyn Read + Send>>,
+    pub bytes: usize,
+}
+
+impl Sse {
+    pub fn new(reader: Box<dyn Read + Send>) -> Self {
+        Self { reader: BufReader::new(reader), bytes: 0 }
+    }
+    pub fn next(&mut self, remaining: usize, event_limit: usize) -> Result<Json, Failure> {
+        let start = self.bytes;
+        let mut data = Vec::new();
+        loop {
+            let left = remaining
+                .checked_sub(self.bytes.saturating_sub(start))
+                .ok_or_else(|| fail(FailureKind::ResourceLimit))?;
+            let mut line = Vec::new();
+            let read = self
+                .reader
+                .by_ref()
+                .take(left as u64 + 1)
+                .read_until(b'\n', &mut line)
+                .map_err(|_| fail(FailureKind::Network))?;
+            self.bytes = self.bytes.saturating_add(read);
+            if read > left {
+                return Err(fail(FailureKind::ResourceLimit));
+            }
+            if read == 0 {
+                return Err(fail(FailureKind::InterruptedStream));
+            }
+            if line.last() == Some(&b'\n') {
+                line.pop();
+            }
+            if line.last() == Some(&b'\r') {
+                line.pop();
+            }
+            if line.is_empty() {
+                if data.is_empty() {
+                    continue;
+                }
+                return parse(&data);
+            }
+            if let Some(mut value) = line.strip_prefix(b"data:") {
+                if value.first() == Some(&b' ') {
+                    value = &value[1..];
+                }
+                if data.len().saturating_add(value.len()).saturating_add(1) > event_limit {
+                    return Err(fail(FailureKind::ResourceLimit));
+                }
+                if !data.is_empty() {
+                    data.push(b'\n');
+                }
+                data.extend_from_slice(value);
+            }
+        }
+    }
+}

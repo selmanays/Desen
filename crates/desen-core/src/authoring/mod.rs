@@ -1,0 +1,503 @@
+//! A versioned, in-memory boundary over the existing document and editor.
+//!
+//! [`Session::handle_json`] accepts one request and returns one JSON response;
+//! transports retain a session across requests. It never reads or writes a
+//! file, account or history. Protocol details are in this module's `wire.rs`.
+//! Accepted commands use `run-command` or `run-commands` unchanged. Revision
+//! guards protect the document and the command's page/selection context.
+
+mod builder;
+mod options;
+mod wire;
+
+#[cfg(test)]
+mod tests;
+
+use std::collections::BTreeMap;
+
+use crate::base::json::Json;
+use crate::compile::Program;
+use crate::diag::{Diagnostic, sort_and_dedup};
+use crate::editor::{self, Command, Editor, Page, ThingRef};
+use crate::eval::package_map::{package_value, with_package_from, written_value};
+use crate::syntax::document::Content;
+use crate::syntax::{self, lines::print_package};
+use crate::value::Value;
+
+use wire::{Error, Result, object, text};
+
+/// Authoring protocol version; independent of language and shell wire versions.
+pub const API_VERSION: u32 = 1;
+
+/// Maximum encoded request bytes, before JSON parsing. This protocol budget is
+/// the maximum UTF-8 byte length of one engine text; package limits still apply.
+pub const MAX_REQUEST_BYTES: usize = crate::eval::limits::TEXT_CODE_POINTS * 4;
+
+/// Reads bounded UTF-8 JSON without rounding a transport ID into a valid one.
+/// Adapters parsing untrusted text use this before handing the request to
+/// `Session::handle`, which validates its schema and executes it.
+pub fn parse_request(input: &[u8]) -> std::result::Result<Json, String> {
+    read_request(input).map_err(|error| error.message)
+}
+
+fn read_request(input: &[u8]) -> wire::Result<Json> {
+    if input.len() > MAX_REQUEST_BYTES {
+        Err(wire::Error::new("request-too-large", "The authoring request exceeds its byte budget."))
+    } else {
+        wire::read_request(input)
+    }
+}
+
+/// One accepted editor transaction and the exact context passed to the general
+/// command function. This is a replay record, not saved designer history.
+#[derive(Debug, Clone)]
+pub struct CommandTransaction {
+    pub commands: Value,
+    pub page: Option<String>,
+    pub selection: Option<String>,
+    pub atomic: bool,
+}
+
+impl CommandTransaction {
+    /// The same command transport accepted by this API. Values and type nodes
+    /// keep their canonical source tags so symbols cannot become plain text.
+    pub fn to_json(&self) -> std::result::Result<Json, String> {
+        let commands = wire::commands_json(&self.commands).map_err(|error| error.message)?;
+        Ok(object(vec![
+            ("commands", commands),
+            ("page", self.page.as_deref().map_or(Json::Null, text)),
+            ("selection", self.selection.as_deref().map_or(Json::Null, text)),
+            ("atomic", Json::Bool(self.atomic)),
+        ]))
+    }
+}
+
+const METHODS: &[&str] = &[
+    "capabilities",
+    "open",
+    "inspect",
+    "check",
+    "format",
+    "options",
+    "complete",
+    "value-controls",
+    "builder-start",
+    "builder-answer",
+    "builder-finish",
+    "preview",
+    "apply",
+];
+
+#[derive(Clone)]
+struct Document {
+    value: Value,
+    page: Option<String>,
+    selection: Option<String>,
+    /// The package reader ignores these; snapshots still preserve their bytes.
+    hidden: BTreeMap<String, Content>,
+    transaction: Option<CommandTransaction>,
+}
+
+struct Proposal {
+    token: String,
+    revision: u64,
+    document: Document,
+}
+
+/// One owner of an accepted document. A host must route human and model edits
+/// through the same owner for revision comparison to protect the live document.
+/// A standalone CLI session cannot protect a separate running App session.
+#[derive(Default)]
+pub struct Session {
+    document: Option<Document>,
+    revision: u64,
+    proposal_sequence: u64,
+    builder_sequence: u64,
+    builder: Option<builder::State>,
+    /// Only the latest preview is retained, bounding retained candidate memory.
+    proposal: Option<Proposal>,
+    applied: Option<CommandTransaction>,
+}
+
+impl Session {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The current document value, shared with the general document functions.
+    pub fn document(&self) -> Option<&Value> {
+        self.document.as_ref().map(|document| &document.value)
+    }
+
+    /// Opaque within this session. Clients copy it; they do not increment it.
+    pub fn revision(&self) -> Option<String> {
+        self.document.as_ref().map(|_| self.revision.to_string())
+    }
+
+    /// Takes the latest successfully applied transaction. Failed requests and
+    /// previews do not replace it; open resets it. Retention is bounded to one.
+    pub fn take_applied_transaction(&mut self) -> Option<CommandTransaction> {
+        self.applied.take()
+    }
+
+    /// Handles UTF-8 JSON with the same byte budget as a streaming transport.
+    /// Invalid, oversized and non-UTF-8 input never changes session state.
+    pub fn handle_bytes(&mut self, input: &[u8]) -> String {
+        match read_request(input) {
+            Ok(request) => self.handle(&request).to_text(),
+            Err(error) => self.response(Json::Null, Err(error)).to_text(),
+        }
+    }
+
+    /// Handles exactly one JSON request, returning a single-line JSON response.
+    pub fn handle_json(&mut self, input: &str) -> String {
+        self.handle_bytes(input.as_bytes())
+    }
+
+    /// Handles an already parsed request. It is validated before execution.
+    /// A caller parsing untrusted bytes must also preserve and validate the
+    /// numeric ID's source spelling; `handle_bytes` checks it before execution.
+    pub fn handle(&mut self, request: &Json) -> Json {
+        let id = match wire::request_id(request) {
+            Ok(id) => id,
+            Err(error) => return self.response(Json::Null, Err(error)),
+        };
+        let result = wire::validate_request(request).and_then(|()| self.execute(request));
+        self.response(id, result)
+    }
+
+    fn response(&self, id: Json, result: Result<Json>) -> Json {
+        let mut fields = vec![
+            ("api", Json::Number(f64::from(API_VERSION))),
+            ("id", id),
+            ("revision", self.revision().as_deref().map_or(Json::Null, text)),
+        ];
+        match result {
+            Ok(result) => fields.extend([("ok", Json::Bool(true)), ("result", result)]),
+            Err(error) => fields.extend([("ok", Json::Bool(false)), ("error", error.json())]),
+        }
+        object(fields)
+    }
+
+    fn execute(&mut self, request: &Json) -> Result<Json> {
+        match wire::required_text(request, "method")? {
+            "capabilities" => Ok(self.capabilities()),
+            "open" => self.open(request),
+            "inspect" | "format" => self.snapshot(),
+            "check" => self.check(),
+            "options" => {
+                let document = self.current()?;
+                let editor = document.editor()?;
+                options::options(&editor, wire::required(request, "query")?)
+            }
+            "complete" => self.complete(request),
+            "builder-start" => self.builder_start(request),
+            "builder-answer" => self.builder_answer(request),
+            "builder-finish" => self.builder_finish(request),
+            "value-controls" => {
+                let document = self.current()?;
+                let target = wire::required_text(request, "target")?;
+                let controls = editor::value_controls(&document.value, target).map_err(Error::eval)?;
+                Ok(object(vec![
+                    ("validity", text("type-candidates")),
+                    ("controls", wire::value_json(&controls)?),
+                ]))
+            }
+            "apply" | "preview" => self.edit(request),
+            _ => Err(Error::new("unsupported-method", "This authoring method is not implemented.")),
+        }
+    }
+
+    fn capabilities(&self) -> Json {
+        let (major, minor, patch) = crate::engine::load::ENGINE_VERSION;
+        object(vec![
+            ("api_version", Json::Number(f64::from(API_VERSION))),
+            ("language", Json::Number(f64::from(syntax::LANGUAGE))),
+            ("engine", text(&format!("{major}.{minor}.{patch}"))),
+            ("max_request_bytes", Json::Number(MAX_REQUEST_BYTES as f64)),
+            ("methods", Json::Array(METHODS.iter().map(|method| text(method)).collect())),
+            (
+                "command_kinds",
+                Json::Array(editor::CommandKind::ALL.iter().map(|kind| text(kind.label())).collect()),
+            ),
+            ("value_input", text("json-or-desen-source")),
+            ("value_builder", text("typed-partial")),
+            ("runtime_support", text("check-current-document")),
+        ])
+    }
+
+    fn current(&self) -> Result<&Document> {
+        self.document.as_ref().ok_or_else(|| Error::new("no-document", "Open a document first."))
+    }
+
+    fn guard(&self, request: &Json) -> Result<()> {
+        self.current()?;
+        let expected = wire::required_text(request, "expected_revision")?;
+        if expected != self.revision.to_string() {
+            return Err(Error::new(
+                "stale-revision",
+                "The document changed; read it and renew the proposal.",
+            ));
+        }
+        Ok(())
+    }
+
+    fn open(&mut self, request: &Json) -> Result<Json> {
+        if self.document.is_some() {
+            self.guard(request)?;
+        } else if request.get("expected_revision").is_some() {
+            return Err(Error::new("no-document", "A new session has no document revision."));
+        }
+        let files = wire::read_files(wire::required(request, "files")?)?;
+        let hidden = files
+            .iter()
+            .filter(|(path, _)| path.split('/').any(|part| part.starts_with('.')))
+            .cloned()
+            .collect();
+        let folder = syntax::read_folder(files, &[]);
+        if !folder.has_manifest || !folder.diagnostics.is_empty() {
+            return Err(Error::diagnostics(
+                "parse-failed",
+                "The package could not be opened without losing unparsed files.",
+                folder.diagnostics,
+            ));
+        }
+        let editor = Editor::new(&folder.package);
+        let document = Document {
+            value: package_value(&folder),
+            page: editor.page().map(Page::file),
+            selection: None,
+            hidden,
+            transaction: None,
+        };
+        // Build the complete response before replacing the accepted document.
+        let snapshot = document.snapshot()?;
+        self.advance()?;
+        self.document = Some(document);
+        Ok(snapshot)
+    }
+
+    fn snapshot(&self) -> Result<Json> {
+        self.current()?.snapshot()
+    }
+
+    fn check(&self) -> Result<Json> {
+        let written = written_value(&self.current()?.value).map_err(Error::unfit)?;
+        let mut diagnostics = crate::check::check_package(&written.package);
+        let unsupported = Program::unimplemented(&written.package);
+        sort_and_dedup(&mut diagnostics);
+        Ok(object(vec![
+            ("valid", Json::Bool(!diagnostics.iter().any(Diagnostic::is_error))),
+            ("runnable", Json::Bool(!diagnostics.iter().any(Diagnostic::is_error) && unsupported.is_empty())),
+            ("diagnostics", wire::diagnostics_json(&diagnostics)),
+            ("unsupported", wire::diagnostics_json(&unsupported)),
+        ]))
+    }
+
+    fn advance(&mut self) -> Result<()> {
+        self.revision = self.revision.checked_add(1).ok_or_else(|| {
+            Error::new("revision-exhausted", "This session cannot accept another revision.")
+        })?;
+        self.proposal = None;
+        self.builder = None;
+        self.applied = None;
+        Ok(())
+    }
+
+    fn complete(&mut self, request: &Json) -> Result<Json> {
+        self.guard(request)?;
+        let current = self.current()?;
+        let input = wire::required_text(request, "input")?;
+        let source = wire::required_text(request, "text")?;
+        crate::eval::limits::check_text(source).map_err(Error::eval)?;
+        let editor = current.editor()?;
+        let command = options::complete(&editor, wire::required(request, "query")?, input, source)?;
+        let next = editor.apply(&command).map_err(Error::rejection)?;
+        let Value::Record(original) = &current.value else {
+            return Err(Error::new("internal-error", "The accepted document is not a record."));
+        };
+        let written = written_value(&current.value).map_err(Error::unfit)?;
+        let candidate = Document {
+            value: with_package_from(original, Some(&written.package), next.document()),
+            page: next.page().map(Page::file),
+            selection: next.selection().map(ThingRef::identity),
+            hidden: current.hidden.clone(),
+            transaction: Some(CommandTransaction {
+                commands: Value::list(vec![editor::command_value(&command)]),
+                page: current.page.clone(),
+                selection: current.selection.clone(),
+                atomic: false,
+            }),
+        };
+        self.preview_candidate(candidate)
+    }
+
+    fn preview_candidate(&mut self, document: Document) -> Result<Json> {
+        let snapshot = document.snapshot()?;
+        let sequence = self.proposal_sequence.checked_add(1).ok_or_else(|| {
+            Error::new("revision-exhausted", "This session cannot preview another proposal.")
+        })?;
+        let token = format!("p{sequence}");
+        self.proposal_sequence = sequence;
+        self.proposal = Some(Proposal { token: token.clone(), revision: self.revision, document });
+        Ok(object(vec![("proposal", text(&token)), ("snapshot", snapshot)]))
+    }
+
+    fn edit(&mut self, request: &Json) -> Result<Json> {
+        self.guard(request)?;
+        let preview = wire::required_text(request, "method")? == "preview";
+        if let Some(token) = wire::optional_text(request, "proposal")? {
+            if preview
+                || request.get("commands").is_some()
+                || request.get("atomic").is_some()
+                || request.get("page").is_some()
+                || request.get("selection").is_some()
+            {
+                return Err(Error::new("invalid-request", "Apply a preview token without command fields."));
+            }
+            let proposal = self.proposal.as_ref().filter(|p| p.token == token).ok_or_else(|| {
+                Error::new("unknown-proposal", "The proposal is not this session's latest preview.")
+            })?;
+            if proposal.revision != self.revision {
+                return Err(Error::new("stale-revision", "The preview was made from an older document."));
+            }
+            let candidate = proposal.document.clone();
+            return self.accept(candidate);
+        }
+        let candidate = self.candidate(request)?;
+        if preview { self.preview_candidate(candidate) } else { self.accept(candidate) }
+    }
+
+    fn accept(&mut self, mut candidate: Document) -> Result<Json> {
+        let snapshot = candidate.snapshot()?;
+        let transaction = candidate.transaction.take();
+        let current = self.current()?;
+        if !candidate.value.same(&current.value)
+            || candidate.page != current.page
+            || candidate.selection != current.selection
+        {
+            self.advance()?;
+            self.document = Some(candidate);
+        } else {
+            self.proposal = None;
+        }
+        self.applied = transaction;
+        Ok(snapshot)
+    }
+
+    fn candidate(&self, request: &Json) -> Result<Document> {
+        let current = self.current()?;
+        let commands = wire::read_commands(wire::required(request, "commands")?)?;
+        let atomic = wire::optional_bool(request, "atomic")?.unwrap_or(true);
+        let page = wire::optional_context(request, "page", current.page.as_deref())?;
+        let selection = wire::optional_context(request, "selection", current.selection.as_deref())?;
+        current.run_commands(&commands, atomic, selection.as_ref(), page.as_ref())
+    }
+}
+
+impl Document {
+    fn run_commands(
+        &self,
+        commands: &Value,
+        atomic: bool,
+        selection: Option<&Value>,
+        page: Option<&Value>,
+    ) -> Result<Document> {
+        let (outcome, _) = if atomic {
+            editor::run_commands(&self.value, commands, selection, page)
+        } else {
+            let Value::List(items) = commands else {
+                return Err(Error::new("invalid-request", "Commands must be a list."));
+            };
+            if items.len() != 1 {
+                return Err(Error::new("invalid-request", "A non-atomic request needs exactly one command."));
+            }
+            editor::run_command(&self.value, &items[0], selection, page)
+        }
+        .map_err(Error::eval)?;
+        let Value::Record(outcome) = outcome else {
+            return Err(Error::new("internal-error", "The editor did not return a command outcome."));
+        };
+        if let Some(Value::Text(refusal)) = outcome.get("refusal") {
+            let diagnostics = outcome
+                .get("diagnostics")
+                .map(wire::value_json)
+                .transpose()?
+                .unwrap_or(Json::Array(Vec::new()));
+            let draft = outcome
+                .get("draft")
+                .filter(|value| !value.is_none())
+                .map(|value| {
+                    Document {
+                        value: value.clone(),
+                        page: self.page.clone(),
+                        selection: self.selection.clone(),
+                        hidden: self.hidden.clone(),
+                        transaction: None,
+                    }
+                    .snapshot()
+                })
+                .transpose()?;
+            return Err(Error { code: "command-refused", message: refusal.to_string(), diagnostics, draft });
+        }
+        let optional_text = |field| match outcome.get(field) {
+            Some(Value::Text(text)) => Some(text.to_string()),
+            _ => None,
+        };
+        let value = outcome
+            .get("document")
+            .cloned()
+            .ok_or_else(|| Error::new("internal-error", "The editor returned no document."))?;
+        Ok(Document {
+            value,
+            page: optional_text("page"),
+            selection: optional_text("selection"),
+            hidden: self.hidden.clone(),
+            transaction: Some(CommandTransaction {
+                commands: commands.clone(),
+                page: page.and_then(|value| match value {
+                    Value::Text(text) => Some(text.to_string()),
+                    _ => None,
+                }),
+                selection: selection.and_then(|value| match value {
+                    Value::Text(text) => Some(text.to_string()),
+                    _ => None,
+                }),
+                atomic,
+            }),
+        })
+    }
+    fn editor(&self) -> Result<Editor> {
+        let written = written_value(&self.value).map_err(Error::unfit)?;
+        let mut editor = Editor::new(&written.package);
+        if let Some(page) = self.page.as_deref().and_then(Page::from_file) {
+            editor = editor.apply(&Command::Open(page)).map_err(Error::rejection)?;
+        }
+        if let Some(selection) = self.selection.as_deref().and_then(ThingRef::from_identity) {
+            editor = editor.apply(&Command::Select(Some(selection))).map_err(Error::rejection)?;
+        }
+        Ok(editor)
+    }
+
+    fn snapshot(&self) -> Result<Json> {
+        let written = written_value(&self.value).map_err(Error::unfit)?;
+        let printed = print_package(&written.package)
+            .ok_or_else(|| Error::new("unprintable-document", "The document has no canonical form."))?;
+        let mut files: BTreeMap<String, Content> = written.files.into_iter().collect();
+        files.extend(printed.files.into_iter().map(|(path, source)| (path, Content::Text(source.into()))));
+        files.extend(self.hidden.clone());
+        Ok(object(vec![
+            ("files", wire::files_json(&files)),
+            (
+                "lines",
+                Json::Object(
+                    printed.lines.into_iter().map(|(identity, line)| (identity, text(&line))).collect(),
+                ),
+            ),
+            ("page", self.page.as_deref().map_or(Json::Null, text)),
+            ("selection", self.selection.as_deref().map_or(Json::Null, text)),
+            ("diagnostics", wire::diagnostics_json(&crate::check::check_package(&written.package))),
+            ("unsupported", wire::diagnostics_json(&Program::unimplemented(&written.package))),
+        ]))
+    }
+}

@@ -6,6 +6,8 @@
 
 use std::process::ExitCode;
 
+mod api;
+mod mcp;
 mod package;
 mod run;
 mod serve;
@@ -27,6 +29,8 @@ fn main() -> ExitCode {
             println!("desen-engine {major}.{minor}.{patch}");
             ExitCode::SUCCESS
         }
+        Some("api") => api::command(&args[1..]),
+        Some("mcp") => mcp::command(&args[1..]),
         Some(command @ ("check" | "fmt")) => package_command(command, &args[1..]),
         Some(command @ ("pull" | "register")) => distribution_command(command, &args[1..]),
         Some("run") => {
@@ -143,6 +147,8 @@ fn package_command(command: &str, args: &[String]) -> ExitCode {
 fn print_usage() {
     println!("usage: desen <command>");
     println!("  --version (product), --engine-version (language compatibility)");
+    println!("  {}", api::USAGE);
+    println!("  {}", mcp::USAGE);
     println!("  {}", package::CHECK_USAGE);
     println!("  {}", package::FMT_USAGE);
     println!("  {}", desen_cli::distribution::PULL_USAGE);

@@ -47,6 +47,40 @@ thing playground
     $resetHistory: boolean = true,
     $identity: text = "desen/project-1",
     $account: User?,
+    $aiProviders: list<AiProviderStatus> = [],
+    $aiConnections: list<AiConnection> = [],
+    $aiLogin: AiLogin?,
+    $aiAuthProvider: (chatgpt | claude)?,
+    $aiAuthenticating: handle<AiLogin>?,
+    $aiAuthChecking: handle<AiLogin>?,
+    $aiAuthCheckLogin: text?,
+    $aiAuthCancelling: handle<none>?,
+    $aiAuthCancelLogin: text?,
+    $aiDisconnecting: handle<AiDisconnectResult>?,
+    $aiDisconnectConnection: text?,
+    $aiAuthError: text?,
+    $aiAuthNotice: text?,
+    $aiCatalog: handle<list<AiConnection>>?,
+    $aiCatalogError: text?,
+    $aiProviderError: text?,
+    $aiConnection: text?,
+    $aiModel: text?,
+    $aiJob: AiStatus?,
+    $aiLease: AiEditorLease?,
+    $aiRenewAfter: time?,
+    $aiIntent: { connection: text, model: text, prompt: text, revision: text, files: PackageFiles, page: text?, selection: text? }?,
+    $aiLoading: handle<list<AiProviderStatus>>?,
+    $aiOpening: handle<AiEditorLease>?,
+    $aiStarting: handle<AiStatus>?,
+    $aiStartEditor: text?,
+    $aiRenewing: handle<AiEditorLease>?,
+    $aiRenewEditor: text?,
+    $aiRequest: handle<AiStatus>?,
+    $aiRequestEditor: text?,
+    $aiClosing: handle<none>?,
+    $aiCloseEditor: text?,
+    $aiCleanupError: text?,
+    $aiError: text?,
     $cloud: Project?,
     $checking: handle<User?>?,
     $creating: handle<Project>?,
@@ -97,13 +131,22 @@ thing playground
   // then the slots, each key row after its path's written members and pending rows. A row's id is its key text; a key
   // row's is its path and key form.
   state.derived: {
+    $aiChosenConnection = find($aiConnections, $connection -> $connection.id == $aiConnection),
+    $aiChosenModel = $aiChosenConnection == none ? none : find($aiChosenConnection.models, $model -> $model.id == $aiModel),
     $projectBusy: boolean = $writing != none or $reading != none or $cloudReading != none or $creating != none or $publishing != none,
-    $dirty: boolean = $document.language == 1 and $document != $savedDocument,
+    $currentFiles: map<text | file> = $document.language == 1 ? format-package($document).files : {},
+    $savedFiles: map<text | file>? = $savedDocument != none and $savedDocument.language == 1 ? format-package($savedDocument).files : none,
+    $dirty: boolean = $document.language == 1 and ($savedFiles == none or count(keys($savedFiles)) == 0 or count(keys($currentFiles)) == 0 or $currentFiles != $savedFiles),
     $saveSource = $cloud != none and $dirty and $saveError == none and not $projectBusy ? $document : none,
     $saveStatus: text = $writing != none ? "Saving…" : $saveError != none ? "Save failed" : $cloud == none ? "Not saved yet" : $dirty ? "Unsaved changes" : "Saved",
     $launch = $document.manifest.options.entry.value,
     $archiveName: text = $published == none ? "" : join([replace($published.identity, "/", "-"), $published.version], "-"),
   }
+  logic.when($aiLease != none and $aiRenewAfter != none and now(16ms) >= $aiRenewAfter): if $aiLease != none and $aiRenewing == none then [
+    set $aiRenewAfter = none,
+    set $aiRenewEditor = $aiLease.id,
+    set $aiRenewing = invoke ai-editor-renew(editor: $aiLease.id),
+  ]
   logic.when($cloud.revision, changes): [
     if $exporting != none then cancel $exporting,
     set $exporting = none,
@@ -121,11 +164,64 @@ thing playground
       set $writing = invoke save-project(project: $cloud.id, revision: $cloud.revision, files: { source: to-map(entries($files), $entry -> $entry.key, $entry -> match $entry.value { text: $entry.value, _: none }), assets: to-map(entries($files), $entry -> $entry.key, $entry -> match $entry.value { file: $entry.value, _: none }) }, label: none),
     ] else set $saveError = "The draft cannot be written yet.",
   ]
-  logic.when($saveSource, changes): set $saveAfter = $saveSource != none ? now() + 500ms : none
+  logic.when($saveSource != none ? $currentFiles : none, changes): set $saveAfter = $saveSource != none ? now() + 500ms : none
+  events.on.ai-auth-close: [
+    let $login = $aiLogin,
+    if $aiAuthenticating != none then cancel $aiAuthenticating,
+    if $aiAuthChecking != none then cancel $aiAuthChecking,
+    if $aiAuthCancelling != none then cancel $aiAuthCancelling,
+    set $aiAuthenticating = none,
+    set $aiAuthChecking = none,
+    set $aiAuthCheckLogin = none,
+    set $aiAuthCancelling = none,
+    set $aiAuthCancelLogin = none,
+    set $aiAuthProvider = none,
+    set $aiLogin = none,
+    if $login != none and $login.phase == pending then invoke ai-auth-cancel(login: $login.id),
+  ]
+  events.on.ai-auth-result: [
+    set $aiLogin = event.login,
+    set $aiAuthError = none,
+    if $aiLogin.phase == connected then [
+      set $aiConnection = none,
+      set $aiModel = none,
+      set $aiAuthNotice = "Account connected. Choose an account and model.",
+      if $aiCatalog != none then cancel $aiCatalog,
+      set $aiCatalogError = none,
+      set $aiCatalog = invoke ai-connections(),
+    ] else if $aiLogin.phase == cancelled then set $aiAuthNotice = "Sign-in cancelled." else if $aiLogin.phase == failed then set $aiAuthError = $aiLogin.failure == none ? "Sign-in failed. Try again." : "Sign-in failed: {$aiLogin.failure.kind}. {$aiLogin.failure.provider-code}",
+  ]
+  events.on.ai-close: [
+    let $lease = $aiLease,
+    set $aiLease = none,
+    set $aiRenewAfter = none,
+    set $aiIntent = none,
+    set $aiJob = none,
+    if $aiOpening != none then cancel $aiOpening,
+    if $aiStarting != none then cancel $aiStarting,
+    if $aiRenewing != none then cancel $aiRenewing,
+    if $aiRequest != none then cancel $aiRequest,
+    set $aiOpening = none,
+    set $aiStarting = none,
+    set $aiStartEditor = none,
+    set $aiRenewing = none,
+    set $aiRenewEditor = none,
+    set $aiRequest = none,
+    set $aiRequestEditor = none,
+    set $aiCloseEditor = none,
+    if $lease != none then [
+      set $aiCleanupError = none,
+      set $aiCloseEditor = $lease.id,
+      set $aiClosing = invoke ai-editor-close(editor: $lease.id),
+    ],
+  ]
+  events.on.ai-disconnect-now: if $aiDisconnectConnection == event.connection and $aiDisconnecting == none then set $aiDisconnecting = invoke ai-disconnect(connection: event.connection)
   events.on.project-files: [
     let $read = parse-package(event.result.files),
     let $errors = filter(concat($read.diagnostics, check($read.document).diagnostics), $d -> $d.severity == error),
     if $read.document.language == 1 and count($read.unparsed) == 0 and ($restoring or event.result.id != none or count($errors) == 0) then [
+      emit ai-close,
+      emit ai-auth-close,
       set $resetWorkspace = true,
       set $resetHistory = not $restoring,
       set $sourceDocument = $read.document,
@@ -163,6 +259,19 @@ thing playground
     set $importing = false,
   ]
   events.on.session-ended: [
+    emit ai-close,
+    emit ai-auth-close,
+    if $aiDisconnecting != none then cancel $aiDisconnecting,
+    set $aiDisconnecting = none,
+    set $aiDisconnectConnection = none,
+    if $aiCatalog != none then cancel $aiCatalog,
+    if $aiLoading != none then cancel $aiLoading,
+    set $aiCatalog = none,
+    set $aiLoading = none,
+    set $aiConnections = [],
+    set $aiProviders = [],
+    set $aiConnection = none,
+    set $aiModel = none,
     if $checking != none then cancel $checking,
     if $creating != none then cancel $creating,
     if $writing != none then cancel $writing,
@@ -217,7 +326,155 @@ thing playground
     each self.navigation.history as $destination do navigate back,
     navigate login replace,
   ]
-  events.custom: [session-ended, project-files: { result: any }]
+  events.custom: [
+    session-ended,
+    project-files: { result: any },
+    ai-close,
+    ai-auth-close,
+    ai-auth-result: { login: AiLogin },
+    ai-disconnect-now: { connection: text },
+  ]
+  network.response($aiAuthCancelling): [
+    if $aiAuthCancelLogin != none and $aiLogin != none and $aiLogin.id == $aiAuthCancelLogin then [
+      set $aiLogin = none,
+      set $aiAuthProvider = none,
+      if event.status == success then [
+        set $aiAuthError = none,
+        set $aiAuthNotice = "Sign-in cancelled.",
+      ] else [
+        set $aiAuthError = event.error.message,
+        set $aiAuthNotice = "Cancellation could not be confirmed. Check your connected accounts.",
+        if $aiCatalog != none then cancel $aiCatalog,
+        set $aiCatalogError = none,
+        set $aiCatalog = invoke ai-connections(),
+      ],
+    ],
+    set $aiAuthCancelling = none,
+    set $aiAuthCancelLogin = none,
+  ]
+  network.response($aiAuthChecking): [
+    if $aiLogin != none and $aiAuthCheckLogin == $aiLogin.id then [
+      if event.status == success and event.result != none and event.result.id == $aiLogin.id and event.result.provider == $aiLogin.provider then emit ai-auth-result { login: event.result },
+      if event.status == error then set $aiAuthError = event.error.message,
+    ],
+    set $aiAuthChecking = none,
+    set $aiAuthCheckLogin = none,
+  ]
+  network.response($aiAuthenticating): [
+    if event.status == success and event.result != none and $aiAuthProvider != none and event.result.provider == $aiAuthProvider then emit ai-auth-result { login: event.result },
+    if event.status == error then set $aiAuthError = event.error.message,
+    set $aiAuthenticating = none,
+  ]
+  network.response($aiCatalog): [
+    if event.status == success then [
+      set $aiConnections = event.result ?? [],
+      set $aiCatalogError = none,
+      let $selected = find($aiConnections, $connection -> $connection.id == $aiConnection),
+      if $selected == none then [
+        set $aiConnection = none,
+        set $aiModel = none,
+      ] else if not some($selected.models, $model -> $model.id == $aiModel) then set $aiModel = none,
+    ],
+    if event.status == error then [
+      set $aiConnections = [],
+      set $aiConnection = none,
+      set $aiModel = none,
+      set $aiCatalogError = event.error.message,
+    ],
+    set $aiCatalog = none,
+  ]
+  network.response($aiClosing): [
+    if event.status == error and $aiCloseEditor != none and $aiLease == none and $aiIntent == none and $aiOpening == none and $aiStarting == none then set $aiCleanupError = "The AI session has ended. Cleanup could not be confirmed.",
+    set $aiClosing = none,
+    set $aiCloseEditor = none,
+  ]
+  network.response($aiDisconnecting): [
+    if event.status == success and $aiDisconnectConnection != none then [
+      set $aiConnection = none,
+      set $aiModel = none,
+      set $aiAuthError = none,
+      set $aiAuthNotice = event.result.remote-confirmed == true ? "Account disconnected." : "Account disconnected from Desen. The provider did not confirm revocation.",
+      if $aiCatalog != none then cancel $aiCatalog,
+      set $aiCatalogError = none,
+      set $aiCatalog = invoke ai-connections(),
+    ],
+    if event.status == error then set $aiAuthError = event.error.message,
+    set $aiDisconnecting = none,
+    set $aiDisconnectConnection = none,
+  ]
+  network.response($aiLoading): [
+    if event.status == success then [
+      set $aiProviders = event.result ?? [],
+      set $aiProviderError = none,
+    ],
+    if event.status == error then [
+      set $aiProviders = [],
+      set $aiProviderError = event.error.code == 503 ? "AI service unavailable (HTTP 503). Try again." : event.error.message,
+    ],
+    set $aiLoading = none,
+  ]
+  network.response($aiOpening): [
+    if event.status == success and event.result != none and $aiIntent != none then [
+      if event.result.lease-ms / 2 * 1ms < 16ms then [
+        set $aiError = "The AI session could not be opened. Try again.",
+        set $aiCloseEditor = event.result.id,
+        set $aiClosing = invoke ai-editor-close(editor: event.result.id),
+        set $aiIntent = none,
+      ] else [
+        let $intent = $aiIntent,
+        set $aiLease = event.result,
+        set $aiRenewAfter = now() + event.result.lease-ms / 2 * 1ms,
+        set $aiStartEditor = event.result.id,
+        set $aiStarting = invoke ai-start(editor: event.result.id, connection: $intent.connection, model: $intent.model, prompt: $intent.prompt, revision: $intent.revision, files: $intent.files, page: $intent.page, selection: $intent.selection),
+        set $aiIntent = none,
+      ],
+    ],
+    if event.status == error then [
+      set $aiError = event.error.message,
+      set $aiIntent = none,
+    ],
+    set $aiOpening = none,
+  ]
+  network.response($aiRenewing): [
+    if $aiLease != none and $aiRenewEditor == $aiLease.id then [
+      if event.status == success and event.result != none and event.result.id == $aiLease.id and event.result.lease-ms / 2 * 1ms >= 16ms then [
+        set $aiLease = event.result,
+        set $aiRenewAfter = now() + event.result.lease-ms / 2 * 1ms,
+      ] else [
+        set $aiError = event.status == error ? event.error.message : "The AI session expired. Start a new generation.",
+        emit ai-close,
+      ],
+    ],
+    set $aiRenewing = none,
+    set $aiRenewEditor = none,
+  ]
+  network.response($aiRequest): [
+    if $aiLease != none and $aiRequestEditor == $aiLease.id then [
+      if event.status == success and event.result != none and event.result.editor == $aiLease.id then [
+        set $aiJob = event.result,
+        set $aiError = none,
+      ],
+      if event.status == error then [
+        set $aiError = event.error.message,
+        if event.error.code == 404 or event.error.kind == unauthorized then emit ai-close,
+      ],
+    ],
+    set $aiRequest = none,
+    set $aiRequestEditor = none,
+  ]
+  network.response($aiStarting): [
+    if $aiLease != none and $aiStartEditor == $aiLease.id then [
+      if event.status == success and event.result != none and event.result.editor == $aiLease.id then [
+        set $aiJob = event.result,
+        set $aiError = none,
+      ] else [
+        set $aiError = event.status == error ? event.error.code == 503 ? "AI service unavailable (HTTP 503). Try again." : event.error.message : "This generation belongs to an earlier editing session. Start a new one.",
+        emit ai-close,
+      ],
+    ],
+    set $aiStarting = none,
+    set $aiStartEditor = none,
+  ]
   network.response($archiving): [
     if event.status == success then set $archiveFile = event.result,
     if event.status == error then [
@@ -340,8 +597,21 @@ thing playground
   navigation.transition: instant
   lifecycle.appear: if $checking == none then [set $checking = invoke current-user()]
   lifecycle.disappear: [
+    emit ai-close,
+    emit ai-auth-close,
+    if $aiDisconnecting != none then cancel $aiDisconnecting,
+    set $aiDisconnecting = none,
+    set $aiDisconnectConnection = none,
+    if $aiLoading != none then cancel $aiLoading,
+    if $aiCatalog != none then cancel $aiCatalog,
+    set $aiLoading = none,
+    set $aiCatalog = none,
     if $checking != none then cancel $checking,
     set $checking = none,
+  ]
+  lifecycle.destroy: [
+    if $aiLease != none then invoke ai-editor-close(editor: $aiLease.id),
+    if $aiLogin != none and $aiLogin.phase == pending then invoke ai-auth-cancel(login: $aiLogin.id),
   ]
   structure.screen: true
   structure.parameters: { $width: number?, $height: number?, $id: text? }
@@ -397,6 +667,7 @@ thing playground
         set $archiving = none,
         set $exportFile = none,
         set $identity = event.identity,
+        emit ai-close,
         set $resetWorkspace = true,
         set $resetHistory = true,
         set $sourceDocument = $started.document,
@@ -489,12 +760,109 @@ thing playground
       structure.instance: tool-button
 
   thing editor
+    aiAuthBusy: $aiAuthenticating != none or $aiAuthChecking != none or $aiAuthCancelling != none or $aiDisconnecting != none
+    aiAuthCancelling: $aiAuthCancelling != none
+    aiAuthError: $aiAuthError
+    aiAuthNotice: $aiAuthNotice
+    aiAuthPending: $aiAuthenticating != none or $aiAuthCancelling != none or $aiLogin.phase == pending
+    aiBusy: $aiLoading != none or $aiCatalog != none or $aiOpening != none or $aiStarting != none or $aiRequest != none or $aiAuthenticating != none or $aiAuthChecking != none or $aiAuthCancelling != none or $aiDisconnecting != none or $aiLogin.phase == pending
+    aiCleanupError: $aiCleanupError
+    aiConnection: $aiConnection
+    aiConnections: $aiConnections
+    aiEditor: $aiLease.id
+    aiEnabled: true
+    aiError: $aiError != none ? $aiError : $aiCatalogError != none ? $aiCatalogError : $aiProviderError
+    aiJob: $aiJob
+    aiLogin: $aiLogin
+    aiModel: $aiModel
+    aiPending: $aiIntent != none or $aiOpening != none or $aiStarting != none
+    aiProviders: $aiProviders
     documentRevision: $sourceRevision
     initialDocument: $sourceDocument
     resetHistory: $resetHistory
     resetWorkspace: $resetWorkspace
     existence.enabled: not $newProjectOpen
     existence.mounted: $account != none
+    events.on.ai-auth-cancel: if $aiAuthCancelling == none then [
+      set $aiAuthError = none,
+      set $aiAuthNotice = none,
+      if $aiAuthenticating != none then cancel $aiAuthenticating,
+      if $aiAuthChecking != none then cancel $aiAuthChecking,
+      set $aiAuthenticating = none,
+      set $aiAuthChecking = none,
+      set $aiAuthCheckLogin = none,
+      if $aiLogin != none and $aiLogin.phase == pending then [
+        set $aiAuthCancelLogin = $aiLogin.id,
+        set $aiAuthCancelling = invoke ai-auth-cancel(login: $aiLogin.id),
+      ] else [
+        set $aiLogin = none,
+        set $aiAuthProvider = none,
+        set $aiAuthNotice = "Cancellation could not be confirmed. Check your connected accounts.",
+        if $aiCatalog != none then cancel $aiCatalog,
+        set $aiCatalogError = none,
+        set $aiCatalog = invoke ai-connections(),
+      ],
+    ]
+    events.on.ai-auth-start: if $aiJob == none and $aiLease == none and $aiIntent == none and $aiOpening == none and $aiStarting == none and $aiAuthenticating == none and $aiAuthChecking == none and $aiAuthCancelling == none and $aiDisconnecting == none and $aiLogin.phase != pending then [
+      set $aiLogin = none,
+      set $aiAuthError = none,
+      set $aiAuthNotice = none,
+      set $aiAuthProvider = event.provider,
+      set $aiAuthenticating = invoke ai-auth-start(provider: event.provider),
+    ]
+    events.on.ai-auth-status: if $aiLogin != none and $aiLogin.phase == pending and $aiAuthChecking == none and $aiAuthCancelling == none then [
+      set $aiAuthError = none,
+      set $aiAuthCheckLogin = $aiLogin.id,
+      set $aiAuthChecking = invoke ai-auth-status(login: $aiLogin.id),
+    ]
+    events.on.ai-cancel: emit ai-close
+    events.on.ai-connection: if $aiJob == none and $aiLease == none and $aiIntent == none and $aiOpening == none and $aiStarting == none and $aiAuthenticating == none and $aiAuthChecking == none and $aiAuthCancelling == none and $aiDisconnecting == none and $aiLogin.phase != pending and some($aiConnections, $connection -> $connection.id == event.id) and $aiConnection != event.id then [
+      set $aiConnection = event.id,
+      set $aiModel = none,
+    ]
+    events.on.ai-disconnect: if $aiChosenConnection != none and $aiDisconnecting == none and $aiAuthenticating == none and $aiAuthChecking == none and $aiAuthCancelling == none and $aiLogin.phase != pending then [
+      let $connection = $aiChosenConnection.id,
+      set $aiAuthError = none,
+      set $aiAuthNotice = none,
+      set $aiDisconnectConnection = $connection,
+      emit ai-close,
+      emit ai-auth-close,
+      emit ai-disconnect-now { connection: $connection },
+    ]
+    events.on.ai-model: if $aiJob == none and $aiLease == none and $aiIntent == none and $aiOpening == none and $aiStarting == none and $aiAuthenticating == none and $aiAuthChecking == none and $aiAuthCancelling == none and $aiDisconnecting == none and $aiLogin.phase != pending and $aiChosenConnection != none and some($aiChosenConnection.models, $model -> $model.id == event.id) then set $aiModel = event.id
+    events.on.ai-providers: [
+      if $aiLoading == none then [
+        set $aiProviderError = none,
+        set $aiLoading = invoke ai-providers(),
+      ],
+      if $aiCatalog == none then [
+        set $aiCatalogError = none,
+        set $aiCatalog = invoke ai-connections(),
+      ],
+    ]
+    events.on.ai-release: [
+      emit ai-close,
+      emit ai-auth-close,
+    ]
+    events.on.ai-start: if $aiChosenConnection != none and $aiChosenModel != none and $aiLease == none and $aiJob == none and $aiOpening == none and $aiStarting == none and $aiAuthenticating == none and $aiAuthChecking == none and $aiAuthCancelling == none and $aiDisconnecting == none and $aiLogin.phase != pending then [
+      set $aiCloseEditor = none,
+      set $aiCleanupError = none,
+      set $aiError = none,
+      set $aiIntent = {
+        connection: $aiChosenConnection.id,
+        model: $aiChosenModel.id,
+        prompt: event.prompt,
+        revision: event.revision,
+        files: event.files,
+        page: event.page,
+        selection: event.selection,
+      },
+      set $aiOpening = invoke ai-editor-open(),
+    ]
+    events.on.ai-status: if $aiLease != none and $aiJob != none and $aiJob.editor == $aiLease.id and $aiRequest == none then [
+      set $aiRequestEditor = $aiLease.id,
+      set $aiRequest = invoke ai-status(job: $aiJob.id, editor: $aiLease.id, revision: event.revision),
+    ]
     events.on.change: set $document = event.document
     structure.instance: editor-workspace
 

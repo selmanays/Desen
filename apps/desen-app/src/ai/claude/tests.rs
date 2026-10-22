@@ -1,0 +1,607 @@
+#![cfg(unix)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::thread;
+
+use super::*;
+use crate::ai::{EditorLease, Generation, Jobs, Limits, Phase, Scope, Start};
+
+const OWNER: &str = "11111111111111111111111111111111";
+
+/// A disk-commit checkpoint: blocking it must not retain metadata's mutex.
+pub(super) struct CommitGate {
+    staged: std::sync::mpsc::Sender<()>,
+    release: Mutex<std::sync::mpsc::Receiver<()>>,
+}
+impl CommitGate {
+    pub(super) fn after_persist(&self) {
+        self.staged.send(()).unwrap();
+        self.release.lock().unwrap().recv().unwrap();
+    }
+}
+
+struct Fixture {
+    root: PathBuf,
+    adapter: ClaudeCode,
+}
+
+impl Fixture {
+    fn new(mode: &str) -> Self {
+        Self::with_limits(mode, limits())
+    }
+
+    fn with_limits(mode: &str, limits: ProcessLimits) -> Self {
+        let root = std::env::temp_dir()
+            .join(format!("desen-claude-test-{}", crate::storage::random_identifier().unwrap()));
+        crate::storage::new_directory(&root).unwrap();
+        let executable = root.join("claude-fixture");
+        let source = SCRIPT.replace("@MODE@", mode);
+        crate::storage::create_file(&executable, source.as_bytes()).unwrap();
+        fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
+        let adapter =
+            ClaudeCode::new(Config { executable, root: root.join("private"), owner: OWNER.into(), limits })
+                .unwrap();
+        Self { root, adapter }
+    }
+
+    fn login(&self) -> (AuthContext, Login) {
+        let context = context("device-one");
+        let login = self.adapter.begin_login(context.clone(), Provider::Claude).unwrap();
+        assert_eq!(login.phase, LoginPhase::Pending);
+        assert!(login.authorization_url.is_none());
+        assert!(login.user_code.is_none());
+        (context, login)
+    }
+
+    fn connected(&self) -> String {
+        let (context, login) = self.login();
+        let status = until(|| {
+            let status = self.adapter.login_status(&context, &login.id).unwrap();
+            (status.phase != LoginPhase::Pending).then_some(status)
+        });
+        assert_eq!(status.phase, LoginPhase::Connected, "{status:?}");
+        status.connection.unwrap()
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        if let Ok(state) = self.adapter.0.state.lock() {
+            for flow in state.flows.values() {
+                flow.cancel.store(true, Ordering::Release);
+            }
+            for record in state.connections.values() {
+                record.revoked.store(true, Ordering::Release);
+            }
+        }
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while (self.adapter.0.processes.load(Ordering::Acquire) != 0
+            || self.adapter.0.login_workers.load(Ordering::Acquire) != 0)
+            && Instant::now() < deadline
+        {
+            thread::sleep(Duration::from_millis(5));
+        }
+        let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
+fn limits() -> ProcessLimits {
+    ProcessLimits {
+        processes: 4,
+        login_flows: 4,
+        connections: 4,
+        frame_bytes: 1 << 20,
+        output_bytes: 2 << 20,
+        frames: 100,
+        operation_timeout: Duration::from_secs(3),
+        login_timeout: Duration::from_secs(4),
+        generation_timeout: Duration::from_secs(5),
+        poll_interval: Duration::from_millis(5),
+    }
+}
+
+fn context(session: &str) -> AuthContext {
+    AuthContext {
+        account: OWNER.into(),
+        session: session.into(),
+        cancelled: Arc::new(AtomicBool::new(false)),
+        deadline: Instant::now() + Duration::from_secs(30),
+    }
+}
+
+fn until<T>(mut condition: impl FnMut() -> Option<T>) -> T {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if let Some(value) = condition() {
+            return value;
+        }
+        assert!(Instant::now() < deadline, "fixture did not reach its expected state");
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn request(connection: &str) -> Start {
+    Start {
+        connection: connection.into(),
+        model: "fixture-discovered-model".into(),
+        prompt: "Change the label".into(),
+        live_revision: "human-1".into(),
+        files: object(vec![
+            (
+                "package.dsn",
+                text(
+                    "desen 1\n\npackage acme/claude-fixture\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: home\n",
+                ),
+            ),
+            (
+                "pages/home.dsn",
+                text(
+                    "page home\nthing home\n  geometry.size.width: 320\n  geometry.size.height: 240\n  structure.screen: true\n  // Preserve the designer note.\n  content.text.value: \"Before\"\n",
+                ),
+            ),
+        ]),
+        page: Some("pages/home.dsn".into()),
+        selection: Some("pages/home.dsn#home".into()),
+    }
+}
+
+#[test]
+fn official_login_is_private_owner_and_session_bound_and_catalog_is_discovered() {
+    let fixture = Fixture::new("success");
+    assert_eq!(fixture.adapter.providers("bob").unwrap_err().kind, FailureKind::Permission);
+    let (context, login) = fixture.login();
+    assert_eq!(
+        fixture.adapter.login_status(&self::context("device-two"), &login.id).unwrap_err().kind,
+        FailureKind::Missing
+    );
+    let status = until(|| {
+        let status = fixture.adapter.login_status(&context, &login.id).unwrap();
+        (status.phase != LoginPhase::Pending).then_some(status)
+    });
+    assert_eq!(status.phase, LoginPhase::Connected, "{status:?}");
+    let id = status.connection.unwrap();
+    assert!(identifier(&id));
+    let connections = fixture.adapter.connections(OWNER).unwrap();
+    assert_eq!(connections.len(), 1);
+    assert_eq!(connections[0].id, id);
+    assert_eq!(connections[0].label, "designer@example.test");
+    assert_eq!(connections[0].models[0].id, "fixture-discovered-model");
+    assert_eq!(connections[0].models[0].label, "Fixture discovered model");
+    assert_eq!(
+        fs::read_to_string(
+            fixture.adapter.0.config.root.join("profiles").join(&id).join("config/environment-proof")
+        )
+        .unwrap(),
+        "private"
+    );
+    let second = ClaudeCode::new(Config {
+        executable: fixture.adapter.0.config.executable.clone(),
+        root: fixture.adapter.0.config.root.clone(),
+        owner: OWNER.into(),
+        limits: limits(),
+    });
+    assert_eq!(second.err().unwrap().kind, FailureKind::Unavailable);
+    assert_eq!(
+        fixture.adapter.cancel_login(&context, &login.id).unwrap_err().kind,
+        FailureKind::InvalidState
+    );
+    assert!(!fixture.adapter.disconnect(OWNER, &id).unwrap().remote_confirmed);
+    assert!(fixture.adapter.connections(OWNER).unwrap().is_empty());
+    assert_eq!(fixture.adapter.transport(OWNER, &id).err().unwrap().kind, FailureKind::Missing);
+}
+
+#[test]
+fn cancelled_or_expired_logins_never_publish_a_late_connection() {
+    for expired in [false, true] {
+        let fixture = Fixture::new("login-block");
+        let (context, login) = fixture.login();
+        if expired {
+            context.cancelled.store(true, Ordering::Release);
+        } else {
+            fixture.adapter.cancel_login(&context, &login.id).unwrap();
+        }
+        until(|| (fixture.adapter.0.processes.load(Ordering::Acquire) == 0).then_some(()));
+        assert!(fixture.adapter.0.state.lock().unwrap().connections.is_empty());
+        assert!(fixture.adapter.connections(OWNER).unwrap().is_empty());
+        if !expired {
+            assert_eq!(
+                fixture.adapter.login_status(&context, &login.id).unwrap().phase,
+                LoginPhase::Cancelled
+            );
+        }
+    }
+}
+
+#[test]
+fn another_device_cannot_prune_an_unobserved_terminal_login() {
+    let fixture = Fixture::new("success");
+    let (context, login) = fixture.login();
+    until(|| {
+        let state = fixture.adapter.0.state.lock().unwrap();
+        let flow = state.flows.get(&login.id).unwrap();
+        (flow.status.phase == LoginPhase::Connected && !flow.busy).then_some(())
+    });
+    let _other = fixture.adapter.begin_login(self::context("device-two"), Provider::Claude).unwrap();
+    let observed = fixture.adapter.login_status(&context, &login.id).unwrap();
+    assert_eq!(observed.phase, LoginPhase::Connected);
+    assert!(observed.connection.is_some());
+}
+
+#[test]
+fn dropping_the_adapter_cancels_and_cleans_its_pending_private_login() {
+    let fixture = Fixture::new("login-block");
+    let adapter = ClaudeCode::new(Config {
+        executable: fixture.adapter.0.config.executable.clone(),
+        root: fixture.root.join("drop-private"),
+        owner: OWNER.into(),
+        limits: limits(),
+    })
+    .unwrap();
+    let inner = adapter.0.clone();
+    adapter.begin_login(context("drop-device"), Provider::Claude).unwrap();
+    until(|| {
+        fs::read_dir(inner.config.root.join("profiles"))
+            .unwrap()
+            .flatten()
+            .any(|entry| entry.path().join("config/login-started").exists())
+            .then_some(())
+    });
+    drop(adapter);
+    assert_eq!(inner.login_workers.load(Ordering::Acquire), 0);
+    assert_eq!(inner.processes.load(Ordering::Acquire), 0);
+    assert_eq!(fs::read_dir(inner.config.root.join("profiles")).unwrap().count(), 0);
+}
+
+#[test]
+fn a_login_expiring_while_commit_waits_cannot_publish_a_connection() {
+    let fixture = Fixture::new("commit-gate");
+    let (context, login) = fixture.login();
+    let profile = until(|| {
+        fs::read_dir(fixture.adapter.0.config.root.join("profiles"))
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.path())
+            .find(|path| path.join("config/initialize-pending").exists())
+    });
+    let mut state = fixture.adapter.0.state.lock().unwrap();
+    state.flows.get_mut(&login.id).unwrap().deadline = Instant::now() - Duration::from_millis(1);
+    fs::write(profile.join("config/release-initialize"), b"").unwrap();
+    until(|| profile.join("config/initialize-sent").exists().then_some(()));
+    drop(state);
+    until(|| {
+        let state = fixture.adapter.0.state.lock().unwrap();
+        let flow = state.flows.get(&login.id).unwrap();
+        (!flow.busy).then_some(())
+    });
+    assert_eq!(fixture.adapter.login_status(&context, &login.id).unwrap().phase, LoginPhase::Cancelled);
+    assert!(fixture.adapter.connections(OWNER).unwrap().is_empty());
+}
+
+#[test]
+fn reauthorization_releases_the_previous_process_under_a_single_slot_policy() {
+    let mut policy = limits();
+    policy.processes = 1;
+    let fixture = Fixture::with_limits("success", policy);
+    let connection = fixture.connected();
+    let mut transport = fixture.adapter.transport(OWNER, &connection).unwrap();
+    for _ in 0..2 {
+        assert_eq!(
+            transport.authorize(OWNER, &connection, "fixture-discovered-model").unwrap(),
+            Provider::Claude
+        );
+        assert_eq!(fixture.adapter.0.processes.load(Ordering::Acquire), 1);
+    }
+    transport.cancel().unwrap();
+    assert_eq!(fixture.adapter.0.processes.load(Ordering::Acquire), 0);
+}
+
+#[test]
+fn status_and_cancel_remain_available_during_a_staged_durable_commit() {
+    let fixture = Fixture::new("success");
+    let (staged_tx, staged_rx) = std::sync::mpsc::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    *fixture.adapter.0.commit_gate.lock().unwrap() =
+        Some(Arc::new(CommitGate { staged: staged_tx, release: Mutex::new(release_rx) }));
+    let (context, login) = fixture.login();
+    staged_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    let connection = fs::read_dir(fixture.adapter.0.config.root.join("connections"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .file_name()
+        .into_string()
+        .unwrap()
+        .trim_end_matches(".json")
+        .to_string();
+    assert!(connection_path(&fixture.adapter.0.config.root, &connection).exists());
+    let adapter = fixture.adapter.clone();
+    let id = login.id.clone();
+    let (reply_tx, reply_rx) = std::sync::mpsc::channel();
+    let worker = thread::spawn(move || {
+        let status = adapter.login_status(&context, &id);
+        let cancel = adapter.cancel_login(&context, &id);
+        reply_tx.send((status, cancel)).unwrap();
+    });
+    let before_release = reply_rx.recv_timeout(Duration::from_secs(1));
+    let durable_cancel = revoked(&fixture.adapter.0.config.root, &connection).unwrap();
+    // Reopen only the nonsecret metadata snapshot at the crash boundary. A
+    // cancelled durable enrollment cannot become usable after a restart.
+    let recovery = fixture.root.join("recovery");
+    crate::storage::new_directory(&recovery).unwrap();
+    for name in ["connections", "revoked", "profiles"] {
+        crate::storage::new_directory(&recovery.join(name)).unwrap();
+    }
+    crate::storage::create_file(&recovery.join("owner"), OWNER.as_bytes()).unwrap();
+    crate::storage::create_file(
+        &connection_path(&recovery, &connection),
+        &crate::storage::read(&connection_path(&fixture.adapter.0.config.root, &connection), 4096).unwrap(),
+    )
+    .unwrap();
+    if durable_cancel {
+        crate::storage::create_file(&recovery.join("revoked").join(&connection), b"").unwrap();
+    }
+    // Release before asserting so a regression cannot strand the fixture.
+    release_tx.send(()).unwrap();
+    worker.join().unwrap();
+    let (status, cancel) = before_release.expect("status/cancel waited for the staged disk commit");
+    assert_eq!(status.unwrap().phase, LoginPhase::Pending);
+    cancel.unwrap();
+    assert!(durable_cancel);
+    let recovered = ClaudeCode::new(Config {
+        executable: fixture.adapter.0.config.executable.clone(),
+        root: recovery,
+        owner: OWNER.into(),
+        limits: limits(),
+    })
+    .unwrap();
+    assert!(recovered.connections(OWNER).unwrap().is_empty());
+    until(|| (fixture.adapter.0.login_workers.load(Ordering::Acquire) == 0).then_some(()));
+    assert!(fixture.adapter.connections(OWNER).unwrap().is_empty());
+    assert!(!connection_path(&fixture.adapter.0.config.root, &connection).exists());
+    assert_eq!(fs::read_dir(fixture.adapter.0.config.root.join("revoked")).unwrap().count(), 0);
+}
+
+#[test]
+fn api_billing_or_missing_real_catalog_never_becomes_a_subscription_connection() {
+    for mode in ["api-key", "managed-key", "third-party", "sdk-billing", "missing-models", "duplicate-models"]
+    {
+        let fixture = Fixture::new(mode);
+        let (context, login) = fixture.login();
+        let status = until(|| {
+            let status = fixture.adapter.login_status(&context, &login.id).unwrap();
+            (status.phase != LoginPhase::Pending).then_some(status)
+        });
+        assert_eq!(status.phase, LoginPhase::Failed, "{mode}: {status:?}");
+        assert!(status.connection.is_none());
+        assert!(fixture.adapter.connections(OWNER).unwrap().is_empty());
+    }
+}
+
+#[test]
+fn sdk_mcp_tools_use_the_workers_existing_authoring_session() {
+    let fixture = Fixture::new("success");
+    let connection = fixture.connected();
+    let mut transport = fixture.adapter.transport(OWNER, &connection).unwrap();
+    let jobs = Jobs::new(Limits { jobs: 2, jobs_per_scope: 2, steps: 32, bytes: 2 << 20 }).unwrap();
+    let scope = Scope::authenticated(OWNER, "editor").unwrap();
+    let queued = jobs.start(&scope, request(&connection), &mut *transport).unwrap();
+    let status = jobs.run(&scope, &queued.id, "human-1", &mut *transport).unwrap();
+    assert_eq!(status.phase, Phase::Completed, "{status:?}");
+    let proposal = status.proposal.unwrap();
+    let page = string(proposal.preview.get("files").unwrap(), "pages/home.dsn").unwrap();
+    assert!(page.contains("\"After\""));
+    assert!(page.contains("// Preserve the designer note."));
+    assert_ne!(proposal.commands, Json::Array(vec![]));
+    let returned = fs::read_to_string(
+        fixture.adapter.0.config.root.join("profiles").join(connection).join("config/tool-response"),
+    )
+    .unwrap();
+    assert!(returned.contains("structuredContent"));
+    assert!(returned.contains("\\\"After\\\""));
+}
+
+#[test]
+fn eof_or_unsafe_nested_ids_never_complete_or_apply_a_proposal() {
+    for mode in ["eof", "unsafe-id"] {
+        let fixture = Fixture::new(mode);
+        let connection = fixture.connected();
+        let mut transport = fixture.adapter.transport(OWNER, &connection).unwrap();
+        let jobs = Jobs::new(Limits { jobs: 2, jobs_per_scope: 2, steps: 32, bytes: 2 << 20 }).unwrap();
+        let scope = Scope::authenticated(OWNER, "editor").unwrap();
+        let queued = jobs.start(&scope, request(&connection), &mut *transport).unwrap();
+        let status = jobs.run(&scope, &queued.id, "human-1", &mut *transport).unwrap();
+        assert_eq!(status.phase, Phase::Failed, "{mode}: {status:?}");
+        assert!(status.proposal.is_none());
+        assert_eq!(status.failure.unwrap().kind, FailureKind::InterruptedStream);
+    }
+}
+
+#[test]
+fn blocked_provider_io_stops_on_cancel_and_releases_the_process_slot() {
+    let fixture = Fixture::new("generation-block");
+    let connection = fixture.connected();
+    let mut transport = fixture.adapter.transport(OWNER, &connection).unwrap();
+    let jobs = Jobs::new(Limits { jobs: 2, jobs_per_scope: 2, steps: 32, bytes: 2 << 20 }).unwrap();
+    let scope = Scope::authenticated(OWNER, "editor").unwrap();
+    let queued = jobs.start(&scope, request(&connection), &mut *transport).unwrap();
+    let running_jobs = jobs.clone();
+    let running_scope = scope.clone();
+    let id = queued.id.clone();
+    let worker = thread::spawn(move || running_jobs.run(&running_scope, &id, "human-1", &mut *transport));
+    let marker =
+        fixture.adapter.0.config.root.join("profiles").join(&connection).join("config/generation-started");
+    until(|| marker.exists().then_some(()));
+    assert!(fixture.adapter.0.processes.load(Ordering::Acquire) > 0);
+    assert_eq!(jobs.cancel(&scope, &queued.id).unwrap().phase, Phase::Cancelled);
+    assert_eq!(worker.join().unwrap().unwrap().phase, Phase::Cancelled);
+    until(|| (fixture.adapter.0.processes.load(Ordering::Acquire) == 0).then_some(()));
+    assert!(jobs.status(&scope, &queued.id, "human-1").unwrap().proposal.is_none());
+}
+
+#[test]
+fn a_generation_deadline_fails_as_timeout_without_revoking_the_connected_account() {
+    let mut policy = limits();
+    policy.generation_timeout = Duration::from_millis(250);
+    let fixture = Fixture::with_limits("generation-block", policy);
+    let connection = fixture.connected();
+    let mut transport = fixture.adapter.transport(OWNER, &connection).unwrap();
+    let jobs = Jobs::new(Limits { jobs: 2, jobs_per_scope: 2, steps: 32, bytes: 2 << 20 }).unwrap();
+    let scope = Scope::authenticated(OWNER, "editor").unwrap();
+    let queued = jobs.start(&scope, request(&connection), &mut *transport).unwrap();
+    let status = jobs.run(&scope, &queued.id, "human-1", &mut *transport).unwrap();
+    assert_eq!(status.phase, Phase::Failed);
+    assert!(status.proposal.is_none());
+    assert_eq!(fixture.adapter.0.processes.load(Ordering::Acquire), 0);
+    let failure = status.failure.unwrap();
+    assert_eq!(format!("{:?}", failure.kind), "Timeout");
+    assert_eq!(failure.http_status, None, "a local deadline is not a provider HTTP response");
+    assert_eq!(failure.provider_code, None);
+    assert_eq!(failure.request_id, None);
+    let catalog = fixture.adapter.connections(OWNER).unwrap();
+    assert_eq!(catalog.len(), 1);
+    assert_eq!(catalog[0].id, connection, "timing out one generation does not revoke its account");
+}
+
+#[test]
+fn a_catalog_operation_deadline_is_timeout_and_releases_the_private_process() {
+    let mut policy = limits();
+    policy.operation_timeout = Duration::from_millis(250);
+    let fixture = Fixture::with_limits("status-block", policy);
+    let connection = fixture.connected();
+    let block = fixture.adapter.0.config.root.join("profiles").join(&connection).join("config/block-status");
+    fs::write(&block, b"").unwrap();
+    let failure = fixture.adapter.connections(OWNER).unwrap_err();
+    fs::remove_file(block).unwrap();
+    assert_eq!(fixture.adapter.0.processes.load(Ordering::Acquire), 0);
+    assert_eq!(format!("{:?}", failure.kind), "Timeout");
+    assert_eq!(failure.http_status, None);
+    assert_eq!(fixture.adapter.connections(OWNER).unwrap()[0].id, connection);
+}
+
+#[test]
+fn blocked_generation_distinguishes_local_cancellation_and_lease_expiry_from_auth_revocation() {
+    for reason in ["job-cancel", "editor-expiry", "auth-cancel", "auth-expiry"] {
+        let fixture = Fixture::new("generation-block");
+        let connection = fixture.connected();
+        let mut transport = fixture.adapter.transport(OWNER, &connection).unwrap();
+        transport.authorize(OWNER, &connection, "fixture-discovered-model").unwrap();
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let auth_cancelled = Arc::new(AtomicBool::new(false));
+        let lease = EditorLease::new(Instant::now() + Duration::from_secs(30));
+        let snapshot = object(vec![]);
+        transport
+            .begin(Generation {
+                account: OWNER,
+                connection: &connection,
+                model: "fixture-discovered-model",
+                prompt: "Fixture request",
+                snapshot: &snapshot,
+                authoring_revision: "2",
+                cancelled: cancelled.clone(),
+                auth_cancelled: auth_cancelled.clone(),
+                auth_deadline: Instant::now()
+                    + if reason == "auth-expiry" {
+                        Duration::from_millis(250)
+                    } else {
+                        Duration::from_secs(30)
+                    },
+                editor_lease: lease.clone(),
+            })
+            .unwrap();
+        let marker = fixture
+            .adapter
+            .0
+            .config
+            .root
+            .join("profiles")
+            .join(&connection)
+            .join("config/generation-started");
+        until(|| marker.exists().then_some(()));
+        let expected = match reason {
+            "job-cancel" => {
+                cancelled.store(true, Ordering::Release);
+                "InvalidState"
+            }
+            "editor-expiry" => {
+                lease.set_deadline(Instant::now() - Duration::from_millis(1));
+                "Missing"
+            }
+            "auth-cancel" => {
+                auth_cancelled.store(true, Ordering::Release);
+                "Reauthentication"
+            }
+            "auth-expiry" => "Reauthentication",
+            _ => unreachable!(),
+        };
+        let failure = transport.next().unwrap_err();
+        transport.cancel().unwrap();
+        assert_eq!(fixture.adapter.0.processes.load(Ordering::Acquire), 0);
+        assert_eq!(format!("{:?}", failure.kind), expected, "{reason}");
+    }
+}
+
+// This is a fake executable, not a provider call. It implements only the
+// public CLI/SDK messages exercised by each test and records no real secrets.
+const SCRIPT: &str = r##"#!/bin/sh
+mode='@MODE@'
+case "$1 $2" in
+  'auth login')
+    : > "$CLAUDE_CONFIG_DIR/login-started"
+    if [ "$mode" = login-block ]; then while :; do /bin/sleep 1; done; fi
+    : > "$CLAUDE_CONFIG_DIR/fixture-ready"
+    exit 0 ;;
+  'auth status')
+    [ -f "$CLAUDE_CONFIG_DIR/fixture-ready" ] || exit 1
+    if [ "$mode" = status-block ] && [ -f "$CLAUDE_CONFIG_DIR/block-status" ]; then
+      while :; do /bin/sleep 1; done
+    fi
+    [ -z "${ANTHROPIC_API_KEY+x}${ANTHROPIC_AUTH_TOKEN+x}${CLAUDE_CODE_OAUTH_TOKEN+x}${CLAUDE_CODE_USE_BEDROCK+x}${CLAUDE_CODE_USE_VERTEX+x}" ] || exit 2
+    [ "$HOME" != / ] && [ "$PWD" != / ] || exit 3
+    printf private > "$CLAUDE_CONFIG_DIR/environment-proof"
+    if [ "$mode" = api-key ]; then
+      printf '%s\n' '{"loggedIn":true,"authMethod":"api_key","email":"designer@example.test"}'
+    elif [ "$mode" = managed-key ]; then
+      printf '%s\n' '{"loggedIn":true,"authMethod":"claude.ai","apiProvider":"firstParty","apiKeySource":"/login managed key","email":"designer@example.test"}'
+    elif [ "$mode" = third-party ]; then
+      printf '%s\n' '{"loggedIn":true,"authMethod":"claude.ai","apiProvider":"bedrock","email":"designer@example.test"}'
+    else
+      printf '%s\n' '{"loggedIn":true,"authMethod":"claude.ai","apiProvider":"firstParty","email":"designer@example.test"}'
+    fi
+    exit 0 ;;
+  'auth logout') /bin/rm -f "$CLAUDE_CONFIG_DIR/fixture-ready"; exit 0 ;;
+esac
+IFS= read -r initialize || exit 1
+id=$(printf '%s' "$initialize" | /usr/bin/sed -n 's/.*"request_id":"\([^"]*\)".*/\1/p')
+models='"models":[{"value":"fixture-discovered-model","displayName":"Fixture discovered model"}]'
+if [ "$mode" = missing-models ]; then models='"commands":[]'; fi
+if [ "$mode" = duplicate-models ]; then models='"models":[{"value":"a","displayName":"A"},{"value":"a","displayName":"B"}]'; fi
+if [ "$mode" = commit-gate ]; then
+  : > "$CLAUDE_CONFIG_DIR/initialize-pending"
+  while [ ! -f "$CLAUDE_CONFIG_DIR/release-initialize" ]; do /bin/sleep 0.01; done
+  : > "$CLAUDE_CONFIG_DIR/initialize-sent"
+fi
+account='"account":{"apiProvider":"firstParty"}'
+if [ "$mode" = sdk-billing ]; then account='"account":{"apiProvider":"firstParty","apiKeySource":"ANTHROPIC_API_KEY"}'; fi
+printf '{"type":"control_response","response":{"subtype":"success","request_id":"%s","response":{%s,%s}}}\n' "$id" "$models" "$account"
+IFS= read -r user || exit 0
+: > "$CLAUDE_CONFIG_DIR/generation-started"
+if [ "$mode" = generation-block ]; then while :; do /bin/sleep 1; done; fi
+if [ "$mode" = eof ]; then exit 0; fi
+printf '%s\n' '{"type":"control_request","request_id":"mcp-init","request":{"subtype":"mcp_message","server_name":"desen","message":{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","clientInfo":{"name":"fixture","version":"1"},"capabilities":{}}}}}'
+IFS= read -r reply || exit 1
+printf '%s\n' '{"type":"control_request","request_id":"mcp-ready","request":{"subtype":"mcp_message","server_name":"desen","message":{"jsonrpc":"2.0","method":"notifications/initialized"}}}'
+IFS= read -r reply || exit 1
+printf '%s\n' '{"type":"control_request","request_id":"mcp-list","request":{"subtype":"mcp_message","server_name":"desen","message":{"jsonrpc":"2.0","id":2,"method":"tools/list"}}}'
+IFS= read -r reply || exit 1
+printf '%s\n' "$reply" > "$CLAUDE_CONFIG_DIR/tool-schema"
+request='{"api":1,"method":"apply","expected_revision":"2","commands":[{"op":"set","target":"pages/home.dsn#home@content.text.value","value":"After"}]}'
+if [ "$mode" = unsafe-id ]; then request='{"api":1,"id":1.0000000000000001,"method":"apply","expected_revision":"2","commands":[{"op":"set","target":"pages/home.dsn#home@content.text.value","value":"After"}]}'; fi
+printf '{"type":"control_request","request_id":"edit-one","request":{"subtype":"mcp_message","server_name":"desen","message":{"jsonrpc":"2.0","id":"rpc-😀","method":"tools/call","params":{"name":"desen_authoring","arguments":{"request":%s}}}}}\n' "$request"
+IFS= read -r reply || exit 1
+printf '%s\n' "$reply" > "$CLAUDE_CONFIG_DIR/tool-response"
+printf '%s\n' '{"type":"result","subtype":"success","is_error":false}'
+while IFS= read -r ignored; do :; done
+"##;

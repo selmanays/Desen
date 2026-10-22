@@ -16,6 +16,9 @@ Bu kasa Desen altyapısının kurallarını, bugünkü sınırlarını ve karar 
 | Dilin temel modeli nedir? | [Dil özeti](language.md), ardından [ayrıntılı spec](language/README.md) |
 | Bugün ne çalışıyor, ne eksik? | [Uygulanan kapsam](engine-scope.md) |
 | Bir iş için hangi kod ve testi okumalıyım? | [Kaynak haritası](source-map.md) |
+| Onaylı mimari/API geliştirme hedefleri ve kalan iş nedir? | [Dört aşamalı plan](architecture-api-plan.md) |
+| Dış araç genel belge/editor işlemlerine nasıl bağlanır? | [Yazarlık API sözleşmesi](authoring-api.md), [test durumu](authoring-api-tests.md) |
+| Eski authoring/AI çalışması yeni kaynak mimarisine nasıl taşınıyor? | [Taşıma durumu ve sınırları](authoring-ai-migration.md) |
 | Nasıl geliştirme ve doğrulama yapıyoruz? | [Mühendislik](engineering.md), [testler](tests.md) |
 | Ürün sürümünü ne zaman ve nasıl değiştiriyoruz? | [Geliştirme sürümleme standardı](versioning.md) |
 | Bir karar neden alındı? | [Kararlar dizini](decisions/README.md) |

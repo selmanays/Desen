@@ -827,10 +827,8 @@ pub(crate) struct World {
     /// The canvas `expand` opens the tree for (08 §9.1); `None` in a running
     /// package.
     pub canvas: Option<Box<Canvas>>,
-    /// A value computed again stands for the kept one only when it is the
-    /// same (equal and in the same order), not merely equal (07 §5.3 item
-    /// 4): set on a drawing `expand` keeps, so updating it gives exactly
-    /// what opening the tree again would.
+    /// Collects the replaced values of a drawing `expand` keeps, for its
+    /// owner to release after updating the tree.
     pub exact: bool,
     /// The drawings this engine's `expand` calls keep (08 §9.1).
     pub drawings: super::canvas::Drawings,

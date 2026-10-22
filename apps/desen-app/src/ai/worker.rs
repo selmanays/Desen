@@ -1,0 +1,402 @@
+use std::collections::BTreeSet;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
+
+use desen_core::authoring::{CommandTransaction, Session};
+use desen_core::base::json::Json;
+use desen_core::editor::{self, Command, Page, ThingRef};
+use desen_core::value::Value;
+
+use super::{
+    Failure, FailureKind, Generation, Jobs, Proposal, Provider, ProviderEvent, Scope, Start, Transport,
+    retained_start_bytes, string_bytes,
+};
+
+impl Jobs {
+    pub(super) fn generate(
+        &self,
+        owner: (&Scope, &str),
+        request: &Start,
+        provider: Provider,
+        initial: &Json,
+        cancelled: Arc<AtomicBool>,
+        transport: &mut dyn Transport,
+    ) -> Result<Proposal, Failure> {
+        let (scope, id) = owner;
+        scope.require_active()?;
+        if transport.authorize(&scope.account, &request.connection, &request.model)? != provider {
+            return Err(Failure::new(FailureKind::Permission));
+        }
+        if cancelled.load(Ordering::Acquire) || scope.is_cancelled() {
+            return Err(Failure::new(FailureKind::InvalidState));
+        }
+        let model_initial = model_snapshot(initial);
+        let mut session = open(request)?;
+        let initial_document =
+            session.document().cloned().ok_or_else(|| Failure::new(FailureKind::InvalidProposal))?;
+        let authoring_revision =
+            session.revision().ok_or_else(|| Failure::new(FailureKind::InvalidProposal))?;
+        if cancelled.load(Ordering::Acquire) || scope.is_cancelled() {
+            return Err(Failure::new(FailureKind::InvalidState));
+        }
+        transport.begin(Generation {
+            account: &scope.account,
+            connection: &request.connection,
+            model: &request.model,
+            prompt: &request.prompt,
+            snapshot: &model_initial,
+            authoring_revision: &authoring_revision,
+            cancelled: cancelled.clone(),
+            auth_cancelled: scope.auth_cancelled.clone(),
+            auth_deadline: scope.auth_deadline,
+            editor_lease: scope.lease.clone(),
+        })?;
+        let mut transactions = Vec::new();
+        let mut calls = BTreeSet::new();
+        let baseline = retained_start_bytes(request, initial);
+        let mut retained_bytes = baseline;
+        let mut progress_bytes = 0usize;
+        for _ in 0..self.limits.steps {
+            if cancelled.load(Ordering::Acquire) || scope.is_cancelled() {
+                return Err(Failure::new(FailureKind::InvalidState));
+            }
+            let event = transport.next()?;
+            if cancelled.load(Ordering::Acquire) || scope.is_cancelled() {
+                return Err(Failure::new(FailureKind::InvalidState));
+            }
+            match event {
+                Some(ProviderEvent::Progress(progress)) => {
+                    let next_bytes = string_bytes(&progress);
+                    retained_bytes = retained_bytes.saturating_sub(progress_bytes).saturating_add(next_bytes);
+                    if retained_bytes > self.limits.bytes {
+                        return Err(Failure::new(FailureKind::ResourceLimit));
+                    }
+                    self.progress(scope, id, progress)?;
+                    progress_bytes = next_bytes;
+                }
+                Some(ProviderEvent::ToolCall { id, request: tool }) => {
+                    retained_bytes = retained_bytes.saturating_add(string_bytes(&id));
+                    if id.len() > self.limits.bytes
+                        || !calls.insert(id.clone())
+                        || tool.to_text().len() > self.limits.bytes
+                        || retained_bytes > self.limits.bytes
+                    {
+                        return Err(Failure::new(FailureKind::ResourceLimit));
+                    }
+                    let response = if tool.get("method") == Some(&Json::String("open".into())) {
+                        Json::Object(vec![
+                            ("api".into(), Json::Number(1.0)),
+                            ("ok".into(), Json::Bool(false)),
+                            (
+                                "error".into(),
+                                Json::Object(vec![("code".into(), Json::String("owned-document".into()))]),
+                            ),
+                        ])
+                    } else {
+                        session.handle(&tool)
+                    };
+                    if response.to_text().len() > self.limits.bytes {
+                        return Err(Failure::new(FailureKind::ResourceLimit));
+                    }
+                    if let Some(transaction) = session.take_applied_transaction() {
+                        let encoded =
+                            transaction.to_json().map_err(|_| Failure::new(FailureKind::InvalidProposal))?;
+                        retained_bytes = retained_bytes.saturating_add(encoded.to_text().len());
+                        if retained_bytes > self.limits.bytes {
+                            return Err(Failure::new(FailureKind::ResourceLimit));
+                        }
+                        transactions.push(transaction);
+                    }
+                    if cancelled.load(Ordering::Acquire) || scope.is_cancelled() {
+                        return Err(Failure::new(FailureKind::InvalidState));
+                    }
+                    transport.tool_result(&id, &model_response(response))?;
+                }
+                Some(ProviderEvent::Completed) => {
+                    let budget = self
+                        .limits
+                        .bytes
+                        .checked_sub(baseline.saturating_add(progress_bytes))
+                        .ok_or_else(|| Failure::new(FailureKind::ResourceLimit))?;
+                    let result =
+                        proposal(request, initial, &initial_document, &mut session, &transactions, budget)?;
+                    return Ok(result);
+                }
+                None => return Err(Failure::new(FailureKind::InterruptedStream)),
+            }
+        }
+        Err(Failure::new(FailureKind::ResourceLimit))
+    }
+}
+
+pub(super) fn open(request: &Start) -> Result<Session, Failure> {
+    let mut session = Session::new();
+    call(&mut session, "open", vec![("files", request.files.clone())])?;
+    let revision = session.revision().ok_or_else(|| Failure::new(FailureKind::InvalidProposal))?;
+    call(
+        &mut session,
+        "apply",
+        vec![
+            ("expected_revision", text(&revision)),
+            ("commands", Json::Array(Vec::new())),
+            ("page", optional(&request.page)),
+            ("selection", optional(&request.selection)),
+        ],
+    )?;
+    session.take_applied_transaction();
+    Ok(session)
+}
+
+pub(super) fn call(
+    session: &mut Session,
+    method: &str,
+    mut fields: Vec<(&str, Json)>,
+) -> Result<Json, Failure> {
+    let mut request = vec![("api".into(), Json::Number(1.0)), ("method".into(), text(method))];
+    request.extend(fields.drain(..).map(|(name, value)| (name.to_string(), value)));
+    let response = session.handle(&Json::Object(request));
+    if response.get("ok") != Some(&Json::Bool(true)) {
+        return Err(Failure::new(FailureKind::InvalidProposal));
+    }
+    response.get("result").cloned().ok_or_else(|| Failure::new(FailureKind::InvalidProposal))
+}
+
+fn proposal(
+    request: &Start,
+    initial: &Json,
+    initial_document: &Value,
+    generated: &mut Session,
+    transactions: &[CommandTransaction],
+    budget: usize,
+) -> Result<Proposal, Failure> {
+    let candidate = call(generated, "inspect", Vec::new())?;
+    if transactions.is_empty() || candidate.get("files") == initial.get("files") {
+        return Err(Failure::new(FailureKind::InvalidProposal));
+    }
+    let checked = call(generated, "check", Vec::new())?;
+    if checked.get("runnable") != Some(&Json::Bool(true)) {
+        return Err(Failure::new(FailureKind::InvalidProposal));
+    }
+    let mut replay = open(request)?;
+    let mut commands = Vec::new();
+    for transaction in transactions {
+        let encoded = transaction.to_json().map_err(|_| Failure::new(FailureKind::InvalidProposal))?;
+        let revision = replay.revision().ok_or_else(|| Failure::new(FailureKind::InvalidProposal))?;
+        // Read the existing editor's effective context, including its launch-page
+        // fallback, rather than inventing a second rule for null/unknown pages.
+        let context = call(
+            &mut replay,
+            "apply",
+            vec![
+                ("expected_revision", text(&revision)),
+                ("commands", Json::Array(Vec::new())),
+                ("page", optional(&transaction.page)),
+                ("selection", optional(&transaction.selection)),
+            ],
+        )?;
+        if let Some(Json::String(page)) = context.get("page") {
+            let page = Page::from_file(page).ok_or_else(|| Failure::new(FailureKind::InvalidProposal))?;
+            commands.push(editor::command_value(&Command::Open(page)));
+        }
+        let selection = match context.get("selection") {
+            Some(Json::String(selection)) => Some(
+                ThingRef::from_identity(selection)
+                    .ok_or_else(|| Failure::new(FailureKind::InvalidProposal))?,
+            ),
+            _ => None,
+        };
+        commands.push(editor::command_value(&Command::Select(selection)));
+        let Value::List(items) = &transaction.commands else {
+            return Err(Failure::new(FailureKind::InvalidProposal));
+        };
+        commands.extend(items.iter().cloned());
+        let revision = replay.revision().ok_or_else(|| Failure::new(FailureKind::InvalidProposal))?;
+        call(
+            &mut replay,
+            "apply",
+            vec![
+                ("expected_revision", text(&revision)),
+                (
+                    "commands",
+                    encoded
+                        .get("commands")
+                        .cloned()
+                        .ok_or_else(|| Failure::new(FailureKind::InvalidProposal))?,
+                ),
+                ("atomic", Json::Bool(transaction.atomic)),
+                ("page", optional(&transaction.page)),
+                ("selection", optional(&transaction.selection)),
+            ],
+        )?;
+        replay.take_applied_transaction();
+    }
+    if !same_snapshot(&call(&mut replay, "inspect", Vec::new())?, &candidate) {
+        return Err(Failure::new(FailureKind::InvalidProposal));
+    }
+    let transaction = CommandTransaction {
+        commands: Value::list(commands),
+        page: request.page.clone(),
+        selection: request.selection.clone(),
+        atomic: true,
+    };
+    let encoded = transaction.to_json().map_err(|_| Failure::new(FailureKind::InvalidProposal))?;
+    let mut atomic = open(request)?;
+    let revision = atomic.revision().ok_or_else(|| Failure::new(FailureKind::InvalidProposal))?;
+    let applied = call(
+        &mut atomic,
+        "apply",
+        vec![
+            ("expected_revision", text(&revision)),
+            (
+                "commands",
+                encoded.get("commands").cloned().ok_or_else(|| Failure::new(FailureKind::InvalidProposal))?,
+            ),
+            ("page", optional(&request.page)),
+            ("selection", optional(&request.selection)),
+        ],
+    )?;
+    if !same_snapshot(&applied, &candidate) {
+        return Err(Failure::new(FailureKind::InvalidProposal));
+    }
+    // Files are references: separately opening identical bytes creates another
+    // file. Compare the authored values on an atomic replay of the same origin,
+    // retaining its file identities. The independent JSON replay above still
+    // verifies canonical bytes, MIME metadata and effective editor context.
+    let selection = request.selection.as_deref().map(Value::text);
+    let page = request.page.as_deref().map(Value::text);
+    let (typed, _) =
+        editor::run_commands(initial_document, &transaction.commands, selection.as_ref(), page.as_ref())
+            .map_err(|_| Failure::new(FailureKind::InvalidProposal))?;
+    let Value::Record(typed) = typed else { return Err(Failure::new(FailureKind::InvalidProposal)) };
+    let same_context =
+        ["page", "selection"].iter().all(|field| match (typed.get(field), candidate.get(field)) {
+            (Some(Value::Text(a)), Some(Json::String(b))) => a.as_ref() == b.as_str(),
+            (Some(Value::None), Some(Json::Null)) => true,
+            _ => false,
+        });
+    if typed.get("refusal") != Some(&Value::None)
+        || !same_context
+        || !typed.get("document").zip(generated.document()).is_some_and(|(a, b)| a.same(b))
+    {
+        return Err(Failure::new(FailureKind::InvalidProposal));
+    }
+    let mut result = Proposal {
+        expected_live_revision: request.live_revision.clone(),
+        commands: encoded
+            .get("commands")
+            .cloned()
+            .ok_or_else(|| Failure::new(FailureKind::InvalidProposal))?,
+        command_inputs: Json::Array(Vec::new()),
+        page: request.page.clone(),
+        selection: request.selection.clone(),
+        preview: candidate,
+    };
+    let input_budget = budget
+        .checked_sub(result.retained_bytes())
+        .and_then(|left| left.checked_add(2))
+        .ok_or_else(|| Failure::new(FailureKind::ResourceLimit))?;
+    result.command_inputs = command_inputs_limited(&transaction, input_budget)?;
+    if result.retained_bytes() > budget {
+        return Err(Failure::new(FailureKind::ResourceLimit));
+    }
+    Ok(result)
+}
+
+#[cfg(test)]
+pub(super) fn command_inputs(transaction: &CommandTransaction) -> Result<Json, Failure> {
+    command_inputs_limited(transaction, usize::MAX)
+}
+
+fn command_inputs_limited(transaction: &CommandTransaction, budget: usize) -> Result<Json, Failure> {
+    let encoded = transaction.to_json().map_err(|_| Failure::new(FailureKind::InvalidProposal))?;
+    let Json::Array(commands) =
+        encoded.get("commands").ok_or_else(|| Failure::new(FailureKind::InvalidProposal))?
+    else {
+        return Err(Failure::new(FailureKind::InvalidProposal));
+    };
+    let mut out = Vec::new();
+    let mut bytes = 2usize;
+    for command in commands {
+        let mut fields = ["op", "target", "placement", "kind", "name", "x", "y"]
+            .iter()
+            .map(|name| (name.to_string(), command.get(name).cloned().unwrap_or(Json::Null)))
+            .collect::<Vec<_>>();
+        let (value_source, value_kind) = match command.get("value") {
+            Some(value) if value.get("$type").is_some() => {
+                (value.get("$type").cloned().unwrap_or(Json::Null), text("type"))
+            }
+            Some(value) if value.get("$desen").is_some() => {
+                (value.get("$desen").cloned().unwrap_or(Json::Null), text("value"))
+            }
+            _ => (Json::Null, Json::Null),
+        };
+        let value_key = match command.get("target") {
+            Some(Json::String(target)) => {
+                editor::LineRef::from_identity(target).map(|line| text(&line.key)).unwrap_or(Json::Null)
+            }
+            _ => Json::Null,
+        };
+        let type_source = command
+            .get("type")
+            .and_then(|value| value.get("$type").or_else(|| value.get("$desen")))
+            .cloned()
+            .unwrap_or(Json::Null);
+        fields.extend([
+            ("value-source".into(), value_source),
+            ("value-kind".into(), value_kind),
+            ("value-key".into(), value_key),
+            ("type-source".into(), type_source),
+        ]);
+        let value = Json::Object(fields);
+        bytes = bytes.saturating_add(usize::from(!out.is_empty())).saturating_add(value.to_text().len());
+        if bytes > budget {
+            return Err(Failure::new(FailureKind::ResourceLimit));
+        }
+        out.push(value);
+    }
+    Ok(Json::Array(out))
+}
+
+fn same_snapshot(a: &Json, b: &Json) -> bool {
+    ["files", "page", "selection"].iter().all(|field| a.get(field) == b.get(field))
+}
+
+fn text(value: &str) -> Json {
+    Json::String(value.into())
+}
+fn optional(value: &Option<String>) -> Json {
+    value.as_deref().map_or(Json::Null, text)
+}
+
+fn model_snapshot(snapshot: &Json) -> Json {
+    let mut snapshot = snapshot.clone();
+    if let Json::Object(fields) = &mut snapshot
+        && let Some((_, Json::Object(files))) = fields.iter_mut().find(|(name, _)| name == "files")
+    {
+        files.retain(|(path, _)| !path.split('/').any(|part| part.starts_with('.')));
+    }
+    snapshot
+}
+
+fn model_response(mut response: Json) -> Json {
+    if let Json::Object(envelope) = &mut response {
+        for (name, value) in envelope {
+            if name == "result" {
+                *value = model_snapshot(value);
+                if let Json::Object(fields) = value
+                    && let Some((_, snapshot)) = fields.iter_mut().find(|(name, _)| name == "snapshot")
+                {
+                    *snapshot = model_snapshot(snapshot);
+                }
+            } else if name == "error"
+                && let Json::Object(fields) = value
+                && let Some((_, draft)) = fields.iter_mut().find(|(name, _)| name == "draft")
+            {
+                *draft = model_snapshot(draft);
+            }
+        }
+    }
+    response
+}

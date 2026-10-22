@@ -352,7 +352,7 @@ impl Runtime {
                 })
             })
         });
-        let mut g = G::new();
+        let mut g = G::with_same(Value::same);
         let structure = g.cell(Value::Number(0.0));
         let id_structure = g.cell(Value::Number(0.0));
         let layout_epoch = g.cell(Value::Number(0.0));

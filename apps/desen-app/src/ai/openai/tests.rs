@@ -1,0 +1,871 @@
+//! All identities, private signing keys, network replies and accounts here are
+//! isolated fixtures. No live provider is called by these tests.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use std::collections::VecDeque;
+use std::io::{Cursor, Read};
+use std::sync::{atomic::AtomicU64, mpsc};
+
+use openidconnect::core::{
+    CoreIdToken, CoreIdTokenClaims, CoreJsonWebKeySet, CoreJwsSigningAlgorithm, CoreRsaPrivateSigningKey,
+};
+use openidconnect::{
+    AccessToken, Audience, EmptyAdditionalClaims, EndUserEmail, IssuerUrl, JsonWebKeyId, PrivateSigningKey,
+    StandardClaims, SubjectIdentifier,
+};
+
+use super::*;
+use crate::ai::{Generation, ProviderEvent};
+
+const OWNER: &str = "0123456789abcdef0123456789abcdef";
+const CLIENT: &str = "oaiapp_fixture";
+const CALLBACK: &str = "http://127.0.0.1:8000/app/v1/ai/auth/chatgpt/callback";
+const ACCESS: &str = "fixture-access-token";
+const SCOPES: &str = "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct";
+static NEXT: AtomicU64 = AtomicU64::new(1);
+
+fn key() -> CoreRsaPrivateSigningKey {
+    CoreRsaPrivateSigningKey::from_pem(
+        include_str!("test-key.pem"),
+        Some(JsonWebKeyId::new("test-key".into())),
+    )
+    .unwrap()
+}
+fn keys() -> CoreJsonWebKeySet {
+    CoreJsonWebKeySet::new(vec![key().as_verification_key()])
+}
+fn signed(
+    client: &str,
+    nonce: &str,
+    issuer: &str,
+    subject: &str,
+    expires: SystemTime,
+    access: &str,
+) -> String {
+    let claims = CoreIdTokenClaims::new(
+        IssuerUrl::new(issuer.into()).unwrap(),
+        vec![Audience::new(client.into())],
+        expires.into(),
+        SystemTime::now().into(),
+        StandardClaims::new(SubjectIdentifier::new(subject.into())),
+        EmptyAdditionalClaims {},
+    )
+    .set_nonce(Some(Nonce::new(nonce.into())))
+    .set_email(Some(EndUserEmail::new("fixture@example.test".into())));
+    CoreIdToken::new(
+        claims,
+        &key(),
+        CoreJwsSigningAlgorithm::RsaSsaPkcs1V15Sha256,
+        Some(&AccessToken::new(access.into())),
+        None,
+    )
+    .unwrap()
+    .to_string()
+}
+
+struct Block {
+    entered: mpsc::Sender<()>,
+    release: mpsc::Receiver<()>,
+}
+#[derive(Default)]
+struct Script {
+    nonce: Mutex<String>,
+    scopes: Mutex<Option<String>>,
+    subject: Mutex<Option<String>>,
+    calls: Mutex<Vec<network::Request>>,
+    streams: Mutex<VecDeque<String>>,
+    stream_request_id: Mutex<Option<String>>,
+    block: Mutex<Option<Block>>,
+    fail_token: AtomicBool,
+}
+impl Network for Script {
+    fn send(&self, request: Request) -> Result<network::Response, Failure> {
+        let url = request.url.clone();
+        let refreshing = request.form.as_ref().is_some_and(|form| {
+            form.iter().any(|(key, value)| key == "grant_type" && value == "refresh_token")
+        });
+        if url == network::TOKEN {
+            let block = self.block.lock().unwrap().take();
+            if let Some(block) = block {
+                block.entered.send(()).unwrap();
+                block.release.recv().unwrap();
+            }
+            if self.fail_token.swap(false, Ordering::AcqRel) {
+                return Err(fail(FailureKind::Network));
+            }
+        }
+        let (content_type, body) = match url.as_str() {
+            network::DISCOVERY => (
+                "application/json",
+                object(vec![
+                    ("issuer", text(network::ISSUER)),
+                    ("authorization_endpoint", text(network::AUTHORIZE)),
+                    ("token_endpoint", text(network::TOKEN)),
+                    ("jwks_uri", text(network::JWKS)),
+                    ("revocation_endpoint", text("https://auth.openai.com/api/accounts/oauth/revoke")),
+                ])
+                .to_text(),
+            ),
+            network::JWKS => ("application/json", include_str!("test-jwks.json").into()),
+            network::TOKEN => {
+                let nonce = self.nonce.lock().unwrap().clone();
+                let subject =
+                    self.subject.lock().unwrap().clone().unwrap_or_else(|| "fixture-subject".into());
+                let scopes = self.scopes.lock().unwrap().clone().unwrap_or_else(|| SCOPES.into());
+                let token = signed(
+                    CLIENT,
+                    &nonce,
+                    network::ISSUER,
+                    &subject,
+                    SystemTime::now() + Duration::from_secs(3600),
+                    ACCESS,
+                );
+                (
+                    "application/json",
+                    object(vec![
+                        ("access_token", text(ACCESS)),
+                        (
+                            "refresh_token",
+                            text(if refreshing { "rotated-fixture-refresh" } else { "fixture-refresh" }),
+                        ),
+                        ("id_token", text(&token)),
+                        ("token_type", text("Bearer")),
+                        ("scope", text(&scopes)),
+                        ("expires_in", number(3600)),
+                    ])
+                    .to_text(),
+                )
+            }
+            network::MODELS => (
+                "application/json",
+                object(vec![(
+                    "models",
+                    Json::Array(vec![
+                        object(vec![
+                            ("slug", text("hidden-model")),
+                            ("display_name", text("Hidden")),
+                            ("visibility", text("hidden")),
+                        ]),
+                        object(vec![
+                            ("slug", text("listed-model")),
+                            ("display_name", text("Listed model")),
+                            ("visibility", text("list")),
+                        ]),
+                    ]),
+                )])
+                .to_text(),
+            ),
+            network::RESPONSES => (
+                "text/event-stream",
+                self.streams.lock().unwrap().pop_front().ok_or_else(|| fail(FailureKind::Network))?,
+            ),
+            "https://auth.openai.com/api/accounts/oauth/revoke" => ("application/json", String::new()),
+            _ => return Err(fail(FailureKind::Permission)),
+        };
+        self.calls.lock().unwrap().push(request);
+        Ok(network::Response {
+            status: 200,
+            request_id: if url == network::RESPONSES {
+                self.stream_request_id.lock().unwrap().clone()
+            } else {
+                None
+            },
+            content_type: content_type.into(),
+            body: Box::new(Cursor::new(body.into_bytes())),
+        })
+    }
+}
+
+struct Fixture {
+    adapter: ChatGpt,
+    script: Arc<Script>,
+    root: PathBuf,
+}
+impl Fixture {
+    fn new() -> Self {
+        let root = std::env::temp_dir().join(format!(
+            "desen-siwc-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        let script = Arc::new(Script::default());
+        let adapter = ChatGpt::with_network(config(root.clone()), script.clone()).unwrap();
+        Self { adapter, script, root }
+    }
+    fn begin(&self) -> Login {
+        let login = self.adapter.begin_login(context(), Provider::ChatGpt).unwrap();
+        let url = openidconnect::url::Url::parse(login.authorization_url.as_ref().unwrap()).unwrap();
+        let nonce = url.query_pairs().find(|(key, _)| key == "nonce").unwrap().1.into_owned();
+        *self.script.nonce.lock().unwrap() = nonce;
+        login
+    }
+    fn callback(&self, login: &Login) -> String {
+        let url = openidconnect::url::Url::parse(login.authorization_url.as_ref().unwrap()).unwrap();
+        let state = url.query_pairs().find(|(key, _)| key == "state").unwrap().1.into_owned();
+        openidconnect::url::form_urlencoded::Serializer::new(String::new())
+            .append_pair("state", &state)
+            .append_pair("code", "fixture-code")
+            .append_pair("client_id", CLIENT)
+            .finish()
+    }
+    fn connected(&self) -> String {
+        let login = self.begin();
+        self.adapter.complete_login(&self.callback(&login)).unwrap();
+        self.adapter.login_status(&context(), &login.id).unwrap().connection.unwrap()
+    }
+}
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+fn limits() -> Limits {
+    Limits {
+        attempts: 2,
+        connections: 1,
+        login_lifetime: Duration::from_secs(60),
+        connect_timeout: Duration::from_secs(1),
+        request_timeout: Duration::from_secs(5),
+        body_bytes: 2 << 20,
+        stream_bytes: 4 << 20,
+        events: 100,
+    }
+}
+fn config(root: PathBuf) -> Config {
+    Config { root, owner: OWNER.into(), redirect_uri: CALLBACK.into(), limits: limits() }
+}
+fn context() -> AuthContext {
+    AuthContext {
+        account: OWNER.into(),
+        session: "fixture-session".into(),
+        cancelled: Arc::new(AtomicBool::new(false)),
+        deadline: Instant::now() + Duration::from_secs(90),
+    }
+}
+
+#[test]
+fn public_client_verifies_signature_nonce_issuer_audience_expiry_and_access_hash() {
+    let expires = SystemTime::now() + Duration::from_secs(3600);
+    let token = signed(CLIENT, "nonce", network::ISSUER, "subject", expires, ACCESS);
+    assert_eq!(identity::verify(&token, ACCESS, CLIENT, "nonce", false, keys()).unwrap().subject, "subject");
+    for (token, access, client, nonce) in [
+        (token.clone(), ACCESS, CLIENT, "wrong"),
+        (token.clone(), ACCESS, "other-client", "nonce"),
+        (token.clone(), "different-access", CLIENT, "nonce"),
+        (
+            signed(CLIENT, "nonce", "https://wrong.example", "subject", expires, ACCESS),
+            ACCESS,
+            CLIENT,
+            "nonce",
+        ),
+        (
+            signed(
+                CLIENT,
+                "nonce",
+                network::ISSUER,
+                "subject",
+                SystemTime::now() - Duration::from_secs(30),
+                ACCESS,
+            ),
+            ACCESS,
+            CLIENT,
+            "nonce",
+        ),
+    ] {
+        assert!(identity::verify(&token, access, client, nonce, false, keys()).is_err());
+    }
+    let mut altered = token.into_bytes();
+    let at = altered.len() - 10;
+    altered[at] = if altered[at] == b'A' { b'B' } else { b'A' };
+    assert!(
+        identity::verify(&String::from_utf8(altered).unwrap(), ACCESS, CLIENT, "nonce", false, keys())
+            .is_err()
+    );
+}
+
+#[test]
+fn callback_is_single_use_owned_and_reauthorization_cannot_replace_another_identity() {
+    let fixture = Fixture::new();
+    let login = fixture.begin();
+    assert!(valid_id(&login.id));
+    let public = login.authorization_url.as_ref().unwrap();
+    assert!(!public.contains("id_token_hint"));
+    let query = fixture.callback(&login);
+    fixture.adapter.complete_login(&query).unwrap();
+    let connected = fixture.adapter.login_status(&context(), &login.id).unwrap();
+    assert_eq!(connected.phase, LoginPhase::Connected);
+    assert!(fixture.adapter.complete_login(&query).is_err());
+    let mut other = context();
+    other.session = "different-device".into();
+    assert_eq!(fixture.adapter.login_status(&other, &login.id).err().unwrap().kind, FailureKind::Missing);
+    let catalogs = fixture.adapter.connections(OWNER).unwrap();
+    assert_eq!(catalogs[0].models.len(), 1);
+    assert_eq!(catalogs[0].models[0].id, "listed-model");
+    let reauth = fixture.begin();
+    assert!(reauth.authorization_url.as_ref().unwrap().contains(CLIENT));
+    assert!(!reauth.authorization_url.as_ref().unwrap().contains("dynamic_agent_client"));
+    assert!(!reauth.authorization_url.as_ref().unwrap().contains("prompt=consent"));
+    *fixture.script.subject.lock().unwrap() = Some("different-subject".into());
+    assert_eq!(
+        fixture.adapter.complete_login(&fixture.callback(&reauth)).err().unwrap().kind,
+        FailureKind::Permission
+    );
+    assert_eq!(fixture.adapter.0.store.registration().unwrap().unwrap().subject, "fixture-subject");
+}
+
+#[test]
+fn denied_direct_scope_keeps_verified_sign_in_without_enabling_model_use() {
+    let fixture = Fixture::new();
+    *fixture.script.scopes.lock().unwrap() = Some("openid profile email".into());
+    let id = fixture.connected();
+    assert!(fixture.adapter.connections(OWNER).unwrap()[0].models.is_empty());
+    assert_eq!(fixture.adapter.access(&id).err().unwrap().kind, FailureKind::Permission);
+    assert!(
+        fixture
+            .script
+            .calls
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|request| request.url != network::MODELS && request.url != network::RESPONSES)
+    );
+    let retry = fixture.begin();
+    let url = openidconnect::url::Url::parse(retry.authorization_url.as_ref().unwrap()).unwrap();
+    assert_eq!(url.query_pairs().find(|(key, _)| key == "prompt").unwrap().1, "consent");
+}
+
+#[test]
+fn another_device_begin_preserves_an_unpolled_terminal_login_with_bounded_admission() {
+    let fixture = Fixture::new();
+    let first = fixture.begin();
+    fixture.adapter.complete_login(&fixture.callback(&first)).unwrap();
+    let mut device = context();
+    device.session = "another-device".into();
+    let next = fixture.adapter.begin_login(device.clone(), Provider::ChatGpt).unwrap();
+    assert_eq!(
+        fixture.adapter.begin_login(context(), Provider::ChatGpt).err().unwrap().kind,
+        FailureKind::ResourceLimit
+    );
+    assert_eq!(fixture.adapter.login_status(&context(), &first.id).unwrap().phase, LoginPhase::Connected);
+    fixture.adapter.cancel_login(&device, &next.id).unwrap();
+    let fresh = fixture.begin();
+    assert_ne!(first.id, fresh.id);
+    assert_ne!(next.id, fresh.id);
+}
+
+#[test]
+fn callback_query_rejects_duplicate_decoded_fields_and_malformed_state() {
+    for query in [
+        "code=a&state=x&st%61te=y",
+        "code=a&state=%xx",
+        "code=a&state=%ff",
+        "code=a&error=no&state=x",
+        "code=a&state=",
+        "code=a&state=x&iss=https://other.example",
+    ] {
+        assert!(identity::query(query, 4096).is_err(), "{query}");
+    }
+}
+
+#[test]
+fn an_interrupted_first_exchange_retains_only_the_issued_client_for_the_next_attempt() {
+    let fixture = Fixture::new();
+    let first = fixture.begin();
+    fixture.script.fail_token.store(true, Ordering::Release);
+    assert_eq!(
+        fixture.adapter.complete_login(&fixture.callback(&first)).err().unwrap().kind,
+        FailureKind::Network
+    );
+    assert!(fixture.adapter.0.store.registration().unwrap().is_none());
+    let bytes = crate::storage::read(&fixture.root.join("issued-client.json"), limits().body_bytes).unwrap();
+    let pending = parse(&bytes).unwrap();
+    assert_eq!(text_at(&pending, "client").unwrap(), CLIENT);
+    assert!(pending.get("subject").is_none());
+    assert!(pending.get("tokens").is_none());
+    let next = fixture.begin();
+    let url = openidconnect::url::Url::parse(next.authorization_url.as_ref().unwrap()).unwrap();
+    assert_eq!(url.query_pairs().find(|(key, _)| key == "client_id").unwrap().1, CLIENT);
+    fixture.adapter.complete_login(&fixture.callback(&next)).unwrap();
+    assert_eq!(fixture.adapter.login_status(&context(), &next.id).unwrap().phase, LoginPhase::Connected);
+}
+
+#[test]
+fn cancel_between_credential_commit_and_public_completion_clears_that_exact_generation() {
+    let fixture = Fixture::new();
+    let login = fixture.begin();
+    let query = fixture.callback(&login);
+    let (entered_tx, entered_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    *fixture.script.block.lock().unwrap() = Some(Block { entered: entered_tx, release: release_rx });
+    let adapter = fixture.adapter.clone();
+    let worker = std::thread::spawn(move || adapter.complete_login(&query));
+    entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    // Holding only the attempt metadata prevents its final Connected transition;
+    // token exchange and disk commit must still proceed outside this mutex.
+    let attempts = fixture.adapter.0.attempts.lock().unwrap();
+    release_tx.send(()).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while fixture.adapter.0.store.registration().unwrap().is_none() {
+        assert!(Instant::now() < deadline);
+        std::thread::yield_now();
+    }
+    attempts.get(&login.id).unwrap().cancelled.store(true, Ordering::Release);
+    drop(attempts);
+    assert!(worker.join().unwrap().is_err());
+    assert!(fixture.adapter.0.store.registration().unwrap().unwrap().tokens.is_none());
+    assert_eq!(fixture.adapter.login_status(&context(), &login.id).unwrap().phase, LoginPhase::Cancelled);
+}
+
+#[test]
+fn a_nonrenewable_token_set_roundtrips_without_inventing_offline_permission() {
+    let fixture = Fixture::new();
+    fixture.connected();
+    {
+        let mut state = fixture.adapter.0.store.state.lock().unwrap();
+        state.registration.as_mut().unwrap().tokens.as_mut().unwrap().refresh.clear();
+    }
+    fixture.adapter.0.store.persist().unwrap();
+    let bytes = crate::storage::read(&fixture.root.join("connection.json"), limits().body_bytes).unwrap();
+    let record = store::decode(&parse(&bytes).unwrap()).unwrap();
+    assert!(record.tokens.unwrap().refresh.is_empty());
+}
+
+#[test]
+fn logout_during_exchange_cannot_install_tokens_or_resurrect_a_cancelled_attempt() {
+    let fixture = Fixture::new();
+    let auth = context();
+    let login = fixture.adapter.begin_login(auth.clone(), Provider::ChatGpt).unwrap();
+    let url = openidconnect::url::Url::parse(login.authorization_url.as_ref().unwrap()).unwrap();
+    *fixture.script.nonce.lock().unwrap() =
+        url.query_pairs().find(|(key, _)| key == "nonce").unwrap().1.into_owned();
+    let query = fixture.callback(&login);
+    let (entered_tx, entered_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    *fixture.script.block.lock().unwrap() = Some(Block { entered: entered_tx, release: release_rx });
+    let adapter = fixture.adapter.clone();
+    let worker = std::thread::spawn(move || adapter.complete_login(&query));
+    entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    auth.cancelled.store(true, Ordering::Release);
+    assert!(fixture.adapter.begin_login(auth, Provider::ChatGpt).is_err());
+    release_tx.send(()).unwrap();
+    assert!(worker.join().unwrap().is_err());
+    assert!(fixture.adapter.0.store.registration().unwrap().is_none());
+    assert_eq!(fixture.adapter.login_status(&context(), &login.id).unwrap().phase, LoginPhase::Cancelled);
+}
+
+#[test]
+fn refresh_rotation_cannot_overwrite_concurrent_disconnect_and_registration_survives_restart() {
+    let fixture = Fixture::new();
+    let id = fixture.connected();
+    {
+        let mut state = fixture.adapter.0.store.state.lock().unwrap();
+        state.registration.as_mut().unwrap().tokens.as_mut().unwrap().expires = 0;
+    }
+    fixture.adapter.0.store.persist().unwrap();
+    let (entered_tx, entered_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    *fixture.script.block.lock().unwrap() = Some(Block { entered: entered_tx, release: release_rx });
+    let adapter = fixture.adapter.clone();
+    let connection = id.clone();
+    let worker = std::thread::spawn(move || adapter.access(&connection).map(|_| ()));
+    entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    let result = fixture.adapter.disconnect(OWNER, &id).unwrap();
+    assert!(result.remote_confirmed);
+    release_tx.send(()).unwrap();
+    assert!(worker.join().unwrap().is_err());
+    assert!(fixture.adapter.0.store.registration().unwrap().unwrap().tokens.is_none());
+    let saved = crate::storage::read(&fixture.root.join("connection.json"), limits().body_bytes).unwrap();
+    let record = parse(&saved).unwrap();
+    assert_eq!(record.get("tokens"), Some(&Json::Null));
+    assert_eq!(text_at(&record, "client").unwrap(), CLIENT);
+    assert!(!String::from_utf8(saved).unwrap().contains("rotated-fixture-refresh"));
+}
+
+struct Chunks(Cursor<Vec<u8>>);
+impl Read for Chunks {
+    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+        let len = out.len().min(1);
+        self.0.read(&mut out[..len])
+    }
+}
+#[test]
+fn sse_preserves_chunked_utf8_and_multiline_data_and_rejects_truncation_and_flood() {
+    let input = ": keepalive\r\ndata: {\r\ndata: \"type\":\"response.completed\",\"label\":\"ç\"}\r\n\r\n";
+    let mut sse = responses::Sse::new(Box::new(Chunks(Cursor::new(input.as_bytes().to_vec()))));
+    assert_eq!(text_at(&sse.next(4096, 4096).unwrap(), "label").unwrap(), "ç");
+    for input in ["data: {}", "data: [DONE]\n\n", "data: {\"type\":\"response.completed\"}\n"] {
+        assert!(
+            responses::Sse::new(Box::new(Cursor::new(input.as_bytes().to_vec()))).next(4096, 4096).is_err()
+        );
+    }
+    assert_eq!(
+        responses::Sse::new(Box::new(Cursor::new(vec![b'x'; 4096]))).next(10, 4096).err().unwrap().kind,
+        FailureKind::ResourceLimit
+    );
+}
+
+fn terminal(output: Vec<Json>) -> String {
+    format!(
+        "data: {}\n\n",
+        object(vec![
+            ("type", text("response.completed")),
+            ("response", object(vec![("status", text("completed")), ("output", Json::Array(output))]))
+        ])
+        .to_text()
+    )
+}
+#[test]
+fn real_adapter_uses_catalog_and_continues_stateless_tool_rounds_until_positive_completion() {
+    let fixture = Fixture::new();
+    let id = fixture.connected();
+    let request = object(vec![("api", number(1)), ("method", text("inspect"))]);
+    let args = object(vec![("request", text(&request.to_text()))]);
+    fixture.script.streams.lock().unwrap().extend([
+        terminal(vec![object(vec![
+            ("type", text("function_call")),
+            ("namespace", text("desen")),
+            ("name", text("desen_authoring")),
+            ("call_id", text("call-1")),
+            ("arguments", text(&args.to_text())),
+        ])]),
+        terminal(Vec::new()),
+    ]);
+    let mut transport = fixture.adapter.transport(OWNER, &id).unwrap();
+    assert_eq!(
+        transport.authorize(OWNER, &id, "hidden-model").err().unwrap().kind,
+        FailureKind::ModelUnavailable
+    );
+    transport.authorize(OWNER, &id, "listed-model").unwrap();
+    let cancel = Arc::new(AtomicBool::new(false));
+    let snapshot = object(Vec::new());
+    transport
+        .begin(crate::ai::Generation {
+            account: OWNER,
+            connection: &id,
+            model: "listed-model",
+            prompt: "Make a design",
+            snapshot: &snapshot,
+            authoring_revision: "1",
+            cancelled: cancel.clone(),
+            auth_cancelled: Arc::new(AtomicBool::new(false)),
+            auth_deadline: Instant::now() + Duration::from_secs(30),
+            editor_lease: crate::ai::EditorLease::new(Instant::now() + Duration::from_secs(30)),
+        })
+        .unwrap();
+    let event = transport.next().unwrap().unwrap();
+    let crate::ai::ProviderEvent::ToolCall { id, request: actual } = event else { panic!("tool event") };
+    assert_eq!(actual, request);
+    transport.tool_result(&id, &object(vec![("ok", Json::Bool(true))])).unwrap();
+    assert!(matches!(transport.next().unwrap(), Some(crate::ai::ProviderEvent::Completed)));
+    let requests = fixture.script.calls.lock().unwrap();
+    let inference = requests.iter().filter(|request| request.url == network::RESPONSES).collect::<Vec<_>>();
+    assert_eq!(inference.len(), 2);
+    for request in inference {
+        let body = request.json.as_ref().unwrap();
+        assert_eq!(body.get("store"), Some(&Json::Bool(false)));
+        assert_eq!(body.get("stream"), Some(&Json::Bool(true)));
+    }
+}
+
+#[test]
+fn streamed_tool_requests_reject_lossy_numeric_ids_before_the_worker_can_execute_them() {
+    let fixture = Fixture::new();
+    let connection = fixture.connected();
+    let snapshot = object(Vec::new());
+    for id in ["1.0000000000000001", "1e0", "-0", "9007199254740992"] {
+        let source = format!(
+            "{{\"api\":1,\"id\":{id},\"method\":\"apply\",\"expected_revision\":\"1\",\"commands\":[]}}"
+        );
+        let args = object(vec![("request", text(&source))]);
+        fixture.script.streams.lock().unwrap().push_back(terminal(vec![object(vec![
+            ("type", text("function_call")),
+            ("namespace", text("desen")),
+            ("name", text("desen_authoring")),
+            ("call_id", text("unsafe-id")),
+            ("arguments", text(&args.to_text())),
+        ])]));
+        let mut transport = fixture.adapter.transport(OWNER, &connection).unwrap();
+        transport.authorize(OWNER, &connection, "listed-model").unwrap();
+        transport
+            .begin(crate::ai::Generation {
+                account: OWNER,
+                connection: &connection,
+                model: "listed-model",
+                prompt: "Make a design",
+                snapshot: &snapshot,
+                authoring_revision: "1",
+                cancelled: Arc::new(AtomicBool::new(false)),
+                auth_cancelled: Arc::new(AtomicBool::new(false)),
+                auth_deadline: Instant::now() + Duration::from_secs(30),
+                editor_lease: crate::ai::EditorLease::new(Instant::now() + Duration::from_secs(30)),
+            })
+            .unwrap();
+        assert_eq!(transport.next().err().unwrap().kind, FailureKind::InvalidProposal, "{id}");
+    }
+}
+
+#[test]
+fn private_store_locks_processes_preserves_large_token_sets_and_rejects_public_permissions() {
+    let fixture = Fixture::new();
+    fixture.connected();
+    assert!(Store::open(&fixture.root, OWNER, limits().body_bytes).is_err());
+    {
+        let mut state = fixture.adapter.0.store.state.lock().unwrap();
+        state.registration.as_mut().unwrap().tokens.as_mut().unwrap().access =
+            "fixture-long-access".repeat(600);
+    }
+    fixture.adapter.0.store.persist().unwrap();
+    let bytes = crate::storage::read(&fixture.root.join("connection.json"), limits().body_bytes).unwrap();
+    assert!(bytes.len() > 4096);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            std::fs::metadata(fixture.root.join("connection.json")).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        std::fs::set_permissions(
+            fixture.root.join("connection.json"),
+            std::fs::Permissions::from_mode(0o644),
+        )
+        .unwrap();
+        assert!(crate::storage::read(&fixture.root.join("connection.json"), limits().body_bytes).is_err());
+    }
+}
+
+fn begin_stream(fixture: &Fixture, connection: &str) -> Box<dyn Transport + Send> {
+    let mut transport = fixture.adapter.transport(OWNER, connection).unwrap();
+    transport.authorize(OWNER, connection, "listed-model").unwrap();
+    let snapshot = object(Vec::new());
+    transport
+        .begin(Generation {
+            account: OWNER,
+            connection,
+            model: "listed-model",
+            prompt: "Make a design",
+            snapshot: &snapshot,
+            authoring_revision: "1",
+            cancelled: Arc::new(AtomicBool::new(false)),
+            auth_cancelled: Arc::new(AtomicBool::new(false)),
+            auth_deadline: Instant::now() + Duration::from_secs(30),
+            editor_lease: crate::ai::EditorLease::new(Instant::now() + Duration::from_secs(30)),
+        })
+        .unwrap();
+    transport
+}
+
+fn event_stream(event: Json) -> String {
+    format!("data: {}\n\n", event.to_text())
+}
+
+#[test]
+fn subscription_tools_use_an_exact_namespace_pair_and_preserve_every_stateless_output() {
+    let fixture = Fixture::new();
+    let connection = fixture.connected();
+    let request = object(vec![("api", number(1)), ("method", text("inspect"))]);
+    let args = object(vec![("request", text(&request.to_text()))]);
+    let call_id = "call-opaque-😀";
+    let reasoning = object(vec![
+        ("type", text("reasoning")),
+        ("id", text("rs_fixture")),
+        ("summary", Json::Array(Vec::new())),
+        ("encrypted_content", text("opaque-fixture-reasoning")),
+    ]);
+    let assistant = object(vec![
+        ("type", text("message")),
+        ("id", text("msg_fixture")),
+        ("role", text("assistant")),
+        ("phase", text("commentary")),
+        (
+            "content",
+            Json::Array(vec![object(vec![
+                ("type", text("output_text")),
+                ("text", text("Inspecting the document.")),
+            ])]),
+        ),
+    ]);
+    let call = object(vec![
+        ("type", text("function_call")),
+        ("namespace", text("desen")),
+        ("name", text("desen_authoring")),
+        ("call_id", text(call_id)),
+        ("arguments", text(&args.to_text())),
+    ]);
+    let outputs = vec![reasoning, assistant, call];
+    fixture.script.streams.lock().unwrap().extend([terminal(outputs.clone()), terminal(Vec::new())]);
+    let mut transport = begin_stream(&fixture, &connection);
+    let ProviderEvent::ToolCall { id, request: actual } = transport.next().unwrap().unwrap() else {
+        panic!("namespaced authoring call")
+    };
+    assert_eq!(id, call_id);
+    assert_eq!(actual, request);
+    let result = object(vec![("ok", Json::Bool(true))]);
+    transport.tool_result(&id, &result).unwrap();
+    assert!(matches!(transport.next().unwrap(), Some(ProviderEvent::Completed)));
+    let requests = fixture.script.calls.lock().unwrap();
+    let inference = requests.iter().filter(|request| request.url == network::RESPONSES).collect::<Vec<_>>();
+    assert_eq!(inference.len(), 2);
+    for request in &inference {
+        let body = request.json.as_ref().unwrap();
+        let Some(Json::Array(tools)) = body.get("tools") else { panic!("tool namespace") };
+        assert_eq!(tools.len(), 1);
+        assert_eq!(tools[0].get("type"), Some(&text("namespace")));
+        assert_eq!(tools[0].get("name"), Some(&text("desen")));
+        let Some(Json::Array(functions)) = tools[0].get("tools") else { panic!("namespaced functions") };
+        assert_eq!(functions.len(), 1);
+        assert_eq!(functions[0].get("type"), Some(&text("function")));
+        assert_eq!(functions[0].get("name"), Some(&text("desen_authoring")));
+        assert_eq!(functions[0].get("strict"), Some(&Json::Bool(true)));
+        assert_eq!(body.get("store"), Some(&Json::Bool(false)));
+        assert_eq!(body.get("stream"), Some(&Json::Bool(true)));
+    }
+    let Some(Json::Array(input)) = inference[1].json.as_ref().unwrap().get("input") else {
+        panic!("stateless replay")
+    };
+    assert_eq!(&input[1..4], outputs.as_slice());
+    let output = input.last().unwrap();
+    assert_eq!(output.get("type"), Some(&text("function_call_output")));
+    assert_eq!(output.get("name"), Some(&text("desen_authoring")));
+    assert_eq!(output.get("namespace"), Some(&text("desen")));
+    assert_eq!(output.get("call_id"), Some(&text(call_id)));
+    assert_eq!(output.get("output"), Some(&text(&result.to_text())));
+}
+
+#[test]
+fn subscription_tool_calls_reject_foreign_missing_and_concatenated_namespaces() {
+    let fixture = Fixture::new();
+    let connection = fixture.connected();
+    for (namespace, name) in [
+        (Some("other"), "desen_authoring"),
+        (None, "desen_authoring"),
+        (Some("desen"), "other"),
+        (None, "desen.desen_authoring"),
+    ] {
+        let args = object(vec![("request", text("{\"api\":1,\"method\":\"inspect\"}"))]);
+        let mut call = vec![
+            ("type", text("function_call")),
+            ("name", text(name)),
+            ("call_id", text("call-namespace")),
+            ("arguments", text(&args.to_text())),
+        ];
+        if let Some(namespace) = namespace {
+            call.push(("namespace", text(namespace)));
+        }
+        fixture.script.streams.lock().unwrap().push_back(terminal(vec![object(call)]));
+        let mut transport = begin_stream(&fixture, &connection);
+        assert_eq!(transport.next().unwrap_err().kind, FailureKind::InvalidProposal, "{namespace:?}:{name}");
+    }
+}
+
+#[test]
+fn explicit_subscription_failures_preserve_safe_codes_and_the_actual_stream_head() {
+    let fixture = Fixture::new();
+    let connection = fixture.connected();
+    *fixture.script.stream_request_id.lock().unwrap() = Some("req_fixture_stream".into());
+    for (code, kind) in [
+        ("subscription_sharing_usage_limit_exceeded", "Quota"),
+        ("subscription_sharing_usage_unavailable", "Unavailable"),
+        ("subscription_sharing_user_unavailable", "Unavailable"),
+        ("subscription_sharing_user_not_eligible", "Permission"),
+        ("subscription_sharing_route_not_supported", "Permission"),
+        ("chatpass_v2_scope_not_authorized", "Permission"),
+        ("chatpass_v2_invalid_authorization_context", "Permission"),
+        ("subscription_sharing_unsupported_capability", "InvalidRequest"),
+        ("subscription_sharing_invalid_user", "Reauthentication"),
+    ] {
+        fixture.script.streams.lock().unwrap().push_back(event_stream(object(vec![
+            ("type", text("response.failed")),
+            (
+                "response",
+                object(vec![
+                    ("status", text("failed")),
+                    (
+                        "error",
+                        object(vec![("code", text(code)), ("message", text("private-fixture-detail"))]),
+                    ),
+                ]),
+            ),
+        ])));
+        let mut transport = begin_stream(&fixture, &connection);
+        let failure = transport.next().unwrap_err();
+        assert_eq!(format!("{:?}", failure.kind), kind, "{code}");
+        assert_eq!(failure.provider_code.as_deref(), Some(code));
+        assert_eq!(failure.http_status, Some(200), "preserve HTTP head, not a code-derived status");
+        assert_eq!(failure.request_id.as_deref(), Some("req_fixture_stream"));
+        assert!(!format!("{failure:?}").contains("private-fixture-detail"));
+    }
+    let requests = fixture.script.calls.lock().unwrap();
+    assert_eq!(requests.iter().filter(|request| request.url == network::RESPONSES).count(), 9);
+    assert!(fixture.adapter.0.store.registration().unwrap().unwrap().tokens.is_some());
+}
+
+#[test]
+fn top_level_sse_error_is_a_provider_failure_without_retaining_unknown_secrets() {
+    let fixture = Fixture::new();
+    let connection = fixture.connected();
+    *fixture.script.stream_request_id.lock().unwrap() = Some("req_fixture_error".into());
+    for (code, kind, retained) in [
+        ("rate_limit_exceeded", "Quota", Some("rate_limit_exceeded")),
+        ("fixture-token-secret", "ProviderFailure", None),
+        ("rate_limit_exceeded-fixture-token-secret", "ProviderFailure", None),
+        ("fixture-token-secret\n", "ProviderFailure", None),
+    ] {
+        fixture.script.streams.lock().unwrap().push_back(event_stream(object(vec![
+            ("type", text("error")),
+            ("code", text(code)),
+            ("message", text("private-fixture-message")),
+            ("param", text("private-fixture-param")),
+        ])));
+        let mut transport = begin_stream(&fixture, &connection);
+        let failure = transport.next().unwrap_err();
+        assert_eq!(format!("{:?}", failure.kind), kind);
+        assert_eq!(failure.provider_code.as_deref(), retained);
+        assert_eq!(failure.http_status, Some(200));
+        assert_eq!(failure.request_id.as_deref(), Some("req_fixture_error"));
+        let safe = format!("{failure:?}");
+        for secret in ["fixture-token-secret", "private-fixture-message", "private-fixture-param"] {
+            assert!(!safe.contains(secret));
+        }
+    }
+}
+
+#[test]
+fn an_incomplete_response_is_distinct_from_an_interrupted_stream() {
+    let fixture = Fixture::new();
+    let connection = fixture.connected();
+    *fixture.script.stream_request_id.lock().unwrap() = Some("req_fixture_incomplete".into());
+    fixture.script.streams.lock().unwrap().push_back(event_stream(object(vec![
+        ("type", text("response.incomplete")),
+        (
+            "response",
+            object(vec![
+                ("status", text("incomplete")),
+                ("error", Json::Null),
+                ("incomplete_details", object(vec![("reason", text("max_output_tokens"))])),
+            ]),
+        ),
+    ])));
+    let mut transport = begin_stream(&fixture, &connection);
+    let failure = transport.next().unwrap_err();
+    assert_eq!(format!("{:?}", failure.kind), "IncompleteResponse");
+    assert_eq!(failure.http_status, Some(200));
+    assert_eq!(failure.request_id.as_deref(), Some("req_fixture_incomplete"));
+    assert_eq!(failure.provider_code, None);
+}
+
+#[test]
+fn true_stream_eof_keeps_the_real_http_status_and_request_id() {
+    let fixture = Fixture::new();
+    let connection = fixture.connected();
+    *fixture.script.stream_request_id.lock().unwrap() = Some("req_fixture_eof".into());
+    fixture.script.streams.lock().unwrap().push_back(event_stream(object(vec![
+        ("type", text("response.created")),
+        ("response", object(vec![("status", text("in_progress"))])),
+    ])));
+    let mut transport = begin_stream(&fixture, &connection);
+    let failure = transport.next().unwrap_err();
+    assert_eq!(failure.kind, FailureKind::InterruptedStream);
+    assert_eq!(failure.http_status, Some(200));
+    assert_eq!(failure.request_id.as_deref(), Some("req_fixture_eof"));
+    assert_eq!(failure.provider_code, None);
+}

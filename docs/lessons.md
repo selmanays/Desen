@@ -10,6 +10,18 @@ Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğ
 
 **21 Ekim sürüm kimliği dönüşümü.** Bu belgedeki tarihli Desen ürün numaraları kurucunun açık isteğiyle `0.x` geliştirme kataloğuna eşlendi. Bu yeni kimliklerle yeniden test veya public yayın yapılmış sayılmaz; hash, tarih ve ham kanıtlar özgün baytları anlatır. [Dönüşüm kaydı ve özgün belge hash’leri](records/development-version-migration/README.md) eski kimlikleri korur.
 
+## 2026-10-22 — Aynı teslimin sürüm bilgilerini birlikte kontrol et
+
+Authoring için Cargo/SDK/CLI ürününü `0.2.0` yaptım; aynı native binary’yi paketleyen etkin npm/distribution metadatasını eski `0.1.0` hattında bıraktım. Rust testleri geçse de gerçek paketleme kapısı base version eşitliğinde durdu. Bağımsız ürünler aynı numarayı taşımak zorunda değildir; aynı teslimin native sürümü ile paketleme base sürümü tutarlı olmalıdır. Etkin metadata `0.2.0-dev.1` hazırlanırken eski değişmez release kayıtları korunur. Kaynak: [sürümleme standardı](versioning.md).
+
+## 2026-10-22 — Test-only patch gerçekten uygulanmış ve test gerçekten koşmuş olmalı
+
+Git deposunun ignored altındaki source snapshot’ta `git apply` çalıştırdım; Git üst depoyu keşfetti ve cwd dışındaki patch yollarını sessizce atlayarak exit0 verdi. İlk negatif koşu guard’ı sıfır test yakaladı; bu başarı değildir. İzole hedef açıkça seçilir, yalnız test farkı arşiv tabanıyla karşılaştırılır; executable test listesi, koşan test sayısı ve amaçlanan assertion birlikte denetlenir. İlk başarısız hazırlık makbuzu/logu değiştirilmeden saklanır.
+
+## 2026-10-22 — 401 veren istemciyi belirlemeden yeniden giriş isteme
+
+Yazarlık aracının private cookie jar’ı 401 verdiğinde kullanıcıdan tarayıcıya yeniden girmesini istedim. İki istemcinin oturumları ayrıydı; bu adım aracı yenilemedi. Önce hangi oturumun kullanıldığını belirle, sonra normal yetkili giriş akışını o istemcide yenile. Tarayıcı sırrını okumak veya yeni hesap oluşturmak çözüm değildir. App’in [yerel yazarlık akışı](../apps/desen-app/docs/ai-design.md) ilgili uygulama kasasındadır.
+
 ## 2026-10-22 — Araç kurulumunu zorunlu çalışma davranışı sanma
 
 Obsidian CLI erişimini ve kasaları kurdum, fakat her oturum/mesajda kullanma şartını AGENTS girişlerine zorunlu kural olarak yazmadım. Buna rağmen planı tamamlandı diye bildirdim. Erişilebilir araç, agentın kullanacağı anlamına gelmez. Giriş talimatı, tetikleyici, doğru kasa doğrulaması, değişiklikle birlikte güncelleme ve gerçek geri okuma birlikte uygulanıp sınanır. Yeni kuralın açık eski sohbete kendiliğinden yüklendiğini veya bütün modelleri teknik olarak zorladığını iddia etme. Kaynak: [kurucunun itirazı](founder-questions.md#2026-10-22--obsidian-her-agent-mesajında-neden-kullanılmadı).

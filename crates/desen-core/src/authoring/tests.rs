@@ -1,0 +1,977 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use super::*;
+use crate::base::{base64, json};
+use crate::editor::{LineRef, Query};
+use crate::value::Record;
+
+const MANIFEST: &str =
+    "desen 1\n\npackage acme/test\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: home\n";
+const PAGE: &str = "page home\nthing home\n  geometry.size.width: 320\n  geometry.size.height: 240\n  structure.screen: true\n\n  // Preserve the designer's note.\n  thing title\n    content.text.value: \"Original\"\n";
+
+#[test]
+fn transport_request_parser_rejects_ids_before_json_number_rounding() {
+    for id in ["1.0000000000000001", "1e0", "-0", "9007199254740993"] {
+        let source = format!(r#"{{"api":1,"id":{id},"method":"inspect"}}"#);
+        assert!(parse_request(source.as_bytes()).is_err(), "{source}");
+    }
+    let source = br#"{"api":1,"id":9007199254740991,"method":"capabilities"}"#;
+    let parsed = parse_request(source).unwrap();
+    let response = Session::new().handle(&parsed);
+    assert_eq!(response.get("id"), parsed.get("id"));
+    assert_eq!(response.get("ok"), Some(&Json::Bool(true)));
+}
+
+fn request(method: &str, mut fields: Vec<(&str, Json)>) -> Json {
+    let mut envelope = vec![("api", Json::Number(1.0)), ("method", text(method)), ("id", text("test"))];
+    envelope.append(&mut fields);
+    object(envelope)
+}
+
+fn call(session: &mut Session, method: &str, fields: Vec<(&str, Json)>) -> Json {
+    json::parse(&session.handle_json(&request(method, fields).to_text())).unwrap()
+}
+
+fn result(response: &Json) -> &Json {
+    assert_eq!(response.get("ok"), Some(&Json::Bool(true)), "{}", response.to_text());
+    response.get("result").unwrap()
+}
+
+fn code(response: &Json) -> &str {
+    assert_eq!(response.get("ok"), Some(&Json::Bool(false)), "{}", response.to_text());
+    match response.get("error").unwrap().get("code").unwrap() {
+        Json::String(code) => code,
+        _ => panic!("error code is not a string"),
+    }
+}
+
+fn open(session: &mut Session, extra: Vec<(&str, Json)>) -> Json {
+    let mut files = vec![("package.dsn", text(MANIFEST)), ("pages/home.dsn", text(PAGE))];
+    files.extend(extra);
+    call(session, "open", vec![("files", object(files))])
+}
+
+fn source(snapshot: &Json, file: &str) -> String {
+    match snapshot.get("files").unwrap().get(file).unwrap() {
+        Json::String(source) => source.clone(),
+        _ => panic!("source is not text"),
+    }
+}
+
+fn set(target: &str, value: Json) -> Json {
+    object(vec![("op", text("set")), ("target", text(target)), ("value", value)])
+}
+
+fn edit(session: &mut Session, method: &str, commands: Vec<Json>) -> Json {
+    let revision = session.revision().unwrap();
+    call(session, method, vec![("expected_revision", text(&revision)), ("commands", Json::Array(commands))])
+}
+
+#[test]
+fn authoring_capabilities_are_derived_from_current_engine_and_editor() {
+    let mut session = Session::new();
+    let response = call(&mut session, "capabilities", Vec::new());
+    assert_eq!(response.get("revision"), Some(&Json::Null));
+    assert_eq!(response.get("id"), Some(&text("test")));
+    let result = result(&response);
+    assert_eq!(result.get("language"), Some(&Json::Number(f64::from(syntax::LANGUAGE))));
+    assert_eq!(
+        result.get("command_kinds"),
+        Some(&Json::Array(editor::CommandKind::ALL.iter().map(|kind| text(kind.label())).collect()))
+    );
+    assert_eq!(result.get("value_builder"), Some(&text("typed-partial")));
+    assert!(!result.to_text().contains("duplicate"));
+}
+
+#[test]
+fn authoring_snapshot_preserves_notes_binary_and_ignored_files() {
+    let mut session = Session::new();
+    let bytes = vec![0, 255, 13, 10, 128];
+    let asset = object(vec![("base64", text(&base64::encode(&bytes))), ("mime", text("image/png"))]);
+    let hidden = object(vec![("base64", text("AP8="))]);
+    let opened =
+        open(&mut session, vec![("assets/images/mark.png", asset.clone()), (".private/raw", hidden)]);
+    let snapshot = result(&opened);
+    assert_eq!(snapshot.get("files").unwrap().get("assets/images/mark.png"), Some(&asset));
+    assert!(source(snapshot, "pages/home.dsn").contains("// Preserve the designer's note."));
+    assert!(snapshot.get("lines").unwrap().get("pages/home.dsn#home/title").is_some());
+    let hidden = snapshot.get("files").unwrap().get(".private/raw").unwrap().clone();
+    let changed = edit(
+        &mut session,
+        "apply",
+        vec![set("pages/home.dsn#home/title@content.text.value", text("Human edit"))],
+    );
+    let snapshot = result(&changed);
+    assert_eq!(snapshot.get("files").unwrap().get("assets/images/mark.png"), Some(&asset));
+    assert_eq!(snapshot.get("files").unwrap().get(".private/raw"), Some(&hidden));
+    assert!(source(snapshot, "pages/home.dsn").contains("// Preserve the designer's note."));
+}
+
+#[test]
+fn authoring_json_and_rust_use_the_same_transaction_and_diagnostics() {
+    let mut session = Session::new();
+    result(&open(&mut session, Vec::new()));
+    let document = session.document().unwrap().clone();
+    let command = Value::record(
+        [
+            ("op".into(), Value::symbol("set")),
+            ("target".into(), Value::text("pages/home.dsn#home@geometry.size.width")),
+            ("value".into(), Value::Number(480.0)),
+        ]
+        .into_iter()
+        .collect::<Record>(),
+    );
+    let (rust, _) = editor::run_commands(
+        &document,
+        &Value::list(vec![command]),
+        None,
+        Some(&Value::text("pages/home.dsn")),
+    )
+    .unwrap();
+    let Value::Record(rust) = rust else { panic!("not a record") };
+    let response = edit(
+        &mut session,
+        "apply",
+        vec![set("pages/home.dsn#home@geometry.size.width", Json::Number(480.0))],
+    );
+    let snapshot = result(&response);
+    assert_eq!(session.document(), rust.get("document"));
+    let written = written_value(rust.get("document").unwrap()).unwrap();
+    assert_eq!(
+        snapshot.get("diagnostics"),
+        Some(&wire::diagnostics_json(&crate::check::check_package(&written.package)))
+    );
+    let canonical = syntax::format_package(&written.package);
+    for (path, expected) in canonical {
+        assert_eq!(source(snapshot, &path), expected);
+    }
+}
+
+#[test]
+fn authoring_stale_model_cannot_replace_the_designers_change() {
+    let mut session = Session::new();
+    result(&open(&mut session, Vec::new()));
+    let old_revision = session.revision().unwrap();
+    let preview = edit(
+        &mut session,
+        "preview",
+        vec![set("pages/home.dsn#home/title@content.text.value", text("Model proposal"))],
+    );
+    let token = result(&preview).get("proposal").unwrap().clone();
+    let human = edit(
+        &mut session,
+        "apply",
+        vec![set("pages/home.dsn#home/title@content.text.value", text("Human decision"))],
+    );
+    let accepted = result(&human).clone();
+    for fields in [
+        vec![("proposal", token)],
+        vec![(
+            "commands",
+            Json::Array(vec![set(
+                "pages/home.dsn#home/title@content.text.value",
+                text("Old model proposal"),
+            )]),
+        )],
+    ] {
+        let mut fields = fields;
+        fields.push(("expected_revision", text(&old_revision)));
+        let refusal = call(&mut session, "apply", fields);
+        assert_eq!(code(&refusal), "stale-revision");
+    }
+    let current = call(&mut session, "inspect", Vec::new());
+    assert_eq!(result(&current), &accepted);
+    assert!(source(result(&current), "pages/home.dsn").contains("Human decision"));
+}
+
+#[test]
+fn authoring_preview_applies_the_exact_candidate_and_keeps_only_latest_token() {
+    let mut session = Session::new();
+    result(&open(&mut session, Vec::new()));
+    let revision = session.revision().unwrap();
+    let first = edit(
+        &mut session,
+        "preview",
+        vec![set("pages/home.dsn#home@geometry.size.width", Json::Number(400.0))],
+    );
+    let old_token = result(&first).get("proposal").unwrap().clone();
+    let second = edit(
+        &mut session,
+        "preview",
+        vec![set("pages/home.dsn#home@geometry.size.width", Json::Number(600.0))],
+    );
+    assert_eq!(session.revision().unwrap(), revision);
+    let refused =
+        call(&mut session, "apply", vec![("expected_revision", text(&revision)), ("proposal", old_token)]);
+    assert_eq!(code(&refused), "unknown-proposal");
+    let candidate = result(&second).get("snapshot").unwrap().clone();
+    let token = result(&second).get("proposal").unwrap().clone();
+    let accepted =
+        call(&mut session, "apply", vec![("expected_revision", text(&revision)), ("proposal", token)]);
+    assert_eq!(result(&accepted), &candidate);
+    assert_ne!(session.revision().unwrap(), revision);
+}
+
+#[test]
+fn authoring_refused_atomic_transaction_keeps_every_accepted_value() {
+    let mut session = Session::new();
+    result(&open(&mut session, Vec::new()));
+    let before = call(&mut session, "inspect", Vec::new());
+    let revision = session.revision();
+    let refused = edit(
+        &mut session,
+        "apply",
+        vec![
+            set("pages/home.dsn#home/title@content.text.value", text("Must roll back")),
+            set("pages/home.dsn#home@geometry.size.width", text("Not a length")),
+        ],
+    );
+    assert_eq!(code(&refused), "command-refused");
+    assert_eq!(revision, session.revision());
+    assert!(refused.get("error").unwrap().get("diagnostics").is_some());
+    assert_eq!(result(&call(&mut session, "inspect", Vec::new())), result(&before));
+}
+
+#[test]
+fn authoring_source_bridge_uses_the_property_and_type_parsers() {
+    let mut session = Session::new();
+    result(&open(&mut session, Vec::new()));
+    let response = edit(
+        &mut session,
+        "apply",
+        vec![
+            set("pages/home.dsn#home@state.local", object(vec![("$desen", text("{ $count = 0 }"))])),
+            set(
+                "pages/home.dsn#home/title@content.text.value",
+                object(vec![("$desen", text("\"{$count}\""))]),
+            ),
+            object(vec![
+                ("op", text("create")),
+                ("kind", text("action-member")),
+                ("name", text("submit")),
+                ("type", object(vec![("$desen", text("text"))])),
+            ]),
+        ],
+    );
+    let snapshot = result(&response);
+    let page = source(snapshot, "pages/home.dsn");
+    assert!(page.contains("state.local: { $count = 0 }"), "{page}");
+    assert!(page.contains("content.text.value: \"{$count}\""), "{page}");
+    assert!(source(snapshot, "contract.dsn").contains("action submit(): text"));
+}
+
+#[test]
+fn authoring_options_are_the_current_editors_choices_not_type_candidates() {
+    let mut session = Session::new();
+    result(&open(&mut session, Vec::new()));
+    result(&edit(
+        &mut session,
+        "apply",
+        vec![object(vec![("op", text("select")), ("target", text("pages/home.dsn#home"))])],
+    ));
+    let query = Query::SetValue(LineRef::from_identity("pages/home.dsn#home@geometry.size.width").unwrap());
+    let expected = session
+        .current()
+        .unwrap()
+        .editor()
+        .unwrap()
+        .options(&query)
+        .into_iter()
+        .map(|choice| text(&choice.label))
+        .collect::<Vec<_>>();
+    let response = call(
+        &mut session,
+        "options",
+        vec![(
+            "query",
+            object(vec![
+                ("name", text("set-value")),
+                ("target", text("pages/home.dsn#home@geometry.size.width")),
+            ]),
+        )],
+    );
+    let Json::Array(choices) = result(&response).get("choices").unwrap() else { panic!("not choices") };
+    let actual = choices.iter().map(|choice| choice.get("label").unwrap().clone()).collect::<Vec<_>>();
+    assert_eq!(actual, expected);
+    let response = call(
+        &mut session,
+        "value-controls",
+        vec![("target", text("pages/home.dsn#home@geometry.size.width"))],
+    );
+    assert_eq!(result(&response).get("validity"), Some(&text("type-candidates")));
+}
+
+#[test]
+fn authoring_reopen_and_invalid_inputs_never_drop_current_source() {
+    let mut session = Session::new();
+    result(&open(&mut session, Vec::new()));
+    let before = result(&call(&mut session, "inspect", Vec::new())).clone();
+    let revision = session.revision().unwrap();
+    let broken = call(
+        &mut session,
+        "open",
+        vec![
+            ("expected_revision", text(&revision)),
+            (
+                "files",
+                object(vec![
+                    ("package.dsn", text(MANIFEST)),
+                    ("pages/home.dsn", text("page home\nthing home\n  content.text.value: (\n")),
+                ]),
+            ),
+        ],
+    );
+    assert_eq!(code(&broken), "parse-failed");
+    assert_eq!(session.revision().unwrap(), revision);
+    let malformed = [
+        request("apply", vec![("commands", Json::Array(Vec::new()))]),
+        request(
+            "apply",
+            vec![
+                ("expected_revision", text(&revision)),
+                (
+                    "commands",
+                    Json::Array(vec![object(vec![("op", text("set")), ("target", Json::Number(42.0))])]),
+                ),
+            ],
+        ),
+        request(
+            "apply",
+            vec![
+                ("expected_revision", text(&revision)),
+                ("commands", Json::Array(vec![object(vec![("op", text("rename")), ("op", text("delete"))])])),
+            ],
+        ),
+        request(
+            "open",
+            vec![
+                ("expected_revision", text(&revision)),
+                ("files", object(vec![("../package.dsn", text(MANIFEST))])),
+            ],
+        ),
+        request(
+            "open",
+            vec![
+                ("expected_revision", text(&revision)),
+                ("files", object(vec![("assets/images/x.png", object(vec![("base64", text("Zh=="))]))])),
+            ],
+        ),
+        object(vec![("api", Json::Number(2.0)), ("method", text("inspect"))]),
+        object(vec![
+            ("api", Json::Number(1.0)),
+            ("method", text("inspect")),
+            ("id", Json::Array(Vec::new())),
+        ]),
+        object(vec![("api", Json::Number(1.0)), ("method", text("inspect")), ("method", text("check"))]),
+    ];
+    for malformed in malformed {
+        let response = session.handle(&malformed);
+        assert_eq!(response.get("ok"), Some(&Json::Bool(false)), "{}", response.to_text());
+        assert_eq!(session.revision().unwrap(), revision);
+        assert_eq!(result(&call(&mut session, "inspect", Vec::new())), &before);
+    }
+}
+
+#[test]
+fn authoring_framing_limits_and_invalid_utf8_have_structured_errors() {
+    let mut session = Session::new();
+    let bytes = vec![b' '; MAX_REQUEST_BYTES + 1];
+    let response = json::parse(&session.handle_bytes(&bytes)).unwrap();
+    assert_eq!(code(&response), "request-too-large");
+    let response = json::parse(&session.handle_bytes(&[0xFF])).unwrap();
+    assert_eq!(code(&response), "invalid-json");
+    assert_eq!(session.revision(), None);
+}
+
+#[test]
+fn authoring_check_distinguishes_language_validity_from_compiler_support() {
+    let mut session = Session::new();
+    let page =
+        "page home\nthing home\n  data.binding: { $messages = messages() }\n  structure.screen: true\n";
+    let response = call(
+        &mut session,
+        "open",
+        vec![(
+            "files",
+            object(vec![
+                ("package.dsn", text(MANIFEST)),
+                ("pages/home.dsn", text(page)),
+                ("contract.dsn", text("data messages(): list<text>\n")),
+            ]),
+        )],
+    );
+    result(&response);
+    let response = call(&mut session, "check", Vec::new());
+    let result = result(&response);
+    assert_eq!(result.get("valid"), Some(&Json::Bool(true)), "{}", result.to_text());
+    assert_eq!(result.get("runnable"), Some(&Json::Bool(false)));
+    let Json::Array(unsupported) = result.get("unsupported").unwrap() else { panic!("not diagnostics") };
+    assert!(unsupported.iter().any(|diagnostic| diagnostic.get("code") == Some(&text("R7403"))));
+}
+
+#[test]
+fn authoring_record_order_survives_preview_apply_and_inspection_in_both_modes() {
+    for atomic in [true, false] {
+        let mut session = Session::new();
+        let page = PAGE.replace("\"Original\"", "\"{format-json({ beta: 2, alpha: 1 })}\"");
+        result(&call(
+            &mut session,
+            "open",
+            vec![("files", object(vec![("package.dsn", text(MANIFEST)), ("pages/home.dsn", text(&page))]))],
+        ));
+        let original = session.document().unwrap().clone();
+        let revision = session.revision().unwrap();
+        let response = call(
+            &mut session,
+            "preview",
+            vec![
+                ("expected_revision", text(&revision)),
+                ("atomic", Json::Bool(atomic)),
+                (
+                    "commands",
+                    Json::Array(vec![set(
+                        "pages/home.dsn#home/title@content.text.value",
+                        object(vec![("$desen", text("\"{format-json({ alpha: 1, beta: 2 })}\""))]),
+                    )]),
+                ),
+            ],
+        );
+        let snapshot = result(&response).get("snapshot").unwrap().clone();
+        assert!(source(&snapshot, "pages/home.dsn").contains("{ alpha: 1, beta: 2 }"));
+        let token = result(&response).get("proposal").unwrap().clone();
+        let applied =
+            call(&mut session, "apply", vec![("expected_revision", text(&revision)), ("proposal", token)]);
+        assert_eq!(result(&applied), &snapshot);
+        assert_ne!(session.revision().unwrap(), revision);
+        assert_eq!(session.document().unwrap(), &original, "language equality ignores authored map order");
+        assert!(!session.document().unwrap().same(&original));
+        assert_eq!(result(&call(&mut session, "inspect", Vec::new())), &snapshot);
+    }
+}
+
+fn parameter_document(session: &mut Session) {
+    let page = format!("{PAGE}\n  thing card\n    data: {{ type: blue }}\n    structure.instance: chip\n");
+    let template = "thing chip\n  structure.template: true\n  structure.parameters: { $data: any }\n";
+    result(&call(
+        session,
+        "open",
+        vec![(
+            "files",
+            object(vec![
+                ("package.dsn", text(MANIFEST)),
+                ("pages/home.dsn", text(&page)),
+                ("templates/chip.dsn", text(template)),
+            ]),
+        )],
+    ));
+}
+
+#[test]
+fn authoring_nested_data_type_field_is_a_value_not_a_command_type_node() {
+    let mut structured = Session::new();
+    let mut parsed = Session::new();
+    parameter_document(&mut structured);
+    parameter_document(&mut parsed);
+    let target = "pages/home.dsn#home/card@data";
+    let structured = edit(
+        &mut structured,
+        "apply",
+        vec![set(target, object(vec![("type", object(vec![("$desen", text("red"))]))]))],
+    );
+    let parsed =
+        edit(&mut parsed, "apply", vec![set(target, object(vec![("$desen", text("{ type: red }"))]))]);
+    assert_eq!(result(&structured), result(&parsed));
+    assert!(source(result(&structured), "pages/home.dsn").contains("data: { type: red }"));
+}
+
+#[test]
+fn authoring_json_record_keys_are_nfc_and_normalized_duplicates_preserve_preview() {
+    let mut session = Session::new();
+    parameter_document(&mut session);
+    let target = "pages/home.dsn#home/card@data";
+    let revision = session.revision().unwrap();
+    let preview = edit(&mut session, "preview", vec![set(target, object(vec![("e\u{301}", text("One"))]))]);
+    let token = result(&preview).get("proposal").unwrap().clone();
+    let candidate = result(&preview).get("snapshot").unwrap().clone();
+    assert!(source(&candidate, "pages/home.dsn").contains("é"));
+    let refused = edit(
+        &mut session,
+        "apply",
+        vec![set(target, object(vec![("e\u{301}", text("One")), ("é", text("Two"))]))],
+    );
+    assert_eq!(code(&refused), "invalid-request");
+    assert_eq!(session.revision().unwrap(), revision);
+    let applied =
+        call(&mut session, "apply", vec![("expected_revision", text(&revision)), ("proposal", token)]);
+    assert_eq!(result(&applied), &candidate);
+}
+
+#[test]
+fn authoring_literal_completion_uses_the_editors_globally_valid_input() {
+    let mut session = Session::new();
+    result(&open(&mut session, Vec::new()));
+    result(&edit(
+        &mut session,
+        "apply",
+        vec![object(vec![("op", text("select")), ("target", text("pages/home.dsn#home/title"))])],
+    ));
+    let revision = session.revision().unwrap();
+    let response = call(
+        &mut session,
+        "complete",
+        vec![
+            ("expected_revision", text(&revision)),
+            ("input", text("<text>")),
+            ("text", text("A literal {brace} \"quote\"")),
+            (
+                "query",
+                object(vec![
+                    ("name", text("set-value")),
+                    ("target", text("pages/home.dsn#home/title@content.text.value")),
+                ]),
+            ),
+        ],
+    );
+    let candidate = result(&response).get("snapshot").unwrap().clone();
+    let token = result(&response).get("proposal").unwrap().clone();
+    assert_eq!(session.revision().unwrap(), revision);
+    let invalid = call(
+        &mut session,
+        "complete",
+        vec![
+            ("expected_revision", text(&revision)),
+            ("input", text("<number>")),
+            ("text", text("2000")),
+            (
+                "query",
+                object(vec![
+                    ("name", text("set-value")),
+                    ("target", text("pages/home.dsn#home/title@content.text.weight")),
+                ]),
+            ),
+        ],
+    );
+    assert_eq!(code(&invalid), "command-refused");
+    let applied =
+        call(&mut session, "apply", vec![("expected_revision", text(&revision)), ("proposal", token)]);
+    assert_eq!(result(&applied), &candidate);
+}
+
+#[test]
+fn authoring_context_only_changes_advance_revision_and_invalidate_old_proposals() {
+    let mut session = Session::new();
+    result(&open(&mut session, vec![("pages/second.dsn", text("page second\n"))]));
+    let files = result(&call(&mut session, "inspect", Vec::new())).get("files").unwrap().clone();
+    for command in [
+        object(vec![("op", text("select")), ("target", text("pages/home.dsn#home/title"))]),
+        object(vec![("op", text("open")), ("target", text("pages/second.dsn"))]),
+    ] {
+        let revision = session.revision().unwrap();
+        let preview = edit(
+            &mut session,
+            "preview",
+            vec![set("pages/home.dsn#home@geometry.size.width", Json::Number(440.0))],
+        );
+        let token = result(&preview).get("proposal").unwrap().clone();
+        let changed = edit(&mut session, "apply", vec![command]);
+        assert_eq!(result(&changed).get("files"), Some(&files));
+        assert_ne!(session.revision().unwrap(), revision);
+        let refusal =
+            call(&mut session, "apply", vec![("expected_revision", text(&revision)), ("proposal", token)]);
+        assert_eq!(code(&refusal), "stale-revision");
+    }
+}
+
+#[test]
+fn authoring_guarded_reopen_preserves_preview_on_failure_and_invalidates_it_on_success() {
+    let mut session = Session::new();
+    result(&open(&mut session, Vec::new()));
+    let revision = session.revision().unwrap();
+    let preview = edit(
+        &mut session,
+        "preview",
+        vec![set("pages/home.dsn#home@geometry.size.width", Json::Number(440.0))],
+    );
+    let token = result(&preview).get("proposal").unwrap().clone();
+    let files = object(vec![("package.dsn", text(MANIFEST)), ("pages/home.dsn", text(PAGE))]);
+    assert_eq!(code(&call(&mut session, "open", vec![("files", files.clone())])), "invalid-request");
+    assert_eq!(
+        code(&call(
+            &mut session,
+            "open",
+            vec![("expected_revision", text("stale")), ("files", files.clone())]
+        )),
+        "stale-revision"
+    );
+    result(&call(&mut session, "apply", vec![("expected_revision", text(&revision)), ("proposal", token)]));
+    let revision = session.revision().unwrap();
+    let preview = edit(
+        &mut session,
+        "preview",
+        vec![set("pages/home.dsn#home@geometry.size.width", Json::Number(660.0))],
+    );
+    let token = result(&preview).get("proposal").unwrap().clone();
+    result(&call(&mut session, "open", vec![("expected_revision", text(&revision)), ("files", files)]));
+    assert_ne!(session.revision().unwrap(), revision);
+    let revision = session.revision().unwrap();
+    assert_eq!(
+        code(&call(&mut session, "apply", vec![("expected_revision", text(&revision)), ("proposal", token)])),
+        "unknown-proposal"
+    );
+}
+
+fn builder_start(session: &mut Session, target: &str) -> Json {
+    let revision = session.revision().unwrap();
+    result(&call(
+        session,
+        "builder-start",
+        vec![("expected_revision", text(&revision)), ("target", text(target))],
+    ))
+    .clone()
+}
+
+fn builder_answer(session: &mut Session, builder: &Json, label: &str, input: Option<&str>) -> Json {
+    let Json::Array(choices) = builder.get("question").unwrap().get("choices").unwrap() else {
+        panic!("no choices")
+    };
+    let choice = choices
+        .iter()
+        .find(|choice| choice.get("label") == Some(&text(label)))
+        .unwrap_or_else(|| panic!("{label} not offered: {choices:#?}"));
+    let revision = session.revision().unwrap();
+    let mut fields = vec![
+        ("expected_revision", text(&revision)),
+        ("builder", builder.get("builder").unwrap().clone()),
+        ("choice", choice.get("id").unwrap().clone()),
+    ];
+    if let Some(input) = input {
+        fields.push(("text", text(input)));
+    }
+    result(&call(session, "builder-answer", fields)).clone()
+}
+
+#[test]
+fn authoring_typed_builder_constructs_conditional_from_shared_questions() {
+    let mut session = Session::new();
+    let page = PAGE
+        .replace("  structure.screen: true", "  state.local: { $enabled = false }\n  structure.screen: true");
+    result(&call(
+        &mut session,
+        "open",
+        vec![("files", object(vec![("package.dsn", text(MANIFEST)), ("pages/home.dsn", text(&page))]))],
+    ));
+    let original = session.document().unwrap().clone();
+    let revision = session.revision().unwrap();
+    let builder = builder_start(&mut session, "pages/home.dsn#home/title@content.text.value");
+    assert_eq!(builder.get("question").unwrap().get("expected"), Some(&text("text")));
+    let unfinished = call(
+        &mut session,
+        "builder-finish",
+        vec![("expected_revision", text(&revision)), ("builder", builder.get("builder").unwrap().clone())],
+    );
+    assert_eq!(code(&unfinished), "command-refused");
+    let builder = builder_answer(&mut session, &builder, "conditional", None);
+    let builder = builder_answer(&mut session, &builder, "$enabled", None);
+    let builder = builder_answer(&mut session, &builder, "<text>", Some("Enabled"));
+    let builder = builder_answer(&mut session, &builder, "<text>", Some("Disabled"));
+    assert_eq!(builder.get("question"), Some(&Json::Null));
+    assert!(session.document().unwrap().same(&original));
+    let preview = call(
+        &mut session,
+        "builder-finish",
+        vec![("expected_revision", text(&revision)), ("builder", builder.get("builder").unwrap().clone())],
+    );
+    let token = result(&preview).get("proposal").unwrap().clone();
+    let candidate = result(&preview).get("snapshot").unwrap().clone();
+    assert!(source(&candidate, "pages/home.dsn").contains("$enabled ? \"Enabled\" : \"Disabled\""));
+    let applied =
+        call(&mut session, "apply", vec![("expected_revision", text(&revision)), ("proposal", token)]);
+    assert_eq!(result(&applied), &candidate);
+}
+
+#[test]
+fn authoring_builder_tokens_bind_answers_to_revision_question_and_latest_start() {
+    let mut session = Session::new();
+    result(&open(&mut session, Vec::new()));
+    let revision = session.revision().unwrap();
+    let original = builder_start(&mut session, "pages/home.dsn#home/title@content.text.value");
+    let builder = builder_answer(&mut session, &original, "conditional", None);
+    let invalid = call(
+        &mut session,
+        "builder-answer",
+        vec![
+            ("expected_revision", text(&revision)),
+            ("builder", original.get("builder").unwrap().clone()),
+            ("choice", text("0")),
+        ],
+    );
+    assert_eq!(code(&invalid), "unknown-builder");
+    let replaced = builder_start(&mut session, "pages/home.dsn#home@geometry.size.width");
+    let invalid = call(
+        &mut session,
+        "builder-finish",
+        vec![("expected_revision", text(&revision)), ("builder", builder.get("builder").unwrap().clone())],
+    );
+    assert_eq!(code(&invalid), "unknown-builder");
+    let selected = edit(
+        &mut session,
+        "apply",
+        vec![object(vec![("op", text("select")), ("target", text("pages/home.dsn#home"))])],
+    );
+    result(&selected);
+    let stale = call(
+        &mut session,
+        "builder-finish",
+        vec![("expected_revision", text(&revision)), ("builder", replaced.get("builder").unwrap().clone())],
+    );
+    assert_eq!(code(&stale), "stale-revision");
+    let revision = session.revision().unwrap();
+    let invalid = call(
+        &mut session,
+        "builder-finish",
+        vec![("expected_revision", text(&revision)), ("builder", replaced.get("builder").unwrap().clone())],
+    );
+    assert_eq!(code(&invalid), "unknown-builder");
+}
+
+#[test]
+fn authoring_latest_transaction_trace_tracks_exact_applied_preview_and_context() {
+    let mut session = Session::new();
+    result(&open(&mut session, Vec::new()));
+    assert!(session.take_applied_transaction().is_none());
+    let revision = session.revision().unwrap();
+    let commands = Json::Array(vec![set("pages/home.dsn#home@geometry.size.width", Json::Number(470.0))]);
+    let preview = call(
+        &mut session,
+        "preview",
+        vec![
+            ("expected_revision", text(&revision)),
+            ("commands", commands.clone()),
+            ("selection", Json::Null),
+        ],
+    );
+    assert!(session.take_applied_transaction().is_none());
+    let token = result(&preview).get("proposal").unwrap().clone();
+    result(&call(&mut session, "apply", vec![("expected_revision", text(&revision)), ("proposal", token)]));
+    let transaction = session.take_applied_transaction().unwrap();
+    assert!(transaction.commands.same(&wire::read_commands(&commands).unwrap()));
+    assert_eq!(transaction.page.as_deref(), Some("pages/home.dsn"));
+    assert_eq!(transaction.selection, None);
+    assert!(transaction.atomic);
+    let encoded = transaction.to_json().unwrap();
+    let decoded = wire::read_commands(encoded.get("commands").unwrap()).unwrap();
+    assert!(decoded.same(&transaction.commands));
+    assert!(session.take_applied_transaction().is_none());
+}
+
+#[test]
+fn authoring_trace_retains_noops_and_context_edits_but_reopen_clears_it() {
+    let mut session = Session::new();
+    result(&open(&mut session, Vec::new()));
+    let revision = session.revision().unwrap();
+    result(&edit(
+        &mut session,
+        "apply",
+        vec![set("pages/home.dsn#home@geometry.size.width", Json::Number(320.0))],
+    ));
+    assert_eq!(session.revision().unwrap(), revision);
+    assert!(session.take_applied_transaction().is_some());
+    result(&edit(
+        &mut session,
+        "apply",
+        vec![object(vec![("op", text("select")), ("target", text("pages/home.dsn#home/title"))])],
+    ));
+    let transaction = session.take_applied_transaction().unwrap();
+    assert_eq!(transaction.selection, None, "trace records pre-command context");
+    result(&edit(
+        &mut session,
+        "apply",
+        vec![set("pages/home.dsn#home/title@content.text.value", text("Latest"))],
+    ));
+    let failed = call(
+        &mut session,
+        "apply",
+        vec![("expected_revision", text("old")), ("commands", Json::Array(Vec::new()))],
+    );
+    assert_eq!(code(&failed), "stale-revision");
+    let transaction = session.take_applied_transaction().unwrap();
+    assert_eq!(transaction.selection.as_deref(), Some("pages/home.dsn#home/title"));
+    result(&edit(&mut session, "apply", Vec::new()));
+    let revision = session.revision().unwrap();
+    result(&call(
+        &mut session,
+        "open",
+        vec![
+            ("expected_revision", text(&revision)),
+            ("files", object(vec![("package.dsn", text(MANIFEST)), ("pages/home.dsn", text(PAGE))])),
+        ],
+    ));
+    assert!(session.take_applied_transaction().is_none());
+}
+
+#[test]
+fn authoring_transaction_json_roundtrip_preserves_types_actions_declarations_and_literal_classes() {
+    let line = |key| LineRef::from_identity(&format!("pages/home.dsn#home@{key}")).unwrap();
+    let commands = [
+        Command::CreateTyped(
+            editor::CreateKind::ActionMember,
+            "submit".into(),
+            syntax::parse_type("list<{ title: text }>").unwrap(),
+        ),
+        Command::SetDeclaration(
+            "types.dsn#type:Draft/field:title".into(),
+            syntax::parse_type("text?").unwrap(),
+        ),
+        Command::Set(
+            line("interaction.pointer.click"),
+            syntax::parse_value("interaction.pointer.click", "set $enabled = true").unwrap(),
+        ),
+        Command::Set(
+            line("state.local"),
+            syntax::parse_value("state.local", "{ $enabled = false, $name: text }").unwrap(),
+        ),
+        Command::Set(
+            line("identity.metadata"),
+            syntax::parse_value("value", "{ z: red, a: \"red\", type: blue }").unwrap(),
+        ),
+        Command::Select(None),
+        Command::SetEntry(None),
+    ]
+    .iter()
+    .map(editor::command_value)
+    .collect::<Vec<_>>();
+    let transaction = CommandTransaction {
+        commands: Value::list(commands),
+        page: Some("pages/home.dsn".into()),
+        selection: None,
+        atomic: true,
+    };
+    let encoded = transaction.to_json().unwrap();
+    assert!(encoded.to_text().contains("$type"));
+    let transported = json::parse_bytes(encoded.to_text().as_bytes()).unwrap();
+    let decoded = wire::read_commands(transported.get("commands").unwrap()).unwrap();
+    assert!(decoded.same(&transaction.commands), "{decoded:#?}\n{:#?}", transaction.commands);
+    let explicit_none_type = Value::record(
+        [
+            ("op".into(), Value::symbol("select")),
+            ("target".into(), Value::None),
+            ("type".into(), Value::None),
+        ]
+        .into_iter()
+        .collect::<Record>(),
+    );
+    let transaction = CommandTransaction {
+        commands: Value::list(vec![explicit_none_type]),
+        page: None,
+        selection: None,
+        atomic: true,
+    };
+    let encoded = transaction.to_json().unwrap();
+    assert!(wire::read_commands(encoded.get("commands").unwrap()).unwrap().same(&transaction.commands));
+}
+
+#[test]
+fn authoring_transaction_replays_unused_plain_type_fields_without_reparsing_them_as_types() {
+    for dormant_type in [
+        text("ignored"),
+        Json::Number(17.0),
+        Json::Bool(true),
+        object(vec![("$type", text("?"))]),
+        Json::Array(vec![
+            text("ignored"),
+            object(vec![
+                ("symbol", object(vec![("$desen", text("red"))])),
+                ("type", object(vec![("$type", text("text"))])),
+            ]),
+        ]),
+    ] {
+        let mut session = Session::new();
+        result(&open(&mut session, Vec::new()));
+        let command = object(vec![
+            ("op", text("set")),
+            ("target", text("pages/home.dsn#home@geometry.size.width")),
+            ("value", Json::Number(480.0)),
+            ("type", dormant_type),
+        ]);
+        let accepted = edit(&mut session, "apply", vec![command]);
+        let accepted = result(&accepted);
+        let transaction = session.take_applied_transaction().unwrap();
+        let trace = transaction.to_json().unwrap();
+        let decoded = wire::read_commands(trace.get("commands").unwrap()).unwrap();
+        assert!(decoded.same(&transaction.commands));
+
+        let mut replay = Session::new();
+        result(&open(&mut replay, Vec::new()));
+        let revision = replay.revision().unwrap();
+        let replayed = call(
+            &mut replay,
+            "apply",
+            vec![
+                ("expected_revision", text(&revision)),
+                ("commands", trace.get("commands").unwrap().clone()),
+                ("page", trace.get("page").unwrap().clone()),
+                ("selection", trace.get("selection").unwrap().clone()),
+                ("atomic", trace.get("atomic").unwrap().clone()),
+            ],
+        );
+        assert_eq!(result(&replayed), accepted);
+    }
+}
+
+#[test]
+fn authoring_request_ids_reject_unsafe_or_nondecimal_numbers_before_any_edit() {
+    let mut session = Session::new();
+    result(&open(&mut session, Vec::new()));
+    let revision = session.revision().unwrap();
+    let before = session.document().unwrap().clone();
+    for id in [
+        "9007199254740993",
+        "9007199254740992",
+        "-9007199254740993",
+        "0.5",
+        "1.0000000000000001",
+        "1e0",
+        "1e-400",
+        "-0",
+    ] {
+        let request = format!(
+            r#"{{"api":1,"method":"apply","id":{id},"expected_revision":"{revision}","commands":[{{"op":"set","target":"pages/home.dsn#home@geometry.size.width","value":999}}]}}"#
+        );
+        let response = json::parse(&session.handle_json(&request)).unwrap();
+        assert_eq!(code(&response), "invalid-request", "{id}");
+        assert_eq!(response.get("id"), Some(&Json::Null), "{id}");
+        assert_eq!(session.revision().as_deref(), Some(revision.as_str()));
+        assert!(session.document().unwrap().same(&before));
+        assert!(session.take_applied_transaction().is_none());
+    }
+    for id in [Json::Number(9_007_199_254_740_992.0), Json::Number(1.5), Json::Number(f64::NAN)] {
+        let response = session.handle(&object(vec![
+            ("api", Json::Number(1.0)),
+            ("method", text("capabilities")),
+            ("id", id),
+        ]));
+        assert_eq!(code(&response), "invalid-request");
+        assert_eq!(response.get("id"), Some(&Json::Null));
+    }
+}
+
+#[test]
+fn authoring_safe_scalar_ids_echo_exactly_without_restricting_command_numbers() {
+    let mut session = Session::new();
+    for id in
+        ["0", "1", "-1", "9007199254740991", "-9007199254740991", "true", "false", "null", "\"request-1\""]
+    {
+        let request = format!(r#"{{"api":1,"method":"capabilities","id":{id}}}"#);
+        let response = json::parse(&session.handle_json(&request)).unwrap();
+        result(&response);
+        assert_eq!(response.get("id").unwrap().to_text(), id);
+    }
+    result(&open(&mut session, Vec::new()));
+    let revision = session.revision().unwrap();
+    let request = format!(
+        r#"{{"api":1,"method":"apply","expected_revision":"{revision}","commands":[{{"op":"set","target":"pages/home.dsn#home@geometry.size.width","value":480,"type":[{{"id":9007199254740993}},1e0]}}],"i\u0064":7}}"#
+    );
+    let response = json::parse(&session.handle_json(&request)).unwrap();
+    assert_eq!(response.get("id"), Some(&Json::Number(7.0)));
+    assert!(source(result(&response), "pages/home.dsn").contains("geometry.size.width: 480"));
+}

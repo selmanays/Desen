@@ -1,0 +1,30 @@
+// The App decodes source values with ordinary language functions. The
+// binding transports typed inputs; the existing command runner edits source.
+page client
+
+thing client
+  identity.metadata: { result: $result == none ? none : { files: format-package($result.document).files, selection: $result.selection, page: $result.page, refusal: $result.refusal }, diagnostics: $errors, stale: $proposal.revision != $revision }
+  geometry.size.width: 360
+  geometry.size.height: 240
+  state.derived: {
+    $parsed = map($proposal.commands, $i -> {
+      input: $i,
+      value: $i.value-source == none ? { value: none, diagnostics: [] } : $i.value-kind == type ? parse-type($i.value-source) : parse-value($i.value-key ?? "value", $i.value-source),
+      type: $i.type-source == none ? { value: none, diagnostics: [] } : parse-type($i.type-source),
+    }),
+    $errors = flatten(map($parsed, $p -> concat($p.value.diagnostics, $p.type.diagnostics))),
+    $commands: list<desen::Command> = map($parsed, $p -> {
+      op: $p.input.op,
+      target: $p.input.target,
+      placement: $p.input.placement,
+      kind: $p.input.kind,
+      name: $p.input.name,
+      x: $p.input.x,
+      y: $p.input.y,
+      value: $p.value.value,
+      type: $p.type.value,
+    }),
+    $result = $proposal.revision == $revision and count($errors) == 0 ? run-commands($document, $commands, $proposal.selection, $proposal.page) : none,
+  }
+  structure.screen: true
+  structure.parameters: { $document: desen::Package, $proposal: AiProposal, $revision: text }

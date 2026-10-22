@@ -1,0 +1,108 @@
+{
+  "desen": 1,
+  "package": "test/ai-binding",
+  "api": "https://app.example.test/app/v1",
+  "cookies": true,
+  "data": {},
+  "actions": {
+    "ai-status": {
+      "post": "/ai/designs/{job}/status",
+      "errors": {
+        "invalid-input": [
+          400
+        ],
+        "unauthorized": [
+          401
+        ],
+        "forbidden": [
+          403
+        ],
+        "not-found": [
+          404
+        ],
+        "too-large": [
+          413
+        ],
+        "rate-limited": [
+          429
+        ],
+        "unavailable": [
+          502,
+          503
+        ]
+      }
+    },
+    "ai-editor-open": {
+      "post": "/ai/editors",
+      "errors": {
+        "invalid-input": [
+          400
+        ],
+        "unauthorized": [
+          401
+        ],
+        "too-large": [
+          413
+        ],
+        "unavailable": [
+          503
+        ]
+      }
+    },
+    "ai-editor-renew": {
+      "post": "/ai/editors/{editor}/renew",
+      "errors": {
+        "invalid-input": [
+          400
+        ],
+        "unauthorized": [
+          401
+        ],
+        "not-found": [
+          404
+        ],
+        "unavailable": [
+          503
+        ]
+      }
+    },
+    "ai-editor-close": {
+      "post": "/ai/editors/{editor}/close",
+      "errors": {
+        "invalid-input": [
+          400
+        ],
+        "unauthorized": [
+          401
+        ],
+        "unavailable": [
+          503
+        ]
+      }
+    },
+    "ai-connections": {
+      "get": "/ai/connections",
+      "errors": {
+        "invalid-input": [
+          400
+        ],
+        "unauthorized": [
+          401
+        ],
+        "forbidden": [
+          403
+        ],
+        "too-large": [
+          413
+        ],
+        "rate-limited": [
+          429
+        ],
+        "unavailable": [
+          502,
+          503
+        ]
+      }
+    }
+  }
+}

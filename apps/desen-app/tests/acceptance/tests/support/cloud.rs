@@ -46,7 +46,14 @@ impl Cloud {
     }
 
     pub fn with_registry_url(registry_url: &str) -> Self {
-        let mut cloud = Self::anonymous_with_registry(registry_url);
+        Self::authenticate(Self::anonymous_with_registry(registry_url))
+    }
+
+    pub fn with_ai_backend(backend: desen_app_server::ai::http::Backend) -> Self {
+        Self::authenticate(Self::anonymous_with_services("https://registry.fixture.test/", Some(backend)))
+    }
+
+    fn authenticate(mut cloud: Self) -> Self {
         let reply = cloud.api(
             "POST",
             "/app/v1/login",
@@ -70,16 +77,26 @@ impl Cloud {
     }
 
     fn anonymous_with_registry(registry_url: &str) -> Self {
+        Self::anonymous_with_services(registry_url, None)
+    }
+
+    fn anonymous_with_services(
+        registry_url: &str,
+        backend: Option<desen_app_server::ai::http::Backend>,
+    ) -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         let root = std::env::temp_dir().join(format!(
             "desen-cloud-fixture-{}-{}",
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
-        let app = App::open(&root, Config::new(ORIGIN))
+        let mut app = App::open(&root, Config::new(ORIGIN))
             .unwrap()
             .with_registry(desen_registry_for(&root), registry_url)
             .unwrap();
+        if let Some(backend) = backend {
+            app = app.with_ai_backend(backend);
+        }
         App::create_account(&root, EMAIL, "Fixture", PASSWORD).unwrap();
         Self {
             root,
@@ -401,6 +418,19 @@ pub fn bindings(archive: &[u8]) -> Option<Vec<u8>> {
         ("publish-targets", "get", "/app/v1/projects/{project}/targets"),
         ("set-publish-targets", "put", "/app/v1/projects/{project}/targets"),
         ("publication-archive", "get", "/app/v1/publications/{owner}/{name}/{version}/archive-file"),
+        ("ai-providers", "get", "/app/v1/ai/providers"),
+        ("ai-connections", "get", "/app/v1/ai/connections"),
+        ("ai-auth-start", "post", "/app/v1/ai/auth"),
+        ("ai-auth-status", "post", "/app/v1/ai/auth/{login}/status"),
+        ("ai-auth-cancel", "post", "/app/v1/ai/auth/{login}/cancel"),
+        ("ai-disconnect", "post", "/app/v1/ai/connections/{connection}/disconnect"),
+        ("ai-start", "post", "/app/v1/ai/designs"),
+        ("ai-status", "post", "/app/v1/ai/designs/{job}/status"),
+        ("ai-cancel", "post", "/app/v1/ai/designs/{job}/cancel"),
+        ("ai-release", "post", "/app/v1/ai/designs/{job}/release"),
+        ("ai-editor-open", "post", "/app/v1/ai/editors"),
+        ("ai-editor-renew", "post", "/app/v1/ai/editors/{editor}/renew"),
+        ("ai-editor-close", "post", "/app/v1/ai/editors/{editor}/close"),
     ];
     let actions = routes
         .into_iter()
@@ -408,13 +438,13 @@ pub fn bindings(archive: &[u8]) -> Option<Vec<u8>> {
         .map(|(name, method, route)| {
             let action = contract.actions.iter().find(|action| action.name == name).unwrap();
             let statuses = [
-                ("invalid-input", vec![400., 422.]),
+                ("invalid-input", if name.starts_with("ai-") { vec![400., 409.] } else { vec![400., 422.] }),
                 ("unauthorized", vec![401.]),
                 ("forbidden", vec![403.]),
                 ("not-found", vec![404.]),
                 ("too-large", vec![413.]),
                 ("rate-limited", vec![429.]),
-                ("unavailable", vec![503.]),
+                ("unavailable", if name.starts_with("ai-") { vec![502., 503., 504.] } else { vec![503.] }),
             ];
             let declared =
                 action.options.iter().find(|(key, _)| key == "errors").and_then(|(_, member)| match &member
