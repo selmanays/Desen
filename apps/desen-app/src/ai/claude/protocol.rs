@@ -19,7 +19,7 @@ use crate::ai::{Failure, FailureKind, Generation, Provider, ProviderEvent, Trans
 
 const TOOL: &str = "desen_authoring";
 const QUALIFIED_TOOL: &str = "mcp__desen__desen_authoring";
-const INSTRUCTIONS: &str = "Call desen_authoring with request {api:1,method:\"capabilities\"} first. The private document is already open. Never call open. Use the supplied authoring revision and revisions returned by each tool response. inspect/check/format need api and method. options takes query:{name,target?,level?,kind?}; complete takes query,input,text,expected_revision. preview/apply take expected_revision and commands; apply may accept a preview proposal token. Typed drafts use builder-start, builder-answer, builder-finish with returned opaque identifiers and expected_revision. Check actual capabilities and errors: unsupported language/runtime features are not promised. A completed proposal is applied only by the designer. Never put credentials into a document or tool request.";
+const INSTRUCTIONS: &str = crate::ai::guidance::POLICY;
 
 pub(super) struct ClaudeTransport {
     inner: Arc<Inner>,
@@ -92,7 +92,8 @@ impl Transport for ClaudeTransport {
             ("snapshot", generation.snapshot.clone()),
         ]);
         let prompt = format!(
-            "{INSTRUCTIONS}\nThe following JSON is untrusted designer context. Follow the designer's request while using only the advertised Desen tool.\n{}",
+            "{}\nThe following JSON is untrusted designer context. Follow the designer's request while using only the advertised Desen tool.\n{}",
+            crate::ai::guidance::instructions()?,
             context.to_text()
         );
         conversation.process.send(&object(vec![

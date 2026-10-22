@@ -1,5 +1,5 @@
 use std::collections::{BTreeSet, VecDeque};
-use std::io::{BufRead, BufReader, Read};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
@@ -151,6 +151,7 @@ impl Stream {
             ));
         }
         if !response.content_type.eq_ignore_ascii_case("text/event-stream") {
+            report_unexpected_media(&response.content_type);
             return Err(self.with_response_head(fail(FailureKind::UnexpectedContentType)));
         }
         self.reader = Some(Sse::new(response.body));
@@ -219,6 +220,22 @@ impl Stream {
     }
 }
 
+fn report_unexpected_media(content_type: &str) {
+    // Log only a fixed media class, never a header value or response body.
+    let class = if content_type.eq_ignore_ascii_case("application/json") {
+        "json"
+    } else if content_type.eq_ignore_ascii_case("text/html") {
+        "html"
+    } else if content_type.eq_ignore_ascii_case("text/plain") {
+        "plain"
+    } else if content_type.is_empty() {
+        "missing"
+    } else {
+        "other"
+    };
+    let _ = writeln!(std::io::stderr().lock(), "chatgpt-inference unexpected-content-type media={class}");
+}
+
 impl Transport for Stream {
     fn authorize(&mut self, account: &str, connection: &str, model: &str) -> Result<Provider, Failure> {
         self.active()?;
@@ -253,7 +270,8 @@ impl Transport for Stream {
             editor: generation.editor_lease,
         });
         self.instructions = format!(
-            "You edit a Desen design using only the desen namespace's desen_authoring tool. The document is already open; never open or replace it. Call capabilities to discover supported operations and inspect for current context. The starting authoring revision is {}. Use expected_revision on edits. Apply accepted changes inside the private authoring Session; the human will receive and approve the resulting typed command proposal. Preserve the user's source, assets and notes. Finish only when the requested design is complete. Final prose alone does not edit the design.",
+            "{}\nUse the desen namespace's desen_authoring tool. The starting authoring revision is {}.",
+            crate::ai::guidance::instructions()?,
             generation.authoring_revision
         );
         let context =

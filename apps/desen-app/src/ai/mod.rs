@@ -6,6 +6,7 @@
 
 pub mod accounts;
 pub mod claude;
+mod guidance;
 pub mod http;
 mod lease;
 pub mod openai;

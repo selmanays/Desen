@@ -2,7 +2,7 @@
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::{
     Arc, Mutex, Weak,
     atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -99,10 +99,16 @@ enum Chunk {
     Failed,
 }
 
+struct WriteRequest {
+    text: String,
+    done: mpsc::SyncSender<Result<(), ()>>,
+}
+
 pub(super) struct Process {
     child: Arc<Mutex<Child>>,
-    input: Option<ChildStdin>,
+    input: Option<mpsc::SyncSender<WriteRequest>>,
     output: Option<mpsc::Receiver<Chunk>>,
+    writer: Option<JoinHandle<()>>,
     reader: Option<JoinHandle<()>>,
     watcher: Option<JoinHandle<()>>,
     finished: Arc<AtomicBool>,
@@ -210,6 +216,38 @@ impl Process {
         } else {
             None
         };
+        let (input, writer) = if let Some(mut input) = input {
+            let (sender, writes) = mpsc::sync_channel::<WriteRequest>(1);
+            let spawned = thread::Builder::new().name("claude-input".into()).spawn(move || {
+                while let Ok(request) = writes.recv() {
+                    let result = input
+                        .write_all(request.text.as_bytes())
+                        .and_then(|()| input.write_all(b"\n"))
+                        .and_then(|()| input.flush());
+                    let failed = result.is_err();
+                    let _ = request.done.send(result.map_err(|_| ()));
+                    if failed {
+                        break;
+                    }
+                }
+            });
+            match spawned {
+                Ok(writer) => (Some(sender), Some(writer)),
+                Err(_) => {
+                    terminate(&child);
+                    drop(receiver);
+                    if let Ok(mut child) = child.lock() {
+                        let _ = child.wait();
+                    }
+                    if let Some(reader) = reader {
+                        let _ = reader.join();
+                    }
+                    return Err(super::unavailable());
+                }
+            }
+        } else {
+            (None, None)
+        };
         let stop = Arc::new(Mutex::new(stop));
         let finished = Arc::new(AtomicBool::new(false));
         let watching_child = child.clone();
@@ -237,6 +275,9 @@ impl Process {
                 if let Some(reader) = reader {
                     let _ = reader.join();
                 }
+                if let Some(writer) = writer {
+                    let _ = writer.join();
+                }
                 return Err(super::unavailable());
             }
         };
@@ -244,6 +285,7 @@ impl Process {
             child,
             input,
             output: Some(receiver),
+            writer,
             reader,
             watcher: Some(watcher),
             finished,
@@ -267,13 +309,58 @@ impl Process {
         if text.len() > self.limits.frame_bytes {
             return Err(Failure::new(FailureKind::ResourceLimit));
         }
-        let input = self.input.as_mut().ok_or_else(|| Failure::new(FailureKind::InvalidState))?;
-        let result = input
-            .write_all(text.as_bytes())
-            .and_then(|()| input.write_all(b"\n"))
-            .and_then(|()| input.flush());
-        self.active()?;
-        result.map_err(|_| Failure::new(FailureKind::InterruptedStream))
+        let (done, completed) = mpsc::sync_channel(1);
+        let input = self.input.as_ref().ok_or_else(|| Failure::new(FailureKind::InvalidState))?;
+        input.try_send(WriteRequest { text, done }).map_err(|error| {
+            Failure::new(match error {
+                mpsc::TrySendError::Full(_) => FailureKind::InvalidState,
+                mpsc::TrySendError::Disconnected(_) => FailureKind::InterruptedStream,
+            })
+        })?;
+        // A child may write before reading this input. Keep both pipes moving
+        // within the existing byte bound while the sole writer owns stdin.
+        loop {
+            self.active()?;
+            match completed.try_recv() {
+                Ok(result) => {
+                    self.active()?;
+                    return result.map_err(|()| Failure::new(FailureKind::InterruptedStream));
+                }
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    return Err(Failure::new(FailureKind::InterruptedStream));
+                }
+                Err(mpsc::TryRecvError::Empty) => {}
+            }
+            let output = self.output.as_ref().ok_or_else(|| Failure::new(FailureKind::InterruptedStream))?;
+            if let Ok(chunk) = output.try_recv() {
+                self.active()?;
+                self.accept_chunk(chunk)?;
+                continue;
+            }
+            match completed.recv_timeout(self.limits.poll_interval) {
+                Ok(result) => {
+                    self.active()?;
+                    return result.map_err(|()| Failure::new(FailureKind::InterruptedStream));
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    return Err(Failure::new(FailureKind::InterruptedStream));
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+            }
+        }
+    }
+
+    fn accept_chunk(&mut self, chunk: Chunk) -> Result<(), Failure> {
+        let Chunk::Bytes(bytes) = chunk else {
+            return Err(Failure::new(FailureKind::InterruptedStream));
+        };
+        self.bytes =
+            self.bytes.checked_add(bytes.len()).ok_or_else(|| Failure::new(FailureKind::ResourceLimit))?;
+        if self.bytes > self.limits.output_bytes {
+            return Err(Failure::new(FailureKind::ResourceLimit));
+        }
+        self.buffer.extend(bytes);
+        Ok(())
     }
 
     fn receive(&mut self) -> Result<bool, Failure> {
@@ -283,18 +370,10 @@ impl Process {
             let chunk = output.recv_timeout(self.limits.poll_interval);
             self.active()?;
             match chunk {
-                Ok(Chunk::Bytes(bytes)) => {
-                    self.bytes = self
-                        .bytes
-                        .checked_add(bytes.len())
-                        .ok_or_else(|| Failure::new(FailureKind::ResourceLimit))?;
-                    if self.bytes > self.limits.output_bytes {
-                        return Err(Failure::new(FailureKind::ResourceLimit));
-                    }
-                    self.buffer.extend(bytes);
+                Ok(chunk) => {
+                    self.accept_chunk(chunk)?;
                     return Ok(true);
                 }
-                Ok(Chunk::Failed) => return Err(Failure::new(FailureKind::InterruptedStream)),
                 Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(false),
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
             }
@@ -387,6 +466,9 @@ impl Drop for Process {
         }
         if let Some(reader) = self.reader.take() {
             let _ = reader.join();
+        }
+        if let Some(writer) = self.writer.take() {
+            let _ = writer.join();
         }
         if let Some(watcher) = self.watcher.take() {
             let _ = watcher.join();

@@ -450,6 +450,44 @@ fn eof_or_unsafe_nested_ids_never_complete_or_apply_a_proposal() {
 }
 
 #[test]
+fn a_large_process_input_keeps_draining_stdout_and_preserves_every_frame() {
+    const BURST_FRAMES: usize = 256;
+    let mut policy = limits();
+    policy.frames = BURST_FRAMES + 2;
+    let fixture = Fixture::with_limits("duplex-burst", policy);
+    let profile = process::prepare_profile(&fixture.adapter.0.config.root, "duplex-fixture").unwrap();
+    let stop = Stop {
+        flags: vec![],
+        deadline: Instant::now() + policy.operation_timeout,
+        auth_deadline: None,
+        cancelled: None,
+        lease: None,
+    };
+    let mut process = Process::spawn(&fixture.adapter.0, &profile, &[], stop, true).unwrap();
+    process.send(&object(vec![("start", Json::Bool(true))])).unwrap();
+    assert_eq!(process.frame().unwrap().as_deref(), Some("{\"ready\":true}"));
+
+    // Both directions exceed the child's pipe capacity. The child must
+    // finish its output burst before it can read this complete input line.
+    let input =
+        object(vec![("request_id", text("large-response")), ("payload", text(&"x".repeat(512 * 1024)))]);
+    let input_bytes = u32::try_from(input.to_text().len()).unwrap();
+    process.send(&input).unwrap();
+    let padding = "b".repeat(2048);
+    for sequence in 0..BURST_FRAMES {
+        let frame = json::parse(&process.frame().unwrap().unwrap()).unwrap();
+        assert_eq!(frame.get("sequence"), Some(&Json::Number(f64::from(u32::try_from(sequence).unwrap()))));
+        assert_eq!(frame.get("padding"), Some(&text(&padding)));
+    }
+    let accepted = json::parse(&process.frame().unwrap().unwrap()).unwrap();
+    assert_eq!(accepted, object(vec![("accepted-bytes", Json::Number(f64::from(input_bytes)))]));
+    assert!(process.frame().unwrap().is_none(), "the child must reach clean EOF after its acknowledgement");
+    assert!(process.wait().unwrap().success());
+    drop(process);
+    assert_eq!(fixture.adapter.0.processes.load(Ordering::Acquire), 0);
+}
+
+#[test]
 fn blocked_provider_io_stops_on_cancel_and_releases_the_process_slot() {
     let fixture = Fixture::new("generation-block");
     let connection = fixture.connected();
@@ -577,6 +615,18 @@ fn blocked_generation_distinguishes_local_cancellation_and_lease_expiry_from_aut
 // public CLI/SDK messages exercised by each test and records no real secrets.
 const SCRIPT: &str = r##"#!/bin/sh
 mode='@MODE@'
+if [ "$mode" = duplex-burst ]; then
+  IFS= read -r start || exit 1
+  printf '%s\n' '{"ready":true}'
+  /usr/bin/awk 'BEGIN {
+    padding = ""
+    for (i = 0; i < 2048; i++) padding = padding "b"
+    for (i = 0; i < 256; i++) printf "{\"sequence\":%d,\"padding\":\"%s\"}\n", i, padding
+  }'
+  IFS= read -r reply || exit 1
+  printf '{"accepted-bytes":%s}\n' "${#reply}"
+  exit 0
+fi
 case "$1 $2" in
   'auth login')
     : > "$CLAUDE_CONFIG_DIR/login-started"
