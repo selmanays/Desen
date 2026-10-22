@@ -34,6 +34,8 @@ scope: core
 | `status` | `current`: geçerli başvuru; `planned`: hedef, tamamlanma kanıtı değil; `historical`: yalnız kendi tarihindeki durum |
 | `scope` | `core`, `desen-app`, `desen-docs`, `desen-run`, `trials` |
 
+İsteğe bağlı `work` alanı `open` veya `closed`, `acceptance` alanı `pending`, `accepted` veya `not-required` olur. Yalnız açık işin yetkili notu `work: open`, gerçekten insan kabulü bekleyen not `acceptance: pending` taşır. Bütün planları otomatik açık işe çevirme; park edilmiş konuları yeniden etkinleştirme. Otomatik test insan kabulü değildir. Bu alanlar ikinci bir iş listesi oluşturmaz, asıl nota yönlendirir; anlam değiştiğinde notla birlikte güncellenir.
+
 H1 başlığının ardından sade bir özet gelir. Giriş, belgenin hangi soruyu cevapladığını ve yetki sınırını söyler. Üretilmiş belgeler üreticilerinden değiştirilir; şema tabloları veya property kataloğu elle yamalanmaz. Yalnız metadata değişti diye teknik onay tarihi yenilenmez.
 
 Teknik belgede uygulanmış destek ve ileri tasarım ayrılır. Aynı sayfada bulunmaları gerekiyorsa bölüm başlığı ve durum tablosu açık olur. Kodun varlığı çalıştırılmış test, testin başarısı insan kabulü değildir. Bir kontrol çalıştırılmadıysa sonuç “çalıştırılmadı”dır.
@@ -84,7 +86,7 @@ Obsidian yalnız açık kasanın içini çözümler. Başka kasaya veya kod klas
 
 Yeni bilgisayarda altı belge klasörünü önce Obsidian kasası olarak aç. `python3 -B tools/knowledge/obsidian.py core navigation` seçilen kasanın Bookmarks görünümüne altı kasanın yerel README bağlantısını resmî CLI ile ekler; aynı URL'yi çoğaltmaz. Diğer kasalarda `app`, `docs`, `run`, `tasks`, `release-card` scope'uyla tekrarlanır. Bu bağlantılar makineye ait mutlak yollar içerir; yalnız Git dışı yerel `bookmarks.json` içinde kalır. Kaynak Markdown'a, paylaşılan ayara veya yayımlanan kanıta kişisel yol kopyalanmaz.
 
-Kasadaki `knowledge.base` bu üç metadata alanını listeler. `.obsidian/` içindeki paylaşılan ayarlar ve şablonlar Git'te tutulabilir; kişisel pencere düzeni, cache ve kullanıcıya özgü state tutulmaz. Kasa dışı kaynak bağlantısında standart Markdown hedefi vardır; grafik görünümü tek erişim yolu değildir.
+Kasadaki `knowledge.base` zorunlu tür/durum/kapsam alanlarını ve varsa açık iş/kabul işaretlerini listeler. Güncel/planlanan/tarihsel görünümler yanında `Kararlar`, `Açık işler` ve `Kabul bekleyenler` bulunur; boş görünüm sahte kayıtla doldurulmaz. `.obsidian/` içindeki paylaşılan ayarlar ve şablonlar Git'te tutulabilir; kişisel pencere düzeni, cache ve kullanıcıya özgü state tutulmaz. Kasa dışı kaynak bağlantısında standart Markdown hedefi vardır; grafik görünümü tek erişim yolu değildir.
 
 ## Log, açık iş ve tarihçe
 
@@ -105,6 +107,10 @@ Servis çalışma logu test kanıtı veya tasarım geçmişi değildir. Bugün A
 ## Kanıt ve derleme alanı
 
 Kalıcı veri [sahiplik kararındaki](decisions/source-and-knowledge-architecture.md#kalıcı-veri-sınırı) uygulama/servis kökünde saklanır; repo kökünde ortak `storage/` kurulmaz. Sırlar sahibinin Git dışı `.private/` alanındadır. `target/` yeniden üretilebilir derleme alanıdır. Deneyin kaynak snapshot'ı, patch'i, hash'leri, gerekli logları ve sabitlenmiş kanıt programı `artifacts/` altında manifestle korunur. Manifest kaynak commit/tree/farkını, komutu, profili, ortamı, sonucu ve dosya hash'lerini taşır. Kimlik bilgileri ve açık kullanıcı verileri makbuza kopyalanmaz.
+
+Önemli yerel kanıtlar aşama kapanmadan repo dışında doğrulanmış bir snapshot'a alınır; [yedek aracı](../tools/storage/README.md#verified-local-evidence-backup) gerçek dosya hash/izin/link envanterini geri okur. Kaynak yazıcıları durur, yeni hedef adı seçilir; eski yedek veya kaynak silinmez. Makineye ait hedef `.private/evidence-backup.json` içinde Git dışında tutulabilir. Snapshot'ın kesim zamanı ve kapsadığı kaynak açıkça kaydedilir; daha sonra yazılan kapanış makbuzu otomatik olarak o kopyanın içinde sayılmaz.
+
+Kurucunun harici diski olmadığı için 22 Ekim'de seçilen hedef aynı SSD'deki repo dışı yerel yedektir. Yanlış silmeye/sonraki dosya değişikliğine karşı ayrı bir kopyadır; fiziksel disk kaybına karşı koruma, Time Machine, cloud veya zamanlanmış yedekleme kurulmuş sayılmaz. Kaynak içindeki tarihsel symlink yalnız link metniyle korunur; dış hedef verisinin yedeklendiği iddia edilmez.
 
 Kaynak sabitlendikten sonra yazılan sonuç özeti ayrı bir kayıttır; önceki derlenmiş kaynak hash'ini veya çalıştırılmış kanıtı geriye dönük değiştirmez. Sonradan değişen belge durumunu yeni tarihli notla bağla; bütün son dosyalar eski kaynak makbuzuyla test edilmiş gibi gösterilmez.
 

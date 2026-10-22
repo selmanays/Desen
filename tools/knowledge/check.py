@@ -131,6 +131,10 @@ def metadata_errors(root: Path):
             errors.append(f"{label}: missing or invalid status")
         if values.get("scope") != scope:
             errors.append(f"{label}: scope must be {scope}")
+        for field, allowed in {"work": {"open", "closed"},
+                               "acceptance": {"pending", "accepted", "not-required"}}.items():
+            if field in values and values[field] not in allowed:
+                errors.append(f"{label}: invalid {field}; use {', '.join(sorted(allowed))}")
         if not body.startswith("# "):
             errors.append(f"{label}: document must start with one H1")
             continue

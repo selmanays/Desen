@@ -2,6 +2,7 @@
 type: implementation
 status: current
 scope: core
+work: open
 ---
 
 # Engine’in uyguladığı kapsam

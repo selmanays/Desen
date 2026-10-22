@@ -8,8 +8,10 @@
 /npm/desen/dist/
 /npm/desen/web/
 **/.obsidian/workspace.json
+**/.obsidian/workspace-mobile.json
 **/.obsidian/workspaces.json
 **/.obsidian/cache/
+**/.obsidian/cache.json
 /.private/
 __pycache__/
 

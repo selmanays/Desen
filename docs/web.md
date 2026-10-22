@@ -8,7 +8,7 @@ scope: core
 
 Son güncelleme: 2026-10-13
 
-[decisions.md](decisions.md) #20'nin nasıl gerçekleneceği: arama motorları, yapay zekâ tarayıcıları, sayfayı okuyan ajanlar, ekran okuyucular, sayfada arama ve otomatik doldurma. Kabul edilmiş bir tasarımdır; spec değişiklikleri engine'le birlikte girer. Ayrıntılı İngilizce tasarım ve kaynaklar yerel `.work/web-content-*.md` dosyalarındadır.
+[decisions.md](decisions.md) #20'nin nasıl gerçekleneceği: arama motorları, yapay zekâ tarayıcıları, sayfayı okuyan ajanlar, ekran okuyucular, sayfada arama ve otomatik doldurma. Kabul edilmiş bir tasarımdır; spec değişiklikleri engine'le birlikte girer. Eski taslak, araştırma ve incelemenin [teknik özeti ve kaynak hash'leri](archive/web-content-design-review.md) kasada korunur; temiz klon yerel `.work/` dosyalarına ihtiyaç duymaz. Bu tarihsel öneriler bugünkü spec veya tamamlanmış uygulama sayılmaz.
 
 13 Ekim bakımında indirme/derleme sırası, değişmez runtime önbelleği ve worker'da doğrudan piksel sunumu iyileştirildi ([performance.md](performance.md)). Aşağıdaki sunucu HTML'i, devralma ve font teslimi adımları henüz uygulanmış değildir; önbellek bunların yerine geçmez.
 

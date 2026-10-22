@@ -2,6 +2,8 @@
   "types": {
     "type": "text",
     "status": "text",
-    "scope": "text"
+    "scope": "text",
+    "work": "text",
+    "acceptance": "text"
   }
 }

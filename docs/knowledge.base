@@ -29,3 +29,31 @@ views:
     order:
       - file.name
       - scope
+  - type: table
+    name: Kararlar
+    filters:
+      and:
+        - 'type == "decision"'
+        - 'status == "current"'
+    order:
+      - file.name
+      - scope
+  - type: table
+    name: Açık işler
+    filters:
+      and:
+        - 'work == "open"'
+        - 'status != "historical"'
+    order:
+      - file.name
+      - type
+      - scope
+  - type: table
+    name: Kabul bekleyenler
+    filters:
+      and:
+        - 'acceptance == "pending"'
+        - 'status != "historical"'
+    order:
+      - file.name
+      - scope

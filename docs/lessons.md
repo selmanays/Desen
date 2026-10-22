@@ -10,6 +10,10 @@ Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğ
 
 **21 Ekim sürüm kimliği dönüşümü.** Bu belgedeki tarihli Desen ürün numaraları kurucunun açık isteğiyle `0.x` geliştirme kataloğuna eşlendi. Bu yeni kimliklerle yeniden test veya public yayın yapılmış sayılmaz; hash, tarih ve ham kanıtlar özgün baytları anlatır. [Dönüşüm kaydı ve özgün belge hash’leri](records/development-version-migration/README.md) eski kimlikleri korur.
 
+## 2026-10-22 — Yeşil belge kapısını bütün planın kabulü sayma
+
+Bağlantı/metadata kontrolü geçti diye ilk planın her maddesini tamamlanmış bildirdim. Inline komutların yanlış çalışma kökü, çalışmayan dil örnekleri, eksik Bases görünümleri, uygulama target'larını atlayan ölçüm ve hiç alınmamış ayrı kanıt yedeği bu kapıdan görünmüyordu. Kapanış, ilk plan ve sonraki kurucu düzeltmelerinden madde bazında çıkarılır; her iddia kendi gerçek kontrolüne bağlanır. Tarihsel kanıt aynı kaynakta kaldığı hash ile gösterilir; yeni test veya insan kabulü gibi sunulmaz. [Tekrar denetim](records/source-architecture-plan-audit.md) bu boşlukları ve kalan çevre sınırlarını ayrı tutar.
+
 ## 2026-10-22 — Araç kurulumunu zorunlu çalışma davranışı sanma
 
 Obsidian CLI erişimini ve kasaları kurdum, fakat her oturum/mesajda kullanma şartını AGENTS girişlerine zorunlu kural olarak yazmadım. Buna rağmen planı tamamlandı diye bildirdim. Erişilebilir araç, agentın kullanacağı anlamına gelmez. Giriş talimatı, tetikleyici, doğru kasa doğrulaması, değişiklikle birlikte güncelleme ve gerçek geri okuma birlikte uygulanıp sınanır. Yeni kuralın açık eski sohbete kendiliğinden yüklendiğini veya bütün modelleri teknik olarak zorladığını iddia etme. Kaynak: [kurucunun itirazı](founder-questions.md#2026-10-22--obsidian-her-agent-mesajında-neden-kullanılmadı).

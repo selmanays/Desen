@@ -14,6 +14,16 @@ Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **u
 
 Tarihli alt kayıtlar o anki durumu korur; sonraki karar eski kaydın ürün hedefini sessizce kaldırmaz. Güncel platform tesliminin yetkili özeti [native shell kararında](decisions/native-shell-publication.md), App'in insan kabulü [kendi kasasındadır](../apps/desen-app/docs/human-run.md). Özellikle 18 Ekim'deki “iOS henüz yok” incelemesi başlangıç durumudur; 21 Ekim geliştirme teslimini geçersiz kılmaz. Park edilmiş konular yalnız bu kayıtta yaşar.
 
+## 2026-10-22 — İlk planın tamamı gerçekten uygulandı mı?
+
+**İstek.** Kurucu ilk onaylanan planın bütün maddelerinin tekrar denetlenmesini, tamamlandı denip eksik kalan her şeyin düzeltilmesini ve gerçekten sınanmadan kapanış yapılmamasını istedi.
+
+**Bulgular.** Bağımsız kaynak/storage sınırı korunmuş; eski App komutları, Git dışı web tasarım ayrıntıları, dört çelişkili template örneği, eksik Bases görünümleri, kişisel Obsidian ignore boşlukları, uygulama target'larını dışarıda bırakan rapor, registry nginx teslim yolları ve kanıt yedeği eksik kalmıştı. Genel metadata/link kapısının geçmesi bu davranışları doğrulamıyordu.
+
+**Yedek kararı.** Kurucu harici diski olmadığını ve hedefi agentın seçmesini söyledi. Repo dışı yerel APFS snapshot seçildi; aynı fiziksel SSD'nin kaybına karşı koruma sayılmayacak. Time Machine/cloud kurulmayacak.
+
+**Durum: uygulanıyor.** [On aşamalı kontrol matrisi](records/source-architecture-plan-audit.md) gerçek kanıtı ve sınırları bağlar. Düzeltmelerin kapıları ve tam kanıt yedeği geri okunmadan kapanış verilmeyecek.
+
 ## 2026-10-22 — Obsidian her agent mesajında neden kullanılmadı?
 
 **İtiraz.** Kurucu en baştan her oturum/konuşma/değişiklikte Obsidian açıkken gerçek CLI/MCP ile belge keşfi, okuma ve güncelleme istemişti. Claude, AGENTS'te bunu gerektiren kural olmadığını söyledi. Önceki kapanış, araç erişiminin kurulmasıyla zorunlu çalışma davranışını aynı kazanım saymıştı; bu tamamlandı iddiası eksikti.

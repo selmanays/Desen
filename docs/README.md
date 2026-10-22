@@ -38,6 +38,8 @@ Spec bir davranışın kuralını tanımlar; bir özelliğin uygulanmış olduğ
 
 [Performans](performance.md), [web içeriği](web.md), [agent](agent.md), [token](tokens.md) ve [örnekler](samples/README.md) ileri tasarım ve kapsam ayrımını açıkça taşır. Yeni iş seçerken bu belgeleri tamamlanma kanıtı sayma.
 
+İlk taşıma planının tamamlanma iddiaları [on aşamalı denetim matrisinde](records/source-architecture-plan-audit.md) madde bazında, gerçek kanıt ve çevre sınırlarıyla izlenir.
+
 Bu düzenin nasıl korunacağı [belge standardında](documentation.md), klasör ve storage sahipliği [21 Ekim kararında](decisions/source-and-knowledge-architecture.md) tanımlıdır. Obsidian görünümleri `.obsidian/` içindedir; Markdown ve standart bağlantılar Obsidian kapalıyken de okunur.
 
 Agentların Obsidian kullanması [her yeni oturum ve kullanıcı mesajında zorunludur](documentation.md#zorunlu-agent-iş-akışı). CLI/MCP ile doğru kasada keşif/okuma yapılır; ilgili değişiklik notlara işlenir ve Obsidian'dan geri okunur. Denemelerin kendi [Tasks](../apps/trials/tasks/docs/README.md) ve [Release card](../apps/trials/release-card/docs/README.md) kasaları da vardır.

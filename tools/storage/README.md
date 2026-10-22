@@ -56,12 +56,32 @@ Build output and historical evidence have separate size inventories:
 python3 -B tools/storage/audit_target.py > artifacts/target-sizes.json
 ```
 
-The audit reads file metadata without following symlinks or removing files. Logical lengths, allocated blocks and unique inodes are reported separately; live builds and APFS compression or snapshots can change actual free space. An audit is not a deletion plan.
+The audit includes the framework's root `target/`, each independent consumer's direct `target/` under `apps/<owner>/` or `apps/trials/<owner>/`, and retired evidence in `artifacts/legacy-target/`. Consumer discovery checks the direct source/package/deployment markers; it does not recursively discover outputs in installed SDKs or arbitrary source folders. The audit reads file metadata without following symlinks or removing files. Logical lengths, allocated blocks and unique inodes are reported separately; live builds and APFS compression or snapshots can change actual free space. An audit is not a deletion plan.
 
-The 2026-10-21 cleanup moved historical `target/<path>` evidence to `artifacts/legacy-target/<path>`. Its complete SHA-256 manifest is `artifacts/20261021-source-architecture/target-retirement-manifest.jsonl.gz`; path map, inactivity check, execution script and receipts are under the same directory as `target-*` and `archive_target.py`. Preserved Cargo helper executables and logs are listed in `retained-cache-tools.json`. The original receipt's manifest hash identifies the gzip-decoded bytes; `target-manifest-compression.json` records both compressed and original hashes, byte comparison and record counts. The receipt distinguishes relocation from cache reclamation. Current root Cargo outputs, active proof builds and running application output remain in `target/`.
+The 2026-10-21 cleanup moved historical `target/<path>` evidence to `artifacts/legacy-target/<path>`. Its complete SHA-256 manifest is `artifacts/20261021-source-architecture/target-retirement-manifest.jsonl.gz`; path map, inactivity check, execution script and receipts are under the same directory as `target-*` and `archive_target.py`. Preserved Cargo helper executables and logs are listed in `retained-cache-tools.json`. The original receipt's manifest hash identifies the gzip-decoded bytes; `target-manifest-compression.json` records both compressed and original hashes, byte comparison and record counts. The receipt distinguishes relocation from cache reclamation. Current Cargo outputs and active builds remain in their owning workspace's `target/`; application runtime builds belong to that application's own `target/`.
 
 Query the manifest without creating another large decoded copy:
 
 ```sh
 gzip -dc artifacts/20261021-source-architecture/target-retirement-manifest.jsonl.gz | rg '"status": "delete_cache"'
 ```
+
+## Verified local evidence backup
+
+`backup_evidence.py` creates a separate, explicitly selected evidence snapshot. Stop writers to the source first. The default command only inventories and plans; the destination's parent must already exist as an ordinary directory outside the source. Create that parent with private permissions, then select a new final destination for each snapshot:
+
+```sh
+python3 -B tools/storage/backup_evidence.py snapshot \
+  --source /absolute/project/artifacts \
+  --destination /absolute/DesenBackups/evidence-20261022
+python3 -B tools/storage/backup_evidence.py snapshot \
+  --source /absolute/project/artifacts \
+  --destination /absolute/DesenBackups/evidence-20261022 --apply
+python3 -B tools/storage/backup_evidence.py verify /absolute/DesenBackups/evidence-20261022
+```
+
+The default apply mode calls macOS's native `clonefile(2)` for each regular file: APFS copy-on-write cloning either succeeds or reports an error, without a silent full-copy fallback. It deliberately does not use `cp -c`, whose documented behavior can fall back to an ordinary copy. `--copy-mode copy` explicitly requests an ordinary portable copy, useful for small fixtures; it is not an automatic recovery from failed cloning. A clone is a separate file whose later edits and deletion do not change the source. A snapshot on the same physical disk does **not** protect against disk loss, device theft or a failure of that filesystem; no Time Machine or remote backup is configured by this tool.
+
+The private `0700` snapshot contains `data/`, a `0600` manifest and a `0600` verification receipt. The manifest records every regular file's SHA-256, length and mode, directory modes, and symlinks as their original inert link text. Historical absolute, external or dangling links are preserved without following them: the bytes of their outside targets are not included. Source/destination path components cannot themselves be symlinks. Special files are rejected. The verifier hashes the actual snapshot and checks its inventory and manifest receipt; it does not require the source to remain available.
+
+Apply compares source contents and file identities before and after copying, verifies the copied bytes, modes and link text, then exclusively renames the completed private staging directory to its final name. An existing destination is never replaced. A caught failure leaves a private `.<name>.partial-*` directory and `failure.json`; it is not a successful backup and is not automatically deleted. Verification detects accidental corruption; these local receipts are not signed proof against an attacker who can rewrite both data and manifest. Writers must remain stopped during the operation; this is not a transactional snapshot of an actively changing service. The tool never deletes source data or older backups, schedules jobs, changes global settings, or chooses a retention policy.

@@ -48,10 +48,14 @@ python3 -B tools/knowledge/obsidian.py app read file=README
 python3 -B tools/knowledge/obsidian.py core base:query path=knowledge.base "view=Güncel belgeler" format=json
 ```
 
-The Base query returns the real indexed metadata table for current documents;
-select `Planlananlar` or `Tarihsel kayıtlar` to inspect the other views. Use
-`path=knowledge.base` for the Base file. Search and Base queries use the same
-path-validated vault selection as reads.
+The Base query returns the real indexed metadata table. Other views are
+`Planlananlar`, `Tarihsel kayıtlar`, `Kararlar`, `Açık işler`, and
+`Kabul bekleyenler`. Open work and pending acceptance use the optional `work`
+and `acceptance` properties on the authoritative note; planned documents are
+not automatically active work, and passing tests do not grant human acceptance.
+The checker validates these property values. Use `path=knowledge.base` for the
+Base file. Search and Base queries use the same path-validated vault selection
+as reads.
 
 After opening the six repository vaults in Obsidian on a new computer, add their home links to a selected vault's Bookmarks pane:
 
