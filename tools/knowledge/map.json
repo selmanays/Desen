@@ -89,12 +89,14 @@
       "topic": "Native shell ve uyumlu güncelleme",
       "document": "docs/decisions/native-shell-publication.md",
       "sources": [
+        "crates/desen-core/src/engine/package.rs",
         "crates/desen-shell/src/update.rs",
         "crates/desen-shell-native",
         "crates/desen-shell-apple",
         "crates/desen-shell-ios"
       ],
       "checks": [
+        "crates/desen-shell/tests/opaque_packages.rs",
         "crates/desen-shell/src/update.rs",
         "crates/desen-shell-native/src/load.rs",
         "crates/desen-shell-macos/tests",

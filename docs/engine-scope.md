@@ -8,7 +8,7 @@ scope: core
 
 Son içerik denetimi: 2026-10-21
 
-**21 Ekim sürüm kimliği dönüşümü.** Bu belgedeki tarihli Desen ürün numaraları kurucunun açık isteğiyle `0.x` geliştirme kataloğuna eşlendi. Bu yeni kimliklerle yeniden test veya public yayın yapılmış sayılmaz; hash, tarih ve ham kanıtlar özgün baytları anlatır. [Dönüşüm kaydı ve özgün belge hash’leri](../artifacts/20261021-development-versioning/history-document-originals/catalog.json) eski kimlikleri korur.
+**21 Ekim sürüm kimliği dönüşümü.** Bu belgedeki tarihli Desen ürün numaraları kurucunun açık isteğiyle `0.x` geliştirme kataloğuna eşlendi. Bu yeni kimliklerle yeniden test veya public yayın yapılmış sayılmaz; hash, tarih ve ham kanıtlar özgün baytları anlatır. [Dönüşüm kaydı ve özgün belge hash’leri](records/development-version-migration/README.md) eski kimlikleri korur.
 
 Bu belge çalışan engine’in desteklediği alt kümeyi ve açık sınırlarını anlatır. Hedef language 1’in tamamıdır; yetkili kurallar [spec’tedir](language/README.md). Destek herhangi bir uygulamanın adına veya rolüne bağlı değildir. App arayüzünün kapsamı kendi kasasında, test girişleri [kaynak haritasındadır](source-map.md).
 

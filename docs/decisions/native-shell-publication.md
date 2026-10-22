@@ -8,7 +8,7 @@ scope: core
 
 Kurucu isteği: 18 Ekim 2026. Geliştirme Claude Code'da, yönetim ve bağımsız denetim Codex'te yürütülür. Bu belge hedefi tanımlar; tamamlanma kanıtı değildir.
 
-**21 Ekim sürüm kimliği dönüşümü.** Bu kayıttaki Desen ürün numaraları kurucunun açık isteğiyle `0.x` geliştirme kataloğuna eşlendi. Bu yeni kimliklerle yeniden test veya public yayın yapılmış sayılmaz; hash, tarih ve ham kanıtlar özgün baytları anlatır. [Dönüşüm kaydı ve özgün belge hash’leri](../../artifacts/20261021-development-versioning/history-document-originals/catalog.json) eski kimlikleri korur.
+**21 Ekim sürüm kimliği dönüşümü.** Bu kayıttaki Desen ürün numaraları kurucunun açık isteğiyle `0.x` geliştirme kataloğuna eşlendi. Bu yeni kimliklerle yeniden test veya public yayın yapılmış sayılmaz; hash, tarih ve ham kanıtlar özgün baytları anlatır. [Dönüşüm kaydı ve özgün belge hash’leri](../records/development-version-migration/README.md) eski kimlikleri korur.
 
 ## Ortak çalışma ve güncelleme
 

@@ -8,7 +8,7 @@ scope: desen-app
 
 Bu kasa tasarımcı ürününü anlatır: editör arayüzü, hesap projeleri, kayıt/yayın, operasyon ve kabul. Dil ve genel motor kuralları [Desen kasasındadır](../.desen/sdk/docs/README.md). App aynı genel altyapının sıradan tüketicisidir.
 
-**21 Ekim sürüm kimliği dönüşümü.** Bu belgedeki tarihli Desen ürün numaraları kurucunun açık isteğiyle `0.x` geliştirme kataloğuna eşlendi. Bu yeni kimliklerle yeniden test veya public yayın yapılmış sayılmaz; hash, tarih ve ham kanıtlar özgün baytları anlatır. [Dönüşüm kaydı ve özgün belge hash’leri](../../../artifacts/20261021-development-versioning/history-document-originals/catalog.json) eski kimlikleri korur.
+**21 Ekim sürüm kimliği dönüşümü.** Bu belgedeki tarihli Desen ürün numaraları kurucunun açık isteğiyle `0.x` geliştirme kataloğuna eşlendi. Bu yeni kimliklerle yeniden test veya public yayın yapılmış sayılmaz; hash, tarih ve ham kanıtlar özgün baytları anlatır. [Dönüşüm kaydı ve özgün belge hash’leri](../.desen/sdk/docs/records/development-version-migration/README.md) eski kimlikleri korur.
 
 Etkin ürün sürümleri kurucu ilgili ürün için açıkça istemedikçe `0.` ile başlar. [Yerel agent kuralı](../AGENTS.md) üst checkout gerektirmez; aşağıdaki “sürüm 1/2” adları tasarım aşamasıdır, resmî ürün dağıtımı değildir.
 

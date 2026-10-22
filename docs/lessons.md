@@ -8,11 +8,17 @@ scope: core
 
 Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğrusunu söyleyen kaynak. En yeni ders en üsttedir.
 
-**21 Ekim sürüm kimliği dönüşümü.** Bu belgedeki tarihli Desen ürün numaraları kurucunun açık isteğiyle `0.x` geliştirme kataloğuna eşlendi. Bu yeni kimliklerle yeniden test veya public yayın yapılmış sayılmaz; hash, tarih ve ham kanıtlar özgün baytları anlatır. [Dönüşüm kaydı ve özgün belge hash’leri](../artifacts/20261021-development-versioning/history-document-originals/catalog.json) eski kimlikleri korur.
+**21 Ekim sürüm kimliği dönüşümü.** Bu belgedeki tarihli Desen ürün numaraları kurucunun açık isteğiyle `0.x` geliştirme kataloğuna eşlendi. Bu yeni kimliklerle yeniden test veya public yayın yapılmış sayılmaz; hash, tarih ve ham kanıtlar özgün baytları anlatır. [Dönüşüm kaydı ve özgün belge hash’leri](records/development-version-migration/README.md) eski kimlikleri korur.
+
+## 2026-10-22 — Kurulum kimliğini yerleştirilen baytlardan türet
+
+SDK dizinini dönüşüm öncesi kaynak hash'iyle adlandırdım; Git köken kaydı değiştiğinde kaynak aynı kalırken kurulan envanter farklılaşabiliyordu. İkinci geçerli teslim ilk dizine çakıştı. Yeni teslimlerin dizini bütün kurulan dosyaları ve provenansı kapsayan tam `installed_sha256` ile adlandırılır; önceki kilitler ve değişmez SDK kopyaları korunur. [İki gerçek revision'lı regresyon](../artifacts/20261022-audit-fixes/sdk-installed-identity/results.json) eski davranışta düşer ve yeni kimlikle iki teslimi aynı tüketicide doğrular.
 
 ## 2026-10-22 — Klasör düzeni çalışma ve hata sınırlarını tek başına kanıtlamaz
 
 Son kaynak incelemesi Shell'in hâlâ AST yorumladığını, SDK pin aracının kurulumdan önce etkin dosyaları değiştirdiğini ve salt okunur doğrulamanın alias onardığını gösterdi. Ayrı ürün klasörleri bu davranışları güvenli yapmaz. Sınır, gerçek çağrı yolu ve başarısız işlemde kalan durum üzerinden doğrulanmalı. Özel veriyi sahibine taşırken o sahibin Git dışlama kuralını da gerçek Git dosya keşfiyle kontrol et; önemli eşleme kayıtlarının yalnız yerel ignored kanıtta kalmadığını temiz klondan doğrula.
+
+Framework biçim kapısı App workspace'ini kapsamaz. App'in tam kapısı önceki sürüm düzenlemesindeki tek assertion'ın satır biçimini yakaladı; sahibinin `cargo fmt --all` komutu uygulandı. [İlk başarısız App koşusu](../artifacts/20261022-audit-fixes/app-gate-attempt-1/result.json) korundu; sonraki App sonucu ayrı koşuya aittir. Odaklı test başarısını o ürünün tam kapısı sayma.
 
 ## 2026-10-22 — Üretilen çıktıya SDK'nın salt okunur iznini taşıma
 

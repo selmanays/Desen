@@ -8,7 +8,7 @@ scope: desen-app
 
 Bu belge 9–19 Ekim aşamalarının tarihsel kaydıdır. Bugünkü açılış/kayıt akışı [hesaplar](../accounts.md), güncel hedefler [sürüm 2](../version-2.md), gerçek insan kabulü [insan koşusu](../human-run.md) tarafından belirlenir. Alttaki eski dosya seçme, hız/self-rebuild ve platform durumu ifadeleri yeni talimat değildir.
 
-**21 Ekim sürüm kimliği dönüşümü.** Bu kayıttaki Desen ürün numaraları kurucunun açık isteğiyle `0.x` geliştirme kataloğuna eşlendi. Bu yeni kimliklerle yeniden test veya public yayın yapılmış sayılmaz; hash, tarih ve ham kanıtlar özgün baytları anlatır. [Dönüşüm kaydı ve özgün belge hash’leri](../../../../artifacts/20261021-development-versioning/history-document-originals/catalog.json) eski kimlikleri korur.
+**21 Ekim sürüm kimliği dönüşümü.** Bu kayıttaki Desen ürün numaraları kurucunun açık isteğiyle `0.x` geliştirme kataloğuna eşlendi. Bu yeni kimliklerle yeniden test veya public yayın yapılmış sayılmaz; hash, tarih ve ham kanıtlar özgün baytları anlatır. [Dönüşüm kaydı ve özgün belge hash’leri](../../.desen/sdk/docs/records/development-version-migration/README.md) eski kimlikleri korur.
 
 ## Yayın hedefleri ve native çıktılar — 19 Ekim 2026
 

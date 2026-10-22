@@ -112,7 +112,7 @@ def build(root, recipe, output):
         raise ValueError("content-addressed SDK archive already exists with different bytes")
     target.write_bytes(content)
     lock = {"format": 1, "version": workspace["package"]["version"], "source_sha256": source_hash,
-            "installed_sha256": installed_hash, "dependency_bundle": ".desen/dependencies/source-" + source_hash[:16],
+            "installed_sha256": installed_hash, "dependency_bundle": ".desen/dependencies/source-" + installed_hash,
             "archive": {"file": filename, "sha256": hashlib.sha256(content).hexdigest(), "bytes": len(content)},
             "files": records}
     (output / (filename + ".lock.json")).write_text(json.dumps(lock, indent=2) + "\n")

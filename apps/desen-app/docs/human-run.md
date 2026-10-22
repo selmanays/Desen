@@ -8,7 +8,7 @@ scope: desen-app
 
 Son kabul kaydı: 2026-10-21
 
-**21 Ekim sürüm kimliği dönüşümü.** Bu belgedeki tarihli Desen ürün numaraları kurucunun açık isteğiyle `0.x` geliştirme kataloğuna eşlendi. Bu yeni kimliklerle yeniden test veya public yayın yapılmış sayılmaz; hash, tarih ve ham kanıtlar özgün baytları anlatır. [Dönüşüm kaydı ve özgün belge hash’leri](../../../artifacts/20261021-development-versioning/history-document-originals/catalog.json) eski kimlikleri korur.
+**21 Ekim sürüm kimliği dönüşümü.** Bu belgedeki tarihli Desen ürün numaraları kurucunun açık isteğiyle `0.x` geliştirme kataloğuna eşlendi. Bu yeni kimliklerle yeniden test veya public yayın yapılmış sayılmaz; hash, tarih ve ham kanıtlar özgün baytları anlatır. [Dönüşüm kaydı ve özgün belge hash’leri](../.desen/sdk/docs/records/development-version-migration/README.md) eski kimlikleri korur.
 
 Bu belge kurucunun yaptığı gerçek kabulleri ve henüz yapmadığı kontrolleri ayırır. İşaretlenmemiş kutular agent testiyle kabul edilmiş sayılmaz. Güncel hesap akışı [hesaplarda](accounts.md), UI davranışı [kapsamda](version-1.md), kaynak/storage ayrımı [operasyon rehberindedir](deployment.md). Tam self-rebuild kısa koşusu 16 Ekim’de kaldırıldı; ürünün kendi içinde yapılabilirlik hedefi korunur.
 

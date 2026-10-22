@@ -29,6 +29,8 @@ python3 -B tools/workspace/pin_sdk.py /absolute/application /absolute/delivery/d
 
 The source SDK excludes applications, build caches, owner storage, credentials and regenerable browser Wasm. It contains its source provenance and an SDK-only Cargo workspace/lock. The archive is an ignored local delivery artifact; the application lock is source controlled. The application bootstrap requires only its own files and the selected offline archive.
 
+New deliveries name their dependency directory with the full `installed_sha256`, which includes transformed SDK files and provenance. `source_sha256` identifies the reusable source inputs before those transformations. An unrelated Git commit can change `origin_revision` in provenance while source inputs remain identical; the resulting deliveries therefore need separate immutable directories. Existing locks with the earlier source-hash directory name remain supported and are not rewritten automatically.
+
 Run pin maintenance with that application's builds and edits stopped. The tool verifies the new SDK before changing Cargo paths, the lock, bootstrap or installation receipt. It prepares replacement files and backups first, then uses atomic file replacements; a caught write or alias error restores the previous files and alias. Verified source directories may remain cached after an unsuccessful activation. This is not a claim of multi-file atomicity across an operating-system crash. If rollback itself fails, the error identifies the preserved recovery directory; keep it for recovery before retrying.
 
 ## Copying source
