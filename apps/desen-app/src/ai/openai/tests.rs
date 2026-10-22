@@ -559,13 +559,13 @@ impl Read for Bytewise {
 #[test]
 fn missing_content_type_stream_replays_fragmented_prefix_through_complete_tool_rounds() {
     let request = object(vec![("api", number(1)), ("method", text("inspect"))]);
-    let args = object(vec![("request", text(&request.to_text()))]);
+    let input = request.to_text();
     let call = object(vec![
-        ("type", text("function_call")),
+        ("type", text("custom_tool_call")),
         ("namespace", text("desen")),
         ("name", text("desen_authoring")),
         ("call_id", text("sniff-call")),
-        ("arguments", text(&args.to_text())),
+        ("input", text(&input)),
     ]);
     for prefix in
         ["", "\n\r\n", ": heartbeat\n", "event: response.completed\n", "id: fixture\nretry: 1\n", "\u{feff}"]
@@ -603,8 +603,8 @@ fn missing_content_type_stream_replays_fragmented_prefix_through_complete_tool_r
             };
             assert_eq!(input.get(1), Some(&call));
             let output = input.get(2).unwrap();
-            assert_eq!(output.get("namespace"), Some(&text("desen")));
-            assert_eq!(output.get("name"), Some(&text("desen_authoring")));
+            assert_eq!(output.get("namespace"), None);
+            assert_eq!(output.get("name"), None);
             assert_eq!(output.get("call_id"), Some(&text("sniff-call")));
             assert_eq!(output.get("output"), Some(&text(&reply.to_text())));
         }
@@ -625,14 +625,14 @@ fn real_adapter_uses_catalog_and_continues_stateless_tool_rounds_until_positive_
     let fixture = Fixture::new();
     let id = fixture.connected();
     let request = object(vec![("api", number(1)), ("method", text("inspect"))]);
-    let args = object(vec![("request", text(&request.to_text()))]);
+    let input = request.to_text();
     fixture.script.streams.lock().unwrap().extend([
         terminal(vec![object(vec![
-            ("type", text("function_call")),
+            ("type", text("custom_tool_call")),
             ("namespace", text("desen")),
             ("name", text("desen_authoring")),
             ("call_id", text("call-1")),
-            ("arguments", text(&args.to_text())),
+            ("input", text(&input)),
         ])]),
         terminal(Vec::new()),
     ]);
@@ -684,11 +684,11 @@ fn initial_authoring_requires_a_tool_and_continuations_allow_completion() {
         .enumerate()
         .map(|(index, request)| {
             object(vec![
-                ("type", text("function_call")),
+                ("type", text("custom_tool_call")),
                 ("namespace", text("desen")),
                 ("name", text("desen_authoring")),
                 ("call_id", text(&format!("required-call-{index}"))),
-                ("arguments", text(&object(vec![("request", text(&request.to_text()))]).to_text())),
+                ("input", text(&request.to_text())),
             ])
         })
         .collect::<Vec<_>>();
@@ -726,9 +726,9 @@ fn initial_authoring_requires_a_tool_and_continuations_allow_completion() {
         for (index, call) in calls.iter().enumerate() {
             assert_eq!(input.get(1 + index * 2), Some(call));
             let output = input.get(2 + index * 2).unwrap();
-            assert_eq!(output.get("type"), Some(&text("function_call_output")));
-            assert_eq!(output.get("namespace"), Some(&text("desen")));
-            assert_eq!(output.get("name"), Some(&text("desen_authoring")));
+            assert_eq!(output.get("type"), Some(&text("custom_tool_call_output")));
+            assert_eq!(output.get("namespace"), None);
+            assert_eq!(output.get("name"), None);
             assert_eq!(output.get("call_id"), call.get("call_id"));
             assert_eq!(output.get("output"), Some(&text(&reply.to_text())));
         }
@@ -744,13 +744,13 @@ fn streamed_tool_requests_reject_lossy_numeric_ids_before_the_worker_can_execute
         let source = format!(
             "{{\"api\":1,\"id\":{id},\"method\":\"apply\",\"expected_revision\":\"1\",\"commands\":[]}}"
         );
-        let args = object(vec![("request", text(&source))]);
+        let input = source;
         fixture.script.streams.lock().unwrap().push_back(terminal(vec![object(vec![
-            ("type", text("function_call")),
+            ("type", text("custom_tool_call")),
             ("namespace", text("desen")),
             ("name", text("desen_authoring")),
             ("call_id", text("unsafe-id")),
-            ("arguments", text(&args.to_text())),
+            ("input", text(&input)),
         ])]));
         let mut transport = fixture.adapter.transport(OWNER, &connection).unwrap();
         transport.authorize(OWNER, &connection, "listed-model").unwrap();
@@ -842,13 +842,162 @@ fn item_field(item: &Json, name: &str, value: Json) -> Json {
 
 fn streamed_call(id: &str) -> Json {
     object(vec![
-        ("type", text("function_call")),
+        ("type", text("custom_tool_call")),
         ("id", text(&format!("item-{id}"))),
         ("namespace", text("desen")),
         ("name", text("desen_authoring")),
         ("call_id", text(id)),
-        ("arguments", text(&object(vec![("request", text("{\"api\":1,\"method\":\"inspect\"}"))]).to_text())),
+        ("input", text("{\"api\":1,\"method\":\"inspect\"}")),
     ])
+}
+
+fn custom_raw_call(id: &str, input: &str) -> Json {
+    object(vec![
+        ("type", text("custom_tool_call")),
+        ("id", text(&format!("item-{id}"))),
+        ("namespace", text("desen")),
+        ("name", text("desen_authoring")),
+        ("call_id", text(id)),
+        ("input", text(input)),
+    ])
+}
+
+#[test]
+fn custom_raw_authoring_calls_apply_through_the_sdk_and_replay_exact_stateless_items() {
+    let mut session = desen_core::authoring::Session::new();
+    let opened = session.handle(&object(vec![
+        ("api", number(1)),
+        ("method", text("open")),
+        (
+            "files",
+            object(vec![
+                (
+                    "package.dsn",
+                    text("desen 1\n\npackage fixture/raw\n  version: \"0.0.0\"\n  engine: \"1.0\"\n"),
+                ),
+                ("pages/work.dsn", text("page work\n\nthing card\n")),
+            ]),
+        ),
+    ]));
+    assert_eq!(opened.get("ok"), Some(&Json::Bool(true)));
+    let request = object(vec![
+        ("api", number(1)),
+        ("id", number(9_007_199_254_740_991)),
+        ("method", text("apply")),
+        ("expected_revision", opened.get("revision").unwrap().clone()),
+        (
+            "commands",
+            Json::Array(vec![object(vec![
+                ("op", text("set")),
+                ("target", text("pages/work.dsn#card@layout.flow")),
+                ("value", object(vec![("$desen", text("vertical"))])),
+            ])]),
+        ),
+    ]);
+    let fixture = Fixture::new();
+    let connection = fixture.connected();
+    let call = custom_raw_call("raw-call-😀", &request.to_text());
+    let reasoning =
+        object(vec![("type", text("reasoning")), ("encrypted_content", text("opaque-fixture-reasoning"))]);
+    let items = vec![reasoning, call.clone()];
+    fixture.script.streams.lock().unwrap().extend([terminal(items.clone()), terminal(Vec::new())]);
+    let mut transport = begin_stream(&fixture, &connection);
+    let Some(ProviderEvent::ToolCall { id, request: actual }) = transport.next().unwrap() else {
+        panic!("a raw custom call must reach the existing SDK Session")
+    };
+    assert_eq!(id, "raw-call-😀");
+    assert_eq!(actual, request);
+    let reply = session.handle(&actual);
+    assert_eq!(reply.get("ok"), Some(&Json::Bool(true)));
+    let inspected = session.handle(&object(vec![("api", number(1)), ("method", text("inspect"))]));
+    assert!(inspected.to_text().contains("layout.flow: vertical"));
+    transport.tool_result(&id, &reply).unwrap();
+    assert!(matches!(transport.next().unwrap(), Some(ProviderEvent::Completed)));
+    let requests = fixture.script.calls.lock().unwrap();
+    let inference = requests.iter().filter(|request| request.url == network::RESPONSES).collect::<Vec<_>>();
+    assert_eq!(inference.len(), 2, "one initial request and one continuation, without retry");
+    for (index, request) in inference.iter().enumerate() {
+        let body = request.json.as_ref().unwrap();
+        assert_eq!(body.get("tool_choice"), Some(&text(if index == 0 { "required" } else { "auto" })));
+        let Json::Array(namespaces) = body.get("tools").unwrap() else { panic!("namespace") };
+        let Json::Array(tools) = namespaces[0].get("tools").unwrap() else { panic!("tools") };
+        assert_eq!(tools[0].get("type"), Some(&text("custom")));
+        assert_eq!(tools[0].get("format"), Some(&object(vec![("type", text("text"))])));
+        assert!(tools[0].get("parameters").is_none() && tools[0].get("strict").is_none());
+    }
+    let Json::Array(input) = inference[1].json.as_ref().unwrap().get("input").unwrap() else {
+        panic!("stateless input")
+    };
+    assert_eq!(&input[1..3], items.as_slice());
+    assert_eq!(
+        input[3],
+        object(vec![
+            ("type", text("custom_tool_call_output")),
+            ("call_id", text(&id)),
+            ("output", text(&reply.to_text())),
+        ])
+    );
+}
+
+#[test]
+fn custom_raw_authoring_input_rejects_lossy_ids_and_non_request_text_before_execution() {
+    let fixture = Fixture::new();
+    let connection = fixture.connected();
+    let mut invalid = ["1.0000000000000001", "1e0", "-0", "9007199254740992"]
+        .map(|id| format!("{{\"api\":1,\"id\":{id},\"method\":\"inspect\"}}"))
+        .to_vec();
+    invalid.extend([
+        "```json\n{\"api\":1,\"method\":\"inspect\"}\n```".into(),
+        "{\"api\":1,\"method\":\"inspect\"} trailing".into(),
+        "[]".into(),
+        "null".into(),
+    ]);
+    for input in invalid {
+        fixture.script.streams.lock().unwrap().push_back(terminal(vec![custom_raw_call("invalid", &input)]));
+        let mut transport = begin_stream(&fixture, &connection);
+        assert_eq!(transport.next().unwrap_err().kind, FailureKind::InvalidProposal);
+    }
+}
+
+#[test]
+fn custom_raw_authoring_stream_waits_for_completed_and_rejects_conflicting_frames() {
+    let fixture = Fixture::new();
+    let connection = fixture.connected();
+    let call = custom_raw_call("raw-stream", "{\"api\":1,\"method\":\"inspect\"}");
+    let done = streamed_item("response.output_item.done", number(0), call.clone());
+    let (entered_tx, entered_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    *fixture.script.stream_body.lock().unwrap() = Some(Box::new(CompletionGate {
+        prefix: Cursor::new(done.clone().into_bytes()),
+        terminal: Cursor::new(terminal(Vec::new()).into_bytes()),
+        entered: Some(entered_tx),
+        release: release_rx,
+    }));
+    fixture.script.streams.lock().unwrap().push_back(String::new());
+    let mut transport = begin_stream(&fixture, &connection);
+    let (event_tx, event_rx) = mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        let event = transport.next();
+        event_tx.send(()).unwrap();
+        event
+    });
+    entered_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+    assert!(event_rx.recv_timeout(Duration::from_millis(30)).is_err());
+    release_tx.send(()).unwrap();
+    assert!(matches!(worker.join().unwrap().unwrap(), Some(ProviderEvent::ToolCall { .. })));
+    for (wire, expected) in [
+        (done.clone(), FailureKind::InterruptedStream),
+        (format!("{done}{done}{}", terminal(Vec::new())), FailureKind::InvalidProposal),
+        (
+            format!("{done}{}", terminal(vec![item_field(&call, "input", text("{}"))])),
+            FailureKind::InvalidProposal,
+        ),
+        (terminal(vec![item_field(&call, "namespace", text("foreign"))]), FailureKind::InvalidProposal),
+    ] {
+        fixture.script.streams.lock().unwrap().push_back(wire);
+        let mut transport = begin_stream(&fixture, &connection);
+        assert_eq!(transport.next().unwrap_err().kind, expected);
+    }
 }
 
 struct CompletionGate {
@@ -897,7 +1046,7 @@ fn streamed_output_items_wait_for_completion_and_replay_full_items_in_index_orde
     for (index, item) in items.iter().enumerate() {
         let added = match index {
             0 => item_field(item, "encrypted_content", text("unfinished-encrypted-reasoning")),
-            2 => item_field(item, "arguments", text("")),
+            2 => item_field(item, "input", text("")),
             _ => item.clone(),
         };
         prefix.push_str(&streamed_item("response.output_item.added", number(index as u64), added));
@@ -969,8 +1118,7 @@ fn streamed_output_items_reject_conflicts_incomplete_items_and_invalid_authoring
     let connection = fixture.connected();
     let call = streamed_call("guard-call");
     let done = streamed_item("response.output_item.done", number(0), call.clone());
-    let added =
-        streamed_item("response.output_item.added", number(0), item_field(&call, "arguments", text("")));
+    let added = streamed_item("response.output_item.added", number(0), item_field(&call, "input", text("")));
     let empty = terminal(Vec::new());
     let mut cases = vec![
         (format!("{done}{done}{empty}"), FailureKind::InvalidProposal),
@@ -993,7 +1141,7 @@ fn streamed_output_items_reject_conflicts_incomplete_items_and_invalid_authoring
             FailureKind::InvalidProposal,
         ),
         (
-            format!("{done}{}", terminal(vec![item_field(&call, "arguments", text("{}"))])),
+            format!("{done}{}", terminal(vec![item_field(&call, "input", text("{}"))])),
             FailureKind::InvalidProposal,
         ),
         (
@@ -1025,20 +1173,22 @@ fn streamed_output_items_reject_conflicts_incomplete_items_and_invalid_authoring
     }
     for item in [
         item_field(&call, "namespace", text("foreign")),
-        item_field(&call, "arguments", text("{}")),
-        item_field(
-            &call,
-            "arguments",
-            text(
-                "{\"request\":\"{\\\"api\\\":1,\\\"id\\\":1.0000000000000001,\\\"method\\\":\\\"inspect\\\"}\"}",
-            ),
-        ),
+        item_field(&call, "input", text("[]")),
+        item_field(&call, "input", text("{\"api\":1,\"id\":1.0000000000000001,\"method\":\"inspect\"}")),
     ] {
         cases.push((
             format!("{}{empty}", streamed_item("response.output_item.done", number(0), item)),
             FailureKind::InvalidProposal,
         ));
     }
+    let legacy = object(vec![
+        ("type", text("function_call")),
+        ("namespace", text("desen")),
+        ("name", text("desen_authoring")),
+        ("call_id", text("legacy-call")),
+        ("arguments", text(&object(vec![("request", text("{\"api\":1,\"method\":\"inspect\"}"))]).to_text())),
+    ]);
+    cases.push((terminal(vec![legacy]), FailureKind::InvalidProposal));
     for (wire, expected) in cases {
         fixture.script.streams.lock().unwrap().push_back(wire);
         let mut transport = begin_stream(&fixture, &connection);
@@ -1080,8 +1230,8 @@ fn resource_limit_scenario(case: &str) {
         "event" => format!(
             "{created}{}",
             event_stream(object(vec![
-                ("type", text("response.function_call_arguments.done")),
-                ("arguments", text(&format!("private-{}", "x".repeat(limits.body_bytes)))),
+                ("type", text("response.custom_tool_call_input.done")),
+                ("input", text(&format!("private-{}", "x".repeat(limits.body_bytes)))),
             ]))
         ),
         "events" => {
@@ -1090,8 +1240,8 @@ fn resource_limit_scenario(case: &str) {
                 "{created}{}{}",
                 event_stream(object(vec![("type", text("response.in_progress"))])),
                 event_stream(object(vec![
-                    ("type", text("response.function_call_arguments.delta")),
-                    ("delta", text("private-arguments")),
+                    ("type", text("response.custom_tool_call_input.delta")),
+                    ("delta", text("private-input")),
                 ]))
             )
         }
@@ -1157,7 +1307,7 @@ fn resource_limit_diagnostics_separate_wire_frame_and_global_events_without_priv
                     &object(vec![
                         ("response.created", number(1)),
                         ("response.in_progress", number(1)),
-                        ("response.function_call_arguments.delta", number(1)),
+                        ("response.custom_tool_call_input.delta", number(1)),
                     ])
                 );
                 assert_eq!(diagnostic.get("event_data_budget_bytes"), Some(&Json::Null));
@@ -1172,11 +1322,11 @@ fn shape_scenario(case: &str) {
     let connection = fixture.connected();
     let request = object(vec![("api", number(1)), ("method", text("inspect"))]);
     let call = object(vec![
-        ("type", text("function_call")),
+        ("type", text("custom_tool_call")),
         ("namespace", text("desen")),
         ("name", text("desen_authoring")),
         ("call_id", text("private-call-id")),
-        ("arguments", text(&object(vec![("request", text(&request.to_text()))]).to_text())),
+        ("input", text(&request.to_text())),
     ]);
     let mut content = vec![
         object(vec![("type", text("output_text")), ("text", text("private-model-text"))]),
@@ -1192,11 +1342,19 @@ fn shape_scenario(case: &str) {
     ]);
     let mut items = vec![
         call.clone(),
-        object(vec![("type", text("custom_tool_call")), ("input", text("private-custom-input"))]),
         message.clone(),
         object(vec![("type", text("reasoning")), ("encrypted_content", text("private-encrypted"))]),
         object(vec![("type", text("private-item-type")), ("value", text("private-item"))]),
     ];
+    if case == "legacy" {
+        items.push(object(vec![
+            ("type", text("function_call")),
+            ("namespace", text("desen")),
+            ("name", text("desen_authoring")),
+            ("call_id", text("private-legacy-call")),
+            ("arguments", text(&object(vec![("request", text(&request.to_text()))]).to_text())),
+        ]));
+    }
     match case {
         "prose" | "refusal" => items = vec![message.clone()],
         "thin" | "choice-function" => {
@@ -1208,8 +1366,9 @@ fn shape_scenario(case: &str) {
     if !matches!(case, "thin" | "prose" | "refusal" | "choice-function") {
         wire.push_str(&streamed_item("response.output_item.added", number(0), call.clone()));
     }
-    for kind in ["response.function_call_arguments.delta", "response.function_call_arguments.done"] {
-        wire.push_str(&event_stream(object(vec![("type", text(kind)), ("arguments", text("private-args"))])));
+    for kind in ["response.custom_tool_call_input.delta", "response.custom_tool_call_input.done"] {
+        let field = if kind.ends_with(".delta") { "delta" } else { "input" };
+        wire.push_str(&event_stream(object(vec![("type", text(kind)), (field, text("private-input"))])));
     }
     for (index, item) in items.iter().enumerate() {
         wire.push_str(&streamed_item("response.output_item.done", number(index as u64), item.clone()));
@@ -1266,11 +1425,11 @@ fn shape_scenario(case: &str) {
     }
     let mut transport = begin_stream(&fixture, &connection);
     match case {
-        "eof" | "null" | "other" | "missing" | "foreign" => {
+        "eof" | "null" | "other" | "missing" | "foreign" | "legacy" => {
             let failure = transport.next().unwrap_err();
             let expected = match case {
                 "eof" => FailureKind::InterruptedStream,
-                "foreign" => FailureKind::InvalidProposal,
+                "foreign" | "legacy" => FailureKind::InvalidProposal,
                 _ => FailureKind::MalformedResponse,
             };
             assert_eq!(failure.kind, expected);
@@ -1312,15 +1471,16 @@ fn response_shape_diagnostics_distinguish_streamed_items_from_thin_text_and_refu
         let events = summary.get("events").unwrap();
         assert_eq!(
             events.get("response.output_item.done"),
-            Some(&number(if matches!(case, "prose" | "refusal") { 1 } else { 4 }))
+            Some(&number(if matches!(case, "prose" | "refusal") { 1 } else { 3 }))
         );
-        assert_eq!(events.get("response.function_call_arguments.done"), Some(&number(1)));
+        assert_eq!(events.get("response.custom_tool_call_input.done"), Some(&number(1)));
         assert_eq!(events.get("response.completed"), Some(&number(1)));
         assert_eq!(events.get("other"), Some(&number(1)));
         let done = summary.get("done_items").unwrap();
-        assert_eq!(done.get("function_call"), None);
+        assert_eq!(done.get("custom_tool_call"), None);
         assert_eq!(done.get("message"), Some(&number(1)));
-        for kind in ["custom_tool_call", "reasoning", "other"] {
+        assert_eq!(done.get("function_call"), None);
+        for kind in ["reasoning", "other"] {
             assert_eq!(done.get(kind), (!matches!(case, "prose" | "refusal")).then(|| number(1)).as_ref());
         }
         if matches!(case, "prose" | "refusal") {
@@ -1349,6 +1509,7 @@ fn response_shape_diagnostics_preserve_failures_privacy_and_reset_after_real_too
         ("other", "other"),
         ("missing", "missing"),
         ("foreign", "array"),
+        ("legacy", "array"),
         ("reset", "array"),
     ] {
         let summary = shape_summary(&shape_child(NAME, case));
@@ -1365,6 +1526,9 @@ fn response_shape_diagnostics_preserve_failures_privacy_and_reset_after_real_too
             assert_eq!(summary.get("terminal_choice"), Some(&text("missing")));
         } else {
             assert_eq!(summary.get("done_items").unwrap().get("custom_tool_call"), Some(&number(1)));
+            if case == "legacy" {
+                assert_eq!(summary.get("done_items").unwrap().get("function_call"), Some(&number(1)));
+            }
         }
     }
 }
@@ -1374,7 +1538,7 @@ fn subscription_tools_use_an_exact_namespace_pair_and_preserve_every_stateless_o
     let fixture = Fixture::new();
     let connection = fixture.connected();
     let request = object(vec![("api", number(1)), ("method", text("inspect"))]);
-    let args = object(vec![("request", text(&request.to_text()))]);
+    let input = request.to_text();
     let call_id = "call-opaque-😀";
     let reasoning = object(vec![
         ("type", text("reasoning")),
@@ -1396,11 +1560,11 @@ fn subscription_tools_use_an_exact_namespace_pair_and_preserve_every_stateless_o
         ),
     ]);
     let call = object(vec![
-        ("type", text("function_call")),
+        ("type", text("custom_tool_call")),
         ("namespace", text("desen")),
         ("name", text("desen_authoring")),
         ("call_id", text(call_id)),
-        ("arguments", text(&args.to_text())),
+        ("input", text(&input)),
     ]);
     let outputs = vec![reasoning, assistant, call];
     fixture.script.streams.lock().unwrap().extend([terminal(outputs.clone()), terminal(Vec::new())]);
@@ -1424,9 +1588,10 @@ fn subscription_tools_use_an_exact_namespace_pair_and_preserve_every_stateless_o
         assert_eq!(tools[0].get("name"), Some(&text("desen")));
         let Some(Json::Array(functions)) = tools[0].get("tools") else { panic!("namespaced functions") };
         assert_eq!(functions.len(), 1);
-        assert_eq!(functions[0].get("type"), Some(&text("function")));
+        assert_eq!(functions[0].get("type"), Some(&text("custom")));
         assert_eq!(functions[0].get("name"), Some(&text("desen_authoring")));
-        assert_eq!(functions[0].get("strict"), Some(&Json::Bool(true)));
+        assert_eq!(functions[0].get("format"), Some(&object(vec![("type", text("text"))])));
+        assert!(functions[0].get("strict").is_none() && functions[0].get("parameters").is_none());
         assert_eq!(body.get("store"), Some(&Json::Bool(false)));
         assert_eq!(body.get("stream"), Some(&Json::Bool(true)));
     }
@@ -1435,9 +1600,9 @@ fn subscription_tools_use_an_exact_namespace_pair_and_preserve_every_stateless_o
     };
     assert_eq!(&input[1..4], outputs.as_slice());
     let output = input.last().unwrap();
-    assert_eq!(output.get("type"), Some(&text("function_call_output")));
-    assert_eq!(output.get("name"), Some(&text("desen_authoring")));
-    assert_eq!(output.get("namespace"), Some(&text("desen")));
+    assert_eq!(output.get("type"), Some(&text("custom_tool_call_output")));
+    assert_eq!(output.get("name"), None);
+    assert_eq!(output.get("namespace"), None);
     assert_eq!(output.get("call_id"), Some(&text(call_id)));
     assert_eq!(output.get("output"), Some(&text(&result.to_text())));
 }
@@ -1452,12 +1617,12 @@ fn subscription_tool_calls_reject_foreign_missing_and_concatenated_namespaces() 
         (Some("desen"), "other"),
         (None, "desen.desen_authoring"),
     ] {
-        let args = object(vec![("request", text("{\"api\":1,\"method\":\"inspect\"}"))]);
+        let input = "{\"api\":1,\"method\":\"inspect\"}".to_string();
         let mut call = vec![
-            ("type", text("function_call")),
+            ("type", text("custom_tool_call")),
             ("name", text(name)),
             ("call_id", text("call-namespace")),
-            ("arguments", text(&args.to_text())),
+            ("input", text(&input)),
         ];
         if let Some(namespace) = namespace {
             call.push(("namespace", text(namespace)));

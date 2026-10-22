@@ -228,7 +228,12 @@ impl AuthoringDiagnostics {
     }
 
     fn report<T>(&self, result: &Result<T, Failure>) {
-        if !result.as_ref().is_err_and(|failure| failure.kind == FailureKind::InvalidProposal) {
+        if !result.as_ref().is_err_and(|failure| {
+            matches!(
+                failure.kind,
+                FailureKind::InvalidProposal | FailureKind::ResourceLimit | FailureKind::Timeout
+            )
+        }) {
             return;
         }
         let methods = DIAGNOSTIC_METHODS

@@ -193,6 +193,103 @@ fn invalid_proposal_diagnostics_distinguish_accepted_private_apply_and_success_i
     assert!(!success.contains("Desen AI proposal rejected:"));
 }
 
+fn terminal_diagnostic_job(case: &str, kind: FailureKind) {
+    let events = match case {
+        "zero" => Vec::new(),
+        "mixed" => vec![
+            apply("private-stale-revision", text("private-rejected-source")),
+            apply("2", text("private-accepted-source")),
+            ProviderEvent::ToolCall {
+                id: "private-call-id".into(),
+                request: object(vec![
+                    ("api", Json::Number(1.0)),
+                    ("method", text("private-method\nforged-log")),
+                ]),
+            },
+        ],
+        _ => panic!("unknown child case"),
+    };
+    let mut transport = TestTransport::events(events);
+    transport.events.push_back(Err(Failure::new(kind)));
+    let mut request = start();
+    request.prompt = "private-designer-prompt".into();
+    let jobs = jobs();
+    let owner = scope("alice", "editor");
+    let queued = jobs.start(&owner, request, &mut transport).unwrap();
+    let status = jobs.run(&owner, &queued.id, "live-human-17", &mut transport).unwrap();
+    assert_eq!(status.phase, Phase::Failed, "{status:?}");
+    assert_eq!(status.failure.unwrap().kind, kind);
+    assert!(status.proposal.is_none());
+    assert!(transport.begun);
+    assert!(transport.events.is_empty());
+    assert_eq!(transport.cancel_count, 1);
+    if case == "mixed" {
+        assert_eq!(transport.results.len(), 3);
+        assert_eq!(transport.results[0].get("ok"), Some(&Json::Bool(false)));
+        assert_eq!(transport.results[1].get("ok"), Some(&Json::Bool(true)));
+        assert_eq!(transport.results[2].get("ok"), Some(&Json::Bool(false)));
+    } else {
+        assert!(transport.results.is_empty());
+    }
+}
+
+fn terminal_diagnostics(test: &str, kind: FailureKind) {
+    if let Ok(case) = std::env::var("DESEN_TEST_AUTHORING_DIAGNOSTIC") {
+        terminal_diagnostic_job(&case, kind);
+        return;
+    }
+    for case in ["zero", "mixed"] {
+        let stderr = diagnostic_child(test, case);
+        let expected = if case == "zero" {
+            object(vec![
+                ("calls", Json::Number(0.0)),
+                ("accepted_transactions", Json::Number(0.0)),
+                ("methods", object(Vec::new())),
+                ("errors", object(Vec::new())),
+            ])
+        } else {
+            object(vec![
+                ("calls", Json::Number(3.0)),
+                ("accepted_transactions", Json::Number(1.0)),
+                (
+                    "methods",
+                    object(vec![
+                        ("apply", object(vec![("ok", Json::Number(1.0)), ("error", Json::Number(1.0))])),
+                        ("other", object(vec![("ok", Json::Number(0.0)), ("error", Json::Number(1.0))])),
+                    ]),
+                ),
+                (
+                    "errors",
+                    object(vec![
+                        ("stale-revision", Json::Number(1.0)),
+                        ("unsupported-method", Json::Number(1.0)),
+                    ]),
+                ),
+            ])
+        };
+        assert_eq!(diagnostic_summary(&stderr), expected);
+        assert!(!stderr.contains("private-"));
+        assert!(!stderr.contains("forged-log"));
+        assert!(!stderr.contains("Desen AI proposal rejected:"));
+    }
+}
+
+#[test]
+fn resource_limit_diagnostics_preserve_authoring_progress_without_private_text() {
+    terminal_diagnostics(
+        "ai::tests::resource_limit_diagnostics_preserve_authoring_progress_without_private_text",
+        FailureKind::ResourceLimit,
+    );
+}
+
+#[test]
+fn timeout_diagnostics_preserve_authoring_progress_without_private_text() {
+    terminal_diagnostics(
+        "ai::tests::timeout_diagnostics_preserve_authoring_progress_without_private_text",
+        FailureKind::Timeout,
+    );
+}
+
 struct TestTransport {
     events: VecDeque<Result<Option<ProviderEvent>, Failure>>,
     results: Vec<Json>,

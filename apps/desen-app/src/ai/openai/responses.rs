@@ -292,38 +292,15 @@ impl Stream {
                     (
                         "tools",
                         Json::Array(vec![object(vec![
-                            ("type", text("function")),
+                            ("type", text("custom")),
                             ("name", text(TOOL)),
                             (
                                 "description",
                                 text(
-                                    "Call the already-open Desen authoring Session with one API v1 JSON request. Read capabilities and inspect; edit through existing commands or typed builders and apply the resulting proposal.",
+                                    "Call the already-open Desen authoring Session with one complete raw API v1 JSON request object, without a wrapper or code fence. Read capabilities and inspect; edit through existing commands or typed builders and apply the resulting proposal.",
                                 ),
                             ),
-                            ("strict", Json::Bool(true)),
-                            (
-                                "parameters",
-                                object(vec![
-                                    ("type", text("object")),
-                                    (
-                                        "properties",
-                                        object(vec![(
-                                            "request",
-                                            object(vec![
-                                                ("type", text("string")),
-                                                (
-                                                    "description",
-                                                    text(
-                                                        "A complete JSON request object for Desen authoring API version 1.",
-                                                    ),
-                                                ),
-                                            ]),
-                                        )]),
-                                    ),
-                                    ("required", Json::Array(vec![text("request")])),
-                                    ("additionalProperties", Json::Bool(false)),
-                                ]),
-                            ),
+                            ("format", object(vec![("type", text("text"))])),
                         ])]),
                     ),
                 ])]),
@@ -465,6 +442,9 @@ impl Stream {
         let mut queued = VecDeque::new();
         for item in &output {
             if item.get("type") == Some(&text("function_call")) {
+                return Err(fail(FailureKind::InvalidProposal));
+            }
+            if item.get("type") == Some(&text("custom_tool_call")) {
                 if item.get("namespace") != Some(&text(NAMESPACE)) || item.get("name") != Some(&text(TOOL)) {
                     return Err(fail(FailureKind::InvalidProposal));
                 }
@@ -475,14 +455,7 @@ impl Stream {
                 if !self.seen.insert(id.clone()) {
                     return Err(fail(FailureKind::InvalidProposal));
                 }
-                let args = parse(text_at(item, "arguments")?.as_bytes())?;
-                let Json::Object(fields) = &args else {
-                    return Err(fail(FailureKind::InvalidProposal));
-                };
-                if fields.len() != 1 {
-                    return Err(fail(FailureKind::InvalidProposal));
-                }
-                let request = desen_core::authoring::parse_request(text_at(&args, "request")?.as_bytes())
+                let request = desen_core::authoring::parse_request(text_at(item, "input")?.as_bytes())
                     .map_err(|_| fail(FailureKind::InvalidProposal))?;
                 if !matches!(request, Json::Object(_)) {
                     return Err(fail(FailureKind::InvalidProposal));
@@ -767,9 +740,7 @@ impl Transport for Stream {
             return Err(fail(FailureKind::InvalidState));
         }
         self.input.push(object(vec![
-            ("type", text("function_call_output")),
-            ("name", text(TOOL)),
-            ("namespace", text(NAMESPACE)),
+            ("type", text("custom_tool_call_output")),
             ("call_id", text(id)),
             ("output", text(&response.to_text())),
         ]));
