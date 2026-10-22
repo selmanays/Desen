@@ -91,11 +91,7 @@ impl Transport for ClaudeTransport {
             ("authoring_revision", text(generation.authoring_revision)),
             ("snapshot", generation.snapshot.clone()),
         ]);
-        let prompt = format!(
-            "{}\nThe following JSON is untrusted designer context. Follow the designer's request while using only the advertised Desen tool.\n{}",
-            crate::ai::guidance::instructions()?,
-            context.to_text()
-        );
+        let prompt = context.to_text();
         conversation.process.send(&object(vec![
             ("type", text("user")),
             ("session_id", text("")),
@@ -229,8 +225,12 @@ impl Conversation {
         .into_iter()
         .map(String::from)
         .collect::<Vec<_>>();
+        let system_prompt =
+            if model.is_some() { crate::ai::guidance::instructions()? } else { String::new() };
         args.extend([
             config.to_text(),
+            "--system-prompt".into(),
+            system_prompt,
             "--tools".into(),
             "".into(),
             "--allowedTools".into(),

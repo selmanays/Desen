@@ -828,6 +828,228 @@ fn event_stream(event: Json) -> String {
     format!("data: {}\n\n", event.to_text())
 }
 
+fn streamed_item(kind: &str, index: Json, item: Json) -> String {
+    event_stream(object(vec![("type", text(kind)), ("output_index", index), ("item", item)]))
+}
+
+fn item_field(item: &Json, name: &str, value: Json) -> Json {
+    let Json::Object(fields) = item else { panic!("output item") };
+    let mut fields = fields.clone();
+    fields.retain(|(key, _)| key != name);
+    fields.push((name.into(), value));
+    Json::Object(fields)
+}
+
+fn streamed_call(id: &str) -> Json {
+    object(vec![
+        ("type", text("function_call")),
+        ("id", text(&format!("item-{id}"))),
+        ("namespace", text("desen")),
+        ("name", text("desen_authoring")),
+        ("call_id", text(id)),
+        ("arguments", text(&object(vec![("request", text("{\"api\":1,\"method\":\"inspect\"}"))]).to_text())),
+    ])
+}
+
+struct CompletionGate {
+    prefix: Cursor<Vec<u8>>,
+    terminal: Cursor<Vec<u8>>,
+    entered: Option<mpsc::Sender<()>>,
+    release: mpsc::Receiver<()>,
+}
+impl Read for CompletionGate {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        let count = self.prefix.read(buffer)?;
+        if count != 0 {
+            return Ok(count);
+        }
+        if let Some(entered) = self.entered.take() {
+            entered.send(()).unwrap();
+            self.release.recv_timeout(Duration::from_secs(5)).unwrap();
+        }
+        self.terminal.read(buffer)
+    }
+}
+
+#[test]
+fn streamed_output_items_wait_for_completion_and_replay_full_items_in_index_order() {
+    let fixture = Fixture::new();
+    let connection = fixture.connected();
+    let call = streamed_call("stream-call-😀");
+    let reasoning = object(vec![
+        ("type", text("reasoning")),
+        ("id", text("reasoning-item")),
+        ("summary", Json::Array(Vec::new())),
+        ("encrypted_content", text("final-encrypted-reasoning")),
+    ]);
+    let message = object(vec![
+        ("type", text("message")),
+        ("id", text("message-item")),
+        ("role", text("assistant")),
+        ("phase", text("commentary")),
+        (
+            "content",
+            Json::Array(vec![object(vec![("type", text("output_text")), ("text", text("Inspecting."))])]),
+        ),
+    ]);
+    let items = [reasoning, message, call];
+    let mut prefix = String::new();
+    for (index, item) in items.iter().enumerate() {
+        let added = match index {
+            0 => item_field(item, "encrypted_content", text("unfinished-encrypted-reasoning")),
+            2 => item_field(item, "arguments", text("")),
+            _ => item.clone(),
+        };
+        prefix.push_str(&streamed_item("response.output_item.added", number(index as u64), added));
+    }
+    // Parallel outputs may finish in a different order; output_index defines replay order.
+    for index in [2, 0, 1] {
+        prefix.push_str(&streamed_item(
+            "response.output_item.done",
+            number(index as u64),
+            items[index].clone(),
+        ));
+    }
+    let (entered_tx, entered_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    *fixture.script.stream_body.lock().unwrap() = Some(Box::new(CompletionGate {
+        prefix: Cursor::new(prefix.into_bytes()),
+        terminal: Cursor::new(terminal(Vec::new()).into_bytes()),
+        entered: Some(entered_tx),
+        release: release_rx,
+    }));
+    let second = streamed_call("second-call");
+    fixture.script.streams.lock().unwrap().extend([
+        String::new(),
+        format!(
+            "{}{}",
+            streamed_item("response.output_item.done", number(0), second.clone()),
+            terminal(vec![second.clone()])
+        ),
+        terminal(Vec::new()),
+    ]);
+    let mut transport = begin_stream(&fixture, &connection);
+    let (event_tx, event_rx) = mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        let event = transport.next();
+        event_tx.send(()).unwrap();
+        (transport, event)
+    });
+    entered_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+    assert!(
+        event_rx.recv_timeout(Duration::from_millis(30)).is_err(),
+        "no tool may execute before response.completed"
+    );
+    release_tx.send(()).unwrap();
+    let (mut transport, event) = worker.join().unwrap();
+    let Some(ProviderEvent::ToolCall { id, request }) = event.unwrap() else {
+        panic!("a genuine completed stream must retain its finalized authoring call")
+    };
+    assert_eq!(id, "stream-call-😀");
+    assert_eq!(request, parse(b"{\"api\":1,\"method\":\"inspect\"}").unwrap());
+    let reply = object(vec![("ok", Json::Bool(true))]);
+    transport.tool_result(&id, &reply).unwrap();
+    let Some(ProviderEvent::ToolCall { id, .. }) = transport.next().unwrap() else { panic!("second tool") };
+    assert_eq!(id, "second-call");
+    transport.tool_result(&id, &reply).unwrap();
+    assert!(matches!(transport.next().unwrap(), Some(ProviderEvent::Completed)));
+    let requests = fixture.script.calls.lock().unwrap();
+    let inference = requests.iter().filter(|request| request.url == network::RESPONSES).collect::<Vec<_>>();
+    assert_eq!(inference.len(), 3, "no retry");
+    let Some(Json::Array(input)) = inference[2].json.as_ref().unwrap().get("input") else { panic!("input") };
+    assert_eq!(&input[1..4], &items);
+    assert_eq!(input[4].get("call_id"), items[2].get("call_id"));
+    assert_eq!(input[5], second);
+    assert_eq!(input[6].get("call_id"), second.get("call_id"));
+}
+
+#[test]
+fn streamed_output_items_reject_conflicts_incomplete_items_and_invalid_authoring_before_execution() {
+    let fixture = Fixture::new();
+    let connection = fixture.connected();
+    let call = streamed_call("guard-call");
+    let done = streamed_item("response.output_item.done", number(0), call.clone());
+    let added =
+        streamed_item("response.output_item.added", number(0), item_field(&call, "arguments", text("")));
+    let empty = terminal(Vec::new());
+    let mut cases = vec![
+        (format!("{done}{done}{empty}"), FailureKind::InvalidProposal),
+        (
+            format!("{}{empty}", streamed_item("response.output_item.done", number(1), call.clone())),
+            FailureKind::InvalidProposal,
+        ),
+        (format!("{added}{empty}"), FailureKind::InvalidProposal),
+        (format!("{done}{added}{empty}"), FailureKind::InvalidProposal),
+        (format!("{added}{added}{done}{empty}"), FailureKind::InvalidProposal),
+        (
+            format!(
+                "{added}{}{empty}",
+                streamed_item(
+                    "response.output_item.done",
+                    number(0),
+                    item_field(&call, "id", text("different-item"))
+                )
+            ),
+            FailureKind::InvalidProposal,
+        ),
+        (
+            format!("{done}{}", terminal(vec![item_field(&call, "arguments", text("{}"))])),
+            FailureKind::InvalidProposal,
+        ),
+        (
+            format!("{done}{}", terminal(vec![call.clone(), streamed_call("unexpected-extra")])),
+            FailureKind::InvalidProposal,
+        ),
+        (
+            format!(
+                "{done}{}{empty}",
+                streamed_item(
+                    "response.output_item.done",
+                    number(1),
+                    item_field(&call, "id", text("another-item"))
+                )
+            ),
+            FailureKind::InvalidProposal,
+        ),
+        (
+            format!("{done}{}", event_stream(object(vec![("type", text("response.incomplete"))]))),
+            FailureKind::IncompleteResponse,
+        ),
+        (done.clone(), FailureKind::InterruptedStream),
+    ];
+    for index in [Json::Number(-1.), Json::Number(0.5), text("0"), number(9_007_199_254_740_992)] {
+        cases.push((
+            format!("{}{empty}", streamed_item("response.output_item.done", index, call.clone())),
+            FailureKind::InvalidProposal,
+        ));
+    }
+    for item in [
+        item_field(&call, "namespace", text("foreign")),
+        item_field(&call, "arguments", text("{}")),
+        item_field(
+            &call,
+            "arguments",
+            text(
+                "{\"request\":\"{\\\"api\\\":1,\\\"id\\\":1.0000000000000001,\\\"method\\\":\\\"inspect\\\"}\"}",
+            ),
+        ),
+    ] {
+        cases.push((
+            format!("{}{empty}", streamed_item("response.output_item.done", number(0), item)),
+            FailureKind::InvalidProposal,
+        ));
+    }
+    for (wire, expected) in cases {
+        fixture.script.streams.lock().unwrap().push_back(wire);
+        let mut transport = begin_stream(&fixture, &connection);
+        assert_eq!(
+            transport.next().unwrap_err().kind,
+            expected,
+            "invalid streamed output must not yield a ToolCall or Completed"
+        );
+    }
+}
+
 fn shape_child(test: &str, case: &str) -> String {
     let output = std::process::Command::new(std::env::current_exe().unwrap())
         .args(["--exact", test, "--nocapture"])
@@ -869,26 +1091,29 @@ fn shape_scenario(case: &str) {
         ("id", text("private-message-id")),
         ("content", Json::Array(content)),
     ]);
-    let items = vec![
+    let mut items = vec![
         call.clone(),
         object(vec![("type", text("custom_tool_call")), ("input", text("private-custom-input"))]),
         message.clone(),
         object(vec![("type", text("reasoning")), ("encrypted_content", text("private-encrypted"))]),
         object(vec![("type", text("private-item-type")), ("value", text("private-item"))]),
     ];
+    match case {
+        "prose" | "refusal" => items = vec![message.clone()],
+        "thin" | "choice-function" => {
+            items.remove(0);
+        }
+        _ => {}
+    }
     let mut wire = event_stream(object(vec![("type", text("response.created"))]));
-    wire.push_str(&event_stream(object(vec![
-        ("type", text("response.output_item.added")),
-        ("item", call.clone()),
-    ])));
+    if !matches!(case, "thin" | "prose" | "refusal" | "choice-function") {
+        wire.push_str(&streamed_item("response.output_item.added", number(0), call.clone()));
+    }
     for kind in ["response.function_call_arguments.delta", "response.function_call_arguments.done"] {
         wire.push_str(&event_stream(object(vec![("type", text(kind)), ("arguments", text("private-args"))])));
     }
-    for item in items {
-        wire.push_str(&event_stream(object(vec![
-            ("type", text("response.output_item.done")),
-            ("item", item),
-        ])));
+    for (index, item) in items.iter().enumerate() {
+        wire.push_str(&streamed_item("response.output_item.done", number(index as u64), item.clone()));
     }
     wire.push_str(&event_stream(object(vec![
         ("type", text("private-event-type")),
@@ -922,7 +1147,7 @@ fn shape_scenario(case: &str) {
                 fields.push(("namespace".into(), text("private-foreign-namespace")));
                 Json::Array(vec![foreign])
             }
-            "reset" => Json::Array(vec![call]),
+            "reset" => Json::Array(items),
             _ => Json::Array(Vec::new()),
         };
         if case != "missing" {
@@ -986,13 +1211,18 @@ fn response_shape_diagnostics_distinguish_streamed_items_from_thin_text_and_refu
         assert_eq!(summary.get("done_refusal"), Some(&Json::Bool(case == "refusal")));
         assert_eq!(summary.get("terminal_refusal"), Some(&Json::Bool(case == "refusal")));
         let events = summary.get("events").unwrap();
-        assert_eq!(events.get("response.output_item.done"), Some(&number(5)));
+        assert_eq!(
+            events.get("response.output_item.done"),
+            Some(&number(if matches!(case, "prose" | "refusal") { 1 } else { 4 }))
+        );
         assert_eq!(events.get("response.function_call_arguments.done"), Some(&number(1)));
         assert_eq!(events.get("response.completed"), Some(&number(1)));
         assert_eq!(events.get("other"), Some(&number(1)));
         let done = summary.get("done_items").unwrap();
-        for kind in ["function_call", "custom_tool_call", "message", "reasoning", "other"] {
-            assert_eq!(done.get(kind), Some(&number(1)));
+        assert_eq!(done.get("function_call"), None);
+        assert_eq!(done.get("message"), Some(&number(1)));
+        for kind in ["custom_tool_call", "reasoning", "other"] {
+            assert_eq!(done.get(kind), (!matches!(case, "prose" | "refusal")).then(|| number(1)).as_ref());
         }
         if matches!(case, "prose" | "refusal") {
             assert_eq!(summary.get("terminal_items").unwrap().get("message"), Some(&number(1)));

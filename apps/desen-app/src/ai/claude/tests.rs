@@ -381,6 +381,69 @@ fn api_billing_or_missing_real_catalog_never_becomes_a_subscription_connection()
 }
 
 #[test]
+fn sdk_system_prompt_is_separate_from_the_designers_private_context() {
+    let fixture = Fixture::new("prompt-boundary");
+    let connection = fixture.connected();
+    let proof = fixture.adapter.0.config.root.join("profiles").join(&connection).join("config");
+    let arguments = |name: &str| {
+        let bytes = fs::read(proof.join(name)).unwrap();
+        assert_eq!(bytes.last(), Some(&0));
+        bytes[..bytes.len() - 1]
+            .split(|byte| *byte == 0)
+            .map(|argument| String::from_utf8(argument.to_vec()).unwrap())
+            .collect::<Vec<_>>()
+    };
+    let system_prompt = |arguments: &[String]| {
+        arguments
+            .windows(2)
+            .find_map(|pair| (pair[0] == "--system-prompt").then(|| pair[1].clone()))
+            .expect("The SDK process needs an explicit system prompt, including catalog discovery.")
+    };
+    assert_eq!(system_prompt(&arguments("catalog-arguments")), "");
+
+    let mut start = request(&connection);
+    start.prompt = "private-designer-prompt-marker".into();
+    let page =
+        string(&start.files, "pages/home.dsn").unwrap().replace("Before", "private-designer-source-marker");
+    let Json::Object(files) = &mut start.files else { panic!("fixture package files") };
+    files.iter_mut().find(|(path, _)| path == "pages/home.dsn").unwrap().1 = text(&page);
+    let mut transport = fixture.adapter.transport(OWNER, &connection).unwrap();
+    let jobs = Jobs::new(Limits { jobs: 2, jobs_per_scope: 2, steps: 32, bytes: 2 << 20 }).unwrap();
+    let scope = Scope::authenticated(OWNER, "editor").unwrap();
+    let queued = jobs.start(&scope, start, &mut *transport).unwrap();
+    let status = jobs.run(&scope, &queued.id, "human-1", &mut *transport).unwrap();
+    assert_eq!(status.phase, Phase::Completed, "{status:?}");
+    let proposal = status.proposal.unwrap();
+    assert!(string(proposal.preview.get("files").unwrap(), "pages/home.dsn").unwrap().contains("\"After\""));
+
+    let arguments = arguments("model-arguments");
+    let system = system_prompt(&arguments);
+    assert!(system.contains("# Desen yazarlık API sözleşmesi"));
+    assert!(system.contains("### 6.1 Belge identity'leri"));
+    assert!(system.contains("### 8.3 Komutlar"));
+    assert!(system.contains("Accepted changes must be applied inside this PRIVATE authoring Session"));
+    for argument in &arguments {
+        assert!(!argument.contains("private-designer-prompt-marker"));
+        assert!(!argument.contains("private-designer-source-marker"));
+        assert!(!argument.contains("\"authoring_revision\""));
+    }
+    let user = json::parse_bytes(&fs::read(proof.join("user-request")).unwrap()).unwrap();
+    assert_eq!(user.get("type"), Some(&text("user")));
+    let content = string(user.get("message").unwrap(), "content").unwrap();
+    let context = json::parse(content).expect("Only designer JSON belongs in the user message.");
+    assert_eq!(context.get("prompt"), Some(&text("private-designer-prompt-marker")));
+    assert_eq!(context.get("authoring_revision"), Some(&text("2")));
+    let snapshot = context.get("snapshot").unwrap();
+    assert_eq!(snapshot.get("page"), Some(&text("pages/home.dsn")));
+    assert!(
+        string(snapshot.get("files").unwrap(), "pages/home.dsn")
+            .unwrap()
+            .contains("private-designer-source-marker")
+    );
+    assert!(!content.contains("# Desen yazarlık API sözleşmesi"));
+}
+
+#[test]
 fn sdk_mcp_tools_use_the_workers_existing_authoring_session() {
     let fixture = Fixture::new("success");
     let connection = fixture.connected();
@@ -653,6 +716,13 @@ case "$1 $2" in
     exit 0 ;;
   'auth logout') /bin/rm -f "$CLAUDE_CONFIG_DIR/fixture-ready"; exit 0 ;;
 esac
+if [ "$mode" = prompt-boundary ]; then
+  capture=catalog-arguments
+  for argument in "$@"; do
+    case "$argument" in --model=*) capture=model-arguments ;; esac
+  done
+  printf '%s\0' "$@" > "$CLAUDE_CONFIG_DIR/$capture"
+fi
 IFS= read -r initialize || exit 1
 id=$(printf '%s' "$initialize" | /usr/bin/sed -n 's/.*"request_id":"\([^"]*\)".*/\1/p')
 models='"models":[{"value":"fixture-discovered-model","displayName":"Fixture discovered model"}]'
@@ -667,6 +737,9 @@ account='"account":{"apiProvider":"firstParty"}'
 if [ "$mode" = sdk-billing ]; then account='"account":{"apiProvider":"firstParty","apiKeySource":"ANTHROPIC_API_KEY"}'; fi
 printf '{"type":"control_response","response":{"subtype":"success","request_id":"%s","response":{%s,%s}}}\n' "$id" "$models" "$account"
 IFS= read -r user || exit 0
+if [ "$mode" = prompt-boundary ]; then
+  printf '%s\n' "$user" > "$CLAUDE_CONFIG_DIR/user-request"
+fi
 : > "$CLAUDE_CONFIG_DIR/generation-started"
 if [ "$mode" = generation-block ]; then while :; do /bin/sleep 1; done; fi
 if [ "$mode" = eof ]; then exit 0; fi

@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io::{BufRead, BufReader, Cursor, Read, Write};
 use std::sync::{
     Arc,
@@ -178,6 +178,29 @@ fn shape_refusal(item: &Json) -> bool {
     matches!(item.get("content"), Some(Json::Array(content)) if content.iter().any(|part| shape_text(part.get("type")) == "refusal"))
 }
 
+#[derive(Default)]
+struct StreamedItem {
+    identity: Option<Json>,
+    done: Option<Json>,
+}
+
+fn same_item(left: &Json, right: &Json) -> bool {
+    match (left, right) {
+        (Json::Object(left), Json::Object(right)) => {
+            if left.len() != right.len() {
+                return false;
+            }
+            let right: BTreeMap<_, _> = right.iter().map(|(key, value)| (key.as_str(), value)).collect();
+            left.iter()
+                .all(|(key, value)| right.get(key.as_str()).is_some_and(|other| same_item(value, other)))
+        }
+        (Json::Array(left), Json::Array(right)) => {
+            left.len() == right.len() && left.iter().zip(right).all(|(left, right)| same_item(left, right))
+        }
+        _ => left == right,
+    }
+}
+
 pub(super) struct Stream {
     owner: ChatGpt,
     connection: String,
@@ -194,6 +217,8 @@ pub(super) struct Stream {
     total_bytes: usize,
     total_events: usize,
     shape: ResponseShape,
+    streamed: BTreeMap<usize, StreamedItem>,
+    streamed_bytes: usize,
     finished: bool,
 }
 
@@ -215,6 +240,8 @@ impl Stream {
             total_bytes: 0,
             total_events: 0,
             shape: ResponseShape::default(),
+            streamed: BTreeMap::new(),
+            streamed_bytes: 0,
             finished: false,
         }
     }
@@ -236,6 +263,8 @@ impl Stream {
     fn send(&mut self) -> Result<(), Failure> {
         self.active()?;
         self.shape = ResponseShape::default();
+        self.streamed.clear();
+        self.streamed_bytes = 0;
         self.response_head = None;
         let record = self.owner.access(&self.connection)?;
         self.active()?;
@@ -343,6 +372,81 @@ impl Stream {
         self.reader = Some(Sse::new(response.body));
         Ok(())
     }
+    fn output_item(&mut self, event: &Json, done: bool) -> Result<(), Failure> {
+        let index = match event.get("output_index") {
+            Some(Json::Number(index))
+                if index.is_finite()
+                    && *index >= 0.
+                    && index.fract() == 0.
+                    && *index < self.owner.0.config.limits.events as f64 =>
+            {
+                *index as usize
+            }
+            _ => return Err(fail(FailureKind::InvalidProposal)),
+        };
+        let item = event.get("item").ok_or_else(|| fail(FailureKind::InvalidProposal))?;
+        let Json::Object(_) = item else { return Err(fail(FailureKind::InvalidProposal)) };
+        if shape_text(item.get("type")).is_empty() {
+            return Err(fail(FailureKind::InvalidProposal));
+        }
+        let mut identity = Vec::new();
+        for key in ["type", "id", "call_id", "name", "namespace"] {
+            match item.get(key) {
+                Some(Json::String(value)) if !value.is_empty() => identity.push((key.into(), text(value))),
+                None | Some(Json::Null) if key == "id" || item.get(key).is_none() => {}
+                _ => return Err(fail(FailureKind::InvalidProposal)),
+            }
+        }
+        if let Some(Json::String(id)) = item.get("id")
+            && self.streamed.iter().any(|(other, value)| {
+                *other != index
+                    && value.done.as_ref().or(value.identity.as_ref()).and_then(|value| value.get("id"))
+                        == Some(&text(id))
+            })
+        {
+            return Err(fail(FailureKind::InvalidProposal));
+        }
+        let retained = self.streamed.entry(index).or_default();
+        if retained.done.is_some() || (!done && retained.identity.is_some()) {
+            return Err(fail(FailureKind::InvalidProposal));
+        }
+        if let Some(Json::Object(fields)) = &retained.identity
+            && fields.iter().any(|(key, value)| item.get(key) != Some(value))
+        {
+            return Err(fail(FailureKind::InvalidProposal));
+        }
+        let value = if done { item.clone() } else { Json::Object(identity) };
+        self.streamed_bytes = self.streamed_bytes.saturating_add(value.to_text().len());
+        if done {
+            retained.done = Some(value);
+        } else {
+            retained.identity = Some(value);
+        }
+        self.budget()
+    }
+    fn completed_output(&mut self, output: &[Json]) -> Result<Vec<Json>, Failure> {
+        if self.streamed.is_empty() {
+            return Ok(output.to_vec());
+        }
+        for (expected, (index, item)) in self.streamed.iter().enumerate() {
+            if *index != expected || item.done.is_none() {
+                return Err(fail(FailureKind::InvalidProposal));
+            }
+        }
+        if !output.is_empty()
+            && (output.len() != self.streamed.len()
+                || output.iter().zip(self.streamed.values()).any(|(item, streamed)| {
+                    !streamed.done.as_ref().is_some_and(|done| same_item(item, done))
+                }))
+        {
+            return Err(fail(FailureKind::InvalidProposal));
+        }
+        self.streamed_bytes = 0;
+        std::mem::take(&mut self.streamed)
+            .into_values()
+            .map(|item| item.done.ok_or_else(|| fail(FailureKind::InvalidProposal)))
+            .collect()
+    }
     fn completed(&mut self, event: &Json) -> Result<(), Failure> {
         let response = event.get("response").ok_or_else(|| fail(FailureKind::MalformedResponse))?;
         if response.get("status") != Some(&text("completed")) {
@@ -351,10 +455,14 @@ impl Stream {
         let Some(Json::Array(output)) = response.get("output") else {
             return Err(fail(FailureKind::MalformedResponse));
         };
+        let output = self.completed_output(output)?;
         let mut queued = VecDeque::new();
-        for item in output {
+        for item in &output {
             if item.get("type") == Some(&text("function_call")) {
                 if item.get("namespace") != Some(&text(NAMESPACE)) || item.get("name") != Some(&text(TOOL)) {
+                    return Err(fail(FailureKind::InvalidProposal));
+                }
+                if item.get("status").is_some_and(|status| status != &text("completed")) {
                     return Err(fail(FailureKind::InvalidProposal));
                 }
                 let id = text_at(item, "call_id")?.to_owned();
@@ -377,7 +485,7 @@ impl Stream {
                 queued.push_back(ProviderEvent::ToolCall { id, request });
             }
         }
-        self.input.extend(output.iter().cloned());
+        self.input.extend(output);
         self.budget()?;
         if queued.is_empty() {
             self.shape.report("completed-no-tool");
@@ -397,7 +505,8 @@ impl Stream {
         failure
     }
     fn budget(&self) -> Result<(), Failure> {
-        if Json::Array(self.input.clone()).to_text().len() > self.owner.0.config.limits.body_bytes
+        if Json::Array(self.input.clone()).to_text().len().saturating_add(self.streamed_bytes)
+            > self.owner.0.config.limits.body_bytes
             || self.seen.len() > self.owner.0.config.limits.events
         {
             Err(fail(FailureKind::ResourceLimit))
@@ -597,6 +706,8 @@ impl Transport for Stream {
                     return Err(fail(FailureKind::ResourceLimit));
                 }
                 match text_at(&event, "type")? {
+                    "response.output_item.added" => self.output_item(&event, false)?,
+                    "response.output_item.done" => self.output_item(&event, true)?,
                     "response.completed" => self.completed(&event)?,
                     "response.failed" | "error" => {
                         let error = event.get("response").unwrap_or(&event);
@@ -631,6 +742,8 @@ impl Transport for Stream {
         self.reader = None;
         self.events.clear();
         self.input.clear();
+        self.streamed.clear();
+        self.streamed_bytes = 0;
         Ok(())
     }
 }
