@@ -6,6 +6,8 @@ scope: desen-run
 
 # Desen Run geliştirme kasası
 
+Agentlar her yeni oturum ve kullanıcı mesajında Obsidian üzerinden bu kasada belge keşfi ve okuma yapar; ilgili değişikliği belgesine işler ve geri okur. Bu zorunlu akışın bağımsız komutları [yerel AGENTS'tedir](../AGENTS.md). Araç erişiminin kurulmuş olması, kullanıldığı anlamına gelmez.
+
 Run yayın sitesinin sıradan Desen tüketicisidir. Bu kasa tasarımın ve uygulama yapılandırmasının sahibidir; ortak registry, CLI ve dil kuralları [Desen kasasında](../.desen/sdk/docs/README.md) kalır.
 
 | Konu | Kaynak |
@@ -19,4 +21,4 @@ Run yayın sitesinin sıradan Desen tüketicisidir. Bu kasa tasarımın ve uygul
 
 Esas tasarım hesabın backend storage'ında kaydedilir; bu repo normal Publish → pull çıktısını kullanır. Run host'unda registry bulunması kaynak sahipliğini değiştirmez. Uygulamaya özel kopya, görünüm, origin ve hazırlık tarifi genel motora taşınmaz.
 
-Çalıştırma `DESEN_CLI=/kurulu/desen sh scripts/run.sh`, bağımsız test kapısı kilitli SDK kurulumundan sonra `DESEN_CLI=/kurulu/desen sh scripts/check.sh` ile kendi kökünden yapılır. Runtime üst framework kaynağını derlemez. [Bilgi görünümü](knowledge.base) tür ve duruma göre listeler. Agent standart Markdown'ı doğrudan okur; monorepo Obsidian sarmalayıcısı bağımsız Run reposunun zorunlu bağımlılığı değildir.
+Çalıştırma `DESEN_CLI=/kurulu/desen sh scripts/run.sh`, bağımsız test kapısı kilitli SDK kurulumundan sonra `DESEN_CLI=/kurulu/desen sh scripts/check.sh` ile kendi kökünden yapılır. Runtime üst framework kaynağını derlemez. [Bilgi görünümü](knowledge.base) tür ve duruma göre listeler. Obsidian açıkken [yerel AGENTS'in](../AGENTS.md) CLI/MCP akışı uygulanır; Markdown dosya yedeği yalnız oradaki gerçek erişim koşullarıyla kullanılır; monorepo Obsidian sarmalayıcısı bağımsız Run reposunun zorunlu bağımlılığı değildir.

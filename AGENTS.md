@@ -2,6 +2,18 @@
 
 A handover for coding agents. Read it fully before you change anything.
 
+## Mandatory Obsidian workflow — every session and user turn
+
+This is a required working procedure for all agents, including Codex and Claude. Tool availability alone does not satisfy it; do not wait for the founder to request Obsidian again.
+
+1. At the start of every session and every new user message, before substantive work or an answer, check the actual Obsidian state with `python3 -B tools/knowledge/obsidian.py <scope> status`. Scopes are `core`, `app`, `docs`, `run`, `tasks`, `release-card`. Recheck on follow-ups; a prior successful turn, `--path` output or registered `open:true` is not current access evidence.
+2. When Obsidian is open, use its official CLI or an already connected Obsidian MCP to verify the correct vault, discover the topic, and read the relevant authority. Start from that vault's README/source map, search the topic, then read the current rule/scope/decision before editing. Use `python3 -B tools/knowledge/obsidian.py <scope> search query=<topic>` and `... <scope> read path=<note.md>`. Keep reads focused; re-read the relevant note/section on a follow-up rather than dumping all logs.
+3. For every code, configuration, test or documentation change, review the affected notes before editing and keep the owning vault current in the same change. While Obsidian is open, update vault notes through its CLI/MCP, then read them back through Obsidian and inspect the real Git diff and links. Generated documents or atomic bulk transformations may use their normal producer/file tools, with actual Obsidian reads before and after. Source code and entry files outside vaults use normal file tools. A question or change with no documentation impact requires review, not an artificial edit or a duplicate daily log.
+4. Direct Markdown access is a fallback when the application is actually closed, not an optional replacement while it is open. If it is open but inaccessible, try the existing CLI/connected MCP and report the actual failure; do not silently relabel it closed or claim Obsidian was used. Continue necessary file work with an explicit unavailable-access note when required, and do not report the Obsidian workflow as verified until real access succeeds. Do not install a plugin or change global settings without the applicable approval.
+5. Before finishing, read updated notes through Obsidian, check links/the appropriate maintenance gate, and give one short documentation receipt: consulted/updated note paths plus `Obsidian: CLI`, `MCP`, or the actual fallback reason. Never infer model compliance from a successful tool setup or claim an unperformed read/write. An ongoing chat that loaded older instructions must explicitly re-read its applicable AGENTS.md; fresh chats use their normal instruction-file loading.
+
+Applications use their own `docs/` vault and local AGENTS.md. Their native CLI workflow is self-contained and must not depend on this monorepo wrapper or an installed SDK's snapshot of these instructions. The full current policy is [the documentation standard](docs/documentation.md#zorunlu-agent-iş-akışı).
+
 ## Product and source boundaries
 
 **Desen** is the reusable language and execution infrastructure. **Desen App** (formerly Playground) is the designer-facing editor built with it. A designer or agent must be able to create that editor, or a better product, inside the app.

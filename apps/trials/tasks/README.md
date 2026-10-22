@@ -2,6 +2,7 @@
 
 Tasks is an independent reference application for contract/binding behavior and general editor commands. It owns its package, API, bindings, tests and SDK pin. Its language source includes capabilities beyond the current runtime subset; passing API tests alone does not establish a fully supported interface. See the pinned [engine scope](.desen/sdk/docs/engine-scope.md).
 
+- [`docs/`](docs/README.md): this trial's Turkish Obsidian vault and documentation entry.
 - `tasks.desen/`: reference design and contract; the existing directory name is compatible.
 - `bindings.json`, `bindings-alt.json`: developer-owned mappings for two API shapes.
 - `api/`: standard-library Python backend with in-memory business data.

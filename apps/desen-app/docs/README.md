@@ -6,6 +6,8 @@ scope: desen-app
 
 # Desen App bilgi haritası
 
+Agentlar her yeni oturum ve kullanıcı mesajında Obsidian üzerinden bu kasada belge keşfi ve okuma yapar; ilgili değişikliği belgesine işler ve geri okur. Bu zorunlu akışın bağımsız komutları [yerel AGENTS'tedir](../AGENTS.md). Araç erişiminin kurulmuş olması, kullanıldığı anlamına gelmez.
+
 Bu kasa tasarımcı ürününü anlatır: editör arayüzü, hesap projeleri, kayıt/yayın, operasyon ve kabul. Dil ve genel motor kuralları [Desen kasasındadır](../.desen/sdk/docs/README.md). App aynı genel altyapının sıradan tüketicisidir.
 
 **21 Ekim sürüm kimliği dönüşümü.** Bu belgedeki tarihli Desen ürün numaraları kurucunun açık isteğiyle `0.x` geliştirme kataloğuna eşlendi. Bu yeni kimliklerle yeniden test veya public yayın yapılmış sayılmaz; hash, tarih ve ham kanıtlar özgün baytları anlatır. [Dönüşüm kaydı ve özgün belge hash’leri](../.desen/sdk/docs/records/development-version-migration/README.md) eski kimlikleri korur.
@@ -27,4 +29,4 @@ Etkin ürün sürümleri kurucu ilgili ürün için açıkça istemedikçe `0.` 
 
 Düzenlenebilir proje backend storage'ındadır. Repo kökündeki [desen.package/](../desen.package/) normal Publish → pull ile alınmış yayımlanmış tüketici kaynağıdır; designer history içermez. Esas tasarım gerçek App Save akışıyla değiştirilir. [Sahiplik kararı](../.desen/sdk/docs/decisions/source-and-knowledge-architecture.md) bu ilişkiyi tanımlar.
 
-[Bilgi görünümü](knowledge.base) tür ve duruma göre listeler. [Belge standardı](../.desen/sdk/docs/documentation.md) ile metadata, bağlantı ve kanıt kuralları ortaktır. Agent bu kasanın Markdown'ını doğrudan okur; monorepo Obsidian sarmalayıcısı bağımsız App'in zorunlu bağımlılığı değildir.
+[Bilgi görünümü](knowledge.base) tür ve duruma göre listeler. [Belge standardı](../.desen/sdk/docs/documentation.md) ile metadata, bağlantı ve kanıt kuralları ortaktır. Obsidian açıkken [yerel AGENTS'in](../AGENTS.md) CLI/MCP akışı uygulanır; Markdown dosya yedeği yalnız oradaki gerçek erişim koşullarıyla kullanılır; monorepo Obsidian sarmalayıcısı bağımsız App'in zorunlu bağımlılığı değildir.

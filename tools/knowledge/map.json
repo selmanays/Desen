@@ -187,15 +187,24 @@
       ]
     },
     {
-      "topic": "Denemeler ve Tasks API",
-      "document": "apps/trials/release-card/docs/README.md",
+      "topic": "Tasks denemesi ve API",
+      "document": "apps/trials/tasks/docs/README.md",
       "sources": [
-        "apps/trials/tasks",
-        "apps/trials/release-card"
+        "apps/trials/tasks"
       ],
       "checks": [
         "apps/trials/tasks/api/test_server.py",
         "apps/trials/tasks/tests/tests/trial_binding.rs"
+      ]
+    },
+    {
+      "topic": "Release card denemesi",
+      "document": "apps/trials/release-card/docs/README.md",
+      "sources": [
+        "apps/trials/release-card"
+      ],
+      "checks": [
+        "apps/trials/release-card/scripts/check.sh"
       ]
     },
     {

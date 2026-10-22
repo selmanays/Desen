@@ -6,6 +6,8 @@ scope: trials
 
 # App içinde oluşturulan yayın denemesi
 
+Agentlar her yeni oturum ve kullanıcı mesajında Obsidian üzerinden bu kasada belge keşfi ve okuma yapar; ilgili değişikliği belgesine işler ve geri okur. Bu zorunlu akışın bağımsız komutları [yerel AGENTS'tedir](../AGENTS.md). Araç erişiminin kurulmuş olması, kullanıldığı anlamına gelmez.
+
 Release card, gerçek App kontrolleriyle oluşturulup kaydedilen/yayımlanan küçük denemedir. Düzenlenebilir proje ve geçmişi App hesabının storage'ındadır; buradaki `desen.package/` normal CLI pull ile alınmış geliştirici tüketicisidir. Eski test ve npm sonuçları [tarihli kayıtta](archive/authoring-and-publication-2026-10-21.md) korunur; güncel kanal veya kapı sonucu değildir.
 
 **21 Ekim sürüm kimliği dönüşümü.** Tarihli ürün numaraları kurucunun açık isteğiyle `0.x` kataloğuna eşlendi. [Özgün belge ve dönüşüm kaydı](../../../../artifacts/20261021-development-versioning/history-document-originals/catalog.json) önceki kimlikleri ve hash'leri korur; bu dönüşüm eski testleri yeni baytlarla yapılmış saymaz. Yerel operatör kanıt arşivi bağımsız tüketici klonuna taşınmayabilir.

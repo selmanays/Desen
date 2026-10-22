@@ -23,7 +23,24 @@ An application's `.desen/sdk` and exact dependency-bundle links are resolved thr
 
 For a base-commit regression run, set `DESEN_KNOWLEDGE_ROOT` to a clean source snapshot. The tests check that snapshot's actual documentation, rather than mocking their expected metadata or links. The checker's `--root` accepts the same source directory.
 
-`obsidian.py` targets the actual registered vault by path and verifies its identity before forwarding to the installed official CLI. It changes neither the shell profile nor global PATH. Scopes are `core`, `app`, `docs`, and `run`:
+`obsidian.py` targets the actual registered vault by path and verifies its identity before forwarding to the installed official CLI. It changes neither the shell profile nor global PATH. Scopes are `core`, `app`, `docs`, `run`, `tasks`, and `release-card`.
+
+Follow the mandatory per-message workflow in [the documentation standard](../../docs/documentation.md#agent-erişimi). At the start of each incoming message/agent turn, before implementation, check the relevant vault's status. With `open-ready`, use an actual scoped read/search for the task's knowledge; status alone is not document use. With `closed`, read the relevant Markdown directly. Before replying, keep the affected owned knowledge synchronized with verified changes and distinguish completed evidence from pending checks. Do not treat `--path`, a stored `open: true` registration, or a previous message's status as current Obsidian usage.
+
+```sh
+python3 -B tools/knowledge/obsidian.py core status
+```
+
+The JSON result and exit code distinguish process state from vault/CLI access:
+
+| `status` | Exit | Meaning and next step |
+| --- | --- | --- |
+| `open-ready` | `0` | A real Obsidian main process exists and the CLI confirmed the selected vault's exact path; use scoped CLI commands. |
+| `closed` | `0` | The OS process inventory confirms no Obsidian process; the CLI was not invoked. Use the selected vault's Markdown. |
+| `open-unavailable` | `1` | Obsidian is running, but CLI discovery, registration, identity or response failed. Report the error; do not describe it as closed or a successful Markdown fallback. |
+| `unknown` | `2` | Process state could not be determined safely. Report the error; do not claim that the app is closed. |
+
+Process detection uses read-only `ps` on macOS/Linux and `tasklist` on Windows, with bounded waits. Helper-only or generic Electron processes are ambiguous and return `unknown`; the wrapper never invokes the CLI in that state. `status` does not open Obsidian, change vault registrations, or prepare navigation. Other commands retain their explicit read/search/navigation behavior:
 
 ```sh
 python3 -B tools/knowledge/obsidian.py core search query=template
@@ -36,12 +53,14 @@ select `Planlananlar` or `Tarihsel kayıtlar` to inspect the other views. Use
 `path=knowledge.base` for the Base file. Search and Base queries use the same
 path-validated vault selection as reads.
 
-After opening the four repository vaults in Obsidian on a new computer, add their home links to a selected vault's Bookmarks pane:
+After opening the six repository vaults in Obsidian on a new computer, add their home links to a selected vault's Bookmarks pane:
 
 ```sh
 python3 -B tools/knowledge/obsidian.py core navigation
 ```
 
-Repeat with `app`, `docs`, and `run` to prepare their panes too. The wrapper verifies the registered local paths and uses the official CLI's bookmark commands. Existing URLs are preserved; repeating the command adds no duplicate. A conflicting title pointing elsewhere is reported before changes. These links contain this computer's absolute paths and belong only to ignored `.obsidian/bookmarks.json`; they are not portable source links and must not enter shared documentation or proof output.
+Repeat with `app`, `docs`, `run`, `tasks`, and `release-card` to prepare their panes too. The wrapper verifies the registered local paths and uses the official CLI's bookmark commands. Existing URLs are preserved; repeating the command adds no duplicate. A conflicting title pointing elsewhere is reported before changes. These links contain this computer's absolute paths and belong only to ignored `.obsidian/bookmarks.json`; they are not portable source links and must not enter shared documentation or proof output.
+
+For a new vault, the CLI may print `No bookmarks found.` even when JSON was requested. Navigation accepts that response only after a separate `bookmarks total` command confirms exactly zero without an error. Unknown responses, errors and conflicting counts stop preparation before any bookmark is added.
 
 No MCP or third-party dependency is required for basic local access. See [the documentation standard](../../docs/documentation.md) for ownership and evidence rules.

@@ -50,22 +50,39 @@ Belge, kaynak sahipliği veya ortak bakım aracı değişince `sh tools/developm
 
 Bağlantılar repo içinde göreli standart Markdown'dır; kişisel mutlak yol temel bilgi kaynağı olamaz. Başlık bağlantısı kullan; kayan satır numaralarını Markdown'a sabitleme. Kod satırı gerektiğinde kaynak sürümünü de belirt. Obsidian'a özel sorgu veya görünüm olmadan da her karar bulunabilmeli.
 
+## Zorunlu agent iş akışı
+
+Obsidian kullanımı bu projede isteğe bağlı araç tercihi değildir. Her agent yeni oturumda ve her yeni kullanıcı mesajında, kullanıcı tekrar hatırlatmadan bu akışı uygular. Kod değişmeyen bir soru/ilerleme mesajında da ilgili belge gözden geçirilir; gereksiz belge değişikliği veya günlük kopyası üretilmez.
+
+1. **Başlangıç ve her mesaj:** gerçek uygulama durumunu kontrol et; açıkken doğru kasayı CLI/MCP ile doğrula. README/kaynak haritasından ilgili konuyu keşfet, arama yap ve yetkili güncel kural/kapsam/kararı Obsidian üzerinden oku. Aynı konudaki takipte ilgili not/bölümü yeniden kontrol et; bütün tarihçeyi dökme.
+2. **Her değişiklik:** kod, ayar, test, komut, yol veya belge değişikliğinden önce ilgili notları incele. Davranış/karar değiştiğinde sahibinin yetkili belgesini aynı değişiklikte güncelle. Obsidian açıkken kasa notuna yazma CLI/MCP üzerinden yapılır; üretilmiş belge veya atomik toplu dönüşüm kendi aracıyla yapılabilir, fakat öncesinde ve sonrasında gerçek Obsidian okuması gerekir. Kasa dışındaki kaynak/README/AGENTS normal dosya araçlarıyla düzenlenir.
+3. **Doğrulama:** güncellenen notu Obsidian üzerinden geri oku; gerçek dosya farkını ve bağlantıları kontrol et. Sahte bir değişiklik, yalnız dosya yolunu yazdırma veya önceki mesajın başarılı çağrısı bugünkü kullanım kanıtı değildir.
+4. **Erişim sorunu:** kapalı uygulama gerçek süreç kontrolüyle saptanırsa Markdown erişimi açık gerekçeli yedektir. Uygulama açık fakat erişilemiyorsa mevcut CLI/bağlı MCP yolunu düzeltmeyi dene, gerçek hatayı bildir. Sessizce kapalı sayma veya Obsidian kullanılmış gibi raporlama; zorunlu dosya çalışması yedekle sürerse eksik erişim açık kalır. Ek kurulum ve global ayar izni mevcut kurallara tabidir.
+5. **Kapanış:** kısa bir belge makbuzu ver: okunan/güncellenen notlar ve `Obsidian: CLI`, `MCP` veya gerçek yedek gerekçesi. Davranış sözleşmesinin varlığı, her modelin onu uyguladığının teknik garantisi değildir; gerçekleşen çağrı/geri okuma ile iddia kur.
+
+Kök ve beş tüketici `AGENTS.md` dosyası bu zorunluluğu kendi girişinde taşır. `CLAUDE.md` yalnız aynı yerel `AGENTS.md` dosyasını import eder; ikinci kural metni değildir. Yeni oturum normal giriş dosyalarını yükler. Eski kuralı yüklemiş açık sohbetin kuralları sessizce güncellendiği varsayılmaz: ilgili AGENTS açıkça yeniden okunur. [Codex giriş sırası](https://developers.openai.com/codex/guides/agents-md) ve [Claude import/yükleme davranışı](https://code.claude.com/docs/en/memory#agentsmd) istemcinin sözleşmesini açıklar; agentın söylediği tek başına kullanım kanıtı değildir.
+
 ## Agent erişimi
 
-Temel kaynak Git içindeki Markdown'dır. `rg` ile ilgili dosyayı bulup doğrudan okumak Obsidian'ın açık olmasını gerektirmez. Resmî Obsidian CLI, kasa açıkken aynı dosyalar üzerinde arama, okuma ve bağlantı sorgusu yapar. Kasa kimliğini doğrulayan yerel sarmalayıcı kullanılır:
+Kalıcı kaynak Git içindeki Markdown'dır; bu dosya biçimi Obsidian açıkken CLI/MCP kullanma zorunluluğunu kaldırmaz. `rg` kaynak kodu bulmak, Git farkını incelemek ve yukarıda tanımlanan gerçek yedek durumunda not okumak içindir. Resmî CLI kasa kimliğini doğrulayan sarmalayıcıyla kullanılır:
 
 ```sh
+python3 -B tools/knowledge/obsidian.py core status
 python3 -B tools/knowledge/obsidian.py core search query=template
 python3 -B tools/knowledge/obsidian.py app read file=README
 python3 -B tools/knowledge/obsidian.py docs search query=bindings
 python3 -B tools/knowledge/obsidian.py run read file=README
 ```
 
-Sarmalayıcı `core`, `app`, `docs`, `run` adlarını ilgili gerçek kasa yoluna ve Obsidian'ın kurulu CLI'ına bağlar; yanlış kasada sessizce çalışmaz. `~/.zshrc` veya global PATH değişikliği gerekmez. MCP temel Markdown erişimi için şart değildir; ek bir sunucu veya eklenti kurmak mevcut indirme/kurulum yetkisinden ayrı değerlendirilir.
+Sarmalayıcı `core`, `app`, `docs`, `run`, `tasks`, `release-card` adlarını ilgili gerçek kasa yoluna ve Obsidian'ın kurulu CLI'ına bağlar; yanlış kasada sessizce çalışmaz. `~/.zshrc` veya global PATH değişikliği gerekmez. MCP temel Markdown erişimi için şart değildir; ek bir sunucu veya eklenti kurmak mevcut indirme/kurulum yetkisinden ayrı değerlendirilir.
+
+`status` gerçek süreç durumunu ve CLI kimlik yanıtını ayırır: `open-ready` gerçek erişimdir; `closed` uygulama kapalıyken dosya yedeğine izin verir; `open-unavailable` ve `unknown` hata durumudur. Kayıttaki `open:true`, yalnız process adı veya `--path` sonucu CLI kullanımını doğrulamaz.
+
+Bağımsız uygulama üst checkout'taki bu sarmalayıcıyı veya kurulu SDK'nın eski kopyasını aramaz. Kendi `docs/` klasöründen yerel resmî CLI çalıştırır; `vault info=path` çıktısı gerçek kendi kasa yoluyla eşleşmeden okuma/yazma yapılmaz. Kasa adlarının hepsi `docs` olabileceği için yalnız `vault=docs` adıyla seçim yapılmaz. Kendi AGENTS'i kurulmuş `OBSIDIAN_CLI`, PATH veya macOS bundled CLI yolunu ve bağımsız komutları gösterir.
 
 Obsidian yalnız açık kasanın içini çözümler. Başka kasaya veya kod klasörüne giden geçerli göreli repo bağlantısı onun `unresolved` listesinde görünebilir; bu sayı repo link denetiminin kırık bağlantı sayısı değildir. Dış belge için kasa seçiciden ilgili kasayı açıp README/kaynak haritasını kullan veya sarmalayıcıda scope seçerek oku. Kod ve klasör hedeflerini repo araçlarıyla aç. Taşınabilir Markdown bağlantısını kişisel mutlak yola veya makineye bağlı `obsidian://` adresine çevirmek çözüm değildir. Kasa içi gerçek eksikler düzeltilir; denetim çıktıları bu iki sınıfı ayrı tutar.
 
-Yeni bilgisayarda dört klasörü önce Obsidian kasası olarak aç. `python3 -B tools/knowledge/obsidian.py core navigation` seçilen kasanın Bookmarks görünümüne dört kasanın yerel README bağlantısını resmî CLI ile ekler; aynı URL'yi çoğaltmaz. Diğer kasalarda `app`, `docs`, `run` scope'uyla tekrarlanır. Bu bağlantılar makineye ait mutlak yollar içerir; yalnız Git dışı yerel `bookmarks.json` içinde kalır. Kaynak Markdown'a, paylaşılan ayara veya yayımlanan kanıta kişisel yol kopyalanmaz.
+Yeni bilgisayarda altı belge klasörünü önce Obsidian kasası olarak aç. `python3 -B tools/knowledge/obsidian.py core navigation` seçilen kasanın Bookmarks görünümüne altı kasanın yerel README bağlantısını resmî CLI ile ekler; aynı URL'yi çoğaltmaz. Diğer kasalarda `app`, `docs`, `run`, `tasks`, `release-card` scope'uyla tekrarlanır. Bu bağlantılar makineye ait mutlak yollar içerir; yalnız Git dışı yerel `bookmarks.json` içinde kalır. Kaynak Markdown'a, paylaşılan ayara veya yayımlanan kanıta kişisel yol kopyalanmaz.
 
 Kasadaki `knowledge.base` bu üç metadata alanını listeler. `.obsidian/` içindeki paylaşılan ayarlar ve şablonlar Git'te tutulabilir; kişisel pencere düzeni, cache ve kullanıcıya özgü state tutulmaz. Kasa dışı kaynak bağlantısında standart Markdown hedefi vardır; grafik görünümü tek erişim yolu değildir.
 

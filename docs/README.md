@@ -40,4 +40,6 @@ Spec bir davranışın kuralını tanımlar; bir özelliğin uygulanmış olduğ
 
 Bu düzenin nasıl korunacağı [belge standardında](documentation.md), klasör ve storage sahipliği [21 Ekim kararında](decisions/source-and-knowledge-architecture.md) tanımlıdır. Obsidian görünümleri `.obsidian/` içindedir; Markdown ve standart bağlantılar Obsidian kapalıyken de okunur.
 
+Agentların Obsidian kullanması [her yeni oturum ve kullanıcı mesajında zorunludur](documentation.md#zorunlu-agent-iş-akışı). CLI/MCP ile doğru kasada keşif/okuma yapılır; ilgili değişiklik notlara işlenir ve Obsidian'dan geri okunur. Denemelerin kendi [Tasks](../apps/trials/tasks/docs/README.md) ve [Release card](../apps/trials/release-card/docs/README.md) kasaları da vardır.
+
 Obsidian'da [bilgi görünümü](knowledge.base) belge türü, durum ve sahipliğe göre listeler. Grafik başlangıçta yalnız kasada bulunan notları gösterir, arşivi dışarıda tutar; kod ve diğer kasalar için kaynak haritasını kullan. Agent erişimi ve CLI örnekleri [belge standardındadır](documentation.md#agent-erişimi).

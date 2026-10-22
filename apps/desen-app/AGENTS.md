@@ -1,5 +1,30 @@
 # Working on Desen App
 
+## Mandatory Obsidian workflow
+
+- On every new session and every user message, before work, verify this repository's own `docs/` vault identity through the actual CLI or MCP. Read [the local knowledge map](docs/README.md), search the relevant topic and read its authoritative note/rule. For an unchanged topic, reread only its relevant short note/section; never dump all history or logs.
+- The native CLI selects the vault by its working directory. From this repository root, with Obsidian confirmed running, use the installed CLI or existing macOS bundle:
+
+```sh
+(
+  set -eu
+  cd docs || exit 1
+  OBS_CLI="${OBSIDIAN_CLI:-$(command -v obsidian || true)}"
+  [ -n "$OBS_CLI" ] || OBS_CLI=/Applications/Obsidian.app/Contents/MacOS/obsidian-cli
+  [ "$("$OBS_CLI" vault info=path)" = "$(pwd -P)" ] || exit 1
+  "$OBS_CLI" read path=README.md
+  "$OBS_CLI" search query="<topic>" format=json
+  "$OBS_CLI" read path="<authoritative-note>.md"
+)
+```
+
+- Never select the ambiguous `vault=docs`, discover a parent checkout or use a sibling's wrapper. MCP must confirm this same real vault path. CLI/file existence, configuration flags and previous success are not a current connection check.
+- If Obsidian is closed, establish that with an actual process check, explicitly label local Markdown fallback and continue. If it is running but unavailable, repair the existing CLI/MCP route or report the exact error; never silently fall back or claim it was closed. Do not launch or install something just to hide an access failure.
+- Every meaningful behavior, contract, path, decision or test-policy change requires updating its canonical document in this vault, actual Obsidian readback and Git diff review. While Obsidian is open, normal vault-note writes must go through the actual CLI/MCP. If documentation meaning did not change, report it reviewed with no update needed; do not manufacture edits.
+- While Obsidian is available, direct file tools do not replace its normal document workflow. Code, generated documents and necessary atomic/bulk edits may use their owning tools, with actual CLI/MCP reads before and after the relevant document change. Installed SDK sources/references remain immutable; never edit them or inherit their upstream checkout commands.
+- An already open chat that loaded earlier instructions must explicitly reread this local AGENTS.md; a file update is not proof that its existing context was refreshed.
+- End with compact actual evidence: `Docs: <notes read/updated, or reviewed/no update needed>; Obsidian: CLI/MCP` or the observed fallback/error reason. Claim only operations performed this turn.
+
 All active Desen-owned product versions must stay `0.MINOR.PATCH` until the founder explicitly requests a major release for that product; never assign `1.0.0`, `1.0.0-dev` or higher on your own. Start new products at `0.1.0`, use patch for fixes and minor for features/breaking changes only when a new delivery is needed, and document incompatibility. Never bump per agent turn, commit or Save. Products version independently. Run `python3 -B scripts/check-versions.py` from this root; the local gate includes it and needs no parent checkout. Preserve immutable history/published evidence, third-party versions, language/schema/protocol numbers and arbitrary semver test data. Cargo `--release` is an optimization profile; local Publish is not public-release authorization. Roadmap “version 1/2” names describe design iterations, not product SemVer.
 
 This file governs local App commands and ownership. Read the [App knowledge map](docs/README.md), the pinned [language rules](.desen/sdk/docs/language/README.md), [scope](.desen/sdk/docs/engine-scope.md), and [lessons](.desen/sdk/docs/lessons.md). The SDK's AGENTS.md is an upstream workspace snapshot; its monorepo paths and gate commands are not instructions for this repository. Install the locked SDK before opening reference links. Work never depends on a parent checkout.

@@ -14,6 +14,14 @@ Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **u
 
 Tarihli alt kayıtlar o anki durumu korur; sonraki karar eski kaydın ürün hedefini sessizce kaldırmaz. Güncel platform tesliminin yetkili özeti [native shell kararında](decisions/native-shell-publication.md), App'in insan kabulü [kendi kasasındadır](../apps/desen-app/docs/human-run.md). Özellikle 18 Ekim'deki “iOS henüz yok” incelemesi başlangıç durumudur; 21 Ekim geliştirme teslimini geçersiz kılmaz. Park edilmiş konular yalnız bu kayıtta yaşar.
 
+## 2026-10-22 — Obsidian her agent mesajında neden kullanılmadı?
+
+**İtiraz.** Kurucu en baştan her oturum/konuşma/değişiklikte Obsidian açıkken gerçek CLI/MCP ile belge keşfi, okuma ve güncelleme istemişti. Claude, AGENTS'te bunu gerektiren kural olmadığını söyledi. Önceki kapanış, araç erişiminin kurulmasıyla zorunlu çalışma davranışını aynı kazanım saymıştı; bu tamamlandı iddiası eksikti.
+
+**Düzeltme.** [Zorunlu iş akışı](documentation.md#zorunlu-agent-iş-akışı) her yeni kullanıcı mesajını, değişiklikle birlikte bakım/geri okumayı ve gerçek erişim makbuzunu tanımlar. Kök ve bağımsız uygulama girişleri aynı şartı taşır; Claude girişleri yerel AGENTS'i import eder. Denemeler de kendi kasasını kullanır. Kapalı uygulama, açık fakat erişilemeyen uygulama ve doğrulanmış CLI erişimi ayrılır; sessiz yedek veya geçmiş başarı kullanım kanıtı sayılmaz.
+
+**Durum: uygulanıyor.** Kural dosyaları ve altı kasa hazırlanıyor; gerçek arama/okuma/yazma/geri okuma ve son bakım kapısı tamamlanmadan kapanmış sayılmayacak. Açık eski sohbetin yeni kuralı yüklediği varsayılmaz.
+
 ## 2026-10-22 — Son mimari denetimdeki bütün bulgular düzeltilecek
 
 **İstek.** Kurucu kaynak düzeninde vizyondan sapma, mantıksız yaklaşım ve kötü pratik kalıp kalmadığını son kez denetlememizi istedi; çıkan yedi bulgunun tamamının düzeltilmesine ve iş bitince uzak Git'in güncellenmesine açıkça izin verdi.
