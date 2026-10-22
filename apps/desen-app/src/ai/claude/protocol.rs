@@ -135,6 +135,9 @@ impl Transport for ClaudeTransport {
                     }
                 }
                 "assistant" => {
+                    if let Some(failure) = assistant_failure(&value) {
+                        return Err(failure);
+                    }
                     if let Some(Json::Array(content)) =
                         value.get("message").and_then(|message| message.get("content"))
                     {
@@ -519,6 +522,28 @@ fn control_response(id: &str, response: Json) -> Json {
 }
 fn rpc_result(id: Json, result: Json) -> Json {
     object(vec![("jsonrpc", text("2.0")), ("id", id), ("result", result)])
+}
+fn assistant_failure(value: &Json) -> Option<Failure> {
+    let error = value.get("error")?;
+    if matches!(error, Json::Null) {
+        return None;
+    }
+    let Json::String(code) = error else {
+        return Some(Failure::new(FailureKind::InterruptedStream));
+    };
+    // These are AssistantMessageError's public enum values in the official
+    // SDK. Error content can contain account details; never report it as
+    // model progress or retain an arbitrary provider string as metadata.
+    let (kind, known) = match code.as_str() {
+        "authentication_failed" => (FailureKind::Reauthentication, true),
+        "rate_limit" => (FailureKind::Quota, true),
+        "invalid_request" => (FailureKind::InvalidRequest, true),
+        "billing_error" | "server_error" | "unknown" => (FailureKind::ProviderFailure, true),
+        _ => (FailureKind::ProviderFailure, false),
+    };
+    let mut failure = Failure::new(kind);
+    failure.provider_code = known.then(|| code.clone());
+    Some(failure)
 }
 fn result_failure(value: &Json) -> Failure {
     let kind = match value.get("subtype") {

@@ -75,6 +75,7 @@ struct Script {
     calls: Mutex<Vec<network::Request>>,
     streams: Mutex<VecDeque<String>>,
     stream_request_id: Mutex<Option<String>>,
+    stream_content_type: Mutex<Option<String>>,
     block: Mutex<Option<Block>>,
     fail_token: AtomicBool,
 }
@@ -170,7 +171,11 @@ impl Network for Script {
             } else {
                 None
             },
-            content_type: content_type.into(),
+            content_type: if url == network::RESPONSES {
+                self.stream_content_type.lock().unwrap().clone().unwrap_or_else(|| content_type.into())
+            } else {
+                content_type.into()
+            },
             body: Box::new(Cursor::new(body.into_bytes())),
         })
     }
@@ -633,25 +638,27 @@ fn private_store_locks_processes_preserves_large_token_sets_and_rejects_public_p
     }
 }
 
-fn begin_stream(fixture: &Fixture, connection: &str) -> Box<dyn Transport + Send> {
-    let mut transport = fixture.adapter.transport(OWNER, connection).unwrap();
-    transport.authorize(OWNER, connection, "listed-model").unwrap();
+fn try_begin_stream(fixture: &Fixture, connection: &str) -> Result<Box<dyn Transport + Send>, Failure> {
+    let mut transport = fixture.adapter.transport(OWNER, connection)?;
+    transport.authorize(OWNER, connection, "listed-model")?;
     let snapshot = object(Vec::new());
-    transport
-        .begin(Generation {
-            account: OWNER,
-            connection,
-            model: "listed-model",
-            prompt: "Make a design",
-            snapshot: &snapshot,
-            authoring_revision: "1",
-            cancelled: Arc::new(AtomicBool::new(false)),
-            auth_cancelled: Arc::new(AtomicBool::new(false)),
-            auth_deadline: Instant::now() + Duration::from_secs(30),
-            editor_lease: crate::ai::EditorLease::new(Instant::now() + Duration::from_secs(30)),
-        })
-        .unwrap();
-    transport
+    transport.begin(Generation {
+        account: OWNER,
+        connection,
+        model: "listed-model",
+        prompt: "Make a design",
+        snapshot: &snapshot,
+        authoring_revision: "1",
+        cancelled: Arc::new(AtomicBool::new(false)),
+        auth_cancelled: Arc::new(AtomicBool::new(false)),
+        auth_deadline: Instant::now() + Duration::from_secs(30),
+        editor_lease: crate::ai::EditorLease::new(Instant::now() + Duration::from_secs(30)),
+    })?;
+    Ok(transport)
+}
+
+fn begin_stream(fixture: &Fixture, connection: &str) -> Box<dyn Transport + Send> {
+    try_begin_stream(fixture, connection).unwrap()
 }
 
 fn event_stream(event: Json) -> String {
@@ -797,6 +804,92 @@ fn explicit_subscription_failures_preserve_safe_codes_and_the_actual_stream_head
     let requests = fixture.script.calls.lock().unwrap();
     assert_eq!(requests.iter().filter(|request| request.url == network::RESPONSES).count(), 9);
     assert!(fixture.adapter.0.store.registration().unwrap().unwrap().tokens.is_some());
+}
+
+#[test]
+fn a_successful_http_head_with_non_stream_content_is_an_unexpected_content_type() {
+    let fixture = Fixture::new();
+    let connection = fixture.connected();
+    *fixture.script.stream_request_id.lock().unwrap() = Some("req_fixture_content_type".into());
+    for content_type in ["application/json", "text/html", ""] {
+        *fixture.script.stream_content_type.lock().unwrap() = Some(content_type.into());
+        fixture
+            .script
+            .streams
+            .lock()
+            .unwrap()
+            .push_back("{\"message\":\"private-unexpected-content\"}".into());
+        let failure = match try_begin_stream(&fixture, &connection) {
+            Ok(_) => panic!("a non-stream body must not begin a generation"),
+            Err(failure) => failure,
+        };
+        assert_eq!(format!("{:?}", failure.kind), "UnexpectedContentType", "{content_type}");
+        assert_eq!(failure.http_status, Some(200));
+        assert_eq!(failure.request_id.as_deref(), Some("req_fixture_content_type"));
+        assert_eq!(failure.provider_code, None, "local protocol classification is not a provider code");
+        assert!(!format!("{failure:?}").contains("private-unexpected-content"));
+    }
+}
+
+#[test]
+fn malformed_completed_envelopes_are_distinct_from_explicit_provider_failures() {
+    let fixture = Fixture::new();
+    let connection = fixture.connected();
+    *fixture.script.stream_request_id.lock().unwrap() = Some("req_fixture_malformed_completed".into());
+    let responses = [
+        None,
+        Some(Json::Null),
+        Some(object(vec![("status", text("failed")), ("output", Json::Array(Vec::new()))])),
+        Some(object(vec![("status", text("completed"))])),
+        Some(object(vec![
+            ("status", text("completed")),
+            ("output", object(vec![("private-completed-detail", text("private-value"))])),
+        ])),
+    ];
+    for response in responses {
+        let mut fields = vec![("type", text("response.completed"))];
+        if let Some(response) = response {
+            fields.push(("response", response));
+        }
+        fixture.script.streams.lock().unwrap().push_back(event_stream(object(fields)));
+        let mut transport = begin_stream(&fixture, &connection);
+        let failure = transport.next().unwrap_err();
+        assert_eq!(format!("{:?}", failure.kind), "MalformedResponse");
+        assert_eq!(failure.http_status, Some(200));
+        assert_eq!(failure.request_id.as_deref(), Some("req_fixture_malformed_completed"));
+        assert_eq!(failure.provider_code, None, "local protocol classification is not a provider code");
+        let safe = format!("{failure:?}");
+        assert!(!safe.contains("private-completed-detail"));
+        assert!(!safe.contains("private-value"));
+    }
+}
+
+#[test]
+fn the_documented_server_error_keeps_its_code_without_private_response_details() {
+    let fixture = Fixture::new();
+    let connection = fixture.connected();
+    fixture.script.streams.lock().unwrap().push_back(event_stream(object(vec![
+        ("type", text("response.failed")),
+        (
+            "response",
+            object(vec![
+                ("status", text("failed")),
+                (
+                    "error",
+                    object(vec![
+                        ("code", text("server_error")),
+                        ("message", text("private-model-failure-detail")),
+                    ]),
+                ),
+            ]),
+        ),
+    ])));
+    let mut transport = begin_stream(&fixture, &connection);
+    let failure = transport.next().unwrap_err();
+    assert_eq!(failure.kind, FailureKind::ProviderFailure);
+    assert_eq!(failure.provider_code.as_deref(), Some("server_error"));
+    assert_eq!(failure.http_status, Some(200));
+    assert!(!format!("{failure:?}").contains("private-model-failure-detail"));
 }
 
 #[test]

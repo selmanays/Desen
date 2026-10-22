@@ -23,6 +23,8 @@ pub enum FailureKind {
     ModelUnavailable,
     InterruptedStream,
     ProviderFailure,
+    UnexpectedContentType,
+    MalformedResponse,
     IncompleteResponse,
     Network,
     InvalidRequest,

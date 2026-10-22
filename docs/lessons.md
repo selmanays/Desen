@@ -10,6 +10,10 @@ Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğ
 
 **21 Ekim sürüm kimliği dönüşümü.** Bu belgedeki tarihli Desen ürün numaraları kurucunun açık isteğiyle `0.x` geliştirme kataloğuna eşlendi. Bu yeni kimliklerle yeniden test veya public yayın yapılmış sayılmaz; hash, tarih ve ham kanıtlar özgün baytları anlatır. [Dönüşüm kaydı ve özgün belge hash’leri](records/development-version-migration/README.md) eski kimlikleri korur.
 
+## 2026-10-22 — Servisi durdurmadan başlatıcının gerçek argümanlarını doğrula
+
+Çalışan portföyün komutunu doğruladım ama yeniden başlatırken config dosyasını varsaydığım --profile seçeneğiyle verdim; başlatıcı yalnız konumsal argüman kabul ediyordu. İlk başlatma hiçbir alt servis açmadan reddedildi; gerçek parser okunup doğru argv ile aynı portta açıldı, ilk hata logu korundu. Durdurmadan önce çalıştırılacak argv de mevcut çalışan komut veya gerçek parser ile karşılaştırılmalı; yalnız programın ve profilin doğru olduğunu bilmek yetmez.
+
 ## 2026-10-22 — CLI çıkış kodunu yazma kanıtı sayma
 
 Obsidian eval içinde üst düzey await kullandım; CLI exit0 ile JavaScript hatası döndürdü ve not değişmedi. Tam geri okuma eşitlik kontrolü bunu yakaladı. Async işlem desteklenen fonksiyon içinde çalıştırılır; komut metni ve gerçek geri okuma birlikte denetlenir, exit0 tek başına yazma kanıtı değildir. Süreç kontrolünde de unresolved argv0 eşitliği macOS Python launcher’ını yanlış reddetti; wrapper’ın gerçek gömülü native yolu ve kalan argümanların tam eşliği ayrıca doğrulandı. Yanlış kontrol sonucu ürün veya test hatası sayılmaz.

@@ -151,18 +151,18 @@ impl Stream {
             ));
         }
         if !response.content_type.eq_ignore_ascii_case("text/event-stream") {
-            return Err(self.with_response_head(fail(FailureKind::ProviderFailure)));
+            return Err(self.with_response_head(fail(FailureKind::UnexpectedContentType)));
         }
         self.reader = Some(Sse::new(response.body));
         Ok(())
     }
     fn completed(&mut self, event: &Json) -> Result<(), Failure> {
-        let response = event.get("response").ok_or_else(|| fail(FailureKind::ProviderFailure))?;
+        let response = event.get("response").ok_or_else(|| fail(FailureKind::MalformedResponse))?;
         if response.get("status") != Some(&text("completed")) {
-            return Err(fail(FailureKind::ProviderFailure));
+            return Err(fail(FailureKind::MalformedResponse));
         }
         let Some(Json::Array(output)) = response.get("output") else {
-            return Err(fail(FailureKind::ProviderFailure));
+            return Err(fail(FailureKind::MalformedResponse));
         };
         let mut queued = VecDeque::new();
         for item in output {

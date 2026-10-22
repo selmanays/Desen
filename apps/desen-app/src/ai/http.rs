@@ -510,6 +510,8 @@ fn failure_reply(failure: Failure) -> Reply {
         FailureKind::Timeout => 504,
         FailureKind::InterruptedStream
         | FailureKind::ProviderFailure
+        | FailureKind::UnexpectedContentType
+        | FailureKind::MalformedResponse
         | FailureKind::IncompleteResponse
         | FailureKind::InvalidProposal
         | FailureKind::Network => 502,
@@ -532,6 +534,8 @@ fn failure_name(kind: FailureKind) -> &'static str {
         FailureKind::ModelUnavailable => "model-unavailable",
         FailureKind::InterruptedStream => "interrupted-stream",
         FailureKind::ProviderFailure => "provider-failure",
+        FailureKind::UnexpectedContentType => "unexpected-content-type",
+        FailureKind::MalformedResponse => "malformed-response",
         FailureKind::IncompleteResponse => "incomplete-response",
         FailureKind::Network => "network",
         FailureKind::InvalidRequest => "invalid-request",

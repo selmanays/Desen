@@ -404,6 +404,36 @@ fn sdk_mcp_tools_use_the_workers_existing_authoring_session() {
 }
 
 #[test]
+fn sdk_assistant_errors_are_failures_without_exposing_error_text_as_progress() {
+    for (code, kind, retained) in [
+        ("authentication_failed", FailureKind::Reauthentication, true),
+        ("billing_error", FailureKind::ProviderFailure, true),
+        ("rate_limit", FailureKind::Quota, true),
+        ("invalid_request", FailureKind::InvalidRequest, true),
+        ("server_error", FailureKind::ProviderFailure, true),
+        ("unknown", FailureKind::ProviderFailure, true),
+        ("unknown-fixture-token-secret", FailureKind::ProviderFailure, false),
+    ] {
+        let fixture = Fixture::new(&format!("assistant-error-{code}"));
+        let connection = fixture.connected();
+        let mut transport = fixture.adapter.transport(OWNER, &connection).unwrap();
+        let jobs = Jobs::new(Limits { jobs: 2, jobs_per_scope: 2, steps: 32, bytes: 2 << 20 }).unwrap();
+        let scope = Scope::authenticated(OWNER, "editor").unwrap();
+        let queued = jobs.start(&scope, request(&connection), &mut *transport).unwrap();
+        let status = jobs.run(&scope, &queued.id, "human-1", &mut *transport).unwrap();
+        assert_eq!(status.phase, Phase::Failed, "{code}: {status:?}");
+        assert!(status.proposal.is_none());
+        assert!(status.progress.is_none(), "{code}: error content became model progress");
+        let failure = status.failure.unwrap();
+        assert_eq!(failure.kind, kind, "{code}");
+        assert_eq!(failure.provider_code.as_deref(), retained.then_some(code));
+        assert_eq!(failure.http_status, None);
+        assert_eq!(failure.request_id, None);
+        assert!(!format!("{failure:?}").contains("fixture-token-secret"));
+    }
+}
+
+#[test]
 fn eof_or_unsafe_nested_ids_never_complete_or_apply_a_proposal() {
     for mode in ["eof", "unsafe-id"] {
         let fixture = Fixture::new(mode);
@@ -590,6 +620,14 @@ IFS= read -r user || exit 0
 : > "$CLAUDE_CONFIG_DIR/generation-started"
 if [ "$mode" = generation-block ]; then while :; do /bin/sleep 1; done; fi
 if [ "$mode" = eof ]; then exit 0; fi
+case "$mode" in
+  assistant-error-*)
+    code=${mode#assistant-error-}
+    printf '{"type":"assistant","error":"%s","message":{"content":[{"type":"text","text":"fixture-token-secret"}]}}\n' "$code"
+    printf '%s\n' '{"type":"result","subtype":"success","is_error":true}'
+    while IFS= read -r ignored; do :; done
+    exit 0 ;;
+esac
 printf '%s\n' '{"type":"control_request","request_id":"mcp-init","request":{"subtype":"mcp_message","server_name":"desen","message":{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","clientInfo":{"name":"fixture","version":"1"},"capabilities":{}}}}}'
 IFS= read -r reply || exit 1
 printf '%s\n' '{"type":"control_request","request_id":"mcp-ready","request":{"subtype":"mcp_message","server_name":"desen","message":{"jsonrpc":"2.0","method":"notifications/initialized"}}}'

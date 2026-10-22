@@ -56,6 +56,10 @@ Yeni 13 AI UI testi gerçek eski 37 dosyayla aynı test programında assertion h
 
 Main fc6a2629 sonrasında generator tools/ altına taşındı. [Ayrı yol/kaynak makbuzu](../artifacts/ai-design-migration/workflow-placement.json) mevcut 156 girdinin 153’ünün, bütün 144 Rust/test/DSN/Cargo/binding/SDK girdisinin ve 631 SDK dosyasının değişmediğini doğrular. Yeni generator --check ve dokuz Python testi geçti. Yukarıdaki 347-test kapısı ve normal build kendi önceki 155 girdisinin tarihli kanıtıdır; yeni dosya yollarında tam Rust kapısı tekrar koşmuş sayılmaz.
 
+## 22 Ekim sağlayıcı hata ayrımı
+
+Dört yeni regresyon 83d87913 taban üretim kodunda gerçek assertion hatası verdi; aynı koşuda önceki 66 unit testi geçti. Dar düzeltmeden sonra 70 unit + 51 backend entegrasyon testi (121 toplam), clippy ve 13 AI UI testi geçti. OpenAI akış dışı içerik/bozuk completed zarfı/server_error ayrımı ile Claude assistant.error gizliliği kapsanır. [Yerel kanıt manifesti](../artifacts/ai-design-migration/provider-failures/manifest.json) logları, kaynak farkını ve pinli test programlarını korur. Normal panic=abort backend ayrıca derlenip aynı 8000’de etkinleştirildi; runtime ve oturum durumu [AI notunda](ai-design.md) izlenir. Tarihli 347-test tam kapısı yeniden koşmuş veya gerçek model kabulü tamamlanmış sayılmaz.
+
 ## Doğruluk ve kabul
 
 Yeni regresyon taban kaynakta gerçek davranış hatasıyla düşmeli. Store/history testlerinde sadece son dosyayı karşılaştırmak yetmez: revision zinciri, object hash/baytları, metadata ve sahiplik de korunur. UI Save ile kaynak/paket eşitliği, dosyayı elle yazıp history ekleyerek taklit edilmez.

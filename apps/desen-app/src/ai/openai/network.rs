@@ -170,6 +170,7 @@ pub(super) fn provider_error(status: u16, request_id: Option<String>, body: Opti
 
 fn known_error(code: &str) -> Option<FailureKind> {
     Some(match code {
+        "server_error" => FailureKind::ProviderFailure,
         "insufficient_quota" | "rate_limit_exceeded" | "subscription_sharing_usage_limit_exceeded" => {
             FailureKind::Quota
         }
