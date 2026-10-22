@@ -52,3 +52,5 @@ DESEN_CLI=/absolute/path/desen sh scripts/check.sh
 Bu normal CLI tüketicisidir; Rust SDK veya parent checkout gerekmez. Kontrol gerçek paket/bindings'i ve geçici kopyada formatter eşliğini sınar. Düzenlenebilir esas proje App hesabındadır; bu kaynak kopyasında history bulunmaz. Dilin yetkili kuralları Desen altyapı reposuna aittir; burada olmayan bir `.desen/sdk` kurulumu varsayılmaz. Public geliştirici kullanım rehberi [Desen Docs](https://desen.run/docs/) üzerinden okunabilir.
 
 Eski kaynak, ekran görüntüleri, hash makbuzları ve yayın sayıları [tarihsel kayıtta](archive/authoring-and-publication-2026-10-21.md) korunur. Bunlar yeni bağımsız kapı veya insan kabulü diye sunulmaz.
+
+Yerel bilgi görünümünde kararlar, açık işler ve kabul bekleyenler de seçilebilir. İsteğe bağlı `work`/`acceptance` alanlarının değerleri ve bakım kuralı [yerel AGENTS](../AGENTS.md) içinde tanımlıdır; yalnız plan olan belge otomatik açık iş, agent testi insan kabulü sayılmaz.

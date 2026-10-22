@@ -22,6 +22,15 @@ Git deposunun ignored altındaki source snapshot’ta `git apply` çalıştırd�
 
 Yazarlık aracının private cookie jar’ı 401 verdiğinde kullanıcıdan tarayıcıya yeniden girmesini istedim. İki istemcinin oturumları ayrıydı; bu adım aracı yenilemedi. Önce hangi oturumun kullanıldığını belirle, sonra normal yetkili giriş akışını o istemcide yenile. Tarayıcı sırrını okumak veya yeni hesap oluşturmak çözüm değildir. App’in [yerel yazarlık akışı](../apps/desen-app/docs/ai-design.md) ilgili uygulama kasasındadır.
 
+
+## 2026-10-22 — Arama sonucunu veya eski okumayı yeni mesajın okuması sayma
+
+Gerçek Claude denemesi, güçlü görünen bir giriş kuralına rağmen takipte yalnız dosya adlarının okunabildiğini gösterdi. README cevap içerince dört tüketici son yetkili içerik adımını da atladı. Talimat, yeni başarılı içerik okumasını ve README'nin kendisi yetkili olduğunda da aramadan sonra yeniden okumayı açıkça söyler. Başarı, araçların varlığından veya modelin kendi makbuzundan çıkarılmaz; gerçek tool çağrısı ve sonucu incelenir. [Denemeler](records/nginx-and-agent-verification.md) ilk eksikleri ve tekrarları ayrı tutar; örnek başarı bütün gelecekteki çağrıların garantisi değildir.
+
+## 2026-10-22 — Yeşil belge kapısını bütün planın kabulü sayma
+
+Bağlantı/metadata kontrolü geçti diye ilk planın her maddesini tamamlanmış bildirdim. Inline komutların yanlış çalışma kökü, çalışmayan dil örnekleri, eksik Bases görünümleri, uygulama target'larını atlayan ölçüm ve hiç alınmamış ayrı kanıt yedeği bu kapıdan görünmüyordu. Kapanış, ilk plan ve sonraki kurucu düzeltmelerinden madde bazında çıkarılır; her iddia kendi gerçek kontrolüne bağlanır. Tarihsel kanıt aynı kaynakta kaldığı hash ile gösterilir; yeni test veya insan kabulü gibi sunulmaz. [Tekrar denetim](records/source-architecture-plan-audit.md) bu boşlukları ve kalan çevre sınırlarını ayrı tutar.
+
 ## 2026-10-22 — Araç kurulumunu zorunlu çalışma davranışı sanma
 
 Obsidian CLI erişimini ve kasaları kurdum, fakat her oturum/mesajda kullanma şartını AGENTS girişlerine zorunlu kural olarak yazmadım. Buna rağmen planı tamamlandı diye bildirdim. Erişilebilir araç, agentın kullanacağı anlamına gelmez. Giriş talimatı, tetikleyici, doğru kasa doğrulaması, değişiklikle birlikte güncelleme ve gerçek geri okuma birlikte uygulanıp sınanır. Yeni kuralın açık eski sohbete kendiliğinden yüklendiğini veya bütün modelleri teknik olarak zorladığını iddia etme. Kaynak: [kurucunun itirazı](founder-questions.md#2026-10-22--obsidian-her-agent-mesajında-neden-kullanılmadı).

@@ -66,13 +66,30 @@ def report(root, relative):
     return {"path": relative, "exists": True, **sizes(totals, inodes), "entries": entries}
 
 
+def build_roots(root):
+    yield "target"
+    applications = root / "apps"
+    if applications.is_symlink() or not applications.is_dir():
+        return
+    markers = ("Cargo.toml", "desen.package", "tasks.desen", "deployment.json")
+    for application in sorted(applications.iterdir()):
+        if application.is_symlink() or not application.is_dir():
+            continue
+        candidates = sorted(application.iterdir()) if application.name == "trials" else [application]
+        for owner in candidates:
+            if owner.is_symlink() or not owner.is_dir():
+                continue
+            if any((owner / marker).exists() for marker in markers):
+                yield (owner / "target").relative_to(root).as_posix()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[2])
     arguments = parser.parse_args()
     root = arguments.root.resolve()
     started = time.time()
-    roots = [report(root, relative) for relative in ("target", "artifacts/legacy-target")]
+    roots = [report(root, relative) for relative in [*build_roots(root), "artifacts/legacy-target"]]
     print(json.dumps({
         "version": 1,
         "workspace": str(root),

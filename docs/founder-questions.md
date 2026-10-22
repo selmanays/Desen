@@ -14,6 +14,22 @@ Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **u
 
 Tarihli alt kayıtlar o anki durumu korur; sonraki karar eski kaydın ürün hedefini sessizce kaldırmaz. Güncel platform tesliminin yetkili özeti [native shell kararında](decisions/native-shell-publication.md), App'in insan kabulü [kendi kasasındadır](../apps/desen-app/docs/human-run.md). Özellikle 18 Ekim'deki “iOS henüz yok” incelemesi başlangıç durumudur; 21 Ekim geliştirme teslimini geçersiz kılmaz. Park edilmiş konular yalnız bu kayıtta yaşar.
 
+## 2026-10-22 — Kalan Nginx/TLS ve Claude doğrulamaları
+
+**İstek ve izin.** Kurucu kalan iki gerçek doğrulamanın tamamlanmasını, gerektiğinde giriş/izin ihtiyacının söylenmesini istedi. Nginx'in gerekli Homebrew bağımlılıklarıyla kurulmasına ayrıca açıkça izin verdi; servis başlatılmadı. Claude'un resmî girişinde mevcut tarayıcı oturumu yeterli oldu.
+
+**Durum: kapandı — 22 Ekim 2026, yerel doğrulama.** Nginx 23/23 native TLS/proxy kontrolü geçti. Claude altı kapsamda gerçek okuma ve kökte yazma/geri okuma yaptı; başlangıçtaki eksik içerik okumaları talimatta açıklaştırılıp yeniden sınandı. Başarısız denemeler korunur. [Ayrı doğrulama kaydı](records/nginx-and-agent-verification.md) model örneklerini, fixture sınırını ve kanıtları bağlar. Public deployment veya gelecekteki her model çağrısı garantisi verilmez.
+
+## 2026-10-22 — İlk planın tamamı gerçekten uygulandı mı?
+
+**İstek.** Kurucu ilk onaylanan planın bütün maddelerinin tekrar denetlenmesini, tamamlandı denip eksik kalan her şeyin düzeltilmesini ve gerçekten sınanmadan kapanış yapılmamasını istedi.
+
+**Bulgular.** Bağımsız kaynak/storage sınırı korunmuş; eski App komutları, Git dışı web tasarım ayrıntıları, dört çelişkili template örneği, eksik Bases görünümleri, kişisel Obsidian ignore boşlukları, uygulama target'larını dışarıda bırakan rapor, registry nginx teslim yolları ve kanıt yedeği eksik kalmıştı. Genel metadata/link kapısının geçmesi bu davranışları doğrulamıyordu.
+
+**Yedek kararı.** Kurucu harici diski olmadığını ve hedefi agentın seçmesini söyledi. Repo dışı yerel APFS snapshot seçildi; aynı fiziksel SSD'nin kaybına karşı koruma sayılmayacak. Time Machine/cloud kurulmayacak.
+
+**Durum: kapandı — 22 Ekim 2026, doğrulanmış yerel kapsam.** Sekiz eksik alan düzeltildi; 107 bakım/13 deployment testi, temiz kaynak, native örnek/Bases ve bağımsız Git kontrolleri geçti. Tam yerel yedek 173982 dosya/33 linkle iki ayrı geri okumada doğrulandı. [On aşamalı matris](records/source-architecture-plan-audit.md) her maddeyi kendi kaynak/kanıtıyla bağlar; nginx/TLS çalıştırılması, OAuth nedeniyle Claude model yanıtı ve aynı SSD’nin fiziksel kaybına karşı koruma tamamlanmış sayılmaz.
+
 ## 2026-10-22 — Obsidian her agent mesajında neden kullanılmadı?
 
 **İtiraz.** Kurucu en baştan her oturum/konuşma/değişiklikte Obsidian açıkken gerçek CLI/MCP ile belge keşfi, okuma ve güncelleme istemişti. Claude, AGENTS'te bunu gerektiren kural olmadığını söyledi. Önceki kapanış, araç erişiminin kurulmasıyla zorunlu çalışma davranışını aynı kazanım saymıştı; bu tamamlandı iddiası eksikti.

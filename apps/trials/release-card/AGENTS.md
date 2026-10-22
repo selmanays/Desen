@@ -2,6 +2,8 @@
 
 ## Mandatory Obsidian workflow
 
+Before each response or edit, complete this turn with fresh successful calls in order: status/vault identity → vault README or source map → topic search → authoritative note content. Search-result filenames are not a document read. Even when the previous message already loaded the note, execute a new focused read in this turn. If the README/source map itself is the authority, read its relevant section again after search; the initial navigation read does not satisfy that final step. Never report a note reviewed without that successful read.
+
 - On every new session and every user message, before work, verify this repository's own `docs/` vault identity through the actual CLI or MCP. Read [the local knowledge map](docs/README.md), search the relevant topic and read its authoritative note/rule. For an unchanged topic, reread only its relevant short note/section; never dump all history or logs.
 - The native CLI selects the vault by its working directory. From this repository root, with Obsidian confirmed running, use the installed CLI or existing macOS bundle:
 
@@ -23,6 +25,7 @@
 - Every meaningful behavior, contract, path, decision or test-policy change requires updating its canonical document in this vault, actual Obsidian readback and Git diff review. While Obsidian is open, normal vault-note writes must go through the actual CLI/MCP. If documentation meaning did not change, report it reviewed with no update needed; do not manufacture edits.
 - While Obsidian is available, direct file tools do not replace its normal document workflow. Code, generated documents and necessary atomic/bulk edits may use their owning tools, with actual CLI/MCP reads before and after the relevant document change. Installed SDK sources/references remain immutable; never edit them or inherit their upstream checkout commands.
 - An already open chat that loaded earlier instructions must explicitly reread this local AGENTS.md; a file update is not proof that its existing context was refreshed.
+- The local Base views use optional note fields `work` (`open` or `closed`) and `acceptance` (`pending`, `accepted` or `not-required`). Mark only the authoritative note, keep these fields synchronized with its actual state, and never turn all planned notes into active work or grant human acceptance from agent tests.
 - End with compact actual evidence: `Docs: <notes read/updated, or reviewed/no update needed>; Obsidian: CLI/MCP` or the observed fallback/error reason. Claim only operations performed this turn.
 
 Read the [local guide](docs/README.md). This is an independent CLI consumer with its own `desen.package/`, bindings, scripts and gate; it requires no Rust SDK, parent checkout or sibling application. Use the installed runtime through `DESEN_CLI` and run `sh scripts/check.sh` from this root. Reuse port 8000 for UI checks; never start a competing UI server.

@@ -2,6 +2,7 @@
 type: plan
 status: planned
 scope: desen-app
+work: open
 ---
 
 # Desen App sürüm 2
@@ -44,8 +45,8 @@ Sonraki arayüz ayrıntıları insan denemesinden gelen ürün kararıyla belirl
 
 ## Deneme düzeni
 
-Tasks (`apps/trials/tasks/README.md`, ayrı uygulama reposu) tasarım, iki binding ve yerel API'yi birlikte tutar. Engine denemeyi bilmez. App kontrolleri `sh apps/desen-app/scripts/web.sh` ile aynı 8000 sunucusunu kullanır; yeni UI portu açılmaz. Deneme API'sinin ayrı süreç olması ikinci UI değildir.
+Tasks ayrı bir deneme reposudur; tasarım, iki binding ve yerel API'yi birlikte tutar. Engine denemeyi bilmez. App kontrolleri kendi repo kökünden `sh scripts/web.sh` ile aynı 8000 sunucusunu kullanır; yeni UI portu açılmaz. Deneme API'sinin ayrı süreç olması ikinci UI değildir.
 
-Yeni yetenek önce normatif sözleşmeye göre geliştirilir; testler ve mevcut özellikler korunur. Kaldırılmış hız/baştan-kurma kapıları geri getirilmez. `scripts/trial-guard.sh` yalnız tasarımı değiştirmeyen backend denemesi için koruyucudur; App/schema değişikliğinin insan ve kaynak incelemesi yerine kullanılamaz.
+Yeni yetenek önce normatif sözleşmeye göre geliştirilir; testler ve mevcut özellikler korunur. Kaldırılmış hız/baştan-kurma kapıları geri getirilmez. App'in güncel kontrolü kendi kökünden `sh scripts/check.sh` ve [App test rehberindeki](tests.md) uygun dar kontroldür. Eski deneme guard'ı tarihsel arşivdedir; güncel komut veya App/schema değişikliğinin insan ve kaynak incelemesinin yerine geçmez.
 
-Kayıtlı tasarım backend storage'ında açılıp gerçek Save now ile kaydedilir, Publish ve normal pull tüketici repo paketini günceller. `apps/desen-app/desen.package/` ikinci bir tasarım çalışma kopyası değildir. [Kaynak sahipliği](../.desen/sdk/docs/decisions/source-and-knowledge-architecture.md) geçerlidir.
+Kayıtlı tasarım backend storage'ında açılıp gerçek Save now ile kaydedilir, Publish ve normal pull tüketici repo paketini günceller. App reposunun `desen.package/` tüketici paketi ikinci bir tasarım çalışma kopyası değildir. [Kaynak sahipliği](../.desen/sdk/docs/decisions/source-and-knowledge-architecture.md) geçerlidir.

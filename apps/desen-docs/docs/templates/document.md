@@ -7,6 +7,8 @@ scope: desen-docs
 
 Bu şablonu kullanırken belgenin ne anlattığını sade bir paragrafla yaz. Durumu, yetkili kaynağı ve kapsamı gerçek içerikle güncelle.
 
+İlgiliyse ön bilgiye `work: open` veya `acceptance: pending` ekle; yalnız plan olduğu için açık iş, test geçtiği için insan kabulü sayma.
+
 ## Kapsam
 
 Bu belgenin hangi soruyu yanıtladığını belirt.

@@ -399,11 +399,9 @@ Bir tıklamada önce template'in `interaction.pointer.click: emit press` satır�
 
 Bir thing iki leaf'i birlikte taşıyabilir: içteki bir instance'ın slot'unu doldurur ve dıştaki template'in placeholder'ıdır. İçteki fill statik olarak dolu olduğundan içteki fallback hiç görünmez; dıştaki instance fill vermediğinde dıştaki placeholder'ın kendi fallback'i görünür.
 
-`pages/card.dsn`:
+`templates/card.dsn`:
 
 ```
-page card
-
 thing card
   structure.template: true
 
@@ -414,11 +412,9 @@ thing card
     structure.slot: default
 ```
 
-`pages/settings-card.dsn`, kendi `actions` slot'unu `card`'ın `header` slot'una iletir:
+`templates/settings-card.dsn`, kendi `actions` slot'unu `card`'ın `header` slot'una iletir:
 
 ```
-page settings-card
-
 thing settings-card
   structure.template: true
 
@@ -552,8 +548,6 @@ thing tool
 `templates/node-view.dsn`; `Node`, `types.dsn`'de `key id` ile declare edilmiş ve `id: text`, `properties: map<any>`, `children: list<Node>` alanları olan bir type'tır:
 
 ```
-page node-view
-
 thing node-view
   identity.id: $node.id
   geometry.position: $node.properties["geometry.position"] == fixed ? absolute : none
@@ -617,11 +611,9 @@ thing toolbar
 
 ### 11.5 Örnek
 
-`pages/chip.dsn`:
+`templates/chip.dsn`:
 
 ```
-page chip
-
 thing chip
   layout.distribution.padding: 8
   layout.distribution.padding.top: 4

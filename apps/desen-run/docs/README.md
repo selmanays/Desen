@@ -22,3 +22,5 @@ Run yayın sitesinin sıradan Desen tüketicisidir. Bu kasa tasarımın ve uygul
 Esas tasarım hesabın backend storage'ında kaydedilir; bu repo normal Publish → pull çıktısını kullanır. Run host'unda registry bulunması kaynak sahipliğini değiştirmez. Uygulamaya özel kopya, görünüm, origin ve hazırlık tarifi genel motora taşınmaz.
 
 Çalıştırma `DESEN_CLI=/kurulu/desen sh scripts/run.sh`, bağımsız test kapısı kilitli SDK kurulumundan sonra `DESEN_CLI=/kurulu/desen sh scripts/check.sh` ile kendi kökünden yapılır. Runtime üst framework kaynağını derlemez. [Bilgi görünümü](knowledge.base) tür ve duruma göre listeler. Obsidian açıkken [yerel AGENTS'in](../AGENTS.md) CLI/MCP akışı uygulanır; Markdown dosya yedeği yalnız oradaki gerçek erişim koşullarıyla kullanılır; monorepo Obsidian sarmalayıcısı bağımsız Run reposunun zorunlu bağımlılığı değildir.
+
+Yerel bilgi görünümünde kararlar, açık işler ve kabul bekleyenler de seçilebilir. İsteğe bağlı `work`/`acceptance` alanlarının değerleri ve bakım kuralı [yerel AGENTS](../AGENTS.md) içinde tanımlıdır; yalnız plan olan belge otomatik açık iş, agent testi insan kabulü sayılmaz.

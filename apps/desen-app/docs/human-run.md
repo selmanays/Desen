@@ -2,6 +2,7 @@
 type: guide
 status: current
 scope: desen-app
+acceptance: pending
 ---
 
 # Desen App insan koşusu ve görsel kontrol
@@ -14,7 +15,7 @@ Bu belge kurucunun yaptığı gerçek kabulleri ve henüz yapmadığı kontrolle
 
 ## iOS düzenleme menüsü — 19 Ekim 2026
 
-`sh apps/desen-app/scripts/web.sh` 8000'de açıkken `sh apps/desen-app/scripts/ios.sh` App'i açık simülatöre kurar ve açar. Bu kutular ajan testleriyle işaretlenmez.
+`sh scripts/web.sh` 8000'de açıkken `sh scripts/ios.sh` App'i açık simülatöre kurar ve açar. Bu kutular ajan testleriyle işaretlenmez.
 
 - [ ] Girişte Email alanına metin yaz ve metne uzun bas. Callout açılsın; Desen'in öğeleri seçim varsa sırayla Cut, Copy, Paste, Select All, yoksa Paste, Select All olsun. Shell ikinci bir menü açmasın.
 - [x] Select All'a bas: alanın bütün metni seçilsin, yeni bir callout açılsın ve Copy'ye erişilebilsin.
@@ -56,7 +57,7 @@ Bu kutular ajan testleriyle işaretlenmez. Demo ve ortak editör 12 Ekim'de 0.1.
 
 ## Kayıt ve yayınlama — 9 Ekim 2026
 
-`sh apps/desen-app/scripts/web.sh` arayüz, hesap API'si ve registry'yi aynı 8000 adresinde başlatır. `sh apps/desen-app/scripts/macos.sh` native App'i bu servislere bağlar; hesap kaydı ve yayın için servisler açık kalmalıdır. Aşağıdaki güncel hesap kontrolleri henüz insan kabulü sayılmaz.
+`sh scripts/web.sh` arayüz, hesap API'si ve registry'yi aynı 8000 adresinde başlatır. `sh scripts/macos.sh` native App'i bu servislere bağlar; hesap kaydı ve yayın için servisler açık kalmalıdır. Aşağıdaki güncel hesap kontrolleri henüz insan kabulü sayılmaz.
 
 - [ ] Girişten sonra New project ile bir hesap projesi oluştur. Save now ve otomatik kayıt klasör seçtirmeden hesaba yazsın; Saved ve Saved to your account bilgilerini gör.
 - [ ] Bir Thing ekle/düzenle; önce Unsaved changes/Saving, sonra Saved gör. İlk yazma sürerken başka değişiklik yap; o da kaydedilsin.
@@ -152,7 +153,9 @@ Bu kutular ajan testleriyle işaretlenmez. Demo ve ortak editör 12 Ekim'de 0.1.
 
 ## Başlarken
 
-1. `sh apps/desen-app/scripts/web.sh` çalıştır ve http://127.0.0.1:8000/ adresini aç.
+Komutları App reposunun kendi kökünden çalıştır; [README](../README.md) önkoşulları ve SDK kurulumunu gösterir. Zaten çalışan 8000 sunucusunu kullan; ikinci sunucu başlatma.
+
+1. `sh scripts/web.sh` çalıştır ve http://127.0.0.1:8000/ adresini aç.
 2. Giriş yap; projeler sayfası açılsın. Kendi tasarımını incelemek için hesaptaki App projesini seç. Save now ve otomatik kayıt bu projenin yeni revision’ını oluşturur. Open project yalnız dış kaynak importudur; geçmiş taşıması değildir.
 
 ## Görsel kontrol
