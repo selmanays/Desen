@@ -828,6 +828,218 @@ fn event_stream(event: Json) -> String {
     format!("data: {}\n\n", event.to_text())
 }
 
+fn shape_child(test: &str, case: &str) -> String {
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", test, "--nocapture"])
+        .env("DESEN_TEST_RESPONSE_SHAPE", case)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "child failed: {}", String::from_utf8_lossy(&output.stderr));
+    String::from_utf8(output.stderr).unwrap()
+}
+
+fn shape_summary(stderr: &str) -> Json {
+    let mut lines = stderr.lines().filter_map(|line| line.strip_prefix("chatgpt-inference shape="));
+    let line = lines.next().expect("Responses inference must report bounded shape diagnostics");
+    assert!(lines.next().is_none(), "one diagnostic line per terminal no-tool or failed inference");
+    assert!(!stderr.contains("private-"), "raw provider fields must not be logged");
+    parse(line.as_bytes()).unwrap()
+}
+
+fn shape_scenario(case: &str) {
+    let fixture = Fixture::new();
+    let connection = fixture.connected();
+    let request = object(vec![("api", number(1)), ("method", text("inspect"))]);
+    let call = object(vec![
+        ("type", text("function_call")),
+        ("namespace", text("desen")),
+        ("name", text("desen_authoring")),
+        ("call_id", text("private-call-id")),
+        ("arguments", text(&object(vec![("request", text(&request.to_text()))]).to_text())),
+    ]);
+    let mut content = vec![
+        object(vec![("type", text("output_text")), ("text", text("private-model-text"))]),
+        object(vec![("type", text("private-content-type")), ("value", text("private-content"))]),
+    ];
+    if case == "refusal" {
+        content.push(object(vec![("type", text("refusal")), ("refusal", text("private-refusal"))]));
+    }
+    let message = object(vec![
+        ("type", text("message")),
+        ("id", text("private-message-id")),
+        ("content", Json::Array(content)),
+    ]);
+    let items = vec![
+        call.clone(),
+        object(vec![("type", text("custom_tool_call")), ("input", text("private-custom-input"))]),
+        message.clone(),
+        object(vec![("type", text("reasoning")), ("encrypted_content", text("private-encrypted"))]),
+        object(vec![("type", text("private-item-type")), ("value", text("private-item"))]),
+    ];
+    let mut wire = event_stream(object(vec![("type", text("response.created"))]));
+    wire.push_str(&event_stream(object(vec![
+        ("type", text("response.output_item.added")),
+        ("item", call.clone()),
+    ])));
+    for kind in ["response.function_call_arguments.delta", "response.function_call_arguments.done"] {
+        wire.push_str(&event_stream(object(vec![("type", text(kind)), ("arguments", text("private-args"))])));
+    }
+    for item in items {
+        wire.push_str(&event_stream(object(vec![
+            ("type", text("response.output_item.done")),
+            ("item", item),
+        ])));
+    }
+    wire.push_str(&event_stream(object(vec![
+        ("type", text("private-event-type")),
+        ("id", text("private-event-id")),
+    ])));
+    if case == "refusal" {
+        for kind in ["response.refusal.delta", "response.refusal.done"] {
+            wire.push_str(&event_stream(object(vec![
+                ("type", text(kind)),
+                ("refusal", text("private-refusal")),
+            ])));
+        }
+    }
+    if case != "eof" {
+        let choice = match case {
+            "prose" | "reset" => text("auto"),
+            "refusal" => text("none"),
+            "choice-function" => object(vec![("type", text("function")), ("name", text("private-selector"))]),
+            "null" | "other" => text("private-choice"),
+            _ => text("required"),
+        };
+        let mut response = vec![("status", text("completed")), ("tool_choice", choice)];
+        let output = match case {
+            "prose" | "refusal" => Json::Array(vec![message]),
+            "null" => Json::Null,
+            "other" => object(vec![("private-field", text("private-value"))]),
+            "foreign" => {
+                let mut foreign = call.clone();
+                let Json::Object(fields) = &mut foreign else { panic!("call object") };
+                fields.retain(|(key, _)| key != "namespace");
+                fields.push(("namespace".into(), text("private-foreign-namespace")));
+                Json::Array(vec![foreign])
+            }
+            "reset" => Json::Array(vec![call]),
+            _ => Json::Array(Vec::new()),
+        };
+        if case != "missing" {
+            response.push(("output", output));
+        }
+        wire.push_str(&event_stream(object(vec![
+            ("type", text("response.completed")),
+            ("response", object(response)),
+        ])));
+    }
+    fixture.script.streams.lock().unwrap().push_back(wire);
+    if case == "reset" {
+        fixture.script.streams.lock().unwrap().push_back(event_stream(object(vec![
+            ("type", text("response.completed")),
+            ("response", object(vec![("status", text("completed")), ("output", Json::Array(Vec::new()))])),
+        ])));
+    }
+    let mut transport = begin_stream(&fixture, &connection);
+    match case {
+        "eof" | "null" | "other" | "missing" | "foreign" => {
+            let failure = transport.next().unwrap_err();
+            let expected = match case {
+                "eof" => FailureKind::InterruptedStream,
+                "foreign" => FailureKind::InvalidProposal,
+                _ => FailureKind::MalformedResponse,
+            };
+            assert_eq!(failure.kind, expected);
+            assert_eq!(failure.http_status, Some(200));
+        }
+        "reset" => {
+            let Some(ProviderEvent::ToolCall { id, request: actual }) = transport.next().unwrap() else {
+                panic!("a genuine terminal tool call is still executed")
+            };
+            assert_eq!(actual, request);
+            transport.tool_result(&id, &object(vec![("ok", Json::Bool(true))])).unwrap();
+            assert!(matches!(transport.next().unwrap(), Some(ProviderEvent::Completed)));
+        }
+        _ => assert!(matches!(transport.next().unwrap(), Some(ProviderEvent::Completed))),
+    }
+    let requests = fixture.script.calls.lock().unwrap();
+    assert_eq!(
+        requests.iter().filter(|request| request.url == network::RESPONSES).count(),
+        if case == "reset" { 2 } else { 1 }
+    );
+}
+
+#[test]
+fn response_shape_diagnostics_distinguish_streamed_items_from_thin_text_and_refusal_terminals() {
+    const NAME: &str = "ai::openai::tests::response_shape_diagnostics_distinguish_streamed_items_from_thin_text_and_refusal_terminals";
+    if let Ok(case) = std::env::var("DESEN_TEST_RESPONSE_SHAPE") {
+        shape_scenario(&case);
+        return;
+    }
+    for (case, choice) in
+        [("thin", "required"), ("prose", "auto"), ("refusal", "none"), ("choice-function", "function")]
+    {
+        let summary = shape_summary(&shape_child(NAME, case));
+        assert_eq!(summary.get("reason"), Some(&text("completed-no-tool")));
+        assert_eq!(summary.get("output_shape"), Some(&text("array")));
+        assert_eq!(summary.get("terminal_choice"), Some(&text(choice)));
+        assert_eq!(summary.get("done_refusal"), Some(&Json::Bool(case == "refusal")));
+        assert_eq!(summary.get("terminal_refusal"), Some(&Json::Bool(case == "refusal")));
+        let events = summary.get("events").unwrap();
+        assert_eq!(events.get("response.output_item.done"), Some(&number(5)));
+        assert_eq!(events.get("response.function_call_arguments.done"), Some(&number(1)));
+        assert_eq!(events.get("response.completed"), Some(&number(1)));
+        assert_eq!(events.get("other"), Some(&number(1)));
+        let done = summary.get("done_items").unwrap();
+        for kind in ["function_call", "custom_tool_call", "message", "reasoning", "other"] {
+            assert_eq!(done.get(kind), Some(&number(1)));
+        }
+        if matches!(case, "prose" | "refusal") {
+            assert_eq!(summary.get("terminal_items").unwrap().get("message"), Some(&number(1)));
+            let content = summary.get("terminal_content").unwrap();
+            assert_eq!(content.get("output_text"), Some(&number(1)));
+            assert_eq!(content.get("other"), Some(&number(1)));
+            assert_eq!(content.get("refusal"), (case == "refusal").then(|| number(1)).as_ref());
+        } else {
+            assert_eq!(summary.get("terminal_items"), Some(&object(Vec::new())));
+            assert_eq!(summary.get("terminal_content"), Some(&object(Vec::new())));
+        }
+    }
+}
+
+#[test]
+fn response_shape_diagnostics_preserve_failures_privacy_and_reset_after_real_tool_results() {
+    const NAME: &str = "ai::openai::tests::response_shape_diagnostics_preserve_failures_privacy_and_reset_after_real_tool_results";
+    if let Ok(case) = std::env::var("DESEN_TEST_RESPONSE_SHAPE") {
+        shape_scenario(&case);
+        return;
+    }
+    for (case, shape) in [
+        ("eof", "unseen"),
+        ("null", "null"),
+        ("other", "other"),
+        ("missing", "missing"),
+        ("foreign", "array"),
+        ("reset", "array"),
+    ] {
+        let summary = shape_summary(&shape_child(NAME, case));
+        assert_eq!(
+            summary.get("reason"),
+            Some(&text(if case == "reset" { "completed-no-tool" } else { "failure" }))
+        );
+        assert_eq!(summary.get("output_shape"), Some(&text(shape)));
+        assert_eq!(summary.get("terminal_refusal"), Some(&Json::Bool(false)));
+        if case == "reset" {
+            assert_eq!(summary.get("events"), Some(&object(vec![("response.completed", number(1))])));
+            assert_eq!(summary.get("done_items"), Some(&object(Vec::new())));
+            assert_eq!(summary.get("terminal_items"), Some(&object(Vec::new())));
+            assert_eq!(summary.get("terminal_choice"), Some(&text("missing")));
+        } else {
+            assert_eq!(summary.get("done_items").unwrap().get("custom_tool_call"), Some(&number(1)));
+        }
+    }
+}
+
 #[test]
 fn subscription_tools_use_an_exact_namespace_pair_and_preserve_every_stateless_output() {
     let fixture = Fixture::new();

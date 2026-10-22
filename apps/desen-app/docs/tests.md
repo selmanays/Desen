@@ -88,6 +88,10 @@ Gerçek Jobs akışında sıfır araç çağrısı, reddedilen apply ve kabul ed
 
 Yeni regresyon 90b22a67 tabanında gerçek assertion ile düştü; güncel 79 lib unit testi, clippy ve format geçti ([pinli kanıt](../artifacts/ai-design-migration/provider-failures/initial-authoring-tool-choice/green.json)). İki ayrı üretimde required → auto → auto, gerçek tool sonuçlarının stateless korunması, Completed ve tam altı istek/no-retry denetlenir. Önceki 51 backend entegrasyon testi bu aşamada yeniden koşulmadı; yeni tam App/UI kapısı veya canlı başarı iddiası yoktur.
 
+## 22 Ekim Responses yanıt biçimi tanısı
+
+İki yeni regresyon 85f78266 tabanında gerçek assertion ile düştü; 81 güncel lib unit testi, clippy ve format geçti. Akışta tamamlanmış function call ile boş terminal output, prose/refusal, hata/EOF ve her turda tek/redakte özet ayrılır ([pinli kanıt](../artifacts/ai-design-migration/provider-failures/responses-shape-diagnostics/manifest.json)). Önceki 51 entegrasyon ve tam App/UI kapısı bu aşamada yeniden koşulmadı. Normal panic=abort aday ayrıca derlendi; etkinleştirilmedi, açık 8000 oturumu korundu. Bunlar canlı tasarım kabulü değildir.
+
 ## Doğruluk ve kabul
 
 Yeni regresyon taban kaynakta gerçek davranış hatasıyla düşmeli. Store/history testlerinde sadece son dosyayı karşılaştırmak yetmez: revision zinciri, object hash/baytları, metadata ve sahiplik de korunur. UI Save ile kaynak/paket eşitliği, dosyayı elle yazıp history ekleyerek taklit edilmez.

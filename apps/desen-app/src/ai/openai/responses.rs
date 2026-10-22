@@ -20,6 +20,164 @@ struct Cancellation {
     editor: EditorLease,
 }
 
+const SHAPE_EVENTS: [&str; 20] = [
+    "response.created",
+    "response.in_progress",
+    "response.queued",
+    "response.output_item.added",
+    "response.output_item.done",
+    "response.function_call_arguments.delta",
+    "response.function_call_arguments.done",
+    "response.custom_tool_call_input.delta",
+    "response.custom_tool_call_input.done",
+    "response.content_part.added",
+    "response.content_part.done",
+    "response.output_text.delta",
+    "response.output_text.done",
+    "response.refusal.delta",
+    "response.refusal.done",
+    "response.completed",
+    "response.failed",
+    "response.incomplete",
+    "error",
+    "other",
+];
+const SHAPE_ITEMS: [&str; 5] = ["function_call", "custom_tool_call", "message", "reasoning", "other"];
+const SHAPE_CONTENT: [&str; 4] = ["output_text", "refusal", "reasoning_text", "other"];
+
+struct ResponseShape {
+    events: [usize; SHAPE_EVENTS.len()],
+    done_items: [usize; SHAPE_ITEMS.len()],
+    done_refusal: bool,
+    output_shape: &'static str,
+    terminal_items: [usize; SHAPE_ITEMS.len()],
+    terminal_content: [usize; SHAPE_CONTENT.len()],
+    terminal_refusal: bool,
+    terminal_choice: &'static str,
+    logged: bool,
+}
+
+impl Default for ResponseShape {
+    fn default() -> Self {
+        Self {
+            events: [0; SHAPE_EVENTS.len()],
+            done_items: [0; SHAPE_ITEMS.len()],
+            done_refusal: false,
+            output_shape: "unseen",
+            terminal_items: [0; SHAPE_ITEMS.len()],
+            terminal_content: [0; SHAPE_CONTENT.len()],
+            terminal_refusal: false,
+            terminal_choice: "missing",
+            logged: false,
+        }
+    }
+}
+
+impl ResponseShape {
+    fn observe(&mut self, event: &Json) {
+        let kind = shape_text(event.get("type"));
+        shape_count(&SHAPE_EVENTS, &mut self.events, kind);
+        match kind {
+            "response.output_item.done" => {
+                let item = event.get("item");
+                shape_count(
+                    &SHAPE_ITEMS,
+                    &mut self.done_items,
+                    shape_text(item.and_then(|item| item.get("type"))),
+                );
+                self.done_refusal |= item.is_some_and(shape_refusal);
+            }
+            "response.refusal.delta" | "response.refusal.done" => self.done_refusal = true,
+            "response.completed" | "response.failed" | "response.incomplete" | "error" => {
+                self.terminal(event.get("response"));
+            }
+            _ => {}
+        }
+    }
+
+    fn terminal(&mut self, response: Option<&Json>) {
+        let Some(response) = response else {
+            self.output_shape = "missing";
+            return;
+        };
+        self.terminal_choice = match response.get("tool_choice") {
+            None => "missing",
+            Some(Json::String(value)) => match value.as_str() {
+                "auto" => "auto",
+                "required" => "required",
+                "none" => "none",
+                _ => "other",
+            },
+            Some(value) if shape_text(value.get("type")) == "function" => "function",
+            _ => "other",
+        };
+        self.output_shape = match response.get("output") {
+            None => "missing",
+            Some(Json::Null) => "null",
+            Some(Json::Array(items)) => {
+                for item in items {
+                    shape_count(&SHAPE_ITEMS, &mut self.terminal_items, shape_text(item.get("type")));
+                    if let Some(Json::Array(content)) = item.get("content") {
+                        for part in content {
+                            let kind = shape_text(part.get("type"));
+                            shape_count(&SHAPE_CONTENT, &mut self.terminal_content, kind);
+                            self.terminal_refusal |= kind == "refusal";
+                        }
+                    }
+                }
+                "array"
+            }
+            _ => "other",
+        };
+    }
+
+    fn report(&mut self, reason: &'static str) {
+        if self.logged {
+            return;
+        }
+        self.logged = true;
+        let summary = object(vec![
+            ("reason", text(reason)),
+            ("events", shape_counts(&SHAPE_EVENTS, &self.events)),
+            ("done_items", shape_counts(&SHAPE_ITEMS, &self.done_items)),
+            ("done_refusal", Json::Bool(self.done_refusal)),
+            ("output_shape", text(self.output_shape)),
+            ("terminal_items", shape_counts(&SHAPE_ITEMS, &self.terminal_items)),
+            ("terminal_content", shape_counts(&SHAPE_CONTENT, &self.terminal_content)),
+            ("terminal_refusal", Json::Bool(self.terminal_refusal)),
+            ("terminal_choice", text(self.terminal_choice)),
+        ]);
+        let _ = writeln!(std::io::stderr().lock(), "chatgpt-inference shape={}", summary.to_text());
+    }
+}
+
+fn shape_text(value: Option<&Json>) -> &str {
+    match value {
+        Some(Json::String(value)) => value,
+        _ => "",
+    }
+}
+
+fn shape_count<const N: usize>(classes: &[&'static str; N], counts: &mut [usize; N], value: &str) {
+    let index = classes.iter().position(|class| *class == value).unwrap_or(N - 1);
+    counts[index] = counts[index].saturating_add(1);
+}
+
+fn shape_counts<const N: usize>(classes: &[&'static str; N], counts: &[usize; N]) -> Json {
+    Json::Object(
+        classes
+            .iter()
+            .zip(counts)
+            .filter(|(_, count)| **count != 0)
+            .map(|(class, count)| ((*class).into(), Json::Number(*count as f64)))
+            .collect(),
+    )
+}
+
+fn shape_refusal(item: &Json) -> bool {
+    matches!(item.get("content"), Some(Json::Array(content)) if content.iter().any(|part| shape_text(part.get("type")) == "refusal"))
+}
+
 pub(super) struct Stream {
     owner: ChatGpt,
     connection: String,
@@ -35,6 +193,7 @@ pub(super) struct Stream {
     response_head: Option<(u16, Option<String>)>,
     total_bytes: usize,
     total_events: usize,
+    shape: ResponseShape,
     finished: bool,
 }
 
@@ -55,6 +214,7 @@ impl Stream {
             response_head: None,
             total_bytes: 0,
             total_events: 0,
+            shape: ResponseShape::default(),
             finished: false,
         }
     }
@@ -75,6 +235,7 @@ impl Stream {
     }
     fn send(&mut self) -> Result<(), Failure> {
         self.active()?;
+        self.shape = ResponseShape::default();
         self.response_head = None;
         let record = self.owner.access(&self.connection)?;
         self.active()?;
@@ -219,6 +380,7 @@ impl Stream {
         self.input.extend(output.iter().cloned());
         self.budget()?;
         if queued.is_empty() {
+            self.shape.report("completed-no-tool");
             queued.push_back(ProviderEvent::Completed);
         }
         self.events = queued;
@@ -394,7 +556,11 @@ impl Transport for Stream {
         let context =
             object(vec![("prompt", text(generation.prompt)), ("snapshot", generation.snapshot.clone())]);
         self.input.push(object(vec![("role", text("user")), ("content", text(&context.to_text()))]));
-        self.send()
+        let result = self.send();
+        if result.is_err() {
+            self.shape.report("failure");
+        }
+        result
     }
     fn next(&mut self) -> Result<Option<ProviderEvent>, Failure> {
         let result = (|| {
@@ -423,6 +589,7 @@ impl Transport for Stream {
                 let reader = self.reader.as_mut().ok_or_else(|| fail(FailureKind::InterruptedStream))?;
                 let before = reader.bytes;
                 let event = reader.next(remaining, self.owner.0.config.limits.body_bytes)?;
+                self.shape.observe(&event);
                 self.total_bytes = self.total_bytes.saturating_add(reader.bytes.saturating_sub(before));
                 self.total_events = self.total_events.saturating_add(1);
                 self.active()?;
@@ -440,7 +607,10 @@ impl Transport for Stream {
                 }
             }
         })();
-        result.map_err(|failure| self.with_response_head(failure))
+        result.map_err(|failure| {
+            self.shape.report("failure");
+            self.with_response_head(failure)
+        })
     }
     fn tool_result(&mut self, id: &str, response: &Json) -> Result<(), Failure> {
         self.active()?;
