@@ -74,11 +74,11 @@ def same_path(left: Path, right: Path):
         return False
 
 
-def runtime_path(root: Path, path: Path):
+def runtime_path(root: Path, path: Path, areas=("storage", "artifacts")):
     parts = path.relative_to(root).parts
     if not parts:
         return False
-    runtime = {"storage", "artifacts"}
+    runtime = set(areas)
     def component(count):
         return root.joinpath(*parts[:count])
     if any(same_path(component(1), root / name) for name in runtime):
@@ -272,7 +272,7 @@ def link_errors(root: Path):
             if values.get("status") != "historical" and relative.startswith(retired):
                 errors.append(f"{label}: retired source ownership link {destination}")
             if not target.exists():
-                if relative.split("/")[0] in {"target", "artifacts", "storage", ".private"}:
+                if runtime_path(root, target, {"target", "artifacts", "storage", ".private", ".local"}):
                     evidence.append(f"{label}: unavailable local evidence {destination}")
                 else:
                     errors.append(f"{label}: missing link {destination}")

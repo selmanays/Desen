@@ -10,6 +10,10 @@ Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğ
 
 **21 Ekim sürüm kimliği dönüşümü.** Bu belgedeki tarihli Desen ürün numaraları kurucunun açık isteğiyle `0.x` geliştirme kataloğuna eşlendi. Bu yeni kimliklerle yeniden test veya public yayın yapılmış sayılmaz; hash, tarih ve ham kanıtlar özgün baytları anlatır. [Dönüşüm kaydı ve özgün belge hash’leri](records/development-version-migration/README.md) eski kimlikleri korur.
 
+## 2026-10-22 — Kapanış belgesi de temiz kaynak denetiminin girdisidir
+
+Kapanışa App'in yerel runtime manifestini ekledim; çalışma ağacında var olan bağlantı temiz klonda yoktu. Denetim kök build kanıtını ayırırken uygulamanın kendi build alanını ayıramıyordu. Yerel kanıt, sahip köküyle sınıflandırılır ve yokluğu açıkça bildirilir; sıradan eksik belge/kaynak bağlantısı hata kalır. Son belge değişikliğinden sonra da temiz kaynak kapısını çalıştır. [Başarısız ilk kapanış denemesi](../artifacts/20261022-audit-fixes/final-clean-source/result.json) sonucu değiştirilmeden korunur.
+
 ## 2026-10-22 — Kurulum kimliğini yerleştirilen baytlardan türet
 
 SDK dizinini dönüşüm öncesi kaynak hash'iyle adlandırdım; Git köken kaydı değiştiğinde kaynak aynı kalırken kurulan envanter farklılaşabiliyordu. İkinci geçerli teslim ilk dizine çakıştı. Yeni teslimlerin dizini bütün kurulan dosyaları ve provenansı kapsayan tam `installed_sha256` ile adlandırılır; önceki kilitler ve değişmez SDK kopyaları korunur. [İki gerçek revision'lı regresyon](../artifacts/20261022-audit-fixes/sdk-installed-identity/results.json) eski davranışta düşer ve yeni kimlikle iki teslimi aynı tüketicide doğrular.

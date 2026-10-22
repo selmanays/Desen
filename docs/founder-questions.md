@@ -20,7 +20,7 @@ Tarihli alt kayıtlar o anki durumu korur; sonraki karar eski kaydın ürün hed
 
 **Kapsam.** Core/Shell opak veri sınırı, SDK pin geçişinin hata halinde geri alınması ve salt okunur doğrulama, özel recovery dosyalarının Git dışında kalması, App komutlarının kendi workspace'ine göre düzeltilmesi, SDK kurulmadan temiz klonda belge kontrolü, iOS hedefleri dahil kurulum sözleşmesi ve sürüm göçünün Git içinde kalıcı provenans kaydı.
 
-**Durum: uygulanıyor.** Bu aşama önceki test makbuzlarını yeni kodun sonucu saymaz. Güncel kaynak için gereken kapılar ve Git gönderimi ayrı doğrulanacak; tarihçe göçü yeniden çalıştırılmayacak.
+**Durum: kapandı — 22 Ekim 2026.** Yedi bulgu ve ek SDK kurulum kimliği çakışması düzeltildi. Altyapı, App, diğer tüketici ve bakım kapıları geçti; 8000 sunucusu normal runtime ile doğrulandı. Kaynak main ile birleştirildi ve uzak main eşliği doğrulandı. [Birleşmiş aşamanın sonucu](build-log.md#2026-10-22) kapıları, yerel kanıtları ve kaynak sınırını bağlar. Tarihçe göçü yeniden çalıştırılmadı; eski başarısız makbuzlar korunur.
 
 ## 2026-10-21 — Resmî dağıtım öncesi bütün ürünler 0 sürümünde kalacak
 

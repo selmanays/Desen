@@ -26,7 +26,7 @@ sh scripts/check.sh
 
 The lock identifies the archive by hash, byte count and file inventory. `desen-source.json` records installation; `.desen/sdk` is the installer-managed documentation/tool alias. Cargo pins the actual content-addressed source path. Use `python3 -B scripts/bootstrap-sdk.py --verify` to check installation; do not dump the large lock or edit installed SDK files. A shared feature is fixed upstream and consumed through a new verified pin.
 
-The App gate checks its own backend, Python helpers, generated property catalogue and release acceptance tests. It builds the pinned CLI into its own `target/` and gives consumer tests `DESEN_CLI`; the framework gate does not include these tests. Its full independent gate and the normal release runtime passed locally on 21 October 2026; the [dated App result](docs/archive/source-architecture-2026-10-21.md#son-bağımsız-kapı-ve-normal-ürün-runtimeı) separates these checks from earlier export attempts and human acceptance.
+The App gate checks its own backend, Python helpers, generated property catalogue and release acceptance tests. It builds the pinned CLI into its own `target/` and gives consumer tests `DESEN_CLI`; the framework gate does not include these tests. Its full independent gate and normal release runtime passed locally again on 22 October 2026; the [dated App result](docs/deployment.md#22-ekim-mimari-denetim-kapanışı) records the current source pin and runtime verification separately from earlier checks and human acceptance.
 
 ## Run
 

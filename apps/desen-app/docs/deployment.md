@@ -59,6 +59,12 @@ Uzak veya soğuk depolama sağlayıcısı bugün uygulanmış değildir. Mevcut 
 
 Yeni kayıt geldikten sonra rollback eski veri yedeğini etkinleştirmez. Son storage korunur; yalnız kod/yapılandırma geri alınır. `target/` toptan silinmez; eski klasörün taşındığı ve hiçbir servis/derleyicinin kullanmadığı doğrulanmadan temizlik yapılmaz. `.private/recovery/` korunur.
 
+## 22 Ekim mimari denetim kapanışı
+
+App'in kendi `sh scripts/check.sh` kapısı 250 Rust testiyle tamamlandı; ilk denemenin biçim hatası düzeltilip başarısız makbuz ayrıca korundu. SDK kaynağı `70d3f170…`, kurulan envanter `26e9957c…` ile sabittir. Üç normal release derlemesi geçtikten sonra CLI, registry, App sunucusu ve web runtime'ı bu App'in `target/architecture-reviewed-normal/` alanına sabitlendi; [manifest](../target/architecture-reviewed-normal/manifest.json) dosya hash'lerini ve gerçek profili taşır.
+
+Bu makinenin dış portföy yöneticisi 8000'de yeni runtime'a geçti. App/Docs/Run sayfaları, 36 runtime varlığı, dört yayının değişmeyen `0.1.1` arşivleri ve Docs içerikleri doğrulandı. Portföy mevcut App/registry/teslim köklerini açıkça seçti; kalıcı veri veya history yeniden taşınmadı ve Save/Publish göçü tekrarlanmadı. Bağımsız App'in varsayılanları yukarıdaki kendi yerel servis kökleridir. Bu tarihli yerel sonuç public dağıtım veya yeni insan kabulü değildir.
+
 ## 21 Ekim yerel geçiş kaydı
 
 Dört proje history korunarak hesap backend'ine alındı. App'in gerçek Save/Publish ile `0.0.10`, ardından `0.1.0`/`r0000000000001395` akışları; tüketici pull'ları ve geçmiş ZIP eşliği [tarihli kanıt kaydında](archive/source-architecture-2026-10-21.md) korunur. İlk stdout logunun yanlış replay ile değiştirilmiş olması aynı kayıtta açıkça belirtilir. Ardından kendi tam App kapısı ve normal release runtime doğrulaması [ayrı son aşamada](archive/source-architecture-2026-10-21.md#son-bağımsız-kapı-ve-normal-ürün-runtimeı) tamamlandı; eski koşular geriye dönük başarılı sayılmadı.
