@@ -33,7 +33,7 @@
       ],
       "checks": [
         "scripts/check.sh",
-        "apps/desen-app/scripts/gen-property-controls.py"
+        "apps/desen-app/tools/gen-property-controls.py"
       ]
     },
     {
@@ -167,7 +167,7 @@
       "document": "apps/desen-docs/docs/README.md",
       "sources": [
         "apps/desen-docs/content",
-        "apps/desen-docs/scripts/content.py",
+        "apps/desen-docs/tools/content.py",
         "apps/desen-docs/bindings.json"
       ],
       "checks": [
@@ -250,6 +250,18 @@
       "checks": [
         "tools/development/tests/test_versions.py",
         "tools/development/check_versions.py"
+      ]
+    },
+    {
+      "topic": "Geliştirme araçları ve iş akışı yerleşimi",
+      "document": "docs/engineering.md",
+      "sources": [
+        "scripts",
+        "tools/README.md"
+      ],
+      "checks": [
+        "scripts/check-maintenance.sh",
+        "scripts/tests"
       ]
     }
   ]

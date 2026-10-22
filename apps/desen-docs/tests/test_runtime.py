@@ -20,7 +20,7 @@ class RuntimeTests(unittest.TestCase):
         (root / "desen.package/package.dsn").write_text("desen 1\n")
         (root / "articles/guide").mkdir(parents=True)
         (root / "articles/guide/start.md").write_text("# Hello\n\nDünya.\n")
-        shutil.copyfile(APP / "scripts/content.py", root / "build-text.py")
+        shutil.copyfile(APP / "tools/content.py", root / "build-text.py")
         bindings = {"api": "https://example.test", "actions": {"read": {"get": "/text/{id}.json"}}}
         (root / "site-bindings.json").write_text(json.dumps(bindings))
         profile = {"port": 8084, "local_base_path": "/reference/", "bindings": "site-bindings.json",

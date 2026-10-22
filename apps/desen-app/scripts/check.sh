@@ -6,7 +6,7 @@ cd "$app"
 python3 -B scripts/check-versions.py
 python3 -B scripts/bootstrap-sdk.py --verify
 python3 -B -m unittest discover -s tests -p 'test_*.py'
-python3 -B scripts/gen-property-controls.py --check
+python3 -B tools/gen-property-controls.py --check
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$app/target}"
 export CARGO_PROFILE_RELEASE_PANIC=unwind
 source_root=$(python3 -B scripts/paths.py source)

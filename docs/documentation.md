@@ -44,11 +44,11 @@ Teknik belgede uygulanmış destek ve ileri tasarım ayrılır. Aynı sayfada bu
 
 1. Önce ilgili spec ve kararı oku; bugünkü destek sınırını kontrol et.
 2. Davranış değişirse yetkili kuralı, kapsamı ve ilgili uygulama rehberini aynı değişiklikte düzelt. Geçici hedefi uygulanmış gibi yazma.
-3. Komut veya yol değişirse README, AGENTS, kaynak haritası, test rehberi ve bağlı üreticileri tara.
+3. Komut veya yol değişirse README, AGENTS, kaynak haritası, test rehberi ve bağlı üreticileri tara. Yeni geliştirme dosyalarının sahibi ve `scripts/`–`tools/` seçimi [mühendislik yerleşim kuralına](engineering.md#scripts-ve-tools-yerleşimi) uyar; mevcut konu alanı kişisel bir alternatifle çoğaltılmaz.
 4. Gerekli kontrollerin gerçek sonucunu kaydet; yeni regresyonun taban sürümde başarısızlığını göster. Açık insan kutularını agent çalışmasıyla işaretleme.
 5. Birleşen aşama için build-log'a İstanbul saatiyle tek kısa Türkçe kayıt ekle. Henüz birleşmemiş işi birleşmiş diye yazma.
 
-Belge, kaynak sahipliği veya ortak bakım aracı değişince `sh tools/development/check.sh` ayrı monorepo bakım kapısı olarak çalıştırılır. Metadata, bağlantı ve kaynak haritası denetimi bu kapınındır; core ürün kapısına veya App'in kendi kapısına başka uygulama kaynaklarını gerektirtmez. Değişen uygulama kendi kontrolünü, değişen genel ürün kendi kontrolünü ayrıca tamamlar. Bu yerel kapılar kurulmuş global CI veya telemetry sistemi değildir.
+Belge, kaynak sahipliği veya ortak bakım aracı değişince `sh scripts/check-maintenance.sh` ayrı monorepo bakım kapısı olarak çalıştırılır. Metadata, bağlantı ve kaynak haritası denetimi bu kapınındır; core ürün kapısına veya App'in kendi kapısına başka uygulama kaynaklarını gerektirtmez. Değişen uygulama kendi kontrolünü, değişen genel ürün kendi kontrolünü ayrıca tamamlar. Bu yerel kapılar kurulmuş global CI veya telemetry sistemi değildir.
 
 Bağlantılar repo içinde göreli standart Markdown'dır; kişisel mutlak yol temel bilgi kaynağı olamaz. Başlık bağlantısı kullan; kayan satır numaralarını Markdown'a sabitleme. Kod satırı gerektiğinde kaynak sürümünü de belirt. Obsidian'a özel sorgu veya görünüm olmadan da her karar bulunabilmeli.
 

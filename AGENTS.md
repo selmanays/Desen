@@ -75,10 +75,19 @@ Before merging anything, check it against the mistakes already made (details in 
 - Every new test must fail on the base commit.
 - One `docs/build-log.md` entry per merged stage, newest first, Turkish, with the time.
 
+## Placement of scripts and tools
+
+Choose the source owner before the directory. Application-only work belongs inside that application's repository; shared framework work belongs here. Before adding a file, inspect the owner's README, existing directories and the source map. Follow [the placement standard](docs/engineering.md#scripts-ve-tools-yerleşimi), not a personal directory preference.
+
+- `scripts/` owns repository-facing setup, launch, check and maintenance workflows, plus their small owner-local prerequisite/version guards. It may contain real control logic; do not create a wrapper just to move that logic elsewhere. Framework and monorepo maintenance remain separate commands.
+- `tools/` owns specialist implementations such as generators, SDK packaging, diagnostics and storage operators. Reuse an existing topic directory. A standalone single-file tool without an existing family may live directly in `tools/`; introduce `tools/<topic>/` when related modules, tool-owned tests/data or multiple commands form a family. Language, extension and line count do not decide placement.
+- A tool family's own build/check/release commands stay with that family. Put its tests and supporting assets with their owner; application integration tests may stay in the application's test suite. Do not create empty folders or duplicate implementations to satisfy a tree shape.
+- For a move, update executable callers, imports, defaults, profiles, current README/AGENTS/docs, generators and source-map inputs together. Verify the owning workflows. Preserve dated evidence and immutable installed SDKs/locks; change a future export recipe only when its actual interface changes.
+
 ## Checks
 
 - Framework gate: `sh scripts/check.sh`: formatting, debug lints/core tests, framework workspace tests in release, platform/web/CLI checks. Applications are excluded. All assertions stay enabled; wait for `check: ok`.
-- Monorepo maintenance gate: `sh tools/development/check.sh` for documentation, source ownership and shared tooling changes. It owns knowledge metadata/link/map checks and portfolio/workspace/storage tool tests. It is separate from the framework and application gates; do not make the standalone framework gate require applications.
+- Monorepo maintenance gate: `sh scripts/check-maintenance.sh` for documentation, source ownership and shared tooling changes. It owns knowledge metadata/link/map checks and portfolio/workspace/storage tool tests. It is separate from the framework and application gates; do not make the standalone framework gate require applications.
 - App checks run from its own root after the pinned SDK is installed; its own `scripts/check.sh` is authoritative. App UI: `cargo test -p desen-app-tests --test app_web` from that workspace, not from the framework root.
 - Native macOS shell smoke: `DESEN_WINDOW=1 cargo test -p desen-shell-macos --features native-tests --test smoke`. Its generic fixture and expectations live in `crates/desen-shell-macos/tests/`; normal product builds do not include them. iOS development fixtures likewise belong to `crates/desen-shell-ios/tests/`.
 - Architecture measurements, in release: `cargo test --release -p desen-core --lib architecture_metrics -- --ignored --nocapture` (`crates/desen-core/src/engine/tests/metrics.rs`). They report time distributions next to deterministic work and memory counts for several authored designs and scales; they set no time limit. Desen App's speed is not tracked: the App is an application made with Desen, not a measure of its architecture. All tests are explained in `docs/tests.md`.
