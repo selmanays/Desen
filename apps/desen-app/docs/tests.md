@@ -98,7 +98,13 @@ Yeni regresyon 90b22a67 tabanında gerçek assertion ile düştü; güncel 79 li
 
 ## 22 Ekim kaynak sınırı ayrımı
 
-Yeni tek regresyon 224be7d0 üretim kaynağında gerçek assertion ile düştü. Güncel 33 OpenAI testi, clippy/format geçti; aynı pinli test programında bütün 85 lib testi ayrıca geçti. SSE byte sınırı +1, tek event bütçesi ve iki HTTP turunda biriken 5 toplam / 3 son tur olayı ayrılır; hata türü, HTTP bilgisi, ret kararları ve gerçek sayaçlar korunur ([dar kanıt](../artifacts/ai-design-migration/provider-failures/resource-limit-diagnostics/manifest.json), [85 lib koşusu](../artifacts/ai-design-migration/provider-failures/resource-limit-full-unit-1/manifest.json)). Bu aşamada normal ürün derlemesi, 51 entegrasyon, UI/tam App kapısı yeniden koşulmadı; etkin a1d paketinde yeni sayaçlar yoktur.
+Yeni tek regresyon 224be7d0 üretim kaynağında gerçek assertion ile düştü. Güncel 33 OpenAI testi, clippy/format geçti; aynı pinli test programında bütün 85 lib testi ayrıca geçti. SSE byte sınırı +1, tek event bütçesi ve iki HTTP turunda biriken 5 toplam / 3 son tur olayı ayrılır; hata türü, HTTP bilgisi, ret kararları ve gerçek sayaçlar korunur ([dar kanıt](../artifacts/ai-design-migration/provider-failures/resource-limit-diagnostics/manifest.json), [85 lib koşusu](../artifacts/ai-design-migration/provider-failures/resource-limit-full-unit-1/manifest.json)). Bu aşamada normal ürün derlemesi, 51 entegrasyon, UI/tam App kapısı yeniden koşulmadı; o aşamada etkin a1d paketinde yeni sayaçlar yoktu.
+
+## 22 Ekim kısa authoring rehberi
+
+Ortak rehbere pinli 03-things §9 ve mevcut API ile kısa transaction kurma politikası eklendi; SDK değiştirilmedi. Altı Thing için gerçek mevcut CLI/Session ile 14 komut, 2731 byte son apply isteği ve tek accepted apply, valid/runnable sonucu verdi ([çevrimdışı kanıt](../artifacts/ai-design-migration/provider-failures/compact-authoring-proof-1/manifest.json)). Üç preview aynı accepted revision’daki komut önekini genişletir; kimlikler gerçek adaydan okunur. Bu kayıt modele, App replay/Apply/Save’e veya görsele başarı vermez.
+
+Son rehber kaynağıyla 85 lib testi, clippy, format ve SDK verify geçti; 85 derleme girdisi önce/sonra eşittir. Önceki 51 backend entegrasyonu bu aşamada yeniden koşulmadı. Normal panic=abort 6d248d5a ayrıca derlendi ([kaynak ve build kanıtı](../artifacts/ai-design-migration/provider-failures/compact-authoring-guidance-1/manifest.json)); yeni kaynak sınırı sayaçları da içerir. Aynı 8000’de yalnız backend çalıştırıcısı değişti, altı argv ve üç public HTML doğrulandı ([aktivasyon](../artifacts/ai-design-migration/provider-failures/compact-guidance-activation-1/activation.json)). Canlı iki model ve tam App/UI kabulü bekler.
 
 ## Doğruluk ve kabul
 
