@@ -2,12 +2,12 @@
 type: decision
 status: current
 scope: desen-app
-work: open
+work: closed
 ---
 
 # AI akışında kaynak birimleri
 
-401b2543 ile gerçek ChatGPT denemesinde 18 araç çağrısı, bir kabul edilmiş private apply ve 4097/4096 SSE olayı görüldü; wire 3,40/16,78 MB idi ([makbuz](../../artifacts/ai-design-migration/provider-failures/thing-reference-live-browser-1/chatgpt-resource-limit.json)). Ham parça sınırı tasarımı tamamlanmadan kesti. Düzeltmenin 92 lib testi ve normal derlemesi geçti; 40e5c643 aynı 8000’de etkinleşti. Yeni canlı model denemesi Desen girişinin yenilenmesini bekler.
+401b2543 ile gerçek ChatGPT denemesinde 18 araç çağrısı, bir kabul edilmiş private apply ve 4097/4096 SSE olayı görüldü; wire 3,40/16,78 MB idi ([makbuz](../../artifacts/ai-design-migration/provider-failures/thing-reference-live-browser-1/chatgpt-resource-limit.json)). Ham parça sınırı tasarımı tamamlanmadan kesti. Düzeltmenin 92 lib testi ve normal derlemesi geçti; 40e5c643 aynı 8000’de etkinleşti. GPT-6.1-Sol ile kayıtlı tasarımın tek iyileştirme denemesi Completed → gerçek App Apply → Saved → taze yeniden açılışta aynı görünüm akışını geçti ([UI makbuzu](../../artifacts/ai-design-migration/provider-failures/output-item-accounting-live-browser-1/chatgpt-ui-receipt.json)).
 
 ## Karar
 
@@ -34,6 +34,6 @@ Ham olay sayısı tanıda kalır. Hiçbir olay byte/parse hesabından atılmaz. 
 
 Son 92 lib testi, clippy, format ve SDK verify geçti; 88 kaynak girdisi önce/sonra eşittir. Az parça ve 4096’dan fazla nonempty delta aynı gerçek Session apply, typed trace, canonical kaynak ve replay sonucunu verdi. Terminal-only, done ve added/done/terminal yolları global sınırı ve çift sayımın yokluğunu; wire/frame/context, unknown olay, boş delta ve comment koşuları kalan sınırları doğrular. Malformed/duplicate/EOF/foreign namespace/iptal retleri korunur. Önceki 51 entegrasyon ve tam App/UI kapısı yeniden koşulmadı ([son kanıt](../../artifacts/ai-design-migration/provider-failures/stream-output-item-accounting-1/manifest.json)).
 
-Normal panic=abort 40e5c643 paketi aynı kaynaklarla üretildi ([build manifesti](../../artifacts/ai-design-migration/provider-failures/stream-output-item-accounting-1/runtime/manifest.json)) ve aynı 8000’de etkinleşti; altı komut ve üç HTML girişi doğrulandı ([aktivasyon](../../artifacts/ai-design-migration/provider-failures/output-item-accounting-activation-1/activation.json)). Yeni canlı sonuç beklediği için bu not açık kalır; model veya insan kabulü verilmez.
+Normal panic=abort 40e5c643 paketi aynı kaynaklarla üretildi ([build manifesti](../../artifacts/ai-design-migration/provider-failures/stream-output-item-accounting-1/runtime/manifest.json)) ve aynı 8000’de etkinleşti; altı komut ve üç HTML girişi doğrulandı ([aktivasyon](../../artifacts/ai-design-migration/provider-failures/output-item-accounting-activation-1/activation.json)). Muhasebe düzeltmesi bu testler ve tek gerçek akışla doğrulandı; genel model güvenilirliği, işlevsel backend login veya insan kabulü verilmez.
 
 Kaynak: [adapter](../../src/ai/openai/responses.rs), [regresyonlar](../../src/ai/openai/tests.rs), [AI sözleşmesi](../ai-providers.md), [App testleri](../tests.md).
