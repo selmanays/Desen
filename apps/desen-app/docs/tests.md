@@ -78,6 +78,12 @@ ChatGPT akış dışı HTTP200'de bilinen kodu korur, fakat UnexpectedContentTyp
 
 Tek byte fragmentler, boş satır/comment/id/retry/BOM başlangıçları, tool sonucu sonrası stateless devam ve Completed aynı adapter akışında sınanır; tam stream byte bütçesi ve bir byte taşma denetlenir. Bunlar sentetik provider fixture'larıdır. Açık yanlış/boş/geçersiz başlık aynı ret kontrollerini korur. Önceki başlıksız bozuk SSE kontrolü framing sonrası parser-next reddiyle sürer; başarıya çevrilmedi. Gerçek ChatGPT üretimi bu testlerden ayrı doğrulanır.
 
+## 22 Ekim private işlem ret tanısı
+
+Üç yeni regresyon 5f2771af taban worker üzerinde derleme hatası olmadan gerçek assertion ile düştü. Yeni kodla 78 unit + 51 backend entegrasyon testi (129 toplam), clippy ve format geçti; 84 ürün/test girdisi önce/sonra byte eşittir. [Tanı kanıtı](../artifacts/ai-design-migration/provider-failures/worker-failure-diagnostics/green.json) pinli test programlarını ve taban koşusunu ayrı korur.
+
+Gerçek Jobs akışında sıfır araç çağrısı, reddedilen apply ve kabul edilmiş fakat kaynağı değiştirmeyen apply ayrılır; başarılı üretim log yazmaz. Keyfi method, çağrı/revision kimliği, prompt ve kaynak metninin stderr’e taşınmadığı denetlenir. Bunlar gerçek sağlayıcı başarısı değildir; App’in önceki UI/tam kapısı yeniden koşmuş sayılmaz.
+
 ## Doğruluk ve kabul
 
 Yeni regresyon taban kaynakta gerçek davranış hatasıyla düşmeli. Store/history testlerinde sadece son dosyayı karşılaştırmak yetmez: revision zinciri, object hash/baytları, metadata ve sahiplik de korunur. UI Save ile kaynak/paket eşitliği, dosyayı elle yazıp history ekleyerek taklit edilmez.

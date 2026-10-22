@@ -10,6 +10,10 @@ Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğ
 
 **21 Ekim sürüm kimliği dönüşümü.** Bu belgedeki tarihli Desen ürün numaraları kurucunun açık isteğiyle `0.x` geliştirme kataloğuna eşlendi. Bu yeni kimliklerle yeniden test veya public yayın yapılmış sayılmaz; hash, tarih ve ham kanıtlar özgün baytları anlatır. [Dönüşüm kaydı ve özgün belge hash’leri](records/development-version-migration/README.md) eski kimlikleri korur.
 
+## 2026-10-22 — Tanı sonucunu cleanup hatasına kaybettirme
+
+Claude karşılaştırma aracında finally içindeki killpg çağrısı EPERM verdi; cleanup hatası yakalanmadığı için süreç belleğindeki sayaçlar sonuç dosyasına yazılamadı. Model sonucunu bu koşudan çıkaramadım ve çağrıyı otomatik tekrarlamadım. Çocuk süreç kimliği ve dar ara sonuç önceden kalıcılaştırılır; cleanup başarısızlığı ayrı, sınırlı hata kaydı olur ve eldeki sonucu kaybettirmez. Reap edilmiş süreç grubu yeniden sinyallenmez; ham sağlayıcı/auth içeriği tanı kurtarma adına saklanmaz. [Asıl hata makbuzu](../apps/desen-app/artifacts/ai-design-migration/provider-failures/claude-grammar-guidance-trace-1/failure.json) özgün operator ve boş sonucu korur.
+
 ## 2026-10-22 — Servisi durdurmadan başlatıcının gerçek argümanlarını doğrula
 
 Çalışan portföyün komutunu doğruladım ama yeniden başlatırken config dosyasını varsaydığım --profile seçeneğiyle verdim; başlatıcı yalnız konumsal argüman kabul ediyordu. İlk başlatma hiçbir alt servis açmadan reddedildi; gerçek parser okunup doğru argv ile aynı portta açıldı, ilk hata logu korundu. Durdurmadan önce çalıştırılacak argv de mevcut çalışan komut veya gerçek parser ile karşılaştırılmalı; yalnız programın ve profilin doğru olduğunu bilmek yetmez.

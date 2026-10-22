@@ -24,110 +24,241 @@ impl Jobs {
         cancelled: Arc<AtomicBool>,
         transport: &mut dyn Transport,
     ) -> Result<Proposal, Failure> {
-        let (scope, id) = owner;
-        scope.require_active()?;
-        if transport.authorize(&scope.account, &request.connection, &request.model)? != provider {
-            return Err(Failure::new(FailureKind::Permission));
-        }
-        if cancelled.load(Ordering::Acquire) || scope.is_cancelled() {
-            return Err(Failure::new(FailureKind::InvalidState));
-        }
-        let model_initial = model_snapshot(initial);
-        let mut session = open(request)?;
-        let initial_document =
-            session.document().cloned().ok_or_else(|| Failure::new(FailureKind::InvalidProposal))?;
-        let authoring_revision =
-            session.revision().ok_or_else(|| Failure::new(FailureKind::InvalidProposal))?;
-        if cancelled.load(Ordering::Acquire) || scope.is_cancelled() {
-            return Err(Failure::new(FailureKind::InvalidState));
-        }
-        transport.begin(Generation {
-            account: &scope.account,
-            connection: &request.connection,
-            model: &request.model,
-            prompt: &request.prompt,
-            snapshot: &model_initial,
-            authoring_revision: &authoring_revision,
-            cancelled: cancelled.clone(),
-            auth_cancelled: scope.auth_cancelled.clone(),
-            auth_deadline: scope.auth_deadline,
-            editor_lease: scope.lease.clone(),
-        })?;
-        let mut transactions = Vec::new();
-        let mut calls = BTreeSet::new();
-        let baseline = retained_start_bytes(request, initial);
-        let mut retained_bytes = baseline;
-        let mut progress_bytes = 0usize;
-        for _ in 0..self.limits.steps {
+        let mut diagnostics = AuthoringDiagnostics::default();
+        let result = (|| {
+            let (scope, id) = owner;
+            scope.require_active()?;
+            if transport.authorize(&scope.account, &request.connection, &request.model)? != provider {
+                return Err(Failure::new(FailureKind::Permission));
+            }
             if cancelled.load(Ordering::Acquire) || scope.is_cancelled() {
                 return Err(Failure::new(FailureKind::InvalidState));
             }
-            let event = transport.next()?;
+            let model_initial = model_snapshot(initial);
+            let mut session = open(request)?;
+            let initial_document =
+                session.document().cloned().ok_or_else(|| Failure::new(FailureKind::InvalidProposal))?;
+            let authoring_revision =
+                session.revision().ok_or_else(|| Failure::new(FailureKind::InvalidProposal))?;
             if cancelled.load(Ordering::Acquire) || scope.is_cancelled() {
                 return Err(Failure::new(FailureKind::InvalidState));
             }
-            match event {
-                Some(ProviderEvent::Progress(progress)) => {
-                    let next_bytes = string_bytes(&progress);
-                    retained_bytes = retained_bytes.saturating_sub(progress_bytes).saturating_add(next_bytes);
-                    if retained_bytes > self.limits.bytes {
-                        return Err(Failure::new(FailureKind::ResourceLimit));
-                    }
-                    self.progress(scope, id, progress)?;
-                    progress_bytes = next_bytes;
+            transport.begin(Generation {
+                account: &scope.account,
+                connection: &request.connection,
+                model: &request.model,
+                prompt: &request.prompt,
+                snapshot: &model_initial,
+                authoring_revision: &authoring_revision,
+                cancelled: cancelled.clone(),
+                auth_cancelled: scope.auth_cancelled.clone(),
+                auth_deadline: scope.auth_deadline,
+                editor_lease: scope.lease.clone(),
+            })?;
+            let mut transactions = Vec::new();
+            let mut calls = BTreeSet::new();
+            let baseline = retained_start_bytes(request, initial);
+            let mut retained_bytes = baseline;
+            let mut progress_bytes = 0usize;
+            for _ in 0..self.limits.steps {
+                if cancelled.load(Ordering::Acquire) || scope.is_cancelled() {
+                    return Err(Failure::new(FailureKind::InvalidState));
                 }
-                Some(ProviderEvent::ToolCall { id, request: tool }) => {
-                    retained_bytes = retained_bytes.saturating_add(string_bytes(&id));
-                    if id.len() > self.limits.bytes
-                        || !calls.insert(id.clone())
-                        || tool.to_text().len() > self.limits.bytes
-                        || retained_bytes > self.limits.bytes
-                    {
-                        return Err(Failure::new(FailureKind::ResourceLimit));
-                    }
-                    let response = if tool.get("method") == Some(&Json::String("open".into())) {
-                        Json::Object(vec![
-                            ("api".into(), Json::Number(1.0)),
-                            ("ok".into(), Json::Bool(false)),
-                            (
-                                "error".into(),
-                                Json::Object(vec![("code".into(), Json::String("owned-document".into()))]),
-                            ),
-                        ])
-                    } else {
-                        session.handle(&tool)
-                    };
-                    if response.to_text().len() > self.limits.bytes {
-                        return Err(Failure::new(FailureKind::ResourceLimit));
-                    }
-                    if let Some(transaction) = session.take_applied_transaction() {
-                        let encoded =
-                            transaction.to_json().map_err(|_| Failure::new(FailureKind::InvalidProposal))?;
-                        retained_bytes = retained_bytes.saturating_add(encoded.to_text().len());
+                let event = transport.next()?;
+                if cancelled.load(Ordering::Acquire) || scope.is_cancelled() {
+                    return Err(Failure::new(FailureKind::InvalidState));
+                }
+                match event {
+                    Some(ProviderEvent::Progress(progress)) => {
+                        let next_bytes = string_bytes(&progress);
+                        retained_bytes =
+                            retained_bytes.saturating_sub(progress_bytes).saturating_add(next_bytes);
                         if retained_bytes > self.limits.bytes {
                             return Err(Failure::new(FailureKind::ResourceLimit));
                         }
-                        transactions.push(transaction);
+                        self.progress(scope, id, progress)?;
+                        progress_bytes = next_bytes;
                     }
-                    if cancelled.load(Ordering::Acquire) || scope.is_cancelled() {
-                        return Err(Failure::new(FailureKind::InvalidState));
+                    Some(ProviderEvent::ToolCall { id, request: tool }) => {
+                        retained_bytes = retained_bytes.saturating_add(string_bytes(&id));
+                        if id.len() > self.limits.bytes
+                            || !calls.insert(id.clone())
+                            || tool.to_text().len() > self.limits.bytes
+                            || retained_bytes > self.limits.bytes
+                        {
+                            return Err(Failure::new(FailureKind::ResourceLimit));
+                        }
+                        let response = if tool.get("method") == Some(&Json::String("open".into())) {
+                            Json::Object(vec![
+                                ("api".into(), Json::Number(1.0)),
+                                ("ok".into(), Json::Bool(false)),
+                                (
+                                    "error".into(),
+                                    Json::Object(vec![(
+                                        "code".into(),
+                                        Json::String("owned-document".into()),
+                                    )]),
+                                ),
+                            ])
+                        } else {
+                            session.handle(&tool)
+                        };
+                        if response.to_text().len() > self.limits.bytes {
+                            return Err(Failure::new(FailureKind::ResourceLimit));
+                        }
+                        diagnostics.record(&tool, &response);
+                        if let Some(transaction) = session.take_applied_transaction() {
+                            diagnostics.accepted_transactions =
+                                diagnostics.accepted_transactions.saturating_add(1);
+                            let encoded = transaction
+                                .to_json()
+                                .map_err(|_| Failure::new(FailureKind::InvalidProposal))?;
+                            retained_bytes = retained_bytes.saturating_add(encoded.to_text().len());
+                            if retained_bytes > self.limits.bytes {
+                                return Err(Failure::new(FailureKind::ResourceLimit));
+                            }
+                            transactions.push(transaction);
+                        }
+                        if cancelled.load(Ordering::Acquire) || scope.is_cancelled() {
+                            return Err(Failure::new(FailureKind::InvalidState));
+                        }
+                        transport.tool_result(&id, &model_response(response))?;
                     }
-                    transport.tool_result(&id, &model_response(response))?;
+                    Some(ProviderEvent::Completed) => {
+                        let budget = self
+                            .limits
+                            .bytes
+                            .checked_sub(baseline.saturating_add(progress_bytes))
+                            .ok_or_else(|| Failure::new(FailureKind::ResourceLimit))?;
+                        let result = proposal(
+                            request,
+                            initial,
+                            &initial_document,
+                            &mut session,
+                            &transactions,
+                            budget,
+                        )?;
+                        return Ok(result);
+                    }
+                    None => return Err(Failure::new(FailureKind::InterruptedStream)),
                 }
-                Some(ProviderEvent::Completed) => {
-                    let budget = self
-                        .limits
-                        .bytes
-                        .checked_sub(baseline.saturating_add(progress_bytes))
-                        .ok_or_else(|| Failure::new(FailureKind::ResourceLimit))?;
-                    let result =
-                        proposal(request, initial, &initial_document, &mut session, &transactions, budget)?;
-                    return Ok(result);
-                }
-                None => return Err(Failure::new(FailureKind::InterruptedStream)),
             }
+            Err(Failure::new(FailureKind::ResourceLimit))
+        })();
+        diagnostics.report(&result);
+        result
+    }
+}
+
+const DIAGNOSTIC_METHODS: [&str; 14] = [
+    "capabilities",
+    "open",
+    "inspect",
+    "check",
+    "format",
+    "options",
+    "complete",
+    "value-controls",
+    "builder-start",
+    "builder-answer",
+    "builder-finish",
+    "preview",
+    "apply",
+    "other",
+];
+const DIAGNOSTIC_ERRORS: [&str; 23] = [
+    "builder-complete",
+    "command-refused",
+    "evaluation-failed",
+    "internal-error",
+    "invalid-input",
+    "invalid-json",
+    "invalid-request",
+    "invalid-transaction",
+    "no-document",
+    "owned-document",
+    "parse-failed",
+    "request-too-large",
+    "revision-exhausted",
+    "stale-revision",
+    "unknown-builder",
+    "unknown-proposal",
+    "unprintable-document",
+    "unprintable-value",
+    "unsupported-api",
+    "unsupported-method",
+    "unsupported-query",
+    "value-parse-failed",
+    "other",
+];
+
+#[derive(Default)]
+struct AuthoringDiagnostics {
+    calls: usize,
+    accepted_transactions: usize,
+    methods: [[usize; 2]; DIAGNOSTIC_METHODS.len()],
+    errors: [usize; DIAGNOSTIC_ERRORS.len()],
+}
+
+impl AuthoringDiagnostics {
+    fn record(&mut self, request: &Json, response: &Json) {
+        self.calls = self.calls.saturating_add(1);
+        let method = match request.get("method") {
+            Some(Json::String(value)) => value.as_str(),
+            _ => "",
+        };
+        let method = DIAGNOSTIC_METHODS
+            .iter()
+            .position(|candidate| *candidate == method)
+            .unwrap_or(DIAGNOSTIC_METHODS.len() - 1);
+        let ok = response.get("ok") == Some(&Json::Bool(true));
+        let count = &mut self.methods[method][usize::from(!ok)];
+        *count = count.saturating_add(1);
+        if !ok {
+            let code = match response.get("error").and_then(|error| error.get("code")) {
+                Some(Json::String(value)) => value.as_str(),
+                _ => "",
+            };
+            let code = DIAGNOSTIC_ERRORS
+                .iter()
+                .position(|candidate| *candidate == code)
+                .unwrap_or(DIAGNOSTIC_ERRORS.len() - 1);
+            self.errors[code] = self.errors[code].saturating_add(1);
         }
-        Err(Failure::new(FailureKind::ResourceLimit))
+    }
+
+    fn report<T>(&self, result: &Result<T, Failure>) {
+        if !result.as_ref().is_err_and(|failure| failure.kind == FailureKind::InvalidProposal) {
+            return;
+        }
+        let methods = DIAGNOSTIC_METHODS
+            .iter()
+            .zip(&self.methods)
+            .filter(|(_, counts)| counts.iter().any(|count| *count != 0))
+            .map(|(name, counts)| {
+                (
+                    (*name).into(),
+                    Json::Object(vec![
+                        ("ok".into(), Json::Number(counts[0] as f64)),
+                        ("error".into(), Json::Number(counts[1] as f64)),
+                    ]),
+                )
+            })
+            .collect();
+        let errors = DIAGNOSTIC_ERRORS
+            .iter()
+            .zip(&self.errors)
+            .filter(|(_, count)| **count != 0)
+            .map(|(name, count)| ((*name).into(), Json::Number(*count as f64)))
+            .collect();
+        let summary = Json::Object(vec![
+            ("calls".into(), Json::Number(self.calls as f64)),
+            ("accepted_transactions".into(), Json::Number(self.accepted_transactions as f64)),
+            ("methods".into(), Json::Object(methods)),
+            ("errors".into(), Json::Object(errors)),
+        ]);
+        use std::io::Write;
+        let _ = writeln!(std::io::stderr().lock(), "Desen AI authoring rejected: {}", summary.to_text());
     }
 }
 

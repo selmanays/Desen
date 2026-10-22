@@ -58,6 +58,141 @@ fn apply(revision: &str, source: Json) -> ProviderEvent {
     }
 }
 
+fn diagnostic_child(test: &str, case: &str) -> String {
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", test, "--nocapture"])
+        .env("DESEN_TEST_AUTHORING_DIAGNOSTIC", case)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "child failed: {}", String::from_utf8_lossy(&output.stderr));
+    String::from_utf8(output.stderr).unwrap()
+}
+
+fn diagnostic_summary(stderr: &str) -> Json {
+    let mut summaries = stderr.lines().filter_map(|line| line.strip_prefix("Desen AI authoring rejected: "));
+    let summary = summaries.next().expect("InvalidProposal must report bounded authoring diagnostics");
+    assert!(summaries.next().is_none(), "one summary per failed job");
+    desen_core::base::json::parse(summary).unwrap()
+}
+
+fn diagnostic_job(case: &str) {
+    let mut request = start();
+    request.prompt = "private-designer-prompt".into();
+    let tool = |id: &str, fields| ProviderEvent::ToolCall { id: id.into(), request: object(fields) };
+    let mut events = match case {
+        "zero" => Vec::new(),
+        "rejected" => vec![
+            tool("private-capability-id", vec![("api", Json::Number(1.0)), ("method", text("capabilities"))]),
+            tool("private-inspect-id", vec![("api", Json::Number(1.0)), ("method", text("inspect"))]),
+            tool(
+                "private-method-id",
+                vec![("api", Json::Number(1.0)), ("method", text("private-method\nforged-log"))],
+            ),
+            apply("private-revision", text("private-value")),
+            tool(
+                "private-apply-id",
+                vec![
+                    ("api", Json::Number(1.0)),
+                    ("method", text("apply")),
+                    ("expected_revision", text("2")),
+                    ("commands", Json::Array(Vec::new())),
+                    ("private-field", text("private-source")),
+                ],
+            ),
+        ],
+        "accepted-unchanged" => vec![apply("2", text("Before"))],
+        "accepted-changed" => vec![apply("2", text("After"))],
+        _ => panic!("unknown child case"),
+    };
+    events.push(ProviderEvent::Completed);
+    let jobs = jobs();
+    let owner = scope("alice", "editor");
+    let mut transport = TestTransport::events(events);
+    let queued = jobs.start(&owner, request, &mut transport).unwrap();
+    let status = jobs.run(&owner, &queued.id, "live-human-17", &mut transport).unwrap();
+    if case == "accepted-changed" {
+        assert_eq!(status.phase, Phase::Completed, "{status:?}");
+        assert!(status.proposal.is_some());
+    } else {
+        assert_eq!(status.phase, Phase::Failed, "{status:?}");
+        assert_eq!(status.failure.unwrap().kind, FailureKind::InvalidProposal);
+        assert!(status.proposal.is_none());
+    }
+}
+
+#[test]
+fn invalid_proposal_diagnostics_distinguish_zero_authoring_calls() {
+    const NAME: &str = "ai::tests::invalid_proposal_diagnostics_distinguish_zero_authoring_calls";
+    if std::env::var("DESEN_TEST_AUTHORING_DIAGNOSTIC").as_deref() == Ok("zero") {
+        diagnostic_job("zero");
+        return;
+    }
+    assert_eq!(
+        diagnostic_summary(&diagnostic_child(NAME, "zero")),
+        object(vec![
+            ("calls", Json::Number(0.0)),
+            ("accepted_transactions", Json::Number(0.0)),
+            ("methods", object(Vec::new())),
+            ("errors", object(Vec::new())),
+        ])
+    );
+}
+
+#[test]
+fn invalid_proposal_diagnostics_count_rejected_apply_without_private_text() {
+    const NAME: &str = "ai::tests::invalid_proposal_diagnostics_count_rejected_apply_without_private_text";
+    if std::env::var("DESEN_TEST_AUTHORING_DIAGNOSTIC").as_deref() == Ok("rejected") {
+        diagnostic_job("rejected");
+        return;
+    }
+    let stderr = diagnostic_child(NAME, "rejected");
+    let summary = diagnostic_summary(&stderr);
+    assert_eq!(summary.get("calls"), Some(&Json::Number(5.0)));
+    assert_eq!(summary.get("accepted_transactions"), Some(&Json::Number(0.0)));
+    assert_eq!(
+        summary.get("methods"),
+        Some(&object(vec![
+            ("capabilities", object(vec![("ok", Json::Number(1.0)), ("error", Json::Number(0.0))])),
+            ("inspect", object(vec![("ok", Json::Number(1.0)), ("error", Json::Number(0.0))])),
+            ("apply", object(vec![("ok", Json::Number(0.0)), ("error", Json::Number(2.0))])),
+            ("other", object(vec![("ok", Json::Number(0.0)), ("error", Json::Number(1.0))])),
+        ]))
+    );
+    assert_eq!(
+        summary.get("errors"),
+        Some(&object(vec![
+            ("invalid-request", Json::Number(1.0)),
+            ("stale-revision", Json::Number(1.0)),
+            ("unsupported-method", Json::Number(1.0)),
+        ]))
+    );
+    assert!(!stderr.contains("private-"));
+    assert!(!stderr.contains("forged-log"));
+}
+
+#[test]
+fn invalid_proposal_diagnostics_distinguish_accepted_private_apply_and_success_is_silent() {
+    const NAME: &str =
+        "ai::tests::invalid_proposal_diagnostics_distinguish_accepted_private_apply_and_success_is_silent";
+    if let Ok(case) = std::env::var("DESEN_TEST_AUTHORING_DIAGNOSTIC") {
+        diagnostic_job(&case);
+        return;
+    }
+    let stderr = diagnostic_child(NAME, "accepted-unchanged");
+    assert!(stderr.contains("Desen AI proposal rejected: unchanged-source"));
+    let summary = diagnostic_summary(&stderr);
+    assert_eq!(summary.get("calls"), Some(&Json::Number(1.0)));
+    assert_eq!(summary.get("accepted_transactions"), Some(&Json::Number(1.0)));
+    assert_eq!(
+        summary.get("methods").unwrap().get("apply"),
+        Some(&object(vec![("ok", Json::Number(1.0)), ("error", Json::Number(0.0))]))
+    );
+    assert_eq!(summary.get("errors"), Some(&object(Vec::new())));
+    let success = diagnostic_child(NAME, "accepted-changed");
+    assert!(!success.contains("Desen AI authoring rejected:"));
+    assert!(!success.contains("Desen AI proposal rejected:"));
+}
+
 struct TestTransport {
     events: VecDeque<Result<Option<ProviderEvent>, Failure>>,
     results: Vec<Json>,
