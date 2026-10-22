@@ -50,16 +50,44 @@ fn lowers_the_playground() {
     );
     assert_eq!(
         editor.arguments.iter().map(|(name, _)| &**name).collect::<Vec<_>>(),
-        ["documentRevision", "initialDocument", "resetHistory", "resetWorkspace"]
+        [
+            "aiAuthBusy",
+            "aiAuthCancelling",
+            "aiAuthError",
+            "aiAuthNotice",
+            "aiAuthPending",
+            "aiBusy",
+            "aiCleanupError",
+            "aiConnection",
+            "aiConnections",
+            "aiEditor",
+            "aiEnabled",
+            "aiError",
+            "aiJob",
+            "aiLogin",
+            "aiModel",
+            "aiPending",
+            "aiProviders",
+            "documentRevision",
+            "initialDocument",
+            "resetHistory",
+            "resetWorkspace",
+        ]
     );
-    let HandlerKind::On { name, event } = &editor.layer.handlers[0].kind else { panic!() };
+    let change = editor
+        .layer
+        .handlers
+        .iter()
+        .find(|handler| matches!(&handler.kind, HandlerKind::On { name, .. } if &**name == "change"))
+        .expect("the editor's document change event is handled");
+    let HandlerKind::On { name, event } = &change.kind else { panic!() };
     assert_eq!(&**name, "change");
     assert_eq!(
         program.identity(program.event(event.unwrap()).unwrap().def),
         "templates/editor-workspace.dsn#editor-workspace"
     );
     assert_eq!(
-        editor.layer.handlers[0].value,
+        change.value,
         desen_core::syntax::parse_value("events.on.change", "set $document = event.document").unwrap()
     );
 
@@ -97,6 +125,40 @@ fn lowers_the_playground() {
             "resetHistory",
             "identity",
             "account",
+            "aiProviders",
+            "aiConnections",
+            "aiLogin",
+            "aiAuthProvider",
+            "aiAuthenticating",
+            "aiAuthChecking",
+            "aiAuthCheckLogin",
+            "aiAuthCancelling",
+            "aiAuthCancelLogin",
+            "aiDisconnecting",
+            "aiDisconnectConnection",
+            "aiAuthError",
+            "aiAuthNotice",
+            "aiCatalog",
+            "aiCatalogError",
+            "aiProviderError",
+            "aiConnection",
+            "aiModel",
+            "aiJob",
+            "aiLease",
+            "aiRenewAfter",
+            "aiIntent",
+            "aiLoading",
+            "aiOpening",
+            "aiStarting",
+            "aiStartEditor",
+            "aiRenewing",
+            "aiRenewEditor",
+            "aiRequest",
+            "aiRequestEditor",
+            "aiClosing",
+            "aiCloseEditor",
+            "aiCleanupError",
+            "aiError",
             "cloud",
             "checking",
             "creating",
@@ -164,6 +226,13 @@ fn lowers_the_playground() {
                 filters: vec![(Rc::from("chord"), Value::text("mod+z"))],
             },
             &HandlerKind::When {
+                test: desen_core::syntax::parse_expr(
+                    "$aiLease != none and $aiRenewAfter != none and now(16ms) >= $aiRenewAfter",
+                )
+                .unwrap(),
+                changes: false,
+            },
+            &HandlerKind::When {
                 test: desen_core::syntax::parse_expr("$cloud.revision").unwrap(),
                 changes: true
             },
@@ -174,11 +243,26 @@ fn lowers_the_playground() {
                 changes: false,
             },
             &HandlerKind::When {
-                test: desen_core::syntax::parse_expr("$saveSource").unwrap(),
+                test: desen_core::syntax::parse_expr("$saveSource != none ? $currentFiles : none").unwrap(),
                 changes: true
             },
+            &HandlerKind::On { name: Rc::from("ai-auth-close"), event: event(root, "ai-auth-close") },
+            &HandlerKind::On { name: Rc::from("ai-auth-result"), event: event(root, "ai-auth-result") },
+            &HandlerKind::On { name: Rc::from("ai-close"), event: event(root, "ai-close") },
+            &HandlerKind::On { name: Rc::from("ai-disconnect-now"), event: event(root, "ai-disconnect-now") },
             &HandlerKind::On { name: Rc::from("project-files"), event: event(root, "project-files") },
             &HandlerKind::On { name: Rc::from("session-ended"), event: event(root, "session-ended") },
+            &HandlerKind::Handle { path: "network.response", name: Rc::from("aiAuthCancelling") },
+            &HandlerKind::Handle { path: "network.response", name: Rc::from("aiAuthChecking") },
+            &HandlerKind::Handle { path: "network.response", name: Rc::from("aiAuthenticating") },
+            &HandlerKind::Handle { path: "network.response", name: Rc::from("aiCatalog") },
+            &HandlerKind::Handle { path: "network.response", name: Rc::from("aiClosing") },
+            &HandlerKind::Handle { path: "network.response", name: Rc::from("aiDisconnecting") },
+            &HandlerKind::Handle { path: "network.response", name: Rc::from("aiLoading") },
+            &HandlerKind::Handle { path: "network.response", name: Rc::from("aiOpening") },
+            &HandlerKind::Handle { path: "network.response", name: Rc::from("aiRenewing") },
+            &HandlerKind::Handle { path: "network.response", name: Rc::from("aiRequest") },
+            &HandlerKind::Handle { path: "network.response", name: Rc::from("aiStarting") },
             &HandlerKind::Handle { path: "network.response", name: Rc::from("archiving") },
             &HandlerKind::Handle { path: "network.response", name: Rc::from("checking") },
             &HandlerKind::Handle { path: "network.response", name: Rc::from("cloudReading") },
@@ -191,6 +275,7 @@ fn lowers_the_playground() {
             &HandlerKind::Handle { path: "network.response", name: Rc::from("writing") },
             &HandlerKind::Event { path: "lifecycle.appear", filters: Vec::new() },
             &HandlerKind::Event { path: "lifecycle.disappear", filters: Vec::new() },
+            &HandlerKind::Event { path: "lifecycle.destroy", filters: Vec::new() },
         ]
     );
 
@@ -200,6 +285,14 @@ fn lowers_the_playground() {
         locals,
         [
             "document",
+            "aiOpen",
+            "aiSequence",
+            "aiPollAfter",
+            "aiBaseRevision",
+            "aiBaseFiles",
+            "aiBasePage",
+            "aiBaseSelection",
+            "aiApplyError",
             "opened",
             "page",
             "pending",
@@ -226,7 +319,7 @@ fn lowers_the_playground() {
     );
     let completion = HandlerKind::When {
         test: desen_core::syntax::parse_expr(
-            "$completedResize != none and $document != $completedResize.document",
+            "$completedResize != none and (count(keys($documentFiles)) == 0 or $documentFiles != format-package($completedResize.document).files)",
         )
         .unwrap(),
         changes: false,
@@ -242,6 +335,14 @@ fn lowers_the_playground() {
                     (Rc::from("name"), Value::text("Escape")),
                     (Rc::from("phase"), Value::symbol("press")),
                 ],
+            },
+            &HandlerKind::When { test: desen_core::syntax::parse_expr("$aiPolling").unwrap(), changes: true },
+            &HandlerKind::When {
+                test: desen_core::syntax::parse_expr(
+                    "$aiPolling and $aiPollAfter != none and not $aiBusy and now(16ms) >= $aiPollAfter",
+                )
+                .unwrap(),
+                changes: false,
             },
             &completion,
             &HandlerKind::When { test: desen_core::syntax::parse_expr("$document").unwrap(), changes: true },
@@ -270,6 +371,13 @@ fn lowers_the_playground() {
             },
             &HandlerKind::When {
                 test: desen_core::syntax::parse_expr(
+                    "{ files: $documentFiles, page: $open.file, selection: $source }",
+                )
+                .unwrap(),
+                changes: true,
+            },
+            &HandlerKind::When {
+                test: desen_core::syntax::parse_expr(
                     "{ offset: @workspace.scroll.offset, zoom: @workspace.scroll.zoom.value }",
                 )
                 .unwrap(),
@@ -281,10 +389,11 @@ fn lowers_the_playground() {
             &HandlerKind::On { name: Rc::from("rename-thing"), event: event(root, "rename-thing") },
             &HandlerKind::On { name: Rc::from("rename-workspace"), event: event(root, "rename-workspace") },
             &HandlerKind::Event { path: "lifecycle.layout", filters: Vec::new() },
+            &HandlerKind::Event { path: "lifecycle.destroy", filters: Vec::new() },
         ]
     );
     assert_eq!(
-        root.layer.handlers[3].value,
+        root.layer.handlers[5].value,
         desen_core::syntax::parse_value(
             "logic.when($document, changes)",
             "emit change { document: $document }"

@@ -2,23 +2,27 @@
 type: plan
 status: current
 scope: core
+work: open
 ---
 
 # Yazarlık API’sinin yeni kaynak düzenine taşınması
 
-22 Ekim 2026 kurucu isteğiyle eski çalışma dalı yeni bağımsız kaynak düzenine seçici olarak taşınıyor. Temel commit 8fdf227b08845fc88ad4f8adc148901e2723d575, yeni dal codex/authoring-ai-new-architecture. Eski dalın toplu merge’i kullanılmaz.
+22 Ekim 2026 kurucu isteğiyle eski çalışma seçici olarak codex/authoring-ai-new-architecture dalına taşındı. Temel commit 8fdf227b08845fc88ad4f8adc148901e2723d575; güncel mimari main f9f5f813 bu dala 203930f8 ile alındı. Eski dal topluca merge edilmedi. Yeni dal henüz main’e birleştirilmedi ve push yapılmadı.
 
-Genel Session, typed builder, atomik/revision korumalı işlemler ve CLI API/MCP Desen altyapısına aittir; [uygulanan sözleşme](authoring-api.md) tam dil kapsamından ayrılır. Yeni yeteneği App’e immutable kaynak SDK olarak teslim etmek için framework/SDK/CLI 0.2.0 hazırlanır. Dil, engine uyumluluğu ve API protokol numarası değişmez. npm ve önceki dağıtım kanıtları bu yerel SDK teslimiyle yeniden yayımlanmış sayılmaz.
+Genel Session, kısmi typed builder, atomik/revision korumalı işlemler ve CLI API/MCP altyapıya aittir; [uygulanan sözleşme](authoring-api.md) tam dil kapsamından ayrılır. Framework/SDK/CLI 0.2.0 yerel teslimi hazırlandı. Dil, engine uyumluluğu ve API protokol numarası korunur. npm/dağıtım metadata’sı 0.2.0-dev.1 tabanına uyarlandı; public upload yapılmadı.
 
-AI auth, hesap/model seçimi, işler ve sıradan Desen arayüzü [App kasasında](../apps/desen-app/docs/ai-design.md) izlenir. App kendi Cargo workspace/kilidini, testlerini ve target alanını kullanır. SDK yerinde düzenlenmez; yeni arşiv/pin ve App kapısı ayrı doğrulanır. App bağımlılıkları altyapıya sızmaz. Mevcut native indirme, ZIP, adoption ve yayın hedefleri korunur.
+AI auth, hesap/model seçimi, işler ve sıradan Desen arayüzü [App kasasında](../apps/desen-app/docs/ai-design.md) izlenir. App kendi workspace/kilidini, testlerini ve target alanını kullanır. Onaylı SDK arşivi App’e kuruldu ve pin doğrulandı; kurulu SDK düzenlenmedi. App’in üçüncü taraf auth bağımlılıkları altyapıya eklenmedi. Mevcut native indirme, ZIP, adoption ve yayın hedefleri korunur.
 
-## Sıra ve kabul
+## Doğrulananlar
 
-1. Genel API’yi ve bağımsız regresyonları taşı; framework kapısını çalıştır.
-2. Kaynak SDK arşivini hash/envanter ile sabitle; App’in kendi pin/kilidini yenile.
-3. App backend ve UI testlerini kendi kapısında çalıştır. Tasarım önerisini gerçek hesap projesi → Save → Publish → normal pull ile tüket. Designer history elle değiştirilmez.
-4. Eski kaynak, pending merge yamaları, tasarım tarihçesi ve seçili test kanıtlarını SHA-256 manifestiyle artifacts alanında koru. Doğrulama ve koruma tamamlandıktan sonra eski dal/worktree kaldırılır. Kalıcı hesap verisi ve sırlar taşınmaz.
+- Tam framework kapısı check: ok; genel mimari ölçümleri ve gerçek macOS pencere/yeniden açma smoke testi geçti. Yeni testlerin temel commit karşılığı [ayrı test makbuzunda](authoring-api-tests.md) sınırlarıyla açıklanır: yedi gerçek assertion hatası ile eksik API derleme kanıtı aynı şey sayılmaz.
+- App tasarımı gerçek hesap projesinde Save → Publish → normal pull ile 0.2.0 olarak tüketildi; designer history elle değiştirilmedi. App kapısı ve gerçek sağlayıcı kabulü App kasasında ayrı izlenir.
+- Güncel main sonrası monorepo bakım kapısı maintenance: ok. Kaynak sahipliği, vault metadata/bağlantı/haritaları ve ortak araç testleri geçti.
+- Eski kaynak, pending merge index/yamaları, tasarım tarihçesi ve seçili test programları SHA-256 envanteriyle korundu. Repo dışındaki DesenBackups/authoring-ai-old-donor-20261022T102954Z snapshot’ı bağımsız verify ile doğrulandı. Bu aynı SSD üzerindeki kopyadır; disk kaybına karşı dış cihaz yedeği değildir.
+- Koruma ve açık dosya denetiminden sonra eski codex/architecture-api-plan dalı ve worktree Git üzerinden kaldırıldı. Uzak dalın bulunmadığı salt okunur sorguyla doğrulandı. App’in kuyruğa aldığı archive işlemi tamamlanmış sayılmadı; kurtarma kaynağı Git bundle, yamalar ve doğrulanmış snapshot’tır. Kalıcı hesap verisi ve sırlar taşınmadı.
 
-Yeni testlerin temel commit karşısındaki başarısızlıkları ve yeni kaynak sonuçları ayrı kaydedilir. Eski dalın başarılı kapısı yeni mimari kabulü değildir. Native/insan kabulü, gerçek ChatGPT/Claude ile başarılı tasarım, tam typed builder ve iki modelle gerçek veri pilotu tamamlanmış sayılmaz; özgün onaylı hedefler korunur.
+## Açık kabul
 
-Kanıtlar [artifacts/authoring-ai-migration](../artifacts/authoring-ai-migration/) altındadır. Sonuçlar tamamlandıkça aynı not güncellenir. Bu aşama Git push, public deploy veya npm yayını değildir.
+App’in kendi tam kapısı, normal ürün runtime geçişi ve gerçek ChatGPT/Claude tasarım denemesi sonuçları [App AI notunda](../apps/desen-app/docs/ai-design.md) tamamlandıkça güncellenir. Tam typed builder, Cursor üzerinde gerçek kullanım ve iki modelle gerçek veri pilotu özgün [onaylı planın](architecture-api-plan.md) kalan hedefleridir; taşımanın tamamlanması bunların kabulü değildir. Agent testleri insan kabulü yerine geçmez.
+
+Kanıtlar [artifacts/authoring-ai-migration](../artifacts/authoring-ai-migration/) altındadır. Bu yerel çalışma public deploy veya npm yayını değildir.

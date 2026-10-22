@@ -791,7 +791,7 @@ fn optional_text<'a>(value: &'a Json, name: &str) -> Result<Option<&'a str>, Rep
     }
 }
 
-pub fn decode_files(value: &Json) -> Result<Files, Reply> {
+fn file_entries(value: &Json) -> Result<Vec<(&String, &Json)>, Reply> {
     let Json::Object(entries) = value else {
         return Err(Reply::error(400, "files must be a map"));
     };
@@ -801,7 +801,7 @@ pub fn decode_files(value: &Json) -> Result<Files, Reply> {
         && entries.iter().all(|(kind, value)| matches!(value, Json::Object(fields) if fields.iter().all(|(_, value)| {
             matches!((kind.as_str(), value), ("source", Json::String(_) | Json::Null) | ("assets", Json::Object(_) | Json::Null))
         })));
-    let entries = if envelope {
+    Ok(if envelope {
         let mut combined = Vec::new();
         for (kind, map) in entries {
             let Json::Object(files) = map else {
@@ -826,7 +826,11 @@ pub fn decode_files(value: &Json) -> Result<Files, Reply> {
         combined
     } else {
         entries.iter().map(|(path, value)| (path, value)).collect()
-    };
+    })
+}
+
+pub fn decode_files(value: &Json) -> Result<Files, Reply> {
+    let entries = file_entries(value)?;
     if entries.len() > MAX_PROJECT_FILES {
         return Err(Reply::error(413, "too many project files"));
     }

@@ -18,6 +18,8 @@ Authoring için Cargo/SDK/CLI ürününü `0.2.0` yaptım; aynı native binary�
 
 Git deposunun ignored altındaki source snapshot’ta `git apply` çalıştırdım; Git üst depoyu keşfetti ve cwd dışındaki patch yollarını sessizce atlayarak exit0 verdi. İlk negatif koşu guard’ı sıfır test yakaladı; bu başarı değildir. İzole hedef açıkça seçilir, yalnız test farkı arşiv tabanıyla karşılaştırılır; executable test listesi, koşan test sayısı ve amaçlanan assertion birlikte denetlenir. İlk başarısız hazırlık makbuzu/logu değiştirilmeden saklanır.
 
+App karşıtkanıtında metadata dosyasına gerekli lib önekini vermedim; derleyici AI API’si yokluğuna gelmeden dosya adında durdu. Guard bu koşuyu reddetti. Doğru adla taze base App kaynağı derlenip aynı probe pozitif 0, negatif yalnız E0432/E0433 verdi. Derleyici/bağımlılık hatası davranış kanıtı değildir; güncel SDK ile base App kaynağı karşılaştırması da tam base bağımlılık kapanışı veya 84 ayrı runtime hatası diye sunulmaz.
+
 ## 2026-10-22 — 401 veren istemciyi belirlemeden yeniden giriş isteme
 
 Yazarlık aracının private cookie jar’ı 401 verdiğinde kullanıcıdan tarayıcıya yeniden girmesini istedim. İki istemcinin oturumları ayrıydı; bu adım aracı yenilemedi. Önce hangi oturumun kullanıldığını belirle, sonra normal yetkili giriş akışını o istemcide yenile. Tarayıcı sırrını okumak veya yeni hesap oluşturmak çözüm değildir. App’in [yerel yazarlık akışı](../apps/desen-app/docs/ai-design.md) ilgili uygulama kasasındadır.

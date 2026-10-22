@@ -266,7 +266,7 @@ fn the_playground_screen_expands() {
         assert_eq!(property(name, "accessibility.state.current"), Some(Value::Boolean(false)));
     }
     let templates = copies(&root, &editor_path(EDITOR, "sidebar/templates-panel/template["));
-    assert_eq!(templates.len(), 17);
+    assert_eq!(templates.len(), 18);
     for template in templates {
         let name = node(&root, &format!("{}/.body/name", id(&template)));
         assert_eq!(

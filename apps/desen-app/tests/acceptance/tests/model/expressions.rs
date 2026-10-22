@@ -91,6 +91,32 @@ fn eval(env: &mut FakeEnv, locals: &mut Locals, value: &Value) -> Value {
     evaluate(value, locals, env).unwrap_or_else(|e| panic!("{e:?} in {value:?}"))
 }
 
+/// Seed missing fixture variables from the authored defaults, parameters first.
+fn initialize_defaults(env: &mut FakeEnv, owner: &Thing) {
+    for key in ["structure.parameters", "state.local"] {
+        let Some(Node::Declarations { entries }) = property(owner, key).as_node() else {
+            panic!("not declarations: {key}");
+        };
+        for entry in entries {
+            if env.vars.contains_key(entry.name.as_ref()) {
+                continue;
+            }
+            let value = match &entry.value {
+                Some(value) => eval(env, &mut Locals::new(), value),
+                None => {
+                    assert!(
+                        matches!(entry.ty.as_ref().and_then(Value::as_node), Some(Node::TOptional { .. })),
+                        "the fixture needs a value for `${}`",
+                        entry.name
+                    );
+                    Value::None
+                }
+            };
+            env.vars.insert(entry.name.to_string(), value);
+        }
+    }
+}
+
 /// `self.data.schema.entries` as `desen::SchemaEntry` values (the fields
 /// the playground reads).
 fn schema_entries() -> Value {
@@ -209,12 +235,14 @@ fn files(entries: &[(&str, &str)]) -> Value {
 
 /// The chosen files parsed into a document for expression-only fixtures.
 /// Actual picker delivery is covered by runtime and shell integration tests.
-fn open_project(env: &mut FakeEnv, _playground: &Thing) {
+fn open_project(env: &mut FakeEnv, playground: &Thing) {
     let read =
         desen_core::syntax::parse_value("state.derived", "parse-package(self.data.package.files).document")
             .expect("the package expression");
     let document = eval(env, &mut Locals::new(), &read);
+    env.vars.insert("initialDocument".into(), document.clone());
     env.vars.insert("document".into(), document);
+    initialize_defaults(env, playground);
 }
 
 const MANIFEST: &str =
@@ -277,6 +305,7 @@ fn pages_open_the_entry_and_things_have_their_identities() {
     let document = eval(&mut env, &mut Locals::new(), &initial);
     assert_eq!(document, empty);
     env.vars.insert("document".into(), document);
+    initialize_defaults(&mut env, playground);
     let locals = derive(&mut env, derived, "canvases");
     assert_eq!(locals.get("pages"), Some(&list(vec![])));
     assert_eq!(locals.get("canvases"), Some(&list(vec![])));

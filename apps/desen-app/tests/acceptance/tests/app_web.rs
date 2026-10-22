@@ -1112,6 +1112,7 @@ fn opening_the_app_package_draws_its_actual_design() {
         "login",
         "projects",
         "demo",
+        "ai-panel",
         "declaration-editor",
         "editor-workspace",
         "example-editor",
@@ -1143,6 +1144,7 @@ fn opening_the_app_package_draws_its_actual_design() {
         ("login", "false"),
         ("projects", "false"),
         ("demo", "false"),
+        ("ai-panel", "false"),
         ("declaration-editor", "false"),
         ("editor-workspace", "true"),
         ("example-editor", "false"),
@@ -1191,11 +1193,11 @@ fn the_drawn_editor_opens_no_project() {
     let mut p = Direct::start();
     p.settle();
     p.save("playground-drawn-editor");
-    // The running editor opened its package: three pages, sixteen templates and the editor
+    // The running editor opened its package: four pages, eighteen templates and the editor
     // page's source things and the instance descendants in its examples are listed.
     assert_eq!(sidebar_rows(&p, "pages-panel/page"), 4);
-    assert_eq!(sidebar_rows(&p, "templates-panel/template"), 17);
-    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 58);
+    assert_eq!(sidebar_rows(&p, "templates-panel/template"), 18);
+    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 61);
     assert_drawn_editor_opens_no_project(&p);
     // No tick reported a runtime error, R7213 among them (`Direct::tick`).
     assert!(p.stored.is_empty());
@@ -2581,7 +2583,7 @@ fn plus_page_creates_an_empty_workspace_then_plain_independent_things() {
     p.select(&thing("sidebar"));
     p.press(part(&p, "sidebar/pages-panel/header/create-page"));
     assert_eq!(open_page(&p), "pages/page-1.dsn");
-    assert_eq!(page_rows(&p).len(), 22);
+    assert_eq!(page_rows(&p).len(), 23);
     assert!(layer_names(&p).is_empty());
     assert!(p.engine.find(&format!("{EDITOR_ROOT}/.properties-panel")).is_none());
     assert_eq!(p.mark(), None);
@@ -2825,12 +2827,13 @@ fn deleting_a_page_asks_once_more_and_opens_another() {
     p.press(p.engine.find(&x).unwrap());
     p.press(p.engine.find(&x).unwrap());
     p.save("playground-page-deleted");
-    assert_eq!(page_rows(&p).len(), 17);
+    assert_eq!(page_rows(&p).len(), 18);
     assert!(!page_rows(&p).iter().any(|(file, _)| file == "templates/tool-button.dsn"));
     assert_eq!(open_page(&p), "pages/playground.dsn", "the launch page");
     assert!(p.engine.find(&format!("{EDITOR_ROOT}/.properties-panel")).is_none(), "nothing is selected");
     // The last page has no "×".
     for name in [
+        "ai-panel",
         "declaration-editor",
         "editor-workspace",
         "example-editor",
@@ -3739,9 +3742,9 @@ fn a_malformed_package_name_starts_nothing_and_says_why() {
     p.new_project("Desen/Demo");
     p.save("playground-new-project-refused");
     assert_eq!(p.project_error().as_deref(), Some("The `package` line names the package as `owner/name`."));
-    assert_eq!(page_rows(&p).len(), 21, "the editor's own pages");
+    assert_eq!(page_rows(&p).len(), 22, "the editor's own pages");
     assert_eq!(open_page(&p), "templates/editor-workspace.dsn");
-    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 58);
+    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 61);
     assert_eq!(p.highlighted(&title).as_deref(), Some("true"), "the selection stays");
     assert_eq!(p.row_value("content.text.value").as_deref(), Some("\"Pages\""));
     // Text that parses as another identity, here with a comment after it,
@@ -4458,7 +4461,7 @@ fn the_playground_page_draws_the_editor_in_use_with_a_sample_project() {
     assert_selection_box(p.engine.bounds(p.engine.find(&frame).unwrap()), p.engine.bounds(at(&p, &board)));
     // The running editor still edits its own package.
     assert_eq!(sidebar_rows(&p, "pages-panel/page"), 4);
-    assert_eq!(sidebar_rows(&p, "templates-panel/template"), 17);
+    assert_eq!(sidebar_rows(&p, "templates-panel/template"), 18);
     assert_eq!(page_rows(&p).iter().filter(|(_, open)| *open).count(), 1);
     assert!(p.stored.is_empty());
 }

@@ -6,7 +6,7 @@ scope: desen-app
 
 # AI hesapları ve tasarım işleri
 
-AI backend'i bu App'in [src/ai/](../src/ai/) alanındadır; genel authoring API kilitli SDK'dan gelir. Engine, CLI ve SDK ürünlerine sağlayıcı/auth bağımlılığı eklenmez. Bu aktarımın yeni SDK pin'i, Cargo kilidi ve App kapısı henüz doğrulanmadı; önceki dalın testleri bu kaynak için sonuç değildir. Arayüz ve gerçek Save/Publish/pull durumu [ayrı nottadır](ai-design.md). Yeni kaynak SDK pininin [arşiv ve kurulum kararı](decisions/authoring-sdk-migration.md) ayrı kayıtlıdır.
+AI backend'i bu App'in [src/ai/](../src/ai/) alanındadır; genel authoring API kilitli SDK'dan gelir. Engine, CLI ve SDK ürünlerine sağlayıcı/auth bağımlılığı eklenmez. Yeni SDK pin'i ve App Cargo kilidinin [bağımlılık eşliği](decisions/ai-auth-dependencies.md) doğrulandı; yeni App kapısı henüz geçmedi. Önceki dalın testleri bu kaynak için sonuç değildir. Arayüz ve gerçek Save/Publish/pull durumu [ayrı nottadır](ai-design.md). Yeni kaynak SDK pininin [arşiv ve kurulum kararı](decisions/authoring-sdk-migration.md) ayrı kayıtlıdır.
 
 ## Açık yerel yapılandırma
 
@@ -36,6 +36,8 @@ Bağlantı/model kullanıcı tarafından seçilir; sabit model, otomatik hesap s
 İşler hesap + gerçek auth oturumu + sunucunun ürettiği editor lease ile sınırlıdır. Süre, adım, süreç, katalog ve byte sınırları açıktır. Lease yenileme sona ermiş editörü diriltmez; release terminal işi bırakır. Çıkış yalnız ilgili oturumun bekleyen auth/işlerini iptal eder; diğer cihaz korunur. Sağlayıcı I/O'su proje/metadata kilidini tutmaz. Geç tamamlanma iptal edilmiş işi diriltmez.
 
 OAuth callback yalnız dar loopback navigation kontrolünden sonra cookie olmadan state tüketir. Normal hesap yetkisi, native download grant'ları, revision kontrolü, sıkıştırılmış ZIP ve history-preserving adoption korunur. İndirme ve AI aynı oturum revokasyonunu kullanır.
+
+AI `PackageFiles` girişi normal App decoder'ının aynı flat map veya `source`/`assets` ayrımını kullanır. Ortak entry çıkarımı, decoder'ın dosya/byte/path/base64/tekrar ve ağaç sınırlarını değiştirmez; kaynak metni ile text/file ve MIME ayrımı authoring'e korunarak geçer. Dosya yolları veya metin bu adaptasyonda yeniden normalize edilmez.
 
 Worker gerçek Session üzerinden typed command trace üretir. Öneri `parse-value`/`parse-type` command-inputs ile atomik `run-commands`'a hazırlanır; gerçek Apply ve tek Undo normal editör işlemleridir. Aradaki kaynak/page/selection değişimi Apply'ı engeller; üç yönlü merge yoktur. Typed builder tam dil kapsamı vaat etmez.
 

@@ -35,13 +35,19 @@ Taban `8fdf227b`, donor framework kaynağı `6273e171`'dir. App fixture/import v
 | Yeni testlerin runtime koşusu ve tam framework kapısı | Geçti: ikinci tam kapı `exit 0`, `check: ok`. İlk koşunun dağıtım sürümü uyuşmazlığı aktif npm/distribution `0.2.0-dev.1` ile düzeltildi; eski durma kaydı korundu. `artifacts/authoring-ai-migration/framework-gate.log` |
 | Tabanda 7 assertion karşı kanıtı | Geçti: exact `8fdf227b` + yalnız test yamasıyla beş komutta yedi amaçlanan assertion başarısızlığı (`1+1+1+1+3`). Sıfır test ve derleme hatası kabul edilmedi; `artifacts/authoring-ai-migration/base-counterproof/results.json` |
 | Yeni yüzey isteyen kalan 55 testin taban kanıtı | Aynı public-surface probe yeni core ile `exit 0`, taban core ile beklenen `E0432`/`E0599` ve `exit 1` verdi: authoring Session, Builder ve command serializer yüzeyleri yok. `framework/public-surface-{positive,negative}.json` makbuzları ortak yüzey yokluğunu kanıtlar; 55 ayrı runtime assertion başarısızlığı değildir |
-| Release mimari ölçüm | Çalışıyor: ayrı `architecture_metrics --ignored --nocapture`, unwind profili; sonuç henüz yok |
-| Gerçek macOS pencere smoke | Ölçümün ardından tek sırada `DESEN_WINDOW=1` ile çalışacak; henüz sonuç yok |
-| SDK/CLI `0.2.0` teslimi ve bağımsız tüketici doğrulaması | Bekliyor; kurulu eski SDK değiştirilmez |
+| Release mimari ölçüm | Geçti: unwind profili, 1 test, `exit 0`; test 24.96 saniye, derleme dahil 576.297 saniye. `artifacts/authoring-ai-migration/architecture-metrics.{log,json}` |
+| Gerçek macOS pencere smoke | Geçti: `DESEN_WINDOW=1`, genel `native-tests` fixture; gerçek pencere ve kalıcılık kontrolü, `exit 0`, derleme dahil 24.896 saniye. `artifacts/authoring-ai-migration/native-macos-smoke.{log,json}` |
+| SDK/CLI `0.2.0` teslimi ve bağımsız tüketici doğrulaması | SDK arşivinin kaynak/lock incelemesi geçti: 32 Rust hash eşleşmesi, App kaynağı ve dış ürün bağımlılığı yok (`framework/sdk-review.json`). Bağımsız tüketicinin kabulü App kasasında izlenir |
 
 İlk taban denemesi sıfır test çalıştırdığı için guard tarafından durduruldu; geçerli karşı kanıt sayılmaz ve `base-counterproof/attempt1/` içinde korundu. Test yaması daha sonra root çalışma dizininden açık `--directory` ile uygulandı; arşive göre gözlenen tek fark yamanın kendisidir. Koşu öncesi/sonrası 32 aday Rust dosyasının hash'i ve yalıtılmış taban kaynak ağacı değişmedi (`repair.json`, `repair-after.json`).
 
+Taban deneyi tamamlandıktan sonra yalnız yalıtılmış `base-counterproof/build-cache` kaldırıldı; `lsof` ve süreç kontrolünde kullanıcı kalmadığı doğrulandı. Kaynak arşivi, test yaması, ham loglar, sonuç/hash makbuzları, test/CLI programları ve public-surface core/frame kütüphaneleri sabitlenmiş kopyalarıyla korunur (`framework/base-cache-cleanup.json`). Yeni ölçüm ve native çalıştırılabilirleri de log/makbuzlarıyla sabitlendi; followup sırası `exit 0` ile bitti.
+
 Eski dalda alınmış koşular yalnız o kaynakları doğrular; yeni koşu yerine gösterilmez. Eksik API nedeniyle derlenememe ile gerçek assertion başarısızlığı ayrı kaydedilir. Genel aktarım durumu [mimari taşıma kaydındadır](authoring-ai-migration.md).
+
+## Harici ajan stdio denemesi — 22 Ekim
+
+Kurulu SDK’dan gelen CLI 0.2.0 ile ajan tarafından yazılan stdio istemcisi 219 MCP yanıtı ve 5 doğrudan API kaydı aldı. Manifest/boş Page tohumu sonrasındaki altı öğeli mobil giriş benzeri taslak ordinary API işlemleri ve 23 typed skaler değerle üretildi; preview ayrılığı, tam aday Apply, aradaki değişiklikten sonra stale reddi ve dosyaları aynı içerikle yeniden açma geçti. Check valid/runnable ve sıfır diagnostic verdi. [Ham taşıma, kaynak ve hash makbuzu](../artifacts/authoring-ai-migration/external-agent-smoke/report.json) korunur. Bu, Cursor/IDE, canlı sağlayıcı/model, etkileşimli giriş, render veya tam typed builder kabulü değildir; hesap/Save/Publish kullanılmadı. İlk istemci tür varsayımı hatası ayrıca saklandı.
 
 ## Koşu sınırı
 
