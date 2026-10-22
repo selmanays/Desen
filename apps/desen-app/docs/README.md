@@ -30,3 +30,5 @@ Etkin ürün sürümleri kurucu ilgili ürün için açıkça istemedikçe `0.` 
 Düzenlenebilir proje backend storage'ındadır. Repo kökündeki [desen.package/](../desen.package/) normal Publish → pull ile alınmış yayımlanmış tüketici kaynağıdır; designer history içermez. Esas tasarım gerçek App Save akışıyla değiştirilir. [Sahiplik kararı](../.desen/sdk/docs/decisions/source-and-knowledge-architecture.md) bu ilişkiyi tanımlar.
 
 [Bilgi görünümü](knowledge.base) tür ve duruma göre listeler. [Belge standardı](../.desen/sdk/docs/documentation.md) ile metadata, bağlantı ve kanıt kuralları ortaktır. Obsidian açıkken [yerel AGENTS'in](../AGENTS.md) CLI/MCP akışı uygulanır; Markdown dosya yedeği yalnız oradaki gerçek erişim koşullarıyla kullanılır; monorepo Obsidian sarmalayıcısı bağımsız App'in zorunlu bağımlılığı değildir.
+
+Yerel bilgi görünümünde kararlar, açık işler ve kabul bekleyenler de seçilebilir. İsteğe bağlı `work`/`acceptance` alanlarının değerleri ve bakım kuralı [yerel AGENTS](../AGENTS.md) içinde tanımlıdır; yalnız plan olan belge otomatik açık iş, agent testi insan kabulü sayılmaz.

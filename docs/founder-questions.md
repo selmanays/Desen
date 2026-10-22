@@ -22,7 +22,7 @@ Tarihli alt kayıtlar o anki durumu korur; sonraki karar eski kaydın ürün hed
 
 **Yedek kararı.** Kurucu harici diski olmadığını ve hedefi agentın seçmesini söyledi. Repo dışı yerel APFS snapshot seçildi; aynı fiziksel SSD'nin kaybına karşı koruma sayılmayacak. Time Machine/cloud kurulmayacak.
 
-**Durum: uygulanıyor.** [On aşamalı kontrol matrisi](records/source-architecture-plan-audit.md) gerçek kanıtı ve sınırları bağlar. Düzeltmelerin kapıları ve tam kanıt yedeği geri okunmadan kapanış verilmeyecek.
+**Durum: kapandı — 22 Ekim 2026, doğrulanmış yerel kapsam.** Sekiz eksik alan düzeltildi; 107 bakım/13 deployment testi, temiz kaynak, native örnek/Bases ve bağımsız Git kontrolleri geçti. Tam yerel yedek 173982 dosya/33 linkle iki ayrı geri okumada doğrulandı. [On aşamalı matris](records/source-architecture-plan-audit.md) her maddeyi kendi kaynak/kanıtıyla bağlar; nginx/TLS çalıştırılması, OAuth nedeniyle Claude model yanıtı ve aynı SSD’nin fiziksel kaybına karşı koruma tamamlanmış sayılmaz.
 
 ## 2026-10-22 — Obsidian her agent mesajında neden kullanılmadı?
 

@@ -2,7 +2,7 @@
 type: record
 status: current
 scope: core
-work: open
+work: closed
 ---
 
 # Kaynak ve bilgi planının madde bazında denetimi
@@ -25,7 +25,7 @@ Sohbetteki son planın [özgün metni](../../artifacts/20261022-plan-reaudit/ori
 | 6. Gerçek bağımsızlık | Önceki dönüşümsüz dış-kök koşuları ve kendi SDK kurulumları korunur. Güncel Cargo path bağımlılıkları kendi owner kökünün içindedir; SDK alias/pinleri değişmedi. Yerel kişisel Obsidian state'i altı bağımsız Git fixture'ında dışarıda kalır, ortak ayarlar takip edilebilir. |
 | 7. Belgeleri içerikçe düzeltme | Eski App komutları/guard, `.work` otoritesi ve normatif dört template örneği düzeltildi. Özgün taslaklar/hash'leri [web arşiv özetiyle](../archive/web-content-design-review.md) keşfedilebilir. Dört eski template fixture'ı native CLI'da düşer; düzeltilmiş örnek `check → fmt → check` geçer. Manuel kabul kutuları/tarihi değişmedi. |
 | 8. Obsidian ve agent yolu | Altı kasa, altı yerel AGENTS/CLAUDE girişi, bookmark/template/grafik ve gerçek CLI erişimi var. Eksik `Kararlar`, `Açık işler`, `Kabul bekleyenler` görünümleri eklendi; 18 gerçek native sorgu çalıştı. İş/kabul işaretleri asıl nota gider; planned notlar kendiliğinden etkinleşmez. |
-| 9. Test/log/kanıt/cache/yedek | Sahip kapıları ve kısa build-log standardı korunur. Target raporu kök ve beş uygulamayı ayrı sayar; kanıtı cache'den ayırır, hiçbir dosya silmez. Ayrı yerel snapshot aracı gerçek clone/geri okuma ve hata testleriyle hazırlandı. Tam artifacts yedeği ve bağımsız geri okuma kapanışta ayrıca sonuçlandırılacak. |
+| 9. Test/log/kanıt/cache/yedek | Sahip kapıları ve kısa build-log standardı korunur. Target raporu kök ve beş uygulamayı ayrı sayar; kanıtı cache'den ayırır, hiçbir dosya silmez. Ayrı yerel snapshot aracı gerçek clone/geri okuma ve hata testleriyle hazırlandı. Tam artifacts snapshot’ı ve ayrı verify geri okuması başarılı: 173982 dosya ve 33 link, 20501242572 mantıksal bayt. Aynı SSD sınırı aşağıdadır. |
 | 10. Senkronizasyon ve son kabul | Son bakım kapısı, temiz kaynak denetimi, değişen araçların regresyonları ve gerçek CLI/Bases/not geri okumaları kapanış girdisidir. Önceki uzun ürün kapıları aynı kalan ürün kaynaklarının kendi kanıtıdır; bu aşamanın Python/şablon değişikliğinin testi yerine geçmez. |
 
 ## Bu denetimde bulunan eksikler
@@ -42,4 +42,8 @@ App rehber komutları, gizli web ayrıntıları, template örnekleri, üç Bases
 
 ## Kapanış
 
-Düzeltmeler ve tam yerel kanıt yedeği doğrulanıyor. Son bakım/temiz kaynak ve yedek sonuçları geldikten sonra bu bölüm gerçek kaynak ve makbuzlarla güncellenecek.
+Sekiz eksik alan düzeltildi. [Bakım ve deployment kapıları](../../artifacts/20261022-plan-reaudit/pre-backup-gate/result.json) 107 + 13 testle, [üst checkout ve SDK bulunmayan temiz kaynak](../../artifacts/20261022-plan-reaudit/pre-backup-clean-source/result.json) 1004 dosyayla geçti. [Native template örnekleri](../../artifacts/20261022-plan-reaudit/knowledge/template-examples/direct-native.json), [18 Bases sorgusu](../../artifacts/20261022-plan-reaudit/workflow-views/native-result.json), [bağımsız Git ignore kontrolü](../../artifacts/20261022-plan-reaudit/knowledge/independent-ignore-review.json), [mimari sınır taraması](../../artifacts/20261022-plan-reaudit/architecture/result.json) ve [güncel Claude girişleri](../../artifacts/20261022-plan-reaudit/final-contexts/result.json) ayrı kanıtlardır.
+
+[Tam yedek makbuzu](../../artifacts/20261022-plan-reaudit/full-evidence-backup/result.json) b4061b63 kaynak aşamasındaki artifacts kesimini, 186774 girdiyi ve bağımsız verify sonucunu bağlar; manifest SHA-256 `4a6e0a1d8db9abb99040834875dad8c4986c7315cfcd8c6e9c45fe171daffc87`'dir. Yedek dosyaları değiştirilmeden, daha sonra gelen giriş/kapanış kanıtı ayrı tutulur. İşlem sırasındaki gözlenen boş alan farkı yaklaşık −985 MB'dir; bu, her APFS bloğunun kesin fiziksel maliyet hesabı değildir.
+
+Sonradan güncellenen kapanış notlarının bakım ve temiz kaynak sonucu [son kapı makbuzunda](../../artifacts/20261022-plan-reaudit/final-maintenance/result.json) kendi tree kimliğiyle tutulur. Nginx native/TLS, Claude model yanıtı ve fiziksel disk kaybı koruması yukarıda sınanmamış veya sağlanmamış olarak kalır; bu sonuçlara dahil edilmez.
