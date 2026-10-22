@@ -8,7 +8,7 @@ scope: desen-app
 
 Bu katalog şemadaki değerleri giriş türlerine ayırır; hiçbir property kaldırılmaz. Dilde tanımlı bir girişin bugün App arayüzünde tamamlandığı anlamına gelmez. Uygulanan kontroller [UI kapsamında](version-1.md), runtime sınırı [engine kapsamında](../.desen/sdk/docs/engine-scope.md) anlatılır. Giriş kontrolü de sıradan Thing ve template tasarımıdır.
 
-<!-- scripts/gen-property-controls.py tarafından şemadan üretilir. Elle düzenlemeyin. -->
+<!-- tools/gen-property-controls.py tarafından şemadan üretilir. Elle düzenlemeyin. -->
 
 ## Kullanım kuralları
 

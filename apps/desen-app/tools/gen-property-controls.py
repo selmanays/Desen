@@ -1,25 +1,27 @@
 #!/usr/bin/env python3
 """Generate the property control catalogue from the normative schema.
 
-Usage: python3 scripts/gen-property-controls.py [--check]
+Usage: python3 tools/gen-property-controls.py [--check]
 The catalogue describes input forms; it does not change language or engine rules.
 """
 import collections
 import os
 import re
+import runpy
 import sys
 
 sys.dont_write_bytecode = True
 import importlib.util
 from pathlib import Path
-from paths import SOURCE
+
+ROOT = Path(__file__).resolve().parents[1]
+SOURCE = runpy.run_path(str(ROOT / "scripts/paths.py"))["SOURCE"]
 
 spec = importlib.util.spec_from_file_location("desen_schema", SOURCE / "tools/gen_schema.py")
 schema = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(schema)
 
 
-ROOT = Path(__file__).resolve().parents[1]
 DOCS = str(SOURCE / "docs")
 OUT = str(ROOT / "docs/property-controls.md")
 REFERENCE = "../.desen/sdk/docs"
@@ -173,7 +175,7 @@ def render(entries, definitions):
         "Uygulanan kontroller [UI kapsamında](version-1.md), runtime sınırı [engine kapsamında](../../../docs/engine-scope.md) anlatılır. "
         "Giriş kontrolü de sıradan Thing ve template tasarımıdır.",
         "",
-        "<!-- scripts/gen-property-controls.py tarafından şemadan üretilir. Elle düzenlemeyin. -->",
+        "<!-- tools/gen-property-controls.py tarafından şemadan üretilir. Elle düzenlemeyin. -->",
         "",
         "## Kullanım kuralları",
         "",
@@ -249,7 +251,7 @@ def render(entries, definitions):
 def main():
     args = sys.argv[1:]
     if args not in ([], ["--check"]):
-        sys.exit("usage: python3 scripts/gen-property-controls.py [--check]")
+        sys.exit("usage: python3 tools/gen-property-controls.py [--check]")
     model = schema.read(os.path.join(DOCS, "language/schema/00-model.md"))
     interaction = schema.read(os.path.join(DOCS, "language/schema/03-interaction-input.md"))
     functions = schema.function_signatures(schema.read(os.path.join(DOCS, "language/05-expressions-types-functions.md")))
@@ -262,7 +264,7 @@ def main():
     if args == ["--check"]:
         current = schema.read(OUT) if os.path.exists(OUT) else ""
         if current != text:
-            sys.exit("property-controls.md is stale; run python3 scripts/gen-property-controls.py")
+            sys.exit("property-controls.md is stale; run python3 tools/gen-property-controls.py")
     else:
         with open(OUT, "w", encoding="utf-8") as output:
             output.write(text)

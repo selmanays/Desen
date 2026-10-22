@@ -3,7 +3,7 @@
 
 Only for conflicts whose sides are plain `pub mod x;` / `mod x;` lines (and
 blank lines); anything else is left untouched and reported.
-Usage: tools/resolve_mod_conflicts.py <file>...
+Usage: tools/development/resolve_mod_conflicts.py <file>...
 """
 import re
 import sys

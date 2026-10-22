@@ -7,7 +7,7 @@ import tempfile
 import unittest
 
 
-spec = importlib.util.spec_from_file_location("content", Path(__file__).parents[1] / "scripts/content.py")
+spec = importlib.util.spec_from_file_location("content", Path(__file__).parents[1] / "tools/content.py")
 content = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(content)
 

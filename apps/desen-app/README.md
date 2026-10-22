@@ -7,6 +7,8 @@ Desen App is the designer-facing editor built as an ordinary Desen design. This 
 | `desen.package/`, `bindings.json` | Published interface and developer-owned connections |
 | `src/`, `Cargo.toml`, `Cargo.lock` | Account/project backend and its own Cargo workspace |
 | `tests/`, `tests/acceptance/` | Backend and App acceptance tests, including consumer CLI tests |
+| `scripts/` | App setup, launch and check workflows with their small local prerequisites |
+| [`tools/`](tools/README.md) | Specialist App tooling, including the generated property catalogue |
 | `desen-source.lock.json`, `scripts/bootstrap-sdk.py` | Requested SDK pin and offline installer |
 | `.desen/` | Installed immutable SDK and local provenance; excluded from Git |
 | `storage/`, `.private/`, `.local/` | App-owned data, secrets and local development services; excluded from Git |

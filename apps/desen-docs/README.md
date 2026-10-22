@@ -4,7 +4,8 @@ This is the documentation site's independent developer repository. It consumes `
 
 - `desen.package/`, `bindings.json`: published interface and developer-owned `read-document` HTTP mapping.
 - `content/`: public English Markdown; the endpoint returns a JSON string containing the document.
-- `scripts/`, `tests/`: local content/runtime preparation and checks.
+- `scripts/`: local setup, runtime preparation, launch and check workflows.
+- [`tools/`](tools/README.md): specialist tooling, including Markdown-to-JSON content packaging; `tests/` checks these helpers and runtime preparation.
 - `deployment.json`: this site's origin, ports, base path, bindings and content profile.
 - `desen-source.lock.json`, `scripts/bootstrap-sdk.py`: pinned offline reference/tool SDK.
 - [`docs/`](docs/README.md): the Turkish development vault.

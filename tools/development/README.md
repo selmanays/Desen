@@ -1,4 +1,10 @@
-# Local application portfolios
+# Development tools
+
+This family owns explicit application portfolios, cross-owner version checks
+and the source module-conflict helper. Repository-wide maintenance starts at
+[`scripts/check-maintenance.sh`](../../scripts/check-maintenance.sh).
+
+## Local application portfolios
 
 `portfolio.py` composes explicitly supplied application repositories behind one
 local origin. It does not discover a parent checkout, application names or sibling
@@ -38,4 +44,10 @@ python3 -B -m unittest discover -s tools/development/tests
 
 The framework's gate has no portfolio or application dependency. Repository-wide
 documentation, storage and source-export maintenance checks run separately with
-`sh tools/development/check.sh`.
+`sh scripts/check-maintenance.sh`.
+
+`resolve_mod_conflicts.py` is a source-development tool for resolving conflict
+blocks containing only Rust module declarations. It leaves other conflict blocks
+unresolved and exits unsuccessfully. Use it on explicitly selected files; it is
+not part of an automatic merge policy. Tool placement follows the
+[shared standard](../../docs/engineering.md#scripts-ve-tools-yerleşimi).

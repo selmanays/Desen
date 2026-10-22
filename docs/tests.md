@@ -19,7 +19,7 @@ Desen testleri dilin ve genel motorun kurallara uymasını; App testleri bu alty
 | iOS gerçek platform yolu | [App insan/platform rehberi](../apps/desen-app/docs/human-run.md), [platform kararı](decisions/native-shell-publication.md) |
 | Motor hız/bellek mimarisi | Aşağıdaki release ölçümü; uygulamaya özel bütçe değildir |
 | Belge haritası ve bağlantılar | `python3 -B tools/knowledge/check.py`; [belge standardı](documentation.md) |
-| Belge/sahiplik/ortak araç değişikliği | `sh tools/development/check.sh`; ayrı monorepo bakım kapısı |
+| Belge/sahiplik/ortak araç değişikliği | `sh scripts/check-maintenance.sh`; ayrı monorepo bakım kapısı |
 | Deneme API'si | İlgili `apps/trials/` README'sindeki bağımsız kontrol |
 
 Çalıştırılacak dar test ilgili kaynağın yanındadır; [kaynak haritası](source-map.md) ilk dosyayı gösterir. Yeni bir başarısızlık veya kaynak değişikliği yokken aynı uzun başarılı koşu tekrar edilmez. Gerekli son kapı, App web ve gerçek pencere kontrolü bundan muaf tutulmaz.

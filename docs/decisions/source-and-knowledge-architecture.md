@@ -22,6 +22,8 @@ Kurucu 21 Ekim 2026'da Desen altyapısı ile onunla yapılmış ürünlerin ayr�
 | `services/registry/` | Ortak yayın ve geliştirici dağıtımı; Run sitesinin backend'i sayılmaz |
 | `tools/`, `scripts/`, `npm/desen/` | Ortak geliştirme/dağıtım araçları, kapı ve isteğe bağlı SDK/adapter |
 
+`scripts/` repo iş akışlarını, `tools/` uzman geliştirme araçlarını taşır. Yer seçimi ve taşıma kontrolü [mühendislik standardında](../engineering.md#scripts-ve-tools-yerleşimi) bağlayıcıdır; önce kaynak sahibi ve mevcut konu alanı seçilir.
+
 Backend'i olmayan uygulamaya boş sunucu veya `deploy/` klasörü konmaz. `deploy/` gerekiyorsa dağıtım yapılandırması taşır; yayımlanmış ikinci repo kopyası taşımaz. Şimdilik tek Git deposu vardır. Ayrı repo olabilirlik, ayrı kaynak kopyasında belgelenmiş bağımlılıklarla doğrulanır; lisans ve repo çıkarma ayrıca karardır.
 
 ## Gerçek bağımsız çalışma sınırı

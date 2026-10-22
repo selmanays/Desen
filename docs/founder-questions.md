@@ -14,6 +14,14 @@ Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **u
 
 Tarihli alt kayıtlar o anki durumu korur; sonraki karar eski kaydın ürün hedefini sessizce kaldırmaz. Güncel platform tesliminin yetkili özeti [native shell kararında](decisions/native-shell-publication.md), App'in insan kabulü [kendi kasasındadır](../apps/desen-app/docs/human-run.md). Özellikle 18 Ekim'deki “iOS henüz yok” incelemesi başlangıç durumudur; 21 Ekim geliştirme teslimini geçersiz kılmaz. Park edilmiş konular yalnız bu kayıtta yaşar.
 
+## 2026-10-22 — Scripts/tools yerleşimi agent tercihine kalmasın
+
+**İstek.** Kurucu, repo iş akışları ile uzman geliştirme araçlarının ayrımının AGENTS ve ilgili belgelerde bağlayıcı olmasını; mevcut yanlış yerleşimlerin çağrılarıyla birlikte düzeltilmesini istedi.
+
+**Karar ve uygulama.** [Yerleşim standardı](engineering.md#scripts-ve-tools-yerleşimi) önce sahibi, sonra repo iş akışı/uzman araç görevini seçtirir. Mevcut konu ailesi kullanılır; aile yoksa tek dosyalık araç doğrudan `tools/` altında kalabilir. Uzantı/satır sayısı ölçüt değildir; boş klasör veya yalnız düzen için wrapper üretilmez. Kök ve beş bağımsız tüketicinin girişleri aynı kuralı kendi sahipliğinde taşır. Bakım kapısı `scripts/check-maintenance.sh`, üç genel/uygulama aracı kendi konu/owner `tools/` alanı ve App katalog üreticisi kendi `tools/` alanına taşındı: toplam beş dosya. Mevcut SDK/pin ve tarihli kanıt değiştirilmedi.
+
+**Durum: kapandı — 22 Ekim 2026, doğrulanmış kaynak düzeni.** Yeni bakım komutu checkout dışından 107 testle geçti. App/Docs Python kontrolleri, katalog üretimi, Docs kapısı/hazırlığı üst checkout bulunmayan kopyalarda mevcut SDK ile doğrulandı. [Son temiz kaynak ve bakım makbuzu](../artifacts/20261022-tools-scripts-placement/final-maintenance/result.json), [bağımsız inceleme](../artifacts/20261022-tools-scripts-placement/audit/review.json) ve [aday SDK export kontrolü](../artifacts/20261022-tools-scripts-placement/future-sdk-export/result.json) kapsamı bağlar; tam Rust kapıları yeniden koşulmuş sayılmaz. Birleşen sonuç build-log'a eklenir.
+
 ## 2026-10-22 — Kalan Nginx/TLS ve Claude doğrulamaları
 
 **İstek ve izin.** Kurucu kalan iki gerçek doğrulamanın tamamlanmasını, gerektiğinde giriş/izin ihtiyacının söylenmesini istedi. Nginx'in gerekli Homebrew bağımlılıklarıyla kurulmasına ayrıca açıkça izin verdi; servis başlatılmadı. Claude'un resmî girişinde mevcut tarayıcı oturumu yeterli oldu.

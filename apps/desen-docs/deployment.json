@@ -8,7 +8,7 @@
   "bindings": "bindings.json",
   "content": {
     "source": "content",
-    "builder": "scripts/content.py",
+    "builder": "tools/content.py",
     "mount": "/content/",
     "port": 8085
   }

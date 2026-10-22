@@ -6,7 +6,7 @@ scope: core
 
 # Engineering
 
-Son güncelleme: 2026-10-10
+Son güncelleme: 2026-10-22
 
 Desen'in genel kodu bu kurallarla geliştirilir. Belge, nasıl kod yazıp doğrulayacağımızı anlatır; ürün desteğinin güncel sınırı [kapsamda](engine-scope.md), kaynak sahipliği [kaynak haritasında](source-map.md) bulunur.
 
@@ -63,6 +63,24 @@ desen-cli ──▶ desen-core
 - `desen-frame` hiçbir crate'e bağlı değildir. İçinde sadece veri tipleri vardır.
 - App kabul testleri engine ve shell’leri kullanır; bağımlılık yönü App testlerinden genel sisteme doğrudur. Genel motor, herhangi bir tasarımı çalıştırdığı gibi App’i de çalıştırır.
 - macOS’un canlı smoke koşusu `native-tests` geliştirme feature’ını ve shell'in kendi `crates/desen-shell-macos/tests/fixtures/` tasarımını kullanır. `app-tests` eski çağrılar için uyumluluk alias'ıdır. App arayüzü kabulü ayrı App workspace'indedir; normal shell ürünü bu kabul kaynaklarını içermez.
+
+## Scripts ve tools yerleşimi
+
+Yeni dosyanın yeri kişisel tercihle seçilmez. Önce kaynağın sahibi, sonra görevi belirlenir; dosyanın dili, uzantısı veya satır sayısı yerleşim ölçütü değildir. Eklemeden önce sahibinin README/AGENTS girişini, mevcut klasörleri ve [kaynak haritasını](source-map.md) incele.
+
+| Alan | Ne bulunur? | Örnek |
+| --- | --- | --- |
+| Sahibinin `scripts/` alanı | Repo üzerinde geliştirme, hazırlık, başlatma ve kontrol iş akışları; bu akışların küçük yerel önkoşul/sürüm koruyucuları | `scripts/check.sh`, `scripts/preflight.py`, `scripts/check-versions.py` |
+| Sahibinin `tools/` alanı | Belirli bir uzmanlık işi yapan üretici, analiz, paketleme veya veri operatörü | Şema üreticisi, SDK hazırlama, içerik paketleme, kanıt yedekleme |
+| Mevcut `tools/<konu>/` ailesi | İlgili araç komutları, destek modülleri, araca ait test/veri ve açıklamalar | `tools/knowledge/`, `tools/storage/`, `tools/performance/` |
+
+1. **Önce sahip:** yalnız App/Docs/Run veya bir denemeye ait iş kendi reposunda kalır. Genel altyapı aracı kökte olabilir. Uygulama üst checkout'u ya da kardeş dizinleri keşfetmez; kurulu SDK içi düzenlenmez.
+2. **Repo iş akışı:** bir repo için kontrolleri veya geliştirme adımlarını birleştiren komut `scripts/` içindedir. Framework kapısı `scripts/check.sh`, farklı araç alanlarını birleştiren monorepo bakım kapısı `scripts/check-maintenance.sh` olarak ayrıdır. Bakım komutunu ürün kapısına bağlama. Küçük yerel guard kendi kontrol mantığını burada içerebilir; sırf ince wrapper olsun diye başka dosya üretme.
+3. **Uzman araç:** mevcut konu ailesini kullan. Böyle bir aile yoksa tek dosyalık bağımsız araç doğrudan `tools/` altında durabilir; `tools/gen_schema.py` mevcut SDK arayüzünde de bu konumdadır. İlişkili modül/komut veya araca ait test/veri bir aile oluşturduğunda `tools/<konu>/` altında topla. Yalnız tek dosya var diye zorunlu klasör açma; mevcut aile varken aynı konuda köke yeni araç koyma.
+4. **Aracın kendi akışı:** yalnız belirli bir araç ailesini build/test/release eden yardımcı o araçla kalır; örneğin `tools/distribution/build.sh`. Aracın test ve destek varlıkları sahibinde durur; uygulama entegrasyon testleri uygulamanın test takımında kalabilir.
+5. **Yeni yer açma:** mevcut görevi ve sahibi yeniden kullan; boş klasör, aynı işi yapan ikinci uygulama veya yalnız klasör düzeni için yönlendirme dosyası ekleme. Tek seferlik deney operatörü kalıcı genel araç olmaz; kendi hash'li kanıt alanında korunur. Genel ve tekrar kullanılan bir yeteneğe dönüşürse ilgili araç ailesine alınır.
+
+Taşımada çağıran script, import, varsayılan yol, profile/builder ayarı, README/AGENTS, güncel belge, üretici açıklaması ve kaynak haritasının JSON girdisi birlikte güncellenir. Üretilen belge kendi üreticisiyle yenilenir. Tarihli log, kanıt, değişmez SDK ve eski kilit envanteri özgün yolunu korur; gelecekteki SDK export tarifi yalnız gerçek arayüzü değiştiğinde güncellenir. Sonra sahibinin ilgili kontrolleri ve `sh scripts/check-maintenance.sh` çalıştırılır; yeni yolu yalnız mevcut checkout'ta değil, gereken bağımsız/temiz kaynak koşulunda da doğrula.
 
 ## `unsafe`
 
