@@ -224,6 +224,8 @@ pub(super) struct Stream {
     total_events: usize,
     total_output_items: usize,
     shape: ResponseShape,
+    usage: crate::ai::usage::Snapshot,
+    usage_coverage: bool,
     streamed: BTreeMap<usize, StreamedItem>,
     streamed_bytes: usize,
     finished: bool,
@@ -248,6 +250,8 @@ impl Stream {
             total_events: 0,
             total_output_items: 0,
             shape: ResponseShape::default(),
+            usage: crate::ai::usage::Snapshot::default(),
+            usage_coverage: true,
             streamed: BTreeMap::new(),
             streamed_bytes: 0,
             finished: false,
@@ -271,6 +275,7 @@ impl Stream {
     fn send(&mut self) -> Result<(), Failure> {
         self.active()?;
         self.shape = ResponseShape::default();
+        self.usage.complete = false;
         self.streamed.clear();
         self.streamed_bytes = 0;
         self.response_head = None;
@@ -452,6 +457,8 @@ impl Stream {
         let Some(Json::Array(output)) = response.get("output") else {
             return Err(fail(FailureKind::MalformedResponse));
         };
+        self.usage.openai(Some(response), true, self.usage_coverage);
+        self.usage_coverage = self.usage.complete;
         let output = self.completed_output(output)?;
         let mut queued = VecDeque::new();
         for item in &output {
@@ -729,14 +736,19 @@ impl Transport for Stream {
                     "response.completed" => self.completed(&event)?,
                     "response.failed" | "error" => {
                         let error = event.get("response").unwrap_or(&event);
+                        self.usage.openai(Some(error), false, self.usage_coverage);
                         return Err(network::provider_error(200, None, Some(error)));
                     }
-                    "response.incomplete" => return Err(fail(FailureKind::IncompleteResponse)),
+                    "response.incomplete" => {
+                        self.usage.openai(event.get("response"), false, self.usage_coverage);
+                        return Err(fail(FailureKind::IncompleteResponse));
+                    }
                     _ => {}
                 }
             }
         })();
         result.map_err(|failure| {
+            self.usage.complete = false;
             if failure.kind == FailureKind::ResourceLimit && self.shape.resource_limit.is_none() {
                 self.resource_limit("other", self.total_bytes, None);
             }
@@ -755,6 +767,9 @@ impl Transport for Stream {
             ("output", text(&response.to_text())),
         ]));
         self.budget()
+    }
+    fn usage(&self) -> crate::ai::usage::Snapshot {
+        self.usage.clone()
     }
     fn cancel(&mut self) -> Result<(), Failure> {
         self.finished = true;

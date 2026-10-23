@@ -184,7 +184,7 @@ impl App {
 
     /// Adds explicitly configured, account-authorized AI provider adapters.
     pub fn with_ai_backend(mut self, backend: ai::http::Backend) -> Self {
-        self.ai = Some(backend);
+        self.ai = Some(backend.with_usage_root(self.root.join("ai").join("usage")));
         self
     }
 

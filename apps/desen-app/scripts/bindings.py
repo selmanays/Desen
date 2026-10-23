@@ -32,6 +32,7 @@ def app(origin):
     ai_paths = {
         "ai-providers": ("get", "/app/v1/ai/providers"),
         "ai-connections": ("get", "/app/v1/ai/connections"),
+        "ai-usage": ("get", "/app/v1/ai/usage"),
         "ai-auth-start": ("post", "/app/v1/ai/auth"),
         "ai-auth-status": ("post", "/app/v1/ai/auth/{login}/status"),
         "ai-auth-cancel": ("post", "/app/v1/ai/auth/{login}/cancel"),

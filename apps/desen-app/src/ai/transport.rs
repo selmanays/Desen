@@ -99,6 +99,10 @@ pub trait Transport {
     fn next(&mut self) -> Result<Option<ProviderEvent>, Failure>;
     fn tool_result(&mut self, id: &str, response: &Json) -> Result<(), Failure>;
     fn cancel(&mut self) -> Result<(), Failure>;
+    /// Only actual metadata observed in this conversation; no account-wide estimates.
+    fn usage(&self) -> super::usage::Snapshot {
+        super::usage::Snapshot::default()
+    }
 }
 
 /// Explicit production default. It cannot claim a connected account, model,

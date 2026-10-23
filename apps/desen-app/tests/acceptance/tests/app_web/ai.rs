@@ -554,6 +554,124 @@ fn control_disabled(p: &Direct, label: &str) -> Option<String> {
     state(p.tree().node(&identity), "disabled").map(str::to_owned)
 }
 
+fn usage_reply(request: &desen_frame::HttpRequest, body: Json) -> Vec<desen_frame::Response> {
+    use desen_frame::{Header, Response, ResponsePart};
+    vec![
+        Response {
+            request: request.id,
+            part: ResponsePart::Head {
+                status: 200,
+                headers: vec![Header { name: "Content-Type".into(), value: "application/json".into() }],
+            },
+        },
+        Response { request: request.id, part: ResponsePart::Chunk { bytes: body.to_text().into_bytes() } },
+        Response { request: request.id, part: ResponsePart::End },
+    ]
+}
+
+fn usage_fixture() -> Json {
+    json::parse(
+        r#"{
+          "since-ms": 1000, "updated-ms": 2000,
+          "providers": [{
+            "provider": "chatgpt", "availability": "partial", "jobs": 2,
+            "reported-jobs": 1, "partial-jobs": 1,
+            "input-tokens": 120, "uncached-input-tokens": 80,
+            "output-tokens": 17, "cache-read-tokens": 40,
+            "cache-write-tokens": 0, "reasoning-tokens": 3,
+            "total-tokens": 137, "limits": [],
+            "usage-url": "https://chatgpt.com/settings/usage"
+          }, {
+            "provider": "claude", "availability": "unavailable", "jobs": 0,
+            "reported-jobs": 0, "partial-jobs": 0,
+            "input-tokens": null, "uncached-input-tokens": null,
+            "output-tokens": null, "cache-read-tokens": null,
+            "cache-write-tokens": null, "reasoning-tokens": null,
+            "total-tokens": null,
+            "limits": [{"connection": "fixture-claude-connection", "state": "warning",
+              "window": "five-hour", "utilization": 0.25,
+              "resets-at-ms": 3600000, "observed-at-ms": 2000}],
+            "usage-url": "https://claude.ai/settings/usage"
+          }]
+        }"#,
+    )
+    .unwrap()
+}
+
+#[test]
+fn usage_modal_fetches_the_authenticated_binding_without_changing_the_design_or_proposal() {
+    let mut p = launch(true);
+    press(&mut p, "Tokens & limits");
+    assert!(p.tree().nodes.values().any(|node| node.name == "No measured usage yet"));
+    press(&mut p, "Close usage");
+    generate(&mut p);
+    let before = document(&mut p);
+    let job = p.engine.state(ROOT, "aiJob").unwrap();
+    press(&mut p, "Tokens & limits");
+    assert!(p.cloud.as_ref().unwrap().requests.iter().any(|request| request.url.ends_with("/ai/usage")));
+    p.named_control("dialog", "Tokens & limits");
+    assert!(document(&mut p).same(&before));
+    assert!(p.engine.state(ROOT, "aiJob").unwrap().same(&job));
+    press(&mut p, "Close usage");
+    assert!(!p.tree().nodes.values().any(|node| node.role == "dialog" && node.name == "Tokens & limits"));
+    assert!(p.engine.state(ROOT, "aiJob").unwrap().same(&job));
+    press(&mut p, "Apply proposal");
+    assert!(!document(&mut p).same(&before), "the proposal still applies after inspecting usage");
+}
+
+#[test]
+fn usage_modal_keeps_reported_tokens_separate_from_absent_quota_and_unreported_tokens() {
+    let mut p = launch(true);
+    let trigger = p.named_control("button", "Tokens & limits");
+    let cloud = p.cloud.take().unwrap();
+    let out = click(&mut p, "Tokens & limits");
+    let get = request(&out, "/ai/usage");
+    respond(&mut p, usage_reply(&get, usage_fixture()));
+    p.named_control("dialog", "Tokens & limits");
+    let names = p.tree().nodes.values().map(|node| node.name.as_str()).collect::<Vec<_>>();
+    assert!(names.iter().any(|name| name.contains("137")), "reported total is not input plus cache twice");
+    assert!(names.iter().any(|name| name.contains("25%")), "a provider-reported window can be shown");
+    assert!(names.iter().any(|name| name.contains("Not reported")), "missing tokens remain unknown");
+    assert!(names.iter().any(|name| name.contains("Measured by Desen App")));
+    assert!(names.iter().any(|name| name.contains("Provider-reported limits")));
+    assert!(!names.iter().any(|name| name.contains("/app/v1/ai")), "transport routes stay in bindings");
+    p.save("ai-usage-modal-fixture");
+    let dialog = p.named_control("dialog", "Tokens & limits");
+    let scope = p.engine.identity(dialog).unwrap();
+    for shift in [false, false, false, false, true, true, true, true] {
+        p.key_with("Tab", Modifiers { shift, ..Modifiers::default() });
+        p.tick();
+        let focused = p.engine.focused().and_then(|id| p.engine.identity(id)).unwrap();
+        assert!(focused == scope || focused.starts_with(&format!("{scope}/")), "{focused}");
+    }
+    p.key_with("Escape", Modifiers::default());
+    p.tick();
+    assert!(!p.tree().nodes.values().any(|node| node.role == "dialog" && node.name == "Tokens & limits"));
+    assert_eq!(p.engine.focused(), Some(trigger), "closing restores focus to its real opener");
+    p.cloud = Some(cloud);
+}
+
+#[test]
+fn closing_usage_cancels_the_request_and_ignores_a_late_reply_after_reopening() {
+    let mut p = launch(true);
+    let before = document(&mut p);
+    let cloud = p.cloud.take().unwrap();
+    let old = request(&click(&mut p, "Tokens & limits"), "/ai/usage");
+    let closed = click(&mut p, "Close usage");
+    assert!(closed.requests.iter().any(|request| matches!(request,
+        desen_frame::Request::RequestCancel { id } | desen_frame::Request::HttpCancel { id }
+            if *id == old.id)));
+    let new = request(&click(&mut p, "Tokens & limits"), "/ai/usage");
+    assert_ne!(old.id, new.id);
+    respond(&mut p, usage_reply(&old, usage_fixture()));
+    assert_eq!(p.engine.state(ROOT, "aiUsage"), Some(Value::None));
+    respond(&mut p, usage_reply(&new, usage_fixture()));
+    assert_ne!(p.engine.state(ROOT, "aiUsage"), Some(Value::None));
+    p.named_control("dialog", "Tokens & limits");
+    assert!(document(&mut p).same(&before));
+    p.cloud = Some(cloud);
+}
+
 fn deliver(p: &mut Direct, bodies: Vec<MessageBody>) -> desen_frame::TickOutput {
     for body in bodies {
         p.t += 1.0;
@@ -664,6 +782,27 @@ fn first_automatic_status(p: &mut Direct) -> desen_frame::HttpRequest {
         .count();
     assert_eq!(count, 1, "one automatic status request after the interval, without Refresh status");
     request(&out, "/status")
+}
+
+#[test]
+fn usage_modal_keeps_automatic_generation_polling_and_completion_active() {
+    let mut p = queued_generation_for_polling();
+    let before = document(&mut p);
+    let lease = p.engine.state(ROOT, "aiLease").unwrap();
+    press(&mut p, "Tokens & limits");
+    p.named_control("dialog", "Tokens & limits");
+    let mut cloud = p.cloud.take().unwrap();
+    let poll = first_automatic_status(&mut p);
+    let replies = completed_status_response(&mut cloud, &poll);
+    respond(&mut p, replies);
+    assert!(completed(&mut p), "the editor receives completion while its visual panes are disabled");
+    assert!(p.engine.state(ROOT, "aiLease").unwrap().same(&lease));
+    assert!(document(&mut p).same(&before));
+    p.named_control("dialog", "Tokens & limits");
+    p.cloud = Some(cloud);
+    press(&mut p, "Close usage");
+    p.named_control("button", "Apply proposal");
+    press(&mut p, "Dismiss proposal");
 }
 
 fn completed_status_response(

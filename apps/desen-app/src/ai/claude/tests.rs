@@ -8,6 +8,9 @@ use std::thread;
 use super::*;
 use crate::ai::{EditorLease, Generation, Jobs, Limits, Phase, Scope, Start};
 
+#[path = "readiness_tests.rs"]
+mod readiness_tests;
+
 const OWNER: &str = "11111111111111111111111111111111";
 
 /// A disk-commit checkpoint: blocking it must not retain metadata's mutex.
@@ -736,11 +739,49 @@ fi
 account='"account":{"apiProvider":"firstParty"}'
 if [ "$mode" = sdk-billing ]; then account='"account":{"apiProvider":"firstParty","apiKeySource":"ANTHROPIC_API_KEY"}'; fi
 printf '{"type":"control_response","response":{"subtype":"success","request_id":"%s","response":{%s,%s}}}\n' "$id" "$models" "$account"
+ready=false
+status_id=
+reply_status() {
+  printf '{"type":"control_response","response":{"subtype":"success","request_id":"%s","response":{"mcpServers":[{"name":"desen","status":"connected","tools":[{"name":"desen_authoring"}]}]}}}\n' "$status_id"
+  status_id=
+}
+read_control_reply() {
+  while IFS= read -r reply; do
+    case "$reply" in
+      *'"subtype":"mcp_status"'*)
+        status_id=$(printf '%s' "$reply" | /usr/bin/sed -n 's/.*"request_id":"\([^"]*\)".*/\1/p')
+        if [ "$ready" = true ]; then reply_status; fi ;;
+      *'"type":"user"'*) exit 4 ;;
+      *) return 0 ;;
+    esac
+  done
+  exit 0
+}
+printf '%s\n' '{"type":"control_request","request_id":"mcp-init","request":{"subtype":"mcp_message","server_name":"desen","message":{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","clientInfo":{"name":"fixture","version":"1"},"capabilities":{}}}}}'
+read_control_reply
+printf '%s\n' '{"type":"control_request","request_id":"mcp-ready","request":{"subtype":"mcp_message","server_name":"desen","message":{"jsonrpc":"2.0","method":"notifications/initialized"}}}'
+read_control_reply
+printf '%s\n' '{"type":"control_request","request_id":"mcp-list","request":{"subtype":"mcp_message","server_name":"desen","message":{"jsonrpc":"2.0","id":2,"method":"tools/list"}}}'
+read_control_reply
+printf '%s\n' "$reply" > "$CLAUDE_CONFIG_DIR/tool-schema"
+ready=true
+if [ -n "$status_id" ]; then reply_status; fi
 IFS= read -r user || exit 0
 if [ "$mode" = prompt-boundary ]; then
   printf '%s\n' "$user" > "$CLAUDE_CONFIG_DIR/user-request"
 fi
 : > "$CLAUDE_CONFIG_DIR/generation-started"
+if [ "$mode" = usage-final ] || [ "$mode" = usage-partial ] || [ "$mode" = usage-error ]; then
+  for ignored in one two; do
+    printf '%s\n' '{"type":"assistant","message":{"id":"private-message-id","content":[],"usage":{"input_tokens":10,"output_tokens":999,"cache_read_input_tokens":20,"cache_creation_input_tokens":5,"private-note":"private-usage-value"}}}'
+  done
+  printf '%s\n' '{"type":"rate_limit_event","rate_limit_info":{"status":"allowed_warning","resetsAt":1893456000,"rateLimitType":"five_hour","utilization":0.75,"private-note":"private-limit-value"}}'
+  if [ "$mode" = usage-error ]; then
+    printf '%s\n' '{"type":"result","subtype":"error_during_execution","is_error":true,"usage":{"input_tokens":0,"output_tokens":0,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}'
+    exit 0
+  fi
+  if [ "$mode" = usage-partial ]; then exit 0; fi
+fi
 if [ "$mode" = generation-block ]; then while :; do /bin/sleep 1; done; fi
 if [ "$mode" = eof ]; then exit 0; fi
 case "$mode" in
@@ -751,18 +792,97 @@ case "$mode" in
     while IFS= read -r ignored; do :; done
     exit 0 ;;
 esac
-printf '%s\n' '{"type":"control_request","request_id":"mcp-init","request":{"subtype":"mcp_message","server_name":"desen","message":{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","clientInfo":{"name":"fixture","version":"1"},"capabilities":{}}}}}'
-IFS= read -r reply || exit 1
-printf '%s\n' '{"type":"control_request","request_id":"mcp-ready","request":{"subtype":"mcp_message","server_name":"desen","message":{"jsonrpc":"2.0","method":"notifications/initialized"}}}'
-IFS= read -r reply || exit 1
-printf '%s\n' '{"type":"control_request","request_id":"mcp-list","request":{"subtype":"mcp_message","server_name":"desen","message":{"jsonrpc":"2.0","id":2,"method":"tools/list"}}}'
-IFS= read -r reply || exit 1
-printf '%s\n' "$reply" > "$CLAUDE_CONFIG_DIR/tool-schema"
 request='{"api":1,"method":"apply","expected_revision":"2","commands":[{"op":"set","target":"pages/home.dsn#home@content.text.value","value":"After"}]}'
 if [ "$mode" = unsafe-id ]; then request='{"api":1,"id":1.0000000000000001,"method":"apply","expected_revision":"2","commands":[{"op":"set","target":"pages/home.dsn#home@content.text.value","value":"After"}]}'; fi
 printf '{"type":"control_request","request_id":"edit-one","request":{"subtype":"mcp_message","server_name":"desen","message":{"jsonrpc":"2.0","id":"rpc-😀","method":"tools/call","params":{"name":"desen_authoring","arguments":{"request":%s}}}}}\n' "$request"
 IFS= read -r reply || exit 1
 printf '%s\n' "$reply" > "$CLAUDE_CONFIG_DIR/tool-response"
-printf '%s\n' '{"type":"result","subtype":"success","is_error":false}'
+if [ "$mode" = usage-final ]; then
+  printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"usage":{"input_tokens":1000,"output_tokens":1000},"modelUsage":{"private-model-id":{"inputTokens":100,"outputTokens":40,"cacheReadInputTokens":200,"cacheCreationInputTokens":50,"costUSD":9,"private-note":"private-result-value"}}}'
+else
+  printf '%s\n' '{"type":"result","subtype":"success","is_error":false}'
+fi
 while IFS= read -r ignored; do :; done
 "##;
+
+fn measured_claude_usage(mode: &str) -> Json {
+    let fixture = Fixture::new(mode);
+    let connection = fixture.connected();
+    let mut transport = fixture.adapter.transport(OWNER, &connection).unwrap();
+    let jobs = Jobs::new(Limits { jobs: 2, jobs_per_scope: 2, steps: 32, bytes: 2 << 20 }).unwrap();
+    let scope = Scope::authenticated(OWNER, "usage-editor").unwrap();
+    let queued = jobs.start(&scope, request(&connection), &mut *transport).unwrap();
+    let status = jobs.run(&scope, &queued.id, "human-1", &mut *transport).unwrap();
+    crate::ai::http::test_status_json(status)
+}
+
+#[test]
+fn measured_usage_prefers_final_claude_model_totals_without_adding_assistant_placeholders() {
+    let status = measured_claude_usage("usage-final");
+    assert_eq!(status.get("phase"), Some(&text("completed")));
+    let usage = status.get("usage").expect("Actual SDK result usage must reach the job status");
+    assert_eq!(usage.get("availability"), Some(&text("available")));
+    for (key, expected) in [
+        ("input-tokens", 350),
+        ("uncached-input-tokens", 100),
+        ("output-tokens", 40),
+        ("cache-read-tokens", 200),
+        ("cache-write-tokens", 50),
+        ("total-tokens", 390),
+    ] {
+        assert_eq!(usage.get(key), Some(&Json::Number(expected as f64)), "{key}");
+    }
+    assert_eq!(usage.get("reasoning-tokens"), Some(&Json::Null));
+    assert!(!usage.to_text().contains("private-"));
+}
+
+#[test]
+fn measured_usage_deduplicates_claude_input_and_retains_real_limits_after_interruption() {
+    for mode in ["usage-partial", "usage-error"] {
+        let status = measured_claude_usage(mode);
+        assert_eq!(status.get("phase"), Some(&text("failed")));
+        let usage = status.get("usage").expect("Interrupted SDK usage remains partial and observable");
+        assert_eq!(usage.get("availability"), Some(&text("partial")));
+        for (key, expected) in [
+            ("input-tokens", 35),
+            ("uncached-input-tokens", 10),
+            ("cache-read-tokens", 20),
+            ("cache-write-tokens", 5),
+        ] {
+            assert_eq!(usage.get(key), Some(&Json::Number(expected as f64)), "{key}");
+        }
+        assert_eq!(usage.get("output-tokens"), Some(&Json::Null), "assistant output_tokens is a placeholder");
+        assert_eq!(usage.get("total-tokens"), Some(&Json::Null));
+        let Json::Array(limits) = usage.get("limits").unwrap() else { panic!("limit observations") };
+        assert_eq!(limits.len(), 1);
+        assert_eq!(limits[0].get("state"), Some(&text("warning")));
+        assert_eq!(limits[0].get("window"), Some(&text("five-hour")));
+        assert_eq!(limits[0].get("utilization"), Some(&Json::Number(0.75)));
+        assert_eq!(limits[0].get("resets-at-ms"), Some(&Json::Number(1893456000000.0)));
+        assert!(!usage.to_text().contains("private-"));
+    }
+    // Preserve observation time when concurrent jobs finish in reverse order.
+    let fixture = Fixture::new("success");
+    let store = crate::ai::usage::Store::new(fixture.root.join("usage"));
+    let observation = |state| {
+        object(vec![(
+            "rate_limit_info",
+            object(vec![("status", text(state)), ("rateLimitType", text("five_hour"))]),
+        )])
+    };
+    let mut old = crate::ai::usage::Snapshot::default();
+    old.observe_claude_limit(&observation("allowed"), "fixture-connection");
+    thread::sleep(Duration::from_millis(3));
+    let mut new = crate::ai::usage::Snapshot::default();
+    new.observe_claude_limit(&observation("rejected"), "fixture-connection");
+    let new_json = new.json();
+    store.record(OWNER, "new-job", Provider::Claude, &new);
+    store.record(OWNER, "old-job-finishing-later", Provider::Claude, &old);
+    let overview = store.overview(OWNER).unwrap();
+    let Some(Json::Array(providers)) = overview.get("providers") else { panic!("provider usage") };
+    assert_eq!(
+        providers[0].get("limits"),
+        new_json.get("limits"),
+        "completion order must not replace newer observations"
+    );
+}

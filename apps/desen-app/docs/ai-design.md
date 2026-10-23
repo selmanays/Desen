@@ -7,6 +7,18 @@ work: open
 
 # AI ile tasarım
 
+Desen App, seçilen bağlı hesap/model ile açık projenin kaynağından ayrı bir tasarım önerisi üretir. Arayüz sıradan Desen ile yazılır; sağlayıcı işlemleri contract ve binding üzerinden App backend’ine gider.
+
+## 23 Ekim güncel çalışma
+
+App backend ve tüketici arayüzü 0.3.0 aynı 8000’de çalışıyor; SDK 0.2.0 değişmedi. Normal panic=abort 99cb0965 [derlemesi](../artifacts/ai-design-migration/provider-failures/usage-readiness-combined-1/runtime/manifest.json) ve [etkinleştirmesi](../artifacts/ai-design-migration/provider-failures/usage-readiness-activation-1/activation.json) ayrı kanıttır. 155 backend ve 17 AI UI testi geçti; son yayımlanmış kaynakla tam App kapısı sürüyor.
+
+Sonnet gerçek panelde iki işi geçti: mevcut formda dört metin iyileştirmesi r11’e kaydedildi; ayrı boş page-3’te 390×844 Screen kökü, iki giriş alanı, mavi düğme ve kayıt bağlantılı mobil form sıfırdan oluşturulup r13’e kaydedildi. İkisinde de App Apply → Saved → fresh reopen doğrulandı; önceki Google sayfası byte eşit kaldı ([iyileştirme](../artifacts/ai-design-migration/provider-failures/usage-readiness-sonnet-live-1/ui-receipt.json), [boş sayfadan tasarım](../artifacts/ai-design-migration/provider-failures/usage-readiness-sonnet-fresh-live-1/ui-durable-receipt.json)). GPT-6.1-Sol aynı panelde iki alt bağlantı metnini değiştirdi; Apply → Saved → fresh reopen geçti ([gerçek koşu](../artifacts/ai-design-migration/provider-failures/usage-chatgpt-live-1/ui-receipt.json)). Bunlar üç gerçek başarılı koşudur; bütün istem/model güvenilirliği veya insan kabulü değildir.
+
+[Token penceresi](ai-usage.md) gerçek App kontrolleriyle tamamlandı: r1807’deki kısmi taslaktan 436 kalan UI adımı, Save/r2124, Publish 0.3.0 ve yayın sürümünün Save/r2125 kaydı. Sonraki 23 adım yalnız Page/Template seçimi yaptı; taze kaynak eşitliği geçti. Developer check/register/normal pull sonrası 53 tüketici dosyası yayımla byte eşit, eski 27 binding korunup yalnız ai-usage eklendi ([teslim](../artifacts/ai-design-migration/ai-usage-modal-install-1/installation.json)). Sunucu yeniden başlamadan browser reload ile canlı Tokens & limits açıldı; gerçek iki sağlayıcı ölçümü, Refresh ve Close/reopen görüldü ([canlı ekran](../artifacts/ai-design-migration/ai-usage-modal-install-1/live-ui.json)). Designer history’ye veya tüketici tasarımına elle yazılmadı.
+
+[Genel MCP hazırlık kapısı](decisions/claude-tool-readiness.md), initialize yanıtını gerçek araç hazırlığından ayırır; süre bütçesi artırılmaz. Sonnet’in eski-paket araçsız invalid-proposal sonucu ayrı korunur. Google logosu 92 boyut/500 ağırlıkta altı ayrı renkli metin Thing’idir; image/SVG/path değildir ([kaynak kesiti](../artifacts/ai-design-migration/provider-failures/google-logo-audit-1/receipt.json)). Yeni seçim kısıtı veya proje bağlamı yeteneği eklenmedi; mevcut kapsam aşağıdadır.
+
 22 Ekim taşımasında mevcut App hesap projesi genel kontrollerle düzenlendi; gerçek Save `r0000000000001797`, yeni oturumda yeniden açma ve Publish `desen/playground@0.2.0` geçti. Yayın manifest'i ayrıca Save ile `r0000000000001798` oldu. Normal check/register/pull sonrası tüketici 51 yayımlanmış dosyayla byte eşit; 27 action binding'inin hash'i değişmedi, designer history tüketiciye girmedi. Yayın archive SHA-256: `0198668f2392ec6d9fe765b34bcdbd21168d8796bdec3352b97716bc1c1cb0e7`. Portföy taşıma kanıtındaki `after-source-receipt.json` ve `normal-pull-receipt.json` bu sonucu kaydeder; önceki 1397 history metadata kaydı ve yayın hedefleri korunmuştur. Önceki kayıtlı r1397’nin 37 kaynak dosyası ayrıca önce/sonra byte eşit doğrulandı; bütün eski revision/object kaynaklarının anlamsal zincir denetimi yapılmış sayılmaz.
 
 Gerçek authoring/Save/Publish uyumlu primary `0.1` araçlarıyla yapıldı. Ayrı olarak SDK `0.2.0` yeni pin'den kuruldu ve bootstrap verify geçti (source `6c87ff8c…`, installed `cef6208f…`); 51 dosyalı [aday](../artifacts/ai-design-migration/README.md) ve 27 binding yeni CLI `0.2.0` ile [sıfır diagnostic](../artifacts/ai-design-migration/proposal-check/result.json) verdi. Yeni SDK ile ayrı AI UI koşusu 13/13, kendi tam App kapısı üçüncü koşusunda 347 Rust testiyle geçti (10 ignored, hata yok, check: ok). [App’e ait kabul manifesti](../artifacts/ai-design-migration/acceptance/manifest.json) logları, 155 kaynak kimliğini ve test programlarını korur. Bunlar normal ürün runtime’ı veya canlı sağlayıcı kabulü değildir. Adayın `0.1.1` manifest'i tarihli hazırlık girdisi olarak korunur; normal pull ile gelen tüketici `0.2.0`'dır.
@@ -45,9 +57,15 @@ Queued/running iş iki saniyede bir mevcut revision ile sorgulanır. Açık bir 
 
 Üretim ayrı öneridir; belgeyi değiştirmez. Apply canonical dosyalar, page, seçim, revision ve editor kimliğini yeniden denetler. Edit/Undo ile aynı görünen kaynağa dönmek veya sürükleme/resize/rotate sürmesi eski öneriyi geçerli yapmaz. Typed source girdileri genel parser'dan geçer; ordinary komutlar atomik run-commands ile denetlenir. Kabul edilen öneri tek document history adımıdır; Undo önceki belgeyi geri getirir. Hesap Save ve kalıcı history ayrı gerçek işlemlerdir.
 
+## Bağlamın sınırı
+
+Model, iş başında açık projenin gizli yol bileşenleri filtrelenmiş canonical kaynak dosyalarını, etkin page/seçimi ve revision bilgisini alır; yalnız seçili Thing gönderilmez. Private Session üzerinde genel Desen authoring araçlarıyla inspect/check/preview/apply yapar. Kabul edilmiş işlemler tekrar oynatılarak ayrı öneri oluşturulur; gerçek belge yalnız App Apply ile değişir. Seçim bağlamdır, yalnız o alt ağaca yazma izni sınırı değildir.
+
+Bu bağlam otomatik canvas ekran görüntüsü, settled render ölçümü, proje history’si, diğer hesap projeleri veya eski sohbet belleği içermez. Bütün dosyalara erişim kusursuz anlama garantisi değildir; mevcut byte/adım/süre sınırları geçerlidir. Bu aşama yeni seçim kısıtı veya bağlam yeteneği eklemez.
+
 ## Binding ve teslim
 
-13 AI action: providers, connections, auth-start/status/cancel, disconnect, editor-open/renew/close, start/status/cancel/release. Ayrı backend/binding eşlemesi App'e aittir; gerçek host izinleri üretimden önce tekrar doğrulanır. AI hata eşlemesi 400/409, 401, 403, 404, 413, 429 ve 502/503/504'ü kapsar; bağlantı hatası sahte hesap veya model üretmez.
+14 AI action: providers, connections, auth-start/status/cancel, disconnect, editor-open/renew/close, start/status/cancel/release ve ai-usage. Ayrı backend/binding eşlemesi App'e aittir; gerçek host izinleri üretimden önce tekrar doğrulanır. AI hata eşlemesi 400/409, 401, 403, 404, 413, 429 ve 502/503/504'ü kapsar; bağlantı hatası sahte hesap veya model üretmez.
 
 Mevcut ExportLink ve system.file.save(url:...) indirmesi, native/iOS yayın hedefleri ve bütün eski kaynaklar korunur. Öneri tüketici klasörüne elle yazılmaz. Genel authoring kontrolleriyle mevcut hesap projesine uygulanır; Save makbuzu ve fresh reopen eşitliği doğrulanır. Sonra [gerçek Publish ve normal pull](publishing.md) kullanılır. Yeni SDK gerekiyorsa yeni pin kurulur; kurulu SDK düzenlenmez. Designer history tüketiciye taşınmaz veya elle birleştirilmez.
 

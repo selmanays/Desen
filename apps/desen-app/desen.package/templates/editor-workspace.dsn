@@ -436,6 +436,7 @@ thing editor-workspace
   structure.template: true
   structure.parameters: {
     $initialDocument: desen::Package,
+    $interactionEnabled: boolean = true,
     $aiEnabled: boolean = false,
     $aiAuthBusy: boolean = false,
     $aiAuthCancelling: boolean = false,
@@ -475,6 +476,7 @@ thing editor-workspace
   ]
 
   thing sidebar
+    existence.enabled: $interactionEnabled
     geometry.size.width: 240
     geometry.size.height: fill
     appearance.fill.color: #F7F7F7
@@ -817,6 +819,7 @@ thing editor-workspace
         structure.each: $layerRows as $layer key $layer.id
 
   thing stage
+    existence.enabled: $interactionEnabled
     geometry.size: fill
     layout.flow: overlay
     appearance.clipping: true
@@ -1148,6 +1151,7 @@ thing editor-workspace
     subject: $source
     taken: $taken
     texts: $texts
+    existence.enabled: $interactionEnabled
     existence.mounted: $picked != none
     geometry.size.height: fill
     events.on.edit: [

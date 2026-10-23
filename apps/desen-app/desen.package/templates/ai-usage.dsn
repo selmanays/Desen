@@ -1,0 +1,311 @@
+thing ai-usage
+  geometry.size.width: $width
+  geometry.size.height: $height
+  layout.distribution.gap: 20
+  layout.distribution.padding: 24
+  appearance.fill.color: #FFFFFF
+  appearance.border.width: 1
+  appearance.border.color: #E4E7EC
+  appearance.border.radius: 16
+  interaction.pointer.click: stop
+  interaction.keyboard.key("Escape"): [
+    emit close,
+    stop,
+    prevent,
+  ]
+  interaction.keyboard.shortcut("mod+shift+z"): [
+    stop,
+    prevent,
+  ]
+  interaction.keyboard.shortcut("mod+y"): [
+    stop,
+    prevent,
+  ]
+  interaction.keyboard.shortcut("mod+z"): [
+    stop,
+    prevent,
+  ]
+  interaction.focus.focusable: true
+  interaction.focus.focus-scope.trap: true
+  state.derived: { $since = $data.since-ms == none ? none : time-parts(time("1970-01-01T00:00:00Z") + $data.since-ms * 1ms, utc), $updated = $data.updated-ms == none ? none : time-parts(time("1970-01-01T00:00:00Z") + $data.updated-ms * 1ms, utc) }
+  events.custom: [close, refresh]
+  accessibility.role: dialog
+  accessibility.label: "Tokens & limits"
+  lifecycle.appear: focus self
+  structure.template: true
+  structure.parameters: {
+    $busy: boolean = false,
+    $data: AiUsageOverview?,
+    $error: text?,
+    $width: number = 720,
+    $height: number = 760,
+  }
+  structure.example: [
+    { name: loading, arguments: { busy: true } },
+    { name: error, arguments: { error: "Usage could not be loaded. Try again." } },
+    {
+      name: empty,
+      arguments: {
+        data: { since-ms: none, updated-ms: none, providers: [] },
+      },
+    },
+  ]
+
+  thing header
+    geometry.size.width: fill
+    layout.flow: horizontal
+    layout.distribution.gap: 12
+    layout.distribution.alignment: center
+
+    thing heading
+      geometry.size.width: fill
+      layout.distribution.gap: 4
+
+      thing title
+        content.text.value: "Tokens & limits"
+        content.text.weight: 600
+        content.text.size: 22
+        content.text.fill: #101828
+
+      thing subtitle
+        geometry.size.width: fill
+        content.text.value: "Your activity in Desen App, with provider limits shown separately."
+        content.text.size: 12
+        content.text.fill: #667085
+
+    thing close
+      label: "Close usage"
+      events.on.press: emit close
+      structure.instance: tool-button
+
+  thing body
+    geometry.size: fill
+    layout.distribution.gap: 16
+    scroll.scrollable: true
+    scroll.axis: vertical
+
+    thing scope
+      geometry.size.width: fill
+      layout.distribution.gap: 6
+      layout.distribution.padding: 12
+      appearance.fill.color: #F2F4F7
+      appearance.border.radius: 8
+
+      thing title
+        content.text.value: "Measured by Desen App"
+        content.text.weight: 600
+        content.text.size: 12
+        content.text.fill: #344054
+
+      thing since
+        geometry.size.width: fill
+        content.text.value: $since == none ? "Collection start: Not reported" : "Collected since {$since.year}-{$since.month}-{$since.day} {$since.hour}:{$since.minute} UTC"
+        content.text.size: 11
+        content.text.fill: #475467
+
+      thing explanation
+        geometry.size.width: fill
+        content.text.value: "Only usage reported for jobs in this App is counted. This is not your account-wide subscription usage or remaining allowance."
+        content.text.size: 11
+        content.text.fill: #667085
+
+    thing loading
+      existence.mounted: $busy
+      content.text.value: $data == none ? "Loading usage…" : "Refreshing usage…"
+      content.text.size: 12
+      content.text.fill: #175CD3
+      accessibility.role: status
+      accessibility.label: $data == none ? "Loading usage…" : "Refreshing usage…"
+
+    thing error
+      existence.mounted: $error != none
+      geometry.size.width: fill
+      layout.distribution.padding: 12
+      appearance.fill.color: #FEF3F2
+      appearance.border.radius: 8
+      content.text.value: $error ?? ""
+      content.text.size: 12
+      content.text.fill: #B42318
+      accessibility.role: alert
+      accessibility.label: $error ?? ""
+
+    thing empty
+      existence.mounted: not $busy and $error == none and $data != none and count($data.providers) == 0
+      geometry.size.width: fill
+      content.text.value: "No measured usage yet"
+      content.text.weight: 600
+      content.text.size: 13
+      content.text.fill: #344054
+      accessibility.label: "No measured usage yet"
+
+    thing providers
+      existence.mounted: $data != none
+      geometry.size.width: fill
+      layout.flow: $width < 600 ? vertical : horizontal
+      layout.distribution.gap: 16
+
+      thing provider
+        geometry.size.width: fill
+        layout.distribution.gap: 14
+        layout.distribution.padding: 16
+        appearance.fill.color: #FFFFFF
+        appearance.border.width: 1
+        appearance.border.color: #E4E7EC
+        appearance.border.radius: 12
+        state.derived: { $usage = find($data.providers ?? [], $entry -> $entry.provider == $provider) }
+        accessibility.role: group
+        accessibility.label: $provider == chatgpt ? "ChatGPT usage" : "Claude usage"
+        structure.each: [chatgpt, claude] as $provider
+
+        thing header
+          geometry.size.width: fill
+          layout.flow: horizontal
+          layout.distribution.gap: 8
+          layout.distribution.alignment: center
+
+          thing title
+            geometry.size.width: fill
+            content.text.value: $provider == chatgpt ? "ChatGPT" : "Claude"
+            content.text.weight: 600
+            content.text.size: 16
+            content.text.fill: #101828
+
+          thing badge
+            layout.distribution.padding: 6
+            appearance.fill.color: $usage.availability == available ? #ECFDF3 : $usage.availability == partial ? #FFFAEB : #F2F4F7
+            appearance.border.radius: 6
+            content.text.value: $usage.availability == available ? "Reported" : $usage.availability == partial ? "Partial report" : "Not reported"
+            content.text.weight: 600
+            content.text.size: 10
+            content.text.fill: $usage.availability == available ? #027A48 : $usage.availability == partial ? #B54708 : #667085
+
+        thing coverage
+          geometry.size.width: fill
+          content.text.value: $usage == none ? "No token measurements reported." : "{$usage.reported-jobs} of {$usage.jobs} jobs reported usage · {$usage.partial-jobs} partial"
+          content.text.size: 11
+          content.text.fill: #667085
+
+        thing metrics
+          geometry.size.width: fill
+          layout.distribution.gap: 8
+
+          thing metric
+            geometry.size.width: fill
+            layout.flow: horizontal
+            layout.distribution.gap: 8
+            layout.distribution.alignment: center
+            structure.each: [
+              { label: "Input tokens", value: $usage.input-tokens },
+              { label: "Output tokens", value: $usage.output-tokens },
+              { label: "Total tokens", value: $usage.total-tokens },
+              { label: "Uncached input", value: $usage.uncached-input-tokens },
+              { label: "Cache read", value: $usage.cache-read-tokens },
+              { label: "Cache write", value: $usage.cache-write-tokens },
+              { label: "Reasoning output", value: $usage.reasoning-tokens },
+            ] as $metric key $metric.label
+
+            thing label
+              geometry.size.width: fill
+              content.text.value: $metric.label
+              content.text.size: 12
+              content.text.fill: #475467
+
+            thing value
+              content.text.value: $metric.value == none ? "Not reported" : "{$metric.value}"
+              content.text.weight: 600
+              content.text.size: 12
+              content.text.fill: $metric.value == none ? #98A2B3 : #101828
+              accessibility.label: $metric.value == none ? "{$metric.label}: Not reported" : "{$metric.label}: {$metric.value}"
+
+        thing semantics
+          geometry.size.width: fill
+          content.text.value: "Input includes cache reads and writes. Reasoning is part of output. These subsets are not added to totals again."
+          content.text.size: 10
+          content.text.fill: #667085
+
+        thing limits
+          geometry.size.width: fill
+          layout.distribution.gap: 8
+          layout.distribution.padding: 12
+          appearance.fill.color: #F9FAFB
+          appearance.border.radius: 8
+
+          thing title
+            content.text.value: "Provider-reported limits"
+            content.text.weight: 600
+            content.text.size: 12
+            content.text.fill: #344054
+
+          thing empty
+            existence.mounted: count($usage.limits ?? []) == 0
+            geometry.size.width: fill
+            content.text.value: "Not reported"
+            content.text.size: 11
+            content.text.fill: #667085
+
+          thing observation
+            geometry.size.width: fill
+            layout.distribution.gap: 4
+            state.derived: { $reset = $limit.resets-at-ms == none ? none : time-parts(time("1970-01-01T00:00:00Z") + $limit.resets-at-ms * 1ms, utc), $observed = time-parts(time("1970-01-01T00:00:00Z") + $limit.observed-at-ms * 1ms, utc) }
+            structure.each: $usage.limits ?? [] as $limit key join([$limit.connection, $limit.window == none ? "" : "{$limit.window}"], ":")
+
+            thing window
+              geometry.size.width: fill
+              content.text.value: match $limit.window {
+                five-hour: "5-hour window",
+                seven-day: "7-day window",
+                seven-day-opus: "7-day Opus window",
+                seven-day-sonnet: "7-day Sonnet window",
+                overage: "Overage",
+                _: "Provider limit",
+              }
+              content.text.weight: 600
+              content.text.size: 11
+              content.text.fill: #344054
+
+            thing state
+              geometry.size.width: fill
+              content.text.value: $limit.state == limited ? "Limited" : $limit.state == warning ? "Approaching limit" : "Within limit"
+              content.text.size: 11
+              content.text.fill: $limit.state == limited ? #B42318 : $limit.state == warning ? #B54708 : #027A48
+
+            thing utilization
+              content.text.value: $limit.utilization == none ? "Utilization: Not reported" : "Utilization: {round($limit.utilization * 100)}%"
+              content.text.size: 11
+              content.text.fill: #475467
+
+            thing reset
+              geometry.size.width: fill
+              content.text.value: $reset == none ? "Reset: Not reported" : "Resets {$reset.year}-{$reset.month}-{$reset.day} {$reset.hour}:{$reset.minute} UTC"
+              content.text.size: 10
+              content.text.fill: #667085
+
+            thing observed
+              geometry.size.width: fill
+              content.text.value: "Observed {$observed.year}-{$observed.month}-{$observed.day} {$observed.hour}:{$observed.minute} UTC"
+              content.text.size: 10
+              content.text.fill: #667085
+
+        thing provider-link
+          label: $provider == chatgpt ? "Open ChatGPT usage" : "Open Claude usage"
+          existence.mounted: $usage != none and starts-with($usage.usage-url, "https://")
+          events.on.press: if $usage != none and starts-with($usage.usage-url, "https://") then open url $usage.usage-url
+          structure.instance: tool-button
+
+  thing footer
+    geometry.size.width: fill
+    layout.flow: horizontal
+    layout.distribution.gap: 12
+    layout.distribution.alignment: center
+
+    thing updated
+      geometry.size.width: fill
+      content.text.value: $updated == none ? "Updated: Not reported" : "Updated {$updated.year}-{$updated.month}-{$updated.day} {$updated.hour}:{$updated.minute} UTC"
+      content.text.size: 10
+      content.text.fill: #667085
+
+    thing refresh
+      enabled: not $busy
+      label: "Refresh usage"
+      events.on.press: emit refresh
+      structure.instance: tool-button

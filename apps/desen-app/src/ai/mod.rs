@@ -12,6 +12,7 @@ mod lease;
 pub mod openai;
 pub mod providers;
 mod transport;
+pub mod usage;
 mod worker;
 
 #[cfg(test)]
@@ -168,6 +169,7 @@ pub struct Status {
     pub progress: Option<String>,
     pub proposal: Option<Proposal>,
     pub failure: Option<Failure>,
+    pub usage: Option<usage::Snapshot>,
 }
 
 struct Job {
@@ -264,6 +266,7 @@ impl Drop for Running<'_> {
 /// worker's stack. The network adapter never runs under the shared metadata lock.
 #[derive(Clone)]
 pub struct Jobs {
+    usage: Option<Arc<usage::Store>>,
     inner: Arc<Mutex<BTreeMap<String, Job>>>,
     limits: Limits,
 }
@@ -279,7 +282,7 @@ impl Jobs {
         {
             return Err(Failure::new(FailureKind::InvalidRequest));
         }
-        Ok(Self { inner: Arc::new(Mutex::new(BTreeMap::new())), limits })
+        Ok(Self { inner: Arc::new(Mutex::new(BTreeMap::new())), limits, usage: None })
     }
 
     pub fn start(
@@ -322,6 +325,7 @@ impl Jobs {
             progress: None,
             proposal: None,
             failure: None,
+            usage: None,
         };
         jobs.insert(
             id,
@@ -471,12 +475,18 @@ impl Jobs {
                 result = Err(Failure::new(FailureKind::ResourceLimit));
             }
         }
+        let measured_usage = transport.usage();
         if result.is_err() || cancelled.load(Ordering::Acquire) || scope.is_cancelled() {
             let _ = transport.cancel();
+        }
+        // Collection owns no project handle and never holds job metadata during disk I/O.
+        if let Some(store) = &self.usage {
+            store.record(&scope.account, id, provider, &measured_usage);
         }
         let mut jobs = self.inner.lock().map_err(|_| Failure::new(FailureKind::Unavailable))?;
         let job = owned(&mut jobs, scope, id)?;
         job.worker_active = false;
+        job.status.usage = Some(measured_usage);
         cancel_revoked(job);
         if !cancelled.load(Ordering::Acquire) && job.status.phase == Phase::Running {
             match result {

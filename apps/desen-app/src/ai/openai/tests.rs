@@ -2167,3 +2167,155 @@ fn true_stream_eof_keeps_the_real_http_status_and_request_id() {
     assert_eq!(failure.request_id.as_deref(), Some("req_fixture_eof"));
     assert_eq!(failure.provider_code, None);
 }
+
+fn usage_response(output: Vec<Json>, usage: Option<Json>) -> String {
+    let mut response = vec![("status", text("completed")), ("output", Json::Array(output))];
+    if let Some(usage) = usage {
+        response.push(("usage", usage));
+    }
+    event_stream(object(vec![("type", text("response.completed")), ("response", object(response))]))
+}
+
+fn usage_report(input: u64, output: u64, cached: u64, writes: u64, reasoning: u64) -> Json {
+    object(vec![
+        ("input_tokens", number(input)),
+        ("output_tokens", number(output)),
+        ("total_tokens", number(input + output)),
+        (
+            "input_tokens_details",
+            object(vec![("cached_tokens", number(cached)), ("cache_write_tokens", number(writes))]),
+        ),
+        ("output_tokens_details", object(vec![("reasoning_tokens", number(reasoning))])),
+        ("private-metadata", text("private-provider-marker")),
+    ])
+}
+
+fn usage_job(fixture: &Fixture, connection: &str) -> Json {
+    let mut transport = fixture.adapter.transport(OWNER, connection).unwrap();
+    let jobs =
+        crate::ai::Jobs::new(crate::ai::Limits { jobs: 2, jobs_per_scope: 2, steps: 32, bytes: 2 << 20 })
+            .unwrap();
+    let scope = crate::ai::Scope::authenticated(OWNER, "usage-editor").unwrap();
+    let request = crate::ai::Start {
+        connection: connection.into(),
+        model: "listed-model".into(),
+        prompt: "private-designer-marker".into(),
+        live_revision: "human-1".into(),
+        files: object(vec![
+            (
+                "package.dsn",
+                text(
+                    "desen 1\n\npackage fixture/usage\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: home\n",
+                ),
+            ),
+            (
+                "pages/home.dsn",
+                text(
+                    "page home\n\nthing home\n  geometry.size.width: 320\n  geometry.size.height: 240\n  structure.screen: true\n  content.text.value: \"Before\"\n",
+                ),
+            ),
+        ]),
+        page: Some("pages/home.dsn".into()),
+        selection: Some("pages/home.dsn#home".into()),
+    };
+    let queued = jobs.start(&scope, request, &mut *transport).unwrap();
+    let status = jobs.run(&scope, &queued.id, "human-1", &mut *transport).unwrap();
+    crate::ai::http::test_status_json(status)
+}
+
+fn usage_apply() -> Json {
+    custom_raw_call(
+        "private-usage-call",
+        "{\"api\":1,\"method\":\"apply\",\"expected_revision\":\"2\",\"commands\":[{\"op\":\"set\",\"target\":\"pages/home.dsn#home@content.text.value\",\"value\":\"After\"}]}",
+    )
+}
+
+#[test]
+fn measured_usage_sums_actual_response_turns_without_counting_cached_tokens_twice() {
+    let fixture = Fixture::new();
+    let connection = fixture.connected();
+    fixture.script.streams.lock().unwrap().extend([
+        usage_response(vec![usage_apply()], Some(usage_report(100, 20, 60, 10, 5))),
+        usage_response(vec![], Some(usage_report(40, 10, 20, 0, 2))),
+    ]);
+    let status = usage_job(&fixture, &connection);
+    assert_eq!(status.get("phase"), Some(&text("completed")));
+    let usage = status.get("usage").expect("Real response usage must reach the job status");
+    assert_eq!(usage.get("availability"), Some(&text("available")));
+    for (key, expected) in [
+        ("input-tokens", 140),
+        ("uncached-input-tokens", 50),
+        ("output-tokens", 30),
+        ("cache-read-tokens", 80),
+        ("cache-write-tokens", 10),
+        ("reasoning-tokens", 7),
+        ("total-tokens", 170),
+    ] {
+        assert_eq!(usage.get(key), Some(&number(expected)), "{key}");
+    }
+    assert!(!usage.to_text().contains("private-"));
+    assert_eq!(
+        fixture
+            .script
+            .calls
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|request| request.url == network::RESPONSES)
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn measured_usage_keeps_reported_turns_partial_after_eof_failure_or_missing_metadata() {
+    for kind in ["eof", "failed", "malformed", "absent"] {
+        let fixture = Fixture::new();
+        let connection = fixture.connected();
+        let second = match kind {
+            "eof" => String::new(),
+            "failed" => event_stream(object(vec![
+                ("type", text("response.failed")),
+                (
+                    "response",
+                    object(vec![
+                        ("status", text("failed")),
+                        (
+                            "error",
+                            object(vec![
+                                ("code", text("server_error")),
+                                ("message", text("private-error-marker")),
+                            ]),
+                        ),
+                        ("usage", usage_report(40, 3, 20, 0, 1)),
+                    ]),
+                ),
+            ])),
+            "malformed" => usage_response(
+                vec![],
+                Some(object(vec![
+                    ("input_tokens", Json::Number(-1.0)),
+                    ("output_tokens", number(10)),
+                    ("total_tokens", number(9)),
+                ])),
+            ),
+            _ => usage_response(vec![], None),
+        };
+        fixture
+            .script
+            .streams
+            .lock()
+            .unwrap()
+            .extend([usage_response(vec![usage_apply()], Some(usage_report(100, 20, 60, 10, 5))), second]);
+        let status = usage_job(&fixture, &connection);
+        assert_eq!(
+            status.get("phase"),
+            Some(&text(if matches!(kind, "eof" | "failed") { "failed" } else { "completed" }))
+        );
+        let usage = status.get("usage").expect("Failed jobs retain real reported usage");
+        assert_eq!(usage.get("availability"), Some(&text("partial")), "{kind}");
+        assert_eq!(usage.get("input-tokens"), Some(&number(if kind == "failed" { 140 } else { 100 })));
+        assert_eq!(usage.get("output-tokens"), Some(&number(if kind == "failed" { 23 } else { 20 })));
+        assert!(!usage.to_text().contains("private-"));
+    }
+}

@@ -420,6 +420,7 @@ pub fn bindings(archive: &[u8]) -> Option<Vec<u8>> {
         ("publication-archive", "get", "/app/v1/publications/{owner}/{name}/{version}/archive-file"),
         ("ai-providers", "get", "/app/v1/ai/providers"),
         ("ai-connections", "get", "/app/v1/ai/connections"),
+        ("ai-usage", "get", "/app/v1/ai/usage"),
         ("ai-auth-start", "post", "/app/v1/ai/auth"),
         ("ai-auth-status", "post", "/app/v1/ai/auth/{login}/status"),
         ("ai-auth-cancel", "post", "/app/v1/ai/auth/{login}/cancel"),

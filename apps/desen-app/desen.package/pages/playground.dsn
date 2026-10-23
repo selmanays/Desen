@@ -9,14 +9,18 @@ thing playground
   geometry.size.height: $height ?? self.responsive.viewport.height
   layout.flow: horizontal
   appearance.fill.color: #FFFFFF
-  interaction.keyboard.key("Escape"): if $newProjectOpen then [
+  interaction.keyboard.key("Escape"): if $aiUsageOpen then [
+    emit ai-usage-close,
+    stop,
+    prevent,
+  ] else if $newProjectOpen then [
     set $newProjectOpen = false,
     set $projectError = none,
     prevent,
   ]
-  interaction.keyboard.shortcut("mod+shift+z"): if $newProjectOpen then prevent
-  interaction.keyboard.shortcut("mod+y"): if $newProjectOpen then prevent
-  interaction.keyboard.shortcut("mod+z"): if $newProjectOpen then prevent
+  interaction.keyboard.shortcut("mod+shift+z"): if $newProjectOpen or $aiUsageOpen then prevent
+  interaction.keyboard.shortcut("mod+y"): if $newProjectOpen or $aiUsageOpen then prevent
+  interaction.keyboard.shortcut("mod+z"): if $newProjectOpen or $aiUsageOpen then prevent
   // $document is the open project's document (05 §15.9). It starts as its type's zero value (05 §2.3), an empty
   // package with no pages, and stays so until the editor opens a project or starts a new one (08 §8.11); otherwise the
   // editor changes it only by running its commands (run-command, 08 §8.1 item 1). $identity is the package identity a
@@ -47,6 +51,11 @@ thing playground
     $resetHistory: boolean = true,
     $identity: text = "desen/project-1",
     $account: User?,
+    $aiUsageOpen: boolean = false,
+    $aiUsageRequest: handle<AiUsageOverview>?,
+    $aiUsageAccount: text?,
+    $aiUsage: AiUsageOverview?,
+    $aiUsageError: text?,
     $aiProviders: list<AiProviderStatus> = [],
     $aiConnections: list<AiConnection> = [],
     $aiLogin: AiLogin?,
@@ -131,6 +140,8 @@ thing playground
   // then the slots, each key row after its path's written members and pending rows. A row's id is its key text; a key
   // row's is its path and key form.
   state.derived: {
+    $aiUsageWidth: number = min(760, max(0, ($width ?? self.responsive.viewport.width) - 48)),
+    $aiUsageHeight: number = min(800, max(0, ($height ?? self.responsive.viewport.height) - 48)),
     $aiChosenConnection = find($aiConnections, $connection -> $connection.id == $aiConnection),
     $aiChosenModel = $aiChosenConnection == none ? none : find($aiChosenConnection.models, $model -> $model.id == $aiModel),
     $projectBusy: boolean = $writing != none or $reading != none or $cloudReading != none or $creating != none or $publishing != none,
@@ -216,10 +227,31 @@ thing playground
     ],
   ]
   events.on.ai-disconnect-now: if $aiDisconnectConnection == event.connection and $aiDisconnecting == none then set $aiDisconnecting = invoke ai-disconnect(connection: event.connection)
+  events.on.ai-usage-close: [
+    if $aiUsageRequest != none then cancel $aiUsageRequest,
+    set $aiUsageRequest = none,
+    set $aiUsageAccount = none,
+    set $aiUsageOpen = false,
+    set $aiUsage = none,
+    set $aiUsageError = none,
+  ]
+  events.on.ai-usage-open: if $account != none and not $aiUsageOpen then [
+    set $aiUsageOpen = true,
+    set $aiUsage = none,
+    set $aiUsageError = none,
+    set $aiUsageAccount = $account.id,
+    set $aiUsageRequest = invoke ai-usage(),
+  ]
+  events.on.ai-usage-refresh: if $aiUsageOpen and $account != none and $aiUsageRequest == none then [
+    set $aiUsageError = none,
+    set $aiUsageAccount = $account.id,
+    set $aiUsageRequest = invoke ai-usage(),
+  ]
   events.on.project-files: [
     let $read = parse-package(event.result.files),
     let $errors = filter(concat($read.diagnostics, check($read.document).diagnostics), $d -> $d.severity == error),
     if $read.document.language == 1 and count($read.unparsed) == 0 and ($restoring or event.result.id != none or count($errors) == 0) then [
+      emit ai-usage-close,
       emit ai-close,
       emit ai-auth-close,
       set $resetWorkspace = true,
@@ -259,6 +291,7 @@ thing playground
     set $importing = false,
   ]
   events.on.session-ended: [
+    emit ai-usage-close,
     emit ai-close,
     emit ai-auth-close,
     if $aiDisconnecting != none then cancel $aiDisconnecting,
@@ -328,6 +361,9 @@ thing playground
   ]
   events.custom: [
     session-ended,
+    ai-usage-open,
+    ai-usage-refresh,
+    ai-usage-close,
     project-files: { result: any },
     ai-close,
     ai-auth-close,
@@ -475,6 +511,19 @@ thing playground
     set $aiStarting = none,
     set $aiStartEditor = none,
   ]
+  network.response($aiUsageRequest): [
+    if $aiUsageOpen and $account != none and $aiUsageAccount == $account.id then [
+      if event.status == success then [
+        set $aiUsage = event.result,
+        set $aiUsageError = none,
+      ] else if event.status == error then [
+        set $aiUsageError = event.error.message,
+        if event.error.kind == unauthorized then emit session-ended,
+      ],
+    ],
+    set $aiUsageRequest = none,
+    set $aiUsageAccount = none,
+  ]
   network.response($archiving): [
     if event.status == success then set $archiveFile = event.result,
     if event.status == error then [
@@ -597,6 +646,7 @@ thing playground
   navigation.transition: instant
   lifecycle.appear: if $checking == none then [set $checking = invoke current-user()]
   lifecycle.disappear: [
+    emit ai-usage-close,
     emit ai-close,
     emit ai-auth-close,
     if $aiDisconnecting != none then cancel $aiDisconnecting,
@@ -667,6 +717,7 @@ thing playground
         set $archiving = none,
         set $exportFile = none,
         set $identity = event.identity,
+        emit ai-usage-close,
         emit ai-close,
         set $resetWorkspace = true,
         set $resetHistory = true,
@@ -779,6 +830,7 @@ thing playground
     aiProviders: $aiProviders
     documentRevision: $sourceRevision
     initialDocument: $sourceDocument
+    interactionEnabled: not $aiUsageOpen
     resetHistory: $resetHistory
     resetWorkspace: $resetWorkspace
     existence.enabled: not $newProjectOpen
@@ -995,3 +1047,35 @@ thing playground
         label: "Your projects"
         events.on.press: navigate projects
         structure.instance: tool-button
+
+      thing usage
+        label: "Tokens & limits"
+        geometry.size.width: fill
+        events.on.press: emit ai-usage-open
+        structure.instance: tool-button
+
+  thing ai-usage-backdrop
+    existence.mounted: $account != none and $aiUsageOpen
+    geometry.position: absolute
+    geometry.position.z: 20
+    geometry.size: fill
+    appearance.fill.color: #10182866
+    interaction.pointer.click: [
+      emit ai-usage-close,
+      stop,
+    ]
+
+  thing ai-usage
+    busy: $aiUsageRequest != none
+    data: $aiUsage
+    error: $aiUsageError
+    height: $aiUsageHeight
+    width: $aiUsageWidth
+    existence.mounted: $account != none and $aiUsageOpen
+    geometry.position: absolute
+    geometry.position.z: 21
+    geometry.position.alignment: center
+    interaction.focus.focus-scope.restore: @usage
+    events.on.close: emit ai-usage-close
+    events.on.refresh: emit ai-usage-refresh
+    structure.instance: ai-usage

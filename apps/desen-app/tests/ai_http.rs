@@ -1198,3 +1198,179 @@ fn ai_catalog_encoded_budget_and_generation_authorization_are_independent() {
     assert_eq!(reply.status, 403, "discovery cannot grant generation permission");
     assert!(fixture.control.snapshots.lock().unwrap().is_empty());
 }
+
+fn measured_overview(app: &App, cookie: &str) -> Json {
+    let reply = app.handle(&request("GET", "/app/v1/ai/usage", Some(cookie), Json::Null));
+    assert_eq!(reply.status, 200, "{}", String::from_utf8_lossy(&reply.body));
+    value(&reply)
+}
+
+fn measured_provider(overview: &Json) -> &Json {
+    let Some(Json::Array(providers)) = overview.get("providers") else { panic!("provider usage list") };
+    assert_eq!(providers.len(), 1);
+    assert_eq!(providers[0].get("provider"), Some(&text("chatgpt")));
+    &providers[0]
+}
+
+fn measured_jobs(app: &App, cookie: &str, expected: usize) -> Json {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let overview = measured_overview(app, cookie);
+        if matches!(overview.get("providers"), Some(Json::Array(providers)) if !providers.is_empty())
+            && measured_provider(&overview).get("jobs") == Some(&Json::Number(expected as f64))
+        {
+            return overview;
+        }
+        assert!(Instant::now() < deadline, "usage must be collected by worker completion");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn release_measured_job(fixture: &Fixture, id: &str) {
+    let reply = fixture.app.handle(&request(
+        "POST",
+        &format!("/app/v1/ai/designs/{id}/release"),
+        Some(&fixture.cookie),
+        object(vec![("editor", text(&fixture.editor))]),
+    ));
+    assert_eq!(reply.status, 204);
+}
+
+#[test]
+fn measured_usage_overview_is_account_private_without_invented_initial_tokens() {
+    let fixture = Fixture::new(false);
+    let unauthorized = fixture.app.handle(&request("GET", "/app/v1/ai/usage", None, Json::Null));
+    assert_eq!(unauthorized.status, 401);
+    let mut foreign = request("GET", "/app/v1/ai/usage", Some(&fixture.cookie), Json::Null);
+    foreign.headers.insert("origin".into(), "https://foreign.example.test".into());
+    assert_eq!(fixture.app.handle(&foreign).status, 403);
+    let before = fixture.control.factory_calls.load(Ordering::Relaxed);
+    for cookie in [&fixture.cookie, &fixture.other_cookie] {
+        let overview = measured_overview(&fixture.app, cookie);
+        assert_eq!(overview.get("since-ms"), Some(&Json::Null));
+        assert_eq!(overview.get("updated-ms"), Some(&Json::Null));
+        assert_eq!(overview.get("providers"), Some(&Json::Array(vec![])));
+    }
+    assert_eq!(
+        fixture.control.factory_calls.load(Ordering::Relaxed),
+        before,
+        "local collection does not call providers"
+    );
+}
+
+#[test]
+fn measured_usage_collection_survives_release_and_backend_restart_without_backfill() {
+    let fixture = Fixture::new(false);
+    let queued = fixture.start();
+    fixture.completed(field(&queued, "id"));
+    let overview = measured_jobs(&fixture.app, &fixture.cookie, 1);
+    let provider = measured_provider(&overview);
+    assert_eq!(provider.get("reported-jobs"), Some(&Json::Number(0.0)));
+    assert_eq!(provider.get("partial-jobs"), Some(&Json::Number(1.0)));
+    assert_eq!(provider.get("availability"), Some(&text("unavailable")));
+    for key in [
+        "input-tokens",
+        "uncached-input-tokens",
+        "output-tokens",
+        "cache-read-tokens",
+        "cache-write-tokens",
+        "reasoning-tokens",
+        "total-tokens",
+    ] {
+        assert_eq!(provider.get(key), Some(&Json::Null), "{key}");
+    }
+    release_measured_job(&fixture, field(&queued, "id"));
+    assert_eq!(measured_overview(&fixture.app, &fixture.cookie), overview);
+    let restarted = App::open(&fixture.path, Config::new(ORIGIN)).unwrap().with_ai_backend(
+        Backend::new(
+            Limits { jobs: 4, jobs_per_scope: 2, steps: 32, bytes: 2 << 20 },
+            EditorLimits { contexts: 8, contexts_per_session: 4, lease: Duration::from_secs(60) },
+            Arc::new(TestFactory {
+                accounts: vec![fixture.account.clone()],
+                blocked: false,
+                control: fixture.control.clone(),
+            }),
+        )
+        .unwrap(),
+    );
+    let cookie = login(&restarted, "ada@example.test");
+    assert_eq!(
+        measured_overview(&restarted, &cookie),
+        overview,
+        "durable collection does not reset with backend"
+    );
+    assert_eq!(
+        measured_overview(&fixture.app, &fixture.other_cookie).get("providers"),
+        Some(&Json::Array(vec![]))
+    );
+    let ledger = fs::read(fixture.path.join("ai/usage").join(format!("{}.json", fixture.account))).unwrap();
+    let ledger = String::from_utf8(ledger).unwrap();
+    for private in [
+        "Update this design",
+        "Before",
+        ".private/note",
+        "never-send-to-provider",
+        &fixture.cookie,
+        &fixture.editor,
+    ] {
+        assert!(!ledger.contains(private), "private metadata must not enter the ledger");
+    }
+}
+
+#[test]
+fn measured_usage_corruption_is_not_overwritten_and_does_not_fail_designs() {
+    let fixture = Fixture::new(false);
+    let queued = fixture.start();
+    fixture.completed(field(&queued, "id"));
+    measured_jobs(&fixture.app, &fixture.cookie, 1);
+    release_measured_job(&fixture, field(&queued, "id"));
+    let path = fixture.path.join("ai/usage").join(format!("{}.json", fixture.account));
+    fs::write(&path, b"private-corrupt-ledger-marker").unwrap();
+    let unavailable =
+        fixture.app.handle(&request("GET", "/app/v1/ai/usage", Some(&fixture.cookie), Json::Null));
+    assert_eq!(unavailable.status, 503);
+    assert!(!String::from_utf8_lossy(&unavailable.body).contains("private-corrupt-ledger-marker"));
+    let next = fixture.start();
+    fixture.completed(field(&next, "id"));
+    assert_eq!(fs::read(&path).unwrap(), b"private-corrupt-ledger-marker");
+    assert_eq!(
+        fixture.app.handle(&request("GET", "/app/v1/ai/usage", Some(&fixture.cookie), Json::Null)).status,
+        503
+    );
+    assert_eq!(
+        measured_overview(&fixture.app, &fixture.other_cookie).get("providers"),
+        Some(&Json::Array(vec![]))
+    );
+}
+
+#[test]
+fn measured_usage_bounded_details_preserve_durable_lifetime_job_totals() {
+    // Both real workers leave provider I/O together; ordinary contention must
+    // serialize collection rather than permanently losing an account's usage.
+    let fixture = Fixture::new(true);
+    let first = fixture.start();
+    let second = fixture.start();
+    fixture.control.wait_until(|| fixture.control.entered_count.load(Ordering::Acquire) == 2);
+    fixture.control.release();
+    fixture.completed(field(&first, "id"));
+    fixture.completed(field(&second, "id"));
+    let overview = measured_jobs(&fixture.app, &fixture.cookie, 2);
+    let first_since = overview.get("since-ms").cloned();
+    release_measured_job(&fixture, field(&first, "id"));
+    release_measured_job(&fixture, field(&second, "id"));
+    for jobs in 3..=65 {
+        let queued = fixture.start();
+        fixture.completed(field(&queued, "id"));
+        let overview = measured_jobs(&fixture.app, &fixture.cookie, jobs);
+        assert_eq!(overview.get("since-ms"), first_since.as_ref());
+        release_measured_job(&fixture, field(&queued, "id"));
+    }
+    let ledger = fs::read(fixture.path.join("ai/usage").join(format!("{}.json", fixture.account))).unwrap();
+    let ledger = json::parse_bytes(&ledger).unwrap();
+    let Some(Json::Array(recent)) = ledger.get("recent") else { panic!("bounded recent usage") };
+    assert_eq!(recent.len(), 64);
+    assert_eq!(
+        measured_provider(&measured_overview(&fixture.app, &fixture.cookie)).get("jobs"),
+        Some(&Json::Number(65.0))
+    );
+}

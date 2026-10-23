@@ -186,7 +186,7 @@ fn loads_the_playground() {
     })
     .unwrap();
     assert!(loaded.package.screen("playground").is_some());
-    assert_eq!(loaded.package.templates().count(), 18);
+    assert_eq!(loaded.package.templates().count(), 19);
 }
 
 fn pointer(t: f64, id: u64, kind: PointerPhase, x: f32, y: f32) -> Message {

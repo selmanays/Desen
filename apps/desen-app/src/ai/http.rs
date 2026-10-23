@@ -101,6 +101,11 @@ impl Backend {
         Ok(Self { jobs: Jobs::new(limits)?, editors: super::lease::Editors::new(editors)?, factory })
     }
 
+    pub(crate) fn with_usage_root(mut self, root: std::path::PathBuf) -> Self {
+        self.jobs.usage = Some(Arc::new(super::usage::Store::new(root)));
+        self
+    }
+
     pub(crate) fn cancel_session(&self, account: &str, session: &str) {
         // Revocation is already signalled by Auth even if the job metadata
         // mutex is unavailable. This also wakes adapters using the job signal.
@@ -118,6 +123,17 @@ impl Backend {
         path: &str,
     ) -> Result<Reply, Reply> {
         Scope::require_auth(&cancelled, deadline).map_err(failure_reply)?;
+        if path == "/ai/usage" {
+            crate::method(request, "GET")?;
+            let store = self
+                .jobs
+                .usage
+                .as_ref()
+                .ok_or_else(|| failure_reply(Failure::new(FailureKind::Unavailable)))?;
+            let overview = store.overview(account).map_err(failure_reply)?;
+            Scope::require_auth(&cancelled, deadline).map_err(failure_reply)?;
+            return Ok(Reply::json(200, overview));
+        }
         if path == "/ai/auth" || path.starts_with("/ai/auth/") || path.starts_with("/ai/connections/") {
             return self.handle_accounts(
                 super::accounts::AuthContext {
@@ -459,6 +475,11 @@ fn editor_json(scope: &Scope, milliseconds: u64) -> Json {
     object(vec![("id", text(&scope.editor)), ("lease-ms", Json::Number(milliseconds as f64))])
 }
 
+#[cfg(test)]
+pub(crate) fn test_status_json(status: Status) -> Json {
+    status_json(status)
+}
+
 fn status_json(status: Status) -> Json {
     let proposal = status.proposal.map_or(Json::Null, |proposal| {
         object(vec![
@@ -483,6 +504,7 @@ fn status_json(status: Status) -> Json {
                 Phase::Failed => "failed",
             }),
         ),
+        ("usage", status.usage.as_ref().map(super::usage::Snapshot::json).unwrap_or(Json::Null)),
         ("progress", status.progress.as_deref().map_or(Json::Null, text)),
         ("proposal", proposal),
         ("failure", status.failure.map_or(Json::Null, failure_json)),

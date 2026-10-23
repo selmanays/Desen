@@ -20,7 +20,9 @@ ChatGPT bağlantısı resmî Sign in with ChatGPT akışını, state/nonce/PKCE,
 
 Claude bağlantısı kurulu, değiştirilmemiş resmî Claude Code programının `auth login/status/logout` ve stream-json/SDK MCP protokolünü kullanır. Kendi HOME/CLAUDE_CONFIG_DIR ve çalışma dizini vardır; token dosyaları okunmaz veya başka CLI oturumundan kopyalanmaz. `claude.ai`, first-party ve API-key kaynağı taşımayan gerçek durum doğrulanır; Console/üçüncü taraf faturası sessiz fallback değildir. Model adları SDK katalog yanıtından gelir. MCP çağrıları worker'ın aynı private authoring Session'ına gider. [CLI](https://code.claude.com/docs/en/cli-reference), [resmî SDK](https://code.claude.com/docs/en/agent-sdk/custom-tools).
 
-Bağlantı/model kullanıcı tarafından seçilir; sabit model, otomatik hesap seçimi veya uydurulmuş kota yoktur. Claude ile tek başarılı private tasarım pilotu vardır; daha sonraki timeout ve ChatGPT hataları nedeniyle güncel ürün/insan kabulü bekler ([güncel kanıt sınırı](ai-design.md#kanıt-sınırı)).
+Bağlantı/model kullanıcı tarafından seçilir; sabit model, otomatik hesap seçimi veya uydurulmuş kota yoktur. GPT-6.1-Sol ve Claude Haiku önceki normal paketlerde gerçek Completed → App Apply → Saved → fresh reopen yolunu geçti; bu genel model güvenilirliği veya insan kabulü değildir. Sonnet yeni hazırlık kapısıyla hem mevcut form iyileştirmesini hem boş page-3’ten mobil formu gerçek App Apply → Saved → fresh reopen yoluyla geçti; ardından GPT-6.1-Sol iyileştirmesi de aynı yolu geçti ([güncel kanıt](ai-design.md#23-ekim-güncel-çalışma)). Bu üç koşu genel güvenilirlik veya insan kabulü değildir.
+
+Claude üretimi initialize yanıtından sonra aynı mevcut deadline/iptal/byte sınırları içinde MCP durumunu sorgular; connected desen, beklenen araç ve gerçek tools/list yanıtı birlikte doğrulanmadan kullanıcı mesajı gönderilmez. Katalog keşfi bu üretim kapısını kullanmaz. Yeni model turu, retry, Stop hook veya model özelinde bütçe yoktur ([karar ve kanıt](decisions/claude-tool-readiness.md)).
 
 ## HTTP ve iş yaşam döngüsü
 
@@ -32,6 +34,9 @@ Bağlantı/model kullanıcı tarafından seçilir; sabit model, otomatik hesap s
 | Bağlama | POST `/auth`, `/auth/{login}/status`, `/auth/{login}/cancel`, `/connections/{connection}/disconnect` |
 | Editör lease | POST `/editors`, `/editors/{editor}/renew`, `/editors/{editor}/close` |
 | Tasarım işi | POST `/designs`, `/designs/{job}/status`, `/designs/{job}/cancel`, `/designs/{job}/release` |
+| Ölçülen kullanım | GET `/usage` |
+
+[Token/limit ölçümü](ai-usage.md) gerçek sağlayıcı usage ve varsa limit olaylarını App’in özel kalıcı depolamasında toplar; tasarımcı hesabının bütün abonelik tüketimi veya tahmini kalan kota değildir. GET /usage yalnız gerçek Desen hesap yetkisi ister; editor lease veya yeni sağlayıcı isteği başlatmaz. Tasarımın URL/HTTP eşlemesi binding sahibindedir.
 
 İşler hesap + gerçek auth oturumu + sunucunun ürettiği editor lease ile sınırlıdır. Süre, adım, süreç, katalog ve byte sınırları açıktır. Lease yenileme sona ermiş editörü diriltmez; release terminal işi bırakır. Çıkış yalnız ilgili oturumun bekleyen auth/işlerini iptal eder; diğer cihaz korunur. Sağlayıcı I/O'su proje/metadata kilidini tutmaz. Geç tamamlanma iptal edilmiş işi diriltmez.
 

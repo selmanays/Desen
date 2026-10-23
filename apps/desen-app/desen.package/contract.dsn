@@ -30,6 +30,25 @@ type AiFailure
   provider-code: text?
   request-id: text?
 
+type AiJobUsage
+  availability: available | partial | unavailable
+  input-tokens: number?
+  uncached-input-tokens: number?
+  output-tokens: number?
+  cache-read-tokens: number?
+  cache-write-tokens: number?
+  reasoning-tokens: number?
+  total-tokens: number?
+  limits: list<AiLimitObservation>
+
+type AiLimitObservation
+  connection: text
+  state: allowed | warning | limited
+  window: (five-hour | seven-day | seven-day-opus | seven-day-sonnet | overage)?
+  utilization: number?
+  resets-at-ms: number?
+  observed-at-ms: number
+
 type AiLogin
   id: text
   provider: symbol
@@ -54,6 +73,22 @@ type AiProviderStatus
   id: chatgpt | claude
   availability: ready | unconfigured | provider-approval-required
 
+type AiProviderUsage
+  provider: chatgpt | claude
+  availability: available | partial | unavailable
+  jobs: number
+  reported-jobs: number
+  partial-jobs: number
+  input-tokens: number?
+  uncached-input-tokens: number?
+  output-tokens: number?
+  cache-read-tokens: number?
+  cache-write-tokens: number?
+  reasoning-tokens: number?
+  total-tokens: number?
+  limits: list<AiLimitObservation>
+  usage-url: text
+
 type AiStatus
   id: text
   editor: text
@@ -61,6 +96,12 @@ type AiStatus
   progress: text?
   proposal: AiProposal?
   failure: AiFailure?
+  usage: AiJobUsage?
+
+type AiUsageOverview
+  since-ms: number?
+  updated-ms: number?
+  providers: list<AiProviderUsage>
 
 type ExportFile
   name: text
@@ -256,6 +297,17 @@ action ai-start(
   ]
 
 action ai-status(job: text, editor: text, revision: text): AiStatus
+  errors: [
+    invalid-input,
+    unauthorized,
+    forbidden,
+    not-found,
+    too-large,
+    rate-limited,
+    unavailable,
+  ]
+
+action ai-usage(): AiUsageOverview
   errors: [
     invalid-input,
     unauthorized,

@@ -14,6 +14,14 @@ Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **u
 
 Tarihli alt kayıtlar o anki durumu korur; sonraki karar eski kaydın ürün hedefini sessizce kaldırmaz. Güncel platform tesliminin yetkili özeti [native shell kararında](decisions/native-shell-publication.md), App'in insan kabulü [kendi kasasındadır](../apps/desen-app/docs/human-run.md). Özellikle 18 Ekim'deki “iOS henüz yok” incelemesi başlangıç durumudur; 21 Ekim geliştirme teslimini geçersiz kılmaz. Park edilmiş konular yalnız bu kayıtta yaşar.
 
+## 2026-10-23 — Desen Agent proje ve seçim bağlamı
+
+**Soru.** Kurucu agentın seçili kısmı düzenleme ve çalıştığı projenin tamamını anlama kapasitesini sordu; mevcut mimarinin bu iş bittikten sonra açıklanmasını, bu alanda yeni geliştirmeye şimdilik başlanmamasını istedi.
+
+**Bugünkü sınır.** App gizli yol bileşenleri filtrelenmiş canonical paket kaynaklarını, açık sayfayı, seçili identity’yi ve revision’ı model bağlamına verir. Seçim bir hedef bilgisidir; yalnız o alana yazmayı zorunlu kılan bir yetki kilidi değildir. Kaynak erişimi eksiksiz görsel/işlevsel anlayış garantisi vermez. Güncel uygulama ve kabul [App AI notunda](../apps/desen-app/docs/ai-design.md) izlenir.
+
+**Durum: açık, park edildi.** Seçimle sınırlı yazma ve proje bağlamını geliştirme kararları bu koşunun kapsamı değildir. Mevcut akış açıklanacak; yeni agent yeteneği uygulanmayacak.
+
 ## 2026-10-22 — Scripts/tools yerleşimi agent tercihine kalmasın
 
 **İstek.** Kurucu, repo iş akışları ile uzman geliştirme araçlarının ayrımının AGENTS ve ilgili belgelerde bağlayıcı olmasını; mevcut yanlış yerleşimlerin çağrılarıyla birlikte düzeltilmesini istedi.

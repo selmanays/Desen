@@ -10,6 +10,10 @@ Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğ
 
 **21 Ekim sürüm kimliği dönüşümü.** Bu belgedeki tarihli Desen ürün numaraları kurucunun açık isteğiyle `0.x` geliştirme kataloğuna eşlendi. Bu yeni kimliklerle yeniden test veya public yayın yapılmış sayılmaz; hash, tarih ve ham kanıtlar özgün baytları anlatır. [Dönüşüm kaydı ve özgün belge hash’leri](records/development-version-migration/README.md) eski kimlikleri korur.
 
+## 2026-10-23 — UI adımından kaynak değişikliği çıkarma
+
+Authoring sürücüsünde expanded runtime kopyasını ikinci authored child saydım; gerçek Add durdu. Sonra kaynak eşitken planın sıfır UI adımı üreteceğini varsaydım; yalnız 23 Page/Template seçimi yapan başarılı yeniden açılışı yanlış reddettim. Kaynak kimliği genel ThingRef parser’ıyla ayrılır; fiziksel katman oracle’ı korunur. Mutasyon, adım sayısından değil canonical before/after eşitliğinden anlaşılır. Yanlış operator kontrolü sonrası tamamlanmış Save/Publish yeniden oynatılmaz; doğrulanan mevcut yayından devam edilir. [Sürücü karşıkanıtı](../apps/desen-app/artifacts/ai-design-migration/authoring-driver-source-identity-1/manifest.json) ve [özgün operator reddi](../apps/desen-app/artifacts/ai-design-migration/ai-usage-modal-resume-1/delivery-failure.json) ayrı korunur.
+
 ## 2026-10-22 — Tanı sonucunu cleanup hatasına kaybettirme
 
 Claude karşılaştırma aracında finally içindeki killpg çağrısı EPERM verdi; cleanup hatası yakalanmadığı için süreç belleğindeki sayaçlar sonuç dosyasına yazılamadı. Model sonucunu bu koşudan çıkaramadım ve çağrıyı otomatik tekrarlamadım. Çocuk süreç kimliği ve dar ara sonuç önceden kalıcılaştırılır; cleanup başarısızlığı ayrı, sınırlı hata kaydı olur ve eldeki sonucu kaybettirmez. Reap edilmiş süreç grubu yeniden sinyallenmez; ham sağlayıcı/auth içeriği tanı kurtarma adına saklanmaz. [Asıl hata makbuzu](../apps/desen-app/artifacts/ai-design-migration/provider-failures/claude-grammar-guidance-trace-1/failure.json) özgün operator ve boş sonucu korur.

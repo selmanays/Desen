@@ -28,11 +28,20 @@ pub(super) struct ClaudeTransport {
     model: Option<String>,
     begun: bool,
     completed: bool,
+    usage: crate::ai::usage::ClaudeUsage,
 }
 
 impl ClaudeTransport {
     pub fn new(inner: Arc<Inner>, record: Arc<Record>) -> Self {
-        Self { inner, record, conversation: None, model: None, begun: false, completed: false }
+        Self {
+            inner,
+            record,
+            conversation: None,
+            model: None,
+            begun: false,
+            completed: false,
+            usage: crate::ai::usage::ClaudeUsage::default(),
+        }
     }
 }
 
@@ -132,6 +141,7 @@ impl Transport for ClaudeTransport {
                     }
                 }
                 "assistant" => {
+                    self.usage.assistant(&value, self.inner.config.limits.frames);
                     if let Some(failure) = assistant_failure(&value) {
                         return Err(failure);
                     }
@@ -153,6 +163,7 @@ impl Transport for ClaudeTransport {
                     }
                 }
                 "result" => {
+                    self.usage.result(&value);
                     if value.get("subtype") != Some(&text("success"))
                         || value.get("is_error") != Some(&Json::Bool(false))
                     {
@@ -163,8 +174,8 @@ impl Transport for ClaudeTransport {
                     self.conversation.take();
                     return Ok(Some(ProviderEvent::Completed));
                 }
-                "user" | "stream_event" | "tool_progress" | "tool_use_summary" | "rate_limit_event"
-                | "auth_status" => {}
+                "rate_limit_event" => self.usage.snapshot.observe_claude_limit(&value, &self.record.id),
+                "user" | "stream_event" | "tool_progress" | "tool_use_summary" | "auth_status" => {}
                 _ => return Err(Failure::new(FailureKind::InterruptedStream)),
             }
         }
@@ -181,6 +192,9 @@ impl Transport for ClaudeTransport {
         conversation.reply(&pending.control, rpc_result(pending.rpc, tool_result(response.clone())))
     }
 
+    fn usage(&self) -> crate::ai::usage::Snapshot {
+        self.usage.snapshot.clone()
+    }
     fn cancel(&mut self) -> Result<(), Failure> {
         self.conversation.take();
         self.completed = true;
@@ -196,6 +210,7 @@ struct Pending {
 pub(super) struct Conversation {
     process: Process,
     lifecycle: u8,
+    tools_advertised: bool,
     pending: Option<Pending>,
 }
 
@@ -242,8 +257,12 @@ impl Conversation {
         if let Some(model) = model {
             args.push(format!("--model={model}"));
         }
-        let mut conversation =
-            Self { process: Process::spawn(inner, profile, &args, stop, true)?, lifecycle: 0, pending: None };
+        let mut conversation = Self {
+            process: Process::spawn(inner, profile, &args, stop, true)?,
+            lifecycle: 0,
+            tools_advertised: false,
+            pending: None,
+        };
         let id = format!("initialize-{}", crate::storage::random_identifier().map_err(|_| unavailable())?);
         conversation.process.send(&object(vec![
             ("type", text("control_request")),
@@ -261,6 +280,9 @@ impl Conversation {
                     let response = response.get("response").ok_or_else(unavailable)?;
                     subscription_route(response.get("account").ok_or_else(unavailable)?)?;
                     let models = models(response)?;
+                    if model.is_some() {
+                        conversation.wait_for_mcp(inner.config.limits.poll_interval)?;
+                    }
                     return Ok((conversation, models));
                 }
                 "control_request" => {
@@ -270,6 +292,80 @@ impl Conversation {
                 }
                 _ => return Err(unavailable()),
             }
+        }
+    }
+
+    fn wait_for_mcp(&mut self, poll_interval: std::time::Duration) -> Result<(), Failure> {
+        loop {
+            let id =
+                format!("mcp-status-{}", crate::storage::random_identifier().map_err(|_| unavailable())?);
+            self.process.send(&object(vec![
+                ("type", text("control_request")),
+                ("request_id", text(&id)),
+                ("request", object(vec![("subtype", text("mcp_status"))])),
+            ]))?;
+            let connected = loop {
+                let value = self.read()?;
+                match string(&value, "type")? {
+                    "control_response" => {
+                        let response = value.get("response").ok_or_else(unavailable)?;
+                        if string(response, "request_id")? != id || string(response, "subtype")? != "success"
+                        {
+                            return Err(unavailable());
+                        }
+                        break self.mcp_ready(response.get("response").ok_or_else(unavailable)?)?;
+                    }
+                    "control_request" => {
+                        if self.control(&value)?.is_some() {
+                            return Err(unavailable());
+                        }
+                    }
+                    _ => return Err(unavailable()),
+                }
+            };
+            if connected {
+                return Ok(());
+            }
+            // Status is metadata, not a model turn. Keep its original
+            // operation deadline while allowing MCP startup and revocation.
+            let next = std::time::Instant::now() + std::time::Duration::from_millis(250);
+            loop {
+                self.process.stop.lock().map_err(|_| unavailable())?.check()?;
+                let Some(remaining) = next.checked_duration_since(std::time::Instant::now()) else {
+                    break;
+                };
+                std::thread::sleep(poll_interval.min(remaining));
+            }
+        }
+    }
+
+    fn mcp_ready(&self, response: &Json) -> Result<bool, Failure> {
+        let Some(Json::Array(servers)) = response.get("mcpServers") else {
+            return Err(unavailable());
+        };
+        let mut selected = None;
+        for server in servers {
+            if string(server, "name")? == "desen" && selected.replace(server).is_some() {
+                return Err(unavailable());
+            }
+        }
+        let Some(server) = selected else { return Ok(false) };
+        match string(server, "status")? {
+            "pending" => Ok(false),
+            "needs-auth" => Err(Failure::new(FailureKind::Reauthentication)),
+            "failed" | "disabled" => Err(unavailable()),
+            "connected" => {
+                let Some(Json::Array(tools)) = server.get("tools") else { return Ok(false) };
+                let mut expected = false;
+                for tool in tools {
+                    expected |= matches!(string(tool, "name")?, TOOL | QUALIFIED_TOOL);
+                }
+                if self.tools_advertised && !expected {
+                    return Err(unavailable());
+                }
+                Ok(self.tools_advertised && expected)
+            }
+            _ => Err(unavailable()),
         }
     }
 
@@ -414,6 +510,9 @@ impl Conversation {
             _ => return self.rpc_error(control, id, -32601),
         };
         self.reply(control, rpc_result(id, result))?;
+        if method == "tools/list" {
+            self.tools_advertised = true;
+        }
         Ok(None)
     }
 

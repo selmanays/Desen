@@ -771,7 +771,10 @@ impl Driver {
     /// The Layers rows, top to bottom, each with its thing's document
     /// identity.
     fn layer_rows(&self) -> Vec<(String, SemanticsNode)> {
-        self.all_layer_rows().into_iter().filter(|(id, _)| !id.contains("@example:")).collect()
+        self.all_layer_rows()
+            .into_iter()
+            .filter(|(id, _)| desen_core::editor::ThingRef::from_identity(id).is_some())
+            .collect()
     }
 
     /// Every visible Layers row, including variant branches and copies.
@@ -1923,6 +1926,136 @@ impl Driver {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn open_fixture_project(archive: &[u8]) -> Driver {
+        let mut driver = Driver::start_with_bridge(
+            super::super::playground_scenario::archive(),
+            false,
+            None,
+            false,
+            None,
+            None,
+        );
+        driver
+            .cloud
+            .as_mut()
+            .expect("the fixture uses the ordinary account API")
+            .seed(archive, "Chosen project");
+        let refresh = driver.control("button", "Refresh").unwrap();
+        driver.press(&refresh).unwrap();
+        let project = driver.control("button", "Chosen project").unwrap();
+        driver.press(&project).unwrap();
+        driver.check_faults().unwrap();
+        driver
+    }
+
+    #[test]
+    fn adding_a_source_child_keeps_expanded_example_copies_distinct() {
+        use desen_core::base::archive::{Archive, Entry};
+
+        let archive = std::env::var_os("DESEN_AUTHORING_PROJECT").map_or_else(
+            super::super::playground_scenario::archive,
+            |project| {
+                desen_core::base::archive::archive_folder(
+                    &std::path::Path::new(&project).join("desen.package"),
+                )
+                .unwrap()
+                .to_bytes()
+            },
+        );
+        let mut entries = Archive::read(&archive).unwrap().into_entries();
+        for (path, source) in [
+            (
+                "pages/driver-source-copies.dsn",
+                "page driver-source-copies\n\nthing scene\n  geometry.size.width: 480\n  geometry.size.height: 320\n  structure.screen: true\n  structure.example: [{ name: first }, { name: second }]\n\n  thing card\n    geometry.size: fill\n    structure.instance: driver-source-slot\n\n    thing content\n      geometry.size: fill\n      structure.slot.fill: body\n",
+            ),
+            (
+                "templates/driver-source-slot.dsn",
+                "thing driver-source-slot\n  geometry.size: fill\n  structure.template: true\n\n  thing body\n    geometry.size: fill\n    structure.slot: body\n",
+            ),
+        ] {
+            assert!(!entries.iter().any(|entry| entry.path == path));
+            entries.push(Entry { path: path.into(), bytes: source.as_bytes().to_vec() });
+        }
+        let mut driver = open_fixture_project(&Archive::from_entries(entries).unwrap().to_bytes());
+        let file = "pages/driver-source-copies.dsn";
+        let parent = "pages/driver-source-copies.dsn#scene/card/content";
+        driver.open(file).unwrap();
+        driver.add(parent).unwrap();
+        driver.name("inserted").unwrap();
+        driver.set("content.text.value", "\"Added once\"", None).unwrap();
+
+        let source = format!("{parent}/inserted");
+        let rows = driver.layer_rows();
+        assert_eq!(rows.iter().filter(|(id, _)| *id == source).count(), 1);
+        let copies: Vec<_> = driver
+            .all_layer_rows()
+            .into_iter()
+            .filter(|(id, _)| name_of(id) == "inserted")
+            .map(|(id, _)| id)
+            .collect();
+        assert_eq!(copies.len(), 2, "both drawn examples remain in the full Layers review");
+        assert!(copies.iter().any(|id| id == &source));
+        assert!(copies.iter().any(|id| desen_core::editor::ThingRef::from_identity(id).is_none()));
+        driver.check_selected(&source).unwrap();
+        driver.check_faults().unwrap();
+
+        let files = super::super::script::canonical_files(&driver.document()).unwrap();
+        let folder = desen_core::syntax::read_folder(
+            files
+                .into_iter()
+                .map(|(path, bytes)| {
+                    let content = desen_core::syntax::document::Content::from_bytes(&path, bytes);
+                    (path, content)
+                })
+                .collect(),
+            &[],
+        );
+        let authored = ui::page_things(&folder.package, file);
+        let children: Vec<_> =
+            authored.iter().filter(|(id, _, _)| id.starts_with(&format!("{parent}/"))).collect();
+        assert_eq!(children.len(), 1, "a physical copy is not another authored child");
+        assert_eq!(children[0].0, source);
+        assert_eq!(children[0].2.property("content.text.value").unwrap().value, Value::text("Added once"));
+    }
+
+    #[test]
+    #[ignore]
+    fn captured_remaining_patch_plays_through_the_fixture_app() {
+        use desen_core::base::archive::archive_folder;
+        use desen_core::syntax::document::Content;
+
+        let project = std::env::var_os("DESEN_AUTHORING_PROJECT").expect("DESEN_AUTHORING_PROJECT");
+        let target = std::env::var_os("DESEN_AUTHORING_TARGET").expect("DESEN_AUTHORING_TARGET");
+        let before = archive_folder(&std::path::Path::new(&project).join("desen.package")).unwrap();
+        let after = archive_folder(std::path::Path::new(&target)).unwrap();
+        let key = |archive: &desen_core::base::archive::Archive| {
+            super::super::script::AnswerKey::new(
+                archive
+                    .entries()
+                    .iter()
+                    .map(|entry| (entry.path.clone(), Content::from_bytes(&entry.path, entry.bytes.clone())))
+                    .collect(),
+            )
+        };
+        let before_key = key(&before);
+        let after_key = key(&after);
+        let steps = super::super::script::generate_patch(&before_key, &after_key).unwrap();
+        assert!(!steps.is_empty(), "the captured partial document still needs its remaining edits");
+        let mut driver = open_fixture_project(&before.to_bytes());
+        for (index, step) in steps.iter().enumerate() {
+            driver
+                .perform(step)
+                .unwrap_or_else(|why| panic!("act {} {}: {why}", index + 1, step.act.describe()));
+        }
+        assert_eq!(
+            super::super::script::canonical_files(&driver.document()).unwrap(),
+            super::super::script::canonical_files(&ui::parsed(after_key.files).0).unwrap(),
+            "normal UI acts reproduce the captured target without accessing the live account"
+        );
+        driver.check_faults().unwrap();
+        println!("Validated {} remaining fixture App UI acts", steps.len());
+    }
 
     #[test]
     fn reading_a_visible_property_keeps_an_open_accordion_scrolled() {

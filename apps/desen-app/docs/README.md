@@ -21,6 +21,7 @@ Etkin ürün sürümleri kurucu ilgili ürün için açıkça istemedikçe `0.` 
 | Hesap, proje, Save/history ve import | [Hesaplar](accounts.md) |
 | AI hesapları ve backend sözleşmesi | [AI sağlayıcıları](ai-providers.md) |
 | AI tasarım arayüzü ve Save/Publish/pull | [AI tasarımı](ai-design.md) |
+| Token ölçümleri ve sağlayıcı limitleri | [AI kullanımı](ai-usage.md) |
 | Publish hedefleri ve geliştiriciye aktarım | [Yayınlama](publishing.md) |
 | Kalan kodsuz davranış hedefi | [Sürüm 2 planı](version-2.md) |
 | Hangi test neyi kanıtlar? | [App testleri](tests.md) |

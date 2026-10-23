@@ -59,6 +59,12 @@ Uzak veya soğuk depolama sağlayıcısı bugün uygulanmış değildir. Mevcut 
 
 Yeni kayıt geldikten sonra rollback eski veri yedeğini etkinleştirmez. Son storage korunur; yalnız kod/yapılandırma geri alınır. `target/` toptan silinmez; eski klasörün taşındığı ve hiçbir servis/derleyicinin kullanmadığı doğrulanmadan temizlik yapılmaz. `.private/recovery/` korunur.
 
+## 23 Ekim kullanım ve Claude hazırlığı
+
+App backend ve tüketici tasarımı 0.3.0 aynı 8000’de etkin; SDK 0.2.0 değişmedi. Normal panic=abort 99cb0965 [derlemesi](../artifacts/ai-design-migration/provider-failures/usage-readiness-combined-1/runtime/manifest.json) ve [altı argv/üç HTML/ayrı storage aktivasyonu](../artifacts/ai-design-migration/provider-failures/usage-readiness-activation-1/activation.json) ayrı kayıttır. Gerçek Sonnet iki koşuda, GPT-6.1-Sol bir koşuda App Apply→Saved→fresh reopen geçti; bunlar insan kabulü değildir.
+
+Kullanım modalı gerçek App Save/r2124→Publish0.3→Save/r2125 ile yayımlandı. Normal check/register/pull 53 dosyayı byte eşit aldı; eski 27 binding korunup ai-usage ile 28 oldu ([teslim](../artifacts/ai-design-migration/ai-usage-modal-install-1/installation.json)). Çalışan run komutu package ve target bindings’i istek anında okuduğundan yalnız browser reload yeterliydi; backend/supervisor yeniden başlamadı, mevcut Desen ve sağlayıcı oturumları korundu. Yeni modal gerçek ölçümlerle açıldı ([canlı makbuz](../artifacts/ai-design-migration/ai-usage-modal-install-1/live-ui.json)). Backend restart’ında bellek oturumunun kapanması mevcut davranış olarak kalır.
+
 ## 22 Ekim yazarlık/AI runtime’ı
 
 SDK ve App 0.2.0 normal release derlemeleri panic=abort ile tamamlandı; [16 pin’in manifesti](../artifacts/authoring-ai-runtime/manifest.json) beş başarılı build/verify komutunu ve değişmeyen 155 girdiyi kaydeder. Test kapısı ayrı olarak 347 Rust testiyle check: ok verdi.

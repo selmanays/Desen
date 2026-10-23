@@ -330,6 +330,7 @@ fn opening_the_app_package_lists_its_entry_page_and_templates() {
     let labels: Vec<Value> = templates.iter().map(|&r| h.leaf(r, "accessibility.label")).collect();
     let names = [
         "ai-panel",
+        "ai-usage",
         "declaration-editor",
         "editor-workspace",
         "example-editor",
@@ -397,7 +398,7 @@ fn the_drawn_editor_opens_no_project() {
         "the running editor's project"
     );
     assert_eq!(copies(&h, &pages_prefix(&h)).len(), 4);
-    assert_eq!(copies(&h, &templates_prefix(&h)).len(), 18);
+    assert_eq!(copies(&h, &templates_prefix(&h)).len(), 19);
     let nodes = drawn_nodes(&mut h);
     let ids: Vec<String> = nodes
         .iter()
