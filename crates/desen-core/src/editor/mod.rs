@@ -59,11 +59,11 @@ pub use command::command_value;
 pub use controls::value_controls;
 pub use cover::constant as cover_constant;
 pub use facet::{Input, InputKind};
+pub(crate) use run::{command_context, run_command_traced, run_commands_traced};
 pub use run::{run_command, run_commands};
-pub(crate) use run::{run_command_traced, run_commands_traced};
 
 use validity::Errors;
-pub(crate) use validity::{IdentityMap, within};
+pub(crate) use validity::{IdentityMap, new_diagnostics, within};
 
 /// The kind of source open for editing; a template is not a page document.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]

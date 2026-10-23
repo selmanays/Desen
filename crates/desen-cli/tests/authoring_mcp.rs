@@ -347,3 +347,29 @@ fn mcp_outline_is_the_shared_api_read() {
     let Some(Json::Array(pages)) = outline.get("pages") else { panic!("no pages") };
     assert_eq!(pages[0].get("identity"), Some(&text("pages/home.dsn#page:home")));
 }
+
+#[test]
+fn mcp_changes_is_the_shared_api_journal() {
+    let requests = [
+        authoring("open", vec![("files", files())]),
+        authoring(
+            "apply",
+            vec![("expected_revision", text("1")), ("commands", Json::Array(vec![change("Model")]))],
+        ),
+        authoring("changes", Vec::new()),
+    ];
+    let mut messages = vec![initialize("2025-11-25"), initialized()];
+    messages.extend(
+        requests.iter().enumerate().map(|(index, request)| tool(&index.to_string(), request.clone())),
+    );
+    let responses = exchange(&messages);
+    let mut core = Session::new();
+    for (request, response) in requests.iter().zip(&responses[1..]) {
+        assert_eq!(content(response), &core.handle(request));
+    }
+    assert_eq!(result(&responses[3]).get("isError"), Some(&Json::Bool(false)), "{}", responses[3].to_text());
+    let changes = content(&responses[3]).get("result").unwrap();
+    let Some(Json::Array(checkpoints)) = changes.get("checkpoints") else { panic!("no checkpoints") };
+    assert_eq!(checkpoints.len(), 1);
+    assert_eq!(checkpoints[0].get("sequence"), Some(&Json::Number(1.0)));
+}

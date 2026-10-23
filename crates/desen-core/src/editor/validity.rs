@@ -39,10 +39,20 @@ impl Errors {
     /// The errors whose (code, place) pair `before` does not have, once
     /// `before`'s places are moved by `map`.
     pub fn new_since<'a>(&'a self, before: &Errors, map: &IdentityMap) -> Vec<&'a Diagnostic> {
-        let old: BTreeSet<(&str, String)> =
-            before.list.iter().filter_map(|d| map.map(place(d)).map(|p| (d.code, p))).collect();
-        self.list.iter().filter(|d| !old.contains(&(d.code, place(d).to_string()))).collect()
+        new_diagnostics(&self.list, &before.list, map)
     }
+}
+
+/// The diagnostics of `after` whose (code, place) pair `before` does not
+/// have, once `before`'s places are moved by `map` (item 4).
+pub(crate) fn new_diagnostics<'a>(
+    after: &'a [Diagnostic],
+    before: &[Diagnostic],
+    map: &IdentityMap,
+) -> Vec<&'a Diagnostic> {
+    let old: BTreeSet<(&str, String)> =
+        before.iter().filter_map(|d| map.map(place(d)).map(|p| (d.code, p))).collect();
+    after.iter().filter(|d| !old.contains(&(d.code, place(d).to_string()))).collect()
 }
 
 /// Whether `identity` is `prefix` or a node inside it: a descendant thing

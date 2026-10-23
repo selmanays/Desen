@@ -62,6 +62,8 @@ Bir isteğin byte bütçesi `capabilities.max_request_bytes` ile bildirilir; mev
 | `preview` | Sürüm korumalı komutların aday snapshot'ını ve tek kullanımlık son öneri token'ını üretir |
 | `apply` | Sürüm korumalı komutları veya önizlenen önerinin tam adayını kabul eder |
 | `review` | Açılıştaki belgeden kabul edilmiş belgeye olan değişikliğin [yapısal incelemesi](#yapısal-inceleme); salt okumadır |
+| `changes` | İsteğe bağlı `after`; doğrulanmış [checkpoint'ler](#değişiklik-günlüğü-ve-checkpoint) ve bekleyen işlemlerin durumu; salt okumadır |
+| `change-set` | Bütün checkpoint'lerin açılan belgeden tek atomik kaydı, aynı replay ile doğrulanmış; salt okumadır |
 
 İşlemler yalnız `capabilities.methods` içinde ilan edildiklerinde kullanılabilir. `value_builder: "typed-partial"`, tam §8.6 desteği değildir. Dilde veya schema'da bir yapının bulunması, bu engine'de çalıştığını ya da API'da oluşturulabildiğini göstermez.
 
@@ -114,7 +116,7 @@ Bulgular yalnız yapısaldır; thing adı, rolü, page adı veya örnek içerik 
 
 İki yapı, satır key'leri, metin olmayan değerleri ve çocuklarının yapıları sırayla eşitse eşittir. Metin değerleri parameter olabileceği için farklı olabilir; adlar yapıya girmez. Aday alt ağaç yenidir (hiçbir taban thing'inin görüntüsü değildir), instance veya template root değildir ve instance olmayan en az bir çocuğu vardır: çocuklarının hepsi instance olan alt ağaç parçalarını zaten yeniden kullanır. Bulgu verilen alt ağacın içindekiler ayrıca bildirilmez. Yapılar her thing için bir kez, aşağıdan yukarı hesaplanır.
 
-Bugün bütün bulgular `blocking`'dir. `review`, agent değişiklik kümelerinin kabul temelidir; checkpoint ve Apply kabulüne bağlanması sonraki aşamadadır (planlı, [ortak agent hattı](decisions/shared-agent-pipeline.md)). Kabul edilmiş komut kayıtları bir isteğin byte bütçesi ve koleksiyon sınırı içinde tutulur. Sınır aşılırsa değişiklik bir kısmıyla incelenmez; `review` `journal-overflow` hatası verir ve yeniden `open` gerekir. Başarılı `open` tabanı, taşımaları ve kayıtları sıfırlar.
+Bugün bütün bulgular `blocking`'dir. `review`, agent değişiklik kümelerinin kabul temelidir: [checkpoint kabulü](#değişiklik-günlüğü-ve-checkpoint) aynı işlevi kullanır; App Apply bağlantısı planlıdır ([ortak agent hattı](decisions/shared-agent-pipeline.md)). Kabul edilmiş komut kayıtları bir isteğin byte bütçesi ve koleksiyon sınırı içinde tutulur. Sınır aşılırsa değişiklik bir kısmıyla incelenmez; `review` `journal-overflow` hatası verir ve yeniden `open` gerekir. Başarılı `open` tabanı, taşımaları ve kayıtları sıfırlar.
 
 ## Çalışma kapsamı
 
@@ -135,6 +137,30 @@ Yargı, kabul edilmiş belge ile aday arasındaki yapısal identity farkını ok
 3. Tabanda olmayan ve hiçbir kabul edilmiş node'un görüntüsü olmayan, türü `additions` içinde yepyeni bir tanıma aittir: `page` yeni `pages/*.dsn`, `template` yeni `templates/*.dsn`, `collection` yeni `variables/*.dsn`, `type` `types.dsn` veya contract'ta yeni type, `token` var olan bir collection'a yeni entry; collection'ın diğer satırları değişmez.
 
 Diğer her fark bulgudur. Ret `out-of-scope` kodu ve `error.diagnostics` içinde `{code,identity,change,reason}` bulgularıyla döner (`change`: `added`, `removed`, `changed`); kabul edilmiş belge, revision ve son öneri değişmez. Denetim oturumun iki tek noktasındadır: aday kabulü (`apply`, öneri token'ının `apply`'ı) ve öneri üretimi (`preview`, `complete`, `builder-finish`); kapsam dışı değişiklik token taşıyamaz. `options` aynı işlevle [süzülür](#yapısal-seçenek-sorguları). Thing adı, rolü veya page adı test edilmez. Aynı işlev ikinci bulgu sınıfı `policy-weakened`'ı ayırır; bu dil sürümünde token politikası olmadığı için henüz üretilmez. Collection ve token entry'si yazan komut henüz yoktur; o komutlar aynı farkı kullanacak. Kapsamın App/IDE bağlantısı planlıdır ([agent.md](agent.md#bugün-ve-plan)).
+
+## Değişiklik günlüğü ve checkpoint
+
+Oturum `open`'dan beri kabul edilmiş işlemleri doğrulanmış checkpoint'lere kapatır ([ortak agent hattı](decisions/shared-agent-pipeline.md) madde 7). Kabul edilen her işlem önce bekler. Her kabulden sonra, kabul edilmiş belgenin dosyaları son checkpoint'inkinden (ilkinden önce açılan belgeden) farklıysa ve bu belge için üç koşul birlikte tutuyorsa bekleyen bütün işlemler tek yeni checkpoint olur:
+
+1. **Çalıştırılabilir.** `check` bütün package için `runnable:true` verir: hata ve desteklenmeyen kullanım yoktur. Koşul mutlaktır, son checkpoint'e göre fark değildir: açılan belgede zaten olan bir hata (ör. D1007) veya desteklenmeyen kullanım, bir işlem onu giderene kadar her checkpoint'i engeller.
+2. **İnceleme.** `review`'ın cevabı (açılan belgeden kabul edilmiş belgeye, o zamandan beri kabul edilmiş komutlarla) engelleyici bulgu içermez.
+3. **Bağımsız replay.** Checkpoint'in tek atomik komut listesi API komutu olarak kodlanıp geri okunur ve genel `run-commands` ile son checkpoint belgesinden, onun page ve seçimiyle çalıştırılır. Dosyalar SHA-256 ve uzunlukça, page ve seçim kabul edilmiş belgeyle aynı olmalıdır. Liste, bekleyen her işlemin komutlarını, işlemin başladığı page'i açan `open` ve seçimini kuran `select` ardından sırayla taşır.
+
+Bir koşul tutmazsa işlemler bekler; sonraki bir işlem onları tamamlayabilir. Yarım işlem veya çalıştırılamayan belge checkpoint olmaz. Bu kurallar yalnız günlüğe aittir: `apply`, `preview` ve taslaklar değişmez ([08](language/08-document-editor.md) §8.4, §11); düşük seviyeli `apply` yalnız yazdığı node'larda yeni hatayı reddeder. Kapsam ikinci kez denetlenmez: günlüğe yalnız `scope_allows`'un kabul ettiği işlemler girer. Dosyaları son checkpoint'teki gibi bırakan bekleyen işlemler (ör. yalnız seçim) bir şey kapatmaz, sonraki checkpoint'e katılır. İnceleme açılıştan beri birikimlidir: adsız bir `add` veya `create` kaydı sonraki her checkpoint'i engeller.
+
+`changes {after?}` `{sequence,checkpoints,pending}` döner. `sequence` son checkpoint'in sırasıdır, yoksa 0. `checkpoints`, sırası `after`'dan (varsayılan 0) büyük olanlardır; son sıradan büyük `after` `unknown-checkpoint` hatasıdır. Her checkpoint:
+
+```text
+{"sequence","transactions","commands","page","selection",
+ "files":[{"path","before":{"sha256","bytes"}|null,"after":{"sha256","bytes"}|null}],
+ "added","removed","changed","review":{"findings","blocking":false}}
+```
+
+`sequence` 1'den başlar ve değişmez; `transactions` kapsadığı kabul edilmiş işlem sayısıdır. `commands` `apply`'ın aldığı biçimdedir; `page` ve `selection` komutların başladığı bağlamdır, yani önceki checkpoint'in sonu. `files` değişen dosyaları içerikleri yerine SHA-256 ve byte uzunluğuyla verir: metin dosyasının UTF-8 byte'ları, diğer dosyanın kendi byte'ları; yeni dosyada `before`, silinen dosyada `after` null'dır. Yeni içerik `inspect`'ten okunur; planlanan disk korumalı kayıt `before`'u diskteki dosyayla karşılaştıracak. `added`, `removed` ve `changed`, [çalışma kapsamının](#çalışma-kapsamı) yapısal farkıyla son checkpoint'ten bu checkpoint'e değişen identity'lerdir. `pending` `{transactions,blocking,errors,unsupported,refusal}`'dır: bekleyen işlem sayısı, engelleyici inceleme bulguları, açıklama olarak yeni hatalar ve yeni desteklenmeyen kullanımlar, ve tutmayan kural `refusal` `{code,message,diagnostics}` (yoksa null). Yeni tanı son checkpoint belgesinde olmayandır; eski tanıların yerleri bekleyen işlemlerin identity taşımalarıyla izlenir ([08](language/08-document-editor.md) §8.4 madde 4). Başka yerde doğan hata (ör. silinen thing'e kalan `@field` referansı) ve bırakılan hole (`?`) yenidir. `refusal` kodu `journal-overflow`; `not-runnable`, `diagnostics` içinde bütün package'ın hataları ve desteklenmeyen kullanımlarıyla; `replay-differs` veya replay'in komut reddi, kendi tanılarıyla olur. Dolu inceleme günlüğü yeniden `open` gerektirdiği için önce gelir.
+
+`change-set` alan almaz; bütün checkpoint'leri açılan belgeden tek atomik kayda birleştirir. Alanlar aynıdır: `sequence` son checkpoint, `page` ve `selection` açılış bağlamı, `review` son checkpoint'inki. Aynı replay kuralıyla son checkpoint belgesine ulaştığı doğrulanır; bekleyen işlemler girmez. Sonu, yani son checkpoint belgesi (yoksa açılan belge) çalıştırılabilir değilse aynı tanılarla `not-runnable` hatası verir. IDE kaydı ve App Apply bunu kullanacak (planlı, [agent.md](agent.md#bugün-ve-plan)).
+
+Günlük, checkpoint'lerin kodlanmış byte'larını ve bekleyen komutların byte'larını birlikte bir isteğin byte bütçesinde, komut, dosya ve identity girdilerini engine koleksiyon sınırında tutar. Sınır aşılırsa sessizce kesmez: hiçbir şey tutmaz, `changes` ve `change-set` `changes-overflow` verir ve yeniden `open` gerekir. Başarılı `open` günlüğü sıfırlar; sıra yeniden 1'den başlar.
 
 ## Yapısal seçenek sorguları
 

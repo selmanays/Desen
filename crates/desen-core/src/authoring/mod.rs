@@ -13,8 +13,12 @@
 //! previewed or accepted, and the session cannot be opened again. The
 //! session's `options` offer only the choices that function admits.
 //! `outline` and `subtree` are bounded reads of the accepted document.
+//! Accepted transactions close into verified checkpoints of runnable
+//! documents, which `changes` reads and `change-set` composes from the
+//! opened document (`changes.rs`).
 
 mod builder;
+mod changes;
 mod options;
 mod outline;
 mod review;
@@ -35,7 +39,7 @@ use crate::base::json::Json;
 use crate::compile::Program;
 use crate::diag::{Diagnostic, sort_and_dedup};
 use crate::editor::{self, Command, Editor, IdentityMap, Page, ThingRef};
-use crate::eval::package_map::{package_value, with_package_from, written_value};
+use crate::eval::package_map::{Written, package_value, with_package_from, written_value};
 use crate::syntax::document::Content;
 use crate::syntax::{self, lines::print_package};
 use crate::value::Value;
@@ -94,6 +98,8 @@ const METHODS: &[&str] = &[
     "inspect",
     "check",
     "review",
+    "changes",
+    "change-set",
     "format",
     "outline",
     "subtree",
@@ -125,7 +131,7 @@ struct Proposal {
     document: Document,
 }
 
-/// The heap bytes of accepted commands the review journal keeps: one
+/// The bytes the review journal and the change journal each keep: one
 /// request's byte budget.
 const JOURNAL_BYTES: usize = MAX_REQUEST_BYTES;
 
@@ -181,6 +187,8 @@ pub struct Session {
     /// of an `options` editor.
     provenance: Option<Rc<Provenance>>,
     journal: Journal,
+    /// The accepted transactions since `open`, closed into checkpoints.
+    changes: Option<changes::Changes>,
     /// The host's work scope; a session opened with one opens no other.
     scope: Option<WorkScope>,
 }
@@ -262,6 +270,15 @@ impl Session {
             "inspect" | "format" => self.snapshot(),
             "check" => self.check(),
             "review" => self.review(),
+            "changes" => self.change_journal()?.since(changes::after(request)?),
+            "change-set" => {
+                let journal = self.change_journal()?;
+                let provenance = self
+                    .provenance
+                    .as_deref()
+                    .ok_or_else(|| Error::new("no-document", "Open a document first."))?;
+                journal.change_set(provenance.baseline())
+            }
             "outline" => {
                 let written = written_value(&self.current()?.value).map_err(Error::unfit)?;
                 Ok(outline::outline(&written))
@@ -322,6 +339,11 @@ impl Session {
 
     fn current(&self) -> Result<&Document> {
         self.document.as_ref().ok_or_else(|| Error::new("no-document", "Open a document first."))
+    }
+
+    /// The change journal of the opened document.
+    fn change_journal(&self) -> Result<&changes::Changes> {
+        self.changes.as_ref().ok_or_else(|| Error::new("no-document", "Open a document first."))
     }
 
     fn guard(&self, request: &Json) -> Result<()> {
@@ -386,10 +408,12 @@ impl Session {
             ));
         }
         let snapshot = with_scope(snapshot, scope.as_ref());
-        let baseline = written_value(&document.value).map_err(Error::unfit)?.package;
+        let written = written_value(&document.value).map_err(Error::unfit)?;
+        let changes = changes::Changes::open(&document, &written)?;
         self.advance()?;
-        self.provenance = Some(Rc::new(Provenance::new(baseline)));
+        self.provenance = Some(Rc::new(Provenance::new(written.package)));
         self.journal = Journal::default();
+        self.changes = Some(changes);
         self.document = Some(document);
         self.scope = scope;
         Ok(snapshot)
@@ -426,7 +450,7 @@ impl Session {
         sort_and_dedup(&mut diagnostics);
         Ok(object(vec![
             ("valid", Json::Bool(!diagnostics.iter().any(Diagnostic::is_error))),
-            ("runnable", Json::Bool(!diagnostics.iter().any(Diagnostic::is_error) && unsupported.is_empty())),
+            ("runnable", Json::Bool(runnable(&diagnostics, &unsupported))),
             ("diagnostics", wire::diagnostics_json(&diagnostics)),
             ("unsupported", wire::diagnostics_json(&unsupported)),
         ]))
@@ -445,19 +469,7 @@ impl Session {
         }
         let after = written_value(&current.value).map_err(Error::unfit)?;
         let findings = review(provenance, &after.package, &self.journal.commands);
-        let finding = |finding: &Finding| {
-            object(vec![
-                ("code", text(finding.code)),
-                ("identity", finding.identity.as_deref().map_or(Json::Null, text)),
-                ("related", Json::Array(finding.related.iter().map(|identity| text(identity)).collect())),
-                ("message", text(&finding.message)),
-                ("blocking", Json::Bool(finding.blocking)),
-            ])
-        };
-        Ok(object(vec![
-            ("findings", Json::Array(findings.iter().map(finding).collect())),
-            ("blocking", Json::Bool(findings.iter().any(|finding| finding.blocking))),
-        ]))
+        Ok(review_json(&findings))
     }
 
     fn advance(&mut self) -> Result<()> {
@@ -538,13 +550,15 @@ impl Session {
 
     /// Accepts a candidate from any path: a direct `apply`, or the token of
     /// a preview, a completion or a finished builder. Its moves follow the
-    /// session's provenance.
+    /// session's provenance, and its transaction joins the change journal.
     fn accept(&mut self, mut candidate: Document) -> Result<Json> {
         self.within_scope(&candidate)?;
         let snapshot = self.view(&candidate)?;
         let transaction = candidate.transaction.take();
         let moves = std::mem::take(&mut candidate.moves);
         let current = self.current()?;
+        let journaled =
+            transaction.as_ref().map(|transaction| changes::composed(&current.value, transaction));
         if !candidate.value.same(&current.value)
             || candidate.page != current.page
             || candidate.selection != current.selection
@@ -560,6 +574,14 @@ impl Session {
         if let Some(transaction) = &transaction {
             self.journal.record(&transaction.commands);
         }
+        if let (Some(changes), Some(commands)) = (&mut self.changes, journaled) {
+            changes.record(commands, &moves);
+        }
+        if let (Some(changes), Some(document), Some(provenance)) =
+            (&mut self.changes, &self.document, &self.provenance)
+        {
+            changes.settle(document, provenance, &self.journal);
+        }
         self.applied = transaction;
         Ok(snapshot)
     }
@@ -573,6 +595,38 @@ impl Session {
         current.run_commands(&commands, atomic, selection.as_ref(), page.as_ref())
     }
 }
+
+/// Whether a package with these check `diagnostics` and `unsupported` uses
+/// is runnable, as `check` answers: valid, and with no use of a construct
+/// this engine build does not run. A checkpoint closes only on one.
+fn runnable(diagnostics: &[Diagnostic], unsupported: &[Diagnostic]) -> bool {
+    !diagnostics.iter().any(Diagnostic::is_error) && unsupported.is_empty()
+}
+
+/// `[{code,identity,related,message,blocking}]`, the findings of `review`.
+fn findings_json(findings: &[Finding]) -> Json {
+    let finding = |finding: &Finding| {
+        object(vec![
+            ("code", text(finding.code)),
+            ("identity", finding.identity.as_deref().map_or(Json::Null, text)),
+            ("related", Json::Array(finding.related.iter().map(|identity| text(identity)).collect())),
+            ("message", text(&finding.message)),
+            ("blocking", Json::Bool(finding.blocking)),
+        ])
+    };
+    Json::Array(findings.iter().map(finding).collect())
+}
+
+/// `{findings,blocking}`, the answer of `review`.
+fn review_json(findings: &[Finding]) -> Json {
+    object(vec![
+        ("findings", findings_json(findings)),
+        ("blocking", Json::Bool(findings.iter().any(|finding| finding.blocking))),
+    ])
+}
+
+/// A document's files by path, and the line map of its sources.
+type Printout = (BTreeMap<String, Content>, Vec<(String, String)>);
 
 /// A session's snapshot with its work scope; `null` when it has none.
 fn with_scope(snapshot: Json, scope: Option<&WorkScope>) -> Json {
@@ -671,20 +725,26 @@ impl Document {
         Ok(editor)
     }
 
-    fn snapshot(&self) -> Result<Json> {
-        let written = written_value(&self.value).map_err(Error::unfit)?;
+    /// The files of the document as `written` reads it, by path: its
+    /// canonical sources (08 §5.1), its other files and the hidden ones;
+    /// and the line map of its sources (08 §6.3).
+    fn print(&self, written: &Written) -> Result<Printout> {
         let printed = print_package(&written.package)
             .ok_or_else(|| Error::new("unprintable-document", "The document has no canonical form."))?;
-        let mut files: BTreeMap<String, Content> = written.files.into_iter().collect();
+        let mut files: BTreeMap<String, Content> = written.files.iter().cloned().collect();
         files.extend(printed.files.into_iter().map(|(path, source)| (path, Content::Text(source.into()))));
         files.extend(self.hidden.clone());
+        Ok((files, printed.lines))
+    }
+
+    fn snapshot(&self) -> Result<Json> {
+        let written = written_value(&self.value).map_err(Error::unfit)?;
+        let (files, lines) = self.print(&written)?;
         Ok(object(vec![
             ("files", wire::files_json(&files)),
             (
                 "lines",
-                Json::Object(
-                    printed.lines.into_iter().map(|(identity, line)| (identity, text(&line))).collect(),
-                ),
+                Json::Object(lines.into_iter().map(|(identity, line)| (identity, text(&line))).collect()),
             ),
             ("page", self.page.as_deref().map_or(Json::Null, text)),
             ("selection", self.selection.as_deref().map_or(Json::Null, text)),

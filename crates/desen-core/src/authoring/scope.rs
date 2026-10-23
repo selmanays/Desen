@@ -214,57 +214,91 @@ fn judged(
     if scope.mode == ScopeMode::Existing {
         return Vec::new();
     }
-    let before = sources(accepted);
-    let after = sources(candidate);
-    // A file reads the same when the transaction deleted nodes of it and
-    // added the same ones again, so the files it moved nodes out of or into
-    // are compared too.
-    let moved: BTreeSet<&str> = moves
-        .identities()
-        .map(|identity| identity.split_once('#').map_or(identity, |(file, _)| file))
-        .collect();
-    let paths: BTreeSet<&String> = before.keys().chain(after.keys()).collect();
-    let (mut old, mut new) = (Index::default(), Index::default());
-    let mut files = Vec::new();
-    for path in paths {
-        let (from, to) = (before.get(path), after.get(path));
-        if let (Some(from), Some(to)) = (from, to)
-            && from.unchanged(to)
-            && !moved.contains(path.as_str())
-        {
-            continue;
-        }
-        let (olds, news) = (old.parts.len(), new.parts.len());
-        if let Some(file) = from {
-            file.index(path, true, &mut old);
-        }
-        if let Some(file) = to {
-            file.index(path, true, &mut new);
-        }
-        files.push((olds..old.parts.len(), news..new.parts.len()));
-    }
-    let mapped = Mapped::new(&old, &new, moves);
+    let difference = Difference::new(accepted, candidate, moves);
     let roots: Vec<String> = scope.roots.iter().filter_map(|root| provenance.image(root)).collect();
     let judge = Judge {
         provenance,
         scope,
-        old: &old,
-        new: &new,
-        mapped: &mapped,
+        old: &difference.old,
+        new: &difference.new,
+        mapped: &difference.mapped,
         moved_roots: roots.iter().filter_map(|root| image_of(moves, root)).collect(),
         roots,
         baseline,
     };
     let mut findings = Vec::new();
-    for (olds, news) in files {
-        for (change, identity) in mapped.difference(&old, &new, olds, news) {
-            if let Some(reason) = judge.refusal(change, identity) {
-                let identity = identity.to_string();
-                findings.push(ScopeFinding { code: ScopeCode::OutOfScope, identity, change, reason });
-            }
+    for (change, identity) in difference.changes() {
+        if let Some(reason) = judge.refusal(change, identity) {
+            let identity = identity.to_string();
+            findings.push(ScopeFinding { code: ScopeCode::OutOfScope, identity, change, reason });
         }
     }
     findings
+}
+
+/// The nodes that `candidate` adds, removes and changes from `accepted`,
+/// by the difference `scope_allows` reads, in file order. `moves` is how
+/// the edits from `accepted` to `candidate` moved identities.
+pub(super) fn difference(
+    accepted: &Package,
+    candidate: &Package,
+    moves: &IdentityMap,
+) -> Vec<(Change, String)> {
+    let difference = Difference::new(accepted, candidate, moves);
+    difference.changes().map(|(change, identity)| (change, identity.to_string())).collect()
+}
+
+/// The structural identity difference of a candidate from the accepted
+/// document: the nodes of the files compared, where the transaction put
+/// the accepted ones, and each compared file's nodes in the two indexes.
+struct Difference {
+    old: Index,
+    new: Index,
+    mapped: Mapped,
+    files: Vec<(Range<usize>, Range<usize>)>,
+}
+
+impl Difference {
+    fn new(accepted: &Package, candidate: &Package, moves: &IdentityMap) -> Self {
+        let before = sources(accepted);
+        let after = sources(candidate);
+        // A file reads the same when the transaction deleted nodes of it and
+        // added the same ones again, so the files it moved nodes out of or
+        // into are compared too.
+        let moved: BTreeSet<&str> = moves
+            .identities()
+            .map(|identity| identity.split_once('#').map_or(identity, |(file, _)| file))
+            .collect();
+        let paths: BTreeSet<&String> = before.keys().chain(after.keys()).collect();
+        let (mut old, mut new) = (Index::default(), Index::default());
+        let mut files = Vec::new();
+        for path in paths {
+            let (from, to) = (before.get(path), after.get(path));
+            if let (Some(from), Some(to)) = (from, to)
+                && from.unchanged(to)
+                && !moved.contains(path.as_str())
+            {
+                continue;
+            }
+            let (olds, news) = (old.parts.len(), new.parts.len());
+            if let Some(file) = from {
+                file.index(path, true, &mut old);
+            }
+            if let Some(file) = to {
+                file.index(path, true, &mut new);
+            }
+            files.push((olds..old.parts.len(), news..new.parts.len()));
+        }
+        let mapped = Mapped::new(&old, &new, moves);
+        Difference { old, new, mapped, files }
+    }
+
+    /// Each different identity of the compared files, file by file.
+    fn changes(&self) -> impl Iterator<Item = (Change, &str)> {
+        self.files
+            .iter()
+            .flat_map(|(olds, news)| self.mapped.difference(&self.old, &self.new, olds.clone(), news.clone()))
+    }
 }
 
 /// The accepted nodes of the compared files, where the candidate's

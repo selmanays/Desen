@@ -13,6 +13,14 @@
 //! `{findings:[{code,identity,related,message,blocking}],blocking}` for the
 //! change from the opened document to the accepted one; `identity` is null
 //! when a finding names no node.
+//! `changes {after?}` returns `{sequence,checkpoints,pending}`: the verified
+//! checkpoints with a sequence above `after` (default 0), each
+//! `{sequence,transactions,commands,page,selection,files,added,removed,changed,review}`
+//! with `files` as `[{path,before,after}]` and each side `{sha256,bytes}` or
+//! null; and `pending` as `{transactions,blocking,errors,unsupported,refusal}`.
+//! An `after` above the last sequence is `unknown-checkpoint`. `change-set`
+//! returns one such record composing every checkpoint from the opened
+//! document. Past its budget the journal refuses with `changes-overflow`.
 //! `outline` returns a bounded structural summary of the authored lines:
 //! `{manifest,pages,templates,collections,types,members,assets,diagnostics,truncated}`.
 //! `subtree {target}` returns `{identity,text,lines,truncated}` for one node
@@ -233,7 +241,8 @@ pub(super) fn validate_request(request: &Json) -> Result<()> {
     let method = required_text(request, "method")?;
     let mut allowed = vec!["api", "id", "method"];
     allowed.extend_from_slice(match method {
-        "capabilities" | "inspect" | "check" | "format" | "review" | "outline" => &[][..],
+        "capabilities" | "inspect" | "check" | "format" | "review" | "change-set" | "outline" => &[][..],
+        "changes" => &["after"],
         "subtree" => &["target"],
         "open" => &["files", "expected_revision", "scope"],
         "options" => &["query"],

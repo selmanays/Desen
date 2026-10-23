@@ -173,6 +173,20 @@ pub(crate) fn run_command_traced(
     Ok((Value::record(fields.into_iter().map(|(k, v)| (Rc::from(k), v)).collect::<Record>()), bytes, moves))
 }
 
+/// The page and selection that `run-command` and `run-commands` start from
+/// on `document` with `selection` and `page` (08 §8.2 items 2 and 3): the
+/// open page's file and the selected thing's identity.
+pub(crate) fn command_context(
+    document: &Value,
+    selection: Option<&Value>,
+    page: Option<&Value>,
+) -> EvalResult<(Option<String>, Option<String>)> {
+    let (editor, _) = prepared(document)?;
+    let page = optional_text(page, "page")?;
+    let editor = selected(opened(editor, page), optional_text(selection, "selection")?);
+    Ok((editor.page().map(Page::file), editor.selection().map(ThingRef::identity)))
+}
+
 /// A command transaction uses ordinary edits in order and checks only its final
 /// candidate. A refused transaction returns the original document; a checker
 /// refusal also returns the candidate separately for an editor's draft controls.

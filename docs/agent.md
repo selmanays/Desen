@@ -14,7 +14,7 @@ Agent Desen kaynağını genel yazarlık oturumuyla değiştirir: inspect, optio
 
 | Parça | Bugün çalışan | Plan |
 |---|---|---|
-| Oturum | `authoring::Session`: inspect, check, options, value-controls, typed-partial builder, preview, apply, atomik `run-commands`; `open`'da typed `WorkScope` (mod, roots, additions), kapsam dışı aday preview ve apply'da yapısal farkla reddedilir ([sözleşme](authoring-api.md#çalışma-kapsamı)); `options` aynı yargıyla kapsama süzülür; sınırlı `outline` ve `subtree` okumaları ([sözleşme](authoring-api.md#sınırlı-okumalar)) | Kapsamın, süzgeçli seçeneklerin ve okumaların App/IDE bağlantısı, `policy-weakened` kuralları, doğrulanmış değişiklik kümesi, checkpoint |
+| Oturum | `authoring::Session`: inspect, check, options, value-controls, typed-partial builder, preview, apply, atomik `run-commands`; `open`'da typed `WorkScope` (mod, roots, additions), kapsam dışı aday preview ve apply'da yapısal farkla reddedilir ([sözleşme](authoring-api.md#çalışma-kapsamı)); `options` aynı yargıyla kapsama süzülür; sınırlı `outline` ve `subtree` okumaları ([sözleşme](authoring-api.md#sınırlı-okumalar)); her kabulden sonra review, bütün package tanıları ve bağımsız replay ile doğrulanan checkpoint günlüğü `changes` ve değişiklik kümesi `change-set` ([sözleşme](authoring-api.md#değişiklik-günlüğü-ve-checkpoint)) | Kapsamın, süzgeçli seçeneklerin, okumaların, checkpoint'lerin ve değişiklik kümesinin App/IDE bağlantısı, `policy-weakened` kuralları |
 | IDE | `desen api`, `desen mcp`; yalnız bellekte, dosyaları istemci verir | Package klasörü ve disk korumalı kayıt |
 | App | AI işi kendi rehberiyle private Session'da; bitince tek öneri, App Apply | App backend ortak hattın istemcisi olur |
 | Rehber, araç, MCP | App ve CLI'da ayrı kopyalar | Framework'te tek rehber, araç tanımı ve MCP yaşam döngüsü |
@@ -62,7 +62,7 @@ Kural [token kararındadır](decisions/design-tokens.md); model [tokens.md](toke
 ## Canlı ve doğrulanmış
 
 - Hedefte uzun üretimde tamamlanan token, template, sayfa ve sayfa parçaları ayrı doğrulanmış checkpoint olarak görünecek; geçersiz yarım kaynak canlı belgeye uygulanmaz. Revision çakışması, Durdur, kurtarma ve kayıtlı/kaydedilmemiş sınırı genel kurallardır; sabit gecikme veya örnek görüntü yoktur.
-- Bugün App işi yalnız bitince tek öneri verir. Checkpoint günlüğü ve bütün üretimi tek Undo adımı yapan genel mekanizma planlıdır.
+- Bugün App işi yalnız bitince tek öneri verir. Core oturumu doğrulanmış checkpoint günlüğünü ve değişiklik kümesini tutar ([sözleşme](authoring-api.md#değişiklik-günlüğü-ve-checkpoint)); App/IDE bağlantısı ve bütün üretimi tek Undo adımı yapan genel mekanizma planlıdır.
 
 ## Açık noktalar
 

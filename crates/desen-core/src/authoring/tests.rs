@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 
 use super::*;
+use crate::base::sha256::{sha256, to_hex};
 use crate::base::{base64, json};
 use crate::editor::{LineRef, Query};
 use crate::value::Record;
@@ -2249,4 +2250,447 @@ fn authoring_subtree_reads_type_fields_and_declaration_members_exactly() {
             &inside,
         )
     );
+}
+
+/// The `changes` result, after the checkpoint `after` when one is given.
+fn journal(session: &mut Session, after: Option<f64>) -> Json {
+    let fields = after.map(|after| vec![("after", Json::Number(after))]).unwrap_or_default();
+    let response = call(session, "changes", fields);
+    assert_eq!(response.get("ok"), Some(&Json::Bool(true)), "changes: {}", response.to_text());
+    response.get("result").unwrap().clone()
+}
+
+fn checkpoints(changes: &Json) -> &[Json] {
+    match changes.get("checkpoints") {
+        Some(Json::Array(checkpoints)) => checkpoints,
+        _ => panic!("no checkpoints: {}", changes.to_text()),
+    }
+}
+
+fn pending(changes: &Json) -> &Json {
+    changes.get("pending").unwrap_or_else(|| panic!("no pending: {}", changes.to_text()))
+}
+
+fn list<'a>(value: &'a Json, field: &str) -> &'a [Json] {
+    match value.get(field) {
+        Some(Json::Array(items)) => items,
+        _ => panic!("no `{field}` list: {}", value.to_text()),
+    }
+}
+
+/// The `field` of each item, as texts.
+fn fields_of(items: &[Json], field: &str) -> Vec<String> {
+    items.iter().map(|item| word(item.get(field))).collect()
+}
+
+/// A file's stamp in a change: its SHA-256 and byte length.
+fn stamp(source: &str) -> Json {
+    object(vec![
+        ("sha256", text(&to_hex(&sha256(source.as_bytes())))),
+        ("bytes", Json::Number(source.len() as f64)),
+    ])
+}
+
+/// Applies `change`'s commands with its page and selection as one atomic
+/// transaction, and returns the snapshot.
+fn replay(session: &mut Session, change: &Json) -> Json {
+    let revision = session.revision().unwrap();
+    let response = call(
+        session,
+        "apply",
+        vec![
+            ("expected_revision", text(&revision)),
+            ("commands", change.get("commands").unwrap().clone()),
+            ("page", change.get("page").unwrap().clone()),
+            ("selection", change.get("selection").unwrap().clone()),
+        ],
+    );
+    result(&response).clone()
+}
+
+fn home_files(page: &str) -> Json {
+    object(vec![("package.dsn", text(MANIFEST)), ("pages/home.dsn", text(page))])
+}
+
+#[test]
+fn authoring_changes_close_one_verified_checkpoint_per_valid_apply() {
+    let mut session = Session::new();
+    let opened = result(&call(&mut session, "open", vec![("files", home_files(PAGE))])).clone();
+    let empty = journal(&mut session, None);
+    assert_eq!(empty.get("sequence"), Some(&Json::Number(0.0)));
+    assert!(checkpoints(&empty).is_empty());
+    let first =
+        edit(&mut session, "apply", vec![set("pages/home.dsn#home/title@content.text.value", text("First"))]);
+    let first = result(&first).clone();
+    let second = edit(
+        &mut session,
+        "apply",
+        vec![
+            add("inside", "pages/home.dsn#home", Some("subtitle")),
+            set("pages/home.dsn#home/subtitle@content.text.value", text("Second")),
+        ],
+    );
+    let second = result(&second).clone();
+
+    let all = journal(&mut session, None);
+    let closed = checkpoints(&all);
+    assert_eq!(closed.len(), 2, "{}", all.to_text());
+    assert_eq!(all.get("sequence"), Some(&Json::Number(2.0)));
+    for (checkpoint, sequence) in closed.iter().zip([1.0, 2.0]) {
+        assert_eq!(checkpoint.get("sequence"), Some(&Json::Number(sequence)));
+        assert_eq!(checkpoint.get("transactions"), Some(&Json::Number(1.0)));
+        let review = checkpoint.get("review").unwrap();
+        assert_eq!(review.get("blocking"), Some(&Json::Bool(false)), "{}", review.to_text());
+    }
+    assert_eq!(pending(&all).get("transactions"), Some(&Json::Number(0.0)));
+    let later = journal(&mut session, Some(1.0));
+    assert_eq!(checkpoints(&later), &closed[1..]);
+    assert!(checkpoints(&journal(&mut session, Some(2.0))).is_empty());
+
+    let page = |snapshot: &Json| source(snapshot, "pages/home.dsn");
+    let changed = |before: &Json, after: &Json| {
+        Json::Array(vec![object(vec![
+            ("path", text("pages/home.dsn")),
+            ("before", stamp(&page(before))),
+            ("after", stamp(&page(after))),
+        ])])
+    };
+    assert_eq!(closed[0].get("files"), Some(&changed(&opened, &first)));
+    assert_eq!(closed[1].get("files"), Some(&changed(&first, &second)));
+    assert!(list(&closed[0], "added").is_empty(), "{}", closed[0].to_text());
+    // The commands start in the page and selection of the document before.
+    assert_eq!(closed[0].get("page"), opened.get("page"));
+    assert_eq!(closed[1].get("selection"), first.get("selection"));
+    let added: Vec<String> = list(&closed[1], "added").iter().map(|identity| word(Some(identity))).collect();
+    assert!(added.contains(&"pages/home.dsn#home/subtitle".to_string()), "{added:?}");
+    assert!(list(&closed[1], "removed").is_empty(), "{}", closed[1].to_text());
+
+    // Each checkpoint, replayed by the general `run-commands` from the one
+    // before it, gives the accepted files.
+    let mut replayed = Session::new();
+    result(&call(&mut replayed, "open", vec![("files", home_files(PAGE))]));
+    for (checkpoint, accepted) in closed.iter().zip([&first, &second]) {
+        let snapshot = replay(&mut replayed, checkpoint);
+        assert_eq!(snapshot.get("files"), accepted.get("files"));
+    }
+}
+
+#[test]
+fn authoring_changes_keep_a_review_blocked_apply_pending_until_a_later_apply_resolves_it() {
+    let form = "pages/home.dsn#home/form";
+    let mut session = Session::new();
+    result(&call(&mut session, "open", vec![("files", home_files(PAGE))]));
+    let mut commands = vec![add("inside", "pages/home.dsn#home", Some("form"))];
+    for (field, label) in [("email", "Email"), ("password", "Password")] {
+        commands.push(add("inside", form, Some(field)));
+        commands.push(add("inside", &format!("{form}/{field}"), Some("caption")));
+        commands.push(set(&format!("{form}/{field}/caption@content.text.value"), text(label)));
+    }
+    result(&edit(&mut session, "apply", commands));
+    let blocked = journal(&mut session, None);
+    assert!(checkpoints(&blocked).is_empty(), "{}", blocked.to_text());
+    let waiting = pending(&blocked);
+    assert_eq!(waiting.get("transactions"), Some(&Json::Number(1.0)));
+    assert_eq!(fields_of(list(waiting, "blocking"), "code"), ["repeated-structure"]);
+    assert!(list(waiting, "errors").is_empty(), "{}", waiting.to_text());
+
+    let field = "templates/field.dsn#field";
+    let mut commands = vec![
+        create("template", "field"),
+        set(&format!("{field}@structure.parameters"), object(vec![("$desen", text("{ $label: text }"))])),
+        add("inside", field, Some("caption")),
+        set(&format!("{field}/caption@content.text.value"), object(vec![("$desen", text("$label"))])),
+    ];
+    for (name, label) in [("email", "Email"), ("password", "Password")] {
+        commands.push(delete(&format!("{form}/{name}/caption")));
+        commands
+            .push(set(&format!("{form}/{name}@structure.instance"), object(vec![("$desen", text("field"))])));
+        commands.push(set(&format!("{form}/{name}@label"), text(label)));
+    }
+    let resolved = result(&edit(&mut session, "apply", commands)).clone();
+    let closed = journal(&mut session, None);
+    let [checkpoint] = checkpoints(&closed) else { panic!("one checkpoint: {}", closed.to_text()) };
+    assert_eq!(checkpoint.get("sequence"), Some(&Json::Number(1.0)));
+    assert_eq!(checkpoint.get("transactions"), Some(&Json::Number(2.0)));
+    let after = pending(&closed);
+    assert_eq!(after.get("transactions"), Some(&Json::Number(0.0)));
+    assert!(list(after, "blocking").is_empty(), "{}", after.to_text());
+    let added: Vec<String> = list(checkpoint, "added").iter().map(|identity| word(Some(identity))).collect();
+    for node in [field.to_string(), format!("{form}/email"), format!("{form}/password")] {
+        assert!(added.contains(&node), "{node}: {added:?}");
+    }
+    assert!(
+        !added.iter().any(|identity| identity.starts_with(&format!("{form}/email/caption"))),
+        "{added:?}"
+    );
+    assert_eq!(fields_of(list(checkpoint, "files"), "path"), ["pages/home.dsn", "templates/field.dsn"]);
+    assert_eq!(list(checkpoint, "files")[1].get("before"), Some(&Json::Null));
+
+    let mut replayed = Session::new();
+    result(&call(&mut replayed, "open", vec![("files", home_files(PAGE))]));
+    assert_eq!(replay(&mut replayed, checkpoint).get("files"), resolved.get("files"));
+}
+
+#[test]
+fn authoring_changes_keep_a_new_error_outside_the_written_nodes_pending() {
+    let field = "pages/home.dsn#home/panel/field";
+    let relation = "pages/home.dsn#home/caption@accessibility.relations.labelled-by";
+    let mut session = Session::new();
+    result(&call(&mut session, "open", vec![("files", home_files(SCOPED_PAGE))]));
+    // The editor accepts the delete: no node it wrote has a new error. The
+    // caption's relation, which it did not write, now names nothing.
+    result(&edit(&mut session, "apply", vec![delete(field)]));
+    let checked = result(&call(&mut session, "check", Vec::new())).clone();
+    assert_eq!(checked.get("valid"), Some(&Json::Bool(false)), "{}", checked.to_text());
+    let broken = journal(&mut session, None);
+    assert!(checkpoints(&broken).is_empty(), "{}", broken.to_text());
+    let waiting = pending(&broken);
+    assert_eq!(waiting.get("transactions"), Some(&Json::Number(1.0)));
+    assert!(list(waiting, "blocking").is_empty(), "{}", waiting.to_text());
+    let errors = list(waiting, "errors");
+    assert_eq!(fields_of(errors, "code"), ["D1007"]);
+    assert_eq!(fields_of(errors, "identity"), [relation]);
+
+    let repaired = edit(&mut session, "apply", vec![set(relation, object(vec![("$desen", text("@panel"))]))]);
+    let repaired = result(&repaired).clone();
+    let closed = journal(&mut session, None);
+    let [checkpoint] = checkpoints(&closed) else { panic!("one checkpoint: {}", closed.to_text()) };
+    assert_eq!(checkpoint.get("transactions"), Some(&Json::Number(2.0)));
+    assert!(list(pending(&closed), "errors").is_empty(), "{}", closed.to_text());
+    let removed: Vec<String> =
+        list(checkpoint, "removed").iter().map(|identity| word(Some(identity))).collect();
+    assert!(removed.contains(&field.to_string()), "{removed:?}");
+    let changed: Vec<String> =
+        list(checkpoint, "changed").iter().map(|identity| word(Some(identity))).collect();
+    assert_eq!(changed, [relation]);
+
+    let mut replayed = Session::new();
+    result(&call(&mut replayed, "open", vec![("files", home_files(SCOPED_PAGE))]));
+    assert_eq!(replay(&mut replayed, checkpoint).get("files"), repaired.get("files"));
+}
+
+#[test]
+fn authoring_changes_restart_at_open_and_journal_only_accepted_scoped_transactions() {
+    let title = "pages/home.dsn#home/title@content.text.value";
+    let mut session = Session::new();
+    result(&call(&mut session, "open", vec![("files", home_files(PAGE))]));
+    result(&edit(&mut session, "apply", vec![set(title, text("Before"))]));
+    assert_eq!(checkpoints(&journal(&mut session, None)).len(), 1);
+    let revision = session.revision().unwrap();
+    let reopened =
+        call(&mut session, "open", vec![("files", home_files(PAGE)), ("expected_revision", text(&revision))]);
+    result(&reopened);
+    let restarted = journal(&mut session, None);
+    assert_eq!(restarted.get("sequence"), Some(&Json::Number(0.0)));
+    assert!(checkpoints(&restarted).is_empty(), "{}", restarted.to_text());
+    assert_eq!(pending(&restarted).get("transactions"), Some(&Json::Number(0.0)));
+    assert_eq!(
+        code(&call(&mut session, "changes", vec![("after", Json::Number(1.0))])),
+        "unknown-checkpoint"
+    );
+    result(&edit(&mut session, "apply", vec![set(title, text("After"))]));
+    let again = journal(&mut session, Some(0.0));
+    let [checkpoint] = checkpoints(&again) else { panic!("one checkpoint: {}", again.to_text()) };
+    assert_eq!(checkpoint.get("sequence"), Some(&Json::Number(1.0)));
+    assert!(!checkpoint.to_text().contains("Before"), "{}", checkpoint.to_text());
+
+    let mut scoped = Session::new();
+    result(&open_scoped(&mut scoped, work_scope("new", Some(&[]), None), scoped_files(PAGE)));
+    result(&edit(&mut scoped, "apply", vec![create("page", "landing")]));
+    let outside = "templates/card.dsn#card/label@content.text.value";
+    let refused = edit(&mut scoped, "apply", vec![set(outside, text("Changed"))]);
+    assert_eq!(out_of_scope(&refused), changes(&[("changed", outside)]));
+    result(&edit(
+        &mut scoped,
+        "apply",
+        vec![
+            add("area", "pages/landing.dsn", Some("hero")),
+            set("pages/landing.dsn#hero@geometry.size.width", Json::Number(390.0)),
+            add("inside", "pages/landing.dsn#hero", Some("headline")),
+            set("pages/landing.dsn#hero/headline@content.text.value", text("Welcome")),
+        ],
+    ));
+    let made = journal(&mut scoped, None);
+    let closed = checkpoints(&made);
+    assert_eq!(closed.len(), 2, "{}", made.to_text());
+    assert_eq!(pending(&made).get("transactions"), Some(&Json::Number(0.0)));
+    for checkpoint in closed {
+        assert_eq!(checkpoint.get("transactions"), Some(&Json::Number(1.0)));
+        assert!(!checkpoint.to_text().contains("templates/card.dsn"), "{}", checkpoint.to_text());
+    }
+    assert_eq!(fields_of(list(&closed[0], "files"), "path"), ["pages/landing.dsn"]);
+}
+
+#[test]
+fn authoring_change_set_composes_every_checkpoint_from_the_opened_document() {
+    let mut session = Session::new();
+    let opened = result(&call(&mut session, "open", vec![("files", home_files(PAGE))])).clone();
+    result(&edit(
+        &mut session,
+        "apply",
+        vec![set("pages/home.dsn#home/title@content.text.value", text("First"))],
+    ));
+    let second = edit(
+        &mut session,
+        "apply",
+        vec![
+            add("inside", "pages/home.dsn#home", Some("subtitle")),
+            set("pages/home.dsn#home/subtitle@content.text.value", text("Second")),
+        ],
+    );
+    let second = result(&second).clone();
+    // A hole is an unfinished value: the editor keeps it as a draft, and
+    // the whole package's check makes it an error.
+    let hole = object(vec![("$desen", text("?"))]);
+    result(&edit(&mut session, "apply", vec![set("pages/home.dsn#home/subtitle@content.text.value", hole)]));
+    let journaled = journal(&mut session, None);
+    let closed = checkpoints(&journaled);
+    assert_eq!(closed.len(), 2, "{}", journaled.to_text());
+    assert_eq!(fields_of(list(pending(&journaled), "errors"), "code"), ["D6203"]);
+
+    let set_of = result(&call(&mut session, "change-set", Vec::new())).clone();
+    assert_eq!(set_of.get("sequence"), Some(&Json::Number(2.0)));
+    assert_eq!(set_of.get("transactions"), Some(&Json::Number(2.0)));
+    let composed: Vec<Json> =
+        closed.iter().flat_map(|checkpoint| list(checkpoint, "commands").to_vec()).collect();
+    assert_eq!(list(&set_of, "commands"), composed.as_slice());
+    assert_eq!(set_of.get("page"), opened.get("page"));
+    let files = Json::Array(vec![object(vec![
+        ("path", text("pages/home.dsn")),
+        ("before", stamp(&source(&opened, "pages/home.dsn"))),
+        ("after", stamp(&source(&second, "pages/home.dsn"))),
+    ])]);
+    assert_eq!(set_of.get("files"), Some(&files));
+
+    // The change set reaches the last checkpoint, not the pending hole.
+    let mut replayed = Session::new();
+    result(&call(&mut replayed, "open", vec![("files", home_files(PAGE))]));
+    assert_eq!(replay(&mut replayed, &set_of).get("files"), second.get("files"));
+}
+
+/// Why the pending transactions are not closed: a refusal or null.
+fn refusal(changes: &Json) -> &Json {
+    pending(changes).get("refusal").unwrap_or_else(|| panic!("no refusal: {}", changes.to_text()))
+}
+
+/// `SCOPED_PAGE` whose caption names a thing the page does not have.
+fn dangling_page() -> String {
+    SCOPED_PAGE.replace("@field", "@gone")
+}
+
+const CAPTION_RELATION: &str = "pages/home.dsn#home/caption@accessibility.relations.labelled-by";
+
+#[test]
+fn authoring_changes_close_no_checkpoint_while_an_opened_error_remains() {
+    let page = dangling_page();
+    let mut session = Session::new();
+    result(&call(&mut session, "open", vec![("files", home_files(&page))]));
+    let checked = result(&call(&mut session, "check", Vec::new())).clone();
+    assert_eq!(checked.get("runnable"), Some(&Json::Bool(false)), "{}", checked.to_text());
+    assert_eq!(fields_of(list(&checked, "diagnostics"), "code"), ["D1007"]);
+
+    // The editor previews and accepts an edit beside the error the opened
+    // document has: no node it writes has a new error (08 §8.4, §11).
+    let unrelated = vec![set("pages/home.dsn#home/panel/field@content.text.value", text("Changed"))];
+    let previewed = edit(&mut session, "preview", unrelated.clone());
+    assert!(result(&previewed).get("proposal").is_some(), "{}", previewed.to_text());
+    let accepted = result(&edit(&mut session, "apply", unrelated)).clone();
+    assert!(source(&accepted, "pages/home.dsn").contains("\"Changed\""));
+    let waiting = journal(&mut session, None);
+    assert!(checkpoints(&waiting).is_empty(), "{}", waiting.to_text());
+    assert_eq!(pending(&waiting).get("transactions"), Some(&Json::Number(1.0)));
+    // The error is not new, yet the whole package does not run.
+    assert!(list(pending(&waiting), "errors").is_empty(), "{}", waiting.to_text());
+    let why = refusal(&waiting);
+    assert_eq!(why.get("code"), Some(&text("not-runnable")), "{}", waiting.to_text());
+    assert_eq!(fields_of(list(why, "diagnostics"), "code"), ["D1007"]);
+    assert_eq!(fields_of(list(why, "diagnostics"), "identity"), [CAPTION_RELATION]);
+
+    let repaired =
+        edit(&mut session, "apply", vec![set(CAPTION_RELATION, object(vec![("$desen", text("@field"))]))]);
+    let repaired = result(&repaired).clone();
+    let closed = journal(&mut session, None);
+    let [checkpoint] = checkpoints(&closed) else { panic!("one checkpoint: {}", closed.to_text()) };
+    assert_eq!(checkpoint.get("transactions"), Some(&Json::Number(2.0)));
+    assert_eq!(refusal(&closed), &Json::Null);
+    let changed: Vec<String> =
+        list(checkpoint, "changed").iter().map(|identity| word(Some(identity))).collect();
+    assert!(changed.contains(&CAPTION_RELATION.to_string()), "{changed:?}");
+
+    let mut replayed = Session::new();
+    result(&call(&mut replayed, "open", vec![("files", home_files(&page))]));
+    assert_eq!(replay(&mut replayed, checkpoint).get("files"), repaired.get("files"));
+}
+
+#[test]
+fn authoring_changes_close_no_checkpoint_while_an_opened_unsupported_use_remains() {
+    let binding = "pages/home.dsn#home@data.binding";
+    let page =
+        "page home\nthing home\n  data.binding: { $messages = messages() }\n  structure.screen: true\n";
+    let files = object(vec![
+        ("package.dsn", text(MANIFEST)),
+        ("pages/home.dsn", text(page)),
+        ("contract.dsn", text("data messages(): list<text>\n")),
+    ]);
+    let mut session = Session::new();
+    result(&call(&mut session, "open", vec![("files", files.clone())]));
+    let checked = result(&call(&mut session, "check", Vec::new())).clone();
+    assert_eq!(checked.get("valid"), Some(&Json::Bool(true)), "{}", checked.to_text());
+    assert_eq!(checked.get("runnable"), Some(&Json::Bool(false)), "{}", checked.to_text());
+
+    let unrelated = vec![set("pages/home.dsn#home@geometry.size.width", Json::Number(320.0))];
+    result(&edit(&mut session, "preview", unrelated.clone()));
+    result(&edit(&mut session, "apply", unrelated));
+    let waiting = journal(&mut session, None);
+    assert!(checkpoints(&waiting).is_empty(), "{}", waiting.to_text());
+    assert!(list(pending(&waiting), "unsupported").is_empty(), "{}", waiting.to_text());
+    let why = refusal(&waiting);
+    assert_eq!(why.get("code"), Some(&text("not-runnable")), "{}", waiting.to_text());
+    assert_eq!(fields_of(list(why, "diagnostics"), "code"), ["R7403"]);
+    assert_eq!(fields_of(list(why, "diagnostics"), "identity"), [binding]);
+
+    let remove = object(vec![("op", text("remove")), ("target", text(binding))]);
+    let removed = result(&edit(&mut session, "apply", vec![remove])).clone();
+    let checked = result(&call(&mut session, "check", Vec::new())).clone();
+    assert_eq!(checked.get("runnable"), Some(&Json::Bool(true)), "{}", checked.to_text());
+    let closed = journal(&mut session, None);
+    let [checkpoint] = checkpoints(&closed) else { panic!("one checkpoint: {}", closed.to_text()) };
+    assert_eq!(checkpoint.get("transactions"), Some(&Json::Number(2.0)));
+    assert_eq!(refusal(&closed), &Json::Null);
+    let gone: Vec<String> = list(checkpoint, "removed").iter().map(|identity| word(Some(identity))).collect();
+    assert!(gone.contains(&binding.to_string()), "{gone:?}");
+
+    let mut replayed = Session::new();
+    result(&call(&mut replayed, "open", vec![("files", files)]));
+    assert_eq!(replay(&mut replayed, checkpoint).get("files"), removed.get("files"));
+}
+
+#[test]
+fn authoring_change_set_refuses_while_its_end_is_not_runnable() {
+    let page = dangling_page();
+    let mut session = Session::new();
+    let opened = result(&call(&mut session, "open", vec![("files", home_files(&page))])).clone();
+    for edits in
+        [Vec::new(), vec![set("pages/home.dsn#home/panel/field@content.text.value", text("Changed"))]]
+    {
+        if !edits.is_empty() {
+            result(&edit(&mut session, "apply", edits));
+        }
+        let refused = call(&mut session, "change-set", Vec::new());
+        assert_eq!(refused.get("ok"), Some(&Json::Bool(false)), "{}", refused.to_text());
+        let error = refused.get("error").unwrap();
+        assert_eq!(error.get("code"), Some(&text("not-runnable")), "{}", refused.to_text());
+        assert_eq!(fields_of(list(error, "diagnostics"), "identity"), [CAPTION_RELATION]);
+    }
+
+    let repaired =
+        edit(&mut session, "apply", vec![set(CAPTION_RELATION, object(vec![("$desen", text("@field"))]))]);
+    let repaired = result(&repaired).clone();
+    let set_of = result(&call(&mut session, "change-set", Vec::new())).clone();
+    assert_eq!(set_of.get("sequence"), Some(&Json::Number(1.0)));
+    assert_eq!(set_of.get("transactions"), Some(&Json::Number(2.0)));
+    assert_eq!(set_of.get("page"), opened.get("page"));
+    let mut replayed = Session::new();
+    result(&call(&mut replayed, "open", vec![("files", home_files(&page))]));
+    assert_eq!(replay(&mut replayed, &set_of).get("files"), repaired.get("files"));
 }
