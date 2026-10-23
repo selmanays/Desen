@@ -1269,33 +1269,29 @@ fn release_measured_job(fixture: &Fixture, id: &str) {
 
 fn quota_account() -> desen_app_server::ai::quota::Account {
     use desen_app_server::ai::quota::{Account, Window};
-    Account {
-        provider: Provider::Claude,
-        connection: Some("claude-fixture".into()),
-        label: "Fixture account".into(),
-        bucket: None,
-        source: Some("claude-code-get-usage"),
-        observed_at_ms: Some(1_792_720_000_000),
-        windows: vec![
-            Window {
-                id: "five_hour".into(),
-                window: "five-hour",
-                label: None,
-                duration_minutes: Some(300),
-                utilization: Some(0.25),
-                resets_at_ms: Some(1_792_730_000_000),
-            },
-            Window {
-                id: "seven_day".into(),
-                window: "seven-day",
-                label: None,
-                duration_minutes: Some(10_080),
-                utilization: None,
-                resets_at_ms: None,
-            },
-        ],
-        failure: None,
-    }
+    let mut account = Account::new(Provider::Claude, "Fixture account");
+    account.connection = Some("claude-fixture".into());
+    account.source = Some("claude-code-get-usage");
+    account.observed_at_ms = Some(1_792_720_000_000);
+    account.windows = vec![
+        Window {
+            id: "five_hour".into(),
+            window: "five-hour",
+            label: None,
+            duration_minutes: Some(300),
+            utilization: Some(0.25),
+            resets_at_ms: Some(1_792_730_000_000),
+        },
+        Window {
+            id: "seven_day".into(),
+            window: "seven-day",
+            label: None,
+            duration_minutes: Some(10_080),
+            utilization: None,
+            resets_at_ms: None,
+        },
+    ];
+    account
 }
 
 fn account_quotas(overview: &Json) -> &[Json] {

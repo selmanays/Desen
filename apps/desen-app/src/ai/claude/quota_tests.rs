@@ -113,6 +113,38 @@ fn quota_refresh_is_owner_session_and_deadline_bound_and_reaps_its_metadata_proc
     assert_eq!(fixture.adapter.0.processes.load(Ordering::Acquire), 0);
 }
 
+#[test]
+fn quota_rows_revoked_while_another_claude_connection_waits_are_omitted() {
+    let fixture = Fixture::new("success");
+    let mut connections = [fixture.connected(), fixture.connected()];
+    connections.sort();
+    until(|| (fixture.adapter.0.processes.load(Ordering::Acquire) == 0).then_some(()));
+    fs::write(&fixture.adapter.0.config.executable, QUOTA_SCRIPT.replace("@MODE@", "success")).unwrap();
+    let config = |id: &str| fixture.adapter.0.config.root.join("profiles").join(id).join("config");
+    let first = config(&connections[0]);
+    let second = config(&connections[1]);
+    fs::write(second.join("quota-block"), []).unwrap();
+    let adapter = fixture.adapter.clone();
+    let query = thread::spawn(move || adapter.quotas(&context("quota-device")).unwrap());
+    until(|| second.join("quota-request").exists().then_some(()));
+    assert!(first.join("quota-request").exists(), "the earlier connection already returned its snapshot");
+    fixture.adapter.disconnect(OWNER, &connections[0]).unwrap();
+    fs::write(second.join("quota-release"), []).unwrap();
+    let rows = query.join().unwrap();
+    let Json::Array(rows) = crate::ai::quota::json(rows, 1 << 20).unwrap() else {
+        panic!("quota JSON is an array")
+    };
+    assert!(
+        !rows.iter().any(|row| row.get("connection") == Some(&text(&connections[0]))),
+        "a completed disconnect must remove an earlier snapshot after all connection I/O"
+    );
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].get("connection"), Some(&text(&connections[1])));
+    assert_eq!(rows[0].get("status"), Some(&text("available")));
+    assert!(!second.join("unexpected-user").exists());
+    assert_eq!(fixture.adapter.0.processes.load(Ordering::Acquire), 0);
+}
+
 // This fixture answers public SDK control metadata only. A user message is
 // explicitly rejected; no model or credential is involved in these tests.
 const QUOTA_SCRIPT: &str = r##"#!/bin/sh
@@ -131,6 +163,9 @@ case "$line" in
   *) exit 4 ;;
 esac
 id=$(printf '%s' "$line" | /usr/bin/sed -n 's/.*"request_id":"\([^"]*\)".*/\1/p')
+while [ -f "$CLAUDE_CONFIG_DIR/quota-block" ] && [ ! -f "$CLAUDE_CONFIG_DIR/quota-release" ]; do
+  /bin/sleep 0.01
+done
 if [ "$mode" = blocked ]; then /bin/sleep 20; exit 0; fi
 if [ "$mode" = unsupported ]; then
   printf '{"type":"control_response","response":{"subtype":"error","request_id":"%s","error":"Unknown control request subtype: get_usage; sensitive-ignored-value"}}\n' "$id"

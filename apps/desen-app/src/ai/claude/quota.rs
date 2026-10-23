@@ -30,6 +30,7 @@ pub(super) fn collect(adapter: &ClaudeCode, context: &AuthContext) -> Result<Vec
             observed_at_ms: None,
             windows: Vec::new(),
             failure: None,
+            revoked: Some(record.revoked.clone()),
         };
         let mut stop = connection_stop(&adapter.0, &record);
         stop.flags.push(context.cancelled.clone());

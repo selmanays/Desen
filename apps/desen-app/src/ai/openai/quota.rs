@@ -36,5 +36,6 @@ pub(super) fn read(adapter: &ChatGpt, context: &AuthContext) -> Result<Vec<Accou
         observed_at_ms: None,
         windows: Vec::new(),
         failure: Some(failure),
+        revoked: Some(cancelled),
     }])
 }

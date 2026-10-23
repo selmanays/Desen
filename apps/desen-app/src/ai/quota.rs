@@ -1,6 +1,10 @@
 //! Current account quota snapshots, separate from this App's job token ledger.
 
 use std::collections::BTreeSet;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 
 use desen_core::base::json::Json;
 
@@ -31,6 +35,23 @@ pub struct Account {
     pub observed_at_ms: Option<u64>,
     pub windows: Vec<Window>,
     pub failure: Option<Failure>,
+    pub(crate) revoked: Option<Arc<AtomicBool>>,
+}
+
+impl Account {
+    pub fn new(provider: Provider, label: impl Into<String>) -> Self {
+        Self {
+            provider,
+            connection: None,
+            label: label.into(),
+            bucket: None,
+            source: None,
+            observed_at_ms: None,
+            windows: Vec::new(),
+            failure: None,
+            revoked: None,
+        }
+    }
 }
 
 pub(super) fn unavailable(provider: Provider, failure: Failure) -> Account {
@@ -47,6 +68,7 @@ pub(super) fn unavailable(provider: Provider, failure: Failure) -> Account {
         observed_at_ms: None,
         windows: Vec::new(),
         failure: Some(failure),
+        revoked: None,
     }
 }
 
@@ -64,6 +86,9 @@ pub(super) fn json(accounts: Vec<Account>, bytes: usize) -> Result<Json, Failure
     let mut keys = BTreeSet::new();
     let mut values = Vec::new();
     for account in accounts {
+        if account.revoked.as_ref().is_some_and(|revoked| revoked.load(Ordering::Acquire)) {
+            continue;
+        }
         if !keys.insert((provider_name(account.provider), account.connection.clone(), account.bucket.clone()))
         {
             return Err(Failure::new(FailureKind::MalformedResponse));

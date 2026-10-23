@@ -2383,3 +2383,77 @@ fn account_quota_rejects_foreign_cancelled_and_expired_auth_without_request() {
     assert_eq!(fixture.script.calls.lock().unwrap().len(), requests);
     assert_eq!(std::fs::read(fixture.root.join("connection.json")).unwrap(), stored);
 }
+
+#[test]
+fn quota_rows_revoked_while_another_provider_waits_are_omitted() {
+    struct FastQuota {
+        adapter: ChatGpt,
+        returned: mpsc::Sender<()>,
+    }
+    impl Factory for FastQuota {
+        fn providers(&self, _: &str) -> Result<Vec<ProviderStatus>, Failure> {
+            Ok(Vec::new())
+        }
+        fn transport(&self, _: &str, _: &str) -> Result<Box<dyn Transport + Send>, Failure> {
+            Err(fail(FailureKind::Unconfigured))
+        }
+        fn quotas(&self, context: &AuthContext) -> Result<Vec<crate::ai::quota::Account>, Failure> {
+            let rows = self.adapter.quotas(context)?;
+            self.returned.send(()).unwrap();
+            Ok(rows)
+        }
+    }
+    struct WaitingQuota {
+        entered: mpsc::Sender<()>,
+        release: Mutex<mpsc::Receiver<()>>,
+    }
+    impl Factory for WaitingQuota {
+        fn providers(&self, _: &str) -> Result<Vec<ProviderStatus>, Failure> {
+            Ok(Vec::new())
+        }
+        fn transport(&self, _: &str, _: &str) -> Result<Box<dyn Transport + Send>, Failure> {
+            Err(fail(FailureKind::Unconfigured))
+        }
+        fn quotas(&self, context: &AuthContext) -> Result<Vec<crate::ai::quota::Account>, Failure> {
+            context.require_active()?;
+            self.entered.send(()).unwrap();
+            self.release.lock().unwrap().recv_timeout(Duration::from_secs(5)).unwrap();
+            context.require_active()?;
+            Ok(vec![crate::ai::quota::unavailable(Provider::Claude, fail(FailureKind::Unconfigured))])
+        }
+    }
+
+    let fixture = Fixture::new();
+    let connection = fixture.connected();
+    let (returned, fast) = mpsc::channel();
+    let (entered, waiting) = mpsc::channel();
+    let (release, released) = mpsc::channel();
+    let providers = crate::ai::providers::Providers::new(
+        Some(Arc::new(FastQuota { adapter: fixture.adapter.clone(), returned })),
+        Some(Arc::new(WaitingQuota { entered, release: Mutex::new(released) })),
+    );
+    let query = std::thread::spawn(move || providers.quotas(&context()).unwrap());
+    fast.recv_timeout(Duration::from_secs(5)).unwrap();
+    waiting.recv_timeout(Duration::from_secs(5)).unwrap();
+    fixture.adapter.disconnect(OWNER, &connection).unwrap();
+    release.send(()).unwrap();
+    let Json::Array(rows) = crate::ai::quota::json(query.join().unwrap(), 1 << 20).unwrap() else {
+        panic!("quota JSON is an array")
+    };
+    assert!(
+        !rows.iter().any(|row| row.get("connection") == Some(&text(&connection))),
+        "the completed disconnect must remove the fast provider's row after the slow provider returns"
+    );
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].get("provider"), Some(&text("claude")));
+    assert!(
+        fixture
+            .script
+            .calls
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|request| { request.url != network::MODELS && request.url != network::RESPONSES }),
+        "composition and disconnect never start catalog or inference calls"
+    );
+}
