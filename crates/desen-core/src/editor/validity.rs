@@ -75,6 +75,16 @@ impl IdentityMap {
         self.moves.push((from, to));
     }
 
+    /// Whether the command moved no identity.
+    pub fn is_empty(&self) -> bool {
+        self.moves.is_empty()
+    }
+
+    /// The prefixes the command moved or deleted, and where it moved them.
+    pub fn identities(&self) -> impl Iterator<Item = &str> {
+        self.moves.iter().flat_map(|(from, to)| std::iter::once(from.as_str()).chain(to.as_deref()))
+    }
+
     /// Composes successive edits: an identity goes where this edit and
     /// then `next` take it. A name `next` reuses after this edit moved or
     /// deleted its node names a new node, so `next`'s moves of it never

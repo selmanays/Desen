@@ -46,9 +46,9 @@ Bir isteğin byte bütçesi `capabilities.max_request_bytes` ile bildirilir; mev
 
 | Method | Girdi ve anlamı |
 |---|---|
-| `capabilities` | API/dil/engine sürümleri, uygulanan method'lar ve komut kind'ları, byte sınırı ve mevcut seçenek kapsamı |
-| `open` | `files` ile package açar; mevcut belgenin yerine geçiyorsa `expected_revision` gerekir |
-| `inspect` | Kabul edilmiş belgenin canonical dosyaları, node→satır eşlemesi, page ve seçimi |
+| `capabilities` | API/dil/engine sürümleri, uygulanan method'lar ve komut kind'ları, byte sınırı, mevcut seçenek kapsamı ve `work_scope` modları/türleri |
+| `open` | `files` ile package açar; mevcut belgenin yerine geçiyorsa `expected_revision` gerekir; isteğe bağlı `scope` [çalışma kapsamını](#çalışma-kapsamı) verir |
+| `inspect` | Kabul edilmiş belgenin canonical dosyaları, node→satır eşlemesi, page, seçim ve çalışma kapsamı |
 | `format` | Aynı snapshot; oturumu veya diski değiştirmez |
 | `check` | Dil tanıları ile gerçek compiler'ın desteklemediği kullanımları ayrı verir; `valid` ile `runnable` ayrıdır |
 | `options` | `query` için mevcut `Editor::options` seçenekleri; yalnız uygulanan yapısal kapsam |
@@ -101,7 +101,7 @@ Rust host, son kabul edilmiş komut işlemini `Session::take_applied_transaction
 
 `review` alan almaz ve belgeyi değiştirmez. Taban, oturumun başarılı `open` ile açtığı belgedir. İnceleme tabandan kabul edilmiş belgeye olan değişikliği ve o zamandan beri kabul edilmiş komut kayıtlarını okur. Cevap `{findings:[{code,identity,related,message,blocking}],blocking}` biçimindedir; bulgu bir node göstermiyorsa `identity` null'dır. Rust host aynı işlevi `authoring::review(provenance, after, commands)` ile çağırır.
 
-Oturum tabanı bir `Provenance` olarak tutar: taban belge ve sonraki her kabul edilmiş işlemin identity taşımaları ([08](language/08-document-editor.md) §6.1). Doğrudan `apply`, preview token'ı, `complete` ve `builder-finish` aynı birleştirmeyi kullanır; önerinin taşıması token'ıyla saklanır, ret ve preview tabanı değiştirmez. Kendisi, bir atası veya page'i yeniden adlandırılan ya da taşınan taban node'u yeni değildir. Taşınan veya silinen bir node'un adını sonradan alan node ise yenidir. Rust host bu değeri `Session::provenance()` ile okur; `mapped_things()` taban thing'lerinin bugünkü identity'leridir.
+Oturum tabanı bir `Provenance` olarak tutar: taban belge ve sonraki her kabul edilmiş işlemin identity taşımaları ([08](language/08-document-editor.md) §6.1). Doğrudan `apply`, preview token'ı, `complete` ve `builder-finish` aynı birleştirmeyi kullanır; önerinin taşıması token'ıyla saklanır, ret ve preview tabanı değiştirmez. Kendisi, bir atası veya page'i yeniden adlandırılan ya da taşınan taban node'u yeni değildir. Adını dosyasından alan node (page, template root'u, collection, sample) dosyası yeniden adlandırılınca yeni dosyanın adını alır. Taşınan veya silinen bir node'un adını sonradan alan node ise yenidir. Rust host bu değeri `Session::provenance()` ile okur; `mapped_things()` taban thing'lerinin bugünkü identity'leridir.
 
 Bulgular yalnız yapısaldır; thing adı, rolü, page adı veya örnek içerik test edilmez:
 
@@ -113,6 +113,26 @@ Bulgular yalnız yapısaldır; thing adı, rolü, page adı veya örnek içerik 
 İki yapı, satır key'leri, metin olmayan değerleri ve çocuklarının yapıları sırayla eşitse eşittir. Metin değerleri parameter olabileceği için farklı olabilir; adlar yapıya girmez. Aday alt ağaç yenidir (hiçbir taban thing'inin görüntüsü değildir), instance veya template root değildir ve instance olmayan en az bir çocuğu vardır: çocuklarının hepsi instance olan alt ağaç parçalarını zaten yeniden kullanır. Bulgu verilen alt ağacın içindekiler ayrıca bildirilmez. Yapılar her thing için bir kez, aşağıdan yukarı hesaplanır.
 
 Bugün bütün bulgular `blocking`'dir. `review`, agent değişiklik kümelerinin kabul temelidir; checkpoint ve Apply kabulüne bağlanması sonraki aşamadadır (planlı, [ortak agent hattı](decisions/shared-agent-pipeline.md)). Kabul edilmiş komut kayıtları bir isteğin byte bütçesi ve koleksiyon sınırı içinde tutulur. Sınır aşılırsa değişiklik bir kısmıyla incelenmez; `review` `journal-overflow` hatası verir ve yeniden `open` gerekir. Başarılı `open` tabanı, taşımaları ve kayıtları sıfırlar.
+
+## Çalışma kapsamı
+
+Host `open` isteğine isteğe bağlı `scope: {mode, roots?, additions?}` verir ([ortak agent hattı](decisions/shared-agent-pipeline.md) madde 5). Rust host aynı değeri `WorkScope` olarak `Session::scope()` ile okur. Yargı crate içindeki `scope_allows` işlevidir; adayı yapan işlemin identity taşımalarını da okur. Bu taşımalar oturumun komut yolundan geldiği için Rust host kapsamı `Session` üzerinden uygular. Kapsamsız oturum eskisi gibi çalışır.
+
+| Mod | `roots` | `additions` |
+|---|---|---|
+| `existing` | Bütün package; alan verilmez | Gerekmez; alan verilmez |
+| `new` | Verilen identity'ler, yoksa `[]`. Boş projede açılış iskeleti, ör. `package.dsn#manifest` ve `pages/page-1.dsn` ([08](language/08-document-editor.md) §8.11) | Varsayılan `page`, `template`, `type`, `collection`, `token` |
+| `selection` | Boş olmayan seçili identity listesi | Varsayılan `template`, `type`, `collection`, `token`; `page` verilemez |
+
+Root, açılan belgenin line map identity'si ([08](language/08-document-editor.md) §6.1, §6.3) ya da dosya path'idir; page komutlardaki gibi dosyasıyla adlanır. Bilinmeyen veya yinelenen alan, bilinmeyen mod ya da tür, yinelenen liste girdisi ve moda aykırı liste `invalid-scope`; belgede olmayan root `unknown-scope-target` verir, kapsam sessizce genişlemez. Kapsamla açılan oturumda sonraki her `open` `scope-locked` ile reddedilir; model daha geniş kapsamla yeniden açamaz. Her snapshot `scope` alanını taşır: kapsamsız oturumda `null`, `existing`'de liste alanları `null`.
+
+Yargı, kabul edilmiş belge ile aday arasındaki yapısal identity farkını okur; komut kaydını değil. Fark adayın identity uzayında alınır: kabul edilmiş her node, adayı yapan işlemin taşımalarıyla ([08](language/08-document-editor.md) §6.1) adaydaki yerine eşlenir. İşlemin sildiği veya taşıdığı node eski identity'sinde `removed`, yeni yerinde `added` olur; hiçbir kabul edilmiş node'un görüntüsü olmayan node da `added`'dır. Bu yüzden aynı batch'te silinip aynı ad, satır ve yerle yeniden eklenen alt ağaç, kaynak aynı okunsa da silme ve eklemedir. Node içeriği, kendi identity'si olan alt node'lar dışındaki alanlarıdır, notlar dahil (§7 madde 2). Sırası yazılan child'ların göreli sırası da eşlemeden sonra içeriğe girer: rename edilen child parent'ını değiştirmez; başka parent'tan gelen veya oraya giden child iki parent'ın da değişikliğidir. Yalnız yeni child kazanan veya silinen child kaybeden node değişmiş sayılmaz; o child kendi başına yargılanır. Böylece rename'in yeniden yazdığı referanslar, move hedefi, delete, batch, declaration entry'leri, placement'lar ve child sırası farka girer. Yalnız aynı olduğu ucuz testle kanıtlanamayan veya işlemin node taşıdığı dosyalar karşılaştırılır. Farktaki identity yalnız şu durumlarda izinlidir:
+
+1. Bir root'un içindedir; read-only ile aynı önek testi. Root'lar tabandan kabul edilmiş belgedeki yerlerine `Provenance` ile, oradan adaydaki yerlerine adayın taşımalarıyla izlenir. `removed` ve `changed` kabul edilmiş belgedeki, `added` adaydaki root'a göre yargılanır. Seçili root'un rename'i veya taşınması alt ağacını kapsamda tutar; taşınan root'un eski ve yeni parent'ı ise ayrıca yargılanır.
+2. Kendisi ya da bir atası oturumun sahip olduğu node'dur; eklenen node için adaydaki kendisi ve atalarının kabul edilmiş belgedeki karşılıkları alınır. Sahiplik türetilir: kabul edilmiş belgede olup bir taban node'unun bugünkü yeri olmayan identity'ler. Model bildiremez; reddedilen aday kabul edilmiş belgeyi ve `Provenance`'ı değiştirmediği için kapsamı genişletmez.
+3. Tabanda olmayan ve hiçbir kabul edilmiş node'un görüntüsü olmayan, türü `additions` içinde yepyeni bir tanıma aittir: `page` yeni `pages/*.dsn`, `template` yeni `templates/*.dsn`, `collection` yeni `variables/*.dsn`, `type` `types.dsn` veya contract'ta yeni type, `token` var olan bir collection'a yeni entry; collection'ın diğer satırları değişmez.
+
+Diğer her fark bulgudur. Ret `out-of-scope` kodu ve `error.diagnostics` içinde `{code,identity,change,reason}` bulgularıyla döner (`change`: `added`, `removed`, `changed`); kabul edilmiş belge, revision ve son öneri değişmez. Denetim oturumun iki tek noktasındadır: aday kabulü (`apply`, öneri token'ının `apply`'ı) ve öneri üretimi (`preview`, `complete`, `builder-finish`); kapsam dışı değişiklik token taşıyamaz. Thing adı, rolü veya page adı test edilmez. Aynı işlev ikinci bulgu sınıfı `policy-weakened`'ı ayırır; bu dil sürümünde token politikası olmadığı için henüz üretilmez. Collection ve token entry'si yazan komut henüz yoktur; o komutlar aynı farkı kullanacak. Kapsam süzgeçli seçenekler ve App/IDE bağlantısı planlıdır ([agent.md](agent.md#bugün-ve-plan)).
 
 ## Yapısal seçenek sorguları
 

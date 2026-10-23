@@ -1,5 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+use std::collections::BTreeSet;
+
 use super::*;
 use crate::base::{base64, json};
 use crate::editor::{LineRef, Query};
@@ -1276,4 +1278,520 @@ fn authoring_review_does_not_take_a_reused_name_for_the_node_that_had_it() {
     ));
     let review = reviewed(&mut session);
     assert!(codes(&review).is_empty(), "{}", review.to_text());
+}
+
+/// A page whose `panel` holds a `field` that a `caption` outside it names.
+const SCOPED_PAGE: &str = "page home\nthing home\n  geometry.size.width: 320\n  geometry.size.height: 240\n  structure.screen: true\n\n  thing panel\n\n    thing field\n      content.text.value: \"Field\"\n\n  thing caption\n    accessibility.relations.labelled-by: @field\n";
+const CARD: &str =
+    "thing card\n  structure.template: true\n\n  thing label\n    content.text.value: \"Card\"\n";
+const EMPTY_MANIFEST: &str = "desen 1\n\npackage acme/test\n  version: \"0.0.0\"\n  engine: \"1.0\"\n";
+
+fn texts(items: &[&str]) -> Json {
+    Json::Array(items.iter().map(|item| text(item)).collect())
+}
+
+fn work_scope(mode: &str, roots: Option<&[&str]>, additions: Option<&[&str]>) -> Json {
+    let mut fields = vec![("mode", text(mode))];
+    if let Some(roots) = roots {
+        fields.push(("roots", texts(roots)));
+    }
+    if let Some(additions) = additions {
+        fields.push(("additions", texts(additions)));
+    }
+    object(fields)
+}
+
+fn open_scoped(session: &mut Session, scope: Json, files: Vec<(&str, Json)>) -> Json {
+    call(session, "open", vec![("files", object(files)), ("scope", scope)])
+}
+
+fn scoped_files(page: &str) -> Vec<(&'static str, Json)> {
+    vec![("package.dsn", text(MANIFEST)), ("pages/home.dsn", text(page)), ("templates/card.dsn", text(CARD))]
+}
+
+fn create(kind: &str, name: &str) -> Json {
+    object(vec![("op", text("create")), ("kind", text(kind)), ("name", text(name))])
+}
+
+fn move_inside(target: &str, parent: &str) -> Json {
+    object(vec![
+        ("op", text("move")),
+        ("target", text(target)),
+        ("placement", object(vec![("at", text("inside")), ("target", text(parent))])),
+    ])
+}
+
+fn delete(target: &str) -> Json {
+    object(vec![("op", text("delete")), ("target", text(target))])
+}
+
+fn word(value: Option<&Json>) -> String {
+    match value {
+        Some(Json::String(word)) => word.clone(),
+        other => panic!("not a text: {other:?}"),
+    }
+}
+
+/// The `(change, identity)` pairs of an `out-of-scope` refusal.
+fn out_of_scope(response: &Json) -> BTreeSet<(String, String)> {
+    assert_eq!(code(response), "out-of-scope", "{}", response.to_text());
+    let Some(Json::Array(findings)) = response.get("error").unwrap().get("diagnostics") else {
+        panic!("no findings: {}", response.to_text())
+    };
+    findings
+        .iter()
+        .map(|finding| {
+            assert_eq!(finding.get("code"), Some(&text("out-of-scope")), "{}", finding.to_text());
+            assert!(matches!(finding.get("reason"), Some(Json::String(reason)) if !reason.is_empty()));
+            (word(finding.get("change")), word(finding.get("identity")))
+        })
+        .collect()
+}
+
+fn changes(items: &[(&str, &str)]) -> BTreeSet<(String, String)> {
+    items.iter().map(|(change, identity)| (change.to_string(), identity.to_string())).collect()
+}
+
+#[test]
+fn authoring_new_scope_lets_later_checkpoints_edit_what_earlier_ones_made() {
+    let mut session = Session::new();
+    result(&open_scoped(&mut session, work_scope("new", Some(&[]), None), scoped_files(PAGE)));
+    result(&edit(&mut session, "apply", vec![create("page", "landing")]));
+    result(&edit(
+        &mut session,
+        "apply",
+        vec![
+            add("area", "pages/landing.dsn", Some("hero")),
+            add("inside", "pages/landing.dsn#hero", Some("headline")),
+            set("pages/landing.dsn#hero/headline@content.text.value", text("Welcome")),
+        ],
+    ));
+    let third = edit(
+        &mut session,
+        "apply",
+        vec![set("pages/landing.dsn#hero/headline@content.text.value", text("Hello"))],
+    );
+    assert!(source(result(&third), "pages/landing.dsn").contains("content.text.value: \"Hello\""));
+
+    let line = "templates/card.dsn#card/label@content.text.value";
+    let revision = session.revision().unwrap();
+    for _ in 0..2 {
+        let refused = edit(&mut session, "apply", vec![set(line, text("Changed"))]);
+        assert_eq!(out_of_scope(&refused), changes(&[("changed", line)]));
+        assert_eq!(session.revision().unwrap(), revision);
+    }
+    let inside = edit(&mut session, "apply", vec![add("inside", "templates/card.dsn#card", Some("badge"))]);
+    assert_eq!(out_of_scope(&inside), changes(&[("added", "templates/card.dsn#card/badge")]));
+    let page =
+        edit(&mut session, "preview", vec![set("pages/home.dsn#home/title@content.text.value", text("X"))]);
+    assert_eq!(out_of_scope(&page), changes(&[("changed", "pages/home.dsn#home/title@content.text.value")]));
+    assert_eq!(session.revision().unwrap(), revision);
+    let current = call(&mut session, "inspect", Vec::new());
+    assert!(source(result(&current), "templates/card.dsn").contains("\"Card\""));
+}
+
+#[test]
+fn authoring_new_scope_on_an_empty_project_sets_the_entry_to_an_owned_screen() {
+    let files = || vec![("package.dsn", text(EMPTY_MANIFEST)), ("pages/page-1.dsn", text("page page-1\n"))];
+    let screen = |page: &str| {
+        vec![
+            add("area", page, Some("start")),
+            set(&format!("{page}#start@geometry.size.width"), Json::Number(390.0)),
+            set(&format!("{page}#start@geometry.size.height"), Json::Number(844.0)),
+            set(&format!("{page}#start@structure.screen"), Json::Bool(true)),
+        ]
+    };
+    let entry = object(vec![("op", text("set-entry")), ("target", text("start"))]);
+
+    let mut session = Session::new();
+    let skeleton = work_scope("new", Some(&["package.dsn#manifest", "pages/page-1.dsn"]), None);
+    result(&open_scoped(&mut session, skeleton, files()));
+    result(&edit(&mut session, "apply", screen("pages/page-1.dsn")));
+    let entered = edit(&mut session, "apply", vec![entry.clone()]);
+    assert!(source(result(&entered), "package.dsn").contains("entry: start"));
+
+    let mut session = Session::new();
+    result(&open_scoped(&mut session, work_scope("new", Some(&[]), None), files()));
+    let refused = edit(&mut session, "apply", screen("pages/page-1.dsn"));
+    assert!(out_of_scope(&refused).contains(&("added".to_string(), "pages/page-1.dsn#start".to_string())));
+    result(&edit(&mut session, "apply", vec![create("page", "welcome")]));
+    result(&edit(&mut session, "apply", screen("pages/welcome.dsn")));
+    let refused = edit(&mut session, "apply", vec![entry]);
+    assert_eq!(out_of_scope(&refused), changes(&[("added", "package.dsn#manifest/option:entry")]));
+}
+
+#[test]
+fn authoring_selection_scope_refuses_every_structural_effect_outside_its_roots() {
+    let mut session = Session::new();
+    let scope = work_scope("selection", Some(&["pages/home.dsn#home/panel"]), None);
+    result(&open_scoped(&mut session, scope, scoped_files(SCOPED_PAGE)));
+    let field = "pages/home.dsn#home/panel/field";
+    result(&edit(&mut session, "apply", vec![set(&format!("{field}@content.text.value"), text("Typed"))]));
+
+    let revision = session.revision().unwrap();
+    let renamed = edit(&mut session, "apply", vec![rename(field, "input")]);
+    assert_eq!(
+        out_of_scope(&renamed),
+        changes(&[("changed", "pages/home.dsn#home/caption@accessibility.relations.labelled-by")])
+    );
+    // `panel` loses the child, inside the root; `home` gains it, outside.
+    let moved = edit(&mut session, "apply", vec![move_inside(field, "pages/home.dsn#home")]);
+    assert_eq!(
+        out_of_scope(&moved),
+        changes(&[
+            ("added", "pages/home.dsn#home/field"),
+            ("added", "pages/home.dsn#home/field@content.text.value"),
+            ("changed", "pages/home.dsn#home"),
+        ])
+    );
+    let deleted = edit(&mut session, "apply", vec![delete("pages/home.dsn#home/caption")]);
+    assert_eq!(
+        out_of_scope(&deleted),
+        changes(&[
+            ("removed", "pages/home.dsn#home/caption"),
+            ("removed", "pages/home.dsn#home/caption@accessibility.relations.labelled-by"),
+        ])
+    );
+    let template = edit(
+        &mut session,
+        "apply",
+        vec![set("templates/card.dsn#card/label@content.text.value", text("Changed"))],
+    );
+    assert_eq!(
+        out_of_scope(&template),
+        changes(&[("changed", "templates/card.dsn#card/label@content.text.value")])
+    );
+    assert_eq!(session.revision().unwrap(), revision);
+
+    result(&edit(&mut session, "apply", vec![create("template", "badge")]));
+    result(&edit(
+        &mut session,
+        "apply",
+        vec![set("templates/badge.dsn#badge@geometry.size.width", Json::Number(40.0))],
+    ));
+    result(&edit(&mut session, "apply", vec![create("type", "Draft")]));
+    let title = set("types.dsn#type:Draft/field:title", object(vec![("$type", text("text"))]));
+    result(&edit(&mut session, "apply", vec![title]));
+    let page = edit(&mut session, "apply", vec![create("page", "extra")]);
+    assert_eq!(out_of_scope(&page), changes(&[("added", "pages/extra.dsn#page:extra")]));
+
+    let revision = session.revision().unwrap();
+    let inside =
+        edit(&mut session, "preview", vec![set(&format!("{field}@content.text.value"), text("Kept"))]);
+    let token = result(&inside).get("proposal").unwrap().clone();
+    let outside = edit(&mut session, "preview", vec![delete("pages/home.dsn#home/caption")]);
+    assert!(
+        out_of_scope(&outside).contains(&("removed".to_string(), "pages/home.dsn#home/caption".to_string()))
+    );
+    assert!(outside.get("result").is_none());
+    let applied =
+        call(&mut session, "apply", vec![("expected_revision", text(&revision)), ("proposal", token)]);
+    assert!(source(result(&applied), "pages/home.dsn").contains("\"Kept\""));
+}
+
+#[test]
+fn authoring_open_validates_and_locks_the_work_scope() {
+    let mut session = Session::new();
+    let capabilities = result(&call(&mut session, "capabilities", Vec::new())).clone();
+    assert_eq!(
+        capabilities.get("work_scope"),
+        Some(&object(vec![
+            ("modes", texts(&["new", "existing", "selection"])),
+            ("additions", texts(&["page", "template", "type", "collection", "token"])),
+        ]))
+    );
+    let invalid = [
+        (work_scope("selection", Some(&["pages/home.dsn#home/missing"]), None), "unknown-scope-target"),
+        (work_scope("new", Some(&["templates/missing.dsn"]), None), "unknown-scope-target"),
+        (work_scope("selection", Some(&["pages/home.dsn#home"]), Some(&["page"])), "invalid-scope"),
+        (work_scope("selection", None, None), "invalid-scope"),
+        (work_scope("selection", Some(&[]), None), "invalid-scope"),
+        (work_scope("nearby", None, None), "invalid-scope"),
+        (work_scope("existing", Some(&["pages/home.dsn"]), None), "invalid-scope"),
+        (work_scope("new", None, Some(&["screen"])), "invalid-scope"),
+        (work_scope("new", None, Some(&["page", "page"])), "invalid-scope"),
+        (object(vec![("mode", text("new")), ("owned", texts(&["pages/home.dsn"]))]), "invalid-scope"),
+        (text("existing"), "invalid-scope"),
+    ];
+    for (scope, expected) in invalid {
+        let refused = open_scoped(&mut session, scope.clone(), scoped_files(SCOPED_PAGE));
+        assert_eq!(code(&refused), expected, "{}", scope.to_text());
+        assert_eq!(session.revision(), None);
+    }
+
+    let scope = work_scope("selection", Some(&["pages/home.dsn#home/panel", "templates/card.dsn"]), None);
+    let opened = result(&open_scoped(&mut session, scope, scoped_files(SCOPED_PAGE))).clone();
+    let reported = object(vec![
+        ("mode", text("selection")),
+        ("roots", texts(&["pages/home.dsn#home/panel", "templates/card.dsn"])),
+        ("additions", texts(&["template", "type", "collection", "token"])),
+    ]);
+    assert_eq!(opened.get("scope"), Some(&reported));
+    assert_eq!(result(&call(&mut session, "inspect", Vec::new())).get("scope"), Some(&reported));
+    let revision = session.revision().unwrap();
+    for scope in [Some(work_scope("existing", None, None)), None] {
+        let mut fields =
+            vec![("expected_revision", text(&revision)), ("files", object(scoped_files(SCOPED_PAGE)))];
+        fields.extend(scope.map(|scope| ("scope", scope)));
+        assert_eq!(code(&call(&mut session, "open", fields)), "scope-locked");
+        assert_eq!(session.revision().unwrap(), revision);
+    }
+    assert_eq!(result(&call(&mut session, "inspect", Vec::new())).get("scope"), Some(&reported));
+}
+
+#[test]
+fn authoring_scope_findings_are_the_structural_difference_of_every_command_kind() {
+    let page = "page home\nthing home\n  geometry.size.width: 320\n  geometry.size.height: 240\n  structure.screen: true\n  accessibility.relations.labelled-by: @title\n\n  thing title\n    content.text.value: \"Original\"\n\n  thing panel\n";
+    let home = "pages/home.dsn#home";
+    let title = "pages/home.dsn#home/title";
+    let text_line = "pages/home.dsn#home/title@content.text.value";
+    let cases = vec![
+        (vec![set(text_line, text("Changed"))], vec![("changed", text_line)]),
+        (
+            vec![object(vec![("op", text("remove")), ("target", text(text_line))])],
+            vec![("removed", text_line)],
+        ),
+        (
+            vec![add("inside", "pages/home.dsn#home/panel", None)],
+            vec![("added", "pages/home.dsn#home/panel/thing-1")],
+        ),
+        (vec![add("inside", home, Some("badge"))], vec![("added", "pages/home.dsn#home/badge")]),
+        (
+            vec![move_inside(title, "pages/home.dsn#home/panel")],
+            vec![
+                ("removed", title),
+                ("removed", text_line),
+                ("added", "pages/home.dsn#home/panel/title"),
+                ("added", "pages/home.dsn#home/panel/title@content.text.value"),
+                ("changed", home),
+                ("changed", "pages/home.dsn#home/panel"),
+            ],
+        ),
+        (vec![delete("pages/home.dsn#home/panel")], vec![("removed", "pages/home.dsn#home/panel")]),
+        (
+            vec![rename(title, "heading")],
+            vec![
+                ("removed", title),
+                ("removed", text_line),
+                ("added", "pages/home.dsn#home/heading"),
+                ("added", "pages/home.dsn#home/heading@content.text.value"),
+                ("changed", "pages/home.dsn#home@accessibility.relations.labelled-by"),
+            ],
+        ),
+        (vec![create("page", "extra")], vec![("added", "pages/extra.dsn#page:extra")]),
+        (
+            vec![create("template", "badge")],
+            vec![
+                ("added", "templates/badge.dsn#badge"),
+                ("added", "templates/badge.dsn#badge@structure.template"),
+            ],
+        ),
+        (vec![create("type", "Draft")], vec![("added", "types.dsn#type:Draft")]),
+        (
+            vec![object(vec![
+                ("op", text("place")),
+                ("target", text(home)),
+                ("x", Json::Number(10.0)),
+                ("y", Json::Number(20.0)),
+            ])],
+            vec![("added", "pages/home.dsn#page:home@placements:home")],
+        ),
+        (
+            vec![object(vec![("op", text("set-entry"))])],
+            vec![("removed", "package.dsn#manifest/option:entry")],
+        ),
+        (
+            vec![set("types.dsn#type:Item/field:title", object(vec![("$type", text("text"))]))],
+            vec![("added", "types.dsn#type:Item/field:title")],
+        ),
+        (
+            vec![set(text_line, text("Changed")), add("inside", "pages/home.dsn#home/panel", Some("note"))],
+            vec![("changed", text_line), ("added", "pages/home.dsn#home/panel/note")],
+        ),
+    ];
+    for (commands, expected) in cases {
+        let mut session = Session::new();
+        let files = vec![
+            ("package.dsn", text(MANIFEST)),
+            ("pages/home.dsn", text(page)),
+            ("pages/other.dsn", text("page other\n")),
+            ("types.dsn", text("type Item\n  id: number\n")),
+        ];
+        result(&open_scoped(
+            &mut session,
+            work_scope("selection", Some(&["pages/other.dsn"]), Some(&[])),
+            files,
+        ));
+        let revision = session.revision().unwrap();
+        let refused = edit(&mut session, "preview", commands.clone());
+        assert_eq!(out_of_scope(&refused), changes(&expected), "{}", Json::Array(commands).to_text());
+        assert_eq!(session.revision().unwrap(), revision);
+    }
+}
+
+#[test]
+fn authoring_existing_scope_accepts_the_edits_a_narrower_scope_refuses() {
+    let mut plain = Session::new();
+    assert_eq!(result(&open(&mut plain, Vec::new())).get("scope"), Some(&Json::Null));
+
+    let mut session = Session::new();
+    let opened =
+        result(&open_scoped(&mut session, work_scope("existing", None, None), scoped_files(SCOPED_PAGE)))
+            .clone();
+    assert_eq!(
+        opened.get("scope"),
+        Some(&object(vec![("mode", text("existing")), ("roots", Json::Null), ("additions", Json::Null)]))
+    );
+    let field = "pages/home.dsn#home/panel/field";
+    for commands in [
+        vec![set("templates/card.dsn#card/label@content.text.value", text("Changed"))],
+        vec![rename(field, "input")],
+        vec![move_inside("pages/home.dsn#home/panel/input", "pages/home.dsn#home")],
+        vec![delete("pages/home.dsn#home/caption")],
+        vec![create("page", "extra"), create("template", "badge"), create("type", "Draft")],
+        vec![object(vec![("op", text("set-entry"))])],
+    ] {
+        let accepted = edit(&mut session, "apply", commands.clone());
+        assert_eq!(
+            accepted.get("ok"),
+            Some(&Json::Bool(true)),
+            "{}: {}",
+            Json::Array(commands).to_text(),
+            accepted.to_text()
+        );
+    }
+    let current = result(&call(&mut session, "inspect", Vec::new())).clone();
+    assert!(source(&current, "templates/card.dsn").contains("\"Changed\""));
+    assert!(source(&current, "pages/home.dsn").contains("thing input"));
+    assert!(!source(&current, "package.dsn").contains("entry:"));
+}
+
+#[test]
+fn authoring_scope_follows_a_renamed_page_without_owning_its_baseline_nodes() {
+    let page = "page start\n\nthing intro\n  content.text.value: \"Hi\"\n";
+    let files = vec![("package.dsn", text(EMPTY_MANIFEST)), ("pages/start.dsn", text(page))];
+    let mut session = Session::new();
+    let roots = ["pages/start.dsn#page:start", "pages/start.dsn#intro"];
+    result(&open_scoped(&mut session, work_scope("new", Some(&roots), None), files));
+    let before = edit(&mut session, "apply", vec![add("area", "pages/start.dsn", Some("extra"))]);
+    assert_eq!(out_of_scope(&before), changes(&[("added", "pages/start.dsn#extra")]));
+    result(&edit(&mut session, "apply", vec![rename("pages/start.dsn", "welcome")]));
+    let intro =
+        edit(&mut session, "apply", vec![set("pages/welcome.dsn#intro@content.text.value", text("Hello"))]);
+    assert!(source(result(&intro), "pages/welcome.dsn").contains("\"Hello\""));
+    let after = edit(&mut session, "apply", vec![add("area", "pages/welcome.dsn", Some("extra"))]);
+    assert_eq!(out_of_scope(&after), changes(&[("added", "pages/welcome.dsn#extra")]));
+}
+
+/// A page whose `panel` and `side` name nothing outside them. `side` is the
+/// last child, so an `add` puts a new `side` where the old one was.
+const SELECTED_PAGE: &str = "page home\nthing home\n  geometry.size.width: 320\n  geometry.size.height: 240\n  structure.screen: true\n\n  thing panel\n\n    thing field\n      content.text.value: \"Field\"\n\n  thing side\n\n    thing note\n      content.text.value: \"Note\"\n";
+const PANEL: &str = "pages/home.dsn#home/panel";
+const SIDE: &str = "pages/home.dsn#home/side";
+const NOTE_LINE: &str = "pages/home.dsn#home/side/note@content.text.value";
+
+fn open_selected(session: &mut Session) {
+    let scope = work_scope("selection", Some(&[PANEL]), None);
+    result(&open_scoped(session, scope, scoped_files(SELECTED_PAGE)));
+}
+
+/// Deletes `side` and adds one with the same names, lines and place.
+fn recreate_side() -> Vec<Json> {
+    vec![
+        delete(SIDE),
+        add("inside", "pages/home.dsn#home", Some("side")),
+        add("inside", SIDE, Some("note")),
+        set(NOTE_LINE, text("Note")),
+    ]
+}
+
+/// The findings of [`recreate_side`]: the baseline `side` is removed and
+/// a new one is added, although the source reads the same.
+fn side_replaced() -> BTreeSet<(String, String)> {
+    let note = format!("{SIDE}/note");
+    changes(&[
+        ("removed", SIDE),
+        ("removed", &note),
+        ("removed", NOTE_LINE),
+        ("added", SIDE),
+        ("added", &note),
+        ("added", NOTE_LINE),
+    ])
+}
+
+#[test]
+fn authoring_scope_refuses_replacing_an_outside_subtree_with_an_identical_one() {
+    let mut session = Session::new();
+    open_selected(&mut session);
+    let revision = session.revision().unwrap();
+    let replaced = edit(&mut session, "apply", recreate_side());
+    assert_eq!(replaced.get("ok"), Some(&Json::Bool(false)), "{}", replaced.to_text());
+    assert_eq!(out_of_scope(&replaced), side_replaced());
+    assert_eq!(session.revision().unwrap(), revision);
+
+    let later = edit(&mut session, "apply", vec![set(NOTE_LINE, text("Changed"))]);
+    assert_eq!(later.get("ok"), Some(&Json::Bool(false)), "{}", later.to_text());
+    assert_eq!(out_of_scope(&later), changes(&[("changed", NOTE_LINE)]));
+    assert_eq!(session.revision().unwrap(), revision);
+}
+
+#[test]
+fn authoring_scope_refuses_a_whole_batch_that_replaces_an_outside_subtree() {
+    let mut session = Session::new();
+    open_selected(&mut session);
+    let revision = session.revision().unwrap();
+    let inside = set(&format!("{PANEL}/field@content.text.value"), text("Typed"));
+    let mut commands = vec![inside.clone()];
+    commands.extend(recreate_side());
+    let refused = edit(&mut session, "apply", commands);
+    assert_eq!(refused.get("ok"), Some(&Json::Bool(false)), "{}", refused.to_text());
+    assert_eq!(out_of_scope(&refused), side_replaced());
+    assert_eq!(session.revision().unwrap(), revision);
+    let current = result(&call(&mut session, "inspect", Vec::new())).clone();
+    assert!(source(&current, "pages/home.dsn").contains("\"Field\""));
+
+    let accepted = edit(&mut session, "apply", vec![inside]);
+    assert_eq!(accepted.get("ok"), Some(&Json::Bool(true)), "{}", accepted.to_text());
+    assert!(source(result(&accepted), "pages/home.dsn").contains("\"Typed\""));
+}
+
+#[test]
+fn authoring_selection_scope_follows_a_rename_of_its_root() {
+    let mut session = Session::new();
+    open_selected(&mut session);
+    let renamed = edit(&mut session, "apply", vec![rename(PANEL, "box")]);
+    assert_eq!(renamed.get("ok"), Some(&Json::Bool(true)), "{}", renamed.to_text());
+    assert!(source(result(&renamed), "pages/home.dsn").contains("thing box"));
+
+    let inside = edit(
+        &mut session,
+        "apply",
+        vec![
+            set("pages/home.dsn#home/box/field@content.text.value", text("Typed")),
+            add("inside", "pages/home.dsn#home/box", Some("hint")),
+        ],
+    );
+    assert_eq!(inside.get("ok"), Some(&Json::Bool(true)), "{}", inside.to_text());
+    assert!(source(result(&inside), "pages/home.dsn").contains("thing hint"));
+
+    let revision = session.revision().unwrap();
+    let outside = edit(&mut session, "apply", vec![set(NOTE_LINE, text("Changed"))]);
+    assert_eq!(outside.get("ok"), Some(&Json::Bool(false)), "{}", outside.to_text());
+    assert_eq!(out_of_scope(&outside), changes(&[("changed", NOTE_LINE)]));
+    assert_eq!(session.revision().unwrap(), revision);
+}
+
+#[test]
+fn authoring_selection_scope_refuses_moving_its_root_into_an_outside_parent() {
+    let mut session = Session::new();
+    open_selected(&mut session);
+    let child = edit(&mut session, "apply", vec![rename(&format!("{PANEL}/field"), "input")]);
+    assert_eq!(child.get("ok"), Some(&Json::Bool(true)), "{}", child.to_text());
+    assert!(source(result(&child), "pages/home.dsn").contains("thing input"));
+
+    let revision = session.revision().unwrap();
+    let moved = edit(&mut session, "apply", vec![move_inside(PANEL, SIDE)]);
+    assert_eq!(moved.get("ok"), Some(&Json::Bool(false)), "{}", moved.to_text());
+    assert_eq!(out_of_scope(&moved), changes(&[("changed", "pages/home.dsn#home"), ("changed", SIDE)]));
+    assert_eq!(session.revision().unwrap(), revision);
 }

@@ -3,6 +3,10 @@
 //! exponent or negative zero. Other JSON numbers keep engine semantics.
 //! Responses always carry `{ api, id, revision, ok, result? , error? }`.
 //! `open.files` maps relative paths to UTF-8 source or `{base64, mime?}`.
+//! An optional `open.scope` is `{mode, roots?, additions?}`; a session opened
+//! with one refuses another `open` and every out-of-scope candidate with
+//! `{code,identity,change,reason}` findings as the error's diagnostics.
+//! Snapshots report the session's `scope`, or null.
 //! `inspect` and `format` return canonical files and the existing identity line
 //! map, without mutating the document. `check` distinguishes language diagnostics
 //! from the compiler's current unsupported-use diagnostics. `review` returns
@@ -224,7 +228,7 @@ pub(super) fn validate_request(request: &Json) -> Result<()> {
     let mut allowed = vec!["api", "id", "method"];
     allowed.extend_from_slice(match method {
         "capabilities" | "inspect" | "check" | "format" | "review" => &[][..],
-        "open" => &["files", "expected_revision"],
+        "open" => &["files", "expected_revision", "scope"],
         "options" => &["query"],
         "complete" => &["query", "input", "text", "expected_revision"],
         "builder-start" => &["target", "expected_revision"],

@@ -58,7 +58,7 @@ pub use run::{run_command, run_commands};
 pub(crate) use run::{run_command_traced, run_commands_traced};
 
 use validity::Errors;
-pub(crate) use validity::IdentityMap;
+pub(crate) use validity::{IdentityMap, within};
 
 /// The kind of source open for editing; a template is not a page document.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]

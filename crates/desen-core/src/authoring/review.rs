@@ -22,7 +22,7 @@ use std::fmt::Write;
 
 use crate::base::hash::{WordMap, WordSet};
 use crate::diag::Diagnostic;
-use crate::editor::{IdentityMap, LineRef};
+use crate::editor::{IdentityMap, LineRef, within};
 use crate::syntax::document::{Package, Thing, ThingId, ThingTree};
 use crate::syntax::format_value;
 use crate::value::{Record, Value};
@@ -80,7 +80,7 @@ impl Provenance {
     /// Where the baseline node `identity` is now; `None` once an accepted
     /// edit deleted it.
     pub fn image(&self, identity: &str) -> Option<String> {
-        self.moves.map(identity)
+        image_of(&self.moves, identity)
     }
 
     /// The baseline's things, by their identities now; every other thing of
@@ -91,6 +91,35 @@ impl Provenance {
             .flat_map(|(file, tree)| walk(&file, tree))
             .filter_map(|(_, _, identity)| self.image(&identity))
             .collect()
+    }
+}
+
+/// Where `moves` take the node `identity`; `None` when they delete it. A
+/// node named after its file (08 §6.1: a page, a template root, a
+/// collection, a sample) takes the name of the file it moved to.
+pub(super) fn image_of(moves: &IdentityMap, identity: &str) -> Option<String> {
+    let image = moves.map(identity)?;
+    let (Some((from, _)), Some((to, path))) = (identity.split_once('#'), image.split_once('#')) else {
+        return Some(image);
+    };
+    Some(match (file_node(from), file_node(to)) {
+        (Some(old), Some(new)) if from != to && within(path, &old) => {
+            format!("{to}#{new}{}", path.get(old.len()..).unwrap_or(""))
+        }
+        _ => image,
+    })
+}
+
+/// The path, in its file, of the node 08 §6.1 names after the file `file`:
+/// `page:<p>` in `pages/<p>.dsn`, the stem in a template, collection or
+/// sample file.
+fn file_node(file: &str) -> Option<String> {
+    let (folder, name) = file.split_once('/')?;
+    let stem = name.strip_suffix(".dsn")?;
+    match folder {
+        "pages" => Some(format!("page:{stem}")),
+        "templates" | "variables" | "samples" => Some(stem.to_string()),
+        _ => None,
     }
 }
 

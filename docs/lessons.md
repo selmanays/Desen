@@ -10,6 +10,10 @@ Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğ
 
 **21 Ekim sürüm kimliği dönüşümü.** Bu belgedeki tarihli Desen ürün numaraları kurucunun açık isteğiyle `0.x` geliştirme kataloğuna eşlendi. Bu yeni kimliklerle yeniden test veya public yayın yapılmış sayılmaz; hash, tarih ve ham kanıtlar özgün baytları anlatır. [Dönüşüm kaydı ve özgün belge hash’leri](records/development-version-migration/README.md) eski kimlikleri korur.
 
+## 2026-10-23 — İki kanıt ağacına tek hedef klasör verdim
+
+S3 taban ve düzeltme öncesi kanıt ağaçları aynı `CARGO_TARGET_DIR`'ı paylaştı. Düzeltme öncesi ağacın dosyaları tabandan az önce derlenen binary'den eskiydi; Cargo 0,05 saniyede bitirip taban executable'ını çalıştırdı (aynı SHA-256). Kanıt betiği beklenmeyen satırı yakalayıp [reddetti](../artifacts/claude-agent-token-handoff/s3-workscope/prefix-red-attempt1-stale-binary/NOTE.json). Her kaynak kökü kendi hedef klasörünü kullanır; betik artık başka bir köke ait hedef klasörü reddeder.
+
 ## 2026-10-23 — Repo içindeki kopyada `git apply` hiçbir şey uygulamadı
 
 S2c düzeltme öncesi kanıt ağacını repo içindeki bir artifacts alt klasöründe kurup yamayı orada `git apply` ile uyguladım. Git alt klasörden çalışınca o klasörün dışındaki bütün yolları yok saydı ve exit 0 verdi; ağaç HEAD olarak kaldı, RED yanlış satırda düştü ve [reddedildi](../artifacts/claude-agent-token-handoff/s2bc-review-warnings/prefix-red-attempt1-unpatched-tree/NOTE.json). Kanıt ağacı `patch -p1 -d` ile kurulur ve dosya hash'leri beklenen önceki kaynakla karşılaştırılmadan kullanılmaz.

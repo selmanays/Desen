@@ -7,17 +7,22 @@
 //! guards protect the document and the command's page/selection context.
 //! `review` judges the change accepted since `open` with [`review()`], from
 //! the session's [`Provenance`]: the document `open` read and how every
-//! accepted edit since moved its identities.
+//! accepted edit since moved its identities. A host may give `open` a
+//! [`WorkScope`]; every candidate is then judged by `scope_allows`, with
+//! the identity moves of the transaction that made it, before it is
+//! previewed or accepted, and the session cannot be opened again.
 
 mod builder;
 mod options;
 mod review;
+mod scope;
 mod wire;
 
 #[cfg(test)]
 mod tests;
 
 pub use review::{Finding, Provenance, review};
+pub use scope::{Change, DeclarationKind, ScopeCode, ScopeFinding, ScopeMode, WorkScope};
 
 use std::collections::BTreeMap;
 
@@ -169,6 +174,8 @@ pub struct Session {
     /// identities since, the base of `review`.
     provenance: Option<Provenance>,
     journal: Journal,
+    /// The host's work scope; a session opened with one opens no other.
+    scope: Option<WorkScope>,
 }
 
 impl Session {
@@ -189,6 +196,11 @@ impl Session {
     /// Where the accepted document's nodes came from since the last `open`.
     pub fn provenance(&self) -> Option<&Provenance> {
         self.provenance.as_ref()
+    }
+
+    /// The work scope `open` gave this session.
+    pub fn scope(&self) -> Option<&WorkScope> {
+        self.scope.as_ref()
     }
 
     /// Takes the latest successfully applied transaction. Failed requests and
@@ -281,6 +293,7 @@ impl Session {
             ("value_input", text("json-or-desen-source")),
             ("value_builder", text("typed-partial")),
             ("runtime_support", text("check-current-document")),
+            ("work_scope", scope::capabilities()),
         ])
     }
 
@@ -301,11 +314,21 @@ impl Session {
     }
 
     fn open(&mut self, request: &Json) -> Result<Json> {
+        if self.scope.is_some() {
+            return Err(Error::new(
+                "scope-locked",
+                "This session was opened with a work scope; other work needs a new session.",
+            ));
+        }
         if self.document.is_some() {
             self.guard(request)?;
         } else if request.get("expected_revision").is_some() {
             return Err(Error::new("no-document", "A new session has no document revision."));
         }
+        let scope = match request.get("scope") {
+            None | Some(Json::Null) => None,
+            Some(scope) => Some(scope::read(scope)?),
+        };
         let files = wire::read_files(wire::required(request, "files")?)?;
         let hidden = files
             .iter()
@@ -331,16 +354,46 @@ impl Session {
         };
         // Build the complete response before replacing the accepted document.
         let snapshot = document.snapshot()?;
+        if let Some(root) =
+            scope.as_ref().and_then(|scope| scope::missing_root(scope, &snapshot, &document.hidden))
+        {
+            return Err(Error::new(
+                "unknown-scope-target",
+                format!("The scope root `{root}` names no node of the opened document."),
+            ));
+        }
+        let snapshot = with_scope(snapshot, scope.as_ref());
         let baseline = written_value(&document.value).map_err(Error::unfit)?.package;
         self.advance()?;
         self.provenance = Some(Provenance::new(baseline));
         self.journal = Journal::default();
         self.document = Some(document);
+        self.scope = scope;
         Ok(snapshot)
     }
 
     fn snapshot(&self) -> Result<Json> {
-        self.current()?.snapshot()
+        self.view(self.current()?)
+    }
+
+    /// The snapshot of `document` in this session: with its work scope.
+    fn view(&self, document: &Document) -> Result<Json> {
+        Ok(with_scope(document.snapshot()?, self.scope.as_ref()))
+    }
+
+    /// Refuses a candidate with a change the work scope does not allow. A
+    /// candidate that reads like the accepted document is still judged when
+    /// its transaction moved or deleted nodes.
+    fn within_scope(&self, candidate: &Document) -> Result<()> {
+        let (Some(scope), Some(provenance)) = (&self.scope, &self.provenance) else { return Ok(()) };
+        let current = self.current()?;
+        if candidate.value.same(&current.value) && candidate.moves.is_empty() {
+            return Ok(());
+        }
+        let accepted = written_value(&current.value).map_err(Error::unfit)?.package;
+        let next = written_value(&candidate.value).map_err(Error::unfit)?.package;
+        let findings = scope::scope_allows(provenance, &accepted, &next, &candidate.moves, scope);
+        if findings.is_empty() { Ok(()) } else { Err(scope::refusal(&findings)) }
     }
 
     fn check(&self) -> Result<Json> {
@@ -424,7 +477,8 @@ impl Session {
     }
 
     fn preview_candidate(&mut self, document: Document) -> Result<Json> {
-        let snapshot = document.snapshot()?;
+        self.within_scope(&document)?;
+        let snapshot = self.view(&document)?;
         let sequence = self.proposal_sequence.checked_add(1).ok_or_else(|| {
             Error::new("revision-exhausted", "This session cannot preview another proposal.")
         })?;
@@ -463,7 +517,8 @@ impl Session {
     /// a preview, a completion or a finished builder. Its moves follow the
     /// session's provenance.
     fn accept(&mut self, mut candidate: Document) -> Result<Json> {
-        let snapshot = candidate.snapshot()?;
+        self.within_scope(&candidate)?;
+        let snapshot = self.view(&candidate)?;
         let transaction = candidate.transaction.take();
         let moves = std::mem::take(&mut candidate.moves);
         let current = self.current()?;
@@ -493,6 +548,17 @@ impl Session {
         let page = wire::optional_context(request, "page", current.page.as_deref())?;
         let selection = wire::optional_context(request, "selection", current.selection.as_deref())?;
         current.run_commands(&commands, atomic, selection.as_ref(), page.as_ref())
+    }
+}
+
+/// A session's snapshot with its work scope; `null` when it has none.
+fn with_scope(snapshot: Json, scope: Option<&WorkScope>) -> Json {
+    match snapshot {
+        Json::Object(mut fields) => {
+            fields.push(("scope".to_string(), scope.map_or(Json::Null, scope::json)));
+            Json::Object(fields)
+        }
+        snapshot => snapshot,
     }
 }
 
