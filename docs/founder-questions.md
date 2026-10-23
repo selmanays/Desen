@@ -14,6 +14,12 @@ Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **u
 
 Tarihli alt kayıtlar o anki durumu korur; sonraki karar eski kaydın ürün hedefini sessizce kaldırmaz. Güncel platform tesliminin yetkili özeti [native shell kararında](decisions/native-shell-publication.md), App'in insan kabulü [kendi kasasındadır](../apps/desen-app/docs/human-run.md). Özellikle 18 Ekim'deki “iOS henüz yok” incelemesi başlangıç durumudur; 21 Ekim geliştirme teslimini geçersiz kılmaz. Park edilmiş konular yalnız bu kayıtta yaşar.
 
+## 2026-10-23 — Bağlı AI hesaplarının beş saatlik ve haftalık kotası
+
+**İstek.** Kurucu, aynı App modalında ChatGPT ve Claude’un beş saatlik/haftalık kullanım yüzdelerini ve yenilenme zamanlarını istedi; servis bağlantıları binding sınırında kalacak.
+
+**Durum: Claude yerelde etkin; ChatGPT kota erişimi açık.** Onaylı App-private resmî CLI ile gerçek Rust collector → aynı ai-usage binding’i → ordinary DSN modalı beş saatlik/haftalık yüzde ve UTC resetleri gösterdi. Gerçek Save → Publish0.4.0 → pull tamamlandı; yeni tam App kapısı ve insan kabulü ayrıca izlenir. Mevcut ChatGPT SIWC girişinden destekli sayısal kota doğrulanamadı; başka uygulamanın hesabı veya sessiz ikinci Codex girişi kullanılmıyor. Güncel geliştirme, erişim sınırları ve kabulün tek sahibi [App AI kullanımıdır](../apps/desen-app/docs/ai-usage.md). Agentın seçim/proje bağlamı için park edilen istek aşağıda aynı kapsamda kalır.
+
 ## 2026-10-23 — Desen Agent proje ve seçim bağlamı
 
 **Soru.** Kurucu agentın seçili kısmı düzenleme ve çalıştığı projenin tamamını anlama kapasitesini sordu; mevcut mimarinin bu iş bittikten sonra açıklanmasını, bu alanda yeni geliştirmeye şimdilik başlanmamasını istedi.

@@ -4,6 +4,7 @@
 
 mod process;
 mod protocol;
+mod quota;
 #[cfg(test)]
 mod tests;
 
@@ -218,6 +219,10 @@ impl ClaudeCode {
 }
 
 impl Factory for ClaudeCode {
+    fn quotas(&self, context: &AuthContext) -> Result<Vec<super::quota::Account>, Failure> {
+        quota::collect(self, context)
+    }
+
     fn providers(&self, account: &str) -> Result<Vec<ProviderStatus>, Failure> {
         self.owner(account)?;
         Ok(vec![ProviderStatus { provider: Provider::Claude, availability: Availability::Ready }])

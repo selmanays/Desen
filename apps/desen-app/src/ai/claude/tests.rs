@@ -11,6 +11,9 @@ use crate::ai::{EditorLease, Generation, Jobs, Limits, Phase, Scope, Start};
 #[path = "readiness_tests.rs"]
 mod readiness_tests;
 
+#[path = "quota_tests.rs"]
+mod quota_tests;
+
 const OWNER: &str = "11111111111111111111111111111111";
 
 /// A disk-commit checkpoint: blocking it must not retain metadata's mutex.

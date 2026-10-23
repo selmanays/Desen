@@ -2287,6 +2287,62 @@ fn add_inside_a_closed_thing_selects_the_new_document_thing() {
     assert_eq!(state(select, "pressed"), Some("true"), "Select comes back");
 }
 
+/// A template's source row keeps its example context when Add selects a
+/// child with or without a runtime copy (08 §8.2 items 3–5, §9.5 item 4).
+#[test]
+fn adding_on_an_unselected_template_layer_selects_the_child_in_its_example() {
+    for (items, index) in [("[]", 0), ("[1, 2]", 1)] {
+        let fixture = format!(
+            "thing list-probe\n  geometry.size.width: 240\n  geometry.size.height: 120\n  \
+             structure.template: true\n  structure.parameters: {{ $items: list<number> = [] }}\n  \
+             structure.example: [{{ name: first, arguments: {{ items: {items} }} }}, {{ name: second, arguments: {{ items: {items} }} }}]\n\n  \
+             thing repeated\n    geometry.size.width: 100\n    geometry.size.height: 24\n    \
+             structure.each: $items as $item\n\n    thing label\n      content.text.value: \"Item {{$item}}\"\n"
+        );
+        let mut p = Direct::start_with(archive_with(&[("templates/list-probe.dsn", &fixture)]));
+        p.press(p.page_row("list-probe"));
+        assert_eq!(p.mark(), None, "opening a template has no selection");
+        let parent = "templates/list-probe.dsn#list-probe/repeated";
+        let born = format!("{parent}/thing-1");
+        let (parent_row, born_row) = if index == 0 {
+            (parent.to_string(), born.clone())
+        } else {
+            let branch = variant_row(&mut p, "list-probe", index);
+            let id = p.engine.identity(branch).unwrap();
+            p.press(p.engine.find(&format!("{id}/.expand")).unwrap());
+            assert_eq!(p.mark(), None, "expanding an example does not select its parent");
+            (format!("{parent}@example:{index}"), format!("{born}@example:{index}"))
+        };
+        let original = layer_names(&p);
+        p.press(part(&p, "stage/toolbar/.add"));
+        p.begin_click_sequence();
+        let layer = p.layer_row(&parent_row);
+        p.reveal_sidebar_control(layer);
+        let b = p.engine.bounds(layer).unwrap();
+        // The row's padding invokes Add, without selecting its name first.
+        p.click((b.x + 2.0) as f32, (b.y + b.height / 2.0) as f32);
+        p.tick();
+        let mut expected = original;
+        expected.push("thing-1".into());
+        assert_eq!(layer_names(&p), expected, "only one source child is added for {items}");
+        assert_eq!(p.tree().node(NAME_FIELD).value.as_deref(), Some("thing-1"));
+        let select = p.tree().node(&format!("{EDITOR_ROOT}/.stage/toolbar/.select"));
+        assert_eq!(state(select, "pressed"), Some("true"), "Select comes back");
+        assert_eq!(
+            p.highlighted(&born_row).as_deref(),
+            Some("true"),
+            "the new source row is selected in the clicked example for {items}"
+        );
+        assert_eq!(p.highlighted(&parent_row).as_deref(), Some("false"));
+        assert_eq!(variant_value(&p, "name").as_deref(), Some(if index == 0 { "first" } else { "second" }));
+        assert_eq!(
+            p.engine.find(&format!("{EDITOR_ROOT}/.stage/workspace/selection")).is_some(),
+            items != "[]",
+            "only a runtime copy has a canvas frame"
+        );
+    }
+}
+
 /// 08 §8.3 open: a page row opens its page and clears the selection; a
 /// template page draws the template alone from its example.
 #[test]

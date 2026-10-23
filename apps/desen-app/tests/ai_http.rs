@@ -53,6 +53,11 @@ struct Control {
     wake: Condvar,
     snapshots: Mutex<Vec<Json>>,
     catalog: Mutex<Option<Vec<Connection>>>,
+    quotas: Mutex<Vec<desen_app_server::ai::quota::Account>>,
+    quota_failure: Mutex<Option<Failure>>,
+    quota_calls: AtomicUsize,
+    block_next_quota: AtomicBool,
+    quota_entered: AtomicBool,
     results: Mutex<Vec<Json>>,
 }
 
@@ -93,6 +98,32 @@ struct TestFactory {
 }
 
 impl Factory for TestFactory {
+    fn quotas(
+        &self,
+        context: &desen_app_server::ai::accounts::AuthContext,
+    ) -> Result<Vec<desen_app_server::ai::quota::Account>, Failure> {
+        context.require_active()?;
+        if !self.accounts.contains(&context.account) {
+            return Err(Failure::new(FailureKind::Permission));
+        }
+        self.control.quota_calls.fetch_add(1, Ordering::Relaxed);
+        if self.control.block_next_quota.swap(false, Ordering::AcqRel) {
+            self.control.quota_entered.store(true, Ordering::Release);
+            let mut released = self.control.authorization_released.lock().unwrap();
+            while !*released {
+                released = self.control.authorization_wake.wait(released).unwrap();
+            }
+        }
+        if let Some(failure) = self.control.quota_failure.lock().unwrap().clone() {
+            return Err(failure);
+        }
+        Ok(if context.account == self.accounts[0] {
+            self.control.quotas.lock().unwrap().clone()
+        } else {
+            Vec::new()
+        })
+    }
+
     fn providers(&self, account: &str) -> Result<Vec<ProviderStatus>, Failure> {
         self.control.factory_calls.fetch_add(1, Ordering::Relaxed);
         if !self.accounts.iter().any(|id| id == account) {
@@ -1234,6 +1265,133 @@ fn release_measured_job(fixture: &Fixture, id: &str) {
         object(vec![("editor", text(&fixture.editor))]),
     ));
     assert_eq!(reply.status, 204);
+}
+
+fn quota_account() -> desen_app_server::ai::quota::Account {
+    use desen_app_server::ai::quota::{Account, Window};
+    Account {
+        provider: Provider::Claude,
+        connection: Some("claude-fixture".into()),
+        label: "Fixture account".into(),
+        bucket: None,
+        source: Some("claude-code-get-usage"),
+        observed_at_ms: Some(1_792_720_000_000),
+        windows: vec![
+            Window {
+                id: "five_hour".into(),
+                window: "five-hour",
+                label: None,
+                duration_minutes: Some(300),
+                utilization: Some(0.25),
+                resets_at_ms: Some(1_792_730_000_000),
+            },
+            Window {
+                id: "seven_day".into(),
+                window: "seven-day",
+                label: None,
+                duration_minutes: Some(10_080),
+                utilization: None,
+                resets_at_ms: None,
+            },
+        ],
+        failure: None,
+    }
+}
+
+fn account_quotas(overview: &Json) -> &[Json] {
+    let Some(Json::Array(quotas)) = overview.get("quotas") else { panic!("account quota list") };
+    quotas
+}
+
+#[test]
+fn account_quota_refresh_is_authenticated_account_private_and_separate_from_job_tokens() {
+    let fixture = Fixture::new(false);
+    *fixture.control.quotas.lock().unwrap() = vec![quota_account()];
+    assert_eq!(fixture.app.handle(&request("GET", "/app/v1/ai/usage", None, Json::Null)).status, 401);
+    let mut foreign = request("GET", "/app/v1/ai/usage", Some(&fixture.cookie), Json::Null);
+    foreign.headers.insert("origin".into(), "https://foreign.example.test".into());
+    assert_eq!(fixture.app.handle(&foreign).status, 403);
+    assert_eq!(fixture.control.quota_calls.load(Ordering::Relaxed), 0);
+
+    let overview = measured_overview(&fixture.app, &fixture.cookie);
+    let quotas = account_quotas(&overview);
+    assert_eq!(quotas.len(), 1);
+    assert_eq!(quotas[0].get("connection"), Some(&text("claude-fixture")));
+    assert_eq!(quotas[0].get("source"), Some(&text("claude-code-get-usage")));
+    assert_eq!(quotas[0].get("status"), Some(&text("available")));
+    let Some(Json::Array(windows)) = quotas[0].get("windows") else { panic!("actual windows") };
+    assert_eq!(windows[0].get("utilization"), Some(&Json::Number(0.25)));
+    assert_eq!(windows[0].get("resets-at-ms"), Some(&Json::Number(1_792_730_000_000.0)));
+    assert_eq!(windows[0].get("status"), Some(&text("available")));
+    assert_eq!(windows[1].get("utilization"), Some(&Json::Null));
+    assert_eq!(windows[1].get("status"), Some(&text("unavailable")));
+    assert_eq!(overview.get("providers"), Some(&Json::Array(vec![])));
+    assert!(account_quotas(&measured_overview(&fixture.app, &fixture.other_cookie)).is_empty());
+    fixture.control.quotas.lock().unwrap()[0].windows[0].utilization = Some(0.375);
+    let refreshed = measured_overview(&fixture.app, &fixture.cookie);
+    let Some(Json::Array(windows)) = account_quotas(&refreshed)[0].get("windows") else { panic!("windows") };
+    assert_eq!(windows[0].get("utilization"), Some(&Json::Number(0.375)));
+    assert_eq!(fixture.control.quota_calls.load(Ordering::Relaxed), 3);
+    assert!(fixture.control.snapshots.lock().unwrap().is_empty(), "quota refresh never generates");
+}
+
+#[test]
+fn account_quota_failures_stale_windows_and_invalid_numbers_never_become_fresh_zeroes() {
+    let fixture = Fixture::new(false);
+    let queued = fixture.start();
+    fixture.completed(field(&queued, "id"));
+    let before = measured_jobs(&fixture.app, &fixture.cookie, 1);
+    *fixture.control.quota_failure.lock().unwrap() = Some(Failure::new(FailureKind::Network));
+    let failed = measured_overview(&fixture.app, &fixture.cookie);
+    assert_eq!(failed.get("providers"), before.get("providers"));
+    let quotas = account_quotas(&failed);
+    assert_eq!(quotas.len(), 2, "both configured provider scopes stay explicit after query failure");
+    for quota in quotas {
+        assert_eq!(quota.get("status"), Some(&text("unavailable")));
+        assert_eq!(quota.get("observed-at-ms"), Some(&Json::Null));
+        assert_eq!(quota.get("windows"), Some(&Json::Array(vec![])));
+    }
+    *fixture.control.quota_failure.lock().unwrap() = None;
+    let mut account = quota_account();
+    account.windows[0].resets_at_ms = account.observed_at_ms;
+    account.windows[1].utilization = Some(0.0);
+    *fixture.control.quotas.lock().unwrap() = vec![account.clone()];
+    let overview = measured_overview(&fixture.app, &fixture.cookie);
+    let Some(Json::Array(windows)) = account_quotas(&overview)[0].get("windows") else { panic!("windows") };
+    assert_eq!(windows[0].get("status"), Some(&text("stale")));
+    assert_eq!(windows[0].get("utilization"), Some(&Json::Number(0.25)));
+    assert_eq!(windows[1].get("status"), Some(&text("available")));
+    assert_eq!(windows[1].get("utilization"), Some(&Json::Number(0.0)));
+    for invalid in [f64::NAN, f64::INFINITY, -0.1, 1.1] {
+        account.windows[0].utilization = Some(invalid);
+        *fixture.control.quotas.lock().unwrap() = vec![account.clone()];
+        let overview = measured_overview(&fixture.app, &fixture.cookie);
+        assert_eq!(overview.get("providers"), before.get("providers"));
+        assert_eq!(account_quotas(&overview)[0].get("status"), Some(&text("unavailable")));
+        assert_eq!(account_quotas(&overview)[0].get("windows"), Some(&Json::Array(vec![])));
+    }
+}
+
+#[test]
+fn account_quota_result_is_rejected_when_its_authenticated_session_ends_during_refresh() {
+    let fixture = Fixture::new(false);
+    *fixture.control.quotas.lock().unwrap() = vec![quota_account()];
+    fixture.control.block_next_quota.store(true, Ordering::Release);
+    let app = fixture.app.clone();
+    let cookie = fixture.cookie.clone();
+    let worker = std::thread::spawn(move || {
+        app.handle(&request("GET", "/app/v1/ai/usage", Some(&cookie), Json::Null))
+    });
+    fixture.control.wait_until(|| fixture.control.quota_entered.load(Ordering::Acquire));
+    assert_eq!(
+        fixture.app.handle(&request("POST", "/app/v1/logout", Some(&fixture.cookie), Json::Null)).status,
+        204
+    );
+    fixture.control.release_authorization();
+    let reply = worker.join().unwrap();
+    assert_eq!(reply.status, 401);
+    assert!(!String::from_utf8_lossy(&reply.body).contains("Fixture account"));
+    assert!(account_quotas(&measured_overview(&fixture.app, &fixture.other_cookie)).is_empty());
 }
 
 #[test]

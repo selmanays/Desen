@@ -46,7 +46,7 @@ thing ai-usage
     {
       name: empty,
       arguments: {
-        data: { since-ms: none, updated-ms: none, providers: [] },
+        data: { since-ms: none, updated-ms: none, providers: [], quotas: [] },
       },
     },
   ]
@@ -69,7 +69,7 @@ thing ai-usage
 
       thing subtitle
         geometry.size.width: fill
-        content.text.value: "Your activity in Desen App, with provider limits shown separately."
+        content.text.value: "Current account quotas and your measured activity in Desen App."
         content.text.size: 12
         content.text.fill: #667085
 
@@ -86,28 +86,183 @@ thing ai-usage
 
     thing scope
       geometry.size.width: fill
-      layout.distribution.gap: 6
+      layout.distribution.gap: 12
       layout.distribution.padding: 12
-      appearance.fill.color: #F2F4F7
+      appearance.fill.color: #FFFFFF
       appearance.border.radius: 8
+      accessibility.role: group
+      accessibility.label: "Account quotas"
 
       thing title
-        content.text.value: "Measured by Desen App"
+        content.text.value: "Account quotas"
         content.text.weight: 600
-        content.text.size: 12
+        content.text.size: 16
         content.text.fill: #344054
 
       thing since
         geometry.size.width: fill
-        content.text.value: $since == none ? "Collection start: Not reported" : "Collected since {$since.year}-{$since.month}-{$since.day} {$since.hour}:{$since.minute} UTC"
+        content.text.value: "Reported by each provider when you open or refresh this window."
         content.text.size: 11
         content.text.fill: #475467
 
       thing explanation
         geometry.size.width: fill
-        content.text.value: "Only usage reported for jobs in this App is counted. This is not your account-wide subscription usage or remaining allowance."
+        content.text.value: "Connected account and named bucket limits are separate from measured App job tokens. Missing or expired reports are marked below."
         content.text.size: 11
         content.text.fill: #667085
+
+      thing providers
+        geometry.size.width: fill
+        layout.flow: $width < 600 ? vertical : horizontal
+        layout.distribution.gap: 16
+
+        thing provider
+          geometry.size.width: fill
+          layout.distribution.gap: 12
+          state.derived: { $quotaProviderLabel = $quotaProvider == chatgpt ? "ChatGPT" : "Claude", $accounts = filter($data.quotas ?? [], $entry -> $entry.provider == $quotaProvider) }
+          structure.each: [chatgpt, claude] as $quotaProvider
+
+          thing account
+            geometry.size.width: fill
+            layout.distribution.gap: 12
+            layout.distribution.padding: 16
+            appearance.fill.color: #F9FAFB
+            appearance.border.width: 1
+            appearance.border.color: #E4E7EC
+            appearance.border.radius: 12
+            state.derived: {
+              $quotaObserved = $account.observed-at-ms == none ? none : time-parts(time("1970-01-01T00:00:00Z") + $account.observed-at-ms * 1ms, utc),
+              $requiredQuotaWindows = map([{ id: "five-hour", label: "5-hour window" }, { id: "seven-day", label: "Weekly window" }], $slot -> { id: "required:{$slot.id}", label: $slot.label, observation: find($account.windows ?? [], $entry -> $entry.window == $slot.id) }),
+              $quotaWindows = concat($requiredQuotaWindows, map(filter($account.windows ?? [], $entry -> not some($requiredQuotaWindows, $slot -> $slot.observation.id == $entry.id)), $entry -> { id: "reported:{$entry.id}", label: $entry.label ?? $entry.window, observation: $entry })),
+            }
+            accessibility.role: group
+            accessibility.label: $account == none ? "{$quotaProviderLabel} account quota" : $account.bucket == none ? "{$quotaProviderLabel} · {$account.label} quota" : "{$quotaProviderLabel} · {$account.label} · {$account.bucket} quota"
+            structure.each: count($accounts) == 0 ? [none] : $accounts as $account key $account == none ? "unreported" : join([$account.connection ?? "", $account.bucket ?? "", $account.label], ":")
+
+            thing header
+              geometry.size.width: fill
+              layout.flow: horizontal
+              layout.distribution.gap: 8
+              layout.distribution.alignment: center
+
+              thing title
+                geometry.size.width: fill
+                content.text.value: $quotaProvider == chatgpt ? "ChatGPT" : "Claude"
+                content.text.weight: 600
+                content.text.size: 16
+                content.text.fill: #101828
+
+              thing status
+                layout.distribution.padding: 6
+                appearance.fill.color: $account.status == available ? #ECFDF3 : #F2F4F7
+                appearance.border.radius: 6
+                content.text.value: $busy ? "Refreshing…" : $account.status == available ? "Fetched" : "Unavailable"
+                content.text.weight: 600
+                content.text.size: 10
+                content.text.fill: $account.status == available ? #027A48 : #667085
+
+            thing account-name
+              existence.mounted: $account != none
+              geometry.size.width: fill
+              content.text.value: $account.label ?? ""
+              content.text.weight: 600
+              content.text.size: 12
+              content.text.fill: #344054
+
+            thing bucket
+              existence.mounted: $account.bucket != none
+              geometry.size.width: fill
+              content.text.value: "Bucket: {$account.bucket}"
+              content.text.size: 11
+              content.text.fill: #667085
+
+            thing failure
+              existence.mounted: $account == none or $account.status == unavailable
+              geometry.size.width: fill
+              content.text.value: $account.failure.kind == reauthentication ? "Sign in again to refresh quota." : $account.failure.kind == timeout ? "Quota refresh timed out. Try again." : "Current quota could not be reported."
+              content.text.size: 11
+              content.text.fill: #667085
+              accessibility.role: status
+              accessibility.label: $account.failure.kind == reauthentication ? "Sign in again to refresh quota." : $account.failure.kind == timeout ? "Quota refresh timed out. Try again." : "Current quota could not be reported."
+
+            thing windows
+              geometry.size.width: fill
+              layout.distribution.gap: 12
+
+              thing window
+                geometry.size.width: fill
+                layout.distribution.gap: 6
+                state.derived: { $quotaWindow = $quotaSlot.observation, $quotaReset = $quotaWindow.resets-at-ms == none ? none : time-parts(time("1970-01-01T00:00:00Z") + $quotaWindow.resets-at-ms * 1ms, utc), $quotaValue = $quotaWindow.status == unavailable ? none : $quotaWindow.utilization, $quotaPercent = $quotaValue == none ? none : round($quotaValue * 10000) / 100 }
+                accessibility.role: group
+                accessibility.label: $quotaSlot.label
+                structure.each: $quotaWindows as $quotaSlot key $quotaSlot.id
+
+                thing heading
+                  geometry.size.width: fill
+                  layout.flow: horizontal
+                  layout.distribution.gap: 8
+
+                  thing label
+                    geometry.size.width: fill
+                    content.text.value: $quotaSlot.label
+                    content.text.weight: 600
+                    content.text.size: 12
+                    content.text.fill: #344054
+
+                  thing percentage
+                    content.text.value: $quotaValue == none ? "Not reported" : $quotaWindow.status == stale ? "Last reported: {$quotaPercent}%" : "{$quotaPercent}% used"
+                    content.text.weight: 600
+                    content.text.size: 12
+                    content.text.fill: $quotaValue == none or $quotaWindow.status == stale ? #667085 : #175CD3
+                    accessibility.label: $quotaValue == none ? "{$quotaSlot.label}: Not reported" : $quotaWindow.status == stale ? "{$quotaSlot.label}: Last reported {$quotaPercent}%" : "{$quotaSlot.label}: {$quotaPercent}% used"
+
+                thing track
+                  geometry.size.width: fill
+                  geometry.size.height: 6
+                  appearance.fill.color: #E4E7EC
+                  appearance.border.radius: 3
+                  appearance.clipping: true
+                  accessibility.role: progressbar
+                  accessibility.label: $quotaValue == none ? "{$quotaSlot.label}: Not reported" : $quotaWindow.status == stale ? "{$quotaSlot.label}: Last reported {$quotaPercent}%" : "{$quotaSlot.label}: {$quotaPercent}% used"
+
+                  thing fill
+                    existence.mounted: $quotaValue != none
+                    geometry.size.width: ($quotaValue ?? 0) * 100%
+                    geometry.size.height: fill
+                    appearance.fill.color: $quotaWindow.status == stale ? #98A2B3 : #2E90FA
+                    appearance.border.radius: 3
+
+                thing stale
+                  existence.mounted: $quotaWindow.status == stale
+                  geometry.size.width: fill
+                  content.text.value: "This observation has expired. Refresh for current quota."
+                  content.text.size: 10
+                  content.text.fill: #B54708
+
+                thing reset
+                  geometry.size.width: fill
+                  content.text.value: $quotaReset == none ? "Reset: Not reported" : "Resets {$quotaReset.year}-{$quotaReset.month}-{$quotaReset.day} {$quotaReset.hour}:{$quotaReset.minute} UTC"
+                  content.text.size: 10
+                  content.text.fill: #667085
+
+                thing duration
+                  existence.mounted: $quotaWindow.duration-minutes != none
+                  geometry.size.width: fill
+                  content.text.value: "Reported window: {$quotaWindow.duration-minutes} minutes"
+                  content.text.size: 10
+                  content.text.fill: #667085
+
+            thing observed
+              geometry.size.width: fill
+              content.text.value: $quotaObserved == none ? "Observed: Not reported" : "Observed {$quotaObserved.year}-{$quotaObserved.month}-{$quotaObserved.day} {$quotaObserved.hour}:{$quotaObserved.minute} UTC"
+              content.text.size: 10
+              content.text.fill: #667085
+
+            thing source
+              geometry.size.width: fill
+              content.text.value: $account.source == none ? "Source: Not reported" : "Source: {$account.source}"
+              content.text.size: 10
+              content.text.fill: #667085
 
     thing loading
       existence.mounted: $busy
@@ -143,6 +298,8 @@ thing ai-usage
       geometry.size.width: fill
       layout.flow: $width < 600 ? vertical : horizontal
       layout.distribution.gap: 16
+      accessibility.role: group
+      accessibility.label: "Measured by Desen App"
 
       thing provider
         geometry.size.width: fill
@@ -291,6 +448,31 @@ thing ai-usage
           existence.mounted: $usage != none and starts-with($usage.usage-url, "https://")
           events.on.press: if $usage != none and starts-with($usage.usage-url, "https://") then open url $usage.usage-url
           structure.instance: tool-button
+
+        thing collection
+          geometry.size.width: fill
+          layout.distribution.gap: 4
+          layout.distribution.padding: 10
+          appearance.fill.color: #F9FAFB
+          appearance.border.radius: 6
+
+          thing title
+            content.text.value: "Measured by Desen App"
+            content.text.weight: 600
+            content.text.size: 11
+            content.text.fill: #344054
+
+          thing since
+            geometry.size.width: fill
+            content.text.value: $since == none ? "Collection start: Not reported" : "Collected since {$since.year}-{$since.month}-{$since.day} {$since.hour}:{$since.minute} UTC"
+            content.text.size: 10
+            content.text.fill: #667085
+
+          thing explanation
+            geometry.size.width: fill
+            content.text.value: "Only reported App jobs are counted. This is not account-wide subscription usage or remaining allowance."
+            content.text.size: 10
+            content.text.fill: #667085
 
   thing footer
     geometry.size.width: fill

@@ -3,6 +3,7 @@
 
 mod identity;
 mod network;
+mod quota;
 mod responses;
 mod store;
 #[cfg(test)]
@@ -360,6 +361,9 @@ impl Factory for ChatGpt {
         };
         let (record, models) = if tokens.direct() { self.catalog(&record.id)? } else { (record, Vec::new()) };
         Ok(vec![Connection { id: record.id, label: record.label, provider: Provider::ChatGpt, models }])
+    }
+    fn quotas(&self, context: &AuthContext) -> Result<Vec<super::quota::Account>, Failure> {
+        quota::read(self, context)
     }
     fn transport(&self, account: &str, connection: &str) -> Result<Box<dyn Transport + Send>, Failure> {
         self.owner(account)?;

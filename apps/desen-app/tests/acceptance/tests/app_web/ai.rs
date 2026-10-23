@@ -592,7 +592,7 @@ fn usage_fixture() -> Json {
               "window": "five-hour", "utilization": 0.25,
               "resets-at-ms": 3600000, "observed-at-ms": 2000}],
             "usage-url": "https://claude.ai/settings/usage"
-          }]
+          }], "quotas": []
         }"#,
     )
     .unwrap()
@@ -668,6 +668,144 @@ fn closing_usage_cancels_the_request_and_ignores_a_late_reply_after_reopening() 
     respond(&mut p, usage_reply(&new, usage_fixture()));
     assert_ne!(p.engine.state(ROOT, "aiUsage"), Some(Value::None));
     p.named_control("dialog", "Tokens & limits");
+    assert!(document(&mut p).same(&before));
+    p.cloud = Some(cloud);
+}
+
+fn quota_fixture(quotas: &str) -> Json {
+    let mut value = usage_fixture();
+    let Json::Object(fields) = &mut value else { panic!("the usage fixture is an object") };
+    let (_, field) = fields.iter_mut().find(|(name, _)| name == "quotas").unwrap();
+    *field = json::parse(quotas).unwrap();
+    value
+}
+
+fn assert_quota_bar(p: &Direct, label: &str, fraction: f64) {
+    let bar = p.named_control("progressbar", label);
+    let identity = p.engine.identity(bar).unwrap();
+    let fill = p.engine.find(&format!("{identity}/fill")).expect("a reported percentage is drawn");
+    let track = p.engine.bounds(bar).unwrap();
+    let drawn = p.engine.bounds(fill).unwrap();
+    assert!(track.width > 0.0);
+    assert!((drawn.width / track.width - fraction).abs() < 1e-8, "{label}: {drawn:?} of {track:?}");
+}
+
+#[test]
+fn account_quotas_render_real_windows_buckets_and_proportional_bars_separately_from_job_tokens() {
+    let mut p = launch(true);
+    let before = document(&mut p);
+    let cloud = p.cloud.take().unwrap();
+    let get = request(&click(&mut p, "Tokens & limits"), "/ai/usage");
+    let body = quota_fixture(
+        r#"[
+          {"provider":"chatgpt","connection":"fixture-gpt","label":"Fixture account",
+           "bucket":"Standard","status":"available","source":"Fixture ChatGPT quota",
+           "observed-at-ms":2000,"failure":null,"windows":[
+             {"id":"gpt-primary","window":"five-hour","label":null,"duration-minutes":300,
+              "utilization":0.25,"resets-at-ms":1893456000000,"status":"available"},
+             {"id":"gpt-weekly","window":"seven-day","label":null,"duration-minutes":10080,
+              "utilization":0.625,"resets-at-ms":1893542400000,"status":"available"}]},
+          {"provider":"chatgpt","connection":"fixture-gpt","label":"Fixture account",
+           "bucket":"Extra","status":"available","source":"Fixture ChatGPT quota",
+           "observed-at-ms":2000,"failure":null,"windows":[
+             {"id":"extra-primary","window":"five-hour","label":null,"duration-minutes":300,
+              "utilization":0.1,"resets-at-ms":1893456000000,"status":"available"}]},
+          {"provider":"claude","connection":"fixture-claude","label":"Fixture Claude account",
+           "bucket":null,"status":"available","source":"Fixture Claude quota",
+           "observed-at-ms":3000,"failure":null,"windows":[
+             {"id":"claude-primary","window":"five-hour","label":null,"duration-minutes":300,
+              "utilization":0.8,"resets-at-ms":1893456000000,"status":"available"},
+             {"id":"claude-weekly","window":"seven-day","label":null,"duration-minutes":10080,
+              "utilization":0.4,"resets-at-ms":1893542400000,"status":"available"},
+             {"id":"claude-oauth-apps","window":"seven-day","label":"OAuth apps weekly",
+              "duration-minutes":10080,"utilization":0.55,"resets-at-ms":1893542400000,
+              "status":"available"},
+             {"id":"claude-sonnet","window":"seven-day-sonnet","label":"Sonnet weekly",
+              "duration-minutes":10080,"utilization":0.3,"resets-at-ms":1893542400000,
+              "status":"available"}]}
+        ]"#,
+    );
+    respond(&mut p, usage_reply(&get, body));
+    p.named_control("group", "Account quotas");
+    for label in [
+        "ChatGPT · Fixture account · Standard quota",
+        "ChatGPT · Fixture account · Extra quota",
+        "Claude · Fixture Claude account quota",
+    ] {
+        p.named_control("group", label);
+    }
+    for (label, fraction) in [
+        ("5-hour window: 25% used", 0.25),
+        ("Weekly window: 62.5% used", 0.625),
+        ("5-hour window: 10% used", 0.1),
+        ("5-hour window: 80% used", 0.8),
+        ("Weekly window: 40% used", 0.4),
+        ("OAuth apps weekly: 55% used", 0.55),
+        ("Sonnet weekly: 30% used", 0.3),
+    ] {
+        assert_quota_bar(&p, label, fraction);
+    }
+    let bars = p.tree().nodes.values().filter(|node| node.role == "progressbar").collect::<Vec<_>>();
+    assert_eq!(bars.len(), 8, "every account bucket has both required windows and all reported extras");
+    assert!(bars.iter().any(|node| node.name == "Weekly window: Not reported"));
+    let names = p.tree().nodes.values().map(|node| node.name.as_str()).collect::<Vec<_>>();
+    assert!(names.contains(&"Resets 2030-1-1 0:0 UTC"));
+    assert!(names.contains(&"Source: Fixture ChatGPT quota"));
+    assert!(names.contains(&"Source: Fixture Claude quota"));
+    assert!(names.contains(&"Observed 1970-1-1 0:0 UTC"));
+    assert!(names.contains(&"Total tokens: 137"), "quota percentages never replace measured job tokens");
+    assert!(!names.iter().any(|name| name.contains("/app/v1/ai")));
+    assert!(document(&mut p).same(&before));
+    p.cloud = Some(cloud);
+}
+
+#[test]
+fn account_quotas_distinguish_missing_stale_unavailable_and_reported_zero_after_refresh() {
+    let mut p = launch(true);
+    let before = document(&mut p);
+    let cloud = p.cloud.take().unwrap();
+    let initial = request(&click(&mut p, "Tokens & limits"), "/ai/usage");
+    respond(&mut p, usage_reply(&initial, quota_fixture("[]")));
+    p.named_control("group", "Account quotas");
+    p.named_control("group", "ChatGPT account quota");
+    p.named_control("group", "Claude account quota");
+    let bars = p.tree().nodes.values().filter(|node| node.role == "progressbar").collect::<Vec<_>>();
+    assert_eq!(bars.len(), 4, "5-hour and weekly rows remain present without a provider report");
+    assert!(bars.iter().all(|node| node.name.ends_with(": Not reported")));
+    for bar in bars {
+        assert!(p.engine.find(&format!("{}/fill", bar.id)).is_none(), "unknown is not a zero bar");
+    }
+    let refresh = request(&click(&mut p, "Refresh usage"), "/ai/usage");
+    assert_ne!(initial.id, refresh.id);
+    let body = quota_fixture(
+        r#"[
+          {"provider":"chatgpt","connection":"fixture-gpt","label":"Fixture account",
+           "bucket":null,"status":"available","source":"Fixture ChatGPT quota",
+           "observed-at-ms":2000,"failure":null,"windows":[
+             {"id":"zero","window":"five-hour","label":null,"duration-minutes":300,
+              "utilization":0,"resets-at-ms":1893456000000,"status":"available"},
+             {"id":"expired","window":"seven-day","label":null,"duration-minutes":10080,
+              "utilization":0.7,"resets-at-ms":1000,"status":"stale"}]},
+          {"provider":"claude","connection":"fixture-claude","label":"Fixture Claude account",
+           "bucket":null,"status":"unavailable","source":"Fixture Claude quota",
+           "observed-at-ms":null,"failure":{"kind":"reauthentication","http-status":401,
+             "provider-code":"private-provider-code","request-id":"private-request-id"},
+           "windows":[]}
+        ]"#,
+    );
+    respond(&mut p, usage_reply(&refresh, body));
+    assert_quota_bar(&p, "5-hour window: 0% used", 0.0);
+    assert_quota_bar(&p, "Weekly window: Last reported 70%", 0.7);
+    let names = p.tree().nodes.values().map(|node| node.name.as_str()).collect::<Vec<_>>();
+    assert!(names.contains(&"This observation has expired. Refresh for current quota."));
+    assert!(names.contains(&"Sign in again to refresh quota."));
+    assert!(!names.contains(&"Weekly window: 70% used"), "an expired observation is not current usage");
+    assert!(
+        !names
+            .iter()
+            .any(|name| name.contains("private-provider-code") || name.contains("private-request-id"))
+    );
+    assert_eq!(p.tree().nodes.values().filter(|node| node.role == "progressbar").count(), 4);
     assert!(document(&mut p).same(&before));
     p.cloud = Some(cloud);
 }

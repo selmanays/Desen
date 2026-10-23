@@ -255,7 +255,7 @@ Bu adımlar önceki kabulün devamı sayılmaz; tasarımcı yeniden deneyerek i�
 
 ## AI hesap ve tasarım — 22 Ekim taşıması
 
-Kaynak önerisi henüz gerçek Save → Publish → pull ile tüketiciye geçirilmedi. [AI akışı](ai-design.md) ve [sağlayıcı sınırları](ai-providers.md) uygulanınca aşağıdaki kutular insan tarafından denenir; eski agent/test sonucu bunları işaretlemez.
+Kaynak ve sonraki kota modalı gerçek Save → Publish → pull ile tüketiciye geçirildi; 23 Ekim yerel App 0.4.0 etkin. [AI akışı](ai-design.md), [sağlayıcı sınırları](ai-providers.md) ve [kota kanıtı](ai-usage.md) agent sonuçlarını kaydeder; aşağıdaki kutular yalnız insan denemesiyle işaretlenir.
 
 - [ ] Mevcut 8000 App'inde giriş yap; New project veya kayıtlı projeyi aç. AI design görünsün; Try demo'da hesap/AI kontrolleri bulunmasın.
 - [ ] ChatGPT ile giriş başlat; Continue in browser yalnız gerçek kullanıcı basışıyla açılsın. Gerçek hesabı bağla, Check connection ile sonucu gör. Claude'un resmi tarayıcı akışını da dene; URL yokken sahte bağlantı bulunmasın.
@@ -266,3 +266,9 @@ Kaynak önerisi henüz gerçek Save → Publish → pull ile tüketiciye geçiri
 - [ ] Öneri beklerken property/page/seçimi değiştir; Undo ile geri dönsen de eski Apply engellensin. Generation sırasında paneli kapat/projeden ayrıl; geç yanıt belgeyi değiştirmesin ve sorgulama dursun.
 - [ ] Gerçek hesapla iki farklı modeli ayrı dene; hata/izin/kota sonucunu olduğu gibi kaydet. Aboneliğin her model, bulut veya ticari kullanım hakkını garanti ettiği varsayılmasın.
 - [ ] Export → Download ZIP URL indirmesi ve Web/macOS/iOS yayın seçimleri AI eklenmesinden sonra korunsun.
+
+## Hesap kotaları — 23 Ekim ayrı kabul
+
+- [ ] Kayıtlı projede Tokens & limits’i aç; Claude beş saatlik/haftalık kullanım yüzdesi, yenilenme UTC zamanı, gözlem ve kaynak gösterilsin. Refresh gerçek yeni sorgu yapsın; alttaki App tokenları ayrı kalsın.
+- [ ] ChatGPT’nin mevcut SIWC bağlantısında sayısal kota alınamadığı açık görünsün; bildirilmemiş yüzde/reset sıfır veya tahmin olarak sunulmasın. Bu eksik ChatGPT kotasının tamamlandığı kabul edilmez.
+- [ ] Escape kapatsın, klavye odağı açma düğmesine dönsün; yeniden açınca güncel veri gelsin.

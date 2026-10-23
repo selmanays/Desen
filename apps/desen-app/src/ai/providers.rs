@@ -40,6 +40,32 @@ fn identifier(value: &str) -> bool {
 }
 
 impl Factory for Providers {
+    fn quotas(&self, context: &AuthContext) -> Result<Vec<super::quota::Account>, Failure> {
+        context.require_active()?;
+        // Independent providers share the authenticated request, not an I/O
+        // lock or a serial timeout. Neither query starts a model generation.
+        let result = std::thread::scope(|threads| {
+            let pending: Vec<_> = [Provider::ChatGpt, Provider::Claude]
+                .into_iter()
+                .map(|provider| (provider, threads.spawn(move || self.provider(provider)?.quotas(context))))
+                .collect();
+            let mut accounts = Vec::new();
+            for (provider, pending) in pending {
+                match pending.join().unwrap_or_else(|_| Err(Failure::new(FailureKind::Unavailable))) {
+                    Ok(rows) if rows.iter().all(|row| row.provider == provider) => accounts.extend(rows),
+                    Ok(_) => accounts.push(super::quota::unavailable(
+                        provider,
+                        Failure::new(FailureKind::MalformedResponse),
+                    )),
+                    Err(failure) => accounts.push(super::quota::unavailable(provider, failure)),
+                }
+            }
+            accounts
+        });
+        context.require_active()?;
+        Ok(result)
+    }
+
     fn providers(&self, account: &str) -> Result<Vec<ProviderStatus>, Failure> {
         let mut result = Vec::new();
         for provider in [Provider::ChatGpt, Provider::Claude] {

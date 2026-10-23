@@ -1,3 +1,14 @@
+type AiAccountQuota
+  provider: chatgpt | claude
+  connection: text?
+  label: text
+  bucket: text?
+  status: available | unavailable
+  source: text?
+  observed-at-ms: number?
+  failure: AiFailure?
+  windows: list<AiQuotaWindow>
+
 type AiCommandInput
   op: open | select | add | set | remove | move | delete | rename | create | place | set-entry
   target: text?
@@ -89,6 +100,15 @@ type AiProviderUsage
   limits: list<AiLimitObservation>
   usage-url: text
 
+type AiQuotaWindow
+  id: text
+  window: text
+  label: text?
+  duration-minutes: number?
+  utilization: number?
+  resets-at-ms: number?
+  status: available | stale | unavailable
+
 type AiStatus
   id: text
   editor: text
@@ -102,6 +122,7 @@ type AiUsageOverview
   since-ms: number?
   updated-ms: number?
   providers: list<AiProviderUsage>
+  quotas: list<AiAccountQuota>
 
 type ExportFile
   name: text

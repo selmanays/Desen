@@ -803,9 +803,10 @@ thing editor-workspace
         events.on.press: if $tool == add and not $layer.branch then [
           let $added = run-command($document, { op: add, placement: { at: inside, target: $layer.source } }, none, $open.file),
           if $added.refusal == none then [
+            set $exampleContext = $layer.index == none ? none : { root: "{$open.file}#{$open.name}", index: $layer.index },
             set $document = $added.document,
             set $page = $added.page,
-            let $node = $firsts["{$added.selection}"],
+            let $node = $layer.index == none ? first($layerPageNodeLists["{$added.selection}"] ?? []).id : first($layerNodeLists["{$layer.index}:{$added.selection}"] ?? []).id,
             set $selection = match { $node != none: { id: $node, canvas: true }, $added.selection != none: { id: $added.selection, canvas: false }, _: none },
             set $tool = select,
           ],

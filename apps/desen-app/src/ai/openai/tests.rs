@@ -2319,3 +2319,67 @@ fn measured_usage_keeps_reported_turns_partial_after_eof_failure_or_missing_meta
         assert!(!usage.to_text().contains("private-"));
     }
 }
+
+#[test]
+fn account_quota_unavailable_preserves_connection_without_request() {
+    let fixture = Fixture::new();
+    let connection = fixture.connected();
+    let label = fixture.adapter.0.store.state.lock().unwrap().registration.as_ref().unwrap().label.clone();
+    let requests = fixture.script.calls.lock().unwrap().len();
+    let stored = std::fs::read(fixture.root.join("connection.json")).unwrap();
+    let result = fixture.adapter.quotas(&context());
+    assert!(result.is_ok(), "the real connected account must be reported without inventing quota data");
+    let rows = result.unwrap();
+    assert_eq!(rows.len(), 1);
+    let row = &rows[0];
+    assert_eq!(row.provider, Provider::ChatGpt);
+    assert_eq!(row.connection.as_deref(), Some(connection.as_str()));
+    assert_eq!(row.label, label);
+    assert!(row.bucket.is_none());
+    assert!(row.source.is_none());
+    assert!(row.observed_at_ms.is_none());
+    assert!(row.windows.is_empty(), "unavailable quota is not a reported zero or a reset estimate");
+    let failure = row.failure.as_ref().expect("quota is explicitly unavailable");
+    assert_eq!(failure.kind, FailureKind::Unconfigured);
+    assert_eq!(failure.provider_code.as_deref(), Some("quota-query-unavailable"));
+    assert!(failure.http_status.is_none());
+    assert!(failure.request_id.is_none());
+    assert_eq!(
+        fixture.script.calls.lock().unwrap().len(),
+        requests,
+        "no catalog, quota, refresh or inference request"
+    );
+    assert_eq!(std::fs::read(fixture.root.join("connection.json")).unwrap(), stored);
+
+    let empty = Fixture::new();
+    assert!(empty.adapter.quotas(&context()).unwrap().is_empty(), "no invented connection before sign-in");
+    assert!(empty.script.calls.lock().unwrap().is_empty());
+}
+
+#[test]
+fn account_quota_rejects_foreign_cancelled_and_expired_auth_without_request() {
+    let fixture = Fixture::new();
+    fixture.connected();
+    let requests = fixture.script.calls.lock().unwrap().len();
+    let stored = std::fs::read(fixture.root.join("connection.json")).unwrap();
+    let mut foreign = context();
+    foreign.account = "ffffffffffffffffffffffffffffffff".into();
+    let cancelled = context();
+    cancelled.cancelled.store(true, Ordering::Release);
+    let mut expired = context();
+    expired.deadline = Instant::now();
+    for (context, expected) in [
+        (foreign, FailureKind::Missing),
+        (cancelled, FailureKind::Reauthentication),
+        (expired, FailureKind::Reauthentication),
+    ] {
+        let failure =
+            fixture.adapter.quotas(&context).expect_err("unauthorized quota metadata is not exposed");
+        assert_eq!(failure.kind, expected);
+        assert!(failure.provider_code.is_none());
+        assert!(failure.http_status.is_none());
+        assert!(failure.request_id.is_none());
+    }
+    assert_eq!(fixture.script.calls.lock().unwrap().len(), requests);
+    assert_eq!(std::fs::read(fixture.root.join("connection.json")).unwrap(), stored);
+}

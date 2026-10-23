@@ -1516,14 +1516,15 @@ impl Driver {
 
     fn select(&mut self, thing: &str) -> Result<(), String> {
         let row = self.reveal_layer(thing)?;
-        self.press(&row)?;
+        // The row's padding is clear of its disclosure and editable name.
+        self.click(row.bounds.x + 2.0, row.bounds.y + row.bounds.height / 2.0)?;
         self.edited = Some(thing.to_string());
         self.check_selected(thing)
     }
 
     fn add(&mut self, inside: &str) -> Result<(), String> {
+        self.select(inside)?;
         let before: Vec<String> = self.layer_rows().into_iter().map(|(i, _)| i).collect();
-        let row = self.reveal_layer(inside)?;
         let tool = self.control("button", "Add")?;
         self.press(&tool)?;
         if state(&self.control("button", "Add")?, "pressed") != Some("true") {
@@ -1531,6 +1532,7 @@ impl Driver {
         }
         // The name selects or edits the Thing. Add uses the row's left
         // padding, clear of both its name and its expand control.
+        let row = self.reveal_layer(inside)?;
         self.click(row.bounds.x + 2.0, row.bounds.y + row.bounds.height / 2.0)?;
         let added: Vec<String> =
             self.layer_rows().into_iter().map(|(i, _)| i).filter(|i| !before.contains(i)).collect();

@@ -59,6 +59,14 @@ Uzak veya soğuk depolama sağlayıcısı bugün uygulanmış değildir. Mevcut 
 
 Yeni kayıt geldikten sonra rollback eski veri yedeğini etkinleştirmez. Son storage korunur; yalnız kod/yapılandırma geri alınır. `target/` toptan silinmez; eski klasörün taşındığı ve hiçbir servis/derleyicinin kullanmadığı doğrulanmadan temizlik yapılmaz. `.private/recovery/` korunur.
 
+## 23 Ekim hesap kotası — 0.4.0
+
+App/backend 0.4.0 aynı 8000’de etkin. [Normal release manifesti](../artifacts/ai-design-migration/provider-failures/account-quotas-final-runtime-2/runtime/manifest.json) opt3/LTO/codegen1/panic-abort a50c6037 pinini, 94 girdi ve SDK before/after eşitliğini taşır. Tek [aktivasyon](../artifacts/ai-design-migration/provider-failures/account-quotas-activation-1/activation.json) eski altı süreci doğrulayıp durdurdu; yalnız backend executable ve --claude-code değeri değişti. Portföy portları, diğer programlar ve üç storage kökü aynı kaldı.
+
+Kurucunun açık onayıyla resmî Claude Code 2.1.169 yalnız App .local/tools/claude/2.1.169/ içine, yayıncı hash’leriyle kuruldu. Global CLI değişmedi. get_usage metadata kontrol isteği inference başlatmaz; sürüm/protokol sınırı ve ChatGPT SIWC eksikliği [AI kullanımındadır](ai-usage.md). Normal çalıştırıcı bu App-private yolu açıkça seçer; kurulumun varlığı tek başına launcher ayarı değildir.
+
+Gerçek kaynak Save/r2313→Publish0.4.0→Save/r2314 ve normal pull ile 53 dosyada byte eşittir; mevcut 28 binding/SDK korunur ([teslim](../artifacts/ai-design-migration/ai-account-quotas-modal-resume-1/delivery.json)). Backend yeniden başlatılınca bellek oturumu sona erdi; mevcut tarayıcıda giriş tamamlandı ve [canlı kota modalı](../artifacts/ai-design-migration/provider-failures/account-quotas-live-ui-1/live-ui.json) doğrulandı. Yeni public dağıtım veya insan kabulü yapılmadı.
+
 ## 23 Ekim kullanım ve Claude hazırlığı
 
 App backend ve tüketici tasarımı 0.3.0 aynı 8000’de etkin; SDK 0.2.0 değişmedi. Normal panic=abort 99cb0965 [derlemesi](../artifacts/ai-design-migration/provider-failures/usage-readiness-combined-1/runtime/manifest.json) ve [altı argv/üç HTML/ayrı storage aktivasyonu](../artifacts/ai-design-migration/provider-failures/usage-readiness-activation-1/activation.json) ayrı kayıttır. Gerçek Sonnet iki koşuda, GPT-6.1-Sol bir koşuda App Apply→Saved→fresh reopen geçti; bunlar insan kabulü değildir.

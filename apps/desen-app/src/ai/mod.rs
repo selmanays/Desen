@@ -11,6 +11,7 @@ pub mod http;
 mod lease;
 pub mod openai;
 pub mod providers;
+pub mod quota;
 mod transport;
 pub mod usage;
 mod worker;

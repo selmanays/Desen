@@ -41,6 +41,10 @@ pub struct Connection {
 /// ID nor a client-supplied model is authority to use a different account.
 pub trait Factory: Send + Sync {
     fn providers(&self, account: &str) -> Result<Vec<ProviderStatus>, Failure>;
+    /// Refresh actual account-owned quota windows without starting a generation.
+    fn quotas(&self, _context: &super::accounts::AuthContext) -> Result<Vec<super::quota::Account>, Failure> {
+        Err(Failure::new(FailureKind::Unconfigured))
+    }
     /// Actual account-owned connections and their currently available models.
     /// This discovery response is never authority to start a generation; the
     /// transport must still authorize its connection and model before use.
@@ -131,7 +135,25 @@ impl Backend {
                 .as_ref()
                 .ok_or_else(|| failure_reply(Failure::new(FailureKind::Unavailable)))?;
             let overview = store.overview(account).map_err(failure_reply)?;
+            let context = super::accounts::AuthContext {
+                account: account.into(),
+                session: session.into(),
+                cancelled: cancelled.clone(),
+                deadline,
+            };
+            let accounts = self.factory.quotas(&context).unwrap_or_else(super::quota::failed);
             Scope::require_auth(&cancelled, deadline).map_err(failure_reply)?;
+            let quotas = super::quota::json(accounts, self.jobs.limits.bytes)
+                .or_else(|failure| super::quota::json(super::quota::failed(failure), self.jobs.limits.bytes))
+                .map_err(failure_reply)?;
+            let Json::Object(mut fields) = overview else {
+                return Err(failure_reply(Failure::new(FailureKind::Unavailable)));
+            };
+            fields.push(("quotas".into(), quotas));
+            let overview = Json::Object(fields);
+            if overview.to_text().len() > self.jobs.limits.bytes {
+                return Err(failure_reply(Failure::new(FailureKind::ResourceLimit)));
+            }
             return Ok(Reply::json(200, overview));
         }
         if path == "/ai/auth" || path.starts_with("/ai/auth/") || path.starts_with("/ai/connections/") {
@@ -511,7 +533,7 @@ fn status_json(status: Status) -> Json {
     ])
 }
 
-fn failure_json(failure: Failure) -> Json {
+pub(super) fn failure_json(failure: Failure) -> Json {
     object(vec![
         ("kind", text(failure_name(failure.kind))),
         ("http-status", failure.http_status.map_or(Json::Null, |value| Json::Number(f64::from(value)))),
