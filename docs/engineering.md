@@ -42,6 +42,7 @@ crates/
   desen-shell-macos  macOS shell: the AppKit bridge over desen-shell-apple
   desen-shell-ios    iOS shell: the UIKit bridge over desen-shell-apple
   desen-store        versioned file store and safe native file access
+  desen-agent        the shared agent pipeline: guidance, the authoring tool, the MCP lifecycle, the work context
   desen-cli          desen check, desen fmt and the other commands of the CLI
 ```
 
@@ -54,6 +55,7 @@ desen-shell-ios ───┴▶ desen-shell-apple ──▶ desen-shell-native �
 desen-shell-web ─────────────────────────▶ desen-shell
 desen-shell ──▶ desen-core ──▶ desen-frame
 desen-shell ──▶ desen-render-cpu ──▶ desen-frame
+desen-cli ──▶ desen-agent ──▶ desen-core
 desen-cli ──▶ desen-core
 ```
 

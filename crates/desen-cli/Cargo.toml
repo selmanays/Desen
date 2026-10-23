@@ -13,6 +13,7 @@ name = "desen"
 path = "src/main.rs"
 
 [dependencies]
+desen-agent.workspace = true
 desen-core.workspace = true
 
 [lints]

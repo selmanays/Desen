@@ -50,6 +50,7 @@ Bakım kapısı Python 3.11+ ister; uygulama SDK'sını kurmak, Node veya Rust d
 | --- | --- | --- |
 | Dil | Parse/format round-trip, canonical metin, tanı konumu, type/isim kuralları ve page/template ayrımı | `crates/desen-core/src/syntax/`, `check/`, `types/`, `diag/`; `crates/desen-core/tests/` |
 | Editor modeli | Genel komutlar, atomik grup, ret halinde değişmeme, seçeneklerin tip uyumu | `crates/desen-core/src/editor/`, `eval/`; Tasks tüketici kanıtı `apps/trials/tasks/tests/` |
+| Yazarlık ve agent hattı | Yazarlık oturumu, kapsam ve checkpoint'ler; ortak rehberin referansı ve kuralları, tek araç tanımı ve agent ad kuralı, MCP yaşam döngüsü, `desen-work` bağlam mesajı ([sayılar](authoring-api-tests.md)) | `crates/desen-core/src/authoring/`, `crates/desen-agent/`; süreç düzeyi `crates/desen-cli/tests/authoring_mcp.rs` |
 | Çalışma anı | State, reaktivite, transaction, watcher, mount, keyed each, canvas yalıtımı ve dosya/handle ömrü | `runtime/`, `reactive/`, `value/`, `binding/` |
 | Geometri ve metin | Yerleşim, space dönüşümü, font/Unicode/grapheme ve şekillenmiş metin | `layout/`, `paragraph/`, `text/`, `unicode/` |
 | Motor girdi/çıktısı | Hit-test, focus, input, clipboard, touch/seçim, resize/rotate, kare ve semantics | `crates/desen-core/src/engine/tests/`, `interaction/` |

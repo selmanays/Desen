@@ -12,6 +12,7 @@ members = [
     "crates/desen-shell-macos",
     "crates/desen-shell-ios",
     "crates/desen-cli",
+    "crates/desen-agent",
     "crates/desen-store",
     "services/registry",
     "tools/counting-allocator",
@@ -28,6 +29,7 @@ publish = false
 desen-store = { path = "crates/desen-store" }
 desen-frame = { path = "crates/desen-frame" }
 desen-core = { path = "crates/desen-core" }
+desen-agent = { path = "crates/desen-agent" }
 desen-render-cpu = { path = "crates/desen-render-cpu" }
 desen-shell = { path = "crates/desen-shell" }
 desen-shell-web = { path = "crates/desen-shell-web" }

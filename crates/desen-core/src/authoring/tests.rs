@@ -1046,6 +1046,61 @@ fn authoring_review_blocks_an_add_without_an_explicit_name() {
 }
 
 #[test]
+fn authoring_review_blocks_a_rename_without_a_name_and_closes_no_checkpoint() {
+    // A rename without a name takes the engine's name (08 §8.3), like an
+    // unnamed add or create.
+    let title = "pages/home.dsn#home/title";
+    let mut session = Session::new();
+    result(&open(&mut session, Vec::new()));
+    let nameless = object(vec![("op", text("rename")), ("target", text(title))]);
+    result(&edit(&mut session, "apply", vec![nameless]));
+    let review = reviewed(&mut session);
+    assert_eq!(codes(&review), ["unnamed-add"], "{}", review.to_text());
+    let finding = &findings(&review)[0];
+    assert_eq!(finding.get("identity"), Some(&text(title)));
+    assert_eq!(finding.get("blocking"), Some(&Json::Bool(true)));
+    let blocked = journal(&mut session, None);
+    assert!(checkpoints(&blocked).is_empty(), "{}", blocked.to_text());
+    assert_eq!(fields_of(list(pending(&blocked), "blocking"), "code"), ["unnamed-add"]);
+
+    let mut named = Session::new();
+    result(&open(&mut named, Vec::new()));
+    result(&edit(&mut named, "apply", vec![rename(title, "heading")]));
+    let review = reviewed(&mut named);
+    assert!(codes(&review).is_empty(), "{}", review.to_text());
+    let closed = journal(&mut named, None);
+    assert_eq!(checkpoints(&closed).len(), 1, "{}", closed.to_text());
+}
+
+#[test]
+fn authoring_review_names_an_unnamed_record_by_what_its_op_names() {
+    // Every `desen::Command` has a `target` field; `add` and `create`
+    // accept one unused. The finding names what the op names: an `add`'s
+    // placement target, a `rename`'s target, and nothing for a `create`.
+    let home = "pages/home.dsn#home";
+    let title = "pages/home.dsn#home/title";
+    let mut session = Session::new();
+    result(&open(&mut session, Vec::new()));
+    let stray_add = object(vec![
+        ("op", text("add")),
+        ("target", text(title)),
+        ("placement", object(vec![("at", text("inside")), ("target", text(home))])),
+    ]);
+    let stray_create = object(vec![("op", text("create")), ("kind", text("page")), ("target", text(home))]);
+    let nameless = object(vec![("op", text("rename")), ("target", text(title))]);
+    result(&edit(&mut session, "apply", vec![stray_add, stray_create, nameless]));
+    let review = reviewed(&mut session);
+    assert_eq!(codes(&review), ["unnamed-add"; 3], "{}", review.to_text());
+    let identities = findings(&review).iter().map(|finding| finding.get("identity")).collect::<Vec<_>>();
+    assert_eq!(
+        identities,
+        [Some(&text(home)), Some(&Json::Null), Some(&text(title))],
+        "{}",
+        review.to_text()
+    );
+}
+
+#[test]
 fn authoring_review_groups_new_subtrees_of_one_structure_until_they_are_instances() {
     let form = "pages/home.dsn#home/form";
     let mut session = Session::new();

@@ -28,7 +28,7 @@ mod wire;
 #[cfg(test)]
 mod tests;
 
-pub use review::{Finding, Provenance, review};
+pub use review::{Finding, NAMED_KINDS, Provenance, review};
 pub use scope::{Change, DeclarationKind, ScopeCode, ScopeFinding, ScopeMode, WorkScope};
 
 use std::collections::BTreeMap;
@@ -92,7 +92,8 @@ impl CommandTransaction {
     }
 }
 
-const METHODS: &[&str] = &[
+/// The methods this protocol implements, as `capabilities` lists them.
+pub const METHODS: &[&str] = &[
     "capabilities",
     "open",
     "inspect",

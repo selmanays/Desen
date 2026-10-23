@@ -19,7 +19,7 @@ Bu belge Desen'in hedef uçtan uca akışını anlatır; örnek uygulama Store'd
 | GitHub bağlama ve uyumsuz tasarım için otomatik PR | Hedef; uygulanmadı |
 | Reactive data, streaming ve bütün örneklerdeki davranışlar | Dil hedefi; [kapsam sınırları](engine-scope.md) geçerli |
 | App'te canlı preview ve kodsuz bileşik davranış kurucu | App yol haritası; tamamlanmadı |
-| IDE'de agent'la üretim | `desen api` ve `desen mcp` istemcinin verdiği dosyalarla çalışır, diske yazmaz; paket klasörü, disk korumalı kayıt ve ortak agent rehberi [kararlaştırıldı](decisions/shared-agent-pipeline.md), uygulanmadı |
+| IDE'de agent'la üretim | `desen api` ve `desen mcp` istemcinin verdiği dosyalarla çalışır, diske yazmaz. Ortak rehber, araç, MCP yaşam döngüsü ve bağlam mesajı framework'ün `desen-agent` crate'indedir ve `desen mcp` onları kullanır ([karar](decisions/shared-agent-pipeline.md)); App backend'inin ortak hatta bağlanması planlıdır ([agent.md](agent.md#bugün-ve-plan)). Paket klasörü ve disk korumalı kayıt uygulanmadı |
 
 Aşağıdaki PR'lı şemalar hedefi gösterir. Uyumsuz yayında bugünkü sistem son uyumlu sürümü korur; kendiliğinden GitHub PR'ı oluşturmaz.
 
@@ -235,4 +235,4 @@ Geliştirici  isterse projeyi Open project ile App'e alır
                  repo sonraki yayınları desen pull ile alır
 ```
 
-Bugün oturum dosyaları istemciden alır ve kaydı istemci yapar; ayrıntılar [yazarlık API'sindedir](authoring-api.md). Paket klasörüyle disk korumalı kayıt, ortak rehber ve canlı checkpoint'ler [ortak hat kararının](decisions/shared-agent-pipeline.md) planıdır.
+Bugün oturum dosyaları istemciden alır ve kaydı istemci yapar; ayrıntılar [yazarlık API'sindedir](authoring-api.md). Ortak rehber ve araç `desen mcp`'de çalışır; paket klasörüyle disk korumalı kayıt ve canlı checkpoint'ler [ortak hat kararının](decisions/shared-agent-pipeline.md) planıdır.

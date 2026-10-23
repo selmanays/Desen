@@ -74,6 +74,19 @@ impl ScopeMode {
             ScopeMode::Selection => "selection",
         }
     }
+
+    /// The kinds a scope of this mode may add when `open` lists none: every
+    /// kind for new work, every kind but a page for a selection. An
+    /// `existing` scope's root is the whole package, so its additions never
+    /// decide a change.
+    pub fn default_additions(self) -> Vec<DeclarationKind> {
+        match self {
+            ScopeMode::Selection => {
+                DeclarationKind::ALL.into_iter().filter(|kind| *kind != DeclarationKind::Page).collect()
+            }
+            ScopeMode::New | ScopeMode::Existing => DeclarationKind::ALL.to_vec(),
+        }
+    }
 }
 
 /// The kinds of new declaration a scope may add outside its roots.
@@ -123,6 +136,15 @@ pub struct WorkScope {
     pub roots: Vec<String>,
     /// The new declarations the session may add outside its roots.
     pub additions: Vec<DeclarationKind>,
+}
+
+impl WorkScope {
+    /// Reads a scope as `open` takes it, `{mode, roots?, additions?}`, with
+    /// the same defaults and refusals; the error is the `invalid-scope`
+    /// message. Whether each root names a node is `open`'s to judge.
+    pub fn read(value: &Json) -> std::result::Result<WorkScope, String> {
+        read(value).map_err(|error| error.message)
+    }
 }
 
 /// How a node differs from the accepted document.
@@ -959,20 +981,18 @@ pub(super) fn read(value: &Json) -> wire::Result<WorkScope> {
                         .to_string(),
                 ));
             }
-            Ok(WorkScope { mode, roots: Vec::new(), additions: DeclarationKind::ALL.to_vec() })
+            Ok(WorkScope { mode, roots: Vec::new(), additions: mode.default_additions() })
         }
         ScopeMode::New => Ok(WorkScope {
             mode,
             roots: roots.unwrap_or_default(),
-            additions: additions.unwrap_or_else(|| DeclarationKind::ALL.to_vec()),
+            additions: additions.unwrap_or_else(|| mode.default_additions()),
         }),
         ScopeMode::Selection => {
             let roots = roots
                 .filter(|roots| !roots.is_empty())
                 .ok_or_else(|| invalid("A `selection` scope needs at least one root.".to_string()))?;
-            let additions = additions.unwrap_or_else(|| {
-                DeclarationKind::ALL.into_iter().filter(|kind| *kind != DeclarationKind::Page).collect()
-            });
+            let additions = additions.unwrap_or_else(|| mode.default_additions());
             if additions.contains(&DeclarationKind::Page) {
                 return Err(invalid("A `selection` scope adds no page; a new page is new work.".to_string()));
             }

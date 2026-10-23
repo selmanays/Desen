@@ -5,7 +5,8 @@
 //! structure of commands and documents; none tests a thing's name, role,
 //! page or example content.
 //!
-//! - `unnamed-add`: an `add` or `create` record without a `name`.
+//! - `unnamed-add`: a record of a [`NAMED_KINDS`] kind (`add`, `create`,
+//!   `rename`) without a `name`: its node takes the engine's name.
 //! - `literal-spread`: a D2113 or D2114 warning the change set added.
 //! - `template-match`: a new subtree written out with the structure of a
 //!   template root instead of placing that template.
@@ -22,7 +23,7 @@ use std::fmt::Write;
 
 use crate::base::hash::{WordMap, WordSet};
 use crate::diag::Diagnostic;
-use crate::editor::{IdentityMap, LineRef, within};
+use crate::editor::{CommandKind, IdentityMap, LineRef, within};
 use crate::syntax::document::{Package, Thing, ThingId, ThingTree};
 use crate::syntax::format_value;
 use crate::value::{Record, Value};
@@ -37,12 +38,18 @@ const DEFINITION: [&str; 3] = ["structure.template", "structure.parameters", "st
 /// How many differing leaves a `repeated-structure` message names.
 const LEAVES_SHOWN: usize = 8;
 
+/// The command kinds whose missing `name` is the engine's name (08 §8.3,
+/// the `name` of `desen::Command`): what an `add` or `create` makes, and
+/// what a `rename` renames. An agent names each; a record of one without a
+/// name is an `unnamed-add` finding.
+pub const NAMED_KINDS: [CommandKind; 3] = [CommandKind::Add, CommandKind::Create, CommandKind::Rename];
+
 /// One finding of [`review`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Finding {
     pub code: &'static str,
-    /// The node the finding is about; for `unnamed-add`, an `add`'s
-    /// placement target, and none for a `create`.
+    /// The node the finding is about; for `unnamed-add`, a `rename`'s
+    /// target, an `add`'s placement target, and none for a `create`.
     pub identity: Option<String>,
     /// The other nodes it is about: the rest of a group, or the template.
     pub related: Vec<String>,
@@ -145,18 +152,25 @@ fn unnamed(commands: &[Value]) -> Vec<Finding> {
         .filter_map(|command| {
             let Value::Record(record) = command else { return None };
             let op = word(record, "op")?;
-            if !matches!(op.as_str(), "add" | "create") || word(record, "name").is_some() {
+            let kind = NAMED_KINDS.into_iter().find(|kind| kind.label() == op)?;
+            if word(record, "name").is_some() {
                 return None;
             }
-            let identity = match record.get("placement") {
-                Some(Value::Record(placement)) => word(placement, "target"),
+            // The field the op reads: an `add` or `create` accepts an unused
+            // top-level `target`.
+            let identity = match kind {
+                CommandKind::Rename => word(record, "target"),
+                CommandKind::Add => match record.get("placement") {
+                    Some(Value::Record(placement)) => word(placement, "target"),
+                    _ => None,
+                },
                 _ => None,
             };
-            let what = word(record, "kind").map_or_else(|| op.clone(), |kind| format!("{op} of a {kind}"));
+            let what = word(record, "kind").map_or_else(|| op.clone(), |made| format!("{op} of a {made}"));
             Some(Finding {
                 code: "unnamed-add",
                 message: format!(
-                    "This `{what}` gives no `name`, so what it makes takes the engine's name; give it a meaningful name."
+                    "This `{what}` gives no `name`, so its node takes the engine's name; give it a meaningful name."
                 ),
                 identity,
                 related: Vec::new(),

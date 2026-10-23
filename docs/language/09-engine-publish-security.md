@@ -41,7 +41,8 @@ package archive ─verify hash→ files ─parse→ desen::Package ◀── the
 | `desen-shell-apple` | Apple shell'lerinin ortak çerçeve köprüleri: Objective-C çalışma zamanı, IOSurface/Quartz sunumu, `NSURLSession` HTTP, text input istemcisi, sürüm denetiminin bundle ayarı | `desen-shell-native` |
 | `desen-shell-macos` | macOS shell: AppKit köprüsü | `desen-shell-apple` |
 | `desen-shell-ios` | iOS shell: UIKit köprüsü | `desen-shell-apple` |
-| `desen-cli` | `desen` komutları (§11) | `desen-core` |
+| `desen-agent` | ortak agent hattı: rehber, `desen_authoring` aracı, MCP yaşam döngüsü ve işin bağlam mesajı | `desen-core` |
+| `desen-cli` | `desen` komutları (§11) | `desen-agent`, `desen-core` |
 | `desen-store` | Genel sürümlü dosya deposu ve güvenli native dosya erişimi | `desen-core` |
 
 1. Renderer crate'leri sadece `desen-frame`'e bağlıdır. Renderer'ın dili görmediğini böylece derleyici garanti eder.
@@ -717,7 +718,7 @@ Release, [decisions.md](../decisions.md)'deki temel kuralın app başına uygula
 | Komut | Yaptığı |
 |---|---|
 | `desen api` | stdin/stdout üzerinde satır başına bir JSON isteği/cevabıyla genel belge/editor işlemlerini sunar. Tek süreç bir bellek oturumu tutar; dosya, hesap, ağ ve kalıcı history işlemi yapmaz. Ayrı sürümlenen protokol, seçeneklerin kapsamı ve revision/öneri kuralları [yazarlık API sözleşmesindedir](../authoring-api.md). |
-| `desen mcp` | Aynı yazarlık oturumunu MCP 2025-11-25 stdin/stdout araç bağlantısıyla sunar. Host dosyaları açıkça verir; süreç diske veya hesaba erişmez. [MCP kapsamı](../authoring-api.md#mcp-istemcisine-bağlanma). |
+| `desen mcp` | Aynı yazarlık oturumunu MCP 2025-11-25 ve 2025-06-18 stdin/stdout bağlantısıyla sunar: `desen_authoring` aracı ve `desen-work` prompt'u. Yaşam döngüsü ve kurallar [MCP kapsamındadır](../authoring-api.md#mcp-istemcisine-bağlanma). Host dosyaları açıkça verir; süreç diske veya hesaba erişmez. |
 | `desen check [--bindings <file>] [--format text \| json]` | Package'ı kontrol eder ve diagnostic'leri yazar. CLI'ın engine build'inin gerçeklemediği yapıları, check error'ları olsa bile, bildirir (R7403, §7.3). `--bindings` verilirse o dosyaya karşı deploy check'i de çalıştırır. |
 | `desen fmt` | Vendor edilmemiş her `.dsn` dosyasını canonical metne yazar. Parser diagnostic'i olan dosyalara ([01](01-syntax.md)) ve D6204 veren belgeye dokunmaz. `engine`'i değiştirmez. |
 | `desen merge <base> <ours> <theirs> <path>` | Git merge driver'ı. Sonucu `<ours>`'a yazar. Node düzeyindeki algoritma ve conflict biçimi [08](08-document-editor.md)'dedir. |

@@ -3,6 +3,13 @@
 version = 4
 
 [[package]]
+name = "desen-agent"
+version = "0.2.0"
+dependencies = [
+ "desen-core",
+]
+
+[[package]]
 name = "desen-bundle"
 version = "0.2.0"
 dependencies = [
@@ -16,6 +23,7 @@ dependencies = [
 name = "desen-cli"
 version = "0.2.0"
 dependencies = [
+ "desen-agent",
  "desen-core",
 ]
 

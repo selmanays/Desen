@@ -49,12 +49,13 @@
       ]
     },
     {
-      "topic": "Genel yazarlık API, tipli kurucu ve stdio/MCP",
+      "topic": "Genel yazarlık API, tipli kurucu, agent hattı ve stdio/MCP",
       "document": "docs/authoring-api.md",
       "sources": [
         "crates/desen-core/src/authoring",
         "crates/desen-core/src/editor/builder",
         "crates/desen-core/src/editor/command.rs",
+        "crates/desen-agent",
         "crates/desen-cli/src/api.rs",
         "crates/desen-cli/src/mcp.rs"
       ],
@@ -62,6 +63,7 @@
         "crates/desen-core/src/authoring/tests.rs",
         "crates/desen-core/src/editor/builder/tests.rs",
         "crates/desen-core/tests/authored_transactions.rs",
+        "crates/desen-agent/src/tests.rs",
         "crates/desen-cli/tests/authoring_api.rs",
         "crates/desen-cli/tests/authoring_mcp.rs",
         "docs/authoring-api-tests.md"

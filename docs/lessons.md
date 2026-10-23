@@ -10,6 +10,14 @@ Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğ
 
 **21 Ekim sürüm kimliği dönüşümü.** Bu belgedeki tarihli Desen ürün numaraları kurucunun açık isteğiyle `0.x` geliştirme kataloğuna eşlendi. Bu yeni kimliklerle yeniden test veya public yayın yapılmış sayılmaz; hash, tarih ve ham kanıtlar özgün baytları anlatır. [Dönüşüm kaydı ve özgün belge hash’leri](records/development-version-migration/README.md) eski kimlikleri korur.
 
+## 2026-10-24 — Kanıt beklentisine kısa test adı yazdım, koşucu hep 0 döndü
+
+S4b kanıtında iki süreç hatası yaptım. libtest lib testlerini tam modül yoluyla adlar (`authoring::tests::…`); kısa adla yazdığım beklenti, satır ve kaynak denetimlerinden önce reddedildi. Özgün makbuzları korudum, hash'e bağlı ekler ekledim. Her `rc`'yi yazıp `echo done` ile biten koşucu da bir kanıt başarısız olsa bile 0 ile çıktı. Beklentiye tam libtest adını yazarım; her makbuzu kendi çıkışıyla değerlendiririm; koşucu sıfır olmayan çıkışı iletir.
+
+## 2026-10-24 — Bilgi veren prompt'u host yaptırımı gibi yazdım
+
+S4b'de `desen-work` prompt'unun mesajını "kapsamı oturum uygular" diye anlattım ve agent planındaki IDE bağlantısını tablodan düşürdüm. Mesaj yalnız modu, tam kapsamı ve isteği gösterir; oturum kapsamı ancak `open` onu aldığında uygular, işin `WorkScope`'unu model çağrısından önce bağlamak planlıdır ([agent.md](agent.md) madde 8). Bir metni "bugün" ya da "plan" diye yazmadan önce onu gerçekten uygulayan kod yolunu bulurum; yol yoksa plan kalır.
+
 ## 2026-10-23 — İki kanıt ağacına tek hedef klasör verdim
 
 S3 taban ve düzeltme öncesi kanıt ağaçları aynı `CARGO_TARGET_DIR`'ı paylaştı. Düzeltme öncesi ağacın dosyaları tabandan az önce derlenen binary'den eskiydi; Cargo 0,05 saniyede bitirip taban executable'ını çalıştırdı (aynı SHA-256). Kanıt betiği beklenmeyen satırı yakalayıp [reddetti](../artifacts/claude-agent-token-handoff/s3-workscope/prefix-red-attempt1-stale-binary/NOTE.json). Her kaynak kökü kendi hedef klasörünü kullanır; betik artık başka bir köke ait hedef klasörü reddeder.
