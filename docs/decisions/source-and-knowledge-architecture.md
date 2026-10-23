@@ -45,7 +45,7 @@ Hesap projesi (storage): desen.package/ + history/
   → uygulama reposu: desen.package/ + bindings.json + sunucu kodu
 ```
 
-Tasarımın düzenlenebilir esas kaynağı storage projesidir. Repo kopyası belirli bir yayımlanmış sürümün tüketicisidir; ayrı tasarım olarak geliştirilmez. Designer history tüketiciye veya yayına girmez. Açık projeyi düzenlemek çalışan editörü değiştirmez. İlk açılış için repodaki sürümlü paket yeterlidir; App'in kendini açabilmesi önce yeni bir Publish gerektirmez.
+Tasarımın düzenlenebilir esas kaynağı storage projesidir. Repo kopyası belirli bir yayımlanmış sürümün tüketicisidir; ayrı tasarım olarak geliştirilmez. IDE'de başlayan bir pakette ise klasör, Open project'e kadar kaynaktır ([ortak agent hattı](shared-agent-pipeline.md)). Designer history tüketiciye veya yayına girmez. Açık projeyi düzenlemek çalışan editörü değiştirmez. İlk açılış için repodaki sürümlü paket yeterlidir; App'in kendini açabilmesi önce yeni bir Publish gerektirmez.
 
 App, Run ve Docs projeleri diğer hesap projeleriyle aynı açma/kaydetme/yayın yolunu izler. Paket kimlikleri klasör adı nedeniyle değiştirilmez. İnsan ve agent, tasarım kaynağını gerçek Save akışı dışında değiştirip history üretmez. Open project kaynak içe aktarma eylemidir; kalıcı geçmiş taşımanın operatör aracı yerine kullanılmaz.
 

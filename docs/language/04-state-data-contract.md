@@ -340,7 +340,7 @@ thing inbox
 
 ## 7. Token referansları ve mode'lar
 
-Token, Desen'de bir design variable'dır. Collection'lar, entry'ler, değerleri, composite token'lar ve sonraya kalanlar (token yönetimi, temalar, package'lar arası token paylaşımı) [02](02-package.md)'nin variables bölümündedir. Token seçenekleri ve scale adımları [schema/00](schema/00-model.md) §15'tedir. `var()`'ın grameri [01](01-syntax.md)'de, type'ı ve atanabilirliği [05](05-expressions-types-functions.md)'tedir. Bu bölüm referansın saklanmasını, çözümlenmesini ve mode'ları tanımlar.
+Token, Desen'de bir design variable'dır. Collection'lar, entry'ler, değerleri, composite token'lar, [token kararıyla](../decisions/design-tokens.md) planlı olanlar (collection kapsamı ve strict setler, template parametresi sınırları, metadata, DTCG içe/dışa aktarımı) ve sonraya kalanlar (localization stratejisi, package'lar arası token paylaşımı) [02](02-package.md)'nin variables bölümündedir ([02](02-package.md) §8.9). Token ve mode yönetim arayüzü dil özelliği değil, sıradan bir tasarımdır. Token seçenekleri ve scale adımları [schema/00](schema/00-model.md) §15'tedir. `var()`'ın grameri [01](01-syntax.md)'de, type'ı ve atanabilirliği [05](05-expressions-types-functions.md)'tedir. Bu bölüm referansın saklanmasını, çözümlenmesini ve mode'ları tanımlar.
 
 ### 7.1 Referans
 

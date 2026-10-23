@@ -19,7 +19,7 @@ Bu örnekler dilin hedef yeteneklerini gerçek arayüzler üzerinden anlatır; b
 
 Kod blokları Desen language 1 package dosyalarıdır (`.dsn`) ve canonical formatter'ın yazdığı biçimdedir. Dilin onaylanmış çekirdeği [language.md](../language.md), ayrıntılı spec'i [language/](../language/README.md)'dir.
 
-Her sample aynı sırayla ilerler: package'ın dosya tablosu, dosyaların kodu, o sample'a özel Core ve Renderer ilkeleri, ontology'ye katkısı ve son olarak **Agent ile kurulum**. Bu son bölüm aynı tasarımı agent'ın Desen kodu yazmadan, editor komutları ve engine'in sunduğu sonlu seçeneklerle nasıl kurduğunu adım adım gösterir ([agent.md](../agent.md)).
+Her sample aynı sırayla ilerler: package'ın dosya tablosu, dosyaların kodu, o sample'a özel Core ve Renderer ilkeleri, ontology'ye katkısı ve son olarak **Agent ile kurulum**. Bu son bölüm aynı tasarımı agent'ın Desen kodu yazmadan, editor komutları ve engine'in sunduğu sonlu seçeneklerle nasıl kurduğunu adım adım gösterir ([agent.md](../agent.md)). Bu bölümler typed choice sağlayıcısının döngüsünü anlatır; içlerindeki literal değerler ve ad adımları 23 Ekim [token](../decisions/design-tokens.md) ve [ortak agent hattı](../decisions/shared-agent-pipeline.md) kararlarından öncedir, o kararlara göre agent çıktısı tanımlı set'lerin token'larını ve anlamlı adları kullanır ([agent.md](../agent.md) madde 5).
 
 ## Tüm sample'lar için ilkeler
 

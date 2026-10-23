@@ -81,7 +81,7 @@ Yayınlama App'in genel contract action'ıdır. Genel binding adapter gerçek HT
 | `contract.dsn` | Adlandırılmış type'lar ve stream olmayan action üyeleri; App yayın isteğini bu genel interface ile tanımlar. |
 | `samples/*.dsn` | Üye yaratılırken boş sample dosyası oluşturulur; parse ve format işlemleri dosyayı korur. |
 
-`contract.dsn` kontrol edilir; stream olmayan action çağrıları binding adapter üzerinden çalışır. Genel editor modeli `types.dsn` declaration'larını da düzenler; App yayın sonucunun adlandırılmış type'ını `contract.dsn` içinde tanımlar. Sample oynatma, `variables/`, asset çözme ve çalışan package'ın `packages/` veya `embedded/` içeriğini yüklemesi bu kapsamın dışındadır. `.dsn` gramerleri tam parser'dadır.
+`contract.dsn` kontrol edilir; stream olmayan action çağrıları binding adapter üzerinden çalışır. Genel editor modeli `types.dsn` declaration'larını da düzenler; App yayın sonucunun adlandırılmış type'ını `contract.dsn` içinde tanımlar. `variables/` desteği kısmidir (Bu sürümün dışında listesi). Sample oynatma, asset çözme ve çalışan package'ın `packages/` veya `embedded/` içeriğini yüklemesi bu kapsamın dışındadır. `.dsn` gramerleri tam parser'dadır.
 
 **Satırlar.** `thing` satırı ve child'lar, property satırları, sadece instance'larda argument satırları (D3009), yorumlar ve note'lara bağlanmaları ([01](language/01-syntax.md) §3, §6.7). Canonical sıra ve boş satırlar [08](language/08-document-editor.md) §3, §4.1'dedir.
 
@@ -354,7 +354,7 @@ Kodların anlamı ve seviyesi [10](language/10-diagnostics.md) §6'dadır.
 ## Bu sürümün dışında
 
 - Contract runtime'ının kalan kısmı: stream'ler, sample'lar, data source'lar, optimistic sync, pagination ve credential işlemleri ([04](language/04-state-data-contract.md) §5–§13). Stream olmayan action'lar ve tipli JSON cevapları desteklenir.
-- Variables, token'lar ve mode'lar ([02](language/02-package.md) §8, [04](language/04-state-data-contract.md) §7).
+- Variables, token'lar ve mode'ların kalan kısmı ([02](language/02-package.md) §8, [04](language/04-state-data-contract.md) §7, [token planı](tokens.md)): variables dosyası denetimleri (D2201–D2205, D2209) ve `state.mode` uyarıları (D2207, D2208) kayıtlıdır ama üretilmez; runtime `var()` döngü koruması, collection/entry/mode yaratma, düzenleme ve yeniden adlandırma komutları, token metadata'sı ve grupları, kapsam/strict setleri ve parametre aralıkları ile DTCG içe/dışa aktarımı yoktur ([karar](decisions/design-tokens.md)). `variables/*.dsn` parse, yazım ve normal formu, D1104 ile `var()` type kontrolü, canvas `scope.modes` dahil mode'a göre runtime çözümlemesi, border/typography composite satırları, `list<Shadow>` token'ları ve `options`/`value-controls` token adayları uygulanmıştır.
 - Dependency'ler, vendoring, library'ler, renames ([02](language/02-package.md) §5.4–§6); embedded package'lar ([07](language/07-runtime.md) §13).
 - Asset'ler ve çözülmeleri ([02](language/02-package.md) §7); image, vector, video, audio, canvas shape'leri, embedded content ([schema/02](language/schema/02-appearance-content.md)).
 - Navigation'ın overlay layer'ları ve animasyonlu geçişleri ([03](language/03-things.md) §12–§14, [07](language/07-runtime.md) §10). Route, deep link ve bağımsız destination desteği yukarıda tanımlıdır.

@@ -10,6 +10,10 @@ Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğ
 
 **21 Ekim sürüm kimliği dönüşümü.** Bu belgedeki tarihli Desen ürün numaraları kurucunun açık isteğiyle `0.x` geliştirme kataloğuna eşlendi. Bu yeni kimliklerle yeniden test veya public yayın yapılmış sayılmaz; hash, tarih ve ham kanıtlar özgün baytları anlatır. [Dönüşüm kaydı ve özgün belge hash’leri](records/development-version-migration/README.md) eski kimlikleri korur.
 
+## 2026-10-23 — Makbuz saatini tahminle yazdım
+
+Devir makbuzu `progress.json`'a 10:27 ve 10:58 saatlerini saat çıktısı olmadan yazdım; gerçek gözlem 10:56'ydı. Bu gözlem Codex'in [denetim kaydında](../artifacts/claude-agent-token-handoff/supervisor.json) ve `progress.json`'ın `corrections` alanındadır. Makbuzdaki saat ve süreler yalnız `date -u` ve `ps etime` çıktısından alınır; tahmin yazılmaz. [Düzeltme kaydı](../artifacts/claude-agent-token-handoff/progress.json) korunur.
+
 ## 2026-10-23 — UI adımından kaynak değişikliği çıkarma
 
 Authoring sürücüsünde expanded runtime kopyasını ikinci authored child saydım; gerçek Add durdu. Sonra kaynak eşitken planın sıfır UI adımı üreteceğini varsaydım; yalnız 23 Page/Template seçimi yapan başarılı yeniden açılışı yanlış reddettim. Kaynak kimliği genel ThingRef parser’ıyla ayrılır; fiziksel katman oracle’ı korunur. Mutasyon, adım sayısından değil canonical before/after eşitliğinden anlaşılır. Yanlış operator kontrolü sonrası tamamlanmış Save/Publish yeniden oynatılmaz; doğrulanan mevcut yayından devam edilir. [Sürücü karşıkanıtı](../apps/desen-app/artifacts/ai-design-migration/authoring-driver-source-identity-1/manifest.json) ve [özgün operator reddi](../apps/desen-app/artifacts/ai-design-migration/ai-usage-modal-resume-1/delivery-failure.json) ayrı korunur.

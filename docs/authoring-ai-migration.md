@@ -11,7 +11,7 @@ work: open
 
 Genel Session, kısmi typed builder, atomik/revision korumalı işlemler ve CLI API/MCP altyapıya aittir; [uygulanan sözleşme](authoring-api.md) tam dil kapsamından ayrılır. Framework/SDK/CLI 0.2.0 yerel teslimi hazırlandı. Dil, engine uyumluluğu ve API protokol numarası korunur. npm/dağıtım metadata’sı 0.2.0-dev.1 tabanına uyarlandı; public upload yapılmadı.
 
-AI auth, hesap/model seçimi, işler ve sıradan Desen arayüzü [App kasasında](../apps/desen-app/docs/ai-design.md) izlenir. App kendi workspace/kilidini, testlerini ve target alanını kullanır. Onaylı SDK arşivi App’e kuruldu ve pin doğrulandı; kurulu SDK düzenlenmedi. App’in üçüncü taraf auth bağımlılıkları altyapıya eklenmedi. Mevcut native indirme, ZIP, adoption ve yayın hedefleri korunur.
+AI hesap girişi, model seçimi, sağlayıcı taşıması, lease, kota, HTTP ve sıradan Desen arayüzü [App kasasında](../apps/desen-app/docs/ai-design.md) izlenir. Ajan rehberi, araç tanımı, MCP yaşam döngüsü, doğrulanmış değişiklik kümesi ve çalışma bağlamı/kapsamı IDE ile ortak genel framework işidir; 23 Ekim [ortak agent hattı](decisions/shared-agent-pipeline.md) ve [token](decisions/design-tokens.md) kararları bu dalda aşamalı uygulanıyor, henüz tamamlanmadı. App kendi workspace/kilidini, testlerini ve target alanını kullanır. Onaylı SDK arşivi App’e kuruldu ve pin doğrulandı; kurulu SDK düzenlenmedi. App’in üçüncü taraf auth bağımlılıkları altyapıya eklenmedi. Mevcut native indirme, ZIP, adoption ve yayın hedefleri korunur.
 
 ## Doğrulananlar
 

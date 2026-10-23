@@ -6,7 +6,7 @@ scope: core
 
 # Desen Flows
 
-Son güncelleme: 2026-10-10
+Son güncelleme: 2026-10-23
 
 Bu belge Desen'in hedef uçtan uca akışını anlatır; örnek uygulama Store'dur. GitHub bağlantısı, otomatik binding PR'ları, geliştirici contract'ını App'e getirme ve kodsuz tam davranış kurma henüz uygulanmış değildir. Bugünkü CLI yolu [geliştirici rehberinde](../apps/desen-docs/content/workflow.md), destek sınırı [kapsamda](engine-scope.md), ilkeler [kararlardadır](decisions.md).
 
@@ -19,6 +19,7 @@ Bu belge Desen'in hedef uçtan uca akışını anlatır; örnek uygulama Store'd
 | GitHub bağlama ve uyumsuz tasarım için otomatik PR | Hedef; uygulanmadı |
 | Reactive data, streaming ve bütün örneklerdeki davranışlar | Dil hedefi; [kapsam sınırları](engine-scope.md) geçerli |
 | App'te canlı preview ve kodsuz bileşik davranış kurucu | App yol haritası; tamamlanmadı |
+| IDE'de agent'la üretim | `desen api` ve `desen mcp` istemcinin verdiği dosyalarla çalışır, diske yazmaz; paket klasörü, disk korumalı kayıt ve ortak agent rehberi [kararlaştırıldı](decisions/shared-agent-pipeline.md), uygulanmadı |
 
 Aşağıdaki PR'lı şemalar hedefi gösterir. Uyumsuz yayında bugünkü sistem son uyumlu sürümü korur; kendiliğinden GitHub PR'ı oluşturmaz.
 
@@ -26,7 +27,8 @@ Aşağıdaki PR'lı şemalar hedefi gösterir. Uyumsuz yayında bugünkü sistem
 
 - **Tasarımcı:** Desen App'de tasarlar ve yayınlar.
 - **Desen:** Package'ları saklar, uyumluluğu kontrol eder, PR açar, app'lere tasarım verir.
-- **Geliştirici:** Reposunda sadece `bindings.json`'u düzenler.
+- **Geliştirici:** Tasarımcının yayımladığı pakette sadece `bindings.json`'u düzenler. İsterse projeyi App olmadan kendi IDE'sinde bir agent'la başlatır (bkz. 8).
+- **Ajan:** IDE'de ya da App'te aynı genel yazarlık hattıyla paketi değiştirir; App'in arayüzünü kullanmaz ([ortak hat](decisions/shared-agent-pipeline.md)).
 - **App:** Son kullanıcının cihazında çalışır. İçinde Desen engine'i (core ve renderer) ile platform shell'i vardır.
 
 ## Temel kural
@@ -46,6 +48,8 @@ Tasarımcı ──yayınlar──▶ Desen ──kendine uyan en son tasarım─
                           └──▶ GitHub PR ──▶ Geliştirici
                                (sadece temel kural sağlanmıyorsa)
 ```
+
+Her proje App'te başlamaz: geliştirici paketi kendi IDE'sinde bir agent'la da üretebilir (bkz. 8).
 
 ## 1. Tasarım ve ilk yayın
 
@@ -211,3 +215,24 @@ Editor       yeni sürümü bir sonraki açılışında indirir
     │
 Editor       yeni sürüm açılamazsa öncekiyle açılır, hata oradan geri alınır
 ```
+
+## 8. IDE'de başlayan proje
+
+```
+Geliştirici  Desen CLI'yi kurar; App gerekmez
+    │
+Geliştirici  IDE'sindeki agent'ı desen mcp'ye ya da desen api'ye bağlar
+    │
+Ajan         yerel desen.package/'ı genel yazarlık oturumunda açar
+    │          projenin token, template, type ve contract'larını okur
+    │          typed komutları preview, check ve apply ile uygular
+    │
+Geliştirici  desen check ve desen run ile dener
+    │          backend'i bindings.json ile bağlar
+    │
+Geliştirici  isterse projeyi Open project ile App'e alır
+                 düzenlenebilir kaynak App storage'ı olur
+                 repo sonraki yayınları desen pull ile alır
+```
+
+Bugün oturum dosyaları istemciden alır ve kaydı istemci yapar; ayrıntılar [yazarlık API'sindedir](authoring-api.md). Paket klasörüyle disk korumalı kayıt, ortak rehber ve canlı checkpoint'ler [ortak hat kararının](decisions/shared-agent-pipeline.md) planıdır.

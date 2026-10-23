@@ -346,7 +346,7 @@ Bir app'te, package'ın hiçbir dosyasının başvurmadığı bir asset D6307'di
 
 ## 8. Variables dosyaları
 
-Variables dosyaları package'ın token'larını, yani design variable'larını Desen diliyle tanımlar ([tokens.md](../tokens.md)). Burada dosya biçimi tanımlanır. `var(collection.entry)` referansının belgede saklanması, çözümlenmesi ve mode seçimi [04](04-state-data-contract.md)'te; referansın type'ı ve assignability'si [05](05-expressions-types-functions.md)'tedir. DTCG ya da başka bir dış token standardı kullanılmaz.
+Variables dosyaları package'ın token'larını, yani design variable'larını Desen diliyle tanımlar ([tokens.md](../tokens.md)). Burada dosya biçimi tanımlanır. `var(collection.entry)` referansının belgede saklanması, çözümlenmesi ve mode seçimi [04](04-state-data-contract.md)'te; referansın type'ı ve assignability'si [05](05-expressions-types-functions.md)'tedir. Token'ların kanonik kaynağı bu collection'lardır. DTCG 2025.10 (Format, Color, Resolver) yalnız içe ve dışa aktarım biçimidir; açık eşlemesi ve temsil edilemeyen değerlerin tanıları uygulamayla birlikte bu bölüme yazılır ([token kararı](../decisions/design-tokens.md)).
 
 ### 8.1 Collection
 
@@ -429,7 +429,7 @@ variables border: { width: length, color: color, style: solid | dashed | dotted 
 ### 8.7 Scale'ler ve diğer örnekler
 
 1. Type'ı `number` ya da `length` olan bir collection bir **scale**'dir. Entry'leri, yazıldıkları sırayla, onun adımlarıdır. Bir collection'ı scale yapan sadece type'ıdır, adı değildir: engine'in ayrılmış scale adları kataloğu yoktur. Aşağıdaki `space` ve `radius` adları örnektir.
-2. Editor'ün ve agent'ın option set'leri ([08](08-document-editor.md) §8.5, [agent.md](../agent.md)) bir property için referansı o property'nin type'ına atanabilen her token'ı sunar; bir scale'in adımları da bu token'lardır ([schema/00](schema/00-model.md) §15). Satırların adlandırılmış scale'lere bağlanması token sistemiyle birlikte sonra kararlaştırılır (§8.9).
+2. Editor'ün ve agent'ın option set'leri ([08](08-document-editor.md) §8.5, [agent.md](../agent.md)) bir property için referansı o property'nin type'ına atanabilen her token'ı sunar; bir scale'in adımları da bu token'lardır ([schema/00](schema/00-model.md) §15). Satırların adlandırılmış scale'lere bağlanması 23 Ekim [token kararıyla](../decisions/design-tokens.md) collection kapsamı üzerinden planlıdır (§8.9); schema satırları collection adı yazmaz.
 3. Package'ta type'ı uyan token yokken sunulacak varsayılan değerler açık bir sorudur ([schema/00](schema/00-model.md) §15). Language 1 varsayılan adım, palet ya da ayrılmış scale adı tanımlamaz.
 
 ```
@@ -491,12 +491,17 @@ thing settings
     content.text.size: 18
 ```
 
-### 8.9 Sonraya kalanlar
+### 8.9 Planlı ve sonraya kalanlar
+
+[Token kararı](../decisions/design-tokens.md) şunları planlar. Bugün language 1'de yoktur; kuralları uygulamayla birlikte bu bölüme yazılır:
+- collection'ın hizmet ettiği ontology path'leri ve strict setler; satırların adlandırılmış scale'lere bağlanması bu yolla çözülür (§8.7);
+- template parametrelerinin bir collection'la ya da aralıkla sınırlanması;
+- token metadata'sı ve grupları;
+- DTCG 2025.10 içe ve dışa aktarım eşlemesi.
+
+Token, collection ve mode'ları (light, dark, brand gibi) yöneten arayüz bir dil özelliği değildir. [08](08-document-editor.md) §8'in genel komutlarıyla çalışan sıradan bir tasarımdır.
 
 Şunlar sonra gelecek. Language 1'de yoktur ve burada ayrıntılandırılmaz:
-- token tanımlama ve yönetme arayüzü;
-- mode yönetimi ve temalar;
-- satırların adlandırılmış scale'lere bağlanması (§8.7);
 - localization stratejisi (§8.7);
 - library'ler arası token paylaşımı:
   - bir host'un bir dependency'nin collection'larını okuması. Language 1'de bir package sadece kendi collection'larını okur: `var()` package öneki almaz; `var(alias::…)` D0102'dir ([01](01-syntax.md) §6.10);

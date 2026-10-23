@@ -17,7 +17,7 @@ Kurucunun iki [vizyon değerlendirmesinden](archive/vision-assessment-2026-10-15
 | 3. İnsan değişikliğini koruma | Revision reddi, tam aday preview/apply, atomik transaction ve tek Undo altyapısı | Identity temelli üç yönlü merge ve görünür çakışmalar. Güncel olmayan öneriyi reddetmek otomatik merge değildir. |
 | 4. Gerçek pilot | Aynı API ve binding kullanan akışın altyapısı | İki canlı model + gerçek veri: form → karşılaştırma → onay; arada insan düzenlemesi; üçüncü/dördüncü değişiklik ve desteklenen iki ortam. Betik veya test transport’u model üretim kanıtı değildir. |
 
-Kurucu App içinde kendi ChatGPT/Claude hesabı ve gerçek model seçimini ayrıca onayladı. Bunun sıradan Desen arayüzü, backend/auth/binding işleri ve insan kabulü [App kasasına](../apps/desen-app/docs/ai-design.md) aittir; genel Desen planı App backlog’unu çoğaltmaz. Sağlayıcı erişimi veya abonelik izni kodla verilmiş sayılmaz.
+Kurucu App içinde kendi ChatGPT/Claude hesabı ve gerçek model seçimini ayrıca onayladı. Hesap girişi, sağlayıcı taşıması, lease, kota, HTTP, sıradan Desen arayüzü ve insan kabulü [App kasasına](../apps/desen-app/docs/ai-design.md) aittir. Ajan döngüsü (rehber, araç tanımı, MCP yaşam döngüsü, doğrulanmış değişiklik kümesi, çalışma bağlamı ve yazma kapsamı) IDE ile ortak genel framework işidir ([ortak agent hattı](decisions/shared-agent-pipeline.md)); App bu hattın istemcisi olacak. Genel Desen planı App backlog’unu çoğaltmaz. Sağlayıcı erişimi veya abonelik izni kodla verilmiş sayılmaz.
 
 ## Korunan mimari
 
@@ -28,7 +28,7 @@ Tek belge modeli ve genel editor komutları kullanılır. API ikinci parser/chec
 ## Pilot sonrası genel sıra
 
 1. Data binding/source yaşam döngüsü; sonra pagination, stream ve credential sözleşmeleri. İptal, stale yanıt, hata ve retry gerçek veriyle sınanır; sırlar belgeye girmez.
-2. Token/değişken/mode; sonra sürümlü dependency/library ve override.
+2. Token/değişken/mode; kurucu 23 Ekim'de token sistemini öne aldı ([token kararı](decisions/design-tokens.md)). Sonra sürümlü dependency/library ve override.
 3. Genel asset/image çözümü ve genişleyen görsel kapsam; paket bütünlüğü ve gerçek renderer çıktısı.
 4. Platform semantics/assistive köprüleri ve kalan klavye/touch/ortam davranışları.
 

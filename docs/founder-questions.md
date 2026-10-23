@@ -14,11 +14,30 @@ Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **u
 
 Tarihli alt kayıtlar o anki durumu korur; sonraki karar eski kaydın ürün hedefini sessizce kaldırmaz. Güncel platform tesliminin yetkili özeti [native shell kararında](decisions/native-shell-publication.md), App'in insan kabulü [kendi kasasındadır](../apps/desen-app/docs/human-run.md). Özellikle 18 Ekim'deki “iOS henüz yok” incelemesi başlangıç durumudur; 21 Ekim geliştirme teslimini geçersiz kılmaz. Park edilmiş konular yalnız bu kayıtta yaşar.
 
+## 2026-10-23 — Ortak ajan hattı, DTCG tokenları ve Claude devri
+
+**İstek ve karar.** Kurucu ontoloji yerine `structure.spread` içine yığılmış üretimin düzeltilmesini; anlamlı ad/kimlik, yeniden kullanılabilir template, DTCG açık standardıyla uyumlu fakat harici bağımlılıksız token sistemi ve parametrelerde tanımlı set/aralık kullanımını istedi. Boş projede başlangıç, mevcut projeye devam ve seçili alanda çalışma artık etkin geliştirme kapsamıdır.
+
+IDE ile App aynı genel agent/yazarlık hattını kullanacak; geliştirici App olmadan paket/IDE ile başlayabilecek. Agent'lar App arayüzünü kullanmayacak. App genel hattın düzenlenebilir görüntüleme, insan düzenleme, kayıt/yayın istemcisi olacak. Hazır token/bileşen/sayfa parçaları doğrulanmış canlı değişikliklerle gösterilecek; API bağlantıları binding sınırında kalacak. Önceki agent, token ve tasarımcıyla başlama anlatımları bu yeni karara göre S1'de güncellendi: [agent](agent.md), [token](tokens.md), [ilkeler](decisions.md) #16/#17, [akışlar](flows.md) ve [paket](language/02-package.md) §8. Tarihli kanıtlar korunur.
+
+**App deneyimi.** Sol panel istemi yerine Add seçildiğinde toolbar input olur, Esc Select'e döner. Sağdaki Ayarla üst popover'ı açar; bağlantıdan sonra solunda iki sağlayıcıyı birleştiren model listesi görünür. Gereksiz ready/check-provider kontrolleri kaldırılır, geç hazır olma nedeni düzeltilir. Çalışırken input etkin, Durdur ve ayrı iç sohbet penceresi vardır. Şimdilik yalnız yazılı butonlar kullanılır. Brief'teki “Figma Variants paneli” Variables paneli (token/mode yapılandırması) olarak okunur.
+
+**Öneriyle ilerlenen ürün soruları.** Kurucu aksini söyleyene kadar şu önerilerle ilerlenir:
+
+1. Toolbar etiketleri: kurucunun yazdığı 'Ayarla' ve 'Durdur' kullanılır; yeniden onay beklenmez (Codex denetim #2).
+2. Canlı üretim: tek Undo bütün üretimi geri alır; Durdur uygulanmış birimleri korur; çakışan insan düzenlemesi üretimi durdurur; autosave yalnız uygulanmış birimleri kaydeder.
+3. Seçim kapsamı: kapsam dışında yalnız tabanda olmayan yeni tanımlar eklenebilir. Tür listesi tektir: template, type, variables collection ve token (mevcut bir collection'a tabanda olmayan yeni entry; mevcut entry, type, axis ve politika satırları değişmeden); Page yalnız `new` modunda. Tabanda olup kapsam dışında kalan tanımı değiştirmek reddedilir; oturumun kendi eklediği tanımlar sonraki adımlarda düzenlenebilir; instance seçimi template tanımını kapsamaz ([ortak agent hattı](decisions/shared-agent-pipeline.md) madde 5).
+4. Adlar: thing adları İngilizce kebab-case; görünen metin istemin dilinde.
+5. Sabit literal `structure.spread` bütün yazarlar için checker uyarısı olur, hata değil.
+6. Boş proje: agent önce açık authored renk, boşluk, radius ve tipografi collection'larını kurar; strict kapsam collection başına isteğe bağlıdır, agent yeni projede strict kurar.
+
+**Durum: uygulanıyor — 23 Ekim'de Claude oturumu devraldı.** Devir tam kapsam ve teknik notla yapıldı; doğru checkout/dal gerçek komut çıktısıyla doğrulandı. İki karar notu yazıldı: [ortak agent hattı](decisions/shared-agent-pipeline.md) ve [design token'ları](decisions/design-tokens.md). Uygulama artifacts altındaki devir planına göre küçük, test edilen aşamalarla ilerler. Mevcut kirli dal/kanıtlar korunur. App kapısının ikinci koşusu 23 Ekim'de check: ok ile bitti ([App testleri](../apps/desen-app/docs/tests.md)); App freeze'i kalktı. Yeni istek önceki seçim/proje bağlamı ertelemesini kaldırır. App kasasındaki [sürüm 1 notunun](../apps/desen-app/docs/version-1.md) 1. başarı ölçütü (“ajan, sadece app'in arayüzünü kullanarak”) bu kararla çelişir; güncellemesi bekleyen App kasası işidir. Bu kararın ürün aşamalarından henüz hiçbiri tamamlanmadı; bu kayıt tamamlanma iddiası değildir.
+
 ## 2026-10-23 — Bağlı AI hesaplarının beş saatlik ve haftalık kotası
 
 **İstek.** Kurucu, aynı App modalında ChatGPT ve Claude’un beş saatlik/haftalık kullanım yüzdelerini ve yenilenme zamanlarını istedi; servis bağlantıları binding sınırında kalacak.
 
-**Durum: Claude yerelde etkin; ChatGPT kota erişimi açık.** Onaylı App-private resmî CLI ile gerçek Rust collector → aynı ai-usage binding’i → ordinary DSN modalı beş saatlik/haftalık yüzde ve UTC resetleri gösterdi. Gerçek Save → Publish0.4.0 → pull tamamlandı; bağlantı-iptali düzeltmesiyle tam App kapısının ikinci koşusu 23 Ekim'de check: ok verdi ([App testleri](../apps/desen-app/docs/tests.md)); insan kabulü ayrıca izlenir. Mevcut ChatGPT SIWC girişinden destekli sayısal kota doğrulanamadı; başka uygulamanın hesabı veya sessiz ikinci Codex girişi kullanılmıyor. Güncel geliştirme, erişim sınırları ve kabulün tek sahibi [App AI kullanımıdır](../apps/desen-app/docs/ai-usage.md). Agentın seçim/proje bağlamı için park edilen istek aşağıda aynı kapsamda kalır.
+**Durum: Claude yerelde etkin; ChatGPT kota erişimi açık.** Onaylı App-private resmî CLI ile gerçek Rust collector → aynı ai-usage binding’i → ordinary DSN modalı beş saatlik/haftalık yüzde ve UTC resetleri gösterdi. Gerçek Save → Publish0.4.0 → pull tamamlandı; bağlantı-iptali düzeltmesiyle tam App kapısının ikinci koşusu 23 Ekim'de check: ok verdi ([App testleri](../apps/desen-app/docs/tests.md)); insan kabulü ayrıca izlenir. Mevcut ChatGPT SIWC girişinden destekli sayısal kota doğrulanamadı; başka uygulamanın hesabı veya sessiz ikinci Codex girişi kullanılmıyor. Güncel geliştirme, erişim sınırları ve kabulün tek sahibi [App AI kullanımıdır](../apps/desen-app/docs/ai-usage.md). Seçim/proje bağlamı ertelemesi aynı günkü yeni ortak agent isteğiyle kaldırıldı; üstteki karar geçerlidir.
 
 ## 2026-10-23 — Desen Agent proje ve seçim bağlamı
 
@@ -26,7 +45,7 @@ Tarihli alt kayıtlar o anki durumu korur; sonraki karar eski kaydın ürün hed
 
 **Bugünkü sınır.** App gizli yol bileşenleri filtrelenmiş canonical paket kaynaklarını, açık sayfayı, seçili identity’yi ve revision’ı model bağlamına verir. Seçim bir hedef bilgisidir; yalnız o alana yazmayı zorunlu kılan bir yetki kilidi değildir. Kaynak erişimi eksiksiz görsel/işlevsel anlayış garantisi vermez. Güncel uygulama ve kabul [App AI notunda](../apps/desen-app/docs/ai-design.md) izlenir.
 
-**Durum: açık, park edildi.** Seçimle sınırlı yazma ve proje bağlamını geliştirme kararları bu koşunun kapsamı değildir. Mevcut akış açıklanacak; yeni agent yeteneği uygulanmayacak.
+**Durum: uygulanıyor — 23 Ekim sonraki istek.** İlk erteleme aynı gün kurucunun ortak agent hattı, yeni/mevcut proje ve seçili alan geliştirmesi talebiyle kaldırıldı. Üstteki yeni karar geçerlidir; bu tarihli başlangıç sınırı tamamlanmış yetenek sayılmaz.
 
 ## 2026-10-22 — Scripts/tools yerleşimi agent tercihine kalmasın
 

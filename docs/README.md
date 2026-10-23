@@ -39,7 +39,7 @@ Bu kasa Desen altyapısının kurallarını, bugünkü sınırlarını ve karar 
 
 Spec bir davranışın kuralını tanımlar; bir özelliğin uygulanmış olduğunu tek başına söylemez. [Kapsam](engine-scope.md) bugünkü desteği, test makbuzu çalıştırılmış doğrulamayı, App'in [insan koşusu](../apps/desen-app/docs/human-run.md) gerçek insan kabulünü gösterir. Tarihli kayıtlar kendi kaynak sürümlerini anlatır.
 
-[Performans](performance.md), [web içeriği](web.md), [agent](agent.md), [token](tokens.md) ve [örnekler](samples/README.md) ileri tasarım ve kapsam ayrımını açıkça taşır. Yeni iş seçerken bu belgeleri tamamlanma kanıtı sayma.
+[Performans](performance.md), [web içeriği](web.md), [agent](agent.md), [token](tokens.md) ve [örnekler](samples/README.md) ileri tasarım ve kapsam ayrımını açıkça taşır. Agent ve token yönünü [ortak agent hattı](decisions/shared-agent-pipeline.md) ile [token ve DTCG](decisions/design-tokens.md) kararları belirler. Yeni iş seçerken bu belgeleri tamamlanma kanıtı sayma.
 
 İlk taşıma planının tamamlanma iddiaları [on aşamalı denetim matrisinde](records/source-architecture-plan-audit.md) madde bazında, gerçek kanıt ve çevre sınırlarıyla izlenir.
 

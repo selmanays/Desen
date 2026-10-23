@@ -6,53 +6,67 @@ scope: core
 
 # AI Agent
 
-Son güncelleme: 2026-10-04
+Son güncelleme: 2026-10-23
 
-Ürünün nihai halinde Desen App'in içinde bir AI agent olacak. Agent Desen dilinde kod yazmaz. Tıpkı bir insan tasarımcı gibi editor'ün araçlarını kullanır: Select ve Add tool'ları ile properties panel'i. Kararlarını olabildiğince bir typed choice model ile verir; ilk hedef TypeSafe'in [Jev](https://docs.typesafe.ai/introduction) modelidir. Metin üretmesi gereken yerlerde, örneğin bir button'ın label'ı için, bir text model çağırmaya kendisi karar verir.
+Agent Desen kaynağını genel yazarlık oturumuyla değiştirir: inspect, options, check, preview, apply, atomik `run-commands` ve revision. IDE'deki agent ile Desen App'teki AI aynı hattı kullanacak; agent App arayüzünü sürmez ([ortak agent hattı kararı](decisions/shared-agent-pipeline.md)). App bu hattın görüntüleme, insan düzenleme, Save/history ve Publish istemcisi olacak. Bu belge plandır; çalışan kısım [kapsamda](engine-scope.md), [yazarlık API'sinde](authoring-api.md) ve App'in [AI notunda](../apps/desen-app/docs/ai-design.md) izlenir.
 
-## Örnek: "Bana bir login sayfası yap"
+## Bugün ve plan
 
-Agent tasarımı adım adım, her adımda bir seçim yaparak kurar:
+| Parça | Bugün çalışan | Plan |
+|---|---|---|
+| Oturum | `authoring::Session`: inspect, check, options, value-controls, typed-partial builder, preview, apply, atomik `run-commands` | Çalışma bağlamı, yazma kapsamı, doğrulanmış değişiklik kümesi, checkpoint |
+| IDE | `desen api`, `desen mcp`; yalnız bellekte, dosyaları istemci verir | Package klasörü ve disk korumalı kayıt |
+| App | AI işi kendi rehberiyle private Session'da; bitince tek öneri, App Apply | App backend ortak hattın istemcisi olur |
+| Rehber, araç, MCP | App ve CLI'da ayrı kopyalar | Framework'te tek rehber, araç tanımı ve MCP yaşam döngüsü |
 
-1. **Hangi işlem?** Seçenekler editor'ün komutlarıdır (`open`, `select`, `add`, `set`, `remove`, `duplicate`, `move`, `delete`, `create`, `add-asset`, `rename`, `fix`, `undo`, `redo`; [08](language/08-document-editor.md) §8.3) ve agent'ın kendi `done` seçimi.
-2. **Nereye?** Add seçildiyse engine yerleştirme seçeneklerini sunar: mevcut bir thing'in içi, page'in boş alanı, bir thing'in öncesi ya da sonrası.
-3. **Hangi property?** Ontology ağacı adım adım seçilir: önce alan (`appearance`), sonra grup (`fill`), sonra property (`color`). Var olan bir satırı değiştirmek ya da silmek için ilk adımda thing'in var olan satırları da sunulur.
-4. **Hangi değer?** Engine property'nin type'ına uygun seçenekleri sunar. Örneğin `layout.flow` için `horizontal`, `vertical` ve diğerleri; bir renk için package'ın design variable'ları.
-5. **Metin gerekiyor mu?** Değer bir text ise (örneğin "Sign in"), agent text model çağırmaya karar verir ve dönen metin değer olur.
-6. **Bitti mi?** Agent tasarımın isteği karşılayıp karşılamadığını Score ya da Noul sorularıyla değerlendirir. Örneğin: "bu page'de bir password input'u var".
+## Hat
 
-Her soru atomiktir, yani tek ve net bir şey sorar. Aynı adımın soruları paralel sorulur.
+- **İki host.** Hedefte IDE'de `desen mcp`/`desen api`, App'te App backend aynı framework parçalarını (rehber, araç tanımı, MCP yaşam döngüsü, değişiklik kümesi) kullanacak. Geliştirici App olmadan başlayabilir; package klasörü ve disk korumalı kayıt (`--package`) planlıdır, bugünkü durum tablodadır. Proje sonradan Open project ile App'e alınabilir ([kaynak düzeni](decisions/source-and-knowledge-architecture.md)).
+- **Sağlayıcı sınırı.** Hesap, sağlayıcı taşıması, lease, kota ve HTTP App backend'inde ya da geliştiricinin host'unda kalır; tasarım yalnız contract ve binding ile bağlanır.
+- **Bitiş.** Hedefte iş son doğrulanmış değişiklik kümesiyle bitecek (planlı; bugünkü durum tabloda). `done` editor komutu değildir; agent protokolüne aittir ([08](language/08-document-editor.md) §8.3 madde 9).
 
-Oturum bir projeyi açarak ya da yeni bir proje başlatarak başlar. Bunlar da `done` gibi editor komutu değil, agent'ın seçimleridir ([08](language/08-document-editor.md) §8.11).
+## Mimari
 
-## Mimariye getirdikleri
-
-1. **Editor işlemleri typed komutlardır.** Proje açmak ve yeni proje başlatmak dışında ([08](language/08-document-editor.md) §8.11) editor'deki her işlem tipleri belli bir komuttur; tam liste [08](language/08-document-editor.md) §8.3'tedir: `select`, `add`, `set`, `remove`, `duplicate`, `move`, `delete`, `rename`, page açmak için `open`, package seviyesindeki tanımlar (screen, template, type, contract üyesi, token collection) için `create` ve asset için `add-asset`. İnsan tasarımcının arayüzü ve agent aynı komutları kullanır. Undo ve history de bu komutlar üzerinden çalışır.
-2. **Her komutun parametresi sonlu bir seçenek kümesinden gelir.** Engine bu kümeyi o anki belgeden ve `data.schema`'dan üretir:
-   - **Yerleştirme:** mevcut thing'ler ve boş alanlar.
+1. **Editor işlemleri typed komutlardır.** Normatif liste [08](language/08-document-editor.md) §8.3'tedir: `open`, `select`, `add`, `set`, `remove`, `duplicate`, `move`, `delete`, `create`, `place`, `set-entry`, `add-asset`, `rename`, `fix`, `undo`, `redo`; uygulanan alt küme [kapsamdadır](engine-scope.md). İnsan ve agent aynı komutları kullanır; history bu komutlarla çalışır. Proje açmak ve yeni proje komut değildir (§8.11); agent için host'un verdiği çalışma bağlamıdır (madde 8).
+2. **Her parametre sonlu bir seçenek kümesinden gelir.** Engine kümeyi o anki belgeden ve `data.schema`'dan üretir:
+   - **Yerleştirme:** mevcut thing'ler ve page'in boş alanı.
    - **Property:** thing'in var olan satırları ya da ontology ağacı, kademe kademe ([schema/00](language/schema/00-model.md) §15.7).
-   - **Değer:** type'a göre değişir:
-     - symbol union'ların üyeleri ve boolean'lar;
-     - aynı type'taki token'lar (design variable'lar): renkler, spacing, radius, kenarlık, font ([tokens.md](tokens.md));
-     - number ve length değerleri için package'ta tanımlı ölçek adımları;
-     - action'lar için mevcut state'ler ve thing'ler;
-     - text için "text model ile üret" seçeneği ya da package'taki mevcut metinler.
-3. **İfadeler de seçimle kurulur.** Bir değer sabit değilse agent onu da kademe kademe seçer:
-   - önce ifadenin türü: sabit, token, state ya da parameter, capability'nin runtime değeri, bir thing'e referans, operatör (`==`, `and`, `not`, `+`…), function çağrısı, koşul (`? :`), `match` (konulu ya da konusuz), metin şablonu (`"{$count} items"`), list ya da record kurma, action;
-   - sonra parçaları: operatörün iki tarafı, function'ın argument'ları, koşulun kendisi ve iki dalı, `match`'in konusu ve kolları, list ve record'un elemanları.
+   - **Değer:** symbol union üyeleri ve boolean'lar; type'ı uyan token'lar; number ve length için collection entry'leri; action'lar için state'ler ve thing'ler; text için mevcut metinler ya da üretilen metin.
+3. **İfadeler de seçimle kurulur.** Önce tür (sabit, token, state, runtime değeri, thing referansı, operatör, function, koşul, `match`, şablon, list, record, action), sonra parçaları seçilir ([08](language/08-document-editor.md) §8.6). Bugün API'nin typed-partial kurucusu bunun bir dilimidir.
+4. **Uzunluğu değişken şeyler döngüyle kurulur.** List elemanı, record alanı, state tanımı ya da `match` kolu her adımda "bir tane daha" ya da "bitir" seçimidir.
+5. **Adlar anlamlıdır.** Engine'in adı (`thing-3`; [08](language/08-document-editor.md) §8.7) insanın `add`'i için varsayılan seçenek olarak kalır. Agent çıktısında bu adlar kalmaz: thing'ler anlamlı İngilizce kebab-case ad alır (`login-form`); diğer tanımlar da anlamlı İngilizce ad alır ve kendi ad kurallarına uyar (type'lar büyük harfle başlar, VAR'lar tire içermez; [01](language/01-syntax.md) §4.1). Bugün ad `rename` ve adlı `create` ile verilir; `add`'e ad alanı planlıdır. Görünen metinleri, örneğin bir button'ın label'ını, text model üretir; metin istemin dilindedir.
+6. **`data.schema` seçenekleri de tanımlar.** Her property kaydı değerlerinin nasıl listeleneceğini söyler; ontology'ye eklenen her capability agent'a da kendiliğinden seçenek olur.
+7. **Geçerlilik kurgu gereğidir.** Her komutun ya da atomik transaction'ın son adayında checker çalışır. Seçenekler global geçerlidir; düşük seviyeli `apply` yalnız yerel geçerliliği denetler ([08](language/08-document-editor.md) §8.4). Agent olmayan bir property uyduramaz.
+8. **Bağlam bir mekanizmadır.** Agent kullanıcının isteğini, o anki belgeyi ve adımın bağlamını alır; belge `data.schema` ile birlikte agent'ın anlayacağı yapıda verilir. Yazma kapsamı istemdeki bir söz değil, host'un oturuma verdiği tek typed `WorkScope` değeridir: mod (`new` yeni proje, `existing` mevcut proje, `selection` seçili alan), `roots` identity kümesi ve `additions`, yani kapsam dışında eklenebilecek yeni tanım türleri; tek tür listesi template, type, variables collection ve mevcut bir collection'a tabanda olmayan yeni token entry'sidir (collection'ın mevcut satırları değişmez), Page yalnız `new` modunda; `new` modunda roots, boş bir proje açıldıysa açılış iskeletidir (manifest ve ilk page; [08](language/08-document-editor.md) §8.11), mevcut bir projede yeni çalışma için boştur. Taban oturum açılışındaki canonical belgedir; oturumun sahip olduğu küme türetilir (son kabul edilmiş durumda olup tabanda olmayan identity'ler), model onu bildiremez ve reddedilen deneme kapsamı genişletmez. Bir değişiklik yalnız identity bir `roots` önekinin içindeyse (read_only ile aynı yapısal test), identity ya da bir atası oturuma aitse ya da tabanda olmayan ve türü izinli yepyeni bir tanımsa kabul edilir; agent oturumu tabandaki politikayı zayıflatamaz (`policy-weakened`), insan onu oturum dışında sıradan editor komutlarıyla değiştirir ve ikinci izin yolu yoktur (planlı). Agent projeyi sınırlı okumalarla tanır: page'ler, template'ler, token collection'ları, type'lar ve contract. Bugün `inspect` canonical dosyaları, page'i ve seçimi verir; seçim yazma sınırı değildir, alt ağaç okumaları da planlıdır.
+9. **Sağlayıcı bağımsızlığı.** Arayüz "typed soru, typed cevap"tır; sağlayıcı değişse de editor, engine ve hat değişmez. Typed choice sağlayıcısının ilk hedefi TypeSafe'in [Jev](https://docs.typesafe.ai/introduction) modelidir; text model ayrı bir sağlayıcıdır. Genel hat bugün yazarlık API'si üzerinden LLM agent'larıyla da çalışır. [Sample'lardaki](samples/README.md) Choice/Noul/Score döngüsü typed choice sağlayıcısını anlatır.
+10. **Aynı seçenek modeli tasarımcı arayüzünü de besler.** Desen App'in text input'larının yerini zamanla bu seçenekleri gösteren seçiciler alır; insan ve agent aynı modeli kullanır.
 
-   Her parçanın seçenekleri yine engine'den gelir. Böylece agent `self.interaction.pointer.hovered ? #F5F5F5 : #FFFFFF` gibi bir değeri tek harf yazmadan kurar.
-4. **Uzunluğu değişken şeyler döngüyle kurulur.** List elemanları, record alanları, state tanımları ya da `match` kolları gibi sayısı belli olmayan şeylerde agent her adımda "bir tane daha ekle" ya da "bitir" arasında seçim yapar.
-5. **Adlar engine'den gelir.** Yeni bir thing, state, parameter, symbol ya da record alanına engine kendiliğinden bir ad verir (`thing-3`, `symbol-1` gibi; [08](language/08-document-editor.md) §8.7). Agent anlamlı bir ad isterse text model'i çağırmaya karar verebilir. Text model'in asıl işi görünen metinlerdir.
-6. **`data.schema` seçenekleri de tanımlar.** Her property'nin kaydı, değerlerinin nasıl listeleneceğini de söyler. Ontology'ye eklenen her yeni capability, agent'a da kendiliğinden yeni bir seçenek olarak açılır.
-7. **Geçerlilik kurgu gereğidir.** Seçeneklerin hepsi geçerli değerlerden oluşur ve her komuttan sonra checker çalışır. Agent geçersiz bir package üretemez, olmayan bir property uyduramaz.
-8. **Agent'a verilen bağlam:** kullanıcının isteği, o anki belge ve adımın bağlamı. Belge, `data.schema` ile birlikte agent'ın anlayacağı yapıda verilir.
-9. **Model bağımsızlığı.** Agent'ın arayüzü "typed soru, typed cevap" biçimindedir ve Jev'e özel değildir. Jev ilk sağlayıcıdır, text model ayrı bir sağlayıcıdır. Sağlayıcılar değişse de editor ve engine değişmez.
-10. **Aynı seçenek modeli tasarımcı arayüzünü de besler.** Desen App'in ilk sürümündeki text input'ların yerini ileride tam da bu seçenekleri gösteren seçiciler alacak. Tasarımcı dostu arayüz ile agent aynı modeli kullanır.
+## Önce ontoloji
+
+- Her property açık bir ontology satırıdır. `structure.spread` genel dil davranışıdır ve veri kaynaklı map'ler içindir; literal property'leri toplamanın kısa yolu değildir.
+- Identity'ler kararlıdır; var olan thing silinip yeniden yaratılmaz.
+- Tekrar eden parça bağımsız template ve instance'larıdır; farkları parameter ve slot taşır.
+- Etkileşimli thing gerçek `interaction` handler'larını ve `accessibility` satırlarını taşır.
+- Ekran, page'de Screen rolü taşıyan root'tur; authored boyutu ve layout'u vardır, boyutu `fill` olamaz.
+- Engine'de thing adına veya örnek sayfaya göre özel durum yoktur.
+
+## Token'lar
+
+Kural [token kararındadır](decisions/design-tokens.md); model [tokens.md](tokens.md)'dedir. Agent çıktısının kuralları:
+
+- Agent rastgele literal üretmez; property ve parametrelerde tanımlı setlerin token'larını `var(c.e)` ile kullanır.
+- Mevcut projede var olan collection'ları kullanır; eksik bir değer için mevcut collection'a yeni token entry'si ya da yeni bir collection ekleyebilir (izinli `additions` türleri).
+- Boş projede önce renk, boşluk, radius ve tipografi collection'larını authored değer olarak kurar; engine katalog veya varsayılan uydurmaz.
+- Bugün type'ı uyan token'lar options ve value-controls adayıdır. Collection, entry ve mode oluşturma/düzenleme komutları, scope/strict setler ve DTCG içe/dışa aktarımı planlıdır.
+
+## Canlı ve doğrulanmış
+
+- Hedefte uzun üretimde tamamlanan token, template, sayfa ve sayfa parçaları ayrı doğrulanmış checkpoint olarak görünecek; geçersiz yarım kaynak canlı belgeye uygulanmaz. Revision çakışması, Durdur, kurtarma ve kayıtlı/kaydedilmemiş sınırı genel kurallardır; sabit gecikme veya örnek görüntü yoktur.
+- Bugün App işi yalnız bitince tek öneri verir. Checkpoint günlüğü ve bütün üretimi tek Undo adımı yapan genel mekanizma planlıdır.
 
 ## Açık noktalar
 
-- **Büyük isteklerin planlanması.** "Login sayfası" gibi bir isteğin adımlara bölünmesi Jev'in ardışık seçimleriyle mi yapılacak, yoksa önce bir text model mi plan çıkaracak? Sample'lardaki anlatım şimdilik ilkini varsayar: her adımda bir sonraki işlemi Jev seçer.
-- **Token'ı olmayan değerler.** Package'ta token tanımlıysa boşluk, renk, radius, kenarlık ve font gibi değerler agent'a doğrudan token seçenekleri olarak sunulur ([tokens.md](tokens.md)); token sistemi geliştikçe bu açık nokta kendiliğinden küçülür. Hiç token tanımlı değilse bu tür değerler varsayılan seçeneklerle üretilebilir; ama bu varsayılanlar henüz kurgulanmadı, açık soru olarak kalıyor.
-- **Seçenek sayısı.** Jev'in tek bir soruda kaç seçeneği iyi değerlendirdiği ölçülmeli. Ontology ağacının kademe kademe seçilmesi bu yüzden önemli.
-- **Zamanlama.** Ürünün içindeki agent Desen App'in ilk sürümünde yok; Desen App sürüm 1'in kabulünde dışarıdan bir ajan editörü sadece arayüzüyle kullanır ([sürüm 1](../apps/desen-app/docs/version-1.md), Başarı ölçütü). Ama `data.schema`'nın seçenek modeli ve editor komutları şimdiden bu hedefe göre tasarlanır.
+- **Büyük isteklerin planlanması.** LLM agent'ında planı model kendisi kurar. Typed choice sağlayıcısında planın Jev'in ardışık seçimleriyle mi, önce bir text model planıyla mı kurulacağı açıktır; sample'lar şimdilik ilkini varsayar.
+- **Token'ı olmayan değerler.** Agent boş projede başlangıç collection'larını kurar. Editor'ün token'sız package'ta insana sunacağı default değerler açık sorudur ([schema/00](language/schema/00-model.md) §15.4).
+- **Seçenek sayısı.** Jev'in bir soruda kaç seçeneği iyi değerlendirdiği ölçülmeli; ontology ağacı bu yüzden kademe kademe sunulur.
+- **App kabulü.** App [sürüm 1](../apps/desen-app/docs/version-1.md) ölçütünde agent'ın App'i yalnız arayüzüyle kurduğu anlatım App kasasında bu karara göre güncellenecek.

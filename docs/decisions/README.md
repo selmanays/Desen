@@ -19,5 +19,7 @@ Karar, neyi ve neden seçtiğimizi söyler. Uygulanma ve test durumu için [kayn
 | Node/npm gerektirmeyen geliştirici komutu | [Native CLI](native-cli-distribution.md) |
 | Native platformlar ve build başına uyumlu yayın | [Shell ve platform yayını](native-shell-publication.md) |
 | Canlı servis sınırları | [Canlı dağıtım kararı](live-app-deployment.md); App işlemleri [kendi kasasında](../../apps/desen-app/docs/deployment.md) |
+| Ortak agent/yazarlık hattı: IDE ve App aynı hattı kullanacak | [Ortak hat](shared-agent-pipeline.md) |
+| Design token'ları ve DTCG değişim biçimi | [Token kararı](design-tokens.md) |
 
 Yeni karar mevcut kararı değiştiriyorsa yerini aldığı kaynağı açıkça bağlar. Ürün belirsizliği teknik tercih gibi çözülmez; [kurucu sorularında](../founder-questions.md) kaydedilir.

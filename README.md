@@ -1,6 +1,6 @@
 # Desen
 
-Desen is an executable interface design system. Designers own the interface source; developers connect its contracts to a backend. **Desen App**, the editor, is itself an ordinary Desen application and uses the same published package/bindings workflow offered to developers.
+Desen is an executable interface design system. Designers own the interface source of App projects; developers connect its contracts to a backend. A developer is also to be able to start without the App and generate designs with an agent in their IDE (planned; today `desen api` and `desen mcp` work in memory on files the client supplies): IDE and App are to share one general authoring pipeline ([decision](docs/decisions/shared-agent-pipeline.md), implemented in stages). **Desen App**, the editor, is itself an ordinary Desen application and uses the same published package/bindings workflow offered to developers.
 
 | Source | Responsibility |
 | --- | --- |

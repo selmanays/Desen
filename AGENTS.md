@@ -18,7 +18,7 @@ Applications use their own `docs/` vault and local AGENTS.md. Their native CLI w
 
 ## Product and source boundaries
 
-**Desen** is the reusable language and execution infrastructure. **Desen App** (formerly Playground) is the designer-facing editor built with it. A designer or agent must be able to create that editor, or a better product, inside the app.
+**Desen** is the reusable language and execution infrastructure. **Desen App** (formerly Playground) is the designer-facing editor built with it. A designer must be able to create that editor, or a better product, inside the app; an agent does the same through the general authoring pipeline (API/CLI), never through the App UI. IDE and App must share one agent pipeline ([decision](docs/decisions/shared-agent-pipeline.md); implemented in stages).
 
 Start with [the knowledge map](docs/README.md) and [the task/source/test map](docs/source-map.md). Read only the rule, implementation scope and decision relevant to the task; dated logs are evidence for their own revisions, not a current backlog. [Documentation standards](docs/documentation.md) govern updates.
 
