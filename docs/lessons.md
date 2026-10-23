@@ -10,6 +10,18 @@ Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğ
 
 **21 Ekim sürüm kimliği dönüşümü.** Bu belgedeki tarihli Desen ürün numaraları kurucunun açık isteğiyle `0.x` geliştirme kataloğuna eşlendi. Bu yeni kimliklerle yeniden test veya public yayın yapılmış sayılmaz; hash, tarih ve ham kanıtlar özgün baytları anlatır. [Dönüşüm kaydı ve özgün belge hash’leri](records/development-version-migration/README.md) eski kimlikleri korur.
 
+## 2026-10-23 — Repo içindeki kopyada `git apply` hiçbir şey uygulamadı
+
+S2c düzeltme öncesi kanıt ağacını repo içindeki bir artifacts alt klasöründe kurup yamayı orada `git apply` ile uyguladım. Git alt klasörden çalışınca o klasörün dışındaki bütün yolları yok saydı ve exit 0 verdi; ağaç HEAD olarak kaldı, RED yanlış satırda düştü ve [reddedildi](../artifacts/claude-agent-token-handoff/s2bc-review-warnings/prefix-red-attempt1-unpatched-tree/NOTE.json). Kanıt ağacı `patch -p1 -d` ile kurulur ve dosya hash'leri beklenen önceki kaynakla karşılaştırılmadan kullanılmaz.
+
+## 2026-10-23 — Filtreleri tek argüman olarak geçirip boş test koşusu aldım
+
+S2b/S2c kanıt betiğini zsh'ten tırnaksız `$F` ile çağırdım; zsh değişkeni kelimelere bölmediği için dört test filtresi tek boşluklu filtre olarak gitti. GREEN ve RED `running 0 tests` ile exit 0 verdi; ikisi de kanıt değildir ve [geçersiz kayıtla](../artifacts/claude-agent-token-handoff/s2bc-review-warnings/invalid-empty-filter-1/INVALID.json) ayrıldı. Kanıt koşusu artık beklenen test sayısını denetler; çalışan test sayısı beklenenden farklıysa başarı sayılmaz.
+
+## 2026-10-23 — Çalışan workflow ajanına mesajla ikinci yazıcı açtım
+
+Mola sınırını iletmek için workflow içinde çalışan S2c ajanına SendMessage gönderdim. Ajan oturum düzeyinde kayıtlı olmadığından mesaj ona ulaşmadı; aynı transcript'ten ikinci bir kopya başladı ve iki yazıcı aynı `authoring/review.rs` ile `authoring/mod.rs` dosyalarını değiştirdi. Asıl ajan çakışmayı görüp yazmayı durdurdu; workflow'u durdurup tek yazıcı bıraktım, kalan kopya iki parçayı tek API'de birleştirdi. Workflow ajanına mesajla ulaşılmaz: sınır workflow başlamadan prompt'a yazılır, gerekirse workflow aşama sınırında durdurulur. Aynı dosyaya tek sahip ve tek Cargo kuralı ajan kopyaları için de geçerlidir ([mola kaydı](../artifacts/claude-agent-token-handoff/progress.json)).
+
 ## 2026-10-23 — Makbuz saatini tahminle yazdım
 
 Devir makbuzu `progress.json`'a 10:27 ve 10:58 saatlerini saat çıktısı olmadan yazdım; gerçek gözlem 10:56'ydı. Bu gözlem Codex'in [denetim kaydında](../artifacts/claude-agent-token-handoff/supervisor.json) ve `progress.json`'ın `corrections` alanındadır. Makbuzdaki saat ve süreler yalnız `date -u` ve `ps etime` çıktısından alınır; tahmin yazılmaz. [Düzeltme kaydı](../artifacts/claude-agent-token-handoff/progress.json) korunur.

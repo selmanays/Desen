@@ -975,3 +975,305 @@ fn authoring_safe_scalar_ids_echo_exactly_without_restricting_command_numbers() 
     assert_eq!(response.get("id"), Some(&Json::Number(7.0)));
     assert!(source(result(&response), "pages/home.dsn").contains("geometry.size.width: 480"));
 }
+
+fn add(at: &str, target: &str, name: Option<&str>) -> Json {
+    let mut fields =
+        vec![("op", text("add")), ("placement", object(vec![("at", text(at)), ("target", text(target))]))];
+    if let Some(name) = name {
+        fields.push(("name", text(name)));
+    }
+    object(fields)
+}
+
+fn reviewed(session: &mut Session) -> Json {
+    result(&call(session, "review", Vec::new())).clone()
+}
+
+fn findings(review: &Json) -> &[Json] {
+    match review.get("findings") {
+        Some(Json::Array(findings)) => findings,
+        _ => panic!("no findings: {}", review.to_text()),
+    }
+}
+
+fn codes(review: &Json) -> Vec<&str> {
+    findings(review)
+        .iter()
+        .map(|finding| match finding.get("code") {
+            Some(Json::String(code)) => code.as_str(),
+            _ => panic!("no code: {}", finding.to_text()),
+        })
+        .collect()
+}
+
+#[test]
+fn authoring_review_of_an_unchanged_document_has_no_findings() {
+    let mut session = Session::new();
+    result(&open(&mut session, Vec::new()));
+    let review = reviewed(&mut session);
+    assert!(findings(&review).is_empty(), "{}", review.to_text());
+    assert_eq!(review.get("blocking"), Some(&Json::Bool(false)));
+    result(&edit(
+        &mut session,
+        "apply",
+        vec![object(vec![("op", text("select")), ("target", text("pages/home.dsn#home/title"))])],
+    ));
+    let review = reviewed(&mut session);
+    assert!(findings(&review).is_empty(), "{}", review.to_text());
+}
+
+#[test]
+fn authoring_review_blocks_an_add_without_an_explicit_name() {
+    let mut session = Session::new();
+    result(&open(&mut session, Vec::new()));
+    result(&edit(&mut session, "apply", vec![add("inside", "pages/home.dsn#home", None)]));
+    let review = reviewed(&mut session);
+    assert_eq!(codes(&review), ["unnamed-add"], "{}", review.to_text());
+    let finding = &findings(&review)[0];
+    assert_eq!(finding.get("identity"), Some(&text("pages/home.dsn#home")));
+    assert_eq!(finding.get("blocking"), Some(&Json::Bool(true)));
+    assert_eq!(review.get("blocking"), Some(&Json::Bool(true)));
+
+    let mut named = Session::new();
+    result(&open(&mut named, Vec::new()));
+    result(&edit(&mut named, "apply", vec![add("inside", "pages/home.dsn#home", Some("subtitle"))]));
+    let review = reviewed(&mut named);
+    assert!(codes(&review).is_empty(), "{}", review.to_text());
+    assert_eq!(review.get("blocking"), Some(&Json::Bool(false)));
+}
+
+#[test]
+fn authoring_review_groups_new_subtrees_of_one_structure_until_they_are_instances() {
+    let form = "pages/home.dsn#home/form";
+    let mut session = Session::new();
+    result(&open(&mut session, Vec::new()));
+    let mut commands = vec![add("inside", "pages/home.dsn#home", Some("form"))];
+    for (field, label) in [("email", "Email"), ("password", "Password")] {
+        commands.push(add("inside", form, Some(field)));
+        commands.push(add("inside", &format!("{form}/{field}"), Some("caption")));
+        commands.push(set(&format!("{form}/{field}/caption@content.text.value"), text(label)));
+    }
+    result(&edit(&mut session, "apply", commands));
+    let review = reviewed(&mut session);
+    assert_eq!(codes(&review), ["repeated-structure"], "{}", review.to_text());
+    let group = &findings(&review)[0];
+    assert_eq!(group.get("identity"), Some(&text(&format!("{form}/email"))));
+    assert_eq!(group.get("related"), Some(&Json::Array(vec![text(&format!("{form}/password"))])));
+    assert!(group.to_text().contains("caption@content.text.value"), "{}", group.to_text());
+
+    let template = "thing field\n  structure.template: true\n  structure.parameters: { $label: text }\n\n  thing caption\n    content.text.value: $label\n";
+    let mut placed = Session::new();
+    result(&open(&mut placed, vec![("templates/field.dsn", text(template))]));
+    let mut commands = vec![add("inside", "pages/home.dsn#home", Some("form"))];
+    for (field, label) in [("email", "Email"), ("password", "Password")] {
+        commands.push(add("inside", form, Some(field)));
+        commands.push(set(
+            &format!("{form}/{field}@structure.instance"),
+            object(vec![("$desen", text("field"))]),
+        ));
+        commands.push(set(&format!("{form}/{field}@label"), text(label)));
+    }
+    result(&edit(&mut placed, "apply", commands));
+    let review = reviewed(&mut placed);
+    assert!(codes(&review).is_empty(), "{}", review.to_text());
+}
+
+#[test]
+fn authoring_review_finds_a_new_subtree_that_writes_out_a_template() {
+    let template =
+        "thing card\n  structure.template: true\n\n  thing caption\n    content.text.value: \"Label\"\n";
+    let mut session = Session::new();
+    result(&open(&mut session, vec![("templates/card.dsn", text(template))]));
+    result(&edit(
+        &mut session,
+        "apply",
+        vec![
+            add("inside", "pages/home.dsn#home", Some("notice")),
+            add("inside", "pages/home.dsn#home/notice", Some("caption")),
+            set("pages/home.dsn#home/notice/caption@content.text.value", text("Saved")),
+        ],
+    ));
+    let review = reviewed(&mut session);
+    assert_eq!(codes(&review), ["template-match"], "{}", review.to_text());
+    let finding = &findings(&review)[0];
+    assert_eq!(finding.get("identity"), Some(&text("pages/home.dsn#home/notice")));
+    assert_eq!(finding.get("related"), Some(&Json::Array(vec![text("templates/card.dsn#card")])));
+    assert_eq!(review.get("blocking"), Some(&Json::Bool(true)));
+}
+
+#[test]
+fn authoring_review_blocks_new_constant_spread_but_not_data_spread() {
+    let badge = "pages/home.dsn#home/badge";
+    let mut session = Session::new();
+    result(&open(&mut session, Vec::new()));
+    result(&edit(
+        &mut session,
+        "apply",
+        vec![
+            add("inside", "pages/home.dsn#home", Some("badge")),
+            set(
+                &format!("{badge}@structure.spread"),
+                object(vec![("$desen", text("{ appearance.fill.color: #FFFFFF }"))]),
+            ),
+        ],
+    ));
+    let review = reviewed(&mut session);
+    assert_eq!(codes(&review), ["literal-spread"], "{}", review.to_text());
+    let finding = &findings(&review)[0];
+    assert_eq!(finding.get("identity"), Some(&text(&format!("{badge}@structure.spread"))));
+    assert!(finding.to_text().contains("D2113"), "{}", finding.to_text());
+
+    let mut data = Session::new();
+    result(&open(&mut data, Vec::new()));
+    result(&edit(
+        &mut data,
+        "apply",
+        vec![
+            add("inside", "pages/home.dsn#home", Some("badge")),
+            set(&format!("{badge}@state.local"), object(vec![("$desen", text("{ $props: map<any> = {} }"))])),
+            set(&format!("{badge}@structure.spread"), object(vec![("$desen", text("$props"))])),
+        ],
+    ));
+    let review = reviewed(&mut data);
+    assert!(codes(&review).is_empty(), "{}", review.to_text());
+}
+
+/// A page whose `badge` already writes constants as a literal spread map
+/// (D2113), and whose two cards already share one structure.
+const REVIEWED_PAGE: &str = "page home\nthing home\n  geometry.size.width: 320\n  geometry.size.height: 240\n  structure.screen: true\n\n  thing list\n    thing first\n      thing caption\n        content.text.value: \"One\"\n\n    thing second\n      thing caption\n        content.text.value: \"Two\"\n\n    thing badge\n      structure.spread: { appearance.fill.color: #FFFFFF, content.text.value: \"Hi\" }\n\n  thing panel\n";
+
+fn open_reviewed(session: &mut Session) {
+    let files = object(vec![("package.dsn", text(MANIFEST)), ("pages/home.dsn", text(REVIEWED_PAGE))]);
+    result(&call(session, "open", vec![("files", files)]));
+    let check = result(&call(session, "check", Vec::new())).to_text();
+    assert!(check.contains("D2113"), "{check}");
+    assert!(codes(&reviewed(session)).is_empty());
+}
+
+fn rename(target: &str, name: &str) -> Json {
+    object(vec![("op", text("rename")), ("target", text(target)), ("name", text(name))])
+}
+
+#[test]
+fn authoring_review_keeps_a_baseline_spread_only_while_its_map_is_unchanged() {
+    let spread = "pages/home.dsn#home/list/badge@structure.spread";
+    let mut session = Session::new();
+    open_reviewed(&mut session);
+    result(&edit(
+        &mut session,
+        "apply",
+        vec![set("pages/home.dsn#home@geometry.size.width", Json::Number(480.0))],
+    ));
+    let review = reviewed(&mut session);
+    assert!(codes(&review).is_empty(), "{}", review.to_text());
+
+    for map in [
+        "{ appearance.fill.color: #FFFFFF, content.text.value: \"Hi\", appearance.border.radius.top: 4 }",
+        "{ appearance.fill.color: #000000, content.text.value: \"Hi\" }",
+        "{ appearance.fill.color: #FFFFFF }",
+    ] {
+        let mut session = Session::new();
+        open_reviewed(&mut session);
+        result(&edit(&mut session, "apply", vec![set(spread, object(vec![("$desen", text(map))]))]));
+        let check = result(&call(&mut session, "check", Vec::new())).to_text();
+        assert!(check.contains("D2113"), "{map}: {check}");
+        let review = reviewed(&mut session);
+        assert_eq!(codes(&review), ["literal-spread"], "{map}: {}", review.to_text());
+        assert_eq!(findings(&review)[0].get("identity"), Some(&text(spread)), "{map}");
+        assert_eq!(review.get("blocking"), Some(&Json::Bool(true)), "{map}");
+    }
+}
+
+#[test]
+fn authoring_review_follows_baseline_nodes_through_page_and_ancestor_moves() {
+    let moved = object(vec![
+        ("op", text("move")),
+        ("target", text("pages/home.dsn#home/list")),
+        ("placement", object(vec![("at", text("inside")), ("target", text("pages/home.dsn#home/panel"))])),
+    ]);
+    for commands in [
+        vec![rename("pages/home.dsn", "main")],
+        vec![rename("pages/home.dsn#home/list", "items")],
+        vec![moved],
+        vec![rename("pages/home.dsn#home/list", "items"), rename("pages/home.dsn", "main")],
+    ] {
+        let mut session = Session::new();
+        open_reviewed(&mut session);
+        let changed = edit(&mut session, "apply", commands.clone());
+        result(&changed);
+        let review = reviewed(&mut session);
+        assert!(codes(&review).is_empty(), "{}: {}", Json::Array(commands).to_text(), review.to_text());
+    }
+}
+
+#[test]
+fn authoring_review_follows_moves_accepted_through_preview_and_completion() {
+    let mut session = Session::new();
+    open_reviewed(&mut session);
+    let revision = session.revision().unwrap();
+    let completed = call(
+        &mut session,
+        "complete",
+        vec![
+            ("expected_revision", text(&revision)),
+            ("input", text("<name>")),
+            ("text", text("main")),
+            ("query", object(vec![("name", text("rename-name")), ("target", text("pages/home.dsn"))])),
+        ],
+    );
+    let token = result(&completed).get("proposal").unwrap().clone();
+    result(&call(&mut session, "apply", vec![("expected_revision", text(&revision)), ("proposal", token)]));
+    let previewed = edit(&mut session, "preview", vec![rename("pages/main.dsn#home/list", "items")]);
+    let token = result(&previewed).get("proposal").unwrap().clone();
+    let revision = session.revision().unwrap();
+    result(&call(&mut session, "apply", vec![("expected_revision", text(&revision)), ("proposal", token)]));
+    assert!(
+        source(result(&call(&mut session, "inspect", Vec::new())), "pages/main.dsn").contains("thing items")
+    );
+    let review = reviewed(&mut session);
+    assert!(codes(&review).is_empty(), "{}", review.to_text());
+}
+
+#[test]
+fn authoring_review_still_groups_new_duplicates_beside_renamed_ones() {
+    let form = "pages/main.dsn#home/form";
+    let mut session = Session::new();
+    open_reviewed(&mut session);
+    result(&edit(&mut session, "apply", vec![rename("pages/home.dsn", "main")]));
+    let mut commands = vec![add("inside", "pages/main.dsn#home", Some("form"))];
+    for (field, label) in [("email", "Email"), ("password", "Password")] {
+        commands.push(add("inside", form, Some(field)));
+        commands.push(add("inside", &format!("{form}/{field}"), Some("caption")));
+        commands.push(set(&format!("{form}/{field}/caption@content.text.value"), text(label)));
+    }
+    result(&edit(&mut session, "apply", commands));
+    let review = reviewed(&mut session);
+    assert_eq!(codes(&review), ["repeated-structure"], "{}", review.to_text());
+    let group = &findings(&review)[0];
+    assert_eq!(group.get("identity"), Some(&text(&format!("{form}/email"))));
+    assert_eq!(group.get("related"), Some(&Json::Array(vec![text(&format!("{form}/password"))])));
+}
+
+#[test]
+fn authoring_review_does_not_take_a_reused_name_for_the_node_that_had_it() {
+    let list = "pages/home.dsn#home/list";
+    let mut session = Session::new();
+    open_reviewed(&mut session);
+    result(&edit(
+        &mut session,
+        "apply",
+        vec![
+            rename(&format!("{list}/first"), "one"),
+            rename(&format!("{list}/second"), "two"),
+            add("inside", list, Some("first")),
+            add("inside", list, Some("second")),
+        ],
+    ));
+    result(&edit(
+        &mut session,
+        "apply",
+        vec![rename(&format!("{list}/first"), "third"), rename(&format!("{list}/second"), "fourth")],
+    ));
+    let review = reviewed(&mut session);
+    assert!(codes(&review).is_empty(), "{}", review.to_text());
+}

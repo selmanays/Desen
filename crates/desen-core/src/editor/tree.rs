@@ -273,10 +273,14 @@ impl Edit {
     pub fn run(&mut self, command: &Command) -> Result<(), Rejection> {
         match command {
             Command::Open(_) | Command::Select(_) => Ok(()),
-            Command::Add(placement) => self.add(placement).map(|_| ()),
+            Command::Add(placement) => self.add(placement, None).map(|_| ()),
             Command::AddPlaced(placement, position) => {
-                let created = self.add(placement)?;
+                let created = self.add(placement, None)?;
                 self.place_root(&created, *position)
+            }
+            Command::AddNamed(placement, name, position) => {
+                let created = self.add(placement, Some(name))?;
+                position.map_or(Ok(()), |position| self.place_root(&created, position))
             }
             Command::Set(line, value) => self.set(line, value),
             Command::Remove(line) => self.remove(line),
@@ -383,9 +387,19 @@ impl Edit {
         Ok(())
     }
 
-    fn add(&mut self, placement: &Placement) -> Result<ThingRef, Rejection> {
+    fn add(&mut self, placement: &Placement, named: Option<&str>) -> Result<ThingRef, Rejection> {
         let (page, parent, index) = self.destination(placement)?;
-        let name = if let Some(parent) = &parent {
+        let name = if let Some(name) = named {
+            // An explicit name follows rename's rules: a NAME, unique among
+            // its siblings; a taken name is refused, never suffixed.
+            if !crate::syntax::lexer::is_name(name) {
+                return Err(Rejection::new(format!("`{name}` is not a name.")));
+            }
+            if self.siblings(&page, parent.as_ref())?.iter().any(|sibling| sibling == name) {
+                return Err(Rejection::new(format!("There is already a sibling named `{name}`.")));
+            }
+            name.to_string()
+        } else if let Some(parent) = &parent {
             names::thing_name(
                 tree(&self.document, parent).ok_or_else(|| missing("such thing"))?,
                 None,

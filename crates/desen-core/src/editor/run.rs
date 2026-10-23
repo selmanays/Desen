@@ -21,8 +21,8 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use super::{
-    CanvasPlacement, Command, CreateKind, Editor, LineRef, Page, Placement, Rejection, Target, ThingRef,
-    names,
+    CanvasPlacement, Command, CreateKind, Editor, IdentityMap, LineRef, Page, Placement, Rejection, Target,
+    ThingRef, names,
 };
 use crate::eval::package_map::{Unfit, has_snapshot, with_package_from, written_value};
 use crate::eval::{EvalError, EvalResult, diagnostic_value};
@@ -119,6 +119,17 @@ pub fn run_command(
     selection: Option<&Value>,
     page: Option<&Value>,
 ) -> EvalResult<(Value, u64)> {
+    run_command_traced(document, command, selection, page).map(|(result, bytes, _)| (result, bytes))
+}
+
+/// [`run_command`], and how the command moved identities (08 §6.1); a
+/// refused command moves none.
+pub(crate) fn run_command_traced(
+    document: &Value,
+    command: &Value,
+    selection: Option<&Value>,
+    page: Option<&Value>,
+) -> EvalResult<(Value, u64, IdentityMap)> {
     let (editor, source) = prepared(document)?;
     let Value::Record(original) = document else {
         return Err(EvalError::new("R7006", "The document does not fit `desen::Package`."));
@@ -129,9 +140,9 @@ pub fn run_command(
     let page = optional_text(page, "page")?;
     let editor = selected(opened(editor, page), selection);
     let applied =
-        read(&command, editor.document()).and_then(|command| Ok((editor.apply(&command)?, command)));
-    let (document, page, selection, refusal) = match applied {
-        Ok((next, command)) => {
+        read(&command, editor.document()).and_then(|command| Ok((editor.apply_traced(&command)?, command)));
+    let (document, page, selection, refusal, moves) = match applied {
+        Ok(((next, moves), command)) => {
             let document = if matches!(command, Command::Open(_) | Command::Select(_)) {
                 document.clone()
             } else {
@@ -141,10 +152,11 @@ pub fn run_command(
                 remember(&document, &next, Some(next.document.clone()));
                 document
             };
-            (document, next.page().cloned(), next.selection().cloned(), None)
+            (document, next.page().cloned(), next.selection().cloned(), None, moves)
         }
         Err(refusal) => {
-            (document.clone(), editor.page().cloned(), editor.selection().cloned(), Some(refusal))
+            let (page, selection) = (editor.page().cloned(), editor.selection().cloned());
+            (document.clone(), page, selection, Some(refusal), IdentityMap::default())
         }
     };
     let (message, diagnostics) = match refusal {
@@ -158,7 +170,7 @@ pub fn run_command(
         ("refusal", message),
         ("diagnostics", Value::list(diagnostics.iter().map(diagnostic_value).collect())),
     ];
-    Ok((Value::record(fields.into_iter().map(|(k, v)| (Rc::from(k), v)).collect::<Record>()), bytes))
+    Ok((Value::record(fields.into_iter().map(|(k, v)| (Rc::from(k), v)).collect::<Record>()), bytes, moves))
 }
 
 /// A command transaction uses ordinary edits in order and checks only its final
@@ -170,6 +182,18 @@ pub fn run_commands(
     selection: Option<&Value>,
     page: Option<&Value>,
 ) -> EvalResult<(Value, u64)> {
+    run_commands_traced(document, commands, selection, page).map(|(result, bytes, _)| (result, bytes))
+}
+
+/// [`run_commands`], and how the accepted transaction moved identities,
+/// its commands' moves composed in order (08 §6.1); a refused transaction
+/// moves none.
+pub(crate) fn run_commands_traced(
+    document: &Value,
+    commands: &Value,
+    selection: Option<&Value>,
+    page: Option<&Value>,
+) -> EvalResult<(Value, u64, IdentityMap)> {
     let (editor, source) = prepared(document)?;
     let Value::Record(original) = document else {
         return Err(EvalError::new("R7006", "The document does not fit `desen::Package`."));
@@ -182,7 +206,7 @@ pub fn run_commands(
     let page = optional_text(page, "page")?;
     let editor = selected(opened(editor, page), selection);
     let mut candidate = editor.clone();
-    let mut map = super::validity::IdentityMap::default();
+    let mut map = IdentityMap::default();
     let mut written = Vec::<String>::new();
     let mut refusal = None;
     for record in records {
@@ -221,16 +245,16 @@ pub fn run_commands(
                 Some(Rejection { message: "The command transaction would add errors.".into(), diagnostics });
         }
     }
-    let (next_document, next) = if refusal.is_none() {
+    let (next_document, next, moves) = if refusal.is_none() {
         if Rc::ptr_eq(&candidate.document, &editor.document) {
-            (document.clone(), &candidate)
+            (document.clone(), &candidate, map)
         } else {
             let document = with_package_from(original, source.as_deref(), candidate.document());
             remember(&document, &candidate, Some(candidate.document.clone()));
-            (document, &candidate)
+            (document, &candidate, map)
         }
     } else {
-        (document.clone(), &editor)
+        (document.clone(), &editor, IdentityMap::default())
     };
     let (message, diagnostics) =
         refusal.map_or((Value::None, Vec::new()), |error| (Value::text(&error.message), error.diagnostics));
@@ -245,6 +269,7 @@ pub fn run_commands(
     Ok((
         Value::record(fields.into_iter().map(|(key, value)| (Rc::from(key), value)).collect::<Record>()),
         bytes,
+        moves,
     ))
 }
 
@@ -456,11 +481,17 @@ fn read(command: &Record, document: &Package) -> Result<Command, Rejection> {
         },
         "add" => {
             let placement = placement(command, "add")?;
-            if ["x", "y"].iter().any(|field| command.get(field).is_some_and(|v| !v.is_none())) {
-                Ok(Command::AddPlaced(placement, coordinates(command, "add")?))
+            let position = if ["x", "y"].iter().any(|field| command.get(field).is_some_and(|v| !v.is_none()))
+            {
+                Some(coordinates(command, "add")?)
             } else {
-                Ok(Command::Add(placement))
-            }
+                None
+            };
+            Ok(match (text(command, "name"), position) {
+                (Some(name), position) => Command::AddNamed(placement, name, position),
+                (None, Some(position)) => Command::AddPlaced(placement, position),
+                (None, None) => Command::Add(placement),
+            })
         }
         "set" => {
             Ok(Command::Set(line(command, "set")?, command.get("value").cloned().unwrap_or(Value::None)))

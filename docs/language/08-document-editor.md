@@ -691,7 +691,7 @@ Proje açmak ve yeni proje başlatmak (§8.11) dışında her editor işlemi aş
 |---|---|---|
 | `open(page)` | bir page veya template dosyası | çalışma alanını açar ve seçimi kaldırır |
 | `select(target)` | bir canvas node'u, bir belge thing'i, bir declaration node'u ya da `none` | seçimi değiştirir |
-| `add(placement)` | bir placement | satırsız bir `thing <ad>` doğurur ve onu seçer (§8.2 madde 5) |
+| `add(placement, name)` | bir placement; isteğe bağlı bir ad | satırsız bir `thing <ad>` doğurur ve onu seçer (§8.2 madde 5); ad verilirse ad kurallarına uyar, kardeşleri arasında benzersizdir ve alınmış bir ad numaralandırılmaz, komut reddedilir; ad yoksa engine'in adı (§8.7) |
 | `set(target, value)` | değer tutan bir node; bir değer | değeri yazar; node yoksa oluşturur |
 | `remove(target)` | değer tutan, var olan bir node | node'u siler |
 | `duplicate(target)` | bir thing | alt ağacının kopyasını onun hemen arkasına kardeş olarak ekler |
@@ -728,7 +728,7 @@ type Command
   placement: { at: area | inside | before | after, target: text }? // item 4; area names a page by its file
   value: any // set's value, a document value (§2)
   kind: (page | template | type | contract-type | data-member | action-member | collection)?
-  name: text? // create's and rename's name; none: the engine's name (§8.7)
+  name: text? // add's, create's and rename's name; none: the engine's name (§8.7)
   type: any // create's type node (§2.6)
   folder: (images | vectors | fonts)?
   variant: text?
@@ -875,7 +875,7 @@ Her komut parametresinin değeri, engine'in o anki belgeden ve `data.schema`'dan
    | `uses` alias'ı | pin'in package adı: `"acme/ui@2.1.0"` için `ui`; çakışırsa ya da `desen` ise `<ad>-<n>` (n ≥ 2) |
 
    n, adın tek olması gereken kapsamda tek kalan en küçük tamsayıdır (n ≥ 1). Kapsam thing'ler ve VAR adları (declaration entry'leri, `let`'ler, alias'lar) için bağımsız üst düzey alt ağaç; yeni üst düzey thing'ler için page, diğerleri için adın grubudur ([02](02-package.md) §4): bir record alanı için record'un alanları, bir symbol için kurulan union'ın üyeleri ya da `symbols p`'de p'nin package'taki değerleri, bir örnek için root'un örnekleri. Yeni bir VAR adı aynı bağımsız alt ağaçtaki hiçbir VAR adıyla aynı olmadığından görünen bir adı yeniden kullanmaz ve göründüğü yerde başka bir adla çakışmaz (D1001); sayı eki onu `$item` ve `$index`'ten de ayırır.
-2. Engine'in adı hemen yazılır ve bir seçenektir; insanın `add`'i ve diğer komutları için varsayılan budur ve hiçbir model çağrısı gerekmez. Agent çıktısında anlamlı ad politikası [agent.md](../agent.md) madde 5'tedir; ad agent modelinin kendisinden veya text model'den gelebilir. `add`'e isteğe bağlı ad alanı planlıdır ve aynı maddede izlenir. Ad yine ad kurallarına uyar ([01](01-syntax.md) §4, [02](02-package.md) §2) ve global geçerlidir (§8.4). Text model'in asıl işi görünen metinlerdir (§8.6 madde 9).
+2. Engine'in adı hemen yazılır ve bir seçenektir; insanın `add`'i ve diğer komutları için varsayılan budur ve hiçbir model çağrısı gerekmez. Agent çıktısında anlamlı ad politikası [agent.md](../agent.md) madde 5'tedir; ad agent modelinin kendisinden veya text model'den gelebilir. Agent `add`'in ad alanını kullanır (§8.3). Ad yine ad kurallarına uyar ([01](01-syntax.md) §4, [02](02-package.md) §2) ve global geçerlidir (§8.4). Text model'in asıl işi görünen metinlerdir (§8.6 madde 9).
 
    **Yeniden adlandırma.** `rename`'de engine'in adı, node'un türü için madde 1'in ürettiği addır; n hesaplanırken node'un kendi adı yok sayılır. Ad şimdiki addan farklıysa sunulur (§8.5): `thing-1`'e `thing-1` sunulmaz ve ad sorusunda yalnız anlamlı ad kalır (madde 2); `button` instance'ı olan bir `thing-1`'e `button-1` sunulur. Örtük `$item` ve `$index`'in engine adı kendileridir ve sunulmaz.
 3. **Etiketler.** İnsanın okuduğu etiket `identity.metadata`'nın `label` anahtarındadır. Tasarımcı bir thing'e ad kurallarına uymayan bir ad verdiğinde editor metni etiket olarak yazar ve ad olarak slug'ını kullanır:

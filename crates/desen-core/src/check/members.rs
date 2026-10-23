@@ -99,6 +99,11 @@ pub(crate) fn is_declaration_value(value: &Value) -> bool {
     )
 }
 
+/// The leaves a line or spread key of `entry` sets (schema/00 §7.4).
+fn leaves_of(entry: &'static SchemaEntry) -> &'static [&'static str] {
+    if entry.covers.is_empty() { std::slice::from_ref(&entry.path) } else { entry.covers }
+}
+
 fn is_record_literal(value: &Value) -> bool {
     matches!(value, Value::Record(_)) || matches!(value.as_node(), Some(Node::Record { .. }))
 }
@@ -607,10 +612,12 @@ impl Checker<'_> {
 
     /// A literal `structure.spread` map, or an expression (03 §9).
     fn spread(&mut self, value: &Value, cx: &Cx) {
-        let entries: Vec<(Rc<str>, Value)> = match value {
-            Value::Record(record) => record.entries().to_vec(),
+        // The entries themselves, not copies: a diagnostic finds a value's
+        // printed text by its address.
+        let entries: &[(Rc<str>, Value)] = match value {
+            Value::Record(record) => record.entries(),
             Value::Expr(node) => match &**node {
-                Node::Record { entries } => entries.clone(),
+                Node::Record { entries } => entries,
                 _ => {
                     self.expr(value, Some(&Type::optional(Type::map(Type::Any))), cx);
                     return;
@@ -622,7 +629,9 @@ impl Checker<'_> {
             }
         };
         let mut covered: Vec<(&'static str, usize, Rc<str>)> = Vec::new();
-        for (key, v) in &entries {
+        // The keys that apply, with the leaves each one sets.
+        let mut keys: Vec<(&Rc<str>, &Value, &'static [&'static str])> = Vec::new();
+        for (key, v) in entries {
             let Some(entry) = schema::entry(key) else {
                 self.report("D2106", format!("`{key}` is not a path of `data.schema`."), At::Value(v));
                 continue;
@@ -655,9 +664,8 @@ impl Checker<'_> {
                     d.severity = crate::diag::Severity::Error;
                 }
             }
-            let leaves: Vec<&'static str> =
-                if entry.covers.is_empty() { vec![entry.path] } else { entry.covers.to_vec() };
-            for leaf in leaves {
+            let leaves = leaves_of(entry);
+            for &leaf in leaves {
                 let coverage = entry.covers.len().max(1);
                 if let Some((_, _, other)) = covered.iter().find(|(l, c, _)| *l == leaf && *c == coverage) {
                     self.report(
@@ -668,6 +676,81 @@ impl Checker<'_> {
                 }
                 covered.push((leaf, coverage, key.clone()));
             }
+            keys.push((key, v, leaves));
+        }
+        // Spread is for values that come from data; constants alone are
+        // property lines written as data (03 §9 item 9).
+        if !entries.is_empty() && entries.iter().all(|(_, v)| is_constant(v, true)) {
+            self.report(
+                "D2113",
+                "Every value of this `structure.spread` map is a constant, so its entries are property lines written as data; write them as lines of the thing.",
+                At::Value(value),
+            );
+        }
+        self.overridden_keys(&keys, cx.site);
+    }
+
+    /// D2114: a literal spread key whose every leaf the lines of its thing
+    /// always set never applies, since a thing's lines are stronger than
+    /// its spread (03 §9 item 10, §11.1).
+    fn overridden_keys(&mut self, keys: &[(&Rc<str>, &Value, &'static [&'static str])], site: Option<Site>) {
+        let Some(site) = site.filter(|_| !self.loose && !keys.is_empty()) else { return };
+        let Some(info) = self.model.and_then(|m| m.thing(site.tree, site.thing)) else { return };
+        // The lines that set leaves of the keys, whatever they evaluate to.
+        let mut lines: Vec<(&str, &'static [&'static str])> = Vec::new();
+        for (line, member) in &info.thing.properties {
+            let Some(entry) = schema::entry(line) else { continue };
+            let sets = match entry.class {
+                Class::Leaf | Class::ModeGroup => true,
+                Class::Group | Class::Alias => entry.shorthand.is_some(),
+                _ => false,
+            };
+            let leaves = leaves_of(entry);
+            if sets
+                && keys.iter().any(|(_, _, of)| of.iter().any(|leaf| leaves.contains(leaf)))
+                && self.never_none(&member.value)
+            {
+                lines.push((line.as_str(), leaves));
+            }
+        }
+        for (key, v, of) in keys {
+            if !of.iter().all(|leaf| lines.iter().any(|(_, leaves)| leaves.contains(leaf))) {
+                continue;
+            }
+            let by: Vec<String> = lines
+                .iter()
+                .filter(|(_, leaves)| of.iter().any(|leaf| leaves.contains(leaf)))
+                .map(|(line, _)| format!("`{line}`"))
+                .collect();
+            let (noun, verb) = if by.len() == 1 { ("line", "sets") } else { ("lines", "set") };
+            self.report(
+                "D2114",
+                format!(
+                    "`{key}` never applies: the {noun} {} of this thing always {verb} it, and a thing's lines are stronger than its spread.",
+                    by.join(", ")
+                ),
+                At::Value(v),
+            );
+        }
+    }
+
+    /// Whether a line's value is never `none` (03 §9 item 10): a literal
+    /// other than `none`, a name, a list or record literal, or a `var()` of
+    /// a collection whose type is not optional.
+    fn never_none(&mut self, value: &Value) -> bool {
+        match value {
+            Value::None => false,
+            Value::Expr(node) => match &**node {
+                Node::List { .. } | Node::Record { .. } | Node::Qualified { .. } => true,
+                Node::Variable { collection, entry } => {
+                    self.quiet += 1;
+                    let ty = self.variable(value, collection, entry);
+                    self.quiet -= 1;
+                    !self.expand(&ty).is_optional()
+                }
+                _ => false,
+            },
+            _ => true,
         }
     }
 

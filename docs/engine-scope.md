@@ -37,12 +37,12 @@ Properties panel `data.schema`'nın atanabilen her entry'sini listeler ve her sa
 - **Örnekler: `examples`.** `structure.example`'ın record ve list biçimleri vardır ([03](language/03-things.md) §6). Checker list biçimini `desen::Example` record'ları olarak kontrol eder: D3805, D3806 ve her örnek için D3804. `examples(document, root)` bir root'un örneklerinin adlarını verir ([05](language/05-expressions-types-functions.md) §15.9). `expand` `scope.example`'ı alır ve örneği [08](language/08-document-editor.md) §9.1 madde 1'deki gibi çizer: adı root'un adımına eklenir (§6.2 madde 2), argument'ları `scope.arguments`'ın, `states` ve `forced`'u scope'unkilerin altına girer. `set(structure.instance, T)` argument değerlerini T'nin ana örneğinden alır. Bir thing’in `rename`’i ve bir thing’in `move`’u örnek yollarını yeniden yazar; page’in adı değiştiğinde thing ve örnek yolları değişmez (§8.10 madde 5). State ve parameter `rename`'i bu engine'de yoktur, bu yüzden `states` key'lerindeki `$x` ve `arguments` alanları hiç yeniden yazılmaz. Desen App açık page’in her bağımsız üst düzey thing’ini, her örneği için bir `expand` ile çizer. Page yerleşimi root’un başlangıç noktasıdır; o root’un örnekleri yan yana dizilir ([08](language/08-document-editor.md) §9.5 madde 1–2, 4) ve her root için tıklanarak seçilebilen bir thing/örnek başlığı gösterilir (§9.5 madde 3).
 - **Editor komutları: `run-command` ve `run-commands`.** Tek bir `desen::Command`'ı veya atomik komut listesini core'un genel editor modeliyle uygular ([05](language/05-expressions-types-functions.md) §15.9, [08](language/08-document-editor.md) §8.1 madde 1, §8.3–§8.4): ikinci bir komut gerçeklemesi yoktur. Bu engine şunları taşır:
   - `open` ve `select` (belge thing'leri ve `none`);
-  - `add` her placement'la: `area`, `inside`, `before`, `after`;
+  - `add` her placement'la: `area`, `inside`, `before`, `after`; isteğe bağlı `name` ile (ad kuralı, kardeşler arasında benzersiz; alınmış ad reddedilir);
   - `set` ve `remove`, bir thing'in argument ve property satırlarında;
   - `move` (thing'ler), `delete` ve `rename` (thing'ler ve page'ler), `create` (`page`, `template`), üst düzey thing için `place` ve ayrı `set-entry`. Screen rolü `set(structure.screen, true)` ile verilir; Template bağımsız `templates/` tanımı olarak yaratılır.
   - `create`, `delete` ve taslakta `rename`: `type`, `contract-type`, `data-member`, `action-member`. Üye yaratılması boş sample dosyasını da yaratır. `set` ve `remove`: type alanları, key ve alias; üye parametreleri, sonuç type'ı ve desteklenen option satırları (`errors`, `progress`, `paginated`).
 
-  `page` açık page'in dosyasıdır; sonuç komuttan sonra açık olan page'i verir. `create` ve `rename` adsız verilirse engine'in adını alır ([08](language/08-document-editor.md) §8.7 madde 2).
+  `page` açık page'in dosyasıdır; sonuç komuttan sonra açık olan page'i verir. `add`, `create` ve `rename` adsız verilirse engine'in adını alır ([08](language/08-document-editor.md) §8.7 madde 2).
 
   `duplicate`, `add-asset`, `fix`, `undo` ve `redo`; `create`'in diğer kind'ları; Thing declaration entry'leri, collection ve sample içerikleri, manifest option satırları; field ve parameter `rename` işlemleri; canvas node'u ve declaration node'u seçmek henüz desteklenmez. Yayınlanmış type veya contract üyesini yeniden adlandırmak gerçek son yayın baseline'ını gerektirir; bu API baseline taşımadığı için işlem reddedilir.
 
@@ -288,7 +288,7 @@ Kodların anlamı ve seviyesi [10](language/10-diagnostics.md) §6'dadır.
 |---|---|
 | manifest | D6101, D6102, D6104–D6106 |
 | adlar, custom event'ler | D1001–D1008, D1601–D1603 |
-| path'ler ve schema | D2101–D2106, D2108, D2110–D2112 |
+| path'ler ve schema | D2101–D2106, D2108, D2110–D2114 |
 | optional'lar, `match`, `event` | D2301–D2309 |
 | type'lar | D2401–D2412 |
 | ifadeler, function'lar | D2501–D2509, D2601–D2605 |
@@ -307,7 +307,7 @@ Kodların anlamı ve seviyesi [10](language/10-diagnostics.md) §6'dadır.
 
 **Check, tek değer için (`check-value`)** ([05](language/05-expressions-types-functions.md) §15.9):
 - Panel sadece error'ları gösterir. Adlar ve package'tan gelen adaylar çözülmez ([05](language/05-expressions-types-functions.md) §15.9: okumalar, custom event'ler, asset, screen ve template adları, `alias::`, TYPENAME'ler, contract üyeleri), bu yüzden D10xx, D11xx, D16xx ve D40xx oluşmaz. Adların type'ı bilinmez; ondan doğan bir type hatası da oluşmaz, satırı yerinde `run-command` kontrol eder.
-- Oluşabilenler: tek değerdeki D0 kodları; key biçimi ve class'ı (D2101, D2102, D2104, D2701); değerin türü ve type'ı (D2106, D2108, D2110–D2112, D2301–D2308, D24xx, D2503 dışındaki D25xx, D26xx, D2704, D2707); declaration entry'leri (D2411, D3010, D3103 sadece eksik ya da bozuk key için, D3104, D3105, D3110; key'in package'ta iki kez kullanılması `check`'in işidir); D3601, D3701, D3702, D6203.
+- Oluşabilenler: tek değerdeki D0 kodları; key biçimi ve class'ı (D2101, D2102, D2104, D2701); değerin türü ve type'ı (D2106, D2108, D2110–D2113, D2301–D2308, D24xx, D2503 dışındaki D25xx, D26xx, D2704, D2707); declaration entry'leri (D2411, D3010, D3103 sadece eksik ya da bozuk key için, D3104, D3105, D3110; key'in package'ta iki kez kullanılması `check`'in işidir); D3601, D3701, D3702, D6203.
 - Panel atanabilen her entry'yi listelediği için D2108 bütün biçimler için gerekir: chord'lar, input mask'ları, SVG path data, URL'ler, keyframe'ler, aralıklar.
 - Bilinen sınırlar: bu engine'in taşımadığı bir function'ın (Launch ve determinizm'deki R7403 listesi) sabit çağrısı check sırasında değerlendirilmez ([05](language/05-expressions-types-functions.md) §5.9 madde 2); onun için D2605 oluşmaz. Bir bağımlılık adı (`alias::name`) içeren sabit de değerlendirilmez. Yerleşim kuralları package olmadan bilinemez (örneğin `navigation.route` ve `system.window.title` için D3401); bu değerler saklanır ve etkisiz kalır. Keyed path'ler ve filter argument'ı olan event'ler key satırlarıyla yazılır ([schema/00](language/schema/00-model.md) §17 madde 3).
 

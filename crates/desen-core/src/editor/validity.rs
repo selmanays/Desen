@@ -75,19 +75,41 @@ impl IdentityMap {
         self.moves.push((from, to));
     }
 
-    /// Composes successive edits, retaining the original identities of errors.
+    /// Composes successive edits: an identity goes where this edit and
+    /// then `next` take it. A name `next` reuses after this edit moved or
+    /// deleted its node names a new node, so `next`'s moves of it never
+    /// take the original node's identity.
     pub fn then(&mut self, next: &IdentityMap) {
-        for (_, to) in &mut self.moves {
-            *to = to.as_ref().and_then(|identity| next.map(identity));
+        let mut moves = Vec::with_capacity(self.moves.len() + next.moves.len());
+        for (from, to) in &self.moves {
+            moves.push((from.clone(), to.as_ref().and_then(|identity| next.map(identity))));
+            let Some(to) = to else { continue };
+            // `next` moving a node inside this move's result moves the node
+            // that came from there, unless a closer move of this edit took it.
+            for (inner, image) in &next.moves {
+                let Some(rest) = inner.strip_prefix(to.as_str()) else { continue };
+                if rest.is_empty() || !within(inner, to) {
+                    continue;
+                }
+                let origin = format!("{from}{rest}");
+                if self.taking(&origin).is_some_and(|(by, _)| by == from) {
+                    moves.push((origin, image.clone()));
+                }
+            }
         }
-        self.moves.extend(next.moves.iter().cloned());
+        // `next`'s other moves take the identities this edit left in place.
+        moves.extend(next.moves.iter().filter(|(from, _)| self.taking(from).is_none()).cloned());
+        self.moves = moves;
+    }
+
+    /// The move that takes `identity`: the closest prefix it is within.
+    fn taking(&self, identity: &str) -> Option<&(String, Option<String>)> {
+        self.moves.iter().filter(|(from, _)| within(identity, from)).max_by_key(|(from, _)| from.len())
     }
 
     /// Where `identity` is after the command; `None` when it was deleted.
     pub fn map(&self, identity: &str) -> Option<String> {
-        let found =
-            self.moves.iter().filter(|(from, _)| within(identity, from)).max_by_key(|(from, _)| from.len());
-        match found {
+        match self.taking(identity) {
             None => Some(identity.to_string()),
             Some((_, None)) => None,
             Some((from, Some(to))) => Some(format!("{to}{}", identity.get(from.len()..).unwrap_or(""))),

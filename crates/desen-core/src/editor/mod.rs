@@ -55,8 +55,10 @@ pub use controls::value_controls;
 pub use cover::constant as cover_constant;
 pub use facet::{Input, InputKind};
 pub use run::{run_command, run_commands};
+pub(crate) use run::{run_command_traced, run_commands_traced};
 
-use validity::{Errors, IdentityMap};
+use validity::Errors;
+pub(crate) use validity::IdentityMap;
 
 /// The kind of source open for editing; a template is not a page document.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -263,6 +265,9 @@ pub enum Command {
     Add(Placement),
     /// Adds an independent root at its authored workspace coordinates in one edit.
     AddPlaced(Placement, CanvasPlacement),
+    /// `add` with an explicit name (08 §8.3): the thing is made under that
+    /// name instead of the engine's, optionally at workspace coordinates.
+    AddNamed(Placement, String, Option<CanvasPlacement>),
     /// Writes a line's value, making the line when it is missing.
     Set(LineRef, Value),
     /// Removes an existing line.
@@ -504,14 +509,20 @@ impl Editor {
     /// it names a missing or read-only target, or the checker reports a new
     /// error in the nodes it wrote (a hole, D6203, excepted).
     pub fn apply(&self, command: &Command) -> Result<Editor, Rejection> {
+        self.apply_traced(command).map(|(editor, _)| editor)
+    }
+
+    /// [`Editor::apply`], and how the command moved identities (08 §6.1).
+    pub(crate) fn apply_traced(&self, command: &Command) -> Result<(Editor, IdentityMap), Rejection> {
         let outcome = self.run(command)?;
         let Some(document) = outcome.document else {
-            return Ok(Editor {
+            let editor = Editor {
                 document: self.document.clone(),
                 page: outcome.page,
                 selection: outcome.selection,
                 errors: self.errors.clone(),
-            });
+            };
+            return Ok((editor, outcome.map));
         };
         let errors = Errors::of(&document);
         let local: Vec<Diagnostic> = errors
@@ -526,7 +537,9 @@ impl Editor {
                 diagnostics: local,
             });
         }
-        Ok(Editor { document: Rc::new(document), page: outcome.page, selection: outcome.selection, errors })
+        let editor =
+            Editor { document: Rc::new(document), page: outcome.page, selection: outcome.selection, errors };
+        Ok((editor, outcome.map))
     }
 
     /// The options of one question (08 §8.5), in a fixed order.

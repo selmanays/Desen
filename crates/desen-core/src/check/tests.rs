@@ -178,6 +178,118 @@ fn line_values() {
     );
 }
 
+/// 03 §9 item 9: a literal spread map whose every value is a constant is
+/// property lines written as data, a D2113 warning; a spread whose values
+/// come from data is not.
+#[test]
+fn constant_spread_maps_are_lines_written_as_data() {
+    clean_home("  state.local: { $props: map<any> = {} }\n  structure.spread: $props\n");
+    clean_home(
+        "  state.local: { $color = #FF0000 }\n  \
+         structure.spread: { appearance.fill.color: $color, content.text.value: \"Hi\" }\n",
+    );
+    clean_home("  structure.spread: {}\n");
+    let body = home("  structure.spread: { appearance.fill.color: #FFFFFF, content.text.value: \"Hi\" }\n");
+    let constants = run(&[("screens/home.dsn", body.as_str())]);
+    let codes: Vec<&str> = constants.iter().map(|d| d.code).collect();
+    assert_eq!(codes, ["D2113"], "{}", show(&constants));
+    assert_eq!(constants[0].severity, Severity::Warning);
+    assert_eq!(constants[0].identity.as_deref(), Some("pages/home.dsn#home@structure.spread"));
+    // `var()` and constant calls are constants (05 §5.9).
+    expect(
+        "D2113",
+        &[
+            (
+                "screens/home.dsn",
+                "thing home\n  structure.spread: { appearance.fill.color: var(color.ink) }\n",
+            ),
+            ("variables/color.dsn", "variables color: color\n  ink: #111111\n"),
+        ],
+    );
+    expect_home("D2113", "  structure.spread: { appearance.fill.color: rgb(13, 153, 255) }\n");
+    // `check-value` sees the same map (05 §15.9).
+    assert_eq!(value_codes("structure.spread", "{ appearance.fill.color: #FFFFFF }"), ["D2113"]);
+}
+
+/// 03 §9 item 10: a key of a literal spread map whose every leaf the lines
+/// of the same layer always set never applies, a D2114 warning (§11.1). A
+/// line that can be `none` falls through to the key (§11.2), and a line
+/// that sets only some of the key's leaves leaves the others to it.
+#[test]
+fn spread_keys_that_lines_always_set_never_apply() {
+    clean_home(
+        "  appearance.fill.color: $dark ? #000000 : none\n  state.local: { $dark = false, $c = #FF0000 }\n  \
+         structure.spread: { appearance.fill.color: $c }\n",
+    );
+    clean_home(
+        "  layout.distribution.padding.top: 4\n  state.local: { $n = 8 }\n  \
+         structure.spread: { layout.distribution.padding: $n }\n",
+    );
+    let body = home(
+        "  appearance.fill.color: #000000\n  state.local: { $c = #FF0000 }\n  \
+         structure.spread: { appearance.fill.color: $c }\n",
+    );
+    let overridden = run(&[("screens/home.dsn", body.as_str())]);
+    let codes: Vec<&str> = overridden.iter().map(|d| d.code).collect();
+    assert_eq!(codes, ["D2114"], "{}", show(&overridden));
+    let d = &overridden[0];
+    assert_eq!(d.severity, Severity::Warning);
+    assert_eq!(d.identity.as_deref(), Some("pages/home.dsn#home@structure.spread"));
+    // At the key's value, `$c`.
+    let l = d.location.unwrap();
+    assert_eq!((l.end_line, l.end_column - l.column), (l.line, 2));
+    // Rank comes before coverage (§11.3 item 1), and several lines can
+    // set a group key's leaves together.
+    expect_home(
+        "D2114",
+        "  layout.distribution.padding: 8\n  state.local: { $n = 4 }\n  \
+         structure.spread: { layout.distribution.padding.top: $n }\n",
+    );
+    expect_home(
+        "D2114",
+        "  layout.distribution.padding.horizontal: 8\n  layout.distribution.padding.vertical: 4\n  \
+         state.local: { $n = 4 }\n  structure.spread: { layout.distribution.padding: $n }\n",
+    );
+    let both = run(&[(
+        "screens/home.dsn",
+        "thing home\n  appearance.fill.color: #000000\n  structure.spread: { appearance.fill.color: #FFFFFF }\n",
+    )]);
+    let codes: Vec<&str> = both.iter().map(|d| d.code).collect();
+    assert_eq!(codes, ["D2113", "D2114"], "{}", show(&both));
+    // A `var()` is never `none` when its collection's type is not optional.
+    let token_line = |ty: &str| {
+        run(&[
+            (
+                "screens/home.dsn",
+                "thing home\n  appearance.fill.color: var(color.ink)\n  state.local: { $c = #FF0000 }\n  \
+                 structure.spread: { appearance.fill.color: $c }\n",
+            ),
+            ("variables/color.dsn", &format!("variables color: {ty}\n  ink: #111111\n")),
+        ])
+    };
+    let solid = token_line("color");
+    assert!(solid.iter().any(|d| d.code == "D2114"), "{}", show(&solid));
+    let optional = token_line("color?");
+    assert!(!optional.iter().any(|d| d.code == "D2114" || d.is_error()), "{}", show(&optional));
+    // Only lines of the same layer: an instance's spread is stronger than
+    // its template root's lines, the root's own spread is not.
+    let layers = run(&[
+        (
+            "screens/home.dsn",
+            "thing home\n  state.local: { $c = #FF0000 }\n\n  thing tag\n    structure.instance: chip\n    \
+             structure.spread: { appearance.fill.color: $c }\n",
+        ),
+        (
+            "templates/chip.dsn",
+            "thing chip\n  appearance.fill.color: #000000\n  structure.template: true\n  \
+             structure.parameters: { $tint: color = #FF0000 }\n  structure.spread: { appearance.fill.color: $tint }\n",
+        ),
+    ]);
+    assert!(!layers.iter().any(Diagnostic::is_error), "{}", show(&layers));
+    let files: Vec<&str> = layers.iter().filter(|d| d.code == "D2114").map(|d| d.file.as_str()).collect();
+    assert_eq!(files, ["templates/chip.dsn"], "{}", show(&layers));
+}
+
 #[test]
 fn screen_root_sizes_reject_fill_through_their_contextual_type() {
     for key in ["geometry.size", "geometry.size.width", "geometry.size.height"] {

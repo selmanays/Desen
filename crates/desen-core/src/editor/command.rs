@@ -14,7 +14,7 @@ pub fn command_value(command: &Command) -> Value {
     let op = match command {
         Command::Open(_) => "open",
         Command::Select(_) => "select",
-        Command::Add(_) | Command::AddPlaced(_, _) => "add",
+        Command::Add(_) | Command::AddPlaced(_, _) | Command::AddNamed(_, _, _) => "add",
         Command::Set(_, _) | Command::SetDeclaration(_, _) => "set",
         Command::Remove(_) | Command::RemoveDeclaration(_) => "remove",
         Command::Move(_, _) => "move",
@@ -37,6 +37,10 @@ pub fn command_value(command: &Command) -> Value {
         }
         Command::Add(at) | Command::AddPlaced(at, _) => {
             fields.insert(Rc::from("placement"), placement(at));
+        }
+        Command::AddNamed(at, name, _) => {
+            fields.insert(Rc::from("placement"), placement(at));
+            fields.insert(Rc::from("name"), Value::text(name));
         }
         Command::Set(line, value) => {
             fields.insert(Rc::from("target"), Value::text(&line.identity()));
@@ -79,7 +83,9 @@ pub fn command_value(command: &Command) -> Value {
         Command::CreateTyped(_, _, ty) => {
             fields.insert(Rc::from("type"), ty.clone());
         }
-        Command::AddPlaced(_, position) | Command::Place(_, position) => {
+        Command::AddPlaced(_, position)
+        | Command::Place(_, position)
+        | Command::AddNamed(_, _, Some(position)) => {
             fields.insert(Rc::from("x"), Value::Number(position.x));
             fields.insert(Rc::from("y"), Value::Number(position.y));
         }
@@ -186,6 +192,12 @@ mod tests {
             Command::Add(Placement::Before(thing("home/card"))),
             Command::Add(Placement::After(thing("home/card"))),
             Command::AddPlaced(Placement::Area(Page::new("work")), CanvasPlacement { x: -12.5, y: 24.0 }),
+            Command::AddNamed(Placement::Inside(thing("home/card")), "email-field".to_string(), None),
+            Command::AddNamed(
+                Placement::Area(Page::new("work")),
+                "sign-in".to_string(),
+                Some(CanvasPlacement { x: 40.0, y: -8.0 }),
+            ),
             Command::Set(line.clone(), Value::text("Updated")),
             Command::Remove(line),
             Command::Move(thing("home/card"), Placement::Inside(thing("home/other"))),

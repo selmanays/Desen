@@ -70,6 +70,8 @@ pub(super) static REGISTRY: &[CodeInfo] = &[
     CodeInfo { code: "D2110", severity: Severity::Error, stage: Stage::Check, meaning: "A static leaf set through `structure.spread` or by a value that is not a constant." },
     CodeInfo { code: "D2111", severity: Severity::Error, stage: Stage::Check, meaning: "A record literal on a non-record leaf whose keys name sibling leaves." },
     CodeInfo { code: "D2112", severity: Severity::Error, stage: Stage::Check, meaning: "`none` as the whole value of a property or argument line." },
+    CodeInfo { code: "D2113", severity: Severity::Warning, stage: Stage::Check, meaning: "A literal `structure.spread` map that has entries and whose values are all constants: property lines written as data, which belong on the thing as its own lines." },
+    CodeInfo { code: "D2114", severity: Severity::Warning, stage: Stage::Check, meaning: "A key of a literal `structure.spread` map that never applies, because lines of the same layer whose value is never `none` set every leaf it covers." },
     CodeInfo { code: "D2201", severity: Severity::Error, stage: Stage::Check, meaning: "A variable cycle." },
     CodeInfo { code: "D2202", severity: Severity::Error, stage: Stage::Check, meaning: "One axis declared with different modes within one package." },
     CodeInfo { code: "D2203", severity: Severity::Error, stage: Stage::Check, meaning: "A collection type that is not allowed." },

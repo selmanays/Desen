@@ -2132,6 +2132,69 @@ fn atomic_command_batches_keep_checker_refusals_as_separate_drafts() {
 }
 
 #[test]
+fn named_add_makes_the_thing_under_its_name_in_one_atomic_batch() {
+    let folder = crate::syntax::folder::read_folder(
+        vec![(
+            "package.dsn".into(),
+            Content::Text(Rc::from(
+                "desen 1\n\npackage acme/named\n  version: \"0.0.0\"\n  engine: \"1.0\"\n",
+            )),
+        )],
+        &[],
+    );
+    let document = crate::eval::package_map::package_value(&folder);
+    let make = |fields: Vec<(&str, Value)>| {
+        Value::record(fields.into_iter().map(|(key, value)| (Rc::from(key), value)).collect())
+    };
+    let add = |at: &str, target: &str, name: &str| {
+        make(vec![
+            ("op", Value::symbol("add")),
+            ("placement", make(vec![("at", Value::symbol(at)), ("target", Value::text(target))])),
+            ("name", Value::text(name)),
+        ])
+    };
+    let create = make(vec![
+        ("op", Value::symbol("create")),
+        ("kind", Value::symbol("page")),
+        ("name", Value::text("sign-in")),
+    ]);
+    let set = make(vec![
+        ("op", Value::symbol("set")),
+        ("target", Value::text("pages/sign-in.dsn#form/email-field@content.text.value")),
+        ("value", Value::text("Email")),
+    ]);
+    let commands = Value::list(vec![
+        create.clone(),
+        add("area", "pages/sign-in.dsn", "form"),
+        add("inside", "pages/sign-in.dsn#form", "email-field"),
+        set,
+    ]);
+    let (result, _) = run_commands(&document, &commands, None, None).unwrap();
+    let Value::Record(result) = result else { panic!("receipt") };
+    assert_eq!(result.get("refusal"), Some(&Value::None));
+    assert_eq!(result.get("selection"), Some(&Value::text("pages/sign-in.dsn#form/email-field")));
+    let written = crate::eval::package_map::written_value(result.get("document").unwrap()).unwrap();
+    let page = &written.package.pages["sign-in"];
+    let form = page.trees[0].root().unwrap();
+    assert_eq!(form.name, "form");
+    let field = page.trees[0].get(form.children[0]).unwrap();
+    assert_eq!(field.name, "email-field");
+
+    // A taken sibling name and a non-name are refused; nothing is suffixed.
+    for name in ["form", "Email field"] {
+        let commands = Value::list(vec![
+            create.clone(),
+            add("area", "pages/sign-in.dsn", "form"),
+            add("area", "pages/sign-in.dsn", name),
+        ]);
+        let (refused, _) = run_commands(&document, &commands, None, None).unwrap();
+        let Value::Record(refused) = refused else { panic!("receipt") };
+        assert!(!refused.get("refusal").unwrap().is_none(), "`{name}` must be refused");
+        assert_eq!(refused.get("document"), Some(&document));
+    }
+}
+
+#[test]
 fn atomic_command_batches_follow_created_selection_through_later_rename() {
     let folder = crate::syntax::folder::read_folder(
         vec![(

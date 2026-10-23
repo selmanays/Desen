@@ -59,6 +59,7 @@ Bir isteğin byte bütçesi `capabilities.max_request_bytes` ile bildirilir; mev
 | `builder-finish` | `expected_revision` ve `builder`; tamamlanmış değeri aynı önizleme/Apply akışına verir |
 | `preview` | Sürüm korumalı komutların aday snapshot'ını ve tek kullanımlık son öneri token'ını üretir |
 | `apply` | Sürüm korumalı komutları veya önizlenen önerinin tam adayını kabul eder |
+| `review` | Açılıştaki belgeden kabul edilmiş belgeye olan değişikliğin [yapısal incelemesi](#yapısal-inceleme); salt okumadır |
 
 İşlemler yalnız `capabilities.methods` içinde ilan edildiklerinde kullanılabilir. `value_builder: "typed-partial"`, tam §8.6 desteği değildir. Dilde veya schema'da bir yapının bulunması, bu engine'de çalıştığını ya da API'da oluşturulabildiğini göstermez.
 
@@ -95,6 +96,23 @@ Oturum diske Save veya kalıcı history yazmaz. Aktif editor'e bağlayan host, i
 Rust host, son kabul edilmiş komut işlemini `Session::take_applied_transaction()` ile bir kez alabilir. `CommandTransaction`, tam `commands` listesi, komuta verilen `page`/`selection` bağlamı ve `atomic` değerini taşır; bu bir JSON method'u veya kalıcı history değildir. `complete` ve `builder-finish` önerilerinin kaydı yalnız gerçek `apply` sonrasında alınır. Başarılı no-op veya yalnız bağlam işlemi de kaydedilir; preview ve retler son kaydı değiştirmez, başarılı `open` temizler. Bellekte yalnız son kayıt tutulur.
 
 `editor::command_value` Rust komutunu ortak komut record'una çevirir. `CommandTransaction::to_json()` değer kaynaklarını `$desen`, gerçek type node'larını `$type` etiketiyle taşır; böylece symbol/text ve type ayrımı tekrar girişte korunur. Runner'ın kullanmadığı düz `type` verisi JSON verisi olarak kalır ve tekrar type olarak parse edilmez. Bu kayıt, revision kontrolünün veya açık belge sahibinin yerine geçmez.
+
+## Yapısal inceleme
+
+`review` alan almaz ve belgeyi değiştirmez. Taban, oturumun başarılı `open` ile açtığı belgedir. İnceleme tabandan kabul edilmiş belgeye olan değişikliği ve o zamandan beri kabul edilmiş komut kayıtlarını okur. Cevap `{findings:[{code,identity,related,message,blocking}],blocking}` biçimindedir; bulgu bir node göstermiyorsa `identity` null'dır. Rust host aynı işlevi `authoring::review(provenance, after, commands)` ile çağırır.
+
+Oturum tabanı bir `Provenance` olarak tutar: taban belge ve sonraki her kabul edilmiş işlemin identity taşımaları ([08](language/08-document-editor.md) §6.1). Doğrudan `apply`, preview token'ı, `complete` ve `builder-finish` aynı birleştirmeyi kullanır; önerinin taşıması token'ıyla saklanır, ret ve preview tabanı değiştirmez. Kendisi, bir atası veya page'i yeniden adlandırılan ya da taşınan taban node'u yeni değildir. Taşınan veya silinen bir node'un adını sonradan alan node ise yenidir. Rust host bu değeri `Session::provenance()` ile okur; `mapped_things()` taban thing'lerinin bugünkü identity'leridir.
+
+Bulgular yalnız yapısaldır; thing adı, rolü, page adı veya örnek içerik test edilmez:
+
+- `unnamed-add`: `name` alanı olmayan bir `add` veya `create` kaydı. Identity `add`'in placement hedefidir.
+- `literal-spread`: tabanda olmayan bir D2113 veya D2114 uyarısı ([03](language/03-things.md) §9). Taban uyarısı yalnız aynı kod ve mesajla, node'unun `Provenance` ile eşlenen identity'sinde ve uyarının satırının değeri değişmeden durduğunda eski sayılır. Değer canonical biçimiyle karşılaştırılır: uyarı veren map'te bir değeri değiştirmek, key eklemek veya çıkarmak yeni bulgudur.
+- `template-match`: yeni bir alt ağaç, bir template root'unun yapısını instance olmadan yazar. Template'in tanım satırları (`structure.template`, `structure.parameters`, `structure.example`) karşılaştırmaya girmez; `related` template'tir.
+- `repeated-structure`: aynı yapıdaki iki veya daha fazla yeni alt ağaç. `related` grubun diğer üyeleridir; mesaj, farklı yaprakları parameter olarak taşıyan bir template önerir.
+
+İki yapı, satır key'leri, metin olmayan değerleri ve çocuklarının yapıları sırayla eşitse eşittir. Metin değerleri parameter olabileceği için farklı olabilir; adlar yapıya girmez. Aday alt ağaç yenidir (hiçbir taban thing'inin görüntüsü değildir), instance veya template root değildir ve instance olmayan en az bir çocuğu vardır: çocuklarının hepsi instance olan alt ağaç parçalarını zaten yeniden kullanır. Bulgu verilen alt ağacın içindekiler ayrıca bildirilmez. Yapılar her thing için bir kez, aşağıdan yukarı hesaplanır.
+
+Bugün bütün bulgular `blocking`'dir. `review`, agent değişiklik kümelerinin kabul temelidir; checkpoint ve Apply kabulüne bağlanması sonraki aşamadadır (planlı, [ortak agent hattı](decisions/shared-agent-pipeline.md)). Kabul edilmiş komut kayıtları bir isteğin byte bütçesi ve koleksiyon sınırı içinde tutulur. Sınır aşılırsa değişiklik bir kısmıyla incelenmez; `review` `journal-overflow` hatası verir ve yeniden `open` gerekir. Başarılı `open` tabanı, taşımaları ve kayıtları sıfırlar.
 
 ## Yapısal seçenek sorguları
 

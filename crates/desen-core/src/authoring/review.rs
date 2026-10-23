@@ -1,0 +1,461 @@
+//! The structural review of an accepted change set: the basis on which a
+//! host accepts an agent's changes (shared agent pipeline, item 6). It
+//! compares the document before the change set with the document after
+//! it and reads the accepted command records. Every finding is about the
+//! structure of commands and documents; none tests a thing's name, role,
+//! page or example content.
+//!
+//! - `unnamed-add`: an `add` or `create` record without a `name`.
+//! - `literal-spread`: a D2113 or D2114 warning the change set added.
+//! - `template-match`: a new subtree written out with the structure of a
+//!   template root instead of placing that template.
+//! - `repeated-structure`: new subtrees that share one structure, which a
+//!   template with parameters for their differing leaves would carry.
+//!
+//! The document before is a [`Provenance`]: it follows the accepted edits'
+//! renames and moves, so a baseline node at a new identity is not new.
+//! Subtree structures are interned once per thing, bottom up, so the
+//! review is linear in the things it reads.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write;
+
+use crate::base::hash::{WordMap, WordSet};
+use crate::diag::Diagnostic;
+use crate::editor::{IdentityMap, LineRef};
+use crate::syntax::document::{Package, Thing, ThingId, ThingTree};
+use crate::syntax::format_value;
+use crate::value::{Record, Value};
+
+/// The checker's warnings for constants written as spread data (03 §9
+/// items 9 and 10).
+const SPREAD: [&str; 2] = ["D2113", "D2114"];
+
+/// Lines only a template definition carries; a placed copy never does.
+const DEFINITION: [&str; 3] = ["structure.template", "structure.parameters", "structure.example"];
+
+/// How many differing leaves a `repeated-structure` message names.
+const LEAVES_SHOWN: usize = 8;
+
+/// One finding of [`review`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Finding {
+    pub code: &'static str,
+    /// The node the finding is about; for `unnamed-add`, an `add`'s
+    /// placement target, and none for a `create`.
+    pub identity: Option<String>,
+    /// The other nodes it is about: the rest of a group, or the template.
+    pub related: Vec<String>,
+    pub message: String,
+    /// Whether an agent's change set with this finding is not accepted.
+    pub blocking: bool,
+}
+
+/// Where the nodes of an accepted document came from: its baseline, the
+/// document a session opened, and how every edit accepted since moved the
+/// baseline's identities (08 §6.1). A renamed or moved baseline node is
+/// the same node at its new identity; a thing no baseline thing became is
+/// new.
+#[derive(Debug, Clone)]
+pub struct Provenance {
+    baseline: Package,
+    moves: IdentityMap,
+}
+
+impl Provenance {
+    /// A baseline no accepted edit has moved yet.
+    pub fn new(baseline: Package) -> Self {
+        Provenance { baseline, moves: IdentityMap::default() }
+    }
+
+    pub fn baseline(&self) -> &Package {
+        &self.baseline
+    }
+
+    /// Follows one more accepted edit, which moved identities by `moves`.
+    pub(crate) fn follow(&mut self, moves: &IdentityMap) {
+        self.moves.then(moves);
+    }
+
+    /// Where the baseline node `identity` is now; `None` once an accepted
+    /// edit deleted it.
+    pub fn image(&self, identity: &str) -> Option<String> {
+        self.moves.map(identity)
+    }
+
+    /// The baseline's things, by their identities now; every other thing of
+    /// the accepted document is new.
+    pub fn mapped_things(&self) -> WordSet<String> {
+        self.baseline
+            .source_trees()
+            .flat_map(|(file, tree)| walk(&file, tree))
+            .filter_map(|(_, _, identity)| self.image(&identity))
+            .collect()
+    }
+}
+
+/// Reviews the change from `provenance`'s baseline to `after` made by
+/// `commands`, the accepted `desen::Command` records in order.
+pub fn review(provenance: &Provenance, after: &Package, commands: &[Value]) -> Vec<Finding> {
+    let mut findings = unnamed(commands);
+    findings.extend(spread(provenance, after));
+    findings.extend(structures(provenance, after));
+    findings
+}
+
+fn word(record: &Record, field: &str) -> Option<String> {
+    match record.get(field) {
+        Some(Value::Symbol(word) | Value::Text(word)) if !word.is_empty() => Some(word.to_string()),
+        _ => None,
+    }
+}
+
+fn unnamed(commands: &[Value]) -> Vec<Finding> {
+    commands
+        .iter()
+        .filter_map(|command| {
+            let Value::Record(record) = command else { return None };
+            let op = word(record, "op")?;
+            if !matches!(op.as_str(), "add" | "create") || word(record, "name").is_some() {
+                return None;
+            }
+            let identity = match record.get("placement") {
+                Some(Value::Record(placement)) => word(placement, "target"),
+                _ => None,
+            };
+            let what = word(record, "kind").map_or_else(|| op.clone(), |kind| format!("{op} of a {kind}"));
+            Some(Finding {
+                code: "unnamed-add",
+                message: format!(
+                    "This `{what}` gives no `name`, so what it makes takes the engine's name; give it a meaningful name."
+                ),
+                identity,
+                related: Vec::new(),
+                blocking: true,
+            })
+        })
+        .collect()
+}
+
+/// Where a diagnostic points: its node, or its file when it has none.
+fn place(d: &Diagnostic) -> String {
+    d.identity.clone().unwrap_or_else(|| d.file.clone())
+}
+
+/// The spread warnings of `after` that the baseline does not have. A
+/// baseline warning stays the same warning at its node's identity now,
+/// with the same code and message (a D2114 message names its key), only
+/// while the line it is about keeps its value: changing, adding or
+/// removing an entry of a warned map is a new warning.
+fn spread(provenance: &Provenance, after: &Package) -> Vec<Finding> {
+    let warnings = |package: &Package| {
+        let (diagnostics, _) = crate::check::checked(package);
+        diagnostics.iter().filter(|d| SPREAD.contains(&d.code)).cloned().collect::<Vec<_>>()
+    };
+    let before = provenance.baseline();
+    let old: BTreeSet<_> = warnings(before)
+        .into_iter()
+        .filter_map(|d| {
+            let at = place(&d);
+            Some((d.code, provenance.image(&at)?, d.message, line_source(before, &at)))
+        })
+        .collect();
+    warnings(after)
+        .into_iter()
+        .filter(|d| {
+            let at = place(d);
+            let source = line_source(after, &at);
+            !old.contains(&(d.code, at, d.message.clone(), source))
+        })
+        .map(|d| Finding {
+            code: "literal-spread",
+            identity: Some(place(&d)),
+            related: Vec::new(),
+            message: format!(
+                "{}: {} Write constants as property lines; `structure.spread` is for data.",
+                d.code, d.message
+            ),
+            blocking: true,
+        })
+        .collect()
+}
+
+/// The canonical source of the value of the property line `identity`
+/// names in `package`; `None` when it names none.
+fn line_source(package: &Package, identity: &str) -> Option<String> {
+    let line = LineRef::from_identity(identity)?;
+    let file = line.thing.page.file();
+    let (root, path) = line.thing.path.split_first()?;
+    let (_, tree) = package
+        .source_trees()
+        .find(|(at, tree)| *at == file && tree.root().is_some_and(|thing| thing.name == *root))?;
+    let mut thing = tree.root()?;
+    for name in path {
+        thing =
+            thing.children.iter().filter_map(|&child| tree.get(child)).find(|child| child.name == *name)?;
+    }
+    format_value(&line.key, &thing.property(&line.key)?.value, true)
+}
+
+/// A thing of `after`, in document order.
+struct Node<'a> {
+    tree: &'a ThingTree,
+    id: ThingId,
+    thing: &'a Thing,
+    /// Its parent's position among the nodes.
+    parent: Option<usize>,
+    identity: String,
+    /// No baseline thing became it; its descendants are new too.
+    fresh: bool,
+    /// A template root: its shape leaves out the definition lines.
+    definition: bool,
+    shape: Option<usize>,
+}
+
+impl Node<'_> {
+    /// A new subtree that writes some of its structure out: it is no
+    /// instance and not a template root, and a child is no instance. A
+    /// subtree whose children are all instances already reuses its parts.
+    fn candidate(&self) -> bool {
+        let instance = |thing: &Thing| thing.property("structure.instance").is_some();
+        self.fresh
+            && !self.definition
+            && !instance(self.thing)
+            && self.thing.children.iter().any(|&child| self.tree.get(child).is_some_and(|c| !instance(c)))
+    }
+}
+
+/// Each thing of `tree` in document order: its arena id, its parent's
+/// position in the result and its identity (08 §6.1).
+fn walk(file: &str, tree: &ThingTree) -> Vec<(ThingId, Option<usize>, String)> {
+    let mut out: Vec<(ThingId, Option<usize>, String)> = Vec::new();
+    let mut seen = vec![false; tree.things.len()];
+    let mut stack = vec![(tree.root, None)];
+    while let Some((id, parent)) = stack.pop() {
+        let Some(thing) = tree.get(id) else { continue };
+        match seen.get_mut(id.0 as usize) {
+            Some(flag) if !*flag => *flag = true,
+            _ => continue,
+        }
+        let identity = match parent.and_then(|at: usize| out.get(at)) {
+            Some((_, _, parent)) => format!("{parent}/{}", thing.name),
+            None => format!("{file}#{}", thing.name),
+        };
+        let at = out.len();
+        out.push((id, parent, identity));
+        stack.extend(thing.children.iter().rev().map(|&child| (child, Some(at))));
+    }
+    out
+}
+
+/// Subtree structures by their key: own lines, with any text as one
+/// hole, and the children's structures in order. Names are not part of
+/// it.
+#[derive(Default)]
+struct Shapes {
+    ids: WordMap<String, usize>,
+    next: usize,
+}
+
+impl Shapes {
+    fn of(&mut self, thing: &Thing, children: Option<Vec<usize>>, definition: bool) -> usize {
+        let next = &mut self.next;
+        let mut fresh = || {
+            *next += 1;
+            *next
+        };
+        // A value without a source form makes its subtree unlike any other.
+        match children.and_then(|children| key(thing, &children, definition)) {
+            Some(key) => *self.ids.entry(key).or_insert_with(fresh),
+            None => fresh(),
+        }
+    }
+}
+
+fn key(thing: &Thing, children: &[usize], definition: bool) -> Option<String> {
+    let mut key = String::new();
+    for (name, member) in &thing.arguments {
+        line(&mut key, "$", name, "", &member.value)?;
+    }
+    for (name, member) in &thing.properties {
+        if !(definition && DEFINITION.contains(&name.as_str())) {
+            line(&mut key, "", name, name, &member.value)?;
+        }
+    }
+    key.push('\u{2}');
+    for child in children {
+        let _ = write!(key, "{child},");
+    }
+    Some(key)
+}
+
+fn line(key: &mut String, prefix: &str, name: &str, source_key: &str, value: &Value) -> Option<()> {
+    key.push_str(prefix);
+    key.push_str(name);
+    key.push('\u{0}');
+    match value {
+        // Copies differ in their texts; a template takes them as parameters.
+        Value::Text(_) => key.push('\u{1}'),
+        value => key.push_str(&format_value(source_key, value, true)?),
+    }
+    key.push('\n');
+    Some(())
+}
+
+fn structures(provenance: &Provenance, after: &Package) -> Vec<Finding> {
+    let old = provenance.mapped_things();
+    let trees = after
+        .trees()
+        .map(|(page, tree)| (format!("pages/{page}.dsn"), tree, false))
+        .chain(after.templates.iter().map(|(name, tree)| (format!("templates/{name}.dsn"), tree, true)));
+    let mut nodes: Vec<Node<'_>> = Vec::new();
+    let mut shapes = Shapes::default();
+    for (file, tree, template) in trees {
+        let base = nodes.len();
+        for (id, parent, identity) in walk(&file, tree) {
+            let Some(thing) = tree.get(id) else { continue };
+            nodes.push(Node {
+                tree,
+                id,
+                thing,
+                parent: parent.map(|at| base + at),
+                fresh: !old.contains(&identity),
+                definition: template && parent.is_none(),
+                identity,
+                shape: None,
+            });
+        }
+        // Children come after their parent, so the reverse order is bottom
+        // up. Only new subtrees and templates are compared.
+        let mut by_id = vec![None; tree.things.len()];
+        for node in nodes.iter_mut().skip(base).rev() {
+            if !(node.fresh || template) {
+                continue;
+            }
+            let children = node
+                .thing
+                .children
+                .iter()
+                .map(|child| by_id.get(child.0 as usize).copied().flatten())
+                .collect::<Option<Vec<usize>>>();
+            let shape = shapes.of(node.thing, children, node.definition);
+            node.shape = Some(shape);
+            if let Some(slot) = by_id.get_mut(node.id.0 as usize) {
+                *slot = Some(shape);
+            }
+        }
+    }
+
+    let templates: WordMap<usize, &str> = nodes
+        .iter()
+        .rev()
+        .filter(|node| node.definition)
+        .filter_map(|node| Some((node.shape?, node.identity.as_str())))
+        .collect();
+    let candidates: Vec<usize> =
+        (0..nodes.len()).filter(|&at| nodes.get(at).is_some_and(Node::candidate)).collect();
+    let mut groups: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    for &at in &candidates {
+        if let Some(shape) = nodes.get(at).and_then(|node| node.shape) {
+            groups.entry(shape).or_default().push(at);
+        }
+    }
+    let reported = |shape: usize| {
+        templates.contains_key(&shape) || groups.get(&shape).is_some_and(|group| group.len() > 1)
+    };
+    // A finding about a subtree covers the subtrees inside it.
+    let mut covered = vec![false; nodes.len()];
+    for at in 0..nodes.len() {
+        let Some(parent) = nodes.get(at).and_then(|node| node.parent) else { continue };
+        let by_parent =
+            nodes.get(parent).is_some_and(|node| node.candidate() && node.shape.is_some_and(reported));
+        covered[at] = covered.get(parent).copied().unwrap_or(false) || by_parent;
+    }
+
+    let mut findings = Vec::new();
+    for &at in &candidates {
+        let Some(node) = nodes.get(at) else { continue };
+        let Some(template) = node.shape.and_then(|shape| templates.get(&shape)) else { continue };
+        if covered.get(at).copied().unwrap_or(true) {
+            continue;
+        }
+        findings.push(Finding {
+            code: "template-match",
+            identity: Some(node.identity.clone()),
+            related: vec![template.to_string()],
+            message: format!(
+                "`{}` writes out the structure of the template `{template}`; place that template with `structure.instance` and give the texts that differ as its arguments.",
+                node.identity
+            ),
+            blocking: true,
+        });
+    }
+    let mut repeated: Vec<&Vec<usize>> = groups
+        .iter()
+        .filter(|(shape, group)| {
+            group.len() > 1
+                && !templates.contains_key(shape)
+                && group.iter().any(|&at| !covered.get(at).copied().unwrap_or(true))
+        })
+        .map(|(_, group)| group)
+        .collect();
+    repeated.sort_by_key(|group| group.first().copied());
+    for group in repeated {
+        let members: Vec<&Node<'_>> = group.iter().filter_map(|&at| nodes.get(at)).collect();
+        let Some((first, rest)) = members.split_first() else { continue };
+        let names: Vec<String> = members.iter().map(|node| format!("`{}`", node.identity)).collect();
+        let leaves = differing(first, rest);
+        let carry = if leaves.is_empty() {
+            "Make one template".to_string()
+        } else {
+            let mut shown: Vec<String> =
+                leaves.iter().take(LEAVES_SHOWN).map(|leaf| format!("`{leaf}`")).collect();
+            if leaves.len() > LEAVES_SHOWN {
+                shown.push(format!("{} more", leaves.len() - LEAVES_SHOWN));
+            }
+            format!("Make one template whose parameters carry the leaves that differ ({})", shown.join(", "))
+        };
+        findings.push(Finding {
+            code: "repeated-structure",
+            identity: Some(first.identity.clone()),
+            related: rest.iter().map(|node| node.identity.clone()).collect(),
+            message: format!(
+                "{} new subtrees have the same structure: {}. {carry}, and place it with `structure.instance` at each.",
+                members.len(),
+                names.join(", ")
+            ),
+            blocking: true,
+        });
+    }
+    findings
+}
+
+/// The lines, relative to `first`, whose values differ between `first`
+/// and any of `rest`. Equal shapes align their lines and children.
+fn differing(first: &Node<'_>, rest: &[&Node<'_>]) -> BTreeSet<String> {
+    let mut leaves = BTreeSet::new();
+    for other in rest {
+        let mut stack = vec![(first.id, other.id, String::new())];
+        while let Some((a, b, path)) = stack.pop() {
+            let (Some(x), Some(y)) = (first.tree.get(a), other.tree.get(b)) else { continue };
+            for ((name, m), (_, n)) in x.arguments.iter().zip(&y.arguments) {
+                if m.value != n.value {
+                    leaves.insert(format!("{path}@{name}"));
+                }
+            }
+            for ((key, m), (_, n)) in x.properties.iter().zip(&y.properties) {
+                if m.value != n.value {
+                    leaves.insert(format!("{path}@{key}"));
+                }
+            }
+            for (&c, &d) in x.children.iter().zip(&y.children) {
+                if let Some(child) = first.tree.get(c) {
+                    let child =
+                        if path.is_empty() { child.name.clone() } else { format!("{path}/{}", child.name) };
+                    stack.push((c, d, child));
+                }
+            }
+        }
+    }
+    leaves
+}

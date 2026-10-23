@@ -5,7 +5,10 @@
 //! `open.files` maps relative paths to UTF-8 source or `{base64, mime?}`.
 //! `inspect` and `format` return canonical files and the existing identity line
 //! map, without mutating the document. `check` distinguishes language diagnostics
-//! from the compiler's current unsupported-use diagnostics.
+//! from the compiler's current unsupported-use diagnostics. `review` returns
+//! `{findings:[{code,identity,related,message,blocking}],blocking}` for the
+//! change from the opened document to the accepted one; `identity` is null
+//! when a finding names no node.
 //!
 //! `apply` and `preview` require `expected_revision` text and `commands` array;
 //! `atomic` defaults to true. With false, exactly one command uses `run-command`.
@@ -220,7 +223,7 @@ pub(super) fn validate_request(request: &Json) -> Result<()> {
     let method = required_text(request, "method")?;
     let mut allowed = vec!["api", "id", "method"];
     allowed.extend_from_slice(match method {
-        "capabilities" | "inspect" | "check" | "format" => &[][..],
+        "capabilities" | "inspect" | "check" | "format" | "review" => &[][..],
         "open" => &["files", "expected_revision"],
         "options" => &["query"],
         "complete" => &["query", "input", "text", "expected_revision"],

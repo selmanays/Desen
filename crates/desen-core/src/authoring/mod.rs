@@ -5,20 +5,27 @@
 //! file, account or history. Protocol details are in this module's `wire.rs`.
 //! Accepted commands use `run-command` or `run-commands` unchanged. Revision
 //! guards protect the document and the command's page/selection context.
+//! `review` judges the change accepted since `open` with [`review()`], from
+//! the session's [`Provenance`]: the document `open` read and how every
+//! accepted edit since moved its identities.
 
 mod builder;
 mod options;
+mod review;
 mod wire;
 
 #[cfg(test)]
 mod tests;
 
+pub use review::{Finding, Provenance, review};
+
 use std::collections::BTreeMap;
 
+use crate::base::hash::WordSet;
 use crate::base::json::Json;
 use crate::compile::Program;
 use crate::diag::{Diagnostic, sort_and_dedup};
-use crate::editor::{self, Command, Editor, Page, ThingRef};
+use crate::editor::{self, Command, Editor, IdentityMap, Page, ThingRef};
 use crate::eval::package_map::{package_value, with_package_from, written_value};
 use crate::syntax::document::Content;
 use crate::syntax::{self, lines::print_package};
@@ -77,6 +84,7 @@ const METHODS: &[&str] = &[
     "open",
     "inspect",
     "check",
+    "review",
     "format",
     "options",
     "complete",
@@ -96,12 +104,52 @@ struct Document {
     /// The package reader ignores these; snapshots still preserve their bytes.
     hidden: BTreeMap<String, Content>,
     transaction: Option<CommandTransaction>,
+    /// How the transaction that made this candidate moved identities.
+    moves: IdentityMap,
 }
 
 struct Proposal {
     token: String,
     revision: u64,
     document: Document,
+}
+
+/// The heap bytes of accepted commands the review journal keeps: one
+/// request's byte budget.
+const JOURNAL_BYTES: usize = MAX_REQUEST_BYTES;
+
+/// The commands accepted since `open`, in order, for `review`. It only
+/// grows; a transaction past its budget leaves it full, keeping nothing,
+/// and `review` refuses rather than judge part of the change.
+#[derive(Default)]
+struct Journal {
+    commands: Vec<Value>,
+    bytes: usize,
+    full: bool,
+}
+
+impl Journal {
+    fn record(&mut self, commands: &Value) {
+        if self.full {
+            return;
+        }
+        let fits = match commands {
+            Value::List(items) => {
+                let bytes = self.bytes.saturating_add(commands.heap_bytes(&mut WordSet::default()));
+                let count = self.commands.len().saturating_add(items.len());
+                (bytes <= JOURNAL_BYTES && count <= crate::eval::limits::COLLECTION_ENTRIES)
+                    .then_some((bytes, items))
+            }
+            _ => None,
+        };
+        match fits {
+            Some((bytes, items)) => {
+                self.bytes = bytes;
+                self.commands.extend(items.iter().cloned());
+            }
+            None => *self = Journal { commands: Vec::new(), bytes: 0, full: true },
+        }
+    }
 }
 
 /// One owner of an accepted document. A host must route human and model edits
@@ -117,6 +165,10 @@ pub struct Session {
     /// Only the latest preview is retained, bounding retained candidate memory.
     proposal: Option<Proposal>,
     applied: Option<CommandTransaction>,
+    /// The document as `open` read it and how accepted edits moved its
+    /// identities since, the base of `review`.
+    provenance: Option<Provenance>,
+    journal: Journal,
 }
 
 impl Session {
@@ -132,6 +184,11 @@ impl Session {
     /// Opaque within this session. Clients copy it; they do not increment it.
     pub fn revision(&self) -> Option<String> {
         self.document.as_ref().map(|_| self.revision.to_string())
+    }
+
+    /// Where the accepted document's nodes came from since the last `open`.
+    pub fn provenance(&self) -> Option<&Provenance> {
+        self.provenance.as_ref()
     }
 
     /// Takes the latest successfully applied transaction. Failed requests and
@@ -185,6 +242,7 @@ impl Session {
             "open" => self.open(request),
             "inspect" | "format" => self.snapshot(),
             "check" => self.check(),
+            "review" => self.review(),
             "options" => {
                 let document = self.current()?;
                 let editor = document.editor()?;
@@ -269,10 +327,14 @@ impl Session {
             selection: None,
             hidden,
             transaction: None,
+            moves: IdentityMap::default(),
         };
         // Build the complete response before replacing the accepted document.
         let snapshot = document.snapshot()?;
+        let baseline = written_value(&document.value).map_err(Error::unfit)?.package;
         self.advance()?;
+        self.provenance = Some(Provenance::new(baseline));
+        self.journal = Journal::default();
         self.document = Some(document);
         Ok(snapshot)
     }
@@ -294,6 +356,34 @@ impl Session {
         ]))
     }
 
+    /// The structural review of the change accepted since `open`.
+    fn review(&self) -> Result<Json> {
+        let current = self.current()?;
+        let provenance =
+            self.provenance.as_ref().ok_or_else(|| Error::new("no-document", "Open a document first."))?;
+        if self.journal.full {
+            return Err(Error::new(
+                "journal-overflow",
+                "The commands accepted since `open` passed the review journal's byte budget; reopen the document to review the changes after it.",
+            ));
+        }
+        let after = written_value(&current.value).map_err(Error::unfit)?;
+        let findings = review(provenance, &after.package, &self.journal.commands);
+        let finding = |finding: &Finding| {
+            object(vec![
+                ("code", text(finding.code)),
+                ("identity", finding.identity.as_deref().map_or(Json::Null, text)),
+                ("related", Json::Array(finding.related.iter().map(|identity| text(identity)).collect())),
+                ("message", text(&finding.message)),
+                ("blocking", Json::Bool(finding.blocking)),
+            ])
+        };
+        Ok(object(vec![
+            ("findings", Json::Array(findings.iter().map(finding).collect())),
+            ("blocking", Json::Bool(findings.iter().any(|finding| finding.blocking))),
+        ]))
+    }
+
     fn advance(&mut self) -> Result<()> {
         self.revision = self.revision.checked_add(1).ok_or_else(|| {
             Error::new("revision-exhausted", "This session cannot accept another revision.")
@@ -312,7 +402,7 @@ impl Session {
         crate::eval::limits::check_text(source).map_err(Error::eval)?;
         let editor = current.editor()?;
         let command = options::complete(&editor, wire::required(request, "query")?, input, source)?;
-        let next = editor.apply(&command).map_err(Error::rejection)?;
+        let (next, moves) = editor.apply_traced(&command).map_err(Error::rejection)?;
         let Value::Record(original) = &current.value else {
             return Err(Error::new("internal-error", "The accepted document is not a record."));
         };
@@ -328,6 +418,7 @@ impl Session {
                 selection: current.selection.clone(),
                 atomic: false,
             }),
+            moves,
         };
         self.preview_candidate(candidate)
     }
@@ -368,9 +459,13 @@ impl Session {
         if preview { self.preview_candidate(candidate) } else { self.accept(candidate) }
     }
 
+    /// Accepts a candidate from any path: a direct `apply`, or the token of
+    /// a preview, a completion or a finished builder. Its moves follow the
+    /// session's provenance.
     fn accept(&mut self, mut candidate: Document) -> Result<Json> {
         let snapshot = candidate.snapshot()?;
         let transaction = candidate.transaction.take();
+        let moves = std::mem::take(&mut candidate.moves);
         let current = self.current()?;
         if !candidate.value.same(&current.value)
             || candidate.page != current.page
@@ -380,6 +475,12 @@ impl Session {
             self.document = Some(candidate);
         } else {
             self.proposal = None;
+        }
+        if let Some(provenance) = &mut self.provenance {
+            provenance.follow(&moves);
+        }
+        if let Some(transaction) = &transaction {
+            self.journal.record(&transaction.commands);
         }
         self.applied = transaction;
         Ok(snapshot)
@@ -403,8 +504,8 @@ impl Document {
         selection: Option<&Value>,
         page: Option<&Value>,
     ) -> Result<Document> {
-        let (outcome, _) = if atomic {
-            editor::run_commands(&self.value, commands, selection, page)
+        let (outcome, _, moves) = if atomic {
+            editor::run_commands_traced(&self.value, commands, selection, page)
         } else {
             let Value::List(items) = commands else {
                 return Err(Error::new("invalid-request", "Commands must be a list."));
@@ -412,7 +513,7 @@ impl Document {
             if items.len() != 1 {
                 return Err(Error::new("invalid-request", "A non-atomic request needs exactly one command."));
             }
-            editor::run_command(&self.value, &items[0], selection, page)
+            editor::run_command_traced(&self.value, &items[0], selection, page)
         }
         .map_err(Error::eval)?;
         let Value::Record(outcome) = outcome else {
@@ -434,6 +535,7 @@ impl Document {
                         selection: self.selection.clone(),
                         hidden: self.hidden.clone(),
                         transaction: None,
+                        moves: IdentityMap::default(),
                     }
                     .snapshot()
                 })
@@ -465,6 +567,7 @@ impl Document {
                 }),
                 atomic,
             }),
+            moves,
         })
     }
     fn editor(&self) -> Result<Editor> {

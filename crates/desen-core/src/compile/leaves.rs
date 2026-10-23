@@ -202,7 +202,10 @@ mod tests {
         let files: Vec<(String, Vec<u8>)> =
             files.iter().map(|(path, text)| ((*path).to_string(), text.as_bytes().to_vec())).collect();
         let (package, diagnostics) = crate::check::check_files(&files);
-        assert!(diagnostics.is_empty(), "{diagnostics:#?}");
+        // Any spread is a source of every leaf it reaches; this one's
+        // constants are only the warning of 03 §9 item 9.
+        let codes: Vec<&str> = diagnostics.iter().map(|d| d.code).collect();
+        assert_eq!(codes, ["D2113"], "{diagnostics:#?}");
         let program = Program::new(&package.unwrap()).unwrap();
         let empty = LeafSources::default();
         SLOT_COMPARISONS.with(|n| n.set(0));

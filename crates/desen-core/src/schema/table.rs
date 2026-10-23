@@ -27135,7 +27135,7 @@ pub(super) static ENTRIES: &[SchemaEntry] = &[
         tokens: false,
         since: "1.0",
         order: 9,
-        meaning: "Values keyed by full path, applied below the explicit lines of the same layer. In a literal map a static leaf key is D2110; an unknown key, a key of another class, `existence.mounted`, any other `structure.*` key or a value that does not fit is D2106; two keys of equal coverage for one leaf are D2103. A map built at runtime skips such entries (R7015), and of two keys of equal coverage the later wins (R7016).",
+        meaning: "Values keyed by full path, applied below the explicit lines of the same layer. In a literal map a static leaf key is D2110; an unknown key, a key of another class, `existence.mounted`, any other `structure.*` key or a value that does not fit is D2106; two keys of equal coverage for one leaf are D2103. A map built at runtime skips such entries (R7015), and of two keys of equal coverage the later wins (R7016). A literal map whose values are all constants is a D2113 warning, and a literal key whose every leaf lines of the same layer always set is a D2114 warning.",
     },
     SchemaEntry {
         path: "structure.recursion",

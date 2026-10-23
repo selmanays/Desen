@@ -357,6 +357,8 @@ Registry'nin "Aşama" sütunu her D kodunu hangi aşamanın verdiğini gösterir
 | D2110 | E | check | A static leaf set through `structure.spread` or by a value that is not a constant. |
 | D2111 | E | check | A record literal on a non-record leaf whose keys name sibling leaves. |
 | D2112 | E | check | `none` as the whole value of a property or argument line. |
+| D2113 | W | check | A literal `structure.spread` map that has entries and whose values are all constants: property lines written as data, which belong on the thing as its own lines. |
+| D2114 | W | check | A key of a literal `structure.spread` map that never applies, because lines of the same layer whose value is never `none` set every leaf it covers. |
 | D2201 | E | check | A variable cycle. |
 | D2202 | E | check | One axis declared with different modes within one package. |
 | D2203 | E | check | A collection type that is not allowed. |

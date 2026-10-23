@@ -536,6 +536,8 @@ thing tool
 6. Literal bir map'te aynı coverage'la ortak bir leaf'i yazan iki key D2103'tür. Runtime'da oluşan bir map'te map sırasında sonra gelen key kazanır ve R7016 uyarısı verilir.
 7. Spread aynı layer'ın açık satırlarından zayıftır (§11.1). Template root'un ve instance'ın spread'leri ayrı kaynaklardır: instance'ın `structure.spread` satırı template root'unkinin yerini almaz, onun üstünde yer alır.
 8. Map'ten çıkan bir key bir sonraki yeniden hesaplamada artık uygulanmaz.
+9. Spread data'dan gelen değerler içindir. Literal bir map'in en az bir girişi varsa ve bütün değerleri sabitse ([05](05-expressions-types-functions.md) §5.9; `var()` ve sabit çağrılar dahil) map D2113 uyarısıdır: bu girişler veri olarak yazılmış property satırlarıdır, thing'in kendi satırları olarak yazılır. `$node.properties` gibi bir ifade ya da en az bir değeri sabit olmayan bir map D2113 vermez.
+10. Literal bir map'in bir key'i, kapsadığı her leaf'i aynı layer'ın değeri hiçbir zaman `none` olmayan satırları atıyorsa hiçbir zaman uygulanmaz (madde 7); bu D2114 uyarısıdır. Böyle bir satır bir leaf, mode group, shorthand'li group ya da alias satırıdır; değeri `none` dışında bir literal, bir ad, bir list ya da record literal'i ya da type'ı optional olmayan bir collection'ın `var()`'ıdır. Başka bir değer, örneğin `$compact ? 16 : none`, `none` verip spread girişine düşebilir (§11.2); böyle bir satır D2114 vermez.
 
 ## 10. Recursion
 
