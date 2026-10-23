@@ -10,10 +10,13 @@
 //! accepted edit since moved its identities. A host may give `open` a
 //! [`WorkScope`]; every candidate is then judged by `scope_allows`, with
 //! the identity moves of the transaction that made it, before it is
-//! previewed or accepted, and the session cannot be opened again.
+//! previewed or accepted, and the session cannot be opened again. The
+//! session's `options` offer only the choices that function admits.
+//! `outline` and `subtree` are bounded reads of the accepted document.
 
 mod builder;
 mod options;
+mod outline;
 mod review;
 mod scope;
 mod wire;
@@ -25,6 +28,7 @@ pub use review::{Finding, Provenance, review};
 pub use scope::{Change, DeclarationKind, ScopeCode, ScopeFinding, ScopeMode, WorkScope};
 
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
 use crate::base::hash::WordSet;
 use crate::base::json::Json;
@@ -91,6 +95,8 @@ const METHODS: &[&str] = &[
     "check",
     "review",
     "format",
+    "outline",
+    "subtree",
     "options",
     "complete",
     "value-controls",
@@ -171,8 +177,9 @@ pub struct Session {
     proposal: Option<Proposal>,
     applied: Option<CommandTransaction>,
     /// The document as `open` read it and how accepted edits moved its
-    /// identities since, the base of `review`.
-    provenance: Option<Provenance>,
+    /// identities since, the base of `review`; shared with the scope rule
+    /// of an `options` editor.
+    provenance: Option<Rc<Provenance>>,
     journal: Journal,
     /// The host's work scope; a session opened with one opens no other.
     scope: Option<WorkScope>,
@@ -195,7 +202,7 @@ impl Session {
 
     /// Where the accepted document's nodes came from since the last `open`.
     pub fn provenance(&self) -> Option<&Provenance> {
-        self.provenance.as_ref()
+        self.provenance.as_deref()
     }
 
     /// The work scope `open` gave this session.
@@ -255,9 +262,16 @@ impl Session {
             "inspect" | "format" => self.snapshot(),
             "check" => self.check(),
             "review" => self.review(),
+            "outline" => {
+                let written = written_value(&self.current()?.value).map_err(Error::unfit)?;
+                Ok(outline::outline(&written))
+            }
+            "subtree" => {
+                let written = written_value(&self.current()?.value).map_err(Error::unfit)?;
+                outline::subtree(&written.package, wire::required_text(request, "target")?)
+            }
             "options" => {
-                let document = self.current()?;
-                let editor = document.editor()?;
+                let editor = self.scoped(self.current()?.editor()?);
                 options::options(&editor, wire::required(request, "query")?)
             }
             "complete" => self.complete(request),
@@ -295,6 +309,15 @@ impl Session {
             ("runtime_support", text("check-current-document")),
             ("work_scope", scope::capabilities()),
         ])
+    }
+
+    /// `editor`, keeping its options to the session's work scope by the
+    /// function that judges every candidate.
+    fn scoped(&self, editor: Editor) -> Editor {
+        match (&self.scope, &self.provenance) {
+            (Some(scope), Some(provenance)) => editor.admitting(scope::admission(scope, provenance)),
+            _ => editor,
+        }
     }
 
     fn current(&self) -> Result<&Document> {
@@ -365,7 +388,7 @@ impl Session {
         let snapshot = with_scope(snapshot, scope.as_ref());
         let baseline = written_value(&document.value).map_err(Error::unfit)?.package;
         self.advance()?;
-        self.provenance = Some(Provenance::new(baseline));
+        self.provenance = Some(Rc::new(Provenance::new(baseline)));
         self.journal = Journal::default();
         self.document = Some(document);
         self.scope = scope;
@@ -413,7 +436,7 @@ impl Session {
     fn review(&self) -> Result<Json> {
         let current = self.current()?;
         let provenance =
-            self.provenance.as_ref().ok_or_else(|| Error::new("no-document", "Open a document first."))?;
+            self.provenance.as_deref().ok_or_else(|| Error::new("no-document", "Open a document first."))?;
         if self.journal.full {
             return Err(Error::new(
                 "journal-overflow",
@@ -532,7 +555,7 @@ impl Session {
             self.proposal = None;
         }
         if let Some(provenance) = &mut self.provenance {
-            provenance.follow(&moves);
+            Rc::make_mut(provenance).follow(&moves);
         }
         if let Some(transaction) = &transaction {
             self.journal.record(&transaction.commands);

@@ -20,6 +20,11 @@
 //! declaration forms are not yet offered by that builder. The selection
 //! is a document thing: canvas nodes come with `expand` (08 §9).
 //!
+//! A host may give an editor its own rule on the candidates commands make
+//! (an [`Admission`], crate-internal): the editor then offers only the
+//! options whose candidates the rule admits, judged on the candidate it
+//! already makes for every option.
+//!
 //! A design that is an editor runs these commands through the language's
 //! `run-command` ([`run_command`], 05 §15.9, 08 §8.1 item 1).
 
@@ -415,6 +420,27 @@ impl Rejection {
     }
 }
 
+/// Given the editor's document, a candidate a command makes from it and
+/// how that command moved identities, whether a host admits the candidate.
+type Rule = dyn Fn(&Package, &Package, &IdentityMap) -> bool;
+
+/// A host's rule on the documents an editor's commands make. An editor
+/// with one offers only the options whose candidates it admits.
+#[derive(Clone)]
+pub(crate) struct Admission(Rc<Rule>);
+
+impl Admission {
+    pub(crate) fn new(rule: impl Fn(&Package, &Package, &IdentityMap) -> bool + 'static) -> Self {
+        Admission(Rc::new(rule))
+    }
+}
+
+impl std::fmt::Debug for Admission {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Admission")
+    }
+}
+
 /// The editor's state: the document, the open page and the selection.
 #[derive(Debug, Clone)]
 pub struct Editor {
@@ -423,6 +449,8 @@ pub struct Editor {
     selection: Option<ThingRef>,
     /// The document's errors, for telling new ones (08 §8.4 item 4).
     errors: Errors,
+    /// The host's rule for this document, if any.
+    admission: Option<Admission>,
 }
 
 #[cfg(test)]
@@ -469,7 +497,14 @@ impl Editor {
         let document = tree::compact_package(&normalize_package(document));
         let page = initial_page(&document);
         let errors = Errors::of(&document);
-        Editor { document: Rc::new(document), page, selection: None, errors }
+        Editor { document: Rc::new(document), page, selection: None, errors, admission: None }
+    }
+
+    /// This editor, offering only the options whose candidates `admission`
+    /// admits. A command that changes the document makes an editor without
+    /// it: the rule was given for this document.
+    pub(crate) fn admitting(self, admission: Admission) -> Editor {
+        Editor { admission: Some(admission), ..self }
     }
 
     pub fn document(&self) -> &Package {
@@ -521,6 +556,7 @@ impl Editor {
                 page: outcome.page,
                 selection: outcome.selection,
                 errors: self.errors.clone(),
+                admission: self.admission.clone(),
             };
             return Ok((editor, outcome.map));
         };
@@ -537,8 +573,13 @@ impl Editor {
                 diagnostics: local,
             });
         }
-        let editor =
-            Editor { document: Rc::new(document), page: outcome.page, selection: outcome.selection, errors };
+        let editor = Editor {
+            document: Rc::new(document),
+            page: outcome.page,
+            selection: outcome.selection,
+            errors,
+            admission: None,
+        };
         Ok((editor, outcome.map))
     }
 
@@ -581,8 +622,8 @@ impl Editor {
 
     /// Whether `command` is an option, and why not: it changes the editor's
     /// state, and a command that changes the document adds no error to it
-    /// (08 §8.4 item 3) and leaves every `@name` it keeps naming the thing
-    /// it named.
+    /// (08 §8.4 item 3), leaves every `@name` it keeps naming the thing it
+    /// named and makes a candidate the editor's admission admits.
     fn judge(&self, command: &Command) -> Result<(), Rejection> {
         let unchanged = || Err(Rejection::new("The command changes nothing."));
         let outcome = self.run(command)?;
@@ -594,6 +635,13 @@ impl Editor {
         };
         if document == self.document.as_ref() {
             return unchanged();
+        }
+        // The host's rule reads the candidate already made; one it refuses
+        // is not checked.
+        if let Some(Admission(admits)) = &self.admission
+            && !admits(&self.document, document, &outcome.map)
+        {
+            return Err(Rejection::new("The command makes a change its host does not admit."));
         }
         let errors = Errors::of(document);
         let new = errors.new_since(&self.errors, &outcome.map);

@@ -13,6 +13,12 @@
 //! `{findings:[{code,identity,related,message,blocking}],blocking}` for the
 //! change from the opened document to the accepted one; `identity` is null
 //! when a finding names no node.
+//! `outline` returns a bounded structural summary of the authored lines:
+//! `{manifest,pages,templates,collections,types,members,assets,diagnostics,truncated}`.
+//! `subtree {target}` returns `{identity,text,lines,truncated}` for one node
+//! of the line map or one `.dsn` file; an unknown target is `unknown-identity`.
+//! With a work scope, `options` offers only the choices whose candidates the
+//! scope admits.
 //!
 //! `apply` and `preview` require `expected_revision` text and `commands` array;
 //! `atomic` defaults to true. With false, exactly one command uses `run-command`.
@@ -227,7 +233,8 @@ pub(super) fn validate_request(request: &Json) -> Result<()> {
     let method = required_text(request, "method")?;
     let mut allowed = vec!["api", "id", "method"];
     allowed.extend_from_slice(match method {
-        "capabilities" | "inspect" | "check" | "format" | "review" => &[][..],
+        "capabilities" | "inspect" | "check" | "format" | "review" | "outline" => &[][..],
+        "subtree" => &["target"],
         "open" => &["files", "expected_revision", "scope"],
         "options" => &["query"],
         "complete" => &["query", "input", "text", "expected_revision"],

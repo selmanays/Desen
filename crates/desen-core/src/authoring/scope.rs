@@ -27,16 +27,21 @@
 //! ([`Provenance`]). Nobody declares them, and a refused candidate leaves
 //! the accepted document and its provenance as they were, so a refusal
 //! never widens the scope. No thing name, role or page is tested.
+//!
+//! The same function keeps an editor's options to the scope ([`admission`]):
+//! every option whose candidate it refuses is left out.
 
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{Debug, Write};
 use std::ops::Range;
+use std::rc::Rc;
 
 use super::review::{Provenance, image_of};
 use super::wire::{self, Error, object, text};
 use crate::base::hash::{WordMap, WordSet};
 use crate::base::json::Json;
-use crate::editor::{IdentityMap, within};
+use crate::editor::{Admission, IdentityMap, within};
 use crate::syntax::document::{
     Collection, Content, Contract, DesignPage, Manifest, Member, MemberDecl, Package, Sample, ThingId,
     ThingTree, TypeDecl, TypeFile,
@@ -179,6 +184,33 @@ pub(crate) fn scope_allows(
     moves: &IdentityMap,
     scope: &WorkScope,
 ) -> Vec<ScopeFinding> {
+    judged(provenance, accepted, candidate, moves, scope, &OnceCell::new())
+}
+
+/// The rule of [`scope_allows`] for an editor's options: it admits the
+/// candidates the function finds nothing in. The baseline's nodes are read
+/// once for all of them; the provenance does not change while the editor
+/// asks.
+pub(super) fn admission(scope: &WorkScope, provenance: &Rc<Provenance>) -> Admission {
+    let (scope, provenance, baseline) = (scope.clone(), provenance.clone(), OnceCell::new());
+    Admission::new(move |accepted, candidate, moves| {
+        judged(&provenance, accepted, candidate, moves, &scope, &baseline).is_empty()
+    })
+}
+
+/// The baseline's identities, and where those nodes are now.
+type BaselineNodes = (WordSet<String>, WordSet<String>);
+
+/// [`scope_allows`], reading the baseline's nodes into `baseline` when a
+/// change is outside every root, or from it.
+fn judged(
+    provenance: &Provenance,
+    accepted: &Package,
+    candidate: &Package,
+    moves: &IdentityMap,
+    scope: &WorkScope,
+    baseline: &OnceCell<BaselineNodes>,
+) -> Vec<ScopeFinding> {
     if scope.mode == ScopeMode::Existing {
         return Vec::new();
     }
@@ -213,7 +245,7 @@ pub(crate) fn scope_allows(
     }
     let mapped = Mapped::new(&old, &new, moves);
     let roots: Vec<String> = scope.roots.iter().filter_map(|root| provenance.image(root)).collect();
-    let mut judge = Judge {
+    let judge = Judge {
         provenance,
         scope,
         old: &old,
@@ -221,7 +253,7 @@ pub(crate) fn scope_allows(
         mapped: &mapped,
         moved_roots: roots.iter().filter_map(|root| image_of(moves, root)).collect(),
         roots,
-        baseline: None,
+        baseline,
     };
     let mut findings = Vec::new();
     for (olds, news) in files {
@@ -340,13 +372,13 @@ struct Judge<'a> {
     moved_roots: Vec<String>,
     /// The baseline's identities, and where those nodes are now; read when
     /// a change is outside every root.
-    baseline: Option<(WordSet<String>, WordSet<String>)>,
+    baseline: &'a OnceCell<BaselineNodes>,
 }
 
-impl Judge<'_> {
-    fn baseline(&mut self) -> &(WordSet<String>, WordSet<String>) {
+impl<'a> Judge<'a> {
+    fn baseline(&self) -> &'a BaselineNodes {
         let provenance = self.provenance;
-        self.baseline.get_or_insert_with(|| {
+        self.baseline.get_or_init(|| {
             let mut index = Index::default();
             for (path, file) in sources(provenance.baseline()) {
                 file.index(&path, false, &mut index);
@@ -360,7 +392,7 @@ impl Judge<'_> {
     /// Why the scope refuses the change of `identity`, or `None` when it
     /// allows it. A removed or changed node is judged where it is in the
     /// accepted document, an added one where it is in the candidate.
-    fn refusal(&mut self, change: Change, identity: &str) -> Option<String> {
+    fn refusal(&self, change: Change, identity: &str) -> Option<String> {
         let roots = if change == Change::Added { &self.moved_roots } else { &self.roots };
         if roots.iter().any(|root| within(identity, root)) {
             return None;

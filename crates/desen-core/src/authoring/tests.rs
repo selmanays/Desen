@@ -1795,3 +1795,458 @@ fn authoring_selection_scope_refuses_moving_its_root_into_an_outside_parent() {
     assert_eq!(out_of_scope(&moved), changes(&[("changed", "pages/home.dsn#home"), ("changed", SIDE)]));
     assert_eq!(session.revision().unwrap(), revision);
 }
+
+const OPTIONS_PAGE: &str = "page home\n\nthing home\n  geometry.size.width: 320\n  geometry.size.height: 240\n  structure.screen: true\n\n  thing panel\n    thing field\n      content.text.value: \"Field\"\n\n    thing hint\n      content.text.value: \"Hint\"\n\n  // The side note.\n  thing side\n    thing note\n      content.text.value: \"Note\"\n";
+const FIELD: &str = "pages/home.dsn#home/panel/field";
+const NOTE: &str = "pages/home.dsn#home/side/note";
+
+/// The labels of the choices `options` gives for `query`.
+fn offered(session: &mut Session, query: Vec<(&str, Json)>) -> BTreeSet<String> {
+    let response = call(session, "options", vec![("query", object(query))]);
+    let Some(Json::Array(choices)) = result(&response).get("choices") else {
+        panic!("no choices: {}", response.to_text())
+    };
+    choices.iter().map(|choice| word(choice.get("label"))).collect()
+}
+
+fn named(query: &str) -> Vec<(&str, Json)> {
+    vec![("name", text(query))]
+}
+
+fn select(session: &mut Session, target: &str) {
+    let command = object(vec![("op", text("select")), ("target", text(target))]);
+    result(&edit(session, "apply", vec![command]));
+}
+
+#[test]
+fn authoring_selection_scope_options_offer_only_in_scope_choices() {
+    let mut unscoped = Session::new();
+    result(&call(&mut unscoped, "open", vec![("files", object(scoped_files(OPTIONS_PAGE)))]));
+    let mut scoped = Session::new();
+    let scope = work_scope("selection", Some(&[PANEL]), None);
+    result(&open_scoped(&mut scoped, scope, scoped_files(OPTIONS_PAGE)));
+    let moving = || vec![("name", text("move-placement")), ("target", text(FIELD))];
+    let (inside, outside) = (format!("after({PANEL}/hint)"), format!("inside({SIDE})"));
+    let mut offered_deletes = Vec::new();
+    for (session, scoped) in [(&mut unscoped, false), (&mut scoped, true)] {
+        let deletes = offered(session, named("delete-target"));
+        offered_deletes.push(deletes.clone());
+        let renames = offered(session, named("rename-target"));
+        for choices in [&deletes, &renames] {
+            assert!(choices.contains(FIELD), "{choices:?}");
+            assert_eq!(choices.contains(SIDE), !scoped, "{choices:?}");
+            assert_eq!(choices.contains("templates/card.dsn"), !scoped, "{choices:?}");
+        }
+        let moves = offered(session, moving());
+        assert!(moves.contains(&inside), "{moves:?}");
+        assert_eq!(moves.contains(&outside), !scoped, "{moves:?}");
+
+        select(session, NOTE);
+        let targets = offered(session, named("set-target"));
+        assert_eq!(targets.contains("content.text.value"), !scoped, "{targets:?}");
+        let commands = offered(session, named("command"));
+        assert!(commands.contains("select"), "{commands:?}");
+        assert_eq!(commands.contains("set"), !scoped, "{commands:?}");
+
+        select(session, FIELD);
+        let targets = offered(session, named("set-target"));
+        assert!(targets.contains("content.text.value"), "{targets:?}");
+        assert!(offered(session, named("command")).contains("set"));
+    }
+    // One rule: the scoped choices are exactly the deletes `preview` takes.
+    for target in &offered_deletes[0] {
+        let previewed = edit(&mut scoped, "preview", vec![delete(target)]);
+        let taken = previewed.get("ok") == Some(&Json::Bool(true));
+        assert_eq!(taken, offered_deletes[1].contains(target), "{target}: {}", previewed.to_text());
+    }
+}
+
+#[test]
+fn authoring_new_scope_options_offer_new_work_but_no_baseline_edit() {
+    let mut session = Session::new();
+    result(&open_scoped(&mut session, work_scope("new", Some(&[]), None), scoped_files(OPTIONS_PAGE)));
+    let kinds = offered(&mut session, named("create-kind"));
+    assert!(kinds.contains("page") && kinds.contains("template"), "{kinds:?}");
+    result(&edit(&mut session, "apply", vec![create("page", "landing")]));
+    let placements = offered(&mut session, named("add-placement"));
+    assert!(placements.contains("area(pages/landing.dsn)"), "{placements:?}");
+    result(&edit(&mut session, "apply", vec![add("area", "pages/landing.dsn", Some("hero"))]));
+    let placements = offered(&mut session, named("add-placement"));
+    assert!(placements.contains("inside(pages/landing.dsn#hero)"), "{placements:?}");
+
+    for baseline in ["templates/card.dsn#card/label", NOTE] {
+        select(&mut session, baseline);
+        let targets = offered(&mut session, named("set-target"));
+        assert!(targets.is_empty(), "{baseline}: {targets:?}");
+        let commands = offered(&mut session, named("command"));
+        assert!(!commands.contains("set"), "{baseline}: {commands:?}");
+    }
+    let line = "templates/card.dsn#card/label@content.text.value";
+    let values = offered(&mut session, vec![("name", text("set-value")), ("target", text(line))]);
+    assert!(values.is_empty(), "{values:?}");
+}
+
+const OUTLINE_PAGE: &str = "page home\n  placements: { home: { x: 40, y: 80 }, sketch: { x: 600, y: 0 } }\n\nthing home\n  geometry.size.width: 320\n  geometry.size.height: 240\n  structure.screen: true\n\n  thing panel\n    thing field\n      content.text.value: \"Field\"\n\n  // The side note.\n  thing side\n    structure.spread: { appearance.fill.color: #FFFFFF }\n\nthing sketch\n  geometry.size.width: 1\n  content.text.value: 5\n";
+const OUTLINE_CARD: &str = "thing card\n  structure.template: true\n  structure.parameters: { $title: text = \"Card\", $count: number }\n  structure.example: [\n    { name: plain, arguments: { title: \"A\", count: 1 } },\n    { name: busy, arguments: { count: 9 } },\n  ]\n\n  thing label\n    content.text.value: $title\n";
+const COLORS: &str = "variables color: color\n  mode scheme: light | dark\n  primary\n    light: #0D99FF\n    dark: #0C8CE9\n  ink\n    light: #111111\n    dark: #EEEEEE\n";
+
+/// A canonical package with a declaration of every kind `outline` reads,
+/// one error and one warning.
+fn outline_files() -> Json {
+    let asset = object(vec![("base64", text(&base64::encode(&[0, 255]))), ("mime", text("image/png"))]);
+    object(vec![
+        ("package.dsn", text(MANIFEST)),
+        ("pages/home.dsn", text(OUTLINE_PAGE)),
+        ("templates/card.dsn", text(OUTLINE_CARD)),
+        ("variables/color.dsn", text(COLORS)),
+        ("types.dsn", text("type Draft\n  title: text\n")),
+        (
+            "contract.dsn",
+            text(
+                "type Receipt\n  id: text\n\ndata drafts(): list<text>\n\naction send(message: text): Receipt\n",
+            ),
+        ),
+        ("assets/images/mark.png", asset),
+    ])
+}
+
+#[test]
+fn authoring_outline_summarizes_the_authored_lines_of_every_declaration() {
+    let mut session = Session::new();
+    let opened = call(&mut session, "open", vec![("files", outline_files())]);
+    assert_eq!(source(result(&opened), "pages/home.dsn"), OUTLINE_PAGE, "the fixture is canonical");
+    let revision = session.revision();
+    let response = call(&mut session, "outline", Vec::new());
+    let outline = result(&response);
+    let expected = |source: &str| json::parse(source).unwrap();
+    assert_eq!(
+        outline.get("manifest"),
+        Some(&expected(r#"{"identity":"package.dsn#manifest","package":"acme/test","entry":"home"}"#))
+    );
+    assert_eq!(
+        outline.get("pages"),
+        Some(&expected(
+            r#"[{"identity":"pages/home.dsn#page:home","roots":[
+                {"identity":"pages/home.dsn#home","screen":"true",
+                 "size":{"geometry.size.width":"320","geometry.size.height":"240"},"placement":{"x":40,"y":80}},
+                {"identity":"pages/home.dsn#sketch","screen":null,
+                 "size":{"geometry.size.width":"1"},"placement":{"x":600,"y":0}}]}]"#
+        ))
+    );
+    assert_eq!(
+        outline.get("templates"),
+        Some(&expected(
+            r#"[{"identity":"templates/card.dsn#card","parameters":[
+                {"identity":"templates/card.dsn#card@structure.parameters:$title","name":"title","type":"text","default":"\"Card\""},
+                {"identity":"templates/card.dsn#card@structure.parameters:$count","name":"count","type":"number","default":null}],
+                "examples":["plain","busy"]}]"#
+        ))
+    );
+    assert_eq!(
+        outline.get("collections"),
+        Some(&expected(
+            r#"[{"identity":"variables/color.dsn#color","type":"color",
+                 "axis":{"name":"scheme","modes":["light","dark"]},"entries":["primary","ink"]}]"#
+        ))
+    );
+    assert_eq!(
+        outline.get("types"),
+        Some(&expected(
+            r#"[{"identity":"contract.dsn#type:Receipt","fields":["id"],"alias":null},
+                {"identity":"types.dsn#type:Draft","fields":["title"],"alias":null}]"#
+        ))
+    );
+    assert_eq!(
+        outline.get("members"),
+        Some(&expected(
+            r#"[{"identity":"contract.dsn#data:drafts","parameters":[],"result":"list<text>"},
+                {"identity":"contract.dsn#action:send","parameters":["message"],"result":"Receipt"}]"#
+        ))
+    );
+    assert_eq!(outline.get("assets"), Some(&texts(&["assets/images/mark.png"])));
+    assert_eq!(outline.get("diagnostics"), Some(&expected(r#"{"errors":1,"warnings":1,"unsupported":0}"#)));
+    assert_eq!(outline.get("truncated"), Some(&Json::Bool(false)));
+    assert_eq!(session.revision(), revision);
+}
+
+/// One `subtree` read through the JSON Session API.
+fn subtree(session: &mut Session, target: &str) -> Json {
+    let response = call(session, "subtree", vec![("target", text(target))]);
+    result(&response).clone()
+}
+
+/// The `subtree` answer for `identity`: its canonical lines and the
+/// identities inside them.
+fn read(identity: &str, source: &str, lines: &[(&str, &str)]) -> Json {
+    object(vec![
+        ("identity", text(identity)),
+        ("text", text(source)),
+        ("lines", Json::Object(lines.iter().map(|(node, at)| (node.to_string(), text(at))).collect())),
+        ("truncated", Json::Bool(false)),
+    ])
+}
+
+/// Opens `files` with the test manifest; each is written canonically.
+fn open_canonical(session: &mut Session, files: &[(&str, &str)]) {
+    let mut all = vec![("package.dsn", text(MANIFEST))];
+    all.extend(files.iter().map(|(path, written)| (*path, text(written))));
+    let opened = call(session, "open", vec![("files", object(all))]);
+    for (path, written) in files {
+        assert_eq!(source(result(&opened), path), *written, "{path} is canonical");
+    }
+}
+
+#[test]
+fn authoring_subtree_returns_exactly_one_nodes_canonical_lines() {
+    let mut session = Session::new();
+    result(&call(&mut session, "open", vec![("files", outline_files())]));
+    let field = "pages/home.dsn#home/panel/field";
+    assert_eq!(
+        subtree(&mut session, PANEL),
+        read(
+            PANEL,
+            "  thing panel\n    thing field\n      content.text.value: \"Field\"\n",
+            &[
+                (PANEL, "pages/home.dsn:9"),
+                (field, "pages/home.dsn:10"),
+                ("pages/home.dsn#home/panel/field@content.text.value", "pages/home.dsn:11"),
+            ],
+        )
+    );
+    assert_eq!(
+        subtree(&mut session, SIDE),
+        read(
+            SIDE,
+            "  // The side note.\n  thing side\n    structure.spread: { appearance.fill.color: #FFFFFF }\n",
+            &[
+                (SIDE, "pages/home.dsn:14"),
+                ("pages/home.dsn#home/side@structure.spread", "pages/home.dsn:15")
+            ],
+        )
+    );
+    let primary = "variables/color.dsn#color/entry:primary";
+    assert_eq!(
+        subtree(&mut session, primary),
+        read(
+            primary,
+            "  primary\n    light: #0D99FF\n    dark: #0C8CE9\n",
+            &[
+                (primary, "variables/color.dsn:3"),
+                ("variables/color.dsn#color/entry:primary/mode:light", "variables/color.dsn:4"),
+                ("variables/color.dsn#color/entry:primary/mode:dark", "variables/color.dsn:5"),
+            ],
+        )
+    );
+    let example = "templates/card.dsn#card@structure.example";
+    assert_eq!(
+        subtree(&mut session, example),
+        read(
+            example,
+            "  structure.example: [\n    { name: plain, arguments: { title: \"A\", count: 1 } },\n    { name: busy, arguments: { count: 9 } },\n  ]\n",
+            &[(example, "templates/card.dsn:4")],
+        )
+    );
+    assert_eq!(
+        subtree(&mut session, "types.dsn"),
+        read(
+            "types.dsn",
+            "type Draft\n  title: text\n",
+            &[
+                ("types.dsn#file", "types.dsn:1"),
+                ("types.dsn#type:Draft", "types.dsn:1"),
+                ("types.dsn#type:Draft/field:title", "types.dsn:2"),
+            ],
+        )
+    );
+    let revision = session.revision();
+    for unknown in ["pages/home.dsn#home/missing", "assets/images/mark.png", "home"] {
+        let response = call(&mut session, "subtree", vec![("target", text(unknown))]);
+        assert_eq!(code(&response), "unknown-identity", "{unknown}");
+    }
+    assert_eq!(session.revision(), revision);
+}
+
+/// Two broken declarations whose last entries stand right above their
+/// member's closing line: a one-line value, then a broken one.
+const DECLARED: &str = "page home\n\nthing home\n  state.local: {\n    $a = 1,\n    $b = 2,\n    $c = 3,\n    $d = 4,\n    $e = 5,\n  }\n\n  // the title\n  thing title\n    content.text.value: \"x\"\n\nthing form\n  state.local: {\n    $a = 1,\n    $e = {\n      a: 1,\n      b: 2,\n      c: 3,\n      d: 4,\n      e: 5,\n    },\n  }\n  structure.screen: true\n";
+
+/// A declaration entry's text ends where its own lines end, not at its
+/// member's closing line (08 §6.3 gives where a node starts only).
+#[test]
+fn authoring_subtree_ends_the_last_entry_of_a_broken_declaration_at_its_own_lines() {
+    let mut session = Session::new();
+    open_canonical(&mut session, &[("pages/home.dsn", DECLARED)]);
+    let last = "pages/home.dsn#home@state.local:$e";
+    assert_eq!(subtree(&mut session, last), read(last, "    $e = 5,\n", &[(last, "pages/home.dsn:9")]));
+    let broken = "pages/home.dsn#form@state.local:$e";
+    assert_eq!(
+        subtree(&mut session, broken),
+        read(
+            broken,
+            "    $e = {\n      a: 1,\n      b: 2,\n      c: 3,\n      d: 4,\n      e: 5,\n    },\n",
+            &[(broken, "pages/home.dsn:19")],
+        )
+    );
+    let member = "pages/home.dsn#form@state.local";
+    assert_eq!(
+        subtree(&mut session, member),
+        read(
+            member,
+            "  state.local: {\n    $a = 1,\n    $e = {\n      a: 1,\n      b: 2,\n      c: 3,\n      d: 4,\n      e: 5,\n    },\n  }\n",
+            &[
+                (member, "pages/home.dsn:17"),
+                ("pages/home.dsn#form@state.local:$a", "pages/home.dsn:18"),
+                (broken, "pages/home.dsn:19"),
+            ],
+        )
+    );
+}
+
+/// Broken placements, whose last entry stands above the block's closing
+/// line, and one-line placements whose entries share the commented line.
+const PLACED: &str = "page work\n  // Authoring positions.\n  placements: {\n    a: { x: 1, y: 2 },\n    b: { x: 3, y: 4 },\n    c: { x: 5, y: 6 },\n    d: { x: 7, y: 8 },\n    e: { x: 9, y: 10 },\n  }\n\nthing a\n\nthing b\n\nthing c\n\nthing d\n\nthing e\n";
+const PAIRED: &str = "page pair\n  // Two positions.\n  placements: { f: { x: 1, y: 2 }, g: { x: 3, y: 4 } }\n\nthing f\n\nthing g\n";
+
+#[test]
+fn authoring_subtree_reads_a_page_placement_without_its_block_or_the_next_node() {
+    let mut session = Session::new();
+    open_canonical(&mut session, &[("pages/work.dsn", PLACED), ("pages/pair.dsn", PAIRED)]);
+    let last = "pages/work.dsn#page:work@placements:e";
+    assert_eq!(
+        subtree(&mut session, last),
+        read(last, "    e: { x: 9, y: 10 },\n", &[(last, "pages/work.dsn:8")])
+    );
+    let shared = "pages/pair.dsn#page:pair@placements:g";
+    assert_eq!(
+        subtree(&mut session, shared),
+        read(
+            shared,
+            "  placements: { f: { x: 1, y: 2 }, g: { x: 3, y: 4 } }\n",
+            &[(shared, "pages/pair.dsn:3")]
+        )
+    );
+    let block = "pages/work.dsn#page:work@placements";
+    let placements = "  // Authoring positions.\n  placements: {\n    a: { x: 1, y: 2 },\n    b: { x: 3, y: 4 },\n    c: { x: 5, y: 6 },\n    d: { x: 7, y: 8 },\n    e: { x: 9, y: 10 },\n  }\n";
+    let page = "pages/work.dsn#page:work";
+    let mut inside = vec![(page.to_string(), "pages/work.dsn:1".to_string())];
+    inside.push((block.to_string(), "pages/work.dsn:3".to_string()));
+    inside.extend(
+        ["a", "b", "c", "d", "e"]
+            .iter()
+            .zip(4..)
+            .map(|(name, line)| (format!("{block}:{name}"), format!("pages/work.dsn:{line}"))),
+    );
+    let inside: Vec<(&str, &str)> = inside.iter().map(|(node, at)| (node.as_str(), at.as_str())).collect();
+    assert_eq!(subtree(&mut session, block), read(block, placements, inside.get(1..).unwrap()));
+    assert_eq!(subtree(&mut session, page), read(page, &format!("page work\n{placements}"), &inside));
+}
+
+/// A broken member line followed by the next one's comment and line, and a
+/// one-line declaration whose entry shares its commented member line.
+const LINED_CARD: &str = "thing card\n  structure.template: true\n  structure.parameters: {\n    $a: number,\n    $b: number,\n    $c: number,\n    $d: number,\n    $e: number,\n  }\n  // Two examples.\n  structure.example: [{ name: plain }, { name: busy }]\n\n  thing label\n    content.text.value: \"Label\"\n    // Its own count.\n    state.local: { $n = 1 }\n";
+
+#[test]
+fn authoring_subtree_reads_member_lines_and_the_entries_on_them_exactly() {
+    let mut session = Session::new();
+    open_canonical(&mut session, &[("templates/card.dsn", LINED_CARD)]);
+    let parameters = "templates/card.dsn#card@structure.parameters";
+    let mut inside = vec![(parameters.to_string(), "templates/card.dsn:3".to_string())];
+    inside.extend(
+        ["a", "b", "c", "d", "e"]
+            .iter()
+            .zip(4..)
+            .map(|(name, line)| (format!("{parameters}:${name}"), format!("templates/card.dsn:{line}"))),
+    );
+    let inside: Vec<(&str, &str)> = inside.iter().map(|(node, at)| (node.as_str(), at.as_str())).collect();
+    assert_eq!(
+        subtree(&mut session, parameters),
+        read(
+            parameters,
+            "  structure.parameters: {\n    $a: number,\n    $b: number,\n    $c: number,\n    $d: number,\n    $e: number,\n  }\n",
+            &inside,
+        )
+    );
+    let example = "templates/card.dsn#card@structure.example";
+    assert_eq!(
+        subtree(&mut session, example),
+        read(
+            example,
+            "  // Two examples.\n  structure.example: [{ name: plain }, { name: busy }]\n",
+            &[(example, "templates/card.dsn:11")],
+        )
+    );
+    let count = "templates/card.dsn#card/label@state.local:$n";
+    assert_eq!(
+        subtree(&mut session, count),
+        read(count, "    state.local: { $n = 1 }\n", &[(count, "templates/card.dsn:16")])
+    );
+    let local = "templates/card.dsn#card/label@state.local";
+    assert_eq!(
+        subtree(&mut session, local),
+        read(
+            local,
+            "    // Its own count.\n    state.local: { $n = 1 }\n",
+            &[(local, "templates/card.dsn:16"), (count, "templates/card.dsn:16")],
+        )
+    );
+}
+
+/// A type whose last field stands above its `end` comment, a key and an
+/// alias on their types' commented lines, and contract results on a
+/// commented member line and on a broken one's closing line.
+const LINED_TYPES: &str = "// Drafts the designer keeps.\ntype Draft key id\n  id: text\n  title: text\n  // More fields later.\n\n// Sizes.\ntype Size = sm | md | lg\n";
+const LINED_CONTRACT: &str = "type Receipt\n  id: text\n\n// Lists the drafts.\ndata drafts(): list<text>\n\naction send(\n  a: text,\n  b: text,\n  c: text,\n  d: text,\n  e: text,\n): Receipt\n  // Sent once.\n";
+
+#[test]
+fn authoring_subtree_reads_type_fields_and_declaration_members_exactly() {
+    let mut session = Session::new();
+    open_canonical(&mut session, &[("types.dsn", LINED_TYPES), ("contract.dsn", LINED_CONTRACT)]);
+    let title = "types.dsn#type:Draft/field:title";
+    assert_eq!(subtree(&mut session, title), read(title, "  title: text\n", &[(title, "types.dsn:4")]));
+    let draft = "types.dsn#type:Draft";
+    let key = "types.dsn#type:Draft/key";
+    assert_eq!(
+        subtree(&mut session, draft),
+        read(
+            draft,
+            "// Drafts the designer keeps.\ntype Draft key id\n  id: text\n  title: text\n  // More fields later.\n",
+            &[
+                (draft, "types.dsn:2"),
+                (key, "types.dsn:2"),
+                ("types.dsn#type:Draft/field:id", "types.dsn:3"),
+                (title, "types.dsn:4"),
+            ],
+        )
+    );
+    assert_eq!(subtree(&mut session, key), read(key, "type Draft key id\n", &[(key, "types.dsn:2")]));
+    let alias = "types.dsn#type:Size/alias";
+    assert_eq!(
+        subtree(&mut session, alias),
+        read(alias, "type Size = sm | md | lg\n", &[(alias, "types.dsn:8")])
+    );
+    let drafts = "contract.dsn#data:drafts/result";
+    assert_eq!(
+        subtree(&mut session, drafts),
+        read(drafts, "data drafts(): list<text>\n", &[(drafts, "contract.dsn:5")])
+    );
+    let result = "contract.dsn#action:send/result";
+    assert_eq!(subtree(&mut session, result), read(result, "): Receipt\n", &[(result, "contract.dsn:13")]));
+    let send = "contract.dsn#action:send";
+    let mut inside = vec![(send.to_string(), "contract.dsn:7".to_string())];
+    inside.extend(
+        ["a", "b", "c", "d", "e"]
+            .iter()
+            .zip(8..)
+            .map(|(name, line)| (format!("{send}/param:{name}"), format!("contract.dsn:{line}"))),
+    );
+    inside.push((result.to_string(), "contract.dsn:13".to_string()));
+    let inside: Vec<(&str, &str)> = inside.iter().map(|(node, at)| (node.as_str(), at.as_str())).collect();
+    assert_eq!(
+        subtree(&mut session, send),
+        read(
+            send,
+            "action send(\n  a: text,\n  b: text,\n  c: text,\n  d: text,\n  e: text,\n): Receipt\n  // Sent once.\n",
+            &inside,
+        )
+    );
+}

@@ -12,7 +12,7 @@ Bu rehber genel core/editor ve CLI testlerinin kapsamını ve yeni mimariye akta
 
 | Kaynak | Yeni test tanımı | Sınadığı davranış |
 | --- | --- | --- |
-| [authoring/tests.rs](../crates/desen-core/src/authoring/tests.rs) | 47 | Revision, tam aday Apply, bağlam, assets/notlar, bounds/UTF-8/base64, NFC duplicate key, type/veri ayrımı, güvenli ID, command trace replay, yapısal `review` bulguları, rename/move sonrası köken takibi ve `WorkScope`: açılış doğrulaması ve kilidi, `new`/`selection`/`existing` kabul ve retleri, page rename'inden sonra kapsamın genişlememesi, her komut türünde bulgu kümesi = yapısal fark |
+| [authoring/tests.rs](../crates/desen-core/src/authoring/tests.rs) | 55 | Revision, tam aday Apply, bağlam, assets/notlar, bounds/UTF-8/base64, NFC duplicate key, type/veri ayrımı, güvenli ID, command trace replay, yapısal `review` bulguları, rename/move sonrası köken takibi ve `WorkScope`: açılış doğrulaması ve kilidi, `new`/`selection`/`existing` kabul ve retleri, page rename'inden sonra kapsamın genişlememesi, her komut türünde bulgu kümesi = yapısal fark; kapsam süzgeçli seçenekler (seçim kapsamında yalnız kapsam içi hedef/yerleşim/komut, sunulan delete'ler = preview'ın kabul ettikleri; `new` modunda yeni page ve sahip olunan node'a ekleme, taban satırı yok); `outline` özeti ve `subtree` canonical satırları ile `unknown-identity` |
 | [editor/builder/tests.rs](../crates/desen-core/src/editor/builder/tests.rs) | 15 | Mevcut checker ile tipli sorular, scope, stale cevaplar, ayrı draft ve kısmi kurucu sınırları |
 | [editor/command.rs](../crates/desen-core/src/editor/command.rs) | 4 | Command dönüşümü; type, symbol ve authored sıra korunması |
 | [runtime history](../crates/desen-core/src/runtime/tests/history.rs) | 2 | State/derived/copy/watcher/persistence/history ve belge Apply/Undo boyunca sıra |
@@ -20,9 +20,9 @@ Bu rehber genel core/editor ve CLI testlerinin kapsamını ve yeni mimariye akta
 | [authored_transactions](../crates/desen-core/tests/authored_transactions.rs) | 1 | Atomik ve tek komutun aynı map sıralı belgeyi üretmesi |
 | [CLI api](../crates/desen-cli/src/api.rs) | 2 | Sınırlı satır okuma ve I/O hataları |
 | [CLI authoring_api](../crates/desen-cli/tests/authoring_api.rs) | 3 | Gerçek stdio sürecinde oturum, UTF-8 toparlama ve argüman sınırı |
-| [CLI authoring_mcp](../crates/desen-cli/tests/authoring_mcp.rs) | 8 | MCP stdio lifecycle, ortak API, kimlikler ve stale revision |
+| [CLI authoring_mcp](../crates/desen-cli/tests/authoring_mcp.rs) | 9 | MCP stdio lifecycle, ortak API, kimlikler, stale revision ve `outline` okumasının API ile aynılığı |
 
-Toplam **83 yeni test tanımı** vardır. Bu kaynak sayımıdır; başarı sayısı değildir. Genel editor testleri ve framework kapısı ayrıca korunur. [Kısmi kurucu ve protokol](authoring-api.md) yetkili kapsamdır; tam §8.6 desteği iddia edilmez.
+Toplam **92 yeni test tanımı** vardır. Bu kaynak sayımıdır; başarı sayısı değildir. Genel editor testleri ve framework kapısı ayrıca korunur. [Kısmi kurucu ve protokol](authoring-api.md) yetkili kapsamdır; tam §8.6 desteği iddia edilmez.
 
 ## Yeni mimari doğrulaması — 22 Ekim 2026
 

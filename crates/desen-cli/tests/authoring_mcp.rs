@@ -328,3 +328,22 @@ fn mcp_command_uses_stdio_and_accepts_no_files_or_server_arguments() {
     assert_eq!(invalid.status.code(), Some(2));
     assert!(invalid.stdout.is_empty());
 }
+
+#[test]
+fn mcp_outline_is_the_shared_api_read() {
+    let requests = [authoring("open", vec![("files", files())]), authoring("outline", Vec::new())];
+    let mut messages = vec![initialize("2025-11-25"), initialized()];
+    messages.extend(
+        requests.iter().enumerate().map(|(index, request)| tool(&index.to_string(), request.clone())),
+    );
+    let responses = exchange(&messages);
+    let mut core = Session::new();
+    for (request, response) in requests.iter().zip(&responses[1..]) {
+        assert_eq!(content(response), &core.handle(request));
+    }
+    assert_eq!(result(&responses[2]).get("isError"), Some(&Json::Bool(false)), "{}", responses[2].to_text());
+    let outline = content(&responses[2]).get("result").unwrap();
+    assert_eq!(outline.get("manifest").unwrap().get("entry"), Some(&text("home")));
+    let Some(Json::Array(pages)) = outline.get("pages") else { panic!("no pages") };
+    assert_eq!(pages[0].get("identity"), Some(&text("pages/home.dsn#page:home")));
+}

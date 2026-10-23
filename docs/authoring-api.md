@@ -51,7 +51,9 @@ Bir isteğin byte bütçesi `capabilities.max_request_bytes` ile bildirilir; mev
 | `inspect` | Kabul edilmiş belgenin canonical dosyaları, node→satır eşlemesi, page, seçim ve çalışma kapsamı |
 | `format` | Aynı snapshot; oturumu veya diski değiştirmez |
 | `check` | Dil tanıları ile gerçek compiler'ın desteklemediği kullanımları ayrı verir; `valid` ile `runnable` ayrıdır |
-| `options` | `query` için mevcut `Editor::options` seçenekleri; yalnız uygulanan yapısal kapsam |
+| `outline` | Authored satırlardan sınırlı [yapısal özet](#sınırlı-okumalar); salt okumadır |
+| `subtree` | `target` node'unun veya `.dsn` dosyasının canonical satırları ve içindeki identity'ler; salt okumadır |
+| `options` | `query` için mevcut `Editor::options` seçenekleri; yalnız uygulanan yapısal kapsam. Kapsamlı oturumda yalnız [kapsamın kabul ettiği](#yapısal-seçenek-sorguları) seçenekler |
 | `complete` | `expected_revision`, aynı `query`, seçilmiş `input` label'ı ve literal `text`; `Editor::complete` ile global doğrulanmış önizleme önerisi |
 | `value-controls` | `target` satırının tür/aday bilgisi; global geçerlilik garantisi vermez |
 | `builder-start` | `expected_revision` ve satır identity'si `target`; ortak kısmi tipli değer kurucusunu başlatır |
@@ -132,12 +134,31 @@ Yargı, kabul edilmiş belge ile aday arasındaki yapısal identity farkını ok
 2. Kendisi ya da bir atası oturumun sahip olduğu node'dur; eklenen node için adaydaki kendisi ve atalarının kabul edilmiş belgedeki karşılıkları alınır. Sahiplik türetilir: kabul edilmiş belgede olup bir taban node'unun bugünkü yeri olmayan identity'ler. Model bildiremez; reddedilen aday kabul edilmiş belgeyi ve `Provenance`'ı değiştirmediği için kapsamı genişletmez.
 3. Tabanda olmayan ve hiçbir kabul edilmiş node'un görüntüsü olmayan, türü `additions` içinde yepyeni bir tanıma aittir: `page` yeni `pages/*.dsn`, `template` yeni `templates/*.dsn`, `collection` yeni `variables/*.dsn`, `type` `types.dsn` veya contract'ta yeni type, `token` var olan bir collection'a yeni entry; collection'ın diğer satırları değişmez.
 
-Diğer her fark bulgudur. Ret `out-of-scope` kodu ve `error.diagnostics` içinde `{code,identity,change,reason}` bulgularıyla döner (`change`: `added`, `removed`, `changed`); kabul edilmiş belge, revision ve son öneri değişmez. Denetim oturumun iki tek noktasındadır: aday kabulü (`apply`, öneri token'ının `apply`'ı) ve öneri üretimi (`preview`, `complete`, `builder-finish`); kapsam dışı değişiklik token taşıyamaz. Thing adı, rolü veya page adı test edilmez. Aynı işlev ikinci bulgu sınıfı `policy-weakened`'ı ayırır; bu dil sürümünde token politikası olmadığı için henüz üretilmez. Collection ve token entry'si yazan komut henüz yoktur; o komutlar aynı farkı kullanacak. Kapsam süzgeçli seçenekler ve App/IDE bağlantısı planlıdır ([agent.md](agent.md#bugün-ve-plan)).
+Diğer her fark bulgudur. Ret `out-of-scope` kodu ve `error.diagnostics` içinde `{code,identity,change,reason}` bulgularıyla döner (`change`: `added`, `removed`, `changed`); kabul edilmiş belge, revision ve son öneri değişmez. Denetim oturumun iki tek noktasındadır: aday kabulü (`apply`, öneri token'ının `apply`'ı) ve öneri üretimi (`preview`, `complete`, `builder-finish`); kapsam dışı değişiklik token taşıyamaz. `options` aynı işlevle [süzülür](#yapısal-seçenek-sorguları). Thing adı, rolü veya page adı test edilmez. Aynı işlev ikinci bulgu sınıfı `policy-weakened`'ı ayırır; bu dil sürümünde token politikası olmadığı için henüz üretilmez. Collection ve token entry'si yazan komut henüz yoktur; o komutlar aynı farkı kullanacak. Kapsamın App/IDE bağlantısı planlıdır ([agent.md](agent.md#bugün-ve-plan)).
 
 ## Yapısal seçenek sorguları
 
 `query.name`, `command`, `open-page`, `select-target`, `add-placement`, `set-target`, `set-value`, `remove-target`, `move-target`, `move-placement`, `delete-target`, `rename-target`, `rename-name`, `create-kind`, `create-name`, `place-target`, `place-x`, `place-y` veya `set-entry-target` olur. Gereken `target`, `kind` ve `level` alanları core'un ilgili `Query` türüyle aynı anlamdadır. Seçenekler kabul edilmiş oturumun page/seçim bağlamını okur.
 
 Cevap her choice'un label, kind ve değerini verir. Sonlu tam seçenekler mevcut editor'ün global geçerlilik kontrolünden gelir; serbest input etiketi henüz yazılacak bir değer değildir. Global tamamlanabilirlik, `Editor::complete` yoluyla tamamlandığında korunur; düşük seviyeli `apply`'ın yerel komut kontrolü bunun yerine geçmez. İstemci eksik kapsamı yetenek olarak uydurmaz.
+
+Kapsamla açılan oturumda editor her seçeneği yargılarken zaten kurduğu adayı, komutun identity taşımalarıyla birlikte `apply`/`preview`'ın kullandığı `scope_allows`'a da verir; kapsamın reddettiği aday seçenek olmaz. Bu ikinci bir izin yolu değil, editor'ün crate içi kabul kancasıdır. Kademeli sorular da aynı yargıyla daralır: `command` yalnız kapsam içinde tamamlanabilen komutları, `set-target` ve `set-value` yalnız kapsam içi satır ve değerleri, `delete-target`, `rename-target`, `move-target`, `place-target`, `set-entry-target` yalnız kapsamın izin verdiği hedefleri, `add-placement` ve `move-placement` yalnız izinli yerleşimleri, `create-kind`/`create-name` yalnız `additions` türlerini sunar. `new` modunda yeni page, template, type ve oturumun yarattığı node'lara eklemeler sunulmaya devam eder; tabandaki kapsam dışı satır sunulmaz. `open` ve `select` belgeyi değiştirmediği için süzülmez. Değişmediği ucuz testle kanıtlanan dosyalar karşılaştırılmaz; tabanın identity'leri bir sorguda bir kez okunur. Kapsamsız oturumda seçenekler değişmez. `complete` ve `builder-finish` sonucu yine öneri anında aynı işlevle denetlenir.
+
+## Sınırlı okumalar
+
+İki salt okuma agent'ın projeyi tanımasını sağlar ([ortak agent hattı](decisions/shared-agent-pipeline.md) madde 5). İkisi de yalnız kabul edilmiş belgenin authored satırlarını okur; revision'ı değiştirmez, çizim, ölçüm veya varsayılan değer üretmez. Değerler canonical tek satır kaynak metniyle, yalnız bir satır onları taşıyorsa verilir; yoksa `null`dır.
+
+`outline` alan almaz ve şu biçimi döner (değerler gösterilmeden):
+
+```text
+{"manifest":{"identity","package","entry"},"pages":[{"identity","roots":[{"identity","screen","size","placement"}]}],
+ "templates":[{"identity","parameters":[{"identity","name","type","default"}],"examples"}],
+ "collections":[{"identity","type","axis":{"name","modes"},"entries"}],"types":[{"identity","fields","alias"}],
+ "members":[{"identity","parameters","result"}],"assets":[],"diagnostics":{"errors","warnings","unsupported"},"truncated":false}
+```
+
+Root'un `screen` alanı `structure.screen` satırının değeri, `size` `geometry.size` altındaki authored satırları, `placement` page'deki authored konumudur. Template örnek adları compiler'ın okuduğu gibidir: list biçiminde kayıt başına bir ad (adsızsa `null`), record biçiminde tek adsız örnek. `types` önce `contract.dsn`, sonra `types.dsn` type'larıdır; `members` contract'ın `data` ve `action` üyeleridir. `assets` package'ın `assets/` dosya yollarıdır. Tanı sayıları `check` ile aynı checker'dan ve desteklenmeyen kullanımlardan gelir. Liste öğeleri sabit sırayla bir isteğin byte bütçesi ve engine koleksiyon sınırı içinde verilir; sığmayan ilk öğe ve sonrası bırakılır, `truncated: true` olur. Sessiz kesme yoktur.
+
+`subtree` `target` alır: line map identity'si ([08](language/08-document-editor.md) §6.3) ya da yazdırılan bir `.dsn` dosya yolu. Cevap `{identity,text,lines,truncated}`'dır. `text` hedefin canonical satırlarıdır. Line map yalnız başlangıç satırını verir; bitişi printer'ın node için işaretlediği tam metinden gelir: node'un kendi `before` yorumlarından son satırına kadar, değeri, alt node'ları ve `end` yorumları dahil. Üst node'un kapanış satırı ve sonraki node alınmaz. Satırını başka node'larla paylaşan node yalnız o satırı alır; kendi metni olmayan type key'i ve `#file` line map'teki satırını alır. Dosya yolu bütün dosyayı verir. `lines` read-only önek testiyle hedefin içindeki identity'leri `path:line` ile verir. Page'in root'ları `page:` node'unun içinde değil dosyasındadır; bütün page için dosya yolu kullanılır. Bilinmeyen hedef, asset veya yazdırılmayan dosya `unknown-identity` hatasıdır. Satırlar ve identity'ler aynı bütçeyle sınırlıdır; aşılırsa `truncated: true` olur.
 
 Kaynak testleri ve yeni mimari doğrulamasının durumu: [yazarlık API testleri](authoring-api-tests.md).

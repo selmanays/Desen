@@ -16,7 +16,9 @@ const INSTRUCTIONS: &str = "Call desen_authoring with request {\"api\":1,\"metho
     The tool forwards the shared Desen authoring API; its method enum comes from that API. \
     Open with {api:1,method:\"open\",files:{\"package.dsn\":\"...\",\"pages/home.dsn\":\"...\"}}. \
     Files are supplied by the client; this server never reads paths or saves files. \
-    inspect/check/format need only api and method. options takes query:{name,target?,level?,kind?}. \
+    inspect/check/format/review/outline need only api and method; outline is a bounded summary of pages, \
+    templates, collections, types and contract members. subtree takes target, a node identity or .dsn path. \
+    options takes query:{name,target?,level?,kind?}. \
     preview/apply take expected_revision from the latest response and commands:[{op,target?,value?,...}]. \
     preview returns a proposal token; apply that exact token with expected_revision and no command fields. \
     Complete free inputs with complete:{query,input,text,expected_revision}. \

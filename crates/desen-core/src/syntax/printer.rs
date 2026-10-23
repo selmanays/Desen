@@ -253,6 +253,9 @@ struct Printer {
     line_indent: usize,
     /// The byte ranges of printed nodes, when a caller asked for them.
     spans: Option<Vec<Span>>,
+    /// Whether each node is also marked over its whole text
+    /// (`format_file_nodes`).
+    whole: bool,
 }
 
 /// What a printed span belongs to; a node is named by its address in the
@@ -327,7 +330,7 @@ fn check(ok: bool) -> Out {
 
 impl Printer {
     fn new() -> Self {
-        Printer { out: String::new(), line_indent: 0, spans: None }
+        Printer { out: String::new(), line_indent: 0, spans: None, whole: false }
     }
 
     /// A printer for a part that is printed apart and then copied in.
@@ -336,6 +339,7 @@ impl Printer {
             out: String::new(),
             line_indent: self.line_indent,
             spans: self.spans.as_ref().map(|_| Vec::new()),
+            whole: self.whole,
         }
     }
 
@@ -360,6 +364,22 @@ impl Printer {
     fn mark_start<T>(&mut self, kind: SpanKind, node: &T) {
         let start = self.out.len();
         self.mark(kind, node, start);
+    }
+
+    /// Marks `node`'s whole text, from `begin` to here, for a caller that
+    /// asked for whole nodes: its own `before` comments, its lines, value
+    /// and sub-nodes, and its `end` comments.
+    fn close<T>(&mut self, kind: SpanKind, node: &T, begin: usize) {
+        self.close_at(kind, span_addr(node), begin);
+    }
+
+    fn close_at(&mut self, kind: SpanKind, addr: usize, begin: usize) {
+        let end = self.out.len();
+        if self.whole
+            && let Some(spans) = &mut self.spans
+        {
+            spans.push(Span { kind, addr, start: begin, end });
+        }
     }
 
     fn push(&mut self, text: &str) {
@@ -1331,16 +1351,18 @@ impl Printer {
 
     // ---- Lines and files ----------------------------------------------------------
 
-    fn comment_line(&mut self, indent: usize, text: &str) -> Out {
+    /// Writes `// text` on a new line at `indent`; returns where it starts.
+    fn comment_line(&mut self, indent: usize, text: &str) -> Result<usize, Unprintable> {
         check(comment_ok(text))?;
         self.indent_line(indent);
+        let start = self.out.len();
         if text.is_empty() {
             self.push("//");
         } else {
             self.push("// ");
             self.push(text);
         }
-        Ok(())
+        Ok(start)
     }
 
     /// Starts a new physical line at `indent`, unless the output is empty.
@@ -1361,11 +1383,17 @@ impl Printer {
         }
     }
 
-    fn before(&mut self, indent: usize, before: &[String]) -> Out {
+    /// Writes a node's `before` comments and starts its own line, all at
+    /// `indent`; returns where the node's text begins, its comments
+    /// included.
+    fn open(&mut self, indent: usize, before: &[String]) -> Result<usize, Unprintable> {
+        let mut begin = None;
         for text in before {
-            self.comment_line(indent, text)?;
+            let start = self.comment_line(indent, text)?;
+            begin.get_or_insert(start);
         }
-        Ok(())
+        self.indent_line(indent);
+        Ok(begin.unwrap_or(self.out.len()))
     }
 
     fn after(&mut self, after: &Option<String>) -> Out {
@@ -1420,8 +1448,7 @@ impl Printer {
         node: Option<(SpanKind, usize)>,
     ) -> Out {
         let (before, after) = Self::line_note_parts(&member.note);
-        self.before(indent, before)?;
-        self.indent_line(indent);
+        let begin = self.open(indent, before)?;
         let start = self.out.len();
         if let (Some((kind, addr)), Some(spans)) = (node, &mut self.spans) {
             spans.push(Span { kind, addr, start, end: start });
@@ -1433,7 +1460,12 @@ impl Printer {
         check(!depth_exceeds(&member.value, MAX_NESTING.saturating_sub(level)))?;
         let ctx = Ctx { single: false, item: true, interpolation: false };
         self.line_value(value_key, &member.value, ctx)?;
-        self.after(&after)
+        self.after(&after)?;
+        self.close(SpanKind::Key, member, begin);
+        if let Some((kind, addr)) = node {
+            self.close_at(kind, addr, begin);
+        }
+        Ok(())
     }
 
     fn file_head(&mut self, file: &Option<FileNote>) -> Out {
@@ -1474,8 +1506,7 @@ impl Printer {
         check(is_name(&thing.name))?;
         check(indent == 0 || thing.file.is_none())?;
         let (before, after) = Self::note_parts(&thing.note);
-        self.before(indent, before)?;
-        self.indent_line(indent);
+        let begin = self.open(indent, before)?;
         self.push("thing ");
         let start = self.out.len();
         self.push(&thing.name);
@@ -1502,14 +1533,15 @@ impl Printer {
             first_line = false;
             self.thing(tree, *child, body, visited)?;
         }
-        self.end(indent, &thing.note)
+        self.end(indent, &thing.note)?;
+        self.close(SpanKind::Thing, thing, begin);
+        Ok(())
     }
 
     fn type_decl(&mut self, decl: &TypeDecl) -> Out {
         check(is_type_name(&decl.name))?;
         let (before, after) = Self::note_parts(&decl.note);
-        self.before(0, before)?;
-        self.indent_line(0);
+        let begin = self.open(0, before)?;
         self.push("type ");
         let start = self.out.len();
         self.push(&decl.name);
@@ -1520,7 +1552,9 @@ impl Printer {
             check(!depth_exceeds(alias, MAX_NESTING))?;
             self.push(" = ");
             self.type_node(alias)?;
-            return self.after(&after);
+            self.after(&after)?;
+            self.close(SpanKind::TypeDecl, decl, begin);
+            return Ok(());
         }
         if let Some(key) = &decl.key {
             check(is_name(key))?;
@@ -1535,23 +1569,24 @@ impl Printer {
             check(is_name(&field.name))?;
             check(!depth_exceeds(&field.ty, MAX_NESTING - 1))?;
             let (before, after) = Self::line_note_parts(&field.note);
-            self.before(2, before)?;
-            self.indent_line(2);
+            let field_begin = self.open(2, before)?;
             let start = self.out.len();
             self.push(&field.name);
             self.push(": ");
             self.type_node(&field.ty)?;
             self.mark(SpanKind::Field, field, start);
             self.after(&after)?;
+            self.close(SpanKind::Field, field, field_begin);
         }
-        self.end(0, &decl.note)
+        self.end(0, &decl.note)?;
+        self.close(SpanKind::TypeDecl, decl, begin);
+        Ok(())
     }
 
     fn member_decl(&mut self, word: &str, decl: &MemberDecl) -> Out {
         check(is_name(&decl.name))?;
         let (before, after) = Self::note_parts(&decl.note);
-        self.before(0, before)?;
-        self.indent_line(0);
+        let begin = self.open(0, before)?;
         self.mark_start(SpanKind::MemberDecl, decl);
         self.push(word);
         self.push(" ");
@@ -1562,17 +1597,22 @@ impl Printer {
         self.elements("(", ")", &decl.params, broken, false, |p, param| {
             check(is_name(&param.name))?;
             check(!depth_exceeds(&param.ty, MAX_NESTING - 1))?;
+            let start = p.out.len();
             p.mark_start(SpanKind::Param, param);
             p.push(&param.name);
             p.push(": ");
-            p.type_node(&param.ty)
+            p.type_node(&param.ty)?;
+            p.close(SpanKind::Param, param, start);
+            Ok(())
         })?;
         self.push(": ");
         check(!depth_exceeds(&decl.result, MAX_NESTING))?;
         self.type_node(&decl.result)?;
         self.after(&after)?;
         self.options(2, &decl.options, &super::parser::MEMBER_OPTIONS)?;
-        self.end(0, &decl.note)
+        self.end(0, &decl.note)?;
+        self.close(SpanKind::MemberDecl, decl, begin);
+        Ok(())
     }
 
     fn options(&mut self, indent: usize, options: &[(String, Member)], known: &[&str]) -> Out {
@@ -1626,8 +1666,7 @@ impl Printer {
         check(is_name(&collection.name))?;
         self.file_head(&collection.file)?;
         let (before, after) = Self::note_parts(&collection.note);
-        self.before(0, before)?;
-        self.indent_line(0);
+        let begin = self.open(0, before)?;
         self.mark_start(SpanKind::Collection, collection);
         self.push("variables ");
         self.push(&collection.name);
@@ -1638,14 +1677,14 @@ impl Printer {
         if let Some(axis) = &collection.axis {
             check(is_name(&axis.name) && !axis.modes.is_empty() && axis.modes.iter().all(|m| is_name(m)))?;
             let (before, after) = Self::line_note_parts(&axis.note);
-            self.before(2, before)?;
-            self.indent_line(2);
+            let axis_begin = self.open(2, before)?;
             self.mark_start(SpanKind::Axis, axis);
             self.push("mode ");
             self.push(&axis.name);
             self.push(": ");
             self.push(&axis.modes.join(" | "));
             self.after(&after)?;
+            self.close(SpanKind::Axis, axis, axis_begin);
         }
         let mut names: Vec<&str> = collection.entries.iter().map(|e| e.name.as_str()).collect();
         names.sort_unstable();
@@ -1666,8 +1705,7 @@ impl Printer {
                 Some(modes) => {
                     check(entry.value.is_none())?;
                     let (before, after) = Self::note_parts(&entry.note);
-                    self.before(2, before)?;
-                    self.indent_line(2);
+                    let entry_begin = self.open(2, before)?;
                     self.mark_start(SpanKind::VarEntry, entry);
                     self.push(&entry.name);
                     self.after(&after)?;
@@ -1681,10 +1719,12 @@ impl Printer {
                         self.marked_member_line(4, &mode.mode, &member, None, node)?;
                     }
                     self.end(2, &entry.note)?;
+                    self.close(SpanKind::VarEntry, entry, entry_begin);
                 }
             }
         }
         self.end(0, &collection.note)?;
+        self.close(SpanKind::Collection, collection, begin);
         self.file_tail(&collection.file)
     }
 
@@ -1692,8 +1732,7 @@ impl Printer {
         check(is_name(&page.name))?;
         self.file_head(&page.file)?;
         let (before, after) = Self::note_parts(&page.note);
-        self.before(0, before)?;
-        self.indent_line(0);
+        let begin = self.open(0, before)?;
         self.mark_start(SpanKind::Page, page);
         self.push("page ");
         self.push(&page.name);
@@ -1745,6 +1784,8 @@ impl Printer {
             }
         }
         self.end(0, &page.note)?;
+        // The page's roots are nodes of its file, not of the page.
+        self.close(SpanKind::Page, page, begin);
         for tree in &page.trees {
             check(tree.root().is_some_and(|root| root.file.is_none()))?;
             self.blank_line();
@@ -1758,14 +1799,14 @@ impl Printer {
         check(is_name(&sample.name))?;
         self.file_head(&sample.file)?;
         let (before, after) = Self::note_parts(&sample.note);
-        self.before(0, before)?;
-        self.indent_line(0);
+        let begin = self.open(0, before)?;
         self.mark_start(SpanKind::Sample, sample);
         self.push("sample ");
         self.push(&sample.name);
         self.after(&after)?;
         self.options(2, &sample.options, &super::parser::SAMPLE_OPTIONS)?;
         self.end(0, &sample.note)?;
+        self.close(SpanKind::Sample, sample, begin);
         self.file_tail(&sample.file)
     }
 
@@ -1775,8 +1816,7 @@ impl Printer {
         self.push(&format!("desen {language}"));
         self.blank_line();
         let (before, after) = Self::note_parts(&manifest.note);
-        self.before(0, before)?;
-        self.indent_line(0);
+        let begin = self.open(0, before)?;
         self.mark_start(SpanKind::Manifest, manifest);
         self.push(&format!("package {}/{}", manifest.owner, manifest.name));
         self.after(&after)?;
@@ -1793,44 +1833,45 @@ impl Printer {
             check(!uses.entries.is_empty())?;
             check(uses.entries.windows(2).all(|w| w.first().map(|u| &u.alias) < w.get(1).map(|u| &u.alias)))?;
             let (before, after) = Self::note_parts(&uses.note);
-            self.before(2, before)?;
-            self.indent_line(2);
+            let section_begin = self.open(2, before)?;
             self.mark_start(SpanKind::Section, uses);
             self.push("uses");
             self.after(&after)?;
             for entry in &uses.entries {
                 check(is_name(&entry.alias))?;
                 let (before, after) = Self::line_note_parts(&entry.note);
-                self.before(4, before)?;
-                self.indent_line(4);
+                let entry_begin = self.open(4, before)?;
                 self.mark_start(SpanKind::Use, entry);
                 self.push(&entry.alias);
                 self.push(": ");
                 self.push(&text_literal(&entry.pin));
                 self.after(&after)?;
+                self.close(SpanKind::Use, entry, entry_begin);
             }
             self.end(2, &uses.note)?;
+            self.close(SpanKind::Section, uses, section_begin);
         }
         if let Some(renames) = &manifest.renames {
             check(!renames.entries.is_empty())?;
             let (before, after) = Self::note_parts(&renames.note);
-            self.before(2, before)?;
-            self.indent_line(2);
+            let section_begin = self.open(2, before)?;
             self.mark_start(SpanKind::Section, renames);
             self.push("renames");
             self.after(&after)?;
             for entry in &renames.entries {
                 check(is_name(&entry.kind) && is_rename_ref(&entry.from) && is_rename_ref(&entry.to))?;
                 let (before, after) = Self::line_note_parts(&entry.note);
-                self.before(4, before)?;
-                self.indent_line(4);
+                let entry_begin = self.open(4, before)?;
                 self.mark_start(SpanKind::Rename, entry);
                 self.push(&format!("{} {} -> {}", entry.kind, entry.from, entry.to));
                 self.after(&after)?;
+                self.close(SpanKind::Rename, entry, entry_begin);
             }
             self.end(2, &renames.note)?;
+            self.close(SpanKind::Section, renames, section_begin);
         }
         self.end(0, &manifest.note)?;
+        self.close(SpanKind::Manifest, manifest, begin);
         self.file_tail(&manifest.file)
     }
 }
@@ -1895,7 +1936,7 @@ pub fn format_value_spans(key: &str, value: &Value) -> Option<(String, Vec<Span>
     if depth_exceeds(value, MAX_NESTING) {
         return None;
     }
-    let mut printer = Printer { out: String::new(), line_indent: 0, spans: Some(Vec::new()) };
+    let mut printer = Printer { out: String::new(), line_indent: 0, spans: Some(Vec::new()), whole: false };
     let ctx = Ctx { single: true, item: true, interpolation: false };
     let value_key = key.contains('.').then_some(key);
     printer.line_value(value_key, value, ctx).ok()?;
@@ -1971,12 +2012,25 @@ thread_local! {
 /// neither mutated nor cloned. For a normal-form file the text is its
 /// canonical text; the file is not normalized again.
 pub fn format_file_spans(file: &File) -> Option<(String, Vec<Span>)> {
+    print_spans(file, false)
+}
+
+/// `format_file_spans` with every node also marked over its whole text:
+/// from its first `before` comment to the end of its last line, its value,
+/// sub-nodes and `end` comments included. A node keeps its first mark, so
+/// it still starts where `format_file_spans` marks it; the widest of its
+/// marks is its text.
+pub(super) fn format_file_nodes(file: &File) -> Option<(String, Vec<Span>)> {
+    print_spans(file, true)
+}
+
+fn print_spans(file: &File, whole: bool) -> Option<(String, Vec<Span>)> {
     #[cfg(test)]
     FILE_PRINTS.with(|n| n.set(n.get() + 1));
     if values_too_deep(file) {
         return None;
     }
-    let printer = Printer { out: String::new(), line_indent: 0, spans: Some(Vec::new()) };
+    let printer = Printer { out: String::new(), line_indent: 0, spans: Some(Vec::new()), whole };
     print_file(file, printer).map(|(text, spans)| (text, spans.unwrap_or_default()))
 }
 

@@ -6,6 +6,11 @@
 //! its member's line otherwise; the span of the entry says which. A
 //! contract or types file's own identity (`contract.dsn#file`) is its first
 //! line. Assets and vendored files are not printed, so they have no line.
+//!
+//! Beside the map, each identity has the lines of its node's whole text,
+//! which the printer marks: from its first `before` comment to its last
+//! line. A type's key and a file's own identity have no text of their
+//! own; they have the one line the map gives them.
 
 use std::collections::BTreeMap;
 
@@ -13,7 +18,7 @@ use super::document::{File, Member, MemberDecl, Package, ThingId, ThingTree, Typ
 use super::identity::{entry_identity, escape, member_identity, thing_identity};
 use super::node::Node;
 use super::normal::normalize_file;
-use super::printer::{Span, SpanKind, format_file_spans, span_addr, values_too_deep};
+use super::printer::{Span, SpanKind, format_file_nodes, span_addr, values_too_deep};
 
 /// A document's canonical `.dsn` files and its line map, both by path.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -22,6 +27,9 @@ pub struct Printed {
     /// Identity → `path:line`, file by file in path order and within a file
     /// in the order the printer writes the nodes.
     pub lines: Vec<(String, String)>,
+    /// The first and last line of each node's whole text, 1-based and
+    /// inclusive, one for each entry of `lines` and in its order.
+    pub texts: Vec<(usize, usize)>,
 }
 
 /// Whether every map key of the document is its node's name (08 §5.2
@@ -76,59 +84,85 @@ pub(crate) fn printable_shape(package: &Package) -> bool {
 /// `format-package`'s `.dsn` part (08 §5.4): N(d) printed file by file and
 /// the line map; `None` when some node has no normal form (08 §5.2).
 pub fn print_package(package: &Package) -> Option<Printed> {
-    let mut printed = Printed { files: Vec::new(), lines: Vec::new() };
+    let mut printed = Printed { files: Vec::new(), lines: Vec::new(), texts: Vec::new() };
     for (path, raw) in files_of(package)? {
         if values_too_deep(&raw) {
             return None;
         }
         let file = normalize_file(&raw);
-        let (text, spans) = format_file_spans(&file)?;
+        let (text, spans) = format_file_nodes(&file)?;
         let map = LineMap::new(&text, spans);
-        let mut walk = Walk { path: &path, map: &map, out: &mut printed.lines };
+        let mut walk = Walk { path: &path, map: &map, out: &mut printed };
         walk.file(&file);
         printed.files.push((path, text));
     }
     Some(printed)
 }
 
-/// Where each marked node of one printed file starts.
+/// Where a node starts and the lines of its whole text, 1-based.
+#[derive(Clone, Copy)]
+struct Place {
+    line: usize,
+    first: usize,
+    last: usize,
+}
+
+impl Place {
+    /// The place of a node that is a part of its line and has no text of
+    /// its own: that line.
+    fn line_only(self) -> Place {
+        Place { line: self.line, first: self.line, last: self.line }
+    }
+}
+
+/// Where each marked node of one printed file starts and where its whole
+/// text begins and ends.
 struct LineMap {
     line_starts: Vec<usize>,
-    starts: BTreeMap<(SpanKind, usize), usize>,
+    nodes: BTreeMap<(SpanKind, usize), (usize, usize, usize)>,
 }
 
 impl LineMap {
     fn new(text: &str, spans: Vec<Span>) -> Self {
         let mut line_starts = vec![0];
         line_starts.extend(text.match_indices('\n').map(|(i, _)| i + 1));
-        let mut starts = BTreeMap::new();
+        let mut nodes = BTreeMap::new();
         for span in spans {
-            // A node marked twice starts where it was first marked.
-            starts.entry((span.kind, span.addr)).or_insert(span.start);
+            // A node marked twice starts where it was first marked; its
+            // text runs over all of its marks.
+            let node = nodes.entry((span.kind, span.addr)).or_insert((span.start, span.start, span.end));
+            node.1 = node.1.min(span.start);
+            node.2 = node.2.max(span.end);
         }
-        LineMap { line_starts, starts }
+        LineMap { line_starts, nodes }
     }
 
-    /// The 1-based line `node` starts on.
-    fn line<T>(&self, kind: SpanKind, node: &T) -> Option<usize> {
-        let offset = *self.starts.get(&(kind, span_addr(node)))?;
-        Some(match self.line_starts.binary_search(&offset) {
+    /// The 1-based line of a byte offset.
+    fn line_of(&self, offset: usize) -> usize {
+        match self.line_starts.binary_search(&offset) {
             Ok(i) => i + 1,
             Err(i) => i,
-        })
+        }
+    }
+
+    /// Where `node` starts and the lines of its whole text.
+    fn place<T>(&self, kind: SpanKind, node: &T) -> Option<Place> {
+        let &(start, begin, end) = self.nodes.get(&(kind, span_addr(node)))?;
+        Some(Place { line: self.line_of(start), first: self.line_of(begin), last: self.line_of(end) })
     }
 }
 
 struct Walk<'a> {
     path: &'a str,
     map: &'a LineMap,
-    out: &'a mut Vec<(String, String)>,
+    out: &'a mut Printed,
 }
 
 impl Walk<'_> {
-    fn add(&mut self, identity: String, line: Option<usize>) {
-        if let Some(line) = line {
-            self.out.push((identity, format!("{}:{line}", self.path)));
+    fn add(&mut self, identity: String, place: Option<Place>) {
+        if let Some(place) = place {
+            self.out.lines.push((identity, format!("{}:{}", self.path, place.line)));
+            self.out.texts.push((place.first, place.last));
         }
     }
 
@@ -137,19 +171,22 @@ impl Walk<'_> {
         match file {
             File::Package { manifest, .. } => {
                 let base = format!("{path}#manifest");
-                self.add(base.clone(), self.map.line(SpanKind::Manifest, manifest));
+                self.add(base.clone(), self.map.place(SpanKind::Manifest, manifest));
                 self.options(&base, &manifest.options);
                 if let Some(uses) = &manifest.uses {
-                    self.add(format!("{base}/uses"), self.map.line(SpanKind::Section, uses));
+                    self.add(format!("{base}/uses"), self.map.place(SpanKind::Section, uses));
                     for entry in &uses.entries {
-                        self.add(format!("{base}/uses:{}", entry.alias), self.map.line(SpanKind::Use, entry));
+                        self.add(
+                            format!("{base}/uses:{}", entry.alias),
+                            self.map.place(SpanKind::Use, entry),
+                        );
                     }
                 }
                 if let Some(renames) = &manifest.renames {
-                    self.add(format!("{base}/renames"), self.map.line(SpanKind::Section, renames));
+                    self.add(format!("{base}/renames"), self.map.place(SpanKind::Section, renames));
                     for entry in &renames.entries {
                         let identity = format!("{base}/renames:{}:{}", entry.kind, escape(&entry.from));
-                        self.add(identity, self.map.line(SpanKind::Rename, entry));
+                        self.add(identity, self.map.place(SpanKind::Rename, entry));
                     }
                 }
             }
@@ -168,35 +205,34 @@ impl Walk<'_> {
             }
             File::Variables(collection) => {
                 let base = format!("{path}#{}", collection.name);
-                let line = self.map.line(SpanKind::Collection, collection);
-                self.add(base.clone(), line);
-                self.add(format!("{base}/type"), line);
+                self.add(base.clone(), self.map.place(SpanKind::Collection, collection));
+                self.add(format!("{base}/type"), self.map.place(SpanKind::Value, &collection.ty));
                 if let Some(axis) = &collection.axis {
-                    self.add(format!("{base}/axis"), self.map.line(SpanKind::Axis, axis));
+                    self.add(format!("{base}/axis"), self.map.place(SpanKind::Axis, axis));
                 }
                 for entry in &collection.entries {
                     let identity = format!("{base}/entry:{}", entry.name);
-                    self.add(identity.clone(), self.map.line(SpanKind::VarEntry, entry));
+                    self.add(identity.clone(), self.map.place(SpanKind::VarEntry, entry));
                     for mode in entry.modes.iter().flatten() {
-                        let line = self.map.line(SpanKind::ModeValue, mode);
-                        self.add(format!("{identity}/mode:{}", mode.mode), line);
+                        let place = self.map.place(SpanKind::ModeValue, mode);
+                        self.add(format!("{identity}/mode:{}", mode.mode), place);
                     }
                 }
             }
             File::Sample(sample) => {
                 let base = format!("{path}#{}", sample.name);
-                self.add(base.clone(), self.map.line(SpanKind::Sample, sample));
+                self.add(base.clone(), self.map.place(SpanKind::Sample, sample));
                 self.options(&base, &sample.options);
             }
             File::Thing(tree) => self.thing(tree, tree.root, &mut Vec::new()),
             File::Page(page) => {
                 let identity = format!("{path}#page:{}", page.name);
-                self.add(identity.clone(), self.map.line(SpanKind::Page, page));
-                self.add(format!("{identity}@placements"), self.map.line(SpanKind::Placements, page));
+                self.add(identity.clone(), self.map.place(SpanKind::Page, page));
+                self.add(format!("{identity}@placements"), self.map.place(SpanKind::Placements, page));
                 for (name, point) in &page.placements {
                     self.add(
                         format!("{identity}@placements:{name}"),
-                        self.map.line(SpanKind::CanvasPlacement, point),
+                        self.map.place(SpanKind::CanvasPlacement, point),
                     );
                 }
                 for tree in &page.trees {
@@ -208,39 +244,39 @@ impl Walk<'_> {
 
     /// `contract.dsn#file` and `types.dsn#file`: the file's first line.
     fn file_node(&mut self) {
-        self.add(format!("{}#file", self.path), Some(1));
+        self.add(format!("{}#file", self.path), Some(Place { line: 1, first: 1, last: 1 }));
     }
 
     fn options(&mut self, base: &str, options: &[(String, Member)]) {
         for (name, member) in options {
-            self.add(format!("{base}/option:{name}"), self.map.line(SpanKind::Key, member));
+            self.add(format!("{base}/option:{name}"), self.map.place(SpanKind::Key, member));
         }
     }
 
     fn types(&mut self, types: &[TypeDecl]) {
         for decl in types {
             let base = format!("{}#type:{}", self.path, decl.name);
-            let line = self.map.line(SpanKind::TypeDecl, decl);
-            self.add(base.clone(), line);
+            let place = self.map.place(SpanKind::TypeDecl, decl);
+            self.add(base.clone(), place);
             if decl.key.is_some() {
-                self.add(format!("{base}/key"), line);
+                self.add(format!("{base}/key"), place.map(Place::line_only));
             }
-            if decl.alias.is_some() {
-                self.add(format!("{base}/alias"), line);
+            if let Some(alias) = &decl.alias {
+                self.add(format!("{base}/alias"), self.map.place(SpanKind::Value, alias));
             }
             for field in &decl.fields {
-                self.add(format!("{base}/field:{}", field.name), self.map.line(SpanKind::Field, field));
+                self.add(format!("{base}/field:{}", field.name), self.map.place(SpanKind::Field, field));
             }
         }
     }
 
     fn member_decl(&mut self, word: &str, decl: &MemberDecl) {
         let base = format!("{}#{word}:{}", self.path, decl.name);
-        self.add(base.clone(), self.map.line(SpanKind::MemberDecl, decl));
+        self.add(base.clone(), self.map.place(SpanKind::MemberDecl, decl));
         for param in &decl.params {
-            self.add(format!("{base}/param:{}", param.name), self.map.line(SpanKind::Param, param));
+            self.add(format!("{base}/param:{}", param.name), self.map.place(SpanKind::Param, param));
         }
-        self.add(format!("{base}/result"), self.map.line(SpanKind::Value, &decl.result));
+        self.add(format!("{base}/result"), self.map.place(SpanKind::Value, &decl.result));
         self.options(&base, &decl.options);
     }
 
@@ -249,23 +285,23 @@ impl Walk<'_> {
         path.push(thing.name.clone());
         let names: Vec<&str> = path.iter().map(String::as_str).collect();
         let identity = thing_identity(self.path, &names);
-        self.add(identity.clone(), self.map.line(SpanKind::Thing, thing));
+        self.add(identity.clone(), self.map.place(SpanKind::Thing, thing));
         let members = thing.arguments.iter().map(|(name, member)| (name.as_str(), member));
         let lines = thing.properties.iter().map(|(key, member)| (key.as_str(), member));
         for (key, member) in members.chain(lines) {
             let member_id = member_identity(&identity, key);
-            self.add(member_id.clone(), self.map.line(SpanKind::Key, member));
+            self.add(member_id.clone(), self.map.place(SpanKind::Key, member));
             match member.value.as_node() {
                 Some(Node::Declarations { entries }) => {
                     for entry in entries {
-                        let line = self.map.line(SpanKind::Entry, entry);
-                        self.add(entry_identity(&member_id, &entry.name, true), line);
+                        let place = self.map.place(SpanKind::Entry, entry);
+                        self.add(entry_identity(&member_id, &entry.name, true), place);
                     }
                 }
                 Some(Node::EventDeclarations { entries }) => {
                     for entry in entries {
-                        let line = self.map.line(SpanKind::Event, entry);
-                        self.add(entry_identity(&member_id, &entry.name, false), line);
+                        let place = self.map.place(SpanKind::Event, entry);
+                        self.add(entry_identity(&member_id, &entry.name, false), place);
                     }
                 }
                 _ => {}
