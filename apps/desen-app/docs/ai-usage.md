@@ -2,7 +2,7 @@
 type: implementation
 status: current
 scope: desen-app
-work: open
+work: closed
 acceptance: pending
 ---
 
@@ -30,7 +30,7 @@ Sayısal abonelik-kota endpoint’i uydurulmaz. Kullanıcı tıklamasıyla [Chat
 
 App storage kökündeki özel ai/usage/ iki sağlayıcı aggregate’i, son 64 iş detayı ve sınırlı limit gözlemleri tutar. Prompt, kaynak, e-posta, cookie, auth/editor oturumu veya credential yazılmaz. Güncellemeler serileştirilir; private dosya atomik değiştirilir. Aynı bağlantı/pencere için en yeni observed-at-ms korunur; işlerin bitiş sırası eski limit gözlemini yenisinin üzerine yazmaz. Disk I/O job metadata kilidi altında değildir. Kayıt hatası tasarımı bozmaz; ölçüm endpoint’i unavailable olur, bozuk ledger sessizce ezilmez. Süreç/disk arızasında bildirilememiş kullanım sonradan uydurulamaz.
 
-Yayımlanmış ordinary DSN modalı Project toolbar’daki Tokens & limits ile ayrı GET açar. Close/Esc/backdrop/disappear yalnız usage isteğini iptal eder; geç ve başka hesaba ait cevaplar uygulanmaz. Gerçek UTC zamanları ve eksik kapsam gösterilir; provider limitleri tokenlardan ayrıdır. Focus trap ve toolbar’a dönüş ordinary DSN’dir; generation job/lease akışı değişmez. Gerçek Save/Publish/pull ve agentın canlı ekran kontrolü tamamlandı; kurucunun insan kabulü ayrıdır.
+Yayımlanmış ordinary DSN modalı Project toolbar’daki Tokens & limits ile ayrı GET açar. Close/Esc/backdrop/disappear yalnız usage isteğini iptal eder; geç ve başka hesaba ait cevaplar uygulanmaz. Gerçek UTC zamanları ve eksik kapsam gösterilir; provider limitleri tokenlardan ayrıdır. Focus trap ve toolbar’a dönüş ordinary DSN’dir; generation job/lease akışı değişmez. Son normal canlı kontrolde Escape pencereyi kapattı; fare kullanmadan Return yeniden açtı, yani odak toolbar’daki açma düğmesine döndü ([ek canlı klavye makbuzu](../artifacts/ai-design-migration/usage-readiness-closing-1/live-keyboard.json)). Gerçek Save/Publish/pull ve agentın canlı ekran kontrolü tamamlandı; kurucunun insan kabulü ayrıdır.
 
 ## Kanıt durumu
 
@@ -44,4 +44,4 @@ Gerçek ilk authoring koşusu kaynak child ile runtime kopyasını karıştıran
 
 Gerçek Sonnet ölçümleri iki tamamlanmış işte input 562498 (uncached 14219 + cache read 429023 + cache write 119256), output 23635, total 586133’tür. İlk iş dört metin iyileştirmesi, ikincisi boş page-3’ten mobil formdur. Sonraki GPT-6.1-Sol işinde input 161878, output 299, total 162177; uncached 161878 ve bildirilen cache read/write/reasoning sıfırdır. Claude reasoning none’dır. GET karşılaştırması Claude toplamının değişmediğini, başlangıç zamanının korunduğunu doğruladı ([dört gerçek ölçüm](../artifacts/ai-design-migration/provider-failures/usage-readiness-live-usage-1/manifest.json)).
 
-ChatGPT limit olayı bildirmedi. Claude’ın son gerçek five-hour allowed gözleminde utilization none; reset ve observed UTC zamanları ekranda ayrı gösterilir. Bu geçmiş gözlem sorgu anındaki taze kota değildir. Kalan abonelik miktarı hesaplanmaz; bütün hesabın kullanımı ve ticari uygunluk kanıtı verilmez. Tam App kapısı ve insan kabulü [test rehberinde](tests.md) ayrı izlenir; [AI sağlayıcıları](ai-providers.md), [AI tasarımı](ai-design.md).
+ChatGPT limit olayı bildirmedi. Claude’ın son gerçek five-hour allowed gözleminde utilization none; reset ve observed UTC zamanları ekranda ayrı gösterilir. Bu geçmiş gözlem sorgu anındaki taze kota değildir. Kalan abonelik miktarı hesaplanmaz; bütün hesabın kullanımı ve ticari uygunluk kanıtı verilmez. Tam App kapısı 391 passed/12 ignored ile check: ok verdi; insan kabulü [test rehberinde](tests.md) ayrı izlenir; [AI sağlayıcıları](ai-providers.md), [AI tasarımı](ai-design.md).

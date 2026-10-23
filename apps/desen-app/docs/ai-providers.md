@@ -6,7 +6,7 @@ scope: desen-app
 
 # AI hesapları ve tasarım işleri
 
-AI backend'i bu App'in [src/ai/](../src/ai/) alanındadır; genel authoring API kilitli SDK'dan gelir. Engine, CLI ve SDK ürünlerine sağlayıcı/auth bağımlılığı eklenmez. Yeni SDK pin'i ve App Cargo kilidinin [bağımlılık eşliği](decisions/ai-auth-dependencies.md) doğrulandı; yeni App kapısı 347 Rust testiyle check: ok verdi. Önceki dalın testleri bu kaynak için sonuç değildir. Arayüz ve gerçek Save/Publish/pull durumu [ayrı nottadır](ai-design.md). Yeni kaynak SDK pininin [arşiv ve kurulum kararı](decisions/authoring-sdk-migration.md) ayrı kayıtlıdır.
+AI backend'i bu App'in [src/ai/](../src/ai/) alanındadır; genel authoring API kilitli SDK'dan gelir. Engine, CLI ve SDK ürünlerine sağlayıcı/auth bağımlılığı eklenmez. Yeni SDK pin'i ve App Cargo kilidinin [bağımlılık eşliği](decisions/ai-auth-dependencies.md) doğrulandı; 23 Ekim App kapısı 391 Rust test sonucuyla check: ok verdi; 12 ignored ve insan kabulü ayrıdır. [Güncel makbuz](../artifacts/ai-design-migration/usage-readiness-app-gate-3/result.json) önceki dalın ve 347-test taşıma aşamasının yerine yeni kaynak için kullanılır. Arayüz ve gerçek Save/Publish/pull durumu [ayrı nottadır](ai-design.md). Yeni kaynak SDK pininin [arşiv ve kurulum kararı](decisions/authoring-sdk-migration.md) ayrı kayıtlıdır.
 
 ## Açık yerel yapılandırma
 

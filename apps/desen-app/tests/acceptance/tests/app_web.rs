@@ -791,7 +791,19 @@ impl Direct {
         }
     }
 
+    /// A standalone activation does not join a previous click sequence.
     fn press(&mut self, thing: u64) {
+        self.begin_click_sequence();
+        self.press_in_sequence(thing);
+    }
+
+    fn begin_click_sequence(&mut self) {
+        self.t += desen_core::interaction::constants::MULTI_CLICK_MS + 1.0;
+        self.tick();
+    }
+
+    /// Clicks the center of a thing within the current click sequence.
+    fn press_in_sequence(&mut self, thing: u64) {
         self.reveal_sidebar_control(thing);
         let (x, y) = self.center(thing);
         self.click(x, y);
@@ -799,9 +811,9 @@ impl Direct {
     }
 
     fn double_press(&mut self, thing: u64) {
-        self.t += desen_core::interaction::constants::MULTI_CLICK_MS + 1.0;
-        self.press(thing);
-        self.press(thing);
+        self.begin_click_sequence();
+        self.press_in_sequence(thing);
+        self.press_in_sequence(thing);
     }
 
     /// Activates an independent root through the App's caption, not its body.
@@ -1828,8 +1840,8 @@ fn a_canvas_hover_outline_follows_rotation_scale_skew_and_camera_zoom() {
     p.press(p.page_row("hover-scene"));
     let root = "templates/hover-scene.dsn#hover-scene[normal]";
     let drawn = p.drawn(root, root);
-    // Rotation raises this root's enclosing bounds; pan its caption into view.
-    p.wheel(700.0, 450.0, -60.0);
+    // Use the transformed drawing's settled bounds to reveal its caption.
+    p.show_example(root);
     let check = |p: &Direct, phase: &str| {
         let outline =
             p.engine.find(&format!("{EDITOR_ROOT}/.stage/workspace/hover/.outline")).unwrap_or_else(|| {

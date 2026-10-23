@@ -2,7 +2,8 @@
 type: implementation
 status: current
 scope: desen-app
-work: open
+work: closed
+acceptance: pending
 ---
 
 # AI ile tasarım
@@ -11,7 +12,7 @@ Desen App, seçilen bağlı hesap/model ile açık projenin kaynağından ayrı 
 
 ## 23 Ekim güncel çalışma
 
-App backend ve tüketici arayüzü 0.3.0 aynı 8000’de çalışıyor; SDK 0.2.0 değişmedi. Normal panic=abort 99cb0965 [derlemesi](../artifacts/ai-design-migration/provider-failures/usage-readiness-combined-1/runtime/manifest.json) ve [etkinleştirmesi](../artifacts/ai-design-migration/provider-failures/usage-readiness-activation-1/activation.json) ayrı kanıttır. 155 backend ve 17 AI UI testi geçti; son yayımlanmış kaynakla tam App kapısı sürüyor.
+App backend ve tüketici arayüzü 0.3.0 aynı 8000’de çalışıyor; SDK 0.2.0 değişmedi. Normal panic=abort 99cb0965 [derlemesi](../artifacts/ai-design-migration/provider-failures/usage-readiness-combined-1/runtime/manifest.json) ve [etkinleştirmesi](../artifacts/ai-design-migration/provider-failures/usage-readiness-activation-1/activation.json) ayrı kanıttır. 155 backend ve 17 AI UI karşıkanıtından sonra yayımlanmış kaynakla tam App kapısı üçüncü koşuda check: ok verdi: 391 Rust test sonucu passed, 12 ignored; dokuz Python testi, fmt/clippy, sürüm/SDK ve üretilen katalog kontrolü geçti. 161 kaynak girdisi önce/sonra byte eşittir. [Tam makbuz](../artifacts/ai-design-migration/usage-readiness-app-gate-3/result.json) ilk envanter retlerinden ayrıdır.
 
 Sonnet gerçek panelde iki işi geçti: mevcut formda dört metin iyileştirmesi r11’e kaydedildi; ayrı boş page-3’te 390×844 Screen kökü, iki giriş alanı, mavi düğme ve kayıt bağlantılı mobil form sıfırdan oluşturulup r13’e kaydedildi. İkisinde de App Apply → Saved → fresh reopen doğrulandı; önceki Google sayfası byte eşit kaldı ([iyileştirme](../artifacts/ai-design-migration/provider-failures/usage-readiness-sonnet-live-1/ui-receipt.json), [boş sayfadan tasarım](../artifacts/ai-design-migration/provider-failures/usage-readiness-sonnet-fresh-live-1/ui-durable-receipt.json)). GPT-6.1-Sol aynı panelde iki alt bağlantı metnini değiştirdi; Apply → Saved → fresh reopen geçti ([gerçek koşu](../artifacts/ai-design-migration/provider-failures/usage-chatgpt-live-1/ui-receipt.json)). Bunlar üç gerçek başarılı koşudur; bütün istem/model güvenilirliği veya insan kabulü değildir.
 

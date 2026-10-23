@@ -2,7 +2,7 @@
 type: decision
 status: current
 scope: desen-app
-work: open
+work: closed
 acceptance: pending
 ---
 
