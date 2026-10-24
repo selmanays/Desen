@@ -10,6 +10,10 @@ Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğ
 
 **21 Ekim sürüm kimliği dönüşümü.** Bu belgedeki tarihli Desen ürün numaraları kurucunun açık isteğiyle `0.x` geliştirme kataloğuna eşlendi. Bu yeni kimliklerle yeniden test veya public yayın yapılmış sayılmaz; hash, tarih ve ham kanıtlar özgün baytları anlatır. [Dönüşüm kaydı ve özgün belge hash’leri](records/development-version-migration/README.md) eski kimlikleri korur.
 
+## 2026-10-24 — Önbellek silmede döngü değişkeniyle `rm` kullandım
+
+S4c kanıtının kabul edilmiş altı önbelleğini tek silme adımında, literal bir listeyi dolaşan döngüde `rm -rf -- "$T"` ile sildim. Korumalar (kanıt klasörü altında olma, bağlantı olmama, kaynak kökü işareti, boş `lsof`) çalıştı ve doğru klasörler silindi; yine de yolun değişkenden gelmesi kurucunun kuralını çiğner: boş ya da yanlış bir değer korumayı aşarsa silme başka yere gider. Silinecek her yolu `rm` komutunda literal metin olarak tek tek yazarım; denetim ayrı adımda kalır ([ilerleme kaydı](../artifacts/claude-agent-token-handoff/progress.json)).
+
 ## 2026-10-24 — Kanıt beklentisine kısa test adı yazdım, koşucu hep 0 döndü
 
 S4b kanıtında iki süreç hatası yaptım. libtest lib testlerini tam modül yoluyla adlar (`authoring::tests::…`); kısa adla yazdığım beklenti, satır ve kaynak denetimlerinden önce reddedildi. Özgün makbuzları korudum, hash'e bağlı ekler ekledim. Her `rc`'yi yazıp `echo done` ile biten koşucu da bir kanıt başarısız olsa bile 0 ile çıktı. Beklentiye tam libtest adını yazarım; her makbuzu kendi çıkışıyla değerlendiririm; koşucu sıfır olmayan çıkışı iletir.
