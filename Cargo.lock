@@ -4,14 +4,14 @@ version = 4
 
 [[package]]
 name = "desen-agent"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "desen-core",
 ]
 
 [[package]]
 name = "desen-bundle"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "desen-core",
  "desen-frame",
@@ -21,7 +21,7 @@ dependencies = [
 
 [[package]]
 name = "desen-cli"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "desen-agent",
  "desen-core",
@@ -29,7 +29,7 @@ dependencies = [
 
 [[package]]
 name = "desen-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "desen-counting-allocator",
  "desen-frame",
@@ -37,15 +37,15 @@ dependencies = [
 
 [[package]]
 name = "desen-counting-allocator"
-version = "0.2.0"
+version = "0.3.0"
 
 [[package]]
 name = "desen-frame"
-version = "0.2.0"
+version = "0.3.0"
 
 [[package]]
 name = "desen-registry"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "desen-core",
  "desen-shell",
@@ -54,14 +54,14 @@ dependencies = [
 
 [[package]]
 name = "desen-render-cpu"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "desen-frame",
 ]
 
 [[package]]
 name = "desen-shell"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "desen-core",
  "desen-frame",
@@ -70,7 +70,7 @@ dependencies = [
 
 [[package]]
 name = "desen-shell-apple"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "desen-core",
  "desen-frame",
@@ -80,7 +80,7 @@ dependencies = [
 
 [[package]]
 name = "desen-shell-ios"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "desen-core",
  "desen-frame",
@@ -92,7 +92,7 @@ dependencies = [
 
 [[package]]
 name = "desen-shell-macos"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "desen-core",
  "desen-frame",
@@ -104,7 +104,7 @@ dependencies = [
 
 [[package]]
 name = "desen-shell-native"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "desen-core",
  "desen-frame",
@@ -115,7 +115,7 @@ dependencies = [
 
 [[package]]
 name = "desen-shell-web"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "desen-core",
  "desen-frame",
@@ -125,7 +125,7 @@ dependencies = [
 
 [[package]]
 name = "desen-store"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "desen-core",
 ]
