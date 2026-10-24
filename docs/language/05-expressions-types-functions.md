@@ -332,6 +332,7 @@ Değer beklenen tipe atanabilir değilse D2406'dır. Optional bir değer optiona
 | `desen::Easing` | `linear \| ease \| ease-in \| ease-out \| ease-in-out \| step-start \| step-end \| spring \| { x1: number, y1: number, x2: number, y2: number }` |
 | `desen::PathMap` | `map<any>`; literal key'leri §5.8'e göre kontrol edilir |
 | `desen::Keyframe` | `{ at: number, values: desen::PathMap, easing: desen::Easing? }` |
+| `desen::Transition` | `{ duration: duration?, delay: duration?, easing: desen::Easing? }`; `motion.transition`'ın composite type'ı |
 
 **Durum, zaman ve ortam**
 
@@ -616,7 +617,7 @@ Bir hole (`?`) bulunduğu konumun beklenen tipini alır; beklenen tip yoksa tipi
 
 ## 7. Operatörler
 
-Öncelik ve birleşme [01-syntax](01-syntax.md) §6.10'dadır. Bu bölümde N bir numeric türdür: `number`, `length`, `duration` ya da `angle`. Number genişlemesinden sonra (öbür operand bir length ya da angle ise number o türe dönüşür) `+ - < <= > >=`'nin iki operand'ı aynı türdedir.
+Öncelik ve birleşme [01-syntax](01-syntax.md) §6.10'dadır. Bu bölümde N bir numeric türdür: `number`, `length`, `duration` ya da `angle`. Number genişlemesinden sonra (öbür operand bir length ya da angle ise number o türe dönüşür) `+ - < <= > >=`'nin iki operand'ı aynı türdedir. `/`'da sağdaki bir `number` genişlemez (N / `number`); soldaki bir `number`, sağ operand bir length ya da angle ise genişler ve bölüm aynı türün bölümüdür: `24 / self.content.text.size` bir `number`'dır.
 
 ### 7.1 Aritmetik
 
@@ -632,6 +633,7 @@ Bir hole (`?`) bulunduğu konumun beklenen tipini alır; beklenen tip yoksa tipi
 | `a * b` | `number` ile N (N ≠ number) ya da `number` ile `desen::Flex`, her iki sırada | N ya da `desen::Flex`; bir length'in iki bileşeni de ölçeklenir |
 | `a / b` | N / `number` | N |
 | `a / b` | N / N, aynı tür | `number` |
+| `a / b` | `number` / `length` ya da `number` / `angle` | `number`; sol operand genişler |
 | `-a` | N ya da `desen::Flex` | aynısı; bir length'in iki bileşeni de işaret değiştirir |
 
 1. Başka her birleşim D2501'dir. Text'e `+` için fix-it interpolation'dır: text sadece `"…{$x}…"` ile birleşir.

@@ -310,7 +310,7 @@ Action'lar handler, trigger ve handle satırlarının değeridir; action slot'la
 | `navigation.transition.fade` | alternative | — | — | — | The incoming screen's opacity goes from 0 to 1 above the outgoing one; a popped screen's from 1 to 0. |
 | `navigation.transition.instant` | alternative | — | — | — | No motion. `duration` and `easing` have no effect (D2105 if `instant` is a literal). |
 | `navigation.transition.duration` | leaf | `duration` | `300ms` | steps 150ms, 200ms, 250ms, 300ms, 400ms, 500ms; token duration | `range ≥ 0ms`. The duration of `push` and `fade`. `steps` are provisional. |
-| `navigation.transition.easing` | leaf | `Easing` | `ease-in-out` | enum of Easing; record | The easing of `push` and `fade`. `spring` uses the destination root's `motion.spring` ([S05]). |
+| `navigation.transition.easing` | leaf | `Easing` | `ease-in-out` | enum of Easing; token; record | The easing of `push` and `fade`. `spring` uses the destination root's `motion.spring` ([S05]). |
 
 `navigation.back` satırındaki `builtins`, adres taşımayan isteklerin varsayılanıdır. Hedef adres taşıyan tarayıcı Back'i B3'e göre önceki mount'a döner veya adresten yeniden kurar. Her iki kaynak aynı event'i dispatch eder; payload `none`, bubbles yes ve activation no değişmez.
 

@@ -839,9 +839,9 @@ fn options_facets() {
             && (matches!(e.class, Class::Leaf | Class::Alias)
                 || (e.class == Class::Group && e.shorthand.is_some()))
             && ty.is_some_and(|ty| {
-                union_members(ty)
-                    .iter()
-                    .any(|m| ["color", "Paint", "length", "number", "duration", "angle", "font"].contains(m))
+                union_members(ty).iter().any(|m| {
+                    ["color", "Paint", "length", "number", "duration", "angle", "font", "Easing"].contains(m)
+                })
             });
         let composite = !e.composite.is_empty() || e.path == "appearance.effect.shadow";
         if needs_tokens || composite {

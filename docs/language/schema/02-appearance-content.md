@@ -28,7 +28,7 @@ Paint       = color | Gradient
 Gradient    = { kind: linear | radial | angular, stops: list<Stop>, angle: angle?,
                 center: { x: length, y: length }?, radius: length?, offset: number? }
 Stop        = { at: number, color: color }
-Shadow      = { color: color, x: number?, y: number?, blur: number?, spread: number?,
+Shadow      = { color: color, x: length?, y: length?, blur: length?, spread: length?,
                 inset: boolean? }
 Filter      = { kind: brightness | contrast | saturate | grayscale | sepia | invert | hue-rotate,
                 amount: number }
@@ -36,22 +36,23 @@ Blend       = normal | multiply | screen | overlay | darken | lighten
             | color-dodge | color-burn | hard-light | soft-light | difference
             | exclusion | hue | saturation | hue-saturation | luminosity
 Border      = { width: length?, color: Paint?, style: (solid | dashed | dotted)? }
-Typography  = { font: font?, weight: number?, size: number?, line-height: number? }
-RunStyle    = { font: font?, weight: number?, italic: boolean?, size: number?,
+Typography  = { font: font?, weight: number?, size: length?, line-height: number?,
+                tracking: length? }
+RunStyle    = { font: font?, weight: number?, italic: boolean?, size: length?,
                 tracking: length?, fill: Paint?, background: color?,
                 decoration: (underline | strikethrough | overline)? }
 Run         = { start: number, end: number, kind: symbol?, link: text?,
-                font: font?, weight: number?, italic: boolean?, size: number?,
+                font: font?, weight: number?, italic: boolean?, size: length?,
                 tracking: length?, fill: Paint?, background: color?,
                 decoration: (underline | strikethrough | overline)? }
 TextRange   = { start: number, end: number }
 TextMetrics = { lines: number, width: number, height: number, baseline: number }
 Shape       = { kind: rect | ellipse | line | curve | label | picture,
-                x: number?, y: number?, width: number?, height: number?,
-                x2: number?, y2: number?, radius: number?, data: text?,
-                label: text?, font: font?, size: number?, weight: number?,
+                x: length?, y: length?, width: length?, height: length?,
+                x2: length?, y2: length?, radius: length?, data: text?,
+                label: text?, font: font?, size: length?, weight: number?,
                 picture: image?, fill: Paint?, stroke: Paint?,
-                stroke-width: number?, opacity: number? }
+                stroke-width: length?, opacity: number? }
 MediaStatus = empty | loading | ready | playing | ended | blocked | error
 ```
 
@@ -110,8 +111,8 @@ Kenarlar ve köşeler mantıksaldır ([00-model](00-model.md) §7.6): `start` ve
 |---|---|---|---|---|---|
 | `appearance.effect` | group | — | — | — | Effects of the thing. No shorthand. |
 | `appearance.effect.shadow` | leaf | `list<Shadow>` | `[]` | token; list of (token Shadow; record) | Outer and inset shadows; the first paints on top (PA5). A single `Shadow` value is D2406, with the fix-it `[ … ]`. |
-| `appearance.effect.blur` | leaf | `number` | `0` | token number | `range ≥ 0`. Gaussian blur radius in px of the thing's layer (PA7). |
-| `appearance.effect.backdrop-blur` | leaf | `number` | `0` | token number | `range ≥ 0`. Blur radius in px of what is painted behind the thing, inside its shape (PA7). No effect while `appearance.fill.material` is set (D2105). |
+| `appearance.effect.blur` | leaf | `length` | `0` | token length | `px only`, `range ≥ 0`. Gaussian blur radius in px of the thing's layer (PA7). |
+| `appearance.effect.backdrop-blur` | leaf | `length` | `0` | token length | `px only`, `range ≥ 0`. Blur radius in px of what is painted behind the thing, inside its shape (PA7). No effect while `appearance.fill.material` is set (D2105). |
 | `appearance.effect.blend` | leaf | `Blend` | `normal` | enum of Blend | How the thing's layer composites onto what is behind it (PA12). |
 | `appearance.effect.filter` | leaf | `list<Filter>` | `[]` | list of record | Color filters on the layer, in list order (PA12). |
 | `appearance.effect.mask` | leaf | `(vector \| image \| Gradient)?` | `none` | assets vector; assets image; token Gradient; record | An alpha mask stretched to the bounds (PA8). |
@@ -155,10 +156,10 @@ Type'lar yukarıdadır (Type'lar); alanların aralıkları [00-model](00-model.m
 | Alan | Yazılmazsa | Options | Anlamı |
 |---|---|---|---|
 | `color` | required | token color | Onsuz bir record D2407'dir. |
-| `x` | `0` | steps -8, -4, -2, -1, 0, 1, 2, 4, 8, 12, 16, 24; token number | px cinsinden yatay offset. Fizikseldir, hiç aynalanmaz. |
-| `y` | `0` | steps -8, -4, -2, -1, 0, 1, 2, 4, 8, 12, 16, 24; token number | px cinsinden dikey offset, aşağı doğru. |
-| `blur` | `0` | token number | px cinsinden blur yarıçapı. |
-| `spread` | `0` | steps -8, -4, -2, -1, 0, 1, 2, 4, 8; token number | Şeklin px cinsinden büyümesi; negatif değer küçültür. |
+| `x` | `0` | steps -8, -4, -2, -1, 0, 1, 2, 4, 8, 12, 16, 24; token ±length | px cinsinden yatay offset. Fizikseldir, hiç aynalanmaz. |
+| `y` | `0` | steps -8, -4, -2, -1, 0, 1, 2, 4, 8, 12, 16, 24; token ±length | px cinsinden dikey offset, aşağı doğru. |
+| `blur` | `0` | token length | px cinsinden blur yarıçapı. |
+| `spread` | `0` | steps -8, -4, -2, -1, 0, 1, 2, 4, 8; token ±length | Şeklin px cinsinden büyümesi; negatif değer küçültür. |
 | `inset` | `false` | bool | Şeklin dışı yerine içi. |
 
 **Filter**
@@ -175,7 +176,7 @@ Type'lar yukarıdadır (Type'lar); alanların aralıkları [00-model](00-model.m
 | Group | `composite` | Composite type | Coverage |
 |---|---|---|---|
 | `appearance.border` | `width, color, style` | `{ width: length?, color: Paint?, style: (solid \| dashed \| dotted)? }` | 6: dört `width.*` leaf'i, `color`, `style` |
-| `content.text` | `font, weight, size, line-height` | `{ font: font?, weight: number?, size: number?, line-height: number? }` | 4 |
+| `content.text` | `font, weight, size, line-height, tracking` | `{ font: font?, weight: number?, size: length?, line-height: number?, tracking: length? }` | 5 |
 
 `width` alanı `appearance.border.width`'in shorthand'i gibi `px only`'dir. Aynı thing'de `appearance.border.width: 2` (coverage 4) ya da `appearance.border.color: #FF0000` (1), `appearance.border: var(border.default)` satırını kendi leaf'leri için geçer. Composite token, type'ı group'un composite type'ına atanabilen bir token'dır; collection'ının adı önemli değildir ([02-package](../02-package.md), [00-model](00-model.md) §15.4). Shadow token'ı `appearance.effect.shadow`'a doğrudan verilir.
 
@@ -261,14 +262,14 @@ PA9'daki metin tutamaçları ayrı etkileşim katmanındadır. Owner/ancestor zi
 | path | class | type | default | options | notes |
 |---|---|---|---|---|---|
 | `content` | group | — | — | — | Domain: what the thing shows. No shorthand. |
-| `content.text` | group | — | — | token | composite: `font`, `weight`, `size`, `line-height` (PA0). Text shaped by the core. |
+| `content.text` | group | — | — | token | composite: `font`, `weight`, `size`, `line-height`, `tracking` (PA0). Text shaped by the core. |
 | `content.text.value` | leaf | `text` | `""` | text | The displayed text. `""` is no text, with a fit size of 0. On a text input the input's value is displayed instead (D2105, TX14). |
 | `content.text.runs` | leaf | `list<Run>` | `[]` | list of record | conventions C18. Styled ranges of the displayed text (TX6); a run with `link` is a link run (TX12). Usually the `runs` of a `parse(…)` block, or `highlight(…)` ([05-expressions-types-functions](../05-expressions-types-functions.md)). |
 | `content.text.run-styles` | leaf | `map<RunStyle>` | `{}` | map; known keys `bold`, `italic`, `code`, `link`, `strikethrough`, the kinds `highlight` produces and the kinds used in `runs` (record) | The style of each run `kind` (TX6). |
 | `content.text.font` | leaf | `font` | `sans` | token font; assets font | The font family (TX1). |
 | `content.text.weight` | leaf | `number` | `400` | token number | `range 1..1000`. TX2. |
 | `content.text.italic` | leaf | `boolean` | `false` | bool | TX3. |
-| `content.text.size` | leaf | `number` | `14` | token number | `range ≥ 0`. The font size in px; at 0 no glyphs are drawn. |
+| `content.text.size` | leaf | `length` | `14` | token length | `px only`, `range ≥ 0`. The font size in px; at 0 no glyphs are drawn. |
 | `content.text.line-height` | leaf | `number?` | `none` | token number | `range ≥ 0`. A multiple of `size`; `none` is the face's natural line height (TX5). |
 | `content.text.tracking` | leaf | `length` | `0` | steps -2%, -1%, 0, 1%, 2%, 5%, 10%; token length | Space added after each grapheme except the last of each line; px, or `%` of the grapheme's `size` (TX5). |
 | `content.text.alignment` | leaf | `start \| center \| end \| left \| right \| justify` | `start` | enum start, center, end, left, right, justify | Horizontal alignment of the lines in the content box (TX8). |
@@ -424,7 +425,7 @@ Bold hiçbir zaman sentezlenmez.
 | `content.vector.stroke.width` | leaf | `length?` | `none` | token length | `px only`, `range ≥ 0`. For `path` and `boolean`, `none` gives 1 when a color is set. For `source`, a set value replaces every stroke width in the asset. |
 | `content.vector.stroke.cap` | leaf | `butt \| round \| square` | `butt` | enum butt, round, square | |
 | `content.vector.stroke.join` | leaf | `miter \| round \| bevel` | `miter` | enum miter, round, bevel | The miter limit is 4. |
-| `content.vector.stroke.dash` | leaf | `list<number>` | `[]` | list of steps 1, 2, 3, 4, 6, 8 | `range`: every item ≥ 0. Alternating dash and gap lengths in px; `[]`, or a list of zeros, is solid. |
+| `content.vector.stroke.dash` | leaf | `list<length>` | `[]` | list of steps 1, 2, 3, 4, 6, 8 | `px only`, `range`: every item ≥ 0. Alternating dash and gap lengths in px; `[]`, or a list of zeros, is solid. |
 | `content.vector.boolean` | leaf | `(union \| subtract \| intersect \| exclude)?` | `none` | enum union, subtract, intersect, exclude | Combines the vector shapes of the children into one shape (VE3). |
 | `content.vector.winding` | leaf | `nonzero \| evenodd` | `nonzero` | enum nonzero, evenodd | The fill rule of `path` and of the `boolean` result. A `source` keeps its own rules. |
 
@@ -547,7 +548,7 @@ Type'lar yukarıdadır (Type'lar); alanların aralıkları [00-model](00-model.m
 | `font` | `none` | token font; assets font | |
 | `weight` | `none` | token number | |
 | `italic` | `none` | bool | |
-| `size` | `none` | token number | |
+| `size` | `none` | token length | |
 | `tracking` | `none` | steps -2%, -1%, 0, 1%, 2%, 5%, 10%; token length | |
 | `fill` | `none` | token Paint; record | Gradient text kutusuna yayılır (PA2). |
 | `background` | `none` | token color | Her satırda run'ın glyph'lerinin arkasına boyanır. |
@@ -560,19 +561,19 @@ Type'lar yukarıdadır (Type'lar); alanların aralıkları [00-model](00-model.m
 | Alan | Yazılmazsa | Options | Anlamı |
 |---|---|---|---|
 | `kind` | required | enum rect, ellipse, line, curve, label, picture | |
-| `x`, `y` | `0` | steps -8, 0, 4, 8, 16, 24, 32, 48, 64, 96, 128; token number | Sol üst köşe ya da bir `line`'ın başlangıcı; content box'ın sol üst köşesinden px. |
-| `width`, `height` | `0` | steps 0, 4, 8, 16, 24, 32, 48, 64, 96, 128; token number | `rect`, `ellipse` ve `picture`'ın kutusu. |
+| `x`, `y` | `0` | steps -8, 0, 4, 8, 16, 24, 32, 48, 64, 96, 128; token ±length | Sol üst köşe ya da bir `line`'ın başlangıcı; content box'ın sol üst köşesinden px. |
+| `width`, `height` | `0` | steps 0, 4, 8, 16, 24, 32, 48, 64, 96, 128; token length | `rect`, `ellipse` ve `picture`'ın kutusu. |
 | `x2`, `y2` | `0` | as `x`, `y` | Bir `line`'ın sonu. |
-| `radius` | `0` | token number | Bir `rect`'in köşe yarıçapı. |
+| `radius` | `0` | token length | Bir `rect`'in köşe yarıçapı. |
 | `data` | `none` | text | Bir `curve`'ün SVG path data'sı (VE2). |
 | `label` | `none` | text | Bir `label`'ın text'i. |
 | `font` | `sans` | token font; assets font | |
-| `size` | `14` | token number | |
+| `size` | `14` | token length | |
 | `weight` | `400` | token number | |
 | `picture` | `none` | assets image | Bir `picture`'ın image'ı. |
 | `fill` | fill yok; `label` için `#000000` | token Paint; record | |
 | `stroke` | stroke yok | token Paint; record | |
-| `stroke-width` | `1` | steps 0.5, 1, 1.5, 2, 3, 4; token number | |
+| `stroke-width` | `1` | steps 0.5, 1, 1.5, 2, 3, 4; token length | |
 | `opacity` | `1` | token number | |
 
 ---
@@ -601,7 +602,7 @@ Kodların tanımı [10-diagnostics](../10-diagnostics.md)'tedir. Bu alanlarda ş
 | D2104 | Bir readout'a satır (`content.text.metrics`, `appearance.overflow`); `content.text.link`'in ya da bir group'un `self.` ile okunması. |
 | D2105 | Kanıtlanabilir biçimde etkisiz bir satır: kanıtlanabilir biçimde aktif olmayan `appearance.fill.image`, `content.text.stroke`, `content.text.decoration`, `content.image`, `content.vector`, `content.video`, `content.audio` ya da `content.embedded`'in configuration'ı; `appearance.fill.material` set iken `appearance.effect.backdrop-blur`; `source` set iken `content.vector.path`; literal `stretch` fit ile `appearance.fill.image`, `content.image` ya da `content.video`'nun `alignment`'ı; `input.type`'ı literal olan bir thing'de `content.text.value`, `max-lines`, `overflow`, `selection.enabled` ya da `selection.scope`, ve literal bir `line` input'ta `wrapping` (TX14). Değeri default'una eşit bir sabit olan satır hiçbir zaman D2105 değildir ([00-model](00-model.md) §6.2 madde 6). |
 | D2106 | Path map key'i ya da `motion.transition.properties` girdisi olarak bir `no-anim` leaf, bir bind leaf ya da bir composite group. |
-| D2108 | Bir satırın ya da alanın aralığı dışında bir sabit (negatif bir genişlik, radius, blur ya da size, 1..1000 dışında `weight`, 1'in altında `max-lines`, 0..1 dışında bir volume, 0.25..4 dışında bir rate, 0..1 dışında bir `Stop.at` ya da crop alanı, kind'ının aralığı dışında bir `Filter.amount`); `px only` bir satırda `%` kısmı; bir image, media ya da embedded kaynağında `https` olmayan literal bir URL; parse edilemeyen literal path data (`content.vector.path`, `Shape.data`). |
+| D2108 | Bir satırın ya da alanın aralığı dışında bir sabit (negatif bir genişlik, radius, blur ya da size, 1..1000 dışında `weight`, 1'in altında `max-lines`, 0..1 dışında bir volume, 0.25..4 dışında bir rate, 0..1 dışında bir `Stop.at` ya da crop alanı, kind'ının aralığı dışında bir `Filter.amount`); `px only` bir satırda ya da `px` aralıklı bir engine record alanında (`Shadow`, `Run`, `RunStyle`, `Shape` mesafeleri) `%` kısmı; bir image, media ya da embedded kaynağında `https` olmayan literal bir URL; parse edilemeyen literal path data (`content.vector.path`, `Shape.data`). |
 | D2406 | Satırın type'ına atanamayan bir değer: `appearance.effect.shadow`'a tek bir `Shadow` (fix-it `[ … ]`), bir composite group'a yanlış type'ta bir değer, ya da bilinmeyen bir üye (`content.text.wrapping: none`). |
 | D2407 | Required bir alanı eksik bir `Gradient`, `Stop`, `Shadow`, `Filter`, `Run` ya da `Shape` record literal'i. |
 | D6003 | `sans`, `mono` ya da `emoji` adlı bir package font klasörü (TX1). |

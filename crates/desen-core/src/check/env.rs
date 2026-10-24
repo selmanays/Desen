@@ -32,7 +32,7 @@ const ENGINE_TYPE_TEXTS: &[(&str, &str)] = &[
          center: { x: length, y: length }?, radius: length?, offset: number? }",
     ),
     ("Paint", "color | Gradient"),
-    ("Shadow", "{ color: color, x: number?, y: number?, blur: number?, spread: number?, inset: boolean? }"),
+    ("Shadow", "{ color: color, x: length?, y: length?, blur: length?, spread: length?, inset: boolean? }"),
     (
         "Filter",
         "{ kind: brightness | contrast | saturate | grayscale | sepia | invert | hue-rotate, amount: number }",
@@ -43,26 +43,30 @@ const ENGINE_TYPE_TEXTS: &[(&str, &str)] = &[
          | soft-light | difference | exclusion | hue | saturation | hue-saturation | luminosity",
     ),
     ("Border", "{ width: length?, color: Paint?, style: (solid | dashed | dotted)? }"),
-    ("Typography", "{ font: font?, weight: number?, size: number?, line-height: number? }"),
+    (
+        "Typography",
+        "{ font: font?, weight: number?, size: length?, line-height: number?, tracking: length? }",
+    ),
+    ("Transition", "{ duration: duration?, delay: duration?, easing: Easing? }"),
     (
         "RunStyle",
-        "{ font: font?, weight: number?, italic: boolean?, size: number?, tracking: length?, fill: Paint?, \
+        "{ font: font?, weight: number?, italic: boolean?, size: length?, tracking: length?, fill: Paint?, \
          background: color?, decoration: (underline | strikethrough | overline)? }",
     ),
     (
         "Run",
         "{ start: number, end: number, kind: symbol?, link: text?, font: font?, weight: number?, \
-         italic: boolean?, size: number?, tracking: length?, fill: Paint?, background: color?, \
+         italic: boolean?, size: length?, tracking: length?, fill: Paint?, background: color?, \
          decoration: (underline | strikethrough | overline)? }",
     ),
     ("TextRange", "{ start: number, end: number }"),
     ("TextMetrics", "{ lines: number, width: number, height: number, baseline: number }"),
     (
         "Shape",
-        "{ kind: rect | ellipse | line | curve | label | picture, x: number?, y: number?, width: number?, \
-         height: number?, x2: number?, y2: number?, radius: number?, data: text?, label: text?, font: font?, \
-         size: number?, weight: number?, picture: image?, fill: Paint?, stroke: Paint?, \
-         stroke-width: number?, opacity: number? }",
+        "{ kind: rect | ellipse | line | curve | label | picture, x: length?, y: length?, width: length?, \
+         height: length?, x2: length?, y2: length?, radius: length?, data: text?, label: text?, font: font?, \
+         size: length?, weight: number?, picture: image?, fill: Paint?, stroke: Paint?, \
+         stroke-width: length?, opacity: number? }",
     ),
     ("MediaStatus", "empty | loading | ready | playing | ended | blocked | error"),
     (

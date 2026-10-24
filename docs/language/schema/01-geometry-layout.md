@@ -247,7 +247,7 @@ Placement = top | top-start | top-end | top-left | top-right
 | `geometry.transform.origin` | group | — | — | steps 0%, 50%, 100%; token length | shorthand `length` → `origin.x`, `origin.y`. The pivot. |
 | `geometry.transform.origin.x` | leaf | `length` | `50%` | steps 0%, 50%, 100%; token length | From the left edge; `%` of the own width. |
 | `geometry.transform.origin.y` | leaf | `length` | `50%` | steps 0%, 50%, 100%; token length | From the top edge; `%` of the own height. |
-| `geometry.transform.perspective` | leaf | `number?` | `none` | steps 400, 800, 1200, 2000; token number | Viewer distance in px for this thing's own 3D rotations; `none` is orthographic. |
+| `geometry.transform.perspective` | leaf | `length?` | `none` | steps 400, 800, 1200, 2000; token length | `px only`. Viewer distance in px for this thing's own 3D rotations; `none` is orthographic. |
 
 **G12. Transform'lar.** Transform görseldir: layout'u hiçbir zaman değiştirmez ve sibling'leri kaydırmaz. Thing'e ve subtree'sine `origin` etrafında şu sırayla uygulanır: translate, perspective, rotate x, rotate y, rotate z, skew, scale.
 - Hit-testing ve event pozisyonları boyanan transform'u izler ([06-behavior](../06-behavior.md)); geometry readout'ları resolved transform'u izler ([00-model](00-model.md)).

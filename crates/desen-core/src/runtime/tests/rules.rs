@@ -1985,6 +1985,63 @@ fn layout_readouts_drive_values_and_watchers() {
     assert_eq!(h.leaf(s, "appearance.border.radius.top-start"), Value::Number(12.0));
 }
 
+/// schema/00 §7.3: a typography token's tracking reaches
+/// `content.text.tracking`; a `%` tracking stays a length.
+#[test]
+fn a_typography_token_sets_tracking() {
+    let package = package(
+        "s",
+        &[
+            (
+                "variables/type.dsn",
+                "variables type: { size: length, tracking: length }\n  body: { size: 16, tracking: 2 }\n  \
+                 wide: { size: 12, tracking: 5% }\n",
+            ),
+            (
+                "screens/s.dsn",
+                "thing s\n  thing a\n    content.text: var(type.body)\n\n  thing b\n    content.text: var(type.wide)\n",
+            ),
+        ],
+    );
+    let mut h = Harness::launch(&package);
+    let a = h.find("screens/s.dsn#s/a");
+    let b = h.find("screens/s.dsn#s/b");
+    assert_eq!(h.leaf(a, "content.text.size"), Value::Number(16.0));
+    assert_eq!(h.leaf(a, "content.text.tracking"), Value::Number(2.0));
+    assert_eq!(h.leaf(b, "content.text.tracking"), Value::Length { px: 0.0, pct: 5.0 });
+    assert!(h.diagnostics().is_empty(), "{:?}", h.diagnostics());
+}
+
+/// schema/05 M3: a transition token sets duration, delay and easing; a
+/// leaf line (coverage 1) wins over the composite line (coverage 3).
+#[test]
+fn a_transition_token_sets_its_leaves_and_a_leaf_line_wins() {
+    let package = package(
+        "s",
+        &[
+            (
+                "variables/motion.dsn",
+                "variables motion: { duration: duration, delay: duration, easing: desen::Easing }\n  \
+                 quick: { duration: 150ms, delay: 20ms, easing: ease-out }\n",
+            ),
+            (
+                "screens/s.dsn",
+                "thing s\n  thing a\n    motion.transition: var(motion.quick)\n\n  \
+                 thing b\n    motion.transition: var(motion.quick)\n    motion.transition.duration: 0ms\n",
+            ),
+        ],
+    );
+    let mut h = Harness::launch(&package);
+    let a = h.find("screens/s.dsn#s/a");
+    let b = h.find("screens/s.dsn#s/b");
+    assert_eq!(h.leaf(a, "motion.transition.duration"), Value::Duration(150.0));
+    assert_eq!(h.leaf(a, "motion.transition.delay"), Value::Duration(20.0));
+    assert_eq!(h.leaf(a, "motion.transition.easing"), Value::symbol("ease-out"));
+    assert_eq!(h.leaf(b, "motion.transition.duration"), Value::Duration(0.0));
+    assert_eq!(h.leaf(b, "motion.transition.easing"), Value::symbol("ease-out"));
+    assert!(h.diagnostics().is_empty(), "{:?}", h.diagnostics());
+}
+
 /// 10 §5.1: a diagnostic names the runtime identity and the file its
 /// definition is written in, the template file for a template's inside.
 #[test]

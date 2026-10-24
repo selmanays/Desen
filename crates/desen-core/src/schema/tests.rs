@@ -150,7 +150,30 @@ fn composite_group_row() {
             ..empty("appearance.border", Class::Group, 2)
         }
     );
-    assert_eq!(get("content.text").covers.len(), 4);
+    assert_eq!(get("content.text").covers.len(), 5);
+}
+
+/// schema/00 §14 item 5 and §7.3: px rows are `length`, the typography
+/// composite carries tracking and `motion.transition` is a composite.
+#[test]
+fn px_rows_are_lengths_and_composites_are_complete() {
+    for path in ["content.text.size", "appearance.effect.blur", "appearance.effect.backdrop-blur"] {
+        let e = get(path);
+        assert_eq!(e.ty, Some("length"), "{path}");
+        assert_eq!(e.range, Some("px, ≥ 0"), "{path}");
+        assert_eq!(e.options, "token length", "{path}");
+    }
+    assert_eq!(get("content.text").composite, ["font", "weight", "size", "line-height", "tracking"]);
+    let transition = get("motion.transition");
+    assert_eq!(transition.composite, ["duration", "delay", "easing"]);
+    assert!(transition.tokens);
+    assert_eq!(transition.options, "token");
+    assert_eq!(
+        transition.covers,
+        ["motion.transition.duration", "motion.transition.delay", "motion.transition.easing"]
+    );
+    assert!(get("motion.transition.easing").tokens);
+    assert!(get("navigation.transition.easing").tokens);
 }
 
 #[test]

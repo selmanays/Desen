@@ -418,7 +418,7 @@ variables color: color
 
 ### 8.6 Composite token'lar
 
-1. T bir record type olduğunda collection'ın entry'leri **composite token**'dır. Border, typography ve shadow değerleri böyle tanımlanır.
+1. T bir record type olduğunda collection'ın entry'leri **composite token**'dır. Border, typography, shadow ve transition değerleri böyle tanımlanır.
 2. Bir composite token onu kabul eden bir group'a verilir ve o group'un leaf'lerini birlikte atar. Hangi group'un hangi record'u kabul ettiği ve hangi leaf'leri atadığı o group'un `composite` sütunudur ([schema/00](schema/00-model.md) §7.3). Assignability [05](05-expressions-types-functions.md)'tedir.
 3. Bir composite token'ın alanları başka token'lara referans verebilir.
 

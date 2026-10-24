@@ -350,6 +350,9 @@ fn engine_field_ranges() {
         ("content.canvas", "[{ kind: rect, radius: -2 }]"),
         ("content.canvas", "[{ kind: rect, fill: { kind: linear, stops: [{ at: 3, color: #000000 }] } }]"),
         ("appearance.effect.shadow", "[{ blur: -4, color: $c }]"),
+        ("appearance.effect.shadow", "[{ color: #000000, x: 10% }]"),
+        ("content.text.runs", "[{ start: 0, end: 1, size: -2 }]"),
+        ("content.canvas", "[{ kind: label, size: -2 }]"),
     ] {
         let codes = value_codes(key, source);
         assert_eq!(codes, ["D2108"], "{key}: {source}");
@@ -1196,6 +1199,116 @@ fn locations_are_on_canonical_text() {
 
 fn value_codes(key: &str, source: &str) -> Vec<&'static str> {
     check_value(key, source).diagnostics.iter().map(|d| d.code).collect()
+}
+
+/// schema/00 §14 item 5: px distances are `length`, so a `length` token
+/// fits a px row and a px field of an engine record (no D2406).
+#[test]
+fn length_tokens_fit_px_rows_and_shadow_fields() {
+    clean(&[
+        ("variables/space.dsn", "variables space: length\n  m: 8\n"),
+        (
+            "screens/home.dsn",
+            &home(
+                "  content.text.size: var(space.m)\n  appearance.effect.blur: var(space.m)\n  \
+                 appearance.effect.backdrop-blur: var(space.m)\n  \
+                 appearance.effect.shadow: [{ color: #000000, y: var(space.m), blur: var(space.m), spread: -var(space.m) }]\n",
+            ),
+        ),
+    ]);
+}
+
+/// A `%` part on a px row or a px field is a range error, not a type error.
+#[test]
+fn percent_on_px_rows_and_fields_is_a_range_error() {
+    for (key, source) in [
+        ("content.text.size", "50%"),
+        ("appearance.effect.blur", "10%"),
+        ("appearance.effect.shadow", "[{ color: #000000, x: 10% }]"),
+        ("content.text.runs", "[{ start: 0, end: 1, size: 50% }]"),
+    ] {
+        assert_eq!(value_codes(key, source), ["D2108"], "{key}: {source}");
+    }
+}
+
+/// schema/00 §7.3: the typography composite takes a `length` size and
+/// a tracking, and `desen::Typography` carries both.
+#[test]
+fn typography_tokens_carry_length_size_and_tracking() {
+    clean(&[
+        (
+            "variables/type.dsn",
+            "variables type: { font: font, size: length, line-height: number, tracking: length }\n  \
+             body: { font: sans, size: 16, line-height: 1.5, tracking: 1 }\n",
+        ),
+        ("screens/home.dsn", &home("  content.text: var(type.body)\n")),
+    ]);
+    clean_home("  state.local: { $t: desen::Typography = { size: 16, tracking: 1 } }\n");
+}
+
+/// schema/05 M3: `motion.transition` is a composite group whose type is
+/// `desen::Transition`; a record literal on it is still D2101.
+#[test]
+fn transition_composite_and_engine_type() {
+    clean(&[
+        (
+            "variables/motion.dsn",
+            "variables motion: { duration: duration, delay: duration, easing: desen::Easing }\n  \
+             quick: { duration: 150ms, delay: 0ms, easing: ease-out }\n",
+        ),
+        ("screens/home.dsn", &home("  motion.transition: var(motion.quick)\n")),
+    ]);
+    clean_home("  state.local: { $t: desen::Transition = { duration: 200ms, easing: ease-out } }\n");
+    expect_home("D2101", "  motion.transition: { duration: 200ms }\n");
+}
+
+/// schema/00 §14 item 4: Easing rows take `desen::Easing` tokens.
+#[test]
+fn easing_rows_take_easing_tokens() {
+    for path in [
+        "motion.transition.easing",
+        "motion.transition.enter.easing",
+        "motion.transition.exit.easing",
+        "motion.animation.easing",
+        "navigation.transition.easing",
+    ] {
+        assert!(crate::schema::entry(path).is_some_and(|e| e.tokens), "{path}");
+    }
+}
+
+/// 05 §7: a number divided by a length widens to a length, so the
+/// quotient is a number; `length * length` is still D2501. The readout
+/// of a px row is `length` once the row is.
+#[test]
+fn a_number_divides_a_length() {
+    clean_home("  state.local: { $l: length = 16 }\n  content.text.line-height: 24 / $l\n");
+    clean_home("  content.text.size: 16\n  content.text.line-height: 24 / self.content.text.size\n");
+    expect_home("D2501", "  state.local: { $l: length = 16 }\n  content.text.line-height: $l * $l\n");
+    // A now-length readout no longer interpolates as a number (05 §11).
+    expect_home("D2406", "  content.text.size: 16\n  content.text.weight: self.content.text.size\n");
+}
+
+/// schema/00 §7.3 item 5: each composite group's type, derived from
+/// its child rows, is its named engine type.
+#[test]
+fn composite_types_are_their_engine_types() {
+    use crate::check::PackageTypes;
+    use crate::types::assignable;
+    let env = PackageTypes::new();
+    for (group, name) in
+        [("appearance.border", "Border"), ("content.text", "Typography"), ("motion.transition", "Transition")]
+    {
+        let derived = crate::schema::entry(group)
+            .filter(|e| !e.composite.is_empty())
+            .and_then(crate::check::members::plain_type);
+        let named = env.engine().get(name).map(|t| t.definition.clone());
+        assert!(derived.is_some(), "{group} is a composite");
+        assert!(named.is_some(), "desen::{name}");
+        if let (Some(derived), Some(named)) = (derived, named) {
+            assert!(assignable(&derived, &named, &env), "{group} → {name}");
+            assert!(assignable(&named, &derived, &env), "{name} → {group}");
+        }
+    }
 }
 
 #[test]
@@ -2665,6 +2778,7 @@ const PINNED_TOKEN_CLASS: &str = "
 geometry.position.sticky.offset
 geometry.position.anchor.offset
 geometry.position.anchor.cross-offset
+geometry.transform.perspective
 layout.flow.wrap.line-gap
 layout.flow.grid.row-gap
 layout.distribution.gap
@@ -2694,10 +2808,13 @@ appearance.border.radius.top-start
 appearance.border.radius.top-end
 appearance.border.radius.bottom-end
 appearance.border.radius.bottom-start
+appearance.effect.blur
+appearance.effect.backdrop-blur
 content.text.font
 content.text.weight
 content.text.size
 content.text.line-height
+content.text.tracking
 content.text.fill
 content.text.stroke.width
 content.text.stroke.color

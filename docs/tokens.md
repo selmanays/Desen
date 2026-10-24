@@ -22,7 +22,9 @@ Adı ve type'ı olan bir değerdir. Desen dilindeki adı design variable'dır ve
 | `border-width.thin` | length |
 | `font.body` | font |
 | `border.default` | record: width, color, style |
-| `type.body` | record: font, size, weight, line-height |
+| `type.body` | record: font, size, weight, line-height, tracking |
+| `motion.quick` | record: duration, delay, easing (`desen::Transition`) |
+| `easing.standard` | `desen::Easing` |
 
 ## Kullanım
 
@@ -46,7 +48,7 @@ variables radius: length
 ## Model
 
 1. **Type güvenliği.** Token'ın type'ı property'nin type'ına uymalıdır. Color bekleyen bir property'ye length token'ı verilemez; bunu checker yakalar.
-2. **Bileşik token'lar.** Border ve typography gibi birden fazla parçası olan token'lar bir record'dur. İlgili grup property'sine verilince parçalarını birlikte atar. Shadow da bileşiktir ama bir gruba değil bir leaf'e gider: token'ı `list<Shadow>` type'ındadır ve doğrudan `appearance.effect.shadow`'a verilir; tek bir `Shadow` token'ı o listenin elemanı olur ([language/schema/00](language/schema/00-model.md) §7.3, §14).
+2. **Bileşik token'lar.** Border, typography ve transition gibi birden fazla parçası olan token'lar bir record'dur. İlgili grup property'sine verilince parçalarını birlikte atar. Shadow da bileşiktir ama bir gruba değil bir leaf'e gider: token'ı `list<Shadow>` type'ındadır ve doğrudan `appearance.effect.shadow`'a verilir; tek bir `Shadow` token'ı o listenin elemanı olur ([language/schema/00](language/schema/00-model.md) §7.3, §14).
 3. **Referans saklanır.** Belge çözülmüş değeri değil `var(...)` referansını tutar. Token'ın değeri değişince onu kullanan her yer kendiliğinden güncellenir.
 4. **Çözümleme core'dadır.** Renderer ve shell token görmez; sadece çözülmüş değeri alır.
 5. **Mode'lar.** Bir token'ın değeri mode'a göre değişebilir: light, dark, brand. Referans değişmez; mode `state.mode` ile seçilir ([04](language/04-state-data-contract.md) §7).
@@ -64,7 +66,8 @@ Bu bölüm yapılacak işi anlatır; bugün DTCG içe/dışa aktarımı yoktur. 
 - `state.mode` uyarıları D2207 ve D2208; dependency'si olan package'ta üretilmez, çünkü vendor edilmiş axis'ler checker'da görünmez.
 - `var(c.e)` type kontrolü ve D1104; bir mode'daki değeri satırın aralığı dışında kalan `var()` D2108'dir ve seçeneklerde sunulmaz.
 - Runtime'da mode'a göre çözümleme; canvas `scope.modes` dahil. Bir thing'in kendi `state.mode`'undaki `var()` parent'ın mode'larında çözülür. `var()` döngüsü sonsuz özyinelemeye girmez: okuyan satır başarısız bir ifade gibi D2201 ile başarısız olur ([08](language/08-document-editor.md) §9.1).
-- Border ve typography composite record satırları; `list<Shadow>` shadow token'ları.
+- Border, typography (`tracking` dahil) ve transition (`desen::Transition`: duration, delay, easing) composite record satırları; easing satırları `desen::Easing` token'ı alır; `list<Shadow>` shadow token'ları. Transition token'ı leaf'lerine dağılır; motion runtime'ı ayrıdır ([kapsam](engine-scope.md)).
+- px mesafeleri `length` type'ındadır: `content.text.size`, blur, backdrop-blur, perspective, stroke dash ve Shadow, Run ve Shape alanları; bir `%` parçası D2108'dir ([schema/00](language/schema/00-model.md) §14).
 - `options` ve `value-controls` içinde type'ı uyan token adayları; belge sürümü başına tek token dizininden type, scope, strict ve `var(c)`'ye göre süzülür. Strict satır ve `var(c)` argument'ı serbest literal girişi almaz.
 - Entry path'leri (`var(color.brand.primary)`), collection, group ve entry metadata'sı (`description`, `deprecated`, `extension`), `group` satırları; canonical sıra, satır identity'leri ve `desen::` belge type'ları ([02](language/02-package.md) §8.4, §8.11).
 - `scope [strict]` satırı: kapsam `data.schema` sütunlarından türer (D2102, D2105); strict satırda token olmayan değer D2210'dur ([02](language/02-package.md) §8.10).

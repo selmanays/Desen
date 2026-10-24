@@ -294,12 +294,13 @@ Alias, çocuğu olmayan ve shorthand'i parent group'unun bildirilen kardeş leaf
 4. Bir composite group'a record literal D2101'dir ve fix-it onu satırlara böler. Composite değer bu yüzden bir token ya da record type'ında bir ifadedir: `appearance.border: var(border.default)`.
 5. Language 1'in composite group'ları tam olarak şunlardır:
 
-   | Group | `composite` | Composite type |
-   |---|---|---|
-   | `appearance.border` | `width, color, style` | `{ width: length?, color: Paint?, style: (solid \| dashed \| dotted)? }` |
-   | `content.text` | `font, weight, size, line-height` | `{ font: font?, weight: number?, size: number?, line-height: number? }` |
+   | Group | `composite` | Composite type | Engine type |
+   |---|---|---|---|
+   | `appearance.border` | `width, color, style` | `{ width: length?, color: Paint?, style: (solid \| dashed \| dotted)? }` | `desen::Border` |
+   | `content.text` | `font, weight, size, line-height, tracking` | `{ font: font?, weight: number?, size: length?, line-height: number?, tracking: length? }` | `desen::Typography` |
+   | `motion.transition` | `duration, delay, easing` | `{ duration: duration?, delay: duration?, easing: Easing? }` | `desen::Transition` |
 
-   Composite type, çocukların satırlarındaki type'lardan türetilir (§14 madde 5, [02-appearance-content](02-appearance-content.md) PA0); tablo ile satırlar ayrışırsa satırlar geçerlidir.
+   Composite type, çocukların satırlarındaki type'lardan türetilir (§14 madde 5, [02-appearance-content](02-appearance-content.md) PA0); tablo ile satırlar ayrışırsa satırlar geçerlidir. Her composite group'un composite type'ı adlandırılmış engine type'ına eşdeğerdir; schema lint bunu denetler.
 6. Composite bir group PathMap key'i, transition hedefi ya da spread key'i değildir (D2106); bu yerlerde çocukları ayrı key'lerle yazılır.
 7. Shadow bir composite group değildir: `appearance.effect.shadow` bir `list<Shadow>` leaf'idir ve token'ı doğrudan o type'tadır (§14).
 
@@ -447,11 +448,12 @@ Biçimler virgülle birleşir: `px, ≥ 0`. Bir `number | infinite` gibi union'l
 | Alan | Aralık | Dışındaki değer |
 |---|---|---|
 | `Stop.at`, `Keyframe.at` | `0..1` | clamp edilir; literal bir keyframe listesinin `at`'leri ayrıca azalmayan sıradadır (D2108) ve hesaplanan bir liste `at`'e göre stabil sıralanır |
-| `Shadow.blur`, `Shape.stroke-width`, `Shape.radius` | `≥ 0` | 0 |
+| `Shadow.blur`, `Shape.stroke-width`, `Shape.radius`, `Shape.size`, `Run.size`, `RunStyle.size` | `px, ≥ 0` | 0; `%` kısmı olan bir değer alanı yazılmamış bırakır |
+| `Shadow.x`, `Shadow.y`, `Shadow.spread`, `Shape.x`, `Shape.y`, `Shape.width`, `Shape.height`, `Shape.x2`, `Shape.y2` | `px` | `%` kısmı olan bir değer alanı yazılmamış bırakır |
 | `Shape.opacity` | `0..1` | clamp edilir |
 | `Filter.amount` | `brightness`, `contrast`, `saturate` için `≥ 0`; `grayscale`, `sepia`, `invert` için `0..1`; `hue-rotate` için serbest | clamp edilir |
 | `Easing` record'unun `x1`, `x2`'si | `0..1` | clamp edilir |
-| `Shadow.x`, `Shadow.y`, `Shadow.spread`, `Gradient.offset` | serbest | — |
+| `Gradient.offset` | serbest | — |
 
 Leaf aralıkları satırlarındadır.
 
@@ -468,9 +470,9 @@ Leaf aralıkları satırlarındadır.
 1. **Literal ya da token.** Token alan bir property literal bir değer de bir token referansı `var(<collection>.<name>)` da alır. Belge referansı saklar, çözülmüş değeri değil; çözümleme core'da, değerlendirme anında ve thing'in mode'una göre yapılır ([04-state-data-contract](../04-state-data-contract.md)). Renderer ve shell sadece çözülmüş değeri görür.
 2. **Checker.** `var(c.e)`, type'ı c'nin type'ı olan bir ifadedir. Beklenen type'a atanabilirliği her ifade gibi kontrol edilir (D2406, [05-expressions-types-functions](../05-expressions-types-functions.md)). Static bir leaf token almaz (D2110); `structure.example`'ın değerleri bunun dışındadır (§12).
 3. **`tokens` sütunu** bir entry'nin options facet'i token seçenekleri sunduğunda `true`'dur: facet bir `token` biçimi içerir (§15.2).
-4. **Zorunlu token'lar.** Static olmayan ve bir satırla atanabilen her leaf, alias ve shorthand'li group, değer type'ı (ya da shorthand type'ı) üst düzeyde, optional olarak ya da bir union üyesi olarak `color`, `Paint`, `length`, `number`, `duration`, `angle` ya da `font` içeriyorsa `tokens: true` olmalıdır. Composite group'lar ve `appearance.effect.shadow` da token alır. Diğer entry'ler facet'lerine `token` yazarak token alabilir: `Gradient` gibi.
-5. **Px uzunlukları.** Token'ı `length` olan bir px mesafesi (padding, gap, border width, stroke width, offset'ler) satırında `length` type'ıyla ve `px only` aralığıyla yazılır; `number` yazılmaz. Böylece `layout.distribution.padding: var(space.4)` ve `appearance.border.width: var(border-width.thin)` type'ça geçerlidir; `%` içeren bir değer §13'e göre ele alınır.
-6. **Composite'ler.** Border ve typography token'ları composite group'lara verilir (§7.3). Shadow token'ı `list<Shadow>` type'ındadır ve `appearance.effect.shadow`'a doğrudan verilir.
+4. **Zorunlu token'lar.** Static olmayan ve bir satırla atanabilen her leaf, alias ve shorthand'li group, değer type'ı (ya da shorthand type'ı) üst düzeyde, optional olarak ya da bir union üyesi olarak `color`, `Paint`, `length`, `number`, `duration`, `angle`, `font` ya da `Easing` içeriyorsa `tokens: true` olmalıdır. Composite group'lar ve `appearance.effect.shadow` da token alır. Diğer entry'ler facet'lerine `token` yazarak token alabilir: `Gradient` gibi.
+5. **Px uzunlukları.** Bir px mesafesi ([05-expressions-types-functions](../05-expressions-types-functions.md) §2.2'nin px'i: padding, gap, border ve stroke width, offset'ler, font size, blur yarıçapı), yazılan her değer konumunda `length` type'ındadır ve `px` aralığı taşır: satırında `px only`, bir engine record alanında §13.2 madde 4'ün `px` aralığı. `number` yazılmaz. `number`; sayılar, çarpanlar, kesirler, `line-height` gibi katlar, ağırlıklar, sıralar ve fiziksel ekran pikselleri (`manipulation.*.hit-size`, `hit-offset`) içindir. Engine'in ürettiği geometri (readout'lar, payload'lar, `Point`, `Size`, `Rect`, `TextMetrics`) `number` px kalır ve `number ≤ length` ile length konumlarına akar. Böylece `layout.distribution.padding: var(space.4)` ve `appearance.border.width: var(border-width.thin)` type'ça geçerlidir; `%` içeren bir değer §13'e göre ele alınır.
+6. **Composite'ler.** Border, typography ve transition token'ları composite group'lara verilir (§7.3). Shadow token'ı `list<Shadow>` type'ındadır ve `appearance.effect.shadow`'a doğrudan verilir.
 7. **Setler ve yönetim.** Bir collection hizmet ettiği ontology path'lerini ve strict olup olmadığını kendi `scope` satırıyla söyler ([02-package](../02-package.md) §8.10). Kapsam class, `tokens`, static ve değer/shorthand/composite type sütunlarından türer; adlar okunmaz. Strict bir collection'ın kapsadığı satırda değer yalnız onun token'larından gelir (D2210). Template parametreleri `var(c)` type'ıyla bir collection'a ([05-expressions-types-functions](../05-expressions-types-functions.md) §3.9) ve `range` ile bir aralığa (§13.3) sınırlanır. DTCG 2025.10 içe/dışa aktarımı [token kararıyla](../../decisions/design-tokens.md) planlıdır ([02-package](../02-package.md) §8.9). Schema satırları yine collection adı yazmaz (§15.4). Token ve mode yönetim arayüzü dil özelliği değil, genel editor komutlarıyla çalışan sıradan bir tasarımdır. Library'ler arası token paylaşımı language 1'in dışındadır.
 
 ---

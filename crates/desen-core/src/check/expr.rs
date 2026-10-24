@@ -1261,6 +1261,8 @@ impl Checker<'_> {
             _ => match (&a, &b) {
                 (t, Type::Number) if is_numeric(t) => Some(t.clone()),
                 (x, y) if is_numeric(x) && x == y => Some(Type::Number),
+                // Number widening on the left (05 §7): `24 / size`.
+                (Type::Number, Type::Length | Type::Angle) => Some(Type::Number),
                 _ => None,
             },
         };

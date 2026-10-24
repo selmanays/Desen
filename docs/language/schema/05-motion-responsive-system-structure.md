@@ -20,7 +20,7 @@ Bu dosya ontology'nin 18 TIME & MOTION, 19 RESPONSIVENESS, 20 ACCESSIBILITY, 21 
 - Tablolardaki büyük harfli type adları `desen::` namespace'indedir: `Easing`, `PathMap`, `Keyframe`, `Role`, `HasPopup`, `Permission`, `Environment`, `Package`, `Diagnostic`. Kaynakta `desen::Easing` diye yazılırlar. `Package` [08-document-editor](../08-document-editor.md)'da, `Diagnostic` [10-diagnostics](../10-diagnostics.md)'te, diğerleri [05-expressions-types-functions](../05-expressions-types-functions.md) §4'te tanımlıdır.
 - Handler satırlarının değer type'ı `action | list<action>`'dır ([06-behavior](../06-behavior.md)). Declaration satırlarınınki `declarations`'dır. Bir request'in type'ı `(named parameters) → R`'dir: `invoke` onu çağırır ve bir `handle<R>` verir. Type'ı optional olan bir request parameter'ı yazılmayabilir, o zaman `none`'dır.
 - **Evrensel convention'lar** ([06-behavior](../06-behavior.md) §9). Bu alanlarda handler satırlarının `builtins` etiketinde ve `system.drag-and-drop` satırında yazılıdır. Motion, responsive tercihleri, lifecycle ve structure kendi convention'larını getirmez; reduced motion ve diğer tercihler kendiliğinden uygulanmaz (R1).
-- Bu alanlarda composite (record) token kabul eden group yoktur ([00-model](00-model.md) §14): `Easing` bir token type'ı değildir, ve bir group'a verilen record literal ya da record type'lı değer D2101'dir.
+- Bu alanlarda composite (record) token alan tek group `motion.transition`'dır (`duration`, `delay`, `easing`; [00-model](00-model.md) §7.3, M3); composite type'ı `desen::Transition`'dır. `Easing` satırları `desen::Easing` type'lı token alır ([00-model](00-model.md) §14 madde 4). Başka bir group'a verilen değer, ve bir composite group'a record literal, D2101'dir.
 - Satırlar ölçek adı yazmaz; süre ve sayı seçenekleri `token T` ile package'ın type'ı uyan token'larıdır ([00-model](00-model.md) §15.2, §15.4). Options'taki `steps …` literal'leri geçici yer tutuculardır, normatif default değildir. Token'sız bir package'a sunulacak default değerler tek açık sorudur ve [00-model](00-model.md) §15.4'tedir.
 
 ---
@@ -35,27 +35,27 @@ Motion çözülmüş değerleri zaman içinde hareket ettirir; neyin, ne zaman v
 | `motion.duration` | construct | — | — | — | realized by: `motion.transition.duration`, `motion.transition.enter.duration`, `motion.transition.exit.duration`, `motion.animation.duration`. |
 | `motion.delay` | construct | — | — | — | realized by: `motion.transition.delay`, `motion.transition.enter.delay`, `motion.transition.exit.delay`, `motion.animation.delay`. |
 | `motion.easing` | construct | — | — | — | realized by: `motion.transition.easing`, `motion.transition.enter.easing`, `motion.transition.exit.easing`, `motion.animation.easing` and each keyframe's `easing`; all of type `Easing` (M6). |
-| `motion.transition` | group | — | — | — | Animates changes of the thing's resolved values (M3). No shorthand. Not a behavior group: its `duration`, `delay` and `easing` are also the fallbacks of `enter` and `exit`. |
+| `motion.transition` | group | — | — | token | composite: `duration`, `delay`, `easing` (M3). Animates changes of the thing's resolved values (M3). No shorthand. Not a behavior group: its `duration`, `delay` and `easing` are also the fallbacks of `enter` and `exit`. |
 | `motion.transition.properties` | leaf | `list<path> \| all` | `all` | enum all; list of paths animatable | The leaves that transition (M3). `all` never covers frame leaves. Entries follow the path-map key rules (D2106). |
 | `motion.transition.duration` | leaf | `duration` | `0ms` | token duration | `range ≥ 0ms`. Change transitions run only while this is greater than 0. |
 | `motion.transition.delay` | leaf | `duration` | `0ms` | token duration | `range ≥ 0ms`. The wait of each change before it starts moving. |
-| `motion.transition.easing` | leaf | `Easing` | `ease` | enum linear, ease, ease-in, ease-out, ease-in-out, step-start, step-end, spring; record x1: steps 0, 0.25, 0.5, 0.75, 1; y1, x2, y2: the same | The easing of change transitions (M6). |
+| `motion.transition.easing` | leaf | `Easing` | `ease` | enum linear, ease, ease-in, ease-out, ease-in-out, step-start, step-end, spring; token; record x1: steps 0, 0.25, 0.5, 0.75, 1; y1, x2, y2: the same | The easing of change transitions (M6). |
 | `motion.transition.enter` | group | — | — | — | `activators: from`. The motion played when the thing appears (M4). No shorthand. |
 | `motion.transition.enter.from` | leaf | `PathMap` | `{}` | path map | Starting values; each key goes from here to its resolved value. `{}`: no enter motion. |
 | `motion.transition.enter.duration` | leaf | `duration?` | `none` | token duration | `range ≥ 0ms`. `none`: `motion.transition.duration`. |
 | `motion.transition.enter.delay` | leaf | `duration?` | `none` | token duration | `range ≥ 0ms`. `none`: `motion.transition.delay`. `$index * 30ms` staggers the copies of an `each`. |
-| `motion.transition.enter.easing` | leaf | `Easing?` | `none` | enum linear, ease, ease-in, ease-out, ease-in-out, step-start, step-end, spring; record x1: steps 0, 0.25, 0.5, 0.75, 1; y1, x2, y2: the same | `none`: `motion.transition.easing`. |
+| `motion.transition.enter.easing` | leaf | `Easing?` | `none` | enum linear, ease, ease-in, ease-out, ease-in-out, step-start, step-end, spring; token; record x1: steps 0, 0.25, 0.5, 0.75, 1; y1, x2, y2: the same | `none`: `motion.transition.easing`. |
 | `motion.transition.exit` | group | — | — | — | `activators: to`. The motion played when the thing disappears (M4). No shorthand. |
 | `motion.transition.exit.to` | leaf | `PathMap \| reverse` | `{}` | enum reverse; path map | Final values, or `reverse`: the enter played backward. `{}`: no exit motion. |
 | `motion.transition.exit.duration` | leaf | `duration?` | `none` | token duration | `range ≥ 0ms`. `none`: with `reverse`, the enter's resolved duration; otherwise `motion.transition.duration`. |
 | `motion.transition.exit.delay` | leaf | `duration?` | `none` | token duration | `range ≥ 0ms`. `none`: as for `exit.duration`, with delays. |
-| `motion.transition.exit.easing` | leaf | `Easing?` | `none` | enum linear, ease, ease-in, ease-out, ease-in-out, step-start, step-end, spring; record x1: steps 0, 0.25, 0.5, 0.75, 1; y1, x2, y2: the same | `none`: with `reverse`, the enter's easing played backward, e′(u) = 1 − e(1 − u); otherwise `motion.transition.easing`. |
+| `motion.transition.exit.easing` | leaf | `Easing?` | `none` | enum linear, ease, ease-in, ease-out, ease-in-out, step-start, step-end, spring; token; record x1: steps 0, 0.25, 0.5, 0.75, 1; y1, x2, y2: the same | `none`: with `reverse`, the enter's easing played backward, e′(u) = 1 − e(1 − u); otherwise `motion.transition.easing`. |
 | `motion.animation` | group | — | — | — | `activators: from, to, motion.keyframes`. The thing's single animation (M5); independent loops are made with nested things. No shorthand. |
 | `motion.animation.from` | leaf | `PathMap` | `{}` | path map | The values at position 0. |
 | `motion.animation.to` | leaf | `PathMap` | `{}` | path map | The values at position 1. |
 | `motion.animation.duration` | leaf | `duration` | `0ms` | token duration | `range ≥ 0ms`. The length of one iteration. At `0ms` a clock animation never runs. |
 | `motion.animation.delay` | leaf | `duration` | `0ms` | token duration | `range ≥ 0ms`. The wait before the first iteration. |
-| `motion.animation.easing` | leaf | `Easing` | `ease` | enum linear, ease, ease-in, ease-out, ease-in-out, step-start, step-end, spring; record x1: steps 0, 0.25, 0.5, 0.75, 1; y1, x2, y2: the same | The easing of every segment between two stops, unless the segment's starting keyframe sets its own. |
+| `motion.animation.easing` | leaf | `Easing` | `ease` | enum linear, ease, ease-in, ease-out, ease-in-out, step-start, step-end, spring; token; record x1: steps 0, 0.25, 0.5, 0.75, 1; y1, x2, y2: the same | The easing of every segment between two stops, unless the segment's starting keyframe sets its own. |
 | `motion.animation.repeat` | leaf | `number \| infinite` | `1` | enum infinite; steps 1, 2, 3, 5, 10; token number | `range ≥ 0`. The number of iterations. A fractional value stops partway through the last iteration; 0 plays nothing. |
 | `motion.animation.alternate` | leaf | `boolean` | `false` | bool | Every second iteration runs backward. |
 | `motion.animation.play` | leaf | `boolean` | `true` | bool | The animation runs only while this is true; every return to true restarts it from position 0 (M5). |
@@ -86,6 +86,7 @@ Motion çözülmüş değerleri zaman içinde hareket ettirir; neyin, ne zaman v
 - **Hareket.** Değer delay boyunca o anki canlandırılmış değerinde bekler, sonra duration boyunca easing ile yeni hedefe gider. Geçiş sürerken gelen yeni bir değişim o anki canlandırılmış değerden (spring'de o anki hızla, M7) yeniden başlar ve delay'i yeniden başlatır.
 - Ara değerlenmeyen değerler (M8) hareketin başlayacağı anda değişir.
 - Transition'lar çözülmüş değerin her değişiminde çalışır: `var()` değerlerinin, mode'ların ve koşullu değerlerin değişimleri dahil.
+- **Composite.** `motion.transition: var(motion.quick)` gibi bir composite token `duration`, `delay` ve `easing` leaf'lerini birlikte atar ([00-model](00-model.md) §7.3); aynı thing'deki bir leaf satırı (coverage 1) composite satırı (coverage 3) geçer. `enter` ve `exit`'in fallback'leri bu leaf'lerdir.
 
 **M4. Enter, exit ve ghost.**
 - **Görünme.** Thing mount olduğunda (kendi başına, parent'ıyla, yeni bir `structure.each` elemanı olarak ya da `open` ile açılan bir layer'la) ya da effective görünürlüğü true olduğunda görünür. Navigation ile girilen bir screen'in root'u ve açılıştaki entry screen enter oynatmaz; onları `navigation.transition` canlandırır ([04-state-logic-data](04-state-logic-data.md)).
@@ -512,7 +513,7 @@ Kodların tanımı [10-diagnostics](../10-diagnostics.md)'tedir. Bu alanlarda ş
 
 | Kod | 18–23 alanlarında |
 |---|---|
-| D2101 | Shorthand'i olmayan bir group'a herhangi bir değer (`motion`, `motion.transition` ve onun `enter` ve `exit`'i, `motion.animation`, her `responsive`, `system` ve `lifecycle` group'u, `live-region` dışındaki her `accessibility` group'u, `structure`); `motion.spring`, `accessibility.live-region`, `structure.slot` ya da `structure.package`'a bir record literal'i ya da record type'lı bir değer. |
+| D2101 | Shorthand'i ve composite'i olmayan bir group'a herhangi bir değer (`motion`, `motion.transition`'ın `enter` ve `exit`'i, `motion.animation`, her `responsive`, `system` ve `lifecycle` group'u, `live-region` dışındaki her `accessibility` group'u, `structure`); `motion.spring`, `accessibility.live-region`, `structure.slot` ya da `structure.package`'a bir record literal'i ya da record type'lı bir değer; composite group `motion.transition`'a bir record literal, örneğin `motion.transition: { duration: 200ms }`; fix-it onu leaf satırlarına böler. |
 | D2102 | Bilinmeyen bir path, `motion.transition.enter.from.opacity` gibi, ya da bilinmeyen bir request path'i. |
 | D2103 | Bir thing'de `structure.slot` ve `structure.slot.placeholder`; literal bir `structure.spread`'de bir leaf için eşit kapsamlı iki key. |
 | D2104 | Bir readout'a, bir alternative'e, bir request'e ya da bir construct'a (`motion.duration`, `motion.delay`, `motion.easing`, `motion.repeat`, `responsive.conditional`, `accessibility.relations.popup`, `system.drag-and-drop`, `structure.children`, `structure.recursion`) satır; satır gerçekleyen path'leri adlandırıyorsa onlara fix-it ile; bir group'un ya da `structure.example`'ın `self.` ile okunması. |

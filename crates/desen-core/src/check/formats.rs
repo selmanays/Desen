@@ -204,7 +204,13 @@ pub(crate) fn parse_range(text: &str) -> Option<Range> {
 pub(crate) fn engine_field_range(owner: &str, field: &str, kind: Option<&str>) -> Option<&'static str> {
     match (owner, field) {
         ("Stop" | "Keyframe", "at") | ("Shape", "opacity") | ("Easing", "x1" | "x2") => Some("0..1"),
-        ("Shadow", "blur") | ("Shape", "stroke-width" | "radius") => Some("≥ 0"),
+        // px distances (schema/00 §14 item 5): a `%` part is a D2108.
+        ("Shadow", "blur") | ("Shape", "stroke-width" | "radius" | "size") | ("Run" | "RunStyle", "size") => {
+            Some("px, ≥ 0")
+        }
+        ("Shadow", "x" | "y" | "spread") | ("Shape", "x" | "y" | "width" | "height" | "x2" | "y2") => {
+            Some("px")
+        }
         ("Filter", "amount") => match kind? {
             "brightness" | "contrast" | "saturate" => Some("≥ 0"),
             "grayscale" | "sepia" | "invert" => Some("0..1"),
