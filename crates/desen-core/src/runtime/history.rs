@@ -68,6 +68,14 @@ pub(crate) struct Stack {
     undo: VecDeque<Rc<Step>>,
     redo: Vec<Rc<Step>>,
     open: Option<(u64, Rc<Step>)>,
+    /// The history group key `group-history` gave the step of the merge
+    /// group it names; that step joins the group when it closes (04 §4.3
+    /// item 5).
+    joining: Option<(u64, Value)>,
+    /// The open history group: its key and the id of its step, the last
+    /// undo step, while no other step, `undo`, `redo` or `clear-history`
+    /// has ended it.
+    group: Option<(Value, u64)>,
     /// The last authored step that changed each cell, for layout sync.
     causes: BTreeMap<NodeId, u64>,
     replayed: BTreeSet<NodeId>,
@@ -80,8 +88,19 @@ impl Stack {
         if !seen.insert(Rc::as_ptr(self) as usize) {
             return 0;
         }
-        let Stack { cells, signal: _, mounting: _, pending_layout: _, undo, redo, open, causes, replayed } =
-            &**self;
+        let Stack {
+            cells,
+            signal: _,
+            mounting: _,
+            pending_layout: _,
+            undo,
+            redo,
+            open,
+            joining,
+            group,
+            causes,
+            replayed,
+        } = &**self;
         2 * size_of::<usize>()
             + size_of::<Stack>()
             + cells.capacity() * size_of::<NodeId>()
@@ -92,6 +111,8 @@ impl Stack {
                 .chain(open.as_ref().map(|(_, step)| step))
                 .map(|step| Step::heap_bytes(step, seen))
                 .sum::<usize>()
+            + joining.as_ref().map_or(0, |(_, key)| key.heap_bytes(seen))
+            + group.as_ref().map_or(0, |(key, _)| key.heap_bytes(seen))
             + Count::Most.map(causes.len(), size_of::<NodeId>(), size_of::<u64>())
             + Count::Most.set(replayed.len(), size_of::<NodeId>())
     }
@@ -108,12 +129,43 @@ impl Stack {
         f64::from(u8::from(self.available(false)) + 2 * u8::from(self.available(true)))
     }
 
+    /// Closes the open step. A step `group-history` keyed joins the open
+    /// group of an equal key, or opens a new group; any other step ends
+    /// the group. A step without a net change is no step and leaves the
+    /// group as it is (04 §4.2 item 3, §4.3 item 5).
     fn close(&mut self) {
-        let Some((_, step)) = self.open.take() else { return };
+        let Some((held, step)) = self.open.take() else { return };
+        let joining = self.joining.take_if(|(group, _)| *group == held).map(|(_, key)| key);
         if step.values.is_empty() {
             return;
         }
         self.redo.clear();
+        if let Some(key) = joining {
+            let id = match &self.group {
+                Some((open, id)) if open.same(&key) => Some(*id),
+                _ => None,
+            };
+            if let Some(target) = id.and_then(|id| self.undo.back_mut().filter(|back| back.id == id)) {
+                let target = Rc::make_mut(target);
+                for (cell, (before, after)) in &step.values {
+                    update(target, *cell, before.clone(), after.clone());
+                }
+                let into = target.id;
+                for cause in self.causes.values_mut() {
+                    if *cause == step.id {
+                        *cause = into;
+                    }
+                }
+                if target.values.is_empty() {
+                    self.undo.pop_back();
+                    self.group = None;
+                }
+                return;
+            }
+            self.group = Some((key, step.id));
+        } else {
+            self.group = None;
+        }
         self.undo.push_back(step);
         if self.undo.len() > HISTORY_STEPS {
             self.undo.pop_front();
@@ -282,6 +334,8 @@ pub(crate) fn install(w: &mut World, g: &mut G, thing: ThingRef, layer: LayerKin
         undo: VecDeque::new(),
         redo: Vec::new(),
         open: None,
+        joining: None,
+        group: None,
         causes: BTreeMap::new(),
         replayed: BTreeSet::new(),
     };
@@ -495,6 +549,12 @@ pub(crate) fn end(w: &mut World, g: &mut G) {
         if open.is_some() && !keep {
             change(w, g, owner, Stack::close);
         }
+        // A `group-history` whose step made no change ends with its task.
+        let held = stack(w, owner).and_then(|s| s.open.as_ref()).map(|(group, _)| *group);
+        if stack(w, owner).is_some_and(|s| s.joining.as_ref().is_some_and(|(group, _)| Some(*group) != held))
+        {
+            change(w, g, owner, |s| s.joining = None);
+        }
     }
     if w.history.context.ending {
         match w.history.context.mode {
@@ -663,6 +723,7 @@ pub(crate) fn undo(w: &mut World, g: &mut G, owner: Owner, redo: bool) -> bool {
             s.undo.pop_back();
             s.redo.push(step.clone());
         }
+        s.group = None;
         for cell in step.values.keys() {
             // A normalization caused by replay is not a new authored step.
             s.causes.remove(cell);
@@ -690,8 +751,19 @@ pub(crate) fn clear_cell(w: &mut World, g: &mut G, cell: NodeId) -> bool {
         s.undo.clear();
         s.redo.clear();
         s.open = None;
+        s.joining = None;
+        s.group = None;
         s.causes.clear();
         s.replayed.clear();
     });
+    true
+}
+
+/// `group-history` (04 §4.3 item 5): the step of the current merge group
+/// on the cell's stack joins the history group keyed `key` when it closes.
+pub(crate) fn group_cell(w: &mut World, g: &mut G, cell: NodeId, key: Value) -> bool {
+    let Some(owner) = w.history.cells.get(&cell).copied() else { return false };
+    let group = w.history.context.group;
+    change(w, g, owner, |s| s.joining = Some((group, key)));
     true
 }

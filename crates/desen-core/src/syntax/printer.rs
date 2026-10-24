@@ -948,6 +948,12 @@ impl Printer {
                 self.push("clear-history ");
                 self.name_or_hole(state, true)?;
             }
+            Node::GroupHistory { state, key } => {
+                self.push("group-history ");
+                self.name_or_hole(state, true)?;
+                self.push(" by ");
+                self.value(key, P_COND, e)?;
+            }
             Node::If { test, then, otherwise } => {
                 self.push("if ");
                 self.value(test, P_COND, e)?;

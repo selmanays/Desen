@@ -104,7 +104,7 @@ Bir kelime sadece kendi konumunda keyword'dür. Thing adları, argument adları,
 | variables gövdesi | `mode`, `scope` (ardından `strict`), `group`; collection, group ve entry gövdelerinde metadata: `description deprecated extension` (§6.5) |
 | declaration entry'si | `range`, `key` (§6.8) |
 | thing gövdesinin satır başı | `thing` |
-| action kelimeleri, bir item'ın başında | `set let toggle increment add remove show hide focus scroll navigate open copy invoke cancel reload emit undo redo clear-history if each after every debounce throttle` (26 kelime) |
+| action kelimeleri, bir item'ın başında | `set let toggle increment add remove show hide focus scroll navigate open copy invoke cancel reload emit undo redo clear-history group-history if each after every debounce throttle` (27 kelime) |
 | action operand'ları | `back` (`navigate`'ten sonra), `url` (`open`'dan sonra), `none` (`focus`'tan sonra) |
 | connector'lar | `as key to from at by then else do animated back replace url tree` |
 | type konumları | `bind`, `var(NAME)` (§6.11) ve §4.3'teki built-in type adları |
@@ -525,6 +525,7 @@ action      = "set" lvalue "=" item
             | "reload" ( VAR | "?" )
             | "emit" ( NAME | "?" ) [ record ]
             | ( "undo" | "redo" | "clear-history" ) ( VAR | "?" )
+            | "group-history" ( VAR | "?" ) "by" expr
             | "if" expr "then" item [ "else" item ]
             | "each" expr "as" VAR [ "," VAR ] "do" item
             | ( "after" | "every" | "debounce" | "throttle" ) expr "do" item ;
@@ -734,7 +735,7 @@ Parser key'in sadece üç yazımını tanır:
 
 Bir item konumunda parser iki koşul birlikte doğruysa bir `action` okur:
 
-1. ilk token 26 action kelimesinden biridir (§4.2);
+1. ilk token 27 action kelimesinden biridir (§4.2);
 2. ikinci birim bir operand başlatabilir. Operand başlatan birimler:
    - bir VAR;
    - `else`, `and`, `or` ve `in` dışında bir NAME. Diğer keyword'ler dahildir, bu yüzden `navigate back`, `open url …` ve `focus none` action'dır. `not` ile başlayan iki kelimelik `not in` operatörü hariçtir;
@@ -819,7 +820,7 @@ Parser `toggle`'dan sonra bir `sum` okur. Arkasından `in` gelirse bir lvalue ok
 1. **Hole.** Operand beklenen bir yerdeki `?` bir hole'dur: editor'ün oluşturduğu ama henüz doldurmadığı bir değer. Bir hole şuralarda durabilir:
    - her item konumu ve her ifade başı;
    - bir lvalue, bir thingref;
-   - `invoke`, `emit`, `open` ve `navigate`'in hedefi; `reload`, `undo`, `redo` ve `clear-history`'nin operand'ı;
+   - `invoke`, `emit`, `open` ve `navigate`'in hedefi; `reload`, `undo`, `redo`, `clear-history` ve `group-history`'nin operand'ı;
    - bir `data.binding` entry'sinin sağ tarafı;
    - bir type, bir pattern.
 2. `?` sadece operand beklenen yerde hole'dur. Tam bir operand'dan sonra koşul operatörüdür: `c ? ? : ?` iki hole'lu bir koşuldur.
@@ -904,6 +905,7 @@ Her construct'ın ve her belge node türünün bir ontology path'i vardır. Bir 
 | `reload $x` | `reload` node'u | `data.async.reload` |
 | `undo $x`, `redo $x` | `undo`, `redo` node'ları | `state.history.undo`, `state.history.redo` |
 | `clear-history $x` | `clear-history` node'u | `state.history.clear` |
+| `group-history $x by k` | `group-history` node'u | `state.history.group` |
 | `invoke system.p(…)` | `invoke` node'u | `actions.invoke`, hedefi `system.p` |
 | `$x` okuma | `var` | `data.value` |
 | `@name`, `@name[k]`; `@{e}` | `thing`; `thing-id` | `identity.name`; `identity.id` |

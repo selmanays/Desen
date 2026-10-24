@@ -364,6 +364,14 @@ impl Checker<'_> {
                     self.report("D6203", "Fill the hole `?` with a history state.", At::Value(at));
                 }
             }
+            Node::GroupHistory { state, key } => {
+                if let NameOrHole::Name(name) = state {
+                    self.history_target(at, name, cx);
+                } else {
+                    self.report("D6203", "Fill the hole `?` with a history state.", At::Value(at));
+                }
+                self.expr(key, None, cx);
+            }
             Node::If { test, then, otherwise } => {
                 self.test(test, cx);
                 let facts = self.facts(test, cx);

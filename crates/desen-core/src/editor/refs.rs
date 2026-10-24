@@ -121,6 +121,7 @@ fn map_children(node: &Node, g: &mut dyn FnMut(&Value) -> Value) -> Node {
             Node::Invoke { target: target.clone(), arguments: map_named(arguments, g) }
         }
         Node::Cancel { handle } => Node::Cancel { handle: g(handle) },
+        Node::GroupHistory { state, key } => Node::GroupHistory { state: state.clone(), key: g(key) },
         Node::Emit { event, payload } => Node::Emit { event: event.clone(), payload: map_opt(payload, g) },
         Node::If { test, then, otherwise } => {
             Node::If { test: g(test), then: g(then), otherwise: map_opt(otherwise, g) }

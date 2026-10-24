@@ -15,8 +15,8 @@ use crate::syntax::normal::{
 };
 use crate::value::Value;
 
-/// The 26 action words (01 §4.2).
-pub(crate) const ACTION_WORDS: [&str; 26] = [
+/// The 27 action words (01 §4.2).
+pub(crate) const ACTION_WORDS: [&str; 27] = [
     "set",
     "let",
     "toggle",
@@ -37,6 +37,7 @@ pub(crate) const ACTION_WORDS: [&str; 26] = [
     "undo",
     "redo",
     "clear-history",
+    "group-history",
     "if",
     "each",
     "after",
@@ -282,6 +283,11 @@ impl Parser<'_> {
             "undo" => Node::Undo { state: self.var_or_hole()? },
             "redo" => Node::Redo { state: self.var_or_hole()? },
             "clear-history" => Node::ClearHistory { state: self.var_or_hole()? },
+            "group-history" => {
+                let state = self.var_or_hole()?;
+                self.expect_word("by")?;
+                Node::GroupHistory { state, key: self.expr()? }
+            }
             "if" => {
                 let test = self.expr()?;
                 self.expect_word("then")?;

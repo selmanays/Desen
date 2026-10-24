@@ -170,7 +170,7 @@ Blob boşluksuz UTF-8 JSON'dur: `{"desen":1,"v":E(v)}`. E(v) türe göre şöyle
 1. Her `state.history` değeri bir undo stack'i ve bir redo stack'i kurar. Değerin listelediği bütün state'ler aynı stack'i paylaşır. Ayrı stack'ler ayrı thing'ler gerektirir.
 2. Entry'ler aynı thing'in `state.local` entry'leridir (D3101). Type'ları history snapshot'ına uygundur: storable type'lar, `file` ve bunlardan oluşan bileşik type'lar (D2410, [05](05-expressions-types-functions.md) §3.4). `file` snapshot'ı aynı salt okunur dosya referansını tutar; byte'ları yeniden üretmez ve kodlamaz. Bu referanslar yalnız mount'lu history'nin bellekteki ömrü boyunca tutulur.
 3. Stack thing mount'lu olduğu sürece yaşar. Unmount'ta kaybolur ve hiçbir zaman saklanmaz. Mount task'ı ve henüz düzenlenmemiş stack'in ilk yerleşimi settle olana kadarki değişiklikler başlangıç değeridir; bu başlangıç undo step'i oluşturmaz ve ilk yerleşim `lifecycle.layout` tesliminden önce tamamlanır.
-4. `undo $x`, `redo $x` ve `clear-history $x` ([06](06-behavior.md)), `$x`'in bildirildiği thing'in `state.history` değerinin stack'inde çalışır. `$x` bir `state.local` entry'si değilse ya da o thing'in history değerinde yoksa D3112'dir.
+4. `undo $x`, `redo $x`, `clear-history $x` ve `group-history $x by k` ([06](06-behavior.md)), `$x`'in bildirildiği thing'in `state.history` değerinin stack'inde çalışır. `$x` bir `state.local` entry'si değilse ya da o thing'in history değerinde yoksa D3112'dir.
 
 ### 4.2 Step
 
@@ -191,6 +191,10 @@ Blob boşluksuz UTF-8 JSON'dur: `{"desen":1,"v":E(v)}`. E(v) türe göre şöyle
    - edit'in yol açmadığı bir caret hareketi;
    - bir focus değişikliği;
    - listelenen bir state'i değiştiren başka her task.
+5. **Grup.** `group-history $x by k` ([06](06-behavior.md) §2.4), çalıştığı task'ın `$x`'i listeleyen stack'teki step'ini k key'li bir history group'una katar. Step kapanırken stack'in son undo step'i k'ye eşit key'li (runtime karşılaştırması, [07](07-runtime.md) §5.3 madde 4) ve hâlâ açık bir group'un step'iyse, step'in değişiklikleri ona katılır: her state'in ilk öncesi ve son sonrası kalır, net değişikliği kalmayan state düşer. Değilse step k key'li yeni bir group açar. Böylece ayrı task'larda uygulanan birimler tek undo ve tek redo adımıdır; her birim yazıldığı task'ta uygulanmış ve commit edilmiştir.
+   - Group şunlardan biriyle biter: bu stack'te `group-history`'siz kapanan bir step (örneğin bir kullanıcı düzenlemesi; o step ayrı kalır), başka key'li bir `group-history` step'i, ya da bu stack'te `undo`, `redo` veya `clear-history`.
+   - Hiçbir değişiklik kaydetmeyen bir `group-history` task'ı step eklemez ve group'u bitirmez.
+   - Gesture ve metin yazma birleştirmeleri (madde 1–4) step'i açık tutar; group'a katılma step kapanırken olur. Eylem savepoint'e aittir: geri alınan bir savepoint'in `group-history`'si step'i group'a katmaz.
 
 ### 4.4 `undo` ve `redo`
 

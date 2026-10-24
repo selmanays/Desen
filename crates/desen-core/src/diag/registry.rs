@@ -143,7 +143,7 @@ pub(super) static REGISTRY: &[CodeInfo] = &[
     CodeInfo { code: "D3104", severity: Severity::Error, stage: Stage::Check, meaning: "A `state.local` entry with no default and a non-optional type." },
     CodeInfo { code: "D3105", severity: Severity::Error, stage: Stage::Check, meaning: "A `state.derived` entry without `=`." },
     CodeInfo { code: "D3110", severity: Severity::Error, stage: Stage::Check, meaning: "A declaration entry that does not fit its key's entry form: a part the key does not allow, or a missing required part that has no code of its own." },
-    CodeInfo { code: "D3112", severity: Severity::Error, stage: Stage::Check, meaning: "An `undo`, `redo` or `clear-history` target that is in no `state.history` value." },
+    CodeInfo { code: "D3112", severity: Severity::Error, stage: Stage::Check, meaning: "An `undo`, `redo`, `clear-history` or `group-history` target that is in no `state.history` value." },
     CodeInfo { code: "D3113", severity: Severity::Error, stage: Stage::Check, meaning: "A `state.local` default that reads a later entry of the same value, directly or through a derived state." },
     CodeInfo { code: "D3201", severity: Severity::Error, stage: Stage::Check, meaning: "`show` or `hide` of a thing whose visibility is computed, known statically." },
     CodeInfo { code: "D3301", severity: Severity::Error, stage: Stage::Check, meaning: "A slot placeholder outside a template subtree, or a placeholder name used twice in one template." },

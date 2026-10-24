@@ -213,6 +213,18 @@ impl Run<'_> {
                 }
                 Ok(())
             }
+            Node::GroupHistory { state, key } => {
+                let crate::syntax::node::NameOrHole::Name(name) = state else {
+                    return Err(EvalError::new("D6203", "An unfilled hole `?` has no value."));
+                };
+                let key = self.eval(cx, g, locals, key)?;
+                let cell =
+                    self.scope(cx, g).find_var(name).filter(|cell| cx.w.history.contains(*cell)).ok_or_else(
+                        || EvalError::new("D3112", format!("`${name}` is in no `state.history` value.")),
+                    )?;
+                super::history::group_cell(cx.w, g, cell, key);
+                Ok(())
+            }
             Node::Set { target, value } => {
                 let target = self.lvalue(cx, g, locals, target)?;
                 let value = self.eval(cx, g, locals, value)?;

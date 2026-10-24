@@ -686,3 +686,116 @@ fn history_snapshots_keep_the_same_immutable_file_references() {
     assert!(crate::value::FileRef::ptr_eq(&restored, &second));
     assert!(h.diagnostics().is_empty());
 }
+
+/// A stack whose units arrive in separate tasks: `unit` applies one unit in
+/// the history group keyed `$job`, `unit` double-click joins the group
+/// without a change, `unit` context starts the next job, and `user` edits
+/// outside any group.
+const GROUPED: &str = "thing s
+  state.local: { $doc: list<number> = [], $job = 1 }
+  state.history: { $doc }
+  state.derived: { $canUndo = self.state.history.can-undo, $canRedo = self.state.history.can-redo }
+
+  thing unit
+    interaction.pointer.click: [group-history $doc by $job, add count($doc) + 1 to $doc]
+    interaction.pointer.double-click: group-history $doc by $job
+    interaction.pointer.context: set $job = $job + 1
+
+  thing user
+    interaction.pointer.click: add 0 to $doc
+";
+
+fn numbers(values: &[f64]) -> Value {
+    Value::list(values.iter().map(|n| Value::Number(*n)).collect())
+}
+
+/// 04 §4.3 item 5: the steps of tasks that join one history group are one
+/// step, so one undo restores the document before the first unit and one
+/// redo the document after the last; undo and redo end the group.
+#[test]
+fn group_history_joins_units_of_several_tasks_into_one_undo_and_redo_step() {
+    let mut h = launch(&[("screens/s.dsn", GROUPED)]);
+    let s = h.find("screens/s.dsn#s");
+    let unit = h.find("screens/s.dsn#s/unit");
+    for _ in 0..3 {
+        h.fire(unit, "interaction.pointer.click", Payload::none());
+    }
+    assert_eq!(h.state(s, "doc"), numbers(&[1.0, 2.0, 3.0]), "each unit is applied when it arrives");
+    assert_eq!(h.state(s, "canUndo"), Value::Boolean(true));
+    assert!(replay(&mut h, s, false));
+    assert_eq!(h.state(s, "doc"), numbers(&[]), "one undo restores the document before the first unit");
+    assert_eq!(h.state(s, "canUndo"), Value::Boolean(false));
+    assert!(replay(&mut h, s, true));
+    assert_eq!(h.state(s, "doc"), numbers(&[1.0, 2.0, 3.0]), "one redo restores the document after the last");
+    assert_eq!(h.state(s, "canRedo"), Value::Boolean(false));
+    h.fire(unit, "interaction.pointer.click", Payload::none());
+    assert!(replay(&mut h, s, false));
+    assert_eq!(h.state(s, "doc"), numbers(&[1.0, 2.0, 3.0]), "a unit after redo opens a new step");
+    assert!(replay(&mut h, s, false));
+    assert_eq!(h.state(s, "doc"), numbers(&[]));
+    assert!(!replay(&mut h, s, false));
+    assert!(h.diagnostics().is_empty());
+}
+
+/// 04 §4.3 item 5: a change of the stack outside the group ends it; that
+/// edit is its own step, and later units of the same key open a new one.
+#[test]
+fn a_user_edit_between_grouped_units_ends_the_history_group() {
+    let mut h = launch(&[("screens/s.dsn", GROUPED)]);
+    let s = h.find("screens/s.dsn#s");
+    let unit = h.find("screens/s.dsn#s/unit");
+    let user = h.find("screens/s.dsn#s/user");
+    h.fire(unit, "interaction.pointer.click", Payload::none());
+    h.fire(unit, "interaction.pointer.click", Payload::none());
+    h.fire(user, "interaction.pointer.click", Payload::none());
+    h.fire(unit, "interaction.pointer.click", Payload::none());
+    assert_eq!(h.state(s, "doc"), numbers(&[1.0, 2.0, 0.0, 4.0]));
+    assert!(replay(&mut h, s, false));
+    assert_eq!(h.state(s, "doc"), numbers(&[1.0, 2.0, 0.0]), "the unit after the edit is a new step");
+    assert!(replay(&mut h, s, false));
+    assert_eq!(h.state(s, "doc"), numbers(&[1.0, 2.0]), "undo then undoes only the user edit");
+    assert!(replay(&mut h, s, false));
+    assert_eq!(h.state(s, "doc"), numbers(&[]), "the units before the edit are one step");
+    assert!(!replay(&mut h, s, false));
+    assert!(h.diagnostics().is_empty());
+}
+
+/// 04 §4.3 item 5: a task that joins a group without a change adds no step
+/// and does not end the group.
+#[test]
+fn an_empty_history_group_adds_no_step() {
+    let mut h = launch(&[("screens/s.dsn", GROUPED)]);
+    let s = h.find("screens/s.dsn#s");
+    let unit = h.find("screens/s.dsn#s/unit");
+    h.fire(unit, "interaction.pointer.double-click", Payload::none());
+    assert_eq!(h.state(s, "canUndo"), Value::Boolean(false));
+    assert!(!replay(&mut h, s, false), "an empty group is no step");
+    h.fire(unit, "interaction.pointer.click", Payload::none());
+    h.fire(unit, "interaction.pointer.double-click", Payload::none());
+    h.fire(unit, "interaction.pointer.click", Payload::none());
+    assert_eq!(h.state(s, "doc"), numbers(&[1.0, 2.0]));
+    assert!(replay(&mut h, s, false));
+    assert_eq!(h.state(s, "doc"), numbers(&[]), "the empty task kept the group whole");
+    assert!(!replay(&mut h, s, false));
+    assert!(h.diagnostics().is_empty());
+}
+
+/// 04 §4.3 item 5: a different key starts a new group, so two generations
+/// in a row stay two steps.
+#[test]
+fn a_new_history_group_key_starts_a_new_step() {
+    let mut h = launch(&[("screens/s.dsn", GROUPED)]);
+    let s = h.find("screens/s.dsn#s");
+    let unit = h.find("screens/s.dsn#s/unit");
+    h.fire(unit, "interaction.pointer.click", Payload::none());
+    h.fire(unit, "interaction.pointer.click", Payload::none());
+    h.fire(unit, "interaction.pointer.context", Payload::none());
+    h.fire(unit, "interaction.pointer.click", Payload::none());
+    assert_eq!(h.state(s, "doc"), numbers(&[1.0, 2.0, 3.0]));
+    assert!(replay(&mut h, s, false));
+    assert_eq!(h.state(s, "doc"), numbers(&[1.0, 2.0]), "the second job is its own step");
+    assert!(replay(&mut h, s, false));
+    assert_eq!(h.state(s, "doc"), numbers(&[]));
+    assert!(!replay(&mut h, s, false));
+    assert!(h.diagnostics().is_empty());
+}

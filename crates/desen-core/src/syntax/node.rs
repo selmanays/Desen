@@ -308,6 +308,12 @@ pub enum Node {
     ClearHistory {
         state: NameOrHole,
     },
+    /// `group-history $s by k`: the task's step joins the group keyed `k`
+    /// (04 §4.3 item 5).
+    GroupHistory {
+        state: NameOrHole,
+        key: Value,
+    },
     If {
         test: Value,
         then: Value,
@@ -421,6 +427,7 @@ impl Node {
             Node::Undo { .. } => "undo",
             Node::Redo { .. } => "redo",
             Node::ClearHistory { .. } => "clear-history",
+            Node::GroupHistory { .. } => "group-history",
             Node::If { .. } => "if",
             Node::Each { .. } => "each",
             Node::Timer { op, .. } => op.text(),
@@ -462,6 +469,7 @@ impl Node {
                 | Node::Undo { .. }
                 | Node::Redo { .. }
                 | Node::ClearHistory { .. }
+                | Node::GroupHistory { .. }
                 | Node::If { .. }
                 | Node::Each { .. }
                 | Node::Timer { .. }

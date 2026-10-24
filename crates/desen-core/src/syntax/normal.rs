@@ -153,6 +153,7 @@ pub(crate) fn has_hole(value: &Value) -> bool {
                     | Node::Undo { state: NameOrHole::Hole }
                     | Node::Redo { state: NameOrHole::Hole }
                     | Node::ClearHistory { state: NameOrHole::Hole }
+                    | Node::GroupHistory { state: NameOrHole::Hole, .. }
             ) {
                 return true;
             }
@@ -227,7 +228,8 @@ pub(crate) fn node_buffers(node: &Node, name: &mut dyn FnMut(&Rc<str>) -> usize)
         | Node::Emit { event: t, .. }
         | Node::Undo { state: t }
         | Node::Redo { state: t }
-        | Node::ClearHistory { state: t } => target(t, name),
+        | Node::ClearHistory { state: t }
+        | Node::GroupHistory { state: t, .. } => target(t, name),
         Node::Match { subject, arms } => {
             arms.capacity() * size_of::<MatchArm>()
                 + match subject {
@@ -289,6 +291,7 @@ pub(crate) fn for_each_child(node: &Node, f: &mut dyn FnMut(&Value)) {
         | Node::Focus { thing: v }
         | Node::Copy { value: v }
         | Node::Cancel { handle: v }
+        | Node::GroupHistory { key: v, .. }
         | Node::TOptional { ty: v }
         | Node::TBind { ty: v } => f(v),
         Node::MemberCall { args, .. } | Node::Invoke { arguments: args, .. } => {
@@ -535,6 +538,7 @@ fn normalize_node(node: &Node) -> Value {
             arguments: arguments.iter().map(|(k, v)| (k.clone(), n(v))).collect(),
         },
         Node::Cancel { handle } => Node::Cancel { handle: n(handle) },
+        Node::GroupHistory { state, key } => Node::GroupHistory { state: state.clone(), key: n(key) },
         Node::Emit { event, payload } => Node::Emit { event: event.clone(), payload: norm_opt(payload) },
         Node::If { test, then, otherwise } => {
             let then = n(then);
@@ -919,6 +923,7 @@ mod tests {
             Node::Undo { state: NameOrHole::Hole },
             Node::Redo { state: NameOrHole::Hole },
             Node::ClearHistory { state: NameOrHole::Hole },
+            Node::GroupHistory { state: NameOrHole::Hole, key: Value::Number(1.0) },
         ] {
             let value = expr(node);
             assert!(has_hole(&value), "{value:?}");
