@@ -290,12 +290,29 @@ impl Edit {
             Command::Rename(Target::Thing(thing), name) => self.rename_thing(thing, name),
             Command::Rename(Target::Page(page), name) => self.rename_page(page, name),
             Command::Create(kind, name) => self.create(*kind, name),
+            Command::CreateTyped(CreateKind::Collection, name, ty) => {
+                super::collection::create(self, name, ty)
+            }
             Command::CreateTyped(kind, name, ty) => super::declaration::create(self, *kind, name, Some(ty)),
+            Command::SetDeclaration(target, value) if super::collection::recognizes(target) => {
+                super::collection::set(self, target, value)
+            }
+            Command::RemoveDeclaration(target) | Command::DeleteDeclaration(target)
+                if super::collection::recognizes(target) =>
+            {
+                super::collection::remove(self, target)
+            }
+            Command::RenameDeclaration(target, name) if super::collection::recognizes(target) => {
+                super::collection::rename(self, target, name)
+            }
             Command::SetDeclaration(target, value) => super::declaration::set(self, target, value),
             Command::RemoveDeclaration(target) | Command::DeleteDeclaration(target) => {
                 super::declaration::remove(self, target)
             }
             Command::RenameDeclaration(target, name) => super::declaration::rename(self, target, name),
+            Command::MoveDeclaration(target, before, sibling) => {
+                super::collection::move_entry(self, target, *before, sibling)
+            }
             Command::Place(thing, position) => self.place_root(thing, *position),
             Command::SetEntry(name) => self.set_entry(name.as_deref()),
         }
@@ -877,7 +894,7 @@ pub(crate) fn required(entry: &DeclEntry) -> bool {
 
 /// A zero value as a document value (05 §2.3); a `time` is the constant
 /// call that makes it (08 §2.2 item 3). `none` is never a whole argument.
-fn zero_value_of(zero: &Zero) -> Option<Value> {
+pub(crate) fn zero_value_of(zero: &Zero) -> Option<Value> {
     Some(match zero {
         Zero::False => Value::Boolean(false),
         Zero::Zero => Value::Number(0.0),

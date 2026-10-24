@@ -93,6 +93,7 @@ impl Draft {
                     entries.push(DeclEntry {
                         name: Rc::from(name.as_str()),
                         ty: Some(ty),
+                        range: None,
                         value: Some(draft.value(complete)),
                         key: None,
                     });

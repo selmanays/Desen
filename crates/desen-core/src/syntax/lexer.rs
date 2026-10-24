@@ -267,6 +267,26 @@ pub(crate) fn is_name(text: &str) -> bool {
     true
 }
 
+/// True when `text` is an INT as written: `0` or digits without a leading `0`.
+pub(crate) fn is_int_text(text: &str) -> bool {
+    text == "0"
+        || (text.starts_with(|c: char| ('1'..='9').contains(&c)) && text.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// True when `text` is an entry path (02 §8.4): `INT | NAME { "." NAME }
+/// [ "." INT ]`.
+pub(crate) fn is_entry_path(text: &str) -> bool {
+    if is_int_text(text) {
+        return true;
+    }
+    let segments: Vec<&str> = text.split('.').collect();
+    let last = segments.len() - 1;
+    segments
+        .iter()
+        .enumerate()
+        .all(|(at, segment)| is_name(segment) || (at == last && at > 0 && is_int_text(segment)))
+}
+
 /// True when `text` is the body of a VAR (no `$`).
 pub(crate) fn is_var_name(text: &str) -> bool {
     let mut chars = text.chars();

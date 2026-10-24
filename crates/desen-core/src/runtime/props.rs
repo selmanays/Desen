@@ -146,7 +146,7 @@ fn param(cx: &mut Cx<'_>, g: &mut G, copy: CopyId, index: usize) -> EvalResult<V
         && cx.w.canvas.is_some()
         && let Some(zero) = zero_of(cx, &decl.ty)
     {
-        return Ok(zero);
+        return param_value(decl, zero, &program.types);
     }
     if value.is_none() && !decl.ty.is_optional() {
         return Err(EvalError::new(
@@ -154,7 +154,22 @@ fn param(cx: &mut Cx<'_>, g: &mut G, copy: CopyId, index: usize) -> EvalResult<V
             format!("The required parameter `${}` has no value.", decl.name),
         ));
     }
-    evaluate::convert(value, &decl.ty, &program.types)
+    param_value(decl, value, &program.types)
+}
+
+/// A parameter's value at its argument boundary (05 §3.8 item 3):
+/// converted to its type and put in its `range` (04 §1.2). A parameter
+/// range has only clamping forms (D3017), so no value takes a fallback.
+pub(super) fn param_value(
+    decl: &crate::compile::ParamDecl,
+    value: Value,
+    types: &dyn crate::types::TypeEnv,
+) -> EvalResult<Value> {
+    let value = evaluate::convert(value, &decl.ty, types)?;
+    match &decl.range {
+        Some(range) => range.apply(value, &Value::None),
+        None => Ok(value),
+    }
 }
 
 fn line(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, layer: LayerKind, index: usize) -> EvalResult<Value> {

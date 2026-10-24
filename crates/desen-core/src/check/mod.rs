@@ -42,6 +42,7 @@ mod model;
 mod names;
 mod package;
 mod sig;
+pub(crate) mod tokens;
 mod types;
 mod typing;
 mod value;
@@ -56,8 +57,10 @@ use std::rc::Rc;
 
 pub use crate::eval::diagnostic_value;
 pub use env::{PackageTypes, engine_types};
+pub(crate) use formats::Range;
 pub(crate) use keys::{KeyForm, classify};
 pub(crate) use members::payload_of;
+pub(crate) use members::plain_type;
 pub(crate) use members::{list_items, record_entries};
 pub(crate) use model::{Model, unprinted_file_docs};
 pub use package::required_engine;
@@ -65,6 +68,7 @@ pub use package::{check_files, check_folder, package_types, type_package};
 pub(crate) use types::screen_size_type;
 pub use typing::{EachKey, Typing};
 pub use value::{CheckedValue, check_value, diagnostic_json, diagnostics_value};
+pub(crate) use variables::parameter_range;
 
 use crate::base::sha256::{Digest, Sha256, sha256};
 use crate::diag::{Diagnostic, Location, Severity, code_info};
@@ -300,6 +304,7 @@ pub(crate) enum At<'x> {
     Placement(&'x CanvasPlacement),
     Axis(&'x crate::syntax::document::Axis),
     VarEntry(&'x crate::syntax::document::VarEntry),
+    Scope(&'x crate::syntax::document::Scope),
     /// The current line.
     Line,
     /// A location found earlier.
@@ -538,6 +543,7 @@ impl<'a> Checker<'a> {
             At::Placement(p) => self.text.find(SpanKind::CanvasPlacement, p),
             At::Axis(a) => self.text.find(SpanKind::Axis, a),
             At::VarEntry(e) => self.text.find(SpanKind::VarEntry, e),
+            At::Scope(s) => self.text.find(SpanKind::Scope, s),
             At::Line => None,
             At::Here(location) => Some(location),
         };

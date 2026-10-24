@@ -484,15 +484,14 @@ fn create(command: &Record, document: &Package) -> Result<Command, Rejection> {
         Some("contract-type") => CreateKind::ContractType,
         Some("action-member") => CreateKind::ActionMember,
         Some("data-member") => CreateKind::DataMember,
+        Some("collection") => CreateKind::Collection,
         Some(other) => return Err(not_implemented(&format!("`create` of a `{other}`"))),
         None => return Err(needs("create", "a kind")),
     };
     let name = text(command, "name").unwrap_or_else(|| names::create_name(document, kind, None));
-    if matches!(kind, CreateKind::ActionMember | CreateKind::DataMember) {
-        let ty = command
-            .get("type")
-            .filter(|ty| !ty.is_none())
-            .ok_or_else(|| needs("create", "a result type node"))?;
+    if matches!(kind, CreateKind::ActionMember | CreateKind::DataMember | CreateKind::Collection) {
+        let ty =
+            command.get("type").filter(|ty| !ty.is_none()).ok_or_else(|| needs("create", "a type node"))?;
         return Ok(Command::CreateTyped(kind, name, ty.clone()));
     }
     if command.get("type").is_some_and(|ty| !ty.is_none()) {
@@ -506,7 +505,7 @@ fn read(command: &Record, document: &Package) -> Result<Command, Rejection> {
     let op = symbol(command, "op").unwrap_or_else(|| Rc::from(""));
     if matches!(&*op, "set" | "remove" | "delete" | "rename") {
         let identity = target(command, &op)?;
-        if super::declaration::recognizes(&identity) {
+        if super::declaration::recognizes(&identity) || super::collection::recognizes(&identity) {
             return match &*op {
                 "set" => Ok(Command::SetDeclaration(
                     identity,
@@ -557,6 +556,22 @@ fn read(command: &Record, document: &Package) -> Result<Command, Rejection> {
         "remove" => Ok(Command::Remove(line(command, "remove")?)),
         "move" => {
             let target = target(command, "move")?;
+            if super::collection::recognizes(&target) {
+                let Some(Value::Record(placement)) = command.get("placement") else {
+                    return Err(needs("move", "a placement"));
+                };
+                let before = match symbol(placement, "at").as_deref() {
+                    Some("before") => true,
+                    Some("after") => false,
+                    _ => {
+                        return Err(Rejection::new(
+                            "An entry moves `before` or `after` another entry of its collection.",
+                        ));
+                    }
+                };
+                let sibling = text(placement, "target").unwrap_or_default();
+                return Ok(Command::MoveDeclaration(target, before, sibling));
+            }
             let thing = ThingRef::from_identity(&target).ok_or_else(|| unsupported("move", &target))?;
             Ok(Command::Move(thing, placement(command, "move")?))
         }

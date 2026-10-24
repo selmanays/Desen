@@ -61,6 +61,9 @@ pub fn lower(value: &Value, context: NameContext) -> Result<Type, LowerError> {
             (None, NameContext::Package) => TypeName::local(name),
         })),
         Node::TSymbol { name } => Ok(Type::symbols([&**name])),
+        // A collection's type is the package's (02 §8.2); the checker
+        // resolves it with the package, which this lowering has not.
+        Node::TToken { .. } => Ok(Type::Any),
         Node::TRecord { fields } => {
             let mut out = Vec::with_capacity(fields.len());
             for (name, ty) in fields {

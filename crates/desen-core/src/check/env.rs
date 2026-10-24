@@ -136,11 +136,22 @@ const ENGINE_TYPE_TEXTS: &[(&str, &str)] = &[
     ("Axis", "{ name: text, modes: list<text>, note: LineNote? }"),
     (
         "Collection",
-        "{ name: text, type: any, axis: Axis?, entries: list<VarEntry>, note: Note?, file: FileNote? }",
+        "{ name: text, type: any, axis: Axis?, entries: list<VarEntry>, note: Note?, file: FileNote?, \
+         description: Member?, deprecated: Member?, extensions: map<Member>, groups: list<Group>, \
+         scope: TokenScope? }",
     ),
+    (
+        "Group",
+        "{ path: text, description: Member?, deprecated: Member?, extensions: map<Member>, note: Note? }",
+    ),
+    ("TokenScope", "{ strict: boolean, paths: list<text>, note: LineNote? }"),
     ("ModeValue", "{ mode: text, value: any, note: LineNote? }"),
     ("Sample", "{ name: text, options: map<Member>, note: Note?, file: FileNote? }"),
-    ("VarEntry", "{ name: text, value: any, modes: list<ModeValue>?, note: Note? }"),
+    (
+        "VarEntry",
+        "{ name: text, value: any, modes: list<ModeValue>?, note: Note?, description: Member?, \
+         deprecated: Member?, extensions: map<Member> }",
+    ),
     ("Member", "{ value: any, note: LineNote? }"),
     (
         "Thing",

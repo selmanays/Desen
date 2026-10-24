@@ -310,11 +310,11 @@ Registry'nin "Aşama" sütunu her D kodunu hangi aşamanın verdiğini gösterir
 | D0017 | E | parse | `"`, `//` or an empty `{}` inside an interpolation. |
 | D0018 | E | parse | `"""`: text blocks are not part of language 1. |
 | D0101 | E | parse | A chained comparison. |
-| D0102 | E | parse | An unexpected token, including a space next to `.` in a path, a `var()` argument other than `collection.entry`, including an `alias::` prefix, `??` after a type, anything but a line end after `thing NAME`, arguments on `data.binding`, `events.custom` or `structure.each`, a `data.binding` entry that is not `$n = member(args)` or `$n = ?`, a record literal inside an item whose first token is a VAR, an empty key argument list `()`, and a `?` in a key argument. |
+| D0102 | E | parse | An unexpected token, including a space next to `.` in a path, a `var()` argument other than `collection.` and an entry path (02 §8.4), including an `alias::` prefix, a scope path of a single NAME (02 §8.10), `??` after a type, anything but a line end after `thing NAME`, arguments on `data.binding`, `events.custom` or `structure.each`, a `data.binding` entry that is not `$n = member(args)` or `$n = ?`, a record literal inside an item whose first token is a VAR, an empty key argument list `()`, and a `?` in a key argument. |
 | D0103 | E | parse | A line head that needs `:`: a path followed by a line end or by anything but `:` or `(`, or a one-segment line head followed by anything but `:`. |
 | D0104 | E | parse | An `else` that follows no `if … then` item. |
 | D0105 | E | parse | A line that is not allowed in this body, including the heads `if`, `else`, `when`, `on` and `slot` followed by anything but `:`, and `template NAME` at the head of a thing file. |
-| D0106 | E | parse | A name or key written twice where the document keeps one: an argument or canonical property key of a thing, an entry of a declaration value, an option of a member or sample, a field of a type, an entry or per-mode line of a collection, a `uses` alias, a key of a record literal, or a named argument of a contract call or `invoke`. |
+| D0106 | E | parse | A name or key written twice where the document keeps one: an argument or canonical property key of a thing, an entry of a declaration value, an option of a member or sample, a field of a type, an entry or per-mode line of a collection, a metadata line of a collection, group or entry or one extension key among them (02 §8.11), a group or a scope path of a collection (02 §8.10), a `uses` alias, a key of a record literal, or a named argument of a contract call or `invoke`. |
 | D0107 | E | parse | A postfix after a bare name, or a qualified path used as a value. |
 | D0108 | E | parse | A named argument in a function call. |
 | D0109 | E | parse | A misplaced or malformed lambda. |
@@ -367,6 +367,7 @@ Registry'nin "Aşama" sütunu her D kodunu hangi aşamanın verdiğini gösterir
 | D2207 | W | check | A `state.mode` key that names no declared axis. |
 | D2208 | W | check | A literal mode value that is not declared for its axis. |
 | D2209 | E | check | A variable entry value that is not a constant. |
+| D2210 | E | check | A value on a line a strict collection's scope covers that is not one of the strict collections' tokens: a literal, another collection's token, a computed value or a read of a parameter or state not typed `var(c)` with a strict `c`. |
 | D2301 | E | check | An optional value where a non-optional one is required. |
 | D2302 | E | check | An expression `match` that is not exhaustive and has no `_`, or a guard match whose last arm is not `_`. |
 | D2303 | E | check | An invalid test type: `boolean?`, or a type that is neither boolean, optional nor `any`. |
@@ -421,6 +422,8 @@ Registry'nin "Aşama" sütunu her D kodunu hangi aşamanın verdiğini gösterir
 | D3013 | E | check | `structure.screen: true` outside a page root; `structure.template: true` outside a template file root, a template root without that flag, or both roles on one thing. |
 | D3014 | E | check | `structure.instance` that names no template, or that sits on a thing marked as a screen or template. |
 | D3015 | E | check | `structure.parameters` on a thing that is neither a marked template or screen nor an instance. |
+| D3016 | E | check | A parameter's default or a constant argument outside the parameter's `range`, a `var()` outside it in some mode included. |
+| D3017 | E | check | A parameter `range` that is not a clamping range of schema/00 §13.1 (`a..b`, `≥ a`, `≤ b`, `integer`, `px`, joined by commas) or that sits on a type that is not numeric. |
 | D3101 | E | check | A `state.history` entry that is not a `state.local` of the same thing. |
 | D3102 | E | check | A `state.persistence` entry that is not a `state.local` of the same thing. |
 | D3103 | E | check | A persistence key that is missing, malformed or used twice in the package. |
@@ -462,7 +465,7 @@ Registry'nin "Aşama" sütunu her D kodunu hangi aşamanın verdiğini gösterir
 | D4001 | E | check | An unreachable type in `contract.dsn`. |
 | D4002 | E | check | A contract member that uses a type from `types.dsn`. |
 | D4003 | E | check | A duplicate contract parameter. |
-| D4004 | E | check | A contract type that is not allowed: not JSON-mappable, containing `bind`, `thing`, handles, sources, `expr` or assets, a misplaced `stream` or `none`, or a forbidden contract union. |
+| D4004 | E | check | A contract type that is not allowed: not JSON-mappable, containing `bind`, `thing`, handles, sources, `expr` or assets, a misplaced `stream` or `none`, or a forbidden contract union; and a `var(c)` type in a contract, in `types.dsn` or in a custom event payload (05 §3.4). |
 | D4005 | E | check | An invalid member option: `false`, an unknown option, or an option on a member that does not take it, including a declared error kind that is a built-in kind. |
 | D4006 | E | check | A contract type that references a dependency type. |
 | D4008 | W | check | A contract member whose whole result type is `any`; the design reads its fields dynamically. |

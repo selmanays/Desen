@@ -2500,3 +2500,217 @@ fn an_edit_of_a_collection_checks_its_readers_again() {
     assert_eq!(ranged(&super::checked(&parsed).0), 0);
     super::VERIFY_CHECKS.with(|on| on.set(false));
 }
+
+// ---- Token scope, strict sets, `var(c)` and parameter ranges (02 §8.10, 04 §1.2) ----
+
+const RADIUS_STRICT: (&str, &str) = (
+    "variables/radius.dsn",
+    "variables radius: length\n  scope strict appearance.border.radius\n  sm: 4\n  md: 8\n",
+);
+const SPACE: (&str, &str) = ("variables/space.dsn", "variables space: length\n  2: 2\n  big: 96\n");
+
+/// 02 §8.10: a value on a line a strict collection covers is one of its
+/// tokens (D2210); a token of another collection, a literal and a read of a
+/// plain-typed parameter are not; a collection without `strict` limits
+/// nothing. A scope path names a schema path (D2102) its type can serve
+/// (D2105).
+#[test]
+fn a_strict_collection_takes_only_its_tokens_on_the_lines_it_covers() {
+    let strict = |body: &str| {
+        let diagnostics = run(&[RADIUS_STRICT, SPACE, ("screens/home.dsn", &home(body))]);
+        assert!(
+            !diagnostics.iter().any(|d| d.code.starts_with("D0")),
+            "parse error:\n{}",
+            show(&diagnostics)
+        );
+        identities(&diagnostics, "D2210")
+    };
+    for body in [
+        "  appearance.border.radius: 4\n",
+        "  appearance.border.radius: var(space.2)\n",
+        "  appearance.border.radius.top-start: 4\n",
+    ] {
+        assert_eq!(strict(body).len(), 1, "{body}");
+    }
+    for body in [
+        "  appearance.border.radius: var(radius.sm)\n",
+        "  appearance.border.radius.top-start: var(radius.md)\n",
+        "  appearance.fill.color: #FFFFFF\n",
+    ] {
+        assert_eq!(strict(body), Vec::<String>::new(), "{body}");
+    }
+    let template = |parameters: &str| {
+        let card = format!(
+            "thing card\n  structure.template: true\n  structure.parameters: {{ {parameters} }}\n  appearance.border.radius: $r\n"
+        );
+        let diagnostics = run(&[RADIUS_STRICT, HOME, ("templates/card.dsn", &card)]);
+        identities(&diagnostics, "D2210")
+    };
+    assert_eq!(template("$r: length = 4").len(), 1);
+    assert_eq!(template("$r: var(radius) = var(radius.sm)"), Vec::<String>::new());
+    clean(&[
+        ("variables/radius.dsn", "variables radius: length\n  scope appearance.border.radius\n  sm: 4\n"),
+        ("screens/home.dsn", &home("  appearance.border.radius: 4\n")),
+    ]);
+    expect(
+        "D2102",
+        &[
+            HOME,
+            ("variables/radius.dsn", "variables radius: length\n  scope appearance.border.radiu\n  sm: 4\n"),
+        ],
+    );
+    expect(
+        "D2105",
+        &[HOME, ("variables/tint.dsn", "variables tint: color\n  scope layout.flow\n  a: #FFFFFF\n")],
+    );
+}
+
+/// 04 §1.2, 05 §3: a `var(c)` parameter takes the tokens of `c` (D2406 for a
+/// literal, D1104 for an unknown collection) and a parameter `range` holds
+/// its default and its constant arguments (D3016); a range is a clamping
+/// range on a numeric type (D3017) and only parameters have one (D3110).
+#[test]
+fn collection_typed_parameters_and_parameter_ranges_are_checked() {
+    let card = |parameters: &str, argument: &str| {
+        let card = format!(
+            "thing card\n  structure.template: true\n  structure.parameters: {{ {parameters} }}\n  layout.distribution.gap: $gap\n"
+        );
+        let page = home(&format!("  thing c\n    structure.instance: card\n{argument}"));
+        let diagnostics = run(&[SPACE, ("screens/home.dsn", &page), ("templates/card.dsn", &card)]);
+        assert!(
+            !diagnostics.iter().any(|d| d.code.starts_with("D0")),
+            "parse error:\n{}",
+            show(&diagnostics)
+        );
+        let mut codes: Vec<String> = diagnostics
+            .iter()
+            .filter(|d| d.severity == Severity::Error)
+            .map(|d| d.code.to_string())
+            .collect();
+        codes.sort();
+        codes
+    };
+    assert_eq!(card("$gap: var(space)", "    gap: var(space.2)\n"), Vec::<String>::new());
+    assert_eq!(card("$gap: var(space)", "    gap: 12\n"), ["D2406"]);
+    assert_eq!(card("$gap: var(nope)", "    gap: 12\n"), ["D1104"]);
+    assert_eq!(card("$gap: length range \"0..64\" = 8", ""), Vec::<String>::new());
+    assert_eq!(card("$gap: length range \"0..64\" = 8", "    gap: 32\n"), Vec::<String>::new());
+    assert_eq!(card("$gap: length range \"0..64\" = 80", ""), ["D3016"]);
+    assert_eq!(card("$gap: length range \"0..64\" = 8", "    gap: 80\n"), ["D3016"]);
+    assert_eq!(card("$gap: length range \"0..64\" = 8", "    gap: var(space.big)\n"), ["D3016"]);
+    assert_eq!(card("$gap: length range \"> 0\" = 8", ""), ["D3017"]);
+    assert_eq!(card("$gap: length = 8, $t: text range \"0..1\" = \"a\"", ""), ["D3017"]);
+    expect_home("D3110", "  state.local: { $n: number range \"0..1\" = 0 }\n");
+}
+
+/// 02 §8.4, §8.5 item 4, §8.11: a collection, a group and an entry carry a description,
+/// a deprecation and vendor extensions; an entry path names groups with
+/// dots, and `var()` names a whole entry path. The canonical form orders
+/// the metadata first and the groups by path.
+#[test]
+fn token_metadata_groups_and_entry_paths_parse_and_resolve() {
+    let color = "variables color: color\n  description \"Brand colors\"\n  deprecated false\n  extension \"com.acme\": { figma: \"1:2\" }\n  group brand\n    description \"The brand\"\n  brand.primary: #0D99FF\n    description \"Primary\"\n    deprecated \"Use brand.main\"\n  brand.main: var(color.brand.primary)\n  ink.1: #111111\n";
+    clean(&[
+        ("variables/color.dsn", color),
+        ("screens/home.dsn", &home("  appearance.fill.color: var(color.brand.main)\n")),
+    ]);
+    expect(
+        "D1104",
+        &[
+            ("variables/color.dsn", color),
+            ("screens/home.dsn", &home("  appearance.fill.color: var(color.brand)\n")),
+        ],
+    );
+    let twice = run(&[
+        HOME,
+        ("variables/color.dsn", "variables color: color\n  group brand\n  group brand\n  brand.a: #FFFFFF\n"),
+    ]);
+    assert_eq!(twice.iter().map(|d| d.code).collect::<Vec<_>>(), ["D0106"], "{}", show(&twice));
+    let written = "variables color: color\n  group ink\n  group brand\n  extension \"z.v\": 1\n  description \"Colors\"\n  brand.a: #FFFFFF\n";
+    let (parsed, diagnostics) = crate::syntax::parse_package(&[
+        ("package.dsn".to_string(), MANIFEST.as_bytes().to_vec()),
+        ("variables/color.dsn".to_string(), written.as_bytes().to_vec()),
+    ]);
+    assert!(diagnostics.is_empty(), "{}", show(&diagnostics));
+    let files = crate::syntax::format_package(&parsed.unwrap());
+    let printed = files.iter().find(|(path, _)| path == "variables/color.dsn").map(|(_, text)| text.as_str());
+    assert_eq!(
+        printed,
+        Some(
+            "variables color: color\n  description \"Colors\"\n  extension \"z.v\": 1\n  group brand\n  group ink\n  brand.a: #FFFFFF\n"
+        )
+    );
+}
+
+/// Plan A: the design-value class is derived from the `data.schema` type,
+/// composite and range columns, never from names; this pins the list.
+#[test]
+fn the_token_class_is_derived_from_schema_columns() {
+    let class = super::tokens::token_class();
+    for path in [
+        "appearance.fill.color",
+        "layout.distribution.gap",
+        "appearance.border.radius.top-start",
+        "content.text.size",
+    ] {
+        assert!(class.contains(&path), "{path}: {class:?}");
+    }
+    for path in ["geometry.size.width", "geometry.position.x", "layout.child.grow", "content.text.value"] {
+        assert!(!class.contains(&path), "{path}: {class:?}");
+    }
+    assert_eq!(class.join("\n"), PINNED_TOKEN_CLASS.trim(), "{class:#?}");
+}
+
+const PINNED_TOKEN_CLASS: &str = "
+geometry.position.sticky.offset
+geometry.position.anchor.offset
+geometry.position.anchor.cross-offset
+layout.flow.wrap.line-gap
+layout.flow.grid.row-gap
+layout.distribution.gap
+layout.distribution.padding
+layout.distribution.padding.horizontal
+layout.distribution.padding.vertical
+layout.distribution.padding.top
+layout.distribution.padding.end
+layout.distribution.padding.bottom
+layout.distribution.padding.start
+appearance.fill.color
+appearance.border
+appearance.border.width
+appearance.border.width.horizontal
+appearance.border.width.vertical
+appearance.border.width.top
+appearance.border.width.end
+appearance.border.width.bottom
+appearance.border.width.start
+appearance.border.color
+appearance.border.radius
+appearance.border.radius.top
+appearance.border.radius.end
+appearance.border.radius.bottom
+appearance.border.radius.start
+appearance.border.radius.top-start
+appearance.border.radius.top-end
+appearance.border.radius.bottom-end
+appearance.border.radius.bottom-start
+content.text.font
+content.text.weight
+content.text.size
+content.text.line-height
+content.text.fill
+content.text.stroke.width
+content.text.stroke.color
+content.text.decoration.color
+content.text.decoration.thickness
+content.text.selection.color
+content.vector.fill
+content.vector.stroke.color
+content.vector.stroke.width
+scroll.scrollbar.color
+scroll.scrollbar.thickness
+input.placeholder-fill
+input.caret.color
+input.caret.width
+data.pagination.threshold
+";

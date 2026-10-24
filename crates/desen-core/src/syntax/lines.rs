@@ -210,9 +210,19 @@ impl Walk<'_> {
                 if let Some(axis) = &collection.axis {
                     self.add(format!("{base}/axis"), self.map.place(SpanKind::Axis, axis));
                 }
+                self.meta(&base, &collection.meta);
+                if let Some(scope) = &collection.scope {
+                    self.add(format!("{base}/scope"), self.map.place(SpanKind::Scope, scope));
+                }
+                for group in &collection.groups {
+                    let identity = format!("{base}/group:{}", group.path);
+                    self.add(identity.clone(), self.map.place(SpanKind::Group, group));
+                    self.meta(&identity, &group.meta);
+                }
                 for entry in &collection.entries {
                     let identity = format!("{base}/entry:{}", entry.name);
                     self.add(identity.clone(), self.map.place(SpanKind::VarEntry, entry));
+                    self.meta(&identity, &entry.meta);
                     for mode in entry.modes.iter().flatten() {
                         let place = self.map.place(SpanKind::ModeValue, mode);
                         self.add(format!("{identity}/mode:{}", mode.mode), place);
@@ -245,6 +255,19 @@ impl Walk<'_> {
     /// `contract.dsn#file` and `types.dsn#file`: the file's first line.
     fn file_node(&mut self) {
         self.add(format!("{}#file", self.path), Some(Place { line: 1, first: 1, last: 1 }));
+    }
+
+    /// The metadata lines of a collection, group or entry `base` (08 §6.1).
+    fn meta(&mut self, base: &str, meta: &super::document::TokenMeta) {
+        if let Some(member) = &meta.description {
+            self.add(format!("{base}/description"), self.map.place(SpanKind::Key, member));
+        }
+        if let Some(member) = &meta.deprecated {
+            self.add(format!("{base}/deprecated"), self.map.place(SpanKind::Key, member));
+        }
+        for (key, member) in &meta.extensions {
+            self.add(format!("{base}/extension:{}", escape(key)), self.map.place(SpanKind::Key, member));
+        }
     }
 
     fn options(&mut self, base: &str, options: &[(String, Member)]) {

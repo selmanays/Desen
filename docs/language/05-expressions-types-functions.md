@@ -110,6 +110,7 @@ Tip üretimleri [01-syntax](01-syntax.md) §6.11'dedir. Bu bölüm tiplerin anla
 2. **Adlar.** Bir tip konumunda listedeki küçük harfli bir ad built-in'dir. Listede olmayan küçük harfli bir ad bir symbol member'dır. Büyük harfle başlayan bir ad bir TYPENAME'dir (§3.3). Bare büyük harfli bir ad hiçbir zaman bir engine tipini göstermez.
 3. **Type argument'ları.** Tip bildirimlerinde `list`, `map`, `source`, `handle` ve `stream` tam olarak bir type argument'ı alır; diğer built-in'ler hiç almaz (D2402). `match` içindeki yalın `list`, `map`, `source` ve `handle` testleri her eleman tipine uyar (§10).
 4. **`stream<T>`** sadece bir contract action'ının sonucu olarak ya da `handle<stream<T>>` içinde yazılır. **Tek başına `none`** sadece bir contract action'ının sonucu olarak ya da `handle<none>` içinde yazılır. Başka yerde ikisi de D2402'dir; `contract.dsn`'de ise D4004'tür ([04-state-data-contract](04-state-data-contract.md) §8.2 madde 4). `none` bir union'da `?`'ye katlanır (§3.2).
+5. **`var(c)`.** Bir tip konumunda `var(c)`, bu package'ın c collection'ının token'larının tipidir: c'nin T'si gibi okunur; bir parametrede ayrıca değerin c'nin token'larından gelmesini ister (§3.9 madde 8). Built-in bir tip adı değil, ayrılmış `var` kelimesinden kurulan bir tip biçimidir ([01-syntax](01-syntax.md) §6.11); madde 1'in donmuş kümesi değişmez. Bilinmeyen bir c D1104'tür.
 
 ### 3.2 Union'lar ve optional'lar
 
@@ -171,7 +172,8 @@ Tip üretimleri [01-syntax](01-syntax.md) §6.11'dedir. Bu bölüm tiplerin anla
 | `structure.parameters` | her tip; `bind` kuralları [03-things](03-things.md) §4.3 | D2410 |
 | `state.derived`, `let`, lambda parametreleri | her tip | |
 | custom event payload'ları | bir record tipi | D3601 |
-| variables collection'ları | [02-package](02-package.md) §8.2 | D2203 |
+| variables collection'ları | [02-package](02-package.md) §8.2; `var(c)` değil | D2203 |
+| `var(c)` (§3.1 madde 5) | parameter, state ve `let` tipleri; contract tipleri, `types.dsn` ve custom event payload'ları değil. `state.persistence` hedefinde reddi (D2410) planlıdır. | D4004 |
 | herhangi bir kaynak tip | `action` hiçbir yerde | D2410 |
 
 `expr` değişmez bir data ağacıdır. Storable'dır, derin karşılaştırılır, history'de ve persistence'ta durabilir; böylece Desen'le yazılmış bir editor ifade içeren belgeleri geri alabilir ve saklayabilir.
@@ -254,6 +256,7 @@ Alanların durum tablosu, gated argument'lar ve optimistic yazımlar [04-state-d
 8. **`any`.** Her S için S ≤ `any`. Her T için `any` ≤ T, runtime cast'iyle (§12).
 9. **Referanslar.** `handle<S>` ≤ `handle<T>` ve `source<S>` ≤ `source<T>` sadece S ≡ T olduğunda. Tek istisna: her S için `source<list<S>>` ≤ `source<list<any>>`. Böyle bir source'un `value`'su `list<any>` okunur; `source` tipli bir parameter ya da derived state üzerinden yazılamadığı için ([06-behavior](06-behavior.md) §2.4) bu güvenlidir. `data.pagination.source` her sayfalı source'u böyle alır ([schema/04-state-logic-data](schema/04-state-logic-data.md)).
 10. **Skalerler.** `thing`, `file`, `image`, `vector`, `font`, `expr`, `path`, `time`, `color`, `text`, `boolean`, `duration` ve `desen::Flex` sadece kendilerine, optional'larına, onları içeren union'lara ve `any`'ye atanabilir.
+11. **`var(c)`.** Atanabilirlikte, eşdeğerlikte ve join'de `var(c)` c'nin T'sidir. Bir `var(c)` parametresine verilen değerin c'nin token'larından gelmesi ayrı bir kuraldır (§3.9 madde 8).
 
 Değer beklenen tipe atanabilir değilse D2406'dır. Optional bir değer optional olmayan bir yere geldiğinde D2301 verilir (§8.2).
 
@@ -263,7 +266,8 @@ Değer beklenen tipe atanabilir değilse D2406'dır. Optional bir değer optiona
 2. **Dönüşüm.** Statik tipi S olan bir değer S ≠ T olan T tipli bir konuma geldiğinde, derleyici onu o sınırda bir kez dönüştürür:
    - bir number px length'e ya da dereceye dönüşür;
    - bir record T'nin alanlarına izdüşürülür: fazla alanlar düşer, eksik optional alanlar `none` olur. İzdüşüm list'ler, map'ler, optional'lar ve union'lar üzerinden özyinelemelidir;
-   - bir `any` cast edilir (§12).
+   - bir `any` cast edilir (§12);
+   - `range "R"` taşıyan bir parametrenin argument'ı ve default'u dönüştürüldükten sonra aralığa clamp edilir ([04-state-data-contract](04-state-data-contract.md) §1.2).
 3. **Sınırlar:**
    - property leaf'leri ve instance argument'ları;
    - state default'ları;
@@ -278,12 +282,13 @@ Değer beklenen tipe atanabilir değilse D2406'dır. Optional bir değer optiona
 ### 3.9 Token'lar
 
 1. **Tip.** `var(c.e)`'nin tipi, c collection'ının bildirdiği T tipidir ([02-package](02-package.md) §8.2). Bir token'ın tipi budur. Referansın belgede saklanması, çözümü ve mode seçimi [04-state-data-contract](04-state-data-contract.md)'tedir.
-2. **Literal ya da token.** Bir konum `var(c.e)`'yi T o konumun beklenen tipine atanabildiğinde (§3.7) kabul eder. Ayrı bir kural yoktur: color, length, number, duration, angle, font ve composite tipli her property hem literal'i hem token'ı alır ([../tokens.md](../tokens.md)).
+2. **Literal ya da token.** Bir konum `var(c.e)`'yi T o konumun beklenen tipine atanabildiğinde (§3.7) kabul eder. Ayrı bir kural yoktur: color, length, number, duration, angle, font ve composite tipli her property hem literal'i hem token'ı alır ([../tokens.md](../tokens.md)). Tek istisna strict bir collection'ın kapsadığı satırdır: orada değer o collection'ların token'larından gelir (D2210, [02-package](02-package.md) §8.10).
 3. **Tip güvenliği.** Color bekleyen bir property'ye length token'ı vermek D2406'dır. `number` bir `length`'e atanabilir, tersi atanamaz.
 4. **Composite token'lar.** Composite token record tipli bir token'dır ([02-package](02-package.md) §8.6). Bir composite group'a verilir ve group'un composite type'ına sıradan record kurallarıyla (§3.7 madde 7) atanabilir olmalıdır (D2406). Hangi group'ların composite olduğu, composite type'ları ve değerin çocuklara nasıl dağıldığı [schema/00-model](schema/00-model.md) §7.3'tedir.
 5. **Sabit.** `var()` bir sabittir (§5.9).
-6. **Seçenekler.** T bir property'nin tipine atanabildiğinde token o property'nin options facet'inde görünür ([schema/00-model](schema/00-model.md) §15, [../agent.md](../agent.md)). Bir `number` ya da `length` collection'ının entry'leri onun adımlarıdır; engine'in ayrılmış scale adları yoktur ([02-package](02-package.md) §8.7). Package'ta tipi uyan token yokken sunulacak değerler açık sorudur ([schema/00-model](schema/00-model.md) §15.4).
+6. **Seçenekler.** T bir property'nin tipine atanabildiğinde token o property'nin options facet'inde görünür ([schema/00-model](schema/00-model.md) §15, [../agent.md](../agent.md)); `scope`'u olan bir collection'ınki yalnız kapsadığı satırlarda ([02-package](02-package.md) §8.10). Bir `number` ya da `length` collection'ının entry'leri onun adımlarıdır; engine'in ayrılmış scale adları yoktur ([02-package](02-package.md) §8.7). Package'ta tipi uyan token yokken sunulacak değerler açık sorudur ([schema/00-model](schema/00-model.md) §15.4).
 7. **Language 1'in kapsamı.** Language 1'de bir package sadece kendi collection'larını okur; `var()` package öneki almaz (D0102, [01-syntax](01-syntax.md) §6.10).
+8. **`var(c)` parametreleri.** Tipi `var(c)` olan bir parametrenin default'u ve her argument'ı c'nin token'larından gelir: c'nin bir `var(c.e)`'si, negatifi, `none`, yalnız bunlardan kurulmuş `? :` dalları ve `match` kolları ya da yine `var(c)` tipli bir `$x` okuması. Başka her değer D2406'dır ([04-state-data-contract](04-state-data-contract.md) §1.2). Seçenekler o argument'ta yalnız c'nin token'larını sunar; serbest literal girişi yoktur.
 
 ## 4. Engine tipleri
 
@@ -576,7 +581,7 @@ Bir hole (`?`) bulunduğu konumun beklenen tipini alır; beklenen tip yoksa tipi
 
 ### 6.8 `var()`
 
-1. `var(c.e)` c collection'ının e entry'sini okur. Bilinmeyen bir collection ya da entry D1104'tür. Language 1'de bir package sadece kendi collection'larını okur; `var()` package öneki almaz (D0102, [01-syntax](01-syntax.md) §6.10).
+1. `var(c.p)` c collection'ının path'i p olan entry'sini okur ([02-package](02-package.md) §8.4). Bilinmeyen bir collection ya da entry path D1104'tür. Language 1'de bir package sadece kendi collection'larını okur; `var()` package öneki almaz (D0102, [01-syntax](01-syntax.md) §6.10).
 2. Tipi c'nin bildirdiği tiptir (§3.9).
 3. Değer ifadenin owner'ının (§1) etkin mode'unda çözülür. Çözüm ve belgede saklanma [04-state-data-contract](04-state-data-contract.md)'tedir. Okuma reaktiftir.
 
@@ -1240,7 +1245,7 @@ Bu function'lar package belgelerini ve tek değerleri işler. Editor, app ve age
   - `run-command`'ın maliyetindeki byte'lar kontrol ettiği canonical metnindir (§14.8); engine'in önbellekleri bunu değiştirmez.
 - `run-commands(document: desen::Package, commands: list<desen::Command>, selection: text? = none, page: text? = none) → { document: desen::Package, draft: desen::Package?, page: text?, selection: text?, refusal: text?, diagnostics: list<desen::Diagnostic> }`: ordinary editor komutlarını sırayla tek atomik transaction olarak uygular. Ara adaylar için checker çalışmaz; son aday §8.4'teki aynı yerel geçerlilik kuralıyla bir kez kontrol edilir. Birbirine başvuran declaration'lar böyle birlikte kurulabilir. Kabul edilirse `document` son adaydır, `draft` ve `refusal` `none`'dır. Checker reddederse `document`, `page` ve `selection` değişmez; `draft` reddedilen son aday, `diagnostics` yeni yerel hatalardır. Yapısal komut reddinde `draft` `none` kalır. Taslak yalnız arayüzde düzenleme içindir; kabul edilen belge yerine geçirilmez. Boş liste belgeyi değiştirmez. Maliyet verilen belge ve kontrol edilen son adayın canonical byte toplamıdır (§14.8); hiçbir devam araması yapmaz.
 - `escape-identity(part: text) → text`: bir identity parçasını, yani bir key metnini, bir entry adını ya da bir copy key'inin metnini, [08-document-editor](08-document-editor.md) §6.1 madde 3'ün kaçışıyla yazar. Bir satırın identity'si `"{thing}@{escape-identity(key)}"`'dir; `run-command` hedefleri böyle okur.
-- `value-controls(document: desen::Package, target: text) → { choices: list<text>, inputs: list<text> }`: bir Thing'in property veya instance argument satırının giriş bilgisini verir. `target`, [08-document-editor](08-document-editor.md) §6.1'deki satır identity'sidir; satır henüz yazılmamış olabilir, Thing belgede olmalıdır. `choices`, schema `options` alanındaki tek seçimle yazılabilen sabit, boolean, symbol ve türü uyan token adaylarının `format-value(key, value, true)` ile yazılmış metinleridir; instance argument'ları kendi parameter türünden gelir. `inputs`, kabul edilen serbest literal türleridir (`text`, `number`, `length`, `duration`, `angle`, `color`, `fraction`). Tek seçimle kurulamayan action, declaration ve bileşik değerler seçenek üretmez; mevcut metin girdisi kullanılabilir. Bu salt bir tür/aday okumasıdır: belgeyi değiştirmez, eksik değer yazmaz ve seçeneklerin bütün belgeye karşı geçerliliğini aramaz. Asıl yazma ve yerindeki kontrol `run-command` ile yapılır. Biçimsiz identity veya belgede olmayan Thing R7005; `desen::Package`'a uymayan belge R7006, normal biçimi olmayan belge R7005'tir.
+- `value-controls(document: desen::Package, target: text) → { choices: list<text>, inputs: list<text> }`: bir Thing'in property veya instance argument satırının giriş bilgisini verir. `target`, [08-document-editor](08-document-editor.md) §6.1'deki satır identity'sidir; satır henüz yazılmamış olabilir, Thing belgede olmalıdır. `choices`, schema `options` alanındaki tek seçimle yazılabilen sabit, boolean, symbol ve türü uyan token adaylarının `format-value(key, value, true)` ile yazılmış metinleridir; instance argument'ları kendi parameter türünden gelir. `inputs`, kabul edilen serbest literal türleridir (`text`, `number`, `length`, `duration`, `angle`, `color`, `fraction`). Strict bir collection'ın kapsadığı satırda ve `var(c)` bir parametrenin argument'ında `inputs` boştur ve `choices`'ın token'ları yalnız izinli collection'lardandır (§3.9). Tek seçimle kurulamayan action, declaration ve bileşik değerler seçenek üretmez; mevcut metin girdisi kullanılabilir. Bu salt bir tür/aday okumasıdır: belgeyi değiştirmez, eksik değer yazmaz ve seçeneklerin bütün belgeye karşı geçerliliğini aramaz. Asıl yazma ve yerindeki kontrol `run-command` ile yapılır. Biçimsiz identity veya belgede olmayan Thing R7005; `desen::Package`'a uymayan belge R7006, normal biçimi olmayan belge R7005'tir.
 - `parse-expr(source: text) → { value: any, diagnostics: list<desen::Diagnostic> }`: tek bir `expr`'yi ([01-syntax](01-syntax.md) §6.10) belge biçimine çevirir. Parse edilemeyen text'te `value` `none`'dır.
 - `format-expr(value: any) → text`: bir plain değeri ya da bir ifade node'unu canonical tek satırlık metne çevirir; satır kırma uygulanmaz ([08-document-editor](08-document-editor.md) §4.5). Text biçimi olmayan bir değer (thing, handle, source, file, time, image verisi) ya da ifade dışı bir node R7005'tir.
 - `expr(op: text, fields: map<any>) → expr`: tek bir node kurar. Bilinmeyen bir `op` ya da op'un satırına uymayan alanlar R7005'tir. Op tablosu [08-document-editor](08-document-editor.md)'dedir.

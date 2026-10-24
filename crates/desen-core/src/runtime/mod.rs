@@ -121,6 +121,7 @@ pub use mount::THING_DEPTH;
 pub use task::TaskResult;
 pub use world::{Effect, FocusRequest, LayerKind, Payload, PayloadCall, TaskKind};
 
+pub(crate) use props::Range;
 use scope::Cx;
 use world::{Flags, G, Site, World};
 

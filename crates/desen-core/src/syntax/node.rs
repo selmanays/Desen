@@ -117,6 +117,8 @@ impl TimerOp {
 pub struct DeclEntry {
     pub name: Rc<str>,
     pub ty: Option<Value>,
+    /// A parameter's `range "R"` (04 §1.2), in schema/00 §13.1 notation.
+    pub range: Option<Rc<str>>,
     pub value: Option<Value>,
     pub key: Option<Rc<str>>,
 }
@@ -349,6 +351,10 @@ pub enum Node {
     TSymbol {
         name: Rc<str>,
     },
+    /// `var(c)`: the type of the tokens of the collection `c` (05 §3.1).
+    TToken {
+        collection: Rc<str>,
+    },
     TRecord {
         fields: Vec<(Rc<str>, Value)>,
     },
@@ -424,6 +430,7 @@ impl Node {
             Node::TBuiltin { .. } => "t-builtin",
             Node::TNamed { .. } => "t-named",
             Node::TSymbol { .. } => "t-symbol",
+            Node::TToken { .. } => "t-token",
             Node::TRecord { .. } => "t-record",
             Node::TUnion { .. } => "t-union",
             Node::TOptional { .. } => "t-optional",
@@ -468,6 +475,7 @@ impl Node {
             Node::TBuiltin { .. }
                 | Node::TNamed { .. }
                 | Node::TSymbol { .. }
+                | Node::TToken { .. }
                 | Node::TRecord { .. }
                 | Node::TUnion { .. }
                 | Node::TOptional { .. }

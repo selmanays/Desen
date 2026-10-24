@@ -32,15 +32,16 @@ Keep identities stable: edit, move and rename what exists; never delete a thing 
 A repeated part becomes one template whose instances carry their differences as parameters and slots; review blocks repeated structures and subtrees that copy a template's structure without being its instances. \
 An interactive thing carries real interaction handlers and accessibility rows. \
 A Screen root has an authored size and layout; its size is never fill. \
-Prefer the type-matching tokens var(c.e) that options and value-controls offer over literal values. \
+Design values come from tokens: in new work first create colour, spacing, radius and typography collections (create kind collection with a type, then set variables/<c>.dsn#<c>/scope to {strict:true,paths:[...]} and set #<c>/entry:<path> values); type template parameters var(c); use the var(c.e) tokens that options and value-controls offer, and never write a literal on a path a collection's scope covers. \
+Never weaken the token policy the session opened with (policy-weakened): keep strict scopes, the paths they cover, collection types, used entries and parameter ranges and var(c) limits. \
 Finish only when changes reports the work in closed checkpoints with nothing pending (review clean, runnable) and check is clean (valid and runnable); prose alone edits nothing. \
 Never put credentials in a document or a tool request.";
 
 /// What every work scope shares, before the text of its mode.
 pub const SCOPE: &str = "The session enforces the work scope it was opened with, on every preview and apply, by the structural difference of each candidate; this text describes the scope and grants nothing. \
-A refused candidate (out-of-scope) changes nothing and never widens the scope. \
-What the session itself added since open, it owns: later edits may change anything inside it. \
-No current command creates a variables collection or adds a token entry.";
+A refused candidate (out-of-scope or policy-weakened) changes nothing and never widens the scope. \
+What the session itself added since open, it owns: later edits may change anything inside it, its own collections and parameters included. \
+Collections are edited with the general commands on variables/<c>.dsn identities: create kind collection, set and remove #<c>/type, #<c>/axis, #<c>/scope, #<c>/entry:<path> and #<c>/entry:<path>/mode:<m>, rename and delete.";
 
 /// The tool's usage: how each method is called.
 pub const USAGE: &str = "Call desen_authoring with request {\"api\":1,\"method\":\"capabilities\"} first; the tool forwards the shared Desen authoring API, and its method enum lists the methods this host offers, as capabilities does. Every request carries api and method. \

@@ -401,7 +401,7 @@ fn root_argument(cx: &mut Cx<'_>, g: &mut G, copy: CopyId, param: &ParamDecl) ->
     };
     for (from, value) in [("scope.arguments", given), ("structure.example", example), ("default", default)] {
         let Some(value) = value.filter(|v| !v.is_none()) else { continue };
-        match evaluate::convert(value, &param.ty, &program.types) {
+        match props::param_value(param, value, &program.types) {
             Ok(value) => return value,
             Err(error) => cx.w.report(
                 error.code,

@@ -17,7 +17,7 @@ pub fn command_value(command: &Command) -> Value {
         Command::Add(_) | Command::AddPlaced(_, _) | Command::AddNamed(_, _, _) => "add",
         Command::Set(_, _) | Command::SetDeclaration(_, _) => "set",
         Command::Remove(_) | Command::RemoveDeclaration(_) => "remove",
-        Command::Move(_, _) => "move",
+        Command::Move(_, _) | Command::MoveDeclaration(_, _, _) => "move",
         Command::Delete(_) | Command::DeleteDeclaration(_) => "delete",
         Command::Rename(_, _) | Command::RenameDeclaration(_, _) => "rename",
         Command::Create(_, _) | Command::CreateTyped(_, _, _) => "create",
@@ -56,6 +56,18 @@ pub fn command_value(command: &Command) -> Value {
         Command::Move(thing, at) => {
             fields.insert(Rc::from("target"), Value::text(&thing.identity()));
             fields.insert(Rc::from("placement"), placement(at));
+        }
+        Command::MoveDeclaration(identity, before, sibling) => {
+            fields.insert(Rc::from("target"), Value::text(identity));
+            let at = if *before { "before" } else { "after" };
+            fields.insert(
+                Rc::from("placement"),
+                Value::record(
+                    [(Rc::from("at"), Value::symbol(at)), (Rc::from("target"), Value::text(sibling))]
+                        .into_iter()
+                        .collect(),
+                ),
+            );
         }
         Command::Delete(target) | Command::Rename(target, _) => {
             fields.insert(Rc::from("target"), Value::text(&target.identity()));

@@ -489,6 +489,7 @@ impl Checker<'_> {
             }
         }
         self.expr(value, Some(&expected), &cx);
+        self.strict(entry.path, value, site);
         self.formats(entry, &ty, value);
         if entry.path == "state.mode" {
             self.state_modes(value);
@@ -1155,6 +1156,9 @@ impl Checker<'_> {
         let parts = |ty: bool, value: bool, k: bool| {
             (decl.ty.is_some() && !ty) || (decl.value.is_some() && !value) || (decl.key.is_some() && !k)
         };
+        if decl.range.is_some() && key != "structure.parameters" {
+            self.report("D3110", "Only a `structure.parameters` entry has a `range`.", at);
+        }
         match key {
             "structure.parameters" => {
                 if parts(true, true, false) {
@@ -1169,6 +1173,16 @@ impl Checker<'_> {
                 };
                 let bind = matches!(ty_node.as_node(), Some(Node::TBind { .. }));
                 let ty = self.written_type(ty_node, Place::Parameter);
+                if let Some(range) = &decl.range
+                    && (super::variables::parameter_range(range).is_none()
+                        || !super::types::is_numeric(&ty.non_optional()))
+                {
+                    self.report(
+                        "D3017",
+                        format!("`{range}` is not a clamping range of a numeric parameter: write `a..b`, `≥ a`, `≤ b`, `integer …` or `px`."),
+                        at,
+                    );
+                }
                 if bind {
                     let screen = site
                         .and_then(|s| self.model?.tree(s.tree))
@@ -1199,6 +1213,7 @@ impl Checker<'_> {
                         );
                     }
                     self.expr(v, Some(&ty), &Cx::new(site, EventTy::Missing));
+                    self.parameter_value(decl, v, site);
                 }
             }
             "state.local" => {

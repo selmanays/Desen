@@ -106,6 +106,7 @@ fn create_kind(input: &Json) -> Result<CreateKind> {
         "contract-type" => CreateKind::ContractType,
         "data-member" => CreateKind::DataMember,
         "action-member" => CreateKind::ActionMember,
+        "collection" => CreateKind::Collection,
         _ => return Err(Error::new("unsupported-query", "The editor does not offer this create kind.")),
     })
 }

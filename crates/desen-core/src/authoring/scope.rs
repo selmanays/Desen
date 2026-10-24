@@ -50,6 +50,7 @@ use crate::syntax::identity::{entry_identity, escape, member_identity, thing_ide
 use crate::syntax::node::Node;
 use crate::syntax::source::unchanged;
 use crate::syntax::{format_value, normal};
+use crate::types::{Field, Type, TypeEnv, TypeName};
 use crate::value::Value;
 
 /// What a session works on.
@@ -170,8 +171,9 @@ impl Change {
 pub enum ScopeCode {
     /// A change the scope does not allow.
     OutOfScope,
-    /// A change that weakens the token policy of the baseline. This
-    /// language version declares no token policy, so no candidate has it.
+    /// A change that weakens the token policy of the baseline: a strict or
+    /// scope given up or narrowed, a collection deleted or retyped, a used
+    /// entry deleted, a parameter range or `var(c)` limit loosened.
     PolicyWeakened,
 }
 
@@ -233,8 +235,10 @@ fn judged(
     scope: &WorkScope,
     baseline: &OnceCell<BaselineNodes>,
 ) -> Vec<ScopeFinding> {
+    // The baseline's token policy holds in every mode (pipeline item 5).
+    let policy = policy_findings(provenance, accepted, candidate, moves);
     if scope.mode == ScopeMode::Existing {
-        return Vec::new();
+        return policy;
     }
     let difference = Difference::new(accepted, candidate, moves);
     let roots: Vec<String> = scope.roots.iter().filter_map(|root| provenance.image(root)).collect();
@@ -253,6 +257,316 @@ fn judged(
         if let Some(reason) = judge.refusal(change, identity) {
             let identity = identity.to_string();
             findings.push(ScopeFinding { code: ScopeCode::OutOfScope, identity, change, reason });
+        }
+    }
+    findings.extend(policy);
+    findings
+}
+
+/// The token policy of a baseline (shared agent pipeline item 5, plan B):
+/// its collections with their types, strictness and what their scopes
+/// cover, the entries some `var()` of it reads, and its limited and
+/// ranged template parameters. Nodes a session makes are never in it.
+#[derive(Debug)]
+pub(crate) struct Policy {
+    collections: Vec<CollectionPolicy>,
+    /// `variables/c.dsn#c/entry:e` identities that a `var()` reads.
+    used: Vec<String>,
+    parameters: Vec<ParameterPolicy>,
+}
+
+#[derive(Debug)]
+struct CollectionPolicy {
+    identity: String,
+    ty: Option<crate::types::Type>,
+    strict: bool,
+    covered: BTreeSet<&'static str>,
+}
+
+#[derive(Debug)]
+struct ParameterPolicy {
+    /// `<file>#<root>@structure.parameters:$<name>`.
+    identity: String,
+    range: Option<crate::check::Range>,
+    /// The identity of the collection a `var(c)` type names.
+    limit: Option<String>,
+}
+
+fn collection_identity(name: &str) -> String {
+    format!("variables/{name}.dsn#{name}")
+}
+
+/// Every `var(c.e)` in a value.
+fn variables_in(value: &Value, out: &mut Vec<String>) {
+    match value {
+        Value::List(items) => items.iter().for_each(|item| variables_in(item, out)),
+        Value::Record(record) => record.iter().for_each(|(_, v)| variables_in(v, out)),
+        Value::Expr(node) => {
+            if let Node::Variable { collection, entry } = &**node {
+                out.push(format!("{}/entry:{entry}", collection_identity(collection)));
+                return;
+            }
+            crate::syntax::normal::for_each_child(node, &mut |child| variables_in(child, out));
+        }
+        _ => {}
+    }
+}
+
+/// A template's parameter declarations.
+fn parameters(tree: &ThingTree) -> Vec<&crate::syntax::node::DeclEntry> {
+    match tree.root().and_then(|root| root.property("structure.parameters")).and_then(|m| m.value.as_node()) {
+        Some(Node::Declarations { entries }) => entries.iter().collect(),
+        _ => Vec::new(),
+    }
+}
+
+impl Policy {
+    pub(crate) fn of(baseline: &Package) -> Policy {
+        let types = crate::check::package_types(baseline);
+        let collections = baseline
+            .variables
+            .values()
+            .map(|c| {
+                let ty = crate::check::tokens::collection_type(c);
+                let (strict, covered) = match (&c.scope, &ty) {
+                    (Some(scope), Some(ty)) => {
+                        (scope.strict, crate::check::tokens::covered(scope, ty, &types))
+                    }
+                    (Some(scope), None) => (scope.strict, BTreeSet::new()),
+                    _ => (false, BTreeSet::new()),
+                };
+                let ty = ty.map(|ty| expanded(&ty, &types, &mut Vec::new()));
+                CollectionPolicy { identity: collection_identity(&c.name), ty, strict, covered }
+            })
+            .collect();
+        let mut used = Vec::new();
+        for (_, tree) in baseline.source_trees() {
+            for thing in &tree.things {
+                for member in thing.arguments.values().chain(thing.properties.iter().map(|(_, m)| m)) {
+                    variables_in(&member.value, &mut used);
+                }
+            }
+        }
+        for c in baseline.variables.values() {
+            for entry in &c.entries {
+                variables_in(&entry.value, &mut used);
+                for mode in entry.modes.iter().flatten() {
+                    variables_in(&mode.value, &mut used);
+                }
+            }
+        }
+        used.sort();
+        used.dedup();
+        let mut parameters = Vec::new();
+        for (name, tree) in baseline.templates() {
+            let Some(root) = tree.root() else { continue };
+            for entry in self::parameters(tree) {
+                let range = entry.range.as_deref().and_then(crate::check::parameter_range);
+                let limit = entry.ty.as_ref().and_then(crate::check::tokens::limit).map(collection_identity);
+                if range.is_some() || limit.is_some() {
+                    parameters.push(ParameterPolicy {
+                        identity: format!(
+                            "templates/{name}.dsn#{}@structure.parameters:${}",
+                            root.name, entry.name
+                        ),
+                        range,
+                        limit,
+                    });
+                }
+            }
+        }
+        Policy { collections, used, parameters }
+    }
+}
+
+/// `ty` with each named type replaced by its definition in `env`: what
+/// the type means apart from the names it is written with, so a type of
+/// the baseline and one of a candidate compare. A name met again inside
+/// its own definition stays a name.
+fn expanded(ty: &Type, env: &dyn TypeEnv, open: &mut Vec<TypeName>) -> Type {
+    match ty {
+        Type::Named(name) if !open.contains(name) => match env.named(name) {
+            Some(named) => {
+                open.push(name.clone());
+                let out = expanded(&named.definition, env, open);
+                open.pop();
+                out
+            }
+            None => ty.clone(),
+        },
+        Type::List(t) => Type::List(Box::new(expanded(t, env, open))),
+        Type::Map(t) => Type::Map(Box::new(expanded(t, env, open))),
+        Type::Source(t) => Type::Source(Box::new(expanded(t, env, open))),
+        Type::Handle(t) => Type::Handle(Box::new(expanded(t, env, open))),
+        Type::Stream(t) => Type::Stream(Box::new(expanded(t, env, open))),
+        Type::Optional(t) => Type::optional(expanded(t, env, open)),
+        Type::Record(fields) => Type::Record(
+            fields.iter().map(|f| Field { name: f.name.clone(), ty: expanded(&f.ty, env, open) }).collect(),
+        ),
+        Type::Union(members) => {
+            let members: Vec<Type> = members.iter().map(|m| expanded(m, env, open)).collect();
+            Type::union(members).unwrap_or_else(|_| ty.clone())
+        }
+        other => other.clone(),
+    }
+}
+
+/// Whether the range `inner` lies within `outer` (both clamping ranges).
+fn within_range(inner: &crate::check::Range, outer: &crate::check::Range) -> bool {
+    let low = outer.min.is_none_or(|(m, _)| inner.min.is_some_and(|(n, _)| n >= m));
+    let high = outer.max.is_none_or(|(m, _)| inner.max.is_some_and(|(n, _)| n <= m));
+    low && high && (!outer.integer || inner.integer) && (!outer.px_only || inner.px_only)
+}
+
+/// The changes of `candidate` that weaken the baseline's token policy, in
+/// the policy's order. Parts the candidate provably did not change from
+/// the accepted document, which held the policy, are not read again.
+fn policy_findings(
+    provenance: &Provenance,
+    accepted: &Package,
+    candidate: &Package,
+    moves: &IdentityMap,
+) -> Vec<ScopeFinding> {
+    let policy = provenance.policy();
+    let declarations_unchanged = accepted.variables.len() == candidate.variables.len()
+        && accepted
+            .variables
+            .iter()
+            .zip(&candidate.variables)
+            .all(|((a, x), (b, y))| a == b && unchanged(x, y))
+        && match (&accepted.types, &candidate.types) {
+            (Some(a), Some(b)) => unchanged(a, b),
+            (None, None) => true,
+            _ => false,
+        }
+        && match (&accepted.contract, &candidate.contract) {
+            (Some(a), Some(b)) => unchanged(a, b),
+            (None, None) => true,
+            _ => false,
+        };
+    let templates_unchanged = accepted.templates.len() == candidate.templates.len()
+        && accepted
+            .templates
+            .iter()
+            .zip(&candidate.templates)
+            .all(|((a, x), (b, y))| a == b && unchanged(x, y));
+    let image = |identity: &str| provenance.image(identity).and_then(|at| image_of(moves, &at));
+    let mut findings = Vec::new();
+    let mut weakened = |identity: String, change: Change, reason: &str| {
+        findings.push(ScopeFinding {
+            code: ScopeCode::PolicyWeakened,
+            identity,
+            change,
+            reason: reason.to_string(),
+        })
+    };
+    let mut removed_collections: Vec<&str> = Vec::new();
+    if !declarations_unchanged {
+        let types = crate::check::package_types(candidate);
+        for c in &policy.collections {
+            let now = image(&c.identity);
+            let found = now
+                .as_deref()
+                .and_then(|at| at.rsplit_once('#'))
+                .and_then(|(_, name)| candidate.variables.get(name));
+            let (Some(now), Some(found)) = (now, found) else {
+                removed_collections.push(&c.identity);
+                let at = provenance.image(&c.identity).unwrap_or_else(|| c.identity.clone());
+                weakened(at, Change::Removed, "It deletes a collection of the baseline.");
+                continue;
+            };
+            let ty = crate::check::tokens::collection_type(found);
+            let same = match (&c.ty, &ty) {
+                (Some(before), Some(after)) => {
+                    crate::types::equivalent(before, &expanded(after, &types, &mut Vec::new()), &types)
+                }
+                (None, None) => true,
+                _ => false,
+            };
+            if !same {
+                weakened(
+                    format!("{now}/type"),
+                    Change::Changed,
+                    "It changes the type of a collection of the baseline.",
+                );
+            }
+            if c.strict || !c.covered.is_empty() {
+                match &found.scope {
+                    None => weakened(
+                        format!("{now}/scope"),
+                        Change::Removed,
+                        "It removes the scope of a collection of the baseline.",
+                    ),
+                    Some(scope) => {
+                        let covered = ty
+                            .as_ref()
+                            .map(|ty| crate::check::tokens::covered(scope, ty, &types))
+                            .unwrap_or_default();
+                        if (c.strict && !scope.strict) || !c.covered.is_subset(&covered) {
+                            weakened(
+                                format!("{now}/scope"),
+                                Change::Changed,
+                                "It gives up `strict` or narrows what the scope of a collection of the baseline covers.",
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        for entry in &policy.used {
+            if removed_collections.iter().any(|c| within(entry, c)) {
+                continue;
+            }
+            let found = image(entry).filter(|at| {
+                let Some((collection, name)) = at.split_once("/entry:") else { return false };
+                collection
+                    .rsplit_once('#')
+                    .and_then(|(_, c)| candidate.variables.get(c))
+                    .is_some_and(|c| c.entries.iter().any(|e| e.name == name))
+            });
+            if found.is_none() {
+                let at = provenance.image(entry).unwrap_or_else(|| entry.clone());
+                weakened(at, Change::Removed, "It deletes an entry that the baseline reads with `var()`.");
+            }
+        }
+    }
+    if !templates_unchanged || !declarations_unchanged {
+        for p in &policy.parameters {
+            let Some(now) = image(&p.identity) else { continue };
+            let Some((line, name)) = now.split_once("@structure.parameters:$") else { continue };
+            let template = line
+                .split_once('#')
+                .and_then(|(file, _)| file.strip_prefix("templates/")?.strip_suffix(".dsn"));
+            let Some(tree) = template.and_then(|t| candidate.template(t)) else { continue };
+            let Some(entry) = parameters(tree).into_iter().find(|e| &*e.name == name) else {
+                weakened(
+                    now,
+                    Change::Removed,
+                    "It deletes a limited or ranged parameter of a baseline template.",
+                );
+                continue;
+            };
+            if let Some(before) = &p.range {
+                let after = entry.range.as_deref().and_then(crate::check::parameter_range);
+                if !after.is_some_and(|after| within_range(&after, before)) {
+                    weakened(
+                        now.clone(),
+                        Change::Changed,
+                        "It loosens or removes the range of a baseline parameter.",
+                    );
+                    continue;
+                }
+            }
+            if let Some(before) = &p.limit {
+                let after = entry.ty.as_ref().and_then(crate::check::tokens::limit).map(collection_identity);
+                if after.as_deref() != image(before).as_deref() {
+                    weakened(
+                        now,
+                        Change::Changed,
+                        "It removes or changes the `var(c)` limit of a baseline parameter.",
+                    );
+                }
+            }
         }
     }
     findings

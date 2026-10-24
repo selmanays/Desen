@@ -3383,3 +3383,315 @@ fn authoring_deleting_the_node_of_an_unnamed_add_of_a_batch_whose_step_is_invali
     assert_eq!(checkpoint.get("transactions"), Some(&Json::Number(3.0)), "{}", closed.to_text());
     assert!(source(&deleted, "contract.dsn").contains("action send(): Receipt"), "{}", deleted.to_text());
 }
+
+// ---- Token collections, scope, strict sets and policy (02 §8, 04 §1.2) ----
+
+const STRICT_RADIUS: &str =
+    "variables radius: length\n  scope strict appearance.border.radius\n  sm: 4\n  md: 8\n";
+const SPACE_TOKENS: &str = "variables space: length\n  2: 2\n  4: 4\n";
+const TOKEN_PAGE: &str = "page home\nthing home\n  geometry.size.width: 320\n  geometry.size.height: 240\n  structure.screen: true\n  appearance.border.radius: var(radius.sm)\n\n  thing c\n    structure.instance: card\n    gap: var(space.2)\n";
+const TOKEN_CARD: &str = "thing card\n  structure.template: true\n  structure.parameters: { $gap: var(space), $pad: length range \"0..64\" = 8 }\n  layout.distribution.gap: $gap\n  layout.distribution.padding: $pad\n";
+
+fn token_files(radius: &str) -> Vec<(&'static str, Json)> {
+    vec![
+        ("package.dsn", text(MANIFEST)),
+        ("pages/home.dsn", text(TOKEN_PAGE)),
+        ("templates/card.dsn", text(TOKEN_CARD)),
+        ("variables/radius.dsn", text(radius)),
+        ("variables/space.dsn", text(SPACE_TOKENS)),
+    ]
+}
+
+fn desen(source: &str) -> Json {
+    object(vec![("$desen", text(source))])
+}
+
+fn remove(target: &str) -> Json {
+    object(vec![("op", text("remove")), ("target", text(target))])
+}
+
+fn values_at(session: &mut Session, target: &str) -> BTreeSet<String> {
+    offered(session, vec![("name", text("set-value")), ("target", text(target))])
+}
+
+/// The `(change, identity)` pairs of a `policy-weakened` refusal.
+fn weakened(response: &Json) -> BTreeSet<(String, String)> {
+    assert_eq!(code(response), "policy-weakened", "{}", response.to_text());
+    let Some(Json::Array(findings)) = response.get("error").unwrap().get("diagnostics") else {
+        panic!("no findings: {}", response.to_text())
+    };
+    findings
+        .iter()
+        .map(|finding| {
+            assert_eq!(finding.get("code"), Some(&text("policy-weakened")), "{}", finding.to_text());
+            assert!(matches!(finding.get("reason"), Some(Json::String(reason)) if !reason.is_empty()));
+            (word(finding.get("change")), word(finding.get("identity")))
+        })
+        .collect()
+}
+
+/// 02 §8.10, schema/00 §15.1 item 3: on a line a strict collection covers
+/// only its tokens are valid, so the options are its tokens and no free
+/// literal input, and a literal is refused like any invalid value.
+#[test]
+fn authoring_a_strict_collection_line_offers_and_takes_only_its_tokens() {
+    let mut session = Session::new();
+    result(&call(&mut session, "open", vec![("files", object(token_files(STRICT_RADIUS)))]));
+    let line = "pages/home.dsn#home@appearance.border.radius";
+    // The line's own value is not a choice; the other strict token is.
+    let values = values_at(&mut session, line);
+    assert!(values.contains("var(radius.md)"), "{values:?}");
+    assert!(!values.contains("var(space.2)"), "{values:?}");
+    assert!(!values.iter().any(|label| label.starts_with('<')), "{values:?}");
+    let refused = edit(&mut session, "apply", vec![set(line, Json::Number(6.0))]);
+    assert_eq!(code(&refused), "command-refused", "{}", refused.to_text());
+    result(&edit(&mut session, "apply", vec![set(line, desen("var(radius.md)"))]));
+}
+
+/// 05 §3: a `var(c)` parameter offers only the tokens of `c` for its
+/// argument and refuses a literal one.
+#[test]
+fn authoring_a_collection_typed_parameter_offers_only_its_collections_tokens() {
+    let mut session = Session::new();
+    result(&call(&mut session, "open", vec![("files", object(token_files(STRICT_RADIUS)))]));
+    let argument = "pages/home.dsn#home/c@gap";
+    // The argument's own value is not a choice; the other token is.
+    let values = values_at(&mut session, argument);
+    assert!(values.contains("var(space.4)"), "{values:?}");
+    assert!(!values.contains("var(radius.sm)"), "{values:?}");
+    assert!(!values.iter().any(|label| label.starts_with('<')), "{values:?}");
+    let refused = edit(&mut session, "apply", vec![set(argument, Json::Number(12.0))]);
+    assert_eq!(code(&refused), "command-refused", "{}", refused.to_text());
+    result(&edit(&mut session, "apply", vec![set(argument, desen("var(space.4)"))]));
+}
+
+/// Shared agent pipeline item 5: in every mode with a work scope, an edit
+/// that weakens the baseline's token policy is `policy-weakened`: removing
+/// `strict` or the scope, narrowing what it covers, deleting a used entry
+/// or the collection, loosening a parameter range. The same edits on a
+/// collection the session made are free, and a session without a work
+/// scope is not judged.
+#[test]
+fn authoring_policy_weakening_edits_are_refused_in_an_agent_session_but_owned_ones_are_free() {
+    let scope = "variables/radius.dsn#radius/scope";
+    let mut session = Session::new();
+    result(&open_scoped(&mut session, work_scope("existing", None, None), token_files(STRICT_RADIUS)));
+    let revision = session.revision().unwrap();
+    for (command, change, identity) in [
+        (set(scope, desen("{ strict: false, paths: [appearance.border.radius] }")), "changed", scope),
+        (remove(scope), "removed", scope),
+        (
+            set(scope, desen("{ strict: true, paths: [appearance.border.radius.top-start] }")),
+            "changed",
+            scope,
+        ),
+        (delete("variables/radius.dsn#radius/entry:sm"), "removed", "variables/radius.dsn#radius/entry:sm"),
+        (delete("variables/radius.dsn#radius"), "removed", "variables/radius.dsn#radius"),
+    ] {
+        let refused = edit(&mut session, "apply", vec![command.clone()]);
+        assert_eq!(weakened(&refused), changes(&[(change, identity)]), "{}", command.to_text());
+        assert_eq!(session.revision().unwrap(), revision);
+    }
+    let parameters = "templates/card.dsn#card@structure.parameters";
+    let loosened = edit(
+        &mut session,
+        "apply",
+        vec![set(parameters, desen("{ $gap: var(space), $pad: length range \"0..100\" = 8 }"))],
+    );
+    assert!(weakened(&loosened).iter().all(|(_, identity)| identity.starts_with(parameters)));
+    let limit = edit(
+        &mut session,
+        "apply",
+        vec![set(parameters, desen("{ $gap: length, $pad: length range \"0..64\" = 8 }"))],
+    );
+    assert!(!weakened(&limit).is_empty());
+    for command in [
+        delete("variables/radius.dsn#radius/entry:md"),
+        set(scope, desen("{ strict: true, paths: [appearance.border.radius, appearance.border.width] }")),
+        set(parameters, desen("{ $gap: var(space), $pad: length range \"0..32\" = 8 }")),
+    ] {
+        result(&edit(&mut session, "apply", vec![command]));
+    }
+    let owned = object(vec![
+        ("op", text("create")),
+        ("kind", text("collection")),
+        ("name", text("gap")),
+        ("type", object(vec![("$type", text("length"))])),
+    ]);
+    let gap = "variables/gap.dsn#gap";
+    for commands in [
+        vec![
+            owned,
+            set(&format!("{gap}/scope"), desen("{ strict: true, paths: [layout.distribution.gap] }")),
+            set(&format!("{gap}/entry:sm"), Json::Number(4.0)),
+        ],
+        vec![remove(&format!("{gap}/scope"))],
+        vec![delete(&format!("{gap}/entry:sm"))],
+        vec![delete(gap)],
+    ] {
+        result(&edit(&mut session, "apply", commands));
+    }
+
+    let mut human = Session::new();
+    result(&call(&mut human, "open", vec![("files", object(token_files(STRICT_RADIUS)))]));
+    result(&edit(&mut human, "apply", vec![remove(scope)]));
+}
+
+/// Shared agent pipeline item 5: a baseline collection retyped through the
+/// named type it is written with is judged like a changed type line, by
+/// what the type means rather than by its name.
+#[test]
+fn authoring_retyping_a_baseline_collection_through_its_named_type_is_policy_weakened() {
+    let radius = "variables radius: Radius\n  scope strict appearance.border.radius\n  sm: 4\n  md: 8\n";
+    let mut files = token_files(radius);
+    files.push(("types.dsn", text("type Radius = length\n")));
+    let mut session = Session::new();
+    result(&open_scoped(&mut session, work_scope("existing", None, None), files));
+    let revision = session.revision().unwrap();
+    let alias = set("types.dsn#type:Radius/alias", object(vec![("$type", text("number"))]));
+    let refused = edit(&mut session, "apply", vec![alias]);
+    assert_eq!(weakened(&refused), changes(&[("changed", "variables/radius.dsn#radius/type")]));
+    assert_eq!(session.revision().unwrap(), revision);
+}
+
+/// schema/04 `state.mode` (options `modes`): each mode of each axis the
+/// package's collections declare is offered as the line's map with that
+/// axis set to it, judged like any value; the line's own value is not.
+#[test]
+fn authoring_state_mode_offers_the_modes_of_the_declared_axes() {
+    let color =
+        "variables color: color\n  mode scheme: light | dark\n  ink\n    light: #000000\n    dark: #FFFFFF\n";
+    let page = "page home\nthing home\n  geometry.size.width: 320\n  geometry.size.height: 240\n  structure.screen: true\n  state.mode: { scheme: light }\n";
+    let files = vec![
+        ("package.dsn", text(MANIFEST)),
+        ("pages/home.dsn", text(page)),
+        ("variables/color.dsn", text(color)),
+    ];
+    let mut session = Session::new();
+    result(&call(&mut session, "open", vec![("files", object(files))]));
+    let values = values_at(&mut session, "pages/home.dsn#home@state.mode");
+    assert!(values.contains("{ scheme: dark }"), "{values:?}");
+    assert!(!values.contains("{ scheme: light }"), "{values:?}");
+}
+
+/// 08 §8.3 item 4: a collection entry moves `before` or `after` another
+/// entry of its own collection, which keeps its written order; any other
+/// placement is refused.
+#[test]
+fn authoring_collection_entries_move_inside_their_collection() {
+    let mut session = Session::new();
+    result(&call(&mut session, "open", vec![("files", object(token_files(STRICT_RADIUS)))]));
+    let space = "variables/space.dsn#space";
+    let moved = |at: &str, target: &str| {
+        object(vec![
+            ("op", text("move")),
+            ("target", text(&format!("{space}/entry:4"))),
+            ("placement", object(vec![("at", text(at)), ("target", text(target))])),
+        ])
+    };
+    let before = edit(&mut session, "apply", vec![moved("before", &format!("{space}/entry:2"))]);
+    assert_eq!(source(result(&before), "variables/space.dsn"), "variables space: length\n  4: 4\n  2: 2\n");
+    let after = edit(&mut session, "apply", vec![moved("after", &format!("{space}/entry:2"))]);
+    assert_eq!(source(result(&after), "variables/space.dsn"), SPACE_TOKENS);
+    for (at, target) in [("before", "variables/radius.dsn#radius/entry:sm"), ("inside", space)] {
+        let refused = edit(&mut session, "apply", vec![moved(at, target)]);
+        assert_eq!(code(&refused), "command-refused", "{}", refused.to_text());
+    }
+}
+
+/// 08 §8.3: collections, entries and per-mode values are edited by the
+/// general commands; renaming an entry rewrites every `var()` that names
+/// it, and deleting a collection leaves its readers with D1104.
+#[test]
+fn authoring_collection_commands_edit_variables_files_and_their_readers() {
+    let mut session = Session::new();
+    result(&open(&mut session, Vec::new()));
+    let created = edit(
+        &mut session,
+        "apply",
+        vec![object(vec![
+            ("op", text("create")),
+            ("kind", text("collection")),
+            ("name", text("space")),
+            ("type", object(vec![("$type", text("length"))])),
+        ])],
+    );
+    assert_eq!(source(result(&created), "variables/space.dsn"), "variables space: length\n  entry-1: 0\n");
+    let space = "variables/space.dsn#space";
+    let set_entry = edit(
+        &mut session,
+        "apply",
+        vec![
+            set(&format!("{space}/entry:4"), Json::Number(4.0)),
+            set("pages/home.dsn#home@layout.distribution.padding", desen("var(space.4)")),
+        ],
+    );
+    assert!(source(result(&set_entry), "variables/space.dsn").contains("\n  4: 4\n"));
+    let modes = edit(
+        &mut session,
+        "apply",
+        vec![
+            set(&format!("{space}/axis"), desen("{ name: density, modes: [compact, wide] }")),
+            set(&format!("{space}/entry:4/mode:wide"), Json::Number(8.0)),
+        ],
+    );
+    let written = source(result(&modes), "variables/space.dsn");
+    assert!(written.contains("  mode density: compact | wide\n"), "{written}");
+    assert!(written.contains("\n  4\n    compact: 4\n    wide: 8\n"), "{written}");
+    let renamed = edit(&mut session, "apply", vec![rename(&format!("{space}/entry:4"), "md")]);
+    let snapshot = result(&renamed);
+    assert!(source(snapshot, "variables/space.dsn").contains("\n  md\n    compact: 4\n"));
+    let page = source(snapshot, "pages/home.dsn");
+    assert!(page.contains("var(space.md)") && !page.contains("var(space.4)"), "{page}");
+    let deleted = edit(&mut session, "apply", vec![delete(space)]);
+    let snapshot = result(&deleted);
+    assert!(snapshot.get("files").unwrap().get("variables/space.dsn").is_none(), "{}", snapshot.to_text());
+    let check = result(&call(&mut session, "check", Vec::new())).to_text();
+    assert!(check.contains("D1104"), "{check}");
+}
+
+/// Shared agent pipeline item 6, plan A: in new work with a work scope a
+/// literal design value (a colour, a spacing length, a font leaf) is a
+/// blocking `token-literal` finding; screen sizes are not design values,
+/// and a session without a work scope has no such finding.
+#[test]
+fn authoring_review_blocks_literal_design_values_in_new_work() {
+    let files = || vec![("package.dsn", text(EMPTY_MANIFEST)), ("pages/page-1.dsn", text("page page-1\n"))];
+    let card = "pages/page-1.dsn#start/card";
+    let commands = || {
+        vec![
+            add("area", "pages/page-1.dsn", Some("start")),
+            set("pages/page-1.dsn#start@geometry.size.width", Json::Number(390.0)),
+            set("pages/page-1.dsn#start@geometry.size.height", Json::Number(844.0)),
+            set("pages/page-1.dsn#start@structure.screen", Json::Bool(true)),
+            add("inside", "pages/page-1.dsn#start", Some("card")),
+            set(&format!("{card}@appearance.fill.color"), desen("#FF0000")),
+            set(&format!("{card}@layout.distribution.padding"), Json::Number(16.0)),
+            set(&format!("{card}@content.text.size"), Json::Number(14.0)),
+        ]
+    };
+    let mut session = Session::new();
+    let scope = work_scope("new", Some(&["package.dsn#manifest", "pages/page-1.dsn"]), None);
+    result(&open_scoped(&mut session, scope, files()));
+    result(&edit(&mut session, "apply", commands()));
+    let review = reviewed(&mut session);
+    let literal: BTreeSet<String> = findings(&review)
+        .iter()
+        .filter(|finding| finding.get("code") == Some(&text("token-literal")))
+        .map(|finding| {
+            assert_eq!(finding.get("blocking"), Some(&Json::Bool(true)), "{}", finding.to_text());
+            word(finding.get("identity"))
+        })
+        .collect();
+    let expected: BTreeSet<String> =
+        ["appearance.fill.color", "layout.distribution.padding", "content.text.size"]
+            .iter()
+            .map(|key| format!("{card}@{key}"))
+            .collect();
+    assert_eq!(literal, expected, "{}", review.to_text());
+
+    let mut human = Session::new();
+    result(&call(&mut human, "open", vec![("files", object(files()))]));
+    result(&edit(&mut human, "apply", commands()));
+    assert!(!codes(&reviewed(&mut human)).contains(&"token-literal"));
+}

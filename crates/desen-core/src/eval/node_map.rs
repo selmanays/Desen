@@ -197,6 +197,7 @@ pub fn node_fields(node: &Node) -> Record {
                         ("type", opt(&e.ty)),
                         ("value", opt(&e.value)),
                         ("key", opt_text(&e.key)),
+                        ("range", opt_text(&e.range)),
                     ])
                 })
                 .collect();
@@ -220,6 +221,7 @@ pub fn node_fields(node: &Node) -> Record {
             fields.extend([("package", opt_text(package)), ("name", text(name))])
         }
         Node::TSymbol { name } => fields.push(("name", text(name))),
+        Node::TToken { collection } => fields.push(("collection", text(collection))),
         Node::TRecord { fields: record_fields } => {
             let items =
                 record_fields.iter().map(|(n, t)| entry(&[("name", text(n)), ("type", t.clone())])).collect();
@@ -485,6 +487,11 @@ pub fn node_from_fields(op: &str, fields: &Record) -> Result<Node, String> {
                         Some(Value::Text(key)) => Some(key.clone()),
                         Some(_) => return None,
                     },
+                    range: match e.get("range") {
+                        None | Some(Value::None) => None,
+                        Some(Value::Text(range)) => Some(range.clone()),
+                        Some(_) => return None,
+                    },
                 })
             })?,
         },
@@ -502,6 +509,7 @@ pub fn node_from_fields(op: &str, fields: &Record) -> Result<Node, String> {
         "t-builtin" => Node::TBuiltin { name: r.name("name")?, args: r.list("args")? },
         "t-named" => Node::TNamed { package: r.opt_name("package")?, name: r.name("name")? },
         "t-symbol" => Node::TSymbol { name: r.name("name")? },
+        "t-token" => Node::TToken { collection: r.name("collection")? },
         "t-record" => Node::TRecord {
             fields: r.records("fields", |f| Some((record_text(f, "name")?, f.get("type")?.clone())))?,
         },

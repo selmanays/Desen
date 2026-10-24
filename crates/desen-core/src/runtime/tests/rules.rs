@@ -1556,6 +1556,37 @@ fn ranges_with_units_and_every_apply_at_runtime() {
     assert!(h.diagnostics().is_empty());
 }
 
+/// 04 §1.2, 05 §3.8 item 3: a parameter's `range` holds at the argument
+/// boundary, so an argument computed out of it is clamped there like a
+/// row's value (schema/00 §13.1), and one in it is kept.
+#[test]
+fn a_parameter_range_clamps_its_argument_at_runtime() {
+    let package = package(
+        "s",
+        &[
+            (
+                "screens/s.dsn",
+                "thing s\n  state.local: { $wide = 80, $low = -3, $mid = 12 }\n\n  \
+                 thing a\n    structure.instance: card\n    gap: $wide\n\n  \
+                 thing b\n    structure.instance: card\n    gap: $low\n\n  \
+                 thing c\n    structure.instance: card\n    gap: $mid\n",
+            ),
+            (
+                "templates/card.dsn",
+                "thing card\n  structure.template: true\n  \
+                 structure.parameters: { $gap: length range \"0..64\" = 8 }\n  \
+                 layout.distribution.gap: $gap\n",
+            ),
+        ],
+    );
+    let mut h = Harness::launch(&package);
+    for (name, gap) in [("a", 64.0), ("b", 0.0), ("c", 12.0)] {
+        let thing = h.find(&format!("screens/s.dsn#s/{name}"));
+        assert_eq!(h.leaf(thing, "layout.distribution.gap"), Value::Number(gap), "{name}");
+    }
+    assert!(h.diagnostics().is_empty());
+}
+
 /// 06 §2.4: `increment` moves a time by its duration `by`, floored to whole
 /// ms; a result outside the time range is R7004 and rolls the value back.
 #[test]

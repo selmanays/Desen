@@ -32,13 +32,20 @@ Bu bölüm bir thing'in bildirdiği değerleri ve package'ın backend ile sözle
 
 | Key | Entry | `: T` | `= e` | `key "…"` | Diğer kurallar |
 |---|---|---|---|---|---|
-| `structure.parameters` | `$n: T [= c]` | gerekli (D3010); `bind` sadece burada | isteğe bağlı; bir sabit ([05](05-expressions-types-functions.md) §5.9); optional bir type ile yazılmaz (D3010) | yok | instance'ta yok (D3008); anlamı [03](03-things.md) |
+| `structure.parameters` | `$n: T [range "R"] [= c]` | gerekli (D3010); `bind` sadece burada; `var(c)` c'nin token'larıyla sınırlar (madde 1) | isteğe bağlı; bir sabit ([05](05-expressions-types-functions.md) §5.9); optional bir type ile yazılmaz (D3010) | yok | `range` sadece burada (madde 2); instance'ta yok (D3008); anlamı [03](03-things.md) |
 | `state.local` | `$n [: T] [= e]` | default skaler bir literal değilse gerekli (D2411) | isteğe bağlı; yoksa type optional'dır (D3104) | yok | §2.1 |
 | `state.derived` | `$n [: T] = e` | isteğe bağlı | gerekli (D3105) | yok | §2.2 |
 | `state.persistence` | `$n key "k"` | yok | yok | gerekli (D3103) | aynı thing'in bir `state.local` entry'sini adlandırır (D3102); sadece screen tanımının alt ağacında (D3007); §3 |
 | `state.history` | `$n` | yok | yok | yok | aynı thing'in bir `state.local` entry'sini adlandırır (D3101); §4 |
 | `data.binding` | `$n = member(args)` | yok (D0102) | gerekli: bir contract `data` üyesinin named argument'lı çağrısı (D0102, D4009, D4010) | yok (D0102) | sadece screen tanımının alt ağacında (D3006); §5 |
 | `events.custom` | `n` ya da `n: R`, `[ … ]` içinde | isteğe bağlı payload type'ı; bir record type (D3601) | yok | yok | instance'ta yok (D3008); anlamı [06](06-behavior.md) |
+
+1. **`var(c)` parametresi.** Type'ı `var(c)` olan bir parametrenin default'u ve her argument'ı c'nin token'larından gelir ([05](05-expressions-types-functions.md) §3.9 madde 8); literal ya da başka bir collection'ın token'ı D2406'dır. Bilinmeyen c D1104'tür.
+2. **Aralık.** `range "R"` [schema/00](schema/00-model.md) §13.1'in yalnız clamp eden biçimlerini alır ve sayısal bir T ister (D3017, [schema/00](schema/00-model.md) §13.3). Default ve sabit argument'lar aralıktadır; bir `var()` argument'ı her mode'daki değeriyle (D3016). Başka bir declaration key'inde `range` D3110'dur. Hesaplanan bir argument ve default, argument sınırında ([05](05-expressions-types-functions.md) §3.8 madde 3) parametrenin type'ına dönüştürüldükten sonra aralığa clamp edilir; aralık yalnız clamp eden biçimlerden oluştuğu için hiçbir değer fallback almaz.
+
+```
+structure.parameters: { $gap: var(space) = var(space.2), $columns: number range "1..12" = 2 }
+```
 
 `pages/inbox.dsn`:
 
@@ -340,16 +347,16 @@ thing inbox
 
 ## 7. Token referansları ve mode'lar
 
-Token, Desen'de bir design variable'dır. Collection'lar, entry'ler, değerleri, composite token'lar, [token kararıyla](../decisions/design-tokens.md) planlı olanlar (collection kapsamı ve strict setler, template parametresi sınırları, metadata, DTCG içe/dışa aktarımı) ve sonraya kalanlar (localization stratejisi, package'lar arası token paylaşımı) [02](02-package.md)'nin variables bölümündedir ([02](02-package.md) §8.9). Token ve mode yönetim arayüzü dil özelliği değil, sıradan bir tasarımdır. Token seçenekleri ve scale adımları [schema/00](schema/00-model.md) §15'tedir. `var()`'ın grameri [01](01-syntax.md)'de, type'ı ve atanabilirliği [05](05-expressions-types-functions.md)'tedir. Bu bölüm referansın saklanmasını, çözümlenmesini ve mode'ları tanımlar.
+Token, Desen'de bir design variable'dır. Collection'lar, entry path'leri, değerleri, composite token'lar, kapsam ve strict setler ([02](02-package.md) §8.10), metadata ve group'lar ([02](02-package.md) §8.11), [token kararıyla](../decisions/design-tokens.md) planlı DTCG içe/dışa aktarımı ve sonraya kalanlar (localization stratejisi, package'lar arası token paylaşımı) [02](02-package.md)'nin variables bölümündedir ([02](02-package.md) §8.9). Template parametresi sınırları §1.2'dedir. Token ve mode yönetim arayüzü dil özelliği değil, sıradan bir tasarımdır. Token seçenekleri ve scale adımları [schema/00](schema/00-model.md) §15'tedir. `var()`'ın grameri [01](01-syntax.md)'de, type'ı ve atanabilirliği [05](05-expressions-types-functions.md)'tedir. Bu bölüm referansın saklanmasını, çözümlenmesini ve mode'ları tanımlar.
 
 ### 7.1 Referans
 
-1. `var(c.e)`, bu package'ın `c` collection'ındaki `e` entry'sini gösterir. Bilinmeyen bir collection ya da entry D1104'tür.
+1. `var(c.p)`, bu package'ın `c` collection'ında path'i `p` olan entry'yi gösterir ([02](02-package.md) §8.4). Bilinmeyen bir collection ya da entry path D1104'tür.
 2. Language 1'de bir package sadece kendi collection'larını okur; `var()` package öneki almaz (D0102, [01](01-syntax.md) §6.10, [02](02-package.md) §8.9). Bir library'nin template'leri library'nin kendi collection'larını okur ve bu referanslar library'nin vendor edilmiş kopyasında çözülür.
 3. `var(c.e)`'nin type'ı collection'ın T'sidir. Beklenen type'a atanamayan bir token D2406'dır: color bekleyen bir property'ye bir `length` token'ı verilemez.
 4. `var()` bir ifadedir ve type'ının kabul edildiği her ifade konumunda yazılır. Sabit gereken konumlarda (parameter default'u, `structure.example` değeri, variable değeri; [05](05-expressions-types-functions.md) §5.9) sabit sayılır. Static leaf'lerde, `structure.example`'ın değerleri hariç ([03](03-things.md) §6, [schema/00](schema/00-model.md) §12), yazılamaz (D2110); sample'larda da yazılamaz (D4102).
 5. **Saklama.** Belge referansı saklar, çözülmüş değeri hiçbir zaman saklamaz ([08](08-document-editor.md) `variable` node'u). Editor bir referansı değeriyle değiştirmez. Token'ın değeri değişince onu kullanan her yer kendiliğinden güncellenir.
-6. **Seçenekler.** Bir değer konumunun token seçenekleri, T'si o konumun beklenen type'ına atanabilen bütün entry'lerdir. Tasarımcı arayüzü ve agent aynı listeyi görür ([08](08-document-editor.md), [schema/00](schema/00-model.md) §15). Engine'in ayrılmış bir scale adı kataloğu yoktur. Package'ta uygun token yokken sunulan default değerler açık bir sorudur ([schema/00](schema/00-model.md) §15).
+6. **Seçenekler.** Bir değer konumunun token seçenekleri, T'si o konumun beklenen type'ına atanabilen entry'lerdir: `scope`'u olan bir collection'ınkiler yalnız kapsadığı satırlarda, strict bir collection'ın kapsadığı satırda yalnız strict token'lar, `var(c)` bir parametrenin argument'ında yalnız c'ninkiler ([02](02-package.md) §8.10, [05](05-expressions-types-functions.md) §3.9). Tasarımcı arayüzü ve agent aynı listeyi görür ([08](08-document-editor.md), [schema/00](schema/00-model.md) §15). Engine'in ayrılmış bir scale adı kataloğu yoktur. Package'ta uygun token yokken sunulan default değerler açık bir sorudur ([schema/00](schema/00-model.md) §15).
 
 ### 7.2 Çözümleme
 

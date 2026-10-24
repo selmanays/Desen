@@ -1071,6 +1071,7 @@ fn normal_form_of_built_documents() {
         entries: vec![desen_core::syntax::node::DeclEntry {
             name: "a".into(),
             ty: Some(union),
+            range: None,
             value: None,
             key: None,
         }],

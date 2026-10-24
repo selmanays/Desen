@@ -123,6 +123,16 @@ pub(crate) struct Model<'d> {
     /// While the trees of one file are walked: that file, and what the
     /// walk read of other files (`Read`).
     reads: std::cell::RefCell<Option<(usize, std::collections::BTreeSet<Read>)>>,
+    /// The scoped collections' policies, read once (02 §8.10).
+    policies: std::cell::OnceCell<Vec<Policy>>,
+}
+
+/// A scoped collection's policy: its name, whether it is strict and the
+/// schema entries its scope covers.
+pub(crate) struct Policy {
+    pub name: String,
+    pub strict: bool,
+    pub covered: std::collections::BTreeSet<&'static str>,
 }
 
 /// What a walk of one file's trees read of other files (08 §8.1 item 3):
@@ -141,6 +151,8 @@ pub(crate) enum Read {
     Line(String, String, String),
     Has(String, String, String),
     Variables(Vec<String>),
+    /// The scoped collections: each name with its scope line and type.
+    Scopes(Vec<(String, String)>),
     File(String),
 }
 
@@ -311,6 +323,7 @@ impl<'d> Model<'d> {
             unparsed_pages: false,
             variables_unparsed: false,
             reads: std::cell::RefCell::new(None),
+            policies: std::cell::OnceCell::new(),
         };
         for (index, doc) in files.iter().enumerate() {
             match &doc.file {
@@ -357,6 +370,29 @@ impl<'d> Model<'d> {
         })
     }
 
+    /// The policies of the package's scoped collections; the walk reads
+    /// every variables file.
+    pub fn policies(&self, types: &dyn crate::types::TypeEnv) -> &[Policy] {
+        self.read(|| Read::Scopes(self.scopes()));
+        self.policies.get_or_init(|| {
+            self.files
+                .iter()
+                .filter_map(|doc| match &doc.file {
+                    File::Variables(c) => {
+                        let scope = c.scope.as_ref()?;
+                        let ty = super::tokens::collection_type(c)?;
+                        Some(Policy {
+                            name: c.name.clone(),
+                            strict: scope.strict,
+                            covered: super::tokens::covered(scope, &ty, types),
+                        })
+                    }
+                    _ => None,
+                })
+                .collect()
+        })
+    }
+
     /// The axes the package's collections declare, in path order, each
     /// with its modes; the walk reads every variables file.
     pub fn axes(&self) -> Vec<(&'d str, &'d [String])> {
@@ -371,6 +407,21 @@ impl<'d> Model<'d> {
             }
         }
         axes
+    }
+
+    /// What the policies are read from: each scoped collection's name, its
+    /// scope line and its type, in path order.
+    fn scopes(&self) -> Vec<(String, String)> {
+        self.files
+            .iter()
+            .filter_map(|doc| match &doc.file {
+                File::Variables(c) => c.scope.as_ref().map(|scope| {
+                    let ty = crate::syntax::format_value("", &c.ty, true).unwrap_or_default();
+                    (c.name.clone(), format!("{} {} : {ty}", scope.strict, scope.paths.join(",")))
+                }),
+                _ => None,
+            })
+            .collect()
     }
 
     fn variables_paths(&self) -> Vec<String> {
@@ -483,6 +534,7 @@ impl<'d> Model<'d> {
                     }
             }
             Read::Variables(paths) => self.variables_paths() == *paths,
+            Read::Scopes(scopes) => self.scopes() == *scopes,
             Read::File(file) => same(file),
         }
     }

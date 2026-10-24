@@ -455,6 +455,12 @@ Biçimler virgülle birleşir: `px, ≥ 0`. Bir `number | infinite` gibi union'l
 
 Leaf aralıkları satırlarındadır.
 
+### 13.3 Parametre aralıkları
+
+1. Bir `structure.parameters` entry'si `range "R"` taşıyabilir ([04-state-data-contract](../04-state-data-contract.md) §1.2). R §13.1'in yalnız clamp eden biçimlerini kullanır: `a..b`, `≥ a`, `≤ b`, `integer …` ve `px`, virgülle birleşmiş. `> a` gibi geri düşen bir biçim ya da sayısal olmayan bir parameter type'ı D3017'dir.
+2. Parametrenin default'u ve sabit argument'ları aralıktadır; bir `var()` argument'ı her mode'daki değeriyle (D3016). Satır aralıkları §13.2 madde 2'nin D2108'inde kalır.
+3. Hesaplanan bir argument, satır değeri gibi (§13.1), argument sınırında aralığa clamp edilir ([05-expressions-types-functions](../05-expressions-types-functions.md) §3.8 madde 2).
+
 ---
 
 ## 14. Token uygunluğu
@@ -465,7 +471,7 @@ Leaf aralıkları satırlarındadır.
 4. **Zorunlu token'lar.** Static olmayan ve bir satırla atanabilen her leaf, alias ve shorthand'li group, değer type'ı (ya da shorthand type'ı) üst düzeyde, optional olarak ya da bir union üyesi olarak `color`, `Paint`, `length`, `number`, `duration`, `angle` ya da `font` içeriyorsa `tokens: true` olmalıdır. Composite group'lar ve `appearance.effect.shadow` da token alır. Diğer entry'ler facet'lerine `token` yazarak token alabilir: `Gradient` gibi.
 5. **Px uzunlukları.** Token'ı `length` olan bir px mesafesi (padding, gap, border width, stroke width, offset'ler) satırında `length` type'ıyla ve `px only` aralığıyla yazılır; `number` yazılmaz. Böylece `layout.distribution.padding: var(space.4)` ve `appearance.border.width: var(border-width.thin)` type'ça geçerlidir; `%` içeren bir değer §13'e göre ele alınır.
 6. **Composite'ler.** Border ve typography token'ları composite group'lara verilir (§7.3). Shadow token'ı `list<Shadow>` type'ındadır ve `appearance.effect.shadow`'a doğrudan verilir.
-7. **Setler ve yönetim.** Bir collection'ın kendi authored satırlarıyla hizmet ettiği ontology path'lerini ve strict olup olmadığını söylemesi, template parametrelerinin bir collection'la ya da aralıkla sınırlanması ve DTCG 2025.10 içe/dışa aktarımı [token kararıyla](../../decisions/design-tokens.md) planlıdır; kuralları uygulamayla birlikte [02-package](../02-package.md) §8.9'a yazılır. Schema satırları yine collection adı yazmaz (§15.4). Token ve mode yönetim arayüzü dil özelliği değil, genel editor komutlarıyla çalışan sıradan bir tasarımdır. Library'ler arası token paylaşımı language 1'in dışındadır.
+7. **Setler ve yönetim.** Bir collection hizmet ettiği ontology path'lerini ve strict olup olmadığını kendi `scope` satırıyla söyler ([02-package](../02-package.md) §8.10). Kapsam class, `tokens`, static ve değer/shorthand/composite type sütunlarından türer; adlar okunmaz. Strict bir collection'ın kapsadığı satırda değer yalnız onun token'larından gelir (D2210). Template parametreleri `var(c)` type'ıyla bir collection'a ([05-expressions-types-functions](../05-expressions-types-functions.md) §3.9) ve `range` ile bir aralığa (§13.3) sınırlanır. DTCG 2025.10 içe/dışa aktarımı [token kararıyla](../../decisions/design-tokens.md) planlıdır ([02-package](../02-package.md) §8.9). Schema satırları yine collection adı yazmaz (§15.4). Token ve mode yönetim arayüzü dil özelliği değil, genel editor komutlarıyla çalışan sıradan bir tasarımdır. Library'ler arası token paylaşımı language 1'in dışındadır.
 
 ---
 
@@ -489,7 +495,7 @@ Bir satırın giriş biçimi `value-controls(document, target)` ile okunur ([05]
 | `enum a, b, …`, `enum of T` | Listelenen symbol üyeleri, ya da T union type'ının bütün üyeleri; type sırasıyla. Mode group'ta alternative'leri. |
 | `bool` | `true`, `false`. |
 | `steps a, b, …` | Literal değerler, yazıldığı sırayla. Package onları değiştiremez. Biçim normatiftir; satırlarda listelenen değerler normatif değildir, §15.4'ün açık sorusunu bekleyen geçici yer tutuculardır. |
-| `token T` | Bu package'ın, referansı T'ye atanabilen her design variable'ı, `var(c.e)` olarak: önce collection (ada göre), sonra entry (yazıldığı sırayla). Bir ölçeğin adımları böylece kendi sırasıyla sunulur (§15.4). `token` tek başına entry'nin kendi type'ı demektir: group ve alias için shorthand type'ı, composite group için composite type. |
+| `token T` | Bu package'ın, referansı T'ye atanabilen design variable'ları, `var(c.e)` olarak: önce collection (ada göre), sonra entry (yazıldığı sırayla). `scope`'u olan bir collection yalnız kapsadığı satırlarda sunulur; strict bir collection'ın kapsadığı satırda yalnız o satırı kapsayan strict collection'lar sunulur ([02-package](../02-package.md) §8.10). Bir ölçeğin adımları böylece kendi sırasıyla sunulur (§15.4). `token` tek başına entry'nin kendi type'ı demektir: group ve alias için shorthand type'ı, composite group için composite type. |
 | `token ±T` | `token T`'nin seçenekleri, ardından her birinin negatifi, `-var(c.e)` olarak. T `number` ya da `length`'tir; biçim negatif olabilen offset'ler içindir. |
 | `text` | "Text model ile üret"; package'ta zaten geçen text'ler, yani screen ve template satırlarındaki text literal'leri, interpolation parçaları hariç (önce bu path'inkiler, sonra diğerleri, belge sırasıyla, tekrarsız); type'ı `text` olan design variable'lar `var(c.e)` olarak. |
 | `symbols p` | Package'ta p path'inin değeri olarak zaten kullanılan symbol'ler (p'nin kendi satırıyla ya da p'yi kapsayan bir shorthand group ya da alias satırıyla yazılmış), ve yeni bir symbol: engine onu model çağrısı olmadan üretir (`symbol-<n>`; [08-document-editor](../08-document-editor.md) §8.7); insanın komutunda varsayılan budur. Agent çıktısında anlamlı ad politikası [agent.md](../../agent.md) madde 5'tedir; ad agent modelinin kendisinden veya text model'den gelebilir. İkisi de symbol member kuralına uyar (D1005). |
@@ -557,7 +563,7 @@ Satırlar facet'lerini bu tabloya göre yazar; bir satır ancak daha dar ya da d
 | declaration | `entries` |
 | `any`, `file`, `time`, `expr`, `datapath`, `source<…>`, `handle<…>` | `—`: sabit seçenek yok; sadece ifade türleri (§15.5) |
 
-Bir instance'ın argument satırlarının facet'i parameter type'larından bu tabloyla türetilir; `bind T` bir parameter'ın facet'i `lvalue T`'dir ([03-things](../03-things.md)).
+Bir instance'ın argument satırlarının facet'i parameter type'larından bu tabloyla türetilir; `bind T` bir parameter'ın facet'i `lvalue T`'dir ([03-things](../03-things.md)). `var(c)` bir parameter'ın facet'i yalnız c'nin token'larıdır ([05-expressions-types-functions](../05-expressions-types-functions.md) §3.9 madde 8).
 
 **`none` seçeneği.** `none` "atanmamış" demektir (§6.1). Bir değer konumunda, konumun sabit ve token seçeneklerinden sonra şu durumlarda sunulur:
 1. Konumun beklenen type'ı optional'dır: bir record alanı ya da list elemanı, bir function, request ya da contract argument'ı, `set`'in değeri gibi bir action operand'ı (`set $picking = none`, `focus none`), bir `structure.example` alanı ve bunlara `? :` dalları ya da `match` kolları üzerinden ulaşılan konumlar.
@@ -568,13 +574,13 @@ Bir instance'ın argument satırlarının facet'i parameter type'larından bu ta
 ### 15.4 Ölçekler ve token'sız değerler
 
 1. **Katalog yok.** Engine'in adlandırılmış ölçek kataloğu yoktur ve hiçbir collection adı ayrılmış değildir; bir collection'ın adı engine için anlam taşımaz. Type'ı `number` ya da `length` olan bir variables collection'ı bir **ölçektir**: adımları entry'leridir, yazıldıkları sırayla ([02-package](../02-package.md) §8.7).
-2. **Token seçenekleri.** Bir değer konumunda referansı beklenen type'a atanabilen her token sunulur (`token T`, §15.2); bir ölçeğin adımları da bu token'lardır. Referansı atanamayan ya da bir mode'daki değeri aralık dışında kalan entry sunulmaz.
-3. **Satırlar ölçeğe bağlı değildir.** Hiçbir satır bir collection adı yazmaz ya da token seçeneklerini bir ölçekle sınırlamaz. Satırların adlandırılmış ölçeklere bağlanması 23 Ekim [token kararıyla](../../decisions/design-tokens.md) collection kapsamı üzerinden planlıdır: bağlantıyı satır değil, collection'ın kendi authored satırları kurar ([02-package](../02-package.md) §8.9, [tokens.md](../../tokens.md)).
+2. **Token seçenekleri.** Bir değer konumunda referansı beklenen type'a atanabilen token'lar §15.2'nin `scope` ve strict kuralıyla sunulur (`token T`); bir ölçeğin adımları da bu token'lardır. Referansı atanamayan ya da bir mode'daki değeri aralık dışında kalan entry sunulmaz. Engine adayları her belge sürümü için bir kez kurulan tek bir token dizininden type, scope, strict ve `var(c)`'ye göre ön süzer; geçerlilik (§15.1 madde 3) yalnız bu adayları yargılar.
+3. **Satırlar ölçeğe bağlı değildir.** Hiçbir satır bir collection adı yazmaz ya da token seçeneklerini bir ölçekle sınırlamaz. Bağlantıyı satır değil, collection'ın kendi `scope` satırı kurar ([02-package](../02-package.md) §8.10, [tokens.md](../../tokens.md)).
 4. **Normatif default yok.** Language 1 default bir adım, palet ya da ölçek adı tanımlamaz. `steps …` biçimi normatiftir; satırlarda listelenen değerleri aşağıdaki soruyu bekleyen geçici yer tutuculardır.
 
 > Açık soru: Package'ta type'ı uyan token yokken sunulan default değerler karara bağlanmadı ([agent.md](../../agent.md) Açık noktalar).
 
-> Geçici: Soru kararlaşana kadar editor sabit ve token seçeneklerinden sonra literal türleri için serbest girişler sunar ([08-document-editor](../08-document-editor.md) §8.6 madde 6).
+> Geçici: Soru kararlaşana kadar editor sabit ve token seçeneklerinden sonra literal türleri için serbest girişler sunar ([08-document-editor](../08-document-editor.md) §8.6 madde 6). Strict bir collection'ın kapsadığı satırda ve `var(c)` bir parameter'ın argument'ında literal geçerli olmadığı için serbest giriş sunulmaz.
 
 ### 15.5 İfade türleri
 

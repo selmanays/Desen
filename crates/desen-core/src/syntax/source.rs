@@ -79,12 +79,22 @@ impl SourceValues for TypeFile {
     }
 }
 
+fn meta_values<'a>(meta: &'a super::document::TokenMeta, out: &mut Vec<&'a Value>) {
+    out.extend(meta.description.iter().chain(&meta.deprecated).map(|member| &member.value));
+    member_values(&meta.extensions, out);
+}
+
 impl SourceValues for Collection {
     fn values<'a>(&'a self, out: &mut Vec<&'a Value>) {
         out.push(&self.ty);
+        meta_values(&self.meta, out);
+        for group in &self.groups {
+            meta_values(&group.meta, out);
+        }
         for entry in &self.entries {
             out.push(&entry.value);
             out.extend(entry.modes.iter().flatten().map(|mode| &mode.value));
+            meta_values(&entry.meta, out);
         }
     }
 }

@@ -251,14 +251,51 @@ pub struct ModeValue {
     pub note: Option<LineNote>,
 }
 
+/// The metadata lines of a collection, a group or an entry (02 §8.11):
+/// `description`, `deprecated` and `extension` lines.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct TokenMeta {
+    /// A text.
+    pub description: Option<Member>,
+    /// A boolean or a text reason.
+    pub deprecated: Option<Member>,
+    /// Vendor keys and their plain constants, by key bytes.
+    pub extensions: Vec<(String, Member)>,
+}
+
+impl TokenMeta {
+    pub fn is_empty(&self) -> bool {
+        self.description.is_none() && self.deprecated.is_none() && self.extensions.is_empty()
+    }
+}
+
+/// A `group <path>` line of a collection and its metadata (02 §8.11).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Group {
+    pub path: String,
+    pub meta: TokenMeta,
+    pub note: Option<Note>,
+}
+
+/// A collection's `scope [strict] <path>, …` line (02 §8.10).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Scope {
+    pub strict: bool,
+    /// Schema paths, in schema order.
+    pub paths: Vec<String>,
+    pub note: Option<LineNote>,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct VarEntry {
-    /// A NAME or an INT, as written.
+    /// An entry path as written: an INT, or NAMEs joined by `.` with an
+    /// optional INT last (02 §8.4).
     pub name: String,
     /// The single value; `none` in the per-mode form.
     pub value: Value,
     /// `None` in the single-value form.
     pub modes: Option<Vec<ModeValue>>,
+    pub meta: TokenMeta,
     pub note: Option<Note>,
 }
 
@@ -267,6 +304,10 @@ pub struct Collection {
     pub name: String,
     pub ty: Value,
     pub axis: Option<Axis>,
+    pub meta: TokenMeta,
+    pub scope: Option<Scope>,
+    /// By path.
+    pub groups: Vec<Group>,
     pub entries: Vec<VarEntry>,
     pub note: Option<Note>,
     pub file: Option<FileNote>,

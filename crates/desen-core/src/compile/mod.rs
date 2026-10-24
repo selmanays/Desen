@@ -158,6 +158,8 @@ pub struct ParamDecl {
     pub ty: Type,
     pub bind: bool,
     pub default: Option<Value>,
+    /// The parameter's `range` (04 §1.2): only clamping forms (D3017).
+    pub(crate) range: Option<crate::runtime::Range>,
 }
 
 #[derive(Debug, Clone)]
@@ -546,7 +548,7 @@ impl Layer {
         for HandlerLine { key, value, kind } in handlers {
             total += text_bytes(key, seen, count) + value.bytes(seen, count) + kind.heap_bytes(seen, count);
         }
-        for ParamDecl { name, ty, bind: _, default } in params {
+        for ParamDecl { name, ty, bind: _, default, range: _ } in params {
             total += text_bytes(name, seen, count)
                 + ty.heap_bytes(seen, count)
                 + optional_value_bytes(default, seen, count);
@@ -1241,6 +1243,7 @@ impl Builder {
                             ty: param.as_ref().map_or(Type::Any, |p| p.ty.clone()),
                             bind: param.is_some_and(|p| p.bind),
                             default: e.value.clone(),
+                            range: e.range.as_deref().and_then(crate::runtime::Range::parse),
                         })
                     })
                     .collect();

@@ -278,7 +278,7 @@ fn declaration_row() {
     assert_eq!(e.ty, Some("declarations"));
     assert_eq!(e.syntax, Some("$n [: T] [= e]"));
     assert_eq!(get("events.custom").ty, Some("event-declarations"));
-    assert_eq!(get("structure.parameters").syntax, Some("$n: T [= c]"));
+    assert_eq!(get("structure.parameters").syntax, Some("$n: T [range \"R\"] [= c]"));
 }
 
 #[test]

@@ -4,7 +4,6 @@ use std::rc::Rc;
 
 use desen_frame::{NavigationOperation, Request};
 
-use super::evaluate;
 use super::mount;
 use super::scope::Cx;
 use super::world::{Effect, G, Site, SlotId, World};
@@ -74,7 +73,7 @@ fn arguments(cx: &mut Cx<'_>, g: &mut G, screen: DefId, given: &Record) -> EvalR
                 format!("The required parameter `${}` has no value.", param.name),
             ));
         }
-        out.insert(param.name.clone(), evaluate::convert(value, &param.ty, &program.types)?);
+        out.insert(param.name.clone(), super::props::param_value(param, value, &program.types)?);
     }
     Ok(out)
 }

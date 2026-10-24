@@ -186,7 +186,7 @@ thing save
 
 ### 4.1 Parameter'lar
 
-1. Parameter'lar root'un `structure.parameters` declaration'ıyla tanımlanır. Entry biçimi `$name: T [= c]`'dir ([04](04-state-data-contract.md)).
+1. Parameter'lar root'un `structure.parameters` declaration'ıyla tanımlanır. Entry biçimi `$name: T [range "R"] [= c]`'dir ([04](04-state-data-contract.md) §1.2). `var(c)` type'ı parameter'ı c collection'ının token'larıyla, `range` sayısal bir parameter'ı bir aralıkla sınırlar.
 2. `structure.parameters` sadece `structure.template` ya da `structure.screen` ile işaretlenmiş thing'de olur. Instance'ta D3008, başka her thing'de D3015'tir.
 3. Her parameter'ın type'ı yazılır (D3010).
 4. Default bir sabittir ([05](05-expressions-types-functions.md) §5.9; D3010).

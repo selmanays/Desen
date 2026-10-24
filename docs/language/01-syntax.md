@@ -58,7 +58,7 @@ Bu chapter bir `.dsn` dosyasının nasıl okunduğunu tanımlar: kaynak metnin k
 
 Parser her yorumu tam olarak bir node'a bağlar. Note türleri (`LineNote`, `Note`, `FileNote`) ve yazdırılmaları [08-document-editor.md](08-document-editor.md)'dedir.
 
-1. **Satır düzeyindeki construct'lar.** Şunların her biri bir note sahibidir: manifest'in `package` satırı; her manifest item'ı ve bölüm başlığı (`uses`, `renames`); her `use` ve `rename` satırı; her `type`, `data` ve `action` declaration'ı; her type alanı; her option; `variables` başlığı, `mode` satırı, her variable entry'si ve her per-mode satırı; `sample` başlığı; her `thing` satırı; her argument satırı ve her property satırı.
+1. **Satır düzeyindeki construct'lar.** Şunların her biri bir note sahibidir: manifest'in `package` satırı; her manifest item'ı ve bölüm başlığı (`uses`, `renames`); her `use` ve `rename` satırı; her `type`, `data` ve `action` declaration'ı; her type alanı; her option; `variables` başlığı, `mode` satırı, `scope` satırı, her `group` satırı, her metadata satırı (`description`, `deprecated`, `extension`), her variable entry'si ve her per-mode satırı; `sample` başlığı; her `thing` satırı; her argument satırı ve her property satırı.
    - Argument ve property satırının note'u `before` ve `after`'dır.
    - Gövde sahibi olabilen bir construct'ın (§7.2) note'unda ayrıca `end` vardır.
    - Her dosyanın bir file note'u vardır: `head` ve `tail`.
@@ -101,15 +101,16 @@ Bir kelime sadece kendi konumunda keyword'dür. Thing adları, argument adları,
 | dosya başları | `desen package type data action variables sample thing` |
 | manifest | item'lar: `version engine entry uses renames`. Bir rename satırının başındaki NAME kind'dır ([02-package.md](02-package.md) §5.5). |
 | type declaration | `key` (`type X key f`) |
-| variables gövdesi | `mode` |
+| variables gövdesi | `mode`, `scope` (ardından `strict`), `group`; collection, group ve entry gövdelerinde metadata: `description deprecated extension` (§6.5) |
+| declaration entry'si | `range`, `key` (§6.8) |
 | thing gövdesinin satır başı | `thing` |
 | action kelimeleri, bir item'ın başında | `set let toggle increment add remove show hide focus scroll navigate open copy invoke cancel reload emit undo redo clear-history if each after every debounce throttle` (26 kelime) |
 | action operand'ları | `back` (`navigate`'ten sonra), `url` (`open`'dan sonra), `none` (`focus`'tan sonra) |
 | connector'lar | `as key to from at by then else do animated back replace url tree` |
-| type konumları | `bind` ve §4.3'teki built-in type adları |
+| type konumları | `bind`, `var(NAME)` (§6.11) ve §4.3'teki built-in type adları |
 | ifadede ayrılmış kelimeler | `true false none self parent event and or not in match var` |
 
-1. **Key satırları.** Bir gövdede, satır başındaki keyword'ün arkasından `:` gelirse satır bir key satırıdır: argument, option, alan ya da entry. Örnekler: thing gövdesinde `thing: 1` bir argument'tır, variables gövdesinde `mode: #FFFFFF` bir entry'dir.
+1. **Key satırları.** Bir gövdede, satır başındaki keyword'ün arkasından `:` gelirse satır bir key satırıdır: argument, option, alan ya da entry. Örnekler: thing gövdesinde `thing: 1` bir argument'tır, variables gövdesinde `mode: #FFFFFF` ve `scope: 4` birer entry'dir.
 2. **Connector'lar** bir ifadeyi sadece devam konumunda bitirir (§7.6). Zorunlu bir ifadenin başındaki connector kelimesi bir symbol'dür.
 3. `tree` sadece bir selector'ın `[`'inden sonra, arkasından bir NAME geldiğinde connector'dür (§7.11).
 4. `prevent`, `stop` ve `close` keyword değildir. Bunlar bir action slot'unda action olarak çalışan symbol'lerdir ([06-behavior.md](06-behavior.md)).
@@ -275,7 +276,7 @@ Parser bir dosyanın gramerini, dosyanın package içindeki yerine göre seçer.
 package-file   = header manifest ;
 contract-file  = { typedecl | datadecl | actiondecl } ;
 types-file     = { typedecl } ;
-variables-file = "variables" NAME ":" type NL [ INDENT [ axis ] { ventry } DEDENT ] ;
+variables-file = "variables" NAME ":" type NL [ INDENT [ axis ] { meta | scope | group } { ventry } DEDENT ] ;
 sample-file    = "sample" NAME NL [ INDENT { option } DEDENT ] ;
 page-file      = "page" NAME NL [ INDENT "placements" ":" item NL DEDENT ] { thing } ;
 option         = NAME ":" item NL ;                       (* contract üyesi ve sample option'ları *)
@@ -355,14 +356,24 @@ type Size = sm | md | lg
 
 ```ebnf
 axis   = "mode" NAME ":" NAME { "|" NAME } NL ;           (* sadece gövdenin ilk satırı *)
-ventry = ( NAME | INT ) ":" item NL                       (* bütün mode'lar için tek değer *)
-       | ( NAME | INT ) NL [ INDENT { mline } DEDENT ] ;  (* mode başına değer *)
+meta   = "description" plain-text NL
+       | "deprecated" ( "true" | "false" | plain-text ) NL
+       | "extension" plain-text ":" item NL ;             (* item düz bir sabittir *)
+scope  = "scope" [ "strict" ] spath { "," spath } NL ;
+spath  = NAME "." NAME { "." NAME } ;                     (* bir schema path'i *)
+group  = "group" gpath NL [ INDENT { meta } DEDENT ] ;
+gpath  = NAME { "." NAME } ;
+ventry = epath ":" item NL [ INDENT { meta } DEDENT ]     (* bütün mode'lar için tek değer *)
+       | epath NL [ INDENT { meta } { mline } DEDENT ] ;  (* mode başına değer *)
+epath  = INT | NAME { "." NAME } [ "." INT ] ;            (* entry path *)
 mline  = NAME ":" item NL ;
 ```
 
-1. Gövdede `mode NAME ":"` axis satırıdır; `mode ":"` `mode` adlı bir entry'dir; `mode` NL `mode` adlı per-mode bir entry'dir. `INT ":"` ve `INT` NL de bir entry'dir; entry'nin adı o INT'tir.
-2. Axis satırı gövdenin ilk satırı değilse ya da ikinci kez yazılırsa D0105'tir.
-3. Dosya biçiminin anlamı (collection type'ı, entry değerleri, mode satırlarının tamlığı) [02-package.md](02-package.md) §8'de, referansın saklanması, çözümlenmesi ve mode'lar [04-state-data-contract.md](04-state-data-contract.md) §7'dedir.
+1. **Satır başları.** Gövdede `mode NAME ":"` axis satırı; `description TEXT`, `deprecated true|false|TEXT` ve `extension TEXT` metadata satırı; `scope NAME` scope satırı; `group NAME` group satırıdır. Aynı kelimenin arkasından `:` ya da `.` gelirse satır bir entry'dir: `mode: …`, `scope: 4`, `group.a: 1`, `description: "…"`. `mode` NL `mode` adlı per-mode bir entry'dir. `INT ":"` ve `INT` NL de bir entry'dir; entry'nin adı o INT'tir.
+2. **Sıra.** Axis satırı gövdenin ilk satırıdır. Metadata, `scope` ve `group` satırları entry'lerden önce, aralarında serbest sırayla gelir; formatter onları canonical sıraya dizer ([08-document-editor.md](08-document-editor.md) §3.3). Bir entry'nin metadata'sı mode satırlarından önce gelir. Bunların dışındaki yer, ikinci bir axis ya da `scope` satırı, metadata dışında satır taşıyan bir group gövdesi ve düz sabit olmayan bir extension değeri D0105'tir.
+3. **`strict`.** `scope`'tan hemen sonra gelen `strict`, arkasından `.` gelmiyorsa keyword'dür. Bir scope path'i en az iki NAME'dir; tek NAME D0102'dir.
+4. Aynı türden iki metadata satırı, aynı extension key'i, aynı group path'i ya da aynı scope path'i iki kez D0106'dır (§7.13).
+5. Anlamları (collection type'ı, entry path'leri ve değerleri, metadata ve group'lar, kapsam ve strict, mode satırlarının tamlığı) [02-package.md](02-package.md) §8'de, referansın saklanması, çözümlenmesi ve mode'lar [04-state-data-contract.md](04-state-data-contract.md) §7'dedir.
 
 ```
 variables color: color
@@ -372,6 +383,18 @@ variables color: color
     dark: #1E1E1E
   primary: #0D99FF
   surface: var(color.background)
+```
+
+```
+variables space: length
+  description "Boşluk ölçeği"
+  scope strict layout.distribution.gap, layout.distribution.padding
+  group inset
+    description "İç boşluklar"
+  inset.sm: 4
+  inset.md: 8
+    deprecated "inset.sm kullan"
+  4: 16
 ```
 
 ### 6.6 Samples
@@ -455,7 +478,7 @@ value       = bindings            (* key "data.binding" ise *)
             | item ;              (* diğer her şey *)
 
 decl-value  = "{" entry { "," entry } [ "," ] "}" ;
-entry       = VAR [ ":" param-type ] [ "=" expr ] [ "key" plain-text ] ;
+entry       = VAR [ ":" param-type ] [ "range" plain-text ] [ "=" expr ] [ "key" plain-text ] ;
 bindings    = "{" [ binding { "," binding } [ "," ] ] "}" ;
 binding     = VAR "=" ( member-call | "?" ) ;
 event-decls = "[" [ event-decl { "," event-decl } [ "," ] ] "]" ;
@@ -465,7 +488,7 @@ repeat      = expr [ "as" VAR [ "," VAR ] ] [ "key" expr ] ;
 
 1. `value` alternatifini §7.4 seçer.
 2. Parser her declaration entry'sini tek `entry` production'ıyla okur; `data.binding` ve `events.custom` kendi production'larını kullanır. Her declaration key'inin kendi entry biçimini checker uygular ([04-state-data-contract.md](04-state-data-contract.md)).
-3. Bir entry'nin type'ı `=`, `key`, `,` ya da `}`'de biter. Bir type bir `tatom`'dan sonra sadece `|` ile devam eder; bu yüzden `key` bir union'ın içinde member olarak yazılabilir.
+3. Bir entry'nin type'ı `range`, `=`, `key`, `,` ya da `}`'de biter. Bir type bir `tatom`'dan sonra sadece `|` ile devam eder; bu yüzden `key` ve `range` bir union'ın içinde member olarak yazılabilir. `range` sadece arkasından bir TEXT geldiğinde keyword'dür; hangi key'de yazılabildiği ve anlamı [04-state-data-contract.md](04-state-data-contract.md) §1.2'dedir.
 4. Entry sırası, event listesi sırası ve binding sırası yazıldığı gibi saklanır.
 5. `repeat`'te `as` alias'ları adlandırır. `as $item` implicit eleman alias'ının, index konumundaki `$index` implicit index alias'ının aynısıdır; `as`'tan sonra başka bir VAR farklı bir alias adlandırır. Alias'ların anlamı ve görünürlüğü [03-things.md](03-things.md) §8.2'dedir.
 
@@ -477,6 +500,7 @@ state.history: { $document }
 events.custom: [submit, add-file: { file: file }]
 data.binding: { $messages = messages(sessionId: $sessionId) }
 structure.parameters: { $label: text, $size: sm | md | lg = md }
+structure.parameters: { $gap: var(space) = var(space.2), $columns: number range "1..12" = 2 }
 structure.each: $items as $item, $i key $item.id
 ```
 
@@ -557,7 +581,7 @@ head       = literal | text | VAR | "self" | "parent" | "event"
            | "@" NAME { "[" expr "]" }                    (* copy key'leri, §7.11 *)
            | "@{" expr "}"
            | NAME args                                    (* function çağrısı *)
-           | "var" "(" NAME "." ( NAME | INT ) ")"        (* design variable: collection.entry *)
+           | "var" "(" NAME "." epath ")"                 (* design variable: collection.entry-path, §6.5 *)
            | "(" expr ")" | list | record | match | "?" ;
 name-value = NAME "::" NAME | NAME { "." NAME } ;         (* qualified ad, symbol ya da path *)
 args       = "(" [ arg { "," arg } [ "," ] ] ")" ;
@@ -586,7 +610,7 @@ text       = TEXT | TEXT-HEAD expr { TEXT-MID expr } TEXT-TAIL ;
 3. **Pattern'lerde** built-in type adı olan küçük harfli bir kelime bir type testidir; diğer küçük harfli kelimeler symbol'dür. `none` literal'dir. Generic bir ad (`list`, `map`, `source`, `handle`, `stream`) pattern'de type argument'ı almaz ve her element type'ına uyar.
 4. **Function çağrıları** sadece konumsal argument alır. Bir function çağrısında `NAME ":"` D0108'dir.
 5. **Lambda'lar** sadece bir function çağrısının doğrudan argument'ı olarak yazılır (§7.9).
-6. **`var(…)`** tam olarak `collection.entry` alır; entry bir NAME ya da INT'tir (`var(space.4)`). Başka her biçim, bir `alias::` öneki dahil, D0102'dir. Type'ı ve atanabilirliği [05-expressions-types-functions.md](05-expressions-types-functions.md) §3.9'da, saklanması ve çözümlenmesi [04-state-data-contract.md](04-state-data-contract.md) §7'dedir.
+6. **`var(…)`** tam olarak bir collection adı, `.` ve bir entry path'i alır (§6.5): `var(space.4)`, `var(color.brand.primary)`, `var(space.inset.2)`. Başka her biçim, bir `alias::` öneki dahil, D0102'dir. Type'ı ve atanabilirliği [05-expressions-types-functions.md](05-expressions-types-functions.md) §3.9'da, saklanması ve çözümlenmesi [04-state-data-contract.md](04-state-data-contract.md) §7'dedir.
 
 ```
 geometry.size.height: match $size { sm: 28, md: 36, lg: 44 }
@@ -603,6 +627,7 @@ type       = tatom { "|" tatom } ;
 tatom      = tbase [ "?" ] ;
 tbase      = builtin [ "<" type { "," type } ">" ]
            | [ NAME "::" ] TYPENAME                       (* package, dependency ya da desen:: type'ı *)
+           | "var" "(" NAME ")"                          (* bir collection'ın token'ları *)
            | member
            | "{" [ NAME ":" type { "," NAME ":" type } [ "," ] ] "}"
            | "(" type ")"
@@ -621,6 +646,7 @@ member     = NAME ;                                       (* built-in olmayan k�
 3. Bir type'tan sonra `??` token'ı D0102'dir. `(T?)?` gibi iç içe optional'ların ve `T | none`'ın saklanan biçimi [05-expressions-types-functions.md](05-expressions-types-functions.md)'dedir.
 4. `action` bir built-in type adıdır, ama kaynakta hiçbir yerde yazılamaz (D2410). Tek kullanımı `data.schema`'daki handler değer type'ıdır ([06-behavior.md](06-behavior.md)).
 5. Type'ların anlamı, assignability ve `desen::` type'ları [05-expressions-types-functions.md](05-expressions-types-functions.md)'dedir.
+6. **`var(c)`** c collection'ının token'larının type'ıdır. Built-in bir type adı değil, ayrılmış `var` kelimesinden kurulan bir biçimdir; §4.3'ün donmuş listesi değişmez. Nerede yazılabildiği ve anlamı [05-expressions-types-functions.md](05-expressions-types-functions.md) §3.1, §3.4 ve §3.9'dadır.
 
 ### 6.12 Key biçimleri
 
@@ -672,8 +698,10 @@ Bir gövdenin türünü onu açan satır belirler. Sadece aşağıdaki satırlar
 | `renames` | `rename` |
 | `type X` ve `type X key f` | `tfield` |
 | `data …`, `action …` | `option` |
-| `variables …` | `axis` (sadece ilk satır), `ventry` |
-| per-mode bir `ventry` (`NAME` ya da `INT`, NL) | `mline` |
+| `variables …` | `axis` (sadece ilk satır), `meta`, `scope`, `group`, `ventry` |
+| `group …` | `meta` |
+| tek değerli bir `ventry` (`epath: item`) | `meta` |
+| per-mode bir `ventry` (`epath`, NL) | `meta`, `mline` |
 | `sample …` | `option` |
 | `thing …` | `argument`, `property`, `thing` |
 
@@ -771,7 +799,7 @@ Parser `toggle`'dan sonra bir `sum` okur. Arkasından `in` gelirse bir lvalue ok
    - bir declaration değerinde aynı entry adı iki kez;
    - bir üyede ya da sample'da aynı option iki kez;
    - bir type'ta aynı alan iki kez;
-   - bir collection'da aynı entry ya da aynı per-mode satırı iki kez;
+   - bir collection'da aynı entry, aynı per-mode satırı, aynı group ya da aynı scope path'i iki kez; bir gövdede aynı türden iki metadata satırı ya da aynı extension key'i;
    - aynı `uses` alias'ı iki kez;
    - bir record literal'de aynı key iki kez; noktalı ve text yazımı aynı key sayılır;
    - bir contract çağrısında ya da `invoke`'ta aynı adlı argument iki kez.
@@ -796,7 +824,7 @@ Parser `toggle`'dan sonra bir `sum` okur. Arkasından `in` gelirse bir lvalue ok
    - bir type, bir pattern.
 2. `?` sadece operand beklenen yerde hole'dur. Tam bir operand'dan sonra koşul operatörüdür: `c ? ? : ?` iki hole'lu bir koşuldur.
 3. Belge hole'u o konumda `{ op: hole }` olarak saklar. Hole'lu bir belge normal parse edilir ve yazılır. Checker her hole'u D6203 olarak bildirir; bu publish'i engeller. Hole'ların editor ve preview'daki davranışı [08-document-editor.md](08-document-editor.md)'dedir.
-4. **Boş gövdeler.** Gramerdeki her girintili gövde isteğe bağlıdır. Gövdesiz bir thing, type, üye, collection, per-mode entry ya da sample geçerlidir ve bozulmadan geri yazılır.
+4. **Boş gövdeler.** Gramerdeki her girintili gövde isteğe bağlıdır. Gövdesiz bir thing, type, üye, collection, group, entry ya da sample geçerlidir ve bozulmadan geri yazılır.
 5. Yer tutucu bir action (`pass` gibi) yoktur.
 
 ### 7.16 Parse hataları
@@ -831,6 +859,7 @@ Her construct'ın ve her belge node türünün bir ontology path'i vardır. Bir 
 | contract'ta `action x(…): T` | contract üyesi | `network.external` |
 | `variables c: T` | collection | `state.variables` |
 | `mode a: x \| y` | collection axis'i | `state.mode` |
+| `scope`, `group` ve metadata satırları | collection, group ve entry parçaları | `state.variables` |
 | `sample m` | sample | `data.schema.language.sample` |
 | yorum | note | `data.schema.language.note` |
 | `thing n` | Thing | `identity.name` (adı); `structure.children` (child olarak) |
@@ -850,6 +879,7 @@ Her construct'ın ve her belge node türünün bir ontology path'i vardır. Bir 
 | `bind T`; lvalue verilmiş bir bind leaf | entry type'ı; property | `state.binding` |
 | bağlı bir source'un `.value`'suna yazma | action | `state.synchronization` |
 | `var(c.e)` | `variable` ifadesi | `state.variables` |
+| type konumunda `var(c)` | `t-token` type node'u | `state.variables` |
 | `state.mode: {…}` | property | `state.mode` |
 | bir event key'i | property | event'in path'i |
 | `events.on.N`, `events.capture.E`, `events.listen.T.E` | property | `events.on`, `events.capture`, `events.listen` |
@@ -894,7 +924,7 @@ Her construct'ın ve her belge node türünün bir ontology path'i vardır. Bir 
 ## 9. Major içinde büyüme
 
 1. **Major 1 boyunca donmuş olanlar:** ifadede ayrılmış kelimeler, built-in type adları (§4.3), symbol member kuralları, escape kümesi E (§5.4), çakışan adlar (`back`, `url`, `else`) ve key'e göre okunan üç key (`data.binding`, `events.custom`, `structure.each`).
-2. Bir minor satır başı keyword'ü, connector, birim, escape ve punctuation'ı sadece yeni biçimin önceden parse hatası olduğu yerde ekler. Yeni engine type'ları sadece `desen::Name` olarak eklenir.
+2. Bir minor satır başı keyword'ü, connector, birim, escape ve punctuation'ı sadece yeni biçimin önceden parse hatası olduğu yerde ekler. Yeni engine type'ları sadece `desen::Name` olarak eklenir; ayrılmış bir kelimeden kurulan bir type biçimi (`var(c)`) built-in type adlarının listesini değiştirmez.
 3. **Action kelimeleri ve function adları** major 1'de tek bir namespace'tir. Hiçbir function bir action kelimesiyle aynı adı taşımaz; bir minor bir action kelimesini sadece o adda bir function yokken ekler.
 4. Yeni bir action kelimesi W önceden parse edilen tam iki metnin okunuşunu değiştirir: `W(…)` (bilinmeyen bir function, D2602) ve `W ? a : b` (test olarak bir symbol, D2303). İkisi de her zaman hataydı, bu yüzden geçerli hiçbir belge değişmez. Bu, 2. maddenin tek istisnasıdır.
 5. Operand'sız yeni bir action, önceden bir action slot'unda D2707 olan bir symbol olarak eklenir.

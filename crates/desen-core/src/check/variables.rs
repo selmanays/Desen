@@ -12,7 +12,7 @@ use super::types::Place;
 use super::{At, Checker, Cx, EventTy};
 use crate::syntax::SpanKind;
 use crate::syntax::document::{Collection, File, ModeValue, VarEntry};
-use crate::syntax::node::Node;
+use crate::syntax::node::{DeclEntry, Node};
 use crate::syntax::normal::for_each_child;
 use crate::types::{Type, TypeEnv};
 use crate::value::Value;
@@ -39,6 +39,20 @@ impl<'a> Checker<'a> {
             self.set_file(index);
             let base = format!("{}#{}", doc.path, collection.name);
             let ty = self.collection_type(collection, &base);
+            if let Some(scope) = &collection.scope {
+                self.identity = Some(format!("{base}/scope"));
+                for path in &scope.paths {
+                    if crate::schema::entry(path).is_none() {
+                        self.report("D2102", format!("`{path}` is not a schema path."), At::Scope(scope));
+                    } else if super::tokens::covered_by(path, &ty, self.types).is_empty() {
+                        self.report(
+                            "D2105",
+                            format!("No token line at or under `{path}` takes a `{ty}`, so this scope path has no effect."),
+                            At::Scope(scope),
+                        );
+                    }
+                }
+            }
             if let Some(axis) = &collection.axis {
                 self.identity = Some(format!("{base}/axis"));
                 for (at, mode) in axis.modes.iter().enumerate() {
@@ -113,6 +127,14 @@ impl<'a> Checker<'a> {
     /// item 3).
     fn collection_type(&mut self, collection: &'a Collection, base: &str) -> Type {
         self.identity = Some(format!("{base}/type"));
+        if super::tokens::limit(&collection.ty).is_some() {
+            self.report(
+                "D2203",
+                "A collection's type is a value type, not the tokens of another collection.",
+                At::Value(&collection.ty),
+            );
+            return Type::Any;
+        }
         let before = self.unresolved;
         let ty = self.written_type(&collection.ty, Place::Local);
         if self.unresolved == before && !self.storable(&ty) {
@@ -157,6 +179,76 @@ impl<'a> Checker<'a> {
             }
         }
         true
+    }
+
+    /// D2210 (02 §8.10): on a line that strict collections cover, the value
+    /// takes its value from their tokens only.
+    pub(super) fn strict(&mut self, key: &str, value: &Value, site: Option<super::Site>) {
+        let Some(model) = self.model else { return };
+        let strict: Vec<&str> = model
+            .policies(self.types)
+            .iter()
+            .filter(|p| p.strict && super::tokens::covers_line(&p.covered, key))
+            .map(|p| p.name.as_str())
+            .collect();
+        if strict.is_empty() {
+            return;
+        }
+        let limited = |name: &str| self.declared_limit(site, name).is_some_and(|c| strict.contains(&c));
+        if super::tokens::sourced(value, &|c| strict.contains(&c), &limited) {
+            return;
+        }
+        let names = strict.iter().map(|c| format!("`{c}`")).collect::<Vec<_>>().join(", ");
+        self.report(
+            "D2210",
+            format!("`{key}` is covered by the strict collection {names}; its value is one of their tokens."),
+            At::Value(value),
+        );
+    }
+
+    /// What a parameter takes (04 §1.2, 05 §3): a `var(c)` parameter the
+    /// tokens of `c` (D2406), a ranged one a constant in its range in every
+    /// mode (D3016).
+    pub(super) fn parameter_value(&mut self, decl: &DeclEntry, value: &Value, site: Option<super::Site>) {
+        // An unknown collection is D1104 at the type, and causes nothing more.
+        if let Some(collection) = decl.ty.as_ref().and_then(super::tokens::limit)
+            && self.model.is_some_and(|model| model.collection(collection).is_some())
+        {
+            let limited = |name: &str| self.declared_limit(site, name) == Some(collection);
+            if !super::tokens::sourced(value, &|c| c == collection, &limited) {
+                self.report(
+                    "D2406",
+                    format!("`${}` takes a token of `{collection}`: `var({collection}.…)`.", decl.name),
+                    At::Value(value),
+                );
+            }
+        }
+        let Some(text) = &decl.range else { return };
+        let Some(range) = parameter_range(text) else { return };
+        let values: Vec<&Value> = match value.as_node() {
+            Some(Node::Variable { collection, entry }) => self.variable_values(collection, entry),
+            _ if value.is_plain() => vec![value],
+            _ => Vec::new(),
+        };
+        if let Some(problem) = values.iter().find_map(|v| super::formats::range_error(&range, text, v)) {
+            self.report("D3016", format!("`${}`: {problem}.", decl.name), At::Value(value));
+        }
+    }
+
+    /// The collection the `var(c)` type of the declaration `$name` visible
+    /// at `site` names: the thing's own and its ancestors' declarations.
+    pub(super) fn declared_limit(&self, site: Option<super::Site>, name: &str) -> Option<&'a str> {
+        let site = site?;
+        let tree = self.model?.tree(site.tree)?;
+        let mut at = Some(site.thing);
+        while let Some(id) = at {
+            let info = tree.info(id)?;
+            if let Some(decl) = info.decls.iter().find(|d| &*d.name == name) {
+                return decl.entry.ty.as_ref().and_then(super::tokens::limit);
+            }
+            at = info.parent;
+        }
+        None
     }
 
     /// D2205: the per-mode form has one line per mode of the axis, in its
@@ -309,6 +401,14 @@ impl<'a> Checker<'a> {
         }
         out
     }
+}
+
+/// A parameter's range (04 §1.2): the clamping forms of schema/00 §13.1
+/// only, so a value outside it has a nearest value in it.
+pub(crate) fn parameter_range(text: &str) -> Option<super::formats::Range> {
+    let range = super::formats::parse_range(text)?;
+    let inclusive = |bound: Option<(f64, bool)>| bound.is_none_or(|(_, inclusive)| inclusive);
+    (inclusive(range.min) && inclusive(range.max) && !range.every).then_some(range)
 }
 
 /// Every `var(c.e)` inside a value.

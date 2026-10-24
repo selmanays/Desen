@@ -1379,6 +1379,9 @@ impl<'a> Checker<'a> {
                 continue;
             }
             self.expr(&member.value, Some(&expected), &cx);
+            if let Some(decl) = self.model.and_then(|m| m.root_params(t_index)).and_then(|d| d.get(*index)) {
+                self.parameter_value(decl.entry, &member.value, Some(site));
+            }
         }
         self.identity = Some(info.identity.clone());
         self.line = self.text.find(crate::syntax::SpanKind::Thing, thing);

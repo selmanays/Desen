@@ -205,7 +205,7 @@ pub(crate) fn node_buffers(node: &Node, name: &mut dyn FnMut(&Rc<str>) -> usize)
         | Node::Timer { .. }
         | Node::TOptional { .. }
         | Node::TBind { .. } => 0,
-        Node::Var { name: n } | Node::TSymbol { name: n } => name(n),
+        Node::Var { name: n } | Node::TSymbol { name: n } | Node::TToken { collection: n } => name(n),
         Node::Member { name: n, .. } | Node::StateOf { name: n, .. } | Node::Let { name: n, .. } => name(n),
         Node::Select { field, .. } => name(field),
         Node::Variable { collection, entry } => name(collection) + name(entry),
@@ -268,7 +268,8 @@ pub(crate) fn for_each_child(node: &Node, f: &mut dyn FnMut(&Value)) {
         | Node::Redo { .. }
         | Node::ClearHistory { .. }
         | Node::TNamed { .. }
-        | Node::TSymbol { .. } => {}
+        | Node::TSymbol { .. }
+        | Node::TToken { .. } => {}
         Node::Thing { keys: items, .. }
         | Node::Call { args: items, .. }
         | Node::List { items }
@@ -562,6 +563,7 @@ fn normalize_node(node: &Node) -> Value {
                         ty: norm_opt(&e.ty),
                         value: norm_opt(&e.value),
                         key: e.key.as_ref().map(|k| norm_key(k)),
+                        range: e.range.as_ref().map(|r| norm_key(r)),
                     })
                     .collect(),
             }
@@ -711,7 +713,29 @@ pub fn normalize_types(types: &TypeFile) -> TypeFile {
     }
 }
 
+fn norm_meta(meta: &super::document::TokenMeta) -> super::document::TokenMeta {
+    let member = |m: &Member| Member { value: normalize_value(&m.value), note: norm_line_note(&m.note) };
+    let mut extensions: Vec<(String, Member)> =
+        meta.extensions.iter().map(|(key, m)| (crate::unicode::nfc(key), member(m))).collect();
+    extensions.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
+    super::document::TokenMeta {
+        description: meta.description.as_ref().map(member),
+        deprecated: meta.deprecated.as_ref().map(member),
+        extensions,
+    }
+}
+
 pub fn normalize_collection(collection: &Collection) -> Collection {
+    let mut groups: Vec<super::document::Group> = collection
+        .groups
+        .iter()
+        .map(|g| super::document::Group {
+            path: g.path.clone(),
+            meta: norm_meta(&g.meta),
+            note: norm_note(&g.note),
+        })
+        .collect();
+    groups.sort_by(|a, b| a.path.cmp(&b.path));
     Collection {
         name: collection.name.clone(),
         ty: normalize_value(&collection.ty),
@@ -720,6 +744,14 @@ pub fn normalize_collection(collection: &Collection) -> Collection {
             modes: a.modes.clone(),
             note: norm_line_note(&a.note),
         }),
+        meta: norm_meta(&collection.meta),
+        scope: collection.scope.as_ref().map(|s| {
+            let mut paths = s.paths.clone();
+            paths.sort_by_key(|path| crate::schema::entry_index(path).unwrap_or(usize::MAX));
+            paths.dedup();
+            super::document::Scope { strict: s.strict, paths, note: norm_line_note(&s.note) }
+        }),
+        groups,
         entries: collection
             .entries
             .iter()
@@ -736,6 +768,7 @@ pub fn normalize_collection(collection: &Collection) -> Collection {
                         })
                         .collect()
                 }),
+                meta: norm_meta(&e.meta),
                 note: norm_note(&e.note),
             })
             .collect(),

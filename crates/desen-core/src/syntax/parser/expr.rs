@@ -382,7 +382,7 @@ impl Parser<'_> {
         Ok(value)
     }
 
-    fn check_dot(&self, dot: &Token) -> PResult<()> {
+    pub(super) fn check_dot(&self, dot: &Token) -> PResult<()> {
         if dot.space_before || dot.space_after {
             return Err(self.error("D0102", "Write a path without spaces next to `.`.", loc(dot)));
         }
@@ -805,12 +805,27 @@ impl Parser<'_> {
         }
         let dot = self.bump();
         self.check_dot(&dot)?;
-        let entry: Rc<str> = match &self.peek().tok {
-            Tok::Name(name) => name.clone(),
-            Tok::Number { int: true, text, .. } => text.clone(),
-            _ => return Err(malformed(self)),
-        };
-        self.bump();
+        // An entry path (02 §8.4): names joined by `.`, an INT allowed last.
+        let mut entry = String::new();
+        loop {
+            match &self.peek().tok {
+                Tok::Name(name) => entry.push_str(name),
+                Tok::Number { int: true, text, .. } => {
+                    entry.push_str(text);
+                    self.bump();
+                    break;
+                }
+                _ => return Err(malformed(self)),
+            }
+            self.bump();
+            if !self.at(Punct::Dot) {
+                break;
+            }
+            let dot = self.bump();
+            self.check_dot(&dot)?;
+            entry.push('.');
+        }
+        let entry: Rc<str> = Rc::from(entry.as_str());
         if !self.at(Punct::RParen) {
             return Err(malformed(self));
         }
@@ -1205,6 +1220,13 @@ impl Parser<'_> {
                     ));
                 }
                 self.bump();
+                if &*name == "var" && self.at(Punct::LParen) {
+                    // `var(c)`: the tokens of one collection (01 §6.11).
+                    self.bump();
+                    let (collection, _) = self.expect_name("a collection name")?;
+                    self.expect(Punct::RParen)?;
+                    return Ok(expr(Node::TToken { collection }));
+                }
                 if is_builtin_type(&name) {
                     let generic = super::expr::GENERIC_TYPES.contains(&&*name);
                     if !self.at(Punct::Lt) {
@@ -1266,6 +1288,12 @@ impl Parser<'_> {
             } else {
                 None
             };
+            let range = if self.at_word("range") && matches!(self.peek_n(1).tok, Tok::Text(_)) {
+                self.bump();
+                Some(self.plain_text()?)
+            } else {
+                None
+            };
             let value = if self.at(Punct::Assign) {
                 let assign = self.bump();
                 let value = self.expr()?;
@@ -1283,7 +1311,7 @@ impl Parser<'_> {
             if let Some((_, first)) = entries.iter().find(|(e, _)| e.name == name) {
                 return Err(self.duplicate("entry", &format!("${name}"), *first, loc(&name_token)));
             }
-            entries.push((DeclEntry { name, ty, value, key }, loc(&name_token)));
+            entries.push((DeclEntry { name, ty, range, value, key }, loc(&name_token)));
             if self.at(Punct::Comma) {
                 self.bump();
                 if self.at(Punct::RBrace) {
@@ -1341,7 +1369,10 @@ impl Parser<'_> {
             if let Some((_, first)) = entries.iter().find(|(e, _)| e.name == name) {
                 return Err(self.duplicate("entry", &format!("${name}"), *first, loc(&name_token)));
             }
-            entries.push((DeclEntry { name, ty: None, value: Some(value), key: None }, loc(&name_token)));
+            entries.push((
+                DeclEntry { name, ty: None, range: None, value: Some(value), key: None },
+                loc(&name_token),
+            ));
             if self.at(Punct::Comma) {
                 self.bump();
                 if self.at(Punct::RBrace) {

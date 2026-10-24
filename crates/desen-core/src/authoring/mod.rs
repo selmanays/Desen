@@ -551,7 +551,7 @@ impl Session {
             self.provenance.as_deref().ok_or_else(|| Error::new("no-document", "Open a document first."))?;
         let records = self.change_journal()?.unnamed_records();
         let after = written_value(&current.value).map_err(Error::unfit)?;
-        let findings = review(provenance, &after.package, &records);
+        let findings = review(provenance, &after.package, &records, self.scope.as_ref());
         Ok(review_json(&findings))
     }
 
@@ -663,6 +663,7 @@ impl Session {
                 &trace,
                 &candidate,
                 provenance,
+                self.scope.as_ref(),
             )?),
             _ => None,
         };

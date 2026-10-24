@@ -6,7 +6,7 @@ scope: core
 
 # Design Tokens
 
-Son güncelleme: 2026-10-24 · Durum: dil, denetim, çözümleme ve seçenekler uygulandı; düzenleme, setler, DTCG aktarımı ve App arayüzü planlı
+Son güncelleme: 2026-10-24 · Durum: dil, denetim, çözümleme, seçenekler, collection komutları, scope/strict, `var(c)` ve parametre aralıkları uygulandı; kalan editor işleri, DTCG aktarımı ve App arayüzü planlı
 
 Bir tasarım değeri adı olan bir değişkene bağlanabilir: renk, boyut, kenarlık veya font gibi. Bu belge token modelini ve onaylı planı anlatır; tamamlanma kanıtı değildir. Yön [token kararındadır](decisions/design-tokens.md), bugünkü destek [kapsamdadır](engine-scope.md).
 
@@ -34,7 +34,14 @@ appearance.border.width: var(border-width.thin)
 content.text.font: var(font.body)
 ```
 
-Aynı property literal bir değeri de bir token'ı da kabul eder; strict set yoksa hangisinin kullanılacağına tasarımcı karar verir. Strict set literal'i sınırlar (planlı; "Eksik ve planlı" madde 4).
+Aynı property literal bir değeri de bir token'ı da kabul eder; hangisinin kullanılacağına tasarımcı karar verir. Strict bir collection'ın kapsadığı satırda yalnız onun token'ları geçerlidir ([02](language/02-package.md) §8.10):
+
+```
+variables radius: length
+  scope strict appearance.border.radius
+  sm: 4
+  md: 8
+```
 
 ## Model
 
@@ -43,7 +50,7 @@ Aynı property literal bir değeri de bir token'ı da kabul eder; strict set yok
 3. **Referans saklanır.** Belge çözülmüş değeri değil `var(...)` referansını tutar. Token'ın değeri değişince onu kullanan her yer kendiliğinden güncellenir.
 4. **Çözümleme core'dadır.** Renderer ve shell token görmez; sadece çözülmüş değeri alır.
 5. **Mode'lar.** Bir token'ın değeri mode'a göre değişebilir: light, dark, brand. Referans değişmez; mode `state.mode` ile seçilir ([04](language/04-state-data-contract.md) §7).
-6. **Seçenek modeli.** Engine bir property için seçenek üretirken type'ı uyan token'ları da sunar. Tasarımcı arayüzü ve AI agent aynı listeyi görür ([agent.md](agent.md)).
+6. **Seçenek modeli.** Engine bir property için seçenek üretirken type'ı uyan token'ları da sunar; `scope`'u olan collection'ınkileri yalnız kapsadığı satırlarda, strict satırda yalnız strict token'ları, `var(c)` parametrede yalnız c'ninkileri. Tasarımcı arayüzü ve AI agent aynı listeyi görür ([agent.md](agent.md)).
 7. **Kanonik kaynak `.dsn`.** Token'lar package'ın `variables/*.dsn` dosyalarında Desen diliyle tanımlanır ([02](language/02-package.md) §8). DTCG yalnız içe ve dışa aktarım biçimidir.
 
 ## DTCG uyumu (planlı)
@@ -58,17 +65,21 @@ Bu bölüm yapılacak işi anlatır; bugün DTCG içe/dışa aktarımı yoktur. 
 - `var(c.e)` type kontrolü ve D1104; bir mode'daki değeri satırın aralığı dışında kalan `var()` D2108'dir ve seçeneklerde sunulmaz.
 - Runtime'da mode'a göre çözümleme; canvas `scope.modes` dahil. Bir thing'in kendi `state.mode`'undaki `var()` parent'ın mode'larında çözülür. `var()` döngüsü sonsuz özyinelemeye girmez: okuyan satır başarısız bir ifade gibi D2201 ile başarısız olur ([08](language/08-document-editor.md) §9.1).
 - Border ve typography composite record satırları; `list<Shadow>` shadow token'ları.
-- `options` ve `value-controls` içinde type'ı uyan token adayları.
+- `options` ve `value-controls` içinde type'ı uyan token adayları; belge sürümü başına tek token dizininden type, scope, strict ve `var(c)`'ye göre süzülür. Strict satır ve `var(c)` argument'ı serbest literal girişi almaz.
+- Entry path'leri (`var(color.brand.primary)`), collection, group ve entry metadata'sı (`description`, `deprecated`, `extension`), `group` satırları; canonical sıra, satır identity'leri ve `desen::` belge type'ları ([02](language/02-package.md) §8.4, §8.11).
+- `scope [strict]` satırı: kapsam `data.schema` sütunlarından türer (D2102, D2105); strict satırda token olmayan değer D2210'dur ([02](language/02-package.md) §8.10).
+- `var(c)` parametre type'ı (literal argument D2406; bilinmeyen collection D1104; contract, type dosyası ve custom event payload'unda D4004) ve `range "R"` parametre aralığı (D3016, D3017, D3110); hesaplanan argument runtime'da argument sınırında aralığa clamp edilir ([04](language/04-state-data-contract.md) §1.2).
+- Genel collection komutları: `create` kind `collection`; type, axis (yeni mode ilk mode'un değerini kopyalar), scope, metadata, group, entry ve mode değeri için `set`/`remove`; `delete`; collection ve entry `rename`'i her `var()`'ı yeniden yazar; entry'yi aynı collection'da `before`/`after` ile taşıyan `move`; `state.mode` için bildirilmiş axis'lerin mode'larını sunan `modes` seçenekleri ([08](language/08-document-editor.md) §8.3, §8.6).
+- Agent politikası: kapsamlı oturum tabanın token politikasını açılışta bir kez okur ve onu zayıflatan adayı her modda `policy-weakened` ile reddeder; oturumun kurduğu collection ve parametreler serbesttir; collection type'ı adlandırılmış type'lar açılarak karşılaştırıldığı için tanımı değişen bir adlandırılmış type da yakalanır. Kapsamlı oturumun review'u literal tasarım değerini engelleyici `token-literal` ile bildirir ([yazarlık API'si](authoring-api.md#çalışma-kapsamı)).
 
 ## Eksik ve planlı
 
 1. **Dependency axis'leri.** Checker vendor edilmiş collection'ları görmez; dependency'si olan package'ta D2207/D2208 bu yüzden üretilmez.
-2. **Düzenleme komutları.** Collection, entry ve mode yaratma, düzenleme ve yeniden adlandırma genel editor komutlarıyla gelir ([08](language/08-document-editor.md) §8).
-3. **Metadata ve gruplar.** Token açıklaması ve grupları.
-4. **Setler ve aralıklar.** Bir collection hangi ontology path'lerine hizmet ettiğini ve strict olup olmadığını kendi authored satırlarıyla söyler. Strict set bir property'yi kapsıyorsa seçenekler yalnız o token'ları sunar; literal değer tanı üretir. Template parametreleri bir collection'la veya aralıkla sınırlanabilir. Engine collection adına anlam vermez ve varsayılan katalog uydurmaz.
-5. **DTCG içe/dışa aktarım.** Yukarıdaki eşlemeyle authoring API ve CLI üzerinden.
-6. **App token modalı.** Figma Variables paneline benzeyen sıradan bir Desen tasarımıdır; collection, entry ve mode'ları genel editor komutlarıyla düzenler. API, kalıcılık veya binding ayrıntısı tasarıma sızmaz.
-7. **Agent.** Boş projede (`new` modu) agent önce renk, boşluk, radius ve tipografi başlangıç collection'larını authored değer olarak kurar. Mevcut projede var olan collection'ları kullanır; eksik bir değer için mevcut bir collection'a yeni token entry'si ya da yeni bir collection ekleyebilir (tek `WorkScope` politikasının izinli `additions` türleri). Kapsam dışındaki mevcut entry'leri değiştirmez; tabandaki politikayı hiçbir modda zayıflatmaz (`policy-weakened`). Rastgele literal üretmez, parametrelerde token referansı kullanır ([ortak agent hattı](decisions/shared-agent-pipeline.md)).
+2. **Kalan editor işleri.** Scope path seçenekleri ve `outline`'da yeni collection alanları (scope, metadata, group'lar).
+3. **Kalan denetimler.** `state.persistence` hedefinde `var(c)` için D2410.
+4. **DTCG içe/dışa aktarım.** Yukarıdaki eşlemeyle authoring API ve CLI üzerinden.
+5. **App token modalı.** Figma Variables paneline benzeyen sıradan bir Desen tasarımıdır; collection, entry ve mode'ları genel editor komutlarıyla düzenler. API, kalıcılık veya binding ayrıntısı tasarıma sızmaz.
+6. **Agent.** Boş projede (`new` modu) agent önce renk, boşluk, radius ve tipografi başlangıç collection'larını strict scope ile authored değer olarak kurar; framework rehberi bunu söyler, politika ve review yaptırımı uygulandı (yukarıda). App backend'in aynı hatta bağlanması planlıdır. Mevcut projede var olan collection'ları kullanır; eksik bir değer için mevcut bir collection'a yeni token entry'si ya da yeni bir collection ekleyebilir (tek `WorkScope` politikasının izinli `additions` türleri). Kapsam dışındaki mevcut entry'leri değiştirmez; tabandaki politikayı hiçbir modda zayıflatmaz (`policy-weakened`). Rastgele literal üretmez, parametrelerde token referansı kullanır ([ortak agent hattı](decisions/shared-agent-pipeline.md)).
 
 ## Sonraya kalanlar
 

@@ -490,6 +490,7 @@ fn property_value(rng: &mut Rng, key: &str) -> Value {
                         let t = type_value(rng, 0);
                         if rng.chance(20) { expr(Node::TBind { ty: t }) } else { t }
                     }),
+                    range: None,
                     value: rng.chance(60).then(|| some_expr(rng, 1)),
                     key: rng.chance(20).then(|| text(rng)),
                 })
@@ -527,6 +528,7 @@ fn thing(rng: &mut Rng, things: &mut Vec<Thing>, level: usize) -> ThingId {
         let entries = vec![DeclEntry {
             name: Rc::from("m"),
             ty: None,
+            range: None,
             value: Some(expr(Node::MemberCall {
                 member: Rc::from("messages"),
                 args: vec![(Rc::from("id"), expr(Node::Var { name: Rc::from("a") }))],
@@ -609,6 +611,7 @@ fn variables_file(rng: &mut Rng) -> File {
                     name: format!("e{i}"),
                     value: expression(rng, 1),
                     modes: None,
+                    meta: Default::default(),
                     note: Some(Note { before: comments(rng), after: None, end: Vec::new() }),
                 }
             } else {
@@ -620,6 +623,7 @@ fn variables_file(rng: &mut Rng) -> File {
                         value: literal(rng),
                         note: line_note(rng),
                     }]),
+                    meta: Default::default(),
                     note: note(rng),
                 }
             }
@@ -633,6 +637,9 @@ fn variables_file(rng: &mut Rng) -> File {
             modes: vec!["light".into(), "dark".into()],
             note: line_note(rng),
         }),
+        meta: Default::default(),
+        scope: None,
+        groups: Vec::new(),
         entries,
         note: note(rng),
         file: None,

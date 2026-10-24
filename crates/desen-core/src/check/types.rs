@@ -192,6 +192,31 @@ impl Checker<'_> {
                 }
                 ty
             }
+            Node::TToken { collection } => {
+                // `var(c)` reads as the collection's type (05 §3.1); the
+                // contract and type files hold data types only.
+                if matches!(place, Place::Contract | Place::TypeFile | Place::Payload) {
+                    self.report(
+                        "D4004",
+                        format!("`var({collection})` names tokens, which are not data; it stands only where a parameter, state or let is typed."),
+                        At::Value(value),
+                    );
+                    return Type::Any;
+                }
+                match self.model.and_then(|model| model.collection(collection)) {
+                    Some(found) => super::tokens::collection_type(found).unwrap_or(Type::Any),
+                    None => {
+                        if !self.model.is_some_and(|model| model.variables_unparsed) {
+                            self.report(
+                                "D1104",
+                                format!("No collection `{collection}` exists in this package."),
+                                At::Value(value),
+                            );
+                        }
+                        Type::Any
+                    }
+                }
+            }
             Node::TSymbol { name } => {
                 if self.bad_member_name(name) {
                     self.report("D1005", format!("`{name}` cannot be a symbol member."), At::Value(value));

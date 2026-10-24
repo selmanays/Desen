@@ -75,16 +75,23 @@ pub struct Finding {
 pub struct Provenance {
     baseline: Rc<Package>,
     moves: IdentityMap,
+    /// The baseline's token policy, read once and shared.
+    policy: Rc<std::cell::OnceCell<super::scope::Policy>>,
 }
 
 impl Provenance {
     /// A baseline no accepted edit has moved yet.
     pub fn new(baseline: Package) -> Self {
-        Provenance { baseline: Rc::new(baseline), moves: IdentityMap::default() }
+        Provenance { baseline: Rc::new(baseline), moves: IdentityMap::default(), policy: Rc::default() }
     }
 
     pub fn baseline(&self) -> &Package {
         &self.baseline
+    }
+
+    /// The token policy of the baseline (shared agent pipeline item 5).
+    pub(super) fn policy(&self) -> &super::scope::Policy {
+        self.policy.get_or_init(|| super::scope::Policy::of(&self.baseline))
     }
 
     /// This provenance once one more accepted edit, which moved identities
@@ -92,7 +99,7 @@ impl Provenance {
     pub(crate) fn followed(&self, moves: &IdentityMap) -> Provenance {
         let mut followed = self.moves.clone();
         followed.then(moves);
-        Provenance { baseline: self.baseline.clone(), moves: followed }
+        Provenance { baseline: self.baseline.clone(), moves: followed, policy: self.policy.clone() }
     }
 
     /// Where the baseline node `identity` is now; `None` once an accepted
@@ -144,11 +151,96 @@ fn file_node(file: &str) -> Option<String> {
 /// Reviews the change from `provenance`'s baseline to `after` made by
 /// `commands`, the accepted `desen::Command` records it judges in order:
 /// `unnamed-add` reads each of them.
-pub fn review(provenance: &Provenance, after: &Package, commands: &[Value]) -> Vec<Finding> {
+pub fn review(
+    provenance: &Provenance,
+    after: &Package,
+    commands: &[Value],
+    scope: Option<&super::scope::WorkScope>,
+) -> Vec<Finding> {
     let mut findings = unnamed(commands);
     findings.extend(spread(provenance, after));
     findings.extend(structures(provenance, after));
+    if let Some(scope) = scope {
+        findings.extend(literals(provenance, after, scope));
+    }
     findings
+}
+
+/// Whether a line value writes a constant where a token could stand: the
+/// value, a `?:` branch or a `match` arm that is a literal, not `none` and
+/// not `var()`.
+fn constant_at_value(value: &Value) -> bool {
+    use crate::syntax::node::Node as N;
+    match value {
+        Value::None => false,
+        Value::Expr(node) => match &**node {
+            N::Variable { .. } => false,
+            N::Unary { operand, .. } => constant_at_value(operand),
+            N::Cond { then, otherwise, .. } => constant_at_value(then) || constant_at_value(otherwise),
+            N::Match { arms, .. } => arms.iter().any(|arm| constant_at_value(&arm.value)),
+            _ => false,
+        },
+        other => other.is_plain(),
+    }
+}
+
+/// `token-literal` (plan A): with a work scope, a property line whose
+/// source differs from its baseline line and that writes a constant at a
+/// value position, when a collection's scope covers the line or, in new
+/// work, the line is of the design-value class derived from `data.schema`
+/// ([`crate::check::tokens::token_class`]).
+fn literals(provenance: &Provenance, after: &Package, scope: &super::scope::WorkScope) -> Vec<Finding> {
+    let class = crate::check::tokens::token_class();
+    let types = crate::check::package_types(after);
+    let scoped: Vec<BTreeSet<&'static str>> = after
+        .variables
+        .values()
+        .filter_map(|c| {
+            let ty = crate::check::tokens::collection_type(c)?;
+            Some(crate::check::tokens::covered(c.scope.as_ref()?, &ty, &types))
+        })
+        .collect();
+    let baseline = provenance.baseline();
+    let images: BTreeMap<String, String> = baseline
+        .source_trees()
+        .flat_map(|(file, tree)| walk(&file, tree))
+        .filter_map(|(_, _, identity)| Some((provenance.image(&identity)?, identity)))
+        .collect();
+    let mut out = Vec::new();
+    for (file, tree) in after.source_trees() {
+        for (id, _, identity) in walk(&file, tree) {
+            let Some(thing) = tree.get(id) else { continue };
+            for (key, member) in &thing.properties {
+                if !constant_at_value(&member.value) {
+                    continue;
+                }
+                let covered = scoped.iter().any(|covered| crate::check::tokens::covers_line(covered, key));
+                let new_work = scope.mode == super::scope::ScopeMode::New && class.contains(&key.as_str());
+                if !(covered || new_work) {
+                    continue;
+                }
+                let line = format!("{identity}@{}", crate::syntax::identity::escape(key));
+                let before = images
+                    .get(&identity)
+                    .map(|was| format!("{was}@{}", crate::syntax::identity::escape(key)));
+                let unchanged =
+                    before.is_some_and(|was| line_source(baseline, &was) == line_source(after, &line));
+                if unchanged {
+                    continue;
+                }
+                out.push(Finding {
+                    code: "token-literal",
+                    identity: Some(line),
+                    related: Vec::new(),
+                    message: format!(
+                        "`{key}` writes a literal design value; use a token of a collection (`var(c.e)`)."
+                    ),
+                    blocking: true,
+                });
+            }
+        }
+    }
+    out
 }
 
 fn word(record: &Record, field: &str) -> Option<String> {

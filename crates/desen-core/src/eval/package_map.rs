@@ -20,8 +20,8 @@ use std::rc::{Rc, Weak};
 use crate::base::archive::is_valid_path;
 use crate::syntax::document::{
     Asset, AssetFormat, Axis, CanvasPlacement, Collection, Content, Contract, DesignPage, Field, FileNote,
-    LineNote, Manifest, Member, MemberDecl, ModeValue, Note, Package, Param, Rename, Sample, Section, Thing,
-    ThingId, ThingTree, TypeDecl, TypeFile, Use, VarEntry,
+    Group, LineNote, Manifest, Member, MemberDecl, ModeValue, Note, Package, Param, Rename, Sample, Scope,
+    Section, Thing, ThingId, ThingTree, TokenMeta, TypeDecl, TypeFile, Use, VarEntry,
 };
 use crate::syntax::folder::{Folder, Vendored};
 use crate::syntax::lexer::{is_name, is_pin};
@@ -298,15 +298,44 @@ fn axis(axis: &Axis) -> Value {
     record(vec![("name", text(&axis.name)), ("modes", texts(&axis.modes)), ("note", line_note(&axis.note))])
 }
 
+/// A collection's, group's or entry's metadata fields (02 §8.11).
+fn meta_fields(meta: &TokenMeta) -> [(&'static str, Value); 3] {
+    [
+        ("description", meta.description.as_ref().map_or(Value::None, member)),
+        ("deprecated", meta.deprecated.as_ref().map_or(Value::None, member)),
+        ("extensions", members(&meta.extensions)),
+    ]
+}
+
 fn collection(collection: &Collection) -> Value {
-    record(vec![
+    let mut fields = vec![
         ("name", text(&collection.name)),
         ("type", collection.ty.clone()),
         ("axis", collection.axis.as_ref().map_or(Value::None, axis)),
         ("entries", list(&collection.entries, var_entry)),
         ("note", note(&collection.note)),
         ("file", file_note(&collection.file)),
-    ])
+    ];
+    fields.extend(meta_fields(&collection.meta));
+    fields.push(("groups", list(&collection.groups, group)));
+    fields.push((
+        "scope",
+        collection.scope.as_ref().map_or(Value::None, |scope| {
+            record(vec![
+                ("strict", Value::Boolean(scope.strict)),
+                ("paths", texts(&scope.paths)),
+                ("note", line_note(&scope.note)),
+            ])
+        }),
+    ));
+    record(fields)
+}
+
+fn group(group: &Group) -> Value {
+    let mut fields = vec![("path", text(&group.path))];
+    fields.extend(meta_fields(&group.meta));
+    fields.push(("note", note(&group.note)));
+    record(fields)
 }
 
 fn mode_value(mode: &ModeValue) -> Value {
@@ -323,12 +352,14 @@ fn sample(sample: &Sample) -> Value {
 }
 
 fn var_entry(entry: &VarEntry) -> Value {
-    record(vec![
+    let mut fields = vec![
         ("name", text(&entry.name)),
         ("value", entry.value.clone()),
         ("modes", entry.modes.as_ref().map_or(Value::None, |modes| list(modes, mode_value))),
         ("note", note(&entry.note)),
-    ])
+    ];
+    fields.extend(meta_fields(&entry.meta));
+    record(fields)
 }
 
 fn member(member: &Member) -> Value {
@@ -743,16 +774,54 @@ fn read_param(value: &Value, at: At<'_>) -> Read<Param> {
     Ok(Param { name: text_field(r, "name", at)?, ty: any(r, "type") })
 }
 
+/// Metadata fields; a record without them has none.
+fn read_meta(r: &Record, at: At<'_>) -> Read<TokenMeta> {
+    let one = |name: &str| optional(r, name).map(|v| read_member(v, at.field(name))).transpose();
+    Ok(TokenMeta {
+        description: one("description")?,
+        deprecated: one("deprecated")?,
+        extensions: if optional(r, "extensions").is_some() {
+            map_field(r, "extensions", at, read_member)?
+        } else {
+            Vec::new()
+        },
+    })
+}
+
 fn read_collection(value: &Value, at: At<'_>) -> Read<Collection> {
     let r = fields(value, at)?;
+    let scope = match optional(r, "scope") {
+        None => None,
+        Some(scope) => {
+            let at = at.field("scope");
+            let s = fields(scope, at)?;
+            Some(Scope {
+                strict: matches!(s.get("strict"), Some(Value::Boolean(true))),
+                paths: texts_field(s, "paths", at)?,
+                note: read_line_note(s, at)?,
+            })
+        }
+    };
     Ok(Collection {
         name: text_field(r, "name", at)?,
         ty: any(r, "type"),
         axis: optional(r, "axis").map(|v| read_axis(v, at.field("axis"))).transpose()?,
+        meta: read_meta(r, at)?,
+        scope,
+        groups: if optional(r, "groups").is_some() {
+            list_field(r, "groups", at, read_group)?
+        } else {
+            Vec::new()
+        },
         entries: list_field(r, "entries", at, read_var_entry)?,
         note: read_note(r, at)?,
         file: read_file_note(r, at)?,
     })
+}
+
+fn read_group(value: &Value, at: At<'_>) -> Read<Group> {
+    let r = fields(value, at)?;
+    Ok(Group { path: text_field(r, "path", at)?, meta: read_meta(r, at)?, note: read_note(r, at)? })
 }
 
 fn read_axis(value: &Value, at: At<'_>) -> Read<Axis> {
@@ -770,7 +839,13 @@ fn read_var_entry(value: &Value, at: At<'_>) -> Read<VarEntry> {
         None => None,
         Some(_) => Some(list_field(r, "modes", at, read_mode_value)?),
     };
-    Ok(VarEntry { name: text_field(r, "name", at)?, value: any(r, "value"), modes, note: read_note(r, at)? })
+    Ok(VarEntry {
+        name: text_field(r, "name", at)?,
+        value: any(r, "value"),
+        modes,
+        meta: read_meta(r, at)?,
+        note: read_note(r, at)?,
+    })
 }
 
 fn read_mode_value(value: &Value, at: At<'_>) -> Read<ModeValue> {

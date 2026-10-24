@@ -8,9 +8,9 @@ use std::rc::Rc;
 
 use super::BoxedDiagnostic;
 use super::document::{
-    Axis, CanvasPlacement, Collection, Contract, DesignPage, Field, File, FileKind, FileNote, LineNote,
-    Manifest, Member, MemberDecl, ModeValue, Note, Param, Rename, Sample, Section, Thing, ThingId, ThingTree,
-    TypeDecl, TypeFile, Use, VarEntry,
+    Axis, CanvasPlacement, Collection, Contract, DesignPage, Field, File, FileKind, FileNote, Group,
+    LineNote, Manifest, Member, MemberDecl, ModeValue, Note, Param, Rename, Sample, Scope, Section, Thing,
+    ThingId, ThingTree, TokenMeta, TypeDecl, TypeFile, Use, VarEntry,
 };
 use super::lexer::{self, Lexed, MAX_NESTING, Mode, Pos, Punct, Tok, Token};
 use super::notes::Notes;
@@ -851,13 +851,25 @@ impl<'a> Parser<'a> {
         self.check_depth(&ty, &head)?;
         let after = self.end_line(Some(head.start.col - 1))?;
         let mut axis: Option<Axis> = None;
+        let mut meta = TokenMeta::default();
+        let mut metas: Vec<(String, Location)> = Vec::new();
+        let mut scope: Option<Scope> = None;
+        let mut groups: Vec<(Group, Location)> = Vec::new();
         let mut entries: Vec<(VarEntry, Location)> = Vec::new();
         self.body(|p| {
             let line = p.peek().clone();
             let is_axis =
                 p.at_word("mode") && matches!(p.peek_n(1).tok, Tok::Name(_)) && p.at_n(2, Punct::Colon);
+            let late = |p: &Self, what: &str| {
+                p.error("D0105", format!("The {what} comes before the entries of a collection."), loc(&line))
+            };
             if is_axis {
-                if axis.is_some() || !entries.is_empty() {
+                if axis.is_some()
+                    || !metas.is_empty()
+                    || scope.is_some()
+                    || !groups.is_empty()
+                    || !entries.is_empty()
+                {
                     return Err(p.error(
                         "D0105",
                         "The `mode` line is the first line of a collection.",
@@ -865,6 +877,34 @@ impl<'a> Parser<'a> {
                     ));
                 }
                 axis = Some(p.axis()?);
+                return Ok(());
+            }
+            if p.at_meta() {
+                if !entries.is_empty() {
+                    return Err(late(p, "metadata"));
+                }
+                return p.meta_line(&mut meta, &mut metas);
+            }
+            if p.at_word("scope") && matches!(p.peek_n(1).tok, Tok::Name(_)) {
+                if scope.is_some() || !entries.is_empty() {
+                    return Err(p.error(
+                        "D0105",
+                        "A collection has one `scope` line, before its entries.",
+                        loc(&line),
+                    ));
+                }
+                scope = Some(p.scope_line()?);
+                return Ok(());
+            }
+            if p.at_word("group") && matches!(p.peek_n(1).tok, Tok::Name(_)) {
+                if !entries.is_empty() {
+                    return Err(late(p, "`group` line"));
+                }
+                let group = p.group_line()?;
+                if let Some((_, first)) = groups.iter().find(|(g, _)| g.path == group.path) {
+                    return Err(p.duplicate("group", &group.path, *first, loc(&line)));
+                }
+                groups.push((group, loc(&line)));
                 return Ok(());
             }
             let entry = p.variable_entry()?;
@@ -877,10 +917,15 @@ impl<'a> Parser<'a> {
         let end = self.notes.close();
         self.finish_single(FileKind::Variables)?;
         let tail = self.notes.tail();
+        let mut groups: Vec<Group> = groups.into_iter().map(|(g, _)| g).collect();
+        groups.sort_by(|a, b| a.path.cmp(&b.path));
         Ok(File::Variables(Collection {
             name: name.to_string(),
             ty,
             axis,
+            meta,
+            scope,
+            groups,
             entries: entries.into_iter().map(|(e, _)| e).collect(),
             note: note(before, after, end),
             file: file_note(head_notes, tail),
@@ -901,32 +946,202 @@ impl<'a> Parser<'a> {
         Ok(Axis { name: name.to_string(), modes, note: line_note(before, after) })
     }
 
-    fn variable_entry(&mut self) -> PResult<VarEntry> {
-        let line = self.peek().clone();
-        let name = match &line.tok {
-            Tok::Name(name) => name.to_string(),
-            Tok::Number { int: true, text, .. } => text.to_string(),
-            _ => {
-                return Err(self.error(
-                    "D0105",
-                    "A collection's body holds entries named by a name or an integer.",
-                    loc(&line),
-                ));
+    /// A metadata line starts here (02 §8.11): `description TEXT`,
+    /// `deprecated true|false|TEXT` or `extension TEXT:`. The same word
+    /// followed by `:` or `.` starts an entry, as `mode` does (01 §6.5).
+    fn at_meta(&self) -> bool {
+        let next = &self.peek_n(1).tok;
+        match self.word_at(0) {
+            Some("description") => matches!(next, Tok::Text(_)),
+            Some("deprecated") => {
+                matches!(next, Tok::Text(_))
+                    || matches!(next, Tok::Name(word) if matches!(&**word, "true" | "false"))
             }
+            Some("extension") => matches!(next, Tok::Text(_)),
+            _ => false,
+        }
+    }
+
+    /// One metadata line into `meta`; a second line of one kind, or of one
+    /// extension key, is D0106.
+    fn meta_line(&mut self, meta: &mut TokenMeta, seen: &mut Vec<(String, Location)>) -> PResult<()> {
+        let head = self.peek().clone();
+        let before = self.notes.take_before();
+        let word = self.word_at(0).unwrap_or_default().to_string();
+        self.bump();
+        let value_token = self.bump();
+        let value = match &value_token.tok {
+            Tok::Text(text) => Value::Text(text.clone()),
+            Tok::Name(word) if &**word == "true" => Value::Boolean(true),
+            Tok::Name(word) if &**word == "false" => Value::Boolean(false),
+            _ => return Err(self.unexpected("a metadata value")),
         };
+        let (label, extension) = if word == "extension" {
+            let Value::Text(key) = &value else { return Err(self.unexpected("an extension key")) };
+            self.expect(Punct::Colon)?;
+            let item = self.item()?;
+            self.check_depth(&item, &head)?;
+            if !item.is_plain() {
+                return Err(self.error("D0105", "An extension value is a plain constant.", loc(&head)));
+            }
+            (format!("extension \"{key}\""), Some((crate::unicode::nfc(key), item)))
+        } else {
+            (word.clone(), None)
+        };
+        if let Some((_, first)) = seen.iter().find(|(l, _)| *l == label) {
+            return Err(self.duplicate_line("metadata line", &label, *first, &head));
+        }
+        seen.push((label, loc(&head)));
+        let after = self.end_line(None)?;
+        let note = line_note(before, after);
+        match (word.as_str(), extension) {
+            ("description", _) => meta.description = Some(Member { value, note }),
+            ("deprecated", _) => meta.deprecated = Some(Member { value, note }),
+            (_, Some((key, item))) => {
+                let at = meta.extensions.partition_point(|(k, _)| k.as_bytes() < key.as_bytes());
+                meta.extensions.insert(at, (key, Member { value: item, note }));
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// `scope [strict] path { , path }` (02 §8.10). A path has two or more
+    /// NAMEs, so `strict` is never one.
+    fn scope_line(&mut self) -> PResult<Scope> {
         let before = self.notes.take_before();
         self.bump();
+        let strict = self.at_word("strict") && !self.at_n(1, Punct::Dot);
+        if strict {
+            self.bump();
+        }
+        let mut paths = Vec::new();
+        loop {
+            let start = self.peek().clone();
+            let path = self.dotted_names()?;
+            if !path.contains('.') {
+                return Err(self.error("D0102", "A scope path names a schema path.", loc(&start)));
+            }
+            if paths.contains(&path) {
+                return Err(self.error(
+                    "D0106",
+                    format!("The scope path `{path}` is written twice."),
+                    loc(&start),
+                ));
+            }
+            paths.push(path);
+            if !self.at(Punct::Comma) {
+                break;
+            }
+            self.bump();
+        }
+        let after = self.end_line(None)?;
+        paths.sort_by_key(|path| crate::schema::entry_index(path).unwrap_or(usize::MAX));
+        Ok(Scope { strict, paths, note: line_note(before, after) })
+    }
+
+    /// NAMEs joined by `.` without spaces, an INT allowed last when
+    /// `int_last`.
+    fn dotted(&mut self, int_last: bool) -> PResult<String> {
+        let start = self.peek().clone();
+        let mut out = match &start.tok {
+            Tok::Name(name) => name.to_string(),
+            Tok::Number { int: true, text, .. } if int_last => {
+                self.bump();
+                return Ok(text.to_string());
+            }
+            _ => return Err(self.unexpected("a name")),
+        };
+        self.bump();
+        while self.at(Punct::Dot) {
+            let dot = self.bump();
+            self.check_dot(&dot)?;
+            match self.peek().tok.clone() {
+                Tok::Name(name) => {
+                    self.bump();
+                    out.push('.');
+                    out.push_str(&name);
+                }
+                Tok::Number { int: true, text, .. } if int_last => {
+                    self.bump();
+                    out.push('.');
+                    out.push_str(&text);
+                    break;
+                }
+                _ => return Err(self.unexpected("a name after `.`")),
+            }
+        }
+        Ok(out)
+    }
+
+    fn dotted_names(&mut self) -> PResult<String> {
+        self.dotted(false)
+    }
+
+    /// `group path` and its metadata body (02 §8.11).
+    fn group_line(&mut self) -> PResult<Group> {
+        let head = self.peek().clone();
+        let before = self.notes.take_before();
+        self.bump();
+        let path = self.dotted_names()?;
+        let after = self.end_line(Some(head.start.col - 1))?;
+        let mut meta = TokenMeta::default();
+        let mut seen = Vec::new();
+        self.body(|p| {
+            if !p.at_meta() {
+                return Err(p.error("D0105", "A group's body holds metadata lines.", loc(p.peek())));
+            }
+            p.meta_line(&mut meta, &mut seen)
+        })?;
+        let end = self.notes.close();
+        Ok(Group { path, meta, note: note(before, after, end) })
+    }
+
+    fn variable_entry(&mut self) -> PResult<VarEntry> {
+        let line = self.peek().clone();
+        if !matches!(&line.tok, Tok::Name(_) | Tok::Number { int: true, .. }) {
+            return Err(self.error(
+                "D0105",
+                "A collection's body holds entries named by an entry path.",
+                loc(&line),
+            ));
+        }
+        let before = self.notes.take_before();
+        let name = self.dotted(true)?;
+        let mut meta = TokenMeta::default();
+        let mut seen = Vec::new();
         if self.at(Punct::Colon) {
             self.bump();
             let value = self.item()?;
             self.check_depth(&value, &line)?;
-            let after = self.end_line(None)?;
-            return Ok(VarEntry { name, value, modes: None, note: note(before, after, Vec::new()) });
+            let after = self.end_line(Some(line.start.col - 1))?;
+            self.body(|p| {
+                if !p.at_meta() {
+                    return Err(p.error(
+                        "D0105",
+                        "A single-value entry's body holds metadata lines.",
+                        loc(p.peek()),
+                    ));
+                }
+                p.meta_line(&mut meta, &mut seen)
+            })?;
+            let end = self.notes.close();
+            return Ok(VarEntry { name, value, modes: None, meta, note: note(before, after, end) });
         }
         let after = self.end_line(Some(line.start.col - 1))?;
         let mut modes: Vec<(ModeValue, Location)> = Vec::new();
         self.body(|p| {
             let mode_line = p.peek().clone();
+            if p.at_meta() {
+                if !modes.is_empty() {
+                    return Err(p.error(
+                        "D0105",
+                        "An entry's metadata comes before its mode lines.",
+                        loc(&mode_line),
+                    ));
+                }
+                return p.meta_line(&mut meta, &mut seen);
+            }
             if !(matches!(mode_line.tok, Tok::Name(_)) && p.at_n(1, Punct::Colon)) {
                 return Err(p.error("D0105", "An entry's body holds `mode: value` lines.", loc(&mode_line)));
             }
@@ -950,6 +1165,7 @@ impl<'a> Parser<'a> {
             name,
             value: Value::None,
             modes: Some(modes.into_iter().map(|(m, _)| m).collect()),
+            meta,
             note: note(before, after, end),
         })
     }

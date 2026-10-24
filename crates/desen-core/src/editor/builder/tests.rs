@@ -314,6 +314,7 @@ fn adding_a_state_cannot_preserve_an_unfilled_action_name_in_an_old_default() {
             entries: vec![crate::syntax::node::DeclEntry {
                 name: Rc::from("pending"),
                 ty: Some(ty),
+                range: None,
                 value: Some(default),
                 key: None,
             }],

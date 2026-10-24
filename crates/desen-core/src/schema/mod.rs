@@ -328,6 +328,11 @@ fn index_of(path: &str) -> Option<usize> {
         .map(|(_, index)| usize::from(*index))
 }
 
+/// The position of a known path's entry in ontology order.
+pub fn entry_index(path: &str) -> Option<usize> {
+    index_of(path)
+}
+
 /// The entry of a known path.
 pub fn entry(path: &str) -> Option<&'static SchemaEntry> {
     index_of(path).and_then(|index| ENTRIES.get(index))

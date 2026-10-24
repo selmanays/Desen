@@ -353,7 +353,12 @@ Variables dosyaları package'ın token'larını, yani design variable'larını D
 1. `variables/<c>.dsn` tam olarak bir collection tanımlar. İlk satırı `variables c: T`'dir: collection'ın adı ve değer type'ı. Adı dosyanın stem'ine eşittir (D6004).
 2. Satırın altında sırasıyla şunlar bulunur:
    - isteğe bağlı bir axis satırı: `mode axis: m1 | m2 | …`;
+   - metadata satırları (§8.11);
+   - isteğe bağlı bir `scope` satırı (§8.10);
+   - `group` satırları (§8.11);
    - sıfır ya da daha fazla entry. Entry'siz bir collection geçerlidir ve hiçbir token sunmaz.
+
+   Axis ilk satırdır. Metadata, `scope` ve `group` satırları entry'lerden önce herhangi bir sırayla yazılabilir; formatter onları bu sırayla yazar ([01](01-syntax.md) §6.5, [08](08-document-editor.md) §3.3).
 3. Collection adları NAME'dir ve collections grubunda tektir (§4).
 
 ```
@@ -381,7 +386,7 @@ variables color: color
    - bir symbol union;
    - bir record type, `list<…>` ya da `map<…>`;
    - `types.dsn`'deki, bir dependency'nin `types.dsn`'indeki ya da `desen::` namespace'indeki adlandırılmış bir type.
-3. T'nin kendisi `none` ise, ya da T veya içindeki herhangi bir type `any`, `time`, `thing`, `file`, `expr`, `handle<…>`, `source<…>` ya da `stream<…>` ise D2203'tür. `bind` D0118, `action` D2410'dur.
+3. T'nin kendisi `none`, `var(c)` ya da onun optional'ı ise, ya da T veya içindeki herhangi bir type `any`, `time`, `thing`, `file`, `expr`, `handle<…>`, `source<…>` ya da `stream<…>` ise D2203'tür. `bind` D0118, `action` D2410'dur.
 4. Her entry değerinin type'ı T'dir (§8.5).
 
 ### 8.3 Axis ve mode'lar
@@ -394,7 +399,7 @@ variables color: color
 
 ### 8.4 Entry'ler
 
-1. Bir entry'nin adı bir NAME ya da bir INT'tir: `primary`, `on-primary`, `4`. INT, baştaki sıfırlar olmadan yazılır ([01](01-syntax.md)). Referansta aynı yazılır: `var(color.on-primary)`, `var(space.4)`.
+1. Bir entry'nin adı bir **entry path**'idir: bir INT ya da `.` ile birleşmiş NAME'ler, sonuncusu INT olabilir: `primary`, `on-primary`, `4`, `brand.primary`, `inset.2` ([01](01-syntax.md) §6.5). INT, baştaki sıfırlar olmadan yazılır. Referansta aynı yazılır: `var(color.brand.primary)`, `var(space.4)`. Path'in önekleri group'lardır (§8.11); bir path hem bir entry'nin adı hem daha uzun entry'lerin öneki olabilir (`brand` ve `brand.primary`).
 2. Entry adları collection içinde tektir; tekrar D0106'dır ([01](01-syntax.md) §7.13).
 3. Bir entry iki biçimden birindedir:
    - **tek değer:** `name: value`. Değer her mode'da geçerlidir;
@@ -407,7 +412,7 @@ variables color: color
 1. Her değer bir sabittir ([05](05-expressions-types-functions.md) §5.9). Sabit argument'lı saf bir function çağrısı da sabittir: `alpha(#0D99FF, 0.5)`.
 2. Başka her şey D2209'dur: `$`, `@`, `self`, `parent` ya da `event` okuması; argument'larından biri sabit olmayan ya da saf olmayan (*env* işaretli, `now`, `uid`; [05](05-expressions-types-functions.md) §14.5) bir function çağrısı; bir operatör, `? :`, `match`, interpolation ve action.
 3. Değer T'ye atanabilir olmalıdır (D2406, [05](05-expressions-types-functions.md)).
-4. Bir `var()` referansı sadece bu package'ın var olan bir collection'ını ve entry'sini adlandırır (D1104). `collection.entry`'den uzun bir path D0102'dir ([01](01-syntax.md)).
+4. Bir `var(c.p)` referansı sadece bu package'ın var olan bir collection'ını ve onun bir entry'sinin tam path'ini adlandırır; bir group öneki ya da bilinmeyen path D1104'tür.
 5. `var()` referansları bir döngü oluşturamaz (D2201). Bir referans aynı collection'daki bir entry'yi de adlandırabilir: `focus: var(color.primary)`.
 6. `var()` içeren bir değer, referans verdiği entry'nin mode'una göre okuyan thing'de çözülür ([04](04-state-data-contract.md)).
 
@@ -429,7 +434,7 @@ variables border: { width: length, color: color, style: solid | dashed | dotted 
 ### 8.7 Scale'ler ve diğer örnekler
 
 1. Type'ı `number` ya da `length` olan bir collection bir **scale**'dir. Entry'leri, yazıldıkları sırayla, onun adımlarıdır. Bir collection'ı scale yapan sadece type'ıdır, adı değildir: engine'in ayrılmış scale adları kataloğu yoktur. Aşağıdaki `space` ve `radius` adları örnektir.
-2. Editor'ün ve agent'ın option set'leri ([08](08-document-editor.md) §8.5, [agent.md](../agent.md)) bir property için referansı o property'nin type'ına atanabilen her token'ı sunar; bir scale'in adımları da bu token'lardır ([schema/00](schema/00-model.md) §15). Satırların adlandırılmış scale'lere bağlanması 23 Ekim [token kararıyla](../decisions/design-tokens.md) collection kapsamı üzerinden planlıdır (§8.9); schema satırları collection adı yazmaz.
+2. Editor'ün ve agent'ın option set'leri ([08](08-document-editor.md) §8.5, [agent.md](../agent.md)) bir property için referansı o property'nin type'ına atanabilen token'ları sunar; bir scale'in adımları da bu token'lardır ([schema/00](schema/00-model.md) §15). `scope`'u olan bir collection'ın token'ları yalnız kapsadığı satırlarda sunulur; satırları bir scale'e collection'ın kendi `scope` satırı bağlar (§8.10). Schema satırları collection adı yazmaz.
 3. Package'ta type'ı uyan token yokken sunulacak varsayılan değerler açık bir sorudur ([schema/00](schema/00-model.md) §15). Language 1 varsayılan adım, palet ya da ayrılmış scale adı tanımlamaz.
 
 ```
@@ -473,7 +478,7 @@ variables strings: text
 
 ### 8.8 Kullanım
 
-Aynı property bir literal de bir token da alabilir. `pages/settings.dsn`:
+Strict bir collection kapsamadıkça (§8.10) aynı property bir literal de bir token da alabilir. `pages/settings.dsn`:
 
 ```
 page settings
@@ -493,11 +498,7 @@ thing settings
 
 ### 8.9 Planlı ve sonraya kalanlar
 
-[Token kararı](../decisions/design-tokens.md) şunları planlar. Bugün language 1'de yoktur; kuralları uygulamayla birlikte bu bölüme yazılır:
-- collection'ın hizmet ettiği ontology path'leri ve strict setler; satırların adlandırılmış scale'lere bağlanması bu yolla çözülür (§8.7);
-- template parametrelerinin bir collection'la ya da aralıkla sınırlanması;
-- token metadata'sı ve grupları;
-- DTCG 2025.10 içe ve dışa aktarım eşlemesi.
+[Token kararı](../decisions/design-tokens.md) DTCG 2025.10 içe ve dışa aktarım eşlemesini planlar; bugün language 1'de yoktur ve kuralları uygulamayla birlikte bu bölüme yazılır. Kararın kapsam ve strict setleri §8.10'da, metadata ve group'ları §8.11'de, template parametresi sınırları (`var(c)`, `range`) [04](04-state-data-contract.md) §1.2'de tanımlıdır.
 
 Token, collection ve mode'ları (light, dark, brand gibi) yöneten arayüz bir dil özelliği değildir. [08](08-document-editor.md) §8'in genel komutlarıyla çalışan sıradan bir tasarımdır.
 
@@ -506,4 +507,43 @@ Token, collection ve mode'ları (light, dark, brand gibi) yöneten arayüz bir d
 - library'ler arası token paylaşımı:
   - bir host'un bir dependency'nin collection'larını okuması. Language 1'de bir package sadece kendi collection'larını okur: `var()` package öneki almaz; `var(alias::…)` D0102'dir ([01](01-syntax.md) §6.10);
   - bir dependency'nin variable'larını host'tan override etmek. Language 1'de manifest'in `overrides` item'ı yoktur; bilinmeyen item D6102'dir;
-  - collection ve variable rename'leri. `collection` ve `variable` rename kind'ı yoktur (D6110).
+  - collection ve variable rename'leri. `collection` ve `variable` rename kind'ı yoktur (D6110). Bir package içindeki collection ve entry rename'i kendi `var()` referanslarını yeniden yazar ([08](08-document-editor.md) §8.10 madde 5); rename satırı gerekmez.
+
+### 8.10 Kapsam ve strict
+
+1. **Satır.** `scope [strict] p1, p2, …` collection'ın token politikasıdır; en çok bir tanedir ([01](01-syntax.md) §6.5). Her path bir schema path'idir (D2102). Formatter path'leri ontology sırasına dizer ve tekrarı düşürür.
+2. **Kapsam `data.schema`'dan türer.** Bir scope path'i kendisinde ya da altında duran her token satırını kapsar: `tokens` sütunu `true` olan, static olmayan bir leaf, mode group, alias ya da shorthand'li veya composite group; değer type'ı (shorthand ya da composite type'ı) T'nin atanabildiği bir type ise ([schema/00](schema/00-model.md) §14). Collection ve satır adları okunmaz. T için hiçbir şey kapsamayan path uyarı D2105'tir.
+3. Bir satır, kendi key'i ya da değer verdiği bir leaf ([schema/00](schema/00-model.md) §7.4) kapsanıyorsa kapsanmıştır: `appearance.border.radius`'u kapsayan scope `appearance.border.radius.top-start` satırını da kapsar.
+4. **`strict`'siz scope** token'ların nerede sunulacağını söyler: scope'u olan collection'ın token'ları yalnız kapsadığı satırlarda, scope'suz collection'ınkiler type'ı uyan her yerde sunulur ([schema/00](schema/00-model.md) §15.2). Literal geçerli kalır.
+5. **`strict`.** Strict bir collection'ın kapsadığı satırda değer, o satırı kapsayan strict collection'ların token'larından gelir: böyle bir c'nin `var(c.e)`'si, negatifi, `none`, yalnız bunlardan kurulmuş `? :` dalları ve `match` kolları, ya da type'ı böyle bir c ile `var(c)` yazılmış bir `$x` okuması. Başka her değer (literal, başka bir collection'ın token'ı, hesaplanmış değer, böyle tiplenmemiş bir `$x`) D2210'dur. Seçenekler bu yüzden o satırda yalnız bu token'ları sunar, serbest literal girişi sunmaz ([schema/00](schema/00-model.md) §15.1 madde 3).
+6. Template parametreleri `var(c)` type'ıyla bir collection'a, `range` ile bir aralığa sınırlanır ([04](04-state-data-contract.md) §1.2). Kapsamlı bir agent oturumu tabandaki politikayı zayıflatamaz (`policy-weakened`, [yazarlık API'si](../authoring-api.md#çalışma-kapsamı)).
+
+```
+variables radius: length
+  scope strict appearance.border.radius
+  sm: 4
+  md: 8
+```
+
+`appearance.border.radius: var(radius.md)` geçerlidir; `appearance.border.radius.top-start: 4` ve `appearance.border.radius: var(space.2)` D2210'dur.
+
+### 8.11 Metadata ve group'lar
+
+1. Bir collection, bir group ve bir entry şu metadata satırlarını taşıyabilir, her birinden en çok bir tane (D0106):
+   - `description "…"`: bir açıklama;
+   - `deprecated true`, `deprecated false` ya da `deprecated "…"`: kullanımdan kalkma ve isteğe bağlı nedeni;
+   - `extension "k": v`: k bir vendor key'idir (NFC, key başına bir satır), v düz bir sabittir (D0105).
+2. Collection'ın metadata'sı başlığın altında, entry'ninki entry'nin gövdesinde, mode satırlarından önce durur ([01](01-syntax.md) §6.5).
+3. **Group.** `group p` satırı entry path öneki p'nin metadata'sını taşır; gövdesinde yalnız metadata satırları vardır. Group bir değer ya da token değildir ve entry tanımlamaz: entry path'leri group satırı olmadan da yazılır, `var(c.p)` bir group'u adlandırmaz (§8.5 madde 4). Formatter group'ları path'e, extension'ları key'e göre sıralar.
+4. Language 1'de metadata hiçbir denetimi, çözümlemeyi ya da seçeneği değiştirmez; belge onu saklar, editor komutları onu yazar ([08](08-document-editor.md) §8.3).
+
+```
+variables color: color
+  description "Marka renkleri"
+  extension "com.acme": { figma: "1:2" }
+  group brand
+    description "Marka"
+  brand.primary: #0D99FF
+    deprecated "brand.main kullan"
+  brand.main: var(color.brand.primary)
+```

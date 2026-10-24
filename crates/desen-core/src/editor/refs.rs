@@ -56,7 +56,8 @@ fn map_children(node: &Node, g: &mut dyn FnMut(&Value) -> Value) -> Node {
         | Node::Redo { .. }
         | Node::ClearHistory { .. }
         | Node::TNamed { .. }
-        | Node::TSymbol { .. } => node.clone(),
+        | Node::TSymbol { .. }
+        | Node::TToken { .. } => node.clone(),
         Node::Thing { name, keys } => Node::Thing { name: name.clone(), keys: map_all(keys, g) },
         Node::ThingId { id } => Node::ThingId { id: g(id) },
         Node::Call { function, args } => Node::Call { function: function.clone(), args: map_all(args, g) },
@@ -136,6 +137,7 @@ fn map_children(node: &Node, g: &mut dyn FnMut(&Value) -> Value) -> Node {
                     ty: map_opt(&e.ty, g),
                     value: map_opt(&e.value, g),
                     key: e.key.clone(),
+                    range: e.range.clone(),
                 })
                 .collect(),
         },

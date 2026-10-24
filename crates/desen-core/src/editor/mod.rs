@@ -29,6 +29,7 @@
 //! `run-command` ([`run_command`], 05 §15.9, 08 §8.1 item 1).
 
 mod builder;
+mod collection;
 mod command;
 mod controls;
 mod cover;
@@ -244,6 +245,7 @@ pub enum CreateKind {
     ContractType,
     DataMember,
     ActionMember,
+    Collection,
 }
 
 impl CreateKind {
@@ -255,6 +257,7 @@ impl CreateKind {
             CreateKind::ContractType => "contract-type",
             CreateKind::DataMember => "data-member",
             CreateKind::ActionMember => "action-member",
+            CreateKind::Collection => "collection",
         }
     }
 }
@@ -293,6 +296,10 @@ pub enum Command {
     RemoveDeclaration(String),
     DeleteDeclaration(String),
     RenameDeclaration(String, String),
+    /// Moves an ordered declaration element, a collection entry, before
+    /// (`true`) or after (`false`) another element of its own container
+    /// (08 §8.3 item 4).
+    MoveDeclaration(String, bool, String),
     /// Changes only a top-level thing's position in its authoring workspace.
     Place(ThingRef, CanvasPlacement),
     /// Explicitly chooses or clears the application entry screen.
@@ -451,6 +458,8 @@ pub struct Editor {
     errors: Errors,
     /// The host's rule for this document, if any.
     admission: Option<Admission>,
+    /// The document's tokens, read once for its options (schema/00 §15.4).
+    tokens: std::cell::OnceCell<Rc<facet::TokenIndex>>,
 }
 
 #[cfg(test)]
@@ -497,7 +506,14 @@ impl Editor {
         let document = tree::compact_package(&normalize_package(document));
         let page = initial_page(&document);
         let errors = Errors::of(&document);
-        Editor { document: Rc::new(document), page, selection: None, errors, admission: None }
+        Editor {
+            document: Rc::new(document),
+            page,
+            selection: None,
+            errors,
+            admission: None,
+            tokens: std::cell::OnceCell::new(),
+        }
     }
 
     /// This editor, offering only the options whose candidates `admission`
@@ -505,6 +521,11 @@ impl Editor {
     /// it: the rule was given for this document.
     pub(crate) fn admitting(self, admission: Admission) -> Editor {
         Editor { admission: Some(admission), ..self }
+    }
+
+    /// The document's token index, built once (schema/00 §15.4).
+    pub(crate) fn tokens(&self) -> Rc<facet::TokenIndex> {
+        self.tokens.get_or_init(|| Rc::new(facet::TokenIndex::new(&self.document))).clone()
     }
 
     pub fn document(&self) -> &Package {
@@ -557,6 +578,7 @@ impl Editor {
                 selection: outcome.selection,
                 errors: self.errors.clone(),
                 admission: self.admission.clone(),
+                tokens: self.tokens.clone(),
             };
             return Ok((editor, outcome.map));
         };
@@ -579,6 +601,7 @@ impl Editor {
             selection: outcome.selection,
             errors,
             admission: None,
+            tokens: std::cell::OnceCell::new(),
         };
         Ok((editor, outcome.map))
     }

@@ -8,7 +8,7 @@ use std::rc::Rc;
 
 use super::document::{
     Collection, Contract, DesignPage, File, FileNote, LineNote, Manifest, Member, MemberDecl, Note, Sample,
-    ThingId, ThingTree, TypeDecl, TypeFile,
+    ThingId, ThingTree, TokenMeta, TypeDecl, TypeFile,
 };
 use super::lexer::{self, MAX_NESTING, is_escaped, is_name, is_type_name, is_var_name};
 use super::node::{BinaryOp, MatchSubject, NameOrHole, Node, UnaryOp};
@@ -240,9 +240,9 @@ fn is_path_text(path: &str) -> bool {
     first_ok && path.contains('.') && path.split('.').all(is_name)
 }
 
-fn is_int_text(text: &str) -> bool {
-    text == "0"
-        || (text.starts_with(|c: char| ('1'..='9').contains(&c)) && text.bytes().all(|b| b.is_ascii_digit()))
+/// Two or more NAMEs joined by `.`: a scope path or a dotted group path.
+fn is_scope_path(text: &str) -> bool {
+    text.contains('.') && text.split('.').all(is_name)
 }
 
 // ---- The printer -------------------------------------------------------------
@@ -302,6 +302,10 @@ pub enum SpanKind {
     VarEntry,
     /// A mode line of an entry (`ModeValue`).
     ModeValue,
+    /// A collection's `scope` line (`Scope`).
+    Scope,
+    /// A collection's `group` line (`Group`).
+    Group,
     /// The `sample` line (`Sample`).
     Sample,
 }
@@ -699,7 +703,7 @@ impl Printer {
             Node::Parent => self.push("parent"),
             Node::Event => self.push("event"),
             Node::Variable { collection, entry } => {
-                check(is_name(collection) && (is_name(entry) || is_int_text(entry)))?;
+                check(is_name(collection) && crate::syntax::lexer::is_entry_path(entry))?;
                 self.push(&format!("var({collection}.{entry})"));
             }
             Node::Qualified { package, name } => {
@@ -1163,6 +1167,10 @@ impl Printer {
                 check(is_name(name) && !is_type_name(name) && !is_builtin_type(name) && &**name != "bind")?;
                 self.push(name);
             }
+            Node::TToken { collection } => {
+                check(is_name(collection))?;
+                self.push(&format!("var({collection})"));
+            }
             Node::TRecord { fields } => {
                 let mut names: Vec<&str> = fields.iter().map(|(k, _)| &**k).collect();
                 names.sort_unstable();
@@ -1336,6 +1344,10 @@ impl Printer {
         if let Some(ty) = &entry.ty {
             self.push(": ");
             self.param_type(ty)?;
+        }
+        if let Some(range) = &entry.range {
+            self.push(" range ");
+            self.push(&text_literal(range));
         }
         if let Some(v) = &entry.value {
             check(!v.is_none())?;
@@ -1686,12 +1698,55 @@ impl Printer {
             self.after(&after)?;
             self.close(SpanKind::Axis, axis, axis_begin);
         }
+        self.meta_lines(2, &collection.meta)?;
+        if let Some(scope) = &collection.scope {
+            check(!scope.paths.is_empty() && scope.paths.iter().all(|p| is_scope_path(p)))?;
+            let mut paths: Vec<&str> = scope.paths.iter().map(String::as_str).collect();
+            paths.sort_unstable();
+            check(paths.windows(2).all(|w| w.first() != w.get(1)))?;
+            let (before, after) = Self::line_note_parts(&scope.note);
+            let scope_begin = self.open(2, before)?;
+            self.mark_start(SpanKind::Scope, scope);
+            self.push(if scope.strict { "scope strict " } else { "scope " });
+            self.push(&scope.paths.join(", "));
+            self.after(&after)?;
+            self.close(SpanKind::Scope, scope, scope_begin);
+        }
+        check(collection.groups.windows(2).all(|w| w[0].path < w[1].path))?;
+        for group in &collection.groups {
+            check(is_scope_path(&group.path) || is_name(&group.path))?;
+            let (before, after) = Self::note_parts(&group.note);
+            let group_begin = self.open(2, before)?;
+            self.mark_start(SpanKind::Group, group);
+            self.push("group ");
+            self.push(&group.path);
+            self.after(&after)?;
+            self.meta_lines(4, &group.meta)?;
+            self.end(2, &group.note)?;
+            self.close(SpanKind::Group, group, group_begin);
+        }
         let mut names: Vec<&str> = collection.entries.iter().map(|e| e.name.as_str()).collect();
         names.sort_unstable();
         check(names.windows(2).all(|w| w.first() != w.get(1)))?;
         for entry in &collection.entries {
-            check(is_name(&entry.name) || is_int_text(&entry.name))?;
+            check(crate::syntax::lexer::is_entry_path(&entry.name))?;
             match &entry.modes {
+                None if !entry.meta.is_empty() => {
+                    let (before, after) = Self::note_parts(&entry.note);
+                    let entry_begin = self.open(2, before)?;
+                    self.mark_start(SpanKind::VarEntry, entry);
+                    let start = self.out.len();
+                    self.push(&entry.name);
+                    self.push(": ");
+                    check(!depth_exceeds(&entry.value, MAX_NESTING.saturating_sub(1)))?;
+                    let ctx = Ctx { single: false, item: true, interpolation: false };
+                    self.line_value(None, &entry.value, ctx)?;
+                    self.mark(SpanKind::Value, &entry.value, start + entry.name.len() + 2);
+                    self.after(&after)?;
+                    self.meta_lines(4, &entry.meta)?;
+                    self.end(2, &entry.note)?;
+                    self.close(SpanKind::VarEntry, entry, entry_begin);
+                }
                 None => {
                     check(entry.note.as_ref().is_none_or(|n| n.end.is_empty()))?;
                     let note = entry
@@ -1709,6 +1764,7 @@ impl Printer {
                     self.mark_start(SpanKind::VarEntry, entry);
                     self.push(&entry.name);
                     self.after(&after)?;
+                    self.meta_lines(4, &entry.meta)?;
                     let mut names: Vec<&str> = modes.iter().map(|m| m.mode.as_str()).collect();
                     names.sort_unstable();
                     check(names.windows(2).all(|w| w.first() != w.get(1)))?;
@@ -1726,6 +1782,41 @@ impl Printer {
         self.end(0, &collection.note)?;
         self.close(SpanKind::Collection, collection, begin);
         self.file_tail(&collection.file)
+    }
+
+    /// The metadata lines of a collection, a group or an entry (02 §8.11):
+    /// `description`, `deprecated`, then the extensions by key.
+    fn meta_lines(&mut self, indent: usize, meta: &TokenMeta) -> Out {
+        if let Some(member) = &meta.description {
+            check(matches!(member.value, Value::Text(_)))?;
+            self.keyword_line(indent, "description ", member)?;
+        }
+        if let Some(member) = &meta.deprecated {
+            check(matches!(member.value, Value::Text(_) | Value::Boolean(_)))?;
+            self.keyword_line(indent, "deprecated ", member)?;
+        }
+        check(meta.extensions.windows(2).all(|w| w[0].0.as_bytes() < w[1].0.as_bytes()))?;
+        for (key, member) in &meta.extensions {
+            check(member.value.is_plain())?;
+            self.keyword_line(indent, &format!("extension {}: ", text_literal(key)), member)?;
+        }
+        Ok(())
+    }
+
+    /// A line that is a keyword and a value: `prefix` then `member`'s value.
+    fn keyword_line(&mut self, indent: usize, prefix: &str, member: &Member) -> Out {
+        let (before, after) = Self::line_note_parts(&member.note);
+        let begin = self.open(indent, before)?;
+        let start = self.out.len();
+        self.push(prefix);
+        self.mark(SpanKind::Key, member, start);
+        let level = indent / 2;
+        check(!depth_exceeds(&member.value, MAX_NESTING.saturating_sub(level)))?;
+        let ctx = Ctx { single: false, item: true, interpolation: false };
+        self.line_value(None, &member.value, ctx)?;
+        self.after(&after)?;
+        self.close(SpanKind::Key, member, begin);
+        Ok(())
     }
 
     fn page(&mut self, page: &DesignPage) -> Out {

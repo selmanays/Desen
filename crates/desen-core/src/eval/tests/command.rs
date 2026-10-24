@@ -270,8 +270,9 @@ fn what_this_build_does_not_implement_is_refused_not_ignored() {
         let (refusal, _) = refused(&start, &command, None);
         assert_eq!(refusal, format!("The command `{op}` is not implemented by this engine build."));
     }
+    // `create` of a collection is implemented and takes its type (08 §8.3).
     let (refusal, _) = refused(&start, "{ op: create, kind: collection, name: \"spacing\" }", None);
-    assert_eq!(refusal, "`create` of a `collection` is not implemented by this engine build.");
+    assert_eq!(refusal, "`create` needs a type node.");
     let entry = format!("{HOME_ROOT}@state.local:$open");
     let (refusal, _) = refused(&start, &format!("{{ op: set, target: \"{entry}\", value: false }}"), None);
     assert_eq!(refusal, format!("`set` on `{entry}` is not implemented by this engine build."));

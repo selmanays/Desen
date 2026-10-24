@@ -348,7 +348,7 @@ pub(crate) fn rename(edit: &mut Edit, identity: &str, name: &str) -> Result<(), 
     Ok(())
 }
 
-fn rewrite_document(document: &mut Package, f: &mut dyn FnMut(&Node) -> Option<Value>) {
+pub(super) fn rewrite_document(document: &mut Package, f: &mut dyn FnMut(&Node) -> Option<Value>) {
     fn rewrite(value: &Value, f: &mut dyn FnMut(&Node) -> Option<Value>) -> Value {
         match value {
             Value::Record(fields) => {
@@ -369,6 +369,8 @@ fn rewrite_document(document: &mut Package, f: &mut dyn FnMut(&Node) -> Option<V
     for declaration_ in document.types.iter_mut().flat_map(|f| &mut f.types) {
         declaration(declaration_, f);
     }
+    // Parameter and state types (`var(c)`) live in declaration values,
+    // which the line rewrite below reaches.
     if let Some(contract) = &mut document.contract {
         for declaration_ in &mut contract.types {
             declaration(declaration_, f);

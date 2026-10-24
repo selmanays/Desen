@@ -405,6 +405,7 @@ impl Changes {
         trace: &Trace,
         accepted: &Document,
         provenance: &Provenance,
+        scope: Option<&super::scope::WorkScope>,
     ) -> Result<Step> {
         let commands = commands?;
         let encoded = encoded(&commands)?;
@@ -415,8 +416,9 @@ impl Changes {
         let unnamed = follow(&self.unnamed, trace, moves);
         let mut composed = self.moves.clone();
         composed.then(moves);
-        let (outcome, record) =
-            self.attempt(accepted, provenance, &unnamed, &encoded, &composed).unwrap_or_else(|error| {
+        let (outcome, record) = self
+            .attempt(accepted, provenance, scope, &unnamed, &encoded, &composed)
+            .unwrap_or_else(|error| {
                 let waiting = Status { refusal: Some(reason(error)), ..Status::default() };
                 (Outcome::Wait(waiting), self.unchanged())
             });
@@ -494,6 +496,7 @@ impl Changes {
         &self,
         accepted: &Document,
         provenance: &Provenance,
+        scope: Option<&super::scope::WorkScope>,
         unnamed: &[Unnamed],
         commands: &[Json],
         moves: &IdentityMap,
@@ -509,7 +512,7 @@ impl Changes {
             return Ok((Outcome::Wait(Status::default()), self.unchanged()));
         }
         let records: Vec<Value> = unnamed.iter().map(Unnamed::record).collect();
-        let findings = review(provenance, &written.package, &records);
+        let findings = review(provenance, &written.package, &records, scope);
         let before = written_value(&self.last.document.value).map_err(Error::unfit)?.package;
         let difference = scope::difference(&before, &written.package, moves);
         let record = record(

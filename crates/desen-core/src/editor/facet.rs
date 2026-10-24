@@ -106,6 +106,8 @@ enum Form<'a> {
     Symbols(&'a str),
     Templates,
     Slots,
+    /// The modes of the axes the package's collections declare.
+    Modes,
     /// A form that needs the value builder, or data this engine does not
     /// have (assets, locales): no single-choice candidate.
     Other,
@@ -165,6 +167,7 @@ fn form(text: &str) -> Form<'_> {
         "refs" if rest == "templates" => Form::Templates,
         "slots" if rest.is_empty() => Form::Slots,
         "refs" if rest == "slots" => Form::Slots,
+        "modes" if rest.is_empty() => Form::Modes,
         _ => Form::Other,
     }
 }
@@ -225,38 +228,115 @@ fn has_text(ty: &Type, env: &dyn TypeEnv, depth: u32) -> bool {
         }
 }
 
-/// Every token, `var(c.e)`: collections by name, entries as written
-/// (schema/00 §15.2 `token`).
-fn tokens(document: &Package) -> Vec<Value> {
-    document
-        .variables
-        .values()
-        .flat_map(|c| {
-            c.entries.iter().map(move |e| {
-                expr(Node::Variable {
-                    collection: Rc::from(c.name.as_str()),
-                    entry: Rc::from(e.name.as_str()),
-                })
-            })
-        })
-        .collect()
+/// The tokens of a document, read once per revision (schema/00 §15.2
+/// `token`, §15.4): each collection's lowered type, entries in written
+/// order and the policy its scope gives. Candidates are prefiltered here by
+/// type, scope, strictness and `var(c)`; validity then judges only those.
+pub(crate) struct TokenIndex {
+    /// By name.
+    collections: Vec<Indexed>,
+    types: PackageTypes,
 }
 
-/// The tokens of the `text` type.
-fn text_tokens(document: &Package) -> Vec<Value> {
-    document
-        .variables
-        .values()
-        .filter(|c| lower(&c.ty, NameContext::Package).is_ok_and(|t| t == Type::Text))
-        .flat_map(|c| {
-            c.entries.iter().map(move |e| {
-                expr(Node::Variable {
-                    collection: Rc::from(c.name.as_str()),
-                    entry: Rc::from(e.name.as_str()),
-                })
+impl std::fmt::Debug for TokenIndex {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TokenIndex").field("collections", &self.collections.len()).finish()
+    }
+}
+
+struct Indexed {
+    name: Rc<str>,
+    ty: Option<Type>,
+    entries: Vec<Rc<str>>,
+    /// Whether the scope is strict, and what it covers.
+    scope: Option<(bool, std::collections::BTreeSet<&'static str>)>,
+}
+
+impl TokenIndex {
+    pub(crate) fn new(document: &Package) -> Self {
+        let types = crate::check::package_types(document);
+        let collections = document
+            .variables
+            .values()
+            .map(|c| {
+                let ty = crate::check::tokens::collection_type(c);
+                let scope = c.scope.as_ref().map(|scope| {
+                    let covered = ty
+                        .as_ref()
+                        .map(|ty| crate::check::tokens::covered(scope, ty, &types))
+                        .unwrap_or_default();
+                    (scope.strict, covered)
+                });
+                Indexed {
+                    name: Rc::from(c.name.as_str()),
+                    ty,
+                    entries: c.entries.iter().map(|e| Rc::from(e.name.as_str())).collect(),
+                    scope,
+                }
             })
+            .collect();
+        TokenIndex { collections, types }
+    }
+
+    fn tokens_of<'a>(&'a self, fits: impl Fn(&Indexed) -> bool + 'a) -> impl Iterator<Item = Value> + 'a {
+        self.collections.iter().filter(move |c| fits(c)).flat_map(|c| {
+            c.entries
+                .iter()
+                .map(move |e| expr(Node::Variable { collection: c.name.clone(), entry: e.clone() }))
+        })
+    }
+
+    fn fits(&self, c: &Indexed, ty: Option<&Type>) -> bool {
+        match (ty, &c.ty) {
+            (Some(target), Some(source)) => crate::types::assignable(source, target, &self.types),
+            (None, _) => true,
+            _ => false,
+        }
+    }
+
+    /// Whether strict collections cover the line keyed `key`: then only
+    /// their tokens are valid there (02 §8.10).
+    fn strict(&self, key: &str) -> bool {
+        self.collections.iter().any(|c| {
+            c.scope
+                .as_ref()
+                .is_some_and(|(strict, covered)| *strict && crate::check::tokens::covers_line(covered, key))
+        })
+    }
+
+    /// The tokens a property line keyed `key` of type `ty` takes: of the
+    /// collections whose type fits and that are unscoped or cover the
+    /// line, and only of the strict ones when strict collections cover it.
+    fn for_line(&self, key: &str, ty: Option<&Type>) -> Vec<Value> {
+        let covers = |c: &Indexed| {
+            c.scope.as_ref().is_some_and(|(_, covered)| crate::check::tokens::covers_line(covered, key))
+        };
+        let strict =
+            self.collections.iter().any(|c| covers(c) && c.scope.as_ref().is_some_and(|(strict, _)| *strict));
+        self.tokens_of(|c| {
+            self.fits(c, ty)
+                && if strict {
+                    covers(c) && c.scope.as_ref().is_some_and(|(strict, _)| *strict)
+                } else {
+                    c.scope.is_none() || covers(c)
+                }
         })
         .collect()
+    }
+
+    /// The tokens a parameter typed `ty` takes; a `var(c)` parameter only
+    /// `c`'s.
+    fn for_parameter(&self, ty: &Type, limit: Option<&str>) -> Vec<Value> {
+        match limit {
+            Some(name) => self.tokens_of(|c| &*c.name == name).collect(),
+            None => self.tokens_of(|c| self.fits(c, Some(ty))).collect(),
+        }
+    }
+
+    /// The tokens of the `text` type.
+    fn text(&self) -> Vec<Value> {
+        self.tokens_of(|c| c.ty == Some(Type::Text)).collect()
+    }
 }
 
 /// Each line of every page in document order: pages by kind and name,
@@ -399,28 +479,30 @@ fn property_type(document: &Package, line: &LineRef, ty: Option<&str>) -> Option
 /// forms in order, then a free input for each literal kind of the line's
 /// type, after the constants and tokens (08 §8.6 item 2).
 pub(crate) fn candidates(editor: &Editor, line: &LineRef) -> Vec<Candidate> {
-    document_candidates(editor.document(), line)
+    document_candidates(editor.document(), &editor.tokens(), line)
 }
 
-pub(crate) fn document_candidates(document: &Package, line: &LineRef) -> Vec<Candidate> {
+pub(crate) fn document_candidates(document: &Package, index: &TokenIndex, line: &LineRef) -> Vec<Candidate> {
     let Some(thing) = tree::thing(document, &line.thing) else { return Vec::new() };
     let env = PackageTypes::new();
     let mut out = Candidates::default();
     if line.is_argument() {
-        let Some(param) = parameter(document, thing, &line.key) else { return Vec::new() };
-        let Some(param) = param.ty.as_ref().and_then(|t| lower_param(t, NameContext::Package).ok()) else {
+        let Some(declared) = parameter(document, thing, &line.key) else { return Vec::new() };
+        let Some(param) = declared.ty.as_ref().and_then(|t| lower_param(t, NameContext::Package).ok()) else {
             return Vec::new();
         };
         // A `bind` argument is an lvalue: the value builder makes it.
         if param.bind {
             return Vec::new();
         }
+        let limit = declared.ty.as_ref().and_then(crate::check::tokens::limit);
         let types = crate::check::package_types(document);
-        argument_candidates(document, &line.key, &param.ty, &types, &mut out);
+        argument_candidates(document, index, &line.key, &param.ty, limit, &types, &mut out);
         return out.0;
     }
     let Some((entry, ty)) = property_entry(&line.key) else { return Vec::new() };
     let ty = property_type(document, line, ty);
+    let line_type = ty.clone().or_else(|| crate::check::plain_type(entry));
     let template_root = line.thing.is_root() && line.thing.page.kind == super::PageKind::Template;
     for (form, note) in forms(entry.options) {
         if note == Some(TEMPLATE_ROOT_ONLY) && !template_root {
@@ -455,7 +537,7 @@ pub(crate) fn document_candidates(document: &Package, line: &LineRef) -> Vec<Can
                 items.into_iter().filter_map(|i| crate::syntax::parse_expr(i).ok()).filter(Value::is_plain),
             ),
             Form::Token { signed } => {
-                let all = tokens(document);
+                let all = index.for_line(&line.key, line_type.as_ref());
                 out.values(all.iter().cloned());
                 if signed {
                     out.values(
@@ -466,11 +548,12 @@ pub(crate) fn document_candidates(document: &Package, line: &LineRef) -> Vec<Can
             Form::Text => {
                 out.input(Input { kind: InputKind::Text, key: line.key.clone(), range: entry.range });
                 out.values(package_texts(document, &line.key));
-                out.values(text_tokens(document));
+                out.values(index.text());
             }
             Form::Symbols(path) => out.values(used_symbols(document, path)),
             Form::Templates => out.values(document.templates().map(|(name, _)| Value::symbol(name))),
             Form::Slots => out.values(slots(document, line)),
+            Form::Modes => out.values(modes(document, thing, &line.key)),
             Form::Other => {}
         }
     }
@@ -497,7 +580,10 @@ pub(crate) fn controls(document: &Package, line: &LineRef) -> Vec<Candidate> {
     } else {
         property_entry(&line.key).and_then(|(_, ty)| property_type(document, line, ty))
     };
-    document_candidates(document, line)
+    let index = TokenIndex::new(document);
+    // A literal is not valid on a line strict collections cover (D2210).
+    let strict = !line.is_argument() && index.strict(&line.key);
+    document_candidates(document, &index, line)
         .into_iter()
         .filter(|candidate| match candidate {
             Candidate::Value(value) => {
@@ -529,9 +615,46 @@ pub(crate) fn controls(document: &Package, line: &LineRef) -> Vec<Candidate> {
                     });
                 numeric && ty.as_ref().is_some_and(|target| crate::types::assignable(&source, target, &types))
             }
-            Candidate::Input(_) => true,
+            Candidate::Input(_) => !strict,
         })
         .collect()
+}
+
+/// The `modes` candidates of a line: for each axis the package's
+/// collections declare, by name and in axis order, each of its modes set
+/// in the line's literal map, or alone when the line has none (schema/04
+/// `state.mode`). They are judged like any value.
+fn modes(document: &Package, thing: &Thing, key: &str) -> Vec<Value> {
+    let current = match thing.property(key).map(|member| &member.value) {
+        Some(Value::Record(map)) => (**map).clone(),
+        _ => crate::value::Record::new(),
+    };
+    let mut axes: Vec<(&str, Vec<&str>)> = Vec::new();
+    for axis in document.variables.values().filter_map(|c| c.axis.as_ref()) {
+        let at = match axes.iter().position(|(name, _)| *name == axis.name) {
+            Some(at) => at,
+            None => {
+                axes.push((&axis.name, Vec::new()));
+                axes.len() - 1
+            }
+        };
+        if let Some((_, modes)) = axes.get_mut(at) {
+            for mode in &axis.modes {
+                if !modes.contains(&mode.as_str()) {
+                    modes.push(mode);
+                }
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for (name, modes) in axes {
+        for mode in modes {
+            let mut map = current.clone();
+            map.insert(Rc::from(name), Value::symbol(mode));
+            out.push(Value::record(map));
+        }
+    }
+    out
 }
 
 /// Candidates in order, each once.
@@ -557,7 +680,20 @@ impl Candidates {
 
 /// An instance argument's candidates, from its parameter's type (schema/00
 /// §15.3): symbols and booleans, then tokens, then text, then literals.
-fn argument_candidates(document: &Package, key: &str, ty: &Type, env: &dyn TypeEnv, out: &mut Candidates) {
+fn argument_candidates(
+    document: &Package,
+    index: &TokenIndex,
+    key: &str,
+    ty: &Type,
+    limit: Option<&str>,
+    env: &dyn TypeEnv,
+    out: &mut Candidates,
+) {
+    // A `var(c)` parameter takes the tokens of `c` only (05 §3.1).
+    if limit.is_some() {
+        out.values(index.for_parameter(ty, limit));
+        return;
+    }
     let mut found = Vec::new();
     symbols(ty, env, &mut found, 0);
     out.values(found.into_iter().map(Value::Symbol));
@@ -567,12 +703,12 @@ fn argument_candidates(document: &Package, key: &str, ty: &Type, env: &dyn TypeE
     let mut kinds = Vec::new();
     literal_kinds(ty, env, &mut kinds, 0);
     if !kinds.is_empty() {
-        out.values(tokens(document));
+        out.values(index.for_parameter(ty, None));
     }
     if has_text(ty, env, 0) {
         out.input(Input { kind: InputKind::Text, key: key.to_string(), range: None });
         out.values(package_texts(document, key));
-        out.values(text_tokens(document));
+        out.values(index.text());
     }
     for kind in kinds {
         out.input(Input { kind, key: key.to_string(), range: None });

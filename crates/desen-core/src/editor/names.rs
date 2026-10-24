@@ -61,6 +61,12 @@ pub(crate) fn create_name(document: &Package, kind: CreateKind, ignore: Option<&
                 .flat_map(|c| c.data.iter().chain(&c.actions))
                 .any(|m| Some(m.name.as_str()) != ignore && m.name == name)
         }),
+        CreateKind::Collection => numbered("collection", 1, |name| {
+            document
+                .variables
+                .keys()
+                .any(|taken| Some(taken.as_str()) != ignore && taken.eq_ignore_ascii_case(name))
+        }),
         CreateKind::Template => numbered("template", 1, |name| {
             document
                 .templates
