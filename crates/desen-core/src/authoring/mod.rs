@@ -118,6 +118,8 @@ pub const METHODS: &[&str] = &[
     "options",
     "complete",
     "value-controls",
+    "tokens-import",
+    "tokens-export",
     "builder-start",
     "builder-answer",
     "builder-finish",
@@ -379,6 +381,8 @@ impl Session {
                 options::options(&editor, wire::required(request, "query")?)
             }
             "complete" => self.complete(request),
+            "tokens-import" => self.tokens_import(request),
+            "tokens-export" => self.tokens_export(request),
             "builder-start" => self.builder_start(request),
             "builder-answer" => self.builder_answer(request),
             "builder-finish" => self.builder_finish(request),
@@ -604,6 +608,91 @@ impl Session {
             trace,
         };
         self.preview_candidate(candidate)
+    }
+
+    /// `tokens-import`: the DTCG files in `files`, read against the accepted
+    /// document into general editor commands (`tokens::import`), run as one
+    /// atomic `run-commands` and previewed like a completion: the work
+    /// scope and the token policy judge the candidate, and `apply` with the
+    /// proposal accepts it. The journal holds the commands, not the DTCG
+    /// text.
+    fn tokens_import(&mut self, request: &Json) -> Result<Json> {
+        self.guard(request)?;
+        let current = self.current()?;
+        let files = wire::read_texts(wire::required(request, "files")?)?;
+        let source =
+            match (wire::optional_text(request, "tokens")?, wire::optional_text(request, "resolver")?) {
+                (Some(path), None) => crate::tokens::Source::Tokens(path),
+                (None, Some(path)) => crate::tokens::Source::Resolver(path),
+                _ => {
+                    return Err(Error::new(
+                        "invalid-request",
+                        "Give exactly one of `tokens` and `resolver`.",
+                    ));
+                }
+            };
+        let written = written_value(&current.value).map_err(Error::unfit)?;
+        let families = crate::tokens::families(written.files.iter().map(|(path, _)| path.as_str()));
+        let imported =
+            crate::tokens::import(&written.package, &families, &files, source).map_err(|diagnostics| {
+                Error::diagnostics("tokens-invalid", "The token files cannot be imported.", diagnostics)
+            })?;
+        let page = current.page.as_deref().map(Value::text);
+        let selection = current.selection.as_deref().map(Value::text);
+        let candidate = current.run_commands(&imported.commands, true, selection.as_ref(), page.as_ref())?;
+        let commands = wire::commands_json(&imported.commands)?;
+        let collections = imported
+            .summary
+            .iter()
+            .map(|s| {
+                object(vec![
+                    ("name", text(&s.name)),
+                    ("created", Json::Bool(s.created)),
+                    ("added", Json::Number(s.added as f64)),
+                    ("changed", Json::Number(s.changed as f64)),
+                ])
+            })
+            .collect();
+        let preview = self.preview_candidate(candidate)?;
+        let Json::Object(mut fields) = preview else {
+            return Err(Error::new("internal-error", "A preview is an object."));
+        };
+        fields.push(("commands".to_string(), commands));
+        fields.push(("collections".to_string(), Json::Array(collections)));
+        fields.push(("diagnostics".to_string(), wire::diagnostics_json(&imported.diagnostics)));
+        Ok(Json::Object(fields))
+    }
+
+    /// `tokens-export`: read-only; the revision does not change.
+    fn tokens_export(&self, request: &Json) -> Result<Json> {
+        let written = written_value(&self.current()?.value).map_err(Error::unfit)?;
+        let names = match request.get("collections") {
+            None | Some(Json::Null) => None,
+            Some(Json::Array(items)) => Some(
+                items
+                    .iter()
+                    .map(|item| match item {
+                        Json::String(name) => Ok(name.clone()),
+                        _ => Err(Error::new("invalid-request", "`collections` lists collection names.")),
+                    })
+                    .collect::<Result<Vec<_>>>()?,
+            ),
+            Some(_) => return Err(Error::new("invalid-request", "`collections` lists collection names.")),
+        };
+        if let Some(missing) =
+            names.iter().flatten().find(|name| !written.package.variables.contains_key(name.as_str()))
+        {
+            return Err(Error::new("unknown-collection", format!("There is no collection `{missing}`.")));
+        }
+        let exported = crate::tokens::export(&written.package, names.as_deref()).map_err(|diagnostics| {
+            Error::diagnostics("tokens-unrepresentable", "These collections have no DTCG form.", diagnostics)
+        })?;
+        Ok(object(vec![
+            ("tokens", text(&exported.tokens)),
+            ("resolver", exported.resolver.as_deref().map_or(Json::Null, text)),
+            ("collections", Json::Array(exported.collections.iter().map(|name| text(name)).collect())),
+            ("diagnostics", wire::diagnostics_json(&exported.diagnostics)),
+        ]))
     }
 
     fn preview_candidate(&mut self, document: Document) -> Result<Json> {

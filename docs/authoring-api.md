@@ -66,6 +66,8 @@ Bir isteğin byte bütçesi `capabilities.max_request_bytes` ile bildirilir; mev
 | `review` | Açılıştaki belgeden kabul edilmiş belgeye olan değişikliğin [yapısal incelemesi](#yapısal-inceleme); salt okumadır |
 | `changes` | İsteğe bağlı `after`; doğrulanmış [checkpoint'ler](#değişiklik-günlüğü-ve-checkpoint) ve bekleyen işlemlerin durumu; salt okumadır |
 | `change-set` | Günlüğün tuttuğu checkpoint'lerin günlük tabanından (son onaylanan kaydın sonu, yoksa açılan belge) tek atomik kaydı, aynı replay ile doğrulanmış; salt okumadır |
+| `tokens-import` | `expected_revision`, `files` (yol → DTCG metni) ve okunacak dosya: `tokens` ya da `resolver`. Dosyaları [02](language/02-package.md) §8.12'ye göre sıradan komutlara çevirir, kapsamla yargılar ve `preview` gibi öneri verir; cevap ayrıca `commands`, `collections` ve uyarı `diagnostics` taşır. Reddedilen dosya `tokens-invalid` ve D46xx tanılarıyla döner; belge değişmez |
+| `tokens-export` | İsteğe bağlı `collections` adları; yoksa hepsi. `tokens` DTCG metnini, mode axis'i varsa `resolver` metnini, dışa aktarılan `collections`'ı ve uyarıları verir. Bilinmeyen ad `unknown-collection`, biçimi olmayan collection `tokens-unrepresentable`'dır; salt okumadır |
 
 İşlemler yalnız `capabilities.methods` içinde ilan edildiklerinde kullanılabilir; host'un sunmadığı method çalışmadan `method-not-offered` ile reddedilir. `value_builder: "typed-partial"`, tam §8.6 desteği değildir. Dilde veya schema'da bir yapının bulunması, bu engine'de çalıştığını ya da API'da oluşturulabildiğini göstermez.
 

@@ -34,6 +34,7 @@ An interactive thing carries real interaction handlers and accessibility rows. \
 A Screen root has an authored size and layout; its size is never fill. \
 Design values come from tokens: in new work first create colour, spacing, radius and typography collections (create kind collection with a type, then set variables/<c>.dsn#<c>/scope to {strict:true,paths:[...]} and set #<c>/entry:<path> values); type template parameters var(c); use the var(c.e) tokens that options and value-controls offer, and never write a literal on a path a collection's scope covers. \
 Never weaken the token policy the session opened with (policy-weakened): keep strict scopes, the paths they cover, collection types, used entries and parameter ranges and var(c) limits. \
+Import tokens with tokens-import only from DTCG text the designer supplied, then apply its proposal; never fabricate token files. \
 Finish only when changes reports the work in closed checkpoints with nothing pending (review clean, runnable) and check is clean (valid and runnable); prose alone edits nothing. \
 Never put credentials in a document or a tool request.";
 

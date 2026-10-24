@@ -25,7 +25,7 @@ mod contract;
 mod file;
 mod pointer;
 mod response;
-mod tree;
+pub(crate) mod tree;
 mod url;
 
 #[cfg(test)]

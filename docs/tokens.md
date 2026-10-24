@@ -6,7 +6,7 @@ scope: core
 
 # Design Tokens
 
-Son güncelleme: 2026-10-24 · Durum: dil, denetim, çözümleme, seçenekler, collection komutları, scope/strict, `var(c)` ve parametre aralıkları uygulandı; kalan editor işleri, DTCG aktarımı ve App arayüzü planlı
+Son güncelleme: 2026-10-24 · Durum: dil, denetim, çözümleme, seçenekler, collection komutları, scope/strict, `var(c)`, parametre aralıkları ve DTCG aktarımı uygulandı; kalan editor işleri ve App arayüzü planlı
 
 Bir tasarım değeri adı olan bir değişkene bağlanabilir: renk, boyut, kenarlık veya font gibi. Bu belge token modelini ve onaylı planı anlatır; tamamlanma kanıtı değildir. Yön [token kararındadır](decisions/design-tokens.md), bugünkü destek [kapsamdadır](engine-scope.md).
 
@@ -55,9 +55,9 @@ variables radius: length
 6. **Seçenek modeli.** Engine bir property için seçenek üretirken type'ı uyan token'ları da sunar; `scope`'u olan collection'ınkileri yalnız kapsadığı satırlarda, strict satırda yalnız strict token'ları, `var(c)` parametrede yalnız c'ninkileri. Tasarımcı arayüzü ve AI agent aynı listeyi görür ([agent.md](agent.md)).
 7. **Kanonik kaynak `.dsn`.** Token'lar package'ın `variables/*.dsn` dosyalarında Desen diliyle tanımlanır ([02](language/02-package.md) §8). DTCG yalnız içe ve dışa aktarım biçimidir.
 
-## DTCG uyumu (planlı)
+## DTCG uyumu
 
-Bu bölüm yapılacak işi anlatır; bugün DTCG içe/dışa aktarımı yoktur. Planlı değişim biçimi DTCG'nin 2025.10 Format, Color ve Resolver raporlarıdır: 28 Ekim 2025 tarihli Final Community Group Report, W3C standardı değil. Okuma ve yazma core'un bağımlılıksız JSON okuyucusuyla yapılır. Türler, alias (`{group.token}` ile `var()`), composite'ler ve Resolver modifier/context ile mode axis eşlemesi uygulamayla birlikte spec'e tablo olarak yazılır. Temsil edilemeyen değer (rem, sRGB dışı renk, Desen adına uymayan ad, alt değere işaret eden `$ref`) açık tanıyla reddedilir ya da uyarıyla bildirilir; değer, palet veya font uydurulmaz.
+Değişim biçimi DTCG'nin 2025.10 Format, Color ve Resolver raporlarıdır: 28 Ekim 2025 tarihli Final Community Group Report, W3C standardı değil. Okuma ve yazma core'un bağımlılıksız JSON okuyucusuyla yapılır. Türler, alias (`{c.e}` ile `var(c.e)`), composite'ler ve Resolver modifier/context ile mode axis eşlemesi [02](language/02-package.md) §8.12'deki tablodadır. Temsil edilemeyen değer (rem, sRGB dışı renk, Desen adına uymayan ad, alt değere işaret eden `$ref`) D46xx tanısıyla reddedilir ya da uyarıyla bildirilir; değer, palet veya font uydurulmaz.
 
 ## Bugün uygulanan
 
@@ -73,6 +73,7 @@ Bu bölüm yapılacak işi anlatır; bugün DTCG içe/dışa aktarımı yoktur. 
 - `scope [strict]` satırı: kapsam `data.schema` sütunlarından türer (D2102, D2105); strict satırda token olmayan değer D2210'dur ([02](language/02-package.md) §8.10).
 - `var(c)` parametre type'ı (literal argument D2406; bilinmeyen collection D1104; contract, type dosyası ve custom event payload'unda D4004) ve `range "R"` parametre aralığı (D3016, D3017, D3110); hesaplanan argument runtime'da argument sınırında aralığa clamp edilir ([04](language/04-state-data-contract.md) §1.2).
 - Genel collection komutları: `create` kind `collection`; type, axis (yeni mode ilk mode'un değerini kopyalar), scope, metadata, group, entry ve mode değeri için `set`/`remove`; `delete`; collection ve entry `rename`'i her `var()`'ı yeniden yazar; entry'yi aynı collection'da `before`/`after` ile taşıyan `move`; `state.mode` için bildirilmiş axis'lerin mode'larını sunan `modes` seçenekleri ([08](language/08-document-editor.md) §8.3, §8.6).
+- DTCG içe/dışa aktarımı: authoring API'de `tokens-import` (sıradan komutlara çevrilen, kapsamla yargılanan bir öneri) ve `tokens-export` (deterministik metin, mode axis'i için resolver dosyası); CLI'da `desen tokens import|export` ([09](language/09-engine-publish-security.md) §11). Kodlar D4601–D4613 ([10](language/10-diagnostics.md) §6.2). Bir package'ın kendi dışa aktarımı boş bir package'a aynı collection'lar olarak içe aktarılır ve aynı baytlarla yeniden dışa aktarılır.
 - Agent politikası: kapsamlı oturum tabanın token politikasını açılışta bir kez okur ve onu zayıflatan adayı her modda `policy-weakened` ile reddeder; oturumun kurduğu collection ve parametreler serbesttir; collection type'ı adlandırılmış type'lar açılarak karşılaştırıldığı için tanımı değişen bir adlandırılmış type da yakalanır. Kapsamlı oturumun review'u literal tasarım değerini engelleyici `token-literal` ile bildirir ([yazarlık API'si](authoring-api.md#çalışma-kapsamı)).
 
 ## Eksik ve planlı
@@ -80,7 +81,7 @@ Bu bölüm yapılacak işi anlatır; bugün DTCG içe/dışa aktarımı yoktur. 
 1. **Dependency axis'leri.** Checker vendor edilmiş collection'ları görmez; dependency'si olan package'ta D2207/D2208 bu yüzden üretilmez.
 2. **Kalan editor işleri.** Scope path seçenekleri ve `outline`'da yeni collection alanları (scope, metadata, group'lar).
 3. **Kalan denetimler.** `state.persistence` hedefinde `var(c)` için D2410.
-4. **DTCG içe/dışa aktarım.** Yukarıdaki eşlemeyle authoring API ve CLI üzerinden.
+4. **DTCG'nin kalanı.** `$extends`'in materialize edilmesi (bugün D4608); dosyada olmayan, hedef package'taki collection'a alias (bugün D4604); resolver'da dosya kaynağı pointer'ları ve `Local` override'lar; içe aktarılan kaynağın context mode'larında eşit çözüldüğü denetimi; dependency font aileleri (`alias::name`); dışa aktarım tanılarında entry identity'si.
 5. **App token modalı.** Figma Variables paneline benzeyen sıradan bir Desen tasarımıdır; collection, entry ve mode'ları genel editor komutlarıyla düzenler. API, kalıcılık veya binding ayrıntısı tasarıma sızmaz.
 6. **Agent.** Boş projede (`new` modu) agent önce renk, boşluk, radius ve tipografi başlangıç collection'larını strict scope ile authored değer olarak kurar; framework rehberi bunu söyler, politika ve review yaptırımı uygulandı (yukarıda). App backend'in aynı hatta bağlanması planlıdır. Mevcut projede var olan collection'ları kullanır; eksik bir değer için mevcut bir collection'a yeni token entry'si ya da yeni bir collection ekleyebilir (tek `WorkScope` politikasının izinli `additions` türleri). Kapsam dışındaki mevcut entry'leri değiştirmez; tabandaki politikayı hiçbir modda zayıflatmaz (`policy-weakened`). Rastgele literal üretmez, parametrelerde token referansı kullanır ([ortak agent hattı](decisions/shared-agent-pipeline.md)).
 

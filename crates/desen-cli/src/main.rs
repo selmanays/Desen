@@ -12,6 +12,7 @@ mod mcp;
 mod package;
 mod run;
 mod serve;
+mod tokens;
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -32,6 +33,7 @@ fn main() -> ExitCode {
         }
         Some("api") => api::command(&args[1..]),
         Some("mcp") => mcp::command(&args[1..]),
+        Some("tokens") => tokens::command(&args[1..]),
         Some(command @ ("check" | "fmt")) => package_command(command, &args[1..]),
         Some(command @ ("pull" | "register")) => distribution_command(command, &args[1..]),
         Some("run") => {
@@ -156,4 +158,5 @@ fn print_usage() {
     println!("  {}", desen_cli::distribution::REGISTER_USAGE);
     println!("  {}", run::USAGE);
     println!("  {}", serve::USAGE);
+    println!("  {}", tokens::USAGE);
 }

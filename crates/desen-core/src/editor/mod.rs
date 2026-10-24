@@ -56,6 +56,7 @@ use crate::syntax::normal::normalize_package;
 use crate::value::Value;
 
 pub use builder::{BuilderBinding, BuilderChoice, BuilderPick, BuilderQuestion, ValueBuilder};
+pub(crate) use collection::zero_entry;
 pub use command::command_value;
 pub use controls::value_controls;
 pub use cover::constant as cover_constant;

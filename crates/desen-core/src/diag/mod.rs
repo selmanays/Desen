@@ -22,6 +22,8 @@ pub enum Stage {
     Check,
     Deploy,
     Publish,
+    /// DTCG token import and export (02 §8.12).
+    Tokens,
     Runtime,
 }
 

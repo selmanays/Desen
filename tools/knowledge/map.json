@@ -73,6 +73,20 @@
       ]
     },
     {
+      "topic": "Design token'ları ve DTCG aktarımı",
+      "document": "docs/tokens.md",
+      "sources": [
+        "crates/desen-core/src/tokens",
+        "crates/desen-core/src/check/tokens.rs",
+        "crates/desen-cli/src/tokens.rs"
+      ],
+      "checks": [
+        "crates/desen-core/src/tokens/tests.rs",
+        "crates/desen-core/src/authoring/tests.rs",
+        "crates/desen-cli/tests/tokens.rs"
+      ]
+    },
+    {
       "topic": "Runtime, canvas ve handle ömrü",
       "document": "docs/engine-scope.md",
       "sources": [

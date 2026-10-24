@@ -259,6 +259,8 @@ pub(super) fn validate_request(request: &Json) -> Result<()> {
         "builder-answer" => &["builder", "choice", "text", "expected_revision"],
         "builder-finish" => &["builder", "expected_revision"],
         "value-controls" => &["target"],
+        "tokens-import" => &["files", "tokens", "resolver", "expected_revision"],
+        "tokens-export" => &["collections"],
         "preview" | "apply" => &["commands", "expected_revision", "atomic", "page", "selection", "proposal"],
         _ => return Err(Error::new("unsupported-method", "This authoring method is not implemented.")),
     });
@@ -274,6 +276,34 @@ fn safe_path(path: &str) -> bool {
     !path.is_empty()
         && !path.contains(['\0', '\\'])
         && path.split('/').all(|part| !part.is_empty() && part != "." && part != "..")
+}
+
+/// The DTCG texts of `tokens-import`: an object from a safe relative path
+/// to a UTF-8 text, as `open` names its files.
+pub(super) fn read_texts(value: &Json) -> Result<Vec<(String, String)>> {
+    let Json::Object(entries) = value else {
+        return Err(Error::new("invalid-request", "`files` is an object from path to text."));
+    };
+    limits::check_entries(entries.len()).map_err(Error::eval)?;
+    let mut paths = BTreeSet::new();
+    entries
+        .iter()
+        .map(|(path, text)| {
+            if !safe_path(path) || !paths.insert(path) {
+                return Err(Error::new(
+                    "invalid-request",
+                    "File paths must be unique, relative and traversal-free.",
+                ));
+            }
+            match text {
+                Json::String(text) => {
+                    limits::check_text(text).map_err(Error::eval)?;
+                    Ok((path.clone(), text.clone()))
+                }
+                _ => Err(Error::new("invalid-request", format!("`{path}` must be a UTF-8 text."))),
+            }
+        })
+        .collect()
 }
 
 pub(super) fn read_files(value: &Json) -> Result<Vec<(String, Content)>> {

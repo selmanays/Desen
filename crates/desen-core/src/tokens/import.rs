@@ -1,0 +1,1107 @@
+//! DTCG → package (readers.json §1–§8): a Format file, or a Resolver
+//! document with the files it names, read against the destination
+//! package into ordinary general editor commands. The caller runs them as
+//! one atomic `run-commands`; this module never writes a document.
+//!
+//! Merge, never delete: a missing collection is created, an existing one
+//! gains entries and changed values, and nothing is removed or reordered.
+//! A Resolver is flattened per resolution: the default resolution (every
+//! modifier at its `default`) gives each token's single value, and a token
+//! that a modifier's contexts define becomes a per-mode entry on that
+//! modifier's axis.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
+
+use super::color::{self, ColorValue};
+use super::format::{
+    self, Child, Deprecated, Dimension, DimensionUnit, DurationUnit, FontFamily, Meta, Shadow, Shadows,
+    StrokeStyle, Token, TokenType, Typography, Value as Dtcg,
+};
+use super::map::{self, Kind, WEIGHT_PATH};
+use super::resolver::{self, Origin, Step};
+use super::{
+    CONFLICT, DROPPED, Finding, NAME, Part, RESOLVER, Reference, STRUCTURE, UNREPRESENTED_STRUCTURE,
+    UNREPRESENTED_VALUE,
+};
+use crate::base::json::{Json, Span};
+use crate::base::number::format_number;
+use crate::binding::tree::{JsonKind, JsonNode};
+use crate::diag::{Diagnostic, Severity, code_info};
+use crate::editor::{Command, CreateKind, command_value};
+use crate::syntax::document::{Collection, Package};
+use crate::types::lower::{NameContext, lower};
+use crate::value::{Color, Record, Value};
+
+/// What is imported: a Format file or a Resolver document, by its path in
+/// the supplied files.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Source<'a> {
+    Tokens(&'a str),
+    Resolver(&'a str),
+}
+
+/// What an import does to one collection.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Summary {
+    pub name: String,
+    pub created: bool,
+    pub added: usize,
+    pub changed: usize,
+}
+
+#[derive(Debug, Clone)]
+pub struct Imported {
+    /// A list of `desen::Command` records, in run order.
+    pub commands: Value,
+    pub summary: Vec<Summary>,
+    /// Warnings only.
+    pub diagnostics: Vec<Diagnostic>,
+}
+
+/// A collection as the DTCG files give it.
+struct Planned {
+    name: String,
+    dtcg: TokenType,
+    type_source: &'static str,
+    axis: Option<(String, Vec<String>)>,
+    meta: Vec<(String, Value)>,
+    /// `(group path, metadata)`.
+    groups: Vec<(String, Vec<(String, Value)>)>,
+    entries: Vec<PlannedEntry>,
+}
+
+struct PlannedEntry {
+    path: String,
+    value: Value,
+    modes: Option<Vec<(String, Value)>>,
+    meta: Vec<(String, Value)>,
+}
+
+/// The font families a value may name besides the package's (02 §7.6).
+const ENGINE_FAMILIES: [&str; 3] = ["sans", "mono", "emoji"];
+
+/// Imports `source` into `package`. `families` are the package's and its
+/// dependencies' font families (`alias::name`); `files` the DTCG texts by
+/// the paths the caller was given.
+pub fn import(
+    package: &Package,
+    families: &[String],
+    files: &[(String, String)],
+    source: Source<'_>,
+) -> Result<Imported, Vec<Diagnostic>> {
+    let (path, is_resolver) = match source {
+        Source::Tokens(path) => (path, false),
+        Source::Resolver(path) => (path, true),
+    };
+    let text = files.iter().find(|(p, _)| p == path).map(|(_, t)| t.as_str()).ok_or_else(|| {
+        vec![Diagnostic::new(RESOLVER, format!("The file `{path}` was not supplied.")).in_file(path)]
+    })?;
+    let root = format::parse(text).map_err(|f| vec![f.diagnostic(text, path)])?;
+    let mut out =
+        Out { file: path.to_string(), text: text.to_string(), errors: Vec::new(), warnings: Vec::new() };
+    let layers =
+        if is_resolver { resolver_layers(&root, files, &mut out) } else { Some(Layers::single(&root)) };
+    let Some(layers) = layers else { return Err(out.errors) };
+    // Every resolution is read as one Format document of its own text.
+    let default_text = layers.default.to_text();
+    let default_node = match format::parse(&default_text) {
+        Ok(node) => node,
+        Err(f) => return Err(vec![f.diagnostic(&default_text, path)]),
+    };
+    let default_read = format::read(&default_node);
+    out.findings(&default_read.findings, &default_text);
+    let mut context_texts: Vec<(usize, String, String)> = Vec::new();
+    for (index, modifier) in layers.modifiers.iter().enumerate() {
+        for (mode, json) in &modifier.contexts {
+            context_texts.push((index, mode.clone(), json.to_text()));
+        }
+    }
+    let context_nodes: Vec<(usize, String, JsonNode, String)> = context_texts
+        .into_iter()
+        .filter_map(|(index, mode, text)| match format::parse(&text) {
+            Ok(node) => Some((index, mode, node, text)),
+            Err(f) => {
+                out.errors.push(f.diagnostic(&text, path));
+                None
+            }
+        })
+        .collect();
+    let context_reads: Vec<(usize, &str, format::Read<'_>, &str)> = context_nodes
+        .iter()
+        .map(|(index, mode, node, text)| (*index, mode.as_str(), format::read(node), text.as_str()))
+        .collect();
+    for (_, _, read, text) in &context_reads {
+        out.findings(&read.findings, text);
+    }
+    if !out.errors.is_empty() {
+        return Err(out.errors);
+    }
+    let mut cx = Cx { families, findings: Vec::new() };
+    let planned = plan(&default_read.document, &layers, &context_reads, &mut cx);
+    out.findings(&cx.findings, &default_text);
+    if !out.errors.is_empty() {
+        return Err(out.errors);
+    }
+    let (commands, summary) = commands(package, &planned, &mut out);
+    if !out.errors.is_empty() {
+        return Err(out.errors);
+    }
+    Ok(Imported { commands: Value::list(commands), summary, diagnostics: out.warnings })
+}
+
+struct Out {
+    file: String,
+    text: String,
+    errors: Vec<Diagnostic>,
+    warnings: Vec<Diagnostic>,
+}
+
+impl Out {
+    fn findings(&mut self, findings: &[Finding], text: &str) {
+        for f in findings {
+            let d = f.diagnostic(text, &self.file);
+            if f.is_error() { self.errors.push(d) } else { self.warnings.push(d) }
+        }
+    }
+
+    fn error(&mut self, code: &'static str, message: impl Into<String>) {
+        self.errors.push(Diagnostic::new(code, message.into()).in_file(self.file.clone()));
+    }
+
+    fn warn(&mut self, code: &'static str, message: impl Into<String>) {
+        let d = Diagnostic::new(code, message.into()).in_file(self.file.clone());
+        let warning = code_info(code).is_some_and(|i| matches!(i.severity, Severity::Warning));
+        if warning { self.warnings.push(d) } else { self.errors.push(d) }
+    }
+}
+
+// ---- Resolutions ----
+
+struct Layers {
+    /// The default resolution, as one Format tree.
+    default: Json,
+    modifiers: Vec<Layer>,
+}
+
+/// One modifier as an axis: its modes (`default` first, then document
+/// order), each mode's whole resolution, and the token paths its contexts
+/// define.
+struct Layer {
+    name: String,
+    contexts: Vec<(String, Json)>,
+    defines: BTreeSet<String>,
+}
+
+impl Layers {
+    fn single(root: &JsonNode) -> Layers {
+        Layers { default: owned(root), modifiers: Vec::new() }
+    }
+}
+
+fn resolver_layers(root: &JsonNode, files: &[(String, String)], out: &mut Out) -> Option<Layers> {
+    let read = resolver::read(root);
+    let text = out.text.clone();
+    out.findings(&read.findings, &text);
+    if !out.errors.is_empty() {
+        return None;
+    }
+    let r = &read.resolver;
+    let named: Vec<usize> =
+        (0..r.modifiers.len()).filter(|&i| !matches!(r.modifiers[i].origin, Origin::Override(_))).collect();
+    let mut default_selection: BTreeMap<String, String> = BTreeMap::new();
+    for &i in &named {
+        let m = &r.modifiers[i];
+        let chosen = match &m.default {
+            Some(default) => default.value.clone(),
+            None => {
+                out.warn(
+                    DROPPED,
+                    format!(
+                        "The modifier `{}` has no default; its first context is the first mode.",
+                        m.name.value
+                    ),
+                );
+                m.contexts.first().map(|c| c.name.value.clone()).unwrap_or_default()
+            }
+        };
+        default_selection.insert(m.name.value.clone(), chosen);
+    }
+    let resolve = |selection: &BTreeMap<String, String>, out: &mut Out| -> Json {
+        let mut tree = Json::Object(Vec::new());
+        for step in &r.order {
+            let sources: Vec<&resolver::Source<'_>> = match *step {
+                Step::Set(i) => r.sets.get(i).map(|s| s.sources.iter().collect()).unwrap_or_default(),
+                Step::Modifier(i) => {
+                    let Some(m) = r.modifiers.get(i) else { continue };
+                    let Some(chosen) = selection.get(&m.name.value) else { continue };
+                    m.contexts
+                        .iter()
+                        .find(|c| &c.name.value == chosen)
+                        .map(|c| c.sources.iter().collect())
+                        .unwrap_or_default()
+                }
+            };
+            for source in sources {
+                if let Some(json) = source_json(source, files, out) {
+                    merge(&mut tree, json);
+                }
+            }
+        }
+        tree
+    };
+    let default = resolve(&default_selection, out);
+    let mut modifiers = Vec::new();
+    for &i in &named {
+        let m = &r.modifiers[i];
+        let first = default_selection.get(&m.name.value).cloned().unwrap_or_default();
+        let mut modes: Vec<String> = vec![first.clone()];
+        modes.extend(m.contexts.iter().map(|c| c.name.value.clone()).filter(|c| *c != first));
+        let mut defines = BTreeSet::new();
+        for c in &m.contexts {
+            for source in &c.sources {
+                if let Some(json) = source_json(source, files, out) {
+                    token_paths(&json, &mut Vec::new(), &mut defines);
+                }
+            }
+        }
+        let contexts = modes
+            .iter()
+            .map(|mode| {
+                let mut selection = default_selection.clone();
+                selection.insert(m.name.value.clone(), mode.clone());
+                (mode.clone(), resolve(&selection, out))
+            })
+            .collect();
+        modifiers.push(Layer { name: m.name.value.clone(), contexts, defines });
+    }
+    for set in &r.sets {
+        out.warn(DROPPED, format!("The set name `{}` is not kept.", set.name.value));
+    }
+    out.errors.is_empty().then_some(Layers { default, modifiers })
+}
+
+/// A source's token content. Pointers into a supplied file are not read
+/// yet (D4605).
+fn source_json(source: &resolver::Source<'_>, files: &[(String, String)], out: &mut Out) -> Option<Json> {
+    match source {
+        resolver::Source::Inline(node) => Some(owned(node)),
+        resolver::Source::Local { target, .. } => Some(owned(target)),
+        resolver::Source::File { path, pointer, .. } => {
+            if pointer.is_some() {
+                out.error(
+                    RESOLVER,
+                    format!("A pointer into `{}` is not read; give the whole file.", path.value),
+                );
+                return None;
+            }
+            let Some((_, text)) = files.iter().find(|(p, _)| *p == path.value) else {
+                out.error(RESOLVER, format!("The file `{}` was not supplied.", path.value));
+                return None;
+            };
+            match format::parse(text) {
+                Ok(node) => Some(owned(&node)),
+                Err(f) => {
+                    out.errors.push(f.diagnostic(text, &path.value));
+                    None
+                }
+            }
+        }
+    }
+}
+
+/// The owned JSON of a located node.
+fn owned(node: &JsonNode) -> Json {
+    match &node.kind {
+        JsonKind::Null => Json::Null,
+        JsonKind::Bool(b) => Json::Bool(*b),
+        JsonKind::Number(n) => Json::Number(*n),
+        JsonKind::String(s) => Json::String(s.clone()),
+        JsonKind::Array(items) => Json::Array(items.iter().map(owned).collect()),
+        JsonKind::Object(members) => {
+            Json::Object(members.iter().map(|m| (m.name.clone(), owned(&m.value))).collect())
+        }
+    }
+}
+
+fn is_token(json: &Json) -> bool {
+    json.get("$value").is_some() || json.get("$ref").is_some()
+}
+
+/// Merges `overlay` into `tree`: groups merge, a token replaces (Resolver
+/// §6.2).
+fn merge(tree: &mut Json, overlay: Json) {
+    let (Json::Object(base), Json::Object(members)) = (tree, overlay) else { return };
+    for (name, value) in members {
+        match base.iter_mut().find(|(n, _)| *n == name) {
+            Some((_, existing))
+                if !name.starts_with('$')
+                    && matches!(existing, Json::Object(_))
+                    && matches!(value, Json::Object(_))
+                    && !is_token(existing)
+                    && !is_token(&value) =>
+            {
+                merge(existing, value)
+            }
+            Some((_, existing)) => *existing = value,
+            None => base.push((name, value)),
+        }
+    }
+}
+
+fn token_paths(json: &Json, prefix: &mut Vec<String>, out: &mut BTreeSet<String>) {
+    let Json::Object(members) = json else { return };
+    for (name, value) in members {
+        if name.starts_with('$') && name != "$root" {
+            continue;
+        }
+        prefix.push(name.clone());
+        if is_token(value) {
+            out.insert(prefix.join("."));
+        } else {
+            token_paths(value, prefix, out);
+        }
+        prefix.pop();
+    }
+}
+
+// ---- Planning ----
+
+struct Cx<'a> {
+    families: &'a [String],
+    findings: Vec<Finding>,
+}
+
+impl Cx<'_> {
+    fn refuse(&mut self, code: &'static str, message: impl Into<String>, span: Span) {
+        self.findings.push(Finding::new(code, message, span));
+    }
+}
+
+fn plan(
+    doc: &format::Document<'_>,
+    layers: &Layers,
+    contexts: &[(usize, &str, format::Read<'_>, &str)],
+    cx: &mut Cx<'_>,
+) -> Vec<Planned> {
+    let mut planned = Vec::new();
+    let Some(root) = doc.group(format::GroupId(0)) else { return planned };
+    if let Some(d) = &root.meta.description {
+        cx.refuse(DROPPED, "The file's root `$description` is not kept.", d.span);
+    }
+    if root.meta.deprecated.is_some() || root.meta.extensions.is_some() || root.extends.is_some() {
+        cx.refuse(UNREPRESENTED_STRUCTURE, "Root metadata has no Desen form.", root.span);
+    }
+    for (name, child) in &root.children {
+        let group_id = match child {
+            Child::Group(id) => *id,
+            Child::Token(id) => {
+                let span = doc.token(*id).map_or(root.span, |t| t.name_span);
+                cx.refuse(
+                    UNREPRESENTED_STRUCTURE,
+                    format!("`{name}` is a token at the top; a top-level member is a collection."),
+                    span,
+                );
+                continue;
+            }
+        };
+        let Some(group) = doc.group(group_id) else { continue };
+        if !crate::syntax::lexer::is_name(name)
+            || crate::syntax::stem_error(&format!("variables/{name}.dsn"), name).is_some()
+        {
+            cx.refuse(NAME, format!("`{name}` is not a Desen collection name."), group.name_span);
+            continue;
+        }
+        let tokens: Vec<&Token<'_>> = doc.tokens.iter().filter(|t| t.path.first() == Some(name)).collect();
+        // One DTCG type per collection.
+        let mut ty: Option<TokenType> = None;
+        for token in &tokens {
+            match (ty, token.ty) {
+                (_, None) => cx.refuse(STRUCTURE, "This token's type cannot be determined.", token.name_span),
+                (None, Some(t)) => ty = Some(t),
+                (Some(a), Some(b)) if a != b => cx.refuse(
+                    UNREPRESENTED_STRUCTURE,
+                    format!("The collection `{name}` mixes `{}` and `{}` tokens.", a.name(), b.name()),
+                    token.name_span,
+                ),
+                _ => {}
+            }
+        }
+        let ty = ty.or(group.declared_type.as_ref().map(|t| t.value));
+        let Some(ty) = ty else {
+            cx.refuse(STRUCTURE, format!("The collection `{name}` has no token type."), group.name_span);
+            continue;
+        };
+        let list = ty == TokenType::Shadow
+            && tokens.iter().any(|t| matches!(t.value, Some(Dtcg::Shadow(Shadows::List(_)))));
+        let (kind, type_source) = match map::import_type(ty, list) {
+            Ok(found) => found,
+            Err((code, message)) => {
+                cx.refuse(code, message, group.name_span);
+                continue;
+            }
+        };
+        // The one modifier the collection's tokens depend on.
+        let mut axis: Option<usize> = None;
+        let mut entries = Vec::new();
+        for token in &tokens {
+            let path = token.path[1..].join(".");
+            if token.path.iter().any(|s| s == "$root") {
+                cx.refuse(
+                    UNREPRESENTED_STRUCTURE,
+                    "A group's `$root` token has no Desen form yet.",
+                    token.name_span,
+                );
+                continue;
+            }
+            if !crate::syntax::lexer::is_entry_path(&path) {
+                cx.refuse(NAME, format!("`{path}` is not a Desen entry path."), token.name_span);
+                continue;
+            }
+            let full = token.path.join(".");
+            let definers: Vec<usize> = layers
+                .modifiers
+                .iter()
+                .enumerate()
+                .filter(|(_, l)| l.defines.contains(&full))
+                .map(|(i, _)| i)
+                .collect();
+            if definers.len() > 1 {
+                cx.refuse(
+                    UNREPRESENTED_STRUCTURE,
+                    format!("`{full}` depends on more than one modifier."),
+                    token.name_span,
+                );
+                continue;
+            }
+            let Some(value) = entry_value(doc, token, kind, cx) else { continue };
+            let modes = match definers.first() {
+                None => None,
+                Some(&m) => {
+                    if axis.is_some_and(|a| a != m) {
+                        cx.refuse(
+                            UNREPRESENTED_STRUCTURE,
+                            format!("The collection `{name}` depends on more than one modifier."),
+                            token.name_span,
+                        );
+                        continue;
+                    }
+                    axis = Some(m);
+                    let mut lines = Vec::new();
+                    for (mode, _) in &layers.modifiers[m].contexts {
+                        let read = contexts
+                            .iter()
+                            .find(|(i, n, _, _)| *i == m && *n == mode.as_str())
+                            .map(|(_, _, r, _)| r);
+                        let found = read.and_then(|r| {
+                            r.document.tokens.iter().find(|t| t.path == token.path).map(|t| (r, t))
+                        });
+                        let Some((read, other)) = found else {
+                            cx.refuse(
+                                UNREPRESENTED_STRUCTURE,
+                                format!("`{full}` has no value in the mode `{mode}`."),
+                                token.name_span,
+                            );
+                            continue;
+                        };
+                        if let Some(v) = entry_value(&read.document, other, kind, cx) {
+                            lines.push((mode.clone(), v));
+                        }
+                    }
+                    Some(lines)
+                }
+            };
+            entries.push(PlannedEntry { path, value, modes, meta: meta_values(&token.meta, cx) });
+        }
+        let axis = axis.map(|m| {
+            let layer = &layers.modifiers[m];
+            (layer.name.clone(), layer.contexts.iter().map(|(n, _)| n.clone()).collect::<Vec<_>>())
+        });
+        if let Some((axis_name, modes)) = &axis
+            && !(crate::syntax::lexer::is_name(axis_name)
+                && modes.iter().all(|m| crate::syntax::lexer::is_name(m)))
+        {
+            cx.refuse(
+                NAME,
+                format!(
+                    "The modifier `{axis_name}` or one of its contexts is not a Desen axis or mode name."
+                ),
+                group.name_span,
+            );
+        }
+        let mut groups = Vec::new();
+        for g in doc.groups.iter().filter(|g| g.path.len() > 1 && g.path.first() == Some(name)) {
+            let path = g.path[1..].join(".");
+            if !g.path[1..].iter().all(|s| crate::syntax::lexer::is_name(s)) {
+                cx.refuse(NAME, format!("`{path}` is not a Desen group path."), g.name_span);
+                continue;
+            }
+            if g.extends.is_some() {
+                cx.refuse(UNREPRESENTED_STRUCTURE, "`$extends` is not materialized yet.", g.name_span);
+            }
+            let meta = meta_values(&g.meta, cx);
+            if !meta.is_empty() {
+                groups.push((path, meta));
+            }
+        }
+        planned.push(Planned {
+            name: name.clone(),
+            dtcg: ty,
+            type_source,
+            axis,
+            meta: meta_values(&group.meta, cx),
+            groups,
+            entries,
+        });
+    }
+    planned
+}
+
+/// `description`, `deprecated` and `extension:<key>` values. `run.desen`
+/// is consumed by the value, never stored.
+fn meta_values(meta: &Meta<'_>, cx: &mut Cx<'_>) -> Vec<(String, Value)> {
+    let mut out = Vec::new();
+    if let Some(d) = &meta.description {
+        out.push(("description".to_string(), Value::text(&crate::unicode::nfc(&d.value))));
+    }
+    match meta.deprecated.as_ref().map(|d| &d.value) {
+        Some(Deprecated::Yes) => out.push(("deprecated".to_string(), Value::Boolean(true))),
+        Some(Deprecated::No) => out.push(("deprecated".to_string(), Value::Boolean(false))),
+        Some(Deprecated::Because(why)) => out.push(("deprecated".to_string(), Value::text(why))),
+        None => {}
+    }
+    if let Some(members) = meta.extensions.and_then(JsonNode::members) {
+        for m in members {
+            if m.name == super::export::DESEN_EXTENSION {
+                continue;
+            }
+            match plain(&m.value) {
+                Some(value) => {
+                    let key = crate::syntax::identity::escape(&crate::unicode::nfc(&m.name));
+                    out.push((format!("extension:{key}"), value));
+                }
+                None => cx.refuse(
+                    UNREPRESENTED_VALUE,
+                    "This extension value has no Desen constant.",
+                    m.value.span,
+                ),
+            }
+        }
+    }
+    out
+}
+
+/// A plain constant (04 §10 `any`); `None` for `null` and unsafe integers.
+fn plain(node: &JsonNode) -> Option<Value> {
+    Some(match &node.kind {
+        JsonKind::Null => return None,
+        JsonKind::Bool(b) => Value::Boolean(*b),
+        JsonKind::Number(n) => Value::number(*n)?,
+        JsonKind::String(s) => Value::text(s),
+        JsonKind::Array(items) => Value::list(items.iter().map(plain).collect::<Option<Vec<_>>>()?),
+        JsonKind::Object(members) => {
+            let mut record = Record::new();
+            for m in members {
+                record.insert(Rc::from(m.name.as_str()), plain(&m.value)?);
+            }
+            Value::record(record)
+        }
+    })
+}
+
+/// The Desen value of a token: its `run.desen` source when it has one, else
+/// the mapped `$value`.
+fn entry_value(doc: &format::Document<'_>, token: &Token<'_>, kind: Kind, cx: &mut Cx<'_>) -> Option<Value> {
+    if let Some(desen) = token.meta.extensions.and_then(|e| e.get(super::export::DESEN_EXTENSION)) {
+        let Some(source) = desen.get("value").and_then(JsonNode::as_str) else {
+            cx.refuse(STRUCTURE, "`run.desen` holds `{\"value\": <Desen source>}`.", desen.span);
+            return None;
+        };
+        return match crate::syntax::parse_value("value", source) {
+            Ok(value) => Some(value),
+            Err(_) => {
+                cx.refuse(STRUCTURE, format!("`{source}` is not a Desen value."), desen.span);
+                None
+            }
+        };
+    }
+    let source = match &token.value {
+        Some(Dtcg::Alias(reference)) => whole_alias(doc, token, reference, cx)?,
+        Some(value) => value_source(doc, token, kind, value, cx)?,
+        None => return None,
+    };
+    match crate::syntax::parse_value("value", &source) {
+        Ok(value) => Some(value),
+        Err(_) => {
+            cx.refuse(UNREPRESENTED_VALUE, format!("`{source}` does not read as a Desen value."), token.span);
+            None
+        }
+    }
+}
+
+fn var(path: &[String], span: Span, cx: &mut Cx<'_>) -> Option<String> {
+    if path.len() < 2 || path.iter().any(|s| s == "$root") {
+        cx.refuse(UNREPRESENTED_STRUCTURE, "This reference names no Desen entry.", span);
+        return None;
+    }
+    Some(format!("var({}.{})", path[0], path[1..].join(".")))
+}
+
+fn whole_alias(
+    doc: &format::Document<'_>,
+    token: &Token<'_>,
+    reference: &Reference,
+    cx: &mut Cx<'_>,
+) -> Option<String> {
+    match token.alias.and_then(|id| doc.token(id)) {
+        Some(target) => var(&target.path, reference.span(), cx),
+        None => {
+            cx.refuse(
+                UNREPRESENTED_VALUE,
+                "A reference to a part of a value has no Desen form.",
+                reference.span(),
+            );
+            None
+        }
+    }
+}
+
+/// The `var()` of a reference inside a value: one that names a whole token.
+fn part_ref(
+    doc: &format::Document<'_>,
+    token: &Token<'_>,
+    reference: &Reference,
+    cx: &mut Cx<'_>,
+) -> Option<String> {
+    let target = token.references.iter().find(|(r, _)| r == reference).and_then(|(_, id)| *id);
+    match target.and_then(|id| doc.token(id)) {
+        Some(target) => var(&target.path, reference.span(), cx),
+        None => match reference {
+            Reference::Alias { path, span } => var(path, *span, cx),
+            Reference::Pointer { span, .. } => {
+                cx.refuse(UNREPRESENTED_VALUE, "A reference to a part of a value has no Desen form.", *span);
+                None
+            }
+        },
+    }
+}
+
+fn part<T>(
+    doc: &format::Document<'_>,
+    token: &Token<'_>,
+    part: &Part<T>,
+    cx: &mut Cx<'_>,
+    literal: impl FnOnce(&T, &mut Cx<'_>) -> Option<String>,
+) -> Option<String> {
+    match part {
+        Part::Literal(value) => literal(value, cx),
+        Part::Reference(reference) => part_ref(doc, token, reference, cx),
+    }
+}
+
+fn hex(c: Color) -> String {
+    if c.a == 255 {
+        format!("#{:02X}{:02X}{:02X}", c.r, c.g, c.b)
+    } else {
+        format!("#{:02X}{:02X}{:02X}{:02X}", c.r, c.g, c.b, c.a)
+    }
+}
+
+fn color_source(value: &ColorValue, cx: &mut Cx<'_>) -> Option<String> {
+    match color::to_srgb8(value) {
+        Ok((c, warnings)) => {
+            cx.findings.extend(warnings);
+            Some(hex(c))
+        }
+        Err(f) => {
+            cx.findings.push(f);
+            None
+        }
+    }
+}
+
+/// A literal number part; Desen keeps references to whole tokens only.
+fn number_part(p: &Part<super::Located<f64>>, cx: &mut Cx<'_>) -> Option<String> {
+    match p {
+        Part::Literal(n) => Some(format_number(n.value)),
+        Part::Reference(r) => {
+            cx.refuse(UNREPRESENTED_VALUE, "A reference to a part of a value has no Desen form.", r.span());
+            None
+        }
+    }
+}
+
+fn dimension(d: &Dimension, cx: &mut Cx<'_>) -> Option<String> {
+    match &d.unit {
+        Part::Literal(unit) if unit.value == DimensionUnit::Px => {}
+        Part::Literal(unit) => {
+            cx.refuse(
+                UNREPRESENTED_VALUE,
+                "A `rem` dimension has no Desen length: no base size is assumed.",
+                unit.span,
+            );
+            return None;
+        }
+        Part::Reference(r) => {
+            cx.refuse(UNREPRESENTED_VALUE, "A referenced unit has no Desen form.", r.span());
+            return None;
+        }
+    }
+    number_part(&d.value, cx)
+}
+
+fn font(f: &FontFamily, cx: &mut Cx<'_>) -> Option<String> {
+    let Some(first) = f.families.first() else {
+        cx.refuse(super::VALUE, "A font family names at least one family.", f.span);
+        return None;
+    };
+    let Part::Literal(first) = first else {
+        cx.refuse(UNREPRESENTED_VALUE, "A referenced font family has no Desen form.", f.span);
+        return None;
+    };
+    let known = ENGINE_FAMILIES.contains(&first.value.as_str()) || cx.families.contains(&first.value);
+    if !known {
+        let mut available: Vec<&str> = ENGINE_FAMILIES.to_vec();
+        available.extend(cx.families.iter().map(String::as_str));
+        let message = format!(
+            "The font family `{}` is not one of this package's families ({}).",
+            first.value,
+            available.join(", ")
+        );
+        cx.refuse(UNREPRESENTED_VALUE, message, first.span);
+        return None;
+    }
+    if f.families.len() > 1 {
+        cx.refuse(DROPPED, "Fallback font families are not kept (02 §7.6).", f.span);
+    }
+    Some(first.value.clone())
+}
+
+fn duration_part(d: &format::Duration, cx: &mut Cx<'_>) -> Option<String> {
+    let (Part::Literal(value), Part::Literal(unit)) = (&d.value, &d.unit) else {
+        cx.refuse(UNREPRESENTED_VALUE, "A referenced part of a duration has no Desen form.", d.span);
+        return None;
+    };
+    let ms = if unit.value == DurationUnit::S { value.value * 1000.0 } else { value.value };
+    Some(format!("{}ms", format_number(ms)))
+}
+
+fn shadow_source(
+    doc: &format::Document<'_>,
+    token: &Token<'_>,
+    s: &Shadow,
+    cx: &mut Cx<'_>,
+) -> Option<String> {
+    let color = part(doc, token, &s.color, cx, color_source)?;
+    let x = part(doc, token, &s.offset_x, cx, dimension)?;
+    let y = part(doc, token, &s.offset_y, cx, dimension)?;
+    let blur = part(doc, token, &s.blur, cx, dimension)?;
+    let spread = part(doc, token, &s.spread, cx, dimension)?;
+    let mut fields = format!("{{ color: {color}, x: {x}, y: {y}, blur: {blur}, spread: {spread}");
+    if let Some(inset) = &s.inset {
+        let inset = part(doc, token, inset, cx, |b, _| Some(b.value.to_string()))?;
+        fields.push_str(&format!(", inset: {inset}"));
+    }
+    fields.push_str(" }");
+    Some(fields)
+}
+
+/// The Desen source of a decoded `$value` of a collection of `kind`.
+fn value_source(
+    doc: &format::Document<'_>,
+    token: &Token<'_>,
+    kind: Kind,
+    value: &Dtcg,
+    cx: &mut Cx<'_>,
+) -> Option<String> {
+    match value {
+        Dtcg::Alias(r) => whole_alias(doc, token, r, cx),
+        Dtcg::Color(c) => color_source(c, cx),
+        Dtcg::Dimension(d) => dimension(d, cx),
+        Dtcg::FontFamily(f) => font(f, cx),
+        Dtcg::FontWeight(w) => Some(format_number(w.weight)),
+        Dtcg::Duration(d) => duration_part(d, cx),
+        Dtcg::CubicBezier(b) => bezier(b, cx),
+        Dtcg::Number(n) => Some(format_number(n.value)),
+        Dtcg::StrokeStyle(StrokeStyle::Keyword(k)) if matches!(k.value, "solid" | "dashed" | "dotted") => {
+            Some(k.value.to_string())
+        }
+        Dtcg::StrokeStyle(StrokeStyle::Keyword(k)) => {
+            cx.refuse(
+                UNREPRESENTED_VALUE,
+                format!("The stroke style `{}` has no Desen form.", k.value),
+                k.span,
+            );
+            None
+        }
+        Dtcg::StrokeStyle(StrokeStyle::Dashes { span, .. }) => {
+            cx.refuse(UNREPRESENTED_VALUE, "A dash-array stroke style has no Desen form.", *span);
+            None
+        }
+        Dtcg::Border(b) => {
+            let width = part(doc, token, &b.width, cx, dimension)?;
+            let color = part(doc, token, &b.color, cx, color_source)?;
+            let style = part(doc, token, &b.style, cx, |s, cx| match s {
+                StrokeStyle::Keyword(k) if matches!(k.value, "solid" | "dashed" | "dotted") => {
+                    Some(k.value.to_string())
+                }
+                _ => {
+                    cx.refuse(UNREPRESENTED_VALUE, "This border style has no Desen form.", b.span);
+                    None
+                }
+            })?;
+            Some(format!("{{ width: {width}, color: {color}, style: {style} }}"))
+        }
+        Dtcg::Transition(t) => {
+            let duration = part(doc, token, &t.duration, cx, duration_part)?;
+            let delay = part(doc, token, &t.delay, cx, duration_part)?;
+            let easing = part(doc, token, &t.timing_function, cx, bezier)?;
+            Some(format!("{{ duration: {duration}, delay: {delay}, easing: {easing} }}"))
+        }
+        Dtcg::Shadow(Shadows::One(s)) => {
+            let one = shadow_source(doc, token, s, cx)?;
+            Some(if kind == Kind::Shadows { format!("[{one}]") } else { one })
+        }
+        Dtcg::Shadow(Shadows::List(items)) => {
+            let items: Vec<String> = items
+                .iter()
+                .map(|item| part(doc, token, item, cx, |s, cx| shadow_source(doc, token, s, cx)))
+                .collect::<Option<_>>()?;
+            Some(format!("[{}]", items.join(", ")))
+        }
+        Dtcg::Gradient(stops) => {
+            let mut items = Vec::new();
+            for stop in stops {
+                let item = part(doc, token, stop, cx, |s, cx| {
+                    let color = part(doc, token, &s.color, cx, color_source)?;
+                    let at = match &s.position {
+                        Part::Literal(p) => {
+                            let clamped = s.clamped_position().unwrap_or(p.value);
+                            if clamped != p.value {
+                                cx.refuse(
+                                    DROPPED,
+                                    "A stop position outside 0..1 is clamped (Format §9.7).",
+                                    p.span,
+                                );
+                            }
+                            format_number(clamped)
+                        }
+                        Part::Reference(r) => part_ref(doc, token, r, cx)?,
+                    };
+                    Some(format!("{{ at: {at}, color: {color} }}"))
+                })?;
+                items.push(item);
+            }
+            Some(format!("[{}]", items.join(", ")))
+        }
+        Dtcg::Typography(t) => typography(doc, token, t, cx),
+    }
+}
+
+fn typography(
+    doc: &format::Document<'_>,
+    token: &Token<'_>,
+    t: &Typography,
+    cx: &mut Cx<'_>,
+) -> Option<String> {
+    let font = part(doc, token, &t.font_family, cx, font)?;
+    let size = part(doc, token, &t.font_size, cx, dimension)?;
+    let weight = part(doc, token, &t.font_weight, cx, |w, _| Some(format_number(w.weight)))?;
+    let line_height = part(doc, token, &t.line_height, cx, |n, _| Some(format_number(n.value)))?;
+    // `letterSpacing` is the px length `tracking`; `rem` is refused.
+    let tracking = part(doc, token, &t.letter_spacing, cx, dimension)?;
+    Some(format!(
+        "{{ font: {font}, weight: {weight}, size: {size}, line-height: {line_height}, tracking: {tracking} }}"
+    ))
+}
+
+/// A cubic Bézier as a `desen::Easing` record.
+fn bezier(b: &format::CubicBezier, cx: &mut Cx<'_>) -> Option<String> {
+    let p: Vec<String> = b.points.iter().map(|p| number_part(p, cx)).collect::<Option<_>>()?;
+    Some(format!("{{ x1: {}, y1: {}, x2: {}, y2: {} }}", p[0], p[1], p[2], p[3]))
+}
+
+// ---- Commands ----
+
+fn identity(collection: &str, part: &str) -> String {
+    if part.is_empty() {
+        format!("variables/{collection}.dsn#{collection}")
+    } else {
+        format!("variables/{collection}.dsn#{collection}/{part}")
+    }
+}
+
+fn set(target: String, value: Value) -> Value {
+    command_value(&Command::SetDeclaration(target, value))
+}
+
+fn canonical(value: &Value) -> Option<String> {
+    crate::syntax::format_value("value", value, true)
+}
+
+fn commands(package: &Package, planned: &[Planned], out: &mut Out) -> (Vec<Value>, Vec<Summary>) {
+    let mut commands = Vec::new();
+    let mut summary = Vec::new();
+    for p in planned {
+        let existing = package.variables.get(&p.name);
+        let mut s = Summary { name: p.name.clone(), created: existing.is_none(), added: 0, changed: 0 };
+        let base = |part: &str| identity(&p.name, part);
+        let Ok(ty) = crate::syntax::parse_type(p.type_source) else {
+            out.error(UNREPRESENTED_STRUCTURE, format!("`{}` is not a type.", p.type_source));
+            continue;
+        };
+        match existing {
+            None => {
+                commands.push(command_value(&Command::CreateTyped(
+                    CreateKind::Collection,
+                    p.name.clone(),
+                    ty.clone(),
+                )));
+                if crate::editor::zero_entry(package, &ty).is_some()
+                    && !p.entries.iter().any(|e| e.path == "entry-1")
+                {
+                    commands.push(command_value(&Command::RemoveDeclaration(base("entry:entry-1"))));
+                }
+                if let Some((axis, modes)) = &p.axis {
+                    commands.push(set(base("axis"), axis_value(axis, modes)));
+                }
+                if is_weight(p) {
+                    let scope = crate::syntax::parse_value(
+                        "value",
+                        &format!("{{ strict: false, paths: [{WEIGHT_PATH}] }}"),
+                    );
+                    if let Ok(scope) = scope {
+                        commands.push(set(base("scope"), scope));
+                    }
+                }
+            }
+            Some(c) => {
+                if !same_type(c, &ty) {
+                    out.error(
+                        CONFLICT,
+                        format!(
+                            "The collection `{}` has another type than the imported `{}`.",
+                            p.name, p.type_source
+                        ),
+                    );
+                    continue;
+                }
+                match (&c.axis, &p.axis) {
+                    (None, Some((axis, modes))) => commands.push(set(base("axis"), axis_value(axis, modes))),
+                    (Some(a), Some((axis, modes))) if a.name != *axis || a.modes != *modes => {
+                        out.error(
+                            CONFLICT,
+                            format!(
+                                "The collection `{}` has another axis than the imported `{axis}`.",
+                                p.name
+                            ),
+                        );
+                        continue;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        for (key, value) in &p.meta {
+            let current = existing.and_then(|c| meta_value(&c.meta, key));
+            if current.as_ref().and_then(canonical) != canonical(value) {
+                commands.push(set(base(key), value.clone()));
+            }
+        }
+        for (path, meta) in &p.groups {
+            let current = existing.and_then(|c| c.groups.iter().find(|g| &g.path == path));
+            for (key, value) in meta {
+                if current.and_then(|g| meta_value(&g.meta, key)).as_ref().and_then(canonical)
+                    != canonical(value)
+                {
+                    commands.push(set(base(&format!("group:{path}/{key}")), value.clone()));
+                }
+            }
+        }
+        for e in &p.entries {
+            let target = base(&format!("entry:{}", e.path));
+            let current = existing.and_then(|c| c.entries.iter().find(|x| x.name == e.path));
+            match (&e.modes, current) {
+                (None, Some(x)) if x.modes.is_some() => {
+                    out.error(
+                        CONFLICT,
+                        format!("A single value of `{}.{}` would collapse its modes.", p.name, e.path),
+                    );
+                    continue;
+                }
+                (None, Some(x)) => {
+                    if canonical(&x.value) != canonical(&e.value) {
+                        commands.push(set(target.clone(), e.value.clone()));
+                        s.changed += 1;
+                    }
+                }
+                (None, None) => {
+                    commands.push(set(target.clone(), e.value.clone()));
+                    s.added += 1;
+                }
+                (Some(lines), current) => {
+                    let mut changed = false;
+                    if current.is_none() {
+                        let first = lines.first().map_or(&e.value, |(_, v)| v);
+                        commands.push(set(target.clone(), first.clone()));
+                        s.added += 1;
+                    }
+                    for (mode, value) in lines {
+                        let now = current
+                            .and_then(|x| x.modes.as_ref())
+                            .and_then(|m| m.iter().find(|l| &l.mode == mode));
+                        if now.map(|l| canonical(&l.value)) != Some(canonical(value)) {
+                            commands.push(set(format!("{target}/mode:{mode}"), value.clone()));
+                            changed = true;
+                        }
+                    }
+                    if changed && current.is_some() {
+                        s.changed += 1;
+                    }
+                }
+            }
+            for (key, value) in &e.meta {
+                if current.and_then(|x| meta_value(&x.meta, key)).as_ref().and_then(canonical)
+                    != canonical(value)
+                {
+                    commands.push(set(format!("{target}/{key}"), value.clone()));
+                }
+            }
+        }
+        summary.push(s);
+    }
+    (commands, summary)
+}
+
+/// A new fontWeight collection is scoped to the weight path (readers.json
+/// §3), so its export writes `fontWeight` again.
+fn is_weight(p: &Planned) -> bool {
+    p.dtcg == TokenType::FontWeight
+}
+
+fn axis_value(axis: &str, modes: &[String]) -> Value {
+    let mut record = Record::new();
+    record.insert(Rc::from("name"), Value::symbol(axis));
+    record.insert(Rc::from("modes"), Value::list(modes.iter().map(|m| Value::symbol(m)).collect()));
+    Value::record(record)
+}
+
+fn meta_value(meta: &crate::syntax::document::TokenMeta, key: &str) -> Option<Value> {
+    match key {
+        "description" => meta.description.as_ref().map(|m| m.value.clone()),
+        "deprecated" => meta.deprecated.as_ref().map(|m| m.value.clone()),
+        _ => {
+            let wanted = key.strip_prefix("extension:")?;
+            meta.extensions
+                .iter()
+                .find(|(k, _)| crate::syntax::identity::escape(k) == wanted)
+                .map(|(_, m)| m.value.clone())
+        }
+    }
+}
+
+fn same_type(collection: &Collection, ty: &Value) -> bool {
+    let a = lower(&collection.ty, NameContext::Package).map(|t| t.to_string());
+    let b = lower(ty, NameContext::Package).map(|t| t.to_string());
+    matches!((a, b), (Ok(a), Ok(b)) if a == b)
+}

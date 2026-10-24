@@ -543,6 +543,75 @@ pub fn line_column(text: &str, offset: usize) -> (usize, usize) {
     (line, column)
 }
 
+impl Json {
+    /// The text laid out for reading (see [`write_pretty`]).
+    pub fn to_pretty_text(&self) -> String {
+        let mut out = String::new();
+        write_pretty(self, &mut out);
+        out
+    }
+}
+
+/// Appends the text of `value` laid out for reading, as a file holds it:
+/// one member or item per line indented by two spaces per level,
+/// `"name": value`, `{}` and `[]` when empty, LF line ends and a final LF.
+/// Members keep their order and numbers and strings are written as
+/// [`write`] writes them, so the text depends on the value alone.
+/// Iterative, so any depth is safe.
+pub fn write_pretty(value: &Json, out: &mut String) {
+    enum Step<'a> {
+        Value(&'a Json, usize),
+        Text(&'static str),
+        Name(&'a str),
+        /// A line end and the indent of a level.
+        Line(usize),
+    }
+    let mut stack = vec![Step::Value(value, 0)];
+    while let Some(step) = stack.pop() {
+        match step {
+            Step::Text(text) => out.push_str(text),
+            Step::Name(name) => {
+                write_string(name, out);
+                out.push_str(": ");
+            }
+            Step::Line(depth) => {
+                out.push('\n');
+                for _ in 0..depth {
+                    out.push_str("  ");
+                }
+            }
+            Step::Value(Json::Array(items), depth) if !items.is_empty() => {
+                out.push('[');
+                stack.push(Step::Text("]"));
+                stack.push(Step::Line(depth));
+                for (index, item) in items.iter().enumerate().rev() {
+                    if index + 1 < items.len() {
+                        stack.push(Step::Text(","));
+                    }
+                    stack.push(Step::Value(item, depth + 1));
+                    stack.push(Step::Line(depth + 1));
+                }
+            }
+            Step::Value(Json::Object(members), depth) if !members.is_empty() => {
+                out.push('{');
+                stack.push(Step::Text("}"));
+                stack.push(Step::Line(depth));
+                for (index, (name, item)) in members.iter().enumerate().rev() {
+                    if index + 1 < members.len() {
+                        stack.push(Step::Text(","));
+                    }
+                    stack.push(Step::Value(item, depth + 1));
+                    stack.push(Step::Name(name));
+                    stack.push(Step::Line(depth + 1));
+                }
+            }
+            // Scalars and empty containers are the same as compact text.
+            Step::Value(scalar, _) => write(scalar, out),
+        }
+    }
+    out.push('\n');
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -783,5 +852,37 @@ mod tests {
         let error = parse(text).unwrap_err();
         assert_eq!(error.kind, JsonErrorKind::UnexpectedCharacter);
         assert_eq!(line_column(text, error.offset), (2, 8));
+    }
+
+    #[test]
+    fn writes_pretty_text() {
+        let value = parse(r#"{"a": [1, {"b": null}], "e": {}, "f": [], "s": "x\ny", "n": 1e21}"#).unwrap();
+        assert_eq!(
+            value.to_pretty_text(),
+            "{\n  \"a\": [\n    1,\n    {\n      \"b\": null\n    }\n  ],\n  \"e\": {},\n  \"f\": [],\n  \"s\": \"x\\ny\",\n  \"n\": 1e+21\n}\n"
+        );
+        assert_eq!(Json::Null.to_pretty_text(), "null\n");
+        assert_eq!(Json::Array(Vec::new()).to_pretty_text(), "[]\n");
+        // The pretty text is the same value, and repeating the writer gives
+        // the same bytes.
+        let text = value.to_pretty_text();
+        assert_eq!(parse(&text).unwrap(), value);
+        assert_eq!(parse(&text).unwrap().to_pretty_text(), text);
+    }
+
+    #[test]
+    fn writes_deep_pretty_values_without_recursion() {
+        // Indents grow with depth, so 1000 levels already make 2 MB of text;
+        // the walk itself has no recursion to overflow.
+        let mut value = Json::Null;
+        for _ in 0..1_000 {
+            value = Json::Array(vec![value]);
+        }
+        let text = value.to_pretty_text();
+        assert!(text.starts_with("[\n  [\n    [") && text.ends_with("]\n  ]\n]\n"));
+        let mut current = value;
+        while let Json::Array(mut items) = current {
+            current = items.pop().unwrap_or(Json::Null);
+        }
     }
 }

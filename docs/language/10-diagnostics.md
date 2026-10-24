@@ -16,7 +16,7 @@ Bu bölüm engine'in bir package, tek bir değer ya da çalışan bir tasarım h
 
 1. **Diagnostic.** Engine'in bir kural ihlalini ya da bir runtime olayını bildirdiği kayıttır: bir kod, bir seviye, bir cümle, bir yer ve fix-it'ler (§2, §3).
 2. **Kodlar.**
-   - `D` ve dört rakam (`D2406`) derleme zamanı kodudur. Onu parser, checker, deploy check ve publish verir (§4).
+   - `D` ve dört rakam (`D2406`) derleme zamanı kodudur. Onu parser, checker, deploy check, publish ve DTCG token aktarımı verir (§4).
    - `R` ve dört rakam (`R7004`) runtime kodudur. Onu çalışan engine ve `expand` verir (§5).
 3. **Seviyeler.** İki seviye vardır: `error` ve `warning`. Registry'de E ve W diye yazılır.
 
@@ -24,6 +24,7 @@ Bu bölüm engine'in bir package, tek bir değer ya da çalışan bir tasarım h
    |---|---|---|
    | D, D45xx hariç | Package geçersizdir ve publish edilemez. Editor düzenlemeye ve preview'a devam eder ([08](08-document-editor.md)). | Package geçerlidir. Hiçbir şeyi engellemez. |
    | D45xx | Deploy check'i başarısız kılar: package o `bindings.json`'ı kullanan app'e release edilmez ([04](04-state-data-contract.md), [09](09-engine-publish-security.md)). Publish'i engellemez. | — |
+   | D46xx | Yalnız o `tokens-import` ya da `tokens-export` isteğini reddeder; package değişmez ([02](02-package.md) §8.12). | İstek sürer; uyarı yanıtta bildirilir. |
    | R | Tipik anlamı: bir işlem başarısız oldu ve [07](07-runtime.md)'deki başarısızlık kuralı uygulandı: rollback, schema default'u, mount edilmeme ya da `error` status'ü. Hiçbir şeyi engellemez. | Tipik anlamı: engine bir şeyi yok saydı, atladı ya da ayarladı ve devam etti. Hiçbir şeyi engellemez. |
 
    R satırı tanım değildir: bir R kodunun etkisi, seviyesinden bağımsız olarak kuralın sahibi olan bölümdedir (§5.4 madde 2). Örneğin R7203 (E) event'i düşürür ve değer sürer; R7208 (W) handle'ı başarısız kılar.
@@ -195,6 +196,7 @@ Registry'nin "Aşama" sütunu her D kodunu hangi aşamanın verdiğini gösterir
 | `check` | `check`; tek değer için `check-value` ([05](05-expressions-types-functions.md)) | `parse`, `deploy` ve `publish` satırlarında olmayan bütün D kodları, D6204 dahil; D0118, D2406, D6102 ve D6108’in madde 1’deki durumları |
 | `deploy` | `bindings` verilmiş `check` ([04](04-state-data-contract.md)) | D4501–D4513 |
 | `publish` | publish ([09](09-engine-publish-security.md)) | D6111, D6201; vendor ederken D6108 |
+| `tokens` | `tokens-import` ve `tokens-export` ([02](02-package.md) §8.12) | D4601–D4613 |
 | `runtime` | çalışan engine; `expand` | R kodları |
 
 1. **İki aşamalı kodlar.**
@@ -274,6 +276,7 @@ Registry'nin "Aşama" sütunu her D kodunu hangi aşamanın verdiğini gösterir
 | D40xx | contract |
 | D41xx | sample'lar |
 | D45xx | `bindings.json` (deploy check) |
+| D46xx | DTCG token dosyaları (`tokens-import`, `tokens-export`) |
 | D50xx | accessibility |
 | D60xx | package dosyaları |
 | D61xx | manifest ve dependency'ler |
@@ -488,6 +491,19 @@ Registry'nin "Aşama" sütunu her D kodunu hangi aşamanın verdiğini gösterir
 | D4511 | E | deploy | `bindings.json`: invalid `credentials`, `store` or `clear`. |
 | D4512 | E | deploy | `bindings.json`: a URL that is not `https`, where `http` is allowed only for localhost. |
 | D4513 | E | deploy | `bindings.json`: an invalid JSON Pointer. |
+| D4601 | E | tokens | DTCG file: not UTF-8, invalid JSON, or a member name repeated in one object. |
+| D4602 | E | tokens | DTCG structure: an invalid name, a token with children, an unknown `$` property or `$type`, a type that cannot be determined, or metadata of the wrong kind. |
+| D4603 | E | tokens | DTCG value that does not match its type: shape, unit, range, or a missing or extra composite field. |
+| D4604 | E | tokens | DTCG reference that is malformed, names nothing or a group, has the wrong type, is in a cycle, or a bad `$extends`. |
+| D4605 | E | tokens | DTCG resolver document or resolution input that is invalid. |
+| D4606 | E | tokens | DTCG name that is not a Desen collection, group, entry, axis or mode name. |
+| D4607 | E | tokens | DTCG value Desen does not represent: `rem`, a colour space other than sRGB, a `none` component, or a reference to a part of a value. |
+| D4608 | E | tokens | DTCG structure Desen does not represent, such as `$extends` or `$root`. |
+| D4609 | E | tokens | DTCG import that conflicts with the destination package. |
+| D4610 | W | tokens | DTCG colour rounded to 8 bits per channel, or a `hex` that differs from its components. |
+| D4611 | W | tokens | DTCG information an import drops, such as a resolver modifier with one context. |
+| D4612 | E | tokens | Collection or entry with no DTCG form (export). |
+| D4613 | W | tokens | Collection skipped by an export of all collections. |
 | D5001 | W | check | An `@{e}` in an `accessibility.relations` value whose `e` folds to a constant text for the checked screen thing, instance or standalone template names an `identity.id` that no thing of the package can have. |
 | D5002 | W | check | A focusable or interactive thing without an accessible name. |
 | D5003 | W | check | A thing with the role `tab` without `accessibility.relations.controls`. |

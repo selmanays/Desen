@@ -498,7 +498,7 @@ thing settings
 
 ### 8.9 Planlı ve sonraya kalanlar
 
-[Token kararı](../decisions/design-tokens.md) DTCG 2025.10 içe ve dışa aktarım eşlemesini planlar; bugün language 1'de yoktur ve kuralları uygulamayla birlikte bu bölüme yazılır. Kararın kapsam ve strict setleri §8.10'da, metadata ve group'ları §8.11'de, template parametresi sınırları (`var(c)`, `range`) [04](04-state-data-contract.md) §1.2'de tanımlıdır.
+[Token kararı](../decisions/design-tokens.md) DTCG 2025.10 içe ve dışa aktarımını belirler; eşleme §8.12'dedir. Kararın kapsam ve strict setleri §8.10'da, metadata ve group'ları §8.11'de, template parametresi sınırları (`var(c)`, `range`) [04](04-state-data-contract.md) §1.2'de tanımlıdır.
 
 Token, collection ve mode'ları (light, dark, brand gibi) yöneten arayüz bir dil özelliği değildir. [08](08-document-editor.md) §8'in genel komutlarıyla çalışan sıradan bir tasarımdır.
 
@@ -547,3 +547,30 @@ variables color: color
     deprecated "brand.main kullan"
   brand.main: var(color.brand.primary)
 ```
+
+### 8.12 DTCG aktarımı
+
+1. **Biçim.** Değişim biçimi DTCG 2025.10 Format, Color ve Resolver raporlarıdır (28 Ekim 2025 Final Community Group Report; W3C standardı değildir). Kanonik kaynak `.dsn` kalır. İçe aktarım yazarlık API'sinin `tokens-import`'u, dışa aktarım `tokens-export`'udur ([yazarlık API'si](../authoring-api.md)); CLI karşılıkları `desen tokens import` ve `desen tokens export`'tur ([09](09-engine-publish-security.md) §11). Kodlar D4601–D4613'tür ([10](10-diagnostics.md) §6.2).
+2. **Type eşlemesi.** Tek tablo iki yönde okunur; tabloda olmayan bir collection type'ının DTCG biçimi yoktur (D4612).
+
+   | DTCG `$type` | Desen collection type'ı | Kural |
+   |---|---|---|
+   | `color` | `color` | Yalnız `srgb`; kanal ve alpha `round(c × 255)` ile 8 bite iner. Yuvarlanan değer ya da bileşenlerden farklı `hex` W D4610'dur; başka renk uzayı ve `none` bileşeni D4607'dir. |
+   | `dimension` | `length` | Yalnız `px`; `rem` D4607'dir, taban boyut varsayılmaz. `%` parçalı length dışa aktarılmaz. |
+   | `fontFamily` | `font` | İlk aile; package'ın ya da engine'in bir ailesi olmalıdır (D4607). Yedek aileler W D4611 ile düşer. |
+   | `fontWeight` | `number` | Yeni collection `content.text.weight`'e scope'lanır; yalnız o path'e scope'lu bir `number` collection'ı `fontWeight` olarak çıkar. |
+   | `duration` | `duration` | `s` ms'ye çevrilir. |
+   | `cubicBezier` | `desen::Easing` | Bézier bir `{ x1, y1, x2, y2 }` record'udur. Adlı bir easing sayılarıyla, Desen değeri `run.desen` uzantısında yazılır ve öyle geri okunur. |
+   | `number` | `number` | — |
+   | `strokeStyle` | `solid \| dashed \| dotted` | Dash dizisi biçimi D4607'dir. |
+   | `border` | `desen::Border` | — |
+   | `shadow` | `desen::Shadow`, `list<desen::Shadow>` | Liste değeri olan group `list<desen::Shadow>` olur. |
+   | `gradient` | `list<desen::Stop>` | 0..1 dışındaki konum clamp'lenir, W D4611. |
+   | `typography` | `desen::Typography` | `letterSpacing` ↔ `tracking`, bir px length. Dışa aktarım beş alanın hepsini ister. |
+   | `transition` | `desen::Transition` | `timingFunction` ↔ `easing`; dışa aktarım üç alanın hepsini ister. |
+
+3. **Adlar ve yapı.** En üst group collection'dır; iç group'lar entry path'ini (`brand.primary`) ve metadata'sı olan `group` satırlarını verir. `$description`, `$deprecated` ve `$extensions` §8.11 metadata'sına eşlenir. Desen adına uymayan ad D4606'dır; `$extends` ve `$root` D4608'dir.
+4. **Referanslar.** `{c.e}` alias'ı `var(c.e)`'dir. Hiçbir şeyi adlandırmayan alias ve bir alias döngüsünün her üyesi D4604'tür. Bir değerin parçasına işaret eden `$ref` D4607'dir.
+5. **Mode'lar.** Resolver'ın iki ya da daha çok context'li bir modifier'ı bir axis'tir: adı modifier'ın, mode'ları context'lerin adıdır; `default` ilk mode olur. Dışa aktarım mode axis'i olan collection'lar için ayrıca bir resolver dosyası yazar: her axis bir modifier'dır. Tek context'li modifier ve set adları W D4611 ile bildirilir.
+6. **Komutlar.** İçe aktarım sıradan editor komutları üretir ([08](08-document-editor.md) §8.3) ve sonucu `preview` gibi bir öneri olarak verir; `apply` öneriyi kabul eder. Kapsamlı oturumda çalışma kapsamı geçerlidir: yeni collection eklenebilir, kapsam dışındaki mevcut entry değişmez. Package'ın kendi dışa aktarımını içe aktarmak hiçbir komut üretmez. Değer, palet ya da font uydurulmaz.
+7. **Dışa aktarım.** Deterministiktir: aynı package aynı baytları verir (iki boşluk girinti, LF, son satır sonu). Bütün collection'lar istendiğinde DTCG biçimi olmayan collection W D4613 ile atlanır; adıyla istenen collection'da bu D4612'dir ve hiçbir şey dışa aktarılmaz.

@@ -3695,3 +3695,212 @@ fn authoring_review_blocks_literal_design_values_in_new_work() {
     result(&edit(&mut human, "apply", commands()));
     assert!(!codes(&reviewed(&mut human)).contains(&"token-literal"));
 }
+
+// ---- DTCG token files: tokens-import and tokens-export (02 §8.12) ----
+
+const DTCG_COLORS: &str = "variables color: color\n  mode scheme: light | dark\n  description \"Brand colours\"\n  group brand\n    description \"Brand\"\n  brand.primary\n    light: #0D99FF\n    dark: #0C8CE9\n  ink: #111111\n    deprecated \"Use brand.primary\"\n  link: var(color.brand.primary)\n";
+const DTCG_SPACE: &str = "variables space: length\n  sm: 4\n  md: 8\n";
+const DTCG_BORDER: &str =
+    "variables border: desen::Border\n  default: { width: 1, color: #D9D9D9, style: solid }\n";
+const DTCG_SHADOW: &str =
+    "variables shadow: list<desen::Shadow>\n  card: [{ color: #00000033, x: 0, y: 2, blur: 4, spread: 0 }]\n";
+const DTCG_TYPOGRAPHY: &str = "variables typography: desen::Typography\n  body: { font: sans, weight: 400, size: 16, line-height: 1.5, tracking: 0 }\n";
+const DTCG_MOTION: &str =
+    "variables motion: desen::Transition\n  quick: { duration: 150ms, delay: 0ms, easing: ease-out }\n";
+
+/// The DTCG test collections, by file.
+const DTCG_FILES: [(&str, &str); 6] = [
+    ("variables/border.dsn", DTCG_BORDER),
+    ("variables/color.dsn", DTCG_COLORS),
+    ("variables/motion.dsn", DTCG_MOTION),
+    ("variables/shadow.dsn", DTCG_SHADOW),
+    ("variables/space.dsn", DTCG_SPACE),
+    ("variables/typography.dsn", DTCG_TYPOGRAPHY),
+];
+
+fn tokens_import(session: &mut Session, files: Vec<(&str, Json)>, key: &str, path: &str) -> Json {
+    let revision = session.revision().unwrap();
+    call(
+        session,
+        "tokens-import",
+        vec![("expected_revision", text(&revision)), ("files", object(files)), (key, text(path))],
+    )
+}
+
+fn apply_proposal(session: &mut Session, proposal: &Json) -> Json {
+    let revision = session.revision().unwrap();
+    let proposal = proposal.get("proposal").cloned().unwrap_or(Json::Null);
+    call(session, "apply", vec![("expected_revision", text(&revision)), ("proposal", proposal)])
+}
+
+fn exported(session: &mut Session) -> (String, Option<String>) {
+    let response = call(session, "tokens-export", Vec::new());
+    let exported = result(&response);
+    let tokens = word(exported.get("tokens"));
+    let resolver = match exported.get("resolver") {
+        Some(Json::String(resolver)) => Some(resolver.clone()),
+        _ => None,
+    };
+    (tokens, resolver)
+}
+
+/// The codes of a refused import's diagnostics, with how often each occurs.
+fn refusal_codes(response: &Json) -> Vec<String> {
+    assert_eq!(code(response), "tokens-invalid", "{}", response.to_text());
+    let Some(Json::Array(diagnostics)) = response.get("error").unwrap().get("diagnostics") else {
+        panic!("no diagnostics: {}", response.to_text())
+    };
+    diagnostics.iter().map(|d| word(d.get("code"))).collect()
+}
+
+/// readers.json §13 G1, G2: a package's export imports into an empty
+/// package as the same collections in normal form, and exports again byte
+/// for byte; the tokens cover colour, length, typography (with tracking),
+/// border, shadow and transition, an alias, metadata and a mode axis.
+#[test]
+fn authoring_tokens_export_imports_into_an_empty_package_and_exports_byte_for_byte() {
+    let mut origin = Session::new();
+    let files: Vec<(&str, Json)> = DTCG_FILES.iter().map(|(path, source)| (*path, text(source))).collect();
+    let opened = result(&open(&mut origin, files)).clone();
+    let (tokens, resolver) = exported(&mut origin);
+    let resolver = resolver.expect("a mode axis exports a resolver");
+    assert!(tokens.ends_with('\n') && !tokens.contains('\r'), "{tokens}");
+    assert_eq!(exported(&mut origin), (tokens.clone(), Some(resolver.clone())), "export is deterministic");
+
+    let mut target = Session::new();
+    result(&open(&mut target, Vec::new()));
+    let proposal = tokens_import(
+        &mut target,
+        vec![("tokens.resolver.json", text(&resolver))],
+        "resolver",
+        "tokens.resolver.json",
+    );
+    let previewed = result(&proposal).clone();
+    let applied = apply_proposal(&mut target, &previewed);
+    let snapshot = result(&applied);
+    for (path, _) in DTCG_FILES {
+        assert_eq!(source(snapshot, path), source(&opened, path), "{path}");
+    }
+    assert_eq!(exported(&mut target), (tokens, Some(resolver.clone())));
+
+    // G3: importing a package's own export changes nothing.
+    let revision = target.revision().unwrap();
+    let again = tokens_import(
+        &mut target,
+        vec![("tokens.resolver.json", text(&resolver))],
+        "resolver",
+        "tokens.resolver.json",
+    );
+    assert_eq!(result(&again).get("commands"), Some(&Json::Array(Vec::new())), "{}", again.to_text());
+    assert_eq!(target.revision().unwrap(), revision);
+}
+
+/// readers.json §7: a Resolver modifier with two contexts becomes one
+/// axis with two modes, `default` first, and exports back as one modifier.
+#[test]
+fn authoring_tokens_resolver_with_two_contexts_is_one_axis_with_two_modes_and_back() {
+    let resolver = r##"{
+  "version": "2025.10",
+  "name": "acme/brand",
+  "sets": {"base": {"sources": [{"color": {"$type": "color", "surface": {"$value": {"colorSpace": "srgb", "components": [1, 1, 1]}}}}]}},
+  "modifiers": {"theme": {"contexts": {
+    "dark": [{"color": {"$type": "color", "surface": {"$value": {"colorSpace": "srgb", "components": [0, 0, 0]}}}}],
+    "light": [{"color": {"$type": "color", "surface": {"$value": {"colorSpace": "srgb", "components": [1, 1, 1]}}}}]
+  }, "default": "light"}},
+  "resolutionOrder": [{"$ref": "#/sets/base"}, {"$ref": "#/modifiers/theme"}]
+}"##;
+    let mut session = Session::new();
+    result(&open(&mut session, Vec::new()));
+    let proposal = tokens_import(
+        &mut session,
+        vec![("brand.resolver.json", text(resolver))],
+        "resolver",
+        "brand.resolver.json",
+    );
+    let previewed = result(&proposal).clone();
+    let applied = apply_proposal(&mut session, &previewed);
+    assert_eq!(
+        source(result(&applied), "variables/color.dsn"),
+        "variables color: color\n  mode theme: light | dark\n  surface\n    light: #FFFFFF\n    dark: #000000\n"
+    );
+    let (_, exported_resolver) = exported(&mut session);
+    let back = json::parse(&exported_resolver.expect("a resolver")).unwrap();
+    let theme = back.get("modifiers").and_then(|m| m.get("theme")).expect("one modifier `theme`");
+    let Some(Json::Object(contexts)) = theme.get("contexts") else { panic!("{}", back.to_text()) };
+    assert_eq!(contexts.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>(), ["light", "dark"]);
+    assert_eq!(theme.get("default"), Some(&text("light")));
+}
+
+/// readers.json §2–§4: what Desen does not represent is refused with its
+/// code and changes nothing: `rem`, a colour outside sRGB, a name that is
+/// not a Desen NAME, an alias cycle (each member) and a `$ref` to a part
+/// of a value.
+#[test]
+fn authoring_tokens_import_refuses_what_desen_does_not_represent() {
+    let srgb = r#"{"colorSpace": "srgb", "components": [1, 0, 0]}"#;
+    let bad_name = format!(r#"{{"color": {{"$type": "color", "Bad Name": {{"$value": {srgb}}}}}}}"#);
+    let part_ref = format!(
+        r##"{{"color": {{"$type": "color", "red": {{"$value": {srgb}}}}}, "level": {{"$type": "number", "r": {{"$ref": "#/color/red/$value/components/0"}}}}}}"##
+    );
+    let cases: [(&str, &str, usize); 5] = [
+        (r#"{"space": {"$type": "dimension", "sm": {"$value": {"value": 1, "unit": "rem"}}}}"#, "D4607", 1),
+        (
+            r#"{"color": {"$type": "color", "red": {"$value": {"colorSpace": "display-p3", "components": [1, 0, 0]}}}}"#,
+            "D4607",
+            1,
+        ),
+        (&bad_name, "D4606", 1),
+        (
+            r#"{"color": {"$type": "color", "a": {"$value": "{color.b}"}, "b": {"$value": "{color.a}"}}}"#,
+            "D4604",
+            2,
+        ),
+        (&part_ref, "D4607", 1),
+    ];
+    for (file, expected, count) in cases {
+        let mut session = Session::new();
+        result(&open(&mut session, Vec::new()));
+        let revision = session.revision().unwrap();
+        let refused =
+            tokens_import(&mut session, vec![("x.tokens.json", text(file))], "tokens", "x.tokens.json");
+        let codes = refusal_codes(&refused);
+        assert_eq!(codes.iter().filter(|c| *c == expected).count(), count, "{file}: {codes:?}");
+        assert_eq!(session.revision().unwrap(), revision, "{file}");
+    }
+}
+
+/// Shared agent pipeline item 5: an import is ordinary commands judged by
+/// the work scope; a `selection` session may add a collection but not
+/// change an existing one.
+#[test]
+fn authoring_tokens_import_in_a_selection_session_adds_collections_but_changes_none() {
+    let mut session = Session::new();
+    let scope = work_scope("selection", Some(&["pages/home.dsn#home"]), None);
+    result(&open_scoped(&mut session, scope, token_files(STRICT_RADIUS)));
+    let revision = session.revision().unwrap();
+    let changed = r#"{"radius": {"$type": "dimension", "sm": {"$value": {"value": 6, "unit": "px"}}}}"#;
+    let refused =
+        tokens_import(&mut session, vec![("r.tokens.json", text(changed))], "tokens", "r.tokens.json");
+    assert!(matches!(code(&refused), "out-of-scope" | "policy-weakened"), "{}", refused.to_text());
+    assert_eq!(session.revision().unwrap(), revision);
+
+    let added = r#"{"gap": {"$type": "dimension", "sm": {"$value": {"value": 4, "unit": "px"}}}}"#;
+    let proposal =
+        tokens_import(&mut session, vec![("g.tokens.json", text(added))], "tokens", "g.tokens.json");
+    let previewed = result(&proposal).clone();
+    let applied = apply_proposal(&mut session, &previewed);
+    assert_eq!(source(result(&applied), "variables/gap.dsn"), "variables gap: length\n  sm: 4\n");
+}
+
+/// `tokens-import` and `tokens-export` are methods of the protocol, so a
+/// host's MCP tool and `capabilities` list them.
+#[test]
+fn authoring_capabilities_list_the_token_file_methods() {
+    let response = call(&mut Session::new(), "capabilities", Vec::new());
+    let Some(Json::Array(methods)) = result(&response).get("methods") else {
+        panic!("{}", response.to_text())
+    };
+    for method in ["tokens-import", "tokens-export"] {
+        assert!(methods.contains(&text(method)), "{method}: {}", response.to_text());
+    }
+}

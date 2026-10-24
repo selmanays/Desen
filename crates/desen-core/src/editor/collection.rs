@@ -121,12 +121,7 @@ pub(crate) fn create(edit: &mut Edit, name: &str, ty: &Value) -> Result<(), Reje
     if !ty.as_node().is_some_and(Node::is_type) {
         return Err(Rejection::new("A collection is created with its type node."));
     }
-    let types = crate::check::package_types(&edit.document);
-    let zero = crate::types::lower::lower(ty, crate::types::lower::NameContext::Package)
-        .ok()
-        .and_then(|lowered| crate::types::zero_value(&lowered, &types))
-        .and_then(|zero| super::tree::zero_value_of(&zero));
-    let entries = zero
+    let entries = zero_entry(&edit.document, ty)
         .map(|value| VarEntry {
             name: "entry-1".to_string(),
             value,
@@ -152,6 +147,16 @@ pub(crate) fn create(edit: &mut Edit, name: &str, ty: &Value) -> Result<(), Reje
     );
     edit.written.push(identity_of(name));
     Ok(())
+}
+
+/// The value of the `entry-1` a `create(collection, name, T)` in
+/// `document` makes: the zero value of T, `None` when T has none.
+pub(crate) fn zero_entry(document: &Package, ty: &Value) -> Option<Value> {
+    let types = crate::check::package_types(document);
+    crate::types::lower::lower(ty, crate::types::lower::NameContext::Package)
+        .ok()
+        .and_then(|lowered| crate::types::zero_value(&lowered, &types))
+        .and_then(|zero| super::tree::zero_value_of(&zero))
 }
 
 /// A symbol or text name of a command value's field.

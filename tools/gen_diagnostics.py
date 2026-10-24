@@ -13,7 +13,7 @@ SRC = os.path.join(ROOT, "docs/language/10-diagnostics.md")
 OUT = os.path.join(ROOT, "crates/desen-core/src/diag/registry.rs")
 ROW4 = re.compile(r"^\| ([DR]\d{4}) \| ([EW]) \| ([a-z\-]+(?:, [a-z\-]+)*) \| (.*) \|\s*$")
 ROW3 = re.compile(r"^\| (R\d{4}) \| ([EW]) \| (.*) \|\s*$")
-STAGES = {"parse": "Parse", "check": "Check", "deploy": "Deploy", "publish": "Publish", "load": "Load",
+STAGES = {"parse": "Parse", "check": "Check", "deploy": "Deploy", "publish": "Publish", "tokens": "Tokens", "load": "Load",
           "runtime": "Runtime"}
 
 
