@@ -6,7 +6,12 @@
 //! page or example content.
 //!
 //! - `unnamed-add`: a record of a [`NAMED_KINDS`] kind (`add`, `create`,
-//!   `rename`) without a `name`: its node takes the engine's name.
+//!   `rename`) without a `name`: its node takes the engine's name. A
+//!   session judges only the records still open ([`follow`]): a later
+//!   accepted `rename` with a name whose target is the node such a record
+//!   named gives that node a name, and a node deleted since takes none.
+//!   What a record named is read from the [`Trace`] of the run that
+//!   accepted its transaction, under the same validation boundary.
 //! - `literal-spread`: a D2113 or D2114 warning the change set added.
 //! - `template-match`: a new subtree written out with the structure of a
 //!   template root instead of placing that template.
@@ -20,12 +25,14 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
+use std::rc::Rc;
 
 use crate::base::hash::{WordMap, WordSet};
 use crate::diag::Diagnostic;
-use crate::editor::{CommandKind, IdentityMap, LineRef, within};
+use crate::editor::{CommandKind, IdentityMap, LineRef, Page, Ran, ThingRef, within};
 use crate::syntax::document::{Package, Thing, ThingId, ThingTree};
 use crate::syntax::format_value;
+use crate::syntax::lines::print_package;
 use crate::value::{Record, Value};
 
 /// The checker's warnings for constants written as spread data (03 §9
@@ -60,28 +67,32 @@ pub struct Finding {
 
 /// Where the nodes of an accepted document came from: its baseline, the
 /// document a session opened, and how every edit accepted since moved the
-/// baseline's identities (08 §6.1). A renamed or moved baseline node is
-/// the same node at its new identity; a thing no baseline thing became is
-/// new.
+/// baseline's identities (08 §6.1), composed into one map. A renamed or
+/// moved baseline node is the same node at its new identity; a thing no
+/// baseline thing became is new. It holds no command, so it stays the same
+/// however much of the change journal a host acknowledges.
 #[derive(Debug, Clone)]
 pub struct Provenance {
-    baseline: Package,
+    baseline: Rc<Package>,
     moves: IdentityMap,
 }
 
 impl Provenance {
     /// A baseline no accepted edit has moved yet.
     pub fn new(baseline: Package) -> Self {
-        Provenance { baseline, moves: IdentityMap::default() }
+        Provenance { baseline: Rc::new(baseline), moves: IdentityMap::default() }
     }
 
     pub fn baseline(&self) -> &Package {
         &self.baseline
     }
 
-    /// Follows one more accepted edit, which moved identities by `moves`.
-    pub(crate) fn follow(&mut self, moves: &IdentityMap) {
-        self.moves.then(moves);
+    /// This provenance once one more accepted edit, which moved identities
+    /// by `moves`, is followed; the baseline is shared.
+    pub(crate) fn followed(&self, moves: &IdentityMap) -> Provenance {
+        let mut followed = self.moves.clone();
+        followed.then(moves);
+        Provenance { baseline: self.baseline.clone(), moves: followed }
     }
 
     /// Where the baseline node `identity` is now; `None` once an accepted
@@ -131,7 +142,8 @@ fn file_node(file: &str) -> Option<String> {
 }
 
 /// Reviews the change from `provenance`'s baseline to `after` made by
-/// `commands`, the accepted `desen::Command` records in order.
+/// `commands`, the accepted `desen::Command` records it judges in order:
+/// `unnamed-add` reads each of them.
 pub fn review(provenance: &Provenance, after: &Package, commands: &[Value]) -> Vec<Finding> {
     let mut findings = unnamed(commands);
     findings.extend(spread(provenance, after));
@@ -146,14 +158,157 @@ fn word(record: &Record, field: &str) -> Option<String> {
     }
 }
 
+/// The [`NAMED_KINDS`] kind of a command record, and whether it gives a
+/// `name`.
+fn named_kind(command: &Value) -> Option<(CommandKind, bool)> {
+    let Value::Record(record) = command else { return None };
+    let op = word(record, "op")?;
+    let kind = NAMED_KINDS.into_iter().find(|kind| kind.label() == op)?;
+    Some((kind, word(record, "name").is_some()))
+}
+
+/// An accepted record of a [`NAMED_KINDS`] kind without a `name`, and the
+/// nodes it named with the engine's name, at their identities now.
+#[derive(Debug, Clone)]
+pub(super) struct Unnamed {
+    record: Value,
+    /// `None` when the run that accepted it named no node of it: then no
+    /// later record is known to name them.
+    nodes: Option<Vec<String>>,
+}
+
+impl Unnamed {
+    /// The record, as [`review`] reads it.
+    pub(super) fn record(&self) -> Value {
+        self.record.clone()
+    }
+
+    /// This record with its nodes where `moves` take them; `None` once they
+    /// deleted every one, for then no node keeps the engine's name.
+    fn moved(self, moves: &IdentityMap) -> Option<Unnamed> {
+        let Some(nodes) = &self.nodes else { return Some(self) };
+        let nodes: Vec<String> = nodes.iter().filter_map(|node| image_of(moves, node)).collect();
+        (!nodes.is_empty()).then_some(Unnamed { record: self.record, nodes: Some(nodes) })
+    }
+
+    /// Whether a rename of `target` renames one of its nodes: the node
+    /// itself, or the root a file is named after (08 §6.1).
+    fn renamed_by(&self, target: &str) -> bool {
+        self.nodes.iter().flatten().any(|node| {
+            node == target || file_node(node).is_some_and(|root| target == format!("{node}#{root}"))
+        })
+    }
+}
+
+/// What the run that accepted a transaction read of each of its commands,
+/// in order ([`Ran`]). That run is the transaction's own acceptance: an
+/// atomic one checks only its final candidate (08 §8.4 item 6), so a
+/// command that does not run alone, such as a contract type before the
+/// member that uses it, is read like any other, and every record of an
+/// accepted transaction is followed.
+#[derive(Debug, Clone, Default)]
+pub(super) struct Trace {
+    commands: Vec<Traced>,
+}
+
+/// One command of a [`Trace`]: how it moved identities, the target of a
+/// `rename` with a name, and a record of a [`NAMED_KINDS`] kind without a
+/// name with the nodes it named.
+#[derive(Debug, Clone)]
+struct Traced {
+    moves: IdentityMap,
+    renames: Option<String>,
+    unnamed: Option<Unnamed>,
+}
+
+impl Trace {
+    /// Reads `command`, the next command of the transaction, as its run
+    /// left it. What a record without a name named is read from the run,
+    /// never from a name: the thing an `add` selects (08 §8.2 item 5), the
+    /// identity a `rename` moves its target to, and the file a `create`
+    /// opens with the nodes it adds to the line map.
+    pub(super) fn record(&mut self, command: &Value, ran: &Ran<'_>) {
+        let target = match command {
+            Value::Record(record) => word(record, "target"),
+            _ => None,
+        };
+        let kind = named_kind(command);
+        let renames = match kind {
+            Some((CommandKind::Rename, true)) => target.clone(),
+            _ => None,
+        };
+        let unnamed = match kind {
+            Some((kind, false)) => {
+                let nodes: Vec<String> = match kind {
+                    CommandKind::Rename => {
+                        target.and_then(|target| image_of(ran.moves, &target)).into_iter().collect()
+                    }
+                    CommandKind::Add => ran.selection.map(ThingRef::identity).into_iter().collect(),
+                    _ => {
+                        let before = ran.page_before.map(Page::file);
+                        let file = ran.page.map(Page::file).filter(|opened| Some(opened) != before.as_ref());
+                        file.into_iter().chain(made(ran.before, ran.after, ran.moves)).collect()
+                    }
+                };
+                Some(Unnamed { record: command.clone(), nodes: (!nodes.is_empty()).then_some(nodes) })
+            }
+            _ => None,
+        };
+        self.commands.push(Traced { moves: ran.moves.clone(), renames, unnamed });
+    }
+}
+
+/// The unnamed records of the pending transactions once one more is
+/// accepted: `open` followed through it, its own unnamed records added. The
+/// transaction moved identities by `moves`, and `trace` is what the run
+/// that accepted it read of its commands. A `rename` with a name whose
+/// target is a node an open record named gives that node a name, and that
+/// record is no longer open. A transaction with no record that changes
+/// this moves `open` by `moves` alone; any other is followed command by
+/// command through its trace.
+pub(super) fn follow(open: &[Unnamed], trace: &Trace, moves: &IdentityMap) -> Vec<Unnamed> {
+    let traced = trace
+        .commands
+        .iter()
+        .any(|command| command.unnamed.is_some() || (command.renames.is_some() && !open.is_empty()));
+    if !traced {
+        return open.iter().cloned().filter_map(|unnamed| unnamed.moved(moves)).collect();
+    }
+    let mut open = open.to_vec();
+    for command in &trace.commands {
+        if let Some(target) = &command.renames {
+            open.retain(|unnamed| !unnamed.renamed_by(target));
+        }
+        open = open.into_iter().filter_map(|unnamed| unnamed.moved(&command.moves)).collect();
+        open.extend(command.unnamed.clone());
+    }
+    open
+}
+
+/// The outermost identities of `after`'s line map (08 §6.3) that no node
+/// of `before` became by `moves`: the nodes a command added.
+fn made(before: &Package, after: &Package, moves: &IdentityMap) -> Vec<String> {
+    let lines = |document: &Package| -> Option<Vec<String>> {
+        Some(print_package(document)?.lines.into_iter().map(|(identity, _)| identity).collect())
+    };
+    let (Some(old), Some(new)) = (lines(before), lines(after)) else { return Vec::new() };
+    let kept: BTreeSet<String> = old.iter().filter_map(|identity| image_of(moves, identity)).collect();
+    let fresh: Vec<String> = new.into_iter().filter(|identity| !kept.contains(identity)).collect();
+    fresh
+        .iter()
+        .filter(|identity| !fresh.iter().any(|outer| outer != *identity && within(identity, outer)))
+        .cloned()
+        .collect()
+}
+
 fn unnamed(commands: &[Value]) -> Vec<Finding> {
     commands
         .iter()
         .filter_map(|command| {
             let Value::Record(record) = command else { return None };
             let op = word(record, "op")?;
-            let kind = NAMED_KINDS.into_iter().find(|kind| kind.label() == op)?;
-            if word(record, "name").is_some() {
+            let (kind, named) = named_kind(command)?;
+            if named {
                 return None;
             }
             // The field the op reads: an `add` or `create` accepts an unused

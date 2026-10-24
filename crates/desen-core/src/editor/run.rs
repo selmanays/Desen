@@ -110,6 +110,21 @@ fn remember(document: &Value, editor: &Editor, source: Option<Rc<Package>>) {
     });
 }
 
+/// One command of a run as it left the candidate: the document before and
+/// after it, how it moved identities (08 §6.1), the page open before and
+/// after it, and the selection it leaves. `run-commands` checks only its
+/// final candidate (08 §8.4 item 6), so a command of an accepted
+/// transaction may be one that does not run alone; what it did is read
+/// here, from the run that accepted it.
+pub(crate) struct Ran<'a> {
+    pub(crate) before: &'a Package,
+    pub(crate) after: &'a Package,
+    pub(crate) moves: &'a IdentityMap,
+    pub(crate) page_before: Option<&'a Page>,
+    pub(crate) page: Option<&'a Page>,
+    pub(crate) selection: Option<&'a ThingRef>,
+}
+
 /// `run-command`'s result and the bytes of canonical text it checked: the
 /// given document's, and the resulting one's when the command changed the
 /// document (05 §14.8 item 1).
@@ -119,16 +134,19 @@ pub fn run_command(
     selection: Option<&Value>,
     page: Option<&Value>,
 ) -> EvalResult<(Value, u64)> {
-    run_command_traced(document, command, selection, page).map(|(result, bytes, _)| (result, bytes))
+    run_command_traced(document, command, selection, page, &mut |_, _| {})
+        .map(|(result, bytes, _)| (result, bytes))
 }
 
 /// [`run_command`], and how the command moved identities (08 §6.1); a
-/// refused command moves none.
+/// refused command moves none. An accepted command is shown to `observe`,
+/// as the command 0 of its run.
 pub(crate) fn run_command_traced(
     document: &Value,
     command: &Value,
     selection: Option<&Value>,
     page: Option<&Value>,
+    observe: &mut dyn FnMut(usize, Ran<'_>),
 ) -> EvalResult<(Value, u64, IdentityMap)> {
     let (editor, source) = prepared(document)?;
     let Value::Record(original) = document else {
@@ -143,6 +161,17 @@ pub(crate) fn run_command_traced(
         read(&command, editor.document()).and_then(|command| Ok((editor.apply_traced(&command)?, command)));
     let (document, page, selection, refusal, moves) = match applied {
         Ok(((next, moves), command)) => {
+            observe(
+                0,
+                Ran {
+                    before: editor.document(),
+                    after: next.document(),
+                    moves: &moves,
+                    page_before: editor.page(),
+                    page: next.page(),
+                    selection: next.selection(),
+                },
+            );
             let document = if matches!(command, Command::Open(_) | Command::Select(_)) {
                 document.clone()
             } else {
@@ -196,17 +225,20 @@ pub fn run_commands(
     selection: Option<&Value>,
     page: Option<&Value>,
 ) -> EvalResult<(Value, u64)> {
-    run_commands_traced(document, commands, selection, page).map(|(result, bytes, _)| (result, bytes))
+    run_commands_traced(document, commands, selection, page, &mut |_, _| {})
+        .map(|(result, bytes, _)| (result, bytes))
 }
 
 /// [`run_commands`], and how the accepted transaction moved identities,
 /// its commands' moves composed in order (08 §6.1); a refused transaction
-/// moves none.
+/// moves none. Each command that runs is shown to `observe` with its index
+/// as it leaves the candidate, before the final candidate is checked.
 pub(crate) fn run_commands_traced(
     document: &Value,
     commands: &Value,
     selection: Option<&Value>,
     page: Option<&Value>,
+    observe: &mut dyn FnMut(usize, Ran<'_>),
 ) -> EvalResult<(Value, u64, IdentityMap)> {
     let (editor, source) = prepared(document)?;
     let Value::Record(original) = document else {
@@ -223,7 +255,7 @@ pub(crate) fn run_commands_traced(
     let mut map = IdentityMap::default();
     let mut written = Vec::<String>::new();
     let mut refusal = None;
-    for record in records {
+    for (index, record) in records.into_iter().enumerate() {
         let outcome = read(&record, candidate.document()).and_then(|command| candidate.run(&command));
         let outcome = match outcome {
             Ok(outcome) => outcome,
@@ -235,11 +267,23 @@ pub(crate) fn run_commands_traced(
         written = written.into_iter().filter_map(|identity| outcome.map.map(&identity)).collect();
         written.extend(outcome.written);
         map.then(&outcome.map);
+        let before = candidate.document.clone();
         if let Some(document) = outcome.document {
             candidate.document = Rc::new(document);
         }
-        candidate.page = outcome.page;
+        let page_before = std::mem::replace(&mut candidate.page, outcome.page);
         candidate.selection = outcome.selection;
+        observe(
+            index,
+            Ran {
+                before: &before,
+                after: &candidate.document,
+                moves: &outcome.map,
+                page_before: page_before.as_ref(),
+                page: candidate.page.as_ref(),
+                selection: candidate.selection.as_ref(),
+            },
+        );
     }
     let mut bytes = editor.canonical_bytes().ok_or_else(unprintable)?;
     let mut draft = Value::None;

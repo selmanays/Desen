@@ -6,7 +6,7 @@ scope: core
 
 # Desen Flows
 
-Son güncelleme: 2026-10-23
+Son güncelleme: 2026-10-24
 
 Bu belge Desen'in hedef uçtan uca akışını anlatır; örnek uygulama Store'dur. GitHub bağlantısı, otomatik binding PR'ları, geliştirici contract'ını App'e getirme ve kodsuz tam davranış kurma henüz uygulanmış değildir. Bugünkü CLI yolu [geliştirici rehberinde](../apps/desen-docs/content/workflow.md), destek sınırı [kapsamda](engine-scope.md), ilkeler [kararlardadır](decisions.md).
 
@@ -19,7 +19,7 @@ Bu belge Desen'in hedef uçtan uca akışını anlatır; örnek uygulama Store'd
 | GitHub bağlama ve uyumsuz tasarım için otomatik PR | Hedef; uygulanmadı |
 | Reactive data, streaming ve bütün örneklerdeki davranışlar | Dil hedefi; [kapsam sınırları](engine-scope.md) geçerli |
 | App'te canlı preview ve kodsuz bileşik davranış kurucu | App yol haritası; tamamlanmadı |
-| IDE'de agent'la üretim | `desen api` ve `desen mcp` istemcinin verdiği dosyalarla çalışır, diske yazmaz. Ortak rehber, araç, MCP yaşam döngüsü ve bağlam mesajı framework'ün `desen-agent` crate'indedir ve `desen mcp` onları kullanır ([karar](decisions/shared-agent-pipeline.md)); App backend'inin ortak hatta bağlanması planlıdır ([agent.md](agent.md#bugün-ve-plan)). Paket klasörü ve disk korumalı kayıt uygulanmadı |
+| IDE'de agent'la üretim | `desen api` ve `desen mcp` `--package` olmadan istemcinin verdiği dosyalarla çalışır, diske yazmaz; `--package` ile klasörü işin kapsamıyla açar ve değişiklik kümesini disk korumalı kaydeder ([sözleşme](authoring-api.md#paket-klasörü-ve-disk-korumalı-kayıt)). Ortak rehber, araç, MCP yaşam döngüsü ve bağlam mesajı framework'ün `desen-agent` crate'indedir ve `desen mcp` onları kullanır ([karar](decisions/shared-agent-pipeline.md)); App backend'inin ortak hatta bağlanması planlıdır ([agent.md](agent.md#bugün-ve-plan)). Yeni paket iskeleti ve diskteki değişikliği birleştirme açıktır ([kurucu soruları](founder-questions.md)) |
 
 Aşağıdaki PR'lı şemalar hedefi gösterir. Uyumsuz yayında bugünkü sistem son uyumlu sürümü korur; kendiliğinden GitHub PR'ı oluşturmaz.
 
@@ -221,11 +221,13 @@ Editor       yeni sürüm açılamazsa öncekiyle açılır, hata oradan geri al
 ```
 Geliştirici  Desen CLI'yi kurar; App gerekmez
     │
-Geliştirici  IDE'sindeki agent'ı desen mcp'ye ya da desen api'ye bağlar
+Geliştirici  IDE'sindeki agent'ı desen mcp --package'a ya da desen api --package'a bağlar
     │
-Ajan         yerel desen.package/'ı genel yazarlık oturumunda açar
-    │          projenin token, template, type ve contract'larını okur
+Host         yerel desen.package/'ı işin kapsamıyla genel yazarlık oturumunda açar
+    │
+Ajan         projenin token, template, type ve contract'larını okur
     │          typed komutları preview, check ve apply ile uygular
+    │          desen_save ile doğrulanmış değişiklik kümesini klasöre kaydeder
     │
 Geliştirici  desen check ve desen run ile dener
     │          backend'i bindings.json ile bağlar
@@ -235,4 +237,4 @@ Geliştirici  isterse projeyi Open project ile App'e alır
                  repo sonraki yayınları desen pull ile alır
 ```
 
-Bugün oturum dosyaları istemciden alır ve kaydı istemci yapar; ayrıntılar [yazarlık API'sindedir](authoring-api.md). Ortak rehber ve araç `desen mcp`'de çalışır; paket klasörüyle disk korumalı kayıt ve canlı checkpoint'ler [ortak hat kararının](decisions/shared-agent-pipeline.md) planıdır.
+`--package` olmadan oturum dosyaları istemciden alır ve kaydı istemci yapar; `--package` ile host klasörü açar ve `desen_save` disk korumalı kaydeder ([yazarlık API'si](authoring-api.md#paket-klasörü-ve-disk-korumalı-kayıt)). Ortak rehber ve araç `desen mcp`'de çalışır; App'te canlı checkpoint'ler [ortak hat kararının](decisions/shared-agent-pipeline.md) planıdır.

@@ -7,6 +7,7 @@
 use std::process::ExitCode;
 
 mod api;
+mod host;
 mod mcp;
 mod package;
 mod run;

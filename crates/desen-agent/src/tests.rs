@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use desen_core::authoring::{DeclarationKind, METHODS, NAMED_KINDS, ScopeMode, Session, WorkScope};
+use desen_core::authoring::{DeclarationKind, METHODS, Methods, NAMED_KINDS, ScopeMode, Session, WorkScope};
 use desen_core::base::json::{Json, parse};
 use desen_core::editor::CommandKind;
 
@@ -122,6 +122,19 @@ fn instructions_carry_the_policy_every_mode_and_the_usage() {
     }
 }
 
+/// The usage describes the journal a session keeps: `changes` answers the
+/// acknowledged checkpoint and reads after it, `change-set` composes from
+/// the last acknowledged save, and an apply the journal cannot hold is
+/// refused with `journal-full`.
+#[test]
+fn usage_describes_the_journal_after_the_last_acknowledged_save() {
+    for part in ["{sequence,acknowledged,checkpoints,pending}", "acknowledged-checkpoint", "journal-full"] {
+        assert!(USAGE.contains(part), "{part}");
+    }
+    assert!(USAGE.contains("after the last acknowledged save"), "{USAGE}");
+    assert!(!USAGE.contains("from the opened document"), "{USAGE}");
+}
+
 #[test]
 fn mode_texts_name_the_additions_core_gives_each_mode() {
     let instructions = guidance::instructions("");
@@ -159,7 +172,7 @@ fn mode_texts_name_the_additions_core_gives_each_mode() {
 
 #[test]
 fn tool_schema_takes_its_enums_from_core() {
-    let tool = Tool::new(&[], "");
+    let tool = Tool::new(&Methods::all(), "");
     assert_eq!(tool.methods(), METHODS);
     let schema = tool.schema();
     let request = schema.get("properties").unwrap().get("request").unwrap();
@@ -181,43 +194,57 @@ fn tool_schema_takes_its_enums_from_core() {
 
 #[test]
 fn tool_description_is_the_policy_the_usage_and_the_host_note() {
-    let tool = Tool::new(&[], "Host note.");
+    let tool = Tool::new(&Methods::all(), "Host note.");
     let Some(Json::String(description)) = tool.descriptor().get("description").cloned() else {
         panic!("no description")
     };
     assert_eq!(description, format!("{POLICY}\n\n{USAGE}\n\nHost note."));
     assert_eq!(guidance::description("Host note."), description);
-    let mut server = ready("2025-11-25", &[]);
+    let mut server = ready("2025-11-25", &Methods::all());
     let listed = reply(server.handle_bytes(br#"{"jsonrpc":"2.0","id":"list","method":"tools/list"}"#));
     let Json::Array(tools) = listed.get("result").unwrap().get("tools").unwrap() else { panic!("no tools") };
     assert_eq!(tools[0].get("description"), Some(&text(&description)));
     assert!(server.instructions().ends_with("\n\nHost note."));
-    let Some(Json::String(bare)) = Tool::new(&[], "").descriptor().get("description").cloned() else {
+    let Some(Json::String(bare)) = Tool::new(&Methods::all(), "").descriptor().get("description").cloned()
+    else {
         panic!("no description")
     };
     assert_eq!(bare, format!("{POLICY}\n\n{USAGE}"));
 }
 
 #[test]
-fn tool_exclusion_removes_a_method_from_the_enum_and_refuses_it() {
-    let tool = Tool::new(&["open"], "");
+fn tool_offers_the_methods_its_hosts_session_offers() {
+    let offered = Methods::excluding(&["open"]).unwrap();
+    let tool = Tool::new(&offered, "");
+    assert_eq!(tool.methods(), offered.names());
     assert!(!tool.methods().contains(&"open"));
     assert_eq!(tool.methods().len(), METHODS.len() - 1);
     let schema = tool.schema();
     let properties = schema.get("properties").unwrap().get("request").unwrap().get("properties").unwrap();
     let Some(Json::Array(methods)) = properties.get("method").unwrap().get("enum") else { panic!("no enum") };
     assert!(!methods.contains(&text("open")) && methods.contains(&text("inspect")));
-    let request = |method: &str| {
-        object(vec![("request", object(vec![("api", Json::Number(1.0)), ("method", text(method))]))])
+    // The session refuses a method its host does not offer, in its own
+    // words, for every transport alike; the tool rule passes it on.
+    let request = |method: &str, mut fields: Vec<(&str, Json)>| {
+        let mut request = vec![("api", Json::Number(1.0)), ("method", text(method))];
+        request.append(&mut fields);
+        object(vec![("request", object(request))])
     };
-    assert!(tool.validate(&request("open")).is_err());
-    assert!(tool.validate(&request("inspect")).is_ok());
-    assert!(Tool::new(&[], "").validate(&request("open")).is_ok());
+    let open = request("open", vec![("files", files()), ("expected_revision", text("1"))]);
+    assert_eq!(tool.validate(&open), Ok(open.get("request").unwrap()));
+    let (mut session, response) = opened(object(vec![("mode", text("existing"))]));
+    assert_eq!(response.get("ok"), Some(&Json::Bool(true)), "{}", response.to_text());
+    session.offer(offered.clone());
+    let capabilities = session.handle(request("capabilities", Vec::new()).get("request").unwrap());
+    assert_eq!(capabilities.get("result").unwrap().get("methods"), Some(&strings(tool.methods())));
+    let refused = session.handle(open.get("request").unwrap());
+    assert_eq!(refused.get("error").unwrap().get("code"), Some(&text("method-not-offered")));
+    assert_eq!(refused.get("revision"), Some(&text("1")));
 }
 
 #[test]
 fn tool_validation_requires_a_name_for_add_and_create() {
-    let tool = Tool::new(&[], "");
+    let tool = Tool::new(&Methods::all(), "");
     let placement =
         || ("placement", object(vec![("at", text("inside")), ("target", text("pages/home.dsn#home"))]));
     let edit = |command: Json| {
@@ -287,7 +314,7 @@ fn tool_validation_requires_a_name_for_add_and_create() {
 
 #[test]
 fn tool_validation_requires_a_name_for_a_rename() {
-    let tool = Tool::new(&[], "");
+    let tool = Tool::new(&Methods::all(), "");
     let rename = |name: Option<Json>| {
         let mut command = vec![("op", text("rename")), ("target", text("pages/home.dsn#home"))];
         command.extend(name.map(|name| ("name", name)));
@@ -318,8 +345,12 @@ fn tool_validation_requires_a_name_for_a_rename() {
 }
 
 /// A server that completed initialization with `version`.
-fn ready(version: &str, exclude: &[&str]) -> Server {
-    let mut server = Server::new(exclude, "Host note.");
+fn ready(version: &str, methods: &Methods) -> Server {
+    started(Server::new(methods, "Host note."), version)
+}
+
+/// `server` after it completed initialization with `version`.
+fn started(mut server: Server, version: &str) -> Server {
     let Step::Reply(reply) = server.handle_bytes(initialize(version).as_bytes()) else { panic!("no reply") };
     assert!(reply.get("result").is_some(), "{}", reply.to_text());
     assert_eq!(
@@ -355,7 +386,7 @@ fn code(reply: &Json) -> Option<&Json> {
 
 #[test]
 fn mcp_notifications_never_mutate_and_requests_wait_for_initialization() {
-    let mut server = Server::new(&[], "");
+    let mut server = Server::new(&Methods::all(), "");
     let tool_notification = r#"{"jsonrpc":"2.0","method":"tools/call","params":{"name":"desen_authoring","arguments":{"request":{"api":1,"method":"inspect"}}}}"#;
     let init_notification = initialize("2025-11-25").replace(r#""id":"init","#, "");
     assert_eq!(server.handle_bytes(tool_notification.as_bytes()), Step::Silent);
@@ -388,7 +419,7 @@ fn mcp_notifications_never_mutate_and_requests_wait_for_initialization() {
 
 #[test]
 fn mcp_keeps_one_tool_call_pending_with_its_original_request_text() {
-    let mut server = ready("2025-11-25", &[]);
+    let mut server = ready("2025-11-25", &Methods::all());
     let request = r#"{"api": 1, "method":"inspect","id":1.0}"#;
     let Step::Call(Call { id, request: parsed, source }) =
         server.handle_bytes(call("first", request).as_bytes())
@@ -421,7 +452,7 @@ fn mcp_finishes_a_tool_call_alike_in_both_versions() {
         object(vec![("ok", Json::Bool(false)), ("error", object(vec![("code", text("stale-revision"))]))]);
     let mut shapes = Vec::new();
     for version in VERSIONS {
-        let mut server = ready(version, &[]);
+        let mut server = ready(version, &Methods::all());
         assert_eq!(server.version(), Some(version));
         let mut finished = Vec::new();
         for response in [&ok, &error] {
@@ -444,7 +475,7 @@ fn mcp_finishes_a_tool_call_alike_in_both_versions() {
     }
     assert_eq!(shapes[0], shapes[1]);
     for (requested, answered) in [("2025-03-26", "2025-11-25"), ("2026-07-28", "2025-11-25")] {
-        let mut server = Server::new(&[], "");
+        let mut server = Server::new(&Methods::all(), "");
         let reply = reply(server.handle_bytes(initialize(requested).as_bytes()));
         assert_eq!(reply.get("result").unwrap().get("protocolVersion"), Some(&text(answered)));
         assert_eq!(server.version(), Some(answered));
@@ -453,28 +484,34 @@ fn mcp_finishes_a_tool_call_alike_in_both_versions() {
 
 #[test]
 fn mcp_answers_a_refused_tool_input_as_a_tool_result_without_a_call() {
-    let mut server = ready("2025-06-18", &["open"]);
+    let offered = Methods::excluding(&["open"]).unwrap();
+    let mut server = ready("2025-06-18", &offered);
     let unnamed = r#"{"api":1,"method":"preview","expected_revision":"1","commands":[{"op":"add","placement":{"at":"inside","target":"pages/home.dsn#home"}}]}"#;
-    for request in [unnamed, r#"{"api":1,"method":"open","files":{}}"#] {
-        let reply = reply(server.handle_bytes(call("refused", request).as_bytes()));
-        let result = reply.get("result").unwrap();
-        assert_eq!(result.get("isError"), Some(&Json::Bool(true)));
-        let code = result.get("structuredContent").unwrap().get("error").unwrap().get("code");
-        assert_eq!(code, Some(&text(InvalidInput::CODE)));
-        assert!(!server.pending());
-    }
+    let refused = reply(server.handle_bytes(call("refused", unnamed).as_bytes()));
+    let result = refused.get("result").unwrap();
+    assert_eq!(result.get("isError"), Some(&Json::Bool(true)));
+    let code = result.get("structuredContent").unwrap().get("error").unwrap().get("code");
+    assert_eq!(code, Some(&text(InvalidInput::CODE)));
+    assert!(!server.pending());
+    // A method the host does not offer is the session's to refuse.
+    let Step::Call(_) =
+        server.handle_bytes(call("open", r#"{"api":1,"method":"open","files":{}}"#).as_bytes())
+    else {
+        panic!("open does not reach the session")
+    };
+    assert!(server.finish(object(vec![("ok", Json::Bool(false))])).is_some());
     let listed = reply(server.handle_bytes(br#"{"jsonrpc":"2.0","id":"list","method":"tools/list"}"#));
     let Json::Array(tools) = listed.get("result").unwrap().get("tools").unwrap() else { panic!("no tools") };
     assert_eq!(tools, &vec![server.tool().descriptor()]);
     assert!(!server.tool().methods().contains(&"open"));
-    let initialized = Server::new(&["open"], "Host note.");
+    let initialized = Server::new(&offered, "Host note.");
     assert!(initialized.instructions().ends_with("\n\nHost note."));
     assert!(initialized.instructions().starts_with(POLICY));
 }
 
 #[test]
 fn mcp_work_prompt_is_the_context_message() {
-    let mut server = ready("2025-11-25", &[]);
+    let mut server = ready("2025-11-25", &Methods::all());
     let listed = reply(server.handle_bytes(br#"{"jsonrpc":"2.0","id":"prompts","method":"prompts/list"}"#));
     let Json::Array(prompts) = listed.get("result").unwrap().get("prompts").unwrap() else {
         panic!("no prompts")
@@ -486,9 +523,11 @@ fn mcp_work_prompt_is_the_context_message() {
         panic!("no messages")
     };
     let scope = scope(ScopeMode::New, vec!["package.dsn#manifest".into(), "pages/home.dsn".into()]).unwrap();
-    let message = Work { scope: &scope, page: None, selection: None, request: "Draw a login form" }.message();
+    let message =
+        Work { scope: &scope, page: None, selection: None, request: "Draw a login form", opened: false }
+            .message();
     assert_eq!(messages[0].get("content").unwrap().get("text"), Some(&text(&message)));
-    let mut fresh = Server::new(&[], "");
+    let mut fresh = Server::new(&Methods::all(), "");
     let early = reply(fresh.handle_bytes(get.as_bytes()));
     assert_eq!(code(&early), Some(&Json::Number(-32000.0)));
 }
@@ -507,6 +546,7 @@ fn context_message_gives_the_mode_the_exact_scope_and_the_designers_words() {
             page: Some("pages/home.dsn"),
             selection: Some("pages/home.dsn#home"),
             request,
+            opened: false,
         };
         let message = work.message();
         let json = scope_json(&scope);
@@ -524,7 +564,7 @@ fn context_message_gives_the_mode_the_exact_scope_and_the_designers_words() {
         let (session, response) = opened(json);
         assert_eq!(response.get("ok"), Some(&Json::Bool(true)), "{}", response.to_text());
         assert_eq!(session.scope(), Some(&scope));
-        let unplaced = Work { scope: &scope, page: None, selection: None, request }.message();
+        let unplaced = Work { scope: &scope, page: None, selection: None, request, opened: false }.message();
         assert!(unplaced.contains("Page: null\nSelection: null"), "{unplaced}");
     }
     assert_eq!(
@@ -545,7 +585,8 @@ fn context_message_names_the_additions_of_its_own_scope() {
         scope(ScopeMode::New, Vec::new()).unwrap(),
         scope(ScopeMode::Selection, vec!["pages/home.dsn#home".to_string()]).unwrap(),
     ] {
-        let message = Work { scope: &scope, page: None, selection: None, request: "Draw" }.message();
+        let message =
+            Work { scope: &scope, page: None, selection: None, request: "Draw", opened: false }.message();
         assert!(message.contains(&additions(&scope.additions)), "{message}");
         assert!(message.contains(&scope_json(&scope).to_text()), "{message}");
         for kind in DeclarationKind::ALL {
@@ -609,4 +650,106 @@ fn context_scope_refuses_what_core_refuses() {
             ],
         }
     );
+}
+
+#[test]
+fn mcp_bound_work_prompt_takes_only_the_request_and_shows_the_hosts_scope() {
+    let scope = scope(ScopeMode::Selection, vec!["pages/home.dsn#home".to_string()]).unwrap();
+    let offered = Methods::excluding(&["open"]).unwrap();
+    let server = Server::new(&offered, "Host note.").bound(scope.clone());
+    assert_eq!(server.scope(), Some(&scope));
+    assert_eq!(Server::new(&offered, "").scope(), None);
+    let mut server = started(server, "2025-11-25");
+    let listed = reply(server.handle_bytes(br#"{"jsonrpc":"2.0","id":"prompts","method":"prompts/list"}"#));
+    let Json::Array(prompts) = listed.get("result").unwrap().get("prompts").unwrap() else {
+        panic!("no prompts")
+    };
+    let Some(Json::Array(arguments)) = prompts[0].get("arguments") else { panic!("no arguments") };
+    assert_eq!(arguments.len(), 1, "{}", listed.to_text());
+    assert_eq!(arguments[0].get("name"), Some(&text("request")));
+    assert_eq!(arguments[0].get("required"), Some(&Json::Bool(true)));
+    let get = |arguments: &str| {
+        format!(
+            r#"{{"jsonrpc":"2.0","id":"work","method":"prompts/get","params":{{"name":"desen-work","arguments":{arguments}}}}}"#
+        )
+    };
+    let work = reply(server.handle_bytes(get(r#"{"request":"Draw a login form"}"#).as_bytes()));
+    let Some(Json::Array(messages)) = work.get("result").unwrap().get("messages") else {
+        panic!("no messages: {}", work.to_text())
+    };
+    let message =
+        Work { scope: &scope, page: None, selection: None, request: "Draw a login form", opened: true }
+            .message();
+    assert_eq!(messages[0].get("content").unwrap().get("text"), Some(&text(&message)));
+    for part in ["the host opened the document with", "offers no `open`", &scope_json(&scope).to_text()] {
+        assert!(message.contains(part), "{part:?} is missing: {message}");
+    }
+    assert!(!message.contains("open the document with it unless"), "{message}");
+    for arguments in [
+        r#"{"mode":"existing","request":"Draw"}"#,
+        r#"{"request":"Draw","roots":"pages/home.dsn"}"#,
+        r#"{"request":" "}"#,
+        "{}",
+    ] {
+        let refused = reply(server.handle_bytes(get(arguments).as_bytes()));
+        assert_eq!(code(&refused), Some(&Json::Number(-32602.0)), "{arguments}");
+    }
+}
+
+/// A host tool's descriptor.
+fn descriptor(name: &str) -> Json {
+    object(vec![("name", text(name)), ("inputSchema", object(vec![("type", text("object"))]))])
+}
+
+#[test]
+fn mcp_host_tools_follow_the_authoring_tool_and_their_calls_are_the_hosts() {
+    let server = Server::new(&Methods::all(), "Host note.").with_tool(descriptor("host_save")).unwrap();
+    let mut server = started(server, "2025-11-25");
+    let listed = reply(server.handle_bytes(br#"{"jsonrpc":"2.0","id":"list","method":"tools/list"}"#));
+    let Json::Array(tools) = listed.get("result").unwrap().get("tools").unwrap() else { panic!("no tools") };
+    assert_eq!(tools, &vec![server.tool().descriptor(), descriptor("host_save")]);
+    let host_call = |id: &str, arguments: &str| {
+        format!(
+            r#"{{"jsonrpc":"2.0","id":"{id}","method":"tools/call","params":{{"name":"host_save","arguments":{arguments}}}}}"#
+        )
+    };
+    let step = server.handle_bytes(host_call("save", r#"{"expected_sequence":1}"#).as_bytes());
+    let arguments = object(vec![("expected_sequence", Json::Number(1.0))]);
+    assert_eq!(step, Step::Host { id: text("save"), name: "host_save".to_string(), arguments });
+    assert!(server.pending());
+    // One call at a time, of either kind.
+    for busy in [call("second", r#"{"api":1,"method":"check"}"#), host_call("third", "{}")] {
+        assert_eq!(code(&reply(server.handle_bytes(busy.as_bytes()))), Some(&Json::Number(-32000.0)));
+    }
+    let finished = server.finish(object(vec![("ok", Json::Bool(true))])).unwrap();
+    assert_eq!(finished.get("id"), Some(&text("save")));
+    assert_eq!(finished.get("result").unwrap().get("isError"), Some(&Json::Bool(false)));
+    assert!(!server.pending());
+    let Step::Host { id, .. } = server.handle_bytes(host_call("fail", "{}").as_bytes()) else {
+        panic!("no host call")
+    };
+    let failed = server.fail(-32603, "The host could not run its tool.").unwrap();
+    assert_eq!((failed.get("id"), code(&failed)), (Some(&id), Some(&Json::Number(-32603.0))));
+    // Arguments that are not an object, and a tool nobody offers, are RPC
+    // errors, and no call waits.
+    let unknown =
+        r#"{"jsonrpc":"2.0","id":"unknown","method":"tools/call","params":{"name":"other","arguments":{}}}"#;
+    for refused in [host_call("shape", r#""text""#), unknown.to_string()] {
+        assert_eq!(code(&reply(server.handle_bytes(refused.as_bytes()))), Some(&Json::Number(-32602.0)));
+    }
+    assert!(!server.pending());
+    let mut plain = ready("2025-11-25", &Methods::all());
+    let refused = reply(plain.handle_bytes(host_call("plain", "{}").as_bytes()));
+    assert_eq!(code(&refused), Some(&Json::Number(-32602.0)));
+}
+
+#[test]
+fn mcp_host_tool_needs_a_name_no_other_tool_has() {
+    let server = || Server::new(&Methods::all(), "");
+    assert!(server().with_tool(object(vec![("inputSchema", object(Vec::new()))])).is_err());
+    assert!(server().with_tool(object(vec![("name", Json::Number(1.0))])).is_err());
+    assert!(server().with_tool(descriptor(crate::tool::NAME)).is_err());
+    let one = server().with_tool(descriptor("host_save")).unwrap();
+    assert!(one.clone().with_tool(descriptor("host_save")).is_err());
+    assert!(one.with_tool(descriptor("host_check")).is_ok());
 }

@@ -2749,3 +2749,637 @@ fn authoring_change_set_refuses_while_its_end_is_not_runnable() {
     result(&call(&mut replayed, "open", vec![("files", home_files(&page))]));
     assert_eq!(replay(&mut replayed, &set_of).get("files"), repaired.get("files"));
 }
+
+#[test]
+fn authoring_offered_methods_are_what_capabilities_lists_and_the_rest_is_refused() {
+    let without_open: Vec<&str> = METHODS.iter().copied().filter(|method| *method != "open").collect();
+    let methods = Methods::excluding(&["open"]).unwrap();
+    assert_eq!(methods.names(), without_open.as_slice());
+    assert!(!methods.offers("open") && methods.offers("capabilities") && methods.offers("apply"));
+    assert_eq!(Methods::all().names(), METHODS);
+    assert_eq!(Methods::default(), Methods::all());
+    for excluded in [&["opne"][..], &["capabilities"], &["open", "open"]] {
+        let error = Methods::excluding(excluded).unwrap_err();
+        assert!(error.contains(&format!("`{}`", excluded[0])), "{error}");
+    }
+
+    // Before a document: the refusal comes before the method runs.
+    let mut fresh = Session::new();
+    fresh.offer(methods.clone());
+    let files = || ("files", home_files(PAGE));
+    let refused = call(&mut fresh, "open", vec![files()]);
+    assert_eq!(code(&refused), "method-not-offered");
+    assert_eq!(refused.get("revision"), Some(&Json::Null));
+    assert!(fresh.document().is_none());
+
+    let mut session = Session::new();
+    result(&open(&mut session, Vec::new()));
+    let opened = result(&call(&mut session, "inspect", Vec::new())).clone();
+    session.offer(methods.clone());
+    let listed = result(&call(&mut session, "capabilities", Vec::new())).clone();
+    assert_eq!(
+        listed.get("methods"),
+        Some(&Json::Array(without_open.iter().map(|method| text(method)).collect()))
+    );
+    for fields in [vec![files()], vec![files(), ("expected_revision", text("1"))]] {
+        let refused = call(&mut session, "open", fields);
+        assert_eq!(code(&refused), "method-not-offered", "{}", refused.to_text());
+        assert!(refused.to_text().contains("`open`"), "{}", refused.to_text());
+        assert_eq!(refused.get("revision"), Some(&text("1")));
+    }
+    assert_eq!(result(&call(&mut session, "inspect", Vec::new())), &opened);
+    // A method the protocol does not have, and a malformed request, are
+    // refused as before.
+    assert_eq!(code(&call(&mut session, "unknown", Vec::new())), "unsupported-method");
+    assert_eq!(code(&call(&mut session, "open", vec![("extra", Json::Null)])), "invalid-request");
+    let accepted = edit(
+        &mut session,
+        "apply",
+        vec![set("pages/home.dsn#home/title@content.text.value", text("Offered"))],
+    );
+    assert_eq!(result(&accepted).get("scope"), Some(&Json::Null));
+    assert_eq!(accepted.get("revision"), Some(&text("2")));
+}
+
+#[test]
+fn authoring_change_set_files_are_the_end_document_its_record_stamps() {
+    let missing = Session::new().change_set_files().unwrap_err();
+    assert_eq!(missing.get("code"), Some(&text("no-document")));
+
+    let mut session = Session::new();
+    let opened = result(&call(&mut session, "open", vec![("files", home_files(PAGE))])).clone();
+    let first =
+        edit(&mut session, "apply", vec![set("pages/home.dsn#home/title@content.text.value", text("First"))]);
+    let first = result(&first).clone();
+    // An unnamed add stays pending: review blocks it.
+    result(&edit(&mut session, "apply", vec![add("inside", "pages/home.dsn#home", None)]));
+    let saved = session.change_set_files().unwrap();
+    assert_eq!(&saved.record, result(&call(&mut session, "change-set", Vec::new())));
+    assert_eq!(saved.record.get("sequence"), Some(&Json::Number(1.0)));
+    assert_eq!(saved.pending, 1);
+
+    // The files are the last checkpoint's document, not the pending one.
+    let Some(Json::Object(end)) = first.get("files") else { panic!("no files: {}", first.to_text()) };
+    let paths: Vec<&String> = end.iter().map(|(path, _)| path).collect();
+    assert_eq!(saved.files.keys().collect::<Vec<_>>(), paths);
+    for (path, content) in end {
+        let Json::String(source) = content else { panic!("{path} is not text") };
+        assert_eq!(saved.files.get(path).map(Vec::as_slice), Some(source.as_bytes()), "{path}");
+    }
+    assert_ne!(source(&opened, "pages/home.dsn"), source(&first, "pages/home.dsn"));
+    for change in list(&saved.record, "files") {
+        let path = word(change.get("path"));
+        let bytes = &saved.files[&path];
+        let stamp = object(vec![
+            ("sha256", text(&to_hex(&sha256(bytes)))),
+            ("bytes", Json::Number(bytes.len() as f64)),
+        ]);
+        assert_eq!(change.get("after"), Some(&stamp), "{path}");
+    }
+
+    // It refuses as `change-set` does.
+    let mut broken = Session::new();
+    result(&call(&mut broken, "open", vec![("files", home_files(&dangling_page()))]));
+    let refused = broken.change_set_files().unwrap_err();
+    assert_eq!(refused.get("code"), Some(&text("not-runnable")), "{}", refused.to_text());
+    assert_eq!(Some(&refused), call(&mut broken, "change-set", Vec::new()).get("error"));
+}
+
+/// A text of this many characters: four checkpoints that each hold one
+/// fit the change journal's budget, one request's bytes, and five do not.
+const LARGE_TEXT: usize = MAX_REQUEST_BYTES * 2 / 9;
+
+/// The pages one large text is spread over: with a sixteenth of it, each
+/// page's file stays within a `.dsn` file's 1 MiB (02 §2 item 6), so that
+/// every checkpoint's end opens again.
+const LARGE_PAGES: usize = 16;
+
+/// `home_files(PAGE)` with the pages `part0` to `part15`, each a thing
+/// with a title.
+fn large_files() -> Json {
+    let mut files =
+        vec![("package.dsn".to_string(), text(MANIFEST)), ("pages/home.dsn".to_string(), text(PAGE))];
+    for index in 0..LARGE_PAGES {
+        let page = format!(
+            "page part{index}\nthing part{index}\n  geometry.size.width: 320\n  geometry.size.height: 240\n\n  thing title\n    content.text.value: \"Original\"\n"
+        );
+        files.push((format!("pages/part{index}.dsn"), text(&page)));
+    }
+    Json::Object(files)
+}
+
+/// Sets the title of every page of `large_files` to its share of a large
+/// text of `letter`s.
+fn large_titles(letter: &str) -> Vec<Json> {
+    let share = letter.repeat(LARGE_TEXT / LARGE_PAGES);
+    (0..LARGE_PAGES)
+        .map(|index| {
+            set(&format!("pages/part{index}.dsn#part{index}/title@content.text.value"), text(&share))
+        })
+        .collect()
+}
+
+/// The `code` of a refusal, or none when the request was accepted; it
+/// never prints a response, which holds the large text.
+fn refused_code(response: &Json) -> Option<&Json> {
+    response.get("error").and_then(|error| error.get("code"))
+}
+
+/// Nothing is accepted that the change journal cannot hold: an apply, or
+/// the token of a preview, that would pass its budget is refused before
+/// acceptance. The document, its revision and every closed checkpoint stay
+/// as they were, and the change set still delivers those checkpoints.
+#[test]
+fn authoring_apply_past_the_change_journal_budget_is_refused_before_acceptance() {
+    let mut session = Session::new();
+    result(&call(&mut session, "open", vec![("files", large_files())]));
+    for letter in ["a", "b", "c", "d"] {
+        let accepted = edit(&mut session, "apply", large_titles(letter));
+        assert_eq!(refused_code(&accepted), None, "{letter}");
+    }
+    let before = journal(&mut session, None);
+    assert_eq!(checkpoints(&before).len(), 4);
+    let revision = session.revision().unwrap();
+    let accepted = result(&call(&mut session, "inspect", Vec::new())).clone();
+
+    let past = large_titles("e");
+    let refused = edit(&mut session, "apply", past.clone());
+    assert_eq!(refused_code(&refused), Some(&text("journal-full")));
+    let message = word(refused.get("error").and_then(|error| error.get("message")));
+    assert!(message.contains("save"), "{message}");
+    assert_eq!(session.revision().unwrap(), revision);
+    assert!(result(&call(&mut session, "inspect", Vec::new())) == &accepted, "the document changed");
+    assert!(journal(&mut session, None) == before, "the journal changed");
+
+    // A preview accepts nothing, so it is made; its token is refused alike.
+    let previewed = edit(&mut session, "preview", past);
+    let token = result(&previewed).get("proposal").unwrap().clone();
+    let applied =
+        call(&mut session, "apply", vec![("expected_revision", text(&revision)), ("proposal", token)]);
+    assert_eq!(refused_code(&applied), Some(&text("journal-full")));
+    assert_eq!(session.revision().unwrap(), revision);
+
+    // The closed checkpoints stay deliverable.
+    let set_of = result(&call(&mut session, "change-set", Vec::new())).clone();
+    assert_eq!(set_of.get("sequence"), Some(&Json::Number(4.0)));
+    assert_eq!(set_of.get("transactions"), Some(&Json::Number(4.0)));
+}
+
+/// The `code` of an `error` object a Rust host receives.
+fn error_code(error: &Json) -> String {
+    word(error.get("code"))
+}
+
+/// `Session::acknowledge` refuses a sequence the session holds no
+/// checkpoint of and one already acknowledged, without a change. It drops
+/// the checkpoints up to its sequence, also some of them, keeps the later
+/// ones with their sequences, and the change set then composes from the
+/// acknowledged checkpoint's end; later checkpoints keep counting.
+#[test]
+fn authoring_acknowledge_moves_the_journals_base_and_refuses_other_sequences() {
+    let title = "pages/home.dsn#home/title@content.text.value";
+    assert_eq!(error_code(&Session::new().acknowledge(1).unwrap_err()), "no-document");
+
+    let mut session = Session::new();
+    result(&call(&mut session, "open", vec![("files", home_files(PAGE))]));
+    for sequence in [0, 1] {
+        assert_eq!(error_code(&session.acknowledge(sequence).unwrap_err()), "unknown-checkpoint");
+    }
+    let first = result(&edit(&mut session, "apply", vec![set(title, text("First"))])).clone();
+    let second = result(&edit(&mut session, "apply", vec![set(title, text("Second"))])).clone();
+    let both = journal(&mut session, None);
+    assert_eq!(both.get("acknowledged"), Some(&Json::Number(0.0)));
+    let closed = checkpoints(&both).to_vec();
+    assert_eq!(closed.len(), 2, "{}", both.to_text());
+    let revision = session.revision();
+    assert_eq!(error_code(&session.acknowledge(3).unwrap_err()), "unknown-checkpoint");
+    assert_eq!(journal(&mut session, None), both);
+
+    session.acknowledge(1).unwrap();
+    assert_eq!(session.revision(), revision);
+    let after = journal(&mut session, None);
+    assert_eq!(after.get("acknowledged"), Some(&Json::Number(1.0)));
+    assert_eq!(after.get("sequence"), Some(&Json::Number(2.0)));
+    assert_eq!(checkpoints(&after), &closed[1..]);
+    let earlier = call(&mut session, "changes", vec![("after", Json::Number(0.0))]);
+    assert_eq!(code(&earlier), "acknowledged-checkpoint");
+    assert_eq!(checkpoints(&journal(&mut session, Some(1.0))), &closed[1..]);
+    assert_eq!(error_code(&session.acknowledge(0).unwrap_err()), "unknown-checkpoint");
+    assert_eq!(error_code(&session.acknowledge(1).unwrap_err()), "acknowledged-checkpoint");
+    assert_eq!(journal(&mut session, None), after);
+
+    // The change set composes the later checkpoint from the first's end.
+    let set_of = result(&call(&mut session, "change-set", Vec::new())).clone();
+    assert_eq!(set_of.get("sequence"), Some(&Json::Number(2.0)));
+    assert_eq!(set_of.get("transactions"), Some(&Json::Number(1.0)));
+    assert_eq!(list(&set_of, "commands"), list(&closed[1], "commands"));
+    let files = Json::Array(vec![object(vec![
+        ("path", text("pages/home.dsn")),
+        ("before", stamp(&source(&first, "pages/home.dsn"))),
+        ("after", stamp(&source(&second, "pages/home.dsn"))),
+    ])]);
+    assert_eq!(set_of.get("files"), Some(&files));
+    let mut replayed = Session::new();
+    result(&call(&mut replayed, "open", vec![("files", first.get("files").unwrap().clone())]));
+    assert_eq!(replay(&mut replayed, &set_of).get("files"), second.get("files"));
+
+    // Acknowledging the last checkpoint leaves none to compose.
+    session.acknowledge(2).unwrap();
+    let empty = result(&call(&mut session, "change-set", Vec::new())).clone();
+    assert_eq!(empty.get("sequence"), Some(&Json::Number(2.0)));
+    assert_eq!(empty.get("transactions"), Some(&Json::Number(0.0)));
+    assert!(list(&empty, "commands").is_empty() && list(&empty, "files").is_empty(), "{}", empty.to_text());
+    result(&edit(&mut session, "apply", vec![set(title, text("Third"))]));
+    let next = journal(&mut session, None);
+    let [checkpoint] = checkpoints(&next) else { panic!("one checkpoint: {}", next.to_text()) };
+    assert_eq!(checkpoint.get("sequence"), Some(&Json::Number(3.0)));
+    assert_eq!(list(checkpoint, "files")[0].get("before"), Some(&stamp(&source(&second, "pages/home.dsn"))));
+}
+
+/// Acknowledging changes neither the accepted document nor what waits:
+/// the pending tail keeps its transactions and why they wait, the review
+/// answers the same, and once repaired the tail closes into the next
+/// checkpoint, which replays from the acknowledged end. An unnamed add
+/// pending across an acknowledgement still blocks.
+#[test]
+fn authoring_acknowledge_keeps_the_accepted_document_and_the_pending_tail() {
+    let subtitle = "pages/home.dsn#home/subtitle@content.text.value";
+    let mut session = Session::new();
+    result(&call(&mut session, "open", vec![("files", home_files(PAGE))]));
+    let commands = vec![add("inside", "pages/home.dsn#home", Some("subtitle")), set(subtitle, text("First"))];
+    let first = result(&edit(&mut session, "apply", commands)).clone();
+    result(&edit(&mut session, "apply", vec![set(subtitle, object(vec![("$desen", text("?"))]))]));
+    let inspected = result(&call(&mut session, "inspect", Vec::new())).clone();
+    let review = reviewed(&mut session);
+    let revision = session.revision();
+    let waiting = pending(&journal(&mut session, None)).clone();
+    assert_eq!(waiting.get("transactions"), Some(&Json::Number(1.0)), "{}", waiting.to_text());
+    assert_eq!(fields_of(list(&waiting, "errors"), "code"), ["D6203"]);
+
+    session.acknowledge(1).unwrap();
+    assert_eq!(session.revision(), revision);
+    assert_eq!(result(&call(&mut session, "inspect", Vec::new())), &inspected);
+    assert_eq!(reviewed(&mut session), review);
+    assert_eq!(pending(&journal(&mut session, None)), &waiting);
+    let held = result(&call(&mut session, "change-set", Vec::new())).clone();
+    assert_eq!(held.get("sequence"), Some(&Json::Number(1.0)));
+    assert!(list(&held, "files").is_empty(), "{}", held.to_text());
+
+    let repaired = result(&edit(&mut session, "apply", vec![set(subtitle, text("Repaired"))])).clone();
+    let closed = journal(&mut session, None);
+    let [checkpoint] = checkpoints(&closed) else { panic!("one checkpoint: {}", closed.to_text()) };
+    assert_eq!(checkpoint.get("sequence"), Some(&Json::Number(2.0)));
+    assert_eq!(checkpoint.get("transactions"), Some(&Json::Number(2.0)));
+    let mut replayed = Session::new();
+    result(&call(&mut replayed, "open", vec![("files", first.get("files").unwrap().clone())]));
+    assert_eq!(replay(&mut replayed, checkpoint).get("files"), repaired.get("files"));
+
+    result(&edit(&mut session, "apply", vec![add("inside", "pages/home.dsn#home", None)]));
+    assert_eq!(codes(&reviewed(&mut session)), ["unnamed-add"]);
+    session.acknowledge(2).unwrap();
+    assert_eq!(codes(&reviewed(&mut session)), ["unnamed-add"]);
+    assert_eq!(fields_of(list(pending(&journal(&mut session, None)), "blocking"), "code"), ["unnamed-add"]);
+}
+
+/// The work scope's ownership and roots come from the session's
+/// provenance, not from the journal: after any number of
+/// acknowledgements, new work still edits the page it made and not a
+/// baseline template, and a selection still follows its renamed root and
+/// refuses what is outside it.
+#[test]
+fn authoring_acknowledge_keeps_the_owned_nodes_and_the_followed_roots_of_the_work_scope() {
+    let mut session = Session::new();
+    result(&open_scoped(&mut session, work_scope("new", Some(&[]), None), scoped_files(PAGE)));
+    result(&edit(&mut session, "apply", vec![create("page", "landing")]));
+    session.acknowledge(1).unwrap();
+    let width = |value: f64| set("pages/landing.dsn#hero@geometry.size.width", Json::Number(value));
+    let hero = vec![add("area", "pages/landing.dsn", Some("hero")), width(390.0)];
+    let owned = edit(&mut session, "apply", hero);
+    assert!(source(result(&owned), "pages/landing.dsn").contains("thing hero"));
+    session.acknowledge(2).unwrap();
+    let again = edit(&mut session, "apply", vec![width(400.0)]);
+    assert!(source(result(&again), "pages/landing.dsn").contains("geometry.size.width: 400"));
+    session.acknowledge(3).unwrap();
+    let line = "templates/card.dsn#card/label@content.text.value";
+    let refused = edit(&mut session, "apply", vec![set(line, text("Changed"))]);
+    assert_eq!(out_of_scope(&refused), changes(&[("changed", line)]));
+
+    let mut selected = Session::new();
+    open_selected(&mut selected);
+    result(&edit(&mut selected, "apply", vec![rename(PANEL, "box")]));
+    selected.acknowledge(1).unwrap();
+    let typed = set("pages/home.dsn#home/box/field@content.text.value", text("Typed"));
+    assert!(
+        source(result(&edit(&mut selected, "apply", vec![typed])), "pages/home.dsn").contains("\"Typed\"")
+    );
+    selected.acknowledge(2).unwrap();
+    let hint = edit(&mut selected, "apply", vec![add("inside", "pages/home.dsn#home/box", Some("hint"))]);
+    assert!(source(result(&hint), "pages/home.dsn").contains("thing hint"));
+    let outside = edit(&mut selected, "apply", vec![set(NOTE_LINE, text("Changed"))]);
+    assert_eq!(out_of_scope(&outside), changes(&[("changed", NOTE_LINE)]));
+    let journaled = journal(&mut selected, None);
+    assert_eq!(journaled.get("acknowledged"), Some(&Json::Number(2.0)));
+    assert_eq!(journaled.get("sequence"), Some(&Json::Number(3.0)));
+}
+
+/// What a host acknowledges leaves the budget: the apply the journal
+/// refused is accepted once part of the journal is acknowledged, and the
+/// change set composes the checkpoints after it from its end. Replayed
+/// from a fresh open of that end, the change set gives the accepted
+/// document, whose files open again.
+#[test]
+fn authoring_acknowledge_frees_the_budget_its_checkpoints_held() {
+    let mut session = Session::new();
+    result(&call(&mut session, "open", vec![("files", large_files())]));
+    let mut ends = Vec::new();
+    for letter in ["a", "b", "c", "d"] {
+        let accepted = edit(&mut session, "apply", large_titles(letter));
+        assert_eq!(refused_code(&accepted), None, "{letter}");
+        ends.push(accepted);
+    }
+    let past = large_titles("e");
+    assert_eq!(refused_code(&edit(&mut session, "apply", past.clone())), Some(&text("journal-full")));
+
+    // Acknowledging the first two of the four replays them from the opened
+    // document to make the second's end the base.
+    session.acknowledge(2).unwrap();
+    let accepted = edit(&mut session, "apply", past);
+    assert_eq!(refused_code(&accepted), None);
+    let held = journal(&mut session, None);
+    assert_eq!(held.get("acknowledged"), Some(&Json::Number(2.0)));
+    let sequences: Vec<&Json> =
+        checkpoints(&held).iter().filter_map(|checkpoint| checkpoint.get("sequence")).collect();
+    assert_eq!(sequences, [&Json::Number(3.0), &Json::Number(4.0), &Json::Number(5.0)]);
+    let set_of = result(&call(&mut session, "change-set", Vec::new())).clone();
+    assert_eq!(set_of.get("sequence"), Some(&Json::Number(5.0)));
+    assert_eq!(set_of.get("transactions"), Some(&Json::Number(3.0)));
+    let changed = list(&set_of, "files");
+    assert_eq!(changed.len(), LARGE_PAGES);
+    for change in changed {
+        let path = word(change.get("path"));
+        assert_eq!(change.get("after"), Some(&stamp(&source(result(&accepted), &path))), "{path}");
+        assert_eq!(change.get("before"), Some(&stamp(&source(result(&ends[1]), &path))), "{path}");
+    }
+    let mut replayed = Session::new();
+    result(&call(&mut replayed, "open", vec![("files", result(&ends[1]).get("files").unwrap().clone())]));
+    let end = replay(&mut replayed, &set_of);
+    assert!(
+        end.get("files") == result(&accepted).get("files"),
+        "the change set does not give the accepted document"
+    );
+    let mut reopened = Session::new();
+    let opened =
+        call(&mut reopened, "open", vec![("files", result(&accepted).get("files").unwrap().clone())]);
+    assert!(
+        result(&opened).get("files") == result(&accepted).get("files"),
+        "the accepted document opens otherwise"
+    );
+}
+
+/// A checkpoint's files open again: an accepted edit whose page passes a
+/// `.dsn` file's size limit (02 §2 item 6) closes no checkpoint, so no
+/// change set holds it and a host has nothing of it to save; the pending
+/// refusal carries the reader's D6008. An edit that brings the page back
+/// within the limit closes both into one checkpoint, whose end opens.
+#[test]
+fn authoring_changes_close_no_checkpoint_whose_files_a_fresh_open_refuses() {
+    let title = "pages/home.dsn#home/title@content.text.value";
+    let mut session = Session::new();
+    let opened = result(&call(&mut session, "open", vec![("files", home_files(PAGE))])).clone();
+    let oversized = edit(&mut session, "apply", vec![set(title, text(&"x".repeat(1 << 20)))]);
+    assert_eq!(refused_code(&oversized), None);
+    let waiting = journal(&mut session, None);
+    assert_eq!(checkpoints(&waiting).len(), 0, "a checkpoint closed over a file a fresh open refuses");
+    assert_eq!(pending(&waiting).get("transactions"), Some(&Json::Number(1.0)));
+    let why = refusal(&waiting);
+    assert_eq!(why.get("code"), Some(&text("not-openable")), "{}", why.to_text());
+    assert_eq!(fields_of(list(why, "diagnostics"), "code"), ["D6008"]);
+    assert_eq!(fields_of(list(why, "diagnostics"), "file"), ["pages/home.dsn"]);
+    let held = result(&call(&mut session, "change-set", Vec::new())).clone();
+    assert_eq!(held.get("sequence"), Some(&Json::Number(0.0)));
+    let saved = session.change_set_files().unwrap();
+    assert_eq!(saved.pending, 1);
+    let home = saved.files.get("pages/home.dsn").map(Vec::as_slice);
+    assert!(
+        home == Some(source(&opened, "pages/home.dsn").as_bytes()),
+        "the change set holds the oversized page"
+    );
+
+    let fits = result(&edit(&mut session, "apply", vec![set(title, text("Fits"))])).clone();
+    let closed = journal(&mut session, None);
+    assert_eq!(checkpoints(&closed).len(), 1);
+    assert_eq!(checkpoints(&closed)[0].get("transactions"), Some(&Json::Number(2.0)));
+    assert_eq!(refusal(&closed), &Json::Null);
+    let mut reopened = Session::new();
+    let end = call(&mut reopened, "open", vec![("files", fits.get("files").unwrap().clone())]);
+    assert_eq!(result(&end).get("files"), fits.get("files"));
+}
+
+/// The `message` of a refusal; it never prints a response, which may hold
+/// a large text.
+fn refused_message(response: &Json) -> String {
+    word(response.get("error").and_then(|error| error.get("message")))
+}
+
+/// A pending tail is measured as the record it would close into, with its
+/// commands encoded as the API encodes them: a control character is one
+/// byte in memory and six encoded (`\\u{1}` in a JSON string). A page past
+/// its 1 MiB waits, so each such apply joins the tail; the one that would
+/// make the record larger than a checkpoint can hold is refused before it
+/// is accepted, without the advice to save, since no checkpoint is held.
+/// The tail it left still closes once repaired: nothing stops for good.
+#[test]
+fn authoring_an_escaped_pending_tail_is_refused_before_it_could_never_close() {
+    let title = "pages/home.dsn#home/title@content.text.value";
+    let mut session = Session::new();
+    result(&call(&mut session, "open", vec![("files", home_files(PAGE))]));
+    let escaped = "\u{1}".repeat(MAX_REQUEST_BYTES / 28);
+    for attempt in 0..4 {
+        let accepted = edit(&mut session, "apply", vec![set(title, text(&escaped))]);
+        assert_eq!(refused_code(&accepted), None, "apply {attempt}");
+    }
+    let waiting = journal(&mut session, None);
+    assert_eq!(pending(&waiting).get("transactions"), Some(&Json::Number(4.0)));
+    assert_eq!(refusal(&waiting).get("code"), Some(&text("not-openable")));
+    let revision = session.revision().unwrap();
+
+    let refused = edit(&mut session, "apply", vec![set(title, text(&escaped))]);
+    assert_eq!(refused_code(&refused), Some(&text("journal-full")));
+    let message = refused_message(&refused);
+    assert!(!message.to_lowercase().contains("save"), "{message}");
+    assert_eq!(session.revision().unwrap(), revision);
+
+    let repaired = edit(&mut session, "apply", vec![set(title, text("Fixed"))]);
+    assert_eq!(refused_code(&repaired), None);
+    let closed = journal(&mut session, None);
+    let [checkpoint] = checkpoints(&closed) else { panic!("no single checkpoint closed") };
+    assert_eq!(checkpoint.get("transactions"), Some(&Json::Number(5.0)));
+    assert_eq!(refusal(&closed), &Json::Null);
+}
+
+/// The journal reads a checkpoint's commands back as the API reads them.
+/// A text within a text's code points whose source form passes them has
+/// an encoding the API's own reader refuses, so the transaction is refused
+/// before it is accepted: it never joins a tail no repair could close, and
+/// the next edit closes a checkpoint.
+#[test]
+fn authoring_a_transaction_whose_encoding_does_not_read_back_is_refused_before_acceptance() {
+    let title = "pages/home.dsn#home/title@content.text.value";
+    let mut session = Session::new();
+    result(&call(&mut session, "open", vec![("files", home_files(PAGE))]));
+    let revision = session.revision().unwrap();
+    let long = "x".repeat(crate::eval::limits::TEXT_CODE_POINTS - 1);
+    let refused = edit(&mut session, "apply", vec![set(title, text(&long))]);
+    assert_eq!(refused_code(&refused), Some(&text("journal-full")));
+    assert_eq!(session.revision().unwrap(), revision);
+
+    let repaired = edit(&mut session, "apply", vec![set(title, text("Repaired"))]);
+    assert_eq!(refused_code(&repaired), None);
+    let closed = journal(&mut session, None);
+    assert_eq!(checkpoints(&closed).len(), 1);
+    assert_eq!(checkpoints(&closed)[0].get("transactions"), Some(&Json::Number(1.0)));
+}
+
+/// A session opened with a work scope opens no other, so `journal-full`
+/// never tells it to reopen: its checkpoints leave the journal once a host
+/// saves and acknowledges them, and a session no host saves continues in
+/// a new session from its change set and accepted document.
+#[test]
+fn authoring_journal_full_never_advises_a_reopen_the_scope_lock_refuses() {
+    let mut session = Session::new();
+    let scope = work_scope("existing", None, None);
+    result(&call(&mut session, "open", vec![("files", large_files()), ("scope", scope)]));
+    for letter in ["a", "b", "c", "d"] {
+        let accepted = edit(&mut session, "apply", large_titles(letter));
+        assert_eq!(refused_code(&accepted), None, "{letter}");
+    }
+    let revision = session.revision().unwrap();
+    let refused = edit(&mut session, "apply", large_titles("e"));
+    assert_eq!(refused_code(&refused), Some(&text("journal-full")));
+    let message = refused_message(&refused);
+    assert!(!message.contains("reopen"), "{message}");
+    assert!(message.contains("save") && message.contains("new session"), "{message}");
+    let reopened =
+        call(&mut session, "open", vec![("files", large_files()), ("expected_revision", text(&revision))]);
+    assert_eq!(code(&reopened), "scope-locked");
+}
+
+/// An unnamed `add`, `create` or `rename` names a node with the engine's
+/// name. A later accepted `rename` with a name whose target is that node,
+/// at its identity now, gives it one: the finding is gone and the pending
+/// tail closes. Deleting the node leaves nothing unnamed either. A named
+/// rename of another node changes nothing. No name text is read: the node
+/// is the one the add selects, the page the create opens, the identity the
+/// rename moved its target to.
+#[test]
+fn authoring_a_named_rename_of_the_node_an_unnamed_record_named_clears_its_finding() {
+    let mut session = Session::new();
+    result(&open(&mut session, Vec::new()));
+    let added =
+        result(&edit(&mut session, "apply", vec![add("inside", "pages/home.dsn#home", None)])).clone();
+    let made = word(added.get("selection"));
+    assert_eq!(codes(&reviewed(&mut session)), ["unnamed-add"]);
+    result(&edit(&mut session, "apply", vec![rename("pages/home.dsn#home/title", "heading")]));
+    assert_eq!(codes(&reviewed(&mut session)), ["unnamed-add"]);
+    result(&edit(&mut session, "apply", vec![rename(&made, "subtitle")]));
+    let review = reviewed(&mut session);
+    assert!(codes(&review).is_empty(), "{}", review.to_text());
+    let closed = journal(&mut session, None);
+    let [checkpoint] = checkpoints(&closed) else { panic!("one checkpoint: {}", closed.to_text()) };
+    assert_eq!(checkpoint.get("transactions"), Some(&Json::Number(3.0)));
+
+    // An unnamed rename: the node at the identity it moved its target to.
+    let heading = "pages/home.dsn#home/heading";
+    let select = object(vec![("op", text("select")), ("target", text(heading))]);
+    let nameless = object(vec![("op", text("rename")), ("target", text(heading))]);
+    let renamed = result(&edit(&mut session, "apply", vec![select, nameless])).clone();
+    let moved = word(renamed.get("selection"));
+    assert_eq!(codes(&reviewed(&mut session)), ["unnamed-add"]);
+    result(&edit(&mut session, "apply", vec![rename(&moved, "caption")]));
+    assert!(codes(&reviewed(&mut session)).is_empty());
+    assert_eq!(checkpoints(&journal(&mut session, None)).len(), 2);
+
+    // An unnamed create: the page it opens.
+    let page = object(vec![("op", text("create")), ("kind", text("page"))]);
+    let created = result(&edit(&mut session, "apply", vec![page])).clone();
+    let opened = word(created.get("page"));
+    assert_eq!(codes(&reviewed(&mut session)), ["unnamed-add"]);
+    result(&edit(&mut session, "apply", vec![rename(&opened, "landing")]));
+    assert!(codes(&reviewed(&mut session)).is_empty());
+    assert_eq!(checkpoints(&journal(&mut session, None)).len(), 3);
+
+    // A deleted node takes no name.
+    let added =
+        result(&edit(&mut session, "apply", vec![add("inside", "pages/home.dsn#home", None)])).clone();
+    let made = word(added.get("selection"));
+    assert_eq!(codes(&reviewed(&mut session)), ["unnamed-add"]);
+    result(&edit(&mut session, "apply", vec![delete(&made)]));
+    assert!(codes(&reviewed(&mut session)).is_empty());
+}
+
+/// A contract type before the member that uses it, then an `add` without
+/// a name: the type alone is an error (D4001), but the atomic transaction
+/// of all three is valid, for only its final candidate is checked (08
+/// §8.4 item 6). Opened, the session refuses the type alone; the
+/// transaction is accepted and its unnamed add blocks, also across an
+/// unrelated named rename. Returns the node the add selected.
+fn accept_an_unnamed_add_beside_a_step_invalid_alone(session: &mut Session) -> String {
+    result(&open(session, Vec::new()));
+    let alone = edit(session, "apply", vec![create("contract-type", "Receipt")]);
+    assert_eq!(code(&alone), "command-refused", "{}", alone.to_text());
+    assert!(alone.to_text().contains("D4001"), "{}", alone.to_text());
+    let member = object(vec![
+        ("op", text("create")),
+        ("kind", text("action-member")),
+        ("name", text("send")),
+        ("type", object(vec![("$type", text("Receipt"))])),
+    ]);
+    let commands =
+        vec![create("contract-type", "Receipt"), member, add("inside", "pages/home.dsn#home", None)];
+    let accepted = result(&edit(session, "apply", commands)).clone();
+    assert!(source(&accepted, "contract.dsn").contains("action send(): Receipt"), "{}", accepted.to_text());
+    let made = word(accepted.get("selection"));
+    assert_eq!(codes(&reviewed(session)), ["unnamed-add"]);
+    result(&edit(session, "apply", vec![rename("pages/home.dsn#home/title", "heading")]));
+    assert_eq!(codes(&reviewed(session)), ["unnamed-add"]);
+    let waiting = journal(session, None);
+    assert!(checkpoints(&waiting).is_empty(), "{}", waiting.to_text());
+    assert_eq!(fields_of(list(pending(&waiting), "blocking"), "code"), ["unnamed-add"]);
+    made
+}
+
+/// The review follows an accepted atomic transaction by the trace of the
+/// run that accepted it, under the same validation boundary: a step that
+/// is invalid alone does not make what its unnamed add named unknown. A
+/// named rename of that node clears the finding, and the pending tail
+/// closes into one checkpoint that replays to the accepted document.
+#[test]
+fn authoring_a_named_rename_clears_an_unnamed_add_of_a_batch_whose_step_is_invalid_alone() {
+    let mut session = Session::new();
+    let made = accept_an_unnamed_add_beside_a_step_invalid_alone(&mut session);
+    let renamed = result(&edit(&mut session, "apply", vec![rename(&made, "subtitle")])).clone();
+    let review = reviewed(&mut session);
+    assert!(codes(&review).is_empty(), "{}", review.to_text());
+    let closed = journal(&mut session, None);
+    let [checkpoint] = checkpoints(&closed) else { panic!("one checkpoint: {}", closed.to_text()) };
+    assert_eq!(checkpoint.get("transactions"), Some(&Json::Number(3.0)), "{}", closed.to_text());
+    assert!(source(&renamed, "pages/home.dsn").contains("thing subtitle"), "{}", renamed.to_text());
+    let mut replayed = Session::new();
+    result(&open(&mut replayed, Vec::new()));
+    assert_eq!(replay(&mut replayed, checkpoint).get("files"), renamed.get("files"));
+}
+
+/// Deleting the node such an unnamed add named leaves nothing with the
+/// engine's name: the finding is gone and the pending tail closes.
+#[test]
+fn authoring_deleting_the_node_of_an_unnamed_add_of_a_batch_whose_step_is_invalid_alone_clears_it() {
+    let mut session = Session::new();
+    let made = accept_an_unnamed_add_beside_a_step_invalid_alone(&mut session);
+    let deleted = result(&edit(&mut session, "apply", vec![delete(&made)])).clone();
+    let review = reviewed(&mut session);
+    assert!(codes(&review).is_empty(), "{}", review.to_text());
+    let closed = journal(&mut session, None);
+    let [checkpoint] = checkpoints(&closed) else { panic!("one checkpoint: {}", closed.to_text()) };
+    assert_eq!(checkpoint.get("transactions"), Some(&Json::Number(3.0)), "{}", closed.to_text());
+    assert!(source(&deleted, "contract.dsn").contains("action send(): Receipt"), "{}", deleted.to_text());
+}

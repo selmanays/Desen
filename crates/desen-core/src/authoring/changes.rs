@@ -2,20 +2,24 @@
 //! 7): the transactions accepted since `open`, closed into numbered
 //! checkpoints that a host can show or save while the work goes on.
 //!
-//! An accepted transaction is pending. After it, every pending transaction
+//! An accepted transaction is pending. With it, every pending transaction
 //! closes into one new checkpoint when the accepted document's files differ
-//! from the last checkpoint's (the opened document's before the first) and
+//! from the last checkpoint's (the journal's base before the first) and
 //! all of these hold for it at once:
 //!
-//! 1. It is runnable, as `check` answers: its whole package has no error
+//! 1. Its files open again: read by `open`'s own reader, every file is
+//!    read into the document, each within its size limit (02 §2 item 6,
+//!    D6008). So a checkpoint, and with it a change set or a host's save,
+//!    never holds a file a fresh open refuses, and the limits are exactly
+//!    the ones every open applies.
+//! 2. It is runnable, as `check` answers: its whole package has no error
 //!    and no use of a construct this engine build does not run. This is not
 //!    judged against the last checkpoint: an error or unsupported use the
 //!    opened document already has keeps every checkpoint closed until a
 //!    transaction removes it.
-//! 2. The session's [`review`], the same as `review` answers (the opened
-//!    document to the accepted one, with the commands accepted since), has
-//!    no blocking finding.
-//! 3. The checkpoint's commands, encoded as the API's commands and read
+//! 3. The session's [`review`], the same as `review` answers (the opened
+//!    document to the accepted one), has no blocking finding.
+//! 4. The checkpoint's commands, encoded as the API's commands and read
 //!    back, run as one atomic transaction with the general `run-commands`
 //!    from the last checkpoint's document, page and selection, give files
 //!    of the same SHA-256 and length and the same page and selection as the
@@ -26,8 +30,9 @@
 //! no checkpoint holds part of a transaction or a document these rules
 //! refuse. The editor's commands, previews and drafts are not held to them
 //! (08 §8.4, §11); only the journal is. Why they wait is kept: the blocking
-//! findings, the rule that could not hold (a non-runnable document with
-//! every error and unsupported use of its package), and, to explain it,
+//! findings, the rule that could not hold (files a fresh open refuses, with
+//! the reader's diagnostics, or a non-runnable document with every error
+//! and unsupported use of its package), and, to explain it,
 //! the errors and unsupported uses the last checkpoint's document does not
 //! have, their places followed through the pending transactions' identity
 //! moves (08 §8.4 item 4). An accepted command is checked only where it
@@ -36,22 +41,47 @@
 //! accepted. A checkpoint names the files its commands change, by SHA-256
 //! and byte length before and after, and the nodes they add, remove and
 //! change, by the work scope's structural difference. The change set
-//! composes every checkpoint from the opened document, verified by the same
+//! composes every checkpoint from the journal's base, verified by the same
 //! replay; it refuses while its end, the last checkpoint's document or the
-//! opened one, is not runnable.
+//! base, is not runnable.
 //!
-//! The journal keeps one request's bytes of checkpoints and pending
-//! commands, and an engine collection's entries. Past them it keeps
-//! nothing, and `changes` and `change-set` refuse until `open`.
+//! The journal holds the changes since its base: the opened document, or
+//! the end of the last checkpoint a host acknowledged as durably stored
+//! ([`Changes::acknowledge`]). Acknowledging drops the checkpoints up to it
+//! and makes its end the base the later checkpoints and the change set
+//! compose from; sequences keep counting, and the accepted document and the
+//! pending transactions stay.
+//!
+//! The journal holds, within one request's bytes and an engine
+//! collection's entries, the checkpoints after the base and the pending
+//! transactions, each by one measure: the encoded bytes and list entries of
+//! its record. The pending transactions count as the record they would
+//! close into with the last one, each transaction's commands encoded once,
+//! as the API encodes them, and read back by the API's own reader when it
+//! comes. A transaction is refused before it is accepted
+//! ([`Changes::step`]) when its encoding does not read back, when that
+//! record would not fit the budget even with no checkpoint held, and when
+//! it would not fit beside the checkpoints held; only the last refusal
+//! frees once a host saves and acknowledges them. So nothing is accepted
+//! that the journal cannot hold, nothing it holds is dropped
+//! unacknowledged, and every pending tail it holds closes once its document
+//! is repaired by a transaction that fits.
+//!
+//! The review reads the unnamed records of the pending transactions that
+//! are still open ([`follow`]), each followed by the trace of the run that
+//! accepted its transaction, not every command since `open`: a
+//! checkpoint closes only without a blocking finding, and `unnamed-add`,
+//! the one finding read from commands, is always blocking, so no command of
+//! a closed checkpoint has one. Its other findings read the documents and
+//! the session's [`Provenance`], which no acknowledgement changes.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
-use super::review::{Finding, Provenance, review};
+use super::review::{Finding, Provenance, Trace, Unnamed, follow, review};
 use super::scope::{self, Change};
 use super::wire::{self, Error, Result, object, text};
-use super::{CommandTransaction, Document, JOURNAL_BYTES, Journal, findings_json, review_json};
-use crate::base::hash::WordSet;
+use super::{CommandTransaction, Document, JOURNAL_BYTES, findings_json, review_json};
 use crate::base::json::Json;
 use crate::base::sha256::{Digest, sha256, to_hex};
 use crate::compile::Program;
@@ -59,11 +89,14 @@ use crate::diag::Diagnostic;
 use crate::editor::{self, Command, IdentityMap, Page, ThingRef, new_diagnostics};
 use crate::eval::limits::COLLECTION_ENTRIES;
 use crate::eval::package_map::{Written, written_value};
-use crate::syntax::document::{Content, Package};
+use crate::syntax::document::Content;
 use crate::value::Value;
 
-const OVERFLOW: &str = "The changes accepted since `open` passed the change journal's budget; reopen the document to journal the changes after it.";
+const HELD: &str = "This transaction would pass the change journal's budget beside the checkpoints it holds, so nothing was accepted. The journal holds the changes after the last acknowledged save: once a host saves the change set and acknowledges it, those checkpoints leave the budget. A session that no host saves cannot free them; read change-set and inspect, and continue in a new session opened from those files.";
+const LARGE: &str = "This transaction would make the change its pending transactions close into larger than one checkpoint can hold (one request's bytes and an engine collection's entries, its commands encoded as the API encodes them), so nothing was accepted, and no acknowledgement makes room for it. Send a smaller transaction, such as one that repairs what keeps the pending transactions from closing.";
+const UNREADABLE: &str = "This transaction's commands, encoded as the API encodes them, do not read back, so the change journal could never replay it and nothing was accepted";
 const NOT_RUNNABLE: &str = "The document is not runnable: its whole package has an error or a use of a construct this engine build does not run.";
+const NOT_OPENABLE: &str = "The document's files do not open again: a fresh open reads a diagnostic in them, such as a file past its size limit.";
 
 /// A file's bytes as a change names them: a text file's UTF-8 bytes or
 /// another file's own.
@@ -99,13 +132,18 @@ struct Point {
 impl Point {
     fn new(document: &Document, written: &Written) -> Result<Point> {
         let (files, _) = document.print(written)?;
+        Ok(Point::printed(document, written, &files))
+    }
+
+    /// The point of `document`, which `written` reads and prints as `files`.
+    fn printed(document: &Document, written: &Written, files: &BTreeMap<String, Content>) -> Point {
         let (diagnostics, _) = crate::check::checked(&written.package);
-        Ok(Point {
+        Point {
             document: document.clone(),
             files: files.iter().map(|(path, content)| (path.clone(), Stamp::of(content))).collect(),
             errors: diagnostics.iter().filter(|d| d.is_error()).cloned().collect(),
             unsupported: Program::unimplemented(&written.package),
-        })
+        }
     }
 
     /// Refuses unless the document is runnable, as `check` answers, with
@@ -119,6 +157,15 @@ impl Point {
     }
 }
 
+/// Refuses unless `files` open again, read by `open`'s own reader: every
+/// one read into the document, within its size limit (02 §2 item 6), with
+/// the reader's diagnostics.
+fn openable(files: BTreeMap<String, Content>) -> Result<()> {
+    super::read_package(files.into_iter().collect())
+        .map(drop)
+        .map_err(|diagnostics| Error::diagnostics("not-openable", NOT_OPENABLE, diagnostics))
+}
+
 /// Why the pending transactions did not close after the last one.
 #[derive(Default)]
 struct Status {
@@ -128,9 +175,9 @@ struct Status {
     /// non-runnable document but is not itself a rule.
     errors: Vec<Diagnostic>,
     unsupported: Vec<Diagnostic>,
-    /// A rule that could not hold, as an error without a draft: the review
-    /// journal is full, the document is not runnable, or the replay was
-    /// refused or gave other files.
+    /// A rule that could not hold, as an error without a draft: a fresh
+    /// open refuses the document's files, the document is not runnable, or
+    /// the replay was refused or gave other files.
     refusal: Option<Error>,
 }
 
@@ -146,30 +193,134 @@ fn reason(error: Error) -> Error {
     Error { draft: None, ..error }
 }
 
+/// The refusal of a transaction the journal cannot hold, and why.
+fn full(why: &str) -> Error {
+    Error::new("journal-full", why)
+}
+
+/// `commands`, one transaction's composed commands, as the API encodes
+/// them, refused unless the API's own reader reads them back: every
+/// encoding limit, such as the code points of a value's `$desen` source,
+/// is the reader's.
+fn encoded(commands: &[Value]) -> Result<Vec<Json>> {
+    let unreadable = |error: Error| Error {
+        code: "journal-full",
+        message: format!("{UNREADABLE} ({}).", error.message),
+        diagnostics: error.diagnostics,
+        draft: None,
+    };
+    let encoded = wire::commands_json(&Value::list(commands.to_vec())).map_err(unreadable)?;
+    wire::read_commands(&encoded).map_err(unreadable)?;
+    match encoded {
+        Json::Array(commands) => Ok(commands),
+        _ => Err(Error::new("internal-error", "Encoded commands are not a list.")),
+    }
+}
+
+/// The list entries of a record, as the journal counts them.
+fn entries(record: &Json) -> usize {
+    ["commands", "files", "added", "removed", "changed"]
+        .iter()
+        .map(|field| list(record, field).len())
+        .fold(0, usize::saturating_add)
+}
+
+/// `record`, whose `commands` are empty, with `commands` instead.
+fn with_commands(record: Json, commands: Vec<Json>) -> Json {
+    match record {
+        Json::Object(mut fields) => {
+            for (name, value) in &mut fields {
+                if name.as_str() == "commands" {
+                    *value = Json::Array(commands);
+                    break;
+                }
+            }
+            Json::Object(fields)
+        }
+        record => record,
+    }
+}
+
+/// A closed checkpoint the journal holds.
+struct Closed {
+    record: Json,
+    /// How its commands moved identities from the checkpoint before it.
+    moves: IdentityMap,
+    /// The accepted transactions it covers.
+    transactions: usize,
+    /// Its encoded bytes and the entries of its lists.
+    bytes: usize,
+    entries: usize,
+}
+
+impl Closed {
+    fn commands(&self) -> impl Iterator<Item = &Json> {
+        list(&self.record, "commands").iter()
+    }
+}
+
+/// The items of the list `field` of a record; none when it has no list.
+fn list<'a>(record: &'a Json, field: &str) -> &'a [Json] {
+    match record.get(field) {
+        Some(Json::Array(items)) => items,
+        _ => &[],
+    }
+}
+
 /// The change journal of one opened document.
 pub(super) struct Changes {
-    opened: Rc<Point>,
-    /// The last checkpoint's end, or the opened document.
+    /// The journal's base: the end of the last acknowledged checkpoint, or
+    /// the opened document.
+    base: Rc<Point>,
+    /// The sequence of the checkpoint the base is; 0 for the opened
+    /// document.
+    acknowledged: usize,
+    /// The last checkpoint's end, or the base.
     last: Rc<Point>,
-    /// The closed checkpoints' records, in order of their sequences.
-    checkpoints: Vec<Json>,
-    /// The accepted transactions the checkpoints cover.
-    covered: usize,
-    /// The pending transactions' commands, composed in order.
-    pending: Vec<Value>,
+    /// The checkpoints after the base, in order of their sequences.
+    checkpoints: Vec<Closed>,
+    /// How those checkpoints moved identities from the base, composed.
+    through: IdentityMap,
+    /// The pending transactions' commands, composed in order and encoded
+    /// as the API encodes them, and their encoded bytes.
+    pending: Vec<Json>,
+    pending_bytes: usize,
     transactions: usize,
     /// How the pending transactions moved identities, composed.
     moves: IdentityMap,
-    /// How the checkpoints moved identities from the opened document.
-    through: IdentityMap,
     status: Status,
-    /// The encoded bytes and entries of the checkpoints, and the heap
-    /// bytes of the pending commands.
+    /// The unnamed records of the pending transactions still open.
+    unnamed: Vec<Unnamed>,
+    /// The encoded bytes and list entries of the checkpoints held.
     bytes: usize,
     entries: usize,
+}
+
+/// What accepting one more transaction does to the journal, worked out
+/// before the session accepts it ([`Changes::step`]) and kept once it has
+/// ([`Changes::keep`]).
+pub(super) struct Step {
+    /// The new transaction's commands, encoded, and the encoded bytes of
+    /// the pending commands with them.
+    commands: Vec<Json>,
     pending_bytes: usize,
-    /// Why the journal keeps nothing more.
-    stopped: Option<(&'static str, String)>,
+    /// How the pending transactions, the new one last, moved identities.
+    moves: IdentityMap,
+    unnamed: Vec<Unnamed>,
+    /// The record the pending transactions, the new one last, close into
+    /// here, its `commands` left empty, and its encoded bytes and entries
+    /// with them.
+    record: Json,
+    bytes: usize,
+    entries: usize,
+    outcome: Outcome,
+}
+
+enum Outcome {
+    /// The pending transactions wait, for these reasons.
+    Wait(Status),
+    /// They close into the step's record, which ends at this point.
+    Close(Point),
 }
 
 /// `transaction`'s commands as a checkpoint runs them: after an `open` of
@@ -193,15 +344,15 @@ pub(super) fn composed(before: &Value, transaction: &CommandTransaction) -> Resu
     Ok(composed)
 }
 
-/// The `after` of `changes`: a checkpoint's sequence, or 0, the default,
-/// for all of them.
-pub(super) fn after(request: &Json) -> Result<usize> {
+/// The `after` of `changes`: a checkpoint's sequence; none, the default,
+/// for every checkpoint the journal holds.
+pub(super) fn after(request: &Json) -> Result<Option<usize>> {
     match request.get("after") {
-        None | Some(Json::Null) => Ok(0),
+        None | Some(Json::Null) => Ok(None),
         Some(Json::Number(after))
             if *after >= 0.0 && after.fract() == 0.0 && *after <= 9_007_199_254_740_991.0 =>
         {
-            Ok(*after as usize)
+            Ok(Some(*after as usize))
         }
         _ => Err(Error::new("invalid-request", "`after` is a checkpoint's sequence: a whole number from 0.")),
     }
@@ -213,162 +364,281 @@ impl Changes {
         let opened = Rc::new(Point::new(document, written)?);
         Ok(Changes {
             last: opened.clone(),
-            opened,
+            base: opened,
+            acknowledged: 0,
             checkpoints: Vec::new(),
-            covered: 0,
+            through: IdentityMap::default(),
             pending: Vec::new(),
+            pending_bytes: 0,
             transactions: 0,
             moves: IdentityMap::default(),
-            through: IdentityMap::default(),
             status: Status::default(),
+            unnamed: Vec::new(),
             bytes: 0,
             entries: 0,
-            pending_bytes: 0,
-            stopped: None,
         })
     }
 
-    fn usable(&self) -> Result<()> {
-        match self.stopped {
-            Some((code, ref message)) => Err(Error::new(code, message.clone())),
-            None => Ok(()),
-        }
+    /// The sequence of the last checkpoint; the base's when none is held.
+    fn sequence(&self) -> usize {
+        self.acknowledged + self.checkpoints.len()
     }
 
-    /// Keeps nothing more: every later read refuses with `code`.
-    fn stop(&mut self, code: &'static str, message: String) {
-        self.checkpoints = Vec::new();
-        self.pending = Vec::new();
-        self.moves = IdentityMap::default();
-        self.through = IdentityMap::default();
-        self.status = Status::default();
-        self.stopped = Some((code, message));
+    /// Whether the journal holds `bytes` and `entries` more.
+    fn fits(&self, bytes: usize, entries: usize) -> bool {
+        self.bytes.saturating_add(bytes) <= JOURNAL_BYTES
+            && self.entries.saturating_add(entries) <= COLLECTION_ENTRIES
     }
 
-    /// Adds one accepted transaction, as [`composed`] made it, which moved
-    /// identities by `moves`.
-    pub(super) fn record(&mut self, commands: Result<Vec<Value>>, moves: &IdentityMap) {
-        if self.stopped.is_some() {
-            return;
-        }
-        let commands = match commands {
-            Ok(commands) => commands,
-            Err(error) => return self.stop(error.code, error.message),
-        };
-        let mut seen = WordSet::default();
-        let bytes = commands
+    /// What one more accepted transaction, its `commands` as [`composed`]
+    /// made them, does to the journal: the session's `accepted` document
+    /// after it, which moved identities by `moves`, `trace`, what the run
+    /// that accepted it read of its commands, and the session's
+    /// `provenance` followed through it. It refuses, before the session
+    /// accepts anything, when the transaction's encoding does not read
+    /// back, and when the record the pending transactions close into with
+    /// it would not fit the budget: alone, or beside the checkpoints held.
+    pub(super) fn step(
+        &self,
+        commands: Result<Vec<Value>>,
+        moves: &IdentityMap,
+        trace: &Trace,
+        accepted: &Document,
+        provenance: &Provenance,
+    ) -> Result<Step> {
+        let commands = commands?;
+        let encoded = encoded(&commands)?;
+        let pending_bytes = encoded
             .iter()
-            .fold(self.pending_bytes, |bytes, command| bytes.saturating_add(command.heap_bytes(&mut seen)));
-        let entries = self.pending.len().saturating_add(commands.len());
-        if self.bytes.saturating_add(bytes) > JOURNAL_BYTES
-            || self.entries.saturating_add(entries) > COLLECTION_ENTRIES
-        {
-            return self.stop("changes-overflow", OVERFLOW.to_string());
+            .fold(self.pending_bytes, |bytes, command| bytes.saturating_add(command.to_text().len()));
+        let count = self.pending.len().saturating_add(encoded.len());
+        let unnamed = follow(&self.unnamed, trace, moves);
+        let mut composed = self.moves.clone();
+        composed.then(moves);
+        let (outcome, record) =
+            self.attempt(accepted, provenance, &unnamed, &encoded, &composed).unwrap_or_else(|error| {
+                let waiting = Status { refusal: Some(reason(error)), ..Status::default() };
+                (Outcome::Wait(waiting), self.unchanged())
+            });
+        // The commands join the record's empty list, comma separated.
+        let bytes =
+            record.to_text().len().saturating_add(pending_bytes).saturating_add(count.saturating_sub(1));
+        let entries = entries(&record).saturating_add(count);
+        if bytes > JOURNAL_BYTES || entries > COLLECTION_ENTRIES {
+            return Err(full(LARGE));
         }
-        self.pending_bytes = bytes;
-        self.pending.extend(commands);
-        self.transactions += 1;
-        self.moves.then(moves);
+        if !self.fits(bytes, entries) {
+            return Err(full(HELD));
+        }
+        Ok(Step {
+            commands: encoded,
+            pending_bytes,
+            moves: composed,
+            unnamed,
+            record,
+            bytes,
+            entries,
+            outcome,
+        })
     }
 
-    /// Closes the pending transactions into a checkpoint when the session's
-    /// `accepted` document passes the rules, with the session's
-    /// `provenance` and review `journal`; otherwise keeps why not.
-    pub(super) fn settle(&mut self, accepted: &Document, provenance: &Provenance, journal: &Journal) {
-        if self.stopped.is_some() || self.transactions == 0 {
-            return;
+    /// Keeps `step`, once the session has accepted its transaction.
+    pub(super) fn keep(&mut self, step: Step) {
+        match step.outcome {
+            Outcome::Close(end) => {
+                let mut commands = std::mem::take(&mut self.pending);
+                commands.extend(step.commands);
+                let closed = Closed {
+                    record: with_commands(step.record, commands),
+                    moves: step.moves,
+                    transactions: self.transactions + 1,
+                    bytes: step.bytes,
+                    entries: step.entries,
+                };
+                self.bytes = self.bytes.saturating_add(closed.bytes);
+                self.entries = self.entries.saturating_add(closed.entries);
+                self.through.then(&closed.moves);
+                self.checkpoints.push(closed);
+                self.last = Rc::new(end);
+                self.pending_bytes = 0;
+                self.transactions = 0;
+                self.moves = IdentityMap::default();
+                self.status = Status::default();
+                self.unnamed = Vec::new();
+            }
+            Outcome::Wait(status) => {
+                self.pending.extend(step.commands);
+                self.pending_bytes = step.pending_bytes;
+                self.transactions += 1;
+                self.moves = step.moves;
+                self.status = status;
+                self.unnamed = step.unnamed;
+            }
         }
-        self.status = match self.attempt(accepted, provenance, journal) {
-            Ok(status) => status,
-            Err(error) => Status { refusal: Some(reason(error)), ..Status::default() },
-        };
     }
 
-    fn attempt(&mut self, accepted: &Document, provenance: &Provenance, journal: &Journal) -> Result<Status> {
-        let mut status = Status::default();
+    /// The record of pending transactions that change no file, its
+    /// `commands` left empty.
+    fn unchanged(&self) -> Json {
+        let (sequence, transactions) = (self.sequence() + 1, self.transactions + 1);
+        record(sequence, transactions, Json::Array(Vec::new()), &self.last, &self.last, &[], review_json(&[]))
+    }
+
+    /// Whether the pending commands with the new transaction's `commands`,
+    /// which moved identities by `moves` since the last checkpoint and
+    /// gave the `accepted` document, close into a checkpoint, with the
+    /// session's `provenance` and the `unnamed` records still open for the
+    /// review; and the record they close into here, its `commands` left
+    /// empty.
+    fn attempt(
+        &self,
+        accepted: &Document,
+        provenance: &Provenance,
+        unnamed: &[Unnamed],
+        commands: &[Json],
+        moves: &IdentityMap,
+    ) -> Result<(Outcome, Json)> {
         if accepted.value.same(&self.last.document.value) {
             // Nothing to close: they join the next checkpoint.
-            return Ok(status);
+            return Ok((Outcome::Wait(Status::default()), self.unchanged()));
         }
         let written = written_value(&accepted.value).map_err(Error::unfit)?;
-        let end = Point::new(accepted, &written)?;
+        let (files, _) = accepted.print(&written)?;
+        let end = Point::printed(accepted, &written, &files);
         if end.files == self.last.files {
-            return Ok(status);
+            return Ok((Outcome::Wait(Status::default()), self.unchanged()));
         }
-        let findings = if journal.full {
-            status.refusal = Some(Error::new(
-                "journal-overflow",
-                "The commands accepted since `open` passed the review journal's byte budget.",
-            ));
-            Vec::new()
-        } else {
-            review(provenance, &written.package, &journal.commands)
-        };
-        status.blocking = findings.iter().filter(|finding| finding.blocking).cloned().collect();
-        let fresh = |after: &[Diagnostic], before: &[Diagnostic]| -> Vec<Diagnostic> {
-            new_diagnostics(after, before, &self.moves).into_iter().cloned().collect()
-        };
-        status.errors = fresh(&end.errors, &self.last.errors);
-        status.unsupported = fresh(&end.unsupported, &self.last.unsupported);
-        if status.refusal.is_none() {
-            status.refusal = end.runnable().err();
-        }
-        if !status.holds() {
-            return Ok(status);
-        }
-        let commands = wire::commands_json(&Value::list(self.pending.clone()))?;
-        if let Err(error) = replay(&self.last, &commands, &end) {
-            status.refusal = Some(reason(error));
-            return Ok(status);
-        }
+        let records: Vec<Value> = unnamed.iter().map(Unnamed::record).collect();
+        let findings = review(provenance, &written.package, &records);
         let before = written_value(&self.last.document.value).map_err(Error::unfit)?.package;
-        let difference = scope::difference(&before, &written.package, &self.moves);
-        let sequence = self.checkpoints.len() + 1;
-        let checkpoint = record(
-            sequence,
-            self.transactions,
-            commands,
+        let difference = scope::difference(&before, &written.package, moves);
+        let record = record(
+            self.sequence() + 1,
+            self.transactions + 1,
+            Json::Array(Vec::new()),
             &self.last,
             &end,
             &difference,
             review_json(&findings),
         );
-        self.close(checkpoint, end);
-        Ok(Status::default())
-    }
-
-    /// Keeps `checkpoint`, which ends at `end`, in place of the pending
-    /// transactions it covers.
-    fn close(&mut self, checkpoint: Json, end: Point) {
-        let entries = ["commands", "files", "added", "removed", "changed"]
-            .iter()
-            .map(|field| match checkpoint.get(field) {
-                Some(Json::Array(items)) => items.len(),
-                _ => 0,
-            })
-            .fold(self.entries, usize::saturating_add);
-        let bytes = self.bytes.saturating_add(checkpoint.to_text().len());
-        if bytes > JOURNAL_BYTES || entries > COLLECTION_ENTRIES {
-            return self.stop("changes-overflow", OVERFLOW.to_string());
+        let fresh = |after: &[Diagnostic], before: &[Diagnostic]| -> Vec<Diagnostic> {
+            new_diagnostics(after, before, moves).into_iter().cloned().collect()
+        };
+        let mut status = Status {
+            blocking: findings.iter().filter(|finding| finding.blocking).cloned().collect(),
+            errors: fresh(&end.errors, &self.last.errors),
+            unsupported: fresh(&end.unsupported, &self.last.unsupported),
+            refusal: openable(files).err().or_else(|| end.runnable().err()),
+        };
+        if !status.holds() {
+            return Ok((Outcome::Wait(status), record));
         }
-        self.bytes = bytes;
-        self.entries = entries;
-        self.checkpoints.push(checkpoint);
-        self.covered += self.transactions;
-        self.through.then(&self.moves);
-        self.last = Rc::new(end);
-        self.pending = Vec::new();
-        self.pending_bytes = 0;
-        self.transactions = 0;
-        self.moves = IdentityMap::default();
+        let pending: Vec<&Json> = self.pending.iter().chain(commands).collect();
+        if let Err(error) = replay(&self.last, &pending, &end) {
+            status.refusal = Some(reason(error));
+            return Ok((Outcome::Wait(status), record));
+        }
+        Ok((Outcome::Close(end), record))
     }
 
-    /// `changes`: the checkpoints after the sequence `after`, and the
-    /// pending transactions with why they are not closed.
-    pub(super) fn since(&self, after: usize) -> Result<Json> {
-        self.usable()?;
-        let last = self.checkpoints.len();
-        let checkpoints = self.checkpoints.get(after..).ok_or_else(|| {
+    /// Takes the change set up to the checkpoint `sequence` as durably
+    /// stored: the checkpoints up to it leave the journal, and its end
+    /// becomes the base that later checkpoints and the change set compose
+    /// from. The accepted document, the pending transactions and the
+    /// sequences of the checkpoints after it stay. A sequence the journal
+    /// holds no checkpoint of, or one already acknowledged, is refused
+    /// without a change.
+    pub(super) fn acknowledge(&mut self, sequence: usize) -> Result<()> {
+        let last = self.sequence();
+        if sequence == 0 || sequence > last {
+            return Err(Error::new(
+                "unknown-checkpoint",
+                format!("This session has no checkpoint {sequence}; its last checkpoint is {last}."),
+            ));
+        }
+        if sequence <= self.acknowledged {
+            return Err(Error::new(
+                "acknowledged-checkpoint",
+                format!(
+                    "Checkpoint {sequence} is already acknowledged: the journal holds the changes after checkpoint {}.",
+                    self.acknowledged
+                ),
+            ));
+        }
+        let count = sequence - self.acknowledged;
+        let base =
+            if count == self.checkpoints.len() { self.last.clone() } else { Rc::new(self.end_of(count)?) };
+        for closed in self.checkpoints.drain(..count) {
+            self.bytes = self.bytes.saturating_sub(closed.bytes);
+            self.entries = self.entries.saturating_sub(closed.entries);
+        }
+        let mut through = IdentityMap::default();
+        for closed in &self.checkpoints {
+            through.then(&closed.moves);
+        }
+        self.through = through;
+        self.base = base;
+        self.acknowledged = sequence;
+        Ok(())
+    }
+
+    /// The end of the first `count` checkpoints held, which are fewer than
+    /// all of them: their commands replayed from the base, with each file
+    /// as their records stamp it and the page and selection the next
+    /// checkpoint starts in.
+    fn end_of(&self, count: usize) -> Result<Point> {
+        let (upto, rest) = self.checkpoints.split_at(count);
+        let next = rest.first().ok_or_else(|| Error::new("internal-error", "No checkpoint follows."))?;
+        let commands =
+            wire::read_commands(&Json::Array(upto.iter().flat_map(Closed::commands).cloned().collect()))?;
+        let page = self.base.document.page.as_deref().map(Value::text);
+        let selection = self.base.document.selection.as_deref().map(Value::text);
+        let replayed = self.base.document.replayed(&commands, selection.as_ref(), page.as_ref())?;
+        let document = Document { transaction: None, moves: IdentityMap::default(), ..replayed };
+        let written = written_value(&document.value).map_err(Error::unfit)?;
+        let end = Point::new(&document, &written)?;
+        let mut expected: BTreeMap<&str, Json> =
+            self.base.files.iter().map(|(path, stamp)| (path.as_str(), stamp.json())).collect();
+        for change in upto.iter().flat_map(|closed| list(&closed.record, "files")) {
+            let Some(Json::String(path)) = change.get("path") else { continue };
+            match change.get("after") {
+                Some(Json::Null) | None => expected.remove(path.as_str()),
+                Some(after) => expected.insert(path.as_str(), after.clone()),
+            };
+        }
+        let files: BTreeMap<&str, Json> =
+            end.files.iter().map(|(path, stamp)| (path.as_str(), stamp.json())).collect();
+        let context = |field: &str, value: &Option<String>| {
+            next.record.get(field) == Some(&value.as_deref().map_or(Json::Null, text))
+        };
+        if files != expected
+            || !context("page", &end.document.page)
+            || !context("selection", &end.document.selection)
+        {
+            return Err(Error::new(
+                "replay-differs",
+                "The acknowledged checkpoints, replayed from the journal's base, do not give their end.",
+            ));
+        }
+        Ok(end)
+    }
+
+    /// `changes`: the checkpoints after the sequence `after`, every one the
+    /// journal holds without it, and the pending transactions with why
+    /// they are not closed.
+    pub(super) fn since(&self, after: Option<usize>) -> Result<Json> {
+        let last = self.sequence();
+        let after = after.unwrap_or(self.acknowledged);
+        if after < self.acknowledged {
+            return Err(Error::new(
+                "acknowledged-checkpoint",
+                format!(
+                    "The checkpoints up to {} are acknowledged as stored and no longer held; read those after it.",
+                    self.acknowledged
+                ),
+            ));
+        }
+        let checkpoints = self.checkpoints.get(after - self.acknowledged..).ok_or_else(|| {
             Error::new(
                 "unknown-checkpoint",
                 format!("This session has no checkpoint {after}; its last checkpoint is {last}."),
@@ -391,56 +661,60 @@ impl Changes {
         ]);
         Ok(object(vec![
             ("sequence", Json::Number(last as f64)),
-            ("checkpoints", Json::Array(checkpoints.to_vec())),
+            ("acknowledged", Json::Number(self.acknowledged as f64)),
+            ("checkpoints", Json::Array(checkpoints.iter().map(|closed| closed.record.clone()).collect())),
             ("pending", pending),
         ]))
     }
 
-    /// `change-set`: every checkpoint composed into one record from the
-    /// opened document, whose package is `baseline`, verified by replay.
-    /// It refuses while its end, the last checkpoint's document or the
-    /// opened one, is not runnable.
-    pub(super) fn change_set(&self, baseline: &Package) -> Result<Json> {
-        self.usable()?;
+    /// `change-set`: every checkpoint the journal holds composed into one
+    /// record from its base, verified by replay. It refuses while its end,
+    /// the last checkpoint's document or the base, is not runnable.
+    pub(super) fn change_set(&self) -> Result<Json> {
         self.last.runnable()?;
-        let commands = self
-            .checkpoints
-            .iter()
-            .flat_map(|checkpoint| match checkpoint.get("commands") {
-                Some(Json::Array(commands)) => commands.clone(),
-                _ => Vec::new(),
-            })
-            .collect();
-        let commands = Json::Array(commands);
-        replay(&self.opened, &commands, &self.last)?;
-        let last = written_value(&self.last.document.value).map_err(Error::unfit)?.package;
-        let difference = scope::difference(baseline, &last, &self.through);
+        let held: Vec<&Json> = self.checkpoints.iter().flat_map(Closed::commands).collect();
+        replay(&self.base, &held, &self.last)?;
+        let commands = Json::Array(held.into_iter().cloned().collect());
+        let from = written_value(&self.base.document.value).map_err(Error::unfit)?.package;
+        let to = written_value(&self.last.document.value).map_err(Error::unfit)?.package;
+        let difference = scope::difference(&from, &to, &self.through);
         let review = self
             .checkpoints
             .last()
-            .and_then(|last| last.get("review"))
+            .and_then(|last| last.record.get("review"))
             .cloned()
             .unwrap_or_else(|| review_json(&[]));
-        Ok(record(
-            self.checkpoints.len(),
-            self.covered,
-            commands,
-            &self.opened,
-            &self.last,
-            &difference,
-            review,
-        ))
+        let transactions = self.checkpoints.iter().map(|closed| closed.transactions).sum();
+        Ok(record(self.sequence(), transactions, commands, &self.base, &self.last, &difference, review))
+    }
+
+    /// The files of the change set's end, the last checkpoint's document or
+    /// the base, by path: what its record's `after` stamps hash.
+    pub(super) fn end_files(&self) -> Result<BTreeMap<String, Vec<u8>>> {
+        let written = written_value(&self.last.document.value).map_err(Error::unfit)?;
+        let (files, _) = self.last.document.print(&written)?;
+        Ok(files.into_iter().map(|(path, content)| (path, content.bytes().to_vec())).collect())
+    }
+
+    /// The accepted transactions no checkpoint holds yet.
+    pub(super) fn pending(&self) -> usize {
+        self.transactions
+    }
+
+    /// Their unnamed records still open: the records `review` reads.
+    pub(super) fn unnamed_records(&self) -> Vec<Value> {
+        self.unnamed.iter().map(Unnamed::record).collect()
     }
 }
 
 /// Refuses unless `commands`, read back as an `apply`'s commands and run as
 /// one atomic transaction from `from`'s document in its page and
 /// selection, give `to`'s files, page and selection.
-fn replay(from: &Point, commands: &Json, to: &Point) -> Result<()> {
-    let commands = wire::read_commands(commands)?;
+fn replay(from: &Point, commands: &[&Json], to: &Point) -> Result<()> {
+    let commands = wire::read_command_list(commands)?;
     let page = from.document.page.as_deref().map(Value::text);
     let selection = from.document.selection.as_deref().map(Value::text);
-    let replayed = from.document.run_commands(&commands, true, selection.as_ref(), page.as_ref())?;
+    let replayed = from.document.replayed(&commands, selection.as_ref(), page.as_ref())?;
     let written = written_value(&replayed.value).map_err(Error::unfit)?;
     let (files, _) = replayed.print(&written)?;
     let same = files.len() == to.files.len()

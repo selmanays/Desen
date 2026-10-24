@@ -59,7 +59,7 @@ pub use command::command_value;
 pub use controls::value_controls;
 pub use cover::constant as cover_constant;
 pub use facet::{Input, InputKind};
-pub(crate) use run::{command_context, run_command_traced, run_commands_traced};
+pub(crate) use run::{Ran, command_context, run_command_traced, run_commands_traced};
 pub use run::{run_command, run_commands};
 
 use validity::Errors;

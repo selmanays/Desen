@@ -2,6 +2,9 @@
 //! Numeric IDs are safe signed decimal integers, without a fraction,
 //! exponent or negative zero. Other JSON numbers keep engine semantics.
 //! Responses always carry `{ api, id, revision, ok, result? , error? }`.
+//! `capabilities.methods` lists the methods the session offers; a request
+//! for another method of the protocol is `method-not-offered`, before it
+//! runs and without a change.
 //! `open.files` maps relative paths to UTF-8 source or `{base64, mime?}`.
 //! An optional `open.scope` is `{mode, roots?, additions?}`; a session opened
 //! with one refuses another `open` and every out-of-scope candidate with
@@ -13,14 +16,19 @@
 //! `{findings:[{code,identity,related,message,blocking}],blocking}` for the
 //! change from the opened document to the accepted one; `identity` is null
 //! when a finding names no node.
-//! `changes {after?}` returns `{sequence,checkpoints,pending}`: the verified
-//! checkpoints with a sequence above `after` (default 0), each
+//! `changes {after?}` returns `{sequence,acknowledged,checkpoints,pending}`:
+//! the verified checkpoints with a sequence above `after` (default the
+//! acknowledged one, 0 until a host acknowledges a save), each
 //! `{sequence,transactions,commands,page,selection,files,added,removed,changed,review}`
 //! with `files` as `[{path,before,after}]` and each side `{sha256,bytes}` or
 //! null; and `pending` as `{transactions,blocking,errors,unsupported,refusal}`.
-//! An `after` above the last sequence is `unknown-checkpoint`. `change-set`
-//! returns one such record composing every checkpoint from the opened
-//! document. Past its budget the journal refuses with `changes-overflow`.
+//! An `after` above the last sequence is `unknown-checkpoint`, one below
+//! the acknowledged sequence `acknowledged-checkpoint`. `change-set` returns
+//! one such record composing every checkpoint after the acknowledged one
+//! from its end, or from the opened document. An `apply` the journal could
+//! not hold is refused with `journal-full` before it is accepted: its
+//! commands, encoded as here, do not read back, or the record its pending
+//! transactions close into would not fit the budget.
 //! `outline` returns a bounded structural summary of the authored lines:
 //! `{manifest,pages,templates,collections,types,members,assets,diagnostics,truncated}`.
 //! `subtree {target}` returns `{identity,text,lines,truncated}` for one node
@@ -363,6 +371,12 @@ pub(super) fn read_commands(value: &Json) -> Result<Value> {
     let Json::Array(commands) = value else {
         return Err(Error::new("invalid-request", "Commands must be a JSON array."));
     };
+    read_command_list(&commands.iter().collect::<Vec<_>>())
+}
+
+/// The commands of a JSON array's `commands` items, as [`read_commands`]
+/// reads them.
+pub(super) fn read_command_list(commands: &[&Json]) -> Result<Value> {
     limits::check_entries(commands.len()).map_err(Error::eval)?;
     let types = crate::check::engine_types();
     let command_type = Type::Named(TypeName::engine("Command"));

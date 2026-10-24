@@ -58,6 +58,6 @@ fn rename(from: &Path, to: &Path, swap: bool) -> Result<(), String> {
 pub(super) fn exclusive(from: &Path, to: &Path) -> Result<(), String> {
     rename(from, to, false)
 }
-pub(super) fn exchange(from: &Path, to: &Path) -> Result<(), String> {
+pub fn exchange(from: &Path, to: &Path) -> Result<(), String> {
     rename(from, to, true)
 }

@@ -1,22 +1,42 @@
 //! The local authoring protocol uses one JSON request and response per line.
+//! With `--package`, the session is the IDE host's (`host.rs`): a line
+//! whose top-level JSON object has a `host` member is the host's request,
+//! such as its save, also when the shared reader refuses it; every other
+//! line is the session's, unchanged.
 
 use std::io::{self, BufRead, Write};
 use std::process::ExitCode;
 
 use desen_core::authoring::{MAX_REQUEST_BYTES, Session};
 
-pub const USAGE: &str = "desen api";
+use crate::host;
+
+pub const USAGE: &str = "desen api [--package <dir> --mode new|existing|selection [--root <identity>]...]";
 
 pub fn command(args: &[String]) -> ExitCode {
     if args == ["--help"] {
-        println!("usage: {USAGE}\nRead authoring requests from stdin; write JSON responses to stdout.");
+        println!(
+            "usage: {USAGE}\nRead authoring requests from stdin; write JSON responses to stdout.\n{} Its save is the line {{\"host\":1,\"method\":\"save\",\"expected_sequence\":N}}.",
+            host::HELP
+        );
         return ExitCode::SUCCESS;
     }
-    if !args.is_empty() {
-        eprintln!("desen api: unexpected arguments\nusage: {USAGE}");
-        return ExitCode::from(2);
-    }
-    match run(io::stdin().lock(), io::stdout().lock()) {
+    let options = match host::parse_args(args) {
+        Ok(options) => options,
+        Err(message) => {
+            eprintln!("desen api: {message}\nusage: {USAGE}");
+            return ExitCode::from(2);
+        }
+    };
+    let mut session = Session::new();
+    let package = match options.map(|options| host::Package::open(&options, &mut session)).transpose() {
+        Ok(package) => package,
+        Err(refusal) => {
+            eprintln!("desen api: {}", refusal.message);
+            return ExitCode::from(refusal.exit);
+        }
+    };
+    match run(io::stdin().lock(), io::stdout().lock(), session, package) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("desen api: {error}");
@@ -25,11 +45,18 @@ pub fn command(args: &[String]) -> ExitCode {
     }
 }
 
-fn run(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
-    let mut session = Session::new();
+fn run(
+    mut input: impl BufRead,
+    mut output: impl Write,
+    mut session: Session,
+    mut package: Option<host::Package>,
+) -> io::Result<()> {
     let mut request = Vec::new();
     while read_request(&mut input, &mut request, MAX_REQUEST_BYTES)? {
-        let response = session.handle_bytes(&request);
+        let response = match package.as_mut() {
+            Some(package) => package.line(&mut session, &request),
+            None => session.handle_bytes(&request),
+        };
         output.write_all(response.as_bytes())?;
         output.write_all(b"\n")?;
         output.flush()?;

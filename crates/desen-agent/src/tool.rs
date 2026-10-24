@@ -2,11 +2,12 @@
 //! descriptor, and the agent rule it checks before a request reaches the
 //! session.
 //!
-//! The method enum is the core protocol's methods without those the host
-//! leaves out; the command `op` enum is the general editor's command kinds.
-//! Both come from core, so the schema cannot drift from what the session
-//! runs. Core stays the authority on what a request means: an unknown
-//! method or op reaches the session, which refuses it in its own words.
+//! The method enum is the methods the host's session offers, the same
+//! [`Methods`] value its `capabilities` lists; the command `op` enum is the
+//! general editor's command kinds. Both come from core, so the schema
+//! cannot drift from what the session runs. Core stays the authority on
+//! what a request means: an unknown method or op, and a method the host
+//! does not offer, reaches the session, which refuses it in its own words.
 //!
 //! The tool adds what an agent owes and the session does not ask: what it
 //! makes or renames, it names. Every command of a kind whose missing name
@@ -22,7 +23,7 @@
 
 use std::collections::BTreeSet;
 
-use desen_core::authoring::{API_VERSION, METHODS, NAMED_KINDS};
+use desen_core::authoring::{API_VERSION, Methods, NAMED_KINDS};
 use desen_core::base::json::Json;
 use desen_core::editor::CommandKind;
 
@@ -35,7 +36,6 @@ pub const NAME: &str = "desen_authoring";
 #[derive(Debug, Clone)]
 pub struct Tool {
     methods: Vec<&'static str>,
-    excluded: Vec<String>,
     description: String,
 }
 
@@ -71,14 +71,10 @@ impl InvalidInput {
 }
 
 impl Tool {
-    /// The tool offering every core method but those in `exclude`, whose
+    /// The tool offering the `methods` its host's session offers, whose
     /// description ends with the host's `note`.
-    pub fn new(exclude: &[&str], note: &str) -> Self {
-        Tool {
-            methods: METHODS.iter().copied().filter(|method| !exclude.contains(method)).collect(),
-            excluded: exclude.iter().map(|method| method.to_string()).collect(),
-            description: guidance::description(note),
-        }
+    pub fn new(methods: &Methods, note: &str) -> Self {
+        Tool { methods: methods.names().to_vec(), description: guidance::description(note) }
     }
 
     /// The methods the tool offers, in the protocol's order.
@@ -148,18 +144,13 @@ impl Tool {
 
     /// The authoring request of the tool's `arguments`, when the agent rule
     /// admits it: an object with only `request`, a request object with
-    /// distinct members, no method the host leaves out, and commands that
-    /// are objects with distinct members and a text `op`, every `add`,
-    /// `create` and `rename` with a non-empty text `name`.
+    /// distinct members, and commands that are objects with distinct
+    /// members and a text `op`, every `add`, `create` and `rename` with a
+    /// non-empty text `name`.
     pub fn validate<'a>(&self, arguments: &'a Json) -> Result<&'a Json, InvalidInput> {
         members(arguments, Some(&["request"]), "The tool arguments")?;
         let request = arguments.get("request").ok_or_else(|| InvalidInput::new("`request` is required."))?;
         members(request, None, "The request")?;
-        if let Some(Json::String(method)) = request.get("method")
-            && self.excluded.iter().any(|excluded| excluded == method)
-        {
-            return Err(InvalidInput::new(format!("This host does not offer the method `{method}`.")));
-        }
         let Some(Json::Array(commands)) = request.get("commands") else { return Ok(request) };
         for (index, command) in commands.iter().enumerate() {
             let number = index + 1;

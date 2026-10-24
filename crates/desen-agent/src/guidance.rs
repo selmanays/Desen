@@ -19,7 +19,7 @@ use std::fmt;
 use desen_core::authoring::{DeclarationKind, ScopeMode};
 
 /// The policy every agent follows, whichever host serves it.
-pub const POLICY: &str = "You design in Desen through the one advertised tool, desen_authoring. \
+pub const POLICY: &str = "You design in Desen through the authoring tool, desen_authoring. \
 Use only the methods and command kinds its capabilities advertise. \
 Read before you edit: call capabilities, then outline for the pages, templates, variables collections, types and contract members, and subtree for the exact lines of a node; use inspect, options and value-controls when you need more. \
 Edit with preview, then apply that proposal with expected_revision copied from the latest response; batch related commands into one atomic transaction and use each returned revision thereafter. A preview adds nothing to the accepted document. \
@@ -43,11 +43,11 @@ What the session itself added since open, it owns: later edits may change anythi
 No current command creates a variables collection or adds a token entry.";
 
 /// The tool's usage: how each method is called.
-pub const USAGE: &str = "Call desen_authoring with request {\"api\":1,\"method\":\"capabilities\"} first; the tool forwards the shared Desen authoring API, and its method enum comes from that API. Every request carries api and method. \
+pub const USAGE: &str = "Call desen_authoring with request {\"api\":1,\"method\":\"capabilities\"} first; the tool forwards the shared Desen authoring API, and its method enum lists the methods this host offers, as capabilities does. Every request carries api and method. \
 Open with {api:1,method:\"open\",files:{\"package.dsn\":\"...\",\"pages/home.dsn\":\"...\"},scope:{mode,roots?}} unless the host has opened the document; a session opened with a scope opens no other. \
 inspect, check, format, review, outline, changes and change-set need only api and method. \
 outline is a bounded summary of pages, templates, collections, types and contract members; subtree takes target, a node identity or .dsn path. \
-changes takes after? and returns {sequence,checkpoints,pending}: the verified checkpoints after that sequence and what still waits; change-set composes every checkpoint from the opened document. \
+changes takes after? and returns {sequence,acknowledged,checkpoints,pending}: the verified checkpoints after that sequence and what still waits; after defaults to acknowledged, the last checkpoint a host saved and acknowledged (0 before one), and an earlier one is acknowledged-checkpoint. change-set composes the checkpoints held after the last acknowledged save, or after open before one. An apply the journal cannot hold is refused with journal-full before it is accepted: its message says whether a host's save frees room or the transaction must be smaller. \
 options takes query:{name,target?,level?,kind?}; value-controls takes target. \
 preview/apply take expected_revision from the latest response and commands:[{op,target?,value?,name?,...}]; every add, create and rename takes a non-empty name. \
 preview returns a proposal token; apply that exact token with expected_revision and no command fields. \

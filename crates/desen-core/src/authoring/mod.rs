@@ -14,8 +14,17 @@
 //! session's `options` offer only the choices that function admits.
 //! `outline` and `subtree` are bounded reads of the accepted document.
 //! Accepted transactions close into verified checkpoints of runnable
-//! documents, which `changes` reads and `change-set` composes from the
-//! opened document (`changes.rs`).
+//! documents whose files `open` reads again, which `changes` reads and
+//! `change-set` composes from the journal's base (`changes.rs`);
+//! [`Session::change_set_files`] gives a host that writes the change set
+//! the files of its end, and [`Session::acknowledge`] tells the session
+//! what the host durably stored, which the journal then no longer holds.
+//! A transaction the journal could not hold is refused before it is
+//! accepted. A host offers
+//! the session's methods as one [`Methods`] value ([`Session::offer`]):
+//! `capabilities` lists them, and a request for another method of the
+//! protocol is refused before it runs. A host that opened the document
+//! itself offers no `open`.
 
 mod builder;
 mod changes;
@@ -34,16 +43,17 @@ pub use scope::{Change, DeclarationKind, ScopeCode, ScopeFinding, ScopeMode, Wor
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use crate::base::hash::WordSet;
 use crate::base::json::Json;
 use crate::compile::Program;
 use crate::diag::{Diagnostic, sort_and_dedup};
-use crate::editor::{self, Command, Editor, IdentityMap, Page, ThingRef};
+use crate::editor::{self, Command, Editor, IdentityMap, Page, Ran, ThingRef};
 use crate::eval::package_map::{Written, package_value, with_package_from, written_value};
 use crate::syntax::document::Content;
+use crate::syntax::folder::Folder;
 use crate::syntax::{self, lines::print_package};
 use crate::value::Value;
 
+use review::Trace;
 use wire::{Error, Result, object, text};
 
 /// Authoring protocol version; independent of language and shell wire versions.
@@ -92,7 +102,8 @@ impl CommandTransaction {
     }
 }
 
-/// The methods this protocol implements, as `capabilities` lists them.
+/// The methods this protocol implements. `capabilities` lists those its
+/// session offers ([`Methods`]): all of them unless the host offers fewer.
 pub const METHODS: &[&str] = &[
     "capabilities",
     "open",
@@ -114,6 +125,65 @@ pub const METHODS: &[&str] = &[
     "apply",
 ];
 
+/// The methods of [`METHODS`] a session offers, in that order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Methods(Vec<&'static str>);
+
+impl Methods {
+    /// Every method of the protocol.
+    pub fn all() -> Methods {
+        Methods(METHODS.to_vec())
+    }
+
+    /// Every method but `excluded`: each a distinct method of the protocol
+    /// other than `capabilities`, which tells a client what is offered.
+    pub fn excluding(excluded: &[&str]) -> std::result::Result<Methods, String> {
+        for (index, name) in excluded.iter().enumerate() {
+            if !METHODS.contains(name) {
+                return Err(format!("`{name}` is not a method of the authoring protocol."));
+            }
+            if *name == "capabilities" {
+                return Err(
+                    "`capabilities` is always offered: it tells a client what is offered.".to_string()
+                );
+            }
+            if excluded[..index].contains(name) {
+                return Err(format!("`{name}` is excluded more than once."));
+            }
+        }
+        Ok(Methods(METHODS.iter().copied().filter(|method| !excluded.contains(method)).collect()))
+    }
+
+    /// The offered methods, in the protocol's order.
+    pub fn names(&self) -> &[&'static str] {
+        &self.0
+    }
+
+    /// Whether `method` is offered.
+    pub fn offers(&self, method: &str) -> bool {
+        self.0.contains(&method)
+    }
+}
+
+impl Default for Methods {
+    fn default() -> Methods {
+        Methods::all()
+    }
+}
+
+/// A change set as a host writes it ([`Session::change_set_files`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChangeSetFiles {
+    /// The record `change-set` answers.
+    pub record: Json,
+    /// Every file of the record's end document by path: a text file's
+    /// UTF-8 bytes, another file's own; what its `after` stamps hash.
+    pub files: BTreeMap<String, Vec<u8>>,
+    /// The accepted transactions after its last checkpoint, which it does
+    /// not hold.
+    pub pending: usize,
+}
+
 #[derive(Clone)]
 struct Document {
     value: Value,
@@ -124,6 +194,10 @@ struct Document {
     transaction: Option<CommandTransaction>,
     /// How the transaction that made this candidate moved identities.
     moves: IdentityMap,
+    /// What the run that made this candidate read of each command of its
+    /// transaction: what the review follows its records by once it is
+    /// accepted.
+    trace: Trace,
 }
 
 struct Proposal {
@@ -132,43 +206,9 @@ struct Proposal {
     document: Document,
 }
 
-/// The bytes the review journal and the change journal each keep: one
-/// request's byte budget.
+/// The bytes the change journal holds after its base: one request's byte
+/// budget.
 const JOURNAL_BYTES: usize = MAX_REQUEST_BYTES;
-
-/// The commands accepted since `open`, in order, for `review`. It only
-/// grows; a transaction past its budget leaves it full, keeping nothing,
-/// and `review` refuses rather than judge part of the change.
-#[derive(Default)]
-struct Journal {
-    commands: Vec<Value>,
-    bytes: usize,
-    full: bool,
-}
-
-impl Journal {
-    fn record(&mut self, commands: &Value) {
-        if self.full {
-            return;
-        }
-        let fits = match commands {
-            Value::List(items) => {
-                let bytes = self.bytes.saturating_add(commands.heap_bytes(&mut WordSet::default()));
-                let count = self.commands.len().saturating_add(items.len());
-                (bytes <= JOURNAL_BYTES && count <= crate::eval::limits::COLLECTION_ENTRIES)
-                    .then_some((bytes, items))
-            }
-            _ => None,
-        };
-        match fits {
-            Some((bytes, items)) => {
-                self.bytes = bytes;
-                self.commands.extend(items.iter().cloned());
-            }
-            None => *self = Journal { commands: Vec::new(), bytes: 0, full: true },
-        }
-    }
-}
 
 /// One owner of an accepted document. A host must route human and model edits
 /// through the same owner for revision comparison to protect the live document.
@@ -184,14 +224,17 @@ pub struct Session {
     proposal: Option<Proposal>,
     applied: Option<CommandTransaction>,
     /// The document as `open` read it and how accepted edits moved its
-    /// identities since, the base of `review`; shared with the scope rule
-    /// of an `options` editor.
+    /// identities since, the base of `review` and of the work scope's
+    /// ownership and roots; shared with the scope rule of an `options`
+    /// editor. No acknowledgement changes it.
     provenance: Option<Rc<Provenance>>,
-    journal: Journal,
-    /// The accepted transactions since `open`, closed into checkpoints.
+    /// The accepted transactions since `open`, closed into checkpoints,
+    /// after the last one a host acknowledged.
     changes: Option<changes::Changes>,
     /// The host's work scope; a session opened with one opens no other.
     scope: Option<WorkScope>,
+    /// The methods the host offers; every method unless it offers fewer.
+    methods: Methods,
 }
 
 impl Session {
@@ -217,6 +260,45 @@ impl Session {
     /// The work scope `open` gave this session.
     pub fn scope(&self) -> Option<&WorkScope> {
         self.scope.as_ref()
+    }
+
+    /// Offers only `methods` from now on: `capabilities` lists them, and a
+    /// request for another method of the protocol is refused with
+    /// `method-not-offered` before it runs, changing nothing. No request
+    /// changes what is offered.
+    pub fn offer(&mut self, methods: Methods) {
+        self.methods = methods;
+    }
+
+    /// The change set with every file of its end document, as a host
+    /// writes it. It refuses as `change-set` does, with the `error`
+    /// object of that response.
+    pub fn change_set_files(&self) -> std::result::Result<ChangeSetFiles, Json> {
+        let read = || -> Result<ChangeSetFiles> {
+            let journal = self.change_journal()?;
+            let record = journal.change_set()?;
+            Ok(ChangeSetFiles { record, files: journal.end_files()?, pending: journal.pending() })
+        };
+        read().map_err(Error::json)
+    }
+
+    /// Tells the session that the change set up to the checkpoint
+    /// `sequence` is durably stored: a host's act, like [`Session::offer`],
+    /// and no method of the protocol. The checkpoints up to it leave the
+    /// change journal, and its end becomes the base that later checkpoints
+    /// and the change set compose from; sequences keep counting. The
+    /// accepted document, the pending transactions, the work scope and the
+    /// [`Provenance`] stay as they are. A host calls it only once what it
+    /// stored is the change set's end. A sequence the session has no
+    /// checkpoint of (`unknown-checkpoint`), or one already acknowledged
+    /// (`acknowledged-checkpoint`), is refused without a change, with the
+    /// `error` object of a response.
+    pub fn acknowledge(&mut self, sequence: usize) -> std::result::Result<(), Json> {
+        let journal = self
+            .changes
+            .as_mut()
+            .ok_or_else(|| Error::new("no-document", "Open a document first.").json())?;
+        journal.acknowledge(sequence).map_err(Error::json)
     }
 
     /// Takes the latest successfully applied transaction. Failed requests and
@@ -247,8 +329,19 @@ impl Session {
             Ok(id) => id,
             Err(error) => return self.response(Json::Null, Err(error)),
         };
-        let result = wire::validate_request(request).and_then(|()| self.execute(request));
+        let result = wire::validate_request(request)
+            .and_then(|()| self.offered(request))
+            .and_then(|()| self.execute(request));
         self.response(id, result)
+    }
+
+    /// Refuses a method of the protocol the host does not offer.
+    fn offered(&self, request: &Json) -> Result<()> {
+        let method = wire::required_text(request, "method")?;
+        if self.methods.offers(method) {
+            return Ok(());
+        }
+        Err(Error::new("method-not-offered", format!("This host does not offer the method `{method}`.")))
     }
 
     fn response(&self, id: Json, result: Result<Json>) -> Json {
@@ -272,14 +365,7 @@ impl Session {
             "check" => self.check(),
             "review" => self.review(),
             "changes" => self.change_journal()?.since(changes::after(request)?),
-            "change-set" => {
-                let journal = self.change_journal()?;
-                let provenance = self
-                    .provenance
-                    .as_deref()
-                    .ok_or_else(|| Error::new("no-document", "Open a document first."))?;
-                journal.change_set(provenance.baseline())
-            }
+            "change-set" => self.change_journal()?.change_set(),
             "outline" => {
                 let written = written_value(&self.current()?.value).map_err(Error::unfit)?;
                 Ok(outline::outline(&written))
@@ -317,7 +403,7 @@ impl Session {
             ("language", Json::Number(f64::from(syntax::LANGUAGE))),
             ("engine", text(&format!("{major}.{minor}.{patch}"))),
             ("max_request_bytes", Json::Number(MAX_REQUEST_BYTES as f64)),
-            ("methods", Json::Array(METHODS.iter().map(|method| text(method)).collect())),
+            ("methods", Json::Array(self.methods.names().iter().map(|method| text(method)).collect())),
             (
                 "command_kinds",
                 Json::Array(editor::CommandKind::ALL.iter().map(|kind| text(kind.label())).collect()),
@@ -381,14 +467,13 @@ impl Session {
             .filter(|(path, _)| path.split('/').any(|part| part.starts_with('.')))
             .cloned()
             .collect();
-        let folder = syntax::read_folder(files, &[]);
-        if !folder.has_manifest || !folder.diagnostics.is_empty() {
-            return Err(Error::diagnostics(
+        let folder = read_package(files).map_err(|diagnostics| {
+            Error::diagnostics(
                 "parse-failed",
                 "The package could not be opened without losing unparsed files.",
-                folder.diagnostics,
-            ));
-        }
+                diagnostics,
+            )
+        })?;
         let editor = Editor::new(&folder.package);
         let document = Document {
             value: package_value(&folder),
@@ -397,6 +482,7 @@ impl Session {
             hidden,
             transaction: None,
             moves: IdentityMap::default(),
+            trace: Trace::default(),
         };
         // Build the complete response before replacing the accepted document.
         let snapshot = document.snapshot()?;
@@ -413,7 +499,6 @@ impl Session {
         let changes = changes::Changes::open(&document, &written)?;
         self.advance()?;
         self.provenance = Some(Rc::new(Provenance::new(written.package)));
-        self.journal = Journal::default();
         self.changes = Some(changes);
         self.document = Some(document);
         self.scope = scope;
@@ -457,19 +542,16 @@ impl Session {
         ]))
     }
 
-    /// The structural review of the change accepted since `open`.
+    /// The structural review of the change accepted since `open`. It reads
+    /// the unnamed records of the pending transactions still open: no
+    /// command of a closed checkpoint has a finding (`changes.rs`).
     fn review(&self) -> Result<Json> {
         let current = self.current()?;
         let provenance =
             self.provenance.as_deref().ok_or_else(|| Error::new("no-document", "Open a document first."))?;
-        if self.journal.full {
-            return Err(Error::new(
-                "journal-overflow",
-                "The commands accepted since `open` passed the review journal's byte budget; reopen the document to review the changes after it.",
-            ));
-        }
+        let records = self.change_journal()?.unnamed_records();
         let after = written_value(&current.value).map_err(Error::unfit)?;
-        let findings = review(provenance, &after.package, &self.journal.commands);
+        let findings = review(provenance, &after.package, &records);
         Ok(review_json(&findings))
     }
 
@@ -496,18 +578,30 @@ impl Session {
             return Err(Error::new("internal-error", "The accepted document is not a record."));
         };
         let written = written_value(&current.value).map_err(Error::unfit)?;
+        let record = editor::command_value(&command);
+        let mut trace = Trace::default();
+        let ran = Ran {
+            before: editor.document(),
+            after: next.document(),
+            moves: &moves,
+            page_before: editor.page(),
+            page: next.page(),
+            selection: next.selection(),
+        };
+        trace.record(&record, &ran);
         let candidate = Document {
             value: with_package_from(original, Some(&written.package), next.document()),
             page: next.page().map(Page::file),
             selection: next.selection().map(ThingRef::identity),
             hidden: current.hidden.clone(),
             transaction: Some(CommandTransaction {
-                commands: Value::list(vec![editor::command_value(&command)]),
+                commands: Value::list(vec![record]),
                 page: current.page.clone(),
                 selection: current.selection.clone(),
                 atomic: false,
             }),
             moves,
+            trace,
         };
         self.preview_candidate(candidate)
     }
@@ -552,14 +646,26 @@ impl Session {
     /// Accepts a candidate from any path: a direct `apply`, or the token of
     /// a preview, a completion or a finished builder. Its moves follow the
     /// session's provenance, and its transaction joins the change journal.
+    /// What the journal does with it is worked out first: a transaction it
+    /// could not hold is refused, and nothing is accepted.
     fn accept(&mut self, mut candidate: Document) -> Result<Json> {
         self.within_scope(&candidate)?;
         let snapshot = self.view(&candidate)?;
         let transaction = candidate.transaction.take();
         let moves = std::mem::take(&mut candidate.moves);
+        let trace = std::mem::take(&mut candidate.trace);
         let current = self.current()?;
-        let journaled =
-            transaction.as_ref().map(|transaction| changes::composed(&current.value, transaction));
+        let provenance = self.provenance.as_deref().map(|provenance| provenance.followed(&moves));
+        let step = match (&self.changes, &transaction, &provenance) {
+            (Some(changes), Some(transaction), Some(provenance)) => Some(changes.step(
+                changes::composed(&current.value, transaction),
+                &moves,
+                &trace,
+                &candidate,
+                provenance,
+            )?),
+            _ => None,
+        };
         if !candidate.value.same(&current.value)
             || candidate.page != current.page
             || candidate.selection != current.selection
@@ -569,19 +675,11 @@ impl Session {
         } else {
             self.proposal = None;
         }
-        if let Some(provenance) = &mut self.provenance {
-            Rc::make_mut(provenance).follow(&moves);
+        if let Some(provenance) = provenance {
+            self.provenance = Some(Rc::new(provenance));
         }
-        if let Some(transaction) = &transaction {
-            self.journal.record(&transaction.commands);
-        }
-        if let (Some(changes), Some(commands)) = (&mut self.changes, journaled) {
-            changes.record(commands, &moves);
-        }
-        if let (Some(changes), Some(document), Some(provenance)) =
-            (&mut self.changes, &self.document, &self.provenance)
-        {
-            changes.settle(document, provenance, &self.journal);
+        if let (Some(changes), Some(step)) = (&mut self.changes, step) {
+            changes.keep(step);
         }
         self.applied = transaction;
         Ok(snapshot)
@@ -595,6 +693,16 @@ impl Session {
         let selection = wire::optional_context(request, "selection", current.selection.as_deref())?;
         current.run_commands(&commands, atomic, selection.as_ref(), page.as_ref())
     }
+}
+
+/// The package `open` reads from `files`, as every reader reads a package
+/// folder (02 §1-§2): refused, with the reader's diagnostics, unless every
+/// file is read into the document, each within its size limit (02 §2 item
+/// 6), and the manifest is among them. A checkpoint's end files are read by
+/// it too, so that every checkpoint opens again (`changes.rs`).
+fn read_package(files: Vec<(String, Content)>) -> std::result::Result<Folder, Vec<Diagnostic>> {
+    let folder = syntax::read_folder(files, &[]);
+    if folder.has_manifest && folder.diagnostics.is_empty() { Ok(folder) } else { Err(folder.diagnostics) }
 }
 
 /// Whether a package with these check `diagnostics` and `unsupported` uses
@@ -641,6 +749,9 @@ fn with_scope(snapshot: Json, scope: Option<&WorkScope>) -> Json {
 }
 
 impl Document {
+    /// The candidate `commands` make from this document, run as one atomic
+    /// `run-commands` or, when not `atomic`, as one `run-command`, with the
+    /// trace of that very run: the acceptance its review follows.
     fn run_commands(
         &self,
         commands: &Value,
@@ -648,8 +759,43 @@ impl Document {
         selection: Option<&Value>,
         page: Option<&Value>,
     ) -> Result<Document> {
+        let items: &[Value] = match commands {
+            Value::List(items) => items,
+            _ => &[],
+        };
+        let mut trace = Trace::default();
+        let mut candidate = self.run_observed(commands, atomic, selection, page, &mut |index, ran| {
+            if let Some(command) = items.get(index) {
+                trace.record(command, &ran);
+            }
+        })?;
+        candidate.trace = trace;
+        Ok(candidate)
+    }
+
+    /// The document a journal's replay of `commands` gives, run as one
+    /// atomic `run-commands`; it keeps no trace.
+    fn replayed(
+        &self,
+        commands: &Value,
+        selection: Option<&Value>,
+        page: Option<&Value>,
+    ) -> Result<Document> {
+        self.run_observed(commands, true, selection, page, &mut |_, _| {})
+    }
+
+    /// [`Document::run_commands`], showing each command of the run to
+    /// `observe`.
+    fn run_observed(
+        &self,
+        commands: &Value,
+        atomic: bool,
+        selection: Option<&Value>,
+        page: Option<&Value>,
+        observe: &mut dyn FnMut(usize, Ran<'_>),
+    ) -> Result<Document> {
         let (outcome, _, moves) = if atomic {
-            editor::run_commands_traced(&self.value, commands, selection, page)
+            editor::run_commands_traced(&self.value, commands, selection, page, observe)
         } else {
             let Value::List(items) = commands else {
                 return Err(Error::new("invalid-request", "Commands must be a list."));
@@ -657,7 +803,7 @@ impl Document {
             if items.len() != 1 {
                 return Err(Error::new("invalid-request", "A non-atomic request needs exactly one command."));
             }
-            editor::run_command_traced(&self.value, &items[0], selection, page)
+            editor::run_command_traced(&self.value, &items[0], selection, page, observe)
         }
         .map_err(Error::eval)?;
         let Value::Record(outcome) = outcome else {
@@ -680,6 +826,7 @@ impl Document {
                         hidden: self.hidden.clone(),
                         transaction: None,
                         moves: IdentityMap::default(),
+                        trace: Trace::default(),
                     }
                     .snapshot()
                 })
@@ -712,6 +859,7 @@ impl Document {
                 atomic,
             }),
             moves,
+            trace: Trace::default(),
         })
     }
     fn editor(&self) -> Result<Editor> {

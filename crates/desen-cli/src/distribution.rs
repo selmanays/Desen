@@ -15,7 +15,7 @@ use desen_core::base::{
 };
 
 #[allow(unsafe_code)]
-mod filesystem;
+pub mod filesystem;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 #[allow(unsafe_code)]
 mod transport;

@@ -5,7 +5,9 @@
 //! `desen-work` today.
 //!
 //! The scope is the typed value core enforces; the message only shows it,
-//! and the session enforces it only once `open` receives it. [`scope`]
+//! and the session enforces it only once `open` receives it. A host that
+//! opened the document with it before the work started says so, and its
+//! tool offers no `open`. [`scope`]
 //! reads a mode and its roots with core's own scope reader, so its defaults
 //! and refusals are core's, and [`scope_json`] writes it as `open` takes
 //! it. The message names the additions of its own scope.
@@ -26,6 +28,9 @@ pub struct Work<'a> {
     pub selection: Option<&'a str>,
     /// The designer's request, verbatim.
     pub request: &'a str,
+    /// Whether the host opened the document with the scope itself before
+    /// the work started; its tool then offers no `open`.
+    pub opened: bool,
 }
 
 impl Work<'_> {
@@ -36,7 +41,12 @@ impl Work<'_> {
             format!("Desen work in mode `{}`.", self.scope.mode.label()),
             format!("{SCOPE}\n{}", work(self.scope.mode, &self.scope.additions)),
             format!(
-                "Work scope, exactly as `open` takes it; open the document with it unless the host has opened it:\n{}",
+                "{}\n{}",
+                if self.opened {
+                    "Work scope the host opened the document with, exactly as `open` takes it; the session enforces it, and the tool offers no `open`:"
+                } else {
+                    "Work scope, exactly as `open` takes it; open the document with it unless the host has opened it:"
+                },
                 scope_json(self.scope).to_text()
             ),
             format!("Page: {}\nSelection: {}", optional(self.page), optional(self.selection)),

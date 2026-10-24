@@ -3,8 +3,10 @@
 //! [`Server::handle_bytes`] and sends the reply it gets. A tool call comes
 //! back as a [`Step::Call`]: the host runs its original request bytes in
 //! its own authoring session and closes the call with [`Server::finish`].
-//! The server owns no document, file, network request, account or
-//! credential.
+//! A host may add tools it runs itself ([`Server::with_tool`]), whose calls
+//! come back as a [`Step::Host`], and may bind the work to the scope it
+//! opened the session with before any call ([`Server::bound`]). The server
+//! owns no document, file, network request, account or credential.
 //!
 //! The envelope is strict: JSON-RPC 2.0, known members only, and a numeric
 //! ID that is a safe integer in its original spelling, never a rounded one.
@@ -18,11 +20,12 @@
 //! supported, otherwise the latest. Earlier versions need JSON-RPC batches
 //! and have no `structuredContent`; the stateless 2026-07-28 protocol is
 //! not claimed. The server offers tools and prompts: the tool
-//! `desen_authoring` and the prompt `desen-work`.
+//! `desen_authoring`, then the host's own tools, and the prompt
+//! `desen-work`.
 
 use std::collections::BTreeSet;
 
-use desen_core::authoring::{MAX_REQUEST_BYTES, ScopeMode};
+use desen_core::authoring::{MAX_REQUEST_BYTES, Methods, ScopeMode, WorkScope};
 use desen_core::base::json::{self, Json};
 
 use crate::context::{self, Work};
@@ -46,6 +49,16 @@ pub enum Step {
     Reply(Json),
     /// Run this authoring request, then send what [`Server::finish`] gives.
     Call(Call),
+    /// Run this call of a tool the host added, then send what
+    /// [`Server::finish`] gives.
+    Host {
+        /// The JSON-RPC ID its result answers.
+        id: Json,
+        /// The tool's name.
+        name: String,
+        /// The tool's arguments, an object.
+        arguments: Json,
+    },
 }
 
 /// One tool call the host runs in its authoring session.
@@ -78,20 +91,56 @@ pub struct Server {
     /// The ID of the tool call the host is running.
     pending: Option<Json>,
     tools_listed: bool,
+    /// The descriptors of the tools the host runs itself.
+    host_tools: Vec<Json>,
+    /// The scope the host opened the session with before any call.
+    scope: Option<WorkScope>,
 }
 
 impl Server {
-    /// A server whose tool offers every method but those in `exclude`, and
-    /// whose instructions and tool description end with the host's `note`.
-    pub fn new(exclude: &[&str], note: &str) -> Self {
+    /// A server whose tool offers the `methods` the host's session offers,
+    /// and whose instructions and tool description end with the host's
+    /// `note`.
+    pub fn new(methods: &Methods, note: &str) -> Self {
         Server {
             lifecycle: Lifecycle::New,
             version: None,
-            tool: Tool::new(exclude, note),
+            tool: Tool::new(methods, note),
             instructions: guidance::instructions(note),
             pending: None,
             tools_listed: false,
+            host_tools: Vec::new(),
+            scope: None,
         }
+    }
+
+    /// The server of a host that opened its session with `scope` before
+    /// any call: the work prompt takes only the designer's request and
+    /// shows that scope.
+    pub fn bound(mut self, scope: WorkScope) -> Self {
+        self.scope = Some(scope);
+        self
+    }
+
+    /// The server with a tool the host runs itself, listed after the
+    /// authoring tool. Its `descriptor` names it with a text `name` that no
+    /// other tool has.
+    pub fn with_tool(mut self, descriptor: Json) -> Result<Self, String> {
+        let Some(Json::String(name)) = descriptor.get("name") else {
+            return Err("A host tool's descriptor needs a text `name`.".to_string());
+        };
+        if name == crate::tool::NAME
+            || self.host_tools.iter().any(|tool| tool.get("name") == Some(&text(name)))
+        {
+            return Err(format!("The tool `{name}` is already offered."));
+        }
+        self.host_tools.push(descriptor);
+        Ok(self)
+    }
+
+    /// The scope the host opened the session with, when it did.
+    pub fn scope(&self) -> Option<&WorkScope> {
+        self.scope.as_ref()
     }
 
     /// The tool this server offers.
@@ -150,7 +199,8 @@ impl Server {
     }
 
     /// The reply to the pending tool call: `response` is the session's
-    /// response to its request. `None` when no call is pending.
+    /// response to its request, or the host's to its own tool's call.
+    /// `None` when no call is pending.
     pub fn finish(&mut self, response: Json) -> Option<Json> {
         let id = self.pending.take()?;
         Some(rpc_result(id, tool_result(response)))
@@ -191,6 +241,10 @@ impl Server {
                 self.pending = Some(id.clone());
                 Step::Call(Call { id, request, source })
             }
+            Ok(Outcome::Host(name, arguments)) => {
+                self.pending = Some(id.clone());
+                Step::Host { id, name, arguments }
+            }
             Err((code, error)) => Step::Reply(rpc_error(id, code, &error)),
         }
     }
@@ -212,14 +266,19 @@ impl Server {
             "tools/list" => {
                 no_cursor(params)?;
                 self.tools_listed = true;
-                Ok(Outcome::Result(object(vec![("tools", Json::Array(vec![self.tool.descriptor()]))])))
+                let mut tools = vec![self.tool.descriptor()];
+                tools.extend(self.host_tools.iter().cloned());
+                Ok(Outcome::Result(object(vec![("tools", Json::Array(tools))])))
             }
             "tools/call" => self.call(params, tool_source),
             "prompts/list" => {
                 no_cursor(params)?;
-                Ok(Outcome::Result(object(vec![("prompts", Json::Array(vec![prompt()]))])))
+                Ok(Outcome::Result(object(vec![(
+                    "prompts",
+                    Json::Array(vec![prompt(self.scope.is_some())]),
+                )])))
             }
-            "prompts/get" => work(params).map(Outcome::Result),
+            "prompts/get" => work(params, self.scope.as_ref()).map(Outcome::Result),
             _ => Err((-32601, "The MCP method is not implemented.".into())),
         }
     }
@@ -256,13 +315,18 @@ impl Server {
             return Err((-32000, "A tool call is still running; wait for its result.".into()));
         }
         fields(params, Some(&["name", "arguments", "_meta"]))?;
-        if string(params, "name")? != crate::tool::NAME {
-            return Err((-32602, "Unknown tool; use tools/list to discover the available tool.".into()));
+        let name = string(params, "name")?;
+        let hosted = self.host_tools.iter().any(|tool| tool.get("name") == Some(&text(name)));
+        if name != crate::tool::NAME && !hosted {
+            return Err((-32602, "Unknown tool; use tools/list to discover the available tools.".into()));
         }
         let empty = object(Vec::new());
         let arguments = params.get("arguments").unwrap_or(&empty);
         if !matches!(arguments, Json::Object(_)) {
             return Err((-32602, "Tool arguments must be a JSON object.".into()));
+        }
+        if hosted {
+            return Ok(Outcome::Host(name.to_string(), arguments.clone()));
         }
         // A refused input is the tool's result, not a malformed CallToolRequest.
         let request = match self.tool.validate(arguments) {
@@ -279,10 +343,13 @@ enum Outcome {
     Result(Json),
     /// A tool call: its request and that request's original text.
     Call(Json, String),
+    /// A call of a host tool: its name and arguments.
+    Host(String, Json),
 }
 
-/// The prompt `prompts/list` gives.
-fn prompt() -> Json {
+/// The prompt `prompts/list` gives; a `bound` server's takes only the
+/// designer's request.
+fn prompt(bound: bool) -> Json {
     let argument = |name: &str, description: &str, required: bool| {
         object(vec![
             ("name", text(name)),
@@ -290,59 +357,76 @@ fn prompt() -> Json {
             ("required", Json::Bool(required)),
         ])
     };
-    object(vec![
-        ("name", text(PROMPT)),
-        ("title", text("Desen work")),
+    let request = argument("request", "The designer's request, verbatim.", true);
+    let (description, arguments) = if bound {
         (
-            "description",
-            text(
-                "Starts Desen design work: the guidance of its mode, the exact work scope to open with, and the designer's request.",
-            ),
-        ),
+            "Starts Desen design work in the scope the host opened the document with: the guidance of its mode, that exact scope, and the designer's request.",
+            vec![request],
+        )
+    } else {
         (
-            "arguments",
-            Json::Array(vec![
+            "Starts Desen design work: the guidance of its mode, the exact work scope to open with, and the designer's request.",
+            vec![
                 argument("mode", "The work mode: new, existing or selection.", true),
-                argument("request", "The designer's request, verbatim.", true),
+                request,
                 argument(
                     "roots",
                     "The scope's roots, one node identity or page file per line: required for selection, none for existing.",
                     false,
                 ),
-            ]),
-        ),
+            ],
+        )
+    };
+    object(vec![
+        ("name", text(PROMPT)),
+        ("title", text("Desen work")),
+        ("description", text(description)),
+        ("arguments", Json::Array(arguments)),
     ])
 }
 
-/// `prompts/get` of the work prompt.
-fn work(params: &Json) -> RpcResult<Json> {
+/// `prompts/get` of the work prompt, in the `bound` scope when the host
+/// opened the session with one.
+fn work(params: &Json, bound: Option<&WorkScope>) -> RpcResult<Json> {
     fields(params, Some(&["name", "arguments", "_meta"]))?;
     if string(params, "name")? != PROMPT {
         return Err((-32602, "Unknown prompt; use prompts/list to discover the available prompt.".into()));
     }
     let empty = object(Vec::new());
     let arguments = params.get("arguments").unwrap_or(&empty);
-    fields(arguments, Some(&["mode", "request", "roots"]))?;
-    let mode = string(arguments, "mode")?;
-    let mode = ScopeMode::ALL
-        .into_iter()
-        .find(|known| known.label() == mode)
-        .ok_or_else(|| (-32602, "`mode` is `new`, `existing` or `selection`.".to_string()))?;
-    let request = string(arguments, "request")?;
-    if request.trim().is_empty() {
-        return Err((-32602, "`request` is the designer's request; it is empty.".into()));
-    }
-    let roots = match arguments.get("roots") {
-        None => Vec::new(),
-        Some(Json::String(roots)) => {
-            roots.lines().map(str::trim).filter(|root| !root.is_empty()).map(String::from).collect()
+    let (scope, request) = match bound {
+        Some(scope) => {
+            fields(arguments, Some(&["request"])).map_err(|_| {
+                (
+                    -32602,
+                    "This host opened the document with its own work scope; the prompt takes only `request`."
+                        .to_string(),
+                )
+            })?;
+            (scope.clone(), designer_request(arguments)?)
         }
-        Some(_) => return Err((-32602, "`roots` must be a string.".into())),
+        None => {
+            fields(arguments, Some(&["mode", "request", "roots"]))?;
+            let mode = string(arguments, "mode")?;
+            let mode = ScopeMode::ALL
+                .into_iter()
+                .find(|known| known.label() == mode)
+                .ok_or_else(|| (-32602, "`mode` is `new`, `existing` or `selection`.".to_string()))?;
+            let request = designer_request(arguments)?;
+            let roots = match arguments.get("roots") {
+                None => Vec::new(),
+                Some(Json::String(roots)) => {
+                    roots.lines().map(str::trim).filter(|root| !root.is_empty()).map(String::from).collect()
+                }
+                Some(_) => return Err((-32602, "`roots` must be a string.".into())),
+            };
+            (context::scope(mode, roots).map_err(|message| (-32602, message))?, request)
+        }
     };
-    let scope = context::scope(mode, roots).map_err(|message| (-32602, message))?;
-    let message = Work { scope: &scope, page: None, selection: None, request }.message();
+    let message =
+        Work { scope: &scope, page: None, selection: None, request, opened: bound.is_some() }.message();
     Ok(object(vec![
-        ("description", text(&format!("Desen work in mode `{}`.", mode.label()))),
+        ("description", text(&format!("Desen work in mode `{}`.", scope.mode.label()))),
         (
             "messages",
             Json::Array(vec![object(vec![
@@ -351,6 +435,15 @@ fn work(params: &Json) -> RpcResult<Json> {
             ])]),
         ),
     ]))
+}
+
+/// The work prompt's `request`: the designer's words, not empty.
+fn designer_request(arguments: &Json) -> RpcResult<&str> {
+    let request = string(arguments, "request")?;
+    if request.trim().is_empty() {
+        return Err((-32602, "`request` is the designer's request; it is empty.".into()));
+    }
+    Ok(request)
 }
 
 /// A tool's result for the authoring `response`: its text, its structured

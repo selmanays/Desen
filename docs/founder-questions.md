@@ -14,6 +14,19 @@ Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **u
 
 Tarihli alt kayıtlar o anki durumu korur; sonraki karar eski kaydın ürün hedefini sessizce kaldırmaz. Güncel platform tesliminin yetkili özeti [native shell kararında](decisions/native-shell-publication.md), App'in insan kabulü [kendi kasasındadır](../apps/desen-app/docs/human-run.md). Özellikle 18 Ekim'deki “iOS henüz yok” incelemesi başlangıç durumudur; 21 Ekim geliştirme teslimini geçersiz kılmaz. Park edilmiş konular yalnız bu kayıtta yaşar.
 
+## 2026-10-24 — IDE host'unda paket klasörü ve kayıt
+
+**Bağlam.** `desen mcp|api --package` IDE host'u uygulandı: klasörü işin kapsamıyla model çağrısından önce açar, modele `open` sunmaz ve değişiklik kümesini disk korumalı kaydeder ([sözleşme](authoring-api.md#paket-klasörü-ve-disk-korumalı-kayıt)). Soru 3 kapandı; kalan beş ürün sorusu açıktır ve her birinin önerisi bugünkü davranıştır.
+
+1. **Kaydı kim başlatır?** Öneri: model iş bitince `desen_save`'i bir kez çağırır; IDE'nin araç onayı geliştiricinin son kapısıdır; otomatik kayıt yoktur.
+2. **`--mode` zorunlu mu?** Öneri: zorunlu kalsın; işin kapsamı geliştiricinin kararıdır, uydurma varsayılan olmasın.
+3. **Gizli girişler.** Kapandı: kayıt artık yalnız değişen dosyaları yazar ve başka hiçbir şeye dokunmaz ([08](language/08-document-editor.md) §8.10 madde 8-9). Gizli girişler her okuyucuda olduğu gibi yok sayılır ([02](language/02-package.md) §2.1); ne açılışı ne kaydı engeller, kayıt onları olduğu gibi bırakır.
+4. **Pull ile gelen tüketici kopyası.** Öneri: pull güvenilir bir işaret yazana kadar reddedilmesin; sürüm metninden çıkarım yapılmaz. Bugün yalnız kaydedilmiş tasarımcı projesinin kaynağı reddedilir.
+5. **IDE'den yeni paket.** Öneri: bu aşamanın dışında kalsın; `--package` var olan `package.dsn` ister. Yeni paket ayrı bir host eylemi olsun (ör. `--new owner/name`), dosya kayda kadar yazılmasın.
+6. **Diskte değişen dosya.** Öneri: şimdilik `stale-disk` ile ret kalsın ve hiçbir dosyaya dokunulmasın; [08](language/08-document-editor.md) §11.3'ün birleştirmesi ileride genel editor özelliği olarak gelsin, spec'e bu sınır yazılsın.
+
+**Durum: açık.**
+
 ## 2026-10-23 — Ortak ajan hattı, DTCG tokenları ve Claude devri
 
 **İstek ve karar.** Kurucu ontoloji yerine `structure.spread` içine yığılmış üretimin düzeltilmesini; anlamlı ad/kimlik, yeniden kullanılabilir template, DTCG açık standardıyla uyumlu fakat harici bağımlılıksız token sistemi ve parametrelerde tanımlı set/aralık kullanımını istedi. Boş projede başlangıç, mevcut projeye devam ve seçili alanda çalışma artık etkin geliştirme kapsamıdır.
