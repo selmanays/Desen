@@ -2186,6 +2186,6 @@ fn sample_value(
 ) -> EvalResult<Value> {
     let mut locals = Locals::new();
     locals.bind(Rc::from("arguments"), arguments.clone());
-    let mut scope = Scope { cx, g, site, event: None };
+    let mut scope = Scope { cx, g, site, event: None, tokens: Default::default() };
     evaluate::value(value, &mut locals, &mut scope)
 }

@@ -118,6 +118,8 @@ pub(crate) struct Model<'d> {
     pub unparsed_templates: Vec<String>,
     /// A broken authoring page may contain any screen name.
     pub unparsed_pages: bool,
+    /// A variables file did not parse: it may declare any axis and mode.
+    pub variables_unparsed: bool,
     /// While the trees of one file are walked: that file, and what the
     /// walk read of other files (`Read`).
     reads: std::cell::RefCell<Option<(usize, std::collections::BTreeSet<Read>)>>,
@@ -127,7 +129,7 @@ pub(crate) struct Model<'d> {
 /// a name it looked up and the file that defines it (none when nothing
 /// does); of another file's root thing, by the file and the root's name,
 /// its parameters, its custom events, one line or only whether it writes
-/// one; or a whole file. A later check whose model gives the same reads
+/// one; the paths of the variables files; or a whole file. A later check whose model gives the same reads
 /// would walk that file the same way.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Read {
@@ -138,6 +140,7 @@ pub(crate) enum Read {
     Events(String, String),
     Line(String, String, String),
     Has(String, String, String),
+    Variables(Vec<String>),
     File(String),
 }
 
@@ -306,6 +309,7 @@ impl<'d> Model<'d> {
             unparsed_roots: Vec::new(),
             unparsed_templates: Vec::new(),
             unparsed_pages: false,
+            variables_unparsed: false,
             reads: std::cell::RefCell::new(None),
         };
         for (index, doc) in files.iter().enumerate() {
@@ -351,6 +355,30 @@ impl<'d> Model<'d> {
             self.read_file(index);
             c
         })
+    }
+
+    /// The axes the package's collections declare, in path order, each
+    /// with its modes; the walk reads every variables file.
+    pub fn axes(&self) -> Vec<(&'d str, &'d [String])> {
+        self.read(|| Read::Variables(self.variables_paths()));
+        let mut axes = Vec::new();
+        for (index, doc) in self.files.iter().enumerate() {
+            if let File::Variables(c) = &doc.file {
+                self.read_file(index);
+                if let Some(axis) = &c.axis {
+                    axes.push((axis.name.as_str(), axis.modes.as_slice()));
+                }
+            }
+        }
+        axes
+    }
+
+    fn variables_paths(&self) -> Vec<String> {
+        self.files
+            .iter()
+            .filter(|doc| matches!(doc.file, File::Variables(_)))
+            .map(|doc| doc.path.clone())
+            .collect()
     }
 
     pub fn tree(&self, index: usize) -> Option<&TreeDoc<'d>> {
@@ -454,6 +482,7 @@ impl<'d> Model<'d> {
                         _ => false,
                     }
             }
+            Read::Variables(paths) => self.variables_paths() == *paths,
             Read::File(file) => same(file),
         }
     }

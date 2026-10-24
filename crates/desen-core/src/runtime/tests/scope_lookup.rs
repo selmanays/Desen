@@ -8,22 +8,24 @@ use crate::runtime::world::Site;
 
 fn node(h: &mut Harness, site: Site, name: &str) -> Option<NodeId> {
     let mut cx = Runtime::cx(&mut h.rt.w, &mut *h.host);
-    Scope { cx: &mut cx, g: &mut h.rt.g, site, event: None }.find_var(name)
+    Scope { cx: &mut cx, g: &mut h.rt.g, site, event: None, tokens: Default::default() }.find_var(name)
 }
 
 fn read(h: &mut Harness, site: Site, name: &str) -> EvalResult<Value> {
     let mut cx = Runtime::cx(&mut h.rt.w, &mut *h.host);
-    Scope { cx: &mut cx, g: &mut h.rt.g, site, event: None }.lookup(name)
+    Scope { cx: &mut cx, g: &mut h.rt.g, site, event: None, tokens: Default::default() }.lookup(name)
 }
 
 fn owned_node(h: &mut Harness, site: Site, name: &str) -> Option<NodeId> {
     let mut cx = Runtime::cx(&mut h.rt.w, &mut *h.host);
-    Scope { cx: &mut cx, g: &mut h.rt.g, site, event: None }.find_decl(name).map(|found| match found {
-        VarRef::Alias(node) | VarRef::Param(node) | VarRef::Derived(node) => node,
-        VarRef::BindCell { node, .. } | VarRef::BindArgument { node, .. } | VarRef::Local { node, .. } => {
-            node
-        }
-    })
+    Scope { cx: &mut cx, g: &mut h.rt.g, site, event: None, tokens: Default::default() }.find_decl(name).map(
+        |found| match found {
+            VarRef::Alias(node) | VarRef::Param(node) | VarRef::Derived(node) => node,
+            VarRef::BindCell { node, .. }
+            | VarRef::BindArgument { node, .. }
+            | VarRef::Local { node, .. } => node,
+        },
+    )
 }
 
 #[test]

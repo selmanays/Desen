@@ -45,6 +45,7 @@ mod sig;
 mod types;
 mod typing;
 mod value;
+mod variables;
 
 #[cfg(test)]
 mod tests;
@@ -297,6 +298,8 @@ pub(crate) enum At<'x> {
     TypeDecl(&'x TypeDecl),
     Field(&'x Field),
     Placement(&'x CanvasPlacement),
+    Axis(&'x crate::syntax::document::Axis),
+    VarEntry(&'x crate::syntax::document::VarEntry),
     /// The current line.
     Line,
     /// A location found earlier.
@@ -533,6 +536,8 @@ impl<'a> Checker<'a> {
             At::TypeDecl(d) => self.text.find(SpanKind::TypeDecl, d),
             At::Field(f) => self.text.find(SpanKind::Field, f),
             At::Placement(p) => self.text.find(SpanKind::CanvasPlacement, p),
+            At::Axis(a) => self.text.find(SpanKind::Axis, a),
+            At::VarEntry(e) => self.text.find(SpanKind::VarEntry, e),
             At::Line => None,
             At::Here(location) => Some(location),
         };

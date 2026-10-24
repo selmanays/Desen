@@ -37,7 +37,7 @@ fn not_implemented(action: &str) -> EvalError {
 
 impl Run<'_> {
     fn scope<'s, 'a>(&'s self, cx: &'s mut Cx<'a>, g: &'s mut G) -> Scope<'s, 'a> {
-        Scope { cx, g, site: self.site, event: self.event }
+        Scope { cx, g, site: self.site, event: self.event, tokens: Default::default() }
     }
 
     fn eval(&self, cx: &mut Cx<'_>, g: &mut G, locals: &mut Locals, value: &Value) -> EvalResult<Value> {

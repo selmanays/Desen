@@ -2328,3 +2328,175 @@ fn a_check_walks_again_only_where_a_root_it_read_changes() {
     assert_eq!((count, home(&diagnostics).contains(&"D3001")), (2, true), "{diagnostics:?}");
     super::VERIFY_CHECKS.with(|on| on.set(false));
 }
+
+// ---- Variables files (02 §8, 04 §7) ----------------------------------------------
+
+const HOME: (&str, &str) = ("screens/home.dsn", "thing home\n");
+
+const SCHEME: (&str, &str) = (
+    "variables/color.dsn",
+    "variables color: color\n  mode scheme: light | dark\n  primary\n    light: #FFFFFF\n    dark: #000000\n",
+);
+
+fn identities(diagnostics: &[Diagnostic], code: &str) -> Vec<String> {
+    diagnostics.iter().filter(|d| d.code == code).map(|d| d.identity.clone().unwrap_or_default()).collect()
+}
+
+/// 02 §8.5 item 5, 10 §2.4 item 1: every entry of a `var()` cycle is D2201,
+/// through aliases in one collection and through a mode line of another;
+/// an entry that only reads the cycle is not part of it.
+#[test]
+fn every_entry_of_a_variable_cycle_is_d2201() {
+    let diagnostics = run(&[
+        HOME,
+        (
+            "variables/size.dsn",
+            "variables size: number\n  a: var(size.b)\n  b: var(size.a)\n  c: var(size.a)\n",
+        ),
+    ]);
+    assert_eq!(
+        identities(&diagnostics, "D2201"),
+        ["variables/size.dsn#size/entry:a", "variables/size.dsn#size/entry:b"],
+        "{}",
+        show(&diagnostics)
+    );
+    let diagnostics = run(&[
+        HOME,
+        (
+            "variables/color.dsn",
+            "variables color: color\n  mode scheme: light | dark\n  primary\n    light: var(alias.focus)\n    dark: #000000\n",
+        ),
+        ("variables/alias.dsn", "variables alias: color\n  focus: var(color.primary)\n"),
+    ]);
+    assert_eq!(
+        identities(&diagnostics, "D2201"),
+        ["variables/alias.dsn#alias/entry:focus", "variables/color.dsn#color/entry:primary/mode:light"],
+        "{}",
+        show(&diagnostics)
+    );
+}
+
+/// 02 §8.2–§8.5: the collection type, the axis, the mode lines of each
+/// entry and each entry value are checked; a value is a constant of the
+/// collection's type and its `var()`s name existing entries.
+#[test]
+fn variables_files_are_checked() {
+    let collection = |text: &str| run(&[HOME, ("variables/size.dsn", text)]);
+    let codes = |text: &str| {
+        let diagnostics = collection(text);
+        diagnostics.iter().map(|d| d.code.to_string()).collect::<Vec<_>>()
+    };
+    // A mode missing, the modes out of order, a per-mode entry without an axis.
+    for text in [
+        "variables size: number\n  mode density: compact | wide\n  gap\n    compact: 4\n",
+        "variables size: number\n  mode density: compact | wide\n  gap\n    wide: 8\n    compact: 4\n",
+        "variables size: number\n  gap\n    compact: 4\n",
+    ] {
+        assert_eq!(codes(text), ["D2205"], "{text}");
+    }
+    assert_eq!(codes("variables size: number\n  mode density: compact | compact\n  gap: 4\n"), ["D2204"]);
+    assert_eq!(codes("variables size: time\n"), ["D2203"]);
+    assert_eq!(codes("variables size: number\n  gap: 1 + 2\n"), ["D2209"]);
+    assert_eq!(codes("variables size: number\n  gap: \"wide\"\n"), ["D2406"]);
+    assert_eq!(
+        codes(
+            "variables size: number\n  mode density: compact | wide\n  gap\n    compact: 4\n    wide: #FFFFFF\n"
+        ),
+        ["D2406"]
+    );
+    assert_eq!(codes("variables size: number\n  gap: var(size.missing)\n"), ["D1104"]);
+    assert_eq!(codes("variables size: number\n  gap: var(color.primary)\n"), ["D1104"]);
+    // One axis with other modes in another collection of the package.
+    let diagnostics = run(&[
+        HOME,
+        SCHEME,
+        ("variables/shade.dsn", "variables shade: color\n  mode scheme: dark | light\n  base: #FFFFFF\n"),
+    ]);
+    assert_eq!(identities(&diagnostics, "D2202").len(), 1, "{}", show(&diagnostics));
+    clean(&[
+        HOME,
+        SCHEME,
+        (
+            "variables/alias.dsn",
+            "variables alias: color\n  focus: var(color.primary)\n  soft: alpha(#0D99FF, 0.5)\n",
+        ),
+        (
+            "variables/size.dsn",
+            "variables size: number\n  mode density: compact | wide\n  gap\n    compact: 4\n    wide: 8\n  base: var(size.gap)\n",
+        ),
+    ]);
+}
+
+/// 04 §7.3 items 2–3: a `state.mode` key names a declared axis (D2207) and
+/// a literal mode is one its axis declares (D2208); both are warnings.
+#[test]
+fn state_mode_keys_and_literal_modes_name_declared_axes_and_modes() {
+    let warnings = |body: &str| {
+        let diagnostics = run(&[SCHEME, ("screens/home.dsn", &home(body))]);
+        assert!(diagnostics.iter().all(|d| d.severity == Severity::Warning), "{}", show(&diagnostics));
+        diagnostics.iter().map(|d| d.code.to_string()).collect::<Vec<_>>()
+    };
+    assert_eq!(warnings("  state.mode: { brand: dark }\n"), ["D2207"]);
+    assert_eq!(warnings("  state.mode: { scheme: dim }\n"), ["D2208"]);
+    assert_eq!(warnings("  state.mode: { scheme: dark }\n"), Vec::<String>::new());
+}
+
+/// schema/00 §13.2 item 2: a `var()` whose value in some mode is outside
+/// the line's range is D2108, through an alias too; one in range in every
+/// mode is not.
+#[test]
+fn a_variable_outside_a_rows_range_in_some_mode_is_d2108() {
+    let alpha = (
+        "variables/alpha.dsn",
+        "variables alpha: number\n  mode scheme: light | dark\n  soft\n    light: 0.5\n    dark: 2\n  \
+         same: var(alpha.soft)\n  full: 1\n",
+    );
+    for token in ["soft", "same"] {
+        let body = format!("  existence.opacity: var(alpha.{token})\n");
+        let diagnostics = run(&[alpha, ("screens/home.dsn", &home(&body))]);
+        assert_eq!(
+            identities(&diagnostics, "D2108"),
+            ["pages/home.dsn#home@existence.opacity"],
+            "{token}: {}",
+            show(&diagnostics)
+        );
+    }
+    clean(&[alpha, ("screens/home.dsn", &home("  existence.opacity: var(alpha.full)\n"))]);
+}
+
+/// 08 §8.1 item 3: an edit of a collection walks the files that read it
+/// again; a value that leaves a reader's range reports there. Each check
+/// gives what a whole check gives.
+#[test]
+fn an_edit_of_a_collection_checks_its_readers_again() {
+    use crate::syntax::document::File;
+
+    let parsed = crate::syntax::parse_package(&[
+        ("package.dsn".to_string(), MANIFEST.as_bytes().to_vec()),
+        (
+            "pages/home.dsn".to_string(),
+            b"page home\n\nthing home\n  structure.screen: true\n  existence.opacity: var(alpha.soft)\n"
+                .to_vec(),
+        ),
+        ("variables/alpha.dsn".to_string(), b"variables alpha: number\n  soft: 0.5\n".to_vec()),
+    ])
+    .0
+    .unwrap();
+    let ranged = |diagnostics: &[Diagnostic]| {
+        diagnostics.iter().filter(|d| d.file == "pages/home.dsn" && d.code == "D2108").count()
+    };
+    super::VERIFY_CHECKS.with(|on| on.set(true));
+    super::clear_cache();
+    assert_eq!(ranged(&super::checked(&parsed).0), 0);
+    let mut edited = parsed.clone();
+    let Some(File::Variables(alpha)) =
+        crate::syntax::parse_file("variables/alpha.dsn", b"variables alpha: number\n  soft: 2\n").0
+    else {
+        panic!("a collection")
+    };
+    edited.variables.insert("alpha".to_string(), alpha);
+    let diagnostics = super::checked(&edited).0;
+    assert_eq!(ranged(&diagnostics), 1, "{diagnostics:?}");
+    assert_eq!(ranged(&super::checked(&parsed).0), 0);
+    super::VERIFY_CHECKS.with(|on| on.set(false));
+}

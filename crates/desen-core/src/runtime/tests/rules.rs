@@ -1700,6 +1700,7 @@ fn spread_maps_and_composites_assign_leaves() {
         g: &mut h.rt.g,
         site: world::Site::Thing(s, LayerKind::Own),
         event: None,
+        tokens: Default::default(),
     };
     let cell = scope.find_var("map").unwrap();
     h.rt.g.write(cell, Value::record(entries));

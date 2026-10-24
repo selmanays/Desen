@@ -490,6 +490,9 @@ impl Checker<'_> {
         }
         self.expr(value, Some(&expected), &cx);
         self.formats(entry, &ty, value);
+        if entry.path == "state.mode" {
+            self.state_modes(value);
+        }
     }
 
     fn map_or_any(&self, ty: &Type) -> bool {
@@ -504,6 +507,25 @@ impl Checker<'_> {
             if let Some(r) = leaf.range {
                 ranges.push((leaf.path, r));
             }
+        }
+        // A `var()` meets the ranges in every mode of its collection
+        // (schema/00 §13.2 item 2).
+        if let Some(Node::Variable { collection, entry: name }) = value.as_node() {
+            let values = self.variable_values(collection, name);
+            for (path, text) in ranges {
+                if let Some(range) = super::formats::parse_range(text)
+                    && let Some(problem) =
+                        values.iter().find_map(|v| super::formats::range_error(&range, text, v))
+                {
+                    self.report(
+                        "D2108",
+                        format!("`{path}`: `var({collection}.{name})` in some mode: {problem}."),
+                        At::Value(value),
+                    );
+                    break;
+                }
+            }
+            return;
         }
         for (path, text) in ranges {
             if let Some(range) = super::formats::parse_range(text)

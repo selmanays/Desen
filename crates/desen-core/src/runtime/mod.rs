@@ -936,8 +936,13 @@ impl Runtime {
     pub fn state(&mut self, host: &mut dyn Host, thing: ThingRef, name: &str) -> Option<Value> {
         let mut cx = Self::cx(&mut self.w, host);
         for layer in [LayerKind::Own, LayerKind::Template] {
-            let scope =
-                scope::Scope { cx: &mut cx, g: &mut self.g, site: Site::Thing(thing, layer), event: None };
+            let scope = scope::Scope {
+                cx: &mut cx,
+                g: &mut self.g,
+                site: Site::Thing(thing, layer),
+                event: None,
+                tokens: Default::default(),
+            };
             if let Some(node) = scope.find_var(name) {
                 return cx.read(&mut self.g, node).ok();
             }
@@ -1020,7 +1025,10 @@ impl Runtime {
             }
             Some((layer, line)) => {
                 let site = Site::Thing(thing, layer);
-                let two_way = actions::is_lvalue(&scope::Scope { cx: &mut cx, g, site, event: None }, &line);
+                let two_way = actions::is_lvalue(
+                    &scope::Scope { cx: &mut cx, g, site, event: None, tokens: Default::default() },
+                    &line,
+                );
                 if two_way {
                     let prior = cx.w.history.via_input;
                     cx.w.history.via_input = leaf == crate::leaf!("input.value");

@@ -804,7 +804,7 @@ fn deliver(cx: &mut Cx<'_>, g: &mut G, reference: &HandleRef) {
             for line in lines {
                 let HandlerKind::Handle { path: "network.response", ref name } = line.kind else { continue };
                 let site = Site::Thing(thing, layer);
-                let mut scope = Scope { cx, g, site, event: None };
+                let mut scope = Scope { cx, g, site, event: None, tokens: Default::default() };
                 if scope.var(name).is_ok_and(|value| value == Value::Handle(reference.clone())) {
                     dispatch::run_value(scope.cx, scope.g, site, &line.value, Some(&payload));
                 }

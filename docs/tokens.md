@@ -6,7 +6,7 @@ scope: core
 
 # Design Tokens
 
-Son güncelleme: 2026-10-23 · Durum: dil, çözümleme ve seçenekler kısmen uygulandı; denetim, düzenleme, setler, DTCG aktarımı ve App arayüzü planlı
+Son güncelleme: 2026-10-24 · Durum: dil, denetim, çözümleme ve seçenekler uygulandı; düzenleme, setler, DTCG aktarımı ve App arayüzü planlı
 
 Bir tasarım değeri adı olan bir değişkene bağlanabilir: renk, boyut, kenarlık veya font gibi. Bu belge token modelini ve onaylı planı anlatır; tamamlanma kanıtı değildir. Yön [token kararındadır](decisions/design-tokens.md), bugünkü destek [kapsamdadır](engine-scope.md).
 
@@ -53,14 +53,16 @@ Bu bölüm yapılacak işi anlatır; bugün DTCG içe/dışa aktarımı yoktur. 
 ## Bugün uygulanan
 
 - `variables/*.dsn` collection'larının parse, yazım ve normal formu.
-- `var(c.e)` type kontrolü ve D1104.
-- Runtime'da mode'a göre çözümleme; canvas `scope.modes` dahil.
+- Variables dosyası denetimleri: D2201 (döngünün her entry'si), D2202–D2205, D2209; entry değerinde D2406 ve D1104.
+- `state.mode` uyarıları D2207 ve D2208; dependency'si olan package'ta üretilmez, çünkü vendor edilmiş axis'ler checker'da görünmez.
+- `var(c.e)` type kontrolü ve D1104; bir mode'daki değeri satırın aralığı dışında kalan `var()` D2108'dir ve seçeneklerde sunulmaz.
+- Runtime'da mode'a göre çözümleme; canvas `scope.modes` dahil. Bir thing'in kendi `state.mode`'undaki `var()` parent'ın mode'larında çözülür. `var()` döngüsü sonsuz özyinelemeye girmez: okuyan satır başarısız bir ifade gibi D2201 ile başarısız olur ([08](language/08-document-editor.md) §9.1).
 - Border ve typography composite record satırları; `list<Shadow>` shadow token'ları.
 - `options` ve `value-controls` içinde type'ı uyan token adayları.
 
 ## Eksik ve planlı
 
-1. **Denetim.** Variables dosyası denetimleri (D2201–D2205, D2209) ve `state.mode` uyarıları (D2207, D2208) kayıtlıdır ama üretilmez. Runtime'da `var()` döngü koruması yoktur.
+1. **Dependency axis'leri.** Checker vendor edilmiş collection'ları görmez; dependency'si olan package'ta D2207/D2208 bu yüzden üretilmez.
 2. **Düzenleme komutları.** Collection, entry ve mode yaratma, düzenleme ve yeniden adlandırma genel editor komutlarıyla gelir ([08](language/08-document-editor.md) §8).
 3. **Metadata ve gruplar.** Token açıklaması ve grupları.
 4. **Setler ve aralıklar.** Bir collection hangi ontology path'lerine hizmet ettiğini ve strict olup olmadığını kendi authored satırlarıyla söyler. Strict set bir property'yi kapsıyorsa seçenekler yalnız o token'ları sunar; literal değer tanı üretir. Template parametreleri bir collection'la veya aralıkla sınırlanabilir. Engine collection adına anlam vermez ve varsayılan katalog uydurmaz.

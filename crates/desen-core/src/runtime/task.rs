@@ -222,7 +222,14 @@ pub(crate) fn renames_for(cx: &mut Cx<'_>, g: &mut G, slot: SlotId) -> Vec<(Valu
     };
     let Some((parent, layer)) = s.lexical else { return Vec::new() };
     let Some(base) = path.first() else { return Vec::new() };
-    let cell = Scope { cx, g, site: super::world::Site::Thing(parent, layer), event: None }.find_var(base);
+    let cell = Scope {
+        cx,
+        g,
+        site: super::world::Site::Thing(parent, layer),
+        event: None,
+        tokens: Default::default(),
+    }
+    .find_var(base);
     let Some(cell) = cell else { return Vec::new() };
     cx.w.renames
         .iter()

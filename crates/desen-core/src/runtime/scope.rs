@@ -169,6 +169,18 @@ pub(crate) struct Scope<'s, 'a> {
     pub g: &'s mut G,
     pub site: Site,
     pub event: Option<&'s Payload>,
+    pub tokens: Tokens,
+}
+
+/// How one evaluation resolves its `var()`s (04 §7.2).
+#[derive(Debug, Default)]
+pub(crate) struct Tokens {
+    /// The entries whose values it is evaluating, innermost last: one met
+    /// again is a cycle (D2201, 02 §8.5 item 5), and the read fails.
+    resolving: Vec<(Rc<str>, Rc<str>)>,
+    /// It evaluates a thing's own `state.mode` line, whose `var()`s
+    /// resolve in the parent's modes (item 7).
+    pub parent_modes: bool,
 }
 
 impl Scope<'_, '_> {
@@ -534,9 +546,17 @@ impl Env for Scope<'_, '_> {
     }
 
     fn variable(&mut self, collection: &str, entry: &str) -> EvalResult<Value> {
-        let value = super::props::variable_value(self.cx, self.g, self.site, collection, entry)?;
+        if self.tokens.resolving.iter().any(|(c, e)| **c == *collection && **e == *entry) {
+            return Err(EvalError::new("D2201", format!("`var({collection}.{entry})` reaches itself.")));
+        }
+        let parent_modes = self.tokens.parent_modes;
+        let value =
+            super::props::variable_value(self.cx, self.g, self.site, collection, entry, parent_modes)?;
         let mut locals = crate::eval::Locals::new();
-        super::evaluate::value(&value, &mut locals, self)
+        self.tokens.resolving.push((Rc::from(collection), Rc::from(entry)));
+        let result = super::evaluate::value(&value, &mut locals, self);
+        self.tokens.resolving.pop();
+        result
     }
 
     fn capability(&mut self, thing: &Value, segments: &[Rc<str>]) -> EvalResult<(Value, usize)> {

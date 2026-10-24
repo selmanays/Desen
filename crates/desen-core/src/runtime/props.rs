@@ -85,7 +85,7 @@ pub(crate) fn eval_at(cx: &mut Cx<'_>, g: &mut G, site: Site, value: &Value) -> 
         return Ok(value.clone());
     }
     let mut locals = Locals::new();
-    let mut scope = Scope { cx, g, site, event: None };
+    let mut scope = Scope { cx, g, site, event: None, tokens: Default::default() };
     evaluate::value(value, &mut locals, &mut scope)
 }
 
@@ -161,6 +161,15 @@ fn line(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, layer: LayerKind, index: us
     let program = cx.w.program.clone();
     let site = Site::Thing(thing, layer);
     let line = layer_def(&program, cx, site).and_then(|l| l.props.get(index)).ok_or_else(missing)?;
+    if &*line.key == "state.mode" && matches!(line.value, Value::Expr(_)) {
+        // A thing's own `state.mode` resolves its `var()`s in its parent's
+        // modes (04 §7.2 item 7).
+        let mut locals = Locals::new();
+        let mut tokens = super::scope::Tokens::default();
+        tokens.parent_modes = true;
+        let mut scope = Scope { cx, g, site, event: None, tokens };
+        return evaluate::value(&line.value, &mut locals, &mut scope);
+    }
     eval_at(cx, g, site, &line.value)
 }
 
@@ -482,7 +491,13 @@ pub(crate) fn source_kind(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, leaf: Lea
     match winning_line(cx, g, thing, leaf) {
         None => BindSource::Uncontrolled,
         Some((layer, value)) => {
-            let scope = Scope { cx: &mut *cx, g: &mut *g, site: Site::Thing(thing, layer), event: None };
+            let scope = Scope {
+                cx: &mut *cx,
+                g: &mut *g,
+                site: Site::Thing(thing, layer),
+                event: None,
+                tokens: Default::default(),
+            };
             if super::actions::is_lvalue(&scope, &value) { BindSource::TwoWay } else { BindSource::OneWay }
         }
     }
@@ -510,8 +525,13 @@ pub(crate) fn winning_line(
                     .and_then(|d| d.layer.props.get(index))?;
                 let node = line_node(cx, g, thing, layer, index)?;
                 let two_way = bind && {
-                    let scope =
-                        Scope { cx: &mut *cx, g: &mut *g, site: Site::Thing(thing, layer), event: None };
+                    let scope = Scope {
+                        cx: &mut *cx,
+                        g: &mut *g,
+                        site: Site::Thing(thing, layer),
+                        event: None,
+                        tokens: Default::default(),
+                    };
                     super::actions::is_lvalue(&scope, &line.value)
                 };
                 match cx.read(g, node).map(|v| extract(line, &v, leaf)) {
@@ -607,7 +627,7 @@ fn hold(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, leaf: Leaf) {
         let Source::Line(layer, index) = *source else { return false };
         let line_def = if layer == LayerKind::Own { def } else { template.unwrap_or(def) };
         let Some(line) = program.def(line_def).and_then(|d| d.layer.props.get(index)) else { return false };
-        let scope = Scope { cx, g, site: Site::Thing(thing, layer), event: None };
+        let scope = Scope { cx, g, site: Site::Thing(thing, layer), event: None, tokens: Default::default() };
         super::actions::is_lvalue(&scope, &line.value)
     };
     if sources.is_empty() || sources.iter().any(|source| two_way(cx, g, source)) {
@@ -783,8 +803,14 @@ fn compute_effective(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, leaf: Leaf) ->
                         } else {
                             "responsive.preference.locale"
                         };
-                        Scope { cx, g, site: Site::Thing(thing, LayerKind::Own), event: None }
-                            .global_readout(path, Some(thing))?
+                        Scope {
+                            cx,
+                            g,
+                            site: Site::Thing(thing, LayerKind::Own),
+                            event: None,
+                            tokens: Default::default(),
+                        }
+                        .global_readout(path, Some(thing))?
                     }
                 }
             }
@@ -945,7 +971,7 @@ fn source(cx: &mut Cx<'_>, g: &mut G, slot: SlotId) -> EvalResult<Value> {
                 if let Some(name) = &repeat.index {
                     locals.bind(name.clone(), index.clone());
                 }
-                let mut scope = Scope { cx, g, site, event: None };
+                let mut scope = Scope { cx, g, site, event: None, tokens: Default::default() };
                 evaluate::value(expression, &mut locals, &mut scope)?
             }
             None if is_map => index.clone(),
@@ -997,7 +1023,7 @@ fn test(cx: &mut Cx<'_>, g: &mut G, watcher: WatcherId) -> EvalResult<Value> {
         return eval_at(cx, g, site, &value);
     }
     let mut locals = Locals::new();
-    let mut scope = Scope { cx, g, site, event: None };
+    let mut scope = Scope { cx, g, site, event: None, tokens: Default::default() };
     evaluate::test(&value, &mut locals, &mut scope).map(Value::Boolean)
 }
 
@@ -1114,13 +1140,15 @@ fn move_cell(cx: &mut Cx<'_>, g: &mut G, thing: ThingRef, leaf: Leaf) -> Option<
 }
 
 /// `var(c.e)` (04 §7.2): the entry's value in the effective mode of the
-/// site's thing for the collection's axis.
+/// site's thing for the collection's axis; with `parent_modes`, of its
+/// parent's (item 7), a root's being the canvas scope's.
 pub(crate) fn variable_value(
     cx: &mut Cx<'_>,
     g: &mut G,
     site: Site,
     collection: &str,
     entry: &str,
+    parent_modes: bool,
 ) -> EvalResult<Value> {
     let program = cx.w.program.clone();
     // A dependency's template reads its own collections (04 §7.1 item 2).
@@ -1138,12 +1166,19 @@ pub(crate) fn variable_value(
     match value {
         VariableValue::Single(v) => Ok(v.clone()),
         VariableValue::Modes(modes) => {
-            let owner = cx.w.site_thing(site).or_else(|| cx.w.site_parent(site));
+            let owner = if parent_modes {
+                cx.w.site_parent(site)
+            } else {
+                cx.w.site_thing(site).or_else(|| cx.w.site_parent(site))
+            };
             let mode = match (owner, &c.axis) {
                 (Some(owner), Some((axis, _))) => match effective(cx, g, owner, leaf!("state.mode"))? {
                     Value::Record(map) => map.get(axis).cloned(),
                     _ => None,
                 },
+                (None, Some((axis, _))) if parent_modes => {
+                    cx.w.canvas.as_ref().and_then(|canvas| canvas.modes.get(axis).cloned())
+                }
                 _ => None,
             };
             let chosen = mode

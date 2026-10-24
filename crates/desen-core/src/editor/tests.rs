@@ -338,6 +338,23 @@ fn tokens_are_offered_when_their_type_fits() {
     assert!(e.errors().is_empty());
 }
 
+/// schema/00 §15.4 item 2: a token whose value in some mode is outside the
+/// line's range is not offered; one in range in every mode is.
+#[test]
+fn tokens_outside_the_lines_range_in_some_mode_are_not_offered() {
+    let e = editor(&[
+        ("pages/home.dsn", "thing home\n"),
+        (
+            "variables/alpha.dsn",
+            "variables alpha: number\n  mode scheme: light | dark\n  soft\n    light: 0.5\n    dark: 2\n  full: 1\n",
+        ),
+    ]);
+    let e = select(&e, &home());
+    let labels = value_labels(&e, &home(), "existence.opacity");
+    assert!(labels.contains(&"var(alpha.full)".to_string()), "{labels:?}");
+    assert!(!labels.contains(&"var(alpha.soft)".to_string()), "{labels:?}");
+}
+
 #[test]
 fn free_inputs_read_literals_and_the_command_checks_the_range() {
     let e = editor(&[("pages/home.dsn", "thing home\n")]);

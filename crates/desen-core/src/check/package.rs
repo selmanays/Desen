@@ -237,6 +237,8 @@ fn check_prepared(
     model.contract_unparsed = unparsed.iter().any(|f| f == "contract.dsn");
     model.unparsed_pages =
         unparsed.iter().any(|path| matches!(FileKind::of_path(path), Some((FileKind::Page, _))));
+    model.variables_unparsed =
+        unparsed.iter().any(|path| matches!(FileKind::of_path(path), Some((FileKind::Variables, _))));
     model.unparsed_roots = unparsed
         .iter()
         .filter_map(|f| FileKind::of_path(f).filter(|(k, _)| *k == FileKind::Screen))
@@ -252,6 +254,7 @@ fn check_prepared(
     checker.typing = Some(Typing::default());
     checker.types_file(&docs);
     checker.contract_file();
+    checker.variables(&docs);
     checker.root_names();
     checker.page_placements();
     checker.manifest(order);

@@ -1009,6 +1009,77 @@ fn scope_modes_choose_token_values() {
     assert_eq!(property(&light, "appearance.fill.color"), Some(color(0x0D99FF)));
 }
 
+/// 04 §7.2 item 7: the `var()`s of a thing's own `state.mode` resolve in its
+/// parent's modes; the thing's other lines resolve in the modes it selects.
+#[test]
+fn a_things_own_state_mode_reads_tokens_in_its_parents_modes() {
+    let document = texts(&[
+        (
+            "variables/color.dsn",
+            "variables color: color\n  mode scheme: light | dark\n  primary\n    light: #0D99FF\n    dark: #0C8CE9\n",
+        ),
+        (
+            "variables/theme.dsn",
+            "variables theme: light | dark\n  mode brand: calm | loud\n  scheme\n    calm: light\n    loud: dark\n",
+        ),
+        (
+            "screens/home.dsn",
+            "thing home\n  state.mode: { brand: loud }\n\n  thing child\n    state.mode: { scheme: var(theme.scheme) }\n    \
+             appearance.fill.color: var(color.primary)\n",
+        ),
+    ]);
+    let root = expand(&document, "home", &scope());
+    assert_eq!(every_diagnostic(&root), Vec::<String>::new());
+    let child = node(&root, "pages/home.dsn#home/child");
+    let dark = crate::value::Color { r: 0x0C, g: 0x8C, b: 0xE9, a: 255 };
+    assert_eq!(property(&child, "appearance.fill.color"), Some(Value::Color(dark)));
+}
+
+/// 02 §8.5 item 5, 08 §9.1 items 4–5: a `var()` cycle (D2201) ends. The line
+/// that reads it fails with D2201 on its node and its leaf keeps the schema
+/// default. The case runs in a child process of this test binary: a
+/// resolution without end overflows the stack, which aborts that process
+/// instead of the whole test run.
+#[test]
+fn a_variable_cycle_fails_the_line_that_reads_it() {
+    const CASE: &str = "DESEN_TEST_VARIABLE_CYCLE_CASE";
+    if std::env::var_os(CASE).is_some() {
+        let document = texts(&[
+            ("variables/size.dsn", "variables size: number\n  a: var(size.b)\n  b: var(size.a)\n"),
+            (
+                "screens/home.dsn",
+                "thing home\n\n  thing text\n    content.text.value: \"a\"\n    content.text.size: var(size.a)\n",
+            ),
+        ]);
+        let root = expand(&document, "home", &scope());
+        let text_node = node(&root, "pages/home.dsn#home/text");
+        assert_eq!(property(&text_node, "content.text.size"), Some(Value::Number(14.0)));
+        assert!(
+            diagnostics(&text_node).iter().any(|d| d.starts_with("D2201")),
+            "{:?}",
+            diagnostics(&text_node)
+        );
+        return;
+    }
+    let name = concat!(module_path!(), "::a_variable_cycle_fails_the_line_that_reads_it");
+    let name = name.split_once("::").map_or(name, |(_, path)| path);
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", name, "--test-threads=1"])
+        .env(CASE, "1")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+        "the cyclic `var()` case did not pass: {:?}\n{}",
+        output.status,
+        String::from_utf8_lossy(&output.stderr)
+            .lines()
+            .filter(|l| !l.is_empty())
+            .collect::<Vec<_>>()
+            .join(" | ")
+    );
+}
+
 /// 08 §9.1 item 3, 07 §17: `responsive.*` reads `scope.environment` over
 /// DEFAULT_ENVIRONMENT; `now()` is `scope.now`.
 #[test]
