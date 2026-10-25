@@ -239,7 +239,7 @@ struct Layer {
 
 type Origins = BTreeMap<Vec<String>, BTreeSet<usize>>;
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 struct Resolved {
     tree: Json,
     owners: Origins,
@@ -251,6 +251,15 @@ impl Resolved {
     }
 
     fn merge(&mut self, overlay: Self, span: Span) -> Result<(), Finding> {
+        self.merge_with(overlay, span, &mut |_| {})
+    }
+
+    fn merge_with(
+        &mut self,
+        overlay: Self,
+        span: Span,
+        replaced: &mut impl FnMut(&[String]),
+    ) -> Result<(), Finding> {
         let mut pending = vec![(&self.tree, &overlay.tree)];
         while let Some((base, local)) = pending.pop() {
             if is_token(base, None) || is_token(local, None) {
@@ -275,6 +284,7 @@ impl Resolved {
         }
         merge(&mut self.tree, overlay.tree, &mut Vec::new(), None, &mut |path, _| {
             self.owners.retain(|p, _| !p.starts_with(path));
+            replaced(path);
         });
         self.owners.extend(overlay.owners);
         Ok(())
@@ -339,7 +349,7 @@ fn resolver_layers(
                 }
             }
         }
-        let resolved = resolve_sources(&ordered, out)?;
+        let resolved = resolve_sources(&ordered, out, outside)?;
         materialize(resolved, out, outside)
     };
     let default = resolve(&default_selection, out)?;
@@ -444,9 +454,17 @@ fn owned(node: &JsonNode) -> Json {
 }
 
 /// Expand after resolver ordering, retaining the winning modifier origins.
-/// An inherited value follows its base's origin and the extending group's
-/// origin, including a base supplied by a different set or modifier.
 fn materialize(raw: Resolved, out: &mut Out, outside: format::Outside<'_>) -> Option<Resolved> {
+    let mut budget = crate::eval::limits::COLLECTION_ENTRIES;
+    materialize_bounded(raw, out, outside, &mut budget)
+}
+
+fn materialize_bounded(
+    raw: Resolved,
+    out: &mut Out,
+    outside: format::Outside<'_>,
+    budget: &mut usize,
+) -> Option<Resolved> {
     let text = raw.tree.to_text();
     let node = match format::parse(&text) {
         Ok(node) => node,
@@ -455,19 +473,287 @@ fn materialize(raw: Resolved, out: &mut Out, outside: format::Outside<'_>) -> Op
             return None;
         }
     };
-    let read = format::read_groups(&node, outside);
-    let errors: Vec<Finding> = read.findings.iter().filter(|f| f.is_error()).cloned().collect();
+    let initial = format::read_structure(&node, None);
+    let errors: Vec<Finding> = initial.findings.iter().filter(|f| f.is_error()).cloned().collect();
     if !errors.is_empty() {
         out.findings(&errors, &text);
         return None;
     }
-    let mut budget = crate::eval::limits::COLLECTION_ENTRIES;
-    match extended(&read.document, &raw.owners, &mut budget) {
+    // The ordinary raw-group DAG retains its linear topological expansion.
+    // Only paths through inherited ancestors need effective-view passes.
+    if raw_targets(&initial.document) {
+        let read = format::read_groups(&node, outside);
+        let errors: Vec<Finding> = read.findings.iter().filter(|f| f.is_error()).cloned().collect();
+        if !errors.is_empty() {
+            out.findings(&errors, &text);
+            return None;
+        }
+        return match extended(&read.document, &raw.owners, budget) {
+            Ok(resolved) => Some(resolved),
+            Err(f) => {
+                out.errors.push(f.diagnostic(&text, &out.file));
+                None
+            }
+        };
+    }
+    match effective(&raw, &node, &initial.document, budget) {
         Ok(resolved) => Some(resolved),
-        Err(f) => {
-            out.errors.push(f.diagnostic(&text, &out.file));
+        Err(findings) => {
+            out.findings(&findings, &text);
             None
         }
+    }
+}
+
+type GroupOrigins = BTreeMap<Vec<String>, BTreeSet<Vec<String>>>;
+
+/// A view's group provenance is independent of the reader's transient
+/// GroupIds. Paths identify the frozen written declarations.
+#[derive(Clone, PartialEq)]
+struct Expanded {
+    value: Resolved,
+    groups: GroupOrigins,
+}
+
+impl Expanded {
+    fn merge(&mut self, overlay: Self, span: Span) -> Result<(), Finding> {
+        self.value.merge_with(overlay.value, span, &mut |path| {
+            self.groups.retain(|p, _| !p.starts_with(path));
+        })?;
+        for (path, origins) in overlay.groups {
+            self.groups.entry(path).or_default().extend(origins);
+        }
+        Ok(())
+    }
+
+    fn view(&self, path: &[String], span: Span, budget: &mut usize) -> Result<Self, Finding> {
+        let tree = path
+            .iter()
+            .try_fold(&self.value.tree, |node, name| node.get(name))
+            .ok_or_else(|| Finding::new(REFERENCE, "The group view is missing.", span))?;
+        let under = |p: &&Vec<String>| p.starts_with(path);
+        let owners: Origins = self
+            .value
+            .owners
+            .range(path.to_vec()..)
+            .take_while(|(p, _)| under(p))
+            .map(|(p, ids)| (p[path.len()..].to_vec(), ids.clone()))
+            .collect();
+        let groups: GroupOrigins = self
+            .groups
+            .range(path.to_vec()..)
+            .take_while(|(p, _)| under(p))
+            .map(|(p, ids)| (p[path.len()..].to_vec(), ids.clone()))
+            .collect();
+        let cost = json_cost(tree, span)?
+            .saturating_add(owners.values().map(BTreeSet::len).sum::<usize>())
+            .saturating_add(groups.values().map(BTreeSet::len).sum::<usize>());
+        spend(budget, cost, span)?;
+        Ok(Self { value: Resolved { tree: tree.clone(), owners }, groups })
+    }
+}
+
+/// An exact written target has no inherited ancestor contribution.
+fn raw_targets(doc: &format::Document<'_>) -> bool {
+    let groups: BTreeMap<&[String], &format::Group<'_>> =
+        doc.groups.iter().map(|g| (g.path.as_slice(), g)).collect();
+    let spans: BTreeMap<Span, &[String]> = doc.groups.iter().map(|g| (g.span, g.path.as_slice())).collect();
+    for group in &doc.groups {
+        let Some(reference) = &group.extends else { continue };
+        let Some(path) = group_target(reference, doc.root, &groups, &spans) else { return false };
+        for length in 1..path.len() {
+            if groups.get(&path[..length]).is_some_and(|g| g.extends.is_some()) {
+                return false;
+            }
+        }
+    }
+    // A pure `$ref` may become a group once an inherited path exists.
+    !doc.tokens.iter().any(|t| matches!(&t.raw, Some(format::Raw::Ref(Reference::Pointer { pointer, .. })) if pointer.resolve(doc.root).is_none()))
+}
+
+fn group_target<'a>(
+    reference: &Reference,
+    root: &JsonNode,
+    groups: &BTreeMap<&'a [String], &format::Group<'_>>,
+    spans: &BTreeMap<Span, &'a [String]>,
+) -> Option<&'a [String]> {
+    match reference {
+        Reference::Alias { path, .. } => groups.get_key_value(path.as_slice()).map(|(path, _)| *path),
+        Reference::Pointer { pointer, .. } => pointer.resolve(root).and_then(|n| spans.get(&n.span)).copied(),
+    }
+}
+
+/// Rebuild from the frozen declarations, never from an already overridden
+/// output. A later parent merge can therefore change a referenced child
+/// view without permanently discarding the parent's contribution.
+fn effective(
+    raw: &Resolved,
+    node: &JsonNode,
+    initial: &format::Document<'_>,
+    budget: &mut usize,
+) -> Result<Resolved, Vec<Finding>> {
+    let mut previous = Expanded {
+        value: raw.clone(),
+        groups: initial.groups.iter().map(|g| (g.path.clone(), BTreeSet::from([g.path.clone()]))).collect(),
+    };
+    let mut references = BTreeSet::new();
+    let mut stack = vec![node];
+    while let Some(node) = stack.pop() {
+        if let Some(reference) = node.get("$ref").and_then(JsonNode::as_str) {
+            references.insert(reference.to_string());
+        }
+        if let Some(members) = node.members() {
+            stack.extend(members.iter().map(|m| &m.value));
+        }
+    }
+    let mut previous_classes = format::reference_classes(node, &references);
+    loop {
+        let text = previous.value.tree.to_text();
+        let root = format::parse(&text).map_err(|f| vec![f])?;
+        let classes = format::reference_classes(&root, &references);
+        let source = format::read_structure(node, Some(&classes));
+        let errors: Vec<Finding> = source.findings.iter().filter(|f| f.is_error()).cloned().collect();
+        if !errors.is_empty() {
+            return Err(errors);
+        }
+        let current = format::read_structure(&root, None);
+        let groups: BTreeMap<&[String], &format::Group<'_>> =
+            current.document.groups.iter().map(|g| (g.path.as_slice(), g)).collect();
+        let spans: BTreeMap<Span, &[String]> =
+            current.document.groups.iter().map(|g| (g.span, g.path.as_slice())).collect();
+        let mut targets = Vec::new();
+        let mut cycles = Vec::new();
+        for group in &source.document.groups {
+            let target = group
+                .extends
+                .as_ref()
+                .filter(|_| !group.path.is_empty())
+                .and_then(|r| group_target(r, &root, &groups, &spans));
+            if let Some(target) = target
+                && previous
+                    .groups
+                    .range(target.to_vec()..)
+                    .take_while(|(p, _)| p.starts_with(target))
+                    .any(|(_, origins)| origins.contains(&group.path))
+            {
+                cycles.push(Finding::new(
+                    REFERENCE,
+                    format!("`{}` contains itself through inheritance.", group.path.join(".")),
+                    group.name_span,
+                ));
+            }
+            targets.push(target);
+        }
+        if !cycles.is_empty() {
+            return Err(cycles);
+        }
+        let mut pending = Vec::new();
+        let mut done: Vec<Option<Expanded>> = vec![None; source.document.groups.len()];
+        for index in (0..source.document.groups.len()).rev() {
+            let group = &source.document.groups[index];
+            let target = targets[index];
+            let mut result = match target {
+                Some(path) => previous.view(path, group.name_span, budget).map_err(|f| vec![f])?,
+                None => {
+                    Expanded { value: Resolved::plain(Json::Object(Vec::new())), groups: BTreeMap::new() }
+                }
+            };
+            if let Some(reference) = group.extends.as_ref().filter(|_| !group.path.is_empty()) {
+                if target.is_none() {
+                    pending.push(Finding::new(
+                        REFERENCE,
+                        format!("`{}` names no resolved group.", reference.text()),
+                        reference.span(),
+                    ));
+                } else {
+                    let inherited: BTreeSet<usize> = ["$extends", "$ref"]
+                        .iter()
+                        .flat_map(|key| {
+                            let mut path = group.path.clone();
+                            path.push((*key).to_string());
+                            raw.owners.get(&path).into_iter().flatten().copied()
+                        })
+                        .collect();
+                    for owners in result.value.owners.values_mut() {
+                        owners.extend(&inherited);
+                    }
+                }
+            }
+            let written = member_at(node, &group.path).ok_or_else(|| {
+                vec![Finding::new(REFERENCE, "A written group is missing.", group.name_span)]
+            })?;
+            let mut members = Vec::new();
+            let mut local_owners = Origins::new();
+            let mut local_groups = GroupOrigins::from([(Vec::new(), BTreeSet::from([group.path.clone()]))]);
+            for m in written.members().unwrap_or_default() {
+                if target.is_some() && matches!(m.name.as_str(), "$extends" | "$ref") {
+                    continue;
+                }
+                let value = match group.children.iter().find(|(n, _)| *n == m.name).map(|(_, c)| *c) {
+                    Some(Child::Group(child)) => {
+                        let child = done[child.0].take().ok_or_else(|| {
+                            vec![Finding::new(REFERENCE, "A child group is missing.", group.name_span)]
+                        })?;
+                        for (path, owners) in child.value.owners {
+                            let mut full = vec![m.name.clone()];
+                            full.extend(path);
+                            local_owners.insert(full, owners);
+                        }
+                        for (path, origins) in child.groups {
+                            let mut full = vec![m.name.clone()];
+                            full.extend(path);
+                            local_groups.insert(full, origins);
+                        }
+                        child.value.tree
+                    }
+                    child => {
+                        spend(budget, node_cost(&m.value), group.name_span).map_err(|f| vec![f])?;
+                        if let Some(Child::Token(token)) = child
+                            && let Some(token) = source.document.token(token)
+                        {
+                            local_owners.insert(
+                                vec![m.name.clone()],
+                                raw.owners.get(&token.path).cloned().unwrap_or_default(),
+                            );
+                        }
+                        owned(&m.value)
+                    }
+                };
+                members.push((m.name.clone(), value));
+            }
+            result
+                .merge(
+                    Expanded {
+                        value: Resolved { tree: Json::Object(members), owners: local_owners },
+                        groups: local_groups,
+                    },
+                    group.name_span,
+                )
+                .map_err(|f| vec![f])?;
+            json_cost(&result.value.tree, group.name_span).map_err(|f| vec![f])?;
+            done[index] = Some(result);
+        }
+        let next = done[0]
+            .take()
+            .ok_or_else(|| vec![Finding::new(REFERENCE, "No root group can be materialized.", node.span)])?;
+        // A merge must satisfy every original constraint contributing at
+        // that group, including constraints hidden by an earlier overlay.
+        for origins in next.groups.values() {
+            let constraints: BTreeSet<&str> =
+                origins.iter().filter_map(|p| member_at(node, p)?.get("$type")?.as_str()).collect();
+            if constraints.len() > 1 {
+                return Err(vec![Finding::new(
+                    REFERENCE,
+                    "Local and inherited group type constraints conflict (§6.7.3).",
+                    node.span,
+                )]);
+            }
+        }
+        if next == previous && classes == previous_classes {
+            return if pending.is_empty() { Ok(next.value) } else { Err(pending) };
+        }
+        previous = next;
+        previous_classes = classes;
     }
 }
 
@@ -613,7 +899,11 @@ fn json_cost(root: &Json, span: Span) -> Result<usize, Finding> {
 /// Group/token reference classes depend on the complete ordered result.
 /// Rebuild from the original sources until target classes stabilize; a
 /// provisional merge's diagnostics are never the final acceptance gate.
-fn resolve_sources(sources: &[(Option<usize>, Json)], out: &mut Out) -> Option<Resolved> {
+fn resolve_sources(
+    sources: &[(Option<usize>, Json)],
+    out: &mut Out,
+    outside: format::Outside<'_>,
+) -> Option<Resolved> {
     let mut references = BTreeSet::new();
     let mut cost = 0usize;
     for (_, source) in sources {
@@ -669,7 +959,27 @@ fn resolve_sources(sources: &[(Option<usize>, Json)], out: &mut Out) -> Option<R
                 return None;
             }
         };
-        let next = format::reference_classes(&node, &references);
+        // A source pointer can name an inherited group that is not yet
+        // written at that path. Classify against its effective view before
+        // deciding whether a later source replaces the whole ref object.
+        // Provisional expansion errors never become acceptance or diagnostics:
+        // the stabilized ordered source is materialized and checked below.
+        let mut provisional =
+            Out { file: out.file.clone(), text: text.clone(), errors: Vec::new(), warnings: Vec::new() };
+        let unresolved = references
+            .iter()
+            .any(|text| super::ref_pointer(text).ok().is_some_and(|p| p.resolve(&node).is_none()));
+        let expanded = if unresolved {
+            materialize_bounded(resolved.clone(), &mut provisional, outside, &mut budget)
+                .and_then(|r| format::parse(&r.tree.to_text()).ok())
+        } else {
+            None
+        };
+        if provisional.errors.iter().any(|d| d.code == UNREPRESENTED_STRUCTURE) {
+            out.errors.extend(provisional.errors);
+            return None;
+        }
+        let next = format::reference_classes(expanded.as_ref().unwrap_or(&node), &references);
         if next == classes {
             return Some(resolved);
         }

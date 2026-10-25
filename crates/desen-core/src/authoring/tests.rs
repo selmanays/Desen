@@ -4335,3 +4335,72 @@ fn dtcg_remainder_dependency_font() {
     let applied = apply_proposal(&mut session, &preview);
     assert_eq!(source(result(&applied), "variables/font.dsn"), "variables font: font\n  body: ui::serif\n");
 }
+
+#[test]
+fn dtcg_materializes_effective_group_reference_views() {
+    for file in [
+        r#"{"base":{"child":{"$type":"number","n":{"$value":1},"m":{"$value":2}}},"other":{"$extends":"{derived.child}"},"derived":{"$extends":"{base}"}}"#,
+        r##"{"base":{"child":{"$type":"number","n":{"$value":1},"m":{"$value":2}}},"other":{"$ref":"#/derived/child"},"derived":{"$extends":"{base}"}}"##,
+    ] {
+        let mut session = Session::new();
+        result(&open(&mut session, Vec::new()));
+        let proposal = tokens_import(&mut session, vec![("x.json", text(file))], "tokens", "x.json");
+        let preview = result(&proposal).clone();
+        let applied = apply_proposal(&mut session, &preview);
+        assert_eq!(
+            source(result(&applied), "variables/other.dsn"),
+            "variables other: number\n  n: 1\n  m: 2\n"
+        );
+    }
+    let file = r#"{"base":{"child":{"$type":"number","n":{"$value":1},"m":{"$value":2}}},"derived":{"$extends":"{base}","child":{"n":{"$value":3}}},"other":{"$extends":"{derived.child}"}}"#;
+    let mut session = Session::new();
+    result(&open(&mut session, Vec::new()));
+    let proposal = tokens_import(&mut session, vec![("x.json", text(file))], "tokens", "x.json");
+    let preview = result(&proposal).clone();
+    let applied = apply_proposal(&mut session, &preview);
+    assert_eq!(source(result(&applied), "variables/other.dsn"), "variables other: number\n  n: 3\n  m: 2\n");
+
+    let file = r#"{"a":{"$extends":"{a.child}","child":{"$type":"number","n":{"$value":1}}}}"#;
+    let mut session = Session::new();
+    result(&open(&mut session, Vec::new()));
+    let proposal = tokens_import(&mut session, vec![("x.json", text(file))], "tokens", "x.json");
+    let preview = result(&proposal).clone();
+    let applied = apply_proposal(&mut session, &preview);
+    assert_eq!(source(result(&applied), "variables/a.dsn"), "variables a: number\n  n: 1\n  child.n: 1\n");
+
+    let resolver = r##"{"version":"2025.10","sets":{"base":{"sources":[{"base":{"child":{"$type":"number","n":{"$value":1},"m":{"$value":2}}},"derived":{"$extends":"{base}","child":{"n":{"$value":3}}},"other":{"$extends":"{derived.child}"}}]}},"modifiers":{"theme":{"default":"light","contexts":{"light":[{"base":{"child":{"m":{"$value":4}}}}],"dark":[{"base":{"child":{"m":{"$value":5}}}}]}}},"resolutionOrder":[{"$ref":"#/sets/base"},{"$ref":"#/modifiers/theme"}]}"##;
+    let mut session = Session::new();
+    result(&open(&mut session, Vec::new()));
+    let proposal =
+        tokens_import(&mut session, vec![("x.resolver.json", text(resolver))], "resolver", "x.resolver.json");
+    let preview = result(&proposal).clone();
+    let applied = apply_proposal(&mut session, &preview);
+    assert_eq!(
+        source(result(&applied), "variables/other.dsn"),
+        "variables other: number\n  mode theme: light | dark\n  n: 3\n  m\n    light: 4\n    dark: 5\n"
+    );
+
+    for file in [
+        r#"{"a":{"$extends":"{b}"},"b":{"$extends":"{a}"}}"#,
+        r#"{"base":{"child":{"$extends":"{other}"}},"derived":{"$extends":"{base}"},"other":{"$extends":"{derived.child}"}}"#,
+    ] {
+        let mut session = Session::new();
+        result(&open(&mut session, Vec::new()));
+        let revision = session.revision();
+        let refused = tokens_import(&mut session, vec![("cycle.json", text(file))], "tokens", "cycle.json");
+        assert!(refusal_codes(&refused).iter().any(|code| code == "D4604"), "{}", refused.to_text());
+        assert_eq!(session.revision(), revision);
+    }
+}
+
+#[test]
+fn dtcg_resolver_preserves_a_virtual_group_reference_before_source_overrides() {
+    let resolver = r##"{"version":"2025.10","sets":{"base":{"sources":[{"base":{"child":{"$type":"number","n":{"$value":1},"m":{"$value":2}}},"derived":{"$extends":"{base}"},"other":{"$ref":"#/derived/child"}},{"other":{"n":{"$type":"number","$value":3}}}]}},"resolutionOrder":[{"$ref":"#/sets/base"}]}"##;
+    let mut session = Session::new();
+    result(&open(&mut session, Vec::new()));
+    let proposal =
+        tokens_import(&mut session, vec![("x.resolver.json", text(resolver))], "resolver", "x.resolver.json");
+    let preview = result(&proposal).clone();
+    let applied = apply_proposal(&mut session, &preview);
+    assert_eq!(source(result(&applied), "variables/other.dsn"), "variables other: number\n  n: 3\n  m: 2\n");
+}

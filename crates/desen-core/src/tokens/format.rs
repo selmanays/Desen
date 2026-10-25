@@ -399,30 +399,48 @@ pub(super) fn read_groups<'j>(root: &'j JsonNode, outside: Outside<'_>) -> Read<
 }
 
 fn read_parts<'j>(root: &'j JsonNode, outside: Outside<'_>, values: bool) -> Read<'j> {
+    let mut read = read_structure(root, None);
+    if !read.document.groups.is_empty() {
+        if values {
+            Linker::run(&mut read.document, &mut read.findings, outside);
+        } else {
+            Linker::groups(&mut read.document, &mut read.findings, outside);
+        }
+    }
+    read
+}
+
+/// Unlinked written groups, with pure `$ref` objects classified against
+/// the previous effective tree during inheritance materialization.
+pub(super) fn read_structure<'j>(
+    root: &'j JsonNode,
+    references: Option<&BTreeMap<String, bool>>,
+) -> Read<'j> {
     let mut findings = Vec::new();
     repeated_names(root, &mut findings);
-    let mut builder = Builder {
-        classes: classify_refs(root),
-        schema: None,
-        groups: Vec::new(),
-        tokens: Vec::new(),
-        findings,
-    };
+    let mut classes = classify_refs(root);
+    if let Some(references) = references {
+        let mut stack = vec![root];
+        while let Some(node) = stack.pop() {
+            if let Some(class) = classes.get_mut(&node.span)
+                && let Some(reference) = node.get("$ref").and_then(JsonNode::as_str)
+                && let Some(known) = references.get(reference)
+            {
+                *class = *known;
+            }
+            if let Some(members) = node.members() {
+                stack.extend(members.iter().map(|m| &m.value));
+            }
+        }
+    }
+    let mut builder = Builder { classes, schema: None, groups: Vec::new(), tokens: Vec::new(), findings };
     if root.members().is_some() {
         builder.group(root, None, Vec::new(), root.span);
     } else {
         builder.refuse(STRUCTURE, "A token file is a JSON object: its root group (§6).", root.span);
     }
-    let Builder { schema, groups, tokens, mut findings, .. } = builder;
-    let mut document = Document { root, schema, groups, tokens };
-    if !document.groups.is_empty() {
-        if values {
-            Linker::run(&mut document, &mut findings, outside);
-        } else {
-            Linker::groups(&mut document, &mut findings, outside);
-        }
-    }
-    Read { document, findings }
+    let Builder { schema, groups, tokens, findings, .. } = builder;
+    Read { document: Document { root, schema, groups, tokens }, findings }
 }
 
 /// The target classes of the original source pointers in a provisional
