@@ -828,6 +828,8 @@ fn a_catalog_operation_deadline_is_timeout_and_releases_the_private_process() {
     policy.operation_timeout = Duration::from_millis(250);
     let fixture = Fixture::with_limits("status-block", policy);
     let connection = fixture.connected();
+    // Consume the one-use login handoff before blocking a fresh discovery.
+    assert_eq!(fixture.adapter.connections(OWNER).unwrap().len(), 1);
     let block = fixture.adapter.0.config.root.join("profiles").join(&connection).join("config/block-status");
     fs::write(&block, b"").unwrap();
     let failure = fixture.adapter.connections(OWNER).unwrap_err();
@@ -902,6 +904,52 @@ fn blocked_generation_distinguishes_local_cancellation_and_lease_expiry_from_aut
     }
 }
 
+fn operations(fixture: &Fixture, connection: &str) -> Vec<String> {
+    fs::read_to_string(
+        fixture.adapter.0.config.root.join("profiles").join(connection).join("config/operations"),
+    )
+    .unwrap()
+    .lines()
+    .map(str::to_owned)
+    .collect()
+}
+
+#[test]
+fn login_catalog_is_handed_to_the_first_read_once_without_repeating_provider_io() {
+    let fixture = Fixture::new("success");
+    let connection = fixture.connected();
+    let before = operations(&fixture, &connection);
+    assert_eq!(before, ["status", "initialize"]);
+    let first = fixture.adapter.connections(OWNER).unwrap();
+    assert_eq!(first.len(), 1);
+    assert_eq!(first[0].models[0].id, "fixture-discovered-model");
+    assert_eq!(operations(&fixture, &connection), before, "login already read this exact catalog");
+    fixture.adapter.connections(OWNER).unwrap();
+    assert_eq!(operations(&fixture, &connection).len(), before.len() + 2, "only the first read may reuse it");
+}
+
+#[test]
+fn admission_and_worker_reuse_the_same_ready_conversation_without_restarting_discovery() {
+    let mut policy = limits();
+    policy.processes = 1;
+    let fixture = Fixture::with_limits("success", policy);
+    let connection = fixture.connected();
+    let mut transport = fixture.adapter.transport(OWNER, &connection).unwrap();
+    let jobs = Jobs::new(Limits { jobs: 2, jobs_per_scope: 2, steps: 32, bytes: 2 << 20 }).unwrap();
+    let scope = Scope::authenticated(OWNER, "editor").unwrap();
+    let queued = jobs.start(&scope, request(&connection), &mut *transport).unwrap();
+    let admitted = operations(&fixture, &connection);
+    assert_eq!(fixture.adapter.0.processes.load(Ordering::Acquire), 1);
+    let status = jobs.run(&scope, &queued.id, "human-1", &mut *transport).unwrap();
+    assert_eq!(status.phase, Phase::Completed, "{status:?}");
+    assert_eq!(
+        operations(&fixture, &connection),
+        admitted,
+        "worker must use the conversation admission readied"
+    );
+    assert_eq!(fixture.adapter.0.processes.load(Ordering::Acquire), 0);
+}
+
 // This is a fake executable, not a provider call. It implements only the
 // public CLI/SDK messages exercised by each test and records no real secrets.
 const SCRIPT: &str = r##"#!/bin/sh
@@ -925,6 +973,7 @@ case "$1 $2" in
     : > "$CLAUDE_CONFIG_DIR/fixture-ready"
     exit 0 ;;
   'auth status')
+    printf 'status\n' >> "$CLAUDE_CONFIG_DIR/operations"
     [ -f "$CLAUDE_CONFIG_DIR/fixture-ready" ] || exit 1
     if [ "$mode" = status-block ] && [ -f "$CLAUDE_CONFIG_DIR/block-status" ]; then
       while :; do /bin/sleep 1; done
@@ -952,6 +1001,7 @@ if [ "$mode" = prompt-boundary ] || [ "$mode" = scope-http ]; then
   printf '%s\0' "$@" > "$CLAUDE_CONFIG_DIR/$capture"
 fi
 IFS= read -r initialize || exit 1
+printf 'initialize\n' >> "$CLAUDE_CONFIG_DIR/operations"
 id=$(printf '%s' "$initialize" | /usr/bin/sed -n 's/.*"request_id":"\([^"]*\)".*/\1/p')
 models='"models":[{"value":"fixture-discovered-model","displayName":"Fixture discovered model"}]'
 if [ "$mode" = missing-models ]; then models='"commands":[]'; fi

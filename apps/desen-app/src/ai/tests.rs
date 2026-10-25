@@ -9,6 +9,96 @@ const MANIFEST: &str =
     "desen 1\n\npackage acme/ai-test\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: home\n";
 const PAGE: &str = "page home\nthing home\n  geometry.size.width: 320\n  geometry.size.height: 240\n  structure.screen: true\n\n  // Keep the human note.\n  thing label\n    content.text.value: \"Before\"\n";
 
+struct CatalogFixture {
+    provider: Provider,
+    entered: Option<mpsc::Sender<()>>,
+    release: Option<Mutex<mpsc::Receiver<()>>>,
+    fail: bool,
+}
+
+impl http::Factory for CatalogFixture {
+    fn providers(&self, _: &str) -> Result<Vec<http::ProviderStatus>, Failure> {
+        Ok(Vec::new())
+    }
+    fn transport(&self, _: &str, _: &str) -> Result<Box<dyn Transport + Send>, Failure> {
+        Err(Failure::new(FailureKind::Unconfigured))
+    }
+    fn connections(&self, _: &str) -> Result<Vec<http::Connection>, Failure> {
+        if let Some(entered) = &self.entered {
+            entered.send(()).unwrap();
+        }
+        if let Some(release) = &self.release {
+            release.lock().unwrap().recv().unwrap();
+        }
+        if self.fail {
+            return Err(Failure::new(FailureKind::Unavailable));
+        }
+        Ok(vec![http::Connection {
+            revoked: None,
+            id: format!("{:?}-fixture", self.provider),
+            label: "Fixture account".into(),
+            provider: self.provider,
+            models: vec![http::Model { id: "actual-model".into(), label: "Actual model".into() }],
+        }])
+    }
+}
+
+#[test]
+fn provider_catalogs_are_requested_in_parallel() {
+    use http::Factory;
+    let (first_tx, first_rx) = mpsc::channel();
+    let (second_tx, second_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let providers = providers::Providers::new(
+        Some(Arc::new(CatalogFixture {
+            provider: Provider::ChatGpt,
+            entered: Some(first_tx),
+            release: Some(Mutex::new(release_rx)),
+            fail: false,
+        })),
+        Some(Arc::new(CatalogFixture {
+            provider: Provider::Claude,
+            entered: Some(second_tx),
+            release: None,
+            fail: false,
+        })),
+    );
+    let query = std::thread::spawn(move || providers.connections("account"));
+    first_rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+    let overlapped = second_rx.recv_timeout(std::time::Duration::from_millis(500)).is_ok();
+    release_tx.send(()).unwrap();
+    let rows = query.join().unwrap().unwrap();
+    assert_eq!(rows.len(), 2);
+    assert!(overlapped, "the second catalog must enter while the first is blocked");
+    assert_eq!(rows[0].provider, Provider::ChatGpt);
+    assert_eq!(rows[1].provider, Provider::Claude);
+}
+
+#[test]
+fn unavailable_provider_catalog_does_not_hide_healthy_models() {
+    use http::Factory;
+    let providers = providers::Providers::new(
+        Some(Arc::new(CatalogFixture {
+            provider: Provider::ChatGpt,
+            entered: None,
+            release: None,
+            fail: true,
+        })),
+        Some(Arc::new(CatalogFixture {
+            provider: Provider::Claude,
+            entered: None,
+            release: None,
+            fail: false,
+        })),
+    );
+    let result = providers.connections("account");
+    assert!(result.is_ok(), "an unavailable provider must not discard a healthy catalog: {result:?}");
+    let rows = result.unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].provider, Provider::Claude);
+    assert_eq!(rows[0].models[0].id, "actual-model");
+}
+
 fn jobs() -> Jobs {
     Jobs::new(Limits { jobs: 4, jobs_per_scope: 2, steps: 32, bytes: 2 << 20 }).unwrap()
 }

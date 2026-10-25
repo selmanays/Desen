@@ -77,6 +77,7 @@ impl Factory for TestFactory {
             .iter()
             .filter(|(_, entry)| entry.context.account == account && entry.phase == LoginPhase::Connected)
             .map(|(id, _)| Connection {
+                revoked: None,
                 id: id.clone(),
                 label: "Fixture account".into(),
                 provider: Provider::ChatGpt,

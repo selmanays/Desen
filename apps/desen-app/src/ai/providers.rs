@@ -78,11 +78,42 @@ impl Factory for Providers {
     }
 
     fn connections(&self, account: &str) -> Result<Vec<Connection>, Failure> {
-        let mut result = Vec::new();
-        for adapter in [&self.chatgpt, &self.claude].into_iter().flatten() {
-            result.extend(adapter.connections(account)?);
-        }
-        Ok(result)
+        std::thread::scope(|threads| {
+            let pending: Vec<_> = [(Provider::ChatGpt, &self.chatgpt), (Provider::Claude, &self.claude)]
+                .into_iter()
+                .filter_map(|(provider, adapter)| {
+                    adapter
+                        .as_ref()
+                        .map(|adapter| (provider, threads.spawn(move || adapter.connections(account))))
+                })
+                .collect();
+            let mut result = Vec::new();
+            let mut failure = None;
+            let mut available = pending.is_empty();
+            for (provider, pending) in pending {
+                let rows = pending.join().unwrap_or_else(|_| Err(Failure::new(FailureKind::Unavailable)));
+                match rows {
+                    Ok(rows)
+                        if rows.iter().all(|row| row.provider == provider)
+                            && super::http::connections_json(rows.clone(), usize::MAX).is_ok() =>
+                    {
+                        available = true;
+                        result.extend(rows);
+                    }
+                    Ok(_) => {
+                        failure.get_or_insert_with(|| Failure::new(FailureKind::MalformedResponse));
+                    }
+                    Err(error) => {
+                        failure.get_or_insert(error);
+                    }
+                }
+            }
+            if available {
+                Ok(result)
+            } else {
+                Err(failure.unwrap_or_else(|| Failure::new(FailureKind::Unavailable)))
+            }
+        })
     }
 
     fn transport(&self, account: &str, connection: &str) -> Result<Box<dyn Transport + Send>, Failure> {

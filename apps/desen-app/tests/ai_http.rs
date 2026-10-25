@@ -143,6 +143,7 @@ impl Factory for TestFactory {
             return Ok(catalog.clone());
         }
         Ok(vec![Connection {
+            revoked: None,
             id: connection_for(account),
             label: "Fixture subscription".into(),
             provider: Provider::ChatGpt,
@@ -1188,6 +1189,7 @@ fn ai_connections_unconfigured_and_malformed_host_catalogs_are_explicit_failures
     assert_eq!(field(&value(&reply), "kind"), "unconfigured");
     let fixture = Fixture::new(false);
     let connection = Connection {
+        revoked: None,
         id: connection_for(&fixture.account),
         label: "do-not-echo-host-response".into(),
         provider: Provider::ChatGpt,
@@ -1210,6 +1212,7 @@ fn ai_connections_unconfigured_and_malformed_host_catalogs_are_explicit_failures
 fn ai_catalog_encoded_budget_and_generation_authorization_are_independent() {
     let fixture = Fixture::configured(false, false, 512);
     *fixture.control.catalog.lock().unwrap() = Some(vec![Connection {
+        revoked: None,
         id: "connection".into(),
         label: "\"".repeat(512),
         provider: Provider::Claude,
@@ -1221,6 +1224,7 @@ fn ai_catalog_encoded_budget_and_generation_authorization_are_independent() {
     assert_eq!(field(&value(&reply), "kind"), "resource-limit");
     let fixture = Fixture::new(false);
     *fixture.control.catalog.lock().unwrap() = Some(vec![Connection {
+        revoked: None,
         id: connection_for(&fixture.account),
         label: "Fixture subscription".into(),
         provider: Provider::ChatGpt,

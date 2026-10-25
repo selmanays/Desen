@@ -71,6 +71,12 @@ struct State {
 struct Record {
     id: String,
     revoked: Arc<AtomicBool>,
+    initial_catalog: Mutex<Option<Catalog>>,
+}
+struct Catalog {
+    label: String,
+    models: Vec<super::http::Model>,
+    deadline: Instant,
 }
 struct Flow {
     context: AuthContext,
@@ -184,7 +190,11 @@ impl ClaudeCode {
             crate::storage::existing_directory(&profile).map_err(|_| unavailable())?;
             state.connections.insert(
                 id.into(),
-                Arc::new(Record { id: id.into(), revoked: Arc::new(AtomicBool::new(false)) }),
+                Arc::new(Record {
+                    id: id.into(),
+                    revoked: Arc::new(AtomicBool::new(false)),
+                    initial_catalog: Mutex::new(None),
+                }),
             );
         }
         Ok(Self(Arc::new(Inner {
@@ -235,6 +245,19 @@ impl Factory for ClaudeCode {
         records
             .into_iter()
             .map(|record| {
+                let catalog = record.initial_catalog.lock().map_err(|_| unavailable())?.take();
+                if let Some(catalog) = catalog.filter(|catalog| Instant::now() < catalog.deadline) {
+                    if record.revoked.load(Ordering::Acquire) {
+                        return Err(Failure::new(FailureKind::Missing));
+                    }
+                    return Ok(Connection {
+                        id: record.id.clone(),
+                        label: catalog.label,
+                        provider: Provider::Claude,
+                        models: catalog.models,
+                        revoked: Some(record.revoked.clone()),
+                    });
+                }
                 let stop = connection_stop(&self.0, &record);
                 let profile = self.0.config.root.join("profiles").join(&record.id);
                 let label = authentication(&self.0, &profile, stop.clone())?;
@@ -242,7 +265,13 @@ impl Factory for ClaudeCode {
                 if record.revoked.load(Ordering::Acquire) {
                     return Err(Failure::new(FailureKind::Missing));
                 }
-                Ok(Connection { id: record.id.clone(), label, provider: Provider::Claude, models })
+                Ok(Connection {
+                    id: record.id.clone(),
+                    label,
+                    provider: Provider::Claude,
+                    models,
+                    revoked: Some(record.revoked.clone()),
+                })
             })
             .collect()
     }
@@ -333,8 +362,10 @@ impl Factory for ClaudeCode {
                 let label = authentication(&inner, &profile, stop.clone())?;
                 // Read the actual SDK catalog before claiming a usable
                 // connection. Missing protocol/catalog support is an error.
-                let (_, _) = protocol::Conversation::initialize(&inner, &profile, stop, None)?;
-                Ok(label)
+                let catalog_deadline =
+                    stop.deadline.min(Instant::now() + inner.config.limits.operation_timeout);
+                let (_, models) = protocol::Conversation::initialize(&inner, &profile, stop, None)?;
+                Ok(Catalog { label, models, deadline: catalog_deadline })
             })();
             // Durability never holds the metadata mutex. Cancellation and
             // status remain available while the filesystem flushes this record.
@@ -342,19 +373,23 @@ impl Factory for ClaudeCode {
                 state.flows.get(&flow_id).is_some_and(|flow| login_active(&inner, flow))
             });
             let result = if can_stage {
-                result.and_then(|label| stage_record(&inner, &connection, &label))
+                result.and_then(|catalog| {
+                    stage_record(&inner, &connection, &catalog.label)?;
+                    Ok(catalog)
+                })
             } else {
                 Err(Failure::new(FailureKind::Reauthentication))
             };
             let mut connected = false;
             if let Ok(mut state) = inner.state.lock() {
                 let active = state.flows.get(&flow_id).is_some_and(|flow| login_active(&inner, flow));
-                if result.is_ok() && active {
+                if active && let Ok(catalog) = result {
                     state.connections.insert(
                         connection.clone(),
                         Arc::new(Record {
                             id: connection.clone(),
                             revoked: Arc::new(AtomicBool::new(false)),
+                            initial_catalog: Mutex::new(Some(catalog)),
                         }),
                     );
                     if let Some(flow) = state.flows.get_mut(&flow_id) {

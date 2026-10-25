@@ -215,6 +215,7 @@ pub(super) struct Stream {
     connection: String,
     connection_cancelled: Arc<AtomicBool>,
     model: Option<String>,
+    prepared_until: Option<Instant>,
     cancellation: Option<Cancellation>,
     input: Vec<Json>,
     instructions: String,
@@ -241,6 +242,7 @@ impl Stream {
             connection,
             connection_cancelled,
             model: None,
+            prepared_until: None,
             cancellation: None,
             input: Vec::new(),
             instructions: String::new(),
@@ -643,19 +645,39 @@ impl Transport for Stream {
         if connection != self.connection {
             return Err(fail(FailureKind::Missing));
         }
+        if self.cancellation.is_some() {
+            return Err(fail(FailureKind::InvalidState));
+        }
+        if let Some(previous) = &self.model {
+            if previous != model {
+                return Err(fail(FailureKind::Permission));
+            }
+            if self.prepared_until.is_none_or(|deadline| Instant::now() >= deadline) {
+                return Err(fail(FailureKind::Timeout));
+            }
+            return Ok(Provider::ChatGpt);
+        }
+        let prepared_until = Instant::now()
+            .checked_add(self.owner.0.config.limits.request_timeout)
+            .ok_or_else(|| fail(FailureKind::InvalidRequest))?;
         let (_, models) = self.owner.catalog(connection)?;
         self.active()?;
         if !models.iter().any(|candidate| candidate.id == model) {
             return Err(fail(FailureKind::ModelUnavailable));
         }
-        if self.model.as_ref().is_some_and(|previous| previous != model) {
-            return Err(fail(FailureKind::Permission));
+        if Instant::now() >= prepared_until {
+            return Err(fail(FailureKind::Timeout));
         }
         self.model = Some(model.into());
+        self.prepared_until = Some(prepared_until);
         Ok(Provider::ChatGpt)
     }
     fn begin(&mut self, generation: Generation<'_>) -> Result<(), Failure> {
         self.owner.owner(generation.account)?;
+        self.active()?;
+        if self.prepared_until.is_some_and(|deadline| Instant::now() >= deadline) {
+            return Err(fail(FailureKind::Timeout));
+        }
         if self.cancellation.is_some()
             || generation.connection != self.connection
             || self.model.as_deref() != Some(generation.model)

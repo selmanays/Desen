@@ -10,6 +10,10 @@ acceptance: pending
 
 Desen App, seçilen bağlı hesap/model ile açık projenin kaynağından ayrı bir tasarım önerisi üretir. Arayüz sıradan Desen ile yazılır; sağlayıcı işlemleri contract ve binding üzerinden App backend’ine gider.
 
+## 25 Ekim geliştirme durumu
+
+Geliştirme checkout’u insanın onayladığı SDK 0.3.0 pinini kullanır. Backend ortak desen-agent rehberi, araç doğrulaması, MCP ve Work bağlamına bağlandı; HTTP mode/roots değeri modelden önce private Session’a uygulanır. Selection modu yazma sınırıdır; eski arayüz mode göndermediğinde existing korunur. Kataloglar paralel ve sağlayıcı hatalarından ayrı okunur; login/iş hazırlığının gereksiz tekrarları kaldırıldı ([backend kapsamı](ai-providers.md#ortak-agent-ve-iş-kapsamı--25-ekim-2026)). Bu kaynak için canlı etkinleştirme, checkpoint/transcript arayüzü ve son App kapısı henüz tamamlanmadı; aşağıdaki 23 Ekim kayıtları kendi sürümlerinin kanıtıdır.
+
 ## 23 Ekim güncel çalışma
 
 App backend ve tüketici arayüzü 0.3.0 aynı 8000’de çalışıyor; SDK 0.2.0 değişmedi. Normal panic=abort 99cb0965 [derlemesi](../artifacts/ai-design-migration/provider-failures/usage-readiness-combined-1/runtime/manifest.json) ve [etkinleştirmesi](../artifacts/ai-design-migration/provider-failures/usage-readiness-activation-1/activation.json) ayrı kanıttır. 155 backend ve 17 AI UI karşıkanıtından sonra yayımlanmış kaynakla tam App kapısı üçüncü koşuda check: ok verdi: 391 Rust test sonucu passed, 12 ignored; dokuz Python testi, fmt/clippy, sürüm/SDK ve üretilen katalog kontrolü geçti. 161 kaynak girdisi önce/sonra byte eşittir. [Tam makbuz](../artifacts/ai-design-migration/usage-readiness-app-gate-3/result.json) ilk envanter retlerinden ayrıdır.
@@ -60,9 +64,9 @@ Queued/running iş iki saniyede bir mevcut revision ile sorgulanır. Açık bir 
 
 ## Bağlamın sınırı
 
-Model, iş başında açık projenin gizli yol bileşenleri filtrelenmiş canonical kaynak dosyalarını, etkin page/seçimi ve revision bilgisini alır; yalnız seçili Thing gönderilmez. Private Session üzerinde genel Desen authoring araçlarıyla inspect/check/preview/apply yapar. Kabul edilmiş işlemler tekrar oynatılarak ayrı öneri oluşturulur; gerçek belge yalnız App Apply ile değişir. Seçim bağlamdır, yalnız o alt ağaca yazma izni sınırı değildir.
+Model, iş başında açık projenin gizli yol bileşenleri filtrelenmiş canonical kaynak dosyalarını, etkin page/seçimi ve revision bilgisini alır; yalnız seçili Thing gönderilmez. Private Session üzerinde genel Desen authoring araçlarıyla inspect/check/preview/apply yapar. Kabul edilmiş işlemler tekrar oynatılarak ayrı öneri oluşturulur; gerçek belge yalnız App Apply ile değişir. Host selection modunu seçtiğinde roots yazma sınırıdır: kapsam dışında mevcut kaynak değişikliği ve modelin yeniden open denemesi reddedilir. Mode verilmediğinde existing bütün package üzerinde çalışır. Aynı typed WorkScope modelden önce açılır ve Work bağlamında da gösterilir; yalnız prompt sözüne bırakılmaz.
 
-Bu bağlam otomatik canvas ekran görüntüsü, settled render ölçümü, proje history’si, diğer hesap projeleri veya eski sohbet belleği içermez. Bütün dosyalara erişim kusursuz anlama garantisi değildir; mevcut byte/adım/süre sınırları geçerlidir. Bu aşama yeni seçim kısıtı veya bağlam yeteneği eklemez.
+Bu bağlam otomatik canvas ekran görüntüsü, settled render ölçümü, proje history’si, diğer hesap projeleri veya eski sohbet belleği içermez. Bütün dosyalara erişim kusursuz anlama garantisi değildir; mevcut byte/adım/süre sınırları geçerlidir. Yeni host-scope davranışının dar HTTP→MCP kanıtı [test rehberindedir](tests.md#25-ekim-ortak-agent-hattı--dar-kapsam); canlı arayüz ve son kapı ayrı kalır.
 
 ## Binding ve teslim
 

@@ -52,12 +52,23 @@ impl Transport for ClaudeTransport {
         if connection != self.record.id || self.record.revoked.load(Ordering::Acquire) {
             return Err(Failure::new(FailureKind::Missing));
         }
-        if self.begun || !valid_text(model, 256) {
+        if self.begun || self.completed || !valid_text(model, 256) {
             return Err(Failure::new(FailureKind::InvalidState));
         }
-        // Authorization runs both at admission and in the worker. Release
-        // any earlier metadata process before fresh status/catalog discovery,
-        // so a host's valid single-process policy remains usable.
+        // Admission and the worker use this same prepared conversation. Check
+        // its original deadline and revocation without starting discovery again.
+        if self.model.as_deref() == Some(model)
+            && let Some(conversation) = &self.conversation
+        {
+            let checked = conversation.process.stop.lock().map_err(|_| unavailable())?.check();
+            if let Err(failure) = checked {
+                self.conversation.take();
+                self.model = None;
+                return Err(failure);
+            }
+            return Ok(Provider::Claude);
+        }
+        // A different requested model needs a different prepared process.
         self.conversation.take();
         self.model = None;
         let profile = self.inner.config.root.join("profiles").join(&self.record.id);

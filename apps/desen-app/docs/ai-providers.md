@@ -28,7 +28,9 @@ Claude üretimi initialize yanıtından sonra aynı mevcut deadline/iptal/byte s
 
 App SDK 0.3.0 desen-agent rehberini, araç doğrulamasını ve Claude MCP yaşam döngüsünü kullanır. POST /designs isteği isteğe bağlı mode (new, existing, selection) ve roots alanlarını alır; mod yoksa existing korunur. Core’un scope okuyucusu varsayılan additions ve geçersiz kökleri belirler. Worker, model çağrısından önce private Session’ı bu WorkScope ile açar ve open yöntemini sunmaz. Aynı kapsam ortak Work mesajında modele ve bound MCP prompt’una gider; provider/auth bilgisi bu mesaja eklenmez.
 
-Gerçek HTTP decoder → Start → Claude SDK MCP → aynı Session dar testi, modelin kapsamlı veya kapsamsız yeniden open denemesinin ve kapsam dışı değişikliğinin reddini, kapsam içi değişikliğin kabulünü doğruladı. Geniş backend ve son App kapısı ayrı koşulur; canlı checkpoint/transcript, katalog geç-ready ve yeni tasarım arayüzü bu dar testle tamamlanmış sayılmaz.
+Gerçek HTTP decoder → Start → Claude SDK MCP → aynı Session dar testi, modelin kapsamlı veya kapsamsız yeniden open denemesinin ve kapsam dışı değişikliğinin reddini, kapsam içi değişikliğin kabulünü doğruladı. Geniş backend ve son App kapısı ayrı koşulur; canlı checkpoint/transcript ve yeni tasarım arayüzü bu dar testle tamamlanmış sayılmaz.
+
+Kataloglar iki sağlayıcı için paralel okunur ve tek sağlayıcının hata/bozuk yanıtı sağlıklı kataloğu silmez; ikisi de başarısızsa gerçek hata döner. Claude login sırasında doğrulanan katalog, mevcut operation deadline ile sınırlı tek ilk okumaya taşınır; sonraki okuma yeniden keşfeder. Aynı işin admission ve worker kontrolleri hazır Claude konuşmasını ve ChatGPT model kabulünü tekrar kullanır; owner/bağlantı/revoke ve ilk hazırlık deadline’ı yeniden denetlenir, süre yenilenmez. Disconnect bayrağı katalog satırıyla taşınır ve HTTP yanıtı üretilirken tekrar denetlenir. Bu mekanizmalar yeni model çağrısı veya daha büyük bütçe açmaz.
 
 ## HTTP ve iş yaşam döngüsü
 

@@ -2463,3 +2463,106 @@ fn quota_rows_revoked_while_another_provider_waits_are_omitted() {
         "composition and disconnect never start catalog or inference calls"
     );
 }
+
+#[test]
+fn catalog_rows_revoked_while_another_provider_waits_are_omitted_from_http() {
+    struct FastCatalog {
+        adapter: ChatGpt,
+        returned: mpsc::Sender<()>,
+    }
+    impl Factory for FastCatalog {
+        fn providers(&self, _: &str) -> Result<Vec<ProviderStatus>, Failure> {
+            Ok(Vec::new())
+        }
+        fn transport(&self, _: &str, _: &str) -> Result<Box<dyn Transport + Send>, Failure> {
+            Err(fail(FailureKind::Unconfigured))
+        }
+        fn connections(&self, account: &str) -> Result<Vec<Connection>, Failure> {
+            let rows = self.adapter.connections(account)?;
+            self.returned.send(()).unwrap();
+            Ok(rows)
+        }
+    }
+    struct WaitingCatalog {
+        entered: mpsc::Sender<()>,
+        release: Mutex<mpsc::Receiver<()>>,
+    }
+    impl Factory for WaitingCatalog {
+        fn providers(&self, _: &str) -> Result<Vec<ProviderStatus>, Failure> {
+            Ok(Vec::new())
+        }
+        fn transport(&self, _: &str, _: &str) -> Result<Box<dyn Transport + Send>, Failure> {
+            Err(fail(FailureKind::Unconfigured))
+        }
+        fn connections(&self, _: &str) -> Result<Vec<Connection>, Failure> {
+            self.entered.send(()).unwrap();
+            self.release.lock().unwrap().recv().unwrap();
+            Ok(Vec::new())
+        }
+    }
+    let fixture = Fixture::new();
+    let connection = fixture.connected();
+    let (returned, fast) = mpsc::channel();
+    let (entered, waiting) = mpsc::channel();
+    let (release, released) = mpsc::channel();
+    let providers = crate::ai::providers::Providers::new(
+        Some(Arc::new(FastCatalog { adapter: fixture.adapter.clone(), returned })),
+        Some(Arc::new(WaitingCatalog { entered, release: Mutex::new(released) })),
+    );
+    let backend = crate::ai::http::Backend::new(
+        crate::ai::Limits { jobs: 2, jobs_per_scope: 2, steps: 32, bytes: 2 << 20 },
+        crate::ai::http::EditorLimits {
+            contexts: 2,
+            contexts_per_session: 2,
+            lease: Duration::from_secs(30),
+        },
+        Arc::new(providers),
+    )
+    .unwrap();
+    let query = std::thread::spawn(move || {
+        let request = crate::http::Request {
+            method: "GET".into(),
+            target: "/ai/connections".into(),
+            headers: std::collections::BTreeMap::new(),
+            body: Vec::new(),
+            peer: None,
+        };
+        backend
+            .handle(
+                OWNER,
+                "device-one",
+                Arc::new(AtomicBool::new(false)),
+                Instant::now() + Duration::from_secs(5),
+                &request,
+                "/ai/connections",
+            )
+            .unwrap_or_else(|reply| reply)
+    });
+    fast.recv_timeout(Duration::from_secs(5)).unwrap();
+    waiting.recv_timeout(Duration::from_secs(5)).unwrap();
+    fixture.adapter.disconnect(OWNER, &connection).unwrap();
+    release.send(()).unwrap();
+    let reply = query.join().unwrap();
+    assert_eq!(reply.status, 200);
+    let rows = desen_core::base::json::parse_bytes(&reply.body).unwrap();
+    assert_eq!(rows, Json::Array(Vec::new()), "disconnect completed before the HTTP catalog was published");
+}
+
+#[test]
+fn repeated_authorization_reuses_the_admitted_model_without_another_catalog_request() {
+    let fixture = Fixture::new();
+    let connection = fixture.connected();
+    let mut transport = fixture.adapter.transport(OWNER, &connection).unwrap();
+    transport.authorize(OWNER, &connection, "listed-model").unwrap();
+    let calls = fixture.script.calls.lock().unwrap().len();
+    transport.authorize(OWNER, &connection, "listed-model").unwrap();
+    assert_eq!(fixture.script.calls.lock().unwrap().len(), calls, "the worker must reuse the admitted model");
+    fixture.adapter.disconnect(OWNER, &connection).unwrap();
+    let after_disconnect = fixture.script.calls.lock().unwrap().len();
+    assert!(transport.authorize(OWNER, &connection, "listed-model").is_err());
+    assert_eq!(
+        fixture.script.calls.lock().unwrap().len(),
+        after_disconnect,
+        "revoked metadata must not start I/O"
+    );
+}

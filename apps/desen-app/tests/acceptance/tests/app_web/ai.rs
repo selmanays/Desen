@@ -46,6 +46,7 @@ impl Factory for TestFactory {
     fn connections(&self, account: &str) -> Result<Vec<Connection>, Failure> {
         self.require_account(account)?;
         Ok(vec![Connection {
+            revoked: None,
             id: "fixture-connection".into(),
             label: "Fixture account".into(),
             provider: Provider::ChatGpt,

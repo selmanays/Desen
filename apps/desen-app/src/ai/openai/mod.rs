@@ -360,7 +360,13 @@ impl Factory for ChatGpt {
             return Ok(Vec::new());
         };
         let (record, models) = if tokens.direct() { self.catalog(&record.id)? } else { (record, Vec::new()) };
-        Ok(vec![Connection { id: record.id, label: record.label, provider: Provider::ChatGpt, models }])
+        Ok(vec![Connection {
+            id: record.id,
+            label: record.label,
+            provider: Provider::ChatGpt,
+            models,
+            revoked: Some(record.cancelled),
+        }])
     }
     fn quotas(&self, context: &AuthContext) -> Result<Vec<super::quota::Account>, Failure> {
         quota::read(self, context)

@@ -36,6 +36,9 @@ pub struct Connection {
     pub label: String,
     pub provider: Provider,
     pub models: Vec<Model>,
+    /// Keep completed disconnects visible while another provider is still
+    /// discovering its catalog. This host-only guard is never serialized.
+    pub revoked: Option<Arc<AtomicBool>>,
 }
 
 /// The host resolves protected, account-owned connections. Neither a connection
@@ -457,7 +460,7 @@ fn provider_name(provider: Provider) -> &'static str {
     }
 }
 
-fn connections_json(connections: Vec<Connection>, budget: usize) -> Result<Json, Failure> {
+pub(super) fn connections_json(connections: Vec<Connection>, budget: usize) -> Result<Json, Failure> {
     let mut bytes = 2usize;
     if bytes > budget || connections.len() > budget {
         return Err(Failure::new(FailureKind::ResourceLimit));
@@ -465,6 +468,9 @@ fn connections_json(connections: Vec<Connection>, budget: usize) -> Result<Json,
     let mut ids = BTreeSet::new();
     let mut encoded = Vec::new();
     for connection in connections {
+        if connection.revoked.as_ref().is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Acquire)) {
+            continue;
+        }
         for value in [&connection.id, &connection.label] {
             catalog_text(value, budget)?;
         }
@@ -635,6 +641,7 @@ mod tests {
 
     fn connection() -> Connection {
         Connection {
+            revoked: None,
             id: "connection".into(),
             label: "Subscription \"one\"".into(),
             provider: Provider::Claude,
