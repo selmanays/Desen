@@ -20,8 +20,8 @@ the source repository; developers installing the archive do not need them.
 
 Desen remains in development: product versions start with `0.` until the founder
 explicitly authorizes a stable release. The source distribution is
-`0.1.0-dev.17`; it is a local preparation target, not a claim of public availability.
-`desen --version` reports the Cargo product version (`0.1.0`), while
+`0.3.0-dev.1`; it is a local preparation target, not a claim of public availability.
+Its base version matches `desen --version`, the Cargo product version (`0.3.0`), while
 `desen --engine-version` reports the independent language/runtime compatibility
 revision. Compatibility, archive-format and protocol revisions do not announce
 a stable product release. Older locally prepared archives retain their original
@@ -40,8 +40,8 @@ catalog entry is not a new build or an installable reissue.
 The source release is selected by `tools/distribution/VERSION`. Public activation
 and human acceptance require their own dated receipts; a prepared source archive
 does not prove either. Archives are prepared and verified per target. The current
-local `0.1.0-dev.17` preparation covers this machine's `aarch64-apple-darwin`
-target. A `x86_64-unknown-linux-gnu` archive needs its own build, checksum and
+source target is `aarch64-apple-darwin`; preparation and verification of
+`0.3.0-dev.1` require their own receipts. A `x86_64-unknown-linux-gnu` archive needs its own build, checksum and
 verification receipt for this exact delivery before it may appear in its manifest.
 Older Linux verification does not verify these new bytes. Each target contains
 the matching browser runtime. HTTPS commands use the operating system's libcurl
@@ -55,7 +55,7 @@ After separately approved public activation, the installation command is:
 
 ```sh
 curl --fail --show-error --silent https://desen.run/install.sh -o /tmp/desen-install.sh
-sh /tmp/desen-install.sh --version 0.1.0-dev.17
+sh /tmp/desen-install.sh --version 0.3.0-dev.1
 ```
 
 The installer verifies the selected target and checksum, installs under

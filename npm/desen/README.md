@@ -18,7 +18,8 @@ confirmed text session.
 These are preparation examples for the development channel; this repository has
 not announced an official public release. Product versions remain `0.x.y` until
 the founder explicitly authorizes a stable release. The current source package
-is `0.1.0-dev.17`; older local package receipts do not verify these new bytes.
+is `0.3.0-dev.1`, matching the native CLI's `0.3.0` base version; older local
+package receipts do not verify these new bytes.
 
 All agents follow the [versioning standard](../../docs/versioning.md). The examples
 above apply only after a separately authorized upload has made this development
