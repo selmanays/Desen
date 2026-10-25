@@ -579,6 +579,15 @@ fn update(step: &mut Step, cell: NodeId, before: Value, after: Value) {
 fn accept_typing(w: &mut World, g: &mut G) {
     let (task_group, group) = (w.history.context.task_group, w.history.context.group);
     for owner in owners(w) {
+        // This task's `group-history` names the step its writes join,
+        // which is now the typing step (04 §4.3 item 5).
+        if stack(w, owner).is_some_and(|s| s.joining.as_ref().is_some_and(|(id, _)| *id == task_group)) {
+            change(w, g, owner, |s| {
+                if let Some((id, _)) = s.joining.as_mut() {
+                    *id = group;
+                }
+            });
+        }
         if stack(w, owner).is_none_or(|s| s.open.as_ref().is_none_or(|(id, _)| *id != task_group)) {
             continue;
         }
@@ -763,7 +772,14 @@ pub(crate) fn clear_cell(w: &mut World, g: &mut G, cell: NodeId) -> bool {
 /// on the cell's stack joins the history group keyed `key` when it closes.
 pub(crate) fn group_cell(w: &mut World, g: &mut G, cell: NodeId, key: Value) -> bool {
     let Some(owner) = w.history.cells.get(&cell).copied() else { return false };
-    let group = w.history.context.group;
+    // The step this task's writes join, as `record` chooses it: before a
+    // typing candidate is accepted, the task's own step.
+    let context = &w.history.context;
+    let group = if context.mode == Mode::Typing && !context.typing_accepted {
+        context.task_group
+    } else {
+        context.group
+    };
     change(w, g, owner, |s| s.joining = Some((group, key)));
     true
 }

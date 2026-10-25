@@ -780,6 +780,48 @@ fn an_empty_history_group_adds_no_step() {
     assert!(h.diagnostics().is_empty());
 }
 
+/// 04 §4.3 item 5: typing keeps its merged step open and that step joins
+/// its history group when it closes, whether `group-history` ran before
+/// the edit or after it; a later unit of the same key joins it too.
+#[test]
+fn a_typing_step_joins_its_history_group_when_it_closes() {
+    let mut h = launch(&[(
+        "screens/s.dsn",
+        "thing s\n  state.local: { $text = \"\", $job = 1 }\n  state.history: { $text }\n\n  thing field\n    input.value: $text\n",
+    )]);
+    let s = h.find("screens/s.dsn#s");
+    let field = h.find("screens/s.dsn#s/field");
+    assert!(h.rt.history_bound(&mut *h.host, field, Leaf::of("input.value").unwrap()));
+    let type_text = |h: &mut Harness, value: &str, before: bool| {
+        h.time += 20.0;
+        h.rt.begin_task(&mut *h.host, TaskKind::Input { activation: true }, h.time);
+        h.rt.history_input(HistoryInput::Keyboard);
+        let group = crate::syntax::parse_expr("[group-history $text by $job]").unwrap();
+        if before {
+            let mut cx = Runtime::cx(&mut h.rt.w, &mut *h.host);
+            dispatch::run_value(&mut cx, &mut h.rt.g, Site::Thing(s, LayerKind::Own), &group, None);
+        }
+        h.rt.history_input(HistoryInput::Typing { thing: field });
+        h.rt.builtin_write(&mut *h.host, field, Leaf::of("input.value").unwrap(), Value::text(value))
+            .unwrap();
+        if !before {
+            let mut cx = Runtime::cx(&mut h.rt.w, &mut *h.host);
+            dispatch::run_value(&mut cx, &mut h.rt.g, Site::Thing(s, LayerKind::Own), &group, None);
+        }
+        h.rt.end_task(&mut *h.host);
+    };
+    type_text(&mut h, "a", false);
+    // The last `group-history` of the merged step runs before its edit.
+    type_text(&mut h, "ab", true);
+    change(&mut h, s, Some(HistoryInput::Boundary), "[]");
+    change(&mut h, s, None, "[group-history $text by $job, set $text = \"{$text}c\"]");
+    assert_eq!(h.state(s, "text"), Value::text("abc"));
+    assert!(replay(&mut h, s, false));
+    assert_eq!(h.state(s, "text"), Value::text(""), "the typed step and the later unit are one group");
+    assert!(!replay(&mut h, s, false));
+    assert!(h.diagnostics().is_empty());
+}
+
 /// 04 §4.3 item 5: a different key starts a new group, so two generations
 /// in a row stay two steps.
 #[test]

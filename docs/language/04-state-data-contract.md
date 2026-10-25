@@ -194,7 +194,7 @@ Blob boşluksuz UTF-8 JSON'dur: `{"desen":1,"v":E(v)}`. E(v) türe göre şöyle
 5. **Grup.** `group-history $x by k` ([06](06-behavior.md) §2.4), çalıştığı task'ın `$x`'i listeleyen stack'teki step'ini k key'li bir history group'una katar. Step kapanırken stack'in son undo step'i k'ye eşit key'li (runtime karşılaştırması, [07](07-runtime.md) §5.3 madde 4) ve hâlâ açık bir group'un step'iyse, step'in değişiklikleri ona katılır: her state'in ilk öncesi ve son sonrası kalır, net değişikliği kalmayan state düşer. Değilse step k key'li yeni bir group açar. Böylece ayrı task'larda uygulanan birimler tek undo ve tek redo adımıdır; her birim yazıldığı task'ta uygulanmış ve commit edilmiştir.
    - Group şunlardan biriyle biter: bu stack'te `group-history`'siz kapanan bir step (örneğin bir kullanıcı düzenlemesi; o step ayrı kalır), başka key'li bir `group-history` step'i, ya da bu stack'te `undo`, `redo` veya `clear-history`.
    - Hiçbir değişiklik kaydetmeyen bir `group-history` task'ı step eklemez ve group'u bitirmez.
-   - Gesture ve metin yazma birleştirmeleri (madde 1–4) step'i açık tutar; group'a katılma step kapanırken olur. Eylem savepoint'e aittir: geri alınan bir savepoint'in `group-history`'si step'i group'a katmaz.
+   - Gesture ve metin yazma birleştirmeleri (madde 1–4) step'i açık tutar; group'a katılma step kapanırken olur. Task'ın değişiklikleri bir metin yazma birleşmesine katılırsa `group-history` o birleşik step'i adlandırır; task'ta edit'ten önce ya da sonra çalışması fark etmez. Eylem savepoint'e aittir: geri alınan bir savepoint'in `group-history`'si step'i group'a katmaz.
 
 ### 4.4 `undo` ve `redo`
 
