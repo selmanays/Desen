@@ -163,3 +163,9 @@ Yeni regresyon taban kaynakta gerçek davranış hatasıyla düşmeli. Store/his
 Agentın geçti dediği kontrol kurucunun [insan kutularını](human-run.md) işaretlemez. Simülatör sonucu fiziksel iPhone sonucu değildir. Pencere koşusunun süreleri tanı içindir; App hız ölçümü olarak değerlendirilmez. Açık iOS/IME/font ve ticari mobil sınırlar [platform kararında](../.desen/sdk/docs/decisions/native-shell-publication.md) kalır.
 
 16 Ekim'de kaldırılan tam kendi-arayüzünden self-rebuild hattı ve App hız kapıları geri getirilmez. App'in kendi içinde yapılabilirliği hedefi korunur; mevcut authoring ve küçük paket testleri tam self-rebuild kanıtı diye sunulmaz.
+
+## 26 Ekim OpenAI transcript doğrulaması
+
+Üç yeni test aynı son ham baytlarla 4b883a42 tabanında gerçek assertion RED verdi: tamamlanmış assistant metninin Progress olmaması, kabul edilmiş araç işi sonrası transcript’in boş kalması ve bitmemiş assistant mesajının reddedilmemesi. Sonraki bozuk-content/text dalları GREEN kapsamıdır; ayrı taban RED iddiası yoktur. Beş dar kontrol, iki mevcut output sırası/namespace testi dahil, 0 hatayla geçti. İlk GREEN’de yanlış Network hata sınıfı yakalandı; üretim kodu MalformedResponse’a düzeltildi, test gevşetilmedi.
+
+Son kaynakta 120 lib + 61 entegrasyon = 181 backend testi, 0 hata; 206 App girdisi önce/sonra eşittir. Gerçek loglar, RED/GREEN harnessleri, backend server-child bağı ve kaynak restore bilgisi [manifestte](../artifacts/ai-design-migration/shared-agent-s8/openai-transcript-1/manifest.json) korunur. Bu backend sonucu son App kapısı, app_web, canlı sağlayıcı veya insan kabulü değildir.

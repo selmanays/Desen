@@ -461,7 +461,25 @@ impl Stream {
         self.usage_coverage = self.usage.complete;
         let output = self.completed_output(output)?;
         let mut queued = VecDeque::new();
+        let mut has_tool = false;
         for item in &output {
+            if item.get("type") == Some(&text("message")) && item.get("role") == Some(&text("assistant")) {
+                if item.get("status").is_some_and(|status| status != &text("completed")) {
+                    return Err(fail(FailureKind::InvalidProposal));
+                }
+                let Some(Json::Array(content)) = item.get("content") else {
+                    return Err(fail(FailureKind::MalformedResponse));
+                };
+                let message = content
+                    .iter()
+                    .filter(|part| part.get("type") == Some(&text("output_text")))
+                    .map(|part| text_at(part, "text").map_err(|_| fail(FailureKind::MalformedResponse)))
+                    .collect::<Result<Vec<_>, _>>()?
+                    .join("\n");
+                if !message.is_empty() {
+                    queued.push_back(ProviderEvent::Progress(message));
+                }
+            }
             if item.get("type") == Some(&text("function_call")) {
                 return Err(fail(FailureKind::InvalidProposal));
             }
@@ -482,12 +500,13 @@ impl Stream {
                     return Err(fail(FailureKind::InvalidProposal));
                 }
                 self.outstanding.insert(id.clone());
+                has_tool = true;
                 queued.push_back(ProviderEvent::ToolCall { id, request });
             }
         }
         self.input.extend(output);
         self.budget()?;
-        if queued.is_empty() {
+        if !has_tool {
             self.shape.report("completed-no-tool");
             queued.push_back(ProviderEvent::Completed);
         }

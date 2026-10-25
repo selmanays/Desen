@@ -1289,7 +1289,8 @@ fn streamed_output_items_wait_for_completion_and_replay_full_items_in_index_orde
     );
     release_tx.send(()).unwrap();
     let (mut transport, event) = worker.join().unwrap();
-    let Some(ProviderEvent::ToolCall { id, request }) = event.unwrap() else {
+    assert!(matches!(event.unwrap(), Some(ProviderEvent::Progress(value)) if value == "Inspecting."));
+    let Some(ProviderEvent::ToolCall { id, request }) = transport.next().unwrap() else {
         panic!("a genuine completed stream must retain its finalized authoring call")
     };
     assert_eq!(id, "stream-call-😀");
@@ -1810,6 +1811,9 @@ fn subscription_tools_use_an_exact_namespace_pair_and_preserve_every_stateless_o
     let outputs = vec![reasoning, assistant, call];
     fixture.script.streams.lock().unwrap().extend([terminal(outputs.clone()), terminal(Vec::new())]);
     let mut transport = begin_stream(&fixture, &connection);
+    assert!(
+        matches!(transport.next().unwrap(), Some(ProviderEvent::Progress(value)) if value == "Inspecting the document.")
+    );
     let ProviderEvent::ToolCall { id, request: actual } = transport.next().unwrap().unwrap() else {
         panic!("namespaced authoring call")
     };
@@ -2228,6 +2232,108 @@ fn usage_job(fixture: &Fixture, connection: &str) -> Json {
     let queued = jobs.start(&scope, request, &mut *transport).unwrap();
     let status = jobs.run(&scope, &queued.id, "human-1", &mut *transport).unwrap();
     crate::ai::http::test_status_json(status)
+}
+
+fn assistant_message(value: &str) -> Json {
+    object(vec![
+        ("type", text("message")),
+        ("role", text("assistant")),
+        (
+            "content",
+            Json::Array(vec![
+                object(vec![("type", text("output_text")), ("text", text(value))]),
+                object(vec![("type", text("refusal")), ("refusal", text("not assistant text"))]),
+            ]),
+        ),
+    ])
+}
+
+#[test]
+fn finalized_assistant_text_reaches_progress_once_independently_of_stream_fragments() {
+    for fragments in [0, 64] {
+        let fixture = Fixture::new();
+        let connection = fixture.connected();
+        let mut wire = String::new();
+        for _ in 0..fragments {
+            wire.push_str(&event_stream(object(vec![
+                ("type", text("response.output_text.delta")),
+                ("delta", text("not a finalized message")),
+            ])));
+        }
+        wire.push_str(&terminal(vec![
+            object(vec![("type", text("reasoning")), ("encrypted_content", text("not assistant text"))]),
+            item_field(&assistant_message("not assistant text"), "role", text("user")),
+            assistant_message("Real assistant text ç😀"),
+        ]));
+        fixture.script.streams.lock().unwrap().push_back(wire);
+        let mut transport = begin_stream(&fixture, &connection);
+        assert!(
+            matches!(transport.next().unwrap(), Some(ProviderEvent::Progress(value)) if value == "Real assistant text ç😀")
+        );
+        assert!(matches!(transport.next().unwrap(), Some(ProviderEvent::Completed)));
+        assert_eq!(
+            fixture.script.calls.lock().unwrap().iter().filter(|r| r.url == network::RESPONSES).count(),
+            1,
+            "text-only completion must not open a new model turn"
+        );
+    }
+}
+
+#[test]
+fn finalized_assistant_text_rejects_unfinished_or_malformed_message_items() {
+    for (item, expected) in [
+        (
+            item_field(&assistant_message("Unfinished"), "status", text("incomplete")),
+            FailureKind::InvalidProposal,
+        ),
+        (
+            item_field(&assistant_message("Unfinished"), "status", text("in_progress")),
+            FailureKind::InvalidProposal,
+        ),
+        (item_field(&assistant_message("Malformed"), "content", Json::Null), FailureKind::MalformedResponse),
+        (
+            item_field(
+                &assistant_message("Malformed"),
+                "content",
+                Json::Array(vec![object(vec![("type", text("output_text")), ("text", number(5))])]),
+            ),
+            FailureKind::MalformedResponse,
+        ),
+    ] {
+        let fixture = Fixture::new();
+        let connection = fixture.connected();
+        fixture.script.streams.lock().unwrap().push_back(terminal(vec![item]));
+        let mut transport = begin_stream(&fixture, &connection);
+        let failure = match transport.next() {
+            Err(failure) => failure,
+            Ok(_) => panic!("invalid assistant message must not produce progress or completion"),
+        };
+        assert_eq!(failure.kind, expected);
+    }
+}
+
+#[test]
+fn finalized_assistant_messages_survive_real_tool_work_in_the_job_transcript() {
+    let fixture = Fixture::new();
+    let connection = fixture.connected();
+    fixture.script.streams.lock().unwrap().extend([
+        usage_response(vec![assistant_message("Working on the document"), usage_apply()], None),
+        usage_response(vec![assistant_message("The document was updated")], None),
+    ]);
+    let status = usage_job(&fixture, &connection);
+    assert_eq!(status.get("phase"), Some(&text("completed")));
+    let Some(Json::Array(entries)) = status.get("transcript") else { panic!("real job transcript") };
+    let progress: Vec<_> = entries
+        .iter()
+        .filter(|entry| entry.get("kind") == Some(&text("progress")))
+        .map(|entry| entry.get("text").unwrap().clone())
+        .collect();
+    assert_eq!(progress, vec![text("Working on the document"), text("The document was updated")]);
+    assert!(
+        status.get("proposal").is_some_and(|p| p.get("commands").is_some()),
+        "the ordinary accepted tool proposal is retained"
+    );
+    assert!(!status.to_text().contains("not assistant text"));
 }
 
 fn usage_apply() -> Json {
