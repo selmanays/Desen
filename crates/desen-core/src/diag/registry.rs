@@ -107,7 +107,7 @@ pub(super) static REGISTRY: &[CodeInfo] = &[
     CodeInfo { code: "D2503", severity: Severity::Error, stage: Stage::Check, meaning: "A static dependency cycle between properties or derived states." },
     CodeInfo { code: "D2504", severity: Severity::Error, stage: Stage::Check, meaning: "An interpolated value whose type cannot be interpolated." },
     CodeInfo { code: "D2505", severity: Severity::Error, stage: Stage::Check, meaning: "An invalid member access: an unknown field, `.$` on a non-thing or `any`, an uncalled parameterized readout or payload field, or a call on something that cannot be called." },
-    CodeInfo { code: "D2506", severity: Severity::Error, stage: Stage::Check, meaning: "An invalid index or select: the wrong index type, an index on text, a select field the element type lacks, or a select on a map." },
+    CodeInfo { code: "D2506", severity: Severity::Error, stage: Stage::Check, meaning: "An invalid index or select: the wrong index type, an index on text, a select field the element type lacks, a select on a map, or a native token path that is invalid or cannot be proven present in every reachable mode." },
     CodeInfo { code: "D2507", severity: Severity::Error, stage: Stage::Check, meaning: "An operator with two `any` operands and no expected type." },
     CodeInfo { code: "D2508", severity: Severity::Error, stage: Stage::Check, meaning: "`uid()`, or `now()` without a step, in a reactive position." },
     CodeInfo { code: "D2509", severity: Severity::Error, stage: Stage::Check, meaning: "An uppercase-initial bare word used as a value." },
