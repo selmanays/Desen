@@ -32,6 +32,14 @@ Gerçek HTTP decoder → Start → Claude SDK MCP → aynı Session dar testi, m
 
 Kataloglar iki sağlayıcı için paralel okunur ve tek sağlayıcının hata/bozuk yanıtı sağlıklı kataloğu silmez; ikisi de başarısızsa gerçek hata döner. Claude login sırasında doğrulanan katalog, mevcut operation deadline ile sınırlı tek ilk okumaya taşınır; sonraki okuma yeniden keşfeder. Aynı işin admission ve worker kontrolleri hazır Claude konuşmasını ve ChatGPT model kabulünü tekrar kullanır; owner/bağlantı/revoke ve ilk hazırlık deadline’ı yeniden denetlenir, süre yenilenmez. Disconnect bayrağı katalog satırıyla taşınır ve HTTP yanıtı üretilirken tekrar denetlenir. Bu mekanizmalar yeni model çağrısı veya daha büyük bütçe açmaz.
 
+## Doğrulanmış checkpoint teslimi
+
+Status, üretim sürerken son doğrulanmış `checkpoint` ile sınırlı `transcript` verir. Checkpoint'in `sequence` ve `after` alanları komutların hangi kalıcı teyit tabanından kümülatif olduğunu gösterir; `revision` yakalanan canlı editör revision'ıdır. `commands` mevcut typed App command-input biçimidir, `files` bütün doğrulanmış son dosyaların SHA-256 haritasıdır. Kaynak `Session.change_set_files()`'tır; kabul edilmiş ama henüz runnable/review/replay koşullarını geçmeyen pending source'tan dosya alınmaz. Aynı status sorgusu checkpoint tüketmez veya yeniden uygulamaz. `not-runnable` dışındaki journal/replay hatası gizlenmez.
+
+Transcript gerçek kullanıcı istemini, sağlayıcının Progress olaylarını ve araç yönteminin kabul/ret sonucunu sıralar; yalnız son progress metniyle değiştirilmez. Transcript, checkpoint, worker transaction/call-id belleği ve mevcut kaynak/öneri aynı job byte sınırını paylaşır. Yayın metadata kilidinde birleşik bütçe kontrolünden sonra yapılır; ayrı büyüyen sohbet bütçesi yoktur. Stale/Cancelled status yeni checkpoint sunmaz. OpenAI'nin henüz Progress üretmediği assistant text olaylarını adapter'a bağlama işi açıktır.
+
+Bu aşama teslim katmanıdır: yeni arayüzde artımlı uygulama, uygulanmış sequence/cursor, gerçek revision-guarded Save makbuzunun host üzerinden core acknowledge'e bağlanması ve terminal Session yaşam döngüsü henüz uygulanmadı. Checkpoint'in sunulması App Apply, Save, acknowledge, canlı 8000 etkinleştirmesi veya insan kabulü değildir; mevcut arayüz ayrı öneri/Apply yolunu kullanır.
+
 ## HTTP ve iş yaşam döngüsü
 
 `/app/v1/ai` yolları normal contract/binding eylemleridir:

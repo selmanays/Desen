@@ -5,6 +5,7 @@
 //! before constructing a scope. Jobs never save projects or designer history.
 
 pub mod accounts;
+mod checkpoint;
 pub mod claude;
 mod guidance;
 pub mod http;
@@ -29,6 +30,7 @@ use std::time::Instant;
 use desen_core::authoring::WorkScope;
 use desen_core::base::json::Json;
 
+pub use checkpoint::{Checkpoint, Transcript};
 pub use lease::EditorLease;
 
 pub use transport::{Failure, FailureKind, Generation, Provider, ProviderEvent, Transport, Unconfigured};
@@ -172,6 +174,8 @@ pub struct Status {
     pub editor: String,
     pub phase: Phase,
     pub progress: Option<String>,
+    pub checkpoint: Option<Checkpoint>,
+    pub transcript: Vec<Transcript>,
     pub proposal: Option<Proposal>,
     pub failure: Option<Failure>,
     pub usage: Option<usage::Snapshot>,
@@ -183,6 +187,7 @@ struct Job {
     provider: Option<Provider>,
     initial: Option<Arc<Json>>,
     retained_bytes: usize,
+    trace_bytes: usize,
     status: Status,
     cancelled: Arc<AtomicBool>,
     worker_active: bool,
@@ -209,7 +214,10 @@ impl Admission {
         let mut session = worker::open(request)?;
         let initial = worker::call(&mut session, "inspect", Vec::new())?;
         let retained_bytes = retained_start_bytes(request, &initial);
-        if retained_bytes > self.jobs.limits.bytes {
+        if retained_bytes.saturating_add(
+            2 + Transcript { sequence: 1, kind: "user", text: request.prompt.clone() }.json().to_text().len(),
+        ) > self.jobs.limits.bytes
+        {
             return Err(Failure::new(FailureKind::ResourceLimit));
         }
         let mut jobs = self.jobs.inner.lock().map_err(|_| Failure::new(FailureKind::Unavailable))?;
@@ -328,6 +336,8 @@ impl Jobs {
             editor: scope.editor.clone(),
             phase: Phase::Queued,
             progress: None,
+            checkpoint: None,
+            transcript: vec![Transcript { sequence: 1, kind: "user", text: request.prompt.clone() }],
             proposal: None,
             failure: None,
             usage: None,
@@ -340,6 +350,7 @@ impl Jobs {
                 provider: None,
                 initial: None,
                 retained_bytes: 0,
+                trace_bytes: 2 + status.transcript[0].json().to_text().len(),
                 status: status.clone(),
                 cancelled: Arc::new(AtomicBool::new(false)),
                 worker_active: true,
@@ -474,6 +485,7 @@ impl Jobs {
             if job
                 .retained_bytes
                 .saturating_add(job.status.progress.as_ref().map_or(0, |text| string_bytes(text)))
+                .saturating_add(job.trace_bytes)
                 .saturating_add(proposal.retained_bytes())
                 > self.limits.bytes
             {
@@ -510,6 +522,7 @@ impl Jobs {
                         if job
                             .retained_bytes
                             .saturating_add(job.status.progress.as_ref().map_or(0, |text| string_bytes(text)))
+                            .saturating_add(job.trace_bytes)
                             .saturating_add(error_bytes)
                             > self.limits.bytes
                         {
@@ -530,17 +543,88 @@ impl Jobs {
         Ok(status)
     }
 
-    fn progress(&self, scope: &Scope, id: &str, progress: String) -> Result<(), Failure> {
+    fn progress(
+        &self,
+        scope: &Scope,
+        id: &str,
+        progress: String,
+        producer_bytes: usize,
+    ) -> Result<(), Failure> {
+        self.record(scope, id, "progress", progress.clone(), Some(progress), producer_bytes)
+    }
+
+    fn record(
+        &self,
+        scope: &Scope,
+        id: &str,
+        kind: &'static str,
+        text: String,
+        progress: Option<String>,
+        producer_bytes: usize,
+    ) -> Result<(), Failure> {
         let mut jobs = self.inner.lock().map_err(|_| Failure::new(FailureKind::Unavailable))?;
         let job = owned(&mut jobs, scope, id)?;
-        if job.retained_bytes.saturating_add(string_bytes(&progress)) > self.limits.bytes {
+        cancel_revoked(job);
+        if job.status.phase != Phase::Running {
+            return Err(Failure::new(FailureKind::InvalidState));
+        }
+        let entry = Transcript { sequence: job.status.transcript.len() + 1, kind, text };
+        let bytes = job
+            .trace_bytes
+            .saturating_add(entry.json().to_text().len())
+            .saturating_add(usize::from(!job.status.transcript.is_empty()));
+        if producer_bytes.saturating_add(bytes) > self.limits.bytes {
             return Err(Failure::new(FailureKind::ResourceLimit));
         }
-        cancel_revoked(job);
-        if job.status.phase == Phase::Running {
+        job.trace_bytes = bytes;
+        job.status.transcript.push(entry);
+        if let Some(progress) = progress {
             job.status.progress = Some(progress);
         }
         Ok(())
+    }
+
+    fn checkpoint(
+        &self,
+        scope: &Scope,
+        id: &str,
+        checkpoint: Checkpoint,
+        producer_bytes: usize,
+    ) -> Result<(), Failure> {
+        let mut jobs = self.inner.lock().map_err(|_| Failure::new(FailureKind::Unavailable))?;
+        let job = owned(&mut jobs, scope, id)?;
+        cancel_revoked(job);
+        if job.status.phase != Phase::Running {
+            return Err(Failure::new(FailureKind::InvalidState));
+        }
+        let bytes = job
+            .trace_bytes
+            .saturating_sub(job.status.checkpoint.as_ref().map_or(0, Checkpoint::retained_bytes))
+            .saturating_add(checkpoint.retained_bytes());
+        if producer_bytes.saturating_add(bytes) > self.limits.bytes {
+            return Err(Failure::new(FailureKind::ResourceLimit));
+        }
+        job.trace_bytes = bytes;
+        job.status.checkpoint = Some(checkpoint);
+        Ok(())
+    }
+
+    fn checkpoint_budget(&self, scope: &Scope, id: &str, producer_bytes: usize) -> Result<usize, Failure> {
+        let mut jobs = self.inner.lock().map_err(|_| Failure::new(FailureKind::Unavailable))?;
+        let job = owned(&mut jobs, scope, id)?;
+        cancel_revoked(job);
+        if job.status.phase != Phase::Running {
+            return Err(Failure::new(FailureKind::InvalidState));
+        }
+        let retained = producer_bytes
+            .saturating_add(job.trace_bytes)
+            .saturating_sub(job.status.checkpoint.as_ref().map_or(0, Checkpoint::retained_bytes));
+        self.limits.bytes.checked_sub(retained).ok_or_else(|| Failure::new(FailureKind::ResourceLimit))
+    }
+
+    fn trace_bytes(&self, scope: &Scope, id: &str) -> Result<usize, Failure> {
+        let mut jobs = self.inner.lock().map_err(|_| Failure::new(FailureKind::Unavailable))?;
+        Ok(owned(&mut jobs, scope, id)?.trace_bytes)
     }
 }
 

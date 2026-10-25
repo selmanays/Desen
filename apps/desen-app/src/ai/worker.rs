@@ -65,6 +65,7 @@ impl Jobs {
             let baseline = retained_start_bytes(request, initial);
             let mut retained_bytes = baseline;
             let mut progress_bytes = 0usize;
+            let mut published = 0;
             for _ in 0..self.limits.steps {
                 if cancelled.load(Ordering::Acquire) || scope.is_cancelled() {
                     return Err(Failure::new(FailureKind::InvalidState));
@@ -81,7 +82,7 @@ impl Jobs {
                         if retained_bytes > self.limits.bytes {
                             return Err(Failure::new(FailureKind::ResourceLimit));
                         }
-                        self.progress(scope, id, progress)?;
+                        self.progress(scope, id, progress, retained_bytes)?;
                         progress_bytes = next_bytes;
                     }
                     Some(ProviderEvent::ToolCall { id, request: tool }) => {
@@ -117,13 +118,45 @@ impl Jobs {
                         if cancelled.load(Ordering::Acquire) || scope.is_cancelled() {
                             return Err(Failure::new(FailureKind::InvalidState));
                         }
+                        let method = match tool.get("method") {
+                            Some(Json::String(method)) if DIAGNOSTIC_METHODS.contains(&method.as_str()) => {
+                                method.as_str()
+                            }
+                            _ => "other",
+                        };
+                        let outcome = if response.get("ok") == Some(&Json::Bool(true)) {
+                            "accepted"
+                        } else {
+                            "refused"
+                        };
+                        self.record(
+                            scope,
+                            owner.1,
+                            "tool",
+                            format!("{method}: {outcome}"),
+                            None,
+                            retained_bytes,
+                        )?;
+                        if let Some(checkpoint) = super::checkpoint::delivery(
+                            &mut session,
+                            request,
+                            published,
+                            self.checkpoint_budget(scope, owner.1, retained_bytes)?,
+                        )? {
+                            published = checkpoint.sequence;
+                            self.checkpoint(scope, owner.1, checkpoint, retained_bytes)?;
+                        }
                         transport.tool_result(&id, &model_response(response))?;
                     }
                     Some(ProviderEvent::Completed) => {
                         let budget = self
                             .limits
                             .bytes
-                            .checked_sub(baseline.saturating_add(progress_bytes))
+                            .checked_sub(
+                                baseline
+                                    .saturating_add(progress_bytes)
+                                    .saturating_add(self.trace_bytes(scope, id)?),
+                            )
                             .ok_or_else(|| Failure::new(FailureKind::ResourceLimit))?;
                         let result = proposal(
                             request,
@@ -136,6 +169,9 @@ impl Jobs {
                         return Ok(result);
                     }
                     None => return Err(Failure::new(FailureKind::InterruptedStream)),
+                }
+                if retained_bytes.saturating_add(self.trace_bytes(scope, owner.1)?) > self.limits.bytes {
+                    return Err(Failure::new(FailureKind::ResourceLimit));
                 }
             }
             Err(Failure::new(FailureKind::ResourceLimit))
@@ -519,9 +555,14 @@ pub(super) fn command_inputs(transaction: &CommandTransaction) -> Result<Json, F
 
 fn command_inputs_limited(transaction: &CommandTransaction, budget: usize) -> Result<Json, Failure> {
     let encoded = transaction.to_json().map_err(|_| Failure::new(FailureKind::InvalidProposal))?;
-    let Json::Array(commands) =
-        encoded.get("commands").ok_or_else(|| Failure::new(FailureKind::InvalidProposal))?
-    else {
+    command_json_inputs_limited(
+        encoded.get("commands").ok_or_else(|| Failure::new(FailureKind::InvalidProposal))?,
+        budget,
+    )
+}
+
+pub(super) fn command_json_inputs_limited(commands: &Json, budget: usize) -> Result<Json, Failure> {
+    let Json::Array(commands) = commands else {
         return Err(Failure::new(FailureKind::InvalidProposal));
     };
     let mut out = Vec::new();

@@ -561,6 +561,15 @@ fn status_json(status: Status) -> Json {
         ),
         ("usage", status.usage.as_ref().map(super::usage::Snapshot::json).unwrap_or(Json::Null)),
         ("progress", status.progress.as_deref().map_or(Json::Null, text)),
+        (
+            "checkpoint",
+            if matches!(status.phase, Phase::Cancelled | Phase::Stale) {
+                Json::Null
+            } else {
+                status.checkpoint.as_ref().map_or(Json::Null, super::Checkpoint::json)
+            },
+        ),
+        ("transcript", Json::Array(status.transcript.iter().map(super::Transcript::json).collect())),
         ("proposal", proposal),
         ("failure", status.failure.map_or(Json::Null, failure_json)),
     ])

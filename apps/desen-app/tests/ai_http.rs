@@ -293,6 +293,13 @@ impl Transport for ScriptedTransport {
 
     fn tool_result(&mut self, _: &str, response: &Json) -> Result<(), Failure> {
         self.control.results.lock().unwrap().push(response.clone());
+        if let Some(ProviderEvent::ToolCall { request: Json::Object(fields), .. }) = self.events.front_mut()
+            && let Some((_, expected)) = fields.iter_mut().find(|(name, _)| name == "expected_revision")
+            && *expected == text("previous-response")
+        {
+            *expected =
+                response.get("revision").cloned().expect("the actual session response has a revision");
+        }
         Ok(())
     }
 
@@ -1606,4 +1613,98 @@ fn ai_http_selection_job_opens_its_scope_before_the_model_and_refuses_open_and_o
     let page = field(preview, "pages/home.dsn");
     assert!(page.contains("\"After\""));
     assert!(!page.contains("layout.flow"));
+}
+
+#[test]
+fn ai_http_offers_a_verified_checkpoint_and_transcript_before_provider_completion() {
+    let fixture = Fixture::new(true);
+    *fixture.control.script.lock().unwrap() = Some(vec![
+        ProviderEvent::Progress("First progress".into()),
+        edit_event(),
+        ProviderEvent::Progress("Second progress".into()),
+        ProviderEvent::Completed,
+    ]);
+    let job = fixture.start();
+    let id = field(&job, "id");
+    fixture.control.wait_until(|| *fixture.control.entered.lock().unwrap());
+    let reply = fixture.status(id, &fixture.cookie, &fixture.editor, REVISION);
+    assert_eq!(reply.status, 200);
+    let status = value(&reply);
+    assert_eq!(field(&status, "phase"), "running");
+    assert!(
+        status.get("checkpoint").is_some_and(|c| c.get("sequence") == Some(&Json::Number(1.0))),
+        "the verified checkpoint must be offered while the provider is still running: {}",
+        status.to_text(),
+    );
+    let checkpoint = status.get("checkpoint").unwrap();
+    assert_eq!(field(checkpoint, "revision"), REVISION);
+    assert_eq!(checkpoint.get("after"), Some(&Json::Number(0.0)));
+    assert!(matches!(checkpoint.get("commands"), Some(Json::Array(commands)) if !commands.is_empty()));
+    assert!(
+        matches!(checkpoint.get("files"), Some(Json::Object(files)) if files.iter().any(|(p,_)| p == "pages/home.dsn"))
+    );
+    let Some(Json::Array(transcript)) = status.get("transcript") else {
+        panic!("the job must retain its bounded transcript: {}", status.to_text());
+    };
+    assert!(transcript.iter().any(|entry| entry.get("text") == Some(&text("First progress"))));
+    assert!(transcript.iter().any(|entry| entry.get("text") == Some(&text("Second progress"))));
+    let second = fixture.status(id, &fixture.cookie, &fixture.editor, REVISION);
+    assert_eq!(
+        value(&second).get("checkpoint"),
+        Some(checkpoint),
+        "polling cannot consume or replay a checkpoint"
+    );
+    fixture.control.release();
+    let completed = fixture.completed(id);
+    assert_eq!(field(&completed, "phase"), "completed");
+
+    // An accepted hole waits in the journal; its source
+    // must not replace the already verified checkpoint's file stamps.
+    let pending = Fixture::new(true);
+    *pending.control.script.lock().unwrap() = Some(vec![
+        edit_event(),
+        ProviderEvent::ToolCall {
+            id: "unverified-pending".into(),
+            request: object(vec![
+                ("api", Json::Number(1.0)),
+                ("method", text("apply")),
+                ("expected_revision", text("previous-response")),
+                ("commands", Json::Array(vec![set("pages/home.dsn#home/label@content.text.value", "?")])),
+            ]),
+        },
+        ProviderEvent::Completed,
+    ]);
+    let job = pending.start();
+    pending.control.wait_until(|| *pending.control.entered.lock().unwrap());
+    let responses = pending.control.results.lock().unwrap();
+    let response = responses.last().unwrap();
+    assert_eq!(response.get("ok"), Some(&Json::Bool(true)), "{}", response.to_text());
+    drop(responses);
+    let status = value(&pending.status(field(&job, "id"), &pending.cookie, &pending.editor, REVISION));
+    let checkpoint = status.get("checkpoint").expect("the preceding verified checkpoint stays offered");
+    assert_eq!(checkpoint.get("sequence"), Some(&Json::Number(1.0)));
+    assert_eq!(checkpoint.get("files"), completed.get("checkpoint").unwrap().get("files"));
+
+    // Conversation retention shares the existing job byte limit, rather
+    // than gaining an independent unbounded history budget.
+    let limited = Fixture::configured(false, false, 8192);
+    let mut events = vec![ProviderEvent::Progress("progress".repeat(128)); 20];
+    events.push(edit_event());
+    events.push(ProviderEvent::Completed);
+    *limited.control.script.lock().unwrap() = Some(events);
+    let job = limited.start();
+    let until = Instant::now() + Duration::from_secs(5);
+    loop {
+        let status = value(&limited.status(field(&job, "id"), &limited.cookie, &limited.editor, REVISION));
+        if field(&status, "phase") == "failed" {
+            assert_eq!(field(status.get("failure").unwrap(), "kind"), "resource-limit");
+            break;
+        }
+        assert!(
+            Instant::now() < until,
+            "retained transcript did not stop at the job limit: {}",
+            status.to_text()
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }
