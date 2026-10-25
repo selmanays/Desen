@@ -20,9 +20,9 @@ print_stdout = "warn"
 print_stderr = "warn"
 
 [dependencies]
-desen-core = { path = ".desen/dependencies/source-cef6208fbf46e7ae598ff73ddf331aed940849ebf51b119fbc417ab75cdb65f3/crates/desen-core" }
-desen-store = { path = ".desen/dependencies/source-cef6208fbf46e7ae598ff73ddf331aed940849ebf51b119fbc417ab75cdb65f3/crates/desen-store" }
-desen-registry = { path = ".desen/dependencies/source-cef6208fbf46e7ae598ff73ddf331aed940849ebf51b119fbc417ab75cdb65f3/services/registry" }
+desen-core = { path = ".desen/dependencies/source-a05c7ab020d87c832629dd0e749366ab136e88cdcc83e14a0241a665d7114869/crates/desen-core" }
+desen-store = { path = ".desen/dependencies/source-a05c7ab020d87c832629dd0e749366ab136e88cdcc83e14a0241a665d7114869/crates/desen-store" }
+desen-registry = { path = ".desen/dependencies/source-a05c7ab020d87c832629dd0e749366ab136e88cdcc83e14a0241a665d7114869/services/registry" }
 # Authentication is the approved dependency boundary; engine crates stay independent.
 argon2 = { version = "=0.5.3", default-features = false, features = ["std", "password-hash", "zeroize"] }
 openidconnect = { version = "=4.0.1", default-features = false, features = ["reqwest-blocking", "rustls-tls", "timing-resistant-secret-traits"] }
