@@ -15,7 +15,7 @@ use crate::diag::sort_and_dedup;
 use crate::editor::within;
 use crate::eval::limits::COLLECTION_ENTRIES;
 use crate::eval::package_map::Written;
-use crate::syntax::document::{DesignPage, MemberDecl, Package, Thing, TypeDecl};
+use crate::syntax::document::{DesignPage, MemberDecl, Package, Thing, TokenMeta, TypeDecl};
 use crate::syntax::identity::{entry_identity, member_identity, thing_identity};
 use crate::syntax::lines::print_package;
 use crate::syntax::node::Node;
@@ -93,10 +93,20 @@ pub(super) fn outline(written: &Written) -> Json {
         let axis = collection.axis.as_ref().map_or(Json::Null, |axis| {
             object(vec![("name", text(&axis.name)), ("modes", names(&axis.modes))])
         });
+        let scope = collection.scope.as_ref().map_or(Json::Null, |scope| {
+            object(vec![("strict", Json::Bool(scope.strict)), ("paths", names(&scope.paths))])
+        });
+        let groups = collection
+            .groups
+            .iter()
+            .map(|group| object(vec![("path", text(&group.path)), ("metadata", metadata(&group.meta))]));
         let item = object(vec![
             ("identity", text(&format!("variables/{name}.dsn#{}", collection.name))),
             ("type", source("", &collection.ty)),
             ("axis", axis),
+            ("metadata", metadata(&collection.meta)),
+            ("scope", scope),
+            ("groups", Json::Array(groups.collect())),
             ("entries", names(collection.entries.iter().map(|entry| &entry.name))),
         ]);
         budget.list(&mut collections, item);
@@ -142,6 +152,21 @@ pub(super) fn outline(written: &Written) -> Json {
             ]),
         ),
         ("truncated", Json::Bool(budget.truncated)),
+    ])
+}
+
+/// A collection's or group's metadata (02 §8.11): the sources of its
+/// `description` and `deprecated` lines, null when not written, and its
+/// extensions by key.
+fn metadata(meta: &TokenMeta) -> Json {
+    let line = |member: &Option<crate::syntax::document::Member>| {
+        member.as_ref().map_or(Json::Null, |member| source("", &member.value))
+    };
+    let extensions = meta.extensions.iter().map(|(key, member)| (key.clone(), source("", &member.value)));
+    object(vec![
+        ("description", line(&meta.description)),
+        ("deprecated", line(&meta.deprecated)),
+        ("extensions", Json::Object(extensions.collect())),
     ])
 }
 

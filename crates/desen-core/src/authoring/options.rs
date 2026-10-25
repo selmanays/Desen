@@ -129,10 +129,20 @@ fn query(input: &Json) -> Result<Query> {
             if level == "arguments" { Level::Arguments } else { Level::Path(level.to_string()) }
         })),
         "set-value" => {
-            let line = LineRef::from_identity(wire::required_text(input, "target")?).ok_or_else(|| {
-                Error::new("invalid-request", "The target must be a document line identity.")
-            })?;
-            Query::SetValue(line)
+            let target = wire::required_text(input, "target")?;
+            match LineRef::from_identity(target) {
+                Some(line) => Query::SetValue(line),
+                // A collection's scope node (08 §8.5).
+                None if target.starts_with("variables/") && target.ends_with("/scope") => {
+                    Query::SetScope(target.to_string())
+                }
+                None => {
+                    return Err(Error::new(
+                        "invalid-request",
+                        "The target must be a document line identity or a collection's scope node.",
+                    ));
+                }
+            }
         }
         "remove-target" => Query::RemoveTarget,
         "move-target" => Query::MoveTarget,

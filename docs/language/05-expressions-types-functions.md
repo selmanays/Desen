@@ -159,9 +159,9 @@ Tip üretimleri [01-syntax](01-syntax.md) §6.11'dedir. Bu bölüm tiplerin anla
 
 **Data tipleri** şunlardır: `boolean number text length duration angle color time symbol path datapath any`, symbol union'lar, ve sadece data tiplerinden kurulmuş list'ler, map'ler, record'lar, adlandırılmış tipler ve union'lar. Tanımı sadece data tiplerinden oluşan bir `desen::` tipi de data tipidir.
 
-**Storable tipler** şunlardır: data tipleri, `image`, `vector`, `font`, `expr`, `desen::Flex`, ve bunlardan kurulmuş list'ler, map'ler, record'lar ve union'lar.
+**Storable tipler** şunlardır: data tipleri, `image`, `vector`, `font`, `expr`, `desen::Flex`, ve bunlardan kurulmuş list'ler, map'ler, record'lar ve union'lar. `var(c)` (§3.1 madde 5) atanabilirlikte c'nin T'si gibi okunur ama storable değildir; içinde herhangi bir yerde `var(c)` bulunan tip de storable değildir. Token bağı saklanan çözülmüş değerle sonraki açılışta korunamaz.
 
-**History snapshot tipleri** storable tipler, `file` ve bunlardan kurulmuş list, map, record, optional ve union'lardır; adlandırılmış tipler tanımlarına göre değerlendirilir. History bellekte aynı değişmez dosya referansını tutar; persistence kodlaması gerektirmez. `thing`, `source`, `handle`, `stream` ve `action` bu kapsama girmez.
+**History snapshot tipleri** storable tipler, `file`, `var(c)` ve bunlardan kurulmuş list, map, record, optional ve union'lardır; adlandırılmış tipler tanımlarına göre değerlendirilir. History bellekte aynı değişmez dosya referansını tutar; persistence kodlaması gerektirmez. `thing`, `source`, `handle`, `stream` ve `action` bu kapsama girmez.
 
 | Yer | İzin verilen tipler | Aksi |
 |---|---|---|
@@ -173,7 +173,7 @@ Tip üretimleri [01-syntax](01-syntax.md) §6.11'dedir. Bu bölüm tiplerin anla
 | `state.derived`, `let`, lambda parametreleri | her tip | |
 | custom event payload'ları | bir record tipi | D3601 |
 | variables collection'ları | [02-package](02-package.md) §8.2; `var(c)` değil | D2203 |
-| `var(c)` (§3.1 madde 5) | parameter, state ve `let` tipleri; contract tipleri, `types.dsn` ve custom event payload'ları değil. `state.persistence` hedefinde reddi (D2410) planlıdır. | D4004 |
+| `var(c)` (§3.1 madde 5) | parameter, state ve `let` tipleri; contract tipleri, `types.dsn` ve custom event payload'ları değil. Storable değildir: tipinin herhangi bir yerinde `var(c)` olan `state.persistence` hedefi D2410’dur. | D4004 |
 | herhangi bir kaynak tip | `action` hiçbir yerde | D2410 |
 
 `expr` değişmez bir data ağacıdır. Storable'dır, derin karşılaştırılır, history'de ve persistence'ta durabilir; böylece Desen'le yazılmış bir editor ifade içeren belgeleri geri alabilir ve saklayabilir.

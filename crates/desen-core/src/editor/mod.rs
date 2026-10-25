@@ -375,6 +375,9 @@ pub enum Query {
     /// level: the edited thing's lines, the domains and `arguments`.
     SetTarget(Option<Level>),
     SetValue(LineRef),
+    /// `set`'s value for a collection's scope node, by its identity
+    /// (`variables/c.dsn#c/scope`, 08 §8.5).
+    SetScope(String),
     RemoveTarget,
     MoveTarget,
     MovePlacement(ThingRef),

@@ -2002,7 +2002,9 @@ fn authoring_outline_summarizes_the_authored_lines_of_every_declaration() {
         outline.get("collections"),
         Some(&expected(
             r#"[{"identity":"variables/color.dsn#color","type":"color",
-                 "axis":{"name":"scheme","modes":["light","dark"]},"entries":["primary","ink"]}]"#
+                 "axis":{"name":"scheme","modes":["light","dark"]},
+                 "metadata":{"description":null,"deprecated":null,"extensions":{}},"scope":null,"groups":[],
+                 "entries":["primary","ink"]}]"#
         ))
     );
     assert_eq!(
@@ -2023,6 +2025,57 @@ fn authoring_outline_summarizes_the_authored_lines_of_every_declaration() {
     assert_eq!(outline.get("diagnostics"), Some(&expected(r#"{"errors":1,"warnings":1,"unsupported":0}"#)));
     assert_eq!(outline.get("truncated"), Some(&Json::Bool(false)));
     assert_eq!(session.revision(), revision);
+}
+
+/// Shared agent pipeline item 5, 02 §8.10–§8.11: `outline` lists a
+/// collection's metadata, its scope and its groups with their metadata.
+#[test]
+fn authoring_outline_lists_a_collections_metadata_scope_and_groups() {
+    let radius = "variables radius: length\n  description \"Corner radii\"\n  deprecated false\n  scope strict appearance.border.radius\n  group brand\n    description \"The brand\"\n  brand.sm: 4\n  md: 8\n";
+    let mut session = Session::new();
+    let files = object(vec![
+        ("package.dsn", text(MANIFEST)),
+        ("pages/home.dsn", text(OUTLINE_PAGE)),
+        ("variables/radius.dsn", text(radius)),
+    ]);
+    result(&call(&mut session, "open", vec![("files", files)]));
+    let response = call(&mut session, "outline", Vec::new());
+    let expected = json::parse(
+        r#"[{"identity":"variables/radius.dsn#radius","type":"length","axis":null,
+             "metadata":{"description":"\"Corner radii\"","deprecated":"false","extensions":{}},
+             "scope":{"strict":true,"paths":["appearance.border.radius"]},
+             "groups":[{"path":"brand","metadata":{"description":"\"The brand\"","deprecated":null,"extensions":{}}}],
+             "entries":["brand.sm","md"]}]"#,
+    )
+    .unwrap();
+    assert_eq!(result(&response).get("collections"), Some(&expected));
+}
+
+/// 08 §8.5: the `set.value` options of a collection's scope node add each
+/// schema path its type serves that the scope does not cover yet and keep
+/// its strictness; a path no line of that type is under is not offered,
+/// and an offered value applies.
+#[test]
+fn authoring_scope_options_offer_the_paths_a_collections_type_serves() {
+    let radius = "variables radius: length\n  scope strict appearance.border.radius\n  sm: 4\n";
+    let mut session = Session::new();
+    let files = object(vec![
+        ("package.dsn", text(MANIFEST)),
+        ("pages/home.dsn", text(OUTLINE_PAGE)),
+        ("variables/radius.dsn", text(radius)),
+    ]);
+    result(&call(&mut session, "open", vec![("files", files)]));
+    let scope = "variables/radius.dsn#radius/scope";
+    let values = offered(&mut session, vec![("name", text("set-value")), ("target", text(scope))]);
+    let width = values
+        .iter()
+        .find(|value| value.contains("appearance.border.width"))
+        .unwrap_or_else(|| panic!("no width path: {values:?}"))
+        .clone();
+    assert!(width.contains("appearance.border.radius") && width.contains("true"), "{width}");
+    assert!(!values.iter().any(|value| value.contains("appearance.fill.color")), "{values:?}");
+    assert!(!values.iter().any(|value| value.contains("appearance.border.radius.")), "{values:?}");
+    result(&edit(&mut session, "apply", vec![set(scope, desen(&width))]));
 }
 
 /// One `subtree` read through the JSON Session API.

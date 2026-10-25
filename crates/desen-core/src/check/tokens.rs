@@ -77,6 +77,21 @@ pub(crate) fn sourced(value: &Value, allowed: &dyn Fn(&str) -> bool, limited: &d
     }
 }
 
+/// Whether a written type has `var(c)` anywhere in it, which makes it not
+/// storable (05 §3.4).
+pub(crate) fn has_limit(ty: &Value, depth: u32) -> bool {
+    let Some(node) = ty.as_node() else { return false };
+    if matches!(node, Node::TToken { .. }) {
+        return true;
+    }
+    if depth > super::MAX_DEPTH {
+        return false;
+    }
+    let mut found = false;
+    crate::syntax::normal::for_each_child(node, &mut |child| found = found || has_limit(child, depth + 1));
+    found
+}
+
 /// The collection a `var(c)` type node names, through `bind`.
 pub(crate) fn limit(ty: &Value) -> Option<&str> {
     match ty.as_node()? {

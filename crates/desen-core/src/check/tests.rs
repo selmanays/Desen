@@ -1042,6 +1042,24 @@ fn history_retains_files_while_persistence_still_requires_storable_types() {
     }
 }
 
+/// 05 §3.4: a type with `var(c)` anywhere in it is not storable, so a
+/// persisted state of that type is D2410; history keeps the value in
+/// memory, and a state typed by the collection's own type persists.
+#[test]
+fn a_state_limited_to_a_collections_tokens_is_not_persisted() {
+    let radius = ("variables/radius.dsn", "variables radius: length\n  sm: 4\n");
+    for ty in ["var(radius) = var(radius.sm)", "var(radius)?", "list<var(radius)>?", "{ r: var(radius) }?"] {
+        let persisted =
+            home(&format!("  state.local: {{ $r: {ty} }}\n  state.persistence: {{ $r key \"r\" }}\n"));
+        expect("D2410", &[radius, ("screens/home.dsn", &persisted)]);
+        let history = home(&format!("  state.local: {{ $r: {ty} }}\n  state.history: {{ $r }}\n"));
+        clean(&[radius, ("screens/home.dsn", &history)]);
+    }
+    let plain =
+        home("  state.local: { $r: length = var(radius.sm) }\n  state.persistence: { $r key \"r\" }\n");
+    clean(&[radius, ("screens/home.dsn", &plain)]);
+}
+
 #[test]
 fn history_checks_deep_types_and_recursive_definitions() {
     let prefix: String = (0..40).map(|i| format!("type Chain{i} = list<Chain{}>\n", i + 1)).collect();

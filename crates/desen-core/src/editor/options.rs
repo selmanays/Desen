@@ -3,6 +3,8 @@
 //! question (the property tree, schema/00 §15.7) offers a level only when
 //! an option is under it, and a command only when it can be completed.
 
+use std::rc::Rc;
+
 use super::facet::{self, Candidate, InputKind};
 use super::names;
 use super::tree::{self, parameters};
@@ -28,6 +30,7 @@ pub(crate) fn options(editor: &Editor, query: &Query) -> Vec<Choice> {
         Query::AddPlacement => placements(editor, None, all),
         Query::SetTarget(level) => set_target(editor, level.as_ref(), all),
         Query::SetValue(line) => set_value(editor, line, all),
+        Query::SetScope(identity) => scope_paths(editor, identity, all),
         Query::RemoveTarget => remove_target(editor, all),
         Query::MoveTarget => move_target(editor, all),
         Query::MovePlacement(thing) => placements(editor, Some(thing), all),
@@ -440,6 +443,47 @@ fn coordinate(editor: &Editor, thing: &ThingRef, axis: &str) -> Vec<Choice> {
     } else {
         Vec::new()
     }
+}
+
+/// The `set.value` options of a collection's scope node (08 §8.5): each
+/// schema path of two or more segments at or under which a token line
+/// takes the collection's type (02 §8.10, D2105) and that is not at or
+/// under a path the scope lists, added to the listed paths with the
+/// scope's strictness; without a scope, each such path alone and not
+/// strict. Each is judged like any command.
+fn scope_paths(editor: &Editor, identity: &str, want: Want) -> Vec<Choice> {
+    let document = editor.document();
+    let Some((file, node)) = identity.split_once('#') else { return Vec::new() };
+    let Some(name) = node.strip_suffix("/scope") else { return Vec::new() };
+    if file != format!("variables/{name}.dsn") {
+        return Vec::new();
+    }
+    let Some(collection) = document.variables.get(name) else { return Vec::new() };
+    let Some(ty) = crate::check::tokens::collection_type(collection) else { return Vec::new() };
+    let types = crate::check::package_types(document);
+    let (strict, listed) =
+        collection.scope.as_ref().map_or((false, &[][..]), |scope| (scope.strict, scope.paths.as_slice()));
+    let listed_at = |path: &str| {
+        listed
+            .iter()
+            .any(|p| path == p || path.strip_prefix(p.as_str()).is_some_and(|rest| rest.starts_with('.')))
+    };
+    let candidates = schema::entries()
+        .iter()
+        .map(|entry| entry.path)
+        .filter(|path| path.contains('.') && !listed_at(path))
+        .filter(|path| !crate::check::tokens::covered_by(path, &ty, &types).is_empty());
+    keep(candidates, want, |path| {
+        let mut paths: Vec<Value> = listed.iter().map(|p| Value::path(p)).collect();
+        paths.push(Value::path(path));
+        let mut record = crate::value::Record::new();
+        record.insert(Rc::from("strict"), Value::Boolean(strict));
+        record.insert(Rc::from("paths"), Value::list(paths));
+        let value = Value::record(record);
+        let label = crate::syntax::format_value("", &value, true)?;
+        let command = Command::SetDeclaration(identity.to_string(), value.clone());
+        editor.offered(&command).then(|| choice(label, Pick::Value(value)))
+    })
 }
 
 fn entry_targets(editor: &Editor, want: Want) -> Vec<Choice> {

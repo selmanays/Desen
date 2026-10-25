@@ -820,6 +820,7 @@ Her komut parametresinin değeri, engine'in o anki belgeden ve `data.schema`'dan
 | `add.placement` | `area(açık page)`; düzenlenen dosyadaki her thing için `inside`; her thing için `before` ve `after` |
 | `set.target` | iki grup ([schema/00](schema/00-model.md) §15.7). **Var olan satırlar:** düzenlenen node'un var olan değer tutan node'ları (argument'lar, property'ler, declaration entry'leri), canonical sırayla; bir node, şimdiki değerinden farklı ve global geçerli bir değer alabiliyorsa. **Yeni satırlar:** bir thing için property seçimi, instance'ta henüz verilmemiş parameter'lar (`arguments`) ve keyed path'lerin key kısmı ([schema/00](schema/00-model.md) §15.6); declaration node'ları için eklenebilecek alan, parametre, entry ve mode değerleri. Düzenlenen node yokken boştur. |
 | `set.value` | §8.6 |
+| bir collection’ın `scope` node’unun `set.value`’su | En az iki segmentli her schema path’i: onda ya da altında collection’ın T’sini alan token satırı olmalı ([02](02-package.md) §8.10) ve scope’un yazdığı path’te veya altında olmamalı. Seçenek yazılmış path’lere eklenir, strict korunur; scope yokken tek path ve strict olmayan değer sunulur. Ontology sırası ve normal global geçerlilik yargısı kullanılır. |
 | `remove.target` | var olan satırlar grubu. Düzenlenen node yokken boştur. |
 | `duplicate`, `move`, `delete` hedefi | düzenlenen dosyanın bütün thing'leri; `delete` için ayrıca page'ler, type'lar, contract üyeleri, collection'lar ve asset'ler |
 | `move.placement` | `add.placement` gibi, hedefin kendi alt ağacı hariç |

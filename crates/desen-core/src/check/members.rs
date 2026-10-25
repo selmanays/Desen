@@ -1344,6 +1344,23 @@ impl Checker<'_> {
             );
             return;
         };
+        // `var(c)` reads as c's type, so only the written type shows the
+        // limit that is not storable (05 §3.4).
+        let limited = key == "state.persistence"
+            && self
+                .model
+                .and_then(|model| model.thing(site.tree, site.thing))
+                .and_then(|info| info.decls.get(index))
+                .and_then(|decl| decl.entry.ty.as_ref())
+                .is_some_and(|ty| super::tokens::has_limit(ty, 0));
+        if limited {
+            self.report(
+                "D2410",
+                format!("`${name}` takes a collection's tokens (`var(c)`), which cannot be stored."),
+                at,
+            );
+            return;
+        }
         let ty = self.decl_type(site, index);
         let allowed = if key == "state.history" {
             super::types::history_type(self, &ty, 0)
