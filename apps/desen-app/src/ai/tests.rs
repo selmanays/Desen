@@ -116,6 +116,7 @@ fn object(fields: Vec<(&str, Json)>) -> Json {
 }
 fn start() -> Start {
     Start {
+        live: false,
         connection: "connection".into(),
         model: "selected-model".into(),
         prompt: "Change the label".into(),

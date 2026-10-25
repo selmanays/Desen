@@ -34,11 +34,17 @@ Kataloglar iki sağlayıcı için paralel okunur ve tek sağlayıcının hata/bo
 
 ## Doğrulanmış checkpoint teslimi
 
-Status, üretim sürerken son doğrulanmış `checkpoint` ile sınırlı `transcript` verir. Checkpoint'in `sequence` ve `after` alanları komutların hangi kalıcı teyit tabanından kümülatif olduğunu gösterir; `revision` yakalanan canlı editör revision'ıdır. `commands` mevcut typed App command-input biçimidir, `files` bütün doğrulanmış son dosyaların SHA-256 haritasıdır. Kaynak `Session.change_set_files()`'tır; kabul edilmiş ama henüz runnable/review/replay koşullarını geçmeyen pending source'tan dosya alınmaz. Aynı status sorgusu checkpoint tüketmez veya yeniden uygulamaz. `not-runnable` dışındaki journal/replay hatası gizlenmez.
+Status doğrulanmış `checkpoint` ve sınırlı `transcript` verir. `sequence` ile `after`, komutların hangi kalıcı teyit tabanından kümülatif olduğunu gösterir. `commands` mevcut typed App command-input biçimidir; `files` bütün doğrulanmış son dosyaların SHA-256 haritasıdır. Kaynak `Session.change_set_files()` olur; pending source dosyası yayımlanmaz. `not-runnable` dışındaki journal/replay hatası gizlenmez. Status sorgusu paketi tüketmez.
 
-Transcript gerçek kullanıcı istemini, sağlayıcının Progress olaylarını ve araç yönteminin kabul/ret sonucunu sıralar; yalnız son progress metniyle değiştirilmez. Transcript, checkpoint, worker transaction/call-id belleği ve mevcut kaynak/öneri aynı job byte sınırını paylaşır. Yayın metadata kilidinde birleşik bütçe kontrolünden sonra yapılır; ayrı büyüyen sohbet bütçesi yoktur. Stale/Cancelled status yeni checkpoint sunmaz. OpenAI'nin henüz Progress üretmediği assistant text olaylarını adapter'a bağlama işi açıktır.
+Canlı host POST /designs isteğinde `Prefer: desen-checkpoints` seçer. Aynı scope/model hattı kullanılır; fark yalnız host teslim yaşam döngüsüdür. Tek paket, gerçek Save ve core ACK tamamlanıncaya kadar sabit kalır; sonraki journal işlemleri ACK tabanından yeni bir pakette birleşir. Eski istemciler varsayılan tam öneri/Apply yolunda kalır.
 
-Bu aşama teslim katmanıdır: yeni arayüzde artımlı uygulama, uygulanmış sequence/cursor, gerçek revision-guarded Save makbuzunun host üzerinden core acknowledge'e bağlanması ve terminal Session yaşam döngüsü henüz uygulanmadı. Checkpoint'in sunulması App Apply, Save, acknowledge, canlı 8000 etkinleştirmesi veya insan kabulü değildir; mevcut arayüz ayrı öneri/Apply yolunu kullanır.
+Host komutları beklenen canlı `revision` üzerinde genel atomik run-commands ile uygular. POST /designs/{job}/applied; editor, sequence, expected_revision, yeni revision ve gerçek dosyaları alır. Bütün dosya hash'leri pakete eşit olmalıdır. Son applied bildirimi aynı içerikle ACK sonrasında da tekrar edilebilir. Status istekleri applied cursor taşır: eski in-flight sorgu yeni cursor'u iptal etmez, ileri cursor reddedilir, güncel cursor'da farklı revision işi Stale yapar. Cancel/Stale paket sunmaz ve geç yanıt işi diriltemez.
+
+Uygulanmış olmak kaydedilmiş olmak değildir. Normal revision-guarded proje PUT isteği isteğe bağlı checkpoint nesnesi (editor, job, sequence, revision) alır. Tek Save claim başarısız yazımda çözülür. Yalnız gerçek Store makbuzu, tam dosya hash eşliği ve beklenen parent/id ile tek kapasiteli receipt kanalına girer; ilk başarılı Save işi o projeye bağlar. Worker aynı private Session'da acknowledge çağırdıktan sonra status acknowledged ilerler. Sağlayıcı I/O'su blokluyken kuyruğa girmiş makbuz ACK sayılmaz; proje diski hiçbir Jobs kilidi altında yazılmaz.
+
+Provider Completed sonrasında pending sıfır olmalıdır; aksi InvalidProposal'dır, önceki doğrulanmış paket kurtarma için kalabilir. Sağlayıcı/süreç slotu bırakılır; yalnız yerel Session son Save, release, iptal veya yenilenebilir editor lease bitişine kadar tutulur. Transcript gerçek kullanıcı istemini, Progress olaylarını ve araç kabul/ret sonucunu korur. Transcript, checkpoint, producer/call-id, canlı cursor ve mevcut kaynak/öneri aynı job byte sınırındadır; ayrı büyüyen sohbet bütçesi yoktur. OpenAI assistant text → Progress bağlantısı hâlâ açıktır.
+
+[Backend kanıtı](../artifacts/ai-design-migration/shared-agent-s8/live-checkpoints-2/manifest.json) host cursor ve gerçek Store ACK protokolünü doğrular; yeni tasarım arayüzü, gerçek UI run-commands/tek Undo, canlı 8000 etkinleştirmesi, app_web ve insan kabulü henüz tamamlanmadı.
 
 ## HTTP ve iş yaşam döngüsü
 
@@ -49,7 +55,7 @@ Bu aşama teslim katmanıdır: yeni arayüzde artımlı uygulama, uygulanmış s
 | Sağlayıcı/katalog | GET `/providers`, GET `/connections` |
 | Bağlama | POST `/auth`, `/auth/{login}/status`, `/auth/{login}/cancel`, `/connections/{connection}/disconnect` |
 | Editör lease | POST `/editors`, `/editors/{editor}/renew`, `/editors/{editor}/close` |
-| Tasarım işi | POST `/designs`, `/designs/{job}/status`, `/designs/{job}/cancel`, `/designs/{job}/release` |
+| Tasarım işi | POST `/designs`, `/designs/{job}/status`, `/designs/{job}/applied`, `/designs/{job}/cancel`, `/designs/{job}/release` |
 | Ölçülen kullanım | GET `/usage` |
 
 [Token/limit ölçümü](ai-usage.md) gerçek sağlayıcı usage ve varsa limit olaylarını App’in özel kalıcı depolamasında toplar; tasarımcı hesabının bütün abonelik tüketimi veya tahmini kalan kota değildir. GET /usage yalnız gerçek Desen hesap yetkisi ister; editor lease veya yeni sağlayıcı isteği başlatmaz. Tasarımın URL/HTTP eşlemesi binding sahibindedir.

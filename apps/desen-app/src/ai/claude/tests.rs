@@ -130,6 +130,7 @@ fn until<T>(mut condition: impl FnMut() -> Option<T>) -> T {
 
 fn request(connection: &str) -> Start {
     Start {
+        live: false,
         connection: connection.into(),
         model: "fixture-discovered-model".into(),
         prompt: "Change the label".into(),

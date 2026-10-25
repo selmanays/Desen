@@ -250,6 +250,9 @@ impl Backend {
                 page: crate::optional_text(&input, "page")?.map(str::to_owned),
                 selection: crate::optional_text(&input, "selection")?.map(str::to_owned),
                 scope: work_scope(&input)?,
+                live: request.headers.get("prefer").is_some_and(|value| {
+                    value.split(',').any(|token| token.trim().eq_ignore_ascii_case("desen-checkpoints"))
+                }),
             };
             let connection = start.connection.clone();
             let revision = start.live_revision.clone();
@@ -280,13 +283,45 @@ impl Backend {
         match parts.as_deref() {
             Some([id, "status"]) => {
                 crate::method(request, "POST")?;
-                let input = crate::body(request, &["editor", "revision"], &[])?;
+                let input = crate::body(request, &["editor", "revision"], &["applied"])?;
                 let scope = self
                     .editors
                     .resolve(account, session, crate::text(&input, "editor")?)
                     .map_err(failure_reply)?;
-                let status =
-                    self.jobs.status(&scope, id, crate::text(&input, "revision")?).map_err(failure_reply)?;
+                let status = self
+                    .jobs
+                    .status_cursor(
+                        &scope,
+                        id,
+                        crate::text(&input, "revision")?,
+                        optional_sequence(&input, "applied")?,
+                    )
+                    .map_err(failure_reply)?;
+                Ok(Reply::json(200, status_json(status)))
+            }
+            Some([id, "applied"]) => {
+                crate::method(request, "POST")?;
+                let input = crate::body(
+                    request,
+                    &["editor", "sequence", "expected_revision", "revision", "files"],
+                    &[],
+                )?;
+                let scope = self
+                    .editors
+                    .resolve(account, session, crate::text(&input, "editor")?)
+                    .map_err(failure_reply)?;
+                let files = crate::decode_files(input.get("files").unwrap_or(&Json::Null))?;
+                let status = self
+                    .jobs
+                    .applied(
+                        &scope,
+                        id,
+                        optional_sequence(&input, "sequence")?,
+                        crate::text(&input, "expected_revision")?,
+                        crate::text(&input, "revision")?,
+                        &files,
+                    )
+                    .map_err(failure_reply)?;
                 Ok(Reply::json(200, status_json(status)))
             }
             Some([id, "cancel"]) => {
@@ -548,6 +583,9 @@ fn status_json(status: Status) -> Json {
     object(vec![
         ("id", text(&status.id)),
         ("editor", text(&status.editor)),
+        ("revision", text(&status.revision)),
+        ("applied", Json::Number(status.applied as f64)),
+        ("acknowledged", Json::Number(status.acknowledged as f64)),
         (
             "phase",
             text(match status.phase {
@@ -584,7 +622,7 @@ pub(super) fn failure_json(failure: Failure) -> Json {
     ])
 }
 
-fn failure_reply(failure: Failure) -> Reply {
+pub(super) fn failure_reply(failure: Failure) -> Reply {
     let status = match failure.kind {
         FailureKind::InvalidRequest => 400,
         FailureKind::InvalidState | FailureKind::StaleRevision => 409,
@@ -640,6 +678,50 @@ fn text(value: &str) -> Json {
 
 fn object(fields: Vec<(&str, Json)>) -> Json {
     Json::Object(fields.into_iter().map(|(name, value)| (name.into(), value)).collect())
+}
+
+fn optional_sequence(input: &Json, name: &str) -> Result<usize, Reply> {
+    match input.get(name) {
+        None => Ok(0),
+        Some(Json::Number(n)) if *n >= 0.0 && *n <= 9_007_199_254_740_991.0 && n.fract() == 0.0 => {
+            Ok(*n as usize)
+        }
+        _ => Err(Reply::error(400, "checkpoint cursor must be a nonnegative integer")),
+    }
+}
+
+impl Backend {
+    pub(crate) fn checkpoint_save(
+        &self,
+        account: &str,
+        session: &str,
+        input: &Json,
+        project: &str,
+        expected: &str,
+        files: &crate::Files,
+    ) -> Result<super::live::SaveClaim, Reply> {
+        let Json::Object(fields) = input else {
+            return Err(Reply::error(400, "checkpoint must be an object"));
+        };
+        let names = ["editor", "job", "sequence", "revision"];
+        if fields.len() != names.len()
+            || names.iter().any(|name| fields.iter().filter(|(key, _)| key == name).count() != 1)
+        {
+            return Err(Reply::error(400, "checkpoint requires editor, job, sequence and revision"));
+        }
+        let scope =
+            self.editors.resolve(account, session, crate::text(input, "editor")?).map_err(failure_reply)?;
+        self.jobs
+            .claim_save(
+                (&scope, crate::text(input, "job")?),
+                project,
+                expected,
+                optional_sequence(input, "sequence")?,
+                crate::text(input, "revision")?,
+                files,
+            )
+            .map_err(failure_reply)
+    }
 }
 
 #[cfg(test)]

@@ -1708,3 +1708,332 @@ fn ai_http_offers_a_verified_checkpoint_and_transcript_before_provider_completio
         std::thread::sleep(Duration::from_millis(5));
     }
 }
+
+fn checkpoint_source(response: &Json, checkpoint: &Json) -> Json {
+    let mut bytes = desen_app_server::decode_files(&files()).unwrap();
+    let Some(Json::Object(source)) = response.get("result").and_then(|r| r.get("files")) else {
+        panic!("the real authoring apply response has files: {}", response.to_text());
+    };
+    for (path, content) in source {
+        let content = match content {
+            Json::String(text) => text.as_bytes().to_vec(),
+            file => base64::decode(field(file, "base64")).unwrap(),
+        };
+        bytes.insert(path.clone(), content);
+    }
+    let Some(Json::Object(stamps)) = checkpoint.get("files") else { panic!("checkpoint stamps") };
+    bytes.retain(|path, _| stamps.iter().any(|(p, _)| p == path));
+    for (path, stamp) in stamps {
+        let actual = desen_core::base::sha256::to_hex(&desen_core::base::sha256::sha256(&bytes[path]));
+        assert_eq!(stamp, &text(&actual), "the host source is the verified checkpoint at {path}");
+    }
+    desen_app_server::encode_files(&bytes)
+}
+
+fn checkpoint_status(fixture: &Fixture, id: &str, revision: &str, applied: usize) -> Json {
+    let reply = fixture.app.handle(&request(
+        "POST",
+        &format!("/app/v1/ai/designs/{id}/status"),
+        Some(&fixture.cookie),
+        object(vec![
+            ("editor", text(&fixture.editor)),
+            ("revision", text(revision)),
+            ("applied", Json::Number(applied as f64)),
+        ]),
+    ));
+    assert_eq!(reply.status, 200, "{}", String::from_utf8_lossy(&reply.body));
+    value(&reply)
+}
+
+#[test]
+fn ai_http_checkpoint_cursor_waits_for_a_real_store_save_and_never_replays_a_delivered_prefix() {
+    let fixture = Fixture::new(true);
+    let edit = |id: &str, revision: &str, source: &str| ProviderEvent::ToolCall {
+        id: id.into(),
+        request: object(vec![
+            ("api", Json::Number(1.0)),
+            ("method", text("apply")),
+            ("expected_revision", text(revision)),
+            ("commands", Json::Array(vec![set("pages/home.dsn#home/label@content.text.value", source)])),
+        ]),
+    };
+    *fixture.control.script.lock().unwrap() = Some(vec![
+        edit("first", "2", "\"First checkpoint\""),
+        edit("second", "previous-response", "\"Second checkpoint\""),
+        ProviderEvent::Completed,
+    ]);
+    let mut input = start(&fixture.account, &fixture.editor);
+    let Json::Object(fields) = &mut input else { unreachable!() };
+    fields.push(("mode".into(), text("selection")));
+    fields.push(("roots".into(), Json::Array(vec![text("pages/home.dsn#home/label")])));
+    let mut opening = request("POST", "/app/v1/ai/designs", Some(&fixture.cookie), input);
+    opening.headers.insert("prefer".into(), "desen-checkpoints".into());
+    let started = fixture.app.handle(&opening);
+    assert_eq!(started.status, 201, "{}", String::from_utf8_lossy(&started.body));
+    let job = value(&started);
+    let id = field(&job, "id");
+    fixture.control.wait_until(|| *fixture.control.entered.lock().unwrap());
+    let status = value(&fixture.status(id, &fixture.cookie, &fixture.editor, REVISION));
+    let first = status.get("checkpoint").unwrap().clone();
+    assert_eq!(
+        first.get("sequence"),
+        Some(&Json::Number(1.0)),
+        "a live host must receive one outstanding delivery, not a replacement cumulative prefix: {}",
+        status.to_text()
+    );
+    let responses = fixture.control.results.lock().unwrap().clone();
+    assert_eq!(responses.len(), 2);
+    let first_files = checkpoint_source(&responses[0], &first);
+    let applied_body = object(vec![
+        ("editor", text(&fixture.editor)),
+        ("sequence", Json::Number(1.0)),
+        ("expected_revision", text(REVISION)),
+        ("revision", text("host-checkpoint-1")),
+        ("files", first_files.clone()),
+    ]);
+    let applied_path = format!("/app/v1/ai/designs/{id}/applied");
+    let wrong_owner = fixture.app.handle(&request(
+        "POST",
+        &applied_path,
+        Some(&fixture.other_cookie),
+        applied_body.clone(),
+    ));
+    assert_eq!(wrong_owner.status, 404);
+    let mut forged = applied_body.clone();
+    if let Json::Object(fields) = &mut forged {
+        fields.iter_mut().find(|(key, _)| key == "files").unwrap().1 = files();
+    }
+    assert_eq!(
+        fixture.app.handle(&request("POST", &applied_path, Some(&fixture.cookie), forged)).status,
+        409,
+        "a host cannot claim different source bytes were applied"
+    );
+    let applied =
+        fixture.app.handle(&request("POST", &applied_path, Some(&fixture.cookie), applied_body.clone()));
+    assert_eq!(applied.status, 200, "{}", String::from_utf8_lossy(&applied.body));
+    assert_eq!(value(&applied).get("applied"), Some(&Json::Number(1.0)));
+    let duplicate =
+        fixture.app.handle(&request("POST", &applied_path, Some(&fixture.cookie), applied_body.clone()));
+    assert_eq!(duplicate.status, 200, "a lost acknowledgement response can be retried");
+    let late = checkpoint_status(&fixture, id, REVISION, 0);
+    assert_eq!(field(&late, "phase"), "running", "an older poll cannot cancel a newer host cursor");
+    assert_eq!(late.get("acknowledged"), Some(&Json::Number(0.0)));
+
+    let project = fixture.app.handle(&request(
+        "POST",
+        "/app/v1/projects",
+        Some(&fixture.cookie),
+        object(vec![("name", text("Checkpoint save fixture")), ("files", files())]),
+    ));
+    assert_eq!(project.status, 201);
+    let project = value(&project);
+    let project_path = format!("/app/v1/projects/{}", field(&project, "id"));
+    let save = |revision: &str, sequence: usize, live: &str, files: Json| {
+        object(vec![
+            ("revision", text(revision)),
+            ("files", files),
+            (
+                "checkpoint",
+                object(vec![
+                    ("editor", text(&fixture.editor)),
+                    ("job", text(id)),
+                    ("sequence", Json::Number(sequence as f64)),
+                    ("revision", text(live)),
+                ]),
+            ),
+        ])
+    };
+    let stale = fixture.app.handle(&request(
+        "PUT",
+        &project_path,
+        Some(&fixture.cookie),
+        save("stale-store-head", 1, "host-checkpoint-1", first_files.clone()),
+    ));
+    assert_eq!(stale.status, 409, "a failed real Save must not advance the journal");
+    assert_eq!(
+        checkpoint_status(&fixture, id, "host-checkpoint-1", 1).get("acknowledged"),
+        Some(&Json::Number(0.0))
+    );
+    let saved = fixture.app.handle(&request(
+        "PUT",
+        &project_path,
+        Some(&fixture.cookie),
+        save(field(&project, "revision"), 1, "host-checkpoint-1", first_files),
+    ));
+    assert_eq!(saved.status, 200, "{}", String::from_utf8_lossy(&saved.body));
+    let saved = value(&saved);
+    assert_eq!(
+        checkpoint_status(&fixture, id, "host-checkpoint-1", 1).get("acknowledged"),
+        Some(&Json::Number(0.0)),
+        "queueing a real receipt is not yet a core acknowledgement while the provider I/O is blocked"
+    );
+    fixture.control.release();
+    let until = Instant::now() + Duration::from_secs(5);
+    let second = loop {
+        let status = checkpoint_status(&fixture, id, "host-checkpoint-1", 1);
+        if status.get("acknowledged") == Some(&Json::Number(1.0))
+            && status.get("checkpoint").and_then(|c| c.get("sequence")) == Some(&Json::Number(2.0))
+        {
+            break status.get("checkpoint").unwrap().clone();
+        }
+        assert!(
+            Instant::now() < until,
+            "the worker did not acknowledge Save and deliver the next checkpoint: {}",
+            status.to_text()
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    let duplicate_after_save =
+        fixture.app.handle(&request("POST", &applied_path, Some(&fixture.cookie), applied_body));
+    assert_eq!(
+        duplicate_after_save.status, 200,
+        "the last applied receipt remains idempotent after core ACK and the next offer"
+    );
+    assert_eq!(second.get("after"), Some(&Json::Number(1.0)));
+    assert_eq!(field(&second, "revision"), "host-checkpoint-1");
+    let Some(Json::Array(commands)) = second.get("commands") else { panic!("typed checkpoint commands") };
+    assert_eq!(
+        commands.iter().filter(|c| c.get("op") == Some(&text("set"))).count(),
+        1,
+        "the first checkpoint's edit cannot replay"
+    );
+    let second_files = checkpoint_source(&responses[1], &second);
+    let applied = fixture.app.handle(&request(
+        "POST",
+        &applied_path,
+        Some(&fixture.cookie),
+        object(vec![
+            ("editor", text(&fixture.editor)),
+            ("sequence", Json::Number(2.0)),
+            ("expected_revision", text("host-checkpoint-1")),
+            ("revision", text("host-checkpoint-2")),
+            ("files", second_files.clone()),
+        ]),
+    ));
+    assert_eq!(applied.status, 200, "{}", String::from_utf8_lossy(&applied.body));
+    let other_project = fixture.app.handle(&request(
+        "POST",
+        "/app/v1/projects",
+        Some(&fixture.cookie),
+        object(vec![("name", text("Another checkpoint project")), ("files", files())]),
+    ));
+    let other_project = value(&other_project);
+    let wrong_project = fixture.app.handle(&request(
+        "PUT",
+        &format!("/app/v1/projects/{}", field(&other_project, "id")),
+        Some(&fixture.cookie),
+        save(field(&other_project, "revision"), 2, "host-checkpoint-2", second_files.clone()),
+    ));
+    assert_eq!(wrong_project.status, 409, "the first successful Save binds later receipts to that project");
+    let saved_again = fixture.app.handle(&request(
+        "PUT",
+        &project_path,
+        Some(&fixture.cookie),
+        save(field(&saved, "revision"), 2, "host-checkpoint-2", second_files.clone()),
+    ));
+    assert_eq!(saved_again.status, 200, "{}", String::from_utf8_lossy(&saved_again.body));
+    let until = Instant::now() + Duration::from_secs(5);
+    loop {
+        let status = checkpoint_status(&fixture, id, "host-checkpoint-2", 2);
+        if status.get("acknowledged") == Some(&Json::Number(2.0)) {
+            break;
+        }
+        assert!(
+            Instant::now() < until,
+            "terminal Session dropped before the final real Save acknowledgement: {}",
+            status.to_text()
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let reopened = fixture.app.handle(&request("GET", &project_path, Some(&fixture.cookie), Json::Null));
+    assert_eq!(reopened.status, 200);
+    assert_eq!(value(&reopened).get("files"), Some(&second_files));
+    let released = fixture.app.handle(&request(
+        "POST",
+        &format!("/app/v1/ai/designs/{id}/release"),
+        Some(&fixture.cookie),
+        object(vec![("editor", text(&fixture.editor))]),
+    ));
+    assert_eq!(released.status, 204);
+
+    // These exercise later safety branches on GREEN. The base RED of this
+    // test is the earlier replacement of the first outstanding delivery.
+    for ending in ["cancel", "stale", "pending-cancel", "pending-stale"] {
+        let interrupted = Fixture::new(true);
+        let mut events = vec![edit_event()];
+        if ending.starts_with("pending-") {
+            events.push(ProviderEvent::ToolCall {
+                id: "pending".into(),
+                request: object(vec![
+                    ("api", Json::Number(1.0)),
+                    ("method", text("apply")),
+                    ("expected_revision", text("previous-response")),
+                    ("commands", Json::Array(vec![set("pages/home.dsn#home/label@content.text.value", "?")])),
+                ]),
+            });
+        }
+        events.push(ProviderEvent::Completed);
+        *interrupted.control.script.lock().unwrap() = Some(events);
+        let mut opening = request(
+            "POST",
+            "/app/v1/ai/designs",
+            Some(&interrupted.cookie),
+            start(&interrupted.account, &interrupted.editor),
+        );
+        opening.headers.insert("prefer".into(), "desen-checkpoints".into());
+        let started = interrupted.app.handle(&opening);
+        assert_eq!(started.status, 201);
+        let started = value(&started);
+        let id = field(&started, "id");
+        interrupted.control.wait_until(|| *interrupted.control.entered.lock().unwrap());
+        if ending.starts_with("pending-") {
+            interrupted.control.release();
+            let until = Instant::now() + Duration::from_secs(5);
+            loop {
+                let status = checkpoint_status(&interrupted, id, REVISION, 0);
+                if field(&status, "phase") == "failed" {
+                    assert_eq!(field(status.get("failure").unwrap(), "kind"), "invalid-proposal");
+                    assert_eq!(
+                        status.get("checkpoint").unwrap().get("sequence"),
+                        Some(&Json::Number(1.0)),
+                        "the prior verified end remains recoverable"
+                    );
+                    break;
+                }
+                assert!(
+                    Instant::now() < until,
+                    "pending source cannot be marked Completed: {}",
+                    status.to_text()
+                );
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+        let terminal = if ending.ends_with("cancel") {
+            value(&interrupted.app.handle(&request(
+                "POST",
+                &format!("/app/v1/ai/designs/{id}/cancel"),
+                Some(&interrupted.cookie),
+                object(vec![("editor", text(&interrupted.editor))]),
+            )))
+        } else {
+            checkpoint_status(&interrupted, id, "unrelated-human-edit", 0)
+        };
+        assert_eq!(field(&terminal, "phase"), if ending.ends_with("cancel") { "cancelled" } else { "stale" });
+        assert_eq!(terminal.get("checkpoint"), Some(&Json::Null));
+        assert_eq!(terminal.get("acknowledged"), Some(&Json::Number(0.0)));
+        let forbidden = interrupted.app.handle(&request(
+            "POST",
+            &format!("/app/v1/ai/designs/{id}/applied"),
+            Some(&interrupted.cookie),
+            object(vec![
+                ("editor", text(&interrupted.editor)),
+                ("sequence", Json::Number(1.0)),
+                ("expected_revision", text(REVISION)),
+                ("revision", text("late-host-apply")),
+                ("files", files()),
+            ]),
+        ));
+        assert_eq!(forbidden.status, 409, "late host work cannot revive cancelled or stale delivery");
+        interrupted.control.release();
+    }
+}

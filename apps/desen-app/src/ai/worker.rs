@@ -15,16 +15,24 @@ use super::{
     retained_start_bytes, string_bytes,
 };
 
+pub(super) struct Journal<'a> {
+    pub session: &'a mut Session,
+    pub saved: &'a std::sync::mpsc::Receiver<super::live::Saved>,
+    pub published: &'a mut usize,
+}
+
 impl Jobs {
     pub(super) fn generate(
         &self,
         owner: (&Scope, &str),
         request: &Start,
-        provider: Provider,
-        initial: &Json,
+        source: (Provider, &Json),
         cancelled: Arc<AtomicBool>,
         transport: &mut dyn Transport,
-    ) -> Result<Proposal, Failure> {
+        journal: Journal<'_>,
+    ) -> Result<Option<Proposal>, Failure> {
+        let (provider, initial) = source;
+        let Journal { session, saved, published } = journal;
         let mut diagnostics = AuthoringDiagnostics::default();
         let result = (|| {
             let (scope, id) = owner;
@@ -38,7 +46,6 @@ impl Jobs {
             let model_initial = model_snapshot(initial);
             // The session is opened with the work's scope and offers no `open`
             // before the model's turn; the tool's agent rule is the shared one.
-            let mut session = open(request)?;
             let rule = Tool::new(&super::guidance::methods()?, "");
             let initial_document =
                 session.document().cloned().ok_or_else(|| Failure::new(FailureKind::InvalidProposal))?;
@@ -65,12 +72,15 @@ impl Jobs {
             let baseline = retained_start_bytes(request, initial);
             let mut retained_bytes = baseline;
             let mut progress_bytes = 0usize;
-            let mut published = 0;
             for _ in 0..self.limits.steps {
                 if cancelled.load(Ordering::Acquire) || scope.is_cancelled() {
                     return Err(Failure::new(FailureKind::InvalidState));
                 }
+                self.receive_saves(scope, id, session, saved)?;
+                self.offer_checkpoint(scope, id, session, published, retained_bytes)?;
                 let event = transport.next()?;
+                self.receive_saves(scope, id, session, saved)?;
+                self.offer_checkpoint(scope, id, session, published, retained_bytes)?;
                 if cancelled.load(Ordering::Acquire) || scope.is_cancelled() {
                     return Err(Failure::new(FailureKind::InvalidState));
                 }
@@ -94,6 +104,7 @@ impl Jobs {
                         {
                             return Err(Failure::new(FailureKind::ResourceLimit));
                         }
+                        self.keep_producer(scope, owner.1, retained_bytes)?;
                         let arguments = Json::Object(vec![("request".into(), tool.clone())]);
                         let response = match rule.validate(&arguments) {
                             Ok(request) => session.handle(request),
@@ -109,11 +120,13 @@ impl Jobs {
                             let encoded = transaction
                                 .to_json()
                                 .map_err(|_| Failure::new(FailureKind::InvalidProposal))?;
-                            retained_bytes = retained_bytes.saturating_add(encoded.to_text().len());
-                            if retained_bytes > self.limits.bytes {
-                                return Err(Failure::new(FailureKind::ResourceLimit));
+                            if !request.live {
+                                retained_bytes = retained_bytes.saturating_add(encoded.to_text().len());
+                                if retained_bytes > self.limits.bytes {
+                                    return Err(Failure::new(FailureKind::ResourceLimit));
+                                }
+                                transactions.push(transaction);
                             }
-                            transactions.push(transaction);
                         }
                         if cancelled.load(Ordering::Acquire) || scope.is_cancelled() {
                             return Err(Failure::new(FailureKind::InvalidState));
@@ -137,18 +150,19 @@ impl Jobs {
                             None,
                             retained_bytes,
                         )?;
-                        if let Some(checkpoint) = super::checkpoint::delivery(
-                            &mut session,
-                            request,
-                            published,
-                            self.checkpoint_budget(scope, owner.1, retained_bytes)?,
-                        )? {
-                            published = checkpoint.sequence;
-                            self.checkpoint(scope, owner.1, checkpoint, retained_bytes)?;
-                        }
+                        self.offer_checkpoint(scope, owner.1, session, published, retained_bytes)?;
                         transport.tool_result(&id, &model_response(response))?;
                     }
                     Some(ProviderEvent::Completed) => {
+                        if request.live {
+                            let end = session
+                                .change_set_files()
+                                .map_err(|_| Failure::new(FailureKind::InvalidProposal))?;
+                            if end.pending != 0 {
+                                return Err(Failure::new(FailureKind::InvalidProposal));
+                            }
+                            return Ok(None);
+                        }
                         let budget = self
                             .limits
                             .bytes
@@ -158,15 +172,9 @@ impl Jobs {
                                     .saturating_add(self.trace_bytes(scope, id)?),
                             )
                             .ok_or_else(|| Failure::new(FailureKind::ResourceLimit))?;
-                        let result = proposal(
-                            request,
-                            initial,
-                            &initial_document,
-                            &mut session,
-                            &transactions,
-                            budget,
-                        )?;
-                        return Ok(result);
+                        let result =
+                            proposal(request, initial, &initial_document, session, &transactions, budget)?;
+                        return Ok(Some(result));
                     }
                     None => return Err(Failure::new(FailureKind::InterruptedStream)),
                 }

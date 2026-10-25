@@ -3,7 +3,7 @@
 use desen_core::authoring::Session;
 use desen_core::base::{json::Json, sha256::sha256};
 
-use super::{Failure, FailureKind, Start, fields_bytes, string_bytes, worker};
+use super::{Failure, FailureKind, fields_bytes, string_bytes, worker};
 
 #[derive(Debug, Clone)]
 pub struct Checkpoint {
@@ -57,7 +57,7 @@ impl Transcript {
 
 pub(super) fn delivery(
     session: &mut Session,
-    request: &Start,
+    revision: &str,
     after: usize,
     budget: usize,
 ) -> Result<Option<Checkpoint>, Failure> {
@@ -86,7 +86,7 @@ pub(super) fn delivery(
     let mut checkpoint = Checkpoint {
         sequence,
         after: base,
-        revision: request.live_revision.clone(),
+        revision: revision.into(),
         commands: Json::Array(Vec::new()),
         files,
     };

@@ -10,6 +10,7 @@ pub mod claude;
 mod guidance;
 pub mod http;
 mod lease;
+mod live;
 pub mod openai;
 pub mod providers;
 pub mod quota;
@@ -141,6 +142,8 @@ pub struct Start {
     /// The work's mode and roots, read by core's own scope reader. The worker
     /// opens the private Session with it before the model's turn.
     pub scope: WorkScope,
+    /// Opt-in live host cursor and durable checkpoint acknowledgement.
+    pub live: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -173,6 +176,9 @@ pub struct Status {
     pub id: String,
     pub editor: String,
     pub phase: Phase,
+    pub revision: String,
+    pub applied: usize,
+    pub acknowledged: usize,
     pub progress: Option<String>,
     pub checkpoint: Option<Checkpoint>,
     pub transcript: Vec<Transcript>,
@@ -188,10 +194,12 @@ struct Job {
     initial: Option<Arc<Json>>,
     retained_bytes: usize,
     trace_bytes: usize,
+    producer_bytes: usize,
     status: Status,
     cancelled: Arc<AtomicBool>,
     worker_active: bool,
     reclaim: bool,
+    delivery: Option<live::Delivery>,
 }
 
 /// A starting job owns capacity while provider authorization or document parsing
@@ -229,6 +237,7 @@ impl Admission {
         job.provider = Some(provider);
         job.initial = Some(Arc::new(initial));
         job.retained_bytes = retained_bytes;
+        job.producer_bytes = retained_bytes;
         job.worker_active = false;
         self.committed = true;
         Ok(job.status.clone())
@@ -264,11 +273,13 @@ impl Drop for Running<'_> {
         job.worker_active = false;
         job.cancelled.store(true, Ordering::Release);
         cancel_revoked(job);
-        if job.status.phase == Phase::Running {
+        if job.status.phase == Phase::Running || job.delivery.as_ref().is_some_and(|d| d.waiting) {
             job.status.phase = Phase::Failed;
             job.status.proposal = None;
             job.status.failure = Some(Failure::new(FailureKind::Unavailable));
+            job.status.checkpoint = None;
         }
+        job.delivery = None;
         if job.reclaim {
             jobs.remove(self.id);
         }
@@ -335,6 +346,9 @@ impl Jobs {
             id: id.clone(),
             editor: scope.editor.clone(),
             phase: Phase::Queued,
+            revision: request.live_revision.clone(),
+            applied: 0,
+            acknowledged: 0,
             progress: None,
             checkpoint: None,
             transcript: vec![Transcript { sequence: 1, kind: "user", text: request.prompt.clone() }],
@@ -350,11 +364,13 @@ impl Jobs {
                 provider: None,
                 initial: None,
                 retained_bytes: 0,
+                producer_bytes: 0,
                 trace_bytes: 2 + status.transcript[0].json().to_text().len(),
                 status: status.clone(),
                 cancelled: Arc::new(AtomicBool::new(false)),
                 worker_active: true,
                 reclaim: false,
+                delivery: None,
             },
         );
         Ok(Admission { jobs: self.clone(), scope: scope.clone(), request, id: status.id, committed: false })
@@ -363,11 +379,26 @@ impl Jobs {
     /// Status requires the live editor's revision, not the saved project receipt.
     /// A changed revision invalidates even a completed proposal immediately.
     pub fn status(&self, scope: &Scope, id: &str, live_revision: &str) -> Result<Status, Failure> {
+        self.status_cursor(scope, id, live_revision, 0)
+    }
+
+    fn status_cursor(
+        &self,
+        scope: &Scope,
+        id: &str,
+        live_revision: &str,
+        applied: usize,
+    ) -> Result<Status, Failure> {
         let mut jobs = self.inner.lock().map_err(|_| Failure::new(FailureKind::Unavailable))?;
         let job = owned(&mut jobs, scope, id)?;
         cancel_revoked(job);
-        if job.request.live_revision != live_revision
-            && matches!(job.status.phase, Phase::Queued | Phase::Running | Phase::Completed)
+        if applied > job.status.applied {
+            return Err(Failure::new(FailureKind::InvalidRequest));
+        }
+        if applied == job.status.applied
+            && job.status.revision != live_revision
+            && (matches!(job.status.phase, Phase::Queued | Phase::Running | Phase::Completed)
+                || (job.request.live && job.status.checkpoint.is_some()))
         {
             job.cancelled.store(true, Ordering::Release);
             job.status.phase = Phase::Stale;
@@ -380,7 +411,9 @@ impl Jobs {
     pub fn cancel(&self, scope: &Scope, id: &str) -> Result<Status, Failure> {
         let mut jobs = self.inner.lock().map_err(|_| Failure::new(FailureKind::Unavailable))?;
         let job = owned(&mut jobs, scope, id)?;
-        if matches!(job.status.phase, Phase::Queued | Phase::Running | Phase::Completed) {
+        if matches!(job.status.phase, Phase::Queued | Phase::Running | Phase::Completed)
+            || job.delivery.as_ref().is_some_and(|d| d.waiting)
+        {
             job.cancelled.store(true, Ordering::Release);
             job.status.phase = Phase::Cancelled;
             job.status.proposal = None;
@@ -441,10 +474,17 @@ impl Jobs {
     pub fn remove(&self, scope: &Scope, id: &str) -> Result<(), Failure> {
         let mut jobs = self.inner.lock().map_err(|_| Failure::new(FailureKind::Unavailable))?;
         let job = owned(&mut jobs, scope, id)?;
-        if job.worker_active || matches!(job.status.phase, Phase::Queued | Phase::Running) {
+        if matches!(job.status.phase, Phase::Queued | Phase::Running)
+            || (job.worker_active && !job.delivery.as_ref().is_some_and(|d| d.waiting))
+        {
             return Err(Failure::new(FailureKind::InvalidState));
         }
-        jobs.remove(id);
+        if job.worker_active {
+            job.reclaim = true;
+            job.cancelled.store(true, Ordering::Release);
+        } else {
+            jobs.remove(id);
+        }
         Ok(())
     }
 
@@ -477,9 +517,25 @@ impl Jobs {
             (job.request.clone(), provider, initial, job.cancelled.clone())
         };
         let mut running = Running { jobs: self, scope, id, finished: false };
-        let mut result =
-            self.generate((scope, id), &request, provider, &initial, cancelled.clone(), transport);
-        if let Ok(proposal) = &result {
+        let (sender, receiver) = std::sync::mpsc::sync_channel(1);
+        if request.live {
+            let mut jobs = self.inner.lock().map_err(|_| Failure::new(FailureKind::Unavailable))?;
+            owned(&mut jobs, scope, id)?.delivery = Some(live::Delivery::new(sender));
+        }
+        let mut session = worker::open(&request);
+        let mut published = 0;
+        let mut result = match &mut session {
+            Ok(session) => self.generate(
+                (scope, id),
+                &request,
+                (provider, &initial),
+                cancelled.clone(),
+                transport,
+                worker::Journal { session, saved: &receiver, published: &mut published },
+            ),
+            Err(error) => Err(error.clone()),
+        };
+        if let Ok(Some(proposal)) = &result {
             let mut jobs = self.inner.lock().map_err(|_| Failure::new(FailureKind::Unavailable))?;
             let job = owned(&mut jobs, scope, id)?;
             if job
@@ -493,7 +549,7 @@ impl Jobs {
             }
         }
         let measured_usage = transport.usage();
-        if result.is_err() || cancelled.load(Ordering::Acquire) || scope.is_cancelled() {
+        if request.live || result.is_err() || cancelled.load(Ordering::Acquire) || scope.is_cancelled() {
             let _ = transport.cancel();
         }
         // Collection owns no project handle and never holds job metadata during disk I/O.
@@ -502,14 +558,15 @@ impl Jobs {
         }
         let mut jobs = self.inner.lock().map_err(|_| Failure::new(FailureKind::Unavailable))?;
         let job = owned(&mut jobs, scope, id)?;
-        job.worker_active = false;
         job.status.usage = Some(measured_usage);
+        job.producer_bytes =
+            job.retained_bytes.saturating_add(job.status.progress.as_ref().map_or(0, |p| string_bytes(p)));
         cancel_revoked(job);
         if !cancelled.load(Ordering::Acquire) && job.status.phase == Phase::Running {
             match result {
                 Ok(proposal) => {
                     job.status.phase = Phase::Completed;
-                    job.status.proposal = Some(proposal);
+                    job.status.proposal = proposal;
                 }
                 Err(error) => {
                     job.status.phase = Phase::Failed;
@@ -534,6 +591,23 @@ impl Jobs {
                 }
             }
         }
+        cancel_revoked(job);
+        let waiting = request.live
+            && !job.cancelled.load(Ordering::Acquire)
+            && (job.status.phase == Phase::Completed || job.status.checkpoint.is_some());
+        if let Some(delivery) = &mut job.delivery {
+            delivery.waiting = waiting;
+        }
+        drop(jobs);
+        if waiting && let Ok(session) = &mut session {
+            // The provider is already closed. Only the local journal and its
+            // bounded Save receipt survive until release, revocation or lease expiry.
+            self.wait_for_saves(scope, id, session, &receiver, &mut published);
+        }
+        let mut jobs = self.inner.lock().map_err(|_| Failure::new(FailureKind::Unavailable))?;
+        let job = owned(&mut jobs, scope, id)?;
+        job.worker_active = false;
+        job.delivery = None;
         cancel_revoked(job);
         let status = job.status.clone();
         if job.reclaim {
@@ -577,6 +651,7 @@ impl Jobs {
             return Err(Failure::new(FailureKind::ResourceLimit));
         }
         job.trace_bytes = bytes;
+        job.producer_bytes = producer_bytes;
         job.status.transcript.push(entry);
         if let Some(progress) = progress {
             job.status.progress = Some(progress);
@@ -594,8 +669,11 @@ impl Jobs {
         let mut jobs = self.inner.lock().map_err(|_| Failure::new(FailureKind::Unavailable))?;
         let job = owned(&mut jobs, scope, id)?;
         cancel_revoked(job);
-        if job.status.phase != Phase::Running {
+        if !live::can_deliver(job) {
             return Err(Failure::new(FailureKind::InvalidState));
+        }
+        if job.request.live && job.status.checkpoint.is_some() {
+            return Ok(());
         }
         let bytes = job
             .trace_bytes
@@ -605,6 +683,7 @@ impl Jobs {
             return Err(Failure::new(FailureKind::ResourceLimit));
         }
         job.trace_bytes = bytes;
+        job.producer_bytes = producer_bytes;
         job.status.checkpoint = Some(checkpoint);
         Ok(())
     }
@@ -613,7 +692,7 @@ impl Jobs {
         let mut jobs = self.inner.lock().map_err(|_| Failure::new(FailureKind::Unavailable))?;
         let job = owned(&mut jobs, scope, id)?;
         cancel_revoked(job);
-        if job.status.phase != Phase::Running {
+        if !live::can_deliver(job) {
             return Err(Failure::new(FailureKind::InvalidState));
         }
         let retained = producer_bytes

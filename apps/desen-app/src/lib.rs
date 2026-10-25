@@ -429,12 +429,31 @@ impl App {
         match parts.as_slice() {
             [_] if request.method == "GET" => snapshot(id, &name, &store, None),
             [_] if request.method == "PUT" => {
-                let body = body(request, &["revision", "files"], &["label"])?;
+                let body = body(request, &["revision", "files"], &["label", "checkpoint"])?;
                 let expected = text(&body, "revision")?;
                 let files = decode_files(body.get("files").unwrap_or(&Json::Null))?;
                 ensure_snapshot_size(&files)?;
                 let label = optional_text(&body, "label")?;
+                let claim = match body.get("checkpoint") {
+                    None | Some(Json::Null) => None,
+                    Some(checkpoint) => Some(
+                        self.ai
+                            .as_ref()
+                            .ok_or_else(|| Reply::error(503, "AI providers are not configured"))?
+                            .checkpoint_save(
+                                &account.id,
+                                &access.identity,
+                                checkpoint,
+                                id,
+                                expected,
+                                &files,
+                            )?,
+                    ),
+                };
                 store.write(expected, &files, label, time_ms).map_err(|error| http_error(error.into()))?;
+                if let Some(claim) = claim {
+                    claim.committed(store.receipt());
+                }
                 snapshot(id, &name, &store, None)
             }
             [_, "history"] if request.method == "GET" => {

@@ -2202,6 +2202,7 @@ fn usage_job(fixture: &Fixture, connection: &str) -> Json {
             .unwrap();
     let scope = crate::ai::Scope::authenticated(OWNER, "usage-editor").unwrap();
     let request = crate::ai::Start {
+        live: false,
         connection: connection.into(),
         model: "listed-model".into(),
         prompt: "private-designer-marker".into(),
