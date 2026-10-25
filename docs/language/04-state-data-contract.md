@@ -380,6 +380,7 @@ Token, Desen'de bir design variable'dır. Collection'lar, entry path'leri, değe
 1. `state.mode`, `map<symbol>` type'ında bir leaf'tir ([schema/04](schema/04-state-logic-data.md)): `state.mode: { scheme: dark }`. Değeri bir map'tir; ancestor'lardan key key miras alınır (madde 4).
 2. **Key'ler.** Bir key, bu package'ın ya da vendor edilmiş bir package'ın bir collection'ının bildirdiği bir axis'tir; değilse uyarı D2207'dir. Axis adları package'lar arasında ortaktır: bir library'nin collection'ları host'un seçtiği mode'ları izler. Mode'lar geneldir: hiçbir axis adı ayrılmış değildir. `locale` adlı bir axis de sıradandır ve formatlamayı etkilemez; formatlama locale'i her zaman ortamdan gelir ([05](05-expressions-types-functions.md) §14.6).
 3. **Değerler.** Axis için hiçbir collection'ın bildirmediği literal bir değer uyarı D2208'dir. Runtime'da tanınmayan bir değer §7.2 madde 3'e göre geri düşer.
+   - Klasör, tam belge, editor ve canvas denetimleri aynı vendor edilmiş kaynakları kullanır; iç içe dependency ve embedded klasörleri de dahildir. Bir `uses` alias'ının klasörü/manifest'i eksikse veya herhangi bir ilgili variables dosyası parse edilmediyse görülmeyen axis ve mode olabileceğinden D2207/D2208 verilmez ([10](10-diagnostics.md) §2.5 madde 4). Yalnız host `Package` alan bir Rust çağrısına dependency bağlamı verilmemişse de bu bilgi bilinmiyordur.
 4. **Etkin mode.** Thing X'te axis A için ilk eşleşen kullanılır:
    1. değerlendirilmiş `state.mode`'u A'yı içeren en yakın ancestor-or-self;
    2. X'in layer'ının miras aldığı mode'lar (madde 5);

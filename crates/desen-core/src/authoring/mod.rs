@@ -189,6 +189,7 @@ pub struct ChangeSetFiles {
 #[derive(Clone)]
 struct Document {
     value: Value,
+    context: crate::check::Context,
     page: Option<String>,
     selection: Option<String>,
     /// The package reader ignores these; snapshots still preserve their bytes.
@@ -478,9 +479,11 @@ impl Session {
                 diagnostics,
             )
         })?;
-        let editor = Editor::new(&folder.package);
+        let context = crate::check::Context::from_folder(&folder);
+        let editor = Editor::with_context(&folder.package, context.clone());
         let document = Document {
             value: package_value(&folder),
+            context,
             page: editor.page().map(Page::file),
             selection: None,
             hidden,
@@ -502,7 +505,8 @@ impl Session {
         let written = written_value(&document.value).map_err(Error::unfit)?;
         let changes = changes::Changes::open(&document, &written)?;
         self.advance()?;
-        self.provenance = Some(Rc::new(Provenance::new(written.package)));
+        self.provenance =
+            Some(Rc::new(Provenance::new(written.package).with_context(document.context.clone())));
         self.changes = Some(changes);
         self.document = Some(document);
         self.scope = scope;
@@ -535,7 +539,8 @@ impl Session {
 
     fn check(&self) -> Result<Json> {
         let written = written_value(&self.current()?.value).map_err(Error::unfit)?;
-        let mut diagnostics = crate::check::check_package(&written.package);
+        let (diagnostics, _) = crate::check::checked_with(&written.package, &self.current()?.context);
+        let mut diagnostics = diagnostics.to_vec();
         let unsupported = Program::unimplemented(&written.package);
         sort_and_dedup(&mut diagnostics);
         Ok(object(vec![
@@ -595,6 +600,7 @@ impl Session {
         trace.record(&record, &ran);
         let candidate = Document {
             value: with_package_from(original, Some(&written.package), next.document()),
+            context: current.context.clone(),
             page: next.page().map(Page::file),
             selection: next.selection().map(ThingRef::identity),
             hidden: current.hidden.clone(),
@@ -911,6 +917,7 @@ impl Document {
                 .map(|value| {
                     Document {
                         value: value.clone(),
+                        context: self.context.clone(),
                         page: self.page.clone(),
                         selection: self.selection.clone(),
                         hidden: self.hidden.clone(),
@@ -933,6 +940,7 @@ impl Document {
             .ok_or_else(|| Error::new("internal-error", "The editor returned no document."))?;
         Ok(Document {
             value,
+            context: self.context.clone(),
             page: optional_text("page"),
             selection: optional_text("selection"),
             hidden: self.hidden.clone(),
@@ -954,7 +962,7 @@ impl Document {
     }
     fn editor(&self) -> Result<Editor> {
         let written = written_value(&self.value).map_err(Error::unfit)?;
-        let mut editor = Editor::new(&written.package);
+        let mut editor = Editor::with_context(&written.package, self.context.clone());
         if let Some(page) = self.page.as_deref().and_then(Page::from_file) {
             editor = editor.apply(&Command::Open(page)).map_err(Error::rejection)?;
         }
@@ -987,7 +995,10 @@ impl Document {
             ),
             ("page", self.page.as_deref().map_or(Json::Null, text)),
             ("selection", self.selection.as_deref().map_or(Json::Null, text)),
-            ("diagnostics", wire::diagnostics_json(&crate::check::check_package(&written.package))),
+            (
+                "diagnostics",
+                wire::diagnostics_json(&crate::check::checked_with(&written.package, &self.context).0),
+            ),
             ("unsupported", wire::diagnostics_json(&Program::unimplemented(&written.package))),
         ]))
     }

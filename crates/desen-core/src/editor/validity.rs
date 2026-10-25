@@ -23,8 +23,8 @@ fn place(d: &Diagnostic) -> &str {
 }
 
 impl Errors {
-    pub fn of(document: &Package) -> Self {
-        let (diagnostics, bytes) = crate::check::checked(document);
+    pub fn of(document: &Package, context: &crate::check::Context) -> Self {
+        let (diagnostics, bytes) = crate::check::checked_with(document, context);
         Errors { list: diagnostics.iter().filter(|d| d.is_error()).cloned().collect(), bytes }
     }
 

@@ -115,11 +115,20 @@ pub fn check_folder(
     files: &[(String, Vec<u8>)],
     not_regular: &[String],
 ) -> (Option<Package>, Vec<Diagnostic>) {
-    let (package, mut diagnostics) = crate::syntax::parse_folder(files, not_regular);
+    let contents = files
+        .iter()
+        .map(|(path, bytes)| {
+            (path.clone(), crate::syntax::document::Content::from_bytes(path, bytes.clone()))
+        })
+        .collect();
+    let folder = crate::syntax::read_folder(contents, not_regular);
+    let context = super::Context::from_folder(&folder);
+    let package = folder.has_manifest.then_some(folder.package);
+    let mut diagnostics = folder.diagnostics;
     if let Some(package) = &package {
         let unparsed: Vec<String> =
             diagnostics.iter().filter(|d| !d.file.is_empty()).map(|d| d.file.clone()).collect();
-        diagnostics.extend(check_with(package, &unparsed));
+        diagnostics.extend(check_prepared(package, &unparsed, false, None, &context).0.0.0);
     }
     sort_and_dedup(&mut diagnostics);
     (package, diagnostics)
@@ -161,14 +170,18 @@ pub fn type_package(package: &Package) -> Typing {
 
 /// Checks a package whose files `unparsed` did not parse (10 §2.5 item 4).
 pub(crate) fn check_with(package: &Package, unparsed: &[String]) -> Vec<Diagnostic> {
-    check_prepared(package, unparsed, false, None).0.0.0
+    check_prepared(package, unparsed, false, None, &super::Context::default()).0.0.0
 }
 
 /// The check and the exact normalized nodes whose static facts it recorded,
 /// and what it keeps for the next check; `base` gives what an earlier check
 /// kept.
-pub(super) fn check_typed(package: &Package, base: Option<Base<'_>>) -> (TypedCheck, Kept) {
-    let ((typed, _), kept) = check_prepared(package, &[], false, base);
+pub(super) fn check_typed(
+    package: &Package,
+    base: Option<Base<'_>>,
+    context: &super::Context,
+) -> (TypedCheck, Kept) {
+    let ((typed, _), kept) = check_prepared(package, &[], false, base, context);
     (typed, kept)
 }
 
@@ -178,8 +191,12 @@ type CanonicalCheck = (TypedCheck, Option<super::Canonical>);
 /// The check and the canonical digest and byte cost from its printed
 /// files, and what it keeps for the next check; `base` gives what an
 /// earlier check kept.
-pub(super) fn check_canonical(package: &Package, base: Option<Base<'_>>) -> (CanonicalCheck, Kept) {
-    check_prepared(package, &[], true, base)
+pub(super) fn check_canonical(
+    package: &Package,
+    base: Option<Base<'_>>,
+    context: &super::Context,
+) -> (CanonicalCheck, Kept) {
+    check_prepared(package, &[], true, base, context)
 }
 
 /// An earlier check: the written document it checked and what it kept.
@@ -195,6 +212,7 @@ pub(super) struct Base<'b> {
 pub(super) struct Kept {
     files: Vec<Prepared>,
     walks: Vec<Rc<Walk>>,
+    context: super::Context,
 }
 
 /// The walk of one file's trees: what it reported, what it recorded for the
@@ -214,6 +232,7 @@ fn check_prepared(
     unparsed: &[String],
     canonical: bool,
     base: Option<Base<'_>>,
+    context: &super::Context,
 ) -> (CanonicalCheck, Kept) {
     let prepared = prepare(package, base);
     let printable = canonical
@@ -233,12 +252,13 @@ fn check_prepared(
     let mut out = Vec::new();
     let types = build_types(&docs, &mut out);
     let mut model = Model::new(&docs);
+    model.context = context.clone();
     model.types_unparsed = unparsed.iter().any(|f| f == "types.dsn" || f == "contract.dsn");
     model.contract_unparsed = unparsed.iter().any(|f| f == "contract.dsn");
     model.unparsed_pages =
         unparsed.iter().any(|path| matches!(FileKind::of_path(path), Some((FileKind::Page, _))));
-    model.variables_unparsed =
-        unparsed.iter().any(|path| matches!(FileKind::of_path(path), Some((FileKind::Variables, _))));
+    model.variables_unparsed = context.variables_unparsed
+        || unparsed.iter().any(|path| matches!(FileKind::of_path(path), Some((FileKind::Variables, _))));
     model.unparsed_roots = unparsed
         .iter()
         .filter_map(|f| FileKind::of_path(f).filter(|(k, _)| *k == FileKind::Screen))
@@ -258,7 +278,7 @@ fn check_prepared(
     checker.root_names();
     checker.page_placements();
     checker.manifest(order);
-    let walks = walk_files(&mut checker, &model, &docs, base);
+    let walks = walk_files(&mut checker, &model, &docs, base.filter(|b| &b.kept.context == context));
     checker.routes();
     checker.recursion();
     checker.persistence_keys();
@@ -275,7 +295,10 @@ fn check_prepared(
     }
     out.append(&mut checker.out);
     sort_and_dedup(&mut out);
-    (((out, normal, checker.take_typing()), canonical), Kept { files: prepared, walks })
+    (
+        ((out, normal, checker.take_typing()), canonical),
+        Kept { files: prepared, walks, context: context.clone() },
+    )
 }
 
 /// Walks the trees file by file, reusing the walk `base` made of a file

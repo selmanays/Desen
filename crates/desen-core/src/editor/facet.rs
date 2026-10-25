@@ -479,10 +479,15 @@ fn property_type(document: &Package, line: &LineRef, ty: Option<&str>) -> Option
 /// forms in order, then a free input for each literal kind of the line's
 /// type, after the constants and tokens (08 §8.6 item 2).
 pub(crate) fn candidates(editor: &Editor, line: &LineRef) -> Vec<Candidate> {
-    document_candidates(editor.document(), &editor.tokens(), line)
+    document_candidates(editor.document(), &editor.tokens(), line, editor.context.axes())
 }
 
-pub(crate) fn document_candidates(document: &Package, index: &TokenIndex, line: &LineRef) -> Vec<Candidate> {
+pub(crate) fn document_candidates(
+    document: &Package,
+    index: &TokenIndex,
+    line: &LineRef,
+    vendored: &[(String, Vec<String>)],
+) -> Vec<Candidate> {
     let Some(thing) = tree::thing(document, &line.thing) else { return Vec::new() };
     let env = PackageTypes::new();
     let mut out = Candidates::default();
@@ -553,7 +558,7 @@ pub(crate) fn document_candidates(document: &Package, index: &TokenIndex, line: 
             Form::Symbols(path) => out.values(used_symbols(document, path)),
             Form::Templates => out.values(document.templates().map(|(name, _)| Value::symbol(name))),
             Form::Slots => out.values(slots(document, line)),
-            Form::Modes => out.values(modes(document, thing, &line.key)),
+            Form::Modes => out.values(modes(document, thing, &line.key, vendored)),
             Form::Other => {}
         }
     }
@@ -569,7 +574,11 @@ pub(crate) fn document_candidates(document: &Package, index: &TokenIndex, line: 
 
 /// Input metadata is a local type query, not a globally valid command
 /// option. Tokens must still have the line's declared type.
-pub(crate) fn controls(document: &Package, line: &LineRef) -> Vec<Candidate> {
+pub(crate) fn controls(
+    document: &Package,
+    line: &LineRef,
+    context: &crate::check::Context,
+) -> Vec<Candidate> {
     let types = crate::check::package_types(document);
     let ty = if line.is_argument() {
         tree::thing(document, &line.thing)
@@ -583,7 +592,7 @@ pub(crate) fn controls(document: &Package, line: &LineRef) -> Vec<Candidate> {
     let index = TokenIndex::new(document);
     // A literal is not valid on a line strict collections cover (D2210).
     let strict = !line.is_argument() && index.strict(&line.key);
-    document_candidates(document, &index, line)
+    document_candidates(document, &index, line, context.axes())
         .into_iter()
         .filter(|candidate| match candidate {
             Candidate::Value(value) => {
@@ -624,22 +633,28 @@ pub(crate) fn controls(document: &Package, line: &LineRef) -> Vec<Candidate> {
 /// collections declare, by name and in axis order, each of its modes set
 /// in the line's literal map, or alone when the line has none (schema/04
 /// `state.mode`). They are judged like any value.
-fn modes(document: &Package, thing: &Thing, key: &str) -> Vec<Value> {
+fn modes(document: &Package, thing: &Thing, key: &str, vendored: &[(String, Vec<String>)]) -> Vec<Value> {
     let current = match thing.property(key).map(|member| &member.value) {
         Some(Value::Record(map)) => (**map).clone(),
         _ => crate::value::Record::new(),
     };
     let mut axes: Vec<(&str, Vec<&str>)> = Vec::new();
-    for axis in document.variables.values().filter_map(|c| c.axis.as_ref()) {
-        let at = match axes.iter().position(|(name, _)| *name == axis.name) {
+    for (name, values) in document
+        .variables
+        .values()
+        .filter_map(|c| c.axis.as_ref())
+        .map(|a| (a.name.as_str(), a.modes.as_slice()))
+        .chain(vendored.iter().map(|(name, modes)| (name.as_str(), modes.as_slice())))
+    {
+        let at = match axes.iter().position(|(found, _)| *found == name) {
             Some(at) => at,
             None => {
-                axes.push((&axis.name, Vec::new()));
+                axes.push((name, Vec::new()));
                 axes.len() - 1
             }
         };
         if let Some((_, modes)) = axes.get_mut(at) {
-            for mode in &axis.modes {
+            for mode in values {
                 if !modes.contains(&mode.as_str()) {
                     modes.push(mode);
                 }

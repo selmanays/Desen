@@ -981,3 +981,35 @@ fn template_values_keep_their_source_and_file_comments_beside_same_named_pages()
     );
     assert_same(&field(&parse_package(&field(&formatted, "files")), "document"), &document);
 }
+
+#[test]
+fn document_check_tracks_changed_vendored_axes() {
+    let make = |axis: &str| {
+        text_files(&[
+            (
+                "package.dsn",
+                "desen 1\n\npackage acme/app\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: home\n  uses\n    ui: \"acme/ui@0.1.0\"\n",
+            ),
+            (
+                "pages/home.dsn",
+                "page home\nthing home\n  structure.screen: true\n  state.mode: { density: wide }\n",
+            ),
+            (
+                "packages/ui/package.dsn",
+                "desen 1\n\npackage acme/ui\n  version: \"0.1.0\"\n  engine: \"1.0\"\n",
+            ),
+            (
+                "packages/ui/variables/tone.dsn",
+                &format!(
+                    "variables tone: number\n  mode {axis}: compact | wide\n  base\n    compact: 4\n    wide: 8\n"
+                ),
+            ),
+        ])
+    };
+    let codes = |files| {
+        eval(&[("f", files)], "map(check(parse-package($f).document).diagnostics, $d -> $d.code)").unwrap()
+    };
+    assert_eq!(codes(make("density")), Value::list(Vec::new()));
+    assert_eq!(codes(make("brand")), Value::list(vec![text("D2207")]));
+    assert_eq!(codes(make("density")), Value::list(Vec::new()));
+}

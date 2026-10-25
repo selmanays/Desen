@@ -31,6 +31,7 @@
 mod actions;
 mod calls;
 mod constant;
+mod context;
 mod contract;
 mod env;
 mod expr;
@@ -56,6 +57,8 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 pub use crate::eval::diagnostic_value;
+pub use context::Context;
+pub(crate) use context::{document_context, remember_folder};
 pub use env::{PackageTypes, engine_types};
 pub(crate) use formats::Range;
 pub(crate) use keys::{KeyForm, classify};
@@ -101,6 +104,7 @@ struct Entry {
     records: Vec<Rc<Record>>,
     checked: Rc<Checked>,
     kept: package::Kept,
+    context: Context,
 }
 
 /// The canonical files' hash before final padding (`canonical_hash`), and
@@ -169,8 +173,13 @@ pub(crate) fn clear_cache() {
 /// same document among the last ones, and the bytes of the document's
 /// canonical text. A document with a node that has no normal form has no
 /// canonical text to find it by: it is checked again and has no bytes.
+#[cfg(test)]
 pub(crate) fn checked(package: &Package) -> (Rc<[Diagnostic]>, Option<u64>) {
-    if let Some(found) = prepared_check(package) {
+    checked_with(package, &Context::default())
+}
+
+pub(crate) fn checked_with(package: &Package, context: &Context) -> (Rc<[Diagnostic]>, Option<u64>) {
+    if let Some(found) = prepared_check_with(package, context) {
         return (found.checked.diagnostics.clone(), Some(found.bytes));
     }
     #[cfg(test)]
@@ -179,13 +188,13 @@ pub(crate) fn checked(package: &Package) -> (Rc<[Diagnostic]>, Option<u64>) {
     CHECKS.with(|n| n.set(n.get() + 1));
     let base = latest();
     let base = base.as_deref().map(|entry| package::Base { document: &entry.document, kept: &entry.kept });
-    let (((diagnostics, normal, typing), canonical), kept) = package::check_canonical(package, base);
+    let (((diagnostics, normal, typing), canonical), kept) = package::check_canonical(package, base, context);
     #[cfg(test)]
-    verify(package, base.is_some(), (&diagnostics, &normal, &typing), canonical.as_ref());
+    verify(package, context, base.is_some(), (&diagnostics, &normal, &typing), canonical.as_ref());
     let checked = Rc::new(Checked { diagnostics: diagnostics.into(), normal, typing });
     let bytes = canonical.map(|canonical| {
         let bytes = canonical.bytes;
-        remember(package, canonical, checked.clone(), kept);
+        remember(package, canonical, checked.clone(), kept, context);
         bytes
     });
     (checked.diagnostics.clone(), bytes)
@@ -201,6 +210,7 @@ fn latest() -> Option<Rc<Entry>> {
 #[cfg(test)]
 fn verify(
     package: &Package,
+    context: &Context,
     reused: bool,
     typed: (&[Diagnostic], &Package, &Typing),
     canonical: Option<&Canonical>,
@@ -215,7 +225,7 @@ fn verify(
         HASHED_TEXT.with(std::cell::Cell::get),
         crate::syntax::printer::FILE_PRINTS.with(std::cell::Cell::get),
     );
-    let (((diagnostics, normal, typing), whole), _) = package::check_canonical(package, None);
+    let (((diagnostics, normal, typing), whole), _) = package::check_canonical(package, None, context);
     PREPARED_FILES.with(|n| n.set(counters.0));
     WALKED_FILES.with(|n| n.set(counters.1));
     HASHED_TEXT.with(|n| n.set(counters.2));
@@ -237,11 +247,39 @@ fn verify(
 
 /// Reuses only a complete check of the same written document and record order.
 pub(crate) fn prepared_check(package: &Package) -> Option<PreparedCheck> {
+    prepared_check_with(package, &Context::default())
+}
+
+/// Recheck diagnostics when only context changed, retaining the host's
+/// already prepared canonical sources. No context's diagnostics are reused
+/// as another's, and the canvas does not print those sources twice.
+pub(crate) fn prepared_context(package: &Package, context: &Context) -> Option<PreparedCheck> {
+    if let Some(found) = prepared_check_with(package, context) {
+        return Some(found);
+    }
+    let records = package::record_order(package);
+    if CACHE.with(|cache| {
+        cache.borrow().iter().any(|entry| {
+            &entry.document == package
+                && records.len() == entry.records.len()
+                && records
+                    .iter()
+                    .zip(&entry.records)
+                    .all(|(a, b)| Rc::ptr_eq(a, b) || a.iter().map(|(k, _)| k).eq(b.iter().map(|(k, _)| k)))
+        })
+    }) {
+        checked_with(package, context);
+        return prepared_check_with(package, context);
+    }
+    None
+}
+
+pub(crate) fn prepared_check_with(package: &Package, context: &Context) -> Option<PreparedCheck> {
     CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
         let mut records = None;
         let at = cache.iter().position(|entry| {
-            if &entry.document != package {
+            if &entry.document != package || &entry.context != context {
                 return false;
             }
             let records = records.get_or_insert_with(|| package::record_order(package));
@@ -262,15 +300,22 @@ pub(crate) fn prepared_check(package: &Package) -> Option<PreparedCheck> {
     })
 }
 
+#[cfg(test)]
 pub(crate) fn checked_typed(package: &Package, printed: &Printed) -> Rc<Checked> {
+    checked_typed_with(package, printed, &Context::default())
+}
+
+pub(crate) fn checked_typed_with(package: &Package, printed: &Printed, context: &Context) -> Rc<Checked> {
     let canonical = canonical_key(
         printed.files.iter().map(|(path, text)| (path.as_str(), text_digest(text), text.len())),
     );
     let found = CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
-        let at = cache
-            .iter()
-            .position(|entry| entry.canonical.digest == canonical.digest && &entry.document == package)?;
+        let at = cache.iter().position(|entry| {
+            entry.canonical.digest == canonical.digest
+                && &entry.document == package
+                && &entry.context == context
+        })?;
         let entry = cache.remove(at);
         let found = entry.checked.clone();
         cache.insert(0, entry);
@@ -283,11 +328,11 @@ pub(crate) fn checked_typed(package: &Package, printed: &Printed) -> Rc<Checked>
     CHECKS.with(|n| n.set(n.get() + 1));
     let base = latest();
     let base = base.as_deref().map(|entry| package::Base { document: &entry.document, kept: &entry.kept });
-    let ((diagnostics, normal, typing), kept) = package::check_typed(package, base);
+    let ((diagnostics, normal, typing), kept) = package::check_typed(package, base, context);
     #[cfg(test)]
-    verify(package, base.is_some(), (&diagnostics, &normal, &typing), None);
+    verify(package, context, base.is_some(), (&diagnostics, &normal, &typing), None);
     let checked = Rc::new(Checked { diagnostics: diagnostics.into(), normal, typing });
-    remember(package, canonical, checked.clone(), kept);
+    remember(package, canonical, checked.clone(), kept, context);
     checked
 }
 
@@ -616,7 +661,13 @@ pub(crate) fn canonical_hash<'a>(files: impl Iterator<Item = (&'a str, Digest, u
     (hash, bytes)
 }
 
-fn remember(package: &Package, canonical: Canonical, checked: Rc<Checked>, kept: package::Kept) {
+fn remember(
+    package: &Package,
+    canonical: Canonical,
+    checked: Rc<Checked>,
+    kept: package::Kept,
+    context: &Context,
+) {
     CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
         cache.insert(
@@ -627,6 +678,7 @@ fn remember(package: &Package, canonical: Canonical, checked: Rc<Checked>, kept:
                 records: package::record_order(package),
                 checked,
                 kept,
+                context: context.clone(),
             }),
         );
         cache.truncate(CACHE_SIZE);

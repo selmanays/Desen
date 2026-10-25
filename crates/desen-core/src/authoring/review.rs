@@ -74,6 +74,7 @@ pub struct Finding {
 #[derive(Debug, Clone)]
 pub struct Provenance {
     baseline: Rc<Package>,
+    context: crate::check::Context,
     moves: IdentityMap,
     /// The baseline's token policy, read once and shared.
     policy: Rc<std::cell::OnceCell<super::scope::Policy>>,
@@ -82,7 +83,17 @@ pub struct Provenance {
 impl Provenance {
     /// A baseline no accepted edit has moved yet.
     pub fn new(baseline: Package) -> Self {
-        Provenance { baseline: Rc::new(baseline), moves: IdentityMap::default(), policy: Rc::default() }
+        Provenance {
+            baseline: Rc::new(baseline),
+            context: crate::check::Context::default(),
+            moves: IdentityMap::default(),
+            policy: Rc::default(),
+        }
+    }
+
+    pub(super) fn with_context(mut self, context: crate::check::Context) -> Self {
+        self.context = context;
+        self
     }
 
     pub fn baseline(&self) -> &Package {
@@ -99,7 +110,12 @@ impl Provenance {
     pub(crate) fn followed(&self, moves: &IdentityMap) -> Provenance {
         let mut followed = self.moves.clone();
         followed.then(moves);
-        Provenance { baseline: self.baseline.clone(), moves: followed, policy: self.policy.clone() }
+        Provenance {
+            baseline: self.baseline.clone(),
+            context: self.context.clone(),
+            moves: followed,
+            policy: self.policy.clone(),
+        }
     }
 
     /// Where the baseline node `identity` is now; `None` once an accepted
@@ -439,7 +455,7 @@ fn place(d: &Diagnostic) -> String {
 /// removing an entry of a warned map is a new warning.
 fn spread(provenance: &Provenance, after: &Package) -> Vec<Finding> {
     let warnings = |package: &Package| {
-        let (diagnostics, _) = crate::check::checked(package);
+        let (diagnostics, _) = crate::check::checked_with(package, &provenance.context);
         diagnostics.iter().filter(|d| SPREAD.contains(&d.code)).cloned().collect::<Vec<_>>()
     };
     let before = provenance.baseline();

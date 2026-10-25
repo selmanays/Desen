@@ -2607,6 +2607,38 @@ fn state_mode_keys_and_literal_modes_name_declared_axes_and_modes() {
     assert_eq!(warnings("  state.mode: { scheme: dark }\n"), Vec::<String>::new());
 }
 
+/// 04 §7.3: complete vendored folders contribute axes; a missing folder
+/// or an unparsed variables file may still declare an unknown axis.
+#[test]
+fn state_mode_sees_the_axes_and_modes_of_vendored_packages() {
+    let manifest = "desen 1\n\npackage acme/test\n  version: \"0.0.0\"\n  engine: \"1.0\"\n  entry: home\n  uses\n    ui: \"acme/ui@0.1.0\"\n";
+    let ui =
+        ("packages/ui/package.dsn", "desen 1\n\npackage acme/ui\n  version: \"0.1.0\"\n  engine: \"1.0\"\n");
+    let tone = (
+        "packages/ui/variables/tone.dsn",
+        "variables tone: color\n  mode density: compact | wide\n  base\n    compact: #FFFFFF\n    wide: #000000\n",
+    );
+    let warnings = |body: &str, vendored: &[(&str, &str)]| {
+        let screen = home(body);
+        let mut files = vec![("package.dsn", manifest), SCHEME, ("screens/home.dsn", screen.as_str())];
+        files.extend_from_slice(vendored);
+        run(&files)
+            .into_iter()
+            .filter(|d| matches!(d.code, "D2207" | "D2208"))
+            .map(|d| d.code)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(warnings("  state.mode: { brand: dark }\n", &[ui, tone]), ["D2207"]);
+    assert_eq!(warnings("  state.mode: { scheme: dim }\n", &[ui, tone]), ["D2208"]);
+    assert_eq!(warnings("  state.mode: { density: dim }\n", &[ui, tone]), ["D2208"]);
+    assert!(warnings("  state.mode: { density: wide, scheme: dark }\n", &[ui, tone]).is_empty());
+    assert!(warnings("  state.mode: { brand: dark }\n", &[]).is_empty());
+    assert!(
+        warnings("  state.mode: { brand: dark }\n", &[ui, ("packages/ui/variables/tone.dsn", "variables\n")])
+            .is_empty()
+    );
+}
+
 /// schema/00 §13.2 item 2: a `var()` whose value in some mode is outside
 /// the line's range is D2108, through an alias too; one in range in every
 /// mode is not.

@@ -213,7 +213,8 @@ fn check(document: &Value, bindings: Option<&str>) -> EvalResult<(Value, u64)> {
         }
     };
     let package = &written.package;
-    let (found, bytes) = crate::check::checked(package);
+    let context = crate::check::document_context(document, &written.files);
+    let (found, bytes) = crate::check::checked_with(package, &context);
     let mut found = found.to_vec();
     if let Some(bindings) = bindings {
         found.extend(crate::binding::deploy_check(bindings.as_bytes(), package));

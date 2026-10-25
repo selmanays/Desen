@@ -1598,7 +1598,8 @@ fn compile(document: &Value) -> EvalResult<(Rc<Compiled>, u64)> {
         Checked(Rc<crate::check::Checked>),
         Printed(crate::syntax::lines::Printed),
     }
-    let prepared = if bounded { crate::check::prepared_check(&written.package) } else { None };
+    let context = crate::check::document_context(document, &written.files);
+    let prepared = if bounded { crate::check::prepared_context(&written.package, &context) } else { None };
     let (mut hash, bytes, files) = match prepared {
         Some(prepared) => (prepared.prefix, prepared.bytes, CheckedFiles::Checked(prepared.checked)),
         None => {
@@ -1617,7 +1618,11 @@ fn compile(document: &Value) -> EvalResult<(Rc<Compiled>, u64)> {
         }
     };
     // Vendored files are part of what compiles (dependencies' templates).
-    for (path, content) in written.files.iter().filter(|(path, _)| path.starts_with("packages/")) {
+    for (path, content) in written
+        .files
+        .iter()
+        .filter(|(path, _)| path.starts_with("packages/") || path.starts_with("embedded/"))
+    {
         let data: &[u8] = match content {
             crate::syntax::document::Content::Text(text) => text.as_bytes(),
             crate::syntax::document::Content::File(file) => file.bytes(),
@@ -1640,7 +1645,9 @@ fn compile(document: &Value) -> EvalResult<(Rc<Compiled>, u64)> {
     }
     let checked = match files {
         CheckedFiles::Checked(checked) => checked,
-        CheckedFiles::Printed(printed) => crate::check::checked_typed(&written.package, &printed),
+        CheckedFiles::Printed(printed) => {
+            crate::check::checked_typed_with(&written.package, &printed, &context)
+        }
     };
     let diagnostics = checked.diagnostics.clone();
     let dependencies = dependencies(document);

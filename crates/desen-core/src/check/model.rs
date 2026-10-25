@@ -120,6 +120,7 @@ pub(crate) struct Model<'d> {
     pub unparsed_pages: bool,
     /// A variables file did not parse: it may declare any axis and mode.
     pub variables_unparsed: bool,
+    pub context: super::Context,
     /// While the trees of one file are walked: that file, and what the
     /// walk read of other files (`Read`).
     reads: std::cell::RefCell<Option<(usize, std::collections::BTreeSet<Read>)>>,
@@ -322,6 +323,7 @@ impl<'d> Model<'d> {
             unparsed_templates: Vec::new(),
             unparsed_pages: false,
             variables_unparsed: false,
+            context: super::Context::default(),
             reads: std::cell::RefCell::new(None),
             policies: std::cell::OnceCell::new(),
         };

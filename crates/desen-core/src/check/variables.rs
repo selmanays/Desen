@@ -396,9 +396,23 @@ impl<'a> Checker<'a> {
     pub(super) fn state_modes(&mut self, value: &Value) {
         let Some(model) = self.model else { return };
         let uses = model.manifest.and_then(|(_, m)| m.uses.as_ref()).is_some_and(|u| !u.entries.is_empty());
-        if uses || model.variables_unparsed {
+        if model.variables_unparsed {
             return;
         }
+        let vendored = match &model.context.vendored {
+            Some(found) => {
+                let missing = model
+                    .manifest
+                    .and_then(|(_, m)| m.uses.as_ref())
+                    .is_some_and(|uses| uses.entries.iter().any(|u| !found.aliases.contains(&u.alias)));
+                if found.unseen || missing {
+                    return;
+                }
+                found.axes.as_slice()
+            }
+            None if uses => return,
+            None => &[],
+        };
         let entries = match value {
             Value::Record(record) => record.entries(),
             Value::Expr(node) => match &**node {
@@ -407,17 +421,24 @@ impl<'a> Checker<'a> {
             },
             _ => return,
         };
-        let axes = model.axes();
+        let axes: Vec<(&str, &[String])> = model
+            .axes()
+            .into_iter()
+            .chain(vendored.iter().map(|(name, modes)| (name.as_str(), modes.as_slice())))
+            .collect();
         for (key, mode) in entries {
             match axes.iter().find(|(name, _)| *name == &**key) {
                 None => self.report(
                     "D2207",
-                    format!("No collection of this package declares the axis `{key}`."),
+                    format!("No collection of this package or its dependencies declares the axis `{key}`."),
                     At::Value(value),
                 ),
-                Some((_, modes)) => {
+                Some(_) => {
                     if let Value::Symbol(m) = mode
-                        && !modes.iter().any(|declared| declared == &**m)
+                        && !axes
+                            .iter()
+                            .filter(|(name, _)| *name == &**key)
+                            .any(|(_, modes)| modes.iter().any(|declared| declared == &**m))
                     {
                         self.report(
                             "D2208",

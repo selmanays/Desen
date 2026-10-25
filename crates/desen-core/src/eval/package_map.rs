@@ -100,7 +100,7 @@ pub fn files_value(files: &[(String, Content)]) -> Value {
 
 /// The `desen::Package` of a folder read (08 §1.2).
 pub fn package_value(folder: &Folder) -> Value {
-    written(record(document_fields(
+    let document = written(record(document_fields(
         &folder.package,
         [
             list(&folder.images, asset),
@@ -110,7 +110,9 @@ pub fn package_value(folder: &Folder) -> Value {
             map(folder.embedded.iter(), vendored),
         ],
         None,
-    )))
+    )));
+    crate::check::remember_folder(&document, &crate::check::Context::from_folder(folder));
+    document
 }
 
 /// The document value `original` with `package` as its `.dsn` document:

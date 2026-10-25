@@ -86,7 +86,8 @@ fn prepared(document: &Value) -> EvalResult<(Editor, Option<Rc<Package>>)> {
             ));
         }
     };
-    let editor = Editor::new(&written.package);
+    let context = crate::check::document_context(document, &written.files);
+    let editor = Editor::with_context(&written.package, context);
     editor.canonical_bytes().ok_or_else(unprintable)?;
     let source = match document {
         Value::Record(input) if has_snapshot(input) => Some(Rc::new(written.package)),
@@ -288,7 +289,7 @@ pub(crate) fn run_commands_traced(
     let mut bytes = editor.canonical_bytes().ok_or_else(unprintable)?;
     let mut draft = Value::None;
     if refusal.is_none() {
-        candidate.errors = super::validity::Errors::of(candidate.document());
+        candidate.errors = super::validity::Errors::of(candidate.document(), &candidate.context);
         bytes += candidate.canonical_bytes().unwrap_or(0);
         let diagnostics = candidate
             .errors

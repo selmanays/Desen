@@ -3957,3 +3957,56 @@ fn authoring_capabilities_list_the_token_file_methods() {
         assert!(methods.contains(&text(method)), "{method}: {}", response.to_text());
     }
 }
+
+#[test]
+fn authoring_modes_see_vendored_sources_after_commands() {
+    let manifest = format!("{MANIFEST}  uses\n    ui: \"acme/ui@0.1.0\"\n");
+    let page = format!("{PAGE}    state.mode: {{ brand: dark }}\n");
+    let files = object(vec![
+        ("package.dsn", text(&manifest)),
+        ("pages/home.dsn", text(&page)),
+        (
+            "packages/ui/package.dsn",
+            text("desen 1\n\npackage acme/ui\n  version: \"0.1.0\"\n  engine: \"1.0\"\n"),
+        ),
+        (
+            "packages/ui/variables/tone.dsn",
+            text(
+                "variables tone: color\n  mode density: compact | wide\n  base\n    compact: #FFFFFF\n    wide: #000000\n",
+            ),
+        ),
+    ]);
+    let warnings = |result: &Json| {
+        let Some(Json::Array(diagnostics)) = result.get("diagnostics") else {
+            panic!("no diagnostic array: {result:?}");
+        };
+        diagnostics
+            .iter()
+            .filter_map(|d| {
+                let code = d.get("code")?;
+                matches!(code, Json::String(c) if c == "D2207" || c == "D2208").then_some(code.clone())
+            })
+            .collect::<Vec<_>>()
+    };
+    let mut session = Session::new();
+    let opened = call(&mut session, "open", vec![("files", files)]);
+    assert_eq!(warnings(result(&opened)), [text("D2207")]);
+    assert_eq!(warnings(result(&call(&mut session, "check", Vec::new()))), [text("D2207")]);
+    let changed = edit(
+        &mut session,
+        "apply",
+        vec![set(
+            "pages/home.dsn#home/title@state.mode",
+            object(vec![("$desen", text("{ density: wide }"))]),
+        )],
+    );
+    assert!(warnings(result(&changed)).is_empty(), "{}", changed.to_text());
+    let values = values_at(&mut session, "pages/home.dsn#home/title@state.mode");
+    assert!(values.contains("{ density: compact }"), "{values:?}");
+    let changed = edit(
+        &mut session,
+        "apply",
+        vec![set("pages/home.dsn#home/title@state.mode", object(vec![("$desen", text("{ density: dim }"))]))],
+    );
+    assert_eq!(warnings(result(&changed)), [text("D2208")]);
+}

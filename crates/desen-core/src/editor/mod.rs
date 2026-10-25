@@ -456,6 +456,7 @@ impl std::fmt::Debug for Admission {
 #[derive(Debug, Clone)]
 pub struct Editor {
     document: Rc<Package>,
+    context: crate::check::Context,
     page: Option<Page>,
     selection: Option<ThingRef>,
     /// The document's errors, for telling new ones (08 §8.4 item 4).
@@ -507,11 +508,17 @@ impl Editor {
     /// An editor on `document`, opened as 08 §8.2 item 2 says: the entry
     /// screen, or the first page by name, or none.
     pub fn new(document: &Package) -> Self {
+        Self::with_context(document, crate::check::Context::default())
+    }
+
+    /// An editor with the immutable vendored sources supplied by its host.
+    pub fn with_context(document: &Package, context: crate::check::Context) -> Self {
         let document = tree::compact_package(&normalize_package(document));
         let page = initial_page(&document);
-        let errors = Errors::of(&document);
+        let errors = Errors::of(&document, &context);
         Editor {
             document: Rc::new(document),
+            context,
             page,
             selection: None,
             errors,
@@ -578,6 +585,7 @@ impl Editor {
         let Some(document) = outcome.document else {
             let editor = Editor {
                 document: self.document.clone(),
+                context: self.context.clone(),
                 page: outcome.page,
                 selection: outcome.selection,
                 errors: self.errors.clone(),
@@ -586,7 +594,7 @@ impl Editor {
             };
             return Ok((editor, outcome.map));
         };
-        let errors = Errors::of(&document);
+        let errors = Errors::of(&document, &self.context);
         let local: Vec<Diagnostic> = errors
             .new_since(&self.errors, &outcome.map)
             .into_iter()
@@ -601,6 +609,7 @@ impl Editor {
         }
         let editor = Editor {
             document: Rc::new(document),
+            context: self.context.clone(),
             page: outcome.page,
             selection: outcome.selection,
             errors,
@@ -670,7 +679,7 @@ impl Editor {
         {
             return Err(Rejection::new("The command makes a change its host does not admit."));
         }
-        let errors = Errors::of(document);
+        let errors = Errors::of(document, &self.context);
         let new = errors.new_since(&self.errors, &outcome.map);
         if !new.is_empty() {
             return Err(Rejection {

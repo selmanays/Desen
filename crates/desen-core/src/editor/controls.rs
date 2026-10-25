@@ -28,7 +28,8 @@ pub fn value_controls(document: &Value, target: &str) -> EvalResult<Value> {
         .ok_or_else(|| EvalError::new("R7005", format!("`{target}` is not a line of a document thing.")))?;
     let mut choices = Vec::new();
     let mut inputs = Vec::new();
-    for candidate in facet::controls(&written.package, &line) {
+    let context = crate::check::document_context(document, &written.files);
+    for candidate in facet::controls(&written.package, &line, &context) {
         match candidate {
             facet::Candidate::Value(value) => {
                 if let Some(source) = crate::syntax::format_value(&line.key, &value, true) {

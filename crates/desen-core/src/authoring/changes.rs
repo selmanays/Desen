@@ -137,7 +137,7 @@ impl Point {
 
     /// The point of `document`, which `written` reads and prints as `files`.
     fn printed(document: &Document, written: &Written, files: &BTreeMap<String, Content>) -> Point {
-        let (diagnostics, _) = crate::check::checked(&written.package);
+        let (diagnostics, _) = crate::check::checked_with(&written.package, &document.context);
         Point {
             document: document.clone(),
             files: files.iter().map(|(path, content)| (path.clone(), Stamp::of(content))).collect(),
