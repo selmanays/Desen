@@ -200,6 +200,7 @@ struct Job {
     worker_active: bool,
     reclaim: bool,
     delivery: Option<live::Delivery>,
+    completion: Arc<(Mutex<bool>, std::sync::Condvar)>,
 }
 
 /// A starting job owns capacity while provider authorization or document parsing
@@ -261,27 +262,35 @@ struct Running<'a> {
     scope: &'a Scope,
     id: &'a str,
     finished: bool,
+    completion: Arc<(Mutex<bool>, std::sync::Condvar)>,
 }
 
 impl Drop for Running<'_> {
     fn drop(&mut self) {
-        if self.finished {
-            return;
+        if !self.finished {
+            let cleanup = || {
+                let Ok(mut jobs) = self.jobs.inner.lock() else { return };
+                let Ok(job) = owned(&mut jobs, self.scope, self.id) else { return };
+                job.worker_active = false;
+                job.cancelled.store(true, Ordering::Release);
+                cancel_revoked(job);
+                if job.status.phase == Phase::Running || job.delivery.as_ref().is_some_and(|d| d.waiting) {
+                    job.status.phase = Phase::Failed;
+                    job.status.proposal = None;
+                    job.status.failure = Some(Failure::new(FailureKind::Unavailable));
+                    job.status.checkpoint = None;
+                }
+                job.delivery = None;
+                if job.reclaim {
+                    jobs.remove(self.id);
+                }
+            };
+            cleanup();
         }
-        let Ok(mut jobs) = self.jobs.inner.lock() else { return };
-        let Ok(job) = owned(&mut jobs, self.scope, self.id) else { return };
-        job.worker_active = false;
-        job.cancelled.store(true, Ordering::Release);
-        cancel_revoked(job);
-        if job.status.phase == Phase::Running || job.delivery.as_ref().is_some_and(|d| d.waiting) {
-            job.status.phase = Phase::Failed;
-            job.status.proposal = None;
-            job.status.failure = Some(Failure::new(FailureKind::Unavailable));
-            job.status.checkpoint = None;
-        }
-        job.delivery = None;
-        if job.reclaim {
-            jobs.remove(self.id);
+        let (lock, signal) = &*self.completion;
+        if let Ok(mut finished) = lock.lock() {
+            *finished = true;
+            signal.notify_all();
         }
     }
 }
@@ -371,6 +380,7 @@ impl Jobs {
                 worker_active: true,
                 reclaim: false,
                 delivery: None,
+                completion: Arc::new((Mutex::new(false), std::sync::Condvar::new())),
             },
         );
         Ok(Admission { jobs: self.clone(), scope: scope.clone(), request, id: status.id, committed: false })
@@ -479,11 +489,26 @@ impl Jobs {
         {
             return Err(Failure::new(FailureKind::InvalidState));
         }
-        if job.worker_active {
+        let completion = if job.worker_active {
             job.reclaim = true;
             job.cancelled.store(true, Ordering::Release);
+            Some(job.completion.clone())
         } else {
             jobs.remove(id);
+            None
+        };
+        drop(jobs);
+        // Only a terminal worker retaining its local Session reaches here;
+        // provider I/O has already ended. Release its capacity before replying,
+        // without holding metadata or admitting an overlapping worker.
+        if let Some(completion) = completion {
+            let (lock, signal) = &*completion;
+            let finished = lock.lock().map_err(|_| Failure::new(FailureKind::Unavailable))?;
+            drop(
+                signal
+                    .wait_while(finished, |finished| !*finished)
+                    .map_err(|_| Failure::new(FailureKind::Unavailable))?,
+            );
         }
         Ok(())
     }
@@ -501,7 +526,7 @@ impl Jobs {
         if current.phase != Phase::Queued {
             return Err(Failure::new(FailureKind::InvalidState));
         }
-        let (request, provider, initial, cancelled) = {
+        let (request, provider, initial, cancelled, completion) = {
             let mut jobs = self.inner.lock().map_err(|_| Failure::new(FailureKind::Unavailable))?;
             let job = owned(&mut jobs, scope, id)?;
             if cancel_revoked(job) {
@@ -514,9 +539,9 @@ impl Jobs {
             let initial = job.initial.clone().ok_or_else(|| Failure::new(FailureKind::InvalidState))?;
             job.status.phase = Phase::Running;
             job.worker_active = true;
-            (job.request.clone(), provider, initial, job.cancelled.clone())
+            (job.request.clone(), provider, initial, job.cancelled.clone(), job.completion.clone())
         };
-        let mut running = Running { jobs: self, scope, id, finished: false };
+        let mut running = Running { jobs: self, scope, id, finished: false, completion };
         let (sender, receiver) = std::sync::mpsc::sync_channel(1);
         if request.live {
             let mut jobs = self.inner.lock().map_err(|_| Failure::new(FailureKind::Unavailable))?;

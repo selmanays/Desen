@@ -60,7 +60,7 @@ Provider Completed sonrasında pending sıfır olmalıdır; aksi InvalidProposal
 
 [Token/limit ölçümü](ai-usage.md) gerçek sağlayıcı usage ve varsa limit olaylarını App’in özel kalıcı depolamasında toplar; tasarımcı hesabının bütün abonelik tüketimi veya tahmini kalan kota değildir. GET /usage yalnız gerçek Desen hesap yetkisi ister; editor lease veya yeni sağlayıcı isteği başlatmaz. Tasarımın URL/HTTP eşlemesi binding sahibindedir.
 
-İşler hesap + gerçek auth oturumu + sunucunun ürettiği editor lease ile sınırlıdır. Süre, adım, süreç, katalog ve byte sınırları açıktır. Lease yenileme sona ermiş editörü diriltmez; release terminal işi bırakır. Çıkış yalnız ilgili oturumun bekleyen auth/işlerini iptal eder; diğer cihaz korunur. Sağlayıcı I/O'su proje/metadata kilidini tutmaz. Geç tamamlanma iptal edilmiş işi diriltmez.
+İşler hesap + gerçek auth oturumu + sunucunun ürettiği editor lease ile sınırlıdır. Süre, adım, süreç, katalog ve byte sınırları açıktır. Lease yenileme sona ermiş editörü diriltmez. Release yalnız terminal işi bırakır; sağlayıcı I/O’su sona ermiş yerel Session worker’ının kapanışını metadata kilidini bırakıp bekler. Başarılı yanıt döndüğünde eski kapasite gerçekten boştur; sonraki iş için bütçe veya slot sayısı artırılmaz. Çıkış yalnız ilgili oturumun bekleyen auth/işlerini iptal eder; diğer cihaz korunur. Sağlayıcı I/O'su proje/metadata kilidini tutmaz. Geç tamamlanma iptal edilmiş işi diriltmez.
 
 OAuth callback yalnız dar loopback navigation kontrolünden sonra cookie olmadan state tüketir. Normal hesap yetkisi, native download grant'ları, revision kontrolü, sıkıştırılmış ZIP ve history-preserving adoption korunur. İndirme ve AI aynı oturum revokasyonunu kullanır.
 

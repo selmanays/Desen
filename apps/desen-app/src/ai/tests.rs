@@ -475,6 +475,39 @@ fn generation_returns_existing_commands_replayed_atomically_with_notes_and_binar
 }
 
 #[test]
+fn releasing_a_completed_live_job_frees_its_capacity_before_returning() {
+    let jobs = Jobs::new(Limits { jobs: 1, jobs_per_scope: 1, steps: 4, bytes: 2 << 20 }).unwrap();
+    let owner = scope("alice", "editor");
+    let mut request = start();
+    request.live = true;
+    let mut transport = TestTransport::events(vec![apply("2", text("After")), ProviderEvent::Completed]);
+    let queued = jobs.start(&owner, request, &mut transport).unwrap();
+    let runner = jobs.clone();
+    let runner_owner = owner.clone();
+    let id = queued.id.clone();
+    let worker = std::thread::spawn(move || runner.run(&runner_owner, &id, "live-human-17", &mut transport));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        let ready = {
+            let rows = jobs.inner.lock().unwrap();
+            let row = rows.get(&queued.id).unwrap();
+            row.status.phase == Phase::Completed && row.delivery.as_ref().is_some_and(|d| d.waiting)
+        };
+        if ready {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "the real worker must reach its retained Session");
+        std::thread::yield_now();
+    }
+    jobs.remove(&owner, &queued.id).unwrap();
+    let mut next_transport = TestTransport::events(Vec::new());
+    let next = jobs.start(&owner, start(), &mut next_transport);
+    worker.join().unwrap().unwrap();
+    assert!(next.is_ok(), "successful release must free the existing capacity immediately: {next:?}");
+    jobs.cancel_editor(&owner).unwrap();
+}
+
+#[test]
 fn binary_asset_identity_and_order_only_edits_are_preserved_by_the_typed_replay() {
     let mut request = start();
     let Json::Object(files) = &mut request.files else { panic!("files") };

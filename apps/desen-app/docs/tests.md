@@ -169,3 +169,7 @@ Agentın geçti dediği kontrol kurucunun [insan kutularını](human-run.md) iş
 Üç yeni test aynı son ham baytlarla 4b883a42 tabanında gerçek assertion RED verdi: tamamlanmış assistant metninin Progress olmaması, kabul edilmiş araç işi sonrası transcript’in boş kalması ve bitmemiş assistant mesajının reddedilmemesi. Sonraki bozuk-content/text dalları GREEN kapsamıdır; ayrı taban RED iddiası yoktur. Beş dar kontrol, iki mevcut output sırası/namespace testi dahil, 0 hatayla geçti. İlk GREEN’de yanlış Network hata sınıfı yakalandı; üretim kodu MalformedResponse’a düzeltildi, test gevşetilmedi.
 
 Son kaynakta 120 lib + 61 entegrasyon = 181 backend testi, 0 hata; 206 App girdisi önce/sonra eşittir. Gerçek loglar, RED/GREEN harnessleri, backend server-child bağı ve kaynak restore bilgisi [manifestte](../artifacts/ai-design-migration/shared-agent-s8/openai-transcript-1/manifest.json) korunur. Bu backend sonucu son App kapısı, app_web, canlı sağlayıcı veya insan kabulü değildir.
+
+## 26 Ekim terminal iş bırakma yarışı
+
+Yeni gerçek worker testi, terminal canlı işin release yanıtı dönmesine rağmen kapasiteyi kısa süre tutmasını tabanda ResourceLimit assertion RED ile gösterdi. Aynı test baytlarıyla düzeltme GREEN; normal ve panic cleanup kapanışı completion sinyalini bırakır. 121 lib + 61 entegrasyon = 182 backend testi, 0 hata; 207 App girdisi önce/sonra eşittir. [Makbuz](../artifacts/ai-design-migration/shared-agent-s8/release-capacity-1/manifest.json) gerçek log/harness/server-child bağını korur. Bu sonuç son App kapısı veya canlı sağlayıcı kabulü değildir.
