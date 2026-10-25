@@ -2606,3 +2606,90 @@ fn edits_normalize_changed_files_and_compact_changed_topology_only() {
     assert!(next.errors().is_empty());
     assert_eq!(work, (2, 0), "unchanged files and canonical arenas need no normalization or rebuilding");
 }
+
+#[test]
+fn state_declaration_rename_follows_bindings_and_history_operands() {
+    let e = editor(&[(
+        "pages/home.dsn",
+        "thing home\n  state.local: { $n = 0 }\n  state.persistence: { $n key \"counter.n\" }\n  state.history: { $n }\n  interaction.pointer.click: [increment $n, group-history $n by \"batch\"]\n  interaction.pointer.double-click: undo $n\n  interaction.pointer.context: redo $n\n  interaction.keyboard.shortcut(\"mod+k\"): clear-history $n\n  logic.when($n, changes): copy \"{$n}\"\n\n  thing reader\n    content.text.value: \"{$n} {@home.$n}\"\n\nthing other\n  state.local: { $n = 5 }\n  state.history: { $n }\n  interaction.pointer.click: [increment $n, group-history $n by \"other\"]\n",
+    )]);
+    let renamed =
+        apply(&e, Command::RenameDeclaration("pages/home.dsn#home@state.local:$n".into(), "count".into()));
+    let source = home_text(&renamed);
+    for expected in [
+        "state.local: { $count = 0 }",
+        "state.persistence: { $count key \"counter.n\" }",
+        "state.history: { $count }",
+        "increment $count",
+        "group-history $count by \"batch\"",
+        "undo $count",
+        "redo $count",
+        "clear-history $count",
+        "@home.$count",
+        "state.local: { $n = 5 }",
+        "group-history $n by \"other\"",
+        "copy \"{$count}\"",
+        "logic.when($count, changes)",
+    ] {
+        assert!(source.contains(expected), "missing {expected:?}\n{source}");
+    }
+    assert!(renamed.errors().is_empty());
+    let ordered = editor(&[(
+        "pages/home.dsn",
+        "thing home\n  state.local: { $a = 0, $z = 0 }\n  logic.when($a, changes): copy \"{$a}\"\n  logic.when($z, changes): copy \"{$z}\"\n",
+    )]);
+    let ordered =
+        apply(&ordered, Command::RenameDeclaration("pages/home.dsn#home@state.local:$a".into(), "zz".into()));
+    assert!(home_text(&ordered).contains("logic.when($zz, changes): copy \"{$zz}\""));
+    assert!(home_text(&ordered).contains("logic.when($z, changes): copy \"{$z}\""));
+    let lazy = editor(&[(
+        "pages/home.dsn",
+        "thing home\n\n  thing trigger\n    interaction.pointer.click: [let $n = 2, copy \"{$n}\", copy \"{@counter.$double}\"]\n\n  thing counter\n    state.local: { $n = 1 }\n    state.derived: { $double = $n + 1 }\n",
+    )]);
+    let lazy = apply(
+        &lazy,
+        Command::RenameDeclaration("pages/home.dsn#home/counter@state.local:$n".into(), "count".into()),
+    );
+    assert!(home_text(&lazy).contains("state.derived: { $double = $count + 1 }"));
+    assert!(home_text(&lazy).contains("let $n = 2"));
+    let contents = format_package(e.document())
+        .into_iter()
+        .map(|(path, source)| (path, Content::Text(Rc::from(source))))
+        .collect();
+    let folder = crate::syntax::read_folder(contents, &[]);
+    let document = crate::eval::package_map::package_value(&folder);
+    let command = command_value(&Command::RenameDeclaration(
+        "pages/home.dsn#home@state.local:$n".into(),
+        "count".into(),
+    ));
+    let (outcome, _) = run_command(&document, &command, None, None).unwrap();
+    let Value::Record(outcome) = outcome else { panic!("command outcome") };
+    assert_eq!(outcome.get("refusal"), Some(&Value::None));
+    let restored = crate::eval::package_map::written_value(outcome.get("document").unwrap()).unwrap();
+    assert_eq!(
+        format_package(&restored.package),
+        format_package(renamed.document()),
+        "the general command reader must take the same declaration path"
+    );
+    let collision = editor(&[(
+        "pages/home.dsn",
+        "thing home\n  state.local: { $n = 1 }\n  interaction.pointer.click: [let $count = 2, copy \"{$n}\"]\n",
+    )]);
+    assert!(
+        collision
+            .apply(&Command::RenameDeclaration("pages/home.dsn#home@state.local:$n".into(), "count".into()))
+            .is_err(),
+        "a syntactically valid rename cannot capture a reference in a local scope"
+    );
+    let unresolved = Editor::new(&package(&[(
+        "pages/home.dsn",
+        "thing home\n  state.local: { $n = 1 }\n  interaction.pointer.click: copy \"{$count}\"\n",
+    )]));
+    assert!(unresolved.errors().iter().any(|d| d.code == "D1006"));
+    assert!(
+        unresolved
+            .apply(&Command::RenameDeclaration("pages/home.dsn#home@state.local:$n".into(), "count".into()))
+            .is_err(),
+        "a rename cannot silently bind a previously unresolved reference"
+    );
+}

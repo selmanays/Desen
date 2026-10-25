@@ -12,6 +12,10 @@ Bu rehber genel core/editor ve CLI testlerinin kapsamını ve yeni mimariye akta
 
 Collection metadata/scope/group outline’ı, scope node’unun set.value seçenekleri ve var(c) tipli persistence hedefi için üç test tabanda assertion ile düştü; aynı kaynakta sekiz ilgili yeni/mevcut kontrol geçti. Outline ve D2410 retleri davranış eksikliğini, scope sorgusunun RED’i invalid-request yetenek sınırını gösterir; sonraki seçenek/uygulama dalları GREEN’de doğrulandı. Check test dosyasının RED/GREEN farkı yalnız rustfmt normalizasyonu olarak ham hash üzerinden ayrıca doğrulandı; ham test baytları eşit denmez. Makbuzlar artifacts/claude-agent-token-handoff/codex-takeover/s5-scope altında korunur. Son framework/CLI kapısı ve yeni SDK teslimi ayrıdır.
 
+## State declaration rename dilimi
+
+`state_declaration_rename_follows_bindings_and_history_operands` aynı ham test byte'larıyla tabanda declaration hedefinin yokluğunda assertion RED, yeni kaynakta GREEN oldu. Operand, gölgelenme/capture, key sırası, derived state'in kendi kapsamı, örnekler ve genel `run-command` eşitliği sonraki GREEN dallarıdır; her dalın ayrı RED'i iddia edilmez. Checker'ın isteğe bağlı binding snapshot'ı kullanılır; ikinci bir ad çözümleyici yoktur. İlgili editor/checker/history süzgeçlerinde 169 test geçti, 1 test ignored kaldı. Makbuzlar `artifacts/claude-agent-token-handoff/codex-takeover/s6-rename/` altında korunur. Parameter/let/each/source rename'i, App benimsemesi ve son framework kapısı bu dilimin kabulü değildir.
+
 ## Kaynak kapsamı
 
 | Kaynak | Yeni test tanımı | Sınadığı davranış |

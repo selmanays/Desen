@@ -20,7 +20,7 @@
 //! package finds a node again, and the table holds each node's value so
 //! the address stays that node's.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use super::{Checker, Site};
@@ -48,6 +48,8 @@ pub(crate) enum Write {
     Fact(Value, bool, Fact),
     Each(String, EachKey),
     Condition((String, String), Value),
+    Binding(Value, Option<String>),
+    Key((String, String), Vec<Value>),
 }
 
 /// One of a node's facts (`NodeStatics`).
@@ -66,9 +68,22 @@ pub struct Typing {
     /// The conditions of `logic.when` keys: source identity and key.
     conditions: BTreeMap<(String, String), Value>,
     statics: Statics,
+    bindings: BTreeMap<usize, (Value, BTreeSet<Option<String>>)>,
+    keys: BTreeMap<(String, String), Vec<Value>>,
 }
 
 impl Typing {
+    pub(crate) fn binding_targets(&self, at: &Value) -> Option<&BTreeSet<Option<String>>> {
+        let Value::Expr(node) = at else { return None };
+        self.bindings
+            .get(&crate::syntax::span_addr::<crate::syntax::node::Node>(node))
+            .map(|(_, targets)| targets)
+    }
+
+    pub(crate) fn key_values(&self, owner: &str, key: &str) -> Option<&[Value]> {
+        self.keys.get(&(owner.to_string(), key.to_string())).map(Vec::as_slice)
+    }
+
     pub(crate) fn statics(&self) -> &Statics {
         &self.statics
     }
@@ -195,10 +210,82 @@ impl Checker<'_> {
         }
     }
 
+    pub(crate) fn record_binding(&mut self, at: &Value, binding: Option<&super::names::Binding>) {
+        if !self.collect_bindings {
+            return;
+        }
+        use super::names::Binding;
+        let target = match binding {
+            Some(Binding::Decl { site, index, .. }) => {
+                self.model.and_then(|m| m.thing(site.tree, site.thing)).and_then(|info| {
+                    let declaration = info.decls.get(*index)?;
+                    let key = match declaration.kind {
+                        super::model::DeclKind::Local => "state.local",
+                        super::model::DeclKind::Derived => "state.derived",
+                        super::model::DeclKind::Source => "data.binding",
+                        super::model::DeclKind::Parameter => "structure.parameters",
+                    };
+                    Some(crate::syntax::identity::entry_identity(
+                        &crate::syntax::identity::member_identity(&info.identity, key),
+                        &declaration.name,
+                        true,
+                    ))
+                })
+            }
+            Some(Binding::Alias { site, item }) => {
+                self.site_path(*site).map(|path| format!("alias:{path}:{item}"))
+            }
+            Some(Binding::Local { kind, index }) => Some(format!("local:{kind:?}:{index}")),
+            None => None,
+        };
+        self.write(Write::Binding(at.clone(), target));
+    }
+
+    pub(crate) fn record_key_bindings(&mut self, site: Option<Site>, key: &str, form: &super::keys::KeyForm) {
+        if !self.collect_bindings {
+            return;
+        }
+        use super::keys::{EventRef, KeyForm};
+        let Some(owner) = site.and_then(|site| self.site_path(site)) else { return };
+        let args = match form {
+            KeyForm::When { condition, changes } => {
+                let mut args = vec![condition.clone()];
+                if *changes {
+                    args.push(Value::symbol("changes"));
+                }
+                args
+            }
+            KeyForm::Handle { var, .. } => vec![var.clone()],
+            KeyForm::Event { args, .. }
+            | KeyForm::Capture(EventRef::Ontology { args, .. })
+            | KeyForm::Listen { event: EventRef::Ontology { args, .. }, .. } => args.clone(),
+            _ => return,
+        };
+        self.write(Write::Key((owner, key.into()), args));
+    }
+
     /// Records what a walk recorded, in its order.
     pub(crate) fn replay(&mut self, writes: &[Write]) {
         for write in writes {
             match write {
+                Write::Binding(at, target) => {
+                    if let Some(typing) = &mut self.typing
+                        && let Value::Expr(node) = at
+                    {
+                        let address = crate::syntax::span_addr::<crate::syntax::node::Node>(node);
+                        typing
+                            .bindings
+                            .entry(address)
+                            .or_insert_with(|| (at.clone(), BTreeSet::new()))
+                            .1
+                            .insert(target.clone());
+                    }
+                }
+                Write::Key(key, values) => {
+                    if let Some(typing) = &mut self.typing {
+                        typing.keys.insert(key.clone(), values.clone());
+                    }
+                }
                 Write::Each(path, key) => {
                     if let Some(typing) = &mut self.typing {
                         typing.each.insert(path.clone(), key.clone());

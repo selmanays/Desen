@@ -39,6 +39,7 @@ mod names;
 mod options;
 mod refs;
 mod run;
+mod state;
 #[cfg(test)]
 pub(crate) use run::clear_cache;
 mod tree;
@@ -724,7 +725,7 @@ impl Editor {
                 Ok(unchanged(self.page.clone(), Some(thing.clone())))
             }
             _ => {
-                let mut edit = tree::Edit::new(&self.document);
+                let mut edit = tree::Edit::with_context(&self.document, self.context.clone());
                 edit.run(command)?;
                 Ok(self.finish(edit))
             }
@@ -734,7 +735,7 @@ impl Editor {
     /// Brings an edit to normal form and moves the page and the selection
     /// along (08 §8.2 item 5).
     fn finish(&self, edit: tree::Edit) -> Outcome {
-        let tree::Edit { document, map, written, created, opened } = edit;
+        let tree::Edit { document, map, written, created, opened, context: _ } = edit;
         #[cfg(test)]
         let force_full = FORCE_FULL_EDITS.get();
         #[cfg(not(test))]

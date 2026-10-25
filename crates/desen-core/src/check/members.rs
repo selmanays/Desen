@@ -139,6 +139,7 @@ impl Checker<'_> {
                 return None;
             }
         };
+        self.record_key_bindings(site, key, &form);
         let value = &member.value;
         if self.whole_none(value, "line") {
             return Some(form);

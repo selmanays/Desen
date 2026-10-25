@@ -723,7 +723,9 @@ impl Checker<'_> {
         if self.loose {
             return;
         }
-        let Some(Binding::Decl { site, kind: DeclKind::Local, .. }) = self.lookup(name, cx) else {
+        let binding = self.lookup(name, cx);
+        self.record_binding(at, binding.as_ref());
+        let Some(Binding::Decl { site, kind: DeclKind::Local, .. }) = binding else {
             self.report(
                 "D3112",
                 format!("`${name}` is not a `state.local` in a `state.history`."),

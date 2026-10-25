@@ -504,6 +504,15 @@ fn create(command: &Record, document: &Package) -> Result<Command, Rejection> {
 /// The editor command a `desen::Command` names (08 §8.3), on `document`.
 fn read(command: &Record, document: &Package) -> Result<Command, Rejection> {
     let op = symbol(command, "op").unwrap_or_else(|| Rc::from(""));
+    if &*op == "rename" {
+        let identity = target(command, "rename")?;
+        if super::state::recognizes(&identity) {
+            return Ok(Command::RenameDeclaration(
+                identity,
+                text(command, "name").ok_or_else(|| needs("rename", "a name"))?,
+            ));
+        }
+    }
     if matches!(&*op, "set" | "remove" | "delete" | "rename") {
         let identity = target(command, &op)?;
         if super::declaration::recognizes(&identity) || super::collection::recognizes(&identity) {

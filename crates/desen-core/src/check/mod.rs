@@ -200,6 +200,13 @@ pub(crate) fn checked_with(package: &Package, context: &Context) -> (Rc<[Diagnos
     (checked.diagnostics.clone(), bytes)
 }
 
+/// A focused binding walk never reuses a walk that did not collect bindings.
+/// Its normal form owns the exact occurrences recorded in its typing table.
+pub(crate) fn binding_snapshot(package: &Package, context: &Context) -> Checked {
+    let (diagnostics, normal, typing) = package::binding_check(package, context);
+    Checked { diagnostics: diagnostics.into(), normal, typing }
+}
+
 /// The most recently checked document.
 fn latest() -> Option<Rc<Entry>> {
     CACHE.with(|cache| cache.borrow().first().cloned())
@@ -530,6 +537,8 @@ pub(crate) struct Checker<'a> {
     pub unresolved: u64,
     /// What `typing` records for the runtime, when it is the walk.
     pub typing: Option<Typing>,
+    /// A focused semantic edit may request the bindings of these exact nodes.
+    pub collect_bindings: bool,
     /// The facts the evaluator takes from the walk's types
     /// (`eval::statics`), for the runtime and the checker's own constant
     /// calls.
@@ -566,6 +575,7 @@ impl<'a> Checker<'a> {
             depth: 0,
             unresolved: 0,
             typing: None,
+            collect_bindings: false,
             statics: Statics::default(),
             writes: None,
             #[cfg(test)]

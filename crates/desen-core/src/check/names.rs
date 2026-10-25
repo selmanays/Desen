@@ -86,7 +86,9 @@ impl<'a> Checker<'a> {
 
     /// `$name` in an expression.
     pub fn var(&mut self, at: &Value, name: &str, cx: &Cx) -> Type {
-        let Some(binding) = self.lookup(name, cx) else {
+        let binding = self.lookup(name, cx);
+        self.record_binding(at, binding.as_ref());
+        let Some(binding) = binding else {
             if !self.loose && !self.site_unknown(cx) {
                 self.report("D1006", format!("`${name}` is not declared here."), At::Value(at));
             }
@@ -200,8 +202,13 @@ impl<'a> Checker<'a> {
             },
             DeclKind::Derived => match &decl.entry.value {
                 Some(v) => {
+                    // A declaration is checked in its own lexical site, never
+                    // with the locals of the expression that requested its type.
+                    let locals = std::mem::take(&mut self.locals);
                     let cx = self.site_cx(site).reactive(true);
-                    self.expr(v, None, &cx)
+                    let ty = self.expr(v, None, &cx);
+                    self.locals = locals;
+                    ty
                 }
                 None => Type::Any,
             },
@@ -454,7 +461,10 @@ impl<'a> Checker<'a> {
             self.report("D1102", format!("`@{thing}` declares no `${name}` in this file."), At::Value(at));
             return Type::Any;
         };
-        let ty = self.decl_type(Site { tree: site.tree, thing: id }, index);
+        let site = Site { tree: site.tree, thing: id };
+        let kind = info.decls[index].kind;
+        self.record_binding(at, Some(&Binding::Decl { site, index, kind, bind: false }));
+        let ty = self.decl_type(site, index);
         if receiver.is_optional() { Type::optional(ty) } else { ty }
     }
 

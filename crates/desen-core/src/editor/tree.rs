@@ -251,6 +251,7 @@ pub(crate) fn without_line(document: &Package, line: &LineRef) -> Option<Package
 /// A command's edit of the document.
 pub(crate) struct Edit {
     pub document: Package,
+    pub context: crate::check::Context,
     pub map: IdentityMap,
     pub written: Vec<String>,
     /// The thing `add` made, which becomes the selection.
@@ -260,8 +261,14 @@ pub(crate) struct Edit {
 }
 
 impl Edit {
+    #[cfg(test)]
     pub fn new(document: &Package) -> Self {
+        Self::with_context(document, crate::check::Context::default())
+    }
+
+    pub fn with_context(document: &Package, context: crate::check::Context) -> Self {
         Edit {
+            context,
             document: document.clone(),
             map: IdentityMap::default(),
             written: Vec::new(),
@@ -308,6 +315,9 @@ impl Edit {
             Command::SetDeclaration(target, value) => super::declaration::set(self, target, value),
             Command::RemoveDeclaration(target) | Command::DeleteDeclaration(target) => {
                 super::declaration::remove(self, target)
+            }
+            Command::RenameDeclaration(target, name) if super::state::recognizes(target) => {
+                super::state::rename(self, target, name)
             }
             Command::RenameDeclaration(target, name) => super::declaration::rename(self, target, name),
             Command::MoveDeclaration(target, before, sibling) => {

@@ -128,7 +128,7 @@ pub fn check_folder(
     if let Some(package) = &package {
         let unparsed: Vec<String> =
             diagnostics.iter().filter(|d| !d.file.is_empty()).map(|d| d.file.clone()).collect();
-        diagnostics.extend(check_prepared(package, &unparsed, false, None, &context).0.0.0);
+        diagnostics.extend(check_prepared(package, &unparsed, false, None, &context, false).0.0.0);
     }
     sort_and_dedup(&mut diagnostics);
     (package, diagnostics)
@@ -170,7 +170,7 @@ pub fn type_package(package: &Package) -> Typing {
 
 /// Checks a package whose files `unparsed` did not parse (10 §2.5 item 4).
 pub(crate) fn check_with(package: &Package, unparsed: &[String]) -> Vec<Diagnostic> {
-    check_prepared(package, unparsed, false, None, &super::Context::default()).0.0.0
+    check_prepared(package, unparsed, false, None, &super::Context::default(), false).0.0.0
 }
 
 /// The check and the exact normalized nodes whose static facts it recorded,
@@ -181,8 +181,12 @@ pub(super) fn check_typed(
     base: Option<Base<'_>>,
     context: &super::Context,
 ) -> (TypedCheck, Kept) {
-    let ((typed, _), kept) = check_prepared(package, &[], false, base, context);
+    let ((typed, _), kept) = check_prepared(package, &[], false, base, context, false);
     (typed, kept)
+}
+
+pub(super) fn binding_check(package: &Package, context: &super::Context) -> TypedCheck {
+    check_prepared(package, &[], false, None, context, true).0.0
 }
 
 type TypedCheck = (Vec<Diagnostic>, Package, Typing);
@@ -196,7 +200,7 @@ pub(super) fn check_canonical(
     base: Option<Base<'_>>,
     context: &super::Context,
 ) -> (CanonicalCheck, Kept) {
-    check_prepared(package, &[], true, base, context)
+    check_prepared(package, &[], true, base, context, false)
 }
 
 /// An earlier check: the written document it checked and what it kept.
@@ -233,6 +237,7 @@ fn check_prepared(
     canonical: bool,
     base: Option<Base<'_>>,
     context: &super::Context,
+    collect_bindings: bool,
 ) -> (CanonicalCheck, Kept) {
     let prepared = prepare(package, base);
     let printable = canonical
@@ -272,6 +277,7 @@ fn check_prepared(
     let empty = TextMap::empty();
     let mut checker = Checker::new(Some(&model), &types, &empty);
     checker.typing = Some(Typing::default());
+    checker.collect_bindings = collect_bindings;
     checker.types_file(&docs);
     checker.contract_file();
     checker.variables(&docs);

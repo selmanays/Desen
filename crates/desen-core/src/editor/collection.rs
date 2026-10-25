@@ -432,7 +432,7 @@ pub(crate) fn rename(edit: &mut Edit, identity: &str, name: &str) -> Result<(), 
                 return Ok(());
             }
             let mut found = edit.document.variables.remove(&old).ok_or_else(|| missing(identity))?;
-            let mut probe = Edit::new(&edit.document);
+            let mut probe = Edit::with_context(&edit.document, edit.context.clone());
             if let Err(e) = create(&mut probe, name, &found.ty) {
                 edit.document.variables.insert(old, found);
                 return Err(e);

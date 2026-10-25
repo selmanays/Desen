@@ -20,6 +20,22 @@ pub(crate) fn map_value(value: &Value, f: &mut dyn FnMut(&Node) -> Option<Value>
     f(&node).unwrap_or_else(|| expr(node))
 }
 
+/// Maps a semantic edit against original held occurrences, before replacing
+/// their children. Plain containers keep the same source order.
+pub(super) fn map_occurrences(value: &Value, f: &mut dyn FnMut(&Value, &Node) -> Option<Value>) -> Value {
+    match value {
+        Value::List(items) => Value::list(items.iter().map(|v| map_occurrences(v, f)).collect()),
+        Value::Record(fields) => {
+            Value::record(fields.iter().map(|(k, v)| (k.clone(), map_occurrences(v, f))).collect())
+        }
+        _ => {
+            let Some(node) = value.as_node() else { return value.clone() };
+            let node = map_children(node, &mut |child| map_occurrences(child, f));
+            f(value, &node).unwrap_or_else(|| expr(node))
+        }
+    }
+}
+
 /// Calls `f` on every node of `value`, outermost first.
 pub(crate) fn visit(value: &Value, f: &mut dyn FnMut(&Node)) {
     if let Some(node) = value.as_node() {
@@ -350,6 +366,47 @@ pub(crate) fn rewrite_example_paths(
         map_fields(example, |field, value| match &**field {
             "states" | "forced" => (field.clone(), map_fields(value, &mut keys)),
             _ => (field.clone(), value.clone()),
+        })
+    });
+    if value == member.value {
+        return None;
+    }
+    member.value = value;
+    Some(member_identity(&identity, "structure.example"))
+}
+
+/// Rewrites a state entry path only in the examples of its independent tree.
+pub(super) fn rewrite_state_examples(
+    tree: &mut ThingTree,
+    page: &Page,
+    path: &[String],
+    key: &str,
+    old: &str,
+    new: &str,
+) -> Option<String> {
+    let root = tree.things.get_mut(tree.root.0 as usize)?;
+    let identity = format!("{}#{}", page.file(), root.name);
+    let (_, member) = root.properties.iter_mut().find(|(key, _)| key == "structure.example")?;
+    let value = map_items(&member.value, |example| {
+        map_fields(example, |field, value| {
+            if &**field != "states" {
+                return (field.clone(), value.clone());
+            }
+            let fields = map_fields(value, |name, value| {
+                let renamed = name
+                    .split_once('@')
+                    .filter(|(steps, tail)| {
+                        *tail == format!("{key}:${old}")
+                            && steps.split('/').count() == path.len()
+                            && steps
+                                .split('/')
+                                .zip(path)
+                                .all(|(step, name)| step.split('[').next() == Some(name.as_str()))
+                    })
+                    .map(|(steps, _)| Rc::from(format!("{steps}@{key}:${new}")));
+                (renamed.unwrap_or_else(|| name.clone()), value.clone())
+            });
+            (field.clone(), fields)
         })
     });
     if value == member.value {
