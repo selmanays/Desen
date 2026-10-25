@@ -249,6 +249,13 @@ impl Cloud {
         }
     }
 
+    /// Takes one unanswered request without running the backend. A test may
+    /// then execute it and lose its response while other host work continues.
+    pub fn take_held_ending(&mut self, end: &str) -> Option<HttpRequest> {
+        let index = self.held.iter().position(|request| request.url.ends_with(end))?;
+        Some(self.held.remove(index))
+    }
+
     /// The answers of the held requests, as the backend gives them now.
     pub fn release(&mut self) -> Vec<MessageBody> {
         self.release_ending("")
@@ -427,6 +434,7 @@ pub fn bindings(archive: &[u8]) -> Option<Vec<u8>> {
         ("ai-disconnect", "post", "/app/v1/ai/connections/{connection}/disconnect"),
         ("ai-start", "post", "/app/v1/ai/designs"),
         ("ai-status", "post", "/app/v1/ai/designs/{job}/status"),
+        ("ai-applied", "post", "/app/v1/ai/designs/{job}/applied"),
         ("ai-cancel", "post", "/app/v1/ai/designs/{job}/cancel"),
         ("ai-release", "post", "/app/v1/ai/designs/{job}/release"),
         ("ai-editor-open", "post", "/app/v1/ai/editors"),
@@ -465,13 +473,15 @@ pub fn bindings(archive: &[u8]) -> Option<Vec<u8>> {
                     (name.into(), Json::Array(statuses.into_iter().map(Json::Number).collect()))
                 })
                 .collect();
-            (
-                name.into(),
-                Json::Object(vec![
-                    (method.into(), Json::String(route.into())),
-                    ("errors".into(), Json::Object(errors)),
-                ]),
-            )
+            let mut fields =
+                vec![(method.into(), Json::String(route.into())), ("errors".into(), Json::Object(errors))];
+            if action.params.iter().any(|param| param.name == "preference") {
+                fields.push((
+                    "params".into(),
+                    Json::Object(vec![("preference".into(), Json::String("header:Prefer".into()))]),
+                ));
+            }
+            (name.into(), Json::Object(fields))
         })
         .collect();
     Some(

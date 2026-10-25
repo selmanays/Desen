@@ -48,6 +48,14 @@ App workspace testleri kendi kapısında release profilde çalışır; aynı uzu
 
 Kilit için `python3 -B scripts/bootstrap-sdk.py --verify` kullanılır; büyük JSON dosyasının tamamı agent bağlamına alınmaz. 21 Ekim'de kendi tam kapısı çıkış `0` ve `check: ok` ile bitti; release kabulünde 14 script, 6 source ve 143 web testi geçti. [Tarihli sonuç](archive/source-architecture-2026-10-21.md#son-bağımsız-kapı-ve-normal-ürün-runtimeı) kabul testinin CLI'ını, ayrı normal ürün build'ini ve gerçek runtime denemesini ayırır; önceki export veya eski kök kapı sonuçları bu başarıya taşınmaz.
 
+## 25 Ekim toolbar, canlı teslim ve token modalı adayı
+
+57 dosyalı genel authoring API kaynağında debug `app_web` koşusu 177 geçti/0 hata verdi; 207 App girdisi önce/sonra aynıydı. Toolbar’ın sekiz yeni, canlı teslimin üç ve token modalının üç testi eski yayımlanmış kaynakta gerçek located assertion RED verdi. RED’in ilk UI-yokluğu sınırı sonraki bütün güvenlik dallarının semantic RED’i sayılmaz. Son raw test baytları ve gerçek harness log/hash/pinleri [manifestte](../artifacts/ai-design-migration/shared-agent-s9/ui-1/manifest.json) bağlanır.
+
+Canlı testler: iki parça model bitmeden görünür → gerçek Save/ACK → tek belge Undo/Redo; ikinci işin sequence=1 teslimi; gerçek backend’in kabul ettiği applied yanıtı kaybolduktan sonra aynı body ile idempotent retry ve komutların tekrarlanmaması. Token testleri boş collection/gerçek entry/değer, mode alias/not koruması, duplicate ret, focus trap ve input Undo’sunu sınar. Eski yedi UI beklentisi gerçek template envanteri ve işlem öncesi/sonrası belgeyle düzeltildi; assertion veya bütçe kaldırılmadı. Görsel render’lar incelendi.
+
+`DESEN_APP_TEST_SOURCE` açıkça aday paketi seçti; consumer ve gerçek yayın yerine geçmez. Son normal App kapısı, published-source `app_web`, canlı 8000 ve insan kabulü ayrı kalır.
+
 ## 25 Ekim ortak agent hattı — dar kapsam
 
 Dört lib ve bir HTTP regresyonu güncel SDK 0.3.0 üzerinde geçti: paylaşılan rehber/araç, engelleyici review ile öneri reddi, host’un seçimini gerçek Claude MCP Session’ına bağlaması ve aynı Session’da kapsam içi edit. Yeni gerçek zincir testi WorkScope’u elle kurmaz; HTTP mode/roots girişinden başlar ve modelin aldığı Work bağlamını da denetler.

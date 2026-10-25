@@ -32,6 +32,8 @@ mod publish;
 #[path = "app_web/sidebar_names.rs"]
 mod sidebar_names;
 mod support;
+#[path = "app_web/tokens.rs"]
+mod tokens;
 
 use playground_scenario::{EMPTY, SOURCE, drawn_identity, key, node, thing};
 
@@ -1205,16 +1207,35 @@ fn opening_the_app_package_draws_its_actual_design() {
 #[test]
 fn the_drawn_editor_opens_no_project() {
     let mut p = Direct::start();
+    let layers_before = layer_names(&p);
     p.settle();
     p.save("playground-drawn-editor");
-    // The running editor opened its package: four pages, nineteen templates and the editor
+    // The running editor opened its package: four pages, all authored templates and the editor
     // page's source things and the instance descendants in its examples are listed.
     assert_eq!(sidebar_rows(&p, "pages-panel/page"), 4);
-    assert_eq!(sidebar_rows(&p, "templates-panel/template"), 19);
-    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 61);
+    assert_eq!(sidebar_rows(&p, "templates-panel/template"), authored_template_names().len());
+    assert_eq!(layer_names(&p), layers_before, "preview settling keeps the authored source rows");
     assert_drawn_editor_opens_no_project(&p);
     // No tick reported a runtime error, R7213 among them (`Direct::tick`).
     assert!(p.stored.is_empty());
+}
+
+fn authored_template_names() -> Vec<String> {
+    let mut names = desen_core::base::archive::Archive::read(&archive())
+        .unwrap()
+        .into_entries()
+        .into_iter()
+        .filter_map(|entry| {
+            entry
+                .path
+                .strip_prefix("templates/")
+                .and_then(|path| path.strip_suffix(".dsn"))
+                .filter(|name| !name.contains('/'))
+                .map(str::to_owned)
+        })
+        .collect::<Vec<_>>();
+    names.sort();
+    names
 }
 
 /// The rows of a sidebar list: `pages-panel/page` or `layers-panel/layer`.
@@ -2650,10 +2671,11 @@ fn part(p: &Direct, path: &str) -> u64 {
 #[test]
 fn plus_page_creates_an_empty_workspace_then_plain_independent_things() {
     let mut p = Direct::start();
+    let initial_pages = page_rows(&p).len();
     p.select(&thing("sidebar"));
     p.press(part(&p, "sidebar/pages-panel/header/create-page"));
     assert_eq!(open_page(&p), "pages/page-1.dsn");
-    assert_eq!(page_rows(&p).len(), 24);
+    assert_eq!(page_rows(&p).len(), initial_pages + 1);
     assert!(layer_names(&p).is_empty());
     assert!(p.engine.find(&format!("{EDITOR_ROOT}/.properties-panel")).is_none());
     assert_eq!(p.mark(), None);
@@ -2859,6 +2881,7 @@ fn delete_is_disabled_without_selection_and_removes_a_plain_root() {
 #[test]
 fn deleting_a_page_asks_once_more_and_opens_another() {
     let mut p = Direct::start();
+    let initial_rows = page_rows(&p).len();
     let remove =
         |p: &Direct, name: &str| format!("{}/.body/remove", p.engine.identity(p.page_row(name)).unwrap());
     // Remove the other authored Pages through their normal row confirmations.
@@ -2897,34 +2920,15 @@ fn deleting_a_page_asks_once_more_and_opens_another() {
     p.press(p.engine.find(&x).unwrap());
     p.press(p.engine.find(&x).unwrap());
     p.save("playground-page-deleted");
-    assert_eq!(page_rows(&p).len(), 19);
+    assert_eq!(page_rows(&p).len(), initial_rows - 4);
     assert!(!page_rows(&p).iter().any(|(file, _)| file == "templates/tool-button.dsn"));
     assert_eq!(open_page(&p), "pages/playground.dsn", "the launch page");
     assert!(p.engine.find(&format!("{EDITOR_ROOT}/.properties-panel")).is_none(), "nothing is selected");
     // The last page has no "×".
-    for name in [
-        "ai-panel",
-        "ai-usage",
-        "declaration-editor",
-        "editor-workspace",
-        "example-editor",
-        "example-name",
-        "layer-row",
-        "node-view",
-        "page-item",
-        "project-history",
-        "project-new",
-        "project-publish",
-        "properties-panel",
-        "property-group",
-        "property-row",
-        "selection-handle",
-        "selection-mark",
-        "toolbar",
-    ] {
-        let row = p.page_row(name);
+    for name in authored_template_names().into_iter().filter(|name| name != "tool-button") {
+        let row = p.page_row(&name);
         p.press(row);
-        let x = remove(&p, name);
+        let x = remove(&p, &name);
         p.press(p.engine.find(&x).unwrap());
         p.press(p.engine.find(&x).unwrap());
     }
@@ -2998,13 +3002,21 @@ fn the_semantics_tree_names_the_toolbar_and_the_properties_panel() {
     };
     let tool =
         |name: &str, pressed: &str| ("button".to_string(), name.to_string(), Some(pressed.to_string()));
-    assert_eq!(tools(&p), [tool("Add", "false"), tool("Select", "true"), tool("Delete", "false")]);
+    assert_eq!(
+        tools(&p),
+        [tool("Add", "false"), tool("Select", "true"), tool("Delete", "false"), tool("Tokens", "false")]
+    );
     let add = p.engine.find(&format!("{EDITOR_ROOT}/.stage/toolbar/.add")).unwrap();
     p.press(add);
-    assert_eq!(tools(&p), [tool("Add", "true"), tool("Select", "false"), tool("Delete", "false")]);
-    let select = p.engine.find(&format!("{EDITOR_ROOT}/.stage/toolbar/.select")).unwrap();
-    p.press(select);
-    assert_eq!(tools(&p), [tool("Add", "false"), tool("Select", "true"), tool("Delete", "false")]);
+    assert!(p.engine.find(&toolbar_id).is_none());
+    let prompt = p.named_control("textbox", "AI design request");
+    p.press(prompt);
+    p.key_with("Escape", Modifiers::default());
+    p.tick();
+    assert_eq!(
+        tools(&p),
+        [tool("Add", "false"), tool("Select", "true"), tool("Delete", "false"), tool("Tokens", "false")]
+    );
     let pages = p.tree().node(&format!("{EDITOR_ROOT}/.sidebar/pages-panel/header/title"));
     assert_eq!((pages.role.as_str(), pages.name.as_str()), ("heading", "Pages"));
     // A frame without changes sends no diff.
@@ -3810,12 +3822,14 @@ fn a_malformed_package_name_starts_nothing_and_says_why() {
     let mut p = Direct::start();
     let title = thing("sidebar/pages-panel/header/title");
     p.select(&title);
+    let pages_before = page_rows(&p);
+    let layers_before = layer_names(&p);
     p.new_project("Desen/Demo");
     p.save("playground-new-project-refused");
     assert_eq!(p.project_error().as_deref(), Some("The `package` line names the package as `owner/name`."));
-    assert_eq!(page_rows(&p).len(), 23, "the editor's own pages");
+    assert_eq!(page_rows(&p), pages_before, "all authored pages and templates remain");
     assert_eq!(open_page(&p), "templates/editor-workspace.dsn");
-    assert_eq!(sidebar_rows(&p, "layers-panel/layer"), 61);
+    assert_eq!(layer_names(&p), layers_before);
     assert_eq!(p.highlighted(&title).as_deref(), Some("true"), "the selection stays");
     assert_eq!(p.row_value("content.text.value").as_deref(), Some("\"Pages\""));
     // Text that parses as another identity, here with a comment after it,
@@ -3986,17 +4000,23 @@ fn tool_button_page_shows_inactive_active_and_disabled() {
 #[test]
 fn button_text_is_a_child_and_toolbar_selection_is_shared_with_the_host() {
     let mut p = Direct::start();
-    for (tool, selected) in [("add", "add"), ("select", "select")] {
-        let text = part(&p, &format!("stage/toolbar/.{tool}/.label"));
-        p.press(text);
-        assert_eq!(p.engine.state(EDITOR_ROOT, "tool"), Some(desen_core::value::Value::symbol(selected)));
-        for button in ["add", "select"] {
-            let id = format!("{EDITOR_ROOT}/.stage/toolbar/.{button}");
-            assert_eq!(
-                state(p.tree().node(&id), "pressed"),
-                Some(if button == selected { "true" } else { "false" })
-            );
-        }
+    let add_label = part(&p, "stage/toolbar/.add/.label");
+    p.press(add_label);
+    assert_eq!(p.engine.state(EDITOR_ROOT, "tool"), Some(desen_core::value::Value::symbol("add")));
+    assert!(p.engine.find(&format!("{EDITOR_ROOT}/.stage/toolbar")).is_none());
+    let input = p.named_control("textbox", "AI design request");
+    p.press(input);
+    p.key_with("Escape", Modifiers::default());
+    p.tick();
+    let select_label = part(&p, "stage/toolbar/.select/.label");
+    p.press(select_label);
+    assert_eq!(p.engine.state(EDITOR_ROOT, "tool"), Some(desen_core::value::Value::symbol("select")));
+    for button in ["add", "select", "delete", "tokens"] {
+        let id = format!("{EDITOR_ROOT}/.stage/toolbar/.{button}");
+        assert_eq!(
+            state(p.tree().node(&id), "pressed"),
+            Some(if button == "select" { "true" } else { "false" })
+        );
     }
     p.press(p.page_row("tool-button"));
     for variant in ["inactive", "active", "disabled"] {
@@ -4532,7 +4552,7 @@ fn the_playground_page_draws_the_editor_in_use_with_a_sample_project() {
     assert_selection_box(p.engine.bounds(p.engine.find(&frame).unwrap()), p.engine.bounds(at(&p, &board)));
     // The running editor still edits its own package.
     assert_eq!(sidebar_rows(&p, "pages-panel/page"), 4);
-    assert_eq!(sidebar_rows(&p, "templates-panel/template"), 19);
+    assert_eq!(sidebar_rows(&p, "templates-panel/template"), authored_template_names().len());
     assert_eq!(page_rows(&p).iter().filter(|(_, open)| *open).count(), 1);
     assert!(p.stored.is_empty());
 }

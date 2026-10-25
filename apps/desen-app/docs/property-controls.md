@@ -37,8 +37,8 @@ Template instance’larının parameter alanları tasarımın kendi tanımından
 | Renk | 5 |
 | Metin | 18 |
 | Karma | 33 |
-| Ham input | 52 |
-| **Toplam değer property’si** | **337** |
+| Ham input | 53 |
+| **Toplam değer property’si** | **338** |
 
 ## Parent ve child sırasıyla bütün değer property’leri
 
@@ -103,7 +103,7 @@ Template instance’larının parameter alanları tasarımın kendi tanımından
 | `geometry.transform.origin` | `length` | Sayı/birim | giriş: `length`; uygun token; şemadaki adımlar | — |
 | `geometry.transform.origin.x` | `length` | Sayı/birim | giriş: `length`; uygun token; şemadaki adımlar | — |
 | `geometry.transform.origin.y` | `length` | Sayı/birim | giriş: `length`; uygun token; şemadaki adımlar | — |
-| `geometry.transform.perspective` | `number?` | Sayı/birim | giriş: `number`; uygun token; şemadaki adımlar | — |
+| `geometry.transform.perspective` | `length?` | Sayı/birim | giriş: `length`; uygun token; şemadaki adımlar | — |
 
 ### `layout`
 
@@ -166,8 +166,8 @@ Template instance’larının parameter alanları tasarımın kendi tanımından
 | `appearance.border.radius.bottom-end` | `length` | Sayı/birim | giriş: `length`; uygun token | — |
 | `appearance.border.radius.bottom-start` | `length` | Sayı/birim | giriş: `length`; uygun token | — |
 | `appearance.effect.shadow` | `list<Shadow>` | Ham input | uygun token | `list<Shadow>` |
-| `appearance.effect.blur` | `number` | Sayı/birim | giriş: `number`; uygun token | — |
-| `appearance.effect.backdrop-blur` | `number` | Sayı/birim | giriş: `number`; uygun token | — |
+| `appearance.effect.blur` | `length` | Sayı/birim | giriş: `length`; uygun token | — |
+| `appearance.effect.backdrop-blur` | `length` | Sayı/birim | giriş: `length`; uygun token | — |
 | `appearance.effect.blend` | `Blend` | Sonlu seçenek | `normal`, `multiply`, `screen`, `overlay`, `darken`, `lighten`, `color-dodge`, `color-burn`, `hard-light`, `soft-light`, `difference`, `exclusion`, `hue`, `saturation`, `hue-saturation`, `luminosity` | — |
 | `appearance.effect.filter` | `list<Filter>` | Ham input | — | `list<Filter>` |
 | `appearance.effect.mask` | `(vector \| image \| Gradient)?` | Ham input | uygun token; bağlama bağlı: `assets` | `vector`; `image`; `{ kind: linear \| radial \| angular, stops: list<Stop>, angle: angle?, center: { x: length, y: length }?, radius: length?, offset: number? }` |
@@ -177,14 +177,14 @@ Template instance’larının parameter alanları tasarımın kendi tanımından
 
 | Property | Type / kısa yazım | Biçim | Seçim veya literal giriş | Ham input’ta kalan dal |
 |---|---|---|---|---|
-| `content.text` | `record (font, weight, size, line-height)` | Ham input | — | `record (font, weight, size, line-height)` |
+| `content.text` | `record (font, weight, size, line-height, tracking)` | Ham input | — | `record (font, weight, size, line-height, tracking)` |
 | `content.text.value` | `text` | Metin | giriş: `text` | — |
 | `content.text.runs` | `list<Run>` | Ham input | — | `list<Run>` |
 | `content.text.run-styles` | `map<RunStyle>` | Ham input | — | `map<RunStyle>` |
 | `content.text.font` | `font` | Ham input | uygun token; bağlama bağlı: `assets` | `font` |
 | `content.text.weight` | `number` | Sayı/birim | giriş: `number`; uygun token | — |
 | `content.text.italic` | `boolean` | Boolean | `true`, `false` | — |
-| `content.text.size` | `number` | Sayı/birim | giriş: `number`; uygun token | — |
+| `content.text.size` | `length` | Sayı/birim | giriş: `length`; uygun token | — |
 | `content.text.line-height` | `number?` | Sayı/birim | giriş: `number`; uygun token | — |
 | `content.text.tracking` | `length` | Sayı/birim | giriş: `length`; uygun token; şemadaki adımlar | — |
 | `content.text.alignment` | `start \| center \| end \| left \| right \| justify` | Sonlu seçenek | `start`, `center`, `end`, `left`, `right`, `justify` | — |
@@ -218,7 +218,7 @@ Template instance’larının parameter alanları tasarımın kendi tanımından
 | `content.vector.stroke.width` | `length?` | Sayı/birim | giriş: `length`; uygun token | — |
 | `content.vector.stroke.cap` | `butt \| round \| square` | Sonlu seçenek | `butt`, `round`, `square` | — |
 | `content.vector.stroke.join` | `miter \| round \| bevel` | Sonlu seçenek | `miter`, `round`, `bevel` | — |
-| `content.vector.stroke.dash` | `list<number>` | Ham input | — | `list<number>` |
+| `content.vector.stroke.dash` | `list<length>` | Ham input | — | `list<length>` |
 | `content.vector.boolean` | `(union \| subtract \| intersect \| exclude)?` | Sonlu seçenek | `union`, `subtract`, `intersect`, `exclude` | — |
 | `content.vector.winding` | `nonzero \| evenodd` | Sonlu seçenek | `nonzero`, `evenodd` | — |
 | `content.video` | `(file \| text)?` | Karma | giriş: `text` | `file` |
@@ -363,29 +363,30 @@ Template instance’larının parameter alanları tasarımın kendi tanımından
 | `navigation.transition` | `push \| fade \| instant` | Sonlu seçenek | `push`, `fade`, `instant` | — |
 | `navigation.transition.push.from` | `end \| bottom` | Sonlu seçenek | `end`, `bottom` | — |
 | `navigation.transition.duration` | `duration` | Sayı/birim | giriş: `duration`; uygun token; şemadaki adımlar | — |
-| `navigation.transition.easing` | `Easing` | Karma | `linear`, `ease`, `ease-in`, `ease-out`, `ease-in-out`, `step-start`, `step-end`, `spring` | `{ x1: number, y1: number, x2: number, y2: number }` |
+| `navigation.transition.easing` | `Easing` | Karma | `linear`, `ease`, `ease-in`, `ease-out`, `ease-in-out`, `step-start`, `step-end`, `spring`; uygun token | `{ x1: number, y1: number, x2: number, y2: number }` |
 
 ### `motion`
 
 | Property | Type / kısa yazım | Biçim | Seçim veya literal giriş | Ham input’ta kalan dal |
 |---|---|---|---|---|
+| `motion.transition` | `record (duration, delay, easing)` | Ham input | — | `record (duration, delay, easing)` |
 | `motion.transition.properties` | `list<path> \| all` | Karma | `all` | `list<path>` |
 | `motion.transition.duration` | `duration` | Sayı/birim | giriş: `duration`; uygun token | — |
 | `motion.transition.delay` | `duration` | Sayı/birim | giriş: `duration`; uygun token | — |
-| `motion.transition.easing` | `Easing` | Karma | `linear`, `ease`, `ease-in`, `ease-out`, `ease-in-out`, `step-start`, `step-end`, `spring` | `{ x1: number, y1: number, x2: number, y2: number }` |
+| `motion.transition.easing` | `Easing` | Karma | `linear`, `ease`, `ease-in`, `ease-out`, `ease-in-out`, `step-start`, `step-end`, `spring`; uygun token | `{ x1: number, y1: number, x2: number, y2: number }` |
 | `motion.transition.enter.from` | `PathMap` | Ham input | — | `PathMap` |
 | `motion.transition.enter.duration` | `duration?` | Sayı/birim | giriş: `duration`; uygun token | — |
 | `motion.transition.enter.delay` | `duration?` | Sayı/birim | giriş: `duration`; uygun token | — |
-| `motion.transition.enter.easing` | `Easing?` | Karma | `linear`, `ease`, `ease-in`, `ease-out`, `ease-in-out`, `step-start`, `step-end`, `spring` | `{ x1: number, y1: number, x2: number, y2: number }` |
+| `motion.transition.enter.easing` | `Easing?` | Karma | `linear`, `ease`, `ease-in`, `ease-out`, `ease-in-out`, `step-start`, `step-end`, `spring`; uygun token | `{ x1: number, y1: number, x2: number, y2: number }` |
 | `motion.transition.exit.to` | `PathMap \| reverse` | Karma | `reverse` | `PathMap` |
 | `motion.transition.exit.duration` | `duration?` | Sayı/birim | giriş: `duration`; uygun token | — |
 | `motion.transition.exit.delay` | `duration?` | Sayı/birim | giriş: `duration`; uygun token | — |
-| `motion.transition.exit.easing` | `Easing?` | Karma | `linear`, `ease`, `ease-in`, `ease-out`, `ease-in-out`, `step-start`, `step-end`, `spring` | `{ x1: number, y1: number, x2: number, y2: number }` |
+| `motion.transition.exit.easing` | `Easing?` | Karma | `linear`, `ease`, `ease-in`, `ease-out`, `ease-in-out`, `step-start`, `step-end`, `spring`; uygun token | `{ x1: number, y1: number, x2: number, y2: number }` |
 | `motion.animation.from` | `PathMap` | Ham input | — | `PathMap` |
 | `motion.animation.to` | `PathMap` | Ham input | — | `PathMap` |
 | `motion.animation.duration` | `duration` | Sayı/birim | giriş: `duration`; uygun token | — |
 | `motion.animation.delay` | `duration` | Sayı/birim | giriş: `duration`; uygun token | — |
-| `motion.animation.easing` | `Easing` | Karma | `linear`, `ease`, `ease-in`, `ease-out`, `ease-in-out`, `step-start`, `step-end`, `spring` | `{ x1: number, y1: number, x2: number, y2: number }` |
+| `motion.animation.easing` | `Easing` | Karma | `linear`, `ease`, `ease-in`, `ease-out`, `ease-in-out`, `step-start`, `step-end`, `spring`; uygun token | `{ x1: number, y1: number, x2: number, y2: number }` |
 | `motion.animation.repeat` | `number \| infinite` | Karma | `infinite`; giriş: `number`; uygun token; şemadaki adımlar | — |
 | `motion.animation.alternate` | `boolean` | Boolean | `true`, `false` | — |
 | `motion.animation.play` | `boolean` | Boolean | `true`, `false` | — |
@@ -497,7 +498,7 @@ Aşağıdaki alanlar tamamen veya bir dalıyla list/record/map, referans ya da b
 
 ### `content`
 
-- `content.text`: `record (font, weight, size, line-height)`.
+- `content.text`: `record (font, weight, size, line-height, tracking)`.
 - `content.text.runs`: `list<Run>`.
 - `content.text.run-styles`: `map<RunStyle>`.
 - `content.text.font`: `font`.
@@ -510,7 +511,7 @@ Aşağıdaki alanlar tamamen veya bir dalıyla list/record/map, referans ya da b
 - `content.vector.source`: `vector`.
 - `content.vector.fill`: `{ kind: linear | radial | angular, stops: list<Stop>, angle: angle?, center: { x: length, y: length }?, radius: length?, offset: number? }`.
 - `content.vector.stroke.color`: `{ kind: linear | radial | angular, stops: list<Stop>, angle: angle?, center: { x: length, y: length }?, radius: length?, offset: number? }`.
-- `content.vector.stroke.dash`: `list<number>`.
+- `content.vector.stroke.dash`: `list<length>`.
 - `content.video`: `file`.
 - `content.video.source`: `file`.
 - `content.audio`: `file`.
@@ -555,6 +556,7 @@ Aşağıdaki alanlar tamamen veya bir dalıyla list/record/map, referans ya da b
 
 ### `motion`
 
+- `motion.transition`: `record (duration, delay, easing)`.
 - `motion.transition.properties`: `list<path>`.
 - `motion.transition.easing`: `{ x1: number, y1: number, x2: number, y2: number }`.
 - `motion.transition.enter.from`: `PathMap`.
@@ -679,11 +681,11 @@ Bu satırlar kaldırılmadı; yukarıdaki değer girişlerine dahil değiller. R
 | Şema class’ı | Satır sayısı |
 |---|---:|
 | `alternative` | 42 |
-| `construct` | 71 |
+| `construct` | 72 |
 | `function` | 103 |
-| `group` | 86 |
+| `group` | 85 |
 | `readout` | 80 |
 | `request` | 18 |
 | `value` | 6 |
 
-Kapsam hesabı: **337** değer property’si + **68** davranış/bildirim satırı + **406** diğer satır = **811** ontology satırı.
+Kapsam hesabı: **338** değer property’si + **68** davranış/bildirim satırı + **406** diğer satır = **812** ontology satırı.

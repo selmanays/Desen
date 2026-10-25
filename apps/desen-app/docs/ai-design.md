@@ -2,17 +2,21 @@
 type: implementation
 status: current
 scope: desen-app
-work: closed
+work: open
 acceptance: pending
 ---
 
 # AI ile tasarım
 
-Desen App, seçilen bağlı hesap/model ile açık projenin kaynağından ayrı bir tasarım önerisi üretir. Arayüz sıradan Desen ile yazılır; sağlayıcı işlemleri contract ve binding üzerinden App backend’ine gider.
+Desen App ortak `desen-agent` hattının insan editörüdür. Arayüz sıradan Desen ile yazılır; sağlayıcı, auth ve dosya işlemleri backend/binding sınırında kalır. Agent App UI üzerinden tasarım yazmaz; genel authoring API, gerçek revision-guarded Save, Publish ve normal pull kullanır.
 
 ## 25 Ekim geliştirme durumu
 
-Geliştirme checkout’u insanın onayladığı SDK 0.3.0 pinini kullanır. Backend ortak desen-agent rehberi, araç doğrulaması, MCP ve Work bağlamına bağlandı; HTTP mode/roots değeri modelden önce private Session’a uygulanır. Selection modu yazma sınırıdır; eski arayüz mode göndermediğinde existing korunur. Kataloglar paralel ve sağlayıcı hatalarından ayrı okunur; login/iş hazırlığının gereksiz tekrarları kaldırıldı ([backend kapsamı](ai-providers.md#ortak-agent-ve-iş-kapsamı--25-ekim-2026)). Backend, üretim sürerken doğrulanmış checkpoint ve sınırlı transcript sunuyor ([teslim sözleşmesi](ai-providers.md#doğrulanmış-checkpoint-teslimi)); Backend canlı cursor → gerçek Store Save → aynı Session ACK bağlantısını da kurdu; UI uygulaması/tek Undo, canlı etkinleştirme, checkpoint/transcript arayüzü ve son App kapısı henüz tamamlanmadı; aşağıdaki 23 Ekim kayıtları kendi sürümlerinin kanıtıdır.
+İnsan onaylı SDK 0.4.0 pini kurulu. Ortak WorkScope modelden önce private Session’a bağlanır. Kataloglar paralel ve sağlayıcı hatalarından ayrı okunur; login/iş hazırlığının gereksiz tekrarları kaldırıldı ([backend kapsamı](ai-providers.md#ortak-agent-ve-iş-kapsamı--25-ekim-2026)). Doğrulanmış checkpoint → gerçek Store Save → aynı Session ACK yolu ve iş kapasitesinin terminal release cevabından önce boşalması test edildi.
+
+Yeni toolbar, canlı iki checkpoint/tek Undo ve token modalı aday kaynağında 177 `app_web` testi geçti. 14 yeni test eski yayımlanmış kaynakta gerçek assertion RED verdi; her sonraki dalın ayrı RED’i olduğu iddia edilmez. Üç gerçek render (bağlantı popover’ı, sohbet ve token modalı) incelendi. [UI makbuzu](../artifacts/ai-design-migration/shared-agent-s9/ui-1/manifest.json) kaynak/pin/log bağlarını taşır.
+
+Hesap projesine genel API replay’iyle 57 dosyalı kaynak gerçek Save/r2315 olarak kaydedildi ve fresh GET byte/hash eşit çıktı. Eski çalışan SDK 0.2 parser’ı `group-history` yüzünden Publish’i 422 ile reddetti. Yeni normal runtime, gerçek Publish/pull ve son App kapısı henüz teslim edilmedi. Bu aday testi canlı yayın veya insan kabulü değildir; aşağıdaki tarihli kayıtlar kendi sürümlerini anlatır.
 
 ## 23 Ekim güncel çalışma
 
@@ -46,36 +50,40 @@ Yetkili yerel authoring oturumu normal App hesabını kullanır. [Yerel giriş y
 
 ## Sıradan App arayüzü
 
-Hesapla girişten sonra New project, kayıtlı proje veya kaynak importu ile açılan editörde AI design bulunur. Try demo aynı editörün AI ve hesap işlemleri kapalı kullanımını açar. Panel ve bütün auth/generation davranışları ordinary Desen state, event ve contract action'larıdır; engine veya shell App'i tanımaz.
+Hesapla girişten sonra New project, kayıtlı proje veya kaynak importuyla açılan editörde Add toolbar butonlarını istem alanıyla değiştirir; Escape Select’e döner. Try demo hesap ve AI işlemlerini açmaz. Input sağındaki Ayarla, toolbar üstünde bağlantı popover’ını açar. En az bir hesap bağlıysa Ayarla’nın hemen solundaki tek model dropdown’ı iki sağlayıcının gerçek model satırlarını birlikte gösterir. Otomatik hesap/model veya uydurulmuş katalog yoktur. Check providers, ready ve ayrı hesap/model adımları gösterilmez.
 
-Sign in with ChatGPT/Claude gerçek backend girişini başlatır. Continue in browser yalnız sağlayıcının gerçek HTTPS URL'si varsa ve kullanıcı bastığında açılır. Claude'un resmi yerel akışı tarayıcıyı kendisi açabilir; URL yokken bu düğme üretilmez. Check connection giriş durumunu sorgular. Token, parola veya callback sırrı belgeye, model prompt'una ya da binding dosyasına girmez. Sağlayıcı hazırlığı bağlı hesap demek değildir; [sağlayıcı kapsamı](ai-providers.md) erişim ve izin sınırlarını taşır.
+Sign in with ChatGPT/Claude gerçek backend girişidir. Continue in browser yalnız gerçek HTTPS URL’si varsa kullanıcı jestiyle açılır. Cancel sign-in backend teyidini bekler; callback önce tamamlandıysa gerçek hesap listesi yenilenir. Disconnect aktif generation bağlamını kapatır; uzak revoke teyitsizse açıkça bildirilir. Sırlar tasarım, prompt veya binding’e girmez.
 
-Bağlanınca gerçek hesap/model kataloğu yenilenir. 1. Account satırları gerçek etiketi ChatGPT/Claude önekiyle gösterir; 2. Model ayrı seçilir. Varsayılan hesap veya model seçilmez. Hesap değişince model temizlenir; boş katalog ve hatalar gerçek yanıtları gösterir. Kota veya kullanılabilir model uydurulmaz. Prompt yanındaki açıklama eksik seçimi, giriş beklemesini ve devam eden işlemi görünür kılar.
+Üretim sırasında sağdaki Durdur iptal eder; istem alanı yazılabilir kalır. Sohbet yazılı butonu App içindeki ayrı pencerede kullanıcının istemini, tamamlanmış assistant mesajlarını ve araç sonuçlarını gösterir. Kontroller ikon kullanmaz. Geç yanıtlar eski editor/işi diriltmez.
 
-Explicit Cancel sign-in kendi yanıtını bekler. Başarıdan önce iptal edildi denmez. Callback önce bağlandıysa backend 409 dönebilir; arayüz iptalin doğrulanamadığını söyler ve gerçek hesap listesini yeniler. Panel kapanışı/proje değişimi/çıkış temizliği geç gelen yanıtları kabul etmez. Disconnect mevcut generation bağlamını kapatır; uzak revoke doğrulanmadıysa bunu açıkça bildirir.
+## Üretim ve canlı teslim
 
-## Generation ve Apply
+Gönderim gerçek hesap/modeli, canonical dosyaları, page/seçimi ve revision’ı yakalar. Seçim varsa selection, boş belgede new, diğer belgelerde existing modu host tarafından belirlenir. Editor lease kimliği gelmeden start yapılmaz; lease süresi ve overlap koruması backend sözleşmesinden gelir.
 
-Generate proposal seçili gerçek hesap/model, prompt, canonical dosyalar, page, seçim ve o anki revision'ı yakalar. Önce sunucunun editor bağlamı açılır; gerçek kimlik gelmeden start gönderilmez. Yenileme zamanı sunucu grant'ının yarısından mutlak olarak hesaplanır; start yanıtını beklerken de ayrı handle ile yenilenir.
+Canlı host `Prefer: desen-checkpoints` seçer. Doğrulanmış typed checkpoint beklenen revision’da atomik `run-commands` ile uygulanır; genel `group-history` aynı işin parçalarını tek Undo adımına bağlar. Paket hash’leri gerçek Save dosyalarına eşit olmadan ACK verilmez. Başarısız Save ilerlemez; kayıp applied yanıtı aynı idempotent içerikle tekrar bildirilir, komutlar yeniden oynatılmaz. Sonraki işin sequence=1 değeri önceki işle karışmaz. İnsan düzenlemesi/iptal/stale güvenli kısmi kaydı korur ve eski paketi reddeder. Tek Undo belge history’sine yöneliktir; metin input’unun kendi Undo’su ayrıdır.
 
-Queued/running iş iki saniyede bir mevcut revision ile sorgulanır. Açık bir status handle varken yenisi gönderilmez; bitişte, panel kapanışında veya editörden ayrılınca durur. Refresh status elle de kullanılabilir. Geç yanıt yalnız mevcut editor bağlamına aitse kabul edilir; kapanış teyidi kaybolursa backend lease süresi temizliği sınırlar.
+Backend eski istemcilerin ayrı öneri/Apply protokolünü korur. Yeni App tasarımı canlı yolu seçer; geçersiz yarım kaynak görünür belgeye zorla uygulanmaz. Gerçek provider başarısı, bütün model/istem güvenilirliği ve insan kabulü otomatik fixture testinden çıkarılmaz.
 
-Üretim ayrı öneridir; belgeyi değiştirmez. Apply canonical dosyalar, page, seçim, revision ve editor kimliğini yeniden denetler. Edit/Undo ile aynı görünen kaynağa dönmek veya sürükleme/resize/rotate sürmesi eski öneriyi geçerli yapmaz. Typed source girdileri genel parser'dan geçer; ordinary komutlar atomik run-commands ile denetlenir. Kabul edilen öneri tek document history adımıdır; Undo önceki belgeyi geri getirir. Hesap Save ve kalıcı history ayrı gerçek işlemlerdir.
+## Token yapılandırması
+
+Toolbar’daki Tokens ordinary, modal ve focus-scope kullanan bir tasarımdır. Koleksiyon/entry oluşturma, ad değiştirme, type/açıklama, scope/strict, mode ekleme ve mode değerleri genel authoring komutlarına gider. Boş koleksiyon varsayımsal palette veya entry üretmez; yaratılan gerçek girişler aynı atomik batch’te kaldırılır. Alias ve açıklamalar kaynakta korunur; duplicate entry ve geçersiz değer belgeyi değiştirmez. Input taslağının Undo’su ve modal arka planı belge history’siyle karışmaz.
+
+Mode axis’in bütün okuyucularını güvenli yeniden adlandırma bugünkü genel API’nin yeteneği değildir; kayıplı Rename kontrolü sunulmaz. Koleksiyon ve entry rename desteklenir. `none` ile entry kaldırılabileceğinden o değer hücreden sessizce silmeye dönüştürülmez. Genel DTCG codec kapsamı [SDK token notundadır](../.desen/sdk/docs/tokens.md).
 
 ## Bağlamın sınırı
 
-Model, iş başında açık projenin gizli yol bileşenleri filtrelenmiş canonical kaynak dosyalarını, etkin page/seçimi ve revision bilgisini alır; yalnız seçili Thing gönderilmez. Private Session üzerinde genel Desen authoring araçlarıyla inspect/check/preview/apply yapar. Kabul edilmiş işlemler tekrar oynatılarak ayrı öneri oluşturulur; gerçek belge yalnız App Apply ile değişir. Host selection modunu seçtiğinde roots yazma sınırıdır: kapsam dışında mevcut kaynak değişikliği ve modelin yeniden open denemesi reddedilir. Mode verilmediğinde existing bütün package üzerinde çalışır. Aynı typed WorkScope modelden önce açılır ve Work bağlamında da gösterilir; yalnız prompt sözüne bırakılmaz.
+Model gizli yol bileşenleri filtrelenmiş canonical kaynakları, etkin page/seçimi ve revision’ı alır; yalnız seçili Thing gönderilmez. Private Session’ın WorkScope’u modelden önce kurulur. Kapsam dışı mevcut kaynağı değiştirme ve yeniden open denemeleri aynı Session’da reddedilir; prompt sözüyle yetinilmez.
 
-Bu bağlam otomatik canvas ekran görüntüsü, settled render ölçümü, proje history’si, diğer hesap projeleri veya eski sohbet belleği içermez. Bütün dosyalara erişim kusursuz anlama garantisi değildir; mevcut byte/adım/süre sınırları geçerlidir. Yeni host-scope davranışının dar HTTP→MCP kanıtı [test rehberindedir](tests.md#25-ekim-ortak-agent-hattı--dar-kapsam); canlı arayüz ve son kapı ayrı kalır.
+Otomatik canvas screenshot’ı, settled render ölçümü, designer history, diğer hesap projeleri veya eski sohbet belleği modele verilmez. Byte/adım/süre sınırları korunur. [HTTP→MCP zinciri ve kanıt sınırları](tests.md#25-ekim-ortak-agent-hattı--dar-kapsam) ayrı kayıtlıdır.
 
 ## Binding ve teslim
 
-14 AI action: providers, connections, auth-start/status/cancel, disconnect, editor-open/renew/close, start/status/cancel/release ve ai-usage. Ayrı backend/binding eşlemesi App'e aittir; gerçek host izinleri üretimden önce tekrar doğrulanır. AI hata eşlemesi 400/409, 401, 403, 404, 413, 429 ve 502/503/504'ü kapsar; bağlantı hatası sahte hesap veya model üretmez.
+15 AI action: providers, connections, auth-start/status/cancel, disconnect, editor-open/renew/close, start/status/cancel/release, usage ve applied. Backend/binding eşlemesi App’e aittir; gerçek host izinleri modelden önce denetlenir. AI hata eşlemesi 400/409, 401, 403, 404, 413, 429 ve 502/503/504’ü kapsar.
 
-Mevcut ExportLink ve system.file.save(url:...) indirmesi, native/iOS yayın hedefleri ve bütün eski kaynaklar korunur. Öneri tüketici klasörüne elle yazılmaz. Genel authoring kontrolleriyle mevcut hesap projesine uygulanır; Save makbuzu ve fresh reopen eşitliği doğrulanır. Sonra [gerçek Publish ve normal pull](publishing.md) kullanılır. Yeni SDK gerekiyorsa yeni pin kurulur; kurulu SDK düzenlenmez. Designer history tüketiciye taşınmaz veya elle birleştirilmez.
+ExportLink/system.file.save(url:...) ve native/iOS yayın hedefleri korunur. Agent taze GET’ten genel API’ye, revision-guarded gerçek Save’e, [Publish ve normal pull’a](publishing.md) ilerler. Tüketici ikinci bağımsız kaynak olarak elle düzenlenmez; designer history elle yazılmaz veya pull’a taşınmaz. Kurulu SDK immutable kalır.
 
 ## Kanıt sınırı
 
-[AI UI testleri](../tests/acceptance/tests/app_web/ai.rs) App'e ait scratch backend ve açık test transport'u kullanır: auth gesture/cancel yarışı, gerçek katalog seçimi, lease/start kapanışı, canonical Apply/Save/tek Undo, status yenilemede overlap/late response koruması. Ortak [Cloud fixture](../tests/acceptance/tests/support/cloud.rs) gerçek App HTTP handler'ına gider; URL download desteği korunur. Test varlıkları App'in kendi fixtures alanındadır; framework App testlerini import etmez.
+[AI testleri](../tests/acceptance/tests/app_web/ai.rs), [token modalı](../tests/acceptance/tests/app_web/tokens.rs) ve [Cloud fixture](../tests/acceptance/tests/support/cloud.rs) gerçek App HTTP handler’ını, scratch hesabı ve açık mock transport’u kullanır. 177 aday UI testi backend’in son 182 testinden ve tam App kapısından ayrıdır. Testte otomatik canlı uygulama ve gerçek Store Save/ACK vardır; gerçek uzak model çalıştırıldığı iddia edilmez.
 
-Bu taşıma için CLI/package/binding ve SDK bütünlük kontrolü ile gerçek Save/fresh reopen/Publish/register/pull tamamlandı; [dar Python yapılandırma kabulü](ai-providers.md#22-ekim-yapılandırma-kabulü) ayrı kayıttadır. İlk App kapısında eksik ortak PackageFiles helper’ı App içinde paylaşıldı; ikinci koşuda kalan eski şablon/layer/handler beklentileri ve expression fixture başlangıçları gerçek authored kaynakla eşleştirildi. Hiçbir assertion veya kapsam kaldırılmadı. Tam kapının üçüncü koşusunda model 39/39, script 14/14, source 6/6 ve web 156/156 geçti; assertion veya bütçe gevşetilmedi. Ayrı 13 AI UI testi yeni kaynakta geçti, exact taban 37 dosyayla aynı binary’de 13 amaçlanan assertion hatası verdi. Bir Python taban hatası ve 84 backend tanımı için ortak API-yokluğu derleme kanıtı ayrıca vardır; sonuncusu exact base App kaynağını güncel SDK bağımlılıklarıyla derler, 84 runtime hatası sayılmaz. Tarihli eski kanıt yeni workspace kabulüne dönüşmez. Gerçek ChatGPT/Claude hesabı, iki model, uzak kota/revoke, native pencere ve ticari/cloud uygunluk ayrı [insan kabulünde](human-run.md) bekler. Genel typed builder'ın tamamı veya Cursor desteği uygulanmış sayılmaz.
+Canlı 8000, iki gerçek sağlayıcı, native pencere ve kurucunun [insan kabulü](human-run.md) ayrı doğrulanır. İnsan kutuları agent testleriyle işaretlenmez. Genel typed builder’ın tamamı veya Cursor desteği bu teslimin iddiası değildir.

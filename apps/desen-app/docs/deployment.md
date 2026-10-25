@@ -59,6 +59,12 @@ Uzak veya soğuk depolama sağlayıcısı bugün uygulanmış değildir. Mevcut 
 
 Yeni kayıt geldikten sonra rollback eski veri yedeğini etkinleştirmez. Son storage korunur; yalnız kod/yapılandırma geri alınır. `target/` toptan silinmez; eski klasörün taşındığı ve hiçbir servis/derleyicinin kullanmadığı doğrulanmadan temizlik yapılmaz. `.private/recovery/` korunur.
 
+## 25 Ekim geliştirme geçişi
+
+Yeni backend teslimi 0.5.0 olarak hazırlanır; SDK bağımsız 0.4.0 pininde kalır. Bu yeni yetenek tesliminin minor artışıdır, etkin runtime iddiası değildir. 57 dosyalı editör adayının gerçek account Save’i r2315’tir; eski normal backend’in SDK 0.2 parser’ı yeni `group-history` kaynağını Publish aşamasında 422 ile reddetti. Yeni backend/CLI/registry/web runtime hazırlanıp aynı 8000 profiline kontrollü geçirilmeden yayın teslim edilmiş sayılmaz. Yeniden başlatma RAM oturumunu kapatır; normal Desen girişi gerekir, kimlik doğrulama atlanmaz.
+
+Native authoring mutasyonları belgelenmiş `Origin` veya `X-Desen-Client: native` başlığı ister. Başlıksız ilk Save erken preflight kapanışı nedeniyle proxy 502 verdi; taze GET’in r2314/53 dosya kaldığı doğrulandıktan sonra doğru Origin ile ayrı r2315 Save yapıldı. Bilinmeyen cevapta yazılmadığı varsayılmaz ve kör retry yapılmaz. Eski başarısız makbuzlar korunur.
+
 ## 23 Ekim hesap kotası — 0.4.0
 
 App/backend 0.4.0 aynı 8000’de etkin. Güncel normal backend da71ee04’tür: [release manifesti](../artifacts/ai-design-migration/provider-failures/account-quotas-disconnect-runtime-1/runtime/manifest.json) opt3/LTO/codegen1/panic-abort, 94 girdi ve SDK before/after eşitliğini taşır; tek [aktivasyon](../artifacts/ai-design-migration/provider-failures/account-quotas-disconnect-activation-1/activation.json) supervisor 34199→47824 ile altı süreci yeniledi, yalnız backend executable değişti, Claude yolu ve veri kökleri aynı kaldı. Önceki a50c6037 [manifesti](../artifacts/ai-design-migration/provider-failures/account-quotas-final-runtime-2/runtime/manifest.json) ve [aktivasyonu](../artifacts/ai-design-migration/provider-failures/account-quotas-activation-1/activation.json) tarihli öncüldür; orada backend executable ve --claude-code değeri değişmişti. Portföy portları, diğer programlar ve üç storage kökü aynı kaldı.

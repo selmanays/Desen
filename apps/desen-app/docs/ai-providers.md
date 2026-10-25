@@ -26,7 +26,7 @@ Claude üretimi initialize yanıtından sonra aynı mevcut deadline/iptal/byte s
 
 ## Ortak agent ve iş kapsamı — 25 Ekim 2026
 
-App SDK 0.3.0 desen-agent rehberini, araç doğrulamasını ve Claude MCP yaşam döngüsünü kullanır. POST /designs isteği isteğe bağlı mode (new, existing, selection) ve roots alanlarını alır; mod yoksa existing korunur. Core’un scope okuyucusu varsayılan additions ve geçersiz kökleri belirler. Worker, model çağrısından önce private Session’ı bu WorkScope ile açar ve open yöntemini sunmaz. Aynı kapsam ortak Work mesajında modele ve bound MCP prompt’una gider; provider/auth bilgisi bu mesaja eklenmez.
+App SDK 0.4.0 desen-agent rehberini, araç doğrulamasını ve Claude MCP yaşam döngüsünü kullanır. POST /designs isteği isteğe bağlı mode (new, existing, selection) ve roots alanlarını alır; mod yoksa existing korunur. Core’un scope okuyucusu varsayılan additions ve geçersiz kökleri belirler. Worker, model çağrısından önce private Session’ı bu WorkScope ile açar ve open yöntemini sunmaz. Aynı kapsam ortak Work mesajında modele ve bound MCP prompt’una gider; provider/auth bilgisi bu mesaja eklenmez.
 
 Gerçek HTTP decoder → Start → Claude SDK MCP → aynı Session dar testi, modelin kapsamlı veya kapsamsız yeniden open denemesinin ve kapsam dışı değişikliğinin reddini, kapsam içi değişikliğin kabulünü doğruladı. Geniş backend ve son App kapısı ayrı koşulur; canlı checkpoint/transcript ve yeni tasarım arayüzü bu dar testle tamamlanmış sayılmaz.
 

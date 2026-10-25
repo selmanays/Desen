@@ -59,14 +59,15 @@ impl Factory for TestFactory {
         if connection != "fixture-connection" {
             return Err(Failure::new(FailureKind::Permission));
         }
-        Ok(Box::new(TestTransport { account: account.into(), revision: None, sent: false }))
+        Ok(Box::new(TestTransport { account: account.into(), revision: None, step: 0, heading: "After" }))
     }
 }
 
 struct TestTransport {
     account: String,
     revision: Option<String>,
-    sent: bool,
+    step: u8,
+    heading: &'static str,
 }
 
 impl Transport for TestTransport {
@@ -81,14 +82,20 @@ impl Transport for TestTransport {
     fn begin(&mut self, generation: Generation<'_>) -> Result<(), Failure> {
         assert!(!generation.is_cancelled());
         self.revision = Some(generation.authoring_revision.into());
+        if generation.prompt == "Change the heading to Again" {
+            self.heading = "Again";
+        }
         Ok(())
     }
 
     fn next(&mut self) -> Result<Option<ProviderEvent>, Failure> {
-        if self.sent {
+        self.step += 1;
+        if self.step == 1 {
+            return Ok(Some(ProviderEvent::Progress("Updating the heading".into())));
+        }
+        if self.step > 2 {
             return Ok(Some(ProviderEvent::Completed));
         }
-        self.sent = true;
         Ok(Some(ProviderEvent::ToolCall {
             id: "fixture-edit".into(),
             request: object(vec![
@@ -100,7 +107,7 @@ impl Transport for TestTransport {
                     Json::Array(vec![object(vec![
                         ("op", text("set")),
                         ("target", text(&format!("{LABEL}@content.text.value"))),
-                        ("value", text("After")),
+                        ("value", text(self.heading)),
                     ])]),
                 ),
             ]),
@@ -159,13 +166,89 @@ fn launch_with_lease(configured: bool, lease: Duration) -> Direct {
     let mut p = Direct::launch_blank_with_cloud(app, Vec::new(), environment(), Some(bindings), Some(cloud));
     p.open_project(&project());
     p.select(LABEL);
-    press(&mut p, "AI design");
+    choose_add(&mut p);
     p
+}
+
+/// The toolbar's Add tool: the AI prompt takes the place of its buttons.
+fn choose_add(p: &mut Direct) {
+    let add = p.engine.find(&format!("{EDITOR_ROOT}/.stage/toolbar/.add")).expect("the Add tool");
+    p.press(add);
 }
 
 fn press(p: &mut Direct, label: &str) {
     let control = p.named_control("button", label);
     p.press(control);
+}
+
+const PROMPT: &str = "AI design request";
+
+/// A visible control of the running editor, not of a canvas drawing; none
+/// when it is absent, so a missing control fails its own assertion.
+fn find_control(p: &Direct, role: &str, name: &str) -> Option<u64> {
+    let drawn = format!("{EDITOR_ROOT}/.stage/workspace/");
+    let nodes = p
+        .tree()
+        .nodes
+        .values()
+        .filter(|node| node.role == role && node.name == name && !node.id.starts_with(&drawn))
+        .collect::<Vec<_>>();
+    assert!(nodes.len() <= 1, "at most one visible {role} named {name}; found {}", nodes.len());
+    nodes.first().and_then(|node| p.engine.find(&node.id))
+}
+
+/// The single model dropdown: named "Model" until a model is chosen.
+fn model_dropdown(p: &Direct) -> Option<u64> {
+    let drawn = format!("{EDITOR_ROOT}/.stage/workspace/");
+    let nodes = p
+        .tree()
+        .nodes
+        .values()
+        .filter(|node| {
+            node.role == "button"
+                && (node.name == "Model" || node.name.starts_with("Model: "))
+                && !node.id.starts_with(&drawn)
+        })
+        .collect::<Vec<_>>();
+    assert!(nodes.len() <= 1, "one model dropdown; found {}", nodes.len());
+    nodes.first().and_then(|node| p.engine.find(&node.id))
+}
+
+fn bounds(p: &Direct, thing: u64) -> desen_core::layout::Rect {
+    p.engine.bounds(thing).expect("laid out")
+}
+
+/// Writes `prompt` into the AI prompt and sends it with Enter.
+fn send(p: &mut Direct, prompt: &str) -> desen_frame::TickOutput {
+    let field = find_control(p, "textbox", PROMPT).expect("the AI prompt input");
+    let (x, y) = p.center(field);
+    p.click(x, y);
+    assert_eq!(p.engine.focused(), Some(field), "the prompt has focus");
+    p.key_with("a", Modifiers { ctrl: true, ..Modifiers::default() });
+    p.input(InputKind::Text(TextEvent::Insert { text: prompt.into() }));
+    p.key_with("Enter", Modifiers::default());
+    p.tick()
+}
+
+/// Opens the single model list and picks `label` from it.
+fn choose_model(p: &mut Direct, label: &str) {
+    let dropdown = model_dropdown(p).expect("the model dropdown");
+    p.press(dropdown);
+    press(p, label);
+}
+
+fn open_chat(p: &mut Direct) {
+    if find_control(p, "dialog", "AI chat").is_none() {
+        press(p, "Sohbet");
+    }
+}
+
+/// A pending sign-in is checked by the editor itself, without a check button.
+fn poll_login(p: &mut Direct) {
+    for _ in 0..2 {
+        p.t += 2100.0;
+        p.tick();
+    }
 }
 
 fn document(p: &mut Direct) -> Value {
@@ -178,52 +261,64 @@ fn completed(p: &mut Direct) -> bool {
     job.get("phase") == Some(&Value::symbol("completed"))
 }
 
-fn generate(p: &mut Direct) {
-    choose(p);
-    press(p, "Generate proposal");
+fn delivered(p: &mut Direct) -> bool {
+    if !completed(p) {
+        return false;
+    }
+    let Some(Value::Record(job)) = p.engine.state(ROOT, "aiJob") else { return false };
+    job.get("checkpoint") == Some(&Value::None) && job.get("applied") == job.get("acknowledged")
+}
+
+fn finish_generation(p: &mut Direct) {
     let deadline = Instant::now() + Duration::from_secs(5);
-    while !completed(p) {
-        assert!(Instant::now() < deadline, "the test transport did not complete");
+    while !delivered(p) {
+        assert!(Instant::now() < deadline, "the real checkpoint did not reach its durable acknowledgement");
         std::thread::yield_now();
-        press(p, "Refresh status");
+        p.t += 2100.0;
+        p.tick();
     }
 }
 
+/// Waits for the real host apply, account Save and worker acknowledgement.
+fn generate(p: &mut Direct) {
+    choose(p);
+    send(p, "Change the heading to After");
+    finish_generation(p);
+    open_chat(p);
+}
+
 fn choose(p: &mut Direct) {
-    press(p, "Check providers");
-    press(p, "ChatGPT · Fixture account");
-    press(p, "Fixture model");
-    let prompt = p.named_control("textbox", "AI design request");
-    p.commit(prompt, "Change the heading to After");
+    choose_model(p, "ChatGPT · Fixture model");
 }
 
 #[test]
 fn unconfigured_ai_shows_the_real_binding_error_without_inventing_a_connection() {
     let mut p = launch(false);
     let before = document(&mut p);
-    press(&mut p, "Check providers");
-    assert!(p.cloud.as_ref().unwrap().requests.iter().any(|request| request.url.ends_with("/ai/providers")));
+    // Choosing Add loads the account catalog; there is no check button.
+    assert!(
+        p.cloud.as_ref().unwrap().requests.iter().any(|request| request.url.ends_with("/ai/connections"))
+    );
     let reply = p.cloud.as_mut().unwrap().api("GET", "/app/v1/ai/connections", Json::Null);
     assert_eq!(reply.status, 503);
     let body = json::parse_bytes(&reply.body).unwrap();
     let Some(Json::String(message)) = body.get("message") else { panic!("backend failure message") };
+    press(&mut p, "Ayarla");
     assert!(p.tree().nodes.values().any(|node| node.role == "alert" && node.name == *message));
     assert_eq!(p.engine.state(ROOT, "aiConnection"), Some(Value::None));
     assert_eq!(p.engine.state(ROOT, "aiModel"), Some(Value::None));
-    press(&mut p, "Generate proposal");
+    send(&mut p, "Change the heading to After");
     assert!(!p.cloud.as_ref().unwrap().requests.iter().any(|request| request.url.ends_with("/ai/designs")));
     assert!(document(&mut p).same(&before));
 }
 
 #[test]
-fn test_transport_proposal_crosses_catalog_binding_apply_account_save_and_one_undo() {
+fn test_transport_checkpoint_crosses_catalog_binding_apply_account_save_and_one_undo() {
     let mut p = launch(true);
     let before = document(&mut p);
     generate(&mut p);
-    assert!(document(&mut p).same(&before), "generation is a separate proposal");
-    press(&mut p, "Apply proposal");
     let after = document(&mut p);
-    assert!(!after.same(&before));
+    assert!(!after.same(&before), "the verified checkpoint appears without a manual Apply");
     press(&mut p, "Save now");
     let Some(Value::Record(cloud)) = p.engine.state(ROOT, "cloud") else { panic!("open account project") };
     let Some(Value::Text(id)) = cloud.get("id") else { panic!("project id") };
@@ -234,21 +329,24 @@ fn test_transport_proposal_crosses_catalog_binding_apply_account_save_and_one_un
     let page = std::str::from_utf8(files.get("pages/home.dsn").unwrap()).unwrap();
     assert!(page.contains("\"After\"") && page.contains("// Keep the human note."), "{page}");
     assert_eq!(files.get("assets/images/proof.png").unwrap(), ASSET);
-    p.select_root_caption("pages/home.dsn#home");
+    focus_document(&mut p);
     p.key_with("z", Modifiers { ctrl: true, ..Modifiers::default() });
     p.tick();
-    assert!(document(&mut p).same(&before), "one undo restores the exact pre-proposal document");
+    assert!(document(&mut p).same(&before), "one undo restores the exact pre-job document");
 }
 
 #[test]
-fn a_human_property_edit_prevents_the_authored_app_from_applying_an_old_proposal() {
-    let mut p = launch(true);
-    generate(&mut p);
+fn a_human_property_edit_prevents_the_authored_app_from_applying_an_old_checkpoint() {
+    let mut p = queued_generation_for_polling();
+    let mut cloud = p.cloud.take().unwrap();
+    let poll = first_automatic_status(&mut p);
+    let late = completed_status_response(&mut cloud, &poll);
     p.enter("content.text.value", "\"Human change\"");
     let human = document(&mut p);
-    press(&mut p, "Apply proposal");
+    respond(&mut p, late);
     assert!(document(&mut p).same(&human));
-    assert!(p.tree().nodes.values().any(|node| node.name.contains("This proposal cannot be applied")));
+    assert!(!cloud.requests.iter().any(|request| request.url.ends_with("/applied")));
+    p.cloud = Some(cloud);
 }
 
 fn click(p: &mut Direct, label: &str) -> desen_frame::TickOutput {
@@ -282,10 +380,10 @@ fn cancelling_before_the_start_reply_closes_the_real_context_and_ignores_the_lat
     choose(&mut p);
     let before = document(&mut p);
     let mut cloud = p.cloud.take().unwrap();
-    let open = request(&click(&mut p, "Generate proposal"), "/ai/editors");
+    let open = request(&send(&mut p, "Change the heading to After"), "/ai/editors");
     let start = request(&respond(&mut p, cloud.respond(&open)), "/ai/designs");
     let late = cloud.respond(&start);
-    let close = request(&click(&mut p, "Cancel generation"), "/close");
+    let close = request(&click(&mut p, "Durdur"), "/close");
     respond(&mut p, cloud.respond(&close));
     respond(&mut p, late);
     assert_eq!(p.engine.state(ROOT, "aiLease"), Some(Value::None));
@@ -294,7 +392,7 @@ fn cancelling_before_the_start_reply_closes_the_real_context_and_ignores_the_lat
     assert!(!p.tree().nodes.values().any(|node| node.role == "button" && node.name == "Apply proposal"));
     p.cloud = Some(cloud);
     generate(&mut p);
-    press(&mut p, "Dismiss proposal");
+    press(&mut p, "Yeni istem");
 }
 
 #[test]
@@ -315,7 +413,7 @@ fn a_shorter_real_auth_limited_grant_waits_for_its_next_absolute_renewal_time() 
     assert_eq!(renewals(&p), before + 1, "one request at the captured renewal time");
     p.tick();
     assert_eq!(renewals(&p), before + 1, "a changed grant must not immediately trigger another request");
-    press(&mut p, "Dismiss proposal");
+    press(&mut p, "Yeni istem");
 }
 
 #[test]
@@ -323,7 +421,7 @@ fn leaving_the_editor_before_the_start_reply_closes_its_context() {
     let mut p = launch(true);
     choose(&mut p);
     let mut cloud = p.cloud.take().unwrap();
-    let open = request(&click(&mut p, "Generate proposal"), "/ai/editors");
+    let open = request(&send(&mut p, "Change the heading to After"), "/ai/editors");
     let start = request(&respond(&mut p, cloud.respond(&open)), "/ai/designs");
     let late = cloud.respond(&start);
     let close = request(&click(&mut p, "Your projects"), "/close");
@@ -363,6 +461,7 @@ impl Factory for AuthFactory {
             let mut connections = self.base.connections(account)?;
             // Identical human labels still identify different provider accounts.
             connections.push(Connection {
+                revoked: None,
                 id: "fixture-claude-connection".into(),
                 label: "Fixture account".into(),
                 provider: Provider::Claude,
@@ -464,7 +563,7 @@ fn launch_auth() -> (Direct, Arc<AuthControl>) {
     let mut p = Direct::launch_blank_with_cloud(app, Vec::new(), environment(), Some(bindings), Some(cloud));
     p.open_project(&project());
     p.select(LABEL);
-    press(&mut p, "AI design");
+    choose_add(&mut p);
     (p, control)
 }
 
@@ -472,16 +571,19 @@ fn launch_auth() -> (Direct, Arc<AuthControl>) {
 fn subscription_login_opens_only_on_a_gesture_and_reloads_the_account_catalog() {
     let (mut p, control) = launch_auth();
     let before = document(&mut p);
+    press(&mut p, "Ayarla");
     let out = click(&mut p, "Sign in with ChatGPT");
     assert!(!out.requests.iter().any(|r| matches!(r, desen_frame::Request::OpenUrl { .. })));
     assert!(p.cloud.as_ref().unwrap().requests.iter().any(|r| r.url.ends_with("/ai/auth")));
     let out = click(&mut p, "Continue in browser");
     assert!(out.requests.iter().any(|r| matches!(r, desen_frame::Request::OpenUrl { url } if url == "https://auth.fixture.test/sign-in?state=fixture")));
     control.approved.store(true, std::sync::atomic::Ordering::Release);
-    press(&mut p, "Check connection");
+    poll_login(&mut p);
     assert_eq!(p.engine.state(ROOT, "aiConnection"), Some(Value::None));
     assert_eq!(p.engine.state(ROOT, "aiModel"), Some(Value::None));
-    p.named_control("button", "ChatGPT · Fixture account");
+    let dropdown = model_dropdown(&p).expect("the connected account's models");
+    p.press(dropdown);
+    p.named_control("button", "ChatGPT · Fixture model");
     assert!(document(&mut p).same(&before));
 }
 
@@ -489,10 +591,13 @@ fn subscription_login_opens_only_on_a_gesture_and_reloads_the_account_catalog() 
 fn cancelling_after_the_provider_connected_reports_the_race_and_ignores_the_late_reply() {
     let (mut p, control) = launch_auth();
     let before = document(&mut p);
+    press(&mut p, "Ayarla");
     press(&mut p, "Sign in with Claude");
     assert!(!p.tree().nodes.values().any(|node| node.role == "button" && node.name == "Continue in browser"));
     let mut cloud = p.cloud.take().unwrap();
-    let status = request(&click(&mut p, "Check connection"), "/status");
+    // The editor checks the pending sign-in itself after its interval.
+    p.t += 2100.0;
+    let status = request(&p.tick(), "/status");
     control.approved.store(true, std::sync::atomic::Ordering::Release);
     let late = cloud.respond(&status);
     let cancel = request(&click(&mut p, "Cancel sign-in"), "/cancel");
@@ -507,7 +612,9 @@ fn cancelling_after_the_provider_connected_reports_the_race_and_ignores_the_late
         Some(Value::text("Cancellation could not be confirmed. Check your connected accounts."))
     );
     assert!(control.connected.load(std::sync::atomic::Ordering::Acquire));
-    p.named_control("button", "ChatGPT · Fixture account");
+    let dropdown = model_dropdown(&p).expect("the reloaded account models");
+    p.press(dropdown);
+    p.named_control("button", "ChatGPT · Fixture model");
     assert!(document(&mut p).same(&before));
     p.cloud = Some(cloud);
 }
@@ -515,6 +622,7 @@ fn cancelling_after_the_provider_connected_reports_the_race_and_ignores_the_late
 #[test]
 fn pending_login_cancellation_waits_for_the_backend_confirmation() {
     let (mut p, control) = launch_auth();
+    press(&mut p, "Ayarla");
     press(&mut p, "Sign in with Claude");
     let mut cloud = p.cloud.take().unwrap();
     let cancel = request(&click(&mut p, "Cancel sign-in"), "/cancel");
@@ -532,10 +640,14 @@ fn pending_login_cancellation_waits_for_the_backend_confirmation() {
 fn disconnecting_an_account_closes_the_editor_before_revocation_and_clears_the_proposal() {
     let (mut p, control) = launch_auth();
     let before = document(&mut p);
+    press(&mut p, "Ayarla");
     press(&mut p, "Sign in with ChatGPT");
     control.approved.store(true, std::sync::atomic::Ordering::Release);
-    press(&mut p, "Check connection");
+    poll_login(&mut p);
     generate(&mut p);
+    let partial = document(&mut p);
+    assert!(!partial.same(&before));
+    press(&mut p, "Ayarla");
     press(&mut p, "Disconnect account");
     let requests = &p.cloud.as_ref().unwrap().requests;
     let close = requests.iter().rposition(|r| r.url.ends_with("/close")).unwrap();
@@ -546,13 +658,7 @@ fn disconnecting_an_account_closes_the_editor_before_revocation_and_clears_the_p
     assert_eq!(p.engine.state(ROOT, "aiConnection"), Some(Value::None));
     assert!(!control.connected.load(std::sync::atomic::Ordering::Acquire));
     assert!(!p.tree().nodes.values().any(|node| node.role == "button" && node.name == "Apply proposal"));
-    assert!(document(&mut p).same(&before));
-}
-
-fn control_disabled(p: &Direct, label: &str) -> Option<String> {
-    let id = p.named_control("button", label);
-    let identity = p.engine.identity(id).unwrap();
-    state(p.tree().node(&identity), "disabled").map(str::to_owned)
+    assert!(document(&mut p).same(&partial), "disconnect keeps the already saved result");
 }
 
 fn usage_reply(request: &desen_frame::HttpRequest, body: Json) -> Vec<desen_frame::Response> {
@@ -616,8 +722,8 @@ fn usage_modal_fetches_the_authenticated_binding_without_changing_the_design_or_
     press(&mut p, "Close usage");
     assert!(!p.tree().nodes.values().any(|node| node.role == "dialog" && node.name == "Tokens & limits"));
     assert!(p.engine.state(ROOT, "aiJob").unwrap().same(&job));
-    press(&mut p, "Apply proposal");
-    assert!(!document(&mut p).same(&before), "the proposal still applies after inspecting usage");
+    assert!(delivered(&mut p));
+    assert!(document(&mut p).same(&before), "inspecting usage keeps the delivered source");
 }
 
 #[test]
@@ -832,10 +938,10 @@ fn connected_accounts_refresh_without_a_second_check_and_distinguish_provider_la
         .filter(|request| request.url.ends_with("/ai/providers"))
         .count();
     p.cloud.as_mut().unwrap().hold.push("/ai/connections".into());
+    press(&mut p, "Ayarla");
     press(&mut p, "Sign in with ChatGPT");
     control.approved.store(true, std::sync::atomic::Ordering::Release);
-    press(&mut p, "Check connection");
-    let loading_guidance = p.tree().nodes.values().any(|node| node.name == "Updating AI. Please wait.");
+    poll_login(&mut p);
     assert_eq!(p.engine.state(ROOT, "aiConnection"), Some(Value::None));
     assert_eq!(p.engine.state(ROOT, "aiModel"), Some(Value::None));
     let catalog = p.cloud.as_mut().unwrap().release_ending("/ai/connections");
@@ -849,44 +955,30 @@ fn connected_accounts_refresh_without_a_second_check_and_distinguish_provider_la
             .filter(|request| request.url.ends_with("/ai/providers"))
             .count(),
         provider_checks,
-        "connected auth refreshes the catalog without another Check providers gesture"
+        "connected auth refreshes the catalog without another provider check"
     );
-    p.named_control("button", "ChatGPT · Fixture account");
-    p.named_control("button", "Claude · Fixture account");
-    assert!(loading_guidance, "the held catalog explains why generation is busy");
-    assert_eq!(control_disabled(&p, "Generate proposal"), Some("true".into()));
-    press(&mut p, "ChatGPT · Fixture account");
+    let dropdown = model_dropdown(&p).expect("the model dropdown");
+    p.press(dropdown);
+    p.named_control("button", "ChatGPT · Fixture model");
+    p.named_control("button", "Claude · Fixture Claude model");
+    press(&mut p, "ChatGPT · Fixture model");
     assert_eq!(p.engine.state(ROOT, "aiConnection"), Some(Value::text("fixture-connection")));
-    assert_eq!(p.engine.state(ROOT, "aiModel"), Some(Value::None));
-    press(&mut p, "Fixture model");
     assert_eq!(p.engine.state(ROOT, "aiModel"), Some(Value::text("fixture-model")));
-    press(&mut p, "Claude · Fixture account");
+    choose_model(&mut p, "Claude · Fixture Claude model");
     assert_eq!(p.engine.state(ROOT, "aiConnection"), Some(Value::text("fixture-claude-connection")));
-    assert_eq!(p.engine.state(ROOT, "aiModel"), Some(Value::None), "a provider switch clears the old model");
-    assert_eq!(control_disabled(&p, "Generate proposal"), Some("true".into()));
-    press(&mut p, "Fixture Claude model");
-    let prompt = p.named_control("textbox", "AI design request");
-    p.commit(prompt, "Change the heading to After");
-    assert_eq!(p.engine.state(ROOT, "aiModel"), Some(Value::text("fixture-claude-model")));
-    assert_eq!(control_disabled(&p, "Generate proposal"), Some("false".into()));
-    assert!(p.tree().nodes.values().any(|node| node.name == "Ready to generate a proposal."));
+    assert_eq!(
+        p.engine.state(ROOT, "aiModel"),
+        Some(Value::text("fixture-claude-model")),
+        "one pick chooses the provider's account and its model together"
+    );
     assert!(document(&mut p).same(&before));
 }
 
-/// The polling regressions accept the old account label only during setup, so
-/// their original-source failure is specifically the missing automatic request.
+/// A queued real backend job, sent from the AI prompt.
 fn queued_generation_for_polling() -> Direct {
     let mut p = launch(true);
-    let account = if p.tree().nodes.values().any(|node| node.name == "ChatGPT · Fixture account") {
-        "ChatGPT · Fixture account"
-    } else {
-        "Fixture account"
-    };
-    press(&mut p, account);
-    press(&mut p, "Fixture model");
-    let prompt = p.named_control("textbox", "AI design request");
-    p.commit(prompt, "Change the heading to After");
-    press(&mut p, "Generate proposal");
+    choose(&mut p);
+    send(&mut p, "Change the heading to After");
     let Some(Value::Record(job)) = p.engine.state(ROOT, "aiJob") else { panic!("queued real backend job") };
     assert_eq!(job.get("phase"), Some(&Value::symbol("queued")));
     p
@@ -933,15 +1025,16 @@ fn usage_modal_keeps_automatic_generation_polling_and_completion_active() {
     let mut cloud = p.cloud.take().unwrap();
     let poll = first_automatic_status(&mut p);
     let replies = completed_status_response(&mut cloud, &poll);
-    respond(&mut p, replies);
-    assert!(completed(&mut p), "the editor receives completion while its visual panes are disabled");
-    assert!(p.engine.state(ROOT, "aiLease").unwrap().same(&lease));
-    assert!(document(&mut p).same(&before));
-    p.named_control("dialog", "Tokens & limits");
     p.cloud = Some(cloud);
+    respond(&mut p, replies);
+    finish_generation(&mut p);
+    assert!(delivered(&mut p), "a visual usage window does not interrupt real checkpoint delivery");
+    assert!(p.engine.state(ROOT, "aiLease").unwrap().same(&lease));
+    assert!(!document(&mut p).same(&before), "the verified result appears while the usage window is open");
+    p.named_control("dialog", "Tokens & limits");
     press(&mut p, "Close usage");
-    p.named_control("button", "Apply proposal");
-    press(&mut p, "Dismiss proposal");
+    open_chat(&mut p);
+    press(&mut p, "Yeni istem");
 }
 
 fn completed_status_response(
@@ -991,21 +1084,23 @@ fn active_generation_polls_after_two_seconds_without_overlap_and_stops_on_comple
         p.t += 2100.0;
         assert!(!has_status(&p.tick()), "an unanswered status handle prevents overlapping polls");
     }
-    assert!(!has_status(&respond(&mut p, completed_reply)));
-    assert!(completed(&mut p));
-    p.named_control("button", "Apply proposal");
+    p.cloud = Some(cloud);
+    respond(&mut p, completed_reply);
+    finish_generation(&mut p);
+    assert!(delivered(&mut p));
+    open_chat(&mut p);
     for _ in 0..3 {
         p.t += 2100.0;
-        assert!(!has_status(&p.tick()), "completed proposals stop polling");
+        assert!(!has_status(&p.tick()), "the durable final ACK stops polling");
     }
-    assert!(document(&mut p).same(&before), "polling only delivers a separate proposal");
-    p.cloud = Some(cloud);
-    press(&mut p, "Dismiss proposal");
+    assert!(!document(&mut p).same(&before), "polling delivers the verified checkpoint");
+    press(&mut p, "Yeni istem");
 }
 
 #[test]
 fn closing_or_unmounting_an_active_poll_ignores_its_late_completion_and_stops_polling() {
-    for leave in ["AI design", "Your projects"] {
+    // Durdur is the prompt's stop control; the sidebar AI toggle no longer exists.
+    for leave in ["Durdur", "Your projects"] {
         let mut p = queued_generation_for_polling();
         let mut cloud = p.cloud.take().unwrap();
         let poll = first_automatic_status(&mut p);
@@ -1031,4 +1126,487 @@ fn closing_or_unmounting_an_active_poll_ignores_its_late_completion_and_stops_po
         }
         p.cloud = Some(cloud);
     }
+}
+
+// Plan section C: the AI design controls of the editor's toolbar. Each test
+// fails on the earlier sidebar panel by an assertion, not a missing helper.
+
+/// C1: choosing Add puts the AI prompt in the place of the toolbar buttons.
+#[test]
+fn choosing_add_replaces_the_toolbar_buttons_with_the_ai_prompt() {
+    let mut p = launch(true);
+    assert_eq!(p.engine.state(EDITOR_ROOT, "tool"), Some(Value::symbol("add")));
+    for tool in ["add", "select", "delete"] {
+        assert!(
+            p.engine.find(&format!("{EDITOR_ROOT}/.stage/toolbar/.{tool}")).is_none(),
+            "Add hides the toolbar's {tool} button"
+        );
+    }
+    let prompt = find_control(&p, "textbox", PROMPT);
+    assert!(prompt.is_some(), "the AI prompt takes the toolbar's place");
+    let bar = find_control(&p, "toolbar", "AI design").expect("the prompt's toolbar");
+    let identity = p.engine.identity(bar).unwrap();
+    assert!(identity.starts_with(&format!("{EDITOR_ROOT}/.stage/")), "on the stage, not in the sidebar");
+    let field = bounds(&p, prompt.unwrap());
+    let toolbar = bounds(&p, bar);
+    assert!(field.x >= toolbar.x && field.x + field.width <= toolbar.x + toolbar.width);
+    assert!(f64::from(H) - (toolbar.y + toolbar.height) < 40.0, "at the bottom of the canvas: {toolbar:?}");
+}
+
+/// C2: Escape returns from the prompt to the Select tool and its buttons.
+#[test]
+fn escape_in_the_ai_prompt_returns_to_select() {
+    let mut p = launch(true);
+    if let Some(field) = find_control(&p, "textbox", PROMPT) {
+        let (x, y) = p.center(field);
+        p.click(x, y);
+    }
+    p.key_with("Escape", Modifiers::default());
+    p.tick();
+    assert_eq!(p.engine.state(EDITOR_ROOT, "tool"), Some(Value::symbol("select")), "Escape chooses Select");
+    assert!(find_control(&p, "textbox", PROMPT).is_none(), "the prompt leaves with Add");
+    let select = p.tree().node(&format!("{EDITOR_ROOT}/.stage/toolbar/.select"));
+    assert_eq!(state(select, "pressed"), Some("true"), "the toolbar buttons come back");
+}
+
+/// C3: without a connected account, Ayarla sits right of the prompt and
+/// opens the connection popover above the toolbar.
+#[test]
+fn without_a_connection_ayarla_right_of_the_prompt_opens_the_connection_popover_above_the_toolbar() {
+    let (mut p, _control) = launch_auth();
+    let prompt = find_control(&p, "textbox", PROMPT);
+    let setup = find_control(&p, "button", "Ayarla");
+    assert!(prompt.is_some() && setup.is_some(), "the prompt and Ayarla");
+    assert!(model_dropdown(&p).is_none(), "no model list without an account");
+    let (field, button) = (bounds(&p, prompt.unwrap()), bounds(&p, setup.unwrap()));
+    assert!(button.x >= field.x + field.width, "Ayarla is right of the input");
+    assert!(button.y < field.y + field.height && field.y < button.y + button.height, "on the same row");
+    assert!(find_control(&p, "dialog", "AI accounts").is_none(), "the popover opens on a gesture");
+    press(&mut p, "Ayarla");
+    let popover = find_control(&p, "dialog", "AI accounts").expect("the connection popover");
+    p.named_control("button", "Sign in with ChatGPT");
+    p.named_control("button", "Sign in with Claude");
+    let bar = bounds(&p, find_control(&p, "toolbar", "AI design").expect("the prompt's toolbar"));
+    let above = bounds(&p, popover);
+    assert!(above.y + above.height <= bar.y, "above the toolbar: {above:?} {bar:?}");
+    p.save("ai-toolbar-accounts");
+}
+
+/// C4: with an account, one dropdown immediately left of Ayarla lists the
+/// models of both providers; there is no separate account or model picker.
+#[test]
+fn with_accounts_one_dropdown_left_of_ayarla_lists_both_providers_models() {
+    let (mut p, control) = launch_auth();
+    let before = document(&mut p);
+    let setup = find_control(&p, "button", "Ayarla");
+    assert!(setup.is_some(), "Ayarla opens the accounts");
+    p.press(setup.unwrap());
+    press(&mut p, "Sign in with ChatGPT");
+    control.approved.store(true, std::sync::atomic::Ordering::Release);
+    poll_login(&mut p);
+    let dropdown = model_dropdown(&p).expect("one model dropdown with an account");
+    let (list, button) = (bounds(&p, dropdown), bounds(&p, find_control(&p, "button", "Ayarla").unwrap()));
+    let field = bounds(&p, find_control(&p, "textbox", PROMPT).unwrap());
+    assert!(
+        list.x >= field.x + field.width && list.x + list.width <= button.x,
+        "between the input and Ayarla"
+    );
+    assert!(button.x - (list.x + list.width) <= 8.0, "immediately left of Ayarla");
+    p.press(dropdown);
+    p.named_control("button", "ChatGPT · Fixture model");
+    p.named_control("button", "Claude · Fixture Claude model");
+    let names = p.tree().nodes.values().map(|node| node.name.as_str()).collect::<Vec<_>>();
+    assert!(!names.contains(&"ChatGPT · Fixture account") && !names.contains(&"Claude · Fixture account"));
+    assert!(!names.iter().any(|name| name.starts_with("1. ") || name.starts_with("2. ")), "no step pickers");
+    press(&mut p, "Claude · Fixture Claude model");
+    assert_eq!(p.engine.state(ROOT, "aiConnection"), Some(Value::text("fixture-claude-connection")));
+    assert_eq!(p.engine.state(ROOT, "aiModel"), Some(Value::text("fixture-claude-model")));
+    assert_eq!(
+        p.tree().node(&p.engine.identity(model_dropdown(&p).unwrap()).unwrap()).name,
+        "Model: Fixture Claude model"
+    );
+    assert!(document(&mut p).same(&before));
+}
+
+/// C5: no provider readiness, provider check or connection check UI in any
+/// AI surface, including during a pending sign-in.
+#[test]
+fn ai_surfaces_show_no_provider_or_connection_check_ui() {
+    let (mut p, _control) = launch_auth();
+    for opener in ["AI design", "Ayarla", "Sohbet"] {
+        if let Some(control) = find_control(&p, "button", opener) {
+            p.press(control);
+        }
+    }
+    if let Some(sign_in) = find_control(&p, "button", "Sign in with Claude") {
+        p.press(sign_in);
+    }
+    let names = p.tree().nodes.values().map(|node| node.name.clone()).collect::<Vec<_>>();
+    for check in ["Check providers", "Check connection", "Refresh status"] {
+        assert!(!names.iter().any(|name| name == check), "no {check} control");
+    }
+    let ready = |name: &str| {
+        name.split(|c: char| !c.is_alphanumeric()).any(|word| word.eq_ignore_ascii_case("ready"))
+    };
+    assert!(!names.iter().any(|name| ready(name.as_str())), "no readiness status: {names:?}");
+}
+
+/// C6: after sending, Durdur shows on the right and the prompt stays enabled
+/// while the work runs.
+#[test]
+fn sending_shows_durdur_on_the_right_and_keeps_the_prompt_enabled() {
+    let mut p = launch(true);
+    let prompt = find_control(&p, "textbox", PROMPT);
+    assert!(prompt.is_some(), "the AI prompt");
+    choose(&mut p);
+    assert!(find_control(&p, "button", "Durdur").is_none(), "nothing runs yet");
+    let mut cloud = p.cloud.take().unwrap();
+    let open = request(&send(&mut p, "Change the heading to After"), "/ai/editors");
+    let start = request(&respond(&mut p, cloud.respond(&open)), "/ai/designs");
+    respond(&mut p, cloud.respond(&start));
+    let Some(Value::Record(job)) = p.engine.state(ROOT, "aiJob") else { panic!("a running job") };
+    assert!(
+        matches!(job.get("phase"), Some(phase) if *phase == Value::symbol("queued") || *phase == Value::symbol("running"))
+    );
+    let stop = find_control(&p, "button", "Durdur").expect("Durdur while the work runs");
+    let field = find_control(&p, "textbox", PROMPT).expect("the prompt while the work runs");
+    let (stop_box, field_box) = (bounds(&p, stop), bounds(&p, field));
+    assert!(stop_box.x >= field_box.x + field_box.width, "Durdur is right of the input");
+    let bar = p.engine.identity(find_control(&p, "toolbar", "AI design").unwrap()).unwrap();
+    for node in p
+        .tree()
+        .nodes
+        .values()
+        .filter(|node| node.role == "button" && node.id.starts_with(&format!("{bar}/")))
+    {
+        let other = bounds(&p, p.engine.find(&node.id).unwrap());
+        assert!(other.x <= stop_box.x, "Durdur is the rightmost control: {}", node.name);
+    }
+    let input = p.tree().node(&p.engine.identity(field).unwrap());
+    assert_ne!(state(input, "disabled"), Some("true"), "the prompt stays enabled");
+    assert_ne!(state(input, "readonly"), Some("true"), "the prompt stays writable");
+    let (x, y) = p.center(field);
+    p.click(x, y);
+    assert_eq!(p.engine.focused(), Some(field), "the running prompt takes focus");
+    let close = request(&click(&mut p, "Durdur"), "/close");
+    respond(&mut p, cloud.respond(&close));
+    assert_eq!(p.engine.state(ROOT, "aiJob"), Some(Value::None));
+    assert!(find_control(&p, "button", "Durdur").is_none(), "Durdur ends the work");
+    p.cloud = Some(cloud);
+}
+
+/// C7: a separate text button opens the chat window, with the sent prompt
+/// and the real progress, inside the App.
+#[test]
+fn a_separate_text_button_opens_the_chat_window_inside_the_app() {
+    let mut p = launch(true);
+    let chat = find_control(&p, "button", "Sohbet");
+    assert!(chat.is_some(), "the chat's own text button");
+    assert!(find_control(&p, "dialog", "AI chat").is_none(), "closed until asked");
+    p.press(chat.unwrap());
+    let window = find_control(&p, "dialog", "AI chat").expect("the chat window");
+    let identity = p.engine.identity(window).unwrap();
+    assert!(identity.starts_with(&format!("{EDITOR_ROOT}/")), "a window of the editor: {identity}");
+    let b = bounds(&p, window);
+    assert!(b.x >= 0.0 && b.y >= 0.0 && b.x + b.width <= f64::from(W) && b.y + b.height <= f64::from(H));
+    generate(&mut p);
+    let names = p.tree().nodes.values().map(|node| node.name.clone()).collect::<Vec<_>>();
+    assert!(
+        names.iter().any(|name| name == "user: Change the heading to After"),
+        "the sent message: {names:?}"
+    );
+    assert!(names.iter().any(|name| name == "progress: Updating the heading"), "the real transport progress");
+    assert!(names.iter().any(|name| name == "tool: apply: accepted"), "the real tool result");
+    let next = p.engine.identity(p.named_control("button", "Yeni istem")).unwrap();
+    assert!(next.starts_with(&format!("{identity}/")), "the completed job stays in the chat");
+    p.save("ai-live-transcript");
+    press(&mut p, "Close chat");
+    assert!(find_control(&p, "dialog", "AI chat").is_none());
+    assert_eq!(
+        p.engine.state(ROOT, "aiJob").map(|job| job.same(&Value::None)),
+        Some(false),
+        "closing keeps the result"
+    );
+}
+
+/// C8: the AI surfaces have no icons; every control is a written button.
+#[test]
+fn ai_controls_are_written_buttons_without_icons() {
+    fn written_buttons(p: &Direct, surface: u64) -> usize {
+        let surface = p.engine.identity(surface).unwrap().to_string();
+        let nodes = p
+            .tree()
+            .nodes
+            .values()
+            .filter(|node| node.id.starts_with(&format!("{surface}/")))
+            .cloned()
+            .collect::<Vec<_>>();
+        assert!(
+            !nodes.iter().any(|node| node.role == "image" || node.role == "img"),
+            "no icons in {surface}"
+        );
+        let buttons = nodes.iter().filter(|node| node.role == "button").collect::<Vec<_>>();
+        for node in &buttons {
+            assert!(!node.name.trim().is_empty(), "{} has a written name", node.id);
+            let label = p.engine.find(&format!("{}/.label", node.id)).expect("a written label");
+            let pixels = if state(node, "pressed") == Some("true") {
+                let b = p.engine.bounds(label).unwrap();
+                let (x0, y0) = (b.x.max(0.0) as u32, b.y.max(0.0) as u32);
+                let (x1, y1) = (((b.x + b.width) as u32).min(W), ((b.y + b.height) as u32).min(H));
+                (y0..y1)
+                    .flat_map(|y| (x0..x1).map(move |x| (x, y)))
+                    .filter(|&(x, y)| pixel(&p.pixels, x, y)[0] > 0xC0)
+                    .count()
+            } else {
+                glyphs(p, label, &node.name)
+            };
+            assert!(pixels > 0, "{} draws its text", node.name);
+        }
+        buttons.len()
+    }
+    let (mut p, control) = launch_auth();
+    let bar = find_control(&p, "toolbar", "AI design");
+    assert!(bar.is_some(), "the AI prompt toolbar");
+    press(&mut p, "Ayarla");
+    let popover = find_control(&p, "dialog", "AI accounts").expect("the connection popover");
+    assert!(written_buttons(&p, popover) >= 2, "the sign-in buttons");
+    press(&mut p, "Sign in with ChatGPT");
+    control.approved.store(true, std::sync::atomic::Ordering::Release);
+    poll_login(&mut p);
+    p.press(model_dropdown(&p).unwrap());
+    press(&mut p, "Sohbet");
+    assert!(written_buttons(&p, bar.unwrap()) >= 5, "model, list, Ayarla and Sohbet");
+    let chat = find_control(&p, "dialog", "AI chat").expect("the chat window");
+    assert!(written_buttons(&p, chat) >= 1, "Close chat");
+}
+
+fn focus_document(p: &mut Direct) {
+    p.key_with("Escape", Modifiers::default());
+    p.tick();
+    let workspace = p.engine.find(&format!("{EDITOR_ROOT}/.stage/workspace")).unwrap();
+    p.press(workspace);
+    assert_eq!(p.engine.focused(), Some(workspace), "document Undo targets the workspace, not a text field");
+}
+
+fn job_number(p: &mut Direct, key: &str) -> f64 {
+    let Some(Value::Record(job)) = p.engine.state(ROOT, "aiJob") else { panic!("an actual job") };
+    let Some(Value::Number(value)) = job.get(key) else { panic!("numeric {key}: {job:?}") };
+    *value
+}
+
+fn wait_for(p: &mut Direct, mut ready: impl FnMut(&mut Direct) -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !ready(p) {
+        assert!(Instant::now() < deadline, "the real fixture operation did not settle");
+        std::thread::yield_now();
+        p.t += 2100.0;
+        p.tick();
+    }
+}
+
+#[test]
+fn a_second_job_starting_at_sequence_one_is_delivered_and_saved_again() {
+    let mut p = launch(true);
+    generate(&mut p);
+    let first = p.engine.state(ROOT, "aiJob").unwrap();
+    assert_eq!(job_number(&mut p, "acknowledged"), 1.0);
+    send(&mut p, "Change the heading to Again");
+    finish_generation(&mut p);
+    let second = p.engine.state(ROOT, "aiJob").unwrap();
+    assert!(!first.same(&second), "the second job has its own identity");
+    assert_eq!(job_number(&mut p, "applied"), 1.0);
+    assert_eq!(job_number(&mut p, "acknowledged"), 1.0);
+    let written = desen_core::eval::package_map::written_value(&document(&mut p)).unwrap();
+    let files = desen_core::syntax::lines::print_package(&written.package).unwrap().files;
+    assert!(files.iter().any(|(path, text)| path == "pages/home.dsn" && text.contains("\"Again\"")));
+    let applied = p.cloud.as_ref().unwrap().requests.iter().filter(|r| r.url.ends_with("/applied")).count();
+    assert_eq!(applied, 2, "one real delivery per job, even when sequence numbers repeat");
+}
+
+#[test]
+fn a_lost_applied_response_retries_the_same_body_without_applying_or_undoing_twice() {
+    let mut p = queued_generation_for_polling();
+    let before = document(&mut p);
+    p.cloud.as_mut().unwrap().hold.push("/applied".into());
+    let mut held = None;
+    wait_for(&mut p, |p| {
+        held = p.cloud.as_mut().unwrap().take_held_ending("/applied");
+        held.is_some()
+    });
+    let applied = held.unwrap();
+    let mut cloud = p.cloud.take().unwrap();
+    let after = document(&mut p);
+    assert!(!after.same(&before));
+    let lost = cloud.respond(&applied);
+    assert!(lost.iter().any(|r| matches!(r.part, desen_frame::ResponsePart::Head { status: 200, .. })));
+    // The backend accepted the cursor, but that response was lost. Other
+    // requests, including ordinary autosave, continue through the real host.
+    p.cloud = Some(cloud);
+    respond(
+        &mut p,
+        vec![desen_frame::Response {
+            request: applied.id,
+            part: desen_frame::ResponsePart::Error { reason: desen_frame::NetworkFailure::Network },
+        }],
+    );
+    open_chat(&mut p);
+    let retry = request(&click(&mut p, "Retry delivery"), "/applied");
+    assert_eq!(retry.body, applied.body, "retry preserves the exact idempotent body");
+    assert!(document(&mut p).same(&after), "retry does not run the source commands again");
+    let mut cloud = p.cloud.take().unwrap();
+    assert_eq!(cloud.take_held_ending("/applied").unwrap().id, retry.id);
+    cloud.hold.retain(|suffix| suffix != "/applied");
+    let replies = cloud.respond(&retry);
+    p.cloud = Some(cloud);
+    respond(&mut p, replies);
+    finish_generation(&mut p);
+    assert_eq!(job_number(&mut p, "acknowledged"), 1.0);
+    press(&mut p, "Close chat");
+    focus_document(&mut p);
+    p.key_with("z", Modifiers { ctrl: true, ..Modifiers::default() });
+    p.tick();
+    assert!(document(&mut p).same(&before), "one Undo crosses the one delivered checkpoint");
+}
+
+type Gate = Arc<(Mutex<bool>, std::sync::Condvar)>;
+
+struct PieceFactory {
+    base: TestFactory,
+    gate: Gate,
+}
+
+impl Factory for PieceFactory {
+    fn providers(&self, account: &str) -> Result<Vec<ProviderStatus>, Failure> {
+        self.base.providers(account)
+    }
+    fn connections(&self, account: &str) -> Result<Vec<Connection>, Failure> {
+        self.base.connections(account)
+    }
+    fn transport(&self, account: &str, connection: &str) -> Result<Box<dyn Transport + Send>, Failure> {
+        self.base.require_account(account)?;
+        assert_eq!(connection, "fixture-connection");
+        Ok(Box::new(PieceTransport {
+            account: account.into(),
+            revision: String::new(),
+            step: 0,
+            gate: self.gate.clone(),
+        }))
+    }
+}
+
+struct PieceTransport {
+    account: String,
+    revision: String,
+    step: u8,
+    gate: Gate,
+}
+
+impl Transport for PieceTransport {
+    fn authorize(&mut self, account: &str, connection: &str, model: &str) -> Result<Provider, Failure> {
+        if account == self.account && connection == "fixture-connection" && model == "fixture-model" {
+            Ok(Provider::ChatGpt)
+        } else {
+            Err(Failure::new(FailureKind::Permission))
+        }
+    }
+    fn begin(&mut self, generation: Generation<'_>) -> Result<(), Failure> {
+        self.revision = generation.authoring_revision.into();
+        Ok(())
+    }
+    fn next(&mut self) -> Result<Option<ProviderEvent>, Failure> {
+        let step = self.step;
+        self.step += 1;
+        if step == 0 {
+            return Ok(Some(ProviderEvent::Progress("Building the first piece".into())));
+        }
+        if step == 2 {
+            let (lock, signal) = &*self.gate;
+            let (open, _) = signal
+                .wait_timeout_while(lock.lock().unwrap(), Duration::from_secs(5), |open| !*open)
+                .unwrap();
+            if !*open {
+                return Err(Failure::new(FailureKind::Timeout));
+            }
+            return Ok(Some(ProviderEvent::Progress("Building the second piece".into())));
+        }
+        if step >= 4 {
+            return Ok(Some(ProviderEvent::Completed));
+        }
+        let (id, value) = if step == 1 { ("first-piece", "First piece") } else { ("second-piece", "After") };
+        Ok(Some(ProviderEvent::ToolCall {
+            id: id.into(),
+            request: object(vec![
+                ("api", Json::Number(1.0)),
+                ("method", text("apply")),
+                ("expected_revision", text(&self.revision)),
+                (
+                    "commands",
+                    Json::Array(vec![object(vec![
+                        ("op", text("set")),
+                        ("target", text(&format!("{LABEL}@content.text.value"))),
+                        ("value", text(value)),
+                    ])]),
+                ),
+            ]),
+        }))
+    }
+    fn tool_result(&mut self, _id: &str, response: &Json) -> Result<(), Failure> {
+        assert_eq!(response.get("ok"), Some(&Json::Bool(true)), "{response:?}");
+        let Some(Json::String(revision)) = response.get("revision") else {
+            panic!("the real Session revision")
+        };
+        self.revision.clone_from(revision);
+        Ok(())
+    }
+    fn cancel(&mut self) -> Result<(), Failure> {
+        *self.gate.0.lock().unwrap() = true;
+        self.gate.1.notify_all();
+        Ok(())
+    }
+}
+
+#[test]
+fn two_verified_pieces_appear_before_completion_and_share_one_undo_after_real_save_ack() {
+    let app = archive();
+    let owner = Arc::new(Mutex::new(None));
+    let gate = Arc::new((Mutex::new(false), std::sync::Condvar::new()));
+    let backend = Backend::new(
+        Limits { jobs: 2, jobs_per_scope: 1, steps: 8, bytes: 128 * 1024 },
+        EditorLimits { contexts: 2, contexts_per_session: 2, lease: Duration::from_secs(60) },
+        Arc::new(PieceFactory { base: TestFactory(owner.clone()), gate: gate.clone() }),
+    )
+    .unwrap();
+    let cloud = support::cloud::Cloud::with_ai_backend(backend);
+    let Some(Json::String(account)) = cloud.account.get("id") else { panic!("real fixture account") };
+    *owner.lock().unwrap() = Some(account.clone());
+    let bindings = support::cloud::bindings(&app);
+    let mut p = Direct::launch_blank_with_cloud(app, Vec::new(), environment(), bindings, Some(cloud));
+    p.open_project(&project());
+    p.select(LABEL);
+    let before = document(&mut p);
+    choose_add(&mut p);
+    choose(&mut p);
+    send(&mut p, "Build two pieces");
+    wait_for(&mut p, |p| {
+        job_number(p, "applied") == 1.0
+            && p.engine.state(ROOT, "savedDocument").is_some_and(|saved| saved.same(&document(p)))
+    });
+    assert!(!completed(&mut p), "the first piece is visible and saved while the provider waits");
+    assert_eq!(job_number(&mut p, "acknowledged"), 0.0, "a queued receipt is not a worker ACK");
+    let first = document(&mut p);
+    assert!(!first.same(&before));
+    *gate.0.lock().unwrap() = true;
+    gate.1.notify_all();
+    finish_generation(&mut p);
+    assert_eq!(job_number(&mut p, "acknowledged"), 2.0);
+    assert_eq!(job_number(&mut p, "applied"), 2.0);
+    let after = document(&mut p);
+    assert!(!after.same(&first));
+    focus_document(&mut p);
+    p.key_with("z", Modifiers { ctrl: true, ..Modifiers::default() });
+    p.tick();
+    assert!(document(&mut p).same(&before), "one Undo restores the whole pre-job source");
+    p.key_with("z", Modifiers { ctrl: true, shift: true, ..Modifiers::default() });
+    p.tick();
+    assert!(document(&mut p).same(&after), "one Redo restores both verified pieces");
 }
