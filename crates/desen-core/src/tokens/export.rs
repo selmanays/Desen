@@ -68,11 +68,12 @@ pub fn export(package: &Package, only: Option<&[String]>) -> Result<Exported, Ve
         let (ty, kind) = match map::export_type(collection, &type_text) {
             Ok(found) => found,
             Err(message) => {
+                let identity = format!("{file}#{name}");
                 if only.is_some() {
-                    errors.push(Diagnostic::new(NO_DTCG_FORM, message).in_file(file));
+                    errors.push(Diagnostic::new(NO_DTCG_FORM, message).in_file(file).with_identity(identity));
                 } else {
                     let message = format!("{message} It is not exported.");
-                    warnings.push(Diagnostic::new(SKIPPED, message).in_file(file));
+                    warnings.push(Diagnostic::new(SKIPPED, message).in_file(file).with_identity(identity));
                 }
                 continue;
             }
@@ -154,8 +155,11 @@ pub fn export(package: &Package, only: Option<&[String]>) -> Result<Exported, Ve
     Ok(Exported { tokens: format.to_pretty_text(), resolver, collections: names, diagnostics: warnings })
 }
 
+/// D4612 for an entry, at its identity (10 §2.2): `variables/c.dsn#c/entry:p`.
 fn unrepresentable(file: &str, collection: &str, entry: &str, message: &str) -> Diagnostic {
-    Diagnostic::new(NO_DTCG_FORM, format!("`{collection}.{entry}`: {message}")).in_file(file.to_string())
+    Diagnostic::new(NO_DTCG_FORM, format!("`{collection}.{entry}`: {message}"))
+        .in_file(file.to_string())
+        .with_identity(format!("{file}#{collection}/entry:{entry}"))
 }
 
 /// `{version, name, sets: {base}, modifiers: {axis: {contexts, default}},
@@ -299,8 +303,9 @@ fn alias(value: &Value) -> Option<Json> {
 }
 
 /// The `$value` of one Desen value of `kind`, and the `run.desen` source
-/// when the DTCG value would not import back as it.
-fn value_json(kind: Kind, ty: TokenType, value: &Value) -> Result<(Json, Option<String>), String> {
+/// when the DTCG value would not import back as it. Import writes a
+/// `run.desen` source through it to check it against its `$value`.
+pub(super) fn value_json(kind: Kind, ty: TokenType, value: &Value) -> Result<(Json, Option<String>), String> {
     if let Some(alias) = alias(value) {
         return Ok((alias, None));
     }

@@ -493,12 +493,12 @@ Registry'nin "Aşama" sütunu her D kodunu hangi aşamanın verdiğini gösterir
 | D4513 | E | deploy | `bindings.json`: an invalid JSON Pointer. |
 | D4601 | E | tokens | DTCG file: not UTF-8, invalid JSON, or a member name repeated in one object. |
 | D4602 | E | tokens | DTCG structure: an invalid name, a token with children, an unknown `$` property or `$type`, a type that cannot be determined, or metadata of the wrong kind. |
-| D4603 | E | tokens | DTCG value that does not match its type: shape, unit, range, or a missing or extra composite field. |
-| D4604 | E | tokens | DTCG reference that is malformed, names nothing or a group, has the wrong type, is in a cycle, or a bad `$extends`. |
+| D4603 | E | tokens | DTCG value that does not match its type: shape, unit, range, a missing or extra composite field, or a `run.desen` source that does not equal its `$value`. |
+| D4604 | E | tokens | DTCG reference that is malformed, names nothing or a group, has the wrong type, is in a cycle, or a bad `$extends`, including a group that contains itself through its base. |
 | D4605 | E | tokens | DTCG resolver document or resolution input that is invalid. |
 | D4606 | E | tokens | DTCG name that is not a Desen collection, group, entry, axis or mode name. |
 | D4607 | E | tokens | DTCG value Desen does not represent: `rem`, a colour space other than sRGB, a `none` component, or a reference to a part of a value. |
-| D4608 | E | tokens | DTCG structure Desen does not represent, such as `$extends` or `$root`. |
+| D4608 | E | tokens | DTCG structure Desen does not represent, such as `$root` or a root `$extends`. |
 | D4609 | E | tokens | DTCG import that conflicts with the destination package. |
 | D4610 | W | tokens | DTCG colour rounded to 8 bits per channel, or a `hex` that differs from its components. |
 | D4611 | W | tokens | DTCG information an import drops, such as a resolver modifier with one context. |

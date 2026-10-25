@@ -9,6 +9,10 @@
 //! modifier at its `default`) gives each token's single value, and a token
 //! that a modifier's contexts define becomes a per-mode entry on that
 //! modifier's axis.
+//!
+//! A group's `$extends` (or group `$ref`) is materialized before a
+//! resolution is read, as Format §6.4.2 says, so a collection that inherits
+//! holds its base's entries.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
@@ -21,8 +25,8 @@ use super::format::{
 use super::map::{self, Kind, WEIGHT_PATH};
 use super::resolver::{self, Origin, Step};
 use super::{
-    CONFLICT, DROPPED, Finding, NAME, Part, RESOLVER, Reference, STRUCTURE, UNREPRESENTED_STRUCTURE,
-    UNREPRESENTED_VALUE,
+    CONFLICT, DROPPED, Finding, NAME, Part, REFERENCE, RESOLVER, Reference, STRUCTURE,
+    UNREPRESENTED_STRUCTURE, UNREPRESENTED_VALUE,
 };
 use crate::base::json::{Json, Span};
 use crate::base::number::format_number;
@@ -100,21 +104,27 @@ pub fn import(
     let root = format::parse(text).map_err(|f| vec![f.diagnostic(text, path)])?;
     let mut out =
         Out { file: path.to_string(), text: text.to_string(), errors: Vec::new(), warnings: Vec::new() };
-    let layers =
-        if is_resolver { resolver_layers(&root, files, &mut out) } else { Some(Layers::single(&root)) };
+    let outside = |path: &[String]| package_token(package, path);
+    let layers = if is_resolver {
+        resolver_layers(&root, files, &mut out, &outside)
+    } else {
+        materialize(Resolved::plain(owned(&root)), &mut out, &outside)
+            .map(|default| Layers { default, modifiers: Vec::new() })
+    };
     let Some(layers) = layers else { return Err(out.errors) };
-    // Every resolution is read as one Format document of its own text.
-    let default_text = layers.default.to_text();
+    // Every resolution is read as one Format document of its own text,
+    // its `$extends` materialized.
+    let default_text = layers.default.tree.to_text();
     let default_node = match format::parse(&default_text) {
         Ok(node) => node,
         Err(f) => return Err(vec![f.diagnostic(&default_text, path)]),
     };
-    let default_read = format::read(&default_node);
+    let default_read = format::read_in(&default_node, &outside);
     out.findings(&default_read.findings, &default_text);
     let mut context_texts: Vec<(usize, String, String)> = Vec::new();
     for (index, modifier) in layers.modifiers.iter().enumerate() {
         for (mode, json) in &modifier.contexts {
-            context_texts.push((index, mode.clone(), json.to_text()));
+            context_texts.push((index, mode.clone(), json.tree.to_text()));
         }
     }
     let context_nodes: Vec<(usize, String, JsonNode, String)> = context_texts
@@ -129,7 +139,9 @@ pub fn import(
         .collect();
     let context_reads: Vec<(usize, &str, format::Read<'_>, &str)> = context_nodes
         .iter()
-        .map(|(index, mode, node, text)| (*index, mode.as_str(), format::read(node), text.as_str()))
+        .map(|(index, mode, node, text)| {
+            (*index, mode.as_str(), format::read_in(node, &outside), text.as_str())
+        })
         .collect();
     for (_, _, read, text) in &context_reads {
         out.findings(&read.findings, text);
@@ -137,9 +149,41 @@ pub fn import(
     if !out.errors.is_empty() {
         return Err(out.errors);
     }
-    let mut cx = Cx { families, findings: Vec::new() };
+    let mut shadow_lists: BTreeSet<String> = package
+        .variables
+        .iter()
+        .filter_map(|(name, collection)| {
+            let ty = lower(&collection.ty, NameContext::Package).ok()?.to_string();
+            map::export_type(collection, &ty)
+                .ok()
+                .filter(|(_, kind)| *kind == Kind::Shadows)
+                .map(|_| name.clone())
+        })
+        .collect();
+    if let Some(root) = default_read.document.group(format::GroupId(0)) {
+        for (name, _) in &root.children {
+            shadow_lists.remove(name);
+        }
+    }
+    for token in default_read
+        .document
+        .tokens
+        .iter()
+        .chain(context_reads.iter().flat_map(|(_, _, read, _)| read.document.tokens.iter()))
+    {
+        if token.ty == Some(TokenType::Shadow)
+            && token.is_list
+            && let Some(name) = token.path.first()
+        {
+            shadow_lists.insert(name.clone());
+        }
+    }
+    let mut cx = Cx { families, shadow_lists: &shadow_lists, findings: Vec::new(), located: Vec::new() };
     let planned = plan(&default_read.document, &layers, &context_reads, &mut cx);
     out.findings(&cx.findings, &default_text);
+    for (finding, text) in &cx.located {
+        out.findings(std::slice::from_ref(finding), text);
+    }
     if !out.errors.is_empty() {
         return Err(out.errors);
     }
@@ -180,7 +224,7 @@ impl Out {
 
 struct Layers {
     /// The default resolution, as one Format tree.
-    default: Json,
+    default: Resolved,
     modifiers: Vec<Layer>,
 }
 
@@ -189,17 +233,60 @@ struct Layers {
 /// define.
 struct Layer {
     name: String,
-    contexts: Vec<(String, Json)>,
+    contexts: Vec<(String, Resolved)>,
     defines: BTreeSet<String>,
 }
 
-impl Layers {
-    fn single(root: &JsonNode) -> Layers {
-        Layers { default: owned(root), modifiers: Vec::new() }
+type Origins = BTreeMap<Vec<String>, BTreeSet<usize>>;
+
+#[derive(Clone)]
+struct Resolved {
+    tree: Json,
+    owners: Origins,
+}
+
+impl Resolved {
+    fn plain(tree: Json) -> Self {
+        Self { tree, owners: BTreeMap::new() }
+    }
+
+    fn merge(&mut self, overlay: Self, span: Span) -> Result<(), Finding> {
+        let mut pending = vec![(&self.tree, &overlay.tree)];
+        while let Some((base, local)) = pending.pop() {
+            if is_token(base, None) || is_token(local, None) {
+                continue;
+            }
+            if let (Some(a), Some(b)) = (base.get("$type"), local.get("$type"))
+                && a != b
+            {
+                return Err(Finding::new(
+                    REFERENCE,
+                    "Local and inherited group type constraints conflict (§6.7.3).",
+                    span,
+                ));
+            }
+            if let (Json::Object(base), Json::Object(local)) = (base, local) {
+                for (name, value) in local.iter().filter(|(name, _)| !name.starts_with('$')) {
+                    if let Some((_, inherited)) = base.iter().find(|(n, _)| n == name) {
+                        pending.push((inherited, value));
+                    }
+                }
+            }
+        }
+        merge(&mut self.tree, overlay.tree, &mut Vec::new(), None, &mut |path, _| {
+            self.owners.retain(|p, _| !p.starts_with(path));
+        });
+        self.owners.extend(overlay.owners);
+        Ok(())
     }
 }
 
-fn resolver_layers(root: &JsonNode, files: &[(String, String)], out: &mut Out) -> Option<Layers> {
+fn resolver_layers(
+    root: &JsonNode,
+    files: &[(String, String)],
+    out: &mut Out,
+    outside: format::Outside<'_>,
+) -> Option<Layers> {
     let read = resolver::read(root);
     let text = out.text.clone();
     out.findings(&read.findings, &text);
@@ -227,8 +314,8 @@ fn resolver_layers(root: &JsonNode, files: &[(String, String)], out: &mut Out) -
         };
         default_selection.insert(m.name.value.clone(), chosen);
     }
-    let resolve = |selection: &BTreeMap<String, String>, out: &mut Out| -> Json {
-        let mut tree = Json::Object(Vec::new());
+    let resolve = |selection: &BTreeMap<String, String>, out: &mut Out| -> Option<Resolved> {
+        let mut ordered = Vec::new();
         for step in &r.order {
             let sources: Vec<&resolver::Source<'_>> = match *step {
                 Step::Set(i) => r.sets.get(i).map(|s| s.sources.iter().collect()).unwrap_or_default(),
@@ -244,35 +331,39 @@ fn resolver_layers(root: &JsonNode, files: &[(String, String)], out: &mut Out) -
             };
             for source in sources {
                 if let Some(json) = source_json(source, files, out) {
-                    merge(&mut tree, json);
+                    let owner = match *step {
+                        Step::Modifier(i) => named.iter().position(|&n| n == i),
+                        Step::Set(_) => None,
+                    };
+                    ordered.push((owner, json));
                 }
             }
         }
-        tree
+        let resolved = resolve_sources(&ordered, out)?;
+        materialize(resolved, out, outside)
     };
-    let default = resolve(&default_selection, out);
+    let default = resolve(&default_selection, out)?;
     let mut modifiers = Vec::new();
-    for &i in &named {
+    for (layer, &i) in named.iter().enumerate() {
         let m = &r.modifiers[i];
         let first = default_selection.get(&m.name.value).cloned().unwrap_or_default();
         let mut modes: Vec<String> = vec![first.clone()];
         modes.extend(m.contexts.iter().map(|c| c.name.value.clone()).filter(|c| *c != first));
         let mut defines = BTreeSet::new();
-        for c in &m.contexts {
-            for source in &c.sources {
-                if let Some(json) = source_json(source, files, out) {
-                    token_paths(&json, &mut Vec::new(), &mut defines);
-                }
-            }
+        let mut contexts = Vec::new();
+        for mode in modes {
+            let mut selection = default_selection.clone();
+            selection.insert(m.name.value.clone(), mode.clone());
+            let resolved = resolve(&selection, out)?;
+            defines.extend(
+                resolved
+                    .owners
+                    .iter()
+                    .filter(|(_, owners)| owners.contains(&layer))
+                    .map(|(path, _)| path.join(".")),
+            );
+            contexts.push((mode, resolved));
         }
-        let contexts = modes
-            .iter()
-            .map(|mode| {
-                let mut selection = default_selection.clone();
-                selection.insert(m.name.value.clone(), mode.clone());
-                (mode.clone(), resolve(&selection, out))
-            })
-            .collect();
         modifiers.push(Layer { name: m.name.value.clone(), contexts, defines });
     }
     for set in &r.sets {
@@ -281,33 +372,61 @@ fn resolver_layers(root: &JsonNode, files: &[(String, String)], out: &mut Out) -
     out.errors.is_empty().then_some(Layers { default, modifiers })
 }
 
-/// A source's token content. Pointers into a supplied file are not read
-/// yet (D4605).
+/// A source's token content (Resolver §4.1.4, §4.2): written in place,
+/// elsewhere in the resolver, or a supplied file beside it, whole or at its
+/// pointer; never the file system. The sibling members of a `$ref` object
+/// then replace the same-named members of what it names, shallowly
+/// (§4.2.2).
 fn source_json(source: &resolver::Source<'_>, files: &[(String, String)], out: &mut Out) -> Option<Json> {
-    match source {
-        resolver::Source::Inline(node) => Some(owned(node)),
-        resolver::Source::Local { target, .. } => Some(owned(target)),
-        resolver::Source::File { path, pointer, .. } => {
-            if pointer.is_some() {
-                out.error(
-                    RESOLVER,
-                    format!("A pointer into `{}` is not read; give the whole file.", path.value),
-                );
-                return None;
-            }
-            let Some((_, text)) = files.iter().find(|(p, _)| *p == path.value) else {
-                out.error(RESOLVER, format!("The file `{}` was not supplied.", path.value));
+    let (mut json, overrides) = match source {
+        resolver::Source::Inline(node) => return Some(owned(node)),
+        resolver::Source::Local { target, overrides, .. } => (owned(target), overrides),
+        resolver::Source::File { path, pointer, overrides, .. } => {
+            let name = beside(&out.file, &path.value);
+            let Some((_, text)) = files.iter().find(|(p, _)| *p == name) else {
+                out.error(RESOLVER, format!("The file `{name}` was not supplied."));
                 return None;
             };
-            match format::parse(text) {
-                Ok(node) => Some(owned(&node)),
+            let node = match format::parse(text) {
+                Ok(node) => node,
                 Err(f) => {
-                    out.errors.push(f.diagnostic(text, &path.value));
-                    None
+                    out.errors.push(f.diagnostic(text, &name));
+                    return None;
                 }
+            };
+            let target = match pointer {
+                None => &node,
+                Some(pointer) => match pointer.resolve(&node) {
+                    Some(target) if target.members().is_some() => target,
+                    _ => {
+                        let message = format!("`{name}#{}` names no token content (§4.2).", pointer.text());
+                        out.error(RESOLVER, message);
+                        return None;
+                    }
+                },
+            };
+            (owned(target), overrides)
+        }
+    };
+    if let Json::Object(members) = &mut json {
+        for o in overrides {
+            let value = owned(&o.value);
+            match members.iter_mut().find(|(n, _)| *n == o.name) {
+                Some((_, existing)) => *existing = value,
+                None => members.push((o.name.clone(), value)),
             }
         }
     }
+    Some(json)
+}
+
+/// A file a resolver names, by its path among the supplied files: relative
+/// to the resolver's folder (Resolver §4.2 Example 10), `.` segments
+/// dropped. The reader has refused `..`, an absolute path and a URL.
+fn beside(resolver: &str, path: &str) -> String {
+    let folder = resolver.rsplit_once('/').map(|(folder, _)| folder);
+    let segments = folder.into_iter().flat_map(|f| f.split('/')).chain(path.split('/'));
+    segments.filter(|s| !s.is_empty() && *s != ".").collect::<Vec<_>>().join("/")
 }
 
 /// The owned JSON of a located node.
@@ -324,44 +443,310 @@ fn owned(node: &JsonNode) -> Json {
     }
 }
 
-fn is_token(json: &Json) -> bool {
-    json.get("$value").is_some() || json.get("$ref").is_some()
+/// Expand after resolver ordering, retaining the winning modifier origins.
+/// An inherited value follows its base's origin and the extending group's
+/// origin, including a base supplied by a different set or modifier.
+fn materialize(raw: Resolved, out: &mut Out, outside: format::Outside<'_>) -> Option<Resolved> {
+    let text = raw.tree.to_text();
+    let node = match format::parse(&text) {
+        Ok(node) => node,
+        Err(f) => {
+            out.errors.push(f.diagnostic(&text, &out.file));
+            return None;
+        }
+    };
+    let read = format::read_groups(&node, outside);
+    let errors: Vec<Finding> = read.findings.iter().filter(|f| f.is_error()).cloned().collect();
+    if !errors.is_empty() {
+        out.findings(&errors, &text);
+        return None;
+    }
+    let mut budget = crate::eval::limits::COLLECTION_ENTRIES;
+    match extended(&read.document, &raw.owners, &mut budget) {
+        Ok(resolved) => Some(resolved),
+        Err(f) => {
+            out.errors.push(f.diagnostic(&text, &out.file));
+            None
+        }
+    }
+}
+
+/// Iterative graph expansion: flat, acyclic extends chains cannot exhaust
+/// the Rust stack. Every copied JSON node consumes the common collection
+/// work budget, and the resulting JSON keeps the reader's nesting bound.
+fn extended(doc: &format::Document<'_>, owners: &Origins, budget: &mut usize) -> Result<Resolved, Finding> {
+    let mut done: Vec<Option<(Resolved, usize)>> = vec![None; doc.groups.len()];
+    let mut active = BTreeSet::new();
+    let mut stack = vec![(format::GroupId(0), false)];
+    while let Some((id, finish)) = stack.pop() {
+        if done.get(id.0).is_some_and(Option::is_some) {
+            continue;
+        }
+        let Some(group) = doc.group(id) else { continue };
+        let base = group.base.filter(|_| id.0 != 0);
+        if !finish {
+            if !active.insert(id) {
+                return Err(Finding::new(
+                    REFERENCE,
+                    "A group contains itself through inheritance and children.",
+                    group.name_span,
+                ));
+            }
+            stack.push((id, true));
+            for (_, child) in group.children.iter().rev() {
+                if let Child::Group(child) = child {
+                    stack.push((*child, false));
+                }
+            }
+            if let Some(base) = base {
+                stack.push((base, false));
+            }
+            continue;
+        }
+        let mut resolved = Resolved::plain(Json::Object(Vec::new()));
+        if let Some(base) = base.and_then(|base| done.get(base.0)).and_then(Option::as_ref) {
+            spend(budget, base.1, group.name_span)?;
+            resolved = base.0.clone();
+            let inherited = ["$extends", "$ref"]
+                .iter()
+                .flat_map(|key| {
+                    let mut path = group.path.clone();
+                    path.push((*key).to_string());
+                    owners.get(&path).into_iter().flatten().copied()
+                })
+                .collect::<BTreeSet<_>>();
+            for origins in resolved.owners.values_mut() {
+                origins.extend(&inherited);
+            }
+        }
+        let Some(node) = member_at(doc.root, &group.path) else { continue };
+        let mut members = Vec::new();
+        let mut local_owners = Origins::new();
+        for m in node.members().unwrap_or_default() {
+            if base.is_some() && matches!(m.name.as_str(), "$extends" | "$ref") {
+                continue;
+            }
+            let value = match group.children.iter().find(|(n, _)| *n == m.name).map(|(_, c)| *c) {
+                Some(Child::Group(child)) => {
+                    let Some((child, cost)) = done.get(child.0).and_then(Option::as_ref) else { continue };
+                    spend(budget, *cost, group.name_span)?;
+                    for (path, origin) in &child.owners {
+                        let mut full = vec![m.name.clone()];
+                        full.extend_from_slice(path);
+                        local_owners.insert(full, origin.clone());
+                    }
+                    child.tree.clone()
+                }
+                child => {
+                    spend(budget, node_cost(&m.value), group.name_span)?;
+                    if let Some(Child::Token(token)) = child
+                        && let Some(token) = doc.token(token)
+                    {
+                        local_owners.insert(
+                            vec![m.name.clone()],
+                            owners.get(&token.path).cloned().unwrap_or_default(),
+                        );
+                    }
+                    owned(&m.value)
+                }
+            };
+            members.push((m.name.clone(), value));
+        }
+        resolved.merge(Resolved { tree: Json::Object(members), owners: local_owners }, group.name_span)?;
+        let cost = json_cost(&resolved.tree, group.name_span)?;
+        done[id.0] = Some((resolved, cost));
+        active.remove(&id);
+    }
+    done.into_iter()
+        .next()
+        .flatten()
+        .map(|(tree, _)| tree)
+        .ok_or_else(|| Finding::new(REFERENCE, "No root group can be materialized.", doc.root.span))
+}
+
+fn spend(budget: &mut usize, cost: usize, span: Span) -> Result<(), Finding> {
+    *budget = budget.checked_sub(cost).ok_or_else(|| {
+        Finding::new(
+            UNREPRESENTED_STRUCTURE,
+            "Materialization exceeds the common collection work limit.",
+            span,
+        )
+    })?;
+    Ok(())
+}
+
+fn node_cost(root: &JsonNode) -> usize {
+    let mut cost = 0usize;
+    let mut stack = vec![root];
+    while let Some(node) = stack.pop() {
+        cost = cost.saturating_add(1);
+        match &node.kind {
+            JsonKind::Object(members) => stack.extend(members.iter().map(|m| &m.value)),
+            JsonKind::Array(items) => stack.extend(items),
+            _ => {}
+        }
+    }
+    cost
+}
+
+fn json_cost(root: &Json, span: Span) -> Result<usize, Finding> {
+    let mut cost = 0usize;
+    let mut stack = vec![(root, 0usize)];
+    while let Some((node, depth)) = stack.pop() {
+        if depth > crate::base::json::MAX_DEPTH {
+            return Err(Finding::new(
+                UNREPRESENTED_STRUCTURE,
+                "The expanded JSON exceeds the common nesting limit.",
+                span,
+            ));
+        }
+        cost = cost.saturating_add(1);
+        match node {
+            Json::Object(members) => stack.extend(members.iter().map(|(_, v)| (v, depth + 1))),
+            Json::Array(items) => stack.extend(items.iter().map(|v| (v, depth + 1))),
+            _ => {}
+        }
+    }
+    Ok(cost)
+}
+
+/// Group/token reference classes depend on the complete ordered result.
+/// Rebuild from the original sources until target classes stabilize; a
+/// provisional merge's diagnostics are never the final acceptance gate.
+fn resolve_sources(sources: &[(Option<usize>, Json)], out: &mut Out) -> Option<Resolved> {
+    let mut references = BTreeSet::new();
+    let mut cost = 0usize;
+    for (_, source) in sources {
+        let source_cost = match json_cost(source, (0, 0)) {
+            Ok(cost) => cost,
+            Err(finding) => {
+                out.errors.push(finding.diagnostic(&out.text, &out.file));
+                return None;
+            }
+        };
+        cost = cost.saturating_add(source_cost);
+        let mut stack = vec![source];
+        while let Some(node) = stack.pop() {
+            if let Some(Json::String(reference)) = node.get("$ref") {
+                references.insert(reference.clone());
+            }
+            match node {
+                Json::Object(members) => stack.extend(members.iter().map(|(_, v)| v)),
+                Json::Array(items) => stack.extend(items),
+                _ => {}
+            }
+        }
+    }
+    let mut classes: BTreeMap<String, bool> = references.iter().map(|r| (r.clone(), false)).collect();
+    let mut seen = BTreeSet::new();
+    let mut budget = crate::eval::limits::COLLECTION_ENTRIES;
+    loop {
+        if spend(&mut budget, cost.max(1), (0, 0)).is_err() {
+            out.error(
+                UNREPRESENTED_STRUCTURE,
+                "Resolving source reference classes exceeds the common work limit.",
+            );
+            return None;
+        }
+        if !seen.insert(classes.clone()) {
+            out.error(REFERENCE, "Source reference classes do not have a stable resolution.");
+            return None;
+        }
+        let mut resolved = Resolved::plain(Json::Object(Vec::new()));
+        for (owner, source) in sources {
+            merge(&mut resolved.tree, source.clone(), &mut Vec::new(), Some(&classes), &mut |path, value| {
+                resolved.owners.retain(|p, _| !p.starts_with(path));
+                if let Some(owner) = owner {
+                    source_owners(value, &mut path.to_vec(), *owner, &classes, &mut resolved.owners);
+                }
+            });
+        }
+        let text = resolved.tree.to_text();
+        let node = match format::parse(&text) {
+            Ok(node) => node,
+            Err(f) => {
+                out.errors.push(f.diagnostic(&text, &out.file));
+                return None;
+            }
+        };
+        let next = format::reference_classes(&node, &references);
+        if next == classes {
+            return Some(resolved);
+        }
+        classes = next;
+    }
+}
+
+/// The node at a group path from the root.
+fn member_at<'j>(root: &'j JsonNode, path: &[String]) -> Option<&'j JsonNode> {
+    path.iter().try_fold(root, |node, name| node.get(name))
+}
+
+fn is_token(json: &Json, classes: Option<&BTreeMap<String, bool>>) -> bool {
+    json.get("$value").is_some()
+        || (matches!(json, Json::Object(members) if members.iter().all(|(name, _)| name.starts_with('$')))
+            && json.get("$ref").is_some_and(|r| match r {
+                Json::String(r) => classes.and_then(|c| c.get(r)).copied().unwrap_or(true),
+                _ => true,
+            }))
 }
 
 /// Merges `overlay` into `tree`: groups merge, a token replaces (Resolver
 /// §6.2).
-fn merge(tree: &mut Json, overlay: Json) {
+fn merge(
+    tree: &mut Json,
+    overlay: Json,
+    path: &mut Vec<String>,
+    classes: Option<&BTreeMap<String, bool>>,
+    replaced: &mut impl FnMut(&[String], &Json),
+) {
     let (Json::Object(base), Json::Object(members)) = (tree, overlay) else { return };
     for (name, value) in members {
+        path.push(name.clone());
         match base.iter_mut().find(|(n, _)| *n == name) {
             Some((_, existing))
                 if !name.starts_with('$')
                     && matches!(existing, Json::Object(_))
                     && matches!(value, Json::Object(_))
-                    && !is_token(existing)
-                    && !is_token(&value) =>
+                    && !is_token(existing, classes)
+                    && !is_token(&value, classes) =>
             {
-                merge(existing, value)
+                merge(existing, value, path, classes, replaced);
             }
-            Some((_, existing)) => *existing = value,
-            None => base.push((name, value)),
+            Some((_, existing)) => {
+                *existing = value;
+                replaced(path, existing);
+            }
+            None => {
+                replaced(path, &value);
+                base.push((name, value));
+            }
         }
+        path.pop();
     }
 }
 
-fn token_paths(json: &Json, prefix: &mut Vec<String>, out: &mut BTreeSet<String>) {
-    let Json::Object(members) = json else { return };
-    for (name, value) in members {
-        if name.starts_with('$') && name != "$root" {
-            continue;
+fn source_owners(
+    value: &Json,
+    path: &mut Vec<String>,
+    owner: usize,
+    classes: &BTreeMap<String, bool>,
+    owners: &mut Origins,
+) {
+    if is_token(value, Some(classes))
+        || path.last().is_some_and(|p| matches!(p.as_str(), "$extends" | "$ref"))
+    {
+        owners.entry(path.clone()).or_default().insert(owner);
+    }
+    let Json::Object(members) = value else { return };
+    for (name, child) in members {
+        path.push(name.clone());
+        if matches!(name.as_str(), "$extends" | "$ref") {
+            owners.entry(path.clone()).or_default().insert(owner);
+        } else if !name.starts_with('$') || name == "$root" {
+            source_owners(child, path, owner, classes, owners);
         }
-        prefix.push(name.clone());
-        if is_token(value) {
-            out.insert(prefix.join("."));
-        } else {
-            token_paths(value, prefix, out);
-        }
-        prefix.pop();
+        path.pop();
     }
 }
 
@@ -369,7 +754,9 @@ fn token_paths(json: &Json, prefix: &mut Vec<String>, out: &mut BTreeSet<String>
 
 struct Cx<'a> {
     families: &'a [String],
+    shadow_lists: &'a BTreeSet<String>,
     findings: Vec<Finding>,
+    located: Vec<(Finding, String)>,
 }
 
 impl Cx<'_> {
@@ -385,6 +772,14 @@ fn plan(
     cx: &mut Cx<'_>,
 ) -> Vec<Planned> {
     let mut planned = Vec::new();
+    let paths: BTreeSet<&[String]> = doc.tokens.iter().map(|t| t.path.as_slice()).collect();
+    for (_, mode, read, text) in contexts {
+        for other in &read.document.tokens {
+            if !paths.contains(other.path.as_slice()) {
+                cx.located.push((Finding::new(UNREPRESENTED_STRUCTURE, format!("`{}` exists only in the mode `{mode}`; a Desen entry needs a value in every mode.", other.path.join(".")), other.name_span), (*text).to_string()));
+            }
+        }
+    }
     let Some(root) = doc.group(format::GroupId(0)) else { return planned };
     if let Some(d) = &root.meta.description {
         cx.refuse(DROPPED, "The file's root `$description` is not kept.", d.span);
@@ -432,8 +827,7 @@ fn plan(
             cx.refuse(STRUCTURE, format!("The collection `{name}` has no token type."), group.name_span);
             continue;
         };
-        let list = ty == TokenType::Shadow
-            && tokens.iter().any(|t| matches!(t.value, Some(Dtcg::Shadow(Shadows::List(_)))));
+        let list = ty == TokenType::Shadow && cx.shadow_lists.contains(name);
         let (kind, type_source) = match map::import_type(ty, list) {
             Ok(found) => found,
             Err((code, message)) => {
@@ -492,11 +886,11 @@ fn plan(
                         let read = contexts
                             .iter()
                             .find(|(i, n, _, _)| *i == m && *n == mode.as_str())
-                            .map(|(_, _, r, _)| r);
-                        let found = read.and_then(|r| {
-                            r.document.tokens.iter().find(|t| t.path == token.path).map(|t| (r, t))
+                            .map(|(_, _, r, text)| (r, *text));
+                        let found = read.and_then(|(r, text)| {
+                            r.document.tokens.iter().find(|t| t.path == token.path).map(|t| (r, t, text))
                         });
-                        let Some((read, other)) = found else {
+                        let Some((read, other, text)) = found else {
                             cx.refuse(
                                 UNREPRESENTED_STRUCTURE,
                                 format!("`{full}` has no value in the mode `{mode}`."),
@@ -504,9 +898,17 @@ fn plan(
                             );
                             continue;
                         };
-                        if let Some(v) = entry_value(&read.document, other, kind, cx) {
+                        let start = cx.findings.len();
+                        if other.ty != token.ty {
+                            cx.refuse(
+                                super::VALUE,
+                                format!("`{full}` changes type in the mode `{mode}`."),
+                                other.name_span,
+                            );
+                        } else if let Some(v) = entry_value(&read.document, other, kind, cx) {
                             lines.push((mode.clone(), v));
                         }
+                        cx.located.extend(cx.findings.drain(start..).map(|f| (f, text.to_string())));
                     }
                     Some(lines)
                 }
@@ -535,9 +937,6 @@ fn plan(
             if !g.path[1..].iter().all(|s| crate::syntax::lexer::is_name(s)) {
                 cx.refuse(NAME, format!("`{path}` is not a Desen group path."), g.name_span);
                 continue;
-            }
-            if g.extends.is_some() {
-                cx.refuse(UNREPRESENTED_STRUCTURE, "`$extends` is not materialized yet.", g.name_span);
             }
             let meta = meta_values(&g.meta, cx);
             if !meta.is_empty() {
@@ -609,34 +1008,76 @@ fn plain(node: &JsonNode) -> Option<Value> {
     })
 }
 
-/// The Desen value of a token: its `run.desen` source when it has one, else
-/// the mapped `$value`.
+/// The Desen value of a token: the mapped `$value`, or its `run.desen`
+/// source when it has one that says the same (02 §8.12 item 2): a source
+/// that says something else is stale, and refused where it is (D4603).
 fn entry_value(doc: &format::Document<'_>, token: &Token<'_>, kind: Kind, cx: &mut Cx<'_>) -> Option<Value> {
-    if let Some(desen) = token.meta.extensions.and_then(|e| e.get(super::export::DESEN_EXTENSION)) {
-        let Some(source) = desen.get("value").and_then(JsonNode::as_str) else {
-            cx.refuse(STRUCTURE, "`run.desen` holds `{\"value\": <Desen source>}`.", desen.span);
-            return None;
-        };
-        return match crate::syntax::parse_value("value", source) {
-            Ok(value) => Some(value),
-            Err(_) => {
-                cx.refuse(STRUCTURE, format!("`{source}` is not a Desen value."), desen.span);
-                None
-            }
-        };
-    }
     let source = match &token.value {
-        Some(Dtcg::Alias(reference)) => whole_alias(doc, token, reference, cx)?,
         Some(value) => value_source(doc, token, kind, value, cx)?,
         None => return None,
     };
-    match crate::syntax::parse_value("value", &source) {
-        Ok(value) => Some(value),
+    let mapped = match crate::syntax::parse_value("value", &source) {
+        Ok(value) => value,
         Err(_) => {
             cx.refuse(UNREPRESENTED_VALUE, format!("`{source}` does not read as a Desen value."), token.span);
-            None
+            return None;
         }
+    };
+    let Some(desen) = token.meta.extensions.and_then(|e| e.get(super::export::DESEN_EXTENSION)) else {
+        return Some(mapped);
+    };
+    let Some(text) = desen.get("value").and_then(JsonNode::as_str) else {
+        cx.refuse(STRUCTURE, "`run.desen` holds `{\"value\": <Desen source>}`.", desen.span);
+        return None;
+    };
+    let Ok(run) = crate::syntax::parse_value("value", text) else {
+        cx.refuse(STRUCTURE, format!("`{text}` is not a Desen value."), desen.span);
+        return None;
+    };
+    if !says_the_same(doc, token, kind, &run, &mapped, cx) {
+        let message = format!(
+            "`run.desen` `{text}` does not say what the `$value` says (`{source}`); one of them is stale."
+        );
+        let mut finding = Finding::new(super::VALUE, message, desen.span);
+        if let Some(format::Raw::Value(node)) = &token.raw {
+            finding.related.push(("The `$value`.".to_string(), node.span));
+        }
+        cx.findings.push(finding);
+        return None;
     }
+    Some(run)
+}
+
+/// Whether a `run.desen` value says what the token's mapped `$value` says:
+/// equal, or written through the table as an export writes it (a named
+/// easing as its cubic Bézier) and read back, equal.
+fn says_the_same(
+    doc: &format::Document<'_>,
+    token: &Token<'_>,
+    kind: Kind,
+    run: &Value,
+    mapped: &Value,
+    cx: &Cx<'_>,
+) -> bool {
+    let same = |a: &Value| canonical(a).is_some_and(|a| Some(a) == canonical(mapped));
+    if same(run) {
+        return true;
+    }
+    let Some(ty) = token.ty else { return false };
+    let Ok((json, _)) = super::export::value_json(kind, ty, run) else { return false };
+    let text = json.to_text();
+    let Ok(node) = format::parse(&text) else { return false };
+    let mut decoded = super::Decoded::default();
+    let Some(value) = format::decode(ty, &node, &mut decoded) else { return false };
+    let mut scratch = Cx {
+        families: cx.families,
+        shadow_lists: cx.shadow_lists,
+        findings: Vec::new(),
+        located: Vec::new(),
+    };
+    let back = value_source(doc, token, kind, &value, &mut scratch)
+        .and_then(|source| crate::syntax::parse_value("value", &source).ok());
+    back.is_some_and(|back| same(&back))
 }
 
 fn var(path: &[String], span: Span, cx: &mut Cx<'_>) -> Option<String> {
@@ -653,17 +1094,31 @@ fn whole_alias(
     reference: &Reference,
     cx: &mut Cx<'_>,
 ) -> Option<String> {
-    match token.alias.and_then(|id| doc.token(id)) {
-        Some(target) => var(&target.path, reference.span(), cx),
-        None => {
-            cx.refuse(
-                UNREPRESENTED_VALUE,
-                "A reference to a part of a value has no Desen form.",
-                reference.span(),
-            );
+    match (token.alias.and_then(|id| doc.token(id)), reference) {
+        (Some(target), _) => var(&target.path, reference.span(), cx),
+        // A curly alias the file does not resolve names an entry of the
+        // destination package; the read checked it and its type.
+        (None, Reference::Alias { path, span }) => var(path, *span, cx),
+        (None, Reference::Pointer { span, .. }) => {
+            cx.refuse(UNREPRESENTED_VALUE, "A reference to a part of a value has no Desen form.", *span);
             None
         }
     }
+}
+
+/// The DTCG type of an entry of the destination package, and whether its
+/// value is a list, for an alias to a collection the file does not have
+/// (02 §8.12 item 4): the type the package's own export writes.
+fn package_token(package: &Package, path: &[String]) -> Option<(TokenType, bool)> {
+    let (name, entry) = path.split_first()?;
+    let collection = package.variables.get(name.as_str())?;
+    let entry = entry.join(".");
+    if !collection.entries.iter().any(|e| e.name == entry) {
+        return None;
+    }
+    let type_text = lower(&collection.ty, NameContext::Package).ok()?.to_string();
+    let (ty, kind) = map::export_type(collection, &type_text).ok()?;
+    Some((ty, kind == Kind::Shadows))
 }
 
 /// The `var()` of a reference inside a value: one that names a whole token.
@@ -815,7 +1270,19 @@ fn value_source(
     cx: &mut Cx<'_>,
 ) -> Option<String> {
     match value {
-        Dtcg::Alias(r) => whole_alias(doc, token, r, cx),
+        Dtcg::Alias(r) => {
+            let source = whole_alias(doc, token, r, cx)?;
+            let target =
+                token.alias.and_then(|id| doc.token(id)).and_then(|t| t.path.first()).or_else(|| match r {
+                    Reference::Alias { path, .. } => path.first(),
+                    _ => None,
+                });
+            Some(if kind == Kind::Shadows && !target.is_some_and(|name| cx.shadow_lists.contains(name)) {
+                format!("[{source}]")
+            } else {
+                source
+            })
+        }
         Dtcg::Color(c) => color_source(c, cx),
         Dtcg::Dimension(d) => dimension(d, cx),
         Dtcg::FontFamily(f) => font(f, cx),

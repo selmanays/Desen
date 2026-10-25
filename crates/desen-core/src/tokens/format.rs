@@ -19,7 +19,9 @@
 //!   (§6.4, §7.1.1); `$ref` is an RFC 6901 pointer into the document as
 //!   written (§7.4.1), resolved with [`Pointer`]. A reference that names
 //!   nothing or a group, has the wrong type or is circular is D4604, and a
-//!   cycle reports each member (§7.2.3).
+//!   cycle reports each member (§7.2.3). [`read_in`] lets an alias whose
+//!   first segment names nothing at the file's top name a token outside
+//!   the file, by the type a caller gives.
 //! - A literal value is decoded by its type (§8, §9; colors by [`color`]);
 //!   a value that does not match is D4603. References are kept, never
 //!   replaced by what they name.
@@ -168,6 +170,8 @@ pub struct Token<'j> {
     /// The token its whole value aliases, one step; `None` for a literal
     /// and for a pointer to a part of a value.
     pub alias: Option<TokenId>,
+    /// The terminal value is an array, including through aliases.
+    pub is_list: bool,
     /// The decoded value, when the token is valid.
     pub value: Option<Value>,
     /// Every reference inside the value, with the token it names when it
@@ -369,8 +373,32 @@ pub fn parse_bytes(bytes: &[u8]) -> Result<(&str, JsonNode), Finding> {
     Ok((text, parse(text)?))
 }
 
+/// What a curly alias may name outside the file: the type of the token at
+/// `path` and whether its value is a list, or `None`.
+pub type Outside<'a> = &'a dyn Fn(&[String]) -> Option<(TokenType, bool)>;
+
 /// Reads a parsed token file.
 pub fn read(root: &JsonNode) -> Read<'_> {
+    fn nothing(_: &[String]) -> Option<(TokenType, bool)> {
+        None
+    }
+    read_in(root, &nothing)
+}
+
+/// [`read`], where an alias whose first segment names nothing at the
+/// file's top names the token `outside` gives, if it gives one; a group of
+/// the file is never completed from outside.
+pub fn read_in<'j>(root: &'j JsonNode, outside: Outside<'_>) -> Read<'j> {
+    read_parts(root, outside, true)
+}
+
+/// Structural and inheritance facts needed before the inherited children
+/// exist. Token type/value/alias checks run on the materialized document.
+pub(super) fn read_groups<'j>(root: &'j JsonNode, outside: Outside<'_>) -> Read<'j> {
+    read_parts(root, outside, false)
+}
+
+fn read_parts<'j>(root: &'j JsonNode, outside: Outside<'_>, values: bool) -> Read<'j> {
     let mut findings = Vec::new();
     repeated_names(root, &mut findings);
     let mut builder = Builder {
@@ -388,9 +416,30 @@ pub fn read(root: &JsonNode) -> Read<'_> {
     let Builder { schema, groups, tokens, mut findings, .. } = builder;
     let mut document = Document { root, schema, groups, tokens };
     if !document.groups.is_empty() {
-        Linker::run(&mut document, &mut findings);
+        if values {
+            Linker::run(&mut document, &mut findings, outside);
+        } else {
+            Linker::groups(&mut document, &mut findings, outside);
+        }
     }
     Read { document, findings }
+}
+
+/// The target classes of the original source pointers in a provisional
+/// merged tree. Provisional findings are not the final acceptance gate.
+pub(super) fn reference_classes(root: &JsonNode, references: &BTreeSet<String>) -> BTreeMap<String, bool> {
+    let read = read_groups(root, &|_| None);
+    let groups: BTreeSet<Span> = read.document.groups.iter().map(|g| g.span).collect();
+    references
+        .iter()
+        .map(|text| {
+            let token = ref_pointer(text)
+                .ok()
+                .and_then(|p| p.resolve(root))
+                .is_none_or(|node| !groups.contains(&node.span));
+            (text.clone(), token)
+        })
+        .collect()
 }
 
 /// Whether each `$ref` object without `$value` and without children is a
@@ -638,6 +687,7 @@ impl<'j> Builder<'j> {
             raw,
             ty: None,
             alias: None,
+            is_list: false,
             value: None,
             references: Vec::new(),
         });
@@ -725,6 +775,8 @@ enum Target<'j> {
     Group(GroupId),
     /// A place inside a token's `$value`.
     Part(&'j JsonNode),
+    /// A token outside the file: its type and whether its value is a list.
+    Outside(TokenType, bool),
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -736,9 +788,15 @@ enum Slot {
 
 /// A reference followed to the literal it ends at, and the token it named
 /// at its first step when that was a whole token.
+#[derive(Clone, Copy)]
+enum End<'j> {
+    Literal(&'j JsonNode),
+    Outside(TokenType, bool),
+}
+
 struct Followed<'j> {
     token: Option<TokenId>,
-    node: &'j JsonNode,
+    end: End<'j>,
 }
 
 /// The second pass: bases, aliases, types and values, once every group and
@@ -750,34 +808,51 @@ struct Linker<'d, 'j> {
     values: BTreeMap<usize, (usize, TokenId)>,
     names: Vec<BTreeMap<&'d str, Child>>,
     bases: Vec<Option<GroupId>>,
+    outside: Outside<'d>,
+    /// The type of the outside token each token's whole value aliases.
+    external: Vec<Option<(TokenType, bool)>>,
     findings: Vec<Finding>,
 }
 
 impl<'d, 'j> Linker<'d, 'j> {
-    fn run(document: &mut Document<'j>, findings: &mut Vec<Finding>) {
-        let (bases, aliases, types, values) = {
-            let mut linker = Linker::new(document);
+    fn groups(document: &mut Document<'j>, findings: &mut Vec<Finding>, outside: Outside<'_>) {
+        let (bases, mut inherited) = {
+            let mut linker = Linker::new(document, outside);
+            linker.bases();
+            (linker.bases, linker.findings)
+        };
+        findings.append(&mut inherited);
+        for (group, base) in document.groups.iter_mut().zip(bases) {
+            group.base = base;
+        }
+    }
+
+    fn run(document: &mut Document<'j>, findings: &mut Vec<Finding>, outside: Outside<'_>) {
+        let (bases, aliases, types, lists, values) = {
+            let mut linker = Linker::new(document, outside);
             linker.bases();
             let (aliases, broken) = linker.aliases();
             let types = linker.types(&aliases, &broken);
+            let lists = linker.lists(&aliases, &broken);
             let values = linker.values(&aliases, &broken, &types);
             findings.append(&mut linker.findings);
-            (linker.bases, aliases, types, values)
+            (linker.bases, aliases, types, lists, values)
         };
         for (group, base) in document.groups.iter_mut().zip(bases) {
             group.base = base;
         }
-        for (((token, alias), ty), (value, references)) in
-            document.tokens.iter_mut().zip(aliases).zip(types).zip(values)
+        for ((((token, alias), ty), is_list), (value, references)) in
+            document.tokens.iter_mut().zip(aliases).zip(types).zip(lists).zip(values)
         {
             token.alias = alias;
             token.ty = ty;
+            token.is_list = is_list;
             token.value = value;
             token.references = references;
         }
     }
 
-    fn new(doc: &'d Document<'j>) -> Self {
+    fn new(doc: &'d Document<'j>, outside: Outside<'d>) -> Self {
         let mut slots = BTreeMap::new();
         let mut values = BTreeMap::new();
         for (index, group) in doc.groups.iter().enumerate() {
@@ -801,7 +876,16 @@ impl<'d, 'j> Linker<'d, 'j> {
                 names
             })
             .collect();
-        Linker { doc, slots, values, names, bases: vec![None; doc.groups.len()], findings: Vec::new() }
+        Linker {
+            doc,
+            slots,
+            values,
+            names,
+            bases: vec![None; doc.groups.len()],
+            outside,
+            external: vec![None; doc.tokens.len()],
+            findings: Vec::new(),
+        }
     }
 
     fn refuse(&mut self, code: &'static str, message: impl Into<String>, span: Span) {
@@ -838,7 +922,10 @@ impl<'d, 'j> Linker<'d, 'j> {
             Reference::Alias { path, .. } => match self.lookup(path) {
                 Some(Child::Token(token)) => Ok(Target::Token(token)),
                 Some(Child::Group(group)) => Ok(Target::Group(group)),
-                None => Err(format!("`{}` names nothing in this file.", reference.text())),
+                None => match self.outside_of(path) {
+                    Some((ty, list)) => Ok(Target::Outside(ty, list)),
+                    None => Err(format!("`{}` names nothing in this file.", reference.text())),
+                },
             },
             Reference::Pointer { pointer, .. } => {
                 let node = pointer
@@ -854,6 +941,16 @@ impl<'d, 'j> Linker<'d, 'j> {
                 }
             }
         }
+    }
+
+    /// The outside token an alias names: only when its first segment names
+    /// nothing at the top.
+    fn outside_of(&self, path: &[String]) -> Option<(TokenType, bool)> {
+        let first = path.first()?;
+        if self.find(GroupId(0), first).is_some() {
+            return None;
+        }
+        (self.outside)(path)
     }
 
     fn inside_value(&self, span: Span) -> bool {
@@ -900,6 +997,26 @@ impl<'d, 'j> Linker<'d, 'j> {
                 }
                 self.findings.push(finding);
                 bases[member] = None;
+            }
+        }
+        for (index, group) in doc.groups.iter().enumerate() {
+            let Some(local) = &group.declared_type else { continue };
+            let mut base = bases[index];
+            while let Some(id) = base {
+                let inherited = &doc.groups[id.0];
+                if let Some(ty) = &inherited.declared_type
+                    && ty.value != local.value
+                {
+                    let mut finding = Finding::new(
+                        REFERENCE,
+                        "A group's local `$type` conflicts with its extended group's constraint (§6.7.3).",
+                        local.span,
+                    );
+                    finding.related.push(("The inherited type constraint.".to_string(), ty.span));
+                    self.findings.push(finding);
+                    break;
+                }
+                base = bases[id.0];
             }
         }
         self.bases = bases;
@@ -959,6 +1076,7 @@ impl<'d, 'j> Linker<'d, 'j> {
             };
             match self.target(&reference) {
                 Ok(Target::Token(target)) => aliases[index] = Some(target),
+                Ok(Target::Outside(ty, list)) => self.external[index] = Some((ty, list)),
                 Ok(Target::Part(_)) => {}
                 Ok(Target::Group(_)) => {
                     broken[index] = true;
@@ -1015,6 +1133,45 @@ impl<'d, 'j> Linker<'d, 'j> {
         None
     }
 
+    /// The terminal shape is independent of an explicit type: `shadow`
+    /// may be one value or an array. Resolve each alias edge once.
+    fn lists(&self, aliases: &[Option<TokenId>], broken: &[bool]) -> Vec<bool> {
+        let mut lists = vec![None; self.doc.tokens.len()];
+        for start in 0..lists.len() {
+            let mut chain = Vec::new();
+            let mut at = start;
+            let list = loop {
+                if let Some(known) = lists[at] {
+                    break known;
+                }
+                if broken[at] {
+                    break false;
+                }
+                chain.push(at);
+                if let Some((_, list)) = self.external[at] {
+                    break list;
+                }
+                if let Some(next) = aliases[at] {
+                    at = next.0;
+                    continue;
+                }
+                let token = &self.doc.tokens[at];
+                break match self.whole_reference_quiet(token).and_then(|r| self.follow(&r).ok()) {
+                    Some(Followed { end: End::Outside(_, list), .. }) => list,
+                    Some(Followed { end: End::Literal(node), .. }) => matches!(node.kind, JsonKind::Array(_)),
+                    None => {
+                        matches!(&token.raw, Some(Raw::Value(node)) if matches!(node.kind, JsonKind::Array(_)))
+                    }
+                };
+            };
+            for index in chain {
+                lists[index] = Some(list);
+            }
+            lists[start] = Some(list);
+        }
+        lists.into_iter().map(|list| list.unwrap_or(false)).collect()
+    }
+
     /// Every token's type (§5.2.2): declared, else its alias target's, else
     /// its groups'. A token whose reference is broken has none and no
     /// further finding.
@@ -1041,7 +1198,9 @@ impl<'d, 'j> Linker<'d, 'j> {
                 }
                 match aliases[at] {
                     Some(next) => at = next.0,
-                    None => break self.group_type(token.group),
+                    None => {
+                        break self.external[at].map(|(ty, _)| ty).or_else(|| self.group_type(token.group));
+                    }
                 }
             };
             for index in chain.into_iter().rev() {
@@ -1077,6 +1236,21 @@ impl<'d, 'j> Linker<'d, 'j> {
                         path_text(&token.path),
                         declared.value.name(),
                         target_type.name()
+                    ),
+                    declared.span,
+                );
+            }
+            if let (Some(declared), Some((outside, _))) = (&token.declared_type, self.external[index])
+                && outside != declared.value
+            {
+                let target = self.whole_reference_quiet(token).map(|r| r.text()).unwrap_or_default();
+                self.refuse(
+                    REFERENCE,
+                    format!(
+                        "`{}` is a `{}` but aliases `{target}` of the package, a `{}`.",
+                        path_text(&token.path),
+                        declared.value.name(),
+                        outside.name()
                     ),
                     declared.span,
                 );
@@ -1120,9 +1294,10 @@ impl<'d, 'j> Linker<'d, 'j> {
                 }
             };
             // A pointer to a part of a value reads as the token's own type.
-            if aliases[index].is_none() {
+            if aliases[index].is_none() && self.external[index].is_none() {
                 match self.follow(&whole) {
-                    Ok(followed) if literal_is(ty, followed.node) => {}
+                    Ok(Followed { end: End::Literal(node), .. }) if literal_is(ty, node) => {}
+                    Ok(Followed { end: End::Outside(outside, _), .. }) if outside == ty => {}
                     Ok(_) => self.refuse(
                         REFERENCE,
                         format!("`{}` does not name a `{}`.", whole.text(), ty.name()),
@@ -1165,16 +1340,21 @@ impl<'d, 'j> Linker<'d, 'j> {
                 return None;
             }
         };
-        let is_list = matches!(followed.node.kind, JsonKind::Array(_));
-        let typed = |ty: TokenType| match followed.token {
-            // An untyped target already has its own finding.
-            Some(token) => types[token.0].is_none_or(|t| t == ty),
-            None => literal_is(ty, followed.node),
+        let is_list = match followed.end {
+            End::Literal(node) => matches!(node.kind, JsonKind::Array(_)),
+            End::Outside(_, list) => list,
+        };
+        let typed = |want: TokenType| match (&followed.end, followed.token) {
+            (End::Outside(ty, _), _) => *ty == want,
+            (_, Some(token)) => types[token.0].is_none_or(|ty| ty == want),
+            (End::Literal(node), None) => literal_is(want, node),
         };
         let (ok, what) = match pending.expect {
             Expect::Type(ty) => (typed(ty), format!("a `{}`", ty.name())),
             Expect::Single(ty) => (!is_list && typed(ty), format!("one `{}`", ty.name())),
-            Expect::Literal(what, test) => (test(followed.node), what.to_string()),
+            Expect::Literal(what, test) => {
+                (matches!(followed.end, End::Literal(node) if test(node)), what.to_string())
+            }
         };
         if !ok {
             self.refuse(REFERENCE, format!("`{}` does not name {what}.", reference.text()), reference.span());
@@ -1219,6 +1399,9 @@ impl<'d, 'j> Linker<'d, 'j> {
                     return Err(format!("`{}` names a group, not a token (§6.2).", current.text()));
                 }
                 Target::Part(node) => node,
+                Target::Outside(ty, list) => {
+                    return Ok(Followed { token: first, end: End::Outside(ty, list) });
+                }
             };
             if !visited.insert(node.span) {
                 return Err(format!("`{}` is part of a reference cycle (§7.2.3).", reference.text()));
@@ -1230,7 +1413,7 @@ impl<'d, 'j> Linker<'d, 'j> {
             } else if let Some(Ok(path)) = node.as_str().and_then(alias_path) {
                 current = Reference::Alias { path, span: node.span };
             } else {
-                return Ok(Followed { token: first, node });
+                return Ok(Followed { token: first, end: End::Literal(node) });
             }
             hop += 1;
         }

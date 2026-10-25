@@ -3945,6 +3945,209 @@ fn authoring_tokens_import_in_a_selection_session_adds_collections_but_changes_n
     assert_eq!(source(result(&applied), "variables/gap.dsn"), "variables gap: length\n  sm: 4\n");
 }
 
+/// Format §6.4.2: `$extends` is materialized as a deep merge: the base's
+/// members first, in its order, a local token at the same path replacing
+/// the inherited one whole, new local members after them; a group that
+/// contains itself through its base is D4604.
+#[test]
+fn authoring_tokens_import_materializes_extends_as_a_deep_merge() {
+    let file = r#"{
+  "input": {"$type": "dimension", "field": {"width": {"$value": {"value": 12, "unit": "px"}}, "height": {"$value": {"value": 4, "unit": "px"}}}},
+  "amount": {"$extends": "{input}", "field": {"width": {"$value": {"value": 100, "unit": "px"}}}, "gap": {"$value": {"value": 2, "unit": "px"}}}
+}"#;
+    let mut session = Session::new();
+    result(&open(&mut session, Vec::new()));
+    let proposal =
+        tokens_import(&mut session, vec![("x.tokens.json", text(file))], "tokens", "x.tokens.json");
+    let previewed = result(&proposal).clone();
+    let snapshot = result(&apply_proposal(&mut session, &previewed)).clone();
+    assert_eq!(
+        source(&snapshot, "variables/amount.dsn"),
+        "variables amount: length\n  field.width: 100\n  field.height: 4\n  gap: 2\n"
+    );
+    assert_eq!(
+        source(&snapshot, "variables/input.dsn"),
+        "variables input: length\n  field.width: 12\n  field.height: 4\n"
+    );
+
+    let nested = r#"{"base":{"field":{"$type":"number","n":{"$value":1},"m":{"$value":2}}},"derived":{"$extends":"{base}","field":{"n":{"$value":3}}}}"#;
+    let mut nested_session = Session::new();
+    result(&open(&mut nested_session, Vec::new()));
+    let proposal =
+        tokens_import(&mut nested_session, vec![("nested.json", text(nested))], "tokens", "nested.json");
+    let preview = result(&proposal).clone();
+    let applied = apply_proposal(&mut nested_session, &preview);
+    assert_eq!(
+        source(result(&applied), "variables/derived.dsn"),
+        "variables derived: number\n  field.n: 3\n  field.m: 2\n"
+    );
+
+    let cyclic = r#"{"a": {"$extends": "{c}"}, "c": {"$type": "number", "d": {"$extends": "{a}"}, "n": {"$value": 1}}}"#;
+    let mut session = Session::new();
+    result(&open(&mut session, Vec::new()));
+    let refused =
+        tokens_import(&mut session, vec![("x.tokens.json", text(cyclic))], "tokens", "x.tokens.json");
+    assert_eq!(refusal_codes(&refused), ["D4604"]);
+    let conflict = r#"{"base":{"$type":"number","n":{"$value":1}},"derived":{"$extends":"{base}","$type":"dimension","n":{"$value":{"value":2,"unit":"px"}}}}"#;
+    let revision = session.revision().unwrap();
+    let refused =
+        tokens_import(&mut session, vec![("conflict.json", text(conflict))], "tokens", "conflict.json");
+    assert_eq!(refusal_codes(&refused), ["D4604"]);
+    assert_eq!(session.revision().unwrap(), revision);
+}
+
+/// 02 §8.12 item 4: an alias to a collection the file does not have names
+/// an entry of the destination package, whole or as a composite field,
+/// when the entry exists with a compatible type; a missing entry, another
+/// type and a collection the file has are D4604.
+#[test]
+fn authoring_tokens_import_aliases_an_entry_of_the_destination_package() {
+    let colors = || vec![("variables/color.dsn", text("variables color: color\n  brand: #0D99FF\n"))];
+    let file = r#"{
+  "accent": {"$type": "color", "main": {"$value": "{color.brand}"}},
+  "border": {"$type": "border", "default": {"$value": {"color": "{color.brand}", "width": {"value": 1, "unit": "px"}, "style": "solid"}}}
+}"#;
+    let mut session = Session::new();
+    result(&open(&mut session, colors()));
+    let proposal =
+        tokens_import(&mut session, vec![("x.tokens.json", text(file))], "tokens", "x.tokens.json");
+    let previewed = result(&proposal).clone();
+    let snapshot = result(&apply_proposal(&mut session, &previewed)).clone();
+    assert_eq!(
+        source(&snapshot, "variables/accent.dsn"),
+        "variables accent: color\n  main: var(color.brand)\n"
+    );
+    assert_eq!(
+        source(&snapshot, "variables/border.dsn"),
+        "variables border: desen::Border\n  default: { width: 1, color: var(color.brand), style: solid }\n"
+    );
+
+    for file in [
+        r#"{"accent": {"$type": "color", "x": {"$value": "{color.none}"}}}"#,
+        r#"{"size": {"x": {"$type": "dimension", "$value": "{color.brand}"}}}"#,
+        r#"{"color": {"$type": "color", "x": {"$value": "{color.brand}"}}}"#,
+    ] {
+        let mut session = Session::new();
+        result(&open(&mut session, colors()));
+        let refused =
+            tokens_import(&mut session, vec![("x.tokens.json", text(file))], "tokens", "x.tokens.json");
+        assert_eq!(refusal_codes(&refused), ["D4604"], "{file}");
+    }
+}
+
+/// Resolver §4.2: a source may point into a supplied file beside the
+/// resolver, by a path relative to the resolver's folder; the file system
+/// is never read.
+#[test]
+fn authoring_tokens_resolver_reads_pointers_into_a_supplied_file() {
+    let resolver = r##"{
+  "version": "2025.10",
+  "sets": {"base": {"sources": [{"$ref": "brand.json#/base"}]}},
+  "modifiers": {"theme": {"contexts": {
+    "light": [{"$ref": "brand.json#/light"}],
+    "dark": [{"$ref": "./brand.json#/dark"}]
+  }, "default": "light"}},
+  "resolutionOrder": [{"$ref": "#/sets/base"}, {"$ref": "#/modifiers/theme"}]
+}"##;
+    let white =
+        r#"{"$type": "color", "surface": {"$value": {"colorSpace": "srgb", "components": [1, 1, 1]}}}"#;
+    let black =
+        r#"{"$type": "color", "surface": {"$value": {"colorSpace": "srgb", "components": [0, 0, 0]}}}"#;
+    let brand = format!(
+        r#"{{"base": {{"color": {white}}}, "light": {{"color": {white}}}, "dark": {{"color": {black}}}}}"#
+    );
+    let mut session = Session::new();
+    result(&open(&mut session, Vec::new()));
+    let files = vec![("tokens/brand.resolver.json", text(resolver)), ("tokens/brand.json", text(&brand))];
+    let proposal = tokens_import(&mut session, files, "resolver", "tokens/brand.resolver.json");
+    let previewed = result(&proposal).clone();
+    let snapshot = result(&apply_proposal(&mut session, &previewed)).clone();
+    assert_eq!(
+        source(&snapshot, "variables/color.dsn"),
+        "variables color: color\n  mode theme: light | dark\n  surface\n    light: #FFFFFF\n    dark: #000000\n"
+    );
+}
+
+/// Resolver §4.2.2: the sibling members of a source's `$ref` object replace
+/// the same-named members of what it names, shallowly: `space` is replaced
+/// whole, `radius` kept.
+#[test]
+fn authoring_tokens_resolver_applies_source_overrides_shallowly() {
+    let resolver = r##"{
+  "version": "2025.10",
+  "$defs": {"base": {
+    "space": {"$type": "dimension", "sm": {"$value": {"value": 4, "unit": "px"}}, "md": {"$value": {"value": 8, "unit": "px"}}},
+    "radius": {"$type": "dimension", "sm": {"$value": {"value": 2, "unit": "px"}}}
+  }},
+  "sets": {"base": {"sources": [{"$ref": "#/$defs/base", "space": {"$type": "dimension", "md": {"$value": {"value": 12, "unit": "px"}}}}]}},
+  "resolutionOrder": [{"$ref": "#/sets/base"}]
+}"##;
+    let mut session = Session::new();
+    result(&open(&mut session, Vec::new()));
+    let proposal =
+        tokens_import(&mut session, vec![("r.resolver.json", text(resolver))], "resolver", "r.resolver.json");
+    let previewed = result(&proposal).clone();
+    let snapshot = result(&apply_proposal(&mut session, &previewed)).clone();
+    assert_eq!(source(&snapshot, "variables/space.dsn"), "variables space: length\n  md: 12\n");
+    assert_eq!(source(&snapshot, "variables/radius.dsn"), "variables radius: length\n  sm: 2\n");
+}
+
+/// 02 §8.12 item 2: a `run.desen` source must say what its `$value` says;
+/// a stale one is refused, in a Format file and in any resolver mode, and a
+/// current one imports as written.
+#[test]
+fn authoring_tokens_import_refuses_a_stale_run_desen_source() {
+    let tree = |points: &str| {
+        format!(
+            r#"{{"easing": {{"$type": "cubicBezier", "out": {{"$value": {points}, "$extensions": {{"run.desen": {{"value": "ease-out"}}}}}}}}}}"#
+        )
+    };
+    let (current, stale) = (tree("[0, 0, 0.58, 1]"), tree("[0.1, 0.2, 0.3, 1]"));
+    let mut session = Session::new();
+    result(&open(&mut session, Vec::new()));
+    let revision = session.revision().unwrap();
+    let refused =
+        tokens_import(&mut session, vec![("x.tokens.json", text(&stale))], "tokens", "x.tokens.json");
+    assert_eq!(refusal_codes(&refused), ["D4603"]);
+    assert_eq!(session.revision().unwrap(), revision);
+
+    let resolver = format!(
+        r##"{{"version": "2025.10", "modifiers": {{"theme": {{"contexts": {{"light": [{current}], "dark": [{stale}]}}, "default": "light"}}}}, "resolutionOrder": [{{"$ref": "#/modifiers/theme"}}]}}"##
+    );
+    let refused = tokens_import(
+        &mut session,
+        vec![("t.resolver.json", text(&resolver))],
+        "resolver",
+        "t.resolver.json",
+    );
+    assert_eq!(refusal_codes(&refused), ["D4603"]);
+
+    let proposal =
+        tokens_import(&mut session, vec![("x.tokens.json", text(&current))], "tokens", "x.tokens.json");
+    let previewed = result(&proposal).clone();
+    let snapshot = result(&apply_proposal(&mut session, &previewed)).clone();
+    assert_eq!(
+        source(&snapshot, "variables/easing.dsn"),
+        "variables easing: desen::Easing\n  out: ease-out\n"
+    );
+}
+
+/// 10 §2.2: an export refusal names the entry it is about by its identity.
+#[test]
+fn authoring_tokens_export_refusal_names_the_entry_identity() {
+    let mut session = Session::new();
+    let files = vec![("variables/space.dsn", text("variables space: length\n  sm: 4\n  half: 50%\n"))];
+    result(&open(&mut session, files));
+    let response =
+        call(&mut session, "tokens-export", vec![("collections", Json::Array(vec![text("space")]))]);
+    assert_eq!(code(&response), "tokens-unrepresentable", "{}", response.to_text());
+    let Some(Json::Array(diagnostics)) = response.get("error").unwrap().get("diagnostics") else {
+        panic!("no diagnostics: {}", response.to_text())
+    };
+    let identities: Vec<Option<&Json>> = diagnostics.iter().map(|d| d.get("identity")).collect();
+    assert_eq!(identities, [Some(&text("variables/space.dsn#space/entry:half"))], "{}", response.to_text());
+}
+
 /// `tokens-import` and `tokens-export` are methods of the protocol, so a
 /// host's MCP tool and `capabilities` list them.
 #[test]
@@ -4009,4 +4212,126 @@ fn authoring_modes_see_vendored_sources_after_commands() {
         vec![set("pages/home.dsn#home/title@state.mode", object(vec![("$desen", text("{ density: dim }"))]))],
     );
     assert_eq!(warnings(result(&changed)), [text("D2208")]);
+}
+
+#[test]
+fn dtcg_remainder_context_extends() {
+    let resolver = r##"{
+      "version":"2025.10",
+      "sets":{"base":{"sources":[{
+        "basewhite":{"$type":"dimension","sm":{"$value":{"value":4,"unit":"px"}}},
+        "baseblack":{"$type":"dimension","sm":{"$value":{"value":8,"unit":"px"}}}
+      }]}},
+      "modifiers":{"theme":{"default":"light","contexts":{
+        "light":[{"space":{"$extends":"{basewhite}"}}],
+        "dark":[{"space":{"$extends":"{baseblack}"}}]
+      }}},
+      "resolutionOrder":[{"$ref":"#/sets/base"},{"$ref":"#/modifiers/theme"}]
+    }"##;
+    let mut session = Session::new();
+    result(&open(&mut session, Vec::new()));
+    let proposal =
+        tokens_import(&mut session, vec![("t.resolver.json", text(resolver))], "resolver", "t.resolver.json");
+    let preview = result(&proposal).clone();
+    let applied = apply_proposal(&mut session, &preview);
+    assert_eq!(
+        source(result(&applied), "variables/space.dsn"),
+        "variables space: length\n  mode theme: light | dark\n  sm\n    light: 4\n    dark: 8\n"
+    );
+    let resolver = r##"{"version":"2025.10","sets":{"base":{"sources":[{"base":{"$type":"number","n":{"$value":1},"m":{"$value":2}},"derived":{"$ref":"#/base"}}]}},"modifiers":{"theme":{"default":"light","contexts":{"light":[{"derived":{"n":{"$type":"number","$value":3}}}],"dark":[{"derived":{"n":{"$type":"number","$value":4}}}]}}},"resolutionOrder":[{"$ref":"#/sets/base"},{"$ref":"#/modifiers/theme"}]}"##;
+    let mut session = Session::new();
+    result(&open(&mut session, Vec::new()));
+    let proposal = tokens_import(
+        &mut session,
+        vec![("ref.resolver.json", text(resolver))],
+        "resolver",
+        "ref.resolver.json",
+    );
+    let preview = result(&proposal).clone();
+    let applied = apply_proposal(&mut session, &preview);
+    assert_eq!(
+        source(result(&applied), "variables/derived.dsn"),
+        "variables derived: number\n  mode theme: light | dark\n  n\n    light: 3\n    dark: 4\n  m: 2\n"
+    );
+}
+
+#[test]
+fn dtcg_remainder_external_list_shape() {
+    let mut session = Session::new();
+    result(&open(
+        &mut session,
+        vec![
+            ("variables/shadow.dsn", text(DTCG_SHADOW)),
+            (
+                "variables/one.dsn",
+                text(
+                    "variables one: desen::Shadow\n  card: { color: #00000033, x: 0, y: 2, blur: 4, spread: 0 }\n",
+                ),
+            ),
+        ],
+    ));
+    let file =
+        r#"{"fx":{"$type":"shadow","direct":{"$value":"{shadow.card}"},"chained":{"$value":"{fx.direct}"}}}"#;
+    let proposal = tokens_import(&mut session, vec![("x.json", text(file))], "tokens", "x.json");
+    let preview = result(&proposal).clone();
+    let applied = apply_proposal(&mut session, &preview);
+    assert_eq!(
+        source(result(&applied), "variables/fx.dsn"),
+        "variables fx: list<desen::Shadow>\n  direct: var(shadow.card)\n  chained: var(fx.direct)\n"
+    );
+    let mixed = r#"{"mix":{"$type":"shadow","array":{"$value":"{shadow.card}"},"single":{"$value":"{one.card}"},"chain":{"$value":"{mix.single}"}}}"#;
+    let proposal = tokens_import(&mut session, vec![("mixed.json", text(mixed))], "tokens", "mixed.json");
+    let preview = result(&proposal).clone();
+    let applied = apply_proposal(&mut session, &preview);
+    assert_eq!(
+        source(result(&applied), "variables/mix.dsn"),
+        "variables mix: list<desen::Shadow>\n  array: var(shadow.card)\n  single: [var(one.card)]\n  chain: var(mix.single)\n"
+    );
+    let invalid = r#"{"bad":{"$type":"shadow","card":{"$value":["{fx.chained}"]}}}"#;
+    let revision = session.revision().unwrap();
+    let refused = tokens_import(&mut session, vec![("bad.json", text(invalid))], "tokens", "bad.json");
+    assert_eq!(refusal_codes(&refused), ["D4604"]);
+    assert_eq!(session.revision().unwrap(), revision);
+}
+
+#[test]
+fn dtcg_remainder_stale_nondefault_mode() {
+    let current = r##"{"color":{"$type":"color","ink":{"$value":{"colorSpace":"srgb","components":[1,0,0]},"$extensions":{"run.desen":{"value":"#FF0000"}}}}}"##;
+    let stale = r##"{"color":{"$type":"color","ink":{"$value":{"colorSpace":"srgb","components":[0,0,1]},"$extensions":{"run.desen":{"value":"#FF0000"}}}}}"##;
+    let resolver = format!(
+        r##"{{"version":"2025.10","modifiers":{{"theme":{{"default":"light","contexts":{{"light":[{current}],"dark":[{stale}]}}}}}},"resolutionOrder":[{{"$ref":"#/modifiers/theme"}}]}}"##
+    );
+    let mut session = Session::new();
+    result(&open(&mut session, Vec::new()));
+    let revision = session.revision().unwrap();
+    let refused = tokens_import(
+        &mut session,
+        vec![("t.resolver.json", text(&resolver))],
+        "resolver",
+        "t.resolver.json",
+    );
+    assert_eq!(refusal_codes(&refused), ["D4603"]);
+    assert_eq!(session.revision().unwrap(), revision);
+}
+
+#[test]
+fn dtcg_remainder_dependency_font() {
+    let asset = object(vec![("base64", text(&base64::encode(&[0, 1, 0, 0]))), ("mime", text("font/ttf"))]);
+    let manifest = format!("{MANIFEST}  uses\n    ui: \"acme/ui@0.1.0\"\n");
+    let mut session = Session::new();
+    let files = object(vec![
+        ("package.dsn", text(&manifest)),
+        ("pages/home.dsn", text(PAGE)),
+        (
+            "packages/ui/package.dsn",
+            text("desen 1\n\npackage acme/ui\n  version: \"0.1.0\"\n  engine: \"1.0\"\n"),
+        ),
+        ("packages/ui/assets/fonts/serif/400.ttf", asset),
+    ]);
+    result(&call(&mut session, "open", vec![("files", files)]));
+    let file = r#"{"font":{"$type":"fontFamily","body":{"$value":"ui::serif"}}}"#;
+    let proposal = tokens_import(&mut session, vec![("font.json", text(file))], "tokens", "font.json");
+    let preview = result(&proposal).clone();
+    let applied = apply_proposal(&mut session, &preview);
+    assert_eq!(source(result(&applied), "variables/font.dsn"), "variables font: font\n  body: ui::serif\n");
 }

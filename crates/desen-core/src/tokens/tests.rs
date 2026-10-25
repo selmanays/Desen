@@ -512,6 +512,18 @@ fn sibling_members_override_a_referenced_set() {
 // --- Shared ------------------------------------------------------------------
 
 #[test]
+fn families_include_direct_dependency_fonts_as_written() {
+    let paths = [
+        "assets/fonts/inter/400.ttf",
+        "assets/fonts/inter/700.ttf",
+        "packages/ui/assets/fonts/serif/400.ttf",
+        "packages/ui/packages/icons/assets/fonts/glyphs/400.ttf",
+        "packages/ui/templates/button.dsn",
+    ];
+    assert_eq!(families(paths), ["inter", "ui::serif"]);
+}
+
+#[test]
 fn parses_references() {
     assert_eq!(alias_path("plain"), None);
     assert_eq!(alias_path("{a.b.$root}"), Some(Ok(vec!["a".into(), "b".into(), "$root".into()])));

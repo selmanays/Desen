@@ -37,14 +37,24 @@ pub mod resolver;
 pub use export::{Exported, export};
 pub use import::{Imported, Source, Summary, import};
 
-/// The font families of a package's files: each folder under
-/// `assets/fonts/` (02 §7.5 item 1), in name order. Dependency families
-/// (`alias::name`) are not listed yet.
+/// The font families of a package's files, in name order: each folder
+/// under `assets/fonts/` (02 §7.5 item 1), and as `alias::name` each one
+/// under a direct dependency's vendored `packages/<alias>/assets/fonts/`
+/// (§6.2, §6.3); a transitive dependency's families are not visible. Names
+/// are kept as written, so an import matches them exactly.
 pub fn families<'a>(paths: impl IntoIterator<Item = &'a str>) -> Vec<String> {
+    fn family(path: &str) -> Option<&str> {
+        path.strip_prefix("assets/fonts/")?.split_once('/').map(|(family, _)| family)
+    }
     let mut out: Vec<String> = paths
         .into_iter()
-        .filter_map(|path| path.strip_prefix("assets/fonts/")?.split_once('/').map(|(family, _)| family))
-        .map(str::to_string)
+        .filter_map(|path| match path.strip_prefix("packages/") {
+            Some(rest) => {
+                let (alias, rest) = rest.split_once('/')?;
+                family(rest).map(|name| format!("{alias}::{name}"))
+            }
+            None => family(path).map(str::to_string),
+        })
         .collect();
     out.sort();
     out.dedup();
@@ -68,7 +78,8 @@ pub const INVALID_JSON: &str = "D4601";
 /// property or `$type`, an undeterminable type, metadata of the wrong kind.
 pub const STRUCTURE: &str = "D4602";
 /// A value that does not match its type: shape, unit, range, a missing or
-/// extra composite field.
+/// extra composite field, or a `run.desen` source that says something else
+/// than its `$value`.
 pub const VALUE: &str = "D4603";
 /// A reference that is malformed, names nothing or a group, has the wrong
 /// type or is circular, including `$extends`.
