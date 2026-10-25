@@ -37,6 +37,7 @@ fn start() -> Start {
         ]),
         page: Some("pages/home.dsn".into()),
         selection: Some("pages/home.dsn#home/label".into()),
+        scope: desen_agent::context::scope(desen_core::authoring::ScopeMode::Existing, Vec::new()).unwrap(),
     }
 }
 fn apply(revision: &str, source: Json) -> ProviderEvent {
@@ -848,6 +849,7 @@ fn provider_generation_observes_authentication_cancellation_without_job_polling(
         model: "selected-model",
         prompt: "request",
         snapshot: &snapshot,
+        scope: desen_agent::context::scope(desen_core::authoring::ScopeMode::Existing, Vec::new()).unwrap(),
         authoring_revision: "actual-revision",
         cancelled: Arc::new(AtomicBool::new(false)),
         auth_cancelled: flag.clone(),
@@ -980,6 +982,7 @@ fn actual_auth_deadline_stops_jobs_and_provider_generation_without_a_poll_or_fla
         model: "selected-model",
         prompt: "request",
         snapshot: &Json::Null,
+        scope: desen_agent::context::scope(desen_core::authoring::ScopeMode::Existing, Vec::new()).unwrap(),
         authoring_revision: "actual-revision",
         cancelled: Arc::new(AtomicBool::new(false)),
         auth_cancelled: flag,
@@ -1086,5 +1089,46 @@ fn a_provider_worker_panic_keeps_its_failure_and_close_releases_the_retained_slo
         }
         assert!(jobs.inner.lock().unwrap().is_empty());
         jobs.start(&scope("alice", "next-editor"), start(), &mut access).unwrap();
+    }
+}
+
+#[test]
+fn a_runnable_changed_proposal_with_a_blocking_review_finding_is_not_accepted() {
+    // Each case leaves a runnable document that differs from the opened one,
+    // which the old "runnable and changed" rule accepted. Acceptance is check
+    // runnable and a review without a blocking finding (plan A).
+    let spread = object(vec![
+        ("op", text("set")),
+        ("target", text("pages/home.dsn#home/label@structure.spread")),
+        ("value", object(vec![("$desen", text("{ appearance.fill.color: #FFFFFF }"))])),
+    ]);
+    let unnamed = object(vec![
+        ("op", text("add")),
+        ("placement", object(vec![("at", text("inside")), ("target", text("pages/home.dsn#home"))])),
+    ]);
+    for (case, command) in [("literal-spread", spread), ("unnamed-add", unnamed)] {
+        let jobs = jobs();
+        let owner = scope("alice", "editor");
+        let mut transport = TestTransport::events(vec![
+            ProviderEvent::ToolCall {
+                id: format!("edit-{case}"),
+                request: object(vec![
+                    ("api", Json::Number(1.0)),
+                    ("method", text("apply")),
+                    ("expected_revision", text("2")),
+                    ("commands", Json::Array(vec![command])),
+                ]),
+            },
+            ProviderEvent::Completed,
+        ]);
+        let queued = jobs.start(&owner, start(), &mut transport).unwrap();
+        let status = jobs.run(&owner, &queued.id, "live-human-17", &mut transport).unwrap();
+        if case == "literal-spread" {
+            // The session accepts it: only acceptance may refuse it.
+            assert_eq!(transport.results[0].get("ok"), Some(&Json::Bool(true)), "{case}");
+        }
+        assert_eq!(status.phase, Phase::Failed, "{case}: {status:?}");
+        assert_eq!(status.failure.unwrap().kind, FailureKind::InvalidProposal, "{case}");
+        assert!(status.proposal.is_none(), "{case}");
     }
 }

@@ -247,6 +247,8 @@ mod tests {
             model: "model",
             prompt: "request",
             snapshot: &Json::Null,
+            scope: desen_agent::context::scope(desen_core::authoring::ScopeMode::Existing, Vec::new())
+                .unwrap(),
             authoring_revision: "2",
             cancelled: Arc::new(AtomicBool::new(false)),
             auth_cancelled: scope.auth_cancelled.clone(),

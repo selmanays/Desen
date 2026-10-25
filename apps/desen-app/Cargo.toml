@@ -20,6 +20,7 @@ print_stdout = "warn"
 print_stderr = "warn"
 
 [dependencies]
+desen-agent = { path = ".desen/dependencies/source-a05c7ab020d87c832629dd0e749366ab136e88cdcc83e14a0241a665d7114869/crates/desen-agent" }
 desen-core = { path = ".desen/dependencies/source-a05c7ab020d87c832629dd0e749366ab136e88cdcc83e14a0241a665d7114869/crates/desen-core" }
 desen-store = { path = ".desen/dependencies/source-a05c7ab020d87c832629dd0e749366ab136e88cdcc83e14a0241a665d7114869/crates/desen-store" }
 desen-registry = { path = ".desen/dependencies/source-a05c7ab020d87c832629dd0e749366ab136e88cdcc83e14a0241a665d7114869/services/registry" }

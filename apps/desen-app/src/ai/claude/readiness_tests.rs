@@ -132,7 +132,7 @@ printf '{"type":"control_response","response":{"subtype":"success","request_id":
 IFS= read -r first_status || exit 0
 case "$first_status" in *'"subtype":"mcp_status"'*) ;; *) exit 6 ;; esac
 if [ "$mode" != unserved-tool ]; then
-  printf '%s\n' '{"type":"control_request","request_id":"ready-init","request":{"subtype":"mcp_message","server_name":"desen","message":{"jsonrpc":"2.0","id":1,"method":"initialize"}}}'
+  printf '%s\n' '{"type":"control_request","request_id":"ready-init","request":{"subtype":"mcp_message","server_name":"desen","message":{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","clientInfo":{"name":"fixture","version":"1"},"capabilities":{}}}}}'
   read_reply
   printf '%s\n' '{"type":"control_request","request_id":"ready-notification","request":{"subtype":"mcp_message","server_name":"desen","message":{"jsonrpc":"2.0","method":"notifications/initialized"}}}'
   read_reply

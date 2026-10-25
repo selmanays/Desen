@@ -4,6 +4,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
+use desen_agent::{context, tool::Tool};
 use desen_core::authoring::{CommandTransaction, Session};
 use desen_core::base::json::Json;
 use desen_core::editor::{self, Command, Page, ThingRef};
@@ -35,7 +36,10 @@ impl Jobs {
                 return Err(Failure::new(FailureKind::InvalidState));
             }
             let model_initial = model_snapshot(initial);
+            // The session is opened with the work's scope and offers no `open`
+            // before the model's turn; the tool's agent rule is the shared one.
             let mut session = open(request)?;
+            let rule = Tool::new(&super::guidance::methods()?, "");
             let initial_document =
                 session.document().cloned().ok_or_else(|| Failure::new(FailureKind::InvalidProposal))?;
             let authoring_revision =
@@ -49,6 +53,7 @@ impl Jobs {
                 model: &request.model,
                 prompt: &request.prompt,
                 snapshot: &model_initial,
+                scope: request.scope.clone(),
                 authoring_revision: &authoring_revision,
                 cancelled: cancelled.clone(),
                 auth_cancelled: scope.auth_cancelled.clone(),
@@ -88,20 +93,10 @@ impl Jobs {
                         {
                             return Err(Failure::new(FailureKind::ResourceLimit));
                         }
-                        let response = if tool.get("method") == Some(&Json::String("open".into())) {
-                            Json::Object(vec![
-                                ("api".into(), Json::Number(1.0)),
-                                ("ok".into(), Json::Bool(false)),
-                                (
-                                    "error".into(),
-                                    Json::Object(vec![(
-                                        "code".into(),
-                                        Json::String("owned-document".into()),
-                                    )]),
-                                ),
-                            ])
-                        } else {
-                            session.handle(&tool)
+                        let arguments = Json::Object(vec![("request".into(), tool.clone())]);
+                        let response = match rule.validate(&arguments) {
+                            Ok(request) => session.handle(request),
+                            Err(invalid) => invalid.response(),
                         };
                         if response.to_text().len() > self.limits.bytes {
                             return Err(Failure::new(FailureKind::ResourceLimit));
@@ -150,12 +145,17 @@ impl Jobs {
     }
 }
 
-const DIAGNOSTIC_METHODS: [&str; 14] = [
+const DIAGNOSTIC_METHODS: [&str; 19] = [
     "capabilities",
     "open",
     "inspect",
     "check",
+    "review",
+    "changes",
+    "change-set",
     "format",
+    "outline",
+    "subtree",
     "options",
     "complete",
     "value-controls",
@@ -166,7 +166,7 @@ const DIAGNOSTIC_METHODS: [&str; 14] = [
     "apply",
     "other",
 ];
-const DIAGNOSTIC_ERRORS: [&str; 23] = [
+const DIAGNOSTIC_ERRORS: [&str; 26] = [
     "builder-complete",
     "command-refused",
     "evaluation-failed",
@@ -174,10 +174,13 @@ const DIAGNOSTIC_ERRORS: [&str; 23] = [
     "invalid-input",
     "invalid-json",
     "invalid-request",
+    "invalid-tool-input",
     "invalid-transaction",
+    "method-not-offered",
     "no-document",
-    "owned-document",
+    "out-of-scope",
     "parse-failed",
+    "policy-weakened",
     "request-too-large",
     "revision-exhausted",
     "stale-revision",
@@ -267,9 +270,17 @@ impl AuthoringDiagnostics {
     }
 }
 
+/// The private Session of `request`, opened with its work scope and offering
+/// every method but `open`, before any model call: a session opened with a
+/// scope opens no other, and the model never reopens it.
 pub(super) fn open(request: &Start) -> Result<Session, Failure> {
     let mut session = Session::new();
-    call(&mut session, "open", vec![("files", request.files.clone())])?;
+    call(
+        &mut session,
+        "open",
+        vec![("files", request.files.clone()), ("scope", context::scope_json(&request.scope))],
+    )?;
+    session.offer(super::guidance::methods()?);
     let revision = session.revision().ok_or_else(|| Failure::new(FailureKind::InvalidProposal))?;
     call(
         &mut session,
@@ -314,9 +325,15 @@ fn proposal(
     if candidate.get("files") == initial.get("files") {
         return proposal_stage("unchanged-source", Err(Failure::new(FailureKind::InvalidProposal)));
     }
+    // Core's acceptance: the accepted document is runnable and the session's
+    // review, from the opened document to it, has no blocking finding.
     let checked = proposal_stage("check", call(generated, "check", Vec::new()))?;
     if checked.get("runnable") != Some(&Json::Bool(true)) {
         return proposal_stage("not-runnable", Err(Failure::new(FailureKind::InvalidProposal)));
+    }
+    let reviewed = proposal_stage("review", call(generated, "review", Vec::new()))?;
+    if reviewed.get("blocking") != Some(&Json::Bool(false)) {
+        return proposal_stage("review-blocking", Err(Failure::new(FailureKind::InvalidProposal)));
     }
     let mut replay = proposal_stage("transaction-open", open(request))?;
     let mut commands = Vec::new();

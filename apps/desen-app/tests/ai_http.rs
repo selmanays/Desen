@@ -59,6 +59,8 @@ struct Control {
     block_next_quota: AtomicBool,
     quota_entered: AtomicBool,
     results: Mutex<Vec<Json>>,
+    /// The events of the next transport, instead of one edit and completion.
+    script: Mutex<Option<Vec<ProviderEvent>>>,
 }
 
 impl Control {
@@ -164,7 +166,13 @@ impl Factory for TestFactory {
             account: account.into(),
             blocked: self.blocked,
             control: self.control.clone(),
-            events: VecDeque::from([edit_event(), ProviderEvent::Completed]),
+            events: self
+                .control
+                .script
+                .lock()
+                .unwrap()
+                .take()
+                .map_or_else(|| VecDeque::from([edit_event(), ProviderEvent::Completed]), VecDeque::from),
             generation: None,
         }))
     }
@@ -196,6 +204,7 @@ struct CapturedGeneration {
     model: String,
     prompt: String,
     snapshot: Json,
+    scope: desen_core::authoring::WorkScope,
     authoring_revision: String,
     cancelled: Arc<AtomicBool>,
     auth_cancelled: Arc<AtomicBool>,
@@ -211,6 +220,7 @@ impl CapturedGeneration {
             model: generation.model.into(),
             prompt: generation.prompt.into(),
             snapshot: generation.snapshot.clone(),
+            scope: generation.scope,
             authoring_revision: generation.authoring_revision.into(),
             cancelled: generation.cancelled,
             auth_cancelled: generation.auth_cancelled,
@@ -226,6 +236,7 @@ impl CapturedGeneration {
             model: &self.model,
             prompt: &self.prompt,
             snapshot: &self.snapshot,
+            scope: self.scope.clone(),
             authoring_revision: &self.authoring_revision,
             cancelled: self.cancelled.clone(),
             auth_cancelled: self.auth_cancelled.clone(),
@@ -1527,4 +1538,68 @@ fn measured_usage_bounded_details_preserve_durable_lifetime_job_totals() {
         measured_provider(&measured_overview(&fixture.app, &fixture.cookie)).get("jobs"),
         Some(&Json::Number(65.0))
     );
+}
+
+#[test]
+fn ai_http_selection_job_opens_its_scope_before_the_model_and_refuses_open_and_outside_edits() {
+    // Plan F through the HTTP Start: the designer's selection job names its
+    // mode and roots. The session is opened with that scope before the
+    // model's turn; the model's own open and an edit outside the selection
+    // are refused by core, and the edit inside it is accepted in the same
+    // session.
+    let fixture = Fixture::new(false);
+    let call = |id: &str, fields: Vec<(&str, Json)>| {
+        let mut request = vec![("api", Json::Number(1.0))];
+        request.extend(fields);
+        ProviderEvent::ToolCall { id: id.into(), request: object(request) }
+    };
+    let apply = |id: &str, command: Json| {
+        call(
+            id,
+            vec![
+                ("method", text("apply")),
+                ("expected_revision", text("2")),
+                ("commands", Json::Array(vec![command])),
+            ],
+        )
+    };
+    *fixture.control.script.lock().unwrap() = Some(vec![
+        call(
+            "model-open",
+            vec![
+                ("method", text("open")),
+                ("files", object(vec![("package.dsn", text(MANIFEST)), ("pages/home.dsn", text(PAGE))])),
+                ("scope", object(vec![("mode", text("existing"))])),
+            ],
+        ),
+        apply("outside", set("pages/home.dsn#home@layout.flow", "vertical")),
+        apply("inside", set("pages/home.dsn#home/label@content.text.value", "\"After\"")),
+        ProviderEvent::Completed,
+    ]);
+    let mut input = start(&fixture.account, &fixture.editor);
+    if let Json::Object(fields) = &mut input {
+        fields.push(("mode".into(), text("selection")));
+        fields.push(("roots".into(), Json::Array(vec![text("pages/home.dsn#home/label")])));
+    }
+    let reply = fixture.app.handle(&request("POST", "/app/v1/ai/designs", Some(&fixture.cookie), input));
+    assert_eq!(reply.status, 201, "{}", String::from_utf8_lossy(&reply.body));
+    let status = fixture.completed(field(&value(&reply), "id"));
+    let results = fixture.control.results.lock().unwrap().clone();
+    assert_eq!(results.len(), 3, "{results:?}");
+    let code = |response: &Json| {
+        response.get("error").and_then(|error| error.get("code")).cloned().unwrap_or(Json::Null)
+    };
+    assert_eq!(results[0].get("ok"), Some(&Json::Bool(false)));
+    assert!(
+        matches!(code(&results[0]), Json::String(code) if code == "method-not-offered" || code == "scope-locked"),
+        "{}",
+        results[0].to_text()
+    );
+    assert_eq!(results[1].get("ok"), Some(&Json::Bool(false)));
+    assert_eq!(code(&results[1]), text("out-of-scope"), "{}", results[1].to_text());
+    assert_eq!(results[2].get("ok"), Some(&Json::Bool(true)), "{}", results[2].to_text());
+    let preview = status.get("proposal").unwrap().get("preview").unwrap().get("files").unwrap();
+    let page = field(preview, "pages/home.dsn");
+    assert!(page.contains("\"After\""));
+    assert!(!page.contains("layout.flow"));
 }

@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::{Arc, atomic::Ordering};
 
-use desen_core::authoring::{API_VERSION, Session};
+use desen_agent::mcp::{Server, Step};
 use desen_core::base::json::{self, Json};
 
 use super::process::{Process, Stop};
@@ -17,9 +17,8 @@ use super::{
 use crate::ai::http::Model;
 use crate::ai::{Failure, FailureKind, Generation, Provider, ProviderEvent, Transport};
 
-const TOOL: &str = "desen_authoring";
+const TOOL: &str = desen_agent::tool::NAME;
 const QUALIFIED_TOOL: &str = "mcp__desen__desen_authoring";
-const INSTRUCTIONS: &str = crate::ai::guidance::POLICY;
 
 pub(super) struct ClaudeTransport {
     inner: Arc<Inner>,
@@ -95,11 +94,8 @@ impl Transport for ClaudeTransport {
             stop.check()?;
             stop.generation(&generation, self.inner.config.limits.generation_timeout);
         }
-        let context = object(vec![
-            ("prompt", text(generation.prompt)),
-            ("authoring_revision", text(generation.authoring_revision)),
-            ("snapshot", generation.snapshot.clone()),
-        ]);
+        conversation.server = conversation.server.clone().bound(generation.scope.clone());
+        let context = generation.context();
         let prompt = context.to_text();
         conversation.process.send(&object(vec![
             ("type", text("user")),
@@ -184,12 +180,16 @@ impl Transport for ClaudeTransport {
     fn tool_result(&mut self, id: &str, response: &Json) -> Result<(), Failure> {
         let conversation =
             self.conversation.as_mut().ok_or_else(|| Failure::new(FailureKind::InvalidState))?;
-        let pending = conversation
+        conversation
             .pending
             .take()
-            .filter(|pending| pending.control == id)
+            .filter(|pending| pending == id)
             .ok_or_else(|| Failure::new(FailureKind::InvalidState))?;
-        conversation.reply(&pending.control, rpc_result(pending.rpc, tool_result(response.clone())))
+        let reply = conversation
+            .server
+            .finish(response.clone())
+            .ok_or_else(|| Failure::new(FailureKind::InvalidState))?;
+        conversation.reply(id, reply)
     }
 
     fn usage(&self) -> crate::ai::usage::Snapshot {
@@ -202,16 +202,13 @@ impl Transport for ClaudeTransport {
     }
 }
 
-struct Pending {
-    control: String,
-    rpc: Json,
-}
-
 pub(super) struct Conversation {
     process: Process,
-    lifecycle: u8,
-    tools_advertised: bool,
-    pending: Option<Pending>,
+    /// The shared MCP lifecycle: its tool offers the methods of the worker's
+    /// session, which the worker opened itself, so never `open`.
+    server: Server,
+    /// The control request of the tool call the worker is running.
+    pending: Option<String>,
 }
 
 impl Conversation {
@@ -259,8 +256,7 @@ impl Conversation {
         }
         let mut conversation = Self {
             process: Process::spawn(inner, profile, &args, stop, true)?,
-            lifecycle: 0,
-            tools_advertised: false,
+            server: Server::new(&crate::ai::guidance::methods()?, crate::ai::guidance::NOTE),
             pending: None,
         };
         let id = format!("initialize-{}", crate::storage::random_identifier().map_err(|_| unavailable())?);
@@ -360,10 +356,10 @@ impl Conversation {
                 for tool in tools {
                     expected |= matches!(string(tool, "name")?, TOOL | QUALIFIED_TOOL);
                 }
-                if self.tools_advertised && !expected {
+                if self.server.tools_listed() && !expected {
                     return Err(unavailable());
                 }
-                Ok(self.tools_advertised && expected)
+                Ok(self.server.tools_listed() && expected)
             }
             _ => Err(unavailable()),
         }
@@ -439,103 +435,32 @@ impl Conversation {
         }
     }
 
-    fn mcp(&mut self, control: &str, request: &Json) -> Result<Option<ProviderEvent>, Failure> {
-        if request.get("jsonrpc") != Some(&text("2.0")) {
-            return self.rpc_error(control, Json::Null, -32600);
-        }
-        let id = request.get("id").cloned();
-        if id.as_ref().is_some_and(|id| !matches!(id, Json::String(_) | Json::Number(_))) {
-            return self.rpc_error(control, Json::Null, -32600);
-        }
-        let method = string(request, "method")?;
-        if id.is_none() {
-            if method == "notifications/initialized" && self.lifecycle == 1 {
-                self.lifecycle = 2;
+    /// One MCP message of the SDK's `mcp_message`, handled by the shared
+    /// lifecycle. Its IDs were checked against their original spelling when
+    /// the frame was read, so the message is handed over as written again.
+    fn mcp(&mut self, control: &str, message: &Json) -> Result<Option<ProviderEvent>, Failure> {
+        match self.server.handle_bytes(message.to_text().as_bytes()) {
+            Step::Silent => {
+                // The SDK expects a control acknowledgement even for an MCP
+                // notification, which itself has no JSON-RPC response ID.
+                self.reply(control, object(vec![("jsonrpc", text("2.0")), ("result", object(vec![]))]))?;
+                Ok(None)
             }
-            // The SDK expects a control acknowledgement even for an MCP
-            // notification, which itself has no JSON-RPC response ID.
-            self.reply(control, object(vec![("jsonrpc", text("2.0")), ("result", object(vec![]))]))?;
-            return Ok(None);
-        }
-        let id = id.unwrap_or(Json::Null);
-        let result = match method {
-            "initialize" if self.lifecycle == 0 => {
-                self.lifecycle = 1;
-                object(vec![
-                    (
-                        "protocolVersion",
-                        text(
-                            request
-                                .get("params")
-                                .and_then(|params| params.get("protocolVersion"))
-                                .and_then(|version| match version {
-                                    Json::String(version)
-                                        if ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
-                                            .contains(&version.as_str()) =>
-                                    {
-                                        Some(version.as_str())
-                                    }
-                                    _ => None,
-                                })
-                                .unwrap_or("2025-11-25"),
-                        ),
-                    ),
-                    ("capabilities", object(vec![("tools", object(vec![]))])),
-                    (
-                        "serverInfo",
-                        object(vec![("name", text("desen")), ("version", text(env!("CARGO_PKG_VERSION")))]),
-                    ),
-                    ("instructions", text(INSTRUCTIONS)),
-                ])
+            Step::Reply(reply) => {
+                self.reply(control, reply)?;
+                Ok(None)
             }
-            "ping" => object(vec![]),
-            "tools/list" if self.lifecycle == 2 => object(vec![("tools", Json::Array(vec![tool()]))]),
-            "tools/call" if self.lifecycle == 2 && self.pending.is_none() => {
-                let params = request.get("params").ok_or_else(unavailable)?;
-                let arguments = params.get("arguments").ok_or_else(unavailable)?;
-                let valid_arguments = matches!(arguments, Json::Object(fields) if fields.len() == 1 && fields[0].0 == "request");
-                if params.get("name") != Some(&text(TOOL))
-                    || !valid_arguments
-                    || !matches!(arguments.get("request"), Some(Json::Object(_)))
-                {
-                    return self.rpc_error(control, id, -32602);
-                }
-                self.pending = Some(Pending { control: control.into(), rpc: id });
-                return Ok(Some(ProviderEvent::ToolCall {
-                    id: control.into(),
-                    request: arguments.get("request").cloned().unwrap_or(Json::Null),
-                }));
+            Step::Call(call) => {
+                self.pending = Some(control.into());
+                Ok(Some(ProviderEvent::ToolCall { id: control.into(), request: call.request }))
             }
-            "tools/list" | "tools/call" => return self.rpc_error(control, id, -32000),
-            _ => return self.rpc_error(control, id, -32601),
-        };
-        self.reply(control, rpc_result(id, result))?;
-        if method == "tools/list" {
-            self.tools_advertised = true;
+            // This host adds no tool of its own.
+            Step::Host { .. } => Err(unavailable()),
         }
-        Ok(None)
     }
 
     fn reply(&mut self, id: &str, response: Json) -> Result<(), Failure> {
         self.process.send(&control_response(id, object(vec![("mcp_response", response)])))
-    }
-
-    fn rpc_error(&mut self, control: &str, id: Json, code: i32) -> Result<Option<ProviderEvent>, Failure> {
-        self.reply(
-            control,
-            object(vec![
-                ("jsonrpc", text("2.0")),
-                ("id", id),
-                (
-                    "error",
-                    object(vec![
-                        ("code", Json::Number(f64::from(code))),
-                        ("message", text("Invalid or unsupported MCP request.")),
-                    ]),
-                ),
-            ]),
-        )?;
-        Ok(None)
     }
 }
 
@@ -557,60 +482,6 @@ fn models(response: &Json) -> Result<Vec<Model>, Failure> {
         .collect()
 }
 
-fn tool() -> Json {
-    // A fresh empty session is used only for its static capabilities/schema;
-    // tool requests are always executed by the worker's existing session.
-    let capabilities = Session::new().handle(&object(vec![
-        ("api", Json::Number(f64::from(API_VERSION))),
-        ("method", text("capabilities")),
-    ]));
-    let methods = capabilities
-        .get("result")
-        .and_then(|result| result.get("methods"))
-        .cloned()
-        .unwrap_or(Json::Array(vec![]));
-    object(vec![
-        ("name", text(TOOL)),
-        ("description", text(INSTRUCTIONS)),
-        (
-            "inputSchema",
-            object(vec![
-                ("type", text("object")),
-                (
-                    "properties",
-                    object(vec![(
-                        "request",
-                        object(vec![
-                            ("type", text("object")),
-                            (
-                                "properties",
-                                object(vec![
-                                    ("api", object(vec![("const", Json::Number(f64::from(API_VERSION)))])),
-                                    ("method", object(vec![("type", text("string")), ("enum", methods)])),
-                                ]),
-                            ),
-                            ("required", Json::Array(vec![text("api"), text("method")])),
-                            ("additionalProperties", Json::Bool(true)),
-                        ]),
-                    )]),
-                ),
-                ("required", Json::Array(vec![text("request")])),
-                ("additionalProperties", Json::Bool(false)),
-            ]),
-        ),
-    ])
-}
-
-fn tool_result(response: Json) -> Json {
-    object(vec![
-        (
-            "content",
-            Json::Array(vec![object(vec![("type", text("text")), ("text", text(&response.to_text()))])]),
-        ),
-        ("isError", Json::Bool(response.get("ok") != Some(&Json::Bool(true)))),
-        ("structuredContent", response),
-    ])
-}
 fn control_response(id: &str, response: Json) -> Json {
     object(vec![
         ("type", text("control_response")),
@@ -619,9 +490,6 @@ fn control_response(id: &str, response: Json) -> Json {
             object(vec![("subtype", text("success")), ("request_id", text(id)), ("response", response)]),
         ),
     ])
-}
-fn rpc_result(id: Json, result: Json) -> Json {
-    object(vec![("jsonrpc", text("2.0")), ("id", id), ("result", result)])
 }
 fn assistant_failure(value: &Json) -> Option<Failure> {
     let error = value.get("error")?;

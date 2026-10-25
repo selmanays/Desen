@@ -150,6 +150,11 @@ fn request(connection: &str) -> Start {
         ]),
         page: Some("pages/home.dsn".into()),
         selection: Some("pages/home.dsn#home".into()),
+        scope: desen_agent::context::scope(
+            desen_core::authoring::ScopeMode::Selection,
+            vec!["pages/home.dsn#home".into()],
+        )
+        .unwrap(),
     }
 }
 
@@ -472,6 +477,221 @@ fn sdk_mcp_tools_use_the_workers_existing_authoring_session() {
     assert!(returned.contains("\\\"After\\\""));
 }
 
+/// The `result` of the MCP reply a fixture recorded in `name`.
+fn mcp_result(fixture: &Fixture, connection: &str, name: &str) -> Json {
+    let path = fixture.adapter.0.config.root.join("profiles").join(connection).join("config").join(name);
+    let reply = json::parse_bytes(&fs::read(&path).unwrap()).unwrap();
+    let rpc = reply
+        .get("response")
+        .and_then(|response| response.get("response"))
+        .and_then(|response| response.get("mcp_response"))
+        .unwrap_or_else(|| panic!("{name}: {}", reply.to_text()));
+    rpc.get("result").cloned().unwrap_or_else(|| panic!("{name}: {}", rpc.to_text()))
+}
+
+#[test]
+fn sdk_mcp_refuses_the_models_own_open_and_accepts_an_in_scope_edit_in_the_same_session() {
+    // Plan F over the real SDK MCP path: the job's selection reaches Start
+    // through its existing page/selection. The host opened the session
+    // before the model's turn, so an `open` with the `existing` scope and
+    // one without a scope are refused by core's own general refusal, and
+    // the edit inside the selection is accepted by that same session.
+    let fixture = Fixture::new("scope-open");
+    let connection = fixture.connected();
+    let mut transport = fixture.adapter.transport(OWNER, &connection).unwrap();
+    let jobs = Jobs::new(Limits { jobs: 2, jobs_per_scope: 2, steps: 32, bytes: 2 << 20 }).unwrap();
+    let scope = Scope::authenticated(OWNER, "editor").unwrap();
+    let queued = jobs.start(&scope, request(&connection), &mut *transport).unwrap();
+    let status = jobs.run(&scope, &queued.id, "human-1", &mut *transport).unwrap();
+    for name in ["open-existing-response", "open-unscoped-response"] {
+        let result = mcp_result(&fixture, &connection, name);
+        assert_eq!(result.get("isError"), Some(&Json::Bool(true)), "{name}: {}", result.to_text());
+        let content = result.get("structuredContent").unwrap();
+        assert_eq!(content.get("ok"), Some(&Json::Bool(false)), "{name}");
+        let code = string(content.get("error").unwrap(), "code").unwrap();
+        assert!(matches!(code, "method-not-offered" | "scope-locked"), "{name}: {code}");
+    }
+    let edit = mcp_result(&fixture, &connection, "tool-response");
+    assert_eq!(edit.get("isError"), Some(&Json::Bool(false)), "{}", edit.to_text());
+    assert_eq!(edit.get("structuredContent").unwrap().get("ok"), Some(&Json::Bool(true)));
+    assert_eq!(status.phase, Phase::Completed, "{status:?}");
+    let proposal = status.proposal.unwrap();
+    assert!(string(proposal.preview.get("files").unwrap(), "pages/home.dsn").unwrap().contains("\"After\""));
+}
+
+#[test]
+fn sdk_tool_instructions_and_system_prompt_are_the_shared_agent_pipelines() {
+    let fixture = Fixture::new("prompt-boundary");
+    let connection = fixture.connected();
+    let mut transport = fixture.adapter.transport(OWNER, &connection).unwrap();
+    let jobs = Jobs::new(Limits { jobs: 2, jobs_per_scope: 2, steps: 32, bytes: 2 << 20 }).unwrap();
+    let scope = Scope::authenticated(OWNER, "editor").unwrap();
+    let queued = jobs.start(&scope, request(&connection), &mut *transport).unwrap();
+    jobs.run(&scope, &queued.id, "human-1", &mut *transport).unwrap();
+
+    // The shared policy's own sentences, not an App copy of them.
+    let policy = [
+        "Read before you edit: call capabilities, then outline",
+        "Never collect literal properties into structure.spread",
+        "Every add, create and rename gives a meaningful English name",
+    ];
+    let retired =
+        "Group compatible literal property assignments on a newly authored thing in structure.spread";
+
+    let initialized = mcp_result(&fixture, &connection, "mcp-initialize");
+    let instructions = string(&initialized, "instructions").unwrap();
+    for sentence in policy {
+        assert!(instructions.contains(sentence), "MCP instructions lack: {sentence}");
+    }
+    assert!(instructions.contains("Mode `selection` (the selected area)"));
+    assert!(!instructions.contains(retired));
+
+    let listed = mcp_result(&fixture, &connection, "tool-schema");
+    let Some(Json::Array(tools)) = listed.get("tools") else { panic!("{}", listed.to_text()) };
+    assert_eq!(tools.len(), 1);
+    let tool = &tools[0];
+    assert_eq!(string(tool, "name").unwrap(), "desen_authoring");
+    let description = string(tool, "description").unwrap();
+    for sentence in policy {
+        assert!(description.contains(sentence), "tool description lacks: {sentence}");
+    }
+    assert!(!description.contains(retired));
+    let request = tool
+        .get("inputSchema")
+        .and_then(|schema| schema.get("properties"))
+        .and_then(|properties| properties.get("request"))
+        .and_then(|request| request.get("properties"))
+        .unwrap();
+    let Some(Json::Array(methods)) = request.get("method").and_then(|method| method.get("enum")) else {
+        panic!("{}", request.to_text())
+    };
+    for offered in ["capabilities", "outline", "review", "changes", "apply"] {
+        assert!(methods.contains(&text(offered)), "{offered} is not offered");
+    }
+    assert!(!methods.contains(&text("open")), "the host opened the session; open is not offered");
+    // The named kinds' rule is the shared descriptor's schema.
+    let command = request.get("commands").and_then(|commands| commands.get("items")).unwrap();
+    assert!(matches!(command.get("allOf"), Some(Json::Array(rules)) if !rules.is_empty()));
+
+    let proof = fixture.adapter.0.config.root.join("profiles").join(&connection).join("config");
+    let bytes = fs::read(proof.join("model-arguments")).unwrap();
+    let arguments: Vec<String> = bytes[..bytes.len() - 1]
+        .split(|byte| *byte == 0)
+        .map(|argument| String::from_utf8(argument.to_vec()).unwrap())
+        .collect();
+    let system = arguments
+        .windows(2)
+        .find_map(|pair| (pair[0] == "--system-prompt").then(|| pair[1].clone()))
+        .unwrap();
+    for sentence in policy {
+        assert!(system.contains(sentence), "system prompt lacks: {sentence}");
+    }
+    assert!(!system.contains(retired));
+}
+
+#[test]
+fn http_selection_reaches_the_real_mcp_session_and_model_context() {
+    let fixture = Fixture::new("scope-http");
+    let connection = fixture.connected();
+    let backend = crate::ai::http::Backend::new(
+        Limits { jobs: 2, jobs_per_scope: 2, steps: 32, bytes: 2 << 20 },
+        crate::ai::http::EditorLimits {
+            contexts: 2,
+            contexts_per_session: 2,
+            lease: Duration::from_secs(30),
+        },
+        Arc::new(fixture.adapter.clone()),
+    )
+    .unwrap();
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let invoke = |path: &str, input: Option<Json>| {
+        let request = crate::http::Request {
+            method: "POST".into(),
+            target: path.into(),
+            headers: std::collections::BTreeMap::new(),
+            body: input.map_or_else(Vec::new, |value| value.to_text().into_bytes()),
+            peer: None,
+        };
+        backend
+            .handle(OWNER, "device-one", cancelled.clone(), deadline, &request, path)
+            .unwrap_or_else(|reply| reply)
+    };
+    let editor = invoke("/ai/editors", None);
+    assert_eq!(editor.status, 201);
+    let editor = json::parse_bytes(&editor.body).unwrap();
+    let editor = string(&editor, "id").unwrap();
+    let baseline = request(&connection);
+    let mut files = baseline.files;
+    if let Json::Object(entries) = &mut files {
+        let (_, page) = entries.iter_mut().find(|(name, _)| name == "pages/home.dsn").unwrap();
+        *page = text(
+            "page home\nthing home\n  geometry.size.width: 320\n  geometry.size.height: 240\n  structure.screen: true\n  thing label\n    content.text.value: \"Before\"\n",
+        );
+    }
+    let root = "pages/home.dsn#home/label";
+    let started = invoke(
+        "/ai/designs",
+        Some(object(vec![
+            ("editor", text(editor)),
+            ("connection", text(&connection)),
+            ("model", text("fixture-discovered-model")),
+            ("prompt", text("Change only the selected label")),
+            ("revision", text("human-1")),
+            ("files", files),
+            ("page", text("pages/home.dsn")),
+            ("selection", text(root)),
+            ("mode", text("selection")),
+            ("roots", Json::Array(vec![text(root)])),
+        ])),
+    );
+    assert_eq!(started.status, 201, "{}", String::from_utf8_lossy(&started.body));
+    let started = json::parse_bytes(&started.body).unwrap();
+    let id = string(&started, "id").unwrap();
+    let status = until(|| {
+        let reply = invoke(
+            &format!("/ai/designs/{id}/status"),
+            Some(object(vec![("editor", text(editor)), ("revision", text("human-1"))])),
+        );
+        assert_eq!(reply.status, 200);
+        let status = json::parse_bytes(&reply.body).unwrap();
+        (!matches!(status.get("phase"), Some(Json::String(phase)) if phase == "queued" || phase == "running"))
+            .then_some(status)
+    });
+    for name in ["open-existing-response", "open-unscoped-response"] {
+        let result = mcp_result(&fixture, &connection, name);
+        assert_eq!(result.get("isError"), Some(&Json::Bool(true)), "{name}: {result:?}");
+        let code = result.get("structuredContent").unwrap().get("error").unwrap().get("code");
+        assert!(
+            matches!(code, Some(Json::String(code)) if code == "method-not-offered" || code == "scope-locked")
+        );
+    }
+    let outside = mcp_result(&fixture, &connection, "outside-response");
+    assert_eq!(outside.get("isError"), Some(&Json::Bool(true)));
+    assert_eq!(
+        outside.get("structuredContent").unwrap().get("error").unwrap().get("code"),
+        Some(&text("out-of-scope"))
+    );
+    assert_eq!(mcp_result(&fixture, &connection, "tool-response").get("isError"), Some(&Json::Bool(false)));
+    assert_eq!(status.get("phase"), Some(&text("completed")), "{status:?}");
+    let page = status.get("proposal").unwrap().get("preview").unwrap().get("files").unwrap();
+    let page = string(page, "pages/home.dsn").unwrap();
+    assert!(page.contains("\"After\""));
+    assert!(!page.contains("layout.flow"));
+    let proof = fixture.adapter.0.config.root.join("profiles").join(&connection).join("config/user-request");
+    let user = json::parse_bytes(&fs::read(proof).unwrap()).unwrap();
+    let context = json::parse(string(user.get("message").unwrap(), "content").unwrap()).unwrap();
+    let work = string(&context, "work").unwrap();
+    assert!(work.contains("Desen work in mode `selection`."));
+    assert!(work.contains(root));
+    assert!(work.contains("the session enforces it"));
+    assert_eq!(
+        invoke(&format!("/ai/designs/{id}/release"), Some(object(vec![("editor", text(editor))]))).status,
+        204
+    );
+    assert_eq!(invoke(&format!("/ai/editors/{editor}/close"), None).status, 204);
+}
+
 #[test]
 fn sdk_assistant_errors_are_failures_without_exposing_error_text_as_progress() {
     for (code, kind, retained) in [
@@ -636,6 +856,8 @@ fn blocked_generation_distinguishes_local_cancellation_and_lease_expiry_from_aut
                 model: "fixture-discovered-model",
                 prompt: "Fixture request",
                 snapshot: &snapshot,
+                scope: desen_agent::context::scope(desen_core::authoring::ScopeMode::Existing, Vec::new())
+                    .unwrap(),
                 authoring_revision: "2",
                 cancelled: cancelled.clone(),
                 auth_cancelled: auth_cancelled.clone(),
@@ -722,7 +944,7 @@ case "$1 $2" in
     exit 0 ;;
   'auth logout') /bin/rm -f "$CLAUDE_CONFIG_DIR/fixture-ready"; exit 0 ;;
 esac
-if [ "$mode" = prompt-boundary ]; then
+if [ "$mode" = prompt-boundary ] || [ "$mode" = scope-http ]; then
   capture=catalog-arguments
   for argument in "$@"; do
     case "$argument" in --model=*) capture=model-arguments ;; esac
@@ -762,6 +984,7 @@ read_control_reply() {
 }
 printf '%s\n' '{"type":"control_request","request_id":"mcp-init","request":{"subtype":"mcp_message","server_name":"desen","message":{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","clientInfo":{"name":"fixture","version":"1"},"capabilities":{}}}}}'
 read_control_reply
+printf '%s\n' "$reply" > "$CLAUDE_CONFIG_DIR/mcp-initialize"
 printf '%s\n' '{"type":"control_request","request_id":"mcp-ready","request":{"subtype":"mcp_message","server_name":"desen","message":{"jsonrpc":"2.0","method":"notifications/initialized"}}}'
 read_control_reply
 printf '%s\n' '{"type":"control_request","request_id":"mcp-list","request":{"subtype":"mcp_message","server_name":"desen","message":{"jsonrpc":"2.0","id":2,"method":"tools/list"}}}'
@@ -770,7 +993,7 @@ printf '%s\n' "$reply" > "$CLAUDE_CONFIG_DIR/tool-schema"
 ready=true
 if [ -n "$status_id" ]; then reply_status; fi
 IFS= read -r user || exit 0
-if [ "$mode" = prompt-boundary ]; then
+if [ "$mode" = prompt-boundary ] || [ "$mode" = scope-http ]; then
   printf '%s\n' "$user" > "$CLAUDE_CONFIG_DIR/user-request"
 fi
 : > "$CLAUDE_CONFIG_DIR/generation-started"
@@ -795,7 +1018,22 @@ case "$mode" in
     while IFS= read -r ignored; do :; done
     exit 0 ;;
 esac
+if [ "$mode" = scope-open ] || [ "$mode" = scope-http ]; then
+  printf '%s\n' '{"type":"control_request","request_id":"open-existing","request":{"subtype":"mcp_message","server_name":"desen","message":{"jsonrpc":"2.0","id":"open-1","method":"tools/call","params":{"name":"desen_authoring","arguments":{"request":{"api":1,"method":"open","files":{"package.dsn":"desen 1"},"scope":{"mode":"existing"}}}}}}}'
+  IFS= read -r reply || exit 1
+  printf '%s\n' "$reply" > "$CLAUDE_CONFIG_DIR/open-existing-response"
+  printf '%s\n' '{"type":"control_request","request_id":"open-unscoped","request":{"subtype":"mcp_message","server_name":"desen","message":{"jsonrpc":"2.0","id":"open-2","method":"tools/call","params":{"name":"desen_authoring","arguments":{"request":{"api":1,"method":"open","files":{"package.dsn":"desen 1"}}}}}}}'
+  IFS= read -r reply || exit 1
+  printf '%s\n' "$reply" > "$CLAUDE_CONFIG_DIR/open-unscoped-response"
+fi
 request='{"api":1,"method":"apply","expected_revision":"2","commands":[{"op":"set","target":"pages/home.dsn#home@content.text.value","value":"After"}]}'
+if [ "$mode" = scope-http ]; then
+  outside='{"api":1,"method":"apply","expected_revision":"2","commands":[{"op":"set","target":"pages/home.dsn#home@layout.flow","value":{"$desen":"vertical"}}]}'
+  printf '{"type":"control_request","request_id":"edit-outside","request":{"subtype":"mcp_message","server_name":"desen","message":{"jsonrpc":"2.0","id":"outside","method":"tools/call","params":{"name":"desen_authoring","arguments":{"request":%s}}}}}\n' "$outside"
+  IFS= read -r reply || exit 1
+  printf '%s\n' "$reply" > "$CLAUDE_CONFIG_DIR/outside-response"
+  request='{"api":1,"method":"apply","expected_revision":"2","commands":[{"op":"set","target":"pages/home.dsn#home/label@content.text.value","value":"After"}]}'
+fi
 if [ "$mode" = unsafe-id ]; then request='{"api":1,"id":1.0000000000000001,"method":"apply","expected_revision":"2","commands":[{"op":"set","target":"pages/home.dsn#home@content.text.value","value":"After"}]}'; fi
 printf '{"type":"control_request","request_id":"edit-one","request":{"subtype":"mcp_message","server_name":"desen","message":{"jsonrpc":"2.0","id":"rpc-😀","method":"tools/call","params":{"name":"desen_authoring","arguments":{"request":%s}}}}}\n' "$request"
 IFS= read -r reply || exit 1

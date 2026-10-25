@@ -329,10 +329,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "desen-agent"
+version = "0.3.0"
+dependencies = [
+ "desen-core",
+]
+
+[[package]]
 name = "desen-app-server"
 version = "0.4.0"
 dependencies = [
  "argon2",
+ "desen-agent",
  "desen-core",
  "desen-registry",
  "desen-store",

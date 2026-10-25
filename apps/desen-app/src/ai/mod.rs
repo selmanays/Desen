@@ -26,6 +26,7 @@ use std::sync::{
 };
 use std::time::Instant;
 
+use desen_core::authoring::WorkScope;
 use desen_core::base::json::Json;
 
 pub use lease::EditorLease;
@@ -135,6 +136,9 @@ pub struct Start {
     pub files: Json,
     pub page: Option<String>,
     pub selection: Option<String>,
+    /// The work's mode and roots, read by core's own scope reader. The worker
+    /// opens the private Session with it before the model's turn.
+    pub scope: WorkScope,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -588,6 +592,7 @@ fn start_bytes(request: &Start) -> usize {
         ("files", request.files.to_text().len()),
         ("page", request.page.as_deref().map_or(4, string_bytes)),
         ("selection", request.selection.as_deref().map_or(4, string_bytes)),
+        ("scope", desen_agent::context::scope_json(&request.scope).to_text().len()),
     ])
 }
 

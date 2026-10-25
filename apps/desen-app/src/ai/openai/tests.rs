@@ -651,6 +651,8 @@ fn real_adapter_uses_catalog_and_continues_stateless_tool_rounds_until_positive_
             model: "listed-model",
             prompt: "Make a design",
             snapshot: &snapshot,
+            scope: desen_agent::context::scope(desen_core::authoring::ScopeMode::Existing, Vec::new())
+                .unwrap(),
             authoring_revision: "1",
             cancelled: cancel.clone(),
             auth_cancelled: Arc::new(AtomicBool::new(false)),
@@ -761,6 +763,8 @@ fn streamed_tool_requests_reject_lossy_numeric_ids_before_the_worker_can_execute
                 model: "listed-model",
                 prompt: "Make a design",
                 snapshot: &snapshot,
+                scope: desen_agent::context::scope(desen_core::authoring::ScopeMode::Existing, Vec::new())
+                    .unwrap(),
                 authoring_revision: "1",
                 cancelled: Arc::new(AtomicBool::new(false)),
                 auth_cancelled: Arc::new(AtomicBool::new(false)),
@@ -811,6 +815,7 @@ fn try_begin_stream(fixture: &Fixture, connection: &str) -> Result<Box<dyn Trans
         model: "listed-model",
         prompt: "Make a design",
         snapshot: &snapshot,
+        scope: desen_agent::context::scope(desen_core::authoring::ScopeMode::Existing, Vec::new()).unwrap(),
         authoring_revision: "1",
         cancelled: Arc::new(AtomicBool::new(false)),
         auth_cancelled: Arc::new(AtomicBool::new(false)),
@@ -2217,6 +2222,7 @@ fn usage_job(fixture: &Fixture, connection: &str) -> Json {
         ]),
         page: Some("pages/home.dsn".into()),
         selection: Some("pages/home.dsn#home".into()),
+        scope: desen_agent::context::scope(desen_core::authoring::ScopeMode::Existing, Vec::new()).unwrap(),
     };
     let queued = jobs.start(&scope, request, &mut *transport).unwrap();
     let status = jobs.run(&scope, &queued.id, "human-1", &mut *transport).unwrap();

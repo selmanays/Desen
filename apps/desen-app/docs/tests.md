@@ -48,6 +48,12 @@ App workspace testleri kendi kapısında release profilde çalışır; aynı uzu
 
 Kilit için `python3 -B scripts/bootstrap-sdk.py --verify` kullanılır; büyük JSON dosyasının tamamı agent bağlamına alınmaz. 21 Ekim'de kendi tam kapısı çıkış `0` ve `check: ok` ile bitti; release kabulünde 14 script, 6 source ve 143 web testi geçti. [Tarihli sonuç](archive/source-architecture-2026-10-21.md#son-bağımsız-kapı-ve-normal-ürün-runtimeı) kabul testinin CLI'ını, ayrı normal ürün build'ini ve gerçek runtime denemesini ayırır; önceki export veya eski kök kapı sonuçları bu başarıya taşınmaz.
 
+## 25 Ekim ortak agent hattı — dar kapsam
+
+Dört lib ve bir HTTP regresyonu güncel SDK 0.3.0 üzerinde geçti: paylaşılan rehber/araç, engelleyici review ile öneri reddi, host’un seçimini gerçek Claude MCP Session’ına bağlaması ve aynı Session’da kapsam içi edit. Yeni gerçek zincir testi WorkScope’u elle kurmaz; HTTP mode/roots girişinden başlar ve modelin aldığı Work bağlamını da denetler.
+
+Taban makbuzları ayrıdır: review testi gerçek literal-spread kabul hatasında; rehber testi eksik ortak politika satırında; eski MCP testi ret-kodu sınırında; HTTP ve yeni uçtan uca testler henüz desteklenmeyen mode/roots nedeniyle 400→201 assertion’ında düştü. Sonraki scope/replay dallarına tabanda ulaşıldığı iddia edilmez. Ham loglar ve pinli harnessler artifacts/claude-agent-token-handoff/codex-takeover/s8 devir kaydında tutulur. Bu dar GREEN tam App kapısı, gerçek sağlayıcı veya insan kabulü değildir. Aynı kaynakta geniş backend koşusu 111 lib + 59 entegrasyon = 170 test, 0 hata ile geçti; 204 App girdisi önce/sonra eşittir ([backend makbuzu](../artifacts/ai-design-migration/shared-agent-s8/backend-1/receipt.json)). SDK verify ayrıca kurulu içeriği doğruladı.
+
 ## 23 Ekim hesap kotası — 0.4.0
 
 Yeni üç authenticated HTTP, beş provider ve iki kota UI testi eski üretimde assertion ile düştü; DTO/default seam bazının sınırı ve pinler [kota backend kanıtında](../artifacts/ai-design-migration/ai-account-quotas-backend-1/red.json) açıktır. Yeni backend 163/163, fmt/clippy/SDK; kota UI 19/19 geçti. Genel Layers Add için aynı yeni test eski/yalnız setter kaynaklarında red, tam DSN’de green; dört mevcut Add ve 19 AI testiyle 24/24 geçti ([üçlü karşıkanıt](../artifacts/ai-design-migration/layer-add-example-context-1/manifest.json)).

@@ -11,7 +11,10 @@ use super::{ChatGpt, Failure, FailureKind, Json, Provider, Transport, fail, obje
 use crate::ai::{EditorLease, Generation, ProviderEvent};
 
 const NAMESPACE: &str = "desen";
-const TOOL: &str = "desen_authoring";
+const TOOL: &str = desen_agent::tool::NAME;
+/// How this transport frames the shared tool's input.
+const RAW_INPUT: &str =
+    "The tool input is one complete raw API v1 JSON request object, without a wrapper or code fence.";
 
 struct Cancellation {
     job: Arc<AtomicBool>,
@@ -301,12 +304,7 @@ impl Stream {
                         Json::Array(vec![object(vec![
                             ("type", text("custom")),
                             ("name", text(TOOL)),
-                            (
-                                "description",
-                                text(
-                                    "Call the already-open Desen authoring Session with one complete raw API v1 JSON request object, without a wrapper or code fence. Read capabilities and inspect; edit through existing commands or typed builders and apply the resulting proposal.",
-                                ),
-                            ),
+                            ("description", text(&crate::ai::guidance::tool_description(RAW_INPUT))),
                             ("format", object(vec![("type", text("text"))])),
                         ])]),
                     ),
@@ -665,6 +663,7 @@ impl Transport for Stream {
         {
             return Err(fail(FailureKind::InvalidState));
         }
+        let context = generation.context();
         self.cancellation = Some(Cancellation {
             job: generation.cancelled,
             auth: generation.auth_cancelled,
@@ -676,8 +675,6 @@ impl Transport for Stream {
             crate::ai::guidance::instructions()?,
             generation.authoring_revision
         );
-        let context =
-            object(vec![("prompt", text(generation.prompt)), ("snapshot", generation.snapshot.clone())]);
         self.input.push(object(vec![("role", text("user")), ("content", text(&context.to_text()))]));
         let result = self.send();
         if result.as_ref().is_err_and(|failure| failure.kind == FailureKind::ResourceLimit) {

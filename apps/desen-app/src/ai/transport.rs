@@ -60,6 +60,8 @@ pub struct Generation<'a> {
     pub model: &'a str,
     pub prompt: &'a str,
     pub snapshot: &'a Json,
+    /// The same host-selected scope with which the private Session opened.
+    pub scope: desen_core::authoring::WorkScope,
     /// The real private authoring Session revision for tool requests; distinct
     /// from the live editor revision that guards the eventual human Apply.
     pub authoring_revision: &'a str,
@@ -70,6 +72,26 @@ pub struct Generation<'a> {
 }
 
 impl Generation<'_> {
+    pub(crate) fn context(&self) -> Json {
+        let selected = |name| match self.snapshot.get(name) {
+            Some(Json::String(value)) => Some(value.as_str()),
+            _ => None,
+        };
+        let work = desen_agent::context::Work {
+            scope: &self.scope,
+            page: selected("page"),
+            selection: selected("selection"),
+            request: self.prompt,
+            opened: true,
+        };
+        Json::Object(vec![
+            ("prompt".into(), Json::String(self.prompt.into())),
+            ("work".into(), Json::String(work.message())),
+            ("authoring_revision".into(), Json::String(self.authoring_revision.into())),
+            ("snapshot".into(), self.snapshot.clone()),
+        ])
+    }
+
     pub fn is_cancelled(&self) -> bool {
         self.cancelled.load(Ordering::Acquire)
             || self.auth_cancelled.load(Ordering::Acquire)

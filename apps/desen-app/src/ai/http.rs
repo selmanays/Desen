@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, atomic::AtomicBool};
 use std::time::{Duration, Instant};
 
+use desen_core::authoring::{ScopeMode, WorkScope};
 use desen_core::base::{base64, json::Json};
 
 use super::{Failure, FailureKind, Jobs, Limits, Phase, Provider, Scope, Start, Status, Transport};
@@ -231,7 +232,7 @@ impl Backend {
             let input = crate::body(
                 request,
                 &["editor", "connection", "model", "prompt", "revision", "files"],
-                &["page", "selection"],
+                &["page", "selection", "mode", "roots"],
             )?;
             let scope = self
                 .editors
@@ -245,6 +246,7 @@ impl Backend {
                 files: authoring_files(input.get("files").unwrap_or(&Json::Null))?,
                 page: crate::optional_text(&input, "page")?.map(str::to_owned),
                 selection: crate::optional_text(&input, "selection")?.map(str::to_owned),
+                scope: work_scope(&input)?,
             };
             let connection = start.connection.clone();
             let revision = start.live_revision.clone();
@@ -390,6 +392,31 @@ fn login_json(login: super::accounts::Login) -> Json {
         ("connection", login.connection.as_deref().map_or(Json::Null, text)),
         ("failure", login.failure.map_or(Json::Null, failure_json)),
     ])
+}
+
+/// The work scope of a design start: `mode` (`new`, `existing` or
+/// `selection`; `existing`, the whole package, when absent) and its `roots`,
+/// read by core's own scope reader with its defaults and refusals.
+fn work_scope(input: &Json) -> Result<WorkScope, Reply> {
+    let mode = match crate::optional_text(input, "mode")? {
+        None => ScopeMode::Existing,
+        Some(label) => ScopeMode::ALL
+            .into_iter()
+            .find(|mode| mode.label() == label)
+            .ok_or_else(|| Reply::error(400, "mode must be new, existing or selection"))?,
+    };
+    let roots = match input.get("roots") {
+        None | Some(Json::Null) => Vec::new(),
+        Some(Json::Array(roots)) => roots
+            .iter()
+            .map(|root| match root {
+                Json::String(root) => Ok(root.clone()),
+                _ => Err(Reply::error(400, "roots must be text")),
+            })
+            .collect::<Result<_, _>>()?,
+        Some(_) => return Err(Reply::error(400, "roots must be a list of text")),
+    };
+    desen_agent::context::scope(mode, roots).map_err(|_| Reply::error(400, "invalid work scope"))
 }
 
 /// Reuse the App's bounded PackageFiles decoder, while preserving the supplied
