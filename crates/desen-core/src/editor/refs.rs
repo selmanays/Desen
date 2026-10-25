@@ -76,6 +76,7 @@ fn map_children(node: &Node, g: &mut dyn FnMut(&Value) -> Value) -> Node {
         | Node::TToken { .. } => node.clone(),
         Node::Thing { name, keys } => Node::Thing { name: name.clone(), keys: map_all(keys, g) },
         Node::ThingId { id } => Node::ThingId { id: g(id) },
+        Node::VariablePart { variable, path } => Node::VariablePart { variable: g(variable), path: g(path) },
         Node::Call { function, args } => Node::Call { function: function.clone(), args: map_all(args, g) },
         Node::MemberCall { member, args } => {
             Node::MemberCall { member: member.clone(), args: map_named(args, g) }

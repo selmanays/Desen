@@ -9,6 +9,7 @@
 //! evaluated: the build could not tell whether it fails, so it gives no
 //! D2605 and its result is unknown (docs/mvp-subset.md, Diagnostics).
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use super::env::PackageTypes;
@@ -20,6 +21,19 @@ use crate::value::Value;
 
 /// Steps a constant call may take before the checker gives up on it.
 const STEP_BUDGET: u64 = 100_000;
+
+#[derive(Default)]
+pub(super) struct Budget(Cell<u64>);
+
+impl Budget {
+    pub(super) fn step(&self, cost: u64) -> EvalResult<()> {
+        self.0.set(self.0.get().saturating_add(cost));
+        if self.0.get() > STEP_BUDGET {
+            return Err(EvalError::new("R7201", "The constant takes too many steps."));
+        }
+        Ok(())
+    }
+}
 
 /// What evaluating a constant call gave.
 pub(crate) enum Outcome {
@@ -33,17 +47,20 @@ pub(crate) enum Outcome {
 
 /// An environment with no site: a constant reads no name, thing, event or
 /// clock, so each of those is an error that makes the call unknown.
-struct ConstEnv<'t> {
+type VariableReader<'r> = &'r mut dyn FnMut(&str, &str) -> EvalResult<Value>;
+
+struct ConstEnv<'t, 'r, 'b> {
     types: &'t PackageTypes,
     statics: &'t Statics,
-    steps: u64,
+    budget: &'b Budget,
+    variables: Option<VariableReader<'r>>,
 }
 
 fn not_constant() -> EvalError {
     EvalError::new("D2605", "Not a constant.")
 }
 
-impl Env for ConstEnv<'_> {
+impl Env for ConstEnv<'_, '_, '_> {
     fn var(&mut self, _: &str) -> EvalResult<Value> {
         Err(not_constant())
     }
@@ -72,8 +89,11 @@ impl Env for ConstEnv<'_> {
         Err(not_constant())
     }
 
-    fn variable(&mut self, _: &str, _: &str) -> EvalResult<Value> {
-        Err(not_constant())
+    fn variable(&mut self, collection: &str, entry: &str) -> EvalResult<Value> {
+        match self.variables.as_mut() {
+            Some(read) => read(collection, entry),
+            None => Err(not_constant()),
+        }
     }
 
     fn capability(&mut self, _: &Value, _: &[Rc<str>]) -> EvalResult<(Value, usize)> {
@@ -131,11 +151,7 @@ impl Env for ConstEnv<'_> {
     }
 
     fn step(&mut self, cost: u64) -> EvalResult<()> {
-        self.steps = self.steps.saturating_add(cost);
-        if self.steps > STEP_BUDGET {
-            return Err(EvalError::new("R7201", "The constant call takes too many steps."));
-        }
-        Ok(())
+        self.budget.step(cost)
     }
 }
 
@@ -160,10 +176,30 @@ fn unimplemented(value: &Value) -> bool {
 
 /// Evaluates a constant call with the facts recorded about its nodes.
 pub(crate) fn evaluate_constant(call: &Value, types: &PackageTypes, statics: &Statics) -> Outcome {
+    evaluate_with(call, types, statics, None, &Budget::default())
+}
+
+pub(super) fn evaluate_tokens(
+    call: &Value,
+    types: &PackageTypes,
+    statics: &Statics,
+    variables: &mut dyn FnMut(&str, &str) -> EvalResult<Value>,
+    budget: &Budget,
+) -> Outcome {
+    evaluate_with(call, types, statics, Some(variables), budget)
+}
+
+fn evaluate_with(
+    call: &Value,
+    types: &PackageTypes,
+    statics: &Statics,
+    variables: Option<VariableReader<'_>>,
+    budget: &Budget,
+) -> Outcome {
     if unimplemented(call) {
         return Outcome::Unknown;
     }
-    let mut env = ConstEnv { types, statics, steps: 0 };
+    let mut env = ConstEnv { types, statics, budget, variables };
     let mut locals = Locals::new();
     match evaluate(call, &mut locals, &mut env) {
         Ok(value) => Outcome::Value(value),

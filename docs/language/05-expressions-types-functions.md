@@ -281,7 +281,7 @@ Değer beklenen tipe atanabilir değilse D2406'dır. Optional bir değer optiona
 
 ### 3.9 Token'lar
 
-1. **Tip.** `var(c.e)`'nin tipi, c collection'ının bildirdiği T tipidir ([02-package](02-package.md) §8.2). Bir token'ın tipi budur. Referansın belgede saklanması, çözümü ve mode seçimi [04-state-data-contract](04-state-data-contract.md)'tedir.
+1. **Tip.** `var(c.e)`'nin tipi, c collection'ının bildirdiği T tipidir; `var(c.e, path)`'in tipi T üzerinde path'in seçtiği alt tiptir (§6.8) ([02-package](02-package.md) §8.2). Bir token'ın tipi budur. Referansın belgede saklanması, çözümü ve mode seçimi [04-state-data-contract](04-state-data-contract.md)'tedir.
 2. **Literal ya da token.** Bir konum `var(c.e)`'yi T o konumun beklenen tipine atanabildiğinde (§3.7) kabul eder. Ayrı bir kural yoktur: color, length, number, duration, angle, font ve composite tipli her property hem literal'i hem token'ı alır ([../tokens.md](../tokens.md)). Tek istisna strict bir collection'ın kapsadığı satırdır: orada değer o collection'ların token'larından gelir (D2210, [02-package](02-package.md) §8.10).
 3. **Tip güvenliği.** Color bekleyen bir property'ye length token'ı vermek D2406'dır. `number` bir `length`'e atanabilir, tersi atanamaz.
 4. **Composite token'lar.** Composite token record tipli bir token'dır ([02-package](02-package.md) §8.6). Bir composite group'a verilir ve group'un composite type'ına sıradan record kurallarıyla (§3.7 madde 7) atanabilir olmalıdır (D2406). Hangi group'ların composite olduğu, composite type'ları ve değerin çocuklara nasıl dağıldığı [schema/00-model](schema/00-model.md) §7.3'tedir.
@@ -585,6 +585,8 @@ Bir hole (`?`) bulunduğu konumun beklenen tipini alır; beklenen tip yoksa tipi
 1. `var(c.p)` c collection'ının path'i p olan entry'sini okur ([02-package](02-package.md) §8.4). Bilinmeyen bir collection ya da entry path D1104'tür. Language 1'de bir package sadece kendi collection'larını okur; `var()` package öneki almaz (D0102, [01-syntax](01-syntax.md) §6.10).
 2. Tipi c'nin bildirdiği tiptir (§3.9).
 3. Değer ifadenin owner'ının (§1) etkin mode'unda çözülür. Çözüm ve belgede saklanma [04-state-data-contract](04-state-data-contract.md)'tedir. Okuma reaktiftir.
+4. **Alt değer.** `var(c.e, path)` aynı token çözümünden sonra literal datapath'i yürür: list'te sayısal indeks, record'da bildirilmiş text alanı, map'te text key. Boş path bütün değerdir. Her adım bildirilen tipte bulunmalı ve hedef erişilebilir her mode'da gerçekten var olmalıdır (D2506); gerçek bir `none` leaf, olmayan hedef değildir ve yalnız kendi optional tipiyle taşınır. Bir variables mode satırında aynı axis'in seçimi korunur, farklı axis'lerin erişilebilir seçimleri denetlenir. Named tipler açılır; raw record'un bildirilmeyen ekstra alanı okunamaz.
+5. Alt değer de `var()` içeren bir sabittir (§5.9); `get(var(c.e, path), ...)` sabit çağrı yasağını aşamaz. Statik çözüm, bütün mode dalları ve iç alias değerlendirmeleri için mevcut sabit değerlendirme iş bütçesini paylaşır. Bütçe içinde hedefin varlığı doğrulanamıyorsa D2506 verilir; boş başarılı değer kümesi varsayılmaz. Collection provenance'ı korunur, `var(c)` tipinin bütün T anlamı değişmez.
 
 ### 6.9 Capability okumaları
 

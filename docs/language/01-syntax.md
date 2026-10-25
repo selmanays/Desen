@@ -611,7 +611,7 @@ text       = TEXT | TEXT-HEAD expr { TEXT-MID expr } TEXT-TAIL ;
 3. **Pattern'lerde** built-in type adı olan küçük harfli bir kelime bir type testidir; diğer küçük harfli kelimeler symbol'dür. `none` literal'dir. Generic bir ad (`list`, `map`, `source`, `handle`, `stream`) pattern'de type argument'ı almaz ve her element type'ına uyar.
 4. **Function çağrıları** sadece konumsal argument alır. Bir function çağrısında `NAME ":"` D0108'dir.
 5. **Lambda'lar** sadece bir function çağrısının doğrudan argument'ı olarak yazılır (§7.9).
-6. **`var(…)`** tam olarak bir collection adı, `.` ve bir entry path'i alır (§6.5): `var(space.4)`, `var(color.brand.primary)`, `var(space.inset.2)`. Başka her biçim, bir `alias::` öneki dahil, D0102'dir. Type'ı ve atanabilirliği [05-expressions-types-functions.md](05-expressions-types-functions.md) §3.9'da, saklanması ve çözümlenmesi [04-state-data-contract.md](04-state-data-contract.md) §7'dedir.
+6. **`var(…)`** bir collection adı, `.` ve bir entry path'i alır (§6.5); isteğe bağlı ikinci argument literal datapath list'idir: `var(shadows.stack, [0])`, `var(type.body, ["size"])`. Datapath yalnız text ve sonlu, negatif olmayan tam sayılardan oluşur; expression alamaz. Tek argument örnekleri: `var(space.4)`, `var(color.brand.primary)`, `var(space.inset.2)`. Başka her biçim, bir `alias::` öneki dahil, D0102'dir. Type'ı ve atanabilirliği [05-expressions-types-functions.md](05-expressions-types-functions.md) §3.9'da, saklanması ve çözümlenmesi [04-state-data-contract.md](04-state-data-contract.md) §7'dedir.
 
 ```
 geometry.size.height: match $size { sm: 28, md: 36, lg: 44 }

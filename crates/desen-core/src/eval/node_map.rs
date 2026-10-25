@@ -82,6 +82,9 @@ pub fn node_fields(node: &Node) -> Record {
         Node::Variable { collection, entry } => {
             fields.extend([("collection", text(collection)), ("entry", text(entry))])
         }
+        Node::VariablePart { variable, path } => {
+            fields.extend([("variable", variable.clone()), ("path", path.clone())])
+        }
         Node::Qualified { package, name } => {
             fields.extend([("package", text(package)), ("name", text(name))])
         }
@@ -360,6 +363,16 @@ pub fn node_from_fields(op: &str, fields: &Record) -> Result<Node, String> {
         "parent" => Node::Parent,
         "event" => Node::Event,
         "variable" => Node::Variable { collection: r.name("collection")?, entry: r.name("entry")? },
+        "variable-part" => {
+            let variable = r.any("variable")?;
+            let path = r.any("path")?;
+            if !matches!(variable.as_node(), Some(Node::Variable { .. }))
+                || !crate::syntax::node::variable_path(&path)
+            {
+                return Err("A token part needs a variable and a literal data path.".into());
+            }
+            Node::VariablePart { variable, path }
+        }
         "qualified" => Node::Qualified { package: r.name("package")?, name: r.name("name")? },
         "call" => Node::Call { function: r.name("fn")?, args: r.list("args")? },
         "member-call" => Node::MemberCall { member: r.name("member")?, args: r.map("args")? },

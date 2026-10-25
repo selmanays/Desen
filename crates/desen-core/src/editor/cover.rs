@@ -49,9 +49,9 @@ pub(crate) fn single_leaf_line<'a>(thing: &'a Thing, key: &str) -> Option<&'a st
 pub fn constant(value: &Value) -> bool {
     match value.as_node() {
         None => value.is_plain(),
-        Some(Node::Variable { .. }) => true,
+        Some(Node::Variable { .. } | Node::VariablePart { .. }) => true,
         Some(Node::Unary { operator: UnaryOp::Minus, operand }) => {
-            matches!(operand.as_node(), Some(Node::Variable { .. }))
+            matches!(operand.as_node(), Some(Node::Variable { .. } | Node::VariablePart { .. }))
         }
         Some(_) => false,
     }

@@ -706,6 +706,19 @@ impl Printer {
                 check(is_name(collection) && crate::syntax::lexer::is_entry_path(entry))?;
                 self.push(&format!("var({collection}.{entry})"));
             }
+            Node::VariablePart { variable, path } => {
+                let Some(Node::Variable { collection, entry }) = variable.as_node() else {
+                    return Err(Unprintable);
+                };
+                check(
+                    is_name(collection)
+                        && crate::syntax::lexer::is_entry_path(entry)
+                        && crate::syntax::node::variable_path(path),
+                )?;
+                self.push(&format!("var({collection}.{entry}, "));
+                self.value(path, P_COND, e)?;
+                self.push(")");
+            }
             Node::Qualified { package, name } => {
                 check(is_symbol_name(package) && is_name(name))?;
                 self.push(&format!("{package}::{name}"));

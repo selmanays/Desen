@@ -2068,3 +2068,36 @@ fn diagnostics_carry_runtime_identities_and_source_files() {
     assert_eq!(d.identity.as_deref(), Some("screens/s.dsn#s/x[2]/.inner"));
     assert_eq!(d.task, None, "a read outside a task");
 }
+
+#[test]
+fn variable_part_references_follow_the_same_runtime_mode_and_aliases() {
+    assert!(
+        crate::syntax::parse_value("existence.opacity", "var(series.sizes, [0])").is_ok(),
+        "native token part syntax"
+    );
+    let package = package(
+        "s",
+        &[
+            (
+                "variables/series.dsn",
+                "variables series: list<number>\n  mode scheme: light | dark\n  sizes\n    light: [4, 8]\n    dark: [12]\n",
+            ),
+            (
+                "variables/selected.dsn",
+                "variables selected: number\n  mode scheme: light | dark\n  size\n    light: var(series.sizes, [1])\n    dark: var(series.sizes, [0])\n",
+            ),
+            (
+                "screens/s.dsn",
+                "thing s\n  state.local: { $dark = false }\n  state.mode: { scheme: $dark ? dark : light }\n  content.text.size: var(series.sizes, [0])\n  content.text.tracking: var(selected.size)\n  interaction.pointer.click: toggle $dark\n",
+            ),
+        ],
+    );
+    let mut h = Harness::launch(&package);
+    let s = h.find("screens/s.dsn#s");
+    assert_eq!(h.leaf(s, "content.text.size"), Value::Number(4.0));
+    assert_eq!(h.leaf(s, "content.text.tracking"), Value::Number(8.0));
+    h.click(s);
+    assert_eq!(h.leaf(s, "content.text.size"), Value::Number(12.0));
+    assert_eq!(h.leaf(s, "content.text.tracking"), Value::Number(12.0));
+    assert!(h.diagnostics().is_empty(), "{:?}", h.diagnostics());
+}

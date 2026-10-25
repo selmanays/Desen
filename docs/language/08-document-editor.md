@@ -252,6 +252,7 @@ type Note = { before: list<text>, after: text?, end: list<text> }
 | `thing-id` | `id` | `@{e}` |
 | `self`, `parent`, `event` | — | keyword |
 | `variable` | `collection`, `entry` | `var(c.e)` |
+| `variable-part` | `variable`, `path` | `var(c.e, path)`; `variable` tam bir `variable` node'u, `path` literal datapath list'i |
 | `qualified` | `package`, `name` | `ui::check` |
 | `call` | `fn` (yazıldığı gibi kısa ad), `args: list<any>` | `f(a, b)` |
 | `member-call` | `member`, `args: map<any>` (yazıldığı sırayla) | `messages(sessionId: $s)`, sadece `data.binding` entry'lerinde |

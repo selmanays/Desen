@@ -35,6 +35,10 @@ pub(crate) fn is_constant(value: &Value, calls: bool) -> bool {
         Value::Thing(_) => false,
         Value::Expr(node) => match &**node {
             Node::Qualified { .. } | Node::Variable { .. } => true,
+            Node::VariablePart { variable, path } => {
+                matches!(variable.as_node(), Some(Node::Variable { .. }))
+                    && crate::syntax::node::variable_path(path)
+            }
             Node::List { items } => items.iter().all(|i| is_constant(i, calls)),
             Node::Record { entries } => entries.iter().all(|(_, v)| is_constant(v, calls)),
             Node::Call { function, args } => {
@@ -52,7 +56,7 @@ pub(crate) fn is_constant(value: &Value, calls: bool) -> bool {
 pub(crate) fn has_variable(value: &Value) -> bool {
     match value {
         Value::Expr(node) => match &**node {
-            Node::Variable { .. } => true,
+            Node::Variable { .. } | Node::VariablePart { .. } => true,
             Node::List { items } => items.iter().any(has_variable),
             Node::Record { entries } => entries.iter().any(|(_, v)| has_variable(v)),
             Node::Call { args, .. } => args.iter().any(has_variable),
@@ -512,8 +516,25 @@ impl Checker<'_> {
         }
         // A `var()` meets the ranges in every mode of its collection
         // (schema/00 §13.2 item 2).
-        if let Some(Node::Variable { collection, entry: name }) = value.as_node() {
-            let values = self.variable_values(collection, name);
+        if matches!(value.as_node(), Some(Node::Variable { .. } | Node::VariablePart { .. })) {
+            if ranges.is_empty() {
+                return;
+            }
+            let values = match self.token_values(value) {
+                Ok(values) => values,
+                Err(problem) => {
+                    if problem.invalid_source {
+                        return;
+                    }
+                    let reason = problem.message;
+                    self.report(
+                        "D2108",
+                        format!("The token range cannot be verified: {reason}"),
+                        At::Value(value),
+                    );
+                    return;
+                }
+            };
             for (path, text) in ranges {
                 if let Some(range) = super::formats::parse_range(text)
                     && let Some(problem) =
@@ -521,7 +542,7 @@ impl Checker<'_> {
                 {
                     self.report(
                         "D2108",
-                        format!("`{path}`: `var({collection}.{name})` in some mode: {problem}."),
+                        format!("`{path}`: the token value in some mode: {problem}."),
                         At::Value(value),
                     );
                     break;

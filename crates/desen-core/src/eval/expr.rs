@@ -131,6 +131,23 @@ impl<'a> Eval<'a> {
             Node::Parent => self.env.parent_thing(),
             Node::Event => self.env.event(),
             Node::Variable { collection, entry } => self.env.variable(collection, entry),
+            Node::VariablePart { variable, path } => {
+                if !matches!(variable.as_node(), Some(Node::Variable { .. }))
+                    || !crate::syntax::node::variable_path(path)
+                {
+                    return Err(EvalError::new(
+                        "R7006",
+                        "A token part needs a variable and a literal data path.",
+                    ));
+                }
+                let value = self.value(variable)?;
+                if let Value::List(steps) = path {
+                    self.env.step(steps.len() as u64)?;
+                }
+                crate::syntax::node::variable_part(&value, path)
+                    .cloned()
+                    .ok_or_else(|| EvalError::new("R7002", "The token path names no value."))
+            }
             // Dependencies (`uses`) are not implemented by this build.
             Node::Qualified { package, name } => {
                 Err(EvalError::not_implemented(&format!("The dependency name `{package}::{name}`")))

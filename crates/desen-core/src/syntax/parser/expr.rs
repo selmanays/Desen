@@ -797,7 +797,13 @@ impl Parser<'_> {
     /// `var(collection.entry)` (01 §6.10 item 6).
     fn variable(&mut self) -> PResult<Value> {
         let var = self.bump();
-        let malformed = |p: &Self| p.error("D0102", "`var(…)` takes exactly `collection.entry`.", loc(&var));
+        let malformed = |p: &Self| {
+            p.error(
+                "D0102",
+                "`var(…)` takes `collection.entry` and an optional literal data path.",
+                loc(&var),
+            )
+        };
         if !self.at(Punct::LParen) {
             return Err(malformed(self));
         }
@@ -832,11 +838,22 @@ impl Parser<'_> {
             entry.push('.');
         }
         let entry: Rc<str> = Rc::from(entry.as_str());
+        let variable = expr(Node::Variable { collection, entry });
+        let value = if self.at(Punct::Comma) {
+            self.bump();
+            let path = self.item()?;
+            if !crate::syntax::node::variable_path(&path) {
+                return Err(malformed(self));
+            }
+            expr(Node::VariablePart { variable, path })
+        } else {
+            variable
+        };
         if !self.at(Punct::RParen) {
             return Err(malformed(self));
         }
         self.bump();
-        Ok(expr(Node::Variable { collection, entry }))
+        Ok(value)
     }
 
     /// Call arguments; lambdas only in a function call (01 §7.9).

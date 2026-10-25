@@ -150,6 +150,10 @@ pub enum Node {
         collection: Rc<str>,
         entry: Rc<str>,
     },
+    VariablePart {
+        variable: Value,
+        path: Value,
+    },
     Qualified {
         package: Rc<str>,
         name: Rc<str>,
@@ -386,6 +390,7 @@ impl Node {
             Node::Parent => "parent",
             Node::Event => "event",
             Node::Variable { .. } => "variable",
+            Node::VariablePart { .. } => "variable-part",
             Node::Qualified { .. } => "qualified",
             Node::Call { .. } => "call",
             Node::MemberCall { .. } => "member-call",
@@ -500,4 +505,30 @@ pub fn expr(node: Node) -> Value {
 /// The hole value `{ op: hole }`.
 pub fn hole() -> Value {
     expr(Node::Hole)
+}
+
+/// A native token selector is a literal data path, never a computed expression.
+pub(crate) fn variable_path(path: &Value) -> bool {
+    let Value::List(steps) = path else { return false };
+    steps.iter().all(|step| match step {
+        Value::Text(_) => true,
+        Value::Number(n) => n.is_finite() && *n >= 0.0 && n.fract() == 0.0,
+        _ => false,
+    })
+}
+
+/// Missing is distinct from a real `none` leaf.
+pub(crate) fn variable_part<'a>(mut value: &'a Value, path: &Value) -> Option<&'a Value> {
+    if !variable_path(path) {
+        return None;
+    }
+    let Value::List(steps) = path else { return None };
+    for step in steps.iter() {
+        value = match (value, step) {
+            (Value::Record(fields), Value::Text(key)) => fields.get(key)?,
+            (Value::List(items), Value::Number(n)) if *n < items.len() as f64 => items.get(*n as usize)?,
+            _ => return None,
+        };
+    }
+    Some(value)
 }

@@ -16,6 +16,10 @@ Collection metadata/scope/group outline’ı, scope node’unun set.value seçen
 
 `state_declaration_rename_follows_bindings_and_history_operands` aynı ham test byte'larıyla tabanda declaration hedefinin yokluğunda assertion RED, yeni kaynakta GREEN oldu. Operand, gölgelenme/capture, key sırası, derived state'in kendi kapsamı, örnekler ve genel `run-command` eşitliği sonraki GREEN dallarıdır; her dalın ayrı RED'i iddia edilmez. Checker'ın isteğe bağlı binding snapshot'ı kullanılır; ikinci bir ad çözümleyici yoktur. İlgili editor/checker/history süzgeçlerinde 169 test geçti, 1 test ignored kaldı. Makbuzlar `artifacts/claude-agent-token-handoff/codex-takeover/s6-rename/` altında korunur. Parameter/let/each/source rename'i, App benimsemesi ve son framework kapısı bu dilimin kabulü değildir.
 
+## Native token alt-değer referansı
+
+İki yeni checker/runtime testi aynı son ham byte'larla tabanda `var()` ikinci argument'ının sözdizimi yokluğunda assertion RED oldu. Yeni kaynakta bu ikisi ve geniş koşunun yakaladığı iki mevcut regresyon geçti. Mode seçimi, named/record/map/list tipi, gerçek `none`, eksik hedef, D2209 yasağı, döngü, property/parameter aralığı, 450 adımlık alias ve ortak iş bütçesi sonraki GREEN dallarıdır; ayrı semantik RED iddiası değildir. Shadow codec'in açık iki testi dışında core koşusu 1610 pass / 0 fail / 4 ignored verdi. Bu iki açık test nihai kapıdan çıkarılmayacak; tam framework kabulü henüz yoktur. Makbuzlar `artifacts/claude-agent-token-handoff/codex-takeover/token-parts/` altındadır.
+
 ## Kaynak kapsamı
 
 | Kaynak | Yeni test tanımı | Sınadığı davranış |

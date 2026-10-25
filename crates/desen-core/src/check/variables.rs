@@ -89,6 +89,7 @@ impl<'a> Checker<'a> {
                 self.mode_lines(collection, entry);
                 match &entry.modes {
                     None => {
+                        self.token_modes.clear();
                         self.entry_value(&entry.value, &ty);
                         written.push(Written {
                             file: index,
@@ -104,6 +105,10 @@ impl<'a> Checker<'a> {
                             let identity = format!("{identity}/mode:{}", mode.mode);
                             self.identity = Some(identity.clone());
                             self.line = self.text.find(SpanKind::ModeValue, mode);
+                            self.token_modes.clear();
+                            if let Some(axis) = &collection.axis {
+                                self.token_modes.insert(axis.name.clone(), mode.mode.clone());
+                            }
                             self.entry_value(&mode.value, &ty);
                             written.push(Written {
                                 file: index,
@@ -118,6 +123,7 @@ impl<'a> Checker<'a> {
                 }
             }
         }
+        self.token_modes.clear();
         self.variable_cycles(&entries, &written);
         self.line = None;
         self.identity = None;
@@ -286,9 +292,23 @@ impl<'a> Checker<'a> {
         }
         let Some(text) = &decl.range else { return };
         let Some(range) = parameter_range(text) else { return };
-        let values: Vec<&Value> = match value.as_node() {
-            Some(Node::Variable { collection, entry }) => self.variable_values(collection, entry),
-            _ if value.is_plain() => vec![value],
+        let values: Vec<Value> = match value.as_node() {
+            Some(Node::Variable { .. } | Node::VariablePart { .. }) => match self.token_values(value) {
+                Ok(values) => values,
+                Err(problem) => {
+                    if problem.invalid_source {
+                        return;
+                    }
+                    let reason = problem.message;
+                    self.report(
+                        "D3016",
+                        format!("The parameter's token range cannot be verified: {reason}"),
+                        At::Value(value),
+                    );
+                    return;
+                }
+            },
+            _ if value.is_plain() => vec![value.clone()],
             _ => Vec::new(),
         };
         if let Some(problem) = values.iter().find_map(|v| super::formats::range_error(&range, text, v)) {
@@ -449,39 +469,6 @@ impl<'a> Checker<'a> {
                 }
             }
         }
-    }
-
-    /// The constants `var(collection.entry)` takes in the modes of its
-    /// collection, an alias followed into the entry it names (04 §7.2 item
-    /// 4); an entry met again is not followed.
-    pub(super) fn variable_values(&self, collection: &str, entry: &str) -> Vec<&'a Value> {
-        let Some(model) = self.model else { return Vec::new() };
-        let mut out = Vec::new();
-        let mut seen: Vec<(Rc<str>, Rc<str>)> = Vec::new();
-        let mut stack: Vec<(Rc<str>, Rc<str>)> = vec![(Rc::from(collection), Rc::from(entry))];
-        while let Some((c, e)) = stack.pop() {
-            if seen.contains(&(c.clone(), e.clone())) {
-                continue;
-            }
-            seen.push((c.clone(), e.clone()));
-            let Some(found) = model.collection(&c).and_then(|c| c.entries.iter().find(|x| *x.name == *e))
-            else {
-                continue;
-            };
-            let values: Vec<&'a Value> = match &found.modes {
-                None => vec![&found.value],
-                Some(modes) => modes.iter().map(|m| &m.value).collect(),
-            };
-            for value in values {
-                match value.as_node() {
-                    Some(Node::Variable { collection, entry }) => {
-                        stack.push((collection.clone(), entry.clone()))
-                    }
-                    _ => out.push(value),
-                }
-            }
-        }
-        out
     }
 }
 

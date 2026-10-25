@@ -2916,3 +2916,159 @@ input.caret.color
 input.caret.width
 data.pagination.threshold
 ";
+
+#[test]
+fn variable_part_references_preserve_declared_types_modes_and_policy() {
+    let source = "var(palette.values, [0, \"color\"])";
+    let parsed = crate::syntax::parse_value("existence.opacity", source).expect("native token part syntax");
+    assert_eq!(crate::syntax::printer::inline_text(&parsed).as_deref(), Some(source));
+    let node = parsed.as_node().unwrap();
+    let fields = crate::eval::node_map::node_fields(node);
+    assert_eq!(crate::eval::node_map::node_from_fields(node.op(), &fields).unwrap(), *node);
+    for bad in ["var(c.e, $path)", "var(c.e, [true])", "var(c.e, [-1])", "var(c.e, [0.5])"] {
+        assert!(crate::syntax::parse_value("existence.opacity", bad).is_err(), "{bad}");
+    }
+    let series = (
+        "variables/series.dsn",
+        "variables series: list<number>\n  mode scheme: light | dark\n  sizes\n    light: [4, 8]\n    dark: [12]\n",
+    );
+    let selected = (
+        "variables/selected.dsn",
+        "variables selected: number\n  mode scheme: light | dark\n  size\n    light: var(series.sizes, [1])\n    dark: var(series.sizes, [0])\n",
+    );
+    clean(&[HOME, series, selected]);
+    assert!(crate::syntax::parse_value("value", "var(series.sizes, [4294967296])").is_ok());
+    expect(
+        "D2506",
+        &[
+            HOME,
+            series,
+            (
+                "variables/selected.dsn",
+                "variables selected: number\n  size: var(series.sizes, [4294967296])\n",
+            ),
+        ],
+    );
+    clean(&[
+        HOME,
+        ("variables/mapping.dsn", "variables mapping: map<number>\n  value: { x: 4 }\n"),
+        ("variables/selected.dsn", "variables selected: number\n  size: var(mapping.value, [\"x\"])\n"),
+    ]);
+
+    expect(
+        "D2506",
+        &[
+            HOME,
+            series,
+            ("variables/selected.dsn", "variables selected: number\n  size: var(series.sizes, [1])\n"),
+        ],
+    );
+    expect(
+        "D2209",
+        &[
+            HOME,
+            series,
+            (
+                "variables/selected.dsn",
+                "variables selected: number\n  size: get(var(series.sizes, [0]), [])\n",
+            ),
+        ],
+    );
+    expect(
+        "D2506",
+        &[
+            HOME,
+            ("variables/record.dsn", "variables record: { a: number }\n  value: { a: 1, hidden: 2 }\n"),
+            (
+                "variables/selected.dsn",
+                "variables selected: number\n  size: var(record.value, [\"hidden\"])\n",
+            ),
+        ],
+    );
+    let optional =
+        ("variables/record.dsn", "variables record: { maybe: number? }\n  value: { maybe: none }\n");
+    clean(&[
+        HOME,
+        optional,
+        ("variables/selected.dsn", "variables selected: number?\n  size: var(record.value, [\"maybe\"])\n"),
+    ]);
+    expect(
+        "D2506",
+        &[
+            HOME,
+            optional,
+            (
+                "variables/selected.dsn",
+                "variables selected: number\n  size: var(record.value, [\"maybe\", 0])\n",
+            ),
+        ],
+    );
+    let alpha = ("variables/alpha.dsn", "variables alpha: list<number>\n  values: [0.5, 2]\n");
+    expect("D2108", &[alpha, ("screens/home.dsn", &home("  existence.opacity: var(alpha.values, [1])\n"))]);
+    clean(&[
+        HOME,
+        ("variables/series.dsn", "variables series: list<number>\n  sizes: reverse([1, 2])\n"),
+        ("variables/selected.dsn", "variables selected: number\n  size: var(series.sizes, [0])\n"),
+    ]);
+    expect(
+        "D2201",
+        &[
+            HOME,
+            ("variables/series.dsn", "variables series: list<number>\n  sizes: [var(selected.size)]\n"),
+            ("variables/selected.dsn", "variables selected: number\n  size: var(series.sizes, [0])\n"),
+        ],
+    );
+    let mut aliases = "variables alpha: number\n  n0: 2\n".to_string();
+    for i in 1..=450 {
+        aliases.push_str(&format!("  n{i}: var(alpha.n{})\n", i - 1));
+    }
+    expect(
+        "D2108",
+        &[
+            ("variables/alpha.dsn", &aliases),
+            ("screens/home.dsn", &home("  existence.opacity: var(alpha.n450)\n")),
+        ],
+    );
+    clean(&[
+        ("variables/alpha.dsn", &aliases.replace("n0: 2", "n0: 0.5")),
+        ("screens/home.dsn", &home("  existence.opacity: var(alpha.n450)\n")),
+    ]);
+    let mut files =
+        vec![("screens/home.dsn".to_string(), home("  content.text.size: var(bundle.all, [\"a0\"])\n"))];
+    let mut record = String::new();
+    for i in 0..14 {
+        files.push((
+            format!("variables/c{i}.dsn"),
+            format!("variables c{i}: number\n  mode axis{i}: one | two\n  item\n    one: 1\n    two: 2\n"),
+        ));
+        if i > 0 {
+            record.push_str(", ");
+        }
+        record.push_str(&format!("a{i}: var(c{i}.item)"));
+    }
+    let ty = (0..14).map(|i| format!("a{i}: number")).collect::<Vec<_>>().join(", ");
+    files.push((
+        "variables/bundle.dsn".to_string(),
+        format!("variables bundle: {{ {ty} }}\n  all: {{ {record} }}\n"),
+    ));
+    let borrowed = files.iter().map(|(p, s)| (p.as_str(), s.as_str())).collect::<Vec<_>>();
+    expect("D2506", &borrowed);
+    let types = ("types.dsn", "type Bundle = { items: list<number> }\n");
+    clean(&[
+        HOME,
+        types,
+        ("variables/record.dsn", "variables record: Bundle\n  value: { items: [3] }\n"),
+        ("variables/selected.dsn", "variables selected: number\n  size: var(record.value, [\"items\", 0])\n"),
+    ]);
+    expect(
+        "D3016",
+        &[
+            alpha,
+            ("screens/home.dsn", &home("  structure.instance: control\n  value: var(alpha.values, [1])\n")),
+            (
+                "templates/control.dsn",
+                "thing control\n  structure.template: true\n  structure.parameters: { $value: number range \"0..1\" }\n",
+            ),
+        ],
+    );
+}

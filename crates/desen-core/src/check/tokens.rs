@@ -65,6 +65,7 @@ pub(crate) fn sourced(value: &Value, allowed: &dyn Fn(&str) -> bool, limited: &d
         Value::None => true,
         Value::Expr(node) => match &**node {
             Node::Variable { collection, .. } => allowed(collection),
+            Node::VariablePart { variable, .. } => sourced(variable, allowed, limited),
             Node::Unary { operator: UnaryOp::Minus, operand } => sourced(operand, allowed, limited),
             Node::Cond { then, otherwise, .. } => {
                 sourced(then, allowed, limited) && sourced(otherwise, allowed, limited)

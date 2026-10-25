@@ -185,6 +185,7 @@ pub(crate) fn node_buffers(node: &Node, name: &mut dyn FnMut(&Rc<str>) -> usize)
         | Node::Wild
         | Node::Hole
         | Node::ThingId { .. }
+        | Node::VariablePart { .. }
         | Node::Index { .. }
         | Node::Unary { .. }
         | Node::Binary { .. }
@@ -303,6 +304,10 @@ pub(crate) fn for_each_child(node: &Node, f: &mut dyn FnMut(&Value)) {
         Node::Apply { target, args } => {
             f(target);
             args.iter().for_each(f);
+        }
+        Node::VariablePart { variable, path } => {
+            f(variable);
+            f(path);
         }
         Node::Index { target, index } => {
             f(target);
@@ -476,6 +481,7 @@ fn normalize_node(node: &Node) -> Value {
     let node = match node {
         Node::Thing { name, keys } => Node::Thing { name: name.clone(), keys: norm_all(keys) },
         Node::ThingId { id } => Node::ThingId { id: n(id) },
+        Node::VariablePart { variable, path } => Node::VariablePart { variable: n(variable), path: n(path) },
         Node::Call { function, args } => Node::Call { function: function.clone(), args: norm_all(args) },
         Node::MemberCall { member, args } => Node::MemberCall {
             member: member.clone(),

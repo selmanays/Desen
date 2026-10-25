@@ -167,6 +167,7 @@ impl Checker<'_> {
             Node::Parent => (self.parent_type(cx), false),
             Node::Event => (self.event_value(value, cx), false),
             Node::Variable { collection, entry } => (self.variable(value, collection, entry), false),
+            Node::VariablePart { variable, path } => (self.variable_part(value, variable, path, cx), false),
             Node::Qualified { package, .. } => {
                 if !self.loose && !self.uses_alias(package) {
                     self.report(

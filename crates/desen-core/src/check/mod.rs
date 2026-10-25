@@ -43,6 +43,7 @@ mod model;
 mod names;
 mod package;
 mod sig;
+mod token_parts;
 pub(crate) mod tokens;
 mod types;
 mod typing;
@@ -522,6 +523,7 @@ pub(crate) struct Checker<'a> {
     /// is not its canonical text).
     pub whole: Option<Location>,
     pub locals: Vec<Local>,
+    pub token_modes: BTreeMap<String, String>,
     pub decl_types: BTreeMap<(Site, usize), Lazy>,
     pub each_types: BTreeMap<Site, Lazy>,
     /// Declarations found in a dependency cycle (D2503).
@@ -568,6 +570,7 @@ impl<'a> Checker<'a> {
             line: None,
             whole: None,
             locals: Vec::new(),
+            token_modes: BTreeMap::new(),
             decl_types: BTreeMap::new(),
             each_types: BTreeMap::new(),
             cycles: std::collections::BTreeSet::new(),

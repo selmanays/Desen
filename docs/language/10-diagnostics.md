@@ -397,7 +397,7 @@ Registry'nin "Aşama" sütunu her D kodunu hangi aşamanın verdiğini gösterir
 | D2503 | E | check | A static dependency cycle between properties or derived states. |
 | D2504 | E | check | An interpolated value whose type cannot be interpolated. |
 | D2505 | E | check | An invalid member access: an unknown field, `.$` on a non-thing or `any`, an uncalled parameterized readout or payload field, or a call on something that cannot be called. |
-| D2506 | E | check | An invalid index or select: the wrong index type, an index on text, a select field the element type lacks, or a select on a map. |
+| D2506 | E | check | An invalid index or select: the wrong index type, an index on text, a select field the element type lacks, a select on a map, or a native token path that is invalid or cannot be proven present in every reachable mode. |
 | D2507 | E | check | An operator with two `any` operands and no expected type. |
 | D2508 | E | check | `uid()`, or `now()` without a step, in a reactive position. |
 | D2509 | E | check | An uppercase-initial bare word used as a value. |
