@@ -2558,6 +2558,41 @@ fn variables_files_are_checked() {
     ]);
 }
 
+#[test]
+fn variables_report_written_disallowed_parts_beside_unresolved_types() {
+    let codes = |ty: &str| {
+        let source = format!("variables size: {ty}\n");
+        let mut codes: Vec<_> =
+            run(&[HOME, ("variables/size.dsn", &source)]).into_iter().map(|d| d.code).collect();
+        codes.sort();
+        codes
+    };
+    assert_eq!(codes("{ at: time, size: Missing }"), ["D2203", "D2405"]);
+    assert_eq!(codes("{ at: time, size: ? }"), ["D2203", "D6203"]);
+    assert_eq!(codes("list<Missing>"), ["D2405"]);
+    assert_eq!(codes("{ size: ? }"), ["D6203"]);
+}
+
+#[test]
+fn variables_named_types_do_not_turn_unresolved_parts_into_value_type_errors() {
+    let codes = |types: &str| {
+        let mut codes: Vec<_> =
+            run(&[HOME, ("types.dsn", types), ("variables/size.dsn", "variables size: Raw\n")])
+                .into_iter()
+                .map(|d| d.code)
+                .collect();
+        codes.sort();
+        codes
+    };
+    assert_eq!(codes("type Raw = Missing\n"), ["D2405"]);
+    assert_eq!(codes("type Raw = ?\n"), ["D6203"]);
+    assert_eq!(codes("type Inner = Missing\n\ntype Raw = list<Inner>\n"), ["D2405"]);
+    assert_eq!(codes("type Raw\n  size: Missing\n  at: time\n"), ["D2203", "D2405"]);
+    assert_eq!(codes("type Raw\n  size: ?\n  at: time\n"), ["D2203", "D6203"]);
+    assert_eq!(codes("type Raw = any\n"), ["D2203"]);
+    assert_eq!(codes("type Raw\n  size: length\n"), Vec::<String>::new());
+}
+
 /// 04 §7.3 items 2–3: a `state.mode` key names a declared axis (D2207) and
 /// a literal mode is one its axis declares (D2208); both are warnings.
 #[test]

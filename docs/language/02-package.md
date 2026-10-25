@@ -387,6 +387,7 @@ variables color: color
    - bir record type, `list<…>` ya da `map<…>`;
    - `types.dsn`'deki, bir dependency'nin `types.dsn`'indeki ya da `desen::` namespace'indeki adlandırılmış bir type.
 3. T'nin kendisi `none`, `var(c)` ya da onun optional'ı ise, ya da T veya içindeki herhangi bir type `any`, `time`, `thing`, `file`, `expr`, `handle<…>`, `source<…>` ya da `stream<…>` ise D2203'tür. `bind` D0118, `action` D2410'dur.
+   - Adlandırılmış yerel type'ın yazılmış tanımı da denetlenir. Bilinmeyen type veya hole kendi diagnostic'ini alır; toparlama için kullanılan `any` D2203 nedeni değildir. Yanındaki bağımsız yasak parça yine D2203'tür ([10](10-diagnostics.md) §2.5 madde 4).
 4. Her entry değerinin type'ı T'dir (§8.5).
 
 ### 8.3 Axis ve mode'lar

@@ -4,7 +4,7 @@
 //! `state.mode` (04 §7.3); the values a `var()` takes in its modes
 //! (schema/00 §13.2 item 2).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use super::model::FileDoc;
@@ -14,7 +14,7 @@ use crate::syntax::SpanKind;
 use crate::syntax::document::{Collection, File, ModeValue, VarEntry};
 use crate::syntax::node::{DeclEntry, Node};
 use crate::syntax::normal::for_each_child;
-use crate::types::{Type, TypeEnv};
+use crate::types::{Type, TypeEnv, TypeName};
 use crate::value::Value;
 
 /// One written value of an entry: its file, collection and entry, and its
@@ -135,16 +135,77 @@ impl<'a> Checker<'a> {
             );
             return Type::Any;
         }
-        let before = self.unresolved;
         let ty = self.written_type(&collection.ty, Place::Local);
-        if self.unresolved == before && !self.storable(&ty) {
+        if let Some(part) = self.disallowed_collection_type(&collection.ty, true, 0, &mut BTreeSet::new()) {
             self.report(
                 "D2203",
-                format!("A collection's type is a value type; `{ty}` is not allowed here."),
+                format!("A collection's type is a value type; `{part}` is not allowed here."),
                 At::Value(&collection.ty),
             );
         }
         ty
+    }
+
+    /// Inspect written parts, not the `any` used to recover an unresolved
+    /// type. A separate forbidden part still receives D2203 (10 §2.5).
+    fn disallowed_collection_type(
+        &self,
+        ty: &Value,
+        top: bool,
+        depth: u32,
+        seen: &mut BTreeSet<Rc<str>>,
+    ) -> Option<String> {
+        if depth > super::MAX_DEPTH {
+            return None;
+        }
+        let node = ty.as_node()?;
+        match node {
+            Node::TBuiltin { name, .. }
+                if matches!(
+                    &**name,
+                    "any" | "time" | "thing" | "file" | "expr" | "handle" | "source" | "stream"
+                ) =>
+            {
+                return Some(name.to_string());
+            }
+            Node::TBuiltin { name, .. } if top && &**name == "none" => return Some(name.to_string()),
+            Node::TToken { collection } if top => return Some(format!("var({collection})")),
+            Node::TOptional { ty } => return self.disallowed_collection_type(ty, top, depth + 1, seen),
+            Node::TNamed { package: Some(package), name } if &**package == "desen" => {
+                let name = TypeName::engine(name);
+                return self
+                    .types
+                    .named(&name)
+                    .filter(|_| !self.storable(&Type::Named(name.clone())))
+                    .map(|_| format!("desen::{}", name.name));
+            }
+            Node::TNamed { package: None, name } => {
+                if !seen.insert(name.clone()) {
+                    return None;
+                }
+                let model = self.model?;
+                let (file, decl) = super::package::type_decls(model.files)
+                    .into_iter()
+                    .rev()
+                    .find(|(_, decl)| decl.name == **name)?;
+                model.file(file)?;
+                return match &decl.alias {
+                    Some(alias) => self.disallowed_collection_type(alias, top, depth + 1, seen),
+                    None => decl
+                        .fields
+                        .iter()
+                        .find_map(|field| self.disallowed_collection_type(&field.ty, false, depth + 1, seen)),
+                };
+            }
+            _ => {}
+        }
+        let mut found = None;
+        for_each_child(node, &mut |child| {
+            if found.is_none() {
+                found = self.disallowed_collection_type(child, false, depth + 1, seen);
+            }
+        });
+        found
     }
 
     /// Whether a collection's values may have type `ty`: not `none`, and

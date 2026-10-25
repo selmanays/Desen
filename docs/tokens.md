@@ -62,7 +62,7 @@ Değişim biçimi DTCG'nin 2025.10 Format, Color ve Resolver raporlarıdır: 28 
 ## Bugün uygulanan
 
 - `variables/*.dsn` collection'larının parse, yazım ve normal formu.
-- Variables dosyası denetimleri: D2201 (döngünün her entry'si), D2202–D2205, D2209; entry değerinde D2406 ve D1104.
+- Variables dosyası denetimleri: D2201 (döngünün her entry'si), D2202–D2205, D2209; entry değerinde D2406 ve D1104. D2203 yazılmış tür parçalarını ve yerel adlandırılmış tanımları izler: bilinmeyen type/hole ek D2203 üretmez, yanındaki bağımsız yasak türü de gizlemez.
 - `state.mode` uyarıları D2207 ve D2208; dependency'si olan package'ta üretilmez, çünkü vendor edilmiş axis'ler checker'da görünmez.
 - `var(c.e)` type kontrolü ve D1104; bir mode'daki değeri satırın aralığı dışında kalan `var()` D2108'dir ve seçeneklerde sunulmaz.
 - Runtime'da mode'a göre çözümleme; canvas `scope.modes` dahil. Bir thing'in kendi `state.mode`'undaki `var()` parent'ın mode'larında çözülür. `var()` döngüsü sonsuz özyinelemeye girmez: okuyan satır başarısız bir ifade gibi D2201 ile başarısız olur ([08](language/08-document-editor.md) §9.1).
