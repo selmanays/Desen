@@ -95,7 +95,17 @@ pub fn export(package: &Package, only: Option<&[String]>) -> Result<Exported, Ve
                 None => &entry.value,
             };
             let mut token = Vec::new();
-            match value_json(kind, ty, first) {
+            match mapped_value(
+                package,
+                only,
+                (kind, ty),
+                first,
+                collection
+                    .axis
+                    .as_ref()
+                    .filter(|_| entry.modes.is_some())
+                    .and_then(|axis| axis.modes.first().map(|mode| (axis.name.as_str(), mode.as_str()))),
+            ) {
                 Ok((value, desen)) => {
                     token.push(("$value".to_string(), value));
                     meta_members(&entry.meta, &mut token);
@@ -112,7 +122,13 @@ pub fn export(package: &Package, only: Option<&[String]>) -> Result<Exported, Ve
             if let Some(lines) = &entry.modes {
                 for (mode, members) in &mut per_mode {
                     let Some(line) = lines.iter().find(|line| &line.mode == mode) else { continue };
-                    match value_json(kind, ty, &line.value) {
+                    match mapped_value(
+                        package,
+                        only,
+                        (kind, ty),
+                        &line.value,
+                        collection.axis.as_ref().map(|axis| (axis.name.as_str(), mode.as_str())),
+                    ) {
                         Ok((value, desen)) => {
                             let mut token = vec![("$value".to_string(), value)];
                             if let Some(source) = desen {
@@ -153,6 +169,29 @@ pub fn export(package: &Package, only: Option<&[String]>) -> Result<Exported, Ve
     let format = Json::Object(root);
     let resolver = (!axes.is_empty()).then(|| resolver_json(package, &format, &axes).to_pretty_text());
     Ok(Exported { tokens: format.to_pretty_text(), resolver, collections: names, diagnostics: warnings })
+}
+
+fn mapped_value(
+    package: &Package,
+    only: Option<&[String]>,
+    (kind, ty): (Kind, TokenType),
+    value: &Value,
+    mode: Option<(&str, &str)>,
+) -> Result<(Json, Option<String>), String> {
+    if !matches!(kind, Kind::Shadow | Kind::Shadows) {
+        return value_json(kind, ty, value);
+    }
+    let normal = super::shadow::export_value(package, only, value, mode)?;
+    let (json, source) = value_json(kind, ty, &normal)?;
+    let source = if source.is_some() {
+        Some(
+            crate::syntax::format_value("value", value, true)
+                .ok_or("a shadow reference has no source form.")?,
+        )
+    } else {
+        None
+    };
+    Ok((json, source))
 }
 
 /// D4612 for an entry, at its identity (10 §2.2): `variables/c.dsn#c/entry:p`.
@@ -306,8 +345,15 @@ fn alias(value: &Value) -> Option<Json> {
 /// when the DTCG value would not import back as it. Import writes a
 /// `run.desen` source through it to check it against its `$value`.
 pub(super) fn value_json(kind: Kind, ty: TokenType, value: &Value) -> Result<(Json, Option<String>), String> {
+    let normalized = literal_containers(value);
+    let value = normalized.as_ref();
     if let Some(alias) = alias(value) {
         return Ok((alias, None));
+    }
+    if kind == Kind::Shadow
+        && let Some(pointer) = super::shadow::pointer(value)
+    {
+        return Ok((pointer, crate::syntax::format_value("value", value, true)));
     }
     if matches!(value, Value::Expr(_)) {
         return Err("an expression that is not a whole `var()` has no DTCG value.".into());
@@ -352,12 +398,22 @@ pub(super) fn value_json(kind: Kind, ty: TokenType, value: &Value) -> Result<(Js
             ]))
         }
         (Kind::Shadow, Value::Record(_)) => plain(shadow(value)?),
-        (Kind::Shadows, Value::List(items)) => plain(Json::Array(
-            items
+        (Kind::Shadows, Value::List(items)) => {
+            let json = Json::Array(
+                items
+                    .iter()
+                    .map(|item| {
+                        alias(item).or_else(|| super::shadow::pointer(item)).map_or_else(|| shadow(item), Ok)
+                    })
+                    .collect::<Result<_, _>>()?,
+            );
+            let source = items
                 .iter()
-                .map(|item| alias(item).map_or_else(|| shadow(item), Ok))
-                .collect::<Result<_, _>>()?,
-        )),
+                .any(|item| super::shadow::access(item).is_some())
+                .then(|| crate::syntax::format_value("value", value, true))
+                .flatten();
+            Ok((json, source))
+        }
         (Kind::Stops, Value::List(items)) => {
             let stop = |item: &Value| -> Result<Json, String> {
                 if let Some(alias) = alias(item) {
@@ -462,4 +518,34 @@ fn shadow(value: &Value) -> Result<Json, String> {
 pub fn exportable(collection: &Collection) -> bool {
     let type_text = lower(&collection.ty, NameContext::Package).map(|t| t.to_string()).unwrap_or_default();
     map::export_type(collection, &type_text).is_ok()
+}
+
+/// Authored expression containers and plain containers have the same DTCG
+/// shape; references inside them remain expressions, never evaluated here.
+fn literal_containers(value: &Value) -> std::borrow::Cow<'_, Value> {
+    fn needs(value: &Value) -> bool {
+        match value {
+            Value::Expr(node) => matches!(&**node, Node::List { .. } | Node::Record { .. }),
+            Value::List(items) => items.iter().any(needs),
+            Value::Record(fields) => fields.iter().any(|(_, v)| needs(v)),
+            _ => false,
+        }
+    }
+    fn convert(value: &Value) -> Value {
+        match value {
+            Value::Expr(node) => match &**node {
+                Node::List { items } => Value::list(items.iter().map(convert).collect()),
+                Node::Record { entries } => {
+                    Value::record(entries.iter().map(|(k, v)| (k.clone(), convert(v))).collect())
+                }
+                _ => value.clone(),
+            },
+            Value::List(items) => Value::list(items.iter().map(convert).collect()),
+            Value::Record(fields) => {
+                Value::record(fields.iter().map(|(k, v)| (k.clone(), convert(v))).collect())
+            }
+            _ => value.clone(),
+        }
+    }
+    if needs(value) { std::borrow::Cow::Owned(convert(value)) } else { std::borrow::Cow::Borrowed(value) }
 }

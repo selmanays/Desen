@@ -23,10 +23,10 @@ use crate::value::Value;
 const STEP_BUDGET: u64 = 100_000;
 
 #[derive(Default)]
-pub(super) struct Budget(Cell<u64>);
+pub(crate) struct Budget(Cell<u64>);
 
 impl Budget {
-    pub(super) fn step(&self, cost: u64) -> EvalResult<()> {
+    pub(crate) fn step(&self, cost: u64) -> EvalResult<()> {
         self.0.set(self.0.get().saturating_add(cost));
         if self.0.get() > STEP_BUDGET {
             return Err(EvalError::new("R7201", "The constant takes too many steps."));

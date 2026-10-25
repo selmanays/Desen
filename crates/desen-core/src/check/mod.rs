@@ -31,6 +31,7 @@
 mod actions;
 mod calls;
 mod constant;
+pub(crate) use constant::Budget as ConstantBudget;
 mod context;
 mod contract;
 mod env;

@@ -4404,3 +4404,132 @@ fn dtcg_resolver_preserves_a_virtual_group_reference_before_source_overrides() {
     let applied = apply_proposal(&mut session, &preview);
     assert_eq!(source(result(&applied), "variables/other.dsn"), "variables other: number\n  n: 3\n  m: 2\n");
 }
+
+const COMPOSITE_SHADOW: &str = r##"{"color":{"colorSpace":"srgb","components":[0,0,0]},"offsetX":{"value":0,"unit":"px"},"offsetY":{"value":2,"unit":"px"},"blur":{"value":4,"unit":"px"},"spread":{"value":0,"unit":"px"}}"##;
+
+#[test]
+fn dtcg_shadow_array_aliases_keep_single_values_when_the_collection_is_promoted() {
+    let shadow = COMPOSITE_SHADOW;
+    let file = format!(
+        r##"{{"mix":{{"$type":"shadow","one":{{"$value":{shadow}}},"chain":{{"$value":"{{mix.one}}"}},"stack":{{"$value":["{{mix.chain}}",{shadow}]}}}}}}"##
+    );
+    shadow_roundtrip(&file);
+}
+
+#[test]
+fn dtcg_shadow_array_element_pointers_roundtrip_without_flattening() {
+    let shadow = COMPOSITE_SHADOW;
+    let file = format!(
+        r##"{{"mix":{{"$type":"shadow","stack":{{"$value":[{shadow},{shadow}]}},"picked":{{"$value":{{"$ref":"#/mix/stack/$value/1"}}}}}}}}"##
+    );
+    shadow_roundtrip(&file);
+}
+
+fn shadow_roundtrip(file: &str) {
+    let mut session = Session::new();
+    result(&open(&mut session, Vec::new()));
+    let preview =
+        result(&tokens_import(&mut session, vec![("shadow.json", text(file))], "tokens", "shadow.json"))
+            .clone();
+    let applied = apply_proposal(&mut session, &preview);
+    let original = source(result(&applied), "variables/mix.dsn");
+    let (tokens, resolver) = exported(&mut session);
+    assert_eq!(resolver, None);
+    let token_tree = crate::tokens::format::parse(&tokens).unwrap();
+    let read = crate::tokens::format::read(&token_tree);
+    assert!(
+        read.is_valid(),
+        "exported references must resolve as single shadows: {:?}\n{tokens}",
+        read.findings
+    );
+    let revision = session.revision().unwrap();
+    let preview = tokens_import(&mut session, vec![("again.json", text(&tokens))], "tokens", "again.json");
+    assert_eq!(
+        result(&preview).get("commands"),
+        Some(&Json::Array(Vec::new())),
+        "own export must preserve alias intent and values: {}",
+        preview.to_text()
+    );
+    assert_eq!(session.revision().unwrap(), revision);
+    let mut target = Session::new();
+    result(&open(&mut target, Vec::new()));
+    let preview =
+        result(&tokens_import(&mut target, vec![("again.json", text(&tokens))], "tokens", "again.json"))
+            .clone();
+    let applied = apply_proposal(&mut target, &preview);
+    assert_eq!(source(result(&applied), "variables/mix.dsn"), original);
+    assert_eq!(exported(&mut target), (tokens, None));
+}
+
+#[test]
+fn dtcg_run_desen_reference_aliases_are_checked_in_every_resolved_context() {
+    let wrong = r##"{"n":{"$type":"number","a":{"$value":1},"b":{"$value":2},"picked":{"$value":"{n.a}","$extensions":{"run.desen":{"value":"var(n.b)"}}}}}"##;
+    let mut session = Session::new();
+    result(&open(&mut session, Vec::new()));
+    let revision = session.revision();
+    let equivalent = r##"{"n":{"$type":"number","a":{"$value":1},"b":{"$value":2},"route":{"$value":"{n.a}"},"picked":{"$value":"{n.a}","$extensions":{"run.desen":{"value":"var(n.route)"}}}}}"##;
+    let same = tokens_import(&mut session, vec![("same.json", text(equivalent))], "tokens", "same.json");
+    assert!(same.get("result").is_some(), "an equivalent alias source is current: {}", same.to_text());
+    let refused = tokens_import(&mut session, vec![("wrong.json", text(wrong))], "tokens", "wrong.json");
+    assert!(
+        refused.get("error").is_some(),
+        "a different reference is stale, even when the token itself aliases: {}",
+        refused.to_text()
+    );
+    assert_eq!(refusal_codes(&refused), ["D4603"]);
+    assert_eq!(session.revision(), revision);
+    let base = r##"{"n":{"$type":"number","a":{"$value":1},"b":{"$value":2},"route":{"$value":"{n.a}"},"picked":{"$value":"{n.a}","$extensions":{"run.desen":{"value":"var(n.route)"}}}}}"##;
+    let resolver = format!(
+        r##"{{"version":"2025.10","sets":{{"base":{{"sources":[{base}]}}}},"modifiers":{{"theme":{{"default":"light","contexts":{{"light":[{{"n":{{"route":{{"$value":"{{n.a}}"}}}}}}],"dark":[{{"n":{{"route":{{"$value":"{{n.b}}"}}}}}}]}}}}}},"resolutionOrder":[{{"$ref":"#/sets/base"}},{{"$ref":"#/modifiers/theme"}}]}}"##
+    );
+    let refused = tokens_import(&mut session, vec![("mode.json", text(&resolver))], "resolver", "mode.json");
+    assert_eq!(refusal_codes(&refused), ["D4603"]);
+    assert_eq!(session.revision(), revision);
+    let valid = resolver.replace(r#""picked":{"$value":"{n.a}""#, r#""picked":{"$value":"{n.route}""#);
+    let proposal = tokens_import(&mut session, vec![("valid.json", text(&valid))], "resolver", "valid.json");
+    result(&proposal);
+}
+
+#[test]
+fn dtcg_shadow_pointer_contexts_never_silently_choose_a_first_mode() {
+    let one = "{ color: #000000, x: 0, y: 2, blur: 4, spread: 0 }";
+    let two = "{ color: #FFFFFF, x: 0, y: 3, blur: 6, spread: 0 }";
+    let stacks = format!(
+        "variables stacks: list<desen::Shadow>\n  mode scheme: light | dark\n  stack\n    light: [{one}, {two}]\n    dark: [{two}]\n"
+    );
+    let picked = "variables picked: desen::Shadow\n  mode scheme: light | dark\n  one\n    light: var(stacks.stack, [1])\n    dark: var(stacks.stack, [0])\n";
+    let mut session = Session::new();
+    result(&open(
+        &mut session,
+        vec![("variables/stacks.dsn", text(&stacks)), ("variables/picked.dsn", text(picked))],
+    ));
+    let before = session.revision();
+    let (_, resolver) = exported(&mut session);
+    let resolver = resolver.expect("mode resolver");
+    let proposal = tokens_import(&mut session, vec![("r.json", text(&resolver))], "resolver", "r.json");
+    assert_eq!(result(&proposal).get("commands"), Some(&Json::Array(Vec::new())), "{}", proposal.to_text());
+    assert_eq!(session.revision(), before);
+
+    let routed = format!(
+        "variables fx: list<desen::Shadow>\n  mode scheme: light | dark\n  a: [{one}]\n  b: [{two}]\n  route\n    light: var(fx.a)\n    dark: var(fx.b)\n"
+    );
+    let same_axis_static = format!("{routed}  picked: [var(fx.route, [0])]\n");
+    let missing_in_dark = format!(
+        "variables fx: list<desen::Shadow>\n  mode scheme: light | dark\n  stack\n    light: [{one}, {two}]\n    dark: [{one}]\n  picked: [var(fx.stack, [1])]\n"
+    );
+    for files in [
+        vec![("variables/fx.dsn", text(&same_axis_static))],
+        vec![
+            ("variables/fx.dsn", text(&routed)),
+            ("variables/picked.dsn", text("variables picked: desen::Shadow\n  chosen: var(fx.route, [0])\n")),
+        ],
+        vec![("variables/fx.dsn", text(&missing_in_dark))],
+    ] {
+        let mut session = Session::new();
+        result(&open(&mut session, files));
+        let refused = call(&mut session, "tokens-export", Vec::new());
+        assert_eq!(code(&refused), "tokens-unrepresentable", "{}", refused.to_text());
+        let diagnostics = refused.get("error").unwrap().get("diagnostics").unwrap();
+        assert!(diagnostics.to_text().contains("D4612"));
+    }
+}

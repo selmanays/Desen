@@ -178,7 +178,17 @@ pub fn import(
             shadow_lists.insert(name.clone());
         }
     }
-    let mut cx = Cx { families, shadow_lists: &shadow_lists, findings: Vec::new(), located: Vec::new() };
+    let shadow_indices: BTreeMap<_, _> = std::iter::once(&default_read.document)
+        .chain(context_reads.iter().map(|(_, _, read, _)| &read.document))
+        .map(|doc| (super::shadow::key(doc), super::shadow::Index::new(doc)))
+        .collect();
+    let mut cx = Cx {
+        families,
+        shadow_lists: &shadow_lists,
+        shadow_indices: &shadow_indices,
+        findings: Vec::new(),
+        located: Vec::new(),
+    };
     let planned = plan(&default_read.document, &layers, &context_reads, &mut cx);
     out.findings(&cx.findings, &default_text);
     for (finding, text) in &cx.located {
@@ -1065,6 +1075,7 @@ fn source_owners(
 struct Cx<'a> {
     families: &'a [String],
     shadow_lists: &'a BTreeSet<String>,
+    shadow_indices: &'a BTreeMap<usize, super::shadow::Index>,
     findings: Vec<Finding>,
     located: Vec<(Finding, String)>,
 }
@@ -1179,6 +1190,25 @@ fn plan(
                 continue;
             }
             let Some(value) = entry_value(doc, token, kind, cx) else { continue };
+            // A retained source may refer to a token changed by another context,
+            // without being one of that modifier's written overrides itself.
+            for (modifier, _, read, text) in contexts {
+                if definers.contains(modifier) {
+                    continue;
+                }
+                let other = cx
+                    .shadow_indices
+                    .get(&super::shadow::key(&read.document))
+                    .and_then(|index| index.token(&token.path))
+                    .and_then(|index| read.document.token(format::TokenId(index)));
+                if let Some(other) = other
+                    && other.meta.extensions.and_then(|e| e.get(super::export::DESEN_EXTENSION)).is_some()
+                {
+                    let start = cx.findings.len();
+                    entry_value(&read.document, other, kind, cx);
+                    cx.located.extend(cx.findings.drain(start..).map(|f| (f, (*text).to_string())));
+                }
+            }
             let modes = match definers.first() {
                 None => None,
                 Some(&m) => {
@@ -1369,9 +1399,14 @@ fn says_the_same(
     mapped: &Value,
     cx: &Cx<'_>,
 ) -> bool {
-    let same = |a: &Value| canonical(a).is_some_and(|a| Some(a) == canonical(mapped));
+    let normal =
+        |a: &Value| cx.shadow_indices.get(&super::shadow::key(doc)).and_then(|index| index.canonical(a));
+    let same = |a: &Value| normal(a).is_some_and(|a| Some(a) == normal(mapped));
     if same(run) {
         return true;
+    }
+    if super::shadow::has_reference(run) {
+        return false;
     }
     let Some(ty) = token.ty else { return false };
     let Ok((json, _)) = super::export::value_json(kind, ty, run) else { return false };
@@ -1382,6 +1417,7 @@ fn says_the_same(
     let mut scratch = Cx {
         families: cx.families,
         shadow_lists: cx.shadow_lists,
+        shadow_indices: cx.shadow_indices,
         findings: Vec::new(),
         located: Vec::new(),
     };
@@ -1409,8 +1445,11 @@ fn whole_alias(
         // A curly alias the file does not resolve names an entry of the
         // destination package; the read checked it and its type.
         (None, Reference::Alias { path, span }) => var(path, *span, cx),
-        (None, Reference::Pointer { span, .. }) => {
-            cx.refuse(UNREPRESENTED_VALUE, "A reference to a part of a value has no Desen form.", *span);
+        (None, Reference::Pointer { pointer, span }) => {
+            if let Some(source) = shadow_element(doc, pointer, cx) {
+                return Some(source);
+            }
+            cx.refuse(UNREPRESENTED_VALUE, "This reference to a part of a value has no Desen form.", *span);
             None
         }
     }
@@ -1440,15 +1479,45 @@ fn part_ref(
 ) -> Option<String> {
     let target = token.references.iter().find(|(r, _)| r == reference).and_then(|(_, id)| *id);
     match target.and_then(|id| doc.token(id)) {
-        Some(target) => var(&target.path, reference.span(), cx),
+        Some(target) => {
+            let source = var(&target.path, reference.span(), cx)?;
+            Some(
+                if target.ty == Some(TokenType::Shadow)
+                    && !target.is_list
+                    && target.path.first().is_some_and(|name| cx.shadow_lists.contains(name))
+                {
+                    format!("{}, [0])", source.strip_suffix(')')?)
+                } else {
+                    source
+                },
+            )
+        }
         None => match reference {
             Reference::Alias { path, span } => var(path, *span, cx),
-            Reference::Pointer { span, .. } => {
-                cx.refuse(UNREPRESENTED_VALUE, "A reference to a part of a value has no Desen form.", *span);
+            Reference::Pointer { pointer, span } => {
+                if let Some(source) = shadow_element(doc, pointer, cx) {
+                    return Some(source);
+                }
+                cx.refuse(
+                    UNREPRESENTED_VALUE,
+                    "This reference to a part of a value has no Desen form.",
+                    *span,
+                );
                 None
             }
         },
     }
+}
+
+fn shadow_element(
+    doc: &format::Document<'_>,
+    pointer: &crate::binding::Pointer,
+    cx: &mut Cx<'_>,
+) -> Option<String> {
+    let node = pointer.resolve(doc.root)?;
+    let (path, index) = cx.shadow_indices.get(&super::shadow::key(doc))?.element(pointer)?.clone();
+    let source = var(&path, node.span, cx)?;
+    Some(format!("{}, [{index}])", source.strip_suffix(')')?))
 }
 
 fn part<T>(

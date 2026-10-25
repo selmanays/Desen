@@ -33,6 +33,7 @@ pub mod format;
 pub mod import;
 pub mod map;
 pub mod resolver;
+mod shadow;
 
 pub use export::{Exported, export};
 pub use import::{Imported, Source, Summary, import};
