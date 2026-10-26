@@ -14,6 +14,14 @@ Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **u
 
 Tarihli alt kayıtlar o anki durumu korur; sonraki karar eski kaydın ürün hedefini sessizce kaldırmaz. Güncel platform tesliminin yetkili özeti [native shell kararında](decisions/native-shell-publication.md), App'in insan kabulü [kendi kasasındadır](../apps/desen-app/docs/human-run.md). Özellikle 18 Ekim'deki “iOS henüz yok” incelemesi başlangıç durumudur; 21 Ekim geliştirme teslimini geçersiz kılmaz. Park edilmiş konular yalnız bu kayıtta yaşar.
 
+## 2026-10-26 — App arayüzünün kendi tokenlarını kullanması
+
+**Soru.** Kurucu, yeni token sisteminin Desen App’in kendi arayüzünde kullanılıp kullanılmadığını ve App’in bunun çalışan örneği olmasını sordu.
+
+**Gerçek durum.** Yayımdaki 0.5.1’in 57 `.dsn` dosyasında `var(...)` kullanımı yok; `variables/` koleksiyonu yok. Renk, mesafe, radius ve tipografi değerleri sabit kaynak değerleridir. Token düzenleme modalının uygulanmış olması App’in kendi tasarımının tokenlara taşındığını göstermez ([App kapsamı](../apps/desen-app/docs/ai-design.md#token-yapılandırması)).
+
+**Durum: açık; geçiş uygulanmadı.** Öneri mevcut görünüm ve davranışı koruyarak App’in tasarım değerlerini anlamlı koleksiyonlara bağlamak; token değişiminin arayüze, Undo/Redo ve kalıcı kayda yansımasını aynı App üzerinde göstermek. Önceki teslimin kendi-arayüz token geçişini de kapsadığı iddia edilmez.
+
 ## 2026-10-26 — Claude canlı kontrolünü bekletme
 
 **Karar: şimdilik bekliyor.** Kurucu, gerçek Claude/Sonnet çağrısının yeniden sağlayıcı girişi istemesi üzerine “Claude kontrolünü şimdilik beklet” dedi. Bu sağlayıcıyla yeni model çağrısı veya giriş zorlanmaz; sonuç başarılı sayılmaz. ChatGPT'nin gerçek iki checkpoint/Save/ACK, Durdur, tek Undo/Redo ve yeniden açma kanıtı ayrı tamamlandı.
