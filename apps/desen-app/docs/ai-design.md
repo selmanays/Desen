@@ -2,7 +2,7 @@
 type: implementation
 status: current
 scope: desen-app
-work: open
+work: closed
 acceptance: pending
 ---
 
@@ -14,7 +14,7 @@ Desen App ortak `desen-agent` hattının insan editörüdür. Arayüz sıradan D
 
 Ayarla menüsü, model seçimi yapılmasa da gerçek katalogdaki bağlı hesapları sağlayıcı ve hesap adıyla gösterir. Aynı sağlayıcı zaten bağlıysa Sign in gösterilmez; her satırın Disconnect düğmesi o gerçek connection kimliğini hedefler. Tek model dropdown'ı korunur ve hesap/model kendiliğinden seçilmez. Yeniden bağlama kullanıcının açık Disconnect → Sign in işlemidir; otomatik hesap kapatma veya yeni auth yetkisi yoktur.
 
-Hata gövdesindeki `message` boşsa Sign in başarısızlığı artık görünür sabit açıklama üretir; HTTP 413 gerçek sağlayıcı kaynak sınırı olarak anlatılır. Aktif iş girişe engelse menü bunu açıklar. Üç yeni assertion eski üründe RED, aynı gerçek harness yeni adayda 3 GREEN verdi; güncel 33 AI UI testi geçti ([dar kanıt](../artifacts/ai-design-migration/account-menu-recovery/green-ai/receipt.json)). Genel API'nin 34 komutu, revision korumalı Save/r2317, gerçek Publish/0.5.1, publisher metadata Save/r2318 ve normal register/pull ile aynı 8000'e aktarıldı ([aktarımı](../artifacts/ai-design-migration/account-menu-recovery/delivery/activation-receipt.json)). Backend veya sunucu yeniden başlatılmadı; SDK değişmedi. Yeni paket için son App kapısı ayrıca beklenir.
+Hata gövdesindeki `message` boşsa Sign in başarısızlığı artık görünür sabit açıklama üretir; HTTP 413 gerçek sağlayıcı kaynak sınırı olarak anlatılır. Aktif iş girişe engelse menü bunu açıklar. Üç yeni assertion eski üründe RED, aynı gerçek harness yeni adayda 3 GREEN verdi; güncel 33 AI UI testi geçti ([dar kanıt](../artifacts/ai-design-migration/account-menu-recovery/green-ai/receipt.json)). Genel API'nin 34 komutu, revision korumalı Save/r2317, gerçek Publish/0.5.1, publisher metadata Save/r2318 ve normal register/pull ile aynı 8000'e aktarıldı ([aktarımı](../artifacts/ai-design-migration/account-menu-recovery/delivery/activation-receipt.json)). Backend veya sunucu yeniden başlatılmadı; SDK değişmedi. Son 0.5.1 tam App kapısı 14:55:00–15:49:45Z (17:55:00–18:49:45 İstanbul) exit 0 / `check: ok` verdi: 440 Rust sonucu geçti, 0 hata, 12 mevcut ignore; 180 `app_web` testi dahildir. 213 App girdisi ve 57 yayın dosyası koşu öncesi/sonrası eşittir ([ham makbuz](../artifacts/ai-design-migration/account-menu-recovery/app-gate-2/receipt.json), [bağımsız denetim](../artifacts/ai-design-migration/account-menu-recovery/app-gate-2/independent-audit.json)). İlk 0.5.1 koşusunun eski Layers envanteri beklentisi ayrı ret olarak korunur; yalnız tam beklenen authored ağaç listesi güncellendi, eşitlik/derinlik/instance-kenarı assertion’ları kaldırılmadı.
 
 ## 26 Ekim gerçek model kapanış kontrolü
 

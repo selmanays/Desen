@@ -10,6 +10,10 @@ Bu testler Desen ile yapılmış App'in doğru çalışmasını sınar; App hız
 
 ## 26 Ekim son yerel kapı
 
+Son 0.5.1 tam App kapısı 14:55:00–15:49:45Z (17:55:00–18:49:45 İstanbul) exit 0 / `check: ok` verdi: 440 Rust sonucu geçti, 0 hata, 12 mevcut ignore; 180 `app_web` testi dahildir. 213 App girdisi ve 57 yayın dosyası koşu öncesi/sonrası eşittir ([ham makbuz](../artifacts/ai-design-migration/account-menu-recovery/app-gate-2/receipt.json), [bağımsız denetim](../artifacts/ai-design-migration/account-menu-recovery/app-gate-2/independent-audit.json)). İlk 0.5.1 koşusunun eski Layers envanteri beklentisi ayrı ret olarak korunur; yalnız tam beklenen authored ağaç listesi güncellendi, eşitlik/derinlik/instance-kenarı assertion’ları kaldırılmadı.
+
+Önceki 0.5.0 kesiti:
+
 Yayımlanmış ve normal pull ile alınmış 0.5.0/57 kaynakta 11:15:15–12:20:40Z (14:15:15–15:20:40 İstanbul) tam App kapısı exit 0 / `check: ok` verdi: 437 Rust test sonucu geçti, 0 hata, 12 mevcut ignore; 11 Python testi, fmt/clippy, sürüm/SDK ve katalog kontrolü de geçti. `app_script` 16/0/1, `app_source` 6/0/0 ve `app_web` 177/0/0’dır. 213 kaynak girdisi önce/sonra eşittir; 17 gerçek harness çağrısı ve 19 benzersiz harness/child pini SHA-256, boyut ve 555 moduyla bağımsız okundu ([ham makbuz](../artifacts/ai-design-migration/shared-agent-s9/published-app-gate-9/receipt.json), [bağımsız denetim](../artifacts/ai-design-migration/shared-agent-s9/published-app-gate-9/independent-audit.json)). Önceki başarısız koşular değişmezdir.
 
 Giriş sonrası gerçek CUA kontrolü ortak 10-model menüsü, Ayarla, sohbet, input odağı/Esc ve Tokens aç/kapat işlemlerini aynı 8000’de doğruladı; kaynak r2316/57 byte eşit kaldı. Bu kontrol yeni canlı inference, checkpoint mutasyonu veya insan kabulü değildir ([makbuz](../../../artifacts/claude-agent-token-handoff/codex-takeover/s9-delivery/publish-20261026/live-authenticated-ui-receipt.json)).
