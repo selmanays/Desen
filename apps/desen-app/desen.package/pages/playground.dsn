@@ -437,7 +437,7 @@ thing playground
   ]
   network.response($aiAuthenticating): [
     if event.status == success and event.result != none and $aiAuthProvider != none and event.result.provider == $aiAuthProvider then emit ai-auth-result { login: event.result },
-    if event.status == error then set $aiAuthError = event.error.message,
+    if event.status == error then set $aiAuthError = event.error.message != "" ? event.error.message : event.error.code == 413 ? "Sign-in could not start (HTTP 413). Finish an active request or disconnect the existing account before signing in again." : "Sign-in could not start. Please try again.",
     set $aiAuthenticating = none,
   ]
   network.response($aiCatalog): [
@@ -936,8 +936,8 @@ thing playground
       set $aiConnection = event.connection,
       set $aiModel = event.model,
     ]
-    events.on.ai-disconnect: if $aiChosenConnection != none and $aiDisconnecting == none and $aiAuthenticating == none and $aiAuthChecking == none and $aiAuthCancelling == none and $aiLogin.phase != pending then [
-      let $connection = $aiChosenConnection.id,
+    events.on.ai-disconnect: if some($aiConnections, $linked -> $linked.id == event.connection) and $aiDisconnecting == none and $aiAuthenticating == none and $aiAuthChecking == none and $aiAuthCancelling == none and $aiLogin.phase != pending then [
+      let $connection = event.connection,
       set $aiAuthError = none,
       set $aiAuthNotice = none,
       set $aiDisconnectConnection = $connection,

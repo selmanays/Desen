@@ -440,6 +440,7 @@ fn leaving_the_editor_before_the_start_reply_closes_its_context() {
 #[derive(Default)]
 struct AuthControl {
     login: Mutex<Option<(AuthContext, Login)>>,
+    begin_failure: Mutex<Option<Failure>>,
     connected: std::sync::atomic::AtomicBool,
     approved: std::sync::atomic::AtomicBool,
     cancellations: std::sync::atomic::AtomicUsize,
@@ -486,6 +487,9 @@ impl Factory for AuthFactory {
     fn begin_login(&self, context: AuthContext, provider: Provider) -> Result<Login, Failure> {
         self.base.require_account(&context.account)?;
         context.require_active()?;
+        if let Some(failure) = self.control.begin_failure.lock().unwrap().clone() {
+            return Err(failure);
+        }
         let login = Login {
             id: "chatgpt-0123456789abcdef0123456789abcdef".into(),
             provider,
@@ -565,6 +569,59 @@ fn launch_auth() -> (Direct, Arc<AuthControl>) {
     p.select(LABEL);
     choose_add(&mut p);
     (p, control)
+}
+
+#[test]
+fn account_menu_shows_connected_provider_without_selecting_a_model() {
+    let mut p = launch(true);
+    let before = document(&mut p);
+    press(&mut p, "Ayarla");
+    assert!(
+        p.tree().nodes.values().any(|node| node.name == "ChatGPT connected: Fixture account"),
+        "the actual connected account is visible before any model is selected"
+    );
+    assert!(find_control(&p, "button", "Sign in with ChatGPT").is_none());
+    assert!(find_control(&p, "button", "Sign in with Claude").is_some());
+    assert_eq!(p.engine.state(ROOT, "aiConnection"), Some(Value::None));
+    assert_eq!(p.engine.state(ROOT, "aiModel"), Some(Value::None));
+    assert!(!p.cloud.as_ref().unwrap().requests.iter().any(|r| r.url.ends_with("/ai/auth")));
+    assert!(document(&mut p).same(&before));
+}
+
+#[test]
+fn account_menu_failed_sign_in_has_a_visible_error_without_a_provider_message() {
+    let (mut p, control) = launch_auth();
+    let before = document(&mut p);
+    *control.begin_failure.lock().unwrap() = Some(Failure::new(FailureKind::ResourceLimit));
+    press(&mut p, "Ayarla");
+    let out = click(&mut p, "Sign in with Claude");
+    assert!(
+        p.tree().nodes.values().any(|node| {
+            node.role == "alert" && node.name.contains("Sign-in could not start") && node.name.contains("413")
+        }),
+        "a structured HTTP error with no message still gives the user a visible explanation"
+    );
+    assert_eq!(p.engine.state(ROOT, "aiAuthenticating"), Some(Value::None));
+    assert_eq!(p.engine.state(ROOT, "aiLogin"), Some(Value::None));
+    assert_eq!(p.cloud.as_ref().unwrap().requests.iter().filter(|r| r.url.ends_with("/ai/auth")).count(), 1);
+    assert!(!out.requests.iter().any(|r| matches!(r, desen_frame::Request::OpenUrl { .. })));
+    assert!(document(&mut p).same(&before));
+}
+
+#[test]
+fn account_menu_disconnect_targets_its_account_without_a_model_selection() {
+    let mut p = launch(true);
+    let before = document(&mut p);
+    press(&mut p, "Ayarla");
+    let disconnect = find_control(&p, "button", "Disconnect ChatGPT");
+    assert!(disconnect.is_some(), "a connected account can be managed without choosing a model");
+    p.press(disconnect.unwrap());
+    let requests = &p.cloud.as_ref().unwrap().requests;
+    assert!(requests.iter().any(|r| r.url.ends_with("/ai/connections/fixture-connection/disconnect")));
+    assert!(!requests.iter().any(|r| r.url.ends_with("/ai/auth")));
+    assert_eq!(p.engine.state(ROOT, "aiConnection"), Some(Value::None));
+    assert_eq!(p.engine.state(ROOT, "aiModel"), Some(Value::None));
+    assert!(document(&mut p).same(&before));
 }
 
 #[test]
@@ -648,7 +705,7 @@ fn disconnecting_an_account_closes_the_editor_before_revocation_and_clears_the_p
     let partial = document(&mut p);
     assert!(!partial.same(&before));
     press(&mut p, "Ayarla");
-    press(&mut p, "Disconnect account");
+    press(&mut p, "Disconnect ChatGPT");
     let requests = &p.cloud.as_ref().unwrap().requests;
     let close = requests.iter().rposition(|r| r.url.ends_with("/close")).unwrap();
     let disconnect = requests.iter().rposition(|r| r.url.ends_with("/disconnect")).unwrap();

@@ -8,11 +8,15 @@ scope: desen-app
 
 AI backend'i bu App'in [src/ai/](../src/ai/) alanındadır; genel authoring API kilitli SDK'dan gelir. Engine, CLI ve SDK ürünlerine sağlayıcı/auth bağımlılığı eklenmez. Yeni SDK pin'i ve App Cargo kilidinin [bağımlılık eşliği](decisions/ai-auth-dependencies.md) doğrulandı; 23 Ekim App kapısı 391 Rust test sonucuyla check: ok verdi; 12 ignored ve insan kabulü ayrıdır. [Güncel makbuz](../artifacts/ai-design-migration/usage-readiness-app-gate-3/result.json) önceki dalın ve 347-test taşıma aşamasının yerine yeni kaynak için kullanılır. Arayüz ve gerçek Save/Publish/pull durumu [ayrı nottadır](ai-design.md). Yeni kaynak SDK pininin [arşiv ve kurulum kararı](decisions/authoring-sdk-migration.md) ayrı kayıtlıdır.
 
+## Güncel hesap menüsü
+
+0.5.1 hesap menüsü kayıtlı katalog satırlarını model seçimine bağlamadan gösterir; Sign in aynı sağlayıcı katalogda bağlı değilken sunulur, satırın Disconnect eylemi kendi gerçek kimliğini kullanır. Bu görünüm model çağrısının başarılı olacağını iddia etmez; katalog hatası veya kayıp satır hiç kayıtlı grant olmadığına kanıt değildir. Boş HTTP hata mesajı görünür açıklamaya dönüşür. Sözleşme/SDK/backend sınırı değişmedi; [kaynak, gerçek RED/GREEN ve teslim](ai-design.md#26-ekim-051-hesap-menüsü-düzeltmesi) App notundadır.
+
 ## 26 Ekim 0.5.0 canlı durum
 
 Son App kapısı 437 geçti / 0 başarısız / 12 mevcut ignored ile `check: ok`; bunun 182'si backend, 177'si App web kontrolüdür ([tam kapı](../artifacts/ai-design-migration/shared-agent-s9/published-app-gate-9/receipt.json)). Aşağıdaki 23 Ekim makbuzları kendi eski kesitlerine aittir.
 
-Güncel normal runtime'da GPT-6.1-Sol ile iki ayrı canlı checkpoint ve gerçek Save/ACK, tek Undo/Redo, Durdur sonrası geç yanıt koruması ve taze HTTP yeniden açma geçti ([canlı makbuz](../artifacts/ai-design-migration/shared-agent-s9/live-provider-pilot/independent-audit.json)). Claude/Sonnet aynı denemede resmî `authentication_failed` döndürdü; bağlantı katalogda görünse bile bu model çağrısının başarılı olduğu anlamına gelmez. Yeniden sağlayıcı girişi bekleniyor; App hesabına tekrar girişle aynı işlem değildir.
+Güncel normal runtime'da GPT-6.1-Sol ile iki ayrı canlı checkpoint ve gerçek Save/ACK, tek Undo/Redo, Durdur sonrası geç yanıt koruması ve taze HTTP yeniden açma geçti ([canlı makbuz](../artifacts/ai-design-migration/shared-agent-s9/live-provider-pilot/independent-audit.json)). Claude/Sonnet aynı denemede resmî `authentication_failed` döndürdü; bağlantı katalogda görünse bile bu model çağrısının başarılı olduğu anlamına gelmez. Sonraki canlı kontrolün [kurucu kararı](../../../docs/founder-questions.md#2026-10-26--claude-canlı-kontrolünü-bekletme) ayrı kayıttadır; sağlayıcı girişi App hesabına tekrar girişle aynı işlem değildir.
 
 Bugünkü yerel App her sağlayıcı için bir bağlantı tutar. Yeni Sign in yeni profile/connection açar; var olan bağlantıyı yerinde yenilemez. Bu nedenle normal yeniden bağlama seçili hesapta Disconnect → Sign in yoludur. Kapasite doluyken auth-start `resource-limit` / HTTP 413 verebilir; bu küçük istek gövdesinin boyut sınırını aştığı anlamına gelmez. Başarısız AI işi açıksa Sohbet'teki Yeni istem job/lease'yi temizler; yalnız sohbeti kapatmak temizlemez. Sınırlar artırılmadı; gizli credential veya provider endpoint taraması yapılmadı.
 

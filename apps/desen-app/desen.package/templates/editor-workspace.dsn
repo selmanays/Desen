@@ -510,7 +510,7 @@ thing editor-workspace
     ai-cancel,
     ai-auth-start: { provider: chatgpt | claude },
     ai-auth-cancel,
-    ai-disconnect,
+    ai-disconnect: { connection: text },
     ai-release,
     delete-selection,
     rename-label: { subject: text, name: text, index: number? },
@@ -1267,12 +1267,14 @@ thing editor-workspace
       thing chatgpt
         enabled: not $aiBusy and not $aiPending and $aiJob == none
         label: "Sign in with ChatGPT"
+        existence.mounted: not some($aiConnections, $connection -> $connection.provider == chatgpt)
         events.on.press: emit ai-auth-start { provider: chatgpt }
         structure.instance: tool-button
 
       thing claude
         enabled: not $aiBusy and not $aiPending and $aiJob == none
         label: "Sign in with Claude"
+        existence.mounted: not some($aiConnections, $connection -> $connection.provider == claude)
         events.on.press: emit ai-auth-start { provider: claude }
         structure.instance: tool-button
 
@@ -1309,13 +1311,6 @@ thing editor-workspace
         events.on.press: emit ai-auth-cancel
         structure.instance: tool-button
 
-      thing disconnect
-        enabled: not $aiAuthBusy and not $aiAuthPending
-        label: "Disconnect account"
-        existence.mounted: $aiConnection != none
-        events.on.press: emit ai-disconnect
-        structure.instance: tool-button
-
       thing error
         existence.mounted: $aiAuthError != none or $aiError != none
         geometry.size.width: fill
@@ -1329,6 +1324,39 @@ thing editor-workspace
         existence.mounted: $aiAuthNotice != none
         geometry.size.width: fill
         content.text.value: $aiAuthNotice ?? ""
+        content.text.size: 11
+        content.text.fill: #6B6B6B
+
+      thing account
+        geometry.size.width: fill
+        layout.distribution.gap: 4
+        accessibility.role: group
+        accessibility.label: join([$connection.provider == chatgpt ? "ChatGPT" : "Claude", " account"], "")
+        structure.each: $aiConnections as $connection key $connection.id
+
+        thing label
+          geometry.size.width: fill
+          content.text.value: join([$connection.provider == chatgpt ? "ChatGPT" : "Claude", " connected: ", $connection.label], "")
+          content.text.size: 11
+          accessibility.label: join([$connection.provider == chatgpt ? "ChatGPT" : "Claude", " connected: ", $connection.label], "")
+
+        thing disconnect
+          enabled: not $aiAuthBusy and not $aiAuthPending
+          label: join(["Disconnect ", $connection.provider == chatgpt ? "ChatGPT" : "Claude"], "")
+          events.on.press: emit ai-disconnect { connection: $connection.id }
+          structure.instance: tool-button
+
+      thing reconnect-hint
+        existence.mounted: count($aiConnections) > 0
+        geometry.size.width: fill
+        content.text.value: "To sign in again, disconnect that account first."
+        content.text.size: 11
+        content.text.fill: #6B6B6B
+
+      thing job-hint
+        existence.mounted: $aiJob != none or $aiPending
+        geometry.size.width: fill
+        content.text.value: "Finish the current request or choose New prompt in chat before signing in."
         content.text.size: 11
         content.text.fill: #6B6B6B
 

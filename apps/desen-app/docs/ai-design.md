@@ -2,7 +2,7 @@
 type: implementation
 status: current
 scope: desen-app
-work: closed
+work: open
 acceptance: pending
 ---
 
@@ -10,13 +10,19 @@ acceptance: pending
 
 Desen App ortak `desen-agent` hattının insan editörüdür. Arayüz sıradan Desen ile yazılır; sağlayıcı, auth ve dosya işlemleri backend/binding sınırında kalır. Agent App UI üzerinden tasarım yazmaz; genel authoring API, gerçek revision-guarded Save, Publish ve normal pull kullanır.
 
+## 26 Ekim 0.5.1 hesap menüsü düzeltmesi
+
+Ayarla menüsü, model seçimi yapılmasa da gerçek katalogdaki bağlı hesapları sağlayıcı ve hesap adıyla gösterir. Aynı sağlayıcı zaten bağlıysa Sign in gösterilmez; her satırın Disconnect düğmesi o gerçek connection kimliğini hedefler. Tek model dropdown'ı korunur ve hesap/model kendiliğinden seçilmez. Yeniden bağlama kullanıcının açık Disconnect → Sign in işlemidir; otomatik hesap kapatma veya yeni auth yetkisi yoktur.
+
+Hata gövdesindeki `message` boşsa Sign in başarısızlığı artık görünür sabit açıklama üretir; HTTP 413 gerçek sağlayıcı kaynak sınırı olarak anlatılır. Aktif iş girişe engelse menü bunu açıklar. Üç yeni assertion eski üründe RED, aynı gerçek harness yeni adayda 3 GREEN verdi; güncel 33 AI UI testi geçti ([dar kanıt](../artifacts/ai-design-migration/account-menu-recovery/green-ai/receipt.json)). Genel API'nin 34 komutu, revision korumalı Save/r2317, gerçek Publish/0.5.1, publisher metadata Save/r2318 ve normal register/pull ile aynı 8000'e aktarıldı ([aktarımı](../artifacts/ai-design-migration/account-menu-recovery/delivery/activation-receipt.json)). Backend veya sunucu yeniden başlatılmadı; SDK değişmedi. Yeni paket için son App kapısı ayrıca beklenir.
+
 ## 26 Ekim gerçek model kapanış kontrolü
 
 Yayımlanmış 0.5.0 App aynı 8000'e, normal hesap HTTP'siyle bağlandı; iki ayrı test projesi kullanıldı. ChatGPT/GPT-6.1-Sol iki ayrı checkpoint üretti: her parçada gerçek App `run-commands` → hesaba Save → worker ACK tamamlandı; ilk ve ikinci dosya snapshot'ları ayrı doğrulandı. Tek Undo iş öncesi bütün dosyaları, tek Redo son dosyaları aynen geri getirdi; yeni gerçek editör oturumu kayıtlı sonucu eşit açtı. Ayrı işte ilk parça kalıcı ACK aldıktan sonra gerçek Durdur kullanıldı; geç yanıt belgeyi değiştirmedi ve aynı Undo/Redo/kayıt/yeniden açma kontrolleri geçti.
 
 [Bağımsız canlı denetim](../artifacts/ai-design-migration/shared-agent-s9/live-provider-pilot/independent-audit.json), [iki parçanın gerçek koşusu](../artifacts/ai-design-migration/shared-agent-s9/live-provider-pilot/chatgpt/receipt.json) ve [Durdur koşusu](../artifacts/ai-design-migration/shared-agent-s9/live-provider-pilot/chatgpt-stop/receipt.json) korunur. Operatör mevcut Driver'ın kaynak snapshot'ını yalnız input/query uzantısıyla, gerçek HTTP Bridge ile kullanır; mock transport, elle Scope/ACK/history veya ürün kaynağı değişikliği yoktur. 213 App girdisi koşu boyunca eşittir. Asıl App projesi r2316/57 ve GET hash'i değişmedi. Bu bir canlı kabul operatörüdür; yeni regresyon testine sahte base RED iddiası yapılmaz.
 
-**Açık insan işlemi:** Claude/Sonnet gerçek çağrıda `reauthentication` / `authentication_failed` verdi, hiçbir düzenleme teslim etmedi. Claude canlı başarısı iddia edilmez. Mevcut tek bağlantı sınırında normal Disconnect → Sign in ile insan yeniden girişi istendi; tamamlanınca bu sağlayıcı kontrolü sürer. İnsan kabul kutuları işaretlenmedi.
+Claude/Sonnet gerçek çağrıda `reauthentication` / `authentication_failed` verdi; hiçbir düzenleme teslim etmedi ve canlı başarısı iddia edilmez. Sonraki kontrolün [kurucu kararı](../../../docs/founder-questions.md#2026-10-26--claude-canlı-kontrolünü-bekletme) ayrı kayıttadır. İnsan kabul kutuları işaretlenmedi.
 
 ## 26 Ekim yerel 0.5.0 aktarımı
 
