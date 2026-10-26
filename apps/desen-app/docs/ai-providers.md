@@ -8,6 +8,14 @@ scope: desen-app
 
 AI backend'i bu App'in [src/ai/](../src/ai/) alanındadır; genel authoring API kilitli SDK'dan gelir. Engine, CLI ve SDK ürünlerine sağlayıcı/auth bağımlılığı eklenmez. Yeni SDK pin'i ve App Cargo kilidinin [bağımlılık eşliği](decisions/ai-auth-dependencies.md) doğrulandı; 23 Ekim App kapısı 391 Rust test sonucuyla check: ok verdi; 12 ignored ve insan kabulü ayrıdır. [Güncel makbuz](../artifacts/ai-design-migration/usage-readiness-app-gate-3/result.json) önceki dalın ve 347-test taşıma aşamasının yerine yeni kaynak için kullanılır. Arayüz ve gerçek Save/Publish/pull durumu [ayrı nottadır](ai-design.md). Yeni kaynak SDK pininin [arşiv ve kurulum kararı](decisions/authoring-sdk-migration.md) ayrı kayıtlıdır.
 
+## 26 Ekim 0.5.0 canlı durum
+
+Son App kapısı 437 geçti / 0 başarısız / 12 mevcut ignored ile `check: ok`; bunun 182'si backend, 177'si App web kontrolüdür ([tam kapı](../artifacts/ai-design-migration/shared-agent-s9/published-app-gate-9/receipt.json)). Aşağıdaki 23 Ekim makbuzları kendi eski kesitlerine aittir.
+
+Güncel normal runtime'da GPT-6.1-Sol ile iki ayrı canlı checkpoint ve gerçek Save/ACK, tek Undo/Redo, Durdur sonrası geç yanıt koruması ve taze HTTP yeniden açma geçti ([canlı makbuz](../artifacts/ai-design-migration/shared-agent-s9/live-provider-pilot/independent-audit.json)). Claude/Sonnet aynı denemede resmî `authentication_failed` döndürdü; bağlantı katalogda görünse bile bu model çağrısının başarılı olduğu anlamına gelmez. Yeniden sağlayıcı girişi bekleniyor; App hesabına tekrar girişle aynı işlem değildir.
+
+Bugünkü yerel App her sağlayıcı için bir bağlantı tutar. Yeni Sign in yeni profile/connection açar; var olan bağlantıyı yerinde yenilemez. Bu nedenle normal yeniden bağlama seçili hesapta Disconnect → Sign in yoludur. Kapasite doluyken auth-start `resource-limit` / HTTP 413 verebilir; bu küçük istek gövdesinin boyut sınırını aştığı anlamına gelmez. Başarısız AI işi açıksa Sohbet'teki Yeni istem job/lease'yi temizler; yalnız sohbeti kapatmak temizlemez. Sınırlar artırılmadı; gizli credential veya provider endpoint taraması yapılmadı.
+
 ## Açık yerel yapılandırma
 
 Varsayılan backend bağlı hesap veya model varmış gibi davranmaz. `scripts/dev-config.py --personal-ai-owner OWNER_EMAIL --chatgpt-local --claude-code /absolute/path/claude` yalnız mevcut hesabı seçer; hesap oluşturmaz. Aynı seçenekler `DESEN_PERSONAL_AI_OWNER`, `DESEN_CHATGPT_LOCAL=1`, `DESEN_CLAUDE_CODE` ile yerel başlatıcıya verilebilir. En az bir sağlayıcı açıkça seçilmelidir; Claude yolu verilmesi programı kurmaz veya güncellemez. Bağımsız App'in mevcut storage/registry/teslim kökleri [operasyon rehberindeki](deployment.md) gibi kalır; üst checkout veya komşu uygulama aranmaz.

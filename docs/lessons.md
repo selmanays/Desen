@@ -13,7 +13,7 @@ Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğ
 
 ## 2026-10-26 — tanı derlemesinin profilini koru
 
-Tek-workspace review örneği release kapısının `CARGO_PROFILE_RELEASE_PANIC=unwind` ortamını almadan derlendi; aynı kilitli SDK için gereksiz ikinci profil derlemesi oluştu. Yeni tanı komutlarında kapının profil ve kaynak ortamını açıkça koru. Bu, test assertion’larını veya bütçelerini değiştirmez; sıcak target kopyalanmaz ve tamamlanmış cache kimliği kontrolsüz silinmez.
+Tek-workspace review örneği release kapısının `CARGO_PROFILE_RELEASE_PANIC=unwind` ortamını almadan derlendi; aynı kilitli SDK için gereksiz ikinci profil derlemesi oluştu. Yeni tanı komutlarında kapının profil ve kaynak ortamını açıkça koru. Son canlı operatörün izole Cargo manifest’i de ana workspace’in LTO/codegen profilini devralmadığı için aynı 255 kilitli pakete ait yaklaşık 0,5 GB ek çıktı üretti. Yeni izole koşuda yalnız panic ortamı değil sahibiyle bütün etkin profil eşliği baştan denetlenir; bu kapalı koşunun ek çıktıları fingerprint bağımlılığı/kimliği ve açık dosya kontrolüyle temizlendi. Bu, test assertion’larını veya bütçelerini değiştirmez; sıcak target kopyalanmaz ve tamamlanmış cache kimliği kontrolsüz silinmez.
 
 ## 2026-10-26 — Başarı satırını tam eşlemedim
 
