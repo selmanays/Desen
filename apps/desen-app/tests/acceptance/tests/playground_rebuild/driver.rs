@@ -1527,9 +1527,9 @@ impl Driver {
         let before: Vec<String> = self.layer_rows().into_iter().map(|(i, _)| i).collect();
         let tool = self.control("button", "Add")?;
         self.press(&tool)?;
-        if state(&self.control("button", "Add")?, "pressed") != Some("true") {
-            return Err("Add is not pressed".into());
-        }
+        // Add mode replaces the toolbar with its prompt. The layer row
+        // still inserts a child, then returns to the Select toolbar.
+        self.control("textbox", "AI design request")?;
         // The name selects or edits the Thing. Add uses the row's left
         // padding, clear of both its name and its expand control.
         let row = self.reveal_layer(inside)?;
