@@ -14,6 +14,14 @@ Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **u
 
 Tarihli alt kayıtlar o anki durumu korur; sonraki karar eski kaydın ürün hedefini sessizce kaldırmaz. Güncel platform tesliminin yetkili özeti [native shell kararında](decisions/native-shell-publication.md), App'in insan kabulü [kendi kasasındadır](../apps/desen-app/docs/human-run.md). Özellikle 18 Ekim'deki “iOS henüz yok” incelemesi başlangıç durumudur; 21 Ekim geliştirme teslimini geçersiz kılmaz. Park edilmiş konular yalnız bu kayıtta yaşar.
 
+## 2026-10-26 — Tekrarlanan yedekler ve uzak Git
+
+**Soru.** Kurucu diskin yeniden dolduğunu, yaklaşık 20 GB görünen yedeklerin gerekip gerekmediğini ve her committe uzak Git güncellemesinin kodu koruyup korumayacağını sordu. Önceki 6–7 saat tahmini gerçekleşmedi; yeni sabit bitiş garantisi verilmedi.
+
+**Karar ve uygulama.** Kurucu `codex/authoring-ai-new-architecture` dalını düzenli güncel tutmayı onayladı. 63 yerel commit uzak dala gönderildi, `6752750e` eşliği doğrulandı; bu işin sonraki doğrulanmış commitleri aynı dala gönderilir. Bu izin main'e merge veya dağıtım değildir. Git yalnız commitlenmiş ve gönderilmiş kaynağı korur; hesap projeleri, history, özel veriler ve Git dışı test kanıtı ayrı sahiplerinde kalır. On eski kanıt snapshot'ının tüm envanter/hash/bayt/mode/linkleri korunan tek snapshot ile karşılaştırılıp eş doğrulandı; eski cutoff manifestleri ayrı katalogda saklanarak kopyalar kaldırıldı. APFS ortak blokları nedeniyle 18,9 GB mantıksal kopya silinmesi 18,9 GB fiziksel kazanım değildir. Sonraki kanıtlar tam ağacı tekrar çoğaltmak yerine gerekli bazını belirten dar delta olarak korunur ([yedekleme usulü](../tools/storage/README.md#retaining-evidence-without-repeated-full-copies)).
+
+**Durum: uygulandı.** Aynı SSD snapshot'ı disk kaybına karşı koruma değildir; kullanıcı verisi veya tekil kanıt silinmedi. [Gönderim](../artifacts/claude-agent-token-handoff/codex-takeover/git-sync-20261026/first-push.json) ve [yedek sadeleştirmesi](../artifacts/claude-agent-token-handoff/codex-takeover/cleanup-20261026/superseded-backups-receipt.json) ayrı makbuzlardır.
+
 ## 2026-10-24 — IDE host'unda paket klasörü ve kayıt
 
 **Bağlam.** `desen mcp|api --package` IDE host'u uygulandı: klasörü işin kapsamıyla model çağrısından önce açar, modele `open` sunmaz ve değişiklik kümesini disk korumalı kaydeder ([sözleşme](authoring-api.md#paket-klasörü-ve-disk-korumalı-kayıt)). Soru 3 kapandı; kalan beş ürün sorusu açıktır ve her birinin önerisi bugünkü davranıştır.
