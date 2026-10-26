@@ -33,6 +33,14 @@ pub struct Review {
 }
 
 impl Review {
+    pub fn drawing_order(&self) -> Vec<&str> {
+        let mut nodes = Vec::new();
+        for root in &self.roots {
+            root.preorder(&mut nodes);
+        }
+        nodes.into_iter().map(|node| node.id.as_str()).collect()
+    }
+
     pub fn path(&self, identity: &str) -> Option<Vec<&Node>> {
         let mut path = Vec::new();
         self.roots.iter().any(|root| root.path(identity, &mut path)).then_some(path)

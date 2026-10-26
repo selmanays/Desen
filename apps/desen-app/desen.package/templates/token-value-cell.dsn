@@ -1,0 +1,60 @@
+thing token-value-cell
+  geometry.size.width: 160
+  layout.distribution.gap: 4
+  interaction.keyboard.shortcut("mod+shift+z"): [
+    redo $draft,
+    stop,
+    prevent,
+  ]
+  interaction.keyboard.shortcut("mod+y"): [
+    redo $draft,
+    stop,
+    prevent,
+  ]
+  interaction.keyboard.shortcut("mod+z"): [
+    undo $draft,
+    stop,
+    prevent,
+  ]
+  state.local: { $draft: text = $shown, $error: text? }
+  state.history: { $draft }
+  logic.when($shown, changes): [
+    set $draft = $shown,
+    set $error = none,
+  ]
+  events.custom: [commit: { commands: list<desen::Command> }]
+  structure.template: true
+  structure.parameters: { $target: text, $shown: text, $label: text }
+
+  thing input
+    geometry.size.width: fill
+    layout.distribution.padding: 6
+    appearance.border.width: 1
+    appearance.border.color: $error == none ? #D0D0D0 : #F24822
+    appearance.border.radius: 4
+
+    thing text
+      geometry.size.width: fill
+      content.text.size: 12
+      input.value: $draft
+      input.type: line
+      input.commit: [
+        let $parsed = parse-expr(event.value),
+        let $bad = filter($parsed.diagnostics, $issue -> $issue.severity == error),
+        if count($bad) > 0 then set $error = first($bad).message else if $parsed.value == none then set $error = "A none value would remove this entry; use an explicit reference instead." else [
+          set $error = none,
+          emit commit {
+            commands: [{ op: set, target: $target, value: $parsed.value }],
+          },
+        ],
+      ]
+      accessibility.label: $label
+
+  thing error
+    existence.mounted: $error != none
+    geometry.size.width: fill
+    content.text.value: $error ?? ""
+    content.text.size: 11
+    content.text.fill: #F24822
+    accessibility.role: alert
+    accessibility.label: $error ?? ""

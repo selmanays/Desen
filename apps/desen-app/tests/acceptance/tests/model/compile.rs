@@ -66,7 +66,7 @@ fn lowers_the_playground() {
             "aiLogin",
             "aiModel",
             "aiPending",
-            "aiProviders",
+            "aiTranscript",
             "documentRevision",
             "initialDocument",
             "interactionEnabled",
@@ -193,6 +193,16 @@ fn lowers_the_playground() {
             "targeting",
             "archiveFile",
             "archiving",
+            "aiAuthPollAfter",
+            "aiApplying",
+            "aiApplyingJob",
+            "aiCheckpoint",
+            "aiWritingCheckpoint",
+            "aiReceiptSequence",
+            "aiReleasing",
+            "aiReleaseJob",
+            "aiLastTranscript",
+            "aiCheckpointFiles",
         ]
     );
     assert!(root.layer.locals.iter().all(|l| l.persist.is_none()));
@@ -232,10 +242,22 @@ fn lowers_the_playground() {
             },
             &HandlerKind::When {
                 test: desen_core::syntax::parse_expr(
+                    "$aiAuthPollAfter != none and now(16ms) >= $aiAuthPollAfter"
+                )
+                .unwrap(),
+                changes: false,
+            },
+            &HandlerKind::When {
+                test: desen_core::syntax::parse_expr(
                     "$aiLease != none and $aiRenewAfter != none and now(16ms) >= $aiRenewAfter",
                 )
                 .unwrap(),
                 changes: false,
+            },
+            &HandlerKind::When {
+                test: desen_core::syntax::parse_expr("$aiLogin.phase == pending and $aiAuthChecking == none")
+                    .unwrap(),
+                changes: true,
             },
             &HandlerKind::When {
                 test: desen_core::syntax::parse_expr("$cloud.revision").unwrap(),
@@ -260,6 +282,7 @@ fn lowers_the_playground() {
             &HandlerKind::On { name: Rc::from("ai-usage-refresh"), event: event(root, "ai-usage-refresh") },
             &HandlerKind::On { name: Rc::from("project-files"), event: event(root, "project-files") },
             &HandlerKind::On { name: Rc::from("session-ended"), event: event(root, "session-ended") },
+            &HandlerKind::Handle { path: "network.response", name: Rc::from("aiApplying") },
             &HandlerKind::Handle { path: "network.response", name: Rc::from("aiAuthCancelling") },
             &HandlerKind::Handle { path: "network.response", name: Rc::from("aiAuthChecking") },
             &HandlerKind::Handle { path: "network.response", name: Rc::from("aiAuthenticating") },
@@ -268,6 +291,7 @@ fn lowers_the_playground() {
             &HandlerKind::Handle { path: "network.response", name: Rc::from("aiDisconnecting") },
             &HandlerKind::Handle { path: "network.response", name: Rc::from("aiLoading") },
             &HandlerKind::Handle { path: "network.response", name: Rc::from("aiOpening") },
+            &HandlerKind::Handle { path: "network.response", name: Rc::from("aiReleasing") },
             &HandlerKind::Handle { path: "network.response", name: Rc::from("aiRenewing") },
             &HandlerKind::Handle { path: "network.response", name: Rc::from("aiRequest") },
             &HandlerKind::Handle { path: "network.response", name: Rc::from("aiStarting") },
@@ -294,7 +318,6 @@ fn lowers_the_playground() {
         locals,
         [
             "document",
-            "aiOpen",
             "aiSequence",
             "aiPollAfter",
             "aiBaseRevision",
@@ -319,6 +342,16 @@ fn lowers_the_playground() {
             "completedResize",
             "moving",
             "tool",
+            "aiChatOpen",
+            "aiSetupOpen",
+            "aiMenuOpen",
+            "aiPrompt",
+            "aiAppliedJob",
+            "aiAppliedSequence",
+            "aiSentCheckpoint",
+            "aiPendingCheckpoint",
+            "tokensOpen",
+            "aiPendingRevision",
         ]
     );
     assert!(root.layer.locals.iter().all(|local| local.persist.is_none()));
@@ -345,6 +378,11 @@ fn lowers_the_playground() {
                     (Rc::from("phase"), Value::symbol("press")),
                 ],
             },
+            &HandlerKind::When { test: desen_core::syntax::parse_expr("$aiCheckpointReady").unwrap(), changes: true },
+            &HandlerKind::When { test: desen_core::syntax::parse_expr("$aiPendingCheckpoint != none and $aiJob != none and $aiJob.applied >= $aiPendingCheckpoint.sequence").unwrap(), changes: false },
+            &HandlerKind::When { test: desen_core::syntax::parse_expr("$aiPendingCheckpoint != none and $aiJob.id != $aiPendingCheckpoint.job").unwrap(), changes: false },
+            &HandlerKind::When { test: desen_core::syntax::parse_expr("$aiPendingCheckpoint != none and $aiJob.id == $aiPendingCheckpoint.job and $aiSentCheckpoint != $aiPendingCheckpoint.sequence and $aiRevision != $aiPendingCheckpoint.expected and not $aiBusy").unwrap(), changes: true },
+            &HandlerKind::When { test: desen_core::syntax::parse_expr("$aiPendingCheckpoint != none and $aiPendingRevision != none and $aiPendingRevision != $aiRevision").unwrap(), changes: true },
             &HandlerKind::When { test: desen_core::syntax::parse_expr("$aiPolling").unwrap(), changes: true },
             &HandlerKind::When {
                 test: desen_core::syntax::parse_expr(
@@ -353,6 +391,7 @@ fn lowers_the_playground() {
                 .unwrap(),
                 changes: false,
             },
+            &HandlerKind::When { test: desen_core::syntax::parse_expr("$aiStale").unwrap(), changes: true },
             &completion,
             &HandlerKind::When { test: desen_core::syntax::parse_expr("$document").unwrap(), changes: true },
             &HandlerKind::When {
@@ -367,6 +406,7 @@ fn lowers_the_playground() {
                 test: desen_core::syntax::node::expr(Node::Var { name: Rc::from("source") }),
                 changes: true,
             },
+            &HandlerKind::When { test: desen_core::syntax::parse_expr("$tool").unwrap(), changes: true },
             &HandlerKind::When {
                 test: desen_core::syntax::parse_expr("@workspace.scroll.active").unwrap(),
                 changes: true,
@@ -402,7 +442,16 @@ fn lowers_the_playground() {
         ]
     );
     assert_eq!(
-        root.layer.handlers[5].value,
+        root.layer
+            .handlers
+            .iter()
+            .find(|handler| handler.kind
+                == HandlerKind::When {
+                    test: desen_core::syntax::parse_expr("$document").unwrap(),
+                    changes: true,
+                })
+            .expect("the document change handler")
+            .value,
         desen_core::syntax::parse_value(
             "logic.when($document, changes)",
             "emit change { document: $document }"

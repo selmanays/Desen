@@ -1,6 +1,5 @@
 //! The UI driver: the rebuild script played in the running playground the
-//! way a person or an agent plays it, through the 09 core↔shell protocol
-//! alone.
+//! way a person or an agent plays it, through the 09 core↔shell protocol.
 //!
 //! The driver sends Load, Launch, Tick and Input (pointer presses, wheels,
 //! select-all, inserted text and Enter) and reads only what each tick
@@ -16,8 +15,9 @@
 //! wrote, no error under any row, the Layers row of the edited thing
 //! highlighted, the new `thing-<n>` selected after Add. After the script
 //! it opens every page, compares Layers with K's source and expanded trees, and
-//! clicks a few drawn nodes on the canvas, checking the Layers highlight
-//! and the Properties values each shows (08 §9.4).
+//! clicks drawn nodes on the canvas, checking the Layers highlight and
+//! Properties values (08 §9.4). This independent canvas oracle also reads
+//! public settled geometry: accessibility may omit a visible drawn thing.
 
 use std::collections::BTreeMap;
 
@@ -1630,174 +1630,181 @@ impl Driver {
     /// and show the thing's name and K's text of its every argument and
     /// line. Returns the things clicked on each page.
     pub fn check_pages(&mut self, answer_key: &AnswerKey) -> Result<Vec<(String, Vec<String>)>, String> {
+        ui::pages(answer_key.package())
+            .into_iter()
+            .map(|(_, file)| self.check_workspace(answer_key, &file).map(|done| (file, done)))
+            .collect()
+    }
+
+    /// Run the same complete review on one explicitly chosen workspace.
+    /// The acceptance gate still calls `check_pages` for every workspace.
+    pub fn check_workspace(&mut self, answer_key: &AnswerKey, file: &str) -> Result<Vec<String>, String> {
         let k = answer_key.package();
-        let mut clicked = Vec::new();
-        for (_, file) in ui::pages(k) {
-            self.open(&file).map_err(|why| format!("opening `{file}`: {why}"))?;
-            let things = ui::page_things(k, &file);
-            let review = layers::review(answer_key, &file)?;
-            let expected = &review.rows;
-            for row in expected {
-                let shown = self.reveal_layer(&row.id)?;
-                if row.branch {
-                    self.press(&shown)?;
-                }
-            }
-            let shown: Vec<_> = self.all_layer_rows().into_iter().map(|(id, node)| (id, node.name)).collect();
-            let wanted: Vec<_> = expected.iter().map(|row| (row.id.clone(), row.name.clone())).collect();
-            if shown != wanted {
-                return Err(format!(
-                    "`{file}`: Layers shows {shown:?}, K's source and runtime trees have {wanted:?}"
-                ));
-            }
-            // Every thing, selected from Layers, shows what the document
-            // holds: selecting rebuilds its rows from the document.
-            for (identity, _, thing) in &things {
-                self.select(identity).map_err(|why| format!("selecting `{identity}`: {why}"))?;
-                self.check_properties(identity, thing)?;
-            }
-            // Runtime rows select their exact copy, while Properties edits
-            // the source definition. Variant branches select their root.
-            for row in expected.iter().filter(|row| row.runtime || row.branch) {
-                let shown = self.reveal_layer(&row.id)?;
+        self.open(file).map_err(|why| format!("opening `{file}`: {why}"))?;
+        let things = ui::page_things(k, file);
+        let review = layers::review(answer_key, file)?;
+        let expected = &review.rows;
+        for row in expected {
+            let shown = self.reveal_layer(&row.id)?;
+            if row.branch {
                 self.press(&shown)?;
-                if row.runtime {
-                    let selected: Vec<_> = self
-                        .all_layer_rows()
-                        .into_iter()
-                        .filter(|(_, node)| state(node, "selected") == Some("true"))
-                        .map(|(id, _)| id)
-                        .collect();
-                    if selected != [row.id.clone()] {
-                        return Err(format!("selecting `{}` highlights {selected:?}", row.id));
-                    }
-                    let name = self.value(&self.field_suffix(None));
-                    if name.as_deref() != Some(name_of(&row.source)) {
-                        return Err(format!("selecting `{}` shows the Name {name:?}", row.id));
-                    }
-                } else {
-                    self.check_selected(&row.source)?;
-                    let selected: Vec<_> = self
-                        .all_layer_rows()
-                        .into_iter()
-                        .filter(|(_, node)| state(node, "selected") == Some("true"))
-                        .map(|(id, _)| id)
-                        .collect();
-                    if selected != [row.source.clone(), row.id.clone()] {
-                        return Err(format!("variant {:?} highlights {selected:?}", row.index));
-                    }
-                }
-                let source_file = row.source.split_once('#').unwrap().0;
-                let source_things = ui::page_things(k, source_file);
-                let (_, _, source) = source_things
-                    .iter()
-                    .find(|(id, _, _)| *id == row.source)
-                    .ok_or_else(|| format!("runtime row `{}` has no source `{}` in K", row.id, row.source))?;
-                self.check_properties(&row.source, source)?;
             }
-            self.open(&file)?;
-            // A page change keeps the canvas view. Reveal its first root
-            // before choosing the nearby text and other drawn targets.
-            let title = self.editor_path("stage/workspace/overlay/name[");
+        }
+        let shown: Vec<_> = self.all_layer_rows().into_iter().map(|(id, node)| (id, node.name)).collect();
+        let wanted: Vec<_> = expected.iter().map(|row| (row.id.clone(), row.name.clone())).collect();
+        if shown != wanted {
+            return Err(format!(
+                "`{file}`: Layers shows {shown:?}, K's source and runtime trees have {wanted:?}"
+            ));
+        }
+        // Every thing, selected from Layers, shows what the document
+        // holds: selecting rebuilds its rows from the document.
+        for (identity, _, thing) in &things {
+            self.select(identity).map_err(|why| format!("selecting `{identity}`: {why}"))?;
+            self.check_properties(identity, thing)?;
+        }
+        // Runtime rows select their exact copy, while Properties edits
+        // the source definition. Variant branches select their root.
+        for row in expected.iter().filter(|row| row.runtime || row.branch) {
+            let shown = self.reveal_layer(&row.id)?;
+            self.press(&shown)?;
+            if row.runtime {
+                let selected: Vec<_> = self
+                    .all_layer_rows()
+                    .into_iter()
+                    .filter(|(_, node)| state(node, "selected") == Some("true"))
+                    .map(|(id, _)| id)
+                    .collect();
+                if selected != [row.id.clone()] {
+                    return Err(format!("selecting `{}` highlights {selected:?}", row.id));
+                }
+                let name = self.value(&self.field_suffix(None));
+                if name.as_deref() != Some(name_of(&row.source)) {
+                    return Err(format!("selecting `{}` shows the Name {name:?}", row.id));
+                }
+            } else {
+                self.check_selected(&row.source)?;
+                let selected: Vec<_> = self
+                    .all_layer_rows()
+                    .into_iter()
+                    .filter(|(_, node)| state(node, "selected") == Some("true"))
+                    .map(|(id, _)| id)
+                    .collect();
+                if selected != [row.source.clone(), row.id.clone()] {
+                    return Err(format!("variant {:?} highlights {selected:?}", row.index));
+                }
+            }
+            let source_file = row.source.split_once('#').unwrap().0;
+            let source_things = ui::page_things(k, source_file);
+            let (_, _, source) = source_things
+                .iter()
+                .find(|(id, _, _)| *id == row.source)
+                .ok_or_else(|| format!("runtime row `{}` has no source `{}` in K", row.id, row.source))?;
+            self.check_properties(&row.source, source)?;
+        }
+        self.open(file)?;
+        // A page change keeps the canvas view. Reveal its first root
+        // before choosing the nearby text and other drawn targets.
+        let title = self.editor_path("stage/workspace/overlay/name[");
+        let first = self
+            .editor()
+            .find(|n| n.id.starts_with(&title) && n.id.ends_with("/.label"))
+            .map(|n| n.id.clone());
+        if let Some(first) = first {
+            self.reveal_canvas(&first, &review)?;
+        }
+        // A caption can be visible while every drawn child is outside
+        // the window. Pan to a real text before choosing the targets.
+        let of_page = |node: &SemanticsNode| {
+            self.source(node).is_some_and(|source| things.iter().any(|(identity, ..)| *identity == source))
+        };
+        if !self.drawn().any(|node| of_page(node) && self.canvas_spot(node, &review).is_some()) {
             let first = self
-                .editor()
-                .find(|n| n.id.starts_with(&title) && n.id.ends_with("/.label"))
-                .map(|n| n.id.clone());
+                .drawn()
+                .find(|node| of_page(node) && matches!(node.role.as_str(), "static-text" | "heading"))
+                .map(|node| node.id.clone());
             if let Some(first) = first {
-                self.reveal_canvas(&first)?;
+                self.reveal_canvas(&first, &review)?;
             }
-            // A caption can be visible while every drawn child is outside
-            // the window. Pan to a real text before choosing the targets.
-            let of_page = |node: &SemanticsNode| {
-                self.source(node)
-                    .is_some_and(|source| things.iter().any(|(identity, ..)| *identity == source))
+        }
+        let mut done = Vec::new();
+        for target in self.targets(&things, &review).map_err(|why| format!("`{file}`: {why}"))? {
+            // Nothing selected: the canvas has the window's width, as
+            // when the targets were found.
+            self.open(file)?;
+            let canvas = last_key(&target.node).ok_or("the target has no canvas identity")?;
+            let path = review.path(&canvas).ok_or_else(|| format!("no canvas oracle path to `{canvas}`"))?;
+            let owner = if path.len() == 1 {
+                0
+            } else {
+                path.iter().position(|node| node.instance).unwrap_or(path.len() - 1)
             };
-            if !self.drawn().any(|node| of_page(node) && self.spot(node).is_some()) {
-                let first = self
-                    .drawn()
-                    .find(|node| of_page(node) && matches!(node.role.as_str(), "static-text" | "heading"))
-                    .map(|node| node.id.clone());
-                if let Some(first) = first {
-                    self.reveal_canvas(&first)?;
-                }
-            }
-            let mut done = Vec::new();
-            for target in self.targets(&things).map_err(|why| format!("`{file}`: {why}"))? {
-                // Nothing selected: the canvas has the window's width, as
-                // when the targets were found.
-                self.open(&file)?;
-                let canvas = last_key(&target.node).ok_or("the target has no canvas identity")?;
-                let path =
-                    review.path(&canvas).ok_or_else(|| format!("no canvas oracle path to `{canvas}`"))?;
-                let owner = if path.len() == 1 {
-                    0
+            if owner == 0 && path.len() > 1 {
+                let label =
+                    format!("{}{}", self.editor_path("stage/workspace/overlay/name"), key(&path[0].id));
+                let label = if self.nodes.contains_key(&format!("{label}/.label")) {
+                    format!("{label}/.label")
                 } else {
-                    path.iter().position(|node| node.instance).unwrap_or(path.len() - 1)
+                    label
                 };
-                if owner == 0 && path.len() > 1 {
-                    let label =
-                        format!("{}{}", self.editor_path("stage/workspace/overlay/name"), key(&path[0].id));
-                    let label = if self.nodes.contains_key(&format!("{label}/.label")) {
-                        format!("{label}/.label")
-                    } else {
-                        label
-                    };
-                    let (x, y) = self.reveal_canvas(&label)?;
-                    self.click(x, y)?;
-                    self.check_canvas_selected(&review, path[0])?;
-                }
-                // A root may be completely covered by its text child. Its
-                // authored canvas label selects the root without entering it.
-                let identity = if !target.source.split_once('#').unwrap().1.contains('/') {
-                    let canvas = last_key(&target.node).unwrap();
-                    let label =
-                        format!("{}{}", self.editor_path("stage/workspace/overlay/name"), key(&canvas));
-                    let field = format!("{label}/.label");
-                    if self.nodes.contains_key(&field) {
-                        field
-                    } else if self.nodes.contains_key(&label) {
-                        label
-                    } else {
-                        target.node.clone()
-                    }
+                let (x, y) = self.reveal_canvas(&label, &review)?;
+                self.click(x, y)?;
+                self.check_canvas_selected(&review, path[0])?;
+            }
+            // A root may be completely covered by its text child. Its
+            // authored canvas label selects the root without entering it.
+            let identity = if !target.source.split_once('#').unwrap().1.contains('/') {
+                let canvas = last_key(&target.node).unwrap();
+                let label = format!("{}{}", self.editor_path("stage/workspace/overlay/name"), key(&canvas));
+                let field = format!("{label}/.label");
+                if self.nodes.contains_key(&field) {
+                    field
+                } else if self.nodes.contains_key(&label) {
+                    label
                 } else {
                     target.node.clone()
-                };
-                let (x, y) = self.reveal_canvas(&identity)?;
-                self.click(x, y)?;
-                self.check_canvas_selected(&review, path[owner])
-                    .map_err(|why| format!("first click of `{}`: {why}", target.source))?;
-                // Each double-click enters the next child in the independent
-                // expanded oracle, including private parents of a slot fill.
-                for child in &path[owner + 1..] {
-                    let (x, y) = self.reveal_canvas(&identity)?;
-                    self.double_click(x, y);
-                    self.check_canvas_selected(&review, child).map_err(|why| {
-                        format!("entering `{}` on the way to `{}`: {why}", child.id, target.source)
-                    })?;
                 }
-                self.check_selected(&target.source)
-                    .map_err(|why| format!("clicking `{}` of `{}`: {why}", target.node, target.source))?;
-                self.check_properties(&target.source, target.thing)?;
-                let errors = self.errors();
-                if !errors.is_empty() {
-                    return Err(format!("clicking `{}` shows the errors {errors:?}", target.source));
-                }
-                self.check_faults()?;
-                done.push(target.source);
+            } else {
+                target.node.clone()
+            };
+            let (x, y) = self.reveal_canvas(&identity, &review)?;
+            self.click(x, y)?;
+            self.check_canvas_selected(&review, path[owner])
+                .map_err(|why| format!("first click of `{}`: {why}", target.source))?;
+            // Each double-click enters the next child in the independent
+            // expanded oracle, including private parents of a slot fill.
+            for child in &path[owner + 1..] {
+                let (x, y) = self.reveal_canvas(&identity, &review)?;
+                self.double_click(x, y);
+                self.check_canvas_selected(&review, child).map_err(|why| {
+                    format!(
+                        "entering `{}` on the way to `{}` at ({x}, {y}), target {:?}: {why}",
+                        child.id,
+                        target.source,
+                        self.nodes.get(&identity).map(|n| n.bounds)
+                    )
+                })?;
             }
-            clicked.push((file, done));
+            self.check_selected(&target.source)
+                .map_err(|why| format!("clicking `{}` of `{}`: {why}", target.node, target.source))?;
+            self.check_properties(&target.source, target.thing)?;
+            let errors = self.errors();
+            if !errors.is_empty() {
+                return Err(format!("clicking `{}` shows the errors {errors:?}", target.source));
+            }
+            self.check_faults()?;
+            done.push(target.source);
         }
-        Ok(clicked)
+        Ok(done)
     }
 
     /// Bring the chosen example copy into view through the canvas's own
     /// scroller. Authored roots can be anywhere, and a previous operation
     /// may have left the canvas panned.
-    fn reveal_canvas(&mut self, identity: &str) -> Result<(f32, f32), String> {
+    fn reveal_canvas(&mut self, identity: &str, review: &layers::Review) -> Result<(f32, f32), String> {
         for _ in 0..20 {
             let node = self.nodes.get(identity).ok_or_else(|| format!("no canvas node `{identity}`"))?;
-            if let Some(point) = self.spot(node) {
+            if let Some(point) = self.canvas_spot(node, review) {
                 return Ok(point);
             }
             let (x, y) = center(node);
@@ -1806,28 +1813,91 @@ impl Driver {
         Err(format!("the canvas did not pan `{identity}` to a clickable point"))
     }
 
-    /// Where a person clicks a drawn node: one pixel inside its top-left corner,
-    /// when that point is in the window and under none of the editor's own
-    /// controls.
-    fn spot(&self, node: &SemanticsNode) -> Option<(f32, f32)> {
-        let x = node.bounds.x + (node.bounds.width / 2.0).min(1.0);
-        let y = node.bounds.y + (node.bounds.height / 2.0).min(1.0);
+    /// Interior points in the window, clear of the editor's controls.
+    /// A center may lie under a child; edge insets also expose padding.
+    fn spots(&self, node: &SemanticsNode) -> Vec<(f32, f32)> {
+        let bounds = node.bounds;
+        if ![bounds.x, bounds.y, bounds.width, bounds.height].into_iter().all(f32::is_finite)
+            || bounds.width <= 0.0
+            || bounds.height <= 0.0
+        {
+            return Vec::new();
+        }
         let mut ancestors = Vec::new();
         let mut parent = node.parent.as_deref();
         while let Some(id) = parent {
             ancestors.push(id);
             parent = self.nodes.get(id).and_then(|node| node.parent.as_deref());
         }
-        let covered = self.editor().any(|n| {
-            n.id != node.id
-                && !ancestors.contains(&n.id.as_str())
-                && x >= n.bounds.x
-                && x < n.bounds.x + n.bounds.width
-                && y >= n.bounds.y
-                && y < n.bounds.y + n.bounds.height
-        });
-        let inside = (0.0..W as f32).contains(&x) && (0.0..H as f32).contains(&y);
-        (inside && !covered).then_some((x, y))
+        let dx = (bounds.width / 2.0).min(1.0);
+        let dy = (bounds.height / 2.0).min(1.0);
+        let xs = [bounds.x + bounds.width / 2.0, bounds.x + dx, bounds.x + bounds.width - dx];
+        let ys = [bounds.y + bounds.height / 2.0, bounds.y + dy, bounds.y + bounds.height - dy];
+        ys.into_iter()
+            .flat_map(|y| xs.into_iter().map(move |x| (x, y)))
+            .filter(|&(x, y)| {
+                let covered = self.editor().any(|n| {
+                    n.id != node.id
+                        && !ancestors.contains(&n.id.as_str())
+                        && x >= n.bounds.x
+                        && x < n.bounds.x + n.bounds.width
+                        && y >= n.bounds.y
+                        && y < n.bounds.y + n.bounds.height
+                });
+                (0.0..W as f32).contains(&x) && (0.0..H as f32).contains(&y) && !covered
+            })
+            .collect()
+    }
+
+    fn spot(&self, node: &SemanticsNode) -> Option<(f32, f32)> {
+        self.spots(node).into_iter().next()
+    }
+
+    /// The editor selects the last visible containing node in expanded
+    /// source order. The independent review tree includes drawn things
+    /// absent from accessibility; public settled geometry supplies their
+    /// bounds, without reading the editor's hover or selection state.
+    fn canvas_spot(&self, node: &SemanticsNode, review: &layers::Review) -> Option<(f32, f32)> {
+        let points = self.spots(node);
+        if !node.id.starts_with(&self.board()) {
+            return points.into_iter().next();
+        }
+        let target = last_key(&node.id)?;
+        let board = self.board();
+        let tree = desen_core::engine::tree::Tree::new(self.engine.pipeline());
+        let drawn: BTreeMap<_, _> = self
+            .engine
+            .pipeline()
+            .things()
+            .filter(|&thing| tree.shown(thing))
+            .filter_map(|thing| {
+                let identity = self.engine.identity(thing)?;
+                if !identity.starts_with(&board) || !identity.ends_with(']') {
+                    return None;
+                }
+                Some((last_key(&identity)?, tree.bounds_of(thing)?))
+            })
+            .collect();
+        let order = review.drawing_order();
+        // Inside an instance, a hit on a descendant enters the same runtime
+        // path one edge at a time. Requiring its parent's uncovered border
+        // would hit that parent's resize handles instead of the canvas.
+        let instance = review.path(&target).is_some_and(|path| path.iter().any(|n| n.instance));
+        points.into_iter().find(|point| {
+            let hit = order.iter().rev().copied().find(|id| {
+                drawn.get(*id).is_some_and(|bounds| {
+                    point.0 >= bounds.x
+                        && point.0 < bounds.x + bounds.width
+                        && point.1 >= bounds.y
+                        && point.1 < bounds.y + bounds.height
+                })
+            });
+            hit.is_some_and(|hit| {
+                hit == target
+                    || instance
+                        && review.path(hit).is_some_and(|path| path.iter().any(|node| node.id == target))
+            })
+        })
     }
 
     /// The document thing a drawn node is drawn from, when the node is not
@@ -1846,15 +1916,46 @@ impl Driver {
     }
 
     /// The things of a page the canvas phase clicks, of those the
-    /// semantics tree shows drawn and that take pointer input (08 §9.4 item
-    /// 1): each root with pointer input, then three more, texts
+    /// semantics tree shows drawn (08 §9.4 item 1): every independent
+    /// root through its real caption, then three more physical targets, texts
     /// first, each clicked where a person can click it. A drawn node
     /// inside an instance is included when its source is authored here,
     /// including slot fills. A page that draws none of them gives none.
-    fn targets<'k>(&self, things: &[(String, usize, &'k Thing)]) -> Result<Vec<CanvasTarget<'k>>, String> {
+    fn targets<'k>(
+        &self,
+        things: &[(String, usize, &'k Thing)],
+        review: &layers::Review,
+    ) -> Result<Vec<CanvasTarget<'k>>, String> {
         // Keep each chosen copy's semantics identity: different examples
         // may show different descendants of the same source.
         let mut drawn: Vec<(u8, CanvasTarget<'k>, bool)> = Vec::new();
+        // Every independent root has an authored canvas caption, even if
+        // the drawing has no accessibility node or has zero-area content.
+        // Keep its real expanded identity; check_workspace must find and
+        // physically click the caption before asserting its selection.
+        for id in review.drawing_order() {
+            let path = review.path(id).ok_or_else(|| format!("no canvas path to `{id}`"))?;
+            if path.len() != 1 {
+                continue;
+            }
+            let root = path[0];
+            let (_, _, thing) = things
+                .iter()
+                .find(|(source, depth, _)| *depth == 0 && *source == root.source)
+                .ok_or_else(|| format!("no source root `{}`", root.source))?;
+            if drawn.iter().any(|(_, target, _)| target.source == root.source) {
+                continue;
+            }
+            drawn.push((
+                0,
+                CanvasTarget {
+                    source: root.source.clone(),
+                    node: format!("{}{}", self.editor_path("stage/workspace/board"), key(id)),
+                    thing,
+                },
+                false,
+            ));
+        }
         for node in self.drawn() {
             let Some(source) = self.source(node) else { continue };
             let Some((_, depth, thing)) = things.iter().find(|(id, _, _)| *id == source) else { continue };
@@ -1864,7 +1965,7 @@ impl Driver {
             if passthrough {
                 continue;
             }
-            let clickable = self.spot(node).is_some();
+            let clickable = self.canvas_spot(node, review).is_some();
             match drawn.iter_mut().find(|(_, target, _)| target.source == source) {
                 Some((_, target, seen)) => {
                     if !*seen && clickable {
@@ -1886,7 +1987,13 @@ impl Driver {
         if !drawn.is_empty() && drawn.iter().all(|(rank, _, clickable)| *rank != 0 && !clickable) {
             return Err(format!(
                 "no drawn thing can be clicked in the window: {:?}",
-                drawn.iter().map(|(_, target, _)| &target.source).collect::<Vec<_>>()
+                drawn
+                    .iter()
+                    .map(|(_, target, _)| {
+                        let node = &self.nodes[&target.node];
+                        (&target.source, node.bounds, self.spots(node).len())
+                    })
+                    .collect::<Vec<_>>()
             ));
         }
         let roots = drawn.iter().filter(|(rank, _, _)| *rank == 0).count();
@@ -1949,6 +2056,50 @@ mod tests {
         driver.press(&project).unwrap();
         driver.check_faults().unwrap();
         driver
+    }
+
+    #[test]
+    fn zero_area_canvas_nodes_are_not_physical_pointer_targets() {
+        use desen_core::base::archive::{Archive, Entry};
+        use desen_core::syntax::document::Content;
+
+        let entries = [
+            (
+                "package.dsn",
+                "desen 1\n\npackage acme/pointer-area\n  version: \"0.0.0\"\n  engine: \"0.4\"\n  entry: home\n",
+            ),
+            (
+                "pages/home.dsn",
+                "page home\n\nthing root\n  geometry.size.width: 400\n  geometry.size.height: 240\n  accessibility.role: group\n\n  thing empty\n    geometry.size.width: 100\n    geometry.size.height: 0\n    scroll.scrollable: true\n    accessibility.role: group\n    accessibility.label: \"Empty\"\n\n    thing clipped\n      content.text.value: \"Clipped\"\n\n  thing solid\n    geometry.size.width: 100\n    geometry.size.height: 32\n    appearance.fill.color: #336699\n    accessibility.role: button\n    accessibility.label: \"Solid\"\n    interaction.pointer.click: stop\n",
+            ),
+        ]
+        .into_iter()
+        .map(|(path, source)| Entry { path: path.into(), bytes: source.as_bytes().to_vec() })
+        .collect::<Vec<_>>();
+        let key = AnswerKey::new(
+            entries
+                .iter()
+                .map(|entry| (entry.path.clone(), Content::from_bytes(&entry.path, entry.bytes.clone())))
+                .collect(),
+        );
+        let mut driver = open_fixture_project(&Archive::from_entries(entries).unwrap().to_bytes());
+        driver.open("pages/home.dsn").unwrap();
+        let empty = driver
+            .drawn()
+            .find(|node| driver.source(node).as_deref() == Some("pages/home.dsn#root/empty"))
+            .expect("the zero-height authored group remains in the semantics tree")
+            .clone();
+        assert_eq!(empty.bounds.height, 0.0, "the fixture has no physical pointer area");
+        assert!(
+            driver.spot(&empty).is_none(),
+            "an empty physical area supplies no click point: {:?}",
+            empty.bounds
+        );
+        let reviewed = driver.check_pages(&key).unwrap();
+        let clicked = &reviewed[0].1;
+        assert!(!clicked.iter().any(|id| id == "pages/home.dsn#root/empty"));
+        assert!(clicked.iter().any(|id| id == "pages/home.dsn#root/solid"));
+        driver.check_faults().unwrap();
     }
 
     #[test]

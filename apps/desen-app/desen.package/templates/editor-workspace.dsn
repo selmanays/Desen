@@ -4,11 +4,14 @@ thing editor-workspace
   layout.flow: horizontal
   appearance.fill.color: #FFFFFF
   interaction.pointer.move: set $hoverPosition = event.position(viewport)
-  interaction.keyboard.key("Escape"): if $moving != none and @workspace.manipulation.dragging != true then set $moving = none
+  interaction.keyboard.key("Escape"): if $tokensOpen then [
+    set $tokensOpen = false,
+    stop,
+    prevent,
+  ] else if $moving != none and @workspace.manipulation.dragging != true then set $moving = none else if $tool == add then set $tool = select
   interaction.focus.focusable: true
   state.local: {
     $document: desen::Package = $initialDocument,
-    $aiOpen: boolean = false,
     $aiSequence: number = 0,
     $aiPollAfter: time?,
     $aiBaseRevision: text?,
@@ -33,12 +36,22 @@ thing editor-workspace
     $completedResize: { source: text, node: text, kind: place | geometry | presentation, origin: any, size: desen::Size, zone: desen::ResizeZone, locked: boolean, alignment: desen::Point, page: text?, proposal: desen::Package, document: desen::Package }?,
     $moving: { source: text, parent: text?, kind: place | geometry | presentation, origin: any, position: desen::Point?, document: desen::Package }?,
     $tool: add | select = select,
+    $aiChatOpen: boolean = false,
+    $aiSetupOpen: boolean = false,
+    $aiMenuOpen: boolean = false,
+    $aiPrompt: text = "",
+    $aiAppliedJob: text?,
+    $aiAppliedSequence: number = 0,
+    $aiSentCheckpoint: number = 0,
+    $aiPendingCheckpoint: { job: text, sequence: number, expected: text }?,
+    $tokensOpen: boolean = false,
+    $aiPendingRevision: text?,
   }
   state.derived: {
     $aiRevision: text = "{$aiSequence}",
-    $aiPolling: boolean = $aiEnabled and $aiOpen and $aiEditor != none and $aiJob != none and $aiJob.editor == $aiEditor and $aiJob.phase in [queued, running],
+    $aiPolling: boolean = $aiEnabled and $aiEditor != none and $aiJob != none and $aiJob.editor == $aiEditor and $aiPendingCheckpoint == none and ($aiJob.phase in [queued, running] or $aiJob.checkpoint != none or $aiJob.applied > $aiJob.acknowledged),
     $documentFiles = format-package($document).files,
-    $aiStale = $aiBaseRevision == none or $aiBaseRevision != $aiRevision or $aiBaseFiles != $documentFiles or $aiBasePage != $open.file or $aiBaseSelection != $source or $moving != none or $resizing != none or $rotating != none or $completedResize != none,
+    $aiStale: boolean = $aiJob.phase == stale or $aiJob != none and $aiPendingCheckpoint == none and $aiJob.revision != $aiRevision,
     $aiPreviewFiles: map<any> = $aiJob.proposal.preview.files ?? {},
     $aiChanges: list<{ path: text, before: text?, after: text? }> = $aiJob.proposal == none ? [] : filter(map(unique(concat(keys($aiBaseFiles ?? {}), keys($aiPreviewFiles))), $path -> {
       path: $path,
@@ -291,12 +304,89 @@ thing editor-workspace
       choose: $a in $named,
       hint: "",
     }), flatten(map($slots, $s -> $s.kind == key ? concat(map(filter($keyedWritten, $k -> starts-with($k, "{$s.key}.") or starts-with($k, "{$s.key}(")), $k -> { id: $k, key: $k, form: "", kind: line }), map(filter($pending, $k -> starts-with($k, "{$s.key}.") or starts-with($k, "{$s.key}(")), $k -> { id: $k, key: $k, form: "", kind: line }), [$s]) : [$s]))),
+    $aiModels = flatten(map($aiConnections, $c -> map($c.models, $m -> { connection: $c.id, provider: $c.provider, id: $m.id, label: $m.label }))),
+    $aiChosen = find($aiModels, $m -> $m.connection == $aiConnection and $m.id == $aiModel),
+    $aiRunning: boolean = $aiPending or $aiJob.phase == queued or $aiJob.phase == running,
+    $aiMessages: list<{ sequence: number, kind: text, text: text }> = $aiTranscript,
+    $aiWorkMode: new | existing | selection = $source != none ? selection : count($things) == 0 ? new : existing,
+    $aiLocalApplied: number = $aiAppliedJob == $aiJob.id ? $aiAppliedSequence : $aiJob.applied ?? 0,
+    $aiCheckpointReady: boolean = $aiEnabled and not $aiBusy and $aiJob != none and $aiJob.editor == $aiEditor and $aiJob.checkpoint != none and $aiJob.phase in [running, completed, failed] and $aiPendingCheckpoint == none and $aiJob.checkpoint.sequence > $aiLocalApplied and $aiJob.checkpoint.after == $aiJob.acknowledged and $moving == none and $resizing == none and $rotating == none and $completedResize == none,
   }
   state.history: { $document, $templatePositions }
+  logic.when($aiCheckpointReady, changes): if event.value and $aiJob != none and $aiJob.checkpoint != none then [
+    let $job = $aiJob,
+    let $packet = $job.checkpoint,
+    if $packet.revision != $aiRevision then [
+      set $aiApplyError = "The document changed before this checkpoint arrived.",
+      emit ai-cancel,
+    ] else [
+      let $parsed = map($packet.commands, $input -> {
+        input: $input,
+        value: $input.value-source == none ? { value: none, diagnostics: [] } : $input.value-kind == type ? parse-type($input.value-source) : parse-value($input.value-key ?? "value", $input.value-source),
+        type: $input.type-source == none ? { value: none, diagnostics: [] } : parse-type($input.type-source),
+      }),
+      let $errors = filter(flatten(map($parsed, $part -> concat($part.value.diagnostics, $part.type.diagnostics))), $d -> $d.severity == error),
+      if count($errors) > 0 then [
+        set $aiApplyError = first($errors).message,
+        emit ai-cancel,
+      ] else [
+        let $done = run-commands($document, map($parsed, $part -> {
+          op: $part.input.op,
+          target: $part.input.target,
+          placement: $part.input.placement,
+          kind: $part.input.kind,
+          name: $part.input.name,
+          x: $part.input.x,
+          y: $part.input.y,
+          value: $part.value.value,
+          type: $part.type.value,
+        }), $source, $open.file),
+        if $done.refusal != none then [
+          set $aiApplyError = first($done.diagnostics).message ?? $done.refusal,
+          emit ai-cancel,
+        ] else [
+          group-history $document by $job.id,
+          set $document = $done.document,
+          set $page = $done.page,
+          set $selection = $done.selection == none ? none : { id: $done.selection, canvas: false },
+          set $aiAppliedJob = $job.id,
+          set $aiAppliedSequence = $packet.sequence,
+          set $aiSentCheckpoint = 0,
+          set $aiPendingRevision = none,
+          set $aiPendingCheckpoint = { job: $job.id, sequence: $packet.sequence, expected: $packet.revision },
+          set $aiApplyError = none,
+        ],
+      ],
+    ],
+  ]
+  logic.when($aiPendingCheckpoint != none and $aiJob != none and $aiJob.applied >= $aiPendingCheckpoint.sequence): set $aiPendingCheckpoint = none
+  logic.when($aiPendingCheckpoint != none and $aiJob.id != $aiPendingCheckpoint.job): set $aiPendingCheckpoint = none
+  logic.when($aiPendingCheckpoint != none and $aiJob.id == $aiPendingCheckpoint.job and $aiSentCheckpoint != $aiPendingCheckpoint.sequence and $aiRevision != $aiPendingCheckpoint.expected and not $aiBusy, changes): if event.value and $aiJob != none and $aiPendingCheckpoint != none and ($aiPendingRevision == none or $aiPendingRevision == $aiRevision) then [
+    let $job = $aiJob,
+    let $checkpointDelivery = $aiPendingCheckpoint,
+    set $aiSentCheckpoint = $checkpointDelivery.sequence,
+    set $aiPendingRevision = $aiRevision,
+    emit ai-applied {
+      job: $job.id,
+      sequence: $checkpointDelivery.sequence,
+      expected_revision: $checkpointDelivery.expected,
+      revision: $aiRevision,
+      files: { source: to-map(entries($documentFiles), $e -> $e.key, $e -> match $e.value { text: $e.value, _: none }), assets: to-map(entries($documentFiles), $e -> $e.key, $e -> match $e.value { file: $e.value, _: none }) },
+    },
+  ]
+  logic.when($aiPendingCheckpoint != none and $aiPendingRevision != none and $aiPendingRevision != $aiRevision, changes): if event.value then [
+    set $aiPendingCheckpoint = none,
+    set $aiApplyError = "The document changed after this checkpoint was applied.",
+    emit ai-cancel,
+  ]
   logic.when($aiPolling, changes): set $aiPollAfter = $aiPolling ? now() + 2s : none
-  logic.when($aiPolling and $aiPollAfter != none and not $aiBusy and now(16ms) >= $aiPollAfter): [
+  logic.when($aiPolling and $aiPollAfter != none and not $aiBusy and now(16ms) >= $aiPollAfter): if $aiJob != none then [
     set $aiPollAfter = now() + 2s,
-    emit ai-status { revision: $aiRevision },
+    emit ai-status { revision: $aiRevision, applied: $aiJob.applied },
+  ]
+  logic.when($aiStale, changes): if event.value and $aiJob != none then [
+    set $aiApplyError = "The document or selection changed. The current partial result is kept.",
+    emit ai-cancel,
   ]
   logic.when($completedResize != none and (count(keys($documentFiles)) == 0 or $documentFiles != format-package($completedResize.document).files)): set $completedResize = none
   logic.when($document, changes): emit change { document: $document }
@@ -307,6 +397,13 @@ thing editor-workspace
   logic.when($source, changes): [
     set $pending = [],
     set $refusal = none,
+  ]
+  logic.when($tool, changes): [
+    if $aiEnabled and $tool == add then emit ai-providers,
+    if $tool != add then [
+      set $aiSetupOpen = false,
+      set $aiMenuOpen = false,
+    ],
   ]
   logic.when(@workspace.scroll.active, changes): [
     set $hoverPosition = $hoverPointer,
@@ -408,21 +505,20 @@ thing editor-workspace
   events.custom: [
     change: { document: desen::Package },
     ai-providers,
-    ai-start: { revision: text, files: PackageFiles, page: text?, selection: text?, prompt: text },
-    ai-status: { revision: text },
+    ai-start: { revision: text, files: PackageFiles, page: text?, selection: text?, prompt: text, mode: new | existing | selection, roots: list<text> },
+    ai-status: { revision: text, applied: number },
     ai-cancel,
     ai-auth-start: { provider: chatgpt | claude },
-    ai-auth-status,
     ai-auth-cancel,
     ai-disconnect,
-    ai-connection: { id: text },
-    ai-model: { id: text },
     ai-release,
     delete-selection,
     rename-label: { subject: text, name: text, index: number? },
     rename-thing: { command: desen::Command },
     edit-example: { command: desen::Command, row: text?, index: number },
     rename-workspace: { file: text, name: text },
+    ai-choose: { connection: text, model: text },
+    ai-applied: { job: text, sequence: number, expected_revision: text, revision: text, files: PackageFiles },
   ]
   accessibility.label: "Design editor"
   lifecycle.layout: if $completedResize != none then [
@@ -444,7 +540,6 @@ thing editor-workspace
     $aiAuthError: text?,
     $aiAuthNotice: text?,
     $aiLogin: AiLogin?,
-    $aiProviders: list<AiProviderStatus> = [],
     $aiConnection: text?,
     $aiModel: text?,
     $aiBusy: boolean = false,
@@ -459,6 +554,7 @@ thing editor-workspace
     $resetHistory: boolean = true,
     $width: number | fill = fill,
     $height: number | fill = fill,
+    $aiTranscript: list<{ sequence: number, kind: text, text: text }> = [],
   }
   structure.example: [
     {
@@ -476,7 +572,7 @@ thing editor-workspace
   ]
 
   thing sidebar
-    existence.enabled: $interactionEnabled
+    existence.enabled: $interactionEnabled and not $tokensOpen
     geometry.size.width: 240
     geometry.size.height: fill
     appearance.fill.color: #F7F7F7
@@ -505,103 +601,6 @@ thing editor-workspace
           ],
         ]
         structure.instance: property-row
-
-      thing ai-controls
-        existence.mounted: $aiEnabled
-
-        thing toggle
-          active: $aiOpen
-          label: "AI design"
-          events.on.press: [
-            toggle $aiOpen,
-            if $aiOpen then emit ai-providers else [
-              set $aiBaseRevision = none,
-              emit ai-release,
-            ],
-          ]
-          structure.instance: tool-button
-
-        thing panel
-          authBusy: $aiAuthBusy
-          authCancelling: $aiAuthCancelling
-          authError: $aiAuthError
-          authNotice: $aiAuthNotice
-          authPending: $aiAuthPending
-          busy: $aiBusy
-          changes: $aiChanges
-          cleanup: $aiCleanupError
-          connection: $aiConnection
-          connections: $aiConnections
-          error: $aiApplyError != none ? $aiApplyError : $aiError
-          job: $aiJob
-          login: $aiLogin
-          model: $aiModel
-          pending: $aiPending
-          providers: $aiProviders
-          stale: $aiStale
-          existence.mounted: $aiOpen
-          events.on.apply: if $aiJob.proposal != none and $aiJob.phase == completed and not $aiBusy then [
-            if $aiStale or $aiEditor == none or $aiJob.editor != $aiEditor or $aiJob.proposal.revision != $aiBaseRevision then set $aiApplyError = "The document or editor session changed. Generate a new proposal." else [
-              let $parsed = map($aiJob.proposal.commands, $input -> {
-                input: $input,
-                value: $input.value-source == none ? { value: none, diagnostics: [] } : $input.value-kind == type ? parse-type($input.value-source) : parse-value($input.value-key ?? "value", $input.value-source),
-                type: $input.type-source == none ? { value: none, diagnostics: [] } : parse-type($input.type-source),
-              }),
-              let $errors = filter(flatten(map($parsed, $part -> concat($part.value.diagnostics, $part.type.diagnostics))), $diagnostic -> $diagnostic.severity == error),
-              if count($errors) > 0 then set $aiApplyError = first($errors).message else [
-                let $commands = map($parsed, $part -> {
-                  op: $part.input.op,
-                  target: $part.input.target,
-                  placement: $part.input.placement,
-                  kind: $part.input.kind,
-                  name: $part.input.name,
-                  x: $part.input.x,
-                  y: $part.input.y,
-                  value: $part.value.value,
-                  type: $part.type.value,
-                }),
-                let $done = run-commands($document, $commands, $aiBaseSelection, $aiBasePage),
-                if $done.refusal != none then set $aiApplyError = first($done.diagnostics).message ?? $done.refusal else [
-                  set $document = $done.document,
-                  set $page = $done.page,
-                  set $selection = $done.selection == none ? none : { id: $done.selection, canvas: false },
-                  set $aiApplyError = none,
-                  emit ai-release,
-                ],
-              ],
-            ],
-          ]
-          events.on.auth-cancel: emit ai-auth-cancel
-          events.on.auth-start: emit ai-auth-start { provider: event.provider }
-          events.on.auth-status: emit ai-auth-status
-          events.on.cancel: [
-            set $aiBaseRevision = none,
-            emit ai-cancel,
-          ]
-          events.on.choose-connection: emit ai-connection { id: event.id }
-          events.on.choose-model: emit ai-model { id: event.id }
-          events.on.disconnect: emit ai-disconnect
-          events.on.refresh: emit ai-providers
-          events.on.release: [
-            set $aiBaseRevision = none,
-            emit ai-release,
-          ]
-          events.on.start: if $aiConnection != none and $aiModel != none and $aiJob == none and not $aiBusy and $moving == none and $resizing == none and $rotating == none and $completedResize == none then [
-            set $aiApplyError = none,
-            set $aiBaseRevision = $aiRevision,
-            set $aiBaseFiles = $documentFiles,
-            set $aiBasePage = $open.file,
-            set $aiBaseSelection = $source,
-            emit ai-start {
-              revision: $aiRevision,
-              files: { source: to-map(entries($documentFiles), $entry -> $entry.key, $entry -> match $entry.value { text: $entry.value, _: none }), assets: to-map(entries($documentFiles), $entry -> $entry.key, $entry -> match $entry.value { file: $entry.value, _: none }) },
-              page: $aiBasePage,
-              selection: $aiBaseSelection,
-              prompt: event.prompt,
-            },
-          ]
-          events.on.status: emit ai-status { revision: $aiRevision }
-          structure.instance: ai-panel
 
     thing declarations
       document: $document
@@ -820,7 +819,7 @@ thing editor-workspace
         structure.each: $layerRows as $layer key $layer.id
 
   thing stage
-    existence.enabled: $interactionEnabled
+    existence.enabled: $interactionEnabled and not $tokensOpen
     geometry.size: fill
     layout.flow: overlay
     appearance.clipping: true
@@ -1132,10 +1131,230 @@ thing editor-workspace
     thing toolbar
       canDelete: $picked != none
       tool: $tool
+      existence.mounted: not $aiEnabled or $tool != add
       geometry.position.y: -16
       geometry.position.alignment: bottom
       events.on.delete: emit delete-selection
+      events.on.tokens: set $tokensOpen = true
       structure.instance: toolbar
+
+    thing prompt
+      existence.mounted: $aiEnabled and $tool == add
+      geometry.position.y: -16
+      geometry.position.alignment: bottom
+      layout.flow: horizontal
+      layout.distribution.gap: 4
+      layout.distribution.padding: 4
+      layout.distribution.alignment: center
+      appearance.fill.color: #FFFFFF
+      appearance.border.width: 1
+      appearance.border.color: #D9D9D9
+      appearance.border.radius: 8
+      accessibility.role: toolbar
+      accessibility.label: "AI design"
+
+      thing field
+        geometry.size.width: 240
+        appearance.fill.color: #FFFFFF
+        appearance.border.width: 1
+        appearance.border.color: #D0D0D0
+        appearance.border.radius: 4
+
+        thing text
+          geometry.size.width: fill
+          layout.distribution.padding: 6
+          content.text.size: 12
+          interaction.keyboard.key("Escape"): set $tool = select
+          input.value: $aiPrompt
+          input.type: line
+          input.placeholder: "Describe the interface"
+          input.commit: if event.cause == enter and count(trim(event.value)) > 0 and $aiConnection != none and $aiModel != none and ($aiJob == none or $aiJob.phase in [completed, failed, cancelled, stale] and $aiJob.checkpoint == none and $aiJob.applied == $aiJob.acknowledged) and not $aiBusy and $moving == none and $resizing == none and $rotating == none and $completedResize == none then [
+            set $aiApplyError = none,
+            set $aiBaseRevision = $aiRevision,
+            set $aiBaseFiles = $documentFiles,
+            set $aiBasePage = $open.file,
+            set $aiBaseSelection = $source,
+            emit ai-start {
+              revision: $aiRevision,
+              files: { source: to-map(entries($documentFiles), $entry -> $entry.key, $entry -> match $entry.value { text: $entry.value, _: none }), assets: to-map(entries($documentFiles), $entry -> $entry.key, $entry -> match $entry.value { file: $entry.value, _: none }) },
+              page: $aiBasePage,
+              selection: $aiBaseSelection,
+              prompt: trim(event.value),
+              mode: $aiWorkMode,
+              roots: $source != none ? [$source] : [],
+            },
+          ]
+          accessibility.label: "AI design request"
+
+      thing model
+        active: $aiMenuOpen
+        enabled: not $aiBusy and not $aiRunning
+        label: $aiChosen == none ? "Model" : "Model: {$aiChosen.label}"
+        existence.mounted: count($aiConnections) > 0
+        events.on.press: [
+          toggle $aiMenuOpen,
+          set $aiSetupOpen = false,
+        ]
+        structure.instance: tool-button
+
+      thing setup
+        active: $aiSetupOpen
+        label: "Ayarla"
+        events.on.press: [
+          toggle $aiSetupOpen,
+          set $aiMenuOpen = false,
+        ]
+        structure.instance: tool-button
+
+      thing chat
+        active: $aiChatOpen
+        label: "Sohbet"
+        events.on.press: toggle $aiChatOpen
+        structure.instance: tool-button
+
+      thing stop
+        label: "Durdur"
+        existence.mounted: $aiRunning
+        events.on.press: [
+          set $aiBaseRevision = none,
+          emit ai-cancel,
+        ]
+        structure.instance: tool-button
+
+      thing models
+        existence.mounted: $aiMenuOpen and count($aiModels) > 0
+        geometry.position: absolute
+        geometry.position.y: -parent.geometry.space.content(viewport).height - 16
+        geometry.position.alignment: bottom-left
+        layout.distribution.gap: 2
+        layout.distribution.padding: 4
+        appearance.fill.color: #FFFFFF
+        appearance.border.width: 1
+        appearance.border.color: #D9D9D9
+        appearance.border.radius: 8
+        accessibility.role: group
+        accessibility.label: "Models"
+
+        thing choice
+          active: $option.connection == $aiConnection and $option.id == $aiModel
+          label: join([$option.provider == chatgpt ? "ChatGPT" : "Claude", $option.label], " · ")
+          events.on.press: [
+            emit ai-choose { connection: $option.connection, model: $option.id },
+            set $aiMenuOpen = false,
+          ]
+          structure.instance: tool-button
+          structure.each: $aiModels as $option key "{$option.connection}/{$option.id}"
+
+    thing connection
+      existence.mounted: $aiEnabled and $tool == add and $aiSetupOpen
+      geometry.position.y: -64
+      geometry.position.alignment: bottom
+      geometry.size.width: 320
+      layout.distribution.gap: 8
+      layout.distribution.padding: 12
+      appearance.fill.color: #FFFFFF
+      appearance.border.width: 1
+      appearance.border.color: #D9D9D9
+      appearance.border.radius: 8
+      accessibility.role: dialog
+      accessibility.label: "AI accounts"
+
+      thing title
+        content.text.value: "AI accounts"
+        content.text.weight: 600
+        content.text.size: 12
+
+      thing chatgpt
+        enabled: not $aiBusy and not $aiPending and $aiJob == none
+        label: "Sign in with ChatGPT"
+        events.on.press: emit ai-auth-start { provider: chatgpt }
+        structure.instance: tool-button
+
+      thing claude
+        enabled: not $aiBusy and not $aiPending and $aiJob == none
+        label: "Sign in with Claude"
+        events.on.press: emit ai-auth-start { provider: claude }
+        structure.instance: tool-button
+
+      thing starting
+        existence.mounted: $aiAuthCancelling or $aiAuthPending and $aiLogin == none
+        content.text.value: $aiAuthCancelling ? "Cancelling sign-in…" : "Starting sign-in…"
+        content.text.size: 11
+        content.text.fill: #6B6B6B
+
+      thing continue
+        enabled: not $aiAuthBusy
+        label: "Continue in browser"
+        existence.mounted: $aiLogin.phase == pending and $aiLogin.authorization-url != none and starts-with($aiLogin.authorization-url, "https://")
+        events.on.press: if $aiLogin != none and $aiLogin.phase == pending and $aiLogin.authorization-url != none and starts-with($aiLogin.authorization-url, "https://") then open url $aiLogin.authorization-url
+        structure.instance: tool-button
+
+      thing code
+        existence.mounted: $aiLogin.phase == pending and $aiLogin.user-code != none
+        content.text.value: "Sign-in code: {$aiLogin.user-code}"
+        content.text.size: 11
+        accessibility.label: "Sign-in code: {$aiLogin.user-code}"
+
+      thing hint
+        existence.mounted: $aiLogin.phase == pending
+        geometry.size.width: fill
+        content.text.value: $aiLogin.authorization-url == none ? "Complete sign-in in the provider's browser. This window updates when it is done." : "Complete sign-in in your browser. This window updates when it is done."
+        content.text.size: 11
+        content.text.fill: #6B6B6B
+
+      thing cancel
+        enabled: not $aiAuthCancelling
+        label: "Cancel sign-in"
+        existence.mounted: $aiAuthPending
+        events.on.press: emit ai-auth-cancel
+        structure.instance: tool-button
+
+      thing disconnect
+        enabled: not $aiAuthBusy and not $aiAuthPending
+        label: "Disconnect account"
+        existence.mounted: $aiConnection != none
+        events.on.press: emit ai-disconnect
+        structure.instance: tool-button
+
+      thing error
+        existence.mounted: $aiAuthError != none or $aiError != none
+        geometry.size.width: fill
+        content.text.value: $aiAuthError ?? $aiError ?? ""
+        content.text.size: 11
+        content.text.fill: #F24822
+        accessibility.role: alert
+        accessibility.label: $aiAuthError ?? $aiError ?? ""
+
+      thing notice
+        existence.mounted: $aiAuthNotice != none
+        geometry.size.width: fill
+        content.text.value: $aiAuthNotice ?? ""
+        content.text.size: 11
+        content.text.fill: #6B6B6B
+
+    thing chat
+      busy: $aiBusy
+      canRetry: $aiPendingCheckpoint != none and $aiPendingRevision == $aiRevision and $aiError != none
+      changes: $aiChanges
+      cleanup: $aiCleanupError
+      error: $aiApplyError != none ? $aiApplyError : $aiError
+      job: $aiJob
+      messages: $aiMessages
+      pending: $aiPending
+      stale: $aiStale
+      existence.mounted: $aiEnabled and $aiChatOpen
+      geometry.position.x: -16
+      geometry.position.y: 16
+      geometry.position.alignment: top-right
+      geometry.size.max.height: 60%
+      scroll.scrollable: true
+      events.on.close: set $aiChatOpen = false
+      events.on.release: [
+        set $aiBaseRevision = none,
+        emit ai-release,
+      ]
+      events.on.retry-delivery: set $aiSentCheckpoint = 0
+      structure.instance: ai-panel
 
   thing properties-panel
     document: $document
@@ -1152,7 +1371,7 @@ thing editor-workspace
     subject: $source
     taken: $taken
     texts: $texts
-    existence.enabled: $interactionEnabled
+    existence.enabled: $interactionEnabled and not $tokensOpen
     existence.mounted: $picked != none
     geometry.size.height: fill
     events.on.edit: [
@@ -1171,3 +1390,15 @@ thing editor-workspace
     events.on.pending: set $pending = concat($pending, [event.key])
     events.on.rename: emit rename-thing { command: event.command }
     structure.instance: properties-panel
+
+  thing tokens
+    document: $document
+    height: max(0, min(720, @stage.geometry.space.bounds(local).height - 48))
+    width: max(0, min(1000, @stage.geometry.space.bounds(local).width - 48))
+    existence.mounted: $tokensOpen
+    geometry.position: absolute
+    geometry.position.z: 20
+    geometry.position.alignment: center
+    events.on.change: set $document = event.document
+    events.on.close: set $tokensOpen = false
+    structure.instance: token-manager

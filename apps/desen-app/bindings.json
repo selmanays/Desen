@@ -619,10 +619,42 @@
           503,
           504
         ]
+      },
+      "params": {
+        "preference": "header:Prefer"
       }
     },
     "ai-status": {
       "post": "/app/v1/ai/designs/{job}/status",
+      "errors": {
+        "invalid-input": [
+          400,
+          409
+        ],
+        "unauthorized": [
+          401
+        ],
+        "forbidden": [
+          403
+        ],
+        "not-found": [
+          404
+        ],
+        "too-large": [
+          413
+        ],
+        "rate-limited": [
+          429
+        ],
+        "unavailable": [
+          502,
+          503,
+          504
+        ]
+      }
+    },
+    "ai-applied": {
+      "post": "/app/v1/ai/designs/{job}/applied",
       "errors": {
         "invalid-input": [
           400,

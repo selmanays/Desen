@@ -13,7 +13,7 @@ type AiCommandInput
   op: open | select | add | set | remove | move | delete | rename | create | place | set-entry
   target: text?
   placement: { at: area | inside | before | after, target: text }?
-  kind: (page | template | type | contract-type | data-member | action-member)?
+  kind: (page | template | type | contract-type | data-member | action-member | collection)?
   name: text?
   x: number?
   y: number?
@@ -117,6 +117,11 @@ type AiStatus
   proposal: AiProposal?
   failure: AiFailure?
   usage: AiJobUsage?
+  transcript: list<{ sequence: number, kind: text, text: text }>
+  revision: text
+  applied: number
+  acknowledged: number
+  checkpoint: { sequence: number, after: number, revision: text, commands: list<AiCommandInput>, files: map<text> }?
 
 type AiUsageOverview
   since-ms: number?
@@ -175,6 +180,24 @@ type User
   id: text
   email: text
   name: text
+
+action ai-applied(
+  job: text,
+  editor: text,
+  sequence: number,
+  expected_revision: text,
+  revision: text,
+  files: PackageFiles,
+): AiStatus
+  errors: [
+    invalid-input,
+    unauthorized,
+    forbidden,
+    not-found,
+    too-large,
+    rate-limited,
+    unavailable,
+  ]
 
 action ai-auth-cancel(login: text): none
   errors: [
@@ -306,6 +329,9 @@ action ai-start(
   files: PackageFiles,
   page: text?,
   selection: text?,
+  mode: (new | existing | selection)?,
+  roots: list<text>?,
+  preference: text?,
 ): AiStatus
   errors: [
     invalid-input,
@@ -317,7 +343,7 @@ action ai-start(
     unavailable,
   ]
 
-action ai-status(job: text, editor: text, revision: text): AiStatus
+action ai-status(job: text, editor: text, revision: text, applied: number?): AiStatus
   errors: [
     invalid-input,
     unauthorized,
@@ -471,7 +497,13 @@ action read-revision(project: text, revision: text): ProjectSnapshot
     unavailable,
   ]
 
-action save-project(project: text, revision: text, files: PackageFiles, label: text?): ProjectSnapshot
+action save-project(
+  project: text,
+  revision: text,
+  files: PackageFiles,
+  label: text?,
+  checkpoint: { editor: text, job: text, sequence: number, revision: text }?,
+): ProjectSnapshot
   errors: [
     invalid-input,
     unauthorized,

@@ -1,0 +1,390 @@
+thing token-manager
+  geometry.size.width: $width
+  geometry.size.height: $height
+  layout.distribution.gap: 12
+  layout.distribution.padding: 16
+  appearance.fill.color: #FFFFFF
+  appearance.border.width: 1
+  appearance.border.color: #D0D0D0
+  appearance.border.radius: 8
+  interaction.keyboard.key("Escape"): [
+    emit close,
+    stop,
+    prevent,
+  ]
+  interaction.keyboard.shortcut("mod+shift+z"): [
+    stop,
+    prevent,
+  ]
+  interaction.keyboard.shortcut("mod+y"): [
+    stop,
+    prevent,
+  ]
+  interaction.keyboard.shortcut("mod+z"): [
+    stop,
+    prevent,
+  ]
+  interaction.focus.focusable: true
+  interaction.focus.autofocus: true
+  interaction.focus.focus-scope.trap: true
+  state.local: {
+    $collection: text?,
+    $newCollection: text = "",
+    $newType: text = "",
+    $entryName: text = "",
+    $entryValue: text = "",
+    $renameEntry: text = "",
+    $axisName: text = "",
+    $modeName: text = "",
+    $modeRename: text = "",
+    $scopePaths: text = "",
+    $strict: boolean = false,
+    $description: text = "",
+    $error: text?,
+  }
+  state.derived: {
+    $collections = sort(entries($document.variables), $collectionValue -> $collectionValue.key),
+    $chosen = $collection != none and get($document.variables, [$collection]) != none ? $collection : first($collections).key,
+    $selected: desen::Collection? = $chosen == none ? none : get($document.variables, [$chosen]),
+    $identity: text? = $chosen == none ? none : "variables/{$chosen}.dsn#{$chosen}",
+    $related = $selected.axis == none ? [] : filter($collections, $collectionValue -> $collectionValue.value.axis.name == $selected.axis.name),
+    $typeSource: text = $selected == none ? "" : format-value("type", $selected.type, true),
+    $tokenRows: list<desen::VarEntry> = $selected == none ? [] : $selected.entries,
+  }
+  logic.when($chosen, changes): [
+    set $error = none,
+    set $entryName = "",
+    set $entryValue = "",
+    set $axisName = $selected.axis.name ?? "",
+    set $scopePaths = join($selected.scope.paths ?? [], ", "),
+    set $strict = $selected.scope.strict ?? false,
+    set $description = match $selected.description.value { text: $selected.description.value, _: "" },
+  ]
+  events.on.run: [
+    let $done = run-commands($document, event.commands, none, none),
+    if $done.refusal != none then set $error = first($done.diagnostics).message ?? $done.refusal else [
+      set $error = none,
+      if event.collection != none then set $collection = event.collection,
+      emit change { document: $done.document },
+    ],
+  ]
+  events.custom: [close, change: { document: desen::Package }, run: { commands: list<desen::Command>, collection: text? }]
+  accessibility.role: dialog
+  accessibility.label: "Tokens"
+  structure.template: true
+  structure.parameters: { $document: desen::Package, $width: number, $height: number }
+
+  thing header
+    geometry.size.width: fill
+    layout.flow: horizontal
+    layout.distribution.gap: 12
+
+    thing title
+      geometry.size.width: fill
+      content.text.value: "Tokens"
+      content.text.weight: 600
+      content.text.size: 16
+
+    thing close
+      label: "Close"
+      events.on.press: emit close
+      structure.instance: tool-button
+
+  thing body
+    geometry.size: fill
+    layout.flow: horizontal
+    layout.distribution.gap: 16
+
+    thing collections
+      geometry.size.width: 220
+      geometry.size.height: fill
+      layout.distribution.gap: 8
+      scroll.scrollable: true
+      accessibility.role: group
+      accessibility.label: "Token collections"
+
+      thing collection
+        active: $collectionRow.key == $chosen
+        label: $collectionRow.key
+        events.on.press: set $collection = $collectionRow.key
+        structure.instance: tool-button
+        structure.each: $collections as $collectionRow key $collectionRow.key
+
+      thing collection-name
+        label: "Collection name"
+        value: $newCollection
+        events.on.edit: set $newCollection = event.value
+        structure.instance: token-field
+
+      thing collection-type
+        label: "Collection type"
+        value: $newType
+        events.on.edit: set $newType = event.value
+        structure.instance: token-field
+
+      thing create
+        enabled: count(trim($newCollection)) > 0 and count(trim($newType)) > 0
+        label: "Create collection"
+        events.on.press: [
+          let $parsed = parse-type($newType),
+          let $bad = filter($parsed.diagnostics, $issue -> $issue.severity == error),
+          if count($bad) > 0 then set $error = first($bad).message else [
+            let $create = { op: create, kind: collection, name: trim($newCollection), type: $parsed.value },
+            let $candidate = run-command($document, $create, none, none),
+            if $candidate.refusal != none then set $error = first($candidate.diagnostics).message ?? $candidate.refusal else [
+              let $made = get($candidate.document.variables, [trim($newCollection)]),
+              match $made {
+                desen::Collection: [
+                  let $commands = concat([$create], map($made.entries, $entry -> { op: delete, target: "variables/{trim($newCollection)}.dsn#{trim($newCollection)}/entry:{escape-identity($entry.name)}" })),
+                  let $done = run-commands($document, $commands, none, none),
+                  if $done.refusal != none then set $error = first($done.diagnostics).message ?? $done.refusal else [
+                    set $error = none,
+                    set $collection = trim($newCollection),
+                    emit change { document: $done.document },
+                  ],
+                ],
+                _: set $error = "The created collection could not be read.",
+              },
+            ],
+          ],
+        ]
+        structure.instance: tool-button
+
+    thing details
+      existence.mounted: $selected != none
+      geometry.size: fill
+      layout.distribution.gap: 10
+      scroll.scrollable: true
+
+      thing type
+        content.text.value: $selected == none ? "" : "{$selected.name}: {$typeSource}"
+        content.text.weight: 600
+        content.text.size: 14
+
+      thing description
+        label: "Description"
+        value: $description
+        events.on.edit: set $description = event.value
+        structure.instance: token-field
+
+      thing save-description
+        label: "Save description"
+        events.on.press: if $identity != none then emit run {
+          commands: [{ op: set, target: "{$identity}/description", value: $description }],
+        }
+        structure.instance: tool-button
+
+      thing metadata
+        geometry.size.width: fill
+        layout.flow: horizontal
+        layout.distribution.gap: 8
+
+        thing rename
+          label: "Rename collection"
+          events.on.press: if $identity != none and count(trim($newCollection)) > 0 then emit run {
+            commands: [{ op: rename, target: $identity, name: trim($newCollection) }],
+            collection: trim($newCollection),
+          }
+          structure.instance: tool-button
+
+        thing set-type
+          label: "Set type"
+          events.on.press: if $identity != none then [
+            let $parsed = parse-type($newType),
+            let $bad = filter($parsed.diagnostics, $issue -> $issue.severity == error),
+            if count($bad) > 0 then set $error = first($bad).message else emit run {
+              commands: [{ op: set, target: "{$identity}/type", value: $parsed.value }],
+            },
+          ]
+          structure.instance: tool-button
+
+        thing delete
+          label: "Delete collection"
+          events.on.press: if $identity != none then emit run {
+            commands: [{ op: delete, target: $identity }],
+          }
+          structure.instance: tool-button
+
+      thing scope
+        label: "Scope paths (comma separated)"
+        value: $scopePaths
+        events.on.edit: set $scopePaths = event.value
+        structure.instance: token-field
+
+      thing scope-actions
+        geometry.size.width: fill
+        layout.flow: horizontal
+        layout.distribution.gap: 8
+
+        thing strict
+          label: $strict ? "Strict: on" : "Strict: off"
+          events.on.press: toggle $strict
+          structure.instance: tool-button
+
+        thing apply-scope
+          label: "Set scope"
+          events.on.press: if $identity != none then emit run {
+            commands: [
+              { op: set, target: "{$identity}/scope", value: { strict: $strict, paths: filter(map(split($scopePaths, ","), $path -> trim($path)), $path -> count($path) > 0) } },
+            ],
+          }
+          structure.instance: tool-button
+
+      thing axis-name
+        label: "Axis name"
+        value: $axisName
+        events.on.edit: set $axisName = event.value
+        structure.instance: token-field
+
+      thing mode-name
+        label: "New mode name"
+        value: $modeName
+        events.on.edit: set $modeName = event.value
+        structure.instance: token-field
+
+      thing mode-actions
+        geometry.size.width: fill
+        layout.flow: horizontal
+        layout.distribution.gap: 8
+
+        thing add
+          label: "Add mode"
+          events.on.press: if $selected != none and $identity != none and count(trim($axisName)) > 0 and count(trim($modeName)) > 0 then [
+            if $selected.axis != none and trim($axisName) != $selected.axis.name then set $error = "Keep the existing shared axis name when adding a mode." else [
+              let $targets = $selected.axis == none ? [{ key: $selected.name, value: $selected }] : $related,
+              let $modes = concat($selected.axis.modes ?? [], [trim($modeName)]),
+              emit run {
+                commands: map($targets, $collectionValue -> { op: set, target: "variables/{$collectionValue.key}.dsn#{$collectionValue.key}/axis", value: { name: trim($axisName), modes: $modes } }),
+              },
+            ],
+          ]
+          structure.instance: tool-button
+
+      thing mode-help
+        geometry.size.width: fill
+        content.text.value: $selected.axis == none ? "No axis. Add the first mode explicitly." : "Shared axis: {count($related)} collections. Added modes start from the first retained value."
+        content.text.size: 11
+        content.text.fill: #6B6B6B
+
+      thing modes
+        geometry.size.width: fill
+        layout.distribution.gap: 4
+
+        thing mode
+          geometry.size.width: fill
+          layout.flow: horizontal
+          layout.distribution.gap: 8
+          structure.each: $selected.axis.modes ?? [] as $axisMode
+
+          thing name
+            geometry.size.width: 160
+            content.text.value: $axisMode
+            content.text.size: 12
+
+          thing delete
+            label: "Delete mode"
+            events.on.press: if $selected != none and $selected.axis != none then emit run {
+              commands: map($related, $collectionValue -> { op: set, target: "variables/{$collectionValue.key}.dsn#{$collectionValue.key}/axis", value: { name: $selected.axis.name, modes: filter($selected.axis.modes, $existing -> $existing != $axisMode) } }),
+            }
+            structure.instance: tool-button
+
+      thing new-entry
+        geometry.size.width: fill
+        layout.distribution.gap: 8
+
+        thing name
+          label: "Entry name"
+          value: $entryName
+          events.on.edit: set $entryName = event.value
+          structure.instance: token-field
+
+        thing value
+          label: "Entry value"
+          value: $entryValue
+          events.on.edit: set $entryValue = event.value
+          structure.instance: token-field
+
+        thing add
+          enabled: count(trim($entryName)) > 0 and count(trim($entryValue)) > 0
+          label: "Add entry"
+          events.on.press: if $identity != none and $selected != none then [
+            if some($selected.entries, $existing -> $existing.name == trim($entryName)) then set $error = "This entry already exists. Edit its value cells instead." else [
+              let $parsed = parse-expr($entryValue),
+              let $bad = filter($parsed.diagnostics, $issue -> $issue.severity == error),
+              if count($bad) > 0 then set $error = first($bad).message else if $parsed.value == none then set $error = "A none value removes a token; write a reference instead." else emit run {
+                commands: [{ op: set, target: "{$identity}/entry:{escape-identity(trim($entryName))}", value: $parsed.value }],
+              },
+            ],
+          ]
+          structure.instance: tool-button
+
+      thing rename-entry
+        label: "Replacement entry name"
+        value: $renameEntry
+        events.on.edit: set $renameEntry = event.value
+        structure.instance: token-field
+
+      thing table
+        geometry.size.width: fill
+        layout.distribution.gap: 8
+        scroll.scrollable: true
+
+        thing entry
+          geometry.size.width: fill
+          layout.distribution.gap: 4
+          structure.each: $tokenRows as $tokenEntry key $tokenEntry.name
+
+          thing header
+            geometry.size.width: fill
+            layout.flow: horizontal
+            layout.distribution.gap: 8
+
+            thing name
+              geometry.size.width: fill
+              content.text.value: $tokenEntry.name
+              content.text.weight: 600
+              content.text.size: 12
+
+            thing rename
+              label: "Rename entry"
+              events.on.press: if $identity != none and count(trim($renameEntry)) > 0 then emit run {
+                commands: [{ op: rename, target: "{$identity}/entry:{escape-identity($tokenEntry.name)}", name: trim($renameEntry) }],
+              }
+              structure.instance: tool-button
+
+            thing delete
+              label: "Delete entry"
+              events.on.press: if $identity != none then emit run {
+                commands: [{ op: delete, target: "{$identity}/entry:{escape-identity($tokenEntry.name)}" }],
+              }
+              structure.instance: tool-button
+
+          thing values
+            geometry.size.width: fill
+            layout.flow: horizontal
+            layout.distribution.gap: 8
+
+            thing single
+              label: "{$tokenEntry.name} value"
+              shown: format-value("value", $tokenEntry.value, true)
+              target: "{$identity}/entry:{escape-identity($tokenEntry.name)}"
+              existence.mounted: $selected.axis == none
+              events.on.commit: emit run { commands: event.commands }
+              structure.instance: token-value-cell
+
+            thing mode
+              label: "{$tokenEntry.name} · {$cellMode}"
+              shown: format-value("value", $tokenEntry.modes == none ? $tokenEntry.value : find($tokenEntry.modes, $cell -> $cell.mode == $cellMode).value, true)
+              target: "{$identity}/entry:{escape-identity($tokenEntry.name)}/mode:{escape-identity($cellMode)}"
+              events.on.commit: emit run { commands: event.commands }
+              structure.instance: token-value-cell
+              structure.each: $selected.axis.modes ?? [] as $cellMode
+
+  thing error
+    existence.mounted: $error != none
+    geometry.size.width: fill
+    content.text.value: $error ?? ""
+    content.text.size: 12
+    content.text.fill: #F24822
+    accessibility.role: alert
+    accessibility.label: $error ?? ""

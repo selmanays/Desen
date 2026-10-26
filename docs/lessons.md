@@ -10,6 +10,11 @@ Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğ
 
 **21 Ekim sürüm kimliği dönüşümü.** Bu belgedeki tarihli Desen ürün numaraları kurucunun açık isteğiyle `0.x` geliştirme kataloğuna eşlendi. Bu yeni kimliklerle yeniden test veya public yayın yapılmış sayılmaz; hash, tarih ve ham kanıtlar özgün baytları anlatır. [Dönüşüm kaydı ve özgün belge hash’leri](records/development-version-migration/README.md) eski kimlikleri korur.
 
+
+## 2026-10-26 — tanı derlemesinin profilini koru
+
+Tek-workspace review örneği release kapısının `CARGO_PROFILE_RELEASE_PANIC=unwind` ortamını almadan derlendi; aynı kilitli SDK için gereksiz ikinci profil derlemesi oluştu. Yeni tanı komutlarında kapının profil ve kaynak ortamını açıkça koru. Bu, test assertion’larını veya bütçelerini değiştirmez; sıcak target kopyalanmaz ve tamamlanmış cache kimliği kontrolsüz silinmez.
+
 ## 2026-10-26 — Başarı satırını tam eşlemedim
 
 Pencere koşucusu alt programın `smoke: ok` metnini üst koşunun başarı satırıyla karıştırdı; exit101 nedeniyle genel sonuç yine reddedildi. Başarı marker’ı koşucunun kendi tam son satırıyla eşleşmeli; ayrıca sıfır exit, bütün alt koşular ve kaynak/pin eşliği gerekir. Özgün başarısız makbuz değiştirilmez; sınıflama ayrı kaydedilir ([ham koşu ve sınır](../artifacts/claude-agent-token-handoff/codex-takeover/native-window-20261026/classification.json)).

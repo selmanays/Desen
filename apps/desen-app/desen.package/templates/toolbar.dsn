@@ -8,7 +8,7 @@ thing toolbar
   appearance.border.width: 1
   appearance.border.color: #D9D9D9
   appearance.border.radius: 8
-  events.custom: [delete]
+  events.custom: [delete, tokens]
   accessibility.role: toolbar
   structure.template: true
   structure.parameters: { $canDelete: boolean = false, $tool: bind add | select = select }
@@ -34,4 +34,9 @@ thing toolbar
     enabled: $canDelete
     label: "Delete"
     events.on.press: emit delete
+    structure.instance: tool-button
+
+  thing tokens
+    label: "Tokens"
+    events.on.press: emit tokens
     structure.instance: tool-button

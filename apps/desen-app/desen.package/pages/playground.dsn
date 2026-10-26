@@ -77,7 +77,7 @@ thing playground
     $aiJob: AiStatus?,
     $aiLease: AiEditorLease?,
     $aiRenewAfter: time?,
-    $aiIntent: { connection: text, model: text, prompt: text, revision: text, files: PackageFiles, page: text?, selection: text? }?,
+    $aiIntent: { connection: text, model: text, prompt: text, revision: text, files: PackageFiles, page: text?, selection: text?, mode: new | existing | selection, roots: list<text> }?,
     $aiLoading: handle<list<AiProviderStatus>>?,
     $aiOpening: handle<AiEditorLease>?,
     $aiStarting: handle<AiStatus>?,
@@ -119,6 +119,16 @@ thing playground
     $targeting: handle<PublishTargets>?,
     $archiveFile: ExportFile?,
     $archiving: handle<ExportFile>?,
+    $aiAuthPollAfter: time?,
+    $aiApplying: handle<AiStatus>?,
+    $aiApplyingJob: text?,
+    $aiCheckpoint: { editor: text, job: text, sequence: number, revision: text }?,
+    $aiWritingCheckpoint: { editor: text, job: text, sequence: number, revision: text }?,
+    $aiReceiptSequence: number = 0,
+    $aiReleasing: handle<none>?,
+    $aiReleaseJob: text?,
+    $aiLastTranscript: list<{ sequence: number, kind: text, text: text }> = [],
+    $aiCheckpointFiles: PackageFiles?,
   }
   // The canvas is an unbounded workspace: its visible box is a camera, not a sizing reference for drawings.
   // Each root keeps its authored dimensions and reads its own settled local bounds as its viewport. At launch
@@ -148,16 +158,25 @@ thing playground
     $currentFiles: map<text | file> = $document.language == 1 ? format-package($document).files : {},
     $savedFiles: map<text | file>? = $savedDocument != none and $savedDocument.language == 1 ? format-package($savedDocument).files : none,
     $dirty: boolean = $document.language == 1 and ($savedFiles == none or count(keys($savedFiles)) == 0 or count(keys($currentFiles)) == 0 or $currentFiles != $savedFiles),
-    $saveSource = $cloud != none and $dirty and $saveError == none and not $projectBusy ? $document : none,
+    $saveSource: desen::Package? = $cloud != none and ($dirty or $aiSaveCheckpoint != none and $aiReceiptSequence < $aiSaveCheckpoint.sequence) and $saveError == none and not $projectBusy and $aiApplying == none ? $document : none,
     $saveStatus: text = $writing != none ? "Saving…" : $saveError != none ? "Save failed" : $cloud == none ? "Not saved yet" : $dirty ? "Unsaved changes" : "Saved",
     $launch = $document.manifest.options.entry.value,
     $archiveName: text = $published == none ? "" : join([replace($published.identity, "/", "-"), $published.version], "-"),
+    $aiSaveCheckpoint: { editor: text, job: text, sequence: number, revision: text }? = $aiCheckpoint != none and $aiJob != none and $aiJob.phase in [running, completed, failed] and $aiJob.id == $aiCheckpoint.job and $aiJob.applied == $aiCheckpoint.sequence and $aiJob.acknowledged < $aiCheckpoint.sequence and $aiCheckpointFiles == $currentPackageFiles ? $aiCheckpoint : none,
+    $currentPackageFiles: PackageFiles = { source: to-map(entries($currentFiles), $file -> $file.key, $file -> match $file.value { text: $file.value, _: none }), assets: to-map(entries($currentFiles), $file -> $file.key, $file -> match $file.value { file: $file.value, _: none }) },
   }
+  logic.when($aiAuthPollAfter != none and now(16ms) >= $aiAuthPollAfter): if $aiLogin != none and $aiLogin.phase == pending and $aiAuthChecking == none and $aiAuthCancelling == none then [
+    set $aiAuthPollAfter = none,
+    set $aiAuthError = none,
+    set $aiAuthCheckLogin = $aiLogin.id,
+    set $aiAuthChecking = invoke ai-auth-status(login: $aiLogin.id),
+  ] else set $aiAuthPollAfter = none
   logic.when($aiLease != none and $aiRenewAfter != none and now(16ms) >= $aiRenewAfter): if $aiLease != none and $aiRenewing == none then [
     set $aiRenewAfter = none,
     set $aiRenewEditor = $aiLease.id,
     set $aiRenewing = invoke ai-editor-renew(editor: $aiLease.id),
   ]
+  logic.when($aiLogin.phase == pending and $aiAuthChecking == none, changes): set $aiAuthPollAfter = $aiLogin.phase == pending and $aiAuthChecking == none ? now() + 2s : none
   logic.when($cloud.revision, changes): [
     if $exporting != none then cancel $exporting,
     set $exporting = none,
@@ -169,10 +188,11 @@ thing playground
     set $exportFile = none,
   ]
   logic.when($saveAfter != none and now(16ms) >= $saveAfter): if $saveSource != none and $cloud != none and not $projectBusy then [
-    let $files = format-package(put($document, ["manifest", "options", "engine", "value"], check($document).engine)).files,
+    let $files = $aiSaveCheckpoint != none ? format-package($document).files : format-package(put($document, ["manifest", "options", "engine", "value"], check($document).engine)).files,
     if count(keys($files)) > 0 then [
       set $writingDocument = $document,
-      set $writing = invoke save-project(project: $cloud.id, revision: $cloud.revision, files: { source: to-map(entries($files), $entry -> $entry.key, $entry -> match $entry.value { text: $entry.value, _: none }), assets: to-map(entries($files), $entry -> $entry.key, $entry -> match $entry.value { file: $entry.value, _: none }) }, label: none),
+      set $aiWritingCheckpoint = $aiSaveCheckpoint,
+      set $writing = invoke save-project(project: $cloud.id, revision: $cloud.revision, files: { source: to-map(entries($files), $entry -> $entry.key, $entry -> match $entry.value { text: $entry.value, _: none }), assets: to-map(entries($files), $entry -> $entry.key, $entry -> match $entry.value { file: $entry.value, _: none }) }, label: none, checkpoint: $aiSaveCheckpoint),
     ] else set $saveError = "The draft cannot be written yet.",
   ]
   logic.when($saveSource != none ? $currentFiles : none, changes): set $saveAfter = $saveSource != none ? now() + 500ms : none
@@ -196,7 +216,7 @@ thing playground
     if $aiLogin.phase == connected then [
       set $aiConnection = none,
       set $aiModel = none,
-      set $aiAuthNotice = "Account connected. Choose an account and model.",
+      set $aiAuthNotice = "Account connected. Choose a model.",
       if $aiCatalog != none then cancel $aiCatalog,
       set $aiCatalogError = none,
       set $aiCatalog = invoke ai-connections(),
@@ -204,6 +224,15 @@ thing playground
   ]
   events.on.ai-close: [
     let $lease = $aiLease,
+    if $aiJob != none then set $aiLastTranscript = $aiJob.transcript,
+    if $aiApplying != none then cancel $aiApplying,
+    if $aiReleasing != none then cancel $aiReleasing,
+    set $aiApplying = none,
+    set $aiApplyingJob = none,
+    set $aiReleasing = none,
+    set $aiReleaseJob = none,
+    set $aiCheckpoint = none,
+    set $aiReceiptSequence = 0,
     set $aiLease = none,
     set $aiRenewAfter = none,
     set $aiIntent = none,
@@ -370,6 +399,16 @@ thing playground
     ai-auth-result: { login: AiLogin },
     ai-disconnect-now: { connection: text },
   ]
+  network.response($aiApplying): [
+    if $aiLease != none and $aiJob != none and $aiApplyingJob == $aiJob.id then [
+      if event.status == success and event.result != none and event.result.id == $aiJob.id and event.result.editor == $aiLease.id then [
+        set $aiJob = event.result,
+        set $aiError = none,
+      ] else set $aiError = event.status == error ? event.error.message : "The applied checkpoint was not accepted.",
+    ],
+    set $aiApplying = none,
+    set $aiApplyingJob = none,
+  ]
   network.response($aiAuthCancelling): [
     if $aiAuthCancelLogin != none and $aiLogin != none and $aiLogin.id == $aiAuthCancelLogin then [
       set $aiLogin = none,
@@ -461,7 +500,7 @@ thing playground
         set $aiLease = event.result,
         set $aiRenewAfter = now() + event.result.lease-ms / 2 * 1ms,
         set $aiStartEditor = event.result.id,
-        set $aiStarting = invoke ai-start(editor: event.result.id, connection: $intent.connection, model: $intent.model, prompt: $intent.prompt, revision: $intent.revision, files: $intent.files, page: $intent.page, selection: $intent.selection),
+        set $aiStarting = invoke ai-start(editor: event.result.id, connection: $intent.connection, model: $intent.model, prompt: $intent.prompt, revision: $intent.revision, files: $intent.files, page: $intent.page, selection: $intent.selection, mode: $intent.mode, roots: $intent.roots, preference: "desen-checkpoints"),
         set $aiIntent = none,
       ],
     ],
@@ -470,6 +509,24 @@ thing playground
       set $aiIntent = none,
     ],
     set $aiOpening = none,
+  ]
+  network.response($aiReleasing): [
+    if $aiLease != none and $aiJob != none and $aiReleaseJob == $aiJob.id and $aiIntent != none then [
+      if event.status == success then [
+        let $intent = $aiIntent,
+        set $aiJob = none,
+        set $aiCheckpoint = none,
+        set $aiReceiptSequence = 0,
+        set $aiStartEditor = $aiLease.id,
+        set $aiStarting = invoke ai-start(editor: $aiLease.id, connection: $intent.connection, model: $intent.model, prompt: $intent.prompt, revision: $intent.revision, files: $intent.files, page: $intent.page, selection: $intent.selection, mode: $intent.mode, roots: $intent.roots, preference: "desen-checkpoints"),
+        set $aiIntent = none,
+      ] else [
+        set $aiError = event.error.message,
+        set $aiIntent = none,
+      ],
+    ],
+    set $aiReleasing = none,
+    set $aiReleaseJob = none,
   ]
   network.response($aiRenewing): [
     if $aiLease != none and $aiRenewEditor == $aiLease.id then [
@@ -485,8 +542,8 @@ thing playground
     set $aiRenewEditor = none,
   ]
   network.response($aiRequest): [
-    if $aiLease != none and $aiRequestEditor == $aiLease.id then [
-      if event.status == success and event.result != none and event.result.editor == $aiLease.id then [
+    if $aiLease != none and $aiJob != none and $aiRequestEditor == $aiLease.id then [
+      if event.status == success and event.result != none and event.result.editor == $aiLease.id and event.result.id == $aiJob.id and event.result.applied >= $aiJob.applied and event.result.acknowledged >= $aiJob.acknowledged then [
         set $aiJob = event.result,
         set $aiError = none,
       ],
@@ -632,6 +689,7 @@ thing playground
     if event.status == success and event.result != none then [
       set $cloud = { id: event.result.id, name: event.result.name, revision: event.result.revision, time_ms: event.result.time_ms },
       set $savedDocument = $writingDocument,
+      if $aiWritingCheckpoint != none and $aiJob.id == $aiWritingCheckpoint.job then set $aiReceiptSequence = $aiWritingCheckpoint.sequence,
       set $saveError = none,
       set $exportFile = none,
       if $historyOpen or $publishOpen then set $listing = invoke project-history(project: event.result.id),
@@ -641,6 +699,7 @@ thing playground
     ],
     set $writing = none,
     set $writingDocument = none,
+    set $aiWritingCheckpoint = none,
   ]
   navigation.route: "/projects/:id"
   navigation.transition: instant
@@ -750,9 +809,10 @@ thing playground
     geometry.position.z: 10
     geometry.position.alignment: center
     events.on.checkpoint: if $cloud != none then [
-      let $files = format-package(put($document, ["manifest", "options", "engine", "value"], check($document).engine)).files,
+      let $files = $aiSaveCheckpoint != none ? format-package($document).files : format-package(put($document, ["manifest", "options", "engine", "value"], check($document).engine)).files,
       set $writingDocument = $document,
-      set $writing = invoke save-project(project: $cloud.id, revision: $cloud.revision, files: { source: to-map(entries($files), $entry -> $entry.key, $entry -> match $entry.value { text: $entry.value, _: none }), assets: to-map(entries($files), $entry -> $entry.key, $entry -> match $entry.value { file: $entry.value, _: none }) }, label: event.label),
+      set $aiWritingCheckpoint = $aiSaveCheckpoint,
+      set $writing = invoke save-project(project: $cloud.id, revision: $cloud.revision, files: { source: to-map(entries($files), $entry -> $entry.key, $entry -> match $entry.value { text: $entry.value, _: none }), assets: to-map(entries($files), $entry -> $entry.key, $entry -> match $entry.value { file: $entry.value, _: none }) }, label: event.label, checkpoint: $aiSaveCheckpoint),
     ]
     events.on.close: set $historyOpen = false
     events.on.restore: if $cloud != none then [
@@ -816,7 +876,7 @@ thing playground
     aiAuthError: $aiAuthError
     aiAuthNotice: $aiAuthNotice
     aiAuthPending: $aiAuthenticating != none or $aiAuthCancelling != none or $aiLogin.phase == pending
-    aiBusy: $aiLoading != none or $aiCatalog != none or $aiOpening != none or $aiStarting != none or $aiRequest != none or $aiAuthenticating != none or $aiAuthChecking != none or $aiAuthCancelling != none or $aiDisconnecting != none or $aiLogin.phase == pending
+    aiBusy: $aiApplying != none or $aiReleasing != none or $aiLoading != none or $aiCatalog != none or $aiOpening != none or $aiStarting != none or $aiRequest != none or $aiAuthenticating != none or $aiAuthChecking != none or $aiAuthCancelling != none or $aiDisconnecting != none or $aiLogin.phase == pending
     aiCleanupError: $aiCleanupError
     aiConnection: $aiConnection
     aiConnections: $aiConnections
@@ -826,8 +886,8 @@ thing playground
     aiJob: $aiJob
     aiLogin: $aiLogin
     aiModel: $aiModel
-    aiPending: $aiIntent != none or $aiOpening != none or $aiStarting != none
-    aiProviders: $aiProviders
+    aiPending: $aiReleasing != none or $aiIntent != none or $aiOpening != none or $aiStarting != none
+    aiTranscript: $aiJob.transcript ?? $aiLastTranscript
     documentRevision: $sourceRevision
     initialDocument: $sourceDocument
     interactionEnabled: not $aiUsageOpen
@@ -835,6 +895,15 @@ thing playground
     resetWorkspace: $resetWorkspace
     existence.enabled: not $newProjectOpen
     existence.mounted: $account != none
+    events.on.ai-applied: if $aiLease != none and $aiJob != none and $aiJob.editor == $aiLease.id and event.job == $aiJob.id and $aiApplying == none and event.files == $currentPackageFiles then [
+      if $aiRequest != none then cancel $aiRequest,
+      set $aiRequest = none,
+      set $aiRequestEditor = none,
+      set $aiCheckpointFiles = event.files,
+      set $aiCheckpoint = { editor: $aiLease.id, job: $aiJob.id, sequence: event.sequence, revision: event.revision },
+      set $aiApplyingJob = $aiJob.id,
+      set $aiApplying = invoke ai-applied(job: $aiJob.id, editor: $aiLease.id, sequence: event.sequence, expected_revision: event.expected_revision, revision: event.revision, files: event.files),
+    ]
     events.on.ai-auth-cancel: if $aiAuthCancelling == none then [
       set $aiAuthError = none,
       set $aiAuthNotice = none,
@@ -862,15 +931,10 @@ thing playground
       set $aiAuthProvider = event.provider,
       set $aiAuthenticating = invoke ai-auth-start(provider: event.provider),
     ]
-    events.on.ai-auth-status: if $aiLogin != none and $aiLogin.phase == pending and $aiAuthChecking == none and $aiAuthCancelling == none then [
-      set $aiAuthError = none,
-      set $aiAuthCheckLogin = $aiLogin.id,
-      set $aiAuthChecking = invoke ai-auth-status(login: $aiLogin.id),
-    ]
     events.on.ai-cancel: emit ai-close
-    events.on.ai-connection: if $aiJob == none and $aiLease == none and $aiIntent == none and $aiOpening == none and $aiStarting == none and $aiAuthenticating == none and $aiAuthChecking == none and $aiAuthCancelling == none and $aiDisconnecting == none and $aiLogin.phase != pending and some($aiConnections, $connection -> $connection.id == event.id) and $aiConnection != event.id then [
-      set $aiConnection = event.id,
-      set $aiModel = none,
+    events.on.ai-choose: if $aiJob == none and $aiLease == none and $aiIntent == none and $aiOpening == none and $aiStarting == none and $aiAuthenticating == none and $aiAuthChecking == none and $aiAuthCancelling == none and $aiDisconnecting == none and $aiLogin.phase != pending and some($aiConnections, $connection -> $connection.id == event.connection and some($connection.models, $model -> $model.id == event.model)) then [
+      set $aiConnection = event.connection,
+      set $aiModel = event.model,
     ]
     events.on.ai-disconnect: if $aiChosenConnection != none and $aiDisconnecting == none and $aiAuthenticating == none and $aiAuthChecking == none and $aiAuthCancelling == none and $aiLogin.phase != pending then [
       let $connection = $aiChosenConnection.id,
@@ -881,7 +945,6 @@ thing playground
       emit ai-auth-close,
       emit ai-disconnect-now { connection: $connection },
     ]
-    events.on.ai-model: if $aiJob == none and $aiLease == none and $aiIntent == none and $aiOpening == none and $aiStarting == none and $aiAuthenticating == none and $aiAuthChecking == none and $aiAuthCancelling == none and $aiDisconnecting == none and $aiLogin.phase != pending and $aiChosenConnection != none and some($aiChosenConnection.models, $model -> $model.id == event.id) then set $aiModel = event.id
     events.on.ai-providers: [
       if $aiLoading == none then [
         set $aiProviderError = none,
@@ -896,7 +959,7 @@ thing playground
       emit ai-close,
       emit ai-auth-close,
     ]
-    events.on.ai-start: if $aiChosenConnection != none and $aiChosenModel != none and $aiLease == none and $aiJob == none and $aiOpening == none and $aiStarting == none and $aiAuthenticating == none and $aiAuthChecking == none and $aiAuthCancelling == none and $aiDisconnecting == none and $aiLogin.phase != pending then [
+    events.on.ai-start: if $aiChosenConnection != none and $aiChosenModel != none and ($aiJob == none and $aiLease == none or $aiLease != none and $aiJob != none and $aiJob.phase in [completed, failed, cancelled, stale] and $aiJob.checkpoint == none and $aiJob.applied == $aiJob.acknowledged) and $aiOpening == none and $aiStarting == none and $aiAuthenticating == none and $aiAuthChecking == none and $aiAuthCancelling == none and $aiDisconnecting == none and $aiLogin.phase != pending then [
       set $aiCloseEditor = none,
       set $aiCleanupError = none,
       set $aiError = none,
@@ -908,12 +971,17 @@ thing playground
         files: event.files,
         page: event.page,
         selection: event.selection,
+        mode: event.mode,
+        roots: event.roots,
       },
-      set $aiOpening = invoke ai-editor-open(),
+      if $aiJob != none and $aiLease != none then [
+        set $aiReleaseJob = $aiJob.id,
+        set $aiReleasing = invoke ai-release(job: $aiJob.id, editor: $aiLease.id),
+      ] else set $aiOpening = invoke ai-editor-open(),
     ]
-    events.on.ai-status: if $aiLease != none and $aiJob != none and $aiJob.editor == $aiLease.id and $aiRequest == none then [
+    events.on.ai-status: if $aiLease != none and $aiJob != none and $aiJob.editor == $aiLease.id and $aiRequest == none and $aiApplying == none and event.applied == $aiJob.applied then [
       set $aiRequestEditor = $aiLease.id,
-      set $aiRequest = invoke ai-status(job: $aiJob.id, editor: $aiLease.id, revision: event.revision),
+      set $aiRequest = invoke ai-status(job: $aiJob.id, editor: $aiLease.id, revision: event.revision, applied: event.applied),
     ]
     events.on.change: set $document = event.document
     structure.instance: editor-workspace
@@ -972,11 +1040,12 @@ thing playground
           enabled: $cloud != none and not $projectBusy
           label: "Save now"
           events.on.press: [
-            let $files = format-package(put($document, ["manifest", "options", "engine", "value"], check($document).engine)).files,
+            let $files = $aiSaveCheckpoint != none ? format-package($document).files : format-package(put($document, ["manifest", "options", "engine", "value"], check($document).engine)).files,
             if count(keys($files)) > 0 then [
               set $saveError = none,
               set $writingDocument = $document,
-              if $cloud != none then set $writing = invoke save-project(project: $cloud.id, revision: $cloud.revision, files: { source: to-map(entries($files), $entry -> $entry.key, $entry -> match $entry.value { text: $entry.value, _: none }), assets: to-map(entries($files), $entry -> $entry.key, $entry -> match $entry.value { file: $entry.value, _: none }) }, label: none),
+              set $aiWritingCheckpoint = $aiSaveCheckpoint,
+              if $cloud != none then set $writing = invoke save-project(project: $cloud.id, revision: $cloud.revision, files: { source: to-map(entries($files), $entry -> $entry.key, $entry -> match $entry.value { text: $entry.value, _: none }), assets: to-map(entries($files), $entry -> $entry.key, $entry -> match $entry.value { file: $entry.value, _: none }) }, label: none, checkpoint: $aiSaveCheckpoint),
             ] else set $saveError = "The draft cannot be written yet.",
           ]
           structure.instance: tool-button

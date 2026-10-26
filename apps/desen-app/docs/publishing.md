@@ -8,6 +8,10 @@ scope: desen-app
 
 Publish kayıtlı bir tasarım revision'ını değişmez sürüm olarak yayımlar. Geliştirici bu kaynağı normal CLI ile kendi reposuna çeker ve backend'ini `bindings.json` ile bağlar. Designer history yayına veya geliştirici çekişine girmez.
 
+## 26 Ekim yerel aktarım
+
+Ortak agent arayüzü 57 dosyayla normal Publish → register → pull yolundan 0.5.0 oldu. Yayın metadata’sının gerçek Save/r2316 kaydı ve taze kaynak okuması yapıldı; 29 action binding’i korunarak native CLI check geçti. [Makbuz](../../../artifacts/claude-agent-token-handoff/codex-takeover/s9-delivery/publish-20261026/consumer-pull-receipt.json) yayımlanan ve çekilen kaynağı bağlar. Bu yerel yayın public deploy veya insan kabulü değildir. Aynı yayımlanmış kaynakla ayrı [son App kapısı](../artifacts/ai-design-migration/shared-agent-s9/published-app-gate-9/receipt.json) da `check: ok` verdi.
+
 ## App işlemi
 
 Önce gerçek Save başarı makbuzu alınır. Publish seçilen revision'ı ve projenin hedeflerini kullanır. Hedef seçimi hesap metadata'sında saklanır; kaynak tasarımın içine platforma özel dal eklenmez. Başka revision veya hedef seçimi eski yayını değiştirmez.

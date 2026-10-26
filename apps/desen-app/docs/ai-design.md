@@ -2,7 +2,7 @@
 type: implementation
 status: current
 scope: desen-app
-work: open
+work: closed
 acceptance: pending
 ---
 
@@ -10,13 +10,19 @@ acceptance: pending
 
 Desen App ortak `desen-agent` hattının insan editörüdür. Arayüz sıradan Desen ile yazılır; sağlayıcı, auth ve dosya işlemleri backend/binding sınırında kalır. Agent App UI üzerinden tasarım yazmaz; genel authoring API, gerçek revision-guarded Save, Publish ve normal pull kullanır.
 
-## 25 Ekim geliştirme durumu
+## 26 Ekim yerel 0.5.0 aktarımı
+
+Normal insan girişi sonrasında taze r2315/57 kaynağı adayla birebir doğrulandı. Gerçek Publish 201 ile `desen/playground@0.5.0` oldu; yalnız yayın sürümü metadata’sı normal revision-guarded Save/r2316 ile kaydedilip fresh GET doğrulandı. Normal register ve pull sonrasında tüketici 57 yayın dosyasına byte/hash eşit, 29 developer binding’i üreticiyle eşittir ([aktarımı](../../../artifacts/claude-agent-token-handoff/codex-takeover/s9-delivery/publish-20261026/consumer-pull-receipt.json)). Aynı 8000 normal runtime kullanılır; App’in tüketici tasarımı veya designer history elle yazılmadı. Son App kapısı 26 Ekim 12:20:40Z / 15:20:40 İstanbul’da `check: ok` verdi: 437 Rust sonucu geçti, 0 hata, 12 mevcut ignore; 177 `app_web` testi dahildir ([makbuz](../artifacts/ai-design-migration/shared-agent-s9/published-app-gate-9/receipt.json)). İnsan kabulü ayrıdır.
+
+Giriş sonrası gerçek tarayıcıda Add istemi, tek model listesi (7 ChatGPT/3 Claude), seçimin ortak düğmeye yansıması, üst Ayarla popover’ı, sohbet, istem odağı/Esc→Select ve Tokens aç/kapat denetlendi. Proje r2316/57 dosya önce/sonra byte eşit kaldı; model işi veya UI üzerinden kaynak düzenlemesi yapılmadı ([canlı kontrol](../../../artifacts/claude-agent-token-handoff/codex-takeover/s9-delivery/publish-20261026/live-authenticated-ui-receipt.json)). Yeni canlı inference/checkpoint üretimi bu kontrolün iddiası değildir; kontrollü regresyon kapsamı aşağıdadır.
+
+## 25 Ekim adayının tarihsel durumu
 
 İnsan onaylı SDK 0.4.0 pini kurulu. Ortak WorkScope modelden önce private Session’a bağlanır. Kataloglar paralel ve sağlayıcı hatalarından ayrı okunur; login/iş hazırlığının gereksiz tekrarları kaldırıldı ([backend kapsamı](ai-providers.md#ortak-agent-ve-iş-kapsamı--25-ekim-2026)). Doğrulanmış checkpoint → gerçek Store Save → aynı Session ACK yolu ve iş kapasitesinin terminal release cevabından önce boşalması test edildi.
 
 Yeni toolbar, canlı iki checkpoint/tek Undo ve token modalı aday kaynağında 177 `app_web` testi geçti. 14 yeni test eski yayımlanmış kaynakta gerçek assertion RED verdi; her sonraki dalın ayrı RED’i olduğu iddia edilmez. Üç gerçek render (bağlantı popover’ı, sohbet ve token modalı) incelendi. [UI makbuzu](../artifacts/ai-design-migration/shared-agent-s9/ui-1/manifest.json) kaynak/pin/log bağlarını taşır.
 
-Hesap projesine genel API replay’iyle 57 dosyalı kaynak gerçek Save/r2315 olarak kaydedildi ve fresh GET byte/hash eşit çıktı. Eski çalışan SDK 0.2 parser’ı `group-history` yüzünden Publish’i 422 ile reddetti. Yeni normal runtime, gerçek Publish/pull ve son App kapısı henüz teslim edilmedi. Bu aday testi canlı yayın veya insan kabulü değildir; aşağıdaki tarihli kayıtlar kendi sürümlerini anlatır.
+Hesap projesine genel API replay’iyle 57 dosyalı kaynak gerçek Save/r2315 olarak kaydedildi ve fresh GET byte/hash eşit çıktı. Eski çalışan SDK 0.2 parser’ı `group-history` yüzünden Publish’i 422 ile reddetti. Bu 25 Ekim kesitinde yeni normal runtime, gerçek Publish/pull ve son App kapısı henüz teslim edilmemişti; 26 Ekim sonucu yukarıdadır. Bu aday testi canlı yayın veya insan kabulü değildir; aşağıdaki tarihli kayıtlar kendi sürümlerini anlatır.
 
 ## 23 Ekim güncel çalışma
 
