@@ -37,8 +37,8 @@ thing declaration-editor
   structure.parameters: { $document: desen::Package }
 
   thing header
-    layout.distribution.padding.horizontal: 8
-    layout.distribution.padding.vertical: 6
+    layout.distribution.padding.horizontal: var(ui-space.medium)
+    layout.distribution.padding.vertical: var(ui-space.small)
     interaction.pointer.click: set $open = not $open
     interaction.focus.focusable: true
     accessibility.role: button
@@ -47,15 +47,15 @@ thing declaration-editor
 
     thing label
       content.text.value: $open ? "↑ Declarations" : "↓ Declarations"
-      content.text.weight: 600
-      content.text.size: 11
-      content.text.fill: #6B6B6B
+      content.text.weight: var(ui-font-weight.semibold)
+      content.text.size: var(ui-font-size.caption)
+      content.text.fill: var(ui-color.text-muted)
 
   thing body
     existence.mounted: $open
-    geometry.size.max.height: 240
-    layout.distribution.gap: 4
-    layout.distribution.padding: 8
+    geometry.size.max.height: var(ui-size.sidebar)
+    layout.distribution.gap: var(ui-space.xs)
+    layout.distribution.padding: var(ui-space.medium)
     scroll.scrollable: true
     accessibility.role: group
     accessibility.label: "Declaration controls"
@@ -68,30 +68,30 @@ thing declaration-editor
       structure.each: [{ kind: contract-type, label: "Contract type" }, { kind: type, label: "Type" }, { kind: data-member, label: "Data" }, { kind: action-member, label: "Action" }] as $choice key $choice.kind
 
     thing declaration-name
-      appearance.fill.color: #FFFFFF
-      appearance.border.width: 1
-      appearance.border.color: #D0D0D0
-      appearance.border.radius: 4
+      appearance.fill.color: var(ui-color.surface)
+      appearance.border.width: var(ui-size.hairline)
+      appearance.border.color: var(ui-color.border)
+      appearance.border.radius: var(ui-radius.small)
 
       thing text
-        layout.distribution.padding: 6
-        content.text.size: 12
-        content.text.fill: #1E1E1E
+        layout.distribution.padding: var(ui-space.small)
+        content.text.size: var(ui-font-size.body-small)
+        content.text.fill: var(ui-color.text-primary)
         input.value: $name
         input.type: line
         accessibility.label: "Declaration name"
 
     thing declaration-type
       existence.mounted: $kind in [data-member, action-member]
-      appearance.fill.color: #FFFFFF
-      appearance.border.width: 1
-      appearance.border.color: #D0D0D0
-      appearance.border.radius: 4
+      appearance.fill.color: var(ui-color.surface)
+      appearance.border.width: var(ui-size.hairline)
+      appearance.border.color: var(ui-color.border)
+      appearance.border.radius: var(ui-radius.small)
 
       thing text
-        layout.distribution.padding: 6
-        content.text.size: 12
-        content.text.fill: #1E1E1E
+        layout.distribution.padding: var(ui-space.small)
+        content.text.size: var(ui-font-size.body-small)
+        content.text.fill: var(ui-color.text-primary)
         input.value: $resultText
         input.type: line
         accessibility.label: "Declaration type"
@@ -134,7 +134,7 @@ thing declaration-editor
 
     thing selected
       existence.mounted: $selected != none
-      layout.distribution.gap: 4
+      layout.distribution.gap: var(ui-space.xs)
 
       thing entry
         label: "{$subject}/{$entry.member}"
@@ -148,33 +148,33 @@ thing declaration-editor
 
       thing member-hint
         content.text.value: $selected.kind == type ? "field:name, key, alias" : "param:name, result, option:errors"
-        content.text.size: 10
-        content.text.fill: #6B6B6B
+        content.text.size: var(ui-font-size.micro)
+        content.text.fill: var(ui-color.text-muted)
 
       thing member
-        appearance.fill.color: #FFFFFF
-        appearance.border.width: 1
-        appearance.border.color: #D0D0D0
-        appearance.border.radius: 4
+        appearance.fill.color: var(ui-color.surface)
+        appearance.border.width: var(ui-size.hairline)
+        appearance.border.color: var(ui-color.border)
+        appearance.border.radius: var(ui-radius.small)
 
         thing text
-          layout.distribution.padding: 6
-          content.text.size: 12
-          content.text.fill: #1E1E1E
+          layout.distribution.padding: var(ui-space.small)
+          content.text.size: var(ui-font-size.body-small)
+          content.text.fill: var(ui-color.text-primary)
           input.value: $member
           input.type: line
           accessibility.label: "Declaration member"
 
       thing value
-        appearance.fill.color: #FFFFFF
-        appearance.border.width: 1
-        appearance.border.color: #D0D0D0
-        appearance.border.radius: 4
+        appearance.fill.color: var(ui-color.surface)
+        appearance.border.width: var(ui-size.hairline)
+        appearance.border.color: var(ui-color.border)
+        appearance.border.radius: var(ui-radius.small)
 
         thing text
-          layout.distribution.padding: 6
-          content.text.size: 12
-          content.text.fill: #1E1E1E
+          layout.distribution.padding: var(ui-space.small)
+          content.text.size: var(ui-font-size.body-small)
+          content.text.fill: var(ui-color.text-primary)
           input.value: $valueText
           input.type: line
           accessibility.label: "Declaration value"
@@ -275,12 +275,12 @@ thing declaration-editor
 
     thing diagnostic
       content.text.value: "{$diagnostic.code}: {$diagnostic.message}"
-      content.text.size: 11
-      content.text.fill: #F24822
+      content.text.size: var(ui-font-size.caption)
+      content.text.fill: var(ui-color.danger)
       structure.each: $diagnostics as $diagnostic, $position key $position
 
     thing error
       existence.mounted: $error != none
       content.text.value: $error ?? ""
-      content.text.size: 11
-      content.text.fill: #F24822
+      content.text.size: var(ui-font-size.caption)
+      content.text.fill: var(ui-color.danger)

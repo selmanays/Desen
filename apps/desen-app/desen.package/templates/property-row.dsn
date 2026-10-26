@@ -7,8 +7,8 @@
 // (schema/00 §17 item 3); it writes nothing.
 
 thing property-row
-  layout.distribution.gap: 2
-  layout.distribution.padding.vertical: 4
+  layout.distribution.gap: var(ui-space.xxs)
+  layout.distribution.padding.vertical: var(ui-space.xs)
   // $heldFor is the subject whose error or unstored text the row holds; none while it shows only the stored text. A row
   // given a refusal when it mounts holds it, as a panel drawn with a refused row shows it.
   state.local: {
@@ -86,24 +86,24 @@ thing property-row
 
   thing name
     content.text.value: $kind == key ? "{$key}{$form}" : $key
-    content.text.size: 11
-    content.text.fill: #6B6B6B
+    content.text.size: var(ui-font-size.caption)
+    content.text.fill: var(ui-color.text-muted)
 
   thing field
-    appearance.fill.color: $readonly ? #F0F0F0 : #FFFFFF
-    appearance.border.width: 1
-    appearance.border.color: $error == none and ($refusal == none or $heldFor == none) ? #D0D0D0 : #F24822
-    appearance.border.radius: 4
+    appearance.fill.color: $readonly ? var(ui-color.surface-hover) : var(ui-color.surface)
+    appearance.border.width: var(ui-size.hairline)
+    appearance.border.color: $error == none and ($refusal == none or $heldFor == none) ? var(ui-color.border) : var(ui-color.danger)
+    appearance.border.radius: var(ui-radius.small)
 
     thing text
       geometry.size.width: fill
-      layout.distribution.padding.horizontal: 6
-      layout.distribution.padding.vertical: 4
-      layout.distribution.padding.end: $choose and not $readonly ? 30 : 6
-      layout.distribution.padding.start: $hint in ["color", "Paint"] ? 26 : 6
-      content.text.font: mono
-      content.text.size: 12
-      content.text.fill: #1E1E1E
+      layout.distribution.padding.horizontal: var(ui-space.small)
+      layout.distribution.padding.vertical: var(ui-space.xs)
+      layout.distribution.padding.end: $choose and not $readonly ? var(ui-space.layer-trailing) : var(ui-space.small)
+      layout.distribution.padding.start: $hint in ["color", "Paint"] ? var(ui-space.layer-label) : var(ui-space.small)
+      content.text.font: var(ui-font.code)
+      content.text.size: var(ui-font-size.body-small)
+      content.text.fill: var(ui-color.text-primary)
       input.value: $text
       input.type: line
       input.readonly: $readonly
@@ -206,9 +206,9 @@ thing property-row
     thing choose
       existence.mounted: $choose and not $readonly and $kind == line
       geometry.position: absolute
-      geometry.position.x: -1
+      geometry.position.x: -var(ui-size.hairline)
       geometry.position.alignment: end
-      geometry.size.width: 24
+      geometry.size.width: var(ui-size.field-height)
       geometry.size.height: fill
       layout.distribution.justification: center
       interaction.pointer.click: [
@@ -224,41 +224,41 @@ thing property-row
 
       thing label
         content.text.value: $open ? "↑" : "↓"
-        content.text.font: mono
-        content.text.size: 10
+        content.text.font: var(ui-font.code)
+        content.text.size: var(ui-font-size.micro)
         content.text.alignment: center
         content.text.vertical-alignment: center
-        content.text.fill: #6B6B6B
+        content.text.fill: var(ui-color.text-muted)
 
     thing swatch
       existence.mounted: $hint in ["color", "Paint"]
       geometry.position: absolute
-      geometry.position.x: 6
+      geometry.position.x: var(ui-size.progress-height)
       geometry.position.alignment: start
-      geometry.size: 12
+      geometry.size: var(ui-size.swatch)
       appearance.fill.color: starts-with($shown, "#") ? check-value($key, $shown).value : none
-      appearance.border.width: 1
-      appearance.border.color: #D0D0D0
-      appearance.border.radius: 2
+      appearance.border.width: var(ui-size.hairline)
+      appearance.border.color: var(ui-color.border)
+      appearance.border.radius: var(ui-radius.xxs)
 
   thing options
     existence.mounted: $open
-    geometry.size.max.height: 180
-    layout.distribution.gap: 2
-    layout.distribution.padding: 4
-    appearance.fill.color: #FFFFFF
-    appearance.border.width: 1
-    appearance.border.color: #D0D0D0
-    appearance.border.radius: 4
+    geometry.size.max.height: var(ui-size.archive-list)
+    layout.distribution.gap: var(ui-space.xxs)
+    layout.distribution.padding: var(ui-space.xs)
+    appearance.fill.color: var(ui-color.surface)
+    appearance.border.width: var(ui-size.hairline)
+    appearance.border.color: var(ui-color.border)
+    appearance.border.radius: var(ui-radius.small)
     scroll.scrollable: true
     accessibility.role: listbox
     accessibility.label: "Options for {$key}"
 
     thing option
-      layout.distribution.padding.horizontal: 6
-      layout.distribution.padding.vertical: 4
-      appearance.fill.color: $value == $shown ? #DCEEFF : self.interaction.pointer.hovered ? #F0F0F0 : none
-      appearance.border.radius: 2
+      layout.distribution.padding.horizontal: var(ui-space.small)
+      layout.distribution.padding.vertical: var(ui-space.xs)
+      appearance.fill.color: $value == $shown ? var(ui-color.selection) : self.interaction.pointer.hovered ? var(ui-color.surface-hover) : none
+      appearance.border.radius: var(ui-radius.xxs)
       interaction.pointer.click: [
         let $checked = check-value($key, $value),
         let $errors = filter($checked.diagnostics, $d -> $d.severity == error),
@@ -279,15 +279,15 @@ thing property-row
 
       thing label
         content.text.value: $value
-        content.text.font: mono
-        content.text.size: 12
-        content.text.fill: #1E1E1E
+        content.text.font: var(ui-font.code)
+        content.text.size: var(ui-font-size.body-small)
+        content.text.fill: var(ui-color.text-primary)
 
     thing clear
-      layout.distribution.padding.horizontal: 6
-      layout.distribution.padding.vertical: 4
-      appearance.fill.color: self.interaction.pointer.hovered ? #F0F0F0 : none
-      appearance.border.radius: 2
+      layout.distribution.padding.horizontal: var(ui-space.small)
+      layout.distribution.padding.vertical: var(ui-space.xs)
+      appearance.fill.color: self.interaction.pointer.hovered ? var(ui-color.surface-hover) : none
+      appearance.border.radius: var(ui-radius.xxs)
       interaction.pointer.click: [
         set $open = false,
         set $error = none,
@@ -302,20 +302,20 @@ thing property-row
 
       thing label
         content.text.value: "Clear value"
-        content.text.font: mono
-        content.text.size: 12
-        content.text.fill: #6B6B6B
+        content.text.font: var(ui-font.code)
+        content.text.size: var(ui-font-size.body-small)
+        content.text.fill: var(ui-color.text-muted)
 
   thing hint
     existence.mounted: $hint != ""
     content.text.value: $hint
-    content.text.size: 10
-    content.text.fill: #6B6B6B
+    content.text.size: var(ui-font-size.micro)
+    content.text.fill: var(ui-color.text-muted)
     content.text.max-lines: 1
     content.text.overflow: ellipsis
 
   thing error
     existence.mounted: $error != none or $refusal != none and $heldFor != none
     content.text.value: $error ?? $refusal ?? ""
-    content.text.size: 11
-    content.text.fill: #F24822
+    content.text.size: var(ui-font-size.caption)
+    content.text.fill: var(ui-color.danger)

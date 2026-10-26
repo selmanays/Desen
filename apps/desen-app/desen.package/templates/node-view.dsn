@@ -17,7 +17,7 @@ thing node-view
       name: "example",
       template: none,
       mounted: true,
-      properties: { geometry.size.width: 100, geometry.size.height: 100, appearance.fill.color: #D9D9D9 },
+      properties: { geometry.size.width: 100, geometry.size.height: 100, appearance.fill.color: var(ui-color.border-control) },
       children: [],
       diagnostics: [],
     },

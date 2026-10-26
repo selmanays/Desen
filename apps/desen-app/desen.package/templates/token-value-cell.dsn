@@ -1,6 +1,6 @@
 thing token-value-cell
-  geometry.size.width: 160
-  layout.distribution.gap: 4
+  geometry.size.width: var(ui-size.value-field)
+  layout.distribution.gap: var(ui-space.xs)
   interaction.keyboard.shortcut("mod+shift+z"): [
     redo $draft,
     stop,
@@ -28,14 +28,14 @@ thing token-value-cell
 
   thing input
     geometry.size.width: fill
-    layout.distribution.padding: 6
-    appearance.border.width: 1
-    appearance.border.color: $error == none ? #D0D0D0 : #F24822
-    appearance.border.radius: 4
+    layout.distribution.padding: var(ui-space.small)
+    appearance.border.width: var(ui-size.hairline)
+    appearance.border.color: $error == none ? var(ui-color.border) : var(ui-color.danger)
+    appearance.border.radius: var(ui-radius.small)
 
     thing text
       geometry.size.width: fill
-      content.text.size: 12
+      content.text.size: var(ui-font-size.body-small)
       input.value: $draft
       input.type: line
       input.commit: [
@@ -54,7 +54,7 @@ thing token-value-cell
     existence.mounted: $error != none
     geometry.size.width: fill
     content.text.value: $error ?? ""
-    content.text.size: 11
-    content.text.fill: #F24822
+    content.text.size: var(ui-font-size.caption)
+    content.text.fill: var(ui-color.danger)
     accessibility.role: alert
     accessibility.label: $error ?? ""

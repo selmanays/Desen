@@ -1,0 +1,16 @@
+variables ui-space: length
+  description "Existing Desen App space values. Shared references preserve the authored interface; user design previews stay independent."
+  scope layout.distribution
+  medium: 8
+  control: 12
+  large: 16
+  page: 32
+  field: 10
+  xs: 4
+  panel: 24
+  section: 20
+  small: 6
+  row-roomy: 14
+  xxs: 2
+  layer-trailing: 30
+  layer-label: 26

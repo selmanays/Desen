@@ -1,13 +1,13 @@
 // Reusable corner square. Pointer input stays with the gesture surface;
 // the mounted handle reads hover and position itself. Examples can show either state explicitly.
 thing selection-handle
-  geometry.size: 8 * $pixelScale
-  appearance.fill.color: $hovered ?? (self.interaction.pointer.hovered or parent.interaction.pointer.hovered and inside(self.interaction.pointer.position(local), self.geometry.space.bounds(local))) ? $color : #FFFFFF
+  geometry.size: var(ui-metric.handle-size) * $pixelScale
+  appearance.fill.color: $hovered ?? (self.interaction.pointer.hovered or parent.interaction.pointer.hovered and inside(self.interaction.pointer.position(local), self.geometry.space.bounds(local))) ? $color : var(ui-color.surface)
   appearance.border.width: $pixelScale
   appearance.border.color: $color
   interaction.pointer.passthrough: true
   structure.template: true
-  structure.parameters: { $color: color = #0D99FF, $hovered: boolean?, $pixelScale: number = 1 }
+  structure.parameters: { $color: color = var(ui-color.accent), $hovered: boolean?, $pixelScale: number = 1 }
   structure.example: [
     { name: normal, arguments: { hovered: false } },
     { name: hover, arguments: { hovered: true } },

@@ -1,6 +1,6 @@
 thing token-field
   geometry.size.width: fill
-  layout.distribution.gap: 4
+  layout.distribution.gap: var(ui-space.xs)
   interaction.keyboard.shortcut("mod+shift+z"): [
     redo $draft,
     stop,
@@ -26,19 +26,19 @@ thing token-field
 
   thing label
     content.text.value: $label
-    content.text.size: 11
-    content.text.fill: #6B6B6B
+    content.text.size: var(ui-font-size.caption)
+    content.text.fill: var(ui-color.text-muted)
 
   thing input
     geometry.size.width: fill
-    layout.distribution.padding: 6
-    appearance.border.width: 1
-    appearance.border.color: #D0D0D0
-    appearance.border.radius: 4
+    layout.distribution.padding: var(ui-space.small)
+    appearance.border.width: var(ui-size.hairline)
+    appearance.border.color: var(ui-color.border)
+    appearance.border.radius: var(ui-radius.small)
 
     thing text
       geometry.size.width: fill
-      content.text.size: 12
+      content.text.size: var(ui-font-size.body-small)
       input.value: $draft
       input.type: line
       accessibility.label: $label

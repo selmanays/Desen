@@ -8,7 +8,7 @@ thing playground
   geometry.size.width: $width ?? self.responsive.viewport.width
   geometry.size.height: $height ?? self.responsive.viewport.height
   layout.flow: horizontal
-  appearance.fill.color: #FFFFFF
+  appearance.fill.color: var(ui-color.surface)
   interaction.keyboard.key("Escape"): if $aiUsageOpen then [
     emit ai-usage-close,
     stop,
@@ -744,9 +744,9 @@ thing playground
   thing new-project-backdrop
     existence.mounted: $account != none and $newProjectOpen
     geometry.position: absolute
-    geometry.position.z: 12
+    geometry.position.z: var(ui-layer.history-backdrop)
     geometry.size: fill
-    appearance.fill.color: #00000026
+    appearance.fill.color: var(ui-color.scrim)
     interaction.pointer.click: stop
 
   thing new-project
@@ -755,7 +755,7 @@ thing playground
     identity: $identity
     existence.mounted: $account != none and $newProjectOpen
     geometry.position: absolute
-    geometry.position.z: 13
+    geometry.position.z: var(ui-layer.history)
     geometry.position.alignment: center
     events.on.close: [
       set $newProjectOpen = false,
@@ -806,7 +806,7 @@ thing playground
     existence.enabled: not $newProjectOpen
     existence.mounted: $account != none and $historyOpen
     geometry.position: absolute
-    geometry.position.z: 10
+    geometry.position.z: var(ui-layer.new-project-backdrop)
     geometry.position.alignment: center
     events.on.checkpoint: if $cloud != none then [
       let $files = $aiSaveCheckpoint != none ? format-package($document).files : format-package(put($document, ["manifest", "options", "engine", "value"], check($document).engine)).files,
@@ -835,7 +835,7 @@ thing playground
     existence.enabled: not $newProjectOpen
     existence.mounted: $account != none and $publishOpen
     geometry.position: absolute
-    geometry.position.z: 11
+    geometry.position.z: var(ui-layer.new-project)
     geometry.position.alignment: center
     events.on.archive: if $published != none then [if $archiveFile == none then set $archiving = invoke publication-archive(owner: first(split($published.identity, "/")) ?? "", name: last(split($published.identity, "/")) ?? "", version: $published.version) else invoke system.file.save(name: $archiveFile.name, content: $archiveFile.content)]
     events.on.close: set $publishOpen = false
@@ -851,15 +851,15 @@ thing playground
     existence.mounted: $account == none
     geometry.position: absolute
     geometry.size: fill
-    layout.distribution.gap: 12
+    layout.distribution.gap: var(ui-space.control)
     layout.distribution.alignment: center
     layout.distribution.justification: center
-    appearance.fill.color: #F8F9FB
+    appearance.fill.color: var(ui-color.surface-subtle)
 
     thing message
       content.text.value: $projectError ?? ($checking != none ? "Checking your account…" : "Open a project from your account.")
-      content.text.size: 14
-      content.text.fill: #6B6B6B
+      content.text.size: var(ui-font-size.body)
+      content.text.fill: var(ui-color.text-muted)
 
     thing retry
       enabled: $checking == none
@@ -987,10 +987,10 @@ thing playground
     structure.instance: editor-workspace
 
     thing project-controls
-      layout.distribution.gap: 4
-      layout.distribution.padding: 8
-      appearance.border.width.bottom: 1
-      appearance.border.color: #E3E3E3
+      layout.distribution.gap: var(ui-space.xs)
+      layout.distribution.padding: var(ui-space.medium)
+      appearance.border.width.bottom: var(ui-size.hairline)
+      appearance.border.color: var(ui-color.border-light)
       scroll.scrollable: true
       accessibility.role: group
       accessibility.label: "Project"
@@ -1002,12 +1002,12 @@ thing playground
 
         thing title
           geometry.size.width: fill
-          layout.distribution.padding.horizontal: 8
-          layout.distribution.padding.vertical: 4
+          layout.distribution.padding.horizontal: var(ui-space.medium)
+          layout.distribution.padding.vertical: var(ui-space.xs)
           content.text.value: $document.language == 1 ? $identity : "Project"
-          content.text.weight: 600
-          content.text.size: 11
-          content.text.fill: #6B6B6B
+          content.text.weight: var(ui-font-weight.semibold)
+          content.text.size: var(ui-font-size.caption)
+          content.text.fill: var(ui-color.text-muted)
           accessibility.role: heading
 
         thing new
@@ -1087,29 +1087,29 @@ thing playground
       thing save-status
         geometry.size.width: fill
         content.text.value: $saveStatus
-        content.text.size: 11
-        content.text.fill: $saveError != none ? #F24822 : #6B6B6B
+        content.text.size: var(ui-font-size.caption)
+        content.text.fill: $saveError != none ? var(ui-color.danger) : var(ui-color.text-muted)
 
       thing save-location
         existence.mounted: $cloud != none
         geometry.size.width: fill
         content.text.value: "Saved to your account"
-        content.text.size: 10
-        content.text.fill: #6B6B6B
+        content.text.size: var(ui-font-size.micro)
+        content.text.fill: var(ui-color.text-muted)
 
       thing save-error
         existence.mounted: $saveError != none
         geometry.size.width: fill
         content.text.value: $saveError ?? ""
-        content.text.size: 11
-        content.text.fill: #F24822
+        content.text.size: var(ui-font-size.caption)
+        content.text.fill: var(ui-color.danger)
 
       thing error
         existence.mounted: $projectError != none and not $newProjectOpen
-        layout.distribution.padding.horizontal: 8
+        layout.distribution.padding.horizontal: var(ui-space.medium)
         content.text.value: $projectError ?? ""
-        content.text.size: 11
-        content.text.fill: #F24822
+        content.text.size: var(ui-font-size.caption)
+        content.text.fill: var(ui-color.danger)
 
       thing projects
         enabled: not $projectBusy and not $dirty
@@ -1126,9 +1126,9 @@ thing playground
   thing ai-usage-backdrop
     existence.mounted: $account != none and $aiUsageOpen
     geometry.position: absolute
-    geometry.position.z: 20
+    geometry.position.z: var(ui-layer.modal-backdrop)
     geometry.size: fill
-    appearance.fill.color: #10182866
+    appearance.fill.color: var(ui-color.scrim-strong)
     interaction.pointer.click: [
       emit ai-usage-close,
       stop,
@@ -1142,7 +1142,7 @@ thing playground
     width: $aiUsageWidth
     existence.mounted: $account != none and $aiUsageOpen
     geometry.position: absolute
-    geometry.position.z: 21
+    geometry.position.z: var(ui-layer.modal)
     geometry.position.alignment: center
     interaction.focus.focus-scope.restore: @usage
     events.on.close: emit ai-usage-close

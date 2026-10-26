@@ -166,6 +166,7 @@ fn empty() -> Value {
 
 fn screen_env() -> FakeEnv {
     let mut env = FakeEnv::new()
+        .with_app_tokens()
         .var("page", Value::None)
         .var("selection", Value::None)
         .var("pressed", Value::None)

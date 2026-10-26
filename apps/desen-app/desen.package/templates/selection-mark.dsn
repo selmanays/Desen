@@ -1,10 +1,10 @@
 // The selected canvas node's outline and corner handles, drawn by the App itself. The body passes input through;
 // its authored resize zones stay interactive. Gesture handlers belong to the instance editing the open document.
 thing selection-mark
-  geometry.position.x: $markPose != none ? $markPose.box.x : $point ? $box.x - 4 * $pixelScale : $box.x
-  geometry.position.y: $markPose != none ? $markPose.box.y : $point ? $box.y - 4 * $pixelScale : $box.y
-  geometry.size.width: $markPose != none ? $markPose.box.width : $point ? 8 * $pixelScale : $box.width
-  geometry.size.height: $markPose != none ? $markPose.box.height : $point ? 8 * $pixelScale : $box.height
+  geometry.position.x: $markPose != none ? $markPose.box.x : $point ? $box.x - var(ui-metric.handle-half) * $pixelScale : $box.x
+  geometry.position.y: $markPose != none ? $markPose.box.y : $point ? $box.y - var(ui-metric.handle-half) * $pixelScale : $box.y
+  geometry.size.width: $markPose != none ? $markPose.box.width : $point ? var(ui-metric.handle-size) * $pixelScale : $box.width
+  geometry.size.height: $markPose != none ? $markPose.box.height : $point ? var(ui-metric.handle-size) * $pixelScale : $box.height
   geometry.transform.rotate.z: $markPose != none ? $markPose.rotation : 0deg
   geometry.transform.scale.x: $markPose != none ? $markPose.scale.x : 1
   geometry.transform.scale.y: $markPose != none ? $markPose.scale.y : 1
@@ -40,13 +40,13 @@ thing selection-mark
   structure.parameters: {
     $axis: (horizontal | vertical | both)?,
     $box: desen::Rect,
-    $color: color = #0D99FF,
+    $color: color = var(ui-color.accent),
     $handles: boolean = true,
     $lock: boolean = false,
     $pixelScale: number = 1,
-    $strokeRadius: number = 0,
+    $strokeRadius: number = var(ui-metric.zero),
     $strokeStyle: solid | dashed | dotted = solid,
-    $strokeWidth: number = 1,
+    $strokeWidth: number = var(ui-metric.unit),
     $target: text?,
     $pose: { box: desen::Rect, rotation: angle, scale: desen::Point, skew: angle }?,
   }
@@ -65,21 +65,21 @@ thing selection-mark
     },
     {
       name: template,
-      arguments: { axis: both, box: { x: 0, y: 0, width: 160, height: 96 }, color: #9747FF },
+      arguments: { axis: both, box: { x: 0, y: 0, width: 160, height: 96 }, color: var(ui-color.template-accent) },
     },
     {
       name: instance,
-      arguments: { axis: both, box: { x: 0, y: 0, width: 160, height: 96 }, color: #9747FF },
+      arguments: { axis: both, box: { x: 0, y: 0, width: 160, height: 96 }, color: var(ui-color.template-accent) },
     },
     {
       name: instance-child,
-      arguments: { box: { x: 0, y: 0, width: 160, height: 96 }, color: #9747FF, handles: false },
+      arguments: { box: { x: 0, y: 0, width: 160, height: 96 }, color: var(ui-color.template-accent), handles: false },
     },
     {
       name: instance-child-hover,
       arguments: {
         box: { x: 0, y: 0, width: 160, height: 96 },
-        color: #9747FF,
+        color: var(ui-color.template-accent),
         handles: false,
         strokeStyle: dashed,
         strokeRadius: 1,
@@ -100,8 +100,8 @@ thing selection-mark
     color: $color
     pixelScale: $pixelScale
     existence.mounted: $handles and $axis == both
-    geometry.position.x: $corner.x * ($point ? 8 * $pixelScale : $markPose != none ? $markPose.box.width : $box.width) - 4 * $pixelScale
-    geometry.position.y: $corner.y * ($point ? 8 * $pixelScale : $markPose != none ? $markPose.box.height : $box.height) - 4 * $pixelScale
+    geometry.position.x: $corner.x * ($point ? var(ui-metric.handle-size) * $pixelScale : $markPose != none ? $markPose.box.width : $box.width) - var(ui-metric.handle-half) * $pixelScale
+    geometry.position.y: $corner.y * ($point ? var(ui-metric.handle-size) * $pixelScale : $markPose != none ? $markPose.box.height : $box.height) - var(ui-metric.handle-half) * $pixelScale
     geometry.transform.scale.x: $markPose != none ? 1 / $markPose.scale.x : 1
     geometry.transform.scale.y: $markPose != none ? 1 / $markPose.scale.y : 1
     geometry.transform.skew.x: $markPose != none ? atan2(-sin($markPose.skew) * $markPose.scale.y, cos($markPose.skew) * $markPose.scale.x) : 0deg

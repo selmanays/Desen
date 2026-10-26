@@ -49,6 +49,8 @@ impl Types {
 
 pub(crate) struct FakeEnv {
     pub vars: BTreeMap<String, Value>,
+    pub tokens: BTreeMap<String, desen_core::syntax::document::Collection>,
+    resolving_tokens: Vec<(String, String)>,
     pub things: Vec<FakeThing>,
     pub self_index: u32,
     pub event: Value,
@@ -70,6 +72,8 @@ impl FakeEnv {
         let root = FakeThing { name: "root".into(), ..FakeThing::default() };
         FakeEnv {
             vars: BTreeMap::new(),
+            tokens: BTreeMap::new(),
+            resolving_tokens: Vec::new(),
             things: vec![root],
             self_index: 0,
             event: Value::None,
@@ -82,6 +86,20 @@ impl FakeEnv {
             any_tests: false,
             any_test: NodeStatics { any_test: true, ..NodeStatics::default() },
         }
+    }
+
+    /// Bind the real App collections, including authored aliases and first-mode values.
+    pub fn with_app_tokens(mut self) -> Self {
+        let files: Vec<_> = desen_core::base::archive::archive_folder(&crate::source_root())
+            .unwrap()
+            .into_entries()
+            .into_iter()
+            .map(|e| (e.path, e.bytes))
+            .collect();
+        let (package, diagnostics) = desen_core::syntax::parse_package(&files);
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        self.tokens = package.unwrap().variables;
+        self
     }
 
     pub fn var(mut self, name: &str, value: Value) -> Self {
@@ -152,7 +170,23 @@ impl Env for FakeEnv {
     }
 
     fn variable(&mut self, collection: &str, entry: &str) -> EvalResult<Value> {
-        Ok(Value::text(&format!("{collection}.{entry}")))
+        let key = (collection.to_string(), entry.to_string());
+        if self.resolving_tokens.contains(&key) {
+            return Err(EvalError::new("D2201", "The fixture reached an authored token cycle."));
+        }
+        let found =
+            self.tokens.get(collection).and_then(|c| c.entries.iter().find(|e| e.name == entry)).ok_or_else(
+                || EvalError::new("D1104", format!("No authored token `{collection}.{entry}.")),
+            )?;
+        let value = found
+            .modes
+            .as_ref()
+            .and_then(|m| m.first())
+            .map_or_else(|| found.value.clone(), |m| m.value.clone());
+        self.resolving_tokens.push(key);
+        let result = evaluate(&value, &mut Locals::new(), self);
+        self.resolving_tokens.pop();
+        result
     }
 
     fn capability(&mut self, thing: &Value, segments: &[Rc<str>]) -> EvalResult<(Value, usize)> {

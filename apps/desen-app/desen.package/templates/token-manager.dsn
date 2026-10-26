@@ -1,12 +1,12 @@
 thing token-manager
   geometry.size.width: $width
   geometry.size.height: $height
-  layout.distribution.gap: 12
-  layout.distribution.padding: 16
-  appearance.fill.color: #FFFFFF
-  appearance.border.width: 1
-  appearance.border.color: #D0D0D0
-  appearance.border.radius: 8
+  layout.distribution.gap: var(ui-space.control)
+  layout.distribution.padding: var(ui-space.large)
+  appearance.fill.color: var(ui-color.surface)
+  appearance.border.width: var(ui-size.hairline)
+  appearance.border.color: var(ui-color.border)
+  appearance.border.radius: var(ui-radius.panel)
   interaction.keyboard.key("Escape"): [
     emit close,
     stop,
@@ -34,12 +34,12 @@ thing token-manager
     $entryName: text = "",
     $entryValue: text = "",
     $renameEntry: text = "",
-    $axisName: text = "",
+    $axisName: text = $selected.axis.name ?? "",
     $modeName: text = "",
     $modeRename: text = "",
-    $scopePaths: text = "",
-    $strict: boolean = false,
-    $description: text = "",
+    $scopePaths: text = join($selected.scope.paths ?? [], ", "),
+    $strict: boolean = $selected.scope.strict ?? false,
+    $description: text = match $selected.description.value { text: $selected.description.value, _: "" },
     $error: text?,
   }
   state.derived: {
@@ -77,13 +77,13 @@ thing token-manager
   thing header
     geometry.size.width: fill
     layout.flow: horizontal
-    layout.distribution.gap: 12
+    layout.distribution.gap: var(ui-space.control)
 
     thing title
       geometry.size.width: fill
       content.text.value: "Tokens"
-      content.text.weight: 600
-      content.text.size: 16
+      content.text.weight: var(ui-font-weight.semibold)
+      content.text.size: var(ui-font-size.section)
 
     thing close
       label: "Close"
@@ -93,12 +93,12 @@ thing token-manager
   thing body
     geometry.size: fill
     layout.flow: horizontal
-    layout.distribution.gap: 16
+    layout.distribution.gap: var(ui-space.large)
 
     thing collections
-      geometry.size.width: 220
+      geometry.size.width: var(ui-size.token-sidebar)
       geometry.size.height: fill
-      layout.distribution.gap: 8
+      layout.distribution.gap: var(ui-space.medium)
       scroll.scrollable: true
       accessibility.role: group
       accessibility.label: "Token collections"
@@ -153,13 +153,13 @@ thing token-manager
     thing details
       existence.mounted: $selected != none
       geometry.size: fill
-      layout.distribution.gap: 10
+      layout.distribution.gap: var(ui-space.field)
       scroll.scrollable: true
 
       thing type
         content.text.value: $selected == none ? "" : "{$selected.name}: {$typeSource}"
-        content.text.weight: 600
-        content.text.size: 14
+        content.text.weight: var(ui-font-weight.semibold)
+        content.text.size: var(ui-font-size.body)
 
       thing description
         label: "Description"
@@ -177,7 +177,7 @@ thing token-manager
       thing metadata
         geometry.size.width: fill
         layout.flow: horizontal
-        layout.distribution.gap: 8
+        layout.distribution.gap: var(ui-space.medium)
 
         thing rename
           label: "Rename collection"
@@ -214,7 +214,7 @@ thing token-manager
       thing scope-actions
         geometry.size.width: fill
         layout.flow: horizontal
-        layout.distribution.gap: 8
+        layout.distribution.gap: var(ui-space.medium)
 
         thing strict
           label: $strict ? "Strict: on" : "Strict: off"
@@ -245,7 +245,7 @@ thing token-manager
       thing mode-actions
         geometry.size.width: fill
         layout.flow: horizontal
-        layout.distribution.gap: 8
+        layout.distribution.gap: var(ui-space.medium)
 
         thing add
           label: "Add mode"
@@ -263,23 +263,23 @@ thing token-manager
       thing mode-help
         geometry.size.width: fill
         content.text.value: $selected.axis == none ? "No axis. Add the first mode explicitly." : "Shared axis: {count($related)} collections. Added modes start from the first retained value."
-        content.text.size: 11
-        content.text.fill: #6B6B6B
+        content.text.size: var(ui-font-size.caption)
+        content.text.fill: var(ui-color.text-muted)
 
       thing modes
         geometry.size.width: fill
-        layout.distribution.gap: 4
+        layout.distribution.gap: var(ui-space.xs)
 
         thing mode
           geometry.size.width: fill
           layout.flow: horizontal
-          layout.distribution.gap: 8
+          layout.distribution.gap: var(ui-space.medium)
           structure.each: $selected.axis.modes ?? [] as $axisMode
 
           thing name
-            geometry.size.width: 160
+            geometry.size.width: var(ui-size.value-field)
             content.text.value: $axisMode
-            content.text.size: 12
+            content.text.size: var(ui-font-size.body-small)
 
           thing delete
             label: "Delete mode"
@@ -290,7 +290,7 @@ thing token-manager
 
       thing new-entry
         geometry.size.width: fill
-        layout.distribution.gap: 8
+        layout.distribution.gap: var(ui-space.medium)
 
         thing name
           label: "Entry name"
@@ -326,24 +326,24 @@ thing token-manager
 
       thing table
         geometry.size.width: fill
-        layout.distribution.gap: 8
+        layout.distribution.gap: var(ui-space.medium)
         scroll.scrollable: true
 
         thing entry
           geometry.size.width: fill
-          layout.distribution.gap: 4
+          layout.distribution.gap: var(ui-space.xs)
           structure.each: $tokenRows as $tokenEntry key $tokenEntry.name
 
           thing header
             geometry.size.width: fill
             layout.flow: horizontal
-            layout.distribution.gap: 8
+            layout.distribution.gap: var(ui-space.medium)
 
             thing name
               geometry.size.width: fill
               content.text.value: $tokenEntry.name
-              content.text.weight: 600
-              content.text.size: 12
+              content.text.weight: var(ui-font-weight.semibold)
+              content.text.size: var(ui-font-size.body-small)
 
             thing rename
               label: "Rename entry"
@@ -362,7 +362,7 @@ thing token-manager
           thing values
             geometry.size.width: fill
             layout.flow: horizontal
-            layout.distribution.gap: 8
+            layout.distribution.gap: var(ui-space.medium)
 
             thing single
               label: "{$tokenEntry.name} value"
@@ -384,7 +384,7 @@ thing token-manager
     existence.mounted: $error != none
     geometry.size.width: fill
     content.text.value: $error ?? ""
-    content.text.size: 12
-    content.text.fill: #F24822
+    content.text.size: var(ui-font-size.body-small)
+    content.text.fill: var(ui-color.danger)
     accessibility.role: alert
     accessibility.label: $error ?? ""

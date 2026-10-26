@@ -4,12 +4,12 @@
 // key as pending.
 
 thing properties-panel
-  geometry.size.width: 320
-  layout.distribution.gap: 4
-  layout.distribution.padding: 8
-  appearance.fill.color: #F7F7F7
-  appearance.border.width.start: 1
-  appearance.border.color: #E3E3E3
+  geometry.size.width: var(ui-size.inspector)
+  layout.distribution.gap: var(ui-space.xs)
+  layout.distribution.padding: var(ui-space.medium)
+  appearance.fill.color: var(ui-color.canvas)
+  appearance.border.width.start: var(ui-size.hairline)
+  appearance.border.color: var(ui-color.border-light)
   scroll.scrollable: true
   scroll.virtualization: true
   state.derived: { $groups = group-by($rows, $row -> $row.group ?? join(slice(split($row.key, "."), 0, 1), "")) }
@@ -67,11 +67,11 @@ thing properties-panel
   ]
 
   thing title
-    layout.distribution.padding.vertical: 4
+    layout.distribution.padding.vertical: var(ui-space.xs)
     content.text.value: "Properties"
-    content.text.weight: 600
-    content.text.size: 11
-    content.text.fill: #6B6B6B
+    content.text.weight: var(ui-font-weight.semibold)
+    content.text.size: var(ui-font-size.caption)
+    content.text.fill: var(ui-color.text-muted)
     accessibility.role: heading
 
   thing example
@@ -87,9 +87,9 @@ thing properties-panel
   thing shared
     existence.mounted: $exampleRoot != none
     content.text.value: "Shared template properties"
-    content.text.weight: 600
-    content.text.size: 11
-    content.text.fill: #6B6B6B
+    content.text.weight: var(ui-font-weight.semibold)
+    content.text.size: var(ui-font-size.caption)
+    content.text.fill: var(ui-color.text-muted)
 
   thing name
     key: "Name"

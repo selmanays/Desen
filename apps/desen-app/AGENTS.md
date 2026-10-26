@@ -51,4 +51,6 @@ Founder principles apply here: the editor is an ordinary design; use no behavior
 
 From this directory, `sh scripts/check.sh` is the App gate and `sh scripts/web.sh` uses port 8000. Reuse that server. The framework has its own gate and must not import these tests through features or `#[path]`. Current independent proof results are recorded separately; installing a pin alone is not a successful full gate.
 
+App-owned interface copy must be English. Keep Turkish development documentation and preserve the language of user-authored content. Do not infer product UI language from the founder’s conversation language.
+
 Answer the founder in short, plain Turkish. Reuse the active port 8000 server, preserve human acceptance boxes, and do not download new dependencies, push or deploy without the applicable approval. Record actual mistakes and evidence honestly; a previous successful gate is not the current result.

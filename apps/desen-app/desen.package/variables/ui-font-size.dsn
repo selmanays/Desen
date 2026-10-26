@@ -1,0 +1,12 @@
+variables ui-font-size: length
+  description "Existing Desen App font-size values. Shared references preserve the authored interface; user design previews stay independent."
+  scope content.text.size
+  body-small: 12
+  caption: 11
+  title: 24
+  body: 14
+  micro: 10
+  hero: 28
+  section: 16
+  heading: 22
+  control: 13

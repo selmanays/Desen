@@ -1,0 +1,14 @@
+variables ui-metric: number
+  description "Existing Desen App metric values. Shared references preserve the authored interface; user design previews stay independent."
+  drawing-gap: 80
+  unit: 1
+  zero: 0
+  double: 2
+  handle-half: 4
+  popover-inset: 16
+  token-max-height: 720
+  viewport-inset: 48
+  token-max-width: 1000
+  canvas-origin: 40
+  layer-indent: 12
+  handle-size: 8

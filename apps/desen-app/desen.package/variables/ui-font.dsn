@@ -1,0 +1,4 @@
+variables ui-font: font
+  description "Existing Desen App font values. Shared references preserve the authored interface; user design previews stay independent."
+  scope content.text.font
+  code: mono

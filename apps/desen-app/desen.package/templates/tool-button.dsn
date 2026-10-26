@@ -1,10 +1,10 @@
 thing tool-button
   existence.enabled: $enabled
-  geometry.size.height: 32
-  layout.distribution.padding.horizontal: 12
+  geometry.size.height: var(ui-size.control-height)
+  layout.distribution.padding.horizontal: var(ui-space.control)
   layout.distribution.justification: center
-  appearance.fill.color: $active ? #0D99FF : none
-  appearance.border.radius: 6
+  appearance.fill.color: $active ? var(ui-color.accent) : none
+  appearance.border.radius: var(ui-radius.control)
   interaction.pointer.click: emit press
   interaction.focus.focusable: true
   interaction.cursor: pointer
@@ -22,7 +22,7 @@ thing tool-button
 
   thing label
     content.text.value: $label
-    content.text.size: 13
+    content.text.size: var(ui-font-size.control)
     content.text.vertical-alignment: center
     // A disabled button keeps its label muted.
-    content.text.fill: match { $active: #FFFFFF, $enabled: #1E1E1E, _: #B3B3B3 }
+    content.text.fill: match { $active: var(ui-color.on-accent), $enabled: var(ui-color.text-primary), _: var(ui-color.text-disabled) }

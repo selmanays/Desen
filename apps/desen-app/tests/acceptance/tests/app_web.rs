@@ -1280,7 +1280,26 @@ fn clicks_on_the_canvas_select_by_levels_and_show_the_lines() {
     assert_eq!(p.highlighted(&title).as_deref(), Some("true"));
     assert_eq!(p.highlighted(&thing("sidebar")).as_deref(), Some("false"));
     assert_eq!(p.field_value("content.text.value").as_deref(), Some("\"Pages\""));
-    assert_eq!(p.field_value("content.text.size").as_deref(), Some("11"));
+    assert_eq!(p.field_value("content.text.size").as_deref(), Some("var(ui-font-size.caption)"));
+    let Some(desen_core::value::Value::List(nodes)) = p.engine.state(EDITOR_ROOT, "nodes") else {
+        panic!("the editor exposes its actual canvas nodes")
+    };
+    let rendered = nodes
+        .iter()
+        .find(|node| {
+            matches!(node, desen_core::value::Value::Record(fields)
+                if fields.get("id") == Some(&desen_core::value::Value::text(&in_use_node_of(&title))))
+        })
+        .unwrap();
+    let desen_core::value::Value::Record(fields) = rendered else { panic!("a real canvas node") };
+    let Some(desen_core::value::Value::Record(properties)) = fields.get("properties") else {
+        panic!("the real rendered properties")
+    };
+    assert_eq!(
+        properties.get("content.text.size"),
+        Some(&desen_core::value::Value::Number(11.0)),
+        "the caption token keeps the actual rendered text at 11 px"
+    );
     let field = p.tree().node(&format!("{}/.field/text", properties_row("content.text.value")));
     assert_eq!(state(field, "readonly"), Some("false"));
 

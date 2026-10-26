@@ -18,15 +18,15 @@ Tarihli alt kayıtlar o anki durumu korur; sonraki karar eski kaydın ürün hed
 
 **Soru.** Kurucu, yeni token sisteminin Desen App’in kendi arayüzünde kullanılıp kullanılmadığını ve App’in bunun çalışan örneği olmasını sordu.
 
-**Gerçek durum.** Yayımdaki 0.5.1’in 57 `.dsn` dosyasında `var(...)` kullanımı yok; `variables/` koleksiyonu yok. Renk, mesafe, radius ve tipografi değerleri sabit kaynak değerleridir. Token düzenleme modalının uygulanmış olması App’in kendi tasarımının tokenlara taşındığını göstermez ([App kapsamı](../apps/desen-app/docs/ai-design.md#token-yapılandırması)).
+**İlk yanıtın kesiti.** O sırada yayımdaki 0.5.1’in 57 `.dsn` dosyasında `var(...)` kullanımı yok; `variables/` koleksiyonu yok. Renk, mesafe, radius ve tipografi değerleri sabit kaynak değerleridir. Token düzenleme modalının uygulanmış olması App’in kendi tasarımının tokenlara taşındığını göstermez ([App kapsamı](../apps/desen-app/docs/ai-design.md#token-yapılandırması)).
 
-**Durum: açık; geçiş uygulanmadı.** Öneri mevcut görünüm ve davranışı koruyarak App’in tasarım değerlerini anlamlı koleksiyonlara bağlamak; token değişiminin arayüze, Undo/Redo ve kalıcı kayda yansımasını aynı App üzerinde göstermek. Önceki teslimin kendi-arayüz token geçişini de kapsadığı iddia edilmez.
+**Durum: kapandı — uygulama ve yerel teslim.** Kurucunun “hadi şimdi bunu yap” ve App-owned UI İngilizce talimatı uygulandı. 0.5.3’te 9 koleksiyon/108 entry/766 native referans vardır; mevcut görsel değerler korunur. Gerçek token değişimi, Undo/Redo, hesap Save, yeni runtime piksel/ölçüsü ve ilk koleksiyon metadata koruması sınandı. Save/Publish/pull ile aynı 8000’e teslim edildi; son tam App kapısı ve canlı tarayıcı kontrolü geçti. [App notu](../apps/desen-app/docs/ai-design.md#appin-kendi-tokenları-ve-ingilizce-arayüz--26-ekim) makbuzları taşır; insan kabulü ayrı kalır.
 
 ## 2026-10-26 — Claude canlı kontrolünü bekletme
 
 **Karar: şimdilik bekliyor.** Kurucu, gerçek Claude/Sonnet çağrısının yeniden sağlayıcı girişi istemesi üzerine “Claude kontrolünü şimdilik beklet” dedi. Bu sağlayıcıyla yeni model çağrısı veya giriş zorlanmaz; sonuç başarılı sayılmaz. ChatGPT'nin gerçek iki checkpoint/Save/ACK, Durdur, tek Undo/Redo ve yeniden açma kanıtı ayrı tamamlandı.
 
-**Ayrı hata bildirimi.** Ardından bağlı ChatGPT hesabına rağmen sürekli Sign in görünmesini ve Claude Sign in düğmesinin giriş formunu açmamasını bildirdi. Hesap durumu ve boş hata menüsü düzeltmesi aktif iştir; Claude üretim sınamasının ertelenmesi bu UI düzeltmesini iptal etmez. [Güncel App durumu](../apps/desen-app/docs/ai-design.md).
+**Ayrı hata bildirimi.** Ardından bağlı ChatGPT hesabına rağmen sürekli Sign in görünmesini ve Claude Sign in düğmesinin giriş formunu açmamasını bildirdi. Hesap durumu ve boş hata menüsü 0.5.1’de düzeltildi; 0.5.3’te App-owned kontroller İngilizce oldu. Claude üretim sınamasının ertelenmesi bu tamamlanmış UI düzeltmelerini iptal etmez. [Güncel App durumu](../apps/desen-app/docs/ai-design.md).
 
 ## 2026-10-26 — Tekrarlanan yedekler ve uzak Git
 

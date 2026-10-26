@@ -1,11 +1,11 @@
 thing ai-panel
-  geometry.size.width: 360
-  layout.distribution.gap: 8
-  layout.distribution.padding: 12
-  appearance.fill.color: #FFFFFF
-  appearance.border.width: 1
-  appearance.border.color: #D9D9D9
-  appearance.border.radius: 8
+  geometry.size.width: var(ui-size.dialog)
+  layout.distribution.gap: var(ui-space.medium)
+  layout.distribution.padding: var(ui-space.control)
+  appearance.fill.color: var(ui-color.surface)
+  appearance.border.width: var(ui-size.hairline)
+  appearance.border.color: var(ui-color.border-control)
+  appearance.border.radius: var(ui-radius.panel)
   state.local: { $notice: text? }
   state.derived: { $progressText = $job.progress ?? "", $failureCode = $job.failure.provider-code ?? "" }
   events.custom: [release, close, retry-delivery]
@@ -26,70 +26,70 @@ thing ai-panel
 
   thing title
     content.text.value: "AI chat"
-    content.text.weight: 600
-    content.text.size: 12
+    content.text.weight: var(ui-font-weight.semibold)
+    content.text.size: var(ui-font-size.body-small)
 
   thing messages
     geometry.size.width: fill
-    layout.distribution.gap: 4
+    layout.distribution.gap: var(ui-space.xs)
 
     thing message
       geometry.size.width: fill
       content.text.value: "{$message.kind}: {$message.text}"
-      content.text.size: 11
+      content.text.size: var(ui-font-size.caption)
       structure.each: $messages as $message key $message.sequence
 
   thing progress
     existence.mounted: $job != none or $pending
     geometry.size.width: fill
     content.text.value: $pending and $job == none ? "Starting proposal…" : "{$job.phase} · {$progressText}"
-    content.text.size: 11
-    content.text.fill: #6B6B6B
+    content.text.size: var(ui-font-size.caption)
+    content.text.fill: var(ui-color.text-muted)
 
   thing changes
     existence.mounted: $job.proposal != none
     geometry.size.width: fill
-    layout.distribution.gap: 8
+    layout.distribution.gap: var(ui-space.medium)
 
     thing title
       content.text.value: "Proposed source changes"
-      content.text.weight: 600
-      content.text.size: 11
+      content.text.weight: var(ui-font-weight.semibold)
+      content.text.size: var(ui-font-size.caption)
 
     thing change
       geometry.size.width: fill
-      layout.distribution.gap: 4
+      layout.distribution.gap: var(ui-space.xs)
       state.derived: { $beforeText = $change.before ?? "(new file)", $afterText = $change.after ?? "(removed file)" }
       structure.each: $changes as $change key $change.path
 
       thing path
         content.text.value: $change.path
-        content.text.weight: 600
-        content.text.size: 11
+        content.text.weight: var(ui-font-weight.semibold)
+        content.text.size: var(ui-font-size.caption)
 
       thing before
         geometry.size.width: fill
         content.text.value: "Before:\n{$beforeText}"
-        content.text.font: mono
-        content.text.size: 10
-        content.text.fill: #6B6B6B
+        content.text.font: var(ui-font.code)
+        content.text.size: var(ui-font-size.micro)
+        content.text.fill: var(ui-color.text-muted)
 
       thing after
         geometry.size.width: fill
         content.text.value: "After:\n{$afterText}"
-        content.text.font: mono
-        content.text.size: 10
+        content.text.font: var(ui-font.code)
+        content.text.size: var(ui-font-size.micro)
 
   thing stale
     existence.mounted: $stale and $job != none
     geometry.size.width: fill
     content.text.value: "The document, page or selection changed. This proposal cannot be applied."
-    content.text.size: 11
-    content.text.fill: #F24822
+    content.text.size: var(ui-font-size.caption)
+    content.text.fill: var(ui-color.danger)
 
   thing release
     enabled: not $busy and not $pending and $job != none and $job.phase in [completed, failed, cancelled, stale] and $job.checkpoint == none and $job.applied == $job.acknowledged
-    label: "Yeni istem"
+    label: "New prompt"
     existence.mounted: $job != none and $job.phase != queued and $job.phase != running
     events.on.press: emit release
     structure.instance: tool-button
@@ -98,22 +98,22 @@ thing ai-panel
     existence.mounted: $job.failure != none
     geometry.size.width: fill
     content.text.value: "{$job.failure.kind} · {$failureCode}"
-    content.text.size: 11
-    content.text.fill: #F24822
+    content.text.size: var(ui-font-size.caption)
+    content.text.fill: var(ui-color.danger)
 
   thing notice
     existence.mounted: $notice != none
     geometry.size.width: fill
     content.text.value: $notice ?? ""
-    content.text.size: 11
-    content.text.fill: #6B6B6B
+    content.text.size: var(ui-font-size.caption)
+    content.text.fill: var(ui-color.text-muted)
 
   thing error
     existence.mounted: $error != none
     geometry.size.width: fill
     content.text.value: $error ?? ""
-    content.text.size: 11
-    content.text.fill: #F24822
+    content.text.size: var(ui-font-size.caption)
+    content.text.fill: var(ui-color.danger)
     accessibility.role: alert
     accessibility.label: $error ?? ""
 
@@ -121,8 +121,8 @@ thing ai-panel
     existence.mounted: $cleanup != none
     geometry.size.width: fill
     content.text.value: $cleanup ?? ""
-    content.text.size: 11
-    content.text.fill: #6B6B6B
+    content.text.size: var(ui-font-size.caption)
+    content.text.fill: var(ui-color.text-muted)
 
   thing close
     label: "Close chat"

@@ -612,6 +612,7 @@ fn scope_states_give_locals_their_values() {
 }
 
 fn changed_constants(document: &Value, file: &str) -> Vec<(String, Value)> {
+    let mut token_env = super::eval_env::FakeEnv::new().with_app_tokens();
     let mut out = Vec::new();
     let root = field(&field(document, "templates"), file);
     let mut stack = vec![(root, String::new())];
@@ -620,7 +621,20 @@ fn changed_constants(document: &Value, file: &str) -> Vec<(String, Value)> {
         let path = if parent.is_empty() { name.to_string() } else { format!("{parent}/{name}") };
         if let Value::Record(members) = field(&thing, "properties") {
             for (key, member) in members.iter().filter(|(key, _)| !key.contains('(')) {
-                let changed = match field(member, "value") {
+                let value = field(member, "value");
+                let value = if matches!(
+                    value.as_node(),
+                    Some(
+                        desen_core::syntax::node::Node::Variable { .. }
+                            | desen_core::syntax::node::Node::VariablePart { .. }
+                    )
+                ) {
+                    desen_core::eval::evaluate(&value, &mut desen_core::eval::Locals::new(), &mut token_env)
+                        .unwrap()
+                } else {
+                    value
+                };
+                let changed = match value {
                     Value::Number(n) => Value::Number(n + 1.0),
                     Value::Text(t) => Value::text(&format!("{t}x")),
                     Value::Boolean(b) => Value::Boolean(!b),

@@ -823,7 +823,13 @@ fn a_layer_row_selects_the_first_canvas_node_and_shows_its_lines() {
     let row = layer(&h, &title);
     assert_eq!(h.leaf(row, "accessibility.state.selected"), Value::Boolean(true), "Layers highlights it");
     assert_eq!(shown(&mut h, "content.text.value"), text("\"Pages\""));
-    assert_eq!(shown(&mut h, "content.text.weight"), text("600"));
+    assert_eq!(shown(&mut h, "content.text.weight"), text("var(ui-font-weight.semibold)"));
+    let rendered = canvas_node(&mut h, &drawn);
+    assert_eq!(
+        field(&field(&rendered, "properties"), "content.text.weight"),
+        Value::Number(600.0),
+        "the actual rendered weight is retained"
+    );
     open_group(&mut h, "appearance");
     assert_eq!(shown(&mut h, "appearance.fill.color"), text(""), "an unwritten line is empty");
     let field =

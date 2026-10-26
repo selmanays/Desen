@@ -10,6 +10,16 @@ acceptance: pending
 
 Desen App ortak `desen-agent` hattının insan editörüdür. Arayüz sıradan Desen ile yazılır; sağlayıcı, auth ve dosya işlemleri backend/binding sınırında kalır. Agent App UI üzerinden tasarım yazmaz; genel authoring API, gerçek revision-guarded Save, Publish ve normal pull kullanır.
 
+## App’in kendi tokenları ve İngilizce arayüz — 26 Ekim
+
+App’in gerçek renk, boşluk, boyut, radius, katman ve tipografi değerleri 9 koleksiyon/108 entry/766 native `var(...)` referansına bağlandı. Mevcut görsel değerler korunur; kullanıcı önizlemelerinin dinamik değerleri App paletine zorlanmaz ve scope’lar non-strict’tir. App-owned kontroller Accounts, Chat, Stop ve New prompt olarak İngilizcedir; kullanıcı içeriği kendi dilinde, geliştirme belgeleri Türkçe kalır.
+
+Tokenlı örnek değerleri kaynak ifade olarak koruyan genel fallback ve ilk seçili koleksiyonun açıklama/scope/strict/axis başlangıcı düzeltildi. Değişikliksiz metadata Save kayıp üretmez. Gerçek genel API → guarded Save → Publish → normal register/pull ile 0.5.3/r2322 aynı 8000’e 66 dosya ve değişmeyen 29 binding ile teslim edildi ([aktarım](../artifacts/ai-design-migration/self-tokens-english/delivery-metadata/activation-receipt.json)).
+
+Gerçek renk/boşluk değişimi, iki Undo/Redo, hesap Save ve yeni runtime’ın piksel/ölçüsü; İngilizce kontroller; ilk metadata dolumu taban assertion RED ve sonraki GREEN ile sınandı. Metadata testi ayrıca 57 dosyası 68d70ec1 Git blob’larına byte eşit tabanda gerçek dört-alan assertion’ında düştü ([Git tabanı](../artifacts/ai-design-migration/self-tokens-english/metadata-base-red-1/receipt.json)). Literal kaynak beklentisi canonical referansa çevrilirken gerçek çizilen 11 px değeri ayrı korundu. Deneme/RED sınırları [App test notundadır](tests.md#26-ekim-son-yerel-kapı).
+
+Son 0.5.3 tam App kapısı 2026-10-26 20:15:11–21:11:59Z (26.10 23:15:11–27.10 00:11:59 İstanbul) exit 0 / `check: ok` verdi: 443 Rust sonucu geçti, 0 hata, 12 mevcut ignore; 183 `app_web` testi dahildir. 222 App girdisi ve 66 yayın dosyası koşu öncesi/sonrası eşittir; gerçek harness/child pinleri hash/boyut/555 moduyla okundu ([ham makbuz](../artifacts/ai-design-migration/self-tokens-english/app-gate-3/receipt.json), [bağımsız denetim](../artifacts/ai-design-migration/self-tokens-english/app-gate-3/independent-audit.json)). Gerçek 8000 tarayıcısında ilk metadata dolumu, 9 koleksiyon, İngilizce Accounts/Chat ve Esc→Select→Tokens doğrulandı; tam kaynak fresh GET/r2322 byte eşit kaldı ([canlı kontrol](../artifacts/ai-design-migration/self-tokens-english/live/receipt.json)). İnsan kabulü ve ertelenmiş Claude canlı sınaması ayrıdır.
+
 ## 26 Ekim 0.5.1 hesap menüsü düzeltmesi
 
 Ayarla menüsü, model seçimi yapılmasa da gerçek katalogdaki bağlı hesapları sağlayıcı ve hesap adıyla gösterir. Aynı sağlayıcı zaten bağlıysa Sign in gösterilmez; her satırın Disconnect düğmesi o gerçek connection kimliğini hedefler. Tek model dropdown'ı korunur ve hesap/model kendiliğinden seçilmez. Yeniden bağlama kullanıcının açık Disconnect → Sign in işlemidir; otomatik hesap kapatma veya yeni auth yetkisi yoktur.
@@ -70,11 +80,11 @@ Yetkili yerel authoring oturumu normal App hesabını kullanır. [Yerel giriş y
 
 ## Sıradan App arayüzü
 
-Hesapla girişten sonra New project, kayıtlı proje veya kaynak importuyla açılan editörde Add toolbar butonlarını istem alanıyla değiştirir; Escape Select’e döner. Try demo hesap ve AI işlemlerini açmaz. Input sağındaki Ayarla, toolbar üstünde bağlantı popover’ını açar. En az bir hesap bağlıysa Ayarla’nın hemen solundaki tek model dropdown’ı iki sağlayıcının gerçek model satırlarını birlikte gösterir. Otomatik hesap/model veya uydurulmuş katalog yoktur. Check providers, ready ve ayrı hesap/model adımları gösterilmez.
+Hesapla girişten sonra New project, kayıtlı proje veya kaynak importuyla açılan editörde Add toolbar butonlarını istem alanıyla değiştirir; Escape Select’e döner. Try demo hesap ve AI işlemlerini açmaz. Input sağındaki Accounts, toolbar üstünde bağlantı popover’ını açar. En az bir hesap bağlıysa Accounts’un hemen solundaki tek model dropdown’ı iki sağlayıcının gerçek model satırlarını birlikte gösterir. Otomatik hesap/model veya uydurulmuş katalog yoktur. Check providers, ready ve ayrı hesap/model adımları gösterilmez.
 
 Sign in with ChatGPT/Claude gerçek backend girişidir. Continue in browser yalnız gerçek HTTPS URL’si varsa kullanıcı jestiyle açılır. Cancel sign-in backend teyidini bekler; callback önce tamamlandıysa gerçek hesap listesi yenilenir. Disconnect aktif generation bağlamını kapatır; uzak revoke teyitsizse açıkça bildirilir. Sırlar tasarım, prompt veya binding’e girmez.
 
-Üretim sırasında sağdaki Durdur iptal eder; istem alanı yazılabilir kalır. Sohbet yazılı butonu App içindeki ayrı pencerede kullanıcının istemini, tamamlanmış assistant mesajlarını ve araç sonuçlarını gösterir. Kontroller ikon kullanmaz. Geç yanıtlar eski editor/işi diriltmez.
+Üretim sırasında sağdaki Stop iptal eder; istem alanı yazılabilir kalır. Chat yazılı butonu App içindeki ayrı pencerede kullanıcının istemini, tamamlanmış assistant mesajlarını ve araç sonuçlarını gösterir. Kontroller ikon kullanmaz. Geç yanıtlar eski editor/işi diriltmez.
 
 ## Üretim ve canlı teslim
 

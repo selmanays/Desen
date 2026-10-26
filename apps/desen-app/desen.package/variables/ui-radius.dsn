@@ -1,0 +1,10 @@
+variables ui-radius: length
+  description "Existing Desen App radius values. Shared references preserve the authored interface; user design previews stay independent."
+  scope appearance.border.radius
+  card: 16
+  control: 6
+  panel: 8
+  large: 12
+  tiny: 3
+  small: 4
+  xxs: 2

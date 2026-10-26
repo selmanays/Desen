@@ -115,6 +115,10 @@ fn starts_there(identity: &str, line: &str) -> bool {
         [name, rest @ ..] if file.starts_with("variables/") => match rest {
             [] | ["type"] => t.starts_with(&format!("variables {name}: ")),
             ["axis"] => t.starts_with("mode "),
+            ["scope"] => t.starts_with("scope "),
+            ["description"] | [_, "description"] => t.starts_with("description "),
+            ["deprecated"] | [_, "deprecated"] => t.starts_with("deprecated "),
+            [group] if group.starts_with("group:") => t.starts_with(&format!("group {}", &group[6..])),
             [entry] => t.starts_with(entry.strip_prefix("entry:").unwrap_or("?")),
             [_, mode] => t.starts_with(&format!("{}: ", mode.strip_prefix("mode:").unwrap_or("?"))),
             _ => false,

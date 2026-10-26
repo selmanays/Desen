@@ -1,0 +1,5 @@
+variables ui-font-weight: number
+  description "Existing Desen App font-weight values. Shared references preserve the authored interface; user design previews stay independent."
+  scope content.text.weight
+  semibold: 600
+  regular: 400

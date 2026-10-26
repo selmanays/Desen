@@ -239,7 +239,7 @@ fn choose_model(p: &mut Direct, label: &str) {
 
 fn open_chat(p: &mut Direct) {
     if find_control(p, "dialog", "AI chat").is_none() {
-        press(p, "Sohbet");
+        press(p, "Chat");
     }
 }
 
@@ -303,7 +303,7 @@ fn unconfigured_ai_shows_the_real_binding_error_without_inventing_a_connection()
     assert_eq!(reply.status, 503);
     let body = json::parse_bytes(&reply.body).unwrap();
     let Some(Json::String(message)) = body.get("message") else { panic!("backend failure message") };
-    press(&mut p, "Ayarla");
+    press(&mut p, "Accounts");
     assert!(p.tree().nodes.values().any(|node| node.role == "alert" && node.name == *message));
     assert_eq!(p.engine.state(ROOT, "aiConnection"), Some(Value::None));
     assert_eq!(p.engine.state(ROOT, "aiModel"), Some(Value::None));
@@ -383,7 +383,7 @@ fn cancelling_before_the_start_reply_closes_the_real_context_and_ignores_the_lat
     let open = request(&send(&mut p, "Change the heading to After"), "/ai/editors");
     let start = request(&respond(&mut p, cloud.respond(&open)), "/ai/designs");
     let late = cloud.respond(&start);
-    let close = request(&click(&mut p, "Durdur"), "/close");
+    let close = request(&click(&mut p, "Stop"), "/close");
     respond(&mut p, cloud.respond(&close));
     respond(&mut p, late);
     assert_eq!(p.engine.state(ROOT, "aiLease"), Some(Value::None));
@@ -392,7 +392,7 @@ fn cancelling_before_the_start_reply_closes_the_real_context_and_ignores_the_lat
     assert!(!p.tree().nodes.values().any(|node| node.role == "button" && node.name == "Apply proposal"));
     p.cloud = Some(cloud);
     generate(&mut p);
-    press(&mut p, "Yeni istem");
+    press(&mut p, "New prompt");
 }
 
 #[test]
@@ -413,7 +413,7 @@ fn a_shorter_real_auth_limited_grant_waits_for_its_next_absolute_renewal_time() 
     assert_eq!(renewals(&p), before + 1, "one request at the captured renewal time");
     p.tick();
     assert_eq!(renewals(&p), before + 1, "a changed grant must not immediately trigger another request");
-    press(&mut p, "Yeni istem");
+    press(&mut p, "New prompt");
 }
 
 #[test]
@@ -575,7 +575,7 @@ fn launch_auth() -> (Direct, Arc<AuthControl>) {
 fn account_menu_shows_connected_provider_without_selecting_a_model() {
     let mut p = launch(true);
     let before = document(&mut p);
-    press(&mut p, "Ayarla");
+    press(&mut p, "Accounts");
     assert!(
         p.tree().nodes.values().any(|node| node.name == "ChatGPT connected: Fixture account"),
         "the actual connected account is visible before any model is selected"
@@ -593,7 +593,7 @@ fn account_menu_failed_sign_in_has_a_visible_error_without_a_provider_message() 
     let (mut p, control) = launch_auth();
     let before = document(&mut p);
     *control.begin_failure.lock().unwrap() = Some(Failure::new(FailureKind::ResourceLimit));
-    press(&mut p, "Ayarla");
+    press(&mut p, "Accounts");
     let out = click(&mut p, "Sign in with Claude");
     assert!(
         p.tree().nodes.values().any(|node| {
@@ -612,7 +612,7 @@ fn account_menu_failed_sign_in_has_a_visible_error_without_a_provider_message() 
 fn account_menu_disconnect_targets_its_account_without_a_model_selection() {
     let mut p = launch(true);
     let before = document(&mut p);
-    press(&mut p, "Ayarla");
+    press(&mut p, "Accounts");
     let disconnect = find_control(&p, "button", "Disconnect ChatGPT");
     assert!(disconnect.is_some(), "a connected account can be managed without choosing a model");
     p.press(disconnect.unwrap());
@@ -628,7 +628,7 @@ fn account_menu_disconnect_targets_its_account_without_a_model_selection() {
 fn subscription_login_opens_only_on_a_gesture_and_reloads_the_account_catalog() {
     let (mut p, control) = launch_auth();
     let before = document(&mut p);
-    press(&mut p, "Ayarla");
+    press(&mut p, "Accounts");
     let out = click(&mut p, "Sign in with ChatGPT");
     assert!(!out.requests.iter().any(|r| matches!(r, desen_frame::Request::OpenUrl { .. })));
     assert!(p.cloud.as_ref().unwrap().requests.iter().any(|r| r.url.ends_with("/ai/auth")));
@@ -648,7 +648,7 @@ fn subscription_login_opens_only_on_a_gesture_and_reloads_the_account_catalog() 
 fn cancelling_after_the_provider_connected_reports_the_race_and_ignores_the_late_reply() {
     let (mut p, control) = launch_auth();
     let before = document(&mut p);
-    press(&mut p, "Ayarla");
+    press(&mut p, "Accounts");
     press(&mut p, "Sign in with Claude");
     assert!(!p.tree().nodes.values().any(|node| node.role == "button" && node.name == "Continue in browser"));
     let mut cloud = p.cloud.take().unwrap();
@@ -679,7 +679,7 @@ fn cancelling_after_the_provider_connected_reports_the_race_and_ignores_the_late
 #[test]
 fn pending_login_cancellation_waits_for_the_backend_confirmation() {
     let (mut p, control) = launch_auth();
-    press(&mut p, "Ayarla");
+    press(&mut p, "Accounts");
     press(&mut p, "Sign in with Claude");
     let mut cloud = p.cloud.take().unwrap();
     let cancel = request(&click(&mut p, "Cancel sign-in"), "/cancel");
@@ -697,14 +697,14 @@ fn pending_login_cancellation_waits_for_the_backend_confirmation() {
 fn disconnecting_an_account_closes_the_editor_before_revocation_and_clears_the_proposal() {
     let (mut p, control) = launch_auth();
     let before = document(&mut p);
-    press(&mut p, "Ayarla");
+    press(&mut p, "Accounts");
     press(&mut p, "Sign in with ChatGPT");
     control.approved.store(true, std::sync::atomic::Ordering::Release);
     poll_login(&mut p);
     generate(&mut p);
     let partial = document(&mut p);
     assert!(!partial.same(&before));
-    press(&mut p, "Ayarla");
+    press(&mut p, "Accounts");
     press(&mut p, "Disconnect ChatGPT");
     let requests = &p.cloud.as_ref().unwrap().requests;
     let close = requests.iter().rposition(|r| r.url.ends_with("/close")).unwrap();
@@ -995,7 +995,7 @@ fn connected_accounts_refresh_without_a_second_check_and_distinguish_provider_la
         .filter(|request| request.url.ends_with("/ai/providers"))
         .count();
     p.cloud.as_mut().unwrap().hold.push("/ai/connections".into());
-    press(&mut p, "Ayarla");
+    press(&mut p, "Accounts");
     press(&mut p, "Sign in with ChatGPT");
     control.approved.store(true, std::sync::atomic::Ordering::Release);
     poll_login(&mut p);
@@ -1091,7 +1091,7 @@ fn usage_modal_keeps_automatic_generation_polling_and_completion_active() {
     p.named_control("dialog", "Tokens & limits");
     press(&mut p, "Close usage");
     open_chat(&mut p);
-    press(&mut p, "Yeni istem");
+    press(&mut p, "New prompt");
 }
 
 fn completed_status_response(
@@ -1151,13 +1151,13 @@ fn active_generation_polls_after_two_seconds_without_overlap_and_stops_on_comple
         assert!(!has_status(&p.tick()), "the durable final ACK stops polling");
     }
     assert!(!document(&mut p).same(&before), "polling delivers the verified checkpoint");
-    press(&mut p, "Yeni istem");
+    press(&mut p, "New prompt");
 }
 
 #[test]
 fn closing_or_unmounting_an_active_poll_ignores_its_late_completion_and_stops_polling() {
-    // Durdur is the prompt's stop control; the sidebar AI toggle no longer exists.
-    for leave in ["Durdur", "Your projects"] {
+    // Stop is the prompt's stop control; the sidebar AI toggle no longer exists.
+    for leave in ["Stop", "Your projects"] {
         let mut p = queued_generation_for_polling();
         let mut cloud = p.cloud.take().unwrap();
         let poll = first_automatic_status(&mut p);
@@ -1226,20 +1226,20 @@ fn escape_in_the_ai_prompt_returns_to_select() {
     assert_eq!(state(select, "pressed"), Some("true"), "the toolbar buttons come back");
 }
 
-/// C3: without a connected account, Ayarla sits right of the prompt and
+/// C3: without a connected account, Accounts sits right of the prompt and
 /// opens the connection popover above the toolbar.
 #[test]
 fn without_a_connection_ayarla_right_of_the_prompt_opens_the_connection_popover_above_the_toolbar() {
     let (mut p, _control) = launch_auth();
     let prompt = find_control(&p, "textbox", PROMPT);
-    let setup = find_control(&p, "button", "Ayarla");
-    assert!(prompt.is_some() && setup.is_some(), "the prompt and Ayarla");
+    let setup = find_control(&p, "button", "Accounts");
+    assert!(prompt.is_some() && setup.is_some(), "the prompt and Accounts");
     assert!(model_dropdown(&p).is_none(), "no model list without an account");
     let (field, button) = (bounds(&p, prompt.unwrap()), bounds(&p, setup.unwrap()));
-    assert!(button.x >= field.x + field.width, "Ayarla is right of the input");
+    assert!(button.x >= field.x + field.width, "Accounts is right of the input");
     assert!(button.y < field.y + field.height && field.y < button.y + button.height, "on the same row");
     assert!(find_control(&p, "dialog", "AI accounts").is_none(), "the popover opens on a gesture");
-    press(&mut p, "Ayarla");
+    press(&mut p, "Accounts");
     let popover = find_control(&p, "dialog", "AI accounts").expect("the connection popover");
     p.named_control("button", "Sign in with ChatGPT");
     p.named_control("button", "Sign in with Claude");
@@ -1249,26 +1249,26 @@ fn without_a_connection_ayarla_right_of_the_prompt_opens_the_connection_popover_
     p.save("ai-toolbar-accounts");
 }
 
-/// C4: with an account, one dropdown immediately left of Ayarla lists the
+/// C4: with an account, one dropdown immediately left of Accounts lists the
 /// models of both providers; there is no separate account or model picker.
 #[test]
 fn with_accounts_one_dropdown_left_of_ayarla_lists_both_providers_models() {
     let (mut p, control) = launch_auth();
     let before = document(&mut p);
-    let setup = find_control(&p, "button", "Ayarla");
-    assert!(setup.is_some(), "Ayarla opens the accounts");
+    let setup = find_control(&p, "button", "Accounts");
+    assert!(setup.is_some(), "Accounts opens the accounts");
     p.press(setup.unwrap());
     press(&mut p, "Sign in with ChatGPT");
     control.approved.store(true, std::sync::atomic::Ordering::Release);
     poll_login(&mut p);
     let dropdown = model_dropdown(&p).expect("one model dropdown with an account");
-    let (list, button) = (bounds(&p, dropdown), bounds(&p, find_control(&p, "button", "Ayarla").unwrap()));
+    let (list, button) = (bounds(&p, dropdown), bounds(&p, find_control(&p, "button", "Accounts").unwrap()));
     let field = bounds(&p, find_control(&p, "textbox", PROMPT).unwrap());
     assert!(
         list.x >= field.x + field.width && list.x + list.width <= button.x,
-        "between the input and Ayarla"
+        "between the input and Accounts"
     );
-    assert!(button.x - (list.x + list.width) <= 8.0, "immediately left of Ayarla");
+    assert!(button.x - (list.x + list.width) <= 8.0, "immediately left of Accounts");
     p.press(dropdown);
     p.named_control("button", "ChatGPT · Fixture model");
     p.named_control("button", "Claude · Fixture Claude model");
@@ -1290,7 +1290,7 @@ fn with_accounts_one_dropdown_left_of_ayarla_lists_both_providers_models() {
 #[test]
 fn ai_surfaces_show_no_provider_or_connection_check_ui() {
     let (mut p, _control) = launch_auth();
-    for opener in ["AI design", "Ayarla", "Sohbet"] {
+    for opener in ["AI design", "Accounts", "Chat"] {
         if let Some(control) = find_control(&p, "button", opener) {
             p.press(control);
         }
@@ -1308,7 +1308,7 @@ fn ai_surfaces_show_no_provider_or_connection_check_ui() {
     assert!(!names.iter().any(|name| ready(name.as_str())), "no readiness status: {names:?}");
 }
 
-/// C6: after sending, Durdur shows on the right and the prompt stays enabled
+/// C6: after sending, Stop shows on the right and the prompt stays enabled
 /// while the work runs.
 #[test]
 fn sending_shows_durdur_on_the_right_and_keeps_the_prompt_enabled() {
@@ -1316,7 +1316,7 @@ fn sending_shows_durdur_on_the_right_and_keeps_the_prompt_enabled() {
     let prompt = find_control(&p, "textbox", PROMPT);
     assert!(prompt.is_some(), "the AI prompt");
     choose(&mut p);
-    assert!(find_control(&p, "button", "Durdur").is_none(), "nothing runs yet");
+    assert!(find_control(&p, "button", "Stop").is_none(), "nothing runs yet");
     let mut cloud = p.cloud.take().unwrap();
     let open = request(&send(&mut p, "Change the heading to After"), "/ai/editors");
     let start = request(&respond(&mut p, cloud.respond(&open)), "/ai/designs");
@@ -1325,10 +1325,10 @@ fn sending_shows_durdur_on_the_right_and_keeps_the_prompt_enabled() {
     assert!(
         matches!(job.get("phase"), Some(phase) if *phase == Value::symbol("queued") || *phase == Value::symbol("running"))
     );
-    let stop = find_control(&p, "button", "Durdur").expect("Durdur while the work runs");
+    let stop = find_control(&p, "button", "Stop").expect("Stop while the work runs");
     let field = find_control(&p, "textbox", PROMPT).expect("the prompt while the work runs");
     let (stop_box, field_box) = (bounds(&p, stop), bounds(&p, field));
-    assert!(stop_box.x >= field_box.x + field_box.width, "Durdur is right of the input");
+    assert!(stop_box.x >= field_box.x + field_box.width, "Stop is right of the input");
     let bar = p.engine.identity(find_control(&p, "toolbar", "AI design").unwrap()).unwrap();
     for node in p
         .tree()
@@ -1337,7 +1337,7 @@ fn sending_shows_durdur_on_the_right_and_keeps_the_prompt_enabled() {
         .filter(|node| node.role == "button" && node.id.starts_with(&format!("{bar}/")))
     {
         let other = bounds(&p, p.engine.find(&node.id).unwrap());
-        assert!(other.x <= stop_box.x, "Durdur is the rightmost control: {}", node.name);
+        assert!(other.x <= stop_box.x, "Stop is the rightmost control: {}", node.name);
     }
     let input = p.tree().node(&p.engine.identity(field).unwrap());
     assert_ne!(state(input, "disabled"), Some("true"), "the prompt stays enabled");
@@ -1345,10 +1345,10 @@ fn sending_shows_durdur_on_the_right_and_keeps_the_prompt_enabled() {
     let (x, y) = p.center(field);
     p.click(x, y);
     assert_eq!(p.engine.focused(), Some(field), "the running prompt takes focus");
-    let close = request(&click(&mut p, "Durdur"), "/close");
+    let close = request(&click(&mut p, "Stop"), "/close");
     respond(&mut p, cloud.respond(&close));
     assert_eq!(p.engine.state(ROOT, "aiJob"), Some(Value::None));
-    assert!(find_control(&p, "button", "Durdur").is_none(), "Durdur ends the work");
+    assert!(find_control(&p, "button", "Stop").is_none(), "Stop ends the work");
     p.cloud = Some(cloud);
 }
 
@@ -1357,7 +1357,7 @@ fn sending_shows_durdur_on_the_right_and_keeps_the_prompt_enabled() {
 #[test]
 fn a_separate_text_button_opens_the_chat_window_inside_the_app() {
     let mut p = launch(true);
-    let chat = find_control(&p, "button", "Sohbet");
+    let chat = find_control(&p, "button", "Chat");
     assert!(chat.is_some(), "the chat's own text button");
     assert!(find_control(&p, "dialog", "AI chat").is_none(), "closed until asked");
     p.press(chat.unwrap());
@@ -1374,7 +1374,7 @@ fn a_separate_text_button_opens_the_chat_window_inside_the_app() {
     );
     assert!(names.iter().any(|name| name == "progress: Updating the heading"), "the real transport progress");
     assert!(names.iter().any(|name| name == "tool: apply: accepted"), "the real tool result");
-    let next = p.engine.identity(p.named_control("button", "Yeni istem")).unwrap();
+    let next = p.engine.identity(p.named_control("button", "New prompt")).unwrap();
     assert!(next.starts_with(&format!("{identity}/")), "the completed job stays in the chat");
     p.save("ai-live-transcript");
     press(&mut p, "Close chat");
@@ -1424,15 +1424,15 @@ fn ai_controls_are_written_buttons_without_icons() {
     let (mut p, control) = launch_auth();
     let bar = find_control(&p, "toolbar", "AI design");
     assert!(bar.is_some(), "the AI prompt toolbar");
-    press(&mut p, "Ayarla");
+    press(&mut p, "Accounts");
     let popover = find_control(&p, "dialog", "AI accounts").expect("the connection popover");
     assert!(written_buttons(&p, popover) >= 2, "the sign-in buttons");
     press(&mut p, "Sign in with ChatGPT");
     control.approved.store(true, std::sync::atomic::Ordering::Release);
     poll_login(&mut p);
     p.press(model_dropdown(&p).unwrap());
-    press(&mut p, "Sohbet");
-    assert!(written_buttons(&p, bar.unwrap()) >= 5, "model, list, Ayarla and Sohbet");
+    press(&mut p, "Chat");
+    assert!(written_buttons(&p, bar.unwrap()) >= 5, "model, list, Accounts and Chat");
     let chat = find_control(&p, "dialog", "AI chat").expect("the chat window");
     assert!(written_buttons(&p, chat) >= 1, "Close chat");
 }

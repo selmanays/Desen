@@ -4,9 +4,9 @@ page projects
 thing projects
   geometry.size.width: $width ?? self.responsive.viewport.width
   geometry.size.height: $height ?? self.responsive.viewport.height
-  layout.distribution.gap: 24
-  layout.distribution.padding: 32
-  appearance.fill.color: #F8F9FB
+  layout.distribution.gap: var(ui-space.panel)
+  layout.distribution.padding: var(ui-space.page)
+  appearance.fill.color: var(ui-color.surface-subtle)
   interaction.keyboard.key("Escape"): if $newProjectOpen then [
     set $newProjectOpen = false,
     set $projectError = none,
@@ -142,20 +142,20 @@ thing projects
   thing header
     geometry.size.width: fill
     layout.flow: horizontal
-    layout.distribution.gap: 12
+    layout.distribution.gap: var(ui-space.control)
     layout.distribution.alignment: center
 
     thing title
       geometry.size.width: fill
       content.text.value: "Your projects"
-      content.text.weight: 600
-      content.text.size: 28
-      content.text.fill: #1E1E1E
+      content.text.weight: var(ui-font-weight.semibold)
+      content.text.size: var(ui-font-size.hero)
+      content.text.fill: var(ui-color.text-primary)
 
     thing user
       content.text.value: $name
-      content.text.size: 12
-      content.text.fill: #6B6B6B
+      content.text.size: var(ui-font-size.body-small)
+      content.text.fill: var(ui-color.text-muted)
 
     thing back
       enabled: not $busy
@@ -173,7 +173,7 @@ thing projects
   thing actions
     geometry.size.width: fill
     layout.flow: horizontal
-    layout.distribution.gap: 8
+    layout.distribution.gap: var(ui-space.medium)
 
     thing new
       active: true
@@ -196,40 +196,40 @@ thing projects
 
   thing description
     content.text.value: "Your saved projects are private to your account."
-    content.text.size: 14
-    content.text.fill: #6B6B6B
+    content.text.size: var(ui-font-size.body)
+    content.text.fill: var(ui-color.text-muted)
 
   thing error
     existence.mounted: $error != none
     geometry.size.width: fill
     content.text.value: $error ?? ""
-    content.text.size: 12
-    content.text.fill: #F24822
+    content.text.size: var(ui-font-size.body-small)
+    content.text.fill: var(ui-color.danger)
     accessibility.role: alert
 
   thing list
     geometry.size: fill
-    layout.distribution.gap: 12
+    layout.distribution.gap: var(ui-space.control)
     scroll.scrollable: true
     scroll.axis: vertical
 
     thing empty
       existence.mounted: count($projects) == 0
       content.text.value: $busy ? "Loading projects…" : "Create your first project or open an existing design."
-      content.text.size: 14
-      content.text.fill: #6B6B6B
+      content.text.size: var(ui-font-size.body)
+      content.text.fill: var(ui-color.text-muted)
 
     thing project
       existence.enabled: not $busy and $account != none
       geometry.size.width: fill
       layout.flow: horizontal
-      layout.distribution.gap: 12
-      layout.distribution.padding: 20
+      layout.distribution.gap: var(ui-space.control)
+      layout.distribution.padding: var(ui-space.section)
       layout.distribution.alignment: center
-      appearance.fill.color: self.interaction.pointer.hovered ? #EAF4FF : #FFFFFF
-      appearance.border.width: 1
-      appearance.border.color: #E4E7EC
-      appearance.border.radius: 8
+      appearance.fill.color: self.interaction.pointer.hovered ? var(ui-color.selection-subtle) : var(ui-color.surface)
+      appearance.border.width: var(ui-size.hairline)
+      appearance.border.color: var(ui-color.border-subtle)
+      appearance.border.radius: var(ui-radius.panel)
       interaction.pointer.click: emit open { id: $project.id }
       interaction.keyboard.key("Enter"): emit open { id: $project.id }
       interaction.focus.focusable: true
@@ -240,21 +240,21 @@ thing projects
       thing name
         geometry.size.width: fill
         content.text.value: $project.name
-        content.text.weight: 600
-        content.text.size: 16
-        content.text.fill: #1E1E1E
+        content.text.weight: var(ui-font-weight.semibold)
+        content.text.size: var(ui-font-size.section)
+        content.text.fill: var(ui-color.text-primary)
 
       thing revision
         content.text.value: $project.revision
-        content.text.size: 11
-        content.text.fill: #6B6B6B
+        content.text.size: var(ui-font-size.caption)
+        content.text.fill: var(ui-color.text-muted)
 
   thing new-project-backdrop
     existence.mounted: $account != none and $newProjectOpen
     geometry.position: absolute
-    geometry.position.z: 12
+    geometry.position.z: var(ui-layer.history-backdrop)
     geometry.size: fill
-    appearance.fill.color: #00000026
+    appearance.fill.color: var(ui-color.scrim)
     interaction.pointer.click: stop
 
   thing new-project
@@ -263,7 +263,7 @@ thing projects
     identity: $identity
     existence.mounted: $account != none and $newProjectOpen
     geometry.position: absolute
-    geometry.position.z: 13
+    geometry.position.z: var(ui-layer.history)
     geometry.position.alignment: center
     events.on.close: [
       set $newProjectOpen = false,

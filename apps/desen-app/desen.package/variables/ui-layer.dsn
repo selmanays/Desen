@@ -1,0 +1,11 @@
+variables ui-layer: number
+  description "Existing Desen App layer values. Shared references preserve the authored interface; user design previews stay independent."
+  scope geometry.position.z
+  history-backdrop: 12
+  history: 13
+  new-project-backdrop: 10
+  new-project: 11
+  modal-backdrop: 20
+  modal: 21
+  overlay: 1
+  selection: 2

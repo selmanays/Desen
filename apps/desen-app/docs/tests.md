@@ -10,6 +10,12 @@ Bu testler Desen ile yapılmış App'in doğru çalışmasını sınar; App hız
 
 ## 26 Ekim son yerel kapı
 
+Son 0.5.3 tam App kapısı 2026-10-26 20:15:11–21:11:59Z (26.10 23:15:11–27.10 00:11:59 İstanbul) exit 0 / `check: ok` verdi: 443 Rust sonucu geçti, 0 hata, 12 mevcut ignore; 183 `app_web` testi dahildir. 222 App girdisi ve 66 yayın dosyası koşu öncesi/sonrası eşittir; gerçek harness/child pinleri hash/boyut/555 moduyla okundu ([ham makbuz](../artifacts/ai-design-migration/self-tokens-english/app-gate-3/receipt.json), [bağımsız denetim](../artifacts/ai-design-migration/self-tokens-english/app-gate-3/independent-audit.json)). Gerçek 8000 tarayıcısında ilk metadata dolumu, 9 koleksiyon, İngilizce Accounts/Chat ve Esc→Select→Tokens doğrulandı; tam kaynak fresh GET/r2322 byte eşit kaldı ([canlı kontrol](../artifacts/ai-design-migration/self-tokens-english/live/receipt.json)). İnsan kabulü ve ertelenmiş Claude canlı sınaması ayrıdır.
+
+Üç yeni regresyon: App’in gerçek stil tokenlarıyla renk/boşluk değişimi, iki Undo/Redo, gerçek hesap Save ve yeni runtime’ın piksel/ölçüsü; App-owned İngilizce kontroller; ilk koleksiyon metadata dolumu ve değişikliksiz Save. İlk ikisinin test function byte’ları, üçüncü eklenince de aynıdır. Eksik-token/etiket ve metadata tuple assertion RED sınırları ayrı tutulur; reddedilmiş startup/araç yolu denemeleri davranış RED sayılmaz ([dar denetim](../artifacts/ai-design-migration/self-tokens-english/final-control/narrow-independent-audit.json)).
+
+Önceki 0.5.1 kesiti:
+
 Son 0.5.1 tam App kapısı 14:55:00–15:49:45Z (17:55:00–18:49:45 İstanbul) exit 0 / `check: ok` verdi: 440 Rust sonucu geçti, 0 hata, 12 mevcut ignore; 180 `app_web` testi dahildir. 213 App girdisi ve 57 yayın dosyası koşu öncesi/sonrası eşittir ([ham makbuz](../artifacts/ai-design-migration/account-menu-recovery/app-gate-2/receipt.json), [bağımsız denetim](../artifacts/ai-design-migration/account-menu-recovery/app-gate-2/independent-audit.json)). İlk 0.5.1 koşusunun eski Layers envanteri beklentisi ayrı ret olarak korunur; yalnız tam beklenen authored ağaç listesi güncellendi, eşitlik/derinlik/instance-kenarı assertion’ları kaldırılmadı.
 
 Önceki 0.5.0 kesiti:

@@ -1,0 +1,23 @@
+variables ui-size: length
+  description "Existing Desen App size values. Shared references preserve the authored interface; user design previews stay independent."
+  scope geometry.position, geometry.size, appearance.border.width
+  hairline: 1
+  login-card: 400
+  dialog: 360
+  progress-height: 6
+  sidebar: 240
+  panel-35: 35%
+  panel-20: 20%
+  panel-25: 25%
+  small: 16
+  menu-offset: 64
+  inspector: 320
+  panel-60: 60%
+  small-offset: 4
+  disclosure: 14
+  archive-list: 180
+  field-height: 24
+  swatch: 12
+  token-sidebar: 220
+  value-field: 160
+  control-height: 32
