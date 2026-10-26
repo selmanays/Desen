@@ -92,7 +92,7 @@ fn a_pinch_zooms_the_playground_canvas_about_its_centre() {
     use desen_frame::GesturePhase::{Begin, Change, End};
     use desen_frame::{DataPart, DataReply, StoreOperation};
 
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../desen.package");
+    let dir = crate::source_root();
     let archive = desen_core::base::archive::archive_folder(&dir).unwrap();
     let files = archive.clone().into_entries().into_iter().map(|e| (e.path, e.bytes)).collect();
     let package = playground_package();
@@ -177,7 +177,7 @@ fn a_pinch_zooms_the_playground_canvas_about_its_centre() {
 
 #[test]
 fn loads_the_playground() {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../desen.package");
+    let dir = crate::source_root();
     let archive = desen_core::base::archive::archive_folder(&dir).unwrap();
     let loaded = desen_core::engine::load::load_document(&desen_frame::Load {
         archive: archive.to_bytes(),
@@ -186,7 +186,7 @@ fn loads_the_playground() {
     })
     .unwrap();
     assert!(loaded.package.screen("playground").is_some());
-    assert_eq!(loaded.package.templates().count(), 19);
+    assert_eq!(loaded.package.templates().count(), crate::authored_template_count());
 }
 
 fn pointer(t: f64, id: u64, kind: PointerPhase, x: f32, y: f32) -> Message {

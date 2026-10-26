@@ -54,7 +54,9 @@ Kilit için `python3 -B scripts/bootstrap-sdk.py --verify` kullanılır; büyük
 
 Canlı testler: iki parça model bitmeden görünür → gerçek Save/ACK → tek belge Undo/Redo; ikinci işin sequence=1 teslimi; gerçek backend’in kabul ettiği applied yanıtı kaybolduktan sonra aynı body ile idempotent retry ve komutların tekrarlanmaması. Token testleri boş collection/gerçek entry/değer, mode alias/not koruması, duplicate ret, focus trap ve input Undo’sunu sınar. Eski yedi UI beklentisi gerçek template envanteri ve işlem öncesi/sonrası belgeyle düzeltildi; assertion veya bütçe kaldırılmadı. Görsel render’lar incelendi.
 
-`DESEN_APP_TEST_SOURCE` açıkça aday paketi seçti; consumer ve gerçek yayın yerine geçmez. Son normal App kapısı, published-source `app_web`, canlı 8000 ve insan kabulü ayrı kalır.
+[Binding üreticisinin](../scripts/bindings.py) iki Python testi tabanda gerçek assertion RED, aynı baytlarla GREEN verdi: `ai-applied` uç noktası ve `preference` parametresinin genel `header:Prefer` eşlemesi. Yeni binding 28 eski action’dan yalnız ai-start parametre eşlemesini değiştirir ve ai-applied ekler. Gerçek CLI aday contract’ıyla bunu check etti. İlk statik per-action header varsayımlı yanlış test tasarımı reddedilmiş ayrı ham kayıt olarak korunur.
+
+`app_model` (canvas ve expression metinleri dahil), `app_source`, script answer-key ve iki CLI kabulü aynı açık aday kökünü seçer. Eski compile-time `include_str!` ve dört sabit consumer yolu bu seçimden kaçtığı için çalışma anında seçilmiş kaynaktan okumaya çevrildi; test assertion/ignore/bütçeleri korunur. Ignored gerçek hesap/operator koşuları bu otomatik kapsam iddiasına dahil değildir. Kesilmiş ilk aday kapının tam sonucu yoktur. Parser/template kontrolleri gerçek authored envanterle karşılaştırılır; parser/template kontrolleri gerçek authored envanterle karşılaştırılır. `DESEN_APP_TEST_SOURCE` açıkça aday paketi seçti; consumer ve gerçek yayın yerine geçmez. Son normal App kapısı, published-source `app_web`, canlı 8000 ve insan kabulü ayrı kalır.
 
 ## 25 Ekim ortak agent hattı — dar kapsam
 

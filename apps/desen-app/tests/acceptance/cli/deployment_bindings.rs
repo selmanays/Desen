@@ -48,7 +48,11 @@ fn generated_deployment_bindings_satisfy_the_real_app_and_run_contracts() {
             std::env::var_os("DESEN_CLI").expect("set DESEN_CLI to the installed Desen executable"),
         )
         .args(["check", "--package"])
-        .arg(root.join("desen.package"))
+        .arg(
+            std::env::var_os("DESEN_APP_TEST_SOURCE")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| root.join("desen.package")),
+        )
         .arg("--bindings")
         .arg(bindings)
         .output()

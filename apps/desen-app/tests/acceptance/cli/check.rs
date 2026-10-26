@@ -18,6 +18,8 @@ fn check(folder: &Path) -> (Option<i32>, String) {
 
 #[test]
 fn the_playground_checks_clean() {
-    let dir = app_root().join("desen.package");
+    let dir = std::env::var_os("DESEN_APP_TEST_SOURCE")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| app_root().join("desen.package"));
     assert_eq!(check(&dir), (Some(0), String::new()));
 }

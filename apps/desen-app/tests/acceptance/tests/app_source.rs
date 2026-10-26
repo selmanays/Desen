@@ -5,8 +5,10 @@ use desen_core::diag::Diagnostic;
 use desen_core::syntax::document::File;
 use desen_core::syntax::{format_file, parse_file, parse_package};
 use std::path::{Path, PathBuf};
-fn repo() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+fn source_root() -> PathBuf {
+    std::env::var_os("DESEN_APP_TEST_SOURCE")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../desen.package"))
 }
 fn package_files(root: &Path) -> Vec<(String, Vec<u8>)> {
     let mut files = Vec::new();
@@ -39,7 +41,7 @@ fn show(diagnostics: &[Diagnostic]) -> String {
 
 #[test]
 fn the_playground_checks_without_errors() {
-    let files = package_files(&repo().join("desen.package"));
+    let files = package_files(&source_root());
     let (package, diagnostics) = check_files(&files);
     assert!(package.is_some(), "{}", show(&diagnostics));
     let errors: Vec<Diagnostic> = diagnostics.iter().filter(|d| d.is_error()).cloned().collect();
@@ -50,7 +52,7 @@ fn the_playground_checks_without_errors() {
 
 #[test]
 fn odd_values_never_panic() {
-    let files = package_files(&repo().join("desen.package"));
+    let files = package_files(&source_root());
     let odd = [
         "none",
         "?",
@@ -98,7 +100,7 @@ fn odd_values_never_panic() {
 
 #[test]
 fn every_app_line_passes_check_value() {
-    let packages = vec![("playground", package_files(&repo().join("desen.package")))];
+    let packages = vec![("playground", package_files(&source_root()))];
     let mut lines = 0;
     let mut failures = Vec::new();
     for (name, files) in packages {
@@ -164,7 +166,7 @@ fn first_difference(expected: &str, actual: &str) -> String {
 }
 
 fn playground_files() -> Vec<(String, String)> {
-    let root = repo().join("desen.package");
+    let root = source_root();
     let mut files = Vec::new();
     let mut stack = vec![root.clone()];
     while let Some(dir) = stack.pop() {
@@ -195,14 +197,15 @@ fn playground_is_canonical() {
 fn playground_parses_as_a_package() {
     let files: Vec<(String, Vec<u8>)> =
         playground_files().into_iter().map(|(p, t)| (p, t.into_bytes())).collect();
+    let expected_templates = files.iter().filter(|(path, _)| path.starts_with("templates/")).count();
     let (package, diagnostics) = parse_package(&files);
     assert!(diagnostics.is_empty(), "{diagnostics:#?}");
     let package = package.unwrap();
     assert_eq!(package.manifest.owner, "desen");
     assert_eq!(package.pages.len(), 4);
-    assert_eq!(package.templates.len(), 19);
+    assert_eq!(package.templates.len(), expected_templates);
     assert_eq!(package.screens().count(), 4);
-    assert_eq!(package.templates().count(), 19);
+    assert_eq!(package.templates().count(), expected_templates);
     let printed = desen_core::syntax::format_package(&package);
     assert_eq!(printed.len(), files.len());
     for ((path, text), (source_path, source)) in printed.iter().zip(&files) {
@@ -232,7 +235,7 @@ impl Rng {
 }
 
 fn corpus() -> Vec<(String, String)> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../desen.package");
+    let root = source_root();
     let mut files = Vec::new();
     let mut stack = vec![root.clone()];
     while let Some(dir) = stack.pop() {

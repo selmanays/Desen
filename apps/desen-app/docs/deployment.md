@@ -61,9 +61,17 @@ Yeni kayıt geldikten sonra rollback eski veri yedeğini etkinleştirmez. Son st
 
 ## 25 Ekim geliştirme geçişi
 
-Yeni backend teslimi 0.5.0 olarak hazırlanır; SDK bağımsız 0.4.0 pininde kalır. Bu yeni yetenek tesliminin minor artışıdır, etkin runtime iddiası değildir. 57 dosyalı editör adayının gerçek account Save’i r2315’tir; eski normal backend’in SDK 0.2 parser’ı yeni `group-history` kaynağını Publish aşamasında 422 ile reddetti. Yeni backend/CLI/registry/web runtime hazırlanıp aynı 8000 profiline kontrollü geçirilmeden yayın teslim edilmiş sayılmaz. Yeniden başlatma RAM oturumunu kapatır; normal Desen girişi gerekir, kimlik doğrulama atlanmaz.
+Normal App backend 0.5.0, CLI/registry/web SDK 0.4.0 aynı 8000 profilinde etkinleştirildi. Üç release build opt3/LTO/codegen1/panic-abort ile geçti; 207 App girdisi build önce/sonra aynı kaldı ([normal runtime](../artifacts/ai-design-migration/shared-agent-s9/normal-runtime-1/manifest.json)). Backend pini `a604239d…ac22`, CLI `b8e00d63…90b1`’dir. Bu test-unwind çalıştırıcısı değildir.
+
+[Kontrollü aktivasyon](../artifacts/ai-design-migration/shared-agent-s9/activation-1/activation.json) supervisor 80630→6486’yı, altı gerçek argv’yi ve yedi mevcut listener’ı doğruladı. Yalnız backend, registry ve App CLI/web kaynakları değişti; Docs/Run komutları, provider/private CLI yolları ve üç veri kökü korundu. App’in 6157 ve registry’nin 212 alt envanter girdisi başlangıçtan sonra yedekle byte/path/mode eşit kaldı. Ayrı App/registry snapshot’ları native clone ve bağımsız verify ile alındı; aynı SSD korumasıdır.
+
+57 dosyalı editör adayı gerçek account Save/r2315 olarak durur. Eski SDK 0.2 parser’ının Publish422 reddi yeni dil runtime’ıyla giderilmeye hazırdır; henüz yeniden Publish/pull yapılmadı ve consumer 53 dosyalı önceki yayın olarak kaldı. Restart RAM oturumunu kapattığından kurucunun normal Desen girişi gerekir; parola veya oturum kopyalama/bypass yapılmaz. Giriş beklenirken bağımsız aday testleri sürer. Son App kapısı ve canlı sağlayıcı/insan kabulü ayrıca kaydedilir.
 
 Native authoring mutasyonları belgelenmiş `Origin` veya `X-Desen-Client: native` başlığı ister. Başlıksız ilk Save erken preflight kapanışı nedeniyle proxy 502 verdi; taze GET’in r2314/53 dosya kaldığı doğrulandıktan sonra doğru Origin ile ayrı r2315 Save yapıldı. Bilinmeyen cevapta yazılmadığı varsayılmaz ve kör retry yapılmaz. Eski başarısız makbuzlar korunur.
+
+### 26 Ekim kesinti ve kurtarma
+
+Son tamamlanmış bakım kontrolü 01:33:59 İstanbul’da `maintenance: ok` verdi. Aday App kapısı kesildi; son sonuç/`check: ok` yoktur ve PASS veya davranış RED’i sayılmaz. Özgün partial log korunur. Yeniden açılışta derleyici kalmadığı doğrulandı; aynı profil/pin ve mevcut yedi portla supervisor 3444 altında servisler açıldı ([kurtarma](../../../artifacts/claude-agent-token-handoff/codex-takeover/recovery-20261026/server-restored.json)). App hesap kaynağının 57 dosyası API adayıyla byte/hash eşit kaldı; history’ye elle yazılmadı. Normal giriş, gerçek Publish/pull ve son App/canlı kabul bekler. Yeni uzun koşu düşük öncelik/tek derleyici/tek test thread’iyle bütün assertion’ları korur.
 
 ## 23 Ekim hesap kotası — 0.4.0
 

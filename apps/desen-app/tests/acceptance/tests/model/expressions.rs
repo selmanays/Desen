@@ -8,10 +8,10 @@ use desen_core::schema::{self, Class};
 use desen_core::syntax::document::{File, Thing, ThingTree};
 use desen_core::syntax::node::Node;
 
-const ACCOUNT_SCREEN: &str = include_str!("../../../../desen.package/pages/playground.dsn");
-const EDITOR_WORKSPACE: &str = include_str!("../../../../desen.package/templates/editor-workspace.dsn");
-const PROPERTY_ROW: &str = include_str!("../../../../desen.package/templates/property-row.dsn");
-const SELECTION_MARK: &str = include_str!("../../../../desen.package/templates/selection-mark.dsn");
+fn authored_tree(path: &str) -> ThingTree {
+    let source = std::fs::read_to_string(crate::source_root().join(path)).unwrap();
+    tree(path, &source)
+}
 
 fn tree(path: &str, source: &str) -> ThingTree {
     match desen_core::syntax::parse_file(path, source.as_bytes()) {
@@ -252,7 +252,7 @@ const MANIFEST: &str =
 /// page at launch. Document things retain independent source identities.
 #[test]
 fn pages_open_the_entry_and_things_have_their_identities() {
-    let screen = tree("templates/editor-workspace.dsn", EDITOR_WORKSPACE);
+    let screen = authored_tree("templates/editor-workspace.dsn");
     let playground = thing(&screen, "editor-workspace");
     let derived = property(playground, "state.derived");
     let mut env = screen_env();
@@ -297,7 +297,7 @@ fn pages_open_the_entry_and_things_have_their_identities() {
     // The account's unopened document is its empty package. The shared
     // editor receives that document through its public initialDocument
     // parameter: no page and nothing to draw.
-    let account = tree("pages/playground.dsn", ACCOUNT_SCREEN);
+    let account = authored_tree("pages/playground.dsn");
     let default = declaration(property(thing(&account, "playground"), "state.local"), "document");
     let empty = eval(&mut screen_env(), &mut Locals::new(), &default);
     let initial = declaration(property(playground, "state.local"), "document");
@@ -316,7 +316,7 @@ fn pages_open_the_entry_and_things_have_their_identities() {
 /// change the drawn root's viewport.
 #[test]
 fn the_canvas_uses_each_roots_bounds_as_its_viewport() {
-    let screen = tree("templates/editor-workspace.dsn", EDITOR_WORKSPACE);
+    let screen = authored_tree("templates/editor-workspace.dsn");
     let playground = thing(&screen, "editor-workspace");
     let derived = property(playground, "state.derived");
     let mut env = screen_env().var("opened", Value::Time(0.0));
@@ -359,7 +359,7 @@ fn the_canvas_uses_each_roots_bounds_as_its_viewport() {
 /// its own: the root's authored size lines apply as they are.
 #[test]
 fn the_board_leaves_the_roots_size_to_the_root() {
-    let screen = tree("templates/editor-workspace.dsn", EDITOR_WORKSPACE);
+    let screen = authored_tree("templates/editor-workspace.dsn");
     let board = thing(&screen, "board");
     for path in ["geometry.size", "geometry.size.width", "geometry.size.height"] {
         assert!(board.property(path).is_none(), "the board writes {path}");
@@ -412,7 +412,7 @@ fn click_on(canvas: Value, ids: &[&str], selected: Option<&str>, hit: &[&str]) -
 /// As `click`, on a page drawn once for each example, each drawing's nodes
 /// among `ids`.
 fn click_on_examples(canvases: Vec<Value>, ids: &[&str], selected: Option<&str>, hit: &[&str]) -> Value {
-    let screen = tree("templates/editor-workspace.dsn", EDITOR_WORKSPACE);
+    let screen = authored_tree("templates/editor-workspace.dsn");
     let playground = thing(&screen, "editor-workspace");
     let mut env = screen_env().var("canvases", list(canvases));
     if let Some(id) = selected {
@@ -549,7 +549,7 @@ fn a_canvas_click_selects_what_the_design_passes_through() {
 /// size.
 #[test]
 fn the_overlay_frames_the_selected_canvas_node() {
-    let screen = tree("templates/editor-workspace.dsn", EDITOR_WORKSPACE);
+    let screen = authored_tree("templates/editor-workspace.dsn");
     let selection = thing(&screen, "selection");
     assert_eq!(property(selection, "structure.instance"), &parse("selection-mark"));
     let derived = property(thing(&screen, "workspace"), "state.derived");
@@ -576,7 +576,7 @@ fn the_overlay_frames_the_selected_canvas_node() {
     assert_eq!(boxed(&mut env), Value::None);
 
     // The template's own lines: the box as it is, or a small square.
-    let template = tree("templates/selection-mark.dsn", SELECTION_MARK);
+    let template = authored_tree("templates/selection-mark.dsn");
     let mark = thing(&template, "selection-mark");
     let drawn = |b: Value| {
         let mut env = screen_env()
@@ -607,7 +607,7 @@ fn the_overlay_frames_the_selected_canvas_node() {
 
 #[test]
 fn entries_keep_the_assignable_rows() {
-    let screen = tree("templates/editor-workspace.dsn", EDITOR_WORKSPACE);
+    let screen = authored_tree("templates/editor-workspace.dsn");
     let derived = property(thing(&screen, "editor-workspace"), "state.derived");
     let mut env = screen_env();
     env.vars.insert("tokensAvailable".into(), Value::Boolean(false));
@@ -665,7 +665,7 @@ fn entries_keep_the_assignable_rows() {
 
 #[test]
 fn the_property_row_checks_what_the_designer_commits() {
-    let row = tree("templates/property-row.dsn", PROPERTY_ROW);
+    let row = authored_tree("templates/property-row.dsn");
     let commit = property(thing(&row, "text"), "input.commit");
     // The final branch commits an ordinary property line. Earlier branches
     // handle names, pending keys, entry and authoring coordinates.

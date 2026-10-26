@@ -30,3 +30,7 @@ uygulama/
 Kurulu shell registry tanımlamışsa aynı build bilgisiyle açılışta uyumlu kaynak sorgular; eski build yeni binding isteyen yayına geçmez. Bu destek otomatik GitHub PR'ı veya bütün ürünü kendiliğinden deploy etme anlamına gelmez. Repo çekişi ile kurulu uygulamanın runtime güncellemesi farklı işlemlerdir.
 
 App'in kendi arayüzü de aynı Save/Publish/pull yolunu kullanır; tüketici package'ı elle ikinci tasarım olarak geliştirilmez. [İnsan kabulü](human-run.md) ve [testler](tests.md) gerçek sonuçları ayrı tutar.
+
+## Canlı checkpoint istemci bağlantısı
+
+Yeni App contract’ının `ai-start.preference` alanı developer binding’de `params: {"preference": "header:Prefer"}` olarak HTTP başlığına taşınır; tasarım `desen-checkpoints` değerini gönderir. Static action header biçimi kullanılmaz. `ai-applied` gerçek `/app/v1/ai/designs/{job}/applied` POST’una bağlanır. [Yerel üretici](../scripts/bindings.py) bu eşlemeleri ve mevcut auth/error yollarını birlikte üretir; normal CLI check contract uyumunu doğrular. Bu developer binding değişikliği tasarımı consumer içinde elle yazma izni değildir.

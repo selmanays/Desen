@@ -2,8 +2,6 @@
 //! own package (08 §8.2, §9). Layout is left out, so what needs bounds, the
 //! canvas's hit testing and its Add tool, is in the web shell's tests.
 
-use std::path::Path;
-
 use super::runtime_support::*;
 use super::{account, compile::playground_package};
 use desen_core::base::archive::archive_folder;
@@ -47,7 +45,7 @@ pub(crate) fn launch() -> Harness {
 }
 
 fn launch_project(choose_editor: bool) -> Harness {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../desen.package");
+    let dir = crate::source_root();
     let files: Vec<_> =
         archive_folder(&dir).unwrap().into_entries().into_iter().map(|e| (e.path, e.bytes)).collect();
     let package = playground_package();
@@ -72,7 +70,7 @@ fn launch_project(choose_editor: bool) -> Harness {
 /// the same way on `host`, which answers the geometry readouts: the editor
 /// opens it, extra pages included.
 fn launch_on(extra: &[(&str, &str)], mut host: Box<dyn Host>) -> Harness {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../desen.package");
+    let dir = crate::source_root();
     let mut files: Vec<(String, Vec<u8>)> =
         archive_folder(&dir).unwrap().into_entries().into_iter().map(|e| (e.path, e.bytes)).collect();
     files.extend(extra.iter().map(|(path, text)| (path.to_string(), text.as_bytes().to_vec())));
@@ -398,7 +396,7 @@ fn the_drawn_editor_opens_no_project() {
         "the running editor's project"
     );
     assert_eq!(copies(&h, &pages_prefix(&h)).len(), 4);
-    assert_eq!(copies(&h, &templates_prefix(&h)).len(), 19);
+    assert_eq!(copies(&h, &templates_prefix(&h)).len(), crate::authored_template_count());
     let nodes = drawn_nodes(&mut h);
     let ids: Vec<String> = nodes
         .iter()

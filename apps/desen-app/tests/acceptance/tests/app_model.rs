@@ -20,3 +20,18 @@ mod persistence;
 mod playground;
 #[path = "model/runtime_support.rs"]
 mod runtime_support;
+
+fn source_root() -> std::path::PathBuf {
+    std::env::var_os("DESEN_APP_TEST_SOURCE")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../desen.package"))
+}
+
+fn authored_template_count() -> usize {
+    desen_core::base::archive::archive_folder(&source_root())
+        .unwrap()
+        .into_entries()
+        .into_iter()
+        .filter(|entry| entry.path.starts_with("templates/") && entry.path.ends_with(".dsn"))
+        .count()
+}

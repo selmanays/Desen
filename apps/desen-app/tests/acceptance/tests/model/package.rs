@@ -1,20 +1,16 @@
 //! Package documents as values (spec 08 §1–§2): `parse-package`,
 //! `format-package` (05 §15.9) and the `file` values they carry.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use super::eval_env::*;
 use desen_core::base::archive::archive_folder;
 use desen_core::eval::package_map::files_value;
 use desen_core::syntax::document::Content;
 
-fn repo(path: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join(path)
-}
-
 /// A package folder's archive entries (09 §7.1) as `map<text | file>`.
-fn folder_files(path: &str) -> Value {
-    let archive = archive_folder(&repo(path)).unwrap_or_else(|e| panic!("{path}: {e}"));
+fn folder_files(path: &Path) -> Value {
+    let archive = archive_folder(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
     let contents: Vec<(String, Content)> = archive
         .into_entries()
         .into_iter()
@@ -164,8 +160,9 @@ fn check_lines(files: &Value, lines: &Value) {
 /// come back byte for byte, and the line map points at each node.
 #[test]
 fn own_packages_come_back_byte_for_byte() {
-    for folder in ["../../desen.package"] {
-        let files = folder_files(folder);
+    for root in [crate::source_root()] {
+        let folder = root.display();
+        let files = folder_files(&root);
         let parsed = parse_package(&files);
         assert_eq!(field(&parsed, "diagnostics"), list(vec![]), "{folder}");
         assert_eq!(field(&parsed, "unparsed"), list(vec![]), "{folder}");

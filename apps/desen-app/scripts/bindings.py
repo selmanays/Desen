@@ -39,6 +39,7 @@ def app(origin):
         "ai-disconnect": ("post", "/app/v1/ai/connections/{connection}/disconnect"),
         "ai-start": ("post", "/app/v1/ai/designs"),
         "ai-status": ("post", "/app/v1/ai/designs/{job}/status"),
+        "ai-applied": ("post", "/app/v1/ai/designs/{job}/applied"),
         "ai-cancel": ("post", "/app/v1/ai/designs/{job}/cancel"),
         "ai-release": ("post", "/app/v1/ai/designs/{job}/release"),
         "ai-editor-open": ("post", "/app/v1/ai/editors"),
@@ -47,6 +48,7 @@ def app(origin):
     }
     actions = {name: {method: path, "errors": errors} for name, (method, path) in paths.items()}
     actions.update({name: {method: path, "errors": ai_errors} for name, (method, path) in ai_paths.items()})
+    actions["ai-start"]["params"] = {"preference": "header:Prefer"}
     return {
         "desen": 1, "package": "desen/playground", "api": origin,
         "cookies": True, "headers": {"X-Desen-Client": "native"}, "media": [origin],

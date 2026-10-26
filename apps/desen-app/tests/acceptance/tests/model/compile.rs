@@ -5,10 +5,9 @@ use desen_core::syntax::document::Package;
 use desen_core::syntax::node::Node;
 use desen_core::syntax::parse_package;
 use desen_core::value::Value;
-use std::path::Path;
 use std::rc::Rc;
 pub(crate) fn playground_package() -> Package {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../desen.package");
+    let root = crate::source_root();
     let mut files = Vec::new();
     let mut stack = vec![root.clone()];
     while let Some(dir) = stack.pop() {

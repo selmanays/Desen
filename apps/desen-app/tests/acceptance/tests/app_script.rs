@@ -44,8 +44,7 @@ use ui::{Outcome, Ui};
 
 /// The saved package's exact files, as `archive_folder` reads them.
 fn saved_key() -> Vec<(String, Content)> {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../desen.package");
-    let archive = desen_core::base::archive::archive_folder(&dir).unwrap();
+    let archive = desen_core::base::archive::Archive::read(&playground_scenario::archive()).unwrap();
     archive
         .entries()
         .iter()

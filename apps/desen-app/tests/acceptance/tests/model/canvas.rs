@@ -1,7 +1,7 @@
 #![allow(dead_code)]
 //! `expand` (spec 08 §9.1–§9.2): the App's real pages, examples and scope.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use super::runtime_support::*;
 use desen_core::base::archive::archive_folder;
@@ -9,13 +9,9 @@ use desen_core::eval::package_map::package_value;
 use desen_core::syntax::document::Content;
 use desen_core::value::Record;
 
-fn repo(path: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join(path)
-}
-
 /// The `desen::Package` of a package folder, as `parse-package` reads it.
-fn document(path: &str) -> Value {
-    let archive = archive_folder(&repo(path)).unwrap_or_else(|e| panic!("{path}: {e}"));
+fn document(path: &Path) -> Value {
+    let archive = archive_folder(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
     let files: Vec<(String, Content)> = archive
         .into_entries()
         .into_iter()
@@ -43,7 +39,7 @@ fn texts(files: &[(&str, &str)]) -> Value {
 }
 
 fn playground() -> Value {
-    document("../../desen.package")
+    document(&crate::source_root())
 }
 
 /// A scope with every field empty, the clock at 1000 and the seed 7: the

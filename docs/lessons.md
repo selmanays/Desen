@@ -10,6 +10,10 @@ Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğ
 
 **21 Ekim sürüm kimliği dönüşümü.** Bu belgedeki tarihli Desen ürün numaraları kurucunun açık isteğiyle `0.x` geliştirme kataloğuna eşlendi. Bu yeni kimliklerle yeniden test veya public yayın yapılmış sayılmaz; hash, tarih ve ham kanıtlar özgün baytları anlatır. [Dönüşüm kaydı ve özgün belge hash’leri](records/development-version-migration/README.md) eski kimlikleri korur.
 
+## 2026-10-26 — Uzun gece kontrolünde makine baskısını yeterince yönetmedim
+
+Boş disk alanı yaklaşık 3,8 GB’a inerken uzun App release kontrolünü başlattım; son tamamlanmış işlem 01:33:59 İstanbul’dur. Makine yeniden başladı, kontrolün son makbuzu yoktur ve başarılı sayılmaz. macOS raporunda watchdog zaman aşımı vardır; bunun tek nedeninin derleyici olduğu kanıtlanmış değildir. Aynı ağır koşuyu körlemesine yeniden başlatmam: mevcut derleyici/servisleri, gerçek boş alanı, swap ve yükü kontrol eder; bu makinede `CARGO_BUILD_JOBS=1`, `RUST_TEST_THREADS=1`, `CARGO_INCREMENTAL=0` ve düşük süreç önceliğiyle sürdürürüm. Test kapsamı, assertion ve ürün bütçeleri değişmez. Koşu başlangıç envanteri ve ara sonuçlar diske erkenden yazılır; kesilen ham log değiştirilmez ([kurtarma kaydı](../artifacts/claude-agent-token-handoff/codex-takeover/recovery-20261026/recovery.json)).
+
 ## 2026-10-24 — Devreden kanıtı kapanış snapshot'ına almadım
 
 S4b kapanışından sonra sabitlediğim `base-prefix-test` CLI child'ı için ilerleme kaydı "S4c kapanış snapshot'ına girer" diyordu. S4c paketini klasör listesinden kurdum ve bu kaydı denetlemedim; binary ile pin makbuzu snapshot manifestinde yoktu ve eksiği Codex buldu. Var olan snapshot değiştirilmez; eksik ayrı, doğrulanmış bir ek pakette korunur. Kapanış paketini kurmadan önce önceki aşamalardan o snapshot'a devredilen kalemleri kayıtlardan çıkarır, her birini manifestte yol ve hash'le ararım ([ilerleme kaydı](../artifacts/claude-agent-token-handoff/progress.json)).
