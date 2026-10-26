@@ -1173,12 +1173,29 @@ fn cursor(smoke: &Smoke) -> Result<Progress, String> {
     use desen_frame::Cursor;
     match smoke.stage.get() {
         0 => {
-            smoke.mark.set(smoke.trace.cursors.borrow().len());
-            mouse(smoke, c"mouseMoved:", MOUSE_MOVED, PAGE)?;
+            // Cursor requests are sent only on change. Establish a different
+            // effective cursor before checking the page's transition.
+            smoke.mark.set(smoke.trace.sent.borrow().len());
+            mouse(smoke, c"mouseMoved:", MOUSE_MOVED, FIELD)?;
             smoke.stage.set(1);
             Ok(Progress::Wait)
         }
         1 => {
+            let Some(inputs) = answered(smoke, smoke.mark.get()) else { return Ok(Progress::Wait) };
+            if inputs.is_empty() {
+                return Err("moving to the field sent no pointer input".into());
+            }
+            let ibeam = super::cursor::native_cursor(Native::IBeam).map_err(|e| e.to_string())?;
+            let shown = smoke.view.with_state(|s| s.cursor()).flatten();
+            if shown.is_none_or(|shown| shown.as_ptr() != ibeam.as_ptr()) {
+                return Ok(Progress::Wait);
+            }
+            smoke.mark.set(smoke.trace.cursors.borrow().len());
+            mouse(smoke, c"mouseMoved:", MOUSE_MOVED, PAGE)?;
+            smoke.stage.set(2);
+            Ok(Progress::Wait)
+        }
+        2 => {
             let seen = cursors_since(smoke);
             if seen.is_empty() {
                 return Ok(Progress::Wait);
@@ -1187,7 +1204,7 @@ fn cursor(smoke: &Smoke) -> Result<Progress, String> {
                 return Err(format!("over the page the cursors were {seen:?}"));
             }
             mouse(smoke, c"mouseMoved:", MOUSE_MOVED, FIELD)?;
-            smoke.stage.set(2);
+            smoke.stage.set(3);
             Ok(Progress::Wait)
         }
         _ => {

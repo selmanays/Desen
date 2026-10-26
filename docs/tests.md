@@ -36,6 +36,10 @@ Desen testleri dilin ve genel motorun kurallara uymasını; App testleri bu alty
 
 Npm hazırlığı ve build, public npm yüklemesi değildir. Pencere/simülatör/cihaz adımları kapının yeşil olmasından çıkarılmaz. `DESEN_WINDOW=1` verilmemiş smoke'un “skipped” sonucu canlı pencere kanıtı değildir.
 
+Cursor smoke, PAGE geçişinden önce FIELD girdisinin gerçek cevabını ve view’un AppKit IBeam durumunu bekler. Core yalnız cursor değişince istek gönderdiğinden başlangıç imlecini varsaymaz; exact Pointer→IBeam, cursorUpdate/cache restore ve 15 saniyelik sınır korunur. Pencere koşusu ve tam kapı makbuzu ayrıca değerlendirilir.
+
+26 Ekim son framework koşusu gerçek macOS close/quit yolları dahil `check: ok`, exit 0 verdi: 3968 passed, 0 failed, 10 ignored; 779 kaynak girdisi önce/sonra eşittir. 63 gerçek harness çağrısının program/CLI pin bağları [son makbuzda](../artifacts/claude-agent-token-handoff/codex-takeover/final-framework-04-native/receipt.json) tutulur. Bu sonuç App kapısı veya insan kabulü değildir.
+
 ## Kurulum sözleşmesi
 
 Tam altyapı kapısından önce Python 3.11+, Node.js 22+ ve Rustup komutları PATH'te bulunmalıdır. Rust sürümü, `rustfmt`/`clippy` component'leri ve `wasm32-unknown-unknown`, `aarch64-apple-ios-sim`, `aarch64-apple-ios` hedefleri [rust-toolchain.toml](../rust-toolchain.toml) tarafından tanımlanır. Node alt sınırı npm paketinin `engines.node` alanından okunur. Varsayılan konumda kurulu Rustup için `. "$HOME/.cargo/env"` açık shell'in PATH'ini hazırlar; profil dosyasını değiştirmez.
