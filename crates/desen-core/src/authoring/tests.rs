@@ -5168,3 +5168,186 @@ fn authoring_reference_operation_bounds_the_combined_outer_receiver_and_operand(
     let builder = builder_answer(&mut session, &builder, "<text>", Some("Else"));
     assert_eq!(builder.get("question"), Some(&Json::Null));
 }
+
+fn begin_call_operation(session: &mut Session, builder: &Json, navigation: &Json, target: &str) -> Json {
+    let Some(Json::Array(operations)) = navigation.get("operations") else {
+        panic!("no operation catalog: {navigation:#?}")
+    };
+    let operation = operations.iter().find(|op| {
+        op.get("kind") == Some(&text("call"))
+            && matches!(op.get("label"), Some(Json::String(s)) if s.starts_with(&format!("call {target}(")))
+    }).unwrap_or_else(|| panic!("no call for {target}: {operations:#?}"));
+    let revision = session.revision().unwrap();
+    result(&call(
+        session,
+        "builder-reference-operation",
+        vec![
+            ("expected_revision", text(&revision)),
+            ("builder", builder.get("builder").unwrap().clone()),
+            ("path", navigation.get("path").unwrap().clone()),
+            ("operation", operation.get("id").unwrap().clone()),
+        ],
+    ))
+    .clone()
+}
+
+fn finish_call_preview(session: &mut Session, builder: &Json) -> Json {
+    let revision = session.revision().unwrap();
+    result(&call(
+        session,
+        "builder-finish",
+        vec![("expected_revision", text(&revision)), ("builder", builder.get("builder").unwrap().clone())],
+    ))
+    .clone()
+}
+
+#[test]
+fn authoring_parameterized_readout_arguments_return_a_pure_typed_browser() {
+    let mut session = open_reference_operands("$label = \"Title\"", "");
+    let original = session.document().unwrap().clone();
+    let revision = session.revision().unwrap();
+    let builder = builder_start(&mut session, "pages/home.dsn#home/title@geometry.position.x");
+    let nav = walk_reference(&mut session, &builder, &["self"]);
+    let operand = begin_call_operation(&mut session, &builder, &nav, "self.geometry.space.bounds");
+    assert_eq!(operand.get("question").unwrap().get("expected"), Some(&text("desen::SpaceRef")));
+    assert_eq!(operand.get("draft"), builder.get("draft"));
+    let operand = builder_answer(&mut session, &operand, "local", None);
+    let nav = builder_references(&mut session, &operand, Json::Array(vec![]));
+    assert_eq!(nav.get("current").unwrap().get("label"), Some(&text("self.geometry.space.bounds(local)")));
+    assert_eq!(nav.get("usable"), Some(&Json::Bool(false)));
+    let path = reference_path(&nav, "self.geometry.space.bounds(local).width");
+    let complete = result(&use_reference(&mut session, &operand, path)).clone();
+    assert!(session.document().unwrap().same(&original));
+    assert_eq!(session.revision().unwrap(), revision);
+    let preview = finish_call_preview(&mut session, &complete);
+    assert!(
+        source(preview.get("snapshot").unwrap(), "pages/home.dsn")
+            .contains("geometry.position.x: self.geometry.space.bounds(local).width")
+    );
+}
+
+#[test]
+fn authoring_callable_payload_arguments_use_the_actual_handler_scope() {
+    let mut session = Session::new();
+    let page = "page home\n\nthing home\n  structure.screen: true\n  state.local: { $offset: length = 0 }\n  interaction.pointer.click: set $offset = 1\n";
+    result(&call(
+        &mut session,
+        "open",
+        vec![("files", object(vec![("package.dsn", text(MANIFEST)), ("pages/home.dsn", text(page))]))],
+    ));
+    reference_fixture_clean(&mut session);
+    let builder = builder_start(&mut session, "pages/home.dsn#home@interaction.pointer.click");
+    let builder = builder_answer(&mut session, &builder, "set $offset", None);
+    let nav = walk_reference(&mut session, &builder, &["event"]);
+    let operand = begin_call_operation(&mut session, &builder, &nav, "event.position");
+    let operand = builder_answer(&mut session, &operand, "viewport", None);
+    let nav = builder_references(&mut session, &operand, Json::Array(vec![]));
+    let path = reference_path(&nav, "event.position(viewport).x");
+    let complete = result(&use_reference(&mut session, &operand, path)).clone();
+    let preview = finish_call_preview(&mut session, &complete);
+    assert!(
+        source(preview.get("snapshot").unwrap(), "pages/home.dsn")
+            .contains("set $offset = event.position(viewport).x")
+    );
+}
+
+#[test]
+fn authoring_builtin_call_arguments_reuse_literal_and_nested_reference_questions() {
+    let mut session = open_reference_operands("$label = \"Title\"", "");
+    let original = session.document().unwrap().clone();
+    let builder = builder_start(&mut session, "pages/home.dsn#home/title@content.text.value");
+    let nav = builder_references(&mut session, &builder, Json::Array(vec![]));
+    let operand = begin_call_operation(&mut session, &builder, &nav, "upper");
+    assert_eq!(operand.get("question").unwrap().get("expected"), Some(&text("text")));
+    let operand = builder_answer(&mut session, &operand, "$label", None);
+    let nav = builder_references(&mut session, &operand, Json::Array(vec![]));
+    assert_eq!(nav.get("current").unwrap().get("label"), Some(&text("upper($label)")));
+    assert_eq!(nav.get("usable"), Some(&Json::Bool(true)));
+    let complete = result(&use_reference(&mut session, &operand, Json::Array(vec![]))).clone();
+    assert!(session.document().unwrap().same(&original));
+    let preview = finish_call_preview(&mut session, &complete);
+    assert!(
+        source(preview.get("snapshot").unwrap(), "pages/home.dsn")
+            .contains("content.text.value: upper($label)")
+    );
+}
+
+#[test]
+fn authoring_call_argument_pack_preserves_all_questions_and_fresh_tokens() {
+    let mut session = open_reference_operands("$label = \"Title\"", "");
+    let builder = builder_start(&mut session, "pages/home.dsn#home/title@content.text.value");
+    let nav = builder_references(&mut session, &builder, Json::Array(vec![]));
+    let operand = begin_call_operation(&mut session, &builder, &nav, "replace");
+    let first_token = operand.get("builder").unwrap().clone();
+    let operand = builder_answer(&mut session, &operand, "$label", None);
+    let operand = builder_answer(&mut session, &operand, "<text>", Some("it"));
+    assert_eq!(operand.get("question").unwrap().get("expected"), Some(&text("text")));
+    let revision = session.revision().unwrap();
+    let stale = call(
+        &mut session,
+        "builder-reference-cancel",
+        vec![("expected_revision", text(&revision)), ("builder", first_token)],
+    );
+    assert_eq!(code(&stale), "unknown-builder");
+    let operand = builder_answer(&mut session, &operand, "<text>", Some("IT"));
+    let nav = builder_references(&mut session, &operand, Json::Array(vec![]));
+    assert_eq!(nav.get("current").unwrap().get("label"), Some(&text("replace($label, \"it\", \"IT\")")));
+    let complete = result(&use_reference(&mut session, &operand, Json::Array(vec![]))).clone();
+    let preview = finish_call_preview(&mut session, &complete);
+    assert!(
+        source(preview.get("snapshot").unwrap(), "pages/home.dsn")
+            .contains("replace($label, \"it\", \"IT\")")
+    );
+}
+
+#[test]
+fn authoring_call_arguments_capture_distinct_parameter_types_and_readonly_results() {
+    let mut session = open_reference_operands("$opacity = 0.5", "");
+    let builder = builder_start(&mut session, "pages/home.dsn#home/title@appearance.border.color");
+    let nav = builder_references(&mut session, &builder, Json::Array(vec![]));
+    let operand = begin_call_operation(&mut session, &builder, &nav, "alpha");
+    assert_eq!(operand.get("question").unwrap().get("expected"), Some(&text("color")));
+    let operand = builder_answer(&mut session, &operand, "<color>", Some("#336699"));
+    assert_eq!(operand.get("question").unwrap().get("expected"), Some(&text("number")));
+    let operand = builder_answer(&mut session, &operand, "$opacity", None);
+    let nav = builder_references(&mut session, &operand, Json::Array(vec![]));
+    assert_eq!(nav.get("current").unwrap().get("label"), Some(&text("alpha(#336699, $opacity)")));
+    assert_eq!(nav.get("current").unwrap().get("writable"), Some(&Json::Null));
+    let complete = result(&use_reference(&mut session, &operand, Json::Array(vec![]))).clone();
+    let preview = finish_call_preview(&mut session, &complete);
+    assert!(
+        source(preview.get("snapshot").unwrap(), "pages/home.dsn")
+            .contains("appearance.border.color: alpha(#336699, $opacity)")
+    );
+}
+
+#[test]
+fn authoring_zero_argument_call_obeys_reactive_scope_and_completes_its_browser() {
+    let mut session = Session::new();
+    let page = PAGE.replace("  structure.screen: true", "  state.local: { $label = \"Start\" }\n  interaction.pointer.click: focus none\n  structure.screen: true");
+    result(&call(
+        &mut session,
+        "open",
+        vec![("files", object(vec![("package.dsn", text(MANIFEST)), ("pages/home.dsn", text(&page))]))],
+    ));
+    reference_fixture_clean(&mut session);
+    let reactive = builder_start(&mut session, "pages/home.dsn#home/title@content.text.value");
+    let nav = builder_references(&mut session, &reactive, Json::Array(vec![]));
+    let Some(Json::Array(operations)) = nav.get("operations") else { panic!("no operations") };
+    assert!(
+        !operations
+            .iter()
+            .any(|op| matches!(op.get("label"), Some(Json::String(s)) if s.starts_with("call uid(")))
+    );
+    let action = builder_start(&mut session, "pages/home.dsn#home@interaction.pointer.click");
+    let action = builder_answer(&mut session, &action, "set $label", None);
+    let nav = builder_references(&mut session, &action, Json::Array(vec![]));
+    let operand = begin_call_operation(&mut session, &action, &nav, "uid");
+    assert_eq!(operand.get("navigation").unwrap().get("kind"), Some(&text("browse")));
+    let nav = builder_references(&mut session, &operand, Json::Array(vec![]));
+    assert_eq!(nav.get("current").unwrap().get("label"), Some(&text("uid()")));
+    assert_eq!(nav.get("current").unwrap().get("writable"), Some(&Json::Null));
+    let complete = result(&use_reference(&mut session, &operand, Json::Array(vec![]))).clone();
+    let preview = finish_call_preview(&mut session, &complete);
+    assert!(source(preview.get("snapshot").unwrap(), "pages/home.dsn").contains("set $label = uid()"));
+}

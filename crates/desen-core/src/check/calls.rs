@@ -316,6 +316,7 @@ impl<'a> Checker<'a> {
             match &param.ty {
                 SigType::Plain(p) => {
                     let want = subst(p, &vars);
+                    self.observe_scope(arg, Some(&want), cx, None);
                     let literal = list_items(arg).is_some() || record_entries(arg).is_some();
                     match arg_types.get(i).cloned().flatten() {
                         Some(ty) if !literal => {
@@ -346,7 +347,9 @@ impl<'a> Checker<'a> {
                         self.bind(result, &got, &mut vars, 0);
                     }
                 }
-                SigType::Lit(_) => {}
+                SigType::Lit(name) => {
+                    self.observe_scope(arg, Some(&Type::symbols([&**name])), cx, None);
+                }
             }
         }
         subst(&overload.result, &vars)
@@ -499,7 +502,7 @@ impl<'a> Checker<'a> {
     }
 }
 
-fn has_vars(ty: &Type) -> bool {
+pub(super) fn has_vars(ty: &Type) -> bool {
     match ty {
         _ if type_var(ty).is_some() => true,
         Type::List(i)

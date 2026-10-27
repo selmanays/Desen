@@ -17,7 +17,7 @@ Yaptığım hatalardan çıkan dersler: neyi neden yanlış anladığım ve doğ
 
 ## 2026-10-27 — RED fixture önce dil kuralına uymalı
 
-Alias regresyonlarının dördünde default'a `= none` yazdım; dil bunu D0120 ile reddeder. Ham koşu gerçek bir assertion failure olsa da hedef davranışa ulaşmaz. O kayıtları ayrı reddettim, kendi yeni başlamış GREEN derlememi somut fixture hatası nedeniyle durdurdum ve beklentileri değiştirmeden geçerli typed başlangıç değerleriyle tabanı yeniden koştum. D0120 gibi ortak başlangıç hatalarını davranış RED'i sayma; actual logu incelemeden sonraki koşuyu başlatma.
+Alias regresyonlarının dördünde default'a `= none` yazdım; dil bunu D0120 ile reddeder. Ham koşu gerçek bir assertion failure olsa da hedef davranışa ulaşmaz. O kayıtları ayrı reddettim, kendi yeni başlamış GREEN derlememi somut fixture hatası nedeniyle durdurdum ve beklentileri değiştirmeden geçerli typed başlangıç değerleriyle tabanı yeniden koştum. D0120 gibi ortak başlangıç hatalarını davranış RED'i sayma; actual logu incelemeden sonraki koşuyu başlatma. Call fixture’ında da pointer handler’ın tam yolu `interaction.pointer.click`, atama ise `set lv = v` olmalıdır. İlk D0102 raw kaydı korundu; geçerli örneklerle ayrı BASE yeniden alındı.
 
 ## 2026-10-27 — Resolved size, layout bounds değildir
 

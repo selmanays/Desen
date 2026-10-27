@@ -17,7 +17,8 @@
 //! scalar expressions, local states, state actions, unary contract calls
 //! lists, records, maps and bind references in a separate draft. Reference
 //! operands share these questions and return to their pure browser. It is
-//! a partial implementation of 08 §8.6; match, general calls and remaining
+//! a partial implementation of 08 §8.6; concrete call packs share its questions,
+//! while match, generic/lambda calls and remaining
 //! declaration forms are not yet offered by that builder. The selection
 //! is a document thing: canvas nodes come with `expand` (08 §9).
 //!

@@ -6,8 +6,8 @@
 //! Bind arguments select writable cells through the same checker.
 //! Reference operands prove a checker-valid navigation step; only Use
 //! installs the prefix through the outer line's global judge.
-//! Function calls and match remain
-//! outside this builder's supported surface.
+//! Concrete call argument packs share these questions. Generic/lambda
+//! calls and match remain outside this builder's supported surface.
 
 mod context;
 mod draft;
@@ -512,10 +512,7 @@ impl ValueBuilder {
     }
 
     fn seeds(&self, expected: &Type, constant: bool, root: bool) -> Vec<Value> {
-        let mut out = self.atoms(expected, constant, root);
-        for kind in self.kinds(expected, 0) {
-            out.extend(facet::samples(&self.input(kind)));
-        }
+        let mut out = self.simple_seeds(expected, constant, root);
         // A witness only proves that the draft can be completed. It is not
         // an atom offered to the author: required fields still need answers.
         for record in self.record_types(expected, 0) {
@@ -524,6 +521,14 @@ impl ValueBuilder {
             {
                 out.push(value);
             }
+        }
+        out
+    }
+
+    fn simple_seeds(&self, expected: &Type, constant: bool, root: bool) -> Vec<Value> {
+        let mut out = self.atoms(expected, constant, root);
+        for kind in self.kinds(expected, 0) {
+            out.extend(facet::samples(&self.input(kind)));
         }
         out
     }

@@ -4,6 +4,8 @@
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
+use super::expr::Read;
+use super::sig::{Overload, PayloadField, SigType};
 use super::{Checker, Context, Cx, EventTy, Local, LocalKind, Model, Site, Slot};
 use crate::syntax::document::Package;
 use crate::syntax::node::{Node, expr};
@@ -51,6 +53,26 @@ pub(crate) struct Scope {
 pub(crate) enum ReferenceOperation {
     Index { expected: Type },
     Select { field: Rc<str>, compared: Type, tree: bool },
+    Call { target: CallTarget, signature: String, parameters: Vec<Type> },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum CallTarget {
+    Function(Rc<str>),
+    Readout(Value),
+}
+
+impl CallTarget {
+    pub fn expression(&self, args: Vec<Value>) -> Value {
+        expr(match self {
+            Self::Function(function) => Node::Call { function: function.clone(), args },
+            Self::Readout(target) => Node::Apply { target: target.clone(), args },
+        })
+    }
+
+    pub fn argument_offset(&self) -> usize {
+        usize::from(matches!(self, Self::Readout(_)))
+    }
 }
 
 impl Checker<'_> {
@@ -188,12 +210,88 @@ pub(crate) fn scope(
             current = bindings.pop();
             operations = reference_operations(&checker, &ty);
             extend_members(&mut checker, &captured.cx, prefix, &ty, &mut visited, &mut bindings, true);
+            readout_operations(&mut checker, &captured.cx, prefix, &ty, &mut operations);
         }
         bindings
     } else {
+        for entry in
+            crate::schema::entries().iter().filter(|entry| entry.class == crate::schema::Class::Function)
+        {
+            if let Some(forms) = entry.ty.and_then(super::sig::signatures) {
+                call_operations(CallTarget::Function(Rc::from(entry.name())), &forms, &mut operations);
+            }
+        }
         visible_bindings(&mut checker, &captured.cx)
     };
     Some(Scope { expected: captured.expected, bindings, current, operations })
+}
+
+fn call_operations(target: CallTarget, forms: &[Overload], out: &mut Vec<ReferenceOperation>) {
+    for form in forms {
+        if super::calls::has_vars(&form.result) {
+            continue;
+        }
+        let parameters: Option<Vec<Type>> = form
+            .params
+            .iter()
+            .take(form.min_args())
+            .map(|param| match &param.ty {
+                SigType::Plain(ty) if !super::calls::has_vars(ty) => Some(ty.clone()),
+                SigType::Lit(name) => Some(Type::symbols([&**name])),
+                _ => None,
+            })
+            .collect();
+        if let Some(parameters) = parameters {
+            out.push(ReferenceOperation::Call { target: target.clone(), signature: form.text(), parameters });
+        }
+    }
+}
+
+fn readout_operations(
+    checker: &mut Checker<'_>,
+    cx: &Cx,
+    prefix: &Value,
+    ty: &Type,
+    out: &mut Vec<ReferenceOperation>,
+) {
+    if prefix.nesting() >= crate::syntax::lexer::MAX_NESTING {
+        return;
+    }
+    let mut targets = Vec::new();
+    if ty.receiver_in(checker.types).is_some_and(|view| view.base == Type::Thing) {
+        for entry in
+            crate::schema::entries().iter().filter(|entry| entry.ty.is_some_and(super::sig::is_signature))
+        {
+            if prefix.nesting().saturating_add(entry.path.split('.').count())
+                < crate::syntax::lexer::MAX_NESTING
+            {
+                targets.push(entry.path.split('.').fold(prefix.clone(), |target, name| {
+                    expr(Node::Member { target, name: Rc::from(name) })
+                }));
+            }
+        }
+    }
+    if matches!(prefix.as_node(), Some(Node::Event))
+        && let EventTy::Fields(fields) = &cx.event
+    {
+        targets.extend(
+            fields
+                .iter()
+                .filter(|(_, field)| matches!(field, PayloadField::Call(_)))
+                .map(|(name, _)| expr(Node::Member { target: prefix.clone(), name: name.clone() })),
+        );
+    }
+    for target in targets {
+        let mark = checker.out.len();
+        let unresolved = checker.unresolved;
+        let read = checker.read(&target, cx);
+        let valid = checker.out.len() == mark;
+        checker.out.truncate(mark);
+        checker.unresolved = unresolved;
+        if valid && let Read::Call { overloads, .. } = read {
+            call_operations(CallTarget::Readout(target), &overloads, out);
+        }
+    }
 }
 
 fn reference_operations(checker: &Checker<'_>, ty: &Type) -> Vec<ReferenceOperation> {

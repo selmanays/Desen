@@ -16,6 +16,7 @@ pub(super) enum Draft {
         test: bool,
     },
     Value(Value),
+    Arguments(Vec<Draft>),
     Unary(UnaryOp, Box<Draft>),
     Binary(BinaryOp, Box<Draft>, Box<Draft>),
     Conditional {
@@ -97,6 +98,9 @@ impl Draft {
                 }
             }
             Self::Value(value) => value.clone(),
+            Self::Arguments(arguments) => {
+                Value::list(arguments.iter().map(|arg| arg.value(complete)).collect())
+            }
             Self::Unary(op, operand) => expr(Node::Unary { operator: *op, operand: operand.value(complete) }),
             Self::Binary(op, left, right) => {
                 expr(Node::Binary { operator: *op, left: left.value(complete), right: right.value(complete) })
@@ -187,6 +191,7 @@ impl Draft {
             Self::Binary(_, left, right) => vec![left, right],
             Self::Conditional { test, then, otherwise, .. } => vec![test, then, otherwise],
             Self::List { items, .. } => items.iter().collect(),
+            Self::Arguments(arguments) => arguments.iter().collect(),
             Self::Object(object) => object.entries.iter().map(|(_, value)| value).collect(),
             Self::Invoke(_, arguments) => arguments.iter().map(|(_, value)| value).collect(),
             Self::Record { entries, .. } => entries.iter().map(|(_, value)| value).collect(),
@@ -234,6 +239,7 @@ impl Draft {
             Self::Conditional { then, .. } if *index == 1 => Some(&mut **then),
             Self::Conditional { otherwise, .. } if *index == 2 => Some(&mut **otherwise),
             Self::List { items, .. } => items.get_mut(*index),
+            Self::Arguments(arguments) => arguments.get_mut(*index),
             Self::Object(object) => object.entries.get_mut(*index).map(|(_, value)| value),
             Self::Invoke(_, arguments) => arguments.get_mut(*index).map(|(_, value)| value),
             Self::Record { entries, .. } => entries.get_mut(*index).map(|(_, value)| value),

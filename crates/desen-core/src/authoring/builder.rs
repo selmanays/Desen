@@ -116,7 +116,8 @@ impl Session {
             .map(|(_, operation)| operation)
             .ok_or_else(|| Error::new("invalid-input", "The operation is not offered by this reference."))?;
         let operand = browser.begin(operation).map_err(Error::rejection)?;
-        self.install_state(state.editor.clone(), state.builder.clone(), Some(Navigation::Operand(operand)))
+        let navigation = completed_operand(operand)?;
+        self.install_state(state.editor.clone(), state.builder.clone(), Some(navigation))
     }
 
     pub(super) fn builder_reference_back(&mut self, request: &Json) -> Result<Json> {

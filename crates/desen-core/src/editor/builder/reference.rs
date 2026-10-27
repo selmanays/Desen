@@ -4,6 +4,7 @@
 use super::{Draft, ValueBuilder};
 use std::rc::Rc;
 
+use crate::check::query::CallTarget;
 use crate::check::query::{Binding, ReferenceOperation as CheckedOperation, Scope};
 use crate::editor::{Command, Rejection};
 use crate::syntax::node::Node;
@@ -42,6 +43,7 @@ impl ReferenceOperation {
         match self.operation {
             CheckedOperation::Index { .. } => "index",
             CheckedOperation::Select { .. } => "select",
+            CheckedOperation::Call { .. } => "call",
         }
     }
 
@@ -61,6 +63,7 @@ impl ReferenceOperation {
             CheckedOperation::Index { expected } => expected.clone(),
             // Selectors synthesize their operand, then compare by overlap.
             CheckedOperation::Select { .. } => Type::Any,
+            CheckedOperation::Call { .. } => Type::Any,
         }
     }
 
@@ -78,7 +81,7 @@ pub(super) struct Frame {
     operation: ReferenceOperation,
 }
 
-/// A typed index or selector operand. It shares ordinary draft questions,
+/// A typed index, selector or call argument pack. It shares ordinary draft questions,
 /// but completion returns a pure browser, never a command.
 #[derive(Debug, Clone)]
 pub struct ReferenceOperand {
@@ -115,9 +118,10 @@ impl ValueBuilder {
             builder: self.clone(),
             current: None,
             entries,
-            operations: Vec::new(),
+            operations: operations(scope.operations),
             parent: None,
-        })
+        }
+        .checked_operations())
     }
 
     pub(super) fn query_scope(&self, prefix: Option<&Value>) -> Result<Scope, Rejection> {
@@ -158,8 +162,7 @@ impl ValueBuilder {
             let cursor =
                 outer.draft.cursor().ok_or_else(|| Rejection::new("The outer draft is complete."))?;
             let (value, mut outer_path) = outer.project(&cursor.path, Some(prefix))?;
-            outer_path.push(1);
-            outer_path.extend(path);
+            outer_path.extend(frame.context_path(path)?);
             (value, outer_path)
         } else {
             (value, path)
@@ -172,6 +175,21 @@ impl ValueBuilder {
 }
 
 impl ReferenceBrowser {
+    fn checked_operations(mut self) -> Self {
+        // A tuple witnesses one whole call, not independently compatible
+        // parameters. Unsupported forms are not advertised as answers.
+        let checked = self
+            .operations
+            .iter()
+            .filter(|operation| {
+                !matches!(operation.operation, CheckedOperation::Call { .. }) || self.begin(operation).is_ok()
+            })
+            .cloned()
+            .collect();
+        self.operations = checked;
+        self
+    }
+
     pub fn current(&self) -> Option<&ReferenceEntry> {
         self.current.as_ref()
     }
@@ -203,7 +221,8 @@ impl ReferenceBrowser {
             entries: scope.bindings.into_iter().filter_map(entry).collect(),
             operations: operations(scope.operations),
             parent: Some(Rc::new(self.clone())),
-        })
+        }
+        .checked_operations())
     }
 
     pub fn begin(&self, operation: &ReferenceOperation) -> Result<ReferenceOperand, Rejection> {
@@ -223,12 +242,32 @@ impl ReferenceBrowser {
         builder.context.declarations = false;
         builder.context.constant = constant;
         builder.frame = Some(frame.clone());
-        let seed = builder
-            .seeds(&expected, constant, false)
-            .into_iter()
-            .find(|value| frame.validate(value.clone()).is_ok())
-            .ok_or_else(|| Rejection::new("This reference operand has no supported completion."))?;
-        builder.draft = Draft::hole(expected, seed, constant, false);
+        builder.draft = if let CheckedOperation::Call { parameters, .. } = &operation.operation {
+            let arguments = parameters
+                .iter()
+                .map(|ty| {
+                    // Do not eagerly materialize arbitrary record type graphs
+                    // for every function in a catalog. Existing typed bindings
+                    // and scalar/empty-container witnesses are demand bounded.
+                    builder
+                        .simple_seeds(ty, constant, false)
+                        .into_iter()
+                        .next()
+                        .map(|seed| Draft::hole(ty.clone(), seed, constant, false))
+                        .ok_or_else(|| Rejection::new("This argument has no supported completion."))
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            let draft = Draft::Arguments(arguments);
+            frame.validate(draft.value(true))?;
+            draft
+        } else {
+            let seed = builder
+                .seeds(&expected, constant, false)
+                .into_iter()
+                .find(|value| frame.validate(value.clone()).is_ok())
+                .ok_or_else(|| Rejection::new("This reference operand has no supported completion."))?;
+            Draft::hole(expected, seed, constant, false)
+        };
         builder.refresh_scope()?;
         Ok(ReferenceOperand { builder })
     }
@@ -245,7 +284,8 @@ impl ReferenceBrowser {
             entries: scope.bindings.into_iter().filter_map(entry).collect(),
             operations: operations(scope.operations),
             parent: Some(Rc::new(self.clone())),
-        })
+        }
+        .checked_operations())
     }
 
     pub fn usable(&self) -> bool {
@@ -261,7 +301,34 @@ impl ReferenceBrowser {
 }
 
 impl Frame {
+    fn context_path(&self, path: Vec<usize>) -> Result<Vec<usize>, Rejection> {
+        if let CheckedOperation::Call { target, .. } = &self.operation.operation {
+            let (first, rest) =
+                path.split_first().ok_or_else(|| Rejection::new("A call argument has no current part."))?;
+            let mut out = vec![first + target.argument_offset()];
+            out.extend_from_slice(rest);
+            Ok(out)
+        } else {
+            let mut out = vec![1];
+            out.extend(path);
+            Ok(out)
+        }
+    }
+
     fn expression(&self, operand: Value) -> Result<Value, Rejection> {
+        if let CheckedOperation::Call { target, parameters, .. } = &self.operation.operation {
+            let Value::List(arguments) = operand else {
+                return Err(Rejection::new("A call needs its typed argument pack."));
+            };
+            if arguments.len() != parameters.len() {
+                return Err(Rejection::new("The call argument pack has the wrong length."));
+            }
+            let value = target.expression(arguments.iter().cloned().collect());
+            if value.nesting() > crate::syntax::lexer::MAX_NESTING {
+                return Err(Rejection::new("The call exceeds the language's source nesting limit."));
+            }
+            return Ok(value);
+        }
         let receiver = self
             .browser
             .current
@@ -276,6 +343,9 @@ impl Frame {
             CheckedOperation::Index { .. } => Node::Index { target: receiver, index: operand },
             CheckedOperation::Select { field, tree, .. } => {
                 Node::Select { target: receiver, field: field.clone(), value: operand, tree: *tree }
+            }
+            CheckedOperation::Call { .. } => {
+                return Err(Rejection::new("A call needs its typed argument pack."));
             }
         }))
     }
@@ -348,6 +418,15 @@ fn operations(operations: Vec<CheckedOperation>) -> Vec<ReferenceOperation> {
                 CheckedOperation::Index { .. } => "index".to_string(),
                 CheckedOperation::Select { field, tree, .. } => {
                     format!("select {}{field}", if *tree { "tree " } else { "" })
+                }
+                CheckedOperation::Call { target, signature, .. } => {
+                    let target = match target {
+                        CallTarget::Function(name) => name.to_string(),
+                        CallTarget::Readout(value) => {
+                            crate::syntax::format_value("value", value, true).unwrap_or_default()
+                        }
+                    };
+                    format!("call {target}{signature}")
                 }
             };
             ReferenceOperation { label, operation }
