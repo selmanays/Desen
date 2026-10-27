@@ -2,13 +2,14 @@
 //! Each offered step has a concrete completion checked by `Editor::judge`;
 //! the builder uses one completion per open part, not a search over trees.
 //! This first slice covers scalar values, scope references, conditionals,
-//! basic operators, typed records, local states, state writes and unary contract actions.
+//! basic operators, records, maps, local states, state writes and unary contract actions.
 //! Bind arguments select writable cells through the same checker.
 //! Function calls and match remain
 //! outside this builder's supported surface.
 
 mod context;
 mod draft;
+mod object;
 #[cfg(test)]
 mod tests;
 
@@ -20,6 +21,7 @@ use crate::types::{Type, assignable};
 use crate::value::Value;
 use context::Context;
 use draft::{Cursor, Draft};
+use object::{Object, ObjectKind};
 
 /// A reference resolved and typed by the package checker at the draft site.
 #[derive(Debug, Clone, PartialEq)]
@@ -46,6 +48,9 @@ pub enum BuilderPick {
     AddItem,
     Record(Type),
     AddField(String),
+    Object(Type),
+    ObjectKey(String),
+    AddEntry,
     AddState(Type),
     Done,
 }
@@ -57,7 +62,8 @@ pub struct BuilderChoice {
 }
 
 /// The next unfinished part. `expected` is absent only at a collection's
-/// add-or-finish question. Every choice has a globally valid completion.
+/// add-or-finish question or an inferred record's field-name question.
+/// Every choice has a globally valid completion.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BuilderQuestion {
     pub expected: Option<Type>,
@@ -153,6 +159,7 @@ impl ValueBuilder {
         let node = self.draft.at(&cursor.path)?;
         let expected = match node {
             Draft::Hole { expected, .. } => Some(expected.clone()),
+            Draft::Object(object) if object.pending_key && object.kind == ObjectKind::Map => Some(Type::Text),
             _ => None,
         };
         let choices = self
@@ -160,6 +167,15 @@ impl ValueBuilder {
             .into_iter()
             .filter(|choice| {
                 if let BuilderPick::Input(kind) = choice.pick {
+                    if let Draft::Object(object) = node {
+                        let key = object.fresh_name();
+                        let pick = if kind == InputKind::Name {
+                            Pick::Name(key)
+                        } else {
+                            Pick::Value(Value::text(&key))
+                        };
+                        return self.enter_pick(&cursor, pick).is_ok();
+                    }
                     let input = self.input(kind);
                     return facet::samples(&input)
                         .into_iter()
@@ -192,11 +208,9 @@ impl ValueBuilder {
         let BuilderPick::Input(kind) = choice.pick else {
             return Err(Rejection::new("This answer is not a literal input."));
         };
-        let Pick::Value(value) = self.input(kind).read(text)? else {
-            return Err(Rejection::new("The input did not produce a value."));
-        };
+        let pick = self.input(kind).read(text)?;
         let cursor = self.draft.cursor().ok_or_else(|| Rejection::new("The draft is already complete."))?;
-        self.replaced(&cursor, Draft::Value(value))
+        self.enter_pick(&cursor, pick)
     }
 
     /// Returns the globally valid command. A draft read from an older
@@ -230,6 +244,21 @@ impl ValueBuilder {
         // declaration line. The destination line's grammar and ranges
         // apply to the completed value through the package checker.
         Input { kind, key: "value".to_string(), range: None }
+    }
+
+    fn enter_pick(&self, cursor: &Cursor, pick: Pick) -> Result<Self, Rejection> {
+        match (self.draft.at(&cursor.path), pick) {
+            (Some(Draft::Object(object)), Pick::Name(name)) if object.kind == ObjectKind::Record => {
+                self.replaced(cursor, Draft::Object(object.with_key(&name)?))
+            }
+            (Some(Draft::Object(object)), Pick::Value(Value::Text(key)))
+                if object.kind == ObjectKind::Map =>
+            {
+                self.replaced(cursor, Draft::Object(object.with_key(&key)?))
+            }
+            (Some(Draft::Hole { .. }), Pick::Value(value)) => self.replaced(cursor, Draft::Value(value)),
+            _ => Err(Rejection::new("The input cannot answer the current part.")),
+        }
     }
 
     fn replaced(&self, cursor: &Cursor, replacement: Draft) -> Result<Self, Rejection> {
@@ -331,11 +360,17 @@ impl ValueBuilder {
                         }
                     }
                 }
-                if matches!(self.context.expand(expected, 0), Type::List(_)) || *expected == Type::Action {
+                if matches!(self.context.expand(expected, 0), Type::List(_) | Type::Any)
+                    || *expected == Type::Action
+                {
                     add("list".to_string(), BuilderPick::List);
                 }
                 for record in self.record_types(expected, 0) {
                     add("record".to_string(), BuilderPick::Record(record));
+                }
+                for object in self.object_types(expected, 0) {
+                    let label = if object == Type::Any { "record" } else { "map" };
+                    add(label.to_string(), BuilderPick::Object(object));
                 }
             }
             Draft::List { open: true, .. } => {
@@ -352,6 +387,26 @@ impl ValueBuilder {
                     }
                 }
                 if required.iter().all(|field| entries.iter().any(|(name, _)| name == field)) {
+                    add("finish".to_string(), BuilderPick::Done);
+                }
+            }
+            Draft::Object(object) if object.open => {
+                if object.pending_key {
+                    if object.kind == ObjectKind::Map {
+                        add(InputKind::Text.label(), BuilderPick::Input(InputKind::Text));
+                    } else {
+                        for name in self.prior_fields() {
+                            if !object.has_key(&name) {
+                                add(name.clone(), BuilderPick::ObjectKey(name));
+                            }
+                        }
+                        let fresh = object.fresh_name();
+                        add(fresh.clone(), BuilderPick::ObjectKey(fresh));
+                        add(InputKind::Name.label(), BuilderPick::Input(InputKind::Name));
+                    }
+                } else {
+                    let label = if object.kind == ObjectKind::Map { "add entry" } else { "add field" };
+                    add(label.to_string(), BuilderPick::AddEntry);
                     add("finish".to_string(), BuilderPick::Done);
                 }
             }
@@ -412,6 +467,67 @@ impl ValueBuilder {
         }
     }
 
+    fn object_types(&self, ty: &Type, depth: u32) -> Vec<Type> {
+        if depth > 32 {
+            return Vec::new();
+        }
+        match self.context.expand(ty, depth) {
+            object @ (Type::Map(_) | Type::Any) => vec![object],
+            Type::Optional(inner) => self.object_types(&inner, depth + 1),
+            Type::Union(members) => {
+                members.iter().flat_map(|member| self.object_types(member, depth + 1)).collect()
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    fn prior_fields(&self) -> Vec<String> {
+        let Some(cursor) = self.draft.cursor() else { return Vec::new() };
+        let mut names = Vec::new();
+        let mut add = |mut value: Value, mut draft: &Draft, path: &[usize]| {
+            // A nested record inherits only fields at its own position in
+            // the joined value, never fields from an enclosing record.
+            for index in path {
+                let entries = match draft {
+                    Draft::Object(object) => &object.entries,
+                    Draft::Record { entries, .. } => entries,
+                    _ => return,
+                };
+                let Some((key, child)) = entries.get(*index) else { return };
+                let Value::Record(record) = value else { return };
+                let Some(found) = record.get(key) else { return };
+                value = found.clone();
+                draft = child;
+            }
+            if let Value::Record(record) = value {
+                for (name, _) in record.iter() {
+                    if crate::syntax::lexer::is_name(name) && !names.iter().any(|found| found == &**name) {
+                        names.push(name.to_string());
+                    }
+                }
+            }
+        };
+        for (depth, index) in cursor.path.iter().enumerate() {
+            let Some(child) = self.draft.at(&cursor.path[..=depth]) else { continue };
+            let rest = &cursor.path[depth + 1..];
+            match self.draft.at(&cursor.path[..depth]) {
+                Some(Draft::List { items, .. }) => {
+                    for item in items.iter().take(*index) {
+                        add(item.value(false), child, rest);
+                    }
+                }
+                Some(Draft::Conditional { then, .. }) if *index == 2 => add(then.value(false), child, rest),
+                Some(Draft::Object(object)) if object.kind == ObjectKind::Map => {
+                    for (_, value) in object.entries.iter().take(*index) {
+                        add(value.value(false), child, rest);
+                    }
+                }
+                _ => {}
+            }
+        }
+        names
+    }
+
     fn atoms(&self, expected: &Type, constant: bool, root: bool) -> Vec<Value> {
         let mut out = Vec::new();
         if root {
@@ -447,6 +563,13 @@ impl ValueBuilder {
         }
         match self.context.expand(ty, depth) {
             Type::Boolean => out.extend([Value::Boolean(true), Value::Boolean(false)]),
+            Type::Any => out.extend([
+                Value::None,
+                Value::Boolean(true),
+                Value::Boolean(false),
+                Value::list(Vec::new()),
+                Value::record(crate::value::Record::new()),
+            ]),
             Type::Symbols(members) => out.extend(members.iter().cloned().map(Value::Symbol)),
             Type::Optional(inner) => {
                 self.type_atoms(&inner, out, depth + 1);
@@ -458,6 +581,7 @@ impl ValueBuilder {
                 }
             }
             Type::List(_) => out.push(Value::list(Vec::new())),
+            Type::Map(_) => out.push(Value::record(crate::value::Record::new())),
             Type::Action => out.push(expr(Node::Focus { thing: Value::None })),
             _ => {}
         }
@@ -468,6 +592,17 @@ impl ValueBuilder {
             return Vec::new();
         }
         let kind = match self.context.expand(ty, depth) {
+            Type::Any => {
+                return vec![
+                    InputKind::Text,
+                    InputKind::Number,
+                    InputKind::Length,
+                    InputKind::Duration,
+                    InputKind::Angle,
+                    InputKind::Color,
+                    InputKind::Fraction,
+                ];
+            }
             Type::Text => InputKind::Text,
             Type::Number => InputKind::Number,
             Type::Length => InputKind::Length,
@@ -552,6 +687,8 @@ impl ValueBuilder {
                 BuilderPick::List => {
                     let element = if *expected == Type::Action {
                         Type::Action
+                    } else if self.context.expand(expected, 0) == Type::Any {
+                        Type::Any
                     } else if let Type::List(inner) = self.context.expand(expected, 0) {
                         *inner
                     } else {
@@ -584,10 +721,30 @@ impl ValueBuilder {
                         open: true,
                     }
                 }
+                BuilderPick::Object(ty) => {
+                    let (kind, element) = match ty {
+                        Type::Map(inner) => (ObjectKind::Map, *inner.clone()),
+                        Type::Any => (ObjectKind::Record, Type::Any),
+                        _ => return Err(unsupported()),
+                    };
+                    let witness = self.seed(&element, *constant)?;
+                    Draft::Object(Object::new(kind, element, witness, *constant))
+                }
                 _ => return Err(unsupported()),
             });
         }
         match (node, pick) {
+            (Draft::Object(object), BuilderPick::ObjectKey(key)) => Ok(Draft::Object(object.with_key(key)?)),
+            (Draft::Object(object), BuilderPick::AddEntry) if !object.pending_key => {
+                let mut next = object.clone();
+                next.pending_key = true;
+                Ok(Draft::Object(next))
+            }
+            (Draft::Object(object), BuilderPick::Done) if !object.pending_key => {
+                let mut next = object.clone();
+                next.open = false;
+                Ok(Draft::Object(next))
+            }
             (Draft::List { items, element, constant, .. }, BuilderPick::AddItem) => {
                 let mut items = items.clone();
                 items.push(Draft::hole(element.clone(), self.seed(element, *constant)?, *constant, false));

@@ -4,6 +4,8 @@ use crate::syntax::node::{BinaryOp, DeclEntry, NameOrHole, Node, UnaryOp, expr};
 use crate::types::{Field, Type};
 use crate::value::{Record, Value};
 
+use super::object::Object;
+
 #[derive(Debug, Clone)]
 pub(super) enum Draft {
     Hole {
@@ -30,6 +32,7 @@ pub(super) enum Draft {
         constant: bool,
         open: bool,
     },
+    Object(Object),
     Record {
         fields: Rc<[Field]>,
         required: Rc<[Rc<str>]>,
@@ -55,6 +58,7 @@ impl Draft {
             Self::Hole { seed, .. } => seed.nesting().max(1),
             Self::Value(value) => value.nesting(),
             Self::Set(target, value) => 1 + target.nesting().max(value.nesting()),
+            Self::Object(object) => object.nesting(),
             Self::Record { entries, witness, open, .. } => {
                 let explicit = 1 + entries.iter().map(|(_, value)| value.nesting()).max().unwrap_or(0);
                 if *open { explicit.max(witness.nesting()) } else { explicit }
@@ -118,6 +122,7 @@ impl Draft {
                     .collect(),
             }),
             Self::List { items, .. } => Value::list(items.iter().map(|item| item.value(complete)).collect()),
+            Self::Object(object) => object.value(complete),
             Self::Record { required, entries, witness, open, .. } => {
                 let mut record = Record::new();
                 for (name, value) in entries {
@@ -166,13 +171,13 @@ impl Draft {
                 return Some(cursor);
             }
         }
-        matches!(
+        (matches!(
             self,
             Self::Hole { .. }
                 | Self::List { open: true, .. }
                 | Self::Record { open: true, .. }
                 | Self::Declarations { open: true, .. }
-        )
+        ) || matches!(self, Self::Object(object) if object.open))
         .then(|| Cursor { path: Vec::new() })
     }
 
@@ -182,6 +187,7 @@ impl Draft {
             Self::Binary(_, left, right) => vec![left, right],
             Self::Conditional { test, then, otherwise, .. } => vec![test, then, otherwise],
             Self::List { items, .. } => items.iter().collect(),
+            Self::Object(object) => object.entries.iter().map(|(_, value)| value).collect(),
             Self::Invoke(_, arguments) => arguments.iter().map(|(_, value)| value).collect(),
             Self::Record { entries, .. } => entries.iter().map(|(_, value)| value).collect(),
             Self::Declarations { additions, .. } => additions.iter().map(|(_, _, value)| value).collect(),
@@ -204,6 +210,7 @@ impl Draft {
             Self::Conditional { then, .. } if *index == 1 => Some(&mut **then),
             Self::Conditional { otherwise, .. } if *index == 2 => Some(&mut **otherwise),
             Self::List { items, .. } => items.get_mut(*index),
+            Self::Object(object) => object.entries.get_mut(*index).map(|(_, value)| value),
             Self::Invoke(_, arguments) => arguments.get_mut(*index).map(|(_, value)| value),
             Self::Record { entries, .. } => entries.get_mut(*index).map(|(_, value)| value),
             Self::Declarations { additions, .. } => additions.get_mut(*index).map(|(_, _, value)| value),

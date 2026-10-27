@@ -184,6 +184,108 @@ fn named_record_arguments_start_without_a_preexisting_literal() {
 }
 
 #[test]
+fn typed_maps_ask_for_literal_keys_and_reject_normalized_duplicates() {
+    let editor = editor_with_files(
+        "thing form\n  structure.instance: card\n  labels: { old: \"Before\" }\n",
+        &[(
+            "templates/card.dsn",
+            "thing card\n  structure.template: true\n  structure.parameters: { $labels: map<text> = {} }\n",
+        )],
+    );
+    let before = editor.document().clone();
+    let builder = editor.value_builder(&LineRef::new(&thing("form"), "labels")).unwrap();
+    let builder = choose(builder, "map");
+    assert_eq!(builder.question().unwrap().expected, Some(Type::Text));
+    assert!(builder.finish(&editor).is_err());
+    let builder = enter(builder, "<text>", "user.name");
+    let builder = enter(builder, "<text>", "Chosen");
+    let builder = choose(builder, "add entry");
+    let builder = enter(builder, "<text>", "e\u{301}");
+    let builder = enter(builder, "<text>", "Accent");
+    let builder = choose(builder, "add entry");
+    let pending = builder.draft();
+    assert!(builder.enter(&choice(&builder, "<text>"), "é").is_err());
+    assert_eq!(builder.draft(), pending);
+    assert_eq!(editor.document(), &before);
+    let builder = enter(builder, "<text>", "last");
+    let builder = enter(builder, "<text>", "End");
+    let builder = choose(builder, "finish");
+    let next = editor.apply(&builder.finish(&editor).unwrap()).unwrap();
+    let actual = &tree::thing(next.document(), &thing("form")).unwrap().arguments["labels"].value;
+    let expected =
+        crate::syntax::parse_expr(r#"{ "user.name": "Chosen", "é": "Accent", last: "End" }"#).unwrap();
+    assert_eq!(actual, &expected);
+}
+
+#[test]
+fn anonymous_records_use_name_inputs_and_typed_value_questions() {
+    let editor = editor_with_files(
+        "thing form\n  structure.instance: card\n  payload: { existing: \"Before\" }\n",
+        &[(
+            "templates/card.dsn",
+            "thing card\n  structure.template: true\n  structure.parameters: { $payload: any }\n",
+        )],
+    );
+    let before = editor.document().clone();
+    let builder = editor.value_builder(&LineRef::new(&thing("form"), "payload")).unwrap();
+    assert!(!builder.question().unwrap().choices.iter().any(|choice| choice.label == "none"));
+    let builder = choose(builder, "record");
+    assert!(builder.enter(&choice(&builder, "<name>"), "not a name").is_err());
+    let builder = enter(builder, "<name>", "title");
+    let builder = enter(builder, "<text>", "Chosen");
+    let builder = choose(builder, "add field");
+    assert!(builder.enter(&choice(&builder, "<name>"), "title").is_err());
+    let builder = choose(builder, "field-1");
+    let builder = choose(builder, "true");
+    let builder = choose(builder, "add field");
+    let builder = enter(builder, "<name>", "items");
+    let builder = choose(builder, "list");
+    let builder = enter(builder, "<number>", "7");
+    let builder = choose(builder, "add item");
+    let builder = choose(builder, "none");
+    let builder = choose(builder, "finish");
+    let builder = choose(builder, "finish");
+    assert_eq!(editor.document(), &before);
+    let next = editor.apply(&builder.finish(&editor).unwrap()).unwrap();
+    let actual = &tree::thing(next.document(), &thing("form")).unwrap().arguments["payload"].value;
+    let expected =
+        crate::syntax::parse_expr(r#"{ title: "Chosen", field-1: true, items: [7, none] }"#).unwrap();
+    assert_eq!(actual, &expected);
+}
+
+#[test]
+fn later_untyped_list_records_offer_prior_join_field_names() {
+    let editor = editor_with_files(
+        "thing form\n  structure.instance: card\n  items: []\n",
+        &[(
+            "templates/card.dsn",
+            "thing card\n  structure.template: true\n  structure.parameters: { $items: list<any> = [] }\n",
+        )],
+    );
+    let builder = editor.value_builder(&LineRef::new(&thing("form"), "items")).unwrap();
+    let builder = choose(builder, "list");
+    let builder = choose(builder, "record");
+    let builder = enter(builder, "<name>", "title");
+    let builder = enter(builder, "<text>", "First");
+    let builder = choose(builder, "finish");
+    let builder = choose(builder, "add item");
+    let builder = choose(builder, "record");
+    let builder = choose(builder, "title");
+    let builder = enter(builder, "<text>", "Second");
+    let builder = choose(builder, "add field");
+    assert!(!builder.question().unwrap().choices.iter().any(|choice| choice.label == "title"));
+    let builder = choose(builder, "field-1");
+    let builder = enter(builder, "<number>", "2");
+    let builder = choose(builder, "finish");
+    let builder = choose(builder, "finish");
+    let next = editor.apply(&builder.finish(&editor).unwrap()).unwrap();
+    let actual = &tree::thing(next.document(), &thing("form")).unwrap().arguments["items"].value;
+    let expected =
+        crate::syntax::parse_expr(r#"[{ title: "First" }, { title: "Second", field-1: 2 }]"#).unwrap();
+    assert_eq!(actual, &expected);
+}
+
+#[test]
 fn a_record_can_replace_a_typed_record_reference_without_losing_the_construction_choice() {
     let editor = editor_with_files(
         "thing form\n  state.local: { $seed: { title: text, count: number } = { title: \"State\", count: 3 } }\n\n  thing card-holder\n    structure.instance: card\n    payload: $seed\n",
