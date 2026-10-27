@@ -123,9 +123,7 @@ pub(crate) fn scope(
     path: &[usize],
 ) -> Option<Scope> {
     let docs = super::unprinted_file_docs(package.clone());
-    let mut model = Model::new(&docs);
-    model.context = context.clone();
-    model.variables_unparsed = context.variables_unparsed;
+    let model = Model::new(&docs).with_context(context);
     let site = model.trees.iter().enumerate().find_map(|(tree, doc)| {
         doc.things
             .iter()
@@ -171,8 +169,17 @@ pub(crate) fn scope(
             unresolved: l.unresolved,
         })
         .collect();
-    let cx = &captured.cx;
-    let source = model.tree(site.tree)?;
+    let bindings = visible_bindings(&mut checker, &captured.cx);
+    Some(Scope { expected: captured.expected, bindings })
+}
+
+/// Visible roots and their immediate fields, read and write typed by
+/// the same checker for initial and nested builder questions.
+pub(crate) fn visible_bindings(checker: &mut Checker<'_>, cx: &Cx) -> Vec<Binding> {
+    let Some(site) = cx.site else { return Vec::new() };
+    let Some(source) = checker.model.and_then(|model| model.tree(site.tree)) else {
+        return Vec::new();
+    };
     let mut names = Vec::new();
     for info in source.chain(site.thing).into_iter().filter_map(|id| source.info(id)) {
         if let Some(each) = &info.each {
@@ -207,7 +214,7 @@ pub(crate) fn scope(
     let mut bindings = Vec::new();
     let mut visited = BTreeSet::new();
     for value in values {
-        let Some(ty) = add_binding(&mut checker, cx, value.clone(), &mut visited, &mut bindings) else {
+        let Some(ty) = add_binding(checker, cx, value.clone(), &mut visited, &mut bindings) else {
             continue;
         };
         let mut fields = Vec::new();
@@ -222,7 +229,7 @@ pub(crate) fn scope(
         }
         for name in fields {
             add_binding(
-                &mut checker,
+                checker,
                 cx,
                 expr(Node::Member { target: value.clone(), name }),
                 &mut visited,
@@ -230,7 +237,7 @@ pub(crate) fn scope(
             );
         }
     }
-    Some(Scope { expected: captured.expected, bindings })
+    bindings
 }
 
 /// Adds one reference at this path step. Descendant paths are not eagerly
@@ -253,7 +260,7 @@ fn add_binding(
     if !valid {
         return None;
     }
-    let writable = if matches!(value.as_node(), Some(Node::Var { .. })) {
+    let writable = if super::members::is_lvalue(&value) {
         let mark = checker.out.len();
         let ty = checker.lvalue(&value, cx);
         let valid = checker.out.len() == mark;

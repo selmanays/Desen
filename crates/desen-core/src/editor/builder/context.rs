@@ -25,7 +25,7 @@ pub(super) struct Context {
 impl Context {
     pub fn of(editor: &Editor, line: &LineRef) -> Result<Self, Rejection> {
         let files = crate::check::unprinted_file_docs(editor.document().clone());
-        let model = Model::new(&files);
+        let model = Model::new(&files).with_context(&editor.context);
         let identity = line.thing.identity();
         let site = model
             .trees
@@ -87,38 +87,15 @@ impl Context {
             }
         };
         let source = model.tree(site.tree).ok_or_else(|| Rejection::new("The thing has no source."))?;
-        let mut names = Vec::new();
-        for thing in source.chain(site.thing).into_iter().filter_map(|id| source.info(id)) {
-            if let Some(each) = &thing.each {
-                names.extend(each.item.iter().chain(each.index.iter()).cloned());
-            }
-            names.extend(thing.decls.iter().map(|d| d.name.clone()));
-        }
-        let mut seen = BTreeSet::new();
+        let mut writable = BTreeMap::new();
         let mut bindings = Vec::new();
-        for name in names {
-            if seen.insert(name.clone()) && checker.lookup(&name, &cx).is_some() {
-                add_binding(&mut checker, &cx, expr(Node::Var { name }), &mut bindings);
+        for binding in crate::check::query::visible_bindings(&mut checker, &cx) {
+            if let Some(label) = crate::syntax::format_value("value", &binding.value, true) {
+                if let Some(ty) = binding.writable {
+                    writable.insert(label.clone(), ty);
+                }
+                bindings.push(BuilderBinding { label, value: binding.value, ty: binding.ty });
             }
-        }
-        if let EventTy::Fields(fields) = &cx.event {
-            let fields = fields.iter().map(|(name, _)| name.clone()).collect::<Vec<_>>();
-            for name in fields {
-                add_binding(
-                    &mut checker,
-                    &cx,
-                    expr(Node::Member { target: expr(Node::Event), name }),
-                    &mut bindings,
-                );
-            }
-        }
-        for thing in &source.things {
-            add_binding(
-                &mut checker,
-                &cx,
-                expr(Node::Thing { name: Rc::from(thing.thing.name.as_str()), keys: Vec::new() }),
-                &mut bindings,
-            );
         }
         for collection in editor.document().variables.values() {
             let Some(ty) = crate::types::lower::lower(&collection.ty, NameContext::Package).ok() else {
@@ -157,27 +134,14 @@ impl Context {
             }
         }
         if lvalue {
-            bindings.retain(|binding| {
-                if !matches!(binding.value.as_node(), Some(Node::Var { .. })) {
-                    return false;
+            bindings.retain(|binding| writable.contains_key(&binding.label));
+            for binding in &mut bindings {
+                if let Some(ty) = writable.get(&binding.label) {
+                    binding.ty = ty.clone();
                 }
-                let before = checker.out.len();
-                checker.lvalue(&binding.value, &cx);
-                let writable = checker.out.len() == before;
-                checker.out.truncate(before);
-                writable
-            });
+            }
         }
-        Ok(Self {
-            expected,
-            bindings,
-            types,
-            constant,
-            declarations,
-            lvalue,
-            used_names,
-            writable: BTreeMap::new(),
-        })
+        Ok(Self { expected, bindings, types, constant, declarations, lvalue, used_names, writable })
     }
 
     pub fn expand(&self, ty: &Type, depth: u32) -> Type {
@@ -213,15 +177,4 @@ fn collect_names(value: &Value, names: &mut BTreeSet<String>) {
         }
         _ => {}
     }
-}
-
-fn add_binding(checker: &mut Checker<'_>, cx: &Cx, value: Value, out: &mut Vec<BuilderBinding>) {
-    let before = checker.out.len();
-    let ty = checker.expr(&value, None, cx);
-    if checker.out.len() == before
-        && let Some(label) = crate::syntax::format_value("value", &value, true)
-    {
-        out.push(BuilderBinding { label, value, ty });
-    }
-    checker.out.truncate(before);
 }

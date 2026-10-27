@@ -526,13 +526,13 @@ impl Checker<'_> {
         // The type written is the last step's declared type, through
         // optional links (05 §9 item 4); narrowing never applies to it.
         let declared = Cx { facts: Rc::new(Default::default()), ..cx.clone() };
-        self.lvalue_type(target, &declared)
+        self.lvalue_type(target, &declared, cx)
     }
 
-    fn lvalue_type(&mut self, target: &Value, cx: &Cx) -> Type {
+    fn lvalue_type(&mut self, target: &Value, declared: &Cx, read: &Cx) -> Type {
         match target.as_node() {
             Some(Node::Member { target: t, name }) => {
-                let base = self.lvalue_type(t, cx);
+                let base = self.lvalue_type(t, declared, read);
                 // A map entry is written as the element type, not the
                 // optional read type.
                 match self.expand(&base.non_optional()) {
@@ -541,31 +541,22 @@ impl Checker<'_> {
                 }
             }
             Some(Node::Index { target: t, index }) => {
-                let base = self.lvalue_type(t, cx);
-                let idx = self.expr(index, None, cx);
+                let base = self.lvalue_type(t, declared, read);
                 match self.expand(&base.non_optional()) {
                     Type::List(e) => {
-                        if idx != Type::Any && !self.assignable(&idx, &Type::Number) {
-                            self.report(
-                                "D2506",
-                                format!("A list index is a number, not `{idx}`."),
-                                At::Value(index),
-                            );
-                        }
+                        self.index_operand(index, &Type::Number, read);
                         *e
                     }
                     Type::Map(e) => {
-                        if idx != Type::Any && !self.assignable(&idx, &Type::Text) {
-                            self.report(
-                                "D2506",
-                                format!("A map key is text, not `{idx}`."),
-                                At::Value(index),
-                            );
-                        }
+                        self.index_operand(index, &Type::Text, read);
                         *e
                     }
-                    Type::Any => Type::Any,
+                    Type::Any => {
+                        self.expr(index, None, read);
+                        Type::Any
+                    }
                     other => {
+                        self.expr(index, None, read);
                         self.report(
                             "D2506",
                             format!("A `{other}` value cannot be indexed."),
@@ -575,8 +566,11 @@ impl Checker<'_> {
                     }
                 }
             }
-            Some(Node::Select { .. }) => self.expr(target, None, cx).non_optional(),
-            _ => self.expr(target, None, cx),
+            Some(Node::Select { target: base, field, value, tree }) => {
+                let ty = self.lvalue_type(base, declared, read);
+                self.select_from_type(target, &ty, field, value, *tree, read).non_optional()
+            }
+            _ => self.expr(target, None, declared),
         }
     }
 

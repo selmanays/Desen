@@ -878,3 +878,39 @@ fn shared_record_type_graphs_offer_direct_members_without_flattening_descendants
     let builder = choose(builder, "$node.left");
     assert!(editor.apply(&builder.finish(&editor).unwrap()).unwrap().errors().is_empty());
 }
+
+#[test]
+fn bind_builders_offer_compatible_record_cells_and_reject_readonly_paths() {
+    let editor = editor_with_files(
+        "thing form\n  state.local: { $profile: { name: text, note: text? } = { name: \"First\" } }\n  state.derived: { $computed = $profile }\n\n  thing input\n    structure.instance: field\n",
+        &[(
+            "templates/field.dsn",
+            "thing field\n  structure.template: true\n  structure.parameters: { $value: bind text = \"\" }\n",
+        )],
+    );
+    let builder = editor.value_builder(&LineRef::new(&thing("form/input"), "value"));
+    assert!(builder.is_ok(), "a compatible record cell must be offered: {builder:?}");
+    let builder = builder.unwrap();
+    let choices = builder.question().unwrap().choices;
+    assert_eq!(choices.iter().map(|c| c.label.as_str()).collect::<Vec<_>>(), ["$profile.name"]);
+    let builder = choose(builder, "$profile.name");
+    assert!(editor.apply(&builder.finish(&editor).unwrap()).unwrap().errors().is_empty());
+}
+
+#[test]
+fn state_action_builders_offer_writable_record_members_with_declared_types() {
+    let editor = editor(
+        "thing owner\n  state.local: { $profile: { name: text, flag: boolean, count: number } = { name: \"First\", flag: false, count: 0 } }\n  state.derived: { $computed = $profile }\n\n  thing edit\n    lifecycle.mount: focus none\n",
+    );
+    let line = LineRef::new(&thing("owner/edit"), "lifecycle.mount");
+    let builder = editor.value_builder(&line).unwrap();
+    let choices = builder.question().unwrap().choices;
+    assert!(choices.iter().any(|c| c.label == "set $profile.name"), "{choices:#?}");
+    assert!(!choices.iter().any(|c| c.label.starts_with("set $computed")));
+    let renamed = enter(choose(builder.clone(), "set $profile.name"), "<text>", "Chosen");
+    assert!(editor.apply(&renamed.finish(&editor).unwrap()).unwrap().errors().is_empty());
+    let toggled = choose(builder.clone(), "toggle $profile.flag");
+    assert!(editor.apply(&toggled.finish(&editor).unwrap()).unwrap().errors().is_empty());
+    let incremented = choose(builder, "increment $profile.count");
+    assert!(editor.apply(&incremented.finish(&editor).unwrap()).unwrap().errors().is_empty());
+}

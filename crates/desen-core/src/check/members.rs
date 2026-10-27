@@ -1631,7 +1631,7 @@ fn is_empty(value: &Value) -> bool {
     }
 }
 
-fn is_lvalue(value: &Value) -> bool {
+pub(super) fn is_lvalue(value: &Value) -> bool {
     match value.as_node() {
         Some(Node::Var { .. }) => true,
         Some(Node::Member { target, .. } | Node::Index { target, .. } | Node::Select { target, .. }) => {

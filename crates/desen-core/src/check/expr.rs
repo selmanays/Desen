@@ -835,7 +835,7 @@ impl Checker<'_> {
         found
     }
 
-    fn index_operand(&mut self, index: &Value, want: &Type, cx: &Cx) {
+    pub(super) fn index_operand(&mut self, index: &Value, want: &Type, cx: &Cx) {
         let ty = self.expr(index, None, cx);
         if ty == Type::Any {
             return;
@@ -860,7 +860,21 @@ impl Checker<'_> {
         cx: &Cx,
     ) -> Type {
         let ty = self.expr(target, None, cx);
-        if ty == Type::Any {
+        self.select_from_type(at, &ty, field, value, tree, cx)
+    }
+
+    /// Reads a selector's operands in their actual context while its
+    /// receiver type may come from a declared write path.
+    pub(super) fn select_from_type(
+        &mut self,
+        at: &Value,
+        ty: &Type,
+        field: &str,
+        value: &Value,
+        tree: bool,
+        cx: &Cx,
+    ) -> Type {
+        if *ty == Type::Any {
             self.expr(value, None, cx);
             return Type::Any;
         }

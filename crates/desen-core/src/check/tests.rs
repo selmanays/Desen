@@ -1723,6 +1723,35 @@ fn record_fields_of_named_optional_types_may_be_omitted() {
 }
 
 #[test]
+fn write_indices_keep_read_facts_and_declared_destination_types() {
+    clean_home(
+        "  state.local: { $rows: list<number?> = [none], $i: number? = 0 }\n\n  thing edit\n    lifecycle.mount: if $i != none then set $rows[$i] = none\n",
+    );
+    clean_home(
+        "  state.local: { $values: map<text?> = {}, $key: text? = \"chosen\" }\n\n  thing edit\n    lifecycle.mount: if $key != none then set $values[$key] = none\n",
+    );
+    clean_home(
+        "  state.local: { $rows: list<{ key: number, value: text? }> = [], $key: number? = 1 }\n\n  thing edit\n    lifecycle.mount: if $key != none then set $rows[key: $key + 1].value = none\n",
+    );
+}
+
+#[test]
+fn unguarded_optional_write_indices_report_presence_diagnostics() {
+    expect_home(
+        "D2301",
+        "  state.local: { $rows: list<number> = [1], $i: number? }\n\n  thing edit\n    lifecycle.mount: set $rows[$i] = 2\n",
+    );
+    expect_home(
+        "D2301",
+        "  state.local: { $values: map<text> = {}, $key: text? }\n\n  thing edit\n    lifecycle.mount: set $values[$key] = \"chosen\"\n",
+    );
+    expect_home(
+        "D2506",
+        "  state.local: { $rows: list<number> = [1] }\n\n  thing edit\n    lifecycle.mount: set $rows[\"wrong\"] = 2\n",
+    );
+}
+
+#[test]
 fn bind_arguments_require_distinct_writable_host_cells() {
     let pair = "thing pair\n  structure.template: true\n  structure.parameters: { $left: bind text = \"\", $right: bind text = \"\" }\n";
     expect(

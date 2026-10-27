@@ -308,6 +308,12 @@ fn tree_doc<'d>(file: usize, file_path: &str, kind: FileKind, tree: &'d ThingTre
 }
 
 impl<'d> Model<'d> {
+    pub fn with_context(mut self, context: &super::Context) -> Self {
+        self.context = context.clone();
+        self.variables_unparsed |= context.variables_unparsed;
+        self
+    }
+
     pub fn new(files: &'d [Rc<FileDoc>]) -> Self {
         let mut model = Model {
             files,

@@ -43,6 +43,9 @@ pub enum BuilderPick {
     SetState(String),
     ToggleState(String),
     IncrementState(String),
+    SetTarget(Value),
+    ToggleTarget(Value),
+    IncrementTarget(Value),
     Invoke(String),
     List,
     AddItem,
@@ -396,20 +399,32 @@ impl ValueBuilder {
                     if *expected == Type::Action {
                         add("if".to_string(), BuilderPick::Conditional);
                         for binding in &self.context.bindings {
-                            if let Some(Node::Var { name }) = binding.value.as_node() {
-                                add(format!("set ${name}"), BuilderPick::SetState(name.to_string()));
-                                if self.context.writable.get(&binding.label) == Some(&Type::Boolean) {
-                                    add(
-                                        format!("toggle ${name}"),
-                                        BuilderPick::ToggleState(name.to_string()),
+                            let Some(ty) = self.context.writable.get(&binding.label) else { continue };
+                            let root = match binding.value.as_node() {
+                                Some(Node::Var { name }) => Some(name.to_string()),
+                                _ => None,
+                            };
+                            let set = root.as_ref().map_or_else(
+                                || BuilderPick::SetTarget(binding.value.clone()),
+                                |name| BuilderPick::SetState(name.clone()),
+                            );
+                            add(format!("set {}", binding.label), set);
+                            match self.context.expand(ty, 0) {
+                                Type::Boolean => {
+                                    let pick = root.as_ref().map_or_else(
+                                        || BuilderPick::ToggleTarget(binding.value.clone()),
+                                        |name| BuilderPick::ToggleState(name.clone()),
                                     );
+                                    add(format!("toggle {}", binding.label), pick);
                                 }
-                                if self.context.writable.get(&binding.label) == Some(&Type::Number) {
-                                    add(
-                                        format!("increment ${name}"),
-                                        BuilderPick::IncrementState(name.to_string()),
+                                Type::Number => {
+                                    let pick = root.as_ref().map_or_else(
+                                        || BuilderPick::IncrementTarget(binding.value.clone()),
+                                        |name| BuilderPick::IncrementState(name.clone()),
                                     );
+                                    add(format!("increment {}", binding.label), pick);
                                 }
+                                _ => {}
                             }
                         }
                         for action in
@@ -696,6 +711,18 @@ impl ValueBuilder {
                     let binding = self.binding(name)?;
                     let ty = self.context.writable.get(&binding.label).ok_or_else(unsupported)?;
                     Draft::Set(binding.value.clone(), Box::new(hole(ty.clone())?))
+                }
+                BuilderPick::SetTarget(target) => {
+                    let binding =
+                        self.context.bindings.iter().find(|b| b.value == *target).ok_or_else(unsupported)?;
+                    let ty = self.context.writable.get(&binding.label).ok_or_else(unsupported)?;
+                    Draft::Set(target.clone(), Box::new(hole(ty.clone())?))
+                }
+                BuilderPick::ToggleTarget(target) => {
+                    Draft::Value(expr(Node::Toggle { target: target.clone(), item: None }))
+                }
+                BuilderPick::IncrementTarget(target) => {
+                    Draft::Value(expr(Node::Increment { target: target.clone(), by: None }))
                 }
                 BuilderPick::ToggleState(name) => {
                     Draft::Value(expr(Node::Toggle { target: self.binding(name)?.value.clone(), item: None }))
