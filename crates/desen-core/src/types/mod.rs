@@ -418,6 +418,21 @@ impl Type {
         matches!(self, Type::Optional(_) | Type::None | Type::Any)
     }
 
+    /// Whether a field can be omitted, including an alias of an optional
+    /// type (05 §3.3). Invalid or missing alias definitions prove nothing.
+    pub fn is_optional_in(&self, env: &dyn TypeEnv) -> bool {
+        let mut ty = self;
+        let mut seen = BTreeSet::new();
+        while let Type::Named(name) = ty {
+            if !seen.insert(name.clone()) {
+                return false;
+            }
+            let Some(named) = env.named(name) else { return false };
+            ty = &named.definition;
+        }
+        ty.is_optional()
+    }
+
     /// T with an outer `?` removed.
     pub fn non_optional(&self) -> Type {
         match self {
@@ -550,7 +565,7 @@ impl Compare<'_> {
                 let (sf, tf) = (sf.clone(), tf.clone());
                 tf.iter().all(|field| match sf.iter().find(|f| f.name == field.name) {
                     Some(source) => self.le(&source.ty, &field.ty),
-                    None => !self.exact && field.ty.is_optional(),
+                    None => !self.exact && field.ty.is_optional_in(self.env),
                 })
             }
             _ => false,
@@ -615,7 +630,7 @@ fn zero_value_inner(ty: &Type, env: &dyn TypeEnv, depth: u32) -> Option<Zero> {
         Type::Record(fields) => {
             let mut out = Vec::with_capacity(fields.len());
             for field in fields.iter() {
-                let zero = if field.ty.is_optional() {
+                let zero = if field.ty.is_optional_in(env) {
                     Zero::None
                 } else {
                     zero_value_inner(&field.ty, env, depth + 1)?

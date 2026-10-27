@@ -475,7 +475,7 @@ impl Checker<'_> {
     }
 
     /// Checks a write target and returns the type written there.
-    fn lvalue(&mut self, target: &Value, cx: &Cx) -> Type {
+    pub(crate) fn lvalue(&mut self, target: &Value, cx: &Cx) -> Type {
         let mut root = target;
         while let Some(
             Node::Member { target: t, .. } | Node::Index { target: t, .. } | Node::Select { target: t, .. },
@@ -703,7 +703,8 @@ impl Checker<'_> {
                 }
             }
             (Some(ty), None) => {
-                if self.record_fields(&ty).is_some_and(|f| f.iter().any(|f| !f.ty.is_optional())) {
+                if self.record_fields(&ty).is_some_and(|f| f.iter().any(|f| !f.ty.is_optional_in(self.types)))
+                {
                     self.report(
                         "D2407",
                         format!("`{name}` carries a `{ty}` payload; write it after the name."),

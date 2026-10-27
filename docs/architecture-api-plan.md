@@ -13,7 +13,7 @@ Kurucunun iki [vizyon değerlendirmesinden](archive/vision-assessment-2026-10-15
 | Aşama | Taşınan dilim | Açık kabul/hedef |
 | --- | --- | --- |
 | 1. Keşfedilebilir API | Genel Session, JSON stdin/stdout CLI ve MCP; yetenek, inspect, check, format, seçenek, preview/apply | Gerçek Cursor benzeri istemcide kabul. Schema’da bulunmak, engine desteği veya global geçerli seçenek olmakla karıştırılmaz. Node zorunlu olmaz. |
-| 2. Ortak tam değer kurucu | Checker kullanan kısmi typed draft: skaler/scope, koşul, list, state/action ve unary contract | Record, match, lambda/function, bind/declaration ve diğer eksikler; App Properties’nin aynı genel kurucuyu kullanması. İnsan ve ajan ayrı kural uygulamaz. |
+| 2. Ortak tam değer kurucu | Checker kullanan kısmi typed draft: skaler/scope, koşul, list, state/action ve unary contract | Adsız record/map, match, lambda/function, bind yol adımları/declaration ve diğer eksikler; App Properties’nin aynı genel kurucuyu kullanması. İnsan ve ajan ayrı kural uygulamaz. |
 | 3. İnsan değişikliğini koruma | Revision reddi, tam aday preview/apply, atomik transaction ve tek Undo altyapısı | Identity temelli üç yönlü merge ve görünür çakışmalar. Güncel olmayan öneriyi reddetmek otomatik merge değildir. |
 | 4. Gerçek pilot | Aynı API ve binding kullanan akışın altyapısı | İki canlı model + gerçek veri: form → karşılaştırma → onay; arada insan düzenlemesi; üçüncü/dördüncü değişiklik ve desteklenen iki ortam. Betik veya test transport’u model üretim kanıtı değildir. |
 
@@ -24,6 +24,24 @@ Kurucu App içinde kendi ChatGPT/Claude hesabı ve gerçek model seçimini ayrı
 Tek belge modeli ve genel editor komutları kullanılır. API ikinci parser/checker/tasarım ağacı kurmaz. Değer taslağı kabul edilmiş belgeden ayrıdır; literal/ad/metin dışında kaynak yazarak kurucuyu atlamak tam typed üretim sayılmaz. Global seçenek garantisi aynı checker ile doğrulanır; sıradan komutun yerel geçerlilik kuralı korunur.
 
 Öneri canlı belge sahibinin sürümüyle karşılaştırılır; ayrı CLI’ın eski kayıt klasörünü değiştirmesi insan düzenlemesini korumaz. Note, asset, override ve ilgisiz kaynaklar korunur. Save/history hesap veya genel store sahibinin gerçek akışıdır. Framework App’i/hesabı tanımaz; App bağımsız workspace ve immutable SDK kullanır. Kaynak/test/veri sınırları [güncel sahiplik kararındadır](decisions/source-and-knowledge-architecture.md).
+
+## 27 Ekim 2026 — Yetkilendirilmiş uygulama sırası
+
+Kurucu genel mimari ve App sunumundaki bütün eksiklerin vizyondan sapmadan sırasıyla giderilmesini istedi ([soru ve karar](founder-questions.md#2026-10-27--genel-mimarinin-ve-app-sunumunun-kalanları)). Codex aynı checkout/dalda tek entegrasyon sahibidir; yeni Claude işi veya periyodik otomasyon yoktur. Kapsam aşağıdaki sırayla, gerçek bağımlılıklar korunarak yürütülür:
+
+| Dilim | Uygulanacak ve ayrı doğrulanacak kapsam |
+| --- | --- |
+| A1 | Ortak tipli değer kurucu: record/map, function/lambda, match/narrowing, bind, declaration/type, runtime readout keşfi ve genel dil adaptörü. Aynı checker ve taslak/Apply sınırı korunur. |
+| A2 | App'in aynı kurucuyu kullanması; DTCG dosya aktarımı, token group/entry metadata/sırası, katman taşıma/sıralama, renk seçici ve yetenek keşfi. Çalışan preview ve güvenli axis rename için gereken genel altyapı da tamamlanır. |
+| A3 | Identity temelli üç yönlü merge/görünür çakışmalar ve kayıt engine gereksiniminin yeniden hesaplanması. |
+| A4 | Genel data/source, reload, stream, pagination, multipart ve credential yaşam döngüsü; stale/cancel/retry koruması. |
+| A5 | Runtime dependency/library, embedded kaynak ve override bütünlüğü. |
+| A6 | Büyük liste performansı: üç modlu oracle, otomatik ayıklama, tembel maddeleşme ve ölçüm; ayar/bütçe gevşetmesi yok. |
+| A7 | Genel asset/image/media, uçtan uca görsel efektler ve GPU renderer. |
+| A8 | Kalan navigation/motion, timer, drag/drop/reorder/touch ve platform semantics/assistive köprüleri. |
+| A9 | Güncel Türkçe belgeler, son framework ve App kapıları, gerçek port 8000 kontrolü, kaynak export/reapply, düzenli onaylı dal push'u ve küçük doğrulanmış external evidence delta. |
+
+**A1 ilk dilimi.** Tipi bilinen/named record alanları ve kök bind hücresi seçimi uygulandı; checker/runtime named optional alan eşliği ve temel D1103/writeability korumaları eklendi. Son aynı sekiz test tabanda RED, yeni kaynakta GREEN; aynı harness ile core 1622 pass/0 fail/4 ignored ve fmt/clippy geçti ([kanıt ve sınırlar](authoring-api-tests.md#27-ekim--a1-tipli-record-ve-kök-bind-dilimi)). Map/adsız record, function/lambda/match, scoped sorular, genel dil adaptörü ve tam bind yol yalıtımı hâlâ A1'dir; A1 tamamlanmadı. Her yeni davranış gerçek taban assertion RED ve aynı testlerin GREEN'iyle bağlanır. Dar testler gruplanır; tam kapılar ilgili son kaynağa uygulanır. Test, derleme ve insan kabulü ayrı kaydedilir. Kurulu SDK değişmez; farklı arşiv kurulumu için mevcut ayrı somut onay kuralı sürer. App tasarımı genel API → guarded Save → Publish → normal pull ile teslim edilir ve App-owned metinler İngilizcedir. Claude canlı kontrolünün insan ertelemesi korunur.
 
 ## Pilot sonrası genel sıra
 

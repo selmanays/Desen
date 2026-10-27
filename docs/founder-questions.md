@@ -22,7 +22,7 @@ Tarihli alt kayıtlar o anki durumu korur; sonraki karar eski kaydın ürün hed
 
 **App farkı.** [App sürüm 2](../apps/desen-app/docs/version-2.md) tam kodsuz bileşik davranış kurucusunu hâlâ hedef olarak tutar; mevcut serbest ifade girişi bunun yerine geçmez. DTCG import/export genel API/CLI'da vardır; Tokens modalında dosya aktarım kontrolü yoktur. Genel collection group/entry sıralama yetenekleri ve kısmi typed builder App'te tam görsel iş akışı olarak sunulmaz. Güvenli ortak mode axis rename ise genel API'da da eksiktir; yalnız App düğmesi eksiği değildir. Editör canvas'ı olayları çalıştıran program preview'ı değildir ([App kapsamı](../apps/desen-app/docs/version-1.md), [token/AI kapsamı](../apps/desen-app/docs/ai-design.md)).
 
-**Durum: yanıtlandı.** Bu inceleme yeni ürün geliştirme veya teslim tarihi kararı değildir. Claude canlı kontrolü kurucu tarafından ertelenmiştir; insan kabulü ve uygulama eksiği ayrı kalır. Tarihli eski backlog satırları güncel teslimleri yeniden açmaz.
+**Durum: uygulanıyor.** Kurucu ardından bütün eksiklerin vizyondan sapmadan sırasıyla giderilmesini yetkilendirdi. Uygulama sırası [mimari planında](architecture-api-plan.md#27-ekim-2026--yetkilendirilmiş-uygulama-sırası); başlangıç A1 ortak değer kurucudur. Sabit teslim tarihi verilmedi. Claude canlı kontrolü kurucu tarafından ertelenmiştir; insan kabulü ve uygulama eksiği ayrı kalır. Tarihli eski backlog satırları güncel teslimleri yeniden açmaz.
 
 ## 2026-10-26 — App arayüzünün kendi tokenlarını kullanması
 

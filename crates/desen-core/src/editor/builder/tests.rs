@@ -112,6 +112,146 @@ fn enter(builder: ValueBuilder, kind: &str, text: &str) -> ValueBuilder {
 }
 
 #[test]
+fn typed_records_require_explicit_fields_and_preserve_nested_field_types() {
+    let editor = editor_with_files(
+        "thing form\n  structure.instance: card\n  payload: { title: \"Before\", count: 0, meta: { enabled: false }, tags: [] }\n",
+        &[(
+            "templates/card.dsn",
+            "thing card\n  structure.template: true\n  structure.parameters: { $payload: { title: text, count: number, meta: { enabled: boolean, note: text? }, tags: list<text> } }\n",
+        )],
+    );
+    let before = editor.document().clone();
+    let builder = editor.value_builder(&LineRef::new(&thing("form"), "payload")).unwrap();
+    let builder = choose(builder, "record");
+    assert!(!builder.question().unwrap().choices.iter().any(|choice| choice.label == "finish"));
+    assert!(builder.finish(&editor).is_err());
+    let builder = choose(builder, "add field title");
+    assert_eq!(builder.question().unwrap().expected, Some(Type::Text));
+    let builder = enter(builder, "<text>", "After");
+    assert!(!builder.question().unwrap().choices.iter().any(|choice| choice.label == "add field title"));
+    let builder = choose(builder, "add field count");
+    assert_eq!(builder.question().unwrap().expected, Some(Type::Number));
+    let builder = enter(builder, "<number>", "7");
+    let builder = choose(builder, "add field meta");
+    let builder = choose(builder, "record");
+    let builder = choose(builder, "add field enabled");
+    let builder = choose(builder, "true");
+    let builder = choose(builder, "add field note");
+    let builder = enter(builder, "<text>", "Explicit optional field");
+    let builder = choose(builder, "finish");
+    let builder = choose(builder, "add field tags");
+    let builder = choose(builder, "list");
+    let builder = enter(builder, "<text>", "new");
+    let builder = choose(builder, "finish");
+    let builder = choose(builder, "finish");
+    assert!(builder.question().is_none());
+    assert_eq!(editor.document(), &before);
+    let next = editor.apply(&builder.finish(&editor).unwrap()).unwrap();
+    assert!(next.errors().is_empty());
+    assert!(crate::syntax::format_package(next.document()).iter().any(|(_, source)| source.contains(
+        "payload: { title: \"After\", count: 7, meta: { enabled: true, note: \"Explicit optional field\" }, tags: [\"new\"] }"
+    )));
+}
+
+#[test]
+fn named_record_arguments_start_without_a_preexisting_literal() {
+    let editor = editor_with_files(
+        "thing form\n  structure.instance: card\n",
+        &[
+            ("types.dsn", "type Payload = { title: text, count: number, note: text? }\n"),
+            (
+                "templates/card.dsn",
+                "thing card\n  structure.template: true\n  structure.parameters: { $payload: Payload = { title: \"Default\", count: 0 } }\n",
+            ),
+        ],
+    );
+    let builder = editor.value_builder(&LineRef::new(&thing("form"), "payload"));
+    assert!(builder.is_ok(), "a record completion must be available: {builder:?}");
+    let builder = choose(builder.unwrap(), "record");
+    let builder = choose(builder, "add field count");
+    let builder = enter(builder, "<number>", "12");
+    assert!(!builder.question().unwrap().choices.iter().any(|choice| choice.label == "finish"));
+    let builder = choose(builder, "add field title");
+    let builder = enter(builder, "<text>", "Chosen");
+    let builder = choose(builder, "finish");
+    let next = editor.apply(&builder.finish(&editor).unwrap()).unwrap();
+    assert!(
+        crate::syntax::format_package(next.document())
+            .iter()
+            .any(|(_, source)| source.contains("payload: { count: 12, title: \"Chosen\" }"))
+    );
+    assert!(!crate::syntax::normal::has_hole(&builder.draft()));
+}
+
+#[test]
+fn a_record_can_replace_a_typed_record_reference_without_losing_the_construction_choice() {
+    let editor = editor_with_files(
+        "thing form\n  state.local: { $seed: { title: text, count: number } = { title: \"State\", count: 3 } }\n\n  thing card-holder\n    structure.instance: card\n    payload: $seed\n",
+        &[(
+            "templates/card.dsn",
+            "thing card\n  structure.template: true\n  structure.parameters: { $payload: { title: text, count: number } }\n",
+        )],
+    );
+    let builder = editor.value_builder(&LineRef::new(&thing("form/card-holder"), "payload")).unwrap();
+    let builder = choose(builder, "record");
+    let builder = choose(builder, "add field title");
+    let builder = enter(builder, "<text>", "Explicit");
+    let builder = choose(builder, "add field count");
+    let builder = enter(builder, "<number>", "9");
+    let builder = choose(builder, "finish");
+    let next = editor.apply(&builder.finish(&editor).unwrap()).unwrap();
+    assert!(crate::syntax::format_package(next.document()).iter().any(|(_, source)| {
+        source.contains("payload: { title: \"Explicit\", count: 9 }")
+            && source.contains("$seed: { title: text, count: number } = { title: \"State\", count: 3 }")
+    }));
+}
+
+#[test]
+fn bind_arguments_offer_only_compatible_writable_references() {
+    let editor = editor_with_files(
+        "thing form\n  state.local: { $first = \"First\", $second = \"Second\", $count = 0 }\n  state.derived: { $computed = $first }\n\n  thing input\n    structure.instance: field\n",
+        &[(
+            "templates/field.dsn",
+            "thing field\n  structure.template: true\n  structure.parameters: { $value: bind text = \"\" }\n",
+        )],
+    );
+    let line = LineRef::new(&thing("form/input"), "value");
+    let builder = editor.value_builder(&line);
+    assert!(builder.is_ok(), "a bind argument must have typed lvalue questions: {builder:?}");
+    let builder = builder.unwrap();
+    let labels =
+        builder.question().unwrap().choices.into_iter().map(|choice| choice.label).collect::<Vec<_>>();
+    assert!(labels.contains(&"$first".to_string()) && labels.contains(&"$second".to_string()));
+    assert_eq!(labels.len(), 2, "literals, computed values and incompatible cells are not bind targets");
+    let builder = choose(builder, "$second");
+    let next = editor.apply(&builder.finish(&editor).unwrap()).unwrap();
+    assert!(
+        crate::syntax::format_package(next.document())
+            .iter()
+            .any(|(_, source)| source.contains("value: $second"))
+    );
+    assert!(builder.finish(&next).is_err());
+}
+
+#[test]
+fn bind_argument_choices_exclude_overlapping_host_cells() {
+    let editor = editor_with_files(
+        "thing form\n  state.local: { $first = \"First\", $second = \"Second\" }\n\n  thing input\n    structure.instance: field\n    left: $first\n",
+        &[(
+            "templates/field.dsn",
+            "thing field\n  structure.template: true\n  structure.parameters: { $left: bind text = \"\", $right: bind text = \"\" }\n",
+        )],
+    );
+    let builder = editor.value_builder(&LineRef::new(&thing("form/input"), "right"));
+    assert!(builder.is_ok(), "a non-overlapping host cell must be offered: {builder:?}");
+    let builder = builder.unwrap();
+    let choices = builder.question().unwrap().choices;
+    assert!(!choices.iter().any(|choice| choice.label == "$first"));
+    let next = editor.apply(&choose(builder, "$second").finish(&editor).unwrap()).unwrap();
+    assert!(next.errors().is_empty());
+}
+
+#[test]
 fn a_conditional_is_built_from_typed_questions_without_source_or_document_holes() {
     let editor = editor(
         "thing form\n  state.local: { $enabled = false }\n\n  thing label\n    content.text.value: \"Ready\"\n",

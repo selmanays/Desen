@@ -1715,6 +1715,77 @@ fn a_parameter_of_an_optional_alias_is_optional() {
 }
 
 #[test]
+fn record_fields_of_named_optional_types_may_be_omitted() {
+    clean(&[
+        ("types.dsn", "type Maybe = text?\n\ntype Payload\n  title: text\n  note: Maybe\n"),
+        ("screens/home.dsn", &home("  state.local: { $payload: Payload = { title: \"Chosen\" } }\n")),
+    ]);
+}
+
+#[test]
+fn bind_arguments_require_distinct_writable_host_cells() {
+    let pair = "thing pair\n  structure.template: true\n  structure.parameters: { $left: bind text = \"\", $right: bind text = \"\" }\n";
+    expect(
+        "D1103",
+        &[
+            ("templates/pair.dsn", pair),
+            (
+                "screens/home.dsn",
+                &home(
+                    "  state.local: { $first = \"one\" }\n\n  thing field\n    structure.instance: pair\n    left: $first\n    right: $first\n",
+                ),
+            ),
+        ],
+    );
+    clean(&[
+        ("templates/pair.dsn", pair),
+        (
+            "screens/home.dsn",
+            &home(
+                "  state.local: { $first = \"one\", $second = \"two\" }\n\n  thing field\n    structure.instance: pair\n    left: $first\n    right: $second\n",
+            ),
+        ),
+    ]);
+    expect(
+        "D2706",
+        &[
+            ("templates/pair.dsn", pair),
+            (
+                "screens/home.dsn",
+                &home(
+                    "  state.local: { $first = \"one\", $second = \"two\" }\n  state.derived: { $computed = $first }\n\n  thing field\n    structure.instance: pair\n    left: $computed\n    right: $second\n",
+                ),
+            ),
+        ],
+    );
+    let arbitrary = "thing pair\n  structure.template: true\n  structure.parameters: { $left: bind any, $right: bind any }\n";
+    expect(
+        "D1103",
+        &[
+            ("templates/pair.dsn", arbitrary),
+            (
+                "screens/home.dsn",
+                &home(
+                    "  state.local: { $profile: { name: text } = { name: \"one\" } }\n\n  thing field\n    structure.instance: pair\n    left: $profile\n    right: $profile.name\n",
+                ),
+            ),
+        ],
+    );
+    expect(
+        "D1103",
+        &[
+            ("templates/pair.dsn", arbitrary),
+            (
+                "screens/home.dsn",
+                &home(
+                    "  state.local: { $values: map<text> = { key: \"one\" } }\n\n  thing field\n    structure.instance: pair\n    left: $values.key\n    right: $values[\"key\"]\n",
+                ),
+            ),
+        ],
+    );
+}
+
+#[test]
 fn contract_call_diagnostics_name_the_call() {
     let diagnostics = run(&as_files(&with_contract(
         CONTRACT,

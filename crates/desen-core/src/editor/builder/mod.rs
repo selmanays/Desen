@@ -2,8 +2,9 @@
 //! Each offered step has a concrete completion checked by `Editor::judge`;
 //! the builder uses one completion per open part, not a search over trees.
 //! This first slice covers scalar values, scope references, conditionals,
-//! basic operators, local states, state writes and unary contract actions.
-//! Function calls, match, record construction and bind arguments remain
+//! basic operators, typed records, local states, state writes and unary contract actions.
+//! Bind arguments select writable cells through the same checker.
+//! Function calls and match remain
 //! outside this builder's supported surface.
 
 mod context;
@@ -43,6 +44,8 @@ pub enum BuilderPick {
     Invoke(String),
     List,
     AddItem,
+    Record(Type),
+    AddField(String),
     AddState(Type),
     Done,
 }
@@ -258,6 +261,12 @@ impl ValueBuilder {
         };
         match node {
             Draft::Hole { expected, constant, root, test, .. } => {
+                if self.context.lvalue {
+                    for binding in &self.context.bindings {
+                        add(binding.label.clone(), BuilderPick::Value(binding.value.clone()));
+                    }
+                    return out;
+                }
                 for value in self.atoms(expected, *constant, *root) {
                     if *test && matches!(value, Value::Boolean(_)) {
                         continue;
@@ -325,10 +334,26 @@ impl ValueBuilder {
                 if matches!(self.context.expand(expected, 0), Type::List(_)) || *expected == Type::Action {
                     add("list".to_string(), BuilderPick::List);
                 }
+                for record in self.record_types(expected, 0) {
+                    add("record".to_string(), BuilderPick::Record(record));
+                }
             }
             Draft::List { open: true, .. } => {
                 add("add item".to_string(), BuilderPick::AddItem);
                 add("finish".to_string(), BuilderPick::Done);
+            }
+            Draft::Record { fields, required, entries, open: true, .. } => {
+                for field in fields.iter() {
+                    if !entries.iter().any(|(name, _)| *name == field.name) {
+                        add(
+                            format!("add field {}", field.name),
+                            BuilderPick::AddField(field.name.to_string()),
+                        );
+                    }
+                }
+                if required.iter().all(|field| entries.iter().any(|(name, _)| name == field)) {
+                    add("finish".to_string(), BuilderPick::Done);
+                }
             }
             Draft::Declarations { open: true, .. } => {
                 for ty in [
@@ -361,7 +386,30 @@ impl ValueBuilder {
         for kind in self.kinds(expected, 0) {
             out.extend(facet::samples(&self.input(kind)));
         }
+        // A witness only proves that the draft can be completed. It is not
+        // an atom offered to the author: required fields still need answers.
+        for record in self.record_types(expected, 0) {
+            if let Some(value) = crate::types::zero_value(&record, &self.context.types)
+                .and_then(|zero| tree::zero_value_of(&zero))
+            {
+                out.push(value);
+            }
+        }
         out
+    }
+
+    fn record_types(&self, ty: &Type, depth: u32) -> Vec<Type> {
+        if depth > 32 {
+            return Vec::new();
+        }
+        match self.context.expand(ty, depth) {
+            record @ Type::Record(_) => vec![record],
+            Type::Optional(inner) => self.record_types(&inner, depth + 1),
+            Type::Union(members) => {
+                members.iter().flat_map(|member| self.record_types(member, depth + 1)).collect()
+            }
+            _ => Vec::new(),
+        }
     }
 
     fn atoms(&self, expected: &Type, constant: bool, root: bool) -> Vec<Value> {
@@ -513,6 +561,29 @@ impl ValueBuilder {
                         Draft::hole(element.clone(), self.seed(&element, *constant)?, *constant, false);
                     Draft::List { items: vec![first], element, constant: *constant, open: true }
                 }
+                BuilderPick::Record(record) => {
+                    let Type::Record(fields) = record else { return Err(unsupported()) };
+                    let witness = self
+                        .seeds(record, *constant, false)
+                        .into_iter()
+                        .find(|value| matches!(value, Value::Record(_)))
+                        .or_else(|| matches!(seed, Value::Record(_)).then(|| seed.clone()))
+                        .ok_or_else(unsupported)?;
+                    let required = fields
+                        .iter()
+                        .filter(|field| !field.ty.is_optional_in(&self.context.types))
+                        .map(|field| field.name.clone())
+                        .collect::<Vec<_>>()
+                        .into();
+                    Draft::Record {
+                        fields: fields.clone(),
+                        required,
+                        entries: Vec::new(),
+                        witness,
+                        constant: *constant,
+                        open: true,
+                    }
+                }
                 _ => return Err(unsupported()),
             });
         }
@@ -528,6 +599,44 @@ impl ValueBuilder {
                 constant: *constant,
                 open: false,
             }),
+            (
+                Draft::Record { fields, required, entries, witness, constant, .. },
+                BuilderPick::AddField(name),
+            ) => {
+                let field = fields.iter().find(|field| &*field.name == name).ok_or_else(unsupported)?;
+                if entries.iter().any(|(found, _)| found == &field.name) {
+                    return Err(unsupported());
+                }
+                let seed = match witness {
+                    Value::Record(record) => record.get(&field.name).cloned(),
+                    _ => None,
+                }
+                .map(Ok)
+                .unwrap_or_else(|| self.seed(&field.ty, *constant))?;
+                let mut entries = entries.clone();
+                entries.push((field.name.clone(), Draft::hole(field.ty.clone(), seed, *constant, false)));
+                Ok(Draft::Record {
+                    fields: fields.clone(),
+                    required: required.clone(),
+                    entries,
+                    witness: witness.clone(),
+                    constant: *constant,
+                    open: true,
+                })
+            }
+            (Draft::Record { fields, required, entries, witness, constant, .. }, BuilderPick::Done) => {
+                if required.iter().any(|field| !entries.iter().any(|(name, _)| name == field)) {
+                    return Err(unsupported());
+                }
+                Ok(Draft::Record {
+                    fields: fields.clone(),
+                    required: required.clone(),
+                    entries: entries.clone(),
+                    witness: witness.clone(),
+                    constant: *constant,
+                    open: false,
+                })
+            }
             (Draft::Declarations { entries, additions, .. }, BuilderPick::AddState(ty)) => {
                 let mut additions = additions.clone();
                 let mut n = 1;

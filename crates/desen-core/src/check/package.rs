@@ -1377,6 +1377,7 @@ impl<'a> Checker<'a> {
                     .collect()
             })
             .unwrap_or_default();
+        let mut bind_paths = super::lvalues::BindPaths::default();
         for (name, member) in &thing.arguments {
             self.identity = Some(member_identity(&info.identity, name));
             self.line = self.text.find(crate::syntax::SpanKind::Key, member);
@@ -1399,6 +1400,13 @@ impl<'a> Checker<'a> {
             let cx = cx_for(site);
             if *bind {
                 self.bind_argument(name, &member.value, &ty, &cx);
+                if let Some(previous) = bind_paths.insert(&member.value, name) {
+                    self.report(
+                        "D1103",
+                        format!("The bind arguments `{previous}` and `{name}` overlap the same host cell."),
+                        At::Value(&member.value),
+                    );
+                }
                 continue;
             }
             let required = !has_default && !ty.is_optional();
@@ -1448,7 +1456,7 @@ impl<'a> Checker<'a> {
                 }
             }
         };
-        let got = self.expr(value, None, cx);
+        let got = self.lvalue(value, cx);
         if !lvalue {
             self.report(
                 "D3002",

@@ -452,7 +452,7 @@ impl Checker<'_> {
             }
         }
         for field in fields {
-            if !field.ty.is_optional() && !entries.iter().any(|(k, _)| *k == field.name) {
+            if !field.ty.is_optional_in(self.types) && !entries.iter().any(|(k, _)| *k == field.name) {
                 self.report(
                     "D2407",
                     format!("The record is missing the field `{}` of `{target}`.", field.name),

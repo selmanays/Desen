@@ -310,6 +310,25 @@ fn records_project_onto_their_type() {
 }
 
 #[test]
+fn named_optional_record_fields_fit_convert_and_preserve_required_fields() {
+    let types = Types::new().with("Maybe", Type::optional(Type::Text));
+    let maybe = Type::Named(TypeName::local("Maybe"));
+    let ty = Type::record([("title".into(), Type::Text), ("note".into(), maybe)]);
+    let value = record(&[("title", text("Chosen"))]);
+    assert!(fits(&value, &ty, &types), "a named optional field may be absent at runtime");
+    let converted = convert(value, &ty, &types).unwrap();
+    assert_eq!(converted, record(&[("title", text("Chosen")), ("note", Value::None)]));
+    assert!(fits(&converted, &ty, &types));
+    assert_eq!(convert(converted.clone(), &ty, &types).unwrap(), converted);
+    let source = Type::record([("title".into(), Type::Text)]);
+    assert!(crate::types::assignable(&source, &ty, &types));
+    assert!(!crate::types::equivalent(&source, &ty, &types));
+    assert_eq!(convert(record(&[]), &ty, &types).unwrap_err().code, "R7006");
+    assert!(!fits(&record(&[]), &ty, &types));
+    assert!(fits(&zero(&zero_value(&ty, &types).unwrap()), &ty, &types));
+}
+
+#[test]
 fn unchanged_nested_conversions_keep_identity_after_validating_every_element() {
     let types = Types::new();
     let expression = crate::syntax::parse_expr("1 + 2").unwrap();

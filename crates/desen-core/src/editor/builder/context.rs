@@ -17,6 +17,7 @@ pub(super) struct Context {
     pub types: PackageTypes,
     pub constant: bool,
     pub declarations: bool,
+    pub lvalue: bool,
     pub used_names: BTreeSet<String>,
 }
 
@@ -41,7 +42,7 @@ impl Context {
         let text = crate::check::locate::TextMap::empty();
         let mut checker = Checker::new(Some(&model), &types, &text);
         let mut cx = Cx::new(Some(site), EventTy::Missing).reactive(true);
-        let (expected, constant, declarations) = if line.is_argument() {
+        let (expected, constant, declarations, lvalue) = if line.is_argument() {
             let thing = tree::thing(editor.document(), &line.thing)
                 .ok_or_else(|| Rejection::new("The argument has no thing."))?;
             let template = match thing.property("structure.instance").map(|m| &m.value) {
@@ -55,10 +56,7 @@ impl Context {
                 .and_then(|p| p.ty)
                 .and_then(|ty| lower_param(&ty, NameContext::Package).ok())
                 .ok_or_else(|| Rejection::new("The argument has no supported declared type."))?;
-            if ty.bind {
-                return Err(Rejection::new("The value builder does not yet build bind arguments."));
-            }
-            (ty.ty, false, false)
+            (ty.ty, false, false, ty.bind)
         } else {
             let form = crate::check::classify(&line.key).map_err(|e| Rejection::new(e.message))?;
             match form {
@@ -68,19 +66,19 @@ impl Context {
                             "The value builder currently builds state.local declarations only.",
                         ));
                     }
-                    (Type::Any, true, true)
+                    (Type::Any, true, true, false)
                 }
                 KeyForm::Plain(entry) => {
                     let ty = checker
                         .property_type(entry, Some(site))
                         .ok_or_else(|| Rejection::new("This line has no supported value-builder type."))?;
-                    (ty, entry.is_static, false)
+                    (ty, entry.is_static, false, false)
                 }
                 KeyForm::Event { entry, .. } => {
                     cx.event = crate::check::payload_of(entry);
-                    (Type::Action, false, false)
+                    (Type::Action, false, false, false)
                 }
-                KeyForm::When { .. } => (Type::Action, false, false),
+                KeyForm::When { .. } => (Type::Action, false, false, false),
                 _ => {
                     return Err(Rejection::new(
                         "This handler's scope is not yet supported by the value builder.",
@@ -158,7 +156,19 @@ impl Context {
                 collect_names(&member.value, &mut used_names);
             }
         }
-        Ok(Self { expected, bindings, types, constant, declarations, used_names })
+        if lvalue {
+            bindings.retain(|binding| {
+                if !matches!(binding.value.as_node(), Some(Node::Var { .. })) {
+                    return false;
+                }
+                let before = checker.out.len();
+                checker.lvalue(&binding.value, &cx);
+                let writable = checker.out.len() == before;
+                checker.out.truncate(before);
+                writable
+            });
+        }
+        Ok(Self { expected, bindings, types, constant, declarations, lvalue, used_names })
     }
 
     pub fn expand(&self, ty: &Type, depth: u32) -> Type {

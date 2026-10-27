@@ -183,7 +183,7 @@ impl Caster<'_> {
                     for (i, field) in fields.iter().enumerate() {
                         let converted = match record.get(&field.name) {
                             Some(item) => self.cast(item, &field.ty, depth + 1)?,
-                            None if field.ty.is_optional() => Value::None,
+                            None if field.ty.is_optional_in(self.types) => Value::None,
                             None => return None,
                         };
                         if !fits_only {
