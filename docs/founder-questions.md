@@ -14,6 +14,16 @@ Durumlar: **açık** (karar bekliyor), **karara bağlandı** (uygulanmadı), **u
 
 Tarihli alt kayıtlar o anki durumu korur; sonraki karar eski kaydın ürün hedefini sessizce kaldırmaz. Güncel platform tesliminin yetkili özeti [native shell kararında](decisions/native-shell-publication.md), App'in insan kabulü [kendi kasasındadır](../apps/desen-app/docs/human-run.md). Özellikle 18 Ekim'deki “iOS henüz yok” incelemesi başlangıç durumudur; 21 Ekim geliştirme teslimini geçersiz kılmaz. Park edilmiş konular yalnız bu kayıtta yaşar.
 
+## 2026-10-27 — Genel mimarinin ve App sunumunun kalanları
+
+**Soru.** Kurucu genel mimaride kalanları ve altyapının desteklediği hâlde Desen App'in arayüzünde sunmadığı yetenekleri sordu.
+
+**Güncel ayrım.** `cc1c7b6b` kaynağında App 0.5.3'ün kendi token kullanımı ve İngilizce kontrolleri teslimdir. [Mimari planında](architecture-api-plan.md) tam tipli değer kurucu, kimlik temelli üç yönlü merge ve geniş iki-model/iki-ortam pilotu açıktır. Genel veri-source/stream/pagination, çalışan dependency/library, asset/media/GPU, kalan navigation/etkileşim ve assistive köprüleri [engine kapsamına](engine-scope.md), büyük liste/tembel maddeleşme hedefi [performans planına](performance.md) bağlıdır. Renderer'ın bağımsız frame desteği engine→frame desteğiyle aynı sayılmaz.
+
+**App farkı.** [App sürüm 2](../apps/desen-app/docs/version-2.md) tam kodsuz bileşik davranış kurucusunu hâlâ hedef olarak tutar; mevcut serbest ifade girişi bunun yerine geçmez. DTCG import/export genel API/CLI'da vardır; Tokens modalında dosya aktarım kontrolü yoktur. Genel collection group/entry sıralama yetenekleri ve kısmi typed builder App'te tam görsel iş akışı olarak sunulmaz. Güvenli ortak mode axis rename ise genel API'da da eksiktir; yalnız App düğmesi eksiği değildir. Editör canvas'ı olayları çalıştıran program preview'ı değildir ([App kapsamı](../apps/desen-app/docs/version-1.md), [token/AI kapsamı](../apps/desen-app/docs/ai-design.md)).
+
+**Durum: yanıtlandı.** Bu inceleme yeni ürün geliştirme veya teslim tarihi kararı değildir. Claude canlı kontrolü kurucu tarafından ertelenmiştir; insan kabulü ve uygulama eksiği ayrı kalır. Tarihli eski backlog satırları güncel teslimleri yeniden açmaz.
+
 ## 2026-10-26 — App arayüzünün kendi tokenlarını kullanması
 
 **Soru.** Kurucu, yeni token sisteminin Desen App’in kendi arayüzünde kullanılıp kullanılmadığını ve App’in bunun çalışan örneği olmasını sordu.
